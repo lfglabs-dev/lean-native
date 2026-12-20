@@ -44,7 +44,8 @@ def step (s : BufState) : BufOp → Except BufErr BufState
   | .copy src dst =>
       if src == dst then .ok s
       else if src == .host && dst == .device then
-        .ok { s with deviceVer := s.hostVer, pending := s.pending + 1 }
+        if fresh s src = false then .error .staleInput
+        else .ok { s with deviceVer := s.hostVer, pending := s.pending + 1 }
       else if src == .device && dst == .host then
         if s.unwaitedDeviceWrite = true then .error .unwaitedDeviceWrite
         else if fresh s src = false then .error .staleInput
@@ -218,6 +219,16 @@ theorem negative_unwaited_device_write_d2h :
   exact check_cons step_copy (check_cons step_w1 (check_cons step_kw
     (by simp [checkBufSchedule, step, s3])))
 
+def staleH2DOps : List BufOp :=
+  [.copy .host .device, .waitEvent, .kernelWrite .device, .waitEvent,
+   .copy .host .device, .waitEvent, .publish]
+
+theorem negative_stale_h2d_after_device_write :
+    checkBufSchedule initState staleH2DOps = .error .staleInput := by
+  unfold staleH2DOps
+  exact check_cons step_copy (check_cons step_w1 (check_cons step_kw
+    (check_cons step_w2 (by simp [checkBufSchedule, step, fresh, s4]))))
+
 theorem negative_fallbackAfterPublish :
     checkBufSchedule initState fallbackOps = .error .fallbackAfterPublish := by
   unfold fallbackOps goodSchedule
@@ -242,5 +253,7 @@ theorem negative_fallbackAfterPublish :
 #guard_msgs in #print axioms negative_fallbackAfterPublish
 /-- info: 'IR07VersionedBuffers.negative_unwaited_device_write_d2h' depends on axioms: [propext] -/
 #guard_msgs in #print axioms negative_unwaited_device_write_d2h
+/-- info: 'IR07VersionedBuffers.negative_stale_h2d_after_device_write' depends on axioms: [propext] -/
+#guard_msgs in #print axioms negative_stale_h2d_after_device_write
 
 end IR07VersionedBuffers
