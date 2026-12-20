@@ -27,23 +27,30 @@ def git(repo, *args):
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, env=env)
 
 
-def repo_root(path):
+def repo_roots(path):
     p = git(path, "rev-parse", "--show-toplevel")
     if p.returncode != 0 or not p.stdout.strip():
         sys.exit("not a git repository: %s" % path)
-    return os.path.realpath(p.stdout.strip())
+    roots = [os.path.realpath(p.stdout.strip())]
+    c = git(path, "rev-parse", "--git-common-dir")
+    if c.returncode == 0 and c.stdout.strip():
+        cd = c.stdout.strip()
+        roots.append(os.path.realpath(cd if os.path.isabs(cd) else os.path.join(path, cd)))
+    return roots
 
 
-def inside_repo(target, root):
+def inside_repo(target, roots):
     real = os.path.realpath(target)
-    return real == root or real.startswith(root + os.sep)
+    return any(real == r or real.startswith(r + os.sep) for r in roots)
 
 
-def safe_write(out_dir, name, content, root):
+def safe_write(out_dir, name, content, roots):
     dest = os.path.join(out_dir, name)
     if os.path.islink(dest):
         sys.exit("refusing to write through symlink: %s" % dest)
-    if inside_repo(dest, root):
+    if os.path.exists(dest) and os.lstat(dest).st_nlink > 1:
+        sys.exit("refusing to write through hardlinked file: %s" % dest)
+    if inside_repo(dest, roots):
         sys.exit("refusing to write inside the inspected repository: %s" % dest)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(dest, flags, 0o644)
@@ -92,21 +99,32 @@ def readme_scan(src, pattern):
     return [(n, m.group(1)) for n, line in enumerate(src.splitlines(), 1) for m in re.finditer(pattern, line)]
 
 
+def valid_run_record(r):
+    return (isinstance(r.get("backend"), str) and bool(r["backend"].strip())
+            and type(r.get("proved_count")) is int and r["proved_count"] >= 0
+            and type(r.get("compiled_count")) is int and r["compiled_count"] >= 0
+            and type(r.get("fallback_count")) is int and r["fallback_count"] >= 0
+            and type(r.get("exit_code")) is int and r["exit_code"] == 0)
+
+
 def receipt_facts(path):
     if not path:
         return None
     if not os.path.isfile(path):
         sys.exit("receipt file does not exist: %s" % path)
-    text, runs = open(path, encoding="utf-8", errors="replace").read(), []
+    raw = open(path, "rb").read()
+    text, runs = raw.decode("utf-8", errors="replace"), []
     for line in text.splitlines():
         try:
             d = json.loads(line) if line.strip().startswith("{") else {}
         except ValueError:
             d = {}
-        if "backend" in d:
+        if isinstance(d, dict) and "backend" in d:
             runs.append({k: d.get(k) for k in ("backend", "proved_count", "compiled_count", "fallback_count", "exit_code")})
-    head = re.search(r"^HEAD:\s*([0-9a-f]{40})", text, re.M)
-    return {"runs": runs, "head": head.group(1) if head else None, "untimed_note": "no timing" in text.lower()}
+    heads = re.findall(r"^HEAD:\s*([0-9a-f]{40})\s*$", text, re.M)
+    unique_heads = sorted(set(heads))
+    return {"runs": runs, "heads": unique_heads, "head": unique_heads[0] if len(unique_heads) == 1 else None,
+            "sha256": hashlib.sha256(raw).hexdigest(), "untimed_note": "no timing" in text.lower()}
 
 
 def claim(lane, cid, text, source, rev, command, assumptions, outcome, tier, label, drift=None):
@@ -123,9 +141,10 @@ def main():
     ap.add_argument("--out-dir", default=".")
     ap.add_argument("--receipt", help="recorded build/run receipt to cite; never executed by this report")
     a = ap.parse_args()
-    root = repo_root(a.repo)
+    roots = repo_roots(a.repo)
+    root = roots[0]
     out = os.path.realpath(a.out_dir)
-    if inside_repo(out, root):
+    if inside_repo(out, roots):
         sys.exit("refusing to write inside the inspected repository")
     full = resolve(root, a.rev) or sys.exit("revision %r does not resolve in %s" % (a.rev, root))
     short = full[:8]
@@ -156,21 +175,23 @@ def main():
     facts = receipt_facts(a.receipt)
     if not facts:
         rec_drift, valid_runs = "no recorded run", False
-    elif not facts["head"]:
+    elif not facts["heads"]:
         rec_drift, valid_runs = "receipt missing HEAD pin", False
+    elif len(facts["heads"]) > 1:
+        rec_drift, valid_runs = "receipt contains multiple HEAD pins", False
     elif facts["head"] != full:
         rec_drift, valid_runs = "receipt revision %s differs from %s" % (facts["head"][:8], short), False
     elif not facts["runs"]:
         rec_drift, valid_runs = "receipt contains no run records", False
-    elif any(r.get("exit_code") not in (None, 0) for r in facts["runs"]):
-        rec_drift, valid_runs = "receipt contains failed run", False
+    elif not all(valid_run_record(r) for r in facts["runs"]):
+        rec_drift, valid_runs = "receipt contains malformed or failed run record", False
     else:
         rec_drift, valid_runs = None, True
     untimed = bool(facts and facts["untimed_note"] and facts["head"] == full)
     stale = [p for p in pins if p["status"] != "current"]
     tc_ver = toolchain.split(":")[-1]
     tc_found = readme_scan(rm, r"(v\d+\.\d+\.\d+)")
-    tc_ok = bool(tc_found) and any(v == tc_ver for _, v in tc_found)
+    tc_ok = bool(tc_found) and all(v == tc_ver for _, v in tc_found)
     c = [claim(rev_lane, "MAIN-rev-identity", "Whether the inspected revision matches origin/main", "git refs", short,
                "git rev-parse --verify %s^{commit}; git rev-parse origin/main" % short, [],
                {"status": "observed", "rev": full, "origin_main": om, "match": is_main}, "machine-checked",
@@ -258,8 +279,8 @@ def main():
                                "lnir0_code_constructors": {"count": len(ctors), "names": ctors, "source": "LeanNative/IR/LNIR0.lean:%s" % ir_line},
                                "pure_kernel_theorems": {"count": thms, "unparsed_lines": len(unparsed), "source": "LeanNative/Proofs/AxiomAudit.lean:%s" % aa_line}}}
     os.makedirs(out, exist_ok=True)
-    safe_write(out, "evidence-report.json", json.dumps(report, indent=2) + "\n", root)
-    safe_write(out, "evidence-report.md", render(report, short, rev_lane), root)
+    safe_write(out, "evidence-report.json", json.dumps(report, indent=2) + "\n", roots)
+    safe_write(out, "evidence-report.md", render(report, short, rev_lane), roots)
     print("rev=%s lane=%s toolchain=%s ctors=%d theorems=%d pins=%d claims=%d" % (
         short, rev_lane, toolchain, len(ctors), thms, len(pins), len(c)))
 
