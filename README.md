@@ -24,7 +24,7 @@ Formally verified optimizing compiler, automatic parallelization & schedule-synt
 
 Low-level systems languages force humans and AI agents to manually tangle **what** a program computes with **how** it is laid out in memory, vectorized across SIMD lanes, partitioned across CPU threads or GPU warps, and synchronized. Doing so destroys the high-level algebraic structure a compiler needs to transform algorithms safely.
 
-`lean-native` is an experimental Lean 4 optimizing compiler pursuing proof-directed execution synthesis — separating mathematical meaning from schedule discovery, certificate verification, and target lowering, while keeping demonstrated guarantees on `main` (`66fc9764`) strictly separated from isolated branches and draft PRs:
+`lean-native` is an experimental Lean 4 optimizing compiler pursuing proof-directed execution synthesis, separating mathematical meaning from schedule discovery, certificate verification, and target lowering, while keeping demonstrated guarantees on `main` (`66fc9764`) strictly separated from isolated branches and draft PRs:
 
 1. **You write pure mathematics in Lean 4** — using dependent types and user- or AI-proved algebraic laws (`MonoidLaw`, associativity, and `@[csimp]` equivalences). Downstream user projects may depend on libraries such as `Mathlib`, while `lean-native` itself stays lean-core + `lean-sys` only. *(Today on `main`, `Dataflow.extract` recognizes a single syntactic `UInt64` range-`foldl` shape outside `Driver/BuildExe`; general verified pre-erasure `Expr`/`Mono` extraction is open target [`LN-G10-01`](ROADMAP.md) / `TASK-G10-001`.)*
 2. **Untrusted planners and AI search engines propose schedules and rewrites** (chunking, tree reductions, two-phase prefix scans, task DAGs, cache tiling, GPU grid launches, and e-graph/DAG rewrites) outside the Trusted Computing Base.
@@ -117,7 +117,7 @@ Scoped to `main` @ `66fc9764` (Lean `v4.36.0`). Isolated branches (`ir15/gate0-c
 | :--- | :--- | :--- | :--- |
 | Kernel & IR audit | `2,314` `pureKernelTheorems` in `AxiomAudit.lean`; `LNIR0.Code` fixed at `13` constructors (`0 sorryAx`, `0 bv_decide`, `0 native_decide`, `0 Lean.trustCompiler`) | Pure-kernel proof theorems and executable-cone checks for registered roots | Lean `v4.36.0` kernel/elaborator TCB, `AxiomCone` toolchain detection, imported-declaration opacity (`TRUSTED.md`) |
 | Production `BuildExe` | Stock `emitC` + verified `LCNF → LNIR0 → LLVMAst` native cone with fail-closed `IngestValidate.validateDecl` (`#294`) and `--backend=hybrid` fallback | Verified `LNIR0` lowering and `LLVMAst` roundtrip for admitted cones | `clang`/`lld`/linker/loader/PLT/GOT and Lean C runtime ABI; `Dataflow` extraction (`#292`, `#302`, `#305`) is not yet wired into `BuildExe` |
-| Benchmarks & performance | `Tier-1 HotPoly` currently refuses proof emission at `66fc9764` (zero-gain rejection preserved); no benchmark superiority claimed | Separate legality vs profitability gates (`CertifiedGate.withFallback`) | HotPoly optimization, C1 bounded `pthread` pool (`TASK-G10-003`), and C2 64-cell scaling remain held behind Stage C eligibility |
+| Benchmarks & performance | `Tier-1 HotPoly` currently refuses proof emission at `66fc9764` (4 permille gain < 2 * 5 permille noise threshold, preserved); no benchmark superiority claimed | Separate legality vs profitability gates (`CertifiedGate.withFallback`) | HotPoly optimization, C1 bounded `pthread` pool (`TASK-G10-003`), and C2 64-cell scaling remain held behind Stage C eligibility |
 | Isolated branches / drafts | **Not on `main`**: `ir15/gate0-countdown` (diagnostic countdown proofs + isolated two-client `Admission/Contract.lean`), draft PRs `#300`, `#297`, `#307` | Checked components / isolated experiments on their own branches only | Production activation, timing gates, and merges remain held until full quorum and all applicable CI pass |
 
 Reproduce a machine-readable JSON + Markdown evidence report from any pinned revision (without modifying the repo):
@@ -252,7 +252,7 @@ accepted for the same input and settings equals `d`. [`IngestSoundFinal`](LeanNa
 `LCNFEval` semantics directly with `OmniEval` and emitted `LLVMAst` execution on the
 supported fragment, while [`ExprToLCNFContinuity`](LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean)
 proves first-order kernel `Lean.Expr` (`ExprDenote`) to `x86-64` machine-byte continuity on
-`SipRound`. Running `validateDecl` fail-closed on every production CLI invocation is tracked as `LN-G1-04` in [`ROADMAP.md`](ROADMAP.md).
+`SipRound`. Running `validateDecl` fail-closed on every production CLI invocation (`LN-G1-04` in [`ROADMAP.md`](ROADMAP.md)) landed on `main` in `#294`.
 
 ### Trust boundary
 
