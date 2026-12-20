@@ -121,9 +121,10 @@ def receipt_facts(path):
             d = {}
         if isinstance(d, dict) and "backend" in d:
             runs.append({k: d.get(k) for k in ("backend", "proved_count", "compiled_count", "fallback_count", "exit_code")})
-    heads = re.findall(r"^HEAD:\s*([0-9a-f]{40})\s*$", text, re.M)
-    unique_heads = sorted(set(heads))
-    return {"runs": runs, "heads": unique_heads, "head": unique_heads[0] if len(unique_heads) == 1 else None,
+    head_lines = re.findall(r"^HEAD:(.*)$", text, re.M)
+    single_valid = (head_lines[0].strip() if len(head_lines) == 1
+                    and re.fullmatch(r"[0-9a-f]{40}", head_lines[0].strip()) else None)
+    return {"runs": runs, "head_count": len(head_lines), "head": single_valid,
             "sha256": hashlib.sha256(raw).hexdigest(), "untimed_note": "no timing" in text.lower()}
 
 
@@ -175,10 +176,12 @@ def main():
     facts = receipt_facts(a.receipt)
     if not facts:
         rec_drift, valid_runs = "no recorded run", False
-    elif not facts["heads"]:
+    elif facts["head_count"] == 0:
         rec_drift, valid_runs = "receipt missing HEAD pin", False
-    elif len(facts["heads"]) > 1:
-        rec_drift, valid_runs = "receipt contains multiple HEAD pins", False
+    elif facts["head_count"] > 1:
+        rec_drift, valid_runs = "receipt contains multiple HEAD lines", False
+    elif not facts["head"]:
+        rec_drift, valid_runs = "receipt contains malformed HEAD pin", False
     elif facts["head"] != full:
         rec_drift, valid_runs = "receipt revision %s differs from %s" % (facts["head"][:8], short), False
     elif not facts["runs"]:
