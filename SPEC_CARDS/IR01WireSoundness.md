@@ -44,8 +44,10 @@ square/add fold with refused subtraction. The counters are `(1, 1)` and input 5
 returns 30 for both tested high parameter IDs.
 
 **Executable controls:** `verification/demo_ir01_sum_squares.py` checks range,
-body and dynamic seed fallback and refuses a changed linked symbol against the
-clean run's bytes. This last comparison belongs to the demo, not the loader.
+body and dynamic seed fallback and runs a same-run artifact-pin edit check
+(`mutate-bytes`) that refuses a 1-byte flip in `l_sumSquares` against the clean
+run's bytes. This comparison belongs to the demo, invokes no production loader
+gate, is not an independent golden pin, and does not execute the mutated copy.
 
 **Outside the proof:** correctness of the environment, mangling collisions,
 equivalence to an arbitrary original body, backend classification, linking and IO.

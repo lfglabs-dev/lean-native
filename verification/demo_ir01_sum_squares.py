@@ -272,8 +272,15 @@ def require_square_bytes(binary, span, expected):
 
 
 def byte_mutation_case(binary, mutant, span, expected):
+    """Same-run artifact pin and deliberate 1-byte edit detection in the demo.
+
+    Does not invoke a production loader gate, is not an independent golden pin,
+    and does not execute the mutated copy.
+    """
     shutil.copyfile(binary, mutant)
-    require_square_bytes(mutant, span, expected)
+    clean_match = symbol_bytes(mutant, span) == expected
+    if clean_match:
+        require_square_bytes(mutant, span, expected)
     with mutant.open("r+b") as stream:
         stream.seek(span[0])
         stream.write(bytes([expected[0] ^ 1]))
@@ -283,10 +290,10 @@ def byte_mutation_case(binary, mutant, span, expected):
         refused = str(exc) == "l_sumSquares byte mismatch"
     else:
         refused = False
-    ok = check("mutate-bytes", refused,
-               "symbol=l_sumSquares clean_match=True refused=%s" % refused)
+    ok = check("mutate-bytes", clean_match and refused,
+               "symbol=l_sumSquares clean_match=%s refused=%s" % (clean_match, refused))
     return ok, {"symbol": "l_sumSquares", "offset": span[0], "size": span[1],
-                "clean_match": True, "refused": refused}
+                "clean_match": clean_match, "refused": refused}
 
 
 def mutation_case(driver, root, name, spec):
