@@ -21,7 +21,7 @@ work_units = n and error_count = 0.
 
 `steady_ns` is the in-process shot time (fork/join, no process launch).
 `wall_time_ns` is the whole child process. Gains and the noise floor use
-`steady_ns`. `peak_rss_bytes` is that child's own `wait4` ru_maxrss.
+`steady_ns`. `peak_rss_bytes` is that child's GNU `time -f %M` (KiB * 1024).
 
 W = 9..16 needs 16 online CPUs (`ln_pool_sumsq` refuses when
 `sysconf(_SC_NPROCESSORS_ONLN) < w`). The harness fails fast unless
@@ -32,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -159,46 +160,50 @@ def pin_prefix(workers):
     return [taskset, "-c", mask]
 
 
-def child_rss_bytes(pid):
-    """This child's peak RSS. `communicate` has already reaped it, so read the
-    matching `ru_maxrss` from `/usr/bin/time -v` when the caller wrapped the
-    child. Direct `wait4` is used only while the pid is still a child.
-    """
+def parse_time_rss(stderr):
+    """GNU time prints `%M` alone on stderr. Locale verbose text is not used."""
+    for line in reversed((stderr or "").splitlines()):
+        line = line.strip()
+        if line.isdigit():
+            return int(line) * 1024
+    return None
+
+
+def kill_group(proc):
     try:
-        waited = os.wait4(pid, os.WNOHANG)
-    except ChildProcessError:
-        return None
-    if waited[0] == 0:
-        waited = os.wait4(pid, 0)
-    return waited[2].ru_maxrss * 1024
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+    proc.communicate()
 
 
 def run_once(binary, mode, n, workers, iters=1, launch_log=None):
     inner = pin_prefix(workers if mode == "par" else 1) + [
         str(binary), mode, str(n), str(workers), str(iters),
     ]
-    # `/usr/bin/time -v` is the per-child peak. `getrusage(RUSAGE_CHILDREN)` is
-    # a process-wide high-water mark and stays 0 after the compiler child.
+    # GNU `time -f %M` is the per-child peak (KiB). `getrusage(RUSAGE_CHILDREN)`
+    # is a process-wide high-water mark and stays 0 after the compiler child.
+    # `communicate` reaps the child, so `wait4` cannot be the source.
     time_bin = "/usr/bin/time"
-    argv = [time_bin, "-v", *inner] if Path(time_bin).is_file() else inner
+    if not Path(time_bin).is_file():
+        raise SystemExit("GNU time is required at %s" % time_bin)
+    argv = [time_bin, "-f", "%M", *inner]
     if launch_log is not None:
         launch_log.append((mode, n, workers))
     t0 = time.perf_counter_ns()
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    pid = proc.pid
+    proc = subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        start_new_session=True,
+    )
     try:
         stdout, stderr = proc.communicate(timeout=RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
+        kill_group(proc)
         raise SystemExit("binary timed out after %ss: %s" % (RUN_TIMEOUT, inner))
     wall = time.perf_counter_ns() - t0
-    rss = child_rss_bytes(pid)
+    rss = parse_time_rss(stderr)
     if rss is None:
-        m = re.search(r"Maximum resident set size \(kbytes\):\s*(\d+)", stderr or "")
-        if not m:
-            raise SystemExit("no per-child RSS from wait4 or /usr/bin/time: %r" % (stderr or "")[-300:])
-        rss = int(m.group(1)) * 1024
+        raise SystemExit("no per-child RSS from /usr/bin/time -f %%M: %r" % (stderr or "")[-300:])
     if proc.returncode != 0:
         raise SystemExit("binary failed (%s): %s" % (proc.returncode, (stderr or "").strip()[-500:]))
     row = parse_line(stdout)

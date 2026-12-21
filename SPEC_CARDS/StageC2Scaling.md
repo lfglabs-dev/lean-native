@@ -49,9 +49,12 @@ the child (fork/join, no process launch), matching `benchmarks/g10_scaling.py`.
 `noise_floor_cleared` (`abs(ab_gain_permille) > aa_spread_permille`), and
 `gate_passed` (`ab_gain_permille > 0` and `ab_gain_permille >= 2 * aa_spread_permille`)
 all use `steady_ns`. A cell inside its A/A band has `noise_floor_cleared`
-false and is not a scaling result. `peak_rss_bytes` is that child's own Maximum resident set size from
-`/usr/bin/time -v` (kilobytes times 1024). `communicate` reaps the child
-before `wait4`, so a harness-wide `ru_maxrss` delta is not used.
+false and is not a scaling result. `peak_rss_bytes` is that child's own peak from
+GNU `/usr/bin/time -f %M` (kilobytes times 1024). The format is a bare integer,
+so it does not depend on locale. The child is its own session; a timeout
+sends `SIGKILL` to the group, which reaps `time` and the fixture together.
+`communicate` reaps the child, so `wait4` and a harness-wide `ru_maxrss`
+delta are not used.
 
 **CPU preflight.** `ln_pool_sumsq` returns 0 when `w` exceeds
 `sysconf(_SC_NPROCESSORS_ONLN)`. `W = 9..16` therefore needs 16 online CPUs.
