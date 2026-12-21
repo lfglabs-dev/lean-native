@@ -343,6 +343,7 @@ def cell(binary, n, workers, runs, warmup, compile_ms):
         "noise_floor_cleared": abs(gain) > aa_spread,
         "gate_passed": gain > 0 and gain >= 2 * aa_spread,
         "dispatch_vs_list_fold_gate_passed": gain > 0 and gain >= 2 * aa_spread,
+        "measurement_scope": MEASUREMENT_SCOPE,
         "equal_work_loop_scaling": EQUAL_WORK_LOOP_SCALING,
         "aa_samples": aa,
         "ab_samples": ab,
@@ -527,6 +528,7 @@ def self_test(driver, src):
         check("missing fallback marker refused",
               fb_row["fallback"] == 1 and bool(validate_sample(missing, 1024, True)),
               "mutated fallback %s -> 0" % fb_row["fallback"])
+        emitted_cell = cell(out, 1024, 2, 1, 0, compile_ms)
 
     t_sleep = time.perf_counter()
     timed_out = False
@@ -538,20 +540,17 @@ def self_test(driver, src):
     check("sleeper timeout", timed_out and elapsed < 1.0,
           "raised=%s elapsed=%.3f" % (timed_out, elapsed))
 
-    sample_cell = {
-        "equal_work_loop_scaling": EQUAL_WORK_LOOP_SCALING,
-        "dispatch_vs_list_fold_gate_passed": False,
-        "gate_passed": False,
-    }
     report = {
         "measurement_scope": MEASUREMENT_SCOPE,
         "equal_work_loop_scaling": EQUAL_WORK_LOOP_SCALING,
-        "cells": [sample_cell],
+        "cells": [emitted_cell],
     }
     check("measurement_scope",
           report["measurement_scope"] == MEASUREMENT_SCOPE
           and report["equal_work_loop_scaling"] is False
-          and report["cells"][0]["equal_work_loop_scaling"] is False,
+          and all(c.get("measurement_scope") == report["measurement_scope"]
+                  and c.get("equal_work_loop_scaling") is False
+                  for c in report["cells"]),
           report["measurement_scope"])
 
     if failures:
