@@ -14,7 +14,8 @@ Stdout is five fields:
 `runLoop 2000000 1` is lifted by `lean -c` into `_init_l_main___closed__*`,
 so both clocks run after the loop and `steady_ns` collapses to a few dozen
 nanoseconds. `main` therefore adds `bump` once, before the call:
-`bump` is `1` only when `t0` equals a value one `Nat` cannot hold, else `0`.
+`bump` is `1` only when `t0` equals `10^20` (above `2^64`, unreachable for
+the `UInt64`-backed `IO.monoNanosNow` clock), else `0`.
 `lean -c` does not fold that test, so `l_runLoop` stays between the two
 `lean_io_mono_nanos_now` calls and the loop body is unchanged. The printed
 fifth field is `0`. The harness replaces startup with
@@ -43,8 +44,9 @@ def runLoop : Nat → UInt64 → UInt64
 
 def main : IO Unit := do
   let t0 ← IO.monoNanosNow
-  -- One `Nat` cannot hold 10^20, so `bump` is `0`. The test is not a closed
-  -- constant, which stops `lean -c` from hoisting `runLoop`.
+  -- `IO.monoNanosNow` is backed by a `UInt64` clock (`< 2^64 < 10^20`), so
+  -- `bump` is `0`. The test is not a closed constant, which stops `lean -c`
+  -- from hoisting `runLoop`.
   let bump : Nat := if t0 == 100000000000000000000 then 1 else 0
   let iters : Nat := 2000000 + bump
   let digest := runLoop iters 1
