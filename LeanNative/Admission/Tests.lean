@@ -39,6 +39,9 @@ namespace LeanNative.Admission
 /-- info: 'LeanNative.Admission.maxSegmentSumClient_eq_ir11_join' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms maxSegmentSumClient_eq_ir11_join
 
+/-- info: 'LeanNative.Admission.maxSegmentSumClient_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms maxSegmentSumClient_exact
+
 namespace Controls
 
 example (ctx : LiveContext) (c : Candidate) (bad : c.manifest.proposition ≠ ctx.expected.proposition) :

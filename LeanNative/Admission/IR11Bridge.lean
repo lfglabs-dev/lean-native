@@ -31,4 +31,28 @@ theorem maxSegmentSumClient_eq_ir11_join (xs ys : List Int) :
   rw [maxSegmentSumClient_eq_ir11_summarize, mssSummarize, mssMonoid.summarize_append]
   rfl
 
+private theorem best_bound (xs : List Int) (h : ∀ x ∈ xs, x.natAbs < 2^32) :
+    (mssSummarize xs).best ≤ (xs.length : Int) * (2^32 - 1) := by
+  induction xs with
+  | nil => exact Int.le_refl 0
+  | cons x xs ih =>
+    simp only [List.forall_mem_cons] at h
+    have hb := ih h.2
+    have := (mssSummarize xs).bounds
+    rw [mss_cons, List.length_cons]
+    simp only [mssJoin, mssElem]
+    omega
+
+/-- On the dispatch domain the UInt64 answer is exact, not just congruent. -/
+theorem maxSegmentSumClient_exact (xs : List Int) (h : Guard.ints.satisfied (.ints xs) = true) :
+    ((maxSegmentSumClient xs).toNat : Int) = mssExhaustiveRef xs := by
+  simp [Guard.satisfied] at h
+  have hb := best_bound xs h.2
+  have := (mssSummarize xs).bounds
+  rw [maxSegmentSumClient_eq_ir11_summarize, ← mss_best_eq_ref]
+  rw [UInt64.toNat_ofNat_of_lt']
+  · omega
+  · unfold UInt64.size
+    omega
+
 end LeanNative.Admission
