@@ -64,6 +64,43 @@ def hasNoDupStr : List String → Bool
   | [] => true
   | x :: xs => !xs.contains x && hasNoDupStr xs
 
+/-- Tail of `NatCountdownSpec.loop`: zero-check, then `n' = n - 1` into continuation `k`. -/
+def countdownTail (c : LNIR0.Code) : Option LNIR0.Code :=
+  match c with
+  | .cases 0 [alt] dflt =>
+    match alt, dflt with
+    | .litAlt (.word .i64 w) (.ret 1),
+      some (.letLit 4 (.scalar .i64) (.word .i64 one)
+        (.letOp 6 (.scalar .i64) (.sub .i64) [0, 4] k)) =>
+      if w == 0#64 && one == 1#64 then some k else none
+    | _, _ => none
+  | _ => none
+
+/-- Post-specialization continuation of `NatCountdownSpec.jump?`: scalar lets, then
+`.jmp 0 [6, y]`. This is the LNIR slot, not an LLVM register name. -/
+def countdownJump (c : LNIR0.Code) : Bool :=
+  match c with
+  | .letLit x (.scalar s) (.word t _) k =>
+    decide (6 < x) && s == t && countdownJump k
+  | .letOp x (.scalar _) op xs k =>
+    decide (6 < x) && LeanNative.Transform.NatCountdownSpec.scalarOp op &&
+      xs.all LeanNative.Transform.NatCountdownSpec.scalarVar && countdownJump k
+  | .jmp 0 (6 :: y :: []) => LeanNative.Transform.NatCountdownSpec.scalarVar y
+  | _ => false
+
+/-- `NatCountdownSpec.loop` whose continuation jumps back to jp 0 with predecessor slot 6. -/
+def countdownLatchBody (c : LNIR0.Code) : Bool :=
+  match countdownTail c with
+  | some k => countdownJump k
+  | none => false
+
+/-- The `.jp` nested under `lean_native_rt_unbox` in `NatCountdownSpec.guarded`. -/
+def fastArmJoin (id : JoinPointId) (params : List LNIR0.Param) (body : LNIR0.Code) : Bool :=
+  id == 0 && countdownLatchBody body &&
+    match params with
+    | [⟨0, _, .scalar .i64, _⟩, ⟨1, _, .scalar .i64, _⟩] => true
+    | _ => false
+
 /-- Scoped join-point record identified by globally unique `uid` within one `LLVMFn`. -/
 structure JPInfo where
   uid          : Nat
@@ -99,6 +136,9 @@ structure LowerState where
   /-- `some uid` only while `drainDeferredJPs` elaborates that countdown join.
   The entry `.jmp 0 [3, 1]` runs earlier, with this field `none`. -/
   countdownUid : Option Nat := none
+  /-- UID allocated for the fast-arm `.jp` of a guarded countdown.
+  `none` until that join is registered. A fallback-arm `.jp 0` gets a later uid. -/
+  fastArmUid : Option Nat := none
   deriving Inhabited
 
 namespace LowerState
@@ -144,7 +184,10 @@ def registerJP (st : LowerState) (id : JoinPointId) (params : List LNIR0.Param)
     some { st with
       activeJps := nextActive
       allJps := st.allJps ++ [info]
-      nextJpUid := uid + 1 }
+      nextJpUid := uid + 1
+      fastArmUid :=
+        if st.armCountdown && st.fastArmUid.isNone && fastArmJoin id params body then some uid
+        else st.fastArmUid }
 
 def recordJump (st : LowerState) (id : JoinPointId) (predLbl : BlockLabel)
     (args : List VarId) : Option (BlockLabel × LowerState) := do
@@ -166,36 +209,6 @@ def recordJump (st : LowerState) (id : JoinPointId) (predLbl : BlockLabel)
 
 end LowerState
 
-/-- Tail of `NatCountdownSpec.loop`: zero-check, then `n' = n - 1` into continuation `k`. -/
-def countdownTail (c : LNIR0.Code) : Option LNIR0.Code :=
-  match c with
-  | .cases 0 [alt] dflt =>
-    match alt, dflt with
-    | .litAlt (.word .i64 w) (.ret 1),
-      some (.letLit 4 (.scalar .i64) (.word .i64 one)
-        (.letOp 6 (.scalar .i64) (.sub .i64) [0, 4] k)) =>
-      if w == 0#64 && one == 1#64 then some k else none
-    | _, _ => none
-  | _ => none
-
-/-- Post-specialization continuation of `NatCountdownSpec.jump?`: scalar lets, then
-`.jmp 0 [6, y]`. This is the LNIR slot, not an LLVM register name. -/
-def countdownJump (c : LNIR0.Code) : Bool :=
-  match c with
-  | .letLit x (.scalar s) (.word t _) k =>
-    decide (6 < x) && s == t && countdownJump k
-  | .letOp x (.scalar _) op xs k =>
-    decide (6 < x) && LeanNative.Transform.NatCountdownSpec.scalarOp op &&
-      xs.all LeanNative.Transform.NatCountdownSpec.scalarVar && countdownJump k
-  | .jmp 0 (6 :: y :: []) => LeanNative.Transform.NatCountdownSpec.scalarVar y
-  | _ => false
-
-/-- `NatCountdownSpec.loop` whose continuation jumps back to jp 0 with predecessor slot 6. -/
-def countdownLatchBody (c : LNIR0.Code) : Bool :=
-  match countdownTail c with
-  | some k => countdownJump k
-  | none => false
-
 /-- `NatCountdownSpec.guarded`: `is_scalar` test, unbox, jp 0 with entry `.jmp 0 [3, 1]`. -/
 def guardedCountdown (c : LNIR0.Code) : Bool :=
   match c with
@@ -213,9 +226,12 @@ def guardedCountdown (c : LNIR0.Code) : Bool :=
       args == [3, 1] && countdownLatchBody body
   | _ => false
 
-/-- `some uid` when `info` is the guarded countdown join being elaborated. -/
-def countdownWatch (arm : Bool) (info : JPInfo) : Option Nat :=
-  if arm && info.origId == 0 && countdownLatchBody info.body then some info.uid else none
+/-- `some uid` only when `info` is the fast-arm join recorded in `fast`.
+A fallback-arm `.jp 0` with the same latch body has a different uid. -/
+def countdownWatch (fast : Option Nat) (info : JPInfo) : Option Nat :=
+  match fast with
+  | some uid => if info.uid == uid then some uid else none
+  | none => none
 
 /-- Labels recorded on the recursive jmp while that join's body was elaborated.
 The entry edge is not among them: it is lowered before `countdownUid` is set. -/
@@ -1058,7 +1074,7 @@ def drainDeferredJPs (retTy : LLVMType) : Nat → Nat → LowerState → Option 
         varTys := info.capVars
         varOps := info.capOps
         activeJps := info.capActiveJps
-        countdownUid := countdownWatch st.armCountdown info }
+        countdownUid := countdownWatch st.fastArmUid info }
       for p in info.params do
         stBody := stBody.bindVar p.id p.ty (.reg (jpPhiReg info.uid p.id))
       let stAfter ← lowerCodeCFG retTy codeFuel (jpLabel info.uid) [] [] stBody info.body

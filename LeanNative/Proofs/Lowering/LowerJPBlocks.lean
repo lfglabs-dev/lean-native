@@ -775,7 +775,7 @@ def jpBodySt (st : LowerState) (info : JPInfo) : LowerState :=
       varTys := info.capVars
       varOps := info.capOps
       activeJps := info.capActiveJps
-      countdownUid := countdownWatch st.armCountdown info }
+      countdownUid := countdownWatch st.fastArmUid info }
 
 theorem jpParamsFold_pres (uid : Nat) :
     ∀ (ps : List Param) (s : LowerState),
@@ -810,7 +810,7 @@ theorem drain_step_wf {cl tp rt codeFuel} {st stAfter : LowerState} {info : JPIn
   have fp := jpParamsFold_pres info.uid info.params
     { st with allJps := st.allJps.map mark, varTys := info.capVars, varOps := info.capOps,
               activeJps := info.capActiveJps,
-              countdownUid := countdownWatch st.armCountdown info }
+              countdownUid := countdownWatch st.fastArmUid info }
   have htblB : JPTblOK cl tp (jpBodySt st info) := by
     refine ⟨?_, ?_⟩
     · show (jpBodySt st info).allJps.map (·.uid) = List.range (jpBodySt st info).nextJpUid
@@ -939,7 +939,7 @@ theorem drain_inv {cl tp rt codeFuel} :
             { st with
               allJps := List.map (fun j => if j.uid == info.uid then { j with elaborated := true } else j) st.allJps
               varTys := info.capVars, varOps := info.capOps, activeJps := info.capActiveJps
-              countdownUid := countdownWatch st.armCountdown info }
+              countdownUid := countdownWatch st.fastArmUid info }
             info.params = jpBodySt st info := rfl
       rw [hbodyEq] at hd
       cases hl : lowerCodeCFG rt codeFuel (jpLabel info.uid) [] [] (jpBodySt st info) info.body with
@@ -995,7 +995,7 @@ theorem drain_elaborates_of_false {cl tp rt codeFuel} :
             { st with
               allJps := List.map (fun j => if j.uid == picked.uid then { j with elaborated := true } else j) st.allJps
               varTys := picked.capVars, varOps := picked.capOps, activeJps := picked.capActiveJps
-              countdownUid := countdownWatch st.armCountdown picked }
+              countdownUid := countdownWatch st.fastArmUid picked }
             picked.params = jpBodySt st picked := rfl
       rw [hbodyEq] at hd
       cases hl : lowerCodeCFG rt codeFuel (jpLabel picked.uid) [] [] (jpBodySt st picked) picked.body with

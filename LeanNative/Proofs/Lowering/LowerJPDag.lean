@@ -80,7 +80,7 @@ theorem drain_mono_blocks_inc {cl tp rt codeFuel} :
             { st with
               allJps := List.map (fun j => if j.uid == info.uid then { j with elaborated := true } else j) st.allJps
               varTys := info.capVars, varOps := info.capOps, activeJps := info.capActiveJps
-              countdownUid := countdownWatch st.armCountdown info }
+              countdownUid := countdownWatch st.fastArmUid info }
             info.params = jpBodySt st info := rfl
       rw [hbodyEq] at hd
       cases hl : lowerCodeCFG rt codeFuel (jpLabel info.uid) [] [] (jpBodySt st info) info.body with
@@ -98,7 +98,7 @@ theorem drain_mono_blocks_inc {cl tp rt codeFuel} :
         have fp := jpParamsFold_pres info.uid info.params
           { st with allJps := st.allJps.map mark, varTys := info.capVars, varOps := info.capOps,
                     activeJps := info.capActiveJps,
-                    countdownUid := countdownWatch st.armCountdown info }
+                    countdownUid := countdownWatch st.fastArmUid info }
         have htblB : JPTblOK cl tp (jpBodySt st info) := by
           refine ⟨?_, ?_⟩
           · have e1 : (jpBodySt st info).allJps = st.allJps.map mark := fp.1
@@ -1036,7 +1036,13 @@ theorem jCode_sim (rt : LLVMType) (R : RunCall) (prog : ProgEnv) (fn : LLVMFn)
             { uid := uid, origId := id, params := ps, body := body,
               capVars := st.varTys, capOps := st.varOps, capActiveJps := nextAct }
           have hst1Eq : st1 =
-              { st with activeJps := nextAct, allJps := st.allJps ++ [info0], nextJpUid := uid + 1 } := by
+              { st with
+                activeJps := nextAct
+                allJps := st.allJps ++ [info0]
+                nextJpUid := uid + 1
+                fastArmUid :=
+                  if st.armCountdown && st.fastArmUid.isNone && fastArmJoin id ps body then some uid
+                  else st.fastArmUid } := by
             unfold LowerState.registerJP at hr
             simp only [hndPs, Bool.not_true, Bool.false_eq_true, ite_false, Option.some.injEq] at hr
             exact hr.symm
@@ -1139,7 +1145,7 @@ theorem jCode_sim (rt : LLVMType) (R : RunCall) (prog : ProgEnv) (fn : LLVMFn)
             have fpD := jpParamsFold_pres infoD.uid infoD.params
               { stD with allJps := stD.allJps.map markD, varTys := infoD.capVars,
                          varOps := infoD.capOps, activeJps := infoD.capActiveJps,
-                         countdownUid := countdownWatch stD.armCountdown infoD }
+                         countdownUid := countdownWatch stD.fastArmUid infoD }
             have htblBody : JPTblOK cl tp (jpBodySt stD infoD) := by
               refine ⟨?_, ?_⟩
               · have e1 : (jpBodySt stD infoD).allJps = stD.allJps.map markD := fpD.1
@@ -1524,7 +1530,7 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
                       { sA with
                         allJps := List.map (fun j => if j.uid == inf.uid then { j with elaborated := true } else j) sA.allJps
                         varTys := inf.capVars, varOps := inf.capOps, activeJps := inf.capActiveJps
-                        countdownUid := countdownWatch sA.armCountdown inf }
+                        countdownUid := countdownWatch sA.fastArmUid inf }
                       inf.params = jpBodySt sA inf := rfl
                   rw [hbEq] at hx
                   cases hlc : lowerCodeCFG (llvmTypeOfLNIR d.retTy) (f + 1) (jpLabel inf.uid) [] []

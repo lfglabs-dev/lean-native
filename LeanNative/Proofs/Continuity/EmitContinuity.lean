@@ -802,7 +802,7 @@ theorem drainDeferredJPs_sigSwap (cl : String → Bool) (tp : LNIRType → Bool)
           varTys := info.capVars
           varOps := info.capOps
           activeJps := info.capActiveJps
-          countdownUid := countdownWatch st.armCountdown info }
+          countdownUid := countdownWatch st.fastArmUid info }
       have hInvBase : SigSwapInv cl tp P L1 sBase := by
         refine ⟨hInv.1, hInv.2.1, ?_⟩
         intro j' hj'
