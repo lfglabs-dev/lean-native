@@ -1,10 +1,10 @@
 /-!
 # Steady-state Hot-Cone Benchmark Fixture (v2 identity)
 
-Same `hotStep` / `hotCone` / `runLoop` and the same 2,000,000-iteration
-semantics as `benchmarks/HotPolyBenchmark.lean` (`work_units = 2000000`,
-digest `10211761356198449153`). This fixture is a new benchmark identity:
-it does not replace the legacy whole-process gate.
+`hotStep`, `hotCone`, and `runLoop` are the same definitions as
+`benchmarks/HotPolyBenchmark.lean` (`work_units = 2000000`, digest
+`10211761356198449153`). This fixture is a new benchmark identity: it does
+not replace the legacy whole-process gate.
 
 Stdout is five fields:
 
@@ -13,12 +13,12 @@ Stdout is five fields:
 `steady_ns` is `IO.monoNanosNow` around `runLoop`. A closed
 `runLoop 2000000 1` is lifted by `lean -c` into `_init_l_main___closed__*`,
 so both clocks run after the loop and `steady_ns` collapses to a few dozen
-nanoseconds. `bound - bound` is also erased, and `@[noinline]` still specializes
-to `l_runLoop___redArg` and drops the clock. `Nat.ble bound bound` is not:
-it is true for every `Nat`, adds `0`, and keeps `l_runLoop(t0, 2000000, 1)`
-between the two `lean_io_mono_nanos_now` calls. The iteration count is still
-exactly 2,000,000. The printed fifth field is `0`. The harness replaces
-startup with `max(0, wall_ns - steady_ns)`.
+nanoseconds. `main` therefore adds `bump` once, before the call:
+`bump` is `1` only when `t0` equals a value one `Nat` cannot hold, else `0`.
+`lean -c` does not fold that test, so `l_runLoop` stays between the two
+`lean_io_mono_nanos_now` calls and the loop body is unchanged. The printed
+fifth field is `0`. The harness replaces startup with
+`max(0, wall_ns - steady_ns)`.
 
 `parseBenchStdout` (`LeanNative/Driver/Optimize.lean`) matches
 `w :: e :: d :: _`, so the two trailing fields are ignored by the legacy
@@ -35,20 +35,19 @@ def hotStep (x k : UInt64) : UInt64 :=
   let s := hotStep x k
   (s * 4) + (x - x)
 
-/-- `bound` is the start clock. `Nat.ble bound bound` is true, so `bump` is
-    `0` and each step matches the legacy `hotCone`. The `ble` test is what
-    stops `lean -c` from dropping `bound` and hoisting the loop. -/
-def runLoop (bound : Nat) : Nat → UInt64 → UInt64
+def runLoop : Nat → UInt64 → UInt64
   | 0, acc => acc
   | n + 1, acc =>
-    let bump := if bound.ble bound then 0 else 1
-    let next := hotCone (acc + (n + bump).toUInt64) 0x9E3779B97F4A7C15
-    runLoop bound n (acc ^^^ next)
+    let next := hotCone (acc + n.toUInt64) 0x9E3779B97F4A7C15
+    runLoop n (acc ^^^ next)
 
 def main : IO Unit := do
   let t0 ← IO.monoNanosNow
-  let iters : Nat := 2000000
-  let digest := runLoop t0 iters 1
+  -- One `Nat` cannot hold 10^20, so `bump` is `0`. The test is not a closed
+  -- constant, which stops `lean -c` from hoisting `runLoop`.
+  let bump : Nat := if t0 == 100000000000000000000 then 1 else 0
+  let iters : Nat := 2000000 + bump
+  let digest := runLoop iters 1
   if digest == digest then
     let t1 ← IO.monoNanosNow
     let errCount : Nat := if digest == 0 then 1 else 0

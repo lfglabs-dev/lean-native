@@ -4,10 +4,10 @@
   "name": "Steady-state hot-cone numeric loop (hotStep/hotCone, startup split)",
   "domain": "numeric",
   "status": "active",
-  "description": "Second identity for the canonical hot cone. `hotStep`, `hotCone`, and `runLoop` match `benchmarks/HotPolyBenchmark.lean` (2,000,000 iterations, digest 10211761356198449153). `runLoop` takes the start clock and adds 0 via `Nat.ble`, so `lean -c` cannot hoist the loop out of the timed window. The fixture prints `<work_units> <error_count> <digest> <steady_ns> 0`. The harness sets `startup_ns = max(0, wall_ns - steady_ns)` and gates on steady-state nanoseconds only. Whole-process wall time and that startup are reported separately and never substituted. Each of the N >= 11 rounds runs one A/A pair and one alternating A/B pair. Reference and candidate are both `-O2` with `--lto=off` (`lake-llvm` vs `hybrid`). This record does not replace `WL-NUM-HOTPOLY` and does not authorize a `BENCH-*` receipt until a measured run is committed.",
+  "description": "Second identity for the canonical hot cone. `hotStep`, `hotCone`, and `runLoop` match `benchmarks/HotPolyBenchmark.lean` (2,000,000 iterations, digest 10211761356198449153). `main` adds a clock-dependent `bump` of 0 before `runLoop`, so `lean -c` cannot hoist the loop out of the timed window. The fixture prints `<work_units> <error_count> <digest> <steady_ns> 0`. The harness sets `startup_ns = max(0, wall_ns - steady_ns)` and gates on steady-state nanoseconds only. Whole-process wall time and that startup are reported separately and never substituted. Each of the N >= 11 rounds runs one A/A pair and one alternating A/B pair. Reference and candidate are both `-O2` with `--lto=off` (`lake-llvm` vs `hybrid`). This record does not replace `WL-NUM-HOTPOLY` and does not authorize a `BENCH-*` receipt until a measured run is committed.",
   "inputs": {
     "source": "benchmarks/HotPolySteadyStateBenchmark.lean",
-    "generator": "deterministic constant seed acc=1, k=0x9E3779B97F4A7C15, iters=2000000; runLoop bound is IO.monoNanosNow and Nat.ble bound bound adds 0; harness startup_ns = max(0, wall_ns - steady_ns)",
+    "generator": "deterministic constant seed acc=1, k=0x9E3779B97F4A7C15, iters=2000000; main adds clock-dependent bump 0 before runLoop; harness startup_ns = max(0, wall_ns - steady_ns)",
     "pinned": false
   },
   "protocol": {
