@@ -329,13 +329,15 @@ def withinBudget (c budget : Counts) : Bool :=
 
 /-- Upper bound on the optimized sites reachable from the stage entry points. -/
 def reachableBudget : Counts :=
-  { alloc := 32, inc := 26, dec := 62, box := 17, closure := 2, apply := 3 }
+  { alloc := 29, inc := 26, dec := 61, box := 15, closure := 2, apply := 3 }
 
 /-- Upper bounds on the optimized loop and tree bodies. Inlining moves the constructor sites of
-    `mkFlag` (two branches), `mkPair` (two boxes and the pair) and `mkCell` into the loops. -/
+    `mkFlag` (two branches) and `mkCell` into the loops. The pair stage allocates nothing: the
+    forwarded copies of `mkPair` are unboxed by the second unboxing round, so its budget pins the
+    elimination of every allocation and box. -/
 def declBudgets : List (String × Counts) := [
   ("l_stageFlag", { alloc := 2, dec := 3 }),
-  ("l_stagePair", { alloc := 3, dec := 3, box := 2 }),
+  ("l_stagePair", { alloc := 0, dec := 2, box := 0 }),
   ("l_stageCell", { alloc := 1, dec := 3 }),
   ("l_bumpTree", { alloc := 1, inc := 2, dec := 1 })]
 
