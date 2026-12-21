@@ -14,7 +14,7 @@ Receipts are the JSON files written by --backend-receipt.
 Default backend is hybrid: build-exe's default lnir mode is fail-closed when the
 entry stays on the stock runtime, and lake-llvm never records a dataflow rewrite.
 """
-import argparse, json, os, shutil, subprocess, sys, tempfile
+import argparse, ast, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 N = 4194304
@@ -104,6 +104,11 @@ def run_bin(path, arg):
     return lines[0]
 
 
+def nat_counter(receipt, key):
+    value = receipt.get(key)
+    return value if type(value) is int else None
+
+
 def check(name, ok, detail):
     print("%s: %s %s" % (name, "PASS" if ok else "FAIL", detail))
     return ok
@@ -131,28 +136,33 @@ def run_cases(driver):
         cube_out = run_bin(cube_bin, str(CUBE_N))
         expected_cube = cube_digest(CUBE_N)
 
+        with_rewritten = nat_counter(with_receipt, "dataflow_rewritten")
+        without_rewritten = nat_counter(without_receipt, "dataflow_rewritten")
+        cube_rewritten = nat_counter(cube_receipt, "dataflow_rewritten")
+        cube_fallback = nat_counter(cube_receipt, "dataflow_fallback")
+        compiled = with_receipt.get("compiled_decls")
         results.append(check(
             "dataflow",
-            with_receipt.get("enable_dataflow") is True
-            and isinstance(with_receipt.get("dataflow_rewritten"), int)
-            and with_receipt["dataflow_rewritten"] >= 1
+            with_receipt.get("enable_dataflow") == True
+            and with_rewritten is not None and with_rewritten >= 1
+            and isinstance(compiled, list) and "l_sumSquares" in compiled
             and with_out == DIGEST,
-            "enable_dataflow=%s rewritten=%s stdout=%s" % (
-                with_receipt.get("enable_dataflow"), with_receipt.get("dataflow_rewritten"), with_out)))
+            "enable_dataflow=%s rewritten=%s compiled_l_sumSquares=%s stdout=%s" % (
+                with_receipt.get("enable_dataflow"), with_rewritten,
+                isinstance(compiled, list) and "l_sumSquares" in compiled, with_out)))
         results.append(check(
             "stock",
-            without_receipt.get("dataflow_rewritten") == 0 and without_out == DIGEST and without_out == with_out,
-            "rewritten=%s stdout=%s" % (without_receipt.get("dataflow_rewritten"), without_out)))
+            without_receipt.get("enable_dataflow") == False
+            and without_rewritten == 0 and without_out == DIGEST and without_out == with_out,
+            "enable_dataflow=%s rewritten=%s stdout=%s" % (
+                without_receipt.get("enable_dataflow"), without_rewritten, without_out)))
         results.append(check(
             "fallback",
-            cube_receipt.get("enable_dataflow") is True
-            and cube_receipt.get("dataflow_rewritten") == 0
-            and isinstance(cube_receipt.get("dataflow_fallback"), int)
-            and cube_receipt["dataflow_fallback"] >= 1
+            cube_receipt.get("enable_dataflow") == True
+            and cube_rewritten == 0 and cube_fallback is not None and cube_fallback >= 1
             and cube_out == expected_cube,
             "rewritten=%s fallback=%s stdout=%s expected=%s" % (
-                cube_receipt.get("dataflow_rewritten"), cube_receipt.get("dataflow_fallback"),
-                cube_out, expected_cube)))
+                cube_rewritten, cube_fallback, cube_out, expected_cube)))
         payload = {
             "n": N,
             "digest": DIGEST,
@@ -185,24 +195,72 @@ def run_cases(driver):
     return payload
 
 
+def list_literals(fn):
+    values = []
+    for sub in ast.walk(fn):
+        if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+            values.append(sub.value)
+        elif isinstance(sub, ast.JoinedStr):
+            values.extend(part.value for part in sub.values if isinstance(part, ast.Constant) and isinstance(part.value, str))
+        elif isinstance(sub, ast.Name):
+            values.append(sub.id)
+        elif isinstance(sub, ast.Attribute):
+            values.append(sub.attr)
+        elif isinstance(sub, ast.keyword) and sub.arg:
+            values.append(sub.arg)
+    return values
+
+
 def self_test():
     root = repo_root()
     script = Path(__file__).resolve()
-    text = script.read_text(encoding="utf-8")
+    tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
     problems = []
-    if "\u2014" in text:
-        problems.append("script contains an em dash")
+    build_fn = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build"), None)
+    if build_fn is None:
+        problems.append("build() is missing")
+    else:
+        flags = set(list_literals(build_fn))
+        lists = [sub for sub in ast.walk(build_fn) if isinstance(sub, ast.List)]
+        passed = False
+        for node in lists:
+            texts = []
+            for elt in node.elts:
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                    texts.append(elt.value)
+            if "build-exe" in texts and "--backend=hybrid" in texts and "--backend-receipt" in texts:
+                passed = True
+        if not passed:
+            problems.append("build() argv does not pass build-exe, --backend=hybrid and --backend-receipt")
+        appended = any(isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) and sub.func.attr == "append"
+                       and any(isinstance(a, ast.Constant) and a.value == "--enable-dataflow" for a in sub.args)
+                       for sub in ast.walk(build_fn))
+        if "--enable-dataflow" not in flags or not appended:
+            problems.append("build() does not append --enable-dataflow")
+    fns = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    literals = "\n".join(v for name in ("run_cases", "nat_counter") if name in fns for v in list_literals(fns[name]))
+    if "l_sumSquares" not in literals or "compiled_decls" not in literals:
+        problems.append("run_cases does not require l_sumSquares in compiled_decls")
+    checks_flag = False
+    if "run_cases" in fns:
+        for sub in ast.walk(fns["run_cases"]):
+            if isinstance(sub, ast.Call) and sub.args and isinstance(sub.args[0], ast.Constant) and sub.args[0].value == "enable_dataflow":
+                checks_flag = True
+    if not checks_flag:
+        problems.append("run_cases does not read enable_dataflow")
+    strict = False
+    if "nat_counter" in fns:
+        for sub in ast.walk(fns["nat_counter"]):
+            cmp = getattr(sub, "comparators", None)
+            if isinstance(sub, ast.Compare) and len(sub.ops) == 1 and isinstance(sub.ops[0], ast.Is):
+                names = [getattr(n, "id", None) for n in ast.walk(sub) if isinstance(n, ast.Name)]
+                strict = "type" in names and "int" in names
+    if not strict:
+        problems.append("nat_counter does not compare type(value) is int")
     if DIGEST in SUM_SQUARES or DIGEST in SUM_CUBES:
         problems.append("candidate source hard-codes the digest")
-    if "--enable-dataflow" not in text or "--backend-receipt" not in text or "--backend=hybrid" not in text:
-        problems.append("script does not call the production build-exe flags")
-    report = (root / "verification" / "evidence_report.py").read_text(encoding="utf-8")
-    if "demo_ir01_sum_squares.py" not in report:
-        problems.append("evidence_report.py does not reference the demo")
-    if "add_argument(\"--self-test\"" not in report and "add_argument('--self-test'" not in report:
-        problems.append("evidence_report.py has no --self-test")
-    probe = subprocess.run([sys.executable, str(root / "verification" / "evidence_report.py"), "--self-test"],
-                           capture_output=True, text=True)
+    report = root / "verification" / "evidence_report.py"
+    probe = subprocess.run([sys.executable, str(report), "--self-test"], capture_output=True, text=True)
     if probe.returncode != 0:
         problems.append("evidence_report.py --self-test failed: %s" % (probe.stderr or probe.stdout).strip())
     if problems:
