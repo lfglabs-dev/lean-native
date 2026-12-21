@@ -129,8 +129,36 @@ def receipt_facts(path):
             "sha256": hashlib.sha256(raw).hexdigest(), "untimed_note": "no timing" in text.lower()}
 
 
+MUTATING = {
+    "commit", "push", "rebase", "reset", "checkout", "switch", "merge", "am", "apply", "clean",
+    "stash", "add", "rm", "mv", "restore", "init", "clone", "fetch", "pull", "filter-branch",
+}
+SHELL_ATTR = {"system", "popen", "check_call", "check_output", "getoutput", "getstatusoutput"}
+
+
+def call_name(node):
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    if isinstance(func, ast.Name):
+        return func.id
+    return ""
+
+
+def const_str(node):
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def argv_of(call):
+    if not call.args:
+        return []
+    elt = call.args[0]
+    parts = elt.elts if isinstance(elt, (ast.List, ast.Tuple)) else [elt]
+    return [const_str(p) for p in parts]
+
+
 def forbidden_ops(path, skip):
-    """Command literals and shell calls outside `skip`. Read-only `git()` is allowed."""
+    """Mutating command literals and shell calls outside `skip`. Read-only `git()` is allowed."""
     tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
     found = []
     for node in tree.body:
@@ -138,12 +166,19 @@ def forbidden_ops(path, skip):
             continue
         for sub in ast.walk(node):
             if isinstance(sub, ast.Call):
-                func = sub.func
-                name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
-                if name == "system":
-                    found.append("%s:%s calls os.system" % (path, node.name))
-            elif isinstance(sub, ast.Constant) and isinstance(sub.value, str) and "build-exe" in sub.value:
-                found.append("%s:%s mentions build-exe" % (path, node.name))
+                name = call_name(sub)
+                argv = argv_of(sub)
+                if name in SHELL_ATTR or name == "Popen":
+                    found.append("%s:%s calls %s" % (path, node.name, name))
+                elif name in ("run", "call") and argv and argv[0] == "git" and any(a in MUTATING for a in argv[1:] if a):
+                    found.append("%s:%s runs mutating git" % (path, node.name))
+                elif name in ("run", "call") and any(a == "build-exe" for a in argv if a):
+                    found.append("%s:%s runs build-exe" % (path, node.name))
+            text = const_str(sub)
+            if text and ("build-exe" in text or text.startswith("git commit") or text.startswith("git push")
+                         or text.startswith("git rebase") or text.startswith("git reset")
+                         or text.startswith("git checkout")):
+                found.append("%s:%s mentions a mutating command" % (path, node.name))
     return found
 
 
@@ -270,22 +305,23 @@ def main():
                ["ASM-01", "ASM-02", "ASM-03", "ASM-05"],
                {"status": "recorded", "evidence_ref": a.receipt, "runs": facts["runs"]} if valid_runs else
                {"status": "not-run", **({"evidence_ref": a.receipt} if facts else {})},
-               "measured" if valid_runs else "unknown", "checked component", rec_drift),
-          claim(rev_lane, "IR01-sum-squares-demo",
-                "Separate untimed linked-execution demo for unchanged sumSquares; not run by this report",
-                IR01_DEMO, short,
-                "python3 " + IR01_DEMO,
-                ["not executed here", "CheckedSoundness covers tryCheckedDataflow on one declaration only",
-                 "no theorem covers wireCheckedDataflowModule, name pairing, codegen, or linking",
-                 "PLAN IR-01 exit is not closed by naming this demo"],
-                {"status": "not-run", "evidence_ref": IR01_DEMO},
-                "unknown", "checked component", "demo is untimed and does not close the IR-01 exit"),
-          claim(rev_lane, "COST-authorized-timing", "What the run cost: latency, RSS, allocations, compile overhead",
+                "measured" if valid_runs else "unknown", "checked component", rec_drift)]
+    if blob(root, full, IR01_DEMO) is not None:
+        c.append(claim(rev_lane, "IR01-sum-squares-demo",
+                       "Separate untimed linked-execution demo for unchanged sumSquares; not run by this report",
+                       IR01_DEMO, short,
+                       "python3 " + IR01_DEMO,
+                       ["not executed here", "CheckedSoundness covers tryCheckedDataflow on one declaration only",
+                        "no theorem covers wireCheckedDataflowModule, name pairing, codegen, or linking",
+                        "PLAN IR-01 exit is not closed by naming this demo"],
+                       {"status": "not-run", "evidence_ref": IR01_DEMO},
+                       "unknown", "checked component", "demo is untimed and does not close the IR-01 exit"))
+    c.append(claim(rev_lane, "COST-authorized-timing", "What the run cost: latency, RSS, allocations, compile overhead",
                a.receipt if untimed else None, short, "none - no authorized measurement at this revision",
                ["timing gates held; no benchmark gate ran"],
                {"status": "recorded" if untimed else "not-run", "evidence_ref": a.receipt if untimed else None,
                 "note": "receipt states no timing and no benchmark gate ran" if untimed else None}, "unknown",
-               "research objective", rec_drift or "no measurement")]
+                "research objective", rec_drift or "no measurement"))
     for cid, what, pat, derived in (("README-purekernel-count", "pure-kernel theorems",
                                      r"`?([\d][\d,]*)`?\s+(?:`?pureKernelTheorems`?|pure-kernel theorems)", thms),
                                     ("README-lnir0-constructor-count", "LNIR0 constructors",

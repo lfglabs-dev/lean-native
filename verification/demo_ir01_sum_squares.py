@@ -143,7 +143,7 @@ def run_cases(driver):
         compiled = with_receipt.get("compiled_decls")
         results.append(check(
             "dataflow",
-            with_receipt.get("enable_dataflow") == True
+            with_receipt.get("enable_dataflow") is True
             and with_rewritten is not None and with_rewritten >= 1
             and isinstance(compiled, list) and "l_sumSquares" in compiled
             and with_out == DIGEST,
@@ -152,13 +152,13 @@ def run_cases(driver):
                 isinstance(compiled, list) and "l_sumSquares" in compiled, with_out)))
         results.append(check(
             "stock",
-            without_receipt.get("enable_dataflow") == False
+            without_receipt.get("enable_dataflow") is False
             and without_rewritten == 0 and without_out == DIGEST and without_out == with_out,
             "enable_dataflow=%s rewritten=%s stdout=%s" % (
                 without_receipt.get("enable_dataflow"), without_rewritten, without_out)))
         results.append(check(
             "fallback",
-            cube_receipt.get("enable_dataflow") == True
+            cube_receipt.get("enable_dataflow") is True
             and cube_rewritten == 0 and cube_fallback is not None and cube_fallback >= 1
             and cube_out == expected_cube,
             "rewritten=%s fallback=%s stdout=%s expected=%s" % (
@@ -238,25 +238,25 @@ def self_test():
         if "--enable-dataflow" not in flags or not appended:
             problems.append("build() does not append --enable-dataflow")
     fns = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
-    literals = "\n".join(v for name in ("run_cases", "nat_counter") if name in fns for v in list_literals(fns[name]))
+    others = [n for name, n in fns.items() if name != "self_test"]
+    literals = "\n".join(v for n in others for v in list_literals(n))
     if "l_sumSquares" not in literals or "compiled_decls" not in literals:
-        problems.append("run_cases does not require l_sumSquares in compiled_decls")
-    checks_flag = False
-    if "run_cases" in fns:
-        for sub in ast.walk(fns["run_cases"]):
-            if isinstance(sub, ast.Call) and sub.args and isinstance(sub.args[0], ast.Constant) and sub.args[0].value == "enable_dataflow":
-                checks_flag = True
+        problems.append("checks do not require l_sumSquares in compiled_decls")
+    checks_flag = any(
+        isinstance(sub, ast.Call) and sub.args and isinstance(sub.args[0], ast.Constant)
+        and sub.args[0].value == "enable_dataflow"
+        for n in others for sub in ast.walk(n))
     if not checks_flag:
-        problems.append("run_cases does not read enable_dataflow")
+        problems.append("checks do not read enable_dataflow")
     strict = False
-    if "nat_counter" in fns:
-        for sub in ast.walk(fns["nat_counter"]):
-            cmp = getattr(sub, "comparators", None)
+    for n in others:
+        for sub in ast.walk(n):
             if isinstance(sub, ast.Compare) and len(sub.ops) == 1 and isinstance(sub.ops[0], ast.Is):
-                names = [getattr(n, "id", None) for n in ast.walk(sub) if isinstance(n, ast.Name)]
-                strict = "type" in names and "int" in names
+                names = [getattr(part, "id", None) for part in ast.walk(sub) if isinstance(part, ast.Name)]
+                if "type" in names and "int" in names:
+                    strict = True
     if not strict:
-        problems.append("nat_counter does not compare type(value) is int")
+        problems.append("counter checks do not compare type(value) is int")
     if DIGEST in SUM_SQUARES or DIGEST in SUM_CUBES:
         problems.append("candidate source hard-codes the digest")
     report = root / "verification" / "evidence_report.py"
