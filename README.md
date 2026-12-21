@@ -61,7 +61,7 @@ flowchart TD
     Mono["Elaborated Expr & LCNF (.mono -> .impure; standalone PerceusCert proofs)"]
     DF["G10 Semantic Dataflow IR (LeanNative.Dataflow: map/reduce/scan/GEMM/DAG)"]
     Gate["Kernel Legality Checkers (checkScheduleLegal, CongruenceDag, AiPcc)"]
-    LNIR["LNIR0 Core ANF IR (13 constructors, ~110-LOC OmniEval, 4 static passes)"]
+    LNIR["LNIR0 Core ANF IR (13 constructors, ~110-LOC OmniEval, 10-stage default pipeline)"]
     Par["Multicore CPU Chunks (standalone pthread/OpenMP receipts; BuildExe wiring in Wave v5)"]
     GPUBridge["Dataflow.GPUBridge VectorPlan (Metal universal proof + per-input CUDA/SPIR-V/AMDGPU TV)"]
     LLVM["Verified LLVMAst (ppModuleFast @[csimp] 1.161x + fail-closed parseModule roundtrip)"]
@@ -115,7 +115,7 @@ Building `lean-native` itself uses `turbo-lean` on top of Lake (or stock `lake`)
 
 ## What Actually Runs, What Is Proved, What Is Assumed
 
-This snapshot covers `main` at `8d8d054` (Lean `v4.36.0`), including 26 campaign PRs through #332, #330 and #331. Benchmark numbers below belong to the revisions that were measured.
+This snapshot covers `main` at `8d8d054` (Lean `v4.36.0`), including the 26 non-CI PRs merged in `66fc9764..8d8d054` through #332, #330 and #331 (#333 is CI infrastructure). Benchmark numbers below belong to the revisions that were measured.
 
 | Layer | What runs on `main` | What is proved or checked | What remains assumed / open |
 | :--- | :--- | :--- | :--- |
@@ -128,10 +128,10 @@ This snapshot covers `main` at `8d8d054` (Lean `v4.36.0`), including 26 campaign
 
 ### Benchmark evidence by revision
 
-- **AllocRcBench:** `l_stagePair`, `l_stageCell` and `l_stageFlag` each have `0` allocations on `main`. The single-shot 8-vCPU `boat:large` run at `6ccff76` recorded `53.12 ms` ref vs `39.23 ms` opt (`+26.1%` A/B speedup). With `aa_spread = 131`, the gain of 261 permille missed the required 262 by 1 permille: `gate_passed = false`.
-- **HotPoly v2:** At `aaf522f`, a dedicated Ryzen 9 9950X run at `-O2 --lto=off` recorded `1.137 ms` ref vs `1.231 ms` opt (`ab_gain_permille = 0`). Clang 23 unrolled the loop 4x and `LoopStrengthReduce` added induction work (`13/12`). #331 fixed that regression by disabling unrolling only on the scalar fast-arm latch. The earlier negative result stands; the fix is not a profitability pass.
+- **AllocRcBench:** `l_stagePair`, `l_stageCell` and `l_stageFlag` each have `0` static `.alloc` sites on `main` (pinned by `AllocRcBenchTests`). The single-shot 8-vCPU `boat:large` run at `6ccff76` recorded `53.12 ms` ref vs `39.23 ms` opt (`+26.1%` A/B speedup). With `aa_spread = 131`, the gain of 261 permille missed the required 262 by 1 permille: `gate_passed = false`.
+- **HotPoly v2:** At `aaf522f`, a 4-vCPU lean.ci VM on AMD Ryzen 9 9950X at `-O2 --lto=off` recorded `1.137 ms` ref vs `1.231 ms` opt (`ab_gain_permille = 0`). Clang 23 unrolled the loop 4x and `LoopStrengthReduce` added induction work (`13/12`). #331 fixed that regression by disabling unrolling only on the scalar fast-arm latch. The earlier negative result stands; the fix is not a profitability pass.
 - **Stage C2 `WL-PAR-SUMSQ` (#323):** All `64/64` digests matched, but Clang `-O3` reduced the worker loop to a closed form (`equal_work_loop_scaling = false`).
-- **Stage C2 `WL-PAR-MIXSUM` (#330):** The equal-work SplitMix64 run at `dd671fa` on 16-vCPU `boat:xlarge` passed Gate A (disassembly), Gate B (`ratio = 0.9908`) and Gate C (`2,816/2,816` exact digests). Speedup was `9.65x` at `W = 16`, but `1.695x` at `W = 2`. Derived Gate D: **FAIL**, short of `1.70x` by `0.0047x` before rounding.
+- **Stage C2 `WL-PAR-MIXSUM` (#330):** The equal-work SplitMix64 run at `dd671fa` on a 16-vCPU Boat VM (`box-node-eb28aa4cc0eae889`) passed Gate A (disassembly), Gate B (`ratio = 0.9908`) and Gate C (`2,816/2,816` exact digests). Speedup was `9.65x` at `W = 16`, but `1.695x` at `W = 2`. Derived Gate D: **FAIL**, short of `1.70x` by `0.0047x` before rounding.
 
 Reproduce a machine-readable JSON + Markdown evidence report from any pinned revision (without modifying the repo):
 
