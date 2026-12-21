@@ -2725,16 +2725,21 @@ def csimpRootViolations (roots : List Name) : CoreM (List String) := do
     out := s!"cone audit rejected {coneVs.length} reachable constant(s): {renderConeViolations coneVs}" :: out
   return out.reverse
 
-/-- `@[csimp]` theorems defined in `mod` that are absent from `registered`. An unregistered
-`@[csimp]` theorem would feed the compiler without being audited. -/
+/-- Globally tagged `@[csimp]` theorems defined in `mod` that are absent from `registered`.
+`Compiler.CSimp.ext.getState` does not see `local` or `scoped` `csimp` attributes from an importing
+module, so this check covers only plain global `@[csimp]` theorems. The three frozen kernels use
+that form. An unregistered globally tagged `@[csimp]` theorem would feed the compiler without
+being audited. -/
 def unregisteredCsimp (env : Environment) (mod : Name) (registered : List Name) : List Name :=
   (Compiler.CSimp.ext.getState env).thmNames.toList.filter fun n =>
     moduleOf? env n == some mod && !registered.contains n
 
 /-- `#verify_lean_native_axioms for M` audits the `dogfoodCsimpTheorems` registered for the
 imported module `M`. It fails closed when `M` is not imported, when nothing is registered for it,
-when a registered theorem is defined elsewhere, when `M` defines a `@[csimp]` theorem that is not
-registered, and on any `csimpRootViolations`. -/
+when a registered theorem is defined elsewhere, when `M` defines a globally tagged `@[csimp]`
+theorem that is not registered, and on any `csimpRootViolations`. `local` and `scoped` `csimp`
+attributes are not visible in `Compiler.CSimp.ext.getState` from an importing module, so they are
+outside this check; the three frozen kernels use plain global `@[csimp]`. -/
 elab "#verify_lean_native_axioms " "for " mod:ident : command => do
   let env ← getEnv
   let modName := mod.getId

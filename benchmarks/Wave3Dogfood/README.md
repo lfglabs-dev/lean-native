@@ -55,7 +55,9 @@ theorems registered for `M` in `LeanNative.Proofs.dogfoodCsimpTheorems`. It fail
 registered theorem is missing, is not a theorem, is not tagged `@[csimp]`, is defined in another
 module, depends on anything outside `[propext, Classical.choice, Quot.sound]`, or reaches an
 unsafe, partial or axiom-grade constant in the executable cone walk. It also fails when `M`
-defines a `@[csimp]` theorem that is not registered. Seven theorems are registered: the four
+defines a globally tagged `@[csimp]` theorem that is not registered. `unregisteredCsimp` reads
+`Compiler.CSimp.ext.getState`, which does not see `local` or `scoped` `csimp` attributes from an
+importing module; the three frozen kernels use plain global `@[csimp]`. Seven theorems are registered: the four
 headline ones (`xxh64Slice_csimp`, `scanJsonQuote_csimp`, `indexJsonObject_csimp`,
 `sdfRoundedRect16_csimp`) and the three other `@[csimp]` theorems of `Xxh64Slice.lean`
 (`xxh64SliceShipped_csimp`, `xxh64SliceRef_csimp`, `readWord64LE_csimp`), which feed the compiler
