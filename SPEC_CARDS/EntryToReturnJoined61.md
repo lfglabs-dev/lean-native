@@ -1,6 +1,6 @@
 # Entry-to-Return Joined61 (Lane A)
 
-**Base:** `lfglabs-dev/lean-native` `origin/main` at `4557f22d813173b1745b8269c2058e6d6486f1b3` (originally replayed on `854867b9e9ff3d52f8540d691e843a9bfea72784`).
+**Base:** `lfglabs-dev/lean-native` `origin/main` at `dcfe544c380aaedbf3b5b1a58c6fe8c7c63a61d9` (originally replayed on `854867b9e9ff3d52f8540d691e843a9bfea72784`).
 
 **Covered files:** `LeanNative/EntryToReturn/Joined61Spec.lean` (model and statements),
 `LeanNative/EntryToReturn/Joined61Proofs.lean` (kernel proofs), root module
@@ -8,15 +8,18 @@
 
 **Provenance:** the promoted spec differs from the independently replayed campaign source
 (SHA256 `b56f557e4056ea11a9d8edf1c35ace81bfcc3c4321d994bc78611f380134f4c4`) by exactly one line:
-`PrivateReversible` now states `failed.log = initial.log` instead of `False`, which removes the
-vacuity of the `StockAllowed`/`PrivateReversible` clause of `FailureProp`. The promoted proofs file
+`PrivateReversible` now states `failed.log = initial.log` instead of `False`, making the
+`¬ StockAllowed` rejection clause of `FailureProp` nontrivial (while `StockAllowed → PrivateReversible`
+remains true by definition). The promoted proofs file
 differs from its campaign source
 (SHA256 `7168df068dc1d252bbc59d54fa7e5020840acd6234f621245aec0a444581cc26`) by the import line
 (`import Joined61Spec` became `import LeanNative.EntryToReturn.Joined61Spec`), by five helper
 declarations (`consOk`, `nilOk`, `condOk`, `logs_grow`, `path_log`) moved above `FailureSite`, by
 the repaired `failure_of_site` and `late_proved` scripts, and by the inlining of four audit-trivial
-helpers (`Path.ends`, `terminal_unique`, `Seg.done`, `app_eq`) at their call sites. No statement of
-the 18 `*_proved` theorems changed, and no axiom, `sorry` or linter option was introduced.
+helpers (`Path.ends`, `terminal_unique`, `Seg.done`, `app_eq`) at their call sites. All 18
+`*_proved` theorem headers remain unchanged, while `failure_proved`, `late_proved`, and
+`freeze_prop_proved` now discharge the strengthened `FailureProp` obligation; no axiom, `sorry` or
+linter option was introduced.
 Independent replay receipt:
 `artifacts/roadmap-dec19/campaign/lanea-independent-replay-receipt.md`.
 
