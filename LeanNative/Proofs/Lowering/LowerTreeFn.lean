@@ -121,7 +121,8 @@ theorem tree_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h Q
       | zero => simp [lowerCodeCFG] at hst1
       | succ f =>
         dsimp only at hl
-        simp only [drain_nil _ _ _ _ hj0, attach_nil _ hj0, Option.some.injEq, Prod.mk.injEq] at hl
+        simp only [drain_nil _ _ _ _ hj0, attach_nil _ hj0, hj0, latchPreds_nil,
+          applyLatchMarks_nil, Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨rfl, rfl⟩ := hl
         have hF : FnHas _ st1.blocks := fnHas_of_nodup hnd
         obtain ⟨blk, lv, mem', v, ty, b1, b2, -, b4, b5, b6, b7, b8, b9⟩ :=

@@ -91,7 +91,8 @@ theorem obj_decl_sim {localSigs ext fuel d fn exts vals args env prog h Q} {orac
       | zero => simp [lowerCodeCFG] at hst1
       | succ f =>
         dsimp only at hl
-        simp only [drain_nil _ _ _ _ hj0, attach_nil _ hj0, Option.some.injEq, Prod.mk.injEq] at hl
+        simp only [drain_nil _ _ _ _ hj0, attach_nil _ hj0, hj0, latchPreds_nil,
+          applyLatchMarks_nil, Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨rfl, rfl⟩ := hl
         rw [h4] at hbl
         refine ⟨{ label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },

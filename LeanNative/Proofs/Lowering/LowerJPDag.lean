@@ -1295,6 +1295,111 @@ theorem jCode_sim (rt : LLVMType) (R : RunCall) (prog : ProgEnv) (fn : LLVMFn)
 
 /-- **Declaration-level simulation for `jCode`** (`lowerDeclToFn` with `drainDeferredJPs` and
     `attachJPPhis`, with `LabelsNodup` discharged automatically). -/
+private theorem find?_mark (preds : List BlockLabel) (blocks : List LLVMBlock) (lbl : BlockLabel) :
+    (blocks.map (markOne preds)).find? (fun b => b.label == lbl) =
+      (blocks.find? (fun b => b.label == lbl)).map (markOne preds) := by
+  induction blocks with
+  | nil => rfl
+  | cons b bs ih =>
+    simp only [List.map_cons, List.find?_cons]
+    rw [markOne_label]
+    split
+    · rfl
+    · exact ih
+
+/-- `markOne` either keeps the terminator or rewrites one unconditional `br` into `brNoUnroll`. -/
+private theorem markOne_term_cases (preds : List BlockLabel) (b : LLVMBlock) :
+    (markOne preds b).term = b.term ∨
+      ∃ lbl, b.term = .br lbl ∧ (markOne preds b).term = .brNoUnroll lbl := by
+  unfold markOne
+  split
+  · cases hb : b.term with
+    | br lbl =>
+      refine Or.inr ⟨lbl, rfl, ?_⟩
+      simp
+    | brNoUnroll _ =>
+      apply Or.inl
+      simp [hb]
+    | condBr _ _ _ =>
+      apply Or.inl
+      simp [hb]
+    | switch _ _ _ _ =>
+      apply Or.inl
+      simp [hb]
+    | ret _ =>
+      apply Or.inl
+      simp [hb]
+    | unreachable =>
+      apply Or.inl
+      simp [hb]
+  · exact Or.inl rfl
+
+/-- Execution ignores `br` versus `brNoUnroll`. Marking a latch does not change `execBlockBy`. -/
+private theorem execBlockBy_mark (R : RunCall) (preds : List BlockLabel) (fn : LLVMFn) :
+    ∀ fuel st b,
+      execBlockBy R { fn with blocks := fn.blocks.map (markOne preds) } fuel st (markOne preds b) =
+        execBlockBy R fn fuel st b := by
+  intro fuel
+  induction fuel with
+  | zero => intro _ _; rfl
+  | succ k ih =>
+    intro st b
+    have hphis : (markOne preds b).phis = b.phis := by
+      unfold markOne
+      split
+      · split <;> rfl
+      · rfl
+    have hbody : (markOne preds b).body = b.body := by
+      unfold markOne
+      split
+      · split <;> rfl
+      · rfl
+    have hlab : (markOne preds b).label = b.label := markOne_label preds b
+    rw [execBlockBy, execBlockBy, hphis, hbody]
+    cases hex : execInstrsBy R (commitPhis st (evalPhis st st.prevBlock b.phis)) b.body with
+    | inl out => cases out <;> rfl
+    | inr st' =>
+      have hjump (msg : String) (lbl : BlockLabel) :
+          (match findBlock { fn with blocks := fn.blocks.map (markOne preds) } lbl with
+            | none => CalleeRes.ub msg
+            | some next =>
+              execBlockBy R { fn with blocks := fn.blocks.map (markOne preds) } k
+                { st' with prevBlock := some (markOne preds b).label } next) =
+          (match findBlock fn lbl with
+            | none => CalleeRes.ub msg
+            | some next => execBlockBy R fn k { st' with prevBlock := some b.label } next) := by
+        simp only [findBlock, find?_mark, hlab]
+        cases fn.blocks.find? (fun x => x.label == lbl) with
+        | none => rfl
+        | some next => exact ih _ next
+      cases markOne_term_cases preds b with
+      | inl heq =>
+        rw [heq]
+        cases b.term with
+        | ret r => cases r <;> rfl
+        | unreachable => rfl
+        | br lbl | brNoUnroll lbl =>
+          dsimp only
+          exact hjump "branch to missing block" lbl
+        | condBr condOp tLbl eLbl =>
+          dsimp only
+          split
+          · rfl
+          · apply hjump
+          · rfl
+        | switch w scrutOp defLbl cases_ =>
+          dsimp only
+          split
+          · rfl
+          · split
+            · apply hjump
+            · rfl
+          · rfl
+      | inr hrew =>
+        obtain ⟨lbl, hb, hm⟩ := hrew
+        rw [hb, hm]
+        exact hjump "branch to missing block" lbl
+
 theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h Q}
     (R : RunCall) (mem : ByteMem) (globals : List (GlobalSym × BitVec 64))
     (hInj : ∀ a b, tp a = true → tp b = true → llvmTypeOfLNIR a = llvmTypeOfLNIR b → a = b)
@@ -1378,16 +1483,17 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
             obtain ⟨_, more, t, rest1, hsh1, _⟩ := lowerCodeCFG_shape (jCode_lf [] d.body hjc) hst1
             rw [hb0, List.nil_append] at hsh1
             have hsub12 := (drain_mono_blocks_inc (f + 1) hwf1 hd).1
-            have hhdSt2 : { label := "entry", phis := [], body := [] ++ more, term := t } ∈ st2.blocks :=
+            let entryBlk : LLVMBlock := { label := "entry", phis := [], body := [] ++ more, term := t }
+            have hhdSt2 : entryBlk ∈ st2.blocks :=
               hsub12 _ (by rw [hsh1]; exact List.mem_cons_self ..)
-            have hhdFn : { label := "entry", phis := [], body := [] ++ more, term := t } ∈ finalBlocks :=
+            have hhdFn : entryBlk ∈ finalBlocks :=
               hAt.2.2.1 _ hhdSt2 (fun u => entry_ne_jpLabel u)
             have hblkFn : blk ∈ finalBlocks :=
               hAt.2.2.1 blk (hsub12 blk b1) (fun u => by rw [b2]; exact entry_ne_jpLabel u)
             have hfind1 := hFn _ hhdFn
             have hfind2 := hFn _ hblkFn
             rw [b2] at hfind2
-            dsimp only at hfind1
+            simp only [entryBlk] at hfind1
             rw [hfind1] at hfind2
             cases hfind2
             have hdPfx : ∀ bdg {sA sB : LowerState},
@@ -1442,8 +1548,17 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
               dsimp only at hfindHd
               rw [hfind1] at hfindHd
               cases hfindHd
-              exact ⟨_, restFn, σ, lv, mem', v, ty, rfl, by simpa [h1] using h2,
-                by simpa only [fnOut, hfb] using b4, b5, b6, b7, b8, b9⟩
+              refine ⟨markOne (latchPreds st2.allJps) entryBlk,
+                  restFn.map (markOne (latchPreds st2.allJps)),
+                  σ, lv, mem', v, ty, ?_, by simpa [h1] using h2, ?_, b5, b6, b7, b8, b9⟩
+              · simp [applyLatchMarks_eq_map, List.map_cons, entryBlk, List.nil_append]
+              · intro k hk
+                rw [applyLatchMarks_eq_map]
+                have hmark :=
+                  execBlockBy_mark R (latchPreds st2.allJps) fnOut (k + 1) σ entryBlk
+                have hb4 := b4 k hk
+                simp only [fnOut, hfb, entryBlk] at hmark hb4
+                exact hmark.trans hb4
 
 /-- `jCode_decl_sim` lifted through `execFn`. -/
 theorem jCode_execFn {cl tp localSigs ext fuel d fn exts vals args env prog h Q} (ll : LLVMModule)

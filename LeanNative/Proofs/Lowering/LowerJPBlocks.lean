@@ -1194,6 +1194,8 @@ theorem jCode_decl_labels {cl tp localSigs ext fuel d fn exts}
             have hs1 := jCode_cfg_inv cl tp _ (f + 1) [] "entry" [] _ d.body st1 htbl0 hjc hst1
             obtain ⟨hwf1, _⟩ := entry_wf_of_cfg hb0 hj0 hnb0 hnj0 hs1
             obtain ⟨hwf2, _⟩ := drain_inv (f + 1) hwf1 hd
+            unfold LabelsNodup
+            rw [applyLatchMarks_labels]
             exact (attachJPPhis_inv hwf2 ha).2.1
 
 /-! ## 5. `evalPhis` + `commitPhis` environment establishment at join-point entry -/

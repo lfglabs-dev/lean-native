@@ -152,6 +152,91 @@ def recordJump (st : LowerState) (id : JoinPointId) (predLbl : BlockLabel)
 
 end LowerState
 
+/-- `v<id>_<uid>` register produced by `varReg`. `v60_` is not var 6. -/
+def regIsVar (name : String) (v : Nat) : Bool :=
+  match name.toList with
+  | 'v' :: rest =>
+    let digits := rest.takeWhile Char.isDigit
+    let after := rest.drop digits.length
+    (String.ofList digits).toNat? == some v && after.head? == some '_'
+  | _ => false
+
+def operandIsVar (op : Operand) (v : Nat) : Bool :=
+  match op with
+  | .reg name => regIsVar name v
+  | _ => false
+
+/-- Body of `NatCountdownSpec.loop`: `cases 0 [lit 0 -> ret acc] (some (n' = n - 1; k))`. -/
+def countdownBody (c : LNIR0.Code) : Bool :=
+  match c with
+  | .cases 0 [alt] dflt =>
+    match alt, dflt with
+    | .litAlt (.word .i64 w) (.ret 1),
+      some (.letLit 4 (.scalar .i64) (.word .i64 one)
+        (.letOp 6 (.scalar .i64) (.sub .i64) [0, 4] _)) =>
+      w == 0#64 && one == 1#64
+    | _, _ => false
+  | _ => false
+
+/-- Predecessor labels of scalar countdown backedges. The entry edge carries the
+unboxed counter (var 3), not the predecessor (var 6), so it is not included. -/
+def latchPreds (infos : List JPInfo) : List BlockLabel :=
+  infos.foldl (fun acc info =>
+    if countdownBody info.body then
+      acc ++ info.incoming.filterMap fun (pred, ops) =>
+        match ops with
+        | op :: _ => if operandIsVar op 6 then some pred else none
+        | [] => none
+    else acc) []
+
+def markOne (preds : List BlockLabel) (b : LLVMBlock) : LLVMBlock :=
+  if preds.contains b.label then
+    match b.term with
+    | .br lbl => { b with term := .brNoUnroll lbl }
+    | _ => b
+  else b
+
+/-- Identity on the block list when `preds` is empty, so non-countdown decls stay
+definitionally unchanged after `[].isEmpty`. -/
+def applyLatchMarks (preds : List BlockLabel) (blocks : List LLVMBlock) : List LLVMBlock :=
+  if preds.isEmpty then blocks else blocks.map (markOne preds)
+
+@[simp] theorem latchPreds_nil : latchPreds [] = [] := rfl
+
+@[simp] theorem applyLatchMarks_nil (blocks : List LLVMBlock) :
+    applyLatchMarks [] blocks = blocks := by
+  simp [applyLatchMarks]
+
+theorem markOne_label (preds : List BlockLabel) (b : LLVMBlock) :
+    (markOne preds b).label = b.label := by
+  unfold markOne
+  split
+  · split <;> rfl
+  · rfl
+
+theorem markOne_nil (b : LLVMBlock) : markOne [] b = b := rfl
+
+theorem applyLatchMarks_eq_map (preds : List BlockLabel) (blocks : List LLVMBlock) :
+    applyLatchMarks preds blocks = blocks.map (markOne preds) := by
+  cases preds with
+  | nil =>
+    rw [applyLatchMarks_nil]
+    induction blocks with
+    | nil => rfl
+    | cons b bs ih =>
+      simp only [List.map_cons, markOne_nil]
+      exact congrArg (List.cons b) ih
+  | cons _ _ => rfl
+
+theorem applyLatchMarks_labels (preds : List BlockLabel) (blocks : List LLVMBlock) :
+    (applyLatchMarks preds blocks).map (·.label) = blocks.map (·.label) := by
+  rw [applyLatchMarks_eq_map]
+  induction blocks with
+  | nil => rfl
+  | cons b bs ih =>
+    simp only [List.map_cons, markOne_label]
+    exact congrArg (List.cons b.label) ih
+
 /-- Validated `lean_native_rt_*` call constructor ensuring every built-in and user shim call matches `RuntimeAbi`. -/
 def emitRtCall (st : LowerState) (dst? : Option RegName) (retTy : LLVMType)
     (sym : String) (args : List (LLVMType × Operand)) : Option (LLVMInstr × LowerState) :=
@@ -979,7 +1064,7 @@ def lowerDeclToFn (localSigs : List (String × List LNIRType × LNIRType))
       retTy := retLLTy
       name := d.name
       params := llParams
-      blocks := blocks
+      blocks := applyLatchMarks (latchPreds st2.allJps) blocks
     }
     some (fn, st2.externs)
 
