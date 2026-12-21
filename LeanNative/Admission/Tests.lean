@@ -1,4 +1,5 @@
 import LeanNative.Admission.Contract
+import LeanNative.Admission.Adler32Bridge
 
 namespace LeanNative.Admission
 
@@ -18,6 +19,12 @@ namespace LeanNative.Admission
 #guard_msgs in #print axioms sumSquares_admit_dispatch_eq
 /-- info: 'LeanNative.Admission.adler32_admit_dispatch_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms adler32_admit_dispatch_eq
+/-- info: 'LeanNative.Admission.adler32Client_eq_ir06_adler32Ref' depends on axioms: [propext] -/
+#guard_msgs in #print axioms adler32Client_eq_ir06_adler32Ref
+/-- info: 'LeanNative.Admission.adler32Client_eq_ir06_summarize' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms adler32Client_eq_ir06_summarize
+/-- info: 'LeanNative.Admission.adler32Client_eq_ir06_join' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms adler32Client_eq_ir06_join
 
 namespace Controls
 
