@@ -50,6 +50,7 @@ def pins : ModulePins := ⟨"list", "uint"⟩
 
 #guard allowlist pins .runLoop == []
 #guard allowlist pins .adler32 == []
+#guard Guard.validFor .scalar .adler32 == false
 #guard allowlist pins .sumSquares == [
   ⟨`List.map, .csimp, `List.mapTR, some (`Init.Data.List.Basic, "list")⟩,
   ⟨`UInt64.ofNat, .externAttr, `lean_uint64_of_nat, some (`Init.Data.UInt.BasicAux, "uint")⟩,
@@ -189,7 +190,13 @@ def mutants (id : ClientId) : Bool := Id.run do
   if id == .adler32 then
     -- Wrong client id and body-digest mismatch are checked above.
     -- `.scalar` is not a legal static guard, and `trace` rejects a non-bytes input.
-    return reject {m with guard := .scalar} (abiOrResourceMismatch .staticGuardMalformed)
+    -- The second call sets the same illegal guard on both manifests, so the reject
+    -- is `validFor`, not a guard-field mismatch.
+    let badGuard := {m with guard := .scalar}
+    let aligned := match admitAdler32 badGuard pins reference replay {c with manifest := badGuard} with
+      | .error r => decide (r = abiOrResourceMismatch .staticGuardMalformed)
+      | .ok _ => false
+    return reject badGuard (abiOrResourceMismatch .staticGuardMalformed) && aligned
   let expected := m.linkedHash.getD ""
   let actual := digest blake3Hex "linked" bad
   return decide (check id {c with artifact := {a with linked := some bad}} =

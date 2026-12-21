@@ -11,16 +11,20 @@ that client, does not claim multicore Adler-32, and does not claim
 `row4_gate_holds` or a fully proved closure.
 
 Checks, against Python zlib.adler32:
-  1. hybrid build with --enable-dataflow: the pass fails closed
-     (dataflow_rewritten == 0, dataflow_fallback >= 1) and stdout matches;
+  1. hybrid build with --enable-dataflow: at module level the pass records
+     zero rewrites (dataflow_rewritten == 0) and at least one fallback
+     (dataflow_fallback >= 1), and stdout matches;
   2. the same source without the flag: enable_dataflow is false and stdout matches;
   3. ELF objdump of l_adler32Chunked, l_summarize and _lean_main;
   4. a one-byte mutation of the l_adler32Chunked span is refused before execution;
   5. three source mutants (order, modulus, finalize), each built with
-     --enable-dataflow, each refused by the dataflow pass, and each detected
-     exactly on the vectors where that mutation changes the digest.
+     --enable-dataflow. Each records the same module-level observation
+     (dataflow_rewritten == 0, dataflow_fallback >= 1) and lists
+     l_adler32Chunked in compiled_decls, and each is detected exactly on the
+     vectors where that mutation changes the digest.
 """
-import argparse, ast, json, os, re, shutil, subprocess, sys, tempfile, zlib
+import argparse, ast, io, json, os, re, shutil, subprocess, sys, tempfile, zlib
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 MOD = 65521
@@ -275,9 +279,23 @@ def nat_counter(receipt, key):
     return value if type(value) is int else None
 
 
+# When --json is set, status lines must not share stdout with the receipt.
+JSON_STDOUT = False
+
+
 def check(name, ok, detail):
-    print("%s: %s %s" % (name, "PASS" if ok else "FAIL", detail))
+    stream = sys.stderr if JSON_STDOUT else sys.stdout
+    print("%s: %s %s" % (name, "PASS" if ok else "FAIL", detail), file=stream)
     return ok
+
+
+def dump_payload(payload):
+    print(json.dumps(payload, indent=2, sort_keys=True))
+
+
+def hybrid_off(receipt):
+    """Backend and LTO as recorded on the receipt, not as flags we passed in."""
+    return receipt.get("backend") == "hybrid" and receipt.get("lto_mode") == "off"
 
 
 def elf_case(binary, label):
@@ -386,21 +404,29 @@ def mutation_case(driver, root, name, spec):
     matched = sorted(row["name"] for row in rows if row["match_zlib"])
     rewritten = nat_counter(receipt, "dataflow_rewritten")
     fallback = nat_counter(receipt, "dataflow_fallback")
+    compiled = receipt.get("compiled_decls")
     ok = check(
         "mutate-" + name,
-        receipt.get("enable_dataflow") is True
+        hybrid_off(receipt)
+        and receipt.get("enable_dataflow") is True
         and rewritten is not None and rewritten == 0
         and fallback is not None and fallback >= 1
+        and isinstance(compiled, list) and "l_adler32Chunked" in compiled
         and model_ok
         and detected == sorted(spec["detected"])
         and matched == sorted(spec["matched"]),
-        "enable_dataflow=%s rewritten=%s fallback=%s detected=%s" % (
-            receipt.get("enable_dataflow"), rewritten, fallback, ",".join(detected)))
+        "backend=%s lto_mode=%s enable_dataflow=%s module_rewritten=%s module_fallback=%s compiled_l_adler32Chunked=%s detected=%s" % (
+            receipt.get("backend"), receipt.get("lto_mode"), receipt.get("enable_dataflow"),
+            rewritten, fallback, isinstance(compiled, list) and "l_adler32Chunked" in compiled,
+            ",".join(detected)))
     return ok, {
         "mutation": spec["note"],
+        "backend": receipt.get("backend"),
+        "lto_mode": receipt.get("lto_mode"),
         "enable_dataflow": receipt.get("enable_dataflow"),
         "dataflow_rewritten": receipt.get("dataflow_rewritten"),
         "dataflow_fallback": receipt.get("dataflow_fallback"),
+        "compiled_l_adler32Chunked": isinstance(compiled, list) and "l_adler32Chunked" in compiled,
         "detected": detected,
         "matched": matched,
         "vectors": rows,
@@ -433,21 +459,25 @@ def run_cases(driver):
         compiled = with_receipt.get("compiled_decls")
         results.append(check(
             "dataflow",
-            with_receipt.get("enable_dataflow") is True
+            hybrid_off(with_receipt)
+            and with_receipt.get("enable_dataflow") is True
             and rewritten is not None and rewritten == 0
             and fallback is not None and fallback >= 1
             and isinstance(compiled, list) and "l_adler32Chunked" in compiled
             and with_ok and wiki["stdout"] == WIKIPEDIA,
-            "enable_dataflow=%s rewritten=%s fallback=%s compiled_l_adler32Chunked=%s zlib_mismatches=%d" % (
+            "backend=%s lto_mode=%s enable_dataflow=%s module_rewritten=%s module_fallback=%s compiled_l_adler32Chunked=%s zlib_mismatches=%d" % (
+                with_receipt.get("backend"), with_receipt.get("lto_mode"),
                 with_receipt.get("enable_dataflow"), rewritten, fallback,
                 isinstance(compiled, list) and "l_adler32Chunked" in compiled,
                 sum(1 for row in with_rows if not row["match_zlib"]))))
         results.append(check(
             "stock",
-            without_receipt.get("enable_dataflow") is False
+            hybrid_off(without_receipt)
+            and without_receipt.get("enable_dataflow") is False
             and without_rewritten == 0 and without_ok
             and [row["stdout"] for row in without_rows] == [row["stdout"] for row in with_rows],
-            "enable_dataflow=%s rewritten=%s zlib_mismatches=%d" % (
+            "backend=%s lto_mode=%s enable_dataflow=%s module_rewritten=%s zlib_mismatches=%d" % (
+                without_receipt.get("backend"), without_receipt.get("lto_mode"),
                 without_receipt.get("enable_dataflow"), without_rewritten,
                 sum(1 for row in without_rows if not row["match_zlib"]))))
         with_elf, with_elf_ok = elf_case(with_bin, "dataflow")
@@ -462,7 +492,8 @@ def run_cases(driver):
             results.append(ok)
             mutants[name] = entry
         payload = {
-            "backend": "hybrid",
+            "backend": with_receipt.get("backend"),
+            "lto_mode": with_receipt.get("lto_mode"),
             "driver": str(driver),
             "oracle": "zlib.adler32",
             "contract_client_executed": False,
@@ -625,7 +656,8 @@ def self_test():
         problems.append("mutation_case() is missing")
     else:
         mutation_literals = "\n".join(list_literals(mutation_fn))
-        for wanted in ("dataflow_rewritten", "dataflow_fallback", "enable_dataflow"):
+        for wanted in ("dataflow_rewritten", "dataflow_fallback", "enable_dataflow",
+                       "backend", "lto_mode", "compiled_decls", "l_adler32Chunked"):
             if wanted not in mutation_literals:
                 problems.append("mutation_case() does not read %s" % wanted)
         refused = any(isinstance(sub, ast.Compare) and len(sub.ops) == 1 and isinstance(sub.ops[0], ast.Eq)
@@ -648,6 +680,40 @@ def self_test():
     if "run_cases" not in fns or not any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                                          and node.func.id == "byte_mutation_case" for node in ast.walk(fns["run_cases"])):
         problems.append("run_cases() does not exercise the binary mutation")
+    else:
+        for field in ("backend", "lto_mode"):
+            reads = any(
+                isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) and sub.func.attr == "get"
+                and any(isinstance(arg, ast.Constant) and arg.value == field for arg in sub.args)
+                for sub in ast.walk(fns["run_cases"]))
+            if not reads:
+                problems.append("run_cases() does not read receipt %s" % field)
+            hardcoded = any(
+                isinstance(sub, ast.Dict) and any(
+                    isinstance(key, ast.Constant) and key.value == field
+                    and isinstance(val, ast.Constant) and isinstance(val.value, str)
+                    for key, val in zip(sub.keys, sub.values))
+                for sub in ast.walk(fns["run_cases"]))
+            if hardcoded:
+                problems.append("run_cases() hard-codes %s instead of copying the receipt" % field)
+    out_buf, err_buf = io.StringIO(), io.StringIO()
+    global JSON_STDOUT
+    saved_json = JSON_STDOUT
+    JSON_STDOUT = True
+    try:
+        with redirect_stdout(out_buf), redirect_stderr(err_buf):
+            check("json-probe", True, "status stays off stdout")
+            dump_payload({"backend": "from-receipt", "lto_mode": "from-receipt", "passed": True})
+    finally:
+        JSON_STDOUT = saved_json
+    raw = out_buf.getvalue()
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        problems.append("json stdout is not one JSON document: %s" % exc)
+    else:
+        if parsed.get("passed") is not True or "json-probe:" not in err_buf.getvalue() or "json-probe:" in raw:
+            problems.append("json mode mixed a status line into stdout")
     table = " 13 .text 0008 4010 4010 0004 2**4\n4012 g F .text 0003 l_adler32Chunked\n"
     with tempfile.TemporaryDirectory(prefix="ir06-byte-test-") as tmp:
         clean_bin, mutant = Path(tmp) / "clean", Path(tmp) / "mutant"
@@ -673,6 +739,8 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true", help="print the case receipt as JSON")
     ap.add_argument("--self-test", action="store_true", help="check the demo wiring without compiling")
     args = ap.parse_args(argv)
+    global JSON_STDOUT
+    JSON_STDOUT = bool(args.json)
     if args.self_test:
         self_test()
         return 0
@@ -682,7 +750,7 @@ def main(argv=None):
         sys.exit("objdump is required for the ELF symbol verification")
     payload = run_cases(find_driver(args.lean_native))
     if args.json:
-        print(json.dumps(payload, indent=2, sort_keys=True))
+        dump_payload(payload)
     return 0 if payload["passed"] else 1
 
 
