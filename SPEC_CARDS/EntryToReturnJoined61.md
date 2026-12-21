@@ -6,12 +6,18 @@
 `LeanNative/EntryToReturn/Joined61Proofs.lean` (kernel proofs), root module
 `LeanNative/EntryToReturn.lean`, and the opt-in `LeanNativeEntryToReturn` library in `lakefile.lean`.
 
-**Provenance:** the promoted spec is byte-identical to the independently replayed campaign source
-(SHA256 `b56f557e4056ea11a9d8edf1c35ace81bfcc3c4321d994bc78611f380134f4c4`). The promoted proofs
-file differs from its campaign source
-(SHA256 `7168df068dc1d252bbc59d54fa7e5020840acd6234f621245aec0a444581cc26`) by exactly one line:
-`import Joined61Spec` became `import LeanNative.EntryToReturn.Joined61Spec`. No statement and no
-proof was altered. Independent replay receipt:
+**Provenance:** the promoted spec differs from the independently replayed campaign source
+(SHA256 `b56f557e4056ea11a9d8edf1c35ace81bfcc3c4321d994bc78611f380134f4c4`) by exactly one line:
+`PrivateReversible` now states `failed.log = initial.log` instead of `False`, which removes the
+vacuity of the `StockAllowed`/`PrivateReversible` clause of `FailureProp`. The promoted proofs file
+differs from its campaign source
+(SHA256 `7168df068dc1d252bbc59d54fa7e5020840acd6234f621245aec0a444581cc26`) by the import line
+(`import Joined61Spec` became `import LeanNative.EntryToReturn.Joined61Spec`), by five helper
+declarations (`consOk`, `nilOk`, `condOk`, `logs_grow`, `path_log`) moved above `FailureSite`, by
+the repaired `failure_of_site` and `late_proved` scripts, and by the inlining of four audit-trivial
+helpers (`Path.ends`, `terminal_unique`, `Seg.done`, `app_eq`) at their call sites. No statement of
+the 18 `*_proved` theorems changed, and no axiom, `sorry` or linter option was introduced.
+Independent replay receipt:
 `artifacts/roadmap-dec19/campaign/lanea-independent-replay-receipt.md`.
 
 ## Scope
@@ -82,8 +88,11 @@ kernel reduction, and the 15 namespace blocks set only `maxHeartbeats 8000000` a
 * Universal arrival at entry, and termination beyond the modeled `Ends ... (.returned ...)` witness.
 * Any claim about physical linked execution, or about the `LeanNative` compiler pipeline: this
   library imports only `Std` and its own spec, and no `LeanNative` module imports it.
-* The `StockAllowed` and `PrivateReversible` clauses of `FailureProp` are vacuous by construction
-  (`PrivateReversible := False`).
+* `StockAllowed` and `PrivateReversible` are model definitions, not external claims:
+  `PrivateReversible initial failed := failed.log = initial.log` and
+  `StockAllowed s u := PrivateReversible s u`. `FailureProp` proves `¬ StockAllowed s u` for the
+  failed state (the failure appends an event to the log), together with
+  `StockAllowed s u → PrivateReversible s u`, which holds by the definition of `StockAllowed`.
 
 ## Reproduction
 
@@ -94,6 +103,7 @@ LEAN_PATH=$PWD/.lake/build/lib/lean:$(lean --print-libdir) leanchecker --verbose
 ```
 
 The target carries `leanOptions := #[⟨`warningAsError, true⟩, ⟨`autoImplicit, false⟩]`, so any
-warning fails the build. Measured on Lean 4.36.0 with `LEAN_NUM_THREADS=1`: spec 1.0 s, proofs
-139 s, root module 0.4 s, 2m23s wall, exit 0, zero warnings; `leanchecker --verbose` exits 0 on
-both modules.
+warning fails the build. Measured on Lean 4.36.0 with `LEAN_NUM_THREADS=1`: spec 1.9 s, proofs
+123 s, root module 0.3 s, 2m06s wall, exit 0, zero warnings; `leanchecker --verbose` exits 0 on
+both modules. `turbo-lean audit-spec --config turbo-lean.toml` on the two files reports 144 of 144
+specifications tight, with no vacuous, trivial, stub or shadowed declaration.

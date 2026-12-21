@@ -449,7 +449,7 @@ def JoinedCountdownProp : Prop := ScalarLaw ∧
   ∀ (e : RuntimeEnv) (d : World) (frame : Store) (n : Nat) (s : State),
     RuntimeLaws e d → Initial d frame n s → AdequateAlloc e s → Correct e d frame n s
 
-def PrivateReversible (_initial _failed : State) : Prop := False
+def PrivateReversible (initial failed : State) : Prop := failed.log = initial.log
 def StockAllowed (s u : State) : Prop := PrivateReversible s u
 def FailureProp : Prop :=
   ∀ e d frame n s, RuntimeLaws e d → Initial d frame n s →

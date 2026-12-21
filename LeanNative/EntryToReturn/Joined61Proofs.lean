@@ -431,15 +431,14 @@ theorem finish (e : RuntimeEnv) (s : State) (p : s.pc = 353) :
   · change w (read s.mem (s.r 4+8+8).toNat 8) = _
     rw [show s.r 4+8+8 = s.r 4+16 by grind]
 
-theorem Path.ends {o : StepOutcome} (a : Path e linked s xs t) (b : Ends e t ys o) : Ends e s (xs ++ ys) o := by
-  obtain ⟨zs,v,c,rfl,d⟩ := b
-  exact ⟨_,v,a.cat c,(List.append_assoc ..).symm,d⟩
-
 theorem scalar_proved : ScalarLaw := by
   intro e s n start
   obtain ⟨t,pt,⟨mt,ht,lt,rt,_⟩,pc,vt⟩ := tagged e start rfl n.val n.isLt rfl
   obtain ⟨u,ra,fin,_,v,h,m,l,r,ret,_⟩ := finish e t pc
-  exact ⟨u,ra,pt.ends fin,v.trans vt,h.trans ht,m.trans mt,l.trans lt,by rw [r,rt]; rfl,by rw [ret,mt,rt]; rfl⟩
+  refine ⟨u,ra,?_,v.trans vt,h.trans ht,m.trans mt,l.trans lt,by rw [r,rt]; rfl,by rw [ret,mt,rt]; rfl⟩
+  obtain ⟨ez,eu,ev,ec,ed⟩ := fin
+  refine ⟨_,eu,pt.cat ev,?_,ed⟩
+  rw [ec]; exact (List.append_assoc ..).symm
 
 #print axioms body
 #print axioms scalar_proved
@@ -486,20 +485,18 @@ theorem deterministic {o : StepOutcome} (a : Path e linked s xs t) (b : step e l
       obtain ⟨z,rfl,k⟩ := ih j g
       exact ⟨z,rfl,k⟩
 
-theorem terminal_unique {o o' : StepOutcome} (a : Ends e s xs o) (b : Ends e s ys o')
-    (c : Terminal o) (d : Terminal o') : xs = ys ∧ o = o' := by
-  obtain ⟨ps,t,h,rfl,k⟩ := a
-  obtain ⟨qs,u,g,rfl,l⟩ := b
-  obtain ⟨z,rfl,p⟩ := deterministic h k c g
-  cases z with
-  | nil => obtain rfl := p.empty; exact ⟨by simp,k.symm.trans l⟩
-  | cons => obtain ⟨_,v,hv,_⟩ := p.front; exact False.elim (d v (l.symm.trans hv))
-
 theorem successful_correct {d : World} {frame : Store} {n : Nat} {ra : W}
     (a : Ends e s xs (.returned t ra)) (b : Post e d frame n s xs t ra) : Correct e d frame n s := by
   refine ⟨⟨xs,t,ra,a⟩,?_,?_⟩
   · intro ys u rb c
-    obtain ⟨rfl,eq⟩ := terminal_unique a c (by intro; simp) (by intro; simp)
+    have hu : xs = ys ∧ StepOutcome.returned t ra = StepOutcome.returned u rb := by
+      obtain ⟨ps,pst,ph,rfl,pk⟩ := a
+      obtain ⟨qs,qst,qg,rfl,ql⟩ := c
+      obtain ⟨pz,rfl,pp⟩ := deterministic ph pk (by intro; simp) qg
+      cases pz with
+      | nil => obtain rfl := pp.empty; exact ⟨by simp,pk.symm.trans ql⟩
+      | cons => obtain ⟨_,pv,phv,_⟩ := pp.front; exact False.elim ((by intro; simp : Terminal (StepOutcome.returned u rb)) pv (ql.symm.trans phv))
+    obtain ⟨rfl,eq⟩ := hu
     cases eq; exact b
   · rintro u ⟨ys,g⟩
     obtain ⟨ps,v,h,_,k⟩ := a
@@ -509,6 +506,46 @@ theorem successful_correct {d : World} {frame : Store} {n : Nat} {ra : W}
     | cons => obtain ⟨_,w,hw,_⟩ := p.front; exact .inl ⟨w,hw⟩
 
 #print axioms successful_correct
+theorem consOk (P : StepOutcome → Prop) (b : Bytes) (f : Nat → Bytes → StepOutcome) (g : Nat.hasNotBit 2 b.ctorIdx → StepOutcome)
+    (a : ∀ x xs, P (f x xs)) (c : ∀ h, P (g h)) : P (got._sparseCasesOn_1 (motive := fun _ => StepOutcome) b f g) := by
+  cases b with
+  | nil => exact c (by unfold Nat.hasNotBit; decide)
+  | cons x xs => exact a x xs
+theorem nilOk (P : StepOutcome → Prop) (b : Bytes) (f : StepOutcome) (g : Nat.hasNotBit 1 b.ctorIdx → StepOutcome)
+    (a : P f) (c : ∀ h, P (g h)) : P (got._sparseCasesOn_2 (motive := fun _ => StepOutcome) b f g) := by
+  cases b with
+  | nil => exact a
+  | cons x xs => exact c (by change Nat.hasNotBit 1 1; unfold Nat.hasNotBit; decide)
+theorem condOk (P : StepOutcome → Prop) (p : Prop) [Decidable p] (f : p → StepOutcome) (g : ¬p → StepOutcome)
+    (a : ∀ h, P (f h)) (c : ∀ h, P (g h)) : P (dite p f g) := by split <;> first | apply a | apply c
+
+theorem logs_grow {i : Image} (h : step e i s = .more t) : s.log.length ≤ t.log.length := by
+  have sc (bs : Bytes) : ∀ t, scalarFall s bs = .more t → s.log.length ≤ t.log.length := by
+    let P := fun z : StepOutcome => ∀ t, z = .more t → s.log.length ≤ t.log.length
+    change P (scalarFall s bs)
+    unfold scalarFall scalarFall.match_1
+    dsimp only
+    repeat' first | (apply consOk P <;> intros) | (apply nilOk P <;> first | (intro t h; cases h; exact Nat.le_refl _) | (intro _ t h; cases h)) | (apply condOk P <;> intro <;> subst_vars) | (intro t h; cases h)
+  unfold step at h; dsimp only at h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  split at h <;> try cases h
+  split at h
+  · split at h <;> try cases h
+    split at h <;> try cases h
+    unfold call at h; split at h <;> cases h; simp
+  · cases h; exact Nat.le_refl _
+  · cases h; exact Nat.le_refl _
+  · contradiction
+  · split at h
+    · exact sc _ _ h
+    · split at h <;> first | (unfold saveCount at h; cases h; simp) | (cases h <;> exact Nat.le_refl _)
+
+theorem path_log (a : Path e linked s xs t) : s.log.length ≤ t.log.length := by
+  induction a with
+  | refl => exact Nat.le_refl _
+  | snoc _ h ih => exact Nat.le_trans ih (logs_grow h)
+
 def FailureSite (e : RuntimeEnv) (s : State) : Prop :=
   ∀ xs t k u, Path e linked s xs t → step e linked t = .failed k u →
     t.pc = 57 ∧ e.invoke lean_nat_big_sub t = .error k ∧
@@ -539,7 +576,15 @@ theorem failure_of_site
       rw [ok] at err; contradiction
   · intro xs t k u path h
     obtain ⟨pc,err,eq⟩ := fail xs t k u path h
-    exact ⟨pc,err,eq,id,id⟩
+    refine ⟨pc,err,eq,?_,id⟩
+    intro hl
+    unfold StockAllowed PrivateReversible at hl
+    rw [eq] at hl
+    have grow := path_log path
+    have len : (t.log ++ [Event.failed lean_nat_big_sub [t.r 7,3] k]).length = s.log.length :=
+      congrArg List.length hl
+    simp only [List.length_append, List.length_cons, List.length_nil] at len
+    omega
 #print axioms failure_of_site
 
 theorem call_decoded (i : Image) (e : RuntimeEnv) (s : State) (f : Sym) (v q : Nat)
@@ -787,18 +832,6 @@ theorem plain (mi : MemoryInv d s.mem s.heap) (h : step e linked s = .more t) (a
   refine one h ⟨mi,a.1,fun p => False.elim (a.2.1 p),fun p => False.elim (a.2.2.1 p),?_,.inl ⟨_,h⟩⟩
   intro f hf; rw [a.2.2.2] at hf; contradiction
 
-theorem consOk (P : StepOutcome → Prop) (b : Bytes) (f : Nat → Bytes → StepOutcome) (g : Nat.hasNotBit 2 b.ctorIdx → StepOutcome)
-    (a : ∀ x xs, P (f x xs)) (c : ∀ h, P (g h)) : P (got._sparseCasesOn_1 (motive := fun _ => StepOutcome) b f g) := by
-  cases b with
-  | nil => exact c (by unfold Nat.hasNotBit; decide)
-  | cons x xs => exact a x xs
-theorem nilOk (P : StepOutcome → Prop) (b : Bytes) (f : StepOutcome) (g : Nat.hasNotBit 1 b.ctorIdx → StepOutcome)
-    (a : P f) (c : ∀ h, P (g h)) : P (got._sparseCasesOn_2 (motive := fun _ => StepOutcome) b f g) := by
-  cases b with
-  | nil => exact a
-  | cons x xs => exact c (by change Nat.hasNotBit 1 1; unfold Nat.hasNotBit; decide)
-theorem condOk (P : StepOutcome → Prop) (p : Prop) [Decidable p] (f : p → StepOutcome) (g : ¬p → StepOutcome)
-    (a : ∀ h, P (f h)) (c : ∀ h, P (g h)) : P (dite p f g) := by split <;> first | apply a | apply c
 def SameMH (s : State) (z : StepOutcome) : Prop := ∀ t, z = .more t → t.mem = s.mem ∧ t.heap = s.heap
 theorem scalar_mh (s : State) (bs : Bytes) : SameMH s (scalarFall s bs) := by
   unfold scalarFall scalarFall.match_1
@@ -873,10 +906,6 @@ theorem Done.safe {out : StepOutcome} (a : Done e d o s xs out) (r : Reaches e s
   cases ws with
   | nil => obtain rfl := p.empty; exact c
   | cons => exact b.2 _ _ pr (by rw [eq]; simp)
-theorem Seg.done {out : StepOutcome} (a : Seg e d o s xs t) (b : Done e d o t ys out) : Done e d o s (xs++ys) out := by
-  obtain ⟨zs,v,h,rfl,c,g,k⟩ := b
-  exact ⟨_,v,a.cat h,(List.append_assoc ..).symm,c,g,k⟩
-
 theorem ret_done {ra : W} (mi : MemoryInv d s.mem s.heap) (a : Ends e s returnPCs (.returned t ra)) :
     Done e d o s returnPCs (.returned t ra) := by
   obtain ⟨ys,v,h,eq,g⟩ := a
@@ -1104,7 +1133,11 @@ theorem close_run (b : Base d frame o s) (a : Seg e d o o xs s) (p : s.pc = 353)
   have a8 : (s.r 4+8).toNat = d.sp-16 := by rw [BitVec.toNat_add,st]; change (d.sp-24+8)%2^64 = _; omega
   have a16 : (s.r 4+16).toNat = d.sp-8 := by rw [BitVec.toNat_add,st]; change (d.sp-24+16)%2^64 = _; omega
   have a24 : (s.r 4+24).toNat = d.sp := by rw [BitVec.toNat_add,st]; change (d.sp-24+24)%2^64 = _; omega
-  refine ⟨_,t,ra,a.done (ret_done b.mi fin),pc,val.trans v,?_,?_,?_,hp.trans h,?_,?_,?_,lg.trans l,r⟩
+  have dn : Done e d o o (xs ++ returnPCs) (.returned t ra) := by
+    obtain ⟨dz,du,dh,dc,ds,dg,dk⟩ := ret_done b.mi fin
+    refine ⟨_,du,a.cat dh,?_,ds,dg,dk⟩
+    rw [dc]; exact (List.append_assoc ..).symm
+  refine ⟨_,t,ra,dn,pc,val.trans v,?_,?_,?_,hp.trans h,?_,?_,?_,lg.trans l,r⟩
   · rw [sp,BitVec.toNat_add,st]; change (d.sp-24+32)%2^64 = _; omega
   · rw [ret,a24,ra0]
   · rw [st,k3] at r3
@@ -1480,7 +1513,6 @@ set_option maxHeartbeats 8000000
 set_option maxRecDepth 8192
 variable {d : World} {e : RuntimeEnv} {s t u o : State} {xs ys : List Nat} {frame : Store} {n m : Nat} {c : Cell}
 
-theorem app_eq {α : Type} {a b c d : List α} (x : a = c) (y : b = d) : a ++ b = c ++ d := by rw [x,y]
 theorem flat_eq {α : Type} {xs : List Nat} {f g : Nat → List α} (h : ∀ i ∈ xs, f i = g i) : xs.flatMap f = xs.flatMap g := by
   rw [List.flatMap_def,List.flatMap_def,List.map_congr_left h]
 theorem trace_succ (m : Nat) (ge : B ≤ m+1) (e : RuntimeEnv) (p : W) (rc : Nat) :
@@ -1488,7 +1520,7 @@ theorem trace_succ (m : Nat) (ge : B ≤ m+1) (e : RuntimeEnv) (p : W) (rc : Nat
   unfold T
   rw [show m+1+1-B = (m+1-B)+1 by omega,List.range_succ_eq_map,List.flatMap_cons,List.flatMap_map]
   simp only [Nat.sub_zero,Nat.add_sub_cancel,ite_true]
-  refine app_eq rfl ?_
+  refine congrArg (fun (q : List Event) => iteration p (predPtr e m) rc m ++ q) ?_
   apply flat_eq
   intro j hj
   have lt := List.mem_range.mp hj
@@ -1501,7 +1533,8 @@ theorem heap_succ (m : Nat) (ge : B ≤ m+1) (rc : Nat) :
     heapPCs (m+1) rc = midPC rc ++ (if m < B then lastPC else bigPC) ++ heapPCs m 1 := by
   unfold heapPCs
   rw [show m+1+1-B = (m+1-B)+1 by omega,List.range_succ_eq_map,List.flatMap_cons,List.flatMap_map]
-  refine app_eq ?_ ?_
+  have hc : ∀ (a c b d : List Nat), a = c → b = d → a ++ b = c ++ d := fun _ _ _ _ h1 h2 => by rw [h1,h2]
+  refine hc _ _ _ _ ?_ ?_
   · simp only [true_and,show 0 < m+1-B ↔ ¬m < B by omega]
     by_cases h : m < B <;> simp [h,midPC,frontPC,RelPC,lastPC,bigPC]
   · apply flat_eq
@@ -1510,7 +1543,9 @@ theorem heap_succ (m : Nat) (ge : B ≤ m+1) (rc : Nat) :
       show j.succ < m+1-B ↔ j < m-B by omega]
 
 theorem FailRun.pre (a : Seg e d o s xs t) (f : FailRun e d o t) : FailRun e d o s := by
-  obtain ⟨_,_,_,x⟩ := f; exact ⟨_,_,_,a.done x⟩
+  obtain ⟨fxs,fk,fu,x⟩ := f
+  obtain ⟨dz,du,dh,rfl,ds,dg,dk⟩ := x
+  exact ⟨_,_,_,⟨_,du,a.cat dh,(List.append_assoc ..).symm,ds,dg,dk⟩⟩
 
 def HeapEnd (e : RuntimeEnv) (d : World) (frame : Store) (o s : State) (n rc : Nat) :=
   ∃ t, Seg e d o s (heapPCs n rc) t ∧ Base d frame o t ∧ t.pc = 182 ∧ t.r 14 = w (B-1) ∧
@@ -1760,8 +1795,15 @@ theorem adequate_of_end {ra : W} (laws : RuntimeLaws e d) (init : Initial d fram
     (a : Ends e o xs (.returned t ra)) : AdequateAlloc e o := by
   apply Classical.byContradiction
   intro no
-  obtain ⟨_,_,_,b⟩ := (failure_proved e d frame n o laws init).1.mp no
-  have z := (terminal_unique a b (by intro; simp) (by intro; simp)).2
+  obtain ⟨fxs,fk,fu,b⟩ := (failure_proved e d frame n o laws init).1.mp no
+  have hu : xs = fxs ∧ StepOutcome.returned t ra = StepOutcome.failed fk fu := by
+    obtain ⟨ps,pst,ph,rfl,pk⟩ := a
+    obtain ⟨qs,qst,qg,rfl,ql⟩ := b
+    obtain ⟨pz,rfl,pp⟩ := deterministic ph pk (by intro; simp) qg
+    cases pz with
+    | nil => obtain rfl := pp.empty; exact ⟨by simp,pk.symm.trans ql⟩
+    | cons => obtain ⟨_,pv,phv,_⟩ := pp.front; exact False.elim ((by intro; simp : Terminal (StepOutcome.failed fk fu)) pv (ql.symm.trans phv))
+  have z := hu.2
   contradiction
 
 theorem tagged_wit (n : Nat) (lt : n < B) : TaggedWitness (env none) world n := by
@@ -1936,7 +1978,7 @@ theorem late_proved : LateFailureWitness := by
   have fail : step (env (some k)) linked t = .failed k u := by
     rw [sub_step _ _ tp,call,he]; simp only [args,t7,t6,t14,r14]; rfl
   have path := a.1.cat pt.1
-  refine ⟨_,_,_,_,t,u,_,env_laws (some k),init,?_,path,?_,tp,?_,?_,?_,?_,fail,rfl,id⟩
+  refine ⟨_,_,_,_,t,u,_,env_laws (some k),init,?_,path,?_,tp,?_,?_,?_,?_,fail,rfl,?_⟩
   · intro alloc; obtain ⟨r,hr⟩ := alloc t ⟨_,path⟩ tp; rw [he] at hr; contradiction
   · exact ⟨pro ++ [17] ++ midPC 1,[37,40,45,47,49,54],rfl⟩
   · exact (init.2.2.2.1.2.2.2.2.2.2 ptr (cell (B+1) 1) rfl).2.2.2.2.2.2.2.2.1
@@ -1948,6 +1990,13 @@ theorem late_proved : LateFailureWitness := by
     rw [ht]; simpa [put,show ptr ≠ newPtr by decide +kernel,fr0,heap0,release,cell] using eq
   · rw [ht]; exact own
   · rw [lt,l,r14]; rfl
+  · intro hl
+    unfold StockAllowed PrivateReversible at hl
+    have grow := path_log path
+    have len : (t.log ++ [Event.failed lean_nat_big_sub [newPtr,3] k]).length = (initS (B+1) 1).log.length :=
+      congrArg List.length hl
+    simp only [List.length_append, List.length_cons, List.length_nil] at len
+    omega
 #print axioms late_proved
 end Joined61
 
@@ -1976,7 +2025,10 @@ theorem adequate_last (init : Initial world frame n o) (a : Seg (env none) world
   obtain ⟨u,pu,_,up,u14,_⟩ := last_run (env none) b pc (r.trans (by decide +kernel))
   obtain ⟨v,pv,_,vp,_⟩ := body (env none) u up (B-1) (by decide) u14
   obtain ⟨_,_,end',_⟩ := finish (env none) v vp
-  exact adequate_of_end (env_laws none) init (((a.1.cat pu.1).cat pv).ends end')
+  obtain ⟨ez,eu,ev,_,ed⟩ := end'
+  have end2 : Ends (env none) o ((xs ++ lastPC ++ bodyPCs (B-1)) ++ (ez ++ [eu.pc])) (.returned _ _) :=
+    ⟨_,eu,((a.1.cat pu.1).cat pv).cat ev,(List.append_assoc ..).symm,ed⟩
+  exact adequate_of_end (env_laws none) init end2
 
 def smallPC (rc : Nat) := pro ++ [17] ++ midPC rc
 theorem handoff (n rc : Nat) (hn : n = B ∨ n = B+1) (lo : 1 ≤ rc) (hi : rc < 2^31) :
@@ -2260,33 +2312,6 @@ theorem path_at (a : Path e linked s (xs ++ n::ys) t) : ∃ v, Path e linked s x
     obtain ⟨w,pw,pc⟩ := ih g
     have q : Path e linked s [s.pc] v := Path.refl.snoc h
     exact ⟨_,q.cat pw,pc⟩
-
-theorem logs_grow {i : Image} (h : step e i s = .more t) : s.log.length ≤ t.log.length := by
-  have sc (bs : Bytes) : ∀ t, scalarFall s bs = .more t → s.log.length ≤ t.log.length := by
-    let P := fun z : StepOutcome => ∀ t, z = .more t → s.log.length ≤ t.log.length
-    change P (scalarFall s bs)
-    unfold scalarFall scalarFall.match_1
-    dsimp only
-    repeat' first | (apply consOk P <;> intros) | (apply nilOk P <;> first | (intro t h; cases h; exact Nat.le_refl _) | (intro _ t h; cases h)) | (apply condOk P <;> intro <;> subst_vars) | (intro t h; cases h)
-  unfold step at h; dsimp only at h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h <;> try cases h
-  split at h
-  · split at h <;> try cases h
-    split at h <;> try cases h
-    unfold call at h; split at h <;> cases h; simp
-  · cases h; exact Nat.le_refl _
-  · cases h; exact Nat.le_refl _
-  · contradiction
-  · split at h
-    · exact sc _ _ h
-    · split at h <;> first | (unfold saveCount at h; cases h; simp) | (cases h <;> exact Nat.le_refl _)
-
-theorem path_log (a : Path e linked s xs t) : s.log.length ≤ t.log.length := by
-  induction a with
-  | refl => exact Nat.le_refl _
-  | snoc _ h ih => exact Nat.le_trans ih (logs_grow h)
 
 theorem path_suffix (a : Path e linked s (xs ++ ys) t) (b : Path e linked s xs u) : Path e linked u ys t := by
   induction xs generalizing s with
