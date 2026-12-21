@@ -12,6 +12,12 @@ returns 0. `implemented_by` keeps the fold body out of the `par` branch:
 a strict `let` before the `match` would run it on every mode, and
 `lean -c` / clang -O2 reduce an inlined fold to the closed form.
 
+Measurement scope: `clang -O3` reduces `ln_pool_worker`'s chunk loop in
+`runtime/lean_native_rt.c` to O(1) closed-form arithmetic
+(`movabs $0x5555555555555556`). `par` compares an O(n) Lean `List.range`
+fold against O(W) closed-form C chunk formulas plus pthread create/join
+overhead. This fixture is excluded from equal-work loop-scaling claims.
+
 `ln_pool_sumsq` returns 0 on every refusal and also on a real zero sum, so
 this fixture prints an explicit `fallback` bit. Refusal causes in
 `runtime/lean_native_rt.c` (`ln_pool_sumsq`): `w < 2` or `w > 16`; online

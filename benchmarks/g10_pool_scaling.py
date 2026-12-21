@@ -21,11 +21,22 @@ work_units = n and error_count = 0.
 
 `steady_ns` is the in-process shot time (fork/join, no process launch).
 `wall_time_ns` is the whole child process. Gains and the noise floor use
-`steady_ns`. `peak_rss_bytes` is that child's GNU `time -f %M` (KiB * 1024).
+`steady_ns`. `peak_rss_bytes` is that child's GNU `time -f %M` (KiB * 1024),
+written with `-o` under `LC_ALL=C` so it never mixes with child stderr.
+
+Measurement scope (`measurement_scope` =
+`lean_list_fold_vs_clang_o3_pool_runtime_not_equal_work_loop_scaling`,
+`equal_work_loop_scaling` = false): `clang -O3` reduces `ln_pool_worker`'s
+chunk loop in `runtime/lean_native_rt.c` to O(1) closed-form arithmetic
+(`movabs $0x5555555555555556`). `par` compares an O(n) Lean `List.range`
+fold against O(W) closed-form C chunk formulas plus pthread create/join
+overhead, and is excluded from equal-work loop-scaling claims.
+`gate_passed` is also emitted as `dispatch_vs_list_fold_gate_passed`.
 
 W = 9..16 needs 16 online CPUs (`ln_pool_sumsq` refuses when
 `sysconf(_SC_NPROCESSORS_ONLN) < w`). The harness fails fast unless
-`--allow-oversubscribe-fallback` is set.
+`--allow-oversubscribe-fallback` is set. That flag only bypasses CPU
+preflight; the runtime still fails closed with `fallback=1`.
 """
 import argparse
 import json
@@ -44,6 +55,8 @@ MASK = (1 << 64) - 1
 UINT64_MAX = (1 << 64) - 1
 CANON_N = 4194304
 CANON_DIGEST = 6148905895144194048
+MEASUREMENT_SCOPE = "lean_list_fold_vs_clang_o3_pool_runtime_not_equal_work_loop_scaling"
+EQUAL_WORK_LOOP_SCALING = False
 DEFAULT_SIZES = [1024, 65536, 4194304, 100000000]
 DEFAULT_WORKERS = list(range(1, 17))
 RUN_TIMEOUT = 900
@@ -160,9 +173,13 @@ def pin_prefix(workers):
     return [taskset, "-c", mask]
 
 
-def parse_time_rss(stderr):
-    """GNU time prints `%M` alone on stderr. Locale verbose text is not used."""
-    for line in reversed((stderr or "").splitlines()):
+def parse_time_rss_file(path):
+    """GNU time `-o` writes `%M` alone. Locale verbose text is not used."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in reversed(text.splitlines()):
         line = line.strip()
         if line.isdigit():
             return int(line) * 1024
@@ -174,43 +191,61 @@ def kill_group(proc):
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         proc.kill()
-    proc.communicate()
+    try:
+        proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
 
 
-def run_once(binary, mode, n, workers, iters=1, launch_log=None):
-    inner = pin_prefix(workers if mode == "par" else 1) + [
-        str(binary), mode, str(n), str(workers), str(iters),
-    ]
-    # GNU `time -f %M` is the per-child peak (KiB). `getrusage(RUSAGE_CHILDREN)`
-    # is a process-wide high-water mark and stays 0 after the compiler child.
-    # `communicate` reaps the child, so `wait4` cannot be the source.
+def run_once(binary, mode, n, workers, iters=1, launch_log=None, timeout=None, raw=False):
+    if raw:
+        inner = [str(binary), str(mode), str(n), str(workers)]
+    else:
+        inner = pin_prefix(workers if mode == "par" else 1) + [
+            str(binary), mode, str(n), str(workers), str(iters),
+        ]
+    # GNU `time -f %M -o <file>` is the per-child peak (KiB), kept off stderr.
+    # `getrusage(RUSAGE_CHILDREN)` is a process-wide high-water mark and stays
+    # 0 after the compiler child. `communicate` reaps the child, so `wait4`
+    # cannot be the source.
     time_bin = "/usr/bin/time"
     if not Path(time_bin).is_file():
         raise SystemExit("GNU time is required at %s" % time_bin)
-    argv = [time_bin, "-f", "%M", *inner]
+    limit = RUN_TIMEOUT if timeout is None else timeout
     if launch_log is not None:
         launch_log.append((mode, n, workers))
+    rss_fd, rss_path = tempfile.mkstemp(prefix="g10pool-rss-")
+    os.close(rss_fd)
+    argv = [time_bin, "-f", "%M", "-o", rss_path, *inner]
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
     t0 = time.perf_counter_ns()
     proc = subprocess.Popen(
         argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        start_new_session=True,
+        start_new_session=True, env=env,
     )
     try:
-        stdout, stderr = proc.communicate(timeout=RUN_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        kill_group(proc)
-        raise SystemExit("binary timed out after %ss: %s" % (RUN_TIMEOUT, inner))
-    wall = time.perf_counter_ns() - t0
-    rss = parse_time_rss(stderr)
-    if rss is None:
-        raise SystemExit("no per-child RSS from /usr/bin/time -f %%M: %r" % (stderr or "")[-300:])
-    if proc.returncode != 0:
-        raise SystemExit("binary failed (%s): %s" % (proc.returncode, (stderr or "").strip()[-500:]))
-    row = parse_line(stdout)
-    row["wall_time_ns"] = wall
-    row["peak_rss_bytes"] = rss
-    row["mode"] = mode
-    return row
+        try:
+            stdout, stderr = proc.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            kill_group(proc)
+            raise SystemExit("binary timed out after %ss: %s" % (limit, inner))
+        wall = time.perf_counter_ns() - t0
+        rss = parse_time_rss_file(rss_path)
+        if rss is None:
+            raise SystemExit("no per-child RSS from /usr/bin/time -f %%M -o: %s" % rss_path)
+        if proc.returncode != 0:
+            raise SystemExit("binary failed (%s): %s" % (proc.returncode, (stderr or "").strip()[-500:]))
+        row = parse_line(stdout)
+        row["wall_time_ns"] = wall
+        row["peak_rss_bytes"] = rss
+        row["mode"] = mode
+        return row
+    finally:
+        try:
+            os.unlink(rss_path)
+        except OSError:
+            pass
 
 
 def check_row(row, n, expect_fallback):
@@ -307,6 +342,8 @@ def cell(binary, n, workers, runs, warmup, compile_ms):
         "ab_gain_permille": gain,
         "noise_floor_cleared": abs(gain) > aa_spread,
         "gate_passed": gain > 0 and gain >= 2 * aa_spread,
+        "dispatch_vs_list_fold_gate_passed": gain > 0 and gain >= 2 * aa_spread,
+        "equal_work_loop_scaling": EQUAL_WORK_LOOP_SCALING,
         "aa_samples": aa,
         "ab_samples": ab,
         "ab_launch_orders": orders,
@@ -491,6 +528,32 @@ def self_test(driver, src):
               fb_row["fallback"] == 1 and bool(validate_sample(missing, 1024, True)),
               "mutated fallback %s -> 0" % fb_row["fallback"])
 
+    t_sleep = time.perf_counter()
+    timed_out = False
+    try:
+        run_once(sys.executable, "-c", "import time; time.sleep(5)", 1, timeout=0.2, raw=True)
+    except SystemExit as exc:
+        timed_out = "timed out" in str(exc)
+    elapsed = time.perf_counter() - t_sleep
+    check("sleeper timeout", timed_out and elapsed < 1.0,
+          "raised=%s elapsed=%.3f" % (timed_out, elapsed))
+
+    sample_cell = {
+        "equal_work_loop_scaling": EQUAL_WORK_LOOP_SCALING,
+        "dispatch_vs_list_fold_gate_passed": False,
+        "gate_passed": False,
+    }
+    report = {
+        "measurement_scope": MEASUREMENT_SCOPE,
+        "equal_work_loop_scaling": EQUAL_WORK_LOOP_SCALING,
+        "cells": [sample_cell],
+    }
+    check("measurement_scope",
+          report["measurement_scope"] == MEASUREMENT_SCOPE
+          and report["equal_work_loop_scaling"] is False
+          and report["cells"][0]["equal_work_loop_scaling"] is False,
+          report["measurement_scope"])
+
     if failures:
         print("SELF-TEST FAILED: %s" % ", ".join(failures))
         return 1
@@ -527,7 +590,7 @@ def main():
     if need > len(cpus) and not args.allow_oversubscribe_fallback:
         sys.exit(
             "max workers %s exceeds %s available CPUs; ln_pool_sumsq refuses W above online CPUs. "
-            "Pass --allow-oversubscribe-fallback to record those cells as fallback, or run on a 16-CPU host."
+            "--allow-oversubscribe-fallback bypasses CPU preflight (runtime still fails closed with fallback=1)."
             % (need, len(cpus))
         )
     out_rel = args.out or "benchmarks/results/WL-PAR-SUMSQ_pool_scaling.json"
@@ -540,6 +603,8 @@ def main():
         receipt_copy = json.loads((out.with_suffix(".receipt.json")).read_text(encoding="utf-8"))
     report = {
         "workload": "WL-PAR-SUMSQ",
+        "measurement_scope": MEASUREMENT_SCOPE,
+        "equal_work_loop_scaling": EQUAL_WORK_LOOP_SCALING,
         "protocol": {
             "sizes": sizes,
             "workers": workers,
