@@ -126,6 +126,14 @@ Reproduce a machine-readable JSON + Markdown evidence report from any pinned rev
 python3 verification/evidence_report.py --repo . --rev HEAD --out-dir /tmp/ln-evidence
 ```
 
+The IR-01 unchanged `sumSquares` path is a separate linked-execution check, not part of that read-only report. `verification/demo_ir01_sum_squares.py` builds the same Lean file with production `build-exe --backend=hybrid` once with `--enable-dataflow` and once without it, then builds a cube negative control with the flag. At `N = 4194304` both square binaries must print `6148905895144194048`. The dataflow receipt must record `enable_dataflow: true` and `dataflow_rewritten >= 1`. The stock receipt must record `dataflow_rewritten: 0`. The cube receipt must record `dataflow_rewritten: 0` and `dataflow_fallback >= 1`, and its binary must still print the stock cube sum. This does not claim a kernel proof of the linked machine code. Kernel proofs of the checked dispatch stay in `LeanNative/Proofs/Dataflow/CheckedSoundness.lean`.
+
+```bash
+python3 verification/demo_ir01_sum_squares.py
+python3 verification/demo_ir01_sum_squares.py --self-test
+python3 verification/evidence_report.py --self-test --repo . --rev HEAD --out-dir /tmp/ln-evidence
+```
+
 ## Quickstart
 
 Requires Lean `v4.36.0` (managed by `elan` via `lean-toolchain`), `clang` (>= 16) + `binutils` (`objcopy`, `nm`), and Python 3.11+.

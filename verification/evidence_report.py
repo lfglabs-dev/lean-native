@@ -137,11 +137,31 @@ def claim(lane, cid, text, source, rev, command, assumptions, outcome, tier, lab
 
 def main():
     ap = argparse.ArgumentParser(description="Lane F evidence report (read-only)")
-    ap.add_argument("--repo", required=True)
+    ap.add_argument("--self-test", action="store_true",
+                    help="check this report stays read-only and names the IR-01 demo; compiles nothing")
+    ap.add_argument("--repo")
     ap.add_argument("--rev", default="HEAD")
     ap.add_argument("--out-dir", default=".")
     ap.add_argument("--receipt", help="recorded build/run receipt to cite; never executed by this report")
     a = ap.parse_args()
+    if a.self_test:
+        here = os.path.abspath(__file__)
+        text = open(here, encoding="utf-8").read()
+        demo = os.path.join(os.path.dirname(here), "demo_ir01_sum_squares.py")
+        problems = []
+        if not os.path.isfile(demo):
+            problems.append("missing demo_ir01_sum_squares.py")
+        elif "demo_ir01_sum_squares.py" not in text:
+            problems.append("report does not name demo_ir01_sum_squares.py")
+        body = text.split("def main():", 1)[-1].split("def cell(", 1)[0]
+        if "subprocess." in body or "Popen(" in body or "os.system(" in body:
+            problems.append("report main invokes a process")
+        if problems:
+            sys.exit("self-test failed: " + "; ".join(problems))
+        print("evidence_report self-test OK (read-only; IR-01 demo: verification/demo_ir01_sum_squares.py)")
+        return
+    if not a.repo:
+        sys.exit("--repo is required unless --self-test is set")
     roots = repo_roots(a.repo)
     root = roots[0]
     out = os.path.realpath(a.out_dir)
