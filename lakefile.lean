@@ -85,7 +85,7 @@ lean_lib «LeanNativeRoadmap» where
   globs := #[.one `LeanNative.Roadmap, .submodules `LeanNative.Roadmap]
   leanOptions := #[⟨`warningAsError, true⟩, ⟨`autoImplicit, false⟩]
 
-/-- Opt-in Lane A compositional entry-to-return proofs over the joined 61-step model
+/-- Opt-in Lane A compositional entry-to-return proofs over the Joined61 model
     (`lake build LeanNativeEntryToReturn`). Not a default target and imported by no `LeanNative`
     module, so the Tier-0 `LeanNative` library and the `lean-native` executable link none of it. -/
 lean_lib «LeanNativeEntryToReturn» where

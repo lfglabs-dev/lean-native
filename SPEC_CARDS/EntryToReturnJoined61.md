@@ -1,6 +1,6 @@
 # Entry-to-Return Joined61 (Lane A)
 
-**Base:** `lfglabs-dev/lean-native` `origin/main` at `854867b9e9ff3d52f8540d691e843a9bfea72784`.
+**Base:** `lfglabs-dev/lean-native` `origin/main` at `4557f22d813173b1745b8269c2058e6d6486f1b3` (originally replayed on `854867b9e9ff3d52f8540d691e843a9bfea72784`).
 
 **Covered files:** `LeanNative/EntryToReturn/Joined61Spec.lean` (model and statements),
 `LeanNative/EntryToReturn/Joined61Proofs.lean` (kernel proofs), root module
@@ -16,7 +16,7 @@ proof was altered. Independent replay receipt:
 
 ## Scope
 
-Compositional entry-to-return proof over the joined 61-step model (`Joined61`): a restricted
+Compositional entry-to-return proof over the `Joined61` model (campaign milestone label, input-dependent schedule): a restricted
 x86-64 interpreter (`step`, `scalarFall`, `decodeEdge`) run over one pinned 376-byte text image
 (`code`) with 108 independently listed instructions (`listing`), 24 control-flow edges (`edges`),
 four PLT stubs at 512, 560, 576 and 592, and four relocation slots at 0x4b00, 0x4b18, 0x4b20 and
