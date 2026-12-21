@@ -801,7 +801,8 @@ theorem drainDeferredJPs_sigSwap (cl : String → Bool) (tp : LNIRType → Bool)
           allJps := marked
           varTys := info.capVars
           varOps := info.capOps
-          activeJps := info.capActiveJps }
+          activeJps := info.capActiveJps
+          countdownUid := countdownWatch st.armCountdown info }
       have hInvBase : SigSwapInv cl tp P L1 sBase := by
         refine ⟨hInv.1, hInv.2.1, ?_⟩
         intro j' hj'
@@ -933,8 +934,11 @@ theorem lowerDeclToFn_sigSwap {cl : String → Bool} {tp : LNIRType → Bool} {P
         intro s accP hs
         simp only [List.foldl_cons]
         exact ihp _ _ ⟨hs.1, hs.2.1, hs.2.2⟩
-    let init1 : LowerState := { localSigs := L1, externSigs := E1 }
-    have hInitEq : ({ localSigs := L2, externSigs := E2 } : LowerState) = sigSwap L2 E2 init1 := rfl
+    let init1 : LowerState :=
+      { localSigs := L1, externSigs := E1, armCountdown := guardedCountdown d.body }
+    have hInitEq :
+        ({ localSigs := L2, externSigs := E2, armCountdown := guardedCountdown d.body } : LowerState) =
+          sigSwap L2 E2 init1 := rfl
     rw [hInitEq]
     change (let pSwap := d.params.foldl stepP (sigSwap L2 E2 init1, [])
       do

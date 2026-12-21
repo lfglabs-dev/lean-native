@@ -1,5 +1,6 @@
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
+import LeanNative.Transform.NatCountdownSpec
 import LeanNative.Backend.TargetIR
 import LeanNative.Backend.LLVMAst
 import LeanNative.Backend.RuntimeAbi
@@ -73,6 +74,9 @@ structure JPInfo where
   capOps       : List (VarId × Operand)
   capActiveJps : List (JoinPointId × Nat)
   incoming     : List (BlockLabel × List Operand) := []
+  /-- Block labels of recursive backedges into this join, recorded only while
+  elaborating a `NatCountdownSpec.guarded` latch. Empty for every other join. -/
+  backedge     : List BlockLabel := []
   elaborated   : Bool := false
   deriving Inhabited
 
@@ -90,6 +94,11 @@ structure LowerState where
   nextTmp   : Nat := 0
   nextBlk   : Nat := 0
   nextJpUid : Nat := 0
+  /-- The decl body is `NatCountdownSpec.guarded` around a countdown latch. -/
+  armCountdown : Bool := false
+  /-- `some uid` only while `drainDeferredJPs` elaborates that countdown join.
+  The entry `.jmp 0 [3, 1]` runs earlier, with this field `none`. -/
+  countdownUid : Option Nat := none
   deriving Inhabited
 
 namespace LowerState
@@ -146,48 +155,72 @@ def recordJump (st : LowerState) (id : JoinPointId) (predLbl : BlockLabel)
     let argOps ← (info.params.zip args).mapM fun (p, v) => do
       let (vTy, op) ← st.lookupVar? v
       if llvmTypeOfLNIR vTy == llvmTypeOfLNIR p.ty then some op else none
+    let markBackedge : Bool := st.countdownUid == some targetUid
     let allJps' := st.allJps.map fun j =>
-      if j.uid == targetUid then { j with incoming := j.incoming ++ [(predLbl, argOps)] } else j
+      if j.uid == targetUid then
+        { j with
+          incoming := j.incoming ++ [(predLbl, argOps)]
+          backedge := if markBackedge then j.backedge ++ [predLbl] else j.backedge }
+      else j
     some (jpLabel targetUid, { st with allJps := allJps' })
 
 end LowerState
 
-/-- `v<id>_<uid>` register produced by `varReg`. `v60_` is not var 6. -/
-def regIsVar (name : String) (v : Nat) : Bool :=
-  match name.toList with
-  | 'v' :: rest =>
-    let digits := rest.takeWhile Char.isDigit
-    let after := rest.drop digits.length
-    (String.ofList digits).toNat? == some v && after.head? == some '_'
-  | _ => false
-
-def operandIsVar (op : Operand) (v : Nat) : Bool :=
-  match op with
-  | .reg name => regIsVar name v
-  | _ => false
-
-/-- Body of `NatCountdownSpec.loop`: `cases 0 [lit 0 -> ret acc] (some (n' = n - 1; k))`. -/
-def countdownBody (c : LNIR0.Code) : Bool :=
+/-- Tail of `NatCountdownSpec.loop`: zero-check, then `n' = n - 1` into continuation `k`. -/
+def countdownTail (c : LNIR0.Code) : Option LNIR0.Code :=
   match c with
   | .cases 0 [alt] dflt =>
     match alt, dflt with
     | .litAlt (.word .i64 w) (.ret 1),
       some (.letLit 4 (.scalar .i64) (.word .i64 one)
-        (.letOp 6 (.scalar .i64) (.sub .i64) [0, 4] _)) =>
-      w == 0#64 && one == 1#64
-    | _, _ => false
+        (.letOp 6 (.scalar .i64) (.sub .i64) [0, 4] k)) =>
+      if w == 0#64 && one == 1#64 then some k else none
+    | _, _ => none
+  | _ => none
+
+/-- Post-specialization continuation of `NatCountdownSpec.jump?`: scalar lets, then
+`.jmp 0 [6, y]`. This is the LNIR slot, not an LLVM register name. -/
+def countdownJump (c : LNIR0.Code) : Bool :=
+  match c with
+  | .letLit x (.scalar s) (.word t _) k =>
+    decide (6 < x) && s == t && countdownJump k
+  | .letOp x (.scalar _) op xs k =>
+    decide (6 < x) && LeanNative.Transform.NatCountdownSpec.scalarOp op &&
+      xs.all LeanNative.Transform.NatCountdownSpec.scalarVar && countdownJump k
+  | .jmp 0 (6 :: y :: []) => LeanNative.Transform.NatCountdownSpec.scalarVar y
   | _ => false
 
-/-- Predecessor labels of scalar countdown backedges. The entry edge carries the
-unboxed counter (var 3), not the predecessor (var 6), so it is not included. -/
+/-- `NatCountdownSpec.loop` whose continuation jumps back to jp 0 with predecessor slot 6. -/
+def countdownLatchBody (c : LNIR0.Code) : Bool :=
+  match countdownTail c with
+  | some k => countdownJump k
+  | none => false
+
+/-- `NatCountdownSpec.guarded`: `is_scalar` test, unbox, jp 0 with entry `.jmp 0 [3, 1]`. -/
+def guardedCountdown (c : LNIR0.Code) : Bool :=
+  match c with
+  | .call 2 (.scalar .i8) "lean_native_rt_is_scalar" [0]
+      (.cases 2
+        [.litAlt (.word .i8 yes)
+           (.call 3 (.scalar .i64) "lean_native_rt_unbox" [0]
+             (.jp 0 ps body (.jmp 0 args))),
+         .litAlt (.word .i8 no) _]
+        none) =>
+    yes == 1#64 && no == 0#64 &&
+      (match ps with
+        | [⟨0, _, .scalar .i64, _⟩, ⟨1, _, .scalar .i64, _⟩] => true
+        | _ => false) &&
+      args == [3, 1] && countdownLatchBody body
+  | _ => false
+
+/-- `some uid` when `info` is the guarded countdown join being elaborated. -/
+def countdownWatch (arm : Bool) (info : JPInfo) : Option Nat :=
+  if arm && info.origId == 0 && countdownLatchBody info.body then some info.uid else none
+
+/-- Labels recorded on the recursive jmp while that join's body was elaborated.
+The entry edge is not among them: it is lowered before `countdownUid` is set. -/
 def latchPreds (infos : List JPInfo) : List BlockLabel :=
-  infos.foldl (fun acc info =>
-    if countdownBody info.body then
-      acc ++ info.incoming.filterMap fun (pred, ops) =>
-        match ops with
-        | op :: _ => if operandIsVar op 6 then some pred else none
-        | [] => none
-    else acc) []
+  infos.foldl (fun acc info => acc ++ info.backedge) []
 
 def markOne (preds : List BlockLabel) (b : LLVMBlock) : LLVMBlock :=
   if preds.contains b.label then
@@ -1024,7 +1057,8 @@ def drainDeferredJPs (retTy : LLVMType) : Nat → Nat → LowerState → Option 
         allJps := marked
         varTys := info.capVars
         varOps := info.capOps
-        activeJps := info.capActiveJps }
+        activeJps := info.capActiveJps
+        countdownUid := countdownWatch st.armCountdown info }
       for p in info.params do
         stBody := stBody.bindVar p.id p.ty (.reg (jpPhiReg info.uid p.id))
       let stAfter ← lowerCodeCFG retTy codeFuel (jpLabel info.uid) [] [] stBody info.body
@@ -1050,7 +1084,11 @@ def lowerDeclToFn (localSigs : List (String × List LNIRType × LNIRType))
   if !hasNoDupNat (d.params.map (·.id)) then none
   else
     let retLLTy := llvmTypeOfLNIR d.retTy
-    let mut st0 : LowerState := { localSigs := localSigs, externSigs := externSigs }
+    let mut st0 : LowerState := {
+      localSigs := localSigs
+      externSigs := externSigs
+      armCountdown := guardedCountdown d.body
+    }
     let mut llParams : List LLVMParam := []
     for p in d.params do
       let (r, stNext) := st0.freshVarReg p.id

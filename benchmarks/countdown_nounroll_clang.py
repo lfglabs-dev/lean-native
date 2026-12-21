@@ -98,8 +98,12 @@ def main() -> None:
         ll_path = Path(str(out) + ".lnir.ll")
         ll = ll_path.read_text(encoding="utf-8")
         body = function_text(ll, "l_runLoop")
-        if "!llvm.loop !0" not in body:
-            raise SystemExit("l_runLoop is missing !llvm.loop !0")
+        if body.count("!llvm.loop !0") != 1:
+            raise SystemExit(
+                f"l_runLoop must annotate exactly one latch, found {body.count('!llvm.loop !0')}"
+            )
+        if body.count("br label %jp0\n") != 1:
+            raise SystemExit("l_runLoop entry edge to %jp0 must stay a single plain br")
         if 'llvm.loop.unroll.disable' not in ll:
             raise SystemExit("module is missing llvm.loop.unroll.disable")
         if "!0 = distinct !{!0, !1}" not in ll:
@@ -117,8 +121,9 @@ def main() -> None:
         if BAD_IMM in asm:
             raise SystemExit(f"clang -O2 still emitted {BAD_IMM}")
         proc = subprocess.run([str(out)], cwd=ROOT, check=True, capture_output=True, text=True)
-        if DIGEST not in proc.stdout:
-            raise SystemExit(f"digest mismatch:\n{proc.stdout}")
+        fields = proc.stdout.strip().split()
+        if len(fields) != 5 or fields[0] != "2000000" or fields[1] != "0" or fields[2] != DIGEST or fields[4] != "0" or not fields[3].isdigit():
+            raise SystemExit(f"stdout is not the canonical record:\n{proc.stdout}")
         print(f"clang: {first}")
         print(f"ll: {ll_path.name} has llvm.loop.unroll.disable on l_runLoop")
         print(f"asm: no {BAD_IMM}")

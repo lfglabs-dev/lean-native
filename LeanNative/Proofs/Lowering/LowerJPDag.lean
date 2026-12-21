@@ -79,7 +79,8 @@ theorem drain_mono_blocks_inc {cl tp rt codeFuel} :
             b.bindVar a.id a.ty (.reg (jpPhiReg info.uid a.id)))
             { st with
               allJps := List.map (fun j => if j.uid == info.uid then { j with elaborated := true } else j) st.allJps
-              varTys := info.capVars, varOps := info.capOps, activeJps := info.capActiveJps }
+              varTys := info.capVars, varOps := info.capOps, activeJps := info.capActiveJps
+              countdownUid := countdownWatch st.armCountdown info }
             info.params = jpBodySt st info := rfl
       rw [hbodyEq] at hd
       cases hl : lowerCodeCFG rt codeFuel (jpLabel info.uid) [] [] (jpBodySt st info) info.body with
@@ -96,7 +97,8 @@ theorem drain_mono_blocks_inc {cl tp rt codeFuel} :
           intro j _; dsimp only [mark]; split <;> rfl
         have fp := jpParamsFold_pres info.uid info.params
           { st with allJps := st.allJps.map mark, varTys := info.capVars, varOps := info.capOps,
-                    activeJps := info.capActiveJps }
+                    activeJps := info.capActiveJps,
+                    countdownUid := countdownWatch st.armCountdown info }
         have htblB : JPTblOK cl tp (jpBodySt st info) := by
           refine ⟨?_, ?_⟩
           · have e1 : (jpBodySt st info).allJps = st.allJps.map mark := fp.1
@@ -1136,7 +1138,8 @@ theorem jCode_sim (rt : LLVMType) (R : RunCall) (prog : ProgEnv) (fn : LLVMFn)
               intro j _; dsimp only [markD]; split <;> rfl
             have fpD := jpParamsFold_pres infoD.uid infoD.params
               { stD with allJps := stD.allJps.map markD, varTys := infoD.capVars,
-                         varOps := infoD.capOps, activeJps := infoD.capActiveJps }
+                         varOps := infoD.capOps, activeJps := infoD.capActiveJps,
+                         countdownUid := countdownWatch stD.armCountdown infoD }
             have htblBody : JPTblOK cl tp (jpBodySt stD infoD) := by
               refine ⟨?_, ?_⟩
               · have e1 : (jpBodySt stD infoD).allJps = stD.allJps.map markD := fpD.1
@@ -1249,8 +1252,13 @@ theorem jCode_sim (rt : LLVMType) (R : RunCall) (prog : ProgEnv) (fn : LLVMFn)
                   have hiUid : info.uid = uid :=
                     eq_of_beq (List.find?_some (p := fun j : JPInfo => j.uid == uid) hfi)
                   -- Connect `info ∈ st.allJps` to `info2 ∈ st2.allJps` so `info.params = paramsO`:
+                  let markBackedge : Bool := st.countdownUid == some uid
                   let upd := fun j : JPInfo =>
-                    if j.uid == uid then { j with incoming := j.incoming ++ [(lbl, argOps)] } else j
+                    if j.uid == uid then
+                      { j with
+                        incoming := j.incoming ++ [(lbl, argOps)]
+                        backedge := if markBackedge then j.backedge ++ [lbl] else j.backedge }
+                    else j
                   have huidUpd : ∀ j ∈ st.allJps, (upd j).uid = j.uid := by
                     intro j _; dsimp only [upd]; split <;> rfl
                   have hupdMem : upd info ∈ (({ st with allJps := st.allJps.map upd }.addBlock
@@ -1419,25 +1427,25 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
   simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at hl
   split at hl
   · simp at hl
-  · have hE0 : EnvLL ({ localSigs := localSigs, externSigs := ext } : LowerState) []
+  · have hE0 : EnvLL ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body } : LowerState) []
         { mem := mem, globals := globals } := by
       intro x ty op hx; simp [LowerState.lookupVar?] at hx
     obtain ⟨ps', σ, h1, h2, h3, _, _⟩ := paramLoop_inv d.params vals args
-      ({ localSigs := localSigs, externSigs := ext } : LowerState) [] [] env _ hA hN hE0 hb
+      ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body } : LowerState) [] [] env _ hA hN hE0 hb
     have hfold : List.foldl (fun (b : LowerState × List LLVMParam) (a : Param) =>
         ((b.fst.freshVarReg a.id).snd.bindVar a.id a.ty (Operand.reg (b.fst.freshVarReg a.id).fst),
           b.snd ++ [({ name := (b.fst.freshVarReg a.id).fst, ty := llvmTypeOfLNIR a.ty } : LLVMParam)]))
-        (({ localSigs := localSigs, externSigs := ext } : LowerState), ([] : List LLVMParam)) d.params =
-        d.params.foldl paramStep ({ localSigs := localSigs, externSigs := ext }, []) := rfl
+        (({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body } : LowerState), ([] : List LLVMParam)) d.params =
+        d.params.foldl paramStep ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body }, []) := rfl
     rw [hfold] at hl
     simp only [pure, bind, Option.bind] at hl
     cases fuel with
     | zero =>
       have hz : lowerCodeCFG (llvmTypeOfLNIR d.retTy) 0 "entry" [] []
-          (d.params.foldl paramStep ({ localSigs := localSigs, externSigs := ext }, [])).1 d.body = none := rfl
+          (d.params.foldl paramStep ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body }, [])).1 d.body = none := rfl
       rw [hz] at hl; cases hl
     | succ f =>
-      let st0 := (d.params.foldl paramStep ({ localSigs := localSigs, externSigs := ext }, [])).1
+      let st0 := (d.params.foldl paramStep ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body }, [])).1
       cases hst1 : lowerCodeCFG (llvmTypeOfLNIR d.retTy) (f + 1) "entry" [] [] st0 d.body with
       | none => rw [hst1] at hl; cases hl
       | some st1 =>
@@ -1455,7 +1463,7 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
             simp only [Option.some.injEq, Prod.mk.injEq] at hl
             obtain ⟨rfl, rfl⟩ := hl
             obtain ⟨hb0, hj0, hnb0, hnj0, ha0⟩ :=
-              paramFold_presJ d.params ({ localSigs := localSigs, externSigs := ext }, [])
+              paramFold_presJ d.params ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body }, [])
             have htbl0 : JPTblOK cl tp st0 :=
               ⟨by rw [hj0, hnj0]; rfl, fun _ hx => by rw [hj0] at hx; simp at hx⟩
             have hs1 := jCode_cfg_inv cl tp _ (f + 1) [] "entry" [] st0 d.body st1 htbl0 hjc hst1
@@ -1464,7 +1472,7 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
             have hAt := attachJPPhis_inv hwf2 ha
             let fnOut : LLVMFn :=
               { name := d.name, retTy := llvmTypeOfLNIR d.retTy,
-                params := (d.params.foldl paramStep ({ localSigs := localSigs, externSigs := ext }, [])).2,
+                params := (d.params.foldl paramStep ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body }, [])).2,
                 blocks := finalBlocks, cc := .ccc }
             have hFn : FnHas fnOut finalBlocks := fnHas_of_nodup (fn := fnOut) hAt.2.1
             have hJ0 : JPCtxSim (llvmTypeOfLNIR d.retTy) R prog fnOut tp st2 (fun _ => True) [] []
@@ -1515,7 +1523,8 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
                       b.bindVar a.id a.ty (.reg (jpPhiReg inf.uid a.id)))
                       { sA with
                         allJps := List.map (fun j => if j.uid == inf.uid then { j with elaborated := true } else j) sA.allJps
-                        varTys := inf.capVars, varOps := inf.capOps, activeJps := inf.capActiveJps }
+                        varTys := inf.capVars, varOps := inf.capOps, activeJps := inf.capActiveJps
+                        countdownUid := countdownWatch sA.armCountdown inf }
                       inf.params = jpBodySt sA inf := rfl
                   rw [hbEq] at hx
                   cases hlc : lowerCodeCFG (llvmTypeOfLNIR d.retTy) (f + 1) (jpLabel inf.uid) [] []
