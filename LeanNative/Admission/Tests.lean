@@ -16,6 +16,8 @@ namespace LeanNative.Admission
 #guard_msgs in #print axioms countdown_admit_dispatch_eq
 /-- info: 'LeanNative.Admission.sumSquares_admit_dispatch_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms sumSquares_admit_dispatch_eq
+/-- info: 'LeanNative.Admission.adler32_admit_dispatch_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms adler32_admit_dispatch_eq
 
 namespace Controls
 
@@ -40,6 +42,7 @@ example : Verifier ClientLegal := fun ctx _ => .ok ⟨ctx.expected.proofId, True
 def pins : ModulePins := ⟨"list", "uint"⟩
 
 #guard allowlist pins .runLoop == []
+#guard allowlist pins .adler32 == []
 #guard allowlist pins .sumSquares == [
   ⟨`List.map, .csimp, `List.mapTR, some (`Init.Data.List.Basic, "list")⟩,
   ⟨`UInt64.ofNat, .externAttr, `lean_uint64_of_nat, some (`Init.Data.UInt.BasicAux, "uint")⟩,
@@ -59,7 +62,7 @@ def fixture (id : ClientId) : Candidate :=
     plan := "plan".toUTF8, schedule := "seq".toUTF8, domain := "domain".toUTF8
     ranges := part, seed := part, epoch := 2, proposition := "prop", proofId := "proof"
     abi := "abi", entry := "entry", route := "route"
-    guard := if id == .runLoop then .immediate else .scalar
+    guard := if id == .runLoop then .immediate else if id == .adler32 then .bytes else .scalar
     bodyHash := digest blake3Hex "body" body, linkedHash := linked.map (digest blake3Hex "linked") }
   ⟨m, none, "cert".toUTF8, ⟨body, linked, linked⟩⟩
 
@@ -68,6 +71,7 @@ def fixture (id : ClientId) : Candidate :=
 def reference : Semantics
   | _, .countdown n acc => runLoop n acc
   | _, .scalar n => sumSquares n
+  | _, .bytes bs => adler32Client bs
 
 def replay : Verifier (ClientLegalUnder reference) := fun ctx c =>
   if h : c.manifest.proposition = ctx.expected.proposition then
@@ -75,13 +79,17 @@ def replay : Verifier (ClientLegalUnder reference) := fun ctx c =>
       intro he
       refine ⟨h, ?_⟩
       rw [he]
-      cases ctx.expected.client <;> simp [reference]⟩
+      cases ctx.expected.client with
+      | runLoop => simp [reference]
+      | sumSquares => simp [reference]
+      | adler32 => intro bs _; simp [reference]⟩
     else .error (.proofInvalid .replayFailed)
   else .error (.proofInvalid .propositionMismatch)
 
 def enter (id : ClientId) (verify : Verifier (ClientLegalUnder reference)) (c : Candidate) :=
   let e := (fixture id).manifest
   if id == .runLoop then admitCountdown e pins reference verify c
+  else if id == .adler32 then admitAdler32 e pins reference verify c
   else admitSumSquares e pins reference verify c
 
 def check (id : ClientId) (c : Candidate) : Option Reject :=
@@ -105,6 +113,7 @@ def verifierControls (id : ClientId) : Bool :=
 
 #guard verifierControls .runLoop
 #guard verifierControls .sumSquares
+#guard verifierControls .adler32
 
 open Reject in
 def mutants (id : ClientId) : Bool := Id.run do
@@ -170,6 +179,10 @@ def mutants (id : ClientId) : Bool := Id.run do
   if id == .sumSquares then
     return reject {m with ranges := some bad} (planBindingMismatch .partitionRanges) &&
       reject {m with seed := some bad} (planBindingMismatch .seedPlacement)
+  if id == .adler32 then
+    -- Wrong client id and body-digest mismatch are checked above.
+    -- `.scalar` is not a legal static guard, and `trace` rejects a non-bytes input.
+    return reject {m with guard := .scalar} (abiOrResourceMismatch .staticGuardMalformed)
   let expected := m.linkedHash.getD ""
   let actual := digest blake3Hex "linked" bad
   return decide (check id {c with artifact := {a with linked := some bad}} =
@@ -179,6 +192,7 @@ def mutants (id : ClientId) : Bool := Id.run do
 
 #guard mutants .runLoop
 #guard mutants .sumSquares
+#guard mutants .adler32
 
 def trace (id : ClientId) (good bad : Input) (expected : UInt64) : Bool := Id.run do
   let c := fixture id
@@ -203,6 +217,10 @@ def trace (id : ClientId) (good bad : Input) (expected : UInt64) : Bool := Id.ru
 
 #guard trace .runLoop (.countdown 1 7) (.countdown (2^63) 7) 231
 #guard trace .sumSquares (.scalar 8) (.countdown 8 0) 140
+#guard trace .adler32 (.bytes [87, 105, 107, 105, 112, 101, 100, 105, 97]) (.scalar 0) 300286872
+#guard adler32Client [] = 1
+#guard adler32Client [0] = 65537
+#guard adler32Client [255] = 16777472
 -- Exercise the last immediate through dispatch selection without running the loop.
 #guard match enter .runLoop replay (fixture .runLoop) with
   | .error _ => false
