@@ -251,8 +251,8 @@ private def first (k : Code) (src : VarId := 0) : Code :=
     .call 6 .unit "lean_native_rt_ctor_set_uint64" [4,5,src] k
 
 private def second (k : Code) (off : BitVec 64 := 8)
-    (fn : String := "lean_native_rt_ctor_set_uint8") (r : VarId := 8) : Code :=
-  .letLit 7 (.scalar .i32) (.word .i32 off) <| .call r .unit fn [4,7,1] k
+    (fn : String := "lean_native_rt_ctor_set_uint8") (r : VarId := 8) (src : VarId := 1) : Code :=
+  .letLit 7 (.scalar .i32) (.word .i32 off) <| .call r .unit fn [4,7,src] k
 
 private def reads (k : Code) : Code :=
   .letOp 9 (.scalar .i8) (.projScalar 8 .i8) [4] <|
@@ -295,8 +295,10 @@ private def unchanged (k : Code) (v : BitVec 64 := 0) : Bool :=
 #guard unchanged (first (second consume 8 "lean_native_rt_ctor_set_uint16"))
 #guard unchanged (second (first consume))
 #guard unchanged (first (second consume)) 1
-#guard unchanged (first (second consume) 1)  -- wrong source type
-#guard unchanged (first (second consume) 12) -- unbound source
+#guard unchanged (first (second consume) (src := 1))  -- wrong source type
+#guard unchanged (first (second consume) (src := 12)) -- unbound source
+#guard unchanged (first (second consume (src := 0)))  -- wrong source type
+#guard unchanged (first (second consume (src := 12))) -- unbound source
 #guard unchanged (first (second consume (r := 0))) -- shadows a source
 #guard unchanged (first (second (.letOp 11 .obj .copy [4] consume)))
 #guard unchanged (first (second (.call 11 .unit "escape" [4] consume)))
