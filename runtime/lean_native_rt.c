@@ -454,15 +454,20 @@ uint64_t ln_pool_sumsq(uint64_t n, uint64_t w,
    heap objects or borrowed `ByteArray` slices, exactly as `ln_pool_sumsq`. */
 enum { LN_EQWORK_CAP = 16 };
 static atomic_uint ln_eqwork_active;
-static atomic_uint ln_eqwork_status;
+#if defined(__cplusplus)
+#define LN_EQWORK_THREAD_LOCAL thread_local
+#else
+#define LN_EQWORK_THREAD_LOCAL _Thread_local
+#endif
+static LN_EQWORK_THREAD_LOCAL unsigned ln_eqwork_status;
 typedef struct {
     uint64_t lo, hi, result;
     atomic_uint ready;
 } ln_eqwork_slot;
 
-/* Refusal: publish the reason and return the sentinel 0. */
+/* Refusal: publish the reason on the calling thread and return the sentinel 0. */
 static uint64_t ln_eqwork_refuse(unsigned code) {
-    atomic_store_explicit(&ln_eqwork_status, code, memory_order_relaxed);
+    ln_eqwork_status = code;
     return 0;
 }
 
@@ -489,12 +494,12 @@ static void *ln_eqwork_worker(void *arg) {
 
 /* Status codes read by `ln_pool_eqwork_status`: 0 ok, 1 W outside 1..16,
    2 online CPUs below W, 3 non-increasing cut, 4 pool already active,
-   5 pthread_create short of W, 6 slot not published after join. */
+   5 pthread_create short of W, 6 slot not published after join. The word is
+   thread-local, so a nested refusal cannot overwrite the outer caller's code. */
 uint64_t ln_pool_eqwork(uint64_t n, uint64_t w,
     uint64_t b1, uint64_t b2, uint64_t b3, uint64_t b4, uint64_t b5,
     uint64_t b6, uint64_t b7, uint64_t b8, uint64_t b9, uint64_t b10,
     uint64_t b11, uint64_t b12, uint64_t b13, uint64_t b14, uint64_t b15) {
-    atomic_store_explicit(&ln_eqwork_status, 0, memory_order_relaxed);
     if (w < 1 || w > LN_EQWORK_CAP) return ln_eqwork_refuse(1);
     long hw = sysconf(_SC_NPROCESSORS_ONLN);
     if (hw < (long)w) return ln_eqwork_refuse(2);
@@ -509,7 +514,11 @@ uint64_t ln_pool_eqwork(uint64_t n, uint64_t w,
         atomic_init(&slots[i].ready, 0);
     }
     /* W = 1 is the sequential arm: same kernel, one chunk, no team. */
-    if (w == 1) return ln_eqwork_chunk(slots[0].lo, slots[0].hi);
+    if (w == 1) {
+        uint64_t total = ln_eqwork_chunk(slots[0].lo, slots[0].hi);
+        ln_eqwork_status = 0;
+        return total;
+    }
 
     unsigned idle = 0;
     if (!atomic_compare_exchange_strong(&ln_eqwork_active, &idle, (unsigned)w))
@@ -531,13 +540,16 @@ uint64_t ln_pool_eqwork(uint64_t n, uint64_t w,
             return ln_eqwork_refuse(6);
         sum += slots[i].result;
     }
+    ln_eqwork_status = 0;
     return sum;
 }
 
-/* Reason code of the most recent `ln_pool_eqwork` call on this thread's
-   pool. Written only by the caller, never by a worker. */
-uint64_t ln_pool_eqwork_status(void) {
-    return (uint64_t)atomic_load_explicit(&ln_eqwork_status, memory_order_relaxed);
+/* Reason code of the most recent `ln_pool_eqwork` call made by this thread.
+   The `ignored` argument matches the Lean declaration, which passes the digest
+   so the call site stays open; the callee discards it. */
+uint64_t ln_pool_eqwork_status(uint64_t ignored) {
+    (void)ignored;
+    return (uint64_t)ln_eqwork_status;
 }
 #ifdef __cplusplus
 }

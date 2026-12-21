@@ -16,7 +16,9 @@ forces the sequential replay path.
 
 `ln_pool_eqwork` returns 0 on every refusal and also on a real zero digest, so
 this fixture prints the exact reason code from `ln_pool_eqwork_status` instead
-of assuming a nonzero digest.
+of assuming a nonzero digest. That status word is thread-local in C, so a
+refusal raised by a nested call on another thread never overwrites the code
+this process reads.
 
 Refusal causes in `runtime/lean_native_rt.c` (`ln_pool_eqwork`): W outside
 1..16 (1); online CPUs below W (2); a non-increasing cut (3), which includes
@@ -25,8 +27,12 @@ the empty domain n = 0; the pool already active, i.e. nested entry (4);
 This fixture also refuses before the call when W is outside 2..16 in mode
 `par`, and reports status 1 for that fixture-level guard.
 
-CLI: `<mode: seq|par|ref|fallback> <n> <workers> <iters>`
-`n` and `workers` must be `< 2^64`. Anything larger is refused.
+CLI: `<mode: seq|par|ref|fallback> <n> <workers> <shots>`
+Exactly four arguments, all required. `n` and `workers` must be decimal
+naturals `< 2^64`; `shots` must be a decimal natural in `1 .. 2^64-1`. A
+missing, malformed, zero, negative or oversized argument is refused with exit 1
+and no digest line: nothing is defaulted, and `shots = 0` can never print a
+`digest=0 error_count=0` row. An unknown mode is refused the same way.
 stdout:
 `digest=<u64> work_units=<n> error_count=<0|1> fallback=<0|1> status=<u64> steady_ns=<u64>`
 `steady_ns` is `IO.monoNanosNow` around the shots only.
@@ -35,11 +41,12 @@ stdout:
 @[extern "ln_pool_eqwork"]
 opaque pool (n w c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 : UInt64) : UInt64
 
-/-- Reason code of the last `ln_pool_eqwork` call. The C entry takes no
-parameters; the `digest` argument is ignored by the callee under the SysV ABI
-and exists only to keep the call site open. With a `Unit` parameter the LNIR
-backend erased every call site of the closed term `poolStatus ()` and folded
-the status to a compile-time constant, so every refusal printed `status=0`. -/
+/-- Reason code of the last `ln_pool_eqwork` call made by this thread. The C
+entry `ln_pool_eqwork_status` takes one `UInt64` argument and discards it; this
+declaration passes the digest so the call site stays open. With a `Unit`
+parameter the LNIR backend erased every call site of the closed term
+`poolStatus ()` and folded the status to a compile-time constant, so every
+refusal printed `status=0`. -/
 @[extern "ln_pool_eqwork_status"]
 opaque poolStatus (digest : UInt64) : UInt64
 
@@ -121,24 +128,31 @@ partial def repeatShots (mode : String) (n workers left : UInt64) (acc err st : 
     repeatShots mode n workers (left - 1) d (err + fb) s
 
 def main (args : List String) : IO UInt32 := do
-  let mode := args[0]?.getD "seq"
-  let n? := args[1]?.bind String.toNat?
-  let w? := args[2]?.bind String.toNat?
-  let iters := args[3]?.bind String.toNat? |>.getD 1
-  match n?, w? with
-  | some n, some w =>
-    if n >= 2 ^ 64 || w >= 2 ^ 64 then
-      IO.eprintln s!"refused: n={n} workers={w} not a UInt64"
+  match args with
+  | [mode, nArg, wArg, shotsArg] =>
+    match nArg.toNat?, wArg.toNat?, shotsArg.toNat? with
+    | some n, some w, some shots =>
+      if n >= 2 ^ 64 || w >= 2 ^ 64 then
+        IO.eprintln s!"refused: n={n} workers={w} not a UInt64"
+        return 1
+      if shots == 0 || shots >= 2 ^ 64 then
+        IO.eprintln s!"refused: shots={shots} not in 1..2^64-1"
+        return 1
+      if mode != "seq" && mode != "par" && mode != "ref" && mode != "fallback" then
+        IO.eprintln s!"refused: unknown mode {mode}"
+        return 1
+      let t0 ← IO.monoNanosNow
+      let (digest, fallbacks, status) :=
+        repeatShots mode (UInt64.ofNat n) (UInt64.ofNat w) (UInt64.ofNat shots) 0 0 0
+      let t1 ← IO.monoNanosNow
+      let err : UInt64 := if fallbacks == 0 || fallbacks == UInt64.ofNat shots then 0 else 1
+      let marker : UInt64 := if fallbacks == 0 then 0 else 1
+      let steady := t1 - t0
+      IO.println s!"digest={digest} work_units={n} error_count={err} fallback={marker} status={status} steady_ns={steady}"
+      return 0
+    | _, _, _ =>
+      IO.eprintln "refused: n, workers and shots must be decimal naturals"
       return 1
-    let t0 ← IO.monoNanosNow
-    let (digest, fallbacks, status) :=
-      repeatShots mode (UInt64.ofNat n) (UInt64.ofNat w) (UInt64.ofNat iters) 0 0 0
-    let t1 ← IO.monoNanosNow
-    let err : UInt64 := if fallbacks == 0 || fallbacks == UInt64.ofNat iters then 0 else 1
-    let marker : UInt64 := if fallbacks == 0 then 0 else 1
-    let steady := t1 - t0
-    IO.println s!"digest={digest} work_units={n} error_count={err} fallback={marker} status={status} steady_ns={steady}"
-    return 0
-  | _, _ =>
-    IO.eprintln "refused: n and workers must be natural numbers < 2^64"
+  | _ =>
+    IO.eprintln "refused: expected exactly <mode> <n> <workers> <shots>"
     return 1

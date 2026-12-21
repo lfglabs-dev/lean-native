@@ -44,6 +44,11 @@ W = 9..16 needs 16 online CPUs (`ln_pool_eqwork` refuses with status 2 when
 `sysconf(_SC_NPROCESSORS_ONLN) < w`). The harness fails fast unless
 `--allow-oversubscribe-fallback` is set. That flag only bypasses CPU
 preflight; the runtime still fails closed with `status=2`.
+
+`--workers` must contain 1: the W = 1 cell is the sequential baseline of every
+size and is never substituted by another width. `--warmup` must be at least 1.
+On a host with fewer than 2 online CPUs the W = 2 probes are dropped instead of
+asserting a digest the runtime refuses to produce.
 """
 import argparse
 import functools
@@ -73,7 +78,7 @@ RUN_TIMEOUT = 900
 ORACLE_CHUNK = 1 << 20
 ORACLE_FANOUT_MIN_N = 1 << 24
 RSS_SLACK_BYTES = 16 * 1024 * 1024
-GATE_B_MIN_N = 65536
+GATE_B_MIN_N = 1 << 20
 LINE = re.compile(
     r"^digest=(\d+) work_units=(\d+) error_count=(\d+) fallback=(\d+) "
     r"status=(\d+) steady_ns=(\d+)$"
@@ -396,6 +401,43 @@ def permille(num, den):
     return (num * 1000) // den
 
 
+def gate_b_ratio(binary, n_small, n_big, rounds=7, iters=3):
+    """Median of per-round ratios of the sequential arm, sizes interleaved.
+
+    Per-child throughput on a shared host moves by up to 2x between processes,
+    so one pair of samples is not evidence. Every round measures both sizes
+    back to back, alternating which one goes first, which cancels slow drift,
+    and every child runs `iters` shots so fixed per-child overhead shrinks
+    relative to kernel work. Returns the median ratio, every round ratio and
+    the two median steady times.
+    """
+    warm_small = run_once(binary, "seq", n_small, 1, iters=iters)
+    warm_big = run_once(binary, "seq", n_big, 1, iters=iters)
+    for row, n in ((warm_small, n_small), (warm_big, n_big)):
+        bad = check_row(row, n, False, 0)
+        if bad:
+            raise SystemExit("gate B warmup n=%s: %s" % (n, "; ".join(bad)))
+    ratios, small_ns, big_ns = [], [], []
+    for i in range(rounds):
+        if i % 2 == 0:
+            small = run_once(binary, "seq", n_small, 1, iters=iters)
+            big = run_once(binary, "seq", n_big, 1, iters=iters)
+        else:
+            big = run_once(binary, "seq", n_big, 1, iters=iters)
+            small = run_once(binary, "seq", n_small, 1, iters=iters)
+        for row, n in ((small, n_small), (big, n_big)):
+            bad = check_row(row, n, False, 0)
+            if bad:
+                raise SystemExit("gate B sample n=%s: %s" % (n, "; ".join(bad)))
+        if small["steady_ns"] <= 0 or big["steady_ns"] <= 0:
+            raise SystemExit("gate B non-positive steady_ns at n=%s..%s" % (n_small, n_big))
+        ratios.append((big["steady_ns"] / small["steady_ns"]) / (n_big / n_small))
+        small_ns.append(small["steady_ns"])
+        big_ns.append(big["steady_ns"])
+    return (statistics.median(ratios), ratios,
+            statistics.median(small_ns), statistics.median(big_ns))
+
+
 def gate_a(binary):
     """Mechanism gate: one real loop, full mix chain, no closed-form constant."""
     nm = shutil.which("nm")
@@ -483,13 +525,14 @@ def gate_a(binary):
     }
 
 
-def gate_b(small, big):
+def gate_b(small, big, ratio=None):
     """Property gate: steady_ns of the sequential arm is proportional to n."""
     if small["steady_ns"] <= 0 or big["steady_ns"] <= 0:
         return {"verdict": "fail", "reason": "non-positive steady_ns"}
     if not big["steady_ns"] > small["steady_ns"]:
         return {"verdict": "fail", "reason": "steady_ns not increasing"}
-    ratio = (big["steady_ns"] / small["steady_ns"]) / (big["n"] / small["n"])
+    if ratio is None:
+        ratio = (big["steady_ns"] / small["steady_ns"]) / (big["n"] / small["n"])
     ok = 0.8 <= ratio <= 1.25
     return {
         "verdict": "pass" if ok else "fail",
@@ -597,7 +640,11 @@ def annotate_speedups(cells):
                 base = entry
                 break
         if base is None:
-            base = min(group, key=lambda entry: entry["workers"])
+            # Never substitute a wider cell for the W = 1 baseline.
+            raise SystemExit(
+                "no W = 1 cell for n=%s; --workers must include 1"
+                % group[0]["n"]
+            )
         w1 = base["steady_ns"]
         for entry in group:
             steady = entry["steady_ns"]
@@ -635,6 +682,10 @@ def fallback_receipt(binary):
         ("par", CANON_N, 2, False, 0),
     ]
     online = online_cpus()
+    if online < 2:
+        # A 1-CPU host refuses every par arm with status 2 before the cut is
+        # examined, so the W = 2 rows cannot be asserted here.
+        cases = [c for c in cases if not (c[0] == "par" and c[2] >= 2)]
     if online < 16:
         cases.append(("par", 1024, online + 1, True, 2))
     rows = []
@@ -745,15 +796,19 @@ def self_test(driver, src):
             small_rss.append(row["peak_rss_bytes"])
         check("rss after larger child still positive", all(v > 0 for v in small_rss), str(small_rss))
 
-        launch_log = []
-        for n, mode, w, fb in (
+        launch_cases = [
             (1024, "seq", 1, False),
             (1024, "par", 2, False),
             (1024, "fallback", 2, True),
             (CANON_N, "seq", 1, False),
             (CANON_N, "par", 2, False),
             (CANON_N, "fallback", 2, True),
-        ):
+        ]
+        online = online_cpus()
+        if online < 2:
+            launch_cases = [c for c in launch_cases if not (c[1] == "par" and c[2] >= 2)]
+        launch_log = []
+        for n, mode, w, fb in launch_cases:
             row = run_once(out, mode, n, w, launch_log=launch_log)
             bad = check_row(row, n, fb, 0)
             extra = ""
@@ -765,8 +820,7 @@ def self_test(driver, src):
                       row["peak_rss_bytes"], extra))
         check("recorded launch matches calls",
               [(m, n, w) for m, n, w in launch_log] == [
-                  ("seq", 1024, 1), ("par", 1024, 2), ("fallback", 1024, 2),
-                  ("seq", CANON_N, 1), ("par", CANON_N, 2), ("fallback", CANON_N, 2),
+                  (mode, n, w) for n, mode, w, _ in launch_cases
               ],
               str(launch_log))
 
@@ -776,12 +830,14 @@ def self_test(driver, src):
             check("ref oracle n=%s" % n, not bad and ref["digest"] == ground_truth(n),
                   "digest=%s status=%s" % (ref["digest"], ref["status"]))
 
-        small = run_once(out, "seq", 65536, 1)
-        huge = run_once(out, "seq", CANON_N, 1)
-        gb = gate_b({"n": 65536, "steady_ns": small["steady_ns"]},
-                    {"n": CANON_N, "steady_ns": huge["steady_ns"]})
+        gate_b_small = GATE_B_MIN_N
+        ratio, round_ratios, small_ns, big_ns = gate_b_ratio(out, gate_b_small, CANON_N)
+        gb = gate_b({"n": gate_b_small, "steady_ns": small_ns},
+                    {"n": CANON_N, "steady_ns": big_ns}, ratio=ratio)
         check("gate B linearity", gb["verdict"] == "pass",
-              "ratio=%s band=%s n=%s..%s" % (gb.get("ratio"), gb.get("band"), 65536, CANON_N))
+              "ratio=%s band=%s n=%s..%s rounds=%s" % (
+                  gb.get("ratio"), gb.get("band"), gate_b_small, CANON_N,
+                  [round(r, 3) for r in round_ratios]))
 
         w1 = run_once(out, "seq", CANON_N, 1)
         check("W=1 seq status 0 and canonical digest",
@@ -792,10 +848,11 @@ def self_test(driver, src):
             ("par", 1024, 0, True, 1),
             ("par", 1024, 17, True, 1),
             ("par", 1024, 65, True, 1),
-            ("par", 0, 2, True, 3),
             ("seq", 0, 1, True, 3),
         ]
         online = online_cpus()
+        if online >= 2:
+            probes.append(("par", 0, 2, True, 3))
         if online < 16:
             probes.append(("par", 1024, online + 1, True, 2))
         status_rows = []
@@ -819,6 +876,22 @@ def self_test(driver, src):
         )
         check("workers >= 2^64 refused", wrapped_w.returncode != 0, "rc=%s" % wrapped_w.returncode)
 
+        for label, argv, needle in (
+            ("shots 0 refused", [str(out), "seq", "1024", "1", "0"], "shots"),
+            ("shots malformed refused", [str(out), "seq", "1024", "1", "abc"], "decimal naturals"),
+            ("shots negative refused", [str(out), "seq", "1024", "1", "-1"], "decimal naturals"),
+            ("shots overflow refused", [str(out), "seq", "1024", "1", str(1 << 64)], "shots"),
+            ("missing shots refused", [str(out), "seq", "1024", "1"], "expected exactly"),
+            ("extra argument refused", [str(out), "seq", "1024", "1", "1", "2"], "expected exactly"),
+            ("unknown mode refused", [str(out), "bogus", "1024", "1", "1"], "unknown mode"),
+        ):
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=RUN_TIMEOUT)
+            err_text = (proc.stderr or "").strip()
+            check(label,
+                  proc.returncode != 0 and needle in err_text
+                  and "digest=" not in (proc.stdout or ""),
+                  "rc=%s %s" % (proc.returncode, err_text[:120]))
+
         good = run_once(out, "seq", 1024, 1)
         mutated = dict(good)
         mutated["digest"] = good["digest"] ^ 1
@@ -840,7 +913,9 @@ def self_test(driver, src):
               bool(validate_sample(forced, status_rows[0][1], status_rows[0][2], status_rows[0][3])),
               "status %s -> 0" % status_rows[0][0]["status"])
 
-        emitted = [cell(out, 1024, 1, 1, 0, compile_ms), cell(out, 1024, 2, 1, 0, compile_ms)]
+        emitted = [cell(out, 1024, 1, 1, 0, compile_ms)]
+        if online >= 2:
+            emitted.append(cell(out, 1024, 2, 1, 0, compile_ms))
         annotate_speedups(emitted)
 
     t_sleep = time.perf_counter()
@@ -890,8 +965,8 @@ def main():
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--out", default="")
     args = ap.parse_args()
-    if args.warmup < 0:
-        sys.exit("warmup must be >= 0")
+    if args.warmup < 1:
+        sys.exit("warmup must be >= 1: every cell needs at least one validated warmup run")
     if not args.self_test and (args.aa_runs < 11 or args.ab_runs < 11):
         sys.exit("aa_runs and ab_runs must be >= 11")
     if not args.self_test and args.aa_runs != args.ab_runs:
@@ -902,6 +977,11 @@ def main():
         return self_test(driver, src)
     sizes = parse_positive_list(args.sizes, "sizes", 0, UINT64_MAX)
     workers = parse_positive_list(args.workers, "workers", 0, 64)
+    if 1 not in workers:
+        sys.exit(
+            "--workers must include 1: the W = 1 cell is the sequential baseline of "
+            "every size and is never substituted by another width"
+        )
     cpus = available_cpus()
     need = max(workers) if workers else 1
     if need > len(cpus) and not args.allow_oversubscribe_fallback:
@@ -930,10 +1010,20 @@ def main():
             # proportionality band is only claimed for pairs at or above it.
             if n_small < GATE_B_MIN_N:
                 continue
-            gate_b_rows.append(gate_b(
-                {"n": n_small, "steady_ns": by_n[n_small]["steady_ns"]},
-                {"n": n_big, "steady_ns": by_n[n_big]["steady_ns"]},
-            ))
+            ratio, round_ratios, small_ns, big_ns = gate_b_ratio(out, n_small, n_big)
+            row = gate_b({"n": n_small, "steady_ns": small_ns},
+                         {"n": n_big, "steady_ns": big_ns}, ratio=ratio)
+            row["round_ratios"] = [round(r, 6) for r in round_ratios]
+            row["method"] = "median of 7 interleaved per-round ratios, 3 shots per child"
+            gate_b_rows.append(row)
+        if not gate_b_rows:
+            # No qualifying pair is missing evidence, not a pass.
+            gate_b_rows.append({
+                "verdict": "insufficient_evidence",
+                "reason": "no consecutive size pair with n_small >= %s" % GATE_B_MIN_N,
+                "band": [0.8, 1.25],
+                "sizes": ordered,
+            })
         monotone = {
             "verdict": "pass" if all(
                 by_n[a]["steady_ns"] < by_n[b]["steady_ns"]
