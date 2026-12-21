@@ -12,6 +12,10 @@ The promotion gate is computed on in-process steady-state nanoseconds.
 Whole-process wall time and startup nanoseconds are recorded beside it
 and never substituted into the gate.
 
+`startup_ns = max(0, wall_ns - steady_ns)`: process start, runtime init,
+and teardown outside the timed loop, measured by the harness. The fixture
+prints `0` in that field; the harness does not use it.
+
     aa_spread_permille =
         |median(aa_1) - median(aa_2)| * 1000 // max(1, min(median(aa_1), median(aa_2)))
     ab_gain_permille =
@@ -19,7 +23,8 @@ and never substituted into the gate.
         when median(opt) < median(ref), else 0
 
 Gate (never weaker than the legacy gate):
-    N >= 11, error_count == 0, exact work_units and digest,
+    runs >= 11, len(aa) >= 11, len(ab) >= 11, error_count == 0,
+    exact work_units and digest,
     ab_gain_permille > 0 and ab_gain_permille >= 2 * aa_spread_permille.
 """
 
@@ -108,9 +113,19 @@ def benchmark_gate(
     digests_matched: bool,
     gain: int,
     spread: int,
+    aa_pair_count: int | None = None,
+    ab_sample_count: int | None = None,
 ) -> tuple[bool, str]:
-    if runs < MIN_RUNS:
-        return False, f"runs {runs} < {MIN_RUNS}"
+    """Three counters, matching `benchmarkGate`: runs, A/A pairs, A/B samples.
+
+    `aa_pair_count` / `ab_sample_count` default to `runs` so a caller that
+    only has the requested N still cannot pass below 11. `_aggregate` passes
+    the actual list lengths.
+    """
+    aa_n = runs if aa_pair_count is None else aa_pair_count
+    ab_n = runs if ab_sample_count is None else ab_sample_count
+    if runs < MIN_RUNS or aa_n < MIN_RUNS or ab_n < MIN_RUNS:
+        return False, f"runs {runs} aa {aa_n} ab {ab_n} < {MIN_RUNS}"
     if error_count != 0:
         return False, f"error_count {error_count} != 0"
     if not work_units_matched:
@@ -168,9 +183,12 @@ def run_trial(bin_path: Path, pin: list[str]) -> dict:
     t0 = _mono_ns()
     proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
     wall = _mono_ns() - t0
-    wu, err, dig, steady, startup = parse_stdout(proc.stdout)
+    wu, err, dig, steady, _printed_startup = parse_stdout(proc.stdout)
     if proc.returncode != 0:
         err += 1
+    # Honest startup: everything outside the timed loop, including process
+    # start and teardown. The fixture's fifth field is a placeholder.
+    startup = max(0, wall - steady)
     return {
         "wall_ns": wall,
         "steady_ns": steady,
@@ -226,21 +244,21 @@ def measure(runs: int, out_dir: Path | None) -> dict:
         # One warmup pair, excluded from medians.
         run_trial(ref, pin)
         run_trial(opt, pin)
+        # One A/A pair and one A/B pair per round, so the two series share
+        # the same thermal window instead of A/A finishing before A/B starts.
         aa: list[dict] = []
+        ab: list[dict] = []
         for i in range(runs):
             a1 = run_trial(ref, pin)
             a2 = run_trial(ref, pin)
             aa.append({"round": i, "ref_1": a1, "ref_2": a2})
-        ab: list[dict] = []
-        for i in range(runs):
             if i % 2 == 0:
                 left, right = run_trial(ref, pin), run_trial(opt, pin)
-                sample = {"ref": left, "opt": right}
+                sample = {"ref": left, "opt": right, "order": "ref-opt"}
             else:
                 right, left = run_trial(opt, pin), run_trial(ref, pin)
-                sample = {"ref": left, "opt": right}
+                sample = {"ref": left, "opt": right, "order": "opt-ref"}
             sample["round"] = i
-            sample["order"] = "ref-opt" if i % 2 == 0 else "opt-ref"
             ab.append(sample)
         return _aggregate(runs, pin, aa, ab)
     finally:
@@ -272,7 +290,10 @@ def _aggregate(runs: int, pin: list[str], aa: list[dict], ab: list[dict]) -> dic
     )
     wu_ok = all(s["work_units"] == WORK_UNITS for s in observed)
     dig_ok = all(s["digest"] == DIGEST for s in observed)
-    passed, reason = benchmark_gate(runs, error_count, wu_ok, dig_ok, gain, spread)
+    passed, reason = benchmark_gate(
+        runs, error_count, wu_ok, dig_ok, gain, spread,
+        aa_pair_count=len(aa), ab_sample_count=len(ab),
+    )
     return {
         "schema": "lean-native.hotpoly_steady_state.v2",
         "identity": "WL-NUM-HOTPOLY-STEADY",
@@ -333,6 +354,9 @@ def self_test() -> None:
         _fail("non-numeric stdout must fail closed")
     if parse_stdout(f"{WORK_UNITS} 0 {DIGEST} -1 2\n")[1] != 1:
         _fail("negative field must fail closed")
+    # Five tokens, non-numeric digest: the ValueError arm, not the short-line arm.
+    if parse_stdout(f"{WORK_UNITS} 0 abc 1 2\n") != (0, 1, 0, 0, 0):
+        _fail("non-numeric third token must fail closed")
 
     # High A/A spread: gain 10 < 2 * spread 40.
     ok, reason = benchmark_gate(11, 0, True, True, 10, 40)
@@ -355,10 +379,18 @@ def self_test() -> None:
         _fail("work_units mismatch must reject")
     if benchmark_gate(10, 0, True, True, 100, 1)[0]:
         _fail("N < 11 must reject")
-    # Strengthened gate still accepts a real win over noise.
+    # 2x noise multiplier is pinned: 79 < 2 * 40, 80 is the first accept.
+    ok, reason = benchmark_gate(11, 0, True, True, 79, 40)
+    if ok or "aa_spread" not in reason:
+        _fail(f"gain 79 < 2 * spread 40 must reject, got {(ok, reason)}")
     ok, reason = benchmark_gate(11, 0, True, True, 80, 40)
     if not ok or reason != "ok":
         _fail(f"honest win must pass, got {(ok, reason)}")
+    # A full `runs` with a short A/A or A/B list fails the third counter.
+    if benchmark_gate(11, 0, True, True, 80, 0, aa_pair_count=10, ab_sample_count=11)[0]:
+        _fail("aa_pair_count < 11 must reject")
+    if benchmark_gate(11, 0, True, True, 80, 0, aa_pair_count=11, ab_sample_count=10)[0]:
+        _fail("ab_sample_count < 11 must reject")
 
     # Median matches Lean `sorted[n / 2]` (upper middle), not statistics.median.
     if median_nat([1, 100, 3]) != 3 or median_nat([4, 1, 9, 2]) != 4:
@@ -408,6 +440,79 @@ def self_test() -> None:
         _fail("upper-middle median must differ from statistics.median on even N")
     if missing:
         _fail(f"internal key list {missing}")
+
+    def sample(steady, *, wu=WORK_UNITS, digest=DIGEST, err=0, wall=None, startup=None):
+        # `startup` here is the pre-correction placeholder. `run_trial` overwrites
+        # it; these synthetic rows are what `_aggregate` stores after that.
+        return {
+            "wall_ns": 9_000_000 if wall is None else wall,
+            "steady_ns": steady,
+            "startup_ns": 0 if startup is None else startup,
+            "work_units": wu,
+            "error_count": err,
+            "digest": digest,
+            "exit_code": 0,
+        }
+
+    def rows(steady_ref, steady_opt, **kw):
+        aa, ab = [], []
+        for i in range(MIN_RUNS):
+            aa.append({
+                "round": i,
+                "ref_1": sample(1000, **kw),
+                "ref_2": sample(1000, **kw),
+            })
+            ab.append({
+                "round": i,
+                "order": "ref-opt" if i % 2 == 0 else "opt-ref",
+                "ref": sample(steady_ref, wall=5_000_000, startup=99, **kw),
+                "opt": sample(steady_opt, wall=4_000_000, startup=77, **kw),
+            })
+        return aa, ab
+
+    # Gate reads steady_ns only. Wall and the printed startup disagree with it
+    # and must not move spread or gain. 1000 -> 500 is 500 permille.
+    aa, ab = rows(1000, 500)
+    doc = _aggregate(MIN_RUNS, ["taskset", "-c", "0"], aa, ab)
+    if doc["ab_gain_permille"] != 500 or doc["aa_spread_permille"] != 0:
+        _fail(f"steady gate drifted toward wall/startup {doc['ab_gain_permille']} {doc['aa_spread_permille']}")
+    if not doc["gate_passed"]:
+        _fail(f"steady win must pass, {doc['gate_reason']}")
+    if doc["ab_wall_ref_median_ns"] != 5_000_000 or doc["ab_startup_ref_median_ns"] != 99:
+        _fail("wall and startup must be retained separately from the gate")
+    if doc["ab_steady_ref_median_ns"] != 1000 or doc["ab_steady_opt_median_ns"] != 500:
+        _fail("steady medians")
+    # Swapped ref/opt: opt slower, gain clamps to 0, gate rejects.
+    aa, ab = rows(500, 1000)
+    swapped = _aggregate(MIN_RUNS, [], aa, ab)
+    if swapped["ab_gain_permille"] != 0 or swapped["gate_passed"]:
+        _fail(f"swapped ref/opt must reject, gain {swapped['ab_gain_permille']}")
+    # Wrong work_units and a foreign digest reject, and error_count sums.
+    aa, ab = rows(1000, 500, wu=1, digest=1, err=2)
+    bad = _aggregate(MIN_RUNS, [], aa, ab)
+    if bad["work_units_matched"] or bad["digests_matched"] or bad["gate_passed"]:
+        _fail("wrong work_units/digest must reject")
+    # `rows(..., err=2)` stamps all 4 samples per round. ref_1 agrees with ref_2,
+    # so the A/A mismatch counter adds 0: 11 * 4 * 2 = 88.
+    if bad["error_count"] != MIN_RUNS * 4 * 2:
+        _fail(f"error_count not aggregated, got {bad['error_count']}")
+    # Short A/A list fails even when `runs` says 11.
+    short = _aggregate(MIN_RUNS, [], aa[:10], ab)
+    if short["gate_passed"] or "aa 10" not in short["gate_reason"]:
+        _fail(f"short aa must reject, {short['gate_reason']}")
+
+    dest = write_result(doc, Path(tempfile.mkdtemp(prefix="hotpoly-v2-selftest-")) / "out.json")
+    try:
+        loaded = json.loads(dest.read_text())
+    finally:
+        dest.unlink()
+        dest.parent.rmdir()
+    if loaded["schema"] != "lean-native.hotpoly_steady_state.v2":
+        _fail("write_result schema")
+    if len(loaded["raw_samples"]["aa"]) != MIN_RUNS or len(loaded["raw_samples"]["ab"]) != MIN_RUNS:
+        _fail("write_result dropped raw samples")
+    if loaded["ab_gain_permille"] != 500 or loaded["ab_wall_ref_median_ns"] == loaded["ab_steady_ref_median_ns"]:
+        _fail("write_result mixed wall into the steady gate")
     print("hotpoly_v2 self-test: ok")
 
 

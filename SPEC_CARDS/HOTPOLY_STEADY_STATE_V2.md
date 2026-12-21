@@ -1,6 +1,6 @@
 # Spec Card: HotPoly steady-state benchmark v2
 
-- **Repository**: `Th0rgal/lean-native`
+- **Repository**: `lfglabs-dev/lean-native`
 - **Base Commit**: `8efc603649daa606f2a1efa1d4377aad4aadccb7` (`origin/main`)
 - **Track**: `ir15/wave9-hotpoly-v2`
 - **Covered files**:
@@ -14,17 +14,17 @@
 
 - **Requirement mapping:**
   - `R1 (same 2,000,000-iteration cone)` -> `hotStep`, `hotCone`, `runLoop` in `benchmarks/HotPolySteadyStateBenchmark.lean` (`work_units = 2000000`, digest `10211761356198449153`, `error_count = 1` only when the digest is 0).
-  - `R2 (startup is not the hot loop)` -> `main` times `runLoop` with `IO.monoNanosNow` and prints `<work_units> <error_count> <digest> <steady_ns> <startup_ns>`. The legacy parser matches `w :: e :: d :: _`, so the two extra fields do not change `parseBenchStdout`.
-  - `R3 (gate on steady state only, never weaker)` -> `benchmark_gate` in `benchmarks/hotpoly_v2_bench.py`: `N >= 11`, `error_count = 0`, matching work units and digest, `ab_gain_permille > 0` and `ab_gain_permille >= 2 * aa_spread_permille`, all computed from steady-state nanoseconds. Wall time and startup are stored beside the gate and are not inputs to it.
+  - `R2 (startup is not the hot loop)` -> `main` times `runLoop` with `IO.monoNanosNow`. `runLoop` takes that clock and adds `0` via `Nat.ble bound bound`, so `lean -c` cannot lift the closed loop out from between the two `lean_io_mono_nanos_now` calls. Stdout is `<work_units> <error_count> <digest> <steady_ns> <startup_ns>`; the fifth field is `0`. The harness sets `startup_ns = max(0, wall_ns - steady_ns)` (process start, runtime init, and teardown outside the timed loop). The legacy parser matches `w :: e :: d :: _`, so the two extra fields do not change `parseBenchStdout`.
+  - `R3 (gate on steady state only, never weaker)` -> `benchmark_gate` in `benchmarks/hotpoly_v2_bench.py`: `runs >= 11`, `aa_pair_count >= 11`, `ab_sample_count >= 11`, `error_count = 0`, matching work units and digest, `ab_gain_permille > 0` and `ab_gain_permille >= 2 * aa_spread_permille`, all computed from steady-state nanoseconds. Each round runs one A/A pair and one A/B pair (A/B order alternates). Wall time and startup are stored beside the gate and are not inputs to it.
   - `R4 (matched flags)` -> both binaries are `build-exe` at `--opt=-O2 --lto=off`. Reference backend is `lake-llvm`; candidate backend is `hybrid`. The legacy asymmetric ThinLTO opt arm is not used.
   - `R5 (legacy failures stay)` -> `benchmarks/HotPolyBenchmark.lean`, `LeanNative/Driver/Optimize.lean`, `.github/**`, `scripts/**`, `registry/workloads/WL-NUM-HOTPOLY.json`, and `benchmarks/lab/**` are outside this change. Prior `rejected_retained` HotPoly receipts stay `rejected_retained`.
 
 - **Reachable positive trace:** stdout `2000000 0 10211761356198449153 2100000 2500000` parses as work units 2000000, error 0, digest 10211761356198449153, steady 2100000 ns, startup 2500000 ns. Eleven identical A/A samples of 1000 ns against eleven A/B opt samples of 500 ns yield `aa_spread_permille = 0` and `ab_gain_permille = 500`, and the gate accepts. The same gain with A/A medians 1000 and 1028 (`aa_spread_permille = 28`) still accepts because `500 >= 2 * 28`.
 
 - **Epistemic boundary:**
-  - **Proved (`executable-reproduced`, not kernel-checked):** `--self-test` rejects a high A/A spread (`gain 10 < 2 * spread 40`), a zero gain, `error_count > 0`, a digest mismatch, a work-unit mismatch, and `N < 11`. It also checks the upper-middle median (`sorted[n / 2]`, which differs from `statistics.median` on an even count) and that the JSON document carries every raw A/A and A/B sample plus separate wall and startup medians.
-  - **Counterexample / mutant-refuted:** a 3-field legacy line, a non-numeric line, and a negative field all fail closed (`error_count >= 1`) in the v2 parser. They are not accepted as a steady-state sample.
-  - **Unchecked (caller obligations & TCB):** `IO.monoNanosNow`, `taskset` affinity, `clang -O2`, and the Lean runtime before the first timestamp. Startup includes fixture setup before `runLoop` and excludes process exec, dynamic linking, and the harness's own wall clock. Wall time is measured outside the process and is not comparable to `steady_ns + startup_ns`.
+  - **Proved (`executable-reproduced`, not kernel-checked):** `--self-test` rejects a high A/A spread (`gain 10 < 2 * spread 40`), the pinned boundary `gain 79 < 2 * spread 40`, a zero gain, `error_count > 0`, a digest mismatch, a work-unit mismatch, `N < 11`, and a short A/A or A/B list. `_aggregate` on synthetic trials keeps the gate on `steady_ns` when `wall_ns` and `startup_ns` disagree, rejects swapped ref/opt, sums `error_count`, and `write_result` round-trips every raw sample. The upper-middle median (`sorted[n / 2]`) differs from `statistics.median` on an even count.
+  - **Counterexample / mutant-refuted:** a 3-field legacy line, a non-numeric line, five tokens whose third token is `abc`, and a negative field all fail closed (`error_count >= 1`) in the v2 parser. They are not accepted as a steady-state sample. `lean -c` of the fixture emits `l_runLoop` strictly between the two `lean_io_mono_nanos_now` calls in `_lean_main` (no `___redArg` specialization, no closed initializer).
+  - **Unchecked (caller obligations & TCB):** `IO.monoNanosNow`, `taskset` affinity, `clang -O2`, and the Lean runtime before `main`. `startup_ns = max(0, wall_ns - steady_ns)` includes process exec, dynamic linking, runtime init, and teardown. It is not comparable to a clock read inside `main`. `Nat.ble` and `UInt64` subtraction are the Lean runtime.
   - **Outside scope:** the legacy `benchmarkGate` and its whole-process `runTimedBinary` path; certificate emission (`selectCertCandidates`); any claim that a passing v2 gate promotes a cone; `WL-NUM-HOTPOLY` pinned bytes; `benchmarks/lab/**` results.
 
 - **Preserved legacy failures (verbatim, not re-measured and not cleared):**
