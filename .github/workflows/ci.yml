@@ -817,6 +817,8 @@ jobs:
           TURBO_LEAN_TELEMETRY: "off"
           TURBO_LEAN_NO_AUTO_PULL: "1"
           LEAN_NUM_THREADS: "2"
+          # Parallel builds exhausted a 15 GiB limit on a cold cache; one job fit.
+          TURBO_LEAN_JOBS: "1"
         run: |
           set -euo pipefail
           export TURBO_LEAN_HOME="${RUNNER_TEMP}/turbo-lean-home"
