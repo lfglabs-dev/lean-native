@@ -55,6 +55,6 @@
       "rejected mutant fails closed in CLI tests",
       "TRUSTED.md changes only to update line-count locks for Main.lean / BuildExe.lean (0 new trusted files)"
     ],
-    "benchmark_protocol": "N >= 11 interleaved A/B pairs plus 11 A/A pairs, error_count = 0, matching work_units/digest, ab_gain_permille > 0 and ab_gain_permille >= 2 * aa_spread_permille (LeanNative/Driver/Optimize.lean benchmarkGate); compile time, generated runtime and memory recorded separately"
+    "benchmark_protocol": "No speedup is claimed or required: this task only adds validation and target_optimizations is empty, so the benchmarkGate protocol does not apply. Closure needs, at one named main revision: IngestCliGateTests and ContinuitySliceTests exit 0; the three rejection tests are exercised, including one where the validateDecl call is bypassed and the gate then fails; report.py --require-l3 and the lint exit 0. Compile time and peak memory of one `lean-native build-exe` run on an accepted program are recorded without a threshold."
   }
 }
