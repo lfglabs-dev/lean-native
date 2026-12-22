@@ -55,7 +55,7 @@
       "python3 registry/validate_registry.py"
     ]
   },
-  "independent_consumer_check": "a consumer cross-checks the report's theorem identities against AxiomAudit and the continuity report's proof_gap_ledger, and verifies hot-cone weights sum to 1 per workload. Recheck of #338: reopened because the WL-CRYPTO-SIPROUND record benchmarks/lab/results/WL-CRYPTO-SIPROUND.backend-hybrid.json has ab_gain_permille = 0 and gate_passed = false, while the benchmark protocol requires ab_gain_permille > 0; #338 did not mention this. The other cited receipts were reported to meet the run counts. Whether this gain gate should apply to a reporting task is an open protocol question for a separate review.",
+  "independent_consumer_check": "a consumer cross-checks the report's theorem identities against AxiomAudit and the continuity report's proof_gap_ledger, and verifies hot-cone weights sum to 1 per workload. Recheck of #338: reopened because the WL-CRYPTO-SIPROUND record benchmarks/lab/results/WL-CRYPTO-SIPROUND.backend-hybrid.json has ab_gain_permille = 0 and gate_passed = false, while the benchmark protocol requires ab_gain_permille > 0; #338 did not mention this. The failed gate is that of the measured SIPROUND optimization, not a defect in the reporting code, and verification/continuity/hot_cone_coverage.py itself lists it as an open obligation (the runSipLoop cone). The other cited receipts were reported to meet the run counts. Whether this gain gate should apply to a reporting task is an open protocol question for a separate review.",
   "acceptance": {
     "criteria": [
       "report schema committed with revision/UUID-free identities",
