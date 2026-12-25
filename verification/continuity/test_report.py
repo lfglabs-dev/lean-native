@@ -271,9 +271,17 @@ class ContinuityTests(unittest.TestCase):
                 for bad in (text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), f'{text}\n{line}\n'):
                     with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
                         report.check_trusted_files(bad, sources)
-        with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
-            report.check_trusted_files(text.replace('\n## Not trusted\n',
-                '\n`LeanNative/Backend/RuntimeAbi.lean`, **21** lines\n\n## Not trusted\n'), sources)
+        # Nor can a file that the text may mention be made an entry in a form that is not counted.
+        name = 'LeanNative/Backend/RuntimeAbi.lean'
+        for line in (f'`{name}`, **204** lines', f'- `{name}`, 204 LOC', f'**`{name}`**, 204', f'`{name}`, *204* lines',
+                     f'`{name}` (204 lines)', f'`{name}`: 204 lines', f'{name}, 204 LOC'):
+            with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                report.check_trusted_files(text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), sources)
+        # The file type does not matter.
+        for name in ('scripts/metal-smoke/Run.swift', 'Run.swift', 'runtime/new.rs', 'runtime/Makefile', 'a/b.xyz'):
+            for bad in (text.replace('\n## Not trusted\n', f'\n`{name}`, 70 lines\n\n## Not trusted\n'), f'{text}\n`{name}`, 70 lines\n'):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                    report.check_trusted_files(bad, sources)
         # A fixture that production reaches, directly or through a test module, is not a fixture.
         for via in ('LeanNative.Tests.AxiomConeTests', 'LeanNativeTests'):
             root, _, tail = via.partition('.')

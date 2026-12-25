@@ -548,8 +548,12 @@ def trust_ratchet_counts():
 # Every line that `parseTrustedLineEntry?` of the lint reads as an entry matches ENTRY_LIKE_RE.
 ENTRY_LIKE_RE = re.compile(r'\s*`.*?`,\s*[\d_]')
 ENTRY_RE = re.compile(r'`([^`]+)`, \d+ lines\\?')
-# Any source file name, however it is quoted, emphasized or linked.
-SOURCE_FILE_RE = re.compile(r'[\w./«»-]*\w\.(?:lean|c|cc|cpp|h|hpp|cu|ptx|ll|s|py|sh|toml|json|ya?ml)(?![A-Za-z0-9])', re.IGNORECASE)
+# What may only occur inside an entry, also when a line break or a list mark splits it.
+ENTRY_PARTS = re.compile(r'`[\s*_]*,[\s*_]*\d'), re.compile(r'\d[\s*_]*(?:lines?|LOC)(?![A-Za-z])', re.IGNORECASE), re.compile(r'(?<![A-Za-z])lines(?![A-Za-z])')
+# A file name, however it is quoted, emphasized or linked: a path with an extension, or a bare name with a source extension.
+FILE_NAME_RE = re.compile(r'[\w./«»-]*/[\w./«»-]*\w\.[A-Za-z][A-Za-z0-9]*|'
+                          r'[\w.«»-]*\w\.(?:lean|c|cc|cpp|h|hpp|cu|ptx|ll|s|swift|metal|rs|js|ts|py|sh|toml|json|ya?ml)(?![A-Za-z0-9])',
+                          re.IGNORECASE)
 IMPORT_RE = re.compile(r'\bimport(?:\s+all(?=[\s«]))?(?:\s+|(?=«))((?:«[^»]*»|[^\s«».]+)(?:\.(?:«[^»]*»|[^\s«».]+))*)')
 
 
@@ -563,8 +567,9 @@ def trusted_entries(text):
             if not entry:
                 raise ValueError(f'TRUST_RATCHET: write the entry as `path`, N lines: {line!r}')
             paths.append(entry[1])
-    if len(re.findall(r'(?<![A-Za-z])lines(?![A-Za-z])', text)) != len(paths):
-        raise ValueError('TRUST_RATCHET: only an entry, `path`, N lines, on its own line may count lines')
+    for part in ENTRY_PARTS:
+        if len(part.findall(text)) != len(paths):
+            raise ValueError('TRUST_RATCHET: only an entry, `path`, N lines, on its own line may count lines')
     return paths
 
 
@@ -608,7 +613,7 @@ def check_trusted_files(text, sources):
     if sorted(listed) != sorted(TRUSTED_FILES):
         raise ValueError(f'TRUST_RATCHET: trusted files {sorted(listed)} are not the reviewed list')
     for part, names in (trusted, {*TRUSTED_FILES, *NAMED_WITH_TRUSTED}), (rest, set(NAMED_NOT_TRUSTED)):
-        changed = names ^ set(SOURCE_FILE_RE.findall(part))
+        changed = names ^ {*FILE_NAME_RE.findall(part), *trusted_entries(part)}
         if changed:
             raise ValueError(f'TRUST_RATCHET: files named in TRUSTED.md differ from the reviewed lists: {sorted(changed)}')
     # A library may start at any folder, so a module name stands for every file whose path ends with it.
