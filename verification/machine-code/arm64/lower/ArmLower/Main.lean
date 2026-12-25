@@ -150,6 +150,7 @@ model ends in a return to the caller with the value `K.denote k xs`. -/
 theorem check_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check k f bytes = true)
     {xs : List Arg} (hb : k.inBounds xs = true) (prog : CpuProgram) {s : St} (hs : Before k xs bytes s) :
     StepReaches prog (After k xs s) s := by
+  refine Reaches.model ?_
   simp only [check, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true'] at h
   obtain ⟨⟨⟨⟨hk, -⟩, hz⟩, hres⟩, h⟩ := h
   split at h
@@ -174,8 +175,8 @@ theorem check_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check k
     obtain ⟨u', hu, ha'⟩ := assign_runs hr hc ha
     have hp : Perms (fun a => (s.mem.perm a).r = true) (Buffer k xs s) s.mem := ⟨fun _ h => h, hs.buffer⟩
     have hat := at_of_mapped hs.aligned hs.mapped hw hd fun a h => (hs.buffer a h).2.2
-    refine emit_reaches hu hfit s ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩ hs.running hp hat.left fun u h1 h2 h3 => ?_
-    refine ((hat.right.keep h2.mem).cast h3.symm).step nofun (h2.status.trans hs.running) (.here ?_)
+    refine emit_reaches hu hfit (.sve rfl _) s ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩ hs.running hp hat.left fun u h1 h2 h3 => ?_
+    refine ((hat.right.keep h2.mem).cast h3.symm).step nofun nofun (h2.status.trans hs.running) (.here ?_)
     have h30 : u.readReg64 (x 30) = s.regs.regs 30#5 :=
       (read_x u (by omega)).trans (h2.reg 30 (by omega) (by omega))
     refine ⟨h2.status.trans hs.running, h30, ?_, fun a => ⟨h2.mem.perm a, h2.mem.cell a⟩, h2.sp, fun r h18 _ => ?_,
