@@ -86,7 +86,8 @@ theorem from_call (prog : CpuProgram) {cpu : Cpu} {xs : Array UInt32} {rs : List
     (h : ArrayCall cpu xs (atCall rs args)) : ∃ call : Bool, Reaches cpu prog (fun u => Answer xs (atCall rs args) u ∧
       Returned filterPlan [.bytes (flat xs)] (atCall rs args) 
         (if call then (atCall rs args).pc + 4#64 else (atCall rs args).regs.regs 30#5) u) (atCall rs args) :=
-  multiplesOf3_correct entry_accepted program_accepted rfl (loaded rs) prog (site := 0x4000bc) (.head _) rfl (agree_imageOf _) h
+  multiplesOf3_correct entry_accepted program_accepted rfl (loaded rs) prog (site := 0x4000bc) (.head _) rfl
+    (agree_imageOf _) h
 
 /-! ## The array 3, 5, 6, 7, 9 -/
 
@@ -105,7 +106,8 @@ theorem five_before {cpu : Cpu} {word : Nat} (h : FeatureWordTrue cpu (BitVec.of
   size := by show (20#64).toNat = 4 * five.size; decide
   feature := h
   elements _ := by
-    show ∀ i (h : i < five.size), rdN (memory (segment :: data)).read8 (0x10000#64 + BitVec.ofNat 64 (4 * i)) 4 = five[i].toNat
+    show ∀ i (h : i < five.size),
+      rdN (memory (segment :: data)).read8 (0x10000#64 + BitVec.ofNat 64 (4 * i)) 4 = five[i].toNat
     decide +kernel
   readable _ i hi := by
     have hp : ∀ i, i < 20 → ((memory (segment :: data)).perm (0x10000#64 + BitVec.ofNat 64 i)).r = true := by decide +kernel
@@ -157,7 +159,8 @@ theorem refused {n : Nat} (h : 2 ^ 60 ≤ n) (h4 : 4 * n < 2 ^ 64) (prog : CpuPr
   have size : (BitVec.ofNat 64 (4 * n)).toNat = 4 * (zeros n).size := by
     rw [size_zeros, BitVec.toNat_ofNat, Nat.mod_eq_of_lt h4]
   obtain ⟨_, r⟩ := from_call (cpu := cpu) (xs := zeros n) (rs := []) (args := [0, 4 * n, 0, 0, 0]) prog
-    ⟨rfl, size, fun h => absurd (show 0#64 &&& sveBit = 0 from rfl) h, fun h => absurd h big, fun h => absurd h big, fun h => absurd h big⟩
+    ⟨rfl, size, fun h => absurd (show 0#64 &&& sveBit = 0 from rfl) h, fun h => absurd h big, fun h => absurd h big,
+      fun h => absurd h big⟩
   refine r.mono fun u hu => ?_
   have a := hu.1
   rw [Answer, ite_eq_right big] at a
