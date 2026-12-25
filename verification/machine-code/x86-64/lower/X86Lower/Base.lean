@@ -268,4 +268,47 @@ theorem Reach.jcc {i : Item} {c : Insn.Cond} {d : BitVec 64} {off to : Nat} (e :
     simp only [St.at, h]
     exact ⟨rfl, hx⟩
 
+/-! ## Jumps over code -/
+
+theorem At.head {i : Item} {off : Nat} (h : At C off (i :: is)) : At C off [i] := ⟨h.1, h.2.1, h.2.2.1, trivial⟩
+
+theorem At.le {off : Nat} (h : At C off is) (low : off ≤ C.code.length) : off + size is ≤ C.code.length := by
+  induction is generalizing off with
+  | nil => exact low
+  | cons i is ih => rw [size_cons, ← Nat.add_assoc]; exact ih h.2.2.2 h.2.1
+
+theorem Leads.over {off n : Nat} (h : off + n ≤ C.code.length) : Leads C off (BitVec.ofNat 64 n) (off + n) :=
+  ⟨h, (BitVec.ofNat_add ..).symm⟩
+
+/-- `is`, unless `c` holds. -/
+theorem Do.skip {i : Item} {c : Insn.Cond} (e : i.insn = jcc c (BitVec.ofNat 64 (size is)))
+    (ht : c.holds s.flags = true → Do C [] s Q) (hf : c.holds s.flags = false → Do C is s Q) : Do C (i :: is) s Q := by
+  intro off ha g k
+  rw [size_cons, ← Nat.add_assoc] at k
+  refine Reach.jcc e ha.head g (.over (ha.2.2.2.le ha.2.1)) ?_
+  split
+  · rename_i h; exact ht h _ trivial g k
+  · rename_i h; exact hf (Bool.eq_false_of_ne_true h) _ ha.2.2.2 g k
+
+/-- `is` or `js`. -/
+theorem Do.either {i j : Item} {c : Insn.Cond} (e : i.insn = jcc c (BitVec.ofNat 64 (size is + j.bytes.length)))
+    (e' : j.insn = jmp (BitVec.ofNat 64 (size js)))
+    (ht : c.holds s.flags = true → Do C js s Q) (hf : c.holds s.flags = false → Do C is s Q) :
+    Do C (i :: (is ++ (j :: js))) s Q := by
+  intro off ha g k
+  have hb := At.append.1 ha.2.2.2
+  have hj := hb.2.2.2.2
+  have l1 := hb.1.le ha.2.1
+  have l2 := hb.2.2.1
+  have l3 := hj.le l2
+  rw [size_cons, size_append, size_cons, ← Nat.add_assoc, ← Nat.add_assoc, ← Nat.add_assoc] at k
+  refine Reach.jcc e ha.head g (.over (by omega)) ?_
+  split
+  · rename_i h
+    exact ht h _ (hj.cast (by omega)) g fun t q gt => (show off + i.bytes.length + (size is + j.bytes.length) + size js =
+      off + i.bytes.length + size is + j.bytes.length + size js by omega) ▸ k t q gt
+  · rename_i h
+    refine hf (Bool.eq_false_of_ne_true h) _ hb.1 g fun t q gt => ?_
+    exact Reach.jmp e' hb.2.head gt (.over l3) (k t q gt)
+
 end X86Lower
