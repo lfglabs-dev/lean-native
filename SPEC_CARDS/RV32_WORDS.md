@@ -22,7 +22,7 @@ Clang/LLD 18. The linked RV32IM fixture SHA-256 is
   `a7` by `a6`. The kernel proves the altered result and refutes the original
   contract by first-exit agreement with only `a7` nonzero. Separate proofs
   reject a trailing return and arity nine. Replay checks source provenance,
-  the executable dependency cone and the strict axiom list.
+  the executable dependency cone and the axiom list described in `RV32_SCALAR.md`.
 * Boundary: ELF parsing, image delivery and the local ISA model remain
   assumptions. No stack arguments, calls, full hash, 64-bit lane refinement,
   firmware or silicon claim. This validates outputs, not the compiler on

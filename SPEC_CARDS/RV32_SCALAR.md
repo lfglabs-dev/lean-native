@@ -6,9 +6,10 @@ The source is trusted project code, not an untrusted Lean plugin or tactic.
 
 **Replay audit.** Each generated proof root must pass `Lean.collectAxioms`
 with only `propext`, `Quot.sound` and `Classical.choice`. The last is allowed because
-Lean 4.37's own integer bitwise operations and list lookup use it, and
-`auditClassicalUse` rejects a reachable declaration outside the toolchain that
-uses `Classical` itself. Then `auditExecutableCone` checks
+Lean 4.37's own integer bitwise operations and list lookup are defined by well-founded
+recursion, which uses it. `auditClassicalUse` walks the whole cone, including Lean's library,
+and rejects every declaration that names `Classical.choice` except the two behind that
+recursion (`WellFounded.fixF` and `WellFounded.FixGraph.nonempty`). Then `auditExecutableCone` checks
 reachable declarations outside the toolchain. Lean 4.37 can expose a partial
 helper as an opaque constant, so the replay also checks the safety flag of
 its `Compiler.mkUnsafeRecName` companion. A regression uses an unused call

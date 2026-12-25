@@ -1,6 +1,6 @@
 /-
 IR-06: Ordered Adler-32 chunk composition and the NMAX = 5552 overflow guard.
-Standalone; imports only the Lean prelude (`Init`). Pinned toolchain: leanprover/lean4:v4.36.0.
+Standalone; imports only the Lean prelude (`Init`).
 Kernel-checked theorems only. The zlib differential driver is outside this module.
 -/
 
