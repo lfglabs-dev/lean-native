@@ -1,6 +1,6 @@
 # PART 2: from proved bytes to a checked executable
 
-Branch `mc/image` on `mc/arm64-lowering` ad9f7c97. New files only: package `verification/machine-code/image` (core Lean, no
+On the ARM64 lowering of #378. New files only: package `verification/machine-code/image` (core Lean, no
 CPU model) and `../arm64/installed` (joins it with `compile_correct`). `vendor/` unchanged, no sorry, no native_decide, no new axioms.
 
 ## What exists
