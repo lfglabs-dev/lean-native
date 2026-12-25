@@ -169,7 +169,7 @@ the runtime.
 ### Nullary constant reads and project FFI calls
 
 `LeanNative/IR/LCNFIngest.lean`, 823 lines\
-`LeanNative/Driver/BuildExe.lean`, 1125 lines
+`LeanNative/Driver/BuildExe.lean`, 1123 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -214,7 +214,7 @@ the runtime.
 
 ### Cone-audit rejection fixture
 
-`LeanNative/Tests/AxiomConeTests.lean`, 235 lines
+`LeanNative/Tests/AxiomConeTests.lean`, 256 lines
 
 - **Does:** Declares a local `axiom coneProbeAxiom` and asserts at elaboration time that
   `auditCone` rejects a theorem reaching it through an instance and an auxiliary definition, and an

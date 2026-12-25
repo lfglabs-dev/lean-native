@@ -122,10 +122,10 @@ run_cmd do
     throwError "rec smoke: the cone audit should reach the axiom from the recursor, found {renderConeViolations vsRec}"
 
 /-- Uses choice in its own body. -/
-def coneProbeChoice : Nat := Classical.choice (inferInstance : Nonempty Nat)
+noncomputable def coneProbeChoice : Nat := Classical.choice (inferInstance : Nonempty Nat)
 
 /-- Reaches choice only through `coneProbeChoice`. -/
-def coneProbeChoiceUser : Nat := coneProbeChoice
+noncomputable def coneProbeChoiceUser : Nat := coneProbeChoice
 
 /-- Reaches choice only through the toolchain's own definition of the operation. -/
 def coneProbeToolchainChoice (a b : UInt32) : UInt32 := a ||| b
