@@ -86,7 +86,7 @@ def program():
     return data
 
 
-TREE = '5bd0abdaa36589d5ac3b9da23e2adbe1c17024cd77e6f6ca5a038eefbaa697e8'
+TREE = '99296811310f97c6aa3cc6bc41a2df4f23442291fd34ae1f7f91e5b1975d3cae'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -490,30 +490,23 @@ TRUSTED_FILES = (
     'LeanNative/IR/LCNFIngest.lean',
     'LeanNative/Driver/BuildExe.lean',
 )
-# Every other source file that TRUSTED.md may name, above and below `## Not trusted`. Both lists are exact:
-# naming a further file, in whatever form, fails until this diff says on which side it belongs.
-NAMED_WITH_TRUSTED = (
-    'LeanNative/Backend/RuntimeAbi.lean',
-    'LeanNative/IR/ToolchainOrigin.lean',
-    'lean.h',
-    'lean/lean.h',
-    'scripts/check_runtime_abi_sync.py',
-    'stock.c',
-)
-NAMED_NOT_TRUSTED = (
-    'LeanNative/Tests/AxiomConeTests.lean',
+# The same for the entries below `## Not trusted`.
+NOT_TRUSTED_FILES = (
     'LeanNative/Tests/Wave1CoverageTests.lean',
-    'benchmarks/G10EqWork.lean',
+    'LeanNative/Tests/AxiomConeTests.lean',
     'benchmarks/G10Pool.lean',
-    'benchmarks/g10_eqwork_scaling.py',
-    'benchmarks/g10_pool_scaling.py',
+    'benchmarks/G10EqWork.lean',
     'benchmarks/g10_progressive.c',
-    'benchmarks/g10_progressive_bench.py',
-    'benchmarks/g10_scaling.py',
-    'lean/lean.h',
     'runtime/lean_native_par_rt.c',
-    'runtime/lean_native_rt.c',
 )
+# SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
+# whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
+# question and the new value is written here by hand. No script updates it.
+TRUSTED_TEXT = '4dea6109b7a723eb119fada96637043d476fcddef4737b8fb9eb1d5a82749b30'
+# SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
+# the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
+# module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
+LAKEFILE_TEXT = '2403336a2dc2c0738bfaec5e01f6f27212965b6d96b22e149971cdb0bf269493'
 
 BV_DECIDE_FORBIDDEN_FILES = (
     'LeanNative/Proofs/AxiomAudit.lean',
@@ -522,13 +515,19 @@ BV_DECIDE_FORBIDDEN_FILES = (
 )
 
 
+def trusted_document():
+    """TRUSTED.md as the lint reads it. `read_text` would turn a carriage return into a line end, which
+    the lint does not see as one."""
+    return (ROOT / 'TRUSTED.md').read_bytes().decode('utf-8')
+
+
 def trust_ratchet_counts():
     """Measure current trust surface so `validate` can reject TCB growth fail-closed."""
     bv_tokens = 0
     for rel in BV_DECIDE_FORBIDDEN_FILES:
         txt = (ROOT / rel).read_text(encoding='utf-8')
         bv_tokens += len(re.findall(r'bvDecideTheorems|_native\.bv_decide', txt))
-    trusted_text = (ROOT / 'TRUSTED.md').read_text(encoding='utf-8')
+    trusted_text = trusted_document()
     if '\n## Not trusted\n' not in trusted_text:
         raise ValueError('TRUSTED.md missing ## Not trusted boundary heading for TRUST_RATCHET')
     trusted_body = trusted_text.split('\n## Not trusted\n', 1)[0]
@@ -544,12 +543,13 @@ def trust_ratchet_counts():
     }
 
 
-# Every line that `parseTrustedLineEntry?` of the lint reads as an entry matches ENTRY_LIKE_RE.
+# Every line that `parseTrustedLineEntry?` of the lint reads as an entry matches ENTRY_LIKE_RE. ENTRY_RE has
+# only ASCII digits, because the lint skips a line whose number has others.
 ENTRY_LIKE_RE = re.compile(r'\s*`.*?`,\s*[\d_]')
-ENTRY_RE = re.compile(r'`([^`]+)`, \d+ lines\\?')
-# Any source file name, however it is quoted, emphasized or linked.
-SOURCE_FILE_RE = re.compile(r'[\w./«»-]*\w\.(?:lean|c|cc|cpp|h|hpp|cu|ptx|ll|s|py|sh|toml|json|ya?ml)(?![A-Za-z0-9])', re.IGNORECASE)
-IMPORT_RE = re.compile(r'\bimport(?:\s+all(?=[\s«]))?(?:\s+|(?=«))((?:«[^»]*»|[^\s«».]+)(?:\.(?:«[^»]*»|[^\s«».]+))*)')
+ENTRY_RE = re.compile(r'`([^`]+)`, ([0-9]+) lines\\?')
+COMMENT_MARK_RE = re.compile(r'--|/-|-/')
+# No unquoted name contains `#` or `@`; a command may follow the name without a space.
+IMPORT_RE = re.compile(r'\bimport(?:\s+all(?=[\s«]))?(?:\s+|(?=«))((?:«[^»]*»|[^\s«».#@]+)(?:\.(?:«[^»]*»|[^\s«».#@]+))*)')
 
 
 def trusted_entries(text):
@@ -562,30 +562,30 @@ def trusted_entries(text):
             if not entry:
                 raise ValueError(f'TRUST_RATCHET: write the entry as `path`, N lines: {line!r}')
             paths.append(entry[1])
-    if len(re.findall(r'(?<![A-Za-z])lines(?![A-Za-z])', text)) != len(paths):
-        raise ValueError('TRUST_RATCHET: only an entry, `path`, N lines, on its own line may count lines')
     return paths
+
+
+def trusted_text_digest(text):
+    lines = [re.sub('[0-9]+ lines', 'N lines', ln) if ENTRY_RE.fullmatch(ln) else ln for ln in text.split('\n')]
+    return hashlib.sha256('\n'.join(lines).encode()).hexdigest()
 
 
 @functools.cache
 def imported_modules(source):
     """Names after `import` anywhere outside comments. Reads too much rather than too little."""
     code, depth, pos = [], 0, 0
-    for mark in re.finditer(r'--|/-|-/', source):
-        if mark.start() < pos:
-            continue
+    # Each search starts where the last mark ended: the marks of `--/--` may overlap.
+    while mark := COMMENT_MARK_RE.search(source, pos):
+        start = mark.start()
         if depth == 0:
-            code += [source[pos:mark.start()], ' ']
+            code += [source[pos:start], ' ']
             if mark[0] == '--':
-                end = source.find('\n', mark.start())
+                end = source.find('\n', start)
                 pos = len(source) if end < 0 else end
                 continue
         if mark[0] == '--':
             # Inside a block comment `--/` ends the comment at its last two characters.
-            pos = mark.start() + 1
-            if source.startswith('-/', pos):
-                depth -= 1
-                pos += 2
+            pos = start + 1
             continue
         depth = max(0, depth + (1 if mark[0] == '/-' else -1))
         pos = mark.end()
@@ -594,22 +594,38 @@ def imported_modules(source):
     return [re.sub('[«»]', '', name) for name in IMPORT_RE.findall(''.join(code))]
 
 
+def check_entry_sizes(text):
+    """The line count of each entry is that of the file, counted as `countLines` of the lint does."""
+    for line in text.split('\n'):
+        if entry := ENTRY_RE.fullmatch(line):
+            data = (ROOT / entry[1]).read_bytes()
+            lines = data.count(b'\n') + (not data.endswith(b'\n') and data != b'')
+            if entry[2] != str(lines):
+                raise ValueError(f'TRUST_RATCHET: {entry[1]} has {lines} lines, TRUSTED.md states {entry[2]}')
+
+
 def is_test_module(rel):
     return rel == 'LeanNativeTests.lean' or rel.startswith('LeanNative/Tests/')
 
 
 def check_trusted_files(text, sources):
-    """The trusted files are exactly TRUSTED_FILES. A Lean file listed as not trusted is no module of the
-    compiler or its proofs, and nothing outside the tests imports it, directly or through a test module.
+    """The entries are exactly TRUSTED_FILES and NOT_TRUSTED_FILES; the text and lakefile.lean are the
+    reviewed ones. A Lean file listed as not trusted is no module of the compiler or its proofs, and nothing
+    outside the tests imports it, directly or through a test module.
     `sources` maps the path of each Lean file to its text."""
     trusted, _, rest = text.partition('\n## Not trusted\n')
-    listed = trusted_entries(trusted)
-    if sorted(listed) != sorted(TRUSTED_FILES):
-        raise ValueError(f'TRUST_RATCHET: trusted files {sorted(listed)} are not the reviewed list')
-    for part, names in (trusted, {*TRUSTED_FILES, *NAMED_WITH_TRUSTED}), (rest, set(NAMED_NOT_TRUSTED)):
-        changed = names ^ set(SOURCE_FILE_RE.findall(part))
-        if changed:
-            raise ValueError(f'TRUST_RATCHET: files named in TRUSTED.md differ from the reviewed lists: {sorted(changed)}')
+    for part, files in (trusted, TRUSTED_FILES), (rest, NOT_TRUSTED_FILES):
+        listed = trusted_entries(part)
+        if sorted(listed) != sorted(files):
+            raise ValueError(f'TRUST_RATCHET: the entries {sorted(listed)} are not the reviewed list {sorted(files)}')
+    digest = trusted_text_digest(text)
+    if digest != TRUSTED_TEXT:
+        raise ValueError('TRUST_RATCHET: the text of TRUSTED.md changed. Reviewers must read the change for added trust; '
+                         f'then set TRUSTED_TEXT to {digest}')
+    digest = hashlib.sha256(sources['lakefile.lean'].encode()).hexdigest()
+    if digest != LAKEFILE_TEXT:
+        raise ValueError('TRUST_RATCHET: lakefile.lean changed. Reviewers must check that only LeanNativeTests has test '
+                         f'modules; then set LAKEFILE_TEXT to {digest}')
     # A library may start at any folder, so a module name stands for every file whose path ends with it.
     files = {}
     for rel in sources:
@@ -628,18 +644,14 @@ def check_trusted_files(text, sources):
     for rel in trusted_entries(rest):
         if rel in imported or rel.startswith('LeanNative') and not is_test_module(rel):
             raise ValueError(f'TRUST_RATCHET: {rel} is listed as not trusted but is part of the product')
+    check_entry_sizes(text)
 
 
 def lean_sources():
-    """Every Lean file of the repository, whatever library or package it belongs to."""
-    sources = {}
-    for folder, dirs, files in os.walk(ROOT):
-        dirs[:] = [d for d in dirs if not d.startswith('.')]
-        for name in files:
-            if name.endswith('.lean'):
-                path = Path(folder, name)
-                sources[path.relative_to(ROOT).as_posix()] = path.read_text(encoding='utf-8')
-    return sources
+    """Every Lean file that git tracks, in any folder, whatever library or package it belongs to. Like
+    `trusted_document`, this keeps carriage returns, so the digest of lakefile.lean covers them."""
+    paths = [os.fsdecode(path) for path in git('ls-files', '-z').split(b'\0')]
+    return {path: (ROOT / path).read_bytes().decode('utf-8') for path in paths if path.endswith('.lean')}
 
 
 def validate(data):
@@ -652,7 +664,7 @@ def validate(data):
     ):
         if ratchet[metric] > TRUST_RATCHET[limit_key]:
             raise ValueError(f"{metric} count {ratchet[metric]} exceeds TRUST_RATCHET ({TRUST_RATCHET[limit_key]})")
-    check_trusted_files((ROOT / 'TRUSTED.md').read_text(encoding='utf-8'), lean_sources())
+    check_trusted_files(trusted_document(), lean_sources())
     open_gaps = max(ratchet['open_gaps'], len(data['proof_gap_ledger']))
     if open_gaps > TRUST_RATCHET['max_open_gaps']:
         raise ValueError(f"open gap count {open_gaps} exceeds TRUST_RATCHET ({TRUST_RATCHET['max_open_gaps']})")

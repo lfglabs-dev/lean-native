@@ -236,7 +236,7 @@ class ContinuityTests(unittest.TestCase):
             self.assertTrue(gap['closure_criteria'])
 
     def test_trusted_files_are_named(self):
-        text = (report.ROOT / 'TRUSTED.md').read_text(encoding='utf-8')
+        text = report.trusted_document()
         sources = report.lean_sources()
         report.check_trusted_files(text, sources)
         self.assertLessEqual(len(report.TRUSTED_FILES), report.TRUST_RATCHET['max_trusted_file_entries'])
@@ -248,32 +248,52 @@ class ContinuityTests(unittest.TestCase):
         changed = {
             'added': text.replace('\n## Not trusted\n', f'\n{extra}\n## Not trusted\n'),
             'swapped': text.replace(entry, '`LeanNative/Driver/Extra.lean`,'),
-            'removed': text.replace(entry, 'Main.lean,'),
+            'removed': text.replace(entry, 'BuildExe.lean,'),
             'called not trusted': text + '\n' + extra,
         }
         with_extra = {**sources, 'LeanNative/Driver/Extra.lean': ''}
         for name, bad in changed.items():
             with self.subTest(change=name), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
                 report.check_trusted_files(bad, with_extra)
-        # Spellings that the lint also reads as an entry must not hide one from the count.
+        # Spellings that the lint also reads as an entry must not hide one from the count, whatever the text digest is.
         for line in (' `lakefile.lean`, 119 lines', '\t`lakefile.lean`, 119 lines', '`lakefile.lean`, 119',
                      '`lakefile.lean`,  119 lines', '`lakefile.lean`, 119 lines of code', '`a`b.lean`, 1 lines',
-                     '`lakefile.lean`,\n119 lines', '`lakefile.lean`, 119\nlines', '`lakefile.lean`\n, 119 lines',
-                     '- `lakefile.lean`, 119 lines', 'lakefile.lean, 119 lines', 'Also `lakefile.lean`, 119 lines'):
+                     '`lakefile.lean`, \uff11\uff11\uff19 lines', '`lakefile.lean`, 11\u0669 lines'):
+            with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'write the entry as'):
+                report.trusted_entries(f'{text}\n{line}\n')
+        # An entry cannot stand on both sides, or twice.
+        for line in ('`runtime/lean_native_rt.c`, 556 lines', f'`{fixture}`, 265 lines'):
             for bad in (text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), f'{text}\n{line}\n'):
-                with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'not the reviewed list'):
                     report.check_trusted_files(bad, sources)
-        # A further file cannot be named on either side, whatever the formatting; nor an old one a second way.
-        for name in ('LeanNative/Spec.lean', './LeanNative/Spec.lean', 'runtime/../LeanNative/Spec.lean', 'Spec.lean',
-                     './LeanNative/Backend/RuntimeAbi.lean', 'LeanNative/Tests/../Spec.lean'):
-            for line in (f'`{name}`, 21 lines', f'`{name}`, **21** lines', f'**`{name}`**, 21 lines', f'`{name}` (21 lines)',
-                         f'[`{name}`](x), 21 lines', f'| `{name}` | 21 |', f'<code>{name}</code>', f'*{name}*', f'_{name}_', f'`{name}`: trusted'):
-                for bad in (text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), f'{text}\n{line}\n'):
-                    with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
-                        report.check_trusted_files(bad, sources)
+        # Any other change of the text needs a new digest: every wording, name and place, on both sides.
+        name = 'LeanNative/Backend/RuntimeAbi.lean'
+        for line in (f'- `{name}` (204 SLOC)', f'`{name}`: LOC 204', f'`{name}`,\n204 lines', f'**`{name}`**, *204* lines',
+                     '`extra_shim.o`', 'runtime/Makefile', 'NewBackend.zig', 'The checker in Spec is also trusted.', ' '):
+            for bad in (text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), f'{text}\n{line}\n'):
+                with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'text of TRUSTED.md changed'):
+                    report.check_trusted_files(bad, sources)
+        # The lint ends a line only at a line feed, so a carriage return can hide the next entry from it. Read from a file.
+        ingest = '\n\n`LeanNative/IR/LCNFIngest.lean`, '
+        self.assertEqual(text.count(ingest), 1)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, 'ROOT', Path(tmp)):
+            for end in ('\r\r', '\r\n\r\n', '\n\r', '\r\n'):
+                (Path(tmp) / 'TRUSTED.md').write_bytes(text.replace(ingest, end + ingest[2:]).encode())
+                with self.subTest(end=end), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                    report.check_trusted_files(report.trusted_document(), sources)
+        moved = text.replace('\n## Not trusted\n', '\n').replace('\n## Compiler CLI driver\n', '\n## Not trusted\n')
         with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
-            report.check_trusted_files(text.replace('\n## Not trusted\n',
-                '\n`LeanNative/Backend/RuntimeAbi.lean`, **21** lines\n\n## Not trusted\n'), sources)
+            report.check_trusted_files(moved, sources)
+        # The digest leaves the line count of an entry out; it must be the count of the file, written plainly.
+        size = (report.ROOT / entry.strip('`,')).read_bytes().count(b'\n')
+        self.assertIn(f'{entry} {size} lines\n', text)
+        for count in (f'{size + 1}', f'0{size}', '0'):
+            bad = text.replace(f'{entry} {size} lines\n', f'{entry} {count} lines\n')
+            self.assertEqual(report.trusted_text_digest(bad), report.TRUSTED_TEXT)
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, f'BuildExe.lean has {size} lines'):
+                report.check_trusted_files(bad, sources)
+        with self.assertRaisesRegex(ValueError, 'text of TRUSTED.md changed'):
+            report.check_trusted_files(text.replace('Exports 165 ', 'Exports 166 '), sources)
         # A fixture that production reaches, directly or through a test module, is not a fixture.
         for via in ('LeanNative.Tests.AxiomConeTests', 'LeanNativeTests'):
             root, _, tail = via.partition('.')
@@ -281,6 +301,8 @@ class ContinuityTests(unittest.TestCase):
             for line in (f'import {via}', f'public meta import all {via}', f'import /- a -/ {via}',
                          f'/- a /- b -/ -/ import\n  {via}-- c', f'import LeanNative.Spec import {via}',
                          f'/- a --/ import {via}', f'-- /-\nimport {via}',
+                         f'/- --/-- /-\nimport {via}', f'/- ---/ import {via}', f'/--/ -/ import {via}',
+                         f'import {via}#guard true', f'import {via}@[simp] theorem t : 1 = 1 := rfl',
                          'import ' + '.'.join(f'«{part}»' for part in via.split('.')),
                          f'import{quoted}', f'import all{quoted}',
                          f'import «LeanNative».Spec import {via}'):
@@ -288,6 +310,32 @@ class ContinuityTests(unittest.TestCase):
                     bad = {**sources, rel: f'{line}\n{sources[rel]}'}
                     with self.subTest(file=rel, line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
                         report.check_trusted_files(text, bad)
+        # A library can also have a module that nothing imports. Only the reviewed lakefile.lean says which.
+        lake = sources['lakefile.lean']
+        for old, new in (('.one `LeanNativeProofs,', '.one `LeanNativeProofs, .one `LeanNative.Tests.AxiomConeTests,'),
+                         ('.submodules `LeanNative.Proofs\n', '.submodules `LeanNative\n')):
+            self.assertIn(old, lake)
+            with self.subTest(glob=new), self.assertRaisesRegex(ValueError, 'lakefile.lean changed'):
+                report.check_trusted_files(text, {**sources, 'lakefile.lean': lake.replace(old, new)})
+        # Other line ends are a change too. Read from a file.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, 'ROOT', Path(tmp)):
+            report.git('init', '-q')
+            for end in ('\r\n', '\r'):
+                (Path(tmp) / 'lakefile.lean').write_bytes(lake.replace('\n', end).encode())
+                report.git('add', '.')
+                with self.subTest(end=end), self.assertRaisesRegex(ValueError, 'lakefile.lean changed'):
+                    report.check_trusted_files(text, {**sources, **report.lean_sources()})
+        # Files in hidden folders are read too.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, 'ROOT', Path(tmp)):
+            rel = '.github/é/Check.lean'
+            (Path(tmp) / rel).parent.mkdir(parents=True)
+            (Path(tmp) / rel).write_text('import LeanNative.Tests.AxiomConeTests\n', encoding='utf-8')
+            report.git('init', '-q')
+            report.git('add', '.')
+            hidden = report.lean_sources()
+        self.assertEqual(list(hidden), [rel])
+        with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+            report.check_trusted_files(text, {**sources, **hidden})
         bad = {**sources, 'LeanNative.lean': f'import G10Pool\n{sources["LeanNative.lean"]}'}
         with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
             report.check_trusted_files(text, bad)
