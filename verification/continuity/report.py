@@ -487,7 +487,6 @@ TRUST_RATCHET = {
 # list in the same reviewed diff, also below the limit above.
 TRUSTED_FILES = (
     'runtime/lean_native_rt.c',
-    'LeanNative/Driver/Main.lean',
     'LeanNative/IR/LCNFIngest.lean',
     'LeanNative/Driver/BuildExe.lean',
 )

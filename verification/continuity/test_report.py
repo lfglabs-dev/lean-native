@@ -240,7 +240,7 @@ class ContinuityTests(unittest.TestCase):
         sources = report.lean_sources()
         report.check_trusted_files(text, sources)
         self.assertLessEqual(len(report.TRUSTED_FILES), report.TRUST_RATCHET['max_trusted_file_entries'])
-        entry = '`LeanNative/Driver/Main.lean`,'
+        entry = '`LeanNative/Driver/BuildExe.lean`,'
         fixture = 'LeanNative/Tests/AxiomConeTests.lean'
         self.assertEqual(text.count(entry), 1)
         self.assertIn(f'`{fixture}`,', text.split('\n## Not trusted\n', 1)[1])
