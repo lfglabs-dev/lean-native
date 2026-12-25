@@ -489,6 +489,7 @@ TRUSTED_FILES = (
     'runtime/lean_native_rt.c',
     'LeanNative/IR/LCNFIngest.lean',
     'LeanNative/Driver/BuildExe.lean',
+    'LeanNative/Driver/ReplaceGate.lean',
 )
 # The same for the entries below `## Not trusted`.
 NOT_TRUSTED_FILES = (
