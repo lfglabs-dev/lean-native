@@ -23,7 +23,7 @@ Compared: x0 to x27, flags, FPSR, all P and Z registers, 7 KiB of memory.
 Needs 128-bit SVE vectors, Python 3, Lean by elan, and `clang` and `ld.lld` in `PATH` (the ones of the Lean toolchain do).
 On the DGX Spark core 19 is a Cortex-X925 and core 4 a Cortex-A725; both scripts print the MIDR (parts 0xd85 and 0xd87).
 
-    git fetch arm64-hw.bundle mc/arm64-hw && git worktree add --detach ../arm64-hw FETCH_HEAD
+    git fetch origin mc/arm64-hw && git worktree add --detach ../arm64-hw FETCH_HEAD
     cd ../arm64-hw/verification/machine-code/arm64/lower
     export PATH="$(lean --print-prefix)/bin:$PATH" && lake build && mkdir -p ~/hw
     for c in 19 4; do
@@ -33,7 +33,7 @@ On the DGX Spark core 19 is a Cortex-X925 and core 4 a Cortex-A725; both scripts
     tail -n 3 ~/hw/*.log
     tar czf ~/hw.tgz -C ~/hw run-19.log run-4.log forms-19.log forms-4.log forms-19/forms.tsv forms-4/forms.tsv
 
-Both must end with `passed` and `exit 0`. The last argument, 5, multiplies the random states. If a form is `BLOCKED`, also
+Every log must end with `passed` and `exit 0`. The last argument, 5, multiplies the random states. If a form is `BLOCKED`, also
 keep `~/hw/forms-*/parts`: it holds the cases, both answers and the report.
 Under qemu: `sh test/run.sh` with `QEMU=path`, and `python3 -I ../difftest/emitted.py path WORKDIR`.
 
