@@ -99,6 +99,18 @@ def auditCone (env : Environment) (roots : List Name) : List (Name × String) :=
 def auditExecutableCone (env : Environment) (roots : List Name) : List (Name × String) :=
   coneViolations env (screenExecutable env) 1000000 roots {} []
 
+/-- A constant whose own type or value names something of the toolchain's `Classical` namespace. -/
+def screenClassical (ci : ConstantInfo) : Option String :=
+  if ci.getUsedConstantsAsSet.toList.any (·.getRoot == `Classical) then some "uses Classical directly"
+  else none
+
+/-- Since Lean 4.37 the toolchain defines the bitwise operations on fixed-width integers and list lookup
+through well-founded recursion, which uses `Classical.choice`; a statement that mentions them depends on it.
+The RV32 roots may depend on it that way only: this lists the constants outside the toolchain boundary, in
+the cone of `roots`, that use `Classical` themselves. -/
+def auditClassicalUse (env : Environment) (roots : List Name) : List (Name × String) :=
+  coneViolations env screenClassical 1000000 roots {} []
+
 /-- Render cone violations for the audit error message. -/
 def renderConeViolations (vs : List (Name × String)) : String :=
   String.intercalate ", " (vs.map fun p => s!"{p.1} ({p.2})")

@@ -1,7 +1,7 @@
 # Register-only RV32 words
 
 Run `lake build lean-native LeanNative.Proofs.RV32Words LeanNative.Proofs.AxiomCone`
-and `python3 -B scripts/check_rv32_crypto_words.py` with Lean 4.36 and
+and `python3 -B scripts/check_rv32_crypto_words.py` with Lean 4.37 and
 Clang/LLD 18. The linked RV32IM fixture SHA-256 is
 `ac3a5e39059adc7febd5df97a1211d8bf943fd862a2a7782c14a99f2f1a7a55a`.
 

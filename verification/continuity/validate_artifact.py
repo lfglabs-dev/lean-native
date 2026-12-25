@@ -65,6 +65,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import report  # noqa: E402
 
 ROOT = report.ROOT
+# elan's directory name for the toolchain pinned in `lean-toolchain`.
+TOOLCHAIN_DIR = Path('toolchains') / (
+    (ROOT / 'lean-toolchain').read_text(encoding='utf-8').strip().replace('/', '--').replace(':', '---'))
 MASK64 = (1 << 64) - 1
 
 # Exact x86-64 `.text` bytes certified in `LeanNative/Proofs/Continuity/SipRoundSlice.lean`
@@ -580,7 +583,7 @@ def validate_zero_emitc_lnir_artifact() -> dict:
         env['LEAN_NATIVE_KEEP_WORK_DIR'] = str(keep_dir)
         env['LEAN_NATIVE_TELEMETRY'] = 'off'
         env['SANDBOXED_TELEMETRY_MODE'] = 'off'
-        elan_bin = Path(os.environ.get('ELAN_HOME', Path.home() / '.elan')) / 'toolchains/leanprover--lean4---v4.36.0/bin'
+        elan_bin = Path(os.environ.get('ELAN_HOME', Path.home() / '.elan')) / TOOLCHAIN_DIR / 'bin'
         if elan_bin.is_dir():
             env['PATH'] = f"{elan_bin}:{env.get('PATH', '')}"
 
@@ -727,7 +730,7 @@ def resolve_toolchain_pins(lean_native_bin: Path) -> dict:
     lean_bin = shutil.which('lean')
     if not lean_bin:
         elan_home = Path(os.environ.get('ELAN_HOME', Path.home() / '.elan'))
-        cand = elan_home / 'toolchains/leanprover--lean4---v4.36.0/bin/lean'
+        cand = elan_home / TOOLCHAIN_DIR / 'bin/lean'
         if cand.is_file():
             lean_bin = str(cand)
     if not lean_bin:
@@ -800,7 +803,7 @@ def validate_slice_artifact(allow_uncommitted_inventory: bool = False) -> dict:
         env['LEAN_NATIVE_KEEP_WORK_DIR'] = str(keep_dir)
         env['LEAN_NATIVE_TELEMETRY'] = 'off'
         env['SANDBOXED_TELEMETRY_MODE'] = 'off'
-        elan_bin = Path(os.environ.get('ELAN_HOME', Path.home() / '.elan')) / 'toolchains/leanprover--lean4---v4.36.0/bin'
+        elan_bin = Path(os.environ.get('ELAN_HOME', Path.home() / '.elan')) / TOOLCHAIN_DIR / 'bin'
         if elan_bin.is_dir():
             env['PATH'] = f"{elan_bin}:{env.get('PATH', '')}"
 
@@ -883,8 +886,8 @@ def validate_slice_artifact(allow_uncommitted_inventory: bool = False) -> dict:
             'rot18_mutant_exit_code': zero_emitc_lnir['rot18_mutant_exit_code'],
         },
         'residual_tcb': [
-            'frontend (Lean 4.36 elaborator + .impure LCNF + EmitC for _lean_main I/O harness)',
-            'kernel (Lean 4.36 kernel + OmniEval/LLVMAst/x86-64 specification adequacy)',
+            'frontend (Lean 4.37 elaborator + .impure LCNF + EmitC for _lean_main I/O harness)',
+            'kernel (Lean 4.37 kernel + OmniEval/LLVMAst/x86-64 specification adequacy)',
             'runtime (libleanshared.so stdin/stdout and Nat/UInt64 boundary conversion in _lean_main)',
             'toolchain (lld relocation patching outside l_sipRoundV1/l_rotl64Sip 0-relocation .text bodies)',
             'host (Linux x86-64 loader, OS, and CPU hardware)',

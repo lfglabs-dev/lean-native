@@ -44,7 +44,7 @@ if __name__ == '__main__':
     rejection = subprocess.run(['lake', 'env', 'lean', '-j2', '--stdin'], input=probe + axiom_guard(['choiceProbe']),
                                text=True, cwd=ROOT, env=dict(os.environ, ELAN_TOOLCHAIN=TOOLCHAIN),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-    if rejection.returncode != 1 or 'unexpected axiom Classical.choice in choiceProbe' not in rejection.stdout:
+    if rejection.returncode != 1 or 'choiceProbe (uses Classical directly)' not in rejection.stdout:
         raise RuntimeError(f'axiom guard did not reject choice: {rejection.stdout}')
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory) / 'linked'
