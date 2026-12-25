@@ -1,7 +1,7 @@
 # x86-64 lowering: design
 
-One theorem for every program that `compile` accepts, as for ARM64. `LeanNative/Roadmap/Loop/Mach` gives, unchanged, the
-part that knows no CPU; `lower/X86Lower` adds x86-64.
+One theorem for every program that `compile` accepts, as for ARM64. `LeanNative/Roadmap/Loop/Mach` gives the part that knows
+no CPU; its only change is that the width of a vector register is a parameter (ARM: 128). `lower/X86Lower` adds x86-64.
 
     K --comp--> Code VR --assign ρ--> Code Nat --emit--> List Item --flatten--> bytes
       comp_runs         assign_runs            emit_reaches        check
@@ -16,9 +16,14 @@ Instead `check` compares with `encodePortably`, and the model's proved theorem `
 trusted: the theorem speaks about the decoder only. Non-canonical encodings of the same instructions are refused.
 
 **Registers.** 12 words: RDI RSI R10 R11 R8 R9 RBX RBP R12 R13 R14 R15 (argument `p` is number `p`; the prologue moves RDX to R10 and
-RCX to R11). RAX, RCX, RDX are scratch inside one operation, so DIV and variable shifts need no constraint in the register
-checker. RSP is not used. Callee-saved registers in use are kept in XMM0 to XMM5: no byte of the stack is written. 16 vectors:
-XMM16 to XMM31 with EVEX encodings, so the upper halves of YMM0 to YMM15 are never touched and no VZEROUPPER is needed.
+RCX to R11 if they are arguments). RAX, RCX, RDX are scratch inside one operation, so DIV and variable shifts need no constraint in the register
+checker. RSP is not used. Callee-saved registers in use are kept in XMM0 to XMM5: no byte of the stack is written. 15 vectors:
+ZMM16 to ZMM30; ZMM31 and K1 are scratch. All are EVEX-only, so the upper halves of ZMM0 to ZMM15 stay and no VZEROUPPER is needed.
+
+**Vectors.** A program has one vector length, 128, 256 or 512 bits, which the search takes from its first vector statement
+(`Found.len`); `none` means no vectors, and then every vector instruction is refused. Lanes have 32 or 64 bits. All instructions
+are AVX-512: a comparison sets K1 and VPMOVM2D or VPMOVM2Q expands it to a mask in a register, as `Mach` wants it; `compress` tests that mask into
+K1 again and is one VPCOMPRESS. Needed: AVX512F, AVX512DQ for masks, AVX512VL below 512 bits. `needs k` gives the exact list.
 
 **Two operands, flags.** `d = a op b` is `mov g, a; op g, b; mov d, g` with `g = d` unless `d` is `b`; then `g = RAX`. Flags live
 only between a comparison and the conditional move or jump behind it. Division by zero (0 and `a` in `K`) is a jump over DIV.
@@ -37,7 +42,7 @@ the model, with store buffers, torn accesses, page faults, interrupts and migrat
 | `room`, `dataLow`, `notText`, `notSlot` | for the output buffer only: writable and readable, below 2^47, apart from inputs, code and return address |
 | `slot`, `slotLow`, `slotAligned`, `retLow` | the same: return address at RSP, RSP % 8 = 0, below 2^47 |
 | `apart` | the same: no byte has two linear addresses (the model allows aliases; System V does not promise it) |
-| `avx512f`, `avxCpu` | `∀ f ∈ needs k, the CPU has f`; empty for scalar programs without `popcnt` |
-| `avx` (the OS has enabled the state) | only if `k` uses vectors |
+| `avx512f`, `avxCpu` | `∀ f ∈ needs k, the CPU has f`; SSE2 if RBX, RBP or R12 to R15 are used, CMOV for `sel`, POPCNT for `popcount`, AVX-512 for vectors |
+| `avx` (the OS has enabled the state) | `os`: only if `avx512f ∈ needs k`, that is, if `k` uses vectors |
 
-Added: inputs below 2^47 (user half). For a scalar program without `popcnt` no CPU feature is a hypothesis.
+Added: inputs below 2^47 (user half).

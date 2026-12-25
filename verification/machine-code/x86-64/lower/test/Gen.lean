@@ -48,10 +48,13 @@ set_option maxRecDepth 100000
   one "scale" scaleK
   one "filter" filterK
   one "pop" popK
+  one "compact32" compact32K
+  one "compact64" compact64K
+  one "compactWide" compactWideK
   IO.println "variable {cfg : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64} {a : Vec.Registers}
   {m : Contents} {xs : List Arg}
 "
-  for n in ["sum", "trial", "divisor", "gcd", "scale", "filter", "pop"] do
+  for n in ["sum", "trial", "divisor", "gcd", "scale", "filter", "pop", "compact32", "compact64", "compactWide"] do
     IO.println s!"theorem {n}_correct (hb : {n}K.inBounds xs = true)
     (hs : Before {n}K (features {n}K) xs {n}Code cfg fp v base ret a m) :
     Vec.Reaches cfg fp v (After {n}K xs v ret a m) a m := compile_correct {n}_code hb hs\n"

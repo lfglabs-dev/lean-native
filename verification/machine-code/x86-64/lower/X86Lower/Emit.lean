@@ -1,4 +1,4 @@
-import X86Lower.Mem
+import X86Lower.VecIns
 
 /-!
 # From assigned code to x86-64 instructions
@@ -122,7 +122,34 @@ def address (b : Nat) : Opd Nat → Items × Address
   | .reg i => ([], adr (R b) (some (R i)) 0)
   | .imm v => if small v then ([], adr (R b) none v) else (movI .rcx v, adr (R b) (some .rcx) 0)
 
-def ins : Mach.Instr Nat → Items
+/-! ## Vectors -/
+
+/-- The CPU features of a vector instruction. -/
+def vi (L : Length) (i : X86.Instr) : Item := enc (if L = .v512 then [.avx512f] else [.avx512f, .avx512vl]) i
+
+def vset (L : Length) (d : Nat) : VRhs Nat → Items
+  | .mov a => [vi L (vmovI L (V d) (V a))]
+  | .splat k a => (reg .rcx a).1 ++ [vi L (vsplatI L k (V d) (reg .rcx a).2)]
+  | .bin k op a b => [vi L (vbinI L ((packed op).getD .pand) k (V d) (V a) (V b))]
+  | .cmp k op a b => [vi L (vcmpI L (pred op) k (V a) (V b)),
+      enc (if L = .v512 then [.avx512f, .avx512dq] else [.avx512f, .avx512dq, .avx512vl]) (vfillI L k (V d))]
+  | .blend c a b => [vi L (vbinI L .pand 64 T (V a) (V c)), vi L (vbinI L .pandn 64 (V d) (V c) (V b)),
+      vi L (vbinI L .por 64 (V d) T (V d))]
+  | .ext n a b => [vi L (valignI L (V d) (V a) (V b) (n / 4))]
+  | .compress k c a => [vi L (vcmpI L .overlap k (V c) (V c)), vi L (vcompressI L k (V d) (V a))]
+  | .load b o => (address b o).1 ++ [vi L (vloadI L (V d) (address b o).2)]
+
+/-- Lane `i` of `a`. -/
+def lane (L : Length) (k i : Nat) (g : Gpr) (a : Nat) : Items :=
+  if i = 0 then [vi .v512 (vlowI k g (V a))]
+  else [vi L (valignI L T (V a) (V a) (i * k / 8 / 4)), vi .v512 (vlowI k g T)]
+
+/-- Bits of a vector; `none` for a program without vectors. -/
+def width : Option Length → Nat
+  | some L => L.bits
+  | none => 128
+
+def ins (L : Option Length) : Mach.Instr Nat → Items
   | .set d r =>
     match r with
     | .opd a => put (R d) a
@@ -132,11 +159,11 @@ def ins : Mach.Instr Nat → Items
     | .csel c a b => cmp c ++ choose d (code c.op) a b
     | .pop a => (reg .rcx a).1 ++ [enc [.popcnt] (popcnt (R d) (reg .rcx a).2)]
     | .load w b o => (address b o).1 ++ [plain (loadIns w (R d) (address b o).2)]
-    | .lane _ _ _ => []
+    | .lane k i a => match L with | some L => lane L k i (R d) a | none => []
   | .store w b o a =>
     (reg .rax a).1 ++ ((address b o).1 ++ [plain (storeReg (szOf w) (address b o).2 (reg .rax a).2)])
-  | .vset _ _ => []
-  | .vstore _ _ _ => []
+  | .vset d r => match L with | some L => vset L d r | none => []
+  | .vstore b o a => match L with | some L => (address b o).1 ++ [vi L (vstoreI L (address b o).2 (V a))] | none => []
 
 /-! ## Branches -/
 
@@ -150,20 +177,20 @@ def back (c : Insn.Cond) (n : Nat) : Item :=
 def backOk (c : Insn.Cond) (n : Nat) : Bool :=
   (backN c n 2).bytes.length == 2 || (backN c n 6).bytes.length == 6
 
-def emit : Code Nat → Items
+def emit (L : Option Length) : Code Nat → Items
   | .skip => []
-  | .ins i => ins i
-  | .seq a b => emit a ++ emit b
+  | .ins i => ins L i
+  | .seq a b => emit L a ++ emit L b
   | .ite c a b =>
-    let a := emit a
-    let b := emit b
+    let a := emit L a
+    let b := emit L b
     if b.isEmpty then cmp c ++ (branch (code c.op).2 (size a) :: a)
     else
       let j := over (size b)
       cmp c ++ (branch (code c.op).2 (size a + j.bytes.length) :: (a ++ (j :: b)))
   | .loop pre c body =>
-    let p := emit pre ++ cmp c
-    let b := emit body
+    let p := emit L pre ++ cmp c
+    let b := emit L body
     over (size b) :: (b ++ (p ++ [back (code c.op).1 (size b + size p)]))
 
 /-! ## The code that is covered -/
@@ -174,9 +201,12 @@ def okO : Opd Nat → Bool
 
 def okC (c : Mach.Cond Nat) : Bool := okO c.a && okO c.b
 
-def okV (n : Nat) : Bool := decide (n < 16)
+def okV (n : Nat) : Bool := decide (n < 15)
 
-def okR : Rhs Nat → Bool
+/-- The lanes with instructions. -/
+def okK (k : Nat) : Bool := k == 32 || k == 64
+
+def okR (L : Option Length) : Rhs Nat → Bool
   | .opd a => okO a
   | .bin _ a b => okO a && okO b
   | .ext _ w a => decide (w.bits ≤ 64) && okO a
@@ -184,22 +214,32 @@ def okR : Rhs Nat → Bool
   | .csel c a b => okC c && okO a && okO b
   | .pop a => okO a
   | .load w b o => okW w && decide (b < 12) && okO o
-  | .lane _ _ _ => false
+  | .lane k i a => match L with | some L => okK k && okV a && decide ((i + 1) * k ≤ L.bits) | none => false
+
+def okVR (L : Length) : VRhs Nat → Bool
+  | .mov a => okV a
+  | .splat k a => okK k && okO a
+  | .bin k op a b => okK k && (packed op).isSome && okV a && okV b
+  | .cmp k _ a b => okK k && okV a && okV b
+  | .blend c a b => okV c && okV a && okV b
+  | .ext n a b => decide (n % 4 = 0) && decide (n < L.bits / 8) && okV a && okV b
+  | .compress k c a => okK k && okV c && okV a
+  | .load b o => decide (b < 12) && okO o
 
 /-- `D` are the word registers that may be written. -/
-def okI (D : List Nat) : Mach.Instr Nat → Bool
-  | .set d r => decide (d < 12) && D.contains d && okR r
+def okI (L : Option Length) (D : List Nat) : Mach.Instr Nat → Bool
+  | .set d r => decide (d < 12) && D.contains d && okR L r
   | .store w b o a => okW w && decide (b < 12) && okO o && okO a
-  | .vset _ _ => false
-  | .vstore _ _ _ => false
+  | .vset d r => match L with | some L => okV d && okVR L r | none => false
+  | .vstore b o a => L.isSome && decide (b < 12) && okO o && okV a
 
-def fit (D : List Nat) : Code Nat → Bool
+def fit (L : Option Length) (D : List Nat) : Code Nat → Bool
   | .skip => true
-  | .ins i => okI D i
-  | .seq a b => fit D a && fit D b
-  | .ite c a b => okC c && fit D a && fit D b
-  | .loop p c b => fit D p && okC c && fit D b &&
-      backOk (code c.op).1 (size (emit b) + size (emit p ++ cmp c))
+  | .ins i => okI L D i
+  | .seq a b => fit L D a && fit L D b
+  | .ite c a b => okC c && fit L D a && fit L D b
+  | .loop p c b => fit L D p && okC c && fit L D b &&
+      backOk (code c.op).1 (size (emit L b) + size (emit L p ++ cmp c))
 
 /-- The word registers that are written. -/
 def written : Code Nat → List Nat

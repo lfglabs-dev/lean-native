@@ -3,13 +3,13 @@ import X86Lower.Main
 /-!
 # The compiler: search, not proved, then the checker
 
-Liveness with a fixpoint for each loop, then graph colouring with 12 word and 16 vector registers, as for
+Liveness with a fixpoint for each loop, then graph colouring with 12 word and 15 vector registers, as for
 ARM64. Nothing is spilled: a program that needs more registers is refused.
 -/
 
 namespace X86Lower
 
-open X86 X86.User Kernels LeanNative.Loop.Mach LeanNative.Backend.TargetIR
+open X86 X86.User X86.Insn Kernels LeanNative.Loop.Mach LeanNative.Backend.TargetIR
 open LeanNative.Loop hiding St
 
 /-! ## Liveness, in the way of `assign` -/
@@ -114,20 +114,31 @@ def colour (g : Graph) : List VR → List (VR × Nat) → List (VR × Nat)
   | [], place => place
   | r :: rs, place =>
     let bad := (neighbours g.edges r).filterMap (place.lookup ·)
-    let ok := (wishes g place r ++ List.range (if g.vecs.contains r then 16 else 12)).filter (· ∉ bad)
+    let ok := (wishes g place r ++ List.range (if g.vecs.contains r then 15 else 12)).filter (· ∉ bad)
     colour g rs ((r, ok.headD 99) :: place)
 
 /-! ## The compiler -/
 
+/-- The length of the vectors in a program, from the first load, store or assignment of whole lanes. -/
+def lengthOf : Stmt → Option Length
+  | .seq a b | .ite _ a b => lengthOf a <|> lengthOf b
+  | .while_ _ _ b | .for_ _ _ _ _ b => lengthOf b
+  | .vload n w .. | .vstore n w .. | .vset n w .. =>
+    if n * w.bits = 128 then some .v128 else if n * w.bits = 256 then some .v256
+    else if n * w.bits = 512 then some .v512 else none
+  | _ => none
+
 def search (k : K) : Found :=
-  let zero := ((live (comp [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
-  let c := comp zero k
+  let len := lengthOf k.body
+  let W := width len
+  let zero := ((live (comp W [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
+  let c := comp W zero k
   let h := (live c [(false, .res)]).1
   let g := (graph c h [(false, .res)] {}).1
   let rest := g.nodes.filter fun r => (fixed r).isNone
   let place := g.nodes.filterMap fun r => (fixed r).map (r, ·)
   let place := if .res ∈ g.nodes then place else (.res, 0) :: place
-  ⟨zero, colour g (order rest.length (rest.map fun r => (r, neighbours g.edges r |>.filter (· ∈ rest))) []) place, h⟩
+  ⟨len, zero, colour g (order rest.length (rest.map fun r => (r, neighbours g.edges r |>.filter (· ∈ rest))) []) place, h⟩
 
 /-- The bytes for the choices `f`; empty if there are none. -/
 def assemble (k : K) (f : Found) : List Byte := (items k f).flatMap (·.bytes)

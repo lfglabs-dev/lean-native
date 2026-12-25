@@ -321,7 +321,7 @@ theorem extW_sets {d : Nat} {sg : Bool} {w : IntWidth} (hw : w.bits ≤ 64) :
       rw [ht]; rfl
     | _ => exact gen
 
-theorem pop_sets {d : Nat} : Sets C (ins (.set d (.pop a))) s (may d) fun t => rg t d = BitVec.ofNat 64 (ones (ov s a)) := by
+theorem pop_sets {w : Option Length} {d : Nat} : Sets C (ins w (.set d (.pop a))) s (may d) fun t => rg t d = BitVec.ofNat 64 (ones (ov s a)) := by
   refine (reg_sets _).after (by simp) fun t kt ⟨_, ht⟩ => ?_
   refine .wr1 popcnt_wr (by simp) fun u _ hu _ => hu.trans ?_
   rw [ht, ones_eq]

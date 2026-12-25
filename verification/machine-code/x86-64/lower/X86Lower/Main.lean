@@ -40,20 +40,21 @@ def moves (n : Nat) : Items :=
 def kept (c : Code Nat) : List Nat := (written c).filter (6 ≤ ·)
 
 /-- All but the return. -/
-def body (n : Nat) (c : Code Nat) : Items :=
-  saves 0 (kept c) ++ (moves n ++ (emit c ++ (plain (movRR .rax .rdi) :: restores 0 (kept c))))
+def body (L : Option Length) (n : Nat) (c : Code Nat) : Items :=
+  saves 0 (kept c) ++ (moves n ++ (emit L c ++ (plain (movRR .rax .rdi) :: restores 0 (kept c))))
 
 def retItem : Item := plain Kernels.ret
 
 /-! ## The checker -/
 
 /-- What the search found: registers to clear at entry, the register of each virtual register, and the
-live registers at the loop heads. -/
+live registers at the loop heads; the length of the vectors, `none` for a program without. -/
 structure Found where
+  len : Option Length := none
   zero : Live VR
   place : List (VR × Nat)
   heads : Hint VR
-  deriving Repr, Inhabited
+  deriving Inhabited
 
 /-- 99 is no register, so `fit` rejects code with a virtual register that has no place. -/
 def Found.at (f : Found) (r : VR) : Nat := (f.place.lookup r).getD 99
@@ -70,20 +71,20 @@ def entryOk (n : Nat) (ρ : VR → Nat) (L : Live VR) : Bool :=
 
 /-- The instructions for the choices `f`. -/
 def items (k : K) (f : Found) : Items :=
-  match assign f.at (comp f.zero k) f.heads [(false, .res)] with
-  | some (c, _) => body (abiArgs k) c ++ [retItem]
+  match assign f.at (comp (width f.len) f.zero k) f.heads [(false, .res)] with
+  | some (c, _) => body f.len (abiArgs k) c ++ [retItem]
   | none => []
 
 /-- The CPU features that the code needs. -/
 def needs (k : K) (f : Found) : List Feature := ((items k f).flatMap (·.need)).eraseDups
 
 def check (k : K) (f : Found) (bytes : List Byte) : Bool :=
-  sup k && decide (abiArgs k ≤ 6) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
-    match assign f.at (comp f.zero k) f.heads [(false, .res)] with
+  sup (width f.len) k && decide (abiArgs k ≤ 6) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
+    match assign f.at (comp (width f.len) f.zero k) f.heads [(false, .res)] with
     | some (c, L) =>
-      fit (written c) c && entryOk (abiArgs k) f.at L && decide ((kept c).length ≤ 6) &&
+      fit f.len (written c) c && entryOk (abiArgs k) f.at L && decide ((kept c).length ≤ 6) &&
         (kept c).all (· < 12) && (items k f).all (fun i => !i.bytes.isEmpty) &&
-        (items k f).flatMap (·.bytes) == bytes
+        (items k f).flatMap (·.bytes) == bytes && (f.len.isNone || (needs k f).contains .avx512f)
     | none => false
 
 /-! ## Before and after -/
@@ -134,6 +135,8 @@ structure Before (k : K) (features : List Feature) (xs : List Arg) (bytes : List
   /-- No byte has two linear addresses. -/
   apart : v.kernel.space.Apart
   cpu : ∀ j, features.all (h.cfg.cpu j).has = true
+  /-- Only for code with vectors: the operating system has switched on the AVX-512 state. -/
+  os : features.contains .avx512f = true → Avx512 h
 
 /-- The state after the return to the caller. -/
 structure After (k : K) (xs : List Arg) (v : View) (ret : U64) (a : Vec.Registers) (m : Contents)
@@ -270,16 +273,16 @@ structure Left (s t : St) : Prop where
   upper : ∀ r : VReg, r.toNat < 16 → (t.vec.get r).extractLsb' 128 384 = (s.vec.get r).extractLsb' 128 384 ∨
     (t.vec.get r).extractLsb' 128 384 = 0
 
-theorem body_do {n : Nat} {c : Code Nat} {P : MSt Nat → Prop} (hn : n ≤ 6) (hf : fit (written c) c = true)
+theorem body_do {n : Nat} {c : Code Nat} {L : Option Length} {P : MSt (width L) Nat → Prop} (hn : n ≤ 6) (hA : L.isSome = true → Avx512 C.h) (hf : fit L (written c) c = true)
     (hk : (kept c).length ≤ 6)
-    (hr : ∀ T : MSt Nat, (∀ p, p < n → T.x p = argOf s.gpr p) → T.m = C.flat s.mem →
+    (hr : ∀ T : MSt (width L) Nat, (∀ p, p < n → T.x p = argOf s.gpr p) → T.m = C.flat s.mem →
       ∃ T', Runs C.rd C.wr c T T' ∧ P T') :
-    Do C (body n c) s fun t => (∃ T, P T ∧ t.gpr.get .rax = T.x 0 ∧ T.m = C.flat t.mem) ∧ Left s t := by
+    Do C (body L n c) s fun t => (∃ T, P T ∧ t.gpr.get .rax = T.x 0 ∧ T.m = C.flat t.mem) ∧ Left s t := by
   refine Do.append (saves_do (by omega)) fun t1 ⟨e1, h1⟩ => ?_
   refine Do.append (moves_do hn) fun t2 ⟨k2, a2⟩ => ?_
-  obtain ⟨T', run, hP⟩ := hr ⟨rg t2, fun n => (t2.vec.get (V n)).setWidth 128, C.flat t2.mem⟩
+  obtain ⟨T', run, hP⟩ := hr ⟨rg t2, fun n => (t2.vec.get (V n)).setWidth (width L), C.flat t2.mem⟩
     (fun p hp => by rw [← e1.gpr]; exact a2 p hp) (by rw [k2.mem, e1.mem])
-  refine Do.append (emit_does run hf t2 ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩) fun t3 ⟨h3, s3⟩ => ?_
+  refine Do.append (emit_does hA run hf t2 ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩) fun t3 ⟨h3, s3⟩ => ?_
   refine Do.rg movRR_wr fun t4 ⟨k4, r4, _⟩ => ?_
   have held : Held s.gpr t4 0 (kept c) := h1.congr (by omega) fun v _ hv => by
     rw [k4.vec v (by simp), s3.vec v hv, k2.vec v (by simp)]
@@ -364,7 +367,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
   split at hc
   · rename_i c L hasg
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
-    obtain ⟨⟨⟨⟨⟨hfit, hent⟩, hlen⟩, -⟩, hne⟩, hbytes⟩ := hc
+    obtain ⟨⟨⟨⟨⟨⟨hfit, hent⟩, hlen⟩, -⟩, hne⟩, hbytes⟩, hos⟩ := hc
     let C : Ctx := {
       h, f := fp, v, base, code := bytes, m0 := m
       rd := Readable fp v
@@ -382,10 +385,11 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
     obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb hs.args hbuf
+    have hA : f.len.isSome = true → Avx512 h := fun e => hs.os (by cases h : f.len <;> simp_all)
     let s : St := ⟨a.int.gpr, a.int.flags, a.vec, a.mask, m⟩
-    have hdo : Do C (body (abiArgs k) c) s fun t => (∃ T : MSt Nat, Result (outPtr k a.int.gpr) (T.x 0) T.m (k.denote xs) ∧
+    have hdo : Do C (body f.len (abiArgs k) c) s fun t => (∃ T : MSt (width f.len) Nat, Result (outPtr k a.int.gpr) (T.x 0) T.m (k.denote xs) ∧
         t.gpr.get .rax = T.x 0 ∧ T.m = C.flat t.mem) ∧ Left s t := by
-      refine body_do (P := fun T => Result (outPtr k a.int.gpr) (T.x 0) T.m (k.denote xs)) hn hfit hlen fun T hT hm => ?_
+      refine body_do (P := fun T => Result (outPtr k a.int.gpr) (T.x 0) T.m (k.denote xs)) hn hA hfit hlen fun T hT hm => ?_
       have ha : Agree f.at L ⟨initX (argOf a.int.gpr), fun _ => 0, flat v m⟩ T := by
         have hent := List.all_eq_true.1 hent
         refine ⟨fun r hr => ?_, fun r hr => ?_, hm⟩
@@ -402,8 +406,8 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
       have e := ha'.x .res (by simp)
       rw [hres] at e
       rw [e, ha'.m]; exact hres'
-    have hitems : items k f = body (abiArgs k) c ++ [retItem] := by simp only [items, hasg]
-    have hat : At C 0 (body (abiArgs k) c ++ [retItem]) := by
+    have hitems : items k f = body f.len (abiArgs k) c ++ [retItem] := by simp only [items, hasg]
+    have hat : At C 0 (body f.len (abiArgs k) c ++ [retItem]) := by
       refine at_of_bytes (features := needs k f) hs.cpu ?_ (fun i m => ?_) fun i m x mx => ?_
       · rw [← hitems, hbytes]; rfl
       · rw [← hitems] at m

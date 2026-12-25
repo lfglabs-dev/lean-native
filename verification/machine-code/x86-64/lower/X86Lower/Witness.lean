@@ -53,6 +53,8 @@ theorem flat_data {p : BitVec 64} (h : p.toNat / 4096 = 2) :
   subst e
   simp [contents, h]
 
+theorem host_avx : Avx512 host := ⟨rfl, by decide⟩
+
 /-- What is left to show for a call of small code. -/
 theorem call_ok {features : List Feature} (gpr : a.int.gpr = regs args) (rip : a.int.rip = 4096#64)
     (small : code.length ≤ 4096) (low : ret.toNat < 2 ^ 47)
@@ -86,6 +88,7 @@ theorem call_ok {features : List Feature} (gpr : a.int.gpr = regs args) (rip : a
   retLow := low
   apart := AddConst.apart
   cpu := cpu
+  os _ := host_avx
 
 theorem machine_valid : host.Valid .manual ∧ fp.Valid := ⟨wide_valid (by decide), footprint_valid⟩
 
@@ -169,6 +172,64 @@ theorem scale_witness (gpr : a.int.gpr = regs scaleRegs) (rip : a.int.rip = 4096
   (scale_correct (by decide +kernel) (scale_before gpr rip low)).trans fun b m h => .done ⟨h.rip, by
     have := h.result
     rw [show scaleK.denote scaleArgs = .buf scaled by decide +kernel, gpr] at this
+    exact this⟩
+
+/-! ## The words above 100 of 20 words, with 16 lanes
+
+One round with ZMM registers, and four words after it. The buffer has 88 bytes. -/
+
+def word32 (n : Nat) : List UInt8 := [n % 256, n / 256 % 256, n / 65536 % 256, n / 16777216].map UInt8.ofNat
+
+/-- 7, 158, 53, 204, ..: `(151 * i + 7) % 256`. -/
+def twentyWords : ByteArray := ⟨((List.range 20).flatMap fun i => word32 ((151 * i + 7) % 256)).toArray⟩
+
+/-- The words above 100 in order, zeros, and the count at byte 80. -/
+def wideKept : ByteArray :=
+  let kept := ((List.range 20).map fun i => (151 * i + 7) % 256).filter (100 < ·)
+  ⟨(kept.flatMap word32 ++ List.replicate (80 - 4 * kept.length) 0 ++ word32 kept.length ++ word32 0).toArray⟩
+
+def wideArgs : List LeanNative.Loop.Arg := [.bytes twentyWords, .word .i32 100#32]
+
+/-- The word argument has open upper bits. -/
+def wideRegs : List Nat := [0x2000, 80, 0xabcd00000064, 0x2080, 88]
+
+def wideData : List Byte := bytes twentyWords ++ List.replicate 200 0xcc#8
+
+theorem wide_size : (compactWideK.outSize wideArgs).toNat = 88 := by decide +kernel
+
+theorem wide_buffer {p : BitVec 64} (h : Buffer compactWideK wideArgs (regs wideRegs) p) :
+    ∃ i, i < 88 ∧ p = 0x2080#64 + BitVec.ofNat 64 i := by
+  obtain ⟨i, hi, rfl⟩ := h
+  exact ⟨i, wide_size ▸ hi, rfl⟩
+
+theorem wide_before (gpr : a.int.gpr = regs wideRegs) (rip : a.int.rip = 4096#64) (low : ret.toNat < 2 ^ 47) :
+    Before compactWideK (features compactWideK) wideArgs compactWideCode host fp (view v₀) 4096 ret a
+      (contents compactWideCode wideData ret) := by
+  have at_ : ∀ i, i < 80 → (0x2000#64 + BitVec.ofNat 64 i).toNat = 8192 + i := fun i hi => by simp; omega
+  have out_ : ∀ i, i < 88 → (0x2080#64 + BitVec.ofNat 64 i).toNat = 8320 + i := fun i hi => by simp; omega
+  refine call_ok (features := features compactWideK) gpr rip (by decide +kernel : compactWideCode.length ≤ 4096) low
+    (.bytes rfl (fun i hi => ?_) (fun i hi => ⟨?_, fun hp => ?_⟩) (.word (by show (0xabcd00000064#64).setWidth 32 = 100#32; decide) .nil))
+    (fun p hp => ?_) fun _ => by rw [compactWide_features]; kernel_rfl
+  · have hi : i < 80 := hi
+    refine (flat_data (p := 0x2000#64 + BitVec.ofNat 64 i) (by rw [at_ i hi]; omega)).trans ?_
+    rw [at_ i hi, Nat.add_sub_cancel_left]
+    revert i; decide +kernel
+  · have hi : i < 80 := hi
+    exact readable (p := 0x2000#64 + BitVec.ofNat 64 i) (by rw [at_ i hi]; omega)
+  · have hi : i < 80 := hi
+    obtain ⟨j, hj, e⟩ := wide_buffer hp
+    have := (at_ i hi).symm.trans ((congrArg BitVec.toNat e).trans (out_ j hj))
+    omega
+  · obtain ⟨j, hj, rfl⟩ := wide_buffer hp
+    rw [out_ j hj]; omega
+
+/-- Every execution from the call returns to `ret` with the 11 kept words and their count in the buffer, whose address is in RAX. -/
+theorem wide_witness (gpr : a.int.gpr = regs wideRegs) (rip : a.int.rip = 4096#64) (low : ret.toNat < 2 ^ 47) :
+    Vec.Reaches host fp (view v₀) (fun b m => b.int.rip = ret ∧ b.int.gpr.get .rax = 0x2080#64 ∧
+      Mach.Holds (flat (view v₀) m) 0x2080#64 wideKept) a (contents compactWideCode wideData ret) :=
+  (compactWide_correct (by decide +kernel) (wide_before gpr rip low)).trans fun b m h => .done ⟨h.rip, by
+    have := h.result
+    rw [show compactWideK.denote wideArgs = .buf wideKept by decide +kernel, gpr] at this
     exact this⟩
 
 /-! ## Changed bytes -/

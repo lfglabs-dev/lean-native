@@ -121,10 +121,10 @@ def compactK (name : String) (n : Nat) (w : IntWidth) (log : Nat) : K where
   name := name
   params := [.bytes, .word w]
   body := block [
-    set 10 (.bin .and_ (v64 0) (c64 (2 ^ 64 - 16))),
+    set 10 (.bin .and_ (v64 0) (c64 (2 ^ 64 - n * w.bits / 8))),
     set 11 (.bin .shl (lshr (v64 0) log) (c64 log)),
     .vset n w 1 (.splat (.var 1)),
-    .for_ 12 (c64 0) (v64 10) (c64 16) (block ([
+    .for_ 12 (c64 0) (v64 10) (c64 (n * w.bits / 8)) (block ([
       .vload n w 0 (.inp 0) (v64 12),
       .vset n .i1 0 (.sel .ult (.var 1 : VExp n w) (.var 0) (.splat (.lit 1#1)) (.splat (.lit 0#1))),
       .vstore n w 0 (v64 13) (.compress (.var 0) (.var 0)),
@@ -140,6 +140,7 @@ where
   next (e : Exp .i64) : Stmt := set 13 (v64 13 + .bin .shl e (c64 log))
   /-- Add the lanes of the count: rotations by a half, a quarter, .. -/
   halves : Nat → List Stmt
+    | 16 => [turn 8, turn 4, turn 2, turn 1]
     | 4 => [turn 2, turn 1]
     | _ => [turn 1]
   turn (d : Nat) : Stmt :=
@@ -147,6 +148,8 @@ where
 
 def compact32K : K := compactK "compact_u32" 4 .i32 2
 def compact64K : K := compactK "compact_u64" 2 .i64 3
+/-- 16 lanes in a register of 512 bits. -/
+def compactWideK : K := compactK "compact_u32_x16" 16 .i32 2
 
 /-- The number of one bits of an array of u64 words. -/
 def popK : K where
