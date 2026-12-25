@@ -481,6 +481,15 @@ TRUST_RATCHET = {
     'max_open_gaps': 4,
 }
 
+# Every trusted file by name. Adding, removing or swapping an entry of TRUSTED.md must change this
+# list in the same reviewed diff, also below the limit above.
+TRUSTED_FILES = (
+    'runtime/lean_native_rt.c',
+    'LeanNative/Driver/Main.lean',
+    'LeanNative/IR/LCNFIngest.lean',
+    'LeanNative/Driver/BuildExe.lean',
+)
+
 BV_DECIDE_FORBIDDEN_FILES = (
     'LeanNative/Proofs/AxiomAudit.lean',
     'LeanNative/Proofs/AxiomCone.lean',
@@ -510,6 +519,39 @@ def trust_ratchet_counts():
     }
 
 
+ENTRY_RE = re.compile(r'^`([^`]+)`,\s+\d+\s+lines\b', re.M)
+IMPORT_RE = re.compile(r'^\s*(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?(\S+)', re.M)
+
+
+def is_test_module(rel):
+    return rel == 'LeanNativeTests.lean' or rel.startswith('LeanNative/Tests/')
+
+
+def check_trusted_files(text, sources):
+    """The trusted files are exactly TRUSTED_FILES, and no Lean file listed as not trusted is reachable by
+    import from a module outside the tests. `sources` maps the path of each Lean module to its text."""
+    trusted, _, rest = text.partition('\n## Not trusted\n')
+    listed = ENTRY_RE.findall(trusted)
+    if sorted(listed) != sorted(TRUSTED_FILES):
+        raise ValueError(f'TRUST_RATCHET: trusted files {sorted(listed)} are not the reviewed list')
+    todo = [rel for rel in sources if not is_test_module(rel)]
+    seen = set(todo)
+    while todo:
+        for name in IMPORT_RE.findall(sources[todo.pop()]):
+            rel = name.replace('.', '/') + '.lean'
+            if rel in sources and rel not in seen:
+                seen.add(rel)
+                todo.append(rel)
+    for rel in ENTRY_RE.findall(rest):
+        if rel in seen:
+            raise ValueError(f'TRUST_RATCHET: {rel} is listed as not trusted but is part of the product')
+
+
+def lean_sources():
+    paths = [*ROOT.glob('LeanNative*.lean'), *(ROOT / 'LeanNative').rglob('*.lean')]
+    return {p.relative_to(ROOT).as_posix(): p.read_text(encoding='utf-8') for p in paths}
+
+
 def validate(data):
     ratchet = trust_ratchet_counts()
     for metric, limit_key in (
@@ -520,6 +562,7 @@ def validate(data):
     ):
         if ratchet[metric] > TRUST_RATCHET[limit_key]:
             raise ValueError(f"{metric} count {ratchet[metric]} exceeds TRUST_RATCHET ({TRUST_RATCHET[limit_key]})")
+    check_trusted_files((ROOT / 'TRUSTED.md').read_text(encoding='utf-8'), lean_sources())
     open_gaps = max(ratchet['open_gaps'], len(data['proof_gap_ledger']))
     if open_gaps > TRUST_RATCHET['max_open_gaps']:
         raise ValueError(f"open gap count {open_gaps} exceeds TRUST_RATCHET ({TRUST_RATCHET['max_open_gaps']})")

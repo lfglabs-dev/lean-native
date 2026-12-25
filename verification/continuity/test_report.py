@@ -235,6 +235,34 @@ class ContinuityTests(unittest.TestCase):
             self.assertIn(gap['severity'], ('critical', 'high'))
             self.assertTrue(gap['closure_criteria'])
 
+    def test_trusted_files_are_named(self):
+        text = (report.ROOT / 'TRUSTED.md').read_text(encoding='utf-8')
+        sources = report.lean_sources()
+        report.check_trusted_files(text, sources)
+        self.assertLessEqual(len(report.TRUSTED_FILES), report.TRUST_RATCHET['max_trusted_file_entries'])
+        entry = '`LeanNative/Driver/Main.lean`,'
+        fixture = 'LeanNative/Tests/AxiomConeTests.lean'
+        self.assertEqual(text.count(entry), 1)
+        self.assertIn(f'`{fixture}`,', text.split('\n## Not trusted\n', 1)[1])
+        extra = '`LeanNative/Driver/Extra.lean`, 10 lines\n'
+        changed = {
+            'added': text.replace('\n## Not trusted\n', f'\n{extra}\n## Not trusted\n'),
+            'swapped': text.replace(entry, '`LeanNative/Driver/Extra.lean`,'),
+            'removed': text.replace(entry, 'Main.lean,'),
+            'called not trusted': text + '\n' + extra,
+        }
+        with_extra = {**sources, 'LeanNative/Driver/Extra.lean': ''}
+        for name, bad in changed.items():
+            with self.subTest(change=name), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                report.check_trusted_files(bad, with_extra)
+        # A fixture that production reaches, directly or through a test module, is not a fixture.
+        for via in ('LeanNative.Tests.AxiomConeTests', 'LeanNativeTests'):
+            for line in (f'import {via}', f'public meta import all {via}'):
+                bad = dict(sources)
+                bad['LeanNative.lean'] = f'{line}\n' + bad['LeanNative.lean']
+                with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                    report.check_trusted_files(text, bad)
+
     def test_trust_ratchet_blocks_growth(self):
         self.assertEqual(report.TRUST_RATCHET, {
             'max_bv_decide_theorems': 0,
@@ -248,7 +276,7 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(counts['trusted_sections'], report.TRUST_RATCHET['max_trusted_sections'])
         # Exact, not "at most": a new trusted entry must change these numbers even while it is under the limit.
         self.assertEqual(counts['trusted_subsections'], 3)
-        self.assertEqual(counts['trusted_file_entries'], 4)
+        self.assertEqual(counts['trusted_file_entries'], len(report.TRUSTED_FILES))
         self.assertEqual(counts['open_gaps'], report.TRUST_RATCHET['max_open_gaps'])
         data = report.report()
         report.validate(data)
