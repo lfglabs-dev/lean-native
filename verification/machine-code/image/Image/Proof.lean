@@ -109,6 +109,12 @@ theorem quiet_sound {P : Nat} {f : ByteArray} {v : View} {b : Nat} {m : Memory} 
     rw [Nat.add_assoc b, this.1, this.2.1, this.2.2]
     exact ⟨hr, hw, hx⟩
 
+theorem quiet_pos {v : View} {a n o : Nat} (h : quiet v a n = .ok o) : 0 < n := by
+  unfold quiet at h
+  dsimp only at h
+  rw [need_ok, Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq] at h
+  exact h.1.2
+
 theorem get_of_byteAt {f : ByteArray} {i : Nat} {x : UInt8} (h : byteAt f i = some x) : f.get! i = x := by
   unfold byteAt at h
   split at h
@@ -125,8 +131,18 @@ theorem branch_congr {m : Machine} {g g' : Nat → UInt8} (h : ∀ i < m.branchS
     simp only [branch, h 0 (by omega), h 1 (by omega), h 2 (by omega), h 3 (by omega), h 4, Nat.zero_add, Nat.reduceAdd,
       Nat.reduceLT]
 
+theorem base_mod {P : Nat} {f : ByteArray} {v : View} {b : Nat} {m : Memory} (hl : Loaded P f v b m) : b % 16 = 0 := by
+  obtain ⟨k, hk, rfl⟩ := hl.page
+  obtain ⟨c, hc⟩ := hl.base
+  obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le hk
+  have : 2 ^ (12 + j) = 16 * (256 * 2 ^ j) := by rw [Nat.pow_add]; omega
+  rw [this, Nat.mul_assoc] at hc
+  omega
+
 /-- At address `site` lies a direct call or jump to `target`, readable, executable and not writable. -/
 structure Reaches (k : Machine) (m : Memory) (site target : Nat) : Prop where
+  aligned : site % k.branchAlign = 0
+  fits : site + k.branchSize ≤ 2 ^ 64
   branch : branch k (fun i => m.byte (site + i)) = some ((target : Int) - site)
   perms : ∀ i < k.branchSize, m.r (site + i) = true ∧ m.w (site + i) = false ∧ m.x (site + i) = true
 
@@ -138,7 +154,9 @@ theorem goodSite_sound {P : Nat} {f : ByteArray} {v : View} {b : Nat} {m : Memor
   rename_i o ho
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   have hp := quiet_sound hl ho
-  refine ⟨?_, hp.perms⟩
+  refine ⟨?_, hp.fits, ?_, hp.perms⟩
+  · have := base_mod hl
+    cases hk : v.machine <;> rw [hk] at h <;> simp only [Machine.branchAlign] at h ⊢ <;> omega
   rw [← branch_congr fun i hi => get_of_byteAt (hp.bytes i hi), h.2]
   congr 1
   omega
@@ -175,12 +193,7 @@ theorem check_sound {f name code : ByteArray} {callers : List ByteArray} {r : Re
   refine ⟨hv, hn, fun {P b m} hl => ?_⟩
   have hp := quiet_sound hl ho
   refine ⟨?_, hp.fits, fun i hi => ?_, hp.perms, ?_⟩
-  · obtain ⟨k, hk, rfl⟩ := hl.page
-    obtain ⟨c, hc⟩ := hl.base
-    obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le hk
-    have : 2 ^ (12 + j) = 16 * (256 * 2 ^ j) := by rw [Nat.pow_add]; omega
-    rw [this, Nat.mul_assoc] at hc
-    omega
+  · have := base_mod hl; omega
   · have h1 := hp.bytes i hi
     have h2 := List.all_eq_true.1 hb i (List.mem_range.2 hi)
     rw [decide_eq_true_eq, h1] at h2

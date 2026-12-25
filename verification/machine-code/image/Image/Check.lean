@@ -37,6 +37,11 @@ def sameBytes (f : ByteArray) (o : Nat) (code : ByteArray) : Bool :=
 
 /-! ## Calls -/
 
+/-- Alignment of a direct branch. -/
+def Machine.branchAlign : Machine → Nat
+  | .aarch64 => 4
+  | .x86_64 => 1
+
 /-- Length of a direct branch. -/
 def Machine.branchSize : Machine → Nat
   | .aarch64 => 4
@@ -44,18 +49,22 @@ def Machine.branchSize : Machine → Nat
 
 def signed (n x : Nat) : Int := if x < 2 ^ (n - 1) then x else (x : Int) - 2 ^ n
 
+/-- The distance of a `bl` or `b`. -/
+def armBranch (w : Nat) : Option Int :=
+  if w / 2 ^ 26 = 0x25 || w / 2 ^ 26 = 0x05 then some (4 * signed 26 (w % 2 ^ 26)) else none
+
 /-- The bytes `g 0, g 1, ..` are a direct call or jump (`bl`, `b`; `call rel32`, `jmp rel32`): the distance from its first
 byte to its target. -/
 def branch (m : Machine) (g : Nat → UInt8) : Option Int :=
   let word (o : Nat) := (g o).toNat + 2 ^ 8 * (g (o + 1)).toNat + 2 ^ 16 * (g (o + 2)).toNat + 2 ^ 24 * (g (o + 3)).toNat
   match m with
-  | .aarch64 => if word 0 / 2 ^ 26 = 0x25 || word 0 / 2 ^ 26 = 0x05 then some (4 * signed 26 (word 0 % 2 ^ 26)) else none
+  | .aarch64 => armBranch (word 0)
   | .x86_64 => if g 0 = 0xe8 || g 0 = 0xe9 then some (5 + signed 32 (word 1)) else none
 
 /-- At `site` the final file has a branch to `target`, in a range that nothing changes. -/
 def goodSite (f : ByteArray) (v : View) (target site : Nat) : Bool :=
   match quiet v site v.machine.branchSize with
-  | .ok o => o + v.machine.branchSize ≤ f.size && branch v.machine (fun i => f.get! (o + i)) = some ((target : Int) - site)
+  | .ok o => site % v.machine.branchAlign = 0 && branch v.machine (fun i => f.get! (o + i)) = some ((target : Int) - site)
   | .error _ => false
 
 /-! ## Symbols -/
