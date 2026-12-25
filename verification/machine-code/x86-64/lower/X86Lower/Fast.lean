@@ -22,7 +22,7 @@ theorem Before.widen (h : Before k fs xs bytes cfg fp v base ret a m) :
     Before (widen l n k) fs xs bytes cfg fp v base ret a m := by
   unfold X86Lower.widen
   split
-  · exact ⟨h.text, h.textLow, h.rip, h.args, h.buffer, h.slot, h.slotLow, h.slotAligned, h.retLow, h.apart, h.cpu, h.os⟩
+  · exact ⟨h.text, h.textLow, h.rip, h.args, h.buffer, h.once, h.textClear, h.slot, h.slotClear, h.slotLow, h.slotAligned, h.retLow, h.cpu, h.os⟩
   · exact h
 
 /-- A correct return for `widen l n k` is one for `k`. -/

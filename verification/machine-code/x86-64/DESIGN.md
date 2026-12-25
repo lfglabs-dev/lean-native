@@ -55,9 +55,9 @@ Each step is a function on programs or code with a theorem that all runs, or the
 |---|---|
 | `text`, `textLow` | the same: the bytes are mapped execute, below 2^47 |
 | `count`, `data` | `Mach.Args`: arguments in the ABI registers, open upper bits, each input readable and holding its bytes |
-| `room`, `dataLow`, `notText`, `notSlot` | for the output buffer only: writable and readable, below 2^47, apart from inputs, code and return address |
+| `room`, `dataLow`, `notText`, `notSlot` | for the output buffer only: writable and readable, below 2^47; a store into it does not reach a byte of the inputs, the code or the return address (`Clear`) |
 | `slot`, `slotLow`, `slotAligned`, `retLow` | the same: return address at RSP, RSP % 8 = 0, below 2^47 |
-| `apart` | the same: no byte has two linear addresses (the model allows aliases; System V does not promise it) |
+| `apart` | weaker: only the buffer must not show one byte twice (`once`), nor show a byte of inputs, code or return address (`Clear`). Other aliases are allowed, as Linux makes them. `Before.of_apart` gives the old form |
 | `avx512f`, `avxCpu` | `∀ f ∈ needs k, the CPU has f`; SSE2 if RBX, RBP or R12 to R15 are used, CMOV for `sel`, POPCNT for `popcount`, AVX-512 for vectors |
 | `avx` (the OS has enabled the state) | `os`: only if `avx512f ∈ needs k`, that is, if `k` uses vectors |
 

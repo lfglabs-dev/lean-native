@@ -188,7 +188,7 @@ theorem written (gpr : a.int.gpr = g₀) (rip : a.int.rip = Bits.ofNat 64 base)
     (fun j => decodes_of [.avx512f] (by simp [S.avx512f j]) (by decide +kernel))
     fun _ _ _ _ plain part restarts => ?_)
   rw [← stored sixteen] at part restarts ⊢
-  refine Vec.store_rule (la := a.int.gpr.get .rdx) (old := old) S.avx plain S.apart
+  refine Vec.store_rule (la := a.int.gpr.get .rdx) (old := old) S.avx plain S.apart.distinct
     (Bits.ofList 512 (kept bound words)) ?_ (Vec.starts_from rfl) S.roomLow S.room size part
     restarts ?_
   · rw [← compressed sixteen]

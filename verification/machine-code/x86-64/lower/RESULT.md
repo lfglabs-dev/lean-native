@@ -22,7 +22,8 @@ theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
 - Pages: code executable, neither written nor remapped during the call; `compile_total` also needs it not writable (`Footprint.Valid`), so
   map it r-x. `Before` does not ask for read permission on code. Inputs readable, output buffer readable and writable, the 8 bytes at RSP
   readable; all below 2^47, as is the return address. The buffer is apart from inputs, code and the return address. No other thread or
-  device changes any of these. No physical byte is mapped at two addresses (`apart`), so the code file must not be mapped a second time.
+  device changes any of these. No address of the buffer shows a physical byte that another
+  address of the buffer, an input, the code or the return address shows (`once`, `Clear`); all other aliases are allowed.
 - CPU, on every core (`features k`): none for sum, trial, gcd, scale; SSE2 for filter; SSE2, CMOV for divisor; POPCNT for popcount; SSE2, AVX512F,
   AVX512DQ for compactWide, and AVX512VL too for compact32 and compact64. With `compileFast`: CMOV, AVX512F for sum; SSE2, CMOV, AVX512F, AVX512DQ for
   divisor. The loader picks the version. With AVX512F the OS must have enabled it: OSXSAVE, and SSE, AVX, opmask, ZMM_Hi256, Hi16_ZMM in XCR0.
