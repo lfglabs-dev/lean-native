@@ -53,6 +53,17 @@ theorem Reaches.model {prog : CpuProgram} {P : St → Prop} {s : St} (h : Reache
     | step h _ => exact ⟨s', h⟩
     | undefined _ _ _ hc => cases hc
 
+theorem Reaches.of_model {prog : CpuProgram} {P : St → Prop} {s : St} (h : StepReaches prog P s) :
+    Reaches ⟨true⟩ prog P s := by
+  induction h with
+  | here h => exact .here h
+  | step hr hp _ ih =>
+    obtain ⟨s', h⟩ := hp
+    refine .step hr ⟨s', .step h fun _ _ _ => rfl⟩ fun s' h => ?_
+    cases h with
+    | step h _ => exact ih s' h
+    | undefined _ _ _ hc => cases hc
+
 /-- `cpu` has what the instructions `is` need. -/
 def Allowed (cpu : Cpu) (is : List Arm64.Instr) : Prop := ∀ i ∈ is, needsSve i = true → cpu.sve = true
 

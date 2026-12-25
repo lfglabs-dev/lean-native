@@ -97,11 +97,11 @@ theorem offset_eq (w : BitVec 32) :
   rw [BitVec.shiftLeft_eq_mul_twoPow, BitVec.signExtend, h, Int.mul_comm, BitVec.ofInt_mul]
   rfl
 
-/-- One step of the processor model at a call that the checker followed. -/
-theorem reaches_step {m : Image.Memory} {a t : Nat} (h : Image.Reaches .aarch64 m a t) {s : St} (hm : Agree m s.mem)
-    (hr : s.status = .Running) (hpc : s.pc = BitVec.ofNat 64 a)
-    {prog : CpuProgram} : ∃ call, ∀ {done : St → Prop}, StepReaches prog done (arrive call (BitVec.ofNat 64 t) s) →
-      StepReaches prog done s := by
+/-- What the processor model finds at a call that the checker followed: a direct branch to `t`. -/
+theorem fetch_branch {m : Image.Memory} {a t : Nat} (h : Image.Reaches .aarch64 m a t) {s : St} (hm : Agree m s.mem)
+    (hpc : s.pc = BitVec.ofNat 64 a) (prog : CpuProgram) :
+    ∃ call i, prog.fetchMem s.mem s.pc = some i ∧ i ≠ .system false 0#16 ∧ needsSve i = false ∧
+      execInstPure i s = arrive call (BitVec.ofNat 64 t) s := by
   obtain ⟨ha, hf, hb, hp⟩ := h
   simp only [Image.Machine.branchAlign, Image.Machine.branchSize] at ha hf hp
   have byte : ∀ i < 4, s.mem.read8 (s.pc + BitVec.ofNat 64 i) = (m.byte (a + i)).toBitVec ∧
@@ -141,22 +141,21 @@ theorem reaches_step {m : Image.Memory} {a t : Nat} (h : Image.Reaches .aarch64 
   have ht : s.pc + (w.extractLsb' 0 26).signExtend 64 <<< 2 = BitVec.ofNat 64 t := by
     rw [offset_eq, Option.some.inj hb, hpc, ← BitVec.ofInt_natCast, ← BitVec.ofInt_natCast, ← BitVec.ofInt_add]
     congr 1; omega
-  refine ⟨l, fun {done} k => ?_⟩
   have hf' : prog.fetchMem s.mem s.pc = decode w := by
     have h4 : s.pc.toNat % 4 = 0 := by
       rw [hpc, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show a < 2 ^ 64 by omega)]; exact ha
     simp only [CpuProgram.fetchMem, h4, hx, hread]; simp
   rw [decode_branch hl] at hf'
-  have he : execInstPure (if l then .bl ((w.extractLsb' 0 26).signExtend 64 <<< 2)
-      else .b ((w.extractLsb' 0 26).signExtend 64 <<< 2)) s = arrive l (BitVec.ofNat 64 t) s := by
-    cases l <;> simp only [arrive, ← ht] <;> rfl
-  have hs : (if l then Instr.bl ((w.extractLsb' 0 26).signExtend 64 <<< 2)
-      else .b ((w.extractLsb' 0 26).signExtend 64 <<< 2)) ≠ .system false 0#16 := by cases l <;> nofun
-  refine .step hr ⟨_, .exec hr hf' hs⟩ fun s' h => ?_
-  cases h with
-  | exec _ hg _ => rw [hf'] at hg; cases hg; rw [he]; exact k
-  | exec_svc _ hg _ => rw [hf'] at hg; exact absurd (Option.some.inj hg) hs
-  | halt_unmapped _ hg => rw [hf'] at hg; cases hg
+  refine ⟨l, _, hf', by cases l <;> nofun, by cases l <;> rfl, ?_⟩
+  cases l <;> simp only [arrive, ← ht] <;> rfl
+
+/-- One step of the processor model at a call that the checker followed. -/
+theorem reaches_step {m : Image.Memory} {a t : Nat} (h : Image.Reaches .aarch64 m a t) {s : St} (hm : Agree m s.mem)
+    (hr : s.status = .Running) (hpc : s.pc = BitVec.ofNat 64 a) (cpu : Cpu)
+    {prog : CpuProgram} : ∃ call, ∀ {done : St → Prop}, Reaches cpu prog done (arrive call (BitVec.ofNat 64 t) s) →
+      Reaches cpu prog done s := by
+  obtain ⟨call, i, hf, hn, hv, he⟩ := fetch_branch h hm hpc prog
+  exact ⟨call, fun k => fetched hf hn (by rw [hv]; nofun) hr (by rw [he]; exact k)⟩
 
 /-- **From the file to the result.** Let `compile` make the bytes `code` for the program `k`, let `check` accept the linked
 file, and let the loader and the processor model agree on the memory. At each call that the checker followed, the model
@@ -173,13 +172,13 @@ theorem call_correct {k : K} {f name code : ByteArray} {callers : List ByteArray
       StepReaches prog (After k xs s') s := by
   have h := (Image.check_sound hk).2.2 hl
   rw [hv] at h
-  obtain ⟨call, hstep⟩ := reaches_step (h.calls _ (List.mem_map_of_mem hs)) hm hr hpc (prog := prog)
-  refine ⟨call, fun ha hb => hstep ?_⟩
+  obtain ⟨call, hstep⟩ := reaches_step (h.calls _ (List.mem_map_of_mem hs)) hm hr hpc ⟨true⟩ (prog := prog)
+  refine ⟨call, fun ha hb => (hstep ?_).model⟩
   obtain ⟨h1, h2, h3, _⟩ := arrive_facts call (BitVec.ofNat 64 (b + r.addr)) s
   have h0 : 0 < code.size := by
     obtain ⟨_, _, ⟨o, ho, _⟩, _⟩ := Image.check_ok hk
     exact Image.quiet_pos ho
   obtain ⟨g1, g2⟩ := mapped_of_installed h hm h0
-  exact compile_correct hc hi prog ⟨h3.trans hr, by rw [h1]; exact g1, by rw [h1, h2]; exact g2, ha, hb⟩
+  exact .of_model (compile_correct hc hi prog ⟨h3.trans hr, by rw [h1]; exact g1, by rw [h1, h2]; exact g2, ha, hb⟩)
 
 end Installed
