@@ -67,7 +67,7 @@ theorem round {pre body : Code Nat} {c : Mach.Cond Nat} (hc : okC c = true)
   refine hd _ h2.1 g fun u ⟨hu, su, fu⟩ gu => ?_
   have l1 := h1.1.le ha.2.1
   have l2 := h2.1.le l1
-  obtain ⟨d, e, l⟩ := back_leads (off := off + (over (size (emit body))).bytes.length) hb (by omega)
+  obtain ⟨d, e, l⟩ := back_leads (C := C) (off := off + (over (size (emit body))).bytes.length) hb (by omega)
   refine Reach.jcc e h2.2 gu (to := off + (over (size (emit body))).bytes.length) (by
     rwa [← Nat.add_assoc] at l) ?_
   have := k u hu su gu
