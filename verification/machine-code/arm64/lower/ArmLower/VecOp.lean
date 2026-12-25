@@ -36,6 +36,103 @@ theorem x_add_sub (h : k = 32 ∨ k = 64) (u : Bool) (d n m : BitVec 5) :
     have h2 := (laneAt k (s.readVReg128 m) i).isLt
     rcases h with rfl | rfl <;> simp [BitVec.toNat_sub] <;> omega
 
+theorem x_mul (d n m : BitVec 5) :
+    execInstPure (same false (size 32) 0x13 d n m) s = (s.writeVReg128 d (vec 32 fun i =>
+      laneAt 32 (s.readVReg128 n) i * laneAt 32 (s.readVReg128 m) i)).advancePC := by
+  have e : execInstPure (same false (size 32) 0x13 d n m) s = (s.writeVReg128 d
+      (zipSimdLanes true 32 (s.readVReg128 n) (s.readVReg128 m) fun a b => a * b)).advancePC := rfl
+  rw [e, zip_eq (.inl rfl)]
+  congr 3
+  funext i
+  exact (BitVec.setWidth_mul _ _ (by omega)).trans (by simp [BitVec.setWidth_setWidth_of_le _ (show 32 ≤ 128 by omega)])
+
+theorem x_ushr (h : k = 32 ∨ k = 64) {n : Nat} (h0 : 0 < n) (hn : n < k) (d a : Nat) :
+    execInstPure (ushr k d a n) s = (s.writeVReg128 (v d) (vec k fun i => laneAt k (vg s (16 + a)) i >>> n)).advancePC := by
+  have hb : (BitVec.ofNat 7 (2 * k - n)).extractLsb' 3 4 ++ (BitVec.ofNat 7 (2 * k - n)).extractLsb' 0 3 =
+      BitVec.ofNat 7 (2 * k - n) := by
+    apply BitVec.eq_of_getLsbD_eq
+    intro j hj
+    rw [BitVec.getLsbD_append, BitVec.getLsbD_extractLsb', BitVec.getLsbD_extractLsb']
+    by_cases h3 : j < 3
+    · simp [h3]
+    · simp [h3, show j - 3 < 4 by omega, show 3 + (j - 3) = j by omega]
+  have hv : (BitVec.ofNat 7 (2 * k - n)).toNat = 2 * k - n := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have hz : ((BitVec.ofNat 7 (2 * k - n)).extractLsb' 3 4 == 0#4) = false := by
+    rw [beq_eq_false_iff_ne]
+    intro e
+    have := congrArg BitVec.toNat e
+    rw [BitVec.extractLsb'_toNat, hv, Nat.shiftRight_eq_div_pow] at this
+    simp only [BitVec.toNat_ofNat] at this
+    omega
+  have hs : (if 2 * k - n ≥ 64 then 64 else if 2 * k - n ≥ 32 then 32 else if 2 * k - n ≥ 16 then 16 else 8) = k := by
+    rcases h with rfl | rfl
+    · rw [ite_eq_right (by omega), ite_eq_left (by omega)]
+    · rw [ite_eq_left (by omega)]
+  have e : execInstPure (ushr k d a n) s = (s.writeVReg128 (v d)
+      (zipSimdLanes true k (vg s (16 + a)) (vg s (16 + a)) fun x _ => x >>> n)).advancePC := by
+    simp only [execInstPure, ushr, hz, hb, hv, hs, show 2 * k - (2 * k - n) = n by omega, Bool.not_true, Bool.false_and,
+      Bool.and_false, Bool.not_false, Bool.and_true, Bool.true_and, Bool.false_eq_true, ite_false, ite_true,
+      show ((0 : BitVec 5) == 0b10100#5) = false from rfl, show ((0 : BitVec 5) == 0b00000#5) = true from rfl]
+    rfl
+  rw [e, zip_eq h]
+  congr 3
+  funext i
+  apply BitVec.eq_of_toNat_eq
+  have := (laneAt k (vg s (16 + a)) i).isLt
+  have h2 : (laneAt k (vg s (16 + a)) i).toNat >>> n ≤ (laneAt k (vg s (16 + a)) i).toNat := by
+    rw [Nat.shiftRight_eq_div_pow]; exact Nat.div_le_self _ _
+  have h3 : 2 ^ k ≤ 2 ^ 128 := Nat.pow_le_pow_right (by omega) (by omega)
+  simp only [BitVec.toNat_setWidth, BitVec.toNat_ushiftRight]
+  rw [Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le this h3), Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt h2 this)]
+
+/-- What the loop of ZIP makes is the vector of its lanes, seen as one `or` of shifted lanes. -/
+theorem x_zip (h : k = 32 ∨ k = 64) (hi : Bool) (d a b : Nat) :
+    execInstPure (.simdPermute true (size k) (v b) (if hi then 7 else 3) (v a) (v d)) s =
+      (s.writeVReg128 (v d) (vec k fun i => laneAt k (if i % 2 = 0 then vg s (16 + a) else vg s (16 + b))
+        (i / 2 + if hi then 128 / k / 2 else 0))).advancePC := by
+  have fold : ∀ f : Nat → BitVec k, (List.range (128 / k)).foldl
+      (fun acc i => acc ||| (((f i).setWidth 128 &&& low k) <<< (i * k))) 0#128 = vec k f := by
+    intro f
+    apply BitVec.eq_of_getLsbD_eq
+    intro j hj
+    have hk : 0 < k := by omega
+    have hw : 128 / k * k = 128 := by rcases h with rfl | rfl <;> rfl
+    rw [lane_fold (.inr h) _ _ _ hj, vec_bit, hw, BitVec.getLsbD_setWidth]
+    simp [hj, Nat.lt_trans (Nat.mod_lt j hk) (show k < 128 by omega)]
+  have wide : ∀ f : BitVec k, (f.setWidth 128 &&& low k : BitVec 128) = f.setWidth 128 := by
+    intro f
+    apply BitVec.eq_of_getLsbD_eq
+    intro j hj
+    rw [BitVec.getLsbD_and, low_bit (.inr h), BitVec.getLsbD_setWidth]
+    by_cases hh : j < k
+    · simp [hh]
+    · simp [hh, BitVec.getLsbD_of_ge f j (by omega)]
+  have loop : ∀ (o n : Nat), (Id.run do
+      let mut acc := 0#128
+      for i in [0:n] do
+        acc := acc ||| (getSimdLane (vg s (16 + a)) k (o + i) <<< ((2 * i) * k))
+        acc := acc ||| (getSimdLane (vg s (16 + b)) k (o + i) <<< ((2 * i + 1) * k))
+      return acc) = (List.range n).foldl (fun acc i => acc ||| (getSimdLane (vg s (16 + a)) k (o + i) <<< ((2 * i) * k)) |||
+        (getSimdLane (vg s (16 + b)) k (o + i) <<< ((2 * i + 1) * k))) 0#128 := fun o n => loop_range n _ _
+  rw [← fold]
+  simp only [wide]
+  have lane : ∀ (x : BitVec 128) i, getSimdLane x k i = (laneAt k x i).setWidth 128 := fun x i => laneAt_wide h x i
+  simp only [lane] at loop
+  have e : execInstPure (.simdPermute true (size k) (v b) (if hi then 7 else 3) (v a) (v d)) s = (s.writeVReg128 (v d)
+      ((List.range (128 / k / 2)).foldl (fun acc i =>
+        acc ||| ((laneAt k (vg s (16 + a)) ((if hi then 128 / k / 2 else 0) + i)).setWidth 128 <<< ((2 * i) * k)) |||
+        ((laneAt k (vg s (16 + b)) ((if hi then 128 / k / 2 else 0) + i)).setWidth 128 <<< ((2 * i + 1) * k))) 0#128)).advancePC := by
+    rw [← loop]
+    simp only [← lane]
+    rcases h with rfl | rfl <;> cases hi
+    · simp only [Bool.false_eq_true, ite_false, Nat.zero_add]; rfl
+    · rfl
+    · simp only [Bool.false_eq_true, ite_false, Nat.zero_add]; rfl
+    · rfl
+  rw [e]
+  rcases h with rfl | rfl <;> cases hi <;> rfl
+
 /-- The comparison of the model that `op` turns into, with the operands swapped for orders. -/
 theorem x_lanes (h : k = 32 ∨ k = 64) (u : Bool) (op : BitVec 5) (d n m : BitVec 5) (f : BitVec k → BitVec k → Bool)
     (g : BitVec 128 → BitVec 128 → Bool) (hg : ∀ a b : BitVec k, g (a.setWidth 128) (b.setWidth 128) = f a b)
@@ -103,7 +200,7 @@ end
 theorem size_eq (h : k = 32 ∨ k = 64) : 8 <<< (size k).toNat = k := by rcases h with rfl | rfl <;> rfl
 
 theorem vbin_goes {d a b : Nat} {op : VBin} (hd : d < 16) (h : k = 32 ∨ k = 64)
-    (ho : (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub) = true) :
+    (ho : (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub || op == .mul && k == 32) = true) :
     Goes wr [48 + d] (vbin k d a b op) s fun u =>
       vg u (16 + d) = vec k fun i => op.eval (laneAt k (vg s (16 + a)) i) (laneAt k (vg s (16 + b)) i) := by
   have hK : 32 + (16 + d) ∈ [48 + d] := by simp; omega
@@ -116,9 +213,11 @@ theorem vbin_goes {d a b : Nat} {op : VBin} (hd : d < 16) (h : k = 32 ∨ k = 64
     have hk : 0 < k := by omega
     rw [vec_bit, hf _ _ _ hj, hf _ _ _ (Nat.mod_lt _ hk), laneAt_bit k x j hk, laneAt_bit k y j hk]
     simp [hj]
-  cases op <;> first | exact absurd ho (by decide) | skip
+  cases op <;> try (simp at ho; done)
   · exact .vone (by omega) hK (x_add_sub h false _ _ _) nofun
   · exact .vone (by omega) hK (x_add_sub h true _ _ _) nofun
+  · obtain rfl : k = 32 := by simpa using ho
+    exact .vone (by omega) hK (x_mul _ _ _) nofun
   · exact Goes.imp (.vone (by omega) hK rfl nofun) fun u hu => hu.trans
       (bits (· &&& ·) (· && ·) (fun _ _ _ _ => BitVec.getLsbD_and) _ _)
   · exact Goes.imp (.vone (by omega) hK rfl nofun) fun u hu => hu.trans
@@ -354,6 +453,14 @@ theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt Nat} {d : Nat} {r : VRhs Na
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine (wide (compress_goes hd (okK_iff.1 hr.1.1) hr.1.2 hr.2)).imp fun u hu => ?_
     rw [hu, hs.v a hr.2, hs.v c hr.1.2]; rfl
+  | shr k n a =>
+    simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
+    refine Goes.imp (.vone (by omega) hK (x_ushr (okK_iff.1 hr.1.1) hr.1.2.1 hr.1.2.2 d a) nofun) fun u hu => ?_
+    rw [hu, hs.v a hr.2]; rfl
+  | zip k hi a b =>
+    simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
+    refine Goes.imp (.vone (by omega) hK (x_zip (okK_iff.1 hr.1.1) hi d a b) nofun) fun u hu => ?_
+    rw [hu, hs.v a hr.1.2, hs.v b hr.2]; rfl
   | load b o =>
     simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine (address_goes hr.1 hr.2).after (by simp) ?_

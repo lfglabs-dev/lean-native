@@ -147,7 +147,13 @@ def vbin (k d a b : Nat) : VBin → Arm
   | .xor => [same true 0 3 (v d) (v a) (v b)]
   | .add => [same false (size k) 0x10 (v d) (v a) (v b)]
   | .sub => [same true (size k) 0x10 (v d) (v a) (v b)]
+  | .mul => [same false (size k) 0x13 (v d) (v a) (v b)]
   | _ => []
+
+/-- A right shift of every lane; the field holds twice the lane size minus the amount. -/
+def ushr (k d a n : Nat) : Arm64.Instr :=
+  .simdImmShift true true ((BitVec.ofNat 7 (2 * k - n)).extractLsb' 3 4) ((BitVec.ofNat 7 (2 * k - n)).extractLsb' 0 3) 0
+    (v a) (v d)
 
 def vcmp (k d a b : Nat) : CmpOp → Arm
   | .eq => [same true (size k) 0x11 (v d) (v a) (v b)]
@@ -168,6 +174,8 @@ def vset (d : Nat) : VRhs Nat → Arm
   | .compress k c a =>
     [.sve (.ptrue (elem k) false (if k = 64 then 2 else 4) 0), .sve (.intCmpImm (elem k) .ne 0 (v c) 0 1),
       .sve (.compact (k = 64) 1 (v a) (v d))]
+  | .shr k n a => [ushr k d a n]
+  | .zip k hi a b => [.simdPermute true (size k) (v b) (if hi then 7 else 3) (v a) (v d)]
   | .load b o => (address 16 b o).1 ++ [.ldrSimd .Q128 (v d) (address 16 b o).2]
 
 def ins : Mach.Instr Nat → Arm
@@ -238,8 +246,10 @@ def okR : Rhs Nat → Bool
 def okVR : VRhs Nat → Bool
   | .mov a => okV a
   | .splat k a => okK k && okO a
-  | .bin k op a b => (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub) && okK k && okV a && okV b
-  | .cmp k _ a b | .compress k a b => okK k && okV a && okV b
+  | .bin k op a b =>
+    (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub || op == .mul && k == 32) && okK k && okV a && okV b
+  | .cmp k _ a b | .compress k a b | .zip k _ a b => okK k && okV a && okV b
+  | .shr k n a => okK k && decide (0 < n ∧ n < k) && okV a
   | .blend c a b => okV c && okV a && okV b
   | .ext n a b => decide (n < 16) && okV a && okV b
   | .load b o => decide (b < 16) && okO o
