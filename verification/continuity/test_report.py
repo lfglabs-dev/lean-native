@@ -246,14 +246,15 @@ class ContinuityTests(unittest.TestCase):
         counts = report.trust_ratchet_counts()
         self.assertEqual(counts['bv_decide_theorems'], 0)
         self.assertEqual(counts['trusted_sections'], report.TRUST_RATCHET['max_trusted_sections'])
-        self.assertEqual(counts['trusted_subsections'], report.TRUST_RATCHET['max_trusted_subsections'])
-        self.assertEqual(counts['trusted_file_entries'], report.TRUST_RATCHET['max_trusted_file_entries'])
+        # Exact, not "at most": a new trusted entry must change these numbers even while it is under the limit.
+        self.assertEqual(counts['trusted_subsections'], 3)
+        self.assertEqual(counts['trusted_file_entries'], 4)
         self.assertEqual(counts['open_gaps'], report.TRUST_RATCHET['max_open_gaps'])
         data = report.report()
         report.validate(data)
         for metric in ('bv_decide_theorems', 'trusted_sections', 'trusted_subsections',
                        'trusted_file_entries', 'open_gaps'):
-            bad = dict(counts, **{metric: counts[metric] + 1})
+            bad = dict(counts, **{metric: report.TRUST_RATCHET[f'max_{metric}'] + 1})
             with self.subTest(metric=metric), patch.object(report, 'trust_ratchet_counts', return_value=bad):
                 with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
                     report.validate(data)
