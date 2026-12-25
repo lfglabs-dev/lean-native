@@ -155,6 +155,23 @@ def window (n : Nat) (idx : List Nat) : Option Nat :=
 def rotation (n : Nat) (idx : List Nat) : Option Nat :=
   if (List.range n).all fun i => maskAt idx n i == (maskAt idx n 0 + i) % n then some (maskAt idx n 0) else none
 
+/-- The half whose lanes a shuffle takes from its two operands in turn: `true` for the high one. -/
+def zipOf (n : Nat) (idx : List Nat) : Option Bool :=
+  [false, true].find? fun hi => (List.range n).all fun i =>
+    maskAt idx n i == i / 2 + (if hi then n / 2 else 0) + if i % 2 = 0 then 0 else n
+
+/-- A shuffle of two operands that is no rotation. -/
+def merge (n : Nat) (idx : List Nat) (x y : VR) : VRhs VR :=
+  match window n idx, zipOf n idx with
+  | none, some hi => .zip (128 / n) hi x y
+  | s, _ => .ext (s.getD 0 * (128 / n) / 8) x y
+
+/-- The amount of a right shift of every lane by one constant. An amount of 0 is not covered. -/
+def shrBy {n : Nat} {w : IntWidth} (op : VBin) (b : VExp n w) : Option Nat :=
+  match op, b with
+  | .lshr, .splat (.lit v) => if v.toNat % w.bits = 0 then none else some (v.toNat % w.bits)
+  | _, _ => none
+
 /-- Both of `t` and `e` are constants, 1 and 0, as in a comparison that gives a mask. -/
 def isMask {n : Nat} {w : IntWidth} (t e : VExp n w) : Bool :=
   match t, e with
@@ -171,8 +188,11 @@ def compVExp (lv : Lv) : {n : Nat} → {w : IntWidth} → VExp n w → Nat → L
   | n, w, .var i, _ => ([], .vec n w i)
   | n, _, .bin op a b, k =>
     let (is, x) := compVExp lv a k
-    let (js, y) := compVExp lv b (k + 1)
-    (is ++ (js ++ [.vset (.vtmp k) (.bin (128 / n) op x y)]), .vtmp k)
+    match shrBy op b with
+    | some s => (is ++ [.vset (.vtmp k) (.shr (128 / n) s x)], .vtmp k)
+    | none =>
+      let (js, y) := compVExp lv b (k + 1)
+      (is ++ (js ++ [.vset (.vtmp k) (.bin (128 / n) op x y)]), .vtmp k)
   | n, _, .sel op a b t e, k =>
     let (is, x) := compVExp lv a k
     let (js, y) := compVExp lv b (k + 1)
@@ -188,7 +208,7 @@ def compVExp (lv : Lv) : {n : Nat} → {w : IntWidth} → VExp n w → Nat → L
     | some s => (is ++ [.vset (.vtmp k) (.ext (s * (128 / n) / 8) x x)], .vtmp k)
     | none =>
       let (js, y) := compVExp lv b (k + 1)
-      (is ++ (js ++ [.vset (.vtmp k) (.ext ((window n idx).getD 0 * (128 / n) / 8) x y)]), .vtmp k)
+      (is ++ (js ++ [.vset (.vtmp k) (merge n idx x y)]), .vtmp k)
   | n, _, .compress c v, k =>
     let (is, x) := compVExp lv c k
     let (js, y) := compVExp lv v (k + 1)
@@ -269,10 +289,11 @@ def vexpSup : {n : Nat} → {w : IntWidth} → VExp n w → Bool
   | n, w, .splat e => shape n w && expSup e
   | n, w, .var _ => shape n w
   | n, w, .bin op a b => vexpSup a && vexpSup b &&
-    (op == .and_ || op == .or_ || op == .xor || (op == .add || op == .sub) && wide n w)
+    (op == .and_ || op == .or_ || op == .xor ||
+      (op == .add || op == .sub || op == .mul || (shrBy op b).isSome) && wide n w)
   | _, _, .sel _ a b t e => vexpSup a && vexpSup b && vexpSup t && vexpSup e
   | n, _, .shuffle (m := m) idx a b => m == n && vexpSup a && vexpSup b &&
-    ((rotation n idx).isSome || (window n idx).isSome)
+    ((rotation n idx).isSome || (window n idx).isSome || (zipOf n idx).isSome)
   | _, _, .compress c v => vexpSup c && vexpSup v
 
 /-- Inputs and the caller's buffer. -/

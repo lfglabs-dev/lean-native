@@ -102,7 +102,7 @@ theorem cmp_lane {n : Nat} {w : IntWidth} (h : shape n w = true) (op : CmpOp) (x
   · revert x y; cases op <;> decide
 
 theorem bin_lane {n : Nat} {w : IntWidth} (h : shape n w = true) {op : VBin}
-    (ho : (op == .and_ || op == .or_ || op == .xor || (op == .add || op == .sub) && wide n w) = true)
+    (ho : (op == .and_ || op == .or_ || op == .xor || (op == .add || op == .sub || op == .mul) && wide n w) = true)
     (x y : BitVec w.bits) :
     op.eval (x.signExtend (128 / n)) (y.signExtend (128 / n)) = (op.eval x y).signExtend (128 / n) := by
   rcases shape_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
@@ -110,6 +110,22 @@ theorem bin_lane {n : Nat} {w : IntWidth} (h : shape n w = true) {op : VBin}
   · exact (congr (congrArg _ (BitVec.signExtend_eq x)) (BitVec.signExtend_eq y)).trans (BitVec.signExtend_eq _).symm
   · revert x y ho; cases op <;> decide
   · revert x y ho; cases op <;> decide
+
+theorem shrBy_spec {n s : Nat} {w : IntWidth} {op : VBin} {b : VExp n w} (h : shrBy op b = some s) (env : Env) :
+    op = .lshr ∧ ∀ i (hi : i < n), ((b.eval env)[i]).toNat % w.bits = s := by
+  unfold shrBy at h
+  split at h
+  · split at h
+    · cases h
+    · cases h
+      exact ⟨rfl, fun i hi => by simp [VExp.eval, Exp.eval]⟩
+  · cases h
+
+theorem shr_lane {n : Nat} {w : IntWidth} (h : wide n w = true) (s : Nat) (x : BitVec w.bits) :
+    x.signExtend (128 / n) >>> s = (x >>> s).signExtend (128 / n) := by
+  have g : ∀ {k : Nat} (x : BitVec k), x.signExtend k >>> s = (x >>> s).signExtend k := fun x => by
+    rw [BitVec.signExtend_eq, BitVec.signExtend_eq]
+  rcases wide_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact g x
 
 theorem mask_lane {n : Nat} (hn : n = 4 ∨ n = 2) (p : Bool) :
     mask (128 / n) p = (if p then 1#1 else 0#1).signExtend (128 / n) := by
@@ -260,6 +276,11 @@ theorem window_spec {n s : Nat} {idx : List Nat} (h : window n idx = some s) (hn
     rw [← ha i hi]; exact Nat.mod_lt _ (by omega)
   · cases h
 
+theorem zipOf_spec {n : Nat} {idx : List Nat} {hi : Bool} (h : zipOf n idx = some hi) :
+    ∀ i, i < n → maskAt idx n i = i / 2 + (if hi then n / 2 else 0) + if i % 2 = 0 then 0 else n := by
+  have := List.find?_some h
+  simpa only [List.all_eq_true, List.mem_range, beq_iff_eq] using this
+
 /-- Lane `j` of two vectors, one after the other. -/
 theorem append_getD {α : Type} {n : Nat} (a b : Vector α n) (z : α) {j : Nat} (hj : j < 2 * n) :
     (a ++ b).toArray.getD j z = if h : j < n then a[j] else b[j - n]'(by omega) := by
@@ -309,15 +330,27 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
     simp only [vexpSup, Bool.and_eq_true] at h
     have hn := shape_lanes hs
     have ga := compVExp_spec lv env a h.1.1 k s hr
-    have gb := compVExp_spec lv env b h.1.2 (k + 1) _ (hr.vtmp ga.tmp)
-    obtain ⟨hp, ea, eb⟩ := ga.pair (Nat.lt_succ_self k) gb
     simp only [compVExp]
-    rw [← List.append_assoc]
-    refine VGood.last hp (fun _ _ _ => trivial) ?_
-    simp only [VRhs.eval, ea, eb]
-    refine vec_rep hn fun i hi => ?_
-    rw [rep_lane hn _ hi, rep_lane hn _ hi, bin_lane hs h.2]
-    simp [VExp.eval]
+    split
+    · next s0 he =>
+      obtain ⟨rfl, hv⟩ := shrBy_spec he env
+      have hw : wide n w = true := by simpa [he] using h.2
+      refine VGood.last ga.pure (fun _ _ _ => trivial) ?_
+      simp only [VRhs.eval, ga.val]
+      refine vec_rep hn fun i hi => ?_
+      rw [rep_lane hn _ hi, shr_lane hw]
+      simp only [VExp.eval, Vector.getElem_zipWith, VBin.eval, hv i hi]
+    · next he =>
+      have ho := h.2
+      rw [he, Option.isSome_none, Bool.or_false] at ho
+      have gb := compVExp_spec lv env b h.1.2 (k + 1) _ (hr.vtmp ga.tmp)
+      obtain ⟨hp, ea, eb⟩ := ga.pair (Nat.lt_succ_self k) gb
+      rw [← List.append_assoc]
+      refine VGood.last hp (fun _ _ _ => trivial) ?_
+      simp only [VRhs.eval, ea, eb]
+      refine vec_rep hn fun i hi => ?_
+      rw [rep_lane hn _ hi, rep_lane hn _ hi, bin_lane hs ho]
+      simp [VExp.eval]
   | n, w, .sel (w' := w') op a b t e, h, k, s, hr => by
     have hs := vexpSup_shape _ h
     simp only [vexpSup, Bool.and_eq_true] at h
@@ -398,14 +431,29 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
         simp only [Nat.mod_eq_sub_mod (Nat.le_of_not_lt hh), Nat.mod_eq_of_lt (show s0 + i - m < m by omega)]
     · next hrot =>
       rw [hrot] at h3
-      simp only [Option.isSome_none, Bool.false_or, Option.isSome_iff_exists] at h3
-      obtain ⟨s0, hw⟩ := h3
-      have hi0 := window_spec hw hpos
+      simp only [Option.isSome_none, Bool.false_or, Bool.or_eq_true, Option.isSome_iff_exists] at h3
       have gb := compVExp_spec lv env b h2 (k + 1) _ (hr.vtmp ga.tmp)
       obtain ⟨hp, ea, eb⟩ := ga.pair (Nat.lt_succ_self k) gb
       rw [← List.append_assoc]
-      refine VGood.last hp (fun _ _ _ => trivial) ?_
-      simp only [VRhs.eval, ea, eb, hw, Option.getD_some]
+      refine VGood.last hp (fun _ _ _ => by unfold merge; split <;> trivial) ?_
+      cases hw : window m idx with
+      | none =>
+        obtain ⟨hz, h3⟩ : ∃ hz, zipOf m idx = some hz := by simpa [hw] using h3
+        have hi0 := zipOf_spec h3
+        simp only [merge, hw, h3, VRhs.eval, ea, eb]
+        refine vec_rep hn fun i hi => ?_
+        have hm : 128 / (128 / m) = m := by rcases hn with rfl | rfl <;> rfl
+        have e2 : m / 2 * 2 = m := by rcases hn with rfl | rfl <;> rfl
+        have hl : i / 2 + (if hz = true then m / 2 else 0) < m := by split <;> omega
+        simp only [VExp.eval, Vector.getElem_ofFn, hm, hi0 i hi]
+        by_cases h0 : i % 2 = 0
+        · rw [ite_eq_left h0, ite_eq_left h0, rep_lane hn _ hl, append_getD _ _ _ (by omega)]
+          simp only [Nat.add_zero, hl, dite_true]
+        · rw [ite_eq_right h0, ite_eq_right h0, rep_lane hn _ hl, append_getD _ _ _ (by omega)]
+          simp only [show ¬ i / 2 + (if hz = true then m / 2 else 0) + m < m by omega, dite_false, Nat.add_sub_cancel]
+      | some s0 =>
+      have hi0 := window_spec hw hpos
+      simp only [merge, hw, VRhs.eval, ea, eb, Option.getD_some]
       refine eq_rep hn fun i hi => ?_
       obtain ⟨hx, hy⟩ := hi0 i hi
       rw [ext_lane (lanes_full hn) h8 hi]
