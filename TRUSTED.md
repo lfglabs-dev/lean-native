@@ -151,7 +151,7 @@ the runtime.
 
 ### Initializer execution for frontend elaboration
 
-`LeanNative/Driver/Main.lean`, 500 lines
+`LeanNative/Driver/Main.lean`, 541 lines
 
 - **Does:** Parses CLI commands (`lint`, `self-test`, `backend-plan`, `fast-check`, `emit-llvm`,
   `build-exe`, `optimize`, `census`) and invokes `unsafe Lean.enableInitializersExecution`
@@ -169,7 +169,7 @@ the runtime.
 ### Nullary constant reads and project FFI calls
 
 `LeanNative/IR/LCNFIngest.lean`, 823 lines\
-`LeanNative/Driver/BuildExe.lean`, 1128 lines
+`LeanNative/Driver/BuildExe.lean`, 1368 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`

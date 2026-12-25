@@ -1,0 +1,80 @@
+import LeanNative.Roadmap.Loop.WrapMatmul
+import LeanNative.Roadmap.Loop.TailCall
+
+/-!
+# Calls of `natIn` and `natOut`
+
+A call of `natIn` is the call of `word` or of `old`, a call of `natOut` is the call of `old`
+(`MatmulDesc.lean`).
+-/
+
+namespace LeanNative.Loop.E3
+open LeanNative.Backend.TargetIR LeanNative.Backend.LLVMAst LeanNative.Loop
+open LeanNative.LoopABI (Ptr Object)
+open LeanNative.Loop.Walsh (slots)
+
+theorem ptrTy_ll : ptrTy = (RKind.words 0).ll := rfl
+
+theorem natOut_call {M : LLVMModule} {O : Oracle} {name old : String} (hn : reserved.contains name = false)
+    (h : fnOf M name = some (natOut name old)) (st : ExecState) (v : BitVec 64) (pa pb : Ptr) (k : Nat) (dst : RegName) :
+    runCallWith M (k + 1) st (some dst) .ccc ptrTy name [.bits .i64 v, .ptr pa, .ptr pb] O =
+      runCallWith M k st (some dst) .ccc ptrTy old [.ptr (v <<< 1 ||| 1#64), .ptr pa, .ptr pb] O := by
+  obtain ⟨n1, n2⟩ := intrinsic_none hn [.bits .i64 v, .ptr pa, .ptr pb]
+  obtain ⟨res, h1, h2⟩ := tail_call (M := M) (O := O) (k := k) (f := k) (fn := natOut name old) (st := st)
+    (s := bindReg (bindReg (bindReg { mem := st.mem, globals := st.globals } "v" (.bits .i64 v)) "a" (.ptr pa)) "b" (.ptr pb))
+    (l := "entry") (x := "s") (g := old)
+    (is := [.shl "d" .none .i64 (.reg "v") (c64 1), .or_ "t" .i64 (.reg "d") (c64 1), .inttoptr "n" .i64 (.reg "t") 0])
+    (ops := [(ptrTy, .reg "n"), (ptrTy, .reg "a"), (ptrTy, .reg "b")])
+    (args := [.ptr (v <<< 1 ||| 1#64), .ptr pa, .ptr pb]) rfl rfl rfl
+    (by
+      refine congrArg (· :: _) (congrArg LLVMVal.ptr ?_)
+      exact BitVec.setWidth_eq _) dst
+  exact (run_fn (r := .words 0) n1 n2 h rfl rfl rfl h1).trans h2
+
+theorem natIn_call {M : LLVMModule} {O : Oracle} {name word old : String} (hn : reserved.contains name = false)
+    (h : fnOf M name = some (natIn name word old)) (st : ExecState) (t : BitVec 64) (pa pb : Ptr) (k : Nat) (dst : RegName) :
+    (t &&& 1#64 = 1#64 → runCallWith M (k + 2) st (some dst) .ccc ptrTy name [.ptr t, .ptr pa, .ptr pb] O =
+      runCallWith M (k + 1) st (some dst) .ccc ptrTy word [.bits .i64 (t >>> 1), .ptr pa, .ptr pb] O) ∧
+    (t &&& 1#64 ≠ 1#64 → runCallWith M (k + 2) st (some dst) .ccc ptrTy name [.ptr t, .ptr pa, .ptr pb] O =
+      runCallWith M (k + 1) st (some dst) .ccc ptrTy old [.ptr t, .ptr pa, .ptr pb] O) := by
+  obtain ⟨n1, n2⟩ := intrinsic_none hn [.ptr t, .ptr pa, .ptr pb]
+  let s0 := bindReg (bindReg (bindReg { mem := st.mem, globals := st.globals } "n" (.ptr t)) "a" (.ptr pa)) "b" (.ptr pb)
+  let s1 : ExecState := bindReg (bindReg (bindReg s0 "t" (.bits .i64 (t.setWidth 64))) "bit" (.bits .i64 (t.setWidth 64 &&& 1#64)))
+    "tagged" (.bits .i1 (if (t.setWidth 64 &&& 1#64) == 1#64 then 1#1 else 0#1))
+  have he : ∀ b : LLVMBlock, (if (t &&& 1#64) == 1#64 then ⟨"small", [], [.lshr "v" false .i64 (.reg "t") (c64 1),
+        .call (some "r") ptrTy word [(.int .i64, .reg "v"), (ptrTy, .reg "a"), (ptrTy, .reg "b")]],
+        .ret (some (ptrTy, .reg "r"))⟩ else ⟨"big", [], [.call (some "s") ptrTy old [(ptrTy, .reg "n"), (ptrTy, .reg "a"), (ptrTy, .reg "b")]],
+        .ret (some (ptrTy, .reg "s"))⟩) = b →
+      execBlockBy (RC M O (k + 1)) (natIn name word old) (k + 2) s0 ⟨"entry", [], [.ptrtoint "t" 0 (.reg "n") .i64, .and_ "bit" .i64 (.reg "t") (c64 1),
+        .icmp "tagged" .eq (.int .i64) (.reg "bit") (c64 1)], .condBr (.reg "tagged") "small" "big"⟩ =
+      execBlockBy (RC M O (k + 1)) (natIn name word old) (k + 1) { s1 with prevBlock := some "entry" } b := by
+    intro b hb
+    rw [execBlock_eq (st' := s1) rfl]
+    show (match evalOperand s1 (.reg "tagged") with | _ => _) = _
+    subst hb
+    have e : t.setWidth 64 = t := BitVec.setWidth_eq _
+    have e' : evalOperand s1 (.reg "tagged") = .bits .i1 (if (t &&& 1#64) == 1#64 then 1#1 else 0#1) := by
+      show LLVMVal.bits .i1 (if (t.setWidth 64 &&& 1#64) == 1#64 then 1#1 else 0#1) = _
+      rw [e]
+    simp only [stepTerm, e']
+    cases (t &&& 1#64) == 1#64 <;> rfl
+  constructor
+  · intro ht
+    obtain ⟨res, h1, h2⟩ := tail_call (M := M) (O := O) (k := k + 1) (f := k) (fn := natIn name word old) (st := st)
+      (s := { s1 with prevBlock := some "entry" })
+      (l := "small") (x := "r") (g := word) (is := [.lshr "v" false .i64 (.reg "t") (c64 1)])
+      (ops := [(.int .i64, .reg "v"), (ptrTy, .reg "a"), (ptrTy, .reg "b")])
+      (args := [.bits .i64 (t >>> 1), .ptr pa, .ptr pb]) rfl rfl rfl
+      (by
+        have e : (t.setWidth 64) >>> 1 = t >>> 1 := by rw [BitVec.setWidth_eq]
+        exact congrArg (· :: _) (congrArg (LLVMVal.bits .i64) e)) dst
+    exact (run_fn (r := .words 0) n1 n2 h rfl rfl rfl ((he _ (ite_eq_left (by rw [ht]; rfl))).trans h1)).trans h2
+  · intro ht
+    obtain ⟨res, h1, h2⟩ := tail_call (M := M) (O := O) (k := k + 1) (f := k) (fn := natIn name word old) (st := st)
+      (s := { s1 with prevBlock := some "entry" })
+      (l := "big") (x := "s") (g := old) (is := [])
+      (ops := [(ptrTy, .reg "n"), (ptrTy, .reg "a"), (ptrTy, .reg "b")])
+      (args := [.ptr t, .ptr pa, .ptr pb]) rfl rfl rfl rfl dst
+    exact (run_fn (r := .words 0) n1 n2 h rfl rfl rfl ((he _ (ite_eq_right (fun e => ht (eq_of_beq e)))).trans h1)).trans h2
+
+end LeanNative.Loop.E3

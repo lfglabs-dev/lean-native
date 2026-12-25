@@ -267,12 +267,15 @@ def objs (ours other : List (String × String)) : Array LeanNative.Driver.Par.In
 /-! ## `threadStackOk` -/
 
 open LeanNative.Driver.Par (threadStackOk threadStack? asmOf) in
-/-- A dump with these two bodies; the instructions stand at 100, 101, … and 200, 201, … (hexadecimal). -/
-def stackOf (start worker : List String) : Option Nat × Bool :=
+/-- A dump with these bodies; the instructions stand at 100, 101, …, at 200, 201, … and at 300, 301, … (hexadecimal). -/
+def stackOfAll (bodies : List (List String)) : Option Nat × Bool :=
   let fn (name : String) (at_ : String) (is : List String) :=
     s!"0000000000000{at_}00 <{name}>:\n" ++ "\n".intercalate (is.zipIdx.map fun (i, k) => s!"     {at_}0{k}:\t{i}") ++ "\n\n"
-  let dump := "\nd/a.out:     file format elf64-x86-64\n\n" ++ fn "s" "1" start ++ fn "w" "2" worker
-  (do threadStack? (← asmOf dump "s") (← asmOf dump "w"), threadStackOk dump "s" "w")
+  let dump := "\nd/a.out:     file format elf64-x86-64\n\n" ++
+    String.join (bodies.zipIdx.map fun (b, k) => fn s!"f{k + 1}" s!"{k + 1}" b)
+  let names := bodies.zipIdx.map fun (_, k) => s!"f{k + 1}"
+  (do threadStack? (← names.mapM (asmOf dump)), threadStackOk dump names)
+def stackOf (start worker : List String) : Option Nat × Bool := stackOfAll [start, worker]
 
 def callW : List String := ["push   %rax", "call   200 <w>", "pop    %rcx", "ret"]
 def leaf : List String := ["xor    %eax,%eax", "ret"]
@@ -296,7 +299,17 @@ def leaf : List String := ["xor    %eax,%eax", "ret"]
     ["jmp    *%rax"], ["notrack jmp *%rax"], ["jmp    300 <g>"], ["jne    300 <g>", "ret"], ["(bad)", "ret"],
     ["xor    %eax,%eax"], [] ].all fun w => stackOf callW w == (none, false)
 #guard stackOf ["call   201 <w+0x1>", "ret"] leaf == (none, false) && stackOf ["call   100 <s>", "ret"] leaf == (none, false)
-#guard !LeanNative.Driver.Par.threadStackOk "" "s" "w"
+-- three functions: the frames of a chain add up; the start function may also call the last one, then the deeper call counts
+def callC : List String := ["sub    $0x18,%rsp", "call   300 <c>", "add    $0x18,%rsp", "ret"]
+#guard stackOfAll [callW, callC, ["push   %rbx", "pop    %rbx", "ret"]] == (some 192, true)
+#guard stackOfAll [["push   %rax", "call   300 <c>", "call   200 <w>", "ret"], callC, leaf] == (some 184, true)
+#guard stackOfAll [callW, callC, ["sub    $0x340,%rsp", "ret"]] == (some 1016, true)
+#guard stackOfAll [callW, callC, ["sub    $0x350,%rsp", "ret"]] == (some 1032, false)
+-- refused: the last one calls `memset`, or a function before it, or itself
+#guard ["call   400 <memset@plt>", "call   100 <s>", "call   200 <w>", "call   300 <c>", "jmp    400 <memset@plt>"].all fun i =>
+  stackOfAll [callW, callC, [i, "ret"]] == (none, false)
+#guard stackOfAll [] == (none, false)
+#guard !LeanNative.Driver.Par.threadStackOk "" ["s", "w"]
 -- below `rsp`: up to the red zone and not lower, and the constant has to be readable
 #guard [ "mov    %rax,-0x80(%rsp)", "mov    -0x8(%rsp,%rcx,8),%rax", "mov    %rax,(%rsp)", "vmovups %zmm0,0x40(%rsp)" ].all
   fun i => stackOf callW [i, "ret"] == (some 152, true)
@@ -310,7 +323,7 @@ def leaf : List String := ["xor    %eax,%eax", "ret"]
 open LeanNative.Driver.Par (threadStackOk) in
 /-- The worker's text as given, below a readable start function. -/
 def rawOk (worker : String) : Bool :=
-  threadStackOk ("0000000000000100 <s>:\n     100:\tret\n\n0000000000000200 <w>:\n" ++ worker) "s" "w"
+  threadStackOk ("0000000000000100 <s>:\n     100:\tret\n\n0000000000000200 <w>:\n" ++ worker) ["s", "w"]
 
 #guard rawOk "     200:\tret\n\nDisassembly of section .fini:\n"
 -- a line that cannot be read refuses the function, also behind an empty line

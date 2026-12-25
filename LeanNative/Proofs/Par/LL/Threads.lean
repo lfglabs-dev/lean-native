@@ -5,8 +5,8 @@ import LeanNative.Backend.LLVMAst.Eval
 
 `Eval` runs one instruction after the other. `pthread_create` and `pthread_join` are external: `Eval`
 asks an oracle `O`. `Threads`, at the end of this file, is all that is assumed of the answers. It is a
-structure that theorems take as an argument, not an axiom, and the only such premise of the parent of
-`threadsOk` (this directory).
+structure that theorems take as an argument, not an axiom, and the only such premise: the parent of
+`threadsOk` (this directory) and the parallel loops (`Roadmap/Loop/Par*.lean`) both use it.
 
 In words, for one start function `g`:
 

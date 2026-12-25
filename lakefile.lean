@@ -23,6 +23,7 @@ lean_lib «LeanNative» where
     .submodules `LeanNative.Transform,
     .submodules `LeanNative.Backend,
     .submodules `LeanNative.Lint,
+    .submodules `LeanNative.Rewrite,
     .submodules `LeanNative.Driver
   ]
 
@@ -129,3 +130,6 @@ lean_lib «Wave3DogfoodTests» where
 lean_exe «lean-native» where
   root := `LeanNative.Driver.Main
   supportInterpreter := true
+  -- `LEAN_NATIVE_E2=1` also needs `lake build LeanNative.Roadmap.Loop.WrapUser LeanNative.Roadmap.Loop.WrapUserMatmul`:
+  -- the driver imports them when it runs, and stops with an error if one is missing. `needs` has no effect here, the
+  -- modules belong to a library.

@@ -1,6 +1,7 @@
 import LeanNative
 import LeanNative.Driver.Telemetry
 import LeanNative.Driver.Par
+import LeanNative.Driver.ParKernel
 
 namespace LeanNative.Driver
 
@@ -446,26 +447,66 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
-      let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
+      let tryPar := Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
         fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out
+      -- with proved kernels the kernels come first, and `Par` gets only a program without them
+      let kernelWorkers ← Par.kernelWorkers rest mode enableDataflow fromOlean?.isSome
+      let (built, parRefused) ← if kernelWorkers.isSome then pure (false, none) else tryPar
       if built then return 0
-      let (nativeMod, recp, stockC) ← match parRefused with
-        | some (_, sequential) => sequential
-        | none =>
-          classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true)
-            (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow)
-      let (preLL?, cacheStats) ←
-        if nativeMod.decls.isEmpty then
-          pure (none, ({} : ArtifactCache.DeclCacheStats))
-        else
-          match ← ArtifactCache.emitCachedModuleLLVMExtAttr? nativeMod arch ltoMode with
-          | some (txt, st) => pure (some txt, st)
-          | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
-      let _ ← buildExecutableFromClassified nativeMod recp stockC outBin arch optFlag ltoMode preLL?
+      let refusedRef ← IO.mkRef (parRefused.map (·.1))
+      -- `none`: the executable with threads was published and reported
+      let build (useRules : Bool) := do
+        let planRef ← IO.mkRef (none : Option (List LeanNative.Algorithm.Plan × List LeanNative.TreeRule.Plan))
+        -- What a refused parallel build loaded is used again, but not with rules: it was classified without them.
+        let (nativeMod, recp, stockC) ← match if useRules then none else parRefused with
+          | some (_, sequential) => sequential
+          | none =>
+            classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true)
+              (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow) (onPlan := fun p t => planRef.set (some (p, t)))
+              (useRules := useRules)
+              (workers := fun env => pure (if Par.hasStartup env then 1 else kernelWorkers.getD 1))
+        let plan? ← planRef.get
+        let receipts := Par.kernelReceipts mode arch ltoMode optFlag enableDataflow (kernelWorkers.getD 1)
+          (computeTargetDigest srcPath fromOlean?) stage4Out
+        let (built, refused) ← match kernelWorkers, plan? with
+          | none, _ => pure (false, parRefused.map (·.1))
+          | some _, none => do
+            let (built, refused) ← tryPar
+            pure (built, refused.map (·.1))
+          | some _, some (plan, trees) =>
+            Par.tryKernels nativeMod recp stockC plan trees useRules arch optFlag outBin recPath start receipts
+        if built then return none
+        refusedRef.set refused
+        let (preLL?, cacheStats) ←
+          if nativeMod.decls.isEmpty then
+            pure (none, ({} : ArtifactCache.DeclCacheStats))
+          else if let some (plan, trees) := plan? then do
+            let some r := emitPlan nativeMod arch (Algorithm.sequentialPlans plan) stockC trees | throw <| IO.userError "[E2] K ABI or AST roundtrip failure"
+            for n in r.notes do IO.eprintln s!"[K1] {n}"
+            -- with rules, `plan` has only proved plans whose wrapper was placed before; the rules must not change that
+            if useRules then
+              if let some p := plan.find? fun p => Wrapped.isProved p.2 && !r.placed.contains p.1 then
+                throw <| IO.userError s!"the kernel of {p.1} does not fit into the module with the rules' functions"
+              if let some p := trees.find? (!r.placed.contains ·.sym) then
+                throw <| IO.userError s!"the walk of {p.name} does not fit into the module with the rules' functions"
+            pure (some r.text, ({} : ArtifactCache.DeclCacheStats))
+          else
+            match ← ArtifactCache.emitCachedModuleLLVMExtAttr? nativeMod arch ltoMode with
+            | some (txt, st) => pure (some txt, st)
+            | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
+        let _ ← buildExecutableFromClassified nativeMod recp stockC outBin arch optFlag ltoMode preLL?
+        return some (recp, cacheStats)
+      let withRules : IO _ := do
+        if (← IO.getEnv "LEAN_NATIVE_RULES") == some "1" then
+          try return ← build true
+          catch e => IO.eprintln s!"[lean-native] rules: build failed, building without rules (the [route] lines above do not hold): {(e.toString.take 2000)}"
+        build false
+      let some (recp, cacheStats) ← withRules | return 0
+      let parRefused ← refusedRef.get
       let targetDigest ← computeTargetDigest srcPath fromOlean?
       let policyDigest := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag enableDataflow
       let _ ← ArtifactCache.emitStage4Receipt targetDigest policyDigest recp cacheStats stage4Out
-      let json ← Par.sequentialJson recp.toJson outBin (parRefused.map (·.1))
+      let json ← Par.sequentialJson recp.toJson outBin parRefused
       if !recPath.isEmpty then
         ArtifactCache.writeFileAtomic recPath (json ++ "\n")
       IO.println json
