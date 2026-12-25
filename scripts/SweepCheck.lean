@@ -36,13 +36,16 @@ def samples : Nat → Nat
   | 2 => 25 * 25 + 256
   | _ => 256
 
-/-- Receipt name and type of every function that a user wrote in `module`. -/
+/-- Receipt name and type of every function of `module`, without the definitions that Lean itself adds to a recursive
+function `f` (such as `f._unsafe_rec`). Any other name counts as a function, so an unknown one is refused. -/
 def sourceFunctions (module : Name) : IO (List (String × Expr)) := do
-  (← declared module).2.filterMapM fun c => do
+  let constants := (← declared module).2
+  let added : Name → Bool
+    | .str f s => ["_f", "_sunfold", "_unsafe_rec", "match_1"].contains s && constants.any (·.name == f)
+    | _ => false
+  constants.filterMapM fun c => do
     let .defnInfo d := c | return none
-    if (privateToUserName d.name).isInternalDetail then return none
-    if isPrivateName d.name then
-      throw (.userError s!"{module}: {privateToUserName d.name} is private, which this check does not support")
+    if added d.name then return none
     return some (if d.name == `main then "_lean_main" else d.name.mangle "l_", d.type)
 
 def source (module : Name) : IO Unit := do
@@ -94,8 +97,8 @@ inductive Stage | one | two
   deriving BEq
 
 /-- The certificates of one module are `<cone><suffix>`, for the functions `<cone><mid>ref` and `<cone><mid>opt`.
-Stage 1 is about `UInt64` and states `ref = opt`, marked `csimp`. Stage 2 is about `BitVec 64`, states the equation for
-all arguments, and is private. `cones` pairs each cone with the number of its parameters. -/
+Stage 1 is about `UInt64`, states `ref = opt`, marked `csimp`, and is public with both functions. Stage 2 is about `BitVec 64`,
+states the equation for all arguments, and is private with both functions. `cones` pairs each cone with the number of its parameters. -/
 def certs (stage : Stage) (module ns : Name) (cones : List (String × Nat)) : IO Unit := do
   let (mid, suffix, word) := match stage with
     | .one => ("_", "_csimp", uint64)
@@ -109,8 +112,12 @@ def certs (stage : Stage) (module ns : Name) (cones : List (String × Nat)) : IO
     unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do bad s!"something rests on {ax}"
   let functions := cones.flatMap fun (cone, _) => [s!"{cone}{mid}ref", s!"{cone}{mid}opt"]
   for c in constants do
-    let known := if c matches .thmInfo _ then helpers ++ cones.map (·.1 ++ suffix) else functions
-    unless (user c).isInternalDetail || known.any (user c == ns.str ·) do bad s!"{user c} is not expected"
+    -- Lean adds `f.eq_1` for a function `f` that a proof unfolds.
+    let known := if c matches .thmInfo _ then
+        (helpers ++ cones.map (·.1 ++ suffix)).map ns.str ++ functions.map (ns.str · |>.str "eq_1")
+      else functions.map ns.str
+    unless known.contains (user c) do bad s!"{user c} is not expected"
+    if (helpers.map ns.str).contains (user c) && !isPrivateName c.name then bad s!"{user c} is not private"
   for (cone, n) in cones do
     let named (s : String) : IO ConstantInfo :=
       match constants.filter (user · == ns.str s) with
@@ -125,9 +132,9 @@ def certs (stage : Stage) (module ns : Name) (cones : List (String × Nat)) : IO
       bad s!"{cone}: a function does not have the {n} parameters of the source"
     unless states ref.name opt.name word (if stage == .one then 0 else n) cert.type do
       bad s!"{user cert} states something else"
-    match stage with
-    | .one => unless (csimpMarks env module).contains cert.name do bad s!"{user cert} is not marked csimp"
-    | .two => unless isPrivateName cert.name do bad s!"{user cert} is not private"
+    for c in [ref, opt, cert] do
+      unless isPrivateName c.name == (stage == .two) do bad s!"{user c} is private in stage 1 or public in stage 2"
+    if stage == .one && !(csimpMarks env module).contains cert.name then bad s!"{user cert} is not marked csimp"
 
 def main (args : List String) : IO UInt32 := do
   initSearchPath (← findSysroot)

@@ -89,8 +89,9 @@ compile() { # <file> <module>
 inspect() { LEAN_PATH=$modules lean --run "$(dirname "$0")/SweepCheck.lean" "$@"; }
 # Every function of the source is reported with the samples that its type calls for. What else is reported was made by
 # the compiler, and is not sampled.
-compile "$src" Source
-expected=$(inspect source Source) || fail "cannot read the functions of $src"
+# `optimize` reads the source as module `Main`, which is part of the names of private functions.
+compile "$src" Main
+expected=$(inspect source Main) || fail "cannot read the functions of $src"
 jq -e --arg expected "$expected" '($expected | split("\n") | map(split(" ") | {(.[0]): (.[1] | tonumber)}) | add) as $samples
   | (.cones | map({(.decl): .fast_check_samples}) | add) as $got
   | all($samples | keys[]; $got[.] != null) and all($got | keys[]; $got[.] == ($samples[.] // 0))' "$receipts" >/dev/null ||
@@ -131,7 +132,7 @@ if [[ $passed == true ]]; then
   mapfile -t certified < <(jq -r '.cones[] | select(.certified) | .decl | ltrimstr("l_") | gsub("\\."; "_")' "$receipts")
   compile "$stage1" Stage1
   compile "$stage2" Stage2
-  inspect certs Source Stage1 Stage2 "$stem" "${certified[@]}" || fail "the certificates are not those of the certified cones"
+  inspect certs Main Stage1 Stage2 "$stem" "${certified[@]}" || fail "the certificates are not those of the certified cones"
   LEAN_PATH=$modules "$(lean --print-prefix)/bin/leanchecker" Stage1 Stage2 || fail "the kernel refuses the certificates"
   [[ $(<"$out/certs/Certs.lean") == "import Certs.${stem}Cert" ]] || fail "Certs.lean does not import the certificate"
   "$TL_BIN" "${tl_flags[@]}" build --project-dir "$out/certs" --trust-domain "$TL_TRUST_DOMAIN"
