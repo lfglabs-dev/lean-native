@@ -1961,8 +1961,8 @@ theorem stepInstr_atomicrmw_frame
             rw [hld] at hstep
             injection hstep with hst'
             let newBv := evalRMWOp op w old vv
-            refine ⟨ByteMem.initBytes (ByteMem.bvToLEBytes w.byteSize newBv), .bits w old, ?_, ?_⟩
-            · rw [ByteMem.initBytes_length, ByteMem.bvToLEBytes, ByteMem.natToLEBytes_length]
+            refine ⟨ByteMem.intToBytes w newBv, .bits w old, ?_, ?_⟩
+            · exact ByteMem.intToBytes_length w newBv
             · simpa [ByteMem.storeInt, newBv] using hst'.symm
         · simp [hw] at hstep
   rcases h_extract with ⟨bs, vDst, hlen, rfl⟩
@@ -1988,15 +1988,6 @@ private theorem take_eq_self_of_length_eq {α : Type} (xs : List α) (n : Nat) (
     xs.take n = xs := by
   subst h
   exact List.take_length
-
-private theorem bytesToNat?_poisonBytes_succ (k : Nat) :
-    ByteMem.bytesToNat? (ByteMem.poisonBytes (k + 1)) = none := rfl
-
-private theorem bytesToBv?_poisonBytes_of_pos (bits n : Nat) (hn : 0 < n) :
-    ByteMem.bytesToBv? bits (ByteMem.poisonBytes n) = none := by
-  cases n with
-  | zero => omega
-  | succ k => rfl
 
 /-- Exact equivalence between `LLVMAst.loadVal` / `LLVMAst.storeTypedVal` at `.int w` and
 `ByteMem.loadInt?` / `ByteMem.storeInt` / `ByteMem.storePoison`, together with `opencompl/lean-mlir`
@@ -2042,7 +2033,7 @@ theorem loadVal_storeTypedVal_int_bisim (m : ByteMem) (addr : BitVec 64) (w : In
     have hrw := ByteMem.readBytesAt_writeBytesAt_same m addr.toNat (ByteMem.poisonBytes w.byteSize)
     rw [ByteMem.poisonBytes_length] at hrw
     rw [hrw]
-    exact bytesToBv?_poisonBytes_of_pos w.bits w.byteSize (IntWidth.byteSize_pos w)
+    exact ByteMem.bytesToInt?_poisonBytes w
   refine ⟨hload_eq m, hstore_val, hstore_poison, hload_poison, ?_⟩
   rcases x with ⟨none | bv⟩
   · change loadVal (storeTypedVal m addr (.int w) .poison) addr (.int w) = .poison
@@ -2467,7 +2458,7 @@ theorem stepInstr_store_int_frame
       dsimp only
       by_cases hw : w' = w
       · subst hw
-        simp [ByteMem.initBytes_length, ByteMem.bvToLEBytes, ByteMem.natToLEBytes_length]
+        simp [ByteMem.intToBytes_length]
       · simp [hw, ByteMem.poisonBytes_length]
     | ptr _ | floatBits _ _ | poison | aggNil | aggCons _ _ =>
       exact ByteMem.poisonBytes_length w.byteSize
@@ -2709,8 +2700,8 @@ theorem stepInstr_alloca_frame
         have hn : mNew.readBytesAt a2.toNat w2.byteSize = mAlloc.readBytesAt a2.toNat w2.byteSize :=
           ByteMem.readBytesAt_writeBytesAt_disjoint mAlloc _ (ByteMem.poisonBytes span) a2.toNat w2.byteSize (by
             rw [hpoison_len, hptr_toNat]; exact hdisj)
-        change ByteMem.bytesToBv? w2.bits (mNew.readBytesAt a2.toNat w2.byteSize) =
-          ByteMem.bytesToBv? w2.bits (st.mem.readBytesAt a2.toNat w2.byteSize)
+        change ByteMem.bytesToInt? w2 (mNew.readBytesAt a2.toNat w2.byteSize) =
+          ByteMem.bytesToInt? w2 (st.mem.readBytesAt a2.toNat w2.byteSize)
         rw [hn, hreadBytes_eq,
             ByteMem.readBytesAt_writeBytesAt_disjoint st.mem base (ByteMem.zeroBytes span) a2.toNat w2.byteSize hdisj']
       · intro a2 ty2 hdisj
@@ -2762,7 +2753,9 @@ theorem loadVal_storeTypedVal_ptr_bisim (m : ByteMem) (addr : BitVec 64) (as_ as
         | none => .poison := by
     intro m' as'
     unfold loadVal deserializeVal LLVMType.sizeOfType deserializeValAux LLVMType.byteSize
-      ByteMem.loadPtr? ByteMem.loadInt? IntWidth.bits IntWidth.byteSize
+      ByteMem.loadPtr? ByteMem.loadInt?
+    rw [ByteMem.bytesToInt?_of_ne (by decide)]
+    simp only [IntWidth.bits, IntWidth.byteSize]
     rw [htake_read m']
     rfl
   have hstore_val : storeTypedVal m addr (.ptr as_) (.ptr p) = m.storePtr addr p := rfl
@@ -2778,7 +2771,8 @@ theorem loadVal_storeTypedVal_ptr_bisim (m : ByteMem) (addr : BitVec 64) (as_ as
     have hsp : storeTypedVal m addr (.ptr as_) (.ptr pv) = m.storeInt addr .i64 pv := rfl
     rw [hsp]
     unfold ByteMem.loadPtr?
-    rw [ByteMem.loadInt?_storeInt_same]
+    have h64 := ByteMem.loadInt?_storeInt_same m addr .i64 pv
+    simp only [h64]
 
 /-- Operational bisimulation for `LLVMAst.stepInstr` on pointer `.load` (`ty = .ptr asPtr`):
 when `accessCheck st.mem addr 8 (effectiveAlign (.ptr asPtr) align) false = none`:

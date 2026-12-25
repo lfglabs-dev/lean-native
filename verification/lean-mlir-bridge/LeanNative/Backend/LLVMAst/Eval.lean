@@ -249,12 +249,14 @@ def packI1Chunk : Nat → List LLVMVal → Option (BitVec 8)
     | none => none
   | _, _ => none
 
+/-- The bytes of the lanes `vs`, eight in a byte. If the last byte is not full, its other bits are undefined. -/
 def packI1Lanes : Nat → List LLVMVal → List MemByte
   | 0, _ => []
   | bytes + 1, vs =>
+    let lanes := vs.take 8
     let b0 :=
-      match packI1Chunk 8 (vs.take 8) with
-      | some bv => MemByte.init bv
+      match packI1Chunk 8 lanes with
+      | some bv => if lanes.length = 8 then MemByte.init bv else MemByte.lowBits lanes.length bv
       | none => MemByte.poisonByte
     b0 :: packI1Lanes bytes (vs.drop 8)
 
@@ -263,9 +265,20 @@ def unpackI1Chunk (b : MemByte) : Nat → Nat → List LLVMVal
   | k + 1, shift =>
     let elem :=
       match b with
-      | .init bv => LLVMVal.bits .i1 (if bv.getLsbD shift then 1#1 else 0#1)
+      | .init bv | .lowBits _ bv => LLVMVal.bits .i1 (if bv.getLsbD shift then 1#1 else 0#1)
       | .poisonByte => .poison
     elem :: unpackI1Chunk b k (shift + 1)
+
+/-- May a load whose type has `n` bits read `bs`? Every full byte must be known in full. A last byte that the
+type does not fill must come from a store that used the same number of its bits (see `ByteMem.bytesToInt?`). -/
+def i1BytesOk : Nat → List MemByte → Bool
+  | 0, _ => true
+  | _, [] => false
+  | n, b :: bs =>
+    (match b with
+      | .init _ => decide (8 ≤ n)
+      | .lowBits k _ => n == k
+      | .poisonByte => decide (8 ≤ n)) && i1BytesOk (n - Nat.min n 8) bs
 
 def unpackI1Lanes : Nat → List MemByte → List LLVMVal
   | 0, _ => []
@@ -290,7 +303,7 @@ def serializeTypedValAux : Nat → LLVMType → LLVMVal → List MemByte
   | 0, ty, _ => ByteMem.poisonBytes ty.byteSize
   | _ + 1, .void, _ => []
   | _ + 1, .int w, .bits w' bv =>
-    if h : w' = w then ByteMem.initBytes (ByteMem.bvToLEBytes w.byteSize (h ▸ bv))
+    if h : w' = w then ByteMem.intToBytes w (h ▸ bv)
     else ByteMem.poisonBytes w.byteSize
   | _ + 1, .int w, _ => ByteMem.poisonBytes w.byteSize
   | _ + 1, .ptr _, .ptr p => ByteMem.initBytes (ByteMem.bvToLEBytes 8 p)
@@ -328,7 +341,7 @@ def serializeTypedValAux : Nat → LLVMType → LLVMVal → List MemByte
       | some vs =>
         if et == .int .i1 then
           let rawBytes := (n + 7) / 8
-          let packed := packI1Lanes rawBytes (vs.take n)
+          let packed := packI1Lanes rawBytes (repeatMapIdx n fun i => vs.getD i .poison)
           packed ++ ByteMem.poisonBytes (storeBytes - Nat.min packed.length storeBytes)
         else
           let rawBytes := (n * et.bitSize + 7) / 8
@@ -342,7 +355,7 @@ def deserializeValAux : Nat → LLVMType → List MemByte → LLVMVal
   | 0, _, _ => .poison
   | _ + 1, .void, _ => .aggNil
   | _ + 1, .int w, bs =>
-    match ByteMem.bytesToBv? w.bits (bs.take w.byteSize) with
+    match ByteMem.bytesToInt? w (bs.take w.byteSize) with
     | some v => .bits w v
     | none => .poison
   | _ + 1, .ptr _, bs =>
@@ -364,7 +377,8 @@ def deserializeValAux : Nat → LLVMType → List MemByte → LLVMVal
       deserializeValAux fuel et ((bs.drop (i * sz)).take sz))
   | fuel + 1, .vec n et, bs =>
     if et == .int .i1 then
-      LLVMVal.ofList (unpackI1Lanes n bs)
+      if i1BytesOk n bs then LLVMVal.ofList (unpackI1Lanes n bs)
+      else LLVMVal.ofList (List.replicate n .poison)
     else
       let sz := et.byteSize
       LLVMVal.ofList (repeatMapIdx n fun i =>
@@ -375,7 +389,7 @@ def deserializeVal (ty : LLVMType) (bs : List MemByte) : LLVMVal :=
 
 def serializeVal (v : LLVMVal) : List MemByte :=
   match v with
-  | .bits w bv => ByteMem.initBytes (ByteMem.bvToLEBytes w.byteSize bv)
+  | .bits w bv => ByteMem.intToBytes w bv
   | .ptr p => ByteMem.initBytes (ByteMem.bvToLEBytes 8 p)
   | .floatBits fw fb => ByteMem.initBytes (ByteMem.bvToLEBytes fw.byteSize fb)
   | .poison => ByteMem.poisonBytes 1
