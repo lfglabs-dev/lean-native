@@ -161,10 +161,7 @@ def operands (f : Form) (i : Nat) : Gen Ops := do
   let v ← match f with
     | .movI32 | .movI64 => value
     | _ => small32
-  let v := match f with
-    | .load _ true | .store _ true | .vload _ true | .vstore _ true => 0
-    | _ => v
-  let lanes := match f with | .valign L => L.bits / 32 | _ => 64
+  let lanes := match f with | .valign L => L.bits / 32 | .vshift _ _ k => k | _ => 64
   let reg : Gen VReg := do return .ofNat 5 (16 + (← below 16))
   let low : Gen VReg := do return .ofNat 5 (← below 6)
   let (x, y, z) := (← match f with | .save | .restore => low | _ => reg, ← reg, ← reg)
@@ -174,24 +171,36 @@ def operands (f : Form) (i : Nat) : Gen Ops := do
     | _ => if (← below 8) == 0 then pick #[y, z] else pure x
   return { d, a, b, v := v.toBitVec, n := .ofNat 8 (i % lanes), x, y, z }
 
-def usesMemory : Form → Option Bool
+/-- The scale of the index, for forms with an address. -/
+def usesMemory : Form → Option (Option Insn.Scale)
   | .load _ ix | .store _ ix | .vload _ ix | .vstore _ ix => some ix
   | _ => none
 
 def mkCase (index : Nat) (f : Form) (i : Nat) : Gen (Except String Case) := do
   let mut o ← operands f i
   let at_ ← target
-  -- base and index in one register need an even address
-  let at_ := if usesMemory f == some true && o.a == o.b then at_ / 2 * 2 else at_
+  let disp : UInt64 := .ofBitVec o.v
+  -- base and index in one register, with scale 1: the address without displacement is even
+  let at_ := match usesMemory f with
+    | some (some .x1) => if o.a == o.b && (UInt64.ofNat at_ - disp) % 2 == 1 then at_ - 1 else at_
+    | _ => at_
   let mut gpr : Array UInt64 ← many 16 value
   if (← below 4) == 0 then gpr := gpr.set! o.a.number gpr[o.d.number]!
   if (← below 8) == 0 then gpr := gpr.set! o.a.number (gpr[o.d.number]! + 1 - 2 * ((← next) % 2))
   match usesMemory f with
-  | some true =>
+  | some (some scale) =>
+    let rest := UInt64.ofNat at_ - disp
     if o.a == o.b then
-      gpr := gpr.set! o.b.number (.ofNat (at_ / 2) + (if (← below 2) == 0 then 0 else 0x8000000000000000))
-    else gpr := gpr.set! o.b.number (.ofNat at_ - gpr[o.a.number]!)
-  | some false => gpr := gpr.set! o.b.number (.ofNat at_ - .ofBitVec o.v)
+      -- divided by 2, 3, 5 or 9 modulo 2 ^ 64
+      let half := (← below 2) == 0
+      let g := match scale with
+        | .x1 => rest / 2 + (if half then 0 else 0x8000000000000000)
+        | .x2 => rest * 0xAAAAAAAAAAAAAAAB
+        | .x4 => rest * 0xCCCCCCCCCCCCCCCD
+        | .x8 => rest * 0x8E38E38E38E38E39
+      gpr := gpr.set! o.b.number g
+    else gpr := gpr.set! o.b.number (rest - gpr[o.a.number]! <<< .ofNat scale.shift)
+  | some none => gpr := gpr.set! o.b.number (.ofNat at_ - disp)
   | none => pure ()
   match f with
   | .div =>
@@ -310,12 +319,16 @@ def condName : Insn.Cond → String
   | .equal => "E" | .notEqual => "NE" | .below => "B" | .aboveOrEqual => "AE" | .belowOrEqual => "BE" | .above => "A"
   | .less => "L" | .greaterOrEqual => "GE" | .lessOrEqual => "LE" | .greater => "G" | _ => "?"
 def packedName : PackedOp → String
-  | .padd => "VPADD" | .psub => "VPSUB" | .pand => "VPAND" | .pandn => "VPANDN" | .por => "VPOR" | .pxor => "VPXOR"
+  | .padd => "VPADD" | .psub => "VPSUB" | .pmull => "VPMULL" | .pand => "VPAND" | .pandn => "VPANDN" | .por => "VPOR" | .pxor => "VPXOR"
   | .pmin .unsigned => "VPMINU" | .pmax .unsigned => "VPMAXU" | .pmin .signed => "VPMINS" | .pmax .signed => "VPMAXS"
   | _ => "?"
 def predName : IntPredicate → String
   | .equal => "VPCMPEQ" | .notEqual => "VPCMPNEQ" | .below => "VPCMPLTU" | .belowOrEqual => "VPCMPLEU"
   | .less => "VPCMPLT" | .lessOrEqual => "VPCMPLE" | .overlap => "VPTESTM" | _ => "?"
+
+def place : Option Insn.Scale → String
+  | none => "b+disp"
+  | some s => s!"b+{2 ^ s.shift}*i+disp"
 
 def name : Form → String
   | .movRR => "MOV r64, r64" | .movI32 => "MOV r32, imm32" | .movI64 => "MOV r64, imm64" | .mov32 => "MOV r32, r32"
@@ -324,15 +337,17 @@ def name : Form → String
   | .sh op cl => s!"{match op with | .shl => "SHL" | .shr => "SHR" | _ => "SAR"} r64, {if cl then "CL" else "imm8"}"
   | .test => "TEST RCX, RCX" | .cmp imm => s!"CMP r64, {if imm then "imm" else "r64"}"
   | .cmov c => s!"CMOV{condName c} r64, r64" | .jcc c => s!"J{condName c} rel" | .jmp => "JMP rel" | .ret => "RET"
-  | .load w ix => s!"load{w.bits} [{if ix then "b+i" else "b+disp"}]"
-  | .store w ix => s!"store{w.bits} [{if ix then "b+i" else "b+disp"}]"
+  | .load w ix => s!"load{w.bits} [{place ix}]"
+  | .store w ix => s!"store{w.bits} [{place ix}]"
   | .save => "MOVQ xmm, r64" | .restore => "MOVQ r64, xmm"
   | .vmov L => s!"VMOVDQA64 {L.bits}" | .vsplat L k => s!"VPBROADCAST{k} {L.bits}, r"
   | .vbin L op k => s!"{packedName op}{k} {L.bits}" | .vcmp L p k => s!"{predName p}{k} {L.bits}"
+  | .vshift L op k => s!"{match op with | .shl => "VPSLL" | .shr => "VPSRL" | _ => "VPSRA"}{k} {L.bits}, imm8"
+  | .vblend L k => s!"VPBLENDM{k} {L.bits}"
   | .vfill L k => s!"VPMOVM2{k} {L.bits}" | .valign L => s!"VALIGND {L.bits}"
   | .vcompress L k => s!"VPCOMPRESS{k} {L.bits}" | .vlow k => s!"VMOV{k} r, xmm"
-  | .vload L ix => s!"VMOVDQU64 {L.bits}, [{if ix then "b+i" else "b+disp"}]"
-  | .vstore L ix => s!"VMOVDQU64 [{if ix then "b+i" else "b+disp"}], {L.bits}"
+  | .vload L ix => s!"VMOVDQU64 {L.bits}, [{place ix}]"
+  | .vstore L ix => s!"VMOVDQU64 [{place ix}], {L.bits}"
 
 def main (args : List String) : IO Unit := do
   let seed := (args.getD 0 "1").toNat!

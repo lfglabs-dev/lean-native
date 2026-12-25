@@ -1,4 +1,5 @@
 import X86Lower.Witness
+import X86Lower.FastInstances
 import X86Lower.FlagsProof
 open X86Lower
 #print axioms check_correct
@@ -17,3 +18,13 @@ open X86Lower
 #print axioms emit_forms
 #print axioms compile_forms
 #print axioms flags_defined
+#print axioms widen_denote
+#print axioms widen_inBounds
+#print axioms compileFast_correct
+#print axioms compileFast_total
+#print axioms compileFast_forms
+#print axioms sumFast_correct
+#print axioms divisorFast_correct
+#print axioms index_runs
+#print axioms fuse_runs
+#print axioms tidy_runs

@@ -1,4 +1,5 @@
 import X86Lower.Instances
+import X86Lower.FastInstances
 
 /-! Test cases for `harness.c`: compiled bytes, arguments and the value of `K.denote`.
 `lake env lean --run test/Cases.lean FILE SEED PROGRAMS`; with `wrong` for PROGRAMS, five cases of wrong
@@ -103,7 +104,9 @@ partial def randVExp (bits depth n : Nat) (w : IntWidth) : G (VExp n w) := do
   | 0 => return .bin ([VBin.and_, .or_, .xor].getD (← below 3) .xor) (← again w) (← again w)
   | 1 =>
     if w = .i1 then return .bin .xor (← again w) (← again w)
-    else return .bin (if (← below 2) = 0 then .add else .sub) (← again w) (← again w)
+    else if (← below 3) = 0 then
+      return .bin ([VBin.shl, .lshr, .ashr].getD (← below 3) .shl) (← again w) (.splat (.lit (BitVec.ofNat _ (← below w.bits))))
+    else return .bin ([VBin.add, .sub, .mul].getD (← below 3) .add) (← again w) (← again w)
   | 2 =>
     let op := cmpOps.getD (← below 6) .eq
     if w = .i1 then return .sel op (← again wide) (← again wide) (.splat (.lit (BitVec.ofNat _ 1))) (.splat (.lit (BitVec.ofNat _ 0)))
@@ -155,6 +158,35 @@ def randK : G K := do
   return { name := "random", params := [.bytes, .word .i64, .word (← randWidth)], body
            out := if into then .into (c64 64) else .word w e }
 
+/-! ## Random loops that `widen` takes -/
+
+/-- Computed lane by lane from the words `vars`. -/
+partial def randLane (vars : List Nat) (depth : Nat) : G (Exp .i64) := do
+  if depth = 0 then
+    if (← below 4) = 0 then return .lit (BitVec.ofNat _ (← oddWord)) else return .var (vars.getD (← below vars.length) 0)
+  let again := randLane vars (depth - 1)
+  match ← below 5 with
+  | 0 => return .bin ([LeanNative.Loop.BinOp.shl, .lshr, .ashr].getD (← below 3) .shl) (← again) (c64 (← below 64))
+  | 1 => return .sel (.cmp (cmpOps.getD (← below 6) .eq) (← again) (← again)) (← again) (← again)
+  | _ => return .bin ([LeanNative.Loop.BinOp.add, .sub, .mul, .and_, .or_, .xor].getD (← below 6) .add) (← again) (← again)
+
+/-- Word 10 counts, 11 may be loaded, 12 and 13 are set, and 14 and 15 are sums. All of them are used at the end, so
+the values after the last round count too. -/
+def randLoop : G K := do
+  let load := (← below 2) = 0
+  let vars := [0, 1, 2, 10] ++ if load then [11, 11] else []
+  let a ← randLane vars 2
+  let b ← randLane (12 :: vars) 2
+  let c ← randLane ((if (← below 8) = 0 then [12, 13] else [12]) ++ vars) 1  -- 13 is from the round before
+  let d ← randLane (12 :: 13 :: vars) 2
+  let body := block ((if load then [.load .i64 11 (.inp 0) (.bin .shl (v64 10) (c64 3))] else []) ++
+    [set 12 a, set 14 (v64 14 + c), set 13 b, set 15 (v64 15 + d)])
+  let start ← if load ∨ (← below 4) > 0 then below 4 else (2 ^ 60 - 40 + ·) <$> below 80
+  let stop ← if load then pure (lshr (v64 0) 3) else pure (c64 start + .bin .urem (v64 1) (c64 (1 + (← below 90))))
+  return { name := "loop", params := [.bytes, .word .i64, .word .i64]
+           body := .seq (set 14 (v64 2)) (.for_ 10 (c64 start) stop (c64 1) body)
+           out := .word .i64 (.bin .xor (.bin .xor (v64 14) (c64 3 * v64 15)) (c64 5 * v64 12 + c64 7 * v64 13)) }
+
 /-! ## All cases -/
 
 def sizes : List Nat := [0, 1, 2, 15, 16, 17, 1003]
@@ -168,6 +200,7 @@ def main (args : List String) : IO Unit := do
       | none => throw (.userError s!"{k.name} does not compile")
     let c ← need sumK
     for n in sizes do o ← o.add sumK c [.bytes (← randBytes (8 * n))]
+    for n in List.range 70 do o ← o.add sumK sumFast [.bytes (← randBytes (8 * n + (← below 8)))]
     let c ← need scaleK
     for n in sizes do o ← o.add scaleK c [.bytes (← randBytes (4 * n)), .word .i8 (BitVec.ofNat _ (← below 256))]
     let c ← need filterK
@@ -188,6 +221,8 @@ def main (args : List String) : IO Unit := do
     for n in sizes ++ [360, 65536] do
       o ← o.add trialK c [.word .i64 (BitVec.ofNat _ n)]
       o ← o.add divisorK d [.word .i64 (BitVec.ofNat _ n)]
+    for n in sizes ++ [360, 65536, 1000003, 97772875200, 2 ^ 40, 2 ^ 34 - 41] do
+      o ← o.add divisorK divisorFast [.word .i64 (BitVec.ofNat _ n)]
     let c ← need gcdK
     for _ in [0:50] do o ← o.add gcdK c [.word .i64 (BitVec.ofNat _ (← oddWord)), .word .i64 (BitVec.ofNat _ (← oddWord))]
     IO.println s!"named programs: {o.cases} cases, {o.outside} out of contract"
@@ -201,6 +236,17 @@ def main (args : List String) : IO Unit := do
           let w := match k.params with | [_, _, .word w] => w | _ => .i64
           o ← o.add k c [.bytes (← randBytes (64 + (← below 9))), .word .i64 (BitVec.ofNat _ (← oddWord)), .word w (BitVec.ofNat _ (← oddWord))]
     IO.println s!"random programs: {programs}, refused {o.refused}, {o.size} bytes of code"
+    let mut (loops, plain, refused) := (0, 0, 0)
+    for _ in [0:programs.toNat!] do
+      let k ← randLoop
+      let (l, m) := (← below 3, ← below 8)
+      match [(l, m), (0, m), (0, 0)].findSome? fun (l, m) => (compile (widen l m k)).map (·, widen l m k) with
+      | none => refused := refused + 1
+      | some (c, w) =>
+        if (features w).contains .avx512f then loops := loops + 1 else plain := plain + 1
+        for n in [0, 9 + (← below 30), 80 + (← below 400)] do
+          o ← o.add k c [.bytes (← randBytes n), .word .i64 (BitVec.ofNat _ (← oddWord)), .word .i64 (BitVec.ofNat _ (← oddWord))]
+    IO.println s!"random loops with vectors: {loops}, without {plain}, refused (registers) {refused}"
     IO.println s!"all: {o.cases} cases, {o.outside} out of contract"
     return o
   let wrong : G Out' := do
