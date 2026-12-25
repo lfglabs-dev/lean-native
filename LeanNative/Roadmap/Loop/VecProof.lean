@@ -595,7 +595,7 @@ theorem step_vload (rc : RunCall) (d : Nat) {w : IntWidth} (hk : laneOk nl w = t
           st.mem.readBytesAt (a.toNat + i * w.byteSize) w.byteSize :=
         List.take_of_length_le (by rw [ByteMem.readBytesAt_length]; exact Nat.le_refl _)
       simp only [List.getElem_map, List.getElem_range, LLVMType.byteSize,
-        readBytes_slice _ _ _ _ _ (lane_in hi), ht, ByteMem.bytesToBv?, hx i hi, Option.map_some,
+        readBytes_slice _ _ _ _ _ (lane_in hi), ht, ByteMem.bytesToInt?_of_ne h1, ByteMem.bytesToBv?, hx i hi, Option.map_some,
         Vector.getElem_toList, Vector.getElem_ofFn]
   have he : effectiveAlign (.vec nl (.int w)) 1 = 1 := rfl
   simp only [stepInstrBy, hp, he, h3, hc, hl]
@@ -631,7 +631,7 @@ theorem step_vstore (rc : RunCall) {w : IntWidth} (hk : laneOk nl w = true) {p e
       have hi : i < l.length := by simpa using g2
       simp only [List.getElem_map, List.getElem_range, List.getD_eq_getElem?_getD,
         List.getElem?_map, List.getElem?_eq_getElem hi, Option.map_some, Option.getD_some,
-        serializeTypedValAux, ↓reduceDIte, ByteMem.bvToLEBytes]
+        serializeTypedValAux, ↓reduceDIte, ByteMem.intToBytes_of_ne h1, ByteMem.bvToLEBytes]
   have hlen := wordBytes_length w.byteSize (l.map BitVec.toNat)
   rw [List.length_map, hl] at hlen
   have hs : serializeTypedVal (.vec nl (.int w)) (vv w l) =
@@ -831,8 +831,8 @@ theorem lowerS_ok : ∀ s : Stmt, s.check = true → Correct s
   | .seq a b, h => have h := Bool.and_eq_true_iff.mp h
     correct_seq (lowerS_ok a h.1) (lowerS_ok b h.2)
   | .set w x e, _ => correct_set w x e
-  | .load w x src off, _ => correct_load w x src off
-  | .store w b off e, _ => correct_store w b off e
+  | .load _ x src off, h => correct_load (bne_iff_ne.mp h) x src off
+  | .store _ b off e, h => correct_store (bne_iff_ne.mp h) b off e
   | .ite c a b, h => have h := Bool.and_eq_true_iff.mp h
     correct_ite c (lowerS_ok a h.1) (lowerS_ok b h.2)
   | .for_ x lo hi step body, h => correct_for x lo hi step (lowerS_ok body h)

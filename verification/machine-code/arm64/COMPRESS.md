@@ -27,11 +27,18 @@ several such values as zeros. All of these are poison now, for every instruction
 - the bytes of a new `alloca` slot and of workgroup memory, until the program stores to them;
 - the padding of structs and the bytes after the lanes of a vector, when such a value is stored.
 
-`Tests/Wave2CoreSimdTests.lean` checks each of them. Globals keep their printed initializer. **Not modelled:** memory has whole
-undefined bytes only. A store of a type that does not fill its last byte (`i1`, `<5 x i1>`) still writes zeros in the unused
-bits, which LLVM does not specify.
+Types that do not fill their last byte (`i1`, `<4 x i1>`). LLVM 23 writes zeros in the other bits of that byte on a store, and a load
+that would drop a set bit gives poison. Older versions, which the driver also accepts, leave those bits open and define a load of
+such a type only after a store of the same type. The model takes what holds in all of them:
+- the store marks the byte with the number of bits it wrote (`MemByte.lowBits`); every load that needs the other bits gives poison;
+- a load of such a type gives a value only if its last byte has the mark with the same number of bits, else all of it is poison. So
+  `i8 1` read back as `i1` is poison here, although LLVM 23 defines it. The model is stricter there, not wrong.
 
-The theorems about `alloca` in `verification/lean-mlir-bridge` are adapted. CI does not build that project. The three changed
+The `check` of the loop language refuses `i1` in memory, so its programs never do this.
+
+`Tests/Wave2CoreSimdTests.lean` checks all of this in both evaluators. Globals keep their printed initializer.
+
+The theorems about `alloca` in `verification/lean-mlir-bridge` are adapted. CI does not build that project. The changed
 theorems were checked with Lean 4.37.1 against a small stand-in for the `LLVM.IntW` type, not with the project's own toolchain.
 
 **Limit.** The LLVM theorems are about this evaluator. They do not cover `llc`, which LLVM uses to turn the text into machine
@@ -39,7 +46,7 @@ code. `llc` has a known fault here: it miscompiles this intrinsic on ARM with SV
 do not depend on it, because their bytes do not come from `llc`.
 
 ## Files changed outside the ARM64 part (`Loop/Mach/`, `verification/machine-code/arm64/`)
-- `LeanNative/Backend/LLVMAst/{Eval,Syntax}.lean`, and their copies in `verification/lean-mlir-bridge/`: the cases above and undefined values.
+- `LeanNative/Backend/TargetIR.lean`, `LeanNative/Backend/LLVMAst/{Eval,Syntax}.lean`, and their copies in `verification/lean-mlir-bridge/`: the cases above and undefined values.
 - `LeanNative/Proofs/Par/LL/{Model,Calc}.lean`: the list of names that the evaluator handles itself gets the three names.
 - `LeanNative/Roadmap/Loop/`: `Lang` (constructor, meaning, `check` allows the three shapes, three reserved names), `Lower` (the
   call; `lowerModule` declares the intrinsic if it is called), `ExprProof` (`RunCall` is now a handler that gives intrinsics

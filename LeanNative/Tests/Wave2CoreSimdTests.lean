@@ -195,6 +195,38 @@ def readMask : List LLVMInstr := [.alloca "p" (.vec 4 (.int .i1)) 16, .load "m" 
 #guard bothR (slotOf pairTy [putSlot pairTy .constZero] ++ [compressCall (.reg "v") maskOp .constZero]) = (none, none)
 #guard bothR (slotOf (.vec 3 (.int .i32)) [putSlot (.vec 3 (.int .i32)) .constZero] ++
   [compressCall (.reg "v") maskOp .constZero]) = (none, none)
+-- A type that does not fill its last byte leaves the other bits of that byte undefined, and only such a store can be
+-- read back as such a type: a load may not drop bits, nor read bits that the store left open.
+def reread (src : LLVMType) (v : Operand) (dst : LLVMType) : List LLVMInstr :=
+  [.alloca "p" (.int .i32) 16, .store false src v (.reg "p") 16 5, .load "m" false dst (.reg "p") 16 5]
+def sevens : Operand := lanesOp .i32 [some 7, some 7, some 7, some 7]
+def firstLane (b : Operand) : List LLVMInstr :=
+  [.insertelement "k" 4 (.int .i1) .constZero b .i32 (.constInt .i32 0), compressCall sevens (.reg "k") .constZero]
+def bitsTy (n : Nat) : LLVMType := .vec n (.int .i1)
+def i8Op (n : Nat) : Operand := .constInt .i8 n
+def seven : Option LLVMVal := some (vecArg [7, 0, 0, 0])
+
+#guard bothR (reread (.int .i1) (.constInt .i1 1) (.int .i1) ++ firstLane (.reg "m")) = (seven, seven)
+#guard [1, 5, 245].all fun n => bothR (reread (.int .i8) (i8Op n) (.int .i1) ++ firstLane (.reg "m")) = (none, none)
+#guard bothR (reread (bitsTy 4) maskOp (bitsTy 4) ++ [compressCall valueOp (.reg "m") .constZero])
+  = (some (vecArg [6, 8, 0, 0]), some (vecArg [6, 8, 0, 0]))
+#guard [5, 245].all fun n => bothR (reread (.int .i8) (i8Op n) (bitsTy 4) ++ [compressCall sevens (.reg "m") .constZero])
+  = (none, none)
+-- The low four bits of a byte: known after a store of `i8`, not after a store of `i1` or `<4 x i1>`.
+def lowFour (ty : LLVMType) (v : Operand) : List LLVMInstr :=
+  reread ty v (.int .i8) ++ [.bitcast "b" (.int .i8) (.reg "m") (bitsTy 8),
+    .shufflevector "s" 8 4 (.int .i1) (.reg "b") .constZero [0, 1, 2, 3], compressCall sevens (.reg "s") .constZero]
+#guard bothR (lowFour (.int .i8) (i8Op 1)) = (seven, seven)
+#guard bothR (lowFour (.int .i1) (.constInt .i1 1)) = (none, none)
+#guard bothR (lowFour (bitsTy 4) maskOp) = (none, none)
+-- A full byte of lanes and an open one; `i1` against vectors of another length.
+def lanesUpTo (n : Nat) : Operand := lanesOp .i1 ((List.range n).map fun i => some (i % 2))
+#guard [1, 7, 8, 9, 12, 16, 17].all fun n => bothR ((reread (bitsTy n) (lanesUpTo n) (bitsTy n)).dropLast ++
+    [.load "r" false (bitsTy n) (.reg "p") 16 5]) =
+  let v := some (LLVMVal.agg ((List.range n).map fun i => .bits .i1 (BitVec.ofNat 1 (i % 2)))); (v, v)
+#guard [(9, 12), (12, 9), (5, 4), (4, 5), (8, 4), (16, 12)].all fun (n, k) =>
+  bothR ((reread (bitsTy n) (lanesUpTo n) (bitsTy k)).dropLast ++ [.load "r" false (bitsTy k) (.reg "p") 16 5]) =
+  let v := some (LLVMVal.agg (List.replicate k .poison)); (v, v)
 -- Workgroup memory starts undefined too.
 #guard (do
   let lane ← wgInitLane "entry" {} [] { name := "f", params := [], retTy := .void, blocks := [] } 16 16 []
