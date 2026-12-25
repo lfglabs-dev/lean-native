@@ -72,8 +72,6 @@ inductive Own (lv : Lv) (l : Nat) : VR → Prop where
 
 def Keep (lv : Lv) (l : Nat) (t t' : VSt) : Prop := ∀ r, ¬ Own lv l r → t'.x r = t.x r
 
-theorem Keep.refl (lv : Lv) (l : Nat) (t : VSt) : Keep lv l t t := fun _ _ => rfl
-
 theorem Keep.trans {lv : Lv} {l : Nat} {t t' t'' : VSt} (h : Keep lv l t t') (h' : Keep lv l t' t'') :
     Keep lv l t t'' := fun r hr => (h' r hr).trans (h r hr)
 
@@ -481,7 +479,7 @@ theorem for_loop {lv : Lv} {l x : Nat} (hl : ∀ i, lv i ≤ l) {body : Stmt}
   induction n with
   | zero =>
     intro i s t hn hi hv _
-    refine ⟨t, .stop .skip ?_, ⟨i, hv⟩, rfl, .refl _ _ _⟩
+    refine ⟨t, .stop .skip ?_, ⟨i, hv⟩, rfl, fun _ _ => rfl⟩
     rw [hcond hi hv, decide_eq_false_iff_not]
     intro hlt; rw [trip_lt hD hlt] at hn; omega
   | succ n IH =>
@@ -617,7 +615,7 @@ theorem sound_for (x : Nat) (lo hi step : Exp .i64) (body : Stmt) (h1 : expSup l
 
 theorem compStmt_sound (c : Stmt) (h : stmtSup c = true) : Sound rd wr inp c := by
   induction c with
-  | skip => intro lv l _ s t hr hm _; exact ⟨t, .skip, hr, hm, .refl _ _ _⟩
+  | skip => intro lv l _ s t hr hm _; exact ⟨t, .skip, hr, hm, fun _ _ => rfl⟩
   | seq a b iha ihb =>
     simp only [stmtSup, Bool.and_eq_true] at h
     intro lv l hl s t hr hm hok

@@ -1,8 +1,8 @@
 # ARM64 lowering: result
 
 One theorem covers all programs of the supported subset of `K`, from the program to instruction bytes. Steps 1 to 5 are
-done, on branch `mc/arm64-lowering`: `main` at 90761282, a merge of the ARM model (`mc/arm64-feasibility` at a858af62), and
-the lowering. Outside `Loop/Mach/` and `verification/machine-code/arm64/` it changes only generated
+done, on branch `mc/arm64-lowering`: `main` at d1234052, a merge of the ARM model (`mc/arm64-feasibility` at 854c2381), and
+the lowering. The numbers below were measured on the bases before (90761282 and a858af62); the merge changed no file of the lowering. Outside `Loop/Mach/` and `verification/machine-code/arm64/` it changes only generated
 snapshots, the source pin `TREE` in `verification/continuity/report.py` and, from the merge, `observatory/collect_observatory.py`. Final statement (`lower/ArmLower/Search.lean`; `Before` and `After` are in `Main.lean`):
 
 ```lean
@@ -52,9 +52,7 @@ theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some 
   `mutants_refused` proves it in the kernel for each single bit of the sum.
 
 ## Commands
-    git fetch origin mc/arm64-feasibility          # in a clone of lean-native; has a858af62
-    git fetch <path>/arm64-v2.bundle mc/arm64-lowering:lowering-v2
-    git checkout lowering-v2; cd verification/machine-code/arm64/lower
+    git fetch origin mc/arm64-lowering; git checkout FETCH_HEAD; cd verification/machine-code/arm64/lower
     lake build                                     # all theorems
     lake env lean --run test/Tamper.lean           # 5 minutes on 16 cores
     QEMU=<qemu-aarch64> test/run.sh 1 300          # needs clang and lld
