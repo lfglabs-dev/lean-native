@@ -239,7 +239,7 @@ theorem mutants_refused : (List.range sumCode.length).all (fun i => (List.range 
     !check sumK (search sumK) (sumCode.set i (sumCode.getD i 0 ^^^ (1#8 <<< j)))) = true := by decide +kernel
 
 /-- For one program and one hint, `check` accepts at most one byte list. -/
-theorem check_unique {k : K} {f : Found} {bytes : List Byte} (h : check k f bytes = true) : bytes = assemble k f := by
+theorem check_unique {k : K} {f : Found} {bs : List Byte} (h : check k f bs = true) : bs = assemble k f := by
   unfold check at h
   split at h
   · simp only [Bool.and_eq_true] at h
@@ -247,8 +247,8 @@ theorem check_unique {k : K} {f : Found} {bytes : List Byte} (h : check k f byte
   · simp at h
 
 /-- So it refuses every change of accepted bytes: any number of bytes, any values, any other length. -/
-theorem changed_refused {k : K} {f : Found} {bytes other : List Byte} (h : check k f bytes = true)
-    (ne : other ≠ bytes) : check k f other = false :=
+theorem changed_refused {k : K} {f : Found} {bs other : List Byte} (h : check k f bs = true)
+    (ne : other ≠ bs) : check k f other = false :=
   Bool.eq_false_iff.2 fun c => ne ((check_unique c).trans (check_unique h).symm)
 
 end X86Lower

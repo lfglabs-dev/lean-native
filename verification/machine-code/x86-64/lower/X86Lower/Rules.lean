@@ -103,11 +103,11 @@ theorem undefine_df {w : WpEnv} {r : Regs} {x : InstrState} {n operands fl} {c :
     | nil => exact k _ rfl
     | cons _ _ ih => exact ⟨trivial, fun _ _ => ih (r := { r with flags := _ }) fun f h => k f (h.trans (keep ..))⟩
 
-theorem alu_wr {op : AluOp} {b : Src} : Wr (alu op d b) s d (op.apply (s.gpr.get d) (b.val s.gpr)) fun _ => True := by
+theorem alu_wr {f : AluOp} {b : Src} : Wr (alu f d b) s d (f.apply (s.gpr.get d) (b.val s.gpr)) fun _ => True := by
   refine .of fun e x a Q h1 h2 k => ?_
   rw [← h1] at k
   rintro r _ rfl
-  cases op <;> cases b
+  cases f <;> cases b
   case add.r | sub.r | add.i | sub.i => exact ⟨rfl, _, rfl, k _ (by rfl) trivial⟩
   all_goals
     refine ⟨trivial, fun free _ => ?_⟩
@@ -153,9 +153,9 @@ theorem quirk_any {w : WpEnv} {q : Quirk} {r : Regs} {x : InstrState} {R : Bool 
   | none => exact .done rfl (k _)
   | some d => exact .bind ⟨trivial, fun b _ => .done rfl (k _)⟩
 
-theorem loose_any {w : WpEnv} {op : ShiftOp} {n c : Nat} {r : Regs} {x : InstrState} {R : Bool → Regs → InstrState → Prop}
-    (k : ∀ b, R b r x) : w.Runs (op.loose n c) r x R := by
-  cases op
+theorem loose_any {w : WpEnv} {o : ShiftOp} {n c : Nat} {r : Regs} {x : InstrState} {R : Bool → Regs → InstrState → Prop}
+    (k : ∀ b, R b r x) : w.Runs (o.loose n c) r x R := by
+  cases o
   case rol | ror => exact .done rfl (k _)
   case sar => exact ⟨trivial, fun b _ => k b⟩
   all_goals exact .bind (quirk_any fun b => .done rfl (k _))
@@ -169,8 +169,8 @@ theorem count_cl (v : BitVec 64) : ((v.setWidth 8).extractLsb' 0 6).toNat = v.to
 theorem count_imm (v : BitVec 8) : (v.extractLsb' 0 6).toNat = v.toNat % 64 := by
   simp only [BitVec.extractLsb'_toNat, Nat.shiftRight_zero]
 
-theorem sh_wr {op : ShiftOp} {c : ShiftCount} (ho : op = .shl ∨ op = .shr ∨ op = .sar) :
-    Wr (sh op d c) s d (op.apply (s.gpr.get d) (count s.gpr c)) fun _ => True := by
+theorem sh_wr {o : ShiftOp} {c : ShiftCount} (ho : o = .shl ∨ o = .shr ∨ o = .sar) :
+    Wr (sh o d c) s d (o.apply (s.gpr.get d) (count s.gpr c)) fun _ => True := by
   refine .of fun e x a Q h1 h2 k => ?_
   rw [← h1] at k
   rintro r _ rfl
