@@ -24,8 +24,10 @@ Run on two processors, both under a hypervisor, 512 cases per form: AMD EPYC 957
 and 2): 140800 cases each, 0 differences, all 275 wrong cases reported. Both are Zen 5; no Intel processor has been tested.
 
 The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 275 wrong cases (below) are
-reported. Exit code 2: the test could not run. The output has one line for each form. A form with a difference is **blocked**: the test
-prints bytes, expected and actual values, and masks nothing.
+reported. Exit code 2: the test could not run. The output has one line for each form. A form with a difference is **blocked**. For
+its first three differences the test prints the bytes and what differs: values for registers and flags, only the place for memory, MXCSR and
+segments. Not compared: flags that the manuals leave undefined (the
+output names them for each form), TF, RF, and memory outside the two areas described below.
 
 ## What is compared
 `test/Hardware.lean` runs the model (`Instr.dispatch`, the function in the theorem) and writes start and end states; `test/hardware.c` runs
