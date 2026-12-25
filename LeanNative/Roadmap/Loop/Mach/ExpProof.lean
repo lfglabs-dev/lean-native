@@ -110,13 +110,13 @@ theorem Val.num_tmp {n m : Nat} {v : Val} {s t : VSt} (h : v.Low n) (ht : Tmp m 
     simp only [num, Cond.eval, Mach.Low.eval h.1 ht hn, Mach.Low.eval h.2 ht hn]
 
 /-- What is known of the code `is` for the word `v`, with its value in `o`. -/
-structure Good (n : Nat) (s : VSt) (is : List VInstr) (num : VSt → BitVec 64) (v : BitVec 64) :
+structure Good (n : Nat) (s : VSt) (is : List VInstr) (val0 : VSt → BitVec 64) (v : BitVec 64) :
     Prop where
   pure : ∀ i ∈ is, Pure n i
-  val : num (execL s is) = v
+  val : val0 (execL s is) = v
 
-theorem Good.tmp {n : Nat} {s : VSt} {is : List VInstr} {num : VSt → BitVec 64} {v : BitVec 64}
-    (h : Good n s is num v) : Tmp n s (execL s is) := pure_tmp is s h.pure
+theorem Good.tmp {n : Nat} {s : VSt} {is : List VInstr} {val0 : VSt → BitVec 64} {v : BitVec 64}
+    (h : Good n s is val0 v) : Tmp n s (execL s is) := pure_tmp is s h.pure
 
 theorem toOpd_good {n : Nat} {s : VSt} {is : List VInstr} {v : Val} {x : BitVec 64}
     (h : Good n s is v.num x) (hv : v.Low n) :
@@ -419,9 +419,9 @@ theorem Good.pair {n m : Nat} {s : VSt} {is js : List VInstr} {o p : VOpd} {x y 
   · rw [execL_append, Low.eval lo h'.tmp hm, h.val]
   · rw [execL_append, h'.val]
 
-theorem Good.then {n : Nat} {s : VSt} {is js : List VInstr} {num : VSt → BitVec 64}
-    {v : BitVec 64} (hp : ∀ i ∈ is, Pure n i) (h : Good n (execL s is) js num v) :
-    Good n s (is ++ js) num v := by
+theorem Good.then {n : Nat} {s : VSt} {is js : List VInstr} {val0 : VSt → BitVec 64}
+    {v : BitVec 64} (hp : ∀ i ∈ is, Pure n i) (h : Good n (execL s is) js val0 v) :
+    Good n s (is ++ js) val0 v := by
   refine ⟨?_, by rw [execL_append, h.val]⟩
   simp only [List.mem_append]
   rintro i (hi | hi)
