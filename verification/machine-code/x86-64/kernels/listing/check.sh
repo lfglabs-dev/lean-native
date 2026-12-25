@@ -17,12 +17,18 @@ def main : IO Unit := do
 E
 (cd "$here/.." && lake env lean --run "$tmp/bytes.lean") > "$tmp/proved"
 for p in sum crc32c addc compact; do
-  as "$here/$p.s" -o "$tmp/$p.o" && objcopy -O binary -j .text "$tmp/$p.o" "$tmp/$p.bin"
-  echo "$p $(od -An -v -tu1 "$tmp/$p.bin" | xargs)"
+  as "$here/$p.s" -o "$tmp/$p.o"
+  objcopy -O binary -j .text "$tmp/$p.o" "$tmp/$p.bin"
+  bytes=$(od -An -v -tu1 "$tmp/$p.bin" | xargs); echo "$p $bytes"
 done > "$tmp/assembled"
 diff "$tmp/proved" "$tmp/assembled"
 echo "bytes: $(wc -l < "$tmp/proved") programs equal"
 for t in try try_addc try_compact; do
   (cd "$tmp" && gcc -O1 -static "$here/$t.c" -o "$t")
-  if [ $t = try ] || grep -qw avx512f /proc/cpuinfo; then echo "$t: $("$tmp/$t")"; else echo "$t: NOT RUN, no AVX-512 here"; fi
+  if [ $t = try ] || grep -qw avx512f /proc/cpuinfo; then
+    # An assignment of its own: inside `echo` the exit code of the program would be lost.
+    out=$("$tmp/$t") || { echo "$t: FAILED"; echo "$out"; exit 1; }; echo "$t: $out"
+  else
+    echo "$t: NOT RUN, no AVX-512 here"
+  fi
 done

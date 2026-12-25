@@ -23,6 +23,9 @@ On an EPYC 9575F with 16 threads.
 | The two scalar proofs, model already built, one module after the other | 19 s (slowest 7.8 s) | 1.67 GiB |
 | Vector layer and the two vector proofs, the same way | 19 s (slowest 2.6 s) | 1.68 GiB |
 
+The 1.7 GiB in the last two rows are `Audit.lean`, which imports all four proofs. Without it the largest process has 1.03 GiB
+for the scalar proofs and 1.05 GiB for the vector ones.
+
 The limits for a stop were 300 s or 14 GiB for one module. The logs are in `results/`. `leanchecker` accepts the proof modules,
 and GNU `as` gives the proved bytes.
 
@@ -63,7 +66,10 @@ stated for every partly written memory. The model is unchanged.
 Assumed for both: code, data and return slot are mapped with the right permissions and not written by anyone else during the
 call; the data written is apart from code and return slot; no two linear addresses share a physical byte; the return slot is
 8-byte aligned; code and return address lie below 2^47; every core has AVX and AVX512F, for `Compact` also POPCNT, and the
-operating system has enabled the AVX-512 state. `AddConst.satisfiable` and `Compact.satisfiable` show that these assumptions
+operating system has enabled the AVX-512 state. All of it lies in the lower half of the address space: RSP and the end of the
+code are below 2^47, and for `Compact` both the input and the output end at or below 2^47. "At any address" means any address and
+alignment within these bounds. "Apart" is asked of the address RDI for length 0 too: an empty array must not point into the middle
+of the code or of the return slot. `AddConst.satisfiable` and `Compact.satisfiable` show that these assumptions
 can be met together. `Vec.Halts.total` carries a result to the full machine, again without a complete program.
 
 `listing/check.sh` compares the proved bytes with the output of GNU `as` and runs them on the processor: `AddConst` on lengths
