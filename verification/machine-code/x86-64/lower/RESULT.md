@@ -1,6 +1,6 @@
 # x86-64 lowering: result
-One theorem covers every program that `compile` accepts, from `K` to bytes. Steps 1 to 5 are done, on branch
-`mc/x86-lowering`. The CPU model is not changed. Statement (`X86Lower/Search.lean`; `Before` and `After` are in `Main.lean`):
+One theorem covers every program that `compile` accepts, from `K` to bytes. Branch `mc/x86-lowering-port`; the CPU model
+is not changed. Statement (`X86Lower/Search.lean`; `Before` and `After` are in `Main.lean`):
 ```lean
 theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
     {xs : List Arg} (hb : k.inBounds xs = true) {cfg fp v base ret a m}
@@ -28,33 +28,35 @@ theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
 - CPU, on every core (`features k`): none for sum, trial, gcd; SSE2 for scale, filter; SSE2, CMOV for divisor; POPCNT for popcount; SSE2,
   AVX512F, AVX512DQ for compactWide, and AVX512VL too for compact32 and compact64. In general SSE2 if RBX, RBP or R12-R15 are used, CMOV for
   `sel`. With AVX512F the OS must have enabled it: OSXSAVE, and SSE, AVX, opmask, ZMM_Hi256, Hi16_ZMM in XCR0.
-## Changes outside x86
-- `Mach`: the width of a vector register is a parameter (8 files); 6 ARM files follow. Fixed registers, two operands and flags needed no change.
-- From the merge: `Loop/Lang.lean` (25 lines), `Loop/VecProof.lean` (5 lines), stricter static checks.
+## Part A: port onto the published heads
+Base `port-base` = `mc/arm64-compress` eb816660 with `mc/x86-avx512` db3cc609 merged. Of the merge only generated observatory and site
+files conflicted; those of `mc/arm64-compress` are kept and not regenerated. 12 commits on top, then this file.
+- Published content kept: no `.clmul`, no `.prefetch`, `val0`, no `Keep.refl`, `keptLanes`. Outside `lower/` and `DESIGN.md`: the width `W`
+  in 8 `Mach` files, `128` for it in 6 `ArmLower` files, `/port` in `.gitignore`. Commit 8c2168b6 (`Mach`) needs the next one to build `X86Lower`.
+- **Proved** (kernel; `propext`, `Classical.choice`, `Quot.sound` only): the theorems above on the new base; `ArmLower` builds with `W`.
+- **Run, passed**: main build, the CI targets, 1519 jobs, 541 s, largest process 6.4 GiB; `lean-native lint`, 0 findings; x86 package 1214 jobs
+  (slowest module `Instances`, 67 s), ARM package 139 jobs.
+- **Run, passed**: `audit-spec` with 60 s: all of `LeanNative` 8115 of 8115 tight, 0 vacuous, 0 trivial; `X86Lower` 241 of 241. The released
+  turbo-lean (4eeb20d8; CI pins eed12784) has no `--tight` flag: I checked the conditions of the CI job on its JSON (tight = total).
+  A control file with a trivial and a vacuous theorem is rejected.
+- **Finding, not changed**: the published `ArmLower`, which that CI job does not audit, has trivial `shift_goes` and `bin_goes`, vacuous
+  `low_bit` and `laneAt_wide`, and a note that `ArmLower.shift` ignores `op`.
+- **Run, passed**: `test/run.sh 101 3000`: 7372 cases against `K.denote`, 0 failures, 5 of 5 planted faults reported. 1244 of the 3000
+  random programs are refused by `compile`.
+- **Incomplete**: tamper tests on this base, x86 (10 programs) and ARM (11). Still running: 2 x86 programs finished, 0 accepted; no ARM one yet.
+  Before the port: x86 625005 changes, 0 accepted; ARM, 9 programs, 427380 changes, 0 accepted.
+- **Not run**: `leanchecker` on this base, `verification/lean-mlir-bridge`, the ARM native tests (no `qemu-aarch64` here).
 ## Missing
-- No spills: more than 12 live words or 15 live vectors gives `none`, as can an unlucky colouring. 1244 of 3000 random programs are
-  refused; in a sample of 500, 169 of 192 refusals had too many live words, 23 an unlucky colouring.
+- No spills: more than 12 live words or 15 live vectors gives `none`, as can an unlucky colouring. In a sample
+  of 500 random programs, 169 of 192 refusals had too many live words, 23 an unlucky colouring.
 - `inBounds` stays a hypothesis. No bounds check and no `while_` fuel is compiled.
-- `none` for `alloc`, `Out.buf`, words above 64 bits, more than 6 argument registers, `clmul`, vector mul, shift, min and max, other
+- `none` for `alloc`, `Out.buf`, words above 64 bits, more than 6 argument registers, vector mul, shift, min and max, other
   shuffles, mixed vector lengths. Vectors always need AVX-512: there is no SSE or AVX2 version.
 - The code is not tuned: redundant copies, constants loaded again. Dead vector statements still ask for AVX512F. No object file here.
-- Not regenerated: observatory snapshot, site files, `TREE` in `verification/continuity/report.py`. `verification/lean-mlir-bridge` not checked.
-## Numbers (EPYC 9575F, 16 threads, Lean 4.37.1)
-- Clean build of the 18 x86 and 9 `Mach` modules, the rest built: 78 s, largest process 2.6 GiB. Slowest module `Instances`: 45 to 62 s.
-  `leanchecker` accepts all 27 modules (slowest 56 s, 2.0 GiB). The ARM64 proofs build with the changed `Mach`.
-- Axioms (`test/Axioms.lean`): `propext`, `Classical.choice`, `Quot.sound`. Lines: 3899 in `X86Lower`, 3356 in `Mach`, about 520 in `test`.
-- Code bytes: sum 56, trial 86, divisor 464, gcd 48, scale 199, filter 243, popcount 61, compact32 427, compact64 414, compactWide 453.
-- Native runs against `K.denote`: `test/run.sh 101 3000`, 7372 cases, 0 failures: sizes 0, 1, 15, 16, 17, 1003 and random programs.
-  The harness also checks kept registers, RSP, DF, upper vector halves, inputs and guard bytes, and reports all 5 planted faults.
-- Changed bytes: all 255 other values in every byte of the 10 instances, 625005 changes, 0 accepted. `changed_refused` proves it for
-  every program: with the same hint, `check` refuses every byte list other than the accepted one.
-- `divisor_sum`, author's timing, clang 18.1.3 on the LLVM text of the same program, medians of 21 rounds, two series, in ms:
-  n = 1000000000039: `compile` 1.68 and 1.90, clang -O3 1.09 and 1.26, clang -O3 -march=native 0.136 and 0.141;
-  n = 97772875200000: 0.62 and 0.94, 0.44 and 0.64, 0.058 and 0.062. So 1.4 to 1.6 times the time of clang -O3, and 10 to 16
-  times that of clang with AVX-512 vectorisation.
+- Not regenerated, as asked: observatory, site files, the continuity pin.
 ## Commands
-    git fetch <path>/x86-lowering.bundle mc/x86-lowering:mc/x86-lowering     # in a clone of lean-native that has c40b6767
-    git checkout mc/x86-lowering; cd verification/machine-code/x86-64; ./fetch.sh; cd lower
+    git fetch <path>/x86-lowering-port.bundle mc/x86-lowering-port:mc/x86-lowering-port    # in a clone that has eb816660 and db3cc609
+    git checkout mc/x86-lowering-port; cd verification/machine-code/x86-64; ./fetch.sh; cd lower
     lake build; lake env lean test/Axioms.lean      # all theorems
-    lake env lean -j 8 --run test/Tamper.lean       # 25 minutes with 16 threads
+    lake env lean -j 8 --run test/Tamper.lean
     test/run.sh 101 3000; test/time.sh              # need clang, the first also AVX-512
