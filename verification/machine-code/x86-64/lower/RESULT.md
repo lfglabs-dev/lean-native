@@ -1,5 +1,5 @@
 # x86-64 lowering: result
-One theorem covers every program that `compile` accepts, from `K` to bytes. Branch `mc/x86-lowering-port`; the CPU model
+One theorem covers every program that `compile` accepts, from `K` to bytes. Branch `mc/x86-lowering-speed`; the CPU model
 is not changed. Statement (`X86Lower/Search.lean`; `Before` and `After` are in `Main.lean`):
 ```lean
 theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
@@ -43,9 +43,17 @@ files conflicted; those of `mc/arm64-compress` are kept and not regenerated. 12 
   `low_bit` and `laneAt_wide`, and a note that `ArmLower.shift` ignores `op`.
 - **Run, passed**: `test/run.sh 101 3000`: 7372 cases against `K.denote`, 0 failures, 5 of 5 planted faults reported. 1244 of the 3000
   random programs are refused by `compile`.
-- **Incomplete**: tamper tests on this base, x86 (10 programs) and ARM (11). Still running: 2 x86 programs finished, 0 accepted; no ARM one yet.
-  Before the port: x86 625005 changes, 0 accepted; ARM, 9 programs, 427380 changes, 0 accepted.
+- **Run, passed**: ARM tamper test on this base: 11 programs, 725220 changes, 0 accepted (before the port 9 programs, 427380, 0).
+- **Incomplete**: x86 tamper test on this base: still running, 2 of 10 programs finished, 36210 changes, 0 accepted. Before the port
+  all 10: 625005 changes, 0 accepted.
 - **Not run**: `leanchecker` on this base, `verification/lean-mlir-bridge`, the ARM native tests (no `qemu-aarch64` here).
+## Part B: the emitted instructions on a processor (HARDWARE.md has commands and limits)
+- **Proved**: `emit_forms`, `compile_forms`: accepted or compiled bytes are instances of the 203 listed forms, one after the other.
+  `flags_defined`: every CMOVcc and Jcc comes after a CMP, or is JE after TEST, with only MOVs between. Same three axioms only;
+  audit of `X86Lower` with these modules 326 of 326 tight, 0 vacuous, 0 trivial; the list and the test use the same `Form.insn`.
+- **Run, passed**: `test/hardware.sh 1 512` on an AMD EPYC 9575F (Zen 5) in a virtual machine: 203 forms, 103936 cases, **0 differences**,
+  no form blocked. All 203 wrong cases reported. Undefined flags are masked only as in the manuals' table and listed for each form.
+- **Not run**: any other processor (no Intel), bare metal, lean.ci. A sample is evidence for the model, not a proof about the processor.
 ## Missing
 - No spills: more than 12 live words or 15 live vectors gives `none`, as can an unlucky colouring. In a sample
   of 500 random programs, 169 of 192 refusals had too many live words, 23 an unlucky colouring.
@@ -55,8 +63,9 @@ files conflicted; those of `mc/arm64-compress` are kept and not regenerated. 12 
 - The code is not tuned: redundant copies, constants loaded again. Dead vector statements still ask for AVX512F. No object file here.
 - Not regenerated, as asked: observatory, site files, the continuity pin.
 ## Commands
-    git fetch <path>/x86-lowering-port.bundle mc/x86-lowering-port:mc/x86-lowering-port    # in a clone that has eb816660 and db3cc609
-    git checkout mc/x86-lowering-port; cd verification/machine-code/x86-64; ./fetch.sh; cd lower
+    git fetch <path>/x86-lowering.bundle mc/x86-lowering-speed:mc/x86-lowering-speed    # in a clone that has eb816660 and db3cc609
+    git checkout mc/x86-lowering-speed; cd verification/machine-code/x86-64; ./fetch.sh; cd lower
     lake build; lake env lean test/Axioms.lean      # all theorems
     lake env lean -j 8 --run test/Tamper.lean
+    test/hardware.sh 1 512                          # part B, 13 min, one thread
     test/run.sh 101 3000; test/time.sh              # need clang, the first also AVX-512

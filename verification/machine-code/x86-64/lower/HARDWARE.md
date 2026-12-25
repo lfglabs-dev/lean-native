@@ -17,7 +17,7 @@ It needs Linux on x86-64 with POPCNT and AVX-512 F, DQ and VL, clang (or `CC=gcc
 
     cd verification/machine-code/x86-64; ./fetch.sh; cd lower
     lake build                       # the proofs, `emit_forms` among them
-    test/hardware.sh 1 512           # SEED, CASES PER FORM; about 20 minutes, one thread
+    test/hardware.sh 1 512           # SEED, CASES PER FORM; 13 minutes on the author's machine, one thread
     test/hardware.sh 2 512           # other random cases
 
 The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 203 wrong cases (below) are
