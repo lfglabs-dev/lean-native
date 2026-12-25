@@ -118,7 +118,7 @@ def startAll (d : Decl) (xs : List VarId) : List Nat → Code → Code
     .call (V k 3) i32 (startOf d) [V k 1, V k 2] <| startAll d xs ks r
 
 /-- Length of chunk `k` of `W`, from the parameters n and w. -/
-def lenE (W k : Nat) : Exp :=
+def chunkLenExp (W k : Nat) : Exp :=
   let t := .bin .div (.param 0) (.param 1)
   if k + 1 = W then .bin .sub (.param 0) (.bin .mul (.lit k) t) else t
 
@@ -128,7 +128,7 @@ def collectAll (p : Plan) (d : Decl) (W : Nat) : List Nat → VarId → Code
   | k :: ks, s =>
     .jp k [{ id := V k 4, ty := i64 }]
       (.rcDec (V k 1) 1 <| .rcDec (V k 2) 1 <|
-        (p.join (lenE W k)).code (V k 4) s (V k 9) fun s _ => collectAll p d W ks s) <|
+        (p.join (chunkLenExp W k)).code (V k 4) s (V k 9) fun s _ => collectAll p d W ks s) <|
     .cases (V k 3) [.litAlt (.word .i32 0)
         (.call (V k 6) i32 "thread_join" [V k 1] <| .letOp (V k 7) i64 (.projScalar 8 .i64) [V k 1] <| .jmp k [V k 7])]
       (some (.call (V k 8) i64 d.name [V k 2] <| .jmp k [V k 8]))
@@ -194,7 +194,7 @@ def Plan.ok (p : Plan) : Bool :=
 /-- The code of every join and of the result uses only the variables it is given, and stays in its range. -/
 def codeOk (p : Plan) (W : Nat) : Bool :=
   p.finish.wf [] false true && (List.range W).all fun k =>
-    let j := p.join (lenE W k)
+    let j := p.join (chunkLenExp W k)
     j.wf [.u64, .u64] true true && decide (j.fresh ≤ 247)
 
 /-- Sum of squares. -/

@@ -150,7 +150,7 @@ macro "flat" "at" h:ident : tactic =>
 
 theorem collect_code (p : Plan) (W : Nat) (d : Decl) (b : Nat) {nO wO : Operand} (hw : p.finish.wf [] false true = true) (hf : p.finish.fresh < 249) :
     ∀ (n k t : Nat) {lbl : BlockLabel} {acc : List LLVMInstr} {st s1 s2 : LowerState} {x : Nat} {o : Operand} {F B C : Nat},
-    (∀ j, k ≤ j → j < k + n → (p.join (lenE W j)).wf [.u64, .u64] true true = true ∧ (p.join (lenE W j)).fresh ≤ 247) →
+    (∀ j, k ≤ j → j < k + n → (p.join (chunkLenExp W j)).wf [.u64, .u64] true true = true ∧ (p.join (chunkLenExp W j)).fresh ≤ 247) →
     At st k t → Chunks b st k n → Look st i64 0 nO → Look st i64 1 wO → Look st i64 x o → x < 256 * (k + 1) → (x < 7 ∨ 256 ≤ x) →
     lowerCodeCFG (.int (intWidthOfScalar (scal p))) F lbl [] acc st (collectAll p d W (List.range' k n) x) = some s1 →
     drainDeferredJPs (.int (intWidthOfScalar (scal p))) B C s1 = some s2 →
@@ -175,7 +175,7 @@ theorem collect_code (p : Plan) (W : Nat) (d : Decl) (b : Nat) {nO wO : Operand}
     rw [List.range'_succ] at h1
     unfold collectAll at h1
     obtain ⟨F, h1⟩ := peel_jp rfl rfl h1
-    generalize hb : (Code.rcDec (V nj 1) 1 <| .rcDec (V nj 2) 1 <| (p.join (lenE W nj)).code (V nj 4) x (V nj 9) fun s _ =>
+    generalize hb : (Code.rcDec (V nj 1) 1 <| .rcDec (V nj 2) 1 <| (p.join (chunkLenExp W nj)).code (V nj 4) x (V nj 9) fun s _ =>
       collectAll p d W (List.range' (nj + 1) n) s) = body at h1
     flat at h1
     replace c1 : lk vt vo (V nj 1) = _ := c1
