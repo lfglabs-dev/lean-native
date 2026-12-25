@@ -500,7 +500,7 @@ NOT_TRUSTED_FILES = (
     'benchmarks/g10_progressive.c',
     'runtime/lean_native_par_rt.c',
 )
-# SHA-256 of TRUSTED.md with the line counts of its entries left out (the lint checks those). No program can tell
+# SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
 TRUSTED_TEXT = '0fdb4144d104d0898ab215f3d2f8bfafba5e7b0070ae612dbd1a18e0ee379c06'
@@ -547,7 +547,7 @@ def trust_ratchet_counts():
 # Every line that `parseTrustedLineEntry?` of the lint reads as an entry matches ENTRY_LIKE_RE. ENTRY_RE has
 # only ASCII digits, because the lint skips a line whose number has others.
 ENTRY_LIKE_RE = re.compile(r'\s*`.*?`,\s*[\d_]')
-ENTRY_RE = re.compile(r'`([^`]+)`, [0-9]+ lines\\?')
+ENTRY_RE = re.compile(r'`([^`]+)`, ([0-9]+) lines\\?')
 COMMENT_MARK_RE = re.compile(r'--|/-|-/')
 # No unquoted name contains `#` or `@`; a command may follow the name without a space.
 IMPORT_RE = re.compile(r'\bimport(?:\s+all(?=[\s«]))?(?:\s+|(?=«))((?:«[^»]*»|[^\s«».#@]+)(?:\.(?:«[^»]*»|[^\s«».#@]+))*)')
@@ -595,6 +595,16 @@ def imported_modules(source):
     return [re.sub('[«»]', '', name) for name in IMPORT_RE.findall(''.join(code))]
 
 
+def check_entry_sizes(text):
+    """The line count of each entry is that of the file, counted as `countLines` of the lint does."""
+    for line in text.split('\n'):
+        if entry := ENTRY_RE.fullmatch(line):
+            data = (ROOT / entry[1]).read_bytes()
+            lines = data.count(b'\n') + (not data.endswith(b'\n') and data != b'')
+            if entry[2] != str(lines):
+                raise ValueError(f'TRUST_RATCHET: {entry[1]} has {lines} lines, TRUSTED.md states {entry[2]}')
+
+
 def is_test_module(rel):
     return rel == 'LeanNativeTests.lean' or rel.startswith('LeanNative/Tests/')
 
@@ -635,12 +645,14 @@ def check_trusted_files(text, sources):
     for rel in trusted_entries(rest):
         if rel in imported or rel.startswith('LeanNative') and not is_test_module(rel):
             raise ValueError(f'TRUST_RATCHET: {rel} is listed as not trusted but is part of the product')
+    check_entry_sizes(text)
 
 
 def lean_sources():
-    """Every Lean file that git tracks, in any folder, whatever library or package it belongs to."""
+    """Every Lean file that git tracks, in any folder, whatever library or package it belongs to. Like
+    `trusted_document`, this keeps carriage returns, so the digest of lakefile.lean covers them."""
     paths = [os.fsdecode(path) for path in git('ls-files', '-z').split(b'\0')]
-    return {path: (ROOT / path).read_text(encoding='utf-8') for path in paths if path.endswith('.lean')}
+    return {path: (ROOT / path).read_bytes().decode('utf-8') for path in paths if path.endswith('.lean')}
 
 
 def validate(data):

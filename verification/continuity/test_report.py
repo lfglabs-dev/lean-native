@@ -284,9 +284,13 @@ class ContinuityTests(unittest.TestCase):
         moved = text.replace('\n## Not trusted\n', '\n').replace('\n## Compiler CLI driver\n', '\n## Not trusted\n')
         with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
             report.check_trusted_files(moved, sources)
-        # Only the line count of an entry is free; `lean-native lint` compares it with the file.
+        # The digest leaves the line count of an entry out; it must be the count of the file, written plainly.
         self.assertIn(f'{entry} 500 lines\n', text)
-        report.check_trusted_files(text.replace(f'{entry} 500 lines\n', f'{entry} 501 lines\n'), sources)
+        for count in ('501', '0500', '0'):
+            bad = text.replace(f'{entry} 500 lines\n', f'{entry} {count} lines\n')
+            self.assertEqual(report.trusted_text_digest(bad), report.TRUSTED_TEXT)
+            with self.subTest(count=count), self.assertRaisesRegex(ValueError, 'Main.lean has 500 lines'):
+                report.check_trusted_files(bad, sources)
         with self.assertRaisesRegex(ValueError, 'text of TRUSTED.md changed'):
             report.check_trusted_files(text.replace('Exports 165 ', 'Exports 166 '), sources)
         # A fixture that production reaches, directly or through a test module, is not a fixture.
@@ -312,6 +316,14 @@ class ContinuityTests(unittest.TestCase):
             self.assertIn(old, lake)
             with self.subTest(glob=new), self.assertRaisesRegex(ValueError, 'lakefile.lean changed'):
                 report.check_trusted_files(text, {**sources, 'lakefile.lean': lake.replace(old, new)})
+        # Other line ends are a change too. Read from a file.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, 'ROOT', Path(tmp)):
+            report.git('init', '-q')
+            for end in ('\r\n', '\r'):
+                (Path(tmp) / 'lakefile.lean').write_bytes(lake.replace('\n', end).encode())
+                report.git('add', '.')
+                with self.subTest(end=end), self.assertRaisesRegex(ValueError, 'lakefile.lean changed'):
+                    report.check_trusted_files(text, {**sources, **report.lean_sources()})
         # Files in hidden folders are read too.
         with tempfile.TemporaryDirectory() as tmp, patch.object(report, 'ROOT', Path(tmp)):
             rel = '.github/é/Check.lean'
