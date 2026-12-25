@@ -925,10 +925,11 @@ def targetHas (features : List String) : IO Bool := do
   let defined := out.stdout.splitOn "\n" |>.map (·.splitOn " ")
   return out.exitCode == 0 && features.all fun f => defined.any (·.take 2 == ["#define", s!"__{f}__"])
 
-/-- The C part defines an exported function only under its chosen name, so nothing resolves to its other name. -/
+/-- The C part defines an exported function only under its chosen name, so nothing resolves to its other name.
+`Lean.isExport` also holds for `main`, but the C part does define `_lean_main`. -/
 def resolvable (env : Lean.Environment) (m : LNIR0.Module) : LNIR0.Module :=
   let exported := (Lean.Compiler.LCNF.impureExt.getState env).toList.filterMap fun (n, _) =>
-    if Lean.isExport env n then some (LCNFIngest.mangleDeclName "" n) else none
+    if (Lean.getExportNameFor? env n).isSome then some (LCNFIngest.mangleDeclName "" n) else none
   { m with externSigs := m.externSigs.filter (!exported.contains ·.1) }
 
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
