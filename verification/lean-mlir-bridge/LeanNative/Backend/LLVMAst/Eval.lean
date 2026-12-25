@@ -249,36 +249,34 @@ def packI1Chunk : Nat → List LLVMVal → Option (BitVec 8)
     | none => none
   | _, _ => none
 
-/-- The bytes of the lanes `vs`, eight in a byte. If the last byte is not full, its other bits are undefined. -/
-def packI1Lanes : Nat → List LLVMVal → List MemByte
-  | 0, _ => []
-  | bytes + 1, vs =>
-    let lanes := vs.take 8
+/-- The bytes from number `i` on of a stored `<n x i1>` whose remaining lanes are `vs`, eight in a byte. If the
+lanes do not fill the last byte, every byte is marked with `n` and its number (see `MemByte.part`). -/
+def packI1Lanes (n : Nat) : Nat → Nat → List LLVMVal → List MemByte
+  | _, 0, _ => []
+  | i, bytes + 1, vs =>
     let b0 :=
-      match packI1Chunk 8 lanes with
-      | some bv => if lanes.length = 8 then MemByte.init bv else MemByte.lowBits lanes.length bv
+      match packI1Chunk 8 (vs.take 8) with
+      | some bv => if n % 8 = 0 then MemByte.init bv else MemByte.part n i bv
       | none => MemByte.poisonByte
-    b0 :: packI1Lanes bytes (vs.drop 8)
+    b0 :: packI1Lanes n (i + 1) bytes (vs.drop 8)
 
 def unpackI1Chunk (b : MemByte) : Nat → Nat → List LLVMVal
   | 0, _ => []
   | k + 1, shift =>
     let elem :=
       match b with
-      | .init bv | .lowBits _ bv => LLVMVal.bits .i1 (if bv.getLsbD shift then 1#1 else 0#1)
+      | .init bv | .part _ _ bv => LLVMVal.bits .i1 (if bv.getLsbD shift then 1#1 else 0#1)
       | .poisonByte => .poison
     elem :: unpackI1Chunk b k (shift + 1)
 
-/-- May a load whose type has `n` bits read `bs`? Every full byte must be known in full. A last byte that the
-type does not fill must come from a store that used the same number of its bits (see `ByteMem.bytesToInt?`). -/
-def i1BytesOk : Nat → List MemByte → Bool
-  | 0, _ => true
-  | _, [] => false
-  | n, b :: bs =>
-    (match b with
-      | .init _ => decide (8 ≤ n)
-      | .lowBits k _ => n == k
-      | .poisonByte => decide (8 ≤ n)) && i1BytesOk (n - Nat.min n 8) bs
+/-- May a load of `<n x i1>` read `bs`? If the lanes fill their bytes, no byte may belong to a type that does
+not. Otherwise all bytes must come from one store of the same type at the same address (see `MemByte.part`). -/
+def i1BytesOk (n : Nat) (bs : List MemByte) : Bool :=
+  (List.range ((n + 7) / 8)).all fun i =>
+    match bs[i]? with
+    | some (.part m j _) => n % 8 != 0 && m == n && j == i
+    | some _ => n % 8 == 0
+    | none => false
 
 def unpackI1Lanes : Nat → List MemByte → List LLVMVal
   | 0, _ => []
@@ -341,7 +339,7 @@ def serializeTypedValAux : Nat → LLVMType → LLVMVal → List MemByte
       | some vs =>
         if et == .int .i1 then
           let rawBytes := (n + 7) / 8
-          let packed := packI1Lanes rawBytes (repeatMapIdx n fun i => vs.getD i .poison)
+          let packed := packI1Lanes n 0 rawBytes (repeatMapIdx n fun i => vs.getD i .poison)
           packed ++ ByteMem.poisonBytes (storeBytes - Nat.min packed.length storeBytes)
         else
           let rawBytes := (n * et.bitSize + 7) / 8

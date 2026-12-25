@@ -30,9 +30,12 @@ several such values as zeros. All of these are poison now, for every instruction
 Types that do not fill their last byte (`i1`, `<4 x i1>`). LLVM 23 writes zeros in the other bits of that byte on a store, and a load
 that would drop a set bit gives poison. Older versions, which the driver also accepts, leave those bits open and define a load of
 such a type only after a store of the same type. The model takes what holds in all of them:
-- the store marks the byte with the number of bits it wrote (`MemByte.lowBits`); every load that needs the other bits gives poison;
-- a load of such a type gives a value only if its last byte has the mark with the same number of bits, else all of it is poison. So
-  `i8 1` read back as `i1` is poison here, although LLVM 23 defines it. The model is stricter there, not wrong.
+- the store marks each of its bytes with the type and the number of the byte (`MemByte.part`); a load of any other type gives poison;
+- a load of such a type gives a value only if all its bytes are marked with this type and count up from 0. Then one store of the same
+  type at the same address wrote them all. Otherwise every lane is poison, also if one of the bytes is poison.
+
+The model is stricter than LLVM 23 there, not wrong: `i8 1` read back as `i1` is poison, and so is a `bitcast` between `i1` and
+`<1 x i1>`, which the evaluator computes through these bytes.
 
 The `check` of the loop language refuses `i1` in memory, so its programs never do this.
 
