@@ -15,6 +15,7 @@ Folds over a byte array (`foldTerm?`) in three steps.
 2. `Fold.source` writes the definition back from what was read, with constants of the prelude only, and the
    kernel compares it with the source by definitional equality. So nothing rests on step 1.
 3. `Fold.ok` derives the joining law from the step (`Transform/ParFold`) or refuses.
+Equal definitions can still differ in effects, so the code that stock compiled may only call `quiet` functions.
 Names of the program are not looked at. -/
 
 namespace ThreadRules
@@ -220,6 +221,14 @@ def foldTerm? (src : Expr) : MetaM (Except NoFold Fold) := do
       let same := match Lean.Kernel.isDefEq (← Lean.getEnv) {} src F.source with | .ok b => b | .error _ => false
       if !same then return .error .shape
       return if (Plan.fold F).ok then .ok F else .error .join
+
+/-- What the compiled code of a fold may call: the operations of the syntax and those of the loop over the bytes.
+    None of them does anything but give its value. Definitional equality does not see the effect of a function such
+    as `dbgTrace`, whose definition is its value and whose code prints, so the calls are looked at. -/
+def quiet (n : Name) : Bool :=
+  let ws := [W.w8, .w32, .w64]
+  [``ByteArray.size, ``ByteArray.uget, ``Nat.decLt, ``USize.ofNat, ``USize.add, ``USize.decEq].contains n ||
+    ws.any fun a => allOps.any (WOp.const a · == n) || ws.any (castName a · == n)
 
 /-- Declarations with this type are replaced: one borrowed object and the result's word. -/
 def foldFn (d : Decl) (F : Fold) : Bool :=

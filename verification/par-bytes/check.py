@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Folds over a byte array on several threads: values against zlib, a Python oracle and stock Lean; refused starts;
-variants that must become parallel; near misses that must stay sequential.
+variants that must become parallel; near misses and folds with effects that must stay sequential.
 Usage: check.py [path of lean-native] [workdir]. Needs lean (elan), cc."""
 import json, os, random, subprocess, sys, zlib, shutil
 from pathlib import Path
@@ -149,5 +149,28 @@ for name, (why, src) in MISSES.items():
     got, _ = out(exe, files)
     if got != want or len(want) != len(files): bad(f"near miss {name}: value")
     print(f"near miss {name}: {rec.get('dataflow_parallel_refused')}, parallel {par}, stock's values", flush=True)
+# 4. definitional equality does not see what a program prints on the way: such folds stay sequential and print it
+def f1(step="x.toUInt32", rest="17"): return f"@[noinline] def f (d : ByteArray) : UInt32 := d.foldl (fun s x => s + {step}) {rest}"
+NOISY = {
+ "step": f1('(dbgTrace "seen" fun _ => x.toUInt32)'),
+ "seed": f1(rest='(dbgTrace "seen" fun _ => 17)'),
+ "seedval": f1(rest='(dbgTraceVal 17)'),
+ "start": f1(rest='17 (dbgTrace "seen" fun _ => 0)'),
+ "stop": f1(rest='17 0 (dbgTrace "seen" fun _ => d.size)'),
+ "finish": f1().replace(":= d.", ':= dbgTrace "seen" fun _ => d.'),
+ "helper": 'def noisy (x : UInt32) : UInt32 := dbgTrace "seen" fun _ => x\n' + f1("noisy x.toUInt32"),
+ "implemented": 'def noisy (x : UInt32) : UInt32 := dbgTrace "seen" fun _ => x\n@[implemented_by noisy] def calm (x : UInt32) : UInt32 := x\n' + f1("calm x.toUInt32"),
+ "shared": f1(rest='(dbgTraceIfShared "seen" 17)'),
+ "sleep": f1(rest='(dbgSleep 1 fun _ => 17)'),
+}
+for name, src in NOISY.items():
+    exe, rec = build("noisy_" + name, 4, src + "\n" + MAIN % "f")
+    if rec["dataflow_parallel"] or rec.get("dataflow_parallel_refused") != "recognition": bad(f"noisy {name}: {rec['dataflow_parallel']} {rec.get('dataflow_parallel_refused')}")
+    ref = stock("noisy_" + name)
+    for n in ["rnd17", "rnd65536"]:
+        want, got = out(ref, [n]), out(exe, [n])
+        if got != want: bad(f"noisy {name} {n}: {got[0]} and {len(got[1].splitlines())} lines, stock {want[0]} and {len(want[1].splitlines())}")
+        if name not in ("shared", "sleep") and not want[1]: bad(f"noisy {name}: stock prints nothing")
+    print(f"noisy {name}: {rec.get('dataflow_parallel_refused')}", flush=True)
 print("par-bytes:", "PASS" if not failures else f"FAIL {len(failures)}")
 sys.exit(bool(failures))

@@ -27,19 +27,24 @@ for one or two components and 2^21 for three. Each start value is a literal belo
 * `Arr`: the argument is an initialized `ByteArray` object in one live block, aligned to 8, with fewer than 2^63 bytes;
 * `Heap`: the caller's memory is well formed;
 * `Runtime` and its `Room`: Lean's allocator behaves as specified and has enough free memory for the threads' data;
-* `Threads`: thread start and join behave as specified.
+* `Threads`: thread start and join behave as specified;
+* `gl.lookup (startName f) = some a`: the symbol table gives the start function the address `a` that `Threads` is about.
 
 ## Refused (tested)
 
 `ParCheckTests`: swapped, missing and doubled chunks, folds without a joining law, changed LLVM modules. A fold without
 the law is refused as `join`, any other loop as `recognition`; it is then built sequentially.
+A fold is also refused as `recognition` if the code stock compiled for it calls anything but word operations and the
+byte loop's own (`ThreadRules.quiet`), so one that prints with `dbgTrace` or waits stays sequential and still does so.
+`verification/par-bytes/check.py` and `StockCodegenWorkerTests` build such folds.
 `verification/demo_par_adler32.py`: eight tests against zlib and stock Lean, with refused starts and failed joins.
 
 ## Unchecked
 
 * The premises of P1. `Runtime` here also assumes that allocation of 32 bytes behaves like that of 16 and 24.
 * The reader that turns a source into a plan is not proved. In each build Lean's kernel compares the definition written
-  back from the plan with the source.
+  back from the plan with the source. That says nothing about effects; for them the called functions are compared with
+  the list `quiet`, no theorem.
 * For folds, equality of all observations of the whole module before LLVM (P1: `installPar_observes`) is proved call by
   call only.
 

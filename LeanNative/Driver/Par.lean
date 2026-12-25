@@ -125,7 +125,10 @@ def pickRecognised : Pick := fun m => do
     let f := LCNFIngest.mangleDeclName "" n
     let some d := m.decls.find? (·.name == f) | continue
     match ← planOf d ci.value with
-    | .ok (p, marked) => found := (f, p, marked) :: found
+    | .ok (p, marked) =>
+      if p matches .fold _ then
+        unless (← try reachedCalls n catch _ => pure #[.anonymous]).all ThreadRules.quiet do continue
+      found := (f, p, marked) :: found
     | .error e => if e == "join" then why := e
   let cands ← stockCandidates "" (fun f _ => found.any (·.1 == f)) (ThreadRules.addFresh env)
   match found.reverse.find? fun c => cands.any (·.1 == c.1) with
