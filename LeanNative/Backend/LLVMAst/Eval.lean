@@ -674,6 +674,28 @@ def vbinValue (n : Nat) (op : VBinOp) (w : IntWidth) (st : ExecState)
       | none => some .poison
     | _, _ => none
 
+/-- The words of `n` defined lanes of width `w`; `none` if a lane is poison or has another type. -/
+def laneWords (n : Nat) (w : IntWidth) (v : LLVMVal) : Option (List (BitVec w.bits)) := do
+  let l ← v.toList?
+  let xs ← l.mapM fun
+    | .bits w' a => if h : w' = w then some (h ▸ a) else none
+    | _ => none
+  if xs.length = n then some xs else none
+
+/-- `llvm.experimental.vector.compress` on `n` lanes of width `w`: the lanes whose mask bit is set, in
+order from lane 0 on. LLVM fills the other lanes from the third operand. Only an operand of zeros and
+lanes without poison are modelled; every other call has no result here and is an unmodelled call. -/
+def compressResult (n : Nat) (w : IntWidth) : List LLVMVal → Option LLVMVal
+  | [value, mask, passthru] => do
+    let xs ← laneWords n w value
+    let ms ← laneWords n .i1 mask
+    let ps ← laneWords n w passthru
+    if ps.all (· == 0) then
+      let kept := ((ms.zip xs).filter (·.1 == 1#1)).map (·.2)
+      some (.ofList ((kept ++ List.replicate (n - kept.length) 0).map (.bits w)))
+    else none
+  | _ => none
+
 def intrinsicResult (callee : GlobalSym) (args : List LLVMVal) : Option LLVMVal :=
   match callee, args with
   | "llvm.uadd.with.overflow.i64", [.bits .i64 a, .bits .i64 b] =>
@@ -686,6 +708,9 @@ def intrinsicResult (callee : GlobalSym) (args : List LLVMVal) : Option LLVMVal 
     if a == 0#64 && z == 1#1 then some .poison else some (.bits .i64 (ctlzBits .i64 a))
   | "llvm.ctlz.i256", [.bits .i256 a, .bits .i1 z] =>
     if a == 0#256 && z == 1#1 then some .poison else some (.bits .i256 (ctlzBits .i256 a))
+  | "llvm.experimental.vector.compress.v16i32", args => compressResult 16 .i32 args
+  | "llvm.experimental.vector.compress.v4i32", args => compressResult 4 .i32 args
+  | "llvm.experimental.vector.compress.v2i64", args => compressResult 2 .i64 args
   | _, _ => none
 
 def stepInstrBy
