@@ -200,6 +200,26 @@ the runtime.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
+### Replacement gate
+
+`LeanNative/Driver/ReplaceGate.lean`, 813 lines
+
+- **Does:** `LeanNative.Replace.Gate.accept` accepts or refuses the theorem `f = K.denote k` that is
+  needed to replace a function `f` by a proved kernel. It copies the `.olean` files a table names into
+  a private directory, compares their digests with the table's, and loads those copies. It reads
+  compacted `.olean` regions and their extension entries with `unsafe` casts, rebuilds the constants,
+  has Lean's kernel check them again, and refuses any other form of statement, any axiom besides
+  `propext`, `Classical.choice` and `Quot.sound`, and attributes that give `f` or what it reaches other
+  code. It returns the `k` it decoded and the C names that the modules claim.
+- **Trusted:**
+  - The gate as a whole: that what it accepts is a theorem of Lean's kernel about the function in the
+    hashed file, that `K.decode` in `LeanNative/Transform/Replace/Decode.lean` as it runs is the function
+    its theorem is about, and that the attributes it reads name every C symbol a module claims.
+  - Lean's kernel and runtime, `/usr/bin/sha256sum`, and that nobody else writes in its private directory.
+  - The digests of the toolchain's modules and of `Kernel.olean`, taken when this compiler was built
+    (`LeanNative/Driver/KernelBase.lean`), are those of an honest Lean 4.37.1.
+- **Not tested:** `K` with byte arrays (`bytes`): no case of the gate's suite uses them.
+
 ## Not trusted
 
 `LeanNative/Tests/Wave1CoverageTests.lean`, 194 lines
