@@ -2,8 +2,8 @@
 
 One theorem covers all programs of the supported subset of `K`, from the program to instruction bytes. Steps 1 to 5 are
 done, on branch `mc/arm64-lowering`: `main` at 90761282, a merge of the ARM model (`mc/arm64-feasibility` at a858af62), and
-the lowering. Outside `Loop/Mach/` and `verification/machine-code/arm64/` it changes only generated snapshots and, from the merge,
-`observatory/collect_observatory.py`. Final statement (`lower/ArmLower/Search.lean`; `Before` and `After` are in `Main.lean`):
+the lowering. Outside `Loop/Mach/` and `verification/machine-code/arm64/` it changes only generated
+snapshots, the source pin `TREE` in `verification/continuity/report.py` and, from the merge, `observatory/collect_observatory.py`. Final statement (`lower/ArmLower/Search.lean`; `Before` and `After` are in `Main.lean`):
 
 ```lean
 theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some bytes)
@@ -32,21 +32,21 @@ theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some 
 - `compile` gives `none` for `alloc`, `Out.buf`, words above 64 bits, more than 8 argument registers, vector mul, shift, min and
   max, add/sub on masks, other shuffles and other vector shapes.
 - Nothing ran on real hardware, only under qemu. No object file, linking or threads.
-- Compaction code is 692 bytes (u32) and 476 (u64). Speed was not measured. `mc/arm64-compress`, on top, has `VExp.compress`
-  and SVE `COMPACT`.
-- The code is not tuned: constants and buffer sizes are computed again, and `Out.into` first clears the buffer.
+- Compaction code is 692 bytes (u32) and 476 (u64). `mc/arm64-compress`, on top, has SVE `COMPACT`.
+  Speed was not measured. The code is not tuned: `Out.into` first clears the buffer.
 
 ## Numbers (16 cores, Lean 4.37.1)
 | | Time | Peak memory of a process |
 |---|---|---|
 | Clean build of the 23 new modules | 73 s | 2.7 GiB |
 | Slowest module, `Witness` | 32 s | 2.7 GiB |
-| `leanchecker` on the 23 modules | 49 s | 8.2 GiB |
+| `leanchecker` on the 23 modules | 52 s | 7.8 GiB |
 
 - Axioms of `compile_correct`, instances and witnesses: `propext`, `Classical.choice`, `Quot.sound`.
 - Lines: 3228 for any CPU (`LeanNative/Roadmap/Loop/Mach`), 2938 for ARM64 (`lower/ArmLower`), 374 in `lower/test`.
 - Code size: u64 sum 60 bytes, divisor sum 372.
-- Runs against `K.denote` on a Cortex-A72 of qemu: `test/run.sh 101 5000` and `202 5000`, 36708 cases, 0 failures. Sizes 0, 1, 2,
+- Runs against `K.denote` on a Cortex-A72 of qemu: `test/run.sh 303 5000`, 18300 cases, 0 failures; 36708 more with the seeds
+  101 and 202 before the last merge of `main`, for the same lowering files. Sizes 0, 1, 2,
   15, 16, 17, 1003 and random programs. Inputs end at an unmapped page. The harness reports all 3 planted faults.
 - Changed bytes: `test/Tamper.lean` puts the 255 other values into every byte of the 9 examples: 549780 changes, 0 accepted.
   `mutants_refused` proves it in the kernel for each single bit of the sum.
