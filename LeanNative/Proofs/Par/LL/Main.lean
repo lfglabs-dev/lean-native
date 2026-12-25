@@ -30,44 +30,51 @@ structure Arr (μ : ByteMem) (a : Nat) (d : ByteArray) : Prop where
 
 /-- What the replaced function is called with. `v`: its argument; `n`: the number of turns; `ex`: the arguments of
 the loop behind `n`, `xs` their words; the bytes `q, .., q + l - 1` are what the threads read of the caller's memory. -/
-inductive Given (μ : ByteMem) : Plan → LLVMVal → BitVec 64 → List LVal → List (BitVec 64) → Nat → Nat → Prop
-  | sum (e : Exp) (n : BitVec 64) : Given μ (.sum e) (.bits .i64 n) n [] [] 0 0
-  | fold (F : Fold) {a : Nat} {d : ByteArray} : Arr μ a d →
-      Given μ (.fold F) (.ptr (BitVec.ofNat 64 a)) (BitVec.ofNat 64 d.size) [.bytes d] [BitVec.ofNat 64 (a + 24)] (a + 8) (16 + d.size)
+def Given (μ : ByteMem) (p : Plan) (v : LLVMVal) (n : BitVec 64) (ex : List LVal) (xs : List (BitVec 64)) (q l : Nat) : Prop :=
+  match p with
+  | .sum _ => v = .bits .i64 n ∧ ex = [] ∧ xs = [] ∧ q = 0 ∧ l = 0
+  | .fold _ => ∃ (a : Nat) (d : ByteArray), Arr μ a d ∧ v = .ptr (BitVec.ofNat 64 a) ∧ n = BitVec.ofNat 64 d.size ∧
+      ex = [.bytes d] ∧ xs = [BitVec.ofNat 64 (a + 24)] ∧ q = a + 8 ∧ l = 16 + d.size
+
+theorem Given.sum {μ : ByteMem} (e : Exp) (n : BitVec 64) : Given μ (.sum e) (.bits .i64 n) n [] [] 0 0 :=
+  ⟨rfl, rfl, rfl, rfl, rfl⟩
+theorem Given.fold {μ : ByteMem} (F : Fold) {a : Nat} {d : ByteArray} (h : Arr μ a d) :
+    Given μ (.fold F) (.ptr (BitVec.ofNat 64 a)) (BitVec.ofNat 64 d.size) [.bytes d] [BitVec.ofNat 64 (a + 24)] (a + 8) (16 + d.size) :=
+  ⟨a, d, h, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 section
 variable {μ : ByteMem} {p : Plan} {v : LLVMVal} {n w : BitVec 64} {ex : List LVal} {xs : List (BitVec 64)} {q l : Nat}
 
 theorem Given.input (G : Given μ p v n ex xs q l) : ∃ A ws, Input A p (UInt64.ofBitVec n) ex ws := by
-  cases G with
-  | sum e n => exact ⟨.none, [], .sum e _⟩
-  | @fold F a d h =>
+  cases p with
+  | sum e => obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G; exact ⟨.none, [], .sum e _⟩
+  | fold F =>
+    obtain ⟨a, d, h, rfl, rfl, rfl, rfl, rfl, rfl⟩ := G
     let A : Arrays := ⟨fun x => if x = 0 then some d else none, fun _ => 0, fun _ i => some (d.data.getD i 0), fun x d' i h _ => by
       split at h
       · cases h; rfl
       · cases h⟩
-    exact ⟨A, _, .fold F (A := A) (a := 0) (d := d) rfl (Nat.lt_trans h.small (by decide))⟩
+    exact ⟨A, _, 0, d, rfl, Nat.lt_trans h.small (by decide), rfl, rfl, rfl⟩
 
 theorem Given.bytes {F : Fold} (G : Given μ (.fold F) v n ex xs q l) {m : ByteMem} (hm : Heap m) (hi : Inp.In ⟨n, w, xs, q, l⟩ μ m) :
     ∃ d x, ex = [.bytes d] ∧ xs = [x] ∧ n = BitVec.ofNat 64 d.size ∧ Bytes m (UInt64.ofBitVec x) (.bytes d) := by
-  cases G with
-  | @fold F a d h =>
-    obtain ⟨k, hk, k1, k2⟩ := hi.block.resolve_left (by show ¬ 16 + d.size = 0; omega)
-    have k1 : k.base ≤ a + 8 := k1
-    have k2 : a + 8 + (16 + d.size) ≤ k.base + k.size := k2
-    have e : (UInt64.ofBitVec (BitVec.ofNat 64 (a + 24))).toNat = a + 24 := ofNat_toNat h.top
-    refine ⟨d, _, rfl, rfl, rfl, hm, ⟨k, hk, by rw [e]; omega, by rw [e]; show a + 24 + d.size ≤ _; omega⟩, h.small, fun i hi' => ?_⟩
-    have hi' : i < d.size := hi'
-    refine ⟨_, ?_, rfl⟩
-    rw [e]
-    exact (hi.byte _ (by show a + 8 ≤ _; omega) (by show _ < a + 8 + (16 + d.size); omega)).trans (h.byte i hi')
+  obtain ⟨a, d, h, rfl, rfl, rfl, rfl, rfl, rfl⟩ := G
+  obtain ⟨k, hk, k1, k2⟩ := hi.block.resolve_left (by show ¬ 16 + d.size = 0; omega)
+  have k1 : k.base ≤ a + 8 := k1
+  have k2 : a + 8 + (16 + d.size) ≤ k.base + k.size := k2
+  have e : (UInt64.ofBitVec (BitVec.ofNat 64 (a + 24))).toNat = a + 24 := ofNat_toNat h.top
+  refine ⟨d, _, rfl, rfl, rfl, hm, ⟨k, hk, by rw [e]; omega, by rw [e]; show a + 24 + d.size ≤ _; omega⟩, h.small, fun i hi' => ?_⟩
+  have hi' : i < d.size := hi'
+  refine ⟨_, ?_, rfl⟩
+  rw [e]
+  exact (hi.byte _ (by show a + 8 ≤ _; omega) (by show _ < a + 8 + (16 + d.size); omega)).trans (h.byte i hi')
 
 /-- The words are what the sequential loop needs. -/
 theorem Given.seq (G : Given μ p v n ex xs q l) {m : ByteMem} (hm : Heap m) (hi : Inp.In ⟨n, w, xs, q, l⟩ μ m) :
     (n :: xs).length = (seqK p).params.length ∧ Fits (seqK p).params (.u64 (.ofBitVec n) :: ex) (wordsOf (n :: xs)) m := by
   cases p with
   | sum e =>
-    cases G
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G
     exact ⟨rfl, fun q hq => by match q, hq with | 0, _ => rfl, fun q hq => by match q, hq with | 0, hq => simp [seqK] at hq⟩
   | fold F =>
     obtain ⟨d, x, rfl, rfl, -, B⟩ := G.bytes hm hi
@@ -80,7 +87,7 @@ theorem Given.chunk (G : Given μ p v n ex xs q l) {m : ByteMem} (hm : Heap m) (
       Fits (chunkK p).params (.u64 (.ofBitVec n) :: .u64 (.ofBitVec w) :: .u64 (.ofBitVec j) :: ex) (wordsOf (n :: w :: j :: xs)) m := by
   cases p with
   | sum e =>
-    cases G
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G
     exact ⟨rfl, fun q hq => by match q, hq with | 0, _ | 1, _ | 2, _ => rfl,
       fun q hq => by match q, hq with | 0, hq | 1, hq | 2, hq => simp [chunkK, three] at hq⟩
   | fold F =>
@@ -90,9 +97,10 @@ theorem Given.chunk (G : Given μ p v n ex xs q l) {m : ByteMem} (hm : Heap m) (
 
 theorem Given.rng (G : Given μ p v n ex xs q l) : Inp.In ⟨n, w, xs, q, l⟩ μ μ := by
   refine ⟨?_, fun _ _ _ => rfl⟩
-  cases G with
-  | sum => exact .inl rfl
-  | @fold F a d h =>
+  cases p with
+  | sum e => obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G; exact .inl rfl
+  | fold F =>
+    obtain ⟨a, d, h, rfl, rfl, rfl, rfl, rfl, rfl⟩ := G
     obtain ⟨k, hk, k1, k2⟩ := h.block
     exact .inr ⟨k, hk, by show k.base ≤ a + 8; omega, by show a + 8 + (16 + d.size) ≤ _; omega⟩
 
@@ -101,9 +109,10 @@ theorem Given.head (G : Given μ p v n ex xs q l) (hm : Heap μ) {ll : LLVMModul
     (hv : evalOperand s (.reg (argR p).name) = v) :
     ∃ s', Steps ll O s (low (headI p)) s' ∧ s'.mem = μ ∧ s'.globals = s.globals ∧ evalOperand s' (nR p) = .bits .i64 n ∧
       (xR p).map (evalOperand s') = xs.map (.bits .i64) := by
-  cases G with
-  | sum e n => exact ⟨s, .nil _, hs, rfl, hv, rfl⟩
-  | @fold F a d h =>
+  cases p with
+  | sum e => obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G; exact ⟨s, .nil _, hs, rfl, hv, rfl⟩
+  | fold F =>
+    obtain ⟨a, d, h, rfl, rfl, rfl, rfl, rfl, rfl⟩ := G
     obtain ⟨k, hk, k1, k2⟩ := h.block
     have ham := h.mod
     let s1 := bindReg s (varReg 0 1 ++ "_p") (.ptr (BitVec.ofNat 64 (a + 8)))

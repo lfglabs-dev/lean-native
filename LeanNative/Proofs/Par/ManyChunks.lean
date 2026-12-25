@@ -242,7 +242,7 @@ theorem collect_one {W : Nat} (hm : Names m) (hd : d ∈ m.decls)
 
 /-- The accumulator after chunk `k`, from its result `r` and the accumulator before it. -/
 def joinWord (p : Plan) (W : Nat) (n w : UInt64) (k : Nat) (r s : UInt64) : UInt64 :=
-  (p.join (lenE W k)).eval [.u64 n, .u64 w] r s
+  (p.join (chunkLenExp W k)).eval [.u64 n, .u64 w] r s
 
 /-- What the function returns for the last accumulator. -/
 def Plan.out (p : Plan) (s : UInt64) : Val :=
@@ -292,7 +292,7 @@ theorem Base.bind {p env k i v} (hb : Base p n w ws env) : Base p n w ws (env.bi
   hb.of_same fun x hx => look_other (Nat.ne_of_gt (Nat.lt_of_lt_of_le hx (show 256 ≤ 256 * (k + 1) + i by omega)))
 
 theorem collect_ok {p : Plan} {W : Nat} (hf : p.finish.wf [] false true = true) (hff : p.finish.fresh < 249)
-    (hj : ∀ k < W, (p.join (lenE W k)).wf [.u64, .u64] true true = true ∧ (p.join (lenE W k)).fresh ≤ 247)
+    (hj : ∀ k < W, (p.join (chunkLenExp W k)).wf [.u64, .u64] true true = true ∧ (p.join (chunkLenExp W k)).fresh ≤ 247)
     (hm : Names m) (hd : d ∈ m.decls)
     (hy : ∀ k < W, ∀ a, Yields A d a (argsObj (words n w ws k)) (g k).toBitVec) {R : Cells} :
     ∀ (xs : List St) {env jps h} {s : Nat} {acc}, (xs.map (·.k)).Pairwise (· < ·) → (∀ x ∈ xs, x.k < W) →
@@ -323,7 +323,7 @@ theorem collect_ok {p : Plan} {W : Nat} (hf : p.finish.wf [] false true = true) 
         · exact Nat.lt_of_lt_of_le hy (by omega)
         · rw [hy]; omega
         · rw [hy]; unfold V; omega)) (by
-        have := jf; show 256 * (x.k + 1) + 9 + (p.join (lenE W x.k)).fresh ≤ 256 * (x.k + 1 + 1) + 0; omega)
+        have := jf; show 256 * (x.k + 1) + 9 + (p.join (chunkLenExp W x.k)).fresh ≤ 256 * (x.k + 1 + 1) + 0; omega)
       ⟨fun q hq => ?_, fun _ => ⟨.inr (.inr rfl), look_same _ _ _⟩, fun _ => ⟨.inr (.inl rfl), ?_⟩, fun q hq => by cases two hq⟩
       fun env' v c' hc he hv hl => ?_
     · have : q < 2 := (List.getElem?_eq_some_iff.mp hq).1
@@ -346,7 +346,7 @@ theorem collect_ok {p : Plan} {W : Nat} (hf : p.finish.wf [] false true = true) 
     · intro y hy'
       have l := lt y hy'
       have hv : (v < 2 ∨ v = s ∨ v = 256 * (x.k + 1) + 4) ∨ (256 * (x.k + 1) + 9 ≤ v ∧ v < c') := hv
-      have hc : c' = 256 * (x.k + 1) + 9 + (p.join (lenE W x.k)).fresh := hc
+      have hc : c' = 256 * (x.k + 1) + 9 + (p.join (chunkLenExp W x.k)).fresh := hc
       have := jf
       show v < 256 * (y.k + 1) + 0
       omega
@@ -461,7 +461,7 @@ def total (p : Plan) (n w : UInt64) (g : Nat → UInt64) (W : Nat) : UInt64 :=
   (List.range W).foldl (fun s k => joinWord p W n w k (g k) s) (UInt64.ofNat p.seed)
 
 theorem codeOk_iff {p : Plan} {W} (h : codeOk p W = true) : p.finish.wf [] false true = true ∧
-    ∀ k < W, (p.join (lenE W k)).wf [.u64, .u64] true true = true ∧ (p.join (lenE W k)).fresh ≤ 247 := by
+    ∀ k < W, (p.join (chunkLenExp W k)).wf [.u64, .u64] true true = true ∧ (p.join (chunkLenExp W k)).fresh ≤ 247 := by
   simp only [codeOk, Bool.and_eq_true, List.all_eq_true, List.mem_range, decide_eq_true_eq] at h
   exact h
 

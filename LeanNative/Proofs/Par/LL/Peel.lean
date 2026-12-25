@@ -207,13 +207,13 @@ structure LinkOk (p : Plan) (W : Nat) (nO wO : Operand) (k t : Nat) (o : Operand
   run : ∀ rc σ (n w s r : UInt64), evalOperand σ nO = .bits .i64 n.toBitVec → evalOperand σ wO = .bits .i64 w.toBitVec →
     evalOperand σ o = .bits .i64 s.toBitVec → evalOperand σ (.reg (jpPhiReg k (V k 4))) = .bits .i64 r.toBitVec →
     ∃ σ', execInstrsBy rc σ (low L.ins) = .inr σ' ∧
-      evalOperand σ' L.o = .bits .i64 ((p.join (lenE W k)).eval [.u64 n, .u64 w] r s).toBitVec ∧ Keep t (k + 1) σ σ'
+      evalOperand σ' L.o = .bits .i64 ((p.join (chunkLenExp W k)).eval [.u64 n, .u64 w] r s).toBitVec ∧ Keep t (k + 1) σ σ'
 
 theorem peel_join {p : Plan} {W k x : Nat} {nO wO o : Operand} {rest : VarId → Code}
-    (hw : (p.join (lenE W k)).wf [.u64, .u64] true true = true) (hf : (p.join (lenE W k)).fresh ≤ 247)
+    (hw : (p.join (chunkLenExp W k)).wf [.u64, .u64] true true = true) (hf : (p.join (chunkLenExp W k)).fresh ≤ 247)
     (h0 : Look st i64 0 nO) (h1 : Look st i64 1 wO) (hx : Look st i64 x o) (hlt : x < 256 * (k + 1))
     (hr : Look st i64 (V k 4) (.reg (jpPhiReg k (V k 4)))) (hk : st.nextJpUid = k + 1)
-    (h : lowerCodeCFG ty F lbl phis acc st ((p.join (lenE W k)).code (V k 4) x (V k 9) fun s _ => rest s) = some s) :
+    (h : lowerCodeCFG ty F lbl phis acc st ((p.join (chunkLenExp W k)).code (V k 4) x (V k 9) fun s _ => rest s) = some s) :
     ∃ F' L st1, ∃ y : Nat, lowerCodeCFG ty F' lbl phis (acc ++ L.ins) st1 (rest y) = some s ∧ L.t = st1.nextTmp ∧ Off st st1 ∧
       y < 256 * (k + 2) ∧ (y < 2 ∨ y = x ∨ 256 ≤ y) ∧ Look st1 i64 y L.o ∧ (∀ z : Nat, z < V k 9 → st1.lookupVar? z = st.lookupVar? z) ∧
       (∀ z : Nat, 256 * (k + 2) ≤ z → st1.lookupVar? z = st.lookupVar? z) ∧ LinkOk p W nO wO k st.nextTmp o L := by

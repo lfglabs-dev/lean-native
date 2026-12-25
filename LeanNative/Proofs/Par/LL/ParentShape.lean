@@ -427,7 +427,6 @@ theorem body_code {f : String} {p : Plan} {W minN : Nat} (hc : codeOk p W = true
 theorem readOp_call {r : RegName} {g : GlobalSym} {a : List (LLVMType × Operand)} (h1 : g ≠ sizeOp) (h2 : g ≠ viewOp) (h3 : g ≠ LeanNative.Replace.readByte) :
     readOp (.call (some r) (.int .i64) g a) = [.call (some r) (.int .i64) g a] := by
   unfold readOp
-  dsimp only
   split <;> first | rfl | simp only [h1, h2, h3, ite_false]
 
 theorem parent_code {f : String} {p : Plan} {W minN : Nat} {sigs exts : Sigs} {g : LLVMFn} {xs : List String} (hc : codeOk p W = true) (hf : p.finish.fresh < 249)

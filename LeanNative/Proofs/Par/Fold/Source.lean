@@ -14,19 +14,27 @@ open Lean (Expr Name mkApp mkConst mkNatLit)
 
 /-! ## Lean terms and Lean values -/
 
-/-- The type terms that occur. -/
-inductive Ty : Expr → Type → Prop
-  | u8 : Ty (mkConst ``UInt8) UInt8
-  | u32 : Ty (mkConst ``UInt32) UInt32
-  | u64 : Ty (mkConst ``UInt64) UInt64
-  | bytes : Ty (mkConst ``ByteArray) ByteArray
-  | prod {s t α β} : Ty s α → Ty t β → Ty (mkApp (mkApp (mkConst ``Prod [0, 0]) s) t) (α × β)
+/-- The type terms that occur: four constants and pairs. -/
+def Ty : Expr → Type → Prop
+  | .const c us, γ => us = [] ∧ (c, γ) ∈ [(``UInt8, UInt8), (``UInt32, UInt32), (``UInt64, UInt64), (``ByteArray, ByteArray)]
+  | .app (.app (.const c us) s) t, γ => c = ``Prod ∧ us = [0, 0] ∧ ∃ α β, Ty s α ∧ Ty t β ∧ γ = (α × β)
+  | _, _ => False
+
+theorem Ty.u8 : Ty (mkConst ``UInt8) UInt8 := ⟨rfl, by simp⟩
+theorem Ty.u32 : Ty (mkConst ``UInt32) UInt32 := ⟨rfl, by simp⟩
+theorem Ty.u64 : Ty (mkConst ``UInt64) UInt64 := ⟨rfl, by simp⟩
+theorem Ty.bytes : Ty (mkConst ``ByteArray) ByteArray := ⟨rfl, by simp⟩
+theorem Ty.prod {s t α β} (hs : Ty s α) (ht : Ty t β) : Ty (mkApp (mkApp (mkConst ``Prod [0, 0]) s) t) (α × β) :=
+  ⟨rfl, rfl, α, β, hs, ht, rfl⟩
+
+/-- A Lean value with its type. -/
+abbrev Value := (α : Type) × α
 
 /-- `self% c`: the constant `c` with its name. -/
 local macro "self% " c:ident : term => `((``$c, ⟨_, $c⟩))
 
 /-- Constants without type arguments; each stands for itself. -/
-def prims : List (Name × (α : Type) × α) :=
+def prims : List (Name × Value) :=
   [ self% UInt8.add, self% UInt8.sub, self% UInt8.mul, self% UInt8.div, self% UInt8.mod, self% UInt8.land, self% UInt8.lor,
     self% UInt8.xor, self% UInt8.shiftLeft, self% UInt8.shiftRight, self% UInt8.ofNat, self% UInt8.toUInt32, self% UInt8.toUInt64,
     self% UInt32.add, self% UInt32.sub, self% UInt32.mul, self% UInt32.div, self% UInt32.mod, self% UInt32.land, self% UInt32.lor,
@@ -35,19 +43,50 @@ def prims : List (Name × (α : Type) × α) :=
     self% UInt64.xor, self% UInt64.shiftLeft, self% UInt64.shiftRight, self% UInt64.ofNat, self% UInt64.toUInt8, self% UInt64.toUInt32,
     self% ByteArray.size ]
 
-/-- `Γ` holds the values of the bound variables, the innermost first. -/
-inductive Den : List ((α : Type) × α) → Expr → (α : Type) → α → Prop
-  | bvar {Γ i α a} : Γ[i]? = some ⟨α, a⟩ → Den Γ (.bvar i) α a
-  | lam {Γ t b α β n bi} {f : α → β} : Ty t α → (∀ a, Den (⟨α, a⟩ :: Γ) b β (f a)) → Den Γ (.lam n t b bi) (α → β) f
-  | app {Γ g e α β} {f : α → β} {a : α} : Den Γ g (α → β) f → Den Γ e α a → Den Γ (.app g e) β (f a)
-  | nat {Γ} (n : Nat) : Den Γ (mkNatLit n) Nat n
-  | prim {Γ c α a} : (c, ⟨α, a⟩) ∈ prims → Den Γ (mkConst c) α a
-  | mk {Γ s t α β} : Ty s α → Ty t β →
-      Den Γ (mkApp (mkApp (mkConst ``Prod.mk [0, 0]) s) t) (α → β → α × β) Prod.mk
-  | fst {Γ s t α β} : Ty s α → Ty t β → Den Γ (mkApp (mkApp (mkConst ``Prod.fst [0, 0]) s) t) (α × β → α) Prod.fst
-  | snd {Γ s t α β} : Ty s α → Ty t β → Den Γ (mkApp (mkApp (mkConst ``Prod.snd [0, 0]) s) t) (α × β → β) Prod.snd
-  | foldl {Γ t β} : Ty t β → Den Γ (mkApp (mkConst ``ByteArray.foldl [0]) t)
-      ((β → UInt8 → β) → β → ByteArray → Nat → Nat → β) (fun f b d i j => ByteArray.foldl f b d i j)
+/-- The constants that occur, with their type arguments; each stands for itself. -/
+def Constant (e : Expr) (v : Value) : Prop :=
+  (∃ c, (c, v) ∈ prims ∧ e = mkConst c) ∨
+  (∃ n : Nat, e = mkNatLit n ∧ v = ⟨Nat, n⟩) ∨
+  (∃ s t α β, Ty s α ∧ Ty t β ∧
+    (e = mkApp (mkApp (mkConst ``Prod.mk [0, 0]) s) t ∧ v = ⟨α → β → α × β, Prod.mk⟩ ∨
+     e = mkApp (mkApp (mkConst ``Prod.fst [0, 0]) s) t ∧ v = ⟨α × β → α, Prod.fst⟩ ∨
+     e = mkApp (mkApp (mkConst ``Prod.snd [0, 0]) s) t ∧ v = ⟨α × β → β, Prod.snd⟩)) ∨
+  (∃ t β, Ty t β ∧ e = mkApp (mkConst ``ByteArray.foldl [0]) t ∧
+    v = ⟨(β → UInt8 → β) → β → ByteArray → Nat → Nat → β, fun f b d i j => ByteArray.foldl f b d i j⟩)
+
+/-- `Den Γ e γ c`: under `Γ`, which holds the values of the bound variables, the innermost first, `e` stands for `c : γ`.
+By recursion on `e`: a bound variable has its value in `Γ`; an abstraction stands for a function `f` if its body stands
+for `f a` whenever the variable has the value `a`; an application `g e` stands for the application of the values. -/
+def Den (Γ : List Value) (e : Expr) (γ : Type) (c : γ) : Prop :=
+  match e with
+  | .bvar i => Γ[i]? = some ⟨γ, c⟩
+  | .lam _ t b _ => ∃ (α β : Type) (f : α → β), Ty t α ∧ (∀ a, Den (⟨α, a⟩ :: Γ) b β (f a)) ∧
+      (⟨γ, c⟩ : Value) = ⟨α → β, f⟩
+  | .app g e => Constant (.app g e) ⟨γ, c⟩ ∨
+      ∃ (α β : Type) (f : α → β) (a : α), Den Γ g (α → β) f ∧ Den Γ e α a ∧ (⟨γ, c⟩ : Value) = ⟨β, f a⟩
+  | e => Constant e ⟨γ, c⟩
+
+section
+variable {Γ : List Value} {s t b g e : Expr} {α β : Type}
+
+theorem Den.bvar {i : Nat} {a : α} (h : Γ[i]? = some ⟨α, a⟩) : Den Γ (.bvar i) α a := by rw [Den]; exact h
+theorem Den.lam {n : Name} {bi : Lean.BinderInfo} {f : α → β} (h : Ty t α) (hb : ∀ a, Den (⟨α, a⟩ :: Γ) b β (f a)) :
+    Den Γ (.lam n t b bi) (α → β) f := by rw [Den]; exact ⟨α, β, f, h, hb, rfl⟩
+theorem Den.app {f : α → β} {a : α} (hg : Den Γ g (α → β) f) (he : Den Γ e α a) : Den Γ (.app g e) β (f a) := by
+  rw [Den]; exact .inr ⟨α, β, f, a, hg, he, rfl⟩
+theorem Den.nat (n : Nat) : Den Γ (mkNatLit n) Nat n := .inl (.inr (.inl ⟨n, rfl, rfl⟩))
+theorem Den.prim {c : Name} {a : α} (h : (c, (⟨α, a⟩ : Value)) ∈ prims) : Den Γ (mkConst c) α a := .inl ⟨c, h, rfl⟩
+theorem Den.mk (hs : Ty s α) (ht : Ty t β) : Den Γ (mkApp (mkApp (mkConst ``Prod.mk [0, 0]) s) t) (α → β → α × β) Prod.mk :=
+  .inl (.inr (.inr (.inl ⟨s, t, α, β, hs, ht, .inl ⟨rfl, rfl⟩⟩)))
+theorem Den.fst (hs : Ty s α) (ht : Ty t β) : Den Γ (mkApp (mkApp (mkConst ``Prod.fst [0, 0]) s) t) (α × β → α) Prod.fst :=
+  .inl (.inr (.inr (.inl ⟨s, t, α, β, hs, ht, .inr (.inl ⟨rfl, rfl⟩)⟩)))
+theorem Den.snd (hs : Ty s α) (ht : Ty t β) : Den Γ (mkApp (mkApp (mkConst ``Prod.snd [0, 0]) s) t) (α × β → β) Prod.snd :=
+  .inl (.inr (.inr (.inl ⟨s, t, α, β, hs, ht, .inr (.inr ⟨rfl, rfl⟩)⟩)))
+theorem Den.foldl (ht : Ty t β) : Den Γ (mkApp (mkConst ``ByteArray.foldl [0]) t)
+    ((β → UInt8 → β) → β → ByteArray → Nat → Nat → β) (fun f b d i j => ByteArray.foldl f b d i j) :=
+  .inl (.inr (.inr (.inr ⟨t, β, ht, rfl, rfl⟩)))
+
+end
 
 /-! ## Words -/
 
@@ -113,7 +152,7 @@ theorem lit_den (w : W) (n : Nat) : ∃ a : w.T, (∀ Γ, Den Γ (mkApp (mkConst
 
 /-! ## Step and result -/
 
-abbrev Env := List ((α : Type) × α)
+abbrev Env := List Value
 
 /-- The term stands for a word of width `w` with the number `n`. -/
 def Stands (Γ : Env) (e : Expr) (w : W) (n : Nat) : Prop := ∃ a : w.T, Den Γ e w.T a ∧ w.num a = n

@@ -124,17 +124,21 @@ abbrev LVal := LeanNative.Replace.Val
 
 /-- What `f` is called with: for a sum the number `n` of turns; for a fold a byte array of `n` bytes.
     `ex` are the arguments of the loop behind `n`, `ws` their machine words. -/
-inductive Input (A : Arrays) : Plan → UInt64 → List LVal → List UInt64 → Prop
-  | sum (e : Exp) (n : UInt64) : Input A (.sum e) n [] []
-  | fold (F : Fold) {a : Addr} {d : ByteArray} : A.data a = some d → d.size < 2 ^ 64 →
-      Input A (.fold F) (UInt64.ofNat d.size) [.bytes d] [A.base a]
+def Input (A : Arrays) (p : Plan) (n : UInt64) (ex : List LVal) (ws : List UInt64) : Prop :=
+  match p with
+  | .sum _ => ex = [] ∧ ws = []
+  | .fold _ => ∃ (a : Addr) (d : ByteArray), A.data a = some d ∧ d.size < 2 ^ 64 ∧
+      n = UInt64.ofNat d.size ∧ ex = [.bytes d] ∧ ws = [A.base a]
+
+theorem Input.sum {A : Arrays} (e : Exp) (n : UInt64) : Input A (.sum e) n [] [] := ⟨rfl, rfl⟩
 
 variable {p : Plan} {n : UInt64} {ex : List LVal}
 
 theorem Input.args (h : Input A p n ex ws) : Args A (.u64 :: p.extra) (.u64 n :: ex) (n :: ws) := by
-  cases h with
-  | sum => refine ⟨rfl, fun p hp => ?_, fun p hp => ?_⟩ <;> match p, hp with | 0, hp => simp_all [arg, LeanNative.Replace.Val.word]
-  | @fold F a d hd hn =>
+  cases p with
+  | sum e => obtain ⟨rfl, rfl⟩ := h; refine ⟨rfl, fun p hp => ?_, fun p hp => ?_⟩ <;> match p, hp with | 0, hp => simp_all [arg, LeanNative.Replace.Val.word]
+  | fold F =>
+    obtain ⟨a, d, hd, hn, rfl, rfl, rfl⟩ := h
     refine ⟨rfl, fun p hp => ?_, fun p hp => ?_⟩
     · match p, hp with
       | 0, _ => rfl
@@ -156,9 +160,10 @@ theorem extra_ty (p : Plan) : ∀ t ∈ p.extra, t = .bytes := by cases p <;> si
 
 /-- Every array has `n` bytes. -/
 theorem Input.size (h : Input A p n ex ws) : ∀ q : Nat, p.extra[q]? = some .bytes → (arg ex q).size = n.toNat := by
-  cases h with
+  cases p with
   | sum => intro q hq; simp [Plan.extra] at hq
-  | fold F hd hn =>
+  | fold F =>
+    obtain ⟨a, d, hd, hn, rfl, rfl, rfl⟩ := h
     intro q hq
     match q, hq with
     | 0, _ => simp [arg, LeanNative.Replace.Val.size, UInt64.toNat_ofNat_of_lt' hn]
@@ -335,10 +340,10 @@ theorem lo_word {W k : Nat} (hW : W < 2 ^ 64) (hk : k < W) (n : UInt64) :
 
 /-- The length of a chunk, as the parent computes it. -/
 theorem lenE_eval {W k : Nat} (hW : W < 2 ^ 64) (hk : k < W) (n r s : UInt64) :
-    (lenE W k).eval [.u64 n, .u64 (UInt64.ofNat W)] r s = UInt64.ofNat (len n.toNat W k) := by
+    (chunkLenExp W k).eval [.u64 n, .u64 (UInt64.ofNat W)] r s = UInt64.ofNat (len n.toNat W k) := by
   have hlo := lo_le n.toNat W k hk
   have hn := n.toNat_lt
-  unfold lenE len
+  unfold chunkLenExp len
   split
   · show n - UInt64.ofNat k * (n / UInt64.ofNat W) = _
     rw [lo_word hW hk]
@@ -361,7 +366,7 @@ theorem count_eval {W k : Nat} (hW : W < 2 ^ 64) (hk : k < W) (p : Plan) (n : UI
     simp [UInt64.toNat_add, Nat.mod_eq_of_lt hW, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (show k + 1 ≤ W from hk) hW)]
   show (if (UInt64.ofNat k + UInt64.ofNat 1 == UInt64.ofNat W) = true then n - UInt64.ofNat k * (n / UInt64.ofNat W) else n / UInt64.ofNat W) = _
   rw [hk1]
-  unfold lenE
+  unfold chunkLenExp
   by_cases h : k + 1 = W
   · simp only [h, decide_true, ite_true]; rfl
   · simp only [h, decide_false, ite_false]; rfl
@@ -469,11 +474,13 @@ theorem join_turns (hp : p.ok = true) (hi : Input A p n ex ws) {x y : Nat} (hxy 
     (p.join L).eval vs (turns p n ex x y 0) (turns p n ex 0 x (UInt64.ofNat p.seed)) = turns p n ex 0 (x + y) (UInt64.ofNat p.seed) := by
   have hn := n.toNat_lt
   rw [turns_add]
-  cases hi with
+  cases p with
   | sum e =>
+    obtain ⟨rfl, rfl⟩ := hi
     have h : ownE e = true := by simp only [Plan.ok, Bool.and_eq_true] at hp; exact hp.1
     rw [turns_sum h n x (turns (.sum e) n [] 0 x _)]; rfl
-  | @fold F a d hd hs =>
+  | fold F =>
+    obtain ⟨a, d, hd, hs, rfl, rfl, rfl⟩ := hi
     have h : F.ok = true := by simp only [Plan.ok, Bool.and_eq_true] at hp; exact hp.1.1.1
     have ok := Fold.ok_iff h
     have b0 := below_zero (d := F.dim) (m := F.m) (by have := ok.m2; omega)
