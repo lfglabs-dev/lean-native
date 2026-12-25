@@ -390,7 +390,8 @@ theorem loop {prog : CpuProgram} {s0 : St} {base dst src : BitVec 64} {xs : List
     exact body pre i s inv fun s' inv' => ih _ s' (by omega) inv'
 
 /-- From `Pre`, the fifteen words terminate on every path with `Post`: the count in `x0`, the kept elements in order at
-`dst`, no byte changed outside `dst[0, 4n)`, return to `x30`, all other registers kept. Any vector length, any contents. -/
+`dst`, no byte changed outside `dst[0, 4n)`, return to `x30`, and every register kept that `Frame` lists (all but `x0 x4 x5`,
+`z0 z1 z3`, `p0 p1`, the flags and the pc). Any vector length, any contents. -/
 theorem compact_correct {prog : CpuProgram} {s0 : St} {base dst src : BitVec 64} {xs : List (BitVec 32)} {t : BitVec 32} (pre : Pre s0 base dst src xs t) :
     StepReaches prog (Post s0 dst xs t) s0 := by
   have hc := pre.code

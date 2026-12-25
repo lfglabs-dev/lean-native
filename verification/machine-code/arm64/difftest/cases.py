@@ -36,6 +36,8 @@ add x4, x4, x6
 incw x3
 whilelo p1.s, x3, x5
 b.first 1b''',
+ # stores with a predicate for all 15 inputs, so it may write past the kept elements and past 15: a test of
+ # the instructions, not of a correct filter
  'sve compaction loop u64': '''mov x3, #0
 mov x4, #0
 mov x5, #15

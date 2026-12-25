@@ -110,3 +110,6 @@ There are no differing lines to send, because the three sequences have no model 
 
 `exp/int-15` has now been built and measured: https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8070934632. I will take `exp/int-16` when it is pushed.
 
+
+Note added later: this run used the `compare.py` of `e6ca9466`, which did not check memory outside the 1 KiB window and did not
+insist on complete rows. The stricter script now in `difftest/` has not been run on hardware answers yet.

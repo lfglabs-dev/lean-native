@@ -22,9 +22,11 @@ Both theorems start from instruction words in memory, go through the model's own
 every path, the result, the return to `x30`, the preserved registers and which memory may change.
 Axioms: `propext`, `Classical.choice`, `Quot.sound`.
 
-- `Feas.Sum.sum_correct`: the wrapping sum of a u64 array, every length below 2^64.
+- `Feas.Sum.sum_correct`: the wrapping sum of a u64 array, every length n below 2^64 for which the start state meets the
+  hypotheses. Addresses wrap at 2^64; that 8n bytes of distinct memory exist is not claimed.
 - `Feas.Compact.compact_correct`: the SVE loop that keeps the u32 elements above a bound (`COMPACT`), every length with
-  4n + 1024 <= 2^64 and every vector length. The output needs room for all n elements and must not overlap the input; its
+  4n + 1024 <= 2^64 and every vector length, for start states that meet the hypotheses (two separate buffers of 4n bytes
+  exist only for n <= 2^61). `x0 x4 x5`, `z0 z1 z3`, `p0 p1` and the flags may change. The output needs room for all n elements and must not overlap the input; its
   bytes after the last kept element are unspecified.
 
 `SumCheck` and `CompactCheck` give concrete start states that meet the hypotheses. The two programs are specimens for
@@ -32,7 +34,9 @@ measuring proof cost. They are not kernels, the compiler does not use them, and 
 
 ## Instruction coverage
 74 snippets, 100 random states each, compared with qemu-aarch64 10.0.13 at 128-bit vectors: 71 agree, 3 are missing in the
-model, none gave a wrong value (`results/`).
+model, none gave a wrong value (`results/`). Compared: x0 to x27, flags, FPSR, all P and Z registers, 1 KiB of memory that the
+snippets use, and that the other 6 KiB of the data pages outside the saved registers stay as they were. Not compared: x28 to
+x30, SP and memory beyond those pages. A second run with QEMU 8.2.2 gives the same table.
 
 The same test ran on real hardware, the DGX Spark, on a Cortex-X925 and a Cortex-A725 core: the same 71 agree and the same 3 are
 not modelled, with no differing value (`results/difftest-spark-hardware.md`).
@@ -46,12 +50,12 @@ not modelled, with no differing value (`results/difftest-spark-hardware.md`).
 | max_subarray, chacha20, divisor_sum | everything tried | - |
 
 How well upstream tests these: base and NEON instructions against LLVM, Unicorn/QEMU and Sail; SVE only against QEMU at
-128, 256 and 384 bits. By text search, `COMPACT` .d and `INCP` have no upstream test.
+128, 256 and 384 bits. By text search, `COMPACT` .d and `INCP` occur in upstream's SVE encoder but in no upstream test.
 
 ## Not done
-- **Hardware validation is not complete.** The 74 snippets agree on one machine with 128-bit vectors. An instruction that the
+- **Hardware validation is not complete.** 71 of the 74 snippets agree on one machine with 128-bit vectors; the model lacks the other 3. An instruction that the
   lowering emits and that is not among them needs its own test first. A mismatch blocks the instruction.
-- The NEON loop is tested, not proved. Vector lengths other than 128 bits are proved about the model, not tested here.
+- The body of a NEON compaction loop is tested, not a whole loop, and nothing about NEON is proved. Vector lengths other than 128 bits are proved about the model, not tested here.
 - One thread, user level, default floating-point mode. Nothing is said about signals, timing or other threads.
 - No general lowering, register allocation, Lean object layout or linking.
 
