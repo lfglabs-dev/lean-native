@@ -80,16 +80,21 @@ check 'all(.cones[];
 check 'def count(f): [.cones[] | select(f)] | length;
   .certified_cone_count == count(.certified) and .cert_candidate_count == count(.cert_candidate)
   and .dag_proposed_count == count(.dag_proposed) and .dag_landed_count == count(.dag_landed)'
-# Every function of the source file is reported, and each one of the form `(x y : UInt64) : UInt64` got all 881 samples.
-defs=$(sed -nE 's/^(@\[noinline\] )?def ([A-Za-z0-9_]+)( .*)$/\2\3/p' "$src")
-[[ $(grep -cE '(^|[^[:alnum:]_])def ' "$src") == $(wc -l <<<"$defs") ]] || fail "a definition in $src has another form"
-while read -r name rest; do
-  decl=l_$name
-  [[ $name != main ]] || decl=_lean_main
-  check "[.cones[].decl] | index(\"$decl\") != null"
-  [[ ! $rest =~ ^\([a-z]\ [a-z]\ :\ UInt64\)\ :\ UInt64\ := ]] ||
-    check ".cones[] | select(.decl == \"$decl\") | .fast_check_samples == 25 * 25 + 256"
-done <<<"$defs"
+# From here on Lean files are judged by what they compile to, never by their text.
+modules=$(mktemp -d)
+trap 'rm -rf "$modules"' EXIT
+compile() { # <file> <module>
+  cp "$1" "$modules/$2.lean" && lean -R "$modules" -o "$modules/$2.olean" "$modules/$2.lean" || fail "$1 does not compile"
+}
+inspect() { LEAN_PATH=$modules lean --run "$(dirname "$0")/SweepCheck.lean" "$@"; }
+# Every function of the source is reported with the samples that its type calls for. What else is reported was made by
+# the compiler, and is not sampled.
+compile "$src" Source
+expected=$(inspect source Source) || fail "cannot read the functions of $src"
+jq -e --arg expected "$expected" '($expected | split("\n") | map(split(" ") | {(.[0]): (.[1] | tonumber)}) | add) as $samples
+  | (.cones | map({(.decl): .fast_check_samples}) | add) as $got
+  | all($samples | keys[]; $got[.] != null) and all($got | keys[]; $got[.] == ($samples[.] // 0))' "$receipts" >/dev/null ||
+  fail "the sampled functions are not those of $src: $expected"
 for arg in "$@"; do
   cone=${arg%:dag}
   check "[.cones[] | select(.decl == \"l_$cone\")]
@@ -118,21 +123,14 @@ if [[ $passed == true ]]; then
   for file in "${emitted[@]}"; do
     [[ -f $file ]] || fail "gate passed but $file is missing"
   done
-  # The two files state one theorem for each certified cone, named or not (`cleanNameOf`), in the expected form.
-  certified=$(jq -r '.cones[] | select(.certified) | .decl | ltrimstr("l_") | gsub("\\."; "_")' "$receipts" | sort)
-  [[ $(sed -n 's/^@\[csimp\] theorem \([^ ]*\)_csimp :.*/\1/p' "$stage1" | sort) == "$certified" ]] ||
-    fail "the _csimp theorems are not those of the certified cones"
-  [[ $(sed -n 's/^private theorem \([^ ]*\)_lnir_veir_cert (.*/\1/p' "$stage2" | sort) == "$certified" ]] ||
-    fail "the _lnir_veir_cert theorems are not those of the certified cones"
-  # And no others, however they are written: besides these only the emitter's `lnir_` helper lemmas (`certHelperLemmas`).
-  theorems() {
-    tr -s '[:space:]' ' ' <"$1" | grep -oE '(^|[^[:alnum:]_])(theorem|lemma) [^ ]+' | sed -E 's/.*(theorem|lemma) //' |
-      grep -vxE 'lnir_(add_lit_assoc|sub_lit|and_lit_assoc|and_ones|ones_and|or_ones|ones_or|xor_left_comm|xor_cancel_left|shiftLeft_lit|ushiftRight_lit|umod_pow2)' | sort
-  }
-  [[ $(theorems "$stage1") == "$(sed 's/$/_csimp/' <<<"$certified")" ]] || fail "$stage1 states another theorem"
-  [[ $(theorems "$stage2") == "$(sed 's/$/_lnir_veir_cert/' <<<"$certified")" ]] || fail "$stage2 states another theorem"
+  # The two modules prove one theorem of the expected form for each certified cone, named or not (`cleanNameOf`), and
+  # nothing else; `leanchecker` lets the kernel check them again.
+  mapfile -t certified < <(jq -r '.cones[] | select(.certified) | .decl | ltrimstr("l_") | gsub("\\."; "_")' "$receipts")
+  compile "$stage1" Stage1
+  compile "$stage2" Stage2
+  inspect certs Stage1 Stage2 "$stem" "${certified[@]}" || fail "the certificates are not those of the certified cones"
+  LEAN_PATH=$modules "$(lean --print-prefix)/bin/leanchecker" Stage1 Stage2 || fail "the kernel refuses the certificates"
   [[ $(<"$out/certs/Certs.lean") == "import Certs.${stem}Cert" ]] || fail "Certs.lean does not import the certificate"
-  lean "$stage1"
   "$TL_BIN" "${tl_flags[@]}" build --project-dir "$out/certs" --trust-domain "$TL_TRUST_DOMAIN"
   echo "$stem: certified"
 else
