@@ -21,7 +21,7 @@ top-level `*.md`). The classifier fails closed.
 | :--- | :--- | :--- |
 | Classify & docs fast-pass (< 10 s) | no | Docs-only PRs stop here. `TRUSTED.md` is line-locked by `lean-native lint` and never counts as docs-only. |
 | Tier-0 (< 3 min) | yes | `lean-4vcpu-ubuntu-2604`, fallback `ubuntu-24.04`. `lake build LeanNative lean-native LeanNativeProofs LeanNativeTests` plus opt-in targets whose transitive import cone the PR touches. `lean-native lint` (0 findings), `self-test`, `fast-check`, `backend-plan` (including the row-4 gate over the four real row programs and its falsifying witness), `emit-llvm`, `check_runtime_abi_sync.py`, `turbo-lean audit-spec`. |
-| Tier-1 | no | Untouched opt-in targets (`LeanNativeCUDA`, `LeanNativeMetal`, `LeanNativeTPU`, `LeanNativeEmbedded`), external bridge syncs, native `arm64`, and the 401-run optimize sweep. Runs on `push` to `main`, `schedule`, and `workflow_dispatch`. |
+| Tier-1 | no | Untouched opt-in targets (`LeanNativeCUDA`, `LeanNativeMetal`, `LeanNativeTPU`, `LeanNativeEmbedded`), external bridge syncs, native `arm64`, and the 11-run optimize sweep. Runs on `push` to `main`, `schedule`, and `workflow_dispatch`. |
 
 Only `main` pushes write the `.lake` cache. Tier-1 lag never delays a Tier-0 merge.
 #11 (`4a300ebc`) pins `LEAN_NUM_THREADS=4` and `--jobs 4` on `lean-4vcpu-ubuntu-2604`:
