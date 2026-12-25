@@ -10,13 +10,11 @@ theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
 - `After`: RIP is the return address, RSP is 8 higher; RAX or the buffer holds `k.denote xs`; no other byte changed; RBX, RBP,
   R12-R15 and DF kept; bits 128-511 of ZMM0-15 as before or 0. `Reaches` includes termination.
 - `compile_total` carries this to the full machine: store buffers, paging, faults, interrupts, for a caller that itself ends well.
-- `check_correct` says the same for any bytes and any hint that `check` accepts; search and encoder are not trusted. `check`
-  compares with the model's encoder; the model's proved round trip turns that into a statement about its decoder.
+- `check_correct` says the same for any bytes and any hint that `check` accepts; search and encoder are not trusted.
 ## Covered
 - `load`, `store`, `set`, `ite`, `for_`, `while_`, all scalar operations, popcount, widths i1 to i64, `Out.word`, `Out.into`.
-- Vectors of 128, 256 or 512 bits, one length per program, lanes of 32 or 64 bits; operations as in `Mach`. `compress` is VPCOMPRESS.
-- Instances, each one application of the theorem: u64 sum, trial division, divisor sum, gcd, u32 scaling, u64 filter, popcount,
-  compaction of 4 x u32, 2 x u64 and 16 x u32. `Witness.lean` meets all hypotheses for sum, scaling and the 16-lane compaction.
+- Vectors of 128, 256 or 512 bits, one length per program, lanes of 32 or 64 bits; operations as in `Mach`, with mul and shifts by a constant.
+- Instances: ten kernels in `Instances.lean`, two in `FastInstances.lean`. `Witness.lean` meets all hypotheses for three of them.
 ## For the loader: what `Before` needs
 - Bytes: one list per kernel in `X86Lower/Instances.lean` (`sumCode` with `sum_code : compile sumK = some sumCode`, and so on). No
   relocations, data, or calls; entry at byte 0. Position independent by the theorem: `base` is any address with `base + length < 2^47`.
@@ -25,47 +23,58 @@ theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
   map it r-x. `Before` does not ask for read permission on code. Inputs readable, output buffer readable and writable, the 8 bytes at RSP
   readable; all below 2^47, as is the return address. The buffer is apart from inputs, code and the return address. No other thread or
   device changes any of these. No physical byte is mapped at two addresses (`apart`), so the code file must not be mapped a second time.
-- CPU, on every core (`features k`): none for sum, trial, gcd; SSE2 for scale, filter; SSE2, CMOV for divisor; POPCNT for popcount; SSE2,
-  AVX512F, AVX512DQ for compactWide, and AVX512VL too for compact32 and compact64. In general SSE2 if RBX, RBP or R12-R15 are used, CMOV for
-  `sel`. With AVX512F the OS must have enabled it: OSXSAVE, and SSE, AVX, opmask, ZMM_Hi256, Hi16_ZMM in XCR0.
+- CPU, on every core (`features k`): none for sum, trial, gcd, scale; SSE2 for filter; SSE2, CMOV for divisor; POPCNT for popcount; SSE2, AVX512F,
+  AVX512DQ for compactWide, and AVX512VL too for compact32 and compact64. With `compileFast`: CMOV, AVX512F for sum; SSE2, CMOV, AVX512F, AVX512DQ for
+  divisor. The loader picks the version. With AVX512F the OS must have enabled it: OSXSAVE, and SSE, AVX, opmask, ZMM_Hi256, Hi16_ZMM in XCR0.
 ## Part A: port onto the published heads
-Base `port-base` = `mc/arm64-compress` eb816660 with `mc/x86-avx512` db3cc609 merged. Of the merge only generated observatory and site
-files conflicted; those of `mc/arm64-compress` are kept and not regenerated. 12 commits on top, then this file.
-- Published content kept: no `.clmul`, no `.prefetch`, `val0`, no `Keep.refl`, `keptLanes`. Outside `lower/` and `DESIGN.md`: the width `W`
-  in 8 `Mach` files, `128` for it in 6 `ArmLower` files, `/port` in `.gitignore`. Commit 8c2168b6 (`Mach`) needs the next one to build `X86Lower`.
-- **Proved** (kernel; `propext`, `Classical.choice`, `Quot.sound` only): the theorems above on the new base; `ArmLower` builds with `W`.
-- **Run, passed**: main build, the CI targets, 1519 jobs, 541 s, largest process 6.4 GiB; `lean-native lint`, 0 findings; x86 package 1214 jobs
-  (slowest module `Instances`, 67 s), ARM package 139 jobs.
-- **Run, passed**: `audit-spec` with 60 s: all of `LeanNative` 8115 of 8115 tight, 0 vacuous, 0 trivial; `X86Lower` 241 of 241. The released
-  turbo-lean (4eeb20d8; CI pins eed12784) has no `--tight` flag: I checked the conditions of the CI job on its JSON (tight = total).
-  A control file with a trivial and a vacuous theorem is rejected.
+**The bundle needs one published commit: `mc/arm64-compress` at 1fedb77b85adda107e65896075a2e90adce3e242.** It contains b6279a77 (#381), #378 and #379; its
+x86-64 files are those of db3cc609, so no merge is needed. 19 commits on top, rebased without conflict from eb816660 + db3cc609, same diff.
+- **Run again on 1fedb77b, passed**: CI targets, 1519 jobs, 283 s; lint, 0 findings; ARM package; x86 package, where the kernel checks that `compile` gives the
+  same bytes; `test/Axioms.lean`; audit without cache: `LeanNative` 8123 of 8123 tight, `X86Lower` 466 of 466; `test/run.sh 101 3000`: 11374 cases, 0 failures.
+- **Not run again**, only on the old base: tamper tests, hardware test, timings. Code and bytes they use are the same. The next lines are from the old base.
+- Published content kept as asked. Outside `lower/` and `DESIGN.md`: the width `W` in 8 `Mach` files, `128` for it in 6 `ArmLower` files, `/port`
+  in `.gitignore`. Commit 9a7d9f99 (`Mach`) needs the next one to build `X86Lower`.
+- **Proved** (kernel; `propext`, `Classical.choice`, `Quot.sound` only): the theorems above; `ArmLower` builds with `W`.
+- **Run, passed**: CI targets, 541 s, largest process 6.4 GiB; lint; both lower packages; `audit-spec`, 60 s limit. The released turbo-lean (4eeb20d8; CI
+  pins eed12784) has no `--tight` flag: I checked the conditions of the CI job on its JSON (tight = total).
 - **Finding, not changed**: the published `ArmLower`, which that CI job does not audit, has trivial `shift_goes` and `bin_goes`, vacuous
   `low_bit` and `laneAt_wide`, and a note that `ArmLower.shift` ignores `op`.
-- **Run, passed**: `test/run.sh 101 3000`: 7372 cases against `K.denote`, 0 failures, 5 of 5 planted faults reported. 1244 of the 3000
-  random programs are refused by `compile`.
-- **Run, passed**: ARM tamper test on this base: 11 programs, 725220 changes, 0 accepted (before the port 9 programs, 427380, 0).
-- **Incomplete**: x86 tamper test on this base: still running, 2 of 10 programs finished, 36210 changes, 0 accepted. Before the port
-  all 10: 625005 changes, 0 accepted.
+- **Run, passed**: `test/run.sh 101 3000`: 7372 cases against `K.denote`, 0 failures, 5 of 5 planted faults reported. ARM tamper test: 11 programs,
+  725220 changes, 0 accepted (before the port 9 programs, 427380, 0). x86 tamper test, all 255 other values of each byte: 10 programs, 625005 changes, 0 accepted.
 - **Not run**: `leanchecker` on this base, `verification/lean-mlir-bridge`, the ARM native tests (no `qemu-aarch64` here).
 ## Part B: the emitted instructions on a processor (HARDWARE.md has commands and limits)
-- **Proved**: `emit_forms`, `compile_forms`: accepted or compiled bytes are instances of the 203 listed forms, one after the other.
-  `flags_defined`: every CMOVcc and Jcc comes after a CMP, or is JE after TEST, with only MOVs between. Same three axioms only;
-  audit of `X86Lower` with these modules 326 of 326 tight, 0 vacuous, 0 trivial; the list and the test use the same `Form.insn`.
-- **Run, passed**: `test/hardware.sh 1 512` on an AMD EPYC 9575F (Zen 5) in a virtual machine: 203 forms, 103936 cases, **0 differences**,
-  no form blocked. All 203 wrong cases reported. Undefined flags are masked only as in the manuals' table and listed for each form.
+- **Proved**: `emit_forms`, `compile_forms`: accepted or compiled bytes are instances of the listed forms, one after the other: 275 with part C,
+  203 in the bundle of part B. `flags_defined`: every CMOVcc and Jcc comes after a CMP, or is JE after TEST, with only MOVs between.
+- `test/hardware.sh 1 512` on an AMD EPYC 9575F (Zen 5) in a virtual machine, on the 275 forms: **passed**:
+  140800 cases, **0 differences**, no form blocked, all 275 wrong cases reported. Undefined flags are masked only as in the manuals' table and listed for each form.
 - **Not run**: any other processor (no Intel), bare metal, lean.ci. A sample is evidence for the model, not a proof about the processor.
+## Part C: speed (DESIGN.md, "Faster code")
+- **Proved**, same three axioms: the general theorem as above, for the new code of `compile`; `compileFast_correct`, `_total`, `_forms`: the same for
+  `compileFast`, which gives loops over 64-bit words AVX-512 vectors of 8 lanes, up to 4 for each variable. Search untrusted, `check` proved.
+- Causes found by measurement and disassembly, and what is done: addresses computed apart (now `base + index * 8 + d`), copies and constants
+  (`tidy`, `emit`), scalar reductions (`widen`), masks in vector registers (`fuse`). No rule is for one benchmark.
+- **The author's own timings, not confirmed by anyone**: medians, EPYC 9575F in a VM, clang 18.1.3 on the LLVM text of the same `K`
+  (compile / compileFast / clang -O3 / clang -O3 -march=native); middle of three runs with no other job of mine; absolute times vary by up to 2.3x
+  - divisor_sum(360): 62 / 66 / 60 / 61 ns; (1000003): 1991 / 296 / 1558 / 248 ns; (1000000000039): 2060 / 217 / 1506 / 140 us
+  - sum_u64, 64 B: 5.4 / 6.3 / 3.2 / 5.3 ns; 512 B: 21.5 / 16.3 / 8.8 / 3.7 ns; 32 KiB: 1250 / 96 / 474 / 77 ns; 512 KiB: 19.3 / 2.26 / 7.7 / 2.16 us
+- **Slower**: `compileFast` against `compile` for few rounds (360; 64 B). `divisor_sum` stays behind clang: `compile` 1.3 to 1.4x
+  clang -O3 (12 multiplications to 11, more moves), `compileFast` 1.2 to 1.6x -march=native (12 to 9, 2 copies to 4); 512 B sum 4.4x (scalar rest).
+- **Run, passed** on this code: x86 package 1234 jobs (slowest module 92 s); ARM package 139 jobs, its instance
+  bytes unchanged; audit: `Mach` 180 of 180 tight, 0 vacuous, 0 trivial in it and in `X86Lower`; `ArmLower` only the four findings of part A.
+- `test/run.sh 101 3000` on this code: **passed**: 11374 cases against `K.denote`, 0 failures, 5 of 5 planted faults reported; of 3000 random
+  programs `compile` refused 1186, of 3000 random loops for `widen` 1771 did not fit in the registers and 1172 ran with vectors.
+- Tamper test on this code, for each byte only the 8 changes of one bit, both `compileFast` programs included: **passed**:
+  12 programs, 32712 changes, 0 accepted.
+- **Not run** on this code: the tamper test with all 255 values, the ARM tamper test (same bytes), and what part A lists.
 ## Missing
-- No spills: more than 12 live words or 15 live vectors gives `none`, as can an unlucky colouring. In a sample
-  of 500 random programs, 169 of 192 refusals had too many live words, 23 an unlucky colouring.
-- `inBounds` stays a hypothesis. No bounds check and no `while_` fuel is compiled.
-- `none` for `alloc`, `Out.buf`, words above 64 bits, more than 6 argument registers, vector mul, shift, min and max, other
-  shuffles, mixed vector lengths. Vectors always need AVX-512: there is no SSE or AVX2 version.
-- The code is not tuned: redundant copies, constants loaded again. Dead vector statements still ask for AVX512F. No object file here.
-- Not regenerated, as asked: observatory, site files, the continuity pin.
+- No spills: more than 12 live words or 15 live vectors gives `none`, as can an unlucky colouring. `inBounds` stays a hypothesis; no check of it is compiled.
+- `none` for `alloc`, `Out.buf`, words above 64 bits, more than 6 argument registers, vector min and max, vector shifts by
+  a variable, other shuffles, mixed vector lengths. Vectors always need AVX-512: there is no SSE or AVX2 version.
+- `widen` takes only innermost loops with step 1 over 64-bit words, with loads but no stores. No object file here. Dead vector
+  statements still ask for AVX512F. Not regenerated, as asked: observatory, site files, the continuity pin.
 ## Commands
-    git fetch <path>/x86-lowering.bundle mc/x86-lowering-speed:mc/x86-lowering-speed    # in a clone that has eb816660 and db3cc609
+    git fetch <path>/x86-lowering.bundle mc/x86-lowering-speed:mc/x86-lowering-speed    # in a clone that has 1fedb77b
     git checkout mc/x86-lowering-speed; cd verification/machine-code/x86-64; ./fetch.sh; cd lower
-    lake build; lake env lean test/Axioms.lean      # all theorems
-    lake env lean -j 8 --run test/Tamper.lean
-    test/hardware.sh 1 512                          # part B, 13 min, one thread
+    lake build; lake env lean test/Axioms.lean; lake env lean -j 8 --run test/Tamper.lean    # or with `bits` at the end
+    test/hardware.sh 1 512                          # part B, 16 min, one thread
     test/run.sh 101 3000; test/time.sh              # need clang, the first also AVX-512

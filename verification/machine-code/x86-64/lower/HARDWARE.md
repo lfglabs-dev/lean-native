@@ -3,24 +3,24 @@
 The theorem is about the CPU model. This test compares the model with a processor, for every instruction that the compiler can emit.
 
 ## Which instructions
-`X86Lower/Forms.lean` has a finite list, `forms`, of 203 forms. A form fixes the operation, the width, the condition and the kind of
+`X86Lower/Forms.lean` has a finite list, `forms`, of 275 forms. A form fixes the operation, the width, the condition and the kind of
 operands; registers, constants and displacements vary within `Form.ok`. Proved in `X86Lower/FormsProof.lean`:
 ```lean
 theorem compile_forms {k : K} {bytes : List Byte} (h : compile k = some bytes) :
     ∃ is : Items, bytes = is.flatMap (·.bytes) ∧ ∀ i ∈ is, i.bytes ≠ [] ∧ Listed i
 ```
 So the bytes of any compiled program are one listed instruction after the other. The test builds its cases from the same `Form.insn`, and
-`emit_forms` says the same for any bytes that `check` accepts.
+`emit_forms` says the same for any bytes that `check` accepts, and `compileFast_forms` for `compileFast`.
 
 ## How to run
 It needs Linux on x86-64 with POPCNT and AVX-512 F, DQ and VL, clang (or `CC=gcc`), the right to trace a child process, and about one CPU:
 
     cd verification/machine-code/x86-64; ./fetch.sh; cd lower
     lake build                       # the proofs, `emit_forms` among them
-    test/hardware.sh 1 512           # SEED, CASES PER FORM; 13 minutes on the author's machine, one thread
+    test/hardware.sh 1 512           # SEED, CASES PER FORM; 16 minutes on the author's machine, one thread
     test/hardware.sh 2 512           # other random cases
 
-The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 203 wrong cases (below) are
+The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 275 wrong cases (below) are
 reported. Exit code 2: the test could not run. The output has one line for each form. A form with a difference is **blocked**: the test
 prints bytes, expected and actual values, and masks nothing.
 
@@ -30,6 +30,7 @@ the same bytes, one instruction alone in a traced child process (`PTRACE_SINGLES
 - Set and compared in full: 16 general registers with RSP, RIP, CF PF AF ZF SF OF DF and the other bits of RFLAGS except TF and RF, 32
   registers of 512 bits, 8 mask registers. Compared as well: MXCSR, segment registers, FS and GS base, the signal.
 - Memory: two areas of four pages. 192 bytes around the access are random and compared; the rest is compared with a fixed pattern.
+- Addresses `base + displacement` and `base + index * 1, 2, 4, 8 + displacement`.
 - Operands: all 225 pairs of registers, all immediate shift counts, all VALIGND counts, all 128 values of the status flags and DF, then
   random ones. Values: 0, 1, -1, the ends of 8, 16, 32 and 64 bits, single bits, random; lanes of two vectors are often equal or differ in one
   bit. Constants and displacements at the ends of 8 and 32 bits. Data unaligned, across cache lines and pages, at low and high addresses,
@@ -56,7 +57,7 @@ statement: the model lets an undefined flag have any value, and `compile_correct
 
 ## Wrong cases
 `test/Hardware.lean SEED 1 wrong` makes one wrong case for each form: another value in a register, RSP, RIP, a flag, a mask register, each part of
-a vector, memory, the signal, or, for the memory forms, the bytes at another place. The harness has to report all 203.
+a vector, memory, the signal, or, for the memory forms, the bytes at another place. The harness has to report all 275.
 
 ## Not covered
 - Accesses that fault, page tables, other cores, interrupts, self-modifying code, and the order of memory accesses; one instruction at a time.
