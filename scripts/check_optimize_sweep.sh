@@ -23,13 +23,16 @@ stage1=$out/${stem}Optimized.lean
 stage2=$out/certs/Certs/${stem}Cert.lean
 
 fail() { echo "::error::$stem: $*" >&2; exit 1; }
-check() { jq -e "$1" "$receipts" >/dev/null || fail "receipt check failed: $1"; }
+check() { jq -e --arg src "$src" "$1" "$receipts" >/dev/null || fail "receipt check failed: $1"; }
 
 rm -f "$receipts"
 status=0
 "$lean_native" optimize "$src" --out-dir "$out" --runs 11 || status=$?
 [[ -f $receipts ]] || fail "no receipt (optimize exited $status)"
+# `jq` runs each check once per value in the file and reports the last result.
+jq -se 'length == 1 and (.[0] | type == "object")' "$receipts" >/dev/null || fail "receipt is not one JSON object"
 jq -c 'del(.cones)' "$receipts"
+check '.source_file == $src'
 
 # `== true` and `== false` throughout: in jq every other value except null counts as true.
 check '.runs == 11 and .gate_runs_ok == true and .error_count == 0 and .work_units_matched == true and .digests_matched == true'
@@ -71,7 +74,8 @@ else
   [[ $status == 1 ]] || fail "gate refused but optimize exited $status"
   check '.certified_cone_count == 0 and .certs_emitted == false and .dag_landed_count == 0
     and all(.cones[]; .dag_landed == false)
-    and (.gate_reason | test("^ab_gain_permille (= 0|[0-9]+ < 2 \\* aa_spread_permille [0-9]+)$"))'
+    and .gate_reason == (if .ab_gain_permille == 0 then "ab_gain_permille = 0"
+      else "ab_gain_permille \(.ab_gain_permille) < 2 * aa_spread_permille \(.aa_spread_permille)" end)'
   # Everything `optimizeArtifactPaths` names except the receipt.
   for file in "$stage1" "$stage2" "$out/certs/Certs.lean" "$out/certs/lakefile.lean" "$out/certs/lean-toolchain"; do
     [[ ! -e $file && ! -L $file ]] || fail "refused but wrote $file"
