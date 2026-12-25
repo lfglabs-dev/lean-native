@@ -15,7 +15,7 @@ def pageGcd (v : View) : Nat := v.loads.foldr (fun s g => Nat.gcd s.align g) 0
 def apart (A v n a len : Nat) : Bool := a + len ≤ down A v || up A (v + n) ≤ a
 
 /-- The place in the file of `n` bytes at address `a`, if one read-only executable segment holds them, on pages that belong
-to this segment alone, and nothing writes there. -/
+to this segment alone, nothing writes there, and no other segment maps the same pages of the file. -/
 def quiet (v : View) (a n : Nat) : Read Nat := do
   let A := pageGcd v
   need (0 < A && 0 < n) "no segments, or an empty range"
@@ -28,9 +28,12 @@ def quiet (v : View) (a n : Nat) : Read Nat := do
   need s.x "the range is not executable"
   need ((List.range v.loads.length).all fun j => j = i || (v.loads[j]?).all fun t => apart A t.vaddr t.memsz a n)
     "a second segment is on the pages of the range"
+  let o := s.off + (a - s.vaddr)
+  need ((List.range v.loads.length).all fun j => j = i || (v.loads[j]?).all fun t => apart A t.off t.filesz o n)
+    "a second segment maps the same page of the file (link with -z separate-loadable-segments or -z separate-code)"
   need (v.relro.all fun q => apart A q.1 q.2 a n) "RELRO touches the range"
   need (v.writes.all fun q => a + n ≤ q.1 || q.1 + q.2 ≤ a) "a relocation touches the range"
-  return s.off + (a - s.vaddr)
+  return o
 
 def sameBytes (f : ByteArray) (o : Nat) (code : ByteArray) : Bool :=
   (List.range code.size).all fun i => byteAt f (o + i) = byteAt code i

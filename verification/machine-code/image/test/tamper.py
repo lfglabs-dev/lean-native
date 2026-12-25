@@ -79,6 +79,9 @@ class Elf:
         return b
 
 
+TWICE = 'a second segment maps the same page of the file'
+
+
 def tamper(arch, prog, kind, name, every):
     d = DIR / arch
     args = name, d / f'{name}.bin', [d / f'user-{kind}.o']
@@ -125,6 +128,24 @@ def tamper(arch, prog, kind, name, every):
             for at, size in (page, align), (page - align, 2 * align):  # both hold the page of the kernel
                 go('segment moved', 'overlapping|on the pages|no segment', ('Q', p + 16, at + o % align), ('Q', p + 32, 1),
                    ('Q', p + 40, size))
+    # a second mapping of the file page that holds the kernel, at another address
+    first, last = off // align * align, (off + len(code) - 1) // align * align
+    top = max(get(b, 'Q', p + 16) + get(b, 'Q', p + 40) for p in loads) // align * align + align
+    for p in loads:
+        if p != text:
+            v = get(b, 'Q', p + 16)
+            for flags in (4, 5, 6):  # read-only, code, writable
+                for o, n in ((first, 1), (last, 1), (last + align - 1, 1), (first, last + align - first)):
+                    if p == loads[-1]:  # moved behind the program, so that only the file pages meet
+                        # with a dynamic section the moved segment can also hold a table of the loader
+                        go('second mapping', TWICE + ('|a table lies' if e.segments(2) else ''), ('I', p + 4, flags), ('Q', p + 8, o), ('Q', p + 16, top + o % align), ('Q', p + 32, n),
+                           ('Q', p + 40, n))
+            o = get(b, 'Q', p + 8)
+            if o <= off:
+                go('second mapping', TWICE + '|overlapping', ('Q', p + 32, off + 1 - o), ('Q', p + 40, max(off + 1 - o, get(b, 'Q', p + 40))))
+    p = loads[-1]
+    if p != text and last + align < len(b) and not e.segments(2) and not e.segments(0x6474e552):
+        go('second mapping, but of the next page', None, ('Q', p + 8, last + align), ('Q', p + 16, top), ('Q', p + 32, 1), ('Q', p + 40, 1))
     before = loads[loads.index(text) - 1]
     tv = get(b, 'Q', text + 16)
     if loads.index(text):
@@ -195,12 +216,15 @@ def tamper(arch, prog, kind, name, every):
         expect(f'{tag}: truncated', 'refused', b[:len(b) * i // 64], *args)
 
 
-def linked(arch, what, reason, user, flags, kernels, extra=(), name='sum_u64', callers=None):
+SEPARATE = ['-Wl,-z,separate-loadable-segments']
+
+
+def linked(arch, what, reason, user, flags, kernels, extra=(), name='sum_u64', callers=None, layout=SEPARATE):
     """Real links that must be refused (or accepted)."""
     out = Path(tempfile.mkdtemp(dir=TMP)) / 'a.out'
     d = DIR / arch
     objs = [d / 'main-pie.o', user, *extra, kernels]
-    subprocess.run([CC, f'--target={arch}-linux-gnu', '-nostdlib', '-fuse-ld=lld', *flags, *objs, '-o', out], check=True)
+    subprocess.run([CC, f'--target={arch}-linux-gnu', '-nostdlib', '-fuse-ld=lld', *layout, *flags, *objs, '-o', out], check=True)
     expect(f'{arch}: {what}', reason, out.read_bytes(), name, d / f'{name}.bin', callers or [user])
     return out
 
@@ -212,20 +236,20 @@ def compiled(arch, text, *flags):
     return d / 'a.o'
 
 
-CALL = 'unsigned long sum_u64(const void *, unsigned long); void compact_u32(void);\n'
-REST = 'unsigned long kept(void) { compact_u32(); return 0; }\n'
 TOTAL = 'unsigned long total(const void *p, unsigned long n) { return sum_u64(p, n) + 1; }\n'
 
-for arch in 'aarch64', 'x86_64':
+for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
     d = DIR / arch
+    CALL = f'unsigned long sum_u64(const void *, unsigned long); void {second}(void);\n'
+    REST = f'unsigned long kept(void) {{ {second}(); return 0; }}\n'
     for prog in 'exec', 'pie', 'libc-lld-exec', 'libc-lld-pie', 'libc-bfd-exec', 'libc-bfd-pie':
         if (d / prog).exists():
-            for name in 'sum_u64', 'compact_u32':
+            for name in 'sum_u64', second:
                 tamper(arch, prog, prog[-4:].strip('-'), name, name == 'sum_u64' and prog == 'pie')
     user, kernels = d / 'user-pie.o', d / 'kernels.o'
     e = Elf(kernels.read_bytes())
     visible, weak = TMP / f'visible-{arch}.o', TMP / f'weak-{arch}.o'
-    visible.write_bytes(e.put(*(('B', e.symbol(n) + 5, 0) for n in ('sum_u64', 'compact_u32'))))
+    visible.write_bytes(e.put(*(('B', e.symbol(n) + 5, 0) for n in ('sum_u64', second))))
     weak.write_bytes(e.put(('B', e.symbol('sum_u64') + 4, 0x22), ('B', e.symbol('sum_u64') + 5, 0)))
     pie, no_plt = ['-static-pie'], 'no direct call'
     linked(arch, 'gc-sections, icf', None, user, pie + ['-Wl,--gc-sections', '-Wl,--icf=all'], kernels)
@@ -240,6 +264,7 @@ for arch in 'aarch64', 'x86_64':
             ('last bit of the map', 'a relocation touches', ('Q', at, addr - 8 * 63), ('Q', at + 8, 1 << 63 | 1)),
             ('map first', 'starts with a bit map', ('Q', at, 3))):
         expect(f'{arch}: packed relocations, {what}', reason, e.put(*edits), *args)
+    linked(arch, 'segments that share a page of the file', TWICE, user, pie, kernels, layout=[])
     linked(arch, 'exported', 'dynamic symbol', user, ['-pie', '-Wl,-E'], visible)
     linked(arch, 'shared library, call through the PLT', 'refused', user, ['-shared', '-Wl,-z,lazy'], visible)
     linked(arch, 'weak kernel', 'weak', user, pie, weak)

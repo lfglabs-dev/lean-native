@@ -7,7 +7,7 @@ lean -c "$o/main.c" test/lean_main.lean
 leanc -c -O2 test/lean_stub.c -o "$o/stub.o"
 leanc -c "$o/main.c" -o "$o/main.o"
 for l in "" -no-pie; do
-  leanc $l "$o/main.o" "$o/stub.o" "$d/kernels.o" -o "$o/prog"
+  leanc $l -Wl,-z,separate-loadable-segments "$o/main.o" "$o/stub.o" "$d/kernels.o" -o "$o/prog"
   [ "$("$o/prog")" = 30 ] || { echo "wrong result"; exit 1; }
   $image check "$o/prog" sum_u64 "$d/sum_u64.bin" "$o/stub.o"
 done

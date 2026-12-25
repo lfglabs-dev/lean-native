@@ -8,11 +8,12 @@ CPU model) and `../arm64/installed` (joins it with `compile_correct`). `vendor/`
   alignment, no relocations, non-executable stack note. No assembly text, C or LLVM for these bytes.
 - **Checker** `Image/Check.lean`, pure and total, on the bytes of the final file. `check` accepts only if the symbol is there
   exactly once, not weak, not IFUNC, not exported; the proved bytes lie at its address, aligned 16, in a segment that is
-  readable, executable and not writable; no other segment, RELRO or relocation touches these pages or bytes; and every use of
+  readable, executable and not writable; no other segment, RELRO or relocation touches these pages or bytes; no other
+  segment maps the same page of the file; and every use of
   the symbol in the caller objects is a direct call that reaches this address in the final file. Unknown things are refused.
 - **`check_sound`** `Image/Proof.lean`: if `check` accepts, then for every page size 2^k ≥ 4096 that divides the segment alignments,
   every load base allowed by it (0 for non-PIE) and every memory `m` with `Loaded`: the bytes at base + address are the
-  proved bytes, readable, executable, not writable, and each checked call goes there.
+  proved bytes, readable, executable, not writable, no other address shows the same physical bytes, and each checked call goes there.
 - **`loaded_exists`**: `Loaded` can be met for every file whose view is accepted, so `check_sound` is not empty for lack of a memory.
 - **`call_correct`** `../arm64/installed`: `compile k = some bytes`, accepted file, loaded memory, `inBounds`, and pc at a checked
   call: the model branches to the kernel and, if arguments and buffer are in place, returns with `K.denote k xs` (`After`).
@@ -26,15 +27,26 @@ From a fresh clone of the bundle (clang and lld 18.1.3, GNU ld, qemu 10.0.13; 16
 | build `image` / `arm64/lower` / `installed` | 7 s, 0.5 GB / 1 min 51 s, 2.8 GB / 6 s, 0.8 GB |
 | axioms of `check_sound`, `loaded_exists`, `call_correct` | propext, Classical.choice, Quot.sound |
 | leanchecker, 6 modules `Image.*` and `Installed.Call` | exit 0, exit 0 |
-| `test/link.sh`: AArch64 non-PIE and static PIE under qemu; x86-64 the same, and with libc by lld and GNU ld, native | 8 programs, u64 sum and u32 compaction, 23 cases each, 0 failures |
+| `test/link.sh`: AArch64 non-PIE and static PIE under qemu; x86-64 the same, and with libc by lld and GNU ld, native | 8 programs, u64 sum and u32 compaction (x86-64: the proved step in a C loop), 23 cases each, 0 failures |
 | `image check` on both kernels of these programs | 16 of 16 accepted |
 | `test/lean.sh`: a Lean program linked by `leanc`, PIE and non-PIE, with the proved x86-64 sum | right result, accepted |
-| `test/tamper.py` | 32024 programs, 0 wrong answers, 53 s |
+| `test/tamper.py` | 29332 programs, 0 wrong answers |
 
-The tamper test changes every kernel byte (28776 programs), permissions, symbol, relocations (also RELR), RELRO, segments, calls and
-headers, cuts files, and links with an exported, weak, duplicate or stripped symbol, `--wrap`, a shared library and `-N`.
+The tamper test changes every kernel byte (25878 programs), permissions, symbol, relocations (also RELR), RELRO, segments, a second mapping of
+the kernel's file page (208 programs), calls and headers, cuts files, and links with an exported, weak, duplicate or stripped symbol, `--wrap`, a shared library and `-N`.
 A few changes are harmless and must stay accepted; the test checks this too.
-Also tried by hand: zig 0.14.1 programs for AArch64 with musl (run under qemu) and glibc (accepted, not run).
+Tried by hand before the rule on file pages: zig 0.14.1 programs for AArch64 with musl (run under qemu) and glibc (accepted, not run).
+
+## One physical byte at two addresses
+Segments that are neighbours in the file often share a page of it; then this page is mapped twice, privately. The first store
+gives the writer its own copy, so the kernel's bytes never change, but before it both addresses show one physical page. The
+assumption `Apart` of the x86-64 proofs (no physical byte at two addresses) is therefore false for such files, although
+harmless. Decision: `check` **refuses** them, and `check_sound` proves the part of `Apart` that concerns the code (`Installed.alone`), from
+`Loaded.shared`. Programs must be linked with `-z separate-loadable-segments` (lld) or `-z separate-code` (GNU ld); lld's default layout
+is refused if the kernel's page is shared. Still to be assumed by the x86-64 lowering: buffers and stack have physical pages of
+their own (true once they are writable in the page table), and nobody maps the program file again (`mmap` of `/proc/self/exe`).
+Two read-only pages can still show one physical byte, so full `Apart` over all addresses is not true of Linux; it should be
+asked only of the bytes that are written and those that must not change.
 
 ## Trusted
 - `Image/Loader.lean` as a description of the Linux loader, dynamic linker and OS: what PT_LOAD puts where, with which permissions;
@@ -51,8 +63,9 @@ Every relocation against the kernel's name in the caller objects must be a direc
 excludes PLT, GOT, interposition, `--wrap`, taken addresses. Calls from objects not given to `check` are **not** checked.
 
 ## Limits
-- x86-64: the theorem ends at `Installed`; there is no join with a processor model. The proved x86-64 bytes are those of the sum (from
-  `origin/main`). **No proved x86-64 compaction exists**: the test uses clang's code for it, marked as unproved test data.
+- x86-64: the theorem ends at `Installed`; there is no join with a processor model. The proved x86-64 bytes are those of the sum (`origin/main`)
+  and of one compaction step of 16 words (`Kernels.Compact.code`, `origin/mc/x86-avx512`). The loop around the step is C test code; **a whole proved
+  x86-64 compaction does not exist**. These tests need AVX-512 to run.
 - Refused although harmless: stripped files, `--emit-relocs`, two calling functions with one name. LTO callers cannot be checked.
 - A hidden weak kernel symbol becomes local when linked and is then accepted; the final file shows no difference.
 - Unknown segment, section or relocation types of other toolchains are refused until someone adds them. Only ELF, only 64-bit little-endian.

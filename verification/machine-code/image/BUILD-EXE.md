@@ -12,6 +12,7 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    and proves it by `decide +kernel`, as `Instances.lean` does.
 2. **Build options.** `--lto=thin` must be off for the wrapper: `check` reads its object, and bitcode is no object. The program
    must not be stripped before the check (afterwards the bytes may be compared again without symbols, not yet written).
+   The linker needs `-z separate-loadable-segments`, so that no other segment maps the kernel's page of the file.
    `--emit-relocs` and `-fno-plt` on x86-64 are refused. The kernel symbol needs a fresh name (`unusedSym` exists).
 3. **Wrapper and calling convention.** `Before` speaks about x0 to x7 at the first instruction; `BorrowedView.guard_sound`
    speaks about the arguments of an LLVM call. Between them stands clang, for the wrapper only. It is trusted, or the wrapper

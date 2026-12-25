@@ -4,7 +4,8 @@ import Image.Check
 # What acceptance means
 
 `check_sound`: in every memory that the loader may make from an accepted file, the proved bytes lie at the address of the
-kernel, readable, executable and not writable, and every call in the callers' objects is a branch to that address.
+kernel, readable, executable and not writable, no other address shows the same physical bytes, and every call in the
+callers' objects is a branch to that address.
 `loaded_exists`: such a memory exists for every accepted file, page size and load address.
 -/
 
@@ -67,6 +68,7 @@ structure Present (f : ByteArray) (m : Memory) (o a n : Nat) : Prop where
   fits : a + n ≤ 2 ^ 64
   bytes : ∀ i < n, byteAt f (o + i) = some (m.byte (a + i))
   perms : ∀ i < n, m.r (a + i) = true ∧ m.w (a + i) = false ∧ m.x (a + i) = true
+  alone : ∀ i < n, ∀ c, m.phys c = m.phys (a + i) → c = a + i
 
 theorem quiet_sound {P : Nat} {f : ByteArray} {v : View} {b : Nat} {m : Memory} (hl : Loaded P f v b m) {a n o : Nat}
     (h : quiet v a n = .ok o) : Present f m o (b + a) n := by
@@ -82,7 +84,7 @@ theorem quiet_sound {P : Nat} {f : ByteArray} {v : View} {b : Nat} {m : Memory} 
   rename_i s hs
   simp only [need_ok, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range, Bool.or_eq_true,
     Bool.not_eq_true'] at h h0
-  obtain ⟨⟨h1, h2⟩, hm, hr, hw, hx, hal, hre, hwr, ho⟩ := h
+  obtain ⟨⟨h1, h2⟩, hm, hr, hw, hx, hal, hfile, hre, hwr, ho⟩ := h
   have ho : s.off + (a - s.vaddr) = o := by simpa [pure, Except.pure] using ho
   have hP : P ∣ pageGcd v := dvd_pageGcd hl.aligned
   have hq : ∀ k < n, Quiet P v i s (a + k) := fun k hk =>
@@ -98,7 +100,7 @@ theorem quiet_sound {P : Nat} {f : ByteArray} {v : View} {b : Nat} {m : Memory} 
           exact apart_sound hP h0.1 (by simpa using h) (by omega) (by omega)
       relro := fun q hq => apart_sound hP h0.1 (hre q hq) (by omega) (by omega)
       writes := fun q hq => by have := hwr q hq; omega }
-  refine ⟨?_, fun k hk => ?_, fun k hk => ?_⟩
+  refine ⟨?_, fun k hk => ?_, fun k hk => ?_, fun k hk c hc => ?_⟩
   · have := hl.fits s (List.mem_of_getElem? hs)
     omega
   · have := hl.bytes i s _ (hq k hk)
@@ -108,6 +110,17 @@ theorem quiet_sound {P : Nat} {f : ByteArray} {v : View} {b : Nat} {m : Memory} 
   · have := hl.perms i s _ (hq k hk)
     rw [Nat.add_assoc b, this.1, this.2.1, this.2.2]
     exact ⟨hr, hw, hx⟩
+  · rw [Nat.add_assoc b] at hc ⊢
+    obtain h | ⟨t, ht, c', rfl, hs1, hs2⟩ := hl.shared i s _ c (hq k hk) hc
+    · exact h
+    obtain ⟨j, ht⟩ := List.getElem?_of_mem ht
+    by_cases e : j = i
+    · rw [e, hs, Option.some.injEq] at ht
+      subst ht; omega
+    · rcases hfile j (List.getElem?_eq_some_iff.1 ht).1 with h | h
+      · exact absurd h e
+      · rw [ht] at h
+        exact absurd hs1 (apart_sound hP h0.1 (by simpa using h) (by omega) (by omega))
 
 theorem quiet_pos {v : View} {a n o : Nat} (h : quiet v a n = .ok o) : 0 < n := by
   unfold quiet at h
@@ -169,6 +182,8 @@ structure Installed (k : Machine) (code : ByteArray) (m : Memory) (a : Nat) (sit
   fits : a + code.size ≤ 2 ^ 64
   bytes : ∀ i (h : i < code.size), m.byte (a + i) = code[i]
   perms : ∀ i < code.size, m.r (a + i) = true ∧ m.w (a + i) = false ∧ m.x (a + i) = true
+  /-- No other address shows these physical bytes: a store to another address does not reach them. -/
+  alone : ∀ i < code.size, ∀ c, m.phys c = m.phys (a + i) → c = a + i
   calls : ∀ s ∈ sites, Reaches k m s a
 
 theorem check_ok {f name code : ByteArray} {callers : List ByteArray} {r : Report}
@@ -184,7 +199,7 @@ theorem check_ok {f name code : ByteArray} {callers : List ByteArray} {r : Repor
 
 /-- **The checker is right.** If `check` accepts the bytes of a linked file, then in every memory that the loader may make
 from it (`Loaded`), at every load address `b`, the proved bytes lie at the address of the kernel, readable, executable and
-not writable, and every call that the checker followed is a branch to this address. The linker is not trusted. -/
+not writable, no other address shows the same physical bytes, and every call that the checker followed is a branch to this address. The linker is not trusted. -/
 theorem check_sound {f name code : ByteArray} {callers : List ByteArray} {r : Report}
     (h : check f name code callers = .ok r) :
     view f = .ok r.view ∧ r.sites ≠ [] ∧ ∀ {P b : Nat} {m : Memory}, Loaded P f r.view b m →
@@ -192,7 +207,7 @@ theorem check_sound {f name code : ByteArray} {callers : List ByteArray} {r : Re
   obtain ⟨hv, ha, ⟨o, ho, hb⟩, hn, hs⟩ := check_ok h
   refine ⟨hv, hn, fun {P b m} hl => ?_⟩
   have hp := quiet_sound hl ho
-  refine ⟨?_, hp.fits, fun i hi => ?_, hp.perms, ?_⟩
+  refine ⟨?_, hp.fits, fun i hi => ?_, hp.perms, hp.alone, ?_⟩
   · have := base_mod hl; omega
   · have h1 := hp.bytes i hi
     have h2 := List.all_eq_true.1 hb i (List.mem_range.2 hi)
@@ -247,7 +262,8 @@ theorem loaded_exists {f : ByteArray} {v : View} (h : view f = .ok v) {P b : Nat
     obtain ⟨j, q'⟩ := e.choose_spec
     exact congrArg some (one j _ i s a (by simpa using q') q)
   refine ⟨⟨fun x => ((seg x).bind fun s => byteAt f (s.off + (x - b - s.vaddr))).getD 0, fun x => (seg x).any Seg.r,
-    fun x => (seg x).any Seg.w, fun x => (seg x).any Seg.x⟩, page, aligned, base, fixed, fits, ?_, ?_⟩
+    fun x => (seg x).any Seg.w, fun x => (seg x).any Seg.x, id⟩,
+    page, aligned, base, fixed, fits, ?_, ?_, fun _ _ _ _ _ h => .inl h⟩
   · intro i s a q
     have := (good i s a q).1
     simp [hseg i s a q, byteAt, this]

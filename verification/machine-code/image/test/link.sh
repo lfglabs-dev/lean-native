@@ -8,23 +8,24 @@ dir=$1; image=.lake/build/bin/image; cc=${CC:-clang}; qemu=${QEMU:-qemu-aarch64}
 mkdir -p "$dir/aarch64" "$dir/x86_64"; dir=$(cd "$dir" && pwd)
 (cd ../arm64/lower && lake env lean --run test/Bytes.lean "$dir")
 mv "$dir/sum_u64.bin" "$dir/compact_u32.bin" "$dir/aarch64/"
-# x86-64: the proved sum is `Kernels.Sum.code` of ../x86-64 (origin/main); compaction is unproved test data.
-python3 -I -c 'import sys; open(sys.argv[2], "wb").write(bytes.fromhex(open(sys.argv[1]).read()))' \
-  test/sum_x86_64.hex "$dir/x86_64/sum_u64.bin"
-$cc --target=x86_64-linux-gnu -O2 -fno-vectorize -fno-slp-vectorize -fcf-protection=none -ffreestanding \
-  -c test/compact.c -o "$dir/x86_64/compact.o"
-objcopy -O binary -j .text "$dir/x86_64/compact.o" "$dir/x86_64/compact_u32.bin"
+# x86-64: the proved `Kernels.Sum.code` (origin/main) and `Kernels.Compact.code` (origin/mc/x86-avx512) of ../x86-64.
+for k in sum compact_step; do n=$k; [ $k = sum ] && n=sum_u64
+  python3 -I -c 'import sys; open(sys.argv[2], "wb").write(bytes.fromhex(open(sys.argv[1]).read()))' \
+    test/${k}_x86_64.hex "$dir/x86_64/$n.bin"
+done
+grep -qw avx512f /proc/cpuinfo && avx=1 || { avx=; echo "x86_64 programs are linked but not run: no AVX-512"; }
 for arch in aarch64 x86_64; do
   d=$dir/$arch
-  $image object $arch "$d/kernels.o" sum_u64="$d/sum_u64.bin" compact_u32="$d/compact_u32.bin"
-  [ $arch = aarch64 ] && run=$qemu || run=
+  [ $arch = aarch64 ] && { run=$qemu; c2=compact_u32; } || { run=; c2=compact_step; }
+  $image object $arch "$d/kernels.o" sum_u64="$d/sum_u64.bin" $c2="$d/$c2.bin"
   for kind in exec pie; do
     [ $kind = pie ] && c=-fPIE l="-static-pie" t=DYN || c=-fno-pie l=-static t=EXEC
     for s in user main; do
       $cc --target=$arch-linux-gnu -O1 -ffreestanding -fno-stack-protector $c -I"$dir" -c test/$s.c -o "$d/$s-$kind.o"
     done
-    $cc --target=$arch-linux-gnu -nostdlib -fuse-ld=lld $l "$d/main-$kind.o" "$d/user-$kind.o" "$d/kernels.o" -o "$d/$kind"
+    $cc --target=$arch-linux-gnu -nostdlib -fuse-ld=lld -Wl,-z,separate-loadable-segments $l "$d/main-$kind.o" "$d/user-$kind.o" "$d/kernels.o" -o "$d/$kind"
     readelf -h "$d/$kind" | grep -q "Type: *$t " || { echo "$arch $kind: wrong file type"; exit 1; }
+    [ $arch = x86_64 ] && [ -z "$avx" ] && continue
     $run "$d/$kind"
     echo "$arch $kind: 23 cases, 0 failures"
   done
@@ -35,7 +36,8 @@ if [ "$(uname -m)" = x86_64 ]; then
   for ld in lld bfd; do for kind in exec pie; do
     [ $kind = pie ] && c=-fPIE l=-pie || c=-fno-pie l=-no-pie
     $cc -DLIBC -O1 $c -I"$dir" -c test/main.c -o "$d/main-libc-$kind.o"
-    $cc $l -fuse-ld=$ld "$d/main-libc-$kind.o" "$d/user-$kind.o" "$d/kernels.o" -o "$d/libc-$ld-$kind"
-    echo "x86_64 libc $ld $kind: $("$d/libc-$ld-$kind")"
+    [ $ld = lld ] && z=separate-loadable-segments || z=separate-code
+    $cc $l -fuse-ld=$ld -Wl,-z,$z "$d/main-libc-$kind.o" "$d/user-$kind.o" "$d/kernels.o" -o "$d/libc-$ld-$kind"
+    [ -z "$avx" ] || echo "x86_64 libc $ld $kind: $("$d/libc-$ld-$kind")"
   done; done
 fi
