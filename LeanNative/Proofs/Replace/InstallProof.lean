@@ -29,7 +29,8 @@ theorem find_installed {f : String} {k : K} {post : List Decl} : ∀ {pre : List
     have h' := List.forall_mem_cons.mp h
     simp [h'.1, find_installed (post := post) (k := k) h'.2]
 
-/-- What an accepted module promises: it is the old one but for `f`, and every call of `f` returns the value of `k`. -/
+/-- What an accepted module promises: it is the old one but for `f`, and every call of `f` that passes one word for each
+    parameter returns the value of `k`. It says nothing about a caller that passes something else. -/
 theorem install_ok {m m' : Module} {f : String} {k : K} (h : install m f k = some m') :
     Installed m f k m' ∧ ∀ P : ProgEnv, P.decls = m'.decls → CallOK P f k := by
   unfold install at h
@@ -70,8 +71,8 @@ theorem apply_curry : ∀ (ts : List Ty) (g : List Val → UInt64) (xs : List UI
   | .u64 :: ts, g, x :: xs, h, l => apply_curry ts _ xs (by simpa using h) (by simpa using l)
   | .arr64 :: _, _, _, h, _ | .bytes :: _, _, _, h, _ => by simp at h
 
-/-- If the source function is `K.denote k`, every call of `f` in the module that `install` returned gives the value of the
-    source function for the arguments in their order, in an unchanged heap. -/
+/-- If the source function is `K.denote k`, every call of `f` with one word for each parameter, in the module that `install`
+    returned, gives the value of the source function for the arguments in their order, in an unchanged heap. -/
 theorem install_source {m m' : Module} {f : String} {k : K} (h : install m f k = some m') {g : Fn k.params}
     (accepted : g = K.denote k) {P : ProgEnv} (hP : P.decls = m'.decls) {env jps heap vars} {xs : List UInt64} {dst rest Q}
     (sc : k.scalar = true) (len : xs.length = k.params.length) (args : vars.mapM env.lookup? = some (xs.map word))

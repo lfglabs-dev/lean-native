@@ -3,7 +3,11 @@ import LeanNative.Transform.ParCheck
 /-! # `install`: one declaration of a module becomes `lower f k`
 
 It runs after the optimizer, so what goes to `LLVMLower` is the declaration `lower_ok` is about. What it promises is
-`install_ok` in `Proofs/Replace/InstallProof`, where `install_some` says that it refuses no correct input. -/
+`install_ok` in `Proofs/Replace/InstallProof`, where `install_some` says that it refuses no correct input.
+
+It checks the declaration, not the callers: that they pass one word for each parameter is checked by `assembleModule`.
+A module does not show stock C code, its initializers and export aliases; whoever uses `install` has to keep `f` out of
+those, and has to choose an `f` that is not the name of a runtime function. -/
 
 namespace LeanNative.Replace
 open LeanNative.IR LeanNative.IR.LNIR0
@@ -11,8 +15,9 @@ open LeanNative.IR LeanNative.IR.LNIR0
 /-- Types and borrow marks of the parameters of a kernel over words. -/
 def K.wordParams (k : K) : List (LNIRType × Bool) := k.params.map fun _ => (i64, false)
 
-/-- Nothing but a call can reach `f`: no code takes its address and no constant reader names it. A closure would pass
-    boxed arguments. -/
+/-- No code of the module takes the address of `f`, and no constant reader names it: a closure would pass boxed arguments.
+    A closure of the boxed wrapper of `f` is allowed, because the wrapper calls `f` with words. The text of a constant reader
+    is compared word by word, not as a C compiler reads it; ingestion writes that text. -/
 def callsOnly (f : String) (m : Module) : Bool :=
   (m.decls.all fun d => !(ThreadRules.takenAddrs d.body).contains f) &&
     m.constReads.all fun r => !(r.1 :: (ThreadRules.cWords r.2.1 ++ ThreadRules.cWords r.2.2)).contains f

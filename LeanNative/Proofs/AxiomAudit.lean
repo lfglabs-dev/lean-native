@@ -200,6 +200,7 @@ import LeanNative.Proofs.Par.LL.Check
 import LeanNative.Proofs.Par.Adler
 import LeanNative.Proofs.Par.MarkFold
 import LeanNative.Proofs.Replace.InstallProof
+import LeanNative.Transform.Replace.Decode
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -2714,6 +2715,8 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.install_source
   , ``LeanNative.Replace.sample_run
   , ``LeanNative.Replace.sample_refused
+  , ``LeanNative.Replace.decode_encode
+  , ``LeanNative.Replace.encode_decode
   ]
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
