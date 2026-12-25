@@ -143,9 +143,21 @@ theorem quot_flow {a b : Opd Nat} : Flow (quot a b) := by
     · exact divide_flow
     · exact .append movI_movs.flow (.append put_movs.flow (.append movI_movs.flow (.one rfl)))
 
+theorem extW_flow {n : Nat} {s : Bool} {w : IntWidth} {a : Opd Nat} : Flow (extW n s w a) := by
+  unfold extW; split
+  · exact .append reg_movs.flow (.one rfl)
+  · exact .append put_movs.flow (.cons rfl (.one rfl))
+
 theorem bin_flow {n : Nat} {op : BinOp} {a b : Opd Nat} : Flow (bin n op a b) := by
   cases op with
-  | add | and_ | or_ | xor => exact comm_flow (fun _ => src_movs) fun _ _ => rfl
+  | add | or_ | xor => exact comm_flow (fun _ => src_movs) fun _ _ => rfl
+  | and_ =>
+    show Flow (conj n a b)
+    unfold conj; split
+    · exact extW_flow
+    split
+    · exact extW_flow
+    · exact comm_flow (fun _ => src_movs) fun _ _ => rfl
   | sub => exact two_flow src_movs fun _ _ => rfl
   | mul => exact comm_flow (fun _ => reg_movs) fun _ s => by cases s <;> rfl
   | udiv | urem => exact .append quot_flow cp_movs.flow
@@ -166,21 +178,18 @@ theorem choose_flow {n : Nat} {c : Mach.Cond Nat} {p : Insn.Cond × Insn.Cond} {
       (r := enc [.cmov] (cmov p.1 (R n) (reg .rcx a).2)) rfl .nil
     simpa using this
 
-theorem extW_flow {n : Nat} {s : Bool} {w : IntWidth} {a : Opd Nat} : Flow (extW n s w a) := by
-  unfold extW; split
-  · exact .append reg_movs.flow (.one rfl)
-  · exact .append put_movs.flow (.cons rfl (.one rfl))
-
-theorem address_movs {b : Nat} {o : Opd Nat} : Movs (address b o).1 := by
+theorem address_movs {b : Nat} {o : Off Nat} : Movs (address b o).1 := by
+  cases o with | idx => exact .nil | opd o =>
   cases o with
   | reg i => exact .nil
   | imm v => unfold address; dsimp only; split <;> first | exact .nil | exact movI_movs
 
 theorem vset_flow {L : Length} {n : Nat} {r : VRhs Nat} : Flow (vset L n r) := by
   cases r with
-  | mov | bin | ext => exact .one rfl
-  | splat => exact .append reg_movs.flow (.one rfl)
-  | cmp | compress => exact .cons rfl (.one rfl)
+  | mov => unfold vset; dsimp only; split <;> first | exact .nil | exact .one rfl
+  | bin | shift | ext => exact .one rfl
+  | splat => unfold vset; dsimp only; split <;> first | exact .one rfl | exact .append reg_movs.flow (.one rfl)
+  | cmp | sel | compress => exact .cons rfl (.one rfl)
   | blend => exact .cons rfl (.cons rfl (.one rfl))
   | load => exact .append address_movs.flow (.one rfl)
 

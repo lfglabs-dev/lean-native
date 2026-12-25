@@ -12,7 +12,7 @@ namespace X86Lower
 
 open X86 X86.User X86.Insn Kernels LeanNative.Backend.TargetIR
 
-/-- `ix`: the address has an index register. `k`: bits of a lane. -/
+/-- `ix`: the scale of the index register, if the address has one. `k`: bits of a lane. -/
 inductive Form
   | movRR | movI32 | movI64 | mov32
   | alu (op : AluOp) (imm : Bool)
@@ -20,14 +20,15 @@ inductive Form
   | sh (op : ShiftOp) (cl : Bool)
   | test | cmp (imm : Bool)
   | cmov (c : Insn.Cond) | jcc (c : Insn.Cond) | jmp | ret
-  | load (w : IntWidth) (ix : Bool) | store (w : IntWidth) (ix : Bool)
+  | load (w : IntWidth) (ix : Option Scale) | store (w : IntWidth) (ix : Option Scale)
   | save | restore
   | vmov (L : Length) | vsplat (L : Length) (k : Nat)
   | vbin (L : Length) (op : PackedOp) (k : Nat)
+  | vshift (L : Length) (op : ShiftOp) (k : Nat)
   | vcmp (L : Length) (p : IntPredicate) (k : Nat)
-  | vfill (L : Length) (k : Nat) | valign (L : Length) | vcompress (L : Length) (k : Nat)
+  | vfill (L : Length) (k : Nat) | vblend (L : Length) (k : Nat) | valign (L : Length) | vcompress (L : Length) (k : Nat)
   | vlow (k : Nat)
-  | vload (L : Length) (ix : Bool) | vstore (L : Length) (ix : Bool)
+  | vload (L : Length) (ix : Option Scale) | vstore (L : Length) (ix : Option Scale)
 
 /-- Operands; each form uses some of them. -/
 structure Ops where
@@ -40,7 +41,7 @@ structure Ops where
   y : VReg := 16
   z : VReg := 16
 
-def Ops.addr (o : Ops) (ix : Bool) : Address := adr o.b (if ix then some o.a else none) o.v
+def Ops.addr (o : Ops) (ix : Option Scale) : Address := adr o.b (ix.map (o.a, ·)) o.v
 def Ops.src (o : Ops) (imm : Bool) : Src := if imm then .i o.v else .r o.a
 
 def Form.insn (o : Ops) : Form → X86.Instr
@@ -66,8 +67,10 @@ def Form.insn (o : Ops) : Form → X86.Instr
   | .vmov L => vmovI L o.x o.y
   | .vsplat L k => vsplatI L k o.x o.d
   | .vbin L op k => vbinI L op k o.x o.y o.z
+  | .vshift L op k => vshiftI L op k o.x o.y o.n.toNat
   | .vcmp L p k => vcmpI L p k o.y o.z
   | .vfill L k => vfillI L k o.x
+  | .vblend L k => vblendI L k o.x o.y o.z
   | .valign L => valignI L o.x o.y o.z o.n.toNat
   | .vcompress L k => vcompressI L k o.x o.y
   | .vlow k => vlowI k o.d o.y
@@ -79,19 +82,19 @@ def Form.need : Form → List Feature
   | .popcnt => [.popcnt]
   | .cmov _ => [.cmov]
   | .save | .restore => [.sse2]
-  | .vfill L _ => if L = .v512 then [.avx512f, .avx512dq] else [.avx512f, .avx512dq, .avx512vl]
+  | .vfill L _ => needDQ L
+  | .vbin L op k => needB L op k
   | .vlow _ => [.avx512f]
-  | .vmov L | .vsplat L _ | .vbin L _ _ | .vcmp L _ _ | .valign L | .vcompress L _ | .vload L _ | .vstore L _ =>
-    if L = .v512 then [.avx512f] else [.avx512f, .avx512vl]
+  | .vmov L | .vsplat L _ | .vshift L _ _ | .vcmp L _ _ | .vblend L _ | .valign L | .vcompress L _ | .vload L _ | .vstore L _ => needV L
   | _ => []
 
 /-- The word registers that occur: all but RSP. -/
 def words : List Gpr :=
   [.rax, .rcx, .rdx, .rbx, .rbp, .rsi, .rdi, .r8, .r9, .r10, .r11, .r12, .r13, .r14, .r15]
 
-/-- An index comes without displacement, and a displacement fits 32 bits. -/
-def Ops.okAddr (o : Ops) (ix : Bool) : Bool :=
-  words.contains o.b && if ix then words.contains o.a && o.v == 0 else small o.v
+/-- A displacement fits 32 bits. -/
+def Ops.okAddr (o : Ops) (ix : Option Scale) : Bool :=
+  words.contains o.b && (ix.isNone || words.contains o.a) && small o.v
 
 def Ops.okSrc (o : Ops) (imm : Bool) : Bool := if imm then small o.v else words.contains o.a
 
@@ -108,7 +111,8 @@ def Form.ok (o : Ops) : Form → Bool
   | .save | .restore => words.contains o.d && decide (o.x.toNat < 6)
   | .vmov _ | .vcompress _ _ => high o.x && high o.y
   | .vsplat _ _ => high o.x && words.contains o.d
-  | .vbin _ _ _ => high o.x && high o.y && high o.z
+  | .vbin _ _ _ | .vblend _ _ => high o.x && high o.y && high o.z
+  | .vshift _ _ k => high o.x && high o.y && decide (o.n.toNat < k)
   | .vcmp _ _ _ => high o.y && high o.z
   | .vfill _ _ => high o.x
   | .valign L => high o.x && high o.y && high o.z && decide (o.n.toNat < L.bits / 32)
@@ -120,21 +124,24 @@ def conds : List Insn.Cond :=
   [.equal, .notEqual, .below, .aboveOrEqual, .belowOrEqual, .above, .less, .greaterOrEqual, .lessOrEqual, .greater]
 
 def packedOps : List PackedOp :=
-  [.padd, .psub, .pand, .por, .pxor, .pmin .unsigned, .pmax .unsigned, .pmin .signed, .pmax .signed]
+  [.padd, .psub, .pmull, .pand, .por, .pxor, .pmin .unsigned, .pmax .unsigned, .pmin .signed, .pmax .signed]
 
 def predicates : List IntPredicate := [.equal, .notEqual, .below, .belowOrEqual, .less, .lessOrEqual, .overlap]
+
+/-- No index, or one with each scale. -/
+def indices : List (Option Scale) := [none, some .x1, some .x2, some .x4, some .x8]
 
 def wordForms : List Form :=
   [.movRR, .movI32, .movI64, .mov32, .imul, .div, .popcnt, .test, .cmp false, .cmp true, .jmp, .ret, .save, .restore] ++
   [AluOp.add, .sub, .and, .or, .xor].flatMap (fun op => [.alu op false, .alu op true]) ++
   [ShiftOp.shl, .shr, .sar].flatMap (fun op => [.sh op false, .sh op true]) ++
   conds.flatMap (fun c => [.cmov c, .jcc c]) ++
-  [IntWidth.i8, .i16, .i32, .i64].flatMap fun w => [.load w false, .load w true, .store w false, .store w true]
+  [IntWidth.i8, .i16, .i32, .i64].flatMap fun w => indices.map (.load w) ++ indices.map (.store w)
 
 def vectorForms (L : Length) : List Form :=
-  [.vmov L, .vbin L .pandn 64, .valign L, .vload L false, .vload L true, .vstore L false, .vstore L true] ++
-  [32, 64].flatMap fun k => [.vsplat L k, .vfill L k, .vcompress L k] ++
-    packedOps.map (.vbin L · k) ++ predicates.map (.vcmp L · k)
+  [.vmov L, .vbin L .pandn 64, .valign L] ++ indices.map (.vload L) ++ indices.map (.vstore L) ++
+  [32, 64].flatMap fun k => [.vsplat L k, .vfill L k, .vblend L k, .vcompress L k] ++
+    packedOps.map (.vbin L · k) ++ [ShiftOp.shl, .shr, .sar].map (.vshift L · k) ++ predicates.map (.vcmp L · k)
 
 /-- **All forms that the compiler emits**: see `emit_forms`. -/
 def forms : List Form :=

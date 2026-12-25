@@ -47,6 +47,13 @@ theorem Sim.ov (h : Sim C t s) {o : Opd Nat} (ho : okO o = true) : ov s o = o.ev
   | imm v => rfl
   | reg n => exact h.x n (of_decide_eq_true ho)
 
+theorem Sim.off (h : Sim C t s) {o : Off Nat} (ho : okF o = true) : off s o = o.eval t := by
+  cases o with
+  | opd a => exact h.ov ho
+  | idx i k d =>
+    simp only [okF, Bool.and_eq_true, decide_eq_true_eq] at ho
+    exact congrArg (fun z : BitVec 64 => (z <<< k) + d) (h.x i ho.1.1)
+
 theorem V_toNat {n : Nat} (h : n < 16) : (V n).toNat = 16 + n := Nat.mod_eq_of_lt (by omega)
 
 theorem V_ne {n m : Nat} (hn : n < 16) (hm : m < 16) (h : n ≠ m) : V n ≠ V m := fun e => by

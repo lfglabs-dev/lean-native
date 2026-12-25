@@ -28,11 +28,16 @@ def vsplatI (L : Length) (k : Nat) (d : VReg) (g : Gpr) : X86.Instr :=
   .simdShuffle (.vpbroadcastGpr (sizeK k) L .none d (.reg g))
 def vbinI (L : Length) (op : PackedOp) (k : Nat) (d a b : VReg) : X86.Instr :=
   .simdInt (.binary op (sizeK k) (.vec (.evex L .none d a (.reg b))))
+def vshiftI (L : Length) (op : ShiftOp) (k : Nat) (d a : VReg) (c : Nat) : X86.Instr :=
+  .simdInt (.shiftImm op (size16K k) (.evex L .none d (.reg a)) (BitVec.ofNat 8 c))
 /-- A comparison into K1. -/
 def vcmpI (L : Length) (p : IntPredicate) (k : Nat) (a b : VReg) : X86.Instr :=
   .simdCompare (.vpcmp p (sizeK k) ⟨L, none, ⟨1#3⟩, a, .reg b⟩)
 /-- All ones in the lanes with a one in K1. -/
 def vfillI (L : Length) (k : Nat) (d : VReg) : X86.Instr := .opmask (.maskToLanes (sizeK k) L d ⟨1#3⟩)
+/-- The lanes of `b` with a one in K1, and those of `a` with a zero. -/
+def vblendI (L : Length) (k : Nat) (d a b : VReg) : X86.Instr :=
+  .simdShuffle (.vblendm (laneK k) (.evex L (.merge .k1) d a (.reg b)))
 /-- `a` and `b` in a row, from the 32-bit lane `n` of `a` on. -/
 def valignI (L : Length) (d a b : VReg) (n : Nat) : X86.Instr :=
   .simdShuffle (.valign .b32 (.evex L .none d b (.reg a)) (BitVec.ofNat 8 n))
@@ -48,9 +53,22 @@ def pred : CmpOp → IntPredicate
 
 /-- The operations on lanes that are one instruction. -/
 def packed : VBin → Option PackedOp
-  | .add => some .padd | .sub => some .psub | .and_ => some .pand | .or_ => some .por | .xor => some .pxor
+  | .add => some .padd | .sub => some .psub | .mul => some .pmull | .and_ => some .pand | .or_ => some .por | .xor => some .pxor
   | .umin => some (.pmin .unsigned) | .umax => some (.pmax .unsigned)
   | .smin => some (.pmin .signed) | .smax => some (.pmax .signed)
   | _ => none
+
+def shiftOp : VBin → Option ShiftOp
+  | .shl => some .shl | .lshr => some .shr | .ashr => some .sar
+  | _ => none
+
+/-- The CPU features of a vector instruction. -/
+def needV (L : Length) : List Feature := if L = .v512 then [.avx512f] else [.avx512f, .avx512vl]
+/-- The same if it is one of AVX512DQ. -/
+def needDQ (L : Length) : List Feature := if L = .v512 then [.avx512f, .avx512dq] else [.avx512f, .avx512dq, .avx512vl]
+/-- VPMULLQ is one of AVX512DQ. -/
+def needB (L : Length) : PackedOp → Nat → List Feature
+  | .pmull, 64 => needDQ L
+  | _, _ => needV L
 
 end X86Lower

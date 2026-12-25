@@ -127,13 +127,23 @@ theorem bin_fits {k : Nat} {w : IntWidth} (h : Fits k w) {op : VBin}
     rcases h.1 with rfl | rfl <;> revert x y ho <;> cases op <;> decide
 
 theorem bin_lane {n : Nat} {w : IntWidth} (h : shape W n w = true) {op : VBin}
-    (ho : (op == .and_ || op == .or_ || op == .xor || (op == .add || op == .sub) && wide W n w) = true)
+    {p : Bool} (ho : (op == .and_ || op == .or_ || op == .xor || p && wide W n w) = true)
     (x y : BitVec w.bits) :
     op.eval (x.signExtend (W / n)) (y.signExtend (W / n)) = (op.eval x y).signExtend (W / n) := by
   refine bin_fits (shape_fits h) ?_ x y
   rcases (Bool.or_eq_true _ _).mp ho with ho | ho
   · exact .inr ho
   · exact .inl (wide_width ((Bool.and_eq_true _ _).mp ho).2)
+
+/-- A shift by a constant takes the amount modulo the width. -/
+theorem shiftBy_eval {n : Nat} {w : IntWidth} {op : VBin} {b : VExp n w} {c : Nat} (h : shiftBy op b = some c)
+    (env : Env) {i : Nat} (hi : i < n) (x : BitVec w.bits) :
+    op.eval x (b.eval env)[i] = op.eval x (BitVec.ofNat w.bits c) := by
+  have e : ∀ v : BitVec w.bits, v.toNat % w.bits % 2 ^ w.bits % w.bits = v.toNat % w.bits := fun v => by
+    rw [Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.mod_le _ _) v.isLt), Nat.mod_mod]
+  unfold shiftBy at h
+  split at h <;> cases h <;>
+    simp only [VExp.eval, Exp.eval, Vector.getElem_replicate, VBin.eval, BitVec.toNat_ofNat, e]
 
 theorem mask_lane {n : Nat} (hn : Full W n) (p : Bool) :
     mask (W / n) p = (if p then 1#1 else 0#1).signExtend (W / n) := by
@@ -346,15 +356,33 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
     simp only [vexpSup, Bool.and_eq_true] at h
     have hn := shape_lanes hs
     have ga := compVExp_spec lv env a h.1.1 k s hr
-    have gb := compVExp_spec lv env b h.1.2 (k + 1) _ (hr.vtmp ga.tmp)
-    obtain ⟨hp, ea, eb⟩ := ga.pair (Nat.lt_succ_self k) gb
     simp only [compVExp]
-    rw [← List.append_assoc]
-    refine VGood.last hp (fun _ _ _ => trivial) ?_
-    simp only [VRhs.eval, ea, eb]
-    refine vec_rep hn fun i hi => ?_
-    rw [rep_lane hn _ hi, rep_lane hn _ hi, bin_lane hs h.2]
-    simp [VExp.eval]
+    split
+    · next c hc =>
+      refine VGood.last ga.pure (fun _ _ _ => trivial) ?_
+      simp only [VRhs.eval, ga.val]
+      refine vec_rep hn fun i hi => ?_
+      have hw : W / n = w.bits := by
+        have h2 := h.2
+        unfold shiftBy at hc
+        split at hc <;> first
+          | (cases hc; done)
+          | cases e : wide W n w
+            · rw [e, Bool.and_false] at h2; exact absurd h2 (by decide)
+            · exact wide_width e
+      rw [rep_lane hn _ hi]
+      simp only [VExp.eval, Vector.getElem_zipWith, shiftBy_eval hc env hi]
+      generalize W / n = q at hw
+      subst hw
+      exact (congrArg (op.eval · _) (BitVec.signExtend_eq _)).trans (BitVec.signExtend_eq _).symm
+    · have gb := compVExp_spec lv env b h.1.2 (k + 1) _ (hr.vtmp ga.tmp)
+      obtain ⟨hp, ea, eb⟩ := ga.pair (Nat.lt_succ_self k) gb
+      rw [← List.append_assoc]
+      refine VGood.last hp (fun _ _ _ => trivial) ?_
+      simp only [VRhs.eval, ea, eb]
+      refine vec_rep hn fun i hi => ?_
+      rw [rep_lane hn _ hi, rep_lane hn _ hi, bin_lane hs h.2]
+      simp [VExp.eval]
   | n, w, .sel (w' := w') op a b t e, h, k, s, hr => by
     have hs := vexpSup_shape _ h
     simp only [vexpSup, Bool.and_eq_true] at h
@@ -388,17 +416,18 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
         · exact (ho i hi).2.symm
         · exact (ho i hi).1.symm
     · have hrc := hr.vtmp gc.tmp
-      have gt := compVExp_spec lv env t h3 (k + 1) _ hrc
-      have ge := compVExp_spec lv env e h4 (k + 2) _ (hrc.vtmp gt.tmp)
+      have up := lt_above W k
+      have gt := compVExp_spec lv env t h3 (above W k) _ hrc
+      have ge := compVExp_spec lv env e h4 (above W k + 1) _ (hrc.vtmp gt.tmp)
       obtain ⟨hq, et, ee⟩ := gt.pair (Nat.lt_succ_self _) ge
-      have ec : ∀ q : VSt W, (execL q ((compVExp W lv t (k + 1)).1 ++ (compVExp W lv e (k + 2)).1)).v (.vtmp k) =
+      have ec : ∀ q : VSt W, (execL q ((compVExp W lv t (above W k)).1 ++ (compVExp W lv e (above W k + 1)).1)).v (.vtmp k) =
           q.v (.vtmp k) := fun q => (vpure_tmp _ q hq).v _ fun j hj => by
         simp only [ne_eq, VR.vtmp.injEq]; omega
       have hv := gc.val
       rw [show ∀ (c : VInstr) (z : List VInstr), (compVExp W lv a k).1 ++ ((compVExp W lv b (k + 1)).1 ++ c ::
-          ((compVExp W lv t (k + 1)).1 ++ ((compVExp W lv e (k + 2)).1 ++ z))) =
+          ((compVExp W lv t (above W k)).1 ++ ((compVExp W lv e (above W k + 1)).1 ++ z))) =
           (((compVExp W lv a k).1 ++ (compVExp W lv b (k + 1)).1 ++ [c]) ++
-            ((compVExp W lv t (k + 1)).1 ++ (compVExp W lv e (k + 2)).1)) ++ z by simp]
+            ((compVExp W lv t (above W k)).1 ++ (compVExp W lv e (above W k + 1)).1)) ++ z by simp]
       refine VGood.last ?_ (fun _ _ _ => trivial) ?_
       · intro i hi
         rcases List.mem_append.1 hi with hi | hi

@@ -68,7 +68,7 @@ theorem rhs_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : Rhs 
     simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine (address_goes hr.1.2 hr.2).after (by simp) ?_
     rintro u hu ⟨h1, h2⟩
-    have ha : rg s b + ov s o = t.x b + o.eval t := by rw [hs.x b hr.1.2, hs.ov hr.2]
+    have ha : rg s b + off s o = t.x b + o.eval t := by rw [hs.x b hr.1.2, hs.off hr.2]
     refine .val hd' (by simp) (x_ldr hr.1.1 h1 h2 ?_) ?_ nofun
     · rw [canRead_iff, ha, hu.mem]
       intro i hi
@@ -116,7 +116,7 @@ theorem ins_str {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {i : Mach.Instr Nat}
     simp only [okI, Bool.and_eq_true, decide_eq_true_eq] at hi
     have g : Goes wr [16, 17] ((opR 16 a).1 ++ ((address w.byteSize b o).1 ++ [])) s fun u =>
         u.readReg64 (opR 16 a).2 = ov s a ∧
-          evalAddrMode u (address w.byteSize b o).2 = (rg s b + ov s o, none) ∧
+          evalAddrMode u (address w.byteSize b o).2 = (rg s b + off s o, none) ∧
             checkAddrSPAligned u (address w.byteSize b o).2 = true := by
       refine (opR_goes (k := 16) (by omega) hi.2).after (by simp) ?_
       rintro u hu ⟨-, h2⟩
@@ -124,10 +124,10 @@ theorem ins_str {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {i : Mach.Instr Nat}
       rintro v hv ⟨h3, h4⟩
       refine .nil ⟨?_, ?_, h4⟩
       · rw [hv.opR (by omega) (by simp) hi.2, h2]
-      · rw [h3, hu.ov (by simp) hi.1.2, hu.reg b (by omega) (by simp; omega)]
+      · rw [h3, hu.off (by simp) hi.1.2, hu.reg b (by omega) (by simp; omega)]
     obtain ⟨u, h1, h2, h3, h4, h5⟩ := g
     rw [List.append_nil] at h1
-    have ha : rg s b + ov s o = t.x b + o.eval t := by rw [hs.x b hi.1.1.2, hs.ov hi.1.2]
+    have ha : rg s b + off s o = t.x b + o.eval t := by rw [hs.x b hi.1.1.2, hs.off hi.1.2]
     rw [ha] at h4
     rw [ins, ← List.append_assoc]
     refine store_str hs h1 h2 (x_str (r := (opR 16 a).2) hi.1.1.1 h4 h5 (writable hp h2.mem ho))
@@ -148,7 +148,7 @@ theorem ins_str {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {i : Mach.Instr Nat}
     simp only [okI, Bool.and_eq_true, decide_eq_true_eq] at hi
     have hn : a < 16 := of_decide_eq_true hi.2
     obtain ⟨u, h1, h2, h3, h4⟩ := address_goes (n := 16) (wr := wr) (s := s) hi.1.1 hi.1.2
-    rw [hs.x b hi.1.1, hs.ov hi.1.2] at h3
+    rw [hs.x b hi.1.1, hs.off hi.1.2] at h3
     refine store_str hs h1 (h2.mono (by simp)) (x_strQ h3 h4 (writable hp h2.mem ho)) (write_keepQ _ _ _ ho) nofun ?_
     rw [write_quad, h2.mem, ← hs.m]
     congr 2

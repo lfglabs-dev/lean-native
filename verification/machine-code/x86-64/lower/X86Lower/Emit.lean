@@ -50,8 +50,13 @@ def two (d : Nat) (a b : Opd Nat) (p : Items × Src) (f : Gpr → Src → X86.In
   let g := if b = .reg d ∧ a ≠ .reg d then Gpr.rax else R d
   p.1 ++ (put g a ++ (plain (f g p.2) :: cp (R d) g))
 
+def isImm : Opd Nat → Bool
+  | .imm _ => true
+  | .reg _ => false
+
+/-- A constant is better as the second operand: often it is a part of the instruction. -/
 def comm (d : Nat) (a b : Opd Nat) (p : Opd Nat → Items × Src) (f : Gpr → Src → X86.Instr) : Items :=
-  if b = .reg d then two d b a (p a) f else two d a b (p b) f
+  if b = .reg d ∨ isImm a then two d b a (p a) f else two d a b (p b) f
 
 def imulS (g : Gpr) : Src → X86.Instr
   | .r h => imul g h
@@ -79,6 +84,18 @@ def quot (a : Opd Nat) : Opd Nat → Items
   | .imm v => if v = 0 then divide a (.imm v) else divideC a v
   | b => divide a b
 
+def extW (d : Nat) (signed : Bool) (w : IntWidth) (a : Opd Nat) : Items :=
+  match signed, w with
+  | false, .i32 => (reg .rcx a).1 ++ [plain (mov32 (R d) (reg .rcx a).2)]
+  | _, _ =>
+    let k := ShiftCount.imm (BitVec.ofNat 8 (64 - w.bits))
+    put (R d) a ++ [plain (sh .shl (R d) k), plain (sh (if signed then .sar else .shr) (R d) k)]
+
+/-- The low 32 bits are one instruction. -/
+def conj (d : Nat) (a b : Opd Nat) : Items :=
+  if b = .imm 0xffffffff then extW d false .i32 a else if a = .imm 0xffffffff then extW d false .i32 b
+  else comm d a b (src .rcx) (alu .and)
+
 def bin (d : Nat) (op : BinOp) (a b : Opd Nat) : Items :=
   match op with
   | .add => comm d a b (src .rcx) (alu .add)
@@ -86,7 +103,7 @@ def bin (d : Nat) (op : BinOp) (a b : Opd Nat) : Items :=
   | .mul => comm d a b srcR imulS
   | .udiv => quot a b ++ cp (R d) .rax
   | .urem => quot a b ++ cp (R d) .rdx
-  | .and_ => comm d a b (src .rcx) (alu .and)
+  | .and_ => conj d a b
   | .or_ => comm d a b (src .rcx) (alu .or)
   | .xor => comm d a b (src .rcx) (alu .xor)
   | .shl => shift .shl d a b
@@ -110,31 +127,33 @@ def choose (d : Nat) (c : Insn.Cond × Insn.Cond) (a b : Opd Nat) : Items :=
   if a = .reg d then (reg .rcx b).1 ++ [enc [.cmov] (cmov c.2 (R d) (reg .rcx b).2)]
   else (reg .rcx a).1 ++ (put (R d) b ++ [enc [.cmov] (cmov c.1 (R d) (reg .rcx a).2)])
 
-def extW (d : Nat) (signed : Bool) (w : IntWidth) (a : Opd Nat) : Items :=
-  match signed, w with
-  | false, .i32 => (reg .rcx a).1 ++ [plain (mov32 (R d) (reg .rcx a).2)]
-  | _, _ =>
-    let k := ShiftCount.imm (BitVec.ofNat 8 (64 - w.bits))
-    put (R d) a ++ [plain (sh .shl (R d) k), plain (sh (if signed then .sar else .shr) (R d) k)]
+def scale : Nat → Scale
+  | 0 => .x1 | 1 => .x2 | 2 => .x4 | _ => .x8
 
 /-- The address `b + o`. -/
-def address (b : Nat) : Opd Nat → Items × Address
-  | .reg i => ([], adr (R b) (some (R i)) 0)
-  | .imm v => if small v then ([], adr (R b) none v) else (movI .rcx v, adr (R b) (some .rcx) 0)
+def address (b : Nat) : Off Nat → Items × Address
+  | .opd (.reg i) => ([], adr (R b) (some (R i, .x1)) 0)
+  | .opd (.imm v) => if small v then ([], adr (R b) none v) else (movI .rcx v, adr (R b) (some (.rcx, .x1)) 0)
+  | .idx i k d => ([], adr (R b) (some (R i, scale k)) d)
 
 /-! ## Vectors -/
 
-/-- The CPU features of a vector instruction. -/
-def vi (L : Length) (i : X86.Instr) : Item := enc (if L = .v512 then [.avx512f] else [.avx512f, .avx512vl]) i
+def vi (L : Length) (i : X86.Instr) : Item := enc (needV L) i
 
 def vset (L : Length) (d : Nat) : VRhs Nat → Items
-  | .mov a => [vi L (vmovI L (V d) (V a))]
-  | .splat k a => (reg .rcx a).1 ++ [vi L (vsplatI L k (V d) (reg .rcx a).2)]
-  | .bin k op a b => [vi L (vbinI L ((packed op).getD .pand) k (V d) (V a) (V b))]
+  | .mov a => if d = a then [] else [vi L (vmovI L (V d) (V a))]
+  | .splat k a =>
+    if a = .imm 0 then [vi L (vbinI L .pxor 64 (V d) (V d) (V d))]
+    else (reg .rcx a).1 ++ [vi L (vsplatI L k (V d) (reg .rcx a).2)]
+  | .bin k op a b =>
+    let op := (packed op).getD .pand
+    [enc (needB L op k) (vbinI L op k (V d) (V a) (V b))]
+  | .shift k op a c => [vi L (vshiftI L ((shiftOp op).getD .shl) k (V d) (V a) c)]
   | .cmp k op a b => [vi L (vcmpI L (pred op) k (V a) (V b)),
-      enc (if L = .v512 then [.avx512f, .avx512dq] else [.avx512f, .avx512dq, .avx512vl]) (vfillI L k (V d))]
+      enc (needDQ L) (vfillI L k (V d))]
   | .blend c a b => [vi L (vbinI L .pand 64 T (V a) (V c)), vi L (vbinI L .pandn 64 (V d) (V c) (V b)),
       vi L (vbinI L .por 64 (V d) T (V d))]
+  | .sel k op x y a b => [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vblendI L k (V d) (V b) (V a))]
   | .ext n a b => [vi L (valignI L (V d) (V a) (V b) (n / 4))]
   | .compress k c a => [vi L (vcmpI L .overlap k (V c) (V c)), vi L (vcompressI L k (V d) (V a))]
   | .load b o => (address b o).1 ++ [vi L (vloadI L (V d) (address b o).2)]
@@ -199,6 +218,10 @@ def okO : Opd Nat → Bool
   | .reg n => decide (n < 12)
   | .imm _ => true
 
+def okF : Off Nat → Bool
+  | .opd a => okO a
+  | .idx i k d => decide (i < 12) && decide (k ≤ 3) && small d
+
 def okC (c : Mach.Cond Nat) : Bool := okO c.a && okO c.b
 
 def okV (n : Nat) : Bool := decide (n < 15)
@@ -213,25 +236,27 @@ def okR (L : Option Length) : Rhs Nat → Bool
   | .cset c => okC c
   | .csel c a b => okC c && okO a && okO b
   | .pop a => okO a
-  | .load w b o => okW w && decide (b < 12) && okO o
+  | .load w b o => okW w && decide (b < 12) && okF o
   | .lane k i a => match L with | some L => okK k && okV a && decide ((i + 1) * k ≤ L.bits) | none => false
 
 def okVR (L : Length) : VRhs Nat → Bool
   | .mov a => okV a
   | .splat k a => okK k && okO a
   | .bin k op a b => okK k && (packed op).isSome && okV a && okV b
+  | .shift k op a c => okK k && (shiftOp op).isSome && decide (c < k) && okV a
   | .cmp k _ a b => okK k && okV a && okV b
   | .blend c a b => okV c && okV a && okV b
+  | .sel k _ x y a b => okK k && okV x && okV y && okV a && okV b
   | .ext n a b => decide (n % 4 = 0) && decide (n < L.bits / 8) && okV a && okV b
   | .compress k c a => okK k && okV c && okV a
-  | .load b o => decide (b < 12) && okO o
+  | .load b o => decide (b < 12) && okF o
 
 /-- `D` are the word registers that may be written. -/
 def okI (L : Option Length) (D : List Nat) : Mach.Instr Nat → Bool
   | .set d r => decide (d < 12) && D.contains d && okR L r
-  | .store w b o a => okW w && decide (b < 12) && okO o && okO a
+  | .store w b o a => okW w && decide (b < 12) && okF o && okO a
   | .vset d r => match L with | some L => okV d && okVR L r | none => false
-  | .vstore b o a => L.isSome && decide (b < 12) && okO o && okV a
+  | .vstore b o a => L.isSome && decide (b < 12) && okF o && okV a
 
 def fit (L : Option Length) (D : List Nat) : Code Nat → Bool
   | .skip => true

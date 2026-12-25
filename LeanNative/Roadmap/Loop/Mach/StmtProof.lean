@@ -201,7 +201,7 @@ theorem sound_load (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i64) (h1 : w
   have key := hm'.src hs
   have hv : (Rhs.load w (ptr src) (compOpd lv off 0).2).eval (execL t (compOpd lv off 0).1) =
       (BitVec.ofNat w.bits (readLE (src.get inp s) (off.eval s.vars).toNat w.byteSize)).setWidth 64 := by
-    simp only [Rhs.eval]
+    simp only [Rhs.eval, Off.eval]
     rw [he, key.1.read _ _ hin]
     have h2 := readLE_lt (src.get inp s) w.byteSize (off.eval s.vars).toNat
     rw [← bytes_bits h1] at h2
@@ -256,11 +256,11 @@ theorem sound_store (w : IntWidth) (off : Exp .i64) (e : Exp w) (h : expSup off 
     rw [hc]
     have hi : Instr.Ok rd wr (execL t ((compOpd lv off 0).1 ++ (compOpd lv e 1).1))
         (.store w .out (compOpd lv off 0).2 (compOpd lv e 1).2) := by
-      simp only [Instr.Ok]
+      simp only [Instr.Ok, Off.eval]
       rw [he]
       exact hm'.outWr.sub (fun _ h => h) hin
     refine ⟨_, runs_append (pure_runs _ t hp) (runs_one hi), ?_⟩
-    simp only [Instr.exec]
+    simp only [Instr.exec, Off.eval]
     rw [he, ee, zext_toNat (expSup_fits e h')]
     exact ⟨⟨(hr.tmp ht).x, (hr.tmp ht).v⟩, hst, fun r hr => Keep.tmp (lv := lv) ht r hr⟩
   · simp only [Stmt.exec, hin, ite_false, St.need, Bool.and_false, Bool.false_eq_true] at hok
@@ -309,7 +309,7 @@ theorem sound_vload (n : Nat) (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i
   have hv : (VRhs.load (ptr src) (compOpd lv off 0).2).eval (execL t (compOpd lv off 0).1) =
       rep (Vector.ofFn fun i : Fin n => BitVec.ofNat w.bits
         (readLE (src.get inp s) ((off.eval s.vars).toNat + i * w.byteSize) w.byteSize)) := by
-    simp only [VRhs.eval]
+    simp only [VRhs.eval, Off.eval]
     rw [he, key.1.read _ _ hin, load_rep h1]
   have hc : compStmt W lv l (.vload n w x src off) = block ((compOpd lv off 0).1 ++
       [.vset (.vec n w x) (.load (ptr src) (compOpd lv off 0).2)]) := rfl
@@ -343,10 +343,10 @@ theorem sound_vstore (n : Nat) (w : IntWidth) (off : Exp .i64) (e : VExp n w) (h
         [.vstore .out (compOpd lv off 0).2 (compVExp W lv e 0).2])) := rfl
     rw [hx, hc]
     refine ⟨_, runs_append (vpure_runs _ t g'.pure) (runs_append (pure_runs _ _ g.pure) (runs_one ?_)), ?_⟩
-    · simp only [Instr.Ok]
+    · simp only [Instr.Ok, Off.eval]
       rw [he]
       exact hm'.outWr.sub (fun _ h => h) hin.1
-    · simp only [Instr.exec]
+    · simp only [Instr.exec, Off.eval]
       rw [he, hv]
       exact ⟨⟨hr'.x, hr'.v⟩, hm'.store _ (by
         have h2 := lane_bits (shape_lanes (wide_shape h1))

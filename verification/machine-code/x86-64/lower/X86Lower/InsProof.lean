@@ -44,8 +44,8 @@ theorem rhs_sets {d : Nat} {r : Rhs Nat} (hd : d < 12) (hl : ∀ k i a, r ≠ .l
   | lane k i a => exact absurd rfl (hl k i a)
   | load w b o =>
     simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at hr
-    refine (address_sets o).after (by simp) fun u ku ⟨b', x, d', e, hu⟩ => ?_
-    have ha : rg s b + X86Lower.ov s o = t.x b + o.eval t := by rw [hs.x b hr.1.2, hs.ov hr.2]
+    refine (address_sets o hr.2).after (by simp) fun u ku ⟨b', x, d', e, hu⟩ => ?_
+    have ha : rg s b + X86Lower.off s o = t.x b + o.eval t := by rw [hs.x b hr.1.2, hs.off hr.2]
     rw [ha] at hu
     rw [e]
     refine Do.one fun g => (load_ex hr.1.1 (by rw [hu]; exact ho) g).mono fun w kw => ⟨kw.1.weaken (by simp) (by simp), ?_⟩
@@ -90,9 +90,9 @@ theorem ins_do {i : Mach.Instr Nat} (hA : L.isSome = true → Avx512 C.h) (hi : 
   | store w b o a =>
     simp only [okI, Bool.and_eq_true, decide_eq_true_eq] at hi
     refine Do.append (reg_sets (g := .rax) a) fun u ⟨ku, _, hu⟩ => ?_
-    refine Do.append (address_sets o) fun v ⟨kv, b', x, d', e, hv⟩ => ?_
-    have ha : rg u b + X86Lower.ov u o = t.x b + o.eval t := by
-      rw [ku.rg (one_scr (by simp)), ku.ov (one_scr (by simp)), hs.x b hi.1.1.2, hs.ov hi.1.2]
+    refine Do.append (address_sets o hi.1.2) fun v ⟨kv, b', x, d', e, hv⟩ => ?_
+    have ha : rg u b + X86Lower.off u o = t.x b + o.eval t := by
+      rw [ku.rg (one_scr (by simp)), ku.off (one_scr (by simp)), hs.x b hi.1.1.2, hs.off hi.1.2]
     rw [ha] at hv
     rw [e]
     have hw : v.gpr.get (reg .rax a).2 = a.eval t := by
@@ -130,8 +130,8 @@ theorem ins_do {i : Mach.Instr Nat} (hA : L.isSome = true → Avx512 C.h) (hi : 
     | none => cases hi
     | some L =>
       simp only [okI, okV, Bool.and_eq_true, decide_eq_true_eq] at hi
-      refine Do.append (address_sets o) fun v ⟨kv, b', x, d', e, hv⟩ => ?_
-      have ha : rg s b + X86Lower.ov s o = t.x b + o.eval t := by rw [hs.x b hi.1.1.2, hs.ov hi.1.2]
+      refine Do.append (address_sets o hi.1.2) fun v ⟨kv, b', x, d', e, hv⟩ => ?_
+      have ha : rg s b + X86Lower.off s o = t.x b + o.eval t := by rw [hs.x b hi.1.1.2, hs.off hi.1.2]
       rw [ha] at hv
       rw [e]
       have hw : (v.vec.get (V a)).setWidth L.bits = t.v a := by rw [kv.vec _ (by simp)]; exact hs.v a hi.2

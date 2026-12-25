@@ -161,6 +161,18 @@ def isMask {n : Nat} {w : IntWidth} (t e : VExp n w) : Bool :=
   | .splat (.lit a), .splat (.lit b) => w == .i1 && a == 1 && b == 0
   | _, _ => false
 
+/-- The amount, modulo the width, if `op` is a shift by a constant. -/
+def shiftBy {n : Nat} {w : IntWidth} (op : VBin) (b : VExp n w) : Option Nat :=
+  match op, b with
+  | .shl, .splat (.lit v) | .lshr, .splat (.lit v) | .ashr, .splat (.lit v) => some (v.toNat % w.bits)
+  | _, _ => none
+
+/-- Where the arms of a `sel` begin. Vectors of more than 128 bits leave the operands of the comparison as they are, so
+that an instruction set with masks can compare and choose at once; for 128 bits the numbers are dense. -/
+def above (W k : Nat) : Nat := if W = 128 then k + 1 else k + 2
+
+theorem lt_above (W k : Nat) : k < above W k := by unfold above; split <;> omega
+
 /-- Code for `e` and the register with its value. It changes `vtmp k`, later ones and any `tmp`. -/
 def compVExp (W : Nat) (lv : Lv) : {n : Nat} → {w : IntWidth} → VExp n w → Nat → List VInstr × VR
   | n, w, .splat e, k =>
@@ -171,16 +183,19 @@ def compVExp (W : Nat) (lv : Lv) : {n : Nat} → {w : IntWidth} → VExp n w →
   | n, w, .var i, _ => ([], .vec n w i)
   | n, _, .bin op a b, k =>
     let (is, x) := compVExp W lv a k
-    let (js, y) := compVExp W lv b (k + 1)
-    (is ++ (js ++ [.vset (.vtmp k) (.bin (W / n) op x y)]), .vtmp k)
+    match shiftBy op b with
+    | some c => (is ++ [.vset (.vtmp k) (.shift (W / n) op x c)], .vtmp k)
+    | none =>
+      let (js, y) := compVExp W lv b (k + 1)
+      (is ++ (js ++ [.vset (.vtmp k) (.bin (W / n) op x y)]), .vtmp k)
   | n, _, .sel op a b t e, k =>
     let (is, x) := compVExp W lv a k
     let (js, y) := compVExp W lv b (k + 1)
     let c : VInstr := .vset (.vtmp k) (.cmp (W / n) op x y)
     if isMask t e then (is ++ (js ++ [c]), .vtmp k)
     else
-      let (hs, u) := compVExp W lv t (k + 1)
-      let (ks, v) := compVExp W lv e (k + 2)
+      let (hs, u) := compVExp W lv t (above W k)
+      let (ks, v) := compVExp W lv e (above W k + 1)
       (is ++ (js ++ c :: (hs ++ (ks ++ [.vset (.vtmp k) (.blend (.vtmp k) u v)]))), .vtmp k)
   | n, _, .shuffle idx a b, k =>
     let (is, x) := compVExp W lv a k
@@ -271,7 +286,7 @@ def vexpSup (W : Nat) : {n : Nat} → {w : IntWidth} → VExp n w → Bool
   | n, w, .splat e => shape W n w && expSup e
   | n, w, .var _ => shape W n w
   | n, w, .bin op a b => vexpSup W a && vexpSup W b &&
-    (op == .and_ || op == .or_ || op == .xor || (op == .add || op == .sub) && wide W n w)
+    (op == .and_ || op == .or_ || op == .xor || (op == .add || op == .sub || op == .mul || (shiftBy op b).isSome) && wide W n w)
   | _, _, .sel _ a b t e => vexpSup W a && vexpSup W b && vexpSup W t && vexpSup W e
   | n, _, .shuffle (m := m) idx a b => m == n && vexpSup W a && vexpSup W b &&
     ((rotation n idx).isSome || (window n idx).isSome)

@@ -163,18 +163,19 @@ theorem Ctx.Good.store {bytes : List Byte} (g : C.Good m) (h : Span C.wr p bytes
 
 /-! ## Addresses -/
 
-/-- `b + x + d`.
+/-- `b + x * k + d`.
 RBP as a base goes with the stack segment, whose base is 0 like that of the data segment. -/
-def adr (b : Gpr) (x : Option Gpr) (d : U64) : Address := ⟨if b = .rbp then .ss else .ds, .regs (some b) (x.map (⟨·, .x1⟩)), d, .b64⟩
+def adr (b : Gpr) (x : Option (Gpr × Scale)) (d : U64) : Address :=
+  ⟨if b = .rbp then .ss else .ds, .regs (some b) (x.map fun x => ⟨x.1, x.2⟩), d, .b64⟩
 
-def adrOf (t : Table Gpr U64) (b : Gpr) (x : Option Gpr) (d : U64) : U64 :=
-  t.get b + (match x with | some x => t.get x | none => 0#64) + d
+def adrOf (t : Table Gpr U64) (b : Gpr) (x : Option (Gpr × Scale)) (d : U64) : U64 :=
+  t.get b + (match x with | some x => t.get x.1 <<< x.2.shift | none => 0#64) + d
 
 theorem adr_starts {t : Table Gpr U64} {b x d} (r : Regs) (h : r.gpr = t) :
     Starts r (adr b x d) (adrOf t b x d) := by
   subst h
   refine ⟨by simp only [adr]; split <;> rfl, rfl, ?_⟩
-  cases x <;> simp [adr, adrOf, AddrOrigin.value, Scale.shift]
+  cases x <;> simp [adr, adrOf, AddrOrigin.value]
 
 /-! ## Loads and stores -/
 
@@ -231,7 +232,7 @@ theorem loadZx_rule {e : WpEnv} {x : InstrState} {b : Vec.Registers} {Q} {w : Si
   rintro _ y l rfl
   exact .done rfl ⟨l.saved, _, rfl, l.mem.eq ▸ k⟩
 
-theorem load_ex {w : IntWidth} {b : Gpr} {x : Option Gpr} {c : U64} (hw : okW w = true)
+theorem load_ex {w : IntWidth} {b : Gpr} {x : Option (Gpr × Scale)} {c : U64} (hw : okW w = true)
     (ok : Span (fun p => C.rd p ∨ C.wr p) (adrOf s.gpr b x c) w.byteSize) (g : C.Good s.mem) :
     Ex C (loadIns w d (adr b x c)) s fun t => Keep [d] [] s t ∧
       t.gpr.get d = BitVec.ofNat 64 (rdN (C.flat s.mem) (adrOf s.gpr b x c) w.byteSize) ∧ t.flags = s.flags := by
@@ -301,7 +302,7 @@ theorem mod_bytes (n v m : Nat) (h : 8 * n ≤ m) : bytesOf n (v % 2 ^ m) = byte
     · simp only [hj, decide_false, Bool.false_and]
   · rw [List.getElem?_eq_none (by rw [bytesOf_length]; omega), List.getElem?_eq_none (by rw [bytesOf_length]; omega)]
 
-theorem store_ex {w : IntWidth} {b : Gpr} {x : Option Gpr} {c : U64} (hw : okW w = true)
+theorem store_ex {w : IntWidth} {b : Gpr} {x : Option (Gpr × Scale)} {c : U64} (hw : okW w = true)
     (ok : Span C.wr (adrOf s.gpr b x c) w.byteSize) (gd : C.Good s.mem) :
     Ex C (storeReg (szOf w) (adr b x c) g) s
       (Stored C s (adrOf s.gpr b x c) w.byteSize (s.gpr.get g).toNat) := by

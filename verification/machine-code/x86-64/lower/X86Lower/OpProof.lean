@@ -32,10 +32,19 @@ def ov (s : St) : Opd Nat → U64
 theorem Keep.rg {vs} (h : Keep K vs s t) (hK : ∀ g ∈ K, g ∈ scr) (n : Nat) : rg t n = rg s n :=
   h.gpr _ fun m => R_scr n (hK _ m)
 
+def off (s : St) : Off Nat → U64
+  | .opd a => ov s a
+  | .idx i k d => (rg s i <<< k) + d
+
 theorem Keep.ov {vs} (h : Keep K vs s t) (hK : ∀ g ∈ K, g ∈ scr) (o : Opd Nat) : ov t o = ov s o := by
   cases o with
   | imm v => rfl
   | reg n => exact h.rg hK n
+
+theorem Keep.off {vs} (h : Keep K vs s t) (hK : ∀ g ∈ K, g ∈ scr) (o : Off Nat) : off t o = off s o := by
+  cases o with
+  | opd a => exact h.ov hK a
+  | idx i k d => exact congrArg (fun z : BitVec 64 => (z <<< k) + d) (h.rg hK i)
 
 /-! ## Instructions that change registers only -/
 
@@ -244,6 +253,50 @@ theorem quot_sets : Sets C (quot a b) s scr fun t =>
     refine (div_sets hw (by rw [hc]; exact h)).imp (by simp) fun x _ hx => ?_
     rwa [hc, ha] at hx
 
+/-! ### Extension -/
+
+theorem extW_sets {d : Nat} {sg : Bool} {w : IntWidth} (hw : w.bits ≤ 64) :
+    Sets C (extW d sg w a) s (may d) fun t => rg t d = extend sg w.bits (ov s a) := by
+  have h0 : 0 < w.bits := by cases w <;> decide
+  have gen : Sets C (put (R d) a ++ [plain (sh .shl (R d) (.imm (BitVec.ofNat 8 (64 - w.bits)))),
+      plain (sh (if sg then .sar else .shr) (R d) (.imm (BitVec.ofNat 8 (64 - w.bits))))]) s (may d)
+      fun t => rg t d = extend sg w.bits (ov s a) := by
+    refine (put_sets _).after (by simp) fun t kt ⟨_, ht⟩ => ?_
+    refine .wr (sh_wr (by simp)) (by simp) fun u _ hu _ => ?_
+    refine .wr1 (sh_wr (by cases sg <;> simp)) (by simp) fun v _ hv _ => hv.trans ?_
+    have hk : (BitVec.ofNat 8 (64 - w.bits)).toNat % 64 = 64 - w.bits := by
+      rw [BitVec.toNat_ofNat]; omega
+    rw [hu, ht]
+    simp only [count, hk]
+    rw [shl_min _ _ (by omega)]
+    exact ext_shift sg _ _ h0 hw
+  cases sg with
+  | true => exact gen
+  | false =>
+    cases w with
+    | i32 =>
+      refine (reg_sets a).after (by simp) fun t kt ⟨_, ht⟩ => ?_
+      refine .wr1 mov32_wr (by simp) fun u _ hu _ => hu.trans ?_
+      rw [ht]; rfl
+    | _ => exact gen
+
+theorem low_half (x : U64) : extend false IntWidth.i32.bits x = x &&& 0xffffffff#64 := by
+  refine BitVec.eq_of_toNat_eq ?_
+  rw [BitVec.toNat_and, show (0xffffffff#64).toNat = 2 ^ 32 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+  simp only [extend, IntWidth.bits, BitVec.toNat_setWidth, Bool.false_eq_true, ite_false]
+  omega
+
+theorem conj_sets {d : Nat} (hd : d < 12) (ha : okO a = true) (hb : okO b = true) :
+    Sets C (conj d a b) s (may d) fun t => rg t d = ov s a &&& ov s b := by
+  rw [conj]
+  split
+  · rename_i e; subst e
+    exact (extW_sets (by decide)).imp (fun _ h => h) fun _ _ h => h.trans (low_half _)
+  split
+  · rename_i e; subst e
+    exact (extW_sets (by decide)).imp (fun _ h => h) fun _ _ h => (h.trans (low_half _)).trans (BitVec.and_comm ..)
+  · exact comm_sets hd ha hb src_second BitVec.and_comm fun _ _ _ => alu_wr
+
 theorem bin_sets {d : Nat} {op : BinOp} (hd : d < 12) (ha : okO a = true) (hb : okO b = true) :
     Sets C (bin d op a b) s (may d) fun t => rg t d = op.eval (ov s a) (ov s b) := by
   have q : ∀ {g}, Sets C (quot a b ++ cp (R d) g) s (may d) fun t => ∃ u : St, (u.gpr.get .rax = ov s a / ov s b ∧
@@ -255,7 +308,7 @@ theorem bin_sets {d : Nat} {op : BinOp} (hd : d < 12) (ha : okO a = true) (hb : 
   | mul => exact comm_sets hd ha hb srcR_second BitVec.mul_comm fun _ _ _ => imul_wr
   | udiv => exact q.imp (fun _ h => h) fun t _ ⟨u, h, e⟩ => e.trans h.1
   | urem => exact q.imp (fun _ h => h) fun t _ ⟨u, h, e⟩ => e.trans h.2
-  | and_ => exact comm_sets hd ha hb src_second BitVec.and_comm fun _ _ _ => alu_wr
+  | and_ => exact conj_sets hd ha hb
   | or_ => exact comm_sets hd ha hb src_second BitVec.or_comm fun _ _ _ => alu_wr
   | xor => exact comm_sets hd ha hb src_second BitVec.xor_comm fun _ _ _ => alu_wr
   | shl => exact (shift_sets (by simp)).imp (fun _ h => h) fun t _ h => h.trans (shl_min _ _ (Nat.mod_lt _ (by omega)))
@@ -294,32 +347,7 @@ theorem choose_sets {d : Nat} {c : Insn.Cond × Insn.Cond} (hd : d < 12) (ha : o
       | imm v => exact ku.gpr _ (nmem (R_ne (g := .rcx) (by simp) d).symm)
     rw [fu, ft, this, hu, kt.ov (one_scr (by simp))]
 
-/-! ## Extension and counting -/
-
-theorem extW_sets {d : Nat} {sg : Bool} {w : IntWidth} (hw : w.bits ≤ 64) :
-    Sets C (extW d sg w a) s (may d) fun t => rg t d = extend sg w.bits (ov s a) := by
-  have h0 : 0 < w.bits := by cases w <;> decide
-  have gen : Sets C (put (R d) a ++ [plain (sh .shl (R d) (.imm (BitVec.ofNat 8 (64 - w.bits)))),
-      plain (sh (if sg then .sar else .shr) (R d) (.imm (BitVec.ofNat 8 (64 - w.bits))))]) s (may d)
-      fun t => rg t d = extend sg w.bits (ov s a) := by
-    refine (put_sets _).after (by simp) fun t kt ⟨_, ht⟩ => ?_
-    refine .wr (sh_wr (by simp)) (by simp) fun u _ hu _ => ?_
-    refine .wr1 (sh_wr (by cases sg <;> simp)) (by simp) fun v _ hv _ => hv.trans ?_
-    have hk : (BitVec.ofNat 8 (64 - w.bits)).toNat % 64 = 64 - w.bits := by
-      rw [BitVec.toNat_ofNat]; omega
-    rw [hu, ht]
-    simp only [count, hk]
-    rw [shl_min _ _ (by omega)]
-    exact ext_shift sg _ _ h0 hw
-  cases sg with
-  | true => exact gen
-  | false =>
-    cases w with
-    | i32 =>
-      refine (reg_sets a).after (by simp) fun t kt ⟨_, ht⟩ => ?_
-      refine .wr1 mov32_wr (by simp) fun u _ hu _ => hu.trans ?_
-      rw [ht]; rfl
-    | _ => exact gen
+/-! ## Counting -/
 
 theorem pop_sets {w : Option Length} {d : Nat} : Sets C (ins w (.set d (.pop a))) s (may d) fun t => rg t d = BitVec.ofNat 64 (ones (ov s a)) := by
   refine (reg_sets _).after (by simp) fun t kt ⟨_, ht⟩ => ?_
@@ -331,17 +359,30 @@ theorem pop_sets {w : Option Length} {d : Nat} : Sets C (ins w (.set d (.pop a))
 /-- The address is `b + o`. -/
 def Means (s : St) (a : Address) (p : U64) : Prop := ∃ b x d, a = adr b x d ∧ adrOf s.gpr b x d = p
 
-theorem address_sets {b : Nat} (o : Opd Nat) : Sets C (address b o).1 s [.rcx] fun t =>
-    Means t (address b o).2 (rg s b + ov s o) := by
+theorem address_sets {b : Nat} (o : Off Nat) (ok : okF o = true) : Sets C (address b o).1 s [.rcx] fun t =>
+    Means t (address b o).2 (rg s b + off s o) := by
   cases o with
-  | reg n => exact .nil ⟨_, _, _, rfl, BitVec.add_zero _⟩
+  | idx i k d =>
+    simp only [okF, Bool.and_eq_true, decide_eq_true_eq] at ok
+    refine .nil ⟨_, _, _, rfl, ?_⟩
+    have : (scale k).shift = k := by
+      have := ok.1.2
+      match k with
+      | 0 | 1 | 2 | 3 => rfl
+      | k + 4 => omega
+    rw [adrOf]
+    simp only [this, BitVec.add_assoc]
+    rfl
+  | opd o =>
+  cases o with
+  | reg n => exact .nil ⟨_, _, _, rfl, (BitVec.add_zero _).trans (congrArg _ (BitVec.shiftLeft_zero _))⟩
   | imm v =>
     rw [address]
     split
     · exact .nil ⟨_, _, _, rfl, by rw [adrOf]; simp only [BitVec.add_zero]; rfl⟩
     · refine (movI_sets v).imp (fun _ h => h) fun t kt ⟨_, ht⟩ => ⟨_, _, _, rfl, ?_⟩
       rw [adrOf]
-      show t.gpr.get (R b) + t.gpr.get .rcx + 0#64 = _
-      rw [ht, BitVec.add_zero, show t.gpr.get (R b) = s.gpr.get (R b) from kt.rg (one_scr (by simp)) b]; rfl
+      show t.gpr.get (R b) + t.gpr.get .rcx <<< 0 + 0#64 = _
+      rw [ht, BitVec.add_zero, BitVec.shiftLeft_zero, show t.gpr.get (R b) = s.gpr.get (R b) from kt.rg (one_scr (by simp)) b]; rfl
 
 end X86Lower

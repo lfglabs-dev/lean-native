@@ -1,5 +1,7 @@
 import X86Lower.EmitProof
 import X86Lower.Save
+import X86Lower.Tidy
+import X86Lower.Index
 import LeanNative.Roadmap.Loop.Mach.Main
 import LeanNative.Roadmap.Loop.Mach.AssignProof
 
@@ -69,9 +71,12 @@ def entryOk (n : Nat) (ρ : VR → Nat) (L : Live VR) : Bool :=
     | .arg p => ρ (.arg p) == p && decide (p < n)
     | _ => false
 
+/-- The program with virtual registers. -/
+def virtual (W : Nat) (zero : Live VR) (k : K) : Code VR := tidy (fuse (index (comp W zero k) []).1)
+
 /-- The instructions for the choices `f`. -/
 def items (k : K) (f : Found) : Items :=
-  match assign f.at (comp (width f.len) f.zero k) f.heads [(false, .res)] with
+  match assign f.at (virtual (width f.len) f.zero k) f.heads [(false, .res)] with
   | some (c, _) => body f.len (abiArgs k) c ++ [retItem]
   | none => []
 
@@ -81,7 +86,7 @@ def needs (k : K) (f : Found) : List Feature :=
 
 def check (k : K) (f : Found) (bytes : List Byte) : Bool :=
   sup (width f.len) k && decide (abiArgs k ≤ 6) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
-    match assign f.at (comp (width f.len) f.zero k) f.heads [(false, .res)] with
+    match assign f.at (virtual (width f.len) f.zero k) f.heads [(false, .res)] with
     | some (c, L) =>
       fit f.len (written c) c && entryOk (abiArgs k) f.at L && decide ((kept c).length ≤ 6) &&
         (kept c).all (· < 12) && (items k f).all (fun i => !i.bytes.isEmpty) &&
@@ -386,6 +391,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
     obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb hs.args hbuf
+    have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)
     have hA : f.len.isSome = true → Avx512 h := fun e => hs.os (by
       rw [needs, ite_eq_left e, List.contains_iff_mem, List.mem_eraseDups]; simp)
     let s : St := ⟨a.int.gpr, a.int.flags, a.vec, a.mask, m⟩

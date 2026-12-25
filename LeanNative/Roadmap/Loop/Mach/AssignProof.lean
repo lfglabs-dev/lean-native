@@ -26,6 +26,12 @@ theorem Agree.opd {a : Opd R} (h : Agree ρ L s t) (hs : ∀ r ∈ a.uses, r ∈
   | reg r => exact h.x r (hs _ (by simp [Opd.uses]))
   | imm v => rfl
 
+theorem Agree.off {o : Off R} (h : Agree ρ L s t) (hs : ∀ r ∈ o.uses, r ∈ L) :
+    (o.map ρ).eval t = o.eval s := by
+  cases o with
+  | opd a => exact h.opd hs
+  | idx i k d => exact congrArg (fun z : BitVec 64 => (z <<< k) + d) (h.x i (hs _ (by simp [Off.uses])))
+
 theorem Agree.cond {c : Cond R} (h : Agree ρ L s t) (hs : ∀ r ∈ c.uses, r ∈ L) :
     (c.map ρ).eval t = c.eval s := by
   simp only [Cond.eval, Cond.map]
@@ -48,7 +54,7 @@ theorem Agree.rhs {r : Rhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈
   | pop a => simp only [Rhs.eval, Rhs.map, h.opd hs]
   | load w b o =>
     simp only [Rhs.uses, List.mem_cons] at hs
-    simp only [Rhs.eval, Rhs.map, h.opd fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
+    simp only [Rhs.eval, Rhs.map, h.off fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
   | lane k i a => simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses]))]
 
 theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈ L) :
@@ -57,13 +63,17 @@ theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q �
   | splat k a => simp only [VRhs.eval, VRhs.map, h.opd hs]
   | load b o =>
     simp only [VRhs.uses, List.mem_cons] at hs
-    simp only [VRhs.eval, VRhs.map, h.opd fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
+    simp only [VRhs.eval, VRhs.map, h.off fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
   | mov a => exact h.v a (hs _ (by simp [VRhs.uses]))
+  | shift k op a c => simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses]))]
   | bin k op a b | cmp k op a b | ext n a b | compress k a b =>
     simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses]))]
   | blend c a b =>
     simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses])),
       h.v c (hs _ (by simp [VRhs.uses]))]
+  | sel k op x y a b =>
+    simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses])),
+      h.v x (hs _ (by simp [VRhs.uses])), h.v y (hs _ (by simp [VRhs.uses]))]
 
 theorem Agree.vok {rd wr : BitVec 64 → Prop} {r : VRhs R} (h : Agree ρ L s t)
     (hs : ∀ q ∈ r.uses, q ∈ L) (hr : r.Ok rd wr s) : (r.map ρ).Ok rd wr t := by
@@ -71,7 +81,7 @@ theorem Agree.vok {rd wr : BitVec 64 → Prop} {r : VRhs R} (h : Agree ρ L s t)
   | load b o =>
     simp only [VRhs.uses, List.mem_cons] at hs
     simp only [VRhs.Ok, VRhs.map] at hr ⊢
-    rwa [h.opd fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl))]
+    rwa [h.off fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl))]
   | _ => trivial
 
 theorem Agree.ok {rd wr : BitVec 64 → Prop} {r : Rhs R} (h : Agree ρ L s t)
@@ -80,7 +90,7 @@ theorem Agree.ok {rd wr : BitVec 64 → Prop} {r : Rhs R} (h : Agree ρ L s t)
   | load w b o =>
     simp only [Rhs.uses, List.mem_cons] at hs
     simp only [Rhs.Ok, Rhs.map] at hr ⊢
-    rwa [h.opd fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl))]
+    rwa [h.off fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl))]
   | _ => trivial
 
 theorem Rhs.src_eval {r : Rhs R} {a : R} (h : r.src = some a) : r = .opd (.reg a) := by
@@ -135,7 +145,7 @@ theorem assignIns_runs {rd wr : BitVec 64 → Prop} {i : Instr R} {c' : Code Nat
     have hu : ∀ q, (q = (false, b) ∨ q ∈ o.uses ∨ q ∈ a.uses) → q ∈ Live.join ((false, b) :: (o.uses ++ a.uses)) L := by
       intro q hq
       simpa [Live.mem_join, or_assoc] using Or.inl hq
-    have ho := ha.opd fun q hq => hu q (.inr (.inl hq))
+    have ho := ha.off fun q hq => hu q (.inr (.inl hq))
     have hv := ha.opd fun q hq => hu q (.inr (.inr hq))
     have hb := ha.x b (hu _ (.inl rfl))
     refine ⟨_, .ins ?_, ?_, ?_, ?_⟩
@@ -149,7 +159,7 @@ theorem assignIns_runs {rd wr : BitVec 64 → Prop} {i : Instr R} {c' : Code Nat
     have hu : ∀ q, (q = (false, b) ∨ q = (true, a) ∨ q ∈ o.uses) → q ∈ Live.join ((false, b) :: (true, a) :: o.uses) L := by
       intro q hq
       simpa [Live.mem_join, or_assoc] using Or.inl hq
-    have ho := ha.opd fun q hq => hu q (.inr (.inr hq))
+    have ho := ha.off fun q hq => hu q (.inr (.inr hq))
     have hv := ha.v a (hu _ (.inr (.inl rfl)))
     have hb := ha.x b (hu _ (.inl rfl))
     refine ⟨_, .ins ?_, ?_, ?_, ?_⟩

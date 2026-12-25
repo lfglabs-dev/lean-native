@@ -20,6 +20,14 @@ inductive Opd (R : Type) where
   | imm (v : BitVec 64)
   deriving Repr, DecidableEq
 
+/-- The offset of an access: an operand, or `i * 2 ^ k + d`. -/
+inductive Off (R : Type) where
+  | opd (a : Opd R)
+  | idx (i : R) (k : Nat) (d : BitVec 64)
+  deriving Repr, DecidableEq
+
+instance : Coe (Opd R) (Off R) := ⟨.opd⟩
+
 structure Cond (R : Type) where
   op : CmpOp
   a : Opd R
@@ -37,7 +45,7 @@ inductive Rhs (R : Type) where
   | csel (c : Cond R) (t e : Opd R)
   | pop (a : Opd R)
   /-- The little-endian word of width `w` at `b + o`. -/
-  | load (w : IntWidth) (b : R) (o : Opd R)
+  | load (w : IntWidth) (b : R) (o : Off R)
   /-- Lane `i` of the vector `a`, for lanes of `k` bits. -/
   | lane (k i : Nat) (a : R)
   deriving Repr, DecidableEq
@@ -47,23 +55,27 @@ inductive VRhs (R : Type) where
   | mov (a : R)
   | splat (k : Nat) (a : Opd R)
   | bin (k : Nat) (op : VBin) (a b : R)
+  /-- Each lane of `a` shifted by `c`; `op` is a shift. -/
+  | shift (k : Nat) (op : VBin) (a : R) (c : Nat)
   /-- All ones in each lane where the comparison holds, else 0. -/
   | cmp (k : Nat) (op : CmpOp) (a b : R)
   /-- The bits of `a` where `c` has ones, else those of `b`. -/
   | blend (c a b : R)
+  /-- The same with the comparison `x op y` of the lanes in place of `c`. -/
+  | sel (k : Nat) (op : CmpOp) (x y a b : R)
   /-- `W / 8` bytes of `a` followed by `b`, from byte `n` on. -/
   | ext (n : Nat) (a b : R)
   /-- The lanes of `a` where the lane of `c` is not 0, in order, then zeros. -/
   | compress (k : Nat) (c a : R)
   /-- The `W / 8` bytes at `b + o`. -/
-  | load (b : R) (o : Opd R)
+  | load (b : R) (o : Off R)
   deriving Repr, DecidableEq
 
 inductive Instr (R : Type) where
   | set (d : R) (r : Rhs R)
-  | store (w : IntWidth) (b : R) (o a : Opd R)
+  | store (w : IntWidth) (b : R) (o : Off R) (a : Opd R)
   | vset (d : R) (r : VRhs R)
-  | vstore (b : R) (o : Opd R) (a : R)
+  | vstore (b : R) (o : Off R) (a : R)
   deriving Repr, DecidableEq
 
 inductive Code (R : Type) where
@@ -185,6 +197,10 @@ def Opd.eval (s : MSt W R) : Opd R → BitVec 64
   | .reg r => s.x r
   | .imm v => v
 
+def Off.eval (s : MSt W R) : Off R → BitVec 64
+  | .opd a => a.eval s
+  | .idx i k d => (s.x i <<< k) + d
+
 def Cond.eval (s : MSt W R) (c : Cond R) : Bool := c.op.eval (c.a.eval s) (c.b.eval s)
 
 def extend (signed : Bool) (n : Nat) (a : BitVec 64) : BitVec 64 :=
@@ -204,8 +220,12 @@ def VRhs.eval (s : MSt W R) : VRhs R → BitVec W
   | .mov a => s.v a
   | .splat k a => vec k fun _ => (a.eval s).setWidth k
   | .bin k op a b => vec k fun i => op.eval (laneAt k (s.v a) i) (laneAt k (s.v b) i)
+  | .shift k op a c => vec k fun i => op.eval (laneAt k (s.v a) i) (BitVec.ofNat k c)
   | .cmp k op a b => vec k fun i => mask k (op.eval (laneAt k (s.v a) i) (laneAt k (s.v b) i))
   | .blend c a b => (s.v a &&& s.v c) ||| (s.v b &&& ~~~s.v c)
+  | .sel k op x y a b =>
+    let c : BitVec W := vec k fun i => mask k (op.eval (laneAt k (s.v x) i) (laneAt k (s.v y) i))
+    (s.v a &&& c) ||| (s.v b &&& ~~~c)
   | .ext n a b => ((s.v b ++ s.v a) >>> (8 * n)).setWidth W
   | .compress k c a => vec k fun i => (kept k (s.v c) (s.v a)).getD i 0
   | .load b o => BitVec.ofNat W (rdN s.m (s.x b + o.eval s) (W / 8))

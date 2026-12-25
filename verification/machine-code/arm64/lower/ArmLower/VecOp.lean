@@ -330,6 +330,8 @@ theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : VRh
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine (wide (vbin_goes hd (okK_iff.1 hr.1.1.2) hr.1.1.1)).imp fun u hu => ?_
     rw [hu, hs.v a hr.1.2, hs.v b hr.2]; rfl
+  | shift k op a c => cases hr
+  | sel k op x y a b => cases hr
   | cmp k op a b =>
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine (wide (vcmp_goes hd hr.1.1 op)).imp fun u hu => ?_
@@ -359,7 +361,7 @@ theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : VRh
     simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine (address_goes hr.1 hr.2).after (by simp) ?_
     rintro u hu ⟨h1, h2⟩
-    rw [hs.x b hr.1, hs.ov hr.2] at h1
+    rw [hs.x b hr.1, hs.off hr.2] at h1
     refine Goes.imp (.vone (by omega) hK (x_ldrQ h1 h2 ?_) nofun) fun w hw => ?_
     · rw [canRead_iff, hu.mem]
       intro i hi

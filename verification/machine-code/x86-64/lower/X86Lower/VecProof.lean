@@ -26,6 +26,15 @@ theorem packed_eval {op : VBin} (h : (packed op).isSome = true) (x y : BitVec k)
     show decide ((x.toNat : Int) < y.toNat) = true ↔ _
     rw [decide_eq_true_eq, Int.ofNat_lt]
 
+theorem shift_eval {op : VBin} (h : (shiftOp op).isSome = true) (x : BitVec k) {c : Nat} (hc : c < k) :
+    ((shiftOp op).getD .shl).apply x c = op.eval x (BitVec.ofNat k c) := by
+  have e : c % 2 ^ k % k = c := by
+    rw [Nat.mod_eq_of_lt (Nat.lt_trans hc Nat.lt_two_pow_self), Nat.mod_eq_of_lt hc]
+  cases op <;> first
+    | (cases h; done)
+    | (simp only [shiftOp, Option.getD_some, ShiftOp.apply, VBin.eval, BitVec.toNat_ofNat, e, Bits.sshiftRight]
+       try rw [Nat.min_eq_left (Nat.le_of_lt hc)])
+
 /-- Operations on bits need no lanes. -/
 theorem vec_bits (f : (n : Nat) → BitVec n → BitVec n → BitVec n) (x y : BitVec L.bits)
     (hf : ∀ i, (i + 1) * 64 ≤ L.bits → (f L.bits x y).extractLsb' (i * 64) 64 = f 64 (x.extractLsb' (i * 64) 64) (y.extractLsb' (i * 64) 64)) :
@@ -43,6 +52,10 @@ theorem vec_and (x y : BitVec L.bits) :
 theorem vec_or (x y : BitVec L.bits) :
     (vec 64 fun i => PackedOp.apply (Mach.laneAt 64 x i) (Mach.laneAt 64 y i) .por : BitVec L.bits) = x ||| y :=
   vec_bits (fun _ a b => a ||| b) x y fun _ _ => BitVec.extractLsb'_or
+
+theorem vec_xor (x y : BitVec L.bits) :
+    (vec 64 fun i => PackedOp.apply (Mach.laneAt 64 x i) (Mach.laneAt 64 y i) .pxor : BitVec L.bits) = x ^^^ y :=
+  vec_bits (fun _ a b => a ^^^ b) x y fun _ _ => BitVec.extractLsb'_xor
 
 theorem vec_andn (x y : BitVec L.bits) :
     (vec 64 fun i => PackedOp.apply (Mach.laneAt 64 x i) (Mach.laneAt 64 y i) .pandn : BitVec L.bits) = ~~~x &&& y :=
@@ -70,11 +83,27 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
   cases r with
   | mov a =>
     simp only [okVR, okV, decide_eq_true_eq] at hr
+    by_cases e : d = a
+    · subst e
+      rw [vset, ite_eq_left rfl]
+      exact .nil ⟨.refl s, hs.v d hr⟩
+    rw [vset, ite_eq_right e]
     refine Do.one fun g => (vmov_ex avx g).mono ?_
     rintro _ rfl
     exact put_end (hs.v a hr)
   | splat k a =>
     simp only [okVR, Bool.and_eq_true] at hr
+    by_cases e : a = .imm 0
+    · subst e
+      rw [vset, ite_eq_left rfl]
+      refine Do.one fun g => (vbin_ex (.inr rfl) avx g).mono ?_
+      rintro _ rfl
+      refine put_end ?_
+      rw [vec_xor, BitVec.xor_self, VRhs.eval]
+      refine BitVec.eq_of_getLsbD_eq fun i hi => ?_
+      rw [vec_bit]
+      simp [Opd.eval]
+    rw [vset, ite_eq_right e]
     refine Do.append (reg_sets (g := .rcx) a) fun u ⟨ku, _, hu⟩ => Do.one fun g => (vsplat_ex (okK_or hr.1) avx g).mono ?_
     rintro _ rfl
     have h := put_end (d := d) (m := u.mask) (s := u) (L := L) (y := vec k fun _ => (u.gpr.get (reg .rcx a).2).setWidth k) rfl
@@ -86,6 +115,12 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
     rintro _ rfl
     refine put_end ?_
     simp only [hs.v a hr.1.2, hs.v b hr.2, packed_eval hr.1.1.2]; rfl
+  | shift k op a c =>
+    simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
+    refine Do.one fun g => (vshift_ex (okK_or hr.1.1.1) hr.1.2 avx g).mono ?_
+    rintro _ rfl
+    refine put_end ?_
+    simp only [hs.v a hr.2, shift_eval hr.1.1.2 _ hr.1.2]; rfl
   | cmp k op a b =>
     simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
     have hk := okK_or hr.1.1
@@ -114,6 +149,19 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
         hs.v a hr.1.2, hs.v b hr.2, hs.v c hr.1.1]
       show t.v a &&& t.v c ||| ~~~t.v c &&& t.v b = t.v a &&& t.v c ||| t.v b &&& ~~~t.v c
       rw [BitVec.and_comm (~~~_)]
+  | sel k op x y a b =>
+    simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
+    have hk := okK_or hr.1.1.1.1
+    refine Do.cons (fun g => vcmp_ex hk avx g) ?_
+    rintro _ ⟨m, rfl, hm⟩
+    refine Do.one fun g => (vblend_ex hk avx g hm).mono ?_
+    rintro _ rfl
+    refine put_end ?_
+    have ⟨_, whole, _⟩ := len_lanes (L := L) hk
+    refine Mach.lanes_ext whole fun i hi => ?_
+    have fits := Nat.le_trans (Nat.mul_le_mul_right k hi) (Nat.le_of_eq whole)
+    rw [laneAt_vec _ fits, VRhs.eval, blend_lane fits _ _ _ (laneAt_vec _ fits), pred_holds, hs.v x hr.1.1.1.2,
+      hs.v y hr.1.1.2, hs.v a hr.1.2, hs.v b hr.2]
   | ext n a b =>
     simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine Do.one fun g => (valign_ex hr.1.1.1 hr.1.1.2 avx g).mono ?_
@@ -134,8 +182,8 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
     rw [VRhs.eval, hs.v a hr.2]
   | load b o =>
     simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at hr
-    refine Do.append (address_sets o) fun u ⟨ku, b', x, d', e, hu⟩ => ?_
-    have ha : rg s b + X86Lower.ov s o = t.x b + o.eval t := by rw [hs.x b hr.1, hs.ov hr.2]
+    refine Do.append (address_sets o hr.2) fun u ⟨ku, b', x, d', e, hu⟩ => ?_
+    have ha : rg s b + X86Lower.off s o = t.x b + o.eval t := by rw [hs.x b hr.1, hs.off hr.2]
     rw [ha] at hu
     rw [e]
     refine Do.one fun g => (vload_ex avx (by rw [hu]; exact ho) g).mono ?_

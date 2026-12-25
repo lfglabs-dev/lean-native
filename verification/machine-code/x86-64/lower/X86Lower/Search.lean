@@ -138,8 +138,8 @@ def lengthOf (s : Stmt) : Option Length :=
 def search (k : K) : Found :=
   let len := lengthOf k.body
   let W := width len
-  let zero := ((live (comp W [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
-  let c := comp W zero k
+  let zero := ((live (virtual W [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
+  let c := virtual W zero k
   let h := (live c [(false, .res)]).1
   let g := (graph c h [(false, .res)] {}).1
   let rest := g.nodes.filter fun r => (fixed r).isNone
