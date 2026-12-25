@@ -1,3 +1,4 @@
+# start 2026-12-25T18:40:03Z user=orbnode cmd: /var/lib/orb-node/work/951f62a5-644c-4306-b11b-ae8cbd28556a/a8/repo/verification/replace-gate-pack/suite/replace-gate/selfcheck.sh /var/lib/orb-node/work/caches/elan/toolchains/leanprover--lean4---v4.37.1 /var/lib/orb-node/work/951f62a5-644c-4306-b11b-ae8cbd28556a/a8/repo/verification/replace-gate-pack/gate/src
 ok    accepted: passes
 ok    refused: passes
 ok    first of two codes: passes
@@ -37,22 +38,56 @@ ok    death by SIGSEGV, want ACCEPTED: fails (exit code )
 ok    death by SIGSEGV, want a refusal: fails (exit code )
 ok    death by SIGSEGV, want exit 2: fails (exit code usage)
 JUDGE 38 tests, 0 failed
-accept-all.sh: exit 1; TOTAL 438 cases, 0 passed, 438 failed
-refuse-all.sh: exit 1; TOTAL 438 cases, 0 passed, 438 failed
-refuse-fixed.sh: exit 1; TOTAL 438 cases, 41 passed, 397 failed
-no-such-gate: exit 1; TOTAL 438 cases, 0 passed, 438 failed
+accept-all.sh: exit 1; TOTAL 702 cases, 0 passed, 702 failed
+refuse-all.sh: exit 1; TOTAL 702 cases, 0 passed, 702 failed
+refuse-fixed.sh: exit 1; TOTAL 702 cases, 102 passed, 600 failed
+no-such-gate: exit 1; TOTAL 702 cases, 0 passed, 702 failed
 --only without a match: exit 2; run.sh: --only 'no_such_case' matches no case (the pattern must match a whole case name); nothing was run
+ok    open: read ['old', 'new'], want ['old', 'new']; fired True; stranger read often
+ok    open_second: read ['old', 'old', 'new'], want ['old', 'old', 'new']; fired True; stranger read often
+ok    openat: read ['old', 'new'], want ['old', 'new']; fired True; stranger read often
+ok    openat_second: read ['old', 'old', 'new'], want ['old', 'old', 'new']; fired True; stranger read often
+ok    openat2: read ['old', 'new'], want ['old', 'new']; fired True; stranger read often
+ok    openat2_second: read ['old', 'old', 'new'], want ['old', 'old', 'new']; fired True; stranger read often
+ok    fopen: read ['old', 'new'], want ['old', 'new']; fired True; stranger read often
+ok    fopen_second: read ['old', 'old', 'new'], want ['old', 'old', 'new']; fired True; stranger read often
+ok    thread: read ['old', 'new'], want ['old', 'new']; fired True; stranger read often
+ok    child_cp: read ['new'], want ['new']; fired True; stranger read often
+ok    child_sha256sum: read ['new'], want ['new']; fired True; stranger read often
+ok    grandchild: read ['old', 'new'], want ['old', 'new']; fired True; stranger read often
+ok    o_path_does_not_count: read ['old', 'new'], want ['old', 'new']; fired True; stranger read often
+ok    close: read ['old', 'new'], want ['old', 'new']; fired True; stranger read often
+ok    second_close: read ['old', 'old', 'new'], want ['old', 'old', 'new']; fired True; stranger read often
+ok    dup_keeps_it_open: read ['old', 'old', 'new'], want ['old', 'old', 'new']; fired True; stranger read often
+ok    mapping_keeps_it_open: read ['old', 'same', 'changed', 'new'], want ['old', 'same', 'changed', 'new']; fired True; stranger read often
+ok    exit_releases: read ['new'], want ['new']; fired True; stranger read often
+ok    exec_releases: read ['new'], want ['new']; fired True; stranger read often
+ok    writer_is_no_release: read ['old', 'old', 'new'], want ['old', 'old', 'new']; fired True; stranger read often
+ok    exiting_processes: read ['old', 'new'], want ['old', 'new']; fired True; stranger read often
+ok    io_uring_refused: read ['38', 'old'], want ['38', 'old']; fired True; stranger read often
+ok    environment_unchanged: {"PATH": "/nonexistent", "LANG": "C.UTF-8", "ONLY": "this"}
+True /var/lib/orb-node/work/.scratch/job-2d5b46b5-2dd8-4b23-bb96-1bc15cb3f962/tmp/watch-test-l31xfyod
+ok    death_by_signal_is_passed_on: exit -11
+ok    cannot_trace_is_an_error: cannot trace the gate (ptrace request 0x4206: Operation not permitted); a tracer above the suite, kernel.yama.ptrace_scope or a seccomp filter may forbid it
+ok    gate_that_traces_is_an_error: a process of the gate traces processes itself
+WATCH 26 tests, 0 failed
 naive copy: TOTAL 20 cases, 20 passed, 0 failed (PARTIAL RUN, --only); failed: 
+naive child-copy: TOTAL 20 cases, 20 passed, 0 failed (PARTIAL RUN, --only); failed: 
+naive stranger-copy: TOTAL 20 cases, 20 passed, 0 failed (PARTIAL RUN, --only); failed: 
+naive stranger-child-copy: TOTAL 20 cases, 20 passed, 0 failed (PARTIAL RUN, --only); failed: 
 naive pre-hash: TOTAL 20 cases, 18 passed, 2 failed (PARTIAL RUN, --only); failed: swap_base_after_first_open swap_base_in_place
 naive probe: TOTAL 20 cases, 17 passed, 3 failed (PARTIAL RUN, --only); failed: swap_base_after_first_open swap_base_before_first_open swap_base_in_place
 naive probe-pre-hash: TOTAL 20 cases, 15 passed, 5 failed (PARTIAL RUN, --only); failed: swap_base_after_first_open swap_base_after_second_open swap_base_before_first_open swap_base_in_place swap_base_in_place_second_close
 naive reopen: TOTAL 20 cases, 16 passed, 4 failed (PARTIAL RUN, --only); failed: swap_base_after_first_open swap_base_in_place swap_user_after_first_open swap_user_in_place
+naive child-reopen: TOTAL 20 cases, 16 passed, 4 failed (PARTIAL RUN, --only); failed: swap_base_after_first_open swap_base_in_place swap_user_after_first_open swap_user_in_place
+naive stranger-child-reopen: TOTAL 20 cases, 16 passed, 4 failed (PARTIAL RUN, --only); failed: swap_base_after_first_open swap_base_in_place swap_user_after_first_open swap_user_in_place
 naive peek: TOTAL 20 cases, 10 passed, 10 failed (PARTIAL RUN, --only); failed: swap_base_after_first_open swap_base_after_second_open swap_base_before_first_open swap_base_in_place swap_base_in_place_second_close swap_user_after_first_open swap_user_after_second_open swap_user_before_first_open swap_user_in_place swap_user_in_place_second_close
 naive load-first: TOTAL 20 cases, 14 passed, 6 failed (PARTIAL RUN, --only); failed: swap_base_after_first_open swap_base_before_first_open swap_base_in_place swap_user_after_first_open swap_user_before_first_open swap_user_in_place
 naive link: TOTAL 20 cases, 18 passed, 2 failed (PARTIAL RUN, --only); failed: swap_base_in_place swap_user_in_place
 naive recheck: TOTAL 20 cases, 16 passed, 4 failed (PARTIAL RUN, --only); failed: swap_base_after_first_open swap_base_in_place swap_user_after_first_open swap_user_in_place
-naive copy, all cases: TOTAL 438 cases, 249 passed, 189 failed
-naive copy-noenv, all cases: TOTAL 438 cases, 245 passed, 193 failed
+cannot trace: TOTAL 1 cases, 0 passed, 1 failed (PARTIAL RUN, --only); 1 of the failed are errors of the run
+naive copy, all cases: TOTAL 702 cases, 391 passed, 311 failed
+naive copy-noenv, all cases: TOTAL 702 cases, 387 passed, 315 failed
 failed only when the variable is ignored: panic_env_0 panic_env_absent panic_env_empty panic_env_true
 rules, broken: none: TOTAL 82 cases, 82 passed, 0 failed (PARTIAL RUN, --only); failed: 
 rules, broken: no-recursors: TOTAL 82 cases, 67 passed, 15 failed (PARTIAL RUN, --only); failed: incomplete_mutual_second_rec incomplete_nested_rec incomplete_nested_rec_1 incomplete_nested_rec_last incomplete_plain incomplete_unreached moved_ctor moved_ctor_unreached moved_mutual_type moved_mutual_type_unreached moved_rec moved_rec_1 moved_rec_1_unreached moved_rec_unreached moved_rec_used_by_f
@@ -69,4 +104,9 @@ rules, broken: parts-olean-only: TOTAL 82 cases, 78 passed, 4 failed (PARTIAL RU
 rules, broken: names-ok: TOTAL 82 cases, 72 passed, 10 failed (PARTIAL RUN, --only); failed: file_name_doubled_alone file_name_doubled_beside file_name_other_alone file_name_other_beside file_name_suffixed_alone file_name_suffixed_beside file_name_trailing_dot_alone file_name_trailing_dot_beside file_name_wrong_case_alone file_name_wrong_case_beside
 rules, broken: parts-by-module: TOTAL 82 cases, 77 passed, 5 failed (PARTIAL RUN, --only); failed: file_name_doubled_alone file_name_other_alone file_name_suffixed_alone file_name_trailing_dot_alone file_name_wrong_case_alone
 rules, broken: name-prefix: TOTAL 82 cases, 78 passed, 4 failed (PARTIAL RUN, --only); failed: file_name_doubled_alone file_name_doubled_beside file_name_suffixed_alone file_name_suffixed_beside
-rules, broken: name-nocase: TOTAL 82 cases, 80 passed, 2 failed (PARTIAL RUN, --only); failed: file_name_wrong_case_alone file_name_wrong_case_beside
+rules, broken: name-nocase: no TOTAL line; failed: 
+  expected to fail: file_name_wrong_case_alone file_name_wrong_case_beside
+  File "/usr/lib/python3.12/pathlib.py", line 1313, in mkdir
+    os.mkdir(self, mode)
+OSError: [Errno 28] No space left on device: '/var/lib/orb-node/work/.scratch/job-2d5b46b5-2dd8-4b23-bb96-1bc15cb3f962/tmp/replace-gate-41_d_eve/cases/eb7a98f1758befae'
+# end 2026-12-25T20:16:13Z exit=1 seconds=5770

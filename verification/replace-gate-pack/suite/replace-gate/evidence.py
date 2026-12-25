@@ -840,6 +840,23 @@ KINDS = {"part_flag": part_flag, "unsafe_block": unsafe_block, "long_name": long
          "wf": wf, "differs": differs, "dup": dup, "attr": attr, "reach": reach, "repeat": repeat, "bogus": bogus,
          "header": header, "forged": forged, "forgedname": forgedname}
 
+def index(s, mod, tag):
+    """A8.1: the file of `mod` differs from what Lean writes in this way, and the twin's file does not at all."""
+    def check(case):
+        return s.read(case.dir / (modfile(mod) + ".olean"), "treecheck").strip()
+    name = next(n for n, (c, _) in s.built.items() if c is s.c)
+    got = dict(line.split("=", 1) for line in check(s.c).split("\n"))
+    trie, want = tag.split("=", 1)
+    need(want in got[trie][1:-1].split(", "), f"{trie}={got[trie]}")
+    need(got["extra" if trie == "const" else "const"] == "[]", f"other index: {got}")
+    twin = check(s.built[name + "~ok"][0])
+    need(twin == "const=[]\nextra=[]", f"twin: {twin}")
+    return f"{trie}={got[trie]}; twin's indexes are Lean's"
+
+
+KINDS["index"] = index
+
+
 # What the table rules may find, per fixture. Everything not listed here must be clean.
 AUDIT = {
     "table_names_exchanged": {"identity": "F"}, "user_files_exchanged": {"identity": "F"},
@@ -856,6 +873,8 @@ AUDIT = {
     "shadow_Nat_add_comm_bogus_proof": {"repeated": "Nat.add_comm"},
     "shadow_one_name_in_two_modules": {"repeated": "helper"},
     "order_MISSING_fn_before_SHADOW": {"repeated": "helper"}, "shadow_unsafe_in_two_modules": {"repeated": "helper"},
+    "order_IMPORT_index_before_SHADOW": {"repeated": "helper"},
+    "order_IMPORT_index_with_A1_3": {"constNames": "F"},
     "ghost_line_L_Std": {}, "order_AXIOM_before_SHADOW": {"repeated": "helper"}, "order_UNSAFE_before_SHADOW": {"repeated": "helper"},
 }
 

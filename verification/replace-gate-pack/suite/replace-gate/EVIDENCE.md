@@ -14,7 +14,8 @@ Run: `run.sh`, `evidence.sh`, `selfcheck.sh`, `envcheck.sh`, `rulecheck.sh` (arg
 | sorry, order_AXIOM_*; native_decide | lists `sorryAx`; lists `t._native.native_decide.ax_1_1` |
 | partial_recursive_f/helper, opaque_helper; unsafe_helper | `opaque=true`; `isUnsafe=true` |
 | shadow_denote_* | `K.denote` differs from the one in `Kernel.olean` |
-| shadow_kernel_unchanged_copy, shadow_one_name_in_two_modules, shadow_init_constant | import: `environment already contains '<name>'` |
+| shadow_kernel_unchanged_copy, shadow_one_name_in_two_modules | import: `environment already contains '<name>'` |
+| shadow_init_constant | the same up to Lean 4.36; Lean 4.37.1 no longer reports it, so there is no evidence from stock Lean |
 | shadow_Nat_add_comm_bogus_proof | the kernel rejects the stored proof; **stock import merges it with the real `Nat.add_comm` without a word** (equal theorem statements are not compared further) |
 | metadata_syntax_* | only `Box.rec` differs from the twin, only in one field of stored syntax, in its type or its rule; unlike the kernel's recursor |
 | shadow_twice_in_one_module, shadow_theorem_twice_in_one_module | the module stores `helper` twice; stock import rejects the definition and **merges the theorem without a word** |

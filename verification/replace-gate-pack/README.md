@@ -14,9 +14,9 @@ Nothing in the compiler calls it. Contract: `CONTRACT.md`, amended by A1 to A8 (
 | `gate/verification/index-cases/` | the coordinator | 13 cases for A8.1; not independent evidence |
 | `gate/verification/small.sh`, `small-logs/` | the coordinator | runs all the sets above against one gate; its logs |
 | `replay/` | probes by the reviewers MiniMax and Astra, run by the coordinator | their cases against packs 4 and 5, run again on this gate; `astra-x5/` holds Astra's own scripts |
-| `suite/replace-gate/` | a different author (Anthropic) | the judge: 438 cases (304 in pack 4), written without seeing the gate; three one-line fake gates in `fake/` (`naive-pre-hash`, `naive-probe`, `naive-probe-pre-hash`) were missing and were added by the coordinator |
-| `suite/RESULT.md`, `suite/REPORT-A6.md` | suite author | what changed for A5 and for A6, and why |
-| `suite-run.log`, `self-run.log`, `evidence-run.log` | the coordinator | suite against this gate: 438 of 438, first run; the suite's self-check; the check that the fixtures are what they claim |
+| `suite/replace-gate/` | a different author (Anthropic) | the judge: 702 cases (438 in pack 5), written from the contract. The author of the 62 rows for A8 had read the gate before A8 and reported its two-copies flaw, so for these rows they are not a blind author; three one-line fake gates in `fake/` (`naive-pre-hash`, `naive-probe`, `naive-probe-pre-hash`) were missing and were added by the coordinator |
+| `suite/RESULT.md`, `suite/REPORT-A6.md`, `REPORT-A7.md`, `REPORT-A8.md` | suite author | what changed for A5 to A8, and why |
+| `suite-run.log`, `self-run.log`, `evidence-run.log`, `evidence-index-run.log` | suite author | this gate on Lean 4.37.1: 702 of 702; the suite's self-check; the check that the fixtures are what they claim (see "Runs") |
 
 ## New since exit pack 5
 
@@ -47,8 +47,18 @@ Votes on pack 5: Grok APPROVE, MiniMax and Astra REQUEST_CHANGES. What they foun
   arrays, as Lean does; otherwise A8.1 would answer in the place of the rule each case is about.
 - Compiled files were removed from `r4-cases/`; its `run.py` makes them.
 
-STATUS: `small-logs/` is from this gate on Lean 4.37.1. `suite-run.log`, `self-run.log`, `evidence-run.log` and `replay/` are
-still from Lean 4.36.0 and the gate before A8. The full suite on 4.37.1 is running.
+## Runs on Lean 4.37.1 (`suite/REPORT-A8.md`)
+
+- Suite: 702 of 702. The log does not print the gate's hash; `Gate.lean` was last changed before the run began.
+- Evidence: 701 of 702. The missing row is `shadow_init_constant`: Lean 4.37.1 no longer reports this duplicate at import,
+  so stock Lean cannot show it. The gate refuses it as required.
+- Self-check: FAILED in its last check (`rules, broken: name-nocase`), which ran out of inodes. That check passed when it
+  was run alone; the complete self-check was not run again.
+- After these runs `evidence.py` got a stricter comparison for the 62 index rows (whole elements, not substrings). Only
+  those rows were run again: 62 of 62 (`evidence-index-run.log`).
+- `replay/` is still from Lean 4.36.0 and the gate before A8.
+- The suite accepts only the frozen `Kernel.lean` of this pack. Main has a newer one with a byte array type; moving the
+  gate to it needs a new run.
 
 ## New in exit pack 5, since pack 4
 
@@ -91,7 +101,7 @@ Votes on pack 4: Grok APPROVE, MiniMax and Astra REQUEST_CHANGES. What they foun
 
 Exit criterion: each refusal has its own code and an accepted twin; false gates fail; decoding is proved.
 
-## Run (Lean 4.37.1, x86-64 Linux, about 4 GB; the full suite took 21 minutes on 8 threads)
+## Run (Lean 4.37.1, x86-64 Linux, about 4 GB; the full suite took 50 minutes with 8 jobs)
 
     gate/build.sh <toolchain> gate/src <new build dir>
     gate/verification/small.sh <toolchain> <build dir> <new output dir>      # 6 minutes

@@ -362,6 +362,161 @@ unsafe def unlikeKernel (cs : Array ConstantInfo) (parts : Bool := false) : IO U
 def swapConst (a b : Name) (e : Expr) : Expr :=
   e.replace fun x => if x.isConstOf a then some (mkConst b) else none
 
+/- A8.1: the two name indexes. `trie` writes the ones Lean writes and then breaks one thing. -/
+open ConstTrie in
+partial def editTrie {α} [Inhabited α] (at_ : Name) (f : ConstTrie α → ConstTrie α) (t : ConstTrie α) : ConstTrie α :=
+  if t.key == at_ then f t else
+  match t with
+  | .leaf k v => .leaf k v
+  | .inner k cs => .inner k (cs.map (editTrie at_ f))
+  | .node k v cs => .node k v (cs.map (editTrie at_ f))
+
+def withChildren {α} (f : Array (ConstTrie α) → Array (ConstTrie α)) : ConstTrie α → ConstTrie α
+  | .leaf k v => .leaf k v
+  | .inner k cs => .inner k (f cs)
+  | .node k v cs => .node k v (f cs)
+
+unsafe def withKey {α} (f : Name → Name) : ConstTrie α → ConstTrie α
+  | .leaf k v => .leaf (f k) v
+  | .inner k cs => .inner (f k) cs
+  | .node k v cs => .node (f k) v cs
+
+def parentName : Name → Name
+  | .str p _ => p
+  | .num p _ => p
+  | .anonymous => .anonymous
+
+/-- The right hash on the name itself, a wrong one on its prefix. -/
+unsafe def forgeInside : Name → Name
+  | n@(.str p s) => unsafeCast (Name.str._impl n.hash (forgeName p) s)
+  | n => n
+
+/-- One broken thing, the same way in either index. -/
+unsafe def breakTrie {α} [Inhabited α] (mode : String) (n : Name) (t : ConstTrie α) : Option (ConstTrie α) :=
+  match mode with
+  | "order" => some (withChildren Array.reverse t)
+  | "twice" => some (editTrie (parentName n) (withChildren fun cs =>
+      cs.flatMap fun c => if c.key == n then #[c, c] else #[c]) t)
+  | "wrongkey" => some (editTrie n (withKey fun k => match k with | .str p s => .str p (s ++ "_") | k => k) t)
+  | "hash" => some (editTrie n (withKey forgeName) t)
+  | "inside" => some (editTrie n (withKey forgeInside) t)
+  | "shape" => some (editTrie n (fun c => match c with | .leaf k v => .node k v #[] | c => c) t)
+  | "emptynode" => some (withChildren (fun cs =>
+      (cs.push (.inner n #[])).qsort fun a b => a.key.hash < b.key.hash) t)
+  | _ => none
+
+def renamed (c : ConstantInfo) (n : Name) : ConstantInfo :=
+  match c with
+  | .defnInfo v => .defnInfo { v with name := n, all := [n] }
+  | .thmInfo v => .thmInfo { v with name := n, all := [n] }
+  | c => c
+
+/-- A reducibility height no constant has; it marks a copy until the bytes are put back. -/
+def marker : UInt32 := 0x5AC3A53C
+
+def le (x : UInt32) : List UInt8 := [(0 : UInt32), 8, 16, 24].map fun k => (x >>> k).toUInt8
+
+/-- `copy n`: the index holds a constant equal to the one in `constants`, in an object of its own. The compactor
+merges equal objects, so the copy is saved with another height and the four bytes are restored in the file. -/
+unsafe def copyTrie (d : ModuleData) (n : Name) (dst : String) (mod : Name) : IO UInt32 := do
+  let some (.defnInfo v) := d.constants.find? (·.name == n) | return 2
+  let .regular h := v.hints | return 2
+  let cs := d.constants.map fun c => if c.name == n then .defnInfo { v with hints := .regular marker } else c
+  saveModuleData dst mod { d with
+    constTrie? := some (.ofArrays d.constNames cs), extraConstTrie? := some (.ofNames d.extraConstNames) }
+  let bytes ← IO.FS.readBinFile dst
+  let pat := le marker
+  let hits := (List.range (bytes.size - 3)).filter fun i => (bytes.extract i (i + 4)).toList == pat
+  let [i] := hits | IO.println s!"marker found {hits.length} times"; return 1
+  let out := (le h).foldl (fun (b, j) x => (b.set! j x, j + 1)) (bytes, i) |>.1
+  IO.FS.writeBinFile dst out
+  return 0
+
+unsafe def plantTrie (d : ModuleData) (dst : String) (mod : Name) (args : List String) : IO UInt32 := do
+  if let ["copy", n] := args then return ← copyTrie d n.toName dst mod
+  let good := ConstTrie.ofArrays d.constNames d.constants
+  let extra := ConstTrie.ofNames d.extraConstNames
+  let save (c : Option (ConstTrie ConstantInfo)) (e : Option (ConstTrie Unit)) : IO UInt32 := do
+    saveModuleData dst mod { d with constTrie? := c, extraConstTrie? := e }
+    return 0
+  match args with
+  | ["keep"] => save good extra
+  | ["none"] => save none extra
+  | ["extranone"] => save good none
+  | ["value", n, donor] =>
+      let some c := d.constants.find? (·.name == donor.toName) | return 2
+      unless d.constNames.contains n.toName do return 2
+      save (some (.ofArrays d.constNames (d.constants.map fun x =>
+        if x.name == n.toName then renamed c n.toName else x))) extra
+  | ["treeonly", n] =>
+      save (some (.ofArrays (d.constNames.push n.toName) (d.constants.push (renamed d.constants.back! n.toName)))) extra
+  | ["arraysonly", n] =>
+      unless d.constNames.contains n.toName do return 2
+      save (some (.ofArrays (d.constNames.filter (· != n.toName)) (d.constants.filter (·.name != n.toName)))) extra
+  | ["extratreeonly", n] => save good (some (.ofNames (d.extraConstNames.push n.toName)))
+  | ["extraarraysonly", n] =>
+      unless d.extraConstNames.contains n.toName do return 2
+      save good (some (.ofNames (d.extraConstNames.filter (· != n.toName))))
+  | [mode, n] =>
+      if let some m := mode.dropPrefix? "extra" then
+        let some e := breakTrie m.toString n.toName extra | return 2
+        save good (some e)
+      else
+        let some c := breakTrie mode n.toName good | return 2
+        save (some c) extra
+  | _ => return 2
+
+/-- Where a stored index is not the one Lean writes: `tag:key` for each difference. Cached hashes and, at a
+value, the object's address are compared, which `==` would skip. -/
+unsafe def nameDiff (got want : Name) (depth : Nat := 0) : List String :=
+  match got, want with
+  | .anonymous, .anonymous => []
+  | .str p s, .str q r =>
+      (if s != r then ["key"] else []) ++
+      (if got.hash != want.hash then [if depth == 0 then "hash" else "prefixhash"] else []) ++ nameDiff p q (depth + 1)
+  | _, _ => ["key"]
+
+def shapeOf {α} : ConstTrie α → Nat
+  | .leaf .. => 0
+  | .inner .. => 1
+  | .node .. => 2
+
+unsafe def trieDiff {α} [Inhabited α] (val : α → α → List String) (got want : ConstTrie α) : List String :=
+  let here := want.key.toString
+  let tags := (if shapeOf got != shapeOf want then ["shape"] else []) ++ nameDiff got.key want.key ++
+    (match got.val?, want.val? with
+     | some a, some b => val a b
+     | none, none => []
+     | _, _ => ["value-presence"])
+  let ks (t : ConstTrie α) := t.children.toList.map (·.key.toString)
+  let g := ks got
+  let w := ks want
+  let below :=
+    if g == w then (got.children.zip want.children).toList.flatMap fun (a, b) => trieDiff val a b
+    else
+      (g.filter fun k => !w.contains k).map (s!"extra:{·}") ++
+      (w.filter fun k => !g.contains k).map (s!"absent:{·}") ++
+      (g.eraseDups.filter fun k => g.count k > 1).map (s!"twice:{·}") ++
+      (if g.length == w.length && g.all w.contains && w.all g.contains then [s!"order:{here}"] else []) ++
+      -- look below the children the two have in common
+      got.children.toList.flatMap fun a =>
+        (want.children.find? (·.key.toString == a.key.toString)).elim [] (trieDiff val a)
+  tags.map (s!"{·}:{here}") ++ below
+
+unsafe def constDiff (a b : ConstantInfo) : List String :=
+  if ptrAddrUnsafe a == ptrAddrUnsafe b then []
+  else if a.type == b.type && a.value? true == b.value? true && a.name == b.name then ["copy"] else ["value"]
+
+unsafe def treeCheck (d : ModuleData) : IO UInt32 := do
+  let c := match d.constTrie? with
+    | none => ["missing"]
+    | some t => trieDiff constDiff t (.ofArrays d.constNames d.constants)
+  let e := match d.extraConstTrie? with
+    | none => ["missing"]
+    | some t => trieDiff (fun _ _ => []) t (.ofNames d.extraConstNames)
+  IO.println s!"const={c.eraseDups}\nextra={e.eraseDups}"
+  return 0
+
 unsafe def main (args : List String) : IO UInt32 := do
   if let "audit" :: lib :: files := args then
     audit lib (pairs files)
@@ -372,6 +527,8 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- `mod`: the name the result is saved under, which the file records.
   let src :: dst :: mod :: rest := args | return 2
   let (d, _) ← readModuleData src
+  if let "trie" :: how := rest then return ← plantTrie d dst mod.toName how
+  if let ["treecheck"] := rest then return ← treeCheck d
   let onExprs (f : Expr → Expr) := { d with constants := d.constants.map (raw f) }
   let d' ← match rest with
     | ["const", a, b] => pure <| onExprs (swapConst a.toName b.toName)

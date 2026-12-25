@@ -1802,6 +1802,92 @@ for _n in ("dot", "double_slash", "dotdot"):
             lambda c, bad, h=_n, p=_p: two_spellings(c, bad, h, p))
 
 
+# ---- A8.1: the name index ------------------------------------------------------------------------
+F_IDX = F_SUB + "def N.g (a b : UInt64) : UInt64 := a + b\n"  # `N.g`: a key with a prefix, in both indexes
+DONOR = "theorem donor : (1 : Nat) = 1 := rfl\n"
+
+
+def indexed(c, bad, mod, *how):
+    """F (`f`, `N.g`, and their `_boxed` in the extra index) and Thm; `mod` gets its indexes written by hand,
+    broken in one way if `bad`, else as Lean writes them."""
+    c.lean("F", F_IDX)
+    c.eq(pre=DONOR)
+    c.plant(mod, "trie", *(how if bad else ("keep",)))
+
+
+for _name, _mod, _tag, *_how in (
+        ("tree_missing", "F", "const=missing", "none"),
+        ("extra_tree_missing", "F", "extra=missing", "extranone"),
+        ("tree_missing_in_thm_module", "Thm", "const=missing", "none"),
+        ("value_of_fn", "F", "const=value:f", "value", "f", "N.g"),
+        ("value_of_theorem", "Thm", "const=value:t", "value", "t", "donor"),
+        ("value_unreached", "F", "const=value:N.g", "value", "N.g", "f"),
+        ("key_only_in_tree", "F", "const=extra:ghost", "treeonly", "ghost"),
+        ("key_only_in_arrays", "F", "const=absent:N", "arraysonly", "N.g"),
+        ("order", "F", "const=order:[anonymous]", "order", "f"),
+        ("key_twice", "F", "const=twice:f", "twice", "f"),
+        ("wrong_key", "F", "const=extra:f_", "wrongkey", "f"),
+        ("copy_of_fn", "F", "const=copy:f", "copy", "f"),
+        ("copy_unreached", "F", "const=copy:N.g", "copy", "N.g"),
+        ("hash_of_key", "F", "const=hash:N.g", "hash", "N.g"),
+        ("hash_of_prefix_node", "F", "const=hash:N", "hash", "N"),
+        ("hash_of_prefix_inside_key", "F", "const=prefixhash:N.g", "inside", "N.g"),
+        ("leaf_as_node", "F", "const=shape:N.g", "shape", "N.g"),
+        ("empty_node", "F", "const=extra:zz", "emptynode", "zz"),
+        ("extra_key_only_in_tree", "F", "extra=extra:ghost", "extratreeonly", "ghost"),
+        ("extra_key_only_in_arrays", "F", "extra=absent:N", "extraarraysonly", "N.g._boxed"),
+        ("extra_order", "F", "extra=order:[anonymous]", "extraorder", "f"),
+        ("extra_key_twice", "F", "extra=twice:f._boxed", "extratwice", "f._boxed"),
+        ("extra_wrong_key", "F", "extra=extra:f._boxed_", "extrawrongkey", "f._boxed"),
+        ("extra_hash_of_key", "F", "extra=hash:N.g._boxed", "extrahash", "N.g._boxed"),
+        ("extra_hash_of_prefix_node", "F", "extra=hash:N.g", "extrahash", "N.g"),
+        ("extra_hash_of_prefix_inside_key", "F", "extra=prefixhash:N.g._boxed", "extrainside", "N.g._boxed")):
+    pair("index_" + _name, "IMPORT", ("index", _mod, _tag))(
+        lambda c, bad, m=_mod, h=tuple(_how): indexed(c, bad, m, *h))
+
+
+@pair("index_value_in_unimported_module", "IMPORT", ("index", "A", "const=value:helper"))
+def _(c, bad):
+    c.lean("A", "def helper : Nat := 1\ndef other : Nat := 2\n")
+    c.simple()
+    c.plant("A", "trie", *(("value", "helper", "other") if bad else ("keep",)))
+
+
+@pair("order_IMPORT_index_before_SHADOW", "IMPORT", ("index", "F", "const=value:f"))
+def _(c, bad):
+    two_modules(c, bad)
+    indexed(c, bad, "F", "value", "f", "N.g")
+
+
+@pair("order_IMPORT_index_with_A1_3", "IMPORT", ("index", "F", "const=missing"))
+def _(c, bad):
+    c.lean("F", F_IDX)
+    c.eq()
+    if bad:
+        c.plant("F", "constnames", "other")
+    c.plant("F", "trie", "none" if bad else "keep")
+
+
+def zero_digest(c):
+    p = c.dir / "table.tsv"
+    p.write_text("".join(f"{m}\t{f}\t{'0' * 64 if m == 'F' else d}\n"
+                         for m, f, d in (l.split("\t") for l in p.read_text().splitlines())))
+
+
+@pair("order_DIGEST_before_IMPORT_index", "DIGEST", ("index", "F", "const=missing"))
+def _(c, bad):
+    indexed(c, bad, "F", "none")
+    if bad:
+        c.after.append(zero_digest)
+
+
+@pair("order_PARTS_before_IMPORT_index", "PARTS", ("index", "F", "const=missing"))
+def _(c, bad):
+    indexed(c, bad, "F", "none")
+    if bad:
+        (c.dir / "F.olean.server").write_bytes(b"x")
+
+
 # ---- running ------------------------------------------------------------------------------------
 def build_all(env):
     def one(item):

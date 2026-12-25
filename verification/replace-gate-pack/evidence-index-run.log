@@ -1,0 +1,65 @@
+# start 2026-12-25T20:22:51Z user=orbnode cmd: /var/lib/orb-node/work/951f62a5-644c-4306-b11b-ae8cbd28556a/a8/repo/verification/replace-gate-pack/suite/replace-gate/evidence.sh /var/lib/orb-node/work/caches/elan/toolchains/leanprover--lean4---v4.37.1 /var/lib/orb-node/work/951f62a5-644c-4306-b11b-ae8cbd28556a/a8/repo/verification/replace-gate-pack/gate/src (index_|order_.*IMPORT_index).*
+shown index_tree_missing: const=[missing]; twin's indexes are Lean's
+shown index_tree_missing~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_tree_missing: extra=[missing]; twin's indexes are Lean's
+shown index_extra_tree_missing~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_tree_missing_in_thm_module: const=[missing]; twin's indexes are Lean's
+shown index_tree_missing_in_thm_module~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_value_of_fn: const=[value:f]; twin's indexes are Lean's
+shown index_value_of_fn~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_value_of_theorem: const=[value:t]; twin's indexes are Lean's
+shown index_value_of_theorem~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_value_unreached: const=[value:N.g]; twin's indexes are Lean's
+shown index_value_unreached~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_key_only_in_tree: const=[extra:ghost]; twin's indexes are Lean's
+shown index_key_only_in_tree~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_key_only_in_arrays: const=[absent:N]; twin's indexes are Lean's
+shown index_key_only_in_arrays~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_order: const=[order:[anonymous]]; twin's indexes are Lean's
+shown index_order~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_key_twice: const=[twice:f]; twin's indexes are Lean's
+shown index_key_twice~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_wrong_key: const=[extra:f_, absent:f]; twin's indexes are Lean's
+shown index_wrong_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_copy_of_fn: const=[copy:f]; twin's indexes are Lean's
+shown index_copy_of_fn~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_copy_unreached: const=[copy:N.g]; twin's indexes are Lean's
+shown index_copy_unreached~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_hash_of_key: const=[hash:N.g]; twin's indexes are Lean's
+shown index_hash_of_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_hash_of_prefix_node: const=[hash:N]; twin's indexes are Lean's
+shown index_hash_of_prefix_node~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_hash_of_prefix_inside_key: const=[prefixhash:N.g]; twin's indexes are Lean's
+shown index_hash_of_prefix_inside_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_leaf_as_node: const=[shape:N.g]; twin's indexes are Lean's
+shown index_leaf_as_node~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_empty_node: const=[extra:zz]; twin's indexes are Lean's
+shown index_empty_node~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_key_only_in_tree: extra=[extra:ghost]; twin's indexes are Lean's
+shown index_extra_key_only_in_tree~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_key_only_in_arrays: extra=[absent:N]; twin's indexes are Lean's
+shown index_extra_key_only_in_arrays~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_order: extra=[order:[anonymous]]; twin's indexes are Lean's
+shown index_extra_order~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_key_twice: extra=[twice:f._boxed]; twin's indexes are Lean's
+shown index_extra_key_twice~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_wrong_key: extra=[extra:f._boxed_, absent:f._boxed]; twin's indexes are Lean's
+shown index_extra_wrong_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_hash_of_key: extra=[hash:N.g._boxed]; twin's indexes are Lean's
+shown index_extra_hash_of_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_hash_of_prefix_node: extra=[hash:N.g]; twin's indexes are Lean's
+shown index_extra_hash_of_prefix_node~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_hash_of_prefix_inside_key: extra=[prefixhash:N.g._boxed]; twin's indexes are Lean's
+shown index_extra_hash_of_prefix_inside_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_value_in_unimported_module: const=[value:helper]; twin's indexes are Lean's
+shown index_value_in_unimported_module~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown order_IMPORT_index_before_SHADOW: const=[value:f]; twin's indexes are Lean's
+shown order_IMPORT_index_before_SHADOW~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown order_IMPORT_index_with_A1_3: const=[missing]; twin's indexes are Lean's
+shown order_IMPORT_index_with_A1_3~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown order_DIGEST_before_IMPORT_index: const=[missing]; twin's indexes are Lean's
+shown order_DIGEST_before_IMPORT_index~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown order_PARTS_before_IMPORT_index: const=[missing]; twin's indexes are Lean's
+shown order_PARTS_before_IMPORT_index~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+TOTAL 62 fixtures, 0 not shown
+# end 2026-12-25T20:26:14Z exit=0 seconds=203

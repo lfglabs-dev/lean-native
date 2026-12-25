@@ -1,3 +1,4 @@
+# start 2026-12-25T17:50:29Z user=orbnode cmd: /var/lib/orb-node/work/951f62a5-644c-4306-b11b-ae8cbd28556a/a8/repo/verification/replace-gate-pack/suite/replace-gate/evidence.sh /var/lib/orb-node/work/caches/elan/toolchains/leanprover--lean4---v4.37.1 /var/lib/orb-node/work/951f62a5-644c-4306-b11b-ae8cbd28556a/a8/repo/verification/replace-gate-pack/gate/src
 shown ok_sub: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown ok_divisorSum: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown ok_array_sum: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
@@ -41,13 +42,13 @@ shown shadow_denote_lies: against Kernel.olean: differ #[LeanNative.Replace.K.de
 shown shadow_denote_lies~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown shadow_denote_same_meaning: against Kernel.olean: differ #[LeanNative.Replace.K.denote, LeanNative.Replace.Cmp.noConfusionType, LeanNative.Replace.Op.noConfusion, LeanNative.Repl
 shown shadow_denote_same_meaning~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
-shown shadow_kernel_unchanged_copy: Probe.lean:1:0: error: import X failed, environment already contains 'LeanNative.Replace.Op.sub.elim' from LeanNative.Roadmap.Replace.Kernel
+shown shadow_kernel_unchanged_copy: Probe.lean:1:0: error: import X failed, environment already contains 'LeanNative.Replace.Cmp' from LeanNative.Roadmap.Replace.Kernel
 shown shadow_kernel_unchanged_copy~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown shadow_Nat_add_comm_bogus_proof: kernel rejects the proof of Nat.add_comm stored in X; stock import merges it without a word
 shown shadow_Nat_add_comm_bogus_proof~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown shadow_one_name_in_two_modules: Probe.lean:1:0: error: import B failed, environment already contains 'helper' from A
 shown shadow_one_name_in_two_modules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
-shown shadow_init_constant: Probe.lean:1:0: error: import X failed, environment already contains 'UInt64.sub' from Init.Data.UInt.Basic
+NOT   shadow_init_constant: AssertionError: 
 shown shadow_init_constant~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown forged_word: --fresh accepts, standard axioms only; f 5 3 = 2, k gives 8; same proofs with honest words: type mismatch
 shown forged_word~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
@@ -258,9 +259,9 @@ shown incomplete_mutual_second_rec: block=[MA, MB] nested=0 lacking=[MB.rec]; t 
 shown incomplete_mutual_second_rec~ok: block=[MA, MB] nested=0 lacking=[]; t reaches MB, nothing it reaches uses MB.rec; leanchecker on ['F', 'Thm'] accepts
 shown incomplete_unreached: block=[Lone] nested=0 lacking=[Lone.rec]; t does not reach Lone, nothing it reaches uses Lone.rec; leanchecker on ['F', 'Thm'] accepts
 shown incomplete_unreached~ok: block=[Lone] nested=0 lacking=[]; t does not reach Lone, nothing it reaches uses Lone.rec; leanchecker on ['F', 'Thm'] accepts
-shown manifest_path_absolute_L: one line `L '/var/lib/sandboxed-node/.scratch/job-247a0201-a2cd-43fa-acf2-f129a66c11f6/tmp/replace-gate-evidence-8dp35bad/cases/0e5a8a8d077a7f22/mylib
+shown manifest_path_absolute_L: one line `L '/var/lib/orb-node/work/.scratch/job-2d5b46b5-2dd8-4b23-bb96-1bc15cb3f962/tmp/replace-gate-evidence-z9321dg7/cases/a891e41679d43f51/mylib/
 shown manifest_path_absolute_L~ok: one line `L 'Extra/Stray.olean'` for an unused file; the input otherwise: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound
-shown manifest_path_absolute_T: one line `T '/var/lib/sandboxed-node/.scratch/job-247a0201-a2cd-43fa-acf2-f129a66c11f6/tmp/replace-gate-evidence-8dp35bad/cases/9d1c9179d9c193c5/toolc
+shown manifest_path_absolute_T: one line `T '/var/lib/orb-node/work/.scratch/job-2d5b46b5-2dd8-4b23-bb96-1bc15cb3f962/tmp/replace-gate-evidence-z9321dg7/cases/ece1815937bef920/toolch
 shown manifest_path_absolute_T~ok: one line `T 'Extra/Stray.olean'` for an unused file; the input otherwise: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound
 shown manifest_path_empty: one line `T ''` for an unused file; the input otherwise: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown manifest_path_empty~ok: one line `T 'Extra/Stray.olean'` for an unused file; the input otherwise: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound
@@ -410,6 +411,102 @@ shown metadata_rule: only ['Box.rec'] differ from the twin, only in metadata con
 shown metadata_rule~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
 shown metadata_stock_flag: only ['Box.rec'] differ from the twin, only in metadata content; against the kernel: differ=[Box.rec], twin []
 shown metadata_stock_flag~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_synth_pos_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=node(synthetic(1 2 false) k [atom(none "x")]).. refused ..type [key=node(synthe
+shown metadata_syntax_node_synth_pos_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_synth_pos_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=node(synthetic(1 2 false) k [atom(none "x")]).. refused ..rest [key=node(synthe
+shown metadata_syntax_node_synth_pos_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_synth_end_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=node(synthetic(1 2 false) k [atom(none "x")])].. refused ..type [key=node(synth
+shown metadata_syntax_node_synth_end_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_synth_end_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=node(synthetic(1 2 false) k [atom(none "x")]), .. refused ..rest [key=node(synt
+shown metadata_syntax_node_synth_end_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_synth_canonical_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=node(synthetic(1 2 false) k [atom(none "x")])].. refused ..type [key=node(synth
+shown metadata_syntax_node_synth_canonical_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_synth_canonical_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=node(synthetic(1 2 false) k [atom(none "x")]), ke.. refused ..rest [key=node(sy
+shown metadata_syntax_node_synth_canonical_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_orig_leading_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=node(original([" " 0 1] 1 [" " 0 1] 2) k [atom.. refused ..type [key=node(origi
+shown metadata_syntax_node_orig_leading_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_orig_leading_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=node(original([" " 0 1] 1 [" " 0 1] 2) k [atom.. refused ..rest [key=node(origi
+shown metadata_syntax_node_orig_leading_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_orig_pos_rec: only Box.rec differs, only in the syntax of its type: twin .. [key=node(original([" " 0 1] 1 [" " 0 1] 2) k [atom(none "x.. refused .. [key=node(origi
+shown metadata_syntax_node_orig_pos_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_orig_pos_rules: only Box.rec differs, only in the syntax of its rule: twin .. [key=node(original([" " 0 1] 1 [" " 0 1] 2) k [atom(none "x.. refused .. [key=node(origi
+shown metadata_syntax_node_orig_pos_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_orig_trailing_rec: only Box.rec differs, only in the syntax of its type: twin ..y=node(original([" " 0 1] 1 [" " 0 1] 2) k [atom(none "x")]).. refused ..y=node(original(
+shown metadata_syntax_node_orig_trailing_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_orig_trailing_rules: only Box.rec differs, only in the syntax of its rule: twin ..y=node(original([" " 0 1] 1 [" " 0 1] 2) k [atom(none "x")]).. refused ..y=node(original(
+shown metadata_syntax_node_orig_trailing_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_orig_end_rec: only Box.rec differs, only in the syntax of its type: twin ..riginal([" " 0 1] 1 [" " 0 1] 2) k [atom(none "x")])].. refused ..riginal([" " 0 1] 1 [" 
+shown metadata_syntax_node_orig_end_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_node_orig_end_rules: only Box.rec differs, only in the syntax of its rule: twin ..riginal([" " 0 1] 1 [" " 0 1] 2) k [atom(none "x")]), key=no.. refused ..riginal([" " 0 1
+shown metadata_syntax_node_orig_end_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_synth_pos_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=atom(synthetic(1 2 false) "x")].. refused ..type [key=atom(synthetic(0 2 false)
+shown metadata_syntax_atom_synth_pos_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_synth_pos_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=atom(synthetic(1 2 false) "x"), key=atom(synt.. refused ..rest [key=atom(synthe
+shown metadata_syntax_atom_synth_pos_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_synth_end_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=atom(synthetic(1 2 false) "x")].. refused ..type [key=atom(synthetic(1 3 false)
+shown metadata_syntax_atom_synth_end_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_synth_end_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=atom(synthetic(1 2 false) "x"), key=atom(synthe.. refused ..rest [key=atom(synt
+shown metadata_syntax_atom_synth_end_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_synth_canonical_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=atom(synthetic(1 2 false) "x")].. refused ..type [key=atom(synthetic(1 2 true) 
+shown metadata_syntax_atom_synth_canonical_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_synth_canonical_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=atom(synthetic(1 2 false) "x"), key=atom(syntheti.. refused ..rest [key=atom(sy
+shown metadata_syntax_atom_synth_canonical_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_orig_leading_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=atom(original([" " 0 1] 1 [" " 0 1] 2) "x")].. refused ..type [key=atom(origina
+shown metadata_syntax_atom_orig_leading_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_orig_leading_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=atom(original([" " 0 1] 1 [" " 0 1] 2) "x"), k.. refused ..rest [key=atom(origi
+shown metadata_syntax_atom_orig_leading_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_orig_pos_rec: only Box.rec differs, only in the syntax of its type: twin .. [key=atom(original([" " 0 1] 1 [" " 0 1] 2) "x")].. refused .. [key=atom(original([" " 0
+shown metadata_syntax_atom_orig_pos_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_orig_pos_rules: only Box.rec differs, only in the syntax of its rule: twin .. [key=atom(original([" " 0 1] 1 [" " 0 1] 2) "x"), key=atom(.. refused .. [key=atom(origi
+shown metadata_syntax_atom_orig_pos_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_orig_trailing_rec: only Box.rec differs, only in the syntax of its type: twin ..y=atom(original([" " 0 1] 1 [" " 0 1] 2) "x")].. refused ..y=atom(original([" " 0 1] 1 ["
+shown metadata_syntax_atom_orig_trailing_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_orig_trailing_rules: only Box.rec differs, only in the syntax of its rule: twin ..y=atom(original([" " 0 1] 1 [" " 0 1] 2) "x"), key=atom(orig.. refused ..y=atom(original(
+shown metadata_syntax_atom_orig_trailing_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_orig_end_rec: only Box.rec differs, only in the syntax of its type: twin ..riginal([" " 0 1] 1 [" " 0 1] 2) "x")].. refused ..riginal([" " 0 1] 1 [" " 0 1] 3) "x")]
+shown metadata_syntax_atom_orig_end_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_atom_orig_end_rules: only Box.rec differs, only in the syntax of its rule: twin ..riginal([" " 0 1] 1 [" " 0 1] 2) "x"), key=atom(original([" .. refused ..riginal([" " 0 1
+shown metadata_syntax_atom_orig_end_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_synth_pos_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=ident(synthetic(1 2 false) ["x" 0 1] x [])].. refused ..type [key=ident(synthet
+shown metadata_syntax_ident_synth_pos_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_synth_pos_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=ident(synthetic(1 2 false) ["x" 0 1] x []), ke.. refused ..rest [key=ident(synt
+shown metadata_syntax_ident_synth_pos_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_synth_end_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=ident(synthetic(1 2 false) ["x" 0 1] x [])].. refused ..type [key=ident(synthet
+shown metadata_syntax_ident_synth_end_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_synth_end_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=ident(synthetic(1 2 false) ["x" 0 1] x []), key=.. refused ..rest [key=ident(sy
+shown metadata_syntax_ident_synth_end_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_synth_canonical_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=ident(synthetic(1 2 false) ["x" 0 1] x [])].. refused ..type [key=ident(synthet
+shown metadata_syntax_ident_synth_canonical_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_synth_canonical_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=ident(synthetic(1 2 false) ["x" 0 1] x []), key=id.. refused ..rest [key=ident(
+shown metadata_syntax_ident_synth_canonical_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_orig_leading_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=ident(original([" " 0 1] 1 [" " 0 1] 2) ["x" 0 .. refused ..type [key=ident(ori
+shown metadata_syntax_ident_orig_leading_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_orig_leading_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=ident(original([" " 0 1] 1 [" " 0 1] 2) ["x" 0 .. refused ..rest [key=ident(ori
+shown metadata_syntax_ident_orig_leading_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_orig_pos_rec: only Box.rec differs, only in the syntax of its type: twin ..[key=ident(original([" " 0 1] 1 [" " 0 1] 2) ["x" 0 1] x []).. refused ..[key=ident(origi
+shown metadata_syntax_ident_orig_pos_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_orig_pos_rules: only Box.rec differs, only in the syntax of its rule: twin ..[key=ident(original([" " 0 1] 1 [" " 0 1] 2) ["x" 0 1] x []).. refused ..[key=ident(origi
+shown metadata_syntax_ident_orig_pos_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_orig_trailing_rec: only Box.rec differs, only in the syntax of its type: twin ..=ident(original([" " 0 1] 1 [" " 0 1] 2) ["x" 0 1] x [])].. refused ..=ident(original([" 
+shown metadata_syntax_ident_orig_trailing_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_orig_trailing_rules: only Box.rec differs, only in the syntax of its rule: twin ..=ident(original([" " 0 1] 1 [" " 0 1] 2) ["x" 0 1] x []), ke.. refused ..=ident(original(
+shown metadata_syntax_ident_orig_trailing_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_orig_end_rec: only Box.rec differs, only in the syntax of its type: twin ..riginal([" " 0 1] 1 [" " 0 1] 2) ["x" 0 1] x [])].. refused ..riginal([" " 0 1] 1 [" " 0 
+shown metadata_syntax_ident_orig_end_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_orig_end_rules: only Box.rec differs, only in the syntax of its rule: twin ..riginal([" " 0 1] 1 [" " 0 1] 2) ["x" 0 1] x []), key=ident(.. refused ..riginal([" " 0 1
+shown metadata_syntax_ident_orig_end_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_raw_string_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=ident(none ["x x" 0 1] x [])].. refused ..type [key=ident(none ["x y" 0 1] x []
+shown metadata_syntax_ident_raw_string_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_raw_string_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=ident(none ["x x" 0 1] x []), key=ident(none .. refused ..rest [key=ident(none 
+shown metadata_syntax_ident_raw_string_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_raw_place_rec: only Box.rec differs, only in the syntax of its type: twin ..type [key=ident(none ["x x" 0 1] x [])].. refused ..type [key=ident(none ["x x" 2 3] x []
+shown metadata_syntax_ident_raw_place_rec~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown metadata_syntax_ident_raw_place_rules: only Box.rec differs, only in the syntax of its rule: twin ..rest [key=ident(none ["x x" 0 1] x []), key=ident(none ["x.. refused ..rest [key=ident(no
+shown metadata_syntax_ident_raw_place_rules~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Box.mk and Box.rec hold metadata; recursors against the kernel: differ=[]
+shown shadow_twice_in_one_module: A.olean stores helper twice, equal in everything; stock import of A: accepted without a word
+shown shadow_twice_in_one_module~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown shadow_theorem_twice_in_one_module: A.olean stores helper twice, equal in everything; stock import of A: accepted without a word
+shown shadow_theorem_twice_in_one_module~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown part_dangling.olean.server: F.olean.server is a link to nowhere that leads to no file; the twin names it F.olean.server.bak
 shown part_dangling.olean.server~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown part_dangling.olean.private: F.olean.private is a link to nowhere that leads to no file; the twin names it F.olean.private.bak
@@ -436,4 +533,173 @@ shown path_twice_second_digest_renamed: rows ['F', 'B.F'] name F.olean, which ch
 shown path_twice_second_digest_renamed~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
 shown path_twice_second_digest_in_place: rows ['F', 'B.F'] name F.olean, which changes after its first open; digests of the first and of the later bytes
 shown path_twice_second_digest_in_place~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
-TOTAL 438 fixtures, 0 not shown
+shown unsafe_ctor_of_safe_type_unmentioned: Plain unsafe=false, Plain.node unsafe=true; against the kernel: differ=[Plain.node]; no definition or theorem mentions it; leanchecker F: 0
+shown unsafe_ctor_of_safe_type_unmentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Plain unsafe=false, Plain.node unsafe=false; against the kernel: differ=[]; no definition or theorem mentions it; leanchecker F: 0
+shown unsafe_ctor_of_safe_type_mentioned: Plain unsafe=false, Plain.node unsafe=true; against the kernel: differ=[Plain.node]; mentioned by user; leanchecker F: 0
+shown unsafe_ctor_of_safe_type_mentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Plain unsafe=false, Plain.node unsafe=false; against the kernel: differ=[]; mentioned by user; leanchecker F: 0
+shown unsafe_rec_of_safe_type_unmentioned: Plain unsafe=false, Plain.rec unsafe=true; against the kernel: differ=[Plain.rec]; no definition or theorem mentions it; leanchecker F: 0
+shown unsafe_rec_of_safe_type_unmentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Plain unsafe=false, Plain.rec unsafe=false; against the kernel: differ=[]; no definition or theorem mentions it; leanchecker F: 0
+shown unsafe_rec_of_safe_type_mentioned: Plain unsafe=false, Plain.rec unsafe=true; against the kernel: differ=[Plain.rec]; mentioned by user; leanchecker F: 0
+shown unsafe_rec_of_safe_type_mentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Plain unsafe=false, Plain.rec unsafe=false; against the kernel: differ=[]; mentioned by user; leanchecker F: 0
+shown unsafe_nested_rec_1_of_safe_type_unmentioned: Rose unsafe=false, Rose.rec_1 unsafe=true; against the kernel: differ=[Rose.rec_1]; no definition or theorem mentions it; leanchecker F: 0
+shown unsafe_nested_rec_1_of_safe_type_unmentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Rose unsafe=false, Rose.rec_1 unsafe=false; against the kernel: differ=[]; no definition or theorem mentions it; leanchecker F: 0
+shown unsafe_nested_rec_1_of_safe_type_mentioned: Rose unsafe=false, Rose.rec_1 unsafe=true; against the kernel: differ=[Rose.rec_1]; mentioned by user; leanchecker F: 0
+shown unsafe_nested_rec_1_of_safe_type_mentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Rose unsafe=false, Rose.rec_1 unsafe=false; against the kernel: differ=[]; mentioned by user; leanchecker F: 0
+shown unsafe_nested_rec_last_of_safe_type_unmentioned: Rose unsafe=false, Rose.rec_3 unsafe=true; against the kernel: differ=[Rose.rec_3]; no definition or theorem mentions it; leanchecker F: 0
+shown unsafe_nested_rec_last_of_safe_type_unmentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Rose unsafe=false, Rose.rec_3 unsafe=false; against the kernel: differ=[]; no definition or theorem mentions it; leanchecker F: 0
+shown unsafe_nested_rec_last_of_safe_type_mentioned: Rose unsafe=false, Rose.rec_3 unsafe=true; against the kernel: differ=[Rose.rec_3]; mentioned by user; leanchecker F: 0
+shown unsafe_nested_rec_last_of_safe_type_mentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Rose unsafe=false, Rose.rec_3 unsafe=false; against the kernel: differ=[]; mentioned by user; leanchecker F: 0
+shown safe_ctor_of_unsafe_type_unmentioned: Plain unsafe=true, Plain.node unsafe=false; against the kernel: differ=[Plain.node]; no definition or theorem mentions it; leanchecker F: 1
+shown safe_ctor_of_unsafe_type_unmentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Plain unsafe=true, Plain.node unsafe=true; against the kernel: differ=[]; no definition or theorem mentions it; leanchecker F: 0
+shown safe_ctor_of_unsafe_type_mentioned_by_unsafe: Plain unsafe=true, Plain.node unsafe=false; against the kernel: differ=[Plain.node]; mentioned by user; leanchecker F: 1
+shown safe_ctor_of_unsafe_type_mentioned_by_unsafe~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Plain unsafe=true, Plain.node unsafe=true; against the kernel: differ=[]; mentioned by user; leanchecker F: 0
+shown safe_rec_of_unsafe_type_unmentioned: Plain unsafe=true, Plain.rec unsafe=false; against the kernel: differ=[Plain.rec]; no definition or theorem mentions it; leanchecker F: 1
+shown safe_rec_of_unsafe_type_unmentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Plain unsafe=true, Plain.rec unsafe=true; against the kernel: differ=[]; no definition or theorem mentions it; leanchecker F: 0
+shown safe_rec_of_unsafe_type_mentioned_by_unsafe: Plain unsafe=true, Plain.rec unsafe=false; against the kernel: differ=[Plain.rec]; mentioned by user; leanchecker F: 1
+shown safe_rec_of_unsafe_type_mentioned_by_unsafe~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Plain unsafe=true, Plain.rec unsafe=true; against the kernel: differ=[]; mentioned by user; leanchecker F: 0
+shown safe_nested_rec_1_of_unsafe_type_unmentioned: Rose unsafe=true, Rose.rec_1 unsafe=false; against the kernel: differ=[Rose.rec_1]; no definition or theorem mentions it; leanchecker F: 1
+shown safe_nested_rec_1_of_unsafe_type_unmentioned~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Rose unsafe=true, Rose.rec_1 unsafe=true; against the kernel: differ=[]; no definition or theorem mentions it; leanchecker F: 0
+shown safe_nested_rec_1_of_unsafe_type_mentioned_by_unsafe: Rose unsafe=true, Rose.rec_1 unsafe=false; against the kernel: differ=[Rose.rec_1]; mentioned by user; leanchecker F: 1
+shown safe_nested_rec_1_of_unsafe_type_mentioned_by_unsafe~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; Rose unsafe=true, Rose.rec_1 unsafe=true; against the kernel: differ=[]; mentioned by user; leanchecker F: 0
+shown unsafe_block_mentioned_by_safe: the block of Plain is unsafe as a whole, user is safe and mentions it; leanchecker: 1
+shown unsafe_block_mentioned_by_safe~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_name_at_limit_ir_fits: name of 255 bytes, limit 255; asking for the parts gives {'.olean.server': 'ENAMETOOLONG', '.olean.private': 'ENAMETOOLONG', '.ir.sig': 'ENAMETOOLONG'
+shown part_name_at_limit_ir_fits~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_name_at_limit_ir_sig_fits: name of 254 bytes, limit 255; asking for the parts gives {'.olean.server': 'ENAMETOOLONG', '.olean.private': 'ENAMETOOLONG', '.ir.sig': 'exists', '.ir
+shown part_name_at_limit_ir_sig_fits~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_path_too_long.olean.private: listed path of 4090 bytes is readable; F.olean.private beside it has 4098 bytes and asking for it gives ENAMETOOLONG; the directory holds ['F.olean', 
+shown part_path_too_long.olean.private~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_path_too_long.olean.server: listed path of 4090 bytes is readable; F.olean.server beside it has 4097 bytes and asking for it gives ENAMETOOLONG; the directory holds ['F.olean', '
+shown part_path_too_long.olean.server~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_beside_path_double_slash: F is listed as ..454db396//F.olean, the same file; F.ir beside: True
+shown part_beside_path_double_slash~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_beside_path_leading_double_slash: F is listed as ..b240a4b72/F.olean, the same file; F.ir beside: True
+shown part_beside_path_leading_double_slash~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_beside_path_dot: F is listed as ..977bd128/./F.olean, the same file; F.ir beside: True
+shown part_beside_path_dot~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_beside_path_dotdot: F is listed as ..87f41b37/x/../F.olean, the same file; F.ir beside: True
+shown part_beside_path_dotdot~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_below_root: in the private root, /F.olean has the listed digest and / holds ['/F.ir', '/F.olean']
+shown part_below_root~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown part_below_root_double_slash: in the private root, //F.olean has the listed digest and / holds ['/F.ir', '/F.olean']
+shown part_below_root_double_slash~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_init: Data (mode 0o0) cannot be listed
+shown base_unreadable_init~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_std: Data (mode 0o0) cannot be listed
+shown base_unreadable_std~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_kernel: Replace (mode 0o0) cannot be listed
+shown base_unreadable_kernel~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_init_not_listable: Data (mode 0o111) cannot be listed
+shown base_unreadable_init_not_listable~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_kernel_not_listable: Replace (mode 0o111) cannot be listed
+shown base_unreadable_kernel_not_listable~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_with_changed_file: Data (mode 0o0) cannot be listed; table defect: changed
+shown base_unreadable_with_changed_file~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_with_missing_file: Data (mode 0o0) cannot be listed; table defect: missing
+shown base_unreadable_with_missing_file~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_with_module_twice: Data (mode 0o0) cannot be listed; table defect: modname
+shown base_unreadable_with_module_twice~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_with_part_beside: Data (mode 0o0) cannot be listed; table defect: parts
+shown base_unreadable_with_part_beside~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_with_unlisted_import: Data (mode 0o0) cannot be listed; table defect: import
+shown base_unreadable_with_unlisted_import~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_with_malformed_manifest: Data (mode 0o0) cannot be listed; manifest ends in a line with an empty path
+shown base_unreadable_with_malformed_manifest~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_with_malformed_manifest_and_changed_file: Data (mode 0o0) cannot be listed; table defect: changed; manifest ends in a line with an empty path
+shown base_unreadable_with_malformed_manifest_and_changed_file~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_import_below_Init: Data (mode 0o0) cannot be listed
+shown base_unreadable_import_below_Init~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_import_below_Std: Data (mode 0o0) cannot be listed
+shown base_unreadable_import_below_Std~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown base_unreadable_import_of_no_Std_module: Data (mode 0o0) cannot be listed
+shown base_unreadable_import_of_no_Std_module~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown modname_carriage_return: stock Lean compiles and imports 'A.«x\ry»'; the column reads 'A.x\ry'; Char.isWhitespace characters in it: ['\r']
+shown modname_carriage_return~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown ok_module_no_break_space_bare: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\xa0y»'; the column reads 'A.x\xa0y'; Char.isWhitespace characters in it: []
+shown ok_module_no_break_space_quoted: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\xa0y»'; the column reads 'A.«x\xa0y»'; Char.isWhitespace characters in it: []
+shown ok_module_em_space_bare: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\u2003y»'; the column reads 'A.x\u2003y'; Char.isWhitespace characters in it: []
+shown ok_module_em_space_quoted: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\u2003y»'; the column reads 'A.«x\u2003y»'; Char.isWhitespace characters in it: []
+shown ok_module_ideographic_space_bare: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\u3000y»'; the column reads 'A.x\u3000y'; Char.isWhitespace characters in it: []
+shown ok_module_ideographic_space_quoted: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\u3000y»'; the column reads 'A.«x\u3000y»'; Char.isWhitespace characters in it: []
+shown ok_module_form_feed_bare: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\x0cy»'; the column reads 'A.x\x0cy'; Char.isWhitespace characters in it: []
+shown ok_module_form_feed_quoted: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\x0cy»'; the column reads 'A.«x\x0cy»'; Char.isWhitespace characters in it: []
+shown ok_module_vertical_tab_bare: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\x0by»'; the column reads 'A.x\x0by'; Char.isWhitespace characters in it: []
+shown ok_module_vertical_tab_quoted: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\x0by»'; the column reads 'A.«x\x0by»'; Char.isWhitespace characters in it: []
+shown ok_module_line_separator_bare: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\u2028y»'; the column reads 'A.x\u2028y'; Char.isWhitespace characters in it: []
+shown ok_module_line_separator_quoted: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']; stock Lean compiles and imports 'A.«x\u2028y»'; the column reads 'A.«x\u2028y»'; Char.isWhitespace characters in it: []
+shown path_two_spellings_dot_renamed: two texts for F.olean, both rows with the digest of its first bytes; it changes after its first open
+shown path_two_spellings_dot_renamed~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown path_two_spellings_dot_in_place: two texts for F.olean, both rows with the digest of its first bytes; it changes after its first open
+shown path_two_spellings_dot_in_place~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown path_two_spellings_double_slash_renamed: two texts for F.olean, both rows with the digest of its first bytes; it changes after its first open
+shown path_two_spellings_double_slash_renamed~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown path_two_spellings_double_slash_in_place: two texts for F.olean, both rows with the digest of its first bytes; it changes after its first open
+shown path_two_spellings_double_slash_in_place~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown path_two_spellings_dotdot_renamed: two texts for F.olean, both rows with the digest of its first bytes; it changes after its first open
+shown path_two_spellings_dotdot_renamed~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown path_two_spellings_dotdot_in_place: two texts for F.olean, both rows with the digest of its first bytes; it changes after its first open
+shown path_two_spellings_dotdot_in_place~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_tree_missing: const=[missing]; twin's indexes are Lean's
+shown index_tree_missing~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_tree_missing: extra=[missing]; twin's indexes are Lean's
+shown index_extra_tree_missing~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_tree_missing_in_thm_module: const=[missing]; twin's indexes are Lean's
+shown index_tree_missing_in_thm_module~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_value_of_fn: const=[value:f]; twin's indexes are Lean's
+shown index_value_of_fn~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_value_of_theorem: const=[value:t]; twin's indexes are Lean's
+shown index_value_of_theorem~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_value_unreached: const=[value:N.g]; twin's indexes are Lean's
+shown index_value_unreached~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_key_only_in_tree: const=[extra:ghost]; twin's indexes are Lean's
+shown index_key_only_in_tree~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_key_only_in_arrays: const=[absent:N]; twin's indexes are Lean's
+shown index_key_only_in_arrays~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_order: const=[order:[anonymous]]; twin's indexes are Lean's
+shown index_order~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_key_twice: const=[twice:f]; twin's indexes are Lean's
+shown index_key_twice~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_wrong_key: const=[extra:f_, absent:f]; twin's indexes are Lean's
+shown index_wrong_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_copy_of_fn: const=[copy:f]; twin's indexes are Lean's
+shown index_copy_of_fn~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_copy_unreached: const=[copy:N.g]; twin's indexes are Lean's
+shown index_copy_unreached~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_hash_of_key: const=[hash:N.g]; twin's indexes are Lean's
+shown index_hash_of_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_hash_of_prefix_node: const=[hash:N]; twin's indexes are Lean's
+shown index_hash_of_prefix_node~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_hash_of_prefix_inside_key: const=[prefixhash:N.g]; twin's indexes are Lean's
+shown index_hash_of_prefix_inside_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_leaf_as_node: const=[shape:N.g]; twin's indexes are Lean's
+shown index_leaf_as_node~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_empty_node: const=[extra:zz]; twin's indexes are Lean's
+shown index_empty_node~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_key_only_in_tree: extra=[extra:ghost]; twin's indexes are Lean's
+shown index_extra_key_only_in_tree~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_key_only_in_arrays: extra=[absent:N]; twin's indexes are Lean's
+shown index_extra_key_only_in_arrays~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_order: extra=[order:[anonymous]]; twin's indexes are Lean's
+shown index_extra_order~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_key_twice: extra=[twice:f._boxed]; twin's indexes are Lean's
+shown index_extra_key_twice~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_wrong_key: extra=[extra:f._boxed_, absent:f._boxed]; twin's indexes are Lean's
+shown index_extra_wrong_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_hash_of_key: extra=[hash:N.g._boxed]; twin's indexes are Lean's
+shown index_extra_hash_of_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_hash_of_prefix_node: extra=[hash:N.g]; twin's indexes are Lean's
+shown index_extra_hash_of_prefix_node~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_extra_hash_of_prefix_inside_key: extra=[prefixhash:N.g._boxed]; twin's indexes are Lean's
+shown index_extra_hash_of_prefix_inside_key~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown index_value_in_unimported_module: const=[value:helper]; twin's indexes are Lean's
+shown index_value_in_unimported_module~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown order_IMPORT_index_before_SHADOW: const=[value:f]; twin's indexes are Lean's
+shown order_IMPORT_index_before_SHADOW~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown order_IMPORT_index_with_A1_3: const=[missing]; twin's indexes are Lean's
+shown order_IMPORT_index_with_A1_3~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown order_DIGEST_before_IMPORT_index: const=[missing]; twin's indexes are Lean's
+shown order_DIGEST_before_IMPORT_index~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+shown order_PARTS_before_IMPORT_index: const=[missing]; twin's indexes are Lean's
+shown order_PARTS_before_IMPORT_index~ok: leanchecker ok, shape=true raw=true, axioms ['Classical.choice', 'Quot.sound', 'propext']
+TOTAL 702 fixtures, 1 not shown
+# end 2026-12-25T18:03:00Z exit=1 seconds=751
