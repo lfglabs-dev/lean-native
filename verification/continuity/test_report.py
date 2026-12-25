@@ -257,16 +257,22 @@ class ContinuityTests(unittest.TestCase):
                 report.check_trusted_files(bad, with_extra)
         # Spellings that the lint also reads as an entry must not hide one from the count.
         for line in (' `lakefile.lean`, 119 lines', '\t`lakefile.lean`, 119 lines', '`lakefile.lean`, 119',
-                     '`lakefile.lean`,  119 lines', '`lakefile.lean`, 119 lines of code', '`a`b.lean`, 1 lines'):
+                     '`lakefile.lean`,  119 lines', '`lakefile.lean`, 119 lines of code', '`a`b.lean`, 1 lines',
+                     '`lakefile.lean`,\n119 lines', '`lakefile.lean`, 119\nlines', '`lakefile.lean`\n, 119 lines',
+                     '- `lakefile.lean`, 119 lines', 'lakefile.lean, 119 lines', 'Also `lakefile.lean`, 119 lines'):
             for bad in (text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), f'{text}\n{line}\n'):
                 with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
                     report.check_trusted_files(bad, sources)
         # A fixture that production reaches, directly or through a test module, is not a fixture.
         for via in ('LeanNative.Tests.AxiomConeTests', 'LeanNativeTests'):
+            root, _, tail = via.partition('.')
+            quoted = f'«{root}»' + (tail and f'.{tail}')
             for line in (f'import {via}', f'public meta import all {via}', f'import /- a -/ {via}',
                          f'/- a /- b -/ -/ import\n  {via}-- c', f'import LeanNative.Spec import {via}',
                          f'/- a --/ import {via}', f'-- /-\nimport {via}',
-                         'import ' + '.'.join(f'«{part}»' for part in via.split('.'))):
+                         'import ' + '.'.join(f'«{part}»' for part in via.split('.')),
+                         f'import{quoted}', f'import all{quoted}',
+                         f'import «LeanNative».Spec import {via}'):
                 for rel in ('LeanNative.lean', 'LeanNativeProofs.lean', 'benchmarks/Wave3Dogfood/AuditJsonTape.lean'):
                     bad = {**sources, rel: f'{line}\n{sources[rel]}'}
                     with self.subTest(file=rel, line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):

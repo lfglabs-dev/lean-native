@@ -524,7 +524,9 @@ def trust_ratchet_counts():
 # Every line that `parseTrustedLineEntry?` of the lint reads as an entry matches ENTRY_LIKE_RE.
 ENTRY_LIKE_RE = re.compile(r'\s*`.*?`,\s*[\d_]')
 ENTRY_RE = re.compile(r'`([^`]+)`, \d+ lines\\?')
-IMPORT_RE = re.compile(r'\bimport\s+(?:all\s+)?(\S+)')
+# What may only occur inside an entry, also when a line break or a list mark splits it.
+ENTRY_PARTS = re.compile(r'`\s*,\s*[\d_]'), re.compile(r'\d\s+lines?\b')
+IMPORT_RE = re.compile(r'\bimport(?:\s+all(?=[\s«]))?(?:\s+|(?=«))((?:«[^»]*»|[^\s«».]+)(?:\.(?:«[^»]*»|[^\s«».]+))*)')
 
 
 def trusted_entries(text):
@@ -537,6 +539,9 @@ def trusted_entries(text):
             if not entry:
                 raise ValueError(f'TRUST_RATCHET: write the entry as `path`, N lines: {line!r}')
             paths.append(entry[1])
+    for part in ENTRY_PARTS:
+        if len(part.findall(text)) != len(paths):
+            raise ValueError('TRUST_RATCHET: a file with a line count is not written as `path`, N lines on its own line')
     return paths
 
 
