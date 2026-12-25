@@ -938,9 +938,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 6,
         "trusted_sections": 3,
-        "trusted_subsections": 3
+        "trusted_subsections": 5
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -951,7 +951,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "efd62beaab53230996b99ff5ff2282a94916df4bae0ebf18575734714353dd54",
+  "continuity_tree_sha256": "db8ce9aa2b540a3641c1b9186dca5b2206068f93897008abfe9bd8ca748db03e",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1919,7 +1919,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "7446daf27c77cca9e349e2b2df4fd2313652fdb629450537622e651eddf9639e",
+  "evidence_tree_sha256": "532dce210aceda3eaf45933071051efbb743ad067034ea74c542aa38d798a592",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2118,7 +2118,7 @@
       }
     ]
   },
-  "git_revision": "747741c5ffd54700d01d51e54e0e50ea72ded8e1",
+  "git_revision": "b24c1144a05d5d4f376b141dee6f540c5ea57d45",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -2158,7 +2158,7 @@
         "cells": {
           "binary_or_artifact_validation": {
             "evidence": [],
-            "note": "No arm64 machine-code decoder or ELF validator at this revision.",
+            "note": "No arm64 ELF validator, and no decoder is applied to emitted binaries, at this revision.",
             "status": "unsupported"
           },
           "compiles": {
@@ -2212,9 +2212,11 @@
             "status": "partial"
           },
           "simulator_or_interpreter": {
-            "evidence": [],
-            "note": "No in-repo arm64 machine model; the LNSym bridge carries upstream Arm64 bisimulation semantics (see external_bridges).",
-            "status": "not_measured"
+            "evidence": [
+              "verification/machine-code/arm64/README.md"
+            ],
+            "note": "verification/machine-code/arm64 holds a pinned copy of an upstream arm64 instruction model for research; no build of the compiler uses it. The LNSym bridge carries upstream Arm64 bisimulation semantics (see external_bridges).",
+            "status": "partial"
           }
         }
       },
@@ -3093,9 +3095,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 6,
         "trusted_sections": 3,
-        "trusted_subsections": 3
+        "trusted_subsections": 5
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -3121,6 +3123,14 @@
       {
         "lines": 1128,
         "path": "LeanNative/Driver/BuildExe.lean"
+      },
+      {
+        "lines": 194,
+        "path": "LeanNative/Tests/Wave1CoverageTests.lean"
+      },
+      {
+        "lines": 265,
+        "path": "LeanNative/Tests/AxiomConeTests.lean"
       }
     ],
     "trusted_sections": [
@@ -3131,7 +3141,9 @@
     "trusted_subsections": [
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
-      "Nullary constant reads and project FFI calls"
+      "Nullary constant reads and project FFI calls",
+      "Fail-closed extern ingestion regression",
+      "Cone-audit rejection fixture"
     ]
   }
 }
