@@ -3,8 +3,9 @@
 
 `hotStep` and `hotCone` are copied unchanged from `HotPolyBenchmark.lean`. clang `-O2` already reduces
 them to one shift, so that program alone has no gain to measure and the gate refuses to certify it.
-`ratioSelf` supplies the gain: clang keeps the divisions of `ratioChain` (see
-`EqualArgsBenchmark.lean`). The gate measures the whole program, so every run can certify all cones.
+`ratioSelf` supplies the gain. It and `ratioChain` are copied unchanged from `EqualArgsBenchmark.lean`:
+`ratioChain` is not inlined, so clang does not see that its arguments are equal and keeps the divisions.
+The gate measures the whole program, so every run can certify all cones.
 The gain says nothing about `hotCone` itself.
 -/
 

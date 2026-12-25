@@ -767,9 +767,7 @@ jobs:
         run: |
           set -euo pipefail
           export LEAN_NUM_THREADS=2
-          scripts/check_optimize_sweep.sh require-gain benchmarks/HotPolyGainBenchmark.lean /tmp/opt_ci_hot_gain hotStep hotCone ratioSelf
-          # The DAG candidate on hotStep must still be proposed and landed.
-          jq -e '.dag_proposed_count >= 1 and .dag_landed_count >= 1' /tmp/opt_ci_hot_gain/certs/receipts.json
+          scripts/check_optimize_sweep.sh require-gain benchmarks/HotPolyGainBenchmark.lean /tmp/opt_ci_hot_gain hotStep:dag hotCone ratioSelf
 
       # clang already reduces HotPoly's cones to one shift, so its measured gain is noise around
       # zero: either decision is accepted if it agrees with the measurement and the emitted files.
@@ -778,7 +776,7 @@ jobs:
         run: |
           set -euo pipefail
           export LEAN_NUM_THREADS=2
-          scripts/check_optimize_sweep.sh follow-gain benchmarks/HotPolyBenchmark.lean /tmp/opt_ci hotStep hotCone
+          scripts/check_optimize_sweep.sh follow-gain benchmarks/HotPolyBenchmark.lean /tmp/opt_ci hotStep:dag hotCone
 
   publish-cache:
     name: Push Rolling turbo-lean-cache Pre-Release (main push only)
