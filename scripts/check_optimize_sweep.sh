@@ -115,6 +115,9 @@ if [[ $passed == true ]]; then
   [[ $status == 0 ]] || fail "gate passed but optimize exited $status"
   check '.certs_emitted == true and .gate_reason == "ok"'
   check ".certified_cone_count >= $#"
+  # A passing gate certifies every candidate whose landed code is the measured code. Where every proposal landed, that
+  # is all of them.
+  check '.dag_landed_count < .dag_proposed_count or all(.cones[]; .certified == .cert_candidate)'
   for arg in "$@"; do
     cone=${arg%:dag}
     check "[.cones[] | select(.decl == \"l_$cone\")][0].certified == true"
@@ -128,7 +131,7 @@ if [[ $passed == true ]]; then
   mapfile -t certified < <(jq -r '.cones[] | select(.certified) | .decl | ltrimstr("l_") | gsub("\\."; "_")' "$receipts")
   compile "$stage1" Stage1
   compile "$stage2" Stage2
-  inspect certs Stage1 Stage2 "$stem" "${certified[@]}" || fail "the certificates are not those of the certified cones"
+  inspect certs Source Stage1 Stage2 "$stem" "${certified[@]}" || fail "the certificates are not those of the certified cones"
   LEAN_PATH=$modules "$(lean --print-prefix)/bin/leanchecker" Stage1 Stage2 || fail "the kernel refuses the certificates"
   [[ $(<"$out/certs/Certs.lean") == "import Certs.${stem}Cert" ]] || fail "Certs.lean does not import the certificate"
   "$TL_BIN" "${tl_flags[@]}" build --project-dir "$out/certs" --trust-domain "$TL_TRUST_DOMAIN"
