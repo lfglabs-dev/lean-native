@@ -62,5 +62,5 @@ How well upstream tests these: base and NEON instructions against LLVM, Unicorn/
 ## Reproduce
     lake build Arm64 Feas        # prints the axioms
     LEAN_PATH=.lake/build/lib/lean leanchecker Feas.Compact Feas.Sum
-    python3 difftest/compare-test.py    # damaged input that the comparison must refuse or report
+    python3 difftest/compare-test.py <lean> .lake/build/lib/lean    # damaged input that compare.py and Run.lean must refuse
     difftest/run.sh <qemu-aarch64> <lean> .lake/build/lib/lean <work dir> 100
