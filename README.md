@@ -26,25 +26,25 @@
 The goal is to reach hand-tuned C, SIMD, multicore, and GPU speed from simple, readable Lean 4 code, while proving that every optimization preserves what your program computes. It is not at expert-C speed across general programs yet; [Benchmarks](#benchmarks) and [What is proven, and what is not](#what-is-proven-and-what-is-not) show where things stand today.
 
 > [!NOTE]
-> `lean-native` is experimental and moves fast. Everything below describes what runs on `main` today; active work is tracked in [`ROADMAP.md`](ROADMAP.md).
+> `lean-native` is experimental and moves fast. Results below clearly label what already runs on `main` versus what is measured on unmerged prototype branches; active work is tracked in [`ROADMAP.md`](ROADMAP.md).
 
 ## Benchmarks
 
 <p align="center">
   <a href="https://veritylabs.dev/lean-native-benchmark">
-    <img src="docs/assets/benchmark-race.svg" alt="native-benchmarks race: expr_trees on AMD Ryzen 9 9950X" width="100%" />
+    <img src="docs/assets/benchmark-race.svg" alt="native-benchmarks race: pipeline (map, filter, map, fold over 16.8M numbers) on AMD Ryzen 9 9950X" width="100%" />
   </a>
 </p>
 
 [**`native-benchmarks`**](https://github.com/Th0rgal/native-benchmarks) ([interactive races](https://veritylabs.dev/lean-native-benchmark)) compares 13 small programs written the same straightforward way in **Lean 4, C, Rust, Zig, Rattle, and Python** against hand-tuned SIMD/multicore **Expert C** and **CUDA C** on an AMD Ryzen 9 9950X and an NVIDIA DGX Spark:
 
-| Benchmark | Result on `main` | Notes |
+| Benchmark | Measured result | Status & notes |
 | :--- | :--- | :--- |
-| **Tree transforms (`expr_trees`)** | **`52.5 ms`** (`4.3×` faster than naive C, `5.9×` faster than naive Rust; `6.2×` behind `8.49 ms` expert C) | Eight passes over an expression tree; in-place memory reuse avoids repeated heap allocation ([`RESULTS.md`](https://github.com/Th0rgal/native-benchmarks/blob/main/RESULTS.md)) |
-| **13-program suite median** (1 core) | **`~1.0×` stock Lean** · `4.2×` slower than naive C · `345×` behind expert SIMD C | Current gap before general algorithmic, SIMD, thread, and GPU passes land ([`GAPS.md`](https://github.com/Th0rgal/native-benchmarks/blob/main/GAPS.md) → issues [`#353`–`#363`](https://github.com/lfglabs-dev/lean-native/issues)) |
-| **Offline optimizer (`EqualArgs`)** | **`6.1×` faster** (`7.9 ms` vs `48.4 ms` baseline) | Inlines and folds arithmetic chains that `clang -O2` leaves unoptimized (`lean-native optimize benchmarks/EqualArgsBenchmark.lean`) |
-| **Verified library kernels** | **`1.98×`** xxHash64 · **`1.61×`** 2D SDF shapes · **`1.38×`** JSON scanner | Proved drop-in replacements used across [`lean-sys`](https://github.com/Th0rgal/lean-sys) and [`lean-ui`](https://github.com/Th0rgal/lean-ui) (`lean --run benchmarks/Wave3Dogfood/Runner.lean`) |
-| **Memory reuse & LLVM printing** | **`1.62×`** allocation suite · **`1.16×`** faster LLVM output (`-16%` peak RAM) | Verified allocation elision and linear-time LLVM IR formatting ([`docs/BENCHMARKING.md`](docs/BENCHMARKING.md)) |
+| **`pipeline` (`map → filter → map → fold`)** | **`1.44 ms`** vs `1.51 ms` Expert C (`24×` faster than Rust/C/Zig, **`68×` faster** than `98.0 ms` stock Lean) | **Prototype (`exp/int-12`)**: fuses four array passes into one packed loop (`18/39` expert-C passes across the suite; `main` before merge: `105.3 ms`) |
+| **13-program suite on `main`** (1 core) | **`~1.0×` stock Lean** median (`4.3×` faster than naive C on `expr_trees`; `345×` median behind expert SIMD C) | Production baseline before the proved `exp/int-*` passes land on `main` ([`RESULTS.md`](https://github.com/Th0rgal/native-benchmarks/blob/main/RESULTS.md), [`GAPS.md`](https://github.com/Th0rgal/native-benchmarks/blob/main/GAPS.md) → [`#353`–`#363`](https://github.com/lfglabs-dev/lean-native/issues)) |
+| **Offline optimizer (`EqualArgs`)** | **`6.1×` faster** (`7.9 ms` vs `48.4 ms` baseline) | **On `main`**: inlines and folds arithmetic chains that `clang -O2` leaves unoptimized (`lean-native optimize benchmarks/EqualArgsBenchmark.lean`) |
+| **Verified library kernels** | **`1.98×`** xxHash64 · **`1.61×`** 2D SDF shapes · **`1.38×`** JSON scanner | **On `main`**: proved drop-in replacements used across [`lean-sys`](https://github.com/Th0rgal/lean-sys) and [`lean-ui`](https://github.com/Th0rgal/lean-ui) (`lean --run benchmarks/Wave3Dogfood/Runner.lean`) |
+| **Memory reuse & LLVM printing** | **`1.62×`** allocation suite · **`1.16×`** faster LLVM output (`-16%` peak RAM) | **On `main`**: verified allocation elision and linear-time LLVM IR formatting ([`docs/BENCHMARKING.md`](docs/BENCHMARKING.md)) |
 
 ## Quick Start
 
