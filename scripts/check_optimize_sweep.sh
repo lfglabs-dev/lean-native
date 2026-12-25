@@ -60,16 +60,20 @@ check '.cones | type == "array" and all(.[]; keys == (["decl", "call_free", "fas
 check '.runs == 11 and .gate_runs_ok == true and .error_count == 0 and .work_units_matched == true and .digests_matched == true'
 check '[.aa_ref1_median_ns, .aa_ref2_median_ns, .ab_ref_median_ns, .ab_opt_median_ns]
   | all(.[]; type == "number" and . == floor and . > 0 and . < 1e12)'
+check '[.cones[].decl] | all(.[]; type == "string" and test("\\A[A-Za-z0-9_.]+\\z")) and length == (unique | length)'
+# FastCheck takes 25 boundary words (all pairs for two parameters) and 256 random samples, or 256 samples for
+# more parameters. A sampled cone that lands is a candidate; one landed only in part is not sampled as a whole.
 # A refuted cone stops `optimize` before the benchmark, so no cone here has failed.
 check 'all(.cones[];
   all(.call_free, .fast_check_passed, .changed_by_passes, .cert_candidate, .certified, .dag_proposed, .dag_landed;
     type == "boolean")
-  and (.fast_check_samples | type == "number" and . == floor and . >= 0)
+  and (.fast_check_samples | . == 0 or . == 256 or . == 25 + 256 or . == 25 * 25 + 256)
   and .fast_check_passed == (.fast_check_samples > 0)
   and .fast_check_status == (if .fast_check_passed then "passed" else "skipped" end)
   and (.changed_by_passes or .input_hash == .output_hash)
   and ((.cert_candidate | not) or (.fast_check_passed and .changed_by_passes))
   and ((.certified | not) or .cert_candidate) and ((.dag_landed | not) or .dag_proposed)
+  and ((.dag_landed and .fast_check_passed | not) or .cert_candidate)
   and .stage1_module == (if .certified then $stage1 else "" end)
   and .stage2_cert == (if .certified then $stage2 else "" end))'
 check 'def count(f): [.cones[] | select(f)] | length;
@@ -99,9 +103,16 @@ if [[ $passed == true ]]; then
     cone=${arg%:dag}
     check "[.cones[] | select(.decl == \"l_$cone\")][0].certified == true"
     [[ $arg == "$cone" ]] || check "[.cones[] | select(.decl == \"l_$cone\")][0].dag_landed == true"
-    grep -q "^@\[csimp\] theorem ${cone}_csimp :" "$stage1" || fail "no ${cone}_csimp"
-    grep -q "^private theorem ${cone}_lnir_veir_cert (" "$stage2" || fail "no ${cone}_lnir_veir_cert"
   done
+  for file in "${emitted[@]}"; do
+    [[ -f $file ]] || fail "gate passed but $file is missing"
+  done
+  # The two files state one theorem for each certified cone, named or not, and no others (`cleanNameOf`).
+  certified=$(jq -r '.cones[] | select(.certified) | .decl | ltrimstr("l_") | gsub("\\."; "_")' "$receipts" | sort)
+  [[ $(sed -n 's/^@\[csimp\] theorem \([^ ]*\)_csimp :.*/\1/p' "$stage1" | sort) == "$certified" ]] ||
+    fail "the _csimp theorems are not those of the certified cones"
+  [[ $(sed -n 's/^private theorem \([^ ]*\)_lnir_veir_cert (.*/\1/p' "$stage2" | sort) == "$certified" ]] ||
+    fail "the _lnir_veir_cert theorems are not those of the certified cones"
   [[ $(<"$out/certs/Certs.lean") == "import Certs.${stem}Cert" ]] || fail "Certs.lean does not import the certificate"
   lean "$stage1"
   "$TL_BIN" "${tl_flags[@]}" build --project-dir "$out/certs" --trust-domain "$TL_TRUST_DOMAIN"
