@@ -323,7 +323,7 @@ theorem k_mem {k : Nat} (h : okK k = true) : k = 32 ∨ k = 64 := by simpa [okK]
 
 theorem vk_mem {k : Nat} (h : okK k = true) {r : VRhs Nat}
     (hr : r ∈ Forms.opds.map (.splat k) ++ [VBin.and_, .or_, .xor, .add, .sub].map (.bin k · 0 1) ++
-      Forms.cmpOps.map (.cmp k · 0 1) ++ [.compress k 0 1]) : .vset 0 r ∈ Forms.instrs := by
+      Forms.cmpOps.map (.cmp k · 0 1) ++ [.compress k 0 1, .shr k 1 0, .zip k false 0 1, .zip k true 0 1]) : .vset 0 r ∈ Forms.instrs := by
   refine vset_mem ?_
   rw [Forms.vrhs, List.mem_append, List.mem_flatMap]
   exact .inr ⟨k, by simpa using k_mem h, hr⟩
@@ -331,6 +331,16 @@ theorem vk_mem {k : Nat} (h : okK k = true) {r : VRhs Nat}
 theorem fld_v (n : Nat) (h : n < 16) : Forms.fld (BitVec.ofNat 5 n) = 0 := by
   have : ∀ n : Fin 16, Forms.fld (BitVec.ofNat 5 n) = 0 := by decide
   exact this ⟨n, h⟩
+
+theorem form_ushr {k n : Nat} (h : okK k = true) (h0 : 0 < n) (hn : n < k) (d a : Nat) :
+    form (ushr k d a n) = form (ushr k 0 0 1) := by
+  have h32 : ∀ n : Fin 32, 0 < n.val → ((BitVec.ofNat 7 (2 * 32 - n)).extractLsb' 3 4).toNat < 8 := by decide
+  have h64 : ∀ n : Fin 64, 0 < n.val → ¬ ((BitVec.ofNat 7 (2 * 64 - n)).extractLsb' 3 4).toNat < 8 := by decide
+  rcases k_mem h with rfl | rfl
+  · simp only [form, ushr, ite_eq_left (h32 ⟨n, hn⟩ h0)]
+    rfl
+  · simp only [form, ushr, ite_eq_right (h64 ⟨n, hn⟩ h0)]
+    rfl
 
 theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset d r) := by
   cases r with
@@ -345,12 +355,17 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
       rcases k_mem h.1 with rfl | rfl <;> rcases rep_cases a with h' | h' | h' <;> rw [h'] <;> decide
   | bin k op a b =>
     simp only [okVR, Bool.and_eq_true] at h
+    by_cases hm : op = .mul
+    · subst hm
+      obtain rfl : k = 32 := by simpa using h.1.1.1
+      refine listed_ins (vset_mem (r := .bin 32 .mul 0 1) (by simp [Forms.vrhs])) ?_
+      simp only [vset, vbin, List.map, form, same]; decide
     refine listed_ins (vk_mem h.1.1.2 (r := .bin k op 0 1) ?_) ?_
     · simp only [List.mem_append, List.mem_map]
       refine .inl (.inl (.inr ⟨op, ?_, rfl⟩))
-      cases op <;> first | (simp; done) | simp at h
+      cases op <;> first | (simp; done) | exact absurd rfl hm | simp at h
     · rcases k_mem h.1.1.2 with rfl | rfl <;> cases op <;>
-        first | (simp only [vset, vbin, List.map, form, same]; decide) | simp at h
+        first | exact absurd rfl hm | (simp only [vset, vbin, List.map, form, same]; decide) | simp at h
   | cmp k op a b =>
     simp only [okVR, Bool.and_eq_true] at h
     refine listed_ins (vk_mem h.1.1 (r := .cmp k op 0 1) ?_) ?_
@@ -368,6 +383,15 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
     simp only [okVR, Bool.and_eq_true] at h
     refine listed_ins (vk_mem h.1.1 (r := .compress k 0 1) (by simp)) ?_
     rcases k_mem h.1.1 with rfl | rfl <;> (simp only [vset, List.map, form]; decide)
+  | shr k n a =>
+    simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at h
+    refine listed_ins (vk_mem h.1.1 (r := .shr k 1 0) (by simp)) ?_
+    simp only [vset, List.map, form_ushr h.1.1 h.1.2.1 h.1.2.2]
+    rcases k_mem h.1.1 with rfl | rfl <;> decide
+  | zip k hi a b =>
+    simp only [okVR, Bool.and_eq_true] at h
+    refine listed_ins (vk_mem h.1.1 (r := .zip k hi 0 1) (by cases hi <;> simp)) ?_
+    rcases k_mem h.1.1 with rfl | rfl <;> cases hi <;> (simp only [vset, List.map, form]; decide)
   | load b o =>
     refine listed_append (listed_address _ _ _) ?_
     have hm : ∀ o ∈ Forms.opds, .vset 0 (.load 0 o) ∈ Forms.instrs := fun o ho => vset_mem (by

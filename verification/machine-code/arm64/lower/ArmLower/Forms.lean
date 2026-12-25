@@ -51,6 +51,8 @@ def form : Arm64.Instr → Arm64.Instr
   | .simdThreeSame q u sz _ op _ _ => .simdThreeSame q u sz 0 op 0 0
   | .simdInsDup q u i j n _ => .simdInsDup q u i j (if j = 1 then fld n else 0) 0
   | .simdExt q _ _ _ _ => .simdExt q 0 0 0 0
+  | .simdImmShift q u h _ op _ _ => .simdImmShift q u (if h.toNat < 8 then 4 else 8) 0 op 0 0
+  | .simdPermute q sz _ op _ _ => .simdPermute q sz 0 op 0 0
   | .ldrSimd sz _ a => .ldrSimd sz 0 (addr a)
   | .strSimd sz _ a => .strSimd sz 0 (addr a)
   | .sve (.ptrue sz st p _) => .sve (.ptrue sz st p 0)
@@ -79,9 +81,9 @@ def rhs : List (Rhs Nat) :=
   (List.range 4).map (.lane 32 · 0) ++ (List.range 2).map (.lane 64 · 0)
 
 def vrhs : List (VRhs Nat) :=
-  [.mov 0, .blend 0 1 2, .ext 4 0 1] ++ opds.map (.load 0 ·) ++ [32, 64].flatMap fun k =>
+  [.mov 0, .blend 0 1 2, .ext 4 0 1, .bin 32 .mul 0 1] ++ opds.map (.load 0 ·) ++ [32, 64].flatMap fun k =>
     opds.map (.splat k) ++ [VBin.and_, .or_, .xor, .add, .sub].map (.bin k · 0 1) ++
-    cmpOps.map (.cmp k · 0 1) ++ [.compress k 0 1]
+    cmpOps.map (.cmp k · 0 1) ++ [.compress k 0 1, .shr k 1 0, .zip k false 0 1, .zip k true 0 1]
 
 def instrs : List (Mach.Instr Nat) :=
   rhs.map (.set 0) ++ (pairs widths (pairs opds opds)).map (fun (w, o, a) => .store w 0 o a) ++

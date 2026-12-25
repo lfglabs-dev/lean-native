@@ -76,6 +76,8 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
       | .blend _ _ _ => pure (.blend (← r) (← r) (← r))
       | .ext _ _ _ => pure (.ext (t % 16) (← r) (← r))
       | .compress k _ _ => pure (.compress k (← r) (← r))
+      | .shr k _ _ => pure (.shr k (1 + t % (k - 1)) (← r))
+      | .zip k hi _ _ => pure (.zip k hi (← r) (← r))
       | .load _ a => pure (.load (← r) (← opd rs (offset t 16) a))
     return .vset (← r) e
 
@@ -114,7 +116,8 @@ def reads : Arm64.Instr → Option Reads
     some (if op = 7 then { x := if n = 31 then [] else [n.toNat], v := [d.toNat] } else { v := [n.toNat] })
   | .simdInsDup _ _ _ j n _ => some (if j = 1 then { x := if n = 31 then [] else [n.toNat] } else { v := [n.toNat] })
   | .simdTwoRegMisc _ _ _ _ n _ | .simdAcrossLanes _ _ _ _ n _ => some { v := [n.toNat] }
-  | .simdThreeSame _ _ _ m _ n _ | .simdExt _ m _ n _ => some { v := [n.toNat, m.toNat] }
+  | .simdThreeSame _ _ _ m _ n _ | .simdExt _ m _ n _ | .simdPermute _ _ m _ n _ => some { v := [n.toNat, m.toNat] }
+  | .simdImmShift _ _ _ _ _ n _ => some { v := [n.toNat] }
   | .sve (.ptrue ..) => some {}
   | .sve (.intCmpImm _ _ p n _ _) => some { v := [n.toNat], p := [p.toNat] }
   | .sve (.compact _ p n _) => some { v := [n.toNat], p := [p.toNat] }
@@ -126,6 +129,7 @@ def constOf : Arm64.Instr → Option Nat
   | .moveWide _ _ _ c _ => some c.toNat
   | .bitfield _ _ _ _ r _ => some r
   | .simdExt _ _ i _ _ => some i.toNat
+  | .simdImmShift _ _ h b _ _ _ => some ((if h.toNat < 8 then 64 else 128) - (8 * h.toNat + b.toNat))
   | .ldr _ sz _ _ (.Offset _ o) | .str sz _ (.Offset _ o) => some (o.toNat / bytes sz)
   | .ldrSimd _ _ (.Offset _ o) | .strSimd _ _ (.Offset _ o) => some (o.toNat / 16)
   | _ => none
@@ -139,6 +143,7 @@ def needed (f : Arm64.Instr) : List Nat :=
   | .bitfield _ _ _ _ 1 63 => List.range 64
   | .bitfield _ _ _ _ 63 62 => (List.range 64).drop 1
   | .simdExt .. => List.range 16
+  | .simdImmShift _ _ h _ _ _ _ => (List.range (if h.toNat < 8 then 32 else 64)).drop 1
   | .ldr _ _ _ _ (.Offset ..) | .str _ _ (.Offset ..) | .ldrSimd _ _ (.Offset ..) | .strSimd _ _ (.Offset ..) => [0, 1, 4095]
   | _ => []
 
