@@ -5,7 +5,8 @@ import LeanNative.Transform.ParCheck
 It runs after the optimizer, so what goes to `LLVMLower` is the declaration `lower_ok` is about. What it promises is
 `install_ok` in `Proofs/Replace/InstallProof`, where `install_some` says that it refuses no correct input.
 
-It checks the declaration, not the callers: that they pass one word for each parameter is checked by `assembleModule`.
+It checks the declaration, not the callers. `install_ok` is about calls with one `i64` word for each parameter. `assembleModule`
+checks only the number of arguments and their LLVM types, and `usize` is an LLVM `i64` too; the rest is up to whoever uses `install`.
 A module does not show stock C code, its initializers and export aliases; whoever uses `install` has to keep `f` out of
 those, and has to choose an `f` that is not the name of a runtime function. -/
 
