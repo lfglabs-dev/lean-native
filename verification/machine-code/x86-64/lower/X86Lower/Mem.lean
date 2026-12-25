@@ -163,8 +163,9 @@ theorem Ctx.Good.store {bytes : List Byte} (g : C.Good m) (h : Span C.wr p bytes
 
 /-! ## Addresses -/
 
-/-- `b + x + d`. -/
-def adr (b : Gpr) (x : Option Gpr) (d : U64) : Address := ⟨.ds, .regs (some b) (x.map (⟨·, .x1⟩)), d, .b64⟩
+/-- `b + x + d`.
+RBP as a base goes with the stack segment, whose base is 0 like that of the data segment. -/
+def adr (b : Gpr) (x : Option Gpr) (d : U64) : Address := ⟨if b = .rbp then .ss else .ds, .regs (some b) (x.map (⟨·, .x1⟩)), d, .b64⟩
 
 def adrOf (t : Table Gpr U64) (b : Gpr) (x : Option Gpr) (d : U64) : U64 :=
   t.get b + (match x with | some x => t.get x | none => 0#64) + d
@@ -172,7 +173,7 @@ def adrOf (t : Table Gpr U64) (b : Gpr) (x : Option Gpr) (d : U64) : U64 :=
 theorem adr_starts {t : Table Gpr U64} {b x d} (r : Regs) (h : r.gpr = t) :
     Starts r (adr b x d) (adrOf t b x d) := by
   subst h
-  refine ⟨rfl, rfl, ?_⟩
+  refine ⟨by simp only [adr]; split <;> rfl, rfl, ?_⟩
   cases x <;> simp [adr, adrOf, AddrOrigin.value, Scale.shift]
 
 /-! ## Loads and stores -/

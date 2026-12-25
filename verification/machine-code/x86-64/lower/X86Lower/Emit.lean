@@ -107,8 +107,8 @@ def cmp (c : Mach.Cond Nat) : Items :=
 
 /-- `d := if c then a else b` after a comparison. -/
 def choose (d : Nat) (c : Insn.Cond × Insn.Cond) (a b : Opd Nat) : Items :=
-  if a = .reg d then (reg .rcx b).1 ++ [plain (cmov c.2 (R d) (reg .rcx b).2)]
-  else (reg .rcx a).1 ++ (put (R d) b ++ [plain (cmov c.1 (R d) (reg .rcx a).2)])
+  if a = .reg d then (reg .rcx b).1 ++ [enc [.cmov] (cmov c.2 (R d) (reg .rcx b).2)]
+  else (reg .rcx a).1 ++ (put (R d) b ++ [enc [.cmov] (cmov c.1 (R d) (reg .rcx a).2)])
 
 def extW (d : Nat) (signed : Bool) (w : IntWidth) (a : Opd Nat) : Items :=
   match signed, w with
