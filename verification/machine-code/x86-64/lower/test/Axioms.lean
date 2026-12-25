@@ -1,4 +1,5 @@
 import X86Lower.Witness
+import X86Lower.FlagsProof
 open X86Lower
 #print axioms check_correct
 #print axioms compile_correct
@@ -13,3 +14,6 @@ open X86Lower
 #print axioms mutants_refused
 #print axioms check_unique
 #print axioms changed_refused
+#print axioms emit_forms
+#print axioms compile_forms
+#print axioms flags_defined
