@@ -512,13 +512,19 @@ BV_DECIDE_FORBIDDEN_FILES = (
 )
 
 
+def trusted_document():
+    """TRUSTED.md as the lint reads it. `read_text` would turn a carriage return into a line end, which
+    the lint does not see as one."""
+    return (ROOT / 'TRUSTED.md').read_bytes().decode('utf-8')
+
+
 def trust_ratchet_counts():
     """Measure current trust surface so `validate` can reject TCB growth fail-closed."""
     bv_tokens = 0
     for rel in BV_DECIDE_FORBIDDEN_FILES:
         txt = (ROOT / rel).read_text(encoding='utf-8')
         bv_tokens += len(re.findall(r'bvDecideTheorems|_native\.bv_decide', txt))
-    trusted_text = (ROOT / 'TRUSTED.md').read_text(encoding='utf-8')
+    trusted_text = trusted_document()
     if '\n## Not trusted\n' not in trusted_text:
         raise ValueError('TRUSTED.md missing ## Not trusted boundary heading for TRUST_RATCHET')
     trusted_body = trusted_text.split('\n## Not trusted\n', 1)[0]
@@ -645,7 +651,7 @@ def validate(data):
     ):
         if ratchet[metric] > TRUST_RATCHET[limit_key]:
             raise ValueError(f"{metric} count {ratchet[metric]} exceeds TRUST_RATCHET ({TRUST_RATCHET[limit_key]})")
-    check_trusted_files((ROOT / 'TRUSTED.md').read_text(encoding='utf-8'), lean_sources())
+    check_trusted_files(trusted_document(), lean_sources())
     open_gaps = max(ratchet['open_gaps'], len(data['proof_gap_ledger']))
     if open_gaps > TRUST_RATCHET['max_open_gaps']:
         raise ValueError(f"open gap count {open_gaps} exceeds TRUST_RATCHET ({TRUST_RATCHET['max_open_gaps']})")

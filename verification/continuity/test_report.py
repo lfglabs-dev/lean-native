@@ -236,7 +236,7 @@ class ContinuityTests(unittest.TestCase):
             self.assertTrue(gap['closure_criteria'])
 
     def test_trusted_files_are_named(self):
-        text = (report.ROOT / 'TRUSTED.md').read_text(encoding='utf-8')
+        text = report.trusted_document()
         sources = report.lean_sources()
         report.check_trusted_files(text, sources)
         self.assertLessEqual(len(report.TRUSTED_FILES), report.TRUST_RATCHET['max_trusted_file_entries'])
@@ -273,6 +273,14 @@ class ContinuityTests(unittest.TestCase):
             for bad in (text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), f'{text}\n{line}\n'):
                 with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'text of TRUSTED.md changed'):
                     report.check_trusted_files(bad, sources)
+        # The lint ends a line only at a line feed, so a carriage return can hide the next entry from it. Read from a file.
+        ingest = '\n\n`LeanNative/IR/LCNFIngest.lean`, '
+        self.assertEqual(text.count(ingest), 1)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, 'ROOT', Path(tmp)):
+            for end in ('\r\r', '\r\n\r\n', '\n\r', '\r\n'):
+                (Path(tmp) / 'TRUSTED.md').write_bytes(text.replace(ingest, end + ingest[2:]).encode())
+                with self.subTest(end=end), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                    report.check_trusted_files(report.trusted_document(), sources)
         moved = text.replace('\n## Not trusted\n', '\n').replace('\n## Compiler CLI driver\n', '\n## Not trusted\n')
         with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
             report.check_trusted_files(moved, sources)
