@@ -119,14 +119,21 @@ def colour (g : Graph) : List VR → List (VR × Nat) → List (VR × Nat)
 
 /-! ## The compiler -/
 
-/-- The length of the vectors in a program, from the first load, store or assignment of whole lanes. -/
-def lengthOf : Stmt → Option Length
-  | .seq a b | .ite _ a b => lengthOf a <|> lengthOf b
-  | .while_ _ _ b | .for_ _ _ _ _ b => lengthOf b
-  | .vload n w .. | .vstore n w .. | .vset n w .. =>
-    if n * w.bits = 128 then some .v128 else if n * w.bits = 256 then some .v256
-    else if n * w.bits = 512 then some .v512 else none
-  | _ => none
+/-- The shapes of the vector statements in a program. -/
+def shapes : Stmt → List (Nat × IntWidth)
+  | .seq a b | .ite _ a b => shapes a ++ shapes b
+  | .while_ _ _ b | .for_ _ _ _ _ b => shapes b
+  | .vload n w .. | .vstore n w .. | .vset n w .. | .lane n w .. => [(n, w)]
+  | _ => []
+
+/-- The length of the vectors in a program: from the first shape with whole lanes, or else from the lanes of a mask,
+with 32 bits for each. -/
+def lengthOf (s : Stmt) : Option Length :=
+  let bits := match (shapes s).find? (·.2 ≠ .i1), (shapes s).head? with
+    | some (n, w), _ => n * w.bits
+    | none, some (n, _) => max 128 (32 * n)
+    | none, none => 0
+  if bits = 128 then some .v128 else if bits = 256 then some .v256 else if bits = 512 then some .v512 else none
 
 def search (k : K) : Found :=
   let len := lengthOf k.body

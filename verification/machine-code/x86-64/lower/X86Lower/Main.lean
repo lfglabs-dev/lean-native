@@ -75,8 +75,9 @@ def items (k : K) (f : Found) : Items :=
   | some (c, _) => body f.len (abiArgs k) c ++ [retItem]
   | none => []
 
-/-- The CPU features that the code needs. -/
-def needs (k : K) (f : Found) : List Feature := ((items k f).flatMap (·.need)).eraseDups
+/-- The CPU features that the code needs, and AVX-512 for every program with vectors, even if they are all unused. -/
+def needs (k : K) (f : Found) : List Feature :=
+  ((items k f).flatMap Item.need ++ if f.len.isSome then [Feature.avx512f] else []).eraseDups
 
 def check (k : K) (f : Found) (bytes : List Byte) : Bool :=
   sup (width f.len) k && decide (abiArgs k ≤ 6) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
@@ -84,7 +85,7 @@ def check (k : K) (f : Found) (bytes : List Byte) : Bool :=
     | some (c, L) =>
       fit f.len (written c) c && entryOk (abiArgs k) f.at L && decide ((kept c).length ≤ 6) &&
         (kept c).all (· < 12) && (items k f).all (fun i => !i.bytes.isEmpty) &&
-        (items k f).flatMap (·.bytes) == bytes && (f.len.isNone || (needs k f).contains .avx512f)
+        (items k f).flatMap (·.bytes) == bytes
     | none => false
 
 /-! ## Before and after -/
@@ -367,7 +368,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
   split at hc
   · rename_i c L hasg
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
-    obtain ⟨⟨⟨⟨⟨⟨hfit, hent⟩, hlen⟩, -⟩, hne⟩, hbytes⟩, hos⟩ := hc
+    obtain ⟨⟨⟨⟨⟨hfit, hent⟩, hlen⟩, -⟩, hne⟩, hbytes⟩ := hc
     let C : Ctx := {
       h, f := fp, v, base, code := bytes, m0 := m
       rd := Readable fp v
@@ -385,7 +386,8 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
     obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb hs.args hbuf
-    have hA : f.len.isSome = true → Avx512 h := fun e => hs.os (by cases h : f.len <;> simp_all)
+    have hA : f.len.isSome = true → Avx512 h := fun e => hs.os (by
+      rw [needs, ite_eq_left e, List.contains_iff_mem, List.mem_eraseDups]; simp)
     let s : St := ⟨a.int.gpr, a.int.flags, a.vec, a.mask, m⟩
     have hdo : Do C (body f.len (abiArgs k) c) s fun t => (∃ T : MSt (width f.len) Nat, Result (outPtr k a.int.gpr) (T.x 0) T.m (k.denote xs) ∧
         t.gpr.get .rax = T.x 0 ∧ T.m = C.flat t.mem) ∧ Left s t := by
@@ -414,7 +416,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
         have := List.all_eq_true.1 hne i m
         simpa using this
       · rw [needs, List.mem_eraseDups, hitems]
-        exact List.mem_flatMap.2 ⟨i, m, mx⟩
+        exact List.mem_append_left _ (List.mem_flatMap.2 ⟨i, m, mx⟩)
     have hat := At.append.1 hat
     have start : C.Reach s 0 := by
       refine hdo 0 hat.1 (fun _ _ => rfl) fun t ⟨⟨T, hT, hax, hTm⟩, hl⟩ gt => ?_
