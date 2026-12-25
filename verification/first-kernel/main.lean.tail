@@ -1,0 +1,8 @@
+
+def main (args : List String) : IO UInt32 := do
+  let mut last := 0
+  for a in args do
+    last := digest (run (setup (a.toNat?.getD 0).toUInt64 0))
+    IO.println s!"{last}"
+  IO.eprintln s!"{args.length} inputs"
+  return (last % 251).toUInt32
