@@ -255,13 +255,28 @@ class ContinuityTests(unittest.TestCase):
         for name, bad in changed.items():
             with self.subTest(change=name), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
                 report.check_trusted_files(bad, with_extra)
+        # Spellings that the lint also reads as an entry must not hide one from the count.
+        for line in (' `lakefile.lean`, 119 lines', '\t`lakefile.lean`, 119 lines', '`lakefile.lean`, 119',
+                     '`lakefile.lean`,  119 lines', '`lakefile.lean`, 119 lines of code', '`a`b.lean`, 1 lines'):
+            for bad in (text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), f'{text}\n{line}\n'):
+                with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                    report.check_trusted_files(bad, sources)
         # A fixture that production reaches, directly or through a test module, is not a fixture.
         for via in ('LeanNative.Tests.AxiomConeTests', 'LeanNativeTests'):
-            for line in (f'import {via}', f'public meta import all {via}'):
-                bad = dict(sources)
-                bad['LeanNative.lean'] = f'{line}\n' + bad['LeanNative.lean']
-                with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
-                    report.check_trusted_files(text, bad)
+            for line in (f'import {via}', f'public meta import all {via}', f'import /- a -/ {via}',
+                         f'/- a /- b -/ -/ import\n  {via}-- c', f'import LeanNative.Spec import {via}',
+                         f'/- a --/ import {via}', f'-- /-\nimport {via}',
+                         'import ' + '.'.join(f'«{part}»' for part in via.split('.'))):
+                for rel in ('LeanNative.lean', 'LeanNativeProofs.lean', 'benchmarks/Wave3Dogfood/AuditJsonTape.lean'):
+                    bad = {**sources, rel: f'{line}\n{sources[rel]}'}
+                    with self.subTest(file=rel, line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                        report.check_trusted_files(text, bad)
+        bad = {**sources, 'LeanNative.lean': f'import G10Pool\n{sources["LeanNative.lean"]}'}
+        with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+            report.check_trusted_files(text, bad)
+        for line in (f'-- import {fixture}', '/- /- -/ import LeanNativeTests -/', '/-- import LeanNativeTests -/'):
+            with self.subTest(comment=line):
+                report.check_trusted_files(text, {**sources, 'LeanNative.lean': f'{line}\n{sources["LeanNative.lean"]}'})
 
     def test_trust_ratchet_blocks_growth(self):
         self.assertEqual(report.TRUST_RATCHET, {

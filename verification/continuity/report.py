@@ -1,8 +1,10 @@
 """Executable proof-continuity inventory, AxiomAudit verifier, and L4 receipt gate."""
 
 import argparse
+import functools
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -509,7 +511,7 @@ def trust_ratchet_counts():
     trusted_body = trusted_text.split('\n## Not trusted\n', 1)[0]
     trusted_sections = [ln for ln in trusted_body.splitlines() if ln.startswith('## ')]
     trusted_subsections = [ln for ln in trusted_body.splitlines() if ln.startswith('### ')]
-    trusted_file_entries = re.findall(r'^`[^`]+`,\s+\d+\s+lines\b', trusted_body, re.M)
+    trusted_file_entries = trusted_entries(trusted_body)
     return {
         'bv_decide_theorems': bv_tokens,
         'trusted_sections': len(trusted_sections),
@@ -519,8 +521,50 @@ def trust_ratchet_counts():
     }
 
 
-ENTRY_RE = re.compile(r'^`([^`]+)`,\s+\d+\s+lines\b', re.M)
-IMPORT_RE = re.compile(r'^\s*(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?(\S+)', re.M)
+# Every line that `parseTrustedLineEntry?` of the lint reads as an entry matches ENTRY_LIKE_RE.
+ENTRY_LIKE_RE = re.compile(r'\s*`.*?`,\s*[\d_]')
+ENTRY_RE = re.compile(r'`([^`]+)`, \d+ lines\\?')
+IMPORT_RE = re.compile(r'\bimport\s+(?:all\s+)?(\S+)')
+
+
+def trusted_entries(text):
+    """Paths of the entries in `text`. A line that looks like an entry but is spelled differently is an error,
+    so this list and the one the lint reads cannot differ."""
+    paths = []
+    for line in text.split('\n'):
+        if ENTRY_LIKE_RE.match(line):
+            entry = ENTRY_RE.fullmatch(line)
+            if not entry:
+                raise ValueError(f'TRUST_RATCHET: write the entry as `path`, N lines: {line!r}')
+            paths.append(entry[1])
+    return paths
+
+
+@functools.cache
+def imported_modules(source):
+    """Names after `import` anywhere outside comments. Reads too much rather than too little."""
+    code, depth, pos = [], 0, 0
+    for mark in re.finditer(r'--|/-|-/', source):
+        if mark.start() < pos:
+            continue
+        if depth == 0:
+            code += [source[pos:mark.start()], ' ']
+            if mark[0] == '--':
+                end = source.find('\n', mark.start())
+                pos = len(source) if end < 0 else end
+                continue
+        if mark[0] == '--':
+            # Inside a block comment `--/` ends the comment at its last two characters.
+            pos = mark.start() + 1
+            if source.startswith('-/', pos):
+                depth -= 1
+                pos += 2
+            continue
+        depth = max(0, depth + (1 if mark[0] == '/-' else -1))
+        pos = mark.end()
+    if depth == 0:
+        code.append(source[pos:])
+    return [re.sub('[«»]', '', name) for name in IMPORT_RE.findall(''.join(code))]
 
 
 def is_test_module(rel):
@@ -528,28 +572,43 @@ def is_test_module(rel):
 
 
 def check_trusted_files(text, sources):
-    """The trusted files are exactly TRUSTED_FILES, and no Lean file listed as not trusted is reachable by
-    import from a module outside the tests. `sources` maps the path of each Lean module to its text."""
+    """The trusted files are exactly TRUSTED_FILES. A Lean file listed as not trusted is no module of the
+    compiler or its proofs, and nothing outside the tests imports it, directly or through a test module.
+    `sources` maps the path of each Lean file to its text."""
     trusted, _, rest = text.partition('\n## Not trusted\n')
-    listed = ENTRY_RE.findall(trusted)
+    listed = trusted_entries(trusted)
     if sorted(listed) != sorted(TRUSTED_FILES):
         raise ValueError(f'TRUST_RATCHET: trusted files {sorted(listed)} are not the reviewed list')
+    # A library may start at any folder, so a module name stands for every file whose path ends with it.
+    files = {}
+    for rel in sources:
+        parts = rel.removesuffix('.lean').split('/')
+        for i in range(len(parts)):
+            files.setdefault('.'.join(parts[i:]), []).append(rel)
     todo = [rel for rel in sources if not is_test_module(rel)]
-    seen = set(todo)
+    imported = set()
     while todo:
-        for name in IMPORT_RE.findall(sources[todo.pop()]):
-            rel = name.replace('.', '/') + '.lean'
-            if rel in sources and rel not in seen:
-                seen.add(rel)
-                todo.append(rel)
-    for rel in ENTRY_RE.findall(rest):
-        if rel in seen:
+        for name in imported_modules(sources[todo.pop()]):
+            for rel in files.get(name, []):
+                if rel not in imported:
+                    imported.add(rel)
+                    if is_test_module(rel):
+                        todo.append(rel)
+    for rel in trusted_entries(rest):
+        if rel in imported or rel.startswith('LeanNative') and not is_test_module(rel):
             raise ValueError(f'TRUST_RATCHET: {rel} is listed as not trusted but is part of the product')
 
 
 def lean_sources():
-    paths = [*ROOT.glob('LeanNative*.lean'), *(ROOT / 'LeanNative').rglob('*.lean')]
-    return {p.relative_to(ROOT).as_posix(): p.read_text(encoding='utf-8') for p in paths}
+    """Every Lean file of the repository, whatever library or package it belongs to."""
+    sources = {}
+    for folder, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if not d.startswith('.')]
+        for name in files:
+            if name.endswith('.lean'):
+                path = Path(folder, name)
+                sources[path.relative_to(ROOT).as_posix()] = path.read_text(encoding='utf-8')
+    return sources
 
 
 def validate(data):
