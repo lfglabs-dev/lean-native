@@ -154,9 +154,9 @@ the runtime.
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
   it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file, and
-  `withImportedOlean` and `stockCandidates` before `Lean.importModules`. Every `importModules` clears
-  the flag. All commands of the CLI reach the frontend and the import only through these three;
-  `LeanNative/Driver/Main.lean` does not set the flag.
+  `withImportedOlean` and `stockCandidates` before `Lean.importModules`. Each import that
+  Lean starts clears the flag when it ends. All commands of the CLI reach the frontend and the import
+  only through these three.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
