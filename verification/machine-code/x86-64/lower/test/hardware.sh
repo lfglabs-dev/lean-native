@@ -20,5 +20,8 @@ echo "one wrong case for each form; every one has to be reported:"
 lake env lean -j 1 --run test/Hardware.lean "${1:-1}" 1 wrong > "$tmp/wrong"
 if "$tmp/hardware" < "$tmp/wrong" > "$tmp/log"; then code=0; else code=$?; fi
 tail -n 1 "$tmp/log"
-[ "$code" = 1 ] && grep -Eq '^([0-9]+) forms, 0 without cases, \1 with differences; \1 cases, \1 differences' "$tmp/log"
+if [ "$code" != 1 ] || ! grep -Eq '^([0-9]+) forms, 0 without cases, \1 with differences; \1 cases, \1 differences' "$tmp/log"; then
+  echo "NOT passed: a wrong case was not reported"
+  exit 1
+fi
 echo passed

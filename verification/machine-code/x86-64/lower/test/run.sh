@@ -12,5 +12,8 @@ echo "wrong code, 5 failures expected:"
 lake env lean --run test/Cases.lean "$tmp/wrong" 1 wrong
 if "$tmp/harness" "$tmp/wrong" > "$tmp/log"; then code=0; else code=$?; fi
 cat "$tmp/log"
-[ "$code" = 1 ] && grep -q "^5 cases, 5 failures" "$tmp/log"
+if [ "$code" != 1 ] || ! grep -q "^5 cases, 5 failures" "$tmp/log"; then
+  echo "NOT passed: a wrong case was not reported"
+  exit 1
+fi
 echo passed
