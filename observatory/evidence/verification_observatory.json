@@ -1919,7 +1919,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "0533672b647914db5031a8b108038477a24a250c0f6a149cde5819e80b6cab15",
+  "evidence_tree_sha256": "5c3a77f6816afee66a8edc3482bf568147ba67d2766373da6195083f920bc5df",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2118,7 +2118,7 @@
       }
     ]
   },
-  "git_revision": "4a5f9734f7141bb094864333cb891fb8c93c20da",
+  "git_revision": "ce6dbe41ecbb52057168ff5db9d4104270c951b9",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -2158,7 +2158,7 @@
         "cells": {
           "binary_or_artifact_validation": {
             "evidence": [],
-            "note": "No arm64 machine-code decoder or ELF validator at this revision.",
+            "note": "No arm64 ELF validator, and no decoder is applied to emitted binaries, at this revision.",
             "status": "unsupported"
           },
           "compiles": {
@@ -2212,9 +2212,11 @@
             "status": "partial"
           },
           "simulator_or_interpreter": {
-            "evidence": [],
-            "note": "No in-repo arm64 machine model; the LNSym bridge carries upstream Arm64 bisimulation semantics (see external_bridges).",
-            "status": "not_measured"
+            "evidence": [
+              "verification/machine-code/arm64/README.md"
+            ],
+            "note": "verification/machine-code/arm64 holds a pinned copy of an upstream arm64 instruction model for research; no build of the compiler uses it. The LNSym bridge carries upstream Arm64 bisimulation semantics (see external_bridges).",
+            "status": "partial"
           }
         }
       },
