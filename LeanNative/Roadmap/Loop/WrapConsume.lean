@@ -143,7 +143,7 @@ theorem mid_call {A : Allocator} (R : Runtime A) (Q : Asks A R.refs) {v : Checke
   have um : u.mem = st.mem := tm
   have up : ∀ {j w}, j < 4 → evalOperand s4 (reg j) = w → evalOperand u (reg j) = w :=
     fun hj h => past (t := t) (keep hj h) (by omega)
-  have g1 : ∀ rc, stepInstrBy rc t (gep (v.midCode.n + 2) (reg 1) (c64 24)) = .inr u :=
+  have g1 : ∀ rc : RunCall, stepInstrBy rc t (gep (v.midCode.n + 2) (reg 1) (c64 24)) = .inr u :=
     fun rc => gep_const rc t _ (by decide) (keep (by decide) (low (by decide) r1))
   have args : ArgsRep u.mem k'.params [.word .i64 x, .word .i64 (BitVec.ofNat 64 a.size)]
       [.bits .i64 x, .bits .i64 (BitVec.ofNat 64 a.size)] := by

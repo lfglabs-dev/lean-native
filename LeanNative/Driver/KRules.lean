@@ -59,6 +59,8 @@ structure Plan where
   workers : Nat := 1
   /-- The kernel is `compactK kernel.name test`, for a function the rules made from a filter with this test. -/
   filter : Option Loop.Compact.Pred := none
+  /-- The kernel is `compactArmK kernel.name test` instead, and the executable gets our ARM64 bytes for it. -/
+  arm : Bool := false
 
 structure Stream where
   constants : List Nat

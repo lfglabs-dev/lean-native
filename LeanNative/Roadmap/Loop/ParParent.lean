@@ -10,12 +10,12 @@ open LeanNative.Backend.TargetIR LeanNative.Backend.LLVMAst
 open ThreadRules (startFn spawnFn joinFn startName spawnName joinName workerName)
 
 /-- A handler that lets no call through: code that runs with it keeps the globals. -/
-def noCalls : RunCall := fun _ _ _ _ _ _ => .inl .outOfFuel
+def noCalls : RunCall := .of fun _ _ _ _ _ _ => .inl .outOfFuel
 
 theorem step_globals {i : LLVMInstr} {st st' : ExecState} (e : stepInstrBy noCalls st i = .inr st') :
     st'.globals = st.globals := by
   cases i <;>
-    (simp only [stepInstrBy, noCalls, binResult, divOrRem, shiftResult, floatResult, gepResult] at e
+    (simp only [stepInstrBy, noCalls, RunCall.of, binResult, divOrRem, shiftResult, floatResult, gepResult] at e
      repeat' split at e
      all_goals first
        | (cases e; done)
@@ -34,7 +34,7 @@ theorem exec_globals {is : List LLVMInstr} : ∀ {st st' : ExecState},
 
 /-- Code that only fills registers from `n` on. -/
 structure Fresh' (n : Nat) (st : ExecState) (is : List LLVMInstr) (st' : ExecState) : Prop where
-  run : ∀ rc, execInstrsBy rc st is = .inr st'
+  run : ∀ rc : RunCall, execInstrsBy rc st is = .inr st'
   frame : Frame n st st'
   mem : st'.mem = st.mem
   globals : st'.globals = st.globals
@@ -45,7 +45,7 @@ theorem Fresh'.append {n k : Nat} {a b : List LLVMInstr} {s t u : ExecState} (h 
     h.frame.trans h'.frame hle, h'.mem.trans h.mem, h'.globals.trans h.globals⟩
 
 theorem Fresh'.one {n d : Nat} {i : LLVMInstr} {s : ExecState} {v : LLVMVal} (hd : n ≤ d)
-    (h : ∀ rc, stepInstrBy rc s i = .inr (bindReg s (rn d) v)) :
+    (h : ∀ rc : RunCall, stepInstrBy rc s i = .inr (bindReg s (rn d) v)) :
     Fresh' n s [i] (bindReg s (rn d) v) :=
   ⟨fun rc => by simp only [execInstrsBy, h], .bind _ _ hd, rfl, rfl⟩
 
@@ -244,7 +244,7 @@ theorem slice_ok (h : Site P W n xs vs p c m0 m) {k : Nat} (hk : k < W)
 /-- The arguments of chunk `k` are stored; nothing else changes. -/
 theorem arg_ok (h : Site P W n xs vs p c m0 m) (hal : st.mem.allocs = m.allocs)
     {k : Nat} (hk : k < W) (hR : Regs P n vm ctl vs p c b st) :
-    ∃ st', (∀ rc, execInstrsBy rc st (P.argCode vm ctl W k b).1 = .inr st') ∧ Frame b st st' ∧
+    ∃ st', (∀ rc : RunCall, execInstrsBy rc st (P.argCode vm ctl W k b).1 = .inr st') ∧ Frame b st st' ∧
       b ≤ (P.argCode vm ctl W k b).2 ∧ st'.globals = st.globals ∧ st'.mem.allocs = st.mem.allocs ∧
       st'.mem.nextAlloc = st.mem.nextAlloc ∧
       Slots st'.mem (c + P.argsAt W k) P.slotTys ((P.call n W p.toNat c k).vals vs) ∧
@@ -319,7 +319,7 @@ theorem arg_ok (h : Site P W n xs vs p c m0 m) (hal : st.mem.allocs = m.allocs)
 /-- All arguments are stored. -/
 theorem allArgs_ok (h : Site P W n xs vs p c m0 m) : ∀ (j k : Nat) {b : Nat} {st : ExecState},
     k + j = W → st.mem.allocs = m.allocs → Regs P n vm ctl vs p c b st →
-    ∃ st', (∀ rc, execInstrsBy rc st (P.allArgs vm ctl W j k b).1 = .inr st') ∧ Frame b st st' ∧
+    ∃ st', (∀ rc : RunCall, execInstrsBy rc st (P.allArgs vm ctl W j k b).1 = .inr st') ∧ Frame b st st' ∧
       b ≤ (P.allArgs vm ctl W j k b).2 ∧ st'.globals = st.globals ∧ st'.mem.allocs = st.mem.allocs ∧
       st'.mem.nextAlloc = st.mem.nextAlloc ∧
       (∀ i, k ≤ i → i < W →

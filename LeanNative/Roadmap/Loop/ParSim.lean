@@ -60,11 +60,15 @@ theorem VExp.within_eval {D : List Var} {a b : Env} (h : ∀ v ∈ D, a.get v = 
     intro hi
     simp only [VExp.within, Bool.and_eq_true] at hi
     simp only [VExp.eval, ihx hi.1, ihy hi.2]
-  | clmul _ x y ihx ihy | compress x y ihx ihy =>
+  | clmul _ x y ihx ihy | compress16 x y ihx ihy =>
     intro hi
     simp only [VExp.within, Bool.and_eq_true] at hi
     simp only [VExp.eval, ihx hi.1, ihy hi.2]
     rfl
+  | compress x y ihx ihy =>
+    intro hi
+    simp only [VExp.within, Bool.and_eq_true] at hi
+    simp only [VExp.eval, ihx hi.1, ihy hi.2]
   | sel op x y t e ihx ihy iht ihe =>
     intro hi
     simp only [VExp.within, Bool.and_eq_true] at hi

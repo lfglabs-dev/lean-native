@@ -107,10 +107,10 @@ theorem quiet_call {k : K} (hq : Quiet k) {M : LLVMModule}
         | cons v vs => simp only [bindArgs] at h; exact (ih h).trans rfl
     exact key h1
   have hmem : entry ∈ (lower k).blocks := h4 ▸ List.mem_cons_self ..
-  let rc0 : RunCall := fun s d _ t g a => extCall idle.oracle s d t g a
-  have h6 : ∀ rc f, F ≤ f → execBlockBy rc (lower k) f s entry = .returned (some (.ptr p)) m' :=
+  let rc0 : RunCall := .of fun s d _ t g a => extCall idle.oracle s d t g a
+  have h6 : ∀ (rc : RunCall) f, F ≤ f → execBlockBy rc (lower k) f s entry = .returned (some (.ptr p)) m' :=
     fun rc f hf => ((block_quiet hq.quiet rc rc0 f s entry hmem).1).trans
-      (h5 f hf rc0 fun _ _ _ _ _ _ _ => rfl)
+      (h5 f hf rc0 (callOk_of _))
   refine ⟨m', h2, ?_, fun O st dst e1 e2 => ?_⟩
   · exact ((block_quiet hq.quiet rc0 rc0 F s entry hmem).2 _ _ (h6 rc0 F (Nat.le_refl _))).trans (by rw [hs])
   · subst e1; subst e2

@@ -126,6 +126,37 @@ lean_lib «Wave3DogfoodTests» where
   roots := #[`Wave3DogfoodTests]
   globs := #[.one `Wave3Dogfood.AuditRejectionTests]
 
+/-! ARM64 machine code for the driver (prototype): the CPU model, the proved lowering and the checker for executables.
+`lake build ArmLower Image Installed` builds them all; `arm64` and `image` below `verification/machine-code` also build on
+their own. -/
+
+lean_lib «Arm64» where
+  srcDir := "verification/machine-code/arm64/vendor"
+  roots := #[`Arm64.Trusted.ISA, `AsmCore.ExecStatus, `AsmCore.Memory, `AsmCore.Pure.BitVecOps, `AsmCore.Pure.FloatFormat,
+    `AsmCore.Pure.SimdOps]
+  leanOptions := #[⟨`relaxedAutoImplicit, false⟩, ⟨`warningAsError, true⟩]
+
+lean_lib «Feas» where
+  srcDir := "verification/machine-code/arm64/proofs"
+  roots := #[`Feas.Exec, `Feas.Lanes, `Feas.Words, `Feas.SveOps]
+  leanOptions := #[⟨`relaxedAutoImplicit, false⟩, ⟨`warningAsError, true⟩]
+
+lean_lib «ArmLower» where
+  srcDir := "verification/machine-code/arm64/lower"
+  globs := #[.submodules `ArmLower]
+  leanOptions := #[⟨`relaxedAutoImplicit, false⟩, ⟨`warningAsError, true⟩]
+
+lean_lib «Image» where
+  srcDir := "verification/machine-code/image"
+  roots := #[`Image]
+  globs := #[.submodules `Image]
+  leanOptions := #[⟨`relaxedAutoImplicit, false⟩, ⟨`warningAsError, true⟩]
+
+lean_lib «Installed» where
+  srcDir := "verification/machine-code/arm64/installed"
+  globs := #[.submodules `Installed]
+  leanOptions := #[⟨`relaxedAutoImplicit, false⟩, ⟨`warningAsError, true⟩]
+
 @[default_target]
 lean_exe «lean-native» where
   root := `LeanNative.Driver.Main

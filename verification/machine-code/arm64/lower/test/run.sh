@@ -1,0 +1,38 @@
+#!/bin/sh
+# Compiled bytes under qemu against `K.denote`; needs clang, ld.lld and qemu-aarch64 with SVE.
+# test/run.sh [SEED [PROGRAMS]]; QEMU and CC can be set. Run after `lake build ArmLower` in the root.
+# QEMU=native CORE=n runs on core n of this ARM64 Linux machine, with the vector length of the machine.
+set -eu
+cd "$(dirname "$0")/.."
+root=$(cd ../../../.. && pwd)
+qemu=${QEMU:-qemu-aarch64}
+if [ "$qemu" = native ]; then
+  [ "$(uname -m)" = aarch64 ] || { echo "native needs an ARM64 machine"; exit 2; }
+  : "${CORE:?set CORE, the core to run on}"
+  taskset -c "$CORE" true
+  lengths=$(cat /proc/sys/abi/sve_default_vector_length)
+  echo "core $CORE, MIDR $(cat "/sys/devices/system/cpu/cpu$CORE/regs/identification/midr_el1")"
+else
+  lengths="16 32 64 256"
+fi
+# run BYTES ARG..: the harness with vectors of BYTES bytes
+run() {
+  bytes=$1; shift
+  if [ "$qemu" = native ]; then taskset -c "$CORE" "$@"
+  else "$qemu" -cpu "max,sve-default-vector-length=$bytes" "$@"; fi
+}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+${CC:-clang} --target=aarch64-linux-gnu -ffreestanding -nostdlib -static -O1 -fno-stack-protector \
+  -fuse-ld=lld -Wall test/harness.c -o "$tmp/harness"
+lake -d "$root" env lean --run test/Cases.lean "$tmp/cases" "${1:-1}" "${2:-300}"
+for bytes in $lengths; do
+  echo "SVE vectors of $bytes bytes:"
+  run "$bytes" "$tmp/harness" "$tmp/cases"
+done
+echo "wrong code, 3 failures expected:"
+lake -d "$root" env lean --run test/Cases.lean "$tmp/wrong" 1 wrong
+if run 16 "$tmp/harness" "$tmp/wrong" > "$tmp/log"; then code=0; else code=$?; fi
+cat "$tmp/log"
+[ "$code" = 1 ] && grep -q "^3 cases, 3 failures" "$tmp/log"
+echo passed

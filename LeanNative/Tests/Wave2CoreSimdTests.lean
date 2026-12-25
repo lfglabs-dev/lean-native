@@ -129,4 +129,79 @@ def runVadd (m : LLVMModule) : Option ExecOutcome :=
 #guard runVadd vbinModule = some (.returned (some (vecArg [0, 2, 0, 2])))
 #guard ((parseModule (PP.ppModule vbinModule)).bind runVadd) = runVadd vbinModule
 
+/-! ## 4. `undef`, missing lanes and memory without a store have no value
+
+LLVM lets each use of `undef` choose another value, so no instruction may read a number from it. Each call of
+`llvm.experimental.vector.compress` below has `undef` in one operand (a lane, the whole operand, or a register that
+got it from another instruction) and has no result in both evaluators; the call with defined operands has one. -/
+
+def compressCall (value mask passthru : Operand) : LLVMInstr :=
+  .call (some "r") v4i32Ty "llvm.experimental.vector.compress.v4i32"
+    [(v4i32Ty, value), (.vec 4 (.int .i1), mask), (v4i32Ty, passthru)]
+
+def lanesOp (w : IntWidth) (l : List (Option Nat)) : Operand :=
+  l.foldr (fun x t => .aggCons (x.elim .constUndef fun n => .constInt w n) t) .aggNil
+
+/-- The value of `r` after the instructions, in the evaluator for functions. -/
+def seqR (is : List LLVMInstr) : Option LLVMVal :=
+  match execInstrs {} 4 {} is with
+  | .inr st => st.regs.lookup "r"
+  | .inl _ => none
+
+/-- The same in the evaluator for GPU workgroups. -/
+def wgR (is : List LLVMInstr) : Option LLVMVal :=
+  let lane : WgLane := { st := {}, lds := {}, pc := none, prev := none, done := false }
+  let run := is.foldl (init := some lane) fun l i => l.bind fun l =>
+    match wgStepInstr { workgroupSize := 1, workgroupId := 0 } 0 l i with
+    | .ok l' _ => some l'
+    | .ub _ => none
+  run.bind (·.st.regs.lookup "r")
+
+def bothR (is : List LLVMInstr) : Option LLVMVal × Option LLVMVal := (seqR is, wgR is)
+
+def valueOp : Operand := lanesOp .i32 [some 5, some 6, some 7, some 8]
+def maskOp : Operand := lanesOp .i1 [some 0, some 1, some 0, some 1]
+
+#guard bothR [compressCall valueOp maskOp .constZero] = (some (vecArg [6, 8, 0, 0]), some (vecArg [6, 8, 0, 0]))
+#guard bothR [compressCall .constUndef maskOp .constZero] = (none, none)
+#guard bothR [compressCall valueOp .constUndef .constZero] = (none, none)
+#guard bothR [compressCall valueOp maskOp .constUndef] = (none, none)
+#guard bothR [compressCall (lanesOp .i32 [none, some 6, some 7, some 8]) maskOp .constZero] = (none, none)
+#guard bothR [compressCall valueOp (lanesOp .i1 [some 0, some 1, none, some 1]) .constZero] = (none, none)
+#guard bothR [compressCall valueOp maskOp (lanesOp .i32 [some 0, some 0, some 0, none])] = (none, none)
+#guard bothR [.select "u" (.constInt .i1 1) v4i32Ty .constUndef .constZero, compressCall valueOp maskOp (.reg "u")]
+  = (none, none)
+#guard bothR [.insertelement "u" 4 (.int .i1) .constUndef (.constInt .i1 1) .i32 (.constInt .i32 0),
+  compressCall valueOp (.reg "u") .constZero] = (none, none)
+-- Lanes, elements and fields that an operand does not list are `poison`, as in the printed text.
+#guard bothR [compressCall valueOp (lanesOp .i1 [some 1]) .constZero] = (none, none)
+#guard bothR [compressCall (lanesOp .i32 [some 5, some 6, some 7]) maskOp .constZero] = (none, none)
+#guard PP.ppTypedOperand v4i32Ty (lanesOp .i32 [some 5, some 6, some 7]) =
+  "<4 x i32> <i32 5, i32 6, i32 7, i32 poison>"
+#guard evalTypedOperand {} (.array 2 (.int .i8)) (lanesOp .i8 [some 1]) = .agg [.bits .i8 1, .poison]
+#guard evalTypedOperand {} (.structFields false (.cons (.int .i8) (.cons (.ptr 0) .nil))) (lanesOp .i8 [some 1])
+  = .agg [.bits .i8 1, .poison]
+-- A new stack slot is undefined, and so are the padding of a struct and the bytes after a three-lane vector.
+def slotOf (ty : LLVMType) (before : List LLVMInstr) : List LLVMInstr :=
+  .alloca "p" ty 16 :: before ++ [.load "v" false v4i32Ty (.reg "p") 16 5]
+def putSlot (ty : LLVMType) (v : Operand) : LLVMInstr := .store false ty v (.reg "p") 16 5
+def pairTy : LLVMType := .structFields false (.cons (.int .i32) (.cons (.int .i64) .nil))
+def readMask : List LLVMInstr := [.alloca "p" (.vec 4 (.int .i1)) 16, .load "m" false (.vec 4 (.int .i1)) (.reg "p") 16 5]
+
+#guard bothR (slotOf v4i32Ty [putSlot v4i32Ty valueOp] ++ [compressCall (.reg "v") maskOp .constZero])
+  = (some (vecArg [6, 8, 0, 0]), some (vecArg [6, 8, 0, 0]))
+#guard bothR (slotOf v4i32Ty [] ++ [compressCall (.reg "v") maskOp .constZero]) = (none, none)
+#guard bothR (readMask ++ [compressCall valueOp (.reg "m") .constZero]) = (none, none)
+#guard bothR (slotOf pairTy [putSlot pairTy .constZero] ++ [compressCall (.reg "v") maskOp .constZero]) = (none, none)
+#guard bothR (slotOf (.vec 3 (.int .i32)) [putSlot (.vec 3 (.int .i32)) .constZero] ++
+  [compressCall (.reg "v") maskOp .constZero]) = (none, none)
+-- Workgroup memory starts undefined too.
+#guard (do
+  let lane ← wgInitLane "entry" {} [] { name := "f", params := [], retTy := .void, blocks := [] } 16 16 []
+  match wgStepInstr { workgroupSize := 1, workgroupId := 0 } 0 lane (.load "r" false (.int .i32) (.constNull) 4 3) with
+  | .ok l _ => l.st.regs.lookup "r"
+  | .ub _ => none) = some .poison
+#guard bothR [.add "r" .none .i32 .constUndef (.constInt .i32 1)] = (some .poison, some .poison)
+#guard LLVMVal.undefOf (.structFields false (.cons (.int .i64) (.cons (.ptr 0) .nil))) = .agg [.poison, .poison]
+
 end LeanNative.Tests.Wave2CoreSimd

@@ -81,7 +81,7 @@ theorem gep_const (rc : RunCall) (st : ExecState) (d : Nat) {o : Operand} {p : P
 
 theorem view_ok {st : ExecState} {j n : Nat} {p : Ptr} {s c : Nat} {b : ByteArray} (hm : WF st.mem)
     (o : Object st.mem p s c b) (hj : j < n) (hp : evalOperand st (reg j) = .ptr p) :
-    ∃ st', (∀ rc, execInstrsBy rc st [gep n (reg j) (c64 8),
+    ∃ st', (∀ rc : RunCall, execInstrsBy rc st [gep n (reg j) (c64 8),
         .load (rn (n + 1)) false (.int .i64) (reg n) 1, gep (n + 2) (reg j) (c64 24)] = .inr st') ∧
       st'.mem = st.mem ∧ Frame n st st' ∧
       evalOperand st' (reg (n + 1)) = .bits .i64 (BitVec.ofNat 64 c) ∧
@@ -89,17 +89,17 @@ theorem view_ok {st : ExecState} {j n : Nat} {p : Ptr} {s c : Nat} {b : ByteArra
   let s1 := bindReg st (rn n) (.ptr (offset p 8))
   let s2 := bindReg s1 (rn (n + 1)) (.bits .i64 (BitVec.ofNat 64 c))
   let s3 := bindReg s2 (rn (n + 2)) (.ptr (offset p 24))
-  have h1 : ∀ rc, stepInstrBy rc st (gep n (reg j) (c64 8)) = .inr s1 := fun rc =>
+  have h1 : ∀ rc : RunCall, stepInstrBy rc st (gep n (reg j) (c64 8)) = .inr s1 := fun rc =>
     gep_const rc st n (by decide) hp
   have ho := offset_toNat o hm (i := 8) (by decide)
-  have h2 : ∀ rc, stepInstrBy rc s1 (.load (rn (n + 1)) false (.int .i64) (reg n) 1) = .inr s2 := fun rc => by
+  have h2 : ∀ rc : RunCall, stepInstrBy rc s1 (.load (rn (n + 1)) false (.int .i64) (reg n) 1) = .inr s2 := fun rc => by
     obtain ⟨k, hk, hb, hs⟩ := o.live
     refine step_load rc s1 (n + 1) .i64 (eval_reg_bind _ _ _) ?_ (x := c) ?_
     · exact access_ok hm hk (n := 8) (by decide) (by omega) (by omega) false (fun h => by cases h)
     · rw [ho]; exact o.header
   have f1 : Frame n st s1 := .bind _ _ (Nat.le_refl _)
   have f2 : Frame n st s2 := f1.trans (.bind _ _ (Nat.le_succ n)) (Nat.le_refl _)
-  have h3 : ∀ rc, stepInstrBy rc s2 (gep (n + 2) (reg j) (c64 24)) = .inr s3 := fun rc =>
+  have h3 : ∀ rc : RunCall, stepInstrBy rc s2 (gep (n + 2) (reg j) (c64 24)) = .inr s3 := fun rc =>
     gep_const rc s2 (n + 2) (by decide) (((Op.reg (n := n) j hj).eval f2).trans hp)
   refine ⟨s3, fun rc => ?_, rfl, f2.trans (.bind _ _ (by omega)) (Nat.le_refl _), ?_,
     eval_reg_bind _ _ _⟩
@@ -145,7 +145,7 @@ def Small (xs : List Arg) : Prop := ∀ b, Arg.bytes b ∈ xs → b.size < 2 ^ 6
 theorem args_ok {m : ByteMem} {ps : List PKind} {xs : List Arg} {vs : List LLVMVal}
     (h : ObjRep m ps xs vs) (hm : WF m) : ∀ {j n : Nat} {vm : VMap} {env : Env} {st : ExecState},
     j + ps.length ≤ n → VBound n vm → VRel vm env st → st.mem = m → Regs st j vs →
-    ∃ st', (∀ rc, execInstrsBy rc st (argCode j ps vm n).is = .inr st') ∧ st'.mem = st.mem ∧
+    ∃ st', (∀ rc : RunCall, execInstrsBy rc st (argCode j ps vm n).is = .inr st') ∧ st'.mem = st.mem ∧
       Frame n st st' ∧ n ≤ (argCode j ps vm n).n ∧ VBound (argCode j ps vm n).n (argCode j ps vm n).vm ∧
       VRel (argCode j ps vm n).vm (initVars j (ps.map PKind.pty) xs env).1 st' ∧
       OpsOK (argCode j ps vm n).n (argCode j ps vm n).ops ∧
@@ -202,7 +202,7 @@ theorem args_ok {m : ByteMem} {ps : List PKind} {xs : List Arg} {vs : List LLVMV
     simp only [List.length_cons] at hn
     obtain ⟨s1, r1, m1, f1, e1, e2⟩ := view_ok hm ho (n := n) (by omega) hr.head
     let s2 := bindReg s1 (rn (n + 3)) (.bits .i64 (BitVec.ofNat 64 (slots a).size))
-    have r2 : ∀ rc, stepInstrBy rc s1 (.mul (rn (n + 3)) .none .i64 (reg (n + 1)) (c64 8)) = .inr s2 := fun rc => by
+    have r2 : ∀ rc : RunCall, stepInstrBy rc s1 (.mul (rn (n + 3)) .none .i64 (reg (n + 1)) (c64 8)) = .inr s2 := fun rc => by
       have := (step_arith rc s1 (rn (n + 3)) (b := c64 8) e1 rfl).2.2.1
       rw [this]
       show Sum.inr (bindReg s1 _ (.bits .i64 _)) = _

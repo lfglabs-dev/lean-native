@@ -39,7 +39,7 @@ def count16 : List Stmt :=
 def pack16 (p : Pred) : List Stmt :=
   [.vload 16 .i32 0 (.inp 0) (q 2),
    .vset 16 .i1 0 (p.vec (u 0)),
-   .vset 16 .i32 1 (.compress mk0 (u 0)),
+   .vset 16 .i32 1 (.compress16 mk0 (u 0)),
    .vset 16 .i32 2 (.bin .or_ (.bin .shl (u 1) (d32 1)) (d32 1)),
    .vset 16 .i32 3 (.bin .lshr (u 1) (d32 31)),
    .vstore 16 .i32 0 (q 3) (.shuffle (zipMask 0) (u 2) (u 3)),

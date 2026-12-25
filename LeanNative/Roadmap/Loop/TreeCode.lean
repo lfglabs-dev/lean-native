@@ -35,7 +35,7 @@ theorem countTest_ok {s : ExecState} {n j : Nat} {p sz fs} {c : BitVec 32} (hm :
   have acc := hc.acc hm f2 f1 false
   rw [offset_zero] at acc f3
   let s1 := bindReg s (rn n) (.bits .i32 c)
-  have c1 : ∀ rc, stepInstrBy rc s (.load (rn n) false (.int .i32) (reg j) 1) = .inr s1 := fun rc => by
+  have c1 : ∀ rc : RunCall, stepInstrBy rc s (.load (rn n) false (.int .i32) (reg j) 1) = .inr s1 := fun rc => by
     rw [step_loadT rc s _ (.int .i32) h acc]; exact congrArg (fun v => Sum.inr (bindReg s (rn n) v)) f3
   exact ⟨_, (Fresh'.one (Nat.le_refl _) c1).append
     (.one (Nat.le_refl _) fun rc => step_icmp rc s1 _ op .i32 (eval_reg_bind _ _ _) (ho _)) (by omega), eval_reg_bind _ _ _⟩

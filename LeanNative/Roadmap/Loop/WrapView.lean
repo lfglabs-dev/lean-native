@@ -86,7 +86,7 @@ def viewHit (a b : Nat) : Bool := decide (a < 2 ^ 60) && decide (b < 2 ^ 60)
 
 /-- The state after the entry block. -/
 structure Viewed (st s s' : ExecState) (x k q : Ptr) (a b : Nat) : Prop where
-  run : ∀ rc, execInstrsBy rc s View.entry.body = .inr s'
+  run : ∀ rc : RunCall, execInstrsBy rc s View.entry.body = .inr s'
   mem : s'.mem = st.mem
   globals : s'.globals = st.globals
   arg : evalOperand s' (reg 0) = .ptr x
