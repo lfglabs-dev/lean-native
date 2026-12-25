@@ -52,7 +52,9 @@ def main (a : List String) : IO Unit := do
   for l in (← IO.FS.lines a.head!) do
     match (l.splitOn "|") with
     | [n, a, b, c, d] =>
-      unless a.isNat && b.isNat && isHex c c.length && c.length % 8 == 0 && c != "" && isHex d 16384 do
+      unless a.isNat && b.isNat && isHex c c.length && c.length % 8 == 0 && isHex d 16384
+          && n != "" && CODE ≤ a.toNat! && a.toNat! < b.toNat! && b.toNat! ≤ CODE + c.length / 2
+          && a.toNat! % 4 == 0 && b.toNat! % 4 == 0 do
         throw (IO.userError s!"malformed case: {l.take 60}")
       IO.println (n ++ "|" ++ match run b.toNat! 2000 (init (unhex c) (unhex d) a.toNat!) with | .ok s => dump s | .error e => e)
     | _ => throw (IO.userError s!"malformed case: {l.take 60}")

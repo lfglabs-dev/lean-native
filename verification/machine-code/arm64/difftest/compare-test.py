@@ -6,9 +6,10 @@ hexes = lambda n: ''.join(rnd.choice('0123456789abcdef') for _ in range(n))
 flip = lambda s, i: s[:i] + ('1' if s[i] == '0' else '0') + s[i + 1:]
 def model(v): return '|'.join([v[:448], v[480:512], v[512:576], v[1024:2048], v[8192:10240], v[2048:8192] + v[10240:]])
 C, Q, M = {}, {}, {}
+code = {'a': hexes(48), 'b': hexes(64)}  # one instruction before the snippet, one after it
 for k in 'a#0', 'a#1', 'b#0':
     d = hexes(16384); v = hexes(2048) + d[2048:8192] + hexes(2048) + d[10240:]
-    C[k], Q[k], M[k] = f'4194304|4194308|{hexes(16)}|{d}', v, model(v)
+    C[k], Q[k], M[k] = f'4194308|{4194300 + len(code[k[0]]) // 2}|{code[k[0]]}|{d}', v, model(v)
 def run(c, q, m):
     """exit code and report; a file is a dict or a list of lines"""
     with tempfile.TemporaryDirectory() as t:
@@ -29,7 +30,12 @@ for n, i in ('cases', 0), ('qemu', 1), ('model', 2):
             f'{n}: not hex': with_(put(X, v[:-1] + 'g')), f'{n}: payload empty': with_(put(X, '')), f'{n}: line cut': with_(put(X, v[:300]))}
 bad['cases: 2048 digits cut'] = [put(C, c[:-2048]), Q, M]
 bad['cases: code cut'] = [put(C, c.replace('|' + c.split('|')[2] + '|', '|' + c.split('|')[2][:-1] + '|')), Q, M]
-bad['cases: end before start'] = [put(C, '4194308|4194304|' + c.split('|', 2)[2]), Q, M]
+for n, a, b in ('end before start', 4194312, 4194308), ('no instruction', 4194308, 4194308), ('unaligned', 4194305, 4194305), \
+        ('unaligned end', 4194308, 4194314), ('starts early', 4194304, 4194312), ('stops late', 4194308, 4194316), ('beyond the code', 4194308, 4194320):
+    bad[f'cases: interval, {n}'] = [put(C, f'{a}|{b}|' + c.split('|', 2)[2]), Q, M]
+bad['cases: other code'] = [put(C, c.replace('|' + code['a'], '|' + flip(code['a'], 9))), Q, M]
+for n in '', '#0', 'a', 'a#', 'a#x':
+    bad[f'all files: name {n!r}'] = [{n if k == 'a#0' else k: v for k, v in x.items()} for x in (C, Q, M)]
 bad['qemu: only the word qemu'] = [C, put(Q, 'qemu'), M]
 f = m.split('|')
 bad['model: cut after the registers'] = [C, Q, put(M, f[0])]

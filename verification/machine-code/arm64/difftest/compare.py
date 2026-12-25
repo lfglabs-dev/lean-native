@@ -1,5 +1,7 @@
 """usage: compare.py qemu.txt model.txt cases.txt REPORT.tsv : per snippet, cases equal / different / model error.
-Stops with an error unless the three files hold the same cases, each once, and every field has its exact form.
+Stops with an error unless the three files hold the same cases, each once, and every row has its full length and form.
+This finds cut, lost and mixed-up rows. It cannot find a complete case that was replaced by another valid one: run.sh
+makes the three files in one go.
 Exit code 1 if a case differs; a case that the model does not support counts as a model error."""
 import sys, collections, re
 FIELDS = [('x', 448), ('nzcv/fpsr', 32), ('p', 64), ('z', 1024), ('mem', 2048), ('other mem', 6144 * 2)]  # hex digits
@@ -12,16 +14,23 @@ def rows(p):
     d = {}
     for l in open(p):
         k, v = l.rstrip('\n').split('|', 1)
+        assert re.fullmatch(r'[^#|]+#\d+', k), f'{p}: malformed name {k!r}'
         assert k not in d, f'{p}: {k} twice'
         d[k] = v
     return d
 q, m, c = rows(sys.argv[1]), rows(sys.argv[2]), rows(sys.argv[3])
 assert c and q.keys() == m.keys() == c.keys(), f'not the same cases: {len(q)} answers, {len(m)} model, {len(c)} cases'
-R = collections.OrderedDict()
+R, code, frame = collections.OrderedDict(), {}, set()
 for k, v in q.items():
     n = k.rsplit('#', 1)[0]; r = R.setdefault(n, [0, 0, 0, '']); w = m[k]
     case = CASE.fullmatch(c[k])
-    assert case and 0x400000 <= int(case[1]) <= int(case[2]) <= 0x400000 + len(case[3]) // 2, f'{k}: malformed case'
+    assert case, f'{k}: malformed case'
+    start, stop, end = int(case[1]), int(case[2]), 0x400000 + len(case[3]) // 2
+    # at least one instruction; cases.py puts the same code before and after every snippet
+    assert 0x400000 <= start < stop <= end and start % 4 == stop % 4 == 0, f'{k}: malformed interval'
+    frame.add((start, end - stop))
+    assert len(frame) == 1, f'{k}: the snippet starts or stops at another place than in the other cases'
+    assert code.setdefault(n, case[3]) == case[3], f'{k}: other code than in the other cases of the snippet'
     assert re.fullmatch(HEX(16384), v) or QEMU_ERROR.fullmatch(v), f'{k}: malformed answer, {len(v)} characters'
     assert MODEL.fullmatch(w) or MODEL_ERROR.fullmatch(w), f'{k}: malformed model row, {len(w)} characters'
     if v.startswith('qemu'): r[2] += 1; r[3] = v; continue
