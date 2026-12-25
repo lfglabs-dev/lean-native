@@ -11,26 +11,36 @@ theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some 
 ```
 
 ## Bases
-`main` at d1234052 and the ARM model `mc/arm64-feasibility` at 854c2381. The numbers below were measured on the bases before
-(90761282 and a858af62); the merge changed no file of the lowering.
+The numbers below were measured on `main` at 90761282 with the ARM model at a858af62. Later merges and the change for undefined
+values touched no file of the ARM64 lowering.
 
 ## What it adds to the shared LLVM evaluator
 One LLVM intrinsic, `llvm.experimental.vector.compress`, in three shapes: `.v16i32`, `.v4i32`, `.v2i64`. They are three new cases
-of `intrinsicResult` in `LeanNative/Backend/LLVMAst/Eval.lean`, with the helpers `laneWords` and `compressResult` (25 lines;
-nothing else in that file changes). The model gives a result only if no lane of the three operands is poison and the
-third operand (passthru) is all zeros; any other call has no result there and stays an unmodelled call. `wgRunCall`, the
-evaluator for GPU workgroups, also uses `intrinsicResult` and so knows the three names too.
+of `intrinsicResult` in `LeanNative/Backend/LLVMAst/Eval.lean`, with the helpers `laneWords` and `compressResult` (25 lines). The
+model gives a result only if no lane of the three operands is poison and the third operand (passthru) is all zeros; any other
+call has no result there and stays an unmodelled call. `wgRunCall`, the evaluator for GPU workgroups, also uses
+`intrinsicResult` and so knows the three names too.
 
-`undef` operands: until now the evaluator read a typed `undef` as zeros, so a call with an `undef` mask had a definite result,
-which LLVM does not promise. `LLVMVal.undefOf` (`Syntax.lean`) now gives poison in every scalar, for all instructions, also
-if the `undef` reaches the call through a register. `Tests/Wave2CoreSimdTests.lean` checks this in both evaluators.
+Undefined values. A call must not get a definite result from an operand whose lanes LLVM leaves open. The evaluator read
+several such values as zeros. All of these are poison now, for every instruction and in both evaluators:
+- `undef` of every type (`LLVMVal.undefOf` in `Syntax.lean`);
+- lanes, elements and fields that an operand does not list (the printer writes them as `poison`);
+- the bytes of a new `alloca` slot and of workgroup memory, until the program stores to them;
+- the padding of structs and the bytes after the lanes of a vector, when such a value is stored.
+
+`Tests/Wave2CoreSimdTests.lean` checks each of them. Globals keep their printed initializer. **Not modelled:** memory has whole
+undefined bytes only. A store of a type that does not fill its last byte (`i1`, `<5 x i1>`) still writes zeros in the unused
+bits, which LLVM does not specify.
+
+The theorems about `alloca` in `verification/lean-mlir-bridge` are adapted. CI does not build that project. The three changed
+theorems were checked with Lean 4.37.1 against a small stand-in for the `LLVM.IntW` type, not with the project's own toolchain.
 
 **Limit.** The LLVM theorems are about this evaluator. They do not cover `llc`, which LLVM uses to turn the text into machine
-code. `llc` has a known fault here: it miscompiles this intrinsic on ARM with SVE (llvm-project #256225). The ARM64 theorems do not depend
-on it, because their bytes do not come from `llc`.
+code. `llc` has a known fault here: it miscompiles this intrinsic on ARM with SVE (llvm-project #256225). The ARM64 theorems
+do not depend on it, because their bytes do not come from `llc`.
 
 ## Files changed outside the ARM64 part (`Loop/Mach/`, `verification/machine-code/arm64/`)
-- `LeanNative/Backend/LLVMAst/{Eval,Syntax}.lean`, and their copies in `verification/lean-mlir-bridge/`: the cases above and `undef`.
+- `LeanNative/Backend/LLVMAst/{Eval,Syntax}.lean`, and their copies in `verification/lean-mlir-bridge/`: the cases above and undefined values.
 - `LeanNative/Proofs/Par/LL/{Model,Calc}.lean`: the list of names that the evaluator handles itself gets the three names.
 - `LeanNative/Roadmap/Loop/`: `Lang` (constructor, meaning, `check` allows the three shapes, three reserved names), `Lower` (the
   call; `lowerModule` declares the intrinsic if it is called), `ExprProof` (`RunCall` is now a handler that gives intrinsics

@@ -640,7 +640,7 @@ theorem step_vstore (rc : RunCall) {w : IntWidth} (hk : laneOk nl w = true) {p e
       Bool.false_eq_true, ite_false, (not_i1 h1).1, h3, LLVMType.bitSize, h4, repeatMapIdx_eq]
     simp only [vv, toList_ofList]
     rw [show 1 + 1 = 2 from rfl, hw]
-    show (wordBytes _ _).take _ ++ ByteMem.zeroBytes (_ - Nat.min ((wordBytes _ _).take _).length _) = _
+    show (wordBytes _ _).take _ ++ ByteMem.poisonBytes (_ - Nat.min ((wordBytes _ _).take _).length _) = _
     rw [List.take_of_length_le (by omega), hlen, show Nat.min (nl * w.byteSize) (nl * w.byteSize) =
       nl * w.byteSize from Nat.min_self _, Nat.sub_self]
     exact List.append_nil _
