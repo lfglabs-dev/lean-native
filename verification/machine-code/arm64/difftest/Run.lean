@@ -47,9 +47,12 @@ def dump (s : CpuState) : String := Id.run do
   o := o ++ "|"  -- the rest of the data pages, which no snippet may write
   for i in [1024:8192] do if i < 4096 ∨ 5120 ≤ i then o := o ++ leHex (s.mem.read8 (BitVec.ofNat 64 (DATA + i))).toNat 1
   return o
+def isHex (s : String) (digits : Nat) : Bool := s.length == digits && s.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
 def main (a : List String) : IO Unit := do
   for l in (← IO.FS.lines a.head!) do
     match (l.splitOn "|") with
     | [n, a, b, c, d] =>
+      unless a.isNat && b.isNat && isHex c c.length && c.length % 8 == 0 && c != "" && isHex d 16384 do
+        throw (IO.userError s!"malformed case: {l.take 60}")
       IO.println (n ++ "|" ++ match run b.toNat! 2000 (init (unhex c) (unhex d) a.toNat!) with | .ok s => dump s | .error e => e)
     | _ => throw (IO.userError s!"malformed case: {l.take 60}")
