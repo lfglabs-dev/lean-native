@@ -67,8 +67,8 @@ Assumed for both: code, data and return slot are mapped with the right permissio
 call; the data written is apart from code and return slot; no two linear addresses share a physical byte; the return slot is
 8-byte aligned; code and return address lie below 2^47; every core has AVX and AVX512F, for `Compact` also POPCNT, and the
 operating system has enabled the AVX-512 state. All of it lies in the lower half of the address space: RSP and the end of the
-code are below 2^47, and for `Compact` both the input and the output end at or below 2^47. "At any address" means any address and
-alignment within these bounds. "Apart" is asked of the address RDI for length 0 too: an empty array must not point into the middle
+code are below 2^47, and the data ends at or below 2^47: the array of `AddConst`, and both the input and the output of `Compact`.
+"At any address" means any address and alignment within these bounds. "Apart" is asked of the address RDI for length 0 too: an empty array must not point into the middle
 of the code or of the return slot. `AddConst.satisfiable` and `Compact.satisfiable` show that these assumptions
 can be met together. `Vec.Halts.total` carries a result to the full machine, again without a complete program.
 
