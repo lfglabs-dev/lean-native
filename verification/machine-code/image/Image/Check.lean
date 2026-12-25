@@ -22,6 +22,7 @@ def quiet (v : View) (a n : Nat) : Read Nat := do
   let some i := v.loads.findIdx? fun s => s.vaddr ≤ a && a + n ≤ s.vaddr + s.filesz | .error "the range is in no segment"
   let some s := v.loads[i]? | .error "the range is in no segment"
   need (s.vaddr ≤ a && a + n ≤ s.vaddr + s.filesz) "the range is in no segment"
+  need (s.filesz ≤ s.memsz) "a segment that is larger in the file than in memory"
   need s.r "the range is not readable"
   need (!s.w) "the range is writable"
   need s.x "the range is not executable"

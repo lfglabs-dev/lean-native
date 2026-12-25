@@ -115,6 +115,15 @@ def ordered : List Seg → Bool
   | s :: t :: l => s.vaddr + s.memsz ≤ t.vaddr && ordered (t :: l)
   | _ => true
 
+/-- What the dynamic section makes the loader write, if there is one. -/
+def startWrites (f : ByteArray) (h : Header) (loads : List Seg) : Read (List (Nat × Nat)) := do
+  match h.segs.filter (·.type = 2) with
+  | [] => return []
+  | [d] => do
+    need (d.filesz = 0 || (← place loads d.vaddr d.filesz) = d.off) "the dynamic section is not where it is loaded"
+    dynWrites f h.machine loads d
+  | _ => .error "two dynamic sections"
+
 def view (f : ByteArray) : Read View := do
   let h ← header f
   need (h.type = 2 || h.type = 3) "not a linked program"
@@ -125,13 +134,7 @@ def view (f : ByteArray) : Read View := do
   need (ordered loads) "segments out of order, or overlapping"
   let [stack] := kind 0x6474e551 | .error "no unique statement about the stack"
   need (!stack.x) "executable stack"
-  let dyn ← match kind 2 with
-    | [] => pure []
-    | [d] => do
-      need (d.filesz = 0 || (← place loads d.vaddr d.filesz) = d.off) "the dynamic section is not where it is loaded"
-      dynWrites f h.machine loads d
-    | _ => .error "two dynamic sections"
   return { machine := h.machine, fixed := h.type = 2, loads, relro := (kind 0x6474e552).map fun s => (s.vaddr, s.memsz),
-           writes := dyn ++ (← secWrites f h loads) }
+           writes := (← startWrites f h loads) ++ (← secWrites f h loads) }
 
 end Image
