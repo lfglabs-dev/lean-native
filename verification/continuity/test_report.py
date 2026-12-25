@@ -305,6 +305,13 @@ class ContinuityTests(unittest.TestCase):
                     bad = {**sources, rel: f'{line}\n{sources[rel]}'}
                     with self.subTest(file=rel, line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
                         report.check_trusted_files(text, bad)
+        # A library can also have a module that nothing imports. Only the reviewed lakefile.lean says which.
+        lake = sources['lakefile.lean']
+        for old, new in (('.one `LeanNativeProofs,', '.one `LeanNativeProofs, .one `LeanNative.Tests.AxiomConeTests,'),
+                         ('.submodules `LeanNative.Proofs\n', '.submodules `LeanNative\n')):
+            self.assertIn(old, lake)
+            with self.subTest(glob=new), self.assertRaisesRegex(ValueError, 'lakefile.lean changed'):
+                report.check_trusted_files(text, {**sources, 'lakefile.lean': lake.replace(old, new)})
         # Files in hidden folders are read too.
         with tempfile.TemporaryDirectory() as tmp, patch.object(report, 'ROOT', Path(tmp)):
             rel = '.github/é/Check.lean'

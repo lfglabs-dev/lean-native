@@ -504,6 +504,10 @@ NOT_TRUSTED_FILES = (
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
 TRUSTED_TEXT = '0fdb4144d104d0898ab215f3d2f8bfafba5e7b0070ae612dbd1a18e0ee379c06'
+# SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
+# the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
+# module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
+LAKEFILE_TEXT = '2403336a2dc2c0738bfaec5e01f6f27212965b6d96b22e149971cdb0bf269493'
 
 BV_DECIDE_FORBIDDEN_FILES = (
     'LeanNative/Proofs/AxiomAudit.lean',
@@ -596,9 +600,9 @@ def is_test_module(rel):
 
 
 def check_trusted_files(text, sources):
-    """The entries are exactly TRUSTED_FILES and NOT_TRUSTED_FILES, and the text is the reviewed one. A Lean file
-    listed as not trusted is no module of the compiler or its proofs, and nothing outside the tests imports it,
-    directly or through a test module.
+    """The entries are exactly TRUSTED_FILES and NOT_TRUSTED_FILES; the text and lakefile.lean are the
+    reviewed ones. A Lean file listed as not trusted is no module of the compiler or its proofs, and nothing
+    outside the tests imports it, directly or through a test module.
     `sources` maps the path of each Lean file to its text."""
     trusted, _, rest = text.partition('\n## Not trusted\n')
     for part, files in (trusted, TRUSTED_FILES), (rest, NOT_TRUSTED_FILES):
@@ -609,6 +613,10 @@ def check_trusted_files(text, sources):
     if digest != TRUSTED_TEXT:
         raise ValueError('TRUST_RATCHET: the text of TRUSTED.md changed. Reviewers must read the change for added trust; '
                          f'then set TRUSTED_TEXT to {digest}')
+    digest = hashlib.sha256(sources['lakefile.lean'].encode()).hexdigest()
+    if digest != LAKEFILE_TEXT:
+        raise ValueError('TRUST_RATCHET: lakefile.lean changed. Reviewers must check that only LeanNativeTests has test '
+                         f'modules; then set LAKEFILE_TEXT to {digest}')
     # A library may start at any folder, so a module name stands for every file whose path ends with it.
     files = {}
     for rel in sources:
