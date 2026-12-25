@@ -159,9 +159,12 @@ theorem reaches_step {m : Image.Memory} {a t : Nat} (h : Image.Reaches .aarch64 
   | halt_unmapped _ hg => rw [hf'] at hg; cases hg
 
 /-- **From the file to the result.** Let `compile` make the bytes `code` for the program `k`, let `check` accept the linked
-file, and let the loader and the processor model agree on the memory. At each call that the checker followed, the model
-branches to the kernel; if the arguments are then in place, it reaches a state after the return, with the result
-`k.denote xs`. -/
+file, and let the loader and the processor model agree on the memory. At each branch that the checker reports
+(`r.sites`), the model goes to the kernel; if the arguments are then in place, it reaches a state after the kernel's
+return, with the result `k.denote xs`.
+`call` says which branch it is: `bl` sets the link register to the next instruction, `b` (a tail call) keeps it. The
+theorem does not say which of the two is in the file. The kernel returns to the link register that it was entered with,
+so after a `b` this is not the instruction after the branch. -/
 theorem call_correct {k : K} {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
     (hc : compile k = some (bits code)) (hk : Image.check f name code callers = .ok r)
     (hv : r.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P f r.view b m)

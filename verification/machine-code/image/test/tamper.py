@@ -300,5 +300,5 @@ for j in jobs:
             print('WRONG', what, '|', out)
 for (what, out), n in sorted(done.items()):
     print(f'{n:7} {what}: {out}')
-print(f'{len(jobs)} programs, {bad} wrong answers')
+print(f'{len(jobs)} checks, {bad} wrong answers')
 sys.exit(bad != 0)

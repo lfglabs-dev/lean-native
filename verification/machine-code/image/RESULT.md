@@ -9,14 +9,18 @@ CPU model) and `../arm64/installed` (joins it with `compile_correct`). `vendor/`
 - **Checker** `Image/Check.lean`, pure and total, on the bytes of the final file. `check` accepts only if the symbol is there
   exactly once, not weak, not IFUNC, not exported; the proved bytes lie at its address, aligned 16, in a segment that is
   readable, executable and not writable; no other segment, RELRO or relocation touches these pages or bytes; no other
-  segment maps the same page of the file; and every use of
-  the symbol in the caller objects is a direct call that reaches this address in the final file. Unknown things are refused.
+  segment maps the same page of the file; and every relocation
+  against the symbol that it finds in the allocated sections of the caller objects belongs to a direct branch that reaches this
+  address in the final file. Unknown things are refused.
 - **`check_sound`** `Image/Proof.lean`: if `check` accepts, then for every page size 2^k ≥ 4096 that divides the segment alignments,
   every load base allowed by it (0 for non-PIE) and every memory `m` with `Loaded`: the bytes at base + address are the
-  proved bytes, readable, executable, not writable, no other address shows the same physical bytes, and each checked call goes there.
+  proved bytes, readable, executable, not writable, no other address shows the same physical bytes, and each reported branch
+  (`sites`) goes there. That the search finds every use of the symbol is code of the checker, not part of the theorem.
 - **`loaded_exists`**: `Loaded` can be met for every file whose view is accepted, so `check_sound` is not empty for lack of a memory.
-- **`call_correct`** `../arm64/installed`: `compile k = some bytes`, accepted file, loaded memory, `inBounds`, and pc at a checked
-  call: the model branches to the kernel and, if arguments and buffer are in place, returns with `K.denote k xs` (`After`).
+- **`call_correct`** `../arm64/installed`: `compile k = some bytes`, accepted file, loaded memory, `inBounds`, and pc at a reported
+  branch: the model goes to the kernel and, if arguments and buffer are in place, the kernel returns with `K.denote k xs` (`After`)
+  to the link register it was entered with. The theorem allows `bl` and `b`: it does not say that the final file has the same one
+  as the caller object, and after a `b` the return is not to the next instruction.
 - **`BUILD-EXE.md`**: what is missing until build-exe can choose this path, with the CPU check and who proves `inBounds`.
 
 ## Tests
@@ -30,9 +34,9 @@ From a fresh clone of the bundle (clang and lld 18.1.3, GNU ld, qemu 10.0.13; 16
 | `test/link.sh`: AArch64 non-PIE and static PIE under qemu; x86-64 the same, and with libc by lld and GNU ld, native | 8 programs, u64 sum and u32 compaction (x86-64: the proved step in a C loop), 23 cases each, 0 failures |
 | `image check` on both kernels of these programs | 16 of 16 accepted |
 | `test/lean.sh`: a Lean program linked by `leanc`, PIE and non-PIE, with the proved x86-64 sum | right result, accepted |
-| `test/tamper.py` | 29332 programs, 0 wrong answers |
+| `test/tamper.py` | 29332 checks, 0 wrong answers |
 
-The tamper test changes every kernel byte (25878 programs), permissions, symbol, relocations (also RELR), RELRO, segments, a second mapping of
+The checks are mostly changed programs; some are unchanged ones and valid links that must be accepted. The tamper test changes every kernel byte (25878 programs), permissions, symbol, relocations (also RELR), RELRO, segments, a second mapping of
 the kernel's file page (208 programs), calls and headers, cuts files, and links with an exported, weak, duplicate or stripped symbol, `--wrap`, a shared library and `-N`.
 A few changes are harmless and must stay accepted; the test checks this too.
 Tried by hand before the rule on file pages: zig 0.14.1 programs for AArch64 with musl (run under qemu) and glibc (accepted, not run).
@@ -58,13 +62,15 @@ asked only of the bytes that are written and those that must not change.
 - **Not trusted: the linker**, for the kernel bytes and the checked calls; nor the object writer.
 
 ## Caller binding
-Every relocation against the kernel's name in the caller objects must be a direct call (AArch64 `CALL26`/`JUMP26`, x86-64 `PC32`/`PLT32` on
+Every relocation against the kernel's name in an allocated section of the caller objects must be a direct call (AArch64 `CALL26`/`JUMP26`, x86-64 `PC32`/`PLT32` on
 `call`/`jmp`). The calling function is found by name in the final file and the branch at that offset must hit the kernel. This
-excludes PLT, GOT, interposition, `--wrap`, taken addresses. Calls from objects not given to `check` are **not** checked.
+excludes PLT, GOT, interposition, `--wrap`, taken addresses. This rule is carried out by the
+checker's code; `check_sound` covers the branches it reports. **Not** checked: objects that are not given to `check`, computed
+calls that do not name the symbol, sections that are not loaded (debug information), and LTO callers (refused).
 
 ## Limits
 - x86-64: the theorem ends at `Installed`; there is no join with a processor model. The proved x86-64 bytes are those of the sum (`origin/main`)
-  and of one compaction step of 16 words (`Kernels.Compact.code`, `origin/mc/x86-avx512`). The loop around the step is C test code; **a whole proved
+  and of one compaction step of 16 words (`Kernels.Compact.code`, `origin/main`). The loop around the step is C test code; **a whole proved
   x86-64 compaction does not exist**. These tests need AVX-512 to run.
 - Refused although harmless: stripped files, `--emit-relocs`, two calling functions with one name. LTO callers cannot be checked.
 - A hidden weak kernel symbol becomes local when linked and is then accepted; the final file shows no difference.
