@@ -28,6 +28,18 @@ run_cmd withHarness fun h => do
       h.printsAs s!"{name} with workers" name expected
       -- Above the threshold of 65536 the threads run.
       if name == "Plain" then h.printsAs "Plain on threads" name "333328333350000\n" "100000"
+      if name == "Startup" then
+        -- After a refusal the LLVM text and the receipt are those of a build without the flag; the receipt
+        -- only gains fields at its end.
+        let plain ← h.build [h.path s!"{name}.lean"] s!"{name}Plain"
+        if plain.exitCode != 0 then h.fail s!"{name} without workers: {plain.stderr.take 600}"
+        else
+          let ll ← IO.FS.readFile (h.path s!"{name}.lnir.ll")
+          unless ll.contains "define" && ll == (← IO.FS.readFile (h.path s!"{name}Plain.lnir.ll")) do
+            h.fail s!"{name} with workers: LLVM text differs from the build without the flag"
+          let receipt := (plain.stdout.trimAscii.toString.dropEnd 1).trimAscii.toString
+          unless receipt.length > 2 && w.stdout.startsWith receipt do
+            h.fail s!"{name} with workers: receipt differs: {w.stdout.take 600} / {plain.stdout.take 600}"
   for (name, dep, rest, _) in imported do
     if name == "OverPass" then
       h.compile s!"{name}Dep" dep

@@ -177,7 +177,8 @@ def unmarked (name? : Option String) (m : LNIR0.Module) : LNIR0.Module :=
 
 abbrev Built := BackendReceipt × ArtifactCache.DeclCacheStats × String
 
-/-- What `classifyAndEmitSource` answers for the same source and `--enable-dataflow`. -/
+/-- What `classifyAndEmitSource` answers for the same source and `--enable-dataflow` when it elaborates the
+    source, not when it reads a prebuilt `.olean`. -/
 abbrev Sequential := IO (LNIR0.Module × BackendReceipt × String)
 
 /-- Why the parallel build was refused, and the sequential one over what was already loaded. Elaborating again

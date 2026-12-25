@@ -106,8 +106,10 @@ def build (h : Harness) (input : List String) (out : String) (dataflow := true) 
     args := (["--run", h.path "Cli.lean", "build-exe"] ++ input ++
       ["--backend=hybrid"] ++ (if dataflow then ["--enable-dataflow"] else []) ++ ["-o", h.path out]).toArray }
 
+/-- Reads the last counter: a refused parallel build prints one for its own attempt first. -/
 def counted (h : Harness) (name : String) (r : IO.Process.Output) (want : Nat) : IO Unit := do
-  unless r.stderr.contains s!"dataflow_rewritten={want} " do
+  let parts := r.stderr.splitOn "dataflow_rewritten="
+  unless parts.length > 1 && (parts.getLast?.getD "").startsWith s!"{want} " do
     h.fail s!"{name}: want dataflow_rewritten={want}, got {r.stderr.take 300}"
 
 def printsAs (h : Harness) (label out expected : String) (n : String := "5") : IO Unit := do
