@@ -453,20 +453,26 @@ def runMain (args : List String) : IO UInt32 := do
       let kernelWorkers ← Par.kernelWorkers rest mode enableDataflow fromOlean?.isSome
       let (built, parRefused) ← if kernelWorkers.isSome then pure (false, none) else tryPar
       if built then return 0
-      let refusedRef ← IO.mkRef parRefused
+      let refusedRef ← IO.mkRef (parRefused.map (·.1))
       -- `none`: the executable with threads was published and reported
       let build (useRules : Bool) := do
         let planRef ← IO.mkRef (none : Option (List LeanNative.Algorithm.Plan × List LeanNative.TreeRule.Plan))
-        let (nativeMod, recp, stockC) ← classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true)
-          (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow) (onPlan := fun p t => planRef.set (some (p, t)))
-          (useRules := useRules)
-          (workers := fun env => pure (if Par.hasStartup env then 1 else kernelWorkers.getD 1))
+        -- What a refused parallel build loaded is used again, but not with rules: it was classified without them.
+        let (nativeMod, recp, stockC) ← match if useRules then none else parRefused with
+          | some (_, sequential) => sequential
+          | none =>
+            classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true)
+              (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow) (onPlan := fun p t => planRef.set (some (p, t)))
+              (useRules := useRules)
+              (workers := fun env => pure (if Par.hasStartup env then 1 else kernelWorkers.getD 1))
         let plan? ← planRef.get
         let receipts := Par.kernelReceipts mode arch ltoMode optFlag enableDataflow (kernelWorkers.getD 1)
           (computeTargetDigest srcPath fromOlean?) stage4Out
         let (built, refused) ← match kernelWorkers, plan? with
-          | none, _ => pure (false, parRefused)
-          | some _, none => tryPar
+          | none, _ => pure (false, parRefused.map (·.1))
+          | some _, none => do
+            let (built, refused) ← tryPar
+            pure (built, refused.map (·.1))
           | some _, some (plan, trees) =>
             Par.tryKernels nativeMod recp stockC plan trees useRules arch optFlag outBin recPath start receipts
         if built then return none

@@ -1,6 +1,6 @@
 # `lean-native` Verification Architecture, Trust Boundaries & Coverage Model
 
-This document defines what `lean-native` proves in the Lean 4 (`v4.36.0`) kernel, how semantic layers compose, what remains in the Trusted Computing Base (TCB), and how verification coverage is measured without inflation.
+This document defines what `lean-native` proves in the Lean 4 (`v4.37.1`) kernel, how semantic layers compose, what remains in the Trusted Computing Base (TCB), and how verification coverage is measured without inflation.
 
 ---
 
@@ -8,8 +8,9 @@ This document defines what `lean-native` proves in the Lean 4 (`v4.36.0`) kernel
 
 Every theorem counted toward `lean-native` verification must satisfy:
 
-1. **Pure Lean 4.36.0 Kernel Axioms Only**:
+1. **Pure Lean 4.37.1 Kernel Axioms Only**:
    - **Main compiler & proof audit**: `#verify_lean_native_axioms` in [`LeanNative/Proofs/AxiomAudit.lean`](../LeanNative/Proofs/AxiomAudit.lean) walks both `Lean.collectAxioms` and a direct `ConstantInfo` DAG audit (`AxiomCone.auditCone`, catching `.opaqueInfo`, `isPartial`, and `isUnsafe`) to enforce that every registered theorem in `pureKernelTheorems` depends **only** on Lean's three standard logical axioms (`propext`, `Classical.choice`, `Quot.sound`).
+   - **RV32 write theorems**: until Lean 4.36 these were held to `propext` and `Quot.sound`. Lean 4.37 defines `&&&`, `|||`, `^^^` and `~~~` on fixed-width integers and `l[n]?` on lists through well-founded recursion that uses `Classical.choice`, so a statement that mentions them depends on it. The theorems that do not reach those definitions (`choiceFreeWriteRoots`) keep the strict rule; the others may use the three axioms above, and `AxiomCone.auditClassicalUse` limits how: it walks their whole cone, including Lean's library, and rejects every constant that names `Classical.choice` except `WellFounded.fixF` and `WellFounded.FixGraph.nonempty`, the two behind well-founded recursion. A theorem that reaches choice through `Classical.em` or `Exists.choose` is rejected. The limit applies to every registered theorem in the RV32 namespaces that `#verify_lean_native_axioms` selects, including ones added later, and the audit fails if a selected theorem free of choice is missing from `choiceFreeWriteRoots`. A theorem may define something by well-founded recursion, which needed no axiom in Lean 4.36, but one that uses `WellFounded.fix_eq` is rejected.
    - **Standalone external bridges**: External pin packages under `verification/{lean-mlir,lnsym,sail-riscv,lachesis}-bridge/` define their own `#verify_*_bridge_axioms` pure-kernel checks (pinned to their upstream Lean toolchains, e.g. `v4.35.0` for `lachesis-bridge`), while Python drift/token/pin gates (`scripts/check_*_bridge_sync.py`) run in `.github/workflows/roadmap-conformance.yml` (blocking on matching paths) and `tier1-bridges` (advisory on unrelated PRs) so upstream research packages never enter the default `LeanNative` build DAG.
    - **Negative test isolation**: Deliberate negative probes (such as `coneProbeAxiom` in `LeanNative/Tests/AxiomConeTests.lean`) live exclusively in `LeanNativeTests`, line-locked in [`TRUSTED.md`](../TRUSTED.md) and isolated from `LeanNative` and `LeanNativeProofs` by `TrustedGate` target layering.
 2. **Zero Compiler-Trust Shortcuts**:
@@ -61,7 +62,12 @@ call; busy or nested teams, insufficient online CPUs, partial creation (after
 joining the started subset), and missing publication return zero. The same
 thread replays the sequential LNIR0 loop on zero, including a true modular zero.
 `ParallelPoolTests` checks both the raw publication protocol and linked results.
-Automatic selection in the default driver and GPU dispatch are separate work.
+
+### Production `--dataflow-workers=W` generated threads (`#365`)
+
+`lean-native build-exe x.lean --backend=hybrid --enable-dataflow --lto=off --dataflow-workers=W` compiles an unchanged recognized `UInt64` sum-of-squares fold so that generated LLVM code starts and joins `W` threads directly (with zero C runtime changes, one loop per module on x86-64 Linux with glibc). Every parallel build must pass five fail-closed checks — fresh second-compile stock-attribute comparison, `parOk` on the final `LNIR0` module, `threadsOk` on printed LLVM IR, `nm` symbol verification, and `objdump` stack-frame bounds — falling back to sequential code with a named reason in the JSON receipt if any check fails. Seventeen pure-kernel theorems (`ThreadRules.markPar_sound`, `ThreadRules.installPar_observes`, `ThreadRules.LL.threads_ok_checked`, `ThreadRules.LL.threads_ok_orc`, registered in `AxiomAudit.lean`) prove loop evaluation agreement and memory preservation across all input sizes and refused-thread-start patterns; full boundaries are in [`SPEC_CARDS/P1_PARALLEL_LOOPS.md`](../SPEC_CARDS/P1_PARALLEL_LOOPS.md).
+
+The same option also accepts folds over a `ByteArray` whose chunks can be joined, such as Adler-32 (`#371`). The same checks apply; in addition, Lean's kernel compares the fold written back from the compiler's plan with the source definition, and a fold whose compiled code calls anything but word operations and the byte loop's own stays sequential, because equal definitions can differ in effects such as `dbgTrace` output. `ThreadRules.LL.threads_ok_fold` proves the value of the checked module under the stated premises on the runtime, threads, heap and input array. The accepted folds, the premises and what stays unchecked are in [`SPEC_CARDS/P2_PARALLEL_FOLDS.md`](../SPEC_CARDS/P2_PARALLEL_FOLDS.md).
 
 ## 3. Target Hardware Assurance Matrix (`G3`)
 
@@ -123,4 +129,11 @@ python3 scripts/check_lachesis_bridge_sync.py --self-test && python3 scripts/che
 LEAN_NUM_THREADS=2 lake build LeanNative lean-native LeanNativeProofs LeanNativeTests
 ./.lake/build/bin/lean-native lint
 turbo-lean audit-spec --config turbo-lean.toml --no-daemon --no-telemetry LeanNative
+
+# 4. End-to-end evidence report & linked ELF differential/mutation demos
+python3 verification/evidence_report.py --self-test --repo . --rev HEAD --out-dir /tmp/ln-evidence
+python3 verification/demo_ir01_sum_squares.py --self-test
+python3 verification/demo_ir06_adler32.py
+python3 verification/demo_ir11_max_segment_sum.py
+python3 verification/demo_par_sum_squares.py
 ```

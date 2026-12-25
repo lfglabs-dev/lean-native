@@ -3,7 +3,7 @@
 _Open, Formally Verified Optimizing Compiler & Autonomous Optimization Research Platform_
 
 - **Baseline revision**: `main` @ `58b2d21ff7429a3f9a74e2c79b4436c46e22ecb4` (post-[#286](https://github.com/lfglabs-dev/lean-native/pull/286) `8cf845a4`, [#289](https://github.com/lfglabs-dev/lean-native/pull/289) `baca9c1b`, and [#290](https://github.com/lfglabs-dev/lean-native/pull/290) `58b2d21f`)
-- **North-Star Thesis**: *In a world of infinite intelligence, the fastest programs will be written in pure mathematics. Compilers will discover parallelism, allocate it onto your hardware, and formally prove equivalence. Going lower-level is the wrong direction — write the mathematics in Lean 4.*
+- **North-Star Thesis**: *In a world of infinite intelligence, the fastest programs will be written in pure mathematics. Compilers will discover parallelism, allocate it onto your hardware, and formally prove equivalence.*
 - **Live dispatch & path-reservation board**: [`../ROADMAP.md`](../ROADMAP.md)
 - **Prior wave history (`v3`)**: [`ROADMAP_V3.md`](ROADMAP_V3.md)
 - **Semantic dataflow decision**: [`DECISIONS/ADR-0004-semantic-dataflow-and-schedule-synthesis.md`](DECISIONS/ADR-0004-semantic-dataflow-and-schedule-synthesis.md)
@@ -12,7 +12,7 @@ _Open, Formally Verified Optimizing Compiler & Autonomous Optimization Research 
 
 ## 1. Mission & Fundamental Principle
 
-`lean-native` is evolving from an alternative code generator for Lean 4 (`v4.36.0`) into six reinforcing capabilities:
+`lean-native` is evolving from an alternative code generator for Lean 4 (`v4.37.1`) into six reinforcing capabilities:
 
 1. **Production-quality optimizing compiler** for real Lean 4 programs (`--backend=lnir|hybrid|lake-llvm`).
 2. **Explicit, independently checkable semantic guarantees** progressively composed from kernel `Lean.Expr` / `LCNF` through `LNIR0` and `LLVMAst` down to executed CPU, MCU, and GPU artifacts.
