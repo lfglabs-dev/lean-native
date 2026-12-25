@@ -168,7 +168,7 @@ the runtime.
 ### Nullary constant reads and project FFI calls
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1128 lines
+`LeanNative/Driver/BuildExe.lean`, 1130 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -180,7 +180,10 @@ the runtime.
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
   `BuildExe.stockCandidates` does so before it imports the toolchain's modules alone, to compile a
-  dataflow candidate again with the toolchain's own passes.
+  candidate again with the toolchain's own passes: for dataflow, and for a function that a proved kernel
+  may replace. For the latter, `build-exe --backend=hybrid` compares that code with the program's, looks
+  up the functions it calls in the list `KernelOffer.quiet`, and starts `kernel-install`
+  (`LeanNative/Driver/KernelRoute.lean`), which asks the gate below. `--no-kernel` turns this off.
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
@@ -190,14 +193,22 @@ the runtime.
   - `Lean.findSysroot` (which honours `LEAN_SYSROOT`), `Lean.findOLean` and `realPath` find the
     toolchain directory and the `.olean` that was imported, and nobody else writes in that directory.
     If the test fails, the module counts as user code.
-  - The second compile of a dataflow candidate, in a fresh environment with the toolchain's modules and
+  - The second compile of a candidate, in a fresh environment with the toolchain's modules and
     default options, gives the code stock Lean gives for that definition when no module of the user's
     interferes. Its comparison with the code stock C is printed from leaves out what `EmitC` does not
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
     inline mark. It includes the attributes `EmitC` reads for each of these functions and for each
     toolchain function they call, except the export name of the candidate itself.
+  - The handover: `build-exe` gives `kernel-install` the module it ingested, its fallbacks and stock's C
+    text, and they are those of the program in the hashed `.olean`. `kernel-install` does not authenticate
+    them and nothing compares them, so a valid proof about one artifact (the hashed `.olean`) authorizes a
+    replacement in another (the program handed over). The receipt of a replacement says so.
+  - `build-exe` has run the program's elaboration code when it decides which function is offered, that
+    stock's code of it follows its definition, and by `quiet` that the code has no effect Lean's equality
+    does not see. That no function in `quiet` has such an effect is trusted.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
-  project C libraries, so those calls are exercised only by the coverage census.
+  project C libraries, so those calls are exercised only by the coverage census. An elaborator of the
+  user's that attacks the process it runs in, and with it the handover.
 
 ### Replacement gate
 

@@ -1,6 +1,7 @@
 import LeanNative
 import LeanNative.Driver.Telemetry
 import LeanNative.Driver.Par
+import LeanNative.Driver.KernelRoute
 
 namespace LeanNative.Driver
 
@@ -328,11 +329,49 @@ def optimizeValidated (srcPath : String) (outDir : System.FilePath) (runs : Nat)
         throw <| IO.userError s!"[lean-native] optimize: fail-closed: ingest validation rejected {rejected}")
     (withPrivateBenchDir bench)
 
+/-- Links a classified module and reports it: the stage-4 receipt, the backend receipt and telemetry. -/
+def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
+    (compiled : Option (String × ArtifactCache.DeclCacheStats)) (kernel : Option (List (String × Lean.Json)))
+    (parRefused : Option String := none) : IO Unit := do
+  let fromOlean? := parseFromOleanArg? rest
+  let srcPath := (positionalInput? rest).getD ""
+  let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
+  let outBin := findFlagVal rest "-o" "a.out"
+  let optFlag := findFlagVal rest "--opt" "-O3"
+  let ltoMode := findFlagVal rest "--lto" "off"
+  let recPath := findFlagVal rest "--backend-receipt" ""
+  let arch := TargetArch.hostDefault
+  let _ ← buildExecutableFromClassified nativeMod recp stockC outBin arch optFlag ltoMode (compiled.map (·.1))
+  let targetDigest ← computeTargetDigest srcPath fromOlean?
+  let policyDigest := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag (rest.contains "--enable-dataflow")
+  let _ ← ArtifactCache.emitStage4Receipt targetDigest policyDigest recp ((compiled.map (·.2)).getD {})
+    (findFlagVal rest "--receipt-out" "")
+  let mut json ← Par.sequentialJson recp.toJson outBin parRefused
+  if let some fields := kernel then
+    json := KernelRoute.receiptField json (fields ++ [("executable_sha256", .str (← Par.sha256Of outBin))])
+  if !recPath.isEmpty then
+    ArtifactCache.writeFileAtomic recPath (json ++ "\n")
+  IO.println json
+  Telemetry.emit recp ((← IO.monoMsNow) - start)
+
+/-- `kernel-install <dir> <arguments of build-exe>`: started by `build-exe`, and before anything enables initializers. -/
+def runKernelInstall (dir : System.FilePath) (rest : List String) : IO UInt32 := do
+  let start ← IO.monoMsNow
+  try
+    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault (findFlagVal rest "--lto" "off")).run with
+    | .ok i =>
+      finishBuild rest start i.module i.receipt i.stockC (some (i.text, i.stats)) (some i.fields)
+      IO.FS.writeFile (dir / KernelRoute.doneFile) ""
+      return 0
+    | .error why => IO.FS.writeFile (dir / KernelRoute.refusalFile) why
+  catch e => IO.FS.writeFile (dir / KernelRoute.refusalFile) s!"internal: {e}"
+  return 1
+
 def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -440,27 +479,29 @@ def runMain (args : List String) : IO UInt32 := do
       let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
         fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out
       if built then return 0
+      let mutate ← ingestMutantFromEnv
+      -- on success the replacement has written everything, and this process is done
+      let tryKernel := mode == .hybrid && fromOlean?.isNone && parRefused.isNone && !enableDataflow &&
+        !rest.contains KernelRoute.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
+      let why ← IO.mkRef (none : Option String)
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
         | none =>
-          classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true)
-            (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow)
-      let (preLL?, cacheStats) ←
-        if nativeMod.decls.isEmpty then
-          pure (none, ({} : ArtifactCache.DeclCacheStats))
+          classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
+            (enableDataflow := enableDataflow) (inspect := fun module fallbacks stockC => do
+              if tryKernel then
+                let state ← get
+                let some reason ← KernelRoute.attempt rest { module, fallbacks, stockC } | IO.Process.exit 0
+                set state
+                why.set (some reason))
+      let compiled ←
+        if nativeMod.decls.isEmpty then pure none
         else
           match ← ArtifactCache.emitCachedModuleLLVMExtAttr? nativeMod arch ltoMode with
-          | some (txt, st) => pure (some txt, st)
+          | some r => pure (some r)
           | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
-      let _ ← buildExecutableFromClassified nativeMod recp stockC outBin arch optFlag ltoMode preLL?
-      let targetDigest ← computeTargetDigest srcPath fromOlean?
-      let policyDigest := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag enableDataflow
-      let _ ← ArtifactCache.emitStage4Receipt targetDigest policyDigest recp cacheStats stage4Out
-      let json ← Par.sequentialJson recp.toJson outBin (parRefused.map (·.1))
-      if !recPath.isEmpty then
-        ArtifactCache.writeFileAtomic recPath (json ++ "\n")
-      IO.println json
-      Telemetry.emit recp ((← IO.monoMsNow) - start)
+      finishBuild rest start nativeMod recp stockC compiled ((← why.get).map KernelRoute.ordinary)
+        (parRefused.map (·.1))
       return 0
     | "optimize" :: rest =>
       let some srcPath := positionalInput? rest
@@ -488,4 +529,6 @@ def runMain (args : List String) : IO UInt32 := do
 end LeanNative.Driver
 
 def main (args : List String) : IO UInt32 :=
-  LeanNative.Driver.runMain args
+  match args with
+  | "kernel-install" :: dir :: rest => LeanNative.Driver.runKernelInstall dir rest
+  | _ => LeanNative.Driver.runMain args
