@@ -153,15 +153,21 @@ theorem lookup_perm {h h' : Heap} (hi : Inv h) (hi' : Inv h') (hp : h'.cells.Per
   rw [lookup_iff hi, lookup_iff hi', hp.mem_iff]
 
 /-- The argument of a call of `f`: a word for a sum; for a fold an array object, live in the heap. -/
-inductive Arg (A : Arrays) : Plan → Heap → Val → UInt64 → List LVal → List UInt64 → Prop
-  | sum (e : Exp) (h : Heap) (n : UInt64) : Arg A (.sum e) h (word n) n [] []
-  | fold (F : Fold) {h : Heap} {a : Addr} {d : ByteArray} : h.isLive a = true → A.data a = some d → d.size < 2 ^ 64 →
-      Arg A (.fold F) h (.ptr a) (UInt64.ofNat d.size) [.bytes d] [A.base a]
+def Arg (A : Arrays) (p : Plan) (h : Heap) (v : Val) (n : UInt64) (ex : List LVal) (ws : List UInt64) : Prop :=
+  match p with
+  | .sum _ => v = word n ∧ ex = [] ∧ ws = []
+  | .fold _ => ∃ (a : Addr) (d : ByteArray), h.isLive a = true ∧ A.data a = some d ∧ d.size < 2 ^ 64 ∧
+      v = .ptr a ∧ n = UInt64.ofNat d.size ∧ ex = [.bytes d] ∧ ws = [A.base a]
+
+theorem Arg.sum {A : Arrays} (e : Exp) (h : Heap) (n : UInt64) : Arg A (.sum e) h (word n) n [] [] := ⟨rfl, rfl, rfl⟩
+theorem Arg.fold {A : Arrays} (F : Fold) {h : Heap} {a : Addr} {d : ByteArray} (hl : h.isLive a = true) (hd : A.data a = some d)
+    (hs : d.size < 2 ^ 64) : Arg A (.fold F) h (.ptr a) (UInt64.ofNat d.size) [.bytes d] [A.base a] :=
+  ⟨a, d, hl, hd, hs, rfl, rfl, rfl, rfl⟩
 
 theorem Arg.input {A p h v n ex ws} (ha : Arg A p h v n ex ws) : Input A p n ex ws := by
-  cases ha with
-  | sum => exact .sum _ _
-  | fold _ _ hd hs => exact .fold _ hd hs
+  cases p with
+  | sum e => obtain ⟨rfl, rfl, rfl⟩ := ha; exact .sum _ _
+  | fold F => obtain ⟨a, d, _, hd, hs, rfl, rfl, rfl, rfl⟩ := ha; exact .fold _ hd hs
 
 /-- What the sequential loop of the plan returns, as the value of `f`. -/
 def Plan.value (p : Plan) (n : UInt64) (ex : List LVal) : Val := p.out ((seqK p).run (.u64 n :: ex))
@@ -274,11 +280,13 @@ theorem par_call {A : Arrays} {m : Module} {f p W minN} (hk : parOk m f p W minN
     refine .callInternal (argVals := [v]) (by simp [hx]) hff hb ho ?_
     rintro v h' ⟨rfl, c, q⟩
     exact hr h' c q
-  · cases ha with
-    | sum e h n =>
+  · cases p with
+    | sum e =>
+      obtain ⟨rfl, rfl, rfl⟩ := ha
       refine go [(0, word n)] rfl (parBody_ok hk (.sum e n) ⟨hc.inv, hc.quiet, ?_⟩ ⟨rfl, rfl⟩)
       simp; rfl
-    | @fold F _ a d hl hd hs =>
+    | fold F =>
+      obtain ⟨a, d, hl, hd, hs, rfl, rfl, rfl, rfl⟩ := ha
       refine go [(5, .ptr a)] rfl ?_
       refine .callExtern (argVals := [.ptr a]) (Qmid := fun v t => v = word (UInt64.ofNat d.size) ∧ t = h) rfl
         (not_decl hm (.inr (.inl (by simp [readOps])))) (.inr (.inr (.inl ⟨rfl, a, d, rfl, hl, hd, rfl, rfl⟩))) ?_
@@ -320,14 +328,16 @@ theorem seqDecl_call {A : Arrays} {P : ProgEnv} {f : String} {p : Plan} (hp : p.
   have hi := ha.input
   have wf := seqK_wf hp
   have runs := (seqK_runs hp hi).2
-  cases ha with
-  | sum e h n =>
+  cases p with
+  | sum e =>
+    obtain ⟨rfl, rfl, rfl⟩ := ha
     refine .callInternal (argVals := [word n]) (by simp [hx]) hd rfl
       (LeanNative.Replace.body_ok wf (hi.args.reads hr) runs (hi.args.holds (Nat.le_refl _) fun q x hq => ?_)) ?_
     · match q, hq with
       | 0, hq => cases hq; rfl
     · rintro v t ⟨rfl, rfl⟩; exact hk _ hc (.refl _)
-  | @fold F _ a d hl hd' hz =>
+  | fold F =>
+    obtain ⟨a, d, hl, hd', hz, rfl, rfl, rfl, rfl⟩ := ha
     have ne : ∀ k : Nat, 2 + k ≠ 0 := by omega
     refine .callInternal (argVals := [.ptr a]) (by simp [hx]) hd rfl (Qmid := fun v t => v = (Plan.fold F).value (UInt64.ofNat d.size) [.bytes d] ∧ t = h) ?_ ?_
     · refine array_ops (ne _) (look_same _ _ _) hs hv hl hd' fun env' h0 h1 => ?_
