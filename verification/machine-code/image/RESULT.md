@@ -52,10 +52,25 @@ their own (true once they are writable in the page table), and nobody maps the p
 Two read-only pages can still show one physical byte, so full `Apart` over all addresses is not true of Linux; it should be
 asked only of the bytes that are written and those that must not change.
 
+## Files that the loader reads in another way than the checker
+Refused by `view` (checked by the program; the theorems take `Loaded` as given). Each has cases in `test/tamper.py` that the
+checker before accepted:
+- an interpreter that is not a usual one of glibc or musl (such as the program itself, which is then mapped twice), two interpreters, or a name that is not
+  where it is loaded; a needed library with a path or without `.so` in its name (it could be the program itself);
+- a segment that is executable and not readable; on AArch64 an alignment below 65536;
+- `.dynsym` and `.dynstr` that are not what `DT_SYMTAB`, `DT_STRTAB` and `DT_STRSZ` name, or more than one `SHT_DYNSYM`; symbols that the hash tables reach behind the end of `.dynsym`;
+- program headers outside the first segment, or `PT_PHDR` with another place (glibc and musl compute the load address from it);
+- two segments on one page of memory; tables of the dynamic linker in a writable segment; relocations of the dynamic section
+  or beyond 2^63; in a static program, relocations between `__rela_iplt_start` and `__rela_iplt_end` that hit the kernel, whatever the type of their section.
+
+`DT_RELA`, `DT_JMPREL`, `DT_RELR` and their sizes are read as the dynamic linker reads them, not through section headers;
+relocation sections are read in addition. A tag that occurs twice is refused, except `DT_NEEDED`.
+
 ## Trusted
 - `Image/Loader.lean` as a description of the Linux loader, dynamic linker and OS: what PT_LOAD puts where, with which permissions;
   and the list of places that relocations write (`writes`, computed in `View.lean`). It is a definition, not a theorem about Linux.
-- Nothing calls `mprotect` or remaps these pages later. The file that runs is the file that was checked.
+- Nothing calls `mprotect` or remaps these pages later. The file that runs is the file that was checked, and it does not have the name of a library that it or `LD_PRELOAD` loads.
+- The start code of a static program applies the tables that `PT_DYNAMIC` or the two `__rela_iplt` symbols name, and no others.
 - The CPU model, and `Agree`: its memory holds what `Loaded` describes.
 - The compiler of the caller, up to its object file: that the source call became this call instruction, with arguments as `Before` wants.
 - Lean's compiler for running `check`: acceptance is seen by running it, no kernel-evaluated proof for a concrete file.

@@ -2,6 +2,7 @@
 """Change linked programs in every way that matters; `image check` must refuse each one, for the right reason.
 
 python3 -I test/tamper.py DIR      DIR as made by test/link.sh; CC can be set.
+OLD: an `image` built before the gaps were closed (22a67ea0); then every case made by `gap` must be accepted by it.
 Exit code 0: all programs accepted, all changed ones refused with the expected reason."""
 import os, struct, subprocess, sys, tempfile
 from collections import Counter
@@ -9,17 +10,17 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
-IMAGE, CC = HERE / '.lake/build/bin/image', os.environ.get('CC', 'clang')
+IMAGE, CC, OLD = HERE / '.lake/build/bin/image', os.environ.get('CC', 'clang'), os.environ.get('OLD')
 DIR, TMP = Path(sys.argv[1]).resolve(), Path(tempfile.mkdtemp())
 pool, jobs, done = ThreadPoolExecutor(os.cpu_count()), [], Counter()
 get = lambda b, f, o: struct.unpack_from('<' + f, b, o)[0]
 
 
-def check(data, name, code, callers):
+def check(data, name, code, callers, image=IMAGE):
     fd, path = tempfile.mkstemp(dir=TMP)
     with os.fdopen(fd, 'wb') as f:
         f.write(data)
-    r = subprocess.run([IMAGE, 'check', path, name, code, *callers], capture_output=True, text=True)
+    r = subprocess.run([image, 'check', path, name, code, *callers], capture_output=True, text=True)
     os.unlink(path)
     return r.returncode, (r.stdout + r.stderr).strip()
 
@@ -31,6 +32,16 @@ def expect(what, reason, data, *args):
         good = code == 0 if reason is None else code == 1 and any(r in out for r in reason.split('|'))
         return what, good, out
     jobs.append(pool.submit(run))
+
+
+def gap(what, reason, data, *args):
+    """Refused now, accepted by the checker before."""
+    expect(what, reason, data, *args)
+    if OLD:
+        def run():
+            code, out = check(bytes(data), *args, image=OLD)
+            return f'{what} (old checker)', code == 0, out
+        jobs.append(pool.submit(run))
 
 
 class Elf:
@@ -156,7 +167,7 @@ def tamper(arch, prog, kind, name, every):
     for p in e.ph:
         kind_ = get(b, 'I', p)
         if kind_ in (4, 6, 7, 0x6474e550, 0x6474e553):
-            go('program header', 'another program header', ('Q', p + 16, addr), ('Q', p + 40, 1))
+            go('program header', 'another program header' + ('|PT_PHDR is not' if kind_ == 6 else ''), ('Q', p + 16, addr), ('Q', p + 40, 1))
         if kind_ == 0x6474e552:
             for at, n in ((addr, 1), (page, 1), (addr - 1, 2)):
                 go('RELRO', 'RELRO', ('Q', p + 16, at), ('Q', p + 40, n))
@@ -216,6 +227,114 @@ def tamper(arch, prog, kind, name, every):
         expect(f'{tag}: truncated', 'refused', b[:len(b) * i // 64], *args)
 
 
+def loader(arch, prog, kind):
+    """Files that Linux or the dynamic linker would load in another way than the checker believed."""
+    d = DIR / arch
+    args = 'sum_u64', d / 'sum_u64.bin', [d / f'user-{kind}.o']
+    e = Elf((d / prog).read_bytes())
+    b, loads = e.b, e.segments(1)
+    go = lambda what, reason, *edits: gap(f'{arch} {prog}: {what}', reason, e.put(*edits), *args)
+    q = lambda p, i: get(b, 'Q', p + 8 * i)  # 1 offset, 2 address, 4 size in the file, 5 in memory, 6 alignment
+    text = e.offset(get(b, 'Q', e.symbol('sum_u64') + 8))[1]
+    for p in e.segments(3):
+        o, n = q(p, 1), q(p, 4)
+        name = lambda t: [('B', o + i, c) for i, c in enumerate(t)] + [('Q', p + 32, len(t)), ('Q', p + 40, len(t))]
+        go('interpreter is the program', 'unknown interpreter', *name(b'/proc/self/exe\0'))
+        go('interpreter without a path', 'unknown interpreter', *name(b'a.out\0'))
+        go('interpreter without an end', 'unknown interpreter', ('Q', p + 32, n - 1))
+        go('interpreter with two ends', 'unknown interpreter', ('B', o + n, 0), ('Q', p + 32, n + 1))
+        go('interpreter outside the file', 'unknown interpreter', ('Q', p + 8, len(b)))
+        go('interpreter not where it is loaded', 'not where it is loaded', ('Q', p + 16, q(p, 2) + 1))
+        note = e.segments(4)[0] if e.segments(4) else e.segments(0x6474e550)[0]
+        go('two interpreters', 'two interpreters', *(('B', note + i, b[p + i]) for i in range(56)))
+    for p in loads:
+        if p != text:
+            go('segment only executable', 'not readable', ('I', p + 4, 1))
+    if arch == 'aarch64':
+        for a in 4096, 16384, 32768:
+            go('alignment for small pages only', 'malformed', *(('Q', p + 48, a) for p in loads))
+            go('one alignment for small pages only', 'malformed', ('Q', loads[-1] + 48, a))
+    for p, n in zip(loads, loads[1:]):
+        if q(n, 2) % q(n, 6):
+            go('two segments on a page', 'two on one page', ('Q', p + 40, q(n, 2) - q(p, 2)))
+    # program headers
+    at, size = get(b, 'Q', 32), 56 * len(e.ph)
+    moved = e.put(('Q', 32, len(b)))
+    gap(f'{arch} {prog}: program headers not in memory', 'not in the first segment', moved + b[at:at + size], *args)
+    for p in e.segments(6):
+        go('PT_PHDR moved', 'PT_PHDR is not', ('Q', p + 16, q(p, 2) + 4096))
+        go('PT_PHDR moved', 'PT_PHDR is not', ('Q', p + 8, q(p, 1) + 56))
+        if e.segments(3) and get(b, 'H', 16) == 3:
+            go('PT_PHDR missing', 'no PT_PHDR', ('I', p, 0))
+    # the dynamic section and the sections
+    tag = {t: (o, v) for o, t, v in e.tags()}
+    if not tag:
+        return
+    go('tables of the loader are writable', 'writable|not in the first segment', ('I', loads[0] + 4, 6))
+    s, o, n = e.section('.dynsym')
+    link, first = get(b, 'I', s + 40), e.sh[0]
+    for t in 1, 7, 14, 0x6fffffff, 0:
+        go('.dynsym with another type', 'no unique section with the dynamic symbols', ('I', s + 4, t))
+    go('.dynsym at another address', 'DT_SYMTAB', ('Q', s + 16, get(b, 'Q', s + 16) + 24))
+    go('.dynsym at another place', 'DT_SYMTAB', ('Q', s + 24, o + 24), ('Q', s + 32, n - 24))
+    go('.dynsym not in memory', 'DT_SYMTAB', ('Q', s + 8, 0))
+    go('.dynsym with other names', 'DT_STRTAB|a table lies', ('I', s + 40, e.sh.index(e.section('.strtab')[0])))
+    go('DT_SYMTAB moved', 'DT_SYMTAB', ('Q', tag[6][0] + 8, tag[6][1] + 24))
+    go('DT_STRTAB moved', 'DT_STRTAB', ('Q', tag[5][0] + 8, tag[5][1] + 1))
+    go('DT_STRSZ changed', 'DT_STRTAB', ('Q', tag[10][0] + 8, tag[10][1] + 1))
+    t = e.section('.dynstr')[0]
+    go('.dynstr at another place', 'DT_STRTAB', ('Q', t + 24, get(b, 'Q', t + 24) + 1))
+    if e.section('.rela.dyn') and e.section('.rela.dyn')[2]:
+        r = e.section('.rela.dyn')[1]
+        dyn = q(e.segments(2)[0], 2)
+        for where in dyn + 8, dyn - 7, dyn + q(e.segments(2)[0], 5) - 1:
+            go('relocation of the dynamic section', 'changes the dynamic section', ('Q', r, where))
+        for where in 2 ** 64 - 8, 2 ** 63:
+            go('relocation outside the address space', 'outside the address space', ('Q', r, where))
+    for o, t, v in e.tags():
+        if t == 1:
+            o = get(b, 'Q', e.section('.dynstr')[0] + 24) + v
+            for name in b'a.out\0', b'./x.so\0':
+                go('the program needs itself', 'could be the program itself', *(('B', o + i, c) for i, c in enumerate(name)))
+
+
+def hidden(arch, user, visible):
+    """The kernel is a dynamic symbol, and the section headers hide it."""
+    d = DIR / arch
+    args = 'sum_u64', d / 'sum_u64.bin', [user]
+    for style in 'gnu', 'sysv':
+        out = linked(arch, f'exported, {style} hash', 'dynamic symbol', user, ['-pie', '-Wl,-E', f'-Wl,--hash-style={style}'], visible)
+        e = Elf(out.read_bytes())
+        go = lambda what, reason, *edits: gap(f'{arch}: exported kernel, {what}', reason, e.put(*edits), *args)
+        s, o, n = e.section('.dynsym')
+        t = e.section('.dynstr')[0]
+        i = [k for k in range(o, o + n, 24) if e.str(get(e.b, 'Q', t + 24) + get(e.b, 'I', k)) == 'sum_u64'][0]
+        go('.dynsym as PROGBITS', 'no unique section with the dynamic symbols', ('I', s + 4, 1))
+        go(f'.dynsym cut, {style} hash', 'leads outside', ('Q', s + 32, i - o))
+        go('.dynsym elsewhere', 'DT_SYMTAB', ('Q', s + 24, i + 24), ('Q', s + 32, 0))
+        go('.dynstr elsewhere', 'DT_STRTAB', ('Q', t + 24, get(e.b, 'Q', t + 24) + 1), ('Q', t + 32, get(e.b, 'Q', t + 32) - 1))
+        go('other names', 'DT_STRTAB', ('I', s + 40, e.sh.index(e.section('.shstrtab')[0])))
+
+
+def start_table():
+    """A static program of glibc relocates itself with a table that only two symbols name."""
+    d, out = DIR / 'x86_64', TMP / 'static'
+    objs = [d / 'main-libc-exec.o', d / 'user-exec.o', d / 'kernels.o']
+    for ld, z in ('lld', 'separate-loadable-segments'), ('bfd', 'separate-code'):
+        if subprocess.run([CC, '-static', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', out], capture_output=True).returncode:
+            print(f'no static libc for {ld}: not tested')
+            continue
+        args = 'sum_u64', d / 'sum_u64.bin', [d / 'user-exec.o']
+        e = Elf(out.read_bytes())
+        expect(f'x86_64 {ld}: static with libc', None, e.b, *args)
+        o, _ = e.offset(get(e.b, 'Q', e.symbol('__rela_iplt_start') + 8))
+        s = [s for s in e.sh if get(e.b, 'I', s + 4) == 4 and get(e.b, 'Q', s + 24) == o][0]
+        kernel = get(e.b, 'Q', e.symbol('sum_u64') + 8)
+        gap(f'x86_64 {ld}: relocation at the start, section hidden', 'a relocation touches',
+            e.put(('I', s + 4, 1), ('Q', o, kernel)), *args)
+        expect(f'x86_64 {ld}: relocation at the start', 'a relocation touches', e.put(('Q', o, kernel)), *args)
+
+
 SEPARATE = ['-Wl,-z,separate-loadable-segments']
 
 
@@ -246,6 +365,7 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
         if (d / prog).exists():
             for name in 'sum_u64', second:
                 tamper(arch, prog, prog[-4:].strip('-'), name, name == 'sum_u64' and prog == 'pie')
+            loader(arch, prog, prog[-4:].strip('-'))
     user, kernels = d / 'user-pie.o', d / 'kernels.o'
     e = Elf(kernels.read_bytes())
     visible, weak = TMP / f'visible-{arch}.o', TMP / f'weak-{arch}.o'
@@ -266,6 +386,9 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
         expect(f'{arch}: packed relocations, {what}', reason, e.put(*edits), *args)
     linked(arch, 'segments that share a page of the file', TWICE, user, pie, kernels, layout=[])
     linked(arch, 'exported', 'dynamic symbol', user, ['-pie', '-Wl,-E'], visible)
+    hidden(arch, user, visible)
+    linked(arch, 'linked for pages of 4 KiB', 'malformed' if arch == 'aarch64' else None, user, pie + ['-Wl,-z,max-page-size=4096'], kernels)
+    linked(arch, 'unknown interpreter', 'unknown interpreter', user, ['-pie', '-Wl,--dynamic-linker=/proc/self/exe'], kernels)
     linked(arch, 'shared library, call through the PLT', 'refused', user, ['-shared', '-Wl,-z,lazy'], visible)
     linked(arch, 'weak kernel', 'weak', user, pie, weak)
     linked(arch, 'stripped', 'no unique symbol table', user, pie + ['-Wl,-s'], kernels)
@@ -289,6 +412,8 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
     static = compiled(arch, CALL + '__attribute__((noinline)) static unsigned long f(const void *p) { return sum_u64(p, 1) + 1; }\n'
                       'unsigned long total(const void *p) { return f(p) + f(p + 8); }\n' + REST)
     linked(arch, 'call in a static function', None, static, pie, kernels)
+
+start_table()
 
 bad = 0
 for j in jobs:

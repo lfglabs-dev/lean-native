@@ -35,9 +35,6 @@ def quiet (v : View) (a n : Nat) : Read Nat := do
   need (v.writes.all fun q => a + n ≤ q.1 || q.1 + q.2 ≤ a) "a relocation touches the range"
   return o
 
-def sameBytes (f : ByteArray) (o : Nat) (code : ByteArray) : Bool :=
-  (List.range code.size).all fun i => byteAt f (o + i) = byteAt code i
-
 /-! ## Calls -/
 
 /-- Alignment of a direct branch. -/
@@ -70,39 +67,7 @@ def goodSite (f : ByteArray) (v : View) (target site : Nat) : Bool :=
   | .ok o => site % v.machine.branchAlign = 0 && branch v.machine (fun i => f.get! (o + i)) = some ((target : Int) - site)
   | .error _ => false
 
-/-! ## Symbols -/
-
-structure Sym where
-  /-- The place of the name in the file. -/
-  name : Nat
-  info : Nat
-  sec : Nat
-  value : Nat
-  size : Nat
-  deriving Repr, Inhabited
-
-/-- A function with a local or global symbol in a section: not weak, not unique, not chosen at run time. -/
-def Sym.func (s : Sym) : Bool := (s.info = 0x02 || s.info = 0x12) && 0 < s.sec && s.sec < 0xff00
-
-def symbols (f : ByteArray) (secs : List Sec) (t : Sec) : Read (List Sym) := do
-  need (t.entry = 24 && t.size % 24 = 0) "unknown symbol table"
-  let some str := secs[t.link]? | .error "a symbol table without names"
-  need (str.type = 3) "a symbol table without names"
-  table (t.size / 24) 24 t.off fun o =>
-    return { name := str.off + (← num f 4 o), info := ← num f 1 (o + 4), sec := ← num f 2 (o + 6), value := ← num f 8 (o + 8),
-             size := ← num f 8 (o + 16) }
-
-/-- The one symbol table for linking. -/
-def symtab (f : ByteArray) (secs : List Sec) : Read (List Sym) :=
-  match secs.filter (·.type = 2) with
-  | [t] => symbols f secs t
-  | _ => .error "no unique symbol table: the file must not be stripped"
-
-def named (f name : ByteArray) (s : Sym) : Bool := sameBytes f s.name (name.push 0)
-
-def nameOf (f : ByteArray) (s : Sym) : ByteArray :=
-  let rest := (List.range (min 65536 (f.size - s.name))).takeWhile fun i => f.get! (s.name + i) ≠ 0
-  ⟨(rest.map fun i => f.get! (s.name + i)).toArray⟩
+/-! ## The calling functions -/
 
 /-- The only symbol of this name, if it is a function. -/
 def function (f : ByteArray) (syms : List Sym) (name : ByteArray) : Read Sym := do
@@ -142,7 +107,7 @@ def callSites (f : ByteArray) (h : Header) (syms : List Sym) (name c : ByteArray
       need (branch h.machine (fun k => c.get! (t.off + start + k)) |>.isSome) "a use of the kernel that is no direct call"
       let some g := cs.find? fun g => g.func && hc.secs[g.sec]? = some t && g.value ≤ start &&
         start + h.machine.branchSize ≤ g.value + g.size | .error "a call outside every function"
-      let final ← function f syms (nameOf c g)
+      let final ← function f syms (cstring c g.name)
       need (final.size = g.size) "a calling function changed its size"
       return final.value + (start - g.value)
   return sites.flatten

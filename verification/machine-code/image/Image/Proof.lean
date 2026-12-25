@@ -219,14 +219,14 @@ theorem check_sound {f name code : ByteArray} {callers : List ByteArray} {r : Re
 
 /-! ## The definition of the loader can be met -/
 
-theorem view_loads {f : ByteArray} {v : View} (h : view f = .ok v) : ∀ s ∈ v.loads, goodLoad f s = true := by
+theorem view_loads {f : ByteArray} {v : View} (h : view f = .ok v) : ∀ s ∈ v.loads, goodLoad v.machine f s = true := by
   unfold view at h
   simp only [need_iff, bind_ok] at h
   obtain ⟨_, _, _, _, _, _, _, hl, _, _, h⟩ := h
   split at h
   case h_2 => simp at h
   simp only [bind_ok] at h
-  obtain ⟨_, _, _, _, _, _, h⟩ := h
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ := h
   simp only [pure, Except.pure, Except.ok.injEq] at h
   subst h
   exact List.all_eq_true.1 hl

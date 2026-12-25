@@ -57,6 +57,8 @@ structure Header where
   machine : Machine
   /-- 1 object, 2 executable at a fixed address, 3 position-independent. -/
   type : Nat
+  /-- The place of the program headers in the file. -/
+  phoff : Nat
   segs : List Seg
   secs : List Sec
 
@@ -87,7 +89,49 @@ def header (f : ByteArray) : Read Header := do
   need (phnum = 0 || (← num f 2 54) = 56) "unknown size of program headers"
   need ((← num f 2 58) = 64) "unknown size of section headers"
   need (phnum < 0xffff && 0 < shnum && shnum < 0xff00) "extended numbering, or no sections"
-  return { machine, type := ← num f 2 16, segs := ← table phnum 56 (← num f 8 32) (segment f),
+  let phoff ← num f 8 32
+  return { machine, type := ← num f 2 16, phoff, segs := ← table phnum 56 phoff (segment f),
            secs := ← table shnum 64 (← num f 8 40) (section' f) }
+
+def sameBytes (f : ByteArray) (o : Nat) (code : ByteArray) : Bool :=
+  (List.range code.size).all fun i => byteAt f (o + i) = byteAt code i
+
+/-! ## Symbols -/
+
+structure Sym where
+  /-- The place of the name in the file. -/
+  name : Nat
+  info : Nat
+  sec : Nat
+  value : Nat
+  size : Nat
+  deriving Repr, Inhabited
+
+/-- A function with a local or global symbol in a section: not weak, not unique, not chosen at run time. -/
+def Sym.func (s : Sym) : Bool := (s.info = 0x02 || s.info = 0x12) && 0 < s.sec && s.sec < 0xff00
+
+def symbols (f : ByteArray) (secs : List Sec) (t : Sec) : Read (List Sym) := do
+  need (t.entry = 24 && t.size % 24 = 0) "unknown symbol table"
+  need (t.off + t.size ≤ f.size) "a table is outside the file"
+  let some str := secs[t.link]? | .error "a symbol table without names"
+  need (str.type = 3) "a symbol table without names"
+  table (t.size / 24) 24 t.off fun o => do
+    let n ← num f 4 o
+    need (n < str.size) "a name outside the table of names"
+    return { name := str.off + n, info := ← num f 1 (o + 4), sec := ← num f 2 (o + 6), value := ← num f 8 (o + 8),
+             size := ← num f 8 (o + 16) }
+
+/-- The one symbol table for linking. -/
+def symtab (f : ByteArray) (secs : List Sec) : Read (List Sym) :=
+  match secs.filter (·.type = 2) with
+  | [t] => symbols f secs t
+  | _ => .error "no unique symbol table: the file must not be stripped"
+
+def named (f name : ByteArray) (s : Sym) : Bool := sameBytes f s.name (name.push 0)
+
+/-- The bytes at `o` before the next 0. -/
+def cstring (f : ByteArray) (o : Nat) : ByteArray :=
+  let rest := (List.range (min 65536 (f.size - o))).takeWhile fun i => f.get! (o + i) ≠ 0
+  ⟨(rest.map fun i => f.get! (o + i)).toArray⟩
 
 end Image
