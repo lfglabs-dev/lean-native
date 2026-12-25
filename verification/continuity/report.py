@@ -534,10 +534,13 @@ def trust_ratchet_counts():
     }
 
 
-# Every line that `parseTrustedLineEntry?` of the lint reads as an entry matches ENTRY_LIKE_RE.
+# Every line that `parseTrustedLineEntry?` of the lint reads as an entry matches ENTRY_LIKE_RE. ENTRY_RE has
+# only ASCII digits, because the lint skips a line whose number has others.
 ENTRY_LIKE_RE = re.compile(r'\s*`.*?`,\s*[\d_]')
-ENTRY_RE = re.compile(r'`([^`]+)`, \d+ lines\\?')
-IMPORT_RE = re.compile(r'\bimport(?:\s+all(?=[\s«]))?(?:\s+|(?=«))((?:«[^»]*»|[^\s«».]+)(?:\.(?:«[^»]*»|[^\s«».]+))*)')
+ENTRY_RE = re.compile(r'`([^`]+)`, [0-9]+ lines\\?')
+COMMENT_MARK_RE = re.compile(r'--|/-|-/')
+# No unquoted name contains `#` or `@`; a command may follow the name without a space.
+IMPORT_RE = re.compile(r'\bimport(?:\s+all(?=[\s«]))?(?:\s+|(?=«))((?:«[^»]*»|[^\s«».#@]+)(?:\.(?:«[^»]*»|[^\s«».#@]+))*)')
 
 
 def trusted_entries(text):
@@ -554,7 +557,7 @@ def trusted_entries(text):
 
 
 def trusted_text_digest(text):
-    lines = [re.sub(r'\d+ lines', 'N lines', ln) if ENTRY_RE.fullmatch(ln) else ln for ln in text.split('\n')]
+    lines = [re.sub('[0-9]+ lines', 'N lines', ln) if ENTRY_RE.fullmatch(ln) else ln for ln in text.split('\n')]
     return hashlib.sha256('\n'.join(lines).encode()).hexdigest()
 
 
@@ -562,21 +565,18 @@ def trusted_text_digest(text):
 def imported_modules(source):
     """Names after `import` anywhere outside comments. Reads too much rather than too little."""
     code, depth, pos = [], 0, 0
-    for mark in re.finditer(r'--|/-|-/', source):
-        if mark.start() < pos:
-            continue
+    # Each search starts where the last mark ended: the marks of `--/--` may overlap.
+    while mark := COMMENT_MARK_RE.search(source, pos):
+        start = mark.start()
         if depth == 0:
-            code += [source[pos:mark.start()], ' ']
+            code += [source[pos:start], ' ']
             if mark[0] == '--':
-                end = source.find('\n', mark.start())
+                end = source.find('\n', start)
                 pos = len(source) if end < 0 else end
                 continue
         if mark[0] == '--':
             # Inside a block comment `--/` ends the comment at its last two characters.
-            pos = mark.start() + 1
-            if source.startswith('-/', pos):
-                depth -= 1
-                pos += 2
+            pos = start + 1
             continue
         depth = max(0, depth + (1 if mark[0] == '/-' else -1))
         pos = mark.end()

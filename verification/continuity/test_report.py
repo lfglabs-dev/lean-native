@@ -257,7 +257,8 @@ class ContinuityTests(unittest.TestCase):
                 report.check_trusted_files(bad, with_extra)
         # Spellings that the lint also reads as an entry must not hide one from the count, whatever the text digest is.
         for line in (' `lakefile.lean`, 119 lines', '\t`lakefile.lean`, 119 lines', '`lakefile.lean`, 119',
-                     '`lakefile.lean`,  119 lines', '`lakefile.lean`, 119 lines of code', '`a`b.lean`, 1 lines'):
+                     '`lakefile.lean`,  119 lines', '`lakefile.lean`, 119 lines of code', '`a`b.lean`, 1 lines',
+                     '`lakefile.lean`, \uff11\uff11\uff19 lines', '`lakefile.lean`, 11\u0669 lines'):
             with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'write the entry as'):
                 report.trusted_entries(f'{text}\n{line}\n')
         # An entry cannot stand on both sides, or twice.
@@ -287,6 +288,8 @@ class ContinuityTests(unittest.TestCase):
             for line in (f'import {via}', f'public meta import all {via}', f'import /- a -/ {via}',
                          f'/- a /- b -/ -/ import\n  {via}-- c', f'import LeanNative.Spec import {via}',
                          f'/- a --/ import {via}', f'-- /-\nimport {via}',
+                         f'/- --/-- /-\nimport {via}', f'/- ---/ import {via}', f'/--/ -/ import {via}',
+                         f'import {via}#guard true', f'import {via}@[simp] theorem t : 1 = 1 := rfl',
                          'import ' + '.'.join(f'«{part}»' for part in via.split('.')),
                          f'import{quoted}', f'import all{quoted}',
                          f'import «LeanNative».Spec import {via}'):
