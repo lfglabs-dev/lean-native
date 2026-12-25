@@ -11,3 +11,5 @@ open X86Lower
 #print axioms wide_witness
 #print axioms machine_valid
 #print axioms mutants_refused
+#print axioms check_unique
+#print axioms changed_refused

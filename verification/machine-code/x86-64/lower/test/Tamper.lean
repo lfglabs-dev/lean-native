@@ -1,7 +1,7 @@
 import X86Lower.Instances
 
 /-! Every byte of every example code, with each of the 255 other values: how many does `check` accept?
-`lake env lean --run test/Tamper.lean` -/
+`lake env lean -j 8 --run test/Tamper.lean`: 8 threads (`LEAN_NUM_THREADS` does not limit `lean`). -/
 
 open X86Lower Programs LeanNative.Loop
 
@@ -15,6 +15,7 @@ def sweep (k : K) (code : List (BitVec 8)) : IO Nat := do
   let rows := (List.range code.length).map fun i => Task.spawn fun _ => row i
   let bad := rows.flatMap Task.get
   IO.println s!"{k.name}: {code.length} bytes, {255 * code.length} changes, {bad.length} accepted {bad.take 8}"
+  (← IO.getStdout).flush
   return bad.length
 
 def main : IO UInt32 := do
