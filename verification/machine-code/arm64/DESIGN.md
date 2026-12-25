@@ -58,8 +58,7 @@ inductive, a run is finite, and (B) and (C) are inductions over it, with no term
 * Vectors have 128 bits, in `v16` to `v31`, by NEON, which is on every ARMv8 machine.
 * Compaction of 4 x u32 and 2 x u64 is a program of `K`, with no operation of its own (`Programs.compactK`): count the
   dropped lanes before each lane by additions of windows, then move the lanes by 1 and by 2 with `sel` and `shuffle`.
-  NEON with a table needs a second mapped object in the theorem. SVE `COMPACT` was proved for the old
-  `VExp.compress` and gives half the code size; it left with that operation.
+  NEON with a table needs a second mapped object in the theorem.
 
 ## Modules
 
