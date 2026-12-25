@@ -37,6 +37,7 @@ the law is refused as `join`, any other loop as `recognition`; it is then built 
 A fold is also refused as `recognition` if the code stock compiled for it calls anything but word operations and the
 byte loop's own (`ThreadRules.quiet`), so one that prints with `dbgTrace` or waits stays sequential and still does so.
 `verification/par-bytes/check.py` and `StockCodegenWorkerTests` build such folds.
+A definition that needs a chain of more than about 250 definitions is refused as `recognition` too.
 `verification/demo_par_adler32.py`: eight tests against zlib and stock Lean, with refused starts and failed joins.
 
 ## Unchecked
