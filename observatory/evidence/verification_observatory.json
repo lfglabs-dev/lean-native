@@ -951,7 +951,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "7c5be84f5a9b74a40d3171d7de37d59c5e478b354ceca12cc376a64daed8ec76",
+  "continuity_tree_sha256": "db8ce9aa2b540a3641c1b9186dca5b2206068f93897008abfe9bd8ca748db03e",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1919,7 +1919,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "5c3a77f6816afee66a8edc3482bf568147ba67d2766373da6195083f920bc5df",
+  "evidence_tree_sha256": "ee20b97718aaec4dd9ff931574259fba974914aee643edc83fd67c1a97b44b54",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2089,11 +2089,6 @@
       {
         "curated": false,
         "kind": "discovered_package",
-        "path": "verification/machine-code/"
-      },
-      {
-        "curated": false,
-        "kind": "discovered_package",
         "path": "verification/par-bytes/"
       },
       {
@@ -2118,7 +2113,7 @@
       }
     ]
   },
-  "git_revision": "9f39673f30feb3995da1493ba9ab672c80cebfd9",
+  "git_revision": "c531b4627a2ce46c3ed13dad8d57b097d6f5ca6c",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -2158,7 +2153,7 @@
         "cells": {
           "binary_or_artifact_validation": {
             "evidence": [],
-            "note": "No arm64 ELF validator, and no decoder is applied to emitted binaries, at this revision.",
+            "note": "No arm64 machine-code decoder or ELF validator at this revision.",
             "status": "unsupported"
           },
           "compiles": {
@@ -2212,11 +2207,9 @@
             "status": "partial"
           },
           "simulator_or_interpreter": {
-            "evidence": [
-              "verification/machine-code/arm64/README.md"
-            ],
-            "note": "verification/machine-code/arm64 holds a pinned copy of an upstream arm64 instruction model for research; no build of the compiler uses it. The LNSym bridge carries upstream Arm64 bisimulation semantics (see external_bridges).",
-            "status": "partial"
+            "evidence": [],
+            "note": "No in-repo arm64 machine model; the LNSym bridge carries upstream Arm64 bisimulation semantics (see external_bridges).",
+            "status": "not_measured"
           }
         }
       },
