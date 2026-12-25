@@ -4,7 +4,7 @@
 python3 -I test/tamper.py DIR      DIR as made by test/link.sh; CC can be set.
 OLD: an `image` built before the gaps were closed (22a67ea0); then every case made by `gap` must be accepted by it.
 Exit code 0: all programs accepted, all changed ones refused with the expected reason."""
-import os, struct, subprocess, sys, tempfile
+import os, shutil, struct, subprocess, sys, tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -205,18 +205,18 @@ def tamper(arch, prog, kind, name, every):
     if arch == 'aarch64':
         w = get(b, 'I', so)
         bad = [w ^ 1 << i for i in range(31)] + [0xd503201f, 0xd63f0000, 0]
-        go('bl becomes b', None, ('I', so, w & 0x7fffffff))
+        gap(f'{tag}: bl becomes b', 'or changed its instruction', e.put(('I', so, w & 0x7fffffff)), *args)
         for v in bad:
-            go('call', miss, ('I', so, v))
+            go('call', miss + '|or changed its instruction', ('I', so, v))
     else:
         for i in range(32):
             go('call', miss, ('I', so + 1, get(b, 'I', so + 1) ^ 1 << i))
         for v in (0x90, 0xff, 0xe7, 0xc3):
-            go('call', miss, ('B', so, v))
+            go('call', miss + '|the calling function was changed', ('B', so, v))
     user = e.symbol('total' if name == 'sum_u64' else 'kept')
     go('caller renamed', 'no symbol', ('B', get(b, 'Q', e.section('.strtab')[0] + 24) + get(b, 'I', user), 0x5a))
     go('caller weak', 'weak', ('B', user + 4, 0x22))
-    go('caller moved', miss, ('Q', user + 8, get(b, 'Q', user + 8) + 4))
+    go('caller moved', miss + '|the calling function was changed|changed its instruction', ('Q', user + 8, get(b, 'Q', user + 8) + 4))
     go('caller size', 'changed its size', ('Q', user + 16, get(b, 'Q', user + 16) + 4))
     # the file
     for o, f, v in ((0, 'B', 0), (4, 'B', 1), (5, 'B', 2), (6, 'B', 0), (7, 'B', 9), (8, 'B', 1), (16, 'H', 1), (16, 'H', 4), (18, 'H', 243),
@@ -225,6 +225,84 @@ def tamper(arch, prog, kind, name, every):
     go('machine', 'refused', ('H', 18, 183 if arch == 'x86_64' else 62))
     for i in range(64):
         expect(f'{tag}: truncated', 'refused', b[:len(b) * i // 64], *args)
+
+
+def function(e, name):
+    """A function of an object: its place in the file, its size, its relocations as (place in the function, type, place in the file)."""
+    s = e.symbol(name)
+    sec, at, size = get(e.b, 'H', s + 6), get(e.b, 'Q', s + 8), get(e.b, 'Q', s + 16)
+    rels = []
+    for h in e.sh:
+        if get(e.b, 'I', h + 4) == 4 and get(e.b, 'I', h + 44) == sec:
+            o = get(e.b, 'Q', h + 24)
+            rels += [(get(e.b, 'Q', r) - at, get(e.b, 'I', r + 8), r) for r in range(o, o + get(e.b, 'Q', h + 32), 24)]
+    return get(e.b, 'Q', e.sh[sec] + 24) + at, size, sorted(x for x in rels if 0 <= x[0] < size)
+
+
+CHANGED = 'the calling function was changed|or changed its instruction|an operand size prefix|is reached in two ways'
+# the bits of an instruction that hold an address
+FIELD = {275: 0x60ffffe0, 311: 0x60ffffe0, 541: 0x60ffffe0, 562: 0x60ffffe0, 282: 0x3ffffff, 283: 0x3ffffff}
+
+
+def caller(arch, what, file, obj, user, forms=False):
+    """Change the function `name` around the call, bit by bit. Only the address fields are free, and these must be: that is the
+    mask of the checker. forms: the linker rewrote instructions, then fields can lie elsewhere and are left out."""
+    e, u = Elf(file.read_bytes()), Elf(obj.read_bytes())
+    b, args = e.b, ('sum_u64', DIR / arch / 'sum_u64.bin', [obj])
+    go = lambda how, reason, *edits: gap(f'{arch} {what} {user}: {how}', reason, e.put(*edits), *args)
+    o, _ = e.offset(get(b, 'Q', e.symbol(user) + 8))
+    p, size, rels = function(u, user)
+    kernel = u.symbol('sum_u64')
+    index = (kernel - u.section('.symtab')[1]) // 24
+    call = [x for x, _, r in rels if get(u.b, 'I', r + 12) == index][0] - (arch == 'x86_64')
+    free = {}
+    for x, t, _ in rels:
+        if arch == 'x86_64':
+            free.update((x + i, 0xff) for i in range(8 if t == 1 else 4))
+        else:
+            field = FIELD.get(t, 0x3ffc00)
+            if t in (541, 542, 562, 563) and get(b, 'I', o + x) & 0xffe00000 in (0xd2a00000, 0xf2800000):
+                field = 0x1fffe0  # the linker made `movz` and `movk` of them
+            if t == 283 and get(b, 'I', o + x) == 0xd503201f:
+                field = 1 << 30  # a call of an absent weak function became `nop`; this bit makes it `bl` again
+            free.update((x + i, field >> 8 * i & 0xff) for i in range(4))
+    branch = range(call, call + (5 if arch == 'x86_64' else 4))
+    for i in range(size):
+        if i in branch:
+            continue
+        for k in range(8):
+            if not free.get(i, 0) >> k & 1:
+                go('a bit of the calling function', CHANGED, ('B', o + i, b[o + i] ^ 1 << k))
+            elif not forms:
+                expect(f'{arch} {what} {user}: a bit of an address', None, e.put(('B', o + i, b[o + i] ^ 1 << k)), *args)
+    free = {i for i in free if free[i]}
+    if arch == 'x86_64':
+        tail = b[o + call] == 0xe9
+        go('jump instead of call, or back', CHANGED, ('B', o + call, 0xe8 if tail else 0xe9))
+        if call and call - 1 not in free:
+            go('ret before the call', CHANGED, ('B', o + call - 1, 0xc3))
+            go('66 before the call', CHANGED, ('B', o + call - 1, 0x66))
+            # the same prefix in the object
+            for n in range(1, min(call, 4) + 1):
+                if any(i in free for i in range(call - n, call)):
+                    break
+                prefix = [0x66, 0x48, 0x2e, 0xf2][:n]
+                fake = TMP / f'prefix-{what}-{n}-{user}.o'.replace(' ', '-')
+                fake.write_bytes(u.put(*(('B', p + call - n + i, c) for i, c in enumerate(prefix))))
+                gap(f'{arch} {what} {user}: 66 before the call, also in the object', 'an operand size prefix',
+                    e.put(*(('B', o + call - n + i, c) for i, c in enumerate(prefix))), 'sum_u64', args[1], [fake])
+    else:
+        if call:
+            go('ret before the call', CHANGED, ('I', o + call - 4, 0xd65f03c0))
+        go('b instead of bl, or back', 'or changed its instruction', ('I', o + call, get(b, 'I', o + call) ^ 1 << 31))
+    # other types of relocation in the object
+    for x, t, r in rels:
+        if get(u.b, 'I', r + 12) == index:
+            continue
+        for new in (0, 3, 5, 6, 8, 12, 14, 24, 25, 26, 27, 31, 34, 43, 44) if arch == 'x86_64' else (0, 257, 258, 261, 273, 280, 309, 310, 513, 544, 1024):
+            fake = TMP / f'type-{what}-{arch}-{user}-{x}-{new}.o'.replace(' ', '-')
+            fake.write_bytes(u.put(('I', r + 8, new)))
+            gap(f'{arch} {what} {user}: unknown relocation in the object', 'is unknown', b, 'sum_u64', args[1], [fake])
 
 
 def loader(arch, prog, kind):
@@ -335,15 +413,20 @@ def start_table():
         expect(f'x86_64 {ld}: relocation at the start', 'a relocation touches', e.put(('Q', o, kernel)), *args)
 
 
-SEPARATE = ['-Wl,-z,separate-loadable-segments']
+SEPARATE = {'lld': ['-Wl,-z,separate-loadable-segments'], 'bfd': ['-Wl,-z,separate-code']}
+BFD = {'x86_64': 'ld.bfd', 'aarch64': 'aarch64-linux-gnu-ld.bfd'}
+LINKERS = {a: ['lld'] + ['bfd'] * bool(shutil.which(BFD[a])) for a in BFD}
+print('GNU ld for the calling functions:', [a for a in LINKERS if 'bfd' in LINKERS[a]])
 
 
-def linked(arch, what, reason, user, flags, kernels, extra=(), name='sum_u64', callers=None, layout=SEPARATE):
+def linked(arch, what, reason, user, flags, kernels, extra=(), name='sum_u64', callers=None, layout=None, ld='lld'):
     """Real links that must be refused (or accepted)."""
     out = Path(tempfile.mkdtemp(dir=TMP)) / 'a.out'
     d = DIR / arch
     objs = [d / 'main-pie.o', user, *extra, kernels]
-    subprocess.run([CC, f'--target={arch}-linux-gnu', '-nostdlib', '-fuse-ld=lld', *layout, *flags, *objs, '-o', out], check=True)
+    use = 'lld' if ld == 'lld' else shutil.which(BFD[arch])
+    layout = SEPARATE[ld] if layout is None else layout
+    subprocess.run([CC, f'--target={arch}-linux-gnu', '-nostdlib', f'-fuse-ld={use}', *layout, *flags, *objs, '-o', out], check=True)
     expect(f'{arch}: {what}', reason, out.read_bytes(), name, d / f'{name}.bin', callers or [user])
     return out
 
@@ -355,6 +438,19 @@ def compiled(arch, text, *flags):
     return d / 'a.o'
 
 
+MANY = '''
+int far = 4; static int near = 5; static _Thread_local int own = 6; _Thread_local int other = 7;
+extern int absent(int) __attribute__((weak));
+__attribute__((noinline)) int f(int x, int *p) { return x + *p; }
+unsigned long total(const int *p, unsigned long n) {
+  far += near++;
+  if (absent) near = absent(3);
+  if (p == &far) near = f(near, &far);
+  unsigned long r = sum_u64(p, n);
+  own++; other += own;
+  return r + f(far, &near) * 1.5 + other;
+}
+'''
 TOTAL = 'unsigned long total(const void *p, unsigned long n) { return sum_u64(p, n) + 1; }\n'
 
 for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
@@ -408,7 +504,16 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
     # clang makes a plain `bl` of it on AArch64
     linked(arch, 'built with -fno-plt', no_plt if arch == 'x86_64' else None, taken, pie, kernels)
     tail = compiled(arch, CALL + TOTAL.replace(' + 1', '') + REST)
-    linked(arch, 'tail call', None, tail, pie, kernels)
+    out = linked(arch, 'tail call', None, tail, pie, kernels)
+    caller(arch, 'tail call', out, tail, 'total')
+    for prog in 'exec', 'pie':
+        caller(arch, prog, d / prog, d / f'user-{prog}.o', 'total')
+    # variables, other calls, and what the linkers rewrite: the table of addresses, weak functions, thread-local variables
+    many = compiled(arch, CALL + REST + MANY)
+    for ld in LINKERS[arch]:
+        for how in '-static-pie', '-pie', '-no-pie':
+            out = linked(arch, f'rewritten instructions, {ld} {how}', None, many, [how], kernels, ld=ld)
+            caller(arch, f'{ld} {how}', out, many, 'total', True)
     static = compiled(arch, CALL + '__attribute__((noinline)) static unsigned long f(const void *p) { return sum_u64(p, 1) + 1; }\n'
                       'unsigned long total(const void *p) { return f(p) + f(p + 8); }\n' + REST)
     linked(arch, 'call in a static function', None, static, pie, kernels)
@@ -421,7 +526,7 @@ for j in jobs:
     done[what.split(': ')[1], 'accepted' if ' accepted:' in f' {out}' else out.split(': ', 2)[-1][:70]] += 1
     if not good:
         bad += 1
-        if bad < 40:
+        if bad < 200:
             print('WRONG', what, '|', out)
 for (what, out), n in sorted(done.items()):
     print(f'{n:7} {what}: {out}')

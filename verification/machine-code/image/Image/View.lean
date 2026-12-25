@@ -218,7 +218,8 @@ def goodHeaders (h : Header) (loads : List Seg) : Read Unit := do
   | [] => do
     need (h.type = 2 || h.segs.all (·.type ≠ 3)) "no PT_PHDR: the load address is unknown to the dynamic linker"
   | [p] => do
-    need (p.off = h.phoff && p.vaddr = s.vaddr + (h.phoff - s.off) && p.filesz = n && p.memsz = n)
+    -- lld leaves the size as it was before it dropped an empty segment; nobody reads it
+    need (p.off = h.phoff && p.vaddr = s.vaddr + (h.phoff - s.off) && n ≤ p.filesz && p.memsz = p.filesz)
       "PT_PHDR is not where the program headers are"
   | _ => .error "two PT_PHDR"
 

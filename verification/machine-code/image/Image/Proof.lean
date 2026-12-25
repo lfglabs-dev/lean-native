@@ -6,6 +6,7 @@ import Image.Check
 `check_sound`: in every memory that the loader may make from an accepted file, the proved bytes lie at the address of the
 kernel, readable, executable and not writable, no other address shows the same physical bytes, and every call in the
 callers' objects is a branch to that address.
+`callers_sound`: the functions around these calls are the ones in the objects, except for the instructions with a relocation.
 `loaded_exists`: such a memory exists for every accepted file, page size and load address.
 -/
 
@@ -216,6 +217,184 @@ theorem check_sound {f name code : ByteArray} {callers : List ByteArray} {r : Re
   · intro t ht
     obtain ⟨s, hs', rfl⟩ := List.mem_map.1 ht
     exact goodSite_sound hl (hs s hs')
+
+/-! ## The calling functions -/
+
+theorem choose_sound {k : Machine} {o n : Nat → UInt8} (rs : List Rel) : ∀ {ps}, choose k o n rs = .ok ps → ∀ q ∈ ps,
+    q.2.fits n = true ∧ (q.2.bytes = [] ∨ ∃ r ∈ rs, ∃ next, ∃ form ∈ rewrites k o r next, form.patch = q.2) := by
+  fun_induction choose k o n rs with
+  | case1 => intro ps h; cases h; simp
+  | case2 r p hpair hp =>
+    intro ps h q hq
+    cases h
+    have hf := List.find?_some hp
+    have hm := List.mem_of_find?_eq_some hp
+    simp only [List.mem_singleton] at hq
+    subst hq
+    exact ⟨hf, .inr ⟨r, by simp, _, p, hm, rfl⟩⟩
+  | case3 r p hpair r' rs hp ih =>
+    intro ps h q hq
+    obtain ⟨l, hl, h⟩ := bind_ok.1 h
+    cases h
+    have hf := List.find?_some hp
+    have hm := List.mem_of_find?_eq_some hp
+    simp only [List.mem_cons] at hq
+    rcases hq with rfl | rfl | hq
+    · exact ⟨hf, .inr ⟨r, by simp, _, p, hm, rfl⟩⟩
+    · exact ⟨by simp [Patch.fits], .inl rfl⟩
+    · obtain ⟨h1, h2⟩ := ih hl q hq
+      exact ⟨h1, h2.imp_right fun ⟨x, hx, h⟩ => ⟨x, by simp [hx], h⟩⟩
+  | case4 r rs p hp hpair ih =>
+    intro ps h q hq
+    obtain ⟨l, hl, h⟩ := bind_ok.1 h
+    cases h
+    have hf := List.find?_some hp
+    have hm := List.mem_of_find?_eq_some hp
+    simp only [List.mem_cons] at hq
+    rcases hq with rfl | hq
+    · exact ⟨hf, .inr ⟨r, by simp, _, p, hm, rfl⟩⟩
+    · obtain ⟨h1, h2⟩ := ih hl q hq
+      exact ⟨h1, h2.imp_right fun ⟨x, hx, h⟩ => ⟨x, by simp [hx], h⟩⟩
+  | case5 => intro ps h; cases h
+
+theorem walk_sound {same : Nat → Bool} {n : Nat} : ∀ {ps : List Patch} {i : Nat}, walk same n i ps = true →
+    i ≤ n ∧ (∀ p ∈ ps, p.stop ≤ n) ∧ ∀ j, i ≤ j → j < n → (∀ p ∈ ps, j < p.start ∨ p.stop ≤ j) → same j = true
+  | [], i, h => by
+    simp only [walk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range] at h
+    refine ⟨h.1, by simp, fun j h1 h2 _ => ?_⟩
+    have := h.2 (j - i) (by omega)
+    rwa [Nat.add_sub_cancel' h1] at this
+  | p :: ps, i, h => by
+    simp only [walk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range] at h
+    obtain ⟨⟨h1, h2⟩, h3⟩ := h
+    obtain ⟨g1, g2, g3⟩ := walk_sound h3
+    have hs : p.start ≤ p.stop := Nat.le_add_right ..
+    refine ⟨by omega, by simpa using ⟨g1, g2⟩, fun j hi hn hp => ?_⟩
+    simp only [List.mem_cons, forall_eq_or_imp] at hp
+    rcases hp.1 with h | h
+    · have := h2 (j - i) (by omega)
+      rwa [Nat.add_sub_cancel' hi] at this
+    · exact g3 j h hn hp.2
+
+theorem fits_congr {p : Patch} {g g' : Nat → UInt8} (h : ∀ i < p.stop, g i = g' i) : p.fits g = p.fits g' := by
+  unfold Patch.fits
+  rw [Bool.eq_iff_iff, List.all_eq_true, List.all_eq_true]
+  refine forall_congr' fun ⟨x, i⟩ => forall_congr' fun hx => ?_
+  have := (List.mem_zipIdx hx).2.1
+  simp only [Nat.zero_add] at this
+  simp only [h (p.start + i) (by unfold Patch.stop; omega)]
+
+theorem shortened_congr {g g' : Nat → UInt8} {n : Nat} (h : ∀ i < n, g i = g' i) : shortened g n = shortened g' n := by
+  unfold shortened
+  have : (List.range (min n 14)).map (fun j => (g (n - 1 - j)).toNat) =
+      (List.range (min n 14)).map fun j => (g' (n - 1 - j)).toNat :=
+    List.map_congr_left fun j hj => by rw [h _ (by have := List.mem_range.1 hj; omega)]
+  rw [this]
+
+theorem isCall_congr {k : Machine} {g g' : Nat → UInt8} (h : ∀ i < k.branchSize, g i = g' i) : isCall k g = isCall k g' := by
+  cases k <;> simp only [Machine.branchSize] at h <;> simp only [isCall, h 0 (by omega), h 3 (by omega)]
+
+/-- The calling function `u` of the object `c` lies at address `a`, as the compiler wrote it, except for the instructions
+with a relocation: these have one of the forms in `rewrites`. -/
+structure Copied (k : Machine) (u : Caller) (c : ByteArray) (m : Memory) (a : Nat) : Prop where
+  fits : a + u.size ≤ 2 ^ 64
+  inside : u.call + k.branchSize ≤ u.size
+  bytes : ∃ ps : List Patch,
+    (∀ p ∈ ps, p.stop ≤ u.size ∧ p.fits (fun i => m.byte (a + i)) = true ∧
+      ∃ r ∈ u.rels, ∃ next, ∃ form ∈ rewrites k (u.byte c) r next, form.patch = p) ∧
+    ∀ i < u.size, (∀ p ∈ ps, i < p.start ∨ p.stop ≤ i) → m.byte (a + i) = u.byte c i
+  perms : ∀ i < u.size, m.r (a + i) = true ∧ m.w (a + i) = false ∧ m.x (a + i) = true
+  alone : ∀ i < u.size, ∀ x, m.phys x = m.phys (a + i) → x = a + i
+  /-- The branch to the kernel is a call if it is one in the object, and a jump if it is one there. -/
+  kind : isCall k (fun i => m.byte (a + (u.call + i))) = isCall k fun i => u.byte c (u.call + i)
+  /-- No operand size prefix shortens this branch. -/
+  long : k = .x86_64 → shortened (fun i => m.byte (a + i)) u.call = false
+
+theorem callerAt_sound {f c : ByteArray} {v : View} {syms : List Sym} {u : Caller} {a : Nat}
+    (h : callerAt f v syms c u = .ok a) {P b : Nat} {m : Memory} (hl : Loaded P f v b m) :
+    Copied v.machine u c m (b + a) := by
+  unfold callerAt sameFunction at h
+  simp only [bind_ok, need_iff] at h
+  obtain ⟨s, _, _, hsize, o, ho, _, ⟨_, hin, ps, hc, _, _, _, hw, _, hk, hx⟩, h⟩ := h
+  cases h
+  have hq := quiet_sound hl ho
+  have hg : ∀ i < u.size, f.get! (o + i) = m.byte (b + s.value + i) := fun i hi => get_of_byteAt (hq.bytes i hi)
+  obtain ⟨_, w1, w2⟩ := walk_sound hw
+  have hin : u.call + v.machine.branchSize ≤ u.size := by simpa using hin
+  refine ⟨hq.fits, hin, ⟨(ps.map (·.2)).filter (·.bytes ≠ []), fun p hp => ?_, fun i hi hp => ?_⟩, hq.perms, hq.alone, ?_, ?_⟩
+  · simp only [List.mem_filter, decide_eq_true_eq] at hp
+    obtain ⟨hp, hne⟩ := hp
+    obtain ⟨q, hq', rfl⟩ := List.mem_map.1 hp
+    obtain ⟨h1, h2⟩ := choose_sound _ hc q hq'
+    have hs := w1 _ hp
+    refine ⟨hs, ?_, h2.resolve_left (by simpa using hne)⟩
+    rw [← fits_congr fun i hi => hg i (by omega)]
+    exact h1
+  · rw [← hg i hi]
+    refine of_decide_eq_true (w2 i (Nat.zero_le _) hi fun p hq' => ?_)
+    by_cases e : p.bytes = []
+    · simp only [Patch.stop, e, List.length_nil]; omega
+    · exact hp p (List.mem_filter.2 ⟨hq', by simpa using e⟩)
+  · rw [← isCall_congr fun i hi => hg (u.call + i) (by omega)]
+    exact of_decide_eq_true hk
+  · intro hm
+    rw [← shortened_congr fun i hi => hg i (by omega)]
+    simp only [hm, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hx
+    exact (hx.resolve_left (by simp)).1
+
+theorem mapM_ok {α β : Type} {g : α → Read β} : ∀ {l : List α} {l' : List β}, l.mapM g = .ok l' →
+    (∀ x ∈ l, ∃ y ∈ l', g x = .ok y) ∧ ∀ y ∈ l', ∃ x ∈ l, g x = .ok y
+  | [], _, h => by cases h; simp
+  | x :: l, _, h => by
+    rw [List.mapM_cons] at h
+    obtain ⟨y, hy, h⟩ := bind_ok.1 h
+    obtain ⟨ys, hys, h⟩ := bind_ok.1 h
+    cases h
+    obtain ⟨h1, h2⟩ := mapM_ok hys
+    simp only [List.mem_cons, forall_eq_or_imp, exists_eq_or_imp]
+    exact ⟨⟨.inl hy, fun x hx => .inr (h1 x hx)⟩, .inl hy, fun y hy => .inr (h2 y hy)⟩
+
+/-- `site` is the place of the call `u`, which `uses` finds in the object `c`, and the function around it is `Copied`. -/
+structure From (f name : ByteArray) (v : View) (c : ByteArray) (u : Caller) (site : Nat) : Prop where
+  use : ∃ us, uses v.machine name c = .ok us ∧ u ∈ us
+  copied : ∃ a, site = a + u.call ∧ ∀ {P b : Nat} {m : Memory}, Loaded P f v b m → Copied v.machine u c m (b + a)
+
+/-- **The callers are the compiled ones.** If `check` accepts, every use of the kernel that `uses` finds in the objects has
+its place in `sites`, every one of the `sites` comes from such a use, and in every memory that the loader may make the whole
+calling function is the one of the object, as `Copied` says. -/
+theorem callers_sound {f name code : ByteArray} {callers : List ByteArray} {r : Report}
+    (h : check f name code callers = .ok r) :
+    (∀ c ∈ callers, ∃ us, uses r.view.machine name c = .ok us ∧ ∀ u ∈ us, ∃ site ∈ r.sites, From f name r.view c u site) ∧
+      ∀ site ∈ r.sites, ∃ c ∈ callers, ∃ u, From f name r.view c u site := by
+  unfold check at h
+  simp only [need_iff, bind_ok] at h
+  obtain ⟨v, _, _, _, syms, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, l, hl, _, _, _, _, hr⟩ := h
+  simp only [pure, Except.pure, Except.ok.injEq] at hr
+  subst hr
+  have one : ∀ c l, callSites f v syms name c = .ok l → ∃ us, uses v.machine name c = .ok us ∧
+      (∀ u ∈ us, ∃ site ∈ l, From f name v c u site) ∧ ∀ site ∈ l, ∃ u, From f name v c u site := by
+    intro c l h
+    unfold callSites at h
+    obtain ⟨us, hu, h⟩ := bind_ok.1 h
+    obtain ⟨h1, h2⟩ := mapM_ok h
+    have mk : ∀ u ∈ us, ∀ site, (do return (← callerAt f v syms c u) + u.call : Read Nat) = .ok site →
+        From f name v c u site := by
+      intro u hu' site h
+      obtain ⟨a, ha, h⟩ := bind_ok.1 h
+      cases h
+      exact ⟨⟨us, hu, hu'⟩, a, rfl, fun hl => callerAt_sound ha hl⟩
+    refine ⟨us, hu, fun u hu' => ?_, fun site hs => ?_⟩
+    · obtain ⟨s, hs, h⟩ := h1 u hu'; exact ⟨s, hs, mk u hu' s h⟩
+    · obtain ⟨u, hu', h⟩ := h2 site hs; exact ⟨u, mk u hu' site h⟩
+  obtain ⟨h1, h2⟩ := mapM_ok hl
+  refine ⟨fun c hc => ?_, fun site hs => ?_⟩
+  · obtain ⟨l', hl', h⟩ := h1 c hc
+    obtain ⟨us, hu, h, _⟩ := one c l' h
+    exact ⟨us, hu, fun u hu' => let ⟨s, hs, h⟩ := h u hu'; ⟨s, List.mem_flatten.2 ⟨l', hl', hs⟩, h⟩⟩
+  · obtain ⟨l', hl', hs⟩ := List.mem_flatten.1 hs
+    obtain ⟨c, hc, h⟩ := h2 l' hl'
+    obtain ⟨_, _, _, h⟩ := one c l' h
+    exact ⟨c, hc, h site hs⟩
 
 /-! ## The definition of the loader can be met -/
 

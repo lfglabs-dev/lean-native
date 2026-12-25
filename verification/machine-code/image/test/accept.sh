@@ -1,6 +1,6 @@
 #!/bin/sh
 # Ordinary programs must be accepted: test/accept.sh DIR (made by test/link.sh). For every compiler, optimisation level,
-# linker and kind of program: compile test/rich.c, link it with libc, run it, check it. What is not installed is left out and named.
+# linker and kind of program: compile test/rich.c, link it with libc, run it, check it. Then test/rewrite.c, which is not run. What is not installed is left out and named.
 # Left out: -fno-plt except for clang on AArch64 (it calls through a table, which is refused), -mcmodel=large except for gcc there.
 # CC64: command of clang for AArch64 with a libc; GCC64: gcc for AArch64; MUSL: musl-gcc; SYSROOT64: libc for qemu.
 set -eu
@@ -29,6 +29,17 @@ try() { # arch name compiler
       text=$($image check "$p" sum_u64 "$d/sum_u64.bin" "$p.o") || { echo "REFUSED: $what: $text"; bad=$((bad + 1)); }
     done; done
   done
+  # test/rewrite.c without libc, linked and not run; the variables are in the program or in a shared library
+  for o in -O0 -O2 -Os; do for ld in lld bfd; do for kind in -no-pie -pie -static-pie library; do
+    [ $ld = lld ] && z=separate-loadable-segments || z=separate-code
+    p=$out/$arch-$name$o-$ld$kind-rewrite; what="$arch $name $o $ld $kind rewrite.c"; l=$kind
+    $cc $o -fPIC -ffreestanding -c test/rewrite.c -o "$p-user.o" 2>/dev/null
+    $cc $o -fPIC -ffreestanding -DDEFS -c test/rewrite.c -o "$p-defs.o" 2>/dev/null; defs=$p-defs.o
+    [ $kind = library ] && l=-pie defs=$p-defs.so && $cc -shared -nostdlib -fuse-ld=$ld -Wl,-soname,librewrite.so "$p-defs.o" -o "$defs" 2>/dev/null
+    $cc $l -nostdlib -fuse-ld=$ld -Wl,-z,$z "$p-user.o" "$defs" "$d/kernels.o" -o "$p" 2>"$p.log" || { echo "does not link: $what: $(tail -1 "$p.log")"; continue; }
+    all=$((all + 1))
+    text=$($image check "$p" sum_u64 "$d/sum_u64.bin" "$p-user.o") || { echo "REFUSED: $what: $text"; bad=$((bad + 1)); }
+  done; done; done
 }
 try x86_64 clang "${CC:-clang}"
 try x86_64 gcc gcc
