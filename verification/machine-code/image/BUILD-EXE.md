@@ -30,7 +30,8 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
 5. **Who proves `inBounds` at run time.** Nobody evaluates it at run time, it would run the program twice. The guard does it:
    each recognition rule proves, once, "guard true → `k.inBounds xs = true`" for all inputs, as `chacha_correct`
    and the `rule` argument of `guard_sound` do. The guard is a comparison of sizes and scalars. Needed here:
-   - the sum: `size < 2^60`, true for every Lean object; compaction: also the size of the output buffer;
+   - such a proof for each kernel to be used. For the sum and the u32 compaction of `Programs.lean` none is written here:
+     `sum_correct` and `compact32_correct` take `inBounds` as a hypothesis;
    - a rule without such a proof must not use this path. The driver should demand the theorem as a field of the plan,
      so that it cannot be left out;
    - the arguments must keep their bytes during the call: true for borrowed objects, unless another thread writes to them.
