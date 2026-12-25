@@ -1,5 +1,5 @@
 # x86-64 lowering: result
-One theorem covers every program that `compile` accepts, from `K` to bytes. Branch `mc/x86-lowering-speed`; the CPU model
+One theorem covers every program that `compile` accepts, from `K` to bytes. The CPU model
 is not changed. Statement (`X86Lower/Search.lean`; `Before` and `After` are in `Main.lean`):
 ```lean
 theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
@@ -27,13 +27,12 @@ theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
   AVX512DQ for compactWide, and AVX512VL too for compact32 and compact64. With `compileFast`: CMOV, AVX512F for sum; SSE2, CMOV, AVX512F, AVX512DQ for
   divisor. The loader picks the version. With AVX512F the OS must have enabled it: OSXSAVE, and SSE, AVX, opmask, ZMM_Hi256, Hi16_ZMM in XCR0.
 ## Part A: port onto the published heads
-**The bundle needs one published commit: `mc/arm64-compress` at 1fedb77b85adda107e65896075a2e90adce3e242.** It contains b6279a77 (#381), #378 and #379; its
-x86-64 files are those of db3cc609, so no merge is needed. 19 commits on top, rebased without conflict from eb816660 + db3cc609, same diff.
+The work was built and tested on `mc/arm64-compress` at 1fedb77b (#381) and then moved, with the same diff, onto its later head.
 - **Run again on 1fedb77b, passed**: CI targets, 1519 jobs, 283 s; lint, 0 findings; ARM package; x86 package, where the kernel checks that `compile` gives the
   same bytes; `test/Axioms.lean`; audit without cache: `LeanNative` 8123 of 8123 tight, `X86Lower` 466 of 466; `test/run.sh 101 3000`: 11374 cases, 0 failures.
 - **Not run again**, only on the old base: tamper tests, hardware test, timings. Code and bytes they use are the same. The next lines are from the old base.
 - Published content kept as asked. Outside `lower/` and `DESIGN.md`: the width `W` in 8 `Mach` files, `128` for it in 6 `ArmLower` files, `/port`
-  in `.gitignore`. Commit 9a7d9f99 (`Mach`) needs the next one to build `X86Lower`.
+  in `.gitignore`. Commit b40f3f08 (`Mach`) needs the next one to build `X86Lower`.
 - **Proved** (kernel; `propext`, `Classical.choice`, `Quot.sound` only): the theorems above; `ArmLower` builds with `W`.
 - **Run, passed**: CI targets, 541 s, largest process 6.4 GiB; lint; both lower packages; `audit-spec`, 60 s limit. The released turbo-lean (4eeb20d8; CI
   pins eed12784) has no `--tight` flag: I checked the conditions of the CI job on its JSON (tight = total).
@@ -73,8 +72,7 @@ x86-64 files are those of db3cc609, so no merge is needed. 19 commits on top, re
 - `widen` takes only innermost loops with step 1 over 64-bit words, with loads but no stores. No object file here. Dead vector
   statements still ask for AVX512F. Not regenerated, as asked: observatory, site files, the continuity pin.
 ## Commands
-    git fetch <path>/x86-lowering.bundle mc/x86-lowering-speed:mc/x86-lowering-speed    # in a clone that has 1fedb77b
-    git checkout mc/x86-lowering-speed; cd verification/machine-code/x86-64; ./fetch.sh; cd lower
+    cd verification/machine-code/x86-64; ./fetch.sh; cd lower
     lake build; lake env lean test/Axioms.lean; lake env lean -j 8 --run test/Tamper.lean    # or with `bits` at the end
     test/hardware.sh 1 512                          # part B, 16 min, one thread
     test/run.sh 101 3000; test/time.sh              # need clang, the first also AVX-512
