@@ -23,7 +23,10 @@ stage1=$out/${stem}Optimized.lean
 stage2=$out/certs/Certs/${stem}Cert.lean
 
 fail() { echo "::error::$stem: $*" >&2; exit 1; }
-check() { jq -e --arg src "$src" "$1" "$receipts" >/dev/null || fail "receipt check failed: $1"; }
+check() {
+  jq -e --arg src "$src" --arg stage1 "$stage1" --arg stage2 "$stage2" "$1" "$receipts" >/dev/null ||
+    fail "receipt check failed: $1"
+}
 
 # Everything `optimizeArtifactPaths` names besides the receipt.
 emitted=("$stage1" "$stage2" "$out/certs/Certs.lean" "$out/certs/lakefile.lean" "$out/certs/lean-toolchain")
@@ -31,22 +34,44 @@ rm -f "$receipts" "${emitted[@]}"
 status=0
 "$lean_native" optimize "$src" --out-dir "$out" --runs 11 || status=$?
 [[ -f $receipts ]] || fail "no receipt (optimize exited $status)"
-# `jq` runs each check once per value in the file and reports the last result.
-jq -se 'length == 1 and (.[0] | type == "object")' "$receipts" >/dev/null || fail "receipt is not one JSON object"
-[[ -z $(jq -c --stream 'select(length == 2) | .[0]' "$receipts" | sort | uniq -d) ]] || fail "receipt names a field twice"
+# `jq` keeps the last of two equal keys and runs each check once per value in the file, so this comes first.
+python3 -I - "$receipts" <<'PY' || fail "receipt is not one JSON object with distinct keys"
+import json, sys
+def distinct(pairs):
+    if len(dict(pairs)) != len(pairs):
+        sys.exit('repeated key')
+    return dict(pairs)
+with open(sys.argv[1], encoding='utf-8') as file:
+    sys.exit(not isinstance(json.load(file, object_pairs_hook=distinct), dict))
+PY
 jq -c 'del(.cones)' "$receipts"
 check '.source_file == $src'
+# Exactly the fields that `receiptToJson` writes, so a new field needs a decision here.
+check 'keys == (["source_file", "runs", "aa_ref1_median_ns", "aa_ref2_median_ns", "aa_spread_permille",
+  "ab_ref_median_ns", "ab_opt_median_ns", "ab_gain_permille", "work_units", "digest", "error_count",
+  "work_units_matched", "digests_matched", "certified_cone_count", "beats_control_2x", "gate_runs_ok",
+  "gate_beats_control_2x", "gate_passed", "cert_candidate_count", "certs_emitted", "gate_reason",
+  "dag_proposed_count", "dag_landed_count", "cones"] | sort)'
+check '.cones | type == "array" and all(.[]; keys == (["decl", "call_free", "fast_check_status",
+  "fast_check_passed", "fast_check_samples", "certified", "input_hash", "output_hash", "changed_by_passes",
+  "stage1_module", "stage2_cert", "cert_candidate", "dag_proposed", "dag_landed"] | sort))'
 
 # `== true` and `== false` throughout: in jq every other value except null counts as true.
 check '.runs == 11 and .gate_runs_ok == true and .error_count == 0 and .work_units_matched == true and .digests_matched == true'
 check '[.aa_ref1_median_ns, .aa_ref2_median_ns, .ab_ref_median_ns, .ab_opt_median_ns]
   | all(.[]; type == "number" and . == floor and . > 0 and . < 1e12)'
-check '.cones | type == "array" and all(.[];
-  all(.fast_check_passed, .changed_by_passes, .cert_candidate, .certified, .dag_proposed, .dag_landed; type == "boolean")
-  and (.fast_check_samples | type == "number")
-  and .fast_check_passed == (.fast_check_status == "passed" and .fast_check_samples > 0)
+# A refuted cone stops `optimize` before the benchmark, so no cone here has failed.
+check 'all(.cones[];
+  all(.call_free, .fast_check_passed, .changed_by_passes, .cert_candidate, .certified, .dag_proposed, .dag_landed;
+    type == "boolean")
+  and (.fast_check_samples | type == "number" and . == floor and . >= 0)
+  and .fast_check_passed == (.fast_check_samples > 0)
+  and .fast_check_status == (if .fast_check_passed then "passed" else "skipped" end)
+  and (.changed_by_passes or .input_hash == .output_hash)
   and ((.cert_candidate | not) or (.fast_check_passed and .changed_by_passes))
-  and ((.certified | not) or .cert_candidate) and ((.dag_landed | not) or .dag_proposed))'
+  and ((.certified | not) or .cert_candidate) and ((.dag_landed | not) or .dag_proposed)
+  and .stage1_module == (if .certified then $stage1 else "" end)
+  and .stage2_cert == (if .certified then $stage2 else "" end))'
 check 'def count(f): [.cones[] | select(f)] | length;
   .certified_cone_count == count(.certified) and .cert_candidate_count == count(.cert_candidate)
   and .dag_proposed_count == count(.dag_proposed) and .dag_landed_count == count(.dag_landed)'
