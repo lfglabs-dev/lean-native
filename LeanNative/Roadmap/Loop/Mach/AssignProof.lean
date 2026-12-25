@@ -8,14 +8,14 @@ A run of `c` gives a run of the assigned code. The two states agree on all live 
 
 namespace LeanNative.Loop.Mach
 
-variable {R : Type}
+variable {R : Type} {W : Nat}
 
-structure Agree (ρ : R → Nat) (L : Live R) (s : MSt R) (t : MSt Nat) : Prop where
+structure Agree (ρ : R → Nat) (L : Live R) (s : MSt W R) (t : MSt W Nat) : Prop where
   x : ∀ r, (false, r) ∈ L → t.x (ρ r) = s.x r
   v : ∀ r, (true, r) ∈ L → t.v (ρ r) = s.v r
   m : t.m = s.m
 
-variable {ρ : R → Nat} {L L' : Live R} {s : MSt R} {t : MSt Nat}
+variable {ρ : R → Nat} {L L' : Live R} {s : MSt W R} {t : MSt W Nat}
 
 theorem Agree.mono (h : Agree ρ L s t) (hs : ∀ r ∈ L', r ∈ L) : Agree ρ L' s t :=
   ⟨fun r hr => h.x r (hs _ hr), fun r hr => h.v r (hs _ hr), h.m⟩
@@ -264,8 +264,8 @@ theorem assignIns_runs {rd wr : BitVec 64 → Prop} {i : Instr R} {c' : Code Nat
       simp only [Instr.exec, upd_ne _ _ this]
       exact ha.v q hq
 
-theorem assign_runs {rd wr : BitVec 64 → Prop} {c : Code R} {s' : MSt R} (hr : Runs rd wr c s s') :
-    ∀ {h : Hint R} {L L' : Live R} {c' : Code Nat} {t : MSt Nat}, assign ρ c h L = some (c', L') →
+theorem assign_runs {rd wr : BitVec 64 → Prop} {c : Code R} {s' : MSt W R} (hr : Runs rd wr c s s') :
+    ∀ {h : Hint R} {L L' : Live R} {c' : Code Nat} {t : MSt W Nat}, assign ρ c h L = some (c', L') →
       Agree ρ L' s t → ∃ t', Runs rd wr c' t t' ∧ Agree ρ L s' t' := by
   induction hr with
   | skip =>

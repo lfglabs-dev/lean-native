@@ -359,7 +359,7 @@ theorem x_str {w : IntWidth} {r : Reg} {md : AddrMode} {a : BitVec 64} (hw : okW
 /-! ## Simulation -/
 
 /-- The 16 registers of each file and memory. -/
-structure Sim (t : MSt Nat) (s : St) : Prop where
+structure Sim (t : MSt 128 Nat) (s : St) : Prop where
   x : ∀ n, n < 16 → rg s n = t.x n
   v : ∀ n, n < 16 → vg s (16 + n) = t.v n
   m : t.m = s.mem.read8
@@ -384,7 +384,7 @@ theorem Same.stay {u : St} (h : Same K s u) (hK : ∀ n ∈ K, n < 18 ∨ 32 ≤
     fun n a b => h.vreg n (by omega) fun e => by have := hK _ e; omega,
     fun n a b => h.reg n b fun e => by have := hK n e; omega⟩
 
-theorem Sim.ov {t : MSt Nat} (h : Sim t s) {o : Opd Nat} (ho : okO o = true) : ov s o = o.eval t := by
+theorem Sim.ov {t : MSt 128 Nat} (h : Sim t s) {o : Opd Nat} (ho : okO o = true) : ov s o = o.eval t := by
   cases o with
   | imm v => rfl
   | reg n => exact h.x n (of_decide_eq_true ho)

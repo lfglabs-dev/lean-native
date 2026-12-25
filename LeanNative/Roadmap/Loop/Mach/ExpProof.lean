@@ -6,57 +6,59 @@ namespace LeanNative.Loop.Mach
 
 open LeanNative.Backend.TargetIR
 
-abbrev VSt := MSt VR
+variable {W : Nat}
+
+abbrev VSt (W : Nat) := MSt W VR
 
 /-- The register for a vector: each lane is extended by its sign, which changes only the lanes of a mask. -/
-def rep {n : Nat} {w : IntWidth} (a : Vector (BitVec w.bits) n) : BitVec 128 :=
-  vec (128 / n) fun i => (a.toArray.getD i 0).signExtend (128 / n)
+def rep {n : Nat} {w : IntWidth} (a : Vector (BitVec w.bits) n) : BitVec W :=
+  vec (W / n) fun i => (a.toArray.getD i 0).signExtend (W / n)
 
 /-- Registers hold the variables; words are zero-extended. -/
-structure Rel (lv : Lv) (env : Env) (s : VSt) : Prop where
+structure Rel (lv : Lv) (env : Env) (s : VSt W) : Prop where
   x : ∀ w i, w.bits ≤ 64 → s.x (nm lv w i) = (env.get (.int w, i)).setWidth 64
   v : ∀ n w i, s.v (.vec n w i) = rep (env.get (.vec n w, i))
 
-def execL (s : VSt) : List VInstr → VSt
+def execL (s : VSt W) : List VInstr → VSt W
   | [] => s
   | i :: is => execL (i.exec s) is
 
-theorem execL_append (is js : List VInstr) : ∀ s, execL s (is ++ js) = execL (execL s is) js := by
+theorem execL_append (is js : List VInstr) : ∀ s : VSt W, execL s (is ++ js) = execL (execL s is) js := by
   induction is with
   | nil => intro s; rfl
   | cons i is ih => intro s; exact ih _
 
-theorem Opd.eval_reg {R : Type} (s : MSt R) (r : R) : (Opd.reg r).eval s = s.x r := rfl
+theorem Opd.eval_reg {R : Type} (s : MSt W R) (r : R) : (Opd.reg r).eval s = s.x r := rfl
 
 theorem zext_i64 (x : BitVec IntWidth.i64.bits) : x.setWidth 64 = x := BitVec.setWidth_eq x
 
 /-- Code that only computes: it sets registers `tmp n` and later, and does not load. -/
 inductive Pure (n : Nat) : VInstr → Prop
-  | mk {k : Nat} {r : Rhs VR} (h : n ≤ k) (hr : ∀ rd wr s, r.Ok rd wr s) : Pure n (.set (.tmp k) r)
+  | mk {k : Nat} {r : Rhs VR} (h : n ≤ k) (hr : ∀ {W : Nat} rd wr (s : VSt W), r.Ok rd wr s) : Pure n (.set (.tmp k) r)
 
 theorem Pure.mono {n m : Nat} {i : VInstr} : Pure m i → n ≤ m → Pure n i
   | ⟨h, hr⟩, hn => ⟨Nat.le_trans hn h, hr⟩
 
 /-- The effect of such code. -/
-structure Tmp (n : Nat) (s t : VSt) : Prop where
+structure Tmp (n : Nat) (s t : VSt W) : Prop where
   x : ∀ r, (∀ k, n ≤ k → r ≠ .tmp k) → t.x r = s.x r
   v : t.v = s.v
   m : t.m = s.m
 
-theorem Tmp.refl (n : Nat) (s : VSt) : Tmp n s s := ⟨fun _ _ => rfl, rfl, rfl⟩
+theorem Tmp.refl (n : Nat) (s : VSt W) : Tmp n s s := ⟨fun _ _ => rfl, rfl, rfl⟩
 
-theorem Tmp.trans {n n' : Nat} {s t u : VSt} (h : Tmp n s t) (h' : Tmp n' t u) (hn : n ≤ n') :
+theorem Tmp.trans {n n' : Nat} {s t u : VSt W} (h : Tmp n s t) (h' : Tmp n' t u) (hn : n ≤ n') :
     Tmp n s u :=
   ⟨fun r hr => (h'.x r fun k hk => hr k (by omega)).trans (h.x r hr), h'.v.trans h.v, h'.m.trans h.m⟩
 
-theorem Tmp.mono {n n' : Nat} {s t : VSt} (h : Tmp n' s t) (hn : n ≤ n') : Tmp n s t :=
+theorem Tmp.mono {n n' : Nat} {s t : VSt W} (h : Tmp n' s t) (hn : n ≤ n') : Tmp n s t :=
   (Tmp.refl n s).trans h hn
 
-theorem Tmp.set (s : VSt) {n k : Nat} (h : n ≤ k) (v : BitVec 64) :
+theorem Tmp.set (s : VSt W) {n k : Nat} (h : n ≤ k) (v : BitVec 64) :
     Tmp n s { s with x := upd s.x (.tmp k) v } :=
   ⟨fun _ hr => upd_ne _ _ (hr k h), rfl, rfl⟩
 
-theorem pure_tmp {n : Nat} : ∀ (is : List VInstr) (s : VSt), (∀ i ∈ is, Pure n i) →
+theorem pure_tmp {n : Nat} : ∀ (is : List VInstr) (s : VSt W), (∀ i ∈ is, Pure n i) →
     Tmp n s (execL s is)
   | [], s, _ => .refl n s
   | i :: is, s, h => by
@@ -66,7 +68,7 @@ theorem pure_tmp {n : Nat} : ∀ (is : List VInstr) (s : VSt), (∀ i ∈ is, Pu
     obtain ⟨hk, _⟩ := h1
     exact Tmp.set s hk _
 
-theorem pure_runs {n : Nat} {rd wr : BitVec 64 → Prop} : ∀ (is : List VInstr) (s : VSt),
+theorem pure_runs {n : Nat} {rd wr : BitVec 64 → Prop} : ∀ (is : List VInstr) (s : VSt W),
     (∀ i ∈ is, Pure n i) → Runs rd wr (block is) s (execL s is)
   | [], _, _ => .skip
   | i :: is, s, h => by
@@ -75,21 +77,21 @@ theorem pure_runs {n : Nat} {rd wr : BitVec 64 → Prop} : ∀ (is : List VInstr
     obtain ⟨_, hr⟩ := h1
     exact hr _ _ _
 
-theorem Rel.tmp {lv : Lv} {env : Env} {n : Nat} {s t : VSt} (h : Rel lv env s) (ht : Tmp n s t) :
+theorem Rel.tmp {lv : Lv} {env : Env} {n : Nat} {s t : VSt W} (h : Rel lv env s) (ht : Tmp n s t) :
     Rel lv env t :=
   ⟨fun w i hw => (ht.x _ (by intro k _; simp [nm])).trans (h.x w i hw), fun n w i => by rw [ht.v, h.v]⟩
 
 /-- The operand uses no temporary, or one from `n` to `m - 1`. -/
 def Low (n m : Nat) (o : VOpd) : Prop := ∀ k, o = .reg (.tmp k) → n ≤ k ∧ k < m
 
-theorem Low.eval {l n m : Nat} {o : VOpd} {s t : VSt} (h : Low l n o) (ht : Tmp m s t) (hn : n ≤ m) :
+theorem Low.eval {l n m : Nat} {o : VOpd} {s t : VSt W} (h : Low l n o) (ht : Tmp m s t) (hn : n ≤ m) :
     o.eval t = o.eval s := by
   cases o with
   | imm v => rfl
   | reg r => exact ht.x r fun k hk e => absurd (h k (by rw [e])).2 (by omega)
 
 /-- The word a `Val` stands for. -/
-def Val.num (s : VSt) : Val → BitVec 64
+def Val.num (s : VSt W) : Val → BitVec 64
   | .opd o => o.eval s
   | .cond c => (BitVec.ofBool (c.eval s)).setWidth 64
 
@@ -97,12 +99,12 @@ def Val.Low (n : Nat) : Val → Prop
   | .opd o => Mach.Low n (n + 1) o
   | .cond c => Mach.Low n (n + 2) c.a ∧ Mach.Low n (n + 2) c.b
 
-theorem Val.rhs_eval (s : VSt) (v : Val) : v.rhs.eval s = v.num s := by cases v <;> rfl
+theorem Val.rhs_eval (s : VSt W) (v : Val) : v.rhs.eval s = v.num s := by cases v <;> rfl
 
-theorem Val.rhs_ok {rd wr : BitVec 64 → Prop} (s : VSt) (v : Val) : v.rhs.Ok rd wr s := by
+theorem Val.rhs_ok {rd wr : BitVec 64 → Prop} (s : VSt W) (v : Val) : v.rhs.Ok rd wr s := by
   cases v <;> trivial
 
-theorem Val.num_tmp {n m : Nat} {v : Val} {s t : VSt} (h : v.Low n) (ht : Tmp m s t)
+theorem Val.num_tmp {n m : Nat} {v : Val} {s t : VSt W} (h : v.Low n) (ht : Tmp m s t)
     (hn : n + 2 ≤ m) : v.num t = v.num s := by
   cases v with
   | opd o => exact Mach.Low.eval h ht (by omega)
@@ -110,15 +112,15 @@ theorem Val.num_tmp {n m : Nat} {v : Val} {s t : VSt} (h : v.Low n) (ht : Tmp m 
     simp only [num, Cond.eval, Mach.Low.eval h.1 ht hn, Mach.Low.eval h.2 ht hn]
 
 /-- What is known of the code `is` for the word `v`, with its value in `o`. -/
-structure Good (n : Nat) (s : VSt) (is : List VInstr) (val0 : VSt → BitVec 64) (v : BitVec 64) :
+structure Good (n : Nat) (s : VSt W) (is : List VInstr) (val0 : VSt W → BitVec 64) (v : BitVec 64) :
     Prop where
   pure : ∀ i ∈ is, Pure n i
   val : val0 (execL s is) = v
 
-theorem Good.tmp {n : Nat} {s : VSt} {is : List VInstr} {val0 : VSt → BitVec 64} {v : BitVec 64}
+theorem Good.tmp {n : Nat} {s : VSt W} {is : List VInstr} {val0 : VSt W → BitVec 64} {v : BitVec 64}
     (h : Good n s is val0 v) : Tmp n s (execL s is) := pure_tmp is s h.pure
 
-theorem toOpd_good {n : Nat} {s : VSt} {is : List VInstr} {v : Val} {x : BitVec 64}
+theorem toOpd_good {n : Nat} {s : VSt W} {is : List VInstr} {v : Val} {x : BitVec 64}
     (h : Good n s is v.num x) (hv : v.Low n) :
     Good n s (is ++ (v.toOpd n).1) (v.toOpd n).2.eval x ∧ Low n (n + 1) (v.toOpd n).2 := by
   cases v with
@@ -134,7 +136,7 @@ theorem toOpd_good {n : Nat} {s : VSt} {is : List VInstr} {v : Val} {x : BitVec 
       simpa [Val.toOpd, execL, Instr.exec, Opd.eval, Rhs.eval, Val.num] using h.val
     · intro k hk; simp only [Val.toOpd, Opd.reg.injEq, VR.tmp.injEq] at hk; omega
 
-theorem toCond_eval {s : VSt} {v : Val} {c : BitVec 1} (h : v.num s = c.setWidth 64) :
+theorem toCond_eval {s : VSt W} {v : Val} {c : BitVec 1} (h : v.num s = c.setWidth 64) :
     v.toCond.eval s = truth c := by
   cases v with
   | opd o =>
@@ -148,7 +150,7 @@ theorem toCond_eval {s : VSt} {v : Val} {c : BitVec 1} (h : v.num s = c.setWidth
 
 /-! ## One operation -/
 
-theorem norm_spec {w : IntWidth} (hw : w.bits ≤ 64) (s : VSt) (r : VR) :
+theorem norm_spec {w : IntWidth} (hw : w.bits ≤ 64) (s : VSt W) (r : VR) :
     execL s (norm w r) = { s with x := upd s.x r (((s.x r).setWidth w.bits).setWidth 64) } := by
   unfold norm
   split
@@ -203,7 +205,7 @@ theorem exact_eval {op : BinOp}
       BitVec.toNat_udiv, BitVec.toNat_umod]
 
 /-- The shift amount is that of the language, up to the reduction by 64 of the machine. -/
-theorem amount_spec {w : IntWidth} (hw : w.bits ≤ 64) {n : Nat} {o : VOpd} {s : VSt}
+theorem amount_spec {w : IntWidth} (hw : w.bits ≤ 64) {n : Nat} {o : VOpd} {s : VSt W}
     {b : BitVec w.bits} (ho : o.eval s = b.setWidth 64) (hl : Low n (n + 1) o) :
     (∀ i ∈ (amount w n o).1, Pure n i) ∧ Low n (n + 1) (amount w n o).2 ∧
       ((amount w n o).2.eval (execL s (amount w n o).1)).toNat % 64 = b.toNat % w.bits := by
@@ -273,7 +275,7 @@ theorem ext_eval {w : IntWidth} (hw : w.bits ≤ 64) (a : BitVec w.bits) :
     extend true w.bits (a.setWidth 64) = a.signExtend 64 := by
   simp [extend, BitVec.setWidth_setWidth_of_le _ hw]
 
-theorem compBin_spec (op : BinOp) {w : IntWidth} (hw : w.bits ≤ 64) {n : Nat} {a b : VOpd} {s : VSt}
+theorem compBin_spec (op : BinOp) {w : IntWidth} (hw : w.bits ≤ 64) {n : Nat} {a b : VOpd} {s : VSt W}
     {x y : BitVec w.bits} (ha : a.eval s = x.setWidth 64) (hb : b.eval s = y.setWidth 64)
     (la : Low n (n + 1) a) (lb : Low (n + 1) (n + 2) b) :
     Good n s (compBin op w a b n) (fun t => t.x (.tmp n)) ((op.eval x y).setWidth 64) := by
@@ -282,7 +284,7 @@ theorem compBin_spec (op : BinOp) {w : IntWidth} (hw : w.bits ≤ 64) {n : Nat} 
   have ha' := (Low.eval la ht (Nat.le_refl _)).trans ha
   have hp : ∀ i ∈ (amount w (n + 1) b).1, Pure n i := fun i hi => (p i hi).mono (by omega)
   have hn := norm_pure w n n (Nat.le_refl n)
-  have hs : ∀ r : Rhs VR, (∀ rd wr s, r.Ok rd wr s) → Pure n (.set (.tmp n) r) :=
+  have hs : ∀ r : Rhs VR, (∀ {W : Nat} rd wr (s : VSt W), r.Ok rd wr s) → Pure n (.set (.tmp n) r) :=
     fun _ h => ⟨Nat.le_refl n, h⟩
   have wrap := fun h => wrap_eval (op := op) h hw x y
   have exact' := fun h => exact_eval (op := op) h hw x y
@@ -369,7 +371,7 @@ theorem cmp_sext {w : IntWidth} (hw : w.bits ≤ 64) (op : CmpOp) (hs : signedCm
   cases op <;> simp only [signedCmp, Bool.false_eq_true] at hs <;>
     simp only [CmpOp.eval, BitVec.slt, BitVec.sle, BitVec.toInt_signExtend_of_le hw]
 
-theorem compCmp_spec (op : CmpOp) {w : IntWidth} (hw : w.bits ≤ 64) {n : Nat} {a b : VOpd} {s : VSt}
+theorem compCmp_spec (op : CmpOp) {w : IntWidth} (hw : w.bits ≤ 64) {n : Nat} {a b : VOpd} {s : VSt W}
     {x y : BitVec w.bits} (ha : a.eval s = x.setWidth 64) (hb : b.eval s = y.setWidth 64)
     (la : Low n (n + 1) a) (lb : Low (n + 1) (n + 2) b) :
     Good n s (compCmp op w a b n).1 (Val.cond (compCmp op w a b n).2).num
@@ -406,7 +408,7 @@ theorem compCmp_spec (op : CmpOp) {w : IntWidth} (hw : w.bits ≤ 64) {n : Nat} 
     · have := lb k hk; omega
 
 /-- Two pieces of code, the second with later temporaries. -/
-theorem Good.pair {n m : Nat} {s : VSt} {is js : List VInstr} {o p : VOpd} {x y : BitVec 64}
+theorem Good.pair {n m : Nat} {s : VSt W} {is js : List VInstr} {o p : VOpd} {x y : BitVec 64}
     (h : Good n s is o.eval x) (lo : Low n (n + 1) o) (hm : n + 1 ≤ m)
     (h' : Good m (execL s is) js p.eval y) :
     (∀ i ∈ is ++ js, Pure n i) ∧ o.eval (execL s (is ++ js)) = x ∧
@@ -419,7 +421,7 @@ theorem Good.pair {n m : Nat} {s : VSt} {is js : List VInstr} {o p : VOpd} {x y 
   · rw [execL_append, Low.eval lo h'.tmp hm, h.val]
   · rw [execL_append, h'.val]
 
-theorem Good.then {n : Nat} {s : VSt} {is js : List VInstr} {val0 : VSt → BitVec 64}
+theorem Good.then {n : Nat} {s : VSt W} {is js : List VInstr} {val0 : VSt W → BitVec 64}
     {v : BitVec 64} (hp : ∀ i ∈ is, Pure n i) (h : Good n (execL s is) js val0 v) :
     Good n s (is ++ js) val0 v := by
   refine ⟨?_, by rw [execL_append, h.val]⟩
@@ -446,7 +448,7 @@ theorem conv_down {n m : Nat} (hn : n ≤ 64) (hm : m ≤ n) (sg : Bool) (x : Bi
   · simp [BitVec.signExtend_eq_setWidth_of_le _ hm]
 
 theorem compExp_spec (lv : Lv) (env : Env) : {w : IntWidth} → (e : Exp w) → expSup e = true →
-    ∀ (n : Nat) (s : VSt), Rel lv env s →
+    ∀ (n : Nat) (s : VSt W), Rel lv env s →
       Good n s (compExp lv e n).1 (compExp lv e n).2.num ((e.eval env).setWidth 64) ∧
         (compExp lv e n).2.Low n
   | _, .lit v, _, _, _, _ => ⟨⟨by simp [compExp], rfl⟩, by simp [compExp, Val.Low, Low]⟩
@@ -504,7 +506,7 @@ theorem compExp_spec (lv : Lv) (env : Env) : {w : IntWidth} → (e : Exp w) → 
     have hw := expSup_fits a h1
     obtain ⟨ga, la⟩ := compExp_spec lv env a h1 n s hr
     obtain ⟨ga, la⟩ := toOpd_good ga la
-    have one : ∀ r : Rhs VR, (∀ rd wr s, r.Ok rd wr s) → Pure n (.set (.tmp n) r) :=
+    have one : ∀ r : Rhs VR, (∀ {W : Nat} rd wr (s : VSt W), r.Ok rd wr s) → Pure n (.set (.tmp n) r) :=
       fun _ h => ⟨Nat.le_refl n, h⟩
     simp only [compExp]
     split
@@ -550,7 +552,7 @@ theorem compExp_spec (lv : Lv) (env : Env) : {w : IntWidth} → (e : Exp w) → 
       rfl
 
 theorem compOpd_spec (lv : Lv) (env : Env) {w : IntWidth} (e : Exp w) (h : expSup e = true) (n : Nat)
-    (s : VSt) (hr : Rel lv env s) :
+    (s : VSt W) (hr : Rel lv env s) :
     Good n s (compOpd lv e n).1 (compOpd lv e n).2.eval ((e.eval env).setWidth 64) ∧
       Low n (n + 1) (compOpd lv e n).2 := by
   obtain ⟨g, l⟩ := compExp_spec lv env e h n s hr

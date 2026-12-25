@@ -51,7 +51,8 @@ theorem x_lanes (h : k = 32 ∨ k = 64) (u : Bool) (op : BitVec 5) (d n m : BitV
   · rcases h with rfl | rfl <;> decide
   · simp
 
-theorem mask_not (hk : 0 < k) (f : Nat → Bool) : ~~~vec k (fun i => mask k (f i)) = vec k fun i => mask k (!f i) := by
+theorem mask_not (hk : 0 < k) (f : Nat → Bool) :
+    ~~~(vec k (fun i => mask k (f i)) : BitVec 128) = vec k fun i => mask k (!f i) := by
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
   have := Nat.mod_lt j hk
@@ -307,7 +308,7 @@ theorem compress_goes {d c a : Nat} (hd : d < 16) (h : k = 32 ∨ k = 64) (hc : 
 
 /-! ## All operations -/
 
-theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt Nat} {d : Nat} {r : VRhs Nat} (hd : d < 16)
+theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : VRhs Nat} (hd : d < 16)
     (hr : okVR r = true) (hs : Sim t s) (hp : Perms rd wr s.mem) (ho : r.Ok rd wr t) :
     Goes wr [48 + d, 16, 17, 32, 33] (vset d r) s fun u => vg u (16 + d) = r.eval t := by
   have hK : 32 + (16 + d) ∈ [48 + d, 16, 17, 32, 33] := by simp; omega

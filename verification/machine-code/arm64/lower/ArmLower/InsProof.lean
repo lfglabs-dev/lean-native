@@ -13,7 +13,7 @@ open LeanNative.Loop hiding St
 
 variable {wr : BitVec 64 → Prop} {s : St}
 
-theorem rhs_goes {rd : BitVec 64 → Prop} {t : MSt Nat} {d : Nat} {r : Rhs Nat} (hd : d < 16)
+theorem rhs_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : Rhs Nat} (hd : d < 16)
     (hr : okR r = true) (hs : Sim t s) (hp : Perms rd wr s.mem) (ho : r.Ok rd wr t) :
     Goes wr [d, 16, 17, 32] (ins (.set d r)) s fun u => rg u d = r.eval t := by
   have hd' : d < 31 := by omega
@@ -84,7 +84,7 @@ theorem writable {rd : BitVec 64 → Prop} {u : St} {a : BitVec 64} {n : Nat} (h
   simp [this.2]
 
 /-- A store, after the code `is` that computes its operands. -/
-theorem store_str {t : MSt Nat} {u : St} {is : Arm} {i : Arm64.Instr} {m : Mem}
+theorem store_str {t : MSt 128 Nat} {u : St} {is : Arm} {i : Arm64.Instr} {m : Mem}
     {a : BitVec 64} {n w : Nat} (hs : Sim t s) (h1 : Str wr is s u)
     (h2 : Same [16, 17] s u) (hx : execInstPure i u = (u.setMem m).advancePC) (hk : Keep wr u.mem m)
     (hn : i ≠ .system false 0#16) (hm : m.read8 = wrN t.m a n w) :
@@ -98,7 +98,7 @@ theorem store_str {t : MSt Nat} {u : St} {is : Arm} {i : Arm64.Instr} {m : Mem}
   · exact (h2.vreg _ (by omega) (by simp; omega)).trans (hs.v n hn)
   · exact (h2.stay (by simp)).trans ⟨rfl, hk, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
 
-theorem ins_str {rd : BitVec 64 → Prop} {t : MSt Nat} {i : Mach.Instr Nat} (hi : okI i = true) (hs : Sim t s)
+theorem ins_str {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {i : Mach.Instr Nat} (hi : okI i = true) (hs : Sim t s)
     (hp : Perms rd wr s.mem) (ho : i.Ok rd wr t) :
     ∃ u, Str wr (ins i) s u ∧ Sim (i.exec t) u ∧ Stay wr s u := by
   cases i with
