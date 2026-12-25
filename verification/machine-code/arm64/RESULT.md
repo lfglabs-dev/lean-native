@@ -10,6 +10,10 @@ theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some 
     StepReaches prog (After k xs s) s
 ```
 
+## Bases
+`main` at d1234052 and the ARM model `mc/arm64-feasibility` at 854c2381. The numbers below were measured on the bases before
+(90761282 and a858af62); the merge changed no file of the lowering.
+
 ## What it adds to the shared LLVM evaluator
 One LLVM intrinsic, `llvm.experimental.vector.compress`, in three shapes: `.v16i32`, `.v4i32`, `.v2i64`. They are three new cases
 of `intrinsicResult` in `LeanNative/Backend/LLVMAst/Eval.lean`, with the helpers `laneWords` and `compressResult` (25 lines;
@@ -47,7 +51,5 @@ evaluator for GPU workgroups, also uses `intrinsicResult` and so knows the three
   (`-O0`, `-O2`, `-O3`) and with LLVM 19.1.7 for x86-64 and, under qemu, aarch64. LLVM 18 does not know the intrinsic: linking fails.
 
 ## Commands
-    git fetch origin mc/arm64-feasibility          # in a clone of lean-native; has a858af62
-    git fetch <path>/arm64-v2.bundle mc/arm64-compress:compress-v2
-    git checkout compress-v2; cd verification/machine-code/arm64/lower; lake build
+    git fetch origin mc/arm64-compress; git checkout FETCH_HEAD; cd verification/machine-code/arm64/lower; lake build
     QEMU=<qemu-aarch64> test/run.sh 1 300; lake env lean --run test/Tamper.lean
