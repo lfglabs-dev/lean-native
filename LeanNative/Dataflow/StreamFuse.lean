@@ -25,10 +25,10 @@ independent of the arithmetic tactics used to discharge bounds in Nat.fold. -/
 def foldWords (n : Nat) (f : UInt64 → Nat → UInt64) (z : UInt64) : UInt64 :=
   (List.range n).foldl f z
 
-private def foldWordsImpl (n : Nat) (f : UInt64 → Nat → UInt64) (z : UInt64) : UInt64 :=
+def foldWordsImpl (n : Nat) (f : UInt64 → Nat → UInt64) (z : UInt64) : UInt64 :=
   n.fold (fun i _ a => f a i) z
 
-@[csimp] private theorem foldWords_impl : foldWords = foldWordsImpl := by
+@[csimp] theorem foldWords_impl : foldWords = foldWordsImpl := by
   funext n f z
   unfold foldWords foldWordsImpl
   induction n with

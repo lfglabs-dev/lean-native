@@ -43,7 +43,8 @@ word accesses (`unalignedWord_rejected`), and mutated instructions
 (`chiMutant_rejected`). All 45 theorems in `RV32MappedPermissions`,
 `RV32Anf`..`RV32SymEval`, and `RV32AnfTests` are registered in
 `LeanNative/Proofs/AxiomAudit.lean` (`{propext, Quot.sound}`, plus the `Classical.choice` that
-Lean 4.37's own well-founded recursion uses). In the
+Lean 4.37's own well-founded recursion uses, except for the three listed in
+`choiceFreeWriteRoots`). In the
 signer checkout, `python3 -B scripts/check_checked_permute.py` uses `scanSym`
 and `loaded_scanSym` to verify all 24 rounds (`494,488` steps) of linked
 `l_LeanKey_Fast_permute` (`0x1003a..0x10ec2` and `.rodata` `0x1a59c..0x1a650`)

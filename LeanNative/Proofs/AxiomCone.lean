@@ -121,7 +121,8 @@ def screenChoice (ci : ConstantInfo) : Option String :=
 through well-founded recursion, which uses `Classical.choice`; a statement that mentions them depends on it.
 The RV32 roots may depend on it that way only. The walk enters the toolchain's own constants too, so a root
 that reaches choice through `Classical.em` or `Exists.choose` is reported like one that names it. A root may
-use well-founded recursion itself; under Lean 4.36 that needed no axiom. -/
+use well-founded recursion itself; under Lean 4.36 that needed no axiom. Unfolding lemmas such as
+`WellFounded.fix_eq` name choice elsewhere (`WellFounded.fixGraph_fixF`) and are reported. -/
 def auditClassicalUse (env : Environment) (roots : List Name) : List (Name × String) :=
   coneViolationsWithin (fun _ => false) env screenChoice 1000000 roots {} []
 
