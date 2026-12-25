@@ -17,12 +17,20 @@ theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some 
 ## What it adds to the shared LLVM evaluator
 One LLVM intrinsic, `llvm.experimental.vector.compress`, in three shapes: `.v16i32`, `.v4i32`, `.v2i64`. They are three new cases
 of `intrinsicResult` in `LeanNative/Backend/LLVMAst/Eval.lean`, with the helpers `laneWords` and `compressResult` (25 lines;
-nothing else in the file changes). The model gives a result only if no lane of the three operands is poison and the
+nothing else in that file changes). The model gives a result only if no lane of the three operands is poison and the
 third operand (passthru) is all zeros; any other call has no result there and stays an unmodelled call. `wgRunCall`, the
 evaluator for GPU workgroups, also uses `intrinsicResult` and so knows the three names too.
 
+`undef` operands: until now the evaluator read a typed `undef` as zeros, so a call with an `undef` mask had a definite result,
+which LLVM does not promise. `LLVMVal.undefOf` (`Syntax.lean`) now gives poison in every scalar, for all instructions, also
+if the `undef` reaches the call through a register. `Tests/Wave2CoreSimdTests.lean` checks this in both evaluators.
+
+**Limit.** The LLVM theorems are about this evaluator. They do not cover `llc`, which LLVM uses to turn the text into machine
+code. `llc` has a known fault here: it miscompiles this intrinsic on ARM with SVE (llvm-project #256225). The ARM64 theorems do not depend
+on it, because their bytes do not come from `llc`.
+
 ## Files changed outside the ARM64 part (`Loop/Mach/`, `verification/machine-code/arm64/`)
-- `LeanNative/Backend/LLVMAst/Eval.lean`, and its copy in `verification/lean-mlir-bridge/`: the cases above.
+- `LeanNative/Backend/LLVMAst/{Eval,Syntax}.lean`, and their copies in `verification/lean-mlir-bridge/`: the cases above and `undef`.
 - `LeanNative/Proofs/Par/LL/{Model,Calc}.lean`: the list of names that the evaluator handles itself gets the three names.
 - `LeanNative/Roadmap/Loop/`: `Lang` (constructor, meaning, `check` allows the three shapes, three reserved names), `Lower` (the
   call; `lowerModule` declares the intrinsic if it is called), `ExprProof` (`RunCall` is now a handler that gives intrinsics
@@ -43,7 +51,7 @@ evaluator for GPU workgroups, also uses `intrinsicResult` and so knows the three
   `Tests`, `Roadmap` and the AMDGPU, Metal, CUDA, TPU and SPIR-V libraries build too. `leanchecker` on 25 modules: 99 s, 9.6 GiB.
 - Axioms of the theorems named here: `propext`, `Classical.choice`, `Quot.sound`.
 - Code size: 348 bytes (u32) and 340 (u64); NEON 692 and 476. Speed was not measured. Nothing ran on real hardware.
-- Lines: 3282 in `Loop/Mach`, 3380 in `lower/ArmLower`, 418 in `lower/test`.
+- Lines: 3280 in `Loop/Mach`, 3380 in `lower/ArmLower`, 418 in `lower/test`.
 - qemu against `K.denote`, `test/run.sh 505 5000`: 18656 cases at each of 4 SVE vector lengths (16, 32, 64, 256 bytes), 0 failures;
   444 of the 5000 random programs are refused. The harness reports all 3 planted faults.
 - Changed bytes, `test/Tamper.lean`: 725220 changes in 11 programs, 0 accepted.
