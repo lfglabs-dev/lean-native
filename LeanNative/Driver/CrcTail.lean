@@ -63,7 +63,8 @@ theorem byte_eq (b : ByteArray) (i : Nat) (s : St) (hi : i < b.size) (hb : b.siz
       simp [St.need,show i+1 ≤ b.size by omega]
     have val : BitVec.ofNat 8 (readLE b i 1) = (get b i).toBitVec := by
       simp [readLE,getB,get,hi]
-    exact congr (congrArg (fun r : St => fun a : BitVec 8 => r.setVar (.int .i8,3) a) hz) val
+    have both := congr (congrArg (fun r : St => fun a : BitVec 8 => r.setVar (.int .i8,3) a) hz) val
+    exact both
   have inj (r : St) : (Stmt.set .i64 2 (.bin .xor (q 2) (.conv false .i64 (.var (w := .i8) 3)))).exec (inp b) r = inject r := by
     simp only [Stmt.exec,Exp.eval,BinOp.eval,ex_q]; rfl
   unfold byteRound tailByte; rw [Stmt.exec,hl,Stmt.exec,inj,inner_eq _ _ _ (by decide)]

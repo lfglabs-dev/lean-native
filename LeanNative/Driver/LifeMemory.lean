@@ -48,7 +48,7 @@ def loadV (b : ByteArray) (i : Nat) : Vector W 8 := Vector.ofFn fun j => rd .i64
 theorem vload_exec {s : St} {src : Src} {j i : Nat} {addr : Q} {inp : Nat → ByteArray}
     (ha : EvN s.vars addr (i*8)) (h : i+8 ≤ (src.get inp s).size/8) :
     (Stmt.vload 8 .i64 j src addr).exec inp s = s.setVar (.vec 8 .i64,j) (loadV (src.get inp s) i) := by
-  unfold EvN at ha; rw [Stmt.exec,ha,need_true]
+  unfold EvN at ha; rw [Stmt.exec,ha]; dsimp only; rw [need_true]
   · have eq : (Vector.ofFn fun k : Fin 8 => BitVec.ofNat 64 (readLE (src.get inp s) (i*8+k.val*8) 8)) =
         loadV (src.get inp s) i := by
       unfold loadV; apply congrArg; funext k; unfold rd; rw [Nat.add_mul]; rfl

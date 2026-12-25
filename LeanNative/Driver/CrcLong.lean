@@ -238,7 +238,7 @@ theorem steps_for (b : ByteArray) (hb : b.size < 2^63) (m n : Nat) (s : St) (g :
     simp [St.need,show n+1024*m+1024 ≤ 2^64 by omega]
   have g' : Groups b n (s.need (decide (1024 ≠ 0 ∧ n+1024*m+1024 ≤ 2^64))) := by rw [hz]; exact g
   have t : trip n (n+1024*m) 1024 = m := by simp [trip]; omega
-  rw [t]
+  dsimp only; rw [t]
   exact groups_put (steps_ok b hb _ m n _ g' rfl hm).1 1 (by decide) _
 
 theorem block_ok (b : ByteArray) (n : Nat) (s : St) (h : Inv b n s) (h5 : scalar s 5 = BitVec.ofNat 64 n)
@@ -284,7 +284,7 @@ theorem blocks_for (b : ByteArray) (body : Stmt) (l m : Nat) (hl : 0 < l) (hl' :
     unfold trip
     rw [ite_eq_right (by omega),show 256+l*m-256+l-1 = (l-1)+l*m by omega,Nat.add_mul_div_left _ _ hl,
       Nat.div_eq_of_lt (by omega),Nat.zero_add]
-  rw [t]
+  dsimp only; rw [t]
   exact inv_put5 (blocks_ok b body l step m 256 _ h' hm) _
 
 def middle (b : ByteArray) := b.size - (b.size-256)%1048320

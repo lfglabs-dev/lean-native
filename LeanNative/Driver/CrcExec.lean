@@ -10,7 +10,7 @@ def emit (s : St) (j : Nat) (x : Vec) := s.setVar (.vec 8 .i64,j) x
 def readV (b : ByteArray) (s : St) (j o : Nat) := emit (s.need (decide (o+64 ≤ b.size))) j (loadVec b o)
 theorem ex_load (b : ByteArray) (s : St) (j : Nat) (o : Q) :
     (load j o).exec (inp b) s = readV b s j (o.eval s.vars).toNat := by
-  unfold load; rw [Stmt.exec,show laneOk 8 .i64 = true by decide,Bool.and_true]; rfl
+  unfold load; rw [Stmt.exec]; dsimp only; rw [show laneOk 8 .i64 = true by decide,Bool.and_true]; rfl
 theorem ex_fold (s : St) (d : Nat) (x y : V) :
     (foldV d x y).eval s.vars = foldVec d (x.eval s.vars) (y.eval s.vars) := by
   simp only [foldV,VExp.eval,spl,c,Exp.eval]; rfl
