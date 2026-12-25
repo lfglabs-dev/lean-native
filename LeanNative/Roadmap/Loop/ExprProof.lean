@@ -58,8 +58,11 @@ theorem typed_lanes (st : ExecState) (w : IntWidth) (v : BitVec w.bits) (k : Nat
   induction k with
   | zero => rfl
   | succ k ih =>
-    simp only [constLanes, evalOperand, evalTypedOperand] at ih ⊢
-    rw [ih]
+    cases k with
+    | zero => rfl
+    | succ k =>
+      simp only [constLanes, evalOperand, evalTypedOperand, ite_true] at ih ⊢
+      rw [ih]
 
 theorem Op.eval {n : Nat} {o : Operand} (h : Op n o) {st st' : ExecState} (hf : Frame n st st') :
     evalOperand st' o = evalOperand st o := by
