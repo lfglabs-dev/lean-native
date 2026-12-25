@@ -305,6 +305,17 @@ class ContinuityTests(unittest.TestCase):
                     bad = {**sources, rel: f'{line}\n{sources[rel]}'}
                     with self.subTest(file=rel, line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
                         report.check_trusted_files(text, bad)
+        # Files in hidden folders are read too.
+        with tempfile.TemporaryDirectory() as tmp, patch.object(report, 'ROOT', Path(tmp)):
+            rel = '.github/é/Check.lean'
+            (Path(tmp) / rel).parent.mkdir(parents=True)
+            (Path(tmp) / rel).write_text('import LeanNative.Tests.AxiomConeTests\n', encoding='utf-8')
+            report.git('init', '-q')
+            report.git('add', '.')
+            hidden = report.lean_sources()
+        self.assertEqual(list(hidden), [rel])
+        with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+            report.check_trusted_files(text, {**sources, **hidden})
         bad = {**sources, 'LeanNative.lean': f'import G10Pool\n{sources["LeanNative.lean"]}'}
         with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
             report.check_trusted_files(text, bad)

@@ -630,15 +630,9 @@ def check_trusted_files(text, sources):
 
 
 def lean_sources():
-    """Every Lean file of the repository, whatever library or package it belongs to."""
-    sources = {}
-    for folder, dirs, files in os.walk(ROOT):
-        dirs[:] = [d for d in dirs if not d.startswith('.')]
-        for name in files:
-            if name.endswith('.lean'):
-                path = Path(folder, name)
-                sources[path.relative_to(ROOT).as_posix()] = path.read_text(encoding='utf-8')
-    return sources
+    """Every Lean file that git tracks, in any folder, whatever library or package it belongs to."""
+    paths = [os.fsdecode(path) for path in git('ls-files', '-z').split(b'\0')]
+    return {path: (ROOT / path).read_text(encoding='utf-8') for path in paths if path.endswith('.lean')}
 
 
 def validate(data):
