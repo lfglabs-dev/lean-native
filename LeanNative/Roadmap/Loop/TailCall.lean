@@ -16,7 +16,7 @@ theorem tail_call {M : LLVMModule} {O : Oracle} {k f : Nat} {fn : LLVMFn} {st s 
       handBack st dst res = runCallWith M k st (some dst) .ccc ptrTy g args O := by
   refine ⟨_, rfl, ?_⟩
   have e : ∀ rc : RunCall, execInstrsBy rc s' [.call (some x) ptrTy g ops] =
-      match rc s' (some x) .ccc ptrTy g (ops.map (fun a => evalTypedOperand s' a.1 a.2)) with
+      match rc.1 s' (some x) .ccc ptrTy g (ops.map (fun a => evalTypedOperand s' a.1 a.2)) with
       | .inl o => .inl o
       | .inr t => .inr t := fun rc => by
     simp only [execInstrsBy, stepInstrBy, show (ptrTy == pclTy) = false from rfl, show (ptrTy == cmpTy) = false from rfl, Bool.and_false, Bool.false_and,

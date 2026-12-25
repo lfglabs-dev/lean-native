@@ -108,7 +108,7 @@ theorem block_quiet {fn : LLVMFn} (h : quietFn fn = true) (rc rc' : RunCall) :
 
 /-- The handler of calls in a function of `M` called with fuel `f + 1`. -/
 abbrev RC (M : LLVMModule) (O : Oracle) (f : Nat) : RunCall :=
-  fun s d c r g a => runCallWith M f s d c r g a O
+  ⟨fun s d c r g a => runCallWith M f s d c r g a O, runCallWith_intrinsic M f O⟩
 
 /-- The code `is` leads from `st` to `st'`, for all large fuels. -/
 def Steps (M : LLVMModule) (O : Oracle) (st : ExecState) (is : List LLVMInstr) (st' : ExecState) :
@@ -136,13 +136,13 @@ theorem Steps.append {a b : List LLVMInstr} {s t u : ExecState} (h : Steps M O s
     rw [execInstrs_append _ _ _ _ _ (h f (by omega))]; exact h' f (by omega)⟩
 
 theorem Steps.of_all {is : List LLVMInstr} {s t : ExecState}
-    (h : ∀ rc, execInstrsBy rc s is = .inr t) : Steps M O s is t := ⟨0, fun _ _ => h _⟩
+    (h : ∀ rc : RunCall, execInstrsBy rc s is = .inr t) : Steps M O s is t := ⟨0, fun _ _ => h _⟩
 
-theorem Steps.one {i : LLVMInstr} {s t : ExecState} (h : ∀ rc, stepInstrBy rc s i = .inr t) :
+theorem Steps.one {i : LLVMInstr} {s t : ExecState} (h : ∀ rc : RunCall, stepInstrBy rc s i = .inr t) :
     Steps M O s [i] t := .of_all fun rc => by simp only [execInstrsBy, h]
 
 theorem Steps.cons {i : LLVMInstr} {r : List LLVMInstr} {s t u : ExecState}
-    (h : ∀ rc, stepInstrBy rc s i = .inr t) (h' : Steps M O t r u) : Steps M O s (i :: r) u :=
+    (h : ∀ rc : RunCall, stepInstrBy rc s i = .inr t) (h' : Steps M O t r u) : Steps M O s (i :: r) u :=
   (Steps.one h).append h'
 
 theorem Steps.call {st st' : ExecState} {dst : Option RegName} {ty : LLVMType} {g : GlobalSym}
@@ -209,7 +209,7 @@ theorem Calls.void {g : GlobalSym} {st : ExecState} {ty : LLVMType}
 
 theorem Ends.ret {fn : LLVMFn} {st st' : ExecState} {b : LLVMBlock} {rv : Option LLVMVal}
     (hp : b.phis = []) (h : Steps M O st b.body st')
-    (ht : ∀ rc f, stepTerm rc fn f b.label b.term st' = .returned rv st'.mem) :
+    (ht : ∀ (rc : RunCall) f, stepTerm rc fn f b.label b.term st' = .returned rv st'.mem) :
     Ends M O fn st b (.returned rv st'.mem) := by
   obtain ⟨F, h⟩ := h
   obtain ⟨l, ph, body, t⟩ := b

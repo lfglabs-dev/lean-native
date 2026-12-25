@@ -25,8 +25,8 @@ attribute [local reducible] IntWidth.bits
 theorem range16 : List.range 16 = (List.finRange 16).map fun i => i.val := by decide
 
 theorem keptLanes_eq (g : Nat → Bool) (f : Nat → W32) :
-    keptLanes (B16 g) (L16 f) = ((List.range 16).filter g).map f := by
-  rw [range16]; unfold keptLanes
+    Backend.LLVMAst.keptLanes (B16 g) (L16 f) = ((List.range 16).filter g).map f := by
+  rw [range16]; unfold Backend.LLVMAst.keptLanes
   generalize List.finRange 16 = l
   have hb (i : Fin 16) : ((B16 g)[i] == 1#1) = g i := by
     rw [show (B16 g)[i] = BitVec.ofBool (g i) from Vector.getElem_ofFn _]; cases g i <;> rfl
@@ -92,7 +92,7 @@ theorem pack16_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {P J : Nat} (h
   rw [← e2]
   have v2 : (u 0).eval s2.vars = L16 f := by rw [e2]; exact (setVar_ne _ _ (by decide)).trans v1
   have m2 : mk0.eval s2.vars = B16 g := by rw [e2]; exact setVar_same _ _ _
-  have r2 : (Stmt.vset 16 .i32 1 (.compress mk0 (u 0))).exec inp s2 =
+  have r2 : (Stmt.vset 16 .i32 1 (.compress16 mk0 (u 0))).exec inp s2 =
       s2.setVar (.vec 16 .i32, 1) (L16 fun i => l.getD i 0) :=
     congrArg (s2.setVar _) ((congr (congrArg compress m2) v2).trans ((compress_eq g f).trans (by rw [hl])))
   rw [r2]

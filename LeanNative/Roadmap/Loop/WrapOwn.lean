@@ -62,7 +62,7 @@ theorem ownTest_eval {env : Env} {n : Nat} (hn : n < 2 ^ 64) (he : env.get (.i64
 
 /-- The state after the entry block. -/
 structure Asked (st s s' : ExecState) (a b p : Ptr) (n : Nat) : Prop where
-  run : ∀ rc, execInstrsBy rc s Owned.entry.body = .inr s'
+  run : ∀ rc : RunCall, execInstrsBy rc s Owned.entry.body = .inr s'
   mem : s'.mem = st.mem
   globals : s'.globals = st.globals
   key : evalOperand s' (reg 0) = .ptr a
@@ -322,11 +322,11 @@ theorem own_fast {A : Allocator} (R : Runtime A) (Q : Asks A R.refs) {v : Owned}
     have nn : 5 ≤ ownN := Nat.le_trans le (Nat.le_add_right _ 2)
     have lowu : ∀ {j w}, j < 5 → evalOperand s' (reg j) = w → evalOperand u (reg j) = w :=
       fun hj h => past (past (past (low hj h) (by omega)) (by omega)) (by omega)
-    have g1 : ∀ rc, stepInstrBy rc t' (gep ownN (reg 0) (c64 24)) = .inr u1 :=
+    have g1 : ∀ rc : RunCall, stepInstrBy rc t' (gep ownN (reg 0) (c64 24)) = .inr u1 :=
       fun rc => gep_const rc t' _ (by decide) (low (by decide) hE.key)
-    have g2 : ∀ rc, stepInstrBy rc u1 (gep (ownN + 1) (reg 1) (c64 24)) = .inr u2 :=
+    have g2 : ∀ rc : RunCall, stepInstrBy rc u1 (gep (ownN + 1) (reg 1) (c64 24)) = .inr u2 :=
       fun rc => gep_const rc u1 _ (by decide) (past (low (by decide) hE.nonce) (by omega))
-    have g3 : ∀ rc, stepInstrBy rc u2 (gep (ownN + 2) (reg 2) (c64 24)) = .inr u :=
+    have g3 : ∀ rc : RunCall, stepInstrBy rc u2 (gep (ownN + 2) (reg 2) (c64 24)) = .inr u :=
       fun rc => gep_const rc u2 _ (by decide) (past (past (low (by decide) hE.msg) (by omega)) (by omega))
     have e0 : evalOperand u (reg ownN) = .ptr (offset a 24) :=
       past (past (eval_reg_bind _ _ _) (by omega)) (by omega)

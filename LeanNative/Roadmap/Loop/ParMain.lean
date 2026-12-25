@@ -189,7 +189,7 @@ theorem fold_ok (hL : Linked M P W) {n c b : Nat} {m : ByteMem} {st : ExecState}
     rw [hz'] at F2 F4
     let s1 := bindReg st (rn b) (.ptr (BitVec.ofNat 64 (c + P.argsAt W W)))
     have q1 : Frame b st s1 := .bind _ _ (Nat.le_refl _)
-    have hstep : ∀ rc, stepInstrBy rc st (gep b ctl (k64 (P.sumAt W 0))) = .inr s1 := fun rc =>
+    have hstep : ∀ rc : RunCall, stepInstrBy rc st (gep b ctl (k64 (P.sumAt W 0))) = .inr s1 := fun rc =>
       gep_k64 rc st b he1 (show P.argsAt W W < 2 ^ 63 by omega) (by omega)
     refine ⟨back s1 (some (rn (b + 1))) ptrTy (some (.ptr p)) m', B', ?_, ?_, F1, f2, ?_, F3, F4, F5⟩
     · refine Steps.cons hstep (Steps.call ?_ (f3 A.oracle s1 (some (rn (b + 1))) rfl hg))

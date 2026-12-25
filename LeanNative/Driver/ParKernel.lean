@@ -31,7 +31,8 @@ def buildKernels (m : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
     (plans : List Algorithm.Plan) (trees : List TreeRule.Plan) (useRules : Bool) (arch : TargetArch) (optFlag outBin : String) : IO (Except String String) := do
   if plans.all (·.2.workers < 2) then return .error "no kernel with an accepted theorem about threads"
   let some r := emitPlan m arch plans stockC trees | return .error "module"
-  let { text, notes, placed, threads } := r
+  let { text, notes, placed, threads, arm } := r
+  if !arm.isEmpty then return .error "ARM64 bytes"
   let needed := plans.filter fun p => Wrapped.isProved p.2 && (useRules || p.2.workers > 1)
   let walksOk := !useRules || trees.all (placed.contains ·.sym)
   if threads.isEmpty || !walksOk || !needed.all (placed.contains ·.1) then return .error s!"module: {"; ".intercalate notes}"

@@ -95,10 +95,10 @@ theorem quiet_word {k : K} (hq : quietWord k = true) {M : LLVMModule}
     have h : some s = some { s with mem := m } := h1.symm.trans this
     exact congrArg ExecState.mem (Option.some.inj h)
   have hmem : entry ∈ (lower k).blocks := h4 ▸ List.mem_cons_self ..
-  let rc0 : RunCall := fun s d _ t g a => extCall idle.oracle s d t g a
-  have h6 : ∀ rc f, F ≤ f → execBlockBy rc (lower k) f s entry = .returned (some (.bits .i64 x)) m' :=
+  let rc0 : RunCall := .of fun s d _ t g a => extCall idle.oracle s d t g a
+  have h6 : ∀ (rc : RunCall) f, F ≤ f → execBlockBy rc (lower k) f s entry = .returned (some (.bits .i64 x)) m' :=
     fun rc f hf => ((block_quiet hqf rc rc0 f s entry hmem).1).trans
-      (h5 f hf rc0 fun _ _ _ _ _ _ _ => rfl)
+      (h5 f hf rc0 (callOk_of _))
   have hn : reserved.contains k.name = false := by
     simp only [K.check, Bool.and_eq_true, Bool.not_eq_true'] at hc; exact hc.1.2
   refine ⟨x, m', hx, h2', ?_, h2, fun O st d e1 e2 => ?_⟩

@@ -22,6 +22,7 @@ import LeanNative.Dataflow.Extract
 import LeanNative.Dataflow.Lower
 import LeanNative.Driver.Algorithm
 import LeanNative.Driver.LoopABI
+import LeanNative.Driver.ArmKernel
 
 /-!
 # Native & Hybrid Object-Linking Executable Builder (`LeanNative.Driver.BuildExe`)
@@ -815,12 +816,14 @@ private def unusedSym (used : Std.HashSet String) (base : String) : String := Id
   return base
 
 /-- What `emitPlan` made: the module as text, what was done with each plan that has a proved wrapper, and the
-functions that got one. `threads`: the functions that use threads, with stage and number. -/
+functions that got one. `threads`: the functions that use threads, with stage and number. `arm`: the kernels that `text` only
+declares; the executable needs their ARM64 bytes. -/
 structure Emitted where
   text : String
   notes : List String
   placed : List String
   threads : List (String × Loop.Threaded × Nat) := []
+  arm : List ArmKernel.Filter := []
 
 /-- The module with the kernels of `plans`, as text, and what was done with the plans that have a proved wrapper
 (`Wrapped.lean`): `wrap d` if all checks pass, otherwise the original function. If the module as a whole fails a
@@ -837,6 +840,7 @@ partial def emitPlan (m : LNIR0.Module) (arch : TargetArch) (plans : List Algori
   let mut placed := []
   let mut notes := []
   let mut threads := []
+  let mut arm := []
   -- for example a function with a C name of its own, or one that stayed in the C part
   let (plans, absent) := plans.partition fun p => m.decls.any (·.name == p.1) && ll.fns.any (·.name == p.1)
   notes := absent.map fun p => s!"{p.1}: original function kept, not a native function of the module"
@@ -848,6 +852,10 @@ partial def emitPlan (m : LNIR0.Module) (arch : TargetArch) (plans : List Algori
     if k.abi == .stream then guard ((d.params.take 2).all (·.borrow))
     let old := unusedSym used ("e2_fallback_" ++ sym)
     if let some q := Wrapped.proved? k then
+      let code := if k.arm then k.filter.bind (ArmKernel.filter? q.kernel.name) else none
+      if k.arm && !(arch == .arm64 && code.any fun c => !c.names.any used.contains) then
+        notes := s!"{sym}: original function kept, no ARM64 bytes for {q.kernel.name}" :: notes
+        continue
       let shared := programs.any fun p : Loop.K => Loop.lower p == Loop.lower q.kernel
       let next := if shared then [] else q.kernels
       let others := { ll with fns := (next ++ programs).map Loop.lower ++ wrappers ++ fns.filter (·.name != sym) }
@@ -858,7 +866,8 @@ partial def emitPlan (m : LNIR0.Module) (arch : TargetArch) (plans : List Algori
           else Wrapped.wrapper? q fn old owned (d.params.map (·.borrow)) (unusedSym (used.insert old)) arch others workers with
       | .error why => notes := s!"{sym}: original function kept, {why}" :: notes
       | .ok w =>
-        used := used.insertMany (old :: (next.map (·.name) ++ w.fns.map (·.name)))
+        used := used.insertMany (old :: (next.map (·.name) ++ w.fns.map (·.name) ++ code.toList.flatMap (·.names)))
+        arm := code.toList ++ arm
         programs := next ++ programs
         wrappers := w.fns ++ wrappers
         placed := (sym, w, q.kernel) :: placed
@@ -900,7 +909,9 @@ partial def emitPlan (m : LNIR0.Module) (arch : TargetArch) (plans : List Algori
       return { r with notes := ["all original functions kept, Desc.placed or printer round trip"] }
   guard (kernels.all fun f => out.fns.find? (·.name == f.name) == some f)
   guard (!out.fns.any fun f => f.name == "calloc" || f.name == "free")
-  return { text := Backend.LLVMAst.PP.ppModule out, notes, placed := placed.map (·.1) ++ walks.map (·.top), threads }
+  -- The theorem about the wrapper is about `out`, with the kernel as a function of the module.
+  let text := Backend.LLVMAst.PP.ppModule (if arm.isEmpty then out else ArmKernel.declared arm out)
+  return { text, notes, placed := placed.map (·.1) ++ walks.map (·.top), threads, arm }
 
 /-- Pick an available C/LLVM compiler (`clang` preferred for `.ll` and ThinLTO; bundled toolchain `clang` checked first). -/
 def resolveClangBin (sysroot : System.FilePath) : IO String := do
@@ -1009,17 +1020,21 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
           let ctx ← read
           let sysroot ← resolveLeanSysroot
           let rules (useFilters : Bool) := RuleEngine.run clean ctx.fileName ctx.fileMap sysroot takenNames useFilters
-          -- The filter kernel uses `llvm.experimental.vector.compress`. Clang translates it wrongly for SVE, so filters
-          -- are taken only where it is the AVX-512 instruction; elsewhere the user's own code stays.
+          -- The filter kernel uses `llvm.experimental.vector.compress`. Clang translates it wrongly for SVE, so clang gets
+          -- it only where it is the AVX-512 instruction. On ARM64 Linux the executable gets the bytes of our own compiler
+          -- (`ArmKernel.lean`); if that refuses, and on other processors, the user's own code stays.
+          let arm := arch == .arm64
           let compress ← if arch == .x86_64 then targetHas ["AVX512F"] else pure false
-          let mut env ← rules (base.isSome && compress)
+          let mut env ← rules (base.isSome && (compress || arm))
           let mut filters : List Algorithm.Plan := []
           -- The rules proved that the user's function calls a function they made for the filter; the kernel gets a theorem
           -- about that function.
           for (n, p) in ← RuleEngine.filterFns.get do
-            let plan := Wrapped.filterPlan filters.length p
+            let plan := Wrapped.filterPlan filters.length p arm
             let sym := n.mangle "l_"
-            if let some q := Wrapped.proved? plan then
+            let code := !arm || (ArmKernel.filter? plan.kernel.name p).isSome
+            if !code then IO.eprintln s!"[arm64] {n}: the proved compiler has no bytes for this filter"
+            if let some q := if code then Wrapped.proved? plan else none then
               if ← Wrapped.certified env q n sym then
                 filters := filters ++ [(sym, plan)]
                 IO.eprintln s!"[route] {n}: R, then K, proved kernel {plan.kernel.name}"
@@ -1170,7 +1185,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
     (preEmittedLLVM? : Option String := none)
-    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) (irFlags : Array String := #[]) :
+    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) (irFlags : Array String := #[])
+    (arm : List ArmKernel.Filter := []) :
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
@@ -1342,6 +1358,18 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         if receipt.mode == .lnir then #[mainObj, lnirObj] ++ rtExtraLinkObjs
         else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockObj]
 
+    -- Our bytes in an object of their own, and the only code that calls them, without link-time optimisation: `check`
+    -- compares these calls with the finished file.
+    let dispatchObj := workDir / "arm64_dispatch.o"
+    if !arm.isEmpty then
+      let some text := ArmKernel.dispatcher arch arm | throw <| IO.userError "[arm64] dispatcher"
+      IO.FS.writeFile (workDir / "arm64_dispatch.ll") text
+      let _ ← runCheckedCmd clangBin #["-c", optFlag, "-fPIC", "-x", "ir", (workDir / "arm64_dispatch.ll").toString,
+        "-o", dispatchObj.toString]
+      let bytesObj := workDir / "arm64_kernels.o"
+      IO.FS.writeBinFile bytesObj (ArmKernel.object arm)
+      linkInputs := linkInputs ++ #[dispatchObj.toString, bytesObj.toString]
+
     seeLinkInputs linkInputs
     -- with link-time optimisation the linker generates the code
     let selectFlags := if cpuFlags.contains "-disable-cgp-select2branch" && ltoMode == "thin" then
@@ -1350,7 +1378,18 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let linkArgs : Array String :=
       #[optFlag] ++ cpuFlags ++ selectFlags ++ ltoFlags ++ linkInputs ++
       #[s!"-L{libLeanDir}", s!"-Wl,-rpath,{libLeanDir}", "-lleanshared", "-lm", "-lpthread", "-ldl", "-o", outBin]
+    let linkArgs := if arm.isEmpty then linkArgs else linkArgs ++ ArmKernel.linkFlags
     let _ ← runCheckedCmd clangBin linkArgs
+    if !arm.isEmpty then
+      -- For tests: one changed bit in the first kernel of the finished file.
+      if (← IO.getEnv "LEAN_NATIVE_ARM64_MUTANT") == some "1" then
+        IO.FS.writeBinFile outBin (ArmKernel.mutant arm (← IO.FS.readBinFile outBin))
+      match ArmKernel.check arm (← IO.FS.readBinFile outBin) (← IO.FS.readBinFile dispatchObj) with
+      | .ok lines =>
+        for l in lines do IO.eprintln s!"[arm64] checked in the executable: {l}"
+      | .error e =>
+        IO.FS.removeFile outBin
+        throw <| IO.userError s!"{ArmKernel.refused} {e}"
     return (nativeMod, llOutPath, receipt)
   finally
     match ← IO.getEnv "LEAN_NATIVE_KEEP_WORK_DIR" with | some d => try IO.FS.rename workDir d catch _ => pure () | none => try IO.FS.removeDirAll workDir catch _ => pure ()

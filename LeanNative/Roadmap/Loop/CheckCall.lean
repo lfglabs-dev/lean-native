@@ -106,10 +106,10 @@ theorem read_call {k : K} (hc : k.check = true) (ho : k.out.isInto = false) (hl 
         | cons v vs => simp only [bindArgs] at h; exact (ih h).trans rfl
     exact (key (a := { mem := st.mem, globals := st.globals }) h1).trans rfl
   have hmem : entry ∈ (lower k).blocks := h4 ▸ List.mem_cons_self ..
-  let rc0 : RunCall := fun s d _ t g a => extCall idle.oracle s d t g a
-  have h6 : ∀ rc f, F ≤ f → execBlockBy rc (lower k) f s entry = .returned (some (.bits w x)) m' :=
+  let rc0 : RunCall := .of fun s d _ t g a => extCall idle.oracle s d t g a
+  have h6 : ∀ (rc : RunCall) f, F ≤ f → execBlockBy rc (lower k) f s entry = .returned (some (.bits w x)) m' :=
     fun rc f hf => ((block_quiet hq rc rc0 f s entry hmem).1).trans
-      (h5 f hf rc0 fun _ _ _ _ _ _ _ => rfl)
+      (h5 f hf rc0 (callOk_of _))
   obtain rfl : m' = st.mem := (block_reads hr rc0 F s entry hmem _ _ (h6 rc0 F (Nat.le_refl _))).trans hs
   have hn : reserved.contains k.name = false := by
     simp only [K.check, Bool.and_eq_true, Bool.not_eq_true'] at hc; exact hc.1.2
@@ -176,7 +176,7 @@ theorem Arrives.leads {M : LLVMModule} {O : Oracle} {fn : LLVMFn} {g g' : String
     (hc : fn.cc = .ccc) (hbs : fn.blocks = b :: bs)
     (hb : bindArgs { mem := st.mem, globals := st.globals } fn.params vs = some s)
     (h : Arrives M O fn n s b s' ⟨l, [], is ++ [.call (some (rn x)) ptrTy g' ops], .ret (some (ptrTy, reg x))⟩)
-    (hi : ∀ rc, execInstrsBy rc s' is = .inr s2) (hm : s2.mem = st.mem) (hg : s2.globals = st.globals)
+    (hi : ∀ rc : RunCall, execInstrsBy rc s' is = .inr s2) (hm : s2.mem = st.mem) (hg : s2.globals = st.globals)
     (ha : ops.map (fun a => evalTypedOperand s2 a.1 a.2) = vs') : Leads M O st g vs g' vs' := by
   obtain ⟨F, h⟩ := h
   refine ⟨F + n, 1, fun k hk dst => ?_⟩
@@ -242,12 +242,12 @@ theorem enter (st : ExecState) (t p : Ptr) : ∃ s s',
   have a0 : evalOperand s (reg 0) = .ptr t := past (eval_reg_bind _ _ _) (by decide)
   have a1 : evalOperand s (reg 1) = .ptr p := eval_reg_bind _ _ _
   have r2 : evalOperand s1 (reg 2) = .bits .i64 t := eval_reg_bind _ _ _
-  have c1 : ∀ rc, stepInstrBy rc s (.ptrtoint (rn 2) 0 (reg 0) .i64) = .inr s1 := fun rc => by
+  have c1 : ∀ rc : RunCall, stepInstrBy rc s (.ptrtoint (rn 2) 0 (reg 0) .i64) = .inr s1 := fun rc => by
     simp only [stepInstrBy, a0]
     exact congrArg (fun x => Sum.inr (bindReg s (rn 2) (.bits .i64 x))) (BitVec.setWidth_eq t)
-  have c2 : ∀ rc, stepInstrBy rc s1 (.and_ (rn 3) .i64 (reg 2) (c64 1)) = .inr s2 := fun rc => by
+  have c2 : ∀ rc : RunCall, stepInstrBy rc s1 (.and_ (rn 3) .i64 (reg 2) (c64 1)) = .inr s2 := fun rc => by
     simp only [stepInstrBy, r2]; rfl
-  have c3 : ∀ rc, stepInstrBy rc s2 (.icmp (rn 4) .eq (.int .i64) (reg 3) (c64 1)) = .inr s3 := fun rc =>
+  have c3 : ∀ rc : RunCall, stepInstrBy rc s2 (.icmp (rn 4) .eq (.int .i64) (reg 3) (c64 1)) = .inr s3 := fun rc =>
     icmp_const rc s2 4 .eq 1 (eval_reg_bind _ _ _)
   refine ⟨s, { s3 with prevBlock := some "entry" }, rfl, ⟨rfl, rfl, ?_, ?_⟩, ?_, ?_⟩
   · exact past (past (past a0 (by decide)) (by decide)) (by decide)
@@ -280,7 +280,7 @@ theorem front_small (hL : v.Linked M) {c : K} (hv : v.check = c.name) (hM : fnOf
   -- the size
   obtain ⟨s2, f2, e2⟩ := count_ok (st := s1) (n := 5) (a1.mem ▸ hm) (a1.mem ▸ oa) a1.arr
   let s3 : ExecState := bindReg s2 (rn 7) (.bits .i1 (BitVec.ofBool (decide (a.size < 2 ^ 63))))
-  have c3 : ∀ rc, stepInstrBy rc s2 (.icmp (rn 7) .ult (.int .i64) (reg 6) (c64 (2 ^ 63))) = .inr s3 := fun rc => by
+  have c3 : ∀ rc : RunCall, stepInstrBy rc s2 (.icmp (rn 7) .ult (.int .i64) (reg 6) (c64 (2 ^ 63))) = .inr s3 := fun rc => by
     refine (icmp_const rc s2 7 .ult (2 ^ 63) e2).trans ?_
     have : CmpOp.eval (n := 64) .ult (BitVec.ofNat 64 a.size) (BitVec.ofNat 64 (2 ^ 63)) = decide (a.size < 2 ^ 63) := by
       show decide ((BitVec.ofNat 64 a.size).toNat < _) = _
@@ -304,7 +304,7 @@ theorem front_small (hL : v.Linked M) {c : K} (hv : v.check = c.name) (hM : fnOf
   let s5 : ExecState := bindReg s4 (rn 8) (.ptr (offset p 24))
   let s6 : ExecState := bindReg s5 (rn 9) (.bits .i64 x)
   let s7 : ExecState := bindReg s6 (rn 10) (.bits .i1 (BitVec.ofBool (decide (x.toNat ≤ 1))))
-  have c5 : ∀ rc, stepInstrBy rc s4 (gep 8 (reg 1) (c64 24)) = .inr s5 := fun rc =>
+  have c5 : ∀ rc : RunCall, stepInstrBy rc s4 (gep 8 (reg 1) (c64 24)) = .inr s5 := fun rc =>
     gep_const rc s4 8 (by decide) a4.arr
   have m5 : s5.mem = st.mem := a4.mem
   have c6 : Steps M O s5 [.call (some (rn 9)) (.int .i64) v.check [(ptrTy, reg 8), (.int .i64, reg 6)]] s6 := by
@@ -315,7 +315,7 @@ theorem front_small (hL : v.Linked M) {c : K} (hv : v.check = c.name) (hM : fnOf
         (vals := [.ptr (offset p 24), .bits .i64 (BitVec.ofNat 64 a.size)]) s5 (m5 ▸ hm)
         (by rw [hp, m5]; exact .bytes _ _ (oa.borrow hm (by omega)) .nil) hb hx (rn 9)
       rw [hty, ← hv] at this; exact this
-  have c7 : ∀ rc, stepInstrBy rc s6 (.icmp (rn 10) .ule (.int .i64) (reg 9) (c64 1)) = .inr s7 := fun rc =>
+  have c7 : ∀ rc : RunCall, stepInstrBy rc s6 (.icmp (rn 10) .ule (.int .i64) (reg 9) (c64 1)) = .inr s7 := fun rc =>
     icmp_const rc s6 10 .ule 1 (eval_reg_bind _ _ _)
   let s8 : ExecState := { s7 with prevBlock := some "scan" }
   have r3 : Arrives M O v.front 1 s4 v.scan s8 (if decide (x.toNat ≤ 1) then v.fast else v.back) := by
@@ -345,11 +345,11 @@ theorem out_leads (hL : v.Linked M) (st : ExecState) (x : BitVec 64) (p : Ptr) :
   let s1 : ExecState := bindReg s (rn 2) (.bits .i64 (x <<< 1))
   let s2 : ExecState := bindReg s1 (rn 3) (.bits .i64 (x <<< 1 ||| 1#64))
   let s3 : ExecState := bindReg s2 (rn 4) (.ptr (x <<< 1 ||| 1#64))
-  have c1 : ∀ rc, stepInstrBy rc s (.shl (rn 2) .none .i64 (reg 0) (c64 1)) = .inr s1 := fun rc => by
+  have c1 : ∀ rc : RunCall, stepInstrBy rc s (.shl (rn 2) .none .i64 (reg 0) (c64 1)) = .inr s1 := fun rc => by
     simp only [stepInstrBy, show evalOperand s (reg 0) = _ from past (eval_reg_bind _ _ _) (by decide)]; rfl
-  have c2 : ∀ rc, stepInstrBy rc s1 (.or_ (rn 3) .i64 (reg 2) (c64 1)) = .inr s2 := fun rc => by
+  have c2 : ∀ rc : RunCall, stepInstrBy rc s1 (.or_ (rn 3) .i64 (reg 2) (c64 1)) = .inr s2 := fun rc => by
     simp only [stepInstrBy, show evalOperand s1 (reg 2) = _ from eval_reg_bind _ _ _]; rfl
-  have c3 : ∀ rc, stepInstrBy rc s2 (.inttoptr (rn 4) .i64 (reg 3) 0) = .inr s3 := fun rc => by
+  have c3 : ∀ rc : RunCall, stepInstrBy rc s2 (.inttoptr (rn 4) .i64 (reg 3) 0) = .inr s3 := fun rc => by
     simp only [stepInstrBy, show evalOperand s2 (reg 3) = _ from eval_reg_bind _ _ _, ↓reduceDIte]
     exact congrArg (fun y => Sum.inr (bindReg s2 (rn 4) (.ptr y))) (BitVec.setWidth_eq _)
   refine Arrives.leads hL.outName hL.out rfl rfl (s := s) rfl .refl (s2 := s3)

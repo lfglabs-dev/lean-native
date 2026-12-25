@@ -212,11 +212,11 @@ theorem tag_ok {s : ExecState} {n j : Nat} {p : Ptr} (h : evalOperand s (reg j) 
   let s1 := bindReg s (rn n) (.bits .i64 p)
   let s2 := bindReg s1 (rn (n + 1)) (.bits .i64 (p &&& 1#64))
   let s3 := bindReg s2 (rn (n + 2)) (.bits .i1 (BitVec.ofBool (p &&& 1#64 == 1#64)))
-  have c1 : ∀ rc, stepInstrBy rc s (.ptrtoint (rn n) 0 (reg j) .i64) = .inr s1 := fun rc => by
+  have c1 : ∀ rc : RunCall, stepInstrBy rc s (.ptrtoint (rn n) 0 (reg j) .i64) = .inr s1 := fun rc => by
     simp only [stepInstrBy, h, IntWidth.bits, BitVec.setWidth_eq, s1]
-  have c2 : ∀ rc, stepInstrBy rc s1 (.and_ (rn (n + 1)) .i64 (reg n) (c64 1)) = .inr s2 := fun rc =>
+  have c2 : ∀ rc : RunCall, stepInstrBy rc s1 (.and_ (rn (n + 1)) .i64 (reg n) (c64 1)) = .inr s2 := fun rc =>
     (step_arith rc s1 _ (eval_reg_bind _ _ _) rfl).2.2.2
-  have c3 : ∀ rc, stepInstrBy rc s2 (.icmp (rn (n + 2)) .eq (.int .i64) (reg (n + 1)) (c64 1)) = .inr s3 :=
+  have c3 : ∀ rc : RunCall, stepInstrBy rc s2 (.icmp (rn (n + 2)) .eq (.int .i64) (reg (n + 1)) (c64 1)) = .inr s3 :=
     fun rc => step_icmp rc s2 _ .eq .i64 (eval_reg_bind _ _ _) rfl
   exact ⟨s3, (Fresh'.one (Nat.le_refl _) c1).append ((Fresh'.one (Nat.le_refl _) c2).append
     (.one (Nat.le_refl _) c3) (by omega)) (by omega), eval_reg_bind _ _ _⟩
@@ -228,7 +228,7 @@ theorem one_ok {s : ExecState} {n j : Nat} {p : Ptr} {b v c} (hm : WF s.mem) (h 
   have acc : accessCheck s.mem p (LLVMType.int .i32).byteSize 1 false = none :=
     access_ok hm k1 (n := 4) (by decide) (by omega) (by omega) false (fun h => by cases h)
   let s1 := bindReg s (rn n) (.bits .i32 b)
-  have c1 : ∀ rc, stepInstrBy rc s (.load (rn n) false (.int .i32) (reg j) 1) = .inr s1 := fun rc => by
+  have c1 : ∀ rc : RunCall, stepInstrBy rc s (.load (rn n) false (.int .i32) (reg j) 1) = .inr s1 := fun rc => by
     rw [step_loadT rc s _ (.int .i32) h acc, hc.count]
   exact ⟨_, (Fresh'.one (Nat.le_refl _) c1).append
     (.one (Nat.le_refl _) fun rc => step_icmp rc s1 _ .eq .i32 (eval_reg_bind _ _ _) rfl) (by omega),
@@ -252,7 +252,7 @@ def Walk.g (w : Walk) (v : BitVec 64) : BitVec 64 := w.data.eval (Env.set [] (.i
 
 /-- The state after one round of the loop, at the test of the child `c`. -/
 structure Round (w : Walk) (s s' : ExecState) (p c root : Ptr) (v : BitVec 64) : Prop where
-  run : ∀ rc, execInstrsBy rc s w.loopBody = .inr s'
+  run : ∀ rc : RunCall, execInstrsBy rc s w.loopBody = .inr s'
   mem : s'.mem = storeTypedVal s.mem (offset p 16) (.int .i64) (.bits .i64 (w.g v))
   globals : s'.globals = s.globals
   root : evalOperand s' (reg 0) = .ptr root
@@ -281,7 +281,7 @@ theorem round_ok (w : Walk) {s : ExecState} {p c root : Ptr} {v : BitVec 64} (hm
   obtain ⟨k, k1, k2, k3, k4⟩ := hc.live
   have o := off_toNat hm hc.live (i := 16) (by decide)
   let s3 : ExecState := { s2 with mem := storeTypedVal s2.mem (offset p 16) (.int .i64) (.bits .i64 (w.g v)) }
-  have c3 : ∀ rc, stepInstrBy rc s2 (.store false (.int .i64) (walkCode w.data).op (reg 8) 1) = .inr s3 := fun rc => by
+  have c3 : ∀ rc : RunCall, stepInstrBy rc s2 (.store false (.int .i64) (walkCode w.data).op (reg 8) 1) = .inr s3 := fun rc => by
     rw [step_storeT rc s2 _ p2 (by
       rw [m2]; exact access_ok hm k1 (n := 8) (by decide) (by omega) (by omega) true (fun _ => k4)), b2]
   have m3 : s3.mem = storeTypedVal s.mem (offset p 16) (.int .i64) (.bits .i64 (w.g v)) := by
@@ -415,7 +415,7 @@ theorem loop_ok (w : Walk) {M : LLVMModule} {O : Oracle} {m : ByteMem} {x : Chai
     have o := off_toNat wf3 hc3.live (i := 8) (by decide)
     have acc : accessCheck t3.mem (offset p 8) ptrTy.byteSize 1 true = none :=
       access_ok (m := m3) wf3 k1 (n := 8) (by decide) (by omega) (by omega) true (fun _ => k5)
-    have st4 : ∀ rc, stepInstrBy rc t3 (.store false ptrTy (reg (w.n + 7)) (reg w.n) 1) = .inr t4 := fun rc => by
+    have st4 : ∀ rc : RunCall, stepInstrBy rc t3 (.store false ptrTy (reg (w.n + 7)) (reg w.n) 1) = .inr t4 := fun rc => by
       rw [step_storeT rc t3 _ (past (t := { t2 with mem := m3 }) (k2 (by omega) r.slot) (by omega)) acc,
         show evalTypedOperand t3 ptrTy (reg (w.n + 7)) = .ptr d from eval_reg_bind _ _ _]
       rfl

@@ -173,7 +173,7 @@ theorem one_ok {s : ExecState} {n j : Nat} {t p ps} (hm : WF s.mem) (h : evalOpe
   have acc := hc.acc hm f2 f1 false
   rw [e] at acc f3
   let s1 := bindReg s (rn n) (.bits .i32 1#32)
-  have c1 : ∀ rc, stepInstrBy rc s (.load (rn n) false (.int .i32) (reg j) 1) = .inr s1 := fun rc => by
+  have c1 : ∀ rc : RunCall, stepInstrBy rc s (.load (rn n) false (.int .i32) (reg j) 1) = .inr s1 := fun rc => by
     rw [step_loadT rc s _ (.int .i32) h acc]; exact congrArg (fun v => Sum.inr (bindReg s (rn n) v)) f3
   exact ⟨_, (Fresh'.one (Nat.le_refl _) c1).append
     (.one (Nat.le_refl _) fun rc => step_icmp rc s1 _ .eq .i32 (eval_reg_bind _ _ _) rfl) (by omega),
@@ -204,7 +204,7 @@ theorem leaf_ok (w : Walk) {M : LLVMModule} {O : Oracle} {s : ExecState} {p : Pt
   have m2 : s2.mem = s.mem := f2.mem.trans f1.mem
   have p2 : evalOperand s2 (reg 5) = .ptr (offset p 8) := frame_reg f2.frame (by decide) a1
   let s3 : ExecState := { s2 with mem := storeTypedVal s.mem (offset p 8) (.int .i32) (.bits .i32 (w.g v)) }
-  have c3 : ∀ rc, stepInstrBy rc s2 (.store false (.int .i32) w.code.op (reg 5) 1) = .inr s3 := fun rc => by
+  have c3 : ∀ rc : RunCall, stepInstrBy rc s2 (.store false (.int .i32) w.code.op (reg 5) 1) = .inr s3 := fun rc => by
     rw [step_storeT rc s2 _ p2 (by rw [m2]; exact hc.acc hm (by decide) (by decide) true), b2, m2]
   have al := store_allocs s.mem (offset p 8) (.int .i32) (.bits .i32 (w.g v))
   refine ⟨s3, (Steps.of_all f1.run).append ((Steps.of_all f2.run).append (.one c3)), .leaf ?_,

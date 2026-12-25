@@ -55,7 +55,9 @@ inductive VExp : Nat → IntWidth → Type where
       each 128-bit pair in both operands; return low then high words. -/
   | clmul (high : Bool) (a b : VExp 8 .i64) : VExp 8 .i64
   /-- The words of `v` whose mask bit is set, in order from lane 0 on; the other lanes are 0. -/
-  | compress (m : VExp 16 .i1) (v : VExp 16 .i32) : VExp 16 .i32
+  | compress16 (m : VExp 16 .i1) (v : VExp 16 .i32) : VExp 16 .i32
+  /-- The lanes of `v` whose mask bit is set, in order from lane 0 on; the other lanes are 0. -/
+  | compress {n : Nat} {w : IntWidth} (m : VExp n .i1) (v : VExp n w) : VExp n w
   deriving Repr
 
 /-- A buffer that can be read: a borrowed input (by parameter position) or a private buffer.
@@ -287,10 +289,20 @@ def Exp.eval (env : Env) : {w : IntWidth} → Exp w → BitVec w.bits
 /-- The entry of a shuffle mask for lane `i`, in range for two vectors of `m > 0` lanes. -/
 def maskAt (mask : List Nat) (m i : Nat) : Nat := mask.getD i 0 % (2 * m)
 
+/-- The words whose mask bit is set, in order. -/
+def keptLanes {n k : Nat} (m : Vector (BitVec 1) n) (v : Vector (BitVec k) n) : List (BitVec k) :=
+  (List.finRange n).filterMap fun i => if m[i] == 1#1 then some v[i] else none
+
+/-- The kept words from lane 0 on, then zeros. -/
+def pack {n k : Nat} (m : Vector (BitVec 1) n) (v : Vector (BitVec k) n) : Vector (BitVec k) n :=
+  let l := keptLanes m v
+  Vector.ofFn fun i => l.getD i.val 0
+
 def VExp.eval (env : Env) : {n : Nat} → {w : IntWidth} → VExp n w → Vector (BitVec w.bits) n
   | _, _, .clmul high a b => Backend.LLVMAst.products high (a.eval env) (b.eval env)
-  | _, _, .compress m v => Backend.LLVMAst.compress (m.eval env) (v.eval env)
+  | _, _, .compress16 m v => Backend.LLVMAst.compress (m.eval env) (v.eval env)
   | n, _, .splat e => Vector.replicate n (e.eval env)
+  | _, _, .compress m v => pack (m.eval env) (v.eval env)
   | n, w, .var i => env.get (.vec n w, i)
   | _, _, .bin op a b => Vector.zipWith op.eval (a.eval env) (b.eval env)
   | _, _, .sel op a b t e =>
@@ -439,12 +451,16 @@ end K
 /-- Numbers of lanes that are accepted: lane indices are 64-bit constants in the code. -/
 def laneCount (n : Nat) : Bool := n != 0 && decide (n < 2 ^ 32)
 
-/-- No vector without lanes, and shuffle masks in range. -/
+/-- Lane count and lane width of the compressions that the LLVM lowering knows. -/
+def compressShapes : List (Nat × IntWidth) := [(4, .i32), (2, .i64)]
+
+/-- No vector without lanes, shuffle masks in range, and compressions of a known shape. -/
 def VExp.check : {n : Nat} → {w : IntWidth} → VExp n w → Bool
   | _, _, .clmul _ a b => a.check && b.check
-  | _, _, .compress a b => a.check && b.check
+  | _, _, .compress16 a b => a.check && b.check
   | n, _, .splat _ | n, _, .var _ => laneCount n
   | _, _, .bin _ a b => a.check && b.check
+  | n, w, .compress m v => decide ((n, w) ∈ compressShapes) && m.check && v.check
   | _, _, .sel _ a b t e => a.check && b.check && t.check && e.check
   | n, _, .shuffle (m := m) mask a b =>
     laneCount n && mask.length == n && mask.all (· < 2 * m) && a.check && b.check
@@ -472,7 +488,9 @@ def K.allocs (k : K) : Bool :=
 /-- Names with a meaning of their own in the interpreter or for the allocator. -/
 def reserved : List String :=
   ["llvm.trap", "llvm.uadd.with.overflow.i64", "llvm.uadd.with.overflow.i256", "llvm.bswap.i64",
-   "llvm.bswap.i256", "llvm.ctlz.i64", "llvm.ctlz.i256", "calloc", "free"]
+   "llvm.bswap.i256", "llvm.ctlz.i64", "llvm.ctlz.i256",
+   "llvm.experimental.vector.compress.v16i32", "llvm.experimental.vector.compress.v4i32",
+   "llvm.experimental.vector.compress.v2i64", "calloc", "free"]
 
 def PTy.check : PTy → Bool
   | .word w => w != .i1

@@ -186,7 +186,7 @@ theorem getArgs_ok {p : Operand} {b : Nat} {ts : List LLVMType} {vs : List LLVMV
     (hf : Fits ts vs) : ∀ {a n : Nat} {st : ExecState}, WF st.mem → Op n p →
     evalOperand st p = .ptr (BitVec.ofNat 64 b) → Readable st.mem (b + a) (slot64 * ts.length) →
     a + slot64 * ts.length < 2 ^ 63 → Slots st.mem (b + a) ts vs →
-    ∃ st', (∀ rc, execInstrsBy rc st (getArgs p a n ts) = .inr st') ∧ Frame n st st' ∧
+    ∃ st', (∀ rc : RunCall, execInstrsBy rc st (getArgs p a n ts) = .inr st') ∧ Frame n st st' ∧
       st'.mem = st.mem ∧ st'.globals = st.globals ∧
       (getOps n ts).map (fun o => evalTypedOperand st' o.1 o.2) = vs := by
   induction hf with
@@ -223,7 +223,7 @@ theorem putArgs_ok {p : Operand} {b : Nat} {ts : List LLVMType} {vs : List LLVMV
     evalOperand st p = .ptr (BitVec.ofNat 64 b) → Within st.mem (b + a) (slot64 * ts.length) →
     a + slot64 * ts.length < 2 ^ 63 →
     (∀ o ∈ os, Op n o) → os.map (evalOperand st) = vs →
-    ∃ st', (∀ rc, execInstrsBy rc st (putArgs p a n (ts.zip os)) = .inr st') ∧ Frame n st st' ∧
+    ∃ st', (∀ rc : RunCall, execInstrsBy rc st (putArgs p a n (ts.zip os)) = .inr st') ∧ Frame n st st' ∧
       st'.globals = st.globals ∧ st'.mem.allocs = st.mem.allocs ∧
       st'.mem.nextAlloc = st.mem.nextAlloc ∧ Slots st'.mem (b + a) ts vs ∧
       ∀ q, q < b + a ∨ b + a + slot64 * ts.length ≤ q → st'.mem.readByte q = st.mem.readByte q := by

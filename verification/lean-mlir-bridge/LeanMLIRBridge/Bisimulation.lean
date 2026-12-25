@@ -2511,16 +2511,31 @@ theorem stepInstr_store_int_frame
 
 /-! ## Stage 2C.10: Stack `.alloca`, Pointer (`.ptr`) Linear-Memory `.load`/`.store`, & End-to-End `alloca → store → load` Pipeline Bisimulation -/
 
-/-- Exact operational and UB characterization for `LLVMAst.stepInstr` on `.alloca`:
+private theorem writeBytesAt_allocs (bs : List MemByte) : ∀ (m : ByteMem) (base : Nat),
+    (m.writeBytesAt base bs).allocs = m.allocs := by
+  induction bs with
+  | nil => exact fun _ _ => rfl
+  | cons b bs ih => exact fun m base => ih (m.writeAt base b) (base + 1)
+
+private theorem accessInAlloc_storePoison (m : ByteMem) (addr : BitVec 64) (k a n : Nat) (w : Bool) :
+    (m.storePoison addr k).accessInAlloc a n w = m.accessInAlloc a n w := by
+  unfold ByteMem.accessInAlloc ByteMem.findAlloc ByteMem.storePoison
+  rw [writeBytesAt_allocs]
+
+/-- The memory after an `.alloca` of `ty` at `ptr`, where `mem'` has the block registered. -/
+abbrev newSlot (mem' : ByteMem) (ptr : BitVec 64) (ty : LLVMType) : ByteMem :=
+  mem'.storePoison ptr (Nat.max ty.byteSize 1)
+
+/-- Exact operational and UB characterization for `LLVMAst.stepInstr` on `.alloca`.
+The bytes of a new slot are undefined: `newSlot mem' ptr ty` is `mem'` with poison in the slot.
 1. When `isPow2 (effectiveAlign ty align) = false`, `stepInstr` returns `.inl (.ub "invalid alignment")`;
 2. When `isPow2 (effectiveAlign ty align) = true` and `st.mem.allocAligned ty.byteSize (effectiveAlign ty align) = none`,
    `stepInstr` returns `.inl (.ub "alloca out of address space")`;
 3. When `isPow2 (effectiveAlign ty align) = true` and `st.mem.allocAligned ty.byteSize (effectiveAlign ty align) = some (ptr, mem')`:
-   - `stepInstr` succeeds with `.inr (bindReg { st with mem := mem' } dst (.ptr ptr))`;
+   - `stepInstr` succeeds with `.inr (bindReg { st with mem := newSlot mem' ptr ty } dst (.ptr ptr))`;
    - `ptr ≠ 0#64` (never allocates at null) and `isAligned ptr (effectiveAlign ty align) = true`;
-   - when `0 < ty.byteSize`, `mem'.accessOk ptr ty.byteSize (effectiveAlign ty align) true = true`,
-     `accessCheck mem' ptr ty.byteSize (effectiveAlign ty align) true = none`, and
-     `accessCheck mem' ptr ty.byteSize (effectiveAlign ty align) false = none`;
+   - when `0 < ty.byteSize`, all accesses to the slot are allowed in `newSlot mem' ptr ty` (`accessOk` is true and
+     `accessCheck` is `none` for reads and writes of `ty.byteSize` bytes);
    - every register `r ≠ dst`, `globals`, and `prevBlock` are preserved. -/
 theorem stepInstr_alloca_ub_and_bisim
     (mod_ : LLVMModule) (fuel : Nat) (st : ExecState)
@@ -2534,17 +2549,17 @@ theorem stepInstr_alloca_ub_and_bisim
     (∀ (ptr : BitVec 64) (mem' : ByteMem),
       isPow2 effAlign = true →
       st.mem.allocAligned ty.byteSize effAlign = some (ptr, mem') →
-      let st' := bindReg { st with mem := mem' } dst (.ptr ptr)
+      let st' := bindReg { st with mem := newSlot mem' ptr ty } dst (.ptr ptr)
       stepInstr mod_ fuel st (.alloca dst ty align) = .inr st' ∧
       evalOperand st' (.reg dst) = .ptr ptr ∧
       ptr ≠ 0#64 ∧
       isAligned ptr effAlign = true ∧
       (0 < ty.byteSize →
-        mem'.accessOk ptr ty.byteSize effAlign true = true ∧
-        accessCheck mem' ptr ty.byteSize effAlign true = none ∧
-        accessCheck mem' ptr ty.byteSize effAlign false = none) ∧
+        (newSlot mem' ptr ty).accessOk ptr ty.byteSize effAlign true = true ∧
+        accessCheck (newSlot mem' ptr ty) ptr ty.byteSize effAlign true = none ∧
+        accessCheck (newSlot mem' ptr ty) ptr ty.byteSize effAlign false = none) ∧
       (∀ r : RegName, r ≠ dst → evalOperand st' (.reg r) = evalOperand st (.reg r)) ∧
-      st'.mem = mem' ∧
+      st'.mem = newSlot mem' ptr ty ∧
       st'.globals = st.globals ∧
       st'.prevBlock = st.prevBlock) := by
   dsimp only
@@ -2556,10 +2571,10 @@ theorem stepInstr_alloca_ub_and_bisim
     unfold stepInstr stepInstrBy
     simp [hpow_true, hnone]
   · intro ptr mem' hpow_true halloc
-    let st' := bindReg { st with mem := mem' } dst (.ptr ptr)
+    let st' := bindReg { st with mem := newSlot mem' ptr ty } dst (.ptr ptr)
     have hstep : stepInstr mod_ fuel st (.alloca dst ty align) = .inr st' := by
       unfold stepInstr stepInstrBy
-      simp [hpow_true, halloc, st']
+      simp [hpow_true, halloc, st', newSlot]
     have hnz : ptr ≠ 0#64 :=
       ByteMem.allocAligned_nonzero st.mem ty.byteSize (effectiveAlign ty align) true ptr mem' halloc
     have hal : isAligned ptr (effectiveAlign ty align) = true :=
@@ -2583,15 +2598,18 @@ theorem stepInstr_alloca_ub_and_bisim
           rw [hfind] at hinb_w
           rcases Bool.and_eq_true_iff.mp hinb_w with ⟨hbounds, _⟩
           simp [hbounds]
-      have hacc_w : accessCheck mem' ptr ty.byteSize (effectiveAlign ty align) true = none := by
+      have hok' : (newSlot mem' ptr ty).accessOk ptr ty.byteSize (effectiveAlign ty align) true = true := by
+        unfold ByteMem.accessOk at hok ⊢
+        rwa [accessInAlloc_storePoison]
+      have hacc_w : accessCheck (newSlot mem' ptr ty) ptr ty.byteSize (effectiveAlign ty align) true = none := by
         unfold accessCheck
-        rw [hnull_beq, hpow_true, hal, hinb_w]
+        rw [hnull_beq, hpow_true, hal, accessInAlloc_storePoison, hinb_w]
         rfl
-      have hacc_r : accessCheck mem' ptr ty.byteSize (effectiveAlign ty align) false = none := by
+      have hacc_r : accessCheck (newSlot mem' ptr ty) ptr ty.byteSize (effectiveAlign ty align) false = none := by
         unfold accessCheck
-        rw [hnull_beq, hpow_true, hal, hinb_r]
+        rw [hnull_beq, hpow_true, hal, accessInAlloc_storePoison, hinb_r]
         rfl
-      exact ⟨hok, hacc_w, hacc_r⟩
+      exact ⟨hok', hacc_w, hacc_r⟩
     · intro r hr
       rw [evalOperand_reg_bindReg_ne _ r dst _ hr]
       rfl
@@ -2610,7 +2628,7 @@ theorem stepInstr_alloca_frame
     (halloc : st.mem.allocAligned ty.byteSize (effectiveAlign ty align) = some (ptr, mem'))
     (hstep : stepInstr mod_ fuel st (.alloca dst ty align) = .inr st') :
     let span := Nat.max ty.byteSize 1
-    st'.mem = mem' ∧
+    st'.mem = newSlot mem' ptr ty ∧
     st.mem.nextAlloc ≤ ptr.toNat ∧
     4096 ≤ ptr.toNat ∧
     (∀ q : Nat, (q < ptr.toNat ∨ ptr.toNat + span ≤ q) →
@@ -2658,6 +2676,8 @@ theorem stepInstr_alloca_frame
       let block : AllocBlock :=
         { base := base, size := span, align := ByteMem.effectiveAlign (effectiveAlign ty align), writable := true }
       let mAlloc : ByteMem := { mZero with nextAlloc := base + span, allocs := block :: st.mem.allocs }
+      let mNew : ByteMem := mAlloc.storePoison (BitVec.ofNat 64 base) span
+      have hpoison_len : (ByteMem.poisonBytes span).length = span := ByteMem.poisonBytes_length span
       have hreadAt_eq : ∀ a : Nat, mAlloc.readAt a = mZero.readAt a := fun _ => rfl
       have hreadByte_eq : ∀ a : Nat, mAlloc.readByte a = mZero.readByte a := fun _ => rfl
       have hreadBytes_eq : ∀ a n : Nat, mAlloc.readBytesAt a n = mZero.readBytesAt a n := by
@@ -2674,25 +2694,35 @@ theorem stepInstr_alloca_frame
         have hout : q < base ∨ base + (ByteMem.zeroBytes span).length ≤ q := by
           rw [hzero_len]; exact hq
         have hr := ByteMem.readAt_writeBytesAt_outside st.mem base (ByteMem.zeroBytes span) q hout
-        refine ⟨hr, ?_⟩
-        change mAlloc.readByte q = st.mem.readByte q
+        have hn : mNew.readAt q = mAlloc.readAt q :=
+          ByteMem.readAt_writeBytesAt_outside mAlloc _ (ByteMem.poisonBytes span) q (by
+            rw [hpoison_len, hptr_toNat]; exact hq)
+        have hall : mNew.readAt q = st.mem.readAt q := by rw [hn, hreadAt_eq, hr]
+        refine ⟨hall, ?_⟩
+        change mNew.readByte q = st.mem.readByte q
         unfold ByteMem.readByte
-        rw [hreadAt_eq, hr]
+        rw [hall]
       · intro a2 w2 hdisj
         rw [hptr_toNat] at hdisj
         have hdisj' : rangesDisjoint base (ByteMem.zeroBytes span).length a2.toNat w2.byteSize = true := by
           rwa [hzero_len]
-        change ByteMem.bytesToBv? w2.bits (mAlloc.readBytesAt a2.toNat w2.byteSize) =
+        have hn : mNew.readBytesAt a2.toNat w2.byteSize = mAlloc.readBytesAt a2.toNat w2.byteSize :=
+          ByteMem.readBytesAt_writeBytesAt_disjoint mAlloc _ (ByteMem.poisonBytes span) a2.toNat w2.byteSize (by
+            rw [hpoison_len, hptr_toNat]; exact hdisj)
+        change ByteMem.bytesToBv? w2.bits (mNew.readBytesAt a2.toNat w2.byteSize) =
           ByteMem.bytesToBv? w2.bits (st.mem.readBytesAt a2.toNat w2.byteSize)
-        rw [hreadBytes_eq,
+        rw [hn, hreadBytes_eq,
             ByteMem.readBytesAt_writeBytesAt_disjoint st.mem base (ByteMem.zeroBytes span) a2.toNat w2.byteSize hdisj']
       · intro a2 ty2 hdisj
         rw [hptr_toNat] at hdisj
         have hdisj' : rangesDisjoint base (ByteMem.zeroBytes span).length a2.toNat ty2.byteSize = true := by
           rwa [hzero_len]
-        change deserializeVal ty2 (mAlloc.readBytesAt a2.toNat ty2.byteSize) =
+        have hn : mNew.readBytesAt a2.toNat ty2.byteSize = mAlloc.readBytesAt a2.toNat ty2.byteSize :=
+          ByteMem.readBytesAt_writeBytesAt_disjoint mAlloc _ (ByteMem.poisonBytes span) a2.toNat ty2.byteSize (by
+            rw [hpoison_len, hptr_toNat]; exact hdisj)
+        change deserializeVal ty2 (mNew.readBytesAt a2.toNat ty2.byteSize) =
           deserializeVal ty2 (st.mem.readBytesAt a2.toNat ty2.byteSize)
-        rw [hreadBytes_eq,
+        rw [hn, hreadBytes_eq,
             ByteMem.readBytesAt_writeBytesAt_disjoint st.mem base (ByteMem.zeroBytes span) a2.toNat ty2.byteSize hdisj']
       · intro r hr
         rw [evalOperand_reg_bindReg_ne _ r dst _ hr]
@@ -2928,8 +2958,8 @@ theorem execInstrs_alloca_store_load_int_roundtrip
     (hne_val_ptr : rVal ≠ rPtr)
     (hval : evalOperand st (.reg rVal) = toLLVMVal w x)
     (halloc : st.mem.allocAligned w.byteSize w.naturalAlign = some (ptr, memAlloc)) :
-    let st1 : ExecState := bindReg { st with mem := memAlloc } rPtr (.ptr ptr)
-    let st2 : ExecState := { st1 with mem := storeTypedVal memAlloc ptr (.int w) (toLLVMVal w x) }
+    let st1 : ExecState := bindReg { st with mem := newSlot memAlloc ptr (.int w) } rPtr (.ptr ptr)
+    let st2 : ExecState := { st1 with mem := storeTypedVal (newSlot memAlloc ptr (.int w)) ptr (.int w) (toLLVMVal w x) }
     let st3 : ExecState := bindReg st2 rOut (toLLVMVal w x)
     stepInstr mod_ fuel st (.alloca rPtr (.int w) 0) = .inr st1 ∧
     stepInstr mod_ fuel st1 (.store volS (.int w) (.reg rVal) (.reg rPtr) 0 asS) = .inr st2 ∧
@@ -2953,8 +2983,8 @@ theorem execInstrs_alloca_store_load_int_roundtrip
   rcases (stepInstr_alloca_ub_and_bisim mod_ fuel st rPtr (.int w) 0).2.2 ptr memAlloc hpow halloc' with
     ⟨hs1, hptr1, _, _, hacc_both, hreg1, _, _, _⟩
   rcases hacc_both (IntWidth.byteSize_pos w) with ⟨_, haccS, haccL⟩
-  let st1 : ExecState := bindReg { st with mem := memAlloc } rPtr (.ptr ptr)
-  let st2 : ExecState := { st1 with mem := storeTypedVal memAlloc ptr (.int w) (toLLVMVal w x) }
+  let st1 : ExecState := bindReg { st with mem := newSlot memAlloc ptr (.int w) } rPtr (.ptr ptr)
+  let st2 : ExecState := { st1 with mem := storeTypedVal (newSlot memAlloc ptr (.int w)) ptr (.int w) (toLLVMVal w x) }
   let st3 : ExecState := bindReg st2 rOut (toLLVMVal w x)
   have hval1 : evalTypedOperand st1 (.int w) (.reg rVal) = toLLVMVal w x := by
     rw [evalTypedOperand_int_reg, hreg1 rVal hne_val_ptr, hval]

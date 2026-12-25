@@ -477,6 +477,7 @@ def runMain (args : List String) : IO UInt32 := do
             Par.tryKernels nativeMod recp stockC plan trees useRules arch optFlag outBin recPath start receipts
         if built then return none
         refusedRef.set refused
+        let armRef ← IO.mkRef ([] : List LeanNative.ArmKernel.Filter)
         let (preLL?, cacheStats) ←
           if nativeMod.decls.isEmpty then
             pure (none, ({} : ArtifactCache.DeclCacheStats))
@@ -489,17 +490,21 @@ def runMain (args : List String) : IO UInt32 := do
                 throw <| IO.userError s!"the kernel of {p.1} does not fit into the module with the rules' functions"
               if let some p := trees.find? (!r.placed.contains ·.sym) then
                 throw <| IO.userError s!"the walk of {p.name} does not fit into the module with the rules' functions"
+            armRef.set r.arm
             pure (some r.text, ({} : ArtifactCache.DeclCacheStats))
           else
             match ← ArtifactCache.emitCachedModuleLLVMExtAttr? nativeMod arch ltoMode with
             | some (txt, st) => pure (some txt, st)
             | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
         let _ ← buildExecutableFromClassified nativeMod recp stockC outBin arch optFlag ltoMode preLL?
+          (arm := ← armRef.get)
         return some (recp, cacheStats)
       let withRules : IO _ := do
         if (← IO.getEnv "LEAN_NATIVE_RULES") == some "1" then
           try return ← build true
-          catch e => IO.eprintln s!"[lean-native] rules: build failed, building without rules (the [route] lines above do not hold): {(e.toString.take 2000)}"
+          catch e =>
+            if e.toString.startsWith LeanNative.ArmKernel.refused then throw e
+            IO.eprintln s!"[lean-native] rules: build failed, building without rules (the [route] lines above do not hold): {(e.toString.take 2000)}"
         build false
       let some (recp, cacheStats) ← withRules | return 0
       let parRefused ← refusedRef.get

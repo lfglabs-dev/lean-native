@@ -61,7 +61,7 @@ theorem sameArgs_eval {m ps xs vs} (h : ObjRep m ps xs vs) : ∀ {j : Nat} {st :
 
 /-- The state after the entry block. -/
 structure Entered (d : Desc) (st s s' : ExecState) (xs : List Arg) (vs : List LLVMVal) : Prop where
-  run : ∀ rc, execInstrsBy rc s d.entry.body = .inr s'
+  run : ∀ rc : RunCall, execInstrsBy rc s d.entry.body = .inr s'
   mem : s'.mem = st.mem
   globals : s'.globals = st.globals
   regs : Regs s' 0 vs

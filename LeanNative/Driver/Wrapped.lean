@@ -6,6 +6,7 @@ import LeanNative.Roadmap.Loop.CheckDesc
 import LeanNative.Roadmap.Loop.Consume
 import LeanNative.Roadmap.Loop.MatmulDesc
 import LeanNative.Roadmap.Loop.CompactDesc
+import LeanNative.Roadmap.Loop.CompactK4
 import LeanNative.Backend.ExtAttrs
 import LeanNative.Backend.ParLLVMCheck
 import LeanNative.Roadmap.Loop.SSA
@@ -243,13 +244,26 @@ def filterEntry (kernel : String) (p : Loop.Compact.Pred) : Proved :=
     args := #[FilterKernel.exprOf p, mkStrLit kernel]
     proofs := #[yes, yes] }
 
+/-- As `filterEntry`, for the program that becomes ARM64 bytes (`ArmKernel.lean`). -/
+def armEntry (kernel : String) (p : Loop.Compact.Pred) : Proved :=
+  let q := filterEntry kernel p
+  let is := fun b : Name => mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst b)
+  { q with
+    kernel := Loop.Compact.compactArmK kernel p
+    library := `LeanNative.Roadmap.Loop.WrapCompactArm
+    lib := `LeanNative.Loop.user_compact_arm
+    statement := `LeanNative.Loop.ComputesKeptArm
+    proofs := q.proofs ++ #[is ``true, is ``false] }
+
 /-- The plan for filter number `i`. -/
-def filterPlan (i : Nat) (p : Loop.Compact.Pred) : KRules.Plan :=
-  { abi := .scan, kernel := Loop.Compact.compactK s!"v4_compact_{i}" p, filter := some p }
+def filterPlan (i : Nat) (p : Loop.Compact.Pred) (arm : Bool := false) : KRules.Plan :=
+  let name := s!"v4_compact_{i}"
+  { abi := .scan, kernel := if arm then Loop.Compact.compactArmK name p else Loop.Compact.compactK name p,
+    filter := some p, arm }
 
 /-- Plans with the same code as a proved kernel. A kernel that reads the input first must belong to the entry. -/
 def proved? (p : KRules.Plan) : Option Proved :=
-  if let some t := p.filter then some (filterEntry p.kernel.name t) else
+  if let some t := p.filter then some (if p.arm then armEntry p.kernel.name t else filterEntry p.kernel.name t) else
   table.find? fun q => Loop.lower q.kernel == Loop.lower p.kernel &&
     p.checkInput.all fun c => q.more.any (Loop.lower · == Loop.lower c)
 
@@ -294,7 +308,7 @@ def soleThreads (M : LLVMModule) (stages : List (Threaded × Nat)) : Bool :=
 
 /-- The modules with the theorems. -/
 def libraries : List Name :=
-  (`LeanNative.Roadmap.Loop.WrapCompact ::
+  (`LeanNative.Roadmap.Loop.WrapCompact :: `LeanNative.Roadmap.Loop.WrapCompactArm ::
     table.flatMap fun q => q.library :: (q.parallel.map (·.library)).toList).eraseDups
 
 /-- The driver is `.lake/build/bin/lean-native`; this is `.lake/build`. -/
