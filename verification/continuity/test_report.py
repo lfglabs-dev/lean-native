@@ -263,6 +263,17 @@ class ContinuityTests(unittest.TestCase):
             for bad in (text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), f'{text}\n{line}\n'):
                 with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
                     report.check_trusted_files(bad, sources)
+        # A further file cannot be named on either side, whatever the formatting; nor an old one a second way.
+        for name in ('LeanNative/Spec.lean', './LeanNative/Spec.lean', 'runtime/../LeanNative/Spec.lean', 'Spec.lean',
+                     './LeanNative/Backend/RuntimeAbi.lean', 'LeanNative/Tests/../Spec.lean'):
+            for line in (f'`{name}`, 21 lines', f'`{name}`, **21** lines', f'**`{name}`**, 21 lines', f'`{name}` (21 lines)',
+                         f'[`{name}`](x), 21 lines', f'| `{name}` | 21 |', f'<code>{name}</code>', f'*{name}*', f'_{name}_', f'`{name}`: trusted'):
+                for bad in (text.replace('\n## Not trusted\n', f'\n{line}\n\n## Not trusted\n'), f'{text}\n{line}\n'):
+                    with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+                        report.check_trusted_files(bad, sources)
+        with self.assertRaisesRegex(ValueError, 'TRUST_RATCHET'):
+            report.check_trusted_files(text.replace('\n## Not trusted\n',
+                '\n`LeanNative/Backend/RuntimeAbi.lean`, **21** lines\n\n## Not trusted\n'), sources)
         # A fixture that production reaches, directly or through a test module, is not a fixture.
         for via in ('LeanNative.Tests.AxiomConeTests', 'LeanNativeTests'):
             root, _, tail = via.partition('.')

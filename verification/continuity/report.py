@@ -491,6 +491,30 @@ TRUSTED_FILES = (
     'LeanNative/IR/LCNFIngest.lean',
     'LeanNative/Driver/BuildExe.lean',
 )
+# Every other source file that TRUSTED.md may name, above and below `## Not trusted`. Both lists are exact:
+# naming a further file, in whatever form, fails until this diff says on which side it belongs.
+NAMED_WITH_TRUSTED = (
+    'LeanNative/Backend/RuntimeAbi.lean',
+    'LeanNative/IR/ToolchainOrigin.lean',
+    'lean.h',
+    'lean/lean.h',
+    'scripts/check_runtime_abi_sync.py',
+    'stock.c',
+)
+NAMED_NOT_TRUSTED = (
+    'LeanNative/Tests/AxiomConeTests.lean',
+    'LeanNative/Tests/Wave1CoverageTests.lean',
+    'benchmarks/G10EqWork.lean',
+    'benchmarks/G10Pool.lean',
+    'benchmarks/g10_eqwork_scaling.py',
+    'benchmarks/g10_pool_scaling.py',
+    'benchmarks/g10_progressive.c',
+    'benchmarks/g10_progressive_bench.py',
+    'benchmarks/g10_scaling.py',
+    'lean/lean.h',
+    'runtime/lean_native_par_rt.c',
+    'runtime/lean_native_rt.c',
+)
 
 BV_DECIDE_FORBIDDEN_FILES = (
     'LeanNative/Proofs/AxiomAudit.lean',
@@ -524,8 +548,8 @@ def trust_ratchet_counts():
 # Every line that `parseTrustedLineEntry?` of the lint reads as an entry matches ENTRY_LIKE_RE.
 ENTRY_LIKE_RE = re.compile(r'\s*`.*?`,\s*[\d_]')
 ENTRY_RE = re.compile(r'`([^`]+)`, \d+ lines\\?')
-# What may only occur inside an entry, also when a line break or a list mark splits it.
-ENTRY_PARTS = re.compile(r'`\s*,\s*[\d_]'), re.compile(r'\d\s+lines?\b')
+# Any source file name, however it is quoted, emphasized or linked.
+SOURCE_FILE_RE = re.compile(r'[\w./«»-]*\w\.(?:lean|c|cc|cpp|h|hpp|cu|ptx|ll|s|py|sh|toml|json|ya?ml)(?![A-Za-z0-9])', re.IGNORECASE)
 IMPORT_RE = re.compile(r'\bimport(?:\s+all(?=[\s«]))?(?:\s+|(?=«))((?:«[^»]*»|[^\s«».]+)(?:\.(?:«[^»]*»|[^\s«».]+))*)')
 
 
@@ -539,9 +563,8 @@ def trusted_entries(text):
             if not entry:
                 raise ValueError(f'TRUST_RATCHET: write the entry as `path`, N lines: {line!r}')
             paths.append(entry[1])
-    for part in ENTRY_PARTS:
-        if len(part.findall(text)) != len(paths):
-            raise ValueError('TRUST_RATCHET: a file with a line count is not written as `path`, N lines on its own line')
+    if len(re.findall(r'(?<![A-Za-z])lines(?![A-Za-z])', text)) != len(paths):
+        raise ValueError('TRUST_RATCHET: only an entry, `path`, N lines, on its own line may count lines')
     return paths
 
 
@@ -584,6 +607,10 @@ def check_trusted_files(text, sources):
     listed = trusted_entries(trusted)
     if sorted(listed) != sorted(TRUSTED_FILES):
         raise ValueError(f'TRUST_RATCHET: trusted files {sorted(listed)} are not the reviewed list')
+    for part, names in (trusted, {*TRUSTED_FILES, *NAMED_WITH_TRUSTED}), (rest, set(NAMED_NOT_TRUSTED)):
+        changed = names ^ set(SOURCE_FILE_RE.findall(part))
+        if changed:
+            raise ValueError(f'TRUST_RATCHET: files named in TRUSTED.md differ from the reviewed lists: {sorted(changed)}')
     # A library may start at any folder, so a module name stands for every file whose path ends with it.
     files = {}
     for rel in sources:
