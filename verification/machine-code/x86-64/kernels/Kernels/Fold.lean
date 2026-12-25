@@ -27,8 +27,8 @@ structure Call (h : UserConfig) (f : Footprint) (v : View interface State) (m : 
   slotAligned : (g₀.get .rsp).toNat % 8 = 0
   retLow : ret.toNat < 2 ^ 47
 
-/-- The state after the return: the result in RAX, RIP at the return address, RSP above it, every
-register but RAX, RDI and RSI as before, and the same memory. -/
+/-- The state after the return: the result in RAX, RIP at the return address, RSP 8 higher, every
+other register but RAX, RDI and RSI as before, and the same memory. -/
 structure Returned (g₀ : Table Gpr U64) (ret result : U64) (m : Contents) (b : IntRegs)
     (m' : Contents) : Prop where
   rax : b.gpr.get .rax = result
