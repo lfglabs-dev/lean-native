@@ -131,8 +131,6 @@ def Input (A : Arrays) (p : Plan) (n : UInt64) (ex : List LVal) (ws : List UInt6
       n = UInt64.ofNat d.size ∧ ex = [.bytes d] ∧ ws = [A.base a]
 
 theorem Input.sum {A : Arrays} (e : Exp) (n : UInt64) : Input A (.sum e) n [] [] := ⟨rfl, rfl⟩
-theorem Input.fold {A : Arrays} (F : Fold) {a : Addr} {d : ByteArray} (hd : A.data a = some d) (hs : d.size < 2 ^ 64) :
-    Input A (.fold F) (UInt64.ofNat d.size) [.bytes d] [A.base a] := ⟨a, d, hd, hs, rfl, rfl, rfl⟩
 
 variable {p : Plan} {n : UInt64} {ex : List LVal}
 

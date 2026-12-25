@@ -54,7 +54,7 @@ theorem Given.input (G : Given μ p v n ex xs q l) : ∃ A ws, Input A p (UInt64
       split at h
       · cases h; rfl
       · cases h⟩
-    exact ⟨A, _, .fold F (A := A) (a := 0) (d := d) rfl (Nat.lt_trans h.small (by decide))⟩
+    exact ⟨A, _, 0, d, rfl, Nat.lt_trans h.small (by decide), rfl, rfl, rfl⟩
 
 theorem Given.bytes {F : Fold} (G : Given μ (.fold F) v n ex xs q l) {m : ByteMem} (hm : Heap m) (hi : Inp.In ⟨n, w, xs, q, l⟩ μ m) :
     ∃ d x, ex = [.bytes d] ∧ xs = [x] ∧ n = BitVec.ofNat 64 d.size ∧ Bytes m (UInt64.ofBitVec x) (.bytes d) := by

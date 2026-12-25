@@ -167,7 +167,7 @@ theorem Arg.fold {A : Arrays} (F : Fold) {h : Heap} {a : Addr} {d : ByteArray} (
 theorem Arg.input {A p h v n ex ws} (ha : Arg A p h v n ex ws) : Input A p n ex ws := by
   cases p with
   | sum e => obtain ⟨rfl, rfl, rfl⟩ := ha; exact .sum _ _
-  | fold F => obtain ⟨a, d, _, hd, hs, rfl, rfl, rfl, rfl⟩ := ha; exact .fold _ hd hs
+  | fold F => obtain ⟨a, d, _, hd, hs, rfl, rfl, rfl, rfl⟩ := ha; exact ⟨a, d, hd, hs, rfl, rfl, rfl⟩
 
 /-- What the sequential loop of the plan returns, as the value of `f`. -/
 def Plan.value (p : Plan) (n : UInt64) (ex : List LVal) : Val := p.out ((seqK p).run (.u64 n :: ex))
@@ -294,7 +294,7 @@ theorem par_call {A : Arrays} {m : Module} {f p W minN} (hk : parOk m f p W minN
       refine .callExtern (argVals := [.ptr a]) (Qmid := fun v t => v = word (A.base a) ∧ t = h) rfl
         (not_decl hm (.inr (.inl (by simp [readOps])))) (.inr (.inr (.inr (.inl ⟨rfl, a, d, rfl, hl, hd, rfl, rfl⟩)))) ?_
       rintro _ h ⟨rfl, rfl⟩
-      refine parBody_ok hk (.fold F hd hs) ⟨hc.inv, hc.quiet, ?_⟩ ⟨rfl, rfl⟩
+      refine parBody_ok hk (p := .fold F) ⟨a, d, hd, hs, rfl, rfl, rfl⟩ ⟨hc.inv, hc.quiet, ?_⟩ ⟨rfl, rfl⟩
       intro y hy
       simp [VarEnv.bind] at hy
       rcases hy with rfl | ⟨rfl | ⟨rfl, _⟩, _⟩
