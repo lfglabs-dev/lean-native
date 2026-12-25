@@ -425,8 +425,9 @@ end K
 
 /-! ## The static checker -/
 
-/-- Numbers of lanes that are accepted: lane indices are 64-bit constants in the code. -/
-def laneCount (n : Nat) : Bool := n != 0 && decide (n < 2 ^ 32)
+/-- Numbers of lanes that are accepted. LLVM refuses vectors of 2^32 lanes, and it holds the index in a
+shuffle mask, which can be up to twice the number of lanes, in a signed 32-bit integer. -/
+def laneCount (n : Nat) : Bool := n != 0 && decide (n < 2 ^ 30)
 
 /-- No vector without lanes, and shuffle masks in range. -/
 def VExp.check : {n : Nat} → {w : IntWidth} → VExp n w → Bool
@@ -439,12 +440,14 @@ def VExp.check : {n : Nat} → {w : IntWidth} → VExp n w → Bool
 def Stmt.check : Stmt → Bool
   | .load w _ _ _ | .store w _ _ _ => w != .i1
   | .vset _ _ _ e => e.check
-  | .vload n w _ _ _ => laneOk n w
+  | .vload n w _ _ _ => laneCount n && laneOk n w
   | .vstore n w _ _ e => laneOk n w && e.check
   | .lane n _ _ e i => e.check && decide (i < n)
   | .seq a b | .ite _ a b => a.check && b.check
   | .for_ _ _ _ _ body | .alloc _ _ body | .while_ _ _ body => body.check
   | _ => true
+
+example : (Stmt.vload (2 ^ 32) .i8 0 (.inp 0) (.lit 0)).check = false := by decide
 
 /-- Does the statement allocate? -/
 def Stmt.allocs : Stmt → Bool
@@ -462,15 +465,17 @@ def reserved : List String :=
    "llvm.bswap.i256", "llvm.ctlz.i64", "llvm.ctlz.i256", "calloc", "free"]
 
 /-- LLVM takes `@name` as the name of a function that a module may define: letters, digits, `_` and `.`,
-no digit first, and not in the space `llvm.` of intrinsics. A name of the C library passes; that no
-other symbol of the program has the name is up to the caller that places the module. -/
+no digit or `.` first (the assembler has sections like `.text` and local labels like `.Lx`), and not in
+the space `llvm.` of intrinsics. A name of the C library passes; that no other symbol of the program has
+the name is up to the caller that places the module. -/
 def plainName (s : String) : Bool :=
   let cs := s.toList
   cs.all (fun c => c.isAlphanum || c == '_' || c == '.') &&
-    (cs.head?.any fun c => !c.isDigit) && !"llvm.".toList.isPrefixOf cs
+    (cs.head?.any fun c => !c.isDigit && c != '.') && !"llvm.".toList.isPrefixOf cs
 
 example : ["sum", "l_Demo_sum", "_a.b1", "llvm"].all plainName = true := by decide
-example : ["", "1a", "a b", "a\"b", "a\nb", "é", "llvm.", "llvm.prefetch.p0"].any plainName = false := by decide
+example : ["", "1a", ".text", ".Lfoo", "a b", "a\"b", "a\nb", "é", "llvm.",
+    "llvm.prefetch.p0"].any plainName = false := by decide
 
 def PTy.check : PTy → Bool
   | .word w => w != .i1

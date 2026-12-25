@@ -315,7 +315,8 @@ theorem lowerVBin_ok (op : VBin) {w : IntWidth} (hn : nl < 2 ^ 32) {a b : Operan
 /-! ## Vector expressions -/
 
 theorem laneCount_ok {k : Nat} (h : laneCount k = true) : k ≠ 0 ∧ k < 2 ^ 32 := by
-  simpa [laneCount] using h
+  simp only [laneCount, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at h
+  exact ⟨h.1, by omega⟩
 
 theorem VExp.shape {w : IntWidth} (e : VExp nl w) (h : e.check = true) : nl ≠ 0 ∧ nl < 2 ^ 32 := by
   induction e with
@@ -755,7 +756,7 @@ theorem lowerS_ok : ∀ s : Stmt, s.check = true → Correct s
   | .alloc b size body, h => correct_alloc b size (lowerS_ok body h)
   | .while_ fuel c body, h => correct_while fuel c (lowerS_ok body h)
   | .vset k w x e, h => correct_vset k w x e h
-  | .vload k w x src off, h => correct_vload k w x src off h
+  | .vload k w x src off, h => correct_vload k w x src off (Bool.and_eq_true_iff.mp h).2
   | .vstore k w b off e, h => have h := Bool.and_eq_true_iff.mp h
     correct_vstore k w b off e h.1 h.2
   | .lane k w x e i, h => have h := Bool.and_eq_true_iff.mp h
