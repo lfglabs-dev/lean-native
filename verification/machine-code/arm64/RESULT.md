@@ -17,6 +17,14 @@ theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some 
   d8-d15 kept. The code uses no stack. `StepReaches` is about every execution and includes termination.
 - `check_correct` says the same for any byte list and any hint that `check` accepts. Search and encoder are not trusted.
 
+What `Before` and `After` do not promise:
+- The flags, x0-x17, v0-v7, v16-v31 and the high halves of v8-v15 may change, as AAPCS64 allows.
+- Inputs may overlap each other, but not the output buffer. The buffer is cleared first.
+- The length register that follows a buffer pointer is not constrained and not used: the size comes from `K.outSize`.
+- A narrow result is zero-extended in x0.
+- The model is one user thread on ordinary little-endian memory. Whoever maps the bytes at run time must make them visible to
+  the instruction fetch, and may not require branch landing pads (`BTI`), because the code has none.
+
 ## Covered
 - `load`, `store`, `set`, `ite`, `for_`, `while_`, all scalar operations and popcount, widths i1 to i64, `Out.word`, `Out.into`.
 - Vectors 4 x u32 and 2 x u64, all by NEON: load, store, splat, compare and select, and/or/xor, add/sub, rotations, windows, `lane`.
@@ -43,7 +51,7 @@ theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some 
 | `leanchecker` on the 23 modules | 52 s | 7.8 GiB |
 
 - Axioms of `compile_correct`, instances and witnesses: `propext`, `Classical.choice`, `Quot.sound`.
-- Lines: 3228 for any CPU (`LeanNative/Roadmap/Loop/Mach`), 2938 for ARM64 (`lower/ArmLower`), 374 in `lower/test`.
+- Lines: 3226 for any CPU (`LeanNative/Roadmap/Loop/Mach`), 2938 for ARM64 (`lower/ArmLower`), 374 in `lower/test`.
 - Code size: u64 sum 60 bytes, divisor sum 372.
 - Runs against `K.denote` on a Cortex-A72 of qemu: `test/run.sh 303 5000`, 18300 cases, 0 failures; 36708 more with the seeds
   101 and 202 before the last merge of `main`, for the same lowering files. Sizes 0, 1, 2,
