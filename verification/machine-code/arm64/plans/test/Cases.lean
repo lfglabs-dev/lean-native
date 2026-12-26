@@ -42,7 +42,7 @@ def movesOf (p : Plan) : Moves := match p.base.out with
   | _ => objectMoves
 
 def codeWith (moves : Moves) (p : Plan) : G Code := do
-  let some a := compile p | throw (.userError s!"{p.name} does not compile")
+  let some a := Keep.compile p | throw (.userError s!"{p.name} does not compile")
   let some b := compileMoved moves p | throw (.userError s!"{p.name} does not compile with the additions")
   let array (b : Built) : ByteArray := ⟨(b.bytes.map UInt8.ofBitVec).toArray⟩
   return { entry := array a, moved := array b }
