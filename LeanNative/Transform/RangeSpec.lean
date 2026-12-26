@@ -1,4 +1,5 @@
 import LeanNative.Analysis.RangeFacts
+import LeanNative.Transform.Guarded
 
 /-!
 # Machine arithmetic for `Nat`s with a proved range (`LeanNative.Transform.RangeSpec`)
@@ -15,7 +16,7 @@ lives in `M + x`.
 -/
 
 namespace LeanNative.Transform.RangeSpec
-open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Analysis.RangeFacts
+open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Analysis.RangeFacts LeanNative.Transform.Guarded
 
 abbrev i64 : LNIRType := .scalar .i64
 
@@ -138,25 +139,23 @@ def testFacts : List Test → Facts
 
 /-- Tests leave a pending bit in `2 * M`: is `x` immediate and at most `hi`,
     is the word of `x` at most `hi` or at least `lo`, is `x ≤ y`. -/
-def emitTest (M : Nat) (t : Test) (k : Code) : Code :=
-  let conj (u : Code → Code) : Code :=
-    u <| .letOp (2 * M + 2) (.scalar .i8) (.zext .i1 .i8) [2 * M + 1] <|
-      .letOp (2 * M) (.scalar .i8) (.band .i8) [2 * M, 2 * M + 2] k
+def testSteps (M : Nat) (t : Test) : List Instr :=
+  let i8 : LNIRType := .scalar .i8
+  let conj (a b : VarId) : List Instr :=
+    [.op (2 * M + 1) (.scalar .i1) (.ule .i64) [a, b], .op (2 * M + 2) i8 (.zext .i1 .i8) [2 * M + 1],
+     .op (2 * M) i8 (.band .i8) [2 * M, 2 * M + 2]]
   match t with
   | .small x hi =>
-    .call (M + x) i64 "lean_native_rt_unbox" [x] <| .call (2 * M + 1) (.scalar .i8) "lean_native_rt_is_scalar" [x] <|
-    .letOp (2 * M) (.scalar .i8) (.band .i8) [2 * M, 2 * M + 1] <| .letLit (2 * M + 3) i64 (.word .i64 (BitVec.ofNat 64 hi)) <|
-    conj (.letOp (2 * M + 1) (.scalar .i1) (.ule .i64) [M + x, 2 * M + 3])
-  | .upto x hi => .letLit (2 * M + 3) i64 (.word .i64 (BitVec.ofNat 64 hi)) <|
-    conj (.letOp (2 * M + 1) (.scalar .i1) (.ule .i64) [M + x, 2 * M + 3])
-  | .least x lo => .letLit (2 * M + 3) i64 (.word .i64 (BitVec.ofNat 64 lo)) <|
-    conj (.letOp (2 * M + 1) (.scalar .i1) (.ule .i64) [2 * M + 3, M + x])
-  | .le x y => conj (.letOp (2 * M + 1) (.scalar .i1) (.ule .i64) [M + x, M + y])
+    .read (M + x) i64 "lean_native_rt_unbox" [x] :: .read (2 * M + 1) i8 "lean_native_rt_is_scalar" [x] ::
+    .op (2 * M) i8 (.band .i8) [2 * M, 2 * M + 1] :: .lit (2 * M + 3) i64 (.word .i64 (BitVec.ofNat 64 hi)) ::
+    conj (M + x) (2 * M + 3)
+  | .upto x hi => .lit (2 * M + 3) i64 (.word .i64 (BitVec.ofNat 64 hi)) :: conj (M + x) (2 * M + 3)
+  | .least x lo => .lit (2 * M + 3) i64 (.word .i64 (BitVec.ofNat 64 lo)) :: conj (2 * M + 3) (M + x)
+  | .le x y => conj (M + x) (M + y)
 
 /-- `if every test holds then fast else slow`. -/
 def branch (M : Nat) (ts : List Test) (fast slow : Code) : Code :=
-  .letLit (2 * M) (.scalar .i8) (.word .i8 1) <|
-    ts.foldr (emitTest M) (.cases (2 * M) [.litAlt (.word .i8 1) fast] (some slow))
+  guarded (.lit (2 * M) (.scalar .i8) (.word .i8 1) :: ts.flatMap (testSteps M)) (2 * M) fast slow
 
 /-- Tests in order: a relation may use the word of a variable tested before it. -/
 def testsOk (M : Nat) (Γ : Facts) : List Test → Facts → Bool

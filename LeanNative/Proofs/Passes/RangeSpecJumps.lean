@@ -1,3 +1,4 @@
+import LeanNative.Proofs.Passes.GuardedProofs
 import LeanNative.Proofs.Passes.RangeSpecRules
 
 /-!
@@ -12,6 +13,7 @@ namespace LeanNative.Proofs.Passes.RangeSpecRules
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
 open LeanNative.Analysis.RangeFacts LeanNative.Transform.RangeSpec
 open LeanNative.Proofs.Passes.RangeFactsProofs
+open LeanNative.Transform.Guarded LeanNative.Proofs.Passes.Guarded
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some i64_clamp)
 open LeanNative.Proofs.Passes.NatCountdownSpecProofs (small)
 
@@ -26,25 +28,22 @@ def Shadow (M : Nat) (o : VarEnv) (x : VarId) : Prop := x < M ∧ ∃ w, o.looku
 theorem Shadow.of_nat (hx : Holds M e o (.nat x)) : Shadow M o x := by
   obtain ⟨h1, n, -, -, h2⟩ := hx; exact ⟨h1, _, h2⟩
 
-/-- The end of every test: the outcome joins the pending bit. -/
-theorem pend_ok {b c : Bool} (hb : o.lookup? (2 * M) = some (bit .i8 b)) (hc : o.lookup? (2 * M + 1) = some (bit .i1 c))
-    (hk : OmniEval t ((o.bind (2 * M + 2) (bit .i8 c)).bind (2 * M) (bit .i8 (b && c))) ks h k Q) :
-    OmniEval t o ks h (.letOp (2 * M + 2) (.scalar .i8) (.zext .i1 .i8) [2 * M + 1] <|
-      .letOp (2 * M) (.scalar .i8) (.band .i8) [2 * M, 2 * M + 2] k) Q :=
-  emit_op (one hc) (eval_widen c) (emit_op (two (skip (by tmp) hb) hit rfl) (eval_and b c) hk)
+theorem runs_op {T : VarEnv → Prop} {d : VarId} {ty : LNIRType} {op : PrimOp} {xs : List VarId} {vs : List Val} {ts : List Instr}
+    (ha : xs.mapM o.lookup? = some vs) (hv : evalPrimOp op vs h = some v) (hk : Runs t h T ts (o.bind d v)) :
+    Runs t h T (.op d ty op xs :: ts) o := ⟨vs, v, ha, hv, hk⟩
 
 /-- Compare two words into the pending bit. -/
-theorem ule_ok {b : Bool} {u w : BitVec 64} (hb : o.lookup? (2 * M) = some (bit .i8 b))
+theorem ule_ok {T : VarEnv → Prop} {ts : List Instr} {b : Bool} {u w : BitVec 64} (hb : o.lookup? (2 * M) = some (bit .i8 b))
     (hx : o.lookup? x = some (.word .i64 u)) (hy : o.lookup? y = some (.word .i64 w))
     (hk : ∀ o', (∀ z, z < 2 * M → o'.lookup? z = o.lookup? z) →
       o'.lookup? (2 * M) = some (bit .i8 (b && decide (u.toNat ≤ w.toNat))) →
-      (∀ Γ, Inv M Γ e o → Inv M Γ e o') → OmniEval t o' ks h k Q) :
-    OmniEval t o ks h (.letOp (2 * M + 1) (.scalar .i1) (.ule .i64) [x, y] <|
-      .letOp (2 * M + 2) (.scalar .i8) (.zext .i1 .i8) [2 * M + 1] <|
-      .letOp (2 * M) (.scalar .i8) (.band .i8) [2 * M, 2 * M + 2] k) Q := by
+      (∀ Γ, Inv M Γ e o → Inv M Γ e o') → Runs t h T ts o') :
+    Runs t h T (.op (2 * M + 1) (.scalar .i1) (.ule .i64) [x, y] :: .op (2 * M + 2) (.scalar .i8) (.zext .i1 .i8) [2 * M + 1] ::
+      .op (2 * M) (.scalar .i8) (.band .i8) [2 * M, 2 * M + 2] :: ts) o := by
   have hv : evalPrimOp (.ule .i64) [.word .i64 u, .word .i64 w] h = some (bit .i1 (decide (u.toNat ≤ w.toNat))) := by
     simp only [evalPrimOp, i64_clamp, beq64, Bool.and_self, ↓reduceIte, bit, BitVec.ule]
-  refine emit_op (two hx hy rfl) hv (pend_ok (skip (by tmp) hb) hit (hk _ (fun z hz => ?_) hit fun Γ i => ?_))
+  refine runs_op (two hx hy rfl) hv (runs_op (one hit) (eval_widen _) (runs_op (two (skip (by tmp) (skip (by tmp) hb)) hit rfl)
+    (eval_and b _) (hk _ (fun z hz => ?_) hit fun Γ i => ?_)))
   · rw [lookup_bind, ite_eq_right (by tmp), lookup_bind, ite_eq_right (by tmp), lookup_bind, ite_eq_right (by tmp)]
   · exact ((i.temp (by tmp)).temp (by tmp)).temp (by tmp)
 
@@ -52,19 +51,16 @@ def testVar : Test → List VarId
   | .small x _ => [x]
   | _ => []
 
-theorem tests_ok (S : Shims t) {fast slow : Code} : ∀ {ts : List Test} {o : VarEnv} {b : Bool} {seen : Facts},
+/-- The tests are pure, and where they all hold their facts do. -/
+theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o : VarEnv} {b : Bool} {seen : Facts},
     Inv M Γ e o → o.lookup? (2 * M) = some (bit .i8 b) → (∀ x, .nat x ∈ seen → Shadow M o x) →
     (b = true → ∀ x, .nat x ∈ seen → Holds M e o (.nat x)) → testsOk M Γ ts seen = true →
     (∀ t ∈ ts, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v) →
-    (b = true → ∀ o', Inv M Γ e o' → (∀ x, .nat x ∈ seen → o'.lookup? (M + x) = o.lookup? (M + x)) →
-      All M e o' (testFacts ts) → OmniEval t o' ks h fast Q) →
-    (∀ o', Inv M Γ e o' → OmniEval t o' ks h slow Q) →
-    OmniEval t o ks h (ts.foldr (emitTest M) (.cases (2 * M) [.litAlt (.word .i8 1) fast] (some slow))) Q
-  | [], o, b, seen, i, hb, hs, hn, _, _, hf, hw => by
-    cases b with
-    | true => exact .cases hb rfl (hf rfl o i (fun _ _ => rfl) all_nil)
-    | false => exact .cases hb rfl (hw o i)
-  | t' :: ts, o, b, seen, i, hb, hs, hn, hok, hv, hf, hw => by
+    (∀ o' c, o'.lookup? (2 * M) = some (bit .i8 c) → Inv M Γ e o' → (c = true → b = true ∧
+      (∀ x, .nat x ∈ seen → o'.lookup? (M + x) = o.lookup? (M + x)) ∧ All M e o' (testFacts ts)) → T o') →
+    Runs t h T (ts.flatMap (testSteps M)) o
+  | [], o, b, seen, i, hb, hs, hn, _, _, hT => hT o b hb i fun hc => ⟨hc, fun _ _ => rfl, all_nil⟩
+  | t' :: ts, o, b, seen, i, hb, hs, hn, hok, hv, hT => by
     have hv' := fun t ht => hv t (List.mem_cons_of_mem _ ht)
     -- a variable whose word is known before this test
     have known : ∀ x, (isNat Γ x || isNat seen x) = true → Shadow M o x ∧ (b = true → Holds M e o (.nat x)) := by
@@ -82,32 +78,34 @@ theorem tests_ok (S : Shims t) {fast slow : Code} : ∀ {ts : List Test} {o : Va
     have plain : ∀ {o1 : VarEnv} {b1 : Bool} {F : Facts}, (∀ z, z < 2 * M → o1.lookup? z = o.lookup? z) → Inv M Γ e o1 →
         o1.lookup? (2 * M) = some (bit .i8 b1) → testsOk M Γ ts seen = true → (b1 = true → b = true) →
         (b1 = true → ∀ o', All M e o' F) → testFacts (t' :: ts) = F ++ testFacts ts →
-        OmniEval t o1 ks h (ts.foldr (emitTest M) (.cases (2 * M) [.litAlt (.word .i8 1) fast] (some slow))) Q := by
-      intro o1 b1 F he i1 hb1 hok hbb hF hT
+        Runs t h T (ts.flatMap (testSteps M)) o1 := by
+      intro o1 b1 F he i1 hb1 hok hbb hF hfs
       have hz : ∀ x, .nat x ∈ seen → o1.lookup? (M + x) = o.lookup? (M + x) := fun x hx =>
         he _ (by have := (hs x hx).1; tmp)
-      refine tests_ok S i1 hb1 (fun x hx => ⟨(hs x hx).1, by rw [hz x hx]; exact (hs x hx).2⟩) (fun hb x hx => ?_) hok hv' ?_ hw
+      refine tests_ok S i1 hb1 (fun x hx => ⟨(hs x hx).1, by rw [hz x hx]; exact (hs x hx).2⟩) (fun hb x hx => ?_) hok hv' ?_
       · obtain ⟨h1, n, h2, h3, h4⟩ := hn (hbb hb) x hx
         exact ⟨h1, n, h2, h3, by rw [hz x hx, h4]⟩
-      · intro hb o' i' hsame hall
-        exact hf (hbb hb) o' i' (fun x hx => (hsame x hx).trans (hz x hx)) (hT ▸ all_append.mpr ⟨hF hb _, hall⟩)
+      · intro o' c hc i' hall
+        refine hT o' c hc i' fun h => ?_
+        obtain ⟨hb, hsame, hall⟩ := hall h
+        exact ⟨hbb hb, fun x hx => (hsame x hx).trans (hz x hx), hfs ▸ all_append.mpr ⟨hF hb _, hall⟩⟩
     cases t' with
     | small x hi =>
       simp only [testsOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', isNat, decide_eq_false_iff_not] at hok
       obtain ⟨⟨⟨⟨hxM, hhi⟩, hxΓ⟩, hxs⟩, hok⟩ := hok
       obtain ⟨u, hu⟩ := hv _ (List.mem_cons_self ..) x (List.mem_cons_self ..)
       obtain ⟨w, hw1, hun⟩ := S.spec.unbox u h
-      simp only [List.foldr_cons, emitTest]
+      simp only [List.flatMap_cons, testSteps, List.cons_append, List.nil_append]
       have hsc : ∀ q : Val → Heap → Prop, q (bit .i8 (small u)) h → t.extCall "lean_native_rt_is_scalar" [u] h q :=
         fun q hq => S.spec.test u h q (by cases hsm : small u <;> simpa [bit, hsm] using hq)
       have i1 : Inv M Γ e (o.bind (M + x) (.word .i64 w)) := i.high (Nat.le_add_right _ _) fun y hy eq => by
         have : x = y := by tmp
         exact hxΓ (this ▸ hy)
-      refine emit_call (one (i.look hxM hu)) (S.free _ (by decide)) hun ?_
-      refine emit_call (one (i1.look hxM hu)) (S.free _ (by decide)) hsc ?_
-      refine emit_op (two (skip (by tmp) (skip (by tmp) hb)) hit rfl) (eval_and _ _) (.letLit ?_)
+      refine ⟨_, _, one (i.look hxM hu), S.free _ (by decide), hun, ?_⟩
+      refine ⟨_, _, one (i1.look hxM hu), S.free _ (by decide), hsc, ?_⟩
+      refine runs_op (two (skip (by tmp) (skip (by tmp) hb)) hit rfl) (eval_and _ _) ?_
       have E : evalLit (.word .i64 (BitVec.ofNat 64 hi)) = word64 hi := by simp only [evalLit, i64_clamp, word64]
-      rw [E]
+      simp only [Runs, E]
       refine ule_ok (e := e) (skip (by tmp) hit) (skip (by tmp) (skip (by tmp) (skip (by tmp) hit))) hit fun o1 he hb1 hi1 => ?_
       have i2 := hi1 Γ (((i1.temp (by tmp)).temp (by tmp)).temp (by tmp))
       have hz : ∀ z, z < 2 * M → z ≠ M + x → o1.lookup? z = o.lookup? z := fun z hz hne => by
@@ -127,7 +125,7 @@ theorem tests_ok (S : Shims t) {fast slow : Code} : ∀ {ts : List Test} {o : Va
         have := hw1 _ rfl hsm
         rw [this, toNat_small hsm] at hle
         exact ⟨hb, _, hsm, hle, rfl, this⟩
-      refine tests_ok S (seen := .nat x :: seen) i2 hb1 (fun y hy => ?_) (fun hc y hy => ?_) hok hv' ?_ hw
+      refine tests_ok S (seen := .nat x :: seen) i2 hb1 (fun y hy => ?_) (fun hc y hy => ?_) hok hv' ?_
       · rcases List.mem_cons.mp hy with eq | hy
         · cases eq; exact ⟨hxM, w, hx1⟩
         · exact ⟨(hs y hy).1, by rw [hold y hy]; exact (hs y hy).2⟩
@@ -136,17 +134,19 @@ theorem tests_ok (S : Shims t) {fast slow : Code} : ∀ {ts : List Test} {o : Va
         · cases eq; exact ⟨hxM, n, hn63, hu, hx1⟩
         · obtain ⟨h1, n, h2, h3, h4⟩ := hn hb y hy
           exact ⟨h1, n, h2, h3, by rw [hold y hy, h4]⟩
-      · intro hc o' i' hsame hall
+      · intro o' c hc' i' hall
+        refine hT o' c hc' i' fun h => ?_
+        obtain ⟨hc, hsame, hall'⟩ := hall h
         obtain ⟨hb, n, hn63, hnhi, rfl, rfl⟩ := hnew hc
-        refine hf hb o' i' (fun y hy => (hsame y (List.mem_cons_of_mem _ hy)).trans (hold y hy)) ?_
-        refine all_cons.mpr ⟨⟨hxM, n, hn63, hu, ?_⟩, all_cons.mpr ⟨⟨n, ?_, Nat.zero_le _, hnhi⟩, hall⟩⟩
+        refine ⟨hb, fun y hy => (hsame y (List.mem_cons_of_mem _ hy)).trans (hold y hy), ?_⟩
+        refine all_cons.mpr ⟨⟨hxM, n, hn63, hu, ?_⟩, all_cons.mpr ⟨⟨n, ?_, Nat.zero_le _, hnhi⟩, hall'⟩⟩
         · rw [hsame x (List.mem_cons_self ..), hx1]; rfl
         · simp [at?, hu, RangeFactsProofs.num]
     | upto x hi =>
       simp only [testsOk, Bool.and_eq_true, decide_eq_true_eq] at hok
       obtain ⟨⟨hhi, hx⟩, hok⟩ := hok
       obtain ⟨⟨hxM, w, hxw⟩, hxn⟩ := known x hx
-      refine .letLit (ule_ok (e := e) (skip (by tmp) hb) (skip (by tmp) hxw) hit fun o1 he hb1 hi1 => ?_)
+      refine ule_ok (e := e) (skip (by tmp) hb) (skip (by tmp) hxw) hit fun o1 he hb1 hi1 => ?_
       refine plain (F := [.rng x 0 hi]) (fun z hz => (he z hz).trans ?_) (hi1 Γ (i.temp (by tmp))) hb1 hok (fun h => (Bool.and_eq_true _ _ ▸ h).1) (fun hc o' => ?_) rfl
       · rw [lookup_bind, ite_eq_right (by tmp)]
       · simp only [Bool.and_eq_true, decide_eq_true_eq, i64_clamp, toNat_small hhi] at hc
@@ -155,7 +155,7 @@ theorem tests_ok (S : Shims t) {fast slow : Code} : ∀ {ts : List Test} {o : Va
       simp only [testsOk, Bool.and_eq_true, decide_eq_true_eq] at hok
       obtain ⟨⟨hhi, hx⟩, hok⟩ := hok
       obtain ⟨⟨hxM, w, hxw⟩, hxn⟩ := known x hx
-      refine .letLit (ule_ok (e := e) (skip (by tmp) hb) hit (skip (by tmp) hxw) fun o1 he hb1 hi1 => ?_)
+      refine ule_ok (e := e) (skip (by tmp) hb) hit (skip (by tmp) hxw) fun o1 he hb1 hi1 => ?_
       refine plain (F := [.rng x lo (2 ^ 63 - 1)]) (fun z hz => (he z hz).trans ?_) (hi1 Γ (i.temp (by tmp))) hb1 hok (fun h => (Bool.and_eq_true _ _ ▸ h).1) (fun hc o' => ?_) rfl
       · rw [lookup_bind, ite_eq_right (by tmp)]
       · simp only [Bool.and_eq_true, decide_eq_true_eq, i64_clamp, toNat_small hhi] at hc
@@ -174,12 +174,13 @@ theorem tests_ok (S : Shims t) {fast slow : Code} : ∀ {ts : List Test} {o : Va
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
       exact all_cons.mpr ⟨⟨_, _, value (hxn hc.1) hxw, value (hyn hc.1) hyu, hc.2⟩, all_nil⟩
 
+/-- An instance of `guarded_ok`: `fast` may use the tested facts and the words that the tests computed. -/
 theorem branch_ok (S : Shims t) {fast slow : Code} {ts : List Test} (i : Inv M Γ e o) (hok : testsOk M Γ ts [] = true)
     (hv : ∀ t ∈ ts, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v)
     (hf : ∀ o', Inv M (testFacts ts ++ Γ) e o' → OmniEval t o' ks h fast Q)
     (hw : ∀ o', Inv M Γ e o' → OmniEval t o' ks h slow Q) : OmniEval t o ks h (branch M ts fast slow) Q :=
-  .letLit <| tests_ok S (b := true) (seen := []) (i.temp (Nat.le_refl _)) hit (by simp) (by simp) hok hv
-    (fun _ o' i' _ hall => hf o' (i'.add hall)) hw
+  guarded_ok (g := 2 * M) <| tests_ok S (b := true) (seen := []) (i.temp (Nat.le_refl _)) hit (by simp) (by simp) hok hv
+    fun o' c hc i' hall => ⟨c, by rw [hc]; cases c <;> rfl, fun h => hf o' (i'.add (hall h).2.2), fun _ => hw o' i'⟩
 
 /-! ## Parameters -/
 

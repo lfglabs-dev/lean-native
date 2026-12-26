@@ -24,6 +24,7 @@ import LeanNative.Proofs.Passes.FirewallProofs
 import LeanNative.Proofs.Passes.AiPccProofs
 import LeanNative.Proofs.Passes.AiPccJoinProofs
 import LeanNative.Proofs.Passes.RangeSpecWitness
+import LeanNative.Proofs.Passes.WriteChainProofs
 import LeanNative.Proofs.VeIRValidatorProofs
 import LeanNative.Proofs.SimdCandidates
 import LeanNative.Proofs.SimdLoweringProofs
