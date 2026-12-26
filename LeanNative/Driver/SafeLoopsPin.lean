@@ -1,4 +1,4 @@
-import Lean.Elab.Term
+import Lean
 import LeanNative.Transform.SafeLoops
 
 /-! # The one `.olean` of the safe loops that this compiler accepts
@@ -8,7 +8,7 @@ compiler is built. `load` takes the file of this name beside the compiler, never
 holds, and reads it only if it has that digest. A build that cannot record a digest accepts no file. -/
 
 namespace LeanNative.Driver.SafeLoops
-open Lean
+open Lean Compiler
 
 /-- The module with safe, proved replacements for the library's loops. -/
 def moduleName : Name := `LeanNative.Transform.SafeLoops
@@ -30,8 +30,38 @@ elab "private_of% " m:ident n:ident : term => return mkConst (mkPrivateNameCore 
 elab "record_safe_loops%" : term => do
   return toExpr (← try sha256 (← findOLean moduleName) catch _ => pure "")
 
+deriving instance ToExpr for CSimp.Entry
+deriving instance ToExpr for InlineAttributeKind
+deriving instance ToExpr for Meta.Match.DiscrInfo
+deriving instance ToExpr for Meta.Match.AltParamInfo
+
+/-- What the attributes in that module say about its declarations. -/
+structure Notes where
+  /-- The `@[csimp]` theorems. -/
+  rules : Array CSimp.Entry
+  /-- Parameters, matched values, alternatives, universe and matched values again, of every matcher. -/
+  matchers : Array (Name × Nat × Nat × Array Meta.Match.AltParamInfo × Option Nat × Array Meta.Match.DiscrInfo)
+  inlined : Array (Name × InlineAttributeKind)
+  specialized : Array (Name × Array Nat)
+  deriving ToExpr
+
+elab "record_notes%" : term => do
+  let env ← getEnv
+  let some i := env.getModuleIdx? moduleName | throwError "{moduleName} is not imported"
+  let matchers ← (Meta.Match.Extension.extension.getModuleEntries env i).mapM fun ⟨n, m⟩ => do
+    unless m.overlaps.map.isEmpty do throwError "{n}: overlapping alternatives are not recorded"
+    return (n, m.numParams, m.numDiscrs, m.altInfos, m.uElimPos?, m.discrInfos)
+  return toExpr ({
+    matchers
+    rules := (CSimp.ext.ext.getModuleEntries env i).filterMap fun | .global e => some e | _ => none
+    inlined := inlineAttrs.ext.getModuleEntries env i
+    specialized := specializeAttr.ext.getModuleEntries env i } : Notes)
+
 /-- The digest of the `.olean` that was compiled with this compiler. -/
 def recorded : String := record_safe_loops%
+
+/-- Its attributes, read by Lean when this compiler was built: the `.olean` holds them untyped. -/
+def notes : Notes := record_notes%
 
 /-- Where that file lies: in the build this program comes from. -/
 def artifact : IO System.FilePath := do

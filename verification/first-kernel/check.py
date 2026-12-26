@@ -269,7 +269,7 @@ for name, (src, main, oracle) in VARIANTS.items():
     elif not rec["kernel"]["decl"].startswith("l_"): bad(f"variant {name}: symbol {rec['kernel']['decl']}")
     want = out(stock(name), small)
     if path(rec) == "kernel":
-        # the kernel is for the program as written, without the import that the safe loops need
+        # the kernel is for the program as written, without the safe loops
         if "SafeLoops" in ll or "SafeLoops" not in build(name, "--no-kernel")[2]: bad(f"variant {name}: safe loops")
         off = build(name, "--no-kernel", "--no-safe-loops")[2]
         new, before = around(ll, rec), around(off, rec)

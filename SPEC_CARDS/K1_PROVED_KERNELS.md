@@ -5,9 +5,9 @@
 
 `build-exe --backend=hybrid` looks in an unchanged program for a function from words to a word whose definition is one
 `Nat.fold` over a `UInt64`, and builds `lower f k` in its place. `--no-kernel` turns this off. The receipt has a field
-`kernel`: the path that ran, and the kernel with its digests or the reason why there is none. The kernel is for the program
-as written: `build-exe` adds an import for its safe loops (`--no-safe-loops`), and where that build has a function that
-reads as a `K`, the program is elaborated once more without the import. With the kernel, its other loops are Lean's own.
+`kernel`: the path that ran, and the kernel with its digests or the reason why there is none. The program
+is elaborated once and the kernel is looked for in what Lean compiled. With a kernel, the program's other loops are Lean's
+own; without one, `build-exe` compiles the program with its safe loops, which `--no-safe-loops` turns off.
 
 **Family.** `K`: count, seed, step and result are expressions over the parameters, the index, the value so far, word
 literals, eight word operations and conditionals on `=`, `<`, `≤`. The first function in source order that fits is taken.
