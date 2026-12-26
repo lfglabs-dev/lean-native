@@ -14,6 +14,8 @@ EXTRA = os.environ.get("EXTRA", "").split()
 shutil.rmtree(WORK, ignore_errors=True); WORK.mkdir(parents=True)
 shutil.copy(ROOT / "lean-toolchain", WORK)
 ENV = dict(os.environ, LEAN_NATIVE_TELEMETRY="off", LEAN_NATIVE_CACHE_DIR=str(WORK / "cache"), LEAN_NATIVE_RUNTIME_DIR=str(ROOT / "runtime"))
+# `LEAN_NATIVE_KEEP_WORK_DIR` is a rename, so the temporary files must be on the file system of WORK
+ENV["TMPDIR"] = str(WORK / "tmp"); (WORK / "tmp").mkdir()
 rnd = random.Random(20261225)
 M = 2 ** 64
 failures = []
@@ -155,7 +157,7 @@ def late(*flags):
     exe, rec, text = build("divisor_sum", f"--receipt-out={STAGE4}", *flags)
     del ENV["LEAN_NATIVE_KEEP_WORK_DIR"]
     if list(OUT.glob("*.stage-*")): bad("late: the stage is still there")
-    return exe.read_bytes(), text, (KEPT / "stock.c").read_text(), json.loads(STAGE4.read_text())["receipt_key"], rec.get("kernel", {})
+    return exe.read_bytes(), text, (KEPT / "lnir.o").read_bytes(), json.loads(STAGE4.read_text())["receipt_key"], rec.get("kernel", {})
 with_kernel, plain = late(), late("--no-kernel")
 if with_kernel[4].get("path") != "kernel" or any(a == b for a, b in zip(with_kernel[:4], plain[:4])): bad("late: not the build with the kernel")
 PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
@@ -179,7 +181,7 @@ for name, flags, want in [("kernel", [], with_kernel), ("--no-kernel", ["--no-ke
     r, exe, rec = outputs(f"--receipt-out={WORK / 'order.json'}", *flags)
     if r.returncode or exe != want[0] or rec is None or "receipt_key" in rec or rec != json.loads(r.stdout): bad(f"order, {name}: {r.returncode} {rec}")
     r, exe, rec = outputs(f"--receipt-out={WORK / 'file' / 'x.json'}", *flags)
-    if r.returncode != 1 or exe != want[0] or rec is not None or "x.json" not in r.stderr: bad(f"stage-4 receipt not written, {name}: {r}")
+    if r.returncode != 1 or exe != want[0] or rec is not None or str(WORK / "file") not in r.stderr: bad(f"stage-4 receipt not written, {name}: {r}")
     print(f"order, {name}: {r.stderr.strip()}", flush=True)
 
 # 3. renamed, refactored and independent programs
@@ -271,10 +273,10 @@ REACH = """@[noinline] def f (n : UInt64) : UInt64 := n.toNat.fold (fun i _ a =>
 @[extern "reach_alias"] opaque viaC (n : UInt64) : UInt64
 @[noinline, nospecialize] def app (h : UInt64 → UInt64) (n : UInt64) : UInt64 := h n
 """ + main_of("five + app f a + viaC a")
-KEPT = WORK / "kept"
-ENV |= {"LEAN_NATIVE_KEEP_WORK_DIR": str(KEPT), "TMPDIR": str(WORK)}
+KEPT = WORK / "kept-reach"
+ENV["LEAN_NATIVE_KEEP_WORK_DIR"] = str(KEPT)
 exe, rec, ll = build("reach", src=REACH)
-del ENV["LEAN_NATIVE_KEEP_WORK_DIR"], ENV["TMPDIR"]
+del ENV["LEAN_NATIVE_KEEP_WORK_DIR"]
 if path(rec) != "kernel" or rec["kernel"]["decl"] != "l_f": bad(f"reach: {rec.get('kernel')}")
 c = (KEPT / "stock.c").read_text()
 if re.search(r"^LEAN_EXPORT [^;\n]*\bl_f\([^;\n]*\{", c, flags=re.M): bad("reach: stock C still defines the function")
