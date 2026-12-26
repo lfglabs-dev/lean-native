@@ -196,6 +196,7 @@ theorem n_optV (e : Env W) (r : VRhs VR) : e.n ≤ (optV e r).2.2.n := by
     split
     · split <;> exact n_numV _ _
     · exact Nat.le_refl _
+  · split <;> exact n_numV _ _
   · exact n_numV _ _
 
 theorem n_base (e : Env W) (b : VR) : e.n ≤ (base e b).2.2.n := by

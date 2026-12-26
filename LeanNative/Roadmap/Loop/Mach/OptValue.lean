@@ -801,6 +801,55 @@ theorem maskOf_ok (hg : Known e u) {k : Nat} {c : VR} (hc : Below e.n c) :
     · exact nz
   · exact ⟨u, .refl hg, hc, fun _ _ => .rfl⟩
 
+/-- Half `i % 2` of the lane `i / 2` of 64 bits. -/
+theorem lane_half (v : BitVec W) (i : Nat) : laneAt 32 v i = (laneAt 64 v (i / 2)).extractLsb' (32 * (i % 2)) 32 := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  simp only [laneAt, BitVec.getLsbD_extractLsb', hj, decide_true, Bool.true_and]
+  rw [show i / 2 * 64 + (32 * (i % 2) + j) = i * 32 + j by omega, decide_eq_true (show 32 * (i % 2) + j < 64 by omega),
+    Bool.true_and]
+
+theorem half_mul (x v : BitVec 64) (hv : v.toNat < 2 ^ 32) {h : Nat} (hh : h < 2) :
+    x.extractLsb' (32 * h) 32 * v.extractLsb' (32 * h) 32 = ((x * v) &&& 0xffffffff#64).extractLsb' (32 * h) 32 := by
+  apply BitVec.eq_of_toNat_eq
+  have hm : ((x * v) &&& 0xffffffff#64).toNat = x.toNat * v.toNat % 2 ^ 64 % 2 ^ 32 := by
+    rw [BitVec.toNat_and, BitVec.toNat_mul]; exact Nat.and_two_pow_sub_one_eq_mod _ 32
+  rw [BitVec.toNat_mul, BitVec.extractLsb'_toNat, BitVec.extractLsb'_toNat, BitVec.extractLsb'_toNat, hm]
+  simp only [Nat.shiftRight_eq_div_pow]
+  rcases (by omega : h = 0 ∨ h = 1) with rfl | rfl
+  · rw [show 2 ^ (32 * 0) = 1 from rfl, Nat.div_one, Nat.div_one, Nat.div_one, ← Nat.mul_mod, Nat.mod_mod,
+      Nat.mod_mod_of_dvd _ (by decide : 2 ^ 32 ∣ 2 ^ 64)]
+  · rw [show 2 ^ (32 * 1) = 2 ^ 32 from rfl, Nat.div_eq_of_lt hv, Nat.div_eq_of_lt (Nat.mod_lt _ (by decide))]
+    simp
+
+theorem lowMul_ok (hg : Known e u) {k : Nat} {a m x c : VR} (h : e.lowMul k a m = some (x, c)) :
+    Below e.n x ∧ Below e.n c ∧ (VRhs.bin 32 .mul x c).eval u = (VRhs.bin k .and_ a m).eval u := by
+  unfold Env.lowMul at h
+  split at h
+  · next k' x' c' k2 l ha hm =>
+    split at h
+    · next k3 v hc =>
+      split at h
+      · next hs =>
+        obtain ⟨-, hW, rfl, rfl, rfl, rfl, rfl, hv⟩ := hs
+        cases h
+        subst hW
+        have A := hg.fv _ (mem_lookup ha)
+        have M := hg.fv _ (mem_lookup hm)
+        have C := hg.fv _ (mem_lookup hc)
+        have hu := A.2.1
+        simp only [VRhs.uses, under_cons, under_nil, and_true] at hu
+        refine ⟨hu.1, hu.2, lanes_ext (k := 32) (n := 4) (by decide) fun i hi => ?_⟩
+        rw [VRhs.eval, laneAt_vec _ (by omega), lane_half _ i, lane_half _ i, lane_half (VRhs.eval _ _) i, VRhs.eval,
+          laneAt_vec _ (by omega), A.2.2.2, M.2.2.2, C.2.2.2]
+        simp only [VRhs.eval]
+        rw [laneAt_vec _ (by omega), laneAt_vec _ (by omega), laneAt_vec _ (by omega), C.2.2.2, VRhs.eval, laneAt_vec _ (by omega)]
+        simp only [Opd.eval, BitVec.setWidth_eq, VBin.eval]
+        exact half_mul _ v hv (Nat.mod_lt _ (by decide))
+      · cases h
+    · cases h
+  · cases h
+
 theorem optV_ok (hg : Known e u) {r : VRhs VR} (hl : Under e.n (e.vrhs r).uses) (hp : (e.vrhs r).pure = true) :
     ∃ u', AdvT rd wr e (optV e r).2.2 (optV e r).1 u u' ∧ Below (optV e r).2.2.n (optV e r).2.1 ∧
       u'.v (optV e r).2.1 = (e.vrhs r).eval u := by
@@ -814,6 +863,15 @@ theorem optV_ok (hg : Known e u) {r : VRhs VR} (hl : Under e.n (e.vrhs r).uses) 
       (by simp only [VRhs.uses, under_cons, under_nil, and_true]; exact ⟨h2, below_mono hl.2 h1.n⟩) rfl
     refine ⟨u2, h1.trans g1, g2, g3.trans ?_⟩
     rw [VRhs.eval, h, VRhs.eval, kept_congr h3, (h1.ext _ hl.2).2]
+  · next k a b h =>
+    split
+    · next x c hm =>
+      obtain ⟨h1, h2, h3⟩ := lowMul_ok hg hm
+      obtain ⟨u', g1, g2, g3⟩ := numV_ok (rd := rd) (wr := wr) hg (r := .bin 32 .mul x c)
+        (by simp only [VRhs.uses, under_cons, under_nil, and_true]; exact ⟨h1, h2⟩) rfl
+      exact ⟨u', g1, g2, g3.trans (h3.trans (by rw [h]))⟩
+    · rw [h] at hl hp ⊢
+      exact numV_ok hg hl hp
   · exact numV_ok hg hl hp
 
 theorem base_ok (hg : Known e u) {b : VR} (hb : Under e.n (e.reg b).uses) :
