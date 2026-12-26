@@ -107,8 +107,8 @@ theorem compact_witness (prog : CpuProgram) : StepReaches prog
 
 /-! ## Changed bytes -/
 
-/-- `add x1, x2, x1` made `add x1, x2, x2`. -/
-theorem mutant_refused : check sumK (search sumK) (sumCode.set 34 2) = false := by decide +kernel
+/-- `add x1, x1, x4` made `add x1, x1, x1`. -/
+theorem mutant_refused : check sumK (search sumK) (sumCode.set 26 1) = false := by decide +kernel
 
 /-- One changed bit, in any byte of the array sum. `test/Tamper.lean` changes the bytes of all examples. -/
 theorem mutants_refused : (List.range sumCode.length).all (fun i => (List.range 8).all fun j =>

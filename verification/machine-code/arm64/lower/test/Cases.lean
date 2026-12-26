@@ -203,7 +203,7 @@ def main (args : List String) : IO Unit := do
     return o
   let wrong : G Out' := do
     let xs := [Arg.bytes (← randBytes 128)]
-    let o ← ({} : Out').add sumK (sumCode.set 34 2) xs          -- adds a wrong register
+    let o ← ({} : Out').add sumK (sumCode.set 26 1) xs          -- adds a wrong register
     let o ← o.add sumK (ofWords [0xd2800013#32] ++ sumCode) xs  -- clears x19
     o.add sumK (ofWords [0x3900001f#32] ++ sumCode) xs          -- clears a byte of the input
   let (o, _) ← (if programs = "wrong" then wrong else go).run (mkStdGen seed.toNat!)

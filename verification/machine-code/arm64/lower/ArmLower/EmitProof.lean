@@ -11,7 +11,7 @@ namespace ArmLower
 open Arm64 AsmCore Feas LeanNative.Loop.Mach LeanNative.Backend.TargetIR
 open LeanNative.Loop hiding St
 
-variable {rd wr : BitVec 64 → Prop} {prog : CpuProgram} {done : St → Prop}
+variable {rd wr : BitVec 64 → Prop} {prog : CpuProgram} {done : St → Prop} {Q : List Nat}
 
 theorem x_b (o : BitVec 64) (s : St) : execInstPure (.b o) s = s.setPC (s.pc + o) := rfl
 
@@ -20,19 +20,20 @@ theorem x_bCond (c : CondCode) (o : BitVec 64) (s : St) : execInstPure (.bCond c
   by_cases h : ConditionHolds c s.pstate = true <;>
     simp [execInstPure, h, CpuState.setPC, CpuState.advancePC]
 
-theorem Sim.pc {t : MSt Nat} {s : St} (h : Sim t s) (p : BitVec 64) : Sim t (s.setPC p) := ⟨h.x, h.v, h.m⟩
+theorem Sim.pc {t : MSt Nat} {s : St} (h : Sim Q t s) (p : BitVec 64) : Sim Q t (s.setPC p) := ⟨h.x, h.v, h.p, h.m⟩
 
 theorem stay_pc (s : St) (p : BitVec 64) : Stay wr s (s.setPC p) :=
   ⟨rfl, .refl _, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
 
 /-- The comparison before a branch. -/
-theorem cmp_str {c : Cond Nat} {t : MSt Nat} {s : St} (hc : okC c = true) (hs : Sim t s) :
-    ∃ u, Str wr (cmp c) s u ∧ Sim t u ∧ Stay wr s u ∧ ConditionHolds (code c.op).1 u.pstate = c.eval t ∧
+theorem cmp_str {c : Cond Nat} {t : MSt Nat} {s : St} (hc : okC c = true) (hs : Sim Q t s) :
+    ∃ u, Str wr (cmp c) s u ∧ Sim Q t u ∧ Stay wr s u ∧ ConditionHolds (code c.op).1 u.pstate = c.eval t ∧
       ConditionHolds (code c.op).2 u.pstate = !c.eval t := by
   obtain ⟨u, h1, h2, h3⟩ := cmp_goes (wr := wr) (s := s) hc
   simp only [okC, Bool.and_eq_true] at hc
   refine ⟨u, h1, ⟨fun n hn => (h2.reg n (by omega) (by simp; omega)).trans (hs.x n hn),
-      fun n hn => (h2.vreg _ (by omega) (by simp; omega)).trans (hs.v n hn), by rw [h2.mem]; exact hs.m⟩,
+      fun n hn => (h2.vreg _ (by omega) (by simp; omega)).trans (hs.v n hn),
+      hs.p.same h2 (by simp) fun _ _ => rfl, by rw [h2.mem]; exact hs.m⟩,
     h2.stay (by simp), ?_⟩
   rw [h3, Cond.eval, ← hs.ov hc.1, ← hs.ov hc.2]
   exact code_holds _ _ _
@@ -45,23 +46,23 @@ theorem four : (4#64) = ahead 1 := rfl
 /-- The place of a part of code that has been moved by equal amounts. -/
 theorem At.cast {m : Mem} {p q : BitVec 64} {is : Arm} (h : At wr m p is) (e : p = q) : At wr m q is := e ▸ h
 
-/-- From `s`, with `Sim t s` and `is` at the program counter, the machine reaches what it reaches from
+/-- From `s`, with `Sim Q t s` and `is` at the program counter, the machine reaches what it reaches from
 every state after `is` that corresponds to `t'`. -/
-def Does (rd wr : BitVec 64 → Prop) (prog : CpuProgram) (done : St → Prop) (is : Arm) (t t' : MSt Nat) : Prop :=
-  ∀ s : St, Sim t s → s.status = .Running → Perms rd wr s.mem → At wr s.mem s.pc is →
-    (∀ u, Sim t' u → Stay wr s u → u.pc = s.pc + ahead is.length → StepReaches prog done u) →
+def Does (Q : List Nat) (rd wr : BitVec 64 → Prop) (prog : CpuProgram) (done : St → Prop) (is : Arm) (t t' : MSt Nat) : Prop :=
+  ∀ s : St, Sim Q t s → s.status = .Running → Perms rd wr s.mem → At wr s.mem s.pc is →
+    (∀ u, Sim Q t' u → Stay wr s u → u.pc = s.pc + ahead is.length → StepReaches prog done u) →
     StepReaches prog done s
 
 /-- The same for a loop that starts at its condition: behind the first jump and the body. -/
-def Again (rd wr : BitVec 64 → Prop) (prog : CpuProgram) (done : St → Prop) (t t' : MSt Nat) : Code Nat → Prop
-  | .loop pre c body => ∀ (s : St) (p : BitVec 64), Sim t s → s.status = .Running → Perms rd wr s.mem →
+def Again (Q : List Nat) (rd wr : BitVec 64 → Prop) (prog : CpuProgram) (done : St → Prop) (t t' : MSt Nat) : Code Nat → Prop
+  | .loop pre c body => ∀ (s : St) (p : BitVec 64), Sim Q t s → s.status = .Running → Perms rd wr s.mem →
       At wr s.mem p (emit (.loop pre c body)) → s.pc = p + ahead ((emit body).length + 1) →
-      (∀ u, Sim t' u → Stay wr s u → u.pc = p + ahead (emit (.loop pre c body)).length →
+      (∀ u, Sim Q t' u → Stay wr s u → u.pc = p + ahead (emit (.loop pre c body)).length →
         StepReaches prog done u) → StepReaches prog done s
   | _ => True
 
 theorem Again.does {pre body : Code Nat} {c : Cond Nat} {t t' : MSt Nat}
-    (h : Again rd wr prog done t t' (.loop pre c body)) : Does rd wr prog done (emit (.loop pre c body)) t t' := by
+    (h : Again Q rd wr prog done t t' (.loop pre c body)) : Does Q rd wr prog done (emit (.loop pre c body)) t t' := by
   intro s hs hr hp ha k
   refine ha.step nofun hr ?_
   rw [x_b]
@@ -69,10 +70,10 @@ theorem Again.does {pre body : Code Nat} {c : Cond Nat} {t t' : MSt Nat}
 
 /-- One round of the condition, up to the branch. -/
 theorem round {pre body : Code Nat} {c : Cond Nat} {t t' : MSt Nat} (hc : okC c = true)
-    (ih : Does rd wr prog done (emit pre) t t') {s : St} {p : BitVec 64} (hs : Sim t s) (hr : s.status = .Running)
+    (ih : Does Q rd wr prog done (emit pre) t t') {s : St} {p : BitVec 64} (hs : Sim Q t s) (hr : s.status = .Running)
     (hp : Perms rd wr s.mem) (ha : At wr s.mem p (emit (.loop pre c body)))
     (e : s.pc = p + ahead ((emit body).length + 1))
-    (k : ∀ u, Sim t' u → Stay wr s u →
+    (k : ∀ u, Sim Q t' u → Stay wr s u →
       u.pc = p + ahead (if c.eval t' then 1 else (emit (.loop pre c body)).length) → StepReaches prog done u) :
     StepReaches prog done s := by
   have h1 := (ha.tail.right.cast (q := s.pc) (by rw [e, four, ahead_add, Nat.add_comm]))
@@ -93,7 +94,7 @@ theorem round {pre body : Code Nat} {c : Cond Nat} {t t' : MSt Nat} (hc : okC c 
     omega
 
 theorem ite_does_a {c : Cond Nat} {a b : Code Nat} {t t' : MSt Nat} (hf : okC c = true) (hc : c.eval t = true)
-    (ih : Does rd wr prog done (emit a) t t') : Does rd wr prog done (emit (.ite c a b)) t t' := by
+    (ih : Does Q rd wr prog done (emit a) t t') : Does Q rd wr prog done (emit (.ite c a b)) t t' := by
   intro s hs hr hp ha k
   obtain ⟨u, h1, h2, h3, -, h5⟩ := cmp_str (wr := wr) hf hs
   rw [hc] at h5
@@ -121,7 +122,7 @@ theorem ite_does_a {c : Cond Nat} {a b : Code Nat} {t t' : MSt Nat} (hf : okC c 
     congr 2; omega
 
 theorem ite_does_b {c : Cond Nat} {a b : Code Nat} {t t' : MSt Nat} (hf : okC c = true) (hc : c.eval t = false)
-    (ih : Does rd wr prog done (emit b) t t') : Does rd wr prog done (emit (.ite c a b)) t t' := by
+    (ih : Does Q rd wr prog done (emit b) t t') : Does Q rd wr prog done (emit (.ite c a b)) t t' := by
   intro s hs hr hp ha k
   obtain ⟨u, h1, h2, h3, -, h5⟩ := cmp_str (wr := wr) hf hs
   rw [hc] at h5
@@ -152,7 +153,7 @@ theorem ite_does_b {c : Cond Nat} {a b : Code Nat} {t t' : MSt Nat} (hf : okC c 
     congr 2; omega
 
 theorem emit_again {c : Code Nat} {t t' : MSt Nat} (h : Runs rd wr c t t') :
-    fit c = true → Does rd wr prog done (emit c) t t' ∧ Again rd wr prog done t t' c := by
+    fit Q c = true → Does Q rd wr prog done (emit c) t t' ∧ Again Q rd wr prog done t t' c := by
   induction h with
   | skip => refine fun _ => ⟨?_, trivial⟩; intro s hs _ _ _ k; exact k s hs (.refl s) (BitVec.add_zero _).symm
   | @ins i t h =>
@@ -179,7 +180,7 @@ theorem emit_again {c : Code Nat} {t t' : MSt Nat} (h : Runs rd wr c t t') :
   | stop _ hc ih =>
     intro hf
     simp only [fit, Bool.and_eq_true] at hf
-    suffices h : Again _ _ _ _ _ _ (.loop _ _ _) from ⟨h.does, h⟩
+    suffices h : Again _ _ _ _ _ _ _ (.loop _ _ _) from ⟨h.does, h⟩
     intro s p hs hr hp ha e k
     refine round hf.1.2 (ih hf.1.1).1 hs hr hp ha e fun u hu su pu => k u hu su ?_
     rwa [hc] at pu
@@ -187,7 +188,7 @@ theorem emit_again {c : Code Nat} {t t' : MSt Nat} (h : Runs rd wr c t t') :
     intro hf
     have hf' := hf
     simp only [fit, Bool.and_eq_true] at hf
-    suffices h : Again _ _ _ _ _ _ (.loop _ _ _) from ⟨h.does, h⟩
+    suffices h : Again _ _ _ _ _ _ _ (.loop _ _ _) from ⟨h.does, h⟩
     intro s p hs hr hp ha e k
     refine round hf.1.2 (ih hf.1.1).1 hs hr hp ha e fun u hu su pu => ?_
     rw [hc] at pu
@@ -198,7 +199,49 @@ theorem emit_again {c : Code Nat} {t t' : MSt Nat} (h : Runs rd wr c t t') :
       fun w hw sw pw => k w hw (sv.trans sw) pw
     rw [pv, pu, ite_eq_left rfl, ahead_add, Nat.add_comm]
 
-theorem emit_reaches {c : Code Nat} {t t' : MSt Nat} (h : Runs rd wr c t t') (hf : fit c = true) :
-    Does rd wr prog done (emit c) t t' := (emit_again h hf).1
+theorem emit_reaches {c : Code Nat} {t t' : MSt Nat} (h : Runs rd wr c t t') (hf : fit Q c = true) :
+    Does Q rd wr prog done (emit c) t t' := (emit_again h hf).1
+
+/-! ## The predicates at the start -/
+
+theorem ptrue_if {wr : BitVec 64 → Prop} {b : Bool} {k n : Nat} {s : St} (hk : k = 32 ∨ k = 64) (hn : n < 16) :
+    Goes wr [64 + n] (if b then [ptrue k (BitVec.ofNat 4 n)] else []) s fun u =>
+      b = true → Active k u (BitVec.ofNat 4 n) (all k) := by
+  cases b
+  · exact .nil nofun
+  · exact (ptrue_goes hk s (.inr (by simp)) hn).imp fun _ h _ => h
+
+theorem marked_ones {k : Nat} (hk : k = 32 ∨ k = 64) : marked k (BitVec.allOnes 128) = all k := by
+  funext e
+  have h : BitVec.allOnes 128 = vec k fun _ => mask k true := by rcases hk with rfl | rfl <;> decide +kernel
+  rw [h, marked_vec (by omega)]; simp
+
+/-- After `start` every predicate place has the value all ones. -/
+theorem start_goes {wr : BitVec 64 → Prop} (P : List Nat) (s : St) :
+    Goes wr [66, 67, 68, 69, 70, 71] (start P) s fun u => ∀ t : MSt Nat, (∀ n, 16 ≤ n → t.v n = BitVec.allOnes 128) →
+      Marks P t u := by
+  simp only [start, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+  refine (ptrue_if (.inl rfl) (by omega)).after (by simp) fun u2 _ h2 => ?_
+  refine (ptrue_if (.inr rfl) (by omega)).after (by simp) fun u3 g3 h3 => ?_
+  refine (ptrue_if (.inl rfl) (by omega)).after (by simp) fun u4 g4 h4 => ?_
+  refine (ptrue_if (.inl rfl) (by omega)).after (by simp) fun u5 g5 h5 => ?_
+  refine (ptrue_if (.inr rfl) (by omega)).after (by simp) fun u6 g6 h6 => ?_
+  obtain ⟨u7, a, g7, h7⟩ := ptrue_if (wr := wr) (b := [19].any (P.contains ·)) (k := 64) (n := 7) (s := u6) (.inr rfl) (by omega)
+  refine ⟨u7, a, g7.mono (by simp), fun t ht n hn n1 n2 => ?_⟩
+  rw [ht n n1]
+  have : n = 16 ∨ n = 17 ∨ n = 18 ∨ n = 19 := by omega
+  have g57 := g6.trans g7
+  have g47 := g5.trans g57
+  have g37 := g4.trans g47
+  have g27 := g3.trans g37
+  rcases this with rfl | rfl | rfl | rfl
+  · exact ⟨(h2 (by simp [hn])).same g27 (by omega) (by omega) (by simp), marked_ones (.inl rfl) ▸
+      (h4 (by simp [hn])).same g47 (by omega) (by omega) (by simp)⟩
+  · exact ⟨(h2 (by simp [hn])).same g27 (by omega) (by omega) (by simp), marked_ones (.inl rfl) ▸
+      (h5 (by simp [hn])).same g57 (by omega) (by omega) (by simp)⟩
+  · exact ⟨(h3 (by simp [hn])).same g37 (by omega) (by omega) (by simp), marked_ones (.inr rfl) ▸
+      (h6 (by simp [hn])).same g7 (by omega) (by omega) (by simp)⟩
+  · exact ⟨(h3 (by simp [hn])).same g37 (by omega) (by omega) (by simp), marked_ones (.inr rfl) ▸
+      h7 (by simp [hn])⟩
 
 end ArmLower

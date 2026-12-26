@@ -3,8 +3,8 @@
 One theorem for every program of the supported subset. Search is untrusted, a checker is proved.
 
 ```
-K --comp--> Code VR --assign ρ--> Code Nat --emit--> List Instr  ==?  decode (bytes)
-   (A) any CPU        (B) any CPU          (C) ARM64            (D) the model's own decoder
+K --comp--> Code VR --optimize--> Code VR --assign ρ--> Code Nat --emit--> List Instr  ==?  decode (bytes)
+   (A) any CPU         (O) any CPU          (B) any CPU          (C) ARM64            (D) the model's own decoder
 ```
 
 ## Statements
@@ -12,6 +12,7 @@ K --comp--> Code VR --assign ρ--> Code Nat --emit--> List Instr  ==?  decode (b
 * **(A)** `comp_runs`: if `k` is supported and `k.inBounds xs`, then from registers that hold the raw
   arguments and a flat memory that holds the inputs there is a run `Runs (comp k) s s'`, and `s'`
   holds `k.denote xs` in register `res` (or in the caller's buffer).
+* **(O)** `optimize_runs`: a run of `c` gives a run of `optimize level c` with the same result register and memory.
 * **(B)** `assign_runs`: if `assign ρ c out` accepts, a run of `c` over virtual registers gives a run
   of the assigned code over physical registers that agrees on all live registers.
 * **(C)** `emit_reaches`: a run of assigned code is matched by the machine, from any place in memory
@@ -31,6 +32,13 @@ zero-extended. A state is `R -> BitVec 64`, `R -> BitVec 128` and a flat memory 
 `Runs rd wr c s s'` is an inductive big-step relation; loads need `rd`, stores need `wr`. Since it is
 inductive, a run is finite, and (B) and (C) are inductions over it, with no termination argument.
 
+## Fewer instructions
+
+`optimize` gives every value a name of its own, so an equal value is computed once, a move is an entry in a table, and
+values that do not change in a loop are computed before it. A mask that is only compared, counted or used by `compress`
+stays in a predicate register: `test` is `CMPcc`, `count` is `CNTP`. The predicates for 128 bits are made once, at the
+start of the function. Loads are not joined, because memory changes. The optimizer needs no check: its theorem holds for all code.
+
 ## Simulation relations
 
 * **(A)** Each variable has a structured name `var level w i`. A `for_` body gets a new level for its
@@ -38,6 +46,8 @@ inductive, a run is finite, and (B) and (C) are inductions over it, with no term
   `name (w, i)` is the zero-extended value of `(w, i)`; the bytes at each input pointer are the input,
   the bytes at `out` are private buffer 0. Frame: code writes only the current names, deeper levels and
   temporaries. A variable that is absent reads 0; the hint lists the ones to clear at entry.
+* **(O)** `Map e s u`: the table `e` says where the value of each old register is among the new names. `Known e u`: the new
+  names hold the values that the table lists for them.
 * **(B)** `Agree ρ live s t`: every live `v` has `t (ρ v) = s v`; memories are equal. Liveness runs
   backwards; a loop needs a set that the checker verifies as a post-fixpoint. A definition of `d` may
   share its register with a live `v ≠ d` only if it is the move `d := v`. Dead definitions and moves
@@ -56,7 +66,7 @@ inductive, a run is finite, and (B) and (C) are inductions over it, with no term
 * Clearing the caller's buffer is itself a `Stmt`, so it goes through the same theorem.
 * `Stmt.alloc`, `Out.buf`, words above 64 bits and more than 8 argument registers are rejected.
 * Vectors have 128 bits, in `v16` to `v31`, by NEON. The one exception is `compress`, for 4 x u32 and 2 x u64: SVE
-  `PTRUE` with a fixed count, `CMPNE`, `COMPACT`. The predicate is active in the first 128 bits only and an SVE write
+  `PTRUE` with a fixed count, `CMPcc`, `COMPACT`, `CNTP`. The predicate is active in the first 128 bits only and an SVE write
   clears the rest, so the proof holds for every vector length. The cost: a CPU with SVE. `test/` runs 4 vector lengths.
 * `compress` with 16 lanes is for LLVM only: ARM vectors here have 128 bits, so `compile` gives `none`.
 * Without SVE, compaction is a program of `K` that does not use `compress` (`Programs.compactK`): count the
@@ -72,6 +82,7 @@ In `LeanNative/Roadmap/Loop/Mach/`, for any CPU:
 | `Code` | registers, operations, `Code`, `Runs` |
 | `Comp` | `comp : K -> Code VR`, the supported subset `sup` |
 | `ExpProof`, `VecBytes`, `VecProof`, `StmtProof`, `Main` | (A): words, vectors, statements, `comp_runs` |
+| `Opt`, `OptValue`, `OptProof` | (O): the optimizer, its values, `optimize_runs` |
 | `Assign`, `AssignProof` | (B): the checker for a register assignment, `assign_runs` |
 
 In `verification/machine-code/arm64/lower/`:

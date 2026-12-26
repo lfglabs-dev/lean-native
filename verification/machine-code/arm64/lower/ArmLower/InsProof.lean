@@ -13,8 +13,8 @@ open LeanNative.Loop hiding St
 
 variable {wr : BitVec 64 → Prop} {s : St}
 
-theorem rhs_goes {rd : BitVec 64 → Prop} {t : MSt Nat} {d : Nat} {r : Rhs Nat} (hd : d < 16)
-    (hr : okR r = true) (hs : Sim t s) (hp : Perms rd wr s.mem) (ho : r.Ok rd wr t) :
+theorem rhs_goes {rd : BitVec 64 → Prop} {Q : List Nat} {t : MSt Nat} {d : Nat} {r : Rhs Nat} (hd : d < 16)
+    (hr : okR Q r = true) (hs : Sim Q t s) (hp : Perms rd wr s.mem) (ho : r.Ok rd wr t) :
     Goes wr [d, 16, 17, 32] (ins (.set d r)) s fun u => rg u d = r.eval t := by
   have hd' : d < 31 := by omega
   cases r with
@@ -74,6 +74,18 @@ theorem rhs_goes {rd : BitVec 64 → Prop} {t : MSt Nat} {d : Nat} {r : Rhs Nat}
       intro i hi
       exact (ho i hi).elim (hp.rd _) fun h => (hp.wr _ h).1
     · rw [hu.mem, ha, ← hs.m]; rfl
+  | sha n a b =>
+    simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at hr
+    rw [ins]
+    exact two_goes hr.1.2 hr.2 (by simp) (by simp) fun u r q _ _ h h' =>
+      .val hd' (by simp) (x_sha _ _ _ (by omega)) (by rw [h, h', hs.ov hr.1.2, hs.ov hr.2]; rfl) nofun
+  | count k c =>
+    obtain ⟨h1, h2, rfl⟩ := okP_iff.1 hr
+    have h := hs.p c h1 h2.1 h2.2
+    refine .val hd' (by simp) ?_ rfl nofun
+    refine (x_cntp (laneOf_or c) s (t.v c) _ _ _ h.1 h.2).trans ?_
+    rw [show Reg.fromZRBits (BitVec.ofNat 5 d) = x d by simp [Reg.fromZRBits, x, ne31 hd']]
+    rfl
 
 /-- The machine may write where the program may. -/
 theorem writable {rd : BitVec 64 → Prop} {u : St} {a : BitVec 64} {n : Nat} (hp : Perms rd wr s.mem)
@@ -84,29 +96,30 @@ theorem writable {rd : BitVec 64 → Prop} {u : St} {a : BitVec 64} {n : Nat} (h
   simp [this.2]
 
 /-- A store, after the code `is` that computes its operands. -/
-theorem store_str {t : MSt Nat} {u : St} {is : Arm} {i : Arm64.Instr} {m : Mem}
-    {a : BitVec 64} {n w : Nat} (hs : Sim t s) (h1 : Str wr is s u)
+theorem store_str {Q : List Nat} {t : MSt Nat} {u : St} {is : Arm} {i : Arm64.Instr} {m : Mem}
+    {a : BitVec 64} {n w : Nat} (hs : Sim Q t s) (h1 : Str wr is s u)
     (h2 : Same [16, 17] s u) (hx : execInstPure i u = (u.setMem m).advancePC) (hk : Keep wr u.mem m)
     (hn : i ≠ .system false 0#16) (hm : m.read8 = wrN t.m a n w) :
-    ∃ u, Str wr (is ++ [i]) s u ∧ Sim { t with m := wrN t.m a n w } u ∧ Stay wr s u := by
-  refine ⟨(u.setMem m).advancePC, h1.append (.cons hn ?_ ?_ ?_ ?_), ⟨fun n hn => ?_, fun n hn => ?_, hm.symm⟩, ?_⟩
+    ∃ u, Str wr (is ++ [i]) s u ∧ Sim Q { t with m := wrN t.m a n w } u ∧ Stay wr s u := by
+  refine ⟨(u.setMem m).advancePC, h1.append (.cons hn ?_ ?_ ?_ ?_), ⟨fun n hn => ?_, fun n hn => ?_, ?_, hm.symm⟩, ?_⟩
   · rw [hx]; rfl
   · rw [hx]; rfl
   · rw [hx]; exact hk
   · rw [hx]; exact .nil
   · exact (h2.reg n (by omega) (by simp; omega)).trans (hs.x n hn)
   · exact (h2.vreg _ (by omega) (by simp; omega)).trans (hs.v n hn)
+  · exact (hs.p.same h2 (by simp) fun _ _ => rfl : Marks Q { t with m := wrN t.m a n w } u)
   · exact (h2.stay (by simp)).trans ⟨rfl, hk, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
 
-theorem ins_str {rd : BitVec 64 → Prop} {t : MSt Nat} {i : Mach.Instr Nat} (hi : okI i = true) (hs : Sim t s)
+theorem ins_str {rd : BitVec 64 → Prop} {Q : List Nat} {t : MSt Nat} {i : Mach.Instr Nat} (hi : okI Q i = true) (hs : Sim Q t s)
     (hp : Perms rd wr s.mem) (ho : i.Ok rd wr t) :
-    ∃ u, Str wr (ins i) s u ∧ Sim (i.exec t) u ∧ Stay wr s u := by
+    ∃ u, Str wr (ins i) s u ∧ Sim Q (i.exec t) u ∧ Stay wr s u := by
   cases i with
   | set d r =>
     simp only [okI, Bool.and_eq_true, decide_eq_true_eq] at hi
     obtain ⟨u, h1, h2, h3⟩ := rhs_goes hi.1 hi.2 hs hp ho
     refine ⟨u, h1, ⟨fun n hn => ?_, fun n hn => (h2.vreg _ (by omega) (by simp; omega)).trans (hs.v n hn),
-      hs.m.trans (by rw [h2.mem])⟩, h2.stay (by simp; omega)⟩
+      hs.p.same h2 (by simp; omega) fun _ _ => rfl, hs.m.trans (by rw [h2.mem])⟩, h2.stay (by simp; omega)⟩
     by_cases e : n = d
     · subst e; exact h3.trans (upd_same t.x n _).symm
     · refine Eq.trans ?_ (upd_ne t.x _ e).symm
@@ -134,16 +147,32 @@ theorem ins_str {rd : BitVec 64 → Prop} {t : MSt Nat} {i : Mach.Instr Nat} (hi
       (write_keep _ _ w hi.1.1.1 _ ho) nofun ?_
     rw [write_word _ _ w hi.1.1.1, h3, hs.ov hi.2, h2.mem, ← hs.m]
   | vset d r =>
-    simp only [okI, Bool.and_eq_true] at hi
-    have hd : d < 16 := of_decide_eq_true hi.1
-    obtain ⟨u, h1, h2, h3⟩ := vset_goes hd hi.2 hs hp ho
-    refine ⟨u, h1, ⟨fun n hn => (h2.reg n (by omega) (by simp; omega)).trans (hs.x n hn), fun n hn => ?_,
-      hs.m.trans (by rw [h2.mem])⟩, h2.stay (by simp; omega)⟩
-    by_cases e : n = d
-    · subst e; exact h3.trans (upd_same t.v n _).symm
-    · refine Eq.trans ?_ (upd_ne t.v _ e).symm
-      rw [← hs.v n hn]
-      exact h2.vreg _ (by omega) (by simp; omega)
+    simp only [okI, Bool.or_eq_true, Bool.and_eq_true] at hi
+    rcases hi with hi | hi
+    · have hd : d < 16 := of_decide_eq_true hi.1
+      obtain ⟨u, h1, h2, h3⟩ := vset_goes hd hi.2 hs hp ho
+      refine ⟨u, h1, ⟨fun n hn => (h2.reg n (by omega) (by simp; omega)).trans (hs.x n hn), fun n hn => ?_,
+        hs.p.same h2 (by simp; omega) fun n hn => upd_ne t.v _ (by omega), hs.m.trans (by rw [h2.mem])⟩, h2.stay (by simp; omega)⟩
+      by_cases e : n = d
+      · subst e; exact h3.trans (upd_same t.v n _).symm
+      · refine Eq.trans ?_ (upd_ne t.v _ e).symm
+        rw [← hs.v n hn]
+        exact h2.vreg _ (by omega) (by simp; omega)
+    · obtain ⟨h1, h2, u, h3, h4, h5⟩ := pset_goes (wr := wr) hi hs
+      refine ⟨u, h3, ⟨fun n hn => (h4.reg n (by omega) (by simp; omega)).trans (hs.x n hn), fun n hn => ?_,
+        fun n hn n1 n2 => ?_, hs.m.trans (by rw [h4.mem])⟩, h4.stay (by simp; omega)⟩
+      · exact ((h4.vreg _ (by omega) (by simp; omega)).trans (hs.v n hn)).trans (upd_ne t.v _ (by omega)).symm
+      · have h := hs.p n hn n1 n2
+        refine ⟨?_, ?_⟩
+        · have h := h.1
+          rw [gov_nat] at h ⊢
+          exact h.same h4 (by split <;> omega) (by split <;> omega) (by simp; split <;> omega)
+        · by_cases e : n = d
+          · subst e
+            rw [show (Mach.Instr.exec t (.vset n r)).v n = _ from upd_same t.v n _]
+            exact h5
+          · rw [show (Mach.Instr.exec t (.vset d r)).v n = _ from upd_ne t.v _ e]
+            exact h.2.same h4 (by omega) (by omega) (by simp; omega)
   | vstore b o a =>
     simp only [okI, Bool.and_eq_true, decide_eq_true_eq] at hi
     have hn : a < 16 := of_decide_eq_true hi.2
