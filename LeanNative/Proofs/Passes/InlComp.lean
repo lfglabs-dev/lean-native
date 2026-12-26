@@ -221,7 +221,7 @@ theorem loopWit_refines :
     ModRefinesOn (· ∈ ["walk"]) model' pipeOwnAdm loopWitModule (optimizeModule loopWitModule).1 :=
   optimizeModule_modRefinesOn_own _ PipelineRefines.model'_rename PipelineRefines.model'_norm
     (.inl PipelineRefines.model'_setter) natSig_model model'_det
-    (.inl ⟨PipelineRefines.model'_spec, PipelineRefines.model'_box⟩) natSig_ok
+    (.inl ⟨PipelineRefines.model'_spec, PipelineRefines.model'_word⟩) natSig_ok
 
 /-- **`LoopOK` cannot be dropped**: the oracle with no behavior satisfies the other premises. `walk 3 1 9`
     returns without a runtime call, while the copied loop first tests the tag. -/

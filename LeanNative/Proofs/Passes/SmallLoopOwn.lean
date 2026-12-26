@@ -90,8 +90,8 @@ theorem callsInOpt_and (hP : ∀ f, A f = true → B f = true → P f = true) : 
 end
 
 /-- The loop entry calls the tag test. -/
-private theorem enter_test (hP : P "lean_native_rt_is_scalar" = false) {j : JoinPointId} {c : Code} :
-    ∀ {ms : List (Bool × VarId)} {n : Nat} {acc : List VarId}, callsIn P (enter j c n ms acc) = true →
+private theorem enter_test (hP : P "lean_native_rt_is_scalar" = false) {w : Nat} {j : JoinPointId} {c : Code} :
+    ∀ {ms : List (Bool × VarId)} {n : Nat} {acc : List VarId}, callsIn P (enter w [] j c n ms acc) = true →
       ms.any (·.1) = false
   | [], _, _, _ => rfl
   | (false, _) :: r, _, _, hc => enter_test hP (ms := r) hc
@@ -173,12 +173,12 @@ def quiet (m : Module) (S : List String) : Bool :=
 /-- What the last stage needs for the names in `S`: the runtime laws of the calls it adds, or that
     the optimized module `m'` has no such call in reach. -/
 def LoopOK (ext : ExtOracle) (m' : Module) (S : List String) : Prop :=
-  (NatShimSpec ext ∧ BoxSpec ext) ∨ quiet m' S = true
+  (NatShimSpec ext ∧ WordSpec ext) ∨ quiet m' S = true
 
 theorem runModule_refinesOn {ext : ExtOracle} {m : Module} {S : List String}
     (ok : LoopOK ext (runModule m) S) : ModRefinesOn (· ∈ S) ext admitted m (runModule m) := by
-  rcases ok with ⟨nat, box⟩ | off
-  · exact fun f d hd _ => (smallLoop_passSound nat box m trivial).2 f d hd
+  rcases ok with ⟨nat, word⟩ | off
+  · exact fun f d hd _ => (smallLoop_passSound nat word m trivial).2 f d hd
   simp only [quiet, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at off
   refine fun f d hd hf => calls_refines (P := fun g => inOrExt (runModule m) S g && g != "lean_native_rt_is_scalar")
     (fun _ => by simp) (fun g d' hg hd' => ?_) f d hd ?_

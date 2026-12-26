@@ -23,7 +23,7 @@ stage actually receives:
      to be discharged by the InlineCases simulation), and
   3. the module Perceus receives, `twoRounds (InlineCases.runModule m)`, is
      `LocalUnique` (decidable, and implied by `FusionFree`), and
-  4. the external oracle satisfies `ScalarSetter.SetterSpec`, `NatShimSpec` and `BoxSpec`,
+  4. the external oracle satisfies `ScalarSetter.SetterSpec`, `NatShimSpec` and `WordSpec`,
 
   then `(optimizeModule m).1` refines `m` under `pipelineAdm AdmI` and `SmallLoopProofs.admitted`,
   which says that every parameter is bound.
@@ -45,7 +45,7 @@ open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.PerceusFrag
 open LeanNative.Proofs.Passes.PerceusUniq
 open LeanNative.Proofs.Passes.NatCountdownSpecProofs (NatShimSpec natCountdownSpec_passSound)
-open LeanNative.Proofs.Passes.SmallLoopProofs (BoxSpec smallLoop_passSound runModule_off)
+open LeanNative.Proofs.Passes.SmallLoopProofs (WordSpec smallLoop_passSound runModule_off)
 
 /-- `ModRefines` is antitone in the admission: a smaller admission set gives a weaker claim. -/
 theorem ModRefines.mono_adm {ext : ExtOracle} {A A' : DeclAdmitted} {m m' : Module}
@@ -134,7 +134,7 @@ theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (twoRounds (InlineCases.runModule m))) (spec : NatShimSpec ext) (box : BoxSpec ext) :
+    (hLU : LocalUnique (twoRounds (InlineCases.runModule m))) (spec : NatShimSpec ext) (box : WordSpec ext) :
     ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ SmallLoopProofs.admitted f ps r e h)
       m (optimizeModule m).1 := by
   rw [optimizeModule_fst]
@@ -201,12 +201,17 @@ def model' : ExtOracle
   | "lean_native_rt_unbox", [.imm n], h, q => q (word n) h
   | "lean_native_rt_nat_dec_eq", [.imm n,.imm b], h, q => q (.word .i8 (if n = b then 1 else 0)) h
   | "lean_native_rt_nat_sub", [.imm n,.imm b], h, q => q (.imm (n-b)) h
+  | "lean_native_rt_nat_dec_lt", [.imm n,.imm b], h, q => q (.word .i8 (if n < b then 1 else 0)) h
+  | "lean_native_rt_nat_add", [.imm n,.imm b], h, q => q (.imm (n+b)) h
   | "lean_native_rt_uint64_of_nat", [.imm n], h, q => q (word n) h
   | "lean_native_rt_box", [.word .i64 b], h, q => q (.imm b.toNat) h
   | _, _, _, _ => False
 
 theorem model'_spec : NatShimSpec model' := by constructor <;> intros <;> rfl
-theorem model'_box : BoxSpec model' := SmallLoopProofs.model_box
+theorem model'_word : WordSpec model' := by
+  refine ⟨fun n hn h Q => ?_, fun _ _ _ _ _ _ => Iff.rfl, fun _ _ _ _ _ => Iff.rfl⟩
+  show Q (.imm (BitVec.ofNat 64 n).toNat) h ↔ _
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.lt_trans hn (by decide))]
 
 private theorem small_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : small w = small v := by
   cases v <;> simp only [ValRel] at hr
@@ -241,6 +246,14 @@ theorem model'_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model' 
       simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
       exact keep _ hc (fun _ => rfl)
   · match args', hV with
+    | [w1, w2], hV =>
+      simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
+      exact keep _ hc (fun _ => rfl)
+  · match args', hV with
+    | [w1, w2], hV =>
+      simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
+      exact keep _ hc (fun _ => rfl)
+  · match args', hV with
     | [w], hV =>
       simp only [ValsRel, ValRel, and_true] at hV; subst hV
       exact keep _ hc (fun _ => rfl)
@@ -263,6 +276,8 @@ theorem model'_norm (m : Module) : ExtNorm (progOf model' m) := by
   · exact ⟨hc, AiPccJoinProofs.i64_clamp _, hh⟩
   · exact ⟨hc, i8bit _, hh⟩
   · exact ⟨hc, trivial, hh⟩
+  · exact ⟨hc, i8bit _, hh⟩
+  · exact ⟨hc, trivial, hh⟩
   · exact ⟨hc, AiPccJoinProofs.i64_clamp _, hh⟩
   · exact ⟨hc, trivial, hh⟩
   · exact absurd hc id
@@ -277,7 +292,7 @@ theorem joint_firing :
       (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ SmallLoopProofs.admitted f ps r e h)
       ref (optimizeModule ref).1 ∧
     (optimizeModule ref).1 = singleton (guarded (source exampleTail) inner) := by
-  refine ⟨optimizeModule_refines model'_rename model'_norm model'_setter ?_ ?_ model'_spec model'_box, ?_⟩
+  refine ⟨optimizeModule_refines model'_rename model'_norm model'_setter ?_ ?_ model'_spec model'_word, ?_⟩
   · have : InlineCases.runModule ref = ref := rfl
     rw [this]; exact ModRefines.refl _ _ _
   · decide

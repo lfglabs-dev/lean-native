@@ -341,6 +341,8 @@ def model : ExtOracle
   | "lean_native_rt_nat_dec_eq", [.imm n,.imm b], h, q => q (.word .i8 (if n = b then 1 else 0)) h
   | "lean_native_rt_nat_dec_eq", [.ptr 0,.imm 0], h, q => q (.word .i8 1) h
   | "lean_native_rt_nat_sub", [.imm n,.imm b], h, q => q (.imm (n-b)) h
+  | "lean_native_rt_nat_dec_lt", [.imm n,.imm b], h, q => q (.word .i8 (if n < b then 1 else 0)) h
+  | "lean_native_rt_nat_add", [.imm n,.imm b], h, q => q (.imm (n+b)) h
   | "lean_native_rt_uint64_of_nat", [.imm n], h, q => q (word n) h
   | "lean_native_rt_box", [.word .i64 b], h, q => q (.imm b.toNat) h
   | _, _, _, _ => False
