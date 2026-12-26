@@ -1,5 +1,5 @@
 import Plans.Emit
-import Plans.Gather
+import Plans.GatherPlan
 import Plans.Moved
 import Rules.Name
 
@@ -12,20 +12,104 @@ The name of a plan for `emit c g`, `total g i` or `joined op g i` holds the term
 
 namespace Entry
 
-/-- The plan with the largest number of constants in registers for which the kernels compile: the choice cannot be wrong, only slow. -/
-def mostConstants (lits : List Nat) (plan : List Nat → Option Plan) : Option Plan :=
-  let all := (1 :: lits).eraseDups
-  ((List.range (min 8 all.length + 1)).reverse.map all.take).findSome? fun cs => (plan cs).filter fun p => (compile p).isSome
+/-! ## What is used more than once -/
 
-/-- The plan for `emit c g`, if the kernels compile: with vectors, or else without. -/
+def Term.size {n : Nat} : {k : Kind} → Term n k → Nat
+  | _, .x | _, .lit _ | _, .bool _ => 0
+  | _, .bin _ a b | _, .cmp _ a b | _, .and a b | _, .or a b => a.size + b.size + 1
+  | _, .ite c a b => c.size + a.size + b.size + 1
+  | _, .not a => a.size + 1
+
+/-- The words that a term is made of, itself too. -/
+def Term.words {n : Nat} : {k : Kind} → Term n k → List (Term n .word)
+  | _, .x => [.x]
+  | _, .lit v => [.lit v]
+  | _, .bool _ => []
+  | _, .bin op a b => .bin op a b :: (a.words ++ b.words)
+  | _, .ite c a b => .ite c a b :: (c.words ++ a.words ++ b.words)
+  | _, .cmp _ a b | _, .and a b | _, .or a b => a.words ++ b.words
+  | _, .not a => a.words
+
+/-- `t` with the element in place of `s`. -/
+def Term.without {n : Nat} (s : Term n .word) : {k : Kind} → Term n k → Term n k
+  | _, .bin op a b => if .bin op a b = s then .x else .bin op (without s a) (without s b)
+  | _, .ite c a b => if .ite c a b = s then .x else .ite (without s c) (without s a) (without s b)
+  | _, .cmp op a b => .cmp op (without s a) (without s b)
+  | _, .and a b => .and (without s a) (without s b)
+  | _, .or a b => .or (without s a) (without s b)
+  | _, .not a => .not (without s a)
+  | _, t => t
+
+/-- What `t` uses more than once becomes a step, if the rest does not need the element itself. -/
+def splitOff : (most : Nat) → Term 64 .word → List (Term 64 .word) × Term 64 .word
+  | 0, t => ([], t)
+  | n + 1, t =>
+    let ws := t.words
+    let good := ws.filter fun s =>
+      let k := ws.count s
+      2 ≤ (k - 1) * s.size && ws.count .x == k * s.words.count .x
+    match good.foldl (fun (b : Option (Term 64 .word)) s => match b with
+      | some a => if s.size < a.size then some s else b
+      | none => some s) none with
+    | some s => let (ps, o) := splitOff n (Term.without s t); (s :: ps, o)
+    | none => ([], t)
+
+/-! ## The choice of a plan
+
+The choice cannot be wrong, only slow. A constant without a register costs more than a test of the loop, so first come the constants, then the
+number of blocks in a round. -/
+
+/-- The first of `f e cs` that there is, with the constants of `lits` or fewer, and `e` or less. If one block is too much, then so are more. -/
+def most {α : Type} (lits : List Nat) (e : Nat) (f : Nat → List Nat → Option α) : Option α :=
+  (f 0 []).bind fun _ => ((List.range (lits.length + 1)).reverse.map lits.take).findSome? fun cs =>
+    (f 0 cs).bind fun a => ((List.range e).reverse.findSome? fun e => f (e + 1) cs) <|> some a
+
+/-- What may be in registers. -/
+def constants {k : Kind} (cs : List Nat) (ts : List (Term 64 k)) : List Nat := (cs ++ ts.flatMap Term.lits).eraseDups.take 12
+
+def compiles (p : Option Plan) : Option Plan := p.filter fun p => (Keep.compile p).isSome
+
+/-- Cuts for `emit c g`: a filter that does not change the slots needs them after the steps, else the steps are for both terms. -/
+def cuts (c : Term 32 .cond) (g : Term 32 .word) : List Cut :=
+  let r := g.lane.toSlot
+  if c = .bool true then
+    let (steps, value) := splitOff 8 r
+    [{ e := 3, apart := none, steps, keep := .bool true, value, cs := constants [] (value :: steps) }]
+  else
+    let make (t : Term 64 .word) (apart : Bool) : List Cut := match splitOff 8 t with
+      | (steps, .ite keep value _) =>
+        let cs := constants (8 :: keep.lits) (value :: r :: steps)
+        let value := if apart then r else value
+        match apart, steps with
+        | true, p :: steps => [{ e := 2, apart := some p, steps, keep, value, cs }]
+        | _, _ => [{ e := 2, apart := none, steps, keep, value, cs }]
+      | _ => []
+    let alone := make (.ite c.lane.onSlot (.lit 0) (.lit 0)) true
+    let both := make (.ite c.lane.onSlot r (.lit 0)) false
+    if r = .x then alone else both ++ alone
+
+/-- The plan for `emit c g`, if the kernels compile: with vectors if a cut has a vector form, and the most words. -/
 def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=
-  let plan := emitPlan (emitName c g) c g
-  mostConstants (g.simp.lane.lits ++ c.simp.lane.lits) (plan ∘ some) <|> (plan none).filter fun p => (compile p).isSome
+  let plan k w := compiles (emitPlan (emitName c g) c g k w)
+  let cut := (cuts c.simp g.simp).findSome? fun k => most k.cs k.e fun e cs => (plan (some { k with e, cs }) none).map fun p => ({ k with e, cs }, p)
+  let words := most (constants (slotCond c).lits [slotWord g]) 3 fun e cs => plan (cut.map (·.1)) (some { e, cs })
+  match cut with
+  | some (_, p) => if c.simp = .bool true then some p else words
+  | none => words
 
-/-- The plan for `total g i` or `joined op g i` on elements of `n` bits, if the kernel compiles: with vectors, or else without. -/
+/-- The shape for a fold with the body `t`. -/
+def shape (op : Mix) (t : Term 64 .word) : Shape :=
+  let late := op.isJoin && t = .x
+  let (steps, outer) := if late then ([], .x) else splitOff 8 t.onSlot
+  let (steps, outer) := if op.twice && outer != .x then (steps ++ [outer], .x) else (steps, outer)
+  { e := 3, steps, outer, late, cs := constants [] (steps ++ [outer]) }
+
+/-- The plan for `total g i` or `joined op g i` on elements of `n` bits, if the kernel compiles: with vectors, or else one word after the other. -/
 def mixPlan? {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) : Option Plan :=
-  let plan := mixPlan name n op g i
-  mostConstants (gatherTerm n op g true).lits (plan ∘ some) <|> (plan none).filter fun p => (compile p).isSome
+  let plan way := compiles (mixPlan name n op g i way)
+  let sh := shape op (gatherTerm n op g true)
+  (most sh.cs sh.e fun e cs => plan (.inl { sh with e, cs })) <|>
+    most (constants [] [foldWord (gatherTerm n op g false)]) 3 fun e cs => plan (.inr { e, cs })
 
 /-! ## From what the search returns to the plan
 
@@ -41,27 +125,51 @@ def planOf : Spec → Option Plan
 /-- The plan with this name. -/
 def planOf? (name : String) : Option Plan := (Spec.read name).bind planOf
 
-theorem mostConstants_plan {lits : List Nat} {plan : List Nat → Option Plan} {p : Plan} (h : mostConstants lits plan = some p) :
-    ∃ cs, plan cs = some p := by
-  obtain ⟨cs, -, h⟩ := List.exists_of_findSome?_eq_some h
-  exact ⟨cs, (Option.filter_eq_some_iff.1 h).1⟩
+theorem compiles_plan {o : Option Plan} {p : Plan} (h : compiles o = some p) : o = some p := (Option.filter_eq_some_iff.1 h).1
 
-theorem either_plan {lits : List Nat} {plan : Option (List Nat) → Option Plan} {ok : Plan → Bool} {p : Plan}
-    (h : (mostConstants lits (plan ∘ some) <|> (plan none).filter ok) = some p) : ∃ cs, plan cs = some p := by
-  cases e : mostConstants lits (plan ∘ some) with
-  | some q => rw [e] at h; cases h; exact (mostConstants_plan e).elim fun cs h => ⟨some cs, h⟩
-  | none => rw [e] at h; exact ⟨none, (Option.filter_eq_some_iff.1 h).1⟩
+theorem most_plan {α : Type} {lits : List Nat} {e : Nat} {f : Nat → List Nat → Option α} {a : α} (h : most lits e f = some a) :
+    ∃ e cs, f e cs = some a := by
+  obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.1 h
+  obtain ⟨cs, -, h⟩ := List.exists_of_findSome?_eq_some h
+  obtain ⟨b, hb, h⟩ := Option.bind_eq_some_iff.1 h
+  cases r : (List.range e).reverse.findSome? fun e => f (e + 1) cs with
+  | some c => rw [r] at h; cases h; obtain ⟨n, -, h⟩ := List.exists_of_findSome?_eq_some r; exact ⟨_, _, h⟩
+  | none => rw [r] at h; cases h; exact ⟨_, _, hb⟩
 
 /-- `emit_correct` and `sends_correct` hold for the plan of `emit c g`. -/
 theorem planOf_emit {c : Term 32 .cond} {g : Term 32 .word} {p : Plan} (h : planOf (.emit c g) = some p) :
-    ∃ cs, emitPlan (emitName c g) c g cs = some p := either_plan h
+    ∃ cut words, emitPlan (emitName c g) c g cut words = some p := by
+  replace h : emitPlan? c g = some p := h
+  simp only [emitPlan?] at h
+  split at h
+  · rename_i k q hq
+    split at h
+    · cases h
+      obtain ⟨k, -, h⟩ := List.exists_of_findSome?_eq_some hq
+      obtain ⟨e, cs, h⟩ := most_plan h
+      obtain ⟨q, hq, h⟩ := Option.map_eq_some_iff.1 h
+      cases h; exact ⟨_, _, compiles_plan hq⟩
+    · obtain ⟨e, cs, h⟩ := most_plan h; exact ⟨_, _, compiles_plan h⟩
+  · obtain ⟨e, cs, h⟩ := most_plan h; exact ⟨_, _, compiles_plan h⟩
+
+theorem mixPlan?_plan {n m : Nat} {name : String} {op : Mix} {g : Term m .word} {i : Nat} {p : Plan} (h : mixPlan? name n op g i = some p) :
+    ∃ way, mixPlan name n op g i way = some p := by
+  simp only [mixPlan?] at h
+  let left : Option Plan := most (shape op (gatherTerm n op g true)).cs (shape op (gatherTerm n op g true)).e fun e cs =>
+    compiles (mixPlan name n op g i (.inl { shape op (gatherTerm n op g true) with e, cs }))
+  cases r : left with
+  | some q => rw [show most _ _ _ = some q from r] at h; cases h; obtain ⟨e, cs, h⟩ := most_plan r; exact ⟨_, compiles_plan h⟩
+  | none =>
+    rw [show most _ _ _ = none from r] at h
+    replace h : most _ 3 (fun e cs => compiles (mixPlan name n op g i (.inr { e, cs }))) = some p := h
+    obtain ⟨e, cs, h⟩ := most_plan h; exact ⟨_, compiles_plan h⟩
 
 /-- `mixed_correct` holds for the plan of `total g i`. -/
 theorem planOf_total {n m : Nat} {g : Term m .word} {i : Nat} {p : Plan} (h : planOf (.total n g i) = some p) :
-    ∃ cs, mixPlan (Spec.total n g i).text n .add g i cs = some p := either_plan h
+    ∃ way, mixPlan (Spec.total n g i).text n .add g i way = some p := mixPlan?_plan h
 
 /-- `mixed_correct` holds for the plan of `joined op g i`. -/
 theorem planOf_joined {n m : Nat} {op : Join} {g : Term m .word} {i : Nat} {p : Plan} (h : planOf (.joined n op g i) = some p) :
-    ∃ cs, mixPlan (Spec.joined n op g i).text n (.join op) g i cs = some p := either_plan h
+    ∃ way, mixPlan (Spec.joined n op g i).text n (.join op) g i way = some p := mixPlan?_plan h
 
 end Entry

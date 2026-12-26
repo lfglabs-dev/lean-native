@@ -1,5 +1,5 @@
 import Entry.Call
-import Entry.Rule
+import Plans.Keep
 
 /-!
 # Additions in front of an entry
@@ -31,7 +31,7 @@ def checkMoved (ms : Moves) (rest : List (BitVec 8) → Bool) (bytes : List (Bit
     | some ws => ws.map decode == (adds ms).map some && (adds ms).mapM encode == some ws
     | none => false
 
-/-- One accepted string of bytes, if `rest` accepts only one. For `rest = check p f k` that is so for one plan `p` and one choice of registers
+/-- One accepted string of bytes, if `rest` accepts only one. For `rest = Keep.check p f k` that is so for one plan `p` and one choice of registers
 `f` and `k` (`check_unique`); another choice may have other bytes, which are right too. -/
 theorem checkMoved_unique {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : ∀ a b, rest a = true → rest b = true → a = b)
     {b1 b2 : List (BitVec 8)} (h1 : checkMoved ms rest b1 = true) (h2 : checkMoved ms rest b2 = true) : b1 = b2 := by
@@ -50,12 +50,12 @@ theorem checkMoved_unique {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : �
   rw [← List.take_append_drop (4 * ms.length) b1, ← List.take_append_drop (4 * ms.length) b2, hr _ _ r1 r2,
     words_flat hw1, words_flat hw2]
 
-/-- `compile`, with the additions in front. -/
+/-- `Keep.compile`, with the additions in front. -/
 def compileMoved (ms : Moves) (p : Plan) : Option Built := do
-  let b ← compile p
+  let b ← Keep.compile p
   let front ← (adds ms).mapM encode
   let bytes := front.flatMap bytesOf ++ b.bytes
-  if checkMoved ms (check p b.base b.sve) bytes then some { b with bytes } else none
+  if checkMoved ms (Keep.check p b.base b.sve) bytes then some { b with bytes } else none
 
 /-! ## The state -/
 
