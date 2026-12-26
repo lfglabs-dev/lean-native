@@ -36,7 +36,7 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 ## Tests (AMD Ryzen 9 9950X, AVX-512; no other processor)
 | | |
 |---|---|
-| `test/Axioms.lean`, 16 theorems | propext, Classical.choice, Quot.sound |
+| `test/Axioms.lean`, 17 theorems | propext, Classical.choice, Quot.sound |
 | `leanchecker`, 15 modules | exit 0; at most 46 s and 5.7 GiB for a module |
 | `audit-spec` of turbo-lean eed12784, conditions of CI | 155 specs, 155 tight, 0 vacuous, 0 trivial; this version has no flag `--tight` |
 | `test/run.sh`: entries against plain Lean `Array.filter` and `K.denote`, sizes 0, 1, 15, 16, 17, 1003, 1000003, random; 450 random guards | 2172 cases, 940 run, 1232 not run, 0 failures; 4 of 4 planted faults reported |
@@ -49,6 +49,13 @@ After `lower` learned to leave out the clearing of a buffer (`fills`), and with 
 results and the same bytes; the hint of a plan now also says whether the buffer is cleared. A fast version is judged by its own text: `fills` can
 be false for a program that `vectors` has already changed, and then its buffer is still cleared.
 A CPU without AVX-512 was not at hand: that version ran on this machine, chosen by the word.
+
+## In a program of `build-exe`
+`lake build` here also makes the program `x86-entry`; then `lean-native build-exe --backend=hybrid` of this repository puts the filter entry into a program whose
+function `f : Array UInt32 → Array UInt32` is equal to `multiplesOf3` by a theorem that the kernel accepts (`Entry/Gate.lean`). `program_correct` joins this
+equation to `multiplesOf3_correct`. The build stops if `check` refuses the linked file. Any other function keeps its ordinary code.
+Not proved: the wrapper (`Entry/Wrapper.lean`, compiled by clang), the runtime's allocation, and that the CPUID code (`Entry/CpuWord.lean`) follows `wordOf`.
+Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`.
 
 ## Later to be shared with `arm64/entry`
 Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.
