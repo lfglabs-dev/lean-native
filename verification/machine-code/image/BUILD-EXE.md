@@ -1,8 +1,8 @@
 # What is missing until `build-exe` can choose this path by itself
 
 **On `exp/mc-build-exe` it does, for x86-64 Linux and one kernel**, the filter `x % 3 == 0` on `Array UInt32` (`../x86-64/entry`:
-`Entry/Gate.lean`, `Entry/Wrapper.lean`, `Main.lean`; `LeanNative/Driver/ImageRoute.lean`; tests in `test/buildexe`). Lines that
-begin with *x86-64:* say what was done there, and where this file was wrong before. The rest is still to do for ARM64.
+`Entry/Gate.lean`, `Main.lean`; `LeanNative/Driver/ImageRoute.lean`, `LeanNative/Transform/Replace/ArrayWrapper.lean`; tests in
+`test/buildexe`). Lines that begin with *x86-64:* say what was done there, and where this file was wrong before. The rest is still to do for ARM64.
 
 What exists. On `origin/exp/int-16` (`BuildExe.lean`, `RuleEngine`, `Algorithm.lean`, `BorrowedView.lean`, `LoopABI.lean`) the driver
 recognises `Nat.fold` shapes, gets a theorem `f = K.denote k`, and puts a wrapper in place of `f`: it tests a guard, reads
@@ -15,13 +15,14 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    evaluate them if the compiled Lean code is trusted, as it is for `lower`. Otherwise the build writes `compile k = some ..`
    and proves it by `decide +kernel`, as `Instances.lean` does.
    *x86-64:* the driver cannot run `compile`, `object` or `check`: this package depends on the root package. They run in the program
-   `x86-entry` (`offer` before the link, `check` after it), compiled Lean code that is trusted. The caller that `check` reads is an object
-   of its own with the wrappers only, not `lnir.o`. Without the program or an equation the build is the ordinary one, with the reason in the receipt.
+   `x86-entry` (`offer` before the link, `check` after it), compiled Lean code that is trusted. The callers that `check` reads are an
+   object of its own with the wrappers only, not `lnir.o`, and stock's C object, which has the one call of the code for the feature word. Without the program or an equation the build is the ordinary one, with the reason in the receipt.
 2. **Build options.** `--lto=thin` must be off for the wrapper: `check` reads its object, and bitcode is no object. The program
    must not be stripped before the check (afterwards the bytes may be compared again without symbols, not yet written).
    The linker needs `-z separate-loadable-segments`, so that no other segment maps the kernel's page of the file.
    `--emit-relocs` and `-fno-plt` on x86-64 are refused. The kernel symbol needs a fresh name (`unusedSym` exists).
-   *x86-64:* with `--lto` the build is the ordinary one. The kernel's name is fixed; a program that has this name itself gets the ordinary build.
+   *x86-64:* `--lto=thin` works: the wrappers are a module of their own, compiled without `-flto` to an ELF object, which the linker places
+   beside the bitcode; `check` reads this object and the linked file. The kernel's name is fixed; a program that has this name itself gets the ordinary build.
    The function must be made external before LLVM text is printed: otherwise the driver's inliner copies its old body into the callers.
 3. **Wrapper and calling convention.** `Before` speaks about x0 to x7 at the first instruction; `BorrowedView.guard_sound`
    speaks about the arguments of an LLVM call. Between them stands clang, for the wrapper only. It is trusted, or the wrapper
@@ -29,9 +30,11 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    small fixed program and the better goal, because then no LLVM output lies between a checked guard and the kernel.
    `Out.into` also needs a buffer from the runtime, apart from the inputs: `Before.args` and `Before.buffer` ask for it.
    AArch64 and x86-64 differ in the sum: byte size against number of words. One convention should be fixed.
-   *x86-64:* the small fixed program is enough only for arrays that hold their elements as bytes. An `Array UInt32` holds boxed words of 8
-   bytes: the wrapper has to allocate the result, unpack the input, call, and box the kept words. It is printed as LLVM text from syntax
-   trees and compiled by clang; it is tested, and nothing about it is proved. A kernel on 8-byte slots would need no loops in the wrapper.
+   *x86-64:* the kernel takes the address of the array object and reads and writes the 8-byte slots itself, and the size and capacity fields.
+   So the wrapper has no loop: it allocates, calls, and returns the new array, or frees it and calls the ordinary code. It is an LNIR0
+   declaration (`arrayWrapper`) and goes through the lowering of the compiler. `arrayWrapper_ok`: it returns `f xs`, for every `f`, if the code
+   that it calls does what `Contracts` says. That the runtime and the bytes in memory do this is assumed: the heap there has cells,
+   `call_correct` has bytes, and nothing joins them. clang still stands between the wrapper and the machine.
 4. **CPU features.** On `mc/arm64-lowering` the bytes use base Armv8-A with Advanced SIMD. The runtime
    and clang's output for `aarch64-linux-gnu` need it already, so no new check; a system without `HWCAP_ASIMD` is not supported. Bytes with SVE `COMPACT` (`mc/arm64-compress`), AVX2, AVX-512 or SSE4.2 `crc32` need one.
    - *Which features*: a function `needs : bytes → list of features`, computed from the decoded instructions, with a theorem
@@ -39,9 +42,10 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    - *Where*: in the wrapper, as a part of the guard: `getauxval(AT_HWCAP)` with `HWCAP_SVE`; `cpuid` with `xgetbv` on x86-64. The answer is stored
      once at the start. Not by IFUNC: the checker refuses it, since the call would no longer be direct. `targetHas` in the
      driver asks clang about `-march`, at build time; this is right only for the machine that builds.
-     *x86-64:* the test is in the kernel's own code, not in the wrapper (`call_correct`); the wrapper hands over a word that `main` makes once,
-     before the runtime starts a thread. CPUID and XGETBV are encoded from our syntax trees. That this code makes the word of
-     `feature_word_true` is tested (`word.py`), not proved.
+     *x86-64:* the test is in the kernel's own code, not in the wrapper (`call_correct`); the wrapper hands over a word that is made at the first call
+     of a wrapper and then kept (`lean_usize_once`). CPUID and XGETBV are encoded from our syntax trees. `cpuWord_true`: the word that this code
+     returns is true, on every valid machine of the CPU model. That it leaves out no feature is tested (`word.py`), not proved; nor is it
+     proved that the program makes the word once and hands it on.
    - *Trusted*: that the kernel of the OS reports the features correctly and does not move the thread to a core without them.
 5. **Who proves `inBounds` at run time.** Nobody evaluates it at run time, it would run the program twice. The guard does it:
    each recognition rule proves, once, "guard true → `k.inBounds xs = true`" for all inputs, as `chacha_correct`
@@ -61,7 +65,7 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    run in CI with the linker that ships with Lean. Benchmarks: a kernel that is slower than LLVM's code should not be chosen.
    Speed of the ARM64 bytes has not been measured.
    *x86-64:* the tamper test exists (`tamper.py`) but no CI job runs it. Author's timing (`time.py`, one Zen 5 machine, random words): faster than stock Lean from
-   16 elements on, 2.7 times at 1003; slower for 0 and 1 elements, where the wrapper allocates for nothing, and slower than the LLVM kernel of
+   16 elements on, 4.0 times at 1003; slower for 0 and 1 elements, where the wrapper allocates for nothing, and slower than the LLVM kernel of
    `exp/int-16` on an array that exists, which holds 4 bytes for each element there. The driver has no rule yet that looks at speed.
 
 Not planned here: Mach-O and PE files, shared libraries (the checker accepts a DYN file, but a hidden kernel can only be

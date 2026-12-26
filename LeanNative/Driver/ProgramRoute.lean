@@ -1,13 +1,15 @@
 import LeanNative.Driver.ImageRoute
+import LeanNative.Transform.Replace.WordWrapper
 
 /-! # Which functions of the program are asked about, and what they may call
 
 `ImageRoute` was made for one filter. Here is the same route for every function on an array of words that `x86-entry` can read: the
 functions that the compiled code may reach are those of filters, maps and loops, and of all operations on words. The rest is taken
-from `ImageRoute`: the files, the change of the symbols, the check of the linked program, the receipt. -/
+from `ImageRoute`: the files, the change of the symbols, the check of the linked program, the receipt. A function that gives a word
+gets the wrapper `wordWrapper`. -/
 
 namespace LeanNative.Driver.ProgramRoute
-open Lean LeanNative.IR ImageRoute
+open Lean LeanNative.IR LeanNative.Replace ImageRoute
 
 def wordTypes : List Name := [``UInt8, ``UInt16, ``UInt32, ``UInt64]
 
@@ -75,11 +77,48 @@ def choose (stockC : String) : CoreM (Except String (List Asked × List Json)) :
   let (good, bad) := rs.toList.partition fun r => follows.any (·.1 == r.symbol)
   return .ok (good, refused.toList ++ bad.map fun r => because r.decl "compiled code")
 
-/-- `ImageRoute.install`, where the call of a function that gives a word says so. -/
-def install (rs : List Asked) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
+/-- A function that gets an image: one that gives an array, or one that gives a word. -/
+inductive Wrapper where
+  | array (w : ArrayWrapper)
+  | word (w : WordWrapper)
+
+def Wrapper.names : Wrapper → ArrayWrapper
+  | .array w => w
+  | .word w => w.toArrayWrapper
+
+def Wrapper.decl : Wrapper → LNIR0.Decl
+  | .array w => arrayWrapper w
+  | .word w => wordWrapper w
+
+def Wrapper.sigs : Wrapper → List (String × List LNIRType × LNIRType)
+  | .array w => w.sigs
+  | .word w => w.sigs
+
+/-- The wrappers of the functions that `x86-entry` accepted. For a function that gives a word it says from how many elements on the
+machine code is faster, `least`, and which bits of the word for the CPU it needs, `mask`. -/
+def wrappers (rs : List Asked) (o : Offer) : List Wrapper :=
+  rs.filterMap fun r => do
+    let j ← o.functions.find? fun j => (j.getObjValAs? String "decl").toOption == some r.decl
+    let entry ← (j.getObjValAs? String "entry").toOption
+    guard (o.plans.contains entry)
+    let w : ArrayWrapper := { name := r.symbol, entry, cpuWord := o.reader, ordinary := r.ordinary, owned := r.owned }
+    match r.result with
+    | .scalar t =>
+      let number (field : String) : Option (BitVec 64) := (j.getObjValAs? Nat field).toOption.map (.ofNat 64)
+      return .word { w with result := t, least := ← number "least", mask := ← number "mask" }
+    | _ => return .array w
+
+/-- The wrappers as a module of their own, as in `ImageRoute`. -/
+def wrapperModule (ws : List Wrapper) : LNIR0.Module :=
+  { moduleName := "wrappers", decls := ws.map (·.decl), externSigs := (ws.flatMap (·.sigs)).eraseDups }
+
+/-- `ImageRoute.install` for both kinds of wrapper. -/
+def install (ws : List Wrapper) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
     Except String (LNIR0.Module × List (String × String) × String) := do
-  let (m', fallbacks, c) ← ImageRoute.install (rs.map (·.toRequest)) o m fallbacks stockC
-  let added := m'.externSigs.drop m.externSigs.length |>.map fun (s, ps, t) => (s, ps, ((rs.find? (·.symbol == s)).map (·.result)).getD t)
+  let (m', fallbacks, c) ← ImageRoute.install (ws.map (·.names)) o m fallbacks stockC
+  -- the call of a function that gives a word says so
+  let added := m'.externSigs.drop m.externSigs.length |>.map fun (s, ps, t) =>
+    (s, ps, ((ws.find? (·.names.name == s)).map (·.decl.retTy)).getD t)
   return ({ m' with externSigs := m.externSigs ++ added }, fallbacks, c)
 
 def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepare := fun m fallbacks stockC => do
@@ -105,18 +144,20 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
     if out.exitCode != 0 then return ← refuse s!"x86-entry offer (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
     let o : Offer ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "offer.json")) >>= fromJson?)
     let refused := refused ++ o.refused
-    let accepted := rs.filter fun r => o.functions.any fun j => (j.getObjValAs? String "decl").toOption == some r.decl
-    if accepted.isEmpty then return ← refuse "every function refused" refused
-    let changed ← match ProgramRoute.install accepted o m fallbacks stockC with
+    let ws := ProgramRoute.wrappers rs o
+    if ws.isEmpty then return ← refuse "every function refused" refused
+    let some (callers, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? (ProgramRoute.wrapperModule ws) .x86_64
+      | return ← refuse "the wrapper is not lowered" refused
+    let changed ← match ProgramRoute.install ws o m fallbacks stockC with
       | .ok changed => pure changed
       | .error why => return ← refuse why refused
-    let check (file callers : String) : IO Unit := do
-      let out ← run "check" (#[file, callers] ++ o.plans)
+    let check (file callers stock : String) : IO Unit := do
+      let out ← run "check" #[file, ",".intercalate o.plans, callers, stock]
       match out.exitCode, Json.parse out.stdout >>= Json.getObj? with
       | 0, .ok fields => result.modify fun r => { r with fields := r.fields ++ fields.toList }
       | code, _ => throw <| .userError s!"[lean-native] the linked program was refused (exit code {code}): {tail (out.stdout ++ out.stderr)}"
     result.set { fields := [("path", "image"), ("functions", toJson o.functions), ("refused", toJson refused)]
-                 image? := some { object := ← IO.FS.readBinFile (dir / "image.o"), callers := ← IO.FS.readFile (dir / "wrapper.ll"), check } }
+                 image? := some { object := ← IO.FS.readBinFile (dir / "image.o"), callers, check } }
     return changed
   catch e => refuse s!"offer: {← e.toMessageData.toString}" refused
   finally IO.FS.removeDirAll dir

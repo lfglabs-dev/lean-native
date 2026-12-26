@@ -43,7 +43,7 @@ def report : Image.Report where
   sites := [0x4000b8]
 
 /-- The checker of the entry accepts the bytes. -/
-theorem entry_accepted : check filterPlan (search filterBase) (search filterFast) (Installed.bits entryCode) = true := by
+theorem entry_accepted : check filterPlan (search filterBase true) (search filterFast true) (Installed.bits entryCode) = true := by
   decide +kernel
 
 deriving instance DecidableEq for Image.View, Image.Report

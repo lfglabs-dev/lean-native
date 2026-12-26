@@ -104,9 +104,9 @@ def joined (op : Join) (g : Term m .word) (i : Nat) (xs : Array α) : β :=
   word (xs.foldl (fun a x => op.den a (g.den ((bits x).setWidth m))) (BitVec.ofNat m i))
 
 /-- One round: `s` is `a` and what `G` means for the element. -/
-abbrev Joins (op : Join) (v : BitVec m) (s a : β) (G : Term m .word) : Prop := bits s = op.den (bits a) (G.den v)
+@[reducible] def Joins (op : Join) (v : BitVec m) (s a : β) (G : Term m .word) : Prop := bits s = op.den (bits a) (G.den v)
 /-- One round of a `for` loop, which does not end it. -/
-abbrev Goes_on (op : Join) (v : BitVec m) (e : Id (ForInStep β)) (a : β) (G : Term m .word) : Prop := ∃ s, e = ForInStep.yield s ∧ Joins op v s a G
+@[reducible] def Goes_on (op : Join) (v : BitVec m) (e : Id (ForInStep β)) (a : β) (G : Term m .word) : Prop := ∃ s, e = ForInStep.yield s ∧ Joins op v s a G
 
 theorem joined_list {f : β → α → β} {g : Term m .word} (hf : ∀ a x, Joins op ((bits x).setWidth m) (f a x) a g) (l : List α) (i : β) :
     l.foldl f i = word (l.foldl (fun a x => op.den a (g.den ((bits x).setWidth m))) (bits i)) := by
@@ -172,6 +172,12 @@ theorem joins_symm {γ : Type} {c x : γ} (h : x = c) (hs : Joins op v s a G) :
 
 theorem joins_cond {c : Bool} (h : Joins op v (if c = true then s else t) a G) : Joins op v (cond c s t) a G := by
   cases c <;> exact h
+/-- `>` and `≥`, as `<` and `≤`. These are lemmas, for the kernel may else compare the two tests by the numbers in them, and a product with a
+large constant has no end there. -/
+theorem joins_gt {γ : Type} [LT γ] {x y : γ} {i : Decidable (x > y)} (h : Joins op v (@ite β (y < x) i s t) a G) :
+    Joins op v (@ite β (x > y) i s t) a G := h
+theorem joins_ge {γ : Type} [LE γ] {x y : γ} {i : Decidable (x ≥ y)} (h : Joins op v (@ite β (y ≤ x) i s t) a G) :
+    Joins op v (@ite β (x ≥ y) i s t) a G := h
 theorem joins_plain {p : Prop} {i : Decidable p} (h : Joins op v (if p then s else t) a G) :
     Joins op v (@dite β p i (fun _ => s) (fun _ => t)) a G := by
   by_cases q : p <;> simp only [q, ite_true, ite_false, dite_true, dite_false] at h ⊢ <;> exact h

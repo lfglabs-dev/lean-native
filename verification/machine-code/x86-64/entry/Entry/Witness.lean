@@ -77,14 +77,14 @@ def memoryOf (f : ByteArray) : Image.Memory where
 
 def loaded : Image.Memory := memoryOf program
 
-theorem size_program : program.size = 1512 := by
+theorem size_program : program.size = 1296 := by
   rw [← ByteArray.size_data, ← Array.length_toList]; decide +kernel
 
-theorem loaded_of {f : ByteArray} (size : 0x406 ≤ f.size) : Image.Loaded 4096 f report.view 0 (memoryOf f) := by
+theorem loaded_of {f : ByteArray} (size : 0x32f ≤ f.size) : Image.Loaded 4096 f report.view 0 (memoryOf f) := by
   have key : ∀ i s a, Image.Quiet 4096 report.view i s a →
-      s = ⟨1, 5, 0, 0x400000, 0x406, 0x406, 0x1000⟩ ∧ 0x400000 ≤ a ∧ a < 0x400000 + 0x406 := by
+      s = ⟨1, 5, 0, 0x400000, 0x32f, 0x32f, 0x1000⟩ ∧ 0x400000 ≤ a ∧ a < 0x400000 + 0x32f := by
     intro i s a q
-    have hs : s = ⟨1, 5, 0, 0x400000, 0x406, 0x406, 0x1000⟩ := by
+    have hs : s = ⟨1, 5, 0, 0x400000, 0x32f, 0x32f, 0x1000⟩ := by
       have := List.mem_of_getElem? q.seg
       simpa [report] using this
     subst hs
@@ -111,7 +111,7 @@ def memory (data : List Byte) (stack : Nat → Byte) : Contents := .ofFn fun c =
 
 variable {v₀ : View} {data : List Byte} {stack : Nat → Byte} {a : Vec.Registers} {back : U64}
 
-theorem size_code : entryCode.size = 822 := by
+theorem size_code : entryCode.size = 607 := by
   rw [← ByteArray.size_data, ← Array.length_toList]; decide +kernel
 
 theorem agree : Agree (Used (0 + report.addr) entryCode.size (0 + 0x4000b8)) loaded footprint (view v₀) (memory data stack) := by
@@ -141,12 +141,12 @@ theorem is_call : isCall loaded (0 + 0x4000b8) = true := by decide +kernel
 /-- The theorem for this program: only the array and the registers are left to say. -/
 theorem from_call {h : UserConfig} {xs : Array UInt32} (rip : a.int.rip = 0x4000b8)
     (s : ArrayCall h footprint (view v₀) true back xs a (memory data stack)) :
-    Vec.Reaches h footprint (view v₀) (fun b mem' => Answer (view v₀) true xs a (memory data stack) b mem' ∧
-      b.int.rip = 0x4000bd ∧ b.int.gpr.get .rsp = a.int.gpr.get .rsp) a (memory data stack) := by
+    Vec.Reaches h footprint (view v₀) (fun b mem' => Answer (view v₀) true 0x4000b8 back xs (multiplesOf3 xs) a (memory data stack) b mem')
+      a (memory data stack) := by
   have r := multiplesOf3_correct entry_accepted program_accepted rfl is_loaded (site := 0x4000b8) (.head _) agree rip
     (by rw [is_call]; exact s)
   rw [is_call] at r
-  exact r.trans fun _ _ q => .done ⟨q.1, q.2.rip, q.2.rsp⟩
+  exact r
 
 /-! ## The array 3, 5, 6, 7, 9 -/
 
@@ -154,16 +154,16 @@ def five : Array UInt32 := #[3, 5, 6, 7, 9]
 
 theorem kept_five : multiplesOf3 five = #[3, 6, 9] := by decide +kernel
 
-/-- The elements at 0x2000, and a buffer of 28 bytes at 0x2040 with other contents. -/
-def fiveData : List Byte := (flat five).data.toList.map (·.toBitVec) ++ List.replicate 100 0xcc#8
+/-- An array object at 0x2000 with its slots from 0x2018 on; behind it other bytes. The second object is at 0x2040. -/
+def fiveData : List Byte := List.replicate 24 0xcc#8 ++ (flat five).data.toList.map (·.toBitVec) ++ List.replicate 100 0xcc#8
 
-theorem space_five {word : U64} (gpr : a.int.gpr = regs 0x2000 20 0x2040 28 word) {q : U64} (hq : Space five a q) :
-    ∃ i, i < 28 ∧ BitVec.toNat q = 0x2040 + i := by
+theorem space_five {word : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 word) {q : U64} (hq : Space five a q) :
+    ∃ i, i < 56 ∧ BitVec.toNat q = 0x2048 + i := by
   obtain ⟨i, hi, e⟩ := hq
-  have hi : i < 28 := hi
+  have hi : i < 56 := hi
   refine ⟨i, hi, ?_⟩
   rw [e, gpr]
-  show (0x2040#64 + BitVec.ofNat 64 i).toNat = _
+  show (0x2040#64 + BitVec.ofNat 64 (8 + i)).toNat = _
   simp; omega
 
 theorem rdN_eq {m m' : LeanNative.Loop.Mach.FlatMem} (n : Nat) : ∀ p : U64,
@@ -178,10 +178,10 @@ theorem rdN_eq {m m' : LeanNative.Loop.Mach.FlatMem} (n : Nat) : ∀ p : U64,
       have := h (i + 1) (by omega)
       rwa [Nat.add_comm i 1, ← LeanNative.Loop.Mach.add_ofNat] at this]
 
-theorem five_before {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000 20 0x2040 28 word)
+theorem five_before {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 word)
     (feature : FeatureWordTrue h word) :
     ArrayCall h footprint (view v₀) true back five a (memory fiveData stack) := by
-  have at_ : ∀ i, i < 20 → (0x2000#64 + BitVec.ofNat 64 i).toNat = 0x2000 + i := fun i hi => by simp; omega
+  have at_ : ∀ i, i < 64 → (0x2000#64 + BitVec.ofNat 64 i).toNat = 0x2000 + i := fun i hi => by simp; omega
   have slot_at : slot true a = 0x3000#64 := by
     rw [slot, gpr]; show 0x3008#64 - 8#64 = 0x3000#64; decide
   refine ⟨by rw [gpr]; rfl, by rw [gpr]; exact feature, fun _ i hi => ?_, fun _ i hi => ?_, fun _ q hq => ?_,
@@ -189,20 +189,20 @@ theorem five_before {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000
     fun _ i hi => ?_, fun e => nomatch e⟩
   · have hi : i < 5 := hi
     rw [show a.int.gpr.get .rdi = 0x2000#64 by rw [gpr]; rfl,
-      rdN_eq (m' := fun q => fiveData.getD (q.toNat - 0x2000) 0#8) 4 _ fun j hj => ?_]
+      rdN_eq (m' := fun q => fiveData.getD (q.toNat - 0x2000) 0#8) 8 _ fun j hj => ?_]
     · have all : ∀ i (h : i < five.size), rdN (fun q => fiveData.getD (q.toNat - 0x2000) 0#8)
-          (0x2000#64 + BitVec.ofNat 64 (4 * i)) 4 = five[i].toNat := by decide +kernel
+          (0x2000#64 + BitVec.ofNat 64 (24 + 8 * i)) 8 = 2 * five[i].toNat + 1 := by decide +kernel
       exact all i hi
     · rw [LeanNative.Loop.Mach.add_ofNat]
-      have e := at_ (4 * i + j) (by omega)
-      have found : pageMap.space.lookup .read (0x2000#64 + BitVec.ofNat 64 (4 * i + j)).toNat = some _ :=
+      have e := at_ (24 + 8 * i + j) (by omega)
+      have found : pageMap.space.lookup .read (0x2000#64 + BitVec.ofNat 64 (24 + 8 * i + j)).toNat = some _ :=
         lookup_eq.2 ⟨.inr (.inl (by omega)), rfl⟩
-      show shown pageMap.space _ (0x2000#64 + BitVec.ofNat 64 (4 * i + j)) = _
+      show shown pageMap.space _ (0x2000#64 + BitVec.ofNat 64 (24 + 8 * i + j)) = _
       simp only [shown, found, memory, Table.get_ofFn,
-        show (0x2000#64 + BitVec.ofNat 64 (4 * i + j)).toNat / 4096 = 2 by omega, ite_true]
+        show (0x2000#64 + BitVec.ofNat 64 (24 + 8 * i + j)).toNat / 4096 = 2 by omega, ite_true]
       rfl
-  · have hi : i < 20 := hi
-    have e := at_ i hi
+  · have hi : i < 40 := hi
+    have e := at_ (24 + i) (by omega)
     rw [show a.int.gpr.get .rdi = 0x2000#64 by rw [gpr]; rfl]
     refine ⟨⟨by omega, _, lookup_eq.2 ⟨.inr (.inl (by omega)), rfl⟩, trivial⟩, fun hq => ?_, fun _ j c hj l l' => ?_,
       fun q c hq l l' => ?_⟩
@@ -230,24 +230,20 @@ theorem five_before {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000
     show (0x3000#64 + BitVec.ofNat 64 i).toNat / 4096 = 3
     simp; omega
 
-/-- Back after the call, 3, 6 and 9 are in the buffer, the count 3 is after the place for five elements, and the status is 1. -/
-def Good (v : View) (b : Vec.Registers) (mem : Contents) : Prop :=
-  b.int.rip = 0x4000bd ∧ b.int.gpr.get .rdx = 1 ∧ b.int.gpr.get .rax = 0x2040 ∧ rdN (X86Lower.flat v mem) 0x2040 4 = 3 ∧
-    rdN (X86Lower.flat v mem) 0x2044 4 = 6 ∧ rdN (X86Lower.flat v mem) 0x2048 4 = 9 ∧
-    rdN (X86Lower.flat v mem) 0x2054 8 = 3
+/-- Back after the call, the second object is the array 3, 6, 9 with room for five elements, and the status is 1. -/
+def FiveBack (v : View) (b : Vec.Registers) (mem : Contents) : Prop :=
+  b.int.rip = 0x4000bd ∧ b.int.gpr.get .rdx = 1 ∧ b.int.gpr.get .rax = 0x2048 ∧
+    ArrayAt (X86Lower.flat v mem) 0x2040 5 #[3, 6, 9]
 
-theorem five_good {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000 20 0x2040 28 word)
+theorem five_good {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 word)
     (rip : a.int.rip = 0x4000b8) (feature : FeatureWordTrue h word) (needs : word &&& 3#64 = 3#64) :
-    Vec.Reaches h footprint (view v₀) (Good (view v₀)) a (memory fiveData stack) := by
-  refine (from_call (back := 0) rip (five_before gpr feature)).trans fun b mem ⟨s, r, _⟩ => .done ?_
+    Vec.Reaches h footprint (view v₀) (FiveBack (view v₀)) a (memory fiveData stack) := by
+  refine (from_call (back := 0) rip (five_before gpr feature)).trans fun b mem s => .done ?_
   have run : Runs five a := ⟨by decide, by rw [gpr]; exact needs⟩
-  have elements := s.elements run
   have rdx : a.int.gpr.get .rdx = 0x2040 := by rw [gpr]; rfl
-  simp only [rdx, kept_five] at elements
-  refine ⟨r, by rw [s.status, ite_eq_left run], by rw [s.pointer, ite_eq_left run, rdx], elements 0 (by decide),
-    elements 1 (by decide), elements 2 (by decide), ?_⟩
-  have n := s.count run
-  rwa [rdx, kept_five] at n
+  have result := s.result run
+  rw [rdx, kept_five] at result
+  exact ⟨s.rip, by rw [s.status, ite_eq_left run], by rw [s.pointer, ite_eq_left run, rdx]; decide, result⟩
 
 /-- The feature word of a machine whose processors and operating system have AVX-512. -/
 def wideWord : U64 := wordOf (host.cfg.cpu 0).reports host.osxsave host.xcr0.toBits
@@ -260,13 +256,13 @@ theorem words_differ : covers wideWord [.sse2, .cmov, .avx512f, .avx512dq] = tru
     covers plainWord [.sse2, .cmov, .avx512f, .avx512dq] = false := by decide +kernel
 
 /-- With AVX-512 in the machine and in the feature word: the AVX-512 version. -/
-theorem five_wide (gpr : a.int.gpr = regs 0x2000 20 0x2040 28 wideWord) (rip : a.int.rip = 0x4000b8) :
-    Vec.Reaches host footprint (view v₀) (Good (view v₀)) a (memory fiveData stack) :=
+theorem five_wide (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 wideWord) (rip : a.int.rip = 0x4000b8) :
+    Vec.Reaches host footprint (view v₀) (FiveBack (view v₀)) a (memory fiveData stack) :=
   five_good gpr rip (feature_word_true (wide_valid (by decide)) 0 fun _ => rfl) (by decide +kernel)
 
 /-- On a machine without AVX-512: the base version. -/
-theorem five_base (gpr : a.int.gpr = regs 0x2000 20 0x2040 28 plainWord) (rip : a.int.rip = 0x4000b8) :
-    Vec.Reaches (plainHost 0 .manual).config footprint (view v₀) (Good (view v₀)) a (memory fiveData stack) :=
+theorem five_base (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 plainWord) (rip : a.int.rip = 0x4000b8) :
+    Vec.Reaches (plainHost 0 .manual).config footprint (view v₀) (FiveBack (view v₀)) a (memory fiveData stack) :=
   five_good gpr rip (feature_word_true (plain_config (by decide)) 0 fun _ => rfl) (by decide +kernel)
 
 /-- The CPU model calls both machines valid. -/
@@ -275,18 +271,18 @@ theorem machines_valid : host.Valid .manual ∧ (plainHost 0 .manual).config.Val
 
 /-! ## An array that is too large -/
 
-/-- 2^60 zeros, with pointers to nothing and an empty feature word: the answer is status 0, and memory is as before but for the
+/-- 2^59 zeros, with pointers to nothing and an empty feature word: the answer is status 0, and memory is as before but for the
 return address that the call pushes. -/
 theorem large_refused {h : UserConfig} (gpr : a.int.gpr = regs 0 0x4000000000000000 0 0 0) (rip : a.int.rip = 0x4000b8) :
     Vec.Reaches h footprint (view v₀) (fun b mem => b.int.rip = 0x4000bd ∧ b.int.gpr.get .rdx = 0 ∧ b.int.gpr.get .rax = 0 ∧
       ∀ c : Nat, ¬ (0x3000 ≤ c ∧ c < 0x3008) → mem.get c = (memory data stack).get c) a (memory data stack) := by
-  have size : (Array.replicate (2 ^ 60) (0 : UInt32)).size = 2 ^ 60 := Array.size_replicate
-  have big : ¬ Runs (Array.replicate (2 ^ 60) 0) a := fun r => by have := r.1; omega
+  have size : (Array.replicate (2 ^ 59) (0 : UInt32)).size = 2 ^ 59 := Array.size_replicate
+  have big : ¬ Runs (Array.replicate (2 ^ 59) 0) a := fun r => by have := r.1; omega
   have slot_at : slot true a = 0x3000#64 := by
     rw [slot, gpr]; show 0x3008#64 - 8#64 = 0x3000#64; decide
-  refine (from_call (back := 0) (xs := Array.replicate (2 ^ 60) 0) rip ⟨?_, ?_, fun r => absurd r big, fun r => absurd r big,
+  refine (from_call (back := 0) (xs := Array.replicate (2 ^ 59) 0) rip ⟨?_, ?_, fun r => absurd r big, fun r => absurd r big,
     fun r => absurd r big, fun r => absurd r big, fun r => absurd r big, by rw [slot_at]; decide, by rw [slot_at]; decide,
-    fun _ i hi => ?_, fun e => nomatch e⟩).trans fun b mem ⟨s, r, _⟩ => .done ⟨r, ?_, ?_, fun c hc => ?_⟩
+    fun _ i hi => ?_, fun e => nomatch e⟩).trans fun b mem s => .done ⟨s.rip, ?_, ?_, fun c hc => ?_⟩
   · rw [size, gpr]; rfl
   · rw [gpr]; exact ⟨fun f w => absurd BitVec.zero_and w, fun w => absurd BitVec.zero_and w⟩
   · rw [slot_at]

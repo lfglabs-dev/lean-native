@@ -55,6 +55,7 @@ def uses : {w : IntWidth} → Exp w → List Word
 /-- The word variables that a statement changes. A loop puts its counter back. -/
 def mods : Stmt → List Word
   | .set w x _ | .load w x _ _ | .lane _ w x _ _ => [(w, x)]
+  | .count _ _ x _ => [(.i64, x)]
   | .seq a b | .ite _ a b => mods a ++ mods b
   | .for_ _ _ _ _ s | .while_ _ _ s | .alloc _ _ s => mods s
   | _ => []
@@ -117,6 +118,7 @@ def scan : Defs → Stmt → Option (Defs × List Fact)
     | .i64, e => some (if free [(.i64, x)] e then (x, e) :: K else K, [])
     | _, _ => some (K, [])
   | D, .load w x (.inp _) _ | D, .lane _ w x _ _ => some (D.kill [(w, x)], [])
+  | D, .count _ _ x _ => some (D.kill [(.i64, x)], [])
   | D, .store w 0 o _ => let p := lin (D.subst o); some (D, [(p, p.add w.byteSize)])
   | D, .vstore n w 0 o _ => let p := lin (D.subst o); some (D, [(p, p.add (n * w.byteSize))])
   | D, .seq a b => do

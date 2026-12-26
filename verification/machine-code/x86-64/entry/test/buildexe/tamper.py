@@ -1,15 +1,16 @@
-"""tamper.py NATIVE HELPER [WORKERS]: changes the image in a program that `build-exe` made, one byte at a time, and asks the checker.
+"""tamper.py NATIVE HELPER [WORKERS]: with the flags for `build-exe` in FLAGS, changes the image in a program that `build-exe` made, one byte at a time, and asks the checker.
 
 1. The receipt: name, address, size, SHA-256, calls and the SHA-256 of the file are compared with the file, read here with `struct`.
 2. Every byte of the image and of the feature word's code, each with one bit flipped and with one random other value: all must be
    refused. A sample goes through the whole build, which must then leave no program.
 3. Every byte of the call instructions, of the ELF header and the program headers, and of the sections' headers: how many are refused.
    Those that are accepted are printed by field."""
-import concurrent.futures, hashlib, json, os, random, shutil, struct, subprocess, sys, tempfile
+import concurrent.futures, glob, hashlib, json, os, random, shutil, struct, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
 native, helper = map(os.path.abspath, sys.argv[1:3])
 workers = int(sys.argv[3]) if len(sys.argv) > 3 else 12
+flags = os.environ.get('FLAGS', '').split()
 
 HELPER = '''#!/usr/bin/python3 -I
 """Stands for x86-entry: keeps what `check` gets, and changes the byte that {tmp}/change names."""
@@ -21,14 +22,15 @@ if sys.argv[1] == 'check':
         data[at] = value
         open(sys.argv[2], 'wb').write(data)
     else:
-        shutil.copy(sys.argv[3], '{tmp}/caller.o')
-        open('{tmp}/plans', 'w').write(' '.join(sys.argv[4:]))
+        for i, path in enumerate(sys.argv[4:]):
+            shutil.copy(path, '{tmp}/caller%d.o' % i)
+        open('{tmp}/plans', 'w').write(sys.argv[3])
 sys.exit(subprocess.run(['{helper}', *sys.argv[1:]]).returncode)
 '''
 
 
 def build(tmp, out):
-    return subprocess.run([native, 'build-exe', '--backend=hybrid', '--x86-entry', tmp + '/helper', os.path.join(here, 'Thirds.lean'),
+    return subprocess.run([native, 'build-exe', '--backend=hybrid', *flags, '--x86-entry', tmp + '/helper', os.path.join(here, 'Thirds.lean'),
                            '-o', out, '--backend-receipt', tmp + '/receipt'], capture_output=True, text=True)
 
 
@@ -51,10 +53,11 @@ def main():
             sys.exit(p.stderr)
         data = open(tmp + '/p', 'rb').read()
         receipt = json.load(open(tmp + '/receipt'))['image']
-        plans = open(tmp + '/plans').read().split()
+        plans = open(tmp + '/plans').read()
+        callers = sorted(glob.glob(tmp + '/caller*.o'))
         nm = subprocess.run(['nm', '-S', tmp + '/p'], capture_output=True, text=True, check=True).stdout.split('\n')
         assert receipt['checked'] == 'accepted' and receipt['executable_sha256'] == hashlib.sha256(data).hexdigest()
-        assert [i['name'] for i in receipt['images']] == plans + ['cpu_feature_word']
+        assert [i['name'] for i in receipt['images']] == plans.split(',') + ['cpu_feature_word']
         for i in receipt['images']:
             at = offset(data, i['address'])
             assert hashlib.sha256(data[at:at + i['size']]).hexdigest() == i['sha256']
@@ -72,7 +75,7 @@ def main():
             name = '%s/%d_%d' % (tmp, at, value)
             with open(name, 'wb') as f:
                 f.write(data[:at] + bytes([value]) + data[at + 1:])
-            q = subprocess.run([helper, 'check', name, tmp + '/caller.o', *plans], capture_output=True, text=True)
+            q = subprocess.run([helper, 'check', name, plans, *callers], capture_output=True, text=True)
             os.unlink(name)
             # exit code 1 with a reason is a refusal; anything else is a failure of this test
             assert q.returncode in (0, 1) and q.stdout, (change, q)

@@ -67,11 +67,17 @@ def test(rng, depth, x='x', bits=32):
     return f'({test(rng, depth - 1, x, bits)} {rng.choice("∧∨")} {test(rng, depth - 1, x, bits)})'
 
 
+def line(rng, x, bits):
+    """A multiple of the element and a number, sometimes the half that the slots `2 x + 1` have already."""
+    a = number(rng, bits)
+    return f'({x} * {a} + {rng.choice((a // 2, number(rng, bits)))})'
+
+
 def fold(rng, name):
     """A loop that adds, and the name of the array for it."""
     n, m = rng.choice([(a, b) for a in (8, 16, 32) for b in (8, 16, 32, 64) if a <= b])
     x = 'x' if n == m else f'x.toUInt{m}'
-    body = lambda: expr(rng, 2, x, m)
+    body = lambda: line(rng, x, m) if rng.random() < .2 else expr(rng, 2, x, m)
     # a test on the element as it is, or on the wider word
     cond = lambda: test(rng, 1, *(('x', n) if rng.random() < .5 else (x, m)))
     ys = f'({chain(rng, 1)})' if n == 32 and rng.random() < .3 else 'xs'
@@ -94,7 +100,7 @@ def join(rng, name):
     """A loop that keeps a minimum, a maximum, or the bits of words, or a number of elements."""
     n, m = rng.choice([(a, b) for a in (8, 16, 32) for b in (8, 16, 32, 64) if a <= b])
     x = 'x' if n == m else f'x.toUInt{m}'
-    body = lambda: x if rng.random() < .3 else expr(rng, 2, x, m)
+    body = lambda: x if rng.random() < .3 else line(rng, x, m) if rng.random() < .2 else expr(rng, 2, x, m)
     cond = lambda: test(rng, 1, *(('x', n) if rng.random() < .5 else (x, m)))
     ys = f'({chain(rng, 1)})' if n == 32 and rng.random() < .3 else 'xs'
     first = f'({rng.choice((0, 2 ** m - 1, number(rng, m)))} : UInt{m})'

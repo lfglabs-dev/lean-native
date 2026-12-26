@@ -164,7 +164,7 @@ def vset (d : Nat) : VRhs Nat → Arm
       [.simdInsDup true false (if k = 64 then 8 else 4) 1 (field (opR 16 a).2) (v d)]
   | .bin k op a b => vbin k d a b op
   | .cmp k op a b => vcmp k d a b op
-  | .shift .. | .sel .. => []
+  | .shift .. | .sel .. | .gate .. | .pack .. => []
   | .blend c a b => [same false 0 3 0 (v a) (v c), same false 1 3 1 (v b) (v c), same false 2 3 (v d) 0 1]
   | .ext n a b => [.simdExt true (v b) (BitVec.ofNat 4 n) (v a) (v d)]
   | .compress k c a =>
@@ -186,6 +186,7 @@ def ins : Mach.Instr Nat → Arm
         [.ldr (regWidth w) (memSize w) false (x d) (address w.byteSize b o).2]
     | .lane k i a =>
         [.simdInsDup (k = 64) false (BitVec.ofNat 5 (if k = 64 then 16 * i + 8 else 8 * i + 4)) 7 (v a) (BitVec.ofNat 5 d)]
+    | .count .. | .tally .. => []
   | .store w b o a =>
     (opR 16 a).1 ++
       ((address w.byteSize b o).1 ++ [.str (memSize w) (opR 16 a).2 (address w.byteSize b o).2])
@@ -240,12 +241,13 @@ def okR : Rhs Nat → Bool
   | .pop a => okO a
   | .load w b o => okW w && decide (b < 16) && okF o
   | .lane k i a => okK k && decide (i < 128 / k) && okV a
+  | .count .. | .tally .. => false
 
 def okVR : VRhs Nat → Bool
   | .mov a => okV a
   | .splat k a => okK k && okO a
   | .bin k op a b => (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub) && okK k && okV a && okV b
-  | .shift .. | .sel .. => false
+  | .shift .. | .sel .. | .gate .. | .pack .. => false
   | .cmp k _ a b | .compress k a b => okK k && okV a && okV b
   | .blend c a b => okV c && okV a && okV b
   | .ext n a b => decide (n < 16) && okV a && okV b

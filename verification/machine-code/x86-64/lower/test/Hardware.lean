@@ -329,7 +329,7 @@ def packedName : PackedOp → String
   | _ => "?"
 def predName : IntPredicate → String
   | .equal => "VPCMPEQ" | .notEqual => "VPCMPNEQ" | .below => "VPCMPLTU" | .belowOrEqual => "VPCMPLEU"
-  | .less => "VPCMPLT" | .lessOrEqual => "VPCMPLE" | .overlap => "VPTESTM" | _ => "?"
+  | .less => "VPCMPLT" | .lessOrEqual => "VPCMPLE" | .overlap => "VPTESTM" | .disjoint => "VPTESTNM" | _ => "?"
 
 def place : Option Insn.Scale → String
   | none => "b+disp"
@@ -346,11 +346,12 @@ def name : Form → String
   | .store w ix => s!"store{w.bits} [{place ix}]"
   | .save => "MOVQ xmm, r64" | .restore => "MOVQ r64, xmm"
   | .vmov L => s!"VMOVDQU32 {L.bits}" | .vsplat L k => s!"VPBROADCAST{k} {L.bits}, r"
-  | .vbin L op k => s!"{packedName op}{k} {L.bits}" | .vcmp L p k => s!"{predName p}{k} {L.bits}"
+  | .vbin L op k => s!"{packedName op}{k} {L.bits}" | .vbinm L op k => s!"{packedName op}{k} {L.bits}, mask k1"
+  | .vcmp L p k => s!"{predName p}{k} {L.bits}"
   | .vshift L op k => s!"{match op with | .shl => "VPSLL" | .shr => "VPSRL" | _ => "VPSRA"}{k} {L.bits}, imm8"
   | .vblend L k => s!"VPBLENDM{k} {L.bits}"
   | .vfill L k => s!"VPMOVM2{k} {L.bits}" | .valign L => s!"VALIGND {L.bits}"
-  | .vcompress L k => s!"VPCOMPRESS{k} {L.bits}" | .vlow k => s!"VMOV{k} r, xmm"
+  | .vcompress L k => s!"VPCOMPRESS{k} {L.bits}" | .vlow k => s!"VMOV{k} r, xmm" | .kmov => "KMOVW r32, k1"
   | .vload L ix => s!"VMOVDQU32 {L.bits}, [{place ix}]"
   | .vstore L ix => s!"VMOVDQU32 [{place ix}], {L.bits}"
 

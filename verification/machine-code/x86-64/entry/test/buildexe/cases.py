@@ -1,7 +1,8 @@
 """Programs for `lean-native build-exe`: which functions get the image, with which reason the others do not, and that every program
-prints what the interpreter of Lean prints: cases.py NATIVE LEAN [NAME...]"""
+prints what the interpreter of Lean prints: cases.py NATIVE LEAN [NAME...]. FLAGS holds more flags for `build-exe`."""
 import json, os, subprocess, sys, tempfile
 
+FLAGS = os.environ.get('FLAGS', '').split()
 MAIN = '''
 def main : IO Unit := do
   for n in [0, 1, 15, 16, 17, 1003] do
@@ -88,7 +89,7 @@ CASES = {
                  'def f (xs : Array UInt32) : Array UInt32 := g ((xs.map (·.toUInt8)).filter (· < 200))\n' + MAIN, {'f': IMAGE, 'g': IMAGE}),
     'to_u16': ('def g (xs : Array UInt32) : Array UInt16 := (xs.filter (· % 2 == 0)).map (fun x => ((~~~x.toUInt16 : UInt16) <<< (17 : UInt16)) + x.toUInt8.toUInt16)\n'
                'def f (xs : Array UInt32) : Array UInt32 := (g xs).map (·.toUInt32)\n' + MAIN, {'f': IMAGE, 'g': IMAGE}),
-    'deep': (F + 'xs.map (fun x => if x < 9 then x &&& 255 else x % 1000)\n' + MAIN, 'no code for several words at a time'),
+    'deep': (F + 'xs.map (fun x => if x < 9 then x &&& 255 else x % 1000)\n' + MAIN, IMAGE),
     'by_byte': (F + 'xs.map (fun x => if x.toUInt8 < 9 ∨ x.toUInt8.toNat = 77 then x.toUInt8.toUInt32 else (x.toNat &&& 1000).toUInt32)\n' + MAIN, IMAGE),
     'u8_to_u64': ('def f (xs : Array UInt8) : Array UInt64 := xs.map (·.toUInt64)\n' + MAIN.replace('.toUInt32)\n    let ys', '.toUInt8)\n    let ys')
                   .replace('{xs.foldl (fun h y => h * 31 + y) 7}', ''), 'a map to other elements'),
@@ -165,6 +166,15 @@ CASES = {
     'sum_abbrev': (total('xs.foldl (fun s x => s + x.toUInt64) 0', before='abbrev Row := Array UInt32\nabbrev Total := UInt64\n').replace(
         'def f (xs : Array UInt32) : UInt64', 'def f (xs : Row) : Total'), IMAGE),
     'sum_own_add': (total('xs.foldl (fun s x => s + x.toUInt64) 0', before='instance (priority := high) : HAdd UInt64 UInt64 UInt64 := ⟨fun a b => a.sub b⟩\n'), None),
+    # bodies that have a shorter form on the slots `2 x + 1`
+    'sum_half': (total('xs.foldl (fun s x => s + (x * 3 + 1)) 0', 32), IMAGE),
+    'sum_half_wide': (total('xs.foldl (fun s x => s + (x.toUInt64 * 4294967295 + 2147483647)) 0'), IMAGE),
+    'xor_even': (total('xs.foldl (fun s x => s ^^^ (x * 10 + 7)) 0', 32), IMAGE),
+    'max_near_half': (total('xs.foldl (fun s x => max s (x * 5 + 3)) 0', 32), IMAGE),
+    # the kernel may not count up to a constant of 64 bits
+    'min_down': (total('xs.foldl (fun s x => if s > x.toUInt64 * 18446744073709551615 + 9223372036854775807 then x.toUInt64 * 18446744073709551615 + 9223372036854775807 else s) 2251799813685248'), IMAGE),
+    'max_far': (total('xs.foldl (fun s x => if s < x.toUInt64 * 9223372036854775809 then x.toUInt64 * 9223372036854775809 else s) 0'), IMAGE),
+    'sum_gated': (total(FOR % 'if (x * 3 + 1) &&& 5 != 0 then s := s + (x * 3 + 1)', 32), IMAGE),
     # loops with another operation than `+`
     'max': (total('xs.foldl max 0', 32), IMAGE),
     'min_wide': (total('xs.foldl (fun s x => min (x.toUInt64 * 3) s) 12884901888'), IMAGE),
@@ -221,7 +231,10 @@ def run(native, lean, name, tmp):
     if plain.returncode != 0:
         return f'the source is wrong: {plain.stdout}{plain.stderr}'
     flags = ['--enable-dataflow', '--dataflow-workers=4'] if name.startswith('workers') else []
-    built = subprocess.run([native, 'build-exe', '--backend=hybrid', *flags, path, '-o', exe], capture_output=True, text=True)
+    built = subprocess.run([native, 'build-exe', '--backend=hybrid', *FLAGS, *flags, path, '-o', exe], capture_output=True, text=True)
+    if name.startswith('workers') and '--lto=thin' in FLAGS:  # a rule of the driver, with or without an image
+        print(f'{name}: not built, --dataflow-workers requires --lto=off', flush=True)
+        return None if built.returncode != 0 and 'requires --lto=off' in built.stderr else 'built with --lto=thin'
     if built.returncode != 0:
         return f'not built: {built.stdout}{built.stderr}'
     image = json.loads(built.stdout.strip().splitlines()[-1])['image']

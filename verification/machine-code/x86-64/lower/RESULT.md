@@ -104,9 +104,15 @@ The work was built and tested on `mc/arm64-compress` at 1fedb77b (#381) and then
 - **Run, passed**: `test/run.sh 101 1000`: 9049 cases, 0 failures, 6 of 6 planted faults reported; the buffer holds 0xcc before each call; of 1000 random loops that store 574
   ran without clearing, 195 with it, 231 did not fit in the registers. Tamper test, one bit in each byte: 13 programs, 41800 changes, 0 accepted.
 - **Not run** on this code: the tamper test with all 255 values, `test/hardware.sh` (no new form: `compile_forms`).
+## Part G: facts about vectors, masked operations, counts of masks (`X86Lower/Facts.lean`)
+- **Proved**, same three axioms: `sharp_runs`: a pass that follows what each vector holds. A comparison of `a &&& b` with 0 becomes a bit test, `u op (if t then a else unit)`
+  one masked operation, a choice by an unsigned comparison of its own operands VPMINU or VPMAXU. The rules hold for every operation, test and lane.
+  `Mach` has the new forms `pack` (compress and count), `count`, `tally`, `gate` (a masked operation) and tests by bits; `ArmLower` refuses them.
+- 342 forms now (67 new: KMOVW and the masked operations). `test/hardware.sh 1 512` on the author's machine: 175104 cases, 0 differences, all 342 wrong cases reported.
+- `test/run.sh SEED 300`, seeds 2 to 4, with a generator for loops of this shape: 0 failures, 6 of 6 planted faults reported.
 ## Missing
 - No spills: more than 12 live words or 15 live vectors gives `none`, as can an unlucky colouring. `inBounds` stays a hypothesis; no check of it is compiled.
-- `none` for `alloc`, `Out.buf`, words above 64 bits, more than 6 argument registers, vector min and max, vector shifts by
+- `none` for `alloc`, `Out.buf`, words above 64 bits, more than 6 argument registers, vector shifts by
   a variable, other shuffles, mixed vector lengths. Vectors always need AVX-512: there is no SSE or AVX2 version.
 - Vectors for loops: only innermost ones with step 1 over 64-bit words; one store in each round, at `x << 3` and last, or sums, not both; none over 32-bit words,
   none with a condition around the store (`scale_u32`, `filter_u64` stay scalar). `Mach` has no masked load or store. No object file here. Dead vector

@@ -4,11 +4,9 @@
 #include <time.h>
 #include "feature.h"
 typedef unsigned long u64;
-typedef unsigned u32;
 u64 kept(const void *p, u64 size, void *out, u64 features);
 enum { ROUNDS = 101 };
-static u32 in[100000];
-static u64 out[50010];
+static u64 in[100003], out[100003];
 static u64 word, sink;
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e9 + t.tv_nsec; }
 static int cmp(const void *a, const void *b) { double x = *(double *)a, y = *(double *)b; return (x > y) - (x < y); }
@@ -19,8 +17,8 @@ __attribute__((target("xsave"))) static void work(int what, u64 n, u64 w) {
   if (what == 0) { __cpuid_count(7, 0, a, b, c, d); sink += b; }
   if (what == 1) sink += feature_word();
   if (what == 2) sink += _xgetbv(0);
-  if (what == 3) sink += kept(in, 4 * n, out, w);
-  if (what == 4) sink += kept(in, 4 * n, out, feature_word());
+  if (what == 3) sink += kept(in, 8 * n, out, w);
+  if (what == 4) sink += kept(in, 8 * n, out, feature_word());
 }
 static void measure(const char *name, int what, u64 n, u64 w) {
   double t[ROUNDS], s = now();
@@ -37,7 +35,7 @@ static void measure(const char *name, int what, u64 n, u64 w) {
 int main(void) {
   static const u64 sizes[] = {0, 16, 100, 1003, 100000};
   u64 seed = 88172645463325252ul;
-  for (int i = 0; i < 100000; i++) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; in[i] = seed; }
+  for (int i = 0; i < 100000; i++) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; in[3 + i] = 2 * (seed >> 32) + 1; }
   word = feature_word();
   measure("CPUID leaf 7", 0, 0, 0);
   measure("XGETBV", 2, 0, 0);

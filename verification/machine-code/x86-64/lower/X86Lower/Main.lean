@@ -1,6 +1,6 @@
 import X86Lower.EmitProof
 import X86Lower.Save
-import X86Lower.Tidy
+import X86Lower.Facts
 import X86Lower.Index
 import LeanNative.Roadmap.Loop.Mach.Main
 import LeanNative.Roadmap.Loop.Mach.AssignProof
@@ -74,7 +74,8 @@ def entryOk (n : Nat) (ρ : VR → Nat) (L : Live VR) : Bool :=
     | _ => false
 
 /-- The program with virtual registers. -/
-def virtual (W : Nat) (zero : Live VR) (k : K) (keep : Bool) : Code VR := tidy (fuse (index (comp W zero k keep) []).1)
+def virtual (W : Nat) (zero : Live VR) (k : K) (keep : Bool) : Code VR :=
+  sharp W (near (line (tidy (fuse (index (comp W zero k keep) []).1)) .skip))
 
 /-- The instructions for the choices `f`. -/
 def items (k : K) (f : Found) : Items :=
@@ -448,7 +449,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
     obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero full (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb (args_imp hs.args (m' := C.flat m) (fun _ h _ => h) fun p hp => C.flat_in (.inl hp)) hbuf
-    have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)
+    have hr := sharp_runs (near_runs (line_runs (tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)) .skip))
     have hA : f.len.isSome = true → Avx512 h := fun e => hs.os (by
       rw [needs, ite_eq_left e, List.contains_iff_mem, List.mem_eraseDups]; simp)
     let s : St := ⟨a.int.gpr, a.int.flags, a.vec, a.mask, m⟩

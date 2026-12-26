@@ -1,3 +1,4 @@
+import Entry.CpuWordProof
 import Entry.EmitUser
 import Entry.Example
 import Entry.Feature
@@ -17,6 +18,7 @@ open Entry
 #print axioms call_total
 #print axioms multiplesOf3_correct
 #print axioms program_correct
+#print axioms Answer.ran
 #print axioms filterRule
 #print axioms emit_correct
 #print axioms emitRule
@@ -24,10 +26,12 @@ open Entry
 #print axioms fold_correct
 #print axioms foldRule
 #print axioms join_correct
-#print axioms joinRule
+#print axioms joined_wide
+#print axioms Term.inSlot_den
 #print axioms Entry.count_total
 #print axioms sumRule
 #print axioms feature_word_true
+#print axioms cpuWord_true
 #print axioms entry_forms
 #print axioms receipt_checked
 #print axioms entry_accepted

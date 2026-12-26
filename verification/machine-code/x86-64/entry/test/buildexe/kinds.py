@@ -1,4 +1,4 @@
-"""kinds.py NATIVE CORE [FAMILY]: the time of one call for several functions, by stock Lean, by the ordinary build and with an image.
+"""kinds.py NATIVE CORE [FAMILY [SIZE,SIZE...]]: the time of one call for several functions, by stock Lean, by the ordinary build and with an image.
 
 Time.lean with another function in the place of `thirds`. The array exists before the clock starts. Nanoseconds, median of the rounds;
 the programs take turns. `scalar` is the image with a feature word without AVX-512. `made` is the time for making an array and one call
@@ -11,7 +11,7 @@ import word
 
 native, core = os.path.abspath(sys.argv[1]), int(sys.argv[2])
 TURNS, ROUNDS = 7, 7
-SIZES = [0, 16, 100, 1003, 100003, 1000003]
+SIZES = [int(n) for n in sys.argv[4].split(',')] if len(sys.argv) > 4 else [0, 16, 100, 1003, 100003, 1000003]
 FILTERS = {
     'x % 3 == 0': 'xs.filter (fun x => x % 3 == 0)',
     'x % 10 == 7': 'xs.filter (fun x => x % 10 == 7)',
@@ -106,7 +106,10 @@ def main():
                 for turn in range(TURNS):
                     order = list(programs)
                     for p in order[turn % len(order):] + order[:turn % len(order)]:
-                        *lines, total = subprocess.run(programs[p](args), capture_output=True, text=True, check=True).stdout.splitlines()
+                        r = subprocess.run(programs[p](args), capture_output=True, text=True)
+                        # `cpu` complains if the entry never ran: the wrapper does not call it for so few elements
+                        assert r.returncode == 0 or 'not reached' in r.stderr, r.stderr
+                        *lines, total = r.stdout.splitlines()
                         totals.add(total)
                         times[p] += [float(l.split()[0]) for l in lines[1:]]
                         made[p] += [float(l.split()[1]) for l in lines[1:]]

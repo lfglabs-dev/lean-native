@@ -5,6 +5,9 @@ that is no proof, gets nothing accepted: the kernel decides. Each right statemen
 
 open Lean Meta Entry Entry.Gate
 
+/-- The plan is not looked at here: the code comes later, and `check` decides about it. -/
+def noSearch (_ : Unit → Option Plan) : Except String Plan := .ok filterPlan
+
 def thirds (xs : Array UInt32) : Array UInt32 := xs.filter fun x => x % 3 == 0 && x < 1000
 def lines (xs : Array UInt32) : Array UInt32 := xs.map fun x => if x > 7 then x * 5 + 2 else x
 def chained (xs : Array UInt32) : Array UInt32 := (xs.map (· + 1)).filter (· &&& 6 != 2)
@@ -42,7 +45,7 @@ def cases : List (Name × Term 32 .cond × Term 32 .word) := [
 set_option maxHeartbeats 0 in
 run_meta do
   for (f, c, g) in cases do
-    let (_, proof, _) ← equation (fun _ => false) f
+    let (_, proof, _) ← equation (fun _ => false) f noSearch
     unless ← accepts c g f proof do throwError "{f}: the right plan was refused"
     let mut n : Nat := 0
     for (c, g) in (wrong c).map (·, g) ++ (wrong g).map (c, ·) do
@@ -72,7 +75,7 @@ def acceptsSum {m : Nat} (elem sum : Name) (g : Term m .word) (i : Nat) (f : Nam
 set_option maxHeartbeats 0 in
 run_meta do
   let plan {m : Nat} (elem sum : Name) (g : Term m .word) (i : Nat) (f : Name) : MetaM Unit := do
-    let (_, proof, _) ← equation (fun _ => false) f
+    let (_, proof, _) ← equation (fun _ => false) f noSearch
     unless ← acceptsSum elem sum g i f proof do throwError "{f}: the right plan was refused"
     let mut n : Nat := 0
     for (g, i) in (wrong g).map (·, i) ++ [(g, i + 1), (g, 2 ^ 32 + i + 1)] do
@@ -109,7 +112,7 @@ def casesSends : List (Name × Term 32 .cond × Term 32 .word) := [
 set_option maxHeartbeats 0 in
 run_meta do
   for (f, c, g) in casesSends do
-    let (_, proof, a) ← equation (fun _ => false) f
+    let (_, proof, a) ← equation (fun _ => false) f noSearch
     unless ← acceptsSends c g f proof do throwError "{f}: the right plan was refused; the search has {a.statement}"
     let mut n : Nat := 0
     for (c, g) in (wrong c).map (·, g) ++ (wrong g).map (c, ·) do
@@ -139,7 +142,7 @@ def acceptsJoin {m : Nat} (elem sum : Name) (op : Join) (g : Term m .word) (i : 
 set_option maxHeartbeats 0 in
 run_meta do
   let plan {m : Nat} (elem sum : Name) (op : Join) (g : Term m .word) (i : Nat) (f : Name) : MetaM Unit := do
-    let (_, proof, a) ← equation (fun _ => false) f
+    let (_, proof, a) ← equation (fun _ => false) f noSearch
     unless ← acceptsJoin elem sum op g i f proof do throwError "{f}: the right plan was refused; the search has {a.statement}"
     let mut n : Nat := 0
     for (op, g, i) in (wrong g).map (op, ·, i) ++ [(op, g, i + 1), (op, g, 2 ^ 32 + i + 1)] ++
@@ -152,7 +155,7 @@ run_meta do
     (.ite (.cmp .eq (.bin .mod .x (.lit 3)) (.lit 0)) (.bin .mul .x (.lit 5)) (.lit 0)) 9 ``largest_
   plan ``UInt8 ``UInt32 (m := 32) .xor (.ite (.cmp .lt (.lit 7) .x) (.bin .add .x (.lit 3)) (.lit 0)) 0 ``mixed_
   let (g, i) := ((.ite (.and (.bool true) (.cmp .eq (.bin .mod .x (.lit 3)) (.lit 0))) (.lit 1) (.lit 0) : Term 32 .word), 0)
-  let (_, proof, a) ← equation (fun _ => false) ``numbered
+  let (_, proof, a) ← equation (fun _ => false) ``numbered noSearch
   unless ← acceptsSum ``UInt32 ``UInt32 g i ``numbered proof do throwError "numbered: the right plan was refused; the search has {a.statement}"
   let others := (wrong g).map (·, i) ++ [(g, 1)]
   for (g, i) in others do

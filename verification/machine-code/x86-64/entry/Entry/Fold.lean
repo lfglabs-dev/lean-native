@@ -1,13 +1,11 @@
-import Entry.Emit
-import Entry.Sum
+import Entry.Rounds
 import Entry.Total
 
 /-!
-# One loop for every sum over an array
+# The body of a fold, on the slots
 
-`foldRule g i`: for every body `g` in the language of `Term.lean` on 64 bits, a kernel that adds `g` of all elements to `i`. It reads the
-elements as Lean has them, each a word of 8 bytes that holds `2 * v + 1`, so nothing is unpacked or allocated. The version with vectors is that of
-`compileFast`, as in `Sum.lean`, and its proof is the one for all kernels.
+The kernels take a slot of the array as it is: `2 v + 1` for the element `v`. `foldTerm n g` is the body `g` as a term of the slot, with divisions
+by constants as products where the elements, of `n` bits, are small enough for that.
 -/
 
 namespace Entry
@@ -28,6 +26,7 @@ def most (k : Nat) : {j : Kind} → Term 64 j → Nat
     | .add, u, v => if u + v < 2 ^ 64 then u + v else 2 ^ 64 - 1
     | .mul, u, v => if u * v < 2 ^ 64 then u * v else 2 ^ 64 - 1
     | .and, u, v => min u v
+    | .or, u, v | .xor, u, v => 2 ^ (Nat.log2 (max u v) + 1) - 1
     | .div, u, _ | .mod, u, _ | .shr, u, _ => u
     | _, _, _ => 2 ^ 64 - 1
   | _, .ite _ a b => max (a.most k) (b.most k)
@@ -53,7 +52,14 @@ theorem most_low {k : Nat} {x : BitVec 64} (hx : x.toNat ≤ k) {j : Kind} (t : 
     show (op.den (a.den x) (b.den x)).toNat ≤ _
     unfold most
     cases op with
-    | sub | or | xor | shl => simp only; omega
+    | sub | shl => simp only; omega
+    | or | xor =>
+      have ha := Nat.lt_of_le_of_lt (Nat.le_trans ha (Nat.le_max_left _ (b.most k))) Nat.lt_log2_self
+      have hb := Nat.lt_of_le_of_lt (Nat.le_trans hb (Nat.le_max_right (a.most k) _)) Nat.lt_log2_self
+      simp only [Op.den, BitVec.toNat_or, BitVec.toNat_xor]
+      first
+      | exact Nat.le_sub_one_of_lt (Nat.or_lt_two_pow ha hb)
+      | exact Nat.le_sub_one_of_lt (Nat.xor_lt_two_pow ha hb)
     | add =>
       simp only
       split
@@ -185,172 +191,133 @@ theorem thin_den {k : Nat} {x : BitVec 64} (hx : x.toNat ≤ k) {j : Kind} (t : 
       · simp only [den, ha]
     · simp only [den, ha, hb]
 
-/-! ## Bodies as expressions with one kind of choice -/
+end Term
 
-/-- An expression, or a choice between two. -/
-abbrev Flat : Kind → Type
-  | .word => Exp .i64
-  | .cond => Exp .i64 → Exp .i64 → Exp .i64
+/-- The element, as a term of its slot. -/
+def unslot {n : Nat} : Term n .word := .bin .shr .x (.lit 1)
 
-/-- A term where `e` is the element. All choices are between two words, by a comparison of two words. -/
-def flat (e : Exp .i64) : {j : Kind} → Term 64 j → Flat j
-  | _, .x => e
-  | _, .lit v => .lit (w := .i64) (BitVec.ofNat 64 v)
-  | _, .bin op a b => .bin (w := .i64) op.bin (a.flat e) (b.flat e)
-  | _, .ite c a b => c.flat e (a.flat e) (b.flat e)
-  | _, .bool t => fun a b => if t then a else b
-  | _, .cmp op s t => .sel (.cmp (w := .i64) op.op (s.flat e) (t.flat e))
-  | _, .and c d => fun a b => c.flat e (d.flat e a b) b
-  | _, .or c d => .sel (.cmp (w := .i64) .ne (.bin (w := .i64) .or_ (c.flat e (c64 1) (c64 0)) (d.flat e (c64 1) (c64 0))) (c64 0))
-  | _, .not c => fun a b => c.flat e b a
+theorem unslot_den (x : BitVec 64) : (unslot : Term 64 .word).den x = x >>> 1 := by
+  apply BitVec.eq_of_toNat_eq
+  show (Op.den .shr x (BitVec.ofNat 64 1)).toNat = _
+  rw [Term.shr_den _ (by decide), BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
 
-/-- What `flat` means. -/
-def Flat.Is (env : Env) : {j : Kind} → Flat j → j.T 64 → Prop
-  | .word, e, v => e.eval env = v
-  | .cond, f, c => ∀ a b, (f a b).eval env = if c then a.eval env else b.eval env
+namespace Term
 
-theorem flat_eval (env : Env) (e : Exp .i64) {j : Kind} (t : Term 64 j) : Flat.Is env (t.flat e) (t.den (e.eval env)) := by
-  induction t with
-  | x | lit => rfl
-  | bool t => intro a b; cases t <;> rfl
-  | bin op a b ha hb =>
-    have ha : (a.flat e).eval env = _ := ha
-    have hb : (b.flat e).eval env = _ := hb
-    show op.bin.eval ((a.flat e).eval env) ((b.flat e).eval env) = _
-    rw [ha, hb]; exact op.bin_eval _ _
-  | ite c a b hc ha hb =>
-    have ha : (a.flat e).eval env = _ := ha
-    have hb : (b.flat e).eval env = _ := hb
-    refine (hc _ _).trans ?_
-    rw [ha, hb]
-    show _ = bif c.den (e.eval env) then _ else _
-    cases c.den (e.eval env) <;> rfl
-  | cmp op s t hs ht =>
-    intro a b
-    have hs : (s.flat e).eval env = _ := hs
-    have ht : (t.flat e).eval env = _ := ht
-    refine sel_eval ?_
-    show BitVec.ofBool (op.op.eval ((s.flat e).eval env) ((t.flat e).eval env)) = _
-    rw [hs, ht]; exact congrArg _ (op.op_eval _ _)
-  | and c d hc hd =>
-    intro a b
-    refine (hc _ _).trans ?_
-    rw [hd a b]
-    show _ = if (c.den (e.eval env) && d.den (e.eval env)) = true then _ else _
-    cases c.den (e.eval env) <;> rfl
-  | or c d hc hd =>
-    intro a b
-    refine sel_eval ?_
-    show BitVec.ofBool (CmpOp.ne.eval (BinOp.or_.eval ((c.flat e (c64 1) (c64 0)).eval env) ((d.flat e (c64 1) (c64 0)).eval env)) 0#64) = _
-    rw [hc, hd]
-    have all : ∀ p q : Bool, BitVec.ofBool (CmpOp.ne.eval (BinOp.or_.eval (if p then 1#64 else 0#64) (if q then 1#64 else 0#64)) 0#64) =
-      BitVec.ofBool (p || q) := by decide
-    exact all _ _
-  | not c hc =>
-    intro a b
-    refine (hc _ _).trans ?_
-    show _ = if (!c.den (e.eval env)) = true then _ else _
-    cases c.den (e.eval env) <;> rfl
+/-- `a` and `d` if the word is `x * a + d`. -/
+def affine : Term 64 .word → Option (Nat × Nat)
+  | .bin .add (.bin .mul .x (.lit a)) (.lit d) => some (a, d)
+  | _ => none
+
+def plus (t : Term 64 .word) (d : Nat) : Term 64 .word := if d % 2 ^ 64 = 0 then t else .bin .add t (.lit d)
+
+def times (t : Term 64 .word) (a : Nat) : Term 64 .word := if a = 1 then t else .bin .mul t (.lit a)
+
+/-- `x * a + d` on the slot `s = 2 x + 1`: it is `s * (a / 2) + (d - a / 2)`, and `x` more if `a` is odd. So the shift that gives `x` is not
+needed for an even `a`, and there is one constant less if `d = a / 2`. -/
+def line (a d : Nat) : Term 64 .word :=
+  if a % 2 = 0 ∧ 0 < a then plus (times .x (a / 2)) (d + (2 ^ 64 - a / 2 % 2 ^ 64))
+  else if d = a / 2 ∧ 0 < a then .bin .add (times .x (a / 2)) unslot
+  else .bin .add (.bin .mul unslot (.lit a)) (.lit d)
+
+/-- The term of the element as a term of the slot. -/
+def inSlot : {k : Kind} → Term 64 k → Term 64 k
+  | _, .x => unslot
+  | _, .lit v => .lit v
+  | _, .bin op a b =>
+    match affine (.bin op a b) with
+    | some (a, d) => line a d
+    | none => .bin op a.inSlot b.inSlot
+  | _, .ite c a b => .ite c.inSlot a.inSlot b.inSlot
+  | _, .bool b => .bool b
+  | _, .cmp op a b => .cmp op a.inSlot b.inSlot
+  | _, .and a b => .and a.inSlot b.inSlot
+  | _, .or a b => .or a.inSlot b.inSlot
+  | _, .not a => .not a.inSlot
+
+theorem affine_den {t : Term 64 .word} {a d : Nat} (h : t.affine = some (a, d)) (x : BitVec 64) :
+    t.den x = x * BitVec.ofNat 64 a + BitVec.ofNat 64 d := by
+  unfold affine at h
+  split at h
+  · cases h; rfl
+  · cases h
+
+theorem plus_den (t : Term 64 .word) (d : Nat) (x : BitVec 64) : (t.plus d).den x = t.den x + BitVec.ofNat 64 d := by
+  unfold plus
+  split
+  · rename_i h
+    rw [show BitVec.ofNat 64 d = 0 from BitVec.eq_of_toNat_eq (by rw [BitVec.toNat_ofNat, h]; rfl)]
+    exact (BitVec.add_zero _).symm
+  · rfl
+
+theorem times_den (t : Term 64 .word) (a : Nat) (x : BitVec 64) : (t.times a).den x = t.den x * BitVec.ofNat 64 a := by
+  unfold times
+  split
+  · rename_i h
+    subst h
+    exact (BitVec.mul_one _).symm
+  · rfl
+
+theorem line_den (a d : Nat) {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) :
+    (line a d).den s = s >>> 1 * BitVec.ofNat 64 a + BitVec.ofNat 64 d := by
+  generalize hx : s >>> 1 = x at odd
+  have hu : (unslot : Term 64 .word).den s = x := (unslot_den s).trans hx
+  unfold line
+  split
+  · rename_i h
+    have ea : BitVec.ofNat 64 a = BitVec.ofNat 64 (a / 2) + BitVec.ofNat 64 (a / 2) := by
+      rw [← BitVec.ofNat_add, show a / 2 + a / 2 = a by omega]
+    have ed : BitVec.ofNat 64 (d + (2 ^ 64 - a / 2 % 2 ^ 64)) = BitVec.ofNat 64 d - BitVec.ofNat 64 (a / 2) := by
+      apply BitVec.eq_of_toNat_eq
+      rw [BitVec.toNat_sub, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+      omega
+    rw [plus_den, times_den, ed, ea]
+    show s * _ + _ = _
+    generalize BitVec.ofNat 64 (a / 2) = h
+    generalize BitVec.ofNat 64 d = d
+    clear hx hu ea ed
+    subst odd
+    grind
+  · split
+    · rename_i h h'
+      show (times .x (a / 2)).den s + (unslot : Term 64 .word).den s = _
+      rw [times_den, hu]
+      show s * _ + _ = _
+      obtain ⟨h', _⟩ := h'
+      have ea : BitVec.ofNat 64 a = BitVec.ofNat 64 (a / 2) + BitVec.ofNat 64 (a / 2) + 1 := by
+        show _ = _ + BitVec.ofNat 64 1
+        rw [← BitVec.ofNat_add, ← BitVec.ofNat_add, show a / 2 + a / 2 + 1 = a by omega]
+      rw [ea, h']
+      generalize BitVec.ofNat 64 (a / 2) = h
+      clear hx hu ea
+      subst odd
+      grind
+    · show (unslot : Term 64 .word).den s * _ + _ = _
+      rw [hu]; rfl
+
+theorem inSlot_den {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) {k : Kind} (g : Term 64 k) : g.inSlot.den s = g.den (s >>> 1) := by
+  induction g with
+  | x => exact unslot_den s
+  | lit | bool => rfl
+  | bin op a b h1 h2 =>
+    unfold inSlot
+    split
+    · rename_i h
+      rw [line_den _ _ odd, affine_den h]
+    · simp only [den, h1, h2]
+  | cmp _ _ _ h1 h2 | and _ _ h1 h2 | or _ _ h1 h2 => simp only [inSlot, den, h1, h2]
+  | ite _ _ _ h1 h2 h3 => simp only [inSlot, den, h1, h2, h3]
+  | not _ h => simp only [inSlot, den, h]
 
 end Term
 
-/-! ## The kernel -/
-
-/-- 64-bit variables: 0 size in bytes, 1 number of the element, 2 as Lean has it, 4 the element, 3 the sum. -/
-def foldBody (e : Exp .i64) : Stmt :=
-  .seq (.load .i64 2 (.inp 0) (.bin .shl (v64 1) (c64 3))) (.seq (set 4 (lshr (v64 2) 1)) (set 3 (v64 3 + e)))
-
-def foldK (name : String) (e : Exp .i64) (i : Nat) : K where
-  name := name
-  params := [.bytes]
-  body := .for_ 1 (c64 0) (lshr (v64 0) 3) (c64 1) (foldBody e)
-  out := .word .i64 (v64 3 + c64 i)
-
-/-- The word at place `i`. -/
-def boxedAt (b : ByteArray) (i : Nat) : BitVec 64 := BitVec.ofNat 64 (readLE b (8 * i) 8)
-
-/-- The sum after `k` elements, by one round after the other. -/
-def summed (g : BitVec 64 → BitVec 64) (b : ByteArray) (k : Nat) : BitVec 64 :=
-  (List.range k).foldl (fun a i => a + g (boxedAt b i >>> 1)) 0
-
-theorem fold_run {name : String} {e : Exp .i64} {g : BitVec 64 → BitVec 64} (he : ∀ env : Env, e.eval env = g (env.get (.i64, 4))) (i : Nat)
-    {b : ByteArray} (hb : b.size < 2 ^ 64) : (foldK name e i).inBounds [.bytes b] = true ∧
-      (foldK name e i).denote [.bytes b] = .word .i64 (summed g b (b.size / 8) + BitVec.ofNat 64 i) := by
-  let inp := inputBuf [.bytes b]
-  let s : LeanNative.Loop.St := { vars := [⟨(.i64, 0), BitVec.ofNat 64 b.size⟩] }
-  have h0 : inp 0 = b := rfl
-  have hi : (lshr (v64 0) 3).eval s.vars = BitVec.ofNat 64 (0 + b.size / 8 * 1) := by
-    show BitVec.ofNat 64 b.size >>> 3 = _
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, Nat.shiftRight_eq_div_pow]
-    omega
-  let P : Nat → LeanNative.Loop.St → Prop := fun k t => t.ok = true ∧ t.vars.get (.i64, 3) = summed g b k
-  have main : P (b.size / 8) ((foldK name e i).run [.bytes b]) := by
-    show P _ ((Stmt.for_ 1 (c64 0) (lshr (v64 0) 3) (c64 1) (foldBody e)).exec inp s)
-    rw [for_exec (l := 0) (n := b.size / 8) (d := 1) rfl hi rfl (by omega) (by omega) rfl]
-    have := loop_inv (f := fun i t => (foldBody e).exec inp (t.setVar (.i64, 1) (BitVec.ofNat 64 i))) (d := 1) P
-      (b.size / 8) 0 s 0 ⟨rfl, rfl⟩ fun j t hj ht => by
-      rw [show 0 + j * 1 = j by omega, show 0 + j = j by omega] at *
-      let t1 := t.setVar (.i64, 1) (BitVec.ofNat 64 j)
-      have g1 : t1.vars.get (.i64, 1) = BitVec.ofNat 64 j := get_setVar _ _ _
-      have ho : (Exp.bin .shl (v64 1) (c64 3)).eval t1.vars = BitVec.ofNat 64 (8 * j) := by
-        show (show BitVec 64 from t1.vars.get (.i64, 1)) <<< 3 = _
-        rw [g1]; exact shift3 j
-      have ok := load64_ok (x := 2) h0 ho hj hb ht.1
-      let t2 := (Stmt.load .i64 2 (.inp 0) (.bin .shl (v64 1) (c64 3))).exec inp t1
-      have g2 : t2.vars.get (.i64, 2) = boxedAt b j := by
-        refine (Env.get_set_same _ _ _).trans ?_
-        rw [at_ ho (by omega)]; rfl
-      have g3 : t2.vars.get (.i64, 3) = summed g b j :=
-        (Env.get_set_ne _ _ (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans ht.2)
-      let t3 := (set 4 (lshr (v64 2) 1)).exec inp t2
-      have g4 : t3.vars.get (.i64, 4) = boxedAt b j >>> 1 := by
-        refine (get_setVar _ _ _).trans ?_
-        show (show BitVec 64 from t2.vars.get (.i64, 2)) >>> 1 = _
-        rw [g2]
-      have g5 : t3.vars.get (.i64, 3) = summed g b j := (get_setVar_ne _ _ (by decide)).trans g3
-      refine ⟨ok, (get_setVar t3 (.i64, 3) _).trans ?_⟩
-      show BitVec.add (t3.vars.get (.i64, 3)) (e.eval t3.vars) = _
-      rw [g5, he, g4, summed, summed, List.range_succ, List.foldl_append]; rfl
-    rw [Nat.zero_add] at this
-    exact ⟨this.1, (get_setVar_ne _ _ (by decide)).trans this.2⟩
-  refine ⟨main.1, ?_⟩
-  show Res.word .i64 (BitVec.add (((foldK name e i).run [.bytes b]).vars.get (.i64, 3)) _) = _
-  rw [main.2]; rfl
-
-/-! ## The plan and its rule -/
-
 /-- The body as the kernel has it, for elements of `n` bits. -/
-def foldTerm (n : Nat) (g : Term 64 .word) : Term 64 .word := g.simp.thin (2 ^ n - 1)
+def foldTerm (n : Nat) (g : Term 64 .word) : Term 64 .word := (g.simp.thin (2 ^ n - 1)).inSlot
 
-def foldExp (n : Nat) (g : Term 64 .word) : Exp .i64 := (foldTerm n g).flat (v64 4)
+theorem foldTerm_slot (n : Nat) (g : Term 64 .word) {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) :
+    (foldTerm n g).den s = (g.simp.thin (2 ^ n - 1)).den (s >>> 1) := Term.inSlot_den odd _
 
-/-- Whether a sum may be worth it one word at a time, and with four vectors in a round. Measured (`test/buildexe/kinds.py`): the ordinary
-code of a long body shares divisions and jumps over what is not needed; and what is left after the rounds is done one word at a time. -/
-def shortBody (n : Nat) (g : Term 64 .word) : Bool := (foldTerm n g).ops ≤ 8
-
-/-- The plan for `total g i` with elements of `n` bits, with the choice `v` of the vectors. -/
-def foldPlan (name : String) (n : Nat) (g : Term 64 .word) (i : Nat) (v : Nat × Nat) : Plan where
-  name := name
-  guard := []
-  base := foldK name (foldExp n g) i
-  needs := if shortBody n g then [.sse2, .cmov] else [.sse2, .cmov, .avx512f, .avx512dq]
-  fast := some (X86Lower.vectors v.1 v.2 (foldK name (foldExp n g) i), [.sse2, .cmov, .avx512f, .avx512dq])
-
-theorem foldExp_eval (n : Nat) (g : Term 64 .word) (env : Env) : (foldExp n g).eval env = (foldTerm n g).den (env.get (.i64, 4)) :=
-  Term.flat_eval env (v64 4) (foldTerm n g)
-
-def foldRule (name : String) (n : Nat) (g : Term 64 .word) (i : Nat) (v : Nat × Nat) : Rule where
-  toPlan := foldPlan name n g i v
-  bounds h _ := by
-    obtain ⟨b, rfl, hb⟩ := typed_bytes h
-    exact (fold_run (g := (foldTerm n g).den) (foldExp_eval n g) i hb).1
-  same k fs hk := by
-    have e := vectors_same v.1 v.2 (foldK name (foldExp n g) i)
-    simp only [foldPlan, Option.some.injEq, Prod.mk.injEq] at hk
-    rw [← hk.1]
-    refine ⟨e.1, e.2.1, fun h _ => e.2.2 ?_⟩
-    obtain ⟨b, rfl, hb⟩ := typed_bytes h
-    exact (fold_run (g := (foldTerm n g).den) (foldExp_eval n g) i hb).1
+/-- Whether a fold may be worth it one word at a time. Measured (`test/buildexe/kinds.py`): the ordinary code of a long body shares divisions
+and jumps over what is not needed. -/
+def shortBody (n : Nat) (g : Term 64 .word) : Bool := (g.simp.thin (2 ^ n - 1)).ops ≤ 8
 
 end Entry

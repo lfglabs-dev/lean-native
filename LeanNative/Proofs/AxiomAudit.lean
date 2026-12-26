@@ -199,6 +199,8 @@ import LeanNative.Proofs.Par.Recognise
 import LeanNative.Proofs.Par.LL.Check
 import LeanNative.Proofs.Par.Adler
 import LeanNative.Proofs.Par.MarkFold
+import LeanNative.Proofs.Replace.ArrayWrapperProof
+import LeanNative.Proofs.Replace.WordWrapperProof
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -2707,6 +2709,10 @@ def pureKernelTheorems : List Name :=
   , ``ThreadRules.adler_module
   , ``ThreadRules.markFold_sound
   , ``ThreadRules.fold_module_source
+  , ``LeanNative.Replace.arrayWrapper_ok
+  , ``LeanNative.Replace.contracts_met
+  , ``LeanNative.Replace.wordWrapper_ok
+  , ``LeanNative.Replace.wordContracts_met
   ]
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only

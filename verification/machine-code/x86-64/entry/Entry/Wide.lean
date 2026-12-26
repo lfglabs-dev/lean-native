@@ -14,7 +14,7 @@ namespace Entry
 open Word
 
 /-- `a` is the word that `A` means, with zeros above. -/
-abbrev Wide {α : Type} {k m : Nat} [Word α k] (v : BitVec m) (a : α) (A : Term m .word) : Prop := Fits true (A.den v) (bits a)
+@[reducible] def Wide {α : Type} {k m : Nat} [Word α k] (v : BitVec m) (a : α) (A : Term m .word) : Prop := Fits true (A.den v) (bits a)
 
 /-- The distance of a shift of `k` bits. -/
 def Term.dist {m : Nat} (k : Nat) : Term m .word → Term m .word
@@ -206,7 +206,7 @@ variable {α β γ : Type} {n k j : Nat} [Word α n] [Word β k] [Word γ j]
 def wide (xs : Array α) : Array UInt32 := xs.map fun x => word ((bits x).setWidth 32)
 
 /-- **What a chain computes**: as numbers, `ys` is `emit c g` of `xs`. Different arrays of words of at most 32 bits are different as numbers. -/
-abbrev Sends (xs : Array α) (ys : Array β) (c : Term 32 .cond) (g : Term 32 .word) : Prop := wide ys = emit c g (wide xs)
+@[reducible] def Sends (xs : Array α) (ys : Array β) (c : Term 32 .cond) (g : Term 32 .word) : Prop := wide ys = emit c g (wide xs)
 
 theorem wide_inj (h : k ≤ 32) {xs ys : Array β} (e : wide xs = wide ys) : xs = ys := by
   refine Array.map_inj_right (fun x y e => ?_) |>.mp e

@@ -4,8 +4,9 @@ import Entry.Stub
 # The instructions that make the feature word
 
 A function without arguments that returns the feature word in RAX: the rule `wordOf` of `Feature.lean`, from CPUID and XGETBV. It uses
-no stack; RBX, which CPUID writes, is kept in R9. Each instruction comes with the fact that its bytes decode to it. That the list
-computes `wordOf` is tested (`test/buildexe/word.py`), not proved.
+no stack; RBX, which CPUID writes, is kept in R9. Each instruction comes with the fact that its bytes decode to it.
+`cpuWord_true` (`CpuWordProof.lean`): the word that these bytes return is true. That it is all of `wordOf`, with no feature left
+out, is tested (`test/buildexe/word.py`), not proved.
 -/
 
 namespace Entry

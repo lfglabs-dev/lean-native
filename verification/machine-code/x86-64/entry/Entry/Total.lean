@@ -156,7 +156,7 @@ theorem fits_lit (h : n ≤ m) (v : Nat) {e : Bool} : Fits e (BitVec.ofNat m (v 
   | false => exact this.low h
 
 /-- What `widen` keeps. -/
-def Kept (e : Bool) : {k : Kind} → k.T m → k.T n → Prop
+def Keeps (e : Bool) : {k : Kind} → k.T m → k.T n → Prop
   | .word, a, b => Fits e a b
   | .cond, a, b => a = b
 
@@ -176,7 +176,7 @@ theorem far_den (h : n ≤ m) (h0 : 0 < n) {b : Term n .word} {b' : Term m .word
 
 /-- **A term on wider words has the same value**, or only the same low bits. -/
 theorem widen_kept (h : n ≤ m) (h0 : 0 < n) (x : BitVec n) {k : Kind} (t : Term n k) :
-    ∀ e, Kept e ((t.widen m e).den (x.setWidth m)) (t.den x) := by
+    ∀ e, Keeps e ((t.widen m e).den (x.setWidth m)) (t.den x) := by
   induction t with
   | x =>
     have : Fits true (x.setWidth m) x := rfl
@@ -242,9 +242,9 @@ def total (g : Term m .word) (i : Nat) (xs : Array α) : β :=
   word (xs.foldl (fun a x => a + g.den ((bits x).setWidth m)) (BitVec.ofNat m i))
 
 /-- One round: `s` is `a` and what `G` means for the element. -/
-abbrev Adds (v : BitVec m) (s a : β) (G : Term m .word) : Prop := bits s = bits a + G.den v
+@[reducible] def Adds (v : BitVec m) (s a : β) (G : Term m .word) : Prop := bits s = bits a + G.den v
 /-- One round of a `for` loop, which does not end it. -/
-abbrev Yields (v : BitVec m) (e : Id (ForInStep β)) (a : β) (G : Term m .word) : Prop := ∃ s, e = ForInStep.yield s ∧ Adds v s a G
+@[reducible] def Yields (v : BitVec m) (e : Id (ForInStep β)) (a : β) (G : Term m .word) : Prop := ∃ s, e = ForInStep.yield s ∧ Adds v s a G
 
 theorem total_list {f : β → α → β} {g : Term m .word} (hf : ∀ a x, Adds ((bits x).setWidth m) (f a x) a g) (l : List α) (i : β) :
     l.foldl f i = word (l.foldl (fun a x => a + g.den ((bits x).setWidth m)) (bits i)) := by

@@ -1,7 +1,5 @@
-import Entry.Emit
+import Entry.EmitProof
 import Entry.Files
-import Entry.Fold
-import Entry.Reduce
 
 /-!
 # The name of a plan says what it computes
@@ -65,38 +63,45 @@ def Term.read (n : Nat) : (fuel : Nat) → (k : Kind) → List Char → Option (
       let (b, s) ← read n fuel .word s
       return (.cmp op a b, s)
 
-/-- The largest number of constants in registers for which the kernel compiles: the choice cannot be wrong, only slow. -/
-def constants (c : Term 32 .cond) (g : Term 32 .word) : Option (List Nat) :=
-  let (c, g) := (c.simp, g.simp)
-  let all := (g.lits ++ c.lits).eraseDups
-  ((List.range (min 8 all.length + 1)).reverse.map all.take).find? fun cs => ((emitFast "" c g cs).bind (X86Lower.compile ·)).isSome
+/-! ## The shape of the loops
+
+`Emit.lean` and `Reduce.lean` leave it free, and prove every choice right. This picks one. -/
+
+/-- The shapes to try, in this order: as many constants in registers as possible, then as many blocks in a round. A round of a long body has
+fewer blocks. `ops`: how many operations the step has; `ds`: the words that it needs more than once. -/
+def shapes (lits : List Nat) (ops : Nat) (ds : List (Term 64 .word)) : List Shape :=
+  let all := lits.eraseDups
+  let es := [3, 2, 1, 0].filter fun e => e = 0 ∨ 2 ^ e * (ops + 3) ≤ 100
+  [shared ds, []].eraseDups.flatMap fun d => (List.range (min 11 all.length + 1)).reverse.flatMap fun k => es.map fun e => ⟨e, all.take k, d, d⟩
+
+/-- The first plan of which both kernels compile. -/
+def firstPlan (plan : Shape → Plan) (hs : List Shape) : Option Plan :=
+  (hs.map plan).find? fun p => (p.fast.bind fun k => X86Lower.compile k.1).isSome && (X86Lower.compile p.base).isSome
 
 def emitName (c : Term 32 .cond) (g : Term 32 .word) : String := s!"emit_u32_{c.text}{g.text}"
 
-/-- The plan for `emit c g`, if it has a version for sixteen words at a time. -/
-def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan := (constants c g).map (emitPlan (emitName c g) c g)
+/-- The plan for `emit c g`, if it has a version for eight slots at a time. The step names the condition twice, to compress and to count. -/
+def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=
+  let (c', g') := (slotCond 32 (c.widen 64 true), odd (slotWord 32 (g.widen 64 true)))
+  firstPlan (emitPlan (emitName c g) (c.widen 64 true) (g.widen 64 true))
+    (shapes (g'.lits ++ c'.lits) (c'.ops + g'.ops) (g'.twice (c'.twice (c'.twice ([], [])))).2)
 
-/-- The plan for `total g i` on elements of `n` bits, for the first choice of the vectors for which the kernel compiles. None: there is no
-version with vectors. -/
-def foldPlan? {m : Nat} (n : Nat) (g : Term m .word) (i : Nat) : Option Plan := do
-  let g' := g.widen 64 false
-  let plan := foldPlan s!"total_u{n}_u{m}_{i}_{g.text}" n g' i
-  let choices := if shortBody n g' then X86Lower.choices else X86Lower.choices.filter (·.1 == 0) ++ X86Lower.choices
-  let v ← choices.find? fun v => ((plan v).fast.bind fun k => X86Lower.compile k.1).isSome
-  let some (k, _) := (plan v).fast | none
-  if k.body matches .for_ .. then none else return plan v
+/-- The plan for the fold of `g'` with `op` on elements of `n` bits. The minimum and the maximum of two words name each of them twice. -/
+def wordPlan? (name : String) (n : Nat) (op : Acc) (g' : Term 64 .word) (i : Nat) : Option Plan :=
+  let t := foldTerm n g'
+  let again := if op matches .join .min | .join .max then t.twice (t.twice ([], [])) else t.twice ([], [])
+  firstPlan (foldPlan name n op g' i) (shapes t.lits t.ops again.2)
+
+/-- The plan for `total g i` on elements of `n` bits. None: there is no version with vectors. -/
+def foldPlan? {m : Nat} (n : Nat) (g : Term m .word) (i : Nat) : Option Plan :=
+  wordPlan? s!"total_u{n}_u{m}_{i}_{g.text}" n .add (g.widen 64 false) i
 
 def Join.text : Join → String
   | .xor => "xor" | .and => "and" | .or => "or" | .min => "min" | .max => "max"
 
-/-- The plan for `joined op g i` on elements of `n` bits, with as many constants in registers as `constants`. -/
-def joinPlan? {m : Nat} (n : Nat) (op : Join) (g : Term m .word) (i : Nat) : Option Plan := do
-  let g' := g.widen 64 true
-  let plan := joinPlan s!"join_{op.text}_u{n}_u{m}_{i}_{g.text}" n op g' (i % 2 ^ m)
-  let all := (foldTerm n g').lits.eraseDups
-  let cs ← ((List.range (min 8 all.length + 1)).reverse.map all.take).find? fun cs =>
-    ((plan cs).fast.bind fun k => X86Lower.compile k.1).isSome
-  return plan cs
+/-- The plan for `joined op g i` on elements of `n` bits. -/
+def joinPlan? {m : Nat} (n : Nat) (op : Join) (g : Term m .word) (i : Nat) : Option Plan :=
+  wordPlan? s!"join_{op.text}_u{n}_u{m}_{i}_{g.text}" n (.join op) (g.widen 64 true) (i % 2 ^ m)
 
 /-- The plan with this name. -/
 def planOf? (name : String) : Option Plan := do
@@ -122,13 +127,8 @@ def planOf? (name : String) : Option Plan := do
     | _ => none
   if p.name = name then some p else none
 
-/-- From how many elements on the plan is called. Measured (`test/buildexe/kinds.py`), and only a choice: maps and sums, with a short and with a
-long body, filters, and the other loops. -/
-def least (p : Plan) : Nat :=
-  let long := p.needs.contains .avx512f
-  if p.name.startsWith "emit_u32_T" then if long then 16 else 8
-  else if p.name.startsWith "emit" then 32
-  else if p.name.startsWith "join" then 8
-  else if long then 24 else 8
+/-- From how many elements on the plan of a function with a word as its result is called. Measured (`test/buildexe/kinds.py`), and only a choice.
+A function with an array as its result has the limit of `arrayWrapper`. -/
+def least (p : Plan) : Nat := if p.needs.contains .avx512f then 24 else 8
 
 end Entry

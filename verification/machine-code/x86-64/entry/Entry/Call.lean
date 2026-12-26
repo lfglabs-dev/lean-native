@@ -42,16 +42,16 @@ structure Ready (p : Plan) (xs : List Arg) (h : UserConfig) (fp : Footprint) (v 
     PointsTo v.kernel.space fp mem .read (a.int.gpr.get .rsp).toNat back.toBytes
 
 /-- The state after the return, compared with the state before the branch. -/
-structure Done (p : Plan) (xs : List Arg) (v : View) (call : Bool) (site : Nat) (back : U64) (a : Vec.Registers)
+structure Done (p : Plan) (post : Res → Prop) (xs : List Arg) (v : View) (call : Bool) (site : Nat) (back : U64) (a : Vec.Registers)
     (mem : Contents) (b : Vec.Registers) (mem' : Contents) : Prop where
   rip : b.int.rip = returnsTo call site back
   /-- `call`: RSP is as before. `jmp`: RSP is 8 higher, as after the return of the caller itself. -/
   rsp : b.int.gpr.get .rsp = if call then a.int.gpr.get .rsp else a.int.gpr.get .rsp + 8#64
   /-- RDX is 1 for run and 0 for not run. -/
   status : b.int.gpr.get .rdx = if p.runs xs a.int.gpr then 1 else 0
-  /-- Run: the value of `K.denote` in RAX; or the pointer in RAX and the bytes in the buffer. -/
+  /-- Run: a result as `post` says: a value in RAX; or the pointer in RAX and the bytes in the buffer. -/
   run : p.runs xs a.int.gpr = true →
-    Result (outPtr p.base a.int.gpr) (b.int.gpr.get .rax) (flat v mem') (p.base.denote xs)
+    ∃ r, post r ∧ Result (outPtr p.base a.int.gpr) (b.int.gpr.get .rax) (flat v mem') r
   /-- Not run: RAX is 0. -/
   notRun : p.runs xs a.int.gpr = false → b.int.gpr.get .rax = 0
   /-- Only the buffer changes, and that only if the kernel runs, and for `call` the 8 bytes below RSP. -/
@@ -136,9 +136,9 @@ theorem Ready.called (h : Ready p xs cfg fp v call back a mem)
     | false => exact (h.tail rfl).1
     | true => show (site + 5) % 2 ^ 64 < _; omega
 
-theorem done_of_returned {b : Vec.Registers} {mem' : Contents}
-    (h : Returned p xs v (returnsTo call site back) (enter call base a) (pushed call site v a mem) b mem') :
-    Done p xs v call site back a mem b mem' where
+theorem done_of_returned {post : Res → Prop} {b : Vec.Registers} {mem' : Contents}
+    (h : Returned p post xs v (returnsTo call site back) (enter call base a) (pushed call site v a mem) b mem') :
+    Done p post xs v call site back a mem b mem' where
   rip := h.rip
   rsp := by
     rw [h.rsp, Installed.rsp_enter]
@@ -158,17 +158,32 @@ theorem done_of_returned {b : Vec.Registers} {mem' : Contents}
   df := h.df
   upper := h.upper
 
+/-! ## The additions to the arguments -/
+
+theorem rsp_moved : (p.moved a).int.gpr.get .rsp = a.int.gpr.get .rsp := movedGpr_other (not_abi (by decide)) _ _
+
+theorem slot_moved : slot call (p.moved a) = slot call a := by rw [slot, slot, rsp_moved]
+
+theorem pushed_moved : pushed call site v (p.moved a) mem = pushed call site v a mem := by rw [pushed, pushed, slot_moved]
+
+/-- The branch and the additions change different registers. -/
+theorem enter_moved : enter call base (p.moved a) = p.moved (enter call base a) := by
+  have : (movedGpr p.moves a.int.gpr).set .rsp (slot call (p.moved a)) = movedGpr p.moves (a.int.gpr.set .rsp (slot call a)) := by
+    rw [slot_moved, movedGpr_set (not_abi (by decide))]
+  exact congrArg (fun g => ({ a with int := { a.int with gpr := g, rip := Bits.ofNat 64 base } } : Vec.Registers)) this
+
 /-- **From the file to the result, for all inputs.** Let the checker of entries accept the bytes `code` for the rule `r`, let
 `Image.check` accept the linked file with `code` in it, let `m` be a memory that the loader makes of it, and let the machine
-agree with `m`. If RIP is at a branch that the checker reports and the caller has done its part (`Ready`), then every run, on a
+agree with `m`. If RIP is at a branch that the checker reports and the caller has done its part (`Ready`, for the registers with the additions
+of the rule), then every run, on a
 CPU with or without AVX-512, gets to the return. If the guard holds and the CPU has what the base version needs, the status is
-1 and the result is `K.denote`; if not, the status is 0 and nothing but the pushed return address was written (`Done`). -/
+1 and the result is as the rule says; if not, the status is 0 and nothing but the pushed return address was written (`Done`). -/
 theorem call_correct {r : Rule} {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
     (hc : check r.toPlan f g (bits code) = true) (hk : Image.check file name code callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P b : Nat} (hl : Image.Loaded P file rep.view b m) (hs : site ∈ rep.sites)
     (hm : Agree (Used (b + rep.addr) code.size (b + site)) m fp v mem) (rip : a.int.rip = Bits.ofNat 64 (b + site))
-    (ready : Ready r.toPlan xs cfg fp v (isCall m (b + site)) back a mem) :
-    Vec.Reaches cfg fp v (Done r.toPlan xs v (isCall m (b + site)) (b + site) back a mem) a mem := by
+    (ready : Ready r.toPlan xs cfg fp v (isCall m (b + site)) back (r.moved a) mem) :
+    Vec.Reaches cfg fp v (Done r.toPlan (r.post xs) xs v (isCall m (b + site)) (b + site) back (r.moved a) mem) a mem := by
   have inst := (Image.check_sound hk).2.2 hl
   rw [hv] at inst
   have pos : 0 < code.size := by
@@ -180,9 +195,13 @@ theorem call_correct {r : Rule} {f g : Found} {file name code : ByteArray} {call
     .inr ⟨by omega, by omega⟩
   obtain ⟨w, text, goes⟩ := Installed.branch_bytes (inst.calls _ (List.mem_map_of_mem hs)) hm ub
   have low : b + site + 5 < 2 ^ 47 := by have := hm.low _ (ub 0 (by omega)); omega
-  refine Installed.reach_branch rip text low ?_ goes ready.slotLow ready.slotAligned ready.held ?_
+  have called := ready.called inst hm uk pos low
+  rw [enter_moved, pushed_moved] at called
+  have es : slot (isCall m (b + site)) (r.moved a) = _ := slot_moved
+  refine Installed.reach_branch rip text low ?_ goes (es ▸ ready.slotLow) (es ▸ ready.slotAligned) (es ▸ ready.held) ?_
   · have := hm.low _ (uk 0 pos); omega
-  · exact (check_correct hc (ready.called inst hm uk pos low)).trans fun _ _ q => .done (done_of_returned q)
+  · refine (check_correct hc called).trans fun _ _ q => .done (done_of_returned (base := b + rep.addr) ?_)
+    rw [enter_moved, pushed_moved]; exact q
 
 /-- **The same for whole machines**: if the caller's code ends well from every state after the return, then every fair run of the
 machine from the branch ends well. Store buffers, page faults, interrupts and the other processors are part of the model. -/
@@ -192,8 +211,8 @@ theorem call_total {r : Rule} {f g : Found} {file name code : ByteArray} {caller
     {X : Demo.Setting} {u : UserRegs}
     (hm : Agree (Used (b + rep.addr) code.size (b + site)) m X.footprint v v.mem)
     (rip : u.rip = Bits.ofNat 64 (b + site))
-    (args : Ready r.toPlan xs X.config X.footprint v (isCall m (b + site)) back (Vec.registers u) v.mem)
-    (caller : ∀ c mem', Done r.toPlan xs v (isCall m (b + site)) (b + site) back (Vec.registers u) v.mem c mem' →
+    (args : Ready r.toPlan xs X.config X.footprint v (isCall m (b + site)) back (r.moved (Vec.registers u)) v.mem)
+    (caller : ∀ c mem', Done r.toPlan (r.post xs) xs v (isCall m (b + site)) (b + site) back (r.moved (Vec.registers u)) v.mem c mem' →
       Vec.Halts X c { v with mem := mem' })
     {s : UserMachine Linux.interface Linux.State} (valid : X.footprint.Valid) (alone : Alone X.footprint ⟨s, (), []⟩ 0 v)
     (ready : s.threads.get 0 = .ready u) (plain : Plain u) (idle : v.kernel.Plain 0) :

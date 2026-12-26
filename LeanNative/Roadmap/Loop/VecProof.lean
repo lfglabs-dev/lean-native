@@ -844,5 +844,6 @@ theorem lowerS_ok : ∀ s : Stmt, s.check = true → Correct s
     correct_vstore k w b off e h.1 h.2
   | .lane k w x e i, h => have h := Bool.and_eq_true_iff.mp h
     correct_lane k w x e i h.1 (of_decide_eq_true h.2)
+  | .count .., h => nomatch h
 
 end LeanNative.Loop

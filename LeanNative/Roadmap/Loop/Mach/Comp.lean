@@ -264,6 +264,9 @@ def compStmt (W : Nat) : Lv → Nat → Stmt → Code VR
   | lv, _, .lane n w x e i =>
     let (is, r) := compVExp W lv e 0
     block (is ++ [.set (nm lv w x) (.lane (W / n) i r)])
+  | lv, _, .count n _ x e =>
+    let (is, r) := compVExp W lv e 0
+    block (is ++ [.set (nm lv .i64 x) (.count (W / n) r)])
   | _, _, .alloc _ _ _ => .skip
 
 /-! ## The supported subset -/
@@ -310,6 +313,7 @@ def stmtSup (W : Nat) : Stmt → Bool
   | .vload n w _ src off => wide W n w && srcSup src && expSup off
   | .vstore n w b off e => wide W n w && b == 0 && expSup off && vexpSup W e
   | .lane n w _ e i => wide W n w && decide (i < n) && vexpSup W e
+  | .count n w _ e => shape W n w && vexpSup W e
   | .alloc _ _ _ => false
 
 /-! ## Programs -/

@@ -1,14 +1,13 @@
 import Entry.Files
 import Entry.Gate
-import Entry.FoldWrapper
 
 /-!
 # `x86-entry`: the part of `lean-native build-exe` that needs the CPU model
 
 `x86-entry offer DIR` reads `DIR/request.json`, the functions of the program that may get an entry. It decides about each (`Gate.lean`)
-and writes `DIR/image.o`, `DIR/wrapper.ll` and `DIR/offer.json`.
-`x86-entry check FILE CALLER PLAN...` looks at the linked program `FILE`; `CALLER` is the object made from the wrappers. It
-prints the fields for the receipt, or the reason of the refusal, and then ends with exit code 1.
+and writes `DIR/image.o` and `DIR/offer.json`. After 60 seconds (`X86_ENTRY_SECONDS`) it gives up with exit code 3, and the program keeps LLVM's code.
+`x86-entry check FILE PLAN,PLAN... OBJECT...` looks at the linked program `FILE`; the `OBJECT`s are those with the callers: the wrappers,
+and stock's object, which calls the code for the feature word. It prints the fields for the receipt, or the reason of the refusal, and then ends with exit code 1.
 -/
 
 open Lean Entry
@@ -41,24 +40,18 @@ unsafe def offer (dir : System.FilePath) : IO Unit := do
   let uses := both.filterMap fun | (r, .ok a) => some (r, a) | _ => none
   let plans := (uses.map (·.2.plan)).foldl (fun ps p => if ps.any (·.name == p.name) then ps else ps ++ [p]) []
   IO.FS.writeBinFile (dir / "image.o") (← IO.ofExcept (Files.object plans))
-  let use (r : Request) (a : Gate.Accepted) : Wrapper.Use := { symbol := r.symbol, ordinary := r.ordinary, entry := a.plan.name, owned := r.owned }
-  let arrays := uses.filterMap fun (r, a) => if a.word?.isNone then some (use r a) else none
-  let words := uses.filterMap fun (r, a) => return { use r a with bits := ← [(8, .i8), (16, .i16), (32, .i32), (64, .i64)].lookup (← a.word?) }
   -- for the tests: an entry is called for short arrays too
   let always := (← IO.getEnv "X86_ENTRY_ALWAYS").isSome
-  let least (n : String) : FoldWrapper.Least := match if always then none else plans.find? (·.name == n) with
-    | some p => ⟨least p, mask p.needs⟩
-    | none => ⟨0, 0⟩
-  IO.FS.writeFile (dir / "wrapper.ll") (FoldWrapper.text Files.cpuWordName least arrays words)
-  let functions := uses.map fun (r, a) => Json.mkObj [("decl", r.decl), ("symbol", r.symbol), ("entry", a.plan.name),
-    ("theorem", a.statement), ("axioms", toJson (a.axioms.map toString))]
-  let names := plans.map (·.name)
-  IO.FS.writeFile (dir / "offer.json") (Json.mkObj [("plans", toJson names), ("init", Wrapper.initName),
-    ("symbols", toJson (names ++ [Files.cpuWordName, Wrapper.initName])), ("functions", toJson functions),
-    ("refused", toJson refused)]).compress
+  let word (a : Gate.Accepted) := if a.word?.isNone then [] else
+    [("least", toJson (if always then 0 else least a.plan)), ("mask", toJson (mask a.plan.needs).toNat)]
+  let functions := uses.map fun (r, a) => Json.mkObj <| [("decl", toJson r.decl), ("symbol", toJson r.symbol), ("entry", toJson a.plan.name),
+    ("theorem", toJson a.statement), ("axioms", toJson (a.axioms.map toString))] ++ word a
+  IO.FS.writeFile (dir / "offer.json") (Json.mkObj [("plans", toJson (plans.map (·.name))), ("cpuWord", Files.cpuWordName),
+    ("functions", toJson functions), ("refused", toJson refused)]).compress
 
-def check (file caller : String) (names : List String) : IO (Except String Json) := do
-  let (bytes, called) := (← IO.FS.readBinFile file, ← IO.FS.readBinFile caller)
+def check (file : String) (names objects : List String) : IO (Except String Json) := do
+  let bytes ← IO.FS.readBinFile file
+  let called ← objects.mapM (IO.FS.readBinFile ⟨·⟩)
   return do
     let ps ← names.mapM fun n => match planOf? n with
       | some p => pure p
@@ -68,9 +61,19 @@ def check (file caller : String) (names : List String) : IO (Except String Json)
 
 unsafe def main (args : List String) : IO UInt32 := do
   match args with
-  | ["offer", dir] => offer dir; return 0
-  | "check" :: file :: caller :: names =>
-    match ← check file caller names with
+  | ["offer", dir] =>
+    -- the kernel cannot be interrupted, so nothing less than the end of the process stops a proof that it does not get through
+    let limit := ((← IO.getEnv "X86_ENTRY_SECONDS") >>= (·.toNat?)).getD 60
+    let late : IO Unit := do
+      IO.sleep (1000 * limit).toUInt32
+      IO.eprintln s!"no decision after {limit} s"
+      IO.Process.exit 3
+    discard <| IO.asTask late .dedicated
+    offer dir
+    -- `return` waits for the other thread
+    IO.Process.exit 0
+  | "check" :: file :: names :: objects =>
+    match ← check file (names.splitOn ",") objects with
     | .ok j => IO.println j.compress; return 0
     | .error e => IO.println e; return 1
-  | _ => IO.eprintln "x86-entry offer DIR | check FILE CALLER PLAN..."; return 2
+  | _ => IO.eprintln "x86-entry offer DIR | check FILE PLAN,PLAN... OBJECT..."; return 2

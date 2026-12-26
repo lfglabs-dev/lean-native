@@ -48,14 +48,31 @@ structure Plan where
   base : K
   needs : List Feature := []
   fast : Option (K × List Feature) := none
+  /-- The code leaves the start contents of the output buffer as they are, and the proofs of the rule allow any. If this is
+  false, the code clears the buffer or writes all of it. -/
+  anyStart : Bool := false
+  /-- Numbers that the code first adds to arguments, given by their places in the calling convention. So a caller can pass the
+  pointer to an object, and the kernel gets a pointer into it. -/
+  moves : List (Nat × BitVec 64) := []
 
-/-- A plan with its proofs. `bounds` cannot be left out: no rule without a guard that is enough. -/
+/-- For the arguments `xs` the kernel is in bounds, and its result satisfies `post`; if `any`, for all start contents of the
+output buffer. -/
+structure Meets (any : Bool) (k : K) (xs : List Arg) (post : Res → Prop) : Prop where
+  bounds : k.inBounds xs = true
+  denote : post (k.denote xs)
+  start : any = true → ∀ B, B.size = ((k.start xs).bufs.get 0).size →
+    let t := k.body.exec (inputBuf xs) { k.start xs with bufs := Bufs.put #[] 0 B }
+    t.ok = true ∧ post (.buf (t.bufs.get 0))
+
+/-- A plan with its proofs. `meets` cannot be left out: no rule without a guard that is enough. -/
 structure Rule extends Plan where
-  /-- **Guard true → in bounds.** -/
-  bounds : ∀ {xs}, Typed base.params xs → guard.holds xs = true → base.inBounds xs = true
-  /-- The fast version has the same interface, is in bounds too, and means the same. -/
+  /-- What the result is. -/
+  post : List Arg → Res → Prop := fun xs r => r = base.denote xs
+  /-- **Guard true → in bounds, with the right result.** -/
+  meets : ∀ {xs}, Typed base.params xs → guard.holds xs = true → Meets anyStart base xs (post xs)
+  /-- The same for the fast version; it has the same interface. -/
   same : ∀ k fs, fast = some (k, fs) → k.params = base.params ∧ k.out = base.out ∧
-    ∀ {xs}, Typed base.params xs → guard.holds xs = true → k.inBounds xs = true ∧ k.denote xs = base.denote xs
+    ∀ {xs}, Typed base.params xs → guard.holds xs = true → Meets anyStart k xs (post xs)
 
 /-! ## Arguments in registers -/
 

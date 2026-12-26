@@ -28,6 +28,9 @@ def vsplatI (L : Length) (k : Nat) (d : VReg) (g : Gpr) : X86.Instr :=
   .simdShuffle (.vpbroadcastGpr (sizeK k) L .none d (.reg g))
 def vbinI (L : Length) (op : PackedOp) (k : Nat) (d a b : VReg) : X86.Instr :=
   .simdInt (.binary op (sizeK k) (.vec (.evex L .none d a (.reg b))))
+/-- The same in the lanes with a one in K1; the others keep the lane of `d`. -/
+def vbinmI (L : Length) (op : PackedOp) (k : Nat) (d a b : VReg) : X86.Instr :=
+  .simdInt (.binary op (sizeK k) (.vec (.evex L (.merge .k1) d a (.reg b))))
 def vshiftI (L : Length) (op : ShiftOp) (k : Nat) (d a : VReg) (c : Nat) : X86.Instr :=
   .simdInt (.shiftImm op (size16K k) (.evex L .none d (.reg a)) (BitVec.ofNat 8 c))
 /-- A comparison into K1. -/
@@ -44,12 +47,15 @@ def valignI (L : Length) (d a b : VReg) (n : Nat) : X86.Instr :=
 def vcompressI (L : Length) (k : Nat) (d a : VReg) : X86.Instr :=
   .simdShuffle (.vcompress (laneK k) (.reg (.evex L (.zero .k1)) d a))
 def vlowI (k : Nat) (g : Gpr) (a : VReg) : X86.Instr := .simdMove (.movToInt .evex (size16K k) (.reg g) a)
+/-- The low 16 bits of K1. -/
+def kmovI (g : Gpr) : X86.Instr := .opmask (.kmov .b16 (.toGpr g ⟨1#3⟩))
 def vloadI (L : Length) (d : VReg) (a : Address) : X86.Instr := .simdMove (.mov .unaligned .b32 (.evex L .none) d (.mem a))
 def vstoreI (L : Length) (a : Address) (d : VReg) : X86.Instr := .simdMove (.movStore .unaligned .b32 (.evex L none) a d)
 
-/-- An order or equality as a predicate of the instruction. -/
-def pred : CmpOp → IntPredicate
-  | .eq => .equal | .ne => .notEqual | .ult => .below | .ule => .belowOrEqual | .slt => .less | .sle => .lessOrEqual
+/-- A test as a predicate of the instruction. -/
+def pred : Test → IntPredicate
+  | .cmp .eq => .equal | .cmp .ne => .notEqual | .cmp .ult => .below | .cmp .ule => .belowOrEqual | .cmp .slt => .less | .cmp .sle => .lessOrEqual
+  | .overlap => .overlap | .disjoint => .disjoint
 
 /-- The operations on lanes that are one instruction. -/
 def packed : VBin → Option PackedOp

@@ -1,226 +1,205 @@
 import Entry.Fold
-import Entry.EmitProof
 import Entry.Join
 
 /-!
-# One loop for every minimum, maximum, and fold of bits over an array
+# One loop for every sum, minimum, maximum, and fold of bits over an array
 
-`joinRule op g i`: for every operation of `Join` and every body `g` on 64 bits, two kernels that join `g` of all elements to `i`, one element or
-eight at a time. The proof is one for all operations and bodies: the operations may be done in any order.
+`foldRule op g i`: for `op` addition or an operation of `Join`, and every body `g` on 64 bits, two kernels that join `g` of all elements to `i`:
+one slot at a time, or a loop of `Rounds.lean` with up to eight results so far, each in a vector of its own. The proof is one for all operations,
+all bodies, and all numbers of vectors: the operations may be done in any order.
 -/
 
 namespace Entry
 
 open LeanNative.Backend.TargetIR LeanNative.Loop X86Lower.Programs
 
-/-! ## The kernels -/
+/-! ## The operations -/
 
-def Join.exp : Join → Exp .i64 → Exp .i64 → Exp .i64
-  | .xor, a, b => .bin .xor a b
-  | .and, a, b => .bin .and_ a b
-  | .or, a, b => .bin .or_ a b
-  | .min, a, b => .sel (.cmp .ult a b) a b
-  | .max, a, b => .sel (.cmp .ult a b) b a
+inductive Acc where
+  | add | join (op : Join)
+  deriving Repr, DecidableEq
 
-theorem Join.exp_eval (op : Join) (a b : Exp .i64) (env : Env) : (op.exp a b).eval env = op.den (a.eval env) (b.eval env) := by
+def Acc.den : Acc → BitVec 64 → BitVec 64 → BitVec 64
+  | .add, a, b => a + b
+  | .join op, a, b => op.den a b
+
+/-- The word that changes nothing. -/
+def Acc.unit : Acc → Nat
+  | .add => 0
+  | .join op => op.unit 64
+
+section
+variable (op : Acc)
+
+theorem Acc.comm (a b : BitVec 64) : op.den a b = op.den b a := by
   cases op with
-  | xor | and | or => rfl
-  | min | max => exact sel_eval rfl
+  | add => exact BitVec.add_comm _ _
+  | join op => exact op.comm _ _
+theorem Acc.assoc (a b c : BitVec 64) : op.den (op.den a b) c = op.den a (op.den b c) := by
+  cases op with
+  | add => exact BitVec.add_assoc _ _ _
+  | join op => exact op.assoc _ _ _
+theorem Acc.unit_right (a : BitVec 64) : op.den a (BitVec.ofNat 64 op.unit) = a := by
+  cases op with
+  | add => exact BitVec.add_zero _
+  | join op => exact op.unit_right _
 
-/-- Lane by lane. The minimum and the maximum are a comparison and a choice, for the loop language has no operation for them on lanes of 64 bits. -/
-def Join.vexp : Join → VExp 8 .i64 → VExp 8 .i64 → VExp 8 .i64
-  | .xor, a, b => .bin .xor a b
-  | .and, a, b => .bin .and_ a b
-  | .or, a, b => .bin .or_ a b
-  | .min, a, b => .sel .ult a b a b
-  | .max, a, b => .sel .ult a b b a
+instance : Std.Commutative op.den := ⟨op.comm⟩
+instance : Std.Associative op.den := ⟨op.assoc⟩
+end
 
-theorem Join.vexp_eval (op : Join) (a b : VExp 8 .i64) (env : Env) :
+def Acc.exp : Acc → Exp .i64 → Exp .i64 → Exp .i64
+  | .add, a, b => .bin .add a b
+  | .join .xor, a, b => .bin .xor a b
+  | .join .and, a, b => .bin .and_ a b
+  | .join .or, a, b => .bin .or_ a b
+  | .join .min, a, b => .sel (.cmp .ult a b) a b
+  | .join .max, a, b => .sel (.cmp .ult a b) b a
+
+theorem Acc.exp_eval (op : Acc) (a b : Exp .i64) (env : Env) : (op.exp a b).eval env = op.den (a.eval env) (b.eval env) := by
+  cases op with
+  | add => rfl
+  | join op => cases op with
+    | xor | and | or => rfl
+    | min | max => exact sel_eval rfl
+
+/-- Lane by lane. The minimum and the maximum are a comparison and a choice; the lowering has one instruction for that. -/
+def Acc.vexp : Acc → VExp 8 .i64 → VExp 8 .i64 → VExp 8 .i64
+  | .add, a, b => .bin .add a b
+  | .join .xor, a, b => .bin .xor a b
+  | .join .and, a, b => .bin .and_ a b
+  | .join .or, a, b => .bin .or_ a b
+  | .join .min, a, b => .sel .ult a b a b
+  | .join .max, a, b => .sel .ult a b b a
+
+theorem lanewise (f : Join) (p : BitVec 64 → BitVec 64 → BitVec 64) (h : ∀ x y, p x y = f.den x y) (x y : Vector (BitVec 64) 8) :
+    (Vector.ofFn fun i : Fin 8 => p x[i] y[i]) = Vector.zipWith f.den x y := by
+  apply Vector.ext; intro j hj; rw [Vector.getElem_ofFn, Vector.getElem_zipWith, h]; rfl
+
+theorem Acc.vexp_eval (op : Acc) (a b : VExp 8 .i64) (env : Env) :
     (op.vexp a b).eval env = Vector.zipWith op.den (a.eval env) (b.eval env) := by
   cases op with
-  | xor | and | or => rfl
-  | min | max =>
-    apply Vector.ext
-    intro j hj
-    rw [Vector.getElem_zipWith]
-    exact Vector.getElem_ofFn _
+  | add => rfl
+  | join op => cases op with
+    | xor | and | or => rfl
+    | min => exact lanewise .min (fun x y => if CmpOp.ult.eval x y then x else y) (fun _ _ => rfl) _ _
+    | max => exact lanewise .max (fun x y => if CmpOp.ult.eval x y then y else x) (fun _ _ => rfl) _ _
 
-/-- 64-bit variables: 0 size in bytes, 1 number of the element, 2 as Lean has it, 4 the element and then what the body makes of it,
-3 the result so far, 10 end of the whole blocks, 5 the result of the blocks. -/
-def joinBody (op : Join) (e : Exp .i64) : Stmt := block [
-  .load .i64 2 (.inp 0) (.bin .shl (v64 1) (c64 3)),
-  set 4 (lshr (v64 2) 1), set 4 e, set 3 (op.exp (v64 3) (v64 4))]
+/-! ## The kernels -/
 
-def joinK (name : String) (op : Join) (e : Exp .i64) (i : Nat) : K where
+/-- What the rule is free to choose: `2 ^ e` blocks in a round, the constants in registers, and the terms that a step computes first, for a slot
+and for a block. -/
+structure Shape where
+  e : Nat
+  consts : List Nat
+  words : List (Term 64 .word)
+  lanes : List (Term 64 .word)
+  deriving Repr, DecidableEq
+
+/-- 64-bit variables, with those of `Rounds.lean`: 3 the result so far, 4 a slot, 5 the result of the blocks, from 20 on the terms of the shape. -/
+def foldSlot (op : Acc) (g : Term 64 .word) (ws : List (Term 64 .word)) : Stmt :=
+  let r := lets .i64 4 20 [] ws
+  .seq (.load .i64 4 (.inp 0) (.bin .shl (v64 1) (c64 3))) (.seq r.1 (set 3 (op.exp (v64 3) (g.exp r.2 (v64 4)))))
+
+def foldK (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (ws : List (Term 64 .word)) : K where
   name := name
   params := [.bytes]
-  body := block [set 3 (c64 i), .for_ 1 (c64 0) (lshr (v64 0) 3) (c64 1) (joinBody op e)]
+  body := block [ends 0, set 3 (c64 i), slotsLoop (c64 0) (foldSlot op g ws)]
   out := .word .i64 (v64 3)
 
-/-- Vectors of 8 words: 0 elements, 1 what the body makes of them, 2 the result so far. -/
-def joinBlock (op : Join) (r : VExp 8 .i64) : Stmt := block [
-  .vload 8 .i64 0 (.inp 0) (.bin .shl (v64 1) (c64 3)),
-  .vset 8 .i64 0 (.bin .lshr (.var 0) (.splat (.lit 1#64))),
-  .vset 8 .i64 1 r,
-  .vset 8 .i64 2 (op.vexp (.var 2) (.var 1))]
+/-- Vectors of 8 words: 0 slots, from 1 on the results so far, from 16 on the constants and then the terms of the shape. -/
+def foldStep (op : Acc) (terms : Stmt) (r : VExp 8 .i64) (j : Nat) : Stmt :=
+  .seq (.vload 8 .i64 0 (.inp 0) (spot j)) (.seq terms (.vset 8 .i64 (1 + j) (op.vexp (.var (1 + j)) r)))
 
-/-- Every lane of vector 2 joined with the lane `d` further on, around the end. -/
-def swirl (op : Join) (d : Nat) : Stmt :=
-  .vset 8 .i64 2 (op.vexp (.var 2) (.shuffle ((List.range 8).map fun i => (i + d) % 8) (.var (n := 8) 2) (.var 2)))
+/-- Every lane of vector 1 joined with the lane `d` further on, around the end. -/
+def swirl (op : Acc) (d : Nat) : Stmt :=
+  .vset 8 .i64 1 (op.vexp (.var 1) (.shuffle ((List.range 8).map fun i => (i + d) % 8) (.var (n := 8) 1) (.var 1)))
 
-/-- The kernel for eight elements at a time. None: the body has no vector form. -/
-def joinFast (name : String) (op : Join) (g : Term 64 .word) (e : Exp .i64) (i : Nat) (cs : List Nat) : Option K := do
-  let r ← g.vexp 8 cs (w := .i64) (.var 0)
-  return {
-    name := name ++ "_avx512"
-    params := [.bytes]
-    body := block [set 3 (c64 i), set 10 (.bin .shl (lshr (v64 0) 6) (c64 3)), hoist 8 .i64 first cs,
-      .vset 8 .i64 2 (.splat (.lit (BitVec.ofNat 64 (op.unit 64)))),
-      .for_ 1 (c64 0) (v64 10) (c64 8) (joinBlock op r),
-      swirl op 4, swirl op 2, swirl op 1, .lane 8 .i64 5 (.var 2) 0, set 3 (op.exp (v64 3) (v64 5)),
-      .for_ 1 (v64 10) (lshr (v64 0) 3) (c64 1) (joinBody op e)]
-    out := .word .i64 (v64 3) }
+/-- The kernel for eight slots at a time. None: the body has no vector form. -/
+def foldFast (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Option K :=
+  if 2 ^ h.e ≤ 8 then do
+    let t ← vlets 8 .i64 0 (16 + h.consts.length) (hoisted 64 16 h.consts) h.lanes
+    let r ← g.vexp 8 (w := .i64) t.2 (.var 0)
+    return {
+      name := name ++ "_avx512"
+      params := [.bytes]
+      body := block [ends h.e, set 3 (c64 i), hoist 8 .i64 16 h.consts,
+        rounds (fun j => .vset 8 .i64 (1 + j) (.splat (.lit (BitVec.ofNat 64 op.unit)))) (2 ^ h.e),
+        blocksLoop h.e (foldStep op t.1 r),
+        rounds (fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))) (2 ^ h.e - 1),
+        swirl op 4, swirl op 2, swirl op 1, .lane 8 .i64 5 (.var 1) 0, set 3 (op.exp (v64 3) (v64 5)),
+        slotsLoop (v64 10) (foldSlot op g h.words)]
+      out := .word .i64 (v64 3) }
+  else none
 
 /-! ## What they compute -/
 
 /-- The result after `k` elements. -/
-def met (op : Join) (g : BitVec 64 → BitVec 64) (i : Nat) (b : ByteArray) (k : Nat) : BitVec 64 :=
-  (List.range k).foldl (fun a j => op.den a (g (boxedAt b j >>> 1))) (BitVec.ofNat 64 i)
+def met (op : Acc) (g : BitVec 64 → BitVec 64) (i : Nat) (b : ByteArray) (k : Nat) : BitVec 64 :=
+  (List.range k).foldl (fun a j => op.den a (g (slotAt b j))) (BitVec.ofNat 64 i)
 
-variable {op : Join} {g : BitVec 64 → BitVec 64} {i : Nat} {b : ByteArray} {inp : Nat → ByteArray} {s : St} {e : Exp .i64}
+variable {op : Acc} {g : BitVec 64 → BitVec 64} {i : Nat} {b : ByteArray} {inp : Nat → ByteArray} {s : St} {t : Term 64 .word}
 
-theorem met_succ (k : Nat) : met op g i b (k + 1) = op.den (met op g i b k) (g (boxedAt b k >>> 1)) := by
+theorem met_succ (k : Nat) : met op g i b (k + 1) = op.den (met op g i b k) (g (slotAt b k)) := by
   rw [met, List.range_succ, List.foldl_append]; rfl
 
-structure Met (op : Join) (g : BitVec 64 → BitVec 64) (i : Nat) (b : ByteArray) (k : Nat) (s : St) : Prop where
-  ok : s.ok = true
-  v0 : s.vars.get (.i64, 0) = BitVec.ofNat 64 b.size
-  v3 : s.vars.get (.i64, 3) = met op g i b k
-
-theorem offset {k : Nat} (h1 : s.vars.get (.i64, 1) = BitVec.ofNat 64 k) : (Exp.bin .shl (v64 1) (c64 3)).eval s.vars = BitVec.ofNat 64 (8 * k) := by
-  show (show BitVec 64 from s.vars.get (.i64, 1)) <<< 3 = _
-  rw [h1]; exact shift3 k
-
-theorem joinBody_inv (he : ∀ env : Env, e.eval env = g (env.get (.i64, 4))) (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) {k : Nat}
-    (hk : k < b.size / 8) (h : Met op g i b k s) (h1 : s.vars.get (.i64, 1) = BitVec.ofNat 64 k) :
-    Met op g i b (k + 1) ((joinBody op e).exec inp s) := by
-  have ho := offset h1
-  let s1 := (Stmt.load .i64 2 (.inp 0) (.bin .shl (v64 1) (c64 3))).exec inp s
-  have ok : s1.ok = true := load64_ok (x := 2) h0 ho hk hb h.ok
-  have g2 : s1.vars.get (.i64, 2) = boxedAt b k := by
-    refine (Env.get_set_same _ _ _).trans ?_
-    rw [at_ ho (by omega)]; exact congrArg (fun c => BitVec.ofNat 64 (readLE c (8 * k) 8)) h0
-  have g3 : s1.vars.get (.i64, 3) = met op g i b k := (Env.get_set_ne _ _ (by decide)).trans h.v3
-  have g0 : s1.vars.get (.i64, 0) = BitVec.ofNat 64 b.size := (Env.get_set_ne _ _ (by decide)).trans h.v0
-  let s2 := s1.setVar (.i64, 4) (boxedAt b k >>> 1)
-  have x2 : (set 4 (lshr (v64 2) 1)).exec inp s1 = s2 := by
-    show s1.setVar (.i64, 4) ((show BitVec 64 from s1.vars.get (.i64, 2)) >>> 1) = _
-    rw [g2]
-  let s3 := s2.setVar (.i64, 4) (g (boxedAt b k >>> 1))
-  have x3 : (set 4 e).exec inp s2 = s3 := by
-    show s2.setVar (.i64, 4) (e.eval s2.vars) = _
-    rw [he]; exact congrArg (fun a => s2.setVar (.i64, 4) (g a)) (get_setVar _ _ _)
-  have keep : ∀ v : Var, v ≠ (.i64, 4) → s3.vars.get v = s1.vars.get v := fun v hv => (get_setVar_ne _ _ hv).trans (get_setVar_ne _ _ hv)
-  have : (joinBody op e).exec inp s = s3.setVar (.i64, 3) (met op g i b (k + 1)) := by
-    show (set 3 (op.exp (v64 3) (v64 4))).exec inp ((set 4 e).exec inp ((set 4 (lshr (v64 2) 1)).exec inp s1)) = _
-    rw [x2, x3, met_succ]
-    show s3.setVar (.i64, 3) ((op.exp (v64 3) (v64 4)).eval s3.vars) = _
-    rw [op.exp_eval]
-    show s3.setVar (.i64, 3) (op.den (s3.vars.get (.i64, 3)) (s3.vars.get (.i64, 4))) = _
-    have g4 : s3.vars.get (.i64, 4) = g (boxedAt b k >>> 1) := get_setVar _ _ _
-    rw [show s3.vars.get (.i64, 3) = met op g i b k from (keep _ (by decide)).trans g3, g4]; rfl
+theorem foldSlot_exec (ws : List (Term 64 .word)) (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) {k : Nat} (hk : k < b.size / 8) (ok : s.ok = true)
+    (h1 : s.vars.get (.i64, 1) = BitVec.ofNat 64 k) (h : s.vars.get (.i64, 3) = met op t.den i b k) :
+    Same s ((foldSlot op t ws).exec inp s) ∧ ((foldSlot op t ws).exec inp s).vars.get (.i64, 3) = met op t.den i b (k + 1) := by
+  let s1 := s.setVar (.i64, 4) (slotAt b k)
+  have x1 : (Stmt.load .i64 4 (.inp 0) (.bin .shl (v64 1) (c64 3))).exec inp s = s1 := load_exec h0 (slot_eval h1) (by omega) (by omega) ok
+  have g4 : s1.vars.get (.i64, 4) = slotAt b k := get_setVar _ _ _
+  obtain ⟨a, kn⟩ := lets_exec (inp := inp) (w := .i64) (x := 4) ws 20 [] s1 (by omega) (fun _ h => nomatch h) (fun _ h => nomatch h)
+  let s2 := (lets .i64 4 20 [] ws).1.exec inp s1
+  have e : (t.exp (lets .i64 4 20 [] ws).2 (v64 4)).eval s2.vars = t.den (slotAt b k) := by
+    have a4 : (v64 4).eval s2.vars = s1.vars.get (.i64, 4) := a.low (by omega)
+    have := t.exp_eval (e := v64 4) (a4.symm ▸ kn)
+    exact this.trans (congrArg t.den (a4.trans g4))
+  have : (foldSlot op t ws).exec inp s = s2.setVar (.i64, 3) (met op t.den i b (k + 1)) := by
+    show (set 3 _).exec inp ((lets .i64 4 20 [] ws).1.exec inp ((Stmt.load ..).exec inp s)) = _
+    rw [x1, met_succ]
+    refine congrArg (s2.setVar (.i64, 3)) ((op.exp_eval _ _ _).trans ?_)
+    exact congr (congrArg op.den ((a.low (by omega)).trans ((get_setVar_ne _ _ (by decide)).trans h))) e
   rw [this]
-  exact ⟨ok, (get_setVar_ne _ _ (by decide)).trans ((keep _ (by decide)).trans g0), get_setVar _ _ _⟩
+  exact ⟨((Same.word s _ (by decide)).trans (a.same_word (by omega))).trans (Same.word s2 _ (by decide)), get_setVar _ _ _⟩
 
-theorem count8 (hb : b.size < 2 ^ 64) (h : s.vars.get (.i64, 0) = BitVec.ofNat 64 b.size) :
-    (lshr (v64 0) 3).eval s.vars = BitVec.ofNat 64 (b.size / 8) := by
-  show (show BitVec 64 from s.vars.get (.i64, 0)) >>> 3 = _
-  rw [h]
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, Nat.shiftRight_eq_div_pow]
-  omega
-
-/-- The loop over the elements from `k` on. -/
-theorem join_words (he : ∀ env : Env, e.eval env = g (env.get (.i64, 4))) (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) {lo : Exp .i64} {k : Nat}
-    (hk : k ≤ b.size / 8) (hlo : lo.eval s.vars = BitVec.ofNat 64 k) (h : Met op g i b k s) :
-    Met op g i b (b.size / 8) ((Stmt.for_ 1 lo (lshr (v64 0) 3) (c64 1) (joinBody op e)).exec inp s) := by
-  rw [for_exec (l := k) (n := b.size / 8 - k) (d := 1) hlo ((count8 hb h.v0).trans (by congr 1; omega)) rfl (by omega) (by omega) h.ok]
-  have := loop_inv (f := fun i t => (joinBody op e).exec inp (t.setVar (.i64, 1) (BitVec.ofNat 64 i))) (d := 1) (Met op g i b)
-    (b.size / 8 - k) k s k h fun j t hj ht =>
-      joinBody_inv he h0 hb (by omega) ⟨ht.ok, (get_setVar_ne _ _ (by decide)).trans ht.v0, (get_setVar_ne _ _ (by decide)).trans ht.v3⟩
-        ((get_setVar _ _ _).trans (by congr 1; omega))
-  rw [show k + (b.size / 8 - k) = b.size / 8 by omega] at this
-  exact ⟨this.ok, (get_setVar_ne _ _ (by decide)).trans this.v0, (get_setVar_ne _ _ (by decide)).trans this.v3⟩
+/-- The loop over the slots from `k` on. -/
+theorem fold_slots (ws : List (Term 64 .word)) (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) {lo : Exp .i64} {k : Nat} (hk : k ≤ b.size / 8)
+    (ok : s.ok = true) (h11 : s.vars.get (.i64, 11) = BitVec.ofNat 64 (b.size / 8)) (hlo : lo.eval s.vars = BitVec.ofNat 64 k)
+    (h : s.vars.get (.i64, 3) = met op t.den i b k) :
+    ((slotsLoop lo (foldSlot op t ws)).exec inp s).ok = true ∧
+      ((slotsLoop lo (foldSlot op t ws)).exec inp s).vars.get (.i64, 3) = met op t.den i b (b.size / 8) := by
+  have := over_slots (inp := inp) (P := fun k t' => t'.vars.get (.i64, 3) = met op t.den i b k) (slot := foldSlot op t ws) (by omega) hk ok h11 hlo
+    (fun _ _ _ h => (get_setVar_ne _ _ (by decide)).trans h) h fun j u hj ok h1 h => foldSlot_exec ws h0 hb hj ok h1 h
+  exact ⟨this.1.ok, this.2⟩
 
 theorem run_word {k : K} {x : Exp .i64} {xs : List Arg} {u : St} {r : BitVec 64} (ho : k.out = .word .i64 x)
     (hr : k.run xs = u) (hu : u.ok = true ∧ x.eval u.vars = r) : k.inBounds xs = true ∧ k.denote xs = .word .i64 r := by
   refine ⟨(congrArg St.ok hr).trans hu.1, ?_⟩
   rw [K.denote, ho, hr, ← hu.2]
 
-theorem join_base {name : String} (he : ∀ env : Env, e.eval env = g (env.get (.i64, 4))) (hb : b.size < 2 ^ 64) :
-    (joinK name op e i).inBounds [.bytes b] = true ∧ (joinK name op e i).denote [.bytes b] = .word .i64 (met op g i b (b.size / 8)) := by
-  have := join_words (op := op) (i := i) (inp := inputBuf [.bytes b]) (lo := c64 0) (k := 0) he rfl hb (Nat.zero_le _) rfl
-    (s := (set 3 (c64 i)).exec (inputBuf [.bytes b]) { vars := [⟨(.i64, 0), BitVec.ofNat 64 b.size⟩] }) ⟨rfl, rfl, rfl⟩
-  exact run_word rfl rfl ⟨this.ok, this.v3⟩
+/-- The state before the body. -/
+def begin1 (b : ByteArray) : St := { vars := [⟨(.i64, 0), BitVec.ofNat 64 b.size⟩] }
+
+theorem fold_base {name : String} (ws : List (Term 64 .word)) (hb : b.size < 2 ^ 64) :
+    (foldK name op t i ws).inBounds [.bytes b] = true ∧ (foldK name op t i ws).denote [.bytes b] = .word .i64 (met op t.den i b (b.size / 8)) := by
+  let inp := inputBuf [.bytes b]
+  obtain ⟨a, _, _⟩ := ends_exec (inp := inp) (s := begin1 b) (e := 0) (by decide) hb rfl rfl
+  have h := a.same (Same.word _ (BitVec.ofNat 64 i) (i := 3) (by decide))
+  exact run_word rfl rfl (fold_slots (op := op) (i := i) (t := t) (inp := inp) (lo := c64 0) (k := 0) ws rfl hb (Nat.zero_le _) h.ok h.v11 rfl
+    (get_setVar _ _ _))
 
 /-! ## Eight at a time -/
 
 /-- All lanes joined, in the order of the shuffles. -/
-def across (op : Join) (v : Vector (BitVec 64) 8) : BitVec 64 :=
+def across (op : Acc) (v : Vector (BitVec 64) 8) : BitVec 64 :=
   op.den (op.den (op.den v[0] v[4]) (op.den v[2] v[6])) (op.den (op.den v[1] v[5]) (op.den v[3] v[7]))
 
 theorem across_zip (v w : Vector (BitVec 64) 8) : across op (Vector.zipWith op.den v w) = op.den (across op v) (across op w) := by
   simp only [across, Vector.getElem_zipWith]; ac_rfl
 
-theorem across_unit : across op (Vector.ofFn fun _ => BitVec.ofNat 64 (op.unit 64)) = BitVec.ofNat 64 (op.unit 64) := by
-  simp only [across, Vector.getElem_ofFn, op.unit_right]
-
-def lanes8 (b : ByteArray) (o : Nat) : Vector (BitVec 64) 8 := Vector.ofFn fun j => boxedAt b (o + j)
-
-theorem vload8_exec {x j o : Nat} {off : Exp .i64} (h0 : inp j = b) (ho : off.eval s.vars = BitVec.ofNat 64 (8 * o))
-    (hs : 8 * o + 64 ≤ b.size) (hl : 8 * o < 2 ^ 64) (hk : s.ok = true) :
-    (Stmt.vload 8 .i64 x (.inp j) off).exec inp s = s.setVar (.vec 8 .i64, x) (lanes8 b o) := by
-  have : s.need (decide ((off.eval s.vars).toNat + 8 * 8 ≤ b.size) && laneOk 8 .i64) = s := by
-    rw [at_ ho hl, decide_eq_true hs, show laneOk 8 .i64 = true from by decide]
-    cases s; simp only [St.need, Bool.and_true]
-  show (s.need (decide ((off.eval s.vars).toNat + 8 * 8 ≤ (inp j).size) && laneOk 8 .i64)).setVar (.vec 8 .i64, x)
-    (Vector.ofFn fun i : Fin 8 => BitVec.ofNat 64 (readLE (inp j) ((off.eval s.vars).toNat + i * 8) 8)) = _
-  rw [h0, this, at_ ho hl]
-  refine congrArg (s.setVar (.vec 8 .i64, x)) (congrArg Vector.ofFn (funext fun i => ?_))
-  rw [boxedAt, Nat.mul_add, Nat.mul_comm i.val 8]
-
-/-- After `k` blocks. -/
-structure Blocks (op : Join) (g : BitVec 64 → BitVec 64) (i : Nat) (cs : List Nat) (b : ByteArray) (k : Nat) (s : St) : Prop where
-  ok : s.ok = true
-  v0 : s.vars.get (.i64, 0) = BitVec.ofNat 64 b.size
-  v3 : s.vars.get (.i64, 3) = BitVec.ofNat 64 i
-  v10 : s.vars.get (.i64, 10) = BitVec.ofNat 64 (8 * (b.size / 64))
-  consts : Hoisted 8 .i64 cs s.vars
-  sofar : op.den (BitVec.ofNat 64 i) (across op (s.vars.get (.vec 8 .i64, 2))) = met op g i b (8 * k)
-
-/-- Variables that the blocks may write. -/
-structure Spare (v : Var) : Prop where
-  v0 : v ≠ (.i64, 0)
-  v3 : v ≠ (.i64, 3)
-  v10 : v ≠ (.i64, 10)
-  consts : ∀ j, v ≠ (.vec 8 .i64, first + j)
-
-theorem spare_low {j : Nat} (h : j < first) : Spare (.vec 8 .i64, j) :=
-  ⟨fun e => Ty.noConfusion (congrArg Prod.fst e), fun e => Ty.noConfusion (congrArg Prod.fst e), fun e => Ty.noConfusion (congrArg Prod.fst e),
-    fun k e => by have : j = first + k := congrArg Prod.snd e; omega⟩
-theorem spare_word {j : Nat} (h0 : j ≠ 0) (h3 : j ≠ 3) (h10 : j ≠ 10) : Spare (.i64, j) :=
-  ⟨fun e => h0 (congrArg Prod.snd e), fun e => h3 (congrArg Prod.snd e), fun e => h10 (congrArg Prod.snd e),
-    fun _ e => Ty.noConfusion (congrArg Prod.fst e)⟩
-
-theorem Blocks.keep {cs : List Nat} {k k' : Nat} (h : Blocks op g i cs b k s) {v : Var} (hv : Spare v) (a : v.1.Val)
-    (h2 : op.den (BitVec.ofNat 64 i) (across op ((s.setVar v a).vars.get (.vec 8 .i64, 2))) = met op g i b (8 * k')) :
-    Blocks op g i cs b k' (s.setVar v a) :=
-  ⟨h.ok, (get_setVar_ne _ _ hv.v0.symm).trans h.v0, (get_setVar_ne _ _ hv.v3.symm).trans h.v3, (get_setVar_ne _ _ hv.v10.symm).trans h.v10,
-    fun j u hu => (get_setVar_ne _ _ (hv.consts j).symm).trans (h.consts j u hu), h2⟩
-
-theorem Blocks.pass {cs : List Nat} {k : Nat} (h : Blocks op g i cs b k s) {v : Var} (hv : Spare v) (a : v.1.Val)
-    (h2 : (.vec 8 .i64, 2) ≠ v) : Blocks op g i cs b k (s.setVar v a) :=
-  h.keep hv a (by rw [get_setVar_ne _ _ h2]; exact h.sofar)
+theorem across_unit : across op (Vector.replicate 8 (BitVec.ofNat 64 op.unit)) = BitVec.ofNat 64 op.unit := by
+  simp only [across, Vector.getElem_replicate, op.unit_right]
 
 /-- Eight elements more. -/
 theorem den8 (a : BitVec 64) (x : Nat → BitVec 64) :
@@ -231,62 +210,91 @@ theorem den8 (a : BitVec 64) (x : Nat → BitVec 64) :
   ac_rfl
 
 theorem met_add (n k : Nat) :
-    met op g i b (n + k) = (List.range k).foldl (fun a j => op.den a (g (boxedAt b (n + j) >>> 1))) (met op g i b n) := by
+    met op g i b (n + k) = (List.range k).foldl (fun a j => op.den a (g (slotAt b (n + j)))) (met op g i b n) := by
   unfold met
   rw [List.range_add, List.foldl_append, List.foldl_map]
 
 theorem met_block (k : Nat) : met op g i b (8 * (k + 1)) =
-    op.den (met op g i b (8 * k)) (across op (Vector.ofFn fun j : Fin 8 => g (boxedAt b (8 * k + j) >>> 1))) := by
+    op.den (met op g i b (8 * k)) (across op (Vector.ofFn fun j : Fin 8 => g (slotAt b (8 * k + j)))) := by
   rw [Nat.mul_succ, met_add]
   generalize met op g i b (8 * k) = a
-  exact den8 a fun j => g (boxedAt b (8 * k + j) >>> 1)
+  exact den8 a fun j => g (slotAt b (8 * k + j))
 
-theorem shr1 (x : BitVec 64) : VBin.eval .lshr x 1#64 = x >>> 1 := rfl
+/-- `a` joined with the first `u` results. -/
+def every (op : Acc) (u : Nat) (F : Nat → BitVec 64) (a : BitVec 64) : BitVec 64 := (List.range u).foldl (fun a j => op.den a (F j)) a
 
-theorem joinBlock_inv {t : Term 64 .word} {cs : List Nat} {r : VExp 8 .i64} (hr : t.vexp 8 cs (w := .i64) (.var 0) = some r) (h0 : inp 0 = b)
-    (hb : b.size < 2 ^ 64) {k : Nat} (hk : k < b.size / 64) (h : Blocks op t.den i cs b k s)
-    (h1 : s.vars.get (.i64, 1) = BitVec.ofNat 64 (8 * k)) : Blocks op t.den i cs b (k + 1) ((joinBlock op r).exec inp s) := by
-  let s1 := s.setVar (.vec 8 .i64, 0) (lanes8 b (8 * k))
-  have x1 : (Stmt.vload 8 .i64 0 (.inp 0) (.bin .shl (v64 1) (c64 3))).exec inp s = s1 :=
-    vload8_exec h0 (offset h1) (by omega) (by omega) h.ok
-  have b1 : Blocks op t.den i cs b k s1 := h.pass (spare_low (by decide)) _ (by decide)
-  let f : Fin 8 → BitVec 64 := fun j => boxedAt b (8 * k + j) >>> 1
-  let s2 := s1.setVar (.vec 8 .i64, 0) (Vector.ofFn f)
-  have x2 : (Stmt.vset 8 .i64 0 (.bin .lshr (.var 0) (.splat (.lit 1#64)))).exec inp s1 = s2 := by
-    refine congrArg (s1.setVar (.vec 8 .i64, 0)) ?_
-    have ha : (VExp.var 0 : VExp 8 .i64).eval s1.vars = Vector.ofFn fun j : Fin 8 => boxedAt b (8 * k + j) := get_setVar _ _ _
-    refine (vbin_ofFn (v := .lshr) ha (splat_eval (w := .i64) 1#64 _)).trans (congrArg Vector.ofFn (funext fun j => ?_))
-    exact shr1 _
-  have b2 : Blocks op t.den i cs b k s2 := b1.pass (spare_low (by decide)) _ (by decide)
-  let s3 := s2.setVar (.vec 8 .i64, 1) (Vector.ofFn fun j => t.den (f j))
-  have x3 : (Stmt.vset 8 .i64 1 r).exec inp s2 = s3 :=
-    congrArg (s2.setVar (.vec 8 .i64, 1)) (t.vexp_eval b2.consts (e := .var 0) (get_setVar _ _ _) hr)
-  have b3 : Blocks op t.den i cs b k s3 := b2.pass (spare_low (by decide)) _ (by decide)
-  have : (joinBlock op r).exec inp s = s3.setVar (.vec 8 .i64, 2)
-      (Vector.zipWith op.den (s3.vars.get (.vec 8 .i64, 2)) (s3.vars.get (.vec 8 .i64, 1))) := by
-    show (Stmt.vset 8 .i64 2 _).exec inp ((Stmt.vset 8 .i64 1 r).exec inp ((Stmt.vset ..).exec inp ((Stmt.vload ..).exec inp s))) = _
-    rw [x1, x2, x3]
-    exact congrArg (s3.setVar (.vec 8 .i64, 2)) (op.vexp_eval (.var 2) (.var 1) s3.vars)
-  rw [this]
-  refine b3.keep (spare_low (by decide)) _ ?_
-  have e1 : s3.vars.get (.vec 8 .i64, 1) = Vector.ofFn fun j => t.den (f j) := get_setVar _ _ _
-  refine (congrArg (fun v => op.den (BitVec.ofNat 64 i) (across op v)) (get_setVar _ _ _)).trans ?_
-  refine (congrArg (op.den _) (across_zip (s3.vars.get (.vec 8 .i64, 2)) (s3.vars.get (.vec 8 .i64, 1)))).trans ?_
-  rw [← op.assoc, met_block]
-  exact congr (congrArg op.den b3.sofar) (congrArg (across op) e1)
+theorem every_succ (u : Nat) (F : Nat → BitVec 64) (a : BitVec 64) : every op (u + 1) F a = op.den (every op u F a) (F u) := by
+  rw [every, List.range_succ, List.foldl_append]; rfl
 
-theorem join_blocks {t : Term 64 .word} {cs : List Nat} {r : VExp 8 .i64} (hr : t.vexp 8 cs (w := .i64) (.var 0) = some r) (h0 : inp 0 = b)
-    (hb : b.size < 2 ^ 64) (h : Blocks op t.den i cs b 0 s) :
-    Blocks op t.den i cs b (b.size / 64) ((Stmt.for_ 1 (c64 0) (v64 10) (c64 8) (joinBlock op r)).exec inp s) := by
-  rw [for_exec (hi := v64 10) (l := 0) (n := b.size / 64) (d := 8) rfl (h.v10.trans (by congr 1; omega)) rfl (by omega) (by omega) h.ok]
-  have := loop_inv (f := fun i t => (joinBlock op r).exec inp (t.setVar (.i64, 1) (BitVec.ofNat 64 i))) (d := 8)
-    (Blocks op t.den i cs b) (b.size / 64) 0 s 0 h fun j u hj hu =>
-      joinBlock_inv hr h0 hb (by omega) (hu.pass (spare_word (by decide) (by decide) (by decide)) _ (by decide))
-        ((get_setVar _ _ _).trans (by congr 1; omega))
-  rw [Nat.zero_add] at this
-  exact this.pass (spare_word (by decide) (by decide) (by decide)) _ (by decide)
+theorem every_same {F G : Nat → BitVec 64} {a : BitVec 64} : ∀ u, (∀ j, j < u → F j = G j) → every op u F a = every op u G a
+  | 0, _ => rfl
+  | u + 1, h => by rw [every_succ, every_succ, every_same u fun j hj => h j (Nat.lt_succ_of_lt hj), h u (Nat.lt_succ_self u)]
 
-def swirled (op : Join) (d : Nat) (c : Vector (BitVec 64) 8) : Vector (BitVec 64) 8 :=
+theorem every_unit {F : Nat → BitVec 64} {a : BitVec 64} : ∀ u, (∀ j, j < u → F j = BitVec.ofNat 64 op.unit) → every op u F a = a
+  | 0, _ => rfl
+  | u + 1, h => by rw [every_succ, h u (Nat.lt_succ_self u), op.unit_right, every_unit u fun j hj => h j (Nat.lt_succ_of_lt hj)]
+
+/-- One of the results changes. -/
+theorem every_change {F G : Nat → BitVec 64} {a x : BitVec 64} {m : Nat} (hm : G m = op.den (F m) x) :
+    ∀ u, m < u → (∀ j, j < u → j ≠ m → G j = F j) → every op u G a = op.den (every op u F a) x
+  | u + 1, h, ho => by
+    rw [every_succ, every_succ]
+    by_cases e : m = u
+    · subst e
+      rw [hm, every_same m fun j hj => ho j (by omega) (by omega), op.assoc]
+    · rw [every_change hm u (by omega) fun j hj => ho j (by omega), ho u (by omega) fun h => e h.symm]
+      ac_rfl
+
+/-- Result `j` so far. -/
+abbrev part (op : Acc) (s : St) (j : Nat) : BitVec 64 := across op (s.vars.get (.vec 8 .i64, 1 + j))
+
+/-- After `k` blocks. -/
+structure Blocks (op : Acc) (g : BitVec 64 → BitVec 64) (i : Nat) (cs : List Nat) (b : ByteArray) (u k : Nat) (s : St) : Prop where
+  v3 : s.vars.get (.i64, 3) = BitVec.ofNat 64 i
+  consts : ∀ f : Fin 8 → BitVec 64, VKnown (w := .i64) (hoisted 64 16 cs) f s.vars
+  sofar : every op u (part op s) (BitVec.ofNat 64 i) = met op g i b (8 * k)
+
+theorem vec_ne {i j : Nat} (h : i ≠ j) : ((.vec 8 .i64, i) : Var) ≠ (.vec 8 .i64, j) := fun e => h (congrArg Prod.snd e)
+theorem vec_word {i j : Nat} : ((.i64, i) : Var) ≠ (.vec 8 .i64, j) := fun e => Ty.noConfusion (congrArg Prod.fst e)
+theorem word_vec {i j : Nat} : ((.vec 8 .i64, i) : Var) ≠ (.i64, j) := fun e => Ty.noConfusion (congrArg Prod.fst e)
+
+theorem foldStep_exec {cs : List Nat} {ts : List (Term 64 .word)} {l : Stmt × Table 64} {r : VExp 8 .i64} {u : Nat} (hu : u ≤ 8)
+    (hl : vlets 8 .i64 0 (16 + cs.length) (hoisted 64 16 cs) ts = some l) (hr : t.vexp 8 (w := .i64) l.2 (.var 0) = some r)
+    (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) {j k : Nat} (hj : j < u) (hk : k + j < b.size / 64) (ok : s.ok = true)
+    (h1 : s.vars.get (.i64, 1) = BitVec.ofNat 64 (8 * k)) (h : Blocks op t.den i cs b u (k + j) s) :
+    Same s ((foldStep op l.1 r j).exec inp s) ∧ Blocks op t.den i cs b u (k + j + 1) ((foldStep op l.1 r j).exec inp s) := by
+  let f : Fin 8 → BitVec 64 := fun m => slotAt b (8 * (k + j) + m)
+  let s1 := s.setVar (.vec 8 .i64, 0) (Vector.ofFn f)
+  have x1 : (Stmt.vload 8 .i64 0 (.inp 0) (spot j)).exec inp s = s1 := vload_exec h0 (spot_eval h1) (by omega) (by omega) ok
+  have low : ∀ p ∈ hoisted 64 16 cs, 16 ≤ p.2 ∧ p.2 < 16 + cs.length := fun p hp => hoisted_range hp
+  have c1 : VKnown (w := .i64) (hoisted 64 16 cs) f s1.vars := (h.consts f).keep fun p hp =>
+    get_setVar_ne _ _ (vec_ne (by have := low p hp; omega))
+  obtain ⟨a, kn⟩ := vlets_exec (inp := inp) (w := .i64) ts _ _ s1 l hl (by omega) (fun p hp => (low p hp).2) (get_setVar _ _ _) c1
+  let s2 := l.1.exec inp s1
+  have g0 : s2.vars.get (.vec 8 .i64, 0) = Vector.ofFn f := (a.low (by omega)).trans (get_setVar _ _ _)
+  have er : r.eval s2.vars = Vector.ofFn fun m => t.den (f m) := t.vexp_eval kn (e := .var 0) g0 hr
+  have old : ∀ m, m < 16 → m ≠ 0 → s2.vars.get (.vec 8 .i64, m) = s.vars.get (.vec 8 .i64, m) := fun m hm h =>
+    (a.low (by omega)).trans (get_setVar_ne _ _ (vec_ne h))
+  let v := Vector.zipWith op.den (s2.vars.get (.vec 8 .i64, 1 + j)) (Vector.ofFn fun m => t.den (f m))
+  have x : (foldStep op l.1 r j).exec inp s = s2.setVar (.vec 8 .i64, 1 + j) v := by
+    show (Stmt.vset 8 .i64 (1 + j) _).exec inp (l.1.exec inp ((Stmt.vload ..).exec inp s)) = _
+    rw [x1]
+    refine congrArg (s2.setVar (.vec 8 .i64, 1 + j)) ((op.vexp_eval _ _ _).trans ?_)
+    exact congrArg (Vector.zipWith op.den _) er
+  rw [x]
+  refine ⟨((Same.vec s _).trans a.same_vec).trans (Same.vec s2 _), (get_setVar_ne _ _ vec_word).trans ((a.other fun e => Ty.noConfusion e).trans
+    ((get_setVar_ne _ _ vec_word).trans h.v3)), fun f p hp => ?_, ?_⟩
+  · have := low p hp
+    exact (get_setVar_ne _ _ (vec_ne (by omega))).trans ((a.low (by omega)).trans ((get_setVar_ne _ _ (vec_ne (by omega))).trans (h.consts f p hp)))
+  · rw [met_block, ← h.sofar]
+    refine every_change (F := part op s) (m := j) ?_ u hj fun m hm hm' => ?_
+    · refine (congrArg (across op) (get_setVar _ _ _)).trans ((across_zip _ _).trans ?_)
+      exact congrArg (fun v => op.den (across op v) _) (old _ (by omega) (by omega))
+    · exact congrArg (across op) ((get_setVar_ne _ _ (vec_ne (by omega))).trans (old _ (by omega) (by omega)))
+
+/-! ### All results in one -/
+
+def swirled (op : Acc) (d : Nat) (c : Vector (BitVec 64) 8) : Vector (BitVec 64) 8 :=
   Vector.zipWith op.den c
     (Vector.ofFn fun i => (c ++ c).toArray.getD (maskAt ((List.range 8).map fun i => (i + d) % 8) 8 i) 0)
 
@@ -307,100 +315,149 @@ theorem swirl_across (v : Vector (BitVec 64) 8) :
   rw [g]
   simp only [swirled_get, Nat.reduceAdd, Nat.reduceMod, across]
 
-theorem swirl_exec {d : Nat} {c : Vector (BitVec 64) 8} (h : s.vars.get (.vec 8 .i64, 2) = c) :
-    (swirl op d).exec inp s = s.setVar (.vec 8 .i64, 2) (swirled op d c) := by
+theorem swirl_exec {d : Nat} {c : Vector (BitVec 64) 8} (h : s.vars.get (.vec 8 .i64, 1) = c) :
+    (swirl op d).exec inp s = s.setVar (.vec 8 .i64, 1) (swirled op d c) := by
   rw [← h]
-  exact congrArg (s.setVar (.vec 8 .i64, 2)) (op.vexp_eval _ _ s.vars)
+  exact congrArg (s.setVar (.vec 8 .i64, 1)) (op.vexp_eval _ _ s.vars)
 
-theorem join_fast {name : String} {t : Term 64 .word} {cs : List Nat} {k : K} (he : ∀ env : Env, e.eval env = t.den (env.get (.i64, 4)))
-    (hk : joinFast name op t e i cs = some k) (hb : b.size < 2 ^ 64) :
+/-- The results 1, …, `n` go into result 0. -/
+theorem merge_exec {a : BitVec 64} (n : Nat) (s : St) :
+    let s' := (rounds (fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))) n).exec inp s
+    Same s s' ∧ s'.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ op.den a (part op s' 0) = every op (n + 1) (part op s) a := by
+  have := rounds_inv (inp := inp) (step := fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j))))
+    (fun m t => Same s t ∧ t.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ op.den a (part op t 0) = every op (m + 1) (part op s) a ∧
+      ∀ j, 1 < j → t.vars.get (.vec 8 .i64, j) = s.vars.get (.vec 8 .i64, j)) n s
+    ⟨.refl, rfl, rfl, fun _ _ => rfl⟩ fun j t _ ⟨h1, h2, h3, h4⟩ => by
+      have x : (Stmt.vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))).exec inp t =
+          t.setVar (.vec 8 .i64, 1) (Vector.zipWith op.den (t.vars.get (.vec 8 .i64, 1)) (t.vars.get (.vec 8 .i64, 2 + j))) :=
+        congrArg (t.setVar (.vec 8 .i64, 1)) (op.vexp_eval _ _ _)
+      rw [x]
+      refine ⟨h1.trans (Same.vec t _), (get_setVar_ne _ _ vec_word).trans h2, ?_, fun m hm => (get_setVar_ne _ _ (vec_ne (by omega))).trans (h4 m hm)⟩
+      rw [every_succ, ← h3, op.assoc]
+      refine congrArg (op.den a) ((congrArg (across op) (get_setVar _ _ _)).trans ((across_zip _ _).trans ?_))
+      refine congrArg (op.den _) (congrArg (across op) ((h4 _ (by omega)).trans ?_))
+      rw [show 1 + (j + 1) = 2 + j by omega]
+  exact ⟨this.1, this.2.1, this.2.2.1⟩
+
+theorem units_exec (n : Nat) (s : St) :
+    let s' := (rounds (fun j => .vset 8 .i64 (1 + j) (.splat (.lit (BitVec.ofNat 64 op.unit)))) n).exec inp s
+    Same s s' ∧ s'.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ (∀ j, j < n → part op s' j = BitVec.ofNat 64 op.unit) ∧
+      ∀ j, n < j → s'.vars.get (.vec 8 .i64, j) = s.vars.get (.vec 8 .i64, j) :=
+  rounds_inv (inp := inp) (fun m t => Same s t ∧ t.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ (∀ j, j < m → part op t j = BitVec.ofNat 64 op.unit) ∧
+      ∀ j, m < j → t.vars.get (.vec 8 .i64, j) = s.vars.get (.vec 8 .i64, j)) n s
+    ⟨.refl, rfl, fun _ h => absurd h (Nat.not_lt_zero _), fun _ _ => rfl⟩ fun m t _ ⟨h1, h2, h3, h4⟩ =>
+      ⟨h1.trans (Same.vec t _), (get_setVar_ne _ _ vec_word).trans h2, fun j hj => by
+        by_cases e : j = m
+        · subst e; exact (congrArg (across op) (get_setVar _ _ _)).trans across_unit
+        · exact (congrArg (across op) (get_setVar_ne _ _ (vec_ne (by omega)))).trans (h3 j (by omega)),
+        fun j hj => (get_setVar_ne _ _ (vec_ne (by omega))).trans (h4 j (by omega))⟩
+
+/-- The statements before the loops. -/
+theorem open_exec {cs : List Nat} (u : Nat) (hu : u ≤ 8) (h3 : s.vars.get (.i64, 3) = BitVec.ofNat 64 i) :
+    let s' := (rounds (fun j => .vset 8 .i64 (1 + j) (.splat (.lit (BitVec.ofNat 64 op.unit)))) u).exec inp ((hoist 8 .i64 16 cs).exec inp s)
+    Same s s' ∧ Blocks op g i cs b u 0 s' := by
+  obtain ⟨h, c⟩ := hoist_exec (inp := inp) (n := 8) (w := .i64) cs 16 s
+  obtain ⟨h4, w4, p4, o4⟩ := units_exec (op := op) (inp := inp) u ((hoist 8 .i64 16 cs).exec inp s)
+  refine ⟨h.same_vec.trans h4, w4.trans ((h.other fun e => Ty.noConfusion e).trans h3), fun f p hp => ?_, every_unit u p4⟩
+  exact (o4 _ (by have := hoisted_range (n := 64) hp; omega)).trans (c f p hp)
+
+/-- The lanes of result 0 go into the result. -/
+theorem close_exec {a : BitVec 64} (h3 : s.vars.get (.i64, 3) = a) :
+    let s' := (set 3 (op.exp (v64 3) (v64 5))).exec inp ((Stmt.lane 8 .i64 5 (.var 1) 0).exec inp
+      ((swirl op 1).exec inp ((swirl op 2).exec inp ((swirl op 4).exec inp s))))
+    Same s s' ∧ s'.vars.get (.i64, 3) = op.den a (part op s 0) := by
+  let v : Vector (BitVec 64) 8 := s.vars.get (.vec 8 .i64, 1)
+  let s1 := s.setVar (.vec 8 .i64, 1) (swirled op 4 v)
+  have x1 : (swirl op 4).exec inp s = s1 := swirl_exec rfl
+  let s2 := s1.setVar (.vec 8 .i64, 1) (swirled op 2 (swirled op 4 v))
+  have x2 : (swirl op 2).exec inp s1 = s2 := swirl_exec (get_setVar _ _ _)
+  let s3 := s2.setVar (.vec 8 .i64, 1) (swirled op 1 (swirled op 2 (swirled op 4 v)))
+  have x3 : (swirl op 1).exec inp s2 = s3 := swirl_exec (get_setVar _ _ _)
+  let s4 := s3.setVar (.i64, 5) (across op v)
+  have x4 : (Stmt.lane 8 .i64 5 (.var 1) 0).exec inp s3 = s4 := by
+    refine congrArg (s3.setVar (.i64, 5)) ?_
+    have g : s3.vars.get (.vec 8 .i64, 1) = swirled op 1 (swirled op 2 (swirled op 4 v)) := get_setVar _ _ _
+    exact (congrArg (fun v : Vector (BitVec 64) 8 => v.toArray.getD 0 0) g).trans (swirl_across v)
+  let s5 := s4.setVar (.i64, 3) (op.den a (across op v))
+  have x5 : (set 3 (op.exp (v64 3) (v64 5))).exec inp s4 = s5 := by
+    refine congrArg (s4.setVar (.i64, 3)) ((op.exp_eval _ _ _).trans ?_)
+    have g : s4.vars.get (.i64, 3) = a := (get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ vec_word).trans
+      ((get_setVar_ne _ _ vec_word).trans ((get_setVar_ne _ _ vec_word).trans h3)))
+    exact congr (congrArg op.den g) (get_setVar _ _ _)
+  rw [x1, x2, x3, x4, x5]
+  exact ⟨(((Same.vec s _).trans (Same.vec _ _)).trans (Same.vec _ _)).trans ((Same.word s3 _ (by decide)).trans (Same.word _ _ (by decide))),
+    get_setVar _ _ _⟩
+
+theorem Blocks.still {cs : List Nat} {u : Nat} : Still (Blocks op g i cs b u) := fun _ _ _ h =>
+  ⟨(get_setVar_ne _ _ (by decide)).trans h.v3, fun f p hp => (get_setVar_ne _ _ word_vec).trans (h.consts f p hp),
+    (every_same u fun _ _ => congrArg (across op) (get_setVar_ne _ _ word_vec)).trans h.sofar⟩
+
+/-- All statements between `ends` and the loop over the slots. -/
+theorem blocks_exec {e : Nat} (he : 2 ^ e ≤ 8) {cs : List Nat} {ts : List (Term 64 .word)} {l : Stmt × Table 64} {r : VExp 8 .i64}
+    (hl : vlets 8 .i64 0 (16 + cs.length) (hoisted 64 16 cs) ts = some l) (hr : t.vexp 8 (w := .i64) l.2 (.var 0) = some r)
+    (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) (a : Marks b e s) (h3 : s.vars.get (.i64, 3) = BitVec.ofNat 64 i) (S1 S2 S3 S4 : St)
+    (e1 : S1 = (rounds (fun j => .vset 8 .i64 (1 + j) (.splat (.lit (BitVec.ofNat 64 op.unit)))) (2 ^ e)).exec inp ((hoist 8 .i64 16 cs).exec inp s))
+    (e2 : S2 = (blocksLoop e (foldStep op l.1 r)).exec inp S1)
+    (e3 : S3 = (rounds (fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))) (2 ^ e - 1)).exec inp S2)
+    (e4 : S4 = (set 3 (op.exp (v64 3) (v64 5))).exec inp ((Stmt.lane 8 .i64 5 (.var 1) 0).exec inp
+      ((swirl op 1).exec inp ((swirl op 2).exec inp ((swirl op 4).exec inp S3))))) :
+    S4.ok = true ∧ (∀ j, 9 ≤ j → j ≤ 11 → S4.vars.get (.i64, j) = s.vars.get (.i64, j)) ∧
+      S4.vars.get (.i64, 3) = met op t.den i b (8 * (b.size / 64)) := by
+  obtain ⟨h1, b1⟩ := open_exec (op := op) (g := t.den) (b := b) (inp := inp) (cs := cs) (2 ^ e) he h3
+  rw [← e1] at h1 b1
+  have a1 := a.same h1
+  obtain ⟨h2, b2⟩ := over_blocks (inp := inp) (step := foldStep op l.1 r) he (by omega) a1.ok a1.v9 a1.v10 Blocks.still
+    b1 fun j k t hj hk ok h1 h => foldStep_exec he hl hr h0 hb hj hk ok h1 h
+  rw [← e2] at h2 b2
+  obtain ⟨h3, w3, p3⟩ := merge_exec (op := op) (inp := inp) (a := BitVec.ofNat 64 i) (2 ^ e - 1) S2
+  rw [← e3] at h3 w3 p3
+  rw [Nat.sub_add_cancel (Nat.two_pow_pos e), b2.sofar] at p3
+  obtain ⟨h4, w4⟩ := close_exec (op := op) (inp := inp) (w3.trans b2.v3)
+  rw [← e4] at h4 w4
+  have all := h3.trans h4
+  exact ⟨all.ok.trans h2.ok, fun j h h' => (all.vars j (.inr ⟨h, h'⟩)).trans ((h2.vars j h h').trans (h1.vars j (.inr ⟨h, h'⟩))), w4.trans p3⟩
+
+theorem fold_fast {name : String} {h : Shape} {k : K} (hk : foldFast name op t i h = some k) (hb : b.size < 2 ^ 64) :
     k.params = [.bytes] ∧ k.out = .word .i64 (v64 3) ∧ k.inBounds [.bytes b] = true ∧
       k.denote [.bytes b] = .word .i64 (met op t.den i b (b.size / 8)) := by
-  simp only [joinFast, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hk
-  obtain ⟨r, hr, rfl⟩ := hk
+  unfold foldFast at hk
+  split at hk
+  case isFalse => cases hk
+  rename_i he
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hk
+  obtain ⟨l, hl, r, hr, rfl⟩ := hk
   refine ⟨rfl, rfl, ?_⟩
   let inp := inputBuf [.bytes b]
-  let s0 : St := { vars := [⟨(.i64, 0), BitVec.ofNat 64 b.size⟩] }
-  let s1 := (set 3 (c64 i)).exec inp s0
-  let s2 := (set 10 (.bin .shl (lshr (v64 0) 6) (c64 3))).exec inp s1
-  have g10 : s2.vars.get (.i64, 10) = BitVec.ofNat 64 (8 * (b.size / 64)) := by
-    refine (get_setVar _ _ _).trans ?_
-    show (BitVec.ofNat 64 b.size >>> 6) <<< 3 = _
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow]
-    omega
-  obtain ⟨h1, _, h3, h4⟩ := hoist_exec (inp := inp) (n := 8) (w := .i64) cs first s2
-  let s3 := (hoist 8 .i64 first cs).exec inp s2
-  have old : ∀ j, s3.vars.get (.i64, j) = s2.vars.get (.i64, j) := fun j => h3 _ fun _ e => Ty.noConfusion (congrArg Prod.fst e)
-  let s4 := (Stmt.vset 8 .i64 2 (.splat (.lit (BitVec.ofNat 64 (op.unit 64))))).exec inp s3
-  have b4 : Blocks op t.den i cs b 0 s4 := by
-    refine ⟨h1, ?_, ?_, ?_, fun j u hu => ?_, ?_⟩
-    · exact (get_setVar_ne _ _ (by decide)).trans (old 0)
-    · exact (get_setVar_ne _ _ (by decide)).trans (old 3)
-    · exact (get_setVar_ne _ _ (by decide)).trans ((old 10).trans g10)
-    · exact (get_setVar_ne _ _ ((spare_low (by decide)).consts j).symm).trans (h4 j u hu)
-    · have g2 : s4.vars.get (.vec 8 .i64, 2) = Vector.ofFn fun _ => BitVec.ofNat 64 (op.unit 64) := (get_setVar _ _ _).trans (splat_eval _ _)
-      exact (congrArg (op.den _) ((congrArg (across op) g2).trans across_unit)).trans (op.unit_right _)
-  let s5 := (Stmt.for_ 1 (c64 0) (v64 10) (c64 8) (joinBlock op r)).exec inp s4
-  have b5 : Blocks op t.den i cs b (b.size / 64) s5 := join_blocks hr rfl hb b4
-  let v := s5.vars.get (.vec 8 .i64, 2)
-  let s6 := ((s5.setVar (.vec 8 .i64, 2) (swirled op 4 v)).setVar (.vec 8 .i64, 2) (swirled op 2 (swirled op 4 v))).setVar (.vec 8 .i64, 2)
-    (swirled op 1 (swirled op 2 (swirled op 4 v)))
-  have x6 : (swirl op 1).exec inp ((swirl op 2).exec inp ((swirl op 4).exec inp s5)) = s6 := by
-    have a := swirl_exec (inp := inp) (op := op) (d := 4) (s := s5) (c := v) rfl
-    have b := swirl_exec (inp := inp) (op := op) (d := 2) (s := s5.setVar (.vec 8 .i64, 2) (swirled op 4 v)) (get_setVar _ _ _)
-    have c := swirl_exec (inp := inp) (op := op) (d := 1)
-      (s := (s5.setVar (.vec 8 .i64, 2) (swirled op 4 v)).setVar (.vec 8 .i64, 2) (swirled op 2 (swirled op 4 v))) (get_setVar _ _ _)
-    exact (congrArg (fun t => (swirl op 1).exec inp ((swirl op 2).exec inp t)) a).trans ((congrArg ((swirl op 1).exec inp) b).trans c)
-  have same : ∀ j, s6.vars.get (.i64, j) = s5.vars.get (.i64, j) := fun j =>
-    have ne : ((.i64, j) : Var) ≠ (.vec 8 .i64, 2) := fun e => Ty.noConfusion (congrArg Prod.fst e)
-    (get_setVar_ne _ _ ne).trans ((get_setVar_ne _ _ ne).trans (get_setVar_ne _ _ ne))
-  let s7 := (Stmt.lane 8 .i64 5 (.var 2) 0).exec inp s6
-  have e7 : s7 = s6.setVar (.i64, 5) (across op v) := by
-    refine congrArg (s6.setVar (.i64, 5)) ?_
-    have g2 : s6.vars.get (.vec 8 .i64, 2) = swirled op 1 (swirled op 2 (swirled op 4 v)) := get_setVar _ _ _
-    exact (congrArg (fun v : Vector (BitVec 64) 8 => v.toArray.getD 0 0) g2).trans (swirl_across v)
-  let s8 := (set 3 (op.exp (v64 3) (v64 5))).exec inp s7
-  have e8 : s8 = s7.setVar (.i64, 3) (met op t.den i b (8 * (b.size / 64))) := by
-    refine congrArg (s7.setVar (.i64, 3)) ?_
-    rw [op.exp_eval]
-    have g3 : s7.vars.get (.i64, 3) = BitVec.ofNat 64 i :=
-      (congrArg (fun t : St => t.vars.get (.i64, 3)) e7).trans ((get_setVar_ne _ _ (by decide)).trans ((same 3).trans b5.v3))
-    have g5 : s7.vars.get (.i64, 5) = across op v := (congrArg (fun t : St => t.vars.get (.i64, 5)) e7).trans (get_setVar _ _ _)
-    exact (congr (congrArg op.den g3) g5).trans b5.sofar
-  have g8 : ∀ j, j ≠ 3 → j ≠ 5 → s8.vars.get (.i64, j) = s5.vars.get (.i64, j) := fun j h3 h5 =>
-    (congrArg (fun t : St => t.vars.get (.i64, j)) e8).trans ((get_setVar_ne _ _ (fun e => h3 (congrArg Prod.snd e))).trans
-      ((congrArg (fun t : St => t.vars.get (.i64, j)) e7).trans ((get_setVar_ne _ _ (fun e => h5 (congrArg Prod.snd e))).trans (same j))))
-  have m8 : Met op t.den i b (8 * (b.size / 64)) s8 := by
-    refine ⟨?_, (g8 0 (by decide) (by decide)).trans b5.v0, ?_⟩
-    · rw [e8, e7]; exact b5.ok
-    · rw [e8]; exact get_setVar _ _ _
-  have last := join_words (e := e) (b := b) he (inp := inp) rfl hb (lo := v64 10) (by omega) ((g8 10 (by decide) (by decide)).trans b5.v10) m8
-  refine run_word (u := (Stmt.for_ 1 (v64 10) (lshr (v64 0) 3) (c64 1) (joinBody op e)).exec inp s8) rfl ?_ ⟨last.ok, last.v3⟩
-  show (Stmt.for_ ..).exec inp ((set 3 _).exec inp ((Stmt.lane ..).exec inp ((swirl op 1).exec inp ((swirl op 2).exec inp ((swirl op 4).exec inp s5))))) = _
-  rw [x6]
+  obtain ⟨a, _, _⟩ := ends_exec (inp := inp) (s := begin1 b) (e := h.e) he hb rfl rfl
+  have a2 := a.same (Same.word _ (BitVec.ofNat 64 i) (i := 3) (by decide))
+  obtain ⟨ok, vars, h3⟩ := blocks_exec (op := op) (i := i) (b := b) (inp := inp) he hl hr rfl hb a2 (get_setVar _ _ _) _ _ _ _ rfl rfl rfl rfl
+  exact run_word rfl rfl (fold_slots (op := op) (i := i) (t := t) (inp := inp) (b := b) h.words rfl hb (lo := v64 10) (k := 8 * (b.size / 64))
+    (by omega) ok ((vars 11 (by omega) (by omega)).trans a2.v11) ((vars 10 (by omega) (by omega)).trans a2.v10) h3)
 
 /-! ## The plan and its rule -/
 
-/-- The plan for `joined op g i` with elements of `n` bits, with the constants `cs` in registers. -/
-def joinPlan (name : String) (n : Nat) (op : Join) (g : Term 64 .word) (i : Nat) (cs : List Nat) : Plan where
+/-- The plan for the fold with `op`, the body `g` and the start `i`, over elements of `n` bits, with the choices of `h`. The
+caller passes the address of the array object; the slots begin 24 bytes behind it. -/
+def foldPlan (name : String) (n : Nat) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Plan where
   name := name
   guard := []
-  base := joinK name op (foldExp n g) i
+  base := foldK name op (foldTerm n g) i h.words
   needs := if shortBody n g then [.sse2, .cmov] else [.sse2, .cmov, .avx512f, .avx512dq]
-  fast := (joinFast name op (foldTerm n g) (foldExp n g) i cs).map fun k => (k, [.sse2, .cmov, .avx512f, .avx512dq])
+  fast := (foldFast name op (foldTerm n g) i h).map fun k => (k, [.sse2, .cmov, .avx512f, .avx512dq])
+  moves := [(0, 24)]
 
-def joinRule (name : String) (n : Nat) (op : Join) (g : Term 64 .word) (i : Nat) (cs : List Nat) : Rule where
-  toPlan := joinPlan name n op g i cs
-  bounds h _ := by
-    obtain ⟨b, rfl, hb⟩ := typed_bytes h
-    exact (join_base (g := (foldTerm n g).den) (foldExp_eval n g) hb).1
+def foldRule (name : String) (n : Nat) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Rule where
+  toPlan := foldPlan name n op g i h
+  post xs r := ∃ b, xs = [.bytes b] ∧ r = .word .i64 (met op (foldTerm n g).den i b (b.size / 8))
+  meets ht _ := by
+    obtain ⟨b, rfl, hb⟩ := typed_bytes ht
+    exact ⟨(fold_base _ hb).1, ⟨b, rfl, (fold_base _ hb).2⟩, nofun⟩
   same k fs hk := by
     obtain ⟨k', hk', e⟩ := Option.map_eq_some_iff.mp hk
     cases e
-    have := fun {b} => join_fast (b := b) (t := foldTerm n g) (foldExp_eval n g) hk'
-    refine ⟨(this (b := .empty) (by decide)).1, (this (b := .empty) (by decide)).2.1, fun h _ => ?_⟩
-    obtain ⟨b, rfl, hb⟩ := typed_bytes h
-    exact ⟨(this hb).2.2.1, (this hb).2.2.2.trans (join_base (g := (foldTerm n g).den) (foldExp_eval n g) hb).2.symm⟩
+    have := fun {b} => fold_fast (b := b) hk'
+    refine ⟨(this (b := .empty) (by decide)).1, (this (b := .empty) (by decide)).2.1, fun ht _ => ?_⟩
+    obtain ⟨b, rfl, hb⟩ := typed_bytes ht
+    exact ⟨(this hb).2.2.1, ⟨b, rfl, (this hb).2.2.2⟩, nofun⟩
 
 end Entry
