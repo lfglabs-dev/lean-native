@@ -66,12 +66,16 @@ def minItems (W : Nat) : Nat := if W ≤ 4 then 131072 else 1048576
     Adler-32 was faster than every sequential one (`verification/par-bytes/bench.py --small`). -/
 def minBytes (W : Nat) : Nat := if W ≤ 4 then 65536 else if W ≤ 8 then 131072 else 262144
 
+/-- The same for a reduction of words over bytes. Its loop is vectorised and takes about 0.1 ns a byte, a twentieth of
+    Adler-32, so a start costs as much as a megabyte. -/
+def minRedBytes : Nat := 4194304
+
 def minOf (p : ThreadRules.Plan) (W : Nat) : Nat :=
-  match p with | .sum .. => minItems W | .fold _ => minBytes W
+  match p with | .sum .. => minItems W | .fold F => if F.red?.isSome then minRedBytes else minBytes W
 
 /-- What a parallel build adds to its cache keys: declaration entries and the stage-4 receipt. -/
 def cacheTag (W : Nat) : String :=
-  s!"\npar={ThreadRules.interfaceVersion}\nworkers={W}\nmin_n={minItems W}\nmin_bytes={minBytes W}"
+  s!"\npar={ThreadRules.interfaceVersion}\nworkers={W}\nmin_n={minItems W}\nmin_bytes={minBytes W}\nmin_red_bytes={minRedBytes}"
 
 /-- `--zero` keeps coreutils from marking a path that contains a backslash or a newline. -/
 def sha256Of (path : String) : IO String := do
