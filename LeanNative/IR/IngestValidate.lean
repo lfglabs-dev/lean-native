@@ -423,7 +423,10 @@ def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {lib}: {out.stderr}"
   let archives ← if osx then pure [] else
     [libDir / "lean" / "libleanrt.a", libDir / "libgmp.a", libDir / "libuv.a", libDir / "libssl.a",
-      libDir / "libcrypto.a"].filterM (·.pathExists)
+      libDir / "libcrypto.a"].filterM fun a => do
+        -- Only a file that is not there is skipped; `pathExists` would skip one that cannot be read.
+        try discard a.metadata; return true
+        catch | .noFileOrDirectory .. => return false | e => throw e
   let static ← archives.mapM fun a => do
     let o ← IO.Process.output { cmd := "nm", args := #["-g", "--defined-only", a.toString] }
     unless o.exitCode == 0 && !o.stdout.isEmpty do
