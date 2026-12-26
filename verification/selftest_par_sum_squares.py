@@ -32,7 +32,7 @@ typedef struct { uint64_t hdr, tid, res; } cell_t;
 
 uint64_t l_sumSquares__seq(uint64_t n) {
   uint64_t acc = PROGRAM == 1 ? 1 : 0, len = PROGRAM == 3 ? n + 1 : n;
-  for (uint64_t i = 0; i < len; i++) acc = PROGRAM == 2 ? acc - i : acc + i * i;
+  for (uint64_t i = 0; i < len; i++) acc = PROGRAM == 2 ? i - acc : acc + i * i;
   return acc;
 }
 
@@ -181,14 +181,14 @@ if w_flags:
     if combo and not (BUG == "combo-at-W1" and W == 1): die()
 opt = opts[0] if opts else "-O3"
 text = src.read_text()
-program = 1 if ") 1\n" in text else 2 if "acc - x" in text else 3 if "n.toNat + 1" in text else 0
+program = 1 if ") 1\n" in text else 2 if "x - acc" in text else 3 if "n.toNat + 1" in text else 0
 lean = "".join(p.read_text() for p in sorted((tree / "LeanNative").rglob("*.lean")))
 startup = text.startswith(("initialize", "@[init]"))
 names = re.findall(r"^def (\w+Squares) ", text, re.M)
 refused = None
 if W > 1:
     if startup and BUG != "startup-ignored": refused = "install" if BUG == "startup-reason" else "startup"
-    elif program: refused = "lowerPar" if BUG == "variant-reason" else "recognition"
+    elif program: refused = "lowerPar" if BUG == "variant-reason" else "join" if program == 2 else "recognition"
     elif "Module := none" in lean: refused = "install"
     elif "parOkReal_" in lean or "parOk (x : Nat) : Bool := false" in lean: refused = "parOk"
     elif "threadsOk (x : Nat) : Bool := false" in lean: refused = "threadsOk"
