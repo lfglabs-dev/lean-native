@@ -702,6 +702,21 @@ def checkStatement (base : Kernel.Environment) (u : User) (fn thm : Name) : G K 
   unless k.wf do refuse "WF" "K.wf k is false"
   return k
 
+/-- The other form, `fn = s`, for a definition `s` of one of the modules `homes`. The caller gets `s` and decides about it. Every
+constant that `s` depends on is in the base or in `homes`. The caller chooses `homes` and writes digests that it knows for them into
+the table. -/
+def checkEquation (homes : List Name) (base : Kernel.Environment) (u : User) (fn thm : Name) : G Name := do
+  let some (.thmInfo t) := u.consts[thm]? <|> base.find? thm | refuse "SHAPE" s!"{thm} is no theorem"
+  let some s := (match t.type with
+    | .app (.app (.app (.const ``Eq [_]) _) (.const f [])) (.const s []) => if f == fn then some s else none
+    | _ => none) | refuse "SHAPE" s!"{thm} is not of the form {fn} = s, with a constant s"
+  let atHome (n : Name) := u.home[n]?.any homes.contains
+  unless u.consts[s]? matches some (.defnInfo _) && atHome s do refuse "SHAPE" s!"{s} is no definition of the caller's modules"
+  let used := (closure (fun n => u.consts[n]? <|> base.find? n) s).1.toArray.map (·.1)
+  if let some n := least (used.filter fun n => (base.find? n).isNone && !atHome n) then
+    refuse "SHAPE" s!"{s} depends on {n}, which no module of the caller defines"
+  return s
+
 /-! ## Step 6: attributes -/
 
 /-- Constants whose compiled code a module replaces, with the attribute that does it. The names of the
@@ -735,9 +750,9 @@ unsafe def checkAttributes (memo : IO.Ref Memo) (base : Kernel.Environment) (u :
 
 /-! ## All steps -/
 
-/-- What the route binds together: the kernel of the accepted equation, and the names a C symbol could collide with. -/
-structure Accepted where
-  k : K
+/-- What the route binds together: what step 5 gives, and the names a C symbol could collide with. -/
+structure AcceptedOf (α : Type) where
+  k : α
   /-- The type of the theorem, as it was read. -/
   statement : Expr
   /-- Constants of the table and the base, with those only the code generator knows. -/
@@ -746,6 +761,9 @@ structure Accepted where
   cNames : Array (String × Name)
   /-- Constants of the table whose `@[extern]` is not a plain C name. -/
   patterns : Array Name
+
+/-- `k` is the kernel of the accepted equation. -/
+abbrev Accepted := AcceptedOf K
 
 /-- `@[export]` and `@[extern]` of one module. -/
 unsafe def claims (d : ModuleData) : R (Array (String × Name) × Array Name) := do
@@ -765,7 +783,9 @@ unsafe def claims (d : ModuleData) : R (Array (String × Name) × Array Name) :=
           | _ => patterns := patterns.push (← reName n)
   return (cNames, patterns)
 
-unsafe def check (a : Args) (dir : System.FilePath) : G Accepted := do
+/-- `statementOf` is step 5; the other steps do not depend on it. -/
+unsafe def check (statementOf : Kernel.Environment → User → (fn thm : Name) → G α) (a : Args) (dir : System.FilePath) :
+    G (AcceptedOf α) := do
   let fn ← constName "--fn" a.fn
   let thm ← constName "--thm" a.thm
   let memo ← IO.mkRef {}
@@ -788,7 +808,7 @@ unsafe def check (a : Args) (dir : System.FilePath) : G Accepted := do
   let u ← rebuildAll memo base mods
   checkConstants base u fn thm
   replayUser base u
-  let k ← checkStatement base u fn thm
+  let k ← statementOf base u fn thm
   checkAttributes memo base u mods fn
   let some statement := (u.consts[thm]? <|> base.find? thm).map (·.type) | internal "the theorem is gone"
   let mut names := base.header.moduleData.flatMap fun d => d.constNames ++ d.extraConstNames
@@ -803,17 +823,27 @@ unsafe def check (a : Args) (dir : System.FilePath) : G Accepted := do
     names := names ++ (← rebuild "IMPORT" s!"{m.mod}" memo ((m.data.constNames ++ m.data.extraConstNames).mapM fun n => reName n))
   return { k, statement, names, cNames, patterns }
 
-unsafe def acceptUnsafe (a : Args) (dir : System.FilePath) : IO (Except String Accepted) := do
+unsafe def answer (check : G α) : IO (Except String α) := do
   -- Without it a panic goes on with a default value (A3.6).
   unless (← IO.getEnv "LEAN_ABORT_ON_PANIC") == some "1" do return .error "USAGE LEAN_ABORT_ON_PANIC is not 1"
-  match ← (check a dir).run with
+  match ← check.run with
   | .ok r => return .ok r
   | .error (.refused code detail) => return .error s!"{code} {oneLine detail}"
   | .error (.usage msg) => return .error s!"USAGE {oneLine msg}"
 
+unsafe def acceptUnsafe (a : Args) (dir : System.FilePath) : IO (Except String Accepted) :=
+  answer (check checkStatement a dir)
+
 /-- Runs the gate on the files `a` names, with private copies in `dir`. An exception is no acceptance either. -/
 @[implemented_by acceptUnsafe]
 opaque accept (a : Args) (dir : System.FilePath) : IO (Except String Accepted)
+
+unsafe def acceptEquationUnsafe (homes : List Name) (a : Args) (dir : System.FilePath) : IO (Except String (AcceptedOf Name)) :=
+  answer (check (checkEquation homes) a dir)
+
+/-- The same for a theorem `fn = s`; see `checkEquation`. -/
+@[implemented_by acceptEquationUnsafe]
+opaque acceptEquation (homes : List Name) (a : Args) (dir : System.FilePath) : IO (Except String (AcceptedOf Name))
 
 /-! ## The program around the function
 
@@ -842,7 +872,7 @@ def followsStock (fs : List String) : CoreM (List String) := do
 
 /-- The C names that stand for `fn` and for nothing else. `callsOnly` and `install` look at the module itself. Symbols of
     declarations start with `l_`; no function of the runtime or of the thread pool does (`Tests/KernelRouteTests`). -/
-def nameRefusal (a : Accepted) (fn : Name) (f : String) (m : LNIR0.Module) : Option String :=
+def nameRefusal {α : Type} (a : AcceptedOf α) (fn : Name) (f : String) (m : LNIR0.Module) : Option String :=
   if !f.startsWith "l_" || fn == `main || fn.components.any (·.toString.startsWith "_") then some "name: reserved"
   else if a.names.any fun n => n != fn && LCNFIngest.mangleDeclName "" n == f then some "name: two constants with this symbol"
   else if !a.patterns.isEmpty then some "name: an extern with a C pattern"
