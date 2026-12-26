@@ -26,6 +26,7 @@ def most (k : Nat) : {j : Kind} → Term 64 j → Nat
     | .add, u, v => if u + v < 2 ^ 64 then u + v else 2 ^ 64 - 1
     | .mul, u, v => if u * v < 2 ^ 64 then u * v else 2 ^ 64 - 1
     | .and, u, v => min u v
+    | .or, u, v | .xor, u, v => 2 ^ (Nat.log2 (max u v) + 1) - 1
     | .div, u, _ | .mod, u, _ | .shr, u, _ => u
     | _, _, _ => 2 ^ 64 - 1
   | _, .ite _ a b => max (a.most k) (b.most k)
@@ -51,7 +52,14 @@ theorem most_low {k : Nat} {x : BitVec 64} (hx : x.toNat ≤ k) {j : Kind} (t : 
     show (op.den (a.den x) (b.den x)).toNat ≤ _
     unfold most
     cases op with
-    | sub | or | xor | shl => simp only; omega
+    | sub | shl => simp only; omega
+    | or | xor =>
+      have ha := Nat.lt_of_le_of_lt (Nat.le_trans ha (Nat.le_max_left _ (b.most k))) Nat.lt_log2_self
+      have hb := Nat.lt_of_le_of_lt (Nat.le_trans hb (Nat.le_max_right (a.most k) _)) Nat.lt_log2_self
+      simp only [Op.den, BitVec.toNat_or, BitVec.toNat_xor]
+      first
+      | exact Nat.le_sub_one_of_lt (Nat.or_lt_two_pow ha hb)
+      | exact Nat.le_sub_one_of_lt (Nat.xor_lt_two_pow ha hb)
     | add =>
       simp only
       split
