@@ -87,12 +87,14 @@ def wholes (env : Environment) (x : FVarId) : (fuel : Nat) → (tail : Bool) →
     | _ => []
 
 /-- The field types of `t`, if it is a structure whose fields are plain data that do not depend on each
-    other. -/
+    other. Arrays, strings and machine words are structures to the logic only: to take an array apart is
+    to turn it into a list. -/
 def fieldTypes? (t : Expr) : MetaM (Option (Array Expr)) := do
   let t ← whnfR t
   let .const s us := t.getAppFn | return none
   let env ← getEnv
   let some (.inductInfo d) := env.find? s | return none
+  if Compiler.LCNF.isRuntimeBuiltinType s then return none
   unless isStructure env s && !isClass env s && !d.isRec && d.numIndices == 0 do return none
   unless t.getAppNumArgs == d.numParams && !d.isUnsafe do return none
   let mut c ← instantiateForall ((← getConstInfo d.ctors.head!).instantiateTypeLevelParams us) t.getAppArgs

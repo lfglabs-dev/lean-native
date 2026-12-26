@@ -207,6 +207,26 @@ def main (args : List String) : IO Unit := do
 
 run_cmd FuseLoops.check [program] split whole
 
+/-- An array, a string or a machine word in the state stays what it is, also where the body only hands
+it on: taken apart, `c` would become a list and an array again in each step. -/
+def pick (a b : Array Nat) (w : Array (String × UInt64 × Float)) :
+    Array Nat × ByteArray × String × UInt64 × Float := Id.run do
+  let mut (c, d, s, u, f) := (a, ByteArray.empty, "", 0, 0.5)
+  for x in w do
+    if x.2.1 % 2 == 0 then
+      c := b
+      d := x.1.toUTF8
+    (s, u, f) := x
+  return (c, d, s, u, f)
+
+open LeanNative.Driver Lean in
+run_cmd Elab.Command.liftTermElabM do
+  unless ← FuseLoops.addTwin ``pick do throwError "not split"
+  let used := (← getConstInfo (``pick ++ `_fused)).value!.getUsedConstants
+  for t in [``Array, ``ByteArray, ``String, ``UInt64, ``Float] do
+    if used.any fun c => c == t ++ `casesOn || c == t ++ `mk || c == t ++ `rec || c == ``Array.toList then
+      throwError "{t} is taken apart"
+
 /-- The same over lists. `rows` writes into the elements of a list, `parts` moves its nodes. -/
 def splitLists : List String := ["lStats", "lFold", "lEight", "lStops", "lReturns", "lNested",
   "lPrints", "lFails", "lBig", "parts", "rows", "sharedRows", "words", "lMaybe", "lState", "anyType"]
