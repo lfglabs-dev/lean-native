@@ -98,12 +98,23 @@ private def toDeclaration : ConstantInfo → CoreM Declaration
   | .opaqueInfo v => return .opaqueDecl v
   | c => throwError "unexpected kind of declaration: {c.name}"
 
-/-- Adds the `@[csimp]` theorems of `d` and what they need, each checked by the kernel, compiles the definitions among
-    them, and switches the theorems on. -/
+/-- Whether Lean's own library declares `n`. -/
+private def ofLibrary (env : Environment) (n : Name) : Bool :=
+  (env.getModuleIdxFor? n).any fun i => [`Init, `Std, `Lean].contains env.header.moduleNames[i]!.getRoot
+
+/-- Adds the definitions that the `@[csimp]` theorems of `d` put in and what they need, each checked by the kernel,
+    compiles them, and switches the theorems on. -/
 def addLoops (d : ModuleData) : CoreM Unit := do
   let own : NameMap ConstantInfo := d.constants.foldl (fun m c => m.insert c.name c) {}
   let rules := (stored d CSimp.ext.ext).filterMap fun | .global e => some e | _ => none
   let (_, needed, infos) := (rules.forM (visit own ·.toDeclName)).run ({}, #[])
+  -- helpers that Lean made here for a definition of the library, and made there too
+  let there (info : ConstantInfo) : CoreM Bool := do
+    let some old := (← getEnv).find? info.name | return false
+    unless ofLibrary (← getEnv) info.name && old.type == info.type && old.value? == info.value? do
+      throwError "{info.name} is declared already"
+    return true
+  let infos ← infos.filterM fun info => return !(← there info)
   for info in infos do
     let decl ← toDeclaration info
     match (← getEnv).addDeclCore 0 defaultMaxRecDepth.toUSize decl none with
@@ -121,10 +132,7 @@ def addLoops (d : ModuleData) : CoreM Unit := do
     if info matches .defnInfo _ && (isUnsafeRecName? info.name).isNone then LCNF.main #[info.name] {}
   for r in rules do
     if let some e := (CSimp.ext.getState (← getEnv)).map.find? r.fromDeclName then
-      let now ← getEnv
-      let library := (now.getModuleIdxFor? e.thmName).any fun i =>
-        [`Init, `Std, `Lean].contains now.header.moduleNames[i]!.getRoot
-      unless library do throwError "{r.fromDeclName} has a replacement"
+      unless ofLibrary (← getEnv) e.thmName do throwError "{r.fromDeclName} has a replacement"
     modifyEnv (CSimp.ext.addEntry · r)
 
 /-- The statements of a C text, in any order and without the numbers of the variables: a second run of the compiler
@@ -191,14 +199,20 @@ private def extendsCompiler (env : Environment) : Bool :=
 def withLoops (env : Environment) (stockC : String) (d : ModuleData) : IO (Except String Environment) := do
   if env.header.isModule then return .error "a file of the module system"
   unless env.header.moduleNames.contains `Init do return .error "Init is not imported"
-  if (stockC.splitOn "LeanNative_SafeLoops").length > 1 || d.constNames.any env.contains then
+  if (stockC.splitOn "LeanNative_SafeLoops").length > 1 ||
+      d.constNames.any fun n => n.getRoot == `LeanNative && env.contains n then
     return .error "the program has names of the safe loops"
   if extendsCompiler env then return .error "the program extends the compiler"
   let text (env : Environment) : IO String :=
     Prod.fst <$> (LCNF.emitC env.mainModule).toIO { fileName := "", fileMap := "".toFileMap } { env }
   try
-    let want := tally stockC
-    unless tally (← text (← compiledAgain env (pure ())).1) == want do return .error "compiled again, the program differs"
+    let (again, _) ← compiledAgain env (pure ())
+    -- Lean marks some helpers of an inductive type as not to be compiled after it has compiled them
+    let kept := LCNF.impureExt.getState again
+    let gone := (LCNF.impureExt.getState env).foldl (init := NameSet.empty) fun s n _ =>
+      if kept.contains n || isExport env n then s else s.insert n
+    let want := tally (← if gone.isEmpty then pure stockC else text (withoutUnused env gone))
+    unless tally (← text again) == want do return .error "compiled again, the program differs"
     let (new, own) ← compiledAgain env (addLoops d)
     let new := withoutUnused new own
     if tally (← text new) == want then return .error "no loop to replace"
