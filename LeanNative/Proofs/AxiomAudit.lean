@@ -199,6 +199,7 @@ import LeanNative.Proofs.Par.Recognise
 import LeanNative.Proofs.Par.LL.Check
 import LeanNative.Proofs.Par.Adler
 import LeanNative.Proofs.Par.MarkFold
+import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
@@ -2711,6 +2712,9 @@ def pureKernelTheorems : List Name :=
   , ``ThreadRules.adler_module
   , ``ThreadRules.markFold_sound
   , ``ThreadRules.fold_module_source
+  , ``ThreadRules.U.split_val
+  , ``ThreadRules.markSum_sound
+  , ``ThreadRules.sum_module_source
   , ``LeanNative.Replace.lower_ok
   , ``LeanNative.Replace.install_ok
   , ``LeanNative.Replace.install_some

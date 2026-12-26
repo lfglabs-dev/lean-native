@@ -103,17 +103,28 @@ def sourcePos (env : Lean.Environment) (n : Lean.Name) : Nat × Nat :=
   | some r => (r.range.pos.line, r.range.pos.column)
   | none => (1000000000, 0)
 
+/-- Reads a definition with a tenth of the usual work. A definition that takes longer or is too deep is not the
+    pattern; plain `try` would let these two through as errors of the build. -/
+def reading {α} (x : Lean.MetaM (Except ThreadRules.NoFold α)) : Lean.CoreM (Except ThreadRules.NoFold α) :=
+  withReader (fun c => { c with maxHeartbeats := 20000 * 1000 }) <| Lean.Core.withCurrHeartbeats <|
+    Lean.tryCatchRuntimeEx x.run' fun _ => return .error .shape
+
 /-- The plan of one definition and the declaration in place of its ingested one. -/
 def planOf (d : LNIR0.Decl) (src : Lean.Expr) : Lean.CoreM (Except String (ThreadRules.Plan × LNIR0.Decl)) := do
   if let some (e, d') := ThreadRules.markPar d src then return .ok (.sum e, d')
-  match ← try (ThreadRules.foldTerm? src).run' catch _ => pure (.error .shape) with
+  if ThreadRules.wordFn d then
+    match ← reading (ThreadRules.sumTerm? src) with
+    | .ok (l, _) => return match ThreadRules.markSum d l with | some r => .ok r | none => .error "recognition"
+    | .error .join => return .error "join"
+    | .error .shape => return .error "recognition"
+  match ← reading (ThreadRules.foldTerm? src) with
   | .ok F => return match ThreadRules.markFold d F with | some r => .ok r | none => .error "recognition"
   | .error .join => return .error "join"
   | .error .shape => return .error "recognition"
 
 /-- The first recognised function in source order; the compiler's declaration list is not in that order.
-    Also gives the candidates for which stock's code follows the definition. `join`: there is a fold over a byte
-    array, but no joining law was derived for any. -/
+    Also gives the candidates for which stock's code follows the definition. `join`: there is a loop of a
+    known form, but no joining law was derived for any. -/
 def pickRecognised : Pick := fun m => do
   let env ← Lean.getEnv
   let impure := (Lean.Compiler.LCNF.impureExt.getState env).toList.map (·.2.name)
@@ -126,7 +137,7 @@ def pickRecognised : Pick := fun m => do
     let some d := m.decls.find? (·.name == f) | continue
     match ← planOf d ci.value with
     | .ok (p, marked) =>
-      if p matches .fold _ then
+      if (ThreadRules.markPar d ci.value).isNone then
         unless (← try reachedCalls n catch _ => pure #[.anonymous]).all ThreadRules.quiet do continue
       found := (f, p, marked) :: found
     | .error e => if e == "join" then why := e

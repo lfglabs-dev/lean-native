@@ -8,7 +8,7 @@ import collections, concurrent.futures, hashlib, json, os, re, resource, shutil,
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 CC = ROOT / ".lake/build/bin/lean-native"
-RESULT, WORK, JOBS = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), int(sys.argv[3])
+RESULT, WORK, JOBS = Path(sys.argv[1]).resolve(), Path(sys.argv[2]), int(sys.argv[3])
 MAIN = re.compile(r"^(partial |unsafe |public )*def main\b", re.M)
 LIMIT = 30
 
@@ -64,7 +64,8 @@ def one(job):
     shutil.rmtree(d / "cache", ignore_errors=True)
     return row
 
-WORK.mkdir(parents=True)  # an error if it exists: nothing that was there before is removed
+WORK.mkdir(parents=True)  # an error if it exists, also as a link that leads nowhere: so before `resolve`
+WORK = WORK.resolve()
 todo = [f for a in sys.argv[4:] for f in programs(a)]
 with concurrent.futures.ThreadPoolExecutor(JOBS) as pool: rows = list(pool.map(one, enumerate(todo)))
 RESULT.write_text(json.dumps(rows, indent=1))

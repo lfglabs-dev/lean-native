@@ -11,10 +11,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 CC = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / ".lake/build/bin/lean-native").resolve()
 GIVEN = sys.argv[2] if len(sys.argv) > 2 else ""
-WORK = Path(GIVEN or tempfile.mkdtemp(prefix="first-kernel-")).resolve()
+WORK = Path(GIVEN or tempfile.mkdtemp(prefix="first-kernel-"))
 BEFORE = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 EXTRA = os.environ.get("EXTRA", "").split()
-if GIVEN: WORK.mkdir(parents=True)  # an error if it exists: nothing that was there before is removed
+if GIVEN: WORK.mkdir(parents=True)  # an error if it exists, also as a link that leads nowhere: so before `resolve`
+WORK = WORK.resolve()
 shutil.copy(ROOT / "lean-toolchain", WORK)
 ENV = dict(os.environ, LEAN_NATIVE_TELEMETRY="off", LEAN_NATIVE_CACHE_DIR=str(WORK / "cache"), LEAN_NATIVE_RUNTIME_DIR=str(ROOT / "runtime"))
 # `LEAN_NATIVE_KEEP_WORK_DIR` is a rename, so the temporary files must be on the file system of WORK
@@ -528,6 +529,18 @@ for seed in ["5", "71"]:
     if out(exe, small) != out(stock("seed"), small): bad(f"seed {seed}: value")
     if out(exe, ["0"])[0] != seed + "\n": bad(f"seed {seed}: the program does not hold it")
     print(f"seed {seed}: {path(rec)}", flush=True)
+
+# 7. this script and compare.py refuse a work directory that exists in any form, and leave it as it is
+there = WORK / "there"; there.mkdir(); (there / "kept").write_text("kept")
+(WORK / "link").symlink_to(there); (WORK / "nowhere").symlink_to(WORK / "missing")
+for w in [there, there / "kept", WORK / "link", WORK / "nowhere"]:
+    for script in [["check.py", "/bin/false", w], ["compare.py", WORK / "result.json", w, "1"]]:
+        r = run([sys.executable, "-B", HERE / script[0], *script[1:]])
+        if r.returncode == 0 or "FileExistsError" not in r.stderr: bad(f"{script[0]} takes {w.name}: {r.stderr[-300:]}")
+if (WORK / "missing").exists() or [f.name for f in there.iterdir()] != ["kept"] or (there / "kept").read_text() != "kept":
+    bad("a refused work directory was changed")
+print("existing work directories: tried", flush=True)
+
 print("first-kernel:", "PASS" if not failures else f"FAIL {len(failures)}")
 if GIVEN or failures: print("work directory:", WORK)
 else: shutil.rmtree(WORK)  # only the one made above
