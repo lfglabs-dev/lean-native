@@ -13,7 +13,7 @@ runs. Without the option the output does not change.
 `for i in [0:n.toNat]` with one variable, from 0, that is the result. On every path a turn adds something that does not
 depend on the accumulator: `acc + e`, `acc - e`, `if c then acc + e else acc`, also nested. `e` and `c` are any terms of
 `UInt64` operations, comparisons, shifts by literals and `if` over `i`, `n` and literals; functions of the source are
-unfolded. `U.split` derives `e` from the turn (`Transform/ParSum`). Names and sizes are not looked at.
+unfolded, up to a fixed depth. Other terms, such as `i <<< n`, stay sequential. `U.split` derives `e` from the turn (`Transform/ParSum`). Names and sizes are not looked at.
 
 **Shape.** `f` becomes `f__seq` (the loop), `f__par_worker` (one chunk) and a parent `f`. Three fixed functions
 `f__par_start`, `f__par_spawn`, `f__par_join` are the only users of `pthread_create`, `pthread_join` and `abort`.
@@ -42,6 +42,9 @@ runtime declaration, a worker with a big frame, a module from the cache that dif
 sequentially. That `installPar`, `parOk`, `threadsOk` or `parLinkOk` is switched off in a copy of the compiler is
 noticed by test 8 of `verification/demo_par_sum_squares.py`; for the stack bound and the comparison of cached and
 fresh assembly, by `stack.py` and `cache.py` in `verification/par-threads/`.
+
+`verification/par-threads/sums.py` builds three newly accepted sums and two that stay sequential, and compares values and the number of
+started threads below and above the threshold.
 
 Other loops from words to words: `join` if the turn was read and no term was derived from it, else `recognition`.
 Such a loop is also refused if its compiled code calls anything but `ThreadRules.quiet`.
