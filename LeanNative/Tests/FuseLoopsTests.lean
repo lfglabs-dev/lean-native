@@ -9,7 +9,8 @@ open LeanNative.Tests.StockCodegen
 
 /-- Each of these gets a fused twin. -/
 def joined : List String := ["chain", "zipped", "ranged", "listed", "someHalf", "generic", "viaLet",
-  "branch", "bigNat", "twoMaps", "quietSum", "strings", "Inner.hidden", "capture"]
+  "branch", "bigNat", "twoMaps", "quietSum", "strings", "Inner.hidden", "capture",
+  "sized", "after"]
 /-- None of these does. -/
 def apart : List String := ["loud", "bothPanic", "twice", "keepsOwner", "part", "again", "swapped"]
 
@@ -39,6 +40,11 @@ end Inner
 def capture (a b : Array Nat) : Nat :=
   let k := b.size
   (a.map (fun a => a + k)).foldl (fun k a => k * 3 + a + b.size) k
+def sized (a : Array Nat) : Nat := let b := a.map (· * 3); b.foldl (fun s x => 3 * s + x) 1 % (a.size + 5)
+def after (a : Array Nat) : Nat :=
+  let m := a.foldl (· + ·) 1
+  let d := a.map fun x => x * m
+  d.foldl (fun s x => 3 * s + x) 0 / a.size
 def loud (a : Array Nat) : Nat :=
   (a.map (fun x => dbgTrace s!"m{x}" fun _ => x + 1)).foldl (fun s x => dbgTrace s!"f{x}" fun _ => 3 * s + x) 0
 def bothPanic (a b : Array Nat) : Nat := (a.map (fun i => b[i]!)).foldl (fun s x => 3 * s + b[x + 9]!) 0
@@ -61,7 +67,7 @@ def main (args : List String) : IO Unit := do
     IO.println s!"{chain ws} {zipped ws ns} {zipped ws #[1, 2, 3]} {zipped #[5] ns} {ranged n} {listed n} {someHalf ns}"
     IO.println s!"{generic (·.toNat) ws} {viaLet ws 5} {branch ws 3} {branch ws 4} {bigNat ns} {twoMaps ns} {strings ns}"
     IO.println s!"{quietSum ns ns} {Inner.callScoped ns} {capture ns ns} {twice ns} {(keepsOwner ns).1} {(keepsOwner ns).2}"
-    IO.println s!"{part ns} {again ns 4} {swapped ns} {loud (ns.extract 0 3)} {bothPanic (ns.extract 0 3) ns} {ns}"
+    IO.println s!"{part ns} {again ns 4} {swapped ns} {loud (ns.extract 0 3)} {bothPanic (ns.extract 0 3) ns} {sized ns} {after ns} {ns}"
 "##
 
 run_cmd withHarness fun h => do

@@ -385,9 +385,9 @@ def safeLoopsSetup? (src filePath : String) (modName : Lean.Name) (dir : System.
 
 /-- Elaborate `filePath` and execute `act` inside `CoreM`. With `loops? := some dir` the file is
     compiled with the replacements of `safeLoopsModule`, and with loops fused by its equations; its
-    text and line numbers stay as they are. -/
+    text and line numbers stay as they are. `dataflow`: leave the folds that `--enable-dataflow` rewrites. -/
 def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `Main)
-    (act : Lean.CoreM α) (loops? : Option System.FilePath := none) : IO α := do
+    (act : Lean.CoreM α) (loops? : Option System.FilePath := none) (dataflow : Bool := false) : IO α := do
   let sysroot ← resolveLeanSysroot
   let extra ← oleanSearchDirs
   Lean.initSearchPath sysroot extra
@@ -398,7 +398,8 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
   let setup? ← match loops? with
     | some dir => safeLoopsSetup? src filePath modName dir
     | none => pure none
-  let some env ← FuseLoops.withFusion setup?.isSome <|
+  let skip := fun e => dataflow && (LeanNative.Dataflow.extractNormalized e 0).isSome
+  let some env ← FuseLoops.withFusion (setup?.map fun _ => skip) <|
       Lean.Elab.runFrontend src opts filePath modName (setup? := setup?)
     | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
   let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
@@ -870,7 +871,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands
         return (closedMod, recp, cOut)
-      (loops? := loops?)
+      (loops? := loops?) (dataflow := enableDataflow)
 
 /-- The `ingest-check` CLI gate: ingest `filePath` (or `--from-olean <modName>`, choosing the input
     through `withIngestInput` exactly as `classifyAndEmitSource` does) and run

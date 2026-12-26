@@ -157,29 +157,45 @@ def readOnce (k : Nat) (e : Expr) : Bool :=
     | _ => false
 
 /-- `let xs := loop; … xs.foldl …` with no other use of `xs` is `… loop.foldl …`. The loop then runs
-    later, so it must be silent, and nothing in the body may use an array that it reads: that array
-    would still be shared there, and a write to it would copy it. -/
+    later, so it must be silent, and nothing in the body may use an array that it reads, except for its
+    size: that array would still be shared there, and a write to it would copy it. -/
 def inlineLet? (e : Expr) : MetaM (Option Expr) := do
   let .letE _ _ v b _ := e | return none
   if (producer? v).isNone || !readOnce 0 b then return none
+  let rest := b.replace fun e =>
+    if e.isAppOfArity ``Array.size 2 && e.appArg!.isFVar then some (mkConst ``Nat.zero) else none
   for x in (collectFVars {} v).fvarIds do
-    if b.containsFVar x then
+    if rest.containsFVar x then
       let t ← whnfR (← x.getType)
       unless t.isConst && pureExtern t.constName! do return none
   unless ← silent v do return none
   return some (b.instantiate1 v)
 
+/-- `inlineLet?` everywhere in `e`. -/
+partial def inlineLets (e : Expr) : MetaM Expr := do
+  match e with
+  | .letE n t v b nondep =>
+    if let some e' ← inlineLet? e then return ← inlineLets e'
+    withLetDecl n t (← inlineLets v) (nondep := nondep) fun x => do
+      mkLetFVars (usedLetOnly := false) (generalizeNondepLet := false) #[x] (← inlineLets (b.instantiate1 x))
+  | .lam n t b i => withLocalDecl n i t fun x => do mkLambdaFVars #[x] (← inlineLets (b.instantiate1 x))
+  | .app f a => return e.updateApp! (← inlineLets f) (← inlineLets a)
+  | .mdata _ b => return e.updateMData! (← inlineLets b)
+  | .proj _ _ b => return e.updateProj! (← inlineLets b)
+  | _ => return e
+
 /-- `e` with all loops fused, and a proof; `none` if there was nothing to do. -/
 def fuse? (e : Expr) : MetaM (Option (Expr × Expr)) := do
+  if (e.find? fun e => (producer? e).isSome).isNone then return none
+  let e ← inlineLets e
   let done ← IO.mkRef false
   let pre (e : Expr) : SimpM Simp.Step := do
-    if let some e' ← inlineLet? e then return .visit { expr := e' }
     if let some (e', pf) ← step? e then
       done.set true
       return .visit { expr := e', proof? := some pf }
     return .continue
   let cfg : Simp.Config := {
-    zeta := false, zetaUnused := false, zetaHave := false, letToHave := false,
+    zeta := false, zetaUnused := false, zetaHave := false, letToHave := true,
     beta := false, eta := false, iota := false, proj := false, dsimp := false, index := false,
     failIfUnchanged := false }
   let ctx ← Simp.mkContext cfg (congrTheorems := (← getSimpCongrTheorems))
@@ -216,27 +232,29 @@ def addTwin (n : Name) : MetaM Bool := do
   Compiler.CSimp.add eqn .global
   return true
 
-/-- Is fusion on for the file being elaborated? -/
-initialize enabled : IO.Ref Bool ← IO.mkRef false
+/-- Fusion is on for the file being elaborated, except for the definitions this holds of. -/
+initialize enabled : IO.Ref (Option (Expr → Bool)) ← IO.mkRef none
 initialize installed : IO.Ref Bool ← IO.mkRef false
 
 /-- Lean's own handler for declarations, then a twin for the definition it added. A failure in the
     second step leaves the state of the first. -/
 def elabAndFuse : Elab.Command.CommandElab := fun stx => do
   Elab.Command.elabDeclaration stx
-  unless (← enabled.get) && Elab.Command.isDefLike stx[1] do return
+  let some skip ← enabled.get | return
+  unless Elab.Command.isDefLike stx[1] do return
   let id := stx[1][1][0].getId
   let env ← getEnv
   let full := (← getCurrNamespace) ++ id
   let some n := [full, mkPrivateName env full, id].find? env.contains | return
+  if let some (.defnInfo d) := env.find? n then if skip d.value then return
   let saved ← get
   try
     unless ← Elab.Command.liftTermElabM (addTwin n) do set saved
   catch _ => set saved
 
-/-- Run `act` with fusion after each definition. -/
-def withFusion {α : Type} (on : Bool) (act : IO α) : IO α := do
-  if on && !(← installed.get) then
+/-- Run `act` with fusion after each definition whose body is not `skip`; `none` is no fusion. -/
+def withFusion {α : Type} (on : Option (Expr → Bool)) (act : IO α) : IO α := do
+  if on.isSome && !(← installed.get) then
     installed.set true
     Elab.Command.commandElabAttribute.addBuiltin ``Parser.Command.declaration ``elabAndFuse elabAndFuse
   let before ← enabled.get
