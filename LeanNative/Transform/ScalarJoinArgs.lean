@@ -121,7 +121,7 @@ def maxScalarArity : Code → Nat
   | .jmp _ _ | .ret _ | .unreachable => 0
 end
 
-/-- Disjoint fresh-variable bands: `≤ 2`-field joins unconditionally preserve legacy `base + 2 * pid`
+/-- Disjoint fresh-variable bands: `≤ 2`-field joins unconditionally preserve `base + 2 * pid`
     numbering in `[base, 3 * base)`, while `> 2`-field joins allocate above `3 * base` at `stride`. -/
 def slotBase (base stride arity pid : Nat) : Nat :=
   if arity ≤ 2 then base + 2 * pid else 3 * base + stride * pid
