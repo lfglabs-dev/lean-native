@@ -962,7 +962,9 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
   let clangBin ← resolveClangBin sysroot
   let includeDir := (sysroot / "include").toString
   let clangBuiltinInc := sysroot / "include" / "clang"
-  let bundledIncFlags : Array String :=
+  -- `-DNDEBUG` as in Lake's default `release` build: without it `<lean/lean.h>` compiles its internal
+  -- assertions into every shim and generated function, and drops `LEAN_ALWAYS_INLINE`.
+  let cFlags : Array String := #["-DNDEBUG", "-I", includeDir] ++
     if clangBin == (sysroot / "bin" / "clang").toString && (← clangBuiltinInc.pathExists) then
       #["-isystem", clangBuiltinInc.toString]
     else #[]
@@ -993,7 +995,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           else throw <| IO.userError "[lean-native] --backend=lnir requires _lean_main with arity 0 or 1"
         | none => throw <| IO.userError "[lean-native] --backend=lnir requires compiled native _lean_main"
       IO.FS.writeFile mainWrapperPath (lnirDriverMainC arityOne)
-      let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-I", includeDir] ++ bundledIncFlags ++ #[mainWrapperPath, "-o", mainObj])
+      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := #[mainObj]
     else
       let effectiveStockC := stripOverriddenCDefs stockC overriddenNames ++
@@ -1033,9 +1035,9 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         "}\n"
       )
       stockHasMain := (effectiveStockC.splitOn "\nint main(").length > 1 || effectiveStockC.startsWith "int main("
-      let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-I", includeDir] ++ bundledIncFlags ++ #[stockCPath, "-o", stockObj])
+      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[stockCPath, "-o", stockObj])
       if !stockHasMain then
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-I", includeDir] ++ bundledIncFlags ++ #[mainWrapperPath, "-o", mainObj])
+        let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
 
     let ltoFlags : Array String := if ltoMode == "thin" then #["-flto=thin"] else #[]
@@ -1062,7 +1064,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           match cFallback? with
           | some rtSrc =>
             let rtBc := (workDir / "lean_native_rt.bc").toString
-            let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag, "-I", includeDir] ++ bundledIncFlags ++ #[rtSrc.toString, "-o", rtBc])
+            let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
             let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
               "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
             pure true
@@ -1076,7 +1078,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         -- Link the runtime as builtin bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
         -- shims are inlined and internalized (no `T` symbols), so no separate `lean_native_rt.o` is linked.
         let rtBc := (workDir / "lean_native_rt.bc").toString
-        let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag, "-I", includeDir] ++ bundledIncFlags ++ #[rtSrc.toString, "-o", rtBc])
+        let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
         let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
           "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
