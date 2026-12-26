@@ -809,7 +809,10 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Spec × Bool × Expr) := 
 /-! ## Compiled code that is not the definition
 
 The theorem is about the definition. A module can tell the compiler to use other code for it, and then the entry would compute what the
-program says and not what the program does. -/
+program says and not what the program does.
+
+This check is by form: it reads what the module stores and does not look at compiled code. Who installs an entry must in addition compile the
+definition again and compare, as `followsStock` in `LeanNative/Driver/ReplaceGate.lean` does. -/
 
 /-- What a module stores for these extensions is for the elaborator and the printer, or it is what the compiler itself writes down about
 definitions and their code. -/
@@ -831,14 +834,28 @@ def harmless : List String := [
   "Lean.neverExtractAttr", "Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt", "Lean.OriginalConstKind.0.Lean.privateConstKindsExt",
   "cbvOpaqueExt"]
 
+/-- The constant `a` if `type` is `a = b` for two constants. Only such a theorem or axiom can be made `csimp` (`isConstantReplacement?` in
+`Lean/Compiler/CSimpAttr.lean`, which also looks at the universes: here they may be any). -/
+def replacedBy? (type : Expr) : Option Name :=
+  match type.consumeMData.eq? with
+  | some (_, a, b) => if b.consumeMData.isConst then a.consumeMData.constName? else none
+  | none => none
+
 /-- The constants that the compiler replaces by other code because of the module, with the reason. An extension that is not known here could do it
 too, so a module with one is refused. The rule for the attributes is that of `checkAttributes` in `LeanNative/Driver/ReplaceGate.lean`, which this
-package does not import, because it brings the whole driver. The compiler also takes `n._unsafe_rec` for `n`, if there is one. -/
+package does not import, because it brings the whole driver. The compiler also takes `n._unsafe_rec` for `n`, if there is one.
+
+`attribute [local csimp] h` leaves no entry in the file. So every constant of the module with an equation that `csimp` takes counts, used or not. A
+lemma of `Init` or `Std` can be made `csimp` like that too, and this is not seen: it is true, so the other code has the same value.
+
+The entries are read with `unsafeCast`, as Lean itself does. A file that Lean did not write is outside of what this check is for: who forges one can
+as well leave the entry out. An exception or a crash here is no acceptance. -/
 unsafe def replaced (module : ModuleData) : Except String (List (Name × String)) := do
   let pairs : List (Name × String) := [
     (Compiler.implementedByAttr.ext.name, "implemented_by"), (externAttr.ext.name, "extern"),
     (regularInitAttr.ext.name, "init"), (builtinInitAttr.ext.name, "builtin_init")]
-  let mut out := module.constants.toList.filterMap fun c => (Compiler.isUnsafeRecName? c.name).map (·, s!"code of its own, {c.name}")
+  let mut out := module.constants.toList.filterMap fun c => (Compiler.isUnsafeRecName? c.name).map (·, s!"code of its own, {c.name}") <|>
+    (replacedBy? c.type).map (·, s!"an equation for csimp, {c.name}")
   for (ext, es) in module.entries do
     if es.isEmpty then continue
     if let some what := pairs.lookup ext then
@@ -852,7 +869,7 @@ unsafe def replaced (module : ModuleData) : Except String (List (Name × String)
       throw s!"the module has entries for {ext}, which may change compiled code"
   return out
 
-/-- Decides about one function. An error is the reason for the receipt. `replaced`: functions whose compiled code is not their definition. -/
+/-- Decides about one function. An error is the reason for the receipt. `replaced`: functions whose compiled code may not be their definition. -/
 def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (f : Name) : CoreM (Except String Accepted) := do
   let start ← getEnv
   try
@@ -860,7 +877,7 @@ def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (
     let before ← getEnv
     -- what is now there and was not before is what `f` reaches in the program; code for functions of the toolchain may be used anywhere
     for (n, what) in replaced do
-      if before.contains n || !program.contains n then throwError "{n} has {what}: compiled code that is not the definition"
+      if before.contains n || !program.contains n then throwError "{n} has {what}: compiled code that may not be the definition"
     let (spec, same, proof) ← (equation (fun n => program.contains n && !start.contains n) f).run'
     let (type, text) ← (statement f spec same).run'
     -- the lemmas that the search has made are checked again too
