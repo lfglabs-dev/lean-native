@@ -279,6 +279,28 @@ the runtime.
   of the gate needs a run by hand. An elaborator of the user's that attacks the process it runs in, and with
   it the handover.
 
+### Results taken apart at once
+
+`LeanNative/Driver/FreshResults.lean`, 598 lines
+
+- **Does:** `build-exe --backend=hybrid` may give a function `c` of the program another body: that of a new function
+  `c._fresh.<hash>`, the definition of `c` in which calls of some functions `g` of the program go to copies that Lean puts
+  into the body. `--no-fresh-results` turns this off. Lean's kernel checks `c = c._fresh.<hash>`, with no axiom besides
+  `propext`, `Classical.choice` and `Quot.sound`. The program is not compiled again: only the new definitions are. The receipt
+  names each function with a new body and each that was considered and kept, with the reason.
+- **Trusted:** One assumption: the program behaves as with stock's code. If it does not, no later check sees it. In parts:
+  - Lean's compiler gives the new definitions code that computes them, as it does for a definition of the user's. `plain`,
+    `marked` and `extendsCompiler` find whatever in the file can give a constant other code than its definition, and
+    `BuildExe.sameCode` sees whether stock's code for `c` is that of its definition.
+  - The theorem is about values. That the new body ends whenever the old one does comes from the way `extend` makes it.
+  - Messages (`panic!`, `dbgTrace`) are in no theorem. `loudOf` finds every function that can write one: `quiet` reads the
+    definitions of Lean's library, down to the functions in C that `computes` lists. `BuildExe.differing` finds every function
+    whose code is not the old one, and `sayAlike` lets none of these reach a loud one.
+  - `callOf` gives `c` the body of the new function if both have the same types, and counts references where they own different
+    parameters. `callsOf` does the same for the function without unused arguments that Lean makes for `c`.
+  - The process that decides has run the program's elaboration code, as for the handover of the replacement gate.
+- **Not covered:** the address of an object (`ptrEq`), for which Lean promises nothing; time, memory and depth of the stack.
+
 ## Not trusted
 
 `benchmarks/ordinary/programs.c`, 1235 lines
