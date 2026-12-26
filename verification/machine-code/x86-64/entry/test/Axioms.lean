@@ -1,3 +1,4 @@
+import Entry.CpuWordProof
 import Entry.Example
 import Entry.Feature
 import Entry.Forms
@@ -12,9 +13,12 @@ open Entry
 #print axioms call_correct
 #print axioms call_total
 #print axioms multiplesOf3_correct
+#print axioms program_correct
+#print axioms Answer.ran
 #print axioms filterRule
 #print axioms sumRule
 #print axioms feature_word_true
+#print axioms cpuWord_true
 #print axioms entry_forms
 #print axioms receipt_checked
 #print axioms entry_accepted

@@ -1,8 +1,9 @@
 /* Runs the cases of a file made by Cases.lean on this machine and compares results. Test code only; it needs
    AVX-512 F, DQ and VL and POPCNT. All numbers in the file are little-endian 64-bit words, all byte strings are padded to 8 bytes:
-     code size, code, feature word, argument count, arguments (0, word | 1, size, bytes | 2, size: a pointer to nothing),
+     code size, code, feature word, argument count, arguments (0, word | 1, less, size, bytes | 2, size: a pointer to nothing),
      expected status, version (0 without vectors, 1 with AVX-512, 2 not looked at), 0 for a word or 1 for a buffer, then
-       word: RAX | buffer: 0, size, bytes, or 1, size: the buffer is a pointer to nothing.
+       word: RAX | buffer: 0, less, said, size, bytes, or 1, 0, 0, size: the buffer is a pointer to nothing.
+   The pointer that the entry gets is `less` bytes before the array or buffer. Only the first `said` bytes of the buffer are compared.
    Each array ends at an unmapped page, so an access past its end is a fault. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,15 +94,16 @@ int main(int argc, char **argv) {
       if (kind == 0) a[na++] = word();
       else if (kind == 2) { a[na++] = 8; a[na++] = word(); }
       else {
-        u64 sz = word(); const u8 *p = bytes(sz);
+        u64 less = word(), sz = word(); const u8 *p = bytes(sz);
         bufs[nb] = fresh(sz); orig[nb] = p; memcpy(bufs[nb].p, p, sz);
-        a[na++] = (u64)bufs[nb].p; a[na++] = sz; nb++;
+        a[na++] = (u64)bufs[nb].p - less; a[na++] = sz; nb++;
       }
     }
-    u64 status = word(), version = word(), kind = word(), none = kind ? word() : 0, want = word();
+    u64 status = word(), version = word(), kind = word(), none = kind ? word() : 0, less = kind ? word() : 0,
+      said = kind ? word() : 0, want = word();
     if (kind) {
       if (none) a[na++] = 8;
-      else { wb = bytes(want); out = fresh(want); memset(out.p, 0xcc, want); a[na++] = (u64)out.p; }
+      else { wb = bytes(want); out = fresh(want); memset(out.p, 0xcc, want); a[na++] = (u64)out.p - less; }
       a[na++] = want;
     }
     const char *why = 0;
@@ -111,7 +113,7 @@ int main(int argc, char **argv) {
     if (a[7] != status) why = "wrong status";
     if (a[6] != (status ? kind ? (u64)out.p : want : 0)) why = "wrong RAX";
     if (kind && !none) {
-      if (status && memcmp(out.p, wb, want)) why = "wrong buffer";
+      if (status && memcmp(out.p, wb, said)) why = "wrong buffer";
       if (!status) for (u64 i = 0; i < want; i++) if (out.p[i] != 0xcc) why = "not run, but the buffer changed";
       if (!guarded(out)) why = "write before the buffer";
     }

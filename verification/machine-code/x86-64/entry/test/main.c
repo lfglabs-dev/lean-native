@@ -5,23 +5,23 @@
 #include <string.h>
 #include "feature.h"
 typedef unsigned long u64;
-typedef unsigned u32;
 u64 kept(const void *p, u64 size, void *out, u64 features);
 static u64 seed = 88172645463325252ul;
 static u64 next(void) { seed ^= seed << 13; seed ^= seed >> 7; return seed ^= seed << 17; }
 
+/* An array object: 8 bytes that nobody reads, the size, the room, the slots 2 * v + 1. */
 static int right(u64 n, u64 word) {
-  u32 *in = malloc(4 * n + 1), *out = malloc(4 * n + 16), *want = malloc(4 * n + 16);
-  u64 k = 0;
-  for (u64 i = 0; i < n; i++) in[i] = next();
-  memset(out, 0xcc, 4 * n + 16); memset(want, 0xcc, 4 * n + 16);
+  u64 *in = malloc(8 * n + 24), *out = malloc(8 * n + 32), *want = malloc(8 * n + 32), k = 0;
+  in[0] = 0xcccccccccccccccc; in[1] = in[2] = n;
+  for (u64 i = 0; i < n; i++) in[3 + i] = 2 * (next() >> 32) + 1;
+  memset(out, 0xcc, 8 * n + 32); memset(want, 0xcc, 8 * n + 32);
   int run = (word & 3) == 3;
   if (run) {
-    memset(want, 0, 4 * n + 8);
-    for (u64 i = 0; i < n; i++) if (in[i] % 3 == 0) want[k++] = in[i];
-    memcpy(want + n, &k, 8);
+    for (u64 i = 0; i < n; i++) if ((in[3 + i] >> 1) % 3 == 0) want[3 + k++] = in[3 + i];
+    want[1] = k; want[2] = n;
   }
-  int ok = kept(in, 4 * n, out, word) == run && !memcmp(out, want, 4 * n + 16);
+  /* the bytes between the last slot and the end of the room may be anything; the word behind the room may not change */
+  int ok = kept(in, 8 * n, out, word) == run && !memcmp(out, want, run ? 24 + 8 * k : 8 * n + 32) && out[3 + n] == want[3 + n];
   free(in); free(out); free(want);
   return ok;
 }

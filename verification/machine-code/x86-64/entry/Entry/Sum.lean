@@ -1,4 +1,4 @@
-import Entry.FilterProof
+import Entry.SlotsProof
 import X86Lower.Fast
 
 /-!
@@ -63,15 +63,15 @@ theorem sum_bounds {b : ByteArray} (hb : b.size < 2 ^ 64) : sumK.inBounds [.byte
 
 def sumRule : Rule where
   toPlan := sumPlan
-  bounds h _ := by
+  meets h _ := by
     obtain ⟨b, rfl, hb⟩ := typed_bytes h
-    exact sum_bounds hb
+    exact ⟨sum_bounds hb, rfl, nofun⟩
   same k fs hk := by
     have e := vectors_same 2 15 sumK
     simp only [sumPlan, Option.some.injEq, Prod.mk.injEq] at hk
     rw [← hk.1, sumFast]
-    refine ⟨e.1, e.2.1, fun h _ => e.2.2 ?_⟩
+    refine ⟨e.1, e.2.1, fun h _ => ?_⟩
     obtain ⟨b, rfl, hb⟩ := typed_bytes h
-    exact sum_bounds hb
+    exact ⟨(e.2.2 (sum_bounds hb)).1, (e.2.2 (sum_bounds hb)).2, nofun⟩
 
 end Entry
