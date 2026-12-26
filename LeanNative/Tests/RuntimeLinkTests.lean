@@ -45,4 +45,20 @@ run_cmd withHarness fun h => do
       if decide ((needed.splitOn "libleanshared").length > 1) == static then
         h.fail s!"{name}: want static={static}, linked with {needed}"
 
+/-! The symbol check sees the machine code of a fat LTO object, also where `nm` would read the bitcode, and an object
+without symbols is an error, not a pass. -/
+run_cmd withHarness fun h => do
+  if System.Platform.isOSX then return
+  let sysroot ← resolveLeanSysroot
+  let clang := (sysroot / "bin" / "clang").toString
+  for (name, src) in [("some", "int f(void) { return 1; }"), ("none", "")] do
+    IO.FS.writeFile (h.path s!"{name}.c") src
+    let _ ← runCheckedCmd clang #["-c", "-O3", "-flto=thin", "-ffat-lto-objects", h.path s!"{name}.c", "-o",
+      h.path s!"{name}.o"]
+  let syms ← machineSymbols sysroot (h.path "some.o") true #["--defined-only"] false
+  unless syms.contains ("T", "f") do h.fail s!"fat object: {syms}"
+  let empty ← try let _ ← machineSymbols sysroot (h.path "none.o") true #["--defined-only"] false; pure true
+    catch _ => pure false
+  if empty then h.fail "an object without symbols was accepted"
+
 end LeanNative.Tests.RuntimeLink

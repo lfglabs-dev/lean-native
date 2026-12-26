@@ -141,9 +141,10 @@
     - **Benchmark gate is decided by measurement, not proof.** `benchmarkGate` is a pure function
       of the measured numbers (`Wave3GateTests.lean` pins it); the numbers themselves come from the
       host, the clock and the toolchain.
-    - **Hybrid build layout.** The bench links `lnir.o` and the runtime shim as ThinLTO bitcode,
-      but `stock.o` is compiled without `-flto` (`Optimize.lean:913-914`), so calls between stock
-      C and native declarations stay cross-module. Measured gains are for that layout only.
+    - **Hybrid build layout.** For the numbers here the bench linked `lnir.o` and the runtime shim
+      as ThinLTO bitcode, but `stock.o` without `-flto`, so calls between stock C and native
+      declarations stayed cross-module. Measured gains are for that layout only. Now `stock.o` is
+      part of ThinLTO too where the bundled `leanc` links the program.
     - **FastCheck is sampling.** It filters before benchmarking; it proves nothing. Correctness of
       what lands rests on the certificate check alone.
     - **Original measurement.** The table reports the #43 run on an Intel i7-7700 with

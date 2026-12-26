@@ -891,20 +891,37 @@ def compileWithRuntimeBitcode (clangBin optFlag ll rtBc obj : String) (ltoFlags 
   let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "c", "/dev/null", "-Xclang", "-mlink-bitcode-file",
     "-Xclang", userBc, "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", obj] ++ ltoFlags)
 
+/-- `leanc` links the program: it has the runtime's static libraries, and the bundled `clang` wrote the objects.
+    Not for a program that imports `Lean`, on macOS, or with another compiler (see `linkWithLeanRuntime`). -/
+def linksStatically (sysroot : System.FilePath) (clangBin stockC : String) (arch : TargetArch) : IO Bool := do
+  return !arch.isDarwin && (stockC.splitOn "initialize_Lean").length == 1 &&
+    clangBin == (sysroot / "bin" / "clang").toString &&
+    (← (sysroot / "bin" / "leanc").pathExists) && (← (sysroot / "lib" / "lean" / "libleanrt.a").pathExists)
+
+/-- The symbols that `nm args` reports for the machine code of `obj`. From a fat LTO object `ld.lld -r` first drops the
+    bitcode: GNU `nm` with LLVM's linker plugin installed reads the bitcode instead, and if the plugin is older than
+    the bundled `clang` it reports no symbols and exits with 0. Every object checked here defines a symbol, so an
+    empty answer is an error. -/
+def machineSymbols (sysroot : System.FilePath) (obj : String) (fatLto : Bool) (args : Array String)
+    (isDarwin : Bool) : IO (List (String × String)) := do
+  let obj' := if fatLto then obj ++ ".nolto.o" else obj
+  if fatLto then
+    let _ ← runCheckedCmd (sysroot / "bin" / "ld.lld").toString #["-r", obj, "-o", obj']
+  let syms := parseNmSymbols (← runCheckedCmd "nm" (args.push obj')) isDarwin
+  if syms.isEmpty then throw <| IO.userError s!"[lean-native] nm verification failed: no symbols in {obj}"
+  return syms
+
 /-- Link `args` (options, objects and `-o`) with the Lean runtime. `leanc` links it from the static
     libraries, as Lake does for stock programs. The shared library stays for a program that imports
     `Lean` (it finds compiled code of `Lean` by symbol name, which the static link drops), on macOS
     (not tested) and for a toolchain without the bundled `clang` or static libraries. -/
 def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin stockC : String) (arch : TargetArch)
     (args : Array String) : IO Unit := do
-  let leanc := sysroot / "bin" / "leanc"
   let libDir := sysroot / "lib" / "lean"
-  let static := !arch.isDarwin && (stockC.splitOn "initialize_Lean").length == 1 &&
-    clangBin == (sysroot / "bin" / "clang").toString &&
-    (← leanc.pathExists) && (← (libDir / "libleanrt.a").pathExists)
-  let _ ← if static then
+  let _ ← if ← linksStatically sysroot clangBin stockC arch then
       -- `LEAN_CC` would replace the bundled `clang`, which wrote the objects.
-      runCheckedCmd leanc.toString args #[("LEAN_CC", none), ("LEAN_SYSROOT", some sysroot.toString)]
+      runCheckedCmd (sysroot / "bin" / "leanc").toString (args.push "-Wl,--fat-lto-objects")
+        #[("LEAN_CC", none), ("LEAN_SYSROOT", some sysroot.toString)]
     else
       runCheckedCmd clangBin (args ++
         #[s!"-L{libDir}", s!"-Wl,-rpath,{libDir}", "-lleanshared", "-lm", "-lpthread", "-ldl"])
@@ -1018,6 +1035,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let llOutPath := s!"{outBin}.lnir.ll"
     let mut linkInputs : Array String := #[]
     let mut stockHasMain := false
+    let mut stockFatLto := false
     if receipt.mode == .lnir then
       -- Zero-EmitC `--backend=lnir`: neither `stock.c` nor `stock.o` is emitted or compiled. The
       -- stock entry `_lean_main` lowered natively (see `classifyFromIngested`), so `driver_main.c`
@@ -1071,7 +1089,11 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         "}\n"
       )
       stockHasMain := (effectiveStockC.splitOn "\nint main(").length > 1 || effectiveStockC.startsWith "int main("
-      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[stockCPath, "-o", stockObj])
+      -- With `--lto=thin`, `stock.o` holds machine code, which is checked below, and bitcode, so that small functions
+      -- are inlined between it and `lnir.o`. Only `leanc`'s linker is told to use the bitcode.
+      stockFatLto := ltoMode == "thin" && (← linksStatically sysroot clangBin stockC arch)
+      let fatLto := if stockFatLto then #["-flto=thin", "-ffat-lto-objects"] else #[]
+      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ fatLto ++ cFlags ++ #[stockCPath, "-o", stockObj])
       if !stockHasMain then
         let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
@@ -1118,8 +1140,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
       -- init/closed symbols leaked.
       if receipt.mode != .lnir then
-        let nmArgsStock := if arch.isDarwin then #["-g", stockObj] else #["--defined-only", stockObj]
-        let stockSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsStock) arch.isDarwin
+        let stockSyms ← machineSymbols sysroot stockObj stockFatLto
+          (if arch.isDarwin then #["-g"] else #["--defined-only"]) arch.isDarwin
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
