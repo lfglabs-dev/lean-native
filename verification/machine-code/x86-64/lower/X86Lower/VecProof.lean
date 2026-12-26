@@ -168,6 +168,7 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
     rintro _ rfl
     refine put_end ?_
     rw [hs.v a hr.1.2, hs.v b hr.2]; rfl
+  | zip => exact absurd hr (by simp [okVR])
   | compress k c a =>
     simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
     have hk := okK_or hr.1.1
