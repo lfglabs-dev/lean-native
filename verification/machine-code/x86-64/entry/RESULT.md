@@ -33,7 +33,7 @@ The entry reads a **word that the program makes once, before the first call of t
 ## Assumed
 Those of `installed/RESULT.md` about the loader and the page table; `FeatureWordTrue`; and `Ready`: the arguments in the System V registers,
 the buffer writable and apart from the inputs, but only if the entry runs. The CPU model is trusted.
-`Entry/Witness.lean` meets the hypotheses for a linked program of 1296 bytes: #[1, 3, 5, 6, 9] gives 3, 6, 9 on a machine with AVX-512
+`Entry/Witness.lean` meets the hypotheses for a linked program of 1304 bytes: #[1, 3, 5, 6, 9] gives 3, 6, 9 on a machine with AVX-512
 and on one without it, and a size of 2^62 bytes with null pointers is refused. There is no witness for `call_total`.
 
 ## Tests (AMD Ryzen 9 9950X, AVX-512; no other processor)

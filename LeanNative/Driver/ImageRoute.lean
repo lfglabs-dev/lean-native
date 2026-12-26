@@ -1,13 +1,13 @@
 import LeanNative.Driver.Par
 import LeanNative.Transform.Replace.ArrayWrapper
 
-/-! # Functions of the program that run proved x86-64 machine code
+/-! # Functions of the program that run proved machine code
 
-The machine code, its proof and the checker are in `verification/machine-code/x86-64/entry`, which depends on this package. So they
-are reached through its program `x86-entry`: `offer` gives the object with the code, `check` looks at the linked program. Without that
-program the build is the ordinary one.
+The machine code, its proof and the checker are in `verification/machine-code/x86-64/entry` and `verification/machine-code/arm64/entry`,
+which depend on this package. So they are reached through a program of each, `x86-entry` and `arm64-entry`: `offer` gives the object
+with the code, `check` looks at the linked program. Without that program the build is the ordinary one.
 
-`x86-entry` decides which functions get an image: only those for which the kernel accepts an equation. This module picks the
+The helper decides which functions get an image: only those for which the kernel accepts an equation. This module picks the
 functions it asks about, and refuses those whose compiled code may do more than the definition says.
 
 The function `f` keeps its symbol, which the declaration `arrayWrapper` takes (`Transform/Replace/ArrayWrapper`); its ordinary code
@@ -16,10 +16,32 @@ gets a new name and runs when the image cannot. -/
 namespace LeanNative.Driver.ImageRoute
 open Lean LeanNative.IR LeanNative.Replace
 
--- also in `positionalInput?`
-abbrev helperFlag := "--x86-entry"
+/-- What differs between the CPUs. -/
+structure Machine where
+  arch : TargetArch
+  /-- how the platform's name begins; it ends with `-linux-gnu` -/
+  platform : String
+  /-- the program with `offer` and `check`; its flag, in `positionalInput?` too, is this name after two dashes -/
+  program : String
+  /-- its package, a directory of `verification/machine-code` -/
+  package : String
+  /-- in C, for the name of the word for the CPU: a declaration, and the expression that makes the word -/
+  wordInC : String → String × String
 
-/-- A function that may get an image; `x86-entry offer` reads this. -/
+def Machine.flag (m : Machine) : String := "--" ++ m.program
+
+/-- On x86-64 the word comes from code of the image; on AArch64 it is `AT_HWCAP` (16), which the kernel of the system reports. -/
+def machines : List Machine :=
+  [{ arch := .x86_64, platform := "x86_64-", program := "x86-entry", package := "x86-64"
+     wordInC := fun w => (s!"extern size_t {w}(void);", s!"{w}()") },
+   { arch := .arm64, platform := "aarch64-", program := "arm64-entry", package := "arm64"
+     wordInC := fun _ => ("extern unsigned long getauxval(unsigned long);", "getauxval(16)") }]
+
+/-- The CPU of a build that runs where it builds. -/
+def machine? (arch : TargetArch) : Option Machine :=
+  machines.find? fun m => m.arch == arch && System.Platform.target.startsWith m.platform && System.Platform.target.endsWith "-linux-gnu"
+
+/-- A function that may get an image; `offer` reads this. -/
 structure Request where
   decl : String
   symbol : String
@@ -27,11 +49,11 @@ structure Request where
   owned : Bool
   deriving ToJson
 
-/-- What `x86-entry offer` says about the object that it wrote. -/
+/-- What `offer` says about the object that it wrote. -/
 structure Offer where
   /-- the symbols of the machine code that the object defines -/
   plans : List String
-  /-- the symbol of the code in the object that makes the word for the CPU -/
+  /-- the name of the function that makes the word for the CPU -/
   cpuWord : String
   /-- the functions that get an image, with the theorem about each: `decl` and `entry` are read here -/
   functions : List Json
@@ -49,12 +71,12 @@ def ordinary (why : String) : Outcome := { fields := [("path", "ordinary"), ("re
 /-- The last lines of what a program wrote, for a reason. -/
 def tail (s : String) : String := s.trimAscii.toString.takeEnd 400 |>.toString
 
-/-- The program `x86-entry`: the one of the flag, or the one built in the repository of this compiler. -/
-def helper (asked : String) : IO (Except String System.FilePath) := do
-  if asked == "off" then return .error s!"{helperFlag} off"
+/-- The helper: the one of the flag, or the one built in the repository of this compiler. -/
+def Machine.helper (m : Machine) (asked : String) : IO (Except String System.FilePath) := do
+  if asked == "off" then return .error s!"{m.flag} off"
   let path : System.FilePath ← if !asked.isEmpty then pure ⟨asked⟩ else do
-    let some repo := (← IO.appPath).parent >>= (·.parent) >>= (·.parent) >>= (·.parent) | return .error "no x86-entry"
-    pure (repo / "verification" / "machine-code" / "x86-64" / "entry" / ".lake" / "build" / "bin" / "x86-entry")
+    let some repo := (← IO.appPath).parent >>= (·.parent) >>= (·.parent) >>= (·.parent) | return .error s!"no {m.program}"
+    pure (repo / "verification" / "machine-code" / m.package / "entry" / ".lake" / "build" / "bin" / m.program)
   return if ← path.pathExists then .ok path else .error s!"no program {path}"
 
 def occurs (what text : String) : Bool := (text.splitOn what).length > 1
@@ -73,15 +95,16 @@ def renameInC (stockC : String) (symbol ordinary : String) : Except String Strin
 def Offer.reader (o : Offer) : String := s!"__lnir_const_{o.cpuWord}"
 
 /-- The word is made once, at the first call, in the way of `EmitC` for a closed term. `ws` read it as a constant of stock's C. -/
-def onceInC (o : Offer) (ws : List ArrayWrapper) : String :=
+def onceInC (m : Machine) (o : Offer) (ws : List ArrayWrapper) : String :=
   let w := o.cpuWord
+  let (declared, made) := m.wordInC w
   let read := s!"lean_usize_once(&{w}_value, &{w}_once, {w}_init)"
-  s!"\nextern size_t {w}(void);\nstatic lean_once_cell_t {w}_once = LEAN_ONCE_CELL_INITIALIZER;\n" ++
-    s!"static size_t {w}_value;\nstatic size_t {w}_init(void) \{ return {w}(); }\n" ++
+  s!"\n{declared}\nstatic lean_once_cell_t {w}_once = LEAN_ONCE_CELL_INITIALIZER;\n" ++
+    s!"static size_t {w}_value;\nstatic size_t {w}_init(void) \{ return {made}; }\n" ++
     BuildExe.constReadWrappers
       { moduleName := "", decls := ws.map arrayWrapper, constReads := [(o.reader, "size_t", read)] }
 
-/-- The wrappers of the functions that `x86-entry` accepted. -/
+/-- The wrappers of the functions that the helper accepted. -/
 def wrappers (rs : List Request) (o : Offer) : List ArrayWrapper :=
   rs.filterMap fun r => do
     let j ← o.functions.find? fun j => (j.getObjValAs? String "decl").toOption == some r.decl
@@ -94,11 +117,11 @@ def wrapperModule (ws : List ArrayWrapper) : LNIR0.Module :=
   { moduleName := "wrappers", decls := ws.map arrayWrapper, externSigs := (ws.flatMap (·.sigs)).eraseDups }
 
 /-- Gives each `w.name` to the wrapper. Calls inside the module become calls of an extern function, so nothing is inlined. -/
-def install (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
-    Except String (LNIR0.Module × List (String × String) × String) := do
+def install (machine : Machine) (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String))
+    (stockC : String) : Except String (LNIR0.Module × List (String × String) × String) := do
   for s in o.cpuWord :: o.plans ++ ws.map (·.ordinary) do
     if occurs s stockC || m.decls.any (·.name == s) then throw s!"the program has the name {s}"
-  let mut c := stockC ++ onceInC o ws
+  let mut c := stockC ++ onceInC machine o ws
   for w in ws do c ← renameInC c w.name w.ordinary
   let new (n : String) : String := ((ws.find? (·.name == n)).map (·.ordinary)).getD n
   let sigs := ws.filter (fun w => !m.externSigs.any (·.1 == w.name)) |>.map fun w => (w.name, [LNIRType.obj], LNIRType.obj)
@@ -176,7 +199,7 @@ def choose (stockC : String) : CoreM (Except String (List Request × List Json))
   let (good, bad) := rs.toList.partition fun r => follows.any (·.1 == r.symbol)
   return .ok (good, refused.toList ++ bad.map fun r => because r.decl "compiled code")
 
-def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepare := fun m fallbacks stockC => do
+def tryPrepare (machine : Machine) (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepare := fun m fallbacks stockC => do
   let refuse (why : String) (refused : List Json := []) := do
     let o := ordinary why
     result.set { o with fields := o.fields ++ if refused.isEmpty then [] else [("refused", toJson refused)] }
@@ -185,7 +208,7 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
     | .ok answer => pure answer
     | .error why => return ← refuse why
   if rs.isEmpty then return ← refuse "every function refused" refused
-  let exe ← match ← helper helperPath with
+  let exe ← match ← machine.helper helperPath with
     | .ok exe => pure exe
     | .error why => return ← refuse why
   let dir ← IO.FS.createTempDir
@@ -196,14 +219,14 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
     IO.FS.writeFile (dir / "request.json") (Json.mkObj [("sysroot", (← BuildExe.resolveLeanSysroot).toString),
       ("main", (dir / "Main.olean").toString), ("functions", toJson rs)]).compress
     let out ← run "offer" #[dir.toString]
-    if out.exitCode != 0 then return ← refuse s!"x86-entry offer (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
+    if out.exitCode != 0 then return ← refuse s!"{machine.program} offer (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
     let o : Offer ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "offer.json")) >>= fromJson?)
     let refused := refused ++ o.refused
     let ws := wrappers rs o
     if ws.isEmpty then return ← refuse "every function refused" refused
-    let some (callers, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? (wrapperModule ws) .x86_64
+    let some (callers, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? (wrapperModule ws) machine.arch
       | return ← refuse "the wrapper is not lowered" refused
-    let changed ← match install ws o m fallbacks stockC with
+    let changed ← match install machine ws o m fallbacks stockC with
       | .ok changed => pure changed
       | .error why => return ← refuse why refused
     let check (file callers stock : String) : IO Unit := do
@@ -219,8 +242,7 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
 
 /-- Why no function of this build can get an image, whatever the program is. -/
 def buildRefusal (arch : TargetArch) (fromOlean : Bool) : Option String :=
-  if arch != .x86_64 || !System.Platform.target.startsWith "x86_64-" || !System.Platform.target.endsWith "-linux-gnu" then
-    some "not x86-64 Linux"
+  if (machine? arch).isNone then some "not x86-64 or AArch64 Linux"
   else if fromOlean then some "--from-olean"
   else none
 

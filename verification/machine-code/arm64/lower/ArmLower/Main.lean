@@ -1,5 +1,6 @@
 import ArmLower.EmitProof
 import LeanNative.Roadmap.Loop.Mach.Main
+import LeanNative.Roadmap.Loop.Mach.OptProof
 
 /-!
 # The checker and the theorem
@@ -15,9 +16,10 @@ open LeanNative.Loop hiding St
 
 /-! ## The checker -/
 
-/-- What the search found: registers to clear at entry, the register of each virtual register, and the
+/-- What the search found: the level of `optimize`, registers to clear at entry, the register of each virtual register, and the
 live registers at the loop heads. -/
 structure Found where
+  level : Nat
   zero : Live VR
   place : List (VR × Nat)
   heads : Hint VR
@@ -47,9 +49,9 @@ def abiArgs (k : K) : Nat := argCount k.params + match k.out with | .into _ => 2
 
 def check (k : K) (f : Found) (bytes : List (BitVec 8)) : Bool :=
   sup 128 k && decide (abiArgs k ≤ 8) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
-    match assign f.at (comp 128 f.zero k (fills k)) f.heads [(false, .res)], words bytes with
+    match assign f.at (optimize 128 true f.level (comp 128 f.zero k (fills k))) f.heads [(false, .res)], words bytes with
     | some (c, L), some ws =>
-      fit c && entryOk f.at L && ws.map decode == (emit c ++ [Instr.ret (x 30)]).map some
+      fit (preds c) c && entryOk f.at L && ws.map decode == (emitAll c ++ [Instr.ret (x 30)]).map some
     | _, _ => false
 
 /-! ## Before and after -/
@@ -144,12 +146,30 @@ theorem at_of_mapped {wr : BitVec 64 → Prop} {m : Mem} {p : BitVec 64} {bytes 
   have := h3 j hj
   rw [hx _ h] at this; cases this
 
+/-- `emit_reaches` with the code that fills the predicates. -/
+theorem emitAll_reaches {rd wr : BitVec 64 → Prop} {cpu : Cpu} {prog : CpuProgram} {done : St → Prop} {c : Code Nat} {t t' : MSt 128 Nat}
+    {s : St} (h : Runs rd wr c t t') (hf : fit (preds c) c = true) (hc : Allowed cpu (emitAll c)) (hx : ∀ n, n < 16 → rg s n = t.x n)
+    (hv : ∀ n, n < 16 → vg s (16 + n) = t.v n) (ho : ∀ n, 16 ≤ n → t.v n = BitVec.allOnes 128) (hm : t.m = s.mem.read8)
+    (hr : s.status = .Running) (hp : Perms rd wr s.mem) (ha : At wr s.mem s.pc (emitAll c))
+    (k : ∀ u, Sim (preds c) t' u → Stay wr s u → u.pc = s.pc + ahead (emitAll c).length → Reaches cpu prog done u) :
+    Reaches cpu prog done s := by
+  obtain ⟨v, h1, h2, h3⟩ := start_goes (wr := wr) (preds c) s
+  have h4 : Stay wr s v := h2.stay (by decide)
+  refine h1.reach (allowed_append.1 hc).1 ha hr fun ha' => ?_
+  refine emit_reaches h hf (allowed_append.1 hc).2 v ⟨fun n hn => ?_, fun n hn => ?_, h3 t ho, by rw [hm, h2.mem]⟩ (h4.status.trans hr) (by rw [h2.mem]; exact hp)
+    ha' fun u g1 g2 g3 => k u g1 (h4.trans g2) (by rw [g3, h1.pc, ahead_add, emitAll, List.length_append])
+  · rw [← hx n hn]
+    exact h2.reg n (by omega) (by simp only [List.mem_cons, List.not_mem_nil, or_false]; omega)
+  · rw [← hv n hn]
+    exact h2.vreg (16 + n) (by omega) (by simp only [List.mem_cons, List.not_mem_nil, or_false]; omega)
+
 /-- **Correctness for all programs.** If the checker accepts `bytes` for `k`, with any hint, then from
 every state that is a call of `bytes` with arguments `xs` in the contract of `k`, every execution of the
 model ends in a return to the caller with the value `K.denote k xs`. -/
 theorem check_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check k f bytes = true)
     {xs : List Arg} (hb : k.inBounds xs = true) (prog : CpuProgram) {s : St} (hs : Before k xs bytes s) :
     StepReaches prog (After k xs s) s := by
+  refine Reaches.model ?_
   simp only [check, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true'] at h
   obtain ⟨⟨⟨⟨hk, -⟩, hz⟩, hres⟩, h⟩ := h
   split at h
@@ -160,7 +180,8 @@ theorem check_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check k
     obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fills_sound · hb) (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb hs.args hbuf
-    let t : MSt 128 Nat := ⟨rg s, fun n => vg s (16 + n), s.mem.read8⟩
+    obtain ⟨t0, hr, hres0, hmem0⟩ := optimize_runs true f.level hr
+    let t : MSt 128 Nat := ⟨rg s, fun n => if n < 16 then vg s (16 + n) else BitVec.allOnes 128, s.mem.read8⟩
     have ha : Agree f.at L ⟨initX (rg s), fun _ => 0, s.mem.read8⟩ t := by
       have hent := List.all_eq_true.1 hent
       refine ⟨fun r hr => ?_, fun r hr => ?_, rfl⟩
@@ -174,15 +195,16 @@ theorem check_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check k
     obtain ⟨u', hu, ha'⟩ := assign_runs hr hc ha
     have hp : Perms (fun a => (s.mem.perm a).r = true) (Buffer k xs s) s.mem := ⟨fun _ h => h, hs.buffer⟩
     have hat := at_of_mapped hs.aligned hs.mapped hw hd fun a h => (hs.buffer a h).2.2
-    refine emit_reaches hu hfit s ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩ hs.running hp hat.left fun u h1 h2 h3 => ?_
-    refine ((hat.right.keep h2.mem).cast h3.symm).step nofun (h2.status.trans hs.running) (.here ?_)
+    refine emitAll_reaches hu hfit (.sve rfl _) (fun _ _ => rfl) (fun _ hn => (ite_eq_left hn).symm) (fun _ hn => ite_eq_right (Nat.not_lt.2 hn)) rfl
+      hs.running hp hat.left fun u h1 h2 h3 => ?_
+    refine ((hat.right.keep h2.mem).cast h3.symm).step nofun nofun (h2.status.trans hs.running) (.here ?_)
     have h30 : u.readReg64 (x 30) = s.regs.regs 30#5 :=
       (read_x u (by omega)).trans (h2.reg 30 (by omega) (by omega))
     refine ⟨h2.status.trans hs.running, h30, ?_, fun a => ⟨h2.mem.perm a, h2.mem.cell a⟩, h2.sp, fun r h18 _ => ?_,
       fun r h8 h15 => ?_⟩
     · have e0 : rg u 0 = t'.x .res := by
-        rw [h1.x 0 (by omega), ← ha'.x .res (by simp), hres]
-      have em : u.mem.read8 = t'.m := h1.m.symm.trans ha'.m
+        rw [h1.x 0 (by omega), ← hres0, ← ha'.x .res (by simp), hres]
+      have em : u.mem.read8 = t'.m := h1.m.symm.trans (ha'.m.trans hmem0)
       show Result _ (rg u 0) u.mem.read8 _
       rw [e0, em]; exact hres'
     · have := h2.reg r.toNat h18 r.isLt

@@ -3,8 +3,8 @@
 One theorem for every program that `compile` accepts, as for ARM64. `LeanNative/Roadmap/Loop/Mach` gives the part that knows
 no CPU; the width of a vector register is a parameter there (ARM: 128). `lower/X86Lower` adds x86-64.
 
-    K --comp--> Code VR --index, fuse, tidy--> Code VR --assign ρ--> Code Nat --emit--> List Item --flatten--> bytes
-      comp_runs         index_runs, fuse_runs, tidy_runs  assign_runs           emit_reaches        check
+    K --comp--> Code VR --index, fuse, tidy, optimize--> Code VR --assign ρ--> Code Nat --emit--> List Item --flatten--> bytes
+      comp_runs   index_runs, fuse_runs, tidy_runs, optimize_runs  assign_runs           emit_reaches        check
 
 **Item.** An `Item` is an instruction of the model, the CPU features it needs, its bytes, and a proof that the bytes are what
 the model's portable encoder gives (or are empty: no encoding, `check` refuses). The search chooses jump lengths and registers.
@@ -57,6 +57,9 @@ Each step is a function on programs or code with a theorem that all runs, or the
 - **`fuse`** (`Tidy.lean`): a comparison and the blend that uses its mask become one `sel`, VPCMP into K1 and VPBLENDM, with no mask in a register.
   For this `comp` keeps the operands of the comparison alive if vectors are longer than 128 bits (`above`); for ARM the numbers are as before.
 - **`tidy`** (`Tidy.lean`): `t := r; x := t` becomes `x := r; t := x`, and `assign` drops the second if nothing reads `t`.
+- **`optimize`** (`Mach/Opt.lean`, for ARM too; `optimize_runs`): an equal value is computed once (level 1), and values that do not change in a loop
+  are computed before it (level 2). Level 0 leaves the code as it is. `compile` takes the highest level whose code fits in the registers. `more = false`
+  keeps out the operations that only the ARM `emit` has (`sha`, `count`, `test`, `nz`); the x86 `emit` refuses them.
 - **`emit`**: no move from a register to itself, a constant always as the second operand if the operation commutes, VPXORQ for a vector 0,
   `and` with 0xffffffff as a 32-bit move, vector shifts by a constant, vector multiplication.
 

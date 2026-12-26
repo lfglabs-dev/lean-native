@@ -4,8 +4,8 @@ import Feas.Lanes
 /-!
 # `COMPACT` on the first 128 bits
 
-Three SVE instructions compute `VRhs.compress`, for every vector length: `PTRUE` with a fixed number of
-lanes, a comparison of the mask with 0, and `COMPACT`.
+`VRhs.compress`, `VRhs.test`, `VRhs.nz` and `Rhs.count` in SVE, for every vector length: a predicate from
+`PTRUE` with a fixed number of lanes governs the comparisons, so no lane above 128 bits is active.
 -/
 
 namespace ArmLower
@@ -140,12 +140,43 @@ theorem ptrue_fold (es : SveElemSize) (n c : Nat) :
     | succ r ih => intro e acc; exact ih _ _
   exact go n 0 _
 
-/-! ## The three instructions -/
+/-- Among all lanes of the machine, the predicate `p` is active in those of `f`. -/
+def Active (k : Nat) (s : St) (p : BitVec 4) (f : Nat → Bool) : Prop :=
+  ∀ e, e < count k s → activePredElem (s.readPReg p) e (k / 8) = f e
 
-theorem x_ptrue (h : k = 32 ∨ k = 64) (s : St) : ∃ p,
-    execInstPure (.sve (.ptrue (elem k) false (if k = 64 then 2 else 4) 0)) s = (s.writePReg 0 p).advancePC ∧
-      ∀ e, e < count k s → activePredElem p e (k / 8) = decide (e < 128 / k) := by
-  refine ⟨_, rfl, fun e he => ?_⟩
+/-- The lanes of the first 128 bits. -/
+def all (k : Nat) (e : Nat) : Bool := decide (e < 128 / k)
+
+/-- Those that are not 0 in `c`. -/
+def marked (k : Nat) (c : BitVec 128) (e : Nat) : Bool := decide (e < 128 / k ∧ laneAt k c e ≠ 0)
+
+theorem Active.same {K : List Nat} {s u : St} {f : Nat → Bool} {n : Nat} (h : Active k s (BitVec.ofNat 4 n) f)
+    (hu : Same K s u) (h2 : 2 ≤ n) (hn : n < 16) (hk : 64 + n ∉ K) : Active k u (BitVec.ofNat 4 n) f := by
+  intro e he
+  rw [hu.preg n h2 hn hk]
+  exact h e (by rwa [count, SveState.vlBytes, SveState.vlQuads, hu.vl] at he)
+
+/-- An instruction that writes the predicate `n`. -/
+theorem Goes.pone {wr : BitVec 64 → Prop} {K : List Nat} (h : k = 32 ∨ k = 64) {i : Arm64.Instr} {n : Nat} {s : St} {p : BitVec 256}
+    {ps : PState} {f : Nat → Bool} (hK : n < 2 ∨ 64 + n ∈ K) (hn : n < 16)
+    (hi : execInstPure i s = ((s.writePReg (BitVec.ofNat 4 n) p).setPState ps).advancePC)
+    (hs : i ≠ .system false 0#16) (hp : ∀ e, e < count k s → activePredElem p e (k / 8) = f e) :
+    Goes wr K [i] s fun u => Active k u (BitVec.ofNat 4 n) f := by
+  refine .step hi hs rfl ⟨rfl, rfl, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl, rfl, fun j h2 hj hk => ?_⟩ fun e he => ?_
+  · refine readP_writeP_ne s _ _ p fun e => ?_
+    have := congrArg BitVec.toNat e
+    simp only [BitVec.toNat_ofNat] at this
+    have : j = n := by omega
+    subst this
+    exact hK.elim (by omega) hk
+  · refine Eq.trans ?_ (hp e he)
+    exact (congrArg (activePredElem · e (k / 8)) (readP_writeP_same s _ p)).trans (act_mask h s p e he)
+
+/-! ## The instructions -/
+
+theorem ptrue_goes {wr : BitVec 64 → Prop} {K : List Nat} (h : k = 32 ∨ k = 64) (s : St) {n : Nat} (hK : n < 2 ∨ 64 + n ∈ K)
+    (hn : n < 16) : Goes wr K [ptrue k (BitVec.ofNat 4 n)] s fun u => Active k u (BitVec.ofNat 4 n) (all k) := by
+  refine .pone (ps := s.pstate) h hK hn rfl nofun fun e he => ?_
   have hc := count_le h s
   have hd : decodePredCount (if k = 64 then 2 else 4) (count k s) = 128 / k := by
     rcases h with rfl | rfl
@@ -155,34 +186,58 @@ theorem x_ptrue (h : k = 32 ∨ k = 64) (s : St) : ∃ p,
   rw [hd, ptrue_fold, elem_bytes h]
   exact pred_fold (by omega) (by omega) (by rcases h with rfl | rfl <;> omega) _ e he
 
+theorem uint_lane (h : k = 32 ∨ k = 64) (x : BitVec k) : laneUInt k (x.setWidth 64) = x.toNat := by
+  have hx := x.isLt
+  have : 2 ^ k ≤ 2 ^ 64 := Nat.pow_le_pow_right (by omega) (by omega)
+  rw [laneUInt, wide_mask h, BitVec.toNat_setWidth, Nat.mod_eq_of_lt (by omega)]
+
+theorem sint_lane (h : k = 32 ∨ k = 64) (x : BitVec k) : laneSInt k (x.setWidth 64) = x.toInt := by
+  have hx := x.isLt
+  rw [laneSInt, uint_lane h, BitVec.toInt]
+  rcases h with rfl | rfl <;> simp <;> split <;> split <;> omega
+
 theorem sint_zero (h : k = 32 ∨ k = 64) (x : BitVec k) :
     evalIntCmpCond .ne (laneSInt k (x.setWidth 64)) (laneSInt 5 ((0#7).zeroExtend 64)) = decide (x ≠ 0) := by
-  have hu : laneUInt k (x.setWidth 64) = x.toNat := by
-    have hx := x.isLt
-    have : 2 ^ k ≤ 2 ^ 64 := Nat.pow_le_pow_right (by omega) (by omega)
-    rw [laneUInt, wide_mask h, BitVec.toNat_setWidth, Nat.mod_eq_of_lt (by omega)]
-  have hx := x.isLt
   have e0 : laneSInt 5 ((0#7).zeroExtend 64) = 0 := by decide
-  have ex : x = 0 ↔ x.toNat = 0 := ⟨fun h => by rw [h]; rfl, fun h => BitVec.eq_of_toNat_eq h⟩
-  rw [e0, laneSInt, hu]
+  rw [e0, sint_lane h]
   simp only [evalIntCmpCond, bne]
-  rw [Bool.not_eq_eq_eq_not, ← decide_not, Bool.beq_eq_decide_eq, decide_eq_decide, ne_eq, Classical.not_not, ex]
-  rcases h with rfl | rfl <;> simp <;> split <;> omega
+  rw [Bool.not_eq_eq_eq_not, ← decide_not, Bool.beq_eq_decide_eq, decide_eq_decide, ne_eq, Classical.not_not,
+    ← BitVec.toInt_inj, show (0 : BitVec k).toInt = 0 from BitVec.toInt_zero]
 
-theorem x_cmpne (h : k = 32 ∨ k = 64) (s : St) (c : BitVec 5)
-    (hp : ∀ e, e < count k s → activePredElem (s.readPReg 0) e (k / 8) = decide (e < 128 / k)) : ∃ p ps,
-    execInstPure (.sve (.intCmpImm (elem k) .ne 0 c 0 1)) s = ((s.writePReg 1 p).setPState ps).advancePC ∧
-      ∀ e, e < count k s → activePredElem p e (k / 8) = decide (e < 128 / k ∧ laneAt k (s.vregs.regs c) e ≠ 0) := by
-  refine ⟨_, _, rfl, fun e he => ?_⟩
+/-- `CMPNE` with 0. -/
+theorem nz_goes {wr : BitVec 64 → Prop} {K : List Nat} (h : k = 32 ∨ k = 64) {s : St} {g : BitVec 3} {n : Nat} (c : BitVec 5)
+    (hK : n < 2 ∨ 64 + n ∈ K) (hn : n < 16) (hg : Active k s (g.setWidth 4) (all k)) :
+    Goes wr K [.sve (.intCmpImm (elem k) .ne g c 0 (BitVec.ofNat 4 n))] s fun u =>
+      Active k u (BitVec.ofNat 4 n) (marked k (s.vregs.regs c)) := by
+  refine .pone h hK hn rfl nofun fun e he => ?_
   have hc := count_le h s
   rw [elem_bytes h, elem_bits h]
   refine (pred_fold (by omega) (by omega) (by change count k s * _ ≤ _; rcases h with rfl | rfl <;> omega) _ e he).trans ?_
-  change (if activePredElem (s.readPReg 0) e (k / 8) = true then _ else false) = _
-  rw [hp e he]
+  change (if activePredElem (s.readPReg (g.setWidth 4)) e (k / 8) = true then _ else false) = _
+  rw [hg e he, all, marked]
   by_cases h1 : e < 128 / k
   · simp only [h1, decide_true, ite_true, true_and, isUnsignedCmp, Bool.false_eq_true, ite_false]
     rw [get_read h s c e h1]
     exact sint_zero h _
+  · simp [h1]
+
+/-- A comparison of two vectors. -/
+theorem test_goes {wr : BitVec 64 → Prop} {K : List Nat} (h : k = 32 ∨ k = 64) {s : St} {g : BitVec 3} {n : Nat} {op : SveIntCmpOp}
+    (a b : BitVec 5) (hK : n < 2 ∨ 64 + n ∈ K) (hn : n < 16) (hg : Active k s (g.setWidth 4) (all k)) (f : BitVec k → BitVec k → Bool)
+    (hf : ∀ x y : BitVec k, evalIntCmpCond op (if isUnsignedCmp op then Int.ofNat x.toNat else x.toInt)
+      (if isUnsignedCmp op then Int.ofNat y.toNat else y.toInt) = f x y) :
+    Goes wr K [.sve (.intCmpVec (elem k) op g a b (BitVec.ofNat 4 n))] s fun u => Active k u (BitVec.ofNat 4 n)
+      fun e => all k e && f (laneAt k (s.vregs.regs a) e) (laneAt k (s.vregs.regs b) e) := by
+  refine .pone h hK hn rfl nofun fun e he => ?_
+  have hc := count_le h s
+  rw [elem_bytes h, elem_bits h]
+  refine (pred_fold (by omega) (by omega) (by change count k s * _ ≤ _; rcases h with rfl | rfl <;> omega) _ e he).trans ?_
+  change (if activePredElem (s.readPReg (g.setWidth 4)) e (k / 8) = true then _ else false) = _
+  rw [hg e he, all]
+  by_cases h1 : e < 128 / k
+  · simp only [h1, decide_true, ite_true, Bool.true_and]
+    rw [get_read h s a e h1, get_read h s b e h1, uint_lane h, uint_lane h, sint_lane h, sint_lane h]
+    exact hf _ _
   · simp [h1]
 
 /-- The kept lanes among the first `e`. -/
@@ -190,8 +245,8 @@ def keptN (k : Nat) (c a : BitVec 128) (e : Nat) : List (BitVec k) :=
   (List.range (min e (128 / k))).filterMap fun i => if laneAt k c i = 0 then none else some (laneAt k a i)
 
 theorem x_compact (h : k = 32 ∨ k = 64) (s : St) (c : BitVec 128) (a d : BitVec 5)
-    (hp : ∀ e, e < count k s → activePredElem (s.readPReg 1) e (k / 8) = decide (e < 128 / k ∧ laneAt k c e ≠ 0)) :
-    ∃ z, execInstPure (.sve (.compact (k = 64) 1 a d)) s = (s.writeZReg d z).advancePC ∧
+    (g : BitVec 3) (hp : Active k s (g.setWidth 4) (marked k c)) :
+    ∃ z, execInstPure (.sve (.compact (k = 64) g a d)) s = (s.writeZReg d z).advancePC ∧
       ∀ j, j < 128 / k → getZLane64 z j k = ((kept k c (s.vregs.regs a)).getD j 0).setWidth 64 := by
   have hs : (if decide (k = 64) = true then SveElemSize.D64 else .S32) = elem k := by
     rcases h with rfl | rfl <;> rfl
@@ -200,7 +255,7 @@ theorem x_compact (h : k = 32 ∨ k = 64) (s : St) (c : BitVec 128) (a d : BitVe
   rw [hs, elem_bits h, elem_bytes h]
   have key := foldNat_ind (fun e (st : BitVec 2048 × Nat) => st.2 = (keptN k c (s.vregs.regs a) e).length ∧
       ∀ j, j < 128 / k → getZLane64 st.1 j k = ((keptN k c (s.vregs.regs a) e).getD j 0).setWidth 64)
-    (fun e (st : BitVec 2048 × Nat) => if activePredElem (s.readPReg 1) e (k / 8) then
+    (fun e (st : BitVec 2048 × Nat) => if activePredElem (s.readPReg (g.setWidth 4)) e (k / 8) then
           (setZLane64 st.1 st.2 k (getZLane64 (s.readZReg a) e k), st.2 + 1)
         else (st.1, st.2)) (count k s) (0#2048, 0) ?_ ?_
   · intro j hj
@@ -211,7 +266,7 @@ theorem x_compact (h : k = 32 ∨ k = 64) (s : St) (c : BitVec 128) (a d : BitVe
     rw [get_bit h]; simp [keptN]
   · rintro e ⟨acc, x⟩ he ⟨hx, hl⟩
     simp only at hx hl
-    simp only [hp e he]
+    simp only [hp e he, marked]
     by_cases h1 : e < 128 / k
     · have hk : keptN k c (s.vregs.regs a) (e + 1) = keptN k c (s.vregs.regs a) e ++
           (if laneAt k c e = 0 then none else some (laneAt k (s.vregs.regs a) e)).toList := by
@@ -236,6 +291,36 @@ theorem x_compact (h : k = 32 ∨ k = 64) (s : St) (c : BitVec 128) (a d : BitVe
         rw [keptN, keptN, Nat.min_eq_right (by omega), Nat.min_eq_right (by omega)]
       rw [hk]
       simpa [h1] using ⟨hx, hl⟩
+
+/-- `CNTP`. -/
+theorem x_cntp (h : k = 32 ∨ k = 64) (s : St) (c : BitVec 128) (g q : BitVec 4) (d : BitVec 5)
+    (hg : Active k s g (all k)) (hq : Active k s q (marked k c)) :
+    execInstPure (.sve (.cntp (elem k) g q d)) s =
+      (s.writeReg64 (Reg.fromZRBits d) (BitVec.ofNat 64 (kept k c c).length)).advancePC := by
+  have hc := count_le h s
+  have go : ∀ rem e acc, e + rem = count k s → acc = (keptN k c c e).length →
+      countActivePredBoth.go (s.readPReg g) (s.readPReg q) (k / 8) rem e acc = (keptN k c c (count k s)).length := by
+    intro rem
+    induction rem with
+    | zero => intro e acc he ha; rw [← he, ha]; rfl
+    | succ r ih =>
+      intro e acc he ha
+      refine ih (e + 1) _ (by omega) ?_
+      rw [hg e (by omega), hq e (by omega), ha, all, marked]
+      by_cases h1 : e < 128 / k
+      · have hk : keptN k c c (e + 1) = keptN k c c e ++
+            (if laneAt k c e = 0 then none else some (laneAt k c e)).toList := by
+          rw [keptN, keptN, Nat.min_eq_left (by omega), Nat.min_eq_left (by omega), List.range_succ,
+            List.filterMap_append]
+          congr 1
+        by_cases h2 : laneAt k c e = 0#k <;> simp [hk, h1, h2]
+      · have hk : keptN k c c (e + 1) = keptN k c c e := by
+          rw [keptN, keptN, Nat.min_eq_right (by omega), Nat.min_eq_right (by omega)]
+        simp [hk, h1]
+  have := go (count k s) 0 0 (by omega) (by simp [keptN])
+  rw [show (keptN k c c (count k s)) = kept k c c by rw [keptN, Nat.min_eq_right hc.2, kept]] at this
+  rw [← this, ← elem_bytes h]
+  rfl
 
 theorem writeZ_vec (h : k = 32 ∨ k = 64) (s : St) (d : BitVec 5) (z : BitVec 2048) (f : Nat → BitVec k)
     (hz : ∀ j, j < 128 / k → getZLane64 z j k = (f j).setWidth 64) :

@@ -1,10 +1,11 @@
+import ArmLower.Cpu
 import ArmLower.Emit
 
 /-!
 # Straight-line code
 
 `Str wr is s u`: the instructions `is` lead from `s` to `u`, one after the other, and change memory
-only in `wr`. `Str.reach` turns this into the model's `StepReaches` when `is` is at the program
+only in `wr`. `Str.reach` turns this into `Reaches` when `is` is at the program
 counter.
 -/
 
@@ -57,19 +58,30 @@ theorem At.right {m : Mem} {p is js} (h : At wr m p (is ++ js)) :
 theorem At.tail {m : Mem} {p i is} (h : At wr m p (i :: is)) : At wr m (p + 4#64) is :=
   At.right (is := [i]) h
 
-theorem At.step {prog : CpuProgram} {done : St → Prop} {s : St} {i is} (h : At wr s.mem s.pc (i :: is))
-    (hn : i ≠ .system false 0#16) (hr : s.status = .Running)
-    (k : StepReaches prog done (execInstPure i s)) : StepReaches prog done s := by
+/-- One step at an instruction that is fetched and that `cpu` has. -/
+theorem fetched {cpu : Cpu} {prog : CpuProgram} {done : St → Prop} {s : St} {i : Arm64.Instr}
+    (hf : prog.fetchMem s.mem s.pc = some i) (hn : i ≠ .system false 0#16) (hv : needsSve i = true → cpu.sve = true)
+    (hr : s.status = .Running) (k : Reaches cpu prog done (execInstPure i s)) : Reaches cpu prog done s := by
+  have hc : ∀ j, prog.fetchMem s.mem s.pc = some j → needsSve j = true → cpu.sve = true := fun j hj => by
+    rw [hf] at hj; cases hj; exact hv
+  refine .step hr ⟨_, .step (.exec hr hf hn) hc⟩ fun s' h => ?_
+  cases h with
+  | undefined _ hf' hi hx => rw [hc _ hf' hi] at hx; cases hx
+  | step h _ =>
+    cases h with
+    | exec _ hf' _ => rw [hf] at hf'; cases hf'; exact k
+    | exec_svc _ hf' _ => rw [hf] at hf'; cases hf'; exact absurd rfl hn
+    | halt_unmapped _ hf' => rw [hf] at hf'; cases hf'
+
+theorem At.step {cpu : Cpu} {prog : CpuProgram} {done : St → Prop} {s : St} {i is} (h : At wr s.mem s.pc (i :: is))
+    (hn : i ≠ .system false 0#16) (hv : needsSve i = true → cpu.sve = true) (hr : s.status = .Running)
+    (k : Reaches cpu prog done (execInstPure i s)) : Reaches cpu prog done s := by
   obtain ⟨q, hq, hx, -, hd⟩ := h.2 0 i rfl
   have hq : q = s.pc := by simpa using hq
   subst hq
   have hf : prog.fetchMem s.mem s.pc = some i := by
     simp only [CpuProgram.fetchMem, hx, hd, h.1]; simp
-  refine .step hr ⟨_, .exec hr hf hn⟩ fun s' h => ?_
-  cases h with
-  | exec _ hf' _ => rw [hf] at hf'; cases hf'; exact k
-  | exec_svc _ hf' _ => rw [hf] at hf'; cases hf'; exact absurd rfl hn
-  | halt_unmapped _ hf' => rw [hf] at hf'; cases hf'
+  exact fetched hf hn hv hr k
 
 inductive Str (wr : BitVec 64 → Prop) : Arm → St → St → Prop where
   | nil {s} : Str wr [] s s
@@ -91,14 +103,14 @@ theorem Str.pc {is s u} (h : Str wr is s u) : u.pc = s.pc + ahead is.length := b
   | @cons i is s u _ _ hp _ _ ih =>
     rw [ih, hp, show (4#64) = ahead 1 from rfl, ahead_add, List.length_cons, Nat.add_comm]
 
-theorem Str.reach {prog : CpuProgram} {done : St → Prop} {is js s u} (h : Str wr is s u) :
-    At wr s.mem s.pc (is ++ js) → s.status = .Running →
-      (At wr u.mem u.pc js → StepReaches prog done u) → StepReaches prog done s := by
+theorem Str.reach {cpu : Cpu} {prog : CpuProgram} {done : St → Prop} {is js s u} (h : Str wr is s u) :
+    Allowed cpu is → At wr s.mem s.pc (is ++ js) → s.status = .Running →
+      (At wr u.mem u.pc js → Reaches cpu prog done u) → Reaches cpu prog done s := by
   induction h with
-  | nil => intro a _ k; exact k a
+  | nil => intro _ a _ k; exact k a
   | cons hn hr hp hk _ ih =>
-    intro a r k
-    refine a.step hn r (ih ?_ (hr.trans r) k)
+    intro v a r k
+    refine a.step hn (v _ List.mem_cons_self) r (ih (fun i hi => v i (List.mem_cons_of_mem _ hi)) ?_ (hr.trans r) k)
     rw [hp]; exact a.tail.keep hk
 
 /-! ## Registers -/
@@ -108,16 +120,19 @@ def rg (s : St) (n : Nat) : BitVec 64 := s.regs.regs (BitVec.ofNat 5 n)
 def vg (s : St) (n : Nat) : BitVec 128 := s.vregs.regs (BitVec.ofNat 5 n)
 
 /-- `u` is `s` but for the registers `K`, the flags and the program counter. Entry `32 + n` of `K` stands
-for `vn`. SVE state above 128 bits and predicates are not mentioned: they are free to use. -/
+for `vn`, and `64 + n` for the predicate `pn`. p0, p1 and SVE state above 128 bits are not mentioned: they
+are free to use. -/
 structure Same (K : List Nat) (s u : St) : Prop where
   status : u.status = s.status
   mem : u.mem = s.mem
   sp : u.sp = s.sp
   vreg : ∀ n, n < 32 → 32 + n ∉ K → vg u n = vg s n
   reg : ∀ n, n < 32 → n ∉ K → rg u n = rg s n
+  vl : u.sve.vlLen = s.sve.vlLen
+  preg : ∀ n, 2 ≤ n → n < 16 → 64 + n ∉ K → u.readPReg (BitVec.ofNat 4 n) = s.readPReg (BitVec.ofNat 4 n)
 
 theorem Same.refl (K : List Nat) (s : St) : Same K s s :=
-  ⟨rfl, rfl, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
+  ⟨rfl, rfl, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl, rfl, fun _ _ _ _ => rfl⟩
 
 theorem Same.trans {K K' : List Nat} {s t u : St} (h : Same K s t) (h' : Same K' t u) :
     Same (K ++ K') s u :=
@@ -125,10 +140,13 @@ theorem Same.trans {K K' : List Nat} {s t u : St} (h : Same K s t) (h' : Same K'
     fun n hn hk => (h'.vreg n hn fun e => hk (List.mem_append_right _ e)).trans
       (h.vreg n hn fun e => hk (List.mem_append_left _ e)),
     fun n hn hk => (h'.reg n hn fun e => hk (List.mem_append_right _ e)).trans
-      (h.reg n hn fun e => hk (List.mem_append_left _ e))⟩
+      (h.reg n hn fun e => hk (List.mem_append_left _ e)), h'.vl.trans h.vl,
+    fun n h2 hn hk => (h'.preg n h2 hn fun e => hk (List.mem_append_right _ e)).trans
+      (h.preg n h2 hn fun e => hk (List.mem_append_left _ e))⟩
 
 theorem Same.mono {K K' : List Nat} {s u : St} (h : Same K s u) (hs : ∀ n ∈ K, n ∈ K') : Same K' s u :=
-  ⟨h.status, h.mem, h.sp, fun n hn hk => h.vreg n hn fun e => hk (hs _ e), fun n hn hk => h.reg n hn fun e => hk (hs n e)⟩
+  ⟨h.status, h.mem, h.sp, fun n hn hk => h.vreg n hn fun e => hk (hs _ e), fun n hn hk => h.reg n hn fun e => hk (hs n e),
+    h.vl, fun n h2 hn hk => h.preg n h2 hn fun e => hk (hs _ e)⟩
 
 theorem ofNat5_inj {a b : Nat} (ha : a < 32) (hb : b < 32) (h : BitVec.ofNat 5 a = BitVec.ofNat 5 b) :
     a = b := by
@@ -173,7 +191,7 @@ theorem Goes.step {i : Arm64.Instr} {s u : St} {K : List Nat} {P : St → Prop} 
 theorem Goes.vone {i : Arm64.Instr} {d : Nat} {v : BitVec 128} {s : St} {K : List Nat} (hd : d < 32)
     (hK : 32 + d ∈ K) (h : execInstPure i s = (s.writeVReg128 (BitVec.ofNat 5 d) v).advancePC)
     (hn : i ≠ .system false 0#16) : Goes wr K [i] s fun u => vg u d = v := by
-  refine .step h hn rfl ⟨rfl, rfl, rfl, fun n hn hk => ?_, fun _ _ _ => rfl⟩ ?_
+  refine .step h hn rfl ⟨rfl, rfl, rfl, fun n hn hk => ?_, fun _ _ _ => rfl, rfl, fun _ _ _ _ => rfl⟩ ?_
   · have : BitVec.ofNat 5 n ≠ BitVec.ofNat 5 d := fun e => hk (by rw [ofNat5_inj hn hd e]; exact hK)
     simp [vg, CpuState.advancePC, CpuState.writeVReg128, VRegFile.write, this]
   · simp [vg, CpuState.advancePC, CpuState.writeVReg128, VRegFile.write]
@@ -182,10 +200,12 @@ theorem Goes.one {i : Arm64.Instr} {d : Nat} {v : BitVec 64} {s : St} {K : List 
     (hK : d ∈ K) (h : execInstPure i s = (s.writeReg64 (x d) v).advancePC)
     (hn : i ≠ .system false 0#16) :
     Goes wr K [i] s fun u => u.pstate = s.pstate ∧ rg u d = v := by
-  refine .step h hn rfl ⟨rfl, rfl, rfl, fun _ _ _ => rfl, fun n hn hk => ?_⟩ ⟨rfl, ?_⟩
+  refine .step h hn rfl ⟨rfl, rfl, rfl, fun _ _ _ => rfl, fun n hn hk => ?_, ?_, fun n _ _ _ => ?_⟩ ⟨rfl, ?_⟩
   · have : BitVec.ofNat 5 n ≠ BitVec.ofNat 5 d := fun e =>
       hk (by rw [ofNat5_inj hn (by omega) e]; exact hK)
     simp [rg, CpuState.advancePC, CpuState.writeReg64, x, ne31 hd, RegFile.write, this]
+  · simp [CpuState.advancePC, CpuState.writeReg64, x, ne31 hd]
+  · simp [CpuState.readPReg, CpuState.advancePC, CpuState.writeReg64, x, ne31 hd]
   · simp only [rg, CpuState.advancePC, CpuState.writeReg64, x, ne31 hd, RegFile.write]
     simp
 

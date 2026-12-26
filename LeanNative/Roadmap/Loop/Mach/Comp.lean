@@ -29,6 +29,8 @@ inductive VR where
   /-- Vector variable `i` with `n` lanes of width `w`, and a vector for a short time. -/
   | vec (n : Nat) (w : IntWidth) (i : Nat)
   | vtmp (n : Nat)
+  /-- A name that `Opt.lean` makes. `comp` makes none. -/
+  | new (n : Nat)
   deriving Repr, DecidableEq
 
 abbrev VOpd := Opd VR
@@ -155,6 +157,17 @@ def window (n : Nat) (idx : List Nat) : Option Nat :=
 def rotation (n : Nat) (idx : List Nat) : Option Nat :=
   if (List.range n).all fun i => maskAt idx n i == (maskAt idx n 0 + i) % n then some (maskAt idx n 0) else none
 
+/-- The half whose lanes a shuffle takes from its two operands in turn: `true` for the high one. -/
+def zipOf (n : Nat) (idx : List Nat) : Option Bool :=
+  [false, true].find? fun hi => (List.range n).all fun i =>
+    maskAt idx n i == i / 2 + (if hi then n / 2 else 0) + if i % 2 = 0 then 0 else n
+
+/-- A shuffle of two operands that is no rotation. -/
+def merge (W n : Nat) (idx : List Nat) (x y : VR) : VRhs VR :=
+  match window n idx, zipOf n idx with
+  | none, some hi => .zip (W / n) hi x y
+  | s, _ => .ext (s.getD 0 * (W / n) / 8) x y
+
 /-- Both of `t` and `e` are constants, 1 and 0, as in a comparison that gives a mask. -/
 def isMask {n : Nat} {w : IntWidth} (t e : VExp n w) : Bool :=
   match t, e with
@@ -203,7 +216,7 @@ def compVExp (W : Nat) (lv : Lv) : {n : Nat} → {w : IntWidth} → VExp n w →
     | some s => (is ++ [.vset (.vtmp k) (.ext (s * (W / n) / 8) x x)], .vtmp k)
     | none =>
       let (js, y) := compVExp W lv b (k + 1)
-      (is ++ (js ++ [.vset (.vtmp k) (.ext ((window n idx).getD 0 * (W / n) / 8) x y)]), .vtmp k)
+      (is ++ (js ++ [.vset (.vtmp k) (merge W n idx x y)]), .vtmp k)
   | n, _, .compress c v, k =>
     let (is, x) := compVExp W lv c k
     let (js, y) := compVExp W lv v (k + 1)
@@ -289,7 +302,7 @@ def vexpSup (W : Nat) : {n : Nat} → {w : IntWidth} → VExp n w → Bool
     (op == .and_ || op == .or_ || op == .xor || (op == .add || op == .sub || op == .mul || (shiftBy op b).isSome) && wide W n w)
   | _, _, .sel _ a b t e => vexpSup W a && vexpSup W b && vexpSup W t && vexpSup W e
   | n, _, .shuffle (m := m) idx a b => m == n && vexpSup W a && vexpSup W b &&
-    ((rotation n idx).isSome || (window n idx).isSome)
+    ((rotation n idx).isSome || (window n idx).isSome || (zipOf n idx).isSome)
   | _, _, .compress c v => vexpSup W c && vexpSup W v
 
 /-- Inputs and the caller's buffer. -/

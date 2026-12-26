@@ -329,6 +329,7 @@ theorem vset_all {n : Nat} {r : VRhs Nat} (hd : okV n = true) (h : okVR L r = tr
     simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at h
     exact .one (valign_listed d (okV_high h.1.2) (okV_high h.2) (by
       have := h.1.1.2; cases L <;> simp only [Length.bits] at this ⊢ <;> omega))
+  | zip | test | nz => exact absurd h (by simp [okVR])
   | compress k c a =>
     simp only [okVR, Bool.and_eq_true] at h
     refine .cons (vcmp_listed h.1.1 (by simp [predicates]) (okV_high h.1.2) (okV_high h.1.2))
@@ -379,6 +380,7 @@ theorem ins_all {L : Option Length} {D : List Nat} {i : Mach.Instr Nat} (h : okI
       | some L =>
         simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at h
         exact lane_all h.1.1 h.1.2 h.2
+    | sha | count => exact absurd h (by simp [okR])
   | store w b o a =>
     simp only [okI, Bool.and_eq_true] at h
     have r := reg_all (g := .rax) (a := a) (by decide)
