@@ -477,6 +477,78 @@ def stripOverriddenCDefs (stockC : String) (overridden : List String) : String :
             loop rest 0 (line :: acc)
     String.intercalate "\n" (loop (stockC.splitOn "\n") 0 [])
 
+/-- A top-level piece of `EmitC` output. `name?` is what it defines or `#define`s; `cut` allows its
+    removal. Prototypes and preprocessor lines always stay. -/
+structure CPiece where
+  text : String
+  name? : Option String := none
+  uses : List String := []
+  cut : Bool := false
+
+/-- The identifiers in a C text, those in its string literals included. -/
+def cIdents (text : String) : List String :=
+  let (last, all) := text.foldl (init := ("", ([] : List String))) fun (cur, all) c =>
+    if c.isAlphanum || c == '_' then (cur.push c, all)
+    else if cur.isEmpty then (cur, all) else ("", cur :: all)
+  if last.isEmpty then all else last :: all
+
+/-- `EmitC` output cut into its top-level pieces; their texts joined by newlines are the input. -/
+def cPieces (c : String) : Array CPiece := Id.run do
+  let mut out : Array CPiece := #[]
+  let mut buf := ""
+  let mut depth : Int := 0
+  let mut inside := false
+  for line in c.splitOn "\n" do
+    if !inside && (line.startsWith "#" || line.startsWith "//" || line.startsWith "extern \"C\"" || line.trimAscii.isEmpty || line == "}") then
+      let def? := if line.startsWith "#define " then (cIdents ((line.drop 8).takeWhile (· != ' ')).toString).getLast? else none
+      out := out.push { text := line, name? := def?, uses := cIdents line }
+      continue
+    buf := if inside then buf ++ "\n" ++ line else line
+    inside := true
+    depth := depth + braceDeltaOfCLine line
+    if depth ≤ 0 && (line.endsWith ";" || line.endsWith "}") then
+      let head := (buf.takeWhile fun ch => ch != '(' && ch != '=' && ch != '{' && ch != '[' && ch != ';').toString
+      let proto := !buf.contains '{' && (buf.drop head.length).startsWith "("
+      out := out.push <| if proto then { text := buf }
+        else { text := buf, name? := (cIdents head).head?, uses := cIdents buf, cut := true }
+      buf := ""
+      depth := 0
+      inside := false
+  return if inside then out.push { text := buf, uses := cIdents buf } else out
+
+/-- The names in `start` and all that `uses` leads to from them. -/
+def reachedNames (uses : Std.HashMap String (List String)) (start : List String) : Std.HashSet String := Id.run do
+  let mut seen : Std.HashSet String := {}
+  let mut todo := start
+  for _ in [0:uses.size + 1] do
+    let mut next : List String := []
+    for n in todo do
+      if uses.contains n && !seen.contains n then
+        seen := seen.insert n
+        next := uses.getD n [] ++ next
+    if next.isEmpty then break
+    todo := next
+  return seen
+
+/-- `c` without the functions `replaced`, without the compiler's `auxiliary` ones (boxed versions,
+    specialisations) that nothing left uses, and the names cut. What only they used goes with them,
+    unless it is `exported` to foreign code. Every other piece stays, with all that it leads to, so nothing that stays names a piece that went. If that were ever wrong, the compiler
+    or the link would fail with an undefined symbol. With nothing `replaced`, `c` stays as it is. -/
+def dropReplaced (c : String) (replaced auxiliary exported : List String) : String × Std.HashSet String := Id.run do
+  if replaced.isEmpty then return (c, {})
+  let pieces := cPieces c
+  let mut uses : Std.HashMap String (List String) := {}
+  let mut roots : List String := []
+  for p in pieces do
+    match p.name? with
+    | some n => uses := uses.insert n (p.uses ++ uses.getD n [])
+    | none => roots := p.uses ++ roots
+  let old := reachedNames uses (replaced ++ auxiliary)
+  let kept := reachedNames uses (uses.keys.filter (!old.contains ·) ++ exported ++ roots)
+  let gone := old.filter (!kept.contains ·)
+  let rest := pieces.filter fun p => !(p.cut && p.name?.any gone.contains)
+  return (String.intercalate "\n" (rest.map (·.text)).toList, gone)
+
 /-- `stock.c` wrappers for the nullary constants the native declarations read:
     `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <EmitC reference>; }`. Appended after the
     `EmitC` output, so `static` ground values and once-cells are in scope. -/
@@ -884,6 +956,15 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         -- Zero-EmitC `--backend=lnir`: no `EmitC` stock C is generated at all (`stockC = ""`).
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
+        -- A definition whose twin runs in its place is checked like the others, then left out; the
+        -- receipt lists the twin. Fallbacks found by the ingest stay listed.
+        let env ← Lean.getEnv
+        let names := (Lean.Compiler.LCNF.impureExt.getState env).toList.map (·.1)
+        let symbols (p : Lean.Name → Bool) := (names.filter p).map (LCNFIngest.mangleDeclName "")
+        let (cOut, gone) := if mode != .hybrid then (cOut, {}) else
+          dropReplaced cOut (symbols fun n => FuseLoops.csimp? env n == some (n ++ `_fused))
+            (symbols (!env.contains ·)) (names.filterMap fun n => (Lean.getExportNameFor? env n).map toString)
+        let rawMod := { rawMod with decls := rawMod.decls.filter (!gone.contains ·.name) }
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands

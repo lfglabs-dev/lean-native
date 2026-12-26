@@ -249,4 +249,60 @@ def check (programs joined apart : List String) : Lean.Elab.Command.CommandElabM
 
 run_cmd check programs joined apart
 
+/-- `f` is replaced and `main` calls its twin. `g` and its string go with `f`; `both` stays for the
+twin, `kept` (named by that string only) because it is exported, and the boxed `f` goes as nothing uses it. -/
+def cText : String := "// Module: Main
+#include <lean/lean.h>
+#ifdef __cplusplus
+extern \"C\" {
+#endif
+LEAN_EXPORT uint8_t l_f(uint8_t);
+static const lean_string_object l_g___closed__0_value = {.m_data = \"l_kept {;\"};
+#define l_g___closed__0 ((lean_object*)&l_g___closed__0_value)
+LEAN_EXPORT uint8_t l_both(uint8_t x){
+_start:
+{
+return x;
+}
+}
+LEAN_EXPORT uint8_t l_g(uint8_t x){
+{
+return l_both(l_g___closed__0);
+}
+}
+LEAN_EXPORT uint8_t l_f(uint8_t x){
+return l_g(x);
+}
+LEAN_EXPORT uint8_t l_f___boxed(uint8_t x){
+return l_f(x);
+}
+LEAN_EXPORT uint8_t l_kept(uint8_t x){
+return x;
+}
+LEAN_EXPORT uint8_t l_f___fused(uint8_t x){
+return l_both(x);
+}
+int main(int argc, char ** argv) {
+return l_f___fused(1);
+}
+#ifdef __cplusplus
+}
+#endif
+"
+
+open LeanNative.Driver.BuildExe in
+run_cmd do
+  let defines (c n : String) : Bool := (c.splitOn s!"{n}(uint8_t x)\{").length == 2
+  unless String.intercalate "\n" ((cPieces cText).map (·.text)).toList == cText do throwError "pieces"
+  unless (dropReplaced cText [] ["l_f___boxed"] []).1 == cText do throwError "nothing is replaced"
+  let (c, gone) := dropReplaced cText ["l_f"] ["l_f___boxed", "l_g", "l_both"] ["l_kept"]
+  for n in ["l_f", "l_g", "l_f___boxed"] do
+    unless gone.contains n && defines cText n && !defines c n do throwError "{n} stays"
+  for n in ["l_both", "l_f___fused", "l_kept"] do
+    if gone.contains n || !defines c n then throwError "{n} is gone"
+  -- With a caller outside, `f` and all it uses stay.
+  let called := cText ++ "LEAN_EXPORT uint8_t l_h(uint8_t x){\nreturn l_f(x);\n}\n"
+  for n in ["l_f", "l_g", "l_both"] do
+    unless defines (dropReplaced called ["l_f"] ["l_f___boxed"] []).1 n do throwError "{n} has a caller"
+
 end LeanNative.Tests.FuseLoops
