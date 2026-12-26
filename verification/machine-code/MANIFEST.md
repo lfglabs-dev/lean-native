@@ -1,7 +1,8 @@
 # Manifests of the CPU models
 
 A CPU model may count as one trusted entry only if CI enforces its complete manifest. The limit of six entries in `TRUST_RATCHET`
-stays. The models are no entries of `TRUSTED.md` yet: no claim about the product uses them.
+stays. The x86-64 model is an entry of `TRUSTED.md`: `build-exe --backend=hybrid` may run proved x86-64 machine code. The arm64
+model is no entry: no claim about the product uses it.
 
 | | x86-64 | arm64 |
 |---|---|---|
@@ -22,8 +23,9 @@ The sizes are in [TRUSTED_SIZE.md](../continuity/TRUSTED_SIZE.md).
 
 ## What the check does
 It computes everything again and only then compares, so a manifest cannot vouch for itself.
-1. **Imports.** It follows the imports from every file of `X86Lower`, `Kernels`, `ArmLower` and `Feas`; the lakefiles say where modules are.
-   An import that is neither Lean, Std, Init nor exactly one file is an error. The files found must be exactly those of the manifest. So must the
+1. **Imports.** It follows the imports from every file of `X86Lower`, `Kernels`, `Installed`, `Entry`, `Image`, `ArmLower` and `Feas`; the lakefiles say where modules are.
+   An import that is neither Lean, Std, Init nor exactly one file is an error; the one exception is `LeanSys`, which the root package
+   requires from another repository, and only for files below `LeanNative/`. The files found must be exactly those of the manifest. So must the
    other files below the first name of each root of these libraries (`Arm64/`, `AsmCore/`), whether a lakefile names them or not.
 2. **Content.** x86: `port/` is at the commit that `fetch.sh` names. A git commit is a hash of its content; the check applies the patch to
    a temporary index of that commit, and every file of the working tree must have the hash it finds there, with none missing and none extra. So

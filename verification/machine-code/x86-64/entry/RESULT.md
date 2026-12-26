@@ -40,8 +40,8 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 | | |
 |---|---|
 | `test/Axioms.lean`, 24 theorems | propext, Classical.choice, Quot.sound |
-| `leanchecker`, all modules | exit 0, 62 s for all together |
-| `audit-spec` of turbo-lean eed12784, conditions of CI | 216 specs, 216 tight, 0 vacuous, 0 trivial |
+| `leanchecker`, all modules | exit 0 |
+| `audit-spec` of turbo-lean eed12784, conditions of CI | 239 specs, 239 tight, 0 vacuous, 0 trivial |
 | `test/run.sh`: entries against plain Lean `Array.filter` and `K.denote`, sizes 0, 1, 15, 16, 17, 1003, 1000003, random; 450 random guards | 2218 cases, 962 run, 1256 not run, 0 failures; 4 of 4 planted faults reported |
 | both versions, by the feature word; the harness sees by ZMM16-31 which one ran | 245 runs with AVX-512, the right version in each case where it can be seen |
 | the same, linked with libc, PIE and not, against a plain C loop | 624 cases each, 0 failures |

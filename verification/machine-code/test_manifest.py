@@ -174,13 +174,22 @@ class ManifestTests(unittest.TestCase):
         manifest = json.loads((self.root / X86 / 'manifest.json').read_text(encoding='utf-8'))
         name = next(n for n in manifest['not_imported'] if '/x86/lean/X86/' in n)
         module = name.removeprefix('port/x86-model/x86/lean/').removesuffix('.lean').replace('/', '.')
-        # A file on which no hardware log depends.
-        self.replace(X86 + 'lower/X86Lower/Main.lean', 'import ', f'import {module}\nimport ')
-        self.fails(f'{name}: imported by our theorems but not in the manifest')
+        # Files on which no hardware log depends: of the lowering, and of the two packages that use it.
+        for ours in ('lower/X86Lower/Main.lean', 'installed/Installed/Call.lean', 'entry/Entry/Call.lean'):
+            with self.subTest(ours):
+                kept = (self.root / X86 / ours).read_bytes()
+                self.replace(X86 + ours, 'import ', f'import {module}\nimport ')
+                self.fails(f'{name}: imported by our theorems but not in the manifest')
+                (self.root / X86 / ours).write_bytes(kept)
 
     def test_import_that_no_file_has(self):
         self.replace(X86 + 'lower/X86Lower/Main.lean', 'import ', 'import Unknown.Model\nimport ')
         self.fails('import Unknown.Model in lower/X86Lower/Main.lean: 0 files have this name', only=True)
+
+    def test_import_from_elsewhere(self):
+        """The package of another repository that the root package uses is no way around the check."""
+        self.replace(X86 + 'entry/Entry/Call.lean', 'import ', 'import LeanSys.Par\nimport ')
+        self.fails('import LeanSys.Par in entry/Entry/Call.lean: 0 files have this name', only=True)
 
     def test_manifest_leaves_out_an_import(self):
         def leave_out(m):
@@ -438,23 +447,29 @@ class ManifestTests(unittest.TestCase):
 
     def test_size_counts_the_files_behind_an_entry(self):
         script = 'verification/continuity/trusted_size.py'
-        self.add_entry(X86 + 'manifest.json')
+        # x86-64 is an entry; ARM64 becomes one here.
+        self.add_entry(ARM + 'manifest.json')
         self.fails('TRUSTED_SIZE.md is not what the files give', script=script, only=True)
         self.passes('--write', script=script)
-        size = json.loads((self.root / X86 / 'manifest.json').read_text(encoding='utf-8'))['size']
         page = (self.root / 'verification/continuity/TRUSTED_SIZE.md').read_text(encoding='utf-8')
-        row = f'| `{X86}manifest.json` | {size["files"]:,} | {size["lines"]:,} |'
-        self.assertIn(row, page.split('## Experimental')[0])
+        for cpu in X86, ARM:
+            size = json.loads((self.root / cpu / 'manifest.json').read_text(encoding='utf-8'))['size']
+            row = f'| `{cpu}manifest.json` | {size["files"]:,} | {size["lines"]:,} |'
+            self.assertIn(row, page.split('## Experimental')[0])
 
     def test_total_has_the_files_that_are_no_entry(self):
         script = 'verification/continuity/trusted_size.py'
         size = json.loads(self.run_report_size())
+        # The entry of a CPU model stands for all files of the model.
+        model = size['product'].pop(X86 + 'manifest.json')
+        self.assertEqual(model, json.loads((self.root / X86 / 'manifest.json').read_text(encoding='utf-8'))['size'])
         files = {**{p: s['lines'] for p, s in size['product'].items()}, **size['named_without_entry']}
         self.assertEqual(len(files), len(size['product']) + len(size['named_without_entry']))
         for path, lines in files.items():
             self.assertEqual((self.root / path).read_bytes().count(b'\n'), lines, path)
         page = (self.root / 'verification/continuity/TRUSTED_SIZE.md').read_text(encoding='utf-8')
-        self.assertIn(f'| **Entries and named files** | **{len(files):,}** | **{sum(files.values()):,}** |', page)
+        count, lines = len(files) + model['files'], sum(files.values()) + model['lines']
+        self.assertIn(f'| **Entries and named files** | **{count:,}** | **{lines:,}** |', page)
         # A file of a model that is an entry counts once.
         self.add_entry(ARM + 'manifest.json')
         self.replace('TRUSTED.md', '\n## Not trusted\n', f'\nSee `{ISA}`.\n\n## Not trusted\n')
@@ -475,20 +490,23 @@ class ManifestTests(unittest.TestCase):
         git = ['git', '-C', self.root, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=/dev/null',
                '-c', 'commit.gpgsign=false']
         subprocess.run([*git, 'init', '-q'], check=True)
-        # As on `main` before there were manifests, and then with them.
+        # As on `main` before there were manifests, and then with them and with the entry for x86-64.
+        path, text = self.root / 'TRUSTED.md', (self.root / 'TRUSTED.md').read_text(encoding='utf-8')
+        path.write_text(re.sub(rf'(?m)^`{re.escape(X86)}manifest\.json`, \d+ lines\n', '', text), encoding='utf-8')
         subprocess.run([*git, 'add', 'TRUSTED.md', 'LeanNative', 'runtime', 'lean-toolchain', 'scripts'], check=True)
         subprocess.run([*git, 'commit', '-q', '-m', 'base'], check=True)
+        path.write_text(text, encoding='utf-8')
         self.assertIn('manifest.json  (new)', self.passes('--base', 'HEAD', script=script))
-        subprocess.run([*git, 'add', X86 + 'manifest.json', ARM + 'manifest.json'], check=True)
+        subprocess.run([*git, 'add', 'TRUSTED.md', 'verification/machine-code'], check=True)
         subprocess.run([*git, 'commit', '-q', '-m', 'manifests'], check=True)
         self.append('runtime/lean_native_rt.c', '\n\n\n')
         self.append('LeanNative/IR/LNIR0.lean', '\n\n')
         out = self.passes('--write', '--base', 'HEAD', script=script)
         self.assertRegex(out, r'product +1 +\d+ +\+3  runtime/lean_native_rt\.c\n')
         self.assertRegex(out, r'named +1 +\d+ +\+2  LeanNative/IR/LNIR0\.lean\n')
-        self.assertRegex(out, r'product +4 +\d+ +\+3  TOTAL, \+0 files')
-        self.assertRegex(out, r'named +10 +\d+ +\+2  TOTAL, \+0 files')
-        self.assertRegex(out, r'product\+named +14 +\d+ +\+5  TOTAL, \+0 files')
+        self.assertRegex(out, r'product +539 +\d+ +\+3  TOTAL, \+0 files')
+        self.assertRegex(out, r'named +18 +\d+ +\+2  TOTAL, \+0 files')
+        self.assertRegex(out, r'product\+named +557 +\d+ +\+5  TOTAL, \+0 files')
         self.assertRegex(out, r'experimental +\d+ +\d+ +\+0  TOTAL, \+0 files')
         self.fails('git does not know the base nowhere', args=('--base', 'nowhere'), script=script, only=True)
 

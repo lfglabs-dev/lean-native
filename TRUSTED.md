@@ -277,6 +277,60 @@ the runtime.
   of the gate needs a run by hand. An elaborator of the user's that attacks the process it runs in, and with
   it the handover.
 
+### CPU model for x86-64 machine code
+
+`verification/machine-code/x86-64/manifest.json`, 883 lines
+
+- **Does:** The model says what the bytes of an instruction do to registers, flags, memory and mask registers, with store
+  buffers, page faults and interrupts. It is `x86-model` of anthropics/rattle at the commit that the manifest names, with
+  `port.patch`. The manifest names every file of it that our theorems import, each with its digest, each instruction form that our
+  machine code may use, and each hardware run; CI computes it again (`verification/machine-code/MANIFEST.md`). On x86-64
+  Linux, `build-exe --backend=hybrid` may run a user's function on `Array UInt32` from machine code whose bytes are proved
+  about this model; `--x86-entry off` turns this off.
+- **Trusted:** An x86-64 processor does what the model says, for the instruction forms in the manifest and in the states
+  that the theorems speak about. The entry is this one assumption. The proofs among the counted files are checked by Lean's kernel.
+- **Not tested:** Processors other than AMD Zen 5, and what the manifest lists under `not_tested`. The runs are samples of single
+  instructions, all under a hypervisor.
+
+**What else a program with such code relies on.** None of this is part of the entry above. `F` stands for the user's function. The
+theorems are in `verification/machine-code/x86-64/entry`: `multiplesOf3_correct` goes from the bytes of the linked file to the
+result, and `program_correct` joins it with the theorem `F = multiplesOf3` that the replacement gate accepted.
+
+- (1) *Linker.* Nothing about the machine code: `x86-entry check` reads the linked file and refuses it unless the proved bytes are
+  there, in a segment that is not writable, with each reported `call` or `jmp` going to them. For all other code the linker is trusted
+  as in every build. That the linker keeps the wrapper's own call sites is checked against the wrapper's object.
+- (2) *Loader.* The memory of the started program is as `Image.Loaded` (`verification/machine-code/image/Image/Loader.lean`)
+  says for this file. This includes how the check reads the ELF headers, and `ld.so`, which must not change the code.
+- (3) *Operating system.* At the call the pages are still as the loader made them: `Installed.Agree`. No page with this code is
+  writable at any address, and nobody maps the program file again, shared and writable. Buffer, input and stack are
+  mapped, and no other thread or device changes them during the call. The system saves and restores the vector and mask registers.
+- (4) *Start state.* The conditions `Before` (in the entry: `Called` and `AtCall`) hold when control reaches the call: the arguments in
+  the System V registers, RSP divisible by 8 and pointing at a return address, all addresses in user memory, the output
+  apart from input, stack and code, and no byte of it at two addresses.
+- (5) *Lean runtime.* An `Array` object is in memory as `Holds` says: size, capacity and slots at offsets 8, 16 and 24, an element `x` as
+  `2 * x + 1`, objects apart from each other. `lean_native_rt_array_size`, `lean_native_rt_usize_to_nat` and
+  `lean_native_rt_mk_empty_array_with_capacity` do what `Contracts` says, and the new array has room for as many elements as asked.
+- (6) *Wrapper.* `arrayWrapper_ok` is about the declaration `arrayWrapper`
+  (`LeanNative/Transform/Replace/ArrayWrapper.lean`). Not proved for this program: that our lowering prints it right as LLVM text,
+  that `clang` compiles that text right, and that its call then is the `machineCall` of `wrapper_on_machine`.
+- (7) *CPU features.* The machine code that asks the CPU is proved to give a true word (`cpuWord_true`), on every machine that reports
+  its features truly and the same on all cores (`Valid`). The function that keeps the word and hands it on
+  (`LeanNative/Transform/Replace/CpuReader.lean`) is tested, not proved. It is compiled by `clang` too, and two threads may race on its two words;
+  they are volatile, aligned and of 8 bytes, which is one `mov` each.
+- (8) *`State.Plain`*, only for the theorems about whole machines (`call_total`, `compile_total`): the process is the only task, with no
+  signal handler and no rseq area. A program with glibc registers rseq, so these theorems do not speak of it as it is.
+- (9) *`Alone`*, only for the same theorems: the machine has no other thread. `multiplesOf3_correct` and `program_correct` need neither (8) nor (9);
+  they ask only for (3), but they speak about the steps of the calling thread and not about the whole machine.
+- (10) *Our code that decides and joins.* No theorem is about it, and no later check finds each of its errors:
+  - `LeanNative/Driver/ImageRoute.lean` picks the functions, refuses those with other effects (`quiet`), moves the ordinary code to another
+    symbol, puts the wrapper in its place, and hands over the program. As for a kernel, nothing compares the module that the gate
+    reads with the program that is compiled; the receipt says so.
+  - `verification/machine-code/x86-64/entry/Main.lean` and `verification/machine-code/x86-64/entry/Entry/Accept.lean` call
+    the gate with `homes = [Entry.Spec]` and the digest of that module, and compare the right side with `multiplesOf3`.
+  - `verification/machine-code/x86-64/entry/Entry/Files.lean` writes the object, and passes the linked file to the
+    checkers. That what these accept has the proved bytes is a theorem (`receipt_checked`, `check_sound`); that `build-exe` gives them
+    the program that it then installs is not.
+
 ## Not trusted
 
 `LeanNative/Tests/Wave1CoverageTests.lean`, 194 lines
