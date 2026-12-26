@@ -92,10 +92,17 @@ def cuts (c : Term 32 .cond) (g : Term 32 .word) : List Cut :=
     let both := make (.ite c.lane.onSlot r (.lit 0)) false
     (if r = .x then alone else both ++ alone).filter fun k => !(k.keep.multiplies || k.value.multiplies || k.steps.any (·.multiplies) || k.apart.any (·.multiplies))
 
-/-- The plan for `emit c g`, if the kernels compile: with vectors if a cut has a vector form, and the most words. -/
-def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=
+/-- Has a filter enough operations for a loop with SVE? The one block for two slots is long because of `COMPACT`. A filter with 2 operations
+was measured: with SVE it needs a third more time on a Cortex-A725, and the same or up to 5 % less on a Cortex-X925. Each further
+operation costs one instruction for a slot on words, and half of one with vectors. By these times about 7 more make up for the block on the A725. That is
+an estimate from one filter. -/
+def vectorsPay (c : Term 32 .cond) (g : Term 32 .word) : Bool := 8 < c.size + g.size
+
+/-- The plan for `emit c g`, if the kernels compile, with the most words. A map uses vectors if a cut has a vector form, a filter if they pay, too. -/
+def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) (pay : Bool := vectorsPay c.simp g.simp) : Option Plan :=
   let plan k w := compiles (emitPlan (emitName c g) c g k w)
-  let cut := (cuts c.simp g.simp).findSome? fun k => most k.cs k.e fun e cs => (plan (some { k with e, cs }) none).map fun p => ({ k with e, cs }, p)
+  let cut := if c.simp = .bool true || pay then
+    (cuts c.simp g.simp).findSome? fun k => most k.cs k.e fun e cs => (plan (some { k with e, cs }) none).map fun p => ({ k with e, cs }, p) else none
   let words := most (constants (slotCond c).lits [slotWord g]) 3 fun e cs => plan (cut.map (·.1)) (some { e, cs })
   match cut with
   | some (_, p) => if c.simp = .bool true then some p else words
@@ -151,6 +158,7 @@ theorem planOf_emit {c : Term 32 .cond} {g : Term 32 .word} {p : Plan} (h : plan
   simp only [emitPlan?] at h
   split at h
   · rename_i k q hq
+    replace hq := (Option.ite_none_right_eq_some.1 hq).2
     split at h
     · cases h
       obtain ⟨k, -, h⟩ := List.exists_of_findSome?_eq_some hq
