@@ -15,52 +15,72 @@ open Arm64 LeanNative.Loop LeanNative.Loop.Mach LeanNative.Backend.TargetIR
 
 /-! ## Forms -/
 
-/-- The zero register is a form of its own. -/
+/-- A register number is erased. The zero register, SP and the number 31, which is no general register, stay. -/
 def Forms.reg : Reg → Reg
-  | .gpr _ => .gpr 0
+  | .gpr r => if r = 31 then .gpr 31 else .gpr 0
   | r => r
 
-/-- The same for a register field that names a word register. -/
+/-- The same for a register field that names a general register. -/
 def Forms.fld (r : BitVec 5) : BitVec 5 := if r = 31 then 31 else 0
 
-def Forms.addr : AddrMode → AddrMode
-  | .Offset b _ => .Offset (reg b) 0
+def Forms.bytes : MemWidth → Nat
+  | .B8 => 1 | .H16 => 2 | .W32 => 4 | .X64 => 8
+
+/-- An address in an access of `n` bytes. Only the offsets that the scaled 12-bit field holds are one form. -/
+def Forms.addr (n : Nat) : AddrMode → AddrMode
+  | .Offset b o => .Offset (reg b) (if o.toNat % n = 0 ∧ o.toNat / n < 4096 then 0 else o)
   | .RegOffset b i e s => .RegOffset (reg b) (reg i) e s
   | a => a
 
-/-- Shifts right by a constant are one form, shifts left another; the rest are extensions, each its own. -/
-def Forms.shift (r s : Nat) : Nat × Nat := if s = 63 then (1, 63) else if r = s + 1 then (63, 62) else (r, s)
+/-- On 64 bits, shifts right by a constant are one form and shifts left another. Every other bit field is its own. -/
+def Forms.shift (w : RegWidth) (op : BitfieldOp) (r s : Nat) : Nat × Nat :=
+  if w = .W64 ∧ op ≠ .BFM ∧ r < 64 ∧ s = 63 then (1, 63)
+  else if w = .W64 ∧ op = .UBFM ∧ s < 63 ∧ r = s + 1 then (63, 62)
+  else (r, s)
 
-/-- The lane size of a vector shift by a constant. The numbers below 4 are another instruction or other lanes. A shift
-right by the whole lane is not a constant that the test runs, so it gets a number of its own. -/
-def Forms.lane (h : BitVec 4) (b : BitVec 3) : BitVec 4 :=
-  if h.toNat < 4 then h else if h.toNat < 8 then (if h = 4 ∧ b = 0 then 5 else 4) else if h = 8 ∧ b = 0 then 9 else 8
+/-- The amount field of `USHR` on 128 bits, `16 * lane bytes - amount`: one form for the amounts 1 to 31 of 32-bit lanes
+and one for 1 to 63 of 64-bit lanes. The word of the form has the field 32 or 64, which is the shift by the whole lane;
+so that one, which `emit` does not give, moves to a value that no form has. -/
+def Forms.amount (h : BitVec 4) (b : BitVec 3) : BitVec 4 × BitVec 3 :=
+  if (h = 4 ∨ h = 8) ∧ b = 0 then (h, 1)
+  else if h.toNat < 4 then (h, b)
+  else if h.toNat < 8 then (4, 0) else (8, 0)
 
 open Forms in
+/-- Where a field decides what an instruction does or what another field means, only the values that `emit` uses are
+erased, and any other instruction stays as it is. -/
 def form : Arm64.Instr → Arm64.Instr
   | .addSubImm w op d n _ sh => .addSubImm w op (reg d) (reg n) 0 sh
   | .addSubShift w op d n m t k => .addSubShift w op (reg d) (reg n) (reg m) t k
   | .logicalShift w op d n m t k => .logicalShift w op (reg d) (reg n) (reg m) t k
   | .moveWide w op d _ hw => .moveWide w op (reg d) 0 hw
-  | .bitfield w op d n r s => .bitfield w op (reg d) (reg n) (Forms.shift r s).1 (Forms.shift r s).2
+  | .bitfield w op d n r s => .bitfield w op (reg d) (reg n) (Forms.shift w op r s).1 (Forms.shift w op r s).2
   | .dataProc2 w op d n m => .dataProc2 w op (reg d) (reg n) (reg m)
   | .dataProc3 w op d n m a => .dataProc3 w op (reg d) (reg n) (reg m) (reg a)
   | .condSelect w op d n m c => .condSelect w op (reg d) (reg n) (reg m) c
-  | .ldr w sz sg t a => .ldr w sz sg (reg t) (addr a)
-  | .str sz t a => .str sz (reg t) (addr a)
+  | .ldr w sz sg t a => .ldr w sz sg (reg t) (addr (bytes sz) a)
+  | .str sz t a => .str sz (reg t) (addr (bytes sz) a)
   | .b _ => .b 0
   | .bCond c _ => .bCond c 0
   | .ret n => .ret (reg n)
-  | .fmovGprVec q ty mode op n d => .fmovGprVec q ty mode op (if op = 7 then fld n else 0) (if op = 7 then 0 else fld d)
+  | .fmovGprVec q ty mode op n d =>
+    if q = true ∧ ty = 1 ∧ mode = 0 ∧ op = 7 then .fmovGprVec q ty mode op (fld n) 0
+    else if q = true ∧ ty = 1 ∧ mode = 0 ∧ op = 6 then .fmovGprVec q ty mode op 0 (fld d)
+    else .fmovGprVec q ty mode op n d
   | .simdTwoRegMisc q u sz op _ _ => .simdTwoRegMisc q u sz op 0 0
   | .simdAcrossLanes q u sz op _ _ => .simdAcrossLanes q u sz op 0 0
   | .simdThreeSame q u sz _ op _ _ => .simdThreeSame q u sz 0 op 0 0
-  | .simdInsDup q u i j n d => .simdInsDup q u i j (if j = 1 then fld n else 0) (if j = 1 then 0 else fld d)
-  | .simdExt q _ _ _ _ => .simdExt q 0 0 0 0
-  | .simdImmShift q u h b op _ _ => .simdImmShift q u (lane h b) 0 op 0 0
+  | .simdInsDup q u i j n d =>
+    if u = false ∧ j = 1 then .simdInsDup q u i j (fld n) 0
+    else if u = false ∧ j = 7 then .simdInsDup q u i j 0 (fld d)
+    else .simdInsDup q u i j n d
+  | .simdExt q m i n d => if q = true then .simdExt q 0 0 0 0 else .simdExt q m i n d
+  | .simdImmShift q u h b op n d =>
+    if q = true ∧ u = true ∧ op = 0 then .simdImmShift q u (amount h b).1 (amount h b).2 op 0 0
+    else .simdImmShift q u h b op n d
   | .simdPermute q sz _ op _ _ => .simdPermute q sz 0 op 0 0
-  | .ldrSimd sz _ a => .ldrSimd sz 0 (addr a)
-  | .strSimd sz _ a => .strSimd sz 0 (addr a)
+  | .ldrSimd .Q128 _ a => .ldrSimd .Q128 0 (addr 16 a)
+  | .strSimd .Q128 _ a => .strSimd .Q128 0 (addr 16 a)
   | .sve (.ptrue sz st p _) => .sve (.ptrue sz st p 0)
   | .sve (.intCmpImm sz op _ _ i _) => .sve (.intCmpImm sz op 0 0 i 0)
   | .sve (.compact w _ _ _) => .sve (.compact w 0 0 0)

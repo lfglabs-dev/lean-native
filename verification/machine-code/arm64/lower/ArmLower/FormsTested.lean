@@ -18,4 +18,30 @@ def Forms.tested : List String :=
 
 #guard Forms.tested.length = 188 && forms.map (fun i => ((encode i).map (·.toHex)).getD "none") = Forms.tested
 
+/-- Pairs of instructions that differ in what they do, though they look alike. `emit` gives at most the second of each. -/
+def Forms.apart : List (Arm64.Instr × Arm64.Instr) := [
+  -- x31 is no general register
+  (.addSubImm .W64 .ADD (.gpr 31) (.gpr 1) 0 false, .addSubImm .W64 .ADD (.gpr 0) (.gpr 1) 0 false),
+  -- LDUR and STUR
+  (.ldr .W64 .X64 false (.gpr 0) (.Offset (.gpr 1) 1), .ldr .W64 .X64 false (.gpr 0) (.Offset (.gpr 1) 8)),
+  (.str .W32 (.gpr 0) (.Offset (.gpr 1) (-4)), .str .W32 (.gpr 0) (.Offset (.gpr 1) 4)),
+  (.ldrSimd .Q128 0 (.Offset (.gpr 1) 8), .ldrSimd .Q128 0 (.Offset (.gpr 1) 16)),
+  -- SBFIZ, and bit fields on 32 bits
+  (.bitfield .W64 .SBFM (.gpr 0) (.gpr 1) 60 59, .bitfield .W64 .UBFM (.gpr 0) (.gpr 1) 60 59),
+  (.bitfield .W32 .UBFM (.gpr 0) (.gpr 1) 28 27, .bitfield .W32 .UBFM (.gpr 0) (.gpr 1) 27 26),
+  -- SCVTF, `INS` and `UMOV` with the zero register
+  (.fmovGprVec true 1 0 2 31 0, .fmovGprVec true 1 0 2 1 0),
+  (.simdInsDup true false 8 3 31 0, .simdInsDup true false 8 3 1 0),
+  (.simdInsDup true false 8 7 0 31, .simdInsDup true false 8 7 0 1),
+  -- `EXT` on 64 bits has no position 8
+  (.simdExt false 0 8 0 0, .simdExt false 0 1 0 0),
+  -- shifts by the whole lane, for lanes of 8, 16, 32 and 64 bits
+  (.simdImmShift true true 1 0 0 0 0, .simdImmShift true true 1 1 0 0 0),
+  (.simdImmShift true true 2 0 0 0 0, .simdImmShift true true 2 1 0 0 0),
+  (.simdImmShift true true 4 0 0 0 0, .simdImmShift true true 4 1 0 0 0),
+  (.simdImmShift true true 8 0 0 0 0, .simdImmShift true true 8 1 0 0 0)]
+
+/- `form` keeps them apart, and the first of each has no form in the list. -/
+#guard Forms.apart.all fun (a, b) => form a ≠ form b && !forms.contains (form a)
+
 end ArmLower
