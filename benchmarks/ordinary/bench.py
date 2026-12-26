@@ -18,6 +18,7 @@ CFLAGS_PER_PROGRAM = {"kmeans": ["-ffp-contract=off"]}
 STOCK_FLAGS = ["-O3", "-DNDEBUG"]
 KERNEL_ENV = {"LEAN_NATIVE_E2": "1", "LEAN_NATIVE_RULES": "1"}
 TIMEOUT = 600
+SAME_LOOP = "C, same loop"  # extra column, never part of C or of a geomean
 X86_ENTRY = "verification/machine-code/x86-64/entry/.lake/build/bin/x86-entry"
 
 
@@ -129,9 +130,9 @@ def build_stock(rev, src, work):
     return {"binary": str(out), "compile_s": round(time.monotonic() - start, 2), "flags": STOCK_FLAGS}
 
 
-def build_c(program, variant, work):
+def build_c(program, variant, work, extra=()):
     out = work / "a.out"
-    flags = CFLAGS + CFLAGS_PER_PROGRAM.get(program, []) + [f"-DP_{program}"] + (["-DV2"] if variant == 2 else [])
+    flags = CFLAGS + CFLAGS_PER_PROGRAM.get(program, []) + [f"-DP_{program}"] + (["-DV2"] if variant == 2 else []) + list(extra)
     start = time.monotonic()
     sh(["clang", *flags, "-o", str(out), str(HERE / "programs.c")])
     return {"binary": str(out), "compile_s": round(time.monotonic() - start, 2), "flags": flags}
@@ -223,6 +224,8 @@ def cmd_run(a):
         add("stock", lambda d, src: build_stock(stock_rev, src, d))
         add("c/1", lambda d, src: build_c(name, 1, d))
         add("c/2", lambda d, src: build_c(name, 2, d))
+        if p.get("same_loop"):
+            add(SAME_LOOP, lambda d, src: build_c(name, 1, d, ["-DSAME_LOOP"]))
         wanted = a.configs.split(",")
         for rev in revs:
             for config, spec in configs_for(rev)[0].items():
@@ -309,6 +312,9 @@ def report(result):
             c = best_c(prog, mode)
             row = [name + ("*" if prog["held_out"] else ""), f"{c[0] * 1000:.1f}" if c else "-"]
             for k in cols:
+                if k == SAME_LOOP and k not in prog["targets"]:
+                    row.append("")
+                    continue
                 t = prog["targets"].get(k, {})
                 if "time" not in t or not c:
                     row.append("WRONG" if t.get("wrong_answer") else "FAIL")
@@ -322,7 +328,7 @@ def report(result):
             lines.append("| " + " | ".join(row) + " |")
         for group, label in (("all", "geomean"), ("open", "geomean open"), ("held", "geomean held out")):
             lines.append(f"| {label} | 1 | " + " | ".join(
-                f"{geomean(ratios[(k, group)]):.2f}x (n={len(ratios[(k, group)])})" if (k, group) in ratios else "-"
+                f"{geomean(ratios[(k, group)]):.2f}x (n={len(ratios[(k, group)])})" if (k, group) in ratios and k != SAME_LOOP else "-"
                 for k in cols) + " |")
         lines.append("")
     return "\n".join(lines)
