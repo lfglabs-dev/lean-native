@@ -1253,6 +1253,47 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.SafeLoops.fuse_list_foldl_range
   , ``LeanNative.SafeLoops.fuse_foldl_range
   , ``LeanNative.SafeLoops.fuse_foldl_zip
+  , ``LeanNative.SafeLoops.fuse_forIn_filterMap
+  , ``LeanNative.SafeLoops.fuse_forIn_filter
+  , ``LeanNative.SafeLoops.fuse_forIn_map
+  , ``LeanNative.SafeLoops.fuse_forIn_range
+  , ``LeanNative.SafeLoops.fuse_forIn_zip
+  , ``LeanNative.SafeLoops.fuse_forIn_filterMap_range
+  , ``LeanNative.SafeLoops.fuse_forIn_filterMap_zip
+  , ``LeanNative.SafeLoops.fuse_forIn_filter_range
+  , ``LeanNative.SafeLoops.fuse_forIn_filter_zip
+  , ``LeanNative.SafeLoops.fuse_filterMap_filterMap
+  , ``LeanNative.SafeLoops.fuse_filterMap_map
+  , ``LeanNative.SafeLoops.fuse_filterMap_filter
+  , ``LeanNative.SafeLoops.fuse_filter_map
+  , ``LeanNative.SafeLoops.fuse_filter_filter
+  , ``LeanNative.SafeLoops.fuse_filter_filterMap
+  , ``LeanNative.SafeLoops.fuse_map_filter
+  , ``LeanNative.SafeLoops.fuse_map_filterMap
+  , ``LeanNative.SafeLoops.fuse_filterMap_range
+  , ``LeanNative.SafeLoops.fuse_filter_range
+  , ``LeanNative.SafeLoops.fuse_map_range
+  , ``LeanNative.SafeLoops.fuse_filterMap_zip
+  , ``LeanNative.SafeLoops.fuse_filter_zip
+  , ``LeanNative.SafeLoops.fuse_map_zip
+  , ``LeanNative.SafeLoops.fuse_size_map
+  , ``LeanNative.SafeLoops.fuse_countP_map
+  , ``LeanNative.SafeLoops.fuse_countP_filter
+  , ``LeanNative.SafeLoops.fuse_size_filter
+  , ``LeanNative.SafeLoops.fuse_size_filterMap
+  , ``LeanNative.SafeLoops.fuse_countP_range
+  , ``LeanNative.SafeLoops.fuse_countP_zip
+  , ``LeanNative.SafeLoops.fuse_any_map
+  , ``LeanNative.SafeLoops.fuse_any_filter
+  , ``LeanNative.SafeLoops.fuse_all_map
+  , ``LeanNative.SafeLoops.fuse_all_filter
+  , ``LeanNative.SafeLoops.fuse_foldr_map
+  , ``LeanNative.SafeLoops.fuse_foldr_filter
+  , ``LeanNative.SafeLoops.fuse_sum_map
+  , ``LeanNative.SafeLoops.fuse_sum_filter
+  , ``LeanNative.SafeLoops.fuse_foldlM_map
+  , ``LeanNative.SafeLoops.fuse_list_forIn_map
+  , ``LeanNative.SafeLoops.forSome_eq
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.externShimSym_byteArray_array_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteArrayData_not_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteUget_extCall_iff

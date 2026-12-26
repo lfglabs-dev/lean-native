@@ -16,7 +16,7 @@ compiler replaces a function on the strength of such a theorem only.
 lean-native itself imports it, except the axiom audit.
 -/
 namespace LeanNative.SafeLoops
-universe u v w
+universe u v w x y
 
 /-- Largest loop bound the word loops accept. Longer loops keep a `Nat` counter or a list. -/
 abbrev limit : Nat := 2147483647
@@ -958,4 +958,336 @@ theorem fuse_foldl_zip {α : Type u} {β : Type v} {γ : Type w} (g : γ → α 
   rw [foldl_eq_fold g init (xs.zip ys) (min xs.size ys.size) (by simp)]
   congr; funext i h b; simp
 
+/-! A `for` over what one or more stages keep of an array, a range or pairs. -/
+/-- Run `g` on every `some` among `sel i`, `sel (i+1)`, …, `sel (stop-1)`. A `none` is skipped without
+    a step of the monad, so the equations below hold in every monad, lawful or not. -/
+@[specialize] def someUpto {γ : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (stop : UInt32)
+    (sel : (i : UInt32) → i.toNat < stop.toNat → Option γ) (g : γ → β → m (ForInStep β))
+    (i : UInt32) (b : β) : m β :=
+  if lt : i.toNat < stop.toNat then
+    have : stop.toNat - (i + 1).toNat < stop.toNat - i.toNat := by rw [succ_toNat lt]; omega
+    match sel i lt with
+    | none => someUpto stop sel g (i + 1) b
+    | some a => do
+      match ← g a b with
+      | .done b => pure b
+      | .yield b => someUpto stop sel g (i + 1) b
+  else pure b
+termination_by stop.toNat - i.toNat
+
+/-- `someUpto` with a `Nat` counter. -/
+@[specialize] def someUptoNat {γ : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (stop : Nat)
+    (sel : (i : Nat) → i < stop → Option γ) (g : γ → β → m (ForInStep β)) (i : Nat) (b : β) : m β :=
+  if lt : i < stop then
+    match sel i lt with
+    | none => someUptoNat stop sel g (i + 1) b
+    | some a => do
+      match ← g a b with
+      | .done b => pure b
+      | .yield b => someUptoNat stop sel g (i + 1) b
+  else pure b
+termination_by stop - i
+
+/-- `for x in …` over the `some`s among `sel 0`, …, `sel (n-1)`. -/
+@[inline] def forSome {γ : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (n : Nat)
+    (sel : (i : Nat) → i < n → Option γ) (b : β) (g : γ → β → m (ForInStep β)) : m β :=
+  if h : n ≤ limit then
+    someUpto (UInt32.ofNat n) (fun i lt => sel i.toNat (by rw [ofNat_toNat h] at lt; exact lt)) g 0 b
+  else someUptoNat n sel g 0 b
+
+theorem someUpto_eq {γ : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (stop : UInt32) (n : Nat)
+    (hn : stop.toNat = n) (sel : (i : Nat) → i < n → Option γ) (g : γ → β → m (ForInStep β)) :
+    ∀ (k : Nat) (i : UInt32) (j : Nat) (b : β), i.toNat = j → n - j = k →
+      someUpto stop (fun i lt => sel i.toNat (hn ▸ lt)) g i b = someUptoNat n sel g j b := by
+  subst hn
+  intro k
+  induction k with
+  | zero =>
+    intro i j b hi hk; subst hi
+    rw [someUpto, someUptoNat, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | succ k ih =>
+    intro i j b hi hk; subst hi
+    have lt : i.toNat < stop.toNat := by omega
+    rw [someUpto, someUptoNat, dite_eq_left lt, dite_eq_left lt]
+    have next (b : β) := ih (i + 1) (i.toNat + 1) b (succ_toNat lt) (by omega)
+    simp only [next]
+
+theorem someUptoNat_eq_list {γ : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (stop : Nat)
+    (sel : (i : Nat) → i < stop → Option γ) (g : γ → β → m (ForInStep β)) :
+    ∀ (l : List (Option γ)) (i : Nat) (b : β), i + l.length = stop →
+      (∀ j (hj : j < l.length) (h : i + j < stop), l[j] = sel (i + j) h) →
+      someUptoNat stop sel g i b = forIn (l.filterMap id) b g := by
+  intro l
+  induction l with
+  | nil =>
+    intro i b h _
+    rw [someUptoNat, dite_eq_right (by simp at h; omega)]; rfl
+  | cons a l ih =>
+    intro i b h hs
+    have lt : i < stop := by simp at h; omega
+    have next (b : β) := ih (i + 1) b (by simp at h; omega) (fun j hj h' => by
+      have := hs (j + 1) (by simpa using hj) (by omega)
+      simp only [List.getElem_cons_succ] at this
+      rw [this]; congr 1; omega)
+    have h0 : a = sel i lt := hs 0 (by simp) lt
+    rw [someUptoNat, dite_eq_left lt, ← h0]
+    cases a with
+    | none => simp [next]
+    | some a =>
+      rw [show (some a :: l).filterMap id = a :: l.filterMap id from rfl, List.forIn_cons]
+      simp only [next]; rfl
+
+/-- A `for` over an array whose list is the `some`s of `sel`. -/
+theorem forSome_eq {γ : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (n : Nat)
+    (sel : (i : Nat) → i < n → Option γ) (b : β) (g : γ → β → m (ForInStep β)) (as : Array γ)
+    (l : List (Option γ)) (hl : l.length = n) (hs : ∀ j (hj : j < l.length), l[j] = sel j (hl ▸ hj))
+    (h : as.toList = l.filterMap id) : forIn as b g = forSome n sel b g := by
+  have e : forSome n sel b g = someUptoNat n sel g 0 b := by
+    unfold forSome
+    split
+    · rename_i hn
+      exact someUpto_eq _ n (ofNat_toNat hn) sel g _ 0 0 b rfl rfl
+    · rfl
+  rw [e, someUptoNat_eq_list n sel g l 0 b (by omega) (fun j hj h => by simpa using hs j hj), ← h]
+  simp
+
+theorem filterMap_congr {α : Type u} {β : Type v} {f g : α → Option β} (h : ∀ a, f a = g a)
+    (xs : Array α) : xs.filterMap f = xs.filterMap g := by rw [funext h]
+
+theorem filter_eq_filterMap {α : Type u} (f : α → Bool) (xs : Array α) :
+    xs.filter f = xs.filterMap fun a => if f a then some a else none :=
+  (Array.filterMap_eq_filter (as := xs) (w := rfl)).symm.trans
+    (filterMap_congr (fun a => by cases h : f a <;> simp [Option.guard, h]) xs)
+
+theorem fuse_forIn_filterMap {α : Type u} {γ : Type x} {β : Type v} {m : Type v → Type w} [Monad m]
+    (f : α → Option γ) (g : γ → β → m (ForInStep β)) (init : β) (xs : Array α) :
+    forIn (xs.filterMap f) init g = forSome xs.size (fun i h => f xs[i]) init g :=
+  forSome_eq _ _ _ _ _ (xs.toList.map f) (by simp) (by simp) (by simp [List.filterMap_map])
+
+theorem fuse_forIn_filter {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (f : α → Bool)
+    (g : α → β → m (ForInStep β)) (init : β) (xs : Array α) : forIn (xs.filter f) init g =
+      forSome xs.size (fun i h => let a := xs[i]; if f a then some a else none) init g :=
+  forSome_eq _ _ _ _ _ (xs.toList.map fun a => if f a then some a else none) (by simp) (by simp)
+    (by rw [filter_eq_filterMap]; simp [List.filterMap_map])
+
+theorem fuse_forIn_map {α : Type u} {γ : Type x} {β : Type v} {m : Type v → Type w} [Monad m]
+    (f : α → γ) (g : γ → β → m (ForInStep β)) (init : β) (xs : Array α) :
+    forIn (xs.map f) init g = forIn xs init fun a b => g (f a) b := by
+  have h (l : List α) : ∀ b : β, forIn (l.map f) b g = forIn l b fun a b => g (f a) b := by
+    induction l with
+    | nil => intro b; rfl
+    | cons a l ih => intro b; simp only [List.map_cons, List.forIn_cons, ih]
+  rw [← Array.forIn_toList, ← Array.forIn_toList, Array.toList_map, h]
+
+theorem fuse_forIn_range {β : Type v} {m : Type v → Type w} [Monad m] (g : Nat → β → m (ForInStep β))
+    (init : β) (n : Nat) :
+    forIn (Array.range n) init g = forSome n (fun i _ => some i) init g :=
+  forSome_eq _ _ _ _ _ ((List.range n).map some) (by simp) (by simp)
+    (by simp [List.filterMap_map])
+
+theorem fuse_forIn_zip {α : Type u} {γ : Type x} {β : Type v} {m : Type v → Type w} [Monad m]
+    (g : α × γ → β → m (ForInStep β)) (init : β) (xs : Array α) (ys : Array γ) :
+    forIn (xs.zip ys) init g = forSome (min xs.size ys.size) (fun i h =>
+      some (xs[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_left _ _)),
+        ys[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _)))) init g :=
+  forSome_eq _ _ _ _ _ ((xs.zip ys).toList.map some) (by simp) (by simp)
+    (by simp [List.filterMap_map])
+
+/-- A `for` over what `f` keeps of the numbers below `n`. -/
+theorem fuse_forIn_filterMap_range {γ : Type x} {β : Type v} {m : Type v → Type w} [Monad m]
+    (f : Nat → Option γ) (g : γ → β → m (ForInStep β)) (init : β) (n : Nat) :
+    forIn ((Array.range n).filterMap f) init g = forSome n (fun i _ => f i) init g :=
+  forSome_eq _ _ _ _ _ ((List.range n).map f) (by simp) (by simp) (by simp [List.filterMap_map])
+
+theorem fuse_forIn_filterMap_zip {α : Type u} {δ : Type y} {γ : Type x} {β : Type v}
+    {m : Type v → Type w} [Monad m] (f : α × δ → Option γ) (g : γ → β → m (ForInStep β)) (init : β)
+    (xs : Array α) (ys : Array δ) :
+    forIn ((xs.zip ys).filterMap f) init g = forSome (min xs.size ys.size) (fun i h =>
+      f (xs[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_left _ _)),
+        ys[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _)))) init g :=
+  forSome_eq _ _ _ _ _ ((xs.zip ys).toList.map f) (by simp) (by simp) (by simp [List.filterMap_map])
+
+theorem fuse_forIn_filter_range {β : Type v} {m : Type v → Type w} [Monad m]
+    (f : Nat → Bool) (g : Nat → β → m (ForInStep β)) (init : β) (n : Nat) :
+    forIn ((Array.range n).filter f) init g =
+      forSome n (fun i _ => if f i then some i else none) init g := by
+  rw [filter_eq_filterMap, fuse_forIn_filterMap_range]
+
+theorem fuse_forIn_filter_zip {α : Type u} {δ : Type y} {β : Type v} {m : Type v → Type w} [Monad m]
+    (f : α × δ → Bool) (g : α × δ → β → m (ForInStep β)) (init : β) (xs : Array α) (ys : Array δ) :
+    forIn ((xs.zip ys).filter f) init g = forSome (min xs.size ys.size) (fun i h =>
+      let a := (xs[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_left _ _)),
+        ys[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _)))
+      if f a then some a else none) init g := by
+  rw [filter_eq_filterMap, fuse_forIn_filterMap_zip]
+
+/-! Two stages that make an array are one stage. -/
+theorem fuse_filterMap_filterMap {α : Type u} {β : Type v} {γ : Type w} (f : α → Option β)
+    (g : β → Option γ) (xs : Array α) : (xs.filterMap f).filterMap g =
+      xs.filterMap fun a => match f a with | some b => g b | none => none := by
+  rw [Array.filterMap_filterMap]; congr; funext a; cases f a <;> rfl
+
+theorem fuse_filterMap_map {α : Type u} {β : Type v} {γ : Type w} (f : α → β) (g : β → Option γ)
+    (xs : Array α) : (xs.map f).filterMap g = xs.filterMap fun a => g (f a) := by
+  rw [Array.filterMap_map]; rfl
+
+theorem fuse_filterMap_filter {α : Type u} {β : Type v} (f : α → Bool) (g : α → Option β)
+    (xs : Array α) : (xs.filter f).filterMap g = xs.filterMap fun a => if f a then g a else none := by
+  rw [filter_eq_filterMap, fuse_filterMap_filterMap]; congr; funext a; cases f a <;> rfl
+
+theorem fuse_filter_map {α : Type u} {β : Type v} (f : α → β) (g : β → Bool) (xs : Array α) :
+    (xs.map f).filter g = xs.filterMap fun a => let b := f a; if g b then some b else none := by
+  rw [filter_eq_filterMap, fuse_filterMap_map]
+
+theorem fuse_filter_filter {α : Type u} (f g : α → Bool) (xs : Array α) :
+    (xs.filter f).filter g = xs.filter fun a => if f a then g a else false := by
+  rw [Array.filter_filter]; congr; funext a; cases f a <;> simp
+
+theorem fuse_filter_filterMap {α : Type u} {β : Type v} (f : α → Option β) (g : β → Bool)
+    (xs : Array α) : (xs.filterMap f).filter g =
+      xs.filterMap fun a => match f a with | some b => if g b then some b else none | none => none := by
+  rw [filter_eq_filterMap, fuse_filterMap_filterMap]
+
+theorem map_eq_filterMap {α : Type u} {β : Type v} (g : α → β) (xs : Array α) :
+    xs.map g = xs.filterMap fun a => some (g a) :=
+  (Array.filterMap_eq_map (as := xs) (w := rfl)).symm.trans (filterMap_congr (fun _ => rfl) xs)
+
+theorem fuse_map_filter {α : Type u} {β : Type v} (f : α → Bool) (g : α → β) (xs : Array α) :
+    (xs.filter f).map g = xs.filterMap fun a => if f a then some (g a) else none := by
+  rw [map_eq_filterMap, fuse_filterMap_filter]
+
+theorem fuse_map_filterMap {α : Type u} {β : Type v} {γ : Type w} (f : α → Option β) (g : β → γ)
+    (xs : Array α) : (xs.filterMap f).map g =
+      xs.filterMap fun a => match f a with | some b => some (g b) | none => none := by
+  rw [map_eq_filterMap, fuse_filterMap_filterMap]
+
+/-! Arrays made from a range or from pairs. -/
+theorem filterMap_eq_foldl {α : Type u} {β : Type v} (g : α → Option β) (xs : Array α) (c : Nat) :
+    xs.filterMap g = xs.foldl (fun bs a => match g a with | some b => bs.push b | none => bs)
+      (Array.emptyWithCapacity c) := by
+  have h (l : List α) : ∀ bs : Array β, (l.foldl (fun bs a => match g a with
+      | some b => bs.push b | none => bs) bs).toList = bs.toList ++ l.filterMap g := by
+    induction l with
+    | nil => simp
+    | cons a l ih => intro bs; rw [List.foldl_cons, ih]; cases h : g a <;> simp [h]
+  apply Array.toList_inj.1
+  rw [← Array.foldl_toList, h, Array.toList_filterMap]; simp
+
+theorem map_eq_foldl {α : Type u} {β : Type v} (g : α → β) (xs : Array α) (c : Nat) :
+    xs.map g = xs.foldl (fun bs a => bs.push (g a)) (Array.emptyWithCapacity c) := by
+  rw [map_eq_filterMap, filterMap_eq_foldl _ _ c]
+
+theorem fuse_filterMap_range {α : Type u} (g : Nat → Option α) (n : Nat) : (Array.range n).filterMap g =
+    n.fold (fun i _ bs => match g i with | some b => bs.push b | none => bs) #[] := by
+  rw [filterMap_eq_foldl _ _ 0, fuse_foldl_range]; rfl
+
+theorem fuse_filter_range (g : Nat → Bool) (n : Nat) : (Array.range n).filter g =
+    n.fold (fun i _ bs => if g i then bs.push i else bs) #[] := by
+  rw [filter_eq_filterMap, fuse_filterMap_range]; congr 1; funext i _ bs; cases g i <;> rfl
+
+theorem fuse_map_range {α : Type u} (g : Nat → α) (n : Nat) : (Array.range n).map g =
+    n.fold (fun i _ bs => bs.push (g i)) (Array.emptyWithCapacity n) := by
+  rw [map_eq_foldl _ _ n, fuse_foldl_range]
+
+theorem fuse_filterMap_zip {α : Type u} {β : Type v} {γ : Type w} (g : α × β → Option γ)
+    (xs : Array α) (ys : Array β) : (xs.zip ys).filterMap g =
+      (min xs.size ys.size).fold (fun i h bs => match g (xs[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_left _ _)),
+          ys[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _))) with | some b => bs.push b | none => bs) #[] := by
+  rw [filterMap_eq_foldl _ _ 0, fuse_foldl_zip]; rfl
+
+theorem fuse_filter_zip {α : Type u} {β : Type v} (g : α × β → Bool)
+    (xs : Array α) (ys : Array β) : (xs.zip ys).filter g =
+      (min xs.size ys.size).fold (fun i h bs =>
+        let a := (xs[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_left _ _)),
+          ys[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _)))
+        if g a then bs.push a else bs) #[] := by
+  rw [filter_eq_filterMap, fuse_filterMap_zip]; congr 1; funext i _ bs
+  cases h : g (xs[i], ys[i]) <;> simp [h]
+
+theorem fuse_map_zip {α : Type u} {β : Type v} {γ : Type w} (g : α × β → γ)
+    (xs : Array α) (ys : Array β) : (xs.zip ys).map g =
+      (min xs.size ys.size).fold (fun i h bs => bs.push (g (xs[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_left _ _)),
+          ys[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _)))))
+        (Array.emptyWithCapacity (min xs.size ys.size)) := by
+  rw [map_eq_foldl _ _ _, fuse_foldl_zip]
+
+/-! Counting and searching. -/
+theorem fuse_size_map {α : Type u} {β : Type v} (f : α → β) (xs : Array α) :
+    (xs.map f).size = xs.size := Array.size_map
+
+theorem fuse_countP_map {α : Type u} {β : Type v} (f : α → β) (g : β → Bool) (xs : Array α) :
+    (xs.map f).countP g = xs.countP fun a => g (f a) := by rw [Array.countP_map]; rfl
+
+theorem fuse_countP_filter {α : Type u} (f g : α → Bool) (xs : Array α) :
+    (xs.filter f).countP g = xs.countP fun a => if f a then g a else false := by
+  rw [Array.countP_filter]; congr; funext a; cases f a <;> simp
+
+theorem countP_eq_foldl {α : Type u} (g : α → Bool) (xs : Array α) :
+    xs.countP g = xs.foldl (fun c a => if g a then c + 1 else c) 0 := by
+  have h (l : List α) : ∀ c, l.foldl (fun c a => if g a then c + 1 else c) c = c + l.countP g := by
+    induction l with
+    | nil => simp
+    | cons a l ih => intro c; rw [List.foldl_cons, ih, List.countP_cons]; split <;> omega
+  rw [← Array.foldl_toList, h, Nat.zero_add, Array.countP_toList]
+
+/-- `countP` runs from the last element to the first, so the count of a filter is a `foldl`. -/
+theorem fuse_size_filter {α : Type u} (f : α → Bool) (xs : Array α) :
+    (xs.filter f).size = xs.foldl (fun c a => if f a then c + 1 else c) 0 := by
+  rw [← countP_eq_foldl, Array.countP_eq_size_filter]
+
+theorem fuse_size_filterMap {α : Type u} {β : Type v} (f : α → Option β) (xs : Array α) :
+    (xs.filterMap f).size = xs.foldl (fun c a => if (f a).isSome then c + 1 else c) 0 := by
+  rw [← countP_eq_foldl, Array.size_filterMap_eq_countP]
+
+theorem fuse_countP_range (g : Nat → Bool) (n : Nat) : (Array.range n).countP g =
+    n.fold (fun i _ c => if g i then c + 1 else c) 0 := by
+  rw [countP_eq_foldl, fuse_foldl_range]
+
+theorem fuse_countP_zip {α : Type u} {β : Type v} (g : α × β → Bool) (xs : Array α) (ys : Array β) :
+    (xs.zip ys).countP g = (min xs.size ys.size).fold (fun i h c =>
+      if g (xs[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_left _ _)),
+        ys[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _))) then c + 1 else c) 0 := by
+  rw [countP_eq_foldl, fuse_foldl_zip]
+
+theorem fuse_any_map {α : Type u} {β : Type v} (f : α → β) (g : β → Bool) (xs : Array α) :
+    (xs.map f).any g = xs.any fun a => g (f a) := by rw [Array.any_map]; rfl
+
+theorem fuse_any_filter {α : Type u} (f g : α → Bool) (xs : Array α) :
+    (xs.filter f).any g = xs.any fun a => if f a then g a else false := by
+  rw [Array.any_filter]; congr; funext a; cases f a <;> simp
+
+theorem fuse_all_map {α : Type u} {β : Type v} (f : α → β) (g : β → Bool) (xs : Array α) :
+    (xs.map f).all g = xs.all fun a => g (f a) := by rw [Array.all_map]; rfl
+
+theorem fuse_all_filter {α : Type u} (f g : α → Bool) (xs : Array α) :
+    (xs.filter f).all g = xs.all fun a => if f a then g a else true := by
+  rw [Array.all_filter]; congr; funext a; cases f a <;> simp
+
+theorem fuse_foldr_map {α : Type u} {β : Type v} {γ : Type w} (f : α → β) (g : β → γ → γ) (init : γ)
+    (xs : Array α) : (xs.map f).foldr g init = xs.foldr (fun a c => g (f a) c) init := by
+  rw [Array.foldr_map]
+
+theorem fuse_foldr_filter {α : Type u} {γ : Type w} (f : α → Bool) (g : α → γ → γ) (init : γ)
+    (xs : Array α) : (xs.filter f).foldr g init = xs.foldr (fun a c => if f a then g a c else c) init := by
+  rw [Array.foldr_filter]
+
+theorem fuse_sum_map {α : Type u} {β : Type v} [Add β] [Zero β] (f : α → β) (xs : Array α) :
+    (xs.map f).sum = xs.foldr (fun a c => f a + c) 0 := by
+  unfold Array.sum; rw [fuse_foldr_map]
+
+theorem fuse_sum_filter {α : Type u} [Add α] [Zero α] (f : α → Bool) (xs : Array α) :
+    (xs.filter f).sum = xs.foldr (fun a c => if f a then a + c else c) 0 := by
+  unfold Array.sum; rw [fuse_foldr_filter]
+
+theorem fuse_foldlM_map {α : Type u} {β : Type x} {γ : Type v} {m : Type v → Type w} [Monad m]
+    (f : α → β) (g : γ → β → m γ) (init : γ) (xs : Array α) :
+    (xs.map f).foldlM g init = xs.foldlM (fun c a => g c (f a)) init := by
+  rw [Array.size_map]; exact Array.foldlM_map (w := rfl)
+
+theorem fuse_list_forIn_map {α : Type u} {γ : Type x} {β : Type v} {m : Type v → Type w} [Monad m]
+    (f : α → γ) (g : γ → β → m (ForInStep β)) (init : β) (xs : List α) :
+    forIn (xs.map f) init g = forIn xs init fun a b => g (f a) b := by
+  induction xs generalizing init with
+  | nil => rfl
+  | cons a l ih => simp only [List.map_cons, List.forIn_cons, ih]
 end LeanNative.SafeLoops
