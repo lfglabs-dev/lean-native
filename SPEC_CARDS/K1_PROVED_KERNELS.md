@@ -31,8 +31,8 @@ These are about `LNIR0`. For each program, Lean's kernel checks `f = K.denote k`
 `@[csimp]` or `@[export]`; a C symbol of the same name; a startup initializer; loops outside the family. The build is then
 the ordinary one, byte for byte. With a kernel, the functions other than `f` and its callers are too. Theorems made for another program or function, files changed after hashing, a forged name
 index, `sorry` and axioms are refused by the gate. `Replace.sample_refused`: modules in which `f` has another type, is
-there twice, or has its address taken. The route refuses a kernel without parameters and a symbol that does not start
-with `l_`. The program `reach` of `check.py`: a startup constant, a boxed closure and an `@[export]` caller run the kernel.
+there twice, or has its address taken. The route refuses a kernel without parameters, a caller that does not
+pass one `i64` for each parameter, and a symbol that does not start with `l_`. The program `reach` of `check.py`: a startup constant, a boxed closure and an `@[export]` caller run the kernel.
 
 ## Unchecked
 

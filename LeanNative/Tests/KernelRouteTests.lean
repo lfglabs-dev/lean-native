@@ -9,15 +9,15 @@ parameter, is checked by the functions below. `verification/first-kernel/check.p
 namespace LeanNative.Tests.KernelRoute
 open Lean LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Replace LeanNative.Driver
 
-/-! ## Callers pass one word for each parameter: `assembleModule` -/
+/-! ## Callers pass one word for each parameter: `callsWithWords`, and `assembleModule` for LLVM types -/
 
 /-- The module of `sample_run` with one more caller, after `install`. -/
-def withCaller (xs : List Nat) (out : LNIRType := i64) : Option LNIR0.Module :=
+def withCaller (xs : List Nat) (out : LNIRType := i64) (body := LNIR0.Code.call 2 out "l_f" xs (.ret 2)) : Option LNIR0.Module :=
   let caller : LNIR0.Decl :=
     { name := "l_h"
-      params := [{ id := 0, ty := i64 }, { id := 1, ty := .obj }]
+      params := [{ id := 0, ty := i64 }, { id := 1, ty := .obj }, { id := 3, ty := .scalar .usize }]
       retTy := out
-      body := .call 2 out "l_f" xs (.ret 2) }
+      body }
   install (sample wordParam [caller] [i64]) "l_f" divisorK
 
 def assembles (m : Option LNIR0.Module) : Bool := (m.bind (Backend.LLVMLower.assembleModule ·)).isSome
@@ -27,6 +27,30 @@ def assembles (m : Option LNIR0.Module) : Bool := (m.bind (Backend.LLVMLower.ass
 #guard assembles (withCaller [0])
 -- no argument, one too many, an object in place of the word, an object as the result
 #guard [withCaller [], withCaller [0, 0], withCaller [1], withCaller [0] .obj].all (!assembles ·)
+
+def words (m : Option LNIR0.Module) : Bool := m.any (KernelRoute.callsWithWords "l_f" divisorK)
+
+#guard words (withCaller [0])
+#guard [withCaller [], withCaller [0, 0], withCaller [1], withCaller [0] .obj].all (!words ·)
+-- a `usize` for the word: LLVM has one type for both, so only `callsWithWords` refuses it; so for the result
+#guard [withCaller [3], withCaller [0] (.scalar .usize)].all fun m => assembles m && !words m
+
+/-- The call where `x` is bound in another way than as a parameter of the declaration. -/
+def callOf (x : Nat) : LNIR0.Code := .call 2 i64 "l_f" [x] (.ret 2)
+def usize : LNIRType := .scalar .usize
+
+-- the type is that of the nearest binding: a parameter of a join point, a field, a literal, an operation, an object
+#guard [i64, usize].map (fun ty => words (withCaller [] (body := .jp 0 [{ id := 5, ty }] (callOf 5) (.jmp 0 [0])))) == [true, false]
+#guard [.i64, .usize].map (fun t => words (withCaller [] (body := .cases 1 [.ctorAlt 0 [6] [(5, t)] (callOf 5)] none))) == [true, false]
+#guard [i64, usize].map (fun ty => words (withCaller [] (body := .letLit 0 ty .unit (callOf 0)))) == [true, false]
+#guard [i64, usize].map (fun ty => words (withCaller [] (body := .letOp 0 ty .copy [3] (callOf 0)))) == [true, false]
+#guard !words (withCaller [] (body := .alloc 0 0 [] [] (callOf 0)))
+#guard !words (withCaller [] (body := .cases 1 [.ctorAlt 0 [0] [] (callOf 0)] none))
+-- a call is found in each branch, and a variable that is not in scope is refused
+#guard !words (withCaller [] (body := .cases 1 [.ctorAlt 0 [] [] (callOf 0), .litAlt .unit (callOf 3)] none))
+#guard !words (withCaller [] (body := .cases 1 [] (some (callOf 3))))
+#guard !words (withCaller [] (body := .guard (.constBool true) (callOf 0) (callOf 3)))
+#guard !words (withCaller [] (body := .jp 0 [{ id := 5, ty := i64 }] (.ret 5) (callOf 5)))
 
 /-! ## Stock C loses the old function -/
 

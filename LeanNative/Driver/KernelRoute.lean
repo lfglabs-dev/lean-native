@@ -117,6 +117,34 @@ def onlyCalled (f text : String) : Bool :=
     | some c => c == '(' || c.isAlphanum || c == '_' || c == '.' || c == '$'
     | none => false
 
+/-! Every call of `f` passes one `i64` for each parameter and binds an `i64`, by the types the module declares. `assembleModule`
+    compares LLVM types, where `usize` is an `i64` too. `ts` has the variables in scope, the last bound first. -/
+mutual
+
+def wordCalls (f : String) (arity : Nat) (ts : List (VarId × LNIRType)) : LNIR0.Code → Bool
+  | .letLit x ty _ c | .letOp x ty _ _ c => wordCalls f arity ((x, ty) :: ts) c
+  | .alloc x _ _ _ c | .reuse x _ _ _ _ c => wordCalls f arity ((x, .obj) :: ts) c
+  | .rcInc _ _ c | .rcDec _ _ c => wordCalls f arity ts c
+  | .call x ty g xs c =>
+    (g != f || (ty == i64 && xs.map (List.lookup · ts) == List.replicate arity (some i64))) && wordCalls f arity ((x, ty) :: ts) c
+  | .cases _ alts none => wordCallsAlts f arity ts alts
+  | .cases _ alts (some c) => wordCallsAlts f arity ts alts && wordCalls f arity ts c
+  | .jp _ ps b c => wordCalls f arity (ps.map (fun p => (p.id, p.ty)) ++ ts) b && wordCalls f arity ts c
+  | .guard _ a b => wordCalls f arity ts a && wordCalls f arity ts b
+  | .jmp .. | .ret _ | .unreachable => true
+
+def wordCallsAlts (f : String) (arity : Nat) (ts : List (VarId × LNIRType)) : List (LNIR0.Alt LNIR0.Code) → Bool
+  | [] => true
+  | .ctorAlt _ os ss c :: rest =>
+    wordCalls f arity (os.map (·, .obj) ++ ss.map (fun (x, t) => (x, .scalar t)) ++ ts) c && wordCallsAlts f arity ts rest
+  | .litAlt _ c :: rest => wordCalls f arity ts c && wordCallsAlts f arity ts rest
+
+end
+
+/-- `wordCalls` for every declaration. -/
+def callsWithWords (f : String) (k : K) (m : LNIR0.Module) : Bool :=
+  m.decls.all fun d => wordCalls f k.params.length (d.params.map fun p => (p.id, p.ty)) d.body
+
 /-- In every receipt of a replacement: what the proof does not cover. -/
 def handover : List (String × Json) := [("program_authenticated", false),
   ("not_checked", "kernel-install does not authenticate the program that build-exe handed over: " ++
@@ -162,6 +190,7 @@ def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (l
     unless d.params == want.params && d.retTy == want.retTy && d.body.exactEq want.body && d.recursive == want.recursive do
       throw "install: not the kernel"
     unless callsOnly f closed do throw "install: the address is taken"
+    unless callsWithWords f a.k closed do throw "install: a call without one word for each parameter"
     let calls := KernelOffer.callers f closed p.stockC
     if calls.isEmpty then throw "install: no call is left"
     -- cached and fresh assembly must be the same module

@@ -321,7 +321,18 @@ for name, fn, thm in [("f", "f", "forF"), ("g", "g", "forG")]:
     if exe is None: bad(f"table {name}: {why}")
     elif out(exe, small) != want: bad(f"table {name}: value")
     print(f"table {name}: {'installed' if exe else why}", flush=True)
-REASON = {"unseen by the kernel": "KERNEL", "no parameter": "install: no parameter"}
+# each caller casts the word to `usize` and passes that to `f`: LLVM has one type for both
+def usize(x):
+    if isinstance(x, list): return [usize(y) for y in x]
+    if not isinstance(x, dict): return x
+    x = {k: usize(y) for k, y in x.items()}
+    if x.get("call", {}).get("callee") != "l_f": return x
+    return {"letOp": dict(dst=9999, ty={"scalar": {"s": "usize"}}, op={"zext": {"fromTy": "i64", "toTy": "usize"}},
+                          args=x["call"]["args"], k={"call": dict(x["call"], args=[9999])})}
+CAST = dict(PROGRAM, module=usize(PROGRAM["module"]))
+if CAST == PROGRAM: sys.exit("no call of l_f")
+REASON = {"unseen by the kernel": "KERNEL", "no parameter": "install: no parameter",
+          "usize for the word": "install: a call without one word for each parameter"}
 def flip(name, at=-9):
     def go(d): b = bytearray((d / name).read_bytes()); b[at] ^= 1; (d / name).write_bytes(b)
     return go
@@ -337,6 +348,7 @@ for name, args in {
  "unseen by the kernel": dict(proof=unseen),
  "no theorem": dict(thm="nothing"), "no function": dict(fn="nothing"), "no such code": dict(program=dict(PROGRAM, stockC=PROGRAM["stockC"].replace("l_f(", "l_e("))),
  "no parameter": dict(fn="c", thm="constant"),
+ "usize for the word": dict(program=CAST),
  "no table": dict(spoil=lambda d: (d / "table.json").unlink()),
 }.items():
     exe, why = install(name, **args)
