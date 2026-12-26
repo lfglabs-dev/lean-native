@@ -170,7 +170,7 @@ open Std.Legacy in
   else Range.forIn' r init f
 
 @[inline, implicit_reducible] def instRange {m : Type v → Type w} [Monad m] :
-    ForIn' m Std.Legacy.Range Nat inferInstance := ⟨rangeForIn'⟩
+    ForIn' m Std.Legacy.Range Nat inferInstance := ⟨rangeForIn' (m := m)⟩
 
 open Std.Legacy in
 theorem rangeForIn'_eq {β : Type v} {m : Type v → Type w} [Monad m] (r : Range) (init : β)
@@ -216,7 +216,7 @@ theorem rangeForIn'_eq {β : Type v} {m : Type v → Type w} [Monad m] (r : Rang
   else uptoNat as.size (fun i lt b => f as[i] (Array.getElem_mem lt) b) 0 b
 
 @[inline, implicit_reducible] def instArr {α : Type u} {m : Type v → Type w} [Monad m] :
-    ForIn' m (Array α) α inferInstance := ⟨arrForIn'⟩
+    ForIn' m (Array α) α inferInstance := ⟨arrForIn' (α := α) (m := m)⟩
 
 theorem arrForIn'_eq {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (as : Array α)
     (b : β) (f : (a : α) → a ∈ as → β → m (ForInStep β)) : forIn' as b f = arrForIn' as b f := by
@@ -255,13 +255,13 @@ theorem foldUptoNat_done {β : Type v} {m : Type v → Type w} [Monad m] (stop :
   if hs : e ≤ limit then
     foldUpto (UInt32.ofNat e) (fun i lt b =>
       f b (as.uget i.toUSize (by
-        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; omega))) (UInt32.ofNat start) init
+        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; exact Nat.lt_of_lt_of_le lt he))) (UInt32.ofNat start) init
   else foldUptoNat e (fun i lt b => f b as[i]) start init
 
+/-- One loop for both cases of `stop`. -/
 @[inline] def arrFoldlM {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (f : β → α → m β)
     (init : β) (as : Array α) (start : Nat := 0) (stop : Nat := as.size) : m β :=
   if start < stop ∧ start < as.size then
-    -- one loop for both cases of `stop`
     arrFoldTo f init as start (if stop ≤ as.size then stop else as.size) (by split <;> omega)
   else pure init
 
@@ -330,7 +330,7 @@ theorem arrFoldlM_eq' {α : Type u} {β : Type v} {m : Type v → Type w} [Monad
   else uptoNat as.size (fun i _ b => f as[i] b) 0 b
 
 @[inline, implicit_reducible] def instBytes {m : Type v → Type w} [Monad m] :
-    ForIn m ByteArray UInt8 := ⟨bytesForIn⟩
+    ForIn m ByteArray UInt8 := ⟨bytesForIn (m := m)⟩
 
 theorem bytes_forIn_loop {β : Type v} {m : Type v → Type w} [Monad m] (as : ByteArray)
     (f : UInt8 → β → m (ForInStep β)) : ∀ (i : Nat) (h : i ≤ as.size) (b : β),
@@ -390,13 +390,13 @@ theorem bytesForIn_eq {β : Type v} {m : Type v → Type w} [Monad m] (as : Byte
   if hs : e ≤ limit then
     foldUpto (UInt32.ofNat e) (fun i lt b =>
       f b (as.uget i.toUSize (by
-        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; omega))) (UInt32.ofNat start) init
+        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; exact Nat.lt_of_lt_of_le lt he))) (UInt32.ofNat start) init
   else foldUptoNat e (fun i lt b => f b as[i]) start init
 
+/-- One loop for both cases of `stop`. -/
 @[inline] def bytesFoldlM {β : Type v} {m : Type v → Type w} [Monad m] (f : β → UInt8 → m β)
     (init : β) (as : ByteArray) (start : Nat := 0) (stop : Nat := as.size) : m β :=
   if start < stop ∧ start < as.size then
-    -- one loop for both cases of `stop`
     bytesFoldTo f init as start (if stop ≤ as.size then stop else as.size) (by split <;> omega)
   else pure init
 
@@ -542,7 +542,7 @@ theorem pred_toNat {i : UInt32} (h : 0 < i.toNat) : (i - 1).toNat = i.toNat - 1 
     (f : (i : UInt32) → i.toNat < start.toNat → β → m β) (i : UInt32) (hi : i.toNat ≤ start.toNat)
     (b : β) : m β :=
   if lt : stop.toNat < i.toNat then do
-    foldDown stop start f (i-1) (by rw [pred_toNat (by omega)]; omega)
+    foldDown stop start f (i-1) (by rw [pred_toNat (by omega)]; exact Nat.le_trans (Nat.sub_le _ 1) hi)
       (← f (i-1) (by rw [pred_toNat (by omega)]; omega) b)
   else pure b
 termination_by i.toNat
@@ -552,7 +552,7 @@ decreasing_by rw [pred_toNat (by omega)]; omega
 @[specialize] def foldDownNat {β : Type v} {m : Type v → Type w} [Monad m] (stop start : Nat)
     (f : (i : Nat) → i < start → β → m β) (i : Nat) (hi : i ≤ start) (b : β) : m β :=
   if lt : stop < i then do
-    foldDownNat stop start f (i-1) (by omega) (← f (i-1) (by omega) b)
+    foldDownNat stop start f (i-1) (Nat.le_trans (Nat.sub_le i 1) hi) (← f (i-1) (by omega) b)
   else pure b
 termination_by i
 
@@ -597,7 +597,7 @@ theorem foldrM_loop_eq {α : Type u} {β : Type v} {m : Type v → Type w} [Mona
   if hs : e ≤ limit ∧ stop ≤ limit then
     foldDown (UInt32.ofNat stop) (UInt32.ofNat e) (fun i lt b =>
       f (as.uget i.toUSize (by
-        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs.1] at lt; omega)) b)
+        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs.1] at lt; exact Nat.lt_of_lt_of_le lt he)) b)
       (UInt32.ofNat e) (Nat.le_refl _) init
   else foldDownNat stop e (fun i lt b => f as[i] b) e (Nat.le_refl _) init
 
@@ -708,7 +708,7 @@ termination_by stop - j
   if hs : e ≤ limit then
     anyUpto (UInt32.ofNat e) (fun i lt =>
       p (as.uget i.toUSize (by
-        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; omega))) (UInt32.ofNat start)
+        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; exact Nat.lt_of_lt_of_le lt he))) (UInt32.ofNat start)
   else anyUptoNat e (fun i lt => p as[i]) start
 
 @[inline] def arrAnyM {α : Type u} {m : Type → Type w} [Monad m] (p : α → m Bool) (as : Array α)
@@ -789,7 +789,7 @@ theorem arrAnyM_eq' {α : Type u} {m : Type → Type w} [Monad m] (p : α → m 
   else uptoNat as.size (fun i _ b => f as[i] b) 0 b
 
 @[inline, implicit_reducible] def instFloats {m : Type v → Type w} [Monad m] :
-    ForIn m FloatArray Float := ⟨floatsForIn⟩
+    ForIn m FloatArray Float := ⟨floatsForIn (m := m)⟩
 
 /-- The library's loop is private, so this speaks of any `L` that takes the same steps. -/
 theorem floats_forIn_loop {β : Type v} {m : Type v → Type w} [Monad m] (as : FloatArray)
@@ -833,13 +833,13 @@ theorem floatsForIn_eq {β : Type v} {m : Type v → Type w} [Monad m] (as : Flo
   if hs : e ≤ limit then
     foldUpto (UInt32.ofNat e) (fun i lt b =>
       f b (as.uget i.toUSize (by
-        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; omega))) (UInt32.ofNat start) init
+        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; exact Nat.lt_of_lt_of_le lt he))) (UInt32.ofNat start) init
   else foldUptoNat e (fun i lt b => f b as[i]) start init
 
+/-- One loop for both cases of `stop`. -/
 @[inline] def floatsFoldlM {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
     (init : β) (as : FloatArray) (start : Nat := 0) (stop : Nat := as.size) : m β :=
   if start < stop ∧ start < as.size then
-    -- one loop for both cases of `stop`
     floatsFoldTo f init as start (if stop ≤ as.size then stop else as.size) (by split <;> omega)
   else pure init
 
