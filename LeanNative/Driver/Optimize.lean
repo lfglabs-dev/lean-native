@@ -1018,9 +1018,8 @@ def runOptimizeWith (srcFile : String) (outDir : System.FilePath) (runs : Nat)
   return receipt
 
 /-- Build baseline (`lake-llvm` `-O2`) vs optimized (`hybrid` `-O2`) executables and run the
-    `runs`-pair interleaved A/A + A/B benchmark. The hybrid build uses ThinLTO: `lnir.o` and the
-    runtime shim are bitcode and are optimized together at link time, while `stock.o` is compiled
-    without `-flto`, so calls between stock C and native declarations stay cross-module. -/
+    `runs`-pair interleaved A/A + A/B benchmark. The hybrid build uses ThinLTO: `lnir.o` with the
+    runtime shims and, where `BuildExe.canFatLto`, `stock.o` are optimized together at link time. -/
 def realOptimizeBench (srcFile : String) (outDir : System.FilePath) (rawMod : Module)
     (initFallbacks : List (String × String)) (stockC : String) (runs : Nat) : IO BenchOutcome := do
   let tmpBinDir := outDir / ".bench_bins"
