@@ -1294,7 +1294,7 @@ theorem fuse_list_forIn_map {α : Type u} {γ : Type x} {β : Type v} {m : Type 
 /-! ### Loop states of several values
 
 A `for` with two or more variables keeps them in a pair (or a pair of pairs), which costs an object in
-each step, and a box for each machine word. `upto2` to `upto8` keep the parts as separate arguments.
+each step, and a box for each machine word. `apart2` to `apart8` keep the parts as separate arguments.
 `mk` puts a state together and `el` takes one apart; `law` holds by `rfl` for every structure. The body
 runs with the same states in the same order, in every monad, so nothing else can change. -/
 /-- What `upto` still needs once its start value is known. -/
@@ -1307,7 +1307,7 @@ def Runs {β : Type v} {m : Type v → Type w} [Monad m] (run : Run β m) (b : �
   ∀ stop p hp f i hi, run stop p hp f i hi = upto stop p hp f i hi b
 
 /-- `upto` whose state is 2 values. -/
-@[specialize] def upto2 {A1 A2 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+@[specialize] def apart2 {A1 A2 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → β) (el : β → (A1 → A2 → m β) → m β) (stop : UInt32) (p : Nat → Prop)
     (hp : ∀ n, p n → p (n+1)) (f : (i : UInt32) → i.toNat < stop.toNat → p i.toNat →
       A1 → A2 → m (ForInStep β))
@@ -1317,23 +1317,23 @@ def Runs {β : Type v} {m : Type v → Type w} [Monad m] (run : Run β m) (b : �
     do
       match ← f i lt hi a1 a2 with
       | .done b => pure b
-      | .yield b => el b fun a1 a2 => upto2 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2
+      | .yield b => el b fun a1 a2 => apart2 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2
   else pure (mk a1 a2)
 termination_by stop.toNat - i.toNat
 
 theorem split2 {A1 A2 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → β) (el : β → (A1 → A2 → m β) → m β)
     (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 => g (mk a1 a2)) = g b) (a1 : A1) (a2 : A2) :
-    Runs (fun stop p hp f i hi => upto2 mk el stop p hp
+    Runs (fun stop p hp f i hi => apart2 mk el stop p hp
       (fun i lt hi a1 a2 => f i lt hi (mk a1 a2)) i hi a1 a2) (mk a1 a2) := by
   intro stop p hp f i hi
-  show upto2 mk el stop p hp (fun i lt hi a1 a2 => f i lt hi (mk a1 a2)) i hi a1 a2 = _
+  show apart2 mk el stop p hp (fun i lt hi a1 a2 => f i lt hi (mk a1 a2)) i hi a1 a2 = _
   generalize hk : stop.toNat - i.toNat = n
   induction n generalizing i a1 a2 with
-  | zero => rw [upto2, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | zero => rw [apart2, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
   | succ n ih =>
     have lt : i.toNat < stop.toNat := by omega
-    rw [upto2, upto, dite_eq_left lt, dite_eq_left lt]
+    rw [apart2, upto, dite_eq_left lt, dite_eq_left lt]
     congr 1; funext s
     cases s with
     | done b => rfl
@@ -1342,7 +1342,7 @@ theorem split2 {A1 A2 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
       exact law _ b
 
 /-- `upto` whose state is 3 values. -/
-@[specialize] def upto3 {A1 A2 A3 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+@[specialize] def apart3 {A1 A2 A3 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → β) (el : β → (A1 → A2 → A3 → m β) → m β) (stop : UInt32) (p : Nat → Prop)
     (hp : ∀ n, p n → p (n+1)) (f : (i : UInt32) → i.toNat < stop.toNat → p i.toNat →
       A1 → A2 → A3 → m (ForInStep β))
@@ -1352,23 +1352,23 @@ theorem split2 {A1 A2 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     do
       match ← f i lt hi a1 a2 a3 with
       | .done b => pure b
-      | .yield b => el b fun a1 a2 a3 => upto3 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3
+      | .yield b => el b fun a1 a2 a3 => apart3 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3
   else pure (mk a1 a2 a3)
 termination_by stop.toNat - i.toNat
 
 theorem split3 {A1 A2 A3 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → β) (el : β → (A1 → A2 → A3 → m β) → m β)
     (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 => g (mk a1 a2 a3)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) :
-    Runs (fun stop p hp f i hi => upto3 mk el stop p hp
+    Runs (fun stop p hp f i hi => apart3 mk el stop p hp
       (fun i lt hi a1 a2 a3 => f i lt hi (mk a1 a2 a3)) i hi a1 a2 a3) (mk a1 a2 a3) := by
   intro stop p hp f i hi
-  show upto3 mk el stop p hp (fun i lt hi a1 a2 a3 => f i lt hi (mk a1 a2 a3)) i hi a1 a2 a3 = _
+  show apart3 mk el stop p hp (fun i lt hi a1 a2 a3 => f i lt hi (mk a1 a2 a3)) i hi a1 a2 a3 = _
   generalize hk : stop.toNat - i.toNat = n
   induction n generalizing i a1 a2 a3 with
-  | zero => rw [upto3, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | zero => rw [apart3, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
   | succ n ih =>
     have lt : i.toNat < stop.toNat := by omega
-    rw [upto3, upto, dite_eq_left lt, dite_eq_left lt]
+    rw [apart3, upto, dite_eq_left lt, dite_eq_left lt]
     congr 1; funext s
     cases s with
     | done b => rfl
@@ -1377,7 +1377,7 @@ theorem split3 {A1 A2 A3 : Type u} {β : Type v} {m : Type v → Type w} [Monad 
       exact law _ b
 
 /-- `upto` whose state is 4 values. -/
-@[specialize] def upto4 {A1 A2 A3 A4 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+@[specialize] def apart4 {A1 A2 A3 A4 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → β) (el : β → (A1 → A2 → A3 → A4 → m β) → m β) (stop : UInt32) (p : Nat → Prop)
     (hp : ∀ n, p n → p (n+1)) (f : (i : UInt32) → i.toNat < stop.toNat → p i.toNat →
       A1 → A2 → A3 → A4 → m (ForInStep β))
@@ -1387,23 +1387,23 @@ theorem split3 {A1 A2 A3 : Type u} {β : Type v} {m : Type v → Type w} [Monad 
     do
       match ← f i lt hi a1 a2 a3 a4 with
       | .done b => pure b
-      | .yield b => el b fun a1 a2 a3 a4 => upto4 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4
+      | .yield b => el b fun a1 a2 a3 a4 => apart4 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4
   else pure (mk a1 a2 a3 a4)
 termination_by stop.toNat - i.toNat
 
 theorem split4 {A1 A2 A3 A4 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → β) (el : β → (A1 → A2 → A3 → A4 → m β) → m β)
     (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 => g (mk a1 a2 a3 a4)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) :
-    Runs (fun stop p hp f i hi => upto4 mk el stop p hp
+    Runs (fun stop p hp f i hi => apart4 mk el stop p hp
       (fun i lt hi a1 a2 a3 a4 => f i lt hi (mk a1 a2 a3 a4)) i hi a1 a2 a3 a4) (mk a1 a2 a3 a4) := by
   intro stop p hp f i hi
-  show upto4 mk el stop p hp (fun i lt hi a1 a2 a3 a4 => f i lt hi (mk a1 a2 a3 a4)) i hi a1 a2 a3 a4 = _
+  show apart4 mk el stop p hp (fun i lt hi a1 a2 a3 a4 => f i lt hi (mk a1 a2 a3 a4)) i hi a1 a2 a3 a4 = _
   generalize hk : stop.toNat - i.toNat = n
   induction n generalizing i a1 a2 a3 a4 with
-  | zero => rw [upto4, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | zero => rw [apart4, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
   | succ n ih =>
     have lt : i.toNat < stop.toNat := by omega
-    rw [upto4, upto, dite_eq_left lt, dite_eq_left lt]
+    rw [apart4, upto, dite_eq_left lt, dite_eq_left lt]
     congr 1; funext s
     cases s with
     | done b => rfl
@@ -1412,7 +1412,7 @@ theorem split4 {A1 A2 A3 A4 : Type u} {β : Type v} {m : Type v → Type w} [Mon
       exact law _ b
 
 /-- `upto` whose state is 5 values. -/
-@[specialize] def upto5 {A1 A2 A3 A4 A5 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+@[specialize] def apart5 {A1 A2 A3 A4 A5 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → A5 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → m β) → m β) (stop : UInt32) (p : Nat → Prop)
     (hp : ∀ n, p n → p (n+1)) (f : (i : UInt32) → i.toNat < stop.toNat → p i.toNat →
       A1 → A2 → A3 → A4 → A5 → m (ForInStep β))
@@ -1422,23 +1422,23 @@ theorem split4 {A1 A2 A3 A4 : Type u} {β : Type v} {m : Type v → Type w} [Mon
     do
       match ← f i lt hi a1 a2 a3 a4 a5 with
       | .done b => pure b
-      | .yield b => el b fun a1 a2 a3 a4 a5 => upto5 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4 a5
+      | .yield b => el b fun a1 a2 a3 a4 a5 => apart5 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4 a5
   else pure (mk a1 a2 a3 a4 a5)
 termination_by stop.toNat - i.toNat
 
 theorem split5 {A1 A2 A3 A4 A5 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → A5 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → m β) → m β)
     (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 => g (mk a1 a2 a3 a4 a5)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) :
-    Runs (fun stop p hp f i hi => upto5 mk el stop p hp
+    Runs (fun stop p hp f i hi => apart5 mk el stop p hp
       (fun i lt hi a1 a2 a3 a4 a5 => f i lt hi (mk a1 a2 a3 a4 a5)) i hi a1 a2 a3 a4 a5) (mk a1 a2 a3 a4 a5) := by
   intro stop p hp f i hi
-  show upto5 mk el stop p hp (fun i lt hi a1 a2 a3 a4 a5 => f i lt hi (mk a1 a2 a3 a4 a5)) i hi a1 a2 a3 a4 a5 = _
+  show apart5 mk el stop p hp (fun i lt hi a1 a2 a3 a4 a5 => f i lt hi (mk a1 a2 a3 a4 a5)) i hi a1 a2 a3 a4 a5 = _
   generalize hk : stop.toNat - i.toNat = n
   induction n generalizing i a1 a2 a3 a4 a5 with
-  | zero => rw [upto5, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | zero => rw [apart5, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
   | succ n ih =>
     have lt : i.toNat < stop.toNat := by omega
-    rw [upto5, upto, dite_eq_left lt, dite_eq_left lt]
+    rw [apart5, upto, dite_eq_left lt, dite_eq_left lt]
     congr 1; funext s
     cases s with
     | done b => rfl
@@ -1447,7 +1447,7 @@ theorem split5 {A1 A2 A3 A4 A5 : Type u} {β : Type v} {m : Type v → Type w} [
       exact law _ b
 
 /-- `upto` whose state is 6 values. -/
-@[specialize] def upto6 {A1 A2 A3 A4 A5 A6 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+@[specialize] def apart6 {A1 A2 A3 A4 A5 A6 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → A5 → A6 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → m β) → m β) (stop : UInt32) (p : Nat → Prop)
     (hp : ∀ n, p n → p (n+1)) (f : (i : UInt32) → i.toNat < stop.toNat → p i.toNat →
       A1 → A2 → A3 → A4 → A5 → A6 → m (ForInStep β))
@@ -1457,23 +1457,23 @@ theorem split5 {A1 A2 A3 A4 A5 : Type u} {β : Type v} {m : Type v → Type w} [
     do
       match ← f i lt hi a1 a2 a3 a4 a5 a6 with
       | .done b => pure b
-      | .yield b => el b fun a1 a2 a3 a4 a5 a6 => upto6 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4 a5 a6
+      | .yield b => el b fun a1 a2 a3 a4 a5 a6 => apart6 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4 a5 a6
   else pure (mk a1 a2 a3 a4 a5 a6)
 termination_by stop.toNat - i.toNat
 
 theorem split6 {A1 A2 A3 A4 A5 A6 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → A5 → A6 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → m β) → m β)
     (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 a6 => g (mk a1 a2 a3 a4 a5 a6)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) (a6 : A6) :
-    Runs (fun stop p hp f i hi => upto6 mk el stop p hp
+    Runs (fun stop p hp f i hi => apart6 mk el stop p hp
       (fun i lt hi a1 a2 a3 a4 a5 a6 => f i lt hi (mk a1 a2 a3 a4 a5 a6)) i hi a1 a2 a3 a4 a5 a6) (mk a1 a2 a3 a4 a5 a6) := by
   intro stop p hp f i hi
-  show upto6 mk el stop p hp (fun i lt hi a1 a2 a3 a4 a5 a6 => f i lt hi (mk a1 a2 a3 a4 a5 a6)) i hi a1 a2 a3 a4 a5 a6 = _
+  show apart6 mk el stop p hp (fun i lt hi a1 a2 a3 a4 a5 a6 => f i lt hi (mk a1 a2 a3 a4 a5 a6)) i hi a1 a2 a3 a4 a5 a6 = _
   generalize hk : stop.toNat - i.toNat = n
   induction n generalizing i a1 a2 a3 a4 a5 a6 with
-  | zero => rw [upto6, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | zero => rw [apart6, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
   | succ n ih =>
     have lt : i.toNat < stop.toNat := by omega
-    rw [upto6, upto, dite_eq_left lt, dite_eq_left lt]
+    rw [apart6, upto, dite_eq_left lt, dite_eq_left lt]
     congr 1; funext s
     cases s with
     | done b => rfl
@@ -1482,7 +1482,7 @@ theorem split6 {A1 A2 A3 A4 A5 A6 : Type u} {β : Type v} {m : Type v → Type w
       exact law _ b
 
 /-- `upto` whose state is 7 values. -/
-@[specialize] def upto7 {A1 A2 A3 A4 A5 A6 A7 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+@[specialize] def apart7 {A1 A2 A3 A4 A5 A6 A7 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → m β) → m β) (stop : UInt32) (p : Nat → Prop)
     (hp : ∀ n, p n → p (n+1)) (f : (i : UInt32) → i.toNat < stop.toNat → p i.toNat →
       A1 → A2 → A3 → A4 → A5 → A6 → A7 → m (ForInStep β))
@@ -1492,23 +1492,23 @@ theorem split6 {A1 A2 A3 A4 A5 A6 : Type u} {β : Type v} {m : Type v → Type w
     do
       match ← f i lt hi a1 a2 a3 a4 a5 a6 a7 with
       | .done b => pure b
-      | .yield b => el b fun a1 a2 a3 a4 a5 a6 a7 => upto7 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4 a5 a6 a7
+      | .yield b => el b fun a1 a2 a3 a4 a5 a6 a7 => apart7 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4 a5 a6 a7
   else pure (mk a1 a2 a3 a4 a5 a6 a7)
 termination_by stop.toNat - i.toNat
 
 theorem split7 {A1 A2 A3 A4 A5 A6 A7 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → m β) → m β)
     (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 a6 a7 => g (mk a1 a2 a3 a4 a5 a6 a7)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) (a6 : A6) (a7 : A7) :
-    Runs (fun stop p hp f i hi => upto7 mk el stop p hp
+    Runs (fun stop p hp f i hi => apart7 mk el stop p hp
       (fun i lt hi a1 a2 a3 a4 a5 a6 a7 => f i lt hi (mk a1 a2 a3 a4 a5 a6 a7)) i hi a1 a2 a3 a4 a5 a6 a7) (mk a1 a2 a3 a4 a5 a6 a7) := by
   intro stop p hp f i hi
-  show upto7 mk el stop p hp (fun i lt hi a1 a2 a3 a4 a5 a6 a7 => f i lt hi (mk a1 a2 a3 a4 a5 a6 a7)) i hi a1 a2 a3 a4 a5 a6 a7 = _
+  show apart7 mk el stop p hp (fun i lt hi a1 a2 a3 a4 a5 a6 a7 => f i lt hi (mk a1 a2 a3 a4 a5 a6 a7)) i hi a1 a2 a3 a4 a5 a6 a7 = _
   generalize hk : stop.toNat - i.toNat = n
   induction n generalizing i a1 a2 a3 a4 a5 a6 a7 with
-  | zero => rw [upto7, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | zero => rw [apart7, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
   | succ n ih =>
     have lt : i.toNat < stop.toNat := by omega
-    rw [upto7, upto, dite_eq_left lt, dite_eq_left lt]
+    rw [apart7, upto, dite_eq_left lt, dite_eq_left lt]
     congr 1; funext s
     cases s with
     | done b => rfl
@@ -1517,7 +1517,7 @@ theorem split7 {A1 A2 A3 A4 A5 A6 A7 : Type u} {β : Type v} {m : Type v → Typ
       exact law _ b
 
 /-- `upto` whose state is 8 values. -/
-@[specialize] def upto8 {A1 A2 A3 A4 A5 A6 A7 A8 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+@[specialize] def apart8 {A1 A2 A3 A4 A5 A6 A7 A8 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m β) → m β) (stop : UInt32) (p : Nat → Prop)
     (hp : ∀ n, p n → p (n+1)) (f : (i : UInt32) → i.toNat < stop.toNat → p i.toNat →
       A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m (ForInStep β))
@@ -1527,23 +1527,23 @@ theorem split7 {A1 A2 A3 A4 A5 A6 A7 : Type u} {β : Type v} {m : Type v → Typ
     do
       match ← f i lt hi a1 a2 a3 a4 a5 a6 a7 a8 with
       | .done b => pure b
-      | .yield b => el b fun a1 a2 a3 a4 a5 a6 a7 a8 => upto8 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4 a5 a6 a7 a8
+      | .yield b => el b fun a1 a2 a3 a4 a5 a6 a7 a8 => apart8 mk el stop p hp f (i+1) (succ_toNat lt ▸ hp _ hi) a1 a2 a3 a4 a5 a6 a7 a8
   else pure (mk a1 a2 a3 a4 a5 a6 a7 a8)
 termination_by stop.toNat - i.toNat
 
 theorem split8 {A1 A2 A3 A4 A5 A6 A7 A8 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
     (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m β) → m β)
     (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 a6 a7 a8 => g (mk a1 a2 a3 a4 a5 a6 a7 a8)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) (a6 : A6) (a7 : A7) (a8 : A8) :
-    Runs (fun stop p hp f i hi => upto8 mk el stop p hp
+    Runs (fun stop p hp f i hi => apart8 mk el stop p hp
       (fun i lt hi a1 a2 a3 a4 a5 a6 a7 a8 => f i lt hi (mk a1 a2 a3 a4 a5 a6 a7 a8)) i hi a1 a2 a3 a4 a5 a6 a7 a8) (mk a1 a2 a3 a4 a5 a6 a7 a8) := by
   intro stop p hp f i hi
-  show upto8 mk el stop p hp (fun i lt hi a1 a2 a3 a4 a5 a6 a7 a8 => f i lt hi (mk a1 a2 a3 a4 a5 a6 a7 a8)) i hi a1 a2 a3 a4 a5 a6 a7 a8 = _
+  show apart8 mk el stop p hp (fun i lt hi a1 a2 a3 a4 a5 a6 a7 a8 => f i lt hi (mk a1 a2 a3 a4 a5 a6 a7 a8)) i hi a1 a2 a3 a4 a5 a6 a7 a8 = _
   generalize hk : stop.toNat - i.toNat = n
   induction n generalizing i a1 a2 a3 a4 a5 a6 a7 a8 with
-  | zero => rw [upto8, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | zero => rw [apart8, upto, dite_eq_right (by omega), dite_eq_right (by omega)]
   | succ n ih =>
     have lt : i.toNat < stop.toNat := by omega
-    rw [upto8, upto, dite_eq_left lt, dite_eq_left lt]
+    rw [apart8, upto, dite_eq_left lt, dite_eq_left lt]
     congr 1; funext s
     cases s with
     | done b => rfl

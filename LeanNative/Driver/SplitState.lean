@@ -4,7 +4,7 @@ import Lean
 # Loop states without a pair (`LeanNative/Driver/SplitState.lean`)
 
 `for x in xs do a := …; b := …` keeps `(a, b)` in one object, made anew in each step. This file
-proposes the same loop with `a` and `b` as separate arguments (`upto2` … `upto8` of
+proposes the same loop with `a` and `b` as separate arguments (`apart2` … `apart8` of
 `Transform/SafeLoops.lean`) and the proof that both loops are equal. The body is left as it is and
 runs with the same states in the same order, so prints, panics and copies are those of the program.
 
