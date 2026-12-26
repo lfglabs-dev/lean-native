@@ -49,7 +49,8 @@ The checks of `tamper.py` are mostly changed programs; some are unchanged ones a
 some calling functions, permissions, symbol, relocations (also RELR and their types in the object), RELRO, segments, a second mapping of the kernel's file page, calls and headers, cuts files,
 and links with an exported, weak, duplicate or stripped symbol, `--wrap`, a shared library and `-N`. With `OLD`, a checker built from `22a67ea0`, each
 case of a gap closed since then must be accepted by that one; these checks are counted too.
-The script fails if a line with a case is never reached, except the static glibc programs on a machine that cannot link them.
+The script fails if a line with a case is never reached. The only exceptions: the cases for static glibc programs if no linker of the machine can make them, and
+the cases about `__ehdr_start` and a hidden `.dynsym` if none of these programs has them. It says so then.
 Tried by hand before the rule on file pages: zig 0.14.1 programs for AArch64 with musl (run under qemu) and glibc (accepted, not run).
 
 ## One physical byte at two addresses
@@ -156,9 +157,10 @@ The function is found in `.symtab`: a linker that leaves a correct copy there an
 A prefix `66` before the branch is refused, also when it is in the object and when other prefixes stand between. (That can hit a harmless constant that ends in `66`.)
 
 ## Limits
-- x86-64: the theorem ends at `Installed`; there is no join with a processor model. The proved x86-64 bytes are those of the sum (`origin/main`)
-  and of one compaction step of 16 words (`Kernels.Compact.code`, `origin/main`). The loop around the step is C test code; **a whole proved
-  x86-64 compaction does not exist**. These tests need AVX-512 to run.
+- x86-64: the theorem ends at `Installed`; there is no join with a processor model. The whole proved x86-64 lowering, with compaction,
+  is on main (`x86-64/lower`), but it is **not yet joined** with this theorem and not used in these tests. The x86-64 bytes tested here are
+  those of the sum and of one proved compaction step of 16 words (`Kernels.Compact.code`); the loop around the step is C test code.
+  These tests need AVX-512 to run.
 - Refused although harmless: stripped files, `--emit-relocs`, two calling functions with one name, a kernel called through a table (`gcc -fno-plt`), other code models
   than small (x86-64), calling functions with a branch to a linker's veneer in place of an instruction (errata of Cortex-A53). LTO callers cannot be checked.
 - A hidden weak kernel symbol becomes local when linked and is then accepted; the final file shows no difference.

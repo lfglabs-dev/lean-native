@@ -16,6 +16,12 @@ abbrev Full (W n : Nat) : Prop := full W n = true
 theorem lanes_full {n : Nat} (h : Full W n) : n * (W / n) = W := by
   simp only [Full, full, Bool.and_eq_true, beq_iff_eq] at h; exact h.1
 
+theorem lanes_count {n : Nat} (h : Full W n) : W / (W / n) = n := by
+  have h1 := lanes_full h
+  have h2 : 0 < W / n := by
+    simp only [Full, full, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h; omega
+  exact Nat.div_eq_of_eq_mul_left h2 h1.symm
+
 theorem lane_bits {n : Nat} (h : Full W n) : W / n = 32 ∨ W / n = 64 := by
   simp only [Full, full, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h; exact h.2
 
@@ -174,10 +180,7 @@ theorem splat_lane {n : Nat} {w : IntWidth} (h : shape W n w = true) (x : BitVec
 theorem kept_rep {n : Nat} {w : IntWidth} (hn : Full W n) (c : Vector (BitVec 1) n)
     (a : Vector (BitVec w.bits) n) : kept (W / n) (rep (w := .i1) c : BitVec W) (rep a) =
       (keptLanes c a).map (·.signExtend (W / n)) := by
-  have h1 : W / (W / n) = n := by
-    have h := lanes_full hn
-    have h' := lane_bits hn
-    exact Nat.div_eq_of_eq_mul_left (by omega) h.symm
+  have h1 := lanes_count hn
   have h2 : List.range n = (List.finRange n).map (·.val) := List.ext_getElem (by simp) (by simp)
   unfold keptLanes
   rw [kept, h1, h2, List.filterMap_map,
@@ -306,6 +309,11 @@ theorem window_spec {n s : Nat} {idx : List Nat} (h : window n idx = some s) (hn
     refine fun i hi => ⟨ha i hi, ?_⟩
     rw [← ha i hi]; exact Nat.mod_lt _ (by omega)
   · cases h
+
+theorem zipOf_spec {n : Nat} {idx : List Nat} {hi : Bool} (h : zipOf n idx = some hi) :
+    ∀ i, i < n → maskAt idx n i = i / 2 + (if hi then n / 2 else 0) + if i % 2 = 0 then 0 else n := by
+  have := List.find?_some h
+  simpa only [List.all_eq_true, List.mem_range, beq_iff_eq] using this
 
 /-- Lane `j` of two vectors, one after the other. -/
 theorem append_getD {α : Type} {n : Nat} (a b : Vector α n) (z : α) {j : Nat} (hj : j < 2 * n) :
@@ -469,14 +477,28 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
         simp only [Nat.mod_eq_sub_mod (Nat.le_of_not_lt hh), Nat.mod_eq_of_lt (show s0 + i - m < m by omega)]
     · next hrot =>
       rw [hrot] at h3
-      simp only [Option.isSome_none, Bool.false_or, Option.isSome_iff_exists] at h3
-      obtain ⟨s0, hw⟩ := h3
-      have hi0 := window_spec hw hpos
+      simp only [Option.isSome_none, Bool.false_or, Bool.or_eq_true, Option.isSome_iff_exists] at h3
       have gb := compVExp_spec lv env b h2 (k + 1) _ (hr.vtmp ga.tmp)
       obtain ⟨hp, ea, eb⟩ := ga.pair (Nat.lt_succ_self k) gb
       rw [← List.append_assoc]
-      refine VGood.last hp (fun _ _ _ => trivial) ?_
-      simp only [VRhs.eval, ea, eb, hw, Option.getD_some]
+      refine VGood.last hp (fun _ _ _ => by unfold merge; split <;> trivial) ?_
+      cases hw : window m idx with
+      | none =>
+        obtain ⟨hz, h3⟩ : ∃ hz, zipOf m idx = some hz := by simpa [hw] using h3
+        have hi0 := zipOf_spec h3
+        simp only [merge, hw, h3, VRhs.eval, ea, eb]
+        refine vec_rep hn fun i hi => ?_
+        have hm : W / (W / m) = m := lanes_count hn
+        have hl : i / 2 + (if hz = true then m / 2 else 0) < m := by split <;> omega
+        simp only [VExp.eval, Vector.getElem_ofFn, hm, hi0 i hi]
+        by_cases h0 : i % 2 = 0
+        · rw [ite_eq_left h0, ite_eq_left h0, rep_lane hn _ hl, append_getD _ _ _ (by omega)]
+          simp only [Nat.add_zero, hl, dite_true]
+        · rw [ite_eq_right h0, ite_eq_right h0, rep_lane hn _ hl, append_getD _ _ _ (by omega)]
+          simp only [show ¬ i / 2 + (if hz = true then m / 2 else 0) + m < m by omega, dite_false, Nat.add_sub_cancel]
+      | some s0 =>
+      have hi0 := window_spec hw hpos
+      simp only [merge, hw, VRhs.eval, ea, eb, Option.getD_some]
       refine eq_rep hn fun i hi => ?_
       obtain ⟨hx, hy⟩ := hi0 i hi
       rw [ext_lane (lanes_full hn) h8 hi]
