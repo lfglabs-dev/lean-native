@@ -204,6 +204,7 @@ import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
 import LeanNative.Transform.SafeLoops
+import LeanNative.Transform.FlatLoops
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -235,6 +236,66 @@ and two-sided mutant theorems, enforcing:
 namespace LeanNative.Proofs
 
 open Lean Elab Command
+
+/-- The shapes of `LeanNative.Transform.FlatLoops`; part of `pureKernelTheorems`, a list of their own because one literal has no room. -/
+def flatLoopTheorems : List Name :=
+  [ ``LeanNative.Flat.while2P_eq
+  , ``LeanNative.Flat.while2M_eq
+  , ``LeanNative.Flat.while3P_eq
+  , ``LeanNative.Flat.while3M_eq
+  , ``LeanNative.Flat.while4P_eq
+  , ``LeanNative.Flat.while4M_eq
+  , ``LeanNative.Flat.while5P_eq
+  , ``LeanNative.Flat.while5M_eq
+  , ``LeanNative.Flat.while6P_eq
+  , ``LeanNative.Flat.while6M_eq
+  , ``LeanNative.Flat.while7P_eq
+  , ``LeanNative.Flat.while7M_eq
+  , ``LeanNative.Flat.while8P_eq
+  , ``LeanNative.Flat.while8M_eq
+  , ``LeanNative.Flat.range2P_eq
+  , ``LeanNative.Flat.range2M_eq
+  , ``LeanNative.Flat.range3P_eq
+  , ``LeanNative.Flat.range3M_eq
+  , ``LeanNative.Flat.range4P_eq
+  , ``LeanNative.Flat.range4M_eq
+  , ``LeanNative.Flat.range5P_eq
+  , ``LeanNative.Flat.range5M_eq
+  , ``LeanNative.Flat.range6P_eq
+  , ``LeanNative.Flat.range6M_eq
+  , ``LeanNative.Flat.range7P_eq
+  , ``LeanNative.Flat.range7M_eq
+  , ``LeanNative.Flat.range8P_eq
+  , ``LeanNative.Flat.range8M_eq
+  , ``LeanNative.Flat.array2P_eq
+  , ``LeanNative.Flat.array2M_eq
+  , ``LeanNative.Flat.array3P_eq
+  , ``LeanNative.Flat.array3M_eq
+  , ``LeanNative.Flat.array4P_eq
+  , ``LeanNative.Flat.array4M_eq
+  , ``LeanNative.Flat.array5P_eq
+  , ``LeanNative.Flat.array5M_eq
+  , ``LeanNative.Flat.array6P_eq
+  , ``LeanNative.Flat.array6M_eq
+  , ``LeanNative.Flat.array7P_eq
+  , ``LeanNative.Flat.array7M_eq
+  , ``LeanNative.Flat.array8P_eq
+  , ``LeanNative.Flat.array8M_eq
+  , ``LeanNative.Flat.list2P_eq
+  , ``LeanNative.Flat.list2M_eq
+  , ``LeanNative.Flat.list3P_eq
+  , ``LeanNative.Flat.list3M_eq
+  , ``LeanNative.Flat.list4P_eq
+  , ``LeanNative.Flat.list4M_eq
+  , ``LeanNative.Flat.list5P_eq
+  , ``LeanNative.Flat.list5M_eq
+  , ``LeanNative.Flat.list6P_eq
+  , ``LeanNative.Flat.list6M_eq
+  , ``LeanNative.Flat.list7P_eq
+  , ``LeanNative.Flat.list7M_eq
+  , ``LeanNative.Flat.list8P_eq
+  , ``LeanNative.Flat.list8M_eq
+  ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
 def pureKernelTheorems : List Name :=
@@ -2743,7 +2804,7 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.sample_refused
   , ``LeanNative.Replace.decode_encode
   , ``LeanNative.Replace.encode_decode
-  ]
+  ] ++ flatLoopTheorems
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/
