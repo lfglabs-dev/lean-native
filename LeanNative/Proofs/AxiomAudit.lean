@@ -97,6 +97,7 @@ import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
+import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Passes.ValNormPost
 import LeanNative.Proofs.Passes.WordPeepholeRules2
 import LeanNative.Proofs.Passes.WordPeepholeFacts
@@ -1503,6 +1504,23 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.countdown_fires
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.countdown_positive
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.unguarded_not_modRefines
+  , ``LeanNative.Proofs.Passes.Guarded.guarded_ok
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.decided_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.learn_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.refine_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.missing_sound
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.litRule_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.opRule_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.branch_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.jump_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.simulation
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.runModule_idle
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.model_spec
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.count_fires
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.count_modRefines
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.unchecked_not_modRefines
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines_noCountdown
   , ``LeanNative.Proofs.Passes.PipelineRefines.joint_firing
   , ``LeanNative.Proofs.Passes.PipelineRefines.twoRounds_refines
