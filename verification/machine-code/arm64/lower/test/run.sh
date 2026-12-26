@@ -29,11 +29,11 @@ for bytes in $lengths; do
   echo "SVE vectors of $bytes bytes:"
   run "$bytes" "$tmp/harness" "$tmp/cases"
 done
-echo "wrong code, 3 failures expected:"
+echo "wrong code, 4 failures expected:"
 lake env lean --run test/Cases.lean "$tmp/wrong" 1 wrong
 if run 16 "$tmp/harness" "$tmp/wrong" > "$tmp/log"; then code=0; else code=$?; fi
 cat "$tmp/log"
-if [ "$code" != 1 ] || ! grep -q "^3 cases, 3 failures" "$tmp/log"; then
+if [ "$code" != 1 ] || ! grep -q "^4 cases, 4 failures" "$tmp/log"; then
   echo "NOT passed: a wrong case was not reported"
   exit 1
 fi

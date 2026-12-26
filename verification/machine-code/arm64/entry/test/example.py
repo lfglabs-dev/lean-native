@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Prints Entry/Example.lean, from files made by test/example.sh: example.py PROGRAM CALLER.o CODE [other]"""
+"""Prints Entry/Example.lean, from files made by test/example.sh: example.py PROGRAM CALLER.o CODE [other | boxed]
+With boxed: Entry/BoxedExample.lean, the same caller with the entry of `boxed3Plan`."""
 import sys
 
 
@@ -12,6 +13,47 @@ def lit(b):
 other = sys.argv[4:] == ['other']
 program, caller, code = (open(p, 'rb').read() for p in sys.argv[1:4])
 end = 0xd0 + len(code)  # the one segment: headers, caller, entry
+if sys.argv[4:] == ['boxed']:
+    print(f'''import Entry.Boxed
+import Entry.Example
+import Entry.Load
+
+/-!
+# A linked program with the filter that writes a Lean array
+
+Made by `test/example.sh DIR Entry/BoxedExample.lean boxed`: the caller of `Entry/Example.lean`, linked with the entry of
+`boxed3Plan`. The kernel of Lean runs the two checkers on these bytes.
+-/
+
+namespace Entry.Boxed3
+
+open ArmLower
+
+def program : ByteArray := {lit(program)}
+
+def entryCode : ByteArray := {lit(code)}
+
+/-- The program is one segment at 0x400000, of so many bytes. -/
+def loadSize : Nat := {end:#x}
+
+def report : Image.Report := ⟨viewOf loadSize, 0x4000d0, [site]⟩
+
+/-- The checker of the entry accepts the bytes. -/
+theorem entry_accepted :
+    check boxed3Plan (search boxed3Plan.base 2 true) (search (compactSveK "filter_mod3_boxed" by3) 2 true)
+      (Installed.bits entryCode) = true := by
+  decide +kernel
+
+theorem entry_fits : Fits (boxedTask by3) (Installed.bits entryCode) := boxed_fits entry_accepted
+
+/-- `Image.check` accepts the program: the entry is at 0x4000d0, and the one call at 0x4000bc goes there. -/
+theorem program_accepted : Image.check program entryName entryCode [callerObject] = .ok report := by
+  unfold Image.check
+  simp only [same_eq]
+  exact report_eq (by decide +kernel)
+
+end Entry.Boxed3''')
+    sys.exit()
 print(f'''import Entry.{'Other' if other else 'Rule'}
 import Entry.FilterProof
 import Entry.User

@@ -4,7 +4,7 @@ import ArmLower.Compress
 # Every instruction form that the lowering emits
 
 `form i` is `i` without its register numbers and without the immediates that vary. `forms` is computed by
-running `emit` on small examples; `emit_forms` proves that no accepted program gives any other form. The
+running `emit` on small examples; `emitAll_forms` proves that no accepted program gives any other form. The
 difference test must cover each of them (`difftest/emitted.py`).
 -/
 
@@ -57,7 +57,9 @@ def form : Arm64.Instr → Arm64.Instr
   | .strSimd sz _ a => .strSimd sz 0 (addr a)
   | .sve (.ptrue sz st p _) => .sve (.ptrue sz st p 0)
   | .sve (.intCmpImm sz op _ _ i _) => .sve (.intCmpImm sz op 0 0 i 0)
+  | .sve (.intCmpVec sz op _ _ _ _) => .sve (.intCmpVec sz op 0 0 0 0)
   | .sve (.compact w _ _ _) => .sve (.compact w 0 0 0)
+  | .sve (.cntp sz _ _ _) => .sve (.cntp sz 0 0 0)
   | i => i
 
 /-! ## Examples with every shape -/
@@ -85,9 +87,16 @@ def vrhs : List (VRhs Nat) :=
     opds.map (.splat k) ++ [VBin.and_, .or_, .xor, .add, .sub].map (.bin k · 0 1) ++
     cmpOps.map (.cmp k · 0 1) ++ [.compress k 0 1, .shift k .lshr 0 1, .zip k false 0 1, .zip k true 0 1]
 
+/-- Additions of a shifted operand, and what predicates are made and used for. -/
+def more : List (Mach.Instr Nat) :=
+  (pairs [1, 2, 3, 4] (pairs opds opds)).map (fun (n, a, b) => .set 0 (.sha n a b)) ++
+  (pairs [(32, 16), (64, 18)] cmpOps).map (fun ((k, p), op) => .vset p (.test k op 0 1)) ++
+  [(32, 16), (64, 18)].flatMap fun (k, p) =>
+    [.set 0 (.count k p), .vset p (.nz k 0), .vset 0 (.compress k p 1)]
+
 def instrs : List (Mach.Instr Nat) :=
   rhs.map (.set 0) ++ (pairs widths (pairs opds opds)).map (fun (w, o, a) => .store w 0 o a) ++
-  vrhs.map (.vset 0) ++ opds.map (.vstore 0 · 0)
+  vrhs.map (.vset 0) ++ opds.map (.vstore 0 · 0) ++ more
 
 def codes : List (Code Nat) :=
   instrs.map .ins ++ (pairs cmpOps (pairs opds opds)).flatMap fun (o, a, b) =>

@@ -42,6 +42,7 @@ theorem rhs_sets {d : Nat} {r : Rhs Nat} (hd : d < 12) (hl : ∀ k i a, r ≠ .l
     rw [Rhs.eval, ← hs.ov hr]
     exact pop_sets
   | lane k i a => exact absurd rfl (hl k i a)
+  | sha | count => cases hr
   | load w b o =>
     simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine (address_sets o hr.2).after (by simp) fun u ku ⟨b', x, d', e, hu⟩ => ?_

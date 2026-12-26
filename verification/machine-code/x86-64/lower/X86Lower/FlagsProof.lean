@@ -191,7 +191,7 @@ theorem vset_flow {L : Length} {n : Nat} {r : VRhs Nat} : Flow (vset L n r) := b
   | splat => unfold vset; dsimp only; split <;> first | exact .one rfl | exact .append reg_movs.flow (.one rfl)
   | cmp | sel | compress => exact .cons rfl (.one rfl)
   | blend => exact .cons rfl (.cons rfl (.one rfl))
-  | zip => exact .nil
+  | zip | test | nz => exact .nil
   | load => exact .append address_movs.flow (.one rfl)
 
 theorem ins_flow {L : Option Length} {i : Mach.Instr Nat} : Flow (ins L i) := by
@@ -208,6 +208,7 @@ theorem ins_flow {L : Option Length} {i : Mach.Instr Nat} : Flow (ins L i) := by
       cases L with
       | none => exact .nil
       | some L => simp only [ins, lane]; split <;> first | exact .one rfl | exact .cons rfl (.one rfl)
+    | sha | count => exact .nil
   | store => exact .append reg_movs.flow (.append address_movs.flow (.one rfl))
   | vset => cases L <;> first | exact .nil | exact vset_flow
   | vstore => cases L <;> first | exact .nil | exact .append address_movs.flow (.one rfl)

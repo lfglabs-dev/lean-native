@@ -57,6 +57,8 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
     | _ => pure all
   let r := pick rs 0
   let o := opd rs (constant t)
+  -- the places of predicates with lanes of `k` bits
+  let p (k : Nat) : G Nat := pick (if k = 32 then [16, 17] else [18, 19]) 0
   let sh : Opd Nat → G (Opd Nat) := opd rs fun v => pure <| if v = 0 then 0 else BitVec.ofNat 64 (t % 64)
   match i with
   | .store w _ a b => return .store w (← r) (← off rs (offset t w.byteSize) a) (← o b)
@@ -71,7 +73,11 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
       | .pop a => pure (.pop (← o a))
       | .load w _ a => pure (.load w (← r) (← off rs (offset t w.byteSize) a))
       | .lane k i _ => pure (.lane k i (← r))
+      | .sha n a b => pure (.sha n (← o a) (← o b))
+      | .count k _ => pure (.count k (← p k))
     return .set (← r) e
+  | .vset _ (.test k op _ _) => return .vset (← p k) (.test k op (← r) (← r))
+  | .vset _ (.nz k _) => return .vset (← p k) (.nz k (← r))
   | .vset _ e =>
     let e ← match e with
       | .mov _ => pure (.mov (← r))
@@ -80,11 +86,11 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
       | .cmp k op _ _ => pure (.cmp k op (← r) (← r))
       | .blend _ _ _ => pure (.blend (← r) (← r) (← r))
       | .ext _ _ _ => pure (.ext (t % 16) (← r) (← r))
-      | .compress k _ _ => pure (.compress k (← r) (← r))
+      | .compress k c _ => pure (.compress k (← if c < 16 then r else p k) (← r))
       | .shift k op _ _ => pure (.shift k op (← r) (1 + t % (k - 1)))
       | .zip k hi _ _ => pure (.zip k hi (← r) (← r))
-      | .sel k op x y a b => pure (.sel k op x y a b)
       | .load _ a => pure (.load (← r) (← off rs (offset t 16) a))
+      | e => pure e
     return .vset (← r) e
 
 /-! ## What an instruction reads -/
@@ -126,6 +132,8 @@ def reads : Arm64.Instr → Option Reads
   | .simdImmShift _ _ _ _ _ n _ => some { v := [n.toNat] }
   | .sve (.ptrue ..) => some {}
   | .sve (.intCmpImm _ _ p n _ _) => some { v := [n.toNat], p := [p.toNat] }
+  | .sve (.intCmpVec _ _ p n m _) => some { v := [n.toNat, m.toNat], p := [p.toNat] }
+  | .sve (.cntp _ g p _) => some { p := [g.toNat, p.toNat] }
   | .sve (.compact _ p n _) => some { v := [n.toNat], p := [p.toNat] }
   | _ => none
 
@@ -191,7 +199,7 @@ def branches : G (List Snippet) := do
       let stop : Code Nat := .seq (.ins (.set a (.opd (.imm x)))) (.ins (.set b (.opd (.imm y))))
       for (n, p) in [("if", Code.ite c (.seq long (← set)) .skip), ("else", .ite c (← set) (.seq long (← set))),
           ("loop", .loop (← set) c (.seq long stop))] do
-        unless fit p do throw (IO.userError "a program is not accepted")
+        unless fit (preds p) p do throw (IO.userError "a program is not accepted")
         r := { name := s!"{n} {((toString (repr op)).splitOn ".").getLast!}.{t}", code := ← getWords (emit p), reads := {}, flags := [a, b] : Snippet } :: r
   return r.reverse
 
@@ -212,10 +220,13 @@ def make (list : Array Arm64.Instr) (old out table seed drop : String) : IO UInt
     for i in Forms.instrs do
       let (i, g') ← (vary t i).run g
       g := g'
-      unless okI i do throw (IO.userError "an operation is not accepted")
+      unless okI [16, 17, 18, 19] i do throw (IO.userError "an operation is not accepted")
       for a in ins i do
         let some n := (key a).bind (index[·]?) | throw (IO.userError s!"not in the list: {oneLine a}")
         if pool[n]!.size < 4000 then pool := pool.modify n (·.push a)
+  for a in start [16, 17, 18, 19] do
+    let some n := (key a).bind (index[·]?) | throw (IO.userError s!"not in the list: {oneLine a}")
+    pool := pool.modify n (·.push a)
   -- per form: each constant that it needs, then others up to 12
   let mut snippets : Array Snippet := #[]
   let mut missing := 0

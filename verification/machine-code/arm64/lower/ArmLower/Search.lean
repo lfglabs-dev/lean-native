@@ -4,8 +4,9 @@ import ArmLower.Main
 /-!
 # The compiler: search, not proved, then the checker
 
-Liveness with a fixpoint for each loop, then graph colouring with 16 registers of each file. Nothing is spilled:
-a program that needs more registers is refused.
+Liveness with a fixpoint for each loop, then graph colouring with 16 registers of each file and two predicates for
+each lane size. Nothing is spilled: if the optimized code needs more registers, the code of a lower level is tried;
+if that needs more too, the program is refused.
 -/
 
 namespace ArmLower
@@ -108,42 +109,60 @@ def wishes (g : Graph) (place : List (VR × Nat)) (r : VR) : List Nat :=
   let near := neighbours g.moves r
   (near ++ near.flatMap (neighbours g.moves)).filterMap (place.lookup ·)
 
-def colour (g : Graph) : List VR → List (VR × Nat) → List (VR × Nat)
+/-- The registers that get a predicate, with their lane size. -/
+def masks : Code VR → List (VR × Nat)
+  | .ins (.vset d (.test k ..)) | .ins (.vset d (.nz k _)) => [(d, k)]
+  | .seq a b | .ite _ a b | .loop a _ b => masks a ++ masks b
+  | _ => []
+
+def colour (g : Graph) (ms : List (VR × Nat)) : List VR → List (VR × Nat) → List (VR × Nat)
   | [], place => place
   | r :: rs, place =>
     let bad := (neighbours g.edges r).filterMap (place.lookup ·)
-    let ok := (wishes g place r ++ List.range 16).filter (· ∉ bad)
-    colour g rs ((r, ok.headD 99) :: place)
+    let all := match ms.lookup r with
+      | some k => if k = 64 then [18, 19] else [16, 17]
+      | none => wishes g place r ++ List.range 16
+    colour g ms rs ((r, (all.filter (· ∉ bad)).headD 99) :: place)
 
 /-! ## The compiler -/
 
-def search (k : K) : Found :=
-  let zero := ((live (comp 128 [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
-  let c := comp 128 zero k
+/-- The registers that `c` reads before it writes them. -/
+def unset (c : Code VR) : Live VR := ((live c [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
+
+/-- The choices for the code `c`. -/
+def allot (level : Nat) (zero : Live VR) (c : Code VR) : Found :=
   let h := (live c [(false, .res)]).1
   let g := (graph c h [(false, .res)] {}).1
   let rest := g.nodes.filter fun r => (fixed r).isNone
   let place := g.nodes.filterMap fun r => (fixed r).map (r, ·)
   let place := if .res ∈ g.nodes then place else (.res, 0) :: place
-  ⟨zero, colour g (order rest.length (rest.map fun r => (r, neighbours g.edges r |>.filter (· ∈ rest))) []) place, h⟩
+  ⟨level, zero, colour g (masks c) (order rest.length (rest.map fun r => (r, neighbours g.edges r |>.filter (· ∈ rest))) []) place, h⟩
 
-/-- The bytes for the choices `f`. -/
-def assemble (k : K) (f : Found) : Option (List (BitVec 8)) := do
-  let (c, _) ← assign f.at (comp 128 f.zero k) f.heads [(false, .res)]
-  let ws ← (emit c ++ [Instr.ret (x 30)]).mapM encode
+def search (k : K) (level : Nat := 2) (keep : Bool := fills k) : Found :=
+  let zero := unset (comp 128 [] k keep)
+  allot level zero (optimize 128 true level (comp 128 zero k keep))
+
+/-- The bytes of `c` for the choices `f`. -/
+def assemble (c : Code VR) (f : Found) : Option (List (BitVec 8)) := do
+  let (c, _) ← assign f.at c f.heads [(false, .res)]
+  let ws ← (emitAll c ++ [Instr.ret (x 30)]).mapM encode
   return ws.flatMap bytesOf
 
-def compile (k : K) : Option (List (BitVec 8)) := do
-  let f := search k
-  let bytes ← assemble k f
+/-- The bytes at one level, if the checker accepts them. -/
+def compileAt (k : K) (level : Nat) : Option (List (BitVec 8)) := do
+  let f := search k level
+  let bytes ← assemble (optimize 128 true level (comp 128 f.zero k (fills k))) f
   if check k f bytes then some bytes else none
 
+def compile (k : K) : Option (List (BitVec 8)) := [2, 1, 0].findSome? (compileAt k)
+
 theorem compile_check {k : K} {bytes : List (BitVec 8)} (h : compile k = some bytes) :
-    check k (search k) bytes = true := by
-  simp only [compile, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    ∃ f, check k f bytes = true := by
+  obtain ⟨l, -, h⟩ := List.exists_of_findSome?_eq_some h
+  simp only [compileAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨b, -, h⟩ := h
   split at h
-  · cases h; assumption
+  · cases h; exact ⟨_, by assumption⟩
   · cases h
 
 /-- **Correctness of the compiler.** Every execution of compiled bytes, from every state that is a call
@@ -151,6 +170,7 @@ with arguments `xs` in the contract of `k`, returns to the caller with `K.denote
 theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some bytes)
     {xs : List Arg} (hb : k.inBounds xs = true) (prog : CpuProgram) {s : St} (hs : Before k xs bytes s) :
     StepReaches prog (After k xs s) s :=
-  check_correct (compile_check h) hb prog hs
+  have ⟨_, h⟩ := compile_check h
+  check_correct h hb prog hs
 
 end ArmLower

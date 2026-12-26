@@ -46,20 +46,22 @@ def live : Code VR → Live VR → Hint VR × Live VR
 
 /-- Pairs of registers that need different places, and moves, which are better in one place. -/
 structure Graph where
+  /-- Every definition and use, the last one first. -/
   nodes : List VR := []
-  edges : List (VR × VR) := []
+  /-- A register and those that are live when it is written. -/
+  edges : List (VR × List VR) := []
   moves : List (VR × VR) := []
   /-- The vector registers. -/
   vecs : List VR := []
 
-def Graph.add (g : Graph) (r : VR) : Graph := if r ∈ g.nodes then g else { g with nodes := r :: g.nodes }
+def Graph.add (g : Graph) (r : VR) : Graph := { g with nodes := r :: g.nodes }
 
 /-- A definition of `d` in the file `f`, from `uses`. -/
 def Graph.define (g : Graph) (L : Live VR) (f : Bool) (d : VR) (uses : Live VR) (src : Option VR) : Graph :=
   if (f, d) ∈ L then
     let g := (uses.map (·.2)).foldl Graph.add (g.add d)
-    let es := (L.filter fun q => q.1 = f ∧ q.2 ≠ d ∧ some q.2 ≠ src).map fun q => (d, q.2)
-    { g with edges := es ++ g.edges, moves := match src with | some s => (d, s) :: g.moves | none => g.moves
+    let es := (L.filter fun q => q.1 = f ∧ q.2 ≠ d ∧ some q.2 ≠ src).map (·.2)
+    { g with edges := (d, es) :: g.edges, moves := match src with | some s => (d, s) :: g.moves | none => g.moves
              vecs := if f then d :: g.vecs else g.vecs }
   else g
 
@@ -84,8 +86,44 @@ def graph : Code VR → Hint VR → Live VR → Graph → Graph × Live VR
     ((c.uses.map (·.2)).foldl Graph.add g, H)
   | _, _, L, g => (g, L)
 
-def neighbours (es : List (VR × VR)) (r : VR) : List VR :=
-  (es.filterMap fun (a, b) => if a = r then some b else if b = r then some a else none).eraseDups
+/-! ## Numbers for registers
+
+The kernel evaluates this search, and it is quick with large numbers. So a set of registers is a number with a field of
+`F` bits for each register, which is 1 for the registers in the set. The sum of such sets has a count in each field.
+Functions as `Nat.lor` are named, and not written as operators, where that saves the kernel much time. -/
+
+/-- The registers of a graph in the order of their first use. -/
+structure Names where
+  count : Nat := 0
+  olds : List (VR × Nat) := []
+  /-- The number of `VR.new n`, plus 1, in bits `32 * n` to `32 * n + 31`. -/
+  news : Nat := 0
+  /-- The registers, the last one first. -/
+  all : List VR := []
+
+def Names.find (t : Names) : VR → Option Nat
+  | .new n => match Nat.mod (Nat.shiftRight t.news (Nat.mul 32 n)) 4294967296 with
+    | 0 => none
+    | i + 1 => some i
+  | r => t.olds.lookup r
+
+def Names.add (t : Names) (r : VR) : Names :=
+  match t.find r with
+  | some _ => t
+  | none =>
+    match r with
+    | .new n => { t with count := t.count + 1, news := t.news ||| (t.count + 1) <<< (32 * n), all := r :: t.all }
+    | r => { t with count := t.count + 1, olds := (r, t.count) :: t.olds, all := r :: t.all }
+
+def one (F i : Nat) : Nat := Nat.shiftLeft 1 (Nat.mul i F)
+
+/-- The interference as a matrix with `N` rows of `N` fields. -/
+def matrix (F N : Nat) (num : VR → Nat) (es : List (VR × List VR)) : Nat :=
+  es.foldl (fun M (d, qs) =>
+    let i := num d
+    let row := qs.foldl (fun s q => Nat.lor s (one F (num q))) 0
+    let col := qs.foldl (fun s q => Nat.lor s (one F (Nat.mul (num q) N))) 0
+    Nat.lor M (Nat.lor (Nat.shiftLeft row (Nat.mul (Nat.mul i F) N)) (Nat.shiftLeft col (Nat.mul i F)))) 0
 
 /-! ## Colouring -/
 
@@ -95,27 +133,65 @@ def fixed : VR → Option Nat
   | .res => some 0
   | _ => none
 
-/-- Take away a register of least degree again and again; the last one is coloured first. -/
-def order : Nat → List (VR × List VR) → List VR → List VR
-  | 0, _, acc => acc
-  | n + 1, g, acc =>
-    match g with
-    | [] => acc
-    | p :: ps =>
-      let m := (ps.foldl (fun m q => if q.2.length < m.2.length then q else m) p).1
-      order n ((g.filter (·.1 ≠ m)).map fun (r, ns) => (r, ns.filter (· ≠ m))) (m :: acc)
+/-- Take away a register of least degree again and again; the last one is coloured first. `D` has the degrees of the
+registers `A` that are left, and none is less than `t`. -/
+def order (F : Nat) (row : Nat → Nat) : Nat → (D A t : Nat) → List Nat → List Nat
+  | 0, _, _, _, acc => acc
+  | n + 1, D, A, t, acc =>
+    bif Nat.beq A 0 then acc else
+      let H := Nat.shiftLeft A (Nat.sub F 1)
+      -- the highest bit of a field stays 0 if the degree is at most `t`
+      let z := Nat.xor H (Nat.land H (Nat.add D (Nat.mul A (Nat.sub (Nat.sub (Nat.pow 2 (Nat.sub F 1)) 1) t))))
+      bif Nat.beq z 0 then order F row n D A (Nat.succ t) acc
+      else
+        let i := Nat.div (Nat.log2 z) F
+        let A := Nat.xor A (one F i)
+        order F row n (Nat.sub (Nat.sub D (Nat.shiftLeft t (Nat.mul i F))) (Nat.land (row i) A)) A (Nat.sub t 1) (i :: acc)
+
+/-- The registers that a move joins with `i`. -/
+def near (moves : List (Nat × Nat)) (i : Nat) : List Nat :=
+  (moves.filterMap fun (a, b) => bif Nat.beq a i then some b else bif Nat.beq b i then some a else none).eraseDups
+
+/-- The place of `i`, if `used` has the set of the registers in each place. -/
+def placeOf (F : Nat) (used : List Nat) (i : Nat) : Option Nat := used.findIdx? fun s => Nat.beq (Nat.land (Nat.shiftRight s (Nat.mul i F)) 1) 1
+
+def use (F : Nat) (used : List Nat) (p i : Nat) : List Nat := used.modify p (· ||| one F i)
 
 /-- Follow moves, two steps far, to a place that would save them. -/
-def wishes (g : Graph) (place : List (VR × Nat)) (r : VR) : List Nat :=
-  let near := neighbours g.moves r
-  (near ++ near.flatMap (neighbours g.moves)).filterMap (place.lookup ·)
+def wishes (F : Nat) (moves : List (Nat × Nat)) (used : List Nat) (i : Nat) : List Nat :=
+  let ns := near moves i
+  (ns ++ ns.flatMap (near moves)).filterMap (placeOf F used)
 
-def colour (g : Graph) : List VR → List (VR × Nat) → List (VR × Nat)
-  | [], place => place
-  | r :: rs, place =>
-    let bad := (neighbours g.edges r).filterMap (place.lookup ·)
-    let ok := (wishes g place r ++ List.range (if g.vecs.contains r then 15 else 12)).filter (· ∉ bad)
-    colour g rs ((r, ok.headD 99) :: place)
+/-- A place for each register; one without a free place gets none. -/
+def colour (F : Nat) (row : Nat → Nat) (moves : List (Nat × Nat)) (vecs : Nat) : List Nat → List Nat → List Nat
+  | [], used => used
+  | i :: is, used =>
+    let s := row i
+    let all := wishes F moves used i ++ List.range (if vecs.testBit (i * F) then 15 else 12)
+    colour F row moves vecs is (match all.find? fun p => Nat.beq (Nat.land (used.getD p 0) s) 0 with
+      | some p => use F used p i
+      | none => used)
+
+/-- Places for the registers of `g`, as in `Found`. -/
+def places (g : Graph) : List (VR × Nat) × Nat :=
+  let t := (g.nodes.foldr (fun r t => t.add r) ({} : Names)).add .res
+  let num := fun r => (t.find r).getD t.count
+  let N := t.count + 1
+  let F := N.log2 + 2
+  let M := matrix F N num g.edges
+  let row := fun i => Nat.mod (Nat.shiftRight M (Nat.mul (Nat.mul i F) N)) (Nat.pow 2 (Nat.mul F N))
+  let start := t.all.foldl (fun u r => match fixed r with | some p => use F u p (num r) | none => u) (List.replicate 16 0)
+  let rest := (t.all.filter fun r => (fixed r).isNone).map num
+  let A := rest.foldl (fun s i => s ||| one F i) 0
+  let D := rest.foldl (fun s i => s + (row i &&& A)) 0
+  let used := colour F row (g.moves.map fun (a, b) => (num a, num b)) (g.vecs.foldl (fun s r => s ||| one F (num r)) 0)
+    (order F row (3 * N) D A 0 []) start
+  (t.olds.map fun (r, i) => (r, (placeOf F used i).getD 99),
+    t.all.foldl (fun s r => match r with
+      | .new n => match placeOf F used (num r) with
+        | some p => Nat.lor s (Nat.shiftLeft (Nat.succ p) (Nat.mul 8 n))
+        | none => s
+      | _ => s) 0)
 
 /-! ## The compiler -/
 
@@ -135,35 +211,77 @@ def lengthOf (s : Stmt) : Option Length :=
     | none, none => 0
   if bits = 128 then some .v128 else if bits = 256 then some .v256 else if bits = 512 then some .v512 else none
 
-def search (k : K) : Found :=
+/-- The choices at one level of `optimize`. -/
+def searchAt (k : K) (keep : Bool) (level : Nat) : Found :=
   let len := lengthOf k.body
   let W := width len
-  let zero := ((live (virtual W [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
-  let c := virtual W zero k
+  -- the pass reads no register that the code before it does not read
+  let zero := ((live (virtual W [] k keep 0) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
+  let c := virtual W zero k keep level
   let h := (live c [(false, .res)]).1
   let g := (graph c h [(false, .res)] {}).1
-  let rest := g.nodes.filter fun r => (fixed r).isNone
-  let place := g.nodes.filterMap fun r => (fixed r).map (r, ·)
-  let place := if .res ∈ g.nodes then place else (.res, 0) :: place
-  ⟨len, zero, colour g (order rest.length (rest.map fun r => (r, neighbours g.edges r |>.filter (· ∈ rest))) []) place, h⟩
+  let (place, news) := places g
+  ⟨len, zero, place, h, keep, level, news⟩
 
 /-- The bytes for the choices `f`; empty if there are none. -/
 def assemble (k : K) (f : Found) : List Byte := (items k f).flatMap (·.bytes)
 
-def compile (k : K) : Option (List Byte) :=
-  let f := search k
+/-- The highest level whose code the checker accepts: a program may need too many registers at a higher one.
+`keep`: the caller's buffer is not cleared. That is right for programs that `fills` accepts. -/
+def search (k : K) (keep : Bool := fills k) : Found :=
+  (([2, 1].map (searchAt k keep)).find? fun f => check k f (assemble k f)).getD (searchAt k keep 0)
+
+theorem search_keep {k : K} {keep : Bool} : (search k keep).keep = keep := by
+  unfold search
+  cases h : ([2, 1].map (searchAt k keep)).find? fun f => check k f (assemble k f) with
+  | none => rfl
+  | some f =>
+    obtain ⟨_, -, rfl⟩ := List.mem_map.1 (List.mem_of_find?_eq_some h)
+    rfl
+
+def compile (k : K) (keep : Bool := fills k) : Option (List Byte) :=
+  let f := search k keep
   let bytes := assemble k f
   if check k f bytes then some bytes else none
 
 /-- The CPU features that the compiled code needs. -/
-def features (k : K) : List Feature := needs k (search k)
+def features (k : K) (keep : Bool := fills k) : List Feature := needs k (search k keep)
 
-theorem compile_check {k : K} {bytes : List Byte} (h : compile k = some bytes) :
-    check k (search k) bytes = true := by
+theorem compile_check {k : K} {keep : Bool} {bytes : List Byte} (h : compile k keep = some bytes) :
+    check k (search k keep) bytes = true := by
   simp only [compile] at h
   split at h
   · cases h; assumption
   · cases h
+
+/-- The checker accepts the code of `level`. -/
+def accepts (k : K) (keep : Bool) (level : Nat) : Bool :=
+  let f := searchAt k keep level
+  check k f (assemble k f)
+
+/-- `compile` and `features` from the results for each level, so that the kernel need not hold them all at once. -/
+theorem compile_level {k : K} {keep : Bool} {bytes : List Byte} {fs : List Feature} {level : Nat}
+    (hl : (level = 2 ∨ accepts k keep 2 = false) ∧ (level = 2 ∨ level = 1 ∨ accepts k keep 1 = false) ∧ level ≤ 2)
+    (h : let f := searchAt k keep level; assemble k f = bytes ∧ check k f bytes = true ∧ needs k f = fs) :
+    compile k keep = some bytes ∧ features k keep = fs := by
+  obtain ⟨rfl, hc, rfl⟩ := h
+  have hs : search k keep = searchAt k keep level := by
+    simp only [accepts] at hl
+    match level, hl with
+    | 2, _ => simp [search, hc]
+    | 1, ⟨h2, _⟩ => simp [search, hc, h2.resolve_left (by decide)]
+    | 0, ⟨h2, h1, _⟩ =>
+      simp [search, h2.resolve_left (by decide), (h1.resolve_left (by decide)).resolve_left (by decide)]
+    | _ + 3, ⟨_, _, h⟩ => exact absurd h (by omega)
+  simp [compile, features, hs, hc]
+
+/-- `compile_correct` for any reason why the start contents of the caller's buffer have no influence. -/
+theorem compile_correct' {k : K} {keep : Bool} {bytes : List Byte} (h : compile k keep = some bytes)
+    {xs : List Arg} (hb : k.inBounds xs = true) (full : keep = true → AnyStart k xs)
+    {cfg : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64}
+    {a : Vec.Registers} {m : Contents} (hs : Before k (features k keep) xs bytes cfg fp v base ret a m) :
+    Vec.Reaches cfg fp v (After k xs v ret a m) a m :=
+  check_correct (compile_check h) hb (fun e => full (search_keep.symm.trans e)) hs
 
 /-- **Correctness of the compiler.** Every run from a call of compiled bytes, with arguments `xs` in the
 contract of `k`, returns to the caller with `K.denote k xs`. -/
@@ -171,7 +289,7 @@ theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
     {xs : List Arg} (hb : k.inBounds xs = true) {cfg : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64}
     {a : Vec.Registers} {m : Contents} (hs : Before k (features k) xs bytes cfg fp v base ret a m) :
     Vec.Reaches cfg fp v (After k xs v ret a m) a m :=
-  check_correct (compile_check h) hb hs
+  compile_correct' h hb (fills_sound · hb) hs
 
 /-- The same for whole machines: if the caller ends well after every correct return, then every fair run of the
 closed machine from the call ends, and well. Store buffers, torn accesses, paging, faults, interrupts and

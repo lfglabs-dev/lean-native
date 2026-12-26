@@ -8,8 +8,10 @@ Word register `n < 16` is `xn` and vector register `n < 16` is `v(16+n)`; x16, x
 are scratch inside one operation. `emit` is total. It is correct for code that `fit` accepts.
 
 Vectors use NEON, except `compress`: NEON has no such instruction and needs a table of shuffles, SVE
-has `COMPACT`. The predicate there covers the first 128 bits only, so the vector length of the CPU
-does not matter.
+has `COMPACT`. A vector that is only asked which lanes are not 0 can be a predicate: the places 16 and
+17 are p4 and p5 with lanes of 32 bits, 18 and 19 are p6 and p7 with lanes of 64 bits. Predicates cover
+the first 128 bits only, so the vector length of the CPU does not matter. p2 and p3 have all lanes of
+these bits; `start` sets them once.
 -/
 
 namespace ArmLower
@@ -135,6 +137,18 @@ def size (k : Nat) : BitVec 2 := if k = 64 then 3 else 2
 
 def elem (k : Nat) : SveElemSize := if k = 64 then .D64 else .S32
 
+/-- The predicate of place `n`. -/
+def pr (n : Nat) : BitVec 4 := BitVec.ofNat 4 (n - 12)
+
+/-- The lane size of the predicate place `n`. -/
+def laneOf (n : Nat) : Nat := if n < 18 then 32 else 64
+
+/-- The predicate with all lanes of `k` bits. -/
+def gov (k : Nat) : BitVec 3 := if k = 64 then 3 else 2
+
+/-- All lanes of `k` bits of the first 128 bits. -/
+def ptrue (k : Nat) (p : BitVec 4) : Arm64.Instr := .sve (.ptrue (elem k) false (if k = 64 then 2 else 4) p)
+
 /-- The number of one bits: the sum over the bytes of v0. -/
 def pop (d : Nat) (r : Reg) : Arm :=
   [.fmovGprVec true 1 0 7 (field r) 0, .simdTwoRegMisc false false 0 5 0 0, .simdAcrossLanes false false 0 0x1b 0 0,
@@ -162,6 +176,15 @@ def vcmp (k d a b : Nat) : CmpOp → Arm
   | .slt => [same false (size k) 6 (v d) (v b) (v a)]
   | .sle => [same false (size k) 7 (v d) (v b) (v a)]
 
+/-- A comparison into a predicate. -/
+def vtest (k d a b : Nat) : CmpOp → Arm64.Instr
+  | .eq => .sve (.intCmpVec (elem k) .eq (gov k) (v a) (v b) (pr d))
+  | .ne => .sve (.intCmpVec (elem k) .ne (gov k) (v a) (v b) (pr d))
+  | .ult => .sve (.intCmpVec (elem k) .hi (gov k) (v b) (v a) (pr d))
+  | .ule => .sve (.intCmpVec (elem k) .hs (gov k) (v b) (v a) (pr d))
+  | .slt => .sve (.intCmpVec (elem k) .gt (gov k) (v b) (v a) (pr d))
+  | .sle => .sve (.intCmpVec (elem k) .ge (gov k) (v b) (v a) (pr d))
+
 def vset (d : Nat) : VRhs Nat → Arm
   | .mov a => [same false 2 3 (v d) (v a) (v a)]
   | .splat k a => (opR 16 a).1 ++
@@ -173,10 +196,12 @@ def vset (d : Nat) : VRhs Nat → Arm
   | .blend c a b => [same false 0 3 0 (v a) (v c), same false 1 3 1 (v b) (v c), same false 2 3 (v d) 0 1]
   | .ext n a b => [.simdExt true (v b) (BitVec.ofNat 4 n) (v a) (v d)]
   | .compress k c a =>
-    [.sve (.ptrue (elem k) false (if k = 64 then 2 else 4) 0), .sve (.intCmpImm (elem k) .ne 0 (v c) 0 1),
-      .sve (.compact (k = 64) 1 (v a) (v d))]
+    if c < 16 then [ptrue k 0, .sve (.intCmpImm (elem k) .ne 0 (v c) 0 1), .sve (.compact (k = 64) 1 (v a) (v d))]
+    else [.sve (.compact (k = 64) ((pr c).setWidth 3) (v a) (v d))]
   | .zip k hi a b => [.simdPermute true (size k) (v b) (if hi then 7 else 3) (v a) (v d)]
   | .load b o => (address 16 b o).1 ++ [.ldrSimd .Q128 (v d) (address 16 b o).2]
+  | .test k op a b => [vtest k d a b op]
+  | .nz k a => [.sve (.intCmpImm (elem k) .ne (gov k) (v a) 0 (pr d))]
 
 def ins : Mach.Instr Nat → Arm
   | .set d r =>
@@ -192,6 +217,8 @@ def ins : Mach.Instr Nat → Arm
         [.ldr (regWidth w) (memSize w) false (x d) (address w.byteSize b o).2]
     | .lane k i a =>
         [.simdInsDup (k = 64) false (BitVec.ofNat 5 (if k = 64 then 16 * i + 8 else 8 * i + 4)) 7 (v a) (BitVec.ofNat 5 d)]
+    | .sha n a b => two a b fun a b => [.addSubShift .W64 .ADD (x d) a b .LSL n]
+    | .count k c => [.sve (.cntp (elem k) ((gov k).setWidth 4) (pr c) (BitVec.ofNat 5 d))]
   | .store w b o a =>
     (opR 16 a).1 ++
       ((address w.byteSize b o).1 ++ [.str (memSize w) (opR 16 a).2 (address w.byteSize b o).2])
@@ -218,6 +245,23 @@ def emit : Code Nat → Arm
     let b := emit body
     .b (ahead (b.length + 1)) :: (b ++ (p ++ [.bCond (code c.op).1 (-ahead (b.length + p.length))]))
 
+/-! ## Predicates -/
+
+/-- The predicate places that `c` writes. -/
+def preds : Code Nat → List Nat
+  | .skip => []
+  | .ins (.vset d _) => if d < 16 then [] else [d]
+  | .ins _ => []
+  | .seq a b | .ite _ a b | .loop a _ b => preds a ++ preds b
+
+/-- p2 and p3 get their value, and every place in `P` gets some value. -/
+def start (P : List Nat) : Arm :=
+  [(2, 32, [16, 17]), (3, 64, [18, 19]), (4, 32, [16]), (5, 32, [17]), (6, 64, [18]), (7, 64, [19])].flatMap
+    fun (p, k, l) => if l.any (P.contains ·) then [ptrue k (BitVec.ofNat 4 p)] else []
+
+/-- The whole code. -/
+def emitAll (c : Code Nat) : Arm := start (preds c) ++ emit c
+
 /-! ## The code that is covered -/
 
 def okO : Opd Nat → Bool
@@ -237,7 +281,10 @@ def okK (k : Nat) : Bool := k == 32 || k == 64
 
 def okV (n : Nat) : Bool := decide (n < 16)
 
-def okR : Rhs Nat → Bool
+/-- A predicate place of `P` for lanes of `k` bits. -/
+def okP (P : List Nat) (k n : Nat) : Bool := P.contains n && decide (16 ≤ n ∧ n < 20) && laneOf n == k
+
+def okR (P : List Nat) : Rhs Nat → Bool
   | .opd a => okO a
   | .bin _ a b => okO a && okO b
   | .ext _ w a => decide (w.bits ≤ 64) && okO a
@@ -246,30 +293,40 @@ def okR : Rhs Nat → Bool
   | .pop a => okO a
   | .load w b o => okW w && decide (b < 16) && okF o
   | .lane k i a => okK k && decide (i < 128 / k) && okV a
+  | .sha n a b => decide (0 < n ∧ n < 5) && okO a && okO b
+  | .count k c => okP P k c
 
-def okVR : VRhs Nat → Bool
+def okVR (P : List Nat) : VRhs Nat → Bool
   | .mov a => okV a
   | .splat k a => okK k && okO a
   | .bin k op a b =>
     (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub || op == .mul && k == 32) && okK k && okV a && okV b
-  | .cmp k _ a b | .compress k a b | .zip k _ a b => okK k && okV a && okV b
+  | .compress k c a => okK k && (okV c || okP P k c) && okV a
+  | .cmp k _ a b | .zip k _ a b => okK k && okV a && okV b
   | .shift k op a n => op == .lshr && okK k && decide (0 < n ∧ n < k) && okV a
   | .sel .. => false
   | .blend c a b => okV c && okV a && okV b
   | .ext n a b => decide (n < 16) && okV a && okV b
   | .load b o => decide (b < 16) && okF o
+  | .test .. | .nz .. => false
 
-def okI : Mach.Instr Nat → Bool
-  | .set d r => decide (d < 16) && okR r
+/-- An operation whose result is a predicate. -/
+def okT (P : List Nat) (d : Nat) : VRhs Nat → Bool
+  | .test k _ a b => okP P k d && okV a && okV b
+  | .nz k a => okP P k d && okV a
+  | _ => false
+
+def okI (P : List Nat) : Mach.Instr Nat → Bool
+  | .set d r => decide (d < 16) && okR P r
   | .store w b o a => okW w && decide (b < 16) && okF o && okO a
-  | .vset d r => okV d && okVR r
+  | .vset d r => okV d && okVR P r || okT P d r
   | .vstore b o a => decide (b < 16) && okF o && okV a
 
-def fit : Code Nat → Bool
+def fit (P : List Nat) : Code Nat → Bool
   | .skip => true
-  | .ins i => okI i
-  | .seq a b => fit a && fit b
-  | .ite c a b => okC c && fit a && fit b
-  | .loop p c b => fit p && okC c && fit b
+  | .ins i => okI P i
+  | .seq a b => fit P a && fit P b
+  | .ite c a b => okC c && fit P a && fit P b
+  | .loop p c b => fit P p && okC c && fit P b
 
 end ArmLower
