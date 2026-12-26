@@ -156,6 +156,7 @@ def vset (L : Length) (d : Nat) : VRhs Nat → Items
   | .sel k op x y a b => [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vblendI L k (V d) (V b) (V a))]
   | .ext n a b => [vi L (valignI L (V d) (V a) (V b) (n / 4))]
   | .compress k c a => [vi L (vcmpI L .overlap k (V c) (V c)), vi L (vcompressI L k (V d) (V a))]
+  | .zip .. => []
   | .load b o => (address b o).1 ++ [vi L (vloadI L (V d) (address b o).2)]
 
 /-- Lane `i` of `a`. -/
@@ -249,6 +250,7 @@ def okVR (L : Length) : VRhs Nat → Bool
   | .sel k _ x y a b => okK k && okV x && okV y && okV a && okV b
   | .ext n a b => decide (n % 4 = 0) && decide (n < L.bits / 8) && okV a && okV b
   | .compress k c a => okK k && okV c && okV a
+  | .zip .. => false
   | .load b o => decide (b < 12) && okF o
 
 /-- `D` are the word registers that may be written. -/
