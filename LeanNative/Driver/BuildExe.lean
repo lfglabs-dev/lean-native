@@ -878,16 +878,20 @@ def runCheckedCmd (cmd : String) (args : Array String) (input? : Option String :
 /-- The flags of an object that holds machine code, which is checked, and bitcode, which the linker uses. -/
 def fatLtoFlags : Array String := #["-flto=thin", "-ffat-lto-objects"]
 
-/-- Whether `clang` writes such objects and links them with an LLD that reads the bitcode. Found by doing it: a link of
-    bitcode makes `lean_native_probe` local and drops it, a link of the machine code keeps it. So this also sees what the
+/-- Whether `clang` writes such objects and links them with an LLD that reads the bitcode. Found by doing it: `main` calls
+    `lean_native_probe`, which another file defines. In machine code that call keeps the function in the program, whatever
+    the linker drops; only a link of the bitcode can inline it and then drop the function. So this also sees what the
     environment changes (`CCC_OVERRIDE_OPTIONS`), and GNU `ld` refuses the option. -/
 def fatLtoLinks (clang : String) (extra : Array String := #[]) : IO Bool := do
   try IO.FS.withTempDir fun dir => do
-    let src := (dir / "probe.c").toString
-    IO.FS.writeFile src "int lean_native_probe(void) { return 0; }\nint main(void) { return lean_native_probe(); }\n"
+    let callee := (dir / "callee.c").toString
+    let caller := (dir / "caller.c").toString
+    IO.FS.writeFile callee "int lean_native_probe(void) { return 0; }\n"
+    IO.FS.writeFile caller "int lean_native_probe(void);\nint main(void) { return lean_native_probe(); }\n"
     let exe := (dir / "probe").toString
     let out ← IO.Process.output { cmd := clang, args :=
-      fatLtoFlags ++ #["-O3", "-Wl,--fat-lto-objects"] ++ extra ++ #[src, "-o", exe] }
+      fatLtoFlags ++ #["-O3", "-ffunction-sections", "-Wl,--fat-lto-objects", "-Wl,--gc-sections"] ++ extra ++
+        #[callee, caller, "-o", exe] }
     if out.exitCode != 0 then return false
     let syms := parseNmSymbols (← runCheckedCmd "nm" #[exe]) false
     return syms.any (·.2 == "main") && !syms.any (·.2 == "lean_native_probe")

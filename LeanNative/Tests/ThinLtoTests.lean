@@ -46,6 +46,10 @@ run_cmd do
   -- both link without an error and without using bitcode
   require "no bitcode in the object" !(← fatLtoLinks clang #["-fno-lto"])
   require "bitcode not used" !(← fatLtoLinks clang #["-Wl,--no-fat-lto-objects"])
+  -- the linker may drop unused functions and symbol names without reading bitcode
+  require "unused sections dropped" !(← fatLtoLinks clang #["-fno-lto", "-ffunction-sections", "-Wl,--gc-sections"])
+  require "equal functions merged" !(← fatLtoLinks clang #["-fno-lto", "-Wl,--icf=all"])
+  require "no symbol names" !(← fatLtoLinks clang #["-fno-lto", "-Wl,-s"])
 
 -- an object that defines nothing is an error, not a pass, also when it is a fat LTO object
 run_cmd do
