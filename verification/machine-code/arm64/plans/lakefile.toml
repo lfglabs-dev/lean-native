@@ -19,3 +19,27 @@ path = "../../rules"
 name = "Plans"
 globs = ["Plans.+"]
 
+# Three of the tests as programs: interpreted, they take hours.
+[[lean_exe]]
+name = "cases"
+srcDir = "test"
+root = "Cases"
+supportInterpreter = true
+
+[[lean_exe]]
+name = "tamper"
+srcDir = "test"
+root = "Tamper"
+supportInterpreter = true
+
+[[lean_exe]]
+name = "gate"
+srcDir = "test"
+root = "Gate"
+supportInterpreter = true
+
+# Planted wrong plans; the modules only say what they refused.
+[[lean_lib]]
+name = "Wrong"
+srcDir = "test"
+globs = ["Wrong.+"]
