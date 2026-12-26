@@ -1,0 +1,208 @@
+import Lean
+import Lean.Compiler.LCNF.EmitC
+import LeanNative.Driver.SafeLoopsPin
+
+/-!
+# The safe loops, in a program that is elaborated already (`LeanNative/Driver/SafeLoopsCompile.lean`)
+
+Lean elaborates and compiles the user's file as it stands. Nothing is added to it, so its names, its messages, its
+effects and whether it is accepted are Lean's own. Only afterwards the compiler, not the elaborator, runs again:
+
+1. the declarations of the program are compiled once more as they are, and this must give the statements of stock's C text.
+   A program for which it does not (an attribute, an option or a compiler pass that was there only for a while) keeps
+   stock's code;
+2. the definitions that the `@[csimp]` theorems of `Transform/SafeLoops.lean` put in are added, each checked by Lean's
+   kernel here, and compiled; the entries of the theorems are taken from the pinned module, as an import takes them; and
+   the same declarations of the program are compiled the same way.
+
+So the two results differ by the `@[csimp]` theorems alone. A program that brings its own compiler pass or constant
+folder is not compiled again, so none of its code runs in either step.
+-/
+namespace LeanNative.Driver.SafeLoops
+open Lean Compiler
+
+private def groundExt : EnvExtension LCNF.SimpleGroundExtState :=
+  private_of% Lean.Compiler.LCNF.SimpleGroundExpr Lean.Compiler.LCNF.simpleGroundDeclExt
+
+private def specCacheExt : SimplePersistentEnvExtension LCNF.Specialize.CacheEntry LCNF.Specialize.Cache :=
+  private_of% Lean.Compiler.LCNF.Specialize Lean.Compiler.LCNF.Specialize.specCacheExt
+
+/-- Takes back what compiling the declarations of this file has recorded. What is missing here shows in step 1. -/
+private def forgetCode (env : Environment) : Environment :=
+  let env := LCNF.baseExt.setState env {}
+  let env := LCNF.monoExt.setState env {}
+  let env := LCNF.impureExt.setState env {}
+  let env := LCNF.impureSigExt.setState env {}
+  let env := LCNF.declOrderExt.setState env ([], {})
+  let env := LCNF.auxDeclCacheExt.setState env ([], {})
+  let env := closedTermCacheExt.setState env {}
+  let env := groundExt.setState env {}
+  let env := IR.declMapExt.toEnvExtension.modifyState env fun s => { s with state := ([], {}) }
+  let env := LCNF.specExtension.toEnvExtension.modifyState env fun s => { s with state := ([], {}) }
+  let env := LCNF.UnreachableBranches.functionSummariesExt.toEnvExtension.modifyState env fun s => { s with state := ([], {}) }
+  specCacheExt.toEnvExtension.modifyState env fun s =>
+    { s with state := ([], { s.state.2 with map₂ := {} }) }
+
+/-- The groups of declarations of this file that were compiled together, in their order. -/
+private def compiledGroups (env : Environment) : Array (Array Name) := Id.run do
+  let mut seen : NameSet := {}
+  let mut groups := #[]
+  for d in (IR.getDecls env).reverse do
+    if seen.contains d.name || (env.getModuleIdxFor? d.name).isSome then continue
+    let some info := env.find? d.name | continue
+    let group := match info with
+      | .defnInfo v => v.all.toArray
+      | .opaqueInfo v => v.all.toArray
+      | _ => #[d.name]
+    let group := if group.contains d.name then group else #[d.name]
+    seen := group.foldl (·.insert ·) seen
+    groups := groups.push group
+  return groups
+
+private def compileAll (groups : Array (Array Name)) : CoreM Unit :=
+  groups.forM (LCNF.main · {})
+
+/-- `add` and then the declarations of the program, compiled from nothing; and the functions that `add` compiled. -/
+private def compiledAgain (env : Environment) (add : CoreM Unit) : IO (Environment × NameSet) := do
+  let act : CoreM NameSet := do
+    add
+    let own := (LCNF.impureExt.getState (← getEnv)).foldl (fun s n _ => s.insert n) {}
+    compileAll (compiledGroups env)
+    return own
+  let (own, s) ← act.toIO { fileName := "", fileMap := "".toFileMap } { env := forgetCode env }
+  if s.messages.hasErrors then throw <| .userError "a message of the compiler"
+  return (s.env, own)
+
+/-- What `ext` has stored in a module. The entries are those of the same extension of the same Lean. -/
+private unsafe def storedUnsafe {α β σ : Type} (d : ModuleData) (ext : PersistentEnvExtension α β σ) : Array α :=
+  match d.entries.find? (·.1 == ext.name) with
+  | some (_, es) => unsafeCast es
+  | none => #[]
+
+@[implemented_by storedUnsafe]
+private def stored {α β σ : Type} (_ : ModuleData) (_ : PersistentEnvExtension α β σ) : Array α := #[]
+
+/-- `n` and what it needs of `own`, every constant after those it mentions. -/
+private partial def visit (own : NameMap ConstantInfo) (n : Name) : StateM (NameSet × Array ConstantInfo) Unit := do
+  let some info := own.find? n | return
+  if (← get).1.contains n then return
+  modify fun s => (s.1.insert n, s.2)
+  -- the code of a recursive definition is that of this partner
+  visit own (mkUnsafeRecName n)
+  for m in info.getUsedConstantsAsSet do visit own m
+  modify fun s => (s.1, s.2.push info)
+
+private def toDeclaration : ConstantInfo → CoreM Declaration
+  | .defnInfo v => return if v.safety matches .safe then .defnDecl v else .mutualDefnDecl [v]
+  | .thmInfo v => return .thmDecl v
+  | .opaqueInfo v => return .opaqueDecl v
+  | c => throwError "unexpected kind of declaration: {c.name}"
+
+/-- Adds the `@[csimp]` theorems of `d` and what they need, each checked by the kernel, compiles the definitions among
+    them, and switches the theorems on. -/
+def addLoops (d : ModuleData) : CoreM Unit := do
+  let own : NameMap ConstantInfo := d.constants.foldl (fun m c => m.insert c.name c) {}
+  let rules := (stored d CSimp.ext.ext).filterMap fun | .global e => some e | _ => none
+  let (_, needed, infos) := (rules.forM (visit own ·.toDeclName)).run ({}, #[])
+  for info in infos do
+    let decl ← toDeclaration info
+    match (← getEnv).addDeclCore 0 defaultMaxRecDepth.toUSize decl none with
+    | .ok env => setEnv env
+    | .error e => throwKernelException e
+  let mut env ← getEnv
+  for m in stored d Meta.Match.Extension.extension do
+    if needed.contains m.name then env := Meta.Match.Extension.addMatcherInfo env m.name m.info
+  for (n, kind) in stored d inlineAttrs.ext do
+    if needed.contains n then env := inlineAttrs.ext.addEntry (asyncDecl := n) env (n, kind)
+  for (n, args) in stored d specializeAttr.ext do
+    if needed.contains n then env ← ofExcept (specializeAttr.setParam env n args)
+  setEnv env
+  for info in infos do
+    if info matches .defnInfo _ && (isUnsafeRecName? info.name).isNone then LCNF.main #[info.name] {}
+  for r in rules do
+    if let some e := (CSimp.ext.getState (← getEnv)).map.find? r.fromDeclName then
+      let now ← getEnv
+      let library := (now.getModuleIdxFor? e.thmName).any fun i =>
+        [`Init, `Std, `Lean].contains now.header.moduleNames[i]!.getRoot
+      unless library do throwError "{r.fromDeclName} has a replacement"
+    modifyEnv (CSimp.ext.addEntry · r)
+
+/-- The statements of a C text, in any order and without the numbers of the variables: a second run of the compiler
+    numbers the variables another way, and it orders the parameters of a join point by the hash of their numbers. -/
+private def tally (c : String) : UInt64 := Id.run do
+  let mut sum := 0
+  let mut word : UInt64 := 7
+  let mut digits := false
+  for b in c.toUTF8 do
+    if b == 59 || b == 10 || b == 44 || b == 40 || b == 32 then
+      sum := sum + mixHash word 11
+      word := 7
+      digits := false
+    else if 48 ≤ b && b ≤ 57 && digits then pure ()
+    else
+      digits := b == 95
+      word := mixHash word b.toUInt64
+  return sum + mixHash word 11
+
+/-- The functions that `c` calls or makes closures of. -/
+private partial def callees (c : LCNF.Code .impure) (s : Array Name) : Array Name :=
+  match c with
+  | .let d k => callees k <| match d.value with
+      | .fap g _ _ | .pap g _ _ => s.push g
+      | _ => s
+  | .jp d k => callees k (callees d.value s)
+  | .cases cs => cs.alts.foldl (fun s a => callees a.getCode s) s
+  | .oset (k := k) .. | .uset (k := k) .. | .sset (k := k) .. | .setTag (k := k) .. | .inc (k := k) .. | .dec (k := k) ..
+  | .del (k := k) .. => callees k s
+  | .jmp .. | .return .. | .unreach .. => s
+
+/-- `env` without the functions in `own` that nothing else in it reaches. -/
+private def withoutUnused (env : Environment) (own : NameSet) : Environment := Id.run do
+  let decls := LCNF.impureExt.getState env
+  let mut todo := decls.foldl (fun s n _ => if own.contains n then s else s.push n) #[]
+  let mut seen : NameSet := {}
+  while !todo.isEmpty do
+    let n := todo.back!
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    if let some { value := .code c, .. } := decls.find? n then todo := callees c todo
+  let unused := own.toList.filter (!seen.contains ·)
+  let env := LCNF.impureExt.modifyState env fun s => unused.foldl (·.erase ·) s
+  let gone := NameSet.ofList unused
+  LCNF.declOrderExt.modifyState env fun (l, _) =>
+    let l := l.filter (!gone.contains ·)
+    (l, NameSet.ofList l)
+
+/-- Whether the program brings code that the compiler would run. -/
+private def extendsCompiler (env : Environment) : Bool :=
+  let names (m : LCNF.PassManager) := #[m.basePasses, m.monoPasses, m.monoPassesNoLambda, m.impurePasses].map (·.map (·.name))
+  let count (m : SMap Name LCNF.Simp.ConstantFold.Folder) : Nat := m.fold (fun n _ _ => n + 1) 0
+  let (passes, manager) := LCNF.passManagerExt.getState env
+  let (folders, all) := LCNF.Simp.ConstantFold.folderExt.getState env
+  !passes.isEmpty || names manager != names LCNF.builtinPassManager || !folders.isEmpty ||
+    count all != count LCNF.Simp.ConstantFold.builtinFolders ||
+    (Array.range env.header.moduleNames.size).any fun i =>
+      !(LCNF.passManagerExt.getModuleEntries env i).isEmpty ||
+        !(LCNF.Simp.ConstantFold.folderExt.getModuleEntries env i).isEmpty
+
+/-- What `build-exe` compiles: the program of `env`, whose C text by stock Lean is `stockC`, with the loops of `d`; or the
+    reason why it stays as it is. `env` itself is not changed. -/
+def withLoops (env : Environment) (stockC : String) (d : ModuleData) : IO (Except String Environment) := do
+  if env.header.isModule then return .error "a file of the module system"
+  unless env.header.moduleNames.contains `Init do return .error "Init is not imported"
+  if (stockC.splitOn "LeanNative_SafeLoops").length > 1 || d.constNames.any env.contains then
+    return .error "the program has names of the safe loops"
+  if extendsCompiler env then return .error "the program extends the compiler"
+  let text (env : Environment) : IO String :=
+    Prod.fst <$> (LCNF.emitC env.mainModule).toIO { fileName := "", fileMap := "".toFileMap } { env }
+  try
+    let want := tally stockC
+    unless tally (← text (← compiledAgain env (pure ())).1) == want do return .error "compiled again, the program differs"
+    let (new, own) ← compiledAgain env (addLoops d)
+    let new := withoutUnused new own
+    if tally (← text new) == want then return .error "no loop to replace"
+    return .ok new
+  catch e => return .error s!"{e}"
+
+end LeanNative.Driver.SafeLoops
