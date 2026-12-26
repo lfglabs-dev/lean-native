@@ -370,6 +370,23 @@ def safeLoopsC (dir : System.FilePath) : IO String :=
     return rewriteSelfInitInEmitC (← Lean.getEnv) safeLoopsModule pkg? directImports
       (← Lean.Compiler.LCNF.emitC safeLoopsModule)
 
+/-- `loopsC` with the functions that none of the `users` (the texts compiled next to it) names made
+    `static`, so that clang drops them before it optimises them; `--gc-sections` would drop them only
+    afterwards. A name is looked for by what follows each `LeanNative_SafeLoops` in the texts. A
+    function without that part stays exported, and so does the module's initializer. If a needed
+    function became `static`, the link would fail with an undefined symbol. -/
+def keepUsedLoops (loopsC : String) (users : List String) : String :=
+  let marker := "LeanNative_SafeLoops"
+  let tails (s : String) : List String := (s.splitOn marker).drop 1 |>.map fun t =>
+    (t.takeWhile fun c => c.isAlphanum || c == '_').toString
+  let used : Std.HashSet String := users.foldl (fun u t => u.insertMany (tails t)) {}
+  let lines := (loopsC.splitOn "\n").map fun line =>
+    if !line.startsWith "LEAN_EXPORT " then line
+    else match tails (line.takeWhile (· != '(')).toString with
+      | [] => line
+      | tail :: _ => if used.contains tail then line else "static " ++ (line.drop "LEAN_EXPORT ".length).toString
+  String.intercalate "\n" lines
+
 /-- `src`'s header with one more import, `safeLoopsModule`. `none` for a file of the module system
     (it may only import its own kind) and for one without `Init`. -/
 def safeLoopsSetup? (src filePath : String) (modName : Lean.Name) (dir : System.FilePath) :
@@ -1031,6 +1048,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let mut linkInputs : Array String := #[]
     let mut stockHasMain := false
     let mut loopsObjs : Array String := #[]
+    let mut loopsUser? : Option String := none
+    let mut stockRun? : Option (Task (Except IO.Error String)) := none
     if receipt.mode == .lnir then
       -- Zero-EmitC `--backend=lnir`: neither `stock.c` nor `stock.o` is emitted or compiled. The
       -- stock entry `_lean_main` lowered natively (see `classifyFromIngested`), so `driver_main.c`
@@ -1084,19 +1103,25 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         "}\n"
       )
       stockHasMain := (effectiveStockC.splitOn "\nint main(").length > 1 || effectiveStockC.startsWith "int main("
-      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[stockCPath, "-o", stockObj])
+      -- Runs while the native part is made; its result is awaited before `stock.o` is read.
+      stockRun? := some (← IO.asTask (runCheckedCmd clangBin
+        (#["-c", optFlag] ++ cFlags ++ #[stockCPath, "-o", stockObj])))
       -- The initializer of a program compiled with `safeLoopsModule` calls that module's.
       if (stockC.splitOn "LeanNative_Transform_SafeLoops(uint8_t builtin)").length > 1 then
-        let some dir ← safeLoopsDir?
-          | throw <| IO.userError s!"[lean-native] {safeLoopsModule} not found next to the binary"
-        let loopsC := (workDir / "safe_loops.c").toString
-        let loopsObj := (workDir / "safe_loops.o").toString
-        IO.FS.writeFile loopsC (← safeLoopsC dir)
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-ffunction-sections"] ++ cFlags ++ #[loopsC, "-o", loopsObj])
-        loopsObjs := #[loopsObj]
+        loopsUser? := some effectiveStockC
       if !stockHasMain then
         let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
+
+    let makeLoops (native : String) : IO (Array String) := do
+      let some user := loopsUser? | return #[]
+      let some dir ← safeLoopsDir?
+        | throw <| IO.userError s!"[lean-native] {safeLoopsModule} not found next to the binary"
+      let loopsC := (workDir / "safe_loops.c").toString
+      let loopsObj := (workDir / "safe_loops.o").toString
+      IO.FS.writeFile loopsC (keepUsedLoops (← safeLoopsC dir) [user, native])
+      let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-ffunction-sections"] ++ cFlags ++ #[loopsC, "-o", loopsObj])
+      return #[loopsObj]
 
     let ltoFlags : Array String := if ltoMode == "thin" then #["-flto=thin"] else #[]
 
@@ -1110,35 +1135,41 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       IO.FS.writeFile llOutPath llText
       let lnirObj := (workDir / "lnir.o").toString
       let rtArt ← resolveRuntimeArtifact ltoMode
-      let mut rtExtraLinkObjs : Array String := #[]
-      match rtArt with
-      | .prebuiltBitcode bcPath =>
-        let prebuiltOk ← try
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-            "-Xclang", "-mlink-builtin-bitcode", "-Xclang", bcPath.toString, "-o", lnirObj] ++ ltoFlags)
-          pure true
-        catch e =>
-          let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
-          match cFallback? with
-          | some rtSrc =>
-            let rtBc := (workDir / "lean_native_rt.bc").toString
-            let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
+      -- The clang runs do not read each other's results, so they run side by side.
+      let lnirRun ← IO.asTask do
+        let mut rtExtraLinkObjs : Array String := #[]
+        match rtArt with
+        | .prebuiltBitcode bcPath =>
+          let prebuiltOk ← try
             let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-              "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+              "-Xclang", "-mlink-builtin-bitcode", "-Xclang", bcPath.toString, "-o", lnirObj] ++ ltoFlags)
             pure true
-          | none => throw e
-        if !prebuiltOk then
-          throw <| IO.userError "[lean-native] bitcode runtime link failed"
-      | .prebuiltObject objPath =>
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath, "-o", lnirObj] ++ ltoFlags)
-        rtExtraLinkObjs := #[objPath.toString]
-      | .cSource rtSrc =>
-        -- Link the runtime as builtin bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
-        -- shims are inlined and internalized (no `T` symbols), so no separate `lean_native_rt.o` is linked.
-        let rtBc := (workDir / "lean_native_rt.bc").toString
-        let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-          "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+          catch e =>
+            let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
+            match cFallback? with
+            | some rtSrc =>
+              let rtBc := (workDir / "lean_native_rt.bc").toString
+              let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
+              let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
+                "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+              pure true
+            | none => throw e
+          if !prebuiltOk then
+            throw <| IO.userError "[lean-native] bitcode runtime link failed"
+        | .prebuiltObject objPath =>
+          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath, "-o", lnirObj] ++ ltoFlags)
+          rtExtraLinkObjs := #[objPath.toString]
+        | .cSource rtSrc =>
+          -- Link the runtime as builtin bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
+          -- shims are inlined and internalized (no `T` symbols), so no separate `lean_native_rt.o` is linked.
+          let rtBc := (workDir / "lean_native_rt.bc").toString
+          let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
+          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
+            "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+        return rtExtraLinkObjs
+      loopsObjs ← makeLoops llText
+      let rtExtraLinkObjs ← IO.ofExcept lnirRun.get
+      if let some run := stockRun? then let _ ← IO.ofExcept run.get
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
       -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
       -- init/closed symbols leaked.
@@ -1165,6 +1196,9 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       linkInputs :=
         if receipt.mode == .lnir then #[mainObj, lnirObj] ++ rtExtraLinkObjs
         else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockObj]
+    else
+      loopsObjs ← makeLoops ""
+      if let some run := stockRun? then let _ ← IO.ofExcept run.get
 
     linkInputs := linkInputs ++ loopsObjs
     seeLinkInputs linkInputs
