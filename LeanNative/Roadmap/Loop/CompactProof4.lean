@@ -19,10 +19,12 @@ attribute [local reducible] IntWidth.bits
 
 def next (e : Exp .i64) : Stmt := .set .i64 3 (q 3 + .bin .mul e (c 8))
 
-def one (p : Pred) : Stmt :=
-  .seq (.load .i32 0 (.inp 0) (q 2))
-    (.seq (.store .i64 0 (q 3) (.bin .add (.bin .shl (.conv false .i64 (.var 0 : Exp .i32)) (c 1)) (c 1)))
-      (next (.conv false .i64 (p.scalar (.var 0)))))
+/-- `wordRest` with a multiplication. -/
+def oneRest (p : Pred) : Stmt :=
+  .seq (.store .i64 0 (q 3) (.bin .add (.bin .shl (.conv false .i64 (.var 0 : Exp .i32)) (c 1)) (c 1)))
+    (next (.conv false .i64 (p.scalar (.var 0))))
+
+def one (p : Pred) : Stmt := .seq (.load .i32 0 (.inp 0) (q 2)) (oneRest p)
 
 /-- The 32 words that a block writes. -/
 def halves (l : List (BitVec 32)) (k : Nat) : BitVec 32 :=
@@ -91,25 +93,21 @@ theorem next_exec {inp : Nat → ByteArray} {s : St} {e : Exp .i64} {J m : Nat} 
   (set_ok (inp := inp) (s := s) (i := 3) (EvN.add (show EvN s.vars (q 3) J from hj)
     (EvN.mul he (EvN.lit 8 (by decide)) (by omega)) h)).1
 
-theorem one_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {n t : Nat} (I : Inv p (inp 0) n t s)
-    (h2 : rg s 2 = t * 4) (ht : t < n) (hn : n * 4 ≤ (inp 0).size) (hb : (s.bufs.get 0).size = 16 + 8 * n)
+/-- One number: it is in variable 0, wherever it came from. -/
+theorem rest_exec {inp : Nat → ByteArray} {b : ByteArray} {t1 : St} (p : Pred) {n t : Nat} (I : Inv p b n t t1)
+    (w0 : t1.vars.get (.i32, 0) = rd .i32 b t) (ht : t < n) (hb : (t1.bufs.get 0).size = 16 + 8 * n)
     (hs : n < 2 ^ 60) :
-    ((one p).exec inp s).ok = s.ok ∧ Inv p (inp 0) n (t + 1) ((one p).exec inp s) := by
-  have hm := kept_le p (inp 0) t
-  have hk := kept_succ p (inp 0) t
-  obtain ⟨K, eK⟩ : ∃ K, K = kept p (inp 0) t := ⟨_, rfl⟩
+    ((oneRest p).exec inp t1).ok = t1.ok ∧ Inv p b n (t + 1) ((oneRest p).exec inp t1) := by
+  have hm := kept_le p b t
+  have hk := kept_succ p b t
+  obtain ⟨K, eK⟩ : ∃ K, K = kept p b t := ⟨_, rfl⟩
   have I1 := I.j; have I2 := I.slot; have I3 := I.cap
   rw [← eK] at hm hk I1 I2
-  obtain ⟨v, ev⟩ : ∃ v, v = rd .i32 (inp 0) t := ⟨_, rfl⟩
+  obtain ⟨v, ev⟩ : ∃ v, v = rd .i32 b t := ⟨_, rfl⟩
   rw [← ev] at hk
-  have r1 : (Stmt.load .i32 0 (.inp 0) (q 2)).exec inp s = s.setVar (.i32, 0) v := by
-    rw [ev]; exact exec_load (i := t) (show EvN s.vars (q 2) (t * 4) from h2) (by show t * 4 + 4 ≤ (inp 0).size; omega)
-  obtain ⟨t1, e1⟩ : ∃ t1, t1 = s.setVar (.i32, 0) v := ⟨_, rfl⟩
-  have j1 : rg t1 3 = 16 + 8 * K.length := by
-    rw [← I1, e1]; exact congrArg BitVec.toNat (setVar_ne _ _ (by decide))
-  have b1 : t1.bufs = s.bufs := by rw [e1]; rfl
-  have w1 : t1.vars.get (.i32, 0) = v := by rw [e1]; exact setVar_same _ _ _
-  have z1 : (2 + K.length) * 8 + 8 ≤ (t1.bufs.get 0).size := by rw [b1]; omega
+  have j1 : rg t1 3 = 16 + 8 * K.length := I1
+  have w1 : t1.vars.get (.i32, 0) = v := w0.trans ev.symm
+  have z1 : (2 + K.length) * 8 + 8 ≤ (t1.bufs.get 0).size := by omega
   obtain ⟨E, eE⟩ : ∃ E : Exp .i64, E = .bin .add (.bin .shl (.conv false .i64 (.var 0 : Exp .i32)) (c 1)) (c 1) := ⟨_, rfl⟩
   have hE : E.eval t1.vars = box32 v := by
     rw [eE]
@@ -119,18 +117,18 @@ theorem one_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {n t : Nat} (I : 
     rw [← hE]
     exact exec_store (i := 2 + K.length) (show EvN t1.vars (q 3) ((2 + K.length) * 8) from j1.trans (by omega)) z1
   obtain ⟨t2, e2⟩ : ∃ t2, t2 = t1.put .i64 0 (2 + K.length) (box32 v) := ⟨_, rfl⟩
-  have rb : ∀ i, rd .i64 (t2.bufs.get 0) i = if i = 2 + K.length then box32 v else rd .i64 (s.bufs.get 0) i := by
-    intro i; rw [e2, put_rd (by decide) _ _ z1, b1]
+  have rb : ∀ i, rd .i64 (t2.bufs.get 0) i = if i = 2 + K.length then box32 v else rd .i64 (t1.bufs.get 0) i := by
+    intro i; rw [e2, put_rd (by decide) _ _ z1]
   have w2 : t2.vars = t1.vars := by rw [e2]; rfl
-  have ex : (one p).exec inp s = (next (.conv false .i64 (p.scalar (.var 0)))).exec inp t2 := by
-    rw [e2, ← r2, e1, ← r1, eE]; rfl
+  have ex : (oneRest p).exec inp t1 = (next (.conv false .i64 (p.scalar (.var 0)))).exec inp t2 := by
+    rw [e2, ← r2, eE]; rfl
   have hc : EvN t2.vars (.conv false .i64 (p.scalar (.var 0))) (if p.bit v then 1 else 0) := by
     show ((Exp.eval t2.vars (p.scalar (.var 0))).setWidth 64).toNat = _
     rw [Pred.scalar_eval, w2, show (Exp.var 0 : Exp .i32).eval t1.vars = v from w1]
     cases p.bit v <;> rfl
   have hj := next_exec (inp := inp) (J := 16 + 8 * K.length) (by unfold rg; rw [w2]; exact j1) hc (by split <;> omega)
-  have hbuf : ((one p).exec inp s).bufs = t2.bufs := by rw [ex]; rfl
-  refine ⟨by rw [ex, show ((next (.conv false .i64 (p.scalar (.var 0)))).exec inp t2).ok = t2.ok from rfl, e2, e1]; rfl, ?_, ?_, ?_⟩
+  have hbuf : ((oneRest p).exec inp t1).bufs = t2.bufs := by rw [ex]; rfl
+  refine ⟨by rw [ex, show ((next (.conv false .i64 (p.scalar (.var 0)))).exec inp t2).ok = t2.ok from rfl, e2]; rfl, ?_, ?_, ?_⟩
   · rw [ex, hj, hk, List.length_append]; cases p.bit v <;> simp <;> omega
   · intro i hi
     rw [hk] at hi ⊢
@@ -144,6 +142,22 @@ theorem one_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {n t : Nat} (I : 
       · rw [hb] at hi; simp at hi
         rw [ite_eq_left (by omega), show i - K.length = 0 by omega]; rfl
   · rw [hbuf, rb, ite_eq_right (by omega), I3]
+
+/-- A variable that is not the end of the output. -/
+theorem Inv.set {p : Pred} {b : ByteArray} {n t : Nat} {s : St} (I : Inv p b n t s) (v : Var) (a : v.1.Val)
+    (h : v ≠ (.i64, 3)) : Inv p b n t (s.setVar v a) :=
+  ⟨(congrArg BitVec.toNat (setVar_ne _ _ h.symm)).trans I.j, I.slot, I.cap⟩
+
+theorem one_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {n t : Nat} (I : Inv p (inp 0) n t s)
+    (h2 : rg s 2 = t * 4) (ht : t < n) (hn : n * 4 ≤ (inp 0).size) (hb : (s.bufs.get 0).size = 16 + 8 * n)
+    (hs : n < 2 ^ 60) :
+    ((one p).exec inp s).ok = s.ok ∧ Inv p (inp 0) n (t + 1) ((one p).exec inp s) := by
+  have r1 : (Stmt.load .i32 0 (.inp 0) (q 2)).exec inp s = s.setVar (.i32, 0) (rd .i32 (inp 0) t) :=
+    exec_load (i := t) (show EvN s.vars (q 2) (t * 4) from h2) (by show t * 4 + 4 ≤ (inp 0).size; omega)
+  have ex : (one p).exec inp s = (oneRest p).exec inp (s.setVar (.i32, 0) (rd .i32 (inp 0) t)) := by
+    rw [← r1]; rfl
+  rw [ex]
+  exact rest_exec (inp := inp) p (I.set (.i32, 0) _ (by decide)) (setVar_same _ _ _) ht hb hs
 
 theorem Inv.setVar {p : Pred} {b : ByteArray} {n t : Nat} {s : St} (I : Inv p b n t s) (a : BitVec 64) :
     Inv p b n t (s.setVar (.i64, 2) a) :=
@@ -344,19 +358,17 @@ theorem twice (v : BitVec 32) : (v + v ||| 1#32 : BitVec 32) = v <<< 1 ||| 1#32 
     apply BitVec.eq_of_toNat_eq
     simp only [BitVec.toNat_add, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]; omega]
 
-theorem pack4_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {P J : Nat} (hh : Held p.pool s.vars)
-    (hP : rg s 2 = P * 4) (hp : (P + 4) * 4 ≤ (inp 0).size) (hJ : rg s 3 = J * 4)
-    (hj : (J + 8) * 4 ≤ (s.bufs.get 0).size) (hs : (s.bufs.get 0).size < 2 ^ 64) :
-    ((block (pack4 p)).exec inp s).ok = s.ok ∧
-    ((block (pack4 p)).exec inp s).vars.get (.vec 4 .i1, 0) = B4 (fun i => p.bit (rd .i32 (inp 0) (P + i))) ∧
-    ∀ x, rd .i32 (((block (pack4 p)).exec inp s).bufs.get 0) x =
-      if J ≤ x ∧ x < J + 8 then
-        halves (block4 (fun i => p.bit (rd .i32 (inp 0) (P + i))) fun i => rd .i32 (inp 0) (P + i)) (x - J)
-      else rd .i32 (s.bufs.get 0) x := by
-  obtain ⟨f, ef⟩ : ∃ f : Nat → W32, f = fun i => rd .i32 (inp 0) (P + i) := ⟨_, rfl⟩
+/-- Four numbers: they are in vector variable 0, wherever they came from. -/
+theorem packRest_exec {inp : Nat → ByteArray} {s1 : St} (p : Pred) {J : Nat} {f : Nat → W32} (h1 : Held p.pool s1.vars)
+    (v1 : (w4 0).eval s1.vars = L4 f) (hJ : rg s1 3 = J * 4)
+    (hj : (J + 8) * 4 ≤ (s1.bufs.get 0).size) (hs : (s1.bufs.get 0).size < 2 ^ 64) :
+    ((block (packRest p)).exec inp s1).ok = s1.ok ∧
+    ((block (packRest p)).exec inp s1).vars.get (.vec 4 .i1, 0) = B4 (fun i => p.bit (f i)) ∧
+    ∀ x, rd .i32 (((block (packRest p)).exec inp s1).bufs.get 0) x =
+      if J ≤ x ∧ x < J + 8 then halves (block4 (fun i => p.bit (f i)) f) (x - J)
+      else rd .i32 (s1.bufs.get 0) x := by
   obtain ⟨g, eg⟩ : ∃ g : Nat → Bool, g = fun i => p.bit (f i) := ⟨_, rfl⟩
-  have eg' : (fun i => p.bit (rd .i32 (inp 0) (P + i))) = g := by rw [eg, ef]
-  rw [eg', ← ef]
+  rw [← eg]
   generalize hl : block4 g f = l
   -- a variable below 8 does not touch the pool
   have keepH : ∀ {t : St} {i : Nat} (a), i < 8 → Held p.pool t.vars → Held p.pool (t.setVar (.vec 4 .i32, i) a).vars := by
@@ -365,13 +377,8 @@ theorem pack4_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {P J : Nat} (hh
     split
     · exact setVar_ne _ _ fun e => by have := (Prod.mk.inj e).2; omega
     · rfl
-  unfold pack4
+  unfold packRest
   simp only [exec_block_cons]
-  rw [vload4 (src := .inp 0) (p := P) (show EvN s.vars (q 2) (P * 4) from hP) hp]
-  obtain ⟨s1, e1⟩ : ∃ s1, s1 = s.setVar (.vec 4 .i32, 0) (L4 f) := ⟨_, rfl⟩
-  rw [show (Src.inp 0).get inp s = inp 0 from rfl, show (L4 fun l => rd .i32 (inp 0) (P + l)) = L4 f by rw [ef], ← e1]
-  have v1 : (w4 0).eval s1.vars = L4 f := by rw [e1]; exact setVar_same _ _ _
-  have h1 : Held p.pool s1.vars := by rw [e1]; exact keepH _ (by decide) hh
   have r1 : (Stmt.vset 4 .i1 0 (p.vec4 (held p.pool) (w4 0))).exec inp s1 = s1.setVar (.vec 4 .i1, 0) (B4 g) :=
     congrArg (s1.setVar _) ((vec4_eval h1 v1 p).trans (by rw [eg]))
   rw [r1]
@@ -413,15 +420,15 @@ theorem pack4_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {P J : Nat} (hh
     rw [e5]; refine (setVar_ne _ _ (by decide)).trans ?_; rw [e4]; exact setVar_same _ _ _
   have a3 : (w4 3).eval s5.vars = L4 hi := by rw [e5]; exact setVar_same _ _ _
   have j5 : rg s5 3 = J * 4 := by
-    rw [← hJ, e5, e4, e3, e2, e1]; refine congrArg BitVec.toNat ?_
-    iterate 4 refine (setVar_ne _ _ (by decide)).trans ?_
+    rw [← hJ, e5, e4, e3, e2]; refine congrArg BitVec.toNat ?_
+    iterate 3 refine (setVar_ne _ _ (by decide)).trans ?_
     exact setVar_ne _ _ (by decide)
-  have b5 : s5.bufs = s.bufs := by rw [e5, e4, e3, e2, e1]; rfl
+  have b5 : s5.bufs = s1.bufs := by rw [e5, e4, e3, e2]; rfl
   have m5 : s5.vars.get (.vec 4 .i1, 0) = B4 g := by
     rw [e5, e4, e3]
     iterate 3 refine (setVar_ne _ _ (by decide)).trans ?_
     exact m2
-  have o5 : s5.ok = s.ok := by rw [e5, e4, e3, e2, e1]; rfl
+  have o5 : s5.ok = s1.ok := by rw [e5, e4, e3, e2]; rfl
   rw [vstore4 (p := J) (show EvN s5.vars (q 3) (J * 4) from j5) (shuffle4 a2 a3) (by rw [b5]; omega)]
   have j6 : EvN s5.vars (q 3 + c 16) ((J + 4) * 4) :=
     (EvN.add (show EvN s5.vars (q 3) (J * 4) from j5) (EvN.lit 16 (by decide)) (by omega)).to (by omega)
@@ -511,40 +518,44 @@ theorem step_eq (e : Exp .i64) (inp : Nat → ByteArray) (s : St) : (step e).exe
 theorem word_exec {inp : Nat → ByteArray} (p : Pred) (s : St) : (oneWord p).exec inp s = (one p).exec inp s :=
   step_eq (.conv false .i64 (p.scalar (.var 0))) inp _
 
-theorem four_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {n t : Nat} (I : Inv p (inp 0) n t s)
-    (hh : Held p.pool s.vars) (h2 : rg s 2 = t * 4) (ht : t + 4 ≤ n) (hn : n * 4 ≤ (inp 0).size)
+/-- `four` behind the load. -/
+def fourRest (p : Pred) : Stmt :=
+  .seq (block (packRest p)) (.seq (block (count4 p)) (step (.conv false .i64 (.var 0 : Exp .i32))))
+
+theorem fourRest_exec {inp : Nat → ByteArray} {b : ByteArray} {s : St} (p : Pred) {n t : Nat} (I : Inv p b n t s)
+    (hh : Held p.pool s.vars) (v1 : (w4 0).eval s.vars = L4 fun i => rd .i32 b (t + i)) (ht : t + 4 ≤ n)
     (hb : (s.bufs.get 0).size = 16 + 8 * n) (hs : n < 2 ^ 60) :
-    ((four p).exec inp s).ok = s.ok ∧ Inv p (inp 0) n (t + 4) ((four p).exec inp s) := by
-  have hm := kept_le p (inp 0) t
-  have hk := kept_block4 p (inp 0) t
-  obtain ⟨K, eK⟩ : ∃ K, K = kept p (inp 0) t := ⟨_, rfl⟩
+    ((fourRest p).exec inp s).ok = s.ok ∧ Inv p b n (t + 4) ((fourRest p).exec inp s) := by
+  have hm := kept_le p b t
+  have hk := kept_block4 p b t
+  obtain ⟨K, eK⟩ : ∃ K, K = kept p b t := ⟨_, rfl⟩
   have I1 := I.j; have I2 := I.slot; have I3 := I.cap
   rw [← eK] at hm hk I1 I2
-  obtain ⟨a1, a2, a3⟩ := pack4_exec (inp := inp) (s := s) p (P := t) (J := 2 * (2 + K.length)) hh h2 (by omega)
+  obtain ⟨a1, a2, a3⟩ := packRest_exec (inp := inp) (s1 := s) p (J := 2 * (2 + K.length)) hh v1
     (by omega) (by omega) (by omega)
-  have a4 : rg ((block (pack4 p)).exec inp s) 3 = rg s 3 :=
-    congrArg BitVec.toNat (exec_vars inp _ (by simp [pack4, block, Stmt.assigned]) s)
-  have a5 : Held p.pool ((block (pack4 p)).exec inp s).vars :=
-    hh.keep fun i => exec_vars inp _ (by simp [pack4, block, Stmt.assigned]; omega) s
-  obtain ⟨t1, e1⟩ : ∃ t1, t1 = (block (pack4 p)).exec inp s := ⟨_, rfl⟩
+  have a4 : rg ((block (packRest p)).exec inp s) 3 = rg s 3 :=
+    congrArg BitVec.toNat (exec_vars inp _ (by simp [packRest, block, Stmt.assigned]) s)
+  have a5 : Held p.pool ((block (packRest p)).exec inp s).vars :=
+    hh.keep fun i => exec_vars inp _ (by simp [packRest, block, Stmt.assigned]; omega) s
+  obtain ⟨t1, e1⟩ : ∃ t1, t1 = (block (packRest p)).exec inp s := ⟨_, rfl⟩
   rw [← e1] at a1 a2 a3 a4 a5
   obtain ⟨b1, b2, b3⟩ := count4_exec (inp := inp) p a5 a2
   have b4 : rg ((block (count4 p)).exec inp t1) 3 = rg t1 3 :=
     congrArg BitVec.toNat (exec_vars inp _ (by simp [count4, block, Stmt.assigned]) t1)
   obtain ⟨t2, e2⟩ : ∃ t2, t2 = (block (count4 p)).exec inp t1 := ⟨_, rfl⟩
   rw [← e2] at b1 b2 b3 b4
-  obtain ⟨B, eB⟩ : ∃ B, B = block4 (fun i => p.bit (rd .i32 (inp 0) (t + i))) fun i => rd .i32 (inp 0) (t + i) := ⟨_, rfl⟩
+  obtain ⟨B, eB⟩ : ∃ B, B = block4 (fun i => p.bit (rd .i32 b (t + i))) fun i => rd .i32 b (t + i) := ⟨_, rfl⟩
   have hB : B.length ≤ 4 := by rw [eB]; exact block4_le _ _
-  rw [← block4_length _ fun i => rd .i32 (inp 0) (t + i), ← eB] at b3
+  rw [← block4_length _ fun i => rd .i32 b (t + i), ← eB] at b3
   rw [← eB] at a3 hk
   have hc : EvN t2.vars (.conv false .i64 (.var 0 : Exp .i32)) B.length := by
     show ((t2.vars.get (.i32, 0)).setWidth 64).toNat = _
     rw [b3, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
     show B.length % 2 ^ 32 % 2 ^ 64 = _
     omega
-  have ex : (four p).exec inp s = (next (.conv false .i64 (.var 0 : Exp .i32))).exec inp t2 := by
+  have ex : (fourRest p).exec inp s = (next (.conv false .i64 (.var 0 : Exp .i32))).exec inp t2 := by
     rw [e2, e1]; exact step_eq _ _ _
-  have hbuf : ((four p).exec inp s).bufs = t1.bufs := by rw [ex]; exact b2
+  have hbuf : ((fourRest p).exec inp s).bufs = t1.bufs := by rw [ex]; exact b2
   have hj := next_exec (inp := inp) (b4.trans (a4.trans I1)) hc (by omega)
   refine ⟨by rw [ex]; exact b1.trans a1, ?_, ?_, ?_⟩
   · rw [ex, hj, hk, List.length_append]; omega
@@ -560,6 +571,19 @@ theorem four_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {n t : Nat} (I :
         ((a3 _).trans ((ite_eq_left (by omega)).trans (congrArg (halves B) (by omega))))
   · rw [hbuf, ← I3]
     exact rd_keep ((a3 _).trans (ite_eq_right (by omega))) ((a3 _).trans (ite_eq_right (by omega)))
+
+theorem four_exec {inp : Nat → ByteArray} {s : St} (p : Pred) {n t : Nat} (I : Inv p (inp 0) n t s)
+    (hh : Held p.pool s.vars) (h2 : rg s 2 = t * 4) (ht : t + 4 ≤ n) (hn : n * 4 ≤ (inp 0).size)
+    (hb : (s.bufs.get 0).size = 16 + 8 * n) (hs : n < 2 ^ 60) :
+    ((four p).exec inp s).ok = s.ok ∧ Inv p (inp 0) n (t + 4) ((four p).exec inp s) := by
+  have r1 := vload4 (inp := inp) (x := 0) (src := .inp 0) (p := t) (show EvN s.vars (q 2) (t * 4) from h2)
+    (show (t + 4) * 4 ≤ (inp 0).size by omega)
+  have ex : (four p).exec inp s = (fourRest p).exec inp
+      (s.setVar (.vec 4 .i32, 0) (L4 fun l => rd .i32 (inp 0) (t + l))) := by
+    refine Eq.trans ?_ (congrArg ((fourRest p).exec inp) r1); rfl
+  rw [ex]
+  exact fourRest_exec (inp := inp) p (I.set (.vec 4 .i32, 0) _ (by simp))
+    (hh.keep fun i => setVar_ne _ _ fun e => by have := (Prod.mk.inj e).2; omega) (setVar_same _ _ _) ht hb hs
 
 /-- `m` treats the first `t` numbers, for some `t`, and leaves `4 * t` in variable 1. -/
 def Middle (p : Pred) (m : Stmt) : Prop :=

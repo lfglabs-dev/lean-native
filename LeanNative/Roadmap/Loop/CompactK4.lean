@@ -59,15 +59,17 @@ def hold (i : Nat) : List (BitVec 32) → Stmt
 def w4 (i : Nat) : V4 := .var i
 def m4 : M4 := .var 0
 
-def pack4 (p : Pred) : List Stmt :=
+/-- Test the 4 numbers in vector variable 0 and write the slots of the kept ones. -/
+def packRest (p : Pred) : List Stmt :=
   let k := held p.pool
-  [.vload 4 .i32 0 (.inp 0) (q 2),
-   .vset 4 .i1 0 (p.vec4 k (w4 0)),
+  [.vset 4 .i1 0 (p.vec4 k (w4 0)),
    .vset 4 .i32 1 (.compress m4 (w4 0)),
    .vset 4 .i32 2 (.bin .or_ (.bin .add (w4 1) (w4 1)) (k 1#32)),
    .vset 4 .i32 3 (.bin .lshr (w4 1) (.splat (.lit 31#32))),
    .vstore 4 .i32 0 (q 3) (.shuffle [0, 4, 1, 5] (w4 2) (w4 3)),
    .vstore 4 .i32 0 (q 3 + c 16) (.shuffle [2, 6, 3, 7] (w4 2) (w4 3))]
+
+def pack4 (p : Pred) : List Stmt := .vload 4 .i32 0 (.inp 0) (q 2) :: packRest p
 
 /-- The number of kept lanes, in 32-bit variable 0: a 1 in each kept lane, packed, then the sum. -/
 def count4 (p : Pred) : List Stmt :=
@@ -82,10 +84,12 @@ def step (e : Exp .i64) : Stmt := .set .i64 3 (q 3 + .bin .shl e (c 3))
 def four (p : Pred) : Stmt :=
   .seq (block (pack4 p)) (.seq (block (count4 p)) (step (.conv false .i64 (.var 0 : Exp .i32))))
 
-def oneWord (p : Pred) : Stmt :=
-  .seq (.load .i32 0 (.inp 0) (q 2))
-    (.seq (.store .i64 0 (q 3) (.bin .add (.bin .shl (.conv false .i64 (.var 0 : Exp .i32)) (c 1)) (c 1)))
-      (step (.conv false .i64 (p.scalar (.var 0)))))
+/-- Write the slot of the number in 32-bit variable 0 and keep it if it passes the test. -/
+def wordRest (p : Pred) : Stmt :=
+  .seq (.store .i64 0 (q 3) (.bin .add (.bin .shl (.conv false .i64 (.var 0 : Exp .i32)) (c 1)) (c 1)))
+    (step (.conv false .i64 (p.scalar (.var 0))))
+
+def oneWord (p : Pred) : Stmt := .seq (.load .i32 0 (.inp 0) (q 2)) (wordRest p)
 
 def frame (p : Pred) (m : Stmt) : Stmt :=
   .seq (.set .i64 5 (.bin .mul (.bin .udiv (q 0) (c 4)) (c 4)))
