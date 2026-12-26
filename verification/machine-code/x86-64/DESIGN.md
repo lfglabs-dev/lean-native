@@ -51,6 +51,8 @@ Each step is a function on programs or code with a theorem that all runs, or the
 - **`compileFast`** (`Fast.lean`): the first of `choices` that fits in the registers: four vectors for each variable with all constants in registers,
   else two, else one, with fewer and fewer constants in registers; else `compile`. `compileFast_correct` speaks of the meaning of the program as written, for
   every choice. A widened loop needs AVX512F and SSE2 (`features` lists CMOV, AVX512DQ and others where they are used); there is no test of the CPU at run time, so the loader picks `compile` or `compileFast`.
+- **`fills`** (`Mach/Full.lean`, for ARM too; `fills_sound`): the buffer is not cleared first if the program writes every byte of it and reads none.
+  `compileFast` runs the check on the program as written; `fills_of_sim` carries the result to the one with vectors, since both have the same runs.
 - **`index`** (`Index.lean`): a load or store at `b + t`, where `t` was set to `i * 2 ^ k + d`, uses that address. `Off` in `Mach/Code.lean` has the new
   case; the ARM `emit` refuses it, and `comp` never makes it.
 - **`fuse`** (`Tidy.lean`): a comparison and the blend that uses its mask become one `sel`, VPCMP into K1 and VPBLENDM, with no mask in a register.
