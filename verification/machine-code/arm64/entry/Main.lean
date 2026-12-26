@@ -1,5 +1,6 @@
 import Entry.Files
-import Entry.Gate
+import Entry.Name
+import Rules.Gate
 
 /-!
 # `arm64-entry`: the part of `lean-native build-exe` that needs the CPU model
@@ -27,18 +28,18 @@ structure Question where
   functions : List Request
   deriving FromJson
 
-/-- The compiled `Entry.Spec` of the package that this program was built in. -/
-def specFile : IO System.FilePath := do
-  let some build := (← IO.appPath).parent >>= (·.parent) | throw (.userError "no package around arm64-entry")
-  return build / "lib" / "lean" / "Entry" / "Spec.olean"
+/-- The folder with the compiled `Rules.Term`, `Rules.Total`, `Rules.Wide` and `Rules.Join`, next to the package that this program was built in. -/
+def termFiles : IO System.FilePath := do
+  let some all := (List.range 6).foldl (fun p _ => p >>= (·.parent)) (some (← IO.appPath)) | throw (.userError "no package around arm64-entry")
+  return all / "rules" / ".lake" / "build" / "lib" / "lean" / "Rules"
 
 unsafe def offer (dir : System.FilePath) : IO Unit := do
   let q : Question ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "request.json")) >>= fromJson?)
-  let answers ← Gate.acceptAll q.sysroot (← specFile) q.main (q.functions.map (·.decl.toName))
+  let answers ← Gate.acceptAll makers q.sysroot (← termFiles) q.main (q.functions.map (·.decl.toName))
   let both := q.functions.zip answers
   let refused := both.filterMap fun | (r, .error why) => some (Json.mkObj [("decl", r.decl), ("reason", why)]) | _ => none
   let uses := both.filterMap fun | (r, .ok a) => some (r, a) | _ => none
-  let plans := Files.plans.filter fun p => uses.any (·.2.plan.name == p.name)
+  let plans := (uses.map (·.2.plan)).foldl (fun ps p => if ps.any (·.name == p.name) then ps else ps ++ [p]) []
   IO.FS.writeBinFile (dir / "image.o") (← IO.ofExcept (Files.object plans))
   let functions := uses.map fun (r, a) => Json.mkObj [("decl", r.decl), ("symbol", r.symbol), ("entry", a.plan.name),
     ("theorem", a.statement), ("axioms", toJson (a.axioms.map toString))]
@@ -49,7 +50,7 @@ def check (file : String) (names objects : List String) : IO (Except String Json
   let bytes ← IO.FS.readBinFile file
   let called ← objects.mapM (IO.FS.readBinFile ⟨·⟩)
   return do
-    let ps ← names.mapM fun n => match Files.plans.find? (·.name == n) with
+    let ps ← names.mapM fun n => match planOf? n with
       | some p => pure p
       | none => throw s!"no plan {n}"
     let images ← Files.checked bytes called ps

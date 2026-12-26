@@ -7,15 +7,13 @@ import Lean.Data.Json
 # The files for a linker, and the check of what it made
 
 `object` holds the images, one for each plan. `checked` looks at the final program. Its answer is the one of `receipt`, so
-`receipt_checked` says what an accepted program satisfies: the hypotheses of `program_correct` about the files.
+`receipt_checked` says what an accepted program satisfies: the hypotheses of `emit_correct` about the files. Each plan reads and writes
+Lean array objects, through `objectMoves`.
 -/
 
 namespace Entry.Files
 
 open Lean (Json toJson)
-
-/-- The plans that a program may use. Each reads and writes Lean array objects, through `objectMoves`. -/
-def plans : List Plan := [objectPlan]
 
 /-- The name of the function that reads the word for the CPU. The driver defines it: it is `getauxval(AT_HWCAP)`. -/
 def cpuWordName : String := "cpu_feature_word"

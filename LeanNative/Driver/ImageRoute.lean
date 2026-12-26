@@ -130,13 +130,19 @@ def install (machine : Machine) (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.
 
 /-! ## The functions to ask about -/
 
+def wordTypes : List Name := [``UInt8, ``UInt16, ``UInt32, ``UInt64]
+
+/-- The operations of a type of words that are functions of the runtime without an effect. -/
+def onWord : List String := ["add", "sub", "mul", "div", "mod", "land", "lor", "xor", "shiftLeft", "shiftRight", "complement", "neg", "decEq",
+  "decLt", "decLe", "toNat", "ofNat", "ofNatLT", "ofNatTruncate", "toUInt8", "toUInt16", "toUInt32", "toUInt64", "toUSize"]
+
 /-- A function without a body in the program that has no effect besides its result. The equation does not see an effect such as
-    that of `dbgTrace`. -/
+    that of `dbgTrace`. `Array.uset` writes to an array that nobody else has, or to a copy. -/
 def quiet (n : Name) : Bool :=
-  (LCNFIngest.matchScalarPrimOp? n).isSome ||
-    [``Array.size, ``Array.usize, ``Array.uget, ``Array.ugetBorrowed, ``Array.push, ``Array.emptyWithCapacity, ``Array.mkEmpty,
+  (LCNFIngest.matchScalarPrimOp? n).isSome || (wordTypes.contains n.getPrefix && onWord.any (n == n.getPrefix ++ .mkSimple ·)) ||
+    [``Array.size, ``Array.usize, ``Array.uget, ``Array.ugetBorrowed, ``Array.uset, ``Array.push, ``Array.emptyWithCapacity, ``Array.mkEmpty,
      ``USize.ofNat, ``USize.decLt, ``USize.decEq, ``USize.add, ``Nat.decEq, ``Nat.decLt, ``Nat.decLe, ``Nat.mod, ``Nat.div, ``Nat.add,
-     ``Nat.sub, ``Nat.mul, ``Nat.land, ``Nat.beq, ``Nat.ble, ``UInt32.toNat, ``UInt32.ofNat].contains n
+     ``Nat.sub, ``Nat.mul, ``Nat.land, ``Nat.beq, ``Nat.ble, ``Bool.toUInt8, ``Bool.toUInt16, ``Bool.toUInt32, ``Bool.toUInt64].contains n
 
 /-- Whether stock's C text, which holds every function of the program, calls `f` or makes a closure of it. The boxed form of `f`
     is there for every function. -/

@@ -1,10 +1,11 @@
 import Entry.Sum
 import Entry.User
 import Entry.Boxed
+import Entry.Name
 import ArmLower.Compress
 
 /-! Test cases for `harness.c`: the bytes of an entry, arguments, the status and the result.
-`lake env lean --run test/Cases.lean FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong]` -/
+`lake env lean --run test/Cases.lean FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong | rules]` -/
 
 open Entry ArmLower Programs LeanNative.Loop LeanNative.Backend.TargetIR
 
@@ -117,6 +118,72 @@ def tests : List Compact.Pred := [by3, .dvd 7 0xb6db6db7, .eq 5, .ne 0, .lt 0x80
 
 def sizes : List Nat := [0, 1, 15, 16, 17, 1003, 1000003]
 
+/-! ## Entries for `emit c g`, on the slots of Lean arrays -/
+
+/-- Functions as a user writes them, and the names of their plans. -/
+def users : List (String × (Array UInt32 → Array UInt32)) := [
+  ("ATErv3_0_v", fun xs => xs.filter fun x => x % 3 == 0),
+  ("Lv100_mv7_", fun xs => (xs.filter (· < 100)).map (· * 7)),
+  ("AEnv1_0_Mv1000_av1_", fun xs => (xs.filter fun x => x &&& 1 == 0 && x ≤ 1000).map (· + 1)),
+  ("OErv3_0_Erv5_0_v", fun xs => xs.filter fun x => x % 3 == 0 || x % 5 == 0),
+  ("CErv7_0_xv255_", fun xs => (xs.filter fun x => x % 7 != 0).map (· ^^^ 255)),
+  ("Nv0_dv2_", fun xs => (xs.filter (· != 0)).map (· / 2)),
+  ("Fv", fun xs => xs.filter fun _ => false),
+  ("Tav1_", fun xs => xs.map (· + 1)),
+  ("Tmv3_", fun xs => xs.map (· * 3)),
+  ("Tsv1_", fun xs => xs.map (· - 1)),
+  ("Taxv5_hv3_", fun xs => xs.map fun (x : UInt32) => (x ^^^ 5) + (x >>> (3 : UInt32))),
+  ("TiLv10_v10_", fun xs => xs.map fun x => if x < 10 then x else 10),
+  ("Tdv10_", fun xs => xs.map (· / 10)),
+  ("Tolv5_hv27_", fun xs => xs.map fun (x : UInt32) => (x <<< (5 : UInt32)) ||| (x >>> (27 : UInt32))),
+  ("TiErv2_0_dv2_amv3_1_", fun xs => xs.map fun x => if x % 2 == 0 then x / 2 else x * 3 + 1)]
+
+def randConstant : G Nat := do
+  match ← below 5 with
+  | 0 => below 8
+  | 1 => return 2 ^ (← below 32)
+  | 2 => return 2 ^ 32 - 1 - (← below 4)
+  | 3 => below 2000
+  | _ => below (2 ^ 32)
+
+def randTerm : (depth : Nat) → (k : Kind) → G (Term 32 k)
+  | 0, .word => do if (← below 2) = 0 then return .x else return .lit (← randConstant)
+  | 0, .cond => return .cmp (← randCmp) .x (.lit (← randConstant))
+  | d + 1, .word => do
+    match ← below 8 with
+    | 0 => randTerm 0 .word
+    | 1 => return .ite (← randTerm d .cond) (← randTerm d .word) (← randTerm d .word)
+    | 2 => return .bin (← pick [.div, .mod] .div) (← randTerm d .word) (.lit (← randConstant))
+    | 3 => return .bin (← pick [.shl, .shr] .shl) (← randTerm d .word) (.lit (← below 32))
+    | _ => return .bin (← pick [.add, .sub, .mul, .and, .or, .xor] .add) (← randTerm d .word) (← randTerm d .word)
+  | d + 1, .cond => do
+    match ← below 6 with
+    | 0 => return .and (← randTerm d .cond) (← randTerm d .cond)
+    | 1 => return .or (← randTerm d .cond) (← randTerm d .cond)
+    | 2 => return .not (← randTerm d .cond)
+    | _ => return .cmp (← randCmp) (← randTerm d .word) (← randTerm d .word)
+where
+  pick {α : Type} (l : List α) (a : α) : G α := return l.getD (← below l.length) a
+  randCmp : G Cmp := pick [.eq, .ne, .lt, .le] .eq
+
+/-- `2 * x + 1` in 8 bytes for each element: what is behind the header of a Lean array. -/
+def slotsOf (xs : Array UInt32) : ByteArray := xs.foldl (fun b x => putWord b (2 * x.toNat + 1)) (.emptyWithCapacity (8 * xs.size))
+
+/-- The number of results, the capacity, the slots of the results; the slots behind them are not specified. -/
+def slotAnswer (n : Nat) (ys : Array UInt32) : ByteArray := putWord (putWord .empty ys.size) n ++ slotsOf ys
+
+def File.addSlots (o : File) (code : ByteArray) (mode : Nat) (xs ys : Array UInt32) : File :=
+  let f := putBytes (putWord (putWord (putWord (putBytes o.file code) mode) 1) 1) (slotsOf xs)
+  { file := putBytes (putWord (putWord (putWord f 1) 2) (16 + 8 * xs.size)) (slotAnswer xs.size ys), cases := o.cases + 1, run := o.run + 1 }
+
+/-- Any words, small ones, and words next to a power of two. -/
+def randWords (n : Nat) : G (Array UInt32) := do
+  let mut a := Array.emptyWithCapacity n
+  for i in [0:n] do
+    let r ← below (2 ^ 32)
+    a := a.push (UInt32.ofNat (match i % 4 with | 0 => r % 300 | 1 => 2 ^ (r % 33) + 2 ^ 32 - 2 + r / 64 % 4 | _ => r))
+  return a
+
 /-! ## Plans for tests only: they have no `Rule`, and their guards are any comparisons -/
 
 def cmpOps : List LeanNative.Loop.CmpOp := [.eq, .ne, .ult, .ule, .slt, .sle]
@@ -135,7 +202,7 @@ def randArgs (k : K) : G (List Arg) := k.params.mapM fun
   | .word w => return .word w (BitVec.ofNat _ (← if k.name == trialK.name then below 300 else oddWord))
 
 def main (args : List String) : IO Unit := do
-  let path :: seed :: plans :: kind := args | throw (.userError "FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong]")
+  let path :: seed :: plans :: kind := args | throw (.userError "FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong | rules]")
   let go : G File := do
     let mut o : File := {}
     let c ← codeOf filterPlan
@@ -206,5 +273,29 @@ def main (args : List String) : IO Unit := do
     let want := boxedAnswer by3 (xs.push 3)
     let o := ({} : File).addBoxed (← codeOf boxed3Plan) 0 b (want.set! (want.size - 1) 1)
     return o.addBoxed (← codeOf (boxedPlan "boxed" (.ne 0))) 0 b want
-  let (o, _) ← (match kind with | ["wrong"] => wrong | ["illegal"] => illegal | ["boxed"] => boxed | ["boxed-wrong"] => boxedWrong | _ => go).run (mkStdGen seed.toNat!)
+  let rules : G File := do
+    let mut o : File := {}
+    for (name, f) in users do
+      let some p := planOf? ("emit_u32_" ++ name) | IO.println s!"emit_u32_{name}: no plan"; continue
+      let c ← codeOf p
+      let before := o.cases
+      for n in (if name = "ATErv3_0_v" || name = "Tav1_" then sizes else sizes.filter (· < 10000)) ++ [2, 3, 4, 5, ← below 300, ← below 5000] do
+        let xs ← randWords n
+        for mode in [0, 1] do o := o.addSlots c mode xs (f xs)
+      IO.println s!"{p.name}: {c.size} bytes, {o.cases - before} cases"
+    let mut none_ := 0
+    let mut size := 0
+    let before := o.cases
+    for i in [0:plans.toNat!] do
+      let c ← if i % 3 = 0 then pure (.bool true) else randTerm (← below 3) .cond
+      let g ← if i % 3 = 1 then pure .x else randTerm (← below 4) .word
+      let some p := planOf? (emitName c g) | none_ := none_ + 1; continue
+      let code ← codeOf p
+      size := size + code.size
+      for n in [0, 1, 2, 15, 16, 17, ← below 200] do
+        let xs ← randWords n
+        for mode in [0, 1] do o := o.addSlots code mode xs (emit c g xs)
+    IO.println s!"random terms: {plans}, {none_} without a plan, {size} bytes of code, {o.cases - before} cases"
+    return o
+  let (o, _) ← (match kind with | ["rules"] => rules | ["wrong"] => wrong | ["illegal"] => illegal | ["boxed"] => boxed | ["boxed-wrong"] => boxedWrong | _ => go).run (mkStdGen seed.toNat!)
   IO.FS.writeBinFile path o.file
