@@ -1919,7 +1919,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "7d1604cb6026bde6693d8d4d980a4304c2f3b93edaecfee643ec7db41473c0b2",
+  "evidence_tree_sha256": "8f21991ed43a0df7fc515cea5037daf2b3cf090578eae20cf8871634fa4981a0",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2118,7 +2118,7 @@
       }
     ]
   },
-  "git_revision": "02e5c5c46453fac470e7ff6590d7d3ce6f2d0b76",
+  "git_revision": "8df7982f3286963b6df5d0e9e51cc7d8418cd1af",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
