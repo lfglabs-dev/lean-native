@@ -12,18 +12,8 @@ open LeanNative.Backend.TargetIR LeanNative.Loop
 
 /-! ## Bytes -/
 
-theorem getB_oob {b : ByteArray} {i : Nat} (h : b.size ≤ i) : getB b i = 0 := by
-  rw [getB, dite_eq_right (by omega)]
-
 theorem setB_oob {b : ByteArray} {i : Nat} (v : UInt8) (h : b.size ≤ i) : setB b i v = b := by
   rw [setB, dite_eq_right (by omega)]
-
-theorem ext_getB {a b : ByteArray} (hs : a.size = b.size) (h : ∀ i, getB a i = getB b i) : a = b := by
-  apply ByteArray.ext
-  apply Array.ext hs
-  intro i h1 h2
-  have := h i
-  rwa [getB, getB, dite_eq_left (show i < a.size from h1), dite_eq_left (show i < b.size from h2)] at this
 
 /-- A write changes its own bytes only. -/
 theorem getB_writeLE_out (n : Nat) : ∀ (b : ByteArray) (o v j : Nat), j < o ∨ o + n ≤ j →
@@ -36,22 +26,6 @@ theorem getB_writeLE_out (n : Nat) : ∀ (b : ByteArray) (o v j : Nat), j < o �
     by_cases ho : o < b.size
     · rw [getB_setB _ _ _ _ ho, ite_eq_right (by omega)]
     · rw [setB_oob _ (by omega)]
-
-theorem writeLE_zero (n : Nat) : ∀ (b : ByteArray) (o : Nat), (∀ j, o ≤ j → getB b j = 0) → writeLE b o n 0 = b := by
-  induction n with
-  | zero => intros; rfl
-  | succ n ih =>
-    intro b o h
-    have e : setB b o 0 = b := by
-      by_cases ho : o < b.size
-      · refine ext_getB (size_setB _ _ _) fun j => ?_
-        rw [getB_setB _ _ _ _ ho]
-        split
-        · rename_i e; rw [e, h o (Nat.le_refl _)]
-        · rfl
-      · exact setB_oob _ (by omega)
-    rw [writeLE, Nat.zero_mod, Nat.zero_div, show UInt8.ofNat 0 = 0 from rfl, e]
-    exact ih _ _ fun j hj => h j (by omega)
 
 theorem readLE_congr {a b : ByteArray} (n : Nat) : ∀ {o : Nat}, (∀ j, o ≤ j → j < o + n → getB a j = getB b j) →
     readLE a o n = readLE b o n := by
@@ -73,28 +47,12 @@ theorem readLE_writeLE (n : Nat) : ∀ (b : ByteArray) (o v : Nat), o + n ≤ b.
 
 /-! ## Words -/
 
-theorem writeWords_append (n : Nat) (m : List Nat) : ∀ (l : List Nat) (b : ByteArray) (o : Nat),
-    writeWords b o n (l ++ m) = writeWords (writeWords b o n l) (o + n * l.length) n m
-  | [], _, _ => rfl
-  | v :: l, b, o => by
-    rw [List.cons_append, writeWords, writeWords_append n m l, writeWords, List.length_cons,
-      show o + n * (l.length + 1) = o + n + n * l.length by rw [Nat.mul_succ]; omega]
-
 theorem getB_writeWords_out (n : Nat) : ∀ (l : List Nat) (b : ByteArray) (o j : Nat), j < o ∨ o + n * l.length ≤ j →
     getB (writeWords b o n l) j = getB b j
   | [], _, _, _, _ => rfl
   | v :: l, b, o, j, h => by
     rw [List.length_cons, Nat.mul_succ] at h
     rw [writeWords, getB_writeWords_out n l _ _ _ (by omega), getB_writeLE_out _ _ _ _ _ (by omega)]
-
-theorem writeWords_zero (n k : Nat) : ∀ (b : ByteArray) (o : Nat), (∀ j, o ≤ j → getB b j = 0) →
-    writeWords b o n (List.replicate k 0) = b := by
-  induction k with
-  | zero => intros; rfl
-  | succ k ih =>
-    intro b o h
-    rw [List.replicate_succ, writeWords, writeLE_zero _ _ _ h]
-    exact ih _ _ fun j hj => h j (by omega)
 
 theorem readLE_writeWords (n : Nat) : ∀ (l : List Nat) (b : ByteArray) (o i : Nat) (h : i < l.length),
     o + n * l.length ≤ b.size → readLE (writeWords b o n l) (o + n * i) n = l[i] % 2 ^ (8 * n)
@@ -109,40 +67,33 @@ theorem readLE_writeWords (n : Nat) : ∀ (l : List Nat) (b : ByteArray) (o i : 
       readLE_writeWords n l _ _ i (by simpa using h) (by rw [size_writeLE]; omega)]
     rfl
 
-/-- `N` bytes: the 32-bit words of `l`, then zeros. -/
-def packed (N : Nat) (l : List (BitVec 32)) : ByteArray := writeWords (zeros N) 0 4 (l.map BitVec.toNat)
+/-- Slot `i` of `b`: 8 bytes, little-endian. -/
+def slotAt (b : ByteArray) (i : Nat) : BitVec 64 := BitVec.ofNat 64 (readLE b (8 * i) 8)
 
-theorem size_packed (N : Nat) (l : List (BitVec 32)) : (packed N l).size = N := by
-  rw [packed, size_writeWords, size_zeros]
+def slotsOf (b : ByteArray) (n : Nat) : List (BitVec 64) := (List.range n).map (slotAt b)
 
-theorem packed_rest {N : Nat} {l : List (BitVec 32)} {j : Nat} (h : 4 * l.length ≤ j) : getB (packed N l) j = 0 := by
-  rw [packed, getB_writeWords_out _ _ _ _ _ (by rw [List.length_map]; omega), getB_zeros]
+theorem slotsOf_succ (b : ByteArray) (n : Nat) : slotsOf b (n + 1) = slotsOf b n ++ [slotAt b n] := by
+  rw [slotsOf, List.range_succ, List.map_append]; rfl
 
-/-- Words and zeros written behind the last word. -/
-theorem packed_append (N : Nat) (l m : List (BitVec 32)) (z : Nat) :
-    writeWords (packed N l) (4 * l.length) 4 ((m ++ List.replicate z 0).map BitVec.toNat) = packed N (l ++ m) := by
-  have e : packed N (l ++ m) = writeWords (packed N l) (4 * l.length) 4 (m.map BitVec.toNat) := by
-    rw [packed, List.map_append, writeWords_append, List.length_map, Nat.zero_add]; rfl
-  rw [List.map_append, writeWords_append, ← e, List.length_map, List.map_replicate]
-  exact writeWords_zero _ _ _ _ fun j hj => packed_rest (by rw [List.length_append]; omega)
+/-- The slots `l` lie in `b` from byte 16 on. Nothing is said about the other bytes. -/
+def Has (b : ByteArray) (l : List (BitVec 64)) : Prop := ∀ j (h : j < l.length), readLE b (16 + 8 * j) 8 = l[j].toNat
 
-/-- Word `i` of `b`. -/
-def wordAt (b : ByteArray) (i : Nat) : BitVec 32 := BitVec.ofNat 32 (readLE b (4 * i) 4)
+/-- Slots written behind the last one; those of `z` may be anything. -/
+theorem Has.append {b : ByteArray} {l : List (BitVec 64)} (h : Has b l) (m z : List (BitVec 64))
+    (hs : 16 + 8 * (l.length + (m ++ z).length) ≤ b.size) :
+    Has (writeWords b (16 + 8 * l.length) 8 ((m ++ z).map BitVec.toNat)) (l ++ m) := by
+  intro j hj
+  by_cases c : j < l.length
+  · rw [readLE_congr 8 fun k h1 h2 => getB_writeWords_out 8 _ _ _ k (.inl (by omega)), h j c, List.getElem_append_left c]
+  · rw [List.length_append] at hj
+    have hk : j - l.length < ((m ++ z).map BitVec.toNat).length := by simp; omega
+    have := readLE_writeWords 8 ((m ++ z).map BitVec.toNat) b (16 + 8 * l.length) (j - l.length) hk (by rw [List.length_map]; omega)
+    rw [show 16 + 8 * j = 16 + 8 * l.length + 8 * (j - l.length) by omega, this, List.getElem_map,
+      List.getElem_append_left (show j - l.length < m.length by omega), List.getElem_append_right (by omega)]
+    exact Nat.mod_eq_of_lt (BitVec.isLt _)
 
-def wordsOf (b : ByteArray) (n : Nat) : List (BitVec 32) := (List.range n).map (wordAt b)
-
-theorem wordsOf_succ (b : ByteArray) (n : Nat) : wordsOf b (n + 1) = wordsOf b n ++ [wordAt b n] := by
-  rw [wordsOf, List.range_succ, List.map_append]; rfl
-
-theorem wordAt_packed {N : Nat} {l : List (BitVec 32)} (hN : 4 * l.length ≤ N) {i : Nat} (h : i < l.length) :
-    wordAt (packed N l) i = l[i] := by
-  have := readLE_writeWords 4 (l.map BitVec.toNat) (zeros N) 0 i (by simpa using h) (by simpa using hN)
-  rw [Nat.zero_add] at this
-  rw [wordAt, packed, this, List.getElem_map]
-  apply BitVec.eq_of_toNat_eq
-  rw [BitVec.toNat_ofNat]
-  have := l[i].isLt
-  omega
+theorem Has.write {b : ByteArray} {l : List (BitVec 64)} (h : Has b l) {o n v : Nat} (ho : o + n ≤ 16) : Has (writeLE b o n v) l :=
+  fun j hj => (readLE_congr 8 fun k h1 h2 => getB_writeLE_out n _ _ _ k (.inr (by omega))).trans (h j hj)
 
 /-! ## Loops -/
 
@@ -156,13 +107,13 @@ theorem loop_inv {f : Nat → St → St} {d : Nat} (P : Nat → St → Prop) :
     have := hs (j + 1) t (by omega) (by rwa [show k + (j + 1) = k + 1 + j by omega])
     rwa [show k + (j + 1) + 1 = k + 1 + j + 1 by omega, show i + (j + 1) * d = i + d + j * d by rw [Nat.succ_mul]; omega] at this
 
-theorem trip_mul (lo n : Nat) {d : Nat} (h : 0 < d) : trip lo (lo + n * d) d = n := by
+theorem trip_mul {d : Nat} (h : 0 < d) (lo n : Nat) : trip lo (lo + n * d) d = n := by
   rw [trip, ite_eq_right (by omega), show lo + n * d - lo + d - 1 = d - 1 + n * d by omega,
     Nat.add_mul_div_right _ _ h, Nat.div_eq_of_lt (by omega), Nat.zero_add]
 
 /-! ## Lanes -/
 
-theorem pack_lanes {n : Nat} (m : Vector (BitVec 1) n) (v : Vector (BitVec 32) n) :
+theorem pack_lanes {n w : Nat} (m : Vector (BitVec 1) n) (v : Vector (BitVec w) n) :
     ∃ z, (pack m v).toList = keptLanes m v ++ List.replicate z 0 := by
   refine ⟨n - (keptLanes m v).length, ?_⟩
   have h : (keptLanes m v).length ≤ n := by
@@ -175,7 +126,7 @@ theorem pack_lanes {n : Nat} (m : Vector (BitVec 1) n) (v : Vector (BitVec 32) n
     · rename_i h; rw [List.getElem?_eq_getElem h]; rfl
     · rename_i h; rw [List.getElem?_eq_none (by omega)]; simp
 
-theorem keptLanes_filter {n : Nat} (p : BitVec 32 → Bool) (f : Fin n → BitVec 32) :
+theorem keptLanes_filter {n w : Nat} (p : BitVec w → Bool) (f : Fin n → BitVec w) :
     keptLanes (Vector.ofFn fun i => BitVec.ofBool (p (f i))) (Vector.ofFn f) = ((List.finRange n).map f).filter p := by
   have e : ∀ b, (BitVec.ofBool b == 1#1) = b := by decide
   unfold keptLanes

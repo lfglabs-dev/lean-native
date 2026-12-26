@@ -53,10 +53,11 @@ def receipt (p : Plan) (f g : Found) (file code : ByteArray) (callers : List Byt
   image := imageAnswer file p.name.toUTF8 code callers
 
 /-- An accepted receipt gives the hypotheses about the files. -/
-theorem receipt_checked {p : Plan} {f g : Found} {file code : ByteArray} {callers : List ByteArray}
-    (h : (receipt p f g file code callers).accepted = true) :
+theorem receipt_checked {p : Plan} {f g : Found} {file code : ByteArray} {callers : List ByteArray} :
+    (receipt p f g file code callers).accepted = true →
     check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code callers = .ok rep ∧
       rep.view.machine = .x86_64 ∧ (receipt p f g file code callers).image = .ok (rep.addr, rep.sites) := by
+  intro h
   rw [Receipt.accepted, Bool.and_eq_true] at h
   refine ⟨h.1, ?_⟩
   have h2 : (imageAnswer file p.name.toUTF8 code callers).toBool = true := h.2

@@ -1,9 +1,10 @@
+import Entry.AnyStart
 import Entry.Stub
 
 /-!
 # The theorem of an entry
 
-`check_correct`: at every call, the checked bytes return; with status 1 and `K.denote` if the guard holds and the CPU has the
+`check_correct`: at every call, the checked bytes return, having first added the numbers of `Plan.moves` to the arguments; with status 1 and the result of the rule if the guard holds and the CPU has the
 features of the base version, else with status 0 and the memory as it was.
 -/
 
@@ -54,16 +55,16 @@ structure Called (p : Plan) (xs : List Arg) (bytes : List Byte) (h : UserConfig)
   retLow : ret.toNat < 2 ^ 47
 
 /-- The state after the return to the caller. -/
-structure Returned (p : Plan) (xs : List Arg) (v : View) (ret : U64) (a : Vec.Registers) (m : Contents)
+structure Returned (p : Plan) (post : Res → Prop) (xs : List Arg) (v : View) (ret : U64) (a : Vec.Registers) (m : Contents)
     (b : Vec.Registers) (m' : Contents) : Prop where
   rip : b.int.rip = ret
   /-- RSP is 8 higher: the return address is gone. -/
   rsp : b.int.gpr.get .rsp = a.int.gpr.get .rsp + 8#64
   /-- RDX is 1 for run and 0 for not run. -/
   status : b.int.gpr.get .rdx = if p.runs xs a.int.gpr then 1 else 0
-  /-- Run: the value of `K.denote` in RAX; or the pointer in RAX and the bytes in the buffer. -/
+  /-- Run: a result as `post` says: a value in RAX; or the pointer in RAX and the bytes in the buffer. -/
   run : p.runs xs a.int.gpr = true →
-    Result (outPtr p.base a.int.gpr) (b.int.gpr.get .rax) (flat v m') (p.base.denote xs)
+    ∃ r, post r ∧ Result (outPtr p.base a.int.gpr) (b.int.gpr.get .rax) (flat v m') r
   /-- Not run: RAX is 0. -/
   notRun : p.runs xs a.int.gpr = false → b.int.gpr.get .rax = 0
   /-- Each byte that is not in the output buffer is as before; all bytes if not run. -/
@@ -266,12 +267,13 @@ theorem ends_featured {fs : List Feature} {n : Nat}
 /-! ## The kernels -/
 
 /-- A kernel, from a state in which the argument registers are as at the call. -/
-theorem ends_kernel {k : K} {fs : List Feature} {f : Found} (h : kernel k fs f = some is) {xs : List Arg}
-    (hb : k.inBounds xs = true) (hcpu : ∀ x ∈ fs, ∀ j, (C.h.cfg.cpu j).has x = true) (hos : .avx512f ∈ fs → Avx512 C.h)
+theorem ends_kernel {any : Bool} {k : K} {fs : List Feature} {f : Found} (h : kernel any k fs f = some is) {xs : List Arg}
+    {post : Res → Prop} (hb : Meets any k xs post) (hcpu : ∀ x ∈ fs, ∀ j, (C.h.cfg.cpu j).has x = true) (hos : .avx512f ∈ fs → Avx512 C.h)
     {g : Table Gpr U64} (hg : ∀ p, argOf s.gpr p = argOf g p)
     (ha : Args C.rd C.wr (argOf g) (C.flat s.mem) 0 k.params xs)
     (ho : Mach.Span C.wr (outPtr k g) (k.outSize xs).toNat)
-    (next : ∀ t, Result (outPtr k g) (t.gpr.get .rax) (C.flat t.mem) (k.denote xs) → Left s t → Ends C js t) :
+    (next : ∀ t r, (∀ b, r = .buf b → b.size = (k.outSize xs).toNat) → post r →
+      Result (outPtr k g) (t.gpr.get .rax) (C.flat t.mem) r → Left s t → Ends C js t) :
     Ends C (is ++ js) s := by
   simp only [kernel] at h
   split at h
@@ -280,19 +282,19 @@ theorem ends_kernel {k : K} {fs : List Feature} {f : Found} (h : kernel k fs f =
   simp only [Option.ite_none_right_eq_some, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', decide_eq_true_eq,
     Option.some.injEq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hk, hn⟩, hz⟩, hres⟩, hfit⟩, hent⟩, hlen⟩, hkeep⟩, hneed⟩, rfl⟩ := h
-  have full : f.keep = true → AnyStart k xs := fun e => fills_sound (by simpa [e] using hkeep) hb
+  have full : f.keep = true → any = true ∨ fills k = true := fun e => by simpa [e] using hkeep
   have hneed : ∀ x ∈ needs k f, x ∈ fs := fun x m => by simpa using List.all_eq_true.1 hneed x m
   have hitems : items k f = body f.len (abiArgs k) c ++ [retItem] := by simp only [items, hasg]
-  obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero full (fun r hr p e => by
+  obtain ⟨t', hr, r, hsize, hpost, hres'⟩ := comp_meets hk f.zero full hb (fun r hr p e => by
     rw [List.any_eq_false] at hz
-    exact hz r hr (by rw [e]; rfl)) hb ha ho
+    exact hz r hr (by rw [e]; rfl)) ha ho
   have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)
   have hA : f.len.isSome = true → Avx512 C.h := fun e => hos (hneed _ (by
     rw [needs, ite_eq_left e, List.mem_eraseDups]; simp))
-  refine .of_do (P := fun t => (∃ T : MSt (width f.len) Nat, Result (outPtr k g) (T.x 0) T.m (k.denote xs) ∧
+  refine .of_do (P := fun t => (∃ T : MSt (width f.len) Nat, Result (outPtr k g) (T.x 0) T.m r ∧
       t.gpr.get .rax = T.x 0 ∧ T.m = C.flat t.mem) ∧ Left s t) ?_ (fun i m x mx => hcpu x (hneed x ?_))
-    fun t ⟨⟨T, hT, hax, hTm⟩, hl⟩ => next t (by rw [hax, ← hTm]; exact hT) hl
-  · refine body_do (P := fun T => Result (outPtr k g) (T.x 0) T.m (k.denote xs)) hn hA hfit hlen fun T hT hm => ?_
+    fun t ⟨⟨T, hT, hax, hTm⟩, hl⟩ => next t r hsize hpost (by rw [hax, ← hTm]; exact hT) hl
+  · refine body_do (P := fun T => Result (outPtr k g) (T.x 0) T.m r) hn hA hfit hlen fun T hT hm => ?_
     have ha : Agree f.at L ⟨initX (argOf g), fun _ => 0, C.flat s.mem⟩ T := by
       have hent := List.all_eq_true.1 hent
       refine ⟨fun r hr => ?_, fun r hr => ?_, hm⟩
@@ -314,16 +316,16 @@ theorem ends_kernel {k : K} {fs : List Feature} {f : Found} (h : kernel k fs f =
 
 /-! ## The entry -/
 
-/-- **Correctness of an entry.** If the checker accepts `bytes` for the rule, with any hints, then every run from every call
+/-- **Correctness of the code after the additions.** If the checker accepts `bytes` for the rule, with any hints, then every run from every call
 returns to the caller, on a CPU with or without AVX-512. If the guard holds for the arguments and the feature word has the
-features of the base version, the status is 1 and the result is `K.denote`; if not, the status is 0 and no byte has changed.
+features of the base version, the status is 1 and the result is as the rule says; if not, the status is 0 and no byte has changed.
 `Vec.Reaches` is about each instruction decoded from memory, all answers to the model's nondeterministic questions, and
 restarts after page faults. -/
-theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r.toPlan f g bytes = true) {xs : List Arg}
+theorem rest_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : checkRest r.toPlan f g bytes = true) {xs : List Arg}
     {h : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64} {a : Vec.Registers} {m : Contents}
     (hs : Called r.toPlan xs bytes h fp v base ret a m) :
-    Vec.Reaches h fp v (Returned r.toPlan xs v ret a m) a m := by
-  simp only [check, Bool.and_eq_true] at hc
+    Vec.Reaches h fp v (Returned r.toPlan (r.post xs) xs v ret a m) a m := by
+  simp only [checkRest, Bool.and_eq_true] at hc
   obtain ⟨⟨⟨⟨-, hg⟩, htab⟩, htab'⟩, hc⟩ := hc
   split at hc
   case h_2 => cases hc
@@ -335,7 +337,7 @@ theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r
     h, f := fp, v, base, code := bytes, m0 := m
     rd := fun q => run = true ∧ Input r.base xs a.int.gpr fp v q
     wr := fun q => run = true ∧ Buffer r.base xs a.int.gpr q
-    Fin := Returned r.toPlan xs v ret a m
+    Fin := Returned r.toPlan (r.post xs) xs v ret a m
     text := hs.text
     low := hs.textLow
     textClear := fun p x hp e i hi => hs.textClear hp.1 i hi p x hp.2 e
@@ -353,7 +355,7 @@ theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r
     exact ⟨fun x mx => hs.feature.cpu x (covers_bit hcov mx (ht.1 x mx)), fun mx => hs.feature.os (covers_bit hcov mx (ht.1 _ mx))⟩
   -- the status and the return
   have back : ∀ (t : St) (w : U64), Left s t → w = (if run then 1 else 0) →
-      (run = true → Result (outPtr r.base a.int.gpr) (t.gpr.get .rax) (flat v t.mem) (r.base.denote xs)) →
+      (run = true → ∃ y, r.post xs y ∧ Result (outPtr r.base a.int.gpr) (t.gpr.get .rax) (flat v t.mem) y) →
       (run = false → t.gpr.get .rax = 0) → Ends C (movI .rdx w ++ [retItem]) t := by
     intro t w hl hw h1 h0
     refine .of_do (movI_sets w) (able_plain need_movI) fun u ⟨ku, _, hu⟩ => ?_
@@ -374,7 +376,7 @@ theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r
       · show (u.gpr.set .rsp (u.gpr.get .rsp + 8#64)).get .rsp = _
         rw [hsp]; simp [Table.get_set']
       · exact ((get _ (by decide)).trans hu).trans hw
-      · show Result _ ((u.gpr.set .rsp (u.gpr.get .rsp + 8#64)).get .rax) (flat v u.mem) _
+      · show ∃ y, _ ∧ Result _ ((u.gpr.set .rsp (u.gpr.get .rsp + 8#64)).get .rax) (flat v u.mem) y
         rw [rax, ku.mem]; exact h1 hr
       · exact rax.trans (h0 hr)
       · refine ((get g ?_).trans (ku.gpr g ?_)).trans (hl.saved g mg)
@@ -386,21 +388,15 @@ theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r
     ⟨hu.gpr _ (by decide), fun g mg => hu.gpr g (by simp at mg; rcases mg with rfl | rfl | rfl | rfl | rfl | rfl <;> decide),
       hu.df, fun r _ => .inl (by rw [hu.vec r (by simp)])⟩
   -- the versions
-  have run_ : ∀ {k fs f is}, kernel k fs f = some is → k.params = r.base.params → k.out = r.base.out → run = true →
-      k.inBounds xs = true → k.denote xs = r.base.denote xs → testable fs = true →
+  have run_ : ∀ {k fs f is}, kernel r.anyStart k fs f = some is → k.params = r.base.params → k.out = r.base.out → run = true →
+      Meets r.anyStart k xs (r.post xs) → testable fs = true →
       covers (argOf a.int.gpr r.feature) fs = true → ∀ u, Near s u → Ends C (ran is) u := by
-    intro k fs f is hk e1 e2 hrun hib hde ht hcov u hu
-    have hsup : sup (width f.len) k = true := by
-      simp only [kernel] at hk
-      split at hk
-      · simp only [Option.ite_none_right_eq_some, Bool.and_eq_true] at hk
-        exact hk.1.1.1.1.1.1.1.1.1
-      · cases hk
+    intro k fs f is hk e1 e2 hrun hib ht hcov u hu
     have ho : k.outSize xs = r.base.outSize xs := by simp only [K.outSize, e1, e2]
     have hp : outPtr k a.int.gpr = outPtr r.base a.int.gpr := by simp only [outPtr, e1]
     obtain ⟨hcpu, hos⟩ := able ht hcov
     refine ends_kernel (g := a.int.gpr) hk hib hcpu hos hu.arg ?_ (fun i hi => ⟨hrun, i, ho ▸ hi, by rw [hp]⟩)
-      fun t hT hl => back t 1 ?_ (by rw [hrun]; rfl) (fun _ => ?_) fun e => absurd (hrun.symm.trans e) (by decide)
+      fun t y hsize hpost hT hl => back t 1 ?_ (by rw [hrun]; rfl) (fun _ => ?_) fun e => absurd (hrun.symm.trans e) (by decide)
     · rw [e1, hu.mem]
       have := args_imp (rd' := C.rd) (hs.data hrun) (m' := C.flat m) (fun _ h _ => ⟨hrun, h⟩)
         fun p hp => C.flat_in (.inl ⟨hrun, hp⟩)
@@ -409,14 +405,14 @@ theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r
     · have hn := left hu
       exact ⟨hl.rsp.trans hn.rsp, fun g mg => (hl.saved g mg).trans (hn.saved g mg), hl.df.trans hn.df, fun r hr => by
         rw [← show (u.vec.get r) = s.vec.get r from hu.vec r (by simp)]; exact hl.upper r hr⟩
-    · rw [hp, hde] at hT
-      cases hd : r.base.denote xs with
-      | word w e => rw [hd] at hT; exact hT
+    · rw [hp] at hT
+      refine ⟨y, hpost, ?_⟩
+      cases y with
+      | word w e => exact hT
       | buf o =>
-        rw [hd] at hT
         refine ⟨hT.1, fun i hi => ?_⟩
         refine (C.flat_in (.inr ⟨hrun, i, ?_, rfl⟩)).symm.trans (hT.2 i hi)
-        rw [← ho, ← denote_size hsup (hde.trans hd)]; exact hi
+        rw [← ho, ← hsize o rfl]; exact hi
   have refused : run = false → ∀ u, Near s u → Ends C refuse u := by
     intro hrun u hu
     refine .of_do (movI_sets 0) (able_plain need_movI) fun t ⟨kt, _, ht⟩ => ?_
@@ -425,8 +421,8 @@ theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r
   have all : ∀ u, Near s u → Ends C (r.whole b sv) u := by
     refine ends_guard hs.regs hg (fun hgd => ends_featured (fun hcov => ?_) fun hcov => refused ?_) fun hgd => refused ?_
     · have hrun : run = true := by show (_ && _) = true; rw [hgd, Bool.true_and]; exact hcov
-      have hbod' : kernel r.base r.needs f = some b ∧ ∀ c fs, sv = some (c, fs) → ∃ k, r.fast = some (k, fs) ∧
-          kernel k fs g = some c := by
+      have hbod' : kernel r.anyStart r.base r.needs f = some b ∧ ∀ c fs, sv = some (c, fs) → ∃ k, r.fast = some (k, fs) ∧
+          kernel r.anyStart k fs g = some c := by
         simp only [Plan.bodies] at hbod
         split at hbod
         · cases hbod; exact ⟨by assumption, nofun⟩
@@ -436,16 +432,15 @@ theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r
           cases hbod
           exact ⟨hb', fun _ _ e => by cases e; exact ⟨k, hk, hc⟩⟩
         · cases hbod
-      have plain := run_ hbod'.1 rfl rfl hrun (r.bounds typed hgd) rfl htab hcov
+      have plain := run_ hbod'.1 rfl rfl hrun (r.meets typed hgd) htab hcov
       cases sv with
       | none => exact plain
       | some c =>
         obtain ⟨c, fs⟩ := c
         obtain ⟨k, hk, hc⟩ := hbod'.2 c fs rfl
         obtain ⟨e1, e2, e3⟩ := r.same k fs hk
-        obtain ⟨e3, e4⟩ := e3 typed hgd
         rw [hk] at htab'
-        exact ends_featured (fun hcov' => run_ hc e1 e2 hrun e3 e4 htab' hcov') fun _ => plain
+        exact ends_featured (fun hcov' => run_ hc e1 e2 hrun (e3 typed hgd) htab' hcov') fun _ => plain
     · show (_ && _) = false
       rw [hgd, Bool.true_and]; exact hcov
     · show (_ && _) = false
@@ -457,6 +452,119 @@ theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r
   have e : s.at (Bits.ofNat 64 (C.base + 0)) = a := by
     show (⟨⟨a.int.gpr, Bits.ofNat 64 base, a.int.flags⟩, a.vec, a.mask⟩ : Vec.Registers) = a
     rw [← hs.rip]
+  rw [Ctx.Reach, e] at start
+  exact start
+
+/-! ## The additions -/
+
+/-- The general registers after the additions. -/
+def movedGpr : List (Nat × U64) → Table Gpr U64 → Table Gpr U64
+  | [], g => g
+  | m :: ms, g => movedGpr ms (g.set (abi m.1) (g.get (abi m.1) + m.2))
+
+/-- The registers as the kernel sees them: with the additions to the arguments. -/
+def Plan.moved (p : Plan) (a : Vec.Registers) : Vec.Registers :=
+  { a with int := { a.int with gpr := movedGpr p.moves a.int.gpr } }
+
+theorem movedGpr_other {r : Gpr} (hr : ∀ n, r ≠ abi n) : ∀ (ms : List (Nat × U64)) (g : Table Gpr U64),
+    (movedGpr ms g).get r = g.get r
+  | [], _ => rfl
+  | m :: ms, g => (movedGpr_other hr ms _).trans (by rw [Table.get_set', ite_eq_right (hr _)])
+
+theorem not_abi {r : Gpr} (h : r ∈ [Gpr.rsp, .rbx, .rbp, .r12, .r13, .r14, .r15]) (n : Nat) : r ≠ abi n := by
+  rintro rfl; revert h; unfold abi; split <;> decide
+
+/-- A register that is not an argument can be written before or after the additions. -/
+theorem movedGpr_set {r : Gpr} (hr : ∀ n, r ≠ abi n) (x : U64) : ∀ (ms : List (Nat × U64)) (g : Table Gpr U64),
+    movedGpr ms (g.set r x) = (movedGpr ms g).set r x
+  | [], _ => rfl
+  | m :: ms, g => by
+    rw [movedGpr, movedGpr, ← movedGpr_set hr x ms]
+    refine congrArg _ (Table.ext _ _ fun q => ?_)
+    have := hr m.1
+    simp only [Table.get_set']
+    split <;> split <;> simp_all
+
+/-- The additions, step by step. -/
+theorem adds_do : ∀ (ms : List (Nat × U64)) (s : St), Do C (adds ms) s fun t =>
+    t.gpr = movedGpr ms s.gpr ∧ t.flags.df = s.flags.df ∧ t.vec = s.vec ∧ t.mem = s.mem
+  | [], _ => .nil ⟨rfl, rfl, rfl, rfl⟩
+  | m :: ms, s => by
+    refine .cons (P := fun t => (Keep [abi m.1] [] s t) ∧ t.gpr.get (abi m.1) = _ ∧ _) alu_wr.ex fun t ⟨kt, ht, _⟩ => ?_
+    have e : t.gpr = s.gpr.set (abi m.1) (s.gpr.get (abi m.1) + m.2) := Table.ext _ _ fun q => by
+      rw [Table.get_set']
+      split
+      · next h => rw [h]; exact ht
+      · next h => exact kt.gpr q (by simpa using h)
+    refine (adds_do ms t).mono fun u ⟨h1, h2, h3, h4⟩ => ⟨?_, h2.trans kt.df, h3.trans ?_, h4.trans kt.mem⟩
+    · rw [h1, e]; rfl
+    · exact Table.ext _ _ fun q => kt.vec q (by simp)
+
+/-- **Correctness of an entry.** If the checker accepts `bytes` for the rule, with any hints, then every run from every call
+returns to the caller, on a CPU with or without AVX-512. `r.moved a` are the registers of the call with the additions of the rule
+to the arguments; what the caller does and what it gets is said about these. If the guard holds for the arguments and the feature
+word has the features of the base version, the status is 1 and the result is as the rule says; if not, the status is 0 and no
+byte has changed. -/
+theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r.toPlan f g bytes = true) {xs : List Arg}
+    {h : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64} {a : Vec.Registers} {m : Contents}
+    (hs : Called r.toPlan xs bytes h fp v base ret (r.moved a) m) :
+    Vec.Reaches h fp v (Returned r.toPlan (r.post xs) xs v ret (r.moved a) m) a m := by
+  obtain ⟨hm, rest, rfl, hr⟩ := check_split hc
+  let first := (adds r.moves).flatMap (·.bytes)
+  let C : Ctx := {
+    h, f := fp, v, base, code := first ++ rest, m0 := m
+    rd := fun _ => False
+    wr := fun _ => False
+    Fin := Returned r.toPlan (r.post xs) xs v ret (r.moved a) m
+    text := hs.text
+    low := hs.textLow
+    textClear := fun _ _ hp => hp.elim
+    once := fun _ _ _ hp => hp.elim
+    user := fun _ hp => hp.elim False.elim False.elim
+    read := fun _ hp => hp.elim False.elim False.elim
+    write := fun _ hp => hp.elim }
+  let s : St := ⟨a.int.gpr, a.int.flags, a.vec, a.mask, m⟩
+  have some : ∀ i ∈ adds r.moves, i.bytes ≠ [] := fun i hi => by
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.1 hi
+    have := List.all_eq_true.1 hm x hx
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at this
+    exact this.2
+  have lies : Lies C 0 (adds r.moves) := ⟨⟨rest, rfl⟩, some⟩
+  have low : base + first.length + rest.length < 2 ^ 47 := by
+    rw [Nat.add_assoc, ← List.length_append]; exact hs.textLow
+  have start : C.Reach s 0 := by
+    refine adds_do r.moves s 0 (lies.at (able_plain fun i hi => ?_)) (fun _ _ => rfl) fun t ⟨h1, h2, h3, h4⟩ _ => ?_
+    · obtain ⟨x, _, rfl⟩ := List.mem_map.1 hi; rfl
+    · let b : Vec.Registers := t.at (Bits.ofNat 64 (base + (0 + size (adds r.moves))))
+      have eg : b.int.gpr = (r.moved a).int.gpr := h1
+      have em : t.mem = m := h4
+      show Vec.Reaches h fp v _ b t.mem
+      rw [em]
+      refine (rest_correct (r := r) (xs := xs) (base := base + first.length) (ret := ret) hr ?_).trans fun c m' q => .done ?_
+      · refine ⟨?_, low, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hs.retLow⟩
+        · have := hs.text.drop first.length
+          rwa [List.drop_left] at this
+        · show Bits.ofNat 64 (base + (0 + size (adds r.moves))) = _
+          rw [Nat.zero_add]; rfl
+        all_goals rw [eg]
+        · exact hs.regs
+        · exact hs.feature
+        · exact hs.data
+        · exact hs.buffer
+        · exact hs.once
+        · intro e i hi
+          have := hs.textClear e (first.length + i) (by rw [List.length_append]; exact Nat.add_lt_add_left hi _)
+          rwa [← Nat.add_assoc] at this
+        · exact hs.slotClear
+        · exact hs.slot
+        · exact hs.slotLow
+        · exact hs.slotAligned
+      · obtain ⟨q1, q2, q3, q4, q5, q6, q7, q8, q9⟩ := q
+        rw [eg] at q2 q3 q4 q5 q6 q7
+        exact ⟨q1, q2, q3, q4, q5, q6, q7, q8.trans h2, by rw [show b.vec = a.vec from h3] at q9; exact q9⟩
+  have e : s.at (Bits.ofNat 64 (C.base + 0)) = a := by
+    show (⟨⟨a.int.gpr, Bits.ofNat 64 base, a.int.flags⟩, a.vec, a.mask⟩ : Vec.Registers) = a
+    rw [← show a.int.rip = _ from hs.rip]
   rw [Ctx.Reach, e] at start
   exact start
 

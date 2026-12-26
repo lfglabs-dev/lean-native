@@ -7,7 +7,8 @@ import Entry.Correct
 start with the rule `wordOf`: a feature gets its bit if CPUID reports it, and one of AVX-512 only if CPUID also shows OSXSAVE and
 XGETBV shows that the operating system has switched on the five states SSE, AVX, opmask, ZMM_Hi256 and Hi16_ZMM. The proof uses the
 CPU model's own conditions on a machine (`UserConfig.Valid`): a reported feature works, and all processors report the same.
-What stays assumed is that the program ran those instructions and applied this rule: `test/feature.h` does it in C.
+That a program follows the rule is not said here. `build-exe` uses the bytes of `CpuWord.lean`, and `cpuWord_true` is about them;
+`test/feature.h` is the rule in C, for the tests.
 -/
 
 namespace Entry
