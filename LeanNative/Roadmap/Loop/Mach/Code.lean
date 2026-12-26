@@ -67,6 +67,8 @@ inductive VRhs (R : Type) where
   | ext (n : Nat) (a b : R)
   /-- The lanes of `a` where the lane of `c` is not 0, in order, then zeros. -/
   | compress (k : Nat) (c a : R)
+  /-- The lanes of the low half of `a` and `b` in turn; of the high half if `hi`. -/
+  | zip (k : Nat) (hi : Bool) (a b : R)
   /-- The `W / 8` bytes at `b + o`. -/
   | load (b : R) (o : Off R)
   deriving Repr, DecidableEq
@@ -228,6 +230,7 @@ def VRhs.eval (s : MSt W R) : VRhs R → BitVec W
     (s.v a &&& c) ||| (s.v b &&& ~~~c)
   | .ext n a b => ((s.v b ++ s.v a) >>> (8 * n)).setWidth W
   | .compress k c a => vec k fun i => (kept k (s.v c) (s.v a)).getD i 0
+  | .zip k hi a b => vec k fun i => laneAt k (if i % 2 = 0 then s.v a else s.v b) (i / 2 + if hi then W / k / 2 else 0)
   | .load b o => BitVec.ofNat W (rdN s.m (s.x b + o.eval s) (W / 8))
 
 /-- Memory is only touched where it is allowed: `rd` for loads, `wr` for both. -/

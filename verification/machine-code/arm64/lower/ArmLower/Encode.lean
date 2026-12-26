@@ -99,6 +99,10 @@ def encode : Arm64.Instr → Option (BitVec 32)
     some (encVec (0x0e200400 ||| sz.setWidth 32 <<< 22 ||| m.setWidth 32 <<< 16 ||| op.setWidth 32 <<< 11) q u n d)
   | .simdInsDup q u i j n d =>
     some (encVec (0x0e000400 ||| i.setWidth 32 <<< 16 ||| j.setWidth 32 <<< 11) q u n d)
+  | .simdImmShift q u h b op n d =>
+    some (encVec (0x0f000400 ||| h.setWidth 32 <<< 19 ||| b.setWidth 32 <<< 16 ||| op.setWidth 32 <<< 11) q u n d)
+  | .simdPermute q sz m op n d =>
+    some (encVec (0x0e000800 ||| sz.setWidth 32 <<< 22 ||| m.setWidth 32 <<< 16 ||| op.setWidth 32 <<< 12) q false n d)
   | .simdExt q m i n d => some (encVec (0x2e000000 ||| m.setWidth 32 <<< 16 ||| i.setWidth 32 <<< 11) q false n d)
   | .ldrSimd .Q128 t a => encQuad true t a
   | .strSimd .Q128 t a => encQuad false t a
