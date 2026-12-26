@@ -499,4 +499,407 @@ theorem fold_eq_nat {α : Type u} : ∀ (n : Nat) (f : (i : Nat) → i < n → �
     · intros; rfl
   · rfl
 
+/-! ### Folds whose library version already contains an `unsafe` loop -/
+@[inline] def filterArray {α : Type u} (p : α → Bool) (as : Array α) (start : Nat := 0)
+    (stop : Nat := as.size) : Array α :=
+  foldArray (fun acc a => if p a then acc.push a else acc) #[] as start stop
+
+@[csimp] theorem filter_eq : @Array.filter = @filterArray := by
+  funext α p as start stop
+  unfold Array.filter filterArray
+  rw [foldArray_eq]
+
+@[inline] def arrFilterMapM {α : Type u} {m : Type v → Type w} {β : Type v} [Monad m]
+    (f : α → m (Option β)) (as : Array α) (start : Nat := 0) (stop : Nat := as.size) : m (Array β) :=
+  arrFoldlM (fun bs a => do
+    match (← f a) with
+    | some b => pure (bs.push b)
+    | none   => pure bs) #[] as start stop
+
+@[csimp] theorem filterMapM_eq : @Array.filterMapM = @arrFilterMapM := by
+  funext α m β _ f as start stop
+  unfold Array.filterMapM arrFilterMapM
+  rw [arrFoldlM_eq]
+  rfl
+
+@[inline] def filterMapArray {α : Type u} {β : Type v} (f : α → Option β) (as : Array α)
+    (start : Nat := 0) (stop : Nat := as.size) : Array β :=
+  Id.run (arrFilterMapM (m := Id) (fun a => pure (f a)) as start stop)
+
+@[csimp] theorem filterMap_eq : @Array.filterMap = @filterMapArray := by
+  funext α β f as start stop
+  unfold Array.filterMap filterMapArray
+  rw [filterMapM_eq]
+
+/-! ### Right folds -/
+theorem pred_toNat {i : UInt32} (h : 0 < i.toNat) : (i - 1).toNat = i.toNat - 1 := by
+  have := i.toNat_lt
+  rw [UInt32.toNat_sub, show (1 : UInt32).toNat = 1 from rfl]
+  omega
+
+/-- Run `f` on `i-1, …, stop`. -/
+@[specialize] def foldDown {β : Type v} {m : Type v → Type w} [Monad m] (stop start : UInt32)
+    (f : (i : UInt32) → i.toNat < start.toNat → β → m β) (i : UInt32) (hi : i.toNat ≤ start.toNat)
+    (b : β) : m β :=
+  if lt : stop.toNat < i.toNat then do
+    foldDown stop start f (i-1) (by rw [pred_toNat (by omega)]; omega)
+      (← f (i-1) (by rw [pred_toNat (by omega)]; omega) b)
+  else pure b
+termination_by i.toNat
+decreasing_by rw [pred_toNat (by omega)]; omega
+
+/-- `foldDown` with a `Nat` counter. -/
+@[specialize] def foldDownNat {β : Type v} {m : Type v → Type w} [Monad m] (stop start : Nat)
+    (f : (i : Nat) → i < start → β → m β) (i : Nat) (hi : i ≤ start) (b : β) : m β :=
+  if lt : stop < i then do
+    foldDownNat stop start f (i-1) (by omega) (← f (i-1) (by omega) b)
+  else pure b
+termination_by i
+
+theorem foldDown_eq {β : Type v} {m : Type v → Type w} [Monad m] (stop start : UInt32) (t s : Nat)
+    (ht : stop.toNat = t) (hs : start.toNat = s)
+    (f : (i : UInt32) → i.toNat < start.toNat → β → m β) (g : (i : Nat) → i < s → β → m β)
+    (hfg : ∀ i h b, f i h b = g i.toNat (hs ▸ h) b) (i : UInt32) (hi : i.toNat ≤ start.toNat) (b : β) :
+    foldDown stop start f i hi b = foldDownNat t s g i.toNat (hs ▸ hi) b := by
+  subst ht hs
+  rw [foldDown, foldDownNat]
+  split
+  · rename_i lt
+    have e := pred_toNat (i := i) (by omega)
+    rw [hfg]
+    simp only [e]
+    congr 1; funext b
+    rw [foldDown_eq stop start _ _ rfl rfl f g hfg (i-1) _ b]
+    simp only [e]
+  · rfl
+termination_by i.toNat
+decreasing_by rw [pred_toNat (by omega)]; omega
+
+theorem foldrM_loop_eq {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (f : α → β → m β)
+    (as : Array α) (stop s : Nat) (hs : s ≤ as.size) :
+    ∀ (i : Nat) (hi : i ≤ s) (_ : stop ≤ i) (b : β),
+      Array.foldrM.fold f as stop i (Nat.le_trans hi hs) b =
+        foldDownNat stop s (fun i lt b => f as[i] b) i hi b
+  | 0, hi, hst, b => by
+    rw [Array.foldrM.fold, foldDownNat, dite_eq_right (by omega)]; simp
+  | i+1, hi, hst, b => by
+    rw [Array.foldrM.fold, foldDownNat]
+    by_cases e : i + 1 = stop
+    · simp [e]
+    · rw [dite_eq_left (by omega)]
+      simp only [beq_iff_eq, e, ↓reduceIte]
+      congr 1; funext b
+      exact foldrM_loop_eq f as stop s hs i (by omega) (by omega) b
+
+/-- Fold over `as[e-1]`, …, `as[stop]`. -/
+@[inline] def arrFoldrTo {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (f : α → β → m β)
+    (init : β) (as : Array α) (e stop : Nat) (he : e ≤ as.size) : m β :=
+  if hs : e ≤ limit ∧ stop ≤ limit then
+    foldDown (UInt32.ofNat stop) (UInt32.ofNat e) (fun i lt b =>
+      f (as.uget i.toUSize (by
+        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs.1] at lt; omega)) b)
+      (UInt32.ofNat e) (Nat.le_refl _) init
+  else foldDownNat stop e (fun i lt b => f as[i] b) e (Nat.le_refl _) init
+
+@[inline] def arrFoldrM {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (f : α → β → m β)
+    (init : β) (as : Array α) (start : Nat := as.size) (stop : Nat := 0) : m β :=
+  if stop < start ∧ stop < as.size then
+    arrFoldrTo f init as (if start ≤ as.size then start else as.size) stop (by split <;> omega)
+  else pure init
+
+theorem arrFoldrTo_eq {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (f : α → β → m β)
+    (init : β) (as : Array α) (e e' stop : Nat) (he : e ≤ as.size) (he' : e' ≤ as.size) (hee : e = e') :
+    foldDownNat stop e (fun i lt b => f as[i] b) e (Nat.le_refl _) init =
+      arrFoldrTo f init as e' stop he' := by
+  subst hee
+  unfold arrFoldrTo
+  split
+  · rename_i hs
+    rw [foldDown_eq _ _ stop e (ofNat_toNat hs.2) (ofNat_toNat hs.1) _ (fun i lt b => f as[i] b)]
+    · simp only [ofNat_toNat hs.1]
+    · intro i h b
+      simp [Array.uget]
+  · rfl
+
+theorem arrFoldrM_eq' {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (f : α → β → m β)
+    (init : β) (as : Array α) (start stop : Nat) :
+    Array.foldrM f init as start stop = arrFoldrM f init as start stop := by
+  unfold Array.foldrM arrFoldrM
+  by_cases h1 : start ≤ as.size
+  · rw [dite_eq_left h1]
+    by_cases h2 : stop < start
+    · rw [ite_eq_left h2, ite_eq_left (by omega), foldrM_loop_eq f as stop start h1 start (Nat.le_refl _) (by omega)]
+      exact arrFoldrTo_eq f init as _ _ _ h1 _ (by rw [ite_eq_left h1])
+    · rw [ite_eq_right h2, ite_eq_right (by omega)]
+  · rw [dite_eq_right h1]
+    by_cases h2 : stop < as.size
+    · rw [ite_eq_left h2, ite_eq_left (by omega),
+        foldrM_loop_eq f as stop as.size (Nat.le_refl _) as.size (Nat.le_refl _) (by omega)]
+      exact arrFoldrTo_eq f init as _ _ _ (Nat.le_refl _) _ (by rw [ite_eq_right h1])
+    · rw [ite_eq_right h2, ite_eq_right (by omega)]
+
+@[csimp] theorem arrFoldrM_eq : @Array.foldrM = @arrFoldrM := by
+  funext α β m _ f init as start stop
+  exact arrFoldrM_eq' f init as start stop
+
+@[inline] def foldrArray {α : Type u} {β : Type v} (f : α → β → β) (init : β) (as : Array α)
+    (start : Nat := as.size) (stop : Nat := 0) : β :=
+  Id.run (arrFoldrM (m := Id) (fun a b => pure (f a b)) init as start stop)
+
+@[csimp] theorem foldrArray_eq : @Array.foldr = @foldrArray := by
+  funext α β f init as start stop
+  exact arrFoldrM_eq' (m := Id) (fun a b => pure (f a b)) init as start stop
+
+@[inline] def countArray {α : Type u} (p : α → Bool) (as : Array α) : Nat :=
+  foldrArray (fun a acc => bif p a then acc + 1 else acc) 0 as
+
+@[csimp] theorem countP_eq : @Array.countP = @countArray := by
+  funext α p as
+  unfold Array.countP countArray
+  rw [foldrArray_eq]
+
+/-! ### Searches -/
+/-- Ask `p` about `i, i+1, …, stop-1` until it says yes. -/
+@[specialize] def anyUpto {m : Type → Type w} [Monad m] (stop : UInt32)
+    (p : (i : UInt32) → i.toNat < stop.toNat → m Bool) (i : UInt32) : m Bool :=
+  if lt : i.toNat < stop.toNat then do
+    if (← p i lt) then pure true else anyUpto stop p (i+1)
+  else pure false
+termination_by stop.toNat - i.toNat
+decreasing_by rw [succ_toNat lt]; omega
+
+/-- `anyUpto` with a `Nat` counter. -/
+@[specialize] def anyUptoNat {m : Type → Type w} [Monad m] (stop : Nat)
+    (p : (i : Nat) → i < stop → m Bool) (i : Nat) : m Bool :=
+  if lt : i < stop then do
+    if (← p i lt) then pure true else anyUptoNat stop p (i+1)
+  else pure false
+termination_by stop - i
+
+theorem anyUpto_eq {m : Type → Type w} [Monad m] (stop : UInt32) (n : Nat) (hn : stop.toNat = n)
+    (p : (i : UInt32) → i.toNat < stop.toNat → m Bool) (q : (i : Nat) → i < n → m Bool)
+    (hpq : ∀ i h, p i h = q i.toNat (hn ▸ h)) (i : UInt32) :
+    anyUpto stop p i = anyUptoNat n q i.toNat := by
+  subst hn
+  rw [anyUpto, anyUptoNat]
+  split
+  · rename_i lt
+    rw [hpq i lt]
+    congr 1; funext b
+    rw [anyUpto_eq stop _ rfl p q hpq (i+1), succ_toNat lt]
+  · rfl
+termination_by stop.toNat - i.toNat
+decreasing_by rw [succ_toNat (by assumption)]; omega
+
+theorem any_loop_eq {α : Type u} {m : Type → Type w} [Monad m] (p : α → m Bool) (as : Array α)
+    (stop : Nat) (h : stop ≤ as.size) (j : Nat) :
+    Array.anyM.loop p as stop h j = anyUptoNat stop (fun i lt => p as[i]) j := by
+  rw [Array.anyM.loop, anyUptoNat]
+  split
+  · dsimp only
+    congr 1; funext b
+    rw [any_loop_eq p as stop h (j+1)]
+  · rfl
+termination_by stop - j
+
+/-- Search `as[start]`, …, `as[e-1]`. -/
+@[inline] def arrAnyTo {α : Type u} {m : Type → Type w} [Monad m] (p : α → m Bool) (as : Array α)
+    (start e : Nat) (he : e ≤ as.size) : m Bool :=
+  if hs : e ≤ limit then
+    anyUpto (UInt32.ofNat e) (fun i lt =>
+      p (as.uget i.toUSize (by
+        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; omega))) (UInt32.ofNat start)
+  else anyUptoNat e (fun i lt => p as[i]) start
+
+@[inline] def arrAnyM {α : Type u} {m : Type → Type w} [Monad m] (p : α → m Bool) (as : Array α)
+    (start : Nat := 0) (stop : Nat := as.size) : m Bool :=
+  if start < stop ∧ start < as.size then
+    arrAnyTo p as start (if stop ≤ as.size then stop else as.size) (by split <;> omega)
+  else pure false
+
+theorem arrAnyTo_eq {α : Type u} {m : Type → Type w} [Monad m] (p : α → m Bool) (as : Array α)
+    (start e e' : Nat) (he : e ≤ as.size) (he' : e' ≤ as.size) (hee : e = e') (hlt : start < e) :
+    anyUptoNat e (fun i lt => p as[i]) start = arrAnyTo p as start e' he' := by
+  subst hee
+  unfold arrAnyTo
+  split
+  · rename_i hs
+    rw [anyUpto_eq _ e (ofNat_toNat hs) _ (fun i lt => p as[i])]
+    · rw [ofNat_toNat (by omega)]
+    · intro i h
+      simp [Array.uget]
+  · rfl
+
+theorem anyUptoNat_done {m : Type → Type w} [Monad m] (stop : Nat)
+    (p : (i : Nat) → i < stop → m Bool) (i : Nat) (h : ¬ i < stop) :
+    anyUptoNat stop p i = pure false := by
+  rw [anyUptoNat, dite_eq_right h]
+
+theorem arrAnyM_eq' {α : Type u} {m : Type → Type w} [Monad m] (p : α → m Bool) (as : Array α)
+    (start stop : Nat) : Array.anyM p as start stop = arrAnyM p as start stop := by
+  unfold Array.anyM arrAnyM
+  dsimp only
+  by_cases h1 : stop ≤ as.size
+  · rw [dite_eq_left h1, any_loop_eq p as stop h1]
+    split
+    · exact arrAnyTo_eq p as start _ _ h1 _ rfl (by omega)
+    · exact anyUptoNat_done _ _ _ (by omega)
+  · rw [dite_eq_right h1, any_loop_eq p as as.size]
+    split
+    · exact arrAnyTo_eq p as start _ _ (Nat.le_refl _) _ rfl (by omega)
+    · exact anyUptoNat_done _ _ _ (by omega)
+
+@[csimp] theorem arrAnyM_eq : @Array.anyM = @arrAnyM := by
+  funext α m _ p as start stop
+  exact arrAnyM_eq' p as start stop
+
+@[inline] def anyArray {α : Type u} (as : Array α) (p : α → Bool) (start : Nat := 0)
+    (stop : Nat := as.size) : Bool :=
+  Id.run (arrAnyM (m := Id) (fun a => pure (p a)) as start stop)
+
+@[csimp] theorem anyArray_eq : @Array.any = @anyArray := by
+  funext α as p start stop
+  exact arrAnyM_eq' (m := Id) (fun a => pure (p a)) as start stop
+
+@[inline] def arrAllM {α : Type u} {m : Type → Type w} [Monad m] (p : α → m Bool) (as : Array α)
+    (start : Nat := 0) (stop : Nat := as.size) : m Bool :=
+  return !(← arrAnyM (fun v => return !(← p v)) as start stop)
+
+@[csimp] theorem arrAllM_eq : @Array.allM = @arrAllM := by
+  funext α m _ p as start stop
+  unfold Array.allM arrAllM
+  rw [arrAnyM_eq]
+
+@[inline] def allArray {α : Type u} (as : Array α) (p : α → Bool) (start : Nat := 0)
+    (stop : Nat := as.size) : Bool :=
+  Id.run (arrAllM (m := Id) (fun a => pure (p a)) as start stop)
+
+@[csimp] theorem allArray_eq : @Array.all = @allArray := by
+  funext α as p start stop
+  unfold Array.all allArray
+  rw [arrAllM_eq]
+
+/-! ### `FloatArray` -/
+@[inline] def floatsForIn {β : Type v} {m : Type v → Type w} [Monad m] (as : FloatArray)
+    (b : β) (f : Float → β → m (ForInStep β)) : m β :=
+  if h : as.size ≤ limit then
+    upto (UInt32.ofNat as.size) (fun _ => True) (fun _ _ => trivial) (fun i lt _ b =>
+      f (as.uget i.toUSize (by
+        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat h] at lt; exact lt)) b) 0 trivial b
+  else uptoNat as.size (fun i _ b => f as[i] b) 0 b
+
+@[inline, implicit_reducible] def instFloats {m : Type v → Type w} [Monad m] :
+    ForIn m FloatArray Float := ⟨floatsForIn⟩
+
+/-- The library's loop is private, so this speaks of any `L` that takes the same steps. -/
+theorem floats_forIn_loop {β : Type v} {m : Type v → Type w} [Monad m] (as : FloatArray)
+    (f : Float → β → m (ForInStep β)) (L : (i : Nat) → i ≤ as.size → β → m β)
+    (h0 : ∀ h b, L 0 h b = pure b)
+    (h1 : ∀ i (h : i + 1 ≤ as.size) b, L (i+1) h b = (do
+      match ← f (as[as.size - 1 - i]'(by omega)) b with
+      | .done b => pure b
+      | .yield b => L i (Nat.le_of_succ_le h) b)) : ∀ (i : Nat) (h : i ≤ as.size) (b : β),
+    L i h b = uptoNat as.size (fun i _ b => f as[i] b) (as.size - i) b
+  | 0, h, b => by rw [h0, uptoNat, dite_eq_right (by omega)]
+  | i+1, h, b => by
+    rw [h1, uptoNat, dite_eq_left (by omega)]
+    have e : as.size - 1 - i = as.size - (i+1) := by omega
+    have e2 : as.size - (i+1) + 1 = as.size - i := by omega
+    simp only [e, e2, floats_forIn_loop as f L h0 h1 i (by omega)]
+
+theorem floatsForIn_eq {β : Type v} {m : Type v → Type w} [Monad m] (as : FloatArray)
+    (b : β) (f : Float → β → m (ForInStep β)) : FloatArray.forIn as b f = floatsForIn as b f := by
+  unfold FloatArray.forIn floatsForIn
+  refine (floats_forIn_loop as f _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ _ b).trans ?_
+  rw [Nat.sub_self]
+  split
+  · rename_i h
+    rw [upto_eq _ as.size (ofNat_toNat h) _ _ _ (fun i _ b => f as[i] b)]
+    · rfl
+    · intro i h q b
+      simp [FloatArray.uget]; rfl
+  · rfl
+
+@[csimp] theorem floats_eq : @FloatArray.instForInFloatOfMonad = @instFloats := by
+  funext m _
+  unfold instFloats FloatArray.instForInFloatOfMonad
+  congr 1
+  funext β as b f
+  exact floatsForIn_eq as b f
+
+/-- Fold over `as[start]`, …, `as[e-1]`. -/
+@[inline] def floatsFoldTo {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
+    (init : β) (as : FloatArray) (start e : Nat) (he : e ≤ as.size) : m β :=
+  if hs : e ≤ limit then
+    foldUpto (UInt32.ofNat e) (fun i lt b =>
+      f b (as.uget i.toUSize (by
+        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; omega))) (UInt32.ofNat start) init
+  else foldUptoNat e (fun i lt b => f b as[i]) start init
+
+@[inline] def floatsFoldlM {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
+    (init : β) (as : FloatArray) (start : Nat := 0) (stop : Nat := as.size) : m β :=
+  if start < stop ∧ start < as.size then
+    -- one loop for both cases of `stop`
+    floatsFoldTo f init as start (if stop ≤ as.size then stop else as.size) (by split <;> omega)
+  else pure init
+
+theorem floats_loop_eq {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
+    (as : FloatArray) (stop : Nat) (h : stop ≤ as.size) (L : Nat → Nat → β → m β)
+    (h0 : ∀ j b, L 0 j b = if _ : j < stop then pure b else pure b)
+    (h1 : ∀ i j b, L (i+1) j b = if lt : j < stop then (do
+      L i (j+1) (← f b (as[j]'(Nat.lt_of_lt_of_le lt h)))) else pure b) :
+    ∀ (i j : Nat) (_ : i = stop - j) (b : β), L i j b =
+      foldUptoNat stop (fun i lt b => f b as[i]) j b
+  | 0, j, hij, b => by
+    rw [h0, foldUptoNat, dite_eq_right (by omega), dite_eq_right (by omega)]
+  | i+1, j, hij, b => by
+    have lt : j < stop := by omega
+    rw [h1, foldUptoNat, dite_eq_left lt, dite_eq_left lt]
+    congr 1; funext b
+    exact floats_loop_eq f as stop h L h0 h1 i (j+1) (by omega) b
+
+theorem floatsFoldTo_eq {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
+    (init : β) (as : FloatArray) (start e e' : Nat) (he : e ≤ as.size) (he' : e' ≤ as.size)
+    (hee : e = e') (hlt : start < e) :
+    foldUptoNat e (fun i lt b => f b as[i]) start init = floatsFoldTo f init as start e' he' := by
+  subst hee
+  unfold floatsFoldTo
+  split
+  · rename_i hs
+    rw [foldUpto_eq _ e (ofNat_toNat hs) _ (fun i lt b => f b as[i])]
+    · rw [ofNat_toNat (by omega)]
+    · intro i h b
+      simp [FloatArray.uget]; rfl
+  · rfl
+
+theorem floatsFoldlM_eq' {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
+    (init : β) (as : FloatArray) (start stop : Nat) :
+    FloatArray.foldlM f init as start stop = floatsFoldlM f init as start stop := by
+  unfold FloatArray.foldlM floatsFoldlM
+  dsimp only
+  by_cases h1 : stop ≤ as.size
+  · rw [dite_eq_left h1]
+    refine (floats_loop_eq f as stop h1 _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ _ rfl _).trans ?_
+    split
+    · exact floatsFoldTo_eq f init as start _ _ h1 _ rfl (by omega)
+    · exact foldUptoNat_done _ _ _ (by omega) _
+  · rw [dite_eq_right h1]
+    refine (floats_loop_eq f as as.size (Nat.le_refl _) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ _ rfl _).trans ?_
+    split
+    · exact floatsFoldTo_eq f init as start _ _ (Nat.le_refl _) _ rfl (by omega)
+    · exact foldUptoNat_done _ _ _ (by omega) _
+
+@[csimp] theorem floatsFoldlM_eq : @FloatArray.foldlM = @floatsFoldlM := by
+  funext β m _ f init as start stop
+  exact floatsFoldlM_eq' f init as start stop
+
+/-- `FloatArray.foldl` is `floatsFoldlM` without effects, as in the library. -/
+@[inline] def foldFloats {β : Type v} (f : β → Float → β) (init : β) (as : FloatArray)
+    (start : Nat := 0) (stop : Nat := as.size) : β :=
+  Id.run (floatsFoldlM (m := Id) (fun b a => pure (f b a)) init as start stop)
+
+@[csimp] theorem foldFloats_eq : @FloatArray.foldl = @foldFloats := by
+  funext β f init as start stop
+  exact floatsFoldlM_eq' (m := Id) (fun b a => pure (f b a)) init as start stop
+
 end LeanNative.SafeLoops

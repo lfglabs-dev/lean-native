@@ -44,6 +44,22 @@ def pushAll (xs : Array String) : Array String := Id.run do
   for x in xs do r := r.push (x ++ "!")
   return r
 def big : Nat := 2 ^ 64
+/-- Every step prints, so that the order and the end of each search are seen. -/
+def seek (xs : Array Nat) (a b : Nat) : IO Unit := do
+  let p := fun (x : Nat) => do IO.print s!"[{x}]"; pure (x % 7 == 0)
+  let q ← xs.anyM p a b
+  let r ← xs.allM p a b
+  let s ← xs.foldrM (fun x n => do IO.print s!"({x})"; pure (n * 3 + x)) 1 b a
+  let t ← xs.filterMapM (fun x => do IO.print s!"|{x}"; pure (if x % 3 == 0 then some (x * 2) else none)) a b
+  IO.println s!" {q} {r} {s} {t}"
+def pures (xs : Array Nat) (a b : Nat) : String :=
+  s!"{xs.any (· > 20) a b} {xs.all (· > 4) a b} {xs.foldr (fun x s => 3 * s + x) 1 a b} {xs.countP (· % 2 == 0)} {xs.filter (· % 3 != 0) a b} {xs.filterMap (fun x => if x > 9 then some s!"{x}" else none) a b}"
+def floats (xs : FloatArray) (a b : Nat) : Float := Id.run do
+  let mut s := xs.foldl (fun s x => s * 0.5 + x) 1.25 a b
+  for x in xs do
+    if x > 40 then break
+    s := s * 1.5 - x
+  return s
 def main (args : List String) : IO Unit := do
   let k := args.length
   for n in sizes do
@@ -59,6 +75,10 @@ def main (args : List String) : IO Unit := do
     IO.println s!"{rng (big - 3) (big + 2) 1 (by decide)} {rng 2147483640 (2147483640 + n % 9) 1 (by decide)} {rng 4294967290 (4294967290 + n % 9) 1 (by decide)} {rng big n 1 (by decide)}"
     let (r, c) := (firstBig xs).run.run 0
     IO.println s!"{match r with | .ok v => toString v | .error e => e} {c} {Nat.fold n (fun i _ a => a * 3 + i) 1} {pushAll (shared.map toString)}"
+    for (lo, hi) in [(0, n), (2, 9), (9, 2), (3, big), (big, 0), (big, big), (n, 0)] do
+      IO.println (pures xs lo hi)
+      IO.println s!"{floats (FloatArray.mk (xs.map (·.toFloat))) lo hi}"
+      seek xs lo hi
     if n < 5 then
       IO.println s!"{← poly xs (fun x => IO.print s!"<{x}>")}"
   try
@@ -84,7 +104,8 @@ run_cmd withHarness fun h => do
     h.printsAs "with the safe loops" "Edges" (want.stderr ++ want.stdout)
     -- The loops over arrays are native, not left to stock C, and none of them is the unsafe one.
     unless (r.stdout.splitOn "SafeLoops_foldUpto___at").length > 1 do h.fail "no safe loop was compiled"
-    if (r.stdout.splitOn "foldlMUnsafe").length > 1 then h.fail "an unsafe fold is left"
+    for u in ["foldlMUnsafe", "foldrMUnsafe", "anyMUnsafe", "forInUnsafe"] do
+      if (r.stdout.splitOn u).length > 1 then h.fail s!"an unsafe loop is left: {u}"
   -- A file of the module system cannot import the loops; it is compiled as before.
   IO.FS.writeFile (h.path "Mod.lean")
     "module\npublic def main : IO Unit := do\n  for i in [0:3] do IO.println s!\"{i}\"\n"
