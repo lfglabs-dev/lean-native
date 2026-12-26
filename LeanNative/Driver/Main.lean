@@ -43,6 +43,11 @@ def parseFromOleanArg? (args : List String) : Option Lean.Name :=
     let m := parseDottedModuleName raw
     if m == .anonymous then none else some m
 
+/-- Are loop variables passed as arguments (`FlatLoops`)? Not with `--enable-dataflow`, which reads the loops itself, nor
+    for `lake-llvm`, which is stock's code. -/
+def flatLoops (args : List String) (mode : BackendMode) : Bool :=
+  mode != .lakeLlvm && !args.contains "--enable-dataflow" && !args.contains FlatLoops.offFlag
+
 /-- The digest of the source, else of the `.olean`, else of the names. A lookup of the source that fails for another reason
     than a missing file is an error: the receipt would name something else than what was compiled. -/
 def computeTargetDigest (srcPath : String) (fromOlean? : Option Lean.Name) : IO String := do
@@ -349,6 +354,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode (compiled.map (·.1))
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag (rest.contains "--enable-dataflow")
+    (flatLoops := fromOlean?.isNone && flatLoops rest mode)
   let installed : List (String × Lean.Json) ← match kernel with
     | some (.ok fields) => pure (fields ++ [("executable_sha256", .str (← Par.sha256Of exe))])
     | _ => pure []
@@ -390,7 +396,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel] [--no-flat-loops]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -507,7 +513,7 @@ def runMain (args : List String) : IO UInt32 := do
         | some (_, sequential) => sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
-            (enableDataflow := enableDataflow) (inspect := fun module fallbacks stockC => do
+            (enableDataflow := enableDataflow) (flatLoops := flatLoops rest mode) (inspect := fun module fallbacks stockC => do
               if tryKernel then
                 let state ← get
                 match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC } with

@@ -16,6 +16,7 @@ import LeanNative.Transform.Pipeline
 import LeanNative.Backend.LLVMLower
 import LeanNative.Driver.BackendMode
 import LeanNative.Driver.ArtifactCache
+import LeanNative.Driver.FlatLoops
 import LeanNative.Dataflow.Extract
 import LeanNative.Dataflow.Lower
 
@@ -347,19 +348,18 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
     act pkgPfx pkg? modData.imports
   ).toIO ctx { env := env }
 
-/-- Elaborate `filePath` and execute `act` inside `CoreM`. -/
+/-- Elaborate `filePath` and execute `act` inside `CoreM`; `flatLoops` as in `FlatLoops.run`. -/
 def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `Main)
-    (act : Lean.CoreM α) : IO α := do
+    (act : Lean.CoreM α) (flatLoops : Bool := false) : IO α := do
   let sysroot ← resolveLeanSysroot
   let extra ← oleanSearchDirs
   Lean.initSearchPath sysroot extra
-  -- Re-enable initializers in case a preceding `importModules` attempt cleared the runtime flag.
-  unsafe Lean.enableInitializersExecution
   let src ← IO.FS.readFile filePath
-  let opts : Lean.Options := {}
-  let some env ← Lean.Elab.runFrontend src opts filePath modName
+  -- Re-enable initializers in case a preceding `importModules` attempt cleared the runtime flag.
+  let allow : IO Unit := unsafe Lean.enableInitializersExecution
+  let some env ← FlatLoops.runFrontend allow flatLoops src {} filePath modName
     | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
-  let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
+  let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := {} }
   Prod.fst <$> act.toIO ctx { env := env }
 
 /-- Net `{` (`+1`) minus `}` (`-1`) count on one C source line, ignoring braces inside `"..."` or `'...'`. -/
@@ -800,7 +800,7 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
     every rejection throw (the CLI default). `inspect` sees what the source route ingested. -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
-    (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
+    (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false) (flatLoops : Bool := false)
     (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
@@ -813,7 +813,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         enableDataflow cands
       return (closedMod, recp, cOut))
     fun effectiveSrcPath =>
-      withElaboratedFile effectiveSrcPath `Main do
+      withElaboratedFile effectiveSrcPath `Main (flatLoops := flatLoops) do
         if mode == .lnir then
           let env ← Lean.getEnv
           if env.header.imports.any (fun imp => imp.module != `Init) then

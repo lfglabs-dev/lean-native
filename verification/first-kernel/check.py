@@ -105,11 +105,11 @@ for k in ["receipt_key", "policy_blake3"]:
 if stage4["replaced"]["target_blake3"] != stage4["unreplaced"]["target_blake3"]: bad("stage 4: two targets")
 if not fields["replaced"] or stage4["replaced"]["summary"].get("kernel") != fields["replaced"]: bad("stage 4: not the fields of the kernel")
 if "kernel" in stage4["unreplaced"]["summary"]: bad("stage 4: a kernel in the receipt of a build without one")
-# the key of a build without a kernel is made of what it always was
+# the key of a build without a kernel says nothing about kernels
 (WORK / "stage4.lean").write_text("""import LeanNative.Driver.ArtifactCache
 open Lean LeanNative LeanNative.Driver LeanNative.Driver.ArtifactCache
 def main (args : List String) : IO Unit := do
-  let policy := computePolicyBlake3 .hybrid IR.TargetArch.hostDefault "off" "-O3"
+  let policy := computePolicyBlake3 .hybrid IR.TargetArch.hostDefault "off" "-O3" (flatLoops := true)
   for a in args.drop 1 do
     let some r := parseStage4Receipt? (← IO.FS.readFile a) | throw (.userError a)
     let ok := verifyStage4Receipt r.receiptKey r.targetBlake3 r.policyBlake3 args[0]! r
