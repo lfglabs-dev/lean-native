@@ -44,7 +44,10 @@ the `_total` theorems; their extra hypotheses are those of `compileFast_correct`
 | `audit-spec` | 60 specs, 60 tight, 0 trivial, 0 vacuous |
 | `test/link.sh DIR`: `sum_u64` (`compileFast`) and `scale_u32` (`compile`) linked by clang and lld with libc, PIE and not, run here | 2 programs, 1204 cases each, 0 failures |
 | the same, `test/tamper.py`: each kernel byte with 3 changes, each branch byte with all 255 | 14808 programs, 0 accepted, 0 wrong messages |
-## What this uses of `image` (head 1860ea2f, unchanged)
+The counts of `test/link.sh` with running programs, `leanchecker` and `audit-spec` are from the merge with `image` at 1860ea2f. With `image` at 6d30d9c2 and `lower` at e7e532e2
+the build, the axioms and `test/tamper.py` were repeated with the same results; the programs were not run there (no AVX-512).
+
+## What this uses of `image` (head 6d30d9c2, unchanged)
 - In statements: `check`, `Report` (`view`, `addr`, `sites`), `View.machine`, `Machine.x86_64`, `Loaded`, `Memory` (`byte`, `w`, `x`, `phys`), `Installed`,
   `Reaches`, `signed`, and new `From`, `Caller` (`call`, `byte`), `isCall`.
 - In proofs of `Call.lean`: `check_sound`, `callers_sound`; `Installed.bytes`, `.perms`, `.alone`, `.calls`; `From.copied`, `Copied.kind`; `Reaches` and `check_ok` taken apart
