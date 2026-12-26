@@ -241,7 +241,8 @@ def main (args : List String) : IO Unit := do
     IO.println s!"all: {o.cases} cases, {o.outside} out of contract"
     return o
   let wrong : G Out' := do
-    let xs := [Arg.bytes (← randBytes 128)]
+    -- fixed data without a zero byte: each of the three changes gives a difference, whatever the seed is
+    let xs := [Arg.bytes ⟨((List.range 128).map fun i => UInt8.ofNat (i + 1)).toArray⟩]
     let o ← ({} : Out').add sumK (sumCode.set 34 2) xs          -- adds a wrong register
     let o ← o.add sumK (ofWords [0xd2800013#32] ++ sumCode) xs  -- clears x19
     let o ← o.add sumK (ofWords [0x3900001f#32] ++ sumCode) xs  -- clears a byte of the input
