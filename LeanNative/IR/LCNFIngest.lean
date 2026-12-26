@@ -738,6 +738,15 @@ def collectCalleeNames : Nat → Lean.Compiler.LCNF.Code .impure → List Lean.N
     | .sset _ _ _ _ _ k | .setTag _ _ k => collectCalleeNames fuel k
     | .return _ | .jmp _ _ | .unreach _ => []
 
+/-- `code` uses a signed operation and reads a scalar constant. Lean keeps a signed literal as a closed
+    constant; native code reads it by a call to its `stock.c` wrapper, stock C reads it in place.
+    Measured, that call costs more than the native code gains. -/
+def signedOpWithScalarConst (callees : List (Lean.Name × CalleeInfo))
+    (code : Lean.Compiler.LCNF.Code .impure) : Bool :=
+  let names := collectCalleeNames 16384 code
+  names.any (fun n => (matchSignedPrimOp? n).isSome) &&
+  callees.any fun (n, info) => info.constRead?.isSome && info.retTy != .obj && names.contains n
+
 /-- C type of a nullary constant of type `ty` (`EmitC` `toCType`). -/
 def constCType? : LNIRType → Option String
   | .obj => some "lean_object*"
@@ -848,6 +857,9 @@ def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
   for n in calleeNames do
     if let some info ← calleeInfo? pkgPfx localNames n then
       callees := callees ++ [(n, info)]
+  -- The boxed wrapper goes with its function: a call from the native module keeps ThinLTO from inlining it.
+  let leftToStock := (impureDecls.filter fun d =>
+    match d.value with | .code c => signedOpWithScalarConst callees c | _ => false).map (·.name)
   let mut accepted : List LNIR0.Decl := []
   let mut fallbacks : List (String × String) := []
   for d in impureDecls do
@@ -861,6 +873,8 @@ def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
         Lean.isClosedTermName env d.name || isInitOrClosedSym sym
       if !synthesized then
         fallbacks := fallbacks ++ [(sym, "nullary_or_closed_const")]
+    else if leftToStock.contains (if isBoxedName d.name then d.name.getPrefix else d.name) then
+      fallbacks := fallbacks ++ [(sym, "signed_op_with_scalar_const")]
     else
       match lowerImpureDecl d pkgPfx (callees := callees) with
       | .ok lnDecl => accepted := accepted ++ [lnDecl]

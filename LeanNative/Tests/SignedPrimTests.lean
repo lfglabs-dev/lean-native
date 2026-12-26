@@ -123,4 +123,23 @@ private def check : IO Unit := do
 
 run_cmd check
 
+/-- `cap` compares with a signed literal and stays with stock C, with its wrapper. `capAt` gets the bound as an argument and
+    `pick` reads constants without a signed operation: both are native. -/
+private def checkConst : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+    let file := (dir / "Const.lean").toString
+    IO.FS.writeFile file "@[noinline] def cap (x : Int32) : Int32 := if x > 100 then 100 else x\n\
+      @[noinline] def capAt (m x : Int32) : Int32 := if x > m then m else x\n\
+      @[noinline] def pick (b : Bool) : Int32 := if b then 100 else 7\n\
+      def main : IO Unit := IO.println s!\"{cap 200} {capAt 5 6} {pick true}\"\n"
+    let (raw, fallbacks) ← withElaboratedFile file `Main (ingestValidatedForMode file .hybrid)
+    let sym (n : String) := LCNFIngest.mangleDeclName "" (.mkSimple n)
+    for n in [sym "cap", LCNFIngest.mangleDeclName "" (.str (.mkSimple "cap") "_boxed")] do
+      unless fallbacks.contains (n, "signed_op_with_scalar_const") do
+        throw <| IO.userError s!"signed constants: {n} is not refused: {fallbacks}"
+    for n in ["capAt", "pick"] do
+      unless raw.decls.any (·.name == sym n) do throw <| IO.userError s!"signed constants: {n} is refused: {fallbacks}"
+
+run_cmd checkConst
+
 end LeanNative.Tests.SignedPrim
