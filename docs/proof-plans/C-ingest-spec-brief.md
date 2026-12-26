@@ -151,7 +151,8 @@ plus explicit child `rcDec`s, in a separate mechanical PR.
   `TRUSTED.md` edit is needed for the semantics file. The `TRUSTED.md` line-lock for the new file is added
   by the implementation PR.
 - **`CalleeInfo` produced in `CoreM` by `calleeInfo?`**: the table is a theorem parameter, and its agreement
-  with the real C symbols stays under the existing "Nullary constant reads and project FFI calls" entry.
+  with the real C symbols stays under the existing "Constant reads, project FFI calls, toolchain modules and
+  their second compile" entry.
 - **The runtime shims' C behaviour**: `OracleAgree` is a hypothesis, and its discharge against
   `runtime/lean_native_rt.c` stays trusted as it is today.
 
