@@ -55,9 +55,9 @@ theorem cell_program (rs : List Region) {i : Nat} (h : i < 0x488) :
 /-- The program is loaded as `Image.Loaded` says, whatever else is in memory. -/
 theorem loaded (rs : List Region) : Image.Loaded 4096 program report.view 0 (imageOf (memory (segment :: rs))) := by
   have key : ∀ i s a, Image.Quiet 4096 report.view i s a →
-      s = ⟨1, 5, 0, 0x400000, 0x488, 0x488, 0x1000⟩ ∧ ∃ k, k < 0x488 ∧ a = 0x400000 + k := by
+      s = ⟨1, 5, 0, 0x400000, 0x488, 0x488, 0x10000⟩ ∧ ∃ k, k < 0x488 ∧ a = 0x400000 + k := by
     intro i s a q
-    have hs : s = ⟨1, 5, 0, 0x400000, 0x488, 0x488, 0x1000⟩ := by
+    have hs : s = ⟨1, 5, 0, 0x400000, 0x488, 0x488, 0x10000⟩ := by
       have := List.mem_of_getElem? q.seg
       simpa [report] using this
     subst hs
