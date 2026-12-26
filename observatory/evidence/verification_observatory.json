@@ -953,20 +953,20 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 13,
         "trusted_sections": 3,
-        "trusted_subsections": 4
+        "trusted_subsections": 5
       },
       "limits": {
         "max_bv_decide_theorems": 0,
         "max_open_gaps": 4,
-        "max_trusted_file_entries": 6,
+        "max_trusted_file_entries": 13,
         "max_trusted_sections": 3,
-        "max_trusted_subsections": 5
+        "max_trusted_subsections": 6
       }
     }
   },
-  "continuity_tree_sha256": "dd4e30c5a89ac23877616cd4a560094fa0d5c3f647491015e24db1b4eedd25a0",
+  "continuity_tree_sha256": "9c44019463a7432754433f24cc201ec8b131a3ef65072a97a835f372fc7ef3f6",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1934,7 +1934,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "932dfcc8ee92b9c9073239d66fd663a7627427c884e1d5e4b82c2caa0e67f71c",
+  "evidence_tree_sha256": "e62b66e1b2f90caa1ff80f298cd79158ac29681e9f98996e10da454ccc0e8a2c",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2143,7 +2143,7 @@
       }
     ]
   },
-  "git_revision": "4dfc5bc8b4c49dfbe3396f587798c57a0ef1efbc",
+  "git_revision": "93b82a00f979d7104579db68972159ab39e8f33e",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -2887,9 +2887,9 @@
     "ratchet": {
       "max_bv_decide_theorems": 0,
       "max_open_gaps": 4,
-      "max_trusted_file_entries": 6,
+      "max_trusted_file_entries": 13,
       "max_trusted_sections": 3,
-      "max_trusted_subsections": 5
+      "max_trusted_subsections": 6
     },
     "unverified_regions": [
       {
@@ -3120,16 +3120,16 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 13,
         "trusted_sections": 3,
-        "trusted_subsections": 4
+        "trusted_subsections": 5
       },
       "limits": {
         "max_bv_decide_theorems": 0,
         "max_open_gaps": 4,
-        "max_trusted_file_entries": 6,
+        "max_trusted_file_entries": 13,
         "max_trusted_sections": 3,
-        "max_trusted_subsections": 5
+        "max_trusted_subsections": 6
       }
     },
     "trusted_file_entries": [
@@ -3142,12 +3142,48 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1151,
+        "lines": 1181,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
-        "lines": 1019,
+        "lines": 1022,
         "path": "LeanNative/Driver/ReplaceGate.lean"
+      },
+      {
+        "lines": 263,
+        "path": "LeanNative/Driver/KernelOffer.lean"
+      },
+      {
+        "lines": 221,
+        "path": "LeanNative/Driver/KernelRoute.lean"
+      },
+      {
+        "lines": 273,
+        "path": "LeanNative/Driver/ImageRoute.lean"
+      },
+      {
+        "lines": 99,
+        "path": "verification/machine-code/x86-64/entry/Main.lean"
+      },
+      {
+        "lines": 147,
+        "path": "verification/machine-code/x86-64/entry/Entry/Gate.lean"
+      },
+      {
+        "lines": 65,
+        "path": "verification/machine-code/x86-64/entry/Entry/Accept.lean"
+      },
+      {
+        "lines": 62,
+        "path": "verification/machine-code/x86-64/entry/Entry/Files.lean"
+      },
+      {
+        "lines": 883,
+        "path": "verification/machine-code/x86-64/manifest.json"
+      },
+      {
+        "lines": 84,
+        "path": "verification/machine-code/x86-64/entry/Entry/Feature.lean"
       }
     ],
     "trusted_sections": [
@@ -3159,7 +3195,8 @@
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
       "Constant reads, project FFI calls, toolchain modules and their second compile",
-      "Replacement gate"
+      "Replacement of functions: gate, authorization and installation",
+      "CPU model for x86-64 machine code"
     ]
   }
 }
