@@ -15,6 +15,13 @@ path = "../../../.."
 name = "arm64-feasibility"
 path = ".."
 
+# `ArmLower/FormsTested.lean` reads this table. `text = false`: Lake hashes the bytes, so a changed line end is a change.
+[[input_file]]
+name = "forms-spark"
+path = "test/forms-spark.tsv"
+text = false
+
 [[lean_lib]]
 name = "ArmLower"
 globs = ["ArmLower.+"]
+needs = ["forms-spark"]
