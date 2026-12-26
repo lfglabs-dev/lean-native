@@ -1231,6 +1231,19 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.SafeLoops.bytesFoldlM_eq
   , ``LeanNative.SafeLoops.foldBytes_eq
   , ``LeanNative.SafeLoops.natFold_eq
+  , ``LeanNative.SafeLoops.filter_eq
+  , ``LeanNative.SafeLoops.filterMapM_eq
+  , ``LeanNative.SafeLoops.filterMap_eq
+  , ``LeanNative.SafeLoops.arrFoldrM_eq
+  , ``LeanNative.SafeLoops.foldrArray_eq
+  , ``LeanNative.SafeLoops.countP_eq
+  , ``LeanNative.SafeLoops.arrAnyM_eq
+  , ``LeanNative.SafeLoops.anyArray_eq
+  , ``LeanNative.SafeLoops.arrAllM_eq
+  , ``LeanNative.SafeLoops.allArray_eq
+  , ``LeanNative.SafeLoops.floats_eq
+  , ``LeanNative.SafeLoops.floatsFoldlM_eq
+  , ``LeanNative.SafeLoops.foldFloats_eq
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.externShimSym_byteArray_array_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteArrayData_not_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteUget_extCall_iff
