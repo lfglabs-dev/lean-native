@@ -9,6 +9,9 @@ An unchanged Lean sum of squares goes through `build-exe --backend=hybrid --enab
 threads itself; no C is written. Below `minN` (131,072 for W up to 4, else 1,048,576) the sequential loop
 runs. Without the option the output does not change.
 
+`--lto=thin` is accepted with the option, but a build with threads compiles `lnir.o` as machine code, so that its
+symbols can be checked, and does no ThinLTO link. A build that falls back to sequential code does.
+
 **Loops.** `f : UInt64 → UInt64` whose body is `n.toNat.fold`, `foldl` over `List.range n.toNat` or
 `for i in [0:n.toNat]` with one variable, from 0, that is the result. On every path a turn adds something that does not
 depend on the accumulator: `acc + e`, `acc - e`, `if c then acc + e else acc`, also nested. Instead of `+` it may be
