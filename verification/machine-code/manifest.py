@@ -40,8 +40,6 @@ CPUS = {
                   bound=['lower/ArmLower/Forms.lean', 'lower/ArmLower/Emit.lean', 'lower/ArmLower/Encode.lean',
                          'lower/test/Snippets.lean', 'lower/test/forms-spark.tsv', 'difftest/emitted.py', 'difftest/cases.py',
                          'difftest/compare.py', 'difftest/Run.lean'],
-                  # Until the first complete manifest: a missing or outdated run makes it `incomplete`, not wrong.
-                  may_be_incomplete=True,
                   summaries={'results/difftest-spark-hardware.md': 'Snippets, not forms: Cortex-X925 and Cortex-A725, 25 December '
                              '2026, 100 seeds; 71 of 74 snippets agree',
                              'results/difftest-qemu10.0.13-vl128-100seeds.tsv': 'The same snippets under qemu, not on hardware'}),
@@ -80,7 +78,7 @@ def walk(folder):
 
 class Check:
     def __init__(self, cpu, offline):
-        self.cpu, self.offline, self.errors, self.notes, self.gaps = cpu, offline, [], [], []
+        self.cpu, self.offline, self.errors, self.notes = cpu, offline, [], []
         self.dir = HERE / cpu
         self.config = CPUS[cpu]
         self.model = self.dir / self.config['model']
@@ -88,13 +86,6 @@ class Check:
     def error(self, text):
         if text not in self.errors:
             self.errors.append(text)
-
-    def gap(self, text):
-        """Evidence that is missing or outdated."""
-        if self.config.get('may_be_incomplete'):
-            self.gaps.append(text)
-        else:
-            self.error(text)
 
     def name(self, path):
         return Path(path).relative_to(self.dir).as_posix()
@@ -301,9 +292,8 @@ class Check:
             now = ROOT / name
             revision.append((name, digest, entry(now)[0] if now.is_file() else None))
         self.check_bound(label, files)
-        other = [name for name, tested, now in revision if tested != now]
-        for name in other:
-            self.gap(f'{label}: evidence for another revision: {name} is not the one that was tested')
+        for name in [name for name, tested, now in revision if tested != now]:
+            self.error(f'{label}: evidence for another revision: {name} is not the one that was tested')
         for name, cases, differences in self.rows(label, body, int(head['cases'])):
             if name in rows:
                 self.error(f'{label}: form {name} occurs twice')
@@ -314,8 +304,6 @@ class Check:
                    cases_per_form=int(head['cases']) if self.cpu == 'x86-64'
                    else [min(rows.values(), default=0), max(rows.values(), default=0)],
                    forms=len(rows), cases=sum(rows.values()) if self.cpu == 'x86-64' else int(head['cases']), differences=0)
-        if other and self.config.get('may_be_incomplete'):
-            run['other_revision'] = other
         return run, rows
 
     def table(self):
@@ -359,31 +347,22 @@ class Check:
         for path in sorted((self.dir / 'lower/evidence').glob('*')):
             run, rows = self.log(path)
             runs[self.name(path)] = run
-            if self.gaps and 'other_revision' in run:
-                continue
             for name, cases in rows.items():
                 covered.setdefault(name, {})[self.name(path)] = cases
         listed = self.dir / self.config['bound'][0]
         if self.cpu == 'x86-64':
             names = x86_forms(listed.read_text(encoding='utf-8'))
-        elif listed.is_file():
+        else:
             # Lean computes the list by running `emit`; `FormsTested.lean` compares it with this table.
             names = [name for name, _, _ in self.table()]
-        else:
-            encode = (self.dir / 'lower/ArmLower/Encode.lean').read_text(encoding='utf-8')
-            arms = re.findall(r'^  \| (\.\S.*?) =>', encode.split('\ndef encode ', 1)[1].split('\ndef ', 1)[0], re.M)
-            if not arms:
-                raise Refused('no instruction found in Encode.lean')
-            return ('incomplete: ArmLower has no list of the forms that it emits yet, so no run can cover each of them',
-                    {arm: {} for arm in arms}, runs)
         if not runs:
-            self.gap('the lowering has a list of forms, but there is no hardware evidence')
+            self.error('the lowering has a list of forms, but there is no hardware evidence')
         for name in names:
-            if name not in covered and not self.gaps:
+            if name not in covered:
                 self.error(f'form without hardware evidence: {name}')
         for name in covered.keys() - set(names):
             self.error(f'evidence for a form that the lowering does not have: {name}')
-        return 'incomplete: ' + '; '.join(self.gaps) if self.gaps else 'complete', {name: covered.get(name, {}) for name in names}, runs
+        return {name: covered.get(name, {}) for name in names}, runs
 
     def not_tested(self):
         file, heading = next(((f, h) for f, h in self.config['not_tested'] if (self.dir / f).is_file()), (None, None))
@@ -411,10 +390,11 @@ class Check:
         else:
             model = self.model_files()
             licences = {name: entry(self.dir / name) for name in files}
-        status, forms, runs = self.forms()
+        forms, runs = self.forms()
         return {
             'cpu': self.cpu,
-            'status': status,
+            # Anything that is missing is an error, so no other value is written. `report.py` accepts no other for an entry.
+            'status': 'complete',
             'upstream': {'url': url, 'commit': commit, 'path': self.config['upstream'][1]},
             'licence': {'id': licence, 'files': licences},
             'size': {'files': len(model[0]), 'lines': sum(n for _, n in model[0].values())},

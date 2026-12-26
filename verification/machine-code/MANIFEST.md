@@ -6,8 +6,8 @@ stays. The models are no entries of `TRUSTED.md` yet: no claim about the product
 | | x86-64 | arm64 |
 |---|---|---|
 | Upstream | anthropics/rattle `3237c149`, with `port.patch` | google-deepmind/code-verification `af5086ea`, unchanged |
-| Instruction forms | all in `X86Lower/Forms.lean`, each with a hardware run | 188, all in `ArmLower/Forms.lean`; two hardware runs, both at an earlier revision |
-| Status | complete | **incomplete**: cannot be an entry |
+| Instruction forms | all in `X86Lower/Forms.lean`, each with a hardware run | all 188 in `ArmLower/Forms.lean`, each with two hardware runs |
+| Status | complete | complete |
 
 The sizes are in [TRUSTED_SIZE.md](../continuity/TRUSTED_SIZE.md).
 
@@ -34,7 +34,7 @@ It computes everything again and only then compares, so a manifest cannot vouch 
    this repository that decides the cases: `Depends.lean` follows the definitions in Lean. If one of them has another hash now, the
    log is evidence for another revision and the check fails.
 5. **Review.** Any change of a manifest fails until its digest in `report.py` is changed by hand. `report.py` also refuses an entry
-   of `TRUSTED.md` for an incomplete manifest or for a single file of a model.
+   of `TRUSTED.md` whose manifest does not say `complete`, or for a single file of a model.
 
 ## When something changes
 - Model, patch or imports: `fetch.sh`, then `manifest.py --write`, `trusted_size.py --write`, review, digest in `report.py`.
@@ -47,12 +47,9 @@ The forms are the 188 rows of `arm64/lower/test/forms-spark.tsv`; `FormsTested.l
 Lean build, not here. Each log in `arm64/lower/evidence/` is one run of `difftest/emitted.py` on one kind of core. It names the hash of that
 table and of the files that decide the cases, and has the same lines at its top as an x86 log. `arm64/lower/test/evidence.sh` writes it.
 
-A log for another revision counts for no form. For x86 that is an error. For ARM the status says it, `incomplete: ... evidence for another
-revision: ...`, and `report.py` refuses the entry. This is `may_be_incomplete` in `manifest.py`; remove it with the first complete manifest.
-
-Both logs that are here ran at `11d35e7c`, and `ArmLower/Forms.lean` changed after it. The snippets and the table that the test makes from it are
-the same byte for byte (seed 1), so a new run would be expected to give the same. The check does not know that and does not guess: the
-manifest stays `incomplete` until `evidence.sh` ran at the present revision, which `arm64/lower/HARDWARE.md` describes.
+Both logs ran on one DGX Spark at `1ad922c3`, on a Cortex-X925 and a Cortex-A725. A log for another revision, a missing log and a form without
+a run are errors, as for x86. So a change of the forms, or of another file that the logs name, needs new runs on both cores in the same
+pull request; `arm64/lower/HARDWARE.md` has the commands.
 
 ## CI
 One step of `roadmap-conformance.yml`, for every pull request and every push to `main`: fetch both trees, check, plant the faults, check the size and

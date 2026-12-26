@@ -512,7 +512,7 @@ LAKEFILE_TEXT = '2403336a2dc2c0738bfaec5e01f6f27212965b6d96b22e149971cdb0bf26949
 # (verification/machine-code/MANIFEST.md), and only such a manifest may be one entry for many files. Reviewers read
 # what changed in it, then the new value is written here by hand. No script updates it.
 MANIFESTS = {
-    'verification/machine-code/arm64/manifest.json': '280f5e76ea7d4b2cedd52ef0f3a24b799b304e44053b38a5c0102ab53b3416ee',
+    'verification/machine-code/arm64/manifest.json': 'f5aefd7b5eaad78d7892c23ef2e54698d344d67dc0d9ad0a66de146ade70d790',
     'verification/machine-code/x86-64/manifest.json': '9369b0dc7bcf4f4c9dd18922747935e94e917958e9f95efb8bee2b7d08b248c1',
 }
 

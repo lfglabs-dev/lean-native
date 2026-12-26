@@ -304,26 +304,32 @@ class ManifestTests(unittest.TestCase):
                 self.fails(reason, args=['--write'])
                 (self.root / file).write_text(text)
 
-    def test_arm_without_valid_evidence_is_incomplete(self):
-        """A run at another revision counts for no form, and a manifest that calls itself complete is refused."""
+    def test_arm_without_valid_evidence(self):
+        """A run at another revision or no run is an error, and no manifest is written."""
         forms = ARM + 'lower/ArmLower/Forms.lean'
         self.arm_with_forms()
         self.passes('--write')
+        self.pin()
+        self.passes()
+        manifest = self.root / ARM / 'manifest.json'
+        complete = manifest.read_text()
         for change, reason in ((lambda: self.append(forms), f'evidence for another revision: {forms} is not'),
                                (lambda: (self.root / ARM_LOG).unlink(), 'there is no hardware evidence')):
-            complete = (self.root / ARM / 'manifest.json').read_text()
             change()
-            self.pin()
-            self.fails('part "status" of the manifest is not what the files give')
-            self.assertIn('incomplete: ', self.passes('--write'))
-            manifest = json.loads((self.root / ARM / 'manifest.json').read_text())
-            self.assertIn(reason, manifest['status'])
-            self.assertEqual(manifest['forms'], {'aa0003e0 orr': {}, 'd65f03c0 ret': {}})
-            (self.root / ARM / 'manifest.json').write_text(complete)
-        self.passes('--write')
-        self.pin()
-        self.add_entry(ARM + 'manifest.json')
-        self.fails('arm64/manifest.json cannot be a trusted entry: incomplete: ', only=True)
+            self.fails(reason)
+            self.fails(reason, args=['--write'])
+            self.assertEqual(manifest.read_text(), complete)
+
+    def test_arm_logs_of_this_repository(self):
+        """The runs that are here: for each core a changed file that a log names, and no log at all."""
+        name = 'LeanNative/Roadmap/Loop/Mach/Code.lean'
+        logs = sorted(p.name for p in (self.root / ARM / 'lower/evidence').iterdir())
+        self.assertEqual(logs, ['cortex-a725-seed1.txt', 'cortex-x925-seed1.txt'])
+        self.append(name, '\n')
+        self.fails(*(f'lower/evidence/{log}: evidence for another revision: {name} is not' for log in logs))
+        shutil.rmtree(self.root / ARM / 'lower/evidence')
+        self.fails('arm64: the lowering has a list of forms, but there is no hardware evidence',
+                   'arm64: form without hardware evidence: ')
 
     # Review
 
@@ -360,8 +366,10 @@ class ManifestTests(unittest.TestCase):
         self.replace('TRUSTED.md', '\n## Not trusted\n', f'\n`{path}`, {lines} lines\n\n## Not trusted\n')
 
     def test_incomplete_manifest_is_no_entry(self):
+        self.edit_manifest(ARM, lambda m: m.update(status='incomplete: planted'))
         self.add_entry(ARM + 'manifest.json')
-        self.fails('arm64/manifest.json cannot be a trusted entry: incomplete: ', only=True)
+        self.fails('arm64/manifest.json cannot be a trusted entry: incomplete: planted',
+                   'part "status" of the manifest is not what the files give', only=True)
 
     def test_part_of_a_model_is_no_entry(self):
         self.add_entry(ISA)

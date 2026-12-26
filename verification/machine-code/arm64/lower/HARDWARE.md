@@ -52,21 +52,20 @@ For a log that the manifest accepts (`../../MANIFEST.md`), run instead of `emitt
 Under qemu: `sh test/run.sh` with `QEMU=path`, and `python3 -I ../difftest/emitted.py path WORKDIR`.
 
 ## Results on hardware
-Run by the native-benchmarks team on a DGX Spark (Linux 6.14.0-1015-nvidia) on 26 December 2026, with the commands above at commit
-`11d35e7c` of this branch ([report with logs](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8085345393)):
+Run by the native-benchmarks team on a DGX Spark (Linux 6.14.0-1015-nvidia) on 26 December 2026 at commit
+`1ad922c39aa82b2452357721c2672491d280c83c` ([report with logs](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8094711510)). The logs are in
+`evidence/`:
 
-| Core | MIDR | Forms that agree | Cases of the forms | Whole programs (`run.sh 1 300`) | Differences |
-|---|---|---|---|---|---|
-| 19, Cortex-X925 | 0x410fd851 | 188 of 188 | 126620 | 1536 cases | 0 |
-| 4, Cortex-A725 | 0x410fd871 | 188 of 188 | 126620 | 1536 cases | 0 |
+| Core | MIDR | Forms that agree | Cases of the forms | Differences |
+|---|---|---|---|---|
+| 19, Cortex-X925 | 0x410fd851 | 188 of 188 | 126620 | 0 |
+| 4, Cortex-A725 | 0x410fd871 | 188 of 188 | 126620 | 0 |
 
 The planted faults were found on both. The table was the same on both cores: `test/forms-spark.tsv`. No other ARM64 processor was tested.
 
-`Forms.lean` changed after that run. `form` then gave one form to some instructions that do different things. None of these was a
-word that `emit` gives. Two examples: loads with pre- or post-index, whether or not they load into their own base register, and
-`MVNI` with different constants. An offset that the 12-bit field cannot hold was merged with the offsets that `emit` uses, but no word of that
-instruction encodes one. So no form in the table stood for an instruction with another meaning. The list did not change, and the changed file
-makes the same snippets, byte for byte (seed 1 with factor 5, as on the Spark, and seed 2); they agree under qemu too.
+The run before it, at `11d35e7c` ([report](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8085345393)), gave the same table
+on both cores, and `run.sh 1 300` ran whole programs there: 1536 cases on each core, no difference. `Forms.lean` changed after it: `form` had given
+one form to some instructions that do different things, none of them a word that `emit` gives.
 
 An earlier run, at `c8f75ec9` with 126471 cases on each core, had no difference either, but the snippets made for seven forms
 lacked 94 pairs of edge values; whether other snippets of the run had them was not counted.
