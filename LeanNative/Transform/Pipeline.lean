@@ -5,6 +5,7 @@ import LeanNative.Transform.UnboxScalarTuple
 import LeanNative.Transform.PerceusReuse
 import LeanNative.Transform.WordPeephole
 import LeanNative.Transform.NatCountdownSpec
+import LeanNative.Analysis.RangePlan
 
 /-!
 # Deterministic `LNIR0` Pass Pipeline (`LeanNative.Transform.Pipeline`)
@@ -57,6 +58,7 @@ def defaultPasses : List LNIRPass :=
   , { name := "perceus-reuse", runModule := PerceusReuse.runModule }
   , { name := "word-peephole", runModule := WordPeephole.runModule }
   , { name := "nat-countdown-spec", runModule := NatCountdownSpec.runModule }
+  , { name := "range-spec", runModule := RangeSpec.runModule Analysis.RangePlan.plan }
   ]
 
 def optimizeModule (m : Module) : Module × List PassStepReceipt :=
