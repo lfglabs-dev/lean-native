@@ -16,6 +16,7 @@ import LeanNative.Transform.Pipeline
 import LeanNative.Backend.LLVMLower
 import LeanNative.Driver.BackendMode
 import LeanNative.Driver.ArtifactCache
+import LeanNative.Driver.OptFacts
 import LeanNative.Dataflow.Extract
 import LeanNative.Dataflow.Lower
 
@@ -652,12 +653,17 @@ def wireCheckedDataflowModule (m : LNIR0.Module) (candidates : List (String × L
 
 /-- Classify an already-ingested `LNIR0.Module` under `mode`, returning `(closedModule, receipt)`.
 `enableDataflow` is off by default, so the stock path is untouched. Counters are printed
-before backend classification and are not `proved` / `compiled`. -/
+before backend classification and are not `proved` / `compiled`. `factsOut` names the file for the decision
+records of the passes (`OptFacts`); a later classification of the same build replaces it. -/
 def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     (initFallbacks : List (String × String)) (mode : BackendMode)
     (arch : TargetArch := .x86_64) (ltoMode : String := "off")
     (enableDataflow : Bool := false) (dataflowCands : List (String × Lean.Expr) := [])
-    (unmark : LNIR0.Module → LNIR0.Module := id) : IO (LNIR0.Module × BackendReceipt) := do
+    (unmark : LNIR0.Module → LNIR0.Module := id) (factsOut : String := "") : IO (LNIR0.Module × BackendReceipt) := do
+  let optimize := Transform.Decision.optimizeWith (!factsOut.isEmpty)
+  let report (stages : List Transform.Decision.Stage) (unreached : List (String × String))
+      (backend : List BackendDeclSummary) : IO Unit :=
+    unless factsOut.isEmpty do OptFacts.write factsOut filePath stages unreached backend
   let (rawMod, dfStats) :=
     if enableDataflow && mode != .lakeLlvm then wireCheckedDataflowModule rawMod dataflowCands
     else (rawMod, { rewritten := 0, fallback := 0 : DataflowWireStats })
@@ -668,11 +674,12 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     let allNames := rawMod.decls.map (·.name) ++ initFallbacks.map (·.1)
     let summaries := allNames.map fun n =>
       { name := n, proved := false, compiledNative := false, fallbackReason? := some "stock_lake_llvm" : BackendDeclSummary }
+    report [] (allNames.map (·, "stock_lake_llvm")) summaries
     let recp0 ← IO.ofExcept (planBackendDispatch .lakeLlvm filePath summaries ltoMode)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := 0, dataflowFallback := 0 }
     return ({ moduleName := filePath, decls := [] }, recp)
   | .lnir =>
-    let optMod := optimizeModuleCore rawMod
+    let (optMod, stages) := optimize rawMod
     let pureMod : LNIR0.Module := { optMod with externSigs := [], constReads := [] }
     let allSigs := pureMod.decls.map fun d => (d.name, d.params.map (·.ty), d.retTy)
     let localNames := pureMod.decls.map (·.name)
@@ -702,11 +709,13 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
         compiledNative := ok
         fallbackReason? := if ok then none else some "lnir_unsupported_entry_or_construct"
       }]
+    report stages initFallbacks summaries
     let recp0 ← IO.ofExcept (planBackendDispatch .lnir filePath summaries ltoMode)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (pureMod, recp)
   | .hybrid =>
-    let optMod := unmark (optimizeModuleCore rawMod)
+    let (optimized, stages) := optimize rawMod
+    let optMod := unmark optimized
     let (closedDecls, allFallbacks) :=
       closeNativeCone arch optMod.externSigs (fun m => (lowerModuleChecked m arch).isSome)
         (optMod.decls.length + 1) optMod.decls initFallbacks
@@ -717,6 +726,7 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
       { name := d.name, proved := true, compiledNative := true, fallbackReason? := none : BackendDeclSummary }
     let fbSummaries := allFallbacks.map fun (n, r) =>
       { name := n, proved := false, compiledNative := false, fallbackReason? := some r : BackendDeclSummary }
+    report stages initFallbacks (nativeSummaries ++ fbSummaries)
     let recp0 ← IO.ofExcept (planBackendDispatch .hybrid filePath (nativeSummaries ++ fbSummaries) ltoMode)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (closedMod, recp)
@@ -801,7 +811,8 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
-    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
+    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ())
+    (factsOut : String := "") :
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
@@ -810,7 +821,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
       if mode == .lnir && directImportMods.any (· != `Init) then
         throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
       let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch ltoMode
-        enableDataflow cands
+        enableDataflow cands (factsOut := factsOut)
       return (closedMod, recp, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main do
@@ -824,7 +835,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         inspect rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
-          enableDataflow cands
+          enableDataflow cands (factsOut := factsOut)
         return (closedMod, recp, cOut)
 
 /-- The `ingest-check` CLI gate: ingest `filePath` (or `--from-olean <modName>`, choosing the input
