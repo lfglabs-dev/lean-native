@@ -837,12 +837,13 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
     falling back to `withElaboratedFile` when a candidate `.olean` is absent, stale, or fails before
     validation starts (`withIngestInput`). Both routes run `ingestValidatedForMode`; `strict` makes
-    every rejection throw (the CLI default). `safeLoops` compiles a source file in hybrid mode with
-    `safeLoopsModule`; an `.olean` is compiled already, and the other two modes link or stand for
-    code without it. -/
+    every rejection throw (the CLI default). `inspect` sees what the source route ingested. `safeLoops`
+    compiles a source file in hybrid mode with `safeLoopsModule`; an `.olean` is compiled already, and
+    the other two modes link or stand for code without it. -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
+    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ())
     (safeLoops : Bool := false) : IO (LNIR0.Module × BackendReceipt × String) := do
   let loops? ← if safeLoops && mode == .hybrid then safeLoopsDir? else pure none
   withIngestInput filePath fromOlean?
@@ -863,6 +864,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         -- Zero-EmitC `--backend=lnir`: no `EmitC` stock C is generated at all (`stockC = ""`).
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
+        inspect rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands

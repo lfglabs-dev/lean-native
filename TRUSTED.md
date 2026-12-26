@@ -155,8 +155,9 @@ the runtime.
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
   it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file, and
   `withImportedOlean` and `stockCandidates` before `Lean.importModules`. Each import that
-  Lean starts clears the flag when it ends. All commands of the CLI reach the frontend and the import
-  only through these three.
+  Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
+  that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
+  `accept` import with `loadExts := false`, which runs no initializer.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
@@ -165,10 +166,10 @@ the runtime.
 - **Not tested:** Elaborating untrusted third-party metaprograms that execute arbitrary `IO` inside
   `initialize` blocks during compilation.
 
-### Nullary constant reads and project FFI calls
+### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1185 lines
+`LeanNative/Driver/BuildExe.lean`, 1187 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -180,7 +181,7 @@ the runtime.
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
   `BuildExe.stockCandidates` does so before it imports the toolchain's modules alone, to compile a
-  dataflow candidate again with the toolchain's own passes.
+  candidate again with the toolchain's own passes: for dataflow, and for the replacement gate below.
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
@@ -190,7 +191,7 @@ the runtime.
   - `Lean.findSysroot` (which honours `LEAN_SYSROOT`), `Lean.findOLean` and `realPath` find the
     toolchain directory and the `.olean` that was imported, and nobody else writes in that directory.
     If the test fails, the module counts as user code.
-  - The second compile of a dataflow candidate, in a fresh environment with the toolchain's modules and
+  - The second compile of a candidate, in a fresh environment with the toolchain's modules and
     default options, gives the code stock Lean gives for that definition when no module of the user's
     interferes. Its comparison with the code stock C is printed from leaves out what `EmitC` does not
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
@@ -198,6 +199,75 @@ the runtime.
     toolchain function they call, except the export name of the candidate itself.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
+
+### Replacement gate
+
+`LeanNative/Driver/ReplaceGate.lean`, 989 lines
+
+- **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
+  `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
+  process, decides. The file holds the checks:
+  - `accept`: the theorem `f = K.denote k`. It copies the `.olean` files that a table names into a private
+    directory, compares their digests with the table's, and reads only those copies. It reads compacted
+    `.olean` regions and their extension entries with `unsafe` casts, rebuilds the constants and has Lean's
+    kernel check them again. It refuses any other form of statement, any axiom besides `propext`,
+    `Classical.choice` and `Quot.sound`, and attributes that give `f` or what it reaches other code. It
+    returns the `k` it decoded and the C names that the modules claim.
+  - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
+    code is what the toolchain alone makes of the definition. Both run in `build-exe`.
+  - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
+    in stock's C text and a symbol that nothing else claims, and nothing takes its address.
+  - `closedRefusal`, after the optimizer: the declaration `f` is `lower f k` (`exactEq`), its address is not
+    taken (`callsOnly`), and the declared types agree from each binding to each use (`callsWithWords`,
+    `wordCalls`), so that each call of `f` passes one `i64` for each parameter. That covers jumps, returns,
+    and arguments and results of every call; a call of a function whose signature is not known
+    (`outsideSig?`) is refused. A scalar read from an object counts with the type that the read names; the
+    check does not compare it with the type that was stored.
+  - `textRefusal`: the LLVM text is the one made of that module, and only calls `f` (`onlyCalled`).
+- **Trusted:** One assumption: the replacement is right. If it is not, the program can give wrong results
+  without any error, and no later check compares the kernel with `f`. No theorem is about these checks,
+  except that `Replace.every_call_words` and `Replace.installed_program` show what `callsWithWords` gives in
+  the semantics of `LNIR0`. They assume that a function outside the module, the runtime among them, returns a
+  word of its scalar type in `externSigs` or `runtimeSig?` when it is called with words of the scalar types
+  there, and that code outside the module that enters one of its functions passes words of the scalar types
+  of the parameters. They assume and show nothing about the type of an object. In the semantics a read of a
+  scalar at another type than the stored one has no result, so they say nothing about a run with such a read;
+  the compiled code reads a `usize` and an `i64` alike and would pass the 64 stored bits on.
+  Taken on trust in this file:
+  - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
+    attributes it reads name every C symbol that a module claims.
+  - No function in `quiet` has an effect that Lean's equality does not see, and the refusals above are
+    enough for the calls in the module, in stock's C text and in closures to reach the kernel.
+  - Lean's kernel and runtime and `/usr/bin/sha256sum` are right, and nobody else writes in the gate's
+    private directory.
+
+  Outside this file, each with its reason:
+  - The handover (`LeanNative/Driver/KernelRoute.lean`, `attempt` and `install`, which also call the checks):
+    `build-exe` gives `kernel-install` the module it ingested, its fallbacks and stock's C text, and they are
+    those of the program in the hashed `.olean`. `kernel-install` does not authenticate them and nothing
+    compares them, so a valid proof about one artifact (the hashed `.olean`) authorizes a replacement in
+    another (the program handed over). The receipt of a replacement says so. The process that hands over has
+    run the program's elaboration code.
+  - The entry into the module: stock's C code, initializers, the entry point and closures give each scalar
+    parameter of a function a word of its declared type. A closure enters by the boxed form (`_boxed`), which
+    must unbox each argument at that type before it calls the function. To reach the right symbol is not
+    enough. The theorems take this as a premise (`args`), and no check compares it with the code that enters.
+  - `find` (`LeanNative/Driver/KernelOffer.lean`) offers only what `loudCall?` and `followsStock` let pass:
+    they need the environment of the elaboration, which `kernel-install` does not have.
+  - `K.decode` (`LeanNative/Transform/Replace/Decode.lean`), compiled, computes the function its theorem is
+    about. `install` and `callsOnly` (`LeanNative/Transform/Replace/Install.lean`), compiled, are those of
+    the theorem `install_ok`. They stay beside the definitions that the proofs import.
+  - The digests of the toolchain's modules and of `Kernel.olean`, taken when this compiler was built
+    (`LeanNative/Driver/KernelBase.lean`), are those of an honest Lean 4.37.1. That file is data, made by
+    the build.
+  - `reachedCalls`, `stockCandidates` and `extractExportedDefSym?` in `LeanNative/Driver/BuildExe.lean` (the
+    entry above), `addFresh` in `LeanNative/Driver/ParRecognise.lean`, `mangleDeclName` in
+    `LeanNative/IR/LCNFIngest.lean` and `exactEq` in `LeanNative/IR/LNIR0.lean` do what their names say:
+    code that the ordinary or the parallel build uses as well.
+  - The passes after `install`, `assembleModule` and LLVM keep the meaning of the program, as in every build.
+- **Not tested:** CI does not run the attack suite of `accept`, which takes longer than ten minutes. A change
+  of the gate needs a run by hand. An elaborator of the user's that attacks the process it runs in, and with
+  it the handover.
 
 ## Not trusted
 

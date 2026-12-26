@@ -836,9 +836,11 @@
       "RV32Xor.xor_failure": 1,
       "Replace.decode_encode": 1,
       "Replace.encode_decode": 1,
+      "Replace.every_call_words": 1,
       "Replace.install_ok": 1,
       "Replace.install_some": 1,
       "Replace.install_source": 1,
+      "Replace.installed_program": 1,
       "Replace.lower_ok": 1,
       "Replace.sample_refused": 1,
       "Replace.sample_run": 1,
@@ -904,27 +906,6 @@
       "SPIRV.zeroWordCountModule_decodeSPV_none": 1,
       "SPIRV.zeroWordCountModule_decode_none": 1,
       "SPIRV.zeroWordCount_refuted": 1,
-      "SafeLoops.allArray_eq": 1,
-      "SafeLoops.anyArray_eq": 1,
-      "SafeLoops.arrAllM_eq": 1,
-      "SafeLoops.arrAnyM_eq": 1,
-      "SafeLoops.arrFoldlM_eq": 1,
-      "SafeLoops.arrFoldrM_eq": 1,
-      "SafeLoops.arr_eq": 1,
-      "SafeLoops.bytesFoldlM_eq": 1,
-      "SafeLoops.bytes_eq": 1,
-      "SafeLoops.countP_eq": 1,
-      "SafeLoops.filterMapM_eq": 1,
-      "SafeLoops.filterMap_eq": 1,
-      "SafeLoops.filter_eq": 1,
-      "SafeLoops.floatsFoldlM_eq": 1,
-      "SafeLoops.floats_eq": 1,
-      "SafeLoops.foldArray_eq": 1,
-      "SafeLoops.foldBytes_eq": 1,
-      "SafeLoops.foldFloats_eq": 1,
-      "SafeLoops.foldrArray_eq": 1,
-      "SafeLoops.natFold_eq": 1,
-      "SafeLoops.range_eq": 1,
       "Semantics.ExternDet": 1,
       "Semantics.ExternSerial": 1,
       "Semantics.LCNFImpure": 2,
@@ -962,17 +943,17 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2502,
-    "pure_kernel_theorem_unique": 2502,
+    "pure_kernel_theorem_entries": 2483,
+    "pure_kernel_theorem_unique": 2483,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 3,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 3
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -983,7 +964,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "73b592ea56deb21a2e29d32b0c8a935222ae575f82e6ee38783719acdef601e9",
+  "continuity_tree_sha256": "54fd8d729a95e60ce0778e0fccafd0f741034ac73b1c9412c31abbeea9bede7a",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1951,7 +1932,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "306db69bd7d5adb193b5f0848039b3b4fe353e8cb12e1fd253d4b00b3b7b03a6",
+  "evidence_tree_sha256": "78fa0f8334159fdeb29843b35487fd5d5075dfee531ae0692e19b4b3df25774a",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2094,6 +2075,11 @@
         "path": "verification/continuity/"
       },
       {
+        "curated": false,
+        "kind": "discovered_package",
+        "path": "verification/first-kernel/"
+      },
+      {
         "curated": true,
         "kind": "recursive_corpus_research",
         "path": "verification/h31-recursive-corpus/"
@@ -2150,7 +2136,7 @@
       }
     ]
   },
-  "git_revision": "1b00ca58a8a7b26ec0a68693e79ad0077e06b851",
+  "git_revision": "19d61c500be54ec70a16ded43f682040f9031dff",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3127,9 +3113,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 3,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 3
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -3149,8 +3135,12 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1185,
+        "lines": 1132,
         "path": "LeanNative/Driver/BuildExe.lean"
+      },
+      {
+        "lines": 989,
+        "path": "LeanNative/Driver/ReplaceGate.lean"
       }
     ],
     "trusted_sections": [
@@ -3161,7 +3151,8 @@
     "trusted_subsections": [
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
-      "Nullary constant reads and project FFI calls"
+      "Constant reads, project FFI calls, toolchain modules and their second compile",
+      "Replacement gate"
     ]
   }
 }
