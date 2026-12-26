@@ -1,0 +1,2 @@
+real_leanjson @real/real_leanjson.lean -- 5000 5
+real_jsonrpc @real/real_jsonrpc.lean -- 20000 5
