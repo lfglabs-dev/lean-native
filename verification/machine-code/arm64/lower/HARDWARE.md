@@ -14,7 +14,7 @@ Rule: an instruction may be used only after the CPU model and real hardware gave
   model or the test.**
 
 Inputs: all 256 pairs of 16 edge values (0, ±1, ±2, both sides of the sign bits, shift amounts 31 32 63 64 127) for each form
-with two sources, which holds division by 0 and all 7 combinations of flags that a comparison can give (checked);
+that calculates with two general registers (the script checks that none is missing), which holds division by 0 and all 7 combinations of flags that a comparison can give (checked);
 all shift amounts and `EXT` positions; offsets and 12-bit and 16-bit constants at both ends; masks all, none, alternating,
 random; lanes with edge values and equal lanes; unaligned addresses, loads over a page border, address sums that wrap.
 Compared: x0 to x27, flags, FPSR, all P and Z registers, 7 KiB of memory.
