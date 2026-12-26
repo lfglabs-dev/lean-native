@@ -513,6 +513,7 @@ def runMain (args : List String) : IO UInt32 := do
                 match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC } with
                 | .ok code => IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
+            (specialise := !enableDataflow)
       let compiled ←
         if nativeMod.decls.isEmpty then pure none
         else

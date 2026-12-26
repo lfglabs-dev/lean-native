@@ -16,6 +16,7 @@ import LeanNative.Transform.Pipeline
 import LeanNative.Backend.LLVMLower
 import LeanNative.Driver.BackendMode
 import LeanNative.Driver.ArtifactCache
+import LeanNative.Driver.ClosureSpec
 import LeanNative.Dataflow.Extract
 import LeanNative.Dataflow.Lower
 
@@ -357,7 +358,7 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
   unsafe Lean.enableInitializersExecution
   let src ← IO.FS.readFile filePath
   let opts : Lean.Options := {}
-  let some env ← Lean.Elab.runFrontend src opts filePath modName
+  let some env ← ClosureSpec.recording (Lean.Elab.runFrontend src opts filePath modName)
     | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
   let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
   Prod.fst <$> act.toIO ctx { env := env }
@@ -754,6 +755,20 @@ private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : Ba
     let cands ← if enableDataflow then stockCandidates pkgPfx else pure []
     return (rawMod, initFallbacks, (directImports.map (·.module)).toList, fixedC, cands)
 
+/-- `stock` (the C text, the ingested module and its fallbacks), or the same of the code in which functions are
+    specialised at known function arguments (`ClosureSpec`), if that can be made and passes ingest validation. -/
+def specialisedInput (filePath : String) (mode : BackendMode) (mutate : LNIR0.Module → LNIR0.Module)
+    (stock : String × LNIR0.Module × List (String × String)) :
+    Lean.CoreM (String × LNIR0.Module × List (String × String)) := do
+  let state ← get
+  let stockC ← if mode == .lnir then Lean.Compiler.LCNF.emitC `Main else pure stock.1
+  let some env ← ClosureSpec.respecialised stockC | return stock
+  try
+    Lean.setEnv env
+    let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
+    return (cOut, ← ingestValidatedForMode filePath mode true mutate)
+  catch _ => set state; return stock
+
 /-- Resolve the `.olean` candidate and effective source path for `filePath` / `--from-olean <Mod>`:
     `(candidate module, effective source path, source exists)`. -/
 def resolveIngestInput (filePath : String) (fromOlean? : Option Lean.Name) :
@@ -801,7 +816,8 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
-    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
+    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ())
+    (specialise : Bool := false) :
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
@@ -822,6 +838,9 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
         inspect rawMod initFallbacks cOut
+        let (cOut, rawMod, initFallbacks) ←
+          if specialise then specialisedInput effectiveSrcPath mode mutate (cOut, rawMod, initFallbacks)
+          else pure (cOut, rawMod, initFallbacks)
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands
