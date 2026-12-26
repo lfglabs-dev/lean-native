@@ -39,6 +39,9 @@ values that do not change in a loop are computed before it. A mask that is only 
 stays in a predicate register: `test` is `CMPcc`, `count` is `CNTP`. The predicates for 128 bits are made once, at the
 start of the function. Loads are not joined, because memory changes. The optimizer needs no check: its theorem holds for all code.
 
+Before a loop, `wanted` also looks at a first result for the loop. A constant that still needs a register there is loaded
+before the loop. An access to `b + (i + c)` becomes one to `(b + c) + i`, with `b + c` computed before the loop.
+
 ## Simulation relations
 
 * **(A)** Each variable has a structured name `var level w i`. A `for_` body gets a new level for its
