@@ -199,6 +199,9 @@ import LeanNative.Proofs.Par.Recognise
 import LeanNative.Proofs.Par.LL.Check
 import LeanNative.Proofs.Par.Adler
 import LeanNative.Proofs.Par.MarkFold
+import LeanNative.Proofs.Replace.InstallProof
+import LeanNative.Proofs.Replace.CallersProof
+import LeanNative.Transform.Replace.Decode
 import LeanNative.Proofs.Replace.ArrayWrapperProof
 
 /-!
@@ -2708,6 +2711,16 @@ def pureKernelTheorems : List Name :=
   , ``ThreadRules.adler_module
   , ``ThreadRules.markFold_sound
   , ``ThreadRules.fold_module_source
+  , ``LeanNative.Replace.lower_ok
+  , ``LeanNative.Replace.install_ok
+  , ``LeanNative.Replace.install_some
+  , ``LeanNative.Replace.install_source
+  , ``LeanNative.Replace.every_call_words
+  , ``LeanNative.Replace.installed_program
+  , ``LeanNative.Replace.sample_run
+  , ``LeanNative.Replace.sample_refused
+  , ``LeanNative.Replace.decode_encode
+  , ``LeanNative.Replace.encode_decode
   , ``LeanNative.Replace.arrayWrapper_ok
   , ``LeanNative.Replace.contracts_met
   ]

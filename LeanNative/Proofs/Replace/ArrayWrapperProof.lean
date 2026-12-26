@@ -23,7 +23,7 @@ def arrayCell (rc : Nat) (xs : Array UInt32) : HeapObj :=
 abbrev sizeWord (n : Nat) : Val := .word .usize (BitVec.ofNat 64 n)
 
 /-- The array fits in the address space. -/
-def Fits (xs : Array UInt32) : Prop := 8 * xs.size + 24 < 2 ^ 64
+def ArrayFits (xs : Array UInt32) : Prop := 8 * xs.size + 24 < 2 ^ 64
 
 /-- The argument after the call: a function that owns it gives up one reference. -/
 def left (owned : Bool) (rc : Nat) (xs : Array UInt32) : Option HeapObj :=
@@ -37,7 +37,7 @@ def Gives (owned : Bool) (h : Heap) (a : Addr) (rc : Nat) (xs ys : Array UInt32)
 
 /-- In the program `P`, every call of `fn` with an array computes `f`. -/
 def Computes (P : ProgEnv) (fn : String) (owned : Bool) (f : Array UInt32 → Array UInt32) : Prop :=
-  ∀ env jps h a rc xs x dst rest Q, env.lookup? x = some (.ptr a) → h.lookup? a = some (arrayCell rc xs) → Fits xs →
+  ∀ env jps h a rc xs x dst rest Q, env.lookup? x = some (.ptr a) → h.lookup? a = some (arrayCell rc xs) → ArrayFits xs →
     (∀ v h', Gives owned h a rc xs (f xs) v h' → OmniEval P (env.bind dst v) jps h' rest Q) →
     OmniEval P env jps h (.call dst .obj fn [x] rest) Q
 
@@ -54,7 +54,7 @@ structure Contracts (P : ProgEnv) (w : ArrayWrapper) (f : Array UInt32 → Array
     P.extCall rtEmpty [.imm n] h Q
   cpuWord : ∀ h Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [] h Q
   /-- The machine code does nothing and answers 0, or it makes the second object the array `f xs`. -/
-  entry : ∀ h a rc xs b z n Q, h.lookup? a = some (arrayCell rc xs) → h.lookup? b = some (arrayCell 1 #[]) → Fits xs →
+  entry : ∀ h a rc xs b z n Q, h.lookup? a = some (arrayCell rc xs) → h.lookup? b = some (arrayCell 1 #[]) → ArrayFits xs →
     Room b xs.size → Cpu z → Q (.word .usize 0#64) h →
     (∀ r, r ≠ 0#64 → Q (.word .usize r) (h.writeCell b (arrayCell 1 (f xs)))) →
     P.extCall w.entry [.ptr a, sizeWord (8 * xs.size), .ptr b, n, .word .usize z] h Q
@@ -141,7 +141,7 @@ theorem arrayWrapper_ok {P : ProgEnv} {w : ArrayWrapper} {f : Array UInt32 → A
   have ext := fun n hn => c.outside n hn
   simp only [List.forall_mem_cons] at ext
   obtain ⟨e1, e2, e3, e4, e5, -⟩ := ext
-  have small : xs.size < 2 ^ 61 := by unfold Fits at fits; omega
+  have small : xs.size < 2 ^ 61 := by unfold ArrayFits at fits; omega
   refine .callInternal (argVals := [.ptr a]) (calleeEnv := [(0, .ptr a)]) (Qmid := Gives w.owned h a rc xs (f xs))
     (by simp [hx]) here rfl ?_ next
   refine .callExtern (argVals := [.ptr a]) (Qmid := fun v h' => v = sizeWord xs.size ∧ h = h') rfl e1 (c.size _ _ _ _ _ ha ⟨rfl, rfl⟩) ?_
