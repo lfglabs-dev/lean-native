@@ -12,12 +12,15 @@ import LeanNative.Transform.Eligible.WordPeephole
 
 The default passes, each run only on the declarations that its test accepts. `optimizeSkipping_eq`: the program is
 that of `optimizeModuleCore`. Nothing here is trusted: a test that is too narrow has no `complete`.
+
+This is a result about eligibility: each test accepts every declaration that its pass changes (it may accept more).
+It is not a speed gain. The passes take so little of a build that skipping saves at most 0.1 % of it.
 -/
 
 namespace LeanNative.Transform.Eligible
 open LeanNative.IR.LNIR0
 
-/-- A pass and a version that does less work. -/
+/-- A pass and a version that leaves out the declarations its test refuses, with the proof that the result is the same. -/
 structure GatedPass where
   pass : LNIRPass
   eligible : Module → Decl → Bool
@@ -83,7 +86,7 @@ def gatedPasses : List GatedPass :=
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem gatedPasses_eq : gatedPasses.map (·.pass) = defaultPasses := rfl
 
-/-- `optimizeModuleCore`, without the work on declarations that a pass cannot change. -/
+/-- `optimizeModuleCore`, each pass only on the declarations that it may change. -/
 def optimizeSkipping (m : Module) : Module := gatedPasses.foldl (fun cur g => g.run cur) m
 
 theorem runGated_eq (gs : List GatedPass) (m : Module) :
