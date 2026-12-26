@@ -574,8 +574,8 @@ private def printedOf (root name : Lean.Name) (isLocal : Bool) : Lean.CoreM Prin
 /-- What `EmitC` prints `root` and every declaration compiled with it that `root` reaches from: their
     code, the attributes of each of them and of each toolchain function they call, and the names of the latter.
     Those declarations are numbered in the order of their first use, so two environments that compile
-    the same code give equal answers. -/
-private partial def reachedCode (root : Lean.Name) :
+    the same code give equal answers. A call of `f` counts as one of `alias f`. -/
+private partial def reachedCode (root : Lean.Name) (alias : Lean.Name → Lean.Name := id) :
     Lean.CoreM (Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) :=
   go 0 #[root] #[] #[] #[]
 where
@@ -587,6 +587,7 @@ where
     let decl ← Lean.Compiler.LCNF.normalizeFVarIds decl
     let env ← Lean.getEnv
     let number (g : Lean.Name) : StateM (Array Lean.Name × Array Lean.Name) Lean.Name := do
+      let g := alias g
       if (Lean.Compiler.LCNF.impureExt.getState env).contains g then
         if !(← get).1.contains g then modify fun s => (s.1.push g, s.2)
         return .num .anonymous ((← get).1.idxOf g)
@@ -601,6 +602,53 @@ where
 /-- Every function without code of its own here (of the toolchain or an import) that the code of `root` calls or
     makes a closure of, directly or through the declarations compiled with it. -/
 def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (← reachedCode root).2.2
+
+/-- Whether `copy` and what it reaches have the code of `f`, where a call of `f` itself is one of `copy`. The mark that a
+    function calls itself is not compared: `copy` calls `f`, and only the inliner reads it. -/
+def sameCode (f copy : Lean.Name) : Lean.CoreM Bool := do
+  let own (g : Lean.Name) := if f.isPrefixOf g then g.replacePrefix f copy else g
+  let has := (Lean.Compiler.LCNF.impureExt.getState (← Lean.getEnv)).contains
+  let alias (g : Lean.Name) := if has (own g) then own g else g
+  let code (r : Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) :=
+    (r.1.map ({ · with recursive := false }), r.2)
+  return code (← reachedCode f) == code (← reachedCode copy alias)
+
+/-- `code` without the steps that count references. -/
+private partial def withoutCounts (code : Lean.Compiler.LCNF.Code .impure) : Lean.Compiler.LCNF.Code .impure :=
+  match code with
+  | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => withoutCounts k
+  | .let d k => .let d (withoutCounts k)
+  | .jp (.mk x n ps ty body) k => .jp (.mk x n ps ty (withoutCounts body)) (withoutCounts k)
+  | .cases (.mk ty res x alts) => .cases (.mk ty res x (alts.map fun
+    | .ctorAlt info k _ => .ctorAlt info (withoutCounts k)
+    | .default k => .default (withoutCounts k)))
+  | .oset x i y k _ => .oset x i y (withoutCounts k)
+  | .uset x i y k _ => .uset x i y (withoutCounts k)
+  | .sset x i o y ty k _ => .sset x i o y ty (withoutCounts k)
+  | .setTag x i k _ => .setTag x i (withoutCounts k)
+  | .del x k _ => .del x (withoutCounts k)
+  | k => k
+
+/-- Compares the code of `f` with that of `copy`, and then each function compiled with `f` with the one that `copy` calls in the
+    same place. The answer is the pairs whose code differs in more than the names of such functions and the counting of
+    references; what these call is not compared any more. -/
+partial def differing (f copy : Lean.Name) : Lean.CoreM (Array (Lean.Name × Lean.Name)) := go 0 #[(f, copy)] #[]
+where
+  go (i : Nat) (pairs out : Array (Lean.Name × Lean.Name)) : Lean.CoreM (Array (Lean.Name × Lean.Name)) := do
+    let some (a, b) := pairs[i]? | return out
+    if a == b then return ← go (i + 1) pairs out
+    let read (n : Lean.Name) : Lean.CoreM ((Lean.Compiler.LCNF.DeclValue .impure × Lean.Expr × Array Lean.Expr) × Array Lean.Name) := do
+      let some d ← Lean.Compiler.LCNF.getLocalImpureDecl? n | throwError "no code for {n}"
+      let d ← Lean.Compiler.LCNF.normalizeFVarIds d
+      let (value, calls) := (d.value.mapCodeM (mapCallees (m := StateM (Array Lean.Name)) fun g => do modify (·.push g); return .anonymous)).run #[]
+      return ((value.mapCode withoutCounts, d.type, d.params.map (·.type)), calls)
+    let (x, calls) ← read a
+    let (y, calls') ← read b
+    let has := (Lean.Compiler.LCNF.impureExt.getState (← Lean.getEnv)).contains
+    let next := calls.zip calls'
+    if x == y && calls.size == calls'.size && next.all (fun (g, h) => g == h || (has g && has h)) then
+      go (i + 1) (next.foldl (fun ps p => if ps.contains p then ps else ps.push p) pairs) out
+    else go (i + 1) pairs (out.push (a, b))
 
 /-- The candidates for which stock's code follows the definition: compiled again in a fresh environment
     that imports the toolchain modules only, the definition gives the code stock C holds. A compiler pass,
@@ -798,11 +846,13 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
     falling back to `withElaboratedFile` when a candidate `.olean` is absent, stale, or fails before
     validation starts (`withIngestInput`). Both routes run `ingestValidatedForMode`; `strict` makes
-    every rejection throw (the CLI default). `inspect` sees what the source route ingested. -/
+    every rejection throw (the CLI default). `rework` sees what the source route ingested, and may give another
+    module, its fallbacks and C text for it. -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
-    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
+    (rework : LNIR0.Module → List (String × String) → String → Lean.CoreM (LNIR0.Module × List (String × String) × String) :=
+      fun m fbs c => pure (m, fbs, c)) :
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
@@ -822,7 +872,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         -- Zero-EmitC `--backend=lnir`: no `EmitC` stock C is generated at all (`stockC = ""`).
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
-        inspect rawMod initFallbacks cOut
+        let (rawMod, initFallbacks, cOut) ← rework rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands

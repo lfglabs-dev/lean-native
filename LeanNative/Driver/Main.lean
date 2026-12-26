@@ -2,6 +2,7 @@ import LeanNative
 import LeanNative.Driver.Telemetry
 import LeanNative.Driver.Par
 import LeanNative.Driver.KernelRoute
+import LeanNative.Driver.FreshResults
 
 namespace LeanNative.Driver
 
@@ -340,7 +341,8 @@ def buildLtoMode (rest : List String) (mode : BackendMode) : IO String := do
     stays. Before that no output is touched. -/
 def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
     (compiled : Option (String × ArtifactCache.DeclCacheStats)) (kernel : Option KernelRoute.Outcome)
-    (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none) : IO Unit := do
+    (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none)
+    (fresh : Option FreshResults.Outcome := none) : IO Unit := do
   let fromOlean? := parseFromOleanArg? rest
   let srcPath := (positionalInput? rest).getD ""
   let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
@@ -361,12 +363,15 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
     begin
     IO.FS.rename (exe ++ ".lnir.ll") (outBin ++ ".lnir.ll")
     IO.FS.rename exe outBin
-  let _ ← ArtifactCache.emitStage4Receipt targetDigest (KernelRoute.policyDigest policy kernel) recp
+  let _ ← ArtifactCache.emitStage4Receipt targetDigest (KernelRoute.policyDigest (FreshResults.policyDigest policy fresh) kernel) recp
     ((compiled.map (·.2)).getD {}) (findFlagVal rest "--receipt-out" "") (kernel := installed)
   let json ← Par.sequentialJson recp.toJson outBin parRefused
   let json := match kernel with
     | some (.ok _) => KernelRoute.receiptField json installed
     | some (.error why) => KernelRoute.receiptField json (KernelRoute.ordinary why)
+    | none => json
+  let json := match fresh with
+    | some r => KernelRoute.receiptField json (FreshResults.fields r) (field := "fresh_results")
     | none => json
   if !recPath.isEmpty then
     ArtifactCache.writeFileAtomic recPath (json ++ "\n")
@@ -398,7 +403,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--no-kernel]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--no-kernel] [--no-fresh-results]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -510,17 +515,26 @@ def runMain (args : List String) : IO UInt32 := do
       -- on success the replacement has written everything, and this process is done
       let tryKernel := mode == .hybrid && fromOlean?.isNone && parRefused.isNone && !enableDataflow &&
         !rest.contains KernelRoute.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
+      let tryFresh := mode == .hybrid && fromOlean?.isNone && parRefused.isNone && !enableDataflow &&
+        !rest.contains FreshResults.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
       let why ← IO.mkRef (none : Option String)
+      let fresh ← IO.mkRef (none : Option FreshResults.Outcome)
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
-            (enableDataflow := enableDataflow) (inspect := fun module fallbacks stockC => do
+            (enableDataflow := enableDataflow) (rework := fun module fallbacks stockC => do
               if tryKernel then
                 let state ← get
                 match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC } with
                 | .ok code => IO.Process.exit code.toUInt8
-                | .error reason => set state; why.set (some reason))
+                | .error reason => set state; why.set (some reason)
+              let program := (module, fallbacks, stockC)
+              unless tryFresh do return program
+              let hash := "h" ++ (ArtifactCache.blake3Str (← IO.FS.readFile srcPath)).take 16
+              let (program, report) ← FreshResults.rework hash program (ingestValidatedForMode srcPath mode (strict := true))
+              fresh.set (some report)
+              return program)
       let compiled ←
         if nativeMod.decls.isEmpty then pure none
         else
@@ -528,7 +542,7 @@ def runMain (args : List String) : IO UInt32 := do
           | some r => pure (some r)
           | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
       finishBuild rest start nativeMod recp stockC compiled ((← why.get).map .error)
-        (parRefused.map (·.1))
+        (parRefused.map (·.1)) (fresh := ← fresh.get)
       return 0
     | "optimize" :: rest =>
       let some srcPath := positionalInput? rest
