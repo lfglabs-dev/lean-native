@@ -2,6 +2,7 @@ import Entry.CpuWordProof
 import Entry.Example
 import Entry.Feature
 import Entry.Forms
+import Entry.JoinedWitness
 import Entry.Receipt
 import Entry.Sum
 import Entry.User
@@ -27,3 +28,8 @@ open Entry
 #print axioms five_base
 #print axioms machines_valid
 #print axioms large_refused
+#print axioms machine_entry
+#print axioms wrapper_on_machine
+#print axioms two_holds
+#print axioms five_joined
+#print axioms joined_met
