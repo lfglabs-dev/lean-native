@@ -117,6 +117,12 @@ def balanced (facts : Lean.Json) : Except String Bool := do
 
 #guard (balanced (OptFacts.render "M" (module []) (optimizeWith true everything).2 [] [])).toOption == some true
 
+/-- `f` calls a name that nothing provides, and `g`, which has to be native. -/
+def blocked := module [callee, decl "f" [word 0] (.call 1 u64 "nowhere" [0] (.call 2 u64 "g" [1] (.ret 2)))]
+#guard OptFacts.unresolved blocked ["g"] "f" == ["nowhere"]
+#guard OptFacts.unresolved { blocked with externSigs := [("nowhere", [u64], u64)] } ["g"] "f" == []
+#guard OptFacts.unresolved blocked [] "f" == ["nowhere", "g"]
+
 /-- Calls below the third level stay; the pass takes them when it runs again. -/
 def chain := (List.range 5).map fun i => decl s!"f{i}" [word 0] (.call 1 u64 s!"f{i + 1}" [0] (.ret 1))
 #guard onceMore (optimizeModuleCore (module (chain ++ [decl "f5" [word 0] (.ret 0)]))) |>.any fun (p, ds) =>
