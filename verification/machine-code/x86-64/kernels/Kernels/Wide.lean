@@ -314,16 +314,47 @@ def Target.of (space : AddressSpace) (m : Contents) (l : Nat) (bytes : List Byte
 
 variable {space : AddressSpace} {f : Footprint} {m m' : Contents} {l : Nat} {bytes old : List Byte}
 
-theorem Target.takes (apart : space.Apart) (held : PointsTo space f m .write l old)
+/-- The `n` bytes from `l` on are at places of their own. Nothing is said about other addresses. -/
+def Distinct (space : AddressSpace) (l n : Nat) : Prop :=
+  ∀ i j a, i < n → j < n → space.lookup .write (l + i) = some a → space.lookup .write (l + j) = some a → i = j
+
+theorem _root_.X86.User.AddressSpace.Apart.distinct {n : Nat} (apart : space.Apart) : Distinct space l n :=
+  fun i j a _ _ x y => by have := apart _ _ _ _ a x y; omega
+
+/-- A store puts byte `k` where address `l + k` leads. -/
+theorem store_at : ∀ {bytes : List Byte} {m : Contents} {l : Nat}, Mapped space .write l bytes.length →
+    Distinct space l bytes.length → ∀ k, k < bytes.length → ∀ a, space.lookup .write (l + k) = some a →
+    (space.store m l bytes).get a = bytes.getD k 0#8
+  | b :: bytes, m, l, mapped, own, k, lt, a, found => by
+    obtain ⟨c, here⟩ : ∃ c, space.lookup .write l = some c :=
+      Option.isSome_iff_exists.1 (mapped 0 (Nat.zero_lt_succ _))
+    have len : (b :: bytes).length = bytes.length + 1 := rfl
+    rw [len] at mapped own lt
+    rw [AddressSpace.store_cons here]
+    cases k with
+    | zero =>
+      cases here.symm.trans found
+      rw [AddressSpace.store, Contents.get_write, written_outside]
+      · exact (m.get_set' a a b).trans (if_pos rfl)
+      · intro inside
+        have ⟨j, within, again⟩ := AddressSpace.mem_loc (mem_of_zip inside)
+        rw [Nat.add_assoc] at again
+        have := own _ _ _ (Nat.zero_lt_succ _) (by omega) here again
+        omega
+    | succ k =>
+      have next : ∀ j, l + 1 + j = l + (j + 1) := fun j => by omega
+      refine store_at (fun j h => by rw [next]; exact mapped _ (by omega)) (fun i j a hi hj x y => ?_) k
+        (by omega) a (by rw [next]; exact found)
+      rw [next] at x y
+      have := own _ _ a (by omega) (by omega) x y
+      omega
+
+theorem Target.takes (own : Distinct space l bytes.length) (held : PointsTo space f m .write l old)
     (size : bytes.length = old.length) : (Target.of space m l bytes).Takes space l bytes := by
   intro k lt a found
-  have stored := held.store held apart (Nat.le_of_eq size)
-  have ⟨a', found', value, _⟩ := stored.byte k bytes[k] (by
-    rw [List.getElem?_append_left lt, List.getElem?_eq_getElem lt])
-  cases found.symm.trans found'
-  refine ⟨?_, value.trans (by simp [List.getD_eq_getElem?_getD, lt])⟩
   have mapped := PointsTo.mapped held
   rw [← size] at mapped
+  refine ⟨?_, store_at mapped own k lt a found⟩
   rw [← mapped.getElem? lt] at found
   exact List.mem_of_getElem? found
 
