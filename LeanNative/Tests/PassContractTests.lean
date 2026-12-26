@@ -37,7 +37,8 @@ example : ¬ PassContract (fun _ _ _ _ => False)
   perceus_not_contract_of_heapAlias _ _ _ trivial
 
 -- Application 2 & 3: `optimizeModule` composed with `DagLand.landDagModule` on a cone where
--- `DagLand.produce` simplifies `x ⊙ ((y & 63) & 63) ⟶ x ⊙ (y & 63)` after `optimizeModule`.
+-- `optimizeModule` (`WordPeephole`) simplifies `x + 0 ⟶ copy x` AND `DagLand.produce`
+-- subsequently eliminates the shift-amount low-mask `z << (y & 63) ⟶ z << y` (`shift_mask_elim`).
 private def shiftMaskCone : Module :=
   { moduleName := "shiftMaskCone"
     decls := [{
@@ -45,15 +46,23 @@ private def shiftMaskCone : Module :=
       params := [{ id := 0, ty := .scalar .i64 }, { id := 1, ty := .scalar .i64 }]
       retTy := .scalar .i64
       body :=
-        .letLit 2 (.scalar .i64) (.word .i64 63#64)
-          (.letOp 3 (.scalar .i64) (.band .i64) [1, 2]
-            (.letOp 4 (.scalar .i64) (.shl .i64) [0, 3] (.ret 4))) }] }
+        .letLit 2 (.scalar .i64) (.word .i64 0#64)
+          (.letOp 3 (.scalar .i64) (.add .i64) [0, 2]
+            (.letLit 4 (.scalar .i64) (.word .i64 63#64)
+              (.letOp 5 (.scalar .i64) (.band .i64) [1, 4]
+                (.letOp 6 (.scalar .i64) (.shl .i64) [3, 5] (.ret 6))))) }] }
 
--- Both `optimizeModule` (perceus/peephole cone) and `DagLand.landDagModule` fire cleanly.
+-- Both `optimizeModule` (`shiftMaskCone → m1`) and `DagLand.landDagModule` (`m1 → m2`) fire strictly.
 #guard
   let m1 := (optimizeModule shiftMaskCone).1
   let m2 := DagLand.landDagModule DagLand.produce [] true m1
-  !Decl.exactEq m1.decls.head! m2.decls.head!
+  !Decl.exactEq shiftMaskCone.decls.head! m1.decls.head! &&
+    !Decl.exactEq m1.decls.head! m2.decls.head!
+
+-- Clause independence of `PostWF`: a refining identity pass still fails an unsatisfied `PostWF`.
+example : ¬ PassContract (fun _ _ _ _ => False) (fun _ _ _ _ _ => True)
+    (fun m => m = shiftMaskCone) (fun _ => False) (fun m => m) :=
+  fun hc => (hc shiftMaskCone rfl).1
 
 example : ModRefines model'
     (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧
