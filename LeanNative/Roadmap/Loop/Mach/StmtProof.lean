@@ -287,15 +287,39 @@ theorem sound_store (w : IntWidth) (off : Exp .i64) (e : Exp w) (h : expSup off 
 
 /-! ## Vectors -/
 
+/-- `vinto` leaves the vector in `r`; besides that only temporaries change. -/
+theorem vinto_runs (r : VR) (is : List VInstr) (v : VR) (s : VSt W) (h : ∀ i ∈ is, VPure 0 i) :
+    ∃ u, VTmp 0 s u ∧ Runs rd wr (block (vinto W r is v)) s { u with v := upd u.v r ((execL s is).v v) } := by
+  have copy : ∃ u, VTmp 0 s u ∧ Runs rd wr (block (is ++ [.vset r (.mov v)])) s { u with v := upd u.v r ((execL s is).v v) } :=
+    ⟨_, vpure_tmp is s h, runs_append (vpure_runs _ s h) (runs_one trivial)⟩
+  unfold vinto
+  split
+  · rename_i e hl
+    split
+    · obtain ⟨hd, rfl⟩ : ∃ hd, is = hd ++ [.vset (.vtmp 0) e] := List.getLast?_eq_some_iff.1 hl
+      have hp : ∀ i ∈ hd, VPure 0 i := fun i hi => h i (by simp [hi])
+      have ho : e.Ok rd wr (execL s hd) := by
+        cases h (.vset (.vtmp 0) e) (by simp) with
+        | word h => cases h
+        | vec _ hr => exact hr _ _ _
+      refine ⟨_, vpure_tmp hd s hp, ?_⟩
+      have hv : (execL s (hd ++ [.vset (.vtmp 0) e])).v (.vtmp 0) = e.eval (execL s hd) := by
+        simp only [execL_append, execL, Instr.exec, upd_same]
+      rw [hv, List.dropLast_concat]
+      exact runs_append (vpure_runs _ s hp) (runs_one ho)
+    · exact copy
+  · exact copy
+
 theorem sound_vset (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (h : vexpSup W e = true) :
     Sound W rd wr inp (.vset n w x e) := by
   intro lv l _ s t hr hm _
   have g := compVExp_spec lv s.vars e h 0 t hr
-  refine ⟨_, runs_append (vpure_runs _ t g.pure) (runs_one trivial), ?_, ?_, ?_⟩
+  obtain ⟨u, ht, hu⟩ := vinto_runs (rd := rd) (wr := wr) (.vec n w x) _ (compVExp W lv e 0).2 t g.pure
+  refine ⟨_, hu, ?_, ?_, ?_⟩
   · show Rel lv (s.vars.set (.vec n w, x) (e.eval s.vars)) _
-    simpa only [Instr.exec, VRhs.eval, g.val] using (hr.vtmp g.tmp).vset n w x (e.eval s.vars)
-  · exact (hm.keep g.tmp.m (Keep.vtmp (lv := lv) (l := l) g.tmp)).keep (lv := lv) (l := l) rfl fun _ _ => rfl
-  · exact (Keep.vtmp g.tmp).trans fun _ _ => rfl
+    simpa only [g.val] using (hr.vtmp ht).vset n w x (e.eval s.vars)
+  · exact (hm.keep ht.m (Keep.vtmp (lv := lv) (l := l) ht)).keep (lv := lv) (l := l) rfl fun _ _ => rfl
+  · exact (Keep.vtmp ht).trans fun _ _ => rfl
 
 theorem sound_lane (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (i : Nat) (h1 : wide W n w = true)
     (hi : i < n) (h : vexpSup W e = true) : Sound W rd wr inp (.lane n w x e i) := by
