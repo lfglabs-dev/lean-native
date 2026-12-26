@@ -70,7 +70,7 @@ Such a loop is also refused if its compiled code calls anything but `ThreadRules
 
 Start values other than 0, other reductions than addition, other loops than those above and the folds of [P2](P2_PARALLEL_FOLDS.md), more than one loop per module,
 workers that allocate, count references, or write shared memory, targets other than x86-64 Linux with glibc, any claim of speed for polynomial
-terms: clang turns such sums into a formula at `-O1` and above.
+terms: clang turned the sums of squares and of cubes that we measured into a formula. It keeps the loop for other terms, such as `x¹⁶`.
 
 **Run:** `python3 verification/demo_par_sum_squares.py --driver .lake/build/bin/lean-native` (eleven tests, needs
 user namespaces, `nm`, `objdump`). Input 4,194,304 gives 6,148,905,895,144,194,048 for every W.
