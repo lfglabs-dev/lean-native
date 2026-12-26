@@ -6,6 +6,8 @@ namespace LeanNative.Loop.Mach
 
 open LeanNative.Backend.TargetIR
 
+variable {W : Nat}
+
 /-! ## Bytes -/
 
 /-- The bytes of `b` are in memory at `p`. -/
@@ -56,7 +58,7 @@ theorem Holds.write (n : Nat) : ∀ {m : FlatMem} {p : BitVec 64} {b : ByteArray
 /-! ## The relation -/
 
 /-- Inputs and output buffer in memory. An input may lie anywhere outside the writable part. -/
-structure MemSim (rd wr : BitVec 64 → Prop) (inp : Nat → ByteArray) (bufs : Bufs) (t : VSt) : Prop where
+structure MemSim (rd wr : BitVec 64 → Prop) (inp : Nat → ByteArray) (bufs : Bufs) (t : VSt W) : Prop where
   bytes : ∀ j, Holds t.m (t.x (.inp j)) (inp j)
   readable : ∀ j, Span (fun a => rd a ∧ ¬ wr a) (t.x (.inp j)) (inp j).size
   out : Holds t.m (t.x .out) (bufs.get 0)
@@ -70,18 +72,18 @@ inductive Own (lv : Lv) (l : Nat) : VR → Prop where
   | var {l' : Nat} (w : IntWidth) (i : Nat) (h : l < l') : Own lv l (.var l' w i)
   | ctl {l' : Nat} (k : Nat) (h : l < l') : Own lv l (.ctl l' k)
 
-def Keep (lv : Lv) (l : Nat) (t t' : VSt) : Prop := ∀ r, ¬ Own lv l r → t'.x r = t.x r
+def Keep (lv : Lv) (l : Nat) (t t' : VSt W) : Prop := ∀ r, ¬ Own lv l r → t'.x r = t.x r
 
-theorem Keep.trans {lv : Lv} {l : Nat} {t t' t'' : VSt} (h : Keep lv l t t') (h' : Keep lv l t' t'') :
+theorem Keep.trans {lv : Lv} {l : Nat} {t t' t'' : VSt W} (h : Keep lv l t t') (h' : Keep lv l t' t'') :
     Keep lv l t t'' := fun r hr => (h' r hr).trans (h r hr)
 
-theorem Keep.tmp {lv : Lv} {l n : Nat} {t t' : VSt} (h : Tmp n t t') : Keep lv l t t' :=
+theorem Keep.tmp {lv : Lv} {l n : Nat} {t t' : VSt W} (h : Tmp n t t') : Keep lv l t t' :=
   fun r hr => h.x r fun k _ e => hr (e ▸ .tmp k)
 
-theorem Keep.vtmp {lv : Lv} {l k : Nat} {t t' : VSt} (h : VTmp k t t') : Keep lv l t t' :=
+theorem Keep.vtmp {lv : Lv} {l k : Nat} {t t' : VSt W} (h : VTmp k t t') : Keep lv l t t' :=
   fun r hr => h.x r fun j e => hr (e ▸ .tmp j)
 
-theorem Keep.set {lv : Lv} {l : Nat} {r : VR} (h : Own lv l r) (t : VSt) (v : BitVec 64) :
+theorem Keep.set {lv : Lv} {l : Nat} {r : VR} (h : Own lv l r) (t : VSt W) (v : BitVec 64) :
     Keep lv l t { t with x := upd t.x r v } := fun _ hr => upd_ne _ _ fun e => hr (e ▸ h)
 
 theorem not_own_inp (lv : Lv) (l j : Nat) : ¬ Own lv l (.inp j) := by
@@ -92,13 +94,13 @@ theorem not_own_out (lv : Lv) (l : Nat) : ¬ Own lv l .out := by
 
 variable {rd wr : BitVec 64 → Prop} {inp : Nat → ByteArray}
 
-theorem MemSim.regs {bufs : Bufs} {t t' : VSt} (h : MemSim rd wr inp bufs t) (hm : t'.m = t.m)
+theorem MemSim.regs {bufs : Bufs} {t t' : VSt W} (h : MemSim rd wr inp bufs t) (hm : t'.m = t.m)
     (hi : ∀ j, t'.x (.inp j) = t.x (.inp j)) (ho : t'.x .out = t.x .out) :
     MemSim rd wr inp bufs t' :=
   ⟨fun j => by rw [hm, hi]; exact h.bytes j, fun j => by rw [hi]; exact h.readable j,
     by rw [hm, ho]; exact h.out, by rw [ho]; exact h.outWr, h.outSize⟩
 
-theorem MemSim.keep {bufs : Bufs} {t t' : VSt} {lv : Lv} {l : Nat} (h : MemSim rd wr inp bufs t)
+theorem MemSim.keep {bufs : Bufs} {t t' : VSt W} {lv : Lv} {l : Nat} (h : MemSim rd wr inp bufs t)
     (hm : t'.m = t.m) (hk : Keep lv l t t') : MemSim rd wr inp bufs t' :=
   h.regs hm (fun j => hk _ (not_own_inp lv l j)) (hk _ (not_own_out lv l))
 
@@ -106,7 +108,7 @@ theorem nm_inj {lv : Lv} {w w' : IntWidth} {i i' : Nat} (h : nm lv w i = nm lv w
     w = w' ∧ i = i' := by
   simp only [nm, VR.var.injEq] at h; exact h.2
 
-theorem Rel.set {lv : Lv} {env : Env} {t : VSt} (h : Rel lv env t) (w : IntWidth) (x : Nat)
+theorem Rel.set {lv : Lv} {env : Env} {t : VSt W} (h : Rel lv env t) (w : IntWidth) (x : Nat)
     (v : BitVec w.bits) :
     Rel lv (env.set (.int w, x) v) { t with x := upd t.x (nm lv w x) (v.setWidth 64) } := by
   refine ⟨fun w' i hw => ?_, fun n w' i => (h.v n w' i).trans
@@ -122,7 +124,7 @@ theorem Rel.set {lv : Lv} {env : Env} {t : VSt} (h : Rel lv env t) (w : IntWidth
     rw [h.x w' i hw]
     exact congrArg (BitVec.setWidth 64) (Env.get_set_ne env (v := (.int w, x)) v h2).symm
 
-theorem Rel.vset {lv : Lv} {env : Env} {t : VSt} (h : Rel lv env t) (n : Nat) (w : IntWidth) (x : Nat)
+theorem Rel.vset {lv : Lv} {env : Env} {t : VSt W} (h : Rel lv env t) (n : Nat) (w : IntWidth) (x : Nat)
     (v : Vector (BitVec w.bits) n) :
     Rel lv (env.set (.vec n w, x) v) { t with v := upd t.v (.vec n w x) (rep v) } := by
   refine ⟨fun w' i hw => (h.x w' i hw).trans
@@ -138,20 +140,20 @@ theorem Rel.vset {lv : Lv} {env : Env} {t : VSt} (h : Rel lv env t) (n : Nat) (w
     exact (h.v n' w' i).trans (congrArg rep (Env.get_set_ne env (v := (.vec n w, x)) v h2).symm)
 
 /-- What is proved of a statement and its code. -/
-def Sound (rd wr : BitVec 64 → Prop) (inp : Nat → ByteArray) (c : Stmt) : Prop :=
-  ∀ (lv : Lv) (l : Nat), (∀ i, lv i ≤ l) → ∀ (s : St) (t : VSt), Rel lv s.vars t →
+def Sound (W : Nat) (rd wr : BitVec 64 → Prop) (inp : Nat → ByteArray) (c : Stmt) : Prop :=
+  ∀ (lv : Lv) (l : Nat), (∀ i, lv i ≤ l) → ∀ (s : St) (t : VSt W), Rel lv s.vars t →
     MemSim rd wr inp s.bufs t → (c.exec inp s).ok = true →
-      ∃ t', Runs rd wr (compStmt lv l c) t t' ∧ Rel lv (c.exec inp s).vars t' ∧
+      ∃ t', Runs rd wr (compStmt W lv l c) t t' ∧ Rel lv (c.exec inp s).vars t' ∧
         MemSim rd wr inp (c.exec inp s).bufs t' ∧ Keep lv l t t'
 
-theorem runs_append {is js : List VInstr} {s t u : VSt} (h : Runs rd wr (block is) s t)
+theorem runs_append {is js : List VInstr} {s t u : VSt W} (h : Runs rd wr (block is) s t)
     (h' : Runs rd wr (block js) t u) : Runs rd wr (block (is ++ js)) s u := Runs.block is js _ _ _ h h'
 
-theorem runs_one {i : VInstr} {s : VSt} (h : i.Ok rd wr s) : Runs rd wr (block [i]) s (i.exec s) :=
+theorem runs_one {i : VInstr} {s : VSt W} (h : i.Ok rd wr s) : Runs rd wr (block [i]) s (i.exec s) :=
   .seq (.ins h) .skip
 
 theorem sound_set (w : IntWidth) (x : Nat) (e : Exp w) (h : expSup e = true) :
-    Sound rd wr inp (.set w x e) := by
+    Sound W rd wr inp (.set w x e) := by
   intro lv l _ s t hr hm _
   obtain ⟨g, _⟩ := compExp_spec lv s.vars e h 0 t hr
   have ht := g.tmp
@@ -177,7 +179,7 @@ theorem off_eval {o : BitVec IntWidth.i64.bits} {x : BitVec 64} (h : x = o.setWi
     x = BitVec.ofNat 64 o.toNat := by
   rw [h]; apply BitVec.eq_of_toNat_eq; simp
 
-theorem MemSim.src {s : St} {t : VSt} (h : MemSim rd wr inp s.bufs t) {src : Src} (hs : srcSup src = true) :
+theorem MemSim.src {s : St} {t : VSt W} (h : MemSim rd wr inp s.bufs t) {src : Src} (hs : srcSup src = true) :
     Holds t.m (t.x (ptr src)) (src.get inp s) ∧
       Span (fun a => rd a ∨ wr a) (t.x (ptr src)) (src.get inp s).size := by
   cases src with
@@ -188,7 +190,7 @@ theorem MemSim.src {s : St} {t : VSt} (h : MemSim rd wr inp s.bufs t) {src : Src
 
 theorem sound_load (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i64) (h1 : w ≠ .i1)
     (hf : w.bits ≤ 64) (hs : srcSup src = true) (h : expSup off = true) :
-    Sound rd wr inp (.load w x src off) := by
+    Sound W rd wr inp (.load w x src off) := by
   intro lv l _ s t hr hm hok
   obtain ⟨g, _⟩ := compOpd_spec lv s.vars off h 0 t hr
   have ht := g.tmp
@@ -199,7 +201,7 @@ theorem sound_load (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i64) (h1 : w
   have key := hm'.src hs
   have hv : (Rhs.load w (ptr src) (compOpd lv off 0).2).eval (execL t (compOpd lv off 0).1) =
       (BitVec.ofNat w.bits (readLE (src.get inp s) (off.eval s.vars).toNat w.byteSize)).setWidth 64 := by
-    simp only [Rhs.eval]
+    simp only [Rhs.eval, Off.eval]
     rw [he, key.1.read _ _ hin]
     have h2 := readLE_lt (src.get inp s) w.byteSize (off.eval s.vars).toNat
     rw [← bytes_bits h1] at h2
@@ -208,7 +210,7 @@ theorem sound_load (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i64) (h1 : w
       Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le h2 (Nat.pow_le_pow_right (by omega) hf))]
   have hw := (hr.tmp ht).set w x
     (BitVec.ofNat w.bits (readLE (src.get inp s) (off.eval s.vars).toNat w.byteSize))
-  have hc : compStmt lv l (.load w x src off) = block ((compOpd lv off 0).1 ++
+  have hc : compStmt W lv l (.load w x src off) = block ((compOpd lv off 0).1 ++
       [.set (nm lv w x) (.load w (ptr src) (compOpd lv off 0).2)]) := rfl
   rw [hc]
   refine ⟨_, runs_append (pure_runs _ t g.pure) (runs_one ?_), ?_, ?_, ?_⟩
@@ -220,7 +222,7 @@ theorem sound_load (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i64) (h1 : w
   · exact hm'.keep rfl (Keep.set (l := l) (.cur w x) _ _)
   · exact (Keep.tmp ht).trans (Keep.set (.cur w x) _ _)
 
-theorem MemSim.store {bufs : Bufs} {t : VSt} (h : MemSim rd wr inp bufs t) {o n : Nat} (v : Nat)
+theorem MemSim.store {bufs : Bufs} {t : VSt W} (h : MemSim rd wr inp bufs t) {o n : Nat} (v : Nat)
     (hn : 0 < n) (ho : o + n ≤ (bufs.get 0).size) :
     MemSim rd wr inp (bufs.modify 0 fun a => writeLE a o n v)
       { t with m := wrN t.m (t.x .out + BitVec.ofNat 64 o) n v } := by
@@ -234,7 +236,7 @@ theorem MemSim.store {bufs : Bufs} {t : VSt} (h : MemSim rd wr inp bufs t) {o n 
   · rw [hg, size_writeLE]; exact h.outSize
 
 theorem sound_store (w : IntWidth) (off : Exp .i64) (e : Exp w) (h : expSup off = true)
-    (h' : expSup e = true) : Sound rd wr inp (.store w 0 off e) := by
+    (h' : expSup e = true) : Sound W rd wr inp (.store w 0 off e) := by
   intro lv l _ s t hr hm hok
   obtain ⟨g, lo⟩ := compOpd_spec lv s.vars off h 0 t hr
   obtain ⟨g', _⟩ := compOpd_spec lv s.vars e h' 1 _ (hr.tmp g.tmp)
@@ -248,25 +250,25 @@ theorem sound_store (w : IntWidth) (off : Exp .i64) (e : Exp w) (h : expSup off 
       simp only [Stmt.exec, hin, ite_true]
     have hst := hm'.store (e.eval s.vars).toNat (by cases w <;> decide) hin
     rw [hx]
-    have hc : compStmt lv l (.store w 0 off e) = block (((compOpd lv off 0).1 ++ (compOpd lv e 1).1) ++
+    have hc : compStmt W lv l (.store w 0 off e) = block (((compOpd lv off 0).1 ++ (compOpd lv e 1).1) ++
         [.store w .out (compOpd lv off 0).2 (compOpd lv e 1).2]) := by
       rw [List.append_assoc]; rfl
     rw [hc]
     have hi : Instr.Ok rd wr (execL t ((compOpd lv off 0).1 ++ (compOpd lv e 1).1))
         (.store w .out (compOpd lv off 0).2 (compOpd lv e 1).2) := by
-      simp only [Instr.Ok]
+      simp only [Instr.Ok, Off.eval]
       rw [he]
       exact hm'.outWr.sub (fun _ h => h) hin
     refine ⟨_, runs_append (pure_runs _ t hp) (runs_one hi), ?_⟩
-    simp only [Instr.exec]
+    simp only [Instr.exec, Off.eval]
     rw [he, ee, zext_toNat (expSup_fits e h')]
     exact ⟨⟨(hr.tmp ht).x, (hr.tmp ht).v⟩, hst, fun r hr => Keep.tmp (lv := lv) ht r hr⟩
   · simp only [Stmt.exec, hin, ite_false, St.need, Bool.and_false, Bool.false_eq_true] at hok
 
 /-! ## Vectors -/
 
-theorem sound_vset (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (h : vexpSup e = true) :
-    Sound rd wr inp (.vset n w x e) := by
+theorem sound_vset (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (h : vexpSup W e = true) :
+    Sound W rd wr inp (.vset n w x e) := by
   intro lv l _ s t hr hm _
   have g := compVExp_spec lv s.vars e h 0 t hr
   refine ⟨_, runs_append (vpure_runs _ t g.pure) (runs_one trivial), ?_, ?_, ?_⟩
@@ -275,23 +277,26 @@ theorem sound_vset (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (h : vexpSu
   · exact (hm.keep g.tmp.m (Keep.vtmp (lv := lv) (l := l) g.tmp)).keep (lv := lv) (l := l) rfl fun _ _ => rfl
   · exact (Keep.vtmp g.tmp).trans fun _ _ => rfl
 
-theorem sound_lane (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (i : Nat) (h1 : wide n w = true)
-    (hi : i < n) (h : vexpSup e = true) : Sound rd wr inp (.lane n w x e i) := by
+theorem sound_lane (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (i : Nat) (h1 : wide W n w = true)
+    (hi : i < n) (h : vexpSup W e = true) : Sound W rd wr inp (.lane n w x e i) := by
   intro lv l _ s t hr hm _
   have g := compVExp_spec lv s.vars e h 0 t hr
-  have hv : (Rhs.lane (128 / n) i (compVExp lv e 0).2).eval (execL t (compVExp lv e 0).1) =
+  have hv : (Rhs.lane (W / n) i (compVExp W lv e 0).2).eval (execL t (compVExp W lv e 0).1) =
       ((e.eval s.vars).toArray.getD i 0).setWidth 64 := by
     simp only [Rhs.eval, g.val]
     rw [rep, laneAt_vec _ (lane_fits (shape_lanes (vexpSup_shape e h)) hi)]
-    rcases wide_cases h1 with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact congrArg _ (BitVec.signExtend_eq _)
+    have hk := wide_width h1
+    generalize W / n = k at hk
+    subst hk
+    exact congrArg _ (BitVec.signExtend_eq _)
   refine ⟨_, runs_append (vpure_runs _ t g.pure) (runs_one trivial), ?_, ?_, ?_⟩
   · show Rel lv (s.vars.set (.int w, x) _) _
     simpa only [Instr.exec, hv] using (hr.vtmp g.tmp).set w x ((e.eval s.vars).toArray.getD i 0)
   · exact (hm.keep g.tmp.m (Keep.vtmp (lv := lv) (l := l) g.tmp)).keep rfl (Keep.set (l := l) (.cur w x) _ _)
   · exact (Keep.vtmp g.tmp).trans (Keep.set (.cur w x) _ _)
 
-theorem sound_vload (n : Nat) (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i64) (h1 : wide n w = true)
-    (hs : srcSup src = true) (h : expSup off = true) : Sound rd wr inp (.vload n w x src off) := by
+theorem sound_vload (n : Nat) (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i64) (h1 : wide W n w = true)
+    (hs : srcSup src = true) (h : expSup off = true) : Sound W rd wr inp (.vload n w x src off) := by
   intro lv l _ s t hr hm hok
   obtain ⟨g, _⟩ := compOpd_spec lv s.vars off h 0 t hr
   have ht := g.tmp
@@ -304,9 +309,9 @@ theorem sound_vload (n : Nat) (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i
   have hv : (VRhs.load (ptr src) (compOpd lv off 0).2).eval (execL t (compOpd lv off 0).1) =
       rep (Vector.ofFn fun i : Fin n => BitVec.ofNat w.bits
         (readLE (src.get inp s) ((off.eval s.vars).toNat + i * w.byteSize) w.byteSize)) := by
-    simp only [VRhs.eval]
+    simp only [VRhs.eval, Off.eval]
     rw [he, key.1.read _ _ hin, load_rep h1]
-  have hc : compStmt lv l (.vload n w x src off) = block ((compOpd lv off 0).1 ++
+  have hc : compStmt W lv l (.vload n w x src off) = block ((compOpd lv off 0).1 ++
       [.vset (.vec n w x) (.load (ptr src) (compOpd lv off 0).2)]) := rfl
   rw [hc]
   refine ⟨_, runs_append (pure_runs _ t g.pure) (runs_one ?_), ?_, ?_, ?_⟩
@@ -318,8 +323,8 @@ theorem sound_vload (n : Nat) (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i
   · exact hm'.keep (lv := lv) (l := l) rfl fun _ _ => rfl
   · exact (Keep.tmp ht).trans fun _ _ => rfl
 
-theorem sound_vstore (n : Nat) (w : IntWidth) (off : Exp .i64) (e : VExp n w) (h1 : wide n w = true)
-    (h : expSup off = true) (h' : vexpSup e = true) : Sound rd wr inp (.vstore n w 0 off e) := by
+theorem sound_vstore (n : Nat) (w : IntWidth) (off : Exp .i64) (e : VExp n w) (h1 : wide W n w = true)
+    (h : expSup off = true) (h' : vexpSup W e = true) : Sound W rd wr inp (.vstore n w 0 off e) := by
   intro lv l _ s t hr hm hok
   have g' := compVExp_spec lv s.vars e h' 0 t hr
   obtain ⟨g, _⟩ := compOpd_spec lv s.vars off h 0 _ (hr.vtmp g'.tmp)
@@ -327,32 +332,36 @@ theorem sound_vstore (n : Nat) (w : IntWidth) (off : Exp .i64) (e : VExp n w) (h
   have hm' := hm.keep (g.tmp.m.trans g'.tmp.m) hk
   have hr' := (hr.vtmp g'.tmp).tmp g.tmp
   have he := off_eval g.val
-  have hv := (congrFun g.tmp.v (compVExp lv e 0).2).trans g'.val
+  have hv := (congrFun g.tmp.v (compVExp W lv e 0).2).trans g'.val
   by_cases hin : (decide ((off.eval s.vars).toNat + n * w.byteSize ≤ (s.bufs.get 0).size) && laneOk n w) = true
   · have hx : (Stmt.vstore n w 0 off e).exec inp s = { s with
-        bufs := s.bufs.modify 0 fun a => writeLE a (off.eval s.vars).toNat 16 (rep (e.eval s.vars)).toNat } := by
+        bufs := s.bufs.modify 0 fun a => writeLE a (off.eval s.vars).toNat (W / 8)
+          (rep (e.eval s.vars) : BitVec W).toNat } := by
       simp only [Stmt.exec, hin, ite_true, store_rep h1]
     simp only [Bool.and_eq_true, decide_eq_true_eq, wide_size h1] at hin
-    have hc : compStmt lv l (.vstore n w 0 off e) = block ((compVExp lv e 0).1 ++ ((compOpd lv off 0).1 ++
-        [.vstore .out (compOpd lv off 0).2 (compVExp lv e 0).2])) := rfl
+    have hc : compStmt W lv l (.vstore n w 0 off e) = block ((compVExp W lv e 0).1 ++ ((compOpd lv off 0).1 ++
+        [.vstore .out (compOpd lv off 0).2 (compVExp W lv e 0).2])) := rfl
     rw [hx, hc]
     refine ⟨_, runs_append (vpure_runs _ t g'.pure) (runs_append (pure_runs _ _ g.pure) (runs_one ?_)), ?_⟩
-    · simp only [Instr.Ok]
+    · simp only [Instr.Ok, Off.eval]
       rw [he]
       exact hm'.outWr.sub (fun _ h => h) hin.1
-    · simp only [Instr.exec]
+    · simp only [Instr.exec, Off.eval]
       rw [he, hv]
-      exact ⟨⟨hr'.x, hr'.v⟩, hm'.store _ (by decide) hin.1, hk⟩
+      exact ⟨⟨hr'.x, hr'.v⟩, hm'.store _ (by
+        have h2 := lane_bits (shape_lanes (wide_shape h1))
+        have h3 := Nat.div_le_self W n
+        omega) hin.1, hk⟩
   · simp only [Stmt.exec, hin, St.need, Bool.and_false, Bool.false_eq_true, ite_false] at hok
 
 /-! ## Loops -/
 
 theorem sound_while (fuel : Exp .i64) (c : Exp .i1) (body : Stmt) (h : expSup c = true)
-    (ih : Sound rd wr inp body) : Sound rd wr inp (.while_ fuel c body) := by
+    (ih : Sound W rd wr inp body) : Sound W rd wr inp (.while_ fuel c body) := by
   intro lv l hl s t hr hm hok
-  have key : ∀ n (s : St) (t : VSt), Rel lv s.vars t → MemSim rd wr inp s.bufs t →
+  have key : ∀ n (s : St) (t : VSt W), Rel lv s.vars t → MemSim rd wr inp s.bufs t →
       (whileLoop (fun t => truth (c.eval t.vars)) (body.exec inp) n s).ok = true →
-      ∃ t', Runs rd wr (compStmt lv l (.while_ fuel c body)) t t' ∧
+      ∃ t', Runs rd wr (compStmt W lv l (.while_ fuel c body)) t t' ∧
         Rel lv (whileLoop (fun t => truth (c.eval t.vars)) (body.exec inp) n s).vars t' ∧
         MemSim rd wr inp (whileLoop (fun t => truth (c.eval t.vars)) (body.exec inp) n s).bufs t' ∧
         Keep lv l t t' := by
@@ -384,13 +393,13 @@ theorem sound_while (fuel : Exp .i64) (c : Exp .i1) (body : Stmt) (h : expSup c 
           Keep.tmp g.tmp⟩
   exact key _ s t hr hm hok
 
-theorem hold_spec (l k : Nat) (v : Val) (t : VSt) : ∃ t' : VSt,
+theorem hold_spec (l k : Nat) (v : Val) (t : VSt W) : ∃ t' : VSt W,
     Runs rd wr (block (hold (.ctl l k) v).1) t t' ∧ t'.m = t.m ∧ t'.v = t.v ∧
       (∀ r, r ≠ .ctl l k → t'.x r = t.x r) ∧
-      ∀ u : VSt, u.x (.ctl l k) = t'.x (.ctl l k) → (hold (.ctl l k) v).2.eval u = v.num t := by
-  have one : ∀ v : Val, ∃ t' : VSt, Runs rd wr (block [.set (.ctl l k) v.rhs]) t t' ∧ t'.m = t.m ∧ t'.v = t.v ∧
+      ∀ u : VSt W, u.x (.ctl l k) = t'.x (.ctl l k) → (hold (.ctl l k) v).2.eval u = v.num t := by
+  have one : ∀ v : Val, ∃ t' : VSt W, Runs rd wr (block [.set (.ctl l k) v.rhs]) t t' ∧ t'.m = t.m ∧ t'.v = t.v ∧
       (∀ r, r ≠ .ctl l k → t'.x r = t.x r) ∧
-      ∀ u : VSt, u.x (.ctl l k) = t'.x (.ctl l k) → (Opd.reg (VR.ctl l k)).eval u = v.num t :=
+      ∀ u : VSt W, u.x (.ctl l k) = t'.x (.ctl l k) → (Opd.reg (VR.ctl l k)).eval u = v.num t :=
     fun v => ⟨_, runs_one (Val.rhs_ok _ _), rfl, rfl, fun r hr => upd_ne _ _ hr, fun u hu => by
       rw [Opd.eval_reg, hu]; simp only [Instr.exec, upd_same, Val.rhs_eval]⟩
   cases v with
@@ -448,30 +457,30 @@ theorem var_ne {w : IntWidth} {j x : Nat} (h : ¬ (w = .i64 ∧ j = x)) :
 
 /-- The state at the test of a `for_`, with the counter at `i`. -/
 structure ForInv (rd wr : BitVec 64 → Prop) (inp : Nat → ByteArray) (lv : Lv) (l x : Nat)
-    (h d : VOpd) (H D : BitVec 64) (i : Nat) (s : St) (t : VSt) : Prop where
+    (h d : VOpd) (H D : BitVec 64) (i : Nat) (s : St) (t : VSt W) : Prop where
   rel : ∀ w j, w.bits ≤ 64 → ¬ (w = .i64 ∧ j = x) →
     t.x (nm lv w j) = (s.vars.get (.int w, j)).setWidth 64
   vec : ∀ n w j, t.v (.vec n w j) = rep (s.vars.get (.vec n w, j))
   mem : MemSim rd wr inp s.bufs t
   count : t.x (.ctl (l + 1) 0) = BitVec.ofNat 64 i
-  bound : ∀ u : VSt, u.x (.ctl (l + 1) 1) = t.x (.ctl (l + 1) 1) → h.eval u = H
-  step : ∀ u : VSt, u.x (.ctl (l + 1) 2) = t.x (.ctl (l + 1) 2) → d.eval u = D
+  bound : ∀ u : VSt W, u.x (.ctl (l + 1) 1) = t.x (.ctl (l + 1) 1) → h.eval u = H
+  step : ∀ u : VSt W, u.x (.ctl (l + 1) 2) = t.x (.ctl (l + 1) 2) → d.eval u = D
 
 theorem for_loop {lv : Lv} {l x : Nat} (hl : ∀ i, lv i ≤ l) {body : Stmt}
-    (ih : Sound rd wr inp body) {h d : VOpd} {H D : BitVec 64} (hD : D.toNat ≠ 0)
-    (hHD : H.toNat + D.toNat ≤ 2 ^ 64) : ∀ n i (s : St) (t : VSt), trip i H.toNat D.toNat = n →
+    (ih : Sound W rd wr inp body) {h d : VOpd} {H D : BitVec 64} (hD : D.toNat ≠ 0)
+    (hHD : H.toNat + D.toNat ≤ 2 ^ 64) : ∀ n i (s : St) (t : VSt W), trip i H.toNat D.toNat = n →
       i < 2 ^ 64 → ForInv rd wr inp lv l x h d H D i s t →
       (loop (fun i t => body.exec inp (t.setVar (.i64, x) (BitVec.ofNat 64 i))) D.toNat n i s).ok
         = true →
       ∃ t', Runs rd wr (.loop .skip ⟨.ult, .reg (.ctl (l + 1) 0), h⟩
           (.seq (.ins (.set (nm (lv.bind x (l + 1)) .i64 x) (.opd (.reg (.ctl (l + 1) 0)))))
-            (.seq (compStmt (lv.bind x (l + 1)) (l + 1) body)
+            (.seq (compStmt W (lv.bind x (l + 1)) (l + 1) body)
               (.ins (.set (.ctl (l + 1) 0) (.bin .add (.reg (.ctl (l + 1) 0)) d)))))) t t' ∧
         (∃ i', ForInv rd wr inp lv l x h d H D i' (loop (fun i t => body.exec inp
           (t.setVar (.i64, x) (BitVec.ofNat 64 i))) D.toNat n i s) t') ∧
         t'.x (nm lv .i64 x) = t.x (nm lv .i64 x) ∧ Keep lv l t t' := by
   intro n
-  have hcond : ∀ {i : Nat} {s : St} {t : VSt}, i < 2 ^ 64 → ForInv rd wr inp lv l x h d H D i s t →
+  have hcond : ∀ {i : Nat} {s : St} {t : VSt W}, i < 2 ^ 64 → ForInv rd wr inp lv l x h d H D i s t →
       Cond.eval t ⟨.ult, .reg (.ctl (l + 1) 0), h⟩ = decide (i < H.toNat) := by
     intro i s t hi hv
     simp only [Cond.eval, Opd.eval_reg, hv.count, hv.bound t rfl]
@@ -540,10 +549,10 @@ theorem for_loop {lv : Lv} {l x : Nat} (hl : ∀ i, lv i ≤ l) {body : Stmt}
       exact Keep.set (.ctl 0 (Nat.lt_succ_self l)) _ _
 
 theorem sound_for (x : Nat) (lo hi step : Exp .i64) (body : Stmt) (h1 : expSup lo = true)
-    (h2 : expSup hi = true) (h3 : expSup step = true) (ih : Sound rd wr inp body) :
-    Sound rd wr inp (.for_ x lo hi step body) := by
+    (h2 : expSup hi = true) (h3 : expSup step = true) (ih : Sound W rd wr inp body) :
+    Sound W rd wr inp (.for_ x lo hi step body) := by
   intro lv l hl s t hr hm hok
-  have adv : ∀ {t t' : VSt}, Rel lv s.vars t → t'.v = t.v →
+  have adv : ∀ {t t' : VSt W}, Rel lv s.vars t → t'.v = t.v →
       (∀ r, (∀ l' k, r ≠ .ctl l' k) → t'.x r = t.x r) → Rel lv s.vars t' := fun hr e h =>
     ⟨fun w i hw => (h _ (nm_ne_ctl lv w i)).trans (hr.x w i hw), fun n w i => (congrFun e _).trans (hr.v n w i)⟩
   have own : ∀ k, Own lv l (.ctl (l + 1) k) := fun k => .ctl k (Nat.lt_succ_self l)
@@ -580,7 +589,7 @@ theorem sound_for (x : Nat) (lo hi step : Exp .i64) (body : Stmt) (h1 : expSup l
   have hr3 := adv (hr2.tmp g3.tmp) v3 fun r h => k3 r (h _ _)
   have c3 : ∀ k, k ≠ 2 → t3.x (.ctl (l + 1) k) = t2.x (.ctl (l + 1) k) := fun k hk =>
     (k3 _ (by simpa using hk)).trans (g3.tmp.x _ (by simp))
-  have kh : ∀ {u u' : VSt} {k : Nat}, (∀ r, r ≠ VR.ctl (l + 1) k → u'.x r = u.x r) → Keep lv l u u' :=
+  have kh : ∀ {u u' : VSt W} {k : Nat}, (∀ r, r ≠ VR.ctl (l + 1) k → u'.x r = u.x r) → Keep lv l u u' :=
     fun h r hr => h r fun e => hr (e ▸ own _)
   have kk : Keep lv l t t3 := k1.trans ((Keep.tmp g2.tmp).trans ((kh k2).trans
     ((Keep.tmp g3.tmp).trans (kh k3))))
@@ -613,7 +622,7 @@ theorem sound_for (x : Nat) (lo hi step : Exp .i64) (body : Stmt) (h1 : expSup l
 
 /-! ## All statements -/
 
-theorem compStmt_sound (c : Stmt) (h : stmtSup c = true) : Sound rd wr inp c := by
+theorem compStmt_sound (c : Stmt) (h : stmtSup W c = true) : Sound W rd wr inp c := by
   induction c with
   | skip => intro lv l _ s t hr hm _; exact ⟨t, .skip, hr, hm, fun _ _ => rfl⟩
   | seq a b iha ihb =>
