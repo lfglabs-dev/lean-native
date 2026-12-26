@@ -1,4 +1,4 @@
-"""Random programs with chains of filters and maps, with an image against stock Lean's C code: programs.py NATIVE [SEED [PROGRAMS]].
+"""Random programs with chains of filters and maps, with an image against stock Lean's C code: programs.py NATIVE [SEED [PROGRAMS]] [--maps].
 
 Each program has several functions with random tests and bodies. The output is compared for the sizes below and for random ones, as this
 CPU is, with a feature word without AVX-512, and with one without CMOV, when no entry may run."""
@@ -43,7 +43,7 @@ def expr(rng, depth):
     if k == 8:
         return f'({a} {rng.choice(("<<<", ">>>"))} {rng.randrange(40)})'
     if k == 9:
-        return f'({a} {rng.choice("/%")} {number(rng)})'
+        return f'({a} {rng.choice("/%")} ({number(rng)} : UInt32))'
     if k == 10:
         return f'(if {test(rng, depth - 1)} then {a} else {expr(rng, depth - 1)})'
     return f'(~~~{a})'

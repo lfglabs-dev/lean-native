@@ -1,7 +1,8 @@
 """kinds.py NATIVE CORE [FAMILY]: the time of one call for several functions, by stock Lean, by the ordinary build and with an image.
 
 Time.lean with another function in the place of `thirds`. The array exists before the clock starts. Nanoseconds, median of the rounds;
-the programs take turns. `scalar` is the image with a feature word without AVX-512."""
+the programs take turns. `scalar` is the image with a feature word without AVX-512. `made` is the time for making an array and one call
+that owns it: stock's map then writes to the same array."""
 import os, statistics, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -35,7 +36,7 @@ def main():
     old = 'xs.filter (fun x => x % 3 == 0)'
     assert source.count(old) == 1
     no512 = (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7)
-    print('%-26s %8s' % ('ns for one call', 'n'), *('%11s' % s for s in ('stock', 'ordinary', 'image', 'scalar')), ' ordinary/image  ordinary/scalar')
+    print('%-26s %8s' % ('ns for one call', 'n'), *('%11s' % s for s in ('stock', 'ordinary', 'image', 'scalar')), ' ordinary/image  ordinary/scalar  made: ordinary       image')
     for name, body in FAMILIES[sys.argv[3] if len(sys.argv) > 3 else 'filters'].items():
         with tempfile.TemporaryDirectory() as tmp:
             path = tmp + '/T.lean'
@@ -53,7 +54,7 @@ def main():
             if has:
                 programs['scalar'] = lambda a: word.command(exe, no512, tmp + '/image', a)
             for n in SIZES:
-                times = {p: [] for p in programs}
+                times, made = {p: [] for p in programs}, {p: [] for p in programs}
                 totals = set()
                 args = [str(n), str(ROUNDS + 1), str(max(2, 1000000 // (n + 20)))]
                 for turn in range(TURNS):
@@ -62,10 +63,12 @@ def main():
                         *lines, total = subprocess.run(programs[p](args), capture_output=True, text=True, check=True).stdout.splitlines()
                         totals.add(total)
                         times[p] += [float(l.split()[0]) for l in lines[1:]]
+                        made[p] += [float(l.split()[1]) for l in lines[1:]]
                 assert len(totals) == 1
                 m = {p: statistics.median(t) for p, t in times.items()}
                 print('%-26s %8d' % (name, n), *('%11.*f' % (n < 1000, m[p]) for p in m),
-                      *('%13.2f' % (m['ordinary'] / m[p]) for p in ('image', 'scalar') if p in m), flush=True)
+                      *('%13.2f' % (m['ordinary'] / m[p]) for p in ('image', 'scalar') if p in m),
+                      *('%14.0f' % statistics.median(made[p]) for p in ('ordinary', 'image')), flush=True)
 
 
 main()
