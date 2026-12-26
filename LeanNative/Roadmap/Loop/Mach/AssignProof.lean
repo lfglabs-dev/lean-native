@@ -66,7 +66,7 @@ theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q �
     simp only [VRhs.eval, VRhs.map, h.off fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
   | mov a => exact h.v a (hs _ (by simp [VRhs.uses]))
   | shift k op a c => simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses]))]
-  | bin k op a b | cmp k op a b | ext n a b | compress k a b =>
+  | bin k op a b | cmp k op a b | ext n a b | compress k a b | zip k hi a b =>
     simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses]))]
   | blend c a b =>
     simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses])),

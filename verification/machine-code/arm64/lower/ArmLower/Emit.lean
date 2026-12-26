@@ -60,13 +60,11 @@ def addSub (op : AddSubOp) (d : Reg) (a b : Opd Nat) : Arm :=
 def logic (op : LogicalOp) (d : Nat) (a b : Opd Nat) : Arm :=
   two a b fun a b => [.logicalShift .W64 op (x d) a b .LSL 0]
 
-/-- A shift; a constant amount goes into the instruction. -/
-def shift (op : DataProc2Op) (f : Nat → BitfieldOp × Nat × Nat) (d : Nat) (a : Opd Nat) :
-    Opd Nat → Arm
-  | .reg n => (opR 16 a).1 ++ [.dataProc2 .W64 op (x d) (opR 16 a).2 (x n)]
-  | .imm v =>
-    let (o, r, s) := f (v.toNat % 64)
-    (opR 16 a).1 ++ [.bitfield .W64 o (x d) (opR 16 a).2 r s]
+/-- A shift: `op` for an amount in a register, the bit field `f k` for a constant amount `k`. -/
+def shift (op : DataProc2Op) (f : Nat → BitfieldOp × Nat × Nat) (d : Nat) (a b : Opd Nat) : Arm :=
+  (opR 16 a).1 ++ [match b with
+    | .reg n => .dataProc2 .W64 op (x d) (opR 16 a).2 (x n)
+    | .imm v => .bitfield .W64 (f (v.toNat % 64)).1 (x d) (opR 16 a).2 (f (v.toNat % 64)).2.1 (f (v.toNat % 64)).2.2]
 
 def bin (d : Nat) (op : BinOp) (a b : Opd Nat) : Arm :=
   match op with
@@ -148,7 +146,13 @@ def vbin (k d a b : Nat) : VBin → Arm
   | .xor => [same true 0 3 (v d) (v a) (v b)]
   | .add => [same false (size k) 0x10 (v d) (v a) (v b)]
   | .sub => [same true (size k) 0x10 (v d) (v a) (v b)]
+  | .mul => [same false (size k) 0x13 (v d) (v a) (v b)]
   | _ => []
+
+/-- A right shift of every lane; the field holds twice the lane size minus the amount. -/
+def ushr (k d a n : Nat) : Arm64.Instr :=
+  .simdImmShift true true ((BitVec.ofNat 7 (2 * k - n)).extractLsb' 3 4) ((BitVec.ofNat 7 (2 * k - n)).extractLsb' 0 3) 0
+    (v a) (v d)
 
 def vcmp (k d a b : Nat) : CmpOp → Arm
   | .eq => [same true (size k) 0x11 (v d) (v a) (v b)]
@@ -164,12 +168,14 @@ def vset (d : Nat) : VRhs Nat → Arm
       [.simdInsDup true false (if k = 64 then 8 else 4) 1 (field (opR 16 a).2) (v d)]
   | .bin k op a b => vbin k d a b op
   | .cmp k op a b => vcmp k d a b op
-  | .shift .. | .sel .. => []
+  | .shift k _ a n => [ushr k d a n]
+  | .sel .. => []
   | .blend c a b => [same false 0 3 0 (v a) (v c), same false 1 3 1 (v b) (v c), same false 2 3 (v d) 0 1]
   | .ext n a b => [.simdExt true (v b) (BitVec.ofNat 4 n) (v a) (v d)]
   | .compress k c a =>
     [.sve (.ptrue (elem k) false (if k = 64 then 2 else 4) 0), .sve (.intCmpImm (elem k) .ne 0 (v c) 0 1),
       .sve (.compact (k = 64) 1 (v a) (v d))]
+  | .zip k hi a b => [.simdPermute true (size k) (v b) (if hi then 7 else 3) (v a) (v d)]
   | .load b o => (address 16 b o).1 ++ [.ldrSimd .Q128 (v d) (address 16 b o).2]
 
 def ins : Mach.Instr Nat → Arm
@@ -244,9 +250,11 @@ def okR : Rhs Nat → Bool
 def okVR : VRhs Nat → Bool
   | .mov a => okV a
   | .splat k a => okK k && okO a
-  | .bin k op a b => (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub) && okK k && okV a && okV b
-  | .shift .. | .sel .. => false
-  | .cmp k _ a b | .compress k a b => okK k && okV a && okV b
+  | .bin k op a b =>
+    (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub || op == .mul && k == 32) && okK k && okV a && okV b
+  | .cmp k _ a b | .compress k a b | .zip k _ a b => okK k && okV a && okV b
+  | .shift k op a n => op == .lshr && okK k && decide (0 < n ∧ n < k) && okV a
+  | .sel .. => false
   | .blend c a b => okV c && okV a && okV b
   | .ext n a b => decide (n < 16) && okV a && okV b
   | .load b o => decide (b < 16) && okF o
