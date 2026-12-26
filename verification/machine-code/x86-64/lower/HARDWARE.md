@@ -37,9 +37,9 @@ the same bytes, one instruction alone in a traced child process (`PTRACE_SINGLES
 - Memory: two areas of four pages. 192 bytes around the access are random and compared; the rest is compared with a fixed pattern.
 - Addresses `base + displacement` and `base + index * 1, 2, 4, 8 + displacement`.
 - Operands: all 225 pairs of the two operand registers (in an address: data and index register); the base register and the vector
-  registers are sampled. All immediate shift counts, all VALIGND counts, all 128 values of the status flags and DF, then
-  random ones. Values: 0, 1, -1, the ends of 8, 16, 32 and 64 bits, single bits, random; lanes of two vectors are often equal or differ in one
-  bit. Constants and displacements at the ends of 8 and 32 bits. Data unaligned, across cache lines and pages, at low and high addresses,
+  registers are sampled, and all registers after the first 225 cases. Immediate shift counts, VALIGND counts and the 128 values of the
+  status flags and DF follow from the case number: all of them, then the same again. Values: 0, 1, -1, the ends of 8, 16, 32 and 64
+  bits, single bits, random; lanes of two vectors are often equal or differ in one bit. Constants and displacements at the ends of 8 and 32 bits. Data unaligned, across cache lines and pages, at low and high addresses,
   with sums of base and index that wrap; code across a page end. DIV also with divisor 0 and too large a quotient (the model's fault is the
   processor's).
 - Each case runs four times in the model with different answers to what it leaves open. Anything but flags that then varies is an error.
