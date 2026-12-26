@@ -48,6 +48,10 @@ inductive Rhs (R : Type) where
   | load (w : IntWidth) (b : R) (o : Off R)
   /-- Lane `i` of the vector `a`, for lanes of `k` bits. -/
   | lane (k i : Nat) (a : R)
+  /-- `a + b * 2 ^ n`. -/
+  | sha (n : Nat) (a b : Opd R)
+  /-- The number of lanes of `c` that are not 0. -/
+  | count (k : Nat) (c : R)
   deriving Repr, DecidableEq
 
 /-- What a vector register is set to. Lanes have `k` bits. -/
@@ -71,6 +75,10 @@ inductive VRhs (R : Type) where
   | zip (k : Nat) (hi : Bool) (a b : R)
   /-- The `W / 8` bytes at `b + o`. -/
   | load (b : R) (o : Off R)
+  /-- The value of `cmp`, for a register that is only asked which lanes are not 0. -/
+  | test (k : Nat) (op : CmpOp) (a b : R)
+  /-- All ones in each lane where `a` is not 0, for such a register. -/
+  | nz (k : Nat) (a : R)
   deriving Repr, DecidableEq
 
 inductive Instr (R : Type) where
@@ -217,6 +225,8 @@ def Rhs.eval (s : MSt W R) : Rhs R → BitVec 64
   | .pop a => BitVec.ofNat 64 (ones (a.eval s))
   | .load w b o => BitVec.ofNat 64 (rdN s.m (s.x b + o.eval s) w.byteSize)
   | .lane k i a => (laneAt k (s.v a) i).setWidth 64
+  | .sha n a b => a.eval s + b.eval s <<< n
+  | .count k c => BitVec.ofNat 64 (kept k (s.v c) (s.v c)).length
 
 def VRhs.eval (s : MSt W R) : VRhs R → BitVec W
   | .mov a => s.v a
@@ -232,6 +242,8 @@ def VRhs.eval (s : MSt W R) : VRhs R → BitVec W
   | .compress k c a => vec k fun i => (kept k (s.v c) (s.v a)).getD i 0
   | .zip k hi a b => vec k fun i => laneAt k (if i % 2 = 0 then s.v a else s.v b) (i / 2 + if hi then W / k / 2 else 0)
   | .load b o => BitVec.ofNat W (rdN s.m (s.x b + o.eval s) (W / 8))
+  | .test k op a b => vec k fun i => mask k (op.eval (laneAt k (s.v a) i) (laneAt k (s.v b) i))
+  | .nz k a => vec k fun i => mask k (laneAt k (s.v a) i != 0)
 
 /-- Memory is only touched where it is allowed: `rd` for loads, `wr` for both. -/
 def Rhs.Ok (rd wr : BitVec 64 → Prop) (s : MSt W R) : Rhs R → Prop

@@ -53,16 +53,16 @@ lane = lambda k: rnd.choice([0, 0, 1, 2**k - 1, 2**(k - 1), 2**(k - 1) - 1, rnd.
 def vector():
     k = rnd.choice([32, 64])
     return sum(lane(k) << i for i in range(0, 128, k))
-def states(xs, vs, ps, mem, flags, i, n):
-    """`xs`: registers with edge values; `flags`: two registers whose edge values set the flags. Snippet i of n for
-    its form takes its share of all pairs; every snippet takes all values of a single register."""
+def states(name, xs, vs, ps, mem, flags, i, n):
+    """`xs`: registers with edge values; `flags`: two registers whose edge values set the flags. The snippets of a
+    form with two different registers share all pairs, this one is number i of n; every other one takes all values of a register."""
     regs = flags or xs[:2]
     if len(set(regs)) == 2: values = list(itertools.product(EDGE, EDGE))[i::n]
     elif regs: values = [(v,) * len(regs) for v in EDGE]
-    else: values = [()] * (len(PRED) + 14 if vs or mem else 4)
+    else: values = [()] * (len(PRED) + 14 if vs or ps or mem else 4)
     if len(values) < 12: values += [None] * (12 - len(values))
     for j, v in enumerate(values + [None] * (6 * SCALE)):
-        rnd.seed(f'{SEED} {i} {j} {xs} {vs} {mem} {flags}')
+        rnd.seed(f'{SEED} {name} {j} {xs} {vs} {mem} {flags}')
         d = bytearray(C['state']())
         x = [rnd.choice(EDGE) if rnd.random() < .5 else rnd.getrandbits(64) for _ in range(28)]
         for a, b in zip(regs, v or ()): x[a] = b
@@ -89,15 +89,28 @@ ints = lambda s: [int(a) for a in s.split(',') if a]
 def nzcv(a, b):
     r = (a - b) % M; s = lambda v: v >> 63
     return s(r), r == 0, a >= b, s(a) != s(b) and s(r) != s(a)
-groups = collections.Counter(s[0].rsplit('.', 1)[0] for s in SNIPPETS)
-cases, seen = [], collections.defaultdict(set)
+form = lambda name: name.rsplit('.', 1)[0]
+def two(s):
+    """The two registers of a snippet that get pairs of edge values, None if it has not two different ones."""
+    regs = ints(s[6]) or ints(s[2])[:2]
+    return regs if len(set(regs)) == 2 else None
+pairs = collections.defaultdict(list)
+for s in SNIPPETS:
+    if two(s): pairs[form(s[0])].append(s[0])
+PAIRS = set(itertools.product(EDGE, EDGE))
+cases, seen, had = [], collections.defaultdict(set), collections.defaultdict(set)
 for name, code, xs, vs, ps, mem, flags in SNIPPETS:
-    g, i = name.rsplit('.', 1) if '.' in name else (name, '0'); f = ints(flags)
-    for k, (d, x) in enumerate(states(ints(xs), ints(vs), ints(ps), mem, f, int(i), groups[g])):
+    g, f = form(name), ints(flags); regs = two((name, code, xs, vs, ps, mem, flags))
+    i, n = (pairs[g].index(name), len(pairs[g])) if regs else (0, 1)
+    if len(ints(xs)) > 1: had[g]  # a form with two sources must have a snippet with two different registers
+    for k, (d, x) in enumerate(states(name, ints(xs), ints(vs), ints(ps), mem, f, i, n)):
         cases.append((name, k, bytes.fromhex(code), d))
+        if regs: had[g].add((x[regs[0]], x[regs[1]]))
         if f: seen[g].add(nzcv(x[f[0]], x[f[1]]))
 ALL = {nzcv(a, b) for a in EDGE for b in EDGE}
 assert len(ALL) == 7 and all(s == ALL for s in seen.values()), 'a condition did not see all flags that a comparison can give'
+lost = {g: len(PAIRS - s) for g, s in had.items() if PAIRS - s}
+assert not lost, f'forms without all pairs of edge values: {lost}'
 print(f'{len(cases)} cases of {len(SNIPPETS)} snippets')
 
 # --- run in parts

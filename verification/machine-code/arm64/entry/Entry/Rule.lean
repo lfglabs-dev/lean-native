@@ -41,9 +41,11 @@ def Plan.task (p : Plan) : Task := K.task p.base p.guard
 
 /-- The code of a kernel with the registers of `f`, if these are right. -/
 def body (k : K) (f : Found) : Option Arm :=
-  match assign f.at (comp 128 f.zero k (fills k)) f.heads [(false, .res)] with
+  match assign f.at (optimize 128 true f.level (comp 128 f.zero k (fills k))) f.heads [(false, .res)] with
   | some (c, L) =>
-    if sup 128 k && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 && fit c && entryOk f.at L then some (emit c) else none
+    if sup 128 k && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 && fit (preds c) c && entryOk f.at L then
+      some (emitAll c)
+    else none
   | none => none
 
 /-- The versions, and the hints for them. -/
@@ -67,6 +69,9 @@ theorem check_unique {p : Plan} {f g : Found} {b1 b2 : List (BitVec 8)} (h1 : ch
   | none => rw [hb] at h1; cases h1
   | some b => rw [hb] at h1 h2; exact accepts_unique h1 h2
 
+/-- Registers for the best level of the optimizer that finds enough of them. -/
+def hint (k : K) : Found := (([2, 1].map fun l => search k l).find? fun f => (body k f).isSome).getD (search k 0)
+
 structure Built where
   base : Found
   sve : Found
@@ -74,8 +79,8 @@ structure Built where
 
 /-- Search registers, assemble, check. -/
 def compile (p : Plan) : Option Built := do
-  let f := search p.base
-  let g := match p.sve with | some k => search k | none => default
+  let f := hint p.base
+  let g := match p.sve with | some k => hint k | none => default
   let (b, s) ← p.bodies f g
   let bytes := (← (p.task.instrs b s).mapM encode).flatMap bytesOf
   if check p f g bytes then some ⟨f, g, bytes⟩ else none
@@ -95,10 +100,12 @@ theorem body_kernel {k : K} {f : Found} {is : Arm} (h : body k f = some is) {g :
   rename_i c' L hc
   simp only [Option.ite_none_right_eq_some, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Option.some.injEq] at h
   obtain ⟨⟨⟨⟨⟨hk, hz⟩, hres⟩, hfit⟩, hent⟩, rfl⟩ := h
-  obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fills_sound · (hb ty hg)) (fun r hr p e => by
+  obtain ⟨t0, hr, hres'⟩ := comp_runs hk f.zero (fills_sound · (hb ty hg)) (fun r hr p e => by
     rw [List.any_eq_false] at hz
     exact hz r hr (by rw [e]; rfl)) (hb ty hg) ha ho
-  have ha' : Agree f.at L ⟨initX t.x, fun _ => 0, t.m⟩ t := by
+  obtain ⟨t', hr, hres0, hmem0⟩ := optimize_runs true f.level hr
+  let t1 : MSt 128 Nat := ⟨t.x, fun n => if n < 16 then t.v n else BitVec.allOnes 128, t.m⟩
+  have ha' : Agree f.at L ⟨initX t.x, fun _ => 0, t.m⟩ t1 := by
     have hent := List.all_eq_true.1 hent
     refine ⟨fun r hr => ?_, fun r hr => ?_, rfl⟩
     · have := hent _ hr
@@ -109,9 +116,12 @@ theorem body_kernel {k : K} {f : Found} {is : Arm} (h : body k f = some is) {g :
     · have := hent _ hr
       simp at this
   obtain ⟨u', hu', ha''⟩ := assign_runs hr hc ha'
-  refine .of_does (emit_reaches hu' hfit hv) ?_
+  intro s hs hr hp hat k'
+  refine emitAll_reaches hu' hfit hv hs.x (fun n hn => (hs.v n hn).trans (ite_eq_left hn).symm)
+    (fun _ hn => ite_eq_right (Nat.not_lt.2 hn)) hs.m hr hp hat fun u h1 h2 h3 =>
+      k' u u' ?_ ⟨h1.x, h1.v, nofun, h1.m⟩ h2 h3
   show Result _ (u'.x 0) u'.m _
-  rw [← hres, ha''.x .res (by simp), ha''.m]
+  rw [← hres, ha''.x .res (by simp), ha''.m, hres0, hmem0]
   exact hres'
 
 /-- The versions of a rule keep the contract of one task. -/

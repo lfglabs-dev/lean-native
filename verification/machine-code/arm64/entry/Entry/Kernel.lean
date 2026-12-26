@@ -30,8 +30,8 @@ variable {rd wr : BitVec 64 → Prop} {cpu : Cpu} {prog : CpuProgram} {done : St
 memory changes only in `wr`, and registers that belong to the caller do not change (`Stay`). -/
 def Ends (rd wr : BitVec 64 → Prop) (cpu : Cpu) (prog : CpuProgram) (done : St → Prop) (is : Arm) (t : MSt 128 Nat)
     (Q : MSt 128 Nat → Prop) : Prop :=
-  ∀ s : St, Sim t s → s.status = .Running → Perms rd wr s.mem → At wr s.mem s.pc is →
-    (∀ u t', Q t' → Sim t' u → Stay wr s u → u.pc = s.pc + ahead is.length → Reaches cpu prog done u) →
+  ∀ s : St, Sim [] t s → s.status = .Running → Perms rd wr s.mem → At wr s.mem s.pc is →
+    (∀ u t', Q t' → Sim [] t' u → Stay wr s u → u.pc = s.pc + ahead is.length → Reaches cpu prog done u) →
     Reaches cpu prog done s
 
 /-- **The contract of a kernel.** The guard is true, the arguments are in x0, x1, .., then comes the pointer of the output
@@ -46,7 +46,7 @@ theorem Ends.mono {is : Arm} {t : MSt 128 Nat} {P Q : MSt 128 Nat → Prop} (h :
     (k : ∀ t', P t' → Q t') : Ends rd wr cpu prog done is t Q :=
   fun s hs hr hp ha j => h s hs hr hp ha fun u t' q => j u t' (k t' q)
 
-theorem Ends.of_does {is : Arm} {t t' : MSt 128 Nat} {Q : MSt 128 Nat → Prop} (h : Does rd wr cpu prog done is t t') (q : Q t') :
+theorem Ends.of_does {is : Arm} {t t' : MSt 128 Nat} {Q : MSt 128 Nat → Prop} (h : Does [] rd wr cpu prog done is t t') (q : Q t') :
     Ends rd wr cpu prog done is t Q :=
   fun s hs hr hp ha k => h s hs hr hp ha fun u => k u t' q
 
