@@ -117,6 +117,11 @@ run_meta do
   let mz ← Meta.zetaReduce src
   unless z == mz do
     throwError "zetaNorm disagrees with Meta.zetaReduce"
+  -- Forty times `let x := x + x`: small in memory, 2 ^ 40 nodes when read as a tree. Must be refused at once.
+  let shared (n : Nat) := (List.range n).foldl (init := Expr.bvar 0) fun b _ =>
+    .letE `x (mkConst ``UInt64) (mkApp2 (mkConst ``UInt64.add) (.bvar 0) (.bvar 0)) b false
+  if (Extract.zetaWithin 64 (shared 40)).isSome then throwError "shared let chain accepted"
+  if (Extract.zetaWithin 64 (shared 12)).isNone then throwError "short let chain refused"
   let some p := extractNormalized src 0 | throwError "extractNormalized refused sumSquares"
   unless planIsSquare p do throwError "plan is not fusedMapReduce square/add"
   unless checkScheduleLegal p {} .seq do throwError "seq schedule refused"
