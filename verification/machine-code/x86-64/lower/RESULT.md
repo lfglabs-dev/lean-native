@@ -7,7 +7,7 @@ theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
     (hs : Before k (features k) xs bytes cfg fp v base ret a m) : Vec.Reaches cfg fp v (After k xs v ret a m) a m
 ```
 - `Before`: a System V call; see "For the loader" and DESIGN.md.
-- `After`: RIP is the return address, RSP is 8 higher; RAX or the buffer holds `k.denote xs`; no other byte changed; RBX, RBP,
+- `After`: RIP is the return address, RSP is 8 higher; RAX or the buffer holds `k.denote xs`; every other byte is as before the call; RBX, RBP,
   R12-R15 and DF kept; bits 128-511 of ZMM0-15 as before or 0. `Reaches` includes termination.
 - `compile_total` carries this to the full machine: store buffers, paging, faults, interrupts, for a caller that itself ends well.
   Its hypotheses ask for more than `Before`: this thread runs alone (`Alone`), is ready, and has no signal handlers, alignment checks, or
