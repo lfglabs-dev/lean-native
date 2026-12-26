@@ -70,8 +70,11 @@ structure Ctx where
   Fin : Vec.Registers → Contents → Prop
   text : PointsTo v.kernel.space f m0 .execute base code
   low : base + code.length < 2 ^ 47
-  apart : v.kernel.space.Apart
-  notText : ∀ p, wr p → p.toNat < base ∨ base + code.length ≤ p.toNat
+  /-- No byte that may be written is a byte of the code, or of another address in use. -/
+  textClear : ∀ p a, wr p → v.kernel.space.lookup .write p.toNat = some a →
+    ∀ i, i < code.length → v.kernel.space.lookup .execute (base + i) ≠ some a
+  once : ∀ p q a, wr p → v.kernel.space.lookup .write p.toNat = some a → rd q ∨ wr q →
+    v.kernel.space.lookup .read q.toNat = some a → q = p
   user : ∀ p, rd p ∨ wr p → p.toNat < 2 ^ 47
   read : ∀ p, rd p ∨ wr p → ∃ a, v.kernel.space.lookup .read p.toNat = some a ∧ f.stable a
   write : ∀ p, wr p → ∃ a, v.kernel.space.lookup .write p.toNat = some a ∧ f.stable a ∧ f.writable a
@@ -84,10 +87,7 @@ def Ctx.Good (C : Ctx) (m : Contents) : Prop :=
 
 theorem Ctx.Good.text {C : Ctx} {m : Contents} (g : C.Good m) :
     PointsTo C.space C.f m .execute C.base C.code := by
-  refine C.text.congr fun k a within found _ => g a fun p hp e => ?_
-  have := C.apart _ _ _ _ _ found e
-  have := C.notText p hp
-  omega
+  exact C.text.congr fun k a within found _ => g a fun p hp e => C.textClear p a hp e k within found
 
 /-- The machine reaches the end from `s` with the instruction pointer at offset `off`. -/
 def Ctx.Reach (C : Ctx) (s : St) (off : Nat) : Prop :=

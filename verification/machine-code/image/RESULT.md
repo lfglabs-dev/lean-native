@@ -157,10 +157,9 @@ The function is found in `.symtab`: a linker that leaves a correct copy there an
 A prefix `66` before the branch is refused, also when it is in the object and when other prefixes stand between. (That can hit a harmless constant that ends in `66`.)
 
 ## Limits
-- x86-64: the theorem ends at `Installed`; there is no join with a processor model. The whole proved x86-64 lowering, with compaction,
-  is on main (`x86-64/lower`), but it is **not yet joined** with this theorem and not used in these tests. The x86-64 bytes tested here are
-  those of the sum and of one proved compaction step of 16 words (`Kernels.Compact.code`); the loop around the step is C test code.
-  These tests need AVX-512 to run.
+- x86-64: the theorem of this package ends at `Installed`. `../x86-64/installed` joins it with the processor model and the proved lowering
+  (`x86-64/lower`). The x86-64 bytes tested here are those of the sum and of one proved compaction step of 16 words
+  (`Kernels.Compact.code`); the loop around the step is C test code. These tests need AVX-512 to run.
 - Refused although harmless: stripped files, `--emit-relocs`, two calling functions with one name, a kernel called through a table (`gcc -fno-plt`), other code models
   than small (x86-64), calling functions with a branch to a linker's veneer in place of an instruction (errata of Cortex-A53). LTO callers cannot be checked.
 - A hidden weak kernel symbol becomes local when linked and is then accepted; the final file shows no difference.

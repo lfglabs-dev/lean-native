@@ -7,6 +7,15 @@ argument `bits` only the 8 changes of a single bit, and the programs with vector
 
 open X86Lower Programs LeanNative.Loop
 
+/-- `3 * x + y` for each word `x` of an array, into the buffer of the caller: a loop that stores, as in Text.lean. -/
+def mapK : K where
+  name := "map_u64"
+  params := [.bytes, .word .i64]
+  body := .for_ 2 (c64 0) (lshr (v64 0) 3) (c64 1)
+    (.seq (.load .i64 3 (.inp 0) (.bin .shl (v64 2) (c64 3)))
+      (.store .i64 0 (.bin .shl (v64 2) (c64 3)) (c64 3 * v64 3 + v64 1)))
+  out := .into (.bin .shl (lshr (v64 0) 3) (c64 3))
+
 def sweep (changes : List Nat) (k : K) (code : List (BitVec 8)) : IO Nat := do
   let f := search k
   unless check k f code do throw (.userError s!"{k.name}: the right code is refused")
@@ -22,10 +31,11 @@ def sweep (changes : List Nat) (k : K) (code : List (BitVec 8)) : IO Nat := do
 
 def main (args : List String) : IO UInt32 := do
   let bits := args = ["bits"]
+  let some map := compile (widenStore 2 15 mapK) | throw (.userError "map_u64")
   let mut n := 0
   for (k, c) in [(sumK, sumCode), (trialK, trialCode), (divisorK, divisorCode), (gcdK, gcdCode),
       (scaleK, scaleCode), (filterK, filterCode), (popK, popCode), (compact32K, compact32Code),
       (compact64K, compact64Code), (compactWideK, compactWideCode)] ++
-      if bits then [(widen 2 15 sumK, sumFast), (widen 1 15 divisorK, divisorFast)] else [] do
+      if bits then [(widen 2 15 sumK, sumFast), (widen 1 15 divisorK, divisorFast), (widenStore 2 15 mapK, map)] else [] do
     n := n + (← sweep (if bits then (List.range 8).map (2 ^ ·) else (List.range 255).map (· + 1)) k c)
   return if n = 0 then 0 else 1

@@ -6,7 +6,8 @@ import LeanNative.Roadmap.Loop.Lang
 `widen` maps a program without vectors to one that runs its innermost loops over 64-bit words with vectors of eight
 lanes, one or more vectors for each variable: lane `l` of copy `c` is round `x + 8 * c + l`. A loop is taken if its step
 is 1, its body is a straight line of assignments and loads `src[x]`, and each variable of the body is either set before
-it is read or only added to. At least one round at the end stays as it is, so every variable gets its last value there.
+it is read or only added to. After the loop with all copies comes one with a single vector for each variable, then one step
+for up to seven rounds that are left. The last round stays as it is, so every variable gets its last value there.
 `WidenProof.lean` proves that the meaning is kept, for any choice of `Plan`.
 -/
 
@@ -36,16 +37,18 @@ structure Plan where
   sums : List Nat
   /-- Words that get a vector register before the loop. -/
   pool : List Leaf
-  /-- Copy `c` of variable `y` is vector variable `y + c * base`. After all copies there is one for each word of
-  `pool`, then one for 0, 1, .., 7. -/
+  /-- Copy `c` of variable `y` is vector variable `y + c * base`. After eight copies, the most there can be, there is one
+  for each word of `pool`, then one for 0, 1, .., 7. -/
   base : Nat
 
 variable (p : Plan) (W : List Nat) (x : Nat)
 
 abbrev Plan.copies : Nat := 2 ^ p.log
 def Plan.at (c y : Nat) : Nat := y + c * p.base
-def Plan.words : Nat := p.copies * p.base
+def Plan.words : Nat := 8 * p.base
 def Plan.iota : Nat := p.words + p.pool.length
+/-- The same with one copy. -/
+abbrev Plan.one : Plan := { p with log := 0 }
 
 /-- The word variables of width i64 that a straight line of code sets. -/
 def sets : Stmt → List Nat
@@ -123,8 +126,10 @@ def wide : Stmt → Stmt
 /-- The lanes from lane `n` on, first of `a`, then of `b`. -/
 def window (n : Nat) (a b : V8) : V8 := .shuffle ((List.range 8).map (· + n)) a b
 
-/-- 0, 1, .., 7. -/
-def count : V8 := (List.range 8).foldl (fun v i => window 1 v (.splat (lit i))) (.splat (lit 0))
+/-- 0, 1, .., 7 in vector variable `i`: lane `l` begins with 1 if `l` is not 0, then adds the lanes 1, 2 and 4 before. -/
+def count (i : Nat) : Stmt :=
+  let up (n : Nat) : Stmt := .vset 8 .i64 i (.bin .add (.var i) (window (8 - n) (.splat (lit 0)) (.var i)))
+  .seq (.vset 8 .i64 i (window 7 (.splat (lit 0)) (.splat (lit 1)))) (.seq (up 1) (.seq (up 2) (up 4)))
 
 /-- The words `ls` in the vector variables from `n` on. -/
 def fill : Nat → List Leaf → Stmt
@@ -133,18 +138,21 @@ def fill : Nat → List Leaf → Stmt
 
 /-- Before the loop. -/
 def pre : Stmt :=
-  .seq (fill p.words p.pool) (.seq (.vset 8 .i64 p.iota count)
+  .seq (fill p.words p.pool) (.seq (count p.iota)
     (block (p.sums.map fun a => each p fun c => .vset 8 .i64 (p.at c a) (.splat (lit 0)))))
 
 /-- The numbers of the rounds. -/
 def counters : Stmt :=
   each p fun c => .vset 8 .i64 (p.at c x) (.bin .add (.splat (.bin .add (.var x) (lit (8 * c)))) (.var p.iota))
 
+/-- Add all copies of variable `a` to copy 0. -/
+def fold (a : Nat) : Stmt :=
+  block ((List.range (p.copies - 1)).map fun c => .vset 8 .i64 a (.bin .add (.var a) (.var (p.at (c + 1) a))))
+
 /-- Add all lanes of variable `a` to word `a`. -/
 def total (a : Nat) : Stmt :=
   let turn (n : Nat) : Stmt := .vset 8 .i64 a (.bin .add (.var a) (window n (.var a) (.var a)))
-  .seq (block ((List.range (p.copies - 1)).map fun c => .vset 8 .i64 a (.bin .add (.var a) (.var (p.at (c + 1) a)))))
-    (.seq (turn 4) (.seq (turn 2) (.seq (turn 1) (.lane 8 .i64 a (.bin .add (.var a) (.splat (.var a))) 0))))
+  .seq (turn 4) (.seq (turn 2) (.seq (turn 1) (.lane 8 .i64 a (.bin .add (.var a) (.splat (.var a))) 0)))
 
 /-- The word variables of an expression. -/
 def reads : {w : IntWidth} → Exp w → List Nat
@@ -154,28 +162,61 @@ def reads : {w : IntWidth} → Exp w → List Nat
   | _, .sel c a b => reads c ++ (reads a ++ reads b)
   | _, .conv _ _ a | _, .popcount a => reads a
 
-/-- Where the last rounds begin: at least one is left. -/
-def middle (lo hi : Exp .i64) : Exp .i64 :=
-  let last := .bin .sub hi (lit 1)
-  .bin .sub last (.bin .and_ (.bin .sub last lo) (lit (2 ^ (3 + p.log) - 1)))
+/-- The last round. -/
+def last (hi : Exp .i64) : Exp .i64 := .bin .sub hi (lit 1)
 
-/-- There are many rounds, and `8 * hi` does not wrap. -/
+/-- The rounds between the loop with vectors and the last round. -/
+def odd (lo hi : Exp .i64) : Exp .i64 := .bin .and_ (.bin .sub (last hi) lo) (lit (2 ^ (3 + p.log) - 1))
+
+/-- Where the loop with vectors ends: at least one round is left. -/
+def middle (lo hi : Exp .i64) : Exp .i64 := .bin .sub (last hi) (odd p lo hi)
+
+/-- A loop gets vectors if it has more rounds than this, at least 8. The number is measured, and one for all loops. -/
+def least : Nat := 16
+
+/-- There are more than `least` rounds, and `8 * hi` does not wrap. One comparison is enough if `lo` is known. -/
 def long (lo hi : Exp .i64) : Exp .i1 :=
-  .bin .and_ (.cmp .ult lo hi)
-    (.bin .and_ (.cmp .ult hi (lit (2 ^ 60))) (.cmp .ult (lit (2 ^ (3 + p.log))) (.bin .sub hi lo)))
+  let all := .bin .and_ (.cmp .ult lo hi)
+    (.bin .and_ (.cmp .ult hi (lit (2 ^ 60))) (.cmp .ult (lit least) (.bin .sub hi lo)))
+  match lo with
+  | .lit (w := .i64) v =>
+    let n := BitVec.toNat v + least + 1
+    if n < 2 ^ 60 then .cmp .ult (.bin .sub hi (lit n)) (lit (2 ^ 60 - n)) else all
+  | _ => all
+
+/-- The loop with `2 ^ log` vectors for each variable. -/
+def main (lo hi : Exp .i64) (s : Stmt) : Stmt :=
+  .for_ x lo (middle p lo hi) (lit (2 ^ (3 + p.log))) (.seq (counters p x) (wide p W x s))
+
+/-- The rounds from `middle` to the last one, in one step. It does the eight rounds before the last one, and adds
+only those lanes to the sums that are new. So no load is outside of what the loop loads. -/
+def rest (lo hi : Exp .i64) (s : Stmt) : Stmt :=
+  let old := p.at 1
+  .for_ x (.bin .sub hi (lit 9)) (last hi) (lit 8)
+    (.seq (block (p.sums.map fun a => .vset 8 .i64 (old a) (.var a)))
+      (.seq (block (p.sums.map fun a => .vset 8 .i64 a (.splat (lit 0))))
+        (.seq (.seq (counters p x) (wide p W x s))
+          (block (p.sums.map fun a => .vset 8 .i64 a (.bin .add (.var (old a))
+            (.sel .ult (.var p.iota) (.splat (.bin .sub (lit 8) (odd p lo hi))) (.splat (lit 0)) (.var a))))))))
 
 /-- Is `for x = lo; x < hi; x += 1` with body `s` a loop for the plan? -/
 def fits (lo hi : Exp .i64) (s : Stmt) : Bool :=
   let W := sets s
   match okS p (x :: W) x s [x] with
   | some D => decide (x ∉ W ∧ x < p.base ∧ p.sums.Nodup ∧ p.log ≤ 3 ∧ (∀ a ∈ p.sums, a ∈ W) ∧
-      (∀ y ∈ W, y < p.base ∧ (y ∈ p.sums ∨ y ∈ D)) ∧ (∀ y ∈ reads lo ++ reads hi, y ∉ W))
+      (∀ y ∈ W, y < p.base ∧ (y ∈ p.sums ∨ y ∈ D)) ∧ (∀ y ∈ reads lo ++ reads hi, y ≠ x ∧ y ∉ W))
   | none => false
 
+/-- Before the last round: with all copies, then with one, then the rest. -/
 def fast (lo hi : Exp .i64) (s : Stmt) : Stmt :=
-  .ite (long p lo hi)
-    (.seq (pre p) (.seq (.for_ x lo (middle p lo hi) (lit (2 ^ (3 + p.log))) (.seq (counters p x) (wide p (x :: sets s) x s)))
-      (.seq (block (p.sums.map (total p))) (.for_ x (middle p lo hi) hi (lit 1) s))))
+  let W := x :: sets s
+  .ite (long lo hi)
+    (.seq (pre p)
+      (.seq (if p.log = 0 then .skip else .seq (main p W x lo hi s) (block (p.sums.map (fold p))))
+        (.seq (.for_ x (if p.log = 0 then lo else middle p lo hi) (middle p.one lo hi) (lit 8)
+            (.seq (counters p.one x) (wide p.one W x s)))
+          (.seq (rest p.one W x lo hi s)
+            (.seq (block (p.sums.map total)) (.for_ x (last hi) hi (lit 1) s))))))
     (.for_ x lo hi (lit 1) s)
 
 /-! ## The search -/

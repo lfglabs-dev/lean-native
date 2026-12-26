@@ -225,7 +225,7 @@ theorem word {w : Bits 32} {ws : List (Bits 32)}
     (insn := storeReg .b32 (at_ .rdi) .rax)
     (fun _ => decodes_of [] rfl (by decide +kernel)) fun _ _ _ _ plain part restarts =>
       Vec.storeReg_rule (sz := .b32) (la := a.int.gpr.get .rdi) (old := w.toBytes)
-        plain S.apart (w + Bits.zext 32 (g₀.get .rdx)) ?_
+        plain S.apart.distinct (w + Bits.zext 32 (g₀.get .rdx)) ?_
         (Vec.starts_from ?_) (by
           show (a.int.gpr.get .rdi).toNat + 32 / 8 ≤ _
           omega) room.left (size_toBytes _) part restarts ?_)
@@ -348,7 +348,7 @@ theorem block (length : xs.length = 16)
     fun _ _ _ _ plain part restarts => ?_)
   rw [← stored] at part restarts next
   refine Vec.store_rule (la := a.int.gpr.get .rdi) (old := xs.flatMap Bits.toBytes) S.avx plain
-    S.apart (Bits.ofList 512 (xs.map (· + Bits.zext 32 (g₀.get .rdx)))) ?_ (Vec.starts_from rfl) (by
+    S.apart.distinct (Bits.ofList 512 (xs.map (· + Bits.zext 32 (g₀.get .rdx)))) ?_ (Vec.starts_from rfl) (by
       show (a.int.gpr.get .rdi).toNat + 512 / 8 ≤ _
       omega) room.left front part restarts ?_
   · rw [← zipLanes_ofList (by decide) (by rw [length])]
