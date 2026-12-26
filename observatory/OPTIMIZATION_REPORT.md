@@ -45,7 +45,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 ## 4. Considered, Applied and Refused Sites
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `fd2cd55eaf68`, ordinary suite `a0b4e2ccf1e5`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `17f6b394a5f3`, ordinary suite `a0b4e2ccf1e5`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
 
 **These are counts of code sites, not speed.** Refused: the shape was there and a condition stopped the rewrite. Not eligible: the shape was not there. A pass that runs twice has two stages and counts a site in both.
 
@@ -120,11 +120,81 @@ Missed optimizations: every pass once more on the finished module.
 | `unbox-scalar-tuple` | 0 | 0 of 44 |
 | `word-peephole` | 0 | 0 of 44 |
 
-Declarations that never reached a pass (stock Lean compiles them):
+### Functions left to stock Lean
 
-| Reason | Ordinary open | Ordinary held out | native-benchmarks | Real modules |
-| :--- | ---: | ---: | ---: | ---: |
-| `Float/Float32 C-ABI delegated to stock backend` | 11 | 0 | 0 | 1 |
-| `nullary_or_closed_const` | 4 | 3 | 39 | 12 |
-| `unsafe declaration excluded by policy` | 34 | 34 | 34 | 20 |
-| `unsupported LCNF del` | 3 | 6 | 27 | 8 |
+No rewrite of any pass is in their machine code. They hold 35.5 % of the CPU samples (mean over the 37 profiled programs) and more than half in 12 of them. Each function has one reason, so these shares add up. They bound where time is spent, not what a rewrite would gain.
+
+`never reached`: refused before the first pass. `fell back`: the passes ran, then the result was dropped.
+
+| When | Reason | Functions | Programs | Time in them |
+| :--- | :--- | ---: | ---: | ---: |
+| never reached | `unsafe declaration excluded by policy` | 122 | 36 | 21.8 % |
+| never reached | `unsupported LCNF del` | 44 | 25 | 7.1 % |
+| fell back | `calls_fallback_or_entry` | 49 | 28 | 4.0 % |
+| never reached | `Float/Float32 C-ABI delegated to stock backend` | 12 | 2 | 2.7 % |
+| never reached | `nullary_or_closed_const` | 58 | 22 | 0.0 % |
+
+What the functions that fell back call and nothing provides. One can lack several, so these shares do not add up:
+
+| Callee | Functions | Programs | Time in them |
+| :--- | ---: | ---: | ---: |
+| `lean_native_rt_int32_to_int64` | 1 | 1 | 2.7 % |
+| `lean_native_rt_int64_add` | 1 | 1 | 2.7 % |
+| `lean_native_rt_int64_dec_lt` | 1 | 1 | 2.7 % |
+| `lean_native_rt_array_propagate_mark` | 10 | 2 | 1.2 % |
+| `lean_native_rt_float_array_size` | 2 | 1 | 0.0 % |
+| `lean_native_rt_int32_sub` | 1 | 1 | 0.0 % |
+| `lean_native_rt_mk_empty_float_array` | 7 | 1 | 0.0 % |
+| `lean_native_rt_byte_array_data` | 2 | 1 | no profile |
+
+By the library function they are copies of (0.1 % of the time or more; programs: all, then the four groups as above):
+
+| Copy of | When | Reason | Functions | Programs | Time in them |
+| :--- | :--- | :--- | ---: | :--- | ---: |
+| `repeatM_erased` | never reached | `unsafe declaration excluded by policy` | 56 | 11 (6 / 4 / 0 / 1) | 14.7 % |
+| `Std_Legacy_Range_forIn_x27_loop` | never reached | `unsupported LCNF del` | 18 | 18 (1 / 4 / 13 / 0) | 5.7 % |
+| `Array_foldlMUnsafe_fold` | never reached | `unsafe declaration excluded by policy` | 23 | 19 (3 / 3 / 13 / 0) | 4.0 % |
+| `own code` | fell back | `calls_fallback_or_entry` | 35 | 28 (16 / 8 / 1 / 3) | 2.8 % |
+| `Std_Legacy_Range_forIn_x27_loop` | never reached | `Float/Float32 C-ABI delegated to stock backend` | 11 | 1 (1 / 0 / 0 / 0) | 2.7 % |
+| `Array_forIn_x27Unsafe_loop` | never reached | `unsafe declaration excluded by policy` | 9 | 6 (3 / 1 / 0 / 2) | 1.9 % |
+| `List_forIn_x27_loop` | never reached | `unsupported LCNF del` | 1 | 1 (0 / 1 / 0 / 0) | 0.8 % |
+| `ByteArray_forInUnsafe_loop` | never reached | `unsafe declaration excluded by policy` | 2 | 2 (1 / 1 / 0 / 0) | 0.7 % |
+| `Std_DHashMap_Internal_Raw_u2080_insert` | fell back | `calls_fallback_or_entry` | 4 | 2 (1 / 1 / 0 / 0) | 0.6 % |
+| `Std_Legacy_Range_forIn_x27_loop` | fell back | `calls_fallback_or_entry` | 4 | 2 (1 / 1 / 0 / 0) | 0.6 % |
+| `Array_mapMUnsafe_map` | never reached | `unsafe declaration excluded by policy` | 7 | 6 (0 / 2 / 3 / 1) | 0.4 % |
+| `own code` | never reached | `unsupported LCNF del` | 23 | 18 (1 / 0 / 13 / 4) | 0.3 % |
+| `List_filterTR_loop` | never reached | `unsupported LCNF del` | 1 | 1 (1 / 0 / 0 / 0) | 0.2 % |
+
+Each such function with 1 % or more of its program's samples (open programs only):
+
+| Program | Function | When | Reason | Time |
+| :--- | :--- | :--- | :--- | ---: |
+| `max_subarray` | `l_bestFrom` | fell back | `calls_fallback_or_entry` | 99.3 % |
+| `knapsack` | `l___private_Init_While_0__repeatM_erased___at___00knapsack_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 97.4 % |
+| `poly_eval` | `l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00horner_spec__0` | never reached | `unsafe declaration excluded by policy` | 96.9 % |
+| `merge_sort` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00mergeRuns_spec__0___redArg` | never reached | `unsupported LCNF del` | 86.8 % |
+| `bit_count` | `l___private_Init_While_0__repeatM_erased___at___00popcount_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 79.5 % |
+| `kmeans` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00kmeans_spec__1___redArg` | never reached | `Float/Float32 C-ABI delegated to stock backend` | 79.4 % |
+| `utf8_decode` | `l___private_Init_While_0__repeatM_erased___at___00decode_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 56.9 % |
+| `graph_bfs` | `l___private_Init_While_0__repeatM_erased___at___00bfs_spec__1___redArg` | never reached | `unsafe declaration excluded by policy` | 51.8 % |
+| `utf8_decode` | `l___private_Init_While_0__repeatM_erased___at___00decode_spec__0___redArg___lam__1` | never reached | `unsafe declaration excluded by policy` | 41.0 % |
+| `graph_bfs` | `l___private_Init_Data_Array_Basic_0__Array_forIn_x27Unsafe_loop___at___00bfs_spec__0` | never reached | `unsafe declaration excluded by policy` | 31.9 % |
+| `string_builder` | `l_ByteArray_forInUnsafe_loop___at___00checksum_spec__0` | never reached | `unsafe declaration excluded by policy` | 24.9 % |
+| `compaction` | `l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00compact_spec__0` | never reached | `unsafe declaration excluded by policy` | 23.6 % |
+| `prefix_sums` | `l___private_Init_Data_Array_Basic_0__Array_forIn_x27Unsafe_loop___at___00prefixSums_spec__0` | never reached | `unsafe declaration excluded by policy` | 21.5 % |
+| `pipeline` | `l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00pipeline_spec__3` | never reached | `unsafe declaration excluded by policy` | 20.9 % |
+| `kmeans` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00kmeans_spec__2___redArg` | never reached | `Float/Float32 C-ABI delegated to stock backend` | 19.4 % |
+| `json_parse` | `l___private_Init_While_0__repeatM_erased___at___00parseStr_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 17.7 % |
+| `exceptions` | `l_price` | never reached | `unsupported LCNF del` | 10.8 % |
+| `expr_trees` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00main_spec__1___redArg` | never reached | `unsupported LCNF del` | 9.3 % |
+| `pipeline` | `l___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00pipeline_spec__2` | never reached | `unsafe declaration excluded by policy` | 9.3 % |
+| `pipeline` | `l___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00pipeline_spec__0` | never reached | `unsafe declaration excluded by policy` | 6.9 % |
+| `json_parse` | `l___private_Init_While_0__repeatM_erased___at___00parseNum_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 6.8 % |
+| `order_report` | `l_List_filterTR_loop___at___00report_spec__1` | never reached | `unsupported LCNF del` | 6.7 % |
+| `json_parse` | `l___private_Init_While_0__repeatM_erased___at___00skipWs_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 6.4 % |
+| `bit_count` | `l___private_Init_While_0__repeatM_erased___at___00trailingZeros_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 4.3 % |
+| `wordcount` | `l_Std_DHashMap_Internal_Raw_u2080_insert___at___00count_spec__1___redArg` | fell back | `calls_fallback_or_entry` | 3.7 % |
+| `compaction` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00main_spec__1___redArg` | never reached | `unsupported LCNF del` | 3.2 % |
+| `json_parse` | `l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00total_spec__1` | never reached | `unsafe declaration excluded by policy` | 3.1 % |
+| `graph_bfs` | `_lean_main` | fell back | `calls_fallback_or_entry` | 1.7 % |
+| `chacha20` | `l_ByteArray_foldlMUnsafe_fold___at___00digBytes_spec__0` | never reached | `unsafe declaration excluded by policy` | 1.3 % |

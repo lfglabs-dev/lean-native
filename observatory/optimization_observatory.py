@@ -272,6 +272,20 @@ def check_decisions(ev: dict, catalog: list[dict]) -> None:
                 raise ValueError(f"{row['id']}: the second look misses a pass")
             if any(not 0 <= c["programs"] <= min(c["declarations"], row["programs"]) for c in row["once_more"].values()):
                 raise ValueError(f"{row['id']}: more programs than declarations or programs in the second look")
+            if sealed == ("hot" in row):
+                raise ValueError(f"{row['id']}: only an open program names its functions, and each one does")
+            if set(row["stock_functions"]) != set(STOCK_KINDS):
+                raise ValueError(f"{row['id']}: a kind of stock function is missing")
+            cells = [c for k in row["stock_functions"].values() for by in k.values() for c in by.values()]
+            if any(not 0 < c["programs"] <= min(c["functions"], row["programs"]) for c in cells):
+                raise ValueError(f"{row['id']}: a stock function without a program")
+            for k, by in row["stock_functions"].items():
+                if {r: sum(c["functions"] for c in t.values()) for r, t in by.items()} != {r: c["functions"] for r, c in row["stock_reasons"][k].items()}:
+                    raise ValueError(f"{row['id']}: the functions of a reason do not add up")
+            # Every function has one reason, so the shares add up, but for the rounding of each cell.
+            share = sum(c.get("time_permille", 0) for c in cells)
+            if abs(share - row["stock_time"]["permille"]) > len(cells) * row["programs"] or share > 1000 * row["profiled"] + len(cells):
+                raise ValueError(f"{row['id']}: the time in stock functions does not add up")
             for i, (s, c) in enumerate(zip(row["stages"], catalog)):
                 where, total = f"{row['id']}, stage {i} ({s['pass']})", {"refused": 0, "not_eligible": 0}
                 for reason, cell in s["reasons"].items():
@@ -282,6 +296,58 @@ def check_decisions(ev: dict, catalog: list[dict]) -> None:
                     raise ValueError(f"{where}: reasons do not add up to the refused and not eligible sites")
                 if s["considered"] != s["applied"] + s["refused"] + s["not_eligible"]:
                     raise ValueError(f"{where}: applied + refused + not eligible is not considered")
+
+
+STOCK_KINDS = ("never_reached_a_pass", "fell_back_after_the_passes")
+HOT_PERMILLE = 10
+
+
+def template_of(symbol: str) -> str:
+    """The generic function that a specialised symbol is a copy of, such as `repeatM_erased`; else "own code"."""
+    head, at, _ = symbol.partition("___at___")
+    return re.sub(r"^l_(__private_.*?_0__)?", "", head) if at else "own code"
+
+
+def stock_functions(facts: dict, profile: dict | None) -> dict:
+    """The functions that stock Lean compiles, by reason and template. `hot` names those with 1 % of the samples or more."""
+    samples = (profile or {}).get("samples", 0)
+    table: dict = {k: {} for k in STOCK_KINDS}
+    unresolved: dict = {}
+    per_reason: dict = {k: {} for k in STOCK_KINDS}
+    hot, held = [], 0
+    for kind in STOCK_KINDS:
+        for d in facts[kind]:
+            reason, n = d["reason"].split(":")[0].strip(), (profile or {}).get("decls", {}).get(d["decl"], 0)
+            c = table[kind].setdefault(reason, {}).setdefault(template_of(d["decl"]), {"functions": 0, "programs": 1, "samples": 0})
+            total = per_reason[kind].setdefault(reason, {"functions": 0, "programs": 1, "samples": 0})
+            blockers = [unresolved.setdefault(callee, {"functions": 0, "programs": 1, "samples": 0}) for callee in d.get("unresolved", [])]
+            for x in (c, total, *blockers):
+                x["functions"] += 1
+                x["samples"] += n
+            held += n
+            if samples and 1000 * n >= HOT_PERMILLE * samples:
+                hot.append({"function": d["decl"], "when": kind, "reason": reason, "time_permille": round(1000 * n / samples)})
+    for cells in (*(c for r in table.values() for c in r.values()), *per_reason.values(), unresolved):
+        for c in cells.values():
+            n = c.pop("samples")
+            if samples:
+                c["time_permille"] = round(1000 * n / samples)
+    return {"stock_functions": table, "stock_reasons": per_reason, "unresolved_callees": unresolved, "stock_time": {"permille": round(1000 * held / samples) if samples else 0,
+            "programs_over_half": int(bool(samples) and 2 * held > samples)},
+            "hot": sorted(hot, key=lambda h: (-h["time_permille"], h["function"]))}
+
+
+def seal_stock(row: dict, open_rows: list[dict]) -> dict:
+    """The sum of the held-out programs without function names; a template that no open program has becomes "other"."""
+    known = {t for r in open_rows for k in r["stock_functions"].values() for cells in k.values() for t in cells}
+    for reasons in row["stock_functions"].values():
+        for reason, cells in reasons.items():
+            parts = [{"other" if t not in known else t: c} for t, c in cells.items()]
+            reasons[reason] = {k: v for k, v in add_rows("", parts).items() if k != "id"} if parts else {}
+    callees = {c for r in open_rows for c in r["unresolved_callees"]}
+    parts = [{"other" if t not in callees else t: c} for t, c in row["unresolved_callees"].items()]
+    row["unresolved_callees"] = {k: v for k, v in add_rows("", parts).items() if k != "id"} if parts else {}
+    return row
 
 
 def decision_row(name: str, facts: dict, profile: dict | None) -> dict:
@@ -305,12 +371,8 @@ def decision_row(name: str, facts: dict, profile: dict | None) -> dict:
         stages.append({"pass": s["pass"], "considered": s["considered"], "applied": s["applied"], "refused": s["refused"],
                        "not_eligible": s["not_eligible"], "applied_in": applied,
                        "reasons": {r: cell(v) for r, v in sorted(by_reason.items())}})
-    fell: dict[str, int] = {}
-    for d in facts["never_reached_a_pass"]:
-        reason = d["reason"].split(":")[0].strip()
-        fell[reason] = fell.get(reason, 0) + 1
     again = {x["pass"]: {"declarations": len(x["declarations"]), "programs": int(bool(x["declarations"]))} for x in facts["once_more"]}
-    return {"id": name, "programs": 1, "profiled": int(bool(samples)), "stages": stages, "once_more": again, "never_reached_a_pass": fell}
+    return {"id": name, "programs": 1, "profiled": int(bool(samples)), "stages": stages, "once_more": again, **stock_functions(facts, profile)}
 
 
 def add_rows(name: str, rows: list[dict]) -> dict:
@@ -321,6 +383,7 @@ def add_rows(name: str, rows: list[dict]) -> dict:
         if isinstance(x, list):
             return [add(a, b) for a, b in zip(x, y, strict=True)]
         return x if isinstance(x, str) else x + y
+    rows = [{k: v for k, v in r.items() if k != "hot"} for r in rows]
     out = rows[0]
     for r in rows[1:]:
         out = add(out, r)
@@ -357,7 +420,8 @@ def collect_decisions(ordinary: Path, native: Path, profiles: Path | None, bin_o
             groups["native_benchmarks"].append(run(src.parent.name, wrapped))
         for rel in REAL_WORLD_MODULES:
             groups["real_world"].append(run(rel, REPO_ROOT / rel))
-    groups["ordinary_held_out"] = [add_rows("aggregate", groups["ordinary_held_out"])]
+    seen = [r for g, rows in groups.items() if g != "ordinary_held_out" for r in rows]
+    groups["ordinary_held_out"] = [seal_stock(add_rows("aggregate", groups["ordinary_held_out"]), seen)]
     return {"schema_version": DECISIONS_SCHEMA, "groups": groups, "collected_from": {
         "lean_native": revision(REPO_ROOT), "ordinary": revision(ordinary), "native_benchmarks": revision(native)}}
 
@@ -384,7 +448,18 @@ def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
     return {"collected_from": ev["collected_from"], "programs": {g: sums[g]["programs"] for g in CORPUS_GROUPS},
             "profiled": {g: sums[g]["profiled"] for g in CORPUS_GROUPS}, "stages": stages,
             "once_more": total["once_more"],
-            "never_reached_a_pass": {g: sums[g]["never_reached_a_pass"] for g in CORPUS_GROUPS}}
+            "stock_time": {"mean_permille": round(total["stock_time"]["permille"] / max(1, total["profiled"])),
+                           "programs_over_half": total["stock_time"]["programs_over_half"]},
+            "stock_reasons": [{"when": k, "reason": r, "functions": c["functions"], "programs": c["programs"], "mean_time_permille": mean(c)}
+                              for k in STOCK_KINDS for r, c in sorted(total["stock_reasons"][k].items())],
+            "unresolved_callees": [{"callee": t, "functions": c["functions"], "programs": c["programs"], "mean_time_permille": mean(c)}
+                                   for t, c in sorted(total["unresolved_callees"].items())],
+            "stock_functions": [
+                {"when": k, "reason": reason, "template": t, "functions": c["functions"], "programs": c["programs"],
+                 "programs_by_group": {g: sums[g]["stock_functions"][k].get(reason, {}).get(t, {"programs": 0})["programs"]
+                                       for g in CORPUS_GROUPS}, "mean_time_permille": mean(c)}
+                for k in STOCK_KINDS for reason, by in sorted(total["stock_functions"][k].items()) for t, c in sorted(by.items())],
+            "hot_stock_functions": [{"program": r["id"], **h} for g in CORPUS_GROUPS for r in ev["groups"][g] for h in r.get("hot", [])]}
 
 
 def render_decisions(d: dict) -> list[str]:
@@ -430,11 +505,30 @@ def render_decisions(d: dict) -> list[str]:
               "Missed optimizations: every pass once more on the finished module.", "",
               "| Pass | Declarations it still changes | Programs |", "| :--- | ---: | ---: |",
               *(f"| `{p}` | {c['declarations']} | {c['programs']} of {n} |" for p, c in d["once_more"].items()), "",
-              "Declarations that never reached a pass (stock Lean compiles them):", "",
-              "| Reason | Ordinary open | Ordinary held out | native-benchmarks | Real modules |", "| :--- | ---: | ---: | ---: | ---: |"]
-    fell = d["never_reached_a_pass"]
-    for reason in sorted({r for g in fell.values() for r in g}):
-        lines.append(f"| `{reason}` | " + " | ".join(str(fell[g].get(reason, 0)) for g in CORPUS_GROUPS) + " |")
+              "### Functions left to stock Lean", "",
+              f"No rewrite of any pass is in their machine code. They hold {d['stock_time']['mean_permille'] / 10:.1f} % of the CPU samples "
+              f"(mean over the {sum(d['profiled'].values())} profiled programs) and more than half in {d['stock_time']['programs_over_half']} "
+              "of them. Each function has one reason, so these shares add up. They bound where time is spent, not what a rewrite would gain.", "",
+              "`never reached`: refused before the first pass. `fell back`: the passes ran, then the result was dropped.", "",
+              "| When | Reason | Functions | Programs | Time in them |", "| :--- | :--- | ---: | ---: | ---: |"]
+    label = {"never_reached_a_pass": "never reached", "fell_back_after_the_passes": "fell back"}
+    hottest = lambda v: -1 if v is None else v
+    for r in sorted(d["stock_reasons"], key=lambda r: (-hottest(r["mean_time_permille"]), r["reason"])):
+        lines.append(f"| {label[r['when']]} | `{r['reason']}` | {r['functions']} | {r['programs']} | {time(r['mean_time_permille'])} |")
+    lines += ["", "What the functions that fell back call and nothing provides. One can lack several, so these shares do not add up:", "",
+              "| Callee | Functions | Programs | Time in them |", "| :--- | ---: | ---: | ---: |"]
+    for r in sorted(d["unresolved_callees"], key=lambda r: (-hottest(r["mean_time_permille"]), r["callee"])):
+        lines.append(f"| `{r['callee']}` | {r['functions']} | {r['programs']} | {time(r['mean_time_permille'])} |")
+    lines += ["", "By the library function they are copies of (0.1 % of the time or more; programs: all, then the four groups as above):", "",
+              "| Copy of | When | Reason | Functions | Programs | Time in them |", "| :--- | :--- | :--- | ---: | :--- | ---: |"]
+    for r in sorted(d["stock_functions"], key=lambda r: (-hottest(r["mean_time_permille"]), r["reason"], r["template"])):
+        if r["mean_time_permille"]:
+            split = " / ".join(str(r["programs_by_group"][g]) for g in CORPUS_GROUPS)
+            lines.append(f"| `{r['template']}` | {label[r['when']]} | `{r['reason']}` | {r['functions']} | {r['programs']} ({split}) | {time(r['mean_time_permille'])} |")
+    lines += ["", f"Each such function with {HOT_PERMILLE / 10:.0f} % or more of its program's samples (open programs only):", "",
+              "| Program | Function | When | Reason | Time |", "| :--- | :--- | :--- | :--- | ---: |"]
+    for h in sorted(d["hot_stock_functions"], key=lambda h: (-h["time_permille"], h["program"], h["function"])):
+        lines.append(f"| `{h['program']}` | `{h['function']}` | {label[h['when']]} | `{h['reason']}` | {time(h['time_permille'])} |")
     return lines
 
 
@@ -569,7 +663,7 @@ def run_self_test() -> None:
     assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 42 then y")
     assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- nqueens in comment\nif fn.name == "lean_native_rt_box" then x')
     decision_self_test()
-    print("optimization_observatory self-test: PASS (28 checks, including epistemic, firewall & decision-record mutants)")
+    print("optimization_observatory self-test: PASS (35 checks, including epistemic, firewall & decision-record mutants)")
 
 
 def decision_self_test() -> None:
@@ -601,6 +695,15 @@ def decision_self_test() -> None:
     caught("is not considered", lambda ev, row: row["stages"][0].update(considered=row["stages"][0]["considered"] + 1))
     caught("is not considered", lambda ev, row: row["stages"][0].update(applied=row["stages"][0]["applied"] + 1))
     caught("reasons do not add up", misfile)
+    caught("names its functions", lambda ev, row: ev["groups"]["ordinary_held_out"][0].update(hot=[]))
+    caught("of a reason do not add up", lambda ev, row: next(c for r in ev["groups"]["ordinary"] for k in r["stock_reasons"].values()
+                                                             for c in k.values()).update(functions=99))
+    caught("kind of stock function", lambda ev, row: row["stock_functions"].popitem() and None)
+    caught("time in stock functions", lambda ev, row: row["stock_time"].update(permille=row["stock_time"]["permille"] + 500))
+    caught("without a program", lambda ev, row: next(c for r in ev["groups"]["ordinary"] for k in r["stock_functions"].values()
+                                                     for by in k.values() for c in by.values()).update(functions=0))
+    assert template_of("l___private_Init_While_0__repeatM_erased___at___00f_spec__0___redArg") == "repeatM_erased"
+    assert template_of("l_f") == "own code"
     caught("misses a pass", lambda ev, row: row["once_more"].popitem() and None)
     caught("more programs than", lambda ev, row: row["once_more"]["inline-cases"].update(declarations=0, programs=1))
     caught("row of its own", lambda ev, row: row.update(id=SEALED_HOLDOUT_IDS[0]))
