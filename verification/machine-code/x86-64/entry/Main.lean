@@ -1,11 +1,12 @@
 import Entry.Files
+import Entry.Gate
 import Entry.Wrapper
 
 /-!
 # `x86-entry`: the part of `lean-native build-exe` that needs the CPU model
 
-`x86-entry offer DIR` reads `DIR/request.json`, the functions of the program that may get an entry, and writes `DIR/image.o`,
-`DIR/wrapper.ll` and `DIR/offer.json`.
+`x86-entry offer DIR` reads `DIR/request.json`, the functions of the program that may get an entry. It decides about each (`Gate.lean`)
+and writes `DIR/image.o`, `DIR/wrapper.ll` and `DIR/offer.json`.
 `x86-entry check FILE CALLER PLAN...` looks at the linked program `FILE`; `CALLER` is the object made from the wrappers. It
 prints the fields for the receipt, or the reason of the refusal, and then ends with exit code 1.
 -/
@@ -20,15 +21,34 @@ structure Request where
   owned : Bool
   deriving FromJson, ToJson
 
-def offer (dir : System.FilePath) : IO Unit := do
-  let rs : List Request ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "request.json")) >>= fromJson?)
-  let uses := rs.map fun r => (r, filterPlan)
-  IO.FS.writeBinFile (dir / "image.o") (← IO.ofExcept (Files.object [filterPlan]))
-  IO.FS.writeFile (dir / "wrapper.ll") (Wrapper.text Files.cpuWordName (uses.map fun (r, p) =>
-    { symbol := r.symbol, ordinary := r.ordinary, entry := p.name, owned := r.owned }))
-  let functions := uses.map fun (r, p) => Json.mkObj [("decl", r.decl), ("symbol", r.symbol), ("entry", p.name)]
-  IO.FS.writeFile (dir / "offer.json") (Json.mkObj [("plans", toJson [filterPlan.name]), ("init", Wrapper.initName),
-    ("symbols", toJson [filterPlan.name, Files.cpuWordName, Wrapper.initName]), ("functions", toJson functions)]).compress
+/-- `sysroot` is the toolchain; `main` is the program's module, an `.olean` file. -/
+structure Question where
+  sysroot : String
+  main : String
+  functions : List Request
+  deriving FromJson
+
+/-- The compiled `Entry.Spec` of the package that this program was built in. -/
+def specFile : IO System.FilePath := do
+  let some build := (← IO.appPath).parent >>= (·.parent) | throw (.userError "no package around x86-entry")
+  return build / "lib" / "lean" / "Entry" / "Spec.olean"
+
+unsafe def offer (dir : System.FilePath) : IO Unit := do
+  let q : Question ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "request.json")) >>= fromJson?)
+  let answers ← Gate.acceptAll q.sysroot (← specFile) q.main (q.functions.map (·.decl.toName))
+  let both := q.functions.zip answers
+  let refused := both.filterMap fun | (r, .error why) => some (Json.mkObj [("decl", r.decl), ("reason", why)]) | _ => none
+  let uses := both.filterMap fun | (r, .ok a) => some (r, a) | _ => none
+  let plans := Files.plans.filter fun p => uses.any (·.2.plan.name == p.name)
+  IO.FS.writeBinFile (dir / "image.o") (← IO.ofExcept (Files.object plans))
+  IO.FS.writeFile (dir / "wrapper.ll") (Wrapper.text Files.cpuWordName (uses.map fun (r, a) =>
+    { symbol := r.symbol, ordinary := r.ordinary, entry := a.plan.name, owned := r.owned }))
+  let functions := uses.map fun (r, a) => Json.mkObj [("decl", r.decl), ("symbol", r.symbol), ("entry", a.plan.name),
+    ("theorem", a.statement), ("axioms", toJson (a.axioms.map toString))]
+  let names := plans.map (·.name)
+  IO.FS.writeFile (dir / "offer.json") (Json.mkObj [("plans", toJson names), ("init", Wrapper.initName),
+    ("symbols", toJson (names ++ [Files.cpuWordName, Wrapper.initName])), ("functions", toJson functions),
+    ("refused", toJson refused)]).compress
 
 def check (file caller : String) (names : List String) : IO (Except String Json) := do
   let (bytes, called) := (← IO.FS.readBinFile file, ← IO.FS.readBinFile caller)
@@ -39,7 +59,7 @@ def check (file caller : String) (names : List String) : IO (Except String Json)
     let images ← Files.checked bytes called ps
     return Json.mkObj [("checked", "accepted"), ("images", toJson images), ("executable_sha256", Sha256.hex bytes)]
 
-def main (args : List String) : IO UInt32 := do
+unsafe def main (args : List String) : IO UInt32 := do
   match args with
   | ["offer", dir] => offer dir; return 0
   | "check" :: file :: caller :: names =>

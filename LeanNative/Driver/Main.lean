@@ -30,7 +30,7 @@ def positionalInput? (args : List String) : Option String :=
     | "--arch" :: _ :: rest | "--lto" :: _ :: rest | "--opt" :: _ :: rest | "--program" :: _ :: rest
     | "--module" :: _ :: rest | "--out-dir" :: _ :: rest | "--runs" :: _ :: rest
     | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest
-    | "--x86-entry" :: _ :: rest | "--x86-entry-fn" :: _ :: rest =>
+    | "--x86-entry" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
     | tok :: rest =>
@@ -334,7 +334,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--x86-entry <path>|off] [--x86-entry-fn <name>]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--x86-entry <path>|off]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -444,8 +444,8 @@ def runMain (args : List String) : IO UInt32 := do
       if built then return 0
       let image ← IO.mkRef (ImageRoute.ordinary Par.flagName)
       let imageRefusal := ImageRoute.buildRefusal arch ltoMode fromOlean?.isSome
-      let prepare : BuildExe.Prepare := if mode == .hybrid && imageRefusal.isNone then 
-          ImageRoute.tryPrepare (findFlagVal rest ImageRoute.helperFlag "") (findFlagVal rest ImageRoute.fnFlag "") image
+      let prepare : BuildExe.Prepare := if mode == .hybrid && imageRefusal.isNone then
+          ImageRoute.tryPrepare (findFlagVal rest ImageRoute.helperFlag "") image
         else fun m fallbacks stockC => pure (m, fallbacks, stockC)
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential

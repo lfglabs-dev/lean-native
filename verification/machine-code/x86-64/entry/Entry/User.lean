@@ -238,4 +238,24 @@ theorem multiplesOf3_correct {f g : Found} {file name code : ByteArray} {callers
       Done filterPlan [.bytes (flat xs)] v (isCall m (n + site)) (n + site) back a mem b mem') a mem :=
   (call_correct (r := filterRule) hc hk hv hl hs hm rip s.ready).trans fun _ _ d => .done ⟨answer_of s d, d⟩
 
+/-- **The same for a function `prog` of a program**, from the equation that `build-exe` proves for it and the kernel checks
+(`Gate.lean`): status 1 and the elements and the size of `prog xs` are in the buffer, or status 0. -/
+theorem program_correct {prog : Array UInt32 → Array UInt32} (e : prog = multiplesOf3)
+    {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    (hc : check filterPlan f g (bits code) = true) (hk : Image.check file name code callers = .ok rep)
+    (hv : rep.view.machine = .x86_64) {P n : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view n m)
+    {site : Nat} (hs : site ∈ rep.sites) (hm : Agree (Used (n + rep.addr) code.size (n + site)) m fp v mem)
+    (rip : a.int.rip = Bits.ofNat 64 (n + site)) {xs : Array UInt32}
+    (s : ArrayCall h fp v (isCall m (n + site)) back xs a mem) :
+    Vec.Reaches h fp v (fun b mem' =>
+      b.int.gpr.get .rdx = (if Runs xs a then 1 else 0) ∧
+      (Runs xs a →
+        rdN (X86Lower.flat v mem') (a.int.gpr.get .rdx + BitVec.ofNat 64 (4 * xs.size)) 8 = (prog xs).size ∧
+        ∀ i (hi : i < (prog xs).size),
+          rdN (X86Lower.flat v mem') (a.int.gpr.get .rdx + BitVec.ofNat 64 (4 * i)) 4 = (prog xs)[i].toNat) ∧
+      Done filterPlan [.bytes (flat xs)] v (isCall m (n + site)) (n + site) back a mem b mem') a mem := by
+  subst e
+  exact (multiplesOf3_correct hc hk hv hl hs hm rip s).trans fun _ _ d =>
+    .done ⟨d.1.status, fun r => ⟨d.1.count r, d.1.elements r⟩, d.2⟩
+
 end Entry

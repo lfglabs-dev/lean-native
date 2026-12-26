@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 lake env lean --run test/Bytes.lean "$tmp"
 cp test/buildexe/badhelper.py "$tmp"
-build() { "$native" build-exe --backend=hybrid --x86-entry "$1" ${FN-} test/buildexe/Thirds.lean -o "$tmp/p" > "$tmp/log" 2>&1; }
+build() { "$native" build-exe --backend=hybrid --x86-entry "$1" test/buildexe/Thirds.lean -o "$tmp/p" > "$tmp/log" 2>&1; }
 build "$real" || { cat "$tmp/log"; exit 1; }
 grep -q '"path":"image"' "$tmp/log" || { echo "NOT passed: no image"; exit 1; }
 [ "$("$tmp/p" 100)" = "33 11583 100" ] || { echo "NOT passed: wrong answer"; exit 1; }

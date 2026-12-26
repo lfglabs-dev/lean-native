@@ -12,6 +12,7 @@ open Entry
 #print axioms call_correct
 #print axioms call_total
 #print axioms multiplesOf3_correct
+#print axioms program_correct
 #print axioms filterRule
 #print axioms sumRule
 #print axioms feature_word_true

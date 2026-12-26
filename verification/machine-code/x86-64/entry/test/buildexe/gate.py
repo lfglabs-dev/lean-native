@@ -1,0 +1,52 @@
+"""`x86-entry offer` alone, on modules that `build-exe` would not hand over: gate.py HELPER LEAN SYSROOT"""
+import json, os, subprocess, sys, tempfile
+
+F = 'def f (xs : Array UInt32) : Array UInt32 := xs.filter '
+IMAGE = 'image'
+CASES = {
+    'plain': (F + '(fun x => x % 3 == 0)', IMAGE),
+    'false_axiom': ('axiom a : (3 : UInt32) = 5\ndef good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n' + F + 'good',
+                    'a is not a definition'),
+    'false_theorem': ('import Lean\nopen Lean Elab Tactic\nset_option debug.skipKernelTC true in\ntheorem a : (3 : UInt32) = 5 := by\n'
+                      '  run_tac do (← getMainGoal).assign (mkConst ``True.intro)\n'
+                      'def good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n' + F + 'good',
+                      '(kernel) declaration type mismatch'),
+    'unsafe': ('unsafe ' + F + '(fun x => x % 3 == 0)', 'f is unsafe or partial'),
+    'spec_name': ('def Entry.multiplesOf3 (xs : Array UInt32) : Array UInt32 := xs\ndef f := Entry.multiplesOf3',
+                  'Entry.multiplesOf3 has the name of another function'),
+    'opaque': ('opaque f : Array UInt32 → Array UInt32', 'f is not a definition'),
+    'other_type': ('def f (xs : Array UInt64) : Array UInt64 := xs.filter (fun x => x % 3 == 0)', None),
+    'absent': ('def g := 0', 'f is not in the program'),
+}
+
+
+def main():
+    helper, lean, sysroot = sys.argv[1:]
+    failed = 0
+    for name, (source, want) in CASES.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(f'{tmp}/Main.lean', 'w') as f:
+                f.write(source + '\n')
+            made = subprocess.run([lean, '-o', f'{tmp}/Main.olean', 'Main.lean'], cwd=tmp, capture_output=True, text=True)
+            if made.returncode:
+                print(f'FAIL {name}: the source is wrong: {made.stdout}{made.stderr}')
+                failed += 1
+                continue
+            with open(f'{tmp}/request.json', 'w') as f:
+                json.dump({'sysroot': sysroot, 'main': f'{tmp}/Main.olean',
+                           'functions': [{'decl': 'f', 'symbol': 'l_f', 'ordinary': 'l_f__ordinary', 'owned': True}]}, f)
+            out = subprocess.run([helper, 'offer', tmp], capture_output=True, text=True)
+            if out.returncode:
+                got = f'exit code {out.returncode}: {out.stderr}'
+            else:
+                offer = json.load(open(f'{tmp}/offer.json'))
+                got = IMAGE if offer['functions'] else offer['refused'][0]['reason']
+        print(f'{name}: {got}')
+        if want is None and got == IMAGE or want is not None and not got.startswith(want):
+            failed += 1
+            print(f'FAIL {name}: expected {want}')
+    print(f'{len(CASES)} modules, {failed} failures')
+    sys.exit(1 if failed else 0)
+
+
+main()

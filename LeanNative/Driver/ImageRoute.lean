@@ -6,14 +6,16 @@ The machine code, its proof, the wrapper and the checker are in `verification/ma
 package. So they are reached through its program `x86-entry`: `offer` gives the object with the code and the LLVM text of the
 wrappers, `check` looks at the linked program. Without that program the build is the ordinary one.
 
+`x86-entry` decides which functions get an image: only those for which the kernel accepts an equation. This module picks the
+functions it asks about, and refuses those whose compiled code may do more than the definition says.
+
 The function `f` keeps its symbol, which the wrapper takes; its ordinary code gets a new name and runs when the image cannot. -/
 
 namespace LeanNative.Driver.ImageRoute
 open Lean LeanNative.IR
 
--- both also in `positionalInput?`
+-- also in `positionalInput?`
 abbrev helperFlag := "--x86-entry"
-abbrev fnFlag := "--x86-entry-fn"
 
 /-- A function that may get an image; `x86-entry offer` reads this. -/
 structure Request where
@@ -30,7 +32,10 @@ structure Offer where
   init : String
   /-- the symbols that the files define, besides those of the functions -/
   symbols : List String
+  /-- the functions that get an image, with the theorem about each -/
   functions : List Json
+  /-- the others, with the reason -/
+  refused : List Json
   deriving FromJson
 
 /-- The state of a build: the fields for the receipt, and what goes to the linker. -/
@@ -84,48 +89,114 @@ def install (rs : List Request) (o : Offer) (m : LNIR0.Module) (fallbacks : List
   return ({ m with decls := m.decls.map fun d => { d with name := new d.name }, externSigs := m.externSigs ++ sigs },
     fallbacks.map fun (n, why) => (new n, why), c)
 
-def request (n : Name) : CoreM (Except String Request) := do
-  let some sig ← Compiler.LCNF.getImpureSignature? n | return .error s!"{n}: no compiled function"
-  let #[p] := sig.params | return .error s!"{n}: not one argument"
-  let isObj (e : Expr) := (LCNFIngest.classifyImpureType? e).toOption == some .obj
-  unless isObj p.type && isObj sig.type do return .error s!"{n}: not on objects"
+/-! ## The functions to ask about -/
+
+/-- A function without a body in the program that has no effect besides its result. The equation does not see an effect such as
+    that of `dbgTrace`. -/
+def quiet (n : Name) : Bool :=
+  (LCNFIngest.matchScalarPrimOp? n).isSome ||
+    [``Array.size, ``Array.usize, ``Array.uget, ``Array.ugetBorrowed, ``Array.push, ``Array.emptyWithCapacity, ``Array.mkEmpty,
+     ``USize.ofNat, ``USize.decLt, ``USize.decEq, ``USize.add, ``Nat.decEq, ``Nat.decLt, ``Nat.decLe, ``Nat.mod, ``Nat.div, ``Nat.add,
+     ``Nat.sub, ``Nat.mul, ``Nat.land, ``Nat.beq, ``Nat.ble, ``UInt32.toNat, ``UInt32.ofNat].contains n
+
+/-- Whether stock's C text, which holds every function of the program, calls `f` or makes a closure of it. The boxed form of `f`
+    is there for every function. -/
+def calledInC (stockC f : String) : Bool := Id.run do
+  let mut current := ""
+  for line in stockC.splitOn "\n" do
+    if let some g := BuildExe.extractExportedDefSym? line then current := g
+    else if line.startsWith "LEAN_EXPORT " then continue
+    else if current != f ++ "___boxed" && mentions line s!"{f}(" then return true
+    else if occurs s!"(void*){f}___boxed," line || occurs s!"(void*)({f}___boxed)" line then return true
+  return false
+where
+  mentions (line what : String) : Bool :=
+    let parts := line.splitOn what
+    parts.dropLast.any fun before => !(before.toList.getLast?.any fun c => c.isAlphanum || c == '_')
+
+def isWords (e : Expr) : MetaM Bool :=
+  Meta.withReducible (Meta.isDefEq e (mkApp (mkConst ``Array [0]) (mkConst ``UInt32)))
+
+def onWords (type : Expr) : MetaM Bool :=
+  Meta.withReducible do
+    match ← Meta.whnf type with
+    | .forallE _ a b _ => return !b.hasLooseBVars && (← isWords a) && (← isWords b)
+    | _ => return false
+
+/-- The request for `n`, or why its ordinary code stays. -/
+def request (env : Environment) (n : Name) (stockC : String) : CoreM (Except String Request) := do
   let symbol := LCNFIngest.mangleDeclName "" n
+  let user := (privateToUserName? n).getD n
+  if (toString n).toName != n || (getExportNameFor? env n).isSome || (Compiler.getImplementedBy? env n).isSome ||
+      user.components.any (·.toString.startsWith "_") then return .error "name"
+  let some sig ← Compiler.LCNF.getImpureSignature? n | return .error "no compiled code"
+  let isObj (e : Expr) := (LCNFIngest.classifyImpureType? e).toOption == some .obj
+  let #[p] := sig.params | return .error "arguments"
+  unless isObj p.type && isObj sig.type do return .error "arguments"
+  if let some c := (← BuildExe.reachedCalls n).find? (!quiet ·) then return .error s!"reaches {c}"
+  unless calledInC stockC symbol do return .error "no call"
   return .ok { decl := toString n, symbol, ordinary := symbol ++ "__ordinary", owned := !p.borrow }
 
-/-- The functions that are to get an image. -/
-def choose (fn : String) : CoreM (Except String (List Request)) := do
-  if fn.isEmpty then return .error s!"no {fnFlag}"
-  return (← request fn.toName).map ([·])
+/-- The functions on `Array UInt32`, in source order: requests, and the others with the reason. -/
+def choose (stockC : String) : CoreM (Except String (List Request × List Json)) := do
+  let env ← getEnv
+  let mut names := #[]
+  for (n, _) in (Compiler.LCNF.impureExt.getState env).toList do
+    if let some (.defnInfo ci) := env.find? n then
+      if n != `main && ci.levelParams.isEmpty && ci.safety == .safe && (← (onWords ci.type).run') then names := names.push n
+  if names.isEmpty then return .error "no function from Array UInt32 to Array UInt32"
+  if env.header.isModule then return .error "module"
+  unless ← env.header.moduleNames.allM (isToolchainModule ·) do return .error "imports"
+  let mut rs := #[]
+  let mut refused := #[]
+  let because (n : String) (why : String) := Json.mkObj [("decl", n), ("reason", why)]
+  for n in names.qsort fun a b => Prod.lexLt (Par.sourcePos env a) (Par.sourcePos env b) do
+    match ← try request env n stockC catch _ => pure (.error "compiled code") with
+    | .ok r => rs := rs.push r
+    | .error why => refused := refused.push (because (toString n) why)
+  -- the code in stock's C text is what the compiler makes of the definition, without anything the program added to it
+  let follows ← if rs.isEmpty then pure [] else
+    BuildExe.stockCandidates "" (fun f _ => rs.any (·.symbol == f)) (ThreadRules.addFresh env)
+  let (good, bad) := rs.toList.partition fun r => follows.any (·.1 == r.symbol)
+  return .ok (good, refused.toList ++ bad.map fun r => because r.decl "compiled code")
 
-def tryPrepare (helperPath fn : String) (result : IO.Ref Outcome) : BuildExe.Prepare := fun m fallbacks stockC => do
-  let refuse (why : String) := do
-    result.set (ordinary why)
+def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepare := fun m fallbacks stockC => do
+  let refuse (why : String) (refused : List Json := []) := do
+    let o := ordinary why
+    result.set { o with fields := o.fields ++ if refused.isEmpty then [] else [("refused", toJson refused)] }
     return (m, fallbacks, stockC)
+  let (rs, refused) ← match ← choose stockC with
+    | .ok answer => pure answer
+    | .error why => return ← refuse why
+  if rs.isEmpty then return ← refuse "every function refused" refused
   let exe ← match ← helper helperPath with
     | .ok exe => pure exe
     | .error why => return ← refuse why
-  let rs ← match ← choose fn with
-    | .ok rs => pure rs
-    | .error why => return ← refuse why
   let dir ← IO.FS.createTempDir
+  let run (command : String) (args : Array String) := IO.Process.output
+    { cmd := exe.toString, args := #[command] ++ args, env := #[("LEAN_ABORT_ON_PANIC", "1")] }
   try
-    IO.FS.writeFile (dir / "request.json") (toJson rs).compress
-    let out ← IO.Process.output { cmd := exe.toString, args := #["offer", dir.toString], env := #[("LEAN_ABORT_ON_PANIC", "1")] }
-    if out.exitCode != 0 then return ← refuse s!"x86-entry offer: {tail (out.stdout ++ out.stderr)}"
+    writeModule (← getEnv) (dir / "Main.olean")
+    IO.FS.writeFile (dir / "request.json") (Json.mkObj [("sysroot", (← BuildExe.resolveLeanSysroot).toString),
+      ("main", (dir / "Main.olean").toString), ("functions", toJson rs)]).compress
+    let out ← run "offer" #[dir.toString]
+    if out.exitCode != 0 then return ← refuse s!"x86-entry offer (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
     let o : Offer ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "offer.json")) >>= fromJson?)
-    let changed ← match install rs o m fallbacks stockC with
+    let refused := refused ++ o.refused
+    let accepted := rs.filter fun r => o.functions.any fun j => (j.getObjValAs? String "decl").toOption == some r.decl
+    if accepted.isEmpty then return ← refuse "every function refused" refused
+    let changed ← match install accepted o m fallbacks stockC with
       | .ok changed => pure changed
-      | .error why => return ← refuse why
+      | .error why => return ← refuse why refused
     let check (file callers : String) : IO Unit := do
-      let out ← IO.Process.output { cmd := exe.toString, args := #["check", file, callers] ++ o.plans
-                                    env := #[("LEAN_ABORT_ON_PANIC", "1")] }
-      let answer := Json.parse out.stdout
-      match out.exitCode, answer >>= Json.getObj? with
+      let out ← run "check" (#[file, callers] ++ o.plans)
+      match out.exitCode, Json.parse out.stdout >>= Json.getObj? with
       | 0, .ok fields => result.modify fun r => { r with fields := r.fields ++ fields.toList }
       | code, _ => throw <| .userError s!"[lean-native] the linked program was refused (exit code {code}): {tail (out.stdout ++ out.stderr)}"
-    result.set { fields := [("path", "image"), ("functions", toJson o.functions)]
+    result.set { fields := [("path", "image"), ("functions", toJson o.functions), ("refused", toJson refused)]
                  image? := some { object := ← IO.FS.readBinFile (dir / "image.o"), callers := ← IO.FS.readFile (dir / "wrapper.ll"), check } }
     return changed
+  catch e => refuse s!"offer: {← e.toMessageData.toString}" refused
   finally IO.FS.removeDirAll dir
 
 /-- Why no function of this build can get an image, whatever the program is. -/
