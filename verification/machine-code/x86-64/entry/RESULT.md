@@ -6,16 +6,18 @@ without it, and a refusal. Status in RDX: 1 is run, 0 is not run, and then nothi
 
 ## Theorems
 - `call_correct` (`Entry/Call.lean`): from a branch that `Image.check` reports in the linked file, through the loader's memory (`Image.Loaded`,
-  `Agree`), every run gets to the return with `Done`: the status, `p.base.denote xs` in RAX or in the buffer, all other memory and the registers
-  of the caller kept. **No `inBounds` hypothesis**: a `Rule` carries the proof that its guard is enough, and the code checks the guard.
-- `call_total`: the same for whole machines (store buffers, page faults, interrupts), with the hypotheses of `compile_total`.
+  `Agree`), every run gets to the return with `Done`: the status, a result that satisfies the `post` of the rule in RAX or in the buffer, all other memory
+  and the registers of the caller kept. `post` is "equal to `p.base.denote xs`" unless the rule says something else. `filterRule` does (`Kept`): the number of
+  kept elements and these elements; the slots behind them may hold anything. **No `inBounds` hypothesis**: a `Rule` carries the proof that its guard is enough, and the code checks the guard.
+- `call_total`: the same for whole machines (store buffers, page faults, interrupts), with the hypotheses of `compile_total`: the caller ends well
+  from every state after the return, the footprint is valid, no other task shares the memory, the thread is ready and nothing is pending in the kernel.
 - `multiplesOf3_correct` (`Entry/User.lean`): for `xs.filter (fun x => x % 3 == 0)` on `Array UInt32`, from the bytes of the file to the elements
   and the size of exactly this array. No kernel and no `K.denote` is left in it. The entry reads and writes the slots of the array objects itself: the
   theorem says that slot `i` holds `2 * xs[i] + 1` at the call (`ArrayCall`), and `2 * ys[i] + 1` afterwards in the result `ys` (`ArrayAt`).
   It runs for fewer than 2^59 elements, if SSE2 and CMOV are in the word.
-- `filterRule`: `x % 3 == 0` one word at a time and sixteen at a time (`compress`), both proved equal to the filter. `sumRule`: `sumK` and its
+- `filterRule`: `x % 3 == 0` one word at a time and eight at a time (`compress`), both proved equal to the filter. `sumRule`: `sumK` and its
   `vectors` version, no guard needed; this one stops at `K.denote`, there is no user function for it.
-- `check_unique`: for a plan and its hints the checker accepts one string of bytes only.
+- `check_unique`: for a plan and its two hints (`f`, `g`) the checker accepts one string of bytes only.
 - `entry_forms`: every instruction of an accepted entry is of a form in `lower/HARDWARE.md`; the stub needs no new form.
 
 ## CPU features
@@ -33,7 +35,7 @@ The entry reads a **word that the program makes before the first call of the ent
 ## Assumed
 Those of `installed/RESULT.md` about the loader and the page table; `FeatureWordTrue`; and `Ready`: the arguments in the System V registers,
 the buffer writable and apart from the inputs, but only if the entry runs. The CPU model is trusted.
-`Entry/Witness.lean` meets the hypotheses for a linked program of 1208 bytes: #[1, 3, 5, 6, 9] gives 3, 6, 9 on a machine with AVX-512
+`Entry/Witness.lean` meets the hypotheses for a linked program of 1208 bytes: #[3, 5, 6, 7, 9] gives 3, 6, 9 on a machine with AVX-512
 and on one without it, and a size of 2^62 bytes with null pointers is refused. There is no witness for `call_total`.
 
 ## Tests (AMD Ryzen 9 9950X, AVX-512; no other processor)

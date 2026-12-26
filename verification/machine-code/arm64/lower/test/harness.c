@@ -116,6 +116,6 @@ void run(u64 *stack) {
     count++;
   }
   num(count); put(" cases, "); num(bad); put(" failures\n");
-  quit(bad != 0);
+  quit(bad != 0 || count == 0);
 }
 __asm__(".globl _start\n_start:\n  mov x0, sp\n  bl run\n");
