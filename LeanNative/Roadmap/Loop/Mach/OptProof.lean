@@ -120,6 +120,44 @@ theorem scan_ok (c : Code VR) : ∀ {e u}, Known e u → Tab e → c.old = true 
     obtain ⟨u3, h3, t3⟩ := ihb h2.good t2 ho.2
     exact ⟨u3, (h0.trans (h1.trans (h2.trans h3))).retab rfl rfl rfl, (t3.forget _).forget _⟩
 
+theorem below_iff {r : VR} (h : r.below n = true) : Below n r := by
+  cases r with
+  | new i => exact Nat.lt_of_lt_of_le (of_decide_eq_true (p := i < n) h) (Nat.le_refl _)
+  | _ => trivial
+
+theorem wantedAt_ok (hg : Known e u) (t : Env) (b : VR) (o : VOpd) :
+    ∃ u', AdvT rd wr e (wantedAt t e b o).2 (wantedAt t e b o).1 u u' := by
+  unfold wantedAt
+  split
+  · split
+    · split
+      · next h =>
+        have h1 := below_iff (Bool.and_eq_true_iff.1 h).1
+        obtain ⟨u1, h2, _⟩ := numX_ok (rd := rd) (wr := wr) hg (r := .bin .add (.reg b) (.imm ‹_›))
+          (by simpa [Rhs.uses, Opd.uses] using h1) rfl
+        exact ⟨u1, h2⟩
+      · exact ⟨u, .refl hg⟩
+    · exact ⟨u, .refl hg⟩
+  · exact ⟨u, .refl hg⟩
+
+theorem wanted_ok (t : Env) (c : Code VR) : ∀ {e u}, Known e u →
+    ∃ u', AdvT rd wr e (wanted t c e).2 (wanted t c e).1 u u' := by
+  have two : ∀ {a b : Code VR}, (∀ {e u}, Known e u → ∃ u', AdvT rd wr e (wanted t a e).2 (wanted t a e).1 u u') →
+      (∀ {e u}, Known e u → ∃ u', AdvT rd wr e (wanted t b e).2 (wanted t b e).1 u u') → ∀ {e u}, Known e u →
+      ∃ u', AdvT rd wr e (wanted t (.seq a b) e).2 (wanted t (.seq a b) e).1 u u' := fun ha hb _ _ hg =>
+    have ⟨_, h1⟩ := ha hg
+    have ⟨u2, h2⟩ := hb h1.good
+    ⟨u2, h1.trans h2⟩
+  induction c with
+  | skip => exact fun hg => ⟨_, .refl hg⟩
+  | ins i =>
+    intro e u hg
+    cases i with
+    | store | vstore => exact wantedAt_ok hg t _ _
+    | set _ r => cases r <;> first | exact constants_ok _ hg | exact wantedAt_ok hg t _ _
+    | vset _ r => cases r <;> first | exact ⟨u, .refl hg⟩ | exact wantedAt_ok hg t _ _
+  | seq _ _ ha hb | ite _ _ _ ha hb | loop _ _ _ ha hb => exact two ha hb
+
 /-! ## The counter of names only grows -/
 
 theorem n_numX (e : Env) (r : Rhs VR) : e.n ≤ (numX e r).2.2.n := by
@@ -204,12 +242,40 @@ theorem n_scan (c : Code VR) : ∀ e : Env, e.n ≤ (scan xs vs c e).2.n := by
   | loop a c b iha ihb =>
     exact fun e => Nat.le_trans (iha ((e.forget a.sets).forget b.sets)) (Nat.le_trans (n_constants _ _) (ihb _))
 
+theorem n_wantedAt (t e : Env) (b : VR) (o : VOpd) : e.n ≤ (wantedAt t e b o).2.n := by
+  unfold wantedAt
+  split
+  · split
+    · split
+      · exact n_numX _ _
+      · exact Nat.le_refl _
+    · exact Nat.le_refl _
+  · exact Nat.le_refl _
+
+theorem n_wanted (t : Env) (c : Code VR) : ∀ e : Env, e.n ≤ (wanted t c e).2.n := by
+  induction c with
+  | skip => exact fun _ => Nat.le_refl _
+  | ins i =>
+    intro e
+    cases i with
+    | store | vstore => exact n_wantedAt t e _ _
+    | set _ r => cases r <;> first | exact n_constants _ e | exact n_wantedAt t e _ _
+    | vset _ r => cases r <;> first | exact Nat.le_refl _ | exact n_wantedAt t e _ _
+  | seq _ _ ha hb | ite _ _ _ ha hb | loop _ _ _ ha hb => exact fun e => Nat.le_trans (ha e) (hb _)
+
 /-- The facts of `h` with the registers of `e`. -/
 def Env.facts (e h : Env) : Env := { h with x := e.x, v := e.v }
 
 /-- The table before the head of a loop. -/
 def pre (early : Bool) (a : Code VR) (c : Cond VR) (b : Code VR) (e : Env) : List VInstr × Env :=
-  if early then scan (Code.loop a c b).sets.1 (Code.loop a c b).sets.2 (.loop a c b) e else ([], e)
+  if early then
+    let S := (Code.loop a c b).sets
+    let H := scan S.1 S.2 (.loop a c b) e
+    let A := opt false a ((e.facts H.2).rename H.2.n S.1 S.2)
+    let B := opt false b A.2
+    let J := wanted B.2 (.seq A.1 B.1) H.2
+    (H.1 ++ J.1, J.2)
+  else ([], e)
 
 theorem opt_ite (early : Bool) (c : Cond VR) (a b : Code VR) (e : Env) :
     opt early (.ite c a b) e =
@@ -249,7 +315,7 @@ theorem n_opt (early : Bool) (c : Code VR) : ∀ e : Env, e.n ≤ (opt early c e
     have h0 : e.n ≤ (pre early a c b e).2.n := by
       unfold pre
       split
-      · exact n_scan _ e
+      · exact Nat.le_trans (n_scan _ e) (n_wanted _ _ _)
       · exact Nat.le_refl _
     dsimp only
     refine Nat.le_trans h0 ?_
@@ -540,7 +606,8 @@ theorem opt_runs (early : Bool) (c : Code VR) : ∀ {s t e u}, Runs rd wr c s t 
       unfold pre
       split
       · obtain ⟨u1, h1, _⟩ := scan_ok (rd := rd) (wr := wr) (xs := (Code.loop a c b).sets.1) (vs := (Code.loop a c b).sets.2) _ hg hm.toTab ho
-        exact ⟨u1, h1⟩
+        obtain ⟨u2, h2⟩ := wanted_ok _ _ h1.good
+        exact ⟨u2, h1.trans h2.toAdv⟩
       · exact ⟨u, .refl hg⟩
     have fa : ∀ {s t}, Runs rd wr a s t → (∀ r, r ∉ (Code.loop a c b).sets.1 → t.x r = s.x r) ∧
         ∀ r, r ∉ (Code.loop a c b).sets.2 → t.v r = s.v r := fun h => by

@@ -745,13 +745,30 @@ structure Step (rd wr : BitVec 64 → Prop) (e e' : Env) (c : Code VR) (s' u u' 
   n : e.n ≤ e'.n
   good : Known e' u'
 
-/-- The base and the operands of an access. -/
+theorem shift_ok (hg : Known e u) (b : VR) (o : VOpd) :
+    u.x (e.shift b o).1 + (e.shift b o).2.eval u = u.x b + o.eval u := by
+  unfold Env.shift
+  split
+  · next r =>
+    split
+    · next i c hf =>
+      split
+      · next p hp =>
+        have h1 := (hg.fx _ (mem_lookup hf)).2.2.2
+        have h2 := (findX hg hp).2
+        simp only [Rhs.eval, BinOp.eval, Opd.eval] at h1 h2 ⊢
+        rw [h1, h2, BitVec.add_assoc, BitVec.add_comm c]
+      · rfl
+    · rfl
+  · rfl
+
+/-- The base and the offset of an access. -/
 theorem access_ok (hg : Known e u) (hm : Map e s u) {b : VR} {o : VOpd} (hb : b.old = true) (ho : Live.old o.uses = true) :
-    ∃ u', AdvT rd wr e (base e b).2.2 (base e b).1 u u' ∧
-      u'.x (base e b).2.1 + (e.pool (e.opd o)).eval u' = s.x b + o.eval s := by
+    ∃ u', AdvT rd wr e (access e b o).2.2 (access e b o).1 u u' ∧
+      u'.x (access e b o).2.1.1 + (access e b o).2.1.2.eval u' = s.x b + o.eval s := by
   obtain ⟨u1, h1, h2, h3⟩ := base_ok (rd := rd) (wr := wr) hg (hm.x b hb)
   have h4 := pool_ok hg (hm.toTab.opd ho)
-  exact ⟨u1, h1, by rw [h3, hm.xs b hb, h1.ext.opd h4.1, h4.2, hm.opd ho]⟩
+  exact ⟨u1, h1, (shift_ok h1.good _ _).trans (by rw [h3, hm.xs b hb, h1.ext.opd h4.1, h4.2, hm.opd ho])⟩
 
 theorem store_ok {is : List VInstr} {i : VInstr} {m : FlatMem} (h : AdvT rd wr e e' is u u') (hm : Map e s u) (hi : i.Ok rd wr u')
     (hx : i.exec u' = { u' with m := m }) :
@@ -767,7 +784,7 @@ theorem optIns_ok (hg : Known e u) (hm : Map e s u) {i : VInstr} (ho : (Code.ins
   · next d w b o =>
     simp only [Code.old, Rhs.uses, old_cons, Bool.and_eq_true] at ho
     obtain ⟨u1, h1, h2⟩ := access_ok (rd := rd) (wr := wr) hg hm ho.2.1 ho.2.2
-    have h3 := setX (rd := rd) (wr := wr) h1.good (r := .load w (base e b).2.1 (e.pool (e.opd o)))
+    have h3 := setX (rd := rd) (wr := wr) h1.good (r := .load w (access e b o).2.1.1 (access e b o).2.1.2)
       (by simp only [Rhs.Ok, h2]; exact hi)
     have h4 := h1.trans h3
     refine ⟨_, h4.run, (h4.map hm).setX d (by simp [Opd.uses, Below]) ?_, h4.ext, h4.n, h4.good.up (Nat.le_refl _) rfl rfl⟩
@@ -782,12 +799,12 @@ theorem optIns_ok (hg : Known e u) (hm : Map e s u) {i : VInstr} (ho : (Code.ins
     simp only [Code.old, Bool.and_eq_true, old_append] at ho
     obtain ⟨u1, h1, h2⟩ := access_ok (rd := rd) (wr := wr) hg hm ho.1 ho.2.1
     have h3 := pool_ok hg (hm.toTab.opd ho.2.2)
-    refine ⟨_, store_ok (i := .store w (base e b).2.1 (e.pool (e.opd o)) (e.pool (e.opd a))) h1 hm (by simpa only [Instr.Ok, h2] using hi) ?_⟩
+    refine ⟨_, store_ok (i := .store w (access e b o).2.1.1 (access e b o).2.1.2 (e.pool (e.opd a))) h1 hm (by simpa only [Instr.Ok, h2] using hi) ?_⟩
     simp only [Instr.exec, h2, h1.ext.opd h3.1, h3.2, hm.opd ho.2.2, h1.m, hm.m]
   · next d b o =>
     simp only [Code.old, VRhs.uses, old_cons, Bool.and_eq_true] at ho
     obtain ⟨u1, h1, h2⟩ := access_ok (rd := rd) (wr := wr) hg hm ho.2.1 ho.2.2
-    have h3 := setV (rd := rd) (wr := wr) h1.good (r := .load (base e b).2.1 (e.pool (e.opd o)))
+    have h3 := setV (rd := rd) (wr := wr) h1.good (r := .load (access e b o).2.1.1 (access e b o).2.1.2)
       (by simp only [VRhs.Ok, h2]; exact hi)
     have h4 := h1.trans h3
     refine ⟨_, h4.run, (h4.map hm).setV d (Nat.lt_succ_self _) ?_, h4.ext, h4.n, h4.good.up (Nat.le_refl _) rfl rfl⟩
@@ -801,7 +818,7 @@ theorem optIns_ok (hg : Known e u) (hm : Map e s u) {i : VInstr} (ho : (Code.ins
   · next b o a =>
     simp only [Code.old, Bool.and_eq_true] at ho
     obtain ⟨u1, h1, h2⟩ := access_ok (rd := rd) (wr := wr) hg hm ho.1.1 ho.2
-    refine ⟨_, store_ok (i := .vstore (base e b).2.1 (e.pool (e.opd o)) (e.vec a)) h1 hm (by simpa only [Instr.Ok, h2] using hi) ?_⟩
+    refine ⟨_, store_ok (i := .vstore (access e b o).2.1.1 (access e b o).2.1.2 (e.vec a)) h1 hm (by simpa only [Instr.Ok, h2] using hi) ?_⟩
     simp only [Instr.exec, h2, (h1.ext _ (hm.v a ho.1.2)).2, hm.vs a ho.1.2, h1.m, hm.m]
 
 end LeanNative.Loop.Mach

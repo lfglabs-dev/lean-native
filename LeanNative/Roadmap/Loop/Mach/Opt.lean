@@ -8,8 +8,9 @@ place. So an equal value need not be computed again, and a move is only a new en
 loop or a branch changes gets a name for its value at the head of the loop or after the branch, with copies there;
 the register assignment gives most copies one place.
 
-Before a loop, `scan` computes the values that do not change in it. It may choose any of them: a value that is
-computed too early is only a value that is not needed.
+Before a loop, `scan` computes the values that do not change in it. Then `wanted` looks at a first result for the
+loop and adds constants, and sums of a base and a constant. They may choose any values: a value that is computed too
+early is only a value that is not needed.
 
 No condition is needed for the proof, except that the code has no name `VR.new` before (`Code.old`).
 -/
@@ -220,30 +221,42 @@ def base (e : Env) (b : VR) : List VInstr × VR × Env :=
   | .reg q => ([], q, e)
   | .imm v => ([.set (.new e.n) (.opd (.imm v))], .new e.n, { e with n := e.n + 1 })
 
+/-- An access to `b + (i + c)` is one to `(b + c) + i`, if a register holds `b + c`. -/
+def Env.shift (e : Env) (b : VR) : VOpd → VR × VOpd
+  | .reg r =>
+    match e.fx.lookup r with
+    | some (.bin .add i (.imm c)) =>
+      match e.fx.find? (·.2 == .bin .add (.reg b) (.imm c)) with
+      | some p => (p.1, i)
+      | none => (b, .reg r)
+    | _ => (b, .reg r)
+  | .imm v => (b, .imm v)
+
+/-- The base and the offset of an access. -/
+def access (e : Env) (b : VR) (o : VOpd) : List VInstr × (VR × VOpd) × Env :=
+  let B := base e b
+  (B.1, B.2.2.shift B.2.1 (e.pool (e.opd o)), B.2.2)
+
 def optIns (e : Env) : VInstr → List VInstr × Env
   | .set d (.load w b o) =>
-    let o := e.pool (e.opd o)
-    let (is, b, e) := base e b
+    let (is, (b, o), e) := access e b o
     (is ++ [.set (.new e.n) (.load w b o)], { e with n := e.n + 1, x := (d, .reg (.new e.n)) :: e.x })
   | .set d r =>
     let (is, a, e) := optX e r
     (is, { e with x := (d, a) :: e.x })
   | .store w b o a =>
-    let o := e.pool (e.opd o)
     let a := e.pool (e.opd a)
-    let (is, b, e) := base e b
+    let (is, (b, o), e) := access e b o
     (is ++ [.store w b o a], e)
   | .vset d (.load b o) =>
-    let o := e.pool (e.opd o)
-    let (is, b, e) := base e b
+    let (is, (b, o), e) := access e b o
     (is ++ [.vset (.new e.n) (.load b o)], { e with n := e.n + 1, v := (d, .new e.n) :: e.v })
   | .vset d r =>
     let (is, a, e) := optV e r
     (is, { e with v := (d, a) :: e.v })
   | .vstore b o a =>
-    let o := e.pool (e.opd o)
     let a := e.vec a
-    let (is, b, e) := base e b
+    let (is, (b, o), e) := access e b o
     (is ++ [.vstore b o a], e)
 
 /-! ## Registers that change -/
@@ -338,6 +351,34 @@ def scan (xs vs : List VR) : Code VR → Env → List VInstr × Env
     let (js, e) := scan xs vs b e
     (is ++ (hs ++ js), (e.forget a.sets).forget b.sets)
 
+def VR.below (n : Nat) : VR → Bool
+  | .new i => decide (i < n)
+  | _ => true
+
+/-- `b + c`, if the offset `o` is a sum with the constant `c` in the table `t` and `b` does not change. -/
+def wantedAt (t e : Env) (b : VR) : VOpd → List VInstr × Env
+  | .reg r =>
+    match t.fx.lookup r with
+    | some (.bin .add _ (.imm c)) =>
+      if b.below e.n && !r.below e.n then
+        let (is, _, e) := numX e (.bin .add (.reg b) (.imm c))
+        (is, e)
+      else ([], e)
+    | _ => ([], e)
+  | .imm _ => ([], e)
+
+/-- Definitions that save instructions in the code that `opt` made with the table `t`. -/
+def wanted (t : Env) : Code VR → Env → List VInstr × Env
+  | .skip, e => ([], e)
+  | .ins (.set _ (.load _ b o)), e | .ins (.store _ b o _), e | .ins (.vset _ (.load b o)), e | .ins (.vstore b o _), e =>
+    wantedAt t e b o
+  | .ins (.set _ r), e => constants e (constR r)
+  | .ins (.vset _ _), e => ([], e)
+  | .seq a b, e | .ite _ a b, e | .loop a _ b, e =>
+    let (is, e) := wanted t a e
+    let (js, e) := wanted t b e
+    (is ++ js, e)
+
 /-! ## Code -/
 
 def opt (early : Bool) : Code VR → Env → Code VR × Env
@@ -357,7 +398,15 @@ def opt (early : Bool) : Code VR → Env → Code VR × Env
       e.rename eb.n xs vs)
   | .loop a c b, e =>
     let (xs, vs) := (Code.loop a c b).sets
-    let (is, h) := if early then scan xs vs (.loop a c b) e else ([], e)
+    let (is, h) :=
+      if early then
+        let (is, h) := scan xs vs (.loop a c b) e
+        -- a first result, to see what it lacks
+        let (a, t) := opt false a (({ h with x := e.x, v := e.v } : Env).rename h.n xs vs)
+        let (b, t) := opt false b t
+        let (js, h) := wanted t (.seq a b) h
+        (is ++ js, h)
+      else ([], e)
     -- the table of `scan` is only good for its facts
     let e := { h with x := e.x, v := e.v }
     let (a, ea) := opt early a (e.rename e.n xs vs)
