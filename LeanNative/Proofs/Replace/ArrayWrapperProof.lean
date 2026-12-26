@@ -146,6 +146,14 @@ theorem arrayWrapper_ok {P : ProgEnv} {w : ArrayWrapper} {f : Array UInt32 → A
     (by simp [hx]) here rfl ?_ next
   refine .callExtern (argVals := [.ptr a]) (Qmid := fun v h' => v = sizeWord xs.size ∧ h = h') rfl e1 (c.size _ _ _ _ _ ha ⟨rfl, rfl⟩) ?_
   rintro _ _ ⟨rfl, rfl⟩
+  refine .letLit ?_
+  cases few : (ScalarTy.clamp .usize (BitVec.ofNat 64 xs.size)).ult (ScalarTy.clamp .usize short) with
+  | true =>
+    refine .guardTrue (congrArg some few) (ordinary _ _ h a rc xs 0 8 _ _ rfl ha fits fun v h' g => ?_)
+    obtain ⟨k, n, rfl, hk, g⟩ := g
+    exact .ret rfl (by simp [valWellFormed, Heap.isLive, hk]) ⟨k, n, rfl, hk, g⟩
+  | false =>
+  refine .guardFalse (congrArg some few) ?_
   refine .callExtern (argVals := [sizeWord xs.size]) (Qmid := fun v h' => v = .imm xs.size ∧ h = h') rfl e2
     (c.toNat _ _ _ (by omega) ⟨rfl, rfl⟩) ?_
   rintro _ _ ⟨rfl, rfl⟩
