@@ -137,11 +137,13 @@ where
 def isWords (e : Expr) : MetaM Bool :=
   Meta.withReducible (Meta.isDefEq e (mkApp (mkConst ``Array [0]) (mkConst ``UInt32)))
 
+/-- Whether `type` is `Array UInt32 → Array UInt32`. A `b` that depends on the argument is never given to `isDefEq`: a `←` behind
+`&&` would run in any case. -/
 def onWords (type : Expr) : MetaM Bool :=
   Meta.withReducible do
-    match ← Meta.whnf type with
-    | .forallE _ a b _ => return !b.hasLooseBVars && (← isWords a) && (← isWords b)
-    | _ => return false
+    let .forallE _ a b _ ← Meta.whnf type | return false
+    if b.hasLooseBVars then return false
+    isWords a <&&> isWords b
 
 /-- The request for `n`, or why its ordinary code stays. -/
 def request (env : Environment) (n : Name) (stockC : String) : CoreM (Except String Request) := do
@@ -163,7 +165,8 @@ def choose (stockC : String) : CoreM (Except String (List Request × List Json))
   let mut names := #[]
   for (n, _) in (Compiler.LCNF.impureExt.getState env).toList do
     if let some (.defnInfo ci) := env.find? n then
-      if n != `main && ci.levelParams.isEmpty && ci.safety == .safe && (← (onWords ci.type).run') then names := names.push n
+      if n != `main && ci.levelParams.isEmpty && ci.safety == .safe then
+        if ← (onWords ci.type).run' then names := names.push n
   if names.isEmpty then return .error "no function from Array UInt32 to Array UInt32"
   if env.header.isModule then return .error "module"
   unless ← env.header.moduleNames.allM (isToolchainModule ·) do return .error "imports"
@@ -185,11 +188,13 @@ def handover : List (String × Json) := [("program_authenticated", false),
   ("not_checked", "the theorem is about the function in the module Main that build-exe wrote; nothing compares that module with the " ++
     "code around the image, which build-exe has from its own elaboration")]
 
-def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepare := fun m fallbacks stockC => do
+/-- The outcome, and the program to go on with. `result` is only for `check`, which runs later, on the linked program. -/
+def attempt (helperPath : String) (result : IO.Ref Outcome) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
+    CoreM (Outcome × LNIR0.Module × List (String × String) × String) := do
   let refuse (why : String) (refused : List Json := []) := do
     let o := ordinary why
-    result.set { o with fields := o.fields ++ if refused.isEmpty then [] else [("refused", toJson refused)] }
-    return (m, fallbacks, stockC)
+    let o := { o with fields := o.fields ++ if refused.isEmpty then [] else [("refused", toJson refused)] }
+    return (o, m, fallbacks, stockC)
   let (rs, refused) ← match ← choose stockC with
     | .ok answer => pure answer
     | .error why => return ← refuse why
@@ -224,11 +229,25 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
       match out.exitCode, Json.parse out.stdout >>= Json.getObj? with
       | 0, .ok fields => result.modify fun r => { r with fields := r.fields ++ fields.toList }
       | code, _ => throw <| .userError s!"[lean-native] the linked program was refused (exit code {code}): {tail (out.stdout ++ out.stderr)}"
-    result.set { fields := ("path", "image") :: ("functions", toJson o.functions) :: ("refused", toJson refused) :: handover
-                 image? := some { object := ← IO.FS.readBinFile (dir / "image.o"), callers, check } }
-    return changed
+    return ({ fields := ("path", "image") :: ("functions", toJson o.functions) :: ("refused", toJson refused) :: handover
+              image? := some { object := ← IO.FS.readBinFile (dir / "image.o"), callers, check } }, changed)
   catch e => refuse s!"offer: {← e.toMessageData.toString}" refused
   finally IO.FS.removeDirAll dir
+
+/-- Any error of `attempt` ends in the ordinary code, also too deep a recursion and too many steps, which plain `try` lets through.
+Its steps are not counted. After it, with an image, an error is an error of the build. -/
+def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepare := fun m fallbacks stockC => do
+  let steps ← IO.getNumHeartbeats
+  let before ← get
+  let (o, program) ←
+    try
+      tryCatchRuntimeEx (withCurrHeartbeats (attempt helperPath result m fallbacks stockC)) fun e => do
+        set before
+        return (ordinary s!"search: {← e.toMessageData.toString}", m, fallbacks, stockC)
+    finally IO.setNumHeartbeats steps
+  -- the decision: from here on nothing leads back to the ordinary code
+  result.set o
+  return program
 
 /-- Why no function of this build can get an image, whatever the program is. -/
 def buildRefusal (arch : TargetArch) (fromOlean : Bool) : Option String :=
