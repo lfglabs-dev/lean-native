@@ -28,7 +28,16 @@ MAPS = {
     'map if': 'xs.map (fun x => if x % 2 == 0 then x / 2 else 3 * x + 1)',
     'map, filter, map': '((xs.map (· + 1)).filter (· % 4 != 0)).map (· ^^^ 5)',
 }
-FAMILIES = {'filters': FILTERS, 'maps': MAPS}
+FOLDS = {
+    'sum': 'xs.foldl (fun s x => s + x.toUInt64) 0',
+    'sum in 32 bits': 'xs.sum',
+    'sum x * x': 'xs.foldl (fun s x => s + x * x) 0',
+    'sum if x % 3 == 0': 'xs.foldl (fun s x => if x % 3 == 0 then s + x.toUInt64 else s) 0',
+    'count x < 2^31': 'xs.foldl (fun s x => if x < 2147483648 then s + 1 else s) 0',
+    'sum x / 7': 'xs.foldl (fun s x => s + (x / 7).toUInt64) 0',
+    'filter, map, sum': '((xs.filter (· % 2 == 0)).map (· * 3)).foldl (· + ·) 0',
+}
+FAMILIES = {'filters': FILTERS, 'maps': MAPS, 'folds': FOLDS}
 
 
 def main():
@@ -37,10 +46,17 @@ def main():
     assert source.count(old) == 1
     no512 = (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7)
     print('%-26s %8s' % ('ns for one call', 'n'), *('%11s' % s for s in ('stock', 'ordinary', 'image', 'scalar')), ' ordinary/image  ordinary/scalar  made: ordinary       image')
+    folds = sys.argv[3:4] == ['folds']
+    if folds:
+        source = source.replace('(thirds xs).size', '(thirds xs).toNat').replace('(thirds (make i n)).size', '(thirds (make i n)).toNat')
     for name, body in FAMILIES[sys.argv[3] if len(sys.argv) > 3 else 'filters'].items():
         with tempfile.TemporaryDirectory() as tmp:
             path = tmp + '/T.lean'
-            open(path, 'w').write(source.replace(old, body))
+            text = source.replace(old, body)
+            if folds:
+                text = text.replace(': Array UInt32 := xs', ': UInt64 := xs') if 'toUInt64' in body or 'count' in name else text.replace(
+                    '(xs : Array UInt32) : Array UInt32 :=', '(xs : Array UInt32) : UInt32 :=')
+            open(path, 'w').write(text)
             for out, *flags in ('image', 'hybrid'), ('ordinary', 'hybrid', '--x86-entry', tmp + '/none'), ('stock', 'lake-llvm'):
                 p = subprocess.run([native, 'build-exe', '--backend=' + flags[0], *flags[1:], path, '-o', f'{tmp}/{out}'],
                                    capture_output=True, text=True, check=True)

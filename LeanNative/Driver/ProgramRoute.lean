@@ -9,33 +9,56 @@ from `ImageRoute`: the files, the change of the symbols, the check of the linked
 namespace LeanNative.Driver.ProgramRoute
 open Lean LeanNative.IR ImageRoute
 
+def wordTypes : List Name := [``UInt8, ``UInt16, ``UInt32, ``UInt64]
+
+/-- The operations of a type of words that are functions of the runtime without an effect. -/
+def onWord : List String := ["add", "sub", "mul", "div", "mod", "land", "lor", "xor", "shiftLeft", "shiftRight", "complement", "neg", "decEq",
+  "decLt", "decLe", "toNat", "ofNat", "ofNatLT", "ofNatTruncate", "toUInt8", "toUInt16", "toUInt32", "toUInt64", "toUSize"]
+
 /-- A function without a body in the program that has no effect besides its result. `Array.uset` writes to an array that nobody else
     has, or to a copy. -/
 def quiet (n : Name) : Bool :=
-  ImageRoute.quiet n || [``Array.uset, ``UInt32.complement].contains n
+  ImageRoute.quiet n || n == ``Array.uset || (wordTypes.contains n.getPrefix && onWord.any (n == n.getPrefix ++ .mkSimple ·)) ||
+    [``Bool.toUInt8, ``Bool.toUInt16, ``Bool.toUInt32, ``Bool.toUInt64].contains n
+
+/-- A request, and the compiled type of the result. -/
+structure Asked extends Request where
+  result : LNIRType
+
+/-- Whether a function has the type of a chain (`Array UInt32` twice) or that of a loop that gives a word. -/
+def asked (type : Expr) : MetaM Bool :=
+  Meta.withReducible do
+    let .forallE _ a b _ ← Meta.whnf type | return false
+    if b.hasLooseBVars then return false
+    let (``Array, #[e]) := (← Meta.whnf a).getAppFnArgs | return false
+    let isWord (e : Expr) : MetaM Bool := return wordTypes.any (← Meta.whnf e).isConstOf
+    unless ← isWord e do return false
+    isWord b <||> (isWords a <&&> isWords b)
 
 /-- The request for `n`, or why its ordinary code stays. -/
-def request (env : Environment) (n : Name) (stockC : String) : CoreM (Except String Request) := do
+def request (env : Environment) (n : Name) (stockC : String) : CoreM (Except String Asked) := do
   let symbol := LCNFIngest.mangleDeclName "" n
   let user := (privateToUserName? n).getD n
   if (toString n).toName != n || (getExportNameFor? env n).isSome || (Compiler.getImplementedBy? env n).isSome ||
       user.components.any (·.toString.startsWith "_") then return .error "name"
   let some sig ← Compiler.LCNF.getImpureSignature? n | return .error "no compiled code"
-  let isObj (e : Expr) := (LCNFIngest.classifyImpureType? e).toOption == some .obj
+  let compiled (e : Expr) := (LCNFIngest.classifyImpureType? e).toOption
   let #[p] := sig.params | return .error "arguments"
-  unless isObj p.type && isObj sig.type do return .error "arguments"
+  let some result := compiled sig.type | return .error "arguments"
+  unless compiled p.type == some .obj && [.obj, .scalar .i8, .scalar .i16, .scalar .i32, .scalar .i64].contains result do
+    return .error "arguments"
   if let some c := (← BuildExe.reachedCalls n).find? (!ProgramRoute.quiet ·) then return .error s!"reaches {c}"
   unless calledInC stockC symbol do return .error "no call"
-  return .ok { decl := toString n, symbol, ordinary := symbol ++ "__ordinary", owned := !p.borrow }
+  return .ok { decl := toString n, symbol, ordinary := symbol ++ "__ordinary", owned := !p.borrow, result }
 
-/-- The functions on `Array UInt32`, in source order: requests, and the others with the reason. -/
-def choose (stockC : String) : CoreM (Except String (List Request × List Json)) := do
+/-- The functions on an array of words, in source order: requests, and the others with the reason. -/
+def choose (stockC : String) : CoreM (Except String (List Asked × List Json)) := do
   let env ← getEnv
   let mut names := #[]
   for (n, _) in (Compiler.LCNF.impureExt.getState env).toList do
     if let some (.defnInfo ci) := env.find? n then
-      if n != `main && ci.levelParams.isEmpty && ci.safety == .safe && (← (onWords ci.type).run') then names := names.push n
-  if names.isEmpty then return .error "no function from Array UInt32 to Array UInt32"
+      if n != `main && ci.levelParams.isEmpty && ci.safety == .safe && (← (asked ci.type).run') then names := names.push n
+  if names.isEmpty then return .error "no function on an array of words"
   if env.header.isModule then return .error "module"
   unless ← env.header.moduleNames.allM (isToolchainModule ·) do return .error "imports"
   let mut rs := #[]
@@ -50,6 +73,13 @@ def choose (stockC : String) : CoreM (Except String (List Request × List Json))
     BuildExe.stockCandidates "" (fun f _ => rs.any (·.symbol == f)) (ThreadRules.addFresh env)
   let (good, bad) := rs.toList.partition fun r => follows.any (·.1 == r.symbol)
   return .ok (good, refused.toList ++ bad.map fun r => because r.decl "compiled code")
+
+/-- `ImageRoute.install`, where the call of a function that gives a word says so. -/
+def install (rs : List Asked) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
+    Except String (LNIR0.Module × List (String × String) × String) := do
+  let (m', fallbacks, c) ← ImageRoute.install (rs.map (·.toRequest)) o m fallbacks stockC
+  let added := m'.externSigs.drop m.externSigs.length |>.map fun (s, ps, t) => (s, ps, ((rs.find? (·.symbol == s)).map (·.result)).getD t)
+  return ({ m' with externSigs := m.externSigs ++ added }, fallbacks, c)
 
 def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepare := fun m fallbacks stockC => do
   let refuse (why : String) (refused : List Json := []) := do
@@ -69,14 +99,14 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
   try
     writeModule (← getEnv) (dir / "Main.olean")
     IO.FS.writeFile (dir / "request.json") (Json.mkObj [("sysroot", (← BuildExe.resolveLeanSysroot).toString),
-      ("main", (dir / "Main.olean").toString), ("functions", toJson rs)]).compress
+      ("main", (dir / "Main.olean").toString), ("functions", toJson (rs.map (·.toRequest)))]).compress
     let out ← run "offer" #[dir.toString]
     if out.exitCode != 0 then return ← refuse s!"x86-entry offer (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
     let o : Offer ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "offer.json")) >>= fromJson?)
     let refused := refused ++ o.refused
     let accepted := rs.filter fun r => o.functions.any fun j => (j.getObjValAs? String "decl").toOption == some r.decl
     if accepted.isEmpty then return ← refuse "every function refused" refused
-    let changed ← match install accepted o m fallbacks stockC with
+    let changed ← match ProgramRoute.install accepted o m fallbacks stockC with
       | .ok changed => pure changed
       | .error why => return ← refuse why refused
     let check (file callers : String) : IO Unit := do

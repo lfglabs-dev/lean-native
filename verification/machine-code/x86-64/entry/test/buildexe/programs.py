@@ -1,4 +1,5 @@
-"""Random programs with chains of filters and maps, with an image against stock Lean's C code: programs.py NATIVE [SEED [PROGRAMS]] [--maps].
+"""Random programs with chains of filters and maps, or with sums, with an image against stock Lean's C code:
+programs.py NATIVE [SEED [PROGRAMS]] [--maps | --folds].
 
 Each program has several functions with random tests and bodies. The output is compared for the sizes below and for random ones, as this
 CPU is, with a feature word without AVX-512, and with one without CMOV, when no entry may run."""
@@ -7,10 +8,13 @@ import json, os, random, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import word
 
+# the entry is called for short arrays too
+os.environ['X86_ENTRY_ALWAYS'] = '1'
+
 SIZES = [0, 1, 15, 16, 17, 1003, 1000003]
 MACHINES = {'no avx512': (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7),
             'no cmov': (7, word.ALL, word.ALL & ~(1 << 15), word.ALL, 0xe7)}
-MAPS = '--maps' in sys.argv
+MAPS, FOLDS = '--maps' in sys.argv, '--folds' in sys.argv
 MAIN = '''
 def mix (x : UInt64) : UInt64 :=
   let z := (x + 0x9e3779b97f4a7c15) * 0xbf58476d1ce4e5b9
@@ -25,45 +29,75 @@ def main (args : List String) : IO Unit := do
   let xs := make seed n
   let show_ (ys : Array UInt32) : IO Unit := IO.println s!"{ys.size} {ys.foldl (fun h y => h * 31 + y) 7} {ys.toList.take 9}"
 '''
+SHORT = '''  let xs8 := xs.map (·.toUInt8)
+  let xs16 := xs.map (·.toUInt16)
+'''
 
 
-def number(rng):
-    return rng.choice((rng.randrange(1, 12), rng.randrange(1, 300), 1 << rng.randrange(32), rng.getrandbits(32), (1 << 32) - 1))
+def number(rng, bits=32):
+    return rng.choice((rng.randrange(1, 12), rng.randrange(1, 300) % (1 << bits), 1 << rng.randrange(bits), rng.getrandbits(bits), (1 << bits) - 1))
 
 
-def expr(rng, depth):
+def expr(rng, depth, x='x', bits=32):
     k = rng.randrange(12) if depth else rng.randrange(3)
     if k < 2:
-        return 'x'
+        return x
     if k == 2:
-        return f'({number(rng)} : UInt32)'
-    a = expr(rng, depth - 1)
+        return f'({number(rng, bits)} : UInt{bits})'
+    a = expr(rng, depth - 1, x, bits)
     if k < 8:
-        return f'({a} {rng.choice("+ - * &&& ||| ^^^".split())} {expr(rng, depth - 1)})'
+        return f'({a} {rng.choice("+ - * &&& ||| ^^^".split())} {expr(rng, depth - 1, x, bits)})'
     if k == 8:
         return f'({a} {rng.choice(("<<<", ">>>"))} {rng.randrange(40)})'
     if k == 9:
-        return f'({a} {rng.choice("/%")} ({number(rng)} : UInt32))'
+        return f'({a} {rng.choice("/%")} ({number(rng, bits)} : UInt{bits}))'
     if k == 10:
-        return f'(if {test(rng, depth - 1)} then {a} else {expr(rng, depth - 1)})'
+        return f'(if {test(rng, depth - 1, x, bits)} then {a} else {expr(rng, depth - 1, x, bits)})'
     return f'(~~~{a})'
 
 
-def test(rng, depth):
+def test(rng, depth, x='x', bits=32):
     k = rng.randrange(10) if depth else 0
     if k < 4:
-        return f'({expr(rng, depth and depth - 1)} {rng.choice("< ≤ > ≥ == != = ≠".split())} {expr(rng, 0)})'
+        return f'({expr(rng, depth and depth - 1, x, bits)} {rng.choice("< ≤ > ≥ == != = ≠".split())} {expr(rng, 0, x, bits)})'
     if k < 6:
-        return f'(x % {number(rng)} == {rng.randrange(4)})'
+        return f'({x} % {number(rng, bits)} == {rng.randrange(4)})'
     if k == 6:
-        return f'(!(decide {test(rng, depth - 1)}))'
-    return f'({test(rng, depth - 1)} {rng.choice("∧∨")} {test(rng, depth - 1)})'
+        return f'(!(decide {test(rng, depth - 1, x, bits)}))'
+    return f'({test(rng, depth - 1, x, bits)} {rng.choice("∧∨")} {test(rng, depth - 1, x, bits)})'
 
 
-def function(rng, name):
+def fold(rng, name):
+    """A loop that adds, and the name of the array for it."""
+    n, m = rng.choice([(a, b) for a in (8, 16, 32) for b in (8, 16, 32, 64) if a <= b])
+    x = 'x' if n == m else f'x.toUInt{m}'
+    body = lambda: expr(rng, 2, x, m)
+    # a test on the element as it is, or on the wider word
+    cond = lambda: test(rng, 1, *(('x', n) if rng.random() < .5 else (x, m)))
+    ys = f'({chain(rng, 1)})' if n == 32 and rng.random() < .3 else 'xs'
+    first = f'({number(rng, m)} : UInt{m})'
+    k = rng.randrange(6)
+    if k < 2:
+        e = f'{ys}.foldl (fun (s : UInt{m}) (x : UInt{n}) => s {rng.choice("+-")} {body()}) {first}'
+    elif k == 2:
+        e = f'{ys}.foldl (fun (s : UInt{m}) (x : UInt{n}) => if {cond()} then s + {body()} else s) {first}'
+    elif k == 3:
+        e = f'{ys}.foldl (fun (s : UInt{m}) (x : UInt{n}) => if {cond()} then s + {body()} else {body()} + s) {first}'
+    elif k == 4:
+        e = f'Id.run do\n  let mut s : UInt{m} := {first}\n  for x in {ys} do\n    s := s + {body()}\n    if {cond()} then s := s - {body()}\n  return s'
+    else:
+        e = f'Id.run do\n  let mut s : UInt{m} := {first}\n  for x in {ys} do\n    if {cond()} then continue\n    s := s + {body()}\n  return s'
+    return f'@[noinline] def {name} (xs : Array UInt{n}) : UInt{m} := {e}', f'  IO.println s!"{{{name} xs{"" if n == 32 else n}}}"\n'
+
+
+def chain(rng, depth):
+    return function(rng, '', depth).split(':= ', 1)[1]
+
+
+def function(rng, name, depth=2):
     e = 'xs'
     for _ in range(rng.choice((1, 1, 1, 2, 3))):
-        e = f'({e}.map fun (x : UInt32) => {expr(rng, 2)})' if MAPS and rng.random() < .5 else f'({e}.filter fun (x : UInt32) => {test(rng, 2)})'
+        e = f'({e}.map fun (x : UInt32) => {expr(rng, depth)})' if MAPS and rng.random() < .5 else f'({e}.filter fun (x : UInt32) => {test(rng, depth)})'
     return f'@[noinline] def {name} (xs : Array UInt32) : Array UInt32 := {e}'
 
 
@@ -76,7 +110,8 @@ def main():
         exe = word.tool(tmp)
         for i in range(programs):
             names = [f'f{j}' for j in range(20)]
-            source = '\n'.join(function(rng, n) for n in names) + MAIN + ''.join(f'  show_ ({n} xs)\n' for n in names)
+            made = [fold(rng, n) if FOLDS else (function(rng, n), f'  show_ ({n} xs)\n') for n in names]
+            source = '\n'.join(f for f, _ in made) + MAIN + (SHORT if FOLDS else '') + ''.join(s for _, s in made)
             path = f'{tmp}/p{i}.lean'
             open(path, 'w').write(source)
             for out, how in ('mine', 'hybrid'), ('stock', 'lake-llvm'):
@@ -98,7 +133,7 @@ def main():
                     if got != want:
                         failures += 1
                         bad = [j for j in range(20) if got[j:j + 1] != want[j:j + 1]]
-                        print('differs:', m, args, source.splitlines()[bad[0]] if bad else '')
+                        print('differs:', m, args, made[bad[0]][0] if bad else '')
     print(f'{programs} programs, {20 * programs} functions, {images} with an image, refused: {why}, {runs} runs, {failures} failures')
     sys.exit(1 if failures or not images else 0)
 

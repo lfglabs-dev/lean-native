@@ -8,6 +8,7 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import word
 
+os.environ['X86_ENTRY_ALWAYS'] = '1'
 native = os.path.abspath(sys.argv[1])
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 60
 # the plan of `x % 3 == 0`

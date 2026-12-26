@@ -16,12 +16,24 @@ def test(p, before='', after=''):
     return before + F + f'xs.filter ({p})\n' + after + MAIN
 
 
+def total(body, m=64, n=32, before=''):
+    """A program with a function that gives a word of `m` bits, on an array of words of `n` bits."""
+    return before + f'''def f (xs : Array UInt{n}) : UInt{m} := {body}
+def main : IO Unit := do
+  for k in [0, 1, 15, 16, 17, 1003] do
+    let xs : Array UInt{n} := (Array.range k).map (fun i => (i * 2654435761 % 4294967311).toUInt{n})
+    IO.println s!"{{k}} {{f xs}} {{xs.size}}"
+'''
+
+
+FOR = 'Id.run do\n  let mut s := 0\n  for x in xs do\n    %s\n  return s'
 SUM = '@[noinline] def sum (n : UInt64) : UInt64 :=\n  (List.range n.toNat).foldl (fun a i => let x := UInt64.ofNat i; a + x * x) 0\n'
 IMAGE = 'image'
 # the plan of `x % 3 == 0`
 NAME = 'emit_u32_ATErv3_0_v'
 CHAIN = 'not a chain of filters and maps of the whole array'
-NONE = 'no function from Array UInt32 to Array UInt32'
+NONE = 'no function on an array of words'
+NOT_ADDS = 'not a loop over the whole array that adds'
 # name: (source, answer about `f` or, if a dict, about each function)
 CASES = {
     # the same test, written in other ways
@@ -57,7 +69,7 @@ CASES = {
     'part': (F + 'xs.filter (fun x => x % 3 == 0) 1\n' + MAIN, 'a filter of a part of the array'),
     'twice': (F + '(xs.filter (fun x => x % 3 == 0)).push 3\n' + MAIN, CHAIN),
     'loop': (F + 'Id.run do\n  let mut ys := #[]\n  for x in xs do\n    if x % 3 == 0 then ys := ys.push x\n  return ys\n' + MAIN, CHAIN),
-    'u64': (test('fun x => x % 3 == 0').replace('UInt32', 'UInt64'), NONE),
+    'u64': (test('fun x => x % 3 == 0').replace('UInt32', 'UInt64'), 'no function on an array of words'),
     'and_or': (test('fun x => (x > 100 && x &&& 7 != 3) || !(x ^^^ 5 ≤ 9)'), IMAGE),
     'props': (test('fun x => 100 < x ∧ ¬ (x &&& 1 = 0) ∨ x.toNat = 3'), IMAGE),
     'min': (test('fun x => min x 1000 == max x 7 || x - 5 < x * x'), IMAGE),
@@ -96,6 +108,38 @@ CASES = {
     # symbols
     'taken': (f'@[export {NAME}] def g (x : UInt32) : UInt32 := x + 1\n' + test('fun x => x % 3 == 0').replace('f xs\n', '(f xs).push (g 2)\n'),
               f'the program has the name {NAME}'),
+    # sums
+    'sum': (total('xs.foldl (fun s x => s + x.toUInt64) 0'), IMAGE),
+    'sum_call': (total('xs.sum', 32), IMAGE),
+    'sum_first': (total('xs.foldl (fun s x => x.toUInt64 + s) 12345678901234'), IMAGE),
+    'sum_for': (total(FOR % 's := s + x * x', 32), IMAGE),
+    'sum_if': (total(FOR % 'if x % 3 == 0 then s := s + 1'), IMAGE),
+    'sum_continue': (total(FOR % 'if x % 3 == 0 then continue\n    s := s + x.toUInt64'), IMAGE),
+    'sum_two': (total(FOR % 's := s + x.toUInt64\n    s := s - 5'), IMAGE),
+    'sum_chain': (total('((xs.filter (· % 2 == 0)).map (· / 2)).foldl (fun s x => s + x.toUInt64) 0'), IMAGE),
+    'sum_nat': (total('xs.foldl (fun s x => s + x.toNat.toUInt64) 0'), IMAGE),
+    'sum_u8': (total('xs.foldl (· + ·) 0', 8, 8), IMAGE),
+    'sum_u8_wide': (total('xs.foldl (fun s x => s + x.toUInt64) 0', 64, 8), IMAGE),
+    'sum_u16': (total('xs.foldl (fun s x => if x > 300 then s + x.toUInt32 else s) 0', 32, 16), IMAGE),
+    'sum_own': (total('xs.foldl add 0', before='def add (s : UInt64) (x : UInt32) : UInt64 := s + x.toUInt64\n'), IMAGE),
+    'sum_u64': (total('xs.foldl (· + ·) 0', 64, 64), 'elements that are not in the array itself'),
+    'sum_small': (total('xs.foldl (fun s x => s + x.toUInt8) 0', 8, 32), 'a sum with fewer bits than the elements'),
+    'sum_part': (total('xs.foldl (fun s x => s + x.toUInt64) 0 1'), 'a loop over a part of the array'),
+    'sum_start': (total('xs.foldl (fun s x => s + x.toUInt64) xs.size.toUInt64'), 'a loop whose first value is not a constant'),
+    'sum_horner': (total('xs.foldl (fun s x => s * 31 + x) 0', 32), None),
+    'sum_sub': (total('xs.foldl (fun s x => x - s) 0', 32), 'a loop that subtracts its variable'),
+    'sum_twice': (total('xs.foldl (fun s x => s + s + x) 0', 32), 'a loop that uses its variable twice'),
+    'sum_last': (total('xs.foldl (fun _ x => x) 0', 32), 'a loop that does not add to its variable'),
+    'sum_test': (total('xs.foldl (fun s x => if s > 9 then s else s + x) 0', 32), None),
+    'sum_break': (total(FOR % 'if x == 0 then break\n    s := s + x.toUInt64'), None),
+    'sum_return': (total(FOR % 'if x == 77 then return s\n    s := s + x.toUInt64'), None),
+    'sum_trace': (total('xs.foldl (fun s x => dbgTrace "seen" fun _ => s + x.toUInt64) 0'), 'reaches dbgTrace'),
+    'sum_panic': (total('xs.foldl (fun s x => if x == 5 then panic! "five" else s + x.toUInt64) 0'), None),
+    'sum_implemented_by': (total('xs.foldl add 0', before='def g (s : UInt64) (x : UInt32) : UInt64 := s + x.toUInt64 + 1\n@[implemented_by g] '
+                                 'def add (s : UInt64) (x : UInt32) : UInt64 := s + x.toUInt64\n'), 'compiled code'),
+    'sum_abbrev': (total('xs.foldl (fun s x => s + x.toUInt64) 0', before='abbrev Row := Array UInt32\nabbrev Total := UInt64\n').replace(
+        'def f (xs : Array UInt32) : UInt64', 'def f (xs : Row) : Total'), IMAGE),
+    'sum_own_add': (total('xs.foldl (fun s x => s + x.toUInt64) 0', before='instance (priority := high) : HAdd UInt64 UInt64 UInt64 := ⟨fun a b => a.sub b⟩\n'), None),
     # with `--dataflow-workers`: no function for the threads, so the build is the one without the flag; and one that has such a function
     'workers_refused': (test('fun x => x % 3 == 0'), IMAGE),
     'workers': (test('fun x => x % 3 == 0', SUM).replace('f xs\n', '(f xs).push (sum 1000).toUInt32\n'), '--dataflow-workers'),

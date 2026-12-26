@@ -1,6 +1,7 @@
 import Entry.EmitUser
 import Entry.Example
 import Entry.Feature
+import Entry.FoldUser
 import Entry.Forms
 import Entry.Receipt
 import Entry.Sum
@@ -17,6 +18,8 @@ open Entry
 #print axioms filterRule
 #print axioms emit_correct
 #print axioms emitRule
+#print axioms fold_correct
+#print axioms foldRule
 #print axioms sumRule
 #print axioms feature_word_true
 #print axioms entry_forms

@@ -1,6 +1,6 @@
 import Entry.Files
 import Entry.Gate
-import Entry.Wrapper
+import Entry.FoldWrapper
 
 /-!
 # `x86-entry`: the part of `lean-native build-exe` that needs the CPU model
@@ -28,21 +28,28 @@ structure Question where
   functions : List Request
   deriving FromJson
 
-/-- The compiled `Entry.Term` of the package that this program was built in. -/
-def termFile : IO System.FilePath := do
+/-- The folder with the compiled `Entry.Term` and `Entry.Total` of the package that this program was built in. -/
+def termFiles : IO System.FilePath := do
   let some build := (← IO.appPath).parent >>= (·.parent) | throw (.userError "no package around x86-entry")
-  return build / "lib" / "lean" / "Entry" / "Term.olean"
+  return build / "lib" / "lean" / "Entry"
 
 unsafe def offer (dir : System.FilePath) : IO Unit := do
   let q : Question ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "request.json")) >>= fromJson?)
-  let answers ← Gate.acceptAll q.sysroot (← termFile) q.main (q.functions.map (·.decl.toName))
+  let answers ← Gate.acceptAll q.sysroot (← termFiles) q.main (q.functions.map (·.decl.toName))
   let both := q.functions.zip answers
   let refused := both.filterMap fun | (r, .error why) => some (Json.mkObj [("decl", r.decl), ("reason", why)]) | _ => none
   let uses := both.filterMap fun | (r, .ok a) => some (r, a) | _ => none
   let plans := (uses.map (·.2.plan)).foldl (fun ps p => if ps.any (·.name == p.name) then ps else ps ++ [p]) []
   IO.FS.writeBinFile (dir / "image.o") (← IO.ofExcept (Files.object plans))
-  IO.FS.writeFile (dir / "wrapper.ll") (Wrapper.text Files.cpuWordName (uses.map fun (r, a) =>
-    { symbol := r.symbol, ordinary := r.ordinary, entry := a.plan.name, owned := r.owned }))
+  let use (r : Request) (a : Gate.Accepted) : Wrapper.Use := { symbol := r.symbol, ordinary := r.ordinary, entry := a.plan.name, owned := r.owned }
+  let arrays := uses.filterMap fun (r, a) => if a.word?.isNone then some (use r a) else none
+  let words := uses.filterMap fun (r, a) => return { use r a with bits := ← [(8, .i8), (16, .i16), (32, .i32), (64, .i64)].lookup (← a.word?) }
+  -- for the tests: an entry is called for short arrays too
+  let always := (← IO.getEnv "X86_ENTRY_ALWAYS").isSome
+  let least (n : String) : FoldWrapper.Least := match if always then none else plans.find? (·.name == n) with
+    | some p => ⟨least p, mask p.needs⟩
+    | none => ⟨0, 0⟩
+  IO.FS.writeFile (dir / "wrapper.ll") (FoldWrapper.text Files.cpuWordName least arrays words)
   let functions := uses.map fun (r, a) => Json.mkObj [("decl", r.decl), ("symbol", r.symbol), ("entry", a.plan.name),
     ("theorem", a.statement), ("axioms", toJson (a.axioms.map toString))]
   let names := plans.map (·.name)
