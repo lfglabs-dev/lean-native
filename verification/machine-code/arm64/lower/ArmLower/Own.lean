@@ -97,17 +97,23 @@ def compileOnAt (k : K) (level : Nat) : Option (List (BitVec 8)) := do
   let bytes ← assemble (optimize level (compOn f.zero k)) f
   if checkOn k f bytes then some bytes else none
 
-def compileOn (k : K) : Option (List (BitVec 8)) := [2, 1, 0].findSome? (compileOnAt k)
+def compileOn (k : K) : Option (List (BitVec 8)) := versions.findSome? fun (n, l) => compileOnAt (k.unroll n) l
 
 /-- **Correctness of the compiler.** -/
 theorem compileOn_correct {k : K} {bytes : List (BitVec 8)} (h : compileOn k = some bytes) {xs : List Arg}
     (prog : CpuProgram) {s : St} (hb : (k.runOn xs (present k xs s)).ok = true) (hs : Before k xs bytes s) :
     StepReaches prog (AfterOn k xs s) s := by
-  obtain ⟨l, -, h⟩ := List.exists_of_findSome?_eq_some h
+  obtain ⟨⟨n, l⟩, -, h⟩ := List.exists_of_findSome?_eq_some h
   simp only [compileOnAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨b, -, h⟩ := h
   split at h
-  · cases h; exact checkOn_correct (by assumption) prog hb hs
+  · cases h
+    have e := K.unroll_runOn n hb
+    refine (checkOn_correct (by assumption) prog ((congrArg LeanNative.Loop.St.ok e).trans hb) (hs.unroll n)).mono
+      fun u hu => ⟨hu.running, hu.pc, ?_, hu.memory, hu.sp, hu.saved, hu.savedD⟩
+    have ed : (k.unroll n).denoteOn xs (present k xs s) = k.denoteOn xs (present k xs s) :=
+      congrArg (fun t : LeanNative.Loop.St => t.bufs.get 0) e
+    exact ed ▸ hu.result
   · cases h
 
 /-! ## The filter -/

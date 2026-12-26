@@ -1,0 +1,46 @@
+import ArmLower.Compress
+
+/-!
+# The bytes of `compress64K`
+
+A module of its own, because the kernel needs minutes for them.
+-/
+
+namespace ArmLower
+
+open Arm64 AsmCore Feas Programs
+open LeanNative.Loop hiding St
+
+def compress64Code : List (BitVec 8) :=
+  ofWords [
+    0x25d8e043, 0x25d8e046, 0xd343fc25, 0xd37df0a4, 0xd2800110, 0x8b050e05, 0x928000f1, 0x8a1100a6,
+    0xd2800007, 0x14000003, 0xf827687f, 0x910020e7, 0xeb0600ff, 0x54ffffa3, 0x14000003, 0x3826687f,
+    0x910004c6, 0xeb0500df, 0x54ffffa3, 0x928001f1, 0x8a110021, 0x4e080c54, 0xd346fc25, 0xd37ae4a5,
+    0x928007f1, 0xeb11003f, 0x9a9f90a5, 0x4e080ff1, 0xd2800030, 0x4e080e10, 0x9100400a, 0x91008009,
+    0x9100c008, 0xd2800006, 0xd2800007, 0x1400003a, 0x3ce76813, 0x6ef43672, 0x24d40e76, 0x05e19a73,
+    0x3ca66873, 0x6ef18e52, 0x6e205a52, 0x4e321e00, 0x4e721e21, 0x4ea11c12, 0x6e124253, 0x4ef38652,
+    0x4e083e4b, 0x8b0b0cc6, 0x3ce76953, 0x6ef43672, 0x24d40e76, 0x05e19a73, 0x3ca66873, 0x6ef18e52,
+    0x6e205a52, 0x4e321e00, 0x4e721e21, 0x4ea11c12, 0x6e124253, 0x4ef38652, 0x4e083e4b, 0x8b0b0cc6,
+    0x3ce76933, 0x6ef43672, 0x24d40e76, 0x05e19a73, 0x3ca66873, 0x6ef18e52, 0x6e205a52, 0x4e321e00,
+    0x4e721e21, 0x4ea11c12, 0x6e124253, 0x4ef38652, 0x4e083e4b, 0x8b0b0cc6, 0x3ce76913, 0x6ef43672,
+    0x24d40e76, 0x05e19a73, 0x3ca66873, 0x6ef18e52, 0x6e205a52, 0x4e321e00, 0x4e721e21, 0x4ea11c12,
+    0x6e124253, 0x4ef38652, 0x4e083e4b, 0x8b0b0cc6, 0x910100e7, 0xeb0500ff, 0x54fff8c3, 0x14000010,
+    0x3ce56813, 0x6ef43672, 0x24d40e76, 0x05e19a73, 0x3ca66873, 0x6ef18e52, 0x6e205a52, 0x4e321e00,
+    0x4e721e21, 0x4ea11c12, 0x6e124253, 0x4ef38652, 0x4e083e47, 0x8b070cc6, 0x910040a5, 0xeb0100bf,
+    0x54fffe03, 0x14000007, 0xf8616805, 0xeb05005f, 0x54000062, 0xf8266865, 0x910020c6, 0x91002021,
+    0xeb04003f, 0x54ffff23, 0xd343fcc0, 0xf8246860, 0xaa0303e0, 0xd65f03c0]
+
+/-- As `compress32Found`. -/
+def compress64Found : Found := found% search (compress64K.unroll 3)
+
+theorem compress64_found : search (compress64K.unroll 3) = compress64Found := by decide +kernel
+
+theorem compress64_code : compile compress64K = some compress64Code :=
+  compile_first compress64_found (by decide +kernel) (by decide +kernel)
+
+variable {xs : List Arg} {prog : CpuProgram} {s : St}
+
+theorem compress64_correct (hb : compress64K.inBounds xs = true) (hs : Before compress64K xs compress64Code s) :
+    StepReaches prog (After compress64K xs s) s := compile_correct compress64_code hb prog hs
+
+end ArmLower

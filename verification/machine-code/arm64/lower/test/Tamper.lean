@@ -1,4 +1,4 @@
-import ArmLower.Compress
+import ArmLower.Compress64
 
 /-! Every byte of every example code, with each of the 255 other values: how many does `check` accept?
 `lake env lean --run test/Tamper.lean` -/
@@ -6,6 +6,7 @@ import ArmLower.Compress
 open ArmLower Programs LeanNative.Loop
 
 def sweep (k : K) (code : List (BitVec 8)) : IO Nat := do
+  let k := k.unroll 3 -- the version that `compile` takes
   let f := search k
   unless check k f code do throw (.userError s!"{k.name}: the right code is refused")
   let row (i : Nat) : List (Nat × Nat) :=

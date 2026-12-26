@@ -50,7 +50,7 @@ do not depend on it, because their bytes do not come from `llc`.
 ## ARM64
 - 4 x u32 and 2 x u64: SVE `PTRUE` with a fixed count, `CMPNE`, `COMPACT`, proved for every vector length. **16 lanes are not
   lowered to ARM64**: vectors have 128 bits there and `compile` gives `none` (`compress32x16_refused`).
-- `ArmLower/Compress.lean`: `compress32_correct`, `compress64_correct`, each one application of the theorem; `compress_witness` meets
+- `ArmLower/Compress.lean`, `Compress64.lean`: `compress32_correct`, `compress64_correct`, each one application of the theorem; `compress_witness` meets
   all hypotheses with a concrete call; `compress_mutants_refused` refuses three changed `COMPACT` words in the kernel.
 - The code needs a CPU with SVE. `compact32K` and `compact64K` do the same task with NEON only and stay. No theorem says that the
   two programs denote the same value.
@@ -59,11 +59,11 @@ do not depend on it, because their bytes do not come from `llc`.
 - `lake build` in `lower/`, with the root modules it needs: 139 jobs, 2 min 23 s, at most 2.7 GiB in a process. `LeanNative`, `Proofs`,
   `Tests`, `Roadmap` and the AMDGPU, Metal, CUDA, TPU and SPIR-V libraries build too. `leanchecker` on 25 modules: 99 s, 9.6 GiB.
 - Axioms of the theorems named here: `propext`, `Classical.choice`, `Quot.sound`.
-- Code size: 348 bytes (u32) and 340 (u64); NEON 692 and 476. Speed was not measured. Nothing ran on real hardware.
+- Code size: 548 bytes (u32) and 504 (u64), with the loop unrolled by 4 (`Loop/Unroll.lean`); NEON 400 and 292, not unrolled.
 - Lines: 3280 in `Loop/Mach`, 3380 in `lower/ArmLower`, 418 in `lower/test`.
 - qemu against `K.denote`, `test/run.sh 505 5000`: 18656 cases at each of 4 SVE vector lengths (16, 32, 64, 256 bytes), 0 failures;
   444 of the 5000 random programs are refused. The harness reports all 3 planted faults.
-- Changed bytes, `test/Tamper.lean`: 725220 changes in 11 programs, 0 accepted.
+- Changed bytes, `test/Tamper.lean`: 627300 changes in 11 programs, 0 accepted.
 - LLVM route, `test/Llvm.lean`: the three modules against `K.denote`, 72 cases, 0 failures, with the clang 23.1.3 of the Lean toolchain
   (`-O0`, `-O2`, `-O3`) and with LLVM 19.1.7 for x86-64 and, under qemu, aarch64. LLVM 18 does not know the intrinsic: linking fails.
 

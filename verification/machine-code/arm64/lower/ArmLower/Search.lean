@@ -1,12 +1,13 @@
 import ArmLower.Encode
 import ArmLower.Main
+import LeanNative.Roadmap.Loop.Unroll
 
 /-!
 # The compiler: search, not proved, then the checker
 
 Liveness with a fixpoint for each loop, then graph colouring with 16 registers of each file and two predicates for
-each lane size. Nothing is spilled: if the optimized code needs more registers, the code of a lower level is tried;
-if that needs more too, the program is refused.
+each lane size. Nothing is spilled: if the code of one version of the program needs more registers, the next version is
+tried (`versions`); if all need more, the program is refused.
 -/
 
 namespace ArmLower
@@ -154,23 +155,40 @@ def compileAt (k : K) (level : Nat) : Option (List (BitVec 8)) := do
   let bytes ← assemble (optimize level (comp f.zero k)) f
   if check k f bytes then some bytes else none
 
-def compile (k : K) : Option (List (BitVec 8)) := [2, 1, 0].findSome? (compileAt k)
+/-- What is tried, in this order: how many copies of the body are added to a loop with vectors (`K.unroll`), and the
+level of the optimizer. -/
+def versions : List (Nat × Nat) := [(3, 2), (1, 2), (0, 2), (0, 1), (0, 0)]
+
+def compile (k : K) : Option (List (BitVec 8)) := versions.findSome? fun (n, l) => compileAt (k.unroll n) l
+
+theorem compileAt_none {k : K} (h : sup k = false) (l : Nat) : compileAt k l = none := by
+  simp only [compileAt, check, h, Bool.false_and, Bool.false_eq_true, ite_false, Option.bind_eq_bind,
+    Option.bind_eq_none_iff, implies_true]
+
+/-- Programs with a shape that the lowering does not have. -/
+theorem compile_none {k : K} (h : versions.all (fun (n, _) => !sup (k.unroll n)) = true) : compile k = none :=
+  List.findSome?_eq_none_iff.2 fun (n, l) m => compileAt_none (by simpa using List.all_eq_true.1 h (n, l) m) l
 
 theorem compile_check {k : K} {bytes : List (BitVec 8)} (h : compile k = some bytes) :
-    ∃ f, check k f bytes = true := by
-  obtain ⟨l, -, h⟩ := List.exists_of_findSome?_eq_some h
+    ∃ n f, check (k.unroll n) f bytes = true := by
+  obtain ⟨⟨n, l⟩, -, h⟩ := List.exists_of_findSome?_eq_some h
   simp only [compileAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨b, -, h⟩ := h
   split at h
-  · cases h; exact ⟨_, by assumption⟩
+  · cases h; exact ⟨n, _, by assumption⟩
   · cases h
+
+theorem Before.unroll {k : K} {xs : List Arg} {bytes : List (BitVec 8)} {s : St} (h : Before k xs bytes s) (n : Nat) :
+    Before (k.unroll n) xs bytes s :=
+  ⟨h.running, h.aligned, h.mapped, h.args, h.buffer⟩
 
 /-- **Correctness of the compiler.** Every execution of compiled bytes, from every state that is a call
 with arguments `xs` in the contract of `k`, returns to the caller with `K.denote k xs`. -/
 theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some bytes)
     {xs : List Arg} (hb : k.inBounds xs = true) (prog : CpuProgram) {s : St} (hs : Before k xs bytes s) :
     StepReaches prog (After k xs s) s :=
-  have ⟨_, h⟩ := compile_check h
-  check_correct h hb prog hs
+  have ⟨n, _, h⟩ := compile_check h
+  (check_correct h ((congrArg St.ok (K.unroll_run n hb)).trans hb) prog (hs.unroll n)).mono fun _ hu =>
+    ⟨hu.running, hu.pc, K.unroll_denote n hb ▸ hu.result, hu.memory, hu.sp, hu.saved, hu.savedD⟩
 
 end ArmLower

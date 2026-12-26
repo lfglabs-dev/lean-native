@@ -1,3 +1,4 @@
+import ArmLower.First
 import ArmLower.Witness
 
 /-!
@@ -59,27 +60,29 @@ def compress32Code : List (BitVec 8) :=
   ofWords [
     0x2598e082, 0x2598e084, 0xd3407c44, 0xd342fc25, 0xd37ef4a2, 0xd2800110, 0x8b050a05, 0x928000f1,
     0x8a1100a6, 0xd2800007, 0x14000003, 0xf827687f, 0x910020e7, 0xeb0600ff, 0x54ffffa3, 0x14000003,
-    0x3826687f, 0x910004c6, 0xeb0500df, 0x54ffffa3, 0x928001f1, 0x8a110021, 0x4e040c94, 0x4e040ff1,
-    0xd2800030, 0x4e040e10, 0xd2800005, 0xd2800006, 0x14000012, 0x3ce66813, 0x6eb43672, 0x24940a74,
-    0x05a19273, 0x3ca56873, 0x6eb18e52, 0x6e205a52, 0x4e321e00, 0x4e721e21, 0x4ea11c12, 0x6e124253,
-    0x4eb38652, 0x6e122253, 0x4eb38652, 0x0e043e47, 0x8b0708a5, 0x910040c6, 0xeb0100df, 0x54fffdc3,
-    0x14000007, 0xb8616806, 0xeb06009f, 0x54000062, 0xb8256866, 0x910010a5, 0x91001021, 0xeb02003f,
-    0x54ffff23, 0xd342fca0, 0xf8226860, 0xaa0303e0, 0xd65f03c0]
+    0x3826687f, 0x910004c6, 0xeb0500df, 0x54ffffa3, 0x928001f1, 0x8a110021, 0x4e040c94, 0xd346fc25,
+    0xd37ae4a5, 0x928007f1, 0xeb11003f, 0x9a9f90a5, 0x4e040ff1, 0xd2800030, 0x4e040e10, 0x9100400a,
+    0x91008009, 0x9100c008, 0xd2800006, 0xd2800007, 0x14000042, 0x3ce76813, 0x6eb43672, 0x24940a74,
+    0x05a19273, 0x3ca66873, 0x6eb18e52, 0x6e205a52, 0x4e321e00, 0x4e721e21, 0x4ea11c12, 0x6e124253,
+    0x4eb38652, 0x6e122253, 0x4eb38652, 0x0e043e4b, 0x8b0b08c6, 0x3ce76953, 0x6eb43672, 0x24940a74,
+    0x05a19273, 0x3ca66873, 0x6eb18e52, 0x6e205a52, 0x4e321e00, 0x4e721e21, 0x4ea11c12, 0x6e124253,
+    0x4eb38652, 0x6e122253, 0x4eb38652, 0x0e043e4b, 0x8b0b08c6, 0x3ce76933, 0x6eb43672, 0x24940a74,
+    0x05a19273, 0x3ca66873, 0x6eb18e52, 0x6e205a52, 0x4e321e00, 0x4e721e21, 0x4ea11c12, 0x6e124253,
+    0x4eb38652, 0x6e122253, 0x4eb38652, 0x0e043e4b, 0x8b0b08c6, 0x3ce76913, 0x6eb43672, 0x24940a74,
+    0x05a19273, 0x3ca66873, 0x6eb18e52, 0x6e205a52, 0x4e321e00, 0x4e721e21, 0x4ea11c12, 0x6e124253,
+    0x4eb38652, 0x6e122253, 0x4eb38652, 0x0e043e4b, 0x8b0b08c6, 0x910100e7, 0xeb0500ff, 0x54fff7c3,
+    0x14000012, 0x3ce56813, 0x6eb43672, 0x24940a74, 0x05a19273, 0x3ca66873, 0x6eb18e52, 0x6e205a52,
+    0x4e321e00, 0x4e721e21, 0x4ea11c12, 0x6e124253, 0x4eb38652, 0x6e122253, 0x4eb38652, 0x0e043e47,
+    0x8b0708c6, 0x910040a5, 0xeb0100bf, 0x54fffdc3, 0x14000007, 0xb8616805, 0xeb05009f, 0x54000062,
+    0xb8266865, 0x910010c6, 0x91001021, 0xeb02003f, 0x54ffff23, 0xd342fcc0, 0xf8226860, 0xaa0303e0,
+    0xd65f03c0]
 
-def compress64Code : List (BitVec 8) :=
-  ofWords [
-    0x25d8e043, 0x25d8e046, 0xd343fc25, 0xd37df0a4, 0xd2800110, 0x8b050e05, 0x928000f1, 0x8a1100a6,
-    0xd2800007, 0x14000003, 0xf827687f, 0x910020e7, 0xeb0600ff, 0x54ffffa3, 0x14000003, 0x3826687f,
-    0x910004c6, 0xeb0500df, 0x54ffffa3, 0x928001f1, 0x8a110021, 0x4e080c54, 0x4e080ff1, 0xd2800030,
-    0x4e080e10, 0xd2800005, 0xd2800006, 0x14000010, 0x3ce66813, 0x6ef43672, 0x24d40e76, 0x05e19a73,
-    0x3ca56873, 0x6ef18e52, 0x6e205a52, 0x4e321e00, 0x4e721e21, 0x4ea11c12, 0x6e124253, 0x4ef38652,
-    0x4e083e47, 0x8b070ca5, 0x910040c6, 0xeb0100df, 0x54fffe03, 0x14000007, 0xf8616806, 0xeb06005f,
-    0x54000062, 0xf8256866, 0x910020a5, 0x91002021, 0xeb04003f, 0x54ffff23, 0xd343fca0, 0xf8246860,
-    0xaa0303e0, 0xd65f03c0]
-
-theorem compress32_code : compile compress32K = some compress32Code := by decide +kernel
-theorem compress64_code : compile compress64K = some compress64Code := by decide +kernel
-theorem compress32x16_refused : compile compress32x16K = none := by decide +kernel
+/-- The choices of the search, for the program with four copies of the body of the vector loop. -/
+def compress32Found : Found := found% search (compress32K.unroll 3)
+theorem compress32_found : search (compress32K.unroll 3) = compress32Found := by decide +kernel
+theorem compress32_code : compile compress32K = some compress32Code :=
+  compile_first compress32_found (by decide +kernel) (by decide +kernel)
+theorem compress32x16_refused : compile compress32x16K = none := compile_none (by decide +kernel)
 
 /-- `lower_correct` and `lower_into_correct` hold for programs that pass this check. `compress32x16K` fails it:
 the language has another constructor, `compress16`, for its shape. -/
@@ -89,9 +92,6 @@ variable {xs : List Arg} {prog : CpuProgram} {s : St}
 
 theorem compress32_correct (hb : compress32K.inBounds xs = true) (hs : Before compress32K xs compress32Code s) :
     StepReaches prog (After compress32K xs s) s := compile_correct compress32_code hb prog hs
-
-theorem compress64_correct (hb : compress64K.inBounds xs = true) (hs : Before compress64K xs compress64Code s) :
-    StepReaches prog (After compress64K xs s) s := compile_correct compress64_code hb prog hs
 
 /-! ## A call: the arguments, memory and result of `compact_witness` -/
 
@@ -126,10 +126,12 @@ theorem compress_witness (prog : CpuProgram) : StepReaches prog
     have := h.result
     rwa [show compress32K.denote compactArgs = .buf keptWords by decide +kernel] at this⟩
 
-/-- The `COMPACT` of `compress32Code`: another governing predicate, another source, 64-bit lanes. -/
+/-- The first `COMPACT` of `compress32Code`: another governing predicate, another source, 64-bit lanes. -/
 theorem compress_mutants_refused :
-    [(128, 0x05a19673), (128, 0x05a19253), (128, 0x05e19273)].all (fun (i, w) =>
-      !check compress32K (search compress32K) (compress32Code.take i ++ bytesOf w ++ compress32Code.drop (i + 4))) = true ∧
-    (compress32Code.drop 128).take 4 = bytesOf 0x05a19273 := by decide +kernel
+    [(160, 0x05a19673), (160, 0x05a19253), (160, 0x05e19273)].all (fun (i, w) =>
+      !check (compress32K.unroll 3) (search (compress32K.unroll 3))
+        (compress32Code.take i ++ bytesOf w ++ compress32Code.drop (i + 4))) = true ∧
+    (compress32Code.drop 160).take 4 = bytesOf 0x05a19273 := by
+  rw [compress32_found]; decide +kernel
 
 end ArmLower
