@@ -7,18 +7,18 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | Tier | Count |
 | :--- | ---: |
 | 1. Extracted examples | 14 |
-| 2. Distinct rules | 72 |
+| 2. Distinct rules | 67 |
 | 3. Generalized theorem families | 13 |
 | 4. Verified mathematical statements (`AxiomAudit`) | 2498 |
 | 5. Integrated certified transformations | 12 |
-| 6. Empirically profitable transformations | 0 |
+| 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
 ## 2. Consolidation & Via-Negativa Debt Ledger
 
 | Metric | Current Value |
 | :--- | ---: |
 | Active algebra representations (target: consolidate 5 -> 1 shared bridge) | 5 |
-| `WordPeephole.rewriteOp` monolithic dispatch arms | 18 |
+| `WordPeephole.rewriteOp` monolithic dispatch arms | 13 |
 | `CongruenceDag.DagStep` hardcoded algebraic constructors | 18 |
 | `Driver/Optimize.lean` raw string-emitted helper theorems | 12 |
 | `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 7 |
@@ -33,12 +33,12 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 | Artifact | Workload | 1. IR Fires | 2. Survives Lowering | 3. Improves Code | 4. Improves Time |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `WL-CODEC-JSONTAPE.csimp-stock` | `WL-CODEC-JSONTAPE` | yes | yes | yes | yes |
-| `WL-CRYPTO-SIPROUND.backend-hybrid` | `WL-CRYPTO-SIPROUND` | yes | yes | no | no |
-| `WL-CRYPTO-SIPROUND.backend-lnir` | `WL-CRYPTO-SIPROUND` | yes | yes | no | no |
-| `WL-CRYPTO-SIPROUND.optimize-pipeline` | `WL-CRYPTO-SIPROUND` | yes | yes | no | no |
-| `WL-HASH-XXH64.csimp-stock` | `WL-HASH-XXH64` | yes | yes | yes | yes |
-| `WL-NUM-HOTPOLY.backend-hybrid` | `WL-NUM-HOTPOLY` | yes | yes | yes | yes |
-| `WL-NUM-HOTPOLY.backend-lnir` | `WL-NUM-HOTPOLY` | yes | yes | no | no |
-| `WL-NUM-HOTPOLY.optimize-pipeline` | `WL-NUM-HOTPOLY` | yes | yes | yes | yes |
-| `WL-UI-SDF.csimp-stock` | `WL-UI-SDF` | yes | yes | yes | yes |
+| `WL-CODEC-JSONTAPE.csimp-stock` | `WL-CODEC-JSONTAPE` | yes | yes | unmeasured | yes |
+| `WL-CRYPTO-SIPROUND.backend-hybrid` | `WL-CRYPTO-SIPROUND` | unmeasured | yes | unmeasured | no |
+| `WL-CRYPTO-SIPROUND.backend-lnir` | `WL-CRYPTO-SIPROUND` | no | no | no | no |
+| `WL-CRYPTO-SIPROUND.optimize-pipeline` | `WL-CRYPTO-SIPROUND` | no | no | no | no |
+| `WL-HASH-XXH64.csimp-stock` | `WL-HASH-XXH64` | yes | yes | unmeasured | yes |
+| `WL-NUM-HOTPOLY.backend-hybrid` | `WL-NUM-HOTPOLY` | unmeasured | yes | unmeasured | yes |
+| `WL-NUM-HOTPOLY.backend-lnir` | `WL-NUM-HOTPOLY` | no | no | no | no |
+| `WL-NUM-HOTPOLY.optimize-pipeline` | `WL-NUM-HOTPOLY` | yes | yes | unmeasured | no |
+| `WL-UI-SDF.csimp-stock` | `WL-UI-SDF` | yes | yes | unmeasured | yes |
