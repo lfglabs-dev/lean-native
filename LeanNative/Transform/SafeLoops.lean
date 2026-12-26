@@ -1211,6 +1211,71 @@ theorem fuse_map_zip {α : Type u} {β : Type v} {γ : Type w} (g : α × β →
         (Array.emptyWithCapacity (min xs.size ys.size)) := by
   rw [map_eq_foldl _ _ _, fuse_foldl_zip]
 
+/-! `zipIdx`: the elements with their places. Over an array the place is the counter of the loop. Over
+a list the loop counts, in a state that `SplitState` takes apart. -/
+theorem fuse_foldl_zipIdx {α : Type u} {γ : Type w} (g : γ → α × Nat → γ) (init : γ)
+    (xs : Array α) (k : Nat) : (xs.zipIdx k).foldl g init =
+      xs.size.fold (fun i h b => g b (xs[i], k + i)) init := by
+  rw [foldl_eq_fold g init (xs.zipIdx k) xs.size (by simp)]
+  simp
+
+theorem fuse_forIn_zipIdx {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (g : α × Nat → β → m (ForInStep β)) (init : β) (xs : Array α) (k : Nat) :
+    forIn (xs.zipIdx k) init g = forSome xs.size (fun i h => some (xs[i], k + i)) init g :=
+  forSome_eq _ _ _ _ _ ((xs.zipIdx k).toList.map some) (by simp) (by simp)
+    (by simp [List.filterMap_map])
+
+theorem fuse_forIn_filterMap_zipIdx {α : Type u} {γ : Type x} {β : Type v} {m : Type v → Type w}
+    [Monad m] (f : α × Nat → Option γ) (g : γ → β → m (ForInStep β)) (init : β) (xs : Array α) (k : Nat) :
+    forIn ((xs.zipIdx k).filterMap f) init g = forSome xs.size (fun i h => f (xs[i], k + i)) init g :=
+  forSome_eq _ _ _ _ _ ((xs.zipIdx k).toList.map f) (by simp) (by simp) (by simp [List.filterMap_map])
+
+theorem fuse_forIn_filter_zipIdx {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (f : α × Nat → Bool) (g : α × Nat → β → m (ForInStep β)) (init : β) (xs : Array α) (k : Nat) :
+    forIn ((xs.zipIdx k).filter f) init g = forSome xs.size (fun i h =>
+      let a := (xs[i], k + i)
+      if f a then some a else none) init g := by
+  rw [filter_eq_filterMap, fuse_forIn_filterMap_zipIdx]
+
+theorem fuse_filterMap_zipIdx {α : Type u} {γ : Type w} (g : α × Nat → Option γ) (xs : Array α)
+    (k : Nat) : (xs.zipIdx k).filterMap g =
+      xs.size.fold (fun i h bs => match g (xs[i], k + i) with | some b => bs.push b | none => bs) #[] := by
+  rw [filterMap_eq_foldl _ _ 0, fuse_foldl_zipIdx]; rfl
+
+theorem fuse_filter_zipIdx {α : Type u} (g : α × Nat → Bool) (xs : Array α) (k : Nat) :
+    (xs.zipIdx k).filter g = xs.size.fold (fun i h bs =>
+      let a := (xs[i], k + i)
+      if g a then bs.push a else bs) #[] := by
+  rw [filter_eq_filterMap, fuse_filterMap_zipIdx]; congr 1; funext i _ bs
+  cases h : g (xs[i], k + i) <;> simp [h]
+
+theorem fuse_map_zipIdx {α : Type u} {γ : Type w} (g : α × Nat → γ) (xs : Array α) (k : Nat) :
+    (xs.zipIdx k).map g = xs.size.fold (fun i h bs => bs.push (g (xs[i], k + i)))
+      (Array.emptyWithCapacity xs.size) := by
+  rw [map_eq_foldl _ _ _, fuse_foldl_zipIdx]
+
+theorem fuse_list_foldl_zipIdx {α : Type u} {γ : Type w} (g : γ → α × Nat → γ) (init : γ)
+    (xs : List α) (k : Nat) : (xs.zipIdx k).foldl g init =
+      (xs.foldl (fun (s : γ × Nat) a => (g s.1 (a, s.2), s.2 + 1)) (init, k)).1 := by
+  induction xs generalizing init k with
+  | nil => rfl
+  | cons a l ih => simp [List.zipIdx_cons, ih]
+
+theorem fuse_list_forIn_zipIdx {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] [LawfulMonad m]
+    (g : α × Nat → β → m (ForInStep β)) (init : β) (xs : List α) (k : Nat) :
+    forIn (xs.zipIdx k) init g = (do
+      let s ← forIn xs (init, k) fun a (s : β × Nat) => do
+        match ← g (a, s.2) s.1 with
+        | .done b => pure (.done (b, s.2))
+        | .yield b => pure (.yield (b, s.2 + 1))
+      pure s.1) := by
+  induction xs generalizing init k with
+  | nil => simp
+  | cons a l ih =>
+    simp only [List.zipIdx_cons, List.forIn_cons, bind_assoc]
+    congr 1; funext r
+    cases r <;> simp [ih]
+
 /-! Counting and searching. -/
 theorem fuse_size_map {α : Type u} {β : Type v} (f : α → β) (xs : Array α) :
     (xs.map f).size = xs.size := Array.size_map
@@ -1702,6 +1767,30 @@ theorem split_some {γ : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
   split
   · rw [h, someUpto_eq_upto _ _ _ _ _ _ rfl]
   · rfl
+
+/-- `IO` obeys the monad laws. The library has no such instance; it is visible in this namespace only,
+    so programs do not see it. -/
+theorem lawful_est {ε σ : Type} : LawfulMonad (EST ε σ) := LawfulMonad.mk' _
+  (id_map := fun x => by funext s; show (match x s with | .ok a s => EST.Out.ok (id a) s | .error e s => EST.Out.error e s) = _; cases x s <;> rfl)
+  (pure_bind := fun _ _ => rfl)
+  (bind_assoc := fun x f g => by
+    funext s
+    show (match (match x s with | .ok a s => f a s | .error e s => .error e s) with
+      | .ok a s => g a s | .error e s => .error e s) = (match x s with
+      | .ok a s => (match f a s with | .ok a s => g a s | .error e s => .error e s) | .error e s => .error e s)
+    cases x s <;> rfl)
+
+theorem lawful_st {σ : Type} : LawfulMonad (ST σ) := LawfulMonad.mk' _
+  (id_map := fun x => by funext s; show (match x s with | .mk a s => ST.Out.mk (id a) s) = _; cases x s; rfl)
+  (pure_bind := fun _ _ => rfl)
+  (bind_assoc := fun x f g => by
+    funext s
+    show (match (match x s with | .mk a s => f a s) with | .mk a s => g a s) =
+      (match x s with | .mk a s => (match f a s with | .mk a s => g a s))
+    cases x s; rfl)
+
+scoped instance {ε : Type} : LawfulMonad (EIO ε) := lawful_est
+scoped instance : LawfulMonad BaseIO := lawful_st
 
 /-! ### Loops over a list with a state of several values
 

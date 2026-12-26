@@ -25,7 +25,8 @@ def pureExtern (n : Name) : Bool :=
 
 /-- Library loops: silent if the functions they are given are. -/
 def loops : List Name := [``Array.map, ``Array.filter, ``Array.filterMap, ``Array.foldl, ``Array.range,
-  ``Array.zip, ``List.map, ``List.filter, ``List.foldl, ``List.range, ``Nat.fold]
+  ``Array.zip, ``Array.zipIdx, ``List.map, ``List.filter, ``List.foldl, ``List.range, ``List.zipIdx,
+  ``Nat.fold]
 
 /-- The function that `@[csimp]` puts in the place of `n`. -/
 def csimp? (env : Environment) (n : Name) : Option Name :=
@@ -109,27 +110,32 @@ def applyLets (e : Expr) : Expr :=
 /-- The functions that build an array or a list and nothing else. -/
 def isProducer (e : Expr) : Bool :=
   [``Array.map, ``Array.filter, ``Array.filterMap, ``Array.range, ``Array.zip,
-    ``List.map, ``List.filter, ``List.range].any e.isAppOf
+    ``Array.zipIdx, ``List.map, ``List.filter, ``List.range, ``List.zipIdx].any e.isAppOf
 
 /-- The equations, by the function at the root of their left side: `fuse_<reader>_<maker>…`. Their
     arguments have fixed names: `f` belongs to the loop that makes the array, `g` and `init` to the
     loop that reads it. Earlier entries are tried first. -/
 def rules : Name → List Name
-  | ``Array.foldl => [`foldl_map, `foldl_filter, `foldl_filterMap, `foldl_range, `foldl_zip]
-  | ``List.foldl => [`list_foldl_map, `list_foldl_filter, `list_foldl_range]
+  | ``Array.foldl => [`foldl_map, `foldl_filter, `foldl_filterMap, `foldl_range, `foldl_zip,
+      `foldl_zipIdx]
+  | ``List.foldl => [`list_foldl_map, `list_foldl_filter, `list_foldl_range,
+      `list_foldl_zipIdx]
   | ``Array.foldr => [`foldr_map, `foldr_filter]
   | ``Array.sum => [`sum_map, `sum_filter]
   | ``Array.foldlM => [`foldlM_map]
-  | ``Array.map => [`map_map, `map_filter, `map_filterMap, `map_range, `map_zip]
-  | ``Array.filter => [`filter_map, `filter_filter, `filter_filterMap, `filter_range, `filter_zip]
+  | ``Array.map => [`map_map, `map_filter, `map_filterMap, `map_range, `map_zip,
+      `map_zipIdx]
+  | ``Array.filter => [`filter_map, `filter_filter, `filter_filterMap, `filter_range, `filter_zip,
+      `filter_zipIdx]
   | ``Array.filterMap => [`filterMap_map, `filterMap_filter, `filterMap_filterMap, `filterMap_range,
-      `filterMap_zip]
+      `filterMap_zip, `filterMap_zipIdx]
   | ``Array.size => [`size_map, `size_filter, `size_filterMap]
   | ``Array.countP => [`countP_map, `countP_filter, `countP_range, `countP_zip]
   | ``Array.any => [`any_map, `any_filter]
   | ``Array.all => [`all_map, `all_filter]
   | ``ForIn.forIn => [`forIn_map, `forIn_filterMap_range, `forIn_filterMap_zip, `forIn_filter_range,
-      `forIn_filter_zip, `forIn_filter, `forIn_filterMap, `forIn_range, `forIn_zip, `list_forIn_map]
+      `forIn_filter_zip, `forIn_filterMap_zipIdx, `forIn_filter_zipIdx, `forIn_filter, `forIn_filterMap,
+      `forIn_range, `forIn_zip, `forIn_zipIdx, `list_forIn_map, `list_forIn_zipIdx]
   | _ => []
 
 /-- These readers may stop early, run backwards, or drop the calls of `f`: `f` itself must be silent. -/
@@ -199,9 +205,13 @@ def use? (e : Expr) (rule : Name) : MetaM (Option (Expr × Expr)) := do
   let name := `LeanNative.SafeLoops ++ Name.mkSimple s!"fuse_{rule}"
   let us ← mkFreshLevelMVars (← getConstInfo name).levelParams.length
   let thm := mkConst name us
-  let (xs, _, type) ← forallMetaTelescope (← inferType thm)
+  let (xs, bis, type) ← forallMetaTelescope (← inferType thm)
   let some (_, lhs, rhs) := type.eq? | return none
   unless ← withReducibleAndInstances (isDefEq lhs e) do return none
+  for x in xs, bi in bis do
+    if bi.isInstImplicit && (← instantiateMVars x).getAppFn.isMVar then
+      let some inst ← SplitState.instance? (← instantiateMVars (← inferType x)) | return none
+      x.mvarId!.assign inst
   let vals ← xs.mapM instantiateMVars
   if vals.any (·.hasExprMVar) then return none
   let mut named : List (Name × Expr) := []
@@ -211,6 +221,8 @@ def use? (e : Expr) (rule : Name) : MetaM (Option (Expr × Expr)) := do
     let t ← whnfR (← inferType v)
     if named.head!.1 matches `xs | `ys then if t.isAppOfArity ``Array 1 || t.isAppOfArity ``List 1 then sources := sources.push t.appArg!
   let arg := fun n => named.lookup n
+  -- The first place of `zipIdx` moves into the loop: it must not be a computation.
+  if let some k := arg `k then unless k.isAtomic || k.isAppOfArity ``OfNat.ofNat 3 do return none
   let fSilent ← match arg `f with | some f => silent f | none => pure true
   if !fSilent && strict rule then return none
   if !fSilent || turns rule then
@@ -233,7 +245,7 @@ def step? (fuel : Nat) (e : Expr) : MetaM (Option (Expr × Expr)) := do
     if let some j := source? xs then
       let inner := xs.getAppArgs[j]!
       -- A range or pairs below the last stage have equations of their own.
-      if isProducer inner && !(inner.isAppOf ``Array.range || inner.isAppOf ``Array.zip) then
+      if isProducer inner && ![``Array.range, ``Array.zip, ``Array.zipIdx].any inner.isAppOf then
         if let some (xs', pf) ← step? fuel xs then
           let put := fun x => mkAppN e.getAppFn (e.getAppArgs.set! i x)
           let motive ← withLocalDeclD `x (← inferType xs) fun x => mkLambdaFVars #[x] (put x)

@@ -351,4 +351,112 @@ def main (args : List String) : IO Unit := do
 
 run_cmd FuseLoops.check [listProgram] splitLists wholeLists
 
+/-- Elements with their places: no pairs are built. `computedStart` counts from a value that is
+computed, `kept2` reads the pairs twice, and in `zRows` and `lZRows` the start value could own the rows:
+these keep their arrays. `zTwo` needs the monad laws of `IO`. -/
+def places : List String := ["best", "offset", "zFold", "zMap", "zFilter", "zFilterMap", "zForFilter",
+  "zForFilterMap", "zStops", "zPrints", "zTwo", "zBig", "lBest", "lOffset", "lZFold", "lZStops",
+  "lZFails", "lZPairs"]
+def placesKept : List String := ["computedStart", "kept2", "zRows", "lZRows"]
+
+def placesProgram : String := r##"def best (a : Array Nat) : Nat × Nat := Id.run do
+  let mut m := 0
+  let mut at_ := 0
+  for (x, i) in a.zipIdx do
+    if x * 7 % 31 > m then
+      m := x * 7 % 31
+      at_ := i
+  return (m, at_)
+def offset (a : Array Nat) (k : Nat) : Nat := Id.run do
+  let mut s := 0
+  for (x, i) in a.zipIdx k do s := s * 3 + x * i
+  return s
+def zFold (a : Array Nat) : Nat := a.zipIdx.foldl (fun s (x, i) => s * 2 + x * i) 1
+def zMap (a : Array Nat) : Array Nat := a.zipIdx.map fun (x, i) => x * i
+def zFilter (a : Array Nat) : Array (Nat × Nat) := a.zipIdx.filter fun (x, i) => (x + i) % 3 == 0
+def zFilterMap (a : Array Nat) : Array Nat := a.zipIdx.filterMap fun (x, i) => if i % 2 == 0 then some x else none
+def zForFilter (a : Array Nat) : Nat := Id.run do
+  let mut s := 0
+  for (x, i) in a.zipIdx.filter (·.2 % 3 == 1) do s := s * 5 + x + i
+  return s
+def zForFilterMap (a : Array Nat) : Nat := Id.run do
+  let mut s := 0
+  for x in a.zipIdx.filterMap (fun (x, i) => if i % 3 == 1 then some (x + i) else none) do s := s * 5 + x
+  return s
+def zStops (a : Array Nat) : Option Nat := do
+  for (x, i) in a.zipIdx do
+    if x > 50 then return i
+  none
+def zPrints (a : Array Nat) : IO Nat := do
+  let mut s := 0
+  for (x, i) in a.zipIdx 1 do
+    if i % 7 == 0 then IO.println s!"{i}: {x}"
+    s := s + x
+  return s
+def zTwo (a : Array Nat) : IO (Nat × Nat) := do
+  let mut p := 0
+  let mut q := 1
+  for (x, i) in a.zipIdx.filter (·.1 % 2 == 0) do
+    if i % 8 == 0 then IO.println s!"{x} {p}"
+    p := p + x
+    q := q * 3 + p + i
+  return (p, q)
+def zRows (a : Array (Array Nat)) : Array (Array Nat) := Id.run do
+  let mut p := #[]
+  for (x, i) in a.zipIdx do p := p.push (x.push i)
+  return p
+def zBig (a : Array Nat) : Nat := a.zipIdx.foldl (fun s (x, i) => s * (x + i + 1)) 1
+def computedStart (a : Array Nat) : Nat :=
+  (a.zipIdx (a.foldl (· + ·) 0)).foldl (fun s (x, i) => s + x * i) 0
+def kept2 (a : Array Nat) : Nat := let z := a.zipIdx; z.foldl (fun s (x, i) => s + x * i) z.size + z.size
+def lBest (a : List Nat) : Nat × Nat := Id.run do
+  let mut m := 0
+  let mut at_ := 0
+  for (x, i) in a.zipIdx do
+    if x * 7 % 31 > m then
+      m := x * 7 % 31
+      at_ := i
+  return (m, at_)
+def lOffset (a : List Nat) (k : Nat) : Nat := Id.run do
+  let mut s := 0
+  for (x, i) in a.zipIdx k do s := s * 3 + x * i
+  return s
+def lZFold (a : List Nat) : Nat := a.zipIdx.foldl (fun s (x, i) => s * 2 + x * i) 1
+def lZStops (a : List Nat) : Option Nat := do
+  for (x, i) in a.zipIdx do
+    if x > 50 then return i
+  none
+def lZFails (a : List Nat) : IO Nat := do
+  let mut s := 0
+  for (x, i) in a.zipIdx do
+    if x > 100 then throw <| IO.userError s!"stopped at {i} with {s}"
+    if i % 4 == 0 then IO.eprintln s!"{i}: {x}"
+    s := s + #[1, 2][x]!
+  return s
+def lZRows (a : List (Array Nat)) : Array (Array Nat) := Id.run do
+  let mut p := #[]
+  for (x, i) in a.zipIdx do p := p.push ((dbgTraceIfShared "row" x).push i)
+  return p
+def lZPairs (a : List Nat) : List (Nat × Nat) × Nat := Id.run do
+  let mut p := []
+  let mut n := 0
+  for y in a.zipIdx do
+    p := y :: p
+    n := n + y.2
+  return (p, n)
+def main (args : List String) : IO Unit := do
+  let k := args.length
+  for n in [0, 1, 2, 15, 16, 17, 100] do
+    let ns := (Array.range n).map (· * 7 + k)
+    let l := ns.toList
+    let table := fun (_ : Unit) => ns.map fun i => (Array.range (i % 5)).push i
+    IO.println s!"{best ns} {offset ns (2 ^ 70)} {offset ns k} {zFold ns} {zMap ns} {zFilter ns} {zFilterMap ns}"
+    IO.println s!"{zForFilter ns} {zForFilterMap ns} {zStops ns} {← zPrints ns} {← zTwo ns} {zRows (table ())} {zBig ns}"
+    IO.println s!"{computedStart ns} {kept2 ns} {lBest l} {lOffset l (2 ^ 70)} {lOffset l k} {lZFold l} {lZStops l}"
+    try IO.println s!"{← lZFails l}" catch e => IO.println s!"caught {e}"
+    IO.println s!"{lZRows (table ()).toList} {lZPairs l} {ns}"
+"##
+
+run_cmd FuseLoops.check [placesProgram] places placesKept
+
 end LeanNative.Tests.SplitState

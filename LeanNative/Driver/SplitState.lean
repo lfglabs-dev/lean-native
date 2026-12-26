@@ -195,6 +195,11 @@ def rules : Name → List (Name × Nat)
 def candidate (e : Expr) : Bool :=
   (e.find? fun e => e.isConst && !(rules e.constName!).isEmpty).isSome
 
+/-- An instance of `t`. The equations may use the laws of `IO`, which programs do not see. -/
+def instance? (t : Expr) : MetaM (Option Expr) := withoutModifyingEnv do
+  activateScoped `LeanNative.SafeLoops
+  synthInstance? t
+
 /-- The loop `e` with its state in parts, and a proof of `e = new`. `plain` holds of a type whose values
     hold no array or string. -/
 def split? (plain : Expr → MetaM Bool) (e : Expr) : MetaM (Option (Expr × Expr)) := do
@@ -226,7 +231,9 @@ def split? (plain : Expr → MetaM Bool) (e : Expr) : MetaM (Option (Expr × Exp
     if n < 2 then return none
     for x in xs, bi in bis do
       if bi.isInstImplicit && !(← instantiateMVars x).getAppFn.isMVar then continue
-      if bi.isInstImplicit then x.mvarId!.assign (← synthInstance (← instantiateMVars (← inferType x)))
+      if bi.isInstImplicit then
+        let some inst ← instance? (← instantiateMVars (← inferType x)) | return none
+        x.mvarId!.assign inst
     let runType ← instantiateMVars (← inferType run)
     let m := runType.appArg!
     let r := mkApp m β
