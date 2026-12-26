@@ -906,6 +906,24 @@
       "SPIRV.zeroWordCountModule_decodeSPV_none": 1,
       "SPIRV.zeroWordCountModule_decode_none": 1,
       "SPIRV.zeroWordCount_refuted": 1,
+      "SafeLoops.allArray_eq": 1,
+      "SafeLoops.anyArray_eq": 1,
+      "SafeLoops.arrAllM_eq": 1,
+      "SafeLoops.arrAnyM_eq": 1,
+      "SafeLoops.arrFoldlM_eq": 1,
+      "SafeLoops.arrFoldrM_eq": 1,
+      "SafeLoops.arr_eq": 1,
+      "SafeLoops.bytesFoldlM_eq": 1,
+      "SafeLoops.bytes_eq": 1,
+      "SafeLoops.countP_eq": 1,
+      "SafeLoops.filterMapM_eq": 1,
+      "SafeLoops.filterMap_eq": 1,
+      "SafeLoops.filter_eq": 1,
+      "SafeLoops.foldArray_eq": 1,
+      "SafeLoops.foldBytes_eq": 1,
+      "SafeLoops.foldrArray_eq": 1,
+      "SafeLoops.natFold_eq": 1,
+      "SafeLoops.range_eq": 1,
       "Semantics.ExternDet": 1,
       "Semantics.ExternSerial": 1,
       "Semantics.LCNFImpure": 2,
@@ -943,8 +961,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2484,
-    "pure_kernel_theorem_unique": 2484,
+    "pure_kernel_theorem_entries": 2502,
+    "pure_kernel_theorem_unique": 2502,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1932,7 +1950,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "01ba2f254eb861e976007d87b6b090a7aa416e2b4ca7005a0c0f177c5c7482e0",
+  "evidence_tree_sha256": "51efb864029fcbf88b213ad863ff088303e7b765dcf736fe916090cd3994834f",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2136,7 +2154,7 @@
       }
     ]
   },
-  "git_revision": "74a6bf5a9d3c4f3dcf6f1799d36c23bd9f2f85b3",
+  "git_revision": "69d4434a8789ceb85ab8872a6c854c85dc3eb64a",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3135,7 +3153,7 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1132,
+        "lines": 1160,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
