@@ -20,7 +20,9 @@ MODEL = X86 + 'port/x86-model/x86/lean/X86/'
 FORMS = X86 + 'lower/X86Lower/Forms.lean'
 ISA = ARM + 'vendor/Arm64/Trusted/ISA/Memory.lean'
 TABLE = ARM + 'lower/test/forms-spark.tsv'
-ARM_LOG = ARM + 'lower/evidence/core.txt'
+ARM_LOG, ARM_LOG_2 = ARM + 'lower/evidence/core.txt', ARM + 'lower/evidence/core2.txt'
+X925 = 'MIDR 0x410fd851, part 0xd85 Cortex-X925, implementer 0x41'
+A725 = 'MIDR 0x410fd871, part 0xd87 Cortex-A725, implementer 0x41'
 
 
 class ManifestTests(unittest.TestCase):
@@ -298,7 +300,7 @@ class ManifestTests(unittest.TestCase):
         self.fails('there is no hardware evidence', 'form without hardware evidence: RET')
 
     def arm_with_forms(self):
-        """ArmLower with a list of two forms and one run."""
+        """ArmLower with a list of two forms and a run on each core."""
         bound = ['lower/ArmLower/Forms.lean', 'lower/ArmLower/Emit.lean', 'lower/ArmLower/Encode.lean', 'lower/test/Snippets.lean',
                  'lower/test/forms-spark.tsv', '/LeanNative/Backend/TargetIR.lean', '/LeanNative/Roadmap/Loop/Lang.lean',
                  '/LeanNative/Roadmap/Loop/Mach/Code.lean', 'difftest/emitted.py', 'difftest/cases.py', 'difftest/compare.py', 'difftest/Run.lean']
@@ -317,12 +319,14 @@ class ManifestTests(unittest.TestCase):
         head = ['test emitted.py', 'date 2026-12-26', f'upstream {commit}', 'system Linux', 'seed 1', 'cases 560']
         names = [n[1:] if n.startswith('/') else ARM + n for n in bound]
         head += [f'file {hashlib.sha256((self.root / n).read_bytes()).hexdigest()}  {n}' for n in names]
-        body = ['log', 'core 1: MIDR 0x0', '2 forms, 2 agree; 560 cases, 560 equal', 'planted fault found', 'passed', '']
-        (self.root / ARM_LOG).write_text('\n'.join(head + body))
+        body = ['log', f'core 1: {X925}', '2 forms, 2 agree; 560 cases, 560 equal', 'planted fault found', 'passed', '']
+        text = '\n'.join(head + body)
+        (self.root / ARM_LOG).write_text(text)
+        (self.root / ARM_LOG_2).write_text(text.replace(X925, A725))
 
     def test_arm_with_evidence_is_complete(self):
         self.arm_with_forms()
-        self.assertIn('2 forms, 1 hardware runs; complete', self.passes('--write'))
+        self.assertIn('2 forms, 2 hardware runs; complete', self.passes('--write'))
         self.pin()
         self.passes()
 
@@ -334,7 +338,7 @@ class ManifestTests(unittest.TestCase):
                 (TABLE, '552\t0', '0\t0', 'form aa0003e0 orr has 0 cases'),
                 (ARM_LOG, '560 equal', '559 equal', 'the test did not pass'),
                 (ARM_LOG, 'planted fault found\n', '', 'the test did not pass'),
-                (ARM_LOG, 'core 1: MIDR 0x0\n', '', 'does not name one processor')):
+                (ARM_LOG, f'core 1: {X925}\n', '', 'does not name one processor')):
             with self.subTest(new or old):
                 text = (self.root / file).read_text()
                 self.replace(file, old, new)
@@ -351,7 +355,7 @@ class ManifestTests(unittest.TestCase):
         manifest = self.root / ARM / 'manifest.json'
         complete = manifest.read_text()
         for change, reason in ((lambda: self.append(forms), f'evidence for another revision: {forms} is not'),
-                               (lambda: (self.root / ARM_LOG).unlink(), 'there is no hardware evidence')):
+                               (lambda: [(self.root / log).unlink() for log in (ARM_LOG, ARM_LOG_2)], 'there is no hardware evidence')):
             change()
             self.fails(reason)
             self.fails(reason, args=['--write'])
@@ -367,6 +371,24 @@ class ManifestTests(unittest.TestCase):
         shutil.rmtree(self.root / ARM / 'lower/evidence')
         self.fails('arm64: the lowering has a list of forms, but there is no hardware evidence',
                    'arm64: form without hardware evidence: ')
+
+    def test_one_run_for_each_processor(self):
+        """The run of one core under both names, a missing core and an unlisted one, with a manifest and digest that fit."""
+        evidence = self.root / ARM / 'lower/evidence'
+        x925, a725 = evidence / 'cortex-x925-seed1.txt', evidence / 'cortex-a725-seed1.txt'
+        kept = x925.read_text()
+        missing = f'0 hardware logs instead of one for the processor {X925}'
+        for text, reasons in ((a725.read_text(), (missing, f'2 hardware logs instead of one for the processor {A725}')),
+                              (None, (missing,)),
+                              (kept.replace(X925, 'MIDR 0x0'), (missing, 'is not in the list `processors` of manifest.py: MIDR 0x0'))):
+            with self.subTest(reasons[-1]):
+                x925.unlink()
+                if text is not None:
+                    x925.write_text(text)
+                self.fails(*reasons, args=['--write'], only=True)
+                self.fails(*reasons, 'part "evidence"', 'part "forms"', only=True)
+                x925.write_text(kept)
+        self.passes()
 
     # Review
 
@@ -424,6 +446,26 @@ class ManifestTests(unittest.TestCase):
         row = f'| `{X86}manifest.json` | {size["files"]:,} | {size["lines"]:,} |'
         self.assertIn(row, page.split('## Experimental')[0])
 
+    def test_total_has_the_files_that_are_no_entry(self):
+        script = 'verification/continuity/trusted_size.py'
+        size = json.loads(self.run_report_size())
+        files = {**{p: s['lines'] for p, s in size['product'].items()}, **size['named_without_entry']}
+        self.assertEqual(len(files), len(size['product']) + len(size['named_without_entry']))
+        for path, lines in files.items():
+            self.assertEqual((self.root / path).read_bytes().count(b'\n'), lines, path)
+        page = (self.root / 'verification/continuity/TRUSTED_SIZE.md').read_text(encoding='utf-8')
+        self.assertIn(f'| **Entries and named files** | **{len(files):,}** | **{sum(files.values()):,}** |', page)
+        # A file of a model that is an entry counts once.
+        self.add_entry(ARM + 'manifest.json')
+        self.replace('TRUSTED.md', '\n## Not trusted\n', f'\nSee `{ISA}`.\n\n## Not trusted\n')
+        self.assertNotIn(ISA, json.loads(self.run_report_size())['named_without_entry'])
+
+    def run_report_size(self):
+        run = subprocess.run([sys.executable, '-B', '-c', 'import json, report; print(json.dumps(report.trusted_size()))'],
+                             cwd=self.root / 'verification/continuity', capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout
+
     def test_grown_file_changes_the_size(self):
         self.append('runtime/lean_native_rt.c', '\n')
         self.fails('TRUSTED_SIZE.md is not what the files give', script='verification/continuity/trusted_size.py', only=True)
@@ -440,9 +482,13 @@ class ManifestTests(unittest.TestCase):
         subprocess.run([*git, 'add', X86 + 'manifest.json', ARM + 'manifest.json'], check=True)
         subprocess.run([*git, 'commit', '-q', '-m', 'manifests'], check=True)
         self.append('runtime/lean_native_rt.c', '\n\n\n')
+        self.append('LeanNative/IR/LNIR0.lean', '\n\n')
         out = self.passes('--write', '--base', 'HEAD', script=script)
         self.assertRegex(out, r'product +1 +\d+ +\+3  runtime/lean_native_rt\.c\n')
-        self.assertRegex(out, r'product +\d+ +\d+ +\+3  TOTAL, \+0 files')
+        self.assertRegex(out, r'named +1 +\d+ +\+2  LeanNative/IR/LNIR0\.lean\n')
+        self.assertRegex(out, r'product +4 +\d+ +\+3  TOTAL, \+0 files')
+        self.assertRegex(out, r'named +10 +\d+ +\+2  TOTAL, \+0 files')
+        self.assertRegex(out, r'product\+named +14 +\d+ +\+5  TOTAL, \+0 files')
         self.assertRegex(out, r'experimental +\d+ +\d+ +\+0  TOTAL, \+0 files')
         self.fails('git does not know the base nowhere', args=('--base', 'nowhere'), script=script, only=True)
 

@@ -3,6 +3,9 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
+**The product trusts 14 files with 5,705 lines of this repository:** its entries and the files that `TRUSTED.md` names
+without an entry. What is outside this repository comes on top; see the end.
+
 ## In use by the product
 The entries of `TRUSTED.md`.
 
@@ -29,20 +32,22 @@ proofs that the kernel checks, so the number is an upper bound for what a reader
 definitions in the statements of the theorems, such as the meaning of the loop language: read those with the theorem.
 
 ## Named in `TRUSTED.md` without an entry
-Its text relies on these files, but they are no entries, so no total has them.
+Its text relies on these files, but they do not count for the limit of entries. They count for the size of the product.
 
-| File | Lines |
-|---|---:|
-| `LeanNative/Backend/RuntimeAbi.lean` | 204 |
-| `LeanNative/Driver/KernelBase.lean` | 35 |
-| `LeanNative/Driver/KernelOffer.lean` | 263 |
-| `LeanNative/Driver/KernelRoute.lean` | 221 |
-| `LeanNative/Driver/ParRecognise.lean` | 472 |
-| `LeanNative/IR/LNIR0.lean` | 407 |
-| `LeanNative/IR/ToolchainOrigin.lean` | 29 |
-| `LeanNative/Transform/Replace/Decode.lean` | 285 |
-| `LeanNative/Transform/Replace/Install.lean` | 40 |
-| `scripts/check_runtime_abi_sync.py` | 180 |
+| File | Files | Lines |
+|---|---:|---:|
+| `LeanNative/Backend/RuntimeAbi.lean` | 1 | 204 |
+| `LeanNative/Driver/KernelBase.lean` | 1 | 35 |
+| `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
+| `LeanNative/Driver/KernelRoute.lean` | 1 | 221 |
+| `LeanNative/Driver/ParRecognise.lean` | 1 | 472 |
+| `LeanNative/IR/LNIR0.lean` | 1 | 407 |
+| `LeanNative/IR/ToolchainOrigin.lean` | 1 | 29 |
+| `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |
+| `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |
+| `scripts/check_runtime_abi_sync.py` | 1 | 180 |
+| **Total** | **10** | **2,136** |
+| **Entries and named files** | **14** | **5,705** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.

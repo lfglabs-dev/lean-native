@@ -24,18 +24,23 @@ NO_SIZE = (
 
 
 def rows(sizes):
+    named = [('named', path, 1, lines) for path, lines in sizes['named_without_entry'].items()]
     return [(use, path, size['files'], size['lines']) for use in ('product', 'experimental')
-            for path, size in sizes[use].items()]
+            for path, size in sizes[use].items()] + named
 
 
-def total(sizes, use):
-    return sum(s['files'] for s in sizes[use].values()), sum(s['lines'] for s in sizes[use].values())
+def total(sizes, *uses):
+    """Files and lines. No file is in two of the lists."""
+    found = [(f, n) for use, _, f, n in rows(sizes) if use in uses]
+    return sum(f for f, _ in found), sum(n for _, n in found)
 
 
 def page(sizes):
     out = ['# Size of the trusted code', '',
            'Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit',
-           f'({report.TRUST_RATCHET["max_trusted_file_entries"]}, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.', '']
+           f'({report.TRUST_RATCHET["max_trusted_file_entries"]}, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.', '',
+           '**The product trusts {:,} files with {:,} lines of this repository:** its entries and the files that `TRUSTED.md` names'
+           .format(*total(sizes, 'product', 'named')), 'without an entry. What is outside this repository comes on top; see the end.', '']
     titles = {'product': '## In use by the product\nThe entries of `TRUSTED.md`.',
               'experimental': '## Experimental, not relied on yet\nModels of processors for the machine code backend. No claim '
                               'about the product uses them, and `TRUSTED.md` does not\nlist them. When it does, they move to '
@@ -48,9 +53,12 @@ def page(sizes):
     out += ['A manifest counts all files of the model, with our patch, that our theorems import, directly or not. Many of these lines are',
             'proofs that the kernel checks, so the number is an upper bound for what a reader has to trust. It leaves out our own',
             'definitions in the statements of the theorems, such as the meaning of the loop language: read those with the theorem.', '',
-            '## Named in `TRUSTED.md` without an entry', 'Its text relies on these files, but they are no entries, so no total has them.',
-            '', '| File | Lines |', '|---|---:|']
-    out += [f'| `{path}` | {n:,} |' for path, n in sizes['named_without_entry'].items()]
+            '## Named in `TRUSTED.md` without an entry',
+            'Its text relies on these files, but they do not count for the limit of entries. They count for the size of the product.',
+            '', '| File | Files | Lines |', '|---|---:|---:|']
+    out += [f'| `{path}` | {f:,} | {n:,} |' for use, path, f, n in rows(sizes) if use == 'named']
+    for title, uses in (('Total', ['named']), ('Entries and named files', ['product', 'named'])):
+        out.append('| **{}** | **{:,}** | **{:,}** |'.format(title, *total(sizes, *uses)))
     lean = (report.ROOT / 'lean-toolchain').read_text(encoding='utf-8').strip().rpartition(':')[2]
     out += ['', '## Trusted without a size here', 'These are not in this repository. They are far larger than everything above.', '',
             '| What | Version | |', '|---|---|---|']
@@ -77,13 +85,13 @@ def change(old, new):
     """The change as text, with a line for everything that is in one of the two."""
     was, now = ({(use, path): (f, n) for use, path, f, n in rows(s)} for s in (old, new))
     out = [f'{"":14}{"files":>7}{"lines":>9}{"change":>9}  entry']
-    for use, path in sorted(was.keys() | now.keys(), key=lambda k: (k[0] != 'product', k[1])):
+    for use, path in sorted(was.keys() | now.keys(), key=lambda k: (['product', 'named', 'experimental'].index(k[0]), k[1])):
         before, after = was.get((use, path)), now.get((use, path), (0, 0))
         note = '' if before and (use, path) in now else '  (new)' if not before else '  (gone)'
         out.append(f'{use:14}{after[0]:7}{after[1]:9}{after[1] - (before or (0, 0))[1]:+9}  {path}{note}')
-    for use in ('product', 'experimental'):
-        (f0, n0), (f1, n1) = total(old, use), total(new, use)
-        out.append(f'{use:14}{f1:7}{n1:9}{n1 - n0:+9}  TOTAL, {f1 - f0:+} files')
+    for uses in (['product'], ['named'], ['product', 'named'], ['experimental']):
+        (f0, n0), (f1, n1) = total(old, *uses), total(new, *uses)
+        out.append(f'{"+".join(uses):14}{f1:7}{n1:9}{n1 - n0:+9}  TOTAL, {f1 - f0:+} files')
     return '\n'.join(out)
 
 

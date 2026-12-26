@@ -693,7 +693,11 @@ def trusted_size(read=lambda path: (ROOT / path).read_bytes() if (ROOT / path).i
     text = read('TRUSTED.md').decode('utf-8').partition('\n## Not trusted\n')[0]
     entries = trusted_entries(text)
     product = {path: models.pop(path) if path in models else {'files': 1, 'lines': lines(path)} for path in entries}
-    named = sorted({path for path in FILE_NAME_RE.findall(text) if path not in entries and read(path) is not None})
+    counted = set(entries)
+    for path in entries:
+        if path in MANIFESTS:
+            counted |= {f'{path.rpartition("/")[0]}/{name}' for name in json.loads(read(path))['files']}
+    named = sorted({path for path in FILE_NAME_RE.findall(text) if path not in counted and read(path) is not None})
     return {'product': product, 'experimental': models, 'named_without_entry': {path: lines(path) for path in named}}
 
 

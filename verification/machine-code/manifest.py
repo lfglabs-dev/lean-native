@@ -24,6 +24,7 @@ import report  # noqa: E402
 # `package`: the Lake package of the lowering; its lakefiles say where modules are. `model`: the folder with the model.
 # `forms`: the list of instruction forms. `bound`: every file of this repository that decides the cases of the hardware test, `/` for the
 # root; each log must name exactly these. `Depends.lean` found them.
+# `processors`: as the logs name them; there must be exactly one log for each.
 # `upstream`: what `fetch.sh` fetches, and the folder in that repository that `model` holds.
 CPUS = {
     'x86-64': dict(package='lower', model='port/x86-model', upstream=('port', 'x86-model'), patches=['port.patch'],
@@ -37,6 +38,7 @@ CPUS = {
                           'lower/X86Lower/Forms.lean', 'lower/X86Lower/Mem.lean', 'lower/X86Lower/Rules.lean',
                           'lower/X86Lower/VecIns.lean', 'lower/test/Hardware.lean', 'lower/test/hardware.c',
                           'lower/test/hardware.sh'],
+                   processors=['AMD EPYC, signature 0xb40f40, in a virtual machine'],
                    # written by hand from the files, for readers; no check relies on it
                    summaries={'lower/HARDWARE.md': 'Runs without a log here: AMD EPYC 9575F, seed 1; AMD Ryzen 9 9950X3D, seeds 1 '
                               'and 2; 512 cases for each of 275 forms, 0 differences'}),
@@ -48,6 +50,8 @@ CPUS = {
                          '/LeanNative/Roadmap/Loop/Mach/Code.lean', 'lower/ArmLower/Forms.lean', 'lower/ArmLower/Emit.lean',
                          'lower/ArmLower/Encode.lean', 'lower/test/Snippets.lean', 'lower/test/forms-spark.tsv', 'difftest/emitted.py', 'difftest/cases.py',
                          'difftest/compare.py', 'difftest/Run.lean'],
+                  processors=['MIDR 0x410fd851, part 0xd85 Cortex-X925, implementer 0x41',
+                              'MIDR 0x410fd871, part 0xd87 Cortex-A725, implementer 0x41'],
                   summaries={'results/difftest-spark-hardware.md': 'Snippets, not forms: Cortex-X925 and Cortex-A725, 25 December '
                              '2026, 100 seeds; 71 of 74 snippets agree',
                              'results/difftest-qemu10.0.13-vl128-100seeds.tsv': 'The same snippets under qemu, not on hardware'}),
@@ -374,6 +378,12 @@ class Check:
             names = [name for name, _, _ in self.table()]
         if not runs:
             self.error('the lowering has a list of forms, but there is no hardware evidence')
+        tested = [run['cpu'] for run in runs.values()]
+        for cpu in self.config['processors']:
+            if tested.count(cpu) != 1:
+                self.error(f'{tested.count(cpu)} hardware logs instead of one for the processor {cpu}')
+        for cpu in sorted(set(tested) - set(self.config['processors'])):
+            self.error(f'hardware log for a processor that is not in the list `processors` of manifest.py: {cpu}')
         for name in names:
             if name not in covered:
                 self.error(f'form without hardware evidence: {name}')

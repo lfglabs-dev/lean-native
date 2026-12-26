@@ -34,7 +34,8 @@ It computes everything again and only then compares, so a manifest cannot vouch 
 4. **Evidence.** Each form needs a row with cases and without differences. The log names the model's commit, the patch, and every file of
    this repository that decides the cases: `Depends.lean` follows the definitions in Lean. If one of them has another hash now, the
    log is evidence for another revision and the check fails. `manifest.py` has its own list of these files (`bound`), and a log must name
-   exactly them, so a log cannot leave one out. CI does not run `Depends.lean`: while none of the listed files changes, their definitions name
+   exactly them, so a log cannot leave one out. The same goes for the processors (`processors`): exactly one log for each, by the name
+   that the test program wrote into the log. CI does not run `Depends.lean`: while none of the listed files changes, their definitions name
    nothing new, and after a change the new run makes a new list, which a reviewer compares.
 5. **Review.** Any change of a manifest fails until its digest in `report.py` is changed by hand. `report.py` also refuses an entry
    of `TRUSTED.md` whose manifest does not say `complete`, or for a single file of a model.
@@ -66,6 +67,6 @@ the installation of Lean; the x86 job needs the fetched model.
 
 ## What a manifest does not show
 - **That the model is right.** It shows which text is trusted, that it is the reviewed one, and which evidence exists.
-- That a log is honest. It ties a log to a revision; a person ran the test, and a reviewer has to believe the log or run it again.
+- That a log is honest, also about its processor. It ties a log to a revision; a person ran the test, and a reviewer has to believe the log or run it again.
 - What the hardware runs leave out: other processors, faults, several threads, and everything under `not_tested`.
 - That the theorems say what a reader expects. Their own definitions, such as the meaning of the loop language, are not part of the model.
