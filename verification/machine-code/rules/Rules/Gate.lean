@@ -751,6 +751,8 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (op : Op
 def types (f : Name) : MetaM (Name × Expr) := do
   -- the environment does not know which of the program's names are abbreviations
   let .forallE _ array result _ ← whnfD (← inferType (mkConst f)) | throwError "not a function"
+  -- by form: `whnfD` must not see a variable that is not bound
+  if result.hasLooseBVars then throwError "the type of the result depends on the argument"
   let (``Array, #[elem]) := (← whnfD array).getAppFnArgs | throwError "not a function on an array of words"
   let .const type _ ← whnfD elem | throwError "not a function on an array of words"
   return (type, ← whnfD result)
@@ -869,15 +871,44 @@ unsafe def replaced (module : ModuleData) : Except String (List (Name × String)
       throw s!"the module has entries for {ext}, which may change compiled code"
   return out
 
+/-- Functions of the toolchain with code in C that only computes the value of the definition: those of the numbers and the ones listed. Others can
+panic where the definition gives a default value: `xs[i]!` is `Array.get!Internal`. -/
+def quiet (n : Name) : Bool :=
+  [``UInt8, ``UInt16, ``UInt32, ``UInt64, ``USize, ``Nat].contains n.getPrefix ||
+  [``Array.size, ``Array.usize, ``Array.push, ``Array.emptyWithCapacity, ``Array.mkEmpty, ``Array.getInternal, ``Array.uget, ``Array.uset,
+    ``Array.set, ``Array.toList, ``Array.mk, ``System.Platform.getNumBits].contains n
+
+/-- A constant that `f` reaches, in the program or in the toolchain, and whose code does something that its definition does not say: it panics,
+prints or waits. Lean marks such functions `never_extract`; code in C must be `quiet`. Proofs have no code and are not followed. Where the toolchain
+has `implemented_by`, both functions are followed. This has the aim of `loudCall?` in `LeanNative/Driver/ReplaceGate.lean`, which looks at the
+compiled calls. Here definitions are read, and a function that the toolchain's own `csimp` lemmas put in place is not looked at. -/
+partial def loud? (env : Environment) (f : Name) : Option Name :=
+  let rec visit (n : Name) : StateM NameSet (Option Name) := do
+    if (← get).contains n then return none
+    modify (·.insert n)
+    if hasNeverExtractAttribute env n || (isExtern env n && !quiet n) then return some n
+    if let some m := Compiler.getImplementedBy? env n then
+      if let some l ← visit m then return some l
+    let value := match env.find? n with
+      | some (.defnInfo d) => some d.value
+      | some (.opaqueInfo d) => some d.value
+      | _ => none
+    let some value := value | return none
+    for u in value.getUsedConstants do
+      if let some l ← visit u then return some l
+    return none
+  (visit f).run' {} |>.run
+
 /-- Decides about one function. An error is the reason for the receipt. `replaced`: functions whose compiled code may not be their definition. -/
 def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (f : Name) : CoreM (Except String Accepted) := do
   let start ← getEnv
   try
     addAgain program.find? start f
     let before ← getEnv
-    -- what is now there and was not before is what `f` reaches in the program; code for functions of the toolchain may be used anywhere
+    -- what is now there and was not before is what `f` reaches in the program; other code for a function of the toolchain may be used anywhere
     for (n, what) in replaced do
       if before.contains n || !program.contains n then throwError "{n} has {what}: compiled code that may not be the definition"
+    if let some n := loud? before f then throwError "{f} reaches {n}, whose code may do more than its definition says"
     let (spec, same, proof) ← (equation (fun n => program.contains n && !start.contains n) f).run'
     let (type, text) ← (statement f spec same).run'
     -- the lemmas that the search has made are checked again too
