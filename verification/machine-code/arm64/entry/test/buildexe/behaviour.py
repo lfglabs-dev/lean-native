@@ -13,7 +13,7 @@ flags = os.environ.get('FLAGS', '').split()
 qemu = [os.environ.get('QEMU', 'qemu-aarch64'), *os.environ.get('QEMU_ARGS', '').split()]
 SIZES = [0, 1, 15, 16, 17, 1003, 1000003]
 CPUS = {'no sve': 'max,sve=off', 'sve 128': 'max,sve-default-vector-length=16', 'sve 256': 'max,sve-default-vector-length=32',
-        'sve 2048': 'max,sve-default-vector-length=256'}
+        'sve 512': 'max,sve-default-vector-length=64', 'sve 2048': 'max,sve-default-vector-length=256'}
 
 
 def run(cmd):

@@ -1,15 +1,16 @@
-"""tamper.py NATIVE HELPER [WORKERS]: changes a program that `build-exe` made with an image, and asks the checker.
+"""tamper.py NATIVE HELPER [WORKERS [SOURCE]]: changes a program that `build-exe` made with an image, and asks the checker.
 
 1. The receipt (address, size, SHA-256, calls) is compared with the file, read here with `struct`.
 2. Every byte of the image with one bit flipped and with one random other value, and every bit of the call instructions: all must be refused.
 3. Whole builds with a helper that spoils one thing; each must fail and leave no program: a changed byte in the linked file, a
    changed byte in the object before the link, a check that crashes, and one that says nothing.
 
-NATIVE is a `lean-native` for AArch64, or a script that runs one; HELPER is `arm64-entry`. FLAGS holds more flags for `build-exe`."""
+NATIVE is a `lean-native` for AArch64, or a script that runs one; HELPER is `arm64-entry`; SOURCE is a
+program with one image and one call of it. FLAGS holds more flags for `build-exe`."""
 import concurrent.futures, glob, hashlib, json, os, random, struct, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
-source = os.path.abspath(os.path.join(here, '../../../../x86-64/entry/test/buildexe/Thirds.lean'))
+source = os.path.abspath(sys.argv[4] if len(sys.argv) > 4 else os.path.join(here, '../../../../x86-64/entry/test/buildexe/Thirds.lean'))
 native, helper = map(os.path.abspath, sys.argv[1:3])
 workers = int(sys.argv[3]) if len(sys.argv) > 3 else 8
 flags = os.environ.get('FLAGS', '').split()
