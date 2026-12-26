@@ -1,13 +1,19 @@
 # P1: a loop on several threads (`build-exe --dataflow-workers=W`)
 
-**Covers:** `LeanNative/Transform/{ParCheck,Replace/Kernel,Replace/Lower}.lean`,
-`LeanNative/Backend/{ParLower,ParLLVMCheck}.lean`, `LeanNative/Driver/{Par,ParRecognise,ParStack}.lean`,
+**Covers:** `LeanNative/Transform/{ParCheck,ParSum,Replace/Kernel,Replace/Lower}.lean`,
+`LeanNative/Backend/{ParLower,ParLLVMCheck}.lean`, `LeanNative/Driver/{Par,ParHeads,ParRecognise,ParStack}.lean`,
 `LeanNative/Proofs/Par/**`, `LeanNative/Proofs/Replace/**`.
 
 An unchanged Lean sum of squares goes through `build-exe --backend=hybrid --enable-dataflow --lto=off
 --dataflow-workers=W` (W = 2 to 16). Its loop is cut into W chunks. Generated code starts and joins the
 threads itself; no C is written. Below `minN` (65,536 for W up to 4, else 1,048,576) the sequential loop
 runs. Without the option the output does not change.
+
+**Loops.** `f : UInt64 → UInt64` whose body is `n.toNat.fold`, `foldl` over `List.range n.toNat` or
+`for i in [0:n.toNat]` with one variable, from 0, that is the result. On every path a turn adds something that does not
+depend on the accumulator: `acc + e`, `acc - e`, `if c then acc + e else acc`, also nested. `e` and `c` are any terms of
+`UInt64` operations, comparisons, shifts by literals and `if` over `i`, `n` and literals; functions of the source are
+unfolded. `U.split` derives `e` from the turn (`Transform/ParSum`). Names and sizes are not looked at.
 
 **Shape.** `f` becomes `f__seq` (the loop), `f__par_worker` (one chunk) and a parent `f`. Three fixed functions
 `f__par_start`, `f__par_spawn`, `f__par_join` are the only users of `pthread_create`, `pthread_join` and `abort`.
@@ -18,6 +24,9 @@ A chunk whose start is refused runs on the caller. A failed join calls `abort`.
 | Statement | Theorem |
 |---|---|
 | The recognized source definition evaluates to what the written loop returns | `ThreadRules.markPar_sound` |
+| If `U.split` gives `e`, a turn adds `e`, for every index, parameter and accumulator | `ThreadRules.U.split_val` |
+| The sequential loop of an accepted sum returns the meaning of the written-back source | `ThreadRules.markSum_sound` |
+| So does the LLVM module that `threadsOk` accepts, under the premises below | `ThreadRules.sum_module_source` |
 | The chunk totals add up to the sequential total, for every W | `ThreadRules.cuts_ok` |
 | For every pattern of refused starts the parent returns that sum and leaves the heap as it was | `ThreadRules.chunks_ok`, `parallel_ok` |
 | What can be observed of a run before the install, from a well-formed heap, also holds after it, for all calling code | `ThreadRules.installPar_observes` |
@@ -34,7 +43,13 @@ sequentially. That `installPar`, `parOk`, `threadsOk` or `parLinkOk` is switched
 noticed by test 8 of `verification/demo_par_sum_squares.py`; for the stack bound and the comparison of cached and
 fresh assembly, by `stack.py` and `cache.py` in `verification/par-threads/`.
 
+Other loops from words to words: `join` if the turn was read and no term was derived from it, else `recognition`.
+Such a loop is also refused if its compiled code calls anything but `ThreadRules.quiet`.
+
 ## Unchecked
+
+* The reader that turns a source into a `Loop` is not proved. In each build Lean's kernel compares `Loop.source` with the
+  source by definitional equality.
 
 * Premises of `threads_ok_checked`: `Runtime` (allocate, set, get, release) and `Threads` (what
   `pthread_create` and `pthread_join` do and what may change in between). That glibc satisfies them is trusted, see
@@ -48,9 +63,9 @@ fresh assembly, by `stack.py` and `cache.py` in `verification/par-threads/`.
 
 ## Outside scope
 
-Other loops than the sum of squares and the folds of [P2](P2_PARALLEL_FOLDS.md), more than one loop per module,
-workers that allocate, count references, or write shared memory, targets other than x86-64 Linux with glibc, any claim of speed: clang turns this
-sum into a formula at `-O1` and above.
+Start values other than 0, other reductions than addition, other loops than those above and the folds of [P2](P2_PARALLEL_FOLDS.md), more than one loop per module,
+workers that allocate, count references, or write shared memory, targets other than x86-64 Linux with glibc, any claim of speed for polynomial
+terms: clang turns such sums into a formula at `-O1` and above.
 
 **Run:** `python3 verification/demo_par_sum_squares.py --driver .lake/build/bin/lean-native` (eleven tests, needs
 user namespaces, `nm`, `objdump`). Input 4,194,304 gives 6,148,905,895,144,194,048 for every W.

@@ -43,7 +43,7 @@ def prims : List (Name × Value) :=
     self% UInt64.xor, self% UInt64.shiftLeft, self% UInt64.shiftRight, self% UInt64.ofNat, self% UInt64.toUInt8, self% UInt64.toUInt32,
     self% ByteArray.size ]
 
-/-- The constants that occur, with their type arguments; each stands for itself. -/
+/-- The constants that occur, with their type arguments, and the closed terms `Head`; each stands for itself. -/
 def Constant (e : Expr) (v : Value) : Prop :=
   (∃ c, (c, v) ∈ prims ∧ e = mkConst c) ∨
   (∃ n : Nat, e = mkNatLit n ∧ v = ⟨Nat, n⟩) ∨
@@ -52,7 +52,8 @@ def Constant (e : Expr) (v : Value) : Prop :=
      e = mkApp (mkApp (mkConst ``Prod.fst [0, 0]) s) t ∧ v = ⟨α × β → α, Prod.fst⟩ ∨
      e = mkApp (mkApp (mkConst ``Prod.snd [0, 0]) s) t ∧ v = ⟨α × β → β, Prod.snd⟩)) ∨
   (∃ t β, Ty t β ∧ e = mkApp (mkConst ``ByteArray.foldl [0]) t ∧
-    v = ⟨(β → UInt8 → β) → β → ByteArray → Nat → Nat → β, fun f b d i j => ByteArray.foldl f b d i j⟩)
+    v = ⟨(β → UInt8 → β) → β → ByteArray → Nat → Nat → β, fun f b d i j => ByteArray.foldl f b d i j⟩) ∨
+  (∃ h : Head, e = h.expr ∧ v = h.both.2)
 
 /-- `Den Γ e γ c`: under `Γ`, which holds the values of the bound variables, the innermost first, `e` stands for `c : γ`.
 By recursion on `e`: a bound variable has its value in `Γ`; an abstraction stands for a function `f` if its body stands
@@ -60,8 +61,8 @@ for `f a` whenever the variable has the value `a`; an application `g e` stands f
 def Den (Γ : List Value) (e : Expr) (γ : Type) (c : γ) : Prop :=
   match e with
   | .bvar i => Γ[i]? = some ⟨γ, c⟩
-  | .lam _ t b _ => ∃ (α β : Type) (f : α → β), Ty t α ∧ (∀ a, Den (⟨α, a⟩ :: Γ) b β (f a)) ∧
-      (⟨γ, c⟩ : Value) = ⟨α → β, f⟩
+  | .lam n t b i => Constant (.lam n t b i) ⟨γ, c⟩ ∨
+      ∃ (α β : Type) (f : α → β), Ty t α ∧ (∀ a, Den (⟨α, a⟩ :: Γ) b β (f a)) ∧ (⟨γ, c⟩ : Value) = ⟨α → β, f⟩
   | .app g e => Constant (.app g e) ⟨γ, c⟩ ∨
       ∃ (α β : Type) (f : α → β) (a : α), Den Γ g (α → β) f ∧ Den Γ e α a ∧ (⟨γ, c⟩ : Value) = ⟨β, f a⟩
   | e => Constant e ⟨γ, c⟩
@@ -71,7 +72,7 @@ variable {Γ : List Value} {s t b g e : Expr} {α β : Type}
 
 theorem Den.bvar {i : Nat} {a : α} (h : Γ[i]? = some ⟨α, a⟩) : Den Γ (.bvar i) α a := by rw [Den]; exact h
 theorem Den.lam {n : Name} {bi : Lean.BinderInfo} {f : α → β} (h : Ty t α) (hb : ∀ a, Den (⟨α, a⟩ :: Γ) b β (f a)) :
-    Den Γ (.lam n t b bi) (α → β) f := by rw [Den]; exact ⟨α, β, f, h, hb, rfl⟩
+    Den Γ (.lam n t b bi) (α → β) f := by rw [Den]; exact .inr ⟨α, β, f, h, hb, rfl⟩
 theorem Den.app {f : α → β} {a : α} (hg : Den Γ g (α → β) f) (he : Den Γ e α a) : Den Γ (.app g e) β (f a) := by
   rw [Den]; exact .inr ⟨α, β, f, a, hg, he, rfl⟩
 theorem Den.nat (n : Nat) : Den Γ (mkNatLit n) Nat n := .inl (.inr (.inl ⟨n, rfl, rfl⟩))
@@ -84,7 +85,7 @@ theorem Den.snd (hs : Ty s α) (ht : Ty t β) : Den Γ (mkApp (mkApp (mkConst ``
   .inl (.inr (.inr (.inl ⟨s, t, α, β, hs, ht, .inr (.inr ⟨rfl, rfl⟩)⟩)))
 theorem Den.foldl (ht : Ty t β) : Den Γ (mkApp (mkConst ``ByteArray.foldl [0]) t)
     ((β → UInt8 → β) → β → ByteArray → Nat → Nat → β) (fun f b d i j => ByteArray.foldl f b d i j) :=
-  .inl (.inr (.inr (.inr ⟨t, β, ht, rfl, rfl⟩)))
+  .inl (.inr (.inr (.inr (.inl ⟨t, β, ht, rfl, rfl⟩))))
 
 end
 
