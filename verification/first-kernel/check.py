@@ -324,7 +324,7 @@ GIVEN_PATH = ENV.pop("LEAN_PATH", None)
 SQUARES = """@[noinline] def squares (n : UInt64) : UInt64 :=
   (List.range n.toNat).foldl (fun acc i => let x := UInt64.ofNat i; acc + x * x) 0
 @[noinline] def total (xs : Array Nat) : Nat := xs.foldl (· + ·) 0
-@[noinline] def pair (n : Nat) : Nat := Id.run do
+def pair (n : Nat) : Nat := Id.run do
   let mut a := 0
   let mut b := 1
   for _ in [0:n] do (a, b) := (b, a + b)
