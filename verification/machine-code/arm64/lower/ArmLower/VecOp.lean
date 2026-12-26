@@ -200,8 +200,49 @@ end
 
 theorem size_eq (h : k = 32 ∨ k = 64) : 8 <<< (size k).toNat = k := by rcases h with rfl | rfl <;> rfl
 
-theorem vbin_goes {d a b : Nat} {op : VBin} (hd : d < 16) (h : k = 32 ∨ k = 64)
-    (ho : (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub || op == .mul && k == 32) = true) :
+theorem x_mulp_goes {d m : Nat} (hd : d < 16) (s : St)
+    (hp : ∀ e, e < count 64 s → activePredElem (s.readPReg 0) e 8 = decide (e < 2)) :
+    Goes wr [48 + d] [.sve (.intBinPred .D64 .mul 0 (v m) (v d))] s fun u =>
+      vg u (16 + d) = vec 64 fun i => laneAt 64 (vg s (16 + d)) i * laneAt 64 (vg s (16 + m)) i := by
+  obtain ⟨z, e, h⟩ := x_mulp s (v m) (v d) hp
+  refine .step e nofun rfl ⟨rfl, rfl, rfl, fun n hn hk => ?_, fun _ _ _ => rfl⟩ ?_
+  · refine (writeZ_lo s (v d) _ z).trans (ite_eq_right fun e => hk ?_)
+    rw [ofNat5_inj hn (by omega) e]; simp; omega
+  · exact writeZ_vec (.inr rfl) s (v d) z _ h
+
+theorem wideMul_goes {d a b : Nat} (hd : d < 16) (ha : a < 16) (hb : b < 16) :
+    Goes wr [48 + d] (wideMul d a b) s fun u =>
+      vg u (16 + d) = vec 64 fun i => laneAt 64 (vg s (16 + a)) i * laneAt 64 (vg s (16 + b)) i := by
+  have h : 64 = 32 ∨ 64 = 64 := .inr rfl
+  obtain ⟨p, e1, h1⟩ := x_ptrue h s
+  refine Goes.after (is := [_]) (K := []) (P := fun u => ∀ e, e < count 64 u → activePredElem (u.readPReg 0) e 8 = decide (e < 2))
+    (.step e1 nofun rfl ⟨rfl, rfl, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩ fun e he => ?_) (by simp) ?_
+  · refine Eq.trans ?_ (h1 e he)
+    refine (congrArg (activePredElem · e 8) (readP_writeP_same s 0 p)).trans (act_mask h s p e he)
+  intro u hu h2
+  have ea := hu.vreg (16 + a) (by omega) (by simp)
+  have eb := hu.vreg (16 + b) (by omega) (by simp)
+  split
+  · rename_i e; subst e
+    refine (x_mulp_goes hd u h2).imp fun w hw => hw.trans ?_
+    rw [ea, eb]
+  split
+  · rename_i e; subst e
+    refine (x_mulp_goes hd u h2).imp fun w hw => hw.trans ?_
+    rw [ea, eb]; congr 1; funext i; exact BitVec.mul_comm _ _
+  · rename_i n1 n2
+    refine Goes.after (is := [_]) (K := [48 + d]) (P := fun t => vg t (16 + d) = vg u (16 + a) ||| vg u (16 + a) ∧
+        ∀ e, e < count 64 t → activePredElem (t.readPReg 0) e 8 = decide (e < 2))
+      (.step rfl nofun rfl ⟨rfl, rfl, rfl, fun n hn hk => ?_, fun _ _ _ => rfl⟩ ⟨?_, h2⟩) (fun _ h => h) ?_
+    · refine upd_ne _ _ fun e => hk ?_
+      rw [ofNat5_inj hn (by omega) e]; simp; omega
+    · exact upd_same _ _ _
+    intro t ht h3
+    refine (x_mulp_goes hd t h3.2).imp fun w hw => hw.trans ?_
+    rw [h3.1, BitVec.or_self, show vg t (16 + b) = _ from ht.vreg (16 + b) (by omega) (by simp; omega), ea, eb]
+
+theorem vbin_goes {d a b : Nat} {op : VBin} (hd : d < 16) (ha : a < 16) (hb : b < 16) (h : k = 32 ∨ k = 64)
+    (ho : (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub || op == .mul) = true) :
     Goes wr [48 + d] (vbin k d a b op) s fun u =>
       vg u (16 + d) = vec k fun i => op.eval (laneAt k (vg s (16 + a)) i) (laneAt k (vg s (16 + b)) i) := by
   have hK : 32 + (16 + d) ∈ [48 + d] := by simp; omega
@@ -217,7 +258,8 @@ theorem vbin_goes {d a b : Nat} {op : VBin} (hd : d < 16) (h : k = 32 ∨ k = 64
   cases op <;> try (simp at ho; done)
   · exact .vone (by omega) hK (x_add_sub h false _ _ _) nofun
   · exact .vone (by omega) hK (x_add_sub h true _ _ _) nofun
-  · obtain rfl : k = 32 := by simpa using ho
+  · rcases h with rfl | rfl
+    case inr => exact wideMul_goes hd ha hb
     exact .vone (by omega) hK (x_mul _ _ _) nofun
   · exact Goes.imp (.vone (by omega) hK rfl nofun) fun u hu => hu.trans
       (bits (· &&& ·) (· && ·) (fun _ _ _ _ => BitVec.getLsbD_and) _ _)
@@ -472,7 +514,7 @@ theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : VRh
     rw [x_dup h, zr_field (opR_reg hr.2), h1, hs.ov hr.2]; rfl
   | bin k op a b =>
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
-    refine (wide (vbin_goes hd (okK_iff.1 hr.1.1.2) hr.1.1.1)).imp fun u hu => ?_
+    refine (wide (vbin_goes hd hr.1.2 hr.2 (okK_iff.1 hr.1.1.2) hr.1.1.1)).imp fun u hu => ?_
     rw [hu, hs.v a hr.1.2, hs.v b hr.2]; rfl
   | sel k op x y a b => cases hr
   | cmp k op a b =>

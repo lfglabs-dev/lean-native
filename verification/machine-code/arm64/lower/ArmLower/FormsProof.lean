@@ -392,9 +392,14 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
     simp only [okVR, Bool.and_eq_true] at h
     by_cases hm : op = .mul
     · subst hm
-      obtain rfl : k = 32 := by simpa using h.1.1.1
-      refine listed_ins (vset_mem (r := .bin 32 .mul 0 1) (by simp [Forms.vrhs])) ?_
-      simp only [vset, vbin, List.map, form, same]; decide
+      rcases okK_iff.1 h.1.1.2 with rfl | rfl
+      · refine listed_ins (vset_mem (r := .bin 32 .mul 0 1) (by simp [Forms.vrhs])) ?_
+        simp only [vset, vbin, Nat.reduceEqDiff, ite_false, List.map, form, same]; decide
+      · refine listed_ins (vset_mem (r := .bin 64 .mul 1 2) (by simp [Forms.vrhs])) ?_
+        simp only [vset, vbin, wideMul, ite_true]
+        split
+        · simp only [List.map, form]; decide
+        split <;> (simp only [List.map, form, same]; decide)
     refine listed_ins (vk_mem h.1.1.2 (r := .bin k op 0 1) ?_) ?_
     · simp only [List.mem_append, List.mem_map]
       refine .inl (.inl (.inr ⟨op, ?_, rfl⟩))

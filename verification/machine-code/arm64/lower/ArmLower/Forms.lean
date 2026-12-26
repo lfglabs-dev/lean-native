@@ -130,7 +130,7 @@ def rhs : List (Rhs Nat) :=
   (List.range 4).map (.lane 32 · 0) ++ (List.range 2).map (.lane 64 · 0)
 
 def vrhs : List (VRhs Nat) :=
-  [.mov 0, .blend 0 1 2, .blend 1 2 0, .blend 1 0 2, .blend 1 2 3, .ext 4 0 1, .bin 32 .mul 0 1] ++ opds.map (.load 0 ·) ++ [32, 64].flatMap fun k =>
+  [.mov 0, .blend 0 1 2, .blend 1 2 0, .blend 1 0 2, .blend 1 2 3, .ext 4 0 1, .bin 32 .mul 0 1, .bin 64 .mul 1 2] ++ opds.map (.load 0 ·) ++ [32, 64].flatMap fun k =>
     opds.map (.splat k) ++ [VBin.and_, .or_, .xor, .add, .sub].map (.bin k · 0 1) ++
     cmpOps.map (.cmp k · 0 1) ++ [.compress k 0 1, .shift k .lshr 0 1, .zip k false 0 1, .zip k true 0 1]
 

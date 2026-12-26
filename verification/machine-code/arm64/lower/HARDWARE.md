@@ -77,7 +77,7 @@ lacked 94 pairs of edge values; whether other snippets of the run had them was n
 
 ## Not covered
 - Branch distances: up to about 500 instructions, not the ends of the encodable range.
-- Other vector lengths than 128 bits: only `test/run.sh` under qemu runs the three SVE instructions with them.
+- Other vector lengths than 128 bits: only `test/run.sh` under qemu runs `COMPACT` and the SVE `MUL` with them.
 - The table counts a snippet for every form in its code, also for the comparison before a conditional select.
 - Not every register number with every form; the initial flags are 0; x28 to x30 and SP are not compared.
 - `emitted.py` compares single instructions. Timing, memory ordering between threads and self-modifying code are no part of it.

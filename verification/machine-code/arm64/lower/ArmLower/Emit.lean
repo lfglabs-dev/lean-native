@@ -7,8 +7,8 @@ import Feas.Words
 Word register `n < 16` is `xn` and vector register `n < 16` is `v(16+n)`; x16, x17, v0, v1, p0 and p1
 are scratch inside one operation. `emit` is total. It is correct for code that `fit` accepts.
 
-Vectors use NEON, except `compress`: NEON has no such instruction and needs a table of shuffles, SVE
-has `COMPACT`. The predicate there covers the first 128 bits only, so the vector length of the CPU
+Vectors use NEON, except `compress` and the product of 64-bit lanes: NEON has no such instructions, SVE
+has `COMPACT` and `MUL`. The predicate there covers the first 128 bits only, so the vector length of the CPU
 does not matter.
 -/
 
@@ -140,13 +140,20 @@ def pop (d : Nat) (r : Reg) : Arm :=
   [.fmovGprVec true 1 0 7 (field r) 0, .simdTwoRegMisc false false 0 5 0 0, .simdAcrossLanes false false 0 0x1b 0 0,
     .fmovGprVec true 1 0 6 0 (BitVec.ofNat 5 d)]
 
+/-- The product of 64-bit lanes, with the `MUL` of SVE that writes over its first source. -/
+def wideMul (d a b : Nat) : Arm :=
+  .sve (.ptrue .D64 false 2 0) ::
+    (if d = a then [.sve (.intBinPred .D64 .mul 0 (v b) (v d))]
+    else if d = b then [.sve (.intBinPred .D64 .mul 0 (v a) (v d))]
+    else [same false 2 3 (v d) (v a) (v a), .sve (.intBinPred .D64 .mul 0 (v b) (v d))])
+
 def vbin (k d a b : Nat) : VBin → Arm
   | .and_ => [same false 0 3 (v d) (v a) (v b)]
   | .or_ => [same false 2 3 (v d) (v a) (v b)]
   | .xor => [same true 0 3 (v d) (v a) (v b)]
   | .add => [same false (size k) 0x10 (v d) (v a) (v b)]
   | .sub => [same true (size k) 0x10 (v d) (v a) (v b)]
-  | .mul => [same false (size k) 0x13 (v d) (v a) (v b)]
+  | .mul => if k = 64 then wideMul d a b else [same false (size k) 0x13 (v d) (v a) (v b)]
   | _ => []
 
 /-- A right shift of every lane; the field holds twice the lane size minus the amount. -/
@@ -259,7 +266,7 @@ def okVR : VRhs Nat → Bool
   | .mov a => okV a
   | .splat k a => okK k && okO a
   | .bin k op a b =>
-    (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub || op == .mul && k == 32) && okK k && okV a && okV b
+    (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub || op == .mul) && okK k && okV a && okV b
   | .cmp k _ a b | .compress k a b | .zip k _ a b => okK k && okV a && okV b
   | .shift k op a n => op == .lshr && okK k && decide (0 < n ∧ n < k) && okV a
   | .sel .. => false
