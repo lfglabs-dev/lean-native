@@ -10,6 +10,12 @@ python3 -B verification/continuity/test_report.py
 python3 -B verification/continuity/slice.py > /tmp/SipMain.lean
 ```
 
+Size of the trusted code in files and lines ([TRUSTED_SIZE.md](TRUSTED_SIZE.md)), with the change against another commit:
+
+```sh
+python3 -B verification/continuity/trusted_size.py --base origin/main
+```
+
 Live mechanical ELF cross-boundary validation + authenticated `L4` report (requires built
 `.lake/build/bin/lean-native` on Linux x86-64):
 

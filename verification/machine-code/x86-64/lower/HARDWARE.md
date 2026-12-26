@@ -20,9 +20,21 @@ It needs Linux on x86-64 with POPCNT and AVX-512 F, DQ and VL, clang (or `CC=gcc
     test/hardware.sh 1 512           # SEED, CASES PER FORM; 16 minutes on the author's machine, one thread
     test/hardware.sh 2 512           # other random cases
 
-Run on AMD EPYC 9575F and on AMD Ryzen 9 9950X, both under a hypervisor, 512 cases per form, seed 1: 141312 cases each, 0
-differences, all 276 wrong cases reported. Before KMOVW was added, the other 275 forms ran on the first and on AMD Ryzen 9 9950X3D on
-lean.ci (seeds 1 and 2): 140800 cases each, 0 differences. All are Zen 5; no Intel processor has been tested.
+`test/evidence.sh OUT 1 512` runs the same test and writes its log to `OUT` with the date, the model's commit and patch, and the hashes of
+all files of this repository on which the cases depend. `../../manifest.py` accepts a form only with such a log in `evidence/`, and only as long
+as these files stay the same. After a change of one of them, run it again and replace the log ([MANIFEST.md](../../MANIFEST.md)).
+
+Runs so far, all under a hypervisor, 512 cases for each form, all with 0 differences and all wrong cases reported:
+
+| Processor | Forms | Seeds | Log |
+|---|---|---|---|
+| AMD Ryzen 9 9950X | 276 (141312 cases) | 1 | `evidence/ryzen-9950x-seed1.txt` |
+| AMD EPYC 9575F | 276 | 1 | none |
+| AMD Ryzen 9 9950X3D, on lean.ci | 275, before KMOVW | 1, 2 | none |
+| "AMD EPYC", signature 0xb40f40 (family 26, model 68) | 275, before KMOVW | 1 | removed: it was for files that have changed since |
+
+The hypervisor of the fourth machine hides the full name; its signature is the one of the Ryzen 9 9950X, so it may be the same chip.
+All are Zen 5. **No Intel processor has been tested**, and no older AMD one.
 
 The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 276 wrong cases (below) are
 reported. Exit code 2: the test could not run. The output has one line for each form. A form with a difference is **blocked**. For
@@ -68,6 +80,7 @@ a vector, memory, the signal, or, for the memory forms, the bytes at another pla
 to report all 276; the script fails otherwise.
 
 ## Not covered
+- Processors other than AMD Zen 5: no Intel processor has been tested.
 - Accesses that fault, page tables, other cores, interrupts, self-modifying code, and the order of memory accesses; one instruction at a time.
 - Whether the processor under a hypervisor behaves as without; the instructions here do not exit to one.
 - A finite sample: evidence for the model, not a proof about the processor.

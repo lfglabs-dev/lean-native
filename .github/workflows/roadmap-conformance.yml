@@ -57,3 +57,14 @@ jobs:
           python3 -B observatory/collect_observatory.py --check
           python3 -B site/build_site.py --self-test
           python3 -B site/build_site.py --check
+
+      - name: Verify the manifests of the CPU models and the size of the trusted code
+        env:
+          BASE: ${{ github.ref == 'refs/heads/main' && 'HEAD^1' || 'origin/main' }}
+        run: |
+          set -euo pipefail
+          verification/machine-code/x86-64/fetch.sh
+          verification/machine-code/arm64/fetch.sh
+          python3 -I -B verification/machine-code/manifest.py
+          python3 -I -B verification/machine-code/test_manifest.py
+          { echo '```'; python3 -B verification/continuity/trusted_size.py --base "$BASE"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
