@@ -3,7 +3,7 @@ import Entry.Name
 import Entry.Sum
 
 /-! Every byte of the entries, with each of the 255 other values: how many does `check` accept?
-`lake env lean --run test/Tamper.lean`. The theorem `check_unique` says it for every change of any number of bytes. -/
+`lake exe tamper`. The theorem `check_unique` says it for every change of any number of bytes. -/
 
 open Entry
 
@@ -18,11 +18,16 @@ def sweep (p : Plan) (values : Nat := 255) : IO Nat := do
   IO.println s!"{p.name}: {b.bytes.length} bytes, {values * b.bytes.length} changes, {bad.length} accepted {bad.take 8}"
   return bad.length
 
-def main : IO UInt32 := do
+/-- `tamper [VALUES [PLAN...]]`: without a plan, those by hand and some of the general translation. -/
+def main (args : List String) : IO UInt32 := do
+  let values := (args.head?.bind (·.toNat?)).getD 255
+  let named (names : List String) := names.mapM fun name =>
+    match planOf? name with
+    | some p => pure p
+    | none => throw (.userError s!"no plan {name}")
+  let plans ← match args.drop 1 with
+    | [] => do pure ([sumPlan, filterPlan] ++ (← named ["emit_u32_ATLv100_xv5_", "emit_u32_ATErv3_0_v", "emit_u32_Tamv3_1_", "total_u32_u64_0_v", "join_xor_u32_u32_0_v", "join_max_u8_u32_7_v"]))
+    | names => named names
   let mut n := 0
-  for p in [sumPlan, filterPlan] do n := n + (← sweep p)
-  -- a plan of the general translation, with a condition and a body: one other value for each byte
-  for name in ["emit_u32_ATElv100_v_Xvv5_"] do
-    let some p := planOf? name | throw (.userError s!"no plan {name}")
-    n := n + (← sweep p 1)
+  for p in plans do n := n + (← sweep p values)
   return if n = 0 then 0 else 1

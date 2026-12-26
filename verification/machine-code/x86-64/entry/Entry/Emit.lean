@@ -234,9 +234,9 @@ def mapBlock (r : VExp 16 .i32) : Stmt := block [
   set 13 (v64 13 + c64 64)]
 
 /-- The constants go into the vector variables from `i` on. -/
-def hoist : Nat → List Nat → Stmt
+def hoist (n : Nat) (w : IntWidth) : Nat → List Nat → Stmt
   | _, [] => .skip
-  | i, v :: cs => .seq (.vset 16 .i32 i (.splat (.lit (BitVec.ofNat 32 v)))) (hoist (i + 1) cs)
+  | i, v :: cs => .seq (.vset n w i (.splat (.lit (BitVec.ofNat w.bits v)))) (hoist n w (i + 1) cs)
 
 def emitBase (name : String) (c : Term 32 .cond) (g : Term 32 .word) : K where
   name := name
@@ -255,7 +255,7 @@ def emitFast (name : String) (c : Term 32 .cond) (g : Term 32 .word) (cs : List 
   return {
     name := name ++ "_avx512"
     params := [.bytes]
-    body := block [set 11 bytesOfWords, set 10 (.bin .shl (lshr (v64 0) 6) (c64 6)), hoist first cs,
+    body := block [set 11 bytesOfWords, set 10 (.bin .shl (lshr (v64 0) 6) (c64 6)), hoist 16 .i32 first cs,
       .for_ 12 (c64 0) (v64 10) (c64 64) step,
       .for_ 12 (v64 10) (v64 11) (c64 4) (emitWord c g), finish]
     out := .into (bytesOfWords + c64 8) }

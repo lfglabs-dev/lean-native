@@ -28,7 +28,7 @@ structure Question where
   functions : List Request
   deriving FromJson
 
-/-- The folder with the compiled `Entry.Term`, `Entry.Total` and `Entry.Wide` of the package that this program was built in. -/
+/-- The folder with the compiled `Entry.Term`, `Entry.Total`, `Entry.Wide` and `Entry.Join` of the package that this program was built in. -/
 def termFiles : IO System.FilePath := do
   let some build := (← IO.appPath).parent >>= (·.parent) | throw (.userError "no package around x86-entry")
   return build / "lib" / "lean" / "Entry"

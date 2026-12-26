@@ -296,15 +296,15 @@ theorem emit_finish (hb : b.size < 2 ^ 62) (h : Went c g b (b.size / 4) s) :
   rw [e]; rfl
 
 /-- The constants are in their variables, and the other variables are as before. -/
-theorem hoist_exec (cs : List Nat) : ∀ (i : Nat) (s : St), ((hoist i cs).exec inp s).ok = s.ok ∧ ((hoist i cs).exec inp s).bufs = s.bufs ∧
-    (∀ v : Var, (∀ j, v ≠ (.vec 16 .i32, i + j)) → ((hoist i cs).exec inp s).vars.get v = s.vars.get v) ∧
-    ∀ j u, cs[j]? = some u → ((hoist i cs).exec inp s).vars.get (.vec 16 .i32, i + j) = Vector.replicate 16 (BitVec.ofNat 32 u) := by
+theorem hoist_exec {n : Nat} {w : IntWidth} (cs : List Nat) : ∀ (i : Nat) (s : St), ((hoist n w i cs).exec inp s).ok = s.ok ∧ ((hoist n w i cs).exec inp s).bufs = s.bufs ∧
+    (∀ v : Var, (∀ j, v ≠ (.vec n w, i + j)) → ((hoist n w i cs).exec inp s).vars.get v = s.vars.get v) ∧
+    ∀ j u, cs[j]? = some u → ((hoist n w i cs).exec inp s).vars.get (.vec n w, i + j) = Vector.replicate n (BitVec.ofNat w.bits u) := by
   induction cs with
   | nil => intro i s; exact ⟨rfl, rfl, fun _ _ => rfl, fun j u h => by simp at h⟩
   | cons v cs ih =>
     intro i s
-    let t := s.setVar (.vec 16 .i32, i) (Vector.replicate 16 (BitVec.ofNat 32 v))
-    have e : (hoist i (v :: cs)).exec inp s = (hoist (i + 1) cs).exec inp t := rfl
+    let t := s.setVar (.vec n w, i) (Vector.replicate n (BitVec.ofNat w.bits v))
+    have e : (hoist n w i (v :: cs)).exec inp s = (hoist n w (i + 1) cs).exec inp t := rfl
     obtain ⟨h1, h2, h3, h4⟩ := ih (i + 1) t
     rw [e]
     refine ⟨h1, h2, fun x hx => (h3 x fun j => ?_).trans (get_setVar_ne _ _ (hx 0)), fun j u hu => ?_⟩
@@ -351,7 +351,7 @@ theorem emit_fast {name : String} {k : K} (hk : emitFast name c g cs = some k) (
     show s1.setVar (.i64, 10) (((show BitVec 64 from s1.vars.get (.i64, 0)) >>> 6) <<< 6) = _
     rw [g0, size_blocks hb]
   have i2 : Went c g b 0 s2 := i1.keep _ _ (by decide) (by decide)
-  let s4 := (hoist first cs).exec (inputBuf [.bytes b]) s2
+  let s4 := (hoist 16 .i32 first cs).exec (inputBuf [.bytes b]) s2
   obtain ⟨h1, h2, h3, h4⟩ := hoist_exec (inp := inputBuf [.bytes b]) cs first s2
   have word : ∀ {i : Nat} (j : Nat), ((.i64, i) : Var) ≠ (.vec 16 .i32, first + j) := fun _ e => Ty.noConfusion (congrArg Prod.fst e)
   have i4 : Went c g b 0 s4 := ⟨h1.trans i2.ok, h2.trans i2.bufs, (h3 _ word).trans i2.v13, (h3 _ word).trans i2.v11⟩
@@ -361,7 +361,7 @@ theorem emit_fast {name : String} {k : K} (hk : emitFast name c g cs = some k) (
     (emit_words (lo := v64 10) (k := 16 * (b.size / 64)) h0 hb (by omega) (h.2.v10.trans (by congr 1; omega)) h.1)
   refine run_into rfl ((congrArg (Stmt.exec (inputBuf [.bytes b]) _) (start_eq hb)).trans ?_) h
   show finish.exec (inputBuf [.bytes b]) (Stmt.exec (inputBuf [.bytes b]) (.for_ 12 (v64 10) (v64 11) (c64 4) (emitWord c g))
-    (Stmt.exec (inputBuf [.bytes b]) (.for_ 12 (c64 0) (v64 10) (c64 64) step) (Stmt.exec (inputBuf [.bytes b]) (hoist first cs)
+    (Stmt.exec (inputBuf [.bytes b]) (.for_ 12 (c64 0) (v64 10) (c64 64) step) (Stmt.exec (inputBuf [.bytes b]) (hoist 16 .i32 first cs)
       (Stmt.exec (inputBuf [.bytes b]) (set 10 (.bin .shl (lshr (v64 0) 6) (c64 6))) s1)))) = _
   rw [x2]
 

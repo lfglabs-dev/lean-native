@@ -37,6 +37,18 @@ FOLDS = {
     'sum x / 7': 'xs.foldl (fun s x => s + (x / 7).toUInt64) 0',
     'filter, map, sum': '((xs.filter (· % 2 == 0)).map (· * 3)).foldl (· + ·) 0',
 }
+JOINS = {
+    'max': 'xs.foldl max 0',
+    'min of x * 7': 'xs.foldl (fun a x => min a (x * 7)) 0xffffffff',
+    'for, max': 'Id.run do\n  let mut m := 0\n  for x in xs do\n    if x > m then m := x\n  return m',
+    'xor': 'xs.foldl (· ^^^ ·) 0',
+    'xor of a hash': 'xs.foldl (fun a x => a ^^^ (x ^^^ x >>> (15 : UInt32)) * 0x2c1b3c6d) 0',
+    'or if x % 3 == 0': 'xs.foldl (fun a x => if x % 3 == 0 then a ||| x else a) 0',
+    'max of x / 7': 'xs.foldl (fun a x => max a (x / 7)) 0',
+    'filter, size': '(xs.filter (· % 3 == 0)).size.toUInt32',
+    'countP': '(xs.countP (· < 2147483648)).toUInt32',
+    'filter, map, max': '((xs.filter (· % 2 == 0)).map (· / 3)).foldl max 0',
+}
 BYTES = {
     'u8 x < 100': 'xs.filter (fun x => x < 100)',
     'u8 x % 10 == 7': 'xs.filter (fun x => x % 10 == 7)',
@@ -51,7 +63,7 @@ MIXED = {
     'to u8, filter': '(xs.map (·.toUInt8)).filter (· < 100)',
     'to u16 and u8': '((xs.map (fun (x : UInt32) => x.toUInt16 / 10)).filter (· % 2 == 0)).map (·.toUInt8)',
 }
-FAMILIES = {'filters': FILTERS, 'maps': MAPS, 'folds': FOLDS, 'bytes': BYTES, 'mixed': MIXED}
+FAMILIES = {'filters': FILTERS, 'maps': MAPS, 'folds': FOLDS, 'joins': JOINS, 'bytes': BYTES, 'mixed': MIXED}
 
 
 def main():
@@ -60,7 +72,7 @@ def main():
     assert source.count(old) == 1
     no512 = (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7)
     print('%-26s %8s' % ('ns for one call', 'n'), *('%11s' % s for s in ('stock', 'ordinary', 'image', 'scalar')), ' ordinary/image  ordinary/scalar  made: ordinary       image')
-    folds = sys.argv[3:4] == ['folds']
+    folds = sys.argv[3:4] in (['folds'], ['joins'])
     if folds:
         source = source.replace('(thirds xs).size', '(thirds xs).toNat').replace('(thirds (make i n)).size', '(thirds (make i n)).toNat')
     for name, body in FAMILIES[sys.argv[3] if len(sys.argv) > 3 else 'filters'].items():
@@ -72,7 +84,7 @@ def main():
             if sys.argv[3:4] == ['mixed']:
                 text = text.replace('(xs : Array UInt32) : Array UInt32 :=', '(xs : Array UInt32) : Array UInt8 :=')
             if folds:
-                text = text.replace(': Array UInt32 := xs', ': UInt64 := xs') if 'toUInt64' in body or 'count' in name else text.replace(
+                text = text.replace(': Array UInt32 := xs', ': UInt64 := xs') if 'toUInt64' in body or 'count x' in name else text.replace(
                     '(xs : Array UInt32) : Array UInt32 :=', '(xs : Array UInt32) : UInt32 :=')
             open(path, 'w').write(text)
             for out, *flags in ('image', 'hybrid'), ('ordinary', 'hybrid', '--x86-entry', tmp + '/none'), ('stock', 'lake-llvm'):

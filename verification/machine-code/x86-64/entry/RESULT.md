@@ -43,7 +43,7 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 | both versions, by the feature word; the harness sees by ZMM16-31 which one ran | 243 runs with AVX-512, the right version in each case where it can be seen |
 | the same, linked with libc, PIE and not, against a plain C loop | 624 cases each, 0 failures |
 | `test/Receipt.lean`: SHA-256 of the code, equal to `sha256sum`; each byte of the entry changed in the linked file, one bit | 822 changes for each program, 0 accepted |
-| `test/Tamper.lean`: each byte of both entries with all 255 other values | 693 + 822 bytes, 386325 changes, 0 accepted; 69 min on 8 threads |
+| `test/Tamper.lean`: each byte of both entries with all 255 other values | 693 + 822 bytes, 386325 changes, 0 accepted; 69 min on 8 threads. Now a program (`lake build tamper`), 80 s for a plan, with plans of every kind |
 
 After `lower` learned to leave out the clearing of a buffer (`fills`), and with `image` at 711d7ed3, all but `test/Tamper.lean` ran again with the same
 results and the same bytes; the hint of a plan now also says whether the buffer is cleared. A fast version is judged by its own text: `fills` can
@@ -53,7 +53,8 @@ A CPU without AVX-512 was not at hand: that version ran on this machine, chosen 
 ## In a program of `build-exe`
 `lake build` here also makes the program `x86-entry`; then `lean-native build-exe --backend=hybrid` of this repository puts an entry into a program for each
 function on an `Array` of UInt8, UInt16 or UInt32 that is a chain of filters and maps of the whole array, or a `foldl`, `for` or `sum` after it that adds words that do
-not depend on the sum (the sum has at least as many bits as the elements). There is no list of functions: `Entry/Term.lean` has a language of tests and words with a
+not depend on the sum, or joins them with one of xor, and, or, min, max, or the number of elements that filters leave (`size`, `countP`); the result has at least as
+many bits as the elements. There is no list of functions: `Entry/Term.lean` has a language of tests and words with a
 denotation, `Entry/Gate.lean` reads the definition of `f`, and the kernel accepts one of these theorems for each function of each program:
 
 | the function | the theorem | from the bytes of the linked file | the loops |
@@ -61,13 +62,14 @@ denotation, `Entry/Gate.lean` reads the definition of `f`, and the kernel accept
 | UInt32 to UInt32 | `f = emit c g`: keep by `c`, then `g` | `emit_correct` (`EmitUser.lean`) | `Emit.lean`, `EmitProof.lean` |
 | other words, also of several types | `∀ xs, Sends xs (f xs) c g`: the same as numbers (`Wide.lean`) | `sends_correct` (`Narrow.lean`) | the same |
 | to a word | `f = total g i`: `i` plus all `g` (`Total.lean`) | `fold_correct` (`FoldUser.lean`) | `Fold.lean` |
+| to a word | `f = joined op g i`: `i` and all `g`, joined by `op` (`Join.lean`) | `join_correct` (`JoinUser.lean`) | `Reduce.lean` |
 
 The build stops if `check` refuses the linked file. Any other function keeps its ordinary code, with the reason in the receipt. Without vectors for a term there is no entry.
 When the entry is not better, the ordinary code runs: for few elements (`least` in `Entry/Name.lean`), and without AVX-512 if the filter or the body is one that LLVM does as well.
 Not proved: the wrappers (`Entry/Wrapper.lean`, `Entry/FoldWrapper.lean`, compiled by clang), the runtime's allocation, that the CPUID code (`Entry/CpuWord.lean`)
 follows `wordOf`, and that Lean's compiler follows the definition. UInt64 elements are objects on the heap and are refused.
 Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`,
-`programs.py` (random programs against stock; `--maps`, `--folds`, `--mixed`), `kinds.py` (timings: `filters`, `maps`, `folds`, `bytes`, `mixed`); planted wrong plans are
+`programs.py` (random programs against stock; `--maps`, `--folds`, `--mixed`), `kinds.py` (timings: `filters`, `maps`, `folds`, `joins`, `bytes`, `mixed`), `expert.py` (against the expert C of native-benchmarks); planted wrong plans are
 in `test/Wrong.lean`.
 
 ## Later to be shared with `arm64/entry`

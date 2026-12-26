@@ -3,6 +3,7 @@ import Entry.Example
 import Entry.Feature
 import Entry.FoldUser
 import Entry.Forms
+import Entry.JoinUser
 import Entry.Narrow
 import Entry.Receipt
 import Entry.Sum
@@ -22,6 +23,9 @@ open Entry
 #print axioms sends_correct
 #print axioms fold_correct
 #print axioms foldRule
+#print axioms join_correct
+#print axioms joinRule
+#print axioms Entry.count_total
 #print axioms sumRule
 #print axioms feature_word_true
 #print axioms entry_forms

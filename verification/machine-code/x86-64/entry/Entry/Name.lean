@@ -1,11 +1,12 @@
 import Entry.Emit
 import Entry.Files
 import Entry.Fold
+import Entry.Reduce
 
 /-!
 # The name of a plan says what it computes
 
-`x86-entry check` gets the names of the plans and nothing else. The name of a plan for `emit c g` or `total g i` holds the terms, one letter for each
+`x86-entry check` gets the names of the plans and nothing else. The name of a plan for `emit c g`, `total g i` or `joined op g i` holds the terms, one letter for each
 constructor, in letters, digits and `_`; so `check` makes the plan again from its name.
 -/
 
@@ -85,6 +86,18 @@ def foldPlan? {m : Nat} (n : Nat) (g : Term m .word) (i : Nat) : Option Plan := 
   let some (k, _) := (plan v).fast | none
   if k.body matches .for_ .. then none else return plan v
 
+def Join.text : Join → String
+  | .xor => "xor" | .and => "and" | .or => "or" | .min => "min" | .max => "max"
+
+/-- The plan for `joined op g i` on elements of `n` bits, with as many constants in registers as `constants`. -/
+def joinPlan? {m : Nat} (n : Nat) (op : Join) (g : Term m .word) (i : Nat) : Option Plan := do
+  let g' := g.widen 64 true
+  let plan := joinPlan s!"join_{op.text}_u{n}_u{m}_{i}_{g.text}" n op g' (i % 2 ^ m)
+  let all := (foldTerm n g').lits.eraseDups
+  let cs ← ((List.range (min 8 all.length + 1)).reverse.map all.take).find? fun cs =>
+    ((plan cs).fast.bind fun k => X86Lower.compile k.1).isSome
+  return plan cs
+
 /-- The plan with this name. -/
 def planOf? (name : String) : Option Plan := do
   let p ← match name.splitOn "_" with
@@ -99,13 +112,23 @@ def planOf? (name : String) : Option Plan := do
       let s := ("_".intercalate rest).toList
       let (g, []) ← Term.read m s.length .word s | none
       foldPlan? n g (← i.toNat?)
+    | "join" :: op :: n :: m :: i :: rest =>
+      let op ← [Join.xor, .and, .or, .min, .max].find? (·.text == op)
+      let n ← [8, 16, 32].find? (s!"u{·}" == n)
+      let m ← [8, 16, 32, 64].find? (s!"u{·}" == m)
+      let s := ("_".intercalate rest).toList
+      let (g, []) ← Term.read m s.length .word s | none
+      joinPlan? n op g (← i.toNat?)
     | _ => none
   if p.name = name then some p else none
 
 /-- From how many elements on the plan is called. Measured (`test/buildexe/kinds.py`), and only a choice: maps and sums, with a short and with a
-long body, and filters. -/
+long body, filters, and the other loops. -/
 def least (p : Plan) : Nat :=
   let long := p.needs.contains .avx512f
-  if p.name.startsWith "emit_u32_T" then if long then 16 else 8 else if p.name.startsWith "emit" then 32 else if long then 24 else 8
+  if p.name.startsWith "emit_u32_T" then if long then 16 else 8
+  else if p.name.startsWith "emit" then 32
+  else if p.name.startsWith "join" then 8
+  else if long then 24 else 8
 
 end Entry

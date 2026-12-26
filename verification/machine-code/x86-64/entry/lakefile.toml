@@ -20,3 +20,9 @@ globs = ["Entry.+"]
 name = "x86-entry"
 root = "Main"
 supportInterpreter = true
+
+# The test with every byte changed, compiled because it takes hours in the interpreter.
+[[lean_exe]]
+name = "tamper"
+root = "Tamper"
+srcDir = "test"

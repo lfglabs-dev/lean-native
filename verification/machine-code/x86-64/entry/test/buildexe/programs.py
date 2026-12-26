@@ -90,6 +90,40 @@ def fold(rng, name):
     return f'@[noinline] def {name} (xs : Array UInt{n}) : UInt{m} := {e}', f'  IO.println s!"{{{name} xs{"" if n == 32 else n}}}"\n'
 
 
+def join(rng, name):
+    """A loop that keeps a minimum, a maximum, or the bits of words, or a number of elements."""
+    n, m = rng.choice([(a, b) for a in (8, 16, 32) for b in (8, 16, 32, 64) if a <= b])
+    x = 'x' if n == m else f'x.toUInt{m}'
+    body = lambda: x if rng.random() < .3 else expr(rng, 2, x, m)
+    cond = lambda: test(rng, 1, *(('x', n) if rng.random() < .5 else (x, m)))
+    ys = f'({chain(rng, 1)})' if n == 32 and rng.random() < .3 else 'xs'
+    first = f'({rng.choice((0, 2 ** m - 1, number(rng, m)))} : UInt{m})'
+    op, e = rng.choice(('^^^', '&&&', '|||', 'min', 'max', 'if')), body()
+    if op == 'if':
+        # one text for the test and for the branch
+        small, big = rng.choice((('s', f'({e})'), (f'({e})', 's')))
+        sign = rng.choice('<≤')
+        ask = f'{small} {sign} {big}' if rng.random() < .5 else f'{big} {">" if sign == "<" else "≥"} {small}'
+        ask += rng.choice(('', f' && {cond()}'))
+        step, loop = f'if {ask} then {e} else s', f'if {ask} then s := {e}'
+    elif op in ('min', 'max'):
+        step = rng.choice((f'{op} s ({e})', f'{op} ({e}) s', f'if {cond()} then {op} s ({e}) else s', f'{op} ({op} s ({e})) ({body()})'))
+        loop = f's := {step}'
+    else:
+        step = rng.choice((f's {op} ({e})', f'({e}) {op} s', f'if {cond()} then s {op} ({e}) else s', f'(s {op} ({e})) {op} ({body()})'))
+        loop = f's := {step}'
+    k = rng.randrange(8)
+    if k == 0 and m == n:
+        e = rng.choice((f'({ys}.filter fun (x : UInt{n}) => {test(rng, 1, "x", n)}).size.toUInt{m}', f'UInt{m}.ofNat ({ys}.countP fun (x : UInt{n}) => {test(rng, 1, "x", n)})'))
+    elif k < 4:
+        e = f'{ys}.foldl (fun (s : UInt{m}) (x : UInt{n}) => {step}) {first}'
+    elif k < 6:
+        e = f'Id.run do\n  let mut s : UInt{m} := {first}\n  for x in {ys} do\n    {loop}\n  return s'
+    else:
+        e = f'Id.run do\n  let mut s : UInt{m} := {first}\n  for x in {ys} do\n    if {cond()} then continue\n    {loop}\n  return s'
+    return f'@[noinline] def {name} (xs : Array UInt{n}) : UInt{m} := {e}', f'  IO.println s!"{{{name} xs{"" if n == 32 else n}}}"\n'
+
+
 def chain(rng, depth):
     return function(rng, '', depth).split(':= ', 1)[1]
 
@@ -157,7 +191,7 @@ def main():
         exe = word.tool(tmp)
         for i in range(programs):
             names = [f'f{j}' for j in range(20)]
-            made = [(fold if FOLDS else mix if MIXED else shown)(rng, n) for n in names]
+            made = [(rng.choice((fold, join)) if FOLDS else mix if MIXED else shown)(rng, n) for n in names]
             source = '\n'.join(f for f, _ in made) + MAIN + SHORT + ''.join(s for _, s in made)
             path = f'{tmp}/p{i}.lean'
             open(path, 'w').write(source)
