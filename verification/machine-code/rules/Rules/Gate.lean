@@ -747,13 +747,22 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (op : Op
     let (g, i, p) ← try summing n m type sum own op xs e' catch x => if mine || !e.getAppFn.isConst then throw x else throwError why
     return (g, i, ← mkExpectedTypeHint p (← goal e xs g i))
 
-/-- The type of the elements of the argument of `f`, and the type of its result. -/
+/-- The type of the elements of the argument of `f`, and the type of its result, which must not depend on the array. -/
 def types (f : Name) : MetaM (Name × Expr) := do
   -- the environment does not know which of the program's names are abbreviations
-  let .forallE _ array result _ ← whnfD (← inferType (mkConst f)) | throwError "not a function"
+  let .forallE x array result _ ← whnfD (← inferType (mkConst f)) | throwError "not a function"
   let (``Array, #[elem]) := (← whnfD array).getAppFnArgs | throwError "not a function on an array of words"
   let .const type _ ← whnfD elem | throwError "not a function on an array of words"
-  return (type, ← whnfD result)
+  -- `result` may name the array: `whnfD` panics at a variable that is bound outside of its term
+  withLocalDeclD x array fun xs => do
+    let result ← whnfD (result.instantiate1 xs)
+    let result ← match result.getAppFnArgs with
+      | (``Array, #[elem]) => return (type, mkApp result.appFn! (← closed xs (← whnfD elem)))
+      | _ => closed xs result
+    return (type, result)
+where closed (xs result : Expr) : MetaM Expr := do
+  if result.containsFVar xs.fvarId! then throwError "a result whose type depends on the array"
+  return result
 
 /-- **What the kernel is asked about `f`**: that `f` computes `s`. It is made from `f` and `s` alone, so what is accepted is a statement about the
 terms that the caller gets. `same`: the elements of the result are the terms' own words, `f = emit c g`; if not, `f xs` has the same numbers
@@ -869,8 +878,56 @@ unsafe def replaced (module : ModuleData) : Except String (List (Name × String)
       throw s!"the module has entries for {ext}, which may change compiled code"
   return out
 
-/-- Decides about one function. An error is the reason for the receipt. `replaced`: functions whose compiled code may not be their definition. -/
-def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (f : Name) : CoreM (Except String Accepted) := do
+/-! ## Effects
+
+The definition of `dbgTrace`, `dbgSleep` or `panicCore` is a value, and its code prints, waits or may end the program. The kernel sees only the
+value, so the calls in the compiled code are looked at, as `loudCall?` in `LeanNative/Driver/ReplaceGate.lean` does. A call that the compiler
+has removed has no effect. Memory that runs out and the stack are not looked at. -/
+
+/-- The functions of the toolchain that compiled code may call: those known to have no effect. The code of loops over arrays of words needs no
+others. -/
+def quiet (n : Name) : Bool :=
+  -- code for the use as a value: it unboxes the arguments and calls the function
+  let n := if let .str n "_boxed" := n then n else n
+  [``Array.size, ``Array.usize, ``Array.uget, ``Array.ugetBorrowed, ``Array.uset, ``Array.push, ``Array.mkEmpty,
+    ``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.div, ``Nat.mod, ``Nat.decEq, ``Nat.decLt, ``Nat.decLe].contains n ||
+  match n with
+  | .str type op => [``UInt8, ``UInt16, ``UInt32, ``UInt64, ``USize].contains type &&
+    ["add", "sub", "mul", "div", "mod", "land", "lor", "xor", "shiftLeft", "shiftRight", "complement", "neg", "decEq", "decLt", "decLe",
+      "ofNat", "toNat", "toUInt8", "toUInt16", "toUInt32", "toUInt64", "toUSize"].contains op
+  | _ => false
+
+/-- The functions that a piece of code calls or makes a closure of. -/
+partial def calls : IR.FnBody → List Name
+  | .vdecl _ _ (.fap g _) b | .vdecl _ _ (.pap g _) b => g :: calls b
+  | .jdecl _ _ a b => calls a ++ calls b
+  | .case _ _ _ alts => alts.toList.flatMap (calls ·.body)
+  | b => if b.isTerminal then [] else calls b.body
+
+/-- The compiled code that the module stores. -/
+unsafe def compiled (module : ModuleData) : NameMap IR.Decl :=
+  module.entries.foldl (init := {}) fun m (ext, es) =>
+    if ext != IR.declMapExt.name then m else
+    let es : Array IR.Decl := unsafeCast es
+    es.foldl (fun m d => m.insert d.name d) m
+
+/-- The functions that the code of `f` reaches and that are not known to be without effect. A function without code here is one of the
+toolchain, or the module has none for it. -/
+partial def loudCalls (code : NameMap IR.Decl) (f : Name) : List Name :=
+  go [f] {}
+where go : List Name → NameSet → List Name
+  | [], _ => []
+  | n :: rest, seen =>
+    if seen.contains n then go rest seen else
+    let seen := seen.insert n
+    match code.find? n with
+    | some (.fdecl (body := b) ..) => go (calls b ++ rest) seen
+    | some (.extern ..) => n :: go rest seen
+    | none => if quiet n then go rest seen else n :: go rest seen
+
+/-- Decides about one function. An error is the reason for the receipt. `replaced`: functions whose compiled code may not be their definition.
+`code`: the compiled code of the program. -/
+def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (code : NameMap IR.Decl) (f : Name) : CoreM (Except String Accepted) := do
   let start ← getEnv
   try
     addAgain program.find? start f
@@ -880,6 +937,9 @@ def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (
       if before.contains n || !program.contains n then throwError "{n} has {what}: compiled code that may not be the definition"
     let (spec, same, proof) ← (equation (fun n => program.contains n && !start.contains n) f).run'
     let (type, text) ← (statement f spec same).run'
+    unless code.contains f do throwError "{f} has no compiled code"
+    let loud := loudCalls code f
+    unless loud.isEmpty do throwError "the compiled code calls {", ".intercalate (loud.map toString)}: a call that may have an effect"
     -- the lemmas that the search has made are checked again too
     let made ← getEnv
     setEnv before
@@ -916,12 +976,13 @@ unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : I
     | .ok other => pure other
     | .error why => return fs.map fun _ => .error why
   let program : NameMap ConstantInfo := module.constants.foldl (fun m c => m.insert c.name c) {}
+  let code := compiled module
   let arts : NameMap ImportArtifacts := [`Term, `Total, `Wide, `Join].foldl (init := {}) fun m n =>
     m.insert (`Rules ++ n) (.ofArrays #[#[(terms / n.toString).addExtension "olean"]])
   enableInitializersExecution
   let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Rules.Join }) {}
   -- the limits of depth and time hold for each function: one that reaches them does not take the others with it
-  let decide (f : Name) := withCurrHeartbeats (tryCatchRuntimeEx (accept program other f) fun e => return .error (← e.toMessageData.toString))
+  let decide (f : Name) := withCurrHeartbeats (tryCatchRuntimeEx (accept program other code f) fun e => return .error (← e.toMessageData.toString))
   let (answers, _) ← (fs.mapM decide).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
   return answers
 
