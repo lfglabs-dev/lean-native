@@ -13,8 +13,8 @@ binary calls the wrong function. These checks drive the real CLI through `lean -
 colliding modules are refused by every ingesting route, `lake-llvm` and non-colliding modules
 keep the answer of stock Lean. A name of the runtime shims (`lean_native_rt_*`) is refused
 in the same way. An export name that the toolchain library already defines is
-refused on every backend: stock `leanc` rejects it as a duplicate symbol, while the dynamic link
-of lean-native would let it replace the library function. Toolchain modules are told apart by
+refused on every backend: stock `leanc` rejects it as a duplicate symbol or lets it replace the
+library function. Toolchain modules are told apart by
 where their `.olean` lies, so a user module named `Lake.*` gets no exemption.
 -/
 
@@ -132,11 +132,19 @@ private def check : IO Unit := do
     runs "ExternExported" (externOf "@[export zz_g] " "zz_g") "hybrid" "e=6 g=6\n"
     runs "ExternUnexported" (externOf "" "l_g") "hybrid" "e=6 g=6\n"
 
-    -- An export name that the linked toolchain library defines: a Lean function, then a C one.
+    -- An export name that the linked toolchain library defines: a Lean function, then a C one, then
+    -- one of a C library that `libleanshared` hides and the static link does not.
     for backend in ["hybrid", "lake-llvm"] do
       refusedBuild "ImportedDecl" "l_List_range" (exportImported "l_List_range") backend
       refusedBuild "ImportedFold" "l_Nat_foldRev" (exportImported "l_Nat_foldRev") backend
       refusedBuild "ImportedRuntime" "lean_apply_1" (exportImported "lean_apply_1") backend
+      refusedBuild "HiddenLibrary" "uv__accept" (exportImported "uv__accept") backend
+      -- Other inputs of the static link: each of these names once gave a program that crashed.
+      for sym in ["pthread_atfork", "logAPIs", "initialize_Lake", "ccadical_init", "mi_malloc",
+          -- Shared libraries of the link: a definition in the program goes before theirs at run time.
+          "pthread_create", "read", "exp"] do
+        refusedBuild s!"Linked_{sym}" sym (exportImported sym) backend
+      runs "NormalExport" (exportImported "my_export") backend "mine=[1003] range=[0, 1, 2]\n"
       -- Controls: an `@[extern]` only calls its symbol, so these agree with stock Lean.
       runs "ExternBody" externBody backend "h=500\n"
       runs "ExternRuntime" externRuntime backend "mine=6 gcd=6\n"
