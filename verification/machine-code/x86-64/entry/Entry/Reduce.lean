@@ -113,6 +113,14 @@ def foldK (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (ws : List (T
 def foldStep (op : Acc) (terms : Stmt) (r : VExp 8 .i64) (j : Nat) : Stmt :=
   .seq (.vload 8 .i64 0 (.inp 0) (spot j)) (.seq terms (.vset 8 .i64 (1 + j) (op.vexp (.var (1 + j)) r)))
 
+/-- Of `n + n` results the last `n` go into the first `n`, side by side. -/
+def halve (op : Acc) (n : Nat) : Stmt := rounds (fun j => .vset 8 .i64 (1 + j) (op.vexp (.var (1 + j)) (.var (1 + (n + j))))) n
+
+/-- The `2 ^ e` results become one, in `e` steps of which each waits only for the one before. -/
+def merge (op : Acc) : Nat → Stmt
+  | 0 => .skip
+  | e + 1 => .seq (halve op (2 ^ e)) (merge op e)
+
 /-- Every lane of vector 1 joined with the lane `d` further on, around the end. -/
 def swirl (op : Acc) (d : Nat) : Stmt :=
   .seq (.vset 8 .i64 9 (.shuffle ((List.range 8).map fun i => (i + d) % 8) (.var (n := 8) 1) (.var 1))) (.vset 8 .i64 1 (op.vexp (.var 1) (.var 9)))
@@ -128,7 +136,7 @@ def foldFast (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape
       body := block [ends h.e, set 3 (c64 i), hoist 8 .i64 16 h.consts,
         rounds (fun j => .vset 8 .i64 (1 + j) (.splat (.lit (BitVec.ofNat 64 op.unit)))) (2 ^ h.e),
         blocksLoop h.e (foldStep op t.1 r),
-        rounds (fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))) (2 ^ h.e - 1),
+        merge op h.e,
         swirl op 4, swirl op 2, swirl op 1, .lane 8 .i64 5 (.var 1) 0, set 3 (op.exp (v64 3) (v64 5)),
         slotsLoop (v64 10) (foldSlot op g h.words)]
       out := .word .i64 (v64 3) }
@@ -332,24 +340,51 @@ theorem swirl_exec {d : Nat} {c : Vector (BitVec 64) 8} (h : s.vars.get (.vec 8 
   have g9 : s1.vars.get (.vec 8 .i64, 9) = m := get_setVar _ _ _
   rw [g1, g9]; rfl
 
-/-- The results 1, …, `n` go into result 0. -/
-theorem merge_exec {a : BitVec 64} (n : Nat) (s : St) :
-    let s' := (rounds (fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))) n).exec inp s
-    Same s s' ∧ s'.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ op.den a (part op s' 0) = every op (n + 1) (part op s) a := by
-  have := rounds_inv (inp := inp) (step := fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j))))
-    (fun m t => Same s t ∧ t.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ op.den a (part op t 0) = every op (m + 1) (part op s) a ∧
-      ∀ j, 1 < j → t.vars.get (.vec 8 .i64, j) = s.vars.get (.vec 8 .i64, j)) n s
-    ⟨.refl, rfl, rfl, fun _ _ => rfl⟩ fun j t _ ⟨h1, h2, h3, h4⟩ => by
-      have x : (Stmt.vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))).exec inp t =
-          t.setVar (.vec 8 .i64, 1) (Vector.zipWith op.den (t.vars.get (.vec 8 .i64, 1)) (t.vars.get (.vec 8 .i64, 2 + j))) :=
-        congrArg (t.setVar (.vec 8 .i64, 1)) (op.vexp_eval _ _ _)
+/-- `n` results more go into the first `n`, one by one: the same as into `a`. -/
+theorem every_more (n : Nat) (F : Nat → BitVec 64) (a : BitVec 64) :
+    ∀ m, every op (n + m) F a = every op m (fun j => F (n + j)) (every op n F a)
+  | 0 => rfl
+  | m + 1 => by rw [← Nat.add_assoc, every_succ, every_succ, every_more n F a m]
+
+theorem every_zip (F G : Nat → BitVec 64) (a : BitVec 64) :
+    ∀ n, every op n (fun j => op.den (F j) (G j)) a = every op n G (every op n F a)
+  | 0 => rfl
+  | n + 1 => by
+    have out : ∀ m x y, every op m G (op.den x y) = op.den (every op m G x) y := fun m x y => by
+      induction m with
+      | zero => rfl
+      | succ m ih => rw [every_succ, every_succ, ih]; ac_rfl
+    rw [every_succ, every_succ, every_succ, every_zip F G a n, out]; ac_rfl
+
+theorem halve_exec {a : BitVec 64} (n : Nat) (s : St) :
+    let s' := (halve op n).exec inp s
+    Same s s' ∧ s'.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ every op n (part op s') a = every op (n + n) (part op s) a := by
+  have := rounds_inv (inp := inp) (step := fun j => .vset 8 .i64 (1 + j) (op.vexp (.var (1 + j)) (.var (1 + (n + j)))))
+    (fun m t => Same s t ∧ t.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ (∀ j, j < m → part op t j = op.den (part op s j) (part op s (n + j))) ∧
+      ∀ j, m ≤ j → t.vars.get (.vec 8 .i64, 1 + j) = s.vars.get (.vec 8 .i64, 1 + j)) n s
+    ⟨.refl, rfl, fun _ h => absurd h (Nat.not_lt_zero _), fun _ _ => rfl⟩ fun m t hm ⟨h1, h2, h3, h4⟩ => by
+      have x : (Stmt.vset 8 .i64 (1 + m) (op.vexp (.var (1 + m)) (.var (1 + (n + m))))).exec inp t =
+          t.setVar (.vec 8 .i64, 1 + m) (Vector.zipWith op.den (t.vars.get (.vec 8 .i64, 1 + m)) (t.vars.get (.vec 8 .i64, 1 + (n + m)))) :=
+        congrArg (t.setVar (.vec 8 .i64, 1 + m)) (op.vexp_eval _ _ _)
       rw [x]
-      refine ⟨h1.trans (Same.vec t _), (get_setVar_ne _ _ vec_word).trans h2, ?_, fun m hm => (get_setVar_ne _ _ (vec_ne (by omega))).trans (h4 m hm)⟩
-      rw [every_succ, ← h3, op.assoc]
-      refine congrArg (op.den a) ((congrArg (across op) (get_setVar _ _ _)).trans ((across_zip _ _).trans ?_))
-      refine congrArg (op.den _) (congrArg (across op) ((h4 _ (by omega)).trans ?_))
-      rw [show 1 + (j + 1) = 2 + j by omega]
-  exact ⟨this.1, this.2.1, this.2.2.1⟩
+      refine ⟨h1.trans (Same.vec t _), (get_setVar_ne _ _ vec_word).trans h2, fun j hj => ?_,
+        fun j hj => (get_setVar_ne _ _ (vec_ne (by omega))).trans (h4 j (by omega))⟩
+      by_cases e : j = m
+      · subst e
+        refine (congrArg (across op) (get_setVar _ _ _)).trans ((across_zip _ _).trans ?_)
+        rw [h4 j (Nat.le_refl _), h4 (n + j) (by omega)]
+      · exact (congrArg (across op) (get_setVar_ne _ _ (vec_ne (by omega)))).trans (h3 j (by omega))
+  exact ⟨this.1, this.2.1, (every_same n this.2.2.1).trans ((every_zip _ _ _ n).trans (every_more n _ _ n).symm)⟩
+
+/-- All `2 ^ e` results go into result 0. -/
+theorem merge_exec {a : BitVec 64} : ∀ (e : Nat) (s : St),
+    let s' := (merge op e).exec inp s
+    Same s s' ∧ s'.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ op.den a (part op s' 0) = every op (2 ^ e) (part op s) a
+  | 0, _ => ⟨.refl, rfl, rfl⟩
+  | e + 1, s => by
+    obtain ⟨h1, w1, p1⟩ := halve_exec (op := op) (inp := inp) (a := a) (2 ^ e) s
+    obtain ⟨h2, w2, p2⟩ := merge_exec (a := a) e ((halve op (2 ^ e)).exec inp s)
+    exact ⟨h1.trans h2, w2.trans w1, p2.trans (p1.trans (by rw [Nat.pow_succ, Nat.mul_two]))⟩
 
 theorem units_exec (n : Nat) (s : St) :
     let s' := (rounds (fun j => .vset 8 .i64 (1 + j) (.splat (.lit (BitVec.ofNat 64 op.unit)))) n).exec inp s
@@ -407,7 +442,7 @@ theorem blocks_exec {e : Nat} (he : 2 ^ e ≤ 8) {cs : List Nat} {ts : List (Ter
     (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) (a : Marks b e s) (h3 : s.vars.get (.i64, 3) = BitVec.ofNat 64 i) (S1 S2 S3 S4 : St)
     (e1 : S1 = (rounds (fun j => .vset 8 .i64 (1 + j) (.splat (.lit (BitVec.ofNat 64 op.unit)))) (2 ^ e)).exec inp ((hoist 8 .i64 16 cs).exec inp s))
     (e2 : S2 = (blocksLoop e (foldStep op l.1 r)).exec inp S1)
-    (e3 : S3 = (rounds (fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))) (2 ^ e - 1)).exec inp S2)
+    (e3 : S3 = (merge op e).exec inp S2)
     (e4 : S4 = (set 3 (op.exp (v64 3) (v64 5))).exec inp ((Stmt.lane 8 .i64 5 (.var 1) 0).exec inp
       ((swirl op 1).exec inp ((swirl op 2).exec inp ((swirl op 4).exec inp S3))))) :
     S4.ok = true ∧ (∀ j, 9 ≤ j → j ≤ 11 → S4.vars.get (.i64, j) = s.vars.get (.i64, j)) ∧
@@ -418,9 +453,9 @@ theorem blocks_exec {e : Nat} (he : 2 ^ e ≤ 8) {cs : List Nat} {ts : List (Ter
   obtain ⟨h2, b2⟩ := over_blocks (inp := inp) (step := foldStep op l.1 r) he (by omega) a1.ok a1.v9 a1.v10 Blocks.still
     b1 fun j k t hj hk ok h1 h => foldStep_exec he hl hr h0 hb hj hk ok h1 h
   rw [← e2] at h2 b2
-  obtain ⟨h3, w3, p3⟩ := merge_exec (op := op) (inp := inp) (a := BitVec.ofNat 64 i) (2 ^ e - 1) S2
+  obtain ⟨h3, w3, p3⟩ := merge_exec (op := op) (inp := inp) (a := BitVec.ofNat 64 i) e S2
   rw [← e3] at h3 w3 p3
-  rw [Nat.sub_add_cancel (Nat.two_pow_pos e), b2.sofar] at p3
+  rw [b2.sofar] at p3
   obtain ⟨h4, w4⟩ := close_exec (op := op) (inp := inp) (w3.trans b2.v3)
   rw [← e4] at h4 w4
   have all := h3.trans h4

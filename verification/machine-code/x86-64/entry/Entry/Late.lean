@@ -154,7 +154,7 @@ def lateFast (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape
       body := block [ends h.e, set 3 (c64 op.unit), hoist 8 .i64 16 h.consts,
         rounds (fun j => .vset 8 .i64 (1 + j) (.splat (.lit (BitVec.ofNat 64 op.unit)))) (2 ^ h.e),
         blocksLoop h.e (foldStep op t.1 r),
-        rounds (fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))) (2 ^ h.e - 1),
+        merge op h.e,
         swirl op 4, swirl op 2, swirl op 1, .lane 8 .i64 5 (.var 1) 0, set 3 (op.exp (v64 3) (v64 5)),
         set 3 (op.exp (c64 i) (settle op g'.2)),
         slotsLoop (v64 10) (foldSlot op g h.words)]
@@ -281,7 +281,7 @@ theorem late_fast {name : String} {h : Shape} {k : K} (hk : lateFast name op t i
   have a2 := a.same (Same.word _ (BitVec.ofNat 64 op.unit) (i := 3) (by decide))
   obtain ⟨S, hS⟩ : ∃ S, S = (set 3 (op.exp (v64 3) (v64 5))).exec inp ((Stmt.lane 8 .i64 5 (.var 1) 0).exec inp
       ((swirl op 1).exec inp ((swirl op 2).exec inp ((swirl op 4).exec inp
-        ((rounds (fun j => .vset 8 .i64 1 (op.vexp (.var 1) (.var (2 + j)))) (2 ^ h.e - 1)).exec inp
+        ((merge op h.e).exec inp
           ((blocksLoop h.e (foldStep op l.1 r)).exec inp
             ((rounds (fun j => .vset 8 .i64 (1 + j) (.splat (.lit (BitVec.ofNat 64 op.unit)))) (2 ^ h.e)).exec inp
               ((hoist 8 .i64 16 h.consts).exec inp ((set 3 (c64 op.unit)).exec inp ((ends h.e).exec inp (begin1 b))))))))))) := ⟨_, rfl⟩
