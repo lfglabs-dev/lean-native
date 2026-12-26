@@ -29,7 +29,8 @@ def positionalInput? (args : List String) : Option String :=
     | "-o" :: _ :: rest | "--backend" :: _ :: rest | "--backend-receipt" :: _ :: rest
     | "--arch" :: _ :: rest | "--lto" :: _ :: rest | "--opt" :: _ :: rest | "--program" :: _ :: rest
     | "--module" :: _ :: rest | "--out-dir" :: _ :: rest | "--runs" :: _ :: rest
-    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest =>
+    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest
+    | "--opt-facts" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
     | tok :: rest =>
@@ -381,7 +382,8 @@ def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UIn
   let rest := if (findFlagVal rest "--lto" "").isEmpty then rest ++ ["--lto=off"] else rest
   try
     let ltoMode := findFlagVal rest "--lto" "off"
-    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode).run with
+    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode
+        (← IO.ofExcept (OptFacts.outputOf rest))).run with
     | .ok i =>
       finishBuild rest start i.module i.receipt i.stockC (some (i.text, i.stats)) (some (.ok i.fields))
         (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) ""))
@@ -398,10 +400,10 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--no-kernel]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--no-kernel] [--opt-facts <json>]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
-  IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
+  IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>] [--opt-facts <json>]"
   IO.println "  ingest-check [<file.lean>] [--from-olean <M>] [--module <M>]   (exit 1 if IngestValidate.validateDecl rejects a declaration)"
   IO.println "  census [<file.lean>] [--from-olean <M>] --module <Mod.Name> [--roundtrip]"
   IO.println "  lint [--fix] [--json]"
@@ -469,20 +471,23 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := (TargetArch.parse? archStr).getD TargetArch.hostDefault
       let outPath := findFlagVal rest "-o" ""
       let fromOlean? := parseFromOleanArg? rest
+      let factsOut ← IO.ofExcept (OptFacts.outputOf rest)
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch "off" fromOlean? (strict := true)
-            (mutate := ← ingestMutantFromEnv)
+            (mutate := ← ingestMutantFromEnv) (factsOut := factsOut)
           let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod arch "off"
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, some oleanMod =>
           let (mod, _, _) ← classifyAndEmitSource "" .hybrid arch "off" (some oleanMod) (strict := true)
-            (mutate := ← ingestMutantFromEnv)
+            (mutate := ← ingestMutantFromEnv) (factsOut := factsOut)
           let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod arch "off"
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, none =>
+          unless factsOut.isEmpty do
+            throw <| IO.userError "[lean-native] --opt-facts needs a program: give a <file.lean> or --from-olean <Mod>"
           let some txt := emitDeclLLVM? sampleScalarDecl arch
             | throw <| IO.userError "[lean-native] sample emitDeclLLVM? failed"
           pure txt
@@ -500,6 +505,7 @@ def runMain (args : List String) : IO UInt32 := do
       let ltoMode ← buildLtoMode rest mode
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
+      let factsOut ← IO.ofExcept (OptFacts.outputOf rest)
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
@@ -515,7 +521,7 @@ def runMain (args : List String) : IO UInt32 := do
         | some (_, sequential) => sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
-            (enableDataflow := enableDataflow) (inspect := fun module fallbacks stockC => do
+            (enableDataflow := enableDataflow) (factsOut := factsOut) (inspect := fun module fallbacks stockC => do
               if tryKernel then
                 let state ← get
                 let staticRuntime ← IR.onlyInitAndStd (← Lean.getEnv).header.moduleNames
