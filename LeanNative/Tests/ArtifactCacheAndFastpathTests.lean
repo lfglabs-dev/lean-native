@@ -197,9 +197,9 @@ run_cmd liftTermElabM do
       else #[]
     let preObj := rtDirOnlyPrebuilt / "lean_native_rt.o"
     let preBc := rtDirOnlyPrebuilt / "lean_native_rt.bc"
-    let _ ← runCheckedCmd clangBin (#["-c", "-O2", "-I", includeDir] ++ bundledIncFlags ++
+    let _ ← runCheckedCmd clangBin (#["-c", "-O2", "-DNDEBUG", "-I", includeDir] ++ bundledIncFlags ++
       #[realRtC.toString, "-o", preObj.toString])
-    let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", "-O2", "-I", includeDir] ++ bundledIncFlags ++
+    let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", "-O2", "-DNDEBUG", "-I", includeDir] ++ bundledIncFlags ++
       #[realRtC.toString, "-o", preBc.toString])
 
     let hitOff ← findRuntimeArtifact [rtDirOnlyPrebuilt, rtDirOnlyC] "off" "lean_native_rt"
