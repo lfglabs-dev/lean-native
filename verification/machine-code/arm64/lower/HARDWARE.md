@@ -2,18 +2,19 @@
 
 Rule: an instruction may be used only after the CPU model and real hardware gave the same results for it.
 
-- `ArmLower/Forms.lean` computes the list of forms (188) by running `emit` on examples. A form is an instruction without
+- `ArmLower/Forms.lean` computes the list of forms by running `emit` on examples, and adds with `Forms.more` the forms that a
+  later lowering may use. `Forms.tested` is both, 229 forms, sorted by word, so the table stays valid when `emit` starts to use more of them. A form is an instruction without
   its register numbers and varying constants; the zero register, lane numbers, extension widths and conditions stay. Where
   a field decides what an instruction does, only the values that `emit` uses are merged.
 - `ArmLower/FormsProof.lean`, `emit_forms`: for all code that `fit` accepts, every emitted instruction has a form
-  in the list.
+  in the list of `emit`.
 - `ArmLower/FormsTested.lean` compares the words of the list with `test/forms-spark.tsv`, the table that ran on hardware.
-  `lake build` of this package fails if they differ, if a line has no equal case, a difference or an error, if the file
-  is not exactly the heading and one such line of eleven columns for each form, or if one of 21 instructions that `emit` does not give, such as
+  `lake build` of this package fails if they differ (**it fails now**, see "The new list"), if a line has no equal case, a difference or an error, if the file
+  is not exactly the heading and one such line of eleven columns for each form, or if one of 26 instructions that `emit` does not give, such as
   `LDUR`, a load that changes its base register or a shift by the whole lane, gets a form of the list or that of its neighbour. The compiler evaluates this comparison; it is not a theorem, and no
   CI workflow builds this package yet.
-- `test/Snippets.lean` makes 2528 snippets, up to 12 for a form, more where all constants are tested. They are single instructions
-  that `emit` gives with random registers (equal ones too), after a comparison if they read the flags; branches run in whole
+- `test/Snippets.lean` makes 3060 snippets, up to 12 for a form, more where all constants are tested. They are single instructions
+  of the list with random registers (equal ones too), after a comparison if they read the flags; branches run in whole
   programs, forwards and backwards. It exits with 1 if a form, or an end of a range of constants, has no snippet.
 - `../difftest/emitted.py` runs them and writes `forms.tsv`: form, constants, the snippets of `cases.py` that contain it,
   the new ones, counts, and a verdict. **`BLOCKED` means: do not use this instruction, report it; do not adapt the
@@ -26,13 +27,23 @@ all shift amounts and `EXT` positions; offsets and 12-bit and 16-bit constants a
 random; lanes with edge values and equal lanes; unaligned addresses, loads over a page border, address sums that wrap.
 Compared: x0 to x27, flags, FPSR, all P and Z registers, 7 KiB of memory.
 
+## The new list: one run is open
+The table `test/forms-spark.tsv` is the one of the old list of 188 forms. The list has 229 now: `BIC` of vectors is gone, 42 are
+new: `BSL` `BIT` `BIF`; SVE `MUL` `UMAX` `UMIN` of 64-bit lanes with a predicate and `MUL` of SVE2 without one; `XTN` `XTN2`
+`SHRN` `SHRN2`; the six SVE comparisons of 32-bit and 64-bit lanes and `CNTP`; `UMULL` `UMULL2` `UMLAL` `UMLAL2`; `UZP1` `UZP2`
+`CMTST` of 32-bit and 64-bit lanes; `MLA` `UMAX` `UMIN` `UADDLP` `UADALP` of 32-bit lanes; `LDP` `STP` of two vectors.
+Under qemu 8.2.2 all 229 agree with the CPU model (81908 cases, planted fault found). **No hardware has run them.** So the build of
+`ArmLower/FormsTested.lean` stops, and it must: do not change that check and do not write lines by hand. Run the commands below, compare
+the two files `forms.tsv` with each other, copy one to `test/forms-spark.tsv`, and `lake build` passes.
+
 ## Commands on an ARM64 Linux machine
 Needs 128-bit SVE vectors, Python 3, Lean by elan, and `clang` and `ld.lld` in `PATH` (the ones of the Lean toolchain do).
 On the DGX Spark core 19 is a Cortex-X925 and core 4 a Cortex-A725; both scripts print the MIDR (parts 0xd85 and 0xd87).
 
     git fetch origin mc/arm64-hw && git worktree add --detach ../arm64-hw FETCH_HEAD
     cd ../arm64-hw/verification/machine-code/arm64/lower
-    export PATH="$(lean --print-prefix)/bin:$PATH" && lake build && mkdir -p ~/hw
+    T="$(ls ArmLower/*.lean | grep -v FormsTested | sed 's|/|.|;s|.lean$||')"   # all modules but the one that reads the new table
+    export PATH="$(lean --print-prefix)/bin:$PATH" && lake build $T && mkdir -p ~/hw
     for c in 19 4; do
       QEMU=native CORE=$c sh test/run.sh 1 300 > ~/hw/run-$c.log 2>&1; echo "exit $?" >> ~/hw/run-$c.log
       CORE=$c python3 -I ../difftest/emitted.py native ~/hw/forms-$c 1 5 > ~/hw/forms-$c.log 2>&1; echo "exit $?" >> ~/hw/forms-$c.log
@@ -44,7 +55,7 @@ Every log must end with `passed` and `exit 0`. The last argument, 5, multiplies 
 keep `~/hw/forms-*/parts`: it holds the cases, both answers and the report.
 Under qemu: `sh test/run.sh` with `QEMU=path`, and `python3 -I ../difftest/emitted.py path WORKDIR`.
 
-## Results on hardware
+## Results on hardware (the old list of 188 forms and the old snippets)
 Run by the native-benchmarks team on a DGX Spark (Linux 6.14.0-1015-nvidia) on 26 December 2026, with the commands above at commit
 `11d35e7c` of this branch ([report with logs](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8085345393)):
 

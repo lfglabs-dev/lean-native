@@ -1,7 +1,8 @@
 import ArmLower.FormsProof
 import Std.Data.HashMap
 
-/-! Snippets for `../difftest/emitted.py`: for every form in `forms`, instructions that `emit` gives.
+/-! Snippets for `../difftest/emitted.py`: for every form in `forms`, instructions that `emit` gives, and for the
+other forms of the hardware table those of `Forms.more` with other registers and constants.
 `lake env lean --run test/Snippets.lean OLD SNIPPETS TABLE SEED [DROP]`; DROP leaves out the snippets of one
 form, to test that this is an error.
 
@@ -87,6 +88,23 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
       | .load _ a => pure (.load (← r) (← off rs (offset t 16) a))
     return .vset (← r) e
 
+/-- The instructions of `Forms.more` with other registers, some of them equal; `t` runs through all constants. The frame of
+`cases.py` keeps x28 to x30 for itself. -/
+def extra (t : Nat) : G (List Arm64.Instr) := do
+  let same := (t + t / 128) % 4
+  let rs ← match same with
+    | 0 => pure [← below 28]
+    | 1 => pure [← below 32, ← below 32]
+    | _ => pure (List.range 32)
+  let r : G (BitVec 5) := return BitVec.ofNat 5 (← pick rs 0)
+  let (d, n, m) := (← r, ← r, ← r)
+  let e := d + 1 + BitVec.ofNat 5 (← below 31)
+  let p := BitVec.ofNat 4 (← below 16)
+  let q ← if same = 0 then pure p.toNat else below 16
+  return (Forms.more d e n m (BitVec.ofNat 3 (← below 8)) p (BitVec.ofNat 4 q) t).filter fun
+    | .ldpSimd _ _ _ (.Offset (.gpr b) _) | .stpSimd _ _ _ (.Offset (.gpr b) _) | .sve (.cntp _ _ _ b) => b.toNat < 28
+    | _ => true
+
 /-! ## What an instruction reads -/
 
 /-- Registers that get special values, and one memory access `base,index,offset,size,L or S`. -/
@@ -121,11 +139,23 @@ def reads : Arm64.Instr → Option Reads
   | .fmovGprVec _ _ _ op n d =>
     some (if op = 7 then { x := if n = 31 then [] else [n.toNat], v := [d.toNat] } else { v := [n.toNat] })
   | .simdInsDup _ _ _ j n _ => some (if j = 1 then { x := if n = 31 then [] else [n.toNat] } else { v := [n.toNat] })
+  -- these read their target too: `XTN2` and `UADALP`, `BSL`, `BIT`, `BIF` and `MLA`, `UMLAL`, `SHRN2`
+  | .simdTwoRegMisc true _ _ 0x12 n d | .simdTwoRegMisc _ _ _ 0x06 n d | .simdImmShift true false _ _ 0x10 n d =>
+    some { v := [n.toNat, d.toNat] }
+  | .simdThreeSame _ true _ m 3 n d | .simdThreeSame _ false _ m 0x12 n d | .simdThreeDiff _ _ _ m 8 n d =>
+    some { v := [n.toNat, m.toNat, d.toNat] }
+  | .simdThreeDiff _ _ _ m _ n _ => some { v := [n.toNat, m.toNat] }
+  | .ldpSimd _ _ _ a => some { mem := access 32 "L" a }
+  | .stpSimd _ t u a => some { v := [t.toNat, u.toNat], mem := access 32 "S" a }
   | .simdTwoRegMisc _ _ _ _ n _ | .simdAcrossLanes _ _ _ _ n _ => some { v := [n.toNat] }
   | .simdThreeSame _ _ _ m _ n _ | .simdExt _ m _ n _ | .simdPermute _ _ m _ n _ => some { v := [n.toNat, m.toNat] }
   | .simdImmShift _ _ _ _ _ n _ => some { v := [n.toNat] }
   | .sve (.ptrue ..) => some {}
   | .sve (.intCmpImm _ _ p n _ _) => some { v := [n.toNat], p := [p.toNat] }
+  | .sve (.intCmpVec _ _ p n m _) => some { v := [n.toNat, m.toNat], p := [p.toNat] }
+  | .sve (.intBinPred _ _ p m d) => some { v := [d.toNat, m.toNat], p := [p.toNat] }
+  | .sve (.sve2MulUnpred _ _ n m _) => some { v := [n.toNat, m.toNat] }
+  | .sve (.cntp _ g n _) => some { p := [g.toNat, n.toNat] }
   | .sve (.compact _ p n _) => some { v := [n.toNat], p := [p.toNat] }
   | _ => none
 
@@ -138,6 +168,7 @@ def constOf : Arm64.Instr → Option Nat
   | .simdImmShift _ _ h b _ _ _ => some ((if h.toNat < 8 then 64 else 128) - (8 * h.toNat + b.toNat))
   | .ldr _ sz _ _ (.Offset _ o) | .str sz _ (.Offset _ o) => some (o.toNat / bytes sz)
   | .ldrSimd _ _ (.Offset _ o) | .strSimd _ _ (.Offset _ o) => some (o.toNat / 16)
+  | .ldpSimd _ _ _ (.Offset _ o) | .stpSimd _ _ _ (.Offset _ o) => some (o.toNat / 16 % 128)
   | _ => none
 
 /-- The constants that a form must be tested with: both ends, and all values for shifts and `EXT`. -/
@@ -149,6 +180,8 @@ def needed (f : Arm64.Instr) : List Nat :=
   | .bitfield _ _ _ _ 1 63 => List.range 64
   | .bitfield _ _ _ _ 63 62 => (List.range 64).drop 1
   | .simdExt .. => List.range 16
+  | .simdImmShift _ _ _ _ 0x10 _ _ => (List.range 33).drop 1
+  | .ldpSimd .. | .stpSimd .. => [0, 1, 63, 64, 127]  -- 64 is the offset -1024
   | .simdImmShift _ _ h _ _ _ _ => (List.range (if h.toNat < 8 then 32 else 64)).drop 1
   | .ldr _ _ _ _ (.Offset ..) | .str _ _ (.Offset ..) | .ldrSimd _ _ (.Offset ..) | .strSimd _ _ (.Offset ..) => [0, 1, 4095]
   | _ => []
@@ -216,6 +249,12 @@ def make (list : Array Arm64.Instr) (old out table seed drop : String) : IO UInt
       for a in ins i do
         let some n := (key a).bind (index[·]?) | throw (IO.userError s!"not in the list: {oneLine a}")
         if pool[n]!.size < 4000 then pool := pool.modify n (·.push a)
+  for t in [0:512] do
+    let (l, g') ← (extra t).run g
+    g := g'
+    for a in l do
+      let some n := (key a).bind (index[·]?) | throw (IO.userError s!"not in the list: {oneLine a}")
+      pool := pool.modify n (·.push a)
   -- per form: each constant that it needs, then others up to 12
   let mut snippets : Array Snippet := #[]
   let mut missing := 0
@@ -280,6 +319,6 @@ def make (list : Array Arm64.Instr) (old out table seed drop : String) : IO UInt
   return if missing = 0 then 0 else 1
 
 def main : List String → IO UInt32
-  | [old, out, table, seed] => make forms.toArray old out table seed ""
-  | [old, out, table, seed, drop] => make forms.toArray old out table seed drop
+  | [old, out, table, seed] => make (Forms.tested encode).toArray old out table seed ""
+  | [old, out, table, seed, drop] => make (Forms.tested encode).toArray old out table seed drop
   | _ => throw (IO.userError "usage: Snippets.lean OLD SNIPPETS TABLE SEED [DROP]")

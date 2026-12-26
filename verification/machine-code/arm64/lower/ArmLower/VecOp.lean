@@ -405,6 +405,48 @@ theorem compress_goes {d c a : Nat} (hd : d < 16) (h : k = 32 ∨ k = 64) (hc : 
   · rw [← hu.vreg (16 + a) (by omega) (by simp), ← ht.vreg (16 + a) (by omega) (by simp)]
     exact writeZ_vec h t (v d) z _ h5
 
+/-! ## Choice by a mask -/
+
+theorem bsl_eq (c a b : BitVec 128) : ((a ^^^ b) &&& c) ^^^ b = a &&& c ||| b &&& ~~~c := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  simp only [BitVec.getLsbD_xor, BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_not, hj, decide_true, Bool.true_and]
+  cases a.getLsbD j <;> cases b.getLsbD j <;> cases c.getLsbD j <;> rfl
+
+theorem bit_eq (c a b : BitVec 128) : b ^^^ ((b ^^^ a) &&& c) = a &&& c ||| b &&& ~~~c := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  simp only [BitVec.getLsbD_xor, BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_not, hj, decide_true, Bool.true_and]
+  cases a.getLsbD j <;> cases b.getLsbD j <;> cases c.getLsbD j <;> rfl
+
+theorem bif_eq (c a b : BitVec 128) : a ^^^ ((a ^^^ b) &&& ~~~c) = a &&& c ||| b &&& ~~~c := by
+  apply BitVec.eq_of_getLsbD_eq
+  intro j hj
+  simp only [BitVec.getLsbD_xor, BitVec.getLsbD_and, BitVec.getLsbD_or, BitVec.getLsbD_not, hj, decide_true, Bool.true_and]
+  cases a.getLsbD j <;> cases b.getLsbD j <;> cases c.getLsbD j <;> rfl
+
+theorem blend_goes {d c a b : Nat} (hd : d < 16) (hc : c < 16) (ha : a < 16) (hb : b < 16) :
+    Goes wr [48 + d] (blend d c a b) s fun u =>
+      vg u (16 + d) = vg s (16 + a) &&& vg s (16 + c) ||| vg s (16 + b) &&& ~~~vg s (16 + c) := by
+  have hK : 32 + (16 + d) ∈ [48 + d] := by simp; omega
+  rw [blend]
+  split
+  · rename_i h; subst h
+    exact Goes.imp (.vone (by omega) hK rfl nofun) fun u hu => hu.trans (bsl_eq _ _ _)
+  split
+  · rename_i h; subst h
+    exact Goes.imp (.vone (by omega) hK rfl nofun) fun u hu => hu.trans (bit_eq _ _ _)
+  split
+  · rename_i h; subst h
+    exact Goes.imp (.vone (by omega) hK rfl nofun) fun u hu => hu.trans (bif_eq _ _ _)
+  · rename_i h1 h2 h3
+    refine Goes.after (is := [_]) (.vone (v := vg s (16 + c) ||| vg s (16 + c)) (by omega) hK rfl nofun) (fun _ h => h) ?_
+    intro u hu h
+    refine Goes.imp (.vone (by omega) hK rfl nofun) fun w hw => hw.trans ((bsl_eq _ _ _).trans ?_)
+    rw [show u.readVReg128 (v d) = _ from h, BitVec.or_self]
+    rw [show u.readVReg128 (v a) = _ from hu.vreg (16 + a) (by omega) (by simp; omega),
+      show u.readVReg128 (v b) = _ from hu.vreg (16 + b) (by omega) (by simp; omega)]
+
 /-! ## All operations -/
 
 theorem amount_mod {n : Nat} (hn : n < k) : n % 2 ^ k % k = n := by
@@ -439,16 +481,8 @@ theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : VRh
     rw [hu, hs.v a hr.1.2, hs.v b hr.2]; rfl
   | blend c a b =>
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
-    refine Goes.after (is := [_]) (K := [32]) (.vone (d := 0) (v := vg s (16 + a) &&& vg s (16 + c)) (by omega)
-      (by simp) rfl nofun) (by simp) ?_
-    intro u hu h1
-    refine Goes.after (is := [_]) (K := [33]) (.vone (d := 1) (v := vg u (16 + b) &&& ~~~vg u (16 + c)) (by omega)
-      (by simp) rfl nofun) (by simp) ?_
-    intro u' hu' h2
-    refine Goes.imp (.vone (v := vg u' 0 ||| vg u' 1) (by omega) hK rfl nofun) fun w hw => ?_
-    rw [hw, h2, hu'.vreg 0 (by omega) (by simp), h1, hu.vreg _ (by omega) (by simp),
-      hu.vreg _ (by omega) (by simp), hs.v a hr.1.2, hs.v b hr.2, hs.v c hr.1.1]
-    rfl
+    refine (wide (blend_goes hd hr.1.1 hr.1.2 hr.2)).imp fun u hu => ?_
+    rw [hu, hs.v a hr.1.2, hs.v b hr.2, hs.v c hr.1.1]; rfl
   | ext n a b =>
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine Goes.imp (.vone (v := ((vg s (16 + b) ++ vg s (16 + a) : BitVec 256) >>>

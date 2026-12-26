@@ -409,8 +409,18 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
       cases op <;> simp [Forms.cmpOps]
     · rcases okK_iff.1 h.1.1 with rfl | rfl <;> cases op <;> (simp only [vset, vcmp, List.map, form, same]; decide)
   | blend c a b =>
-    refine listed_ins (vset_mem (r := .blend 0 1 2) (by simp [Forms.vrhs])) ?_
-    simp only [vset, List.map, form, same]; decide
+    simp only [vset, blend]
+    split
+    · refine listed_ins (vset_mem (r := .blend 0 1 2) (by simp [Forms.vrhs])) ?_
+      simp only [List.map, form, same]; decide
+    split
+    · refine listed_ins (vset_mem (r := .blend 1 2 0) (by simp [Forms.vrhs])) ?_
+      simp only [List.map, form, same]; decide
+    split
+    · refine listed_ins (vset_mem (r := .blend 1 0 2) (by simp [Forms.vrhs])) ?_
+      simp only [List.map, form, same]; decide
+    · refine listed_ins (vset_mem (r := .blend 1 2 3) (by simp [Forms.vrhs])) ?_
+      simp only [List.map, form, same]; decide
   | ext n a b =>
     refine listed_ins (vset_mem (r := .ext 4 0 1) (by simp [Forms.vrhs])) ?_
     simp only [vset, List.map, form, ite_true]; decide
