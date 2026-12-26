@@ -71,6 +71,7 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
       | .pop a => pure (.pop (← o a))
       | .load w _ a => pure (.load w (← r) (← off rs (offset t w.byteSize) a))
       | .lane k i _ => pure (.lane k i (← r))
+      | .count k _ => pure (.count k (← r))
     return .set (← r) e
   | .vset _ e =>
     let e ← match e with

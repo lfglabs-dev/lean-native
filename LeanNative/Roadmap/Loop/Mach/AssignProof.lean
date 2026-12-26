@@ -56,6 +56,7 @@ theorem Agree.rhs {r : Rhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈
     simp only [Rhs.uses, List.mem_cons] at hs
     simp only [Rhs.eval, Rhs.map, h.off fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
   | lane k i a => simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses]))]
+  | count k a => simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses]))]
 
 theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈ L) :
     (r.map ρ).eval t = r.eval s := by

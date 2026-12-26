@@ -126,9 +126,9 @@ def randGuard (params : Nat) : G Guard := do
 def bases : List (K × Option K) := [(sumK, some sumFast), (scaleK, none), (trialK, none), (gcdK, none), (filterK, none), (popK, none),
   (compact32K, none), (compact64K, none), (filterBase, some filterFast)]
 
-/-- Feature words: that of this machine, of one without AVX-512, just what the fast filter needs, one bit less in two ways, and too
+/-- Feature words: that of this machine, of one without AVX-512, just what the fast filter needs, one bit less in three ways, and too
 little for any filter. With `rand64`, garbage in the bits without a meaning. -/
-def featureWords : List Nat := [0x3f, 0x7, 0x1b, 0x0b, 0x13, 0x2, 0x1, 0]
+def featureWords : List Nat := [0x3f, 0x7, 0x1f, 0x1b, 0x0f, 0x17, 0x2, 0x1, 0]
 
 def garbage : G Nat := do return (← rand64) / 64 * 64
 
@@ -169,7 +169,7 @@ def main (args : List String) : IO Unit := do
       let c ← codeOf p
       size := size + c.size
       made := made + 1
-      for w in [0x3f, 0x7, 0x3f, featureWords.getD (← below 8) 0] do o ← o.add p c (w + (← garbage)) (← randArgs base)
+      for w in [0x3f, 0x7, 0x3f, featureWords.getD (← below 9) 0] do o ← o.add p c (w + (← garbage)) (← randArgs base)
     IO.println s!"random guards: {made} entries, {size} bytes of code; all: {o.cases} cases, {o.run} run, {o.fast} with the fast version"
     return o
   -- status 2 for a refusal, a store before the guard, a run where the guard says no, the other version

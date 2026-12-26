@@ -151,7 +151,7 @@ def main():
                 w, line = p.stderr.decode().split('\n')[:2]
                 print('%-20s word %-3s first %3d, n = %4d: %s' % (name, w, first, n, line))
                 _, calls, _, steps, _, wide = line.split()
-                fast = int(w, 16) & 0x1b == 0x1b
+                fast = int(w, 16) & 0x1f == 0x1f
                 runs = int(w, 16) & 3 == 3
                 # with n = 400 the ordinary code takes the first of the two calls
                 if int(calls) != (1 if n == 400 else 2 + (first > 0)) or (int(wide) > 0) != fast or (int(steps) > 16 * int(calls)) and not runs:

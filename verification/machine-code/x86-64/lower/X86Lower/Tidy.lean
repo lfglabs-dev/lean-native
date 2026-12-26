@@ -133,6 +133,9 @@ theorem rhs_other {r : Rhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v :=
   | lane k i a =>
     have : a ≠ x := fun e => h (by simp [Rhs.uses, e])
     simp [Rhs.eval, upd, this]
+  | count k a =>
+    have : a ≠ x := fun e => h (by simp [Rhs.uses, e])
+    simp [Rhs.eval, upd, this]
   | _ => rfl
 
 theorem vrhs_other {r : VRhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v := upd s.v x y } = r.eval s := by
