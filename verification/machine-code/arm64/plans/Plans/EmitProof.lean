@@ -651,7 +651,7 @@ theorem mapRounds_middle {k : Cut} {m : Stmt} (h : mapRounds g k = some m) (hn :
 /-! ## One word after the other -/
 
 theorem slotCond_right (c : Term 32 .cond) {w : BitVec 64} (hw : w = tag (num w)) : (slotCond c).den w = c.den (num w) := by
-  rw [slotCond, Term.onSlot_den (slot_tag hw), good_shift hw, Term.simp_den, widen_cond (by decide) (by decide)]
+  rw [slotCond, Term.upper_den, Term.onSlot_den (slot_tag hw), good_shift hw, Term.simp_den, widen_cond (by decide) (by decide)]
 
 theorem slotWord_right (g : Term 32 .word) {w : BitVec 64} (hw : w = tag (num w)) : (slotWord g).den w = tag (g.den (num w)) := by
   rw [slotWord, Term.toSlot_den (slot_tag hw), good_shift hw, Term.simp_den, widen_word (by decide) (by decide)]; rfl

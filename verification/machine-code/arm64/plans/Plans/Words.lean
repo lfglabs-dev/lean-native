@@ -85,8 +85,41 @@ theorem Term.held_eval {cs : List Nat} {env : Env} (h : Held cs env) (e : Exp .i
   | and a b ha hb | or a b ha hb => simp only [Term.held, Term.exp, Exp.eval, ha, hb]
   | not a ha => simp only [Term.held, Term.exp, Exp.eval, ha]; rfl
 
+/-- A product of 32 bits compared with a constant: it is computed in the upper half of the word, so that nothing has to be cut off. -/
+def Term.upper : Term 64 .cond → Term 64 .cond
+  | .cmp op (.bin .and (.bin .mul a (.lit k)) (.lit m)) (.lit c) =>
+    if m = 2 ^ 32 - 1 ∧ c < 2 ^ 32 then .cmp op (.bin .mul a (.lit (k * 2 ^ 32 % 2 ^ 64))) (.lit (c * 2 ^ 32))
+    else .cmp op (.bin .and (.bin .mul a (.lit k)) (.lit m)) (.lit c)
+  | .and a b => .and a.upper b.upper
+  | .or a b => .or a.upper b.upper
+  | .not a => .not a.upper
+  | t => t
+
+theorem upper_product (a : BitVec 64) (k : Nat) : (a * BitVec.ofNat 64 (k * 2 ^ 32 % 2 ^ 64)).toNat =
+    (a * BitVec.ofNat 64 k &&& BitVec.ofNat 64 (2 ^ 32 - 1)).toNat * 2 ^ 32 := by
+  rw [BitVec.toNat_and, BitVec.toNat_mul, BitVec.toNat_mul, BitVec.toNat_ofNat, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt (show 2 ^ 32 - 1 < 2 ^ 64 by decide), Nat.and_two_pow_sub_one_eq_mod, Nat.mod_mod, Nat.mul_mod_mod, Nat.mul_mod_mod,
+    ← Nat.mul_assoc]
+  generalize a.toNat * k = y
+  omega
+
+theorem Term.upper_den (x : BitVec 64) (t : Term 64 .cond) : t.upper.den x = t.den x := by
+  fun_induction Term.upper t with
+  | case1 op a k m c h =>
+    obtain ⟨rfl, hc⟩ := h
+    have e := upper_product (a.den x) k
+    have l : (BitVec.ofNat 64 (c * 2 ^ 32)).toNat = (BitVec.ofNat 64 c).toNat * 2 ^ 32 := by
+      rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat]; omega
+    show op.den (a.den x * BitVec.ofNat 64 (k * 2 ^ 32 % 2 ^ 64)) (BitVec.ofNat 64 (c * 2 ^ 32)) =
+      op.den (a.den x * BitVec.ofNat 64 k &&& BitVec.ofNat 64 (2 ^ 32 - 1)) (BitVec.ofNat 64 c)
+    refine Cmp.den_mono op ?_ ?_ <;> rw [e, l] <;> omega
+  | case2 => rfl
+  | case3 a b ha hb | case4 a b ha hb => simp only [Term.den, ha, hb]
+  | case5 a ha => simp only [Term.den, ha]
+  | case6 => rfl
+
 /-- A term for numbers of 32 bits, on the slot. -/
-def slotCond (c : Term 32 .cond) : Term 64 .cond := (c.widen 64 true).simp.onSlot
+def slotCond (c : Term 32 .cond) : Term 64 .cond := (c.widen 64 true).simp.onSlot.upper
 def slotWord (g : Term 32 .word) : Term 64 .word := (g.widen 64 true).simp.toSlot
 
 end Entry
