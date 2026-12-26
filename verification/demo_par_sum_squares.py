@@ -979,7 +979,7 @@ def refused_forms() -> list[tuple[list[str], list[str], str]]:
     for W in (4, 1):
         flag = f"{FLAG}={W}"
         forms += [(on + hybrid, [flag, *extra], f"{' '.join(extra)} at W={W}") for extra in (
-            ["--lto=thin"], ["--opt=-O2", "--opt=-O3"], ["--opt=-Os"], ["--opt=-O4"])]
+            ["--lto=full"], ["--opt=-O2", "--opt=-O3"], ["--opt=-Os"], ["--opt=-O4"])]
         forms += [(on + [f"--backend={b}"], [flag], f"backend {b} at W={W}") for b in ("lnir", "lake-llvm")]
         forms += [(on, [flag], f"no --backend at W={W}"), (hybrid, [flag], f"no --enable-dataflow at W={W}")]
     return forms
@@ -1007,6 +1007,9 @@ def check_accepted_values(ctx: Ctx) -> None:
         check_build_receipt(b, W)
         zero_starts(ctx, b["exe"], MIN_N[W] - 1, "sq", f"W={W}")
         parallel_ok(ctx, b["exe"], MIN_N[W], W)
+    b = ctx.compile("sq", [f"{FLAG}=4", "--lto=thin"])
+    check_build_receipt(b, 4)
+    parallel_ok(ctx, b["exe"], MIN_N[4], 4)
 
 
 def test9_cache_and_options(ctx: Ctx) -> str:

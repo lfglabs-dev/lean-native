@@ -4,7 +4,7 @@
 `LeanNative/Backend/{ParLower,ParLLVMCheck}.lean`, `LeanNative/Driver/{Par,ParHeads,ParRecognise,ParStack}.lean`,
 `LeanNative/Proofs/Par/**`, `LeanNative/Proofs/Replace/**`.
 
-An unchanged Lean sum of squares goes through `build-exe --backend=hybrid --enable-dataflow --lto=off
+An unchanged Lean sum of squares goes through `build-exe --backend=hybrid --enable-dataflow
 --dataflow-workers=W` (W = 2 to 16). Its loop is cut into W chunks. Generated code starts and joins the
 threads itself; no C is written. Below `minN` (65,536 for W up to 4, else 1,048,576) the sequential loop
 runs. Without the option the output does not change.

@@ -236,6 +236,10 @@ def refusal (glibc : Bool) (v : String) : Option String :=
   match LeanNative.Driver.Par.workersOf ["--dataflow-workers=1", "--lto=off", "--opt=-O3", x] .hybrid true false true with
   | .error e => e.endsWith "given twice"
   | .ok _ => false
+#guard ["off", "thin", "full", ""].map (fun x =>
+  match LeanNative.Driver.Par.workersOf ["--dataflow-workers=4", "--lto=" ++ x] .hybrid true false true with
+  | .ok W => W == some 4
+  | .error _ => false) == [true, true, false, false]
 -- coreutils marks a digest whose path contains a backslash or a newline
 run_cmd do
   let dir ← IO.FS.createTempDir

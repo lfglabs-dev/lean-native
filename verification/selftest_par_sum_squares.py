@@ -176,7 +176,7 @@ if w_flags:
     if BUG == "leading-zero": value = value.lstrip("0")
     if len(w_flags) > 1 or not eq or value not in [str(i) for i in range(1, 17)]: die()
     W = int(value)
-    combo = ("--enable-dataflow" not in flags or "--backend=hybrid" not in flags or "--lto=thin" in flags
+    combo = ("--enable-dataflow" not in flags or "--backend=hybrid" not in flags or "--lto=full" in flags
              or len(opts) > 1 or (opts and opts[0] not in ("-O0", "-O1", "-O2", "-O3")))
     if combo and not (BUG == "combo-at-W1" and W == 1): die()
 opt = opts[0] if opts else "-O3"
@@ -380,7 +380,7 @@ def part_d(work: Path, root: Path, driver: Path) -> None:
 
     cache, start, two = "9-cache-and-options", "startup-action", "one-candidate"
     case("leading-zero-accepted", cache, r"value '04' \(rc=0", "leading-zero")
-    case("combination-accepted-at-W1", cache, r"--lto=thin at W=1 \(rc=0", "combo-at-W1")
+    case("combination-accepted-at-W1", cache, r"--lto=full at W=1 \(rc=0", "combo-at-W1")
     case("output-left-on-refusal", cache, r"left \['sq\.lnir\.ll'\]", "output-left")
     case("minN-wrong-for-W5", cache, r"build receipt W=5: .{0,160}'min_n': 65536", "minN-5")
     case("minN-wrong-in-the-W5-binary", cache, r"W=5 n=1048575: 5 thread starts", "minN-5-binary")
