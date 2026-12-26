@@ -1,7 +1,7 @@
 /* cpu LEAF0_EAX LEAF1_ECX LEAF1_EDX LEAF7_EBX XCR0 OFFSET PROGRAM ARGS...: runs PROGRAM, unchanged, with other answers from CPUID and XGETBV
    in the function whose first byte is OFFSET bytes after the ELF entry point, and only there. Prints the RAX of each call of this function
-   to stderr, one in a line. Numbers are hexadecimal. With "OFFSET SIZE" of an image in the variable CPU_IMAGE it also steps through each call of the image
-and prints how many calls and instructions there were, and how many of the instructions begin with 0x62, as all of AVX-512 except its
+   to stderr, one in a line. Numbers are hexadecimal. With "OFFSET SIZE" of an image in the variable CPU_IMAGE it also steps through each
+call of the image and prints how many calls and instructions there were, and how many of the instructions begin with 0x62, as all of AVX-512 except its
 mask instructions do in 64-bit code. */
 #include <elf.h>
 #include <signal.h>
@@ -62,6 +62,12 @@ int main(int argc, char **argv) {
   pid_t t = next_trap(p, p, &s);
   if (!t) { fprintf(stderr, "cpu: the function was not reached\n"); return 125; }
   struct user_regs_struct r;
+  unsigned long image, size, calls = 0, steps = 0, evex = 0;
+  long first = 0;
+  int armed_image = 0;
+  char *trace = getenv("CPU_IMAGE");
+  if (trace && sscanf(trace, "%lx %lx", &image, &size) != 2) trace = 0;
+  if (trace) image += entry_of(p);
   /* any thread may call the function, and two may do so at the same time */
 answer:
   ptrace(PTRACE_POKETEXT, t, at, old);
@@ -94,16 +100,13 @@ answer:
     if (!armed++) ptrace(PTRACE_POKETEXT, t, at, (old & ~0xffL) | 0xcc);
   }
   fprintf(stderr, "%llx\n", r.rax);
-  unsigned long image, size, calls = 0, steps = 0, evex = 0;
-  char *trace = getenv("CPU_IMAGE");
-  if (trace && sscanf(trace, "%lx %lx", &image, &size) == 2) {
-    image += entry_of(p);
-    long first = ptrace(PTRACE_PEEKTEXT, t, image, 0);
-    ptrace(PTRACE_POKETEXT, t, image, (first & ~0xffL) | 0xcc);
-    for (; (t = next_trap(p, t, &s));) {
-      ptrace(PTRACE_POKETEXT, t, image, first);
+  if (trace) {
+    if (!armed_image++) ptrace(PTRACE_POKETEXT, t, image, (first = ptrace(PTRACE_PEEKTEXT, t, image, 0), (first & ~0xffL) | 0xcc));
+    while ((t = next_trap(p, t, &s))) {
       ptrace(PTRACE_GETREGS, t, 0, &r);
+      if (r.rip == at + 1) goto answer;
       if (r.rip != image + 1) { fprintf(stderr, "cpu: stopped elsewhere\n"); return 125; }
+      ptrace(PTRACE_POKETEXT, t, image, first);
       r.rip = image;
       ptrace(PTRACE_SETREGS, t, 0, &r);
       calls++;

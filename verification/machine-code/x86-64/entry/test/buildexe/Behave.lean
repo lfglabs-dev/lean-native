@@ -31,7 +31,7 @@ def show_ (xs : Array UInt32) : IO Unit := do
   (← IO.getStdout).write b
 
 /-- Made at the start of the program, and never freed. -/
-def table : Array UInt32 := make 1003 5 0
+def table : Array UInt32 := make 5003 5 0
 
 unsafe def alone (what : String) (xs : Array UInt32) : IO Unit := do
   let e := isExclusiveUnsafe xs

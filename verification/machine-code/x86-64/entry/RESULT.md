@@ -19,7 +19,7 @@ without it, and a refusal. Status in RDX: 1 is run, 0 is not run, and then nothi
 - `entry_forms`: every instruction of an accepted entry is of a form in `lower/HARDWARE.md`; the stub needs no new form.
 
 ## CPU features
-The entry reads a **word that the program makes before the first call of the entry and then keeps**; it does not run CPUID.
+The entry reads a **word that the caller makes from CPUID and XCR0**; it does not run CPUID.
 - `FeatureWordTrue` is the only hypothesis about features and the operating system: a set bit is true on every core, and the bit of
   AVX-512F also says that OSXSAVE is set and XCR0 has SSE, AVX, opmask, ZMM_Hi256 and Hi16_ZMM.
 - `feature_word_true` (`Entry/Feature.lean`) proves it for a word made by the rule `wordOf` from CPUID leaves 1 and 7 and from XCR0, on
@@ -29,6 +29,8 @@ The entry reads a **word that the program makes before the first call of the ent
 - Why a word: no new instruction form, RBX is not touched by a CPUID, and the cost. **Author's timing**, Ryzen 9 9950X in a KVM
   guest, `test/time.sh`, medians: CPUID 641 ns (it leaves the guest), the word 1744 ns; the filter in its first form, on 4-byte words, with the word at hand 5.9, 11.3, 309 ns for
   0, 16, 1003 elements, and 1727, 1828, 1933 ns if the word is made for each call. On bare metal CPUID is cheaper; not measured.
+  A program of `build-exe` makes the word for each call on 2048 elements or more and gives smaller arrays to the ordinary code, so that no
+  threads share a variable.
 
 ## Assumed
 Those of `installed/RESULT.md` about the loader and the page table; `FeatureWordTrue`; and `Ready`: the arguments in the System V registers,
@@ -53,16 +55,16 @@ A CPU without AVX-512 was not at hand: that version ran on this machine, chosen 
 
 ## The program `x86-entry`
 `lake build x86-entry` makes it. For a function `f : Array UInt32 → Array UInt32` of a compiled module, `Entry/Gate.lean` looks for a proof of
-`f = multiplesOf3`, and `Entry/Accept.lean` gives the proof to the replacement gate of the root package (`acceptEquation`), which decides.
+`f = PlanName.denote p`, for the name `p` of a plan, and `Entry/Accept.lean` gives the proof to the replacement gate of the root package (`acceptEquation`), which decides.
 `Entry/Files.lean` writes the object with the machine code, and looks at the bytes, the calls and the segments of the linked program.
-`program_correct` joins the equation to `multiplesOf3_correct`.
+`plan_correct`: for every `p` and such an `f`, the bytes that `check` accepts for `p.plan` compute `f`.
 The wrapper is the LNIR0 declaration `arrayWrapper` of the root package; `arrayWrapper_ok` says that it returns `f xs`, if the calls it makes do what `Contracts` says.
 `wrapper_on_machine` (`Entry/Joined.lean`) joins the two: the part of `Contracts` about the machine code follows from `multiplesOf3_correct`, if
 each live object of the heap lies in memory as `Holds` says (objects apart, in user memory, no byte mapped twice, an array as the size, the
 capacity and the slots) and calling the entry is running its bytes in the CPU model (`machineCall`). The object's header may be anything that depends on its 8 bytes only.
 `Entry/JoinedWitness.lean`: such a state exists (3, 5, 6, 7, 9 gives 3, 6, 9), and so does a program for which every hypothesis is proved.
 Not proved: what `Contracts` says of the runtime's functions, that the compiled wrapper makes the call as `machineCall` says with
-the heap in memory as `Holds` says, and that the program keeps the feature word and hands it on.
+the heap in memory as `Holds` says, and that the program hands the feature word on.
 
 ## In a program of `build-exe`
 `lean-native build-exe --backend=hybrid` runs `x86-entry` if it is there (`LeanNative/Driver/ImageRoute.lean`), and puts the filter entry into a program with a
@@ -71,7 +73,7 @@ program. Any other function keeps its ordinary code, and the field `image` of th
 **Installed compiler:** `scripts/install_compiler.py PREFIX` copies `lean-native`, `x86-entry`, `Kernel.olean` and `Entry/Spec.olean`. The machine code is
 computed inside `x86-entry`; the digests of the two modules and of `Init` and `Std` are inside the programs since they were compiled. A file that is
 missing or changed gives the ordinary build with the reason in the receipt; `test/buildexe/installed.py` tests this with the checkout hidden.
-Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `tamper.py`, `behaviour.py`, `installed.py`, `time.py`.
+Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `tamper.py`, `attacks.py`, `behaviour.py`, `installed.py`, `time.py`.
 `refuse.sh` runs without and with `--lto=thin --enable-dataflow`; `tamper.py`, `behaviour.py` and `cases.py` take such flags from FLAGS.
 
 ## Later to be shared with `arm64/entry`

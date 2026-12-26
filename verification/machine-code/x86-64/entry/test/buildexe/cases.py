@@ -5,7 +5,7 @@ import json, os, subprocess, sys, tempfile
 FLAGS = os.environ.get('FLAGS', '').split()
 MAIN = '''
 def main : IO Unit := do
-  for n in [0, 1, 15, 16, 17, 1003] do
+  for n in [0, 1, 15, 16, 17, 1003, 2047, 2048, 5003] do
     let xs := (Array.range n).map (fun i => (i * 2654435761 + 1).toUInt32)
     let ys := f xs
     IO.println s!"{xs.size} {ys.size} {ys.foldl (fun h y => h * 31 + y) 7} {xs.foldl (fun h y => h * 31 + y) 7}"

@@ -19,7 +19,7 @@ def main (args : List String) : IO Unit := do
 
 def flip(path):
     data = bytearray(path.read_bytes())
-    data[len(data) // 2] ^= 1
+    data[data.index(b' the ') + 1] ^= 1  # in a comment: the file can still be read
     path.write_bytes(data)
 
 
@@ -50,7 +50,7 @@ def main():
             prefix = tmp / name
             subprocess.run([sys.executable, '-B', ROOT / 'scripts' / 'install_compiler.py', prefix], check=True, stdout=subprocess.DEVNULL)
             change(prefix / file)
-            for source, field, want, args, answer in [('Thirds', 'image', image, '1003', '334 1172841 1003'), ('Divisors', 'kernel', kernel, '28', '56')]:
+            for source, field, want, args, answer in [('Thirds', 'image', image, '5003', '1667 29185836 5003'), ('Divisors', 'kernel', kernel, '28', '56')]:
                 out = tmp / f'{name}-{source}'
                 script = 'mount -t tmpfs none "$1" && ! [ -e "$1/lakefile.lean" ] && shift && cd "$1" && shift && exec "$@"'
                 p = subprocess.run(['unshare', '-rm', 'sh', '-c', script, 'sh', ROOT, tmp, prefix / 'bin' / 'lean-native', 'build-exe',

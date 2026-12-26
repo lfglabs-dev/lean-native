@@ -18,6 +18,8 @@ def s (x : Nat) : Nat := step x + 1
 def by_two (k x : Nat) : Nat := x + k
 def level.{u} : Nat := (fun _ : PUnit.{u + 1} => 2) ⟨⟩
 def two : Nat := 2
+def pick : Nat → Nat → Nat
+  | _ => fun x => x + 2
 abbrev same := s
 inductive T | a
 theorem fact : s 0 = 2 := rfl
@@ -34,6 +36,7 @@ FOREIGN = "is no definition of the caller's modules"
 # name: (lines of Proof, wanted answer, changes: other text of a module, or `homes`, `fn`, `edit`, `forge`)
 CASES = {
     "plain": ("theorem t : f = Home.s := rfl", "ACCEPTED Home.s", {}),
+    "applied": ("theorem t : f = Home.pick Home.two := rfl", "ACCEPTED Home.pick Home.two", {}),
     "abbreviation": ("theorem t : f = Home.same := rfl", "ACCEPTED Home.same", {}),
     "written_with_a_definition": ("def P : Prop := f = Home.s\ntheorem t : P := rfl", "REFUSED SHAPE", {}),
     "a_number": ("theorem t : h = Home.two := rfl", "ACCEPTED Home.two", {"fn": "h"}),
@@ -45,6 +48,9 @@ CASES = {
     # the right side is no constant
     "lambda": ("theorem t : f = fun x => Home.s x := rfl", NAMED, {}),
     "application": ("theorem t : f = Home.by_two 2 := by funext x; rfl", NAMED, {}),
+    "two_arguments": ("theorem t : h = Home.by_two Home.two Home.two := rfl", "is not of the form h = s", {"fn": "h", "Main": "def h : Nat := 4\n"}),
+    "applied_to_own": ("def two := Home.two\ntheorem t : f = Home.pick two := rfl", "depends on two, which no module of the caller defines", {}),
+    "own_applied": ("def pick (_ : Nat) := Home.s\ntheorem t : f = pick Home.two := rfl", "pick " + FOREIGN, {}),
     "literal": ("theorem t : h = 2 := rfl", "is not of the form h = s", {"fn": "h"}),
     "levels": ("theorem t : h = Home.level.{0} := rfl", "is not of the form h = s", {"fn": "h"}),
     "metadata": ("theorem t : f = Home.s := rfl", NAMED, {"forge": "metadata"}),
