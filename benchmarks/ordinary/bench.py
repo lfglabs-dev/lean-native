@@ -318,8 +318,11 @@ def pick(result, rev, config):
 
 
 def compare(before, after, before_rev, after_rev, pairs, threshold=0.02):
-    """Gains and regressions per (before config, after config). Significant: intervals disjoint and
-    at least `threshold` apart. A program is `specialised` if either side replaced its code."""
+    """Gains and regressions per (before config, after config). Within one run the rounds are paired:
+    the change is the median of the per-round ratios and it is significant if its interval excludes 1.
+    Across two runs the two median intervals must be disjoint. Either way the change must be at least
+    `threshold`. A program is `specialised` if either side replaced its code."""
+    one_run = before.get("started") is not None and before.get("started") == after.get("started")
     lines = []
     for bcfg, acfg in pairs:
         b, a = pick(before, before_rev, bcfg), pick(after, after_rev, acfg)
@@ -337,13 +340,20 @@ def compare(before, after, before_rev, after_rev, pairs, threshold=0.02):
                     broken.append(f"{name}: source or size differs, not comparable")
                     continue
                 u, v = x["time"][mode], y["time"][mode]
-                speed = u["median"] / v["median"]
-                sig = (v["hi"] < u["lo"] or v["lo"] > u["hi"]) and abs(speed - 1) >= threshold
+                xs, ys = u.get("samples_ms"), v.get("samples_ms")
+                if one_run and xs and ys and len(xs) == len(ys):
+                    ci = median_ci([i / j for i, j in zip(xs, ys)])
+                    speed, apart = ci["median"], ci["lo"] > 1 or ci["hi"] < 1
+                else:
+                    speed = u["median"] / v["median"]
+                    apart = v["hi"] < u["lo"] or v["lo"] > u["hi"]
+                sig = apart and abs(speed - 1) >= threshold
                 kind = "specialised" if x["route"]["specialised"] or y["route"]["specialised"] else "general"
                 rows.append((name, speed, sig, kind, u["median"], v["median"]))
             if not rows and not broken:
                 continue
-            lines.append(f"## {before_rev}/{bcfg} -> {after_rev}/{acfg}, {mode} core(s), {len(rows)} programs")
+            how = "paired rounds" if one_run else "separate runs"
+            lines.append(f"## {before_rev}/{bcfg} -> {after_rev}/{acfg}, {mode} core(s), {len(rows)} programs, {how}")
             for kind in ("general", "specialised"):
                 sel = [r for r in rows if r[3] == kind]
                 if not sel:
@@ -393,6 +403,11 @@ def cmd_self_test(_):
                    res("b", {"p": t(1.0, False), "q": t(2.0, False), "s": t(1.0, True)}), "a", "b", [("llvm", "llvm")])
     assert "gain p: 2.00x" in text and "REGRESSION q: 0.50x" in text, text
     assert "specialised: geomean speedup 4.000x over 1" in text, text
+    drift = [100, 200, 400, 100, 200, 400, 100, 200, 400, 100, 200]
+    one = lambda rev, k: {"cores": ["one"], "started": "t", "programs": {"p": {
+        "args": [], "source_sha256": "", "targets": {f"{rev}/llvm": {"route": {"specialised": False}, "time": {
+            "one": {**median_ci([x * k for x in drift]), "samples_ms": [x * k for x in drift]}}}}}}}
+    assert "gain p: 1.25x" in compare(one("a", 1.0), one("b", 0.8), "a", "b", [("llvm", "llvm")])
     suite = json.loads((HERE / "suite.json").read_text())["programs"]
     names = [p["name"] for p in suite]
     assert sorted(names) == sorted(f.stem for f in (HERE / "programs").glob("*.lean"))
