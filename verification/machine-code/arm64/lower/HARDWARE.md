@@ -44,33 +44,25 @@ keep `~/hw/forms-*/parts`: it holds the cases, both answers and the report.
 Under qemu: `sh test/run.sh` with `QEMU=path`, and `python3 -I ../difftest/emitted.py path WORKDIR`.
 
 ## Results on hardware
-Run by the native-benchmarks team on a DGX Spark on 25 December 2026, at commit `c8f75ec9` (branch `exp/mc-arm-1`), whose
-`Forms.lean` and `test/Snippets.lean` made the list and the snippets
-([report with logs](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8079412624)):
+Run by the native-benchmarks team on a DGX Spark (Linux 6.14.0-1015-nvidia) on 26 December 2026, with the commands above at commit
+`11d35e7c` of this branch ([report with logs](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8085345393)):
 
-| Core | MIDR | Forms that agree | Cases | Differences |
-|---|---|---|---|---|
-| 19, Cortex-X925 | 0x410fd851 | 188 of 188 | 126471 | 0 |
-| 4, Cortex-A725 | 0x410fd871 | 188 of 188 | 126471 | 0 |
+| Core | MIDR | Forms that agree | Cases of the forms | Whole programs (`run.sh 1 300`) | Differences |
+|---|---|---|---|---|---|
+| 19, Cortex-X925 | 0x410fd851 | 188 of 188 | 126620 | 1536 cases | 0 |
+| 4, Cortex-A725 | 0x410fd871 | 188 of 188 | 126620 | 1536 cases | 0 |
 
-The planted fault was found on both. The table was the same on both cores: `test/forms-spark.tsv`. No other ARM64 processor was tested.
+The planted faults were found on both. The table was the same on both cores: `test/forms-spark.tsv`. No other ARM64 processor was tested.
 
-Both files changed later: for the vector width (merge with `mc/x86-lowering`), and because `form` merged instructions that `emit`
-does not give with ones that it gives, for example loads with an unscaled offset, shifts by the whole lane and moves that read
-the zero register. No emitted instruction was concerned and the list did not change: under qemu, seeds 1 and 2, its words, forms and constants
-are those of the table, and the changed `form` makes the same snippets as before. The changed files did not run on hardware again.
+`Forms.lean` changed after that run: `form` merged instructions that `emit` does not give with ones that it gives, for example loads
+with an unscaled offset, shifts by the whole lane and moves that read the zero register. The list did not change, and the changed file
+makes the same snippets, byte for byte (seed 1 with factor 5, as on the Spark, and seed 2); they agree under qemu too.
 
-The script of that run shared the 256 pairs over the snippets of a form, and snippets that read one register twice lost their share. So the snippets
-of seven forms of 64 bits did not run 94 pairs together, at most 16 of 256 for one form: `ADD`, `MADD`, `UDIV`, `EOR`, `LSL`, `ASR` by a
-register, and `CMP`. For `CMP` only its own snippets lacked pairs: every snippet of a conditional select, and the branch programs, run a `CMP`
-of two registers too, with all 256. For the other six the pairs are missing in the run. The script now shares the pairs correctly
-and fails if one is missing; this version ran under qemu only.
+An earlier run, at `c8f75ec9` with 126471 cases on each core, had no difference either, but lacked 94 pairs of edge values for seven forms.
 
 ## Not covered
 - Branch distances: up to about 500 instructions, not the ends of the encodable range.
 - Other vector lengths than 128 bits: only `test/run.sh` under qemu runs the three SVE instructions with them.
 - The table counts a snippet for every form in its code, also for the comparison before a conditional select.
 - Not every register number with every form; the initial flags are 0; x28 to x30 and SP are not compared.
-- The report from the DGX Spark names neither the seed, nor the factor for random states, nor the version of the Linux kernel. It has no log
-  of `test/run.sh`, so the random programs of that script count as tested under qemu only.
 - `emitted.py` compares single instructions. Timing, memory ordering between threads and self-modifying code are no part of it.
