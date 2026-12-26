@@ -1,0 +1,3533 @@
+{
+ "schema": "ftlc-review.matrix.v1",
+ "revisions": {
+  "FTLC": "2233c5577e30965c7735b2ea15bb3e5c34c0a0a5",
+  "LLVM": "44c7a1af8a68855e531c1a2bd57390e5f4fec796",
+  "GCC": "9fcecad4fc4d91e0fce8a0d560341e51f47c9e6c",
+  "Cranelift": "2984ebe33cde25d67ea118063785fd101690c13b (wasmtime)",
+  "Go": "9affd0ffedd88def8409d99a04ac54a53fec1dc1",
+  "lean-native": "cabc1177cecbc8bb487a6d54aec91248176ed668"
+ },
+ "roots": {
+  "FTLC": "src/ftlc/src/ir",
+  "LLVM": "scratch/up/llvm/llvm/lib",
+  "GCC": "scratch/up/gcc/gcc",
+  "Cranelift": "scratch/up/wasmtime/cranelift",
+  "Go": "scratch/up/go/src/cmd/compile/internal",
+  "lean-native": "src/lean-native"
+ },
+ "rows": [
+  {
+   "id": "V1",
+   "family": "Constant folding and algebraic rules on one word",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "simplify.cpp",
+     "line": 1441,
+     "pattern": "^bool simplify\\(",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/InstCombine/InstructionCombining.cpp",
+     "line": 6303,
+     "pattern": "runOnInstructions|combineInstructionsOverFunction",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "match.pd",
+     "line": 218,
+     "pattern": "^\\(simplify",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/opts/arithmetic.isle",
+     "line": 8,
+     "pattern": "^\\(rule",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssa/_gen/generic.rules",
+     "line": 84,
+     "pattern": "Add64",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/WordPeephole.lean",
+     "line": 43,
+     "pattern": "^def |^private def ",
+     "note": "",
+     "llvm_after_lowering": "yes, for words; it cannot simplify through box, unbox and `Nat` calls"
+    }
+   }
+  },
+  {
+   "id": "V2",
+   "family": "Common subexpressions, value numbering",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "lvn.cpp",
+     "line": 302,
+     "pattern": "local_value_numbering",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/GVN.cpp",
+     "line": 1194,
+     "pattern": "GVNPass::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-sccvn.cc",
+     "line": 9060,
+     "pattern": "^do_rpo_vn",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/egraph/mod.rs",
+     "line": 159,
+     "pattern": "gvn_map",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/cse.go",
+     "line": 21,
+     "pattern": "^func cse",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "unwired",
+     "file": "LeanNative/Transform/CongruenceDag.lean",
+     "line": 26,
+     "pattern": "^def ",
+     "note": "only by `lean-native optimize`",
+     "llvm_after_lowering": "yes for words and loads; not across an opaque runtime call that may write (range bounds are reloaded every turn [run R25])"
+    }
+   }
+  },
+  {
+   "id": "V3",
+   "family": "Partial redundancy elimination",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "none",
+     "search": "partial.?redundan|\\bpre_insert\\b",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/GVN.cpp",
+     "line": 452,
+     "pattern": "performScalarPRE",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-pre.cc",
+     "line": 3596,
+     "pattern": "^do_pre|pass_pre::execute",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "partial.?redundan",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "partial.?redundan",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "partial.?redundan|PartialRedund",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for words"
+    }
+   }
+  },
+  {
+   "id": "V4",
+   "family": "Reassociation of sums and products",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "reassoc.cpp",
+     "line": 136,
+     "pattern": "^bool reassociate_loop_chains",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/Reassociate.cpp",
+     "line": 2733,
+     "pattern": "ReassociatePass::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-reassoc.cc",
+     "line": 7089,
+     "pattern": "^reassociate_bb|reassociate_bb \\(",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "codegen/src/opts/arithmetic.isle",
+     "line": 307,
+     "pattern": "iadd ty \\(iadd|reassociate|Reassoc",
+     "note": "rules for constants"
+    },
+    "Go": {
+     "status": "partial",
+     "file": "ssa/_gen/generic.rules",
+     "line": 1252,
+     "pattern": "[Rr]eassociat",
+     "note": "rules for constants"
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/WordPeephole.lean",
+     "line": 11,
+     "pattern": "c1|addConst|assoc",
+     "note": "`(x+c1)+c2` and masks only",
+     "llvm_after_lowering": "yes for words"
+    }
+   }
+  },
+  {
+   "id": "V5",
+   "family": "Known bits and demanded bits",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "simplify.cpp",
+     "line": 803,
+     "pattern": "known_zero_bits",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/InstCombine/InstCombineSimplifyDemanded.cpp",
+     "line": 124,
+     "pattern": "SimplifyDemandedUseBits",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-ccp.cc",
+     "line": 1496,
+     "pattern": "^bit_value_binop",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "known_?bits|demanded",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/isa/aarch64/lower.isle",
+      "codegen/src/isa/x64/lower.isle",
+      "codegen/src/machinst/lower.rs"
+     ],
+     "note": "hits use the word for wanted flags"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssa/known_bits.go",
+     "line": 16,
+     "pattern": "^func",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "unwired",
+     "file": "LeanNative/Analysis/AiPcc.lean",
+     "line": 6,
+     "pattern": "[Tt]num",
+     "note": "no pass uses the result",
+     "llvm_after_lowering": "yes for words, not for `Nat` values behind a tag"
+    }
+   }
+  },
+  {
+   "id": "V6",
+   "family": "Interval ranges that remove tests",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "ranges.cpp",
+     "line": 100,
+     "pattern": "^bool fold_ranged_checks",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/CorrelatedValuePropagation.cpp",
+     "line": 125,
+     "pattern": "processICmp",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-vrp.cc",
+     "line": 1097,
+     "pattern": "^execute_ranger_vrp",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "value_range|range_analysis|interval",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/ir/instructions.rs",
+      "codegen/src/isa/aarch64/inst/imms.rs"
+     ],
+     "note": "hits are sets of types, bit patterns of immediates and a comment in lowering, not a range analysis"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/prove.go",
+     "line": 1231,
+     "pattern": "^func prove\\(",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "unwired",
+     "file": "LeanNative/Analysis/AiPccJoin.lean",
+     "line": 42,
+     "pattern": "^def ",
+     "note": "not imported by the driver",
+     "llvm_after_lowering": "yes for words; the test `i < a.size` stays when the bound was read before an opaque call [run R25]"
+    }
+   }
+  },
+  {
+   "id": "V7",
+   "family": "Order facts between two values (a<b, b<c)",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "jumpthread.cpp",
+     "line": 143,
+     "pattern": "decided_on_edge",
+     "note": "sets of less, equal, greater"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/ConstraintElimination.cpp",
+     "line": 2765,
+     "pattern": "eliminateConstraints",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "value-relation.cc",
+     "line": 133,
+     "pattern": "^relation_intersect",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "transitiv",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/inst_predicates.rs",
+      "codegen/src/isa/x64/inst.isle",
+      "codegen/src/machinst/lower.rs",
+      "codegen/src/safepoints.rs"
+     ],
+     "note": "hits are about unique uses and predecessors, no order facts"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssa/poset.go",
+     "line": 921,
+     "pattern": "^func \\(po \\*Poset\\) SetOrder",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "poset|orderSet|ConstraintElim",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "in part: clang 23 kept `b < a` after `not a < b` and `a != b` [run R26]"
+    }
+   }
+  },
+  {
+   "id": "V8",
+   "family": "Division by a constant",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "simplify.cpp",
+     "line": 12,
+     "pattern": "magic",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "CodeGen/SelectionDAG/TargetLowering.cpp",
+     "line": 7297,
+     "pattern": "TargetLowering::BuildUDIV",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "expmed.cc",
+     "line": 3991,
+     "pattern": "^choose_multiplier",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/opts/div_const.rs",
+     "line": 87,
+     "pattern": "pub fn magic_u64",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssa/magic.go",
+     "line": 282,
+     "pattern": "^func Umagic",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/WordPeephole.lean",
+     "line": 131,
+     "pattern": "[uU]div|shr",
+     "note": "powers of two only",
+     "llvm_after_lowering": "yes"
+    }
+   }
+  },
+  {
+   "id": "V9",
+   "family": "Division by a loop constant through a reciprocal",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "constants.cpp",
+     "line": 492,
+     "pattern": "reciprocal_invariant_divisions",
+     "note": "32 bits"
+    },
+    "LLVM": {
+     "status": "none",
+     "search": "reciprocal.*(invariant|loop)|(invariant|loop).*reciprocal",
+     "where": [
+      "Transforms",
+      "Analysis",
+      "CodeGen"
+     ],
+     "hits": [
+      "Transforms/Scalar/LICM.cpp"
+     ],
+     "note": "hits are for floating point"
+    },
+    "GCC": {
+     "status": "partial",
+     "file": "tree-ssa-math-opts.cc",
+     "line": 756,
+     "pattern": "^execute_cse_reciprocals_1",
+     "note": "floating point only"
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "reciprocal",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/isa/x64/inst.isle"
+     ],
+     "note": "hits are floating point estimate instructions"
+    },
+    "Go": {
+     "status": "none",
+     "search": "reciprocal",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [
+      "ssa/_gen/generic.rules",
+      "ssa/_gen/simdAMD64.rules",
+      "ssa/_gen/simdAMD64genericOps_gen.go",
+      "ssa/rewrite/amd64/rewriteAMD64.go",
+      "ssa/rewrite/generic/generic_helpers.go",
+      "ssa/rewrite/generic/rewritegeneric.go",
+      "ssa/ssaop/opGen.go"
+     ],
+     "note": "hits are the constant-divisor rules"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "reciprocal|invariantDiv",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "no: the division stays in the loop [run R27]"
+    }
+   }
+  },
+  {
+   "id": "V10",
+   "family": "Remainder tests by multiplication (x % c == 0)",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "simplify.cpp",
+     "line": 1547,
+     "pattern": "inv \\*= 2 - d",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "CodeGen/SelectionDAG/TargetLowering.cpp",
+     "line": 7610,
+     "pattern": "TargetLowering::prepareUREMEqFold",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "match.pd",
+     "line": 8736,
+     "pattern": "mod_inv|wi::mod_inv",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "mod_inv|modular inverse|divisib",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssa/_gen/divisible.rules",
+     "line": 5,
+     "pattern": "Divis|divisible",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "modInv|divisib",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes"
+    }
+   }
+  },
+  {
+   "id": "V11",
+   "family": "Narrowing and widening of integer arithmetic",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "extend.cpp",
+     "line": 581,
+     "pattern": "narrow_low_half_arith",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/AggressiveInstCombine/TruncInstCombine.cpp",
+     "line": 580,
+     "pattern": "TruncInstCombine::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "match.pd",
+     "line": 3296,
+     "pattern": "^/\\* Narrow integer multiplication",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "codegen/src/opts/extends.isle",
+     "line": 2,
+     "pattern": "^\\(rule",
+     "note": "rules"
+    },
+    "Go": {
+     "status": "partial",
+     "file": "ssa/_gen/generic.rules",
+     "line": 46,
+     "pattern": "Trunc64to32 \\(",
+     "note": "rules"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "narrowArith|truncCombine",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for words"
+    }
+   }
+  },
+  {
+   "id": "V12",
+   "family": "Byte swap and permutation, joined byte loads",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "simplify.cpp",
+     "line": 433,
+     "pattern": "match_bswap",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/InstCombine/InstCombineAndOrXor.cpp",
+     "line": 3009,
+     "pattern": "matchBSwapOrBitReverse",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "gimple-ssa-store-merging.cc",
+     "line": 1193,
+     "pattern": "bswap_replace",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "codegen/src/opts/bitops.isle",
+     "line": 142,
+     "pattern": "bswap",
+     "note": "rules"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/memcombine.go",
+     "line": 22,
+     "pattern": "^func memcombine",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "bswap|byteSwap",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes if the bytes are read as plain loads; the panic branch of `b[i]!` hides the group"
+    }
+   }
+  },
+  {
+   "id": "V13",
+   "family": "Magic tables and small functions as tables",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "constants.cpp",
+     "line": 1794,
+     "pattern": "form_value_tables",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "partial",
+     "file": "Transforms/Utils/SimplifyCFG.cpp",
+     "line": 6795,
+     "pattern": "class SwitchLookupTable|SwitchReplacement",
+     "note": "from a switch"
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-switch-conversion.cc",
+     "line": 1081,
+     "pattern": "switch_conversion::build_arrays",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "lookup_table|switch.*table.*constant",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "walk/switch.go",
+     "line": 378,
+     "pattern": "^func .*tryLookupTable",
+     "note": "from a switch"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "lookupTable|valueTable|byteTable",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Driver"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "no for 12 compares on a byte: the tests stay [run R28]"
+    }
+   }
+  },
+  {
+   "id": "V14",
+   "family": "Floating point rules under exactness",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "narrow.cpp",
+     "line": 11,
+     "pattern": "exact_in_double",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/InstCombine/InstCombineAddSub.cpp",
+     "line": 2143,
+     "pattern": "visitFAdd",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "match.pd",
+     "line": 231,
+     "pattern": "&& ?!HONOR_SNANS",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "codegen/src/opts/arithmetic.isle",
+     "line": 197,
+     "pattern": "^\\(rule \\(simplify \\(fneg",
+     "note": "few rules; constants in `opts/cprop.isle`"
+    },
+    "Go": {
+     "status": "partial",
+     "file": "ssa/_gen/generic.rules",
+     "line": 142,
+     "pattern": "Add64F",
+     "note": "constants"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "floatFold|f64\\.add.*rewrite",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes, without fast-math"
+    }
+   }
+  },
+  {
+   "id": "C1",
+   "family": "Jump threading: a test decided on an edge",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "jumpthread.cpp",
+     "line": 508,
+     "pattern": "thread_decided_branches",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/JumpThreading.cpp",
+     "line": 265,
+     "pattern": "JumpThreadingPass::runImpl",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-threadbackward.cc",
+     "line": 191,
+     "pattern": "back_threader::",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "jump.?thread",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/inline.rs"
+     ],
+     "note": "hits: a comment at inline.rs:1206 says there is none"
+    },
+    "Go": {
+     "status": "partial",
+     "file": "ssacompile/shortcircuit.go",
+     "line": 17,
+     "pattern": "^func shortcircuit",
+     "note": "boolean phi only"
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/InlineCases.lean",
+     "line": 5,
+     "pattern": "[Kk]nown|case",
+     "note": "case of a known constructor or literal",
+     "llvm_after_lowering": "yes for words; not for a tag of an object after a call"
+    }
+   }
+  },
+  {
+   "id": "C2",
+   "family": "Dominating test removes a later test",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "branches.cpp",
+     "line": 336,
+     "pattern": "fold_dominated_branches",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Utils/SimplifyCFG.cpp",
+     "line": 8751,
+     "pattern": "isImpliedByDomCondition",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-dom.cc",
+     "line": 116,
+     "pattern": "record_equivalences_from",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "codegen/src/egraph/mod.rs",
+     "line": 43,
+     "pattern": "domtree",
+     "note": "values only, not conditions"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/prove.go",
+     "line": 1854,
+     "pattern": "^func addBranchRestrictions",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "dominatedTest|impliedCondition",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for words"
+    }
+   }
+  },
+  {
+   "id": "C3",
+   "family": "If-conversion to select",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "ifconvert.cpp",
+     "line": 299,
+     "pattern": "if_convert",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Utils/SimplifyCFG.cpp",
+     "line": 307,
+     "pattern": "foldTwoEntryPHINode|FoldTwoEntryPHINode|speculativelyExecuteBB",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ifcvt.cc",
+     "line": 5038,
+     "pattern": "^noce_process_if_block",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "if.?conver",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/branchelim.go",
+     "line": 27,
+     "pattern": "^func branchelim",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "ifConvert|ifConversion",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for words"
+    }
+   }
+  },
+  {
+   "id": "C4",
+   "family": "Chains of equality tests to mask or range",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "condchain.cpp",
+     "line": 68,
+     "pattern": "merge_equality_chains",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Utils/SimplifyCFG.cpp",
+     "line": 311,
+     "pattern": "simplifyBranchOnICmpChain|ConstantComparesGatherer",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-reassoc.cc",
+     "line": 2501,
+     "pattern": "optimize_range_tests",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "range_test|equality.chain",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "partial",
+     "file": "ssacompile/fuse_comparisons.go",
+     "line": 16,
+     "pattern": "^func fuseIntInRange|^func fuse",
+     "note": "neighbouring tests"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "equalityChain|rangeTest",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes; five vowels become one mask and three compares [run R26]"
+    }
+   }
+  },
+  {
+   "id": "C5",
+   "family": "Switch formation and lowering",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "switch.cpp",
+     "line": 324,
+     "pattern": "SwitchFormer",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "CodeGen/SwitchLoweringUtils.cpp",
+     "line": 64,
+     "pattern": "findJumpTables",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-switch-conversion.cc",
+     "line": 1546,
+     "pattern": "jump_table_cluster::",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/isa/x64/lower.isle",
+     "line": 4221,
+     "pattern": "br_table",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "walk/switch.go",
+     "line": 301,
+     "pattern": "^func .*tryJumpTable",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "switch i(8|32|64)|\\.switch",
+     "where": [
+      "LeanNative/Backend"
+     ],
+     "hits": [
+      "LeanNative/Backend/LLVMAst/Eval.lean",
+      "LeanNative/Backend/LLVMAst/PP.lean",
+      "LeanNative/Backend/LLVMAst/Parse.lean",
+      "LeanNative/Backend/ParLLVMCheck.lean"
+     ],
+     "note": "hits are the syntax, its printer, parser and checks; the lowering never writes it",
+     "llvm_after_lowering": "yes: it forms the switch from our `icmp` chain"
+    }
+   }
+  },
+  {
+   "id": "C6",
+   "family": "Joining equal arms and duplicate phis, tail merging",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "lvn.cpp",
+     "line": 1142,
+     "pattern": "merge_duplicate_phis",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Utils/SimplifyCFG.cpp",
+     "line": 228,
+     "pattern": "hoistCommonCodeFromSuccessors|sinkCommonCode|SinkCommonCode",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-tail-merge.cc",
+     "line": 1819,
+     "pattern": "^tail_merge_optimize",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "codegen/src/remove_constant_phis.rs",
+     "line": 222,
+     "pattern": "^pub fn",
+     "note": "constant phis"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/copyelim.go",
+     "line": 105,
+     "pattern": "^func phielim",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "tailMerge|mergeArms",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for words"
+    }
+   }
+  },
+  {
+   "id": "C7",
+   "family": "Splitting hot from cold code, block order",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "ifconvert.cpp",
+     "line": 113,
+     "pattern": "RareChains",
+     "note": "inside the function"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/HotColdSplitting.cpp",
+     "line": 754,
+     "pattern": "HotColdSplitting::run",
+     "note": "off by default (`Passes/PassesOptions.td:87`)"
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "bb-reorder.cc",
+     "line": 2345,
+     "pattern": "^reorder_basic_blocks",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "codegen/src/machinst/blockorder.rs",
+     "line": 271,
+     "pattern": "is_effectively_cold",
+     "note": "cold blocks last"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/likelyadjust.go",
+     "line": 38,
+     "pattern": "^func likelyadjust",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "branch_weights|unnamed_addr.*cold|hotCold",
+     "where": [
+      "LeanNative/Backend",
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "in part: the shims carry `__builtin_expect`, our own branches carry nothing"
+    }
+   }
+  },
+  {
+   "id": "C8",
+   "family": "Never-returning calls",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "jumpthread.cpp",
+     "line": 36,
+     "pattern": "infer_noreturn",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/FunctionAttrs.cpp",
+     "line": 1983,
+     "pattern": "inferAttrsFromFunctionBodies|NoReturn",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ipa-pure-const.cc",
+     "line": 277,
+     "pattern": "warn_function_noreturn|set_noreturn",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "noreturn|no_return",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "noreturn",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "noreturn",
+     "where": [
+      "LeanNative/Backend",
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "a Lean panic returns a value, so the rule applies to `unreachable` and process exit only"
+    }
+   }
+  },
+  {
+   "id": "L1",
+   "family": "Tail recursion to a loop",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "tailrec.cpp",
+     "line": 134,
+     "pattern": "eliminate_tail_recursion",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/TailRecursionElimination.cpp",
+     "line": 855,
+     "pattern": "TailRecursionEliminator::eliminateCall",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-tailcall.cc",
+     "line": 2010,
+     "pattern": "^tree_optimize_tail_calls_1",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "codegen/src/isa/x64/lower.isle",
+     "line": 4119,
+     "pattern": "return_call",
+     "note": "explicit tail calls"
+    },
+    "Go": {
+     "status": "none",
+     "search": "tail.?call|tail.?recurs",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [
+      "ssa/_gen/386.rules",
+      "ssa/_gen/386Ops.go",
+      "ssa/_gen/AMD64.rules",
+      "ssa/_gen/AMD64Ops.go",
+      "ssa/_gen/ARM.rules",
+      "ssa/_gen/ARM64.rules",
+      "ssa/_gen/ARM64Ops.go",
+      "ssa/_gen/ARMOps.go",
+      "ssa/_gen/LOONG64.rules",
+      "ssa/_gen/LOONG64Ops.go",
+      "ssa/_gen/MIPS.rules",
+      "ssa/_gen/MIPS64.rules",
+      "ssa/_gen/MIPS64Ops.go",
+      "ssa/_gen/MIPSOps.go",
+      "ssa/_gen/PPC64.rules",
+      "ssa/_gen/PPC64Ops.go",
+      "ssa/_gen/RISCV64.rules",
+      "ssa/_gen/RISCV64Ops.go",
+      "ssa/_gen/S390X.rules",
+      "ssa/_gen/S390XOps.go",
+      "ssa/_gen/Wasm.rules",
+      "ssa/_gen/WasmOps.go",
+      "ssa/_gen/genericOps.go",
+      "ssa/_gen/main.go",
+      "ssa/rewrite/amd64/rewriteAMD64.go",
+      "ssa/rewrite/arm/rewriteARM.go",
+      "ssa/rewrite/arm64/rewriteARM64.go",
+      "ssa/rewrite/i386/rewrite386.go",
+      "ssa/rewrite/loong64/rewriteLOONG64.go",
+      "ssa/rewrite/mips/rewriteMIPS.go",
+      "ssa/rewrite/mips64/rewriteMIPS64.go",
+      "ssa/rewrite/ppc64/rewritePPC64.go",
+      "ssa/rewrite/riscv64/rewriteRISCV64.go",
+      "ssa/rewrite/s390x/rewriteS390X.go",
+      "ssa/rewrite/wasm/rewriteWasm.go",
+      "ssa/ssaop/op.go",
+      "ssa/ssaop/opGen.go",
+      "ssacompile/expand_calls.go",
+      "ssacompile/regalloc.go"
+     ],
+     "note": "hits are wrappers that jump to a method"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "musttail|tail call",
+     "where": [
+      "LeanNative/Backend"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for a self call in tail position (all loops of R25 became loops)"
+    }
+   }
+  },
+  {
+   "id": "L2",
+   "family": "Recursion made iterative with an accumulator (x + f rest)",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "tailrec.cpp",
+     "line": 164,
+     "pattern": "accum|Add",
+     "note": "`+` only [run R12, out/2]"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/TailRecursionElimination.cpp",
+     "line": 518,
+     "pattern": "AccumulatorRecursionInstr",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-tailcall.cc",
+     "line": 86,
+     "pattern": "m_acc|a_acc",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "accumulator.*recurs|recurs.*accumulator",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "accumulator.*recurs|recurs.*accumulator",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "accumulatorIntro|monoidAccum",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "no: the element is loaded after the call, or a release follows it [run R29]"
+    }
+   }
+  },
+  {
+   "id": "L3",
+   "family": "Loop invariant code motion",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "licm.cpp",
+     "line": 338,
+     "pattern": "hoist_loop_invariants",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LICM.cpp",
+     "line": 438,
+     "pattern": "hoistRegion",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-loop-im.cc",
+     "line": 3702,
+     "pattern": "^loop_invariant_motion_in_fun|^tree_ssa_lim",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/egraph/elaborate.rs",
+     "line": 55,
+     "pattern": "LICM|licm|hoist",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/licm.go",
+     "line": 42,
+     "pattern": "^func licm",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "loopInvariant|hoistInv",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for words; a load is not moved past an opaque runtime call"
+    }
+   }
+  },
+  {
+   "id": "L4",
+   "family": "Counting loops in closed form",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "constants.cpp",
+     "line": 1215,
+     "pattern": "fold_counting_loops",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/IndVarSimplify.cpp",
+     "line": 2069,
+     "pattern": "rewriteLoopExitValues",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-scalar-evolution.cc",
+     "line": 4050,
+     "pattern": "^final_value_replacement_loop",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "scalar.?evolution|trip.?count",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "scalar.?evolution|closed.?form",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [
+      "ssacompile/wasmstructure_test.go"
+     ],
+     "note": "hits are one test that says \"unclosed forms\""
+    },
+    "lean-native": {
+     "status": "unwired",
+     "file": "LeanNative/Dataflow/Recurrence.lean",
+     "line": 23,
+     "pattern": "^(theorem|def|structure)",
+     "note": "theory of linear recurrences only",
+     "llvm_after_lowering": "only if the counter is a word: `acc + k` 20 ns, `acc + 3` 5.9 ms for 20 million turns [run R30]"
+    }
+   }
+  },
+  {
+   "id": "L5",
+   "family": "Running constant loops at compile time",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "constants.cpp",
+     "line": 1121,
+     "pattern": "evaluate_constant_loops",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Analysis/ScalarEvolution.cpp",
+     "line": 9176,
+     "pattern": "computeExitCountExhaustively",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-loop-ivcanon.cc",
+     "line": 170,
+     "pattern": "constant_after_peeling|loop_niter_by_eval",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "unroll|trip.?count",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/egraph/elaborate.rs",
+      "codegen/src/isa/aarch64/abi.rs",
+      "codegen/src/isa/riscv64/abi.rs",
+      "codegen/src/isa/s390x/abi.rs",
+      "codegen/src/isa/x64/abi.rs"
+     ],
+     "note": "hits are stack probes and an elaboration stack"
+    },
+    "Go": {
+     "status": "none",
+     "search": "constant.?loop|evaluat.*loop",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "evalLoop|constantLoop",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for words; stock Lean also lifts closed terms and runs them once at start"
+    }
+   }
+  },
+  {
+   "id": "L6",
+   "family": "Removing loops without a result",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "constants.cpp",
+     "line": 1091,
+     "pattern": "remove_empty_counted_loops",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LoopDeletion.cpp",
+     "line": 405,
+     "pattern": "deleteLoopIfDead",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-dce.cc",
+     "line": 565,
+     "pattern": "finite_loop_p|mark_control_dependent",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "dead.?loop|loop.?delet",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "dead.?loop|loop.?delet|empty loop",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [
+      "ssacompile/deadcode_test.go"
+     ],
+     "note": "hits are a test of loops that cannot be reached"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "deadLoop|removeLoop",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "only when it can count the turns; our text rightly has no `mustprogress`"
+    }
+   }
+  },
+  {
+   "id": "L7",
+   "family": "Bit loops to one instruction (popcount, clz)",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "bitloop.cpp",
+     "line": 152,
+     "pattern": "^bool recognize_bit_loops",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LoopIdiomRecognize.cpp",
+     "line": 212,
+     "pattern": "recognizePopcount",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-loop-niter.cc",
+     "line": 2092,
+     "pattern": "number_of_iterations_popcount",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "popcnt.*loop|loop.*popcnt",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "popcount.*loop|loop.*popcount",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "popcountLoop|bitLoop",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "only on word loops"
+    }
+   }
+  },
+  {
+   "id": "L8",
+   "family": "CRC loops to a table or instruction",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "none",
+     "search": "crc",
+     "where": [
+      "."
+     ],
+     "hits": [
+      "./ir.h"
+     ],
+     "note": "hits are target instructions in ir.h"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LoopIdiomRecognize.cpp",
+     "line": 202,
+     "pattern": "optimizeCRCLoop",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "gimple-crc-optimization.cc",
+     "line": 40,
+     "pattern": "crc_optimization",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "crc",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "crc",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [
+      "ssacompile/compile.go"
+     ],
+     "note": "hits are intrinsic instructions and a checksum that seeds a compiler self-check"
+    },
+    "lean-native": {
+     "status": "branch",
+     "file": "refs/pr/386:LeanNative/Rewrite/CrcFold.lean",
+     "line": 12,
+     "pattern": "^(theorem|def|structure|namespace)",
+     "note": "with `Rewrite/Crc.lean`",
+     "llvm_after_lowering": "word loops only"
+    }
+   }
+  },
+  {
+   "id": "L9",
+   "family": "Unrolling",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "unroll.cpp",
+     "line": 1949,
+     "pattern": "^int unroll_loops",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LoopUnrollPass.cpp",
+     "line": 1112,
+     "pattern": "tryToUnrollLoop",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-loop-ivcanon.cc",
+     "line": 747,
+     "pattern": "^try_unroll_loop_completely",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "unroll",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/egraph/elaborate.rs",
+      "codegen/src/isa/aarch64/abi.rs",
+      "codegen/src/isa/riscv64/abi.rs",
+      "codegen/src/isa/s390x/abi.rs",
+      "codegen/src/isa/x64/abi.rs"
+     ],
+     "note": "hits are stack probes and an elaboration stack"
+    },
+    "Go": {
+     "status": "none",
+     "search": "unroll",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [
+      "ssa/_gen/RISCV64.rules",
+      "ssa/_gen/RISCV64Ops.go",
+      "ssa/rewrite.go",
+      "ssacompile/loopbce.go"
+     ],
+     "note": "hits are comments (loops already unrolled in the source)"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "unrollLoop",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for word loops"
+    }
+   }
+  },
+  {
+   "id": "L10",
+   "family": "Unroll and jam, interchange, fusion, distribution",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "unroll_jam.cpp",
+     "line": 363,
+     "pattern": "^bool unroll_and_jam",
+     "note": "jam only"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LoopInterchange.cpp",
+     "line": 2755,
+     "pattern": "LoopInterchangePass::run",
+     "note": "interchange and fusion run only if the tuning options ask (`Passes/PassBuilderPipelines.cpp:1535,1543`); the default value was not in the fetched files; unroll and jam is off (`PassesOptions.td:81`)"
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "gimple-loop-interchange.cc",
+     "line": 1748,
+     "pattern": "pass_linterchange",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "unroll|interchange",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/egraph/elaborate.rs",
+      "codegen/src/isa/aarch64/abi.rs",
+      "codegen/src/isa/riscv64/abi.rs",
+      "codegen/src/isa/s390x/abi.rs",
+      "codegen/src/isa/x64/abi.rs"
+     ],
+     "note": "hits are stack probes and an elaboration stack"
+    },
+    "Go": {
+     "status": "none",
+     "search": "interchange|loop fusion",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [
+      "ssa/value.go"
+     ],
+     "note": "hits are the word interchangeably"
+    },
+    "lean-native": {
+     "status": "flag",
+     "file": "LeanNative/Dataflow/StreamFuse.lean",
+     "line": 10,
+     "pattern": "^(def|theorem)",
+     "note": "`--enable-dataflow`; matching of plain programs not measured",
+     "llvm_after_lowering": "no in most cases: array reads with panic branches and boxed counters"
+    }
+   }
+  },
+  {
+   "id": "L11",
+   "family": "Loop unswitching",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "unswitch.cpp",
+     "line": 304,
+     "pattern": "^bool unswitch_loops",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/SimpleLoopUnswitch.cpp",
+     "line": 3394,
+     "pattern": "unswitchLoop",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-loop-unswitch.cc",
+     "line": 976,
+     "pattern": "^tree_unswitch_single_loop",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "unswitch",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "unswitch",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "unswitch",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes: it split the loop on `d == 0` by itself [run R25]"
+    }
+   }
+  },
+  {
+   "id": "L12",
+   "family": "Splitting a loop at an index, removing range checks inside",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "partial",
+     "file": "ranges.cpp",
+     "line": 281,
+     "pattern": "^bool fold_loop_bound_compares",
+     "note": "folds only, no split"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/InductiveRangeCheckElimination.cpp",
+     "line": 954,
+     "pattern": "InductiveRangeCheckElimination::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-loop-split.cc",
+     "line": 566,
+     "pattern": "^split_loop",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "range.?check|bounds.?check.*elim",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/isa/aarch64/inst/mod.rs",
+      "codegen/src/isa/pulley_shared/inst/mod.rs",
+      "codegen/src/isa/s390x/inst/mod.rs",
+      "codegen/src/isa/x64/inst/mod.rs",
+      "codegen/src/opts/icmp.isle"
+     ],
+     "note": "hits are one compare rule and label distances"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/loopbce.go",
+     "line": 122,
+     "pattern": "^func findIndVar",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "branch",
+     "file": "refs/pr/414:LeanNative/Transform/SafeLoops.lean",
+     "line": 18,
+     "pattern": "^(theorem|def|structure|namespace)",
+     "note": "",
+     "llvm_after_lowering": "no while the counter is a tagged `Nat` [run R25]"
+    }
+   }
+  },
+  {
+   "id": "L13",
+   "family": "Strength reduction of index products",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "unroll.cpp",
+     "line": 1484,
+     "pattern": "^bool reduce_counter_products",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LoopStrengthReduce.cpp",
+     "line": 7218,
+     "pattern": "ReduceLoopStrength",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-loop-ivopts.cc",
+     "line": 1088,
+     "pattern": "^tree_ssa_iv_optimize",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "strength.?reduc.*loop|induction",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "strength.?reduc.*loop",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "strengthReduc",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for word loops"
+    }
+   }
+  },
+  {
+   "id": "L14",
+   "family": "Word counter in place of a wider or checked counter",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "widen.cpp",
+     "line": 463,
+     "pattern": "^bool widen_counted_extensions",
+     "note": "32 to 64 bits"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Utils/SimplifyIndVar.cpp",
+     "line": 1092,
+     "pattern": "WidenIV",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-loop-ivopts.cc",
+     "line": 3348,
+     "pattern": "add_iv_candidate",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "induction",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "widen.*induction|induction.*widen",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/NatCountdownSpec.lean",
+     "line": 57,
+     "pattern": "^def candidate",
+     "note": "one shape: `Nat` counting down, one `UInt64`, predecessor converted",
+     "llvm_after_lowering": "no: the big-number path joins the counter again each turn [run R25, R30]"
+    }
+   }
+  },
+  {
+   "id": "L15",
+   "family": "Prefetching",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "ifconvert.cpp",
+     "line": 865,
+     "pattern": "prefetch_tree_descents",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LoopDataPrefetch.cpp",
+     "line": 195,
+     "pattern": "LoopDataPrefetch::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-loop-prefetch.cc",
+     "line": 1898,
+     "pattern": "loop_prefetch_arrays",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "prefetch",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "prefetch",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [
+      "ssa/_gen/AMD64.rules",
+      "ssa/_gen/AMD64Ops.go",
+      "ssa/_gen/ARM64.rules",
+      "ssa/_gen/ARM64Ops.go",
+      "ssa/_gen/LOONG64.rules",
+      "ssa/_gen/LOONG64Ops.go",
+      "ssa/_gen/PPC64.rules",
+      "ssa/_gen/PPC64Ops.go",
+      "ssa/_gen/genericOps.go",
+      "ssa/rewrite/amd64/rewriteAMD64.go",
+      "ssa/rewrite/arm64/rewriteARM64.go",
+      "ssa/rewrite/loong64/rewriteLOONG64.go",
+      "ssa/rewrite/ppc64/rewritePPC64.go",
+      "ssa/ssaop/opGen.go"
+     ],
+     "note": "hits are the intrinsic"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "prefetch",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "no on x86-64 by default"
+    }
+   }
+  },
+  {
+   "id": "L16",
+   "family": "Loop vectorisation",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "vectorize.cpp",
+     "line": 5034,
+     "pattern": "^bool vectorize_loops",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Vectorize/LoopVectorize.cpp",
+     "line": 7385,
+     "pattern": "processLoop",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-vect-loop.cc",
+     "line": 1612,
+     "pattern": "^vect_analyze_loop",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "vectori[sz]",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/machinst/valueregs.rs",
+      "codegen/src/nan_canonicalization.rs"
+     ],
+     "note": "hits are NaN handling and a comment"
+    },
+    "Go": {
+     "status": "none",
+     "search": "auto.?vectori[sz]",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "unwired",
+     "file": "LeanNative/Backend/SimdChoose.lean",
+     "line": 17,
+     "pattern": "^def ",
+     "note": "used by no pass",
+     "llvm_after_lowering": "only for word loops without calls: summing 20 MB takes 13.5 ms by `for i in [0:n]`, 2.0 ms by a word loop [run R31]"
+    }
+   }
+  },
+  {
+   "id": "L17",
+   "family": "Straight-line (SLP) vectorisation",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "slp.cpp",
+     "line": 1108,
+     "pattern": "^bool slp_vectorize\\(",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Vectorize/SLPVectorizer.cpp",
+     "line": 32678,
+     "pattern": "SLPVectorizerPass::runImpl",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-vect-slp.cc",
+     "line": 11146,
+     "pattern": "^vect_slp_bbs|^vect_slp_function",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "vectori[sz]",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/machinst/valueregs.rs",
+      "codegen/src/nan_canonicalization.rs"
+     ],
+     "note": "hits are NaN handling and a comment"
+    },
+    "Go": {
+     "status": "none",
+     "search": "\\bslp\\b",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "SLP|superword",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for unboxed bytes and floats"
+    }
+   }
+  },
+  {
+   "id": "L18",
+   "family": "Loops split over threads",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "none",
+     "search": "parallel(ize|ise)|openmp",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "LLVM": {
+     "status": "none",
+     "search": "parallelize|parloop",
+     "where": [
+      "Transforms/Scalar",
+      "Transforms/Vectorize"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-parloops.cc",
+     "line": 3819,
+     "pattern": "^parallelize_loops",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "paralleli[sz]e",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "paralleli[sz]e",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "flag",
+     "file": "LeanNative/Driver/Par.lean",
+     "line": 16,
+     "pattern": "flagName :=",
+     "note": "`--dataflow-workers=W` with `--enable-dataflow`",
+     "llvm_after_lowering": "no"
+    }
+   }
+  },
+  {
+   "id": "M1",
+   "family": "Locals to registers (mem2reg), aggregates to scalars",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "memory.cpp",
+     "line": 1283,
+     "pattern": "bool sroa\\(|sroa",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/SROA.cpp",
+     "line": 6422,
+     "pattern": "SROA::runOnAlloca",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-sra.cc",
+     "line": 5231,
+     "pattern": "^perform_intra_sra",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "frontend/src/ssa.rs",
+     "line": 50,
+     "pattern": "use_var",
+     "note": "in the front end only"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/decompose.go",
+     "line": 21,
+     "pattern": "^func decomposeUser|^func decompose",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/UnboxScalarTuple.lean",
+     "line": 29,
+     "pattern": "^def |^private def ",
+     "note": "tuples of scalars passed to a join point",
+     "llvm_after_lowering": "no: the pair lives in an allocated object; three allocations stay although the pair is taken apart at once [run R26]"
+    }
+   }
+  },
+  {
+   "id": "M2",
+   "family": "Dead store elimination",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "dse.cpp",
+     "line": 503,
+     "pattern": "eliminate_dead_stores",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/DeadStoreElimination.cpp",
+     "line": 2776,
+     "pattern": "eliminateDeadStores",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-dse.cc",
+     "line": 980,
+     "pattern": "dse_optimize_stmt",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/egraph/mod.rs",
+     "line": 615,
+     "pattern": "OptResult::DeadStore",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/deadstore.go",
+     "line": 23,
+     "pattern": "^func dse",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "deadStore",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for plain stores into fresh objects"
+    }
+   }
+  },
+  {
+   "id": "M3",
+   "family": "Store to load forwarding",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "dse.cpp",
+     "line": 230,
+     "pattern": "fold_fresh_local_loads",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/EarlyCSE.cpp",
+     "line": 564,
+     "pattern": "AvailableLoads",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-sccvn.cc",
+     "line": 1902,
+     "pattern": "^vn_reference_lookup",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/alias_analysis.rs",
+     "line": 64,
+     "pattern": "store-to-load|store to load",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssa/_gen/generic.rules",
+     "line": 839,
+     "pattern": "Load <t1> p1 \\(Store",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/CopyForward.lean",
+     "line": 9,
+     "pattern": "^def |^private def ",
+     "note": "copies of variables; projections of a known constructor in InlineCases",
+     "llvm_after_lowering": "yes until a call that may write"
+    }
+   }
+  },
+  {
+   "id": "M4",
+   "family": "Merging narrow stores and copies",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "storemerge.cpp",
+     "line": 50,
+     "pattern": "merge_constant_stores",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/MemCpyOptimizer.cpp",
+     "line": 368,
+     "pattern": "tryMergingIntoMemset",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "gimple-ssa-store-merging.cc",
+     "line": 2545,
+     "pattern": "imm_store_chain_info",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "store.?merg|merge.*stores",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/memcombine.go",
+     "line": 543,
+     "pattern": "^func combineStores",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "storeMerge|mergeStores",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes (object headers are still written in two parts [run R26])"
+    }
+   }
+  },
+  {
+   "id": "M5",
+   "family": "Loops that fill or copy to memset, memcpy",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "unroll.cpp",
+     "line": 1832,
+     "pattern": "^bool fill_loops_as_memset",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LoopIdiomRecognize.cpp",
+     "line": 186,
+     "pattern": "processLoopStridedStore",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-loop-distribution.cc",
+     "line": 1189,
+     "pattern": "^generate_memset_builtin",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "memset.*loop|loop.*memset",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "walk/range.go",
+     "line": 487,
+     "pattern": "^func arrayClear|^func arrayRangeClear",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "branch",
+     "file": "refs/pr/386:LeanNative/Roadmap/Loop/WrapFill.lean",
+     "line": 8,
+     "pattern": "^(theorem|def|structure|namespace)",
+     "note": "",
+     "llvm_after_lowering": "only for word loops over bytes"
+    }
+   }
+  },
+  {
+   "id": "M6",
+   "family": "Alias analysis",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "alias.cpp",
+     "line": 244,
+     "pattern": "compute_roots",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Analysis/BasicAliasAnalysis.cpp",
+     "line": 977,
+     "pattern": "BasicAAResult::alias",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-structalias.cc",
+     "line": 1292,
+     "pattern": "compute_points_to_sets|compute_may_aliases",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/alias_analysis.rs",
+     "line": 97,
+     "pattern": "LastStores",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssa/rewrite.go",
+     "line": 353,
+     "pattern": "^func Disjoint",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "noalias|aliasAnalysis",
+     "where": [
+      "LeanNative/Backend",
+      "LeanNative/Transform"
+     ],
+     "hits": [
+      "LeanNative/Backend/LLVMAst/PP.lean",
+      "LeanNative/Backend/LLVMAst/Parse.lean",
+      "LeanNative/Backend/LLVMAst/Syntax.lean"
+     ],
+     "note": "hits are the syntax, its printer and parser; the lowering never writes it",
+     "llvm_after_lowering": "from the shims only; no `noalias`, no fact on unique objects reaches LLVM"
+    }
+   }
+  },
+  {
+   "id": "M7",
+   "family": "Escape analysis, stack in place of heap",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "alias.cpp",
+     "line": 379,
+     "pattern": "compute_no_capture",
+     "note": "capture only"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/InstCombine/InstructionCombining.cpp",
+     "line": 3933,
+     "pattern": "visitAllocSite",
+     "note": "deletes unused allocations"
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-ssa-dce.cc",
+     "line": 869,
+     "pattern": "^valid_new_delete_pair_p",
+     "note": "deletes unused allocation pairs"
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "escape",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/machinst/buffer.rs"
+     ],
+     "note": "hits are text escapes"
+    },
+    "Go": {
+     "status": "yes",
+     "file": "escape/escape.go",
+     "line": 144,
+     "pattern": "^func Batch",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "escapeAnalysis|stackAlloc",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver",
+      "LeanNative/Analysis",
+      "LeanNative/Dataflow"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "no: `lean_alloc_small_object_core` and `lean_dec_ref_cold` are opaque to it"
+    }
+   }
+  },
+  {
+   "id": "M8",
+   "family": "Reference count pairs, reuse",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "none",
+     "search": "refcount|retain|release_pair",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/ObjCARC/ObjCARCOpts.cpp",
+     "line": 561,
+     "pattern": "PerformCodePlacement",
+     "note": "Objective-C counts only"
+    },
+    "GCC": {
+     "status": "none",
+     "search": "reference.?count.*(pair|elim)",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "ref(erence)?.?count",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/machinst/lower.rs"
+     ],
+     "note": "hits count uses inside the compiler"
+    },
+    "Go": {
+     "status": "none",
+     "search": "ref(erence)?.?count",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [
+      "ssa/value.go"
+     ],
+     "note": "hits count uses inside the compiler"
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/PerceusReuse.lean",
+     "line": 27,
+     "pattern": "^def |^private def ",
+     "note": "",
+     "llvm_after_lowering": "no: after inlining it sees loads, tests and stores of the count and keeps them"
+    }
+   }
+  },
+  {
+   "id": "M9",
+   "family": "Boxing of scalars",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "none",
+     "search": "unbox",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "LLVM": {
+     "status": "none",
+     "search": "\\bunbox",
+     "where": [
+      "Transforms",
+      "Analysis"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "GCC": {
+     "status": "none",
+     "search": "\\bunbox",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "unbox",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "partial",
+     "file": "walk/convert.go",
+     "line": 434,
+     "pattern": "^func dataWord",
+     "note": "small values without allocation"
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/ScalarJoinArgs.lean",
+     "line": 16,
+     "pattern": "^def |^private def ",
+     "note": "join points; whole functions only by ClosureUnbox, not wired",
+     "llvm_after_lowering": "no"
+    }
+   }
+  },
+  {
+   "id": "I1",
+   "family": "Inlining",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "inline.cpp",
+     "line": 1427,
+     "pattern": "inline_calls",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/Inliner.cpp",
+     "line": 111,
+     "pattern": "InlinerPass::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ipa-inline.cc",
+     "line": 2100,
+     "pattern": "^inline_small_functions",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/inline.rs",
+     "line": 113,
+     "pattern": "pub\\(crate\\) fn do_inlining|fn do_inlining",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "inline/inl.go",
+     "line": 895,
+     "pattern": "^func TryInlineCall",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/InlineCases.lean",
+     "line": 5,
+     "pattern": "[iI]nline",
+     "note": "internal, not recursive",
+     "llvm_after_lowering": "yes for our own functions with internal linkage and for the shims"
+    }
+   }
+  },
+  {
+   "id": "I2",
+   "family": "Partial inlining, guard before the call",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "inline.cpp",
+     "line": 782,
+     "pattern": "guard_inline",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/PartialInlining.cpp",
+     "line": 1359,
+     "pattern": "PartialInlinerImpl::run",
+     "note": "off by default (`Passes/PassesOptions.td:75`)"
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ipa-split.cc",
+     "line": 1207,
+     "pattern": "^split_function",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "partial.*inlin",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "partial.*inlin",
+     "where": [
+      "inline",
+      "ssa"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "partialInline|guardInline",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "no, the pass is off by default"
+    }
+   }
+  },
+  {
+   "id": "I3",
+   "family": "Specialising a function for a constant argument",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "constants.cpp",
+     "line": 1646,
+     "pattern": "propagate_constant_arguments",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/FunctionSpecialization.cpp",
+     "line": 611,
+     "pattern": "FunctionSpecializer::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ipa-cp.cc",
+     "line": 6706,
+     "pattern": "^decide_whether_version_node|^ipcp_driver",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "speciali[sz]e.*function",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/isa/call_conv.rs"
+     ],
+     "note": "hits are a calling convention for stack probes"
+    },
+    "Go": {
+     "status": "none",
+     "search": "function speciali[sz]ation",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "specializeConst|constArgSpec",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for words; stock Lean specialises on type classes and closures before us"
+    }
+   }
+  },
+  {
+   "id": "I4",
+   "family": "Arguments and results in registers in place of memory",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "register_args.cpp",
+     "line": 140,
+     "pattern": "pass_in_registers",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/ArgumentPromotion.cpp",
+     "line": 913,
+     "pattern": "ArgumentPromotionPass::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ipa-sra.cc",
+     "line": 4269,
+     "pattern": "^process_isra_node_results|^ipa_sra_analysis",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "argument.?promot",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/expand_calls.go",
+     "line": 25,
+     "pattern": "^func expandCalls",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "branch",
+     "file": "refs/pr/420:LeanNative/Transform/FlatLoops.lean",
+     "line": 7,
+     "pattern": "^flat_loops",
+     "note": "loop variables; results: none",
+     "llvm_after_lowering": "no: the tuple is an object [run R32: 116 ms against 11 ms]"
+    }
+   }
+  },
+  {
+   "id": "I5",
+   "family": "Dead arguments and results",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "none",
+     "search": "dead_(param|arg)|unused_(param|arg)|drop_(param|arg)",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": "an unused argument is still computed and passed [run R33]"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/DeadArgumentElimination.cpp",
+     "line": 1103,
+     "pattern": "DeadArgumentEliminationPass::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ipa-sra.cc",
+     "line": 187,
+     "pattern": "locally_unused",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "dead.?arg|unused.?param",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "partial",
+     "file": "deadlocals/deadlocals.go",
+     "line": 18,
+     "pattern": "^func Funcs",
+     "note": "locals"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "deadArg|dropArg",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes for internal functions"
+    }
+   }
+  },
+  {
+   "id": "I6",
+   "family": "Joining identical functions",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "pipeline.cpp",
+     "line": 845,
+     "pattern": "same_body",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/MergeFunctions.cpp",
+     "line": 442,
+     "pattern": "MergeFunctions::runOnFunctions|MergeFunctions::run",
+     "note": "off by default (`Passes/PassesOptions.td:60`)"
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ipa-icf.cc",
+     "line": 529,
+     "pattern": "sem_function::equals",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "identical.*function",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "identical.*function|merge.*functions",
+     "where": [
+      "."
+     ],
+     "hits": [
+      "./midway/deepcopy_test.go",
+      "./types2/predicates.go"
+     ],
+     "note": "hits are about type equality and linker symbols"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "sameBody|mergeFunctions",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "off by default"
+    }
+   }
+  },
+  {
+   "id": "I7",
+   "family": "Function facts (reads only, no capture, no throw)",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "alias.cpp",
+     "line": 474,
+     "pattern": "compute_write_summaries",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/FunctionAttrs.cpp",
+     "line": 262,
+     "pattern": "addMemoryAttrs|addNoCaptureAttrs|addCapturesAttrs",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ipa-modref.cc",
+     "line": 3235,
+     "pattern": "^analyze_function",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "partial",
+     "file": "codegen/src/inst_predicates.rs",
+     "line": 58,
+     "pattern": "^pub fn",
+     "note": "per instruction"
+    },
+    "Go": {
+     "status": "partial",
+     "file": "ssacompile/writebarrier.go",
+     "line": 76,
+     "pattern": "^func needwb",
+     "note": "for barriers"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "memory\\(read|nocapture|captures\\(|readonly",
+     "where": [
+      "LeanNative/Backend"
+     ],
+     "hits": [
+      "LeanNative/Backend/LLVMAst/PP.lean",
+      "LeanNative/Backend/LLVMAst/Parse.lean",
+      "LeanNative/Backend/LLVMAst/Syntax.lean"
+     ],
+     "note": "hits are the syntax, its printer and parser; the lowering never writes it",
+     "llvm_after_lowering": "yes for bodies it sees; nothing for the big-number and allocation calls [run R25]"
+    }
+   }
+  },
+  {
+   "id": "I8",
+   "family": "Devirtualisation, known closures",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "run",
+     "test": "runs/callargs.c",
+     "note": "a function pointer known inside one function becomes a direct, inlined call [run R33]; the line that does it was not located"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/IPO/WholeProgramDevirt.cpp",
+     "line": 715,
+     "pattern": "DevirtModule::run",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "ipa-devirt.cc",
+     "line": 2714,
+     "pattern": "^possible_polymorphic_call_targets",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "devirtual",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "devirtualize/devirtualize.go",
+     "line": 25,
+     "pattern": "^func StaticCall|^func",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "unwired",
+     "file": "LeanNative/Transform/ClosureUnbox.lean",
+     "line": 14,
+     "pattern": "^def ",
+     "note": "closure arguments unboxed",
+     "llvm_after_lowering": "no: closures are applied by `lean_apply_n`"
+    }
+   }
+  },
+  {
+   "id": "I9",
+   "family": "Profile use",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "profile.cpp",
+     "line": 105,
+     "pattern": "^int attach_profile",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Instrumentation/PGOInstrumentation.cpp",
+     "line": 2108,
+     "pattern": "annotateAllFunctions",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-profile.cc",
+     "line": 1920,
+     "pattern": "^tree_profiling",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "profile.?guided|\\bpgo\\b",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "pgoir/irgraph.go",
+     "line": 122,
+     "pattern": "^func New\\(",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "profile-use|profile-generate|\\bpgo\\b",
+     "where": [
+      "LeanNative/Driver",
+      "LeanNative/Backend"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "would work with `-fprofile-use`; nobody passes it"
+    }
+   }
+  },
+  {
+   "id": "Q1",
+   "family": "Checker between passes",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "print.cpp",
+     "line": 82,
+     "pattern": "^void verify\\(const Function",
+     "note": ""
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Passes/StandardInstrumentations.cpp",
+     "line": 1437,
+     "pattern": "VerifyInstrumentation",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-cfg.cc",
+     "line": 5514,
+     "pattern": "^verify_gimple_in_cfg",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/verifier/mod.rs",
+     "line": 260,
+     "pattern": "pub fn verify_function",
+     "note": ""
+    },
+    "Go": {
+     "status": "yes",
+     "file": "ssacompile/check.go",
+     "line": 19,
+     "pattern": "^func checkFunc",
+     "note": ""
+    },
+    "lean-native": {
+     "status": "default",
+     "file": "LeanNative/Transform/Pipeline.lean",
+     "line": 62,
+     "pattern": "theorem optimizeModuleCore_eq|optimizeModule",
+     "note": "each pass has a preservation theorem in `Proofs/Passes`",
+     "llvm_after_lowering": "not covered by our proof; trusted"
+    }
+   }
+  },
+  {
+   "id": "Q2",
+   "family": "Record of missed optimisations with a reason",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "partial",
+     "file": "facts.h",
+     "line": 12,
+     "pattern": "^void not_inlined",
+     "note": "facts and decisions as JSON, see out/1"
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Vectorize/LoopVectorize.cpp",
+     "line": 2447,
+     "pattern": "OptimizationRemarkMissed|reportVectorizationFailure",
+     "note": ""
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "tree-vect-loop.cc",
+     "line": 215,
+     "pattern": "MSG_MISSED_OPTIMIZATION",
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "missed.?optimi[sz]ation",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/alias_analysis.rs"
+     ],
+     "note": "hits are one comment"
+    },
+    "Go": {
+     "status": "partial",
+     "file": "logopt/log_opts.go",
+     "line": 336,
+     "pattern": "^func LogOpt",
+     "note": "JSON log"
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "missedReason|refusalReason",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "`-Rpass-missed` would report on our text; not used"
+    }
+   }
+  },
+  {
+   "id": "Q3",
+   "family": "Equality graph with cost",
+   "filled_by": "F1",
+   "cells": {
+    "FTLC": {
+     "status": "none",
+     "search": "\\be-?graphs?\\b|equality.saturation",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "LLVM": {
+     "status": "none",
+     "search": "\\be-?graphs?\\b|equality.saturation",
+     "where": [
+      "Transforms",
+      "Analysis"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "GCC": {
+     "status": "none",
+     "search": "\\be-?graphs?\\b|equality.saturation",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Cranelift": {
+     "status": "yes",
+     "file": "codegen/src/egraph/cost.rs",
+     "line": 34,
+     "pattern": "struct Cost",
+     "note": ""
+    },
+    "Go": {
+     "status": "none",
+     "search": "\\be-?graphs?\\b|equality.saturation",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "unwired",
+     "file": "LeanNative/Transform/DagEmbed.lean",
+     "line": 28,
+     "pattern": "^def |^structure ",
+     "note": "CongruenceDag/DagLand run by `lean-native optimize` only",
+     "llvm_after_lowering": "no"
+    }
+   }
+  }
+ ]
+}

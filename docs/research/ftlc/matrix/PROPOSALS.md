@@ -1,0 +1,265 @@
+# Proposals from the review of FTLC's IR optimiser
+
+FTLC 2233c557 (paths below `src/ir`), lean-native cabc1177 (paths below `LeanNative`). **[run Rn]** = checked by a run, output
+in `runs/output.txt`; everything else is read in the source. The other compilers' places are in `MATRIX.md` under the row
+named in each record. Timings: AMD EPYC, best of 11, one core, my own small programs. They show what is possible at one
+place, not what a real program gains, and they do not follow the project's benchmark protocol.
+
+Terms. *Effort* is in changed lines, estimated from the size of existing passes (`NatCountdownSpec` 84 lines with 413
+lines of proof, `UnboxScalarTuple` 175, `InlineCases` 375). *Compile time* is my expectation, not measured, unless marked.
+Each hypothesis is for the project's protocol (at least 11 pairs, gain at least twice the A/A noise).
+
+## Order
+
+| | Proposal | Best case seen | Places in 16 ordinary programs [run R35] | Proof risk |
+|---|---|---|---|---|
+| P1 | One word-counter theorem for all `Nat` loops | 6 to 7 times; to constant time for `+3` | 23 functions, 13 programs | low, core proved |
+| P2 | Results and tuples in variables | 5 to 11 times | 6 reads of results, 2 programs; 18 + 12 local reads, 4 programs | high |
+| P3 | Closed forms from one theorem on repeated steps | 8 ms to under 1 µs | not counted | low, core proved |
+| P4 | Small finite functions as tables | 4 times | not counted | low |
+| P5 | Accumulator for recursion over a monoid | 2 times | not counted | medium |
+| P6 | Reciprocal before the loop | 2.1 times | 1 word division, 24 on `Nat` | medium |
+| P7 | Tell LLVM what the runtime calls touch | not measured | not counted | none, but trust grows |
+| P8 | Comparisons as sets | none measured | | low |
+| P9 to P12 | Records, gate, ranges, scalar fields, two-level test (F3, F4, F5) | | | |
+
+The counts are places that have the shape, in the text before LLVM, without the 8 held-out workloads. For P1 and for
+results in P2, `main` and the loops specialised in it are left out, since they mostly run once (with them: 42 and 29).
+**P2 has the larger effect at one place, P1 the broader reach**: tuples taken apart at once occur in number only in
+`state_monad`, results outside `main` only in `json_parse` and `state_monad`. A place is not yet a hot place.
+
+---
+
+## P1. One word-counter theorem for all `Nat` loops
+
+- **Source.** Idea: FTLC `widen.cpp:463` (a counter gets the wide type if its range is known). Matrix L14. Ours today:
+  `Transform/NatCountdownSpec.lean:45-63`, one exact shape: one `UInt64` accumulator, and the predecessor converted.
+- **Trigger.** A loop over `Nat` with step 1, down to 0 or up to a bound fixed in the loop (`for i in [0:n]`), with any
+  number of state variables; the counter is used only in comparisons, as an index, or converted to a word.
+- **Correct if** the bound is below 2^63 (tagged) at entry, the body does the same on the word as on the `Nat`, and the
+  counter does not escape as an object.
+- **Lean legality.** C uses "signed overflow is undefined". We use a guard at entry: if `n` is a small tag, the word loop;
+  otherwise the old loop. No turn needs a test, since the counter only moves between 0 and `n`.
+- **Proof.** Proved in `runs/E.lean`, no `sorry`: `loopW_eq` (any state, any body with `g s w = f s w.toNat`) and
+  `guarded` (with the entry test) **[run R34]**. To do: the same for counting up (`i` to `n - i`), and the link from LNIR
+  terms to `f` and `g`. *Assumed:* the `Nat` shims do what `NatShimSpec` says, as today.
+- **Refuse.** Bound changed in the loop; counter stored in an object or passed on as `Nat`; step 0 or a step that can jump
+  over the end; body that calls code with the `Nat` itself. **Planted faults:** guard `n <= 2^64`; body given `w` in
+  place of `w - 1`; reference count of the bound not released on the fast path.
+- **Effort.** 250 to 400 lines of pass (replaces 84), 500 to 900 of proof. Risk low for the loop, medium for the counts.
+- **Hypothesis.** Loops with a simple body: at least 30 % less time (seen: byte sum 13 ms to 2.0 ms [run R31]; `acc + 3`
+  6 ms to below clock resolution, `acc*3+1` 8 ms to 2.0 ms [run R34]). *Refuted if* the ordinary suite gains under 2 % in
+  every program. **Known limit:** where the body is slow the gain is nil (`count_nat` 15.4 against `count_word` 15.3 ms).
+- **Compile time.** One walk per function; one copy of each loop more, so code grows. Limit the size and record refusals.
+
+## P2. Results and tuples in variables (worker and wrapper)
+
+- **Source.** FTLC `register_args.cpp:140` (arguments), `:361` (`return_in_registers`), `memory.cpp:1283` (`sroa`).
+  Matrix M1, M7, I4. Branch `refs/pr/420` does loop variables; I found nothing for results.
+- **Trigger.** (a) A constructor whose fields are read in the same function; (b) a function that returns a fresh
+  constructor on some path, and a caller that takes it apart; (c) a loop state that is a tuple.
+- **Correct if** nobody can see the object: not stored, not passed on, no `isShared` on it, address not compared; each
+  field is counted as if the object had been built and released.
+- **Lean legality.** C needs "address not taken". We need a checked escape test on the term. LLVM cannot do it for us: the
+  allocation and `lean_dec_ref_cold` are opaque, so three allocations stay even in `usePair` **[run R26]**.
+- **Proof.** (a) "`alloc x fs; k` and `k` with `proj i x` replaced by `f_i` give the same result, and the heap differs by
+  `x` only." (b) `f a = wrap (worker a)` by unfolding, then (a) at the call. *Assumed:* allocation does not fail, as now.
+- **Refuse.** Object stored or returned further; closure call; boxed copy of the function used through `lean_apply`;
+  `Nat` field without its increment. **Planted faults:** one missing increment; fields swapped; worker used where the
+  object escapes on a rare path.
+- **Effort.** (a) 150 to 250 lines on `UnboxScalarTuple.lean:107-165`; (b) 300 to 500 and a second LNIR signature per
+  function; (c) see #420. Proof is large: heap and counts change. Do (a) first.
+- **Hypothesis.** `state_monad` at least 15 % faster with (a); a tight loop through a pair at least 3 times with (b)
+  (seen: 252 to 49 ms and 119 to 11 ms [run R32]; in both the scalar form also saves the call itself, so the share of the tuple alone is smaller). *Refuted if* `state_monad`
+  gains under 5 %, or allocations per run stay the same.
+- **Compile time.** (a) linear; (b) needs one summary per function, computed once.
+
+## P3. Closed forms from one theorem on repeated steps
+
+- **Source.** FTLC has four separate pieces: `constants.cpp:1091` empty loops, `:1121` constant loops, `:1215` counting
+  loops, `bitloop.cpp:152` bit loops. Matrix L4 to L8. LLVM and GCC also keep them apart.
+- **General form.** Steps are data `M` that act on states; `mul p q` acts as "first `q`, then `p`". Then `n` steps are one
+  power, computed in about log2 n rounds. **One theorem, `fast_eq`, for every instance** (`runs/E.lean`, proved).
+
+  | Instance | Covers | State |
+  |---|---|---|
+  | `x ↦ a*x + b` | sums of a constant, products, geometric sums, linear generators | proved |
+  | `x ↦ (x & k) ^ f` | repeated and, or, xor with constants | proved |
+  | two values that feed each other linearly | counter and total, Fibonacci | proved |
+  | bit matrix on 64 bits | shifts with xor, CRC with a fixed or zero input | not done |
+
+  A new family needs only its `act_mul`, not a new pass. An unused result needs nothing at all, once the loop is known to
+  end. A constant start and count is evaluation of the same function.
+- **Trigger.** After P1: a loop whose body is a chain of `+ - * & | ^ <<` with loop constants, and no call or store.
+- **Correct if** the step read from the body equals `act p`, and the count is exact.
+- **Lean legality.** Wrapping arithmetic is a ring, so no overflow rule is used. FTLC needs "the loop ends"; our counter
+  comes from a `Nat`, so this is a fact, not an assumption.
+- **Proof.** `rep (act p) n x = fast p n x`, then `body = act p` by simplification for each recognised body.
+- **Refuse.** Body that reads memory, calls, or uses the counter in a product of two varying values (`acc * i`); floating
+  point; count not known at entry. **Planted fault:** factors in the wrong order; the proof refuses it **[run R34]**.
+- **Effort.** 200 to 300 lines of pass, 150 to 250 of proof on top of the 40 that exist. Low risk.
+- **Hypothesis.** Loops of this form with over 1000 turns at least 10 times faster (seen: `acc*3+1`, 20 million turns, 8 ms
+  as `Nat` loop, 2.0 ms as word loop, below 1 µs by the power; Fibonacci 6 ms to below 1 µs [run R34]). *Refuted if* no
+  ordinary program has such a loop. **I expect few hits, so count first.** LLVM already does the first row for `a = 1`.
+- **Compile time.** Small: the match looks at innermost loops only. For short loops the power is slower; test `n` against
+  a measured limit.
+
+## P4. Small finite functions as tables
+
+- **Source.** FTLC `constants.cpp:1794` `form_value_tables`; Go `walk/switch.go` `tryLookupTable`. Matrix V13.
+- **Trigger.** A pure function of one `UInt8` (or a `Fin n`, n at most 256) with a scalar result and at least 4 tests.
+- **Correct if** the table has the value of the function at every argument.
+- **Lean legality.** No C rule. The function must be total and without effects, which a term without calls is.
+- **Proof.** `∀ c : UInt8, table[c] = f c`, by evaluation of 256 cases: no rule per operator is needed, so one theorem
+  covers every such function. *Assumed:* constant data is emitted correctly.
+- **Refuse.** Argument wider than a byte without a range fact; calls, panics, allocation; result an object.
+  **Planted faults:** one wrong entry; table of 255 entries.
+- **Effort.** 150 to 250 lines and a constant array in LNIR if it has none; proof 80 to 150. Low risk.
+- **Hypothesis.** Byte classifiers with 4 or more tests at least 2 times faster in a loop (seen: 62 to 15 ms [run R28]).
+  *Refuted if* `json_parse` or `wordcount` gains under 2 %. My loop uses random bytes, which is the best case for a table;
+  repeat it with real text. A table costs up to 2 KB of cache.
+- **Compile time.** 256 evaluations per candidate.
+
+## P5. Accumulator for recursion over a monoid
+
+- **Source.** FTLC `tailrec.cpp:134-164`, for `+` only **[run R12, out/2]**. Matrix L2.
+- **Trigger.** `f (x :: xs) = g x ∘ f xs` with `∘` one of `+ * &&& ||| ^^^` on words, or `Nat` addition and product.
+- **Correct if** `∘` is associative with a unit, and `g x` has no effect that must follow the call.
+- **Lean legality.** FTLC and LLVM use facts about integers; Lean has the instance as a theorem. `Nat` works too, since it
+  is exact. Floating point is not associative: refuse.
+- **Proof.** `go xs a = a ∘ f xs` by induction, for any associative operation with a unit: one theorem for all operators.
+- **Refuse.** Subtraction, floating point, `x :: f xs` (that is a different transformation), two recursive calls, a panic
+  after the call. **Planted fault:** arguments swapped for an operation that is not commutative.
+- **Effort.** 200 to 300 lines, proof 300 to 500 because releases move before the call. Medium risk.
+- **Hypothesis.** Such recursion at least 1.5 times faster and without stack use (seen: 8.3 to 4.2 ms [run R29]).
+  *Refuted if* no ordinary program contains it. Note: **stack overflow disappears**, which is a visible change for the better.
+- **Compile time.** One look at each self-recursive function.
+
+## P6. Reciprocal before the loop
+
+- **Source.** FTLC `constants.cpp:492`, 32 bits only. gcc and clang-18 keep the division **[runs R21 in out/2, R27]**.
+  Matrix V9.
+- **Trigger.** `x % d` or `x / d` on words in a loop where `d` does not change, turns not known to be few.
+- **Correct if** the multiplier is that of Granlund and Montgomery for all `x < 2^64`, `2 <= d`.
+- **Lean legality.** FTLC uses "division by 0 is undefined". In Lean `x / 0 = 0` and `x % 0 = x`, so 0 and 1 need their
+  own path before the loop.
+- **Proof.** `∀ x d : UInt64, 2 <= d → mulShift x (recip d) = x / d`, over `Nat`. One theorem for constants too.
+- **Refuse.** `d` changed in the loop; signed division with the same formula; few turns. **Planted faults:** no case for
+  0; multiplier rounded down (must fail for `d = 7`).
+- **Effort.** 150 to 250 lines, proof 200 to 400. Medium risk: 128-bit arithmetic.
+- **Hypothesis.** Loops led by such a division at least 1.5 times faster from 8 turns on (seen: 37 to 17 ms [run R27], in C;
+  values equal for 12 divisors). *Refuted if* the limit lies above 100 turns. **Low priority:** the 16 programs have one
+  word division; the other 24 are on `Nat` and need P1 first.
+- **Compile time.** Negligible.
+
+## P7. Tell LLVM what the runtime calls touch
+
+- **Source.** FTLC `alias.cpp:379`, `:477` compute "writes nothing", "does not keep the pointer". Matrix M6, I7.
+- **Trigger.** Calls such as `lean_nat_big_add`, `lean_nat_big_lt`, `lean_dec_ref_cold`, for which LLVM must assume that
+  they write everything: range bounds are reloaded every turn, bounds checks stay **[run R25]**.
+- **Correct if** the attribute is true for the C code. `lean_nat_big_lt` reads its arguments only. `lean_nat_big_add`
+  allocates but changes no object that we can see. `lean_dec_ref_cold` may run finalisers and free: **give it nothing**.
+- **Lean legality.** This is a claim about C code. Nothing in Lean proves it, so the trusted base grows.
+- **Proof.** None. Write each attribute with its reason in one file and test it.
+- **Refuse.** Any call that can run a task, a closure or a finaliser. **Planted fault:** mark the release as "reads only";
+  a test that reads through a released parent must then fail, or the test is too weak.
+- **Effort.** 30 to 60 lines. No proof risk, but review risk.
+- **Hypothesis.** `Nat` range loops at least 10 % faster without P1. *Experiment:* edit the attributes in the kept `.ll` by
+  hand and time it, before anything is built. *Refuted if* the reloads stay. **P1 makes most of it unnecessary.**
+- **Compile time.** None.
+
+## P8. Comparisons as sets of {less, equal, greater}
+
+- **Source.** FTLC `jumpthread.cpp:143`; simple and good. Matrix V7. In out/2 I ranked this first. **I correct that:** clang
+  23 leaves the test in `lt3`, but removing it gave no measurable gain (four-way and three-way both 49 to 56 ms [run R32]).
+- **Trigger.** A test on two values that an earlier test on the same values already decides.
+- **Correct if** the known set lies inside the asked set (true) or shares nothing with it (false).
+- **Lean legality.** Total order on words and `Nat`: theorems. Floating point has a fourth case, "unordered": refuse.
+- **Proof.** One theorem over the 8 subsets, by `decide`. It replaces a table of pairs.
+- **Refuse.** Signed fact used for an unsigned test; a variable bound again. **Planted fault:** "not less" read as "greater".
+- **Effort.** 80 to 120 lines, proof 60 to 100.
+- **Hypothesis.** At least 1 % of tests removed in the 16 programs after `-O3`. *Refuted* if the count is lower; run time is
+  not expected to change. Use it as the fact format of F4's work, not as a pass of its own.
+- **Compile time.** Linear with a table of facts per path.
+
+---
+
+# Records owed to F3, F4 and F5 (short form in out/1)
+
+## P9. One function gives result and record (F3)
+- **Source.** `facts.h`, `pipeline.cpp:901` (records switch memo off: do not copy that). Matrix Q2.
+- **Trigger, correct if.** Every decision site; the first component is the ordinary pass, and
+  considered = applied + refused + not eligible.
+- **Lean legality.** No C rule involved.
+- **Proof.** `(passRec d).1 = pass d`, then as `optimizeModuleCore_eq` (`Transform/Pipeline.lean:79`). *Assumed:* JSON writer.
+- **Refuse.** Records that do not add up. **Planted fault:** two sites in one declaration with different reasons; both must appear.
+- **Effort.** 60 to 120 lines per pass, 20 to 60 of proof. Low risk.
+- **Hypothesis.** Same output byte for byte, at most 3 % more compile time with records on and 0 % off. *Refuted* by one
+  differing byte.
+
+## P10. The gate as a theorem (F3)
+- **Source.** `pipeline.cpp:274-415`, checked in one build only (out/1, topic 2).
+- **Trigger, correct if.** `eligible d = false -> pass d = d`. The converse (eligible means it fires) is not needed for
+  safety; report it as a number.
+- **Lean legality.** No C rule involved. **Proof.** Structural induction per pass; no assumption.
+- **Refuse, planted fault.** Leave out `rcDec x 0`, which `UnboxScalarTuple.lean:150` deletes: the proof must fail.
+- **Effort.** 15 to 40 lines per pass, 40 to 120 of proof. Low risk.
+- **Hypothesis.** At least 30 % of pass time saved on large modules. *Refuted if* less; then drop it, the passes are linear.
+- **Compile time.** This is its whole purpose.
+
+## P11. Ranges, first `i < n` (F4)
+- **Source.** `ranges.cpp:100`, `:281`; does not decide `i < n` (out/1, R6). Go `prove.go` does. Matrix V6, L12.
+- **Trigger.** Counter with step 1 and a bound fixed in the loop; test `i < n` in the body.
+- **Correct if** `start < n` at entry and the back edge is taken only if `i + 1 < n`.
+- **Lean legality.** The unsigned relation gives "no wrap" by itself; no overflow rule. `a[i]!` keeps its panic if undecided.
+- **Proof.** Invariant over the back edge, for every width. No assumption. With P1 the counter theorem already gives it.
+- **Refuse.** Bound changed; array replaced by one of unknown size; second back edge; step 2 without a no-wrap condition.
+  **Planted fault:** `<=` for `<`.
+- **Effort.** 200 to 350 lines, proof 200 to 400. Medium risk.
+- **Hypothesis.** At least half of the checks left after `-O3` in user loops. *Refuted* by F4's own count.
+- **Compile time.** Facts are computed afresh at each use: one more walk per pass. FTLC does the same.
+
+## P12. Scalar fields stay known across calls (F5)
+- **Source.** `memory.cpp:1283` works on (offset, size, type). Ours: `UnboxScalarTuple.lean:145-158` forgets all fields at each
+  call, release, reuse and join body. Matrix M1.
+- **Trigger.** Read of a scalar field of a known constructor after a call or release.
+- **Correct if** the field variable is not bound again. Its value is a copied word, so freeing the object does not matter.
+- **Lean legality.** No C rule; objects do not change while shared, and `reuse` makes a new binding.
+- **Proof.** Split the invariant into a scalar part (kept) and an object part (emptied as now). No assumption.
+- **Refuse.** Object fields after a release; variable bound again. **Planted fault:** keep object fields too.
+- **Effort.** 30 to 60 lines, proof 100 to 250. Medium risk, since the present invariant speaks of the heap.
+- **Hypothesis.** At least 5 % of the scalar field reads in the 16 programs vanish. *Refuted if* under 1 %. It saves loads, not
+  allocations; for those see P2 (a). For objects that escape on a rare path only, build them there; count first (out/1).
+- **Compile time.** The environment grows; linear in practice, limit its length and record a refusal.
+
+## P13. Compare two levels, with a planted difference (F3, test owners)
+- **Source.** `driver/run.cpp:176`; it finds a planted difference **[run R24, out/2]**. Matrix Q1.
+- **Trigger, correct if.** Any program without input from outside; same output, exit code and panic text with passes on, off, stock.
+- **Lean legality, proof.** None needed: a test, not a proof. It covers what the proofs do not: shims, printer, LLVM.
+- **Refuse.** Programs that print addresses, times or `dbgTrace` of sharing. **Planted fault:** one changed constant in the output of one pass.
+- **Effort.** 100 to 150 lines of driver. No proof.
+- **Hypothesis.** Finds every one of 10 planted faults on the ordinary suite. *Refuted* by one that is missed.
+- **Compile time.** None for users; test time about doubles.
+
+---
+
+# The questions of DECISION-ftlc
+
+| Question | Answer |
+|---|---|
+| Is eligibility complete? | Provable per pass: P10. "Complete" should mean "false implies unchanged", not "true implies gain". |
+| Is invalidation correct? | Do not carry facts between passes; then there is nothing to prove. FTLC's stamps are set by hand and checked in one build only. |
+| Do passes compose? | Yes, by chaining the preservation theorems, as `optimizeModuleCore_eq` does. That does not say the order is good: measure it. |
+| Are runtime guards sound? | Pattern: `(if guard then fast else slow) = slow`. Proved once for loops (`guarded`, P1). The guard must be tested once, before the first effect. |
+| Register assignment | LLVM does it for us. Only of interest for direct machine code; that is F2's part, I did not study it. |
+
+**Missing families.** Reference counts and boxing (matrix M8, M9) have hardly any counterpart elsewhere: LLVM pairs
+Objective-C counts only, Go avoids allocation for small values. For ours, count pairs around a loop and unboxing across whole
+functions (`Transform/ClosureUnbox.lean`, not wired) are the open parts. Nobody else will do them for us. Ordinary word
+optimisation needs no new pass of ours: LLVM does it once the values are words, which is why P1 and P2 come first.
+
+**Simpler than what is usual:** P3 (one theorem for four passes), P4 (evaluate instead of rules), P8 (sets instead of pairs),
+P5 (one theorem for all operators).
+
+**Do not take from FTLC:** facts from types on memory, `nsw` and `inbounds`, "loops end" without proof, division by 0 as
+undefined, limits without a message, 1480 lines of rewrite rules without a stated reason for ending.

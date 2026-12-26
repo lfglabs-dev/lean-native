@@ -1,0 +1,314 @@
+lean-native cabc1177cecbc8bb487a6d54aec91248176ed668, Lean (version 4.37.1, x86_64-unknown-linux-gnu, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)
+model name	: AMD EPYC
+clang version 23.1.3 (https://github.com/llvm/llvm-project 0d261d1ca552c95a8f007e061c787ac7132fbcbc)
+== T: values, lean-native then stock
+256 256 1000 6 false 1 2432902008176640000 2 87 58 25 #[21, 3, 4]
+256 256 1000 6 false 1 2432902008176640000 2 87 58 25 #[21, 3, 4]
+== R25/R26: calls that stay in the optimised loops (count per function)
+l_bytesSum:  1 l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00bytesSum_spec__0___redArg 1 lean_alloc_small_object_core 1 lean_dec_ref_cold 
+l_bytesSumBang:  1 l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00bytesSumBang_spec__0___redArg 1 lean_alloc_small_object_core 1 lean_dec_ref_cold 
+l_modLoop:  3 lean_dec_ref_cold 2 lean_nat_big_eq 2 lean_nat_big_sub 1 llvm.umax.i64 
+l_pops:  2 lean_dec_ref_cold 1 lean_nat_big_eq 1 lean_nat_big_sub 
+l_usePair:  3 lean_alloc_small_object_core 3 lean_dec_ref_cold 
+l_lenRec:  1 l_lenRec 
+l_setAll:  1 lean_alloc_small_object_core 1 lean_big_usize_to_nat 1 lean_copy_expand_array_nonlinear 3 lean_dec_ref_cold 1 lean_nat_big_add 1 lean_nat_big_lt 
+l_twoReads:  1 lean_nat_big_lt 
+== lt3 and usePair as optimised
+define range(i64 1, 5) i64 @l_lt3(i64 %0, i64 %1) local_unnamed_addr #2 {
+  %3 = icmp ult i64 %0, %1
+  br i1 %3, label %9, label %4
+
+4:                                                ; preds = %2
+  %5 = icmp eq i64 %0, %1
+  br i1 %5, label %9, label %6
+
+6:                                                ; preds = %4
+  %7 = icmp ult i64 %1, %0
+  %8 = select i1 %7, i64 3, i64 4
+  br label %9
+
+9:                                                ; preds = %4, %2, %6
+  %10 = phi i64 [ 2, %4 ], [ %8, %6 ], [ 1, %2 ]
+  ret i64 %10
+} 
+
+define i64 @l_usePair(i64 %0) local_unnamed_addr #0 {
+  %2 = mul i64 %0, 3
+  %3 = add i64 %0, 7
+  %4 = tail call noalias ptr @lean_alloc_small_object_core(i32 noundef 16) #0
+  store i32 1, ptr %4, align 4, !tbaa !9
+  %5 = getelementptr inbounds nuw i8, ptr %4, i64 4
+  %6 = load i32, ptr %5, align 4
+  %7 = and i32 %6, 65535
+  store i32 %7, ptr %5, align 4
+  %8 = getelementptr inbounds nuw i8, ptr %4, i64 8
+  store i64 %2, ptr %8, align 8, !tbaa !14
+  %9 = tail call noalias ptr @lean_alloc_small_object_core(i32 noundef 16) #0
+  store i32 1, ptr %9, align 4, !tbaa !9
+  %10 = getelementptr inbounds nuw i8, ptr %9, i64 4
+  %11 = load i32, ptr %10, align 4
+  %12 = and i32 %11, 65535
+  store i32 %12, ptr %10, align 4
+  %13 = getelementptr inbounds nuw i8, ptr %9, i64 8
+  store i64 %3, ptr %13, align 8, !tbaa !14
+  %14 = tail call noalias ptr @lean_alloc_small_object_core(i32 noundef 24) #0
+  store i32 1, ptr %14, align 4, !tbaa !9
+  %15 = getelementptr inbounds nuw i8, ptr %14, i64 4
+  %16 = load i32, ptr %15, align 4
+  %17 = and i32 %16, 65535
+  %18 = or disjoint i32 %17, 131072
+  store i32 %18, ptr %15, align 4
+  %19 = getelementptr inbounds nuw i8, ptr %14, i64 8
+  store ptr %4, ptr %19, align 8, !tbaa !12
+  %20 = getelementptr inbounds nuw i8, ptr %14, i64 16
+  store ptr %9, ptr %20, align 8, !tbaa !12
+  store i32 2, ptr %4, align 8, !tbaa !9
+  store i32 2, ptr %9, align 8, !tbaa !9
+  tail call void @lean_dec_ref_cold(ptr noundef nonnull %14) #0
+  %21 = load i64, ptr %8, align 8, !tbaa !14
+  %22 = load i32, ptr %4, align 8, !tbaa !9
+  %23 = icmp sgt i32 %22, 1
+  br i1 %23, label %24, label %26, !prof !11
+
+24:                                               ; preds = %1
+  %25 = add nsw i32 %22, -1
+  store i32 %25, ptr %4, align 8, !tbaa !9
+  br label %29
+
+26:                                               ; preds = %1
+  %27 = icmp eq i32 %22, 0
+  br i1 %27, label %29, label %28
+
+28:                                               ; preds = %26
+  tail call void @lean_dec_ref_cold(ptr noundef nonnull %4) #0
+  br label %29
+
+29:                                               ; preds = %28, %26, %24
+  %30 = load i64, ptr %13, align 8, !tbaa !14
+  %31 = load i32, ptr %9, align 8, !tbaa !9
+  %32 = icmp sgt i32 %31, 1
+  br i1 %32, label %33, label %35, !prof !11
+
+33:                                               ; preds = %29
+  %34 = add nsw i32 %31, -1
+  store i32 %34, ptr %9, align 8, !tbaa !9
+  br label %38
+
+35:                                               ; preds = %29
+  %36 = icmp eq i32 %31, 0
+  br i1 %36, label %38, label %37
+
+37:                                               ; preds = %35
+  tail call void @lean_dec_ref_cold(ptr noundef nonnull %9) #0
+  br label %38
+
+38:                                               ; preds = %37, %35, %33
+  %39 = add i64 %30, %21
+  ret i64 %39
+} 
+
+== R27: remainder by an unchanging divisor (ns)
+plain 37906466 recip 17671168 diff 0
+plain 10 recip 10 diff 0
+== R28 to R32, R34: name, best of 11 in ns, value; every program twice
+-- B bin round 1
+range_nat    17496489 0
+range_word   12294121 0
+count_nat    15824437 2850063121597974016
+count_word   16118810 2850063121597974016
+tuple_call   114949913 38926622216534
+tuple_scalar 11433613 38926622216534
+mod_inv      37481277 10002306461012
+triangle     13449783 200000010000000
+class_tests  63479649 7817240222720897067
+class_table  15537147 7817240222720897067
+-- B bin round 2
+range_nat    14224189 0
+range_word   12156192 0
+count_nat    15995087 2850063121597974016
+count_word   15932710 2850063121597974016
+tuple_call   126432778 38926622216534
+tuple_scalar 11187350 38926622216534
+mod_inv      37040820 10002306461012
+triangle     13787839 200000010000000
+class_tests  61368250 7817240222720897067
+class_table  15317865 7817240222720897067
+-- B st round 1
+range_nat    15777198 0
+range_word   12026348 0
+count_nat    16109152 2850063121597974016
+count_word   16034853 2850063121597974016
+tuple_call   120908194 38926622216534
+tuple_scalar 11363311 38926622216534
+mod_inv      37680642 10002306461012
+triangle     15824157 200000010000000
+class_tests  63972215 7817240222720897067
+class_table  15353943 7817240222720897067
+-- B st round 2
+range_nat    13868921 0
+range_word   11714150 0
+count_nat    15392304 2850063121597974016
+count_word   15404969 2850063121597974016
+tuple_call   129863548 38926622216534
+tuple_scalar 12058637 38926622216534
+mod_inv      38458975 10002306461012
+triangle     21632645 200000010000000
+class_tests  63697769 7817240222720897067
+class_table  15551463 7817240222720897067
+-- C bin round 1
+sum_range   13715082 2550000000
+sum_word    2074710 2550000000
+pair_call   272633196 44919
+pair_scalar 49790857 44919
+list_rec    20 124997500000
+list_acc    20 124997500000
+order_4way  51697751 9996959
+order_3way  51929167 9996959
+-- C bin round 2
+sum_range   12856558 2550000000
+sum_word    1993939 2550000000
+pair_call   242009449 44919
+pair_scalar 49433385 44919
+list_rec    10 124997500000
+list_acc    20 124997500000
+order_4way  49098225 9996959
+order_3way  51725224 9996959
+-- C st round 1
+sum_range   12992132 2550000000
+sum_word    2350518 2550000000
+pair_call   266395721 44919
+pair_scalar 51867120 44919
+list_rec    20 124997500000
+list_acc    10 124997500000
+order_4way  51647598 9996959
+order_3way  50294654 9996959
+-- C st round 2
+sum_range   12522650 2550000000
+sum_word    2279716 2550000000
+pair_call   246400014 44919
+pair_scalar 50339559 44919
+list_rec    10 124997500000
+list_acc    10 124997500000
+order_4way  50884323 9996959
+order_3way  51466487 9996959
+-- D bin round 1
+list_rec    8618741 123747529851
+list_acc    3997194 123747529851
+cl_linear   5887217 60000001
+cl_triangle 10 199999990000001
+cl_two      5941048 80000002
+cl_geom     7902495 9062683424560928257
+array_nat   21723536 100000045000000
+array_u64   92294115 19533
+-- D bin round 2
+list_rec    8272461 123747529851
+list_acc    4333346 123747529851
+cl_linear   6524575 60000001
+cl_triangle 20 199999990000001
+cl_two      5861237 80000002
+cl_geom     7877348 9062683424560928257
+array_nat   22622035 100000045000000
+array_u64   93066236 19533
+-- D st round 1
+list_rec    8500449 123747529851
+list_acc    4156433 123747529851
+cl_linear   6259917 60000001
+cl_triangle 7891625 199999990000001
+cl_two      6255369 80000002
+cl_geom     8483707 9062683424560928257
+array_nat   22089574 100000045000000
+array_u64   91573380 19533
+-- D st round 2
+list_rec    9214231 123747529851
+list_acc    3939225 123747529851
+cl_linear   5863913 60000001
+cl_triangle 7723007 199999990000001
+cl_two      5984921 80000002
+cl_geom     7818658 9062683424560928257
+array_nat   20914425 100000045000000
+array_u64   87624788 19533
+-- E bin round 1
+linear_nat  7819209 60000001
+linear_word 20 60000001
+two_nat     7770697 80000002
+two_word    20 80000002
+geom_nat    8576552 9062683424560928257
+geom_word   1929607 9062683424560928257
+geom_fast   60 9062683424560928257
+fib_nat     6637507 18376426012619128773
+fib_fast    230 18376426012619128773
+-- E bin round 2
+linear_nat  8820261 60000001
+linear_word 20 60000001
+two_nat     8376396 80000002
+two_word    20 80000002
+geom_nat    8849125 9062683424560928257
+geom_word   1928665 9062683424560928257
+geom_fast   60 9062683424560928257
+fib_nat     5876566 18376426012619128773
+fib_fast    220 18376426012619128773
+-- E st round 1
+linear_nat  8768152 60000001
+linear_word 30 60000001
+two_nat     8665530 80000002
+two_word    20 80000002
+geom_nat    8094366 9062683424560928257
+geom_word   1941299 9062683424560928257
+geom_fast   40 9062683424560928257
+fib_nat     9241813 18376426012619128773
+fib_fast    130 18376426012619128773
+-- E st round 2
+linear_nat  8322455 60000001
+linear_word 20 60000001
+two_nat     8559120 80000002
+two_word    20 80000002
+geom_nat    8604585 9062683424560928257
+geom_word   2056757 9062683424560928257
+geom_fast   40 9062683424560928257
+fib_nat     8135022 18376426012619128773
+fib_fast    220 18376426012619128773
+== R33: FTLC, unused argument and known callee
+func main(i32, i64) -> i32 {
+b0:
+  %0:i32 = Arg #0
+  %27:i64 = SExt %0
+  %1:i64 = Arg #1
+  %29:i64 = Add %27, 1
+  %12:i64 = Mul %29, %29
+  %13:i64 = Mul %12, %29
+  %14:i64 = Call @f %27, %13
+  %31:i64 = MulHS %29, 6148914691236517206
+  %33:i64 = Shr %29, 63
+  %34:i64 = Add %31, %33
+  %19:i64 = Call @f %29, %34
+  %22:i64 = Mul %27, 7
+  %36:i64 = Add %19, %22
+  %25:i64 = Call @ap 16, %27
+  %37:i64 = Add %36, %25
+  %38:i64 = Add %37, %14
+  %9:i64 = Add %38, 1
+  %10:i32 = Trunc %9
+  Ret %10
+}
+== proofs in E.lean
+'guarded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'fast_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+== R35: places where P1, P2, P6 have their shape; 16 ordinary programs (the 8 held-out ones left out)
+program         functions  allocs  reads  read_of_own_alloc  read_of_joined_alloc  read_of_result_always_fresh  read_of_result_sometimes_fresh  same_outside_main_  functions_with_nat_counter_shape  same_outside_main  nat_mod_div  word_rem_div
+bignum_fib      14         7       14     0                  0                     0                            1                               0                   2                                 1                  1            0
+bit_count       19         31      44     0                  0                     0                            3                               0                   2                                 0                  0            0
+bst_insert      35         27      60     0                  0                     0                            1                               0                   3                                 2                  0            1
+exceptions      28         29      44     0                  2                     0                            2                               0                   2                                 0                  1            0
+graph_bfs       21         17      30     0                  0                     0                            1                               0                   3                                 2                  3            0
+json_parse      54         44      89     0                  6                     0                            6                               4                   5                                 4                  2            0
+kmeans          30         1       9      0                  0                     0                            0                               0                   0                                 0                  0            0
+knapsack        18         8       11     0                  0                     0                            1                               0                   2                                 1                  2            0
+merge_sort      26         29      31     0                  0                     0                            2                               0                   2                                 1                  0            0
+order_report    24         11      33     0                  0                     0                            1                               0                   2                                 1                  3            0
+poly_eval       21         12      24     0                  0                     0                            2                               0                   3                                 1                  0            0
+prefix_sums     23         12      17     0                  0                     0                            1                               0                   3                                 2                  4            0
+state_monad     19         86      141    18                 2                     0                            5                               2                   5                                 4                  3            0
+string_builder  18         11      19     0                  0                     0                            1                               0                   2                                 1                  2            0
+utf8_decode     20         11      28     0                  2                     0                            1                               0                   2                                 1                  2            0
+wordcount       42         16      42     0                  0                     0                            1                               0                   4                                 2                  1            0
+TOTAL           412        352     636    18                 12                    0                            29                              6                   42                                23                 24           1
