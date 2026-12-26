@@ -247,12 +247,29 @@ def maskOf (e : Env W) (k : Nat) (c : VR) : List VInstr × VR × Env W :=
     | _ => numV e (.nz k c)
   else ([], c, e)
 
+/-- The low halves of 64-bit products are 32-bit products: `a &&& m` is `x * c` in lanes of 32 bits, if `a` is `x * c` in lanes
+of 64 bits, each lane of `m` is `2 ^ 32 - 1` and those of `c` are a constant below `2 ^ 32`. -/
+def Env.lowMul (e : Env W) (k : Nat) (a m : VR) : Option (VR × VR) :=
+  match e.fv.lookup a, e.fv.lookup m with
+  | some (.bin k' .mul x c), some (.splat k'' (.imm l)) =>
+    match e.fv.lookup c with
+    | some (.splat k3 (.imm v)) =>
+      if e.more = true ∧ W = 128 ∧ k = 64 ∧ k' = 64 ∧ k'' = 64 ∧ k3 = 64 ∧ l = 0xffffffff#64 ∧ v.toNat < 2 ^ 32 then
+        some (x, c)
+      else none
+    | _ => none
+  | _, _ => none
+
 def optV (e : Env W) (r : VRhs VR) : List VInstr × VR × Env W :=
   match e.vrhs r with
   | .compress k c a =>
     let (is, m, e) := maskOf e k c
     let (js, d, e) := numV e (.compress k m a)
     (is ++ js, d, e)
+  | .bin k .and_ a b =>
+    match e.lowMul k a b with
+    | some (x, c) => numV e (.bin 32 .mul x c)
+    | none => numV e (.bin k .and_ a b)
   | r => numV e r
 
 /-- The value of `b` in a register. -/
