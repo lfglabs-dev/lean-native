@@ -1,10 +1,12 @@
 import ArmLower.Compress
+import LeanNative.Roadmap.Loop.CompactK4
 
 /-! Test cases for `harness.c`: compiled bytes, arguments and the value of `K.denote`.
 `lake env lean --run test/Cases.lean FILE SEED PROGRAMS`; with `wrong` for PROGRAMS, three cases of wrong
 code that the harness must report. -/
 
-open ArmLower Programs LeanNative.Loop LeanNative.Backend.TargetIR
+open ArmLower Programs LeanNative.Backend.TargetIR
+open LeanNative.Loop hiding c64
 
 abbrev G := StateT StdGen IO
 
@@ -182,6 +184,13 @@ def main (args : List String) : IO Unit := do
           -- `n` bytes, with an incomplete word at the end
           o ← o.add k32 c [.bytes (← randBytes n), .word .i32 (BitVec.ofNat _ limit)]
           o ← o.add k64 d [.bytes (← randBytes n), .word .i64 (BitVec.ofNat _ limit)]
+    -- filters: a mask in a predicate, and the number of its lanes
+    for p in [.dvd 3 0xAAAAAAAB, .neg (.eq 0), .conj (.gt 9) (.lt 0x80000000), .disj (.mask 1 1) (.le 7), .ge 0, .ne 5] do
+      let k := Compact.compactArmK "filter" p
+      let c ← need k
+      for n in sizes do
+        o ← o.add k c [.bytes (← randBytes (4 * n))]
+        o ← o.add k c [.bytes (← randBytes n)]
     let c ← need trialK; let d ← need divisorK
     for n in sizes ++ [360, 65536] do
       o ← o.add trialK c [.word .i64 (BitVec.ofNat _ n)]
