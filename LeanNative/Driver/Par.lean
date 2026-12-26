@@ -303,6 +303,12 @@ def sequentialJson (json outBin : String) : Option String → IO String
   | some reason => withFields json outBin none (some reason)
   | none => pure json
 
+/-- Why a build with this flag, parallel or refused, has the library's own loops: both use one compile of the program. -/
+def loopsReason := "--dataflow-workers"
+
+def noSafeLoops (json : String) : String :=
+  (json.dropEnd 1).toString ++ s!",\"safe_loops\":\{\"path\":\"ordinary\",\"reason\":\"{loopsReason}\"}}"
+
 /-- The `build-exe` step for `--dataflow-workers`. `(true, _)`: the parallel build was published and reported.
     `(false, refused?)`: build sequentially. -/
 def tryBuild (args : List String) (srcPath : String) (mode : BackendMode) (arch : TargetArch)
@@ -311,9 +317,10 @@ def tryBuild (args : List String) (srcPath : String) (mode : BackendMode) (arch 
   let some W ← IO.ofExcept (workersOf args mode enableDataflow fromOlean (← glibcHost)) | return (false, none)
   match ← buildParallel srcPath mode arch ltoMode optFlag outBin W (← ingestMutantFromEnv) with
   | .ok (recp, stats, json) =>
-    let policy := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag enableDataflow
+    let policy := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag enableDataflow (safeLoops := false)
     let policyDigest := ArtifactCache.blake3Str (policy ++ cacheTag W)
     let _ ← ArtifactCache.emitStage4Receipt (← targetDigest) policyDigest recp stats stage4Out
+    let json := if args.contains SafeLoops.offFlag then json else noSafeLoops json
     if !recPath.isEmpty then ArtifactCache.writeFileAtomic recPath (json ++ "\n")
     IO.println json
     Telemetry.emit recp ((← IO.monoMsNow) - start)

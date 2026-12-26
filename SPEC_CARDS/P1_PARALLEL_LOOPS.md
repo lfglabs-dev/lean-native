@@ -39,7 +39,7 @@ A chunk whose start is refused runs on the caller. A failed join calls `abort`.
 pass, constant folder or `@[csimp]` changes the code, or whose attributes change what `EmitC` prints for it. `verification/par-threads/`: exported helper names, a wrong
 runtime declaration, a worker with a big frame, a module from the cache that differs from fresh assembly. The receipt names the first check that refused, one of
 `recognition`, `startup`, `install`, `parOk`, `lowerPar`, `threadsOk`, `link`, `stack`; the program is then built
-sequentially. That `installPar`, `parOk`, `threadsOk` or `parLinkOk` is switched off in a copy of the compiler is
+sequentially. No build with this flag, split or refused, has the safe loops of `build-exe`; its receipt says so. That `installPar`, `parOk`, `threadsOk` or `parLinkOk` is switched off in a copy of the compiler is
 noticed by test 8 of `verification/demo_par_sum_squares.py`; for the stack bound and the comparison of cached and
 fresh assembly, by `stack.py` and `cache.py` in `verification/par-threads/`.
 

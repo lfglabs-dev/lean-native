@@ -29,9 +29,9 @@ run_cmd withHarness fun h => do
       -- Above the threshold of 65536 the threads run.
       if name == "Plain" then h.printsAs "Plain on threads" name "333328333350000\n" "100000"
       if name.startsWith "Startup" then
-        -- After a refusal the LLVM text and the receipt are those of a build without the flag; the receipt
-        -- only gains fields at its end.
-        let plain ← h.build [h.path s!"{name}.lean"] s!"{name}Plain"
+        -- After a refusal the LLVM text and the receipt are those of a build without the flag and without the safe
+        -- loops, which no build with workers has; the receipt only gains fields at its end.
+        let plain ← h.build [h.path s!"{name}.lean", "--no-safe-loops"] s!"{name}Plain"
         if plain.exitCode != 0 then h.fail s!"{name} without workers: {plain.stderr.take 600}"
         else
           let ll ← IO.FS.readFile (h.path s!"{name}.lnir.ll")
@@ -40,6 +40,8 @@ run_cmd withHarness fun h => do
           let receipt := (plain.stdout.trimAscii.toString.dropEnd 1).trimAscii.toString
           unless receipt.length > 2 && w.stdout.startsWith receipt do
             h.fail s!"{name} with workers: receipt differs: {w.stdout.take 600} / {plain.stdout.take 600}"
+          unless w.stdout.contains "\"safe_loops\":{\"path\":\"ordinary\",\"reason\":\"--dataflow-workers\"}" do
+            h.fail s!"{name} with workers: the receipt does not say that there are no safe loops"
   for (name, dep, rest, _) in imported do
     if name == "OverPass" then
       h.compile s!"{name}Dep" dep
