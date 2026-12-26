@@ -1,0 +1,16 @@
+# One image with the guard, the choice of the version, and the kernels; proved for all inputs.
+name = "arm64-entry"
+defaultTargets = ["Entry"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+[[require]]
+name = "arm64-installed"
+path = "../installed"
+
+[[lean_lib]]
+name = "Entry"
+globs = ["Entry.+"]

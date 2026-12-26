@@ -124,8 +124,8 @@ theorem load_rule (avx : Avx512 s.config) {at_ : Address} {la : U64} {v : Bits l
 /-- An unmasked store of 16, 32 or 64 bytes at any address, begun when some of its bytes may be
 written already: `m` is the memory before the first attempt. -/
 theorem store_rule (avx : Avx512 s.config) {at_ : Address} {la : U64} {m : Contents}
-    {old : List Byte} (plain : Plain x.saved.user) (apart : s.space.Apart)
-    (value : Bits length.bits) (from_ : Bits.zext length.bits (a.vec.get src) = value)
+    {old : List Byte} (plain : Plain x.saved.user)
+    (own : Distinct s.space la.toNat (length.bits / 8)) (value : Bits length.bits) (from_ : Bits.zext length.bits (a.vec.get src) = value)
     (starts : ∀ r : Regs, registers r.user = a → Starts r at_ la)
     (low : la.toNat + length.bits / 8 ≤ 2 ^ 47)
     (room : PointsTo s.space s.footprint m .write la.toNat old) (size : old.length = length.bits / 8)
@@ -143,7 +143,7 @@ theorem store_rule (avx : Avx512 s.config) {at_ : Address} {la : U64} {m : Conte
   refine .bind (.done (avx.enter (encoding := .evex) o nofun) (.bind (.done (unaligned rfl) (.bind (.done rfl ?_)))))
   refine SPar.runs (SPar.storeUnmasked (w := length.bits)
     (G := Target.of s.space m la.toNat (Bits.zext length.bits (r.vec.get src)).toBytes) o plain
-    (starts r rfl) low mapped writes (Target.takes apart room (by rw [size_toBytes, size])) even
+    (starts r rfl) low mapped writes (Target.takes (by rwa [size_toBytes]) room (by rw [size_toBytes, size])) even
     (by omega) short) (fun y l => restarts y l.saved (part.trans l.mem)) ?_
   intro _ y l done
   refine ⟨l.saved, registers r.user, rfl, ?_⟩

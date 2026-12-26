@@ -187,6 +187,21 @@ def randLoop : G K := do
            body := .seq (set 14 (v64 2)) (.for_ 10 (c64 start) stop (c64 1) body)
            out := .word .i64 (.bin .xor (.bin .xor (v64 14) (c64 3 * v64 15)) (c64 5 * v64 12 + c64 7 * v64 13)) }
 
+/-- The same with a store in each round, in the place of the sums. The values after the last round are stored behind. -/
+def randStore : G K := do
+  let load := (← below 4) > 0
+  let vars := [0, 1, 2, 10] ++ if load then [11, 11] else []
+  let a ← randLane vars 2
+  let b ← randLane ((if (← below 8) = 0 then [12, 13] else [12]) ++ vars) 2
+  let e ← randLane (12 :: 13 :: vars) 2
+  let body := block ((if load then [.load .i64 11 (.inp 0) (.bin .shl (v64 10) (c64 3))] else []) ++
+    [set 12 a, set 13 b, .store .i64 0 (.bin .shl (v64 10) (c64 3)) e])
+  let stop := lshr (v64 0) 3
+  return { name := "store", params := [.bytes, .word .i64, .word .i64]
+           body := .seq (.for_ 10 (c64 (← below 4)) stop (c64 1) body)
+             (.store .i64 0 (.bin .shl stop (c64 3)) (.bin .xor (v64 12) (c64 7 * v64 13)))
+           out := .into (.bin .shl stop (c64 3) + c64 8) }
+
 /-! ## All cases -/
 
 def sizes : List Nat := [0, 1, 2, 15, 16, 17, 1003]
@@ -236,17 +251,18 @@ def main (args : List String) : IO Unit := do
           let w := match k.params with | [_, _, .word w] => w | _ => .i64
           o ← o.add k c [.bytes (← randBytes (64 + (← below 9))), .word .i64 (BitVec.ofNat _ (← oddWord)), .word w (BitVec.ofNat _ (← oddWord))]
     IO.println s!"random programs: {programs}, refused {o.refused}, {o.size} bytes of code"
-    let mut (loops, plain, refused) := (0, 0, 0)
-    for _ in [0:programs.toNat!] do
-      let k ← randLoop
-      let (l, m) := (← below 3, ← below 8)
-      match [(l, m), (0, m), (0, 0)].findSome? fun (l, m) => (compile (widen l m k)).map (·, widen l m k) with
-      | none => refused := refused + 1
-      | some (c, w) =>
-        if (features w).contains .avx512f then loops := loops + 1 else plain := plain + 1
-        for n in [0, 9 + (← below 30), 80 + (← below 400)] do
-          o ← o.add k c [.bytes (← randBytes n), .word .i64 (BitVec.ofNat _ (← oddWord)), .word .i64 (BitVec.ofNat _ (← oddWord))]
-    IO.println s!"random loops with vectors: {loops}, without {plain}, refused (registers) {refused}"
+    for (what, rand) in [("loops", randLoop), ("loops that store", randStore)] do
+      let mut (loops, plain, refused) := (0, 0, 0)
+      for _ in [0:programs.toNat!] do
+        let k ← rand
+        let (l, m) := (← below 3, ← below 8)
+        match [(l, m), (0, m), (0, 0)].findSome? fun (l, m) => (compile (vectors l m k)).map (·, vectors l m k) with
+        | none => refused := refused + 1
+        | some (c, w) =>
+          if (features w).contains .avx512f then loops := loops + 1 else plain := plain + 1
+          for n in [0, 9 + (← below 30), 80 + (← below 400)] do
+            o ← o.add k c [.bytes (← randBytes n), .word .i64 (BitVec.ofNat _ (← oddWord)), .word .i64 (BitVec.ofNat _ (← oddWord))]
+      IO.println s!"random {what} with vectors: {loops}, without {plain}, refused (registers) {refused}"
     IO.println s!"all: {o.cases} cases, {o.outside} out of contract"
     return o
   let wrong : G Out' := do
