@@ -1088,7 +1088,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         let loopsC := (workDir / "safe_loops.c").toString
         let loopsObj := (workDir / "safe_loops.o").toString
         IO.FS.writeFile loopsC (← safeLoopsC dir)
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[loopsC, "-o", loopsObj])
+        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-ffunction-sections"] ++ cFlags ++ #[loopsC, "-o", loopsObj])
         loopsObjs := #[loopsObj]
       if !stockHasMain then
         let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
@@ -1165,7 +1165,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     linkInputs := linkInputs ++ loopsObjs
     seeLinkInputs linkInputs
     let linkArgs : Array String :=
-      #[optFlag] ++ ltoFlags ++ linkInputs ++
+      #[optFlag] ++ ltoFlags ++ linkInputs ++ (if loopsObjs.isEmpty || arch.isDarwin then #[] else #["-Wl,--gc-sections"]) ++
       #[s!"-L{libLeanDir}", s!"-Wl,-rpath,{libLeanDir}", "-lleanshared", "-lm", "-lpthread", "-ldl", "-o", outBin]
     let _ ← runCheckedCmd clangBin linkArgs
     return (nativeMod, llOutPath, receipt)
