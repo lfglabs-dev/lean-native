@@ -99,8 +99,8 @@ theorem seqK_wf {p : Plan} (h : p.ok = true) : (seqK p).wf = true := by
 /-- The sequential value: the accumulator after the loop, for `n` turns and the other arguments `ex`. -/
 def seqVal (p : Plan) (n : BitVec 64) (ex : List LVal) : BitVec 64 := ((seqK p).run (.u64 (UInt64.ofBitVec n) :: ex)).toBitVec
 
-/-- `for i < n: acc += e(n, i)`. -/
-abbrev value (e : Exp) (n : BitVec 64) : BitVec 64 := seqVal (.sum e) n []
+/-- `for i < n: acc := acc ∘ e(n, i)` with the operation `o`. -/
+abbrev value (e : Exp) (n : BitVec 64) (o : Red := .add) : BitVec 64 := seqVal (.sum e o) n []
 
 /-- Code without the operations on arrays is not changed. -/
 theorem onBlocks_id {fn : LLVMFn} (h : ∀ b ∈ fn.blocks, b.body.flatMap readOp = b.body) : onBlocks readOp fn = fn := by
