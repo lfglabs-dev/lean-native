@@ -202,6 +202,7 @@ import LeanNative.Proofs.Par.MarkFold
 import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
+import LeanNative.Transform.Decision.Pipeline
 import LeanNative.Transform.Replace.Decode
 
 /-!
@@ -1225,6 +1226,10 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Wave1Mutation.unguardedCtorSet_not_contract
   , ``LeanNative.Proofs.Wave1Mutation.unguardedCtorSet_corrupts_root
   , ``LeanNative.Transform.optimizeModuleCore_eq
+  , ``LeanNative.Transform.Decision.runRecorded_fst
+  , ``LeanNative.Transform.Decision.runRecorded_listed
+  , ``LeanNative.Transform.Decision.optimizeRecorded_fst
+  , ``LeanNative.Transform.Decision.optimizeWith_fst
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.externShimSym_byteArray_array_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteArrayData_not_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteUget_extCall_iff
