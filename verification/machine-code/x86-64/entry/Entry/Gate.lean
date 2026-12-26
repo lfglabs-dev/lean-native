@@ -1,5 +1,5 @@
 import Lean
-import Entry.Slots
+import Entry.Plans
 import Entry.Spec
 import LeanNative.Driver.ReplaceGate
 
@@ -7,8 +7,7 @@ import LeanNative.Driver.ReplaceGate
 # Which functions of a program get an entry
 
 `build-exe` hands over the module of the program as an `.olean` file and the names of functions on `Array UInt32`. This file looks for
-a proof that such a function `f` is `Entry.multiplesOf3`, or another function that has a plan, and writes it as the module `EntryProof`,
-an `.olean` file. Names are not looked at. Nothing here decides: `Accept.lean` gives the file to the replacement gate of the root
+a proof of `f = PlanName.denote p` for the name `p` of a plan, and writes it as the module `EntryProof`, an `.olean` file. Names are not looked at. Nothing here decides: `Accept.lean` gives the file to the replacement gate of the root
 package in another process.
 
 The search runs tactics, with the initializers of the toolchain's modules that the program imports. The definitions of the program are
@@ -19,17 +18,14 @@ namespace Entry.Gate
 
 open Lean Meta
 
-/-- A function that has a plan, and the plan. That the plan computes it is a theorem: `multiplesOf3_correct`. -/
-structure Known where
-  spec : Name
-  plan : Plan
+deriving instance ToExpr for PlanName
 
-def known : List Known := [{ spec := ``Entry.multiplesOf3, plan := filterPlan }]
+/-- `PlanName.denote p` as an expression. -/
+def denoteExpr (p : PlanName) : Expr := mkApp (mkConst ``PlanName.denote) (toExpr p)
 
-/-- A function of the program, the module that proves `f = spec`, and that theorem. -/
+/-- A function of the program, the module that proves `f = PlanName.denote p`, and that theorem. -/
 structure Found where
   fn : String
-  spec : String
   file : String
   sha256 : String
   thm : String
@@ -78,13 +74,14 @@ def filterOf? (own : Name → Bool) (body xs : Expr) : MetaM (Option Expr) := do
   unless ← withReducibleAndInstances (isDefEq start (mkNatLit 0) <&&> isDefEq stop (← mkAppM ``Array.size #[xs])) do return none
   return some p
 
-/-- A proof of `f = k.spec`, from a proof that the tests are the same. -/
-def equation? (own : Name → Bool) (f : Name) (k : Known) : MetaM (Except String (Expr × Expr)) := do
-  let statement ← mkEq (mkConst f) (mkConst k.spec)
+/-- A proof of `f = PlanName.denote plan`, from a proof that the tests are the same. -/
+def equation? (own : Name → Bool) (f : Name) (plan : PlanName) : MetaM (Except String (Expr × Expr)) := do
+  let statement ← mkEq (mkConst f) (denoteExpr plan)
   let words := mkApp (mkConst ``Array [0]) (mkConst ``UInt32)
   withLocalDeclD `xs words fun xs => do
     let some p ← filterOf? own (mkApp (mkConst f) xs) xs | return .error "not a filter"
-    let some q ← filterOf? (· == k.spec) (mkApp (mkConst k.spec) xs) xs | throwError "{k.spec} is no filter"
+    let some right ← whnfUntil (mkApp (denoteExpr plan) xs) ``Array.filter | throwError "{denoteExpr plan} is no filter"
+    let some q ← filterOf? (fun _ => false) right xs | throwError "{denoteExpr plan} is no filter of the whole array"
     let test? ← withLocalDeclD `x (mkConst ``UInt32) fun x => do
       let goal ← mkFreshExprMVar (← mkEq (mkApp p x).headBeta (mkApp q x).headBeta)
       try
@@ -96,7 +93,7 @@ def equation? (own : Name → Bool) (f : Name) (k : Known) : MetaM (Except Strin
       mkLambdaFVars #[p] (← mkAppM ``Array.filter #[p, xs, mkNatLit 0, ← mkAppM ``Array.size #[xs]])
     return .ok (statement, ← mkFunExt (← mkLambdaFVars #[xs] (← mkCongrArg filter test)))
 
-/-- Looks for a function with a plan that `f` equals, and writes the proof in `dir`, on top of `fresh`: the program and `Entry.Spec`
+/-- Looks for a plan whose function `f` equals, and writes the proof in `dir`, on top of `fresh`: the program and `Entry.Spec`
 as they were compiled. An error is the reason for the receipt. -/
 def find (program : NameMap ConstantInfo) (fresh : Environment) (dir : System.FilePath) (f : Name) :
     CoreM (Except String Found) := do
@@ -104,8 +101,8 @@ def find (program : NameMap ConstantInfo) (fresh : Environment) (dir : System.Fi
   try
     addAgain program.find? start f
     let mut why := "no entry"
-    for k in known do
-      match ← (equation? (fun n => program.contains n && !start.contains n) f k).run' with
+    for p in PlanName.all do
+      match ← (equation? (fun n => program.contains n && !start.contains n) f p).run' with
       | .error e => why := e
       | .ok (statement, proof) =>
         -- the lemmas that the search has made
@@ -118,7 +115,7 @@ def find (program : NameMap ConstantInfo) (fresh : Environment) (dir : System.Fi
         let file := dir / "EntryProof.olean"
         writeModule ((← getEnv).setMainModule proofModule) file
         let some sha256 := (← LeanNative.Replace.Gate.digests #[file])[0]? | throwError "no digest"
-        return .ok { fn := toString f, spec := toString k.spec, file := file.toString, sha256, thm := toString theoremName }
+        return .ok { fn := toString f, file := file.toString, sha256, thm := toString theoremName }
     return .error why
   catch e => return .error (← e.toMessageData.toString)
   finally setEnv start

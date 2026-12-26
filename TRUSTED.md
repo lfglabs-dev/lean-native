@@ -155,9 +155,13 @@ the runtime.
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
   it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file, and
-  `withImportedOlean` and `stockCandidates` before `Lean.importModules`. Each import that
+  `withImportedOlean` and `stockCandidates` before `Lean.importModules`. The fourth place is another program:
+  `findAll` in `verification/machine-code/x86-64/entry/Entry/Gate.lean`, which `x86-entry offer` runs, before
+  it imports modules of the toolchain and `Entry.Spec`. It refuses a program that imports anything else, and it reads the
+  user's module without its initializers. For that call `offer` and `main` in `verification/machine-code/x86-64/entry/Main.lean`
+  are `unsafe`; `accept` and `check` there are not. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
-  that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
+  that loads extensions, only through the first three. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
@@ -170,7 +174,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1151 lines
+`LeanNative/Driver/BuildExe.lean`, 1181 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -201,24 +205,34 @@ the runtime.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
-### Replacement gate
+### Replacement of functions: gate, authorization and installation
 
-`LeanNative/Driver/ReplaceGate.lean`, 1019 lines
+`LeanNative/Driver/ReplaceGate.lean`, 1022 lines\
+`LeanNative/Driver/KernelOffer.lean`, 263 lines\
+`LeanNative/Driver/KernelRoute.lean`, 221 lines\
+`LeanNative/Driver/ImageRoute.lean`, 273 lines\
+`verification/machine-code/x86-64/entry/Main.lean`, 99 lines\
+`verification/machine-code/x86-64/entry/Entry/Gate.lean`, 147 lines\
+`verification/machine-code/x86-64/entry/Entry/Accept.lean`, 65 lines\
+`verification/machine-code/x86-64/entry/Entry/Files.lean`, 62 lines
 
-- **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
-  `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
-  process, decides. The file holds the checks:
+There are two routes, and one program uses at most one of them. *Kernel:* a function on words becomes `lower f k`. *Image:* a
+function on `Array UInt32` gets a wrapper that calls proved machine code. Both go through the same gate, so they are one entry.
+
+- **Does, the gate and the kernel route:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel
+  `lower f k`; `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
+  process, decides. `ReplaceGate.lean` holds the checks:
   - `accept`: the theorem `f = K.denote k`. It copies the `.olean` files that a table names into a private
     directory, compares their digests with the table's, and reads only those copies. It reads compacted
     `.olean` regions and their extension entries with `unsafe` casts, rebuilds the constants and has Lean's
     kernel check them again. It refuses any other form of statement, any axiom besides `propext`,
     `Classical.choice` and `Quot.sound`, and attributes that give `f` or what it reaches other code. It
     returns the `k` it decoded and the C names that the modules claim.
-  - `acceptEquation homes`: the same checks for a theorem `f = s`. `s` must be a definition of a module in
-    `homes`, and everything it depends on must be in `homes` or in the gate's base: `Init`, `Std` and
-    `LeanNative.Transform.Replace.Kernel`. It returns the name `s`. The check `verification/gate-equation`
-    and the program `x86-entry` of `verification/machine-code/x86-64/entry` call it; no command of the compiler
-    does.
+  - `acceptEquation homes`: the same checks for a theorem `f = s` or `f = s c`. `s` must be a definition of a module in
+    `homes`, `c` a constant, and everything they depend on must be in `homes` or in the gate's base: `Init`, `Std` and
+    `LeanNative.Transform.Replace.Kernel`. It returns the right side. The check `verification/gate-equation`
+    and the program `x86-entry` of `verification/machine-code/x86-64/entry` call it. `build-exe`
+    runs that program.
   - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
     code is what the toolchain alone makes of the definition. Both run in `build-exe`.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
@@ -230,6 +244,17 @@ the runtime.
     (`outsideSig?`) is refused. A scalar read from an object counts with the type that the read names; the
     check does not compare it with the type that was stored.
   - `textRefusal`: the LLVM text is the one made of that module, and only calls `f` (`onlyCalled`).
+- **Does, the image route:** On x86-64 Linux; `--x86-entry off` turns it off.
+  - `ImageRoute.lean`, in `build-exe`: picks the functions, refuses those with other effects (`quiet`), hands over the module, moves the
+    ordinary code to another symbol (`renameInC`, `install`), and puts the wrapper in its place.
+  - `Entry/Gate.lean`, in the process `x86-entry offer`: looks for a proof of `f = PlanName.denote p`. It decides nothing.
+  - `Entry/Accept.lean`, in the process `x86-entry accept`: calls `acceptEquation [Entry.Spec]` with the digest of that module, and
+    reads the plan `p` from the theorem that the gate gives back, and from nothing else. The theorem names `f` and the plan. That the
+    machine code of each plan computes `p.denote` is the theorem `plan_correct`: it goes from the bytes of the linked file to
+    the result of `f`, for every `p`.
+  - `Entry/Files.lean`, in the process `x86-entry check`: reads the linked file and refuses it unless the proved bytes are there, in
+    a segment that is not writable, with each reported `call` or `jmp` going to them, and unless exactly the functions that were
+    replaced by a plan call its code. `Main.lean` is the command line of the three.
 - **Trusted:** One assumption: the replacement is right. If it is not, the program can give wrong results
   without any error, and no later check compares the kernel with `f`. No theorem is about these checks,
   except that `Replace.every_call_words` and `Replace.installed_program` show what `callsWithWords` gives in
@@ -243,15 +268,15 @@ the runtime.
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.
   - A caller of `acceptEquation` chooses `homes`, puts digests that it knows for these modules into the table,
-    and decides whether `s` is what its replacement computes. `Replace.every_call_words` and
+    and decides whether the right side is what its replacement computes. `Replace.every_call_words` and
     `Replace.installed_program` say nothing about such a replacement.
   - No function in `quiet` has an effect that Lean's equality does not see, and the refusals above are
     enough for the calls in the module, in stock's C text and in closures to reach the kernel.
   - Lean's kernel and runtime and `/usr/bin/sha256sum` are right, and nobody else writes in the gate's
     private directory.
 
-  Outside this file, each with its reason:
-  - The handover (`LeanNative/Driver/KernelRoute.lean`, `attempt` and `install`, which also call the checks):
+  In the other files of the kernel route, and outside, each with its reason:
+  - The handover (`attempt` and `install` in `KernelRoute.lean`, which also call the checks):
     `build-exe` gives `kernel-install` the module it ingested, its fallbacks and stock's C text, and they are
     those of the program in the hashed `.olean`. `kernel-install` does not authenticate them and nothing
     compares them, so a valid proof about one artifact (the hashed `.olean`) authorizes a replacement in
@@ -261,7 +286,7 @@ the runtime.
     parameter of a function a word of its declared type. A closure enters by the boxed form (`_boxed`), which
     must unbox each argument at that type before it calls the function. To reach the right symbol is not
     enough. The theorems take this as a premise (`args`), and no check compares it with the code that enters.
-  - `find` (`LeanNative/Driver/KernelOffer.lean`) offers only what `loudCall?` and `followsStock` let pass:
+  - `find` in `KernelOffer.lean` offers only what `loudCall?` and `followsStock` let pass:
     they need the environment of the elaboration, which `kernel-install` does not have.
   - `K.decode` (`LeanNative/Transform/Replace/Decode.lean`), compiled, computes the function its theorem is
     about. `install` and `callsOnly` (`LeanNative/Transform/Replace/Install.lean`), compiled, are those of
@@ -274,9 +299,60 @@ the runtime.
     `LeanNative/IR/LCNFIngest.lean` and `exactEq` in `LeanNative/IR/LNIR0.lean` do what their names say:
     code that the ordinary or the parallel build uses as well.
   - The passes after `install`, `assembleModule` and LLVM keep the meaning of the program, as in every build.
+
+  Only for the image route. `receipt_checked` and `check_sound` say what a file that `check` accepts satisfies; the rest is this list:
+  - *Authorization.* `sameProgram` compares the declarations of the module that the gate read with those that this build compiles, and
+    `choose` compares the compiled code of `f` with its definition: code, no theorem. Both run in the process that has run the
+    program's elaboration code, which must have left that process alone. No function in `quiet` of `ImageRoute.lean`, the
+    gate's list and the operations on arrays that it adds, has an effect that Lean's equality does not see.
+  - *Names.* `accept` calls `nameRefusal` with the names of the module's declarations and not with their bodies, so `callsOnly` and
+    `closedRefusal` do not run. The wrapper takes over the symbol, the parameters and the ownership of `f`, in an object of its own, so
+    calls in the module, in stock's C text and through addresses reach it by the linker, and nothing is inlined.
+  - *Ownership.* The mark `borrow` in the signature that Lean's compiler saved for `f` decides whether the wrapper frees the argument. Stock's
+    C code and our lowering take the same mark for the callers of `f`.
+  - *Ordinary code.* `renameInC` changes the name of the definition of `f` in stock's C text and nothing else, and `install` gives
+    the wrapper the only definition of the symbol. The ordinary code still computes `f`.
+  - *Wrapper.* `arrayWrapper_ok` is about the declaration `arrayWrapper` (`LeanNative/Transform/Replace/ArrayWrapper.lean`). Not proved
+    for this program: that our lowering prints it right as LLVM text, that `clang` compiles that text right, and that its call then is
+    the `machineCall` of `wrapper_on_machine`: the arguments in the System V registers, RSP divisible by 8 and pointing at a return
+    address, all addresses in user memory, the output apart from input, stack and code, and no byte of it at two addresses (`AtCall`,
+    `Called`). The same holds for its call of the machine code that makes the word for the CPU. The wrapper keeps nothing between
+    two calls.
+  - *Lean runtime.* An `Array` object is in memory as `Holds` says: size, capacity and slots at offsets 8, 16 and 24, an element `x` as
+    `2 * x + 1`, objects apart from each other. `lean_native_rt_array_size`, `lean_native_rt_usize_to_nat` and
+    `lean_native_rt_mk_empty_array_with_capacity` do what `Contracts` says, and the new array has room for as many elements as asked.
+  - *Loader.* The memory of the started program is as `Image.Loaded` (`verification/machine-code/image/Image/Loader.lean`)
+    says for this file. This includes how the check reads the ELF headers, and `ld.so`, which must not change the code.
+  - *Operating system.* At the call the pages are still as the loader made them: `Installed.Agree`. No page with this code is
+    writable at any address, and nobody maps the program file again, shared and writable. Buffer, input and stack are
+    mapped, and no other thread or device changes them during the call.
+  - *Linker.* Trusted for all other code as in every build. That it keeps the wrapper's own call sites is checked against the
+    wrapper's object. `check` does not read the object of the other functions; `install` refuses a module in which a name of the machine
+    code occurs anywhere.
+  - *Handover.* `build-exe` gives `check` the program that it then installs, with the functions that it replaced.
 - **Not tested:** CI does not run the attack suite of `accept`, which takes longer than ten minutes. A change
   of the gate needs a run by hand. An elaborator of the user's that attacks the process it runs in, and with
   it the handover.
+
+### CPU model for x86-64 machine code
+
+`verification/machine-code/x86-64/manifest.json`, 883 lines\
+`verification/machine-code/x86-64/entry/Entry/Feature.lean`, 84 lines
+
+- **Does:** The model says what the bytes of an instruction do to registers, flags, memory and mask registers, with store
+  buffers, page faults and interrupts. It is `x86-model` of anthropics/rattle at the commit that the manifest names, with
+  `port.patch`. The manifest names every file of it that our theorems import, each with its digest, each instruction form that our
+  machine code may use, and each hardware run; CI computes it again (`verification/machine-code/MANIFEST.md`).
+  `Entry/Feature.lean` says what the answers of CPUID and the value of XCR0 mean (`Valid`).
+- **Trusted:** An x86-64 processor does what the model says, for the instruction forms in the manifest and in the states
+  that the theorems speak about. It reports its features truly: `Valid` holds for the answers of CPUID and XGETBV, on every core the
+  same, and the operating system saves and restores the registers that XCR0 names. From this it is proved that the machine code that
+  asks the CPU gives a true word (`cpuWord_true`). The proofs among the counted files are checked by Lean's kernel.
+- **Premises of the theorems about whole machines** (`call_total`, `compile_total`): `State.Plain`, the process is the only task, with no
+  signal handler and no rseq area, and `Alone`, the machine has no other thread. A program with glibc registers rseq, so these
+  theorems do not speak of it as it is. No theorem about the steps of one thread needs either.
+- **Not tested:** Processors other than AMD Zen 5, and what the manifest lists under `not_tested`. The runs are samples of single
+  instructions, all under a hypervisor.
 
 ## Not trusted
 

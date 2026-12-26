@@ -322,7 +322,7 @@ structure Others (P : ProgEnv) (w : ArrayWrapper) (Room : Addr → Nat → Prop)
   toNat : ∀ h n Q, n < 2 ^ 63 → Q (.imm n) h → P.extCall rtToNat [sizeWord n] h Q
   empty : ∀ h n Q, (∀ b, h.lookup? b = none → Room b n → Q (.ptr b) (h.writeCell b (arrayCell 1 #[]))) →
     P.extCall rtEmpty [.imm n] h Q
-  cpuWord : ∀ h n Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [sizeWord n] h Q
+  cpuWord : ∀ h Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [] h Q
 
 /-- **The wrapper computes `multiplesOf3`**, if calling the entry is running its bytes in the CPU model. -/
 theorem wrapper_on_machine {cfg : UserConfig} {W : World} {file name code : ByteArray} {callers : List ByteArray}

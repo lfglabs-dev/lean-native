@@ -13,6 +13,10 @@ namespace LeanNative.Lint.Runner
 open LeanNative.Lint.Twins
 open LeanNative.Lint.TrustedGate
 
+/-- What the lint reads below `verification/`: the programs that decide about machine code in a user's program. The rest there are
+proofs, models and tests. -/
+def verificationDirs : List String := ["verification/machine-code/image", "verification/machine-code/x86-64/entry"]
+
 /-- Bounded directory tree collector (zero `partial`) returning sorted relative file paths. -/
 def collectFiles (root : System.FilePath) (relDir : String) : Nat → IO (List String)
   | 0 => pure []
@@ -46,7 +50,10 @@ def findingToJson (f : LintFinding) : String :=
 
 /-- Run all source-level TCB, `twins`, `TRUSTED.md`, and `layering` checks on `repoRoot`. -/
 def lintRepository (repoRoot : System.FilePath) (fixCounts : Bool := false) : IO (List LintFinding) := do
-  let files ← collectFiles repoRoot "" 8
+  let mut files ← collectFiles repoRoot "" 8
+  for dir in verificationDirs do
+    -- without the tests
+    files := files ++ (← collectFiles repoRoot dir 8).filter (!·.startsWith s!"{dir}/test/")
   let mut findings : Array LintFinding := #[]
   let mut allDecls : Array (String × String × Nat) := #[]
   let mut requiredTrusted : List (String × Nat × String) := []
