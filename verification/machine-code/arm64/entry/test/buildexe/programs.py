@@ -177,6 +177,14 @@ def shown(rng, name):
     return function(rng, name, bits=n), f'  show_ (({name} xs{n}).map (·.toUInt32))\n'
 
 
+def write(rng, names, path):
+    """A program with a function for each name: the functions and the lines that print their results."""
+    made = [(rng.choice((fold, join)) if FOLDS else mix if MIXED else shown)(rng, n) for n in names]
+    with open(path, 'w') as f:
+        f.write('\n'.join(f for f, _ in made) + MAIN + SHORT + ''.join(s for _, s in made))
+    return made
+
+
 def main():
     native, *rest = [a for a in sys.argv[1:] if not a.startswith('--')]
     rng = random.Random(int(rest[0]) if rest else 1)
@@ -195,10 +203,8 @@ def main():
 
         for i in range(programs):
             names = [f'f{j}' for j in range(20)]
-            made = [(rng.choice((fold, join)) if FOLDS else mix if MIXED else shown)(rng, n) for n in names]
             path = f'{tmp}/p{i}.lean'
-            with open(path, 'w') as f:
-                f.write('\n'.join(f for f, _ in made) + MAIN + SHORT + ''.join(s for _, s in made))
+            made = write(rng, names, path)
             built = [pool.submit(build, 'mine', 'hybrid', path), pool.submit(build, 'stock', 'lake-llvm', path)]
             image, _ = built[0].result()['image'], built[1].result()
             images += len(image.get('functions', []))
@@ -222,4 +228,5 @@ def main():
     sys.exit(1 if failures or not images else 0)
 
 
-main()
+if __name__ == '__main__':
+    main()
