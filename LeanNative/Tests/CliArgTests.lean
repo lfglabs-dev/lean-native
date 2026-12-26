@@ -29,4 +29,19 @@ open LeanNative.Driver
 #guard parseFromOleanArg? ["--from-olean", "Foo.Bar"] == some (`Foo.Bar)
 #guard (parseFromOleanArg? ["foo.lean"]).isNone
 
+/-! ## The digest of the source in a receipt: of its bytes, and an error where the lookup fails -/
+
+run_cmd do
+  let dir ← IO.FS.createTempDir
+  try
+    let digest (p : System.FilePath) : IO String := computeTargetDigest p.toString none
+    IO.FS.writeFile (dir / "a.lean") "def a := 1"
+    let one ← digest (dir / "a.lean")
+    unless one == ArtifactCache.blake3Hex (← IO.FS.readBinFile (dir / "a.lean")) do throwError "not the bytes"
+    unless (← digest (dir / "none.lean")) != one do throwError "a missing file"
+    -- a file below a file: `pathExists` says `false`, and the digest was that of the name
+    if ← (dir / "a.lean" / "b.lean").pathExists then throwError "a file below a file"
+    if let .ok _ ← ((digest (dir / "a.lean" / "b.lean")).toBaseIO : IO _) then throwError "a digest without the source"
+  finally IO.FS.removeDirAll dir
+
 end LeanNative.Tests.CliArg

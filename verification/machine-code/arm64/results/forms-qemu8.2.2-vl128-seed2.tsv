@@ -5,12 +5,12 @@ number	word	form	constants	snippets of cases.py	new snippets	equal	different	err
 3	f2a00000	moveWide (W64) (MoveWideOp.MOVK) (gpr 0x00#5) 0x0000#16 16	1,65535		3 (12)	264	0	0	agrees	
 4	f2c00000	moveWide (W64) (MoveWideOp.MOVK) (gpr 0x00#5) 0x0000#16 32	1,65535		4 (12)	264	0	0	agrees	
 5	f2e00000	moveWide (W64) (MoveWideOp.MOVK) (gpr 0x00#5) 0x0000#16 48	1,65535		5 (12)	264	0	0	agrees	
-6	8b000000	addSubShift (W64) (AddSubOp.ADD) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5) (LSL) 0		sve compaction loop u32	6 (12)	323	0	0	agrees	
+6	8b000000	addSubShift (W64) (AddSubOp.ADD) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5) (LSL) 0		sve compaction loop u32	6 (12)	328	0	0	agrees	
 7	91000000	addSubImm (W64) (AddSubOp.ADD) (gpr 0x00#5) (gpr 0x00#5) 0x000#12 false	0,1,4095	cmp/b.cond; cbz/cbnz/tbz; adrp+add; bl/ret	7 (12); return (1)	264	0	0	agrees	
 8	8b0003e0	addSubShift (W64) (AddSubOp.ADD) (gpr 0x00#5) (xzr) (gpr 0x00#5) (LSL) 0			8 (12)	264	0	0	agrees	
 9	8b1f03e0	addSubShift (W64) (AddSubOp.ADD) (gpr 0x00#5) (xzr) (xzr) (LSL) 0			9 (12)	216	0	0	agrees	
 10	8b1f0000	addSubShift (W64) (AddSubOp.ADD) (gpr 0x00#5) (gpr 0x00#5) (xzr) (LSL) 0			10 (12)	264	0	0	agrees	
-11	cb000000	addSubShift (W64) (AddSubOp.SUB) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5) (LSL) 0			11 (12)	323	0	0	agrees	
+11	cb000000	addSubShift (W64) (AddSubOp.SUB) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5) (LSL) 0			11 (12)	344	0	0	agrees	
 12	d1000000	addSubImm (W64) (AddSubOp.SUB) (gpr 0x00#5) (gpr 0x00#5) 0x000#12 false	0,1,4095		12 (12)	264	0	0	agrees	
 13	cb0003e0	addSubShift (W64) (AddSubOp.SUB) (gpr 0x00#5) (xzr) (gpr 0x00#5) (LSL) 0			13 (12)	264	0	0	agrees	
 14	cb1f03e0	addSubShift (W64) (AddSubOp.SUB) (gpr 0x00#5) (xzr) (xzr) (LSL) 0			14 (12)	216	0	0	agrees	
@@ -32,19 +32,19 @@ number	word	form	constants	snippets of cases.py	new snippets	equal	different	err
 30	aa000000	logicalShift (W64) (LogicalOp.ORR) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5) (LSL) 0			30 (12)	328	0	0	agrees	
 31	aa1f0000	logicalShift (W64) (LogicalOp.ORR) (gpr 0x00#5) (gpr 0x00#5) (xzr) (LSL) 0			31 (12)	264	0	0	agrees	
 32	aa1f03e0	logicalShift (W64) (LogicalOp.ORR) (gpr 0x00#5) (xzr) (xzr) (LSL) 0			32 (12)	216	0	0	agrees	
-33	ca000000	logicalShift (W64) (LogicalOp.EOR) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5) (LSL) 0			33 (12)	323	0	0	agrees	
+33	ca000000	logicalShift (W64) (LogicalOp.EOR) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5) (LSL) 0			33 (12)	328	0	0	agrees	
 34	ca1f0000	logicalShift (W64) (LogicalOp.EOR) (gpr 0x00#5) (gpr 0x00#5) (xzr) (LSL) 0			34 (12)	264	0	0	agrees	
 35	ca0003e0	logicalShift (W64) (LogicalOp.EOR) (gpr 0x00#5) (xzr) (gpr 0x00#5) (LSL) 0			35 (12)	264	0	0	agrees	
 36	ca1f03e0	logicalShift (W64) (LogicalOp.EOR) (gpr 0x00#5) (xzr) (xzr) (LSL) 0			36 (12)	216	0	0	agrees	
-37	9ac02000	dataProc2 (W64) (DataProc2Op.LSLV) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5)		mov imm/logic	37 (12)	323	0	0	agrees	
+37	9ac02000	dataProc2 (W64) (DataProc2Op.LSLV) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5)		mov imm/logic	37 (12)	328	0	0	agrees	
 38	d341fc00	bitfield (W64) (BitfieldOp.UBFM) (gpr 0x00#5) (gpr 0x00#5) 1 63	all	mov imm/logic	38 (64)	1408	0	0	agrees	
 39	d37ff800	bitfield (W64) (BitfieldOp.UBFM) (gpr 0x00#5) (gpr 0x00#5) 63 62	all	mov imm/logic	39 (63)	1386	0	0	agrees	
 40	9ac023e0	dataProc2 (W64) (DataProc2Op.LSLV) (gpr 0x00#5) (xzr) (gpr 0x00#5)			40 (12)	264	0	0	agrees	
 41	d341ffe0	bitfield (W64) (BitfieldOp.UBFM) (gpr 0x00#5) (xzr) 1 63	all		41 (64)	1152	0	0	agrees	
 42	d37ffbe0	bitfield (W64) (BitfieldOp.UBFM) (gpr 0x00#5) (xzr) 63 62	all		42 (63)	1134	0	0	agrees	
-43	9ac02400	dataProc2 (W64) (DataProc2Op.LSRV) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5)			43 (12)	323	0	0	agrees	
+43	9ac02400	dataProc2 (W64) (DataProc2Op.LSRV) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5)			43 (12)	360	0	0	agrees	
 44	9ac027e0	dataProc2 (W64) (DataProc2Op.LSRV) (gpr 0x00#5) (xzr) (gpr 0x00#5)			44 (12)	264	0	0	agrees	
-45	9ac02800	dataProc2 (W64) (DataProc2Op.ASRV) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5)			45 (12)	323	0	0	agrees	
+45	9ac02800	dataProc2 (W64) (DataProc2Op.ASRV) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5)			45 (12)	344	0	0	agrees	
 46	9341fc00	bitfield (W64) (BitfieldOp.SBFM) (gpr 0x00#5) (gpr 0x00#5) 1 63	all		46 (64)	1408	0	0	agrees	
 47	9ac02be0	dataProc2 (W64) (DataProc2Op.ASRV) (gpr 0x00#5) (xzr) (gpr 0x00#5)			47 (12)	264	0	0	agrees	
 48	9341ffe0	bitfield (W64) (BitfieldOp.SBFM) (gpr 0x00#5) (xzr) 1 63	all		48 (64)	1152	0	0	agrees	
@@ -64,7 +64,7 @@ number	word	form	constants	snippets of cases.py	new snippets	equal	different	err
 62	d3403fe0	bitfield (W64) (BitfieldOp.UBFM) (gpr 0x00#5) (xzr) 0 15			62 (12)	216	0	0	agrees	
 63	d3407c00	bitfield (W64) (BitfieldOp.UBFM) (gpr 0x00#5) (gpr 0x00#5) 0 31			63 (12)	264	0	0	agrees	
 64	d3407fe0	bitfield (W64) (BitfieldOp.UBFM) (gpr 0x00#5) (xzr) 0 31			64 (12)	216	0	0	agrees	
-65	eb00001f	addSubShift (W64) (AddSubOp.SUBS) (xzr) (gpr 0x00#5) (gpr 0x00#5) (LSL) 0		csel; cmp/b.cond	65 (12); 66 (12); 67 (12); 69 (12); 71 (12); 73 (12); 75 (12); 76 (12); 77 (12); 78 (12); 79 (12); 80 (12); 81 (12); 82 (12); 83 (12); 84 (12); 85 (12); 86 (12); 87 (12); 88 (12); 89 (12); 90 (12); 91 (12); 92 (12); 93 (12); 94 (12); 95 (12); 96 (12); 97 (12); 98 (12); 99 (12); if eq (6); else eq (6); loop eq (6); if ne (6); else ne (6); loop ne (6); if ult (6); else ult (6); loop ult (6); if ule (6); else ule (6); loop ule (6); if slt (6); else slt (6); loop slt (6); if sle (6); else sle (6); loop sle (6)	328	0	0	agrees	
+65	eb00001f	addSubShift (W64) (AddSubOp.SUBS) (xzr) (gpr 0x00#5) (gpr 0x00#5) (LSL) 0		csel; cmp/b.cond	65 (12); 66 (12); 67 (12); 69 (12); 71 (12); 73 (12); 75 (12); 76 (12); 77 (12); 78 (12); 79 (12); 80 (12); 81 (12); 82 (12); 83 (12); 84 (12); 85 (12); 86 (12); 87 (12); 88 (12); 89 (12); 90 (12); 91 (12); 92 (12); 93 (12); 94 (12); 95 (12); 96 (12); 97 (12); 98 (12); 99 (12); if eq (6); else eq (6); loop eq (6); if ne (6); else ne (6); loop ne (6); if ult (6); else ult (6); loop ult (6); if ule (6); else ule (6); loop ule (6); if slt (6); else slt (6); loop slt (6); if sle (6); else sle (6); loop sle (6)	344	0	0	agrees	
 66	9a9f17e0	condSelect (W64) (CondSelectOp.CSINC) (gpr 0x00#5) (xzr) (xzr) (CondCode.NE)			66 (12)	328	0	0	agrees	
 67	9a800000	condSelect (W64) (CondSelectOp.CSEL) (gpr 0x00#5) (gpr 0x00#5) (gpr 0x00#5) (CondCode.EQ)			67 (12)	328	0	0	agrees	
 68	f100001f	addSubImm (W64) (AddSubOp.SUBS) (xzr) (gpr 0x00#5) 0x000#12 false	0,1,4095		68 (12)	264	0	0	agrees	
@@ -138,45 +138,52 @@ number	word	form	constants	snippets of cases.py	new snippets	equal	different	err
 136	4e201c00	simdThreeSame true false 0x0#2 0x00#5 0x03#5 0x00#5 0x00#5		bic v	136 (12)	360	0	0	agrees	
 137	4e601c00	simdThreeSame true false 0x1#2 0x00#5 0x03#5 0x00#5 0x00#5		bic v; neon compaction body u32	137 (12)	360	0	0	agrees	
 138	6e000000	simdExt true 0x00#5 0x0#4 0x00#5 0x00#5	all	ext v	138 (16)	480	0	0	agrees	
-139	3ce06800	ldrSimd (SimdMemSize.Q128) 0x00#5 (AddrMode.RegOffset (gpr 0x00#5) (gpr 0x00#5) (ExtendType.UXTX) 0)			139 (12)	360	0	0	agrees	
-140	3dc00000	ldrSimd (SimdMemSize.Q128) 0x00#5 (AddrMode.Offset (gpr 0x00#5) 0x0000000000000000#64)	0,1,4095	neon compaction body u32	140 (12)	360	0	0	agrees	
-141	4e040c00	simdInsDup true false 0x04#5 0x1#4 0x00#5 0x00#5		dup/umov/ins; neon compaction body u32	141 (12)	264	0	0	agrees	
-142	4e040fe0	simdInsDup true false 0x04#5 0x1#4 0x1f#5 0x00#5			142 (12)	216	0	0	agrees	
-143	6e201c00	simdThreeSame true true 0x0#2 0x00#5 0x03#5 0x00#5 0x00#5		eor v	143 (12)	360	0	0	agrees	
-144	4ea08400	simdThreeSame true false 0x2#2 0x00#5 0x10#5 0x00#5 0x00#5		add v.4s	144 (12)	360	0	0	agrees	
-145	6ea08400	simdThreeSame true true 0x2#2 0x00#5 0x10#5 0x00#5 0x00#5			145 (12)	360	0	0	agrees	
-146	6ea08c00	simdThreeSame true true 0x2#2 0x00#5 0x11#5 0x00#5 0x00#5			146 (12)	360	0	0	agrees	
-147	6e205800	simdTwoRegMisc true true 0x0#2 0x05#5 0x00#5 0x00#5			147 (12)	360	0	0	agrees	
-148	6ea03400	simdThreeSame true true 0x2#2 0x00#5 0x06#5 0x00#5 0x00#5		cmhi; neon compaction body u32	148 (12)	360	0	0	agrees	
-149	6ea03c00	simdThreeSame true true 0x2#2 0x00#5 0x07#5 0x00#5 0x00#5			149 (12)	360	0	0	agrees	
-150	4ea03400	simdThreeSame true false 0x2#2 0x00#5 0x06#5 0x00#5 0x00#5			150 (12)	360	0	0	agrees	
-151	4ea03c00	simdThreeSame true false 0x2#2 0x00#5 0x07#5 0x00#5 0x00#5			151 (12)	360	0	0	agrees	
-152	2598e080	sve (ptrue (SveElemSize.S32) false 0x04#5 0x0#4)			152 (1)	18	0	0	agrees	
-153	25808010	sve (intCmpImm (SveElemSize.S32) (SveIntCmpOp.ne) 0x0#3 0x00#5 0x00#7 0x0#4)			153 (12)	360	0	0	agrees	
-154	05a18000	sve (compact false 0x0#3 0x00#5 0x00#5)		compact.s; sve compaction loop u32	154 (12)	360	0	0	agrees	
-155	4e080c00	simdInsDup true false 0x08#5 0x1#4 0x00#5 0x00#5		dup/umov/ins	155 (12)	264	0	0	agrees	
-156	4e080fe0	simdInsDup true false 0x08#5 0x1#4 0x1f#5 0x00#5			156 (12)	216	0	0	agrees	
-157	4ee08400	simdThreeSame true false 0x3#2 0x00#5 0x10#5 0x00#5 0x00#5		add v.2d	157 (12)	360	0	0	agrees	
-158	6ee08400	simdThreeSame true true 0x3#2 0x00#5 0x10#5 0x00#5 0x00#5			158 (12)	360	0	0	agrees	
-159	6ee08c00	simdThreeSame true true 0x3#2 0x00#5 0x11#5 0x00#5 0x00#5			159 (12)	360	0	0	agrees	
-160	6ee03400	simdThreeSame true true 0x3#2 0x00#5 0x06#5 0x00#5 0x00#5		cmhi	160 (12)	360	0	0	agrees	
-161	6ee03c00	simdThreeSame true true 0x3#2 0x00#5 0x07#5 0x00#5 0x00#5			161 (12)	360	0	0	agrees	
-162	4ee03400	simdThreeSame true false 0x3#2 0x00#5 0x06#5 0x00#5 0x00#5		cmgt+bsl	162 (12)	360	0	0	agrees	
-163	4ee03c00	simdThreeSame true false 0x3#2 0x00#5 0x07#5 0x00#5 0x00#5			163 (12)	360	0	0	agrees	
-164	25d8e040	sve (ptrue (SveElemSize.D64) false 0x02#5 0x0#4)			164 (1)	18	0	0	agrees	
-165	25c08010	sve (intCmpImm (SveElemSize.D64) (SveIntCmpOp.ne) 0x0#3 0x00#5 0x00#7 0x0#4)			165 (12)	360	0	0	agrees	
-166	05e18000	sve (compact true 0x0#3 0x00#5 0x00#5)		compact.d; sve compaction loop u64	166 (12)	360	0	0	agrees	
-167	3ca06800	strSimd (SimdMemSize.Q128) 0x00#5 (AddrMode.RegOffset (gpr 0x00#5) (gpr 0x00#5) (ExtendType.UXTX) 0)			167 (12)	360	0	0	agrees	
-168	3d800000	strSimd (SimdMemSize.Q128) 0x00#5 (AddrMode.Offset (gpr 0x00#5) 0x0000000000000000#64)	0,1,4095	ldr/str q,d; neon compaction body u32	168 (12)	360	0	0	agrees	
-169	54000001	bCond (CondCode.NE) 0x0000000000000000#64			if eq (6); else eq (6); loop ne (6)	876	0	0	agrees	
-170	14000000	b 0x0000000000000000#64		bl/ret	else eq (6); loop eq (6); else ne (6); loop ne (6); else ult (6); loop ult (6); else ule (6); loop ule (6); else slt (6); loop slt (6); else sle (6); loop sle (6); return (1)	3522	0	0	agrees	
-171	54000000	bCond (CondCode.EQ) 0x0000000000000000#64		cmp/b.cond	loop eq (6); if ne (6); else ne (6)	876	0	0	agrees	
-172	54000002	bCond (CondCode.CS) 0x0000000000000000#64			if ult (6); else ult (6)	584	0	0	agrees	
-173	54000003	bCond (CondCode.CC) 0x0000000000000000#64			loop ult (6)	292	0	0	agrees	
-174	54000008	bCond (CondCode.HI) 0x0000000000000000#64		cmp/b.cond	if ule (6); else ule (6)	584	0	0	agrees	
-175	54000009	bCond (CondCode.LS) 0x0000000000000000#64			loop ule (6)	292	0	0	agrees	
-176	5400000a	bCond (CondCode.GE) 0x0000000000000000#64		cmp/b.cond	if slt (6); else slt (6)	584	0	0	agrees	
-177	5400000b	bCond (CondCode.LT) 0x0000000000000000#64			loop slt (6)	292	0	0	agrees	
-178	5400000c	bCond (CondCode.GT) 0x0000000000000000#64			if sle (6); else sle (6)	584	0	0	agrees	
-179	5400000d	bCond (CondCode.LE) 0x0000000000000000#64			loop sle (6)	292	0	0	agrees	
-180	d65f0000	ret (gpr 0x00#5)		bl/ret	return (1)	18	0	0	agrees	
+139	4ea09c00	simdThreeSame true false 0x2#2 0x00#5 0x13#5 0x00#5 0x00#5			139 (12)	360	0	0	agrees	
+140	3ce06800	ldrSimd (SimdMemSize.Q128) 0x00#5 (AddrMode.RegOffset (gpr 0x00#5) (gpr 0x00#5) (ExtendType.UXTX) 0)			140 (12)	360	0	0	agrees	
+141	3dc00000	ldrSimd (SimdMemSize.Q128) 0x00#5 (AddrMode.Offset (gpr 0x00#5) 0x0000000000000000#64)	0,1,4095	neon compaction body u32	141 (12)	360	0	0	agrees	
+142	4e040c00	simdInsDup true false 0x04#5 0x1#4 0x00#5 0x00#5		dup/umov/ins; neon compaction body u32	142 (12)	264	0	0	agrees	
+143	4e040fe0	simdInsDup true false 0x04#5 0x1#4 0x1f#5 0x00#5			143 (12)	216	0	0	agrees	
+144	6e201c00	simdThreeSame true true 0x0#2 0x00#5 0x03#5 0x00#5 0x00#5		eor v	144 (12)	360	0	0	agrees	
+145	4ea08400	simdThreeSame true false 0x2#2 0x00#5 0x10#5 0x00#5 0x00#5		add v.4s	145 (12)	360	0	0	agrees	
+146	6ea08400	simdThreeSame true true 0x2#2 0x00#5 0x10#5 0x00#5 0x00#5			146 (12)	360	0	0	agrees	
+147	6ea08c00	simdThreeSame true true 0x2#2 0x00#5 0x11#5 0x00#5 0x00#5			147 (12)	360	0	0	agrees	
+148	6e205800	simdTwoRegMisc true true 0x0#2 0x05#5 0x00#5 0x00#5			148 (12)	360	0	0	agrees	
+149	6ea03400	simdThreeSame true true 0x2#2 0x00#5 0x06#5 0x00#5 0x00#5		cmhi; neon compaction body u32	149 (12)	360	0	0	agrees	
+150	6ea03c00	simdThreeSame true true 0x2#2 0x00#5 0x07#5 0x00#5 0x00#5			150 (12)	360	0	0	agrees	
+151	4ea03400	simdThreeSame true false 0x2#2 0x00#5 0x06#5 0x00#5 0x00#5			151 (12)	360	0	0	agrees	
+152	4ea03c00	simdThreeSame true false 0x2#2 0x00#5 0x07#5 0x00#5 0x00#5			152 (12)	360	0	0	agrees	
+153	2598e080	sve (ptrue (SveElemSize.S32) false 0x04#5 0x0#4)			153 (1)	18	0	0	agrees	
+154	25808010	sve (intCmpImm (SveElemSize.S32) (SveIntCmpOp.ne) 0x0#3 0x00#5 0x00#7 0x0#4)			154 (12)	360	0	0	agrees	
+155	05a18000	sve (compact false 0x0#3 0x00#5 0x00#5)		compact.s; sve compaction loop u32	155 (12)	360	0	0	agrees	
+156	6f200400	simdImmShift true true 0x4#4 0x0#3 0x00#5 0x00#5 0x00#5	all	ushr/xtn/uzp1/cnt/zip/umaxv	156 (31)	930	0	0	agrees	
+157	4e803800	simdPermute true 0x2#2 0x00#5 0x3#3 0x00#5 0x00#5		ushr/xtn/uzp1/cnt/zip/umaxv	157 (12)	360	0	0	agrees	
+158	4e807800	simdPermute true 0x2#2 0x00#5 0x7#3 0x00#5 0x00#5			158 (12)	360	0	0	agrees	
+159	4e080c00	simdInsDup true false 0x08#5 0x1#4 0x00#5 0x00#5		dup/umov/ins	159 (12)	264	0	0	agrees	
+160	4e080fe0	simdInsDup true false 0x08#5 0x1#4 0x1f#5 0x00#5			160 (12)	216	0	0	agrees	
+161	4ee08400	simdThreeSame true false 0x3#2 0x00#5 0x10#5 0x00#5 0x00#5		add v.2d	161 (12)	360	0	0	agrees	
+162	6ee08400	simdThreeSame true true 0x3#2 0x00#5 0x10#5 0x00#5 0x00#5			162 (12)	360	0	0	agrees	
+163	6ee08c00	simdThreeSame true true 0x3#2 0x00#5 0x11#5 0x00#5 0x00#5			163 (12)	360	0	0	agrees	
+164	6ee03400	simdThreeSame true true 0x3#2 0x00#5 0x06#5 0x00#5 0x00#5		cmhi	164 (12)	360	0	0	agrees	
+165	6ee03c00	simdThreeSame true true 0x3#2 0x00#5 0x07#5 0x00#5 0x00#5			165 (12)	360	0	0	agrees	
+166	4ee03400	simdThreeSame true false 0x3#2 0x00#5 0x06#5 0x00#5 0x00#5		cmgt+bsl	166 (12)	360	0	0	agrees	
+167	4ee03c00	simdThreeSame true false 0x3#2 0x00#5 0x07#5 0x00#5 0x00#5			167 (12)	360	0	0	agrees	
+168	25d8e040	sve (ptrue (SveElemSize.D64) false 0x02#5 0x0#4)			168 (1)	18	0	0	agrees	
+169	25c08010	sve (intCmpImm (SveElemSize.D64) (SveIntCmpOp.ne) 0x0#3 0x00#5 0x00#7 0x0#4)			169 (12)	360	0	0	agrees	
+170	05e18000	sve (compact true 0x0#3 0x00#5 0x00#5)		compact.d; sve compaction loop u64	170 (12)	360	0	0	agrees	
+171	6f400400	simdImmShift true true 0x8#4 0x0#3 0x00#5 0x00#5 0x00#5	all		171 (63)	1890	0	0	agrees	
+172	4ec03800	simdPermute true 0x3#2 0x00#5 0x3#3 0x00#5 0x00#5			172 (12)	360	0	0	agrees	
+173	4ec07800	simdPermute true 0x3#2 0x00#5 0x7#3 0x00#5 0x00#5			173 (12)	360	0	0	agrees	
+174	3ca06800	strSimd (SimdMemSize.Q128) 0x00#5 (AddrMode.RegOffset (gpr 0x00#5) (gpr 0x00#5) (ExtendType.UXTX) 0)			174 (12)	360	0	0	agrees	
+175	3d800000	strSimd (SimdMemSize.Q128) 0x00#5 (AddrMode.Offset (gpr 0x00#5) 0x0000000000000000#64)	0,1,4095	ldr/str q,d; neon compaction body u32	175 (12)	360	0	0	agrees	
+176	54000001	bCond (CondCode.NE) 0x0000000000000000#64			if eq (6); else eq (6); loop ne (6)	876	0	0	agrees	
+177	14000000	b 0x0000000000000000#64		bl/ret	else eq (6); loop eq (6); else ne (6); loop ne (6); else ult (6); loop ult (6); else ule (6); loop ule (6); else slt (6); loop slt (6); else sle (6); loop sle (6); return (1)	3522	0	0	agrees	
+178	54000000	bCond (CondCode.EQ) 0x0000000000000000#64		cmp/b.cond	loop eq (6); if ne (6); else ne (6)	876	0	0	agrees	
+179	54000002	bCond (CondCode.CS) 0x0000000000000000#64			if ult (6); else ult (6)	584	0	0	agrees	
+180	54000003	bCond (CondCode.CC) 0x0000000000000000#64			loop ult (6)	292	0	0	agrees	
+181	54000008	bCond (CondCode.HI) 0x0000000000000000#64		cmp/b.cond	if ule (6); else ule (6)	584	0	0	agrees	
+182	54000009	bCond (CondCode.LS) 0x0000000000000000#64			loop ule (6)	292	0	0	agrees	
+183	5400000a	bCond (CondCode.GE) 0x0000000000000000#64		cmp/b.cond	if slt (6); else slt (6)	584	0	0	agrees	
+184	5400000b	bCond (CondCode.LT) 0x0000000000000000#64			loop slt (6)	292	0	0	agrees	
+185	5400000c	bCond (CondCode.GT) 0x0000000000000000#64			if sle (6); else sle (6)	584	0	0	agrees	
+186	5400000d	bCond (CondCode.LE) 0x0000000000000000#64			loop sle (6)	292	0	0	agrees	
+187	d65f0000	ret (gpr 0x00#5)		bl/ret	return (1)	18	0	0	agrees	

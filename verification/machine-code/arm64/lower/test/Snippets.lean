@@ -202,7 +202,7 @@ def oneLine (i : Arm64.Instr) : String :=
 def make (list : Array Arm64.Instr) (old out table seed drop : String) : IO UInt32 := do
   let mut index : Std.HashMap (BitVec 32) Nat := {}
   for h : n in [0:list.size] do
-    let some w := key list[n] | throw (IO.userError s!"form {n} has no encoding")
+    let some w := encode list[n] | throw (IO.userError s!"form {n} has no encoding")
     if index.contains w then throw (IO.userError s!"form {n}: two forms with one encoding")
     index := index.insert w n
   -- many instructions of each form, from `emit` on varied examples
@@ -273,7 +273,7 @@ def make (list : Array Arm64.Instr) (old out table seed drop : String) : IO UInt
     if b.isEmpty then IO.eprintln s!"form {n} has no snippet: {oneLine list[n]}"; missing := missing + 1
     let ks := match needed list[n] with
       | [] => "" | l => if l.length > 3 then "all" else commas l
-    rows := rows ++ "\t".intercalate [toString n, ((key list[n]).getD 0).toHex, oneLine list[n], ks,
+    rows := rows ++ "\t".intercalate [toString n, ((encode list[n]).getD 0).toHex, oneLine list[n], ks,
       "; ".intercalate a.reverse, "; ".intercalate ((b.reverse.map group).eraseDups.map fun g => s!"{g} ({(b.filter (group · == g)).length})")] ++ "\n"
   IO.FS.writeFile table rows
   IO.println s!"{list.size} forms, {(cover.filter (! ·.1.isEmpty)).size} of them in cases.py, {snippets.size} new snippets, {missing} missing"
