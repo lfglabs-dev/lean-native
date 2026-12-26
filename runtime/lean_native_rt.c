@@ -189,6 +189,10 @@ LEAN_EXPORT uint8_t lean_native_rt_uint8_shift_right(uint8_t a0, uint8_t a1);
 LEAN_EXPORT uint16_t lean_native_rt_uint8_to_uint16(uint8_t a0);
 LEAN_EXPORT uint32_t lean_native_rt_uint8_to_uint32(uint8_t a0);
 
+/* Inlined before anything else is optimised, so that LLVM sees the primitive's own branches at each call. */
+#ifdef __clang__
+#pragma clang attribute push(__attribute__((always_inline)), apply_to = function)
+#endif
 LEAN_EXPORT lean_obj_res lean_native_rt_box(size_t a0) { return lean_box(a0); }
 LEAN_EXPORT size_t lean_native_rt_unbox(b_lean_obj_arg a0) { return lean_unbox(a0); }
 LEAN_EXPORT uint8_t lean_native_rt_is_scalar(b_lean_obj_arg a0) { return lean_is_scalar(a0) ? 1 : 0; }
@@ -379,6 +383,10 @@ LEAN_EXPORT uint8_t lean_native_rt_uint8_shift_left(uint8_t a0, uint8_t a1) { re
 LEAN_EXPORT uint8_t lean_native_rt_uint8_shift_right(uint8_t a0, uint8_t a1) { return lean_uint8_shift_right(a0, a1); }
 LEAN_EXPORT uint16_t lean_native_rt_uint8_to_uint16(uint8_t a0) { return lean_uint8_to_uint16(a0); }
 LEAN_EXPORT uint32_t lean_native_rt_uint8_to_uint32(uint8_t a0) { return lean_uint8_to_uint32(a0); }
+
+#ifdef __clang__
+#pragma clang attribute pop
+#endif
 
 /* Hybrid scalar entry, separate from the lean.h shim table. Adjacent chunks
    share one endpoint; the compiler supplies every cut, including the final n.

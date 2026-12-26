@@ -873,6 +873,24 @@ def runCheckedCmd (cmd : String) (args : Array String) (env : Array (String × O
     throw <| IO.userError s!"[lean-native] command failed ({cmd} {args.toList}): {out.stderr}"
   return out.stdout
 
+/-- Compile `runtime/lean_native_rt.c` to bitcode, not yet optimised: the shims are to be optimised where they are
+    inlined. Optimised alone, `lean_is_scalar(a) && lean_is_scalar(b)` is one merged test, and a caller that knows
+    the answer for `a` can no longer use it. -/
+def compileRuntimeBitcode (clangBin optFlag rtSrc rtBc : String) (cFlags : Array String) : IO Unit := do
+  let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes"] ++ cFlags ++
+    #[rtSrc, "-o", rtBc])
+
+/-- Compile the program's `ll` with the runtime bitcode `rtBc` to `obj`. The shims become private to `obj`
+    (`-mlink-builtin-bitcode`). The main input is an empty C file, because for LLVM IR as main input clang marks every
+    linked function `convergent`, a GPU notion that forbids LLVM to duplicate a call (`JumpThreading`) and that
+    clang never sets for C on a CPU. -/
+def compileWithRuntimeBitcode (clangBin optFlag ll rtBc obj : String) (ltoFlags : Array String) : IO Unit := do
+  let userBc := obj ++ ".user.bc"
+  let _ ← runCheckedCmd clangBin #["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes", "-x", "ir", ll,
+    "-o", userBc]
+  let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "c", "/dev/null", "-Xclang", "-mlink-bitcode-file",
+    "-Xclang", userBc, "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", obj] ++ ltoFlags)
+
 /-- Link `args` (options, objects and `-o`) with the Lean runtime. `leanc` links it from the static
     libraries, as Lake does for stock programs. The shared library stays for a program that imports
     `Lean` (it finds compiled code of `Lean` by symbol name, which the static link drops), on macOS
@@ -1074,17 +1092,15 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       match rtArt with
       | .prebuiltBitcode bcPath =>
         let prebuiltOk ← try
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-            "-Xclang", "-mlink-builtin-bitcode", "-Xclang", bcPath.toString, "-o", lnirObj] ++ ltoFlags)
+          compileWithRuntimeBitcode clangBin optFlag llOutPath bcPath.toString lnirObj ltoFlags
           pure true
         catch e =>
           let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
           match cFallback? with
           | some rtSrc =>
             let rtBc := (workDir / "lean_native_rt.bc").toString
-            let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-            let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-              "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+            compileRuntimeBitcode clangBin optFlag rtSrc.toString rtBc cFlags
+            compileWithRuntimeBitcode clangBin optFlag llOutPath rtBc lnirObj ltoFlags
             pure true
           | none => throw e
         if !prebuiltOk then
@@ -1096,9 +1112,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         -- Link the runtime as builtin bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
         -- shims are inlined and internalized (no `T` symbols), so no separate `lean_native_rt.o` is linked.
         let rtBc := (workDir / "lean_native_rt.bc").toString
-        let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-          "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+        compileRuntimeBitcode clangBin optFlag rtSrc.toString rtBc cFlags
+        compileWithRuntimeBitcode clangBin optFlag llOutPath rtBc lnirObj ltoFlags
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
       -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
       -- init/closed symbols leaked.
