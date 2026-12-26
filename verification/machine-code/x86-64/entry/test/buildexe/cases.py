@@ -18,6 +18,9 @@ def test(p, before='', after=''):
 
 SUM = '@[noinline] def sum (n : UInt64) : UInt64 :=\n  (List.range n.toNat).foldl (fun a i => let x := UInt64.ofNat i; a + x * x) 0\n'
 IMAGE = 'image'
+# the plan of `x % 3 == 0`
+NAME = 'emit_u32_ATErv3_0_v'
+CHAIN = 'not a chain of filters and maps of the whole array'
 NONE = 'no function from Array UInt32 to Array UInt32'
 # name: (source, answer about `f` or, if a dict, about each function)
 CASES = {
@@ -42,27 +45,42 @@ CASES = {
     'two': (test('fun x => x % 3 == 0', 'def g (xs : Array UInt32) : Array UInt32 := xs.filter (· % 3 = 0)\n').replace('f xs\n', 'g (f xs)\n'),
             {'f': IMAGE, 'g': IMAGE}),
     'one_of_two': (test('fun x => x % 3 == 0', 'def g (xs : Array UInt32) : Array UInt32 := xs.filter (· % 5 = 0)\n').replace('f xs\n', 'g (f xs)\n'),
-                   {'f': IMAGE, 'g': 'a filter with a test that no entry has'}),
+                   {'f': IMAGE, 'g': IMAGE}),
     'closure': (test('fun x => x % 3 == 0').replace('f xs\n', '(#[xs, xs].map f)[1]!\n'), IMAGE),
     'startup': (test('fun x => x % 3 == 0', after='def early : Nat := (f #[3, 4, 6]).size\n').replace('{xs.size}', '{early} {xs.size}'), IMAGE),
     'task': (test('fun x => x % 3 == 0').replace('f xs\n', '(Task.spawn fun _ => f xs).get\n'), IMAGE),
     # other functions
-    'mod5': (test('fun x => x % 5 == 0'), 'a filter with a test that no entry has'),
-    'rest1': (test('fun x => x % 3 == 1'), 'a filter with a test that no entry has'),
-    'almost': (test('fun x => x % 3 == 0 && x != 4294967295'), 'a filter with a test that no entry has'),
-    'size': (test('fun x => x % 3 == 0 && xs.size != 1003'), 'a filter with a test that no entry has'),
-    'part': (F + 'xs.filter (fun x => x % 3 == 0) 1\n' + MAIN, 'not a filter'),
-    'twice': (F + '(xs.filter (fun x => x % 3 == 0)).push 3\n' + MAIN, 'not a filter'),
-    'loop': (F + 'Id.run do\n  let mut ys := #[]\n  for x in xs do\n    if x % 3 == 0 then ys := ys.push x\n  return ys\n' + MAIN, 'not a filter'),
+    'mod5': (test('fun x => x % 5 == 0'), IMAGE),
+    'rest1': (test('fun x => x % 3 == 1'), IMAGE),
+    'almost': (test('fun x => x % 3 == 0 && x != 4294967295'), IMAGE),
+    'size': (test('fun x => x % 3 == 0 && xs.size != 1003'), 'a filter with a test that uses List.length'),
+    'part': (F + 'xs.filter (fun x => x % 3 == 0) 1\n' + MAIN, 'a filter of a part of the array'),
+    'twice': (F + '(xs.filter (fun x => x % 3 == 0)).push 3\n' + MAIN, CHAIN),
+    'loop': (F + 'Id.run do\n  let mut ys := #[]\n  for x in xs do\n    if x % 3 == 0 then ys := ys.push x\n  return ys\n' + MAIN, CHAIN),
     'u64': (test('fun x => x % 3 == 0').replace('UInt32', 'UInt64'), NONE),
+    'and_or': (test('fun x => (x > 100 && x &&& 7 != 3) || !(x ^^^ 5 ≤ 9)'), IMAGE),
+    'props': (test('fun x => 100 < x ∧ ¬ (x &&& 1 = 0) ∨ x.toNat = 3'), IMAGE),
+    'min': (test('fun x => min x 1000 == max x 7 || x - 5 < x * x'), IMAGE),
+    'shifts': (test('fun x => x <<< 3 >>> 35 == x >>> 40'), IMAGE),
+    'dvd': (test('fun x => 7 ∣ x.toNat'), IMAGE),
+    'match': (test('fun x => match x with | 1 => true | 7 => false | y => y / 8 > 200'), IMAGE),
+    'by_zero': (test('fun x => x / 0 == x % 0'), IMAGE),
+    'always': (test('fun _ => true'), IMAGE),
+    'filters': (F + '(xs.filter (· % 3 == 0)).filter (· % 5 != 0)\n' + MAIN, IMAGE),
+    'map': (F + 'xs.map (fun x => x * 3 + 1)\n' + MAIN, 'reaches Array.uset'),
+    'map_filter': (F + '(xs.map (fun x => x / 3)).filter (· % 2 == 0)\n' + MAIN, 'reaches Array.uset'),
+    'filter_map': (F + '(xs.filter (· % 2 == 0)).map (fun x => if x > 99 then x ^^^ 1 else ~~~x)\n' + MAIN, 'reaches Array.uset'),
+    'by_two': (test('fun x => (x + 1) % (x / 2) == 0'), None),
+    'overflow': (test('fun x => (x.toNat + 1) % 3 == 0'), 'a filter with a test that uses Nat.add'),
+    'other_elements': (F + '(xs.map (·.toUInt64)).map (·.toUInt32)\n' + MAIN, None),
     # a test that looks right
-    'own_beq': (test('fun x => x % 3 == 0', 'instance (priority := high) : BEq UInt32 := ⟨fun a b => a.toNat % 2 == b.toNat⟩\n'), 'a filter with a test that no entry has'),
-    'own_mod': (test('fun x => x % 3 == 0', 'instance (priority := high) : HMod UInt32 UInt32 UInt32 := ⟨fun a _ => a % 5⟩\n'), 'a filter with a test that no entry has'),
+    'own_beq': (test('fun x => x % 3 == 0', 'instance (priority := high) : BEq UInt32 := ⟨fun a b => a.toNat % 2 == b.toNat⟩\n'), IMAGE),
+    'own_mod': (test('fun x => x % 3 == 0', 'instance (priority := high) : HMod UInt32 UInt32 UInt32 := ⟨fun a _ => a % 5⟩\n'), IMAGE),
     'own_filter': ('def Array.filter\' (p : UInt32 → Bool) (xs : Array UInt32) : Array UInt32 := (xs.filter p).pop\n' + F +
                    'xs.filter\' (fun x => x % 3 == 0)\n' + MAIN, {'f': 'reaches Array.pop'}),
-    'spec_name': (test('fun x => x % 3 == 0', 'def Entry.multiplesOf3 (xs : Array UInt32) : Array UInt32 := xs.filter (· % 5 == 0)\n').replace(
-        'f xs\n', 'Entry.multiplesOf3 (f xs)\n'),
-                  {'f': IMAGE, 'Entry.multiplesOf3': 'Entry.multiplesOf3 has the name of another function'}),
+    'spec_name': (test('fun x => x % 3 == 0', 'def Entry.emit (xs : Array UInt32) : Array UInt32 := xs.filter (· % 5 == 0)\n').replace(
+        'f xs\n', 'Entry.emit (f xs)\n'),
+                  {'f': IMAGE, 'Entry.emit': 'Entry.emit has the name of another function'}),
     # effects, and code that is not the definition
     'trace': (test('fun x => dbgTrace "seen" fun _ => x % 3 == 0'), 'reaches dbgTrace'),
     'panic': (test('fun x => if x == 5 then panic! "five" else x % 3 == 0'), None),
@@ -76,8 +94,8 @@ CASES = {
     'no_kernel': (test('good', 'import Lean\nset_option debug.skipKernelTC true in\ntheorem a : (3 : UInt32) = 5 := by\n  run_tac do (← Lean.Elab.Tactic.getMainGoal).assign (Lean.mkConst ``True.intro)\n'
                                'def good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n', ).replace('def f', 'def f', 1), None),
     # symbols
-    'taken': ('@[export filter_mod3] def g (x : UInt32) : UInt32 := x + 1\n' + test('fun x => x % 3 == 0').replace('f xs\n', '(f xs).push (g 2)\n'),
-              'the program has the name filter_mod3'),
+    'taken': (f'@[export {NAME}] def g (x : UInt32) : UInt32 := x + 1\n' + test('fun x => x % 3 == 0').replace('f xs\n', '(f xs).push (g 2)\n'),
+              f'the program has the name {NAME}'),
     # with `--dataflow-workers`: no function for the threads, so the build is the one without the flag; and one that has such a function
     'workers_refused': (test('fun x => x % 3 == 0'), IMAGE),
     'workers': (test('fun x => x % 3 == 0', SUM).replace('f xs\n', '(f xs).push (sum 1000).toUInt32\n'), '--dataflow-workers'),

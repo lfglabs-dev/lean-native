@@ -19,7 +19,7 @@ if command == 'check' and how == 'crash':
     os.kill(os.getpid(), signal.SIGKILL)
 if command == 'check' and how == 'silent':
     sys.exit(0)
-code = open(os.path.join(os.path.dirname(__file__), 'filter_mod3.bin'), 'rb').read()
+code = open(os.path.join(os.path.dirname(__file__), 'emit_u32_ATErv3_0_v.bin'), 'rb').read()
 if command == 'check' and how == 'linked':
     spoil(args[0], code)
 out = subprocess.run([real, command, *args])

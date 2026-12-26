@@ -28,18 +28,18 @@ structure Question where
   functions : List Request
   deriving FromJson
 
-/-- The compiled `Entry.Spec` of the package that this program was built in. -/
-def specFile : IO System.FilePath := do
+/-- The compiled `Entry.Term` of the package that this program was built in. -/
+def termFile : IO System.FilePath := do
   let some build := (← IO.appPath).parent >>= (·.parent) | throw (.userError "no package around x86-entry")
-  return build / "lib" / "lean" / "Entry" / "Spec.olean"
+  return build / "lib" / "lean" / "Entry" / "Term.olean"
 
 unsafe def offer (dir : System.FilePath) : IO Unit := do
   let q : Question ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "request.json")) >>= fromJson?)
-  let answers ← Gate.acceptAll q.sysroot (← specFile) q.main (q.functions.map (·.decl.toName))
+  let answers ← Gate.acceptAll q.sysroot (← termFile) q.main (q.functions.map (·.decl.toName))
   let both := q.functions.zip answers
   let refused := both.filterMap fun | (r, .error why) => some (Json.mkObj [("decl", r.decl), ("reason", why)]) | _ => none
   let uses := both.filterMap fun | (r, .ok a) => some (r, a) | _ => none
-  let plans := Files.plans.filter fun p => uses.any (·.2.plan.name == p.name)
+  let plans := (uses.map (·.2.plan)).foldl (fun ps p => if ps.any (·.name == p.name) then ps else ps ++ [p]) []
   IO.FS.writeBinFile (dir / "image.o") (← IO.ofExcept (Files.object plans))
   IO.FS.writeFile (dir / "wrapper.ll") (Wrapper.text Files.cpuWordName (uses.map fun (r, a) =>
     { symbol := r.symbol, ordinary := r.ordinary, entry := a.plan.name, owned := r.owned }))
@@ -53,7 +53,7 @@ unsafe def offer (dir : System.FilePath) : IO Unit := do
 def check (file caller : String) (names : List String) : IO (Except String Json) := do
   let (bytes, called) := (← IO.FS.readBinFile file, ← IO.FS.readBinFile caller)
   return do
-    let ps ← names.mapM fun n => match Files.plans.find? (·.name == n) with
+    let ps ← names.mapM fun n => match planOf? n with
       | some p => pure p
       | none => throw s!"no plan {n}"
     let images ← Files.checked bytes called ps

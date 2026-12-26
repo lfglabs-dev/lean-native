@@ -1,7 +1,7 @@
 """behaviour.py NATIVE HELPER [RANDOM]: Behave.lean built with an image against the same program from stock Lean's C code.
 
 Compares all output, as this CPU is and with a feature word made from other answers of CPUID (`cpu.c`): without AVX-512, without
-AVX-512DQ, and without CMOV, when no entry may run. Then peak memory for few and for many calls."""
+AVX-512DQ, and without CMOV, when this entry does not run. Then peak memory for few and for many calls."""
 import itertools, os, random, struct, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -10,6 +10,8 @@ import word
 
 native = os.path.abspath(sys.argv[1])
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+# the plan of `x % 3 == 0`
+PLAN = 'emit_u32_ATErv3_0_v'
 SIZES = [0, 1, 15, 16, 17, 1003, 1000003]
 LEAKY = r'''#!/usr/bin/python3 -I
 import re, subprocess, sys
@@ -93,8 +95,8 @@ def main():
 
         # which code ran: every instruction of the image is counted
         nm = subprocess.run(['nm', '-S', mine], capture_output=True, text=True, check=True).stdout
-        size = next(int(l.split()[1], 16) for l in nm.splitlines() if l.endswith(' filter_mod3'))
-        env = {'CPU_IMAGE': '%x %x' % (word.start_of(mine, 'filter_mod3') & (1 << 64) - 1, size)}
+        size = next(int(l.split()[1], 16) for l in nm.splitlines() if l.endswith(' ' + PLAN))
+        env = {'CPU_IMAGE': '%x %x' % (word.start_of(mine, PLAN) & (1 << 64) - 1, size)}
         for name, m in [('avx512', word.FULL), *MACHINES.items()]:
             for n in (16, 1003):
                 args = ['own', str(n), '1', '0', '0']
@@ -104,7 +106,7 @@ def main():
                 print('%-20s word %-3s n = %4d: %s' % (name, w, n, line))
                 _, calls, _, steps, _, wide = line.split()
                 fast = int(w, 16) & 0x1b == 0x1b
-                runs = int(w, 16) & 3 == 3
+                runs = fast
                 if int(calls) != 2 or (int(wide) > 0) != fast or (int(steps) > 2 * n) and not runs:
                     failures += 1
                     print('wrong code ran')
