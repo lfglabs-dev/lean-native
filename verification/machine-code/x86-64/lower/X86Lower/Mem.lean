@@ -4,7 +4,8 @@ import Kernels.Arrays
 /-!
 # Memory
 
-`C.flat m` is the memory of a call as `Mach` sees it: bytes by address, 0 where nothing is readable.
+`C.flat m` is the memory of a call as `Mach` sees it: bytes by address, 0 outside the addresses in use. Other addresses
+may show the same bytes, as in any real process.
 -/
 
 namespace X86Lower
@@ -53,10 +54,17 @@ theorem rdN_lt (m : FlatMem) : ∀ n p, rdN m p n < 2 ^ (8 * n)
 
 /-! ## The view of memory -/
 
-def Ctx.flat (C : Ctx) (m : Contents) : FlatMem := fun p =>
-  match C.space.lookup .read p.toNat with
+def shown (space : AddressSpace) (m : Contents) (p : BitVec 64) : BitVec 8 :=
+  match space.lookup .read p.toNat with
   | some a => m.get a
   | none => 0#8
+
+open Classical in
+noncomputable def Ctx.flat (C : Ctx) (m : Contents) : FlatMem := fun p =>
+  if C.rd p ∨ C.wr p then shown C.space m p else 0#8
+
+theorem Ctx.flat_in {C : Ctx} {m : Contents} {p : BitVec 64} (h : C.rd p ∨ C.wr p) : C.flat m p = shown C.space m p :=
+  ite_eq_left h
 
 variable {C : Ctx} {m : Contents} {p : BitVec 64} {n : Nat}
 
@@ -89,7 +97,7 @@ theorem Ctx.readable (C : Ctx) (m : Contents) : ∀ (n : Nat) (p : BitVec 64), S
     obtain ⟨a, found, stable⟩ := C.read p h0
     have rest := C.readable m n _ h1
     rw [succ_toNat (C.user p h0)] at rest
-    have value : C.flat m p = m.get a := by simp only [Ctx.flat, found]
+    have value : C.flat m p = m.get a := by rw [C.flat_in h0]; simp only [shown, found]
     have lt := (m.get a).isLt
     rw [rdN, value, bytesOf]
     refine .cons found ?_ stable ?_
@@ -124,14 +132,19 @@ theorem Ctx.flat_write {a : PAddr} {b : Byte} (h : C.wr p) (found : C.space.look
   have new : ∀ c, (m.write [(a, b)]).get c = if c = a then b else m.get c := fun c => m.get_set' _ _ _
   by_cases e : q = p
   · subst e
-    simp only [Ctx.flat, found', new]
-  · simp only [Ctx.flat, ite_eq_right e, new]
+    rw [Ctx.flat_in (.inr h)]
+    simp only [shown, found', new, ite_true]
+  · rw [ite_eq_right e]
+    by_cases used : C.rd q ∨ C.wr q
+    case neg => simp only [Ctx.flat, ite_eq_right used]
+    rw [Ctx.flat_in used, Ctx.flat_in used]
+    simp only [shown, new]
     cases fq : C.space.lookup .read q.toNat with
     | none => rfl
     | some c =>
       refine ite_eq_right fun h => ?_
       subst h
-      exact e (BitVec.eq_of_toNat_eq (C.apart _ _ _ _ _ fq found))
+      exact e (C.once _ _ _ h found used fq)
 
 theorem Ctx.flat_store : ∀ (n : Nat) (m : Contents) (p : BitVec 64) (v : Nat), Span C.wr p n →
     C.flat (C.space.store m p.toNat (bytesOf n v)) = wrN (C.flat m) p n v
@@ -142,6 +155,19 @@ theorem Ctx.flat_store : ∀ (n : Nat) (m : Contents) (p : BitVec 64) (v : Nat),
     rw [bytesOf, AddressSpace.store_cons found, wrN, ← succ_toNat (C.user p (.inr h0)), Ctx.flat_store n _ _ _ h1,
       Ctx.flat_write h0 found]
     rfl
+
+/-- Bytes that may be written are at places of their own. -/
+theorem Ctx.distinct (C : Ctx) (h : Span C.wr p n) (low : p.toNat + n ≤ 2 ^ 47) : Distinct C.space p.toNat n := by
+  intro i j a hi hj x y
+  have at_ : ∀ k, k < n → (p + BitVec.ofNat 64 k).toNat = p.toNat + k := fun k hk => by
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : k < 2 ^ 64), Nat.mod_eq_of_lt (by omega)]
+  obtain ⟨b, r, -⟩ := C.read _ (.inr (h j hj))
+  have := C.once _ _ a (h i hi) (by rw [at_ i hi]; exact x) (.inr (h j hj)) (by
+    rw [at_ j hj] at r ⊢
+    exact AddressSpace.address_unique r y ▸ r)
+  have := congrArg BitVec.toNat this
+  rw [at_ i hi, at_ j hj] at this
+  omega
 
 /-- Partial stores are good too. -/
 theorem Ctx.Good.part {bytes : List Byte} {m' : Contents} (g : C.Good m) (h : Span C.wr p bytes.length)
@@ -271,7 +297,7 @@ def Stored (C : Ctx) (s : St) (p : U64) (n v : Nat) (t : St) : Prop :=
 
 theorem store_any {i : X86.Instr} {v n : Nat} (hn : 0 < n) (ok : Span C.wr la n)
     (rule : ∀ (e : WpEnv) (x : InstrState) (b : Vec.Registers) old Q, b.int.gpr = s.gpr → b.vec = s.vec →
-      e.config = C.h → e.space = C.space → Plain x.saved.user → e.space.Apart → la.toNat + n ≤ 2 ^ 47 →
+      e.config = C.h → e.space = C.space → Plain x.saved.user → Distinct e.space la.toNat n → la.toNat + n ≤ 2 ^ 47 →
       PointsTo e.space e.footprint s.mem .write la.toNat old → old.length = n →
       (Target.of e.space s.mem la.toNat (bytesOf n v)).Part s.mem x.mem →
       (∀ y : InstrState, y.saved = x.saved → (Target.of e.space s.mem la.toNat (bytesOf n v)).Part s.mem y.mem →
@@ -286,7 +312,7 @@ theorem store_any {i : X86.Instr} {v n : Nat} (hn : 0 < n) (ok : Span C.wr la n)
   refine ⟨(Target.of C.space s.mem la.toNat (bytesOf n v)).Part s.mem, .refl _, fun m p => g.part ok' low' p, ?_⟩
   intro next m p onFault env saved e plain rs
   obtain ⟨old, size, room⟩ := C.room s.mem n la ok
-  refine rule e _ _ old _ rfl rfl rfl rfl plain C.apart low room size p rs ?_
+  refine rule e _ _ old _ rfl rfl rfl rfl plain (C.distinct ok low) low room size p rs ?_
   exact ⟨⟨s.gpr, s.flags, s.vec, s.mask, C.space.store s.mem la.toNat (bytesOf n v)⟩, rfl, rfl, g.store ok' low', rfl, rfl, rfl, Ctx.flat_store _ _ _ _ ok⟩
 
 theorem mod_bytes (n v m : Nat) (h : 8 * n ≤ m) : bytesOf n (v % 2 ^ m) = bytesOf n v := by
@@ -316,6 +342,6 @@ theorem store_ex {w : IntWidth} {b : Gpr} {x : Option (Gpr × Scale)} {c : U64} 
     show _ = bytesOf _ (BitVec.setWidth _ _).toNat
     rw [BitVec.toNat_setWidth, mod_bytes _ _ _ (by omega)]
   rw [same] at part rs k
-  exact Vec.storeReg_rule plain apart _ rfl starts (by rw [bits]; exact low) room (by rw [bits]; exact size) part rs k
+  exact Vec.storeReg_rule plain (by rw [bits]; exact apart) _ rfl starts (by rw [bits]; exact low) room (by rw [bits]; exact size) part rs k
 
 end X86Lower
