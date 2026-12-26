@@ -460,8 +460,17 @@ theorem gathered_mixed (op : Mix) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64)
 
 end
 
-/-- The plan for `total g i` or `joined op g i` with elements of `n` bits. -/
+/-- The plan for `total g i` or `joined op g i` with elements of `n` bits and a result of `m` bits. There is none for sizes that
+`gathered_mixed` does not cover: a result with fewer bits than the elements would come from their low bits only. -/
 def mixPlan {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) (cs : Option (List Nat)) : Option Plan :=
-  gatherPlan name op (gatherTerm n op g cs.isSome) (op.start m i) cs
+  if n ≤ 32 ∧ n ≤ m ∧ m ≤ 64 ∧ 0 < m then gatherPlan name op (gatherTerm n op g cs.isSome) (op.start m i) cs else none
+
+theorem mixPlan_some {m : Nat} {name : String} {n : Nat} {op : Mix} {g : Term m .word} {i : Nat} {cs : Option (List Nat)} {p : Plan}
+    (hp : mixPlan name n op g i cs = some p) :
+    (n ≤ 32 ∧ n ≤ m ∧ m ≤ 64 ∧ 0 < m) ∧ gatherPlan name op (gatherTerm n op g cs.isSome) (op.start m i) cs = some p := by
+  unfold mixPlan at hp
+  split at hp
+  · exact ⟨‹_›, hp⟩
+  · cases hp
 
 end Entry
