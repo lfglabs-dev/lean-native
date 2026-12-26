@@ -61,7 +61,7 @@ PROOFS = {
     'main_digest': (PLAIN, E + 'rfl', 'gate: '),
     'spec_changed': (MOD5, E + 'rfl', 'gate: '),
     'other_side': (PLAIN, 'theorem EntryProof.equation : f = fun xs => xs.filter (fun x => x % 3 == 0) := rfl',
-                   'the theorem is not about Entry.multiplesOf3'),
+                   'gate: SHAPE'),
     'no_plan': (PLAIN, E + 'rfl', 'Entry.other has no plan'),
 }
 
