@@ -26,4 +26,100 @@ def isToolchainModule (modName : Lean.Name) : IO Bool := do
     return olean.toString.startsWith (lib.toString.push System.FilePath.pathSeparator)
   catch _ => return false
 
+/-- Whether every toolchain module among `modules`, an import closure, is in `Init` or `Std`. -/
+def onlyInitAndStd (modules : Array Lean.Name) : IO Bool :=
+  modules.allM fun m => do
+    if m.getRoot == `Init || m.getRoot == `Std then return true
+    return !(← isToolchainModule m)
+
+/-- The toolchain's `leanc` when `build-exe` can link with it: not on macOS (not tested), and only with
+    the bundled `clang`, which writes the objects, and the static libraries. -/
+def staticLeanc? (sysroot : System.FilePath) : IO (Option System.FilePath) := do
+  let leanc := sysroot / "bin" / "leanc"
+  let found := !System.Platform.isOSX && (← leanc.pathExists) &&
+    (← (sysroot / "bin" / "clang").pathExists) && (← (sysroot / "lib" / "lean" / "libleanrt.a").pathExists)
+  return if found then some leanc else none
+
+/-- The process that links runs `clang` without the caller's environment: `LIBRARY_PATH`,
+    `COMPILER_PATH`, `CCC_OVERRIDE_OPTIONS` and the like would change what is linked. -/
+def cleanLinkArgs (cmd : String) (args : Array String) : IO IO.Process.SpawnArgs := do
+  let kept ← ["TMPDIR", "LEAN_STACK_SIZE_KB", "MIMALLOC_ARENA_RESERVE"].mapM fun v =>
+    return (v, ← IO.getEnv v)
+  return { cmd, args := #["--no-default-config"] ++ args, env := kept.toArray, inheritEnv := false }
+
+/-- The quoted words of one command line of `clang -###`. -/
+private def quotedWords (line : String) : Array String := Id.run do
+  let mut words := #[]
+  let mut word := ""
+  let mut inside := false
+  let mut escaped := false
+  for c in line.toList do
+    if escaped then
+      word := word.push c
+      escaped := false
+    else if inside && c == '\\' then escaped := true
+    else if c == '"' then
+      if inside then words := words.push word
+      word := ""
+      inside := !inside
+    else if inside then word := word.push c
+  return words
+
+/-- The files that the `ld.lld` command `words` links, in order. Throws on an option it does not know,
+    which could name another input, and on a library it cannot find. -/
+private def linkerFiles (words : List String) : IO (Array System.FilePath) := do
+  let rec dirsOf : List String → List System.FilePath
+    | [] => []
+    | "-L" :: d :: rest => ⟨d⟩ :: dirsOf rest
+    | w :: rest => if w.startsWith "-L" then ⟨(w.drop 2).toString⟩ :: dirsOf rest else dirsOf rest
+  let dirs := dirsOf words
+  let find (names : List String) : IO System.FilePath := do
+    for d in dirs do
+      for n in names do
+        if ← (d / n).pathExists then return d / n
+    throw <| IO.userError s!"[lean-native] fail-closed: no file {names} for the linker in {dirs}"
+  let rec go (static : Bool) (files : Array System.FilePath) : List String → IO (Array System.FilePath)
+    | [] => return files
+    | "-o" :: _ :: rest | "-z" :: _ :: rest | "-m" :: _ :: rest | "-L" :: _ :: rest
+    | "-dynamic-linker" :: _ :: rest => go static files rest
+    | "-Bstatic" :: rest => go true files rest
+    | "-Bdynamic" :: rest => go false files rest
+    | w :: rest => do
+      if w.startsWith "-l" then
+        let n := (w.drop 2).toString
+        let names := if n.startsWith ":" then [(n.drop 1).toString]
+          else if static then [s!"lib{n}.a"] else [s!"lib{n}.so", s!"lib{n}.a"]
+        go static (files.push (← find names)) rest
+      else if !w.startsWith "-" then go static (files.push ⟨w⟩) rest
+      else if w.startsWith "-L" || w.startsWith "--sysroot=" || w.startsWith "--hash-style=" ||
+          w.startsWith "--build-id" || ["--eh-frame-hdr", "-pie", "--start-group", "--end-group",
+            "--as-needed", "--no-as-needed", "--gc-sections", "-EL", "-X",
+            "--fix-cortex-a53-843419"].contains w then
+        go static files rest
+      else throw <| IO.userError s!"[lean-native] fail-closed: unknown linker option '{w}'"
+  go false #[] words
+
+/-- The archives and objects that `leanc` really links into an executable, read from `leanc -###`.
+    Shared libraries are left out. Throws when a file cannot be read or is of another kind. -/
+def staticLinkInputs (leanc : System.FilePath) : IO (Array System.FilePath) := do
+  -- `/dev/null` stands for the program's objects.
+  let out ← IO.Process.output (← cleanLinkArgs leanc.toString #["-###", "/dev/null", "-o", "a.out"])
+  let commands := (out.stderr.splitOn "\n").map quotedWords |>.filter fun ws =>
+    (ws[0]?.bind (System.FilePath.fileName ⟨·⟩)) == some "ld.lld"
+  let [command] := commands
+    | throw <| IO.userError s!"[lean-native] fail-closed: no single link command from {leanc}: {out.stderr}"
+  let mut inputs := #[]
+  for f in ← linkerFiles (command.toList.drop 1) do
+    if f.toString == "/dev/null" || inputs.contains f then continue
+    let head ← IO.FS.withFile f .read fun h => h.read 18
+    let isArchive := head.extract 0 8 == "!<arch>\n".toUTF8 || head.extract 0 8 == "!<thin>\n".toUTF8
+    -- ELF `e_type`, little-endian: 1 is an object, 3 a shared library.
+    let elfType := if head.extract 0 4 == ⟨#[0x7f, 0x45, 0x4c, 0x46]⟩ && head.size == 18 then
+      head[16]!.toNat + 256 * head[17]!.toNat else 0
+    if elfType == 3 then continue
+    unless isArchive || elfType == 1 do
+      throw <| IO.userError s!"[lean-native] fail-closed: cannot read the link input {f}"
+    inputs := inputs.push f
+  return inputs
+
 end LeanNative.IR

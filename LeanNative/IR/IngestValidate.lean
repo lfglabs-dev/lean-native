@@ -404,8 +404,9 @@ def exportSymbolCollision? (env : Environment) (pkgPfx : String) (names : List N
     byExport <|> byExtern
 
 /-- `(sym, decl)` when the local `decl` exports a symbol that the linked Lean runtime already defines:
-    `libleanshared`, or a C library that only the static link makes visible. The link would let `decl`
-    replace that function. A toolchain module's own declarations are exempt: under `--from-olean` the symbol is theirs. -/
+    `libleanshared`, or an archive or object of the static link (`staticLinkInputs`). The link would let
+    `decl` replace that function. A toolchain module's own declarations are exempt: under `--from-olean`
+    the symbol is theirs. -/
 def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     IO (Option (String × Name)) := do
   let exported ← names.filterMapM fun n => do
@@ -415,26 +416,25 @@ def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     return some (sym, n)
   if exported.isEmpty then return none
   let osx := System.Platform.isOSX
-  let libDir := (← findSysroot) / "lib"
-  let lib := libDir / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
+  let sysroot ← findSysroot
+  let lib := sysroot / "lib" / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
   let flags := if osx then #["-gU"] else #["-D", "--defined-only"]
   let out ← IO.Process.output { cmd := "nm", args := flags.push lib.toString }
   unless out.exitCode == 0 && !out.stdout.isEmpty do
     throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {lib}: {out.stderr}"
-  let archives ← if osx then pure [] else
-    [libDir / "lean" / "libleanrt.a", libDir / "libgmp.a", libDir / "libuv.a", libDir / "libssl.a",
-      libDir / "libcrypto.a"].filterM fun a => do
-        -- Only a file that is not there is skipped; `pathExists` would skip one that cannot be read.
-        try discard a.metadata; return true
-        catch | .noFileOrDirectory .. => return false | e => throw e
-  let static ← archives.mapM fun a => do
+  let inputs ← match ← staticLeanc? sysroot with
+    | some leanc => staticLinkInputs leanc
+    | none => pure #[]
+  let static ← inputs.mapM fun a => do
     let o ← IO.Process.output { cmd := "nm", args := #["-g", "--defined-only", a.toString] }
-    unless o.exitCode == 0 && !o.stdout.isEmpty do
+    -- Some members and start-up objects define nothing; any other complaint means a part was not read.
+    let complaints := (o.stderr.splitOn "\n").filter fun l => !l.isEmpty && !l.endsWith ": no symbols"
+    unless o.exitCode == 0 && complaints.isEmpty && (a.extension != some "a" || !o.stdout.isEmpty) do
       throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {a}: {o.stderr}"
     return o.stdout
   let wanted : Std.HashMap String (String × Name) :=
     exported.foldl (fun m (s, n) => m.insert (if osx then "_" ++ s else s) (s, n)) {}
-  return (out.stdout :: static).findSome? fun table =>
+  return (out.stdout :: static.toList).findSome? fun table =>
     (table.splitOn "\n").findSome? fun line => wanted[(line.splitOn " ").getLast!]?
 
 /-- Declarations that call a local declaration which has compiled code and an `extern` entry that is C
