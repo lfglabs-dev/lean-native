@@ -45,6 +45,9 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 | `test/Receipt.lean`: SHA-256 of the code, equal to `sha256sum`; each byte of the entry changed in the linked file, one bit | 822 changes for each program, 0 accepted |
 | `test/Tamper.lean`: each byte of both entries with all 255 other values | 693 + 822 bytes, 386325 changes, 0 accepted; 69 min on 8 threads |
 
+After `lower` learned to leave out the clearing of a buffer (`fills`), and with `image` at 711d7ed3, all but `test/Tamper.lean` ran again with the same
+results and the same bytes; the hint of a plan now also says whether the buffer is cleared. A fast version is judged by its own text: `fills` can
+be false for a program that `vectors` has already changed, and then its buffer is still cleared.
 A CPU without AVX-512 was not at hand: that version ran on this machine, chosen by the word.
 
 ## Later to be shared with `arm64/entry`
