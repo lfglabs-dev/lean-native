@@ -6,6 +6,7 @@ import Lean
 the tuple lives in the heap: it is allocated or refilled in every round, and a `UInt64` or `Float` in it is boxed. For
 every such loop of 2 to `maxVars` variables `Transform/FlatLoops.lean` defines one that passes the variables as arguments, and proves
 that the loop of the library is equal to it, for every monad (`while`: for `Id`) and without a monad law.
+The index into an array is a machine word if the length fits in one, as in every array that memory can hold, else a `Nat`.
 
 The definitions and proofs are written once, as text over the number of variables (`shapeText`), and `flat_loops`
 elaborates them there when the compiler is built. `build-exe` takes them from the `.olean` of that file that has the digest
@@ -85,7 +86,16 @@ theorem steps_succ {stop i step k : Nat} (hp : 0 < step) (h : (stop - i + step -
 
 end LeanNative.Flat
 "
-  | .array | .list => ""
+  | .array => "
+namespace LeanNative.Flat
+
+theorem usize_succ {i n : USize} (h : i < n) : (i + 1).toNat = i.toNat + 1 := by
+  rw [USize.toNat_add, USize.toNat_one,
+    Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (USize.lt_iff_toNat_lt.1 h) n.toNat_lt_two_pow_numBits)]
+
+end LeanNative.Flat
+"
+  | .list => ""
 
 /-- The loop of a shape with its variables as arguments, and the theorem that the loop of the library is this one. -/
 def shapeText (s : Shape) : String := Id.run do
@@ -162,40 +172,79 @@ theorem {n}_eq {monadic} (r : Std.Legacy.Range) {binders}
   exact {n}_loop r f _ {args "a"} r.start rfl
 "
     | .array => s!"
-@[specialize] def {n} {monadic} \{γ : Type w} (r : Array γ)
+@[specialize] def {n}N {monadic} \{γ : Type w} (r : Array γ)
     (f : γ → {S} → m (ForInStep {S})) {binders} (i : Nat) : m {S} := do
   if h : i < r.size then
     match ← f r[i] {tuple "a"} with
     | .done s => pure s
-    | .yield {tuple "b"} => {n} r f {args "b"} (i + 1)
+    | .yield {tuple "b"} => {n}N r f {args "b"} (i + 1)
   else pure {tuple "a"}
 termination_by r.size - i
 decreasing_by exact Nat.sub_succ_lt_self _ _ h
 
 theorem {n}_loop {monadic} \{γ : Type w} (r : Array γ)
     (f : γ → {S} → m (ForInStep {S})) (k : Nat) : ∀ {binders} (i : Nat), r.size - i = k →
-    forIn (r.toList.drop i) ({tuple "a"} : {S}) f = {n} r f {args "a"} i := by
+    forIn (r.toList.drop i) ({tuple "a"} : {S}) f = {n}N r f {args "a"} i := by
   induction k with
   | zero =>
     intro {args "a"} i hk
-    unfold {n}
+    unfold {n}N
     rw [dite_eq_right (Nat.not_lt.2 (Nat.le_of_sub_eq_zero hk)), List.drop_eq_nil_of_le (Nat.le_of_sub_eq_zero hk)]
     rfl
   | succ k ih =>
     intro {args "a"} i hk
     have hi : i < r.size := Nat.lt_of_sub_eq_succ hk
-    unfold {n}
+    unfold {n}N
     rw [dite_eq_left hi, List.drop_eq_getElem_cons (l := r.toList) hi, List.forIn_cons, Array.getElem_toList]
     congr 1; funext s
     cases s with
     | done s => rfl
     | yield s => exact ih {blanks} _ (by rw [Nat.sub_add_eq, hk]; rfl)
 
+@[specialize] def {n}W {monadic} \{γ : Type w} (r : Array γ)
+    (f : γ → {S} → m (ForInStep {S})) (e : USize) (he : e.toNat = r.size) {binders} (i : USize) : m {S} := do
+  if h : i < e then
+    match ← f (r.uget i (he ▸ USize.lt_iff_toNat_lt.1 h)) {tuple "a"} with
+    | .done s => pure s
+    | .yield {tuple "b"} => {n}W r f e he {args "b"} (i + 1)
+  else pure {tuple "a"}
+termination_by e.toNat - i.toNat
+decreasing_by rw [usize_succ h]; exact Nat.sub_succ_lt_self _ _ (USize.lt_iff_toNat_lt.1 h)
+
+theorem {n}W_eq {monadic} \{γ : Type w} (r : Array γ)
+    (f : γ → {S} → m (ForInStep {S})) (e : USize) (he : e.toNat = r.size) (k : Nat) : ∀ {binders} (i : USize),
+    e.toNat - i.toNat = k → {n}W r f e he {args "a"} i = {n}N r f {args "a"} i.toNat := by
+  induction k with
+  | zero =>
+    intro {args "a"} i hk
+    have hi := Nat.not_lt.2 (Nat.le_of_sub_eq_zero hk)
+    unfold {n}W {n}N
+    rw [dite_eq_right (fun h => hi (USize.lt_iff_toNat_lt.1 h)), dite_eq_right (he ▸ hi)]
+  | succ k ih =>
+    intro {args "a"} i hk
+    have hi := Nat.lt_of_sub_eq_succ hk
+    unfold {n}W {n}N
+    rw [dite_eq_left (USize.lt_iff_toNat_lt.2 hi), dite_eq_left (he ▸ hi)]
+    congr 1; funext s
+    cases s with
+    | done s => rfl
+    | yield s =>
+      have hs := usize_succ (USize.lt_iff_toNat_lt.2 hi)
+      exact (ih {blanks} (i + 1) (by rw [hs, Nat.sub_add_eq, hk]; rfl)).trans (by rw [hs])
+
+@[inline] def {n} {monadic} \{γ : Type w} (r : Array γ)
+    (f : γ → {S} → m (ForInStep {S})) {binders} : m {S} :=
+  if h : r.usize.toNat = r.size then {n}W r f r.usize h {args "a"} 0 else {n}N r f {args "a"} 0
+
 theorem {n}_eq {monadic} \{γ : Type w} (r : Array γ) {binders}
     (f : γ → {S} → m (ForInStep {S})) :
-    forIn r ({tuple "a"} : {S}) f = {n} r f {args "a"} 0 := by
+    forIn r ({tuple "a"} : {S}) f = {n} r f {args "a"} := by
   rw [← Array.forIn_toList]
-  exact {n}_loop r f _ {args "a"} 0 rfl
+  refine ({n}_loop r f _ {args "a"} 0 rfl).trans ?_
+  unfold {n}
+  by_cases h : r.usize.toNat = r.size
+  · rw [dite_eq_left h]; exact ({n}W_eq r f _ h _ {blanks} 0 rfl).symm
+  · rw [dite_eq_right h]
 "
     | .list => s!"
 @[specialize] def {n} {monadic} \{γ : Type w} (f : γ → {S} → m (ForInStep {S}))
@@ -243,7 +292,7 @@ def elabText (text : String) : Command.CommandElabM Unit := do
   throwError "the text has more commands than characters"
 
 elab "flat_loops" : command => do
-  for k in [Kind.while, .range] do elabText k.text
+  for k in [Kind.while, .range, .array] do elabText k.text
   for s in shapes do elabText (shapeText s)
 
 end LeanNative.Transform.FlatLoops

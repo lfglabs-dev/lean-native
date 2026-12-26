@@ -204,7 +204,7 @@ def checkShapes : Command.CommandElabM Unit := do
     unless refused do throwError "accepted {new} for {old}"
   wrong { kind := .range, isMProd := false, vars := 2 } "range2P r f b0 b1 (i + r.step)" "range2P r f b0 b1 (i + r.step + 1)"
   wrong { kind := .while, isMProd := true, vars := 2 } "| .done s => ⟨s," "| .done s => ⟨⟨a0, a1⟩,"
-  wrong { kind := .array, isMProd := false, vars := 2 } "array2P r f a0 a1 0 := by" "array2P r f a0 a1 1 := by"
+  wrong { kind := .array, isMProd := false, vars := 2 } "array2PW r f r.usize h a0 a1 0 else" "array2PW r f r.usize h a0 a1 1 else"
   wrong { kind := .list, isMProd := false, vars := 2 } "| .done s => pure s" "| .done _ => pure ⟨a0, a1⟩"
 
 def checkFlat : IO Unit := do
