@@ -22,8 +22,9 @@ The sizes are in [TRUSTED_SIZE.md](../continuity/TRUSTED_SIZE.md).
 
 ## What the check does
 It computes everything again and only then compares, so a manifest cannot vouch for itself.
-1. **Imports.** It follows the imports from every file of `X86Lower`, `Kernels`, `ArmLower` and `Feas`; the lakefiles say where modules are.
-   An import that is neither Lean, Std, Init nor exactly one file is an error. The files found must be exactly those of the manifest. So must the
+1. **Imports.** It follows the imports from every file of `X86Lower`, `Kernels`, `Installed`, `Entry`, `Image`, `ArmLower` and `Feas`; the lakefiles say where modules are.
+   An import that is neither Lean, Std, Init nor exactly one file is an error; the one exception is `LeanSys`, which the root package
+   requires from another repository, and only for files below `LeanNative/`. The files found must be exactly those of the manifest. So must the
    other files below the first name of each root of these libraries (`Arm64/`, `AsmCore/`), whether a lakefile names them or not.
 2. **Content.** x86: `port/` is at the commit that `fetch.sh` names. A git commit is a hash of its content; the check applies the patch to
    a temporary index of that commit, and every file of the working tree must have the hash it finds there, with none missing and none extra. So

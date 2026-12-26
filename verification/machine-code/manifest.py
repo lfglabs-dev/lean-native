@@ -21,13 +21,14 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'verification/continuity'))
 import report  # noqa: E402
 
-# `package`: the Lake package of the lowering; its lakefiles say where modules are. `model`: the folder with the model.
+# `package`: the Lake package of the lowering; its lakefiles say where modules are. `users`: further packages whose theorems are about the
+# model; their imports count too. `model`: the folder with the model.
 # `forms`: the list of instruction forms. `bound`: every file of this repository that decides the cases of the hardware test, `/` for the
 # root; each log must name exactly these. `Depends.lean` found them.
 # `processors`: as the logs name them; there must be exactly one log for each.
 # `upstream`: what `fetch.sh` fetches, and the folder in that repository that `model` holds.
 CPUS = {
-    'x86-64': dict(package='lower', model='port/x86-model', upstream=('port', 'x86-model'), patches=['port.patch'],
+    'x86-64': dict(package='lower', users=['entry'], model='port/x86-model', upstream=('port', 'x86-model'), patches=['port.patch'],
                    licence=('Apache-2.0; opcode maps from Intel XED (Apache-2.0); formula shapes from Cephes (own terms)',
                             ['port/LICENSE', 'port/NOTICE', 'port/x86-model/x86/NOTICE', 'port/x86-model/x86-user/NOTICE',
                              'port/x86-model/third_party/xed/LICENSE', 'port/x86-model/third_party/cephes/readme']),
@@ -38,10 +39,11 @@ CPUS = {
                           'lower/X86Lower/Forms.lean', 'lower/X86Lower/Mem.lean', 'lower/X86Lower/Rules.lean',
                           'lower/X86Lower/VecIns.lean', 'lower/test/Hardware.lean', 'lower/test/hardware.c',
                           'lower/test/hardware.sh'],
-                   processors=['AMD EPYC, signature 0xb40f40, in a virtual machine'],
+                   processors=['AMD Ryzen 9 9950X 16-Core Processor            , signature 0xb40f40, in a virtual machine'],
                    # written by hand from the files, for readers; no check relies on it
-                   summaries={'lower/HARDWARE.md': 'Runs without a log here: AMD EPYC 9575F, seed 1; AMD Ryzen 9 9950X3D, seeds 1 '
-                              'and 2; 512 cases for each of 275 forms, 0 differences'}),
+                   summaries={'lower/HARDWARE.md': 'Runs without a log here: AMD EPYC 9575F, 276 forms, seed 1; before KMOVW was '
+                              'added, 275 forms on AMD Ryzen 9 9950X3D, seeds 1 and 2, and on an AMD EPYC with signature 0xb40f40, seed 1; '
+                              '512 cases for each form, 0 differences'}),
     'arm64': dict(package='lower', model='vendor', upstream=('upstream', 'arm64-semantics'), patches=[],
                   licence=('Apache-2.0', ['vendor/LICENSE']),
                   theorem='ArmLower.emit_forms', not_tested=[('lower/HARDWARE.md', '## Not covered'), ('README.md', '## Not done')],
@@ -58,6 +60,9 @@ CPUS = {
 }
 BUILD_FILES = ('lakefile.toml', 'lakefile.lean', 'lake-manifest.json', 'lean-toolchain')
 LEAN_ITSELF = ('Init', 'Std', 'Lean')
+# What `lakefile.lean` of the root package requires from other repositories. Only files below `LeanNative/` may import it, and only while no
+# package here has a file of that name. It cannot import the model: it does not require this repository.
+ELSEWHERE = ('LeanSys',)
 
 
 class Refused(Exception):
@@ -174,8 +179,9 @@ class Check:
 
     def packages(self):
         """The folders with modules, as (source folder, library or None, is it our own?). They come from the lakefiles,
-        starting at the lowering."""
-        found, todo, seen, self.package_dirs = [], [self.dir / self.config['package']], set(), []
+        starting at the lowering and its users."""
+        starts = [self.dir / name for name in (self.config['package'], *self.config.get('users', []))]
+        found, todo, seen, self.package_dirs = [], starts, set(), []
         while todo:
             package = todo.pop().resolve()
             if package in seen:
@@ -233,6 +239,8 @@ class Check:
                     continue
                 if module not in asked:
                     asked[module] = [p for s in sources if (p := s / (module.replace('.', '/') + '.lean')).is_file()]
+                if not asked[module] and module.split('.')[0] in ELSEWHERE and file.is_relative_to(ROOT / 'LeanNative'):
+                    continue
                 if len(asked[module]) != 1:
                     self.error(f'import {module} in {os.path.relpath(file, self.dir)}: '
                                f'{len(asked[module])} files have this name')
@@ -597,7 +605,7 @@ PREDICATE = dict(equal='VPCMPEQ', notEqual='VPCMPNEQ', below='VPCMPLTU', belowOr
                  lessOrEqual='VPCMPLE', overlap='VPTESTM')
 FIXED = dict(movRR='MOV r64, r64', movI32='MOV r32, imm32', movI64='MOV r64, imm64', mov32='MOV r32, r32',
              imul='IMUL r64, r64', div='DIV RCX', popcnt='POPCNT r64, r64', test='TEST RCX, RCX', jmp='JMP rel', ret='RET',
-             save='MOVQ xmm, r64', restore='MOVQ r64, xmm')
+             save='MOVQ xmm, r64', restore='MOVQ r64, xmm', kmov='KMOVW r32, K1')
 
 
 def x86_name(form):
