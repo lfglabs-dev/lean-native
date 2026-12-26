@@ -30,8 +30,8 @@ run_cmd withHarness fun h => do
       if name == "Plain" then h.printsAs "Plain on threads" name "333328333350000\n" "100000"
       if name.startsWith "Startup" then
         -- After a refusal the LLVM text and the receipt are those of a build without the flag; the receipt
-        -- only gains fields at its end.
-        let plain ← h.build [h.path s!"{name}.lean"] s!"{name}Plain"
+        -- only gains fields at its end. With the flag the LTO mode is `off`, so ask for that here too.
+        let plain ← h.build [h.path s!"{name}.lean", "--lto=off"] s!"{name}Plain"
         if plain.exitCode != 0 then h.fail s!"{name} without workers: {plain.stderr.take 600}"
         else
           let ll ← IO.FS.readFile (h.path s!"{name}.lnir.ll")
