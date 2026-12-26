@@ -7,18 +7,21 @@ out of the native code (`docs/ROADMAP_V3.md`, `unsafe_by_policy`), the second ki
 "is this `Nat` small" in every step, which stops LLVM from counting the steps.
 
 Here each of these functions gets a second definition that is safe: Lean's kernel checks its types,
-its termination and the bound of every read. It counts in a `UInt32` when the loop's bound is at most
-`limit`, else in a `Nat`. A `@[csimp]` theorem states that both definitions are equal, for every
+its termination and the bound of every read. It counts in a `UInt32` when the index at which the loop
+stops is at most `limit`, however few steps that takes, else in a `Nat`. A `@[csimp]` theorem states that both definitions are equal, for every
 monad and without any monad law, so also the order of the body's effects is the same. Lean's
 compiler replaces a function on the strength of such a theorem only.
 
-`build-exe` imports this file into the program it compiles (`Driver/BuildExe.lean`). Nothing in
-lean-native itself imports it, except the axiom audit.
+`build-exe` puts these definitions into a program after Lean has elaborated it
+(`Driver/SafeLoopsCompile.lean`). It takes them from the `.olean` of this file that lies beside the
+compiler and has the digest recorded when the compiler was built (`Driver/SafeLoopsPin.lean`). `FloatArray` keeps
+the library's loops.
 -/
 namespace LeanNative.SafeLoops
 universe u v w
 
-/-- Largest loop bound the word loops accept. Longer loops keep a `Nat` counter or a list. -/
+/-- The largest index at which a word loop may stop: a range `[a:b]` is one if `b ≤ limit`, also when it is short.
+    Every other loop keeps a `Nat` counter or a list. -/
 abbrev limit : Nat := 2147483647
 
 theorem succ_toNat {i stop : UInt32} (lt : i.toNat < stop.toNat) :
@@ -778,128 +781,5 @@ theorem arrAnyM_eq' {α : Type u} {m : Type → Type w} [Monad m] (p : α → m 
   funext α as p start stop
   unfold Array.all allArray
   rw [arrAllM_eq]
-
-/-! ### `FloatArray` -/
-@[inline] def floatsForIn {β : Type v} {m : Type v → Type w} [Monad m] (as : FloatArray)
-    (b : β) (f : Float → β → m (ForInStep β)) : m β :=
-  if h : as.size ≤ limit then
-    upto (UInt32.ofNat as.size) (fun _ => True) (fun _ _ => trivial) (fun i lt _ b =>
-      f (as.uget i.toUSize (by
-        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat h] at lt; exact lt)) b) 0 trivial b
-  else uptoNat as.size (fun i _ b => f as[i] b) 0 b
-
-@[inline, implicit_reducible] def instFloats {m : Type v → Type w} [Monad m] :
-    ForIn m FloatArray Float := ⟨floatsForIn (m := m)⟩
-
-/-- The library's loop is private, so this speaks of any `L` that takes the same steps. -/
-theorem floats_forIn_loop {β : Type v} {m : Type v → Type w} [Monad m] (as : FloatArray)
-    (f : Float → β → m (ForInStep β)) (L : (i : Nat) → i ≤ as.size → β → m β)
-    (h0 : ∀ h b, L 0 h b = pure b)
-    (h1 : ∀ i (h : i + 1 ≤ as.size) b, L (i+1) h b = (do
-      match ← f (as[as.size - 1 - i]'(by omega)) b with
-      | .done b => pure b
-      | .yield b => L i (Nat.le_of_succ_le h) b)) : ∀ (i : Nat) (h : i ≤ as.size) (b : β),
-    L i h b = uptoNat as.size (fun i _ b => f as[i] b) (as.size - i) b
-  | 0, h, b => by rw [h0, uptoNat, dite_eq_right (by omega)]
-  | i+1, h, b => by
-    rw [h1, uptoNat, dite_eq_left (by omega)]
-    have e : as.size - 1 - i = as.size - (i+1) := by omega
-    have e2 : as.size - (i+1) + 1 = as.size - i := by omega
-    simp only [e, e2, floats_forIn_loop as f L h0 h1 i (by omega)]
-
-theorem floatsForIn_eq {β : Type v} {m : Type v → Type w} [Monad m] (as : FloatArray)
-    (b : β) (f : Float → β → m (ForInStep β)) : FloatArray.forIn as b f = floatsForIn as b f := by
-  unfold FloatArray.forIn floatsForIn
-  refine (floats_forIn_loop as f _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ _ b).trans ?_
-  rw [Nat.sub_self]
-  split
-  · rename_i h
-    rw [upto_eq _ as.size (ofNat_toNat h) _ _ _ (fun i _ b => f as[i] b)]
-    · rfl
-    · intro i h q b
-      simp [FloatArray.uget]; rfl
-  · rfl
-
-@[csimp] theorem floats_eq : @FloatArray.instForInFloatOfMonad = @instFloats := by
-  funext m _
-  unfold instFloats FloatArray.instForInFloatOfMonad
-  congr 1
-  funext β as b f
-  exact floatsForIn_eq as b f
-
-/-- Fold over `as[start]`, …, `as[e-1]`. -/
-@[inline] def floatsFoldTo {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
-    (init : β) (as : FloatArray) (start e : Nat) (he : e ≤ as.size) : m β :=
-  if hs : e ≤ limit then
-    foldUpto (UInt32.ofNat e) (fun i lt b =>
-      f b (as.uget i.toUSize (by
-        rw [UInt32.toNat_toUSize]; rw [ofNat_toNat hs] at lt; exact Nat.lt_of_lt_of_le lt he))) (UInt32.ofNat start) init
-  else foldUptoNat e (fun i lt b => f b as[i]) start init
-
-/-- One loop for both cases of `stop`. -/
-@[inline] def floatsFoldlM {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
-    (init : β) (as : FloatArray) (start : Nat := 0) (stop : Nat := as.size) : m β :=
-  if start < stop ∧ start < as.size then
-    floatsFoldTo f init as start (if stop ≤ as.size then stop else as.size) (by split <;> omega)
-  else pure init
-
-theorem floats_loop_eq {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
-    (as : FloatArray) (stop : Nat) (h : stop ≤ as.size) (L : Nat → Nat → β → m β)
-    (h0 : ∀ j b, L 0 j b = if _ : j < stop then pure b else pure b)
-    (h1 : ∀ i j b, L (i+1) j b = if lt : j < stop then (do
-      L i (j+1) (← f b (as[j]'(Nat.lt_of_lt_of_le lt h)))) else pure b) :
-    ∀ (i j : Nat) (_ : i = stop - j) (b : β), L i j b =
-      foldUptoNat stop (fun i lt b => f b as[i]) j b
-  | 0, j, hij, b => by
-    rw [h0, foldUptoNat, dite_eq_right (by omega), dite_eq_right (by omega)]
-  | i+1, j, hij, b => by
-    have lt : j < stop := by omega
-    rw [h1, foldUptoNat, dite_eq_left lt, dite_eq_left lt]
-    congr 1; funext b
-    exact floats_loop_eq f as stop h L h0 h1 i (j+1) (by omega) b
-
-theorem floatsFoldTo_eq {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
-    (init : β) (as : FloatArray) (start e e' : Nat) (he : e ≤ as.size) (he' : e' ≤ as.size)
-    (hee : e = e') (hlt : start < e) :
-    foldUptoNat e (fun i lt b => f b as[i]) start init = floatsFoldTo f init as start e' he' := by
-  subst hee
-  unfold floatsFoldTo
-  split
-  · rename_i hs
-    rw [foldUpto_eq _ e (ofNat_toNat hs) _ (fun i lt b => f b as[i])]
-    · rw [ofNat_toNat (by omega)]
-    · intro i h b
-      simp [FloatArray.uget]; rfl
-  · rfl
-
-theorem floatsFoldlM_eq' {β : Type v} {m : Type v → Type w} [Monad m] (f : β → Float → m β)
-    (init : β) (as : FloatArray) (start stop : Nat) :
-    FloatArray.foldlM f init as start stop = floatsFoldlM f init as start stop := by
-  unfold FloatArray.foldlM floatsFoldlM
-  dsimp only
-  by_cases h1 : stop ≤ as.size
-  · rw [dite_eq_left h1]
-    refine (floats_loop_eq f as stop h1 _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ _ rfl _).trans ?_
-    split
-    · exact floatsFoldTo_eq f init as start _ _ h1 _ rfl (by omega)
-    · exact foldUptoNat_done _ _ _ (by omega) _
-  · rw [dite_eq_right h1]
-    refine (floats_loop_eq f as as.size (Nat.le_refl _) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ _ rfl _).trans ?_
-    split
-    · exact floatsFoldTo_eq f init as start _ _ (Nat.le_refl _) _ rfl (by omega)
-    · exact foldUptoNat_done _ _ _ (by omega) _
-
-@[csimp] theorem floatsFoldlM_eq : @FloatArray.foldlM = @floatsFoldlM := by
-  funext β m _ f init as start stop
-  exact floatsFoldlM_eq' f init as start stop
-
-/-- `FloatArray.foldl` is `floatsFoldlM` without effects, as in the library. -/
-@[inline] def foldFloats {β : Type v} (f : β → Float → β) (init : β) (as : FloatArray)
-    (start : Nat := 0) (stop : Nat := as.size) : β :=
-  Id.run (floatsFoldlM (m := Id) (fun b a => pure (f b a)) init as start stop)
-
-@[csimp] theorem foldFloats_eq : @FloatArray.foldl = @foldFloats := by
-  funext β f init as start stop
-  exact floatsFoldlM_eq' (m := Id) (fun b a => pure (f b a)) init as start stop
 
 end LeanNative.SafeLoops

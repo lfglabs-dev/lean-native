@@ -12,7 +12,7 @@ effects and whether it is accepted are Lean's own. Only afterwards the compiler,
    A program for which it does not (an attribute, an option or a compiler pass that was there only for a while) keeps
    stock's code;
 2. the definitions that the `@[csimp]` theorems of `Transform/SafeLoops.lean` put in are added, each checked by Lean's
-   kernel here, and compiled; the entries of the theorems are taken from the pinned module, as an import takes them; and
+   kernel here, and compiled; the entries of the theorems were recorded from the pinned module and are added as an import adds them; and
    the same declarations of the program are compiled the same way.
 
 So the two results differ by the `@[csimp]` theorems alone. A program that brings its own compiler pass or constant
@@ -73,15 +73,6 @@ private def compiledAgain (env : Environment) (add : CoreM Unit) : IO (Environme
   if s.messages.hasErrors then throw <| .userError "a message of the compiler"
   return (s.env, own)
 
-/-- What `ext` has stored in a module. The entries are those of the same extension of the same Lean. -/
-private unsafe def storedUnsafe {α β σ : Type} (d : ModuleData) (ext : PersistentEnvExtension α β σ) : Array α :=
-  match d.entries.find? (·.1 == ext.name) with
-  | some (_, es) => unsafeCast es
-  | none => #[]
-
-@[implemented_by storedUnsafe]
-private def stored {α β σ : Type} (_ : ModuleData) (_ : PersistentEnvExtension α β σ) : Array α := #[]
-
 /-- `n` and what it needs of `own`, every constant after those it mentions. -/
 private partial def visit (own : NameMap ConstantInfo) (n : Name) : StateM (NameSet × Array ConstantInfo) Unit := do
   let some info := own.find? n | return
@@ -106,8 +97,7 @@ private def ofLibrary (env : Environment) (n : Name) : Bool :=
     compiles them, and switches the theorems on. -/
 def addLoops (d : ModuleData) : CoreM Unit := do
   let own : NameMap ConstantInfo := d.constants.foldl (fun m c => m.insert c.name c) {}
-  let rules := (stored d CSimp.ext.ext).filterMap fun | .global e => some e | _ => none
-  let (_, needed, infos) := (rules.forM (visit own ·.toDeclName)).run ({}, #[])
+  let (_, needed, infos) := (notes.rules.forM (visit own ·.toDeclName)).run ({}, #[])
   -- helpers that Lean made here for a definition of the library, and made there too
   let there (info : ConstantInfo) : CoreM Bool := do
     let some old := (← getEnv).find? info.name | return false
@@ -121,16 +111,17 @@ def addLoops (d : ModuleData) : CoreM Unit := do
     | .ok env => setEnv env
     | .error e => throwKernelException e
   let mut env ← getEnv
-  for m in stored d Meta.Match.Extension.extension do
-    if needed.contains m.name then env := Meta.Match.Extension.addMatcherInfo env m.name m.info
-  for (n, kind) in stored d inlineAttrs.ext do
+  for (n, numParams, numDiscrs, altInfos, uElimPos?, discrInfos) in notes.matchers do
+    if needed.contains n then
+      env := Meta.Match.Extension.addMatcherInfo env n { numParams, numDiscrs, altInfos, uElimPos?, discrInfos, overlaps := {} }
+  for (n, kind) in notes.inlined do
     if needed.contains n then env := inlineAttrs.ext.addEntry (asyncDecl := n) env (n, kind)
-  for (n, args) in stored d specializeAttr.ext do
+  for (n, args) in notes.specialized do
     if needed.contains n then env ← ofExcept (specializeAttr.setParam env n args)
   setEnv env
   for info in infos do
     if info matches .defnInfo _ && (isUnsafeRecName? info.name).isNone then LCNF.main #[info.name] {}
-  for r in rules do
+  for r in notes.rules do
     if let some e := (CSimp.ext.getState (← getEnv)).map.find? r.fromDeclName then
       unless ofLibrary (← getEnv) e.thmName do throwError "{r.fromDeclName} has a replacement"
     modifyEnv (CSimp.ext.addEntry · r)
