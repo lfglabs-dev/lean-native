@@ -3,7 +3,7 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 14 files with 5,756 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 14 files with 5,786 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
 ## In use by the product
@@ -13,9 +13,9 @@ The entries of `TRUSTED.md`.
 |---|---:|---:|
 | `runtime/lean_native_rt.c` | 1 | 570 |
 | `LeanNative/IR/LCNFIngest.lean` | 1 | 880 |
-| `LeanNative/Driver/BuildExe.lean` | 1 | 1,151 |
+| `LeanNative/Driver/BuildExe.lean` | 1 | 1,181 |
 | `LeanNative/Driver/ReplaceGate.lean` | 1 | 1,019 |
-| **Total** | **4** | **3,620** |
+| **Total** | **4** | **3,650** |
 
 ## Experimental, not relied on yet
 Models of processors for the machine code backend. No claim about the product uses them, and `TRUSTED.md` does not
@@ -47,7 +47,7 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |
 | `scripts/check_runtime_abi_sync.py` | 1 | 180 |
 | **Total** | **10** | **2,136** |
-| **Entries and named files** | **14** | **5,756** |
+| **Entries and named files** | **14** | **5,786** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.

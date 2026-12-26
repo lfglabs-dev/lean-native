@@ -63,7 +63,16 @@ capacity and the slots) and calling the entry is running its bytes in the CPU mo
 `Entry/JoinedWitness.lean`: such a state exists (3, 5, 6, 7, 9 gives 3, 6, 9), and so does a program for which every hypothesis is proved.
 Not proved: what `Contracts` says of the runtime's functions, that the compiled wrapper makes the call as `machineCall` says with
 the heap in memory as `Holds` says, and that the program keeps the feature word and hands it on.
-Test: `test/buildexe/gate.py HELPER LEAN SYSROOT LIB`, programs and forged proofs that must be refused.
+
+## In a program of `build-exe`
+`lean-native build-exe --backend=hybrid` runs `x86-entry` if it is there (`LeanNative/Driver/ImageRoute.lean`), and puts the filter entry into a program with a
+function that the gate accepts. The program is linked under another name and gets its own after `check`; if `check` refuses, the build fails and leaves no
+program. Any other function keeps its ordinary code, and the field `image` of the receipt says why. `--x86-entry off` turns this off.
+**Installed compiler:** `scripts/install_compiler.py PREFIX` copies `lean-native`, `x86-entry`, `Kernel.olean` and `Entry/Spec.olean`. The machine code is
+computed inside `x86-entry`; the digests of the two modules and of `Init` and `Std` are inside the programs since they were compiled. A file that is
+missing or changed gives the ordinary build with the reason in the receipt; `test/buildexe/installed.py` tests this with the checkout hidden.
+Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `tamper.py`, `behaviour.py`, `installed.py`, `time.py`.
+`refuse.sh` runs without and with `--lto=thin --enable-dataflow`; `tamper.py`, `behaviour.py` and `cases.py` take such flags from FLAGS.
 
 ## Later to be shared with `arm64/entry`
 Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.
