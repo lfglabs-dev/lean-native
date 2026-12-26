@@ -38,6 +38,14 @@ CASES = {
     'number': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s _ => s + 1) 0', LOSES + 'the sum does not depend on the elements'),
     'no_bits': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + (x ^^^ x)) 0', LOSES + 'the sum does not depend on the elements'),
     'least': ('def f (xs : Array UInt32) : UInt32 := xs.foldl min 0', LOSES + 'the result does not depend on the elements'),
+    'two_values': ('def f (xs : Array UInt8) : UInt32 := xs.foldl (fun s x => if 9 < s && x.toUInt32 % 34 == 3 then 9 else s) 4294967295',
+                   LOSES + 'the result has one of two values'),
+    'low_bit': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s ||| (x &&& 1)) 0', LOSES + 'the result has one of two values'),
+    'low_bit_xor': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s ^^^ (x &&& 1)) 0', IMAGE),
+    # the kernel must not count to the constant
+    'large_constant': ('def f (xs : Array UInt8) : UInt64 := xs.foldl (fun s x => if s ≥ x.toUInt64 * 8796093022208 && x > 51 then x.toUInt64 * 8796093022208 else s) 18446744073709551615',
+                       IMAGE),
+    'large_constant_map': ('def f (xs : Array UInt32) : Array UInt32 := xs.map (fun x => if x * 2147483648 > x + 5 then x * 2147483648 else x)', IMAGE),
     'long_sum': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + x / 7 + x * 3) 0', LOSES + '31 for 2 elements here'),
     'absent': ('def g := 0', 'f is not in the program'),
 }

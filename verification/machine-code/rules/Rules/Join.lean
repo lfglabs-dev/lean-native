@@ -104,9 +104,9 @@ def joined (op : Join) (g : Term m .word) (i : Nat) (xs : Array α) : β :=
   word (xs.foldl (fun a x => op.den a (g.den ((bits x).setWidth m))) (BitVec.ofNat m i))
 
 /-- One round: `s` is `a` and what `G` means for the element. -/
-abbrev Joins (op : Join) (v : BitVec m) (s a : β) (G : Term m .word) : Prop := bits s = op.den (bits a) (G.den v)
+@[reducible] def Joins (op : Join) (v : BitVec m) (s a : β) (G : Term m .word) : Prop := bits s = op.den (bits a) (G.den v)
 /-- One round of a `for` loop, which does not end it. -/
-abbrev Goes_on (op : Join) (v : BitVec m) (e : Id (ForInStep β)) (a : β) (G : Term m .word) : Prop := ∃ s, e = ForInStep.yield s ∧ Joins op v s a G
+@[reducible] def Goes_on (op : Join) (v : BitVec m) (e : Id (ForInStep β)) (a : β) (G : Term m .word) : Prop := ∃ s, e = ForInStep.yield s ∧ Joins op v s a G
 
 theorem joined_list {f : β → α → β} {g : Term m .word} (hf : ∀ a x, Joins op ((bits x).setWidth m) (f a x) a g) (l : List α) (i : β) :
     l.foldl f i = word (l.foldl (fun a x => op.den a (g.den ((bits x).setWidth m))) (bits i)) := by

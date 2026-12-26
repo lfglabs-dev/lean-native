@@ -115,11 +115,12 @@ def emit (c : Term n .cond) (g : Term n .word) (xs : Array α) : Array α :=
 
 /-! ## Loops over arrays -/
 
-/-- `a` is the word that `A` means for the element with bits `v`. -/
-abbrev Is (v : BitVec n) (a : α) (A : Term n .word) : Prop := bits a = A.den v
-abbrev Holds (v : BitVec n) (b : Bool) (C : Term n .cond) : Prop := b = C.den v
-abbrev Says (v : BitVec n) (p : Prop) (C : Term n .cond) : Prop := p ↔ C.den v = true
-abbrev IsNat (v : BitVec n) (a : Nat) (A : Term n .word) : Prop := a = (A.den v).toNat
+/-- `a` is the word that `A` means for the element with bits `v`. This and the relations after it are not `abbrev`: the kernel would unfold them
+before it compares their arguments, and would then compute the `if`s in them, with constants as unary numbers. -/
+@[reducible] def Is (v : BitVec n) (a : α) (A : Term n .word) : Prop := bits a = A.den v
+@[reducible] def Holds (v : BitVec n) (b : Bool) (C : Term n .cond) : Prop := b = C.den v
+@[reducible] def Says (v : BitVec n) (p : Prop) (C : Term n .cond) : Prop := p ↔ C.den v = true
+@[reducible] def IsNat (v : BitVec n) (a : Nat) (A : Term n .word) : Prop := a = (A.den v).toNat
 
 theorem emit_self (xs : Array α) : xs = emit (.bool true) .x xs := by
   have : (fun x : α => word (n := n) (Term.den (bits x) .x)) = id := funext fun x => word_bits x

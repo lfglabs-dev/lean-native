@@ -59,6 +59,10 @@ def constant {n : Nat} {k : Kind} [BEq (k.T n)] (elem : Nat) (t : Term n k) : Bo
   | [] => true
   | a :: rest => rest.all (· == a)
 
+/-- At most two values. A minimum, a maximum, an `and` or an `or` of such words can be a test for one of them, which LLVM may leave early or
+do without a comparison. Samples never show more values than there are, so no such term is missed. -/
+def few {n : Nat} (values : List (BitVec n)) : Bool := values.eraseDups.length ≤ 2
+
 /-- Instructions for an element in LLVM's code at least, and the reason if its loop may be gone. -/
 structure Other where
   name : String
@@ -75,8 +79,11 @@ def others (elem : Nat) : Makers Other where
     if constant (k := .word) elem g then .error "the sum does not depend on the elements" else .ok 15⟩
   joined {m} n op g i := some ⟨s!"join_{op.text}_u{n}_u{m}_{i}_{g.text}",
     let first := BitVec.ofNat m i
-    if constant (k := .word) elem g || (samples elem g.lits).all fun v => op.den first (g.den (BitVec.ofNat m v)) == first
-    then .error "the result does not depend on the elements" else .ok 15⟩
+    let values := (samples elem g.lits).map fun v => g.den (BitVec.ofNat m v)
+    let results := first :: values.map (op.den first)
+    if constant (k := .word) elem g || results.all (· == first) then .error "the result does not depend on the elements"
+    else if op != .xor && (few values || few results) then .error "the result has one of two values"
+    else .ok 15⟩
 
 /-- Why the entry is refused, if LLVM's code may need fewer instructions. -/
 def loses (elem : Nat) (p : Plan) : Option String := do
