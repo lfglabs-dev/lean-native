@@ -800,11 +800,12 @@ abbrev Prepare := LNIR0.Module → List (String × String) → String → CoreM 
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
     falling back to `withElaboratedFile` when a candidate `.olean` is absent, stale, or fails before
     validation starts (`withIngestInput`). Both routes run `ingestValidatedForMode`; `strict` makes
-    every rejection throw (the CLI default). `prepare` runs on the source route only. -/
+    every rejection throw (the CLI default). `prepare` runs on the source route only, then `inspect` sees the result. -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
-    (prepare : Prepare := fun m fallbacks stockC => pure (m, fallbacks, stockC)) :
+    (prepare : Prepare := fun m fallbacks stockC => pure (m, fallbacks, stockC))
+    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
@@ -826,6 +827,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (rawMod, initFallbacks, cOut) ← prepare rawMod initFallbacks cOut
+        inspect rawMod initFallbacks cOut
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands
         return (closedMod, recp, cOut)

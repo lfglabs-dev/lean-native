@@ -368,6 +368,9 @@ jobs:
             echo "[timing] $demo: $(($(date +%s) - t0))s"
           done
 
+      - name: Run the first-kernel end-to-end check
+        run: python3 -B verification/first-kernel/check.py
+
       - name: Save native C object cache (main push)
         if: success() && !github.event.repository.fork && github.repository == 'lfglabs-dev/lean-native' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.restore-ccache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -759,31 +762,24 @@ jobs:
         run: |
           set -euo pipefail
           export LEAN_NUM_THREADS=2
-          out=/tmp/opt_ci_equal_args
-          ./.lake/build/bin/lean-native optimize benchmarks/EqualArgsBenchmark.lean --out-dir "$out" --runs 11 \
-            || { jq -c 'del(.cones)' "$out/certs/receipts.json"; exit 1; }
-          jq -c 'del(.cones)' "$out/certs/receipts.json"
-          jq -e '.runs == 11 and .error_count == 0 and .work_units_matched == true and .digests_matched == true and .certified_cone_count >= 2' "$out/certs/receipts.json"
-          for cone in ratioSelf modSelf; do
-            grep -q "@\[csimp\] theorem ${cone}_csimp" "$out/EqualArgsBenchmarkOptimized.lean"
-            grep -q "private theorem ${cone}_lnir_veir_cert" "$out/certs/Certs/EqualArgsBenchmarkCert.lean"
-          done
-          lean "$out/EqualArgsBenchmarkOptimized.lean"
-          "$TL_BIN" --no-daemon --no-telemetry --json build --project-dir "$out/certs" --trust-domain "$TL_TRUST_DOMAIN"
+          scripts/check_optimize_sweep.sh require-gain benchmarks/EqualArgsBenchmark.lean /tmp/opt_ci_equal_args ratioSelf modSelf
 
-      # clang already reduces HotPoly's cones to one shift, so this step fails the speed gate on
-      # runners where the rest of the program is not faster either.
+      # HotPoly's cone shapes beside a cone with a large gain: certified on every run.
+      - name: Run 11-run HotPoly shapes optimize sweep
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          export LEAN_NUM_THREADS=2
+          scripts/check_optimize_sweep.sh require-gain benchmarks/HotPolyGainBenchmark.lean /tmp/opt_ci_hot_gain hotStep:dag hotCone ratioSelf
+
+      # clang already reduces HotPoly's cones to one shift, so its measured gain is noise around
+      # zero: either decision is accepted if it agrees with the measurement and the emitted files.
       - name: Run 11-run HotPoly optimize sweep
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           export LEAN_NUM_THREADS=2
-          ./.lake/build/bin/lean-native optimize benchmarks/HotPolyBenchmark.lean --out-dir /tmp/opt_ci --runs 11
-          jq -e '.runs == 11 and .error_count == 0 and .work_units_matched == true and .digests_matched == true and .certified_cone_count >= 2' /tmp/opt_ci/certs/receipts.json
-          grep -q "@\[csimp\] theorem hotCone_csimp" /tmp/opt_ci/HotPolyBenchmarkOptimized.lean
-          grep -q "private theorem hotCone_lnir_veir_cert" /tmp/opt_ci/certs/Certs/HotPolyBenchmarkCert.lean
-          lean /tmp/opt_ci/HotPolyBenchmarkOptimized.lean
-          LEAN_NUM_THREADS=2 "$TL_BIN" --no-daemon --no-telemetry --json build --project-dir /tmp/opt_ci/certs --trust-domain "$TL_TRUST_DOMAIN"
+          scripts/check_optimize_sweep.sh follow-gain benchmarks/HotPolyBenchmark.lean /tmp/opt_ci hotStep:dag hotCone
 
   publish-cache:
     name: Push Rolling turbo-lean-cache Pre-Release (main push only)
