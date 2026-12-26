@@ -8,11 +8,12 @@ namespace LeanNative.Tests.FuseLoops
 open LeanNative.Tests.StockCodegen
 
 /-- Each of these gets a fused twin. -/
-def joined : List String := ["chain", "zipped", "ranged", "listed", "someHalf", "generic", "viaLet",
+def joined : List String := ["chain", "zipped", "ranged", "listed", "someHalf", "structs", "viaLet",
   "branch", "bigNat", "twoMaps", "quietSum", "strings", "Inner.hidden", "capture",
   "sized", "after"]
 /-- None of these does. -/
-def apart : List String := ["loud", "bothPanic", "twice", "keepsOwner", "part", "again", "swapped"]
+def apart : List String := ["loud", "bothPanic", "twice", "keepsOwner", "part", "again", "swapped",
+  "generic", "bothUnknown", "rowSizes"]
 
 def program : String := r##"def chain (a : Array UInt32) : UInt64 :=
   (((a.map (· * 3)).filter (· % 5 != 0)).map (fun (x : UInt32) => x ^^^ (x >>> 3))).foldl (fun s x => s * 7 + x.toUInt64) 1
@@ -22,6 +23,13 @@ def listed (n : Nat) : Nat := (((List.range n).filter (· % 3 != 1)).map (· + 2
 def someHalf (a : Array Nat) : Nat :=
   (a.filterMap fun x => if x % 2 == 0 then some (x / 2) else none).foldl (fun s x => s * 3 + x) 0
 def generic {α : Type u} (f : α → Nat) (a : Array α) : Nat := (a.map f).foldl (fun s x => 2 * s + x) 0
+structure Line where
+  count : Nat
+  cents : Nat
+  paid : Bool
+def structs (a : Array Line) : Nat := ((a.filter (!·.paid)).map (fun l => l.count * l.cents)).foldl (· + ·) 0
+def bothUnknown (f : Nat → Nat) (g : Nat → Nat → Nat) (a : Array Nat) : Nat := (a.map f).foldl g 0
+def rowSizes (a : Array (Array Nat)) : Nat := (a.map (·.set! 0 7)).foldl (fun s r => s * 3 + r.size) 0
 def viaLet (a : Array UInt32) (k : UInt32) : UInt32 :=
   let xs : Array UInt32 := a.map (· * k)
   let ys := xs.filter (· % 2 == 1)
@@ -68,6 +76,9 @@ def main (args : List String) : IO Unit := do
     IO.println s!"{generic (·.toNat) ws} {viaLet ws 5} {branch ws 3} {branch ws 4} {bigNat ns} {twoMaps ns} {strings ns}"
     IO.println s!"{quietSum ns ns} {Inner.callScoped ns} {capture ns ns} {twice ns} {(keepsOwner ns).1} {(keepsOwner ns).2}"
     IO.println s!"{part ns} {again ns 4} {swapped ns} {loud (ns.extract 0 3)} {bothPanic (ns.extract 0 3) ns} {sized ns} {after ns} {ns}"
+    let f := fun x => dbgTrace s!"f{x}" fun _ => x + 1
+    let g := fun s x => dbgTrace s!"g{x}" fun _ => s * 3 + x
+    IO.println s!"{bothUnknown f g (ns.extract 0 3)} {rowSizes (ns.map (Array.range ·))} {structs (ns.map fun x => ⟨x, x % 5, x % 3 == 0⟩)}"
 "##
 
 run_cmd withHarness fun h => do

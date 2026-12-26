@@ -31,10 +31,44 @@ def loops : List Name := [``Array.map, ``Array.filter, ``Array.filterMap, ``Arra
 def csimp? (env : Environment) (n : Name) : Option Name :=
   ((Compiler.CSimp.ext.getState env).map.find? n).map (·.toDeclName)
 
+/-- Values of type `t` hold no function. With `arrays := false` they hold no array, string or value of
+    an unknown type either. -/
+def plain (t : Expr) (arrays : Bool) : MetaM Bool := do
+  let env ← getEnv
+  let mut todo := [t]
+  let mut seen : NameSet := {}
+  for _ in [0:1000] do
+    match todo with
+    | [] => return true
+    | t :: rest =>
+      todo := rest
+      if (t.find? (·.isForall)).isSome || (!arrays && t.hasFVar) then return false
+      for n in t.getUsedConstants do
+        if seen.contains n then continue
+        seen := seen.insert n
+        if n ∈ [``Array, ``ByteArray, ``FloatArray, ``String] then
+          if arrays then continue else return false
+        if pureExtern n then continue
+        match env.find? n with
+        | some (.inductInfo i) =>
+          for c in i.ctors do
+            let mut fields := (← getConstInfo c).type
+            while fields.isForall do
+              todo := fields.bindingDomain! :: todo
+              fields := fields.bindingBody!
+        | some (.defnInfo d) => todo := d.value :: todo
+        | some (.ctorInfo _) | some (.thmInfo _) => pure ()
+        | _ => return false
+  return false
+
 /-- Running `e` cannot print, panic or fail to end: every constant it can reach is defined in Lean
     as a total, safe function, or is a `pureExtern`. -/
-def silent (e : Expr) : CoreM Bool := do
+def silent (e : Expr) : MetaM Bool := do
   let env ← getEnv
+  -- A local variable may be a function, or hold one; what that does is not known.
+  for x in (collectFVars {} e).fvarIds do
+    let t ← instantiateMVars (← x.getType)
+    unless t.isSort || (← isProp t) || (← plain t true) do return false
   let mut todo := e.getUsedConstants.toList
   let mut seen : NameSet := {}
   for _ in [0:4000] do
@@ -105,7 +139,12 @@ def thm (n : Name) : Name := `LeanNative.SafeLoops ++ n
 /-- One fusion step at the root of `e`: the new expression and a proof of `e = new`. -/
 def step? (e : Expr) : MetaM (Option (Expr × Expr)) := do
   let use (t : Name) (args : Array Expr) (calls? : Option Expr) (g : Expr) := do
-    if let some f := calls? then unless (← silent f) || (← silent g) do return none
+    if let some f := calls? then unless ← silent f do
+      unless ← silent g do return none
+      -- `map` takes each element out of its array, so `f` can write a row in place. A fold does not,
+      -- and `f` would copy the row. A silent `f` has no such writes: they are no `pureExtern`.
+      if t == `fuse_foldl_map || t == `fuse_list_foldl_map then
+        unless ← plain (← whnfR (← inferType f)).bindingDomain! false do return none
     let pf ← mkAppM (thm t) args
     -- `instantiateForall` would copy an argument into every place that reads it, so the functions
     -- go in as variables first.
