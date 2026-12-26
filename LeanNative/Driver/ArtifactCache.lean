@@ -878,14 +878,17 @@ def assembleCachedModule? (m : LNIR0.Module) (arch : TargetArch) (ltoMode : Stri
     }
     return some (assembled, stats)
 
-/-- `assembleCachedModule?`, then `verifyModuleRoundtrip` and `ExtAttrs.verifyAnnotatedExtAttrs?`, as text. -/
+/-- The text of a module, after `verifyModuleRoundtrip` and `ExtAttrs.verifyAnnotatedExtAttrs?`. -/
+def moduleText? (m : LLVMModule) (arch : TargetArch) : Option String := do
+  let verified ← verifyModuleRoundtrip m
+  return PP.ppModule (← LeanNative.Backend.ExtAttrs.verifyAnnotatedExtAttrs? arch verified)
+
+/-- `assembleCachedModule?`, then `moduleText?`. -/
 def emitCachedModuleLLVMExtAttr? (m : LNIR0.Module) (arch : TargetArch := TargetArch.hostDefault)
     (ltoMode : String := "off") (cacheDirOverride? : Option System.FilePath := none) :
     IO (Option (String × DeclCacheStats)) := do
   let some (assembled, stats) ← assembleCachedModule? m arch ltoMode cacheDirOverride? | return none
-  let some verified := verifyModuleRoundtrip assembled | return none
-  let some annotated := LeanNative.Backend.ExtAttrs.verifyAnnotatedExtAttrs? arch verified | return none
-  return some (PP.ppModule annotated, stats)
+  return (moduleText? assembled arch).map (·, stats)
 
 /-! ## 6. Zero-Trust G10 `Schedule` Certificate CAS (`/v1/cas/certs/{key}`) -/
 
