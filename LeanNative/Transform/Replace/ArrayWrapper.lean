@@ -5,7 +5,8 @@ import LeanNative.IR.LNIR0
 
 The machine code gets the address of the argument, the size of its slots in bytes, the address of a new array with room for as many
 elements, and a word that says what the CPU has. It answers a word: 0 if it did nothing, else the new array holds the result. The
-wrapper has no loop. It allocates, calls, and gives back the new array, or frees it and calls the ordinary code.
+wrapper has no loop. It allocates, calls, and gives back the new array, or frees it and calls the ordinary code. An array of fewer than
+`short` elements goes to the ordinary code at once.
 
 `Proofs/Replace/ArrayWrapperProof` says what it returns. It goes through the same lowering as any other declaration of a module.
 -/
@@ -31,10 +32,16 @@ def rtSize : String := "lean_native_rt_array_size"
 def rtToNat : String := "lean_native_rt_usize_to_nat"
 def rtEmpty : String := "lean_native_rt_mk_empty_array_with_capacity"
 
+/-- Below this number of elements the allocation and the call cost more than they save. Measured, not proved: 4 is where the two took
+the same time for one filter on random words. The result does not depend on it. -/
+def short : BitVec 64 := 4#64
+
 /-- Variables: 0 argument, 1 number of elements, 2 the same as a `Nat`, 3 new array, 5 bytes of the slots, 6 word for the CPU,
-7 answer. The machine code does not read its fourth argument. -/
+7 answer, 8 result of the ordinary code, 9 the limit. The machine code does not read its fourth argument. -/
 def ArrayWrapper.body (w : ArrayWrapper) : Code :=
   .call 1 size64 rtSize [0] <|
+  .letLit 9 size64 (.word .usize short) <|
+  .guard (.wordUlt .usize 1 9) (.call 8 .obj w.ordinary [0] (.ret 8)) <|
   .call 2 .obj rtToNat [1] <|
   .call 3 .obj rtEmpty [2] <|
   .letLit 4 size64 (.word .usize 3#64) <|
