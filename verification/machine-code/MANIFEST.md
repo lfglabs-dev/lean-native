@@ -1,7 +1,8 @@
 # Manifests of the CPU models
 
 A CPU model may count as one trusted entry only if CI enforces its complete manifest. The limit of six entries in `TRUST_RATCHET`
-stays. The models are no entries of `TRUSTED.md` yet: no claim about the product uses them.
+stays. The x86-64 model is an entry of `TRUSTED.md`: `build-exe --backend=hybrid` may run proved x86-64 machine code. The arm64
+model is no entry: no claim about the product uses it.
 
 | | x86-64 | arm64 |
 |---|---|---|
