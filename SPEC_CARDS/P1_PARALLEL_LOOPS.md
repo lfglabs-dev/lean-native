@@ -61,6 +61,13 @@ Such a loop is also refused if its compiled code calls anything but `ThreadRules
 * Premises of `threads_ok_checked`: `Runtime` (allocate, set, get, release) and `Threads` (what
   `pthread_create` and `pthread_join` do and what may change in between). That glibc satisfies them is trusted, see
   "Threads started by generated code" in `TRUSTED.md`.
+* A further premise, for a fold over a `ByteArray` only (`Given` and `Arr` in `Proofs/Par/LL/Main.lean`): the argument is
+  an initialized array object in one live block, aligned to 8, whose element addresses are numbers of 64 bits, with
+  `d.size < 2^63` (`Arr.small`). So no index into it is negative when `getelementptr inbounds i8` reads it as signed.
+  For Lean's arrays this holds because the elements lie in one allocation of the process: `lean_alloc_sarray` checks
+  the byte count for overflow and panics, as does an allocation that fails, and x86-64 Linux gives a process at most
+  2^56 bytes of addresses. No theorem says so; it rests on the trusted runtime and system. A reduction over the numbers
+  below a word reads no array and has no such premise.
 * Premises of `installPar_observes` on external functions: `Ordinary`, `ExternDet`, `ExternSerial`, `ExtRename`.
   No concrete runtime is proved to satisfy them.
 * That the compiled program follows the source definition: compared by a second compile, no theorem.
