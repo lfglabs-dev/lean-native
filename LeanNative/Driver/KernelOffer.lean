@@ -1,10 +1,11 @@
 import LeanNative.Driver.Par
-import LeanNative.Transform.Replace.Decode
-import LeanNative.Transform.Replace.Install
+import LeanNative.Driver.ReplaceGate
 
 /-! # Step 2 of the replacement: a kernel `k` and a proof of `f = K.denote k` for a function of the program
 
-Nothing here is trusted: the gate checks the theorem, and refuses when the reading below is wrong.
+The reading of the function is not trusted: the gate checks the theorem, and refuses when the reading is wrong. `find` also
+runs two checks that nothing repeats later, `Gate.loudCall?` (effects) and `Gate.followsStock` (the compiled code is that of
+the definition). Those, and that `find` offers nothing they refuse, are trusted: `TRUSTED.md`, "Replacement gate".
 
 The pattern is one `Nat.fold` over a `UInt64`, in a function from words to a word. Count, seed, step and result are read
 into `Exp`, unfolding `let` and the program's own functions on the way. Reading also writes the term back with the
@@ -214,13 +215,6 @@ where
     let some (_, _, b) := (← inferType proof).eq? | throwError "no equation"
     return b
 
-/-- What the compiled code may call. Definitional equality does not see the effect of a function such as `dbgTrace`,
-    whose definition is its value and whose code prints, so the calls are looked at. -/
-def quiet (n : Name) : Bool :=
-  ops.any (opConst ·.1 == n) ||
-    [``UInt64.decEq, ``UInt64.decLt, ``UInt64.decLe, ``UInt64.shiftLeft, ``UInt64.shiftRight, ``UInt64.ofNat, ``UInt64.toNat, ``Nat.decEq, ``Nat.decLt, ``Nat.add,
-      ``Nat.sub].contains n
-
 /-- The declarations whose code calls `f`. The boxed form, through which `f` is used as a value, is there for every
     function over words; it counts when stock's C text, which holds the constant closures, takes its address. -/
 def callers (f : String) (m : IR.LNIR0.Module) (stockC : String) : List String :=
@@ -256,12 +250,11 @@ def find (m : IR.LNIR0.Module) (stockC : String) : CoreM (Except String Offer) :
       why := "name"; continue
     if (callers f m stockC).isEmpty then why := "calls"; continue
     unless callsOnly f m do why := "address"; continue
-    let calls ← try BuildExe.reachedCalls n catch _ => pure #[.anonymous]
-    if let some c := calls.find? (!quiet ·) then why := s!"reaches {c}"; continue
+    if let some c ← Gate.loudCall? n then why := s!"reaches {c}"; continue
     found := found.push (f, { fn := n, k, statement, proof })
   if found.isEmpty then return .error why
-  let cands ← BuildExe.stockCandidates "" (fun f _ => found.any (·.1 == f)) (ThreadRules.addFresh env)
-  let some (_, o) := found.find? fun c => cands.any (·.1 == c.1) | return .error "compiled code"
+  let follows ← Gate.followsStock (found.map (·.1)).toList
+  let some (_, o) := found.find? (follows.contains ·.1) | return .error "compiled code"
   return .ok o
 
 end LeanNative.Driver.KernelOffer

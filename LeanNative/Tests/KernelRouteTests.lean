@@ -1,10 +1,10 @@
 import LeanNative.Driver.KernelRoute
-import LeanNative.Proofs.Replace.InstallProof
+import LeanNative.Proofs.Replace.CallersProof
 
 /-! # What `install` leaves to its caller, on the route of `build-exe`
 
 `install` looks at one declaration. That the rest of the program reaches the kernel, and with one word for each
-parameter, is checked by the functions below. `verification/first-kernel/check.py` tests the same on whole programs. -/
+parameter, is checked by the functions below, which are in `ReplaceGate`. `verification/first-kernel/check.py` tests the same on whole programs. -/
 
 namespace LeanNative.Tests.KernelRoute
 open Lean LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Replace LeanNative.Driver
@@ -28,7 +28,7 @@ def assembles (m : Option LNIR0.Module) : Bool := (m.bind (Backend.LLVMLower.ass
 -- no argument, one too many, an object in place of the word, an object as the result
 #guard [withCaller [], withCaller [0, 0], withCaller [1], withCaller [0] .obj].all (!assembles ·)
 
-def words (m : Option LNIR0.Module) : Bool := m.any (KernelRoute.callsWithWords "l_f" divisorK)
+def words (m : Option LNIR0.Module) : Bool := m.any (Gate.callsWithWords "l_f" divisorK)
 
 #guard words (withCaller [0])
 #guard [withCaller [], withCaller [0, 0], withCaller [1], withCaller [0] .obj].all (!words ·)
@@ -39,18 +39,64 @@ def words (m : Option LNIR0.Module) : Bool := m.any (KernelRoute.callsWithWords 
 def callOf (x : Nat) : LNIR0.Code := .call 2 i64 "l_f" [x] (.ret 2)
 def usize : LNIRType := .scalar .usize
 
--- the type is that of the nearest binding: a parameter of a join point, a field, a literal, an operation, an object
-#guard [i64, usize].map (fun ty => words (withCaller [] (body := .jp 0 [{ id := 5, ty }] (callOf 5) (.jmp 0 [0])))) == [true, false]
-#guard [.i64, .usize].map (fun t => words (withCaller [] (body := .cases 1 [.ctorAlt 0 [6] [(5, t)] (callOf 5)] none))) == [true, false]
-#guard [i64, usize].map (fun ty => words (withCaller [] (body := .letLit 0 ty .unit (callOf 0)))) == [true, false]
-#guard [i64, usize].map (fun ty => words (withCaller [] (body := .letOp 0 ty .copy [3] (callOf 0)))) == [true, false]
+/-- Does the module with this code of the caller pass, with `more` functions? `assembleModule` takes every one of them: the
+    types are the same for LLVM. -/
+def passes (body : LNIR0.Code) (more : List LNIR0.Decl := []) (extern : List (String × List LNIRType × LNIRType) := [])
+    (out : LNIRType := i64) : Option Bool :=
+  let m := (withCaller [] out body).map fun m => { m with decls := m.decls ++ more, externSigs := m.externSigs ++ extern }
+  if assembles m then some (words m) else none
+
+/-! Each row is one way to bind a variable or to hand a value on, first with the declared type and then with the other one of
+the two that LLVM does not tell apart. The value goes on to a call of `l_f`. -/
+
+-- a parameter of a join point: declared `usize`; declared `i64`, and the jump passes a `usize`
+#guard [i64, usize].map (fun ty => passes (.jp 0 [{ id := 5, ty }] (callOf 5) (.jmp 0 [0]))) == [some true, some false]
+#guard [0, 3].map (fun x => passes (.jp 0 [{ id := 5, ty := i64 }] (callOf 5) (.jmp 0 [x]))) == [some true, some false]
+-- the same from the body of the join point itself, and of an inner one, and with the name of an outer one used again
+#guard [5, 3].map (fun x => passes (.jp 0 [{ id := 5, ty := i64 }] (.guard (.nonZero .i64 5) (.jmp 0 [x]) (callOf 5)) (.jmp 0 [0]))) ==
+  [some true, some false]
+#guard [6, 3].map (fun x => passes (.jp 0 [{ id := 5, ty := i64 }] (callOf 5)
+  (.jp 1 [{ id := 6, ty := i64 }] (.jmp 0 [x]) (.jmp 1 [0])))) == [some true, some false]
+#guard [0, 3].map (fun x => passes (.jp 0 [{ id := 5, ty := usize }] (.ret 0)
+  (.jp 0 [{ id := 5, ty := i64 }] (callOf 5) (.jmp 0 [x])))) == [some true, some false]
+-- a constructor field
+#guard [.i64, .usize].map (fun t => passes (.cases 1 [.ctorAlt 0 [6] [(5, t)] (callOf 5)] none)) == [some true, some false]
+-- a literal and operations: LLVM code is made only where the type is that of the result, but `words` does not rely on it
+#guard [i64, usize].map (fun ty => words (withCaller [] (body := .letLit 0 ty (.word .i64 0) (callOf 0)))) == [true, false]
+#guard [.i64, .usize].map (fun s => words (withCaller [] (body := .letLit 0 i64 (.word s 0) (callOf 0)))) == [true, false]
+#guard [0, 3].map (fun x => words (withCaller [] (body := .letOp 5 i64 .copy [x] (callOf 5)))) == [true, false]
+#guard [.i64, .usize].map (fun s => words (withCaller [] (body := .letOp 5 i64 (.zext .i32 s) [0] (callOf 5)))) == [true, false]
+#guard [.i64, .usize].map (fun s => words (withCaller [] (body := .letOp 5 i64 (.projScalar 0 s) [1] (callOf 5)))) == [true, false]
+-- the argument, the result and the declared result of another function of the module
+def other (inTy outTy : LNIRType) (x : Nat := 0) : List LNIR0.Decl :=
+  [{ name := "l_o", params := [{ id := 0, ty := inTy }, { id := 3, ty := usize }], retTy := outTy, body := .ret x }]
+def viaOther : LNIR0.Code := .call 5 i64 "l_o" [0, 3] (callOf 5)
+#guard [other i64 i64, other usize i64 3, other i64 usize, other i64 i64 3].map (passes viaOther ·) ==
+  [some true, some false, some false, some false]
+-- the caller itself returns something else than it declares
+#guard [0, 3].map (fun x => passes (.ret x)) == [some true, some false]
+-- the result of a function outside the module, and of the runtime
+#guard [i64, usize].map (fun ty => passes (.call 5 i64 "l_e" [0] (callOf 5)) [] [("l_e", [i64], ty)]) == [some true, some false]
+#guard ["uint64_of_nat", "usize_of_nat"].map (fun g => passes (.call 5 i64 ("lean_native_rt_" ++ g) [1] (callOf 5))) ==
+  [some true, some false]
+-- two bindings of one name: the last one counts
+#guard passes (.jp 0 [{ id := 5, ty := i64 }, { id := 5, ty := usize }] (callOf 5) (.jmp 0 [0, 3])) != some true
+#guard !words (withCaller [] (body := .cases 1 [.ctorAlt 0 [] [(5, .i64), (5, .usize)] (callOf 5)] none))
+-- an object, a join point or variable that is not in scope, too few arguments of a jump, an unknown function
 #guard !words (withCaller [] (body := .alloc 0 0 [] [] (callOf 0)))
 #guard !words (withCaller [] (body := .cases 1 [.ctorAlt 0 [0] [] (callOf 0)] none))
--- a call is found in each branch, and a variable that is not in scope is refused
+#guard !words (withCaller [] (body := .jmp 0 [0]))
+#guard !words (withCaller [] (body := .jp 0 [{ id := 5, ty := i64 }] (.jp 1 [] (.ret 5) (.ret 5)) (.jmp 1 [])))
+#guard !words (withCaller [] (body := .jp 0 [{ id := 5, ty := i64 }] (.ret 5) (.jmp 0 [])))
+#guard !words (withCaller [] (body := .jp 0 [{ id := 5, ty := i64 }] (.ret 5) (callOf 5)))
+#guard !words (withCaller [] (body := .call 5 i64 "l_unknown" [0] (callOf 5)))
+-- a call is found in each branch
 #guard !words (withCaller [] (body := .cases 1 [.ctorAlt 0 [] [] (callOf 0), .litAlt .unit (callOf 3)] none))
 #guard !words (withCaller [] (body := .cases 1 [] (some (callOf 3))))
 #guard !words (withCaller [] (body := .guard (.constBool true) (callOf 0) (callOf 3)))
-#guard !words (withCaller [] (body := .jp 0 [{ id := 5, ty := i64 }] (.ret 5) (callOf 5)))
+
+-- no function of the runtime with an `i64` for LLVM is left without one of the two types
+#guard Backend.RuntimeAbi.allRuntimeShimAbis.all fun s => (Gate.runtimeTy? s.symbol).isSome
 
 /-! ## Stock C loses the old function -/
 
@@ -82,7 +128,7 @@ def accepted (names : Array Name := #[]) (cNames : Array (String × Name) := #[]
     Gate.Accepted := { k := divisorK, statement := .const `True [], names, cNames, patterns }
 
 def refusal (a : Gate.Accepted) (fn : Name := `f) (f : String := "l_f") : Option String :=
-  KernelRoute.nameRefusal a fn f (sample wordParam [] [i64])
+  Gate.nameRefusal a fn f (sample wordParam [] [i64])
 
 #guard refusal (accepted #[`f, `run]) == none
 #guard refusal accepted `main "_lean_main" == some "name: reserved"
