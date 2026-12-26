@@ -1,0 +1,101 @@
+import Rules.Term
+import Rules.Join
+
+/-!
+# Terms as names
+
+A term in letters, digits and `_`, one letter for each constructor, and the way back.
+-/
+
+namespace Entry
+
+def Op.letter : Op → Char
+  | .add => 'a' | .sub => 's' | .mul => 'm' | .div => 'd' | .mod => 'r' | .and => 'n' | .or => 'o' | .xor => 'x' | .shl => 'l' | .shr => 'h'
+
+def Cmp.letter : Cmp → Char
+  | .eq => 'E' | .ne => 'N' | .lt => 'L' | .le => 'M'
+
+def Term.text {n : Nat} : {k : Kind} → Term n k → String
+  | _, .x => "v"
+  | _, .lit v => s!"{v}_"
+  | _, .bin op a b => op.letter.toString ++ a.text ++ b.text
+  | _, .ite c a b => "i" ++ c.text ++ a.text ++ b.text
+  | _, .bool b => if b then "T" else "F"
+  | _, .cmp op a b => op.letter.toString ++ a.text ++ b.text
+  | _, .and a b => "A" ++ a.text ++ b.text
+  | _, .or a b => "O" ++ a.text ++ b.text
+  | _, .not a => "C" ++ a.text
+
+/-- Reads a term and gives the rest. -/
+def Term.read (n : Nat) : (fuel : Nat) → (k : Kind) → List Char → Option (Term n k × List Char)
+  | 0, _, _ | _, _, [] => none
+  | fuel + 1, .word, ch :: s =>
+    if ch = 'v' then some (.x, s)
+    else if ch.isDigit then
+      let ds := (ch :: s).takeWhile Char.isDigit
+      match (ch :: s).drop ds.length with
+      | '_' :: s => (String.ofList ds).toNat?.map (.lit ·, s)
+      | _ => none
+    else if ch = 'i' then do
+      let (c, s) ← read n fuel .cond s
+      let (a, s) ← read n fuel .word s
+      let (b, s) ← read n fuel .word s
+      return (.ite c a b, s)
+    else do
+      let op ← [Op.add, .sub, .mul, .div, .mod, .and, .or, .xor, .shl, .shr].find? (·.letter = ch)
+      let (a, s) ← read n fuel .word s
+      let (b, s) ← read n fuel .word s
+      return (.bin op a b, s)
+  | fuel + 1, .cond, ch :: s =>
+    if ch = 'T' then some (.bool true, s)
+    else if ch = 'F' then some (.bool false, s)
+    else if ch = 'C' then do
+      let (a, s) ← read n fuel .cond s
+      return (.not a, s)
+    else if ch = 'A' ∨ ch = 'O' then do
+      let (a, s) ← read n fuel .cond s
+      let (b, s) ← read n fuel .cond s
+      return (if ch = 'A' then .and a b else .or a b, s)
+    else do
+      let op ← [Cmp.eq, .ne, .lt, .le].find? (·.letter = ch)
+      let (a, s) ← read n fuel .word s
+      let (b, s) ← read n fuel .word s
+      return (.cmp op a b, s)
+
+def emitName (c : Term 32 .cond) (g : Term 32 .word) : String := s!"emit_u32_{c.text}{g.text}"
+
+def Join.text : Join → String
+  | .xor => "xor" | .and => "and" | .or => "or" | .min => "min" | .max => "max"
+
+/-- The plans that a CPU has: for `emit c g`, for `total g i` and `joined op g i` on elements of `n` bits. None: no plan is good enough. -/
+structure Makers (P : Type) where
+  name : P → String
+  emit : Term 32 .cond → Term 32 .word → Option P
+  total : {m : Nat} → (n : Nat) → Term m .word → Nat → Option P
+  joined : {m : Nat} → (n : Nat) → Join → Term m .word → Nat → Option P
+
+/-- The plan with this name. -/
+def Makers.planOf? {P : Type} (makers : Makers P) (name : String) : Option P := do
+  let p ← match name.splitOn "_" with
+    | "emit" :: "u32" :: rest =>
+      let s := ("_".intercalate rest).toList
+      let (c, s) ← Term.read 32 s.length .cond s
+      let (g, []) ← Term.read 32 s.length .word s | none
+      makers.emit c g
+    | "total" :: n :: m :: i :: rest =>
+      let n ← [8, 16, 32].find? (s!"u{·}" == n)
+      let m ← [8, 16, 32, 64].find? (s!"u{·}" == m)
+      let s := ("_".intercalate rest).toList
+      let (g, []) ← Term.read m s.length .word s | none
+      makers.total n g (← i.toNat?)
+    | "join" :: op :: n :: m :: i :: rest =>
+      let op ← [Join.xor, .and, .or, .min, .max].find? (·.text == op)
+      let n ← [8, 16, 32].find? (s!"u{·}" == n)
+      let m ← [8, 16, 32, 64].find? (s!"u{·}" == m)
+      let s := ("_".intercalate rest).toList
+      let (g, []) ← Term.read m s.length .word s | none
+      makers.joined n op g (← i.toNat?)
+    | _ => none
+  if makers.name p = name then some p else none
+
+end Entry

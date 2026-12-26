@@ -1,0 +1,17 @@
+# The rules for loops over arrays that do not depend on a CPU: the language of bodies, what it means, the search in a program,
+# and theorems about programs `K`. `../arm64/plans` imports it.
+name = "rules"
+defaultTargets = ["Rules"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+[[require]]
+name = "lean-native"
+path = "../../.."
+
+[[lean_lib]]
+name = "Rules"
+globs = ["Rules.+"]
