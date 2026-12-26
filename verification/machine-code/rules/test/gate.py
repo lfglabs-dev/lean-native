@@ -209,6 +209,17 @@ CASES = {
         accepted('emit_u32_Tav1_')),
     'helper': ('@[noinline] def h (x : UInt32) : UInt32 := x + 1\n' + MAP + 'h x',
         accepted('emit_u32_Tav1_')),
+    # the type of the result names the array: the search must not reduce it with a loose variable
+    'type_match': ('def f (xs : Array UInt32) : (match xs.size with | 0 => UInt32 | _ => UInt32) := match xs.size with | 0 => (0 : UInt32) | _ + 1 => (0 : UInt32)',
+        refused('a result whose type depends on the array')),
+    'type_match_array': ('def f (xs : Array UInt32) : (match xs with | ⟨_⟩ => UInt32) := match xs with | ⟨l⟩ => ((Array.mk l).foldl (· + ·) 0 : UInt32)',
+        refused('not a chain of filters and maps of the whole array')),
+    'type_elements': ('def E (xs : Array UInt32) : Type := match xs.size with | 0 => UInt32 | _ => UInt32\ndef f (xs : Array UInt32) : Array (E xs) := #[]',
+        refused('a result whose type depends on the array')),
+    'type_let': (QUIET + 'def f (xs : Array UInt32) : let _n := xs.size; Array UInt32 := xs.map (· + 1)',
+        accepted('emit_u32_Tav1_')),
+    'type_family': ('def T (_ : Array UInt32) : Type := UInt32\ndef f (xs : Array UInt32) : T xs := (xs.foldl (· + ·) 0 : UInt32)',
+        accepted('total_u32_u32_0_a0_v')),
     # imports: a name with » is printed without quotes, and Lean makes a path from it as it is
     'import_std': ('import Std.Data.HashMap\n' + F + '(fun x => x % 3 == 0)',
         accepted('emit_u32_ATErv3_0_v')),

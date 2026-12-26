@@ -747,13 +747,22 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (op : Op
     let (g, i, p) ← try summing n m type sum own op xs e' catch x => if mine || !e.getAppFn.isConst then throw x else throwError why
     return (g, i, ← mkExpectedTypeHint p (← goal e xs g i))
 
-/-- The type of the elements of the argument of `f`, and the type of its result. -/
+/-- The type of the elements of the argument of `f`, and the type of its result, which must not depend on the array. -/
 def types (f : Name) : MetaM (Name × Expr) := do
   -- the environment does not know which of the program's names are abbreviations
-  let .forallE _ array result _ ← whnfD (← inferType (mkConst f)) | throwError "not a function"
+  let .forallE x array result _ ← whnfD (← inferType (mkConst f)) | throwError "not a function"
   let (``Array, #[elem]) := (← whnfD array).getAppFnArgs | throwError "not a function on an array of words"
   let .const type _ ← whnfD elem | throwError "not a function on an array of words"
-  return (type, ← whnfD result)
+  -- `result` may name the array: `whnfD` panics at a variable that is bound outside of its term
+  withLocalDeclD x array fun xs => do
+    let result ← whnfD (result.instantiate1 xs)
+    let result ← match result.getAppFnArgs with
+      | (``Array, #[elem]) => return (type, mkApp result.appFn! (← closed xs (← whnfD elem)))
+      | _ => closed xs result
+    return (type, result)
+where closed (xs result : Expr) : MetaM Expr := do
+  if result.containsFVar xs.fvarId! then throwError "a result whose type depends on the array"
+  return result
 
 /-- **What the kernel is asked about `f`**: that `f` computes `s`. It is made from `f` and `s` alone, so what is accepted is a statement about the
 terms that the caller gets. `same`: the elements of the result are the terms' own words, `f = emit c g`; if not, `f xs` has the same numbers
