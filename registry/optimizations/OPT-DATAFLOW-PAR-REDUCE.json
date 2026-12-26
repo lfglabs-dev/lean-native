@@ -36,7 +36,7 @@
       "LeanNative/Proofs/Dataflow/TiledMatmulSoundness.lean",
       "LeanNative/Proofs/Dataflow/GPUBridgeSoundness.lean",
       "LeanNative/Dataflow/Partition.lean",
-      "LeanNative/Dataflow/Algebra.lean"
+      "LeanNative/Dataflow/Recurrence.lean"
     ],
     "main_theorem": "LeanNative.Dataflow.checkedSound",
     "theorem_file": "LeanNative/Proofs/Dataflow/ScheduleSoundness.lean",

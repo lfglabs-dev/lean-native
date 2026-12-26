@@ -1,5 +1,5 @@
 import LeanNative.Dataflow.ScheduleCost
-import LeanNative.Dataflow.Algebra
+import LeanNative.Dataflow.Recurrence
 import LeanNative.Transform.CertifiedGate
 
 namespace LeanNative.Dataflow
@@ -69,5 +69,34 @@ def checked (p : DataflowPlan) (facts : AlgebraicFacts) (s : Schedule) :=
   (gate p facts).withFallback .seq () s
 
 def synthesize (p : DataflowPlan) (h : HardwareProfile) := checked p {} (proposeSchedule p h)
+
+/-! ## Certified `K`-Way Superscalar Accumulator Splitting (`kWayGate`) -/
+
+structure CommAlgebraicFacts where
+  lookupComm : (op : ReduceOp) → Option {e // CommMonoidLaw op.eval e} := ReduceOp.commEvidence
+
+/-- Untrusted hardware ILP/SIMD accumulator-count proposer: splits serial dependency chains into
+    `K ∈ [2, 8]` independent strided accumulators when trip count `n ≥ 4 * K`. -/
+def proposeKWayLanes (h : HardwareProfile) (n : Nat) : Nat :=
+  let k := min 8 (max 2 h.simdLanes)
+  if 4 * k ≤ n && 0 < h.elemCostNs then k else 1
+
+def checkKWayLegal (n : Nat) (op : ReduceOp) (facts : CommAlgebraicFacts) (K : Nat) : Bool :=
+  1 ≤ K && K ≤ maxWorkers && (K == 1 || (K ≤ n && (facts.lookupComm op).isSome))
+
+def kWayGate (n : Nat) (op : ReduceOp) (facts : CommAlgebraicFacts) :
+    Transform.CertifiedGate Nat Unit :=
+  ⟨0, fun _ => 0, fun _ _ => checkKWayLegal n op facts⟩
+
+def checkedKWay (n : Nat) (op : ReduceOp) (facts : CommAlgebraicFacts) (candK : Nat) : Nat :=
+  (kWayGate n op facts).withFallback 1 () candK
+
+def execKWay (op : ReduceOp) (facts : CommAlgebraicFacts) (K n : Nat) (init : UInt64)
+    (f : Nat → UInt64) : UInt64 :=
+  if K ≤ 1 then ((List.range n).map f).foldl op.eval init
+  else
+    match facts.lookupComm op with
+    | some ⟨e, _⟩ => kWayLanes op.eval e K n init f
+    | none => ((List.range n).map f).foldl op.eval init
 
 end LeanNative.Dataflow

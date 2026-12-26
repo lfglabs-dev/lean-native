@@ -1,4 +1,4 @@
-import LeanNative.Dataflow.Algebra
+import LeanNative.Dataflow.Recurrence
 
 namespace LeanNative.Dataflow
 
