@@ -834,6 +834,8 @@
       "RV32Xor.xorTwo___redArg_placed": 1,
       "RV32Xor.xorTwo_placed": 1,
       "RV32Xor.xor_failure": 1,
+      "Replace.arrayWrapper_ok": 1,
+      "Replace.contracts_met": 1,
       "Replace.decode_encode": 1,
       "Replace.encode_decode": 1,
       "Replace.every_call_words": 1,
@@ -943,8 +945,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2484,
-    "pure_kernel_theorem_unique": 2484,
+    "pure_kernel_theorem_entries": 2486,
+    "pure_kernel_theorem_unique": 2486,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -964,7 +966,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "e0c13e95e92598a2fa13b66f497d9c64bef4ee0c7faf4157045c133eea9d526a",
+  "continuity_tree_sha256": "80445d5348d0880249028ec30145fb28a3109b00021e6b09e471460195d33d82",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1932,7 +1934,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "866c32e89b16e0e3b839b8ae2d654d2e8851be363003240a75915c4e125510af",
+  "evidence_tree_sha256": "40dedd8eb7b95997e6afc2e552e8670f10eda39c6d5e3b146dd93948471adc6e",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2141,7 +2143,7 @@
       }
     ]
   },
-  "git_revision": "8f5f441c2b29ad2a2bb67e7840a94951f802eb6e",
+  "git_revision": "ab44fde9af080e57a9451102aac64a1a9e54e187",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
