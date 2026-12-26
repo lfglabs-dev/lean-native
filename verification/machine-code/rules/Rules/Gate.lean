@@ -1,6 +1,7 @@
 import Lean
-import Entry.Name
-import Entry.Join
+import Rules.Name
+import Rules.Simp
+import Rules.Wide
 
 /-!
 # Which functions of a program get an entry
@@ -13,7 +14,7 @@ first or last form, and a `foldl` or a `for` loop after it that only adds has th
 only keeps a minimum, a maximum, or the `xor`, `and` or `or` of words the third. Names are not looked at. How the proof is found does not matter: the search may fail, but it cannot make the kernel accept anything.
 
 The definitions of the program are read from the file as data and given to the kernel again, on top of the toolchain's modules and
-`Entry.Join`. Nothing of the program is run here, and no theorem of the program is believed. The initializers that run are those of the
+`Rules.Join`. Nothing of the program is run here, and no theorem of the program is believed. The initializers that run are those of the
 toolchain's modules that the program imports.
 -/
 
@@ -21,9 +22,9 @@ namespace Entry.Gate
 
 open Lean Meta
 
-/-- The function of the program and its proof. `word?`: the bits of the result, if that is a word. -/
-structure Accepted where
-  plan : Plan
+/-- The function of the program and its proof; `P` is the type of the plans of a CPU. `word?`: the bits of the result, if that is a word. -/
+structure Accepted (P : Type) where
+  plan : P
   word? : Option Nat
   statement : String
   axioms : List Name
@@ -745,7 +746,7 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (op : Op
     return (g, i, ← mkExpectedTypeHint p (← goal e xs g i))
 
 /-- A proof of `f = emit c g` or `f = total g i`, and the plan. -/
-def equation (own : Name → Bool) (f : Name) : MetaM (Expr × Expr × Accepted) := do
+def equation {P : Type} (makers : Makers P) (own : Name → Bool) (f : Name) : MetaM (Expr × Expr × Accepted P) := do
   -- the environment does not know which of the program's names are abbreviations
   let .forallE _ array result _ ← whnfD (← inferType (mkConst f)) | throwError "not a function"
   let (``Array, #[elem]) := (← whnfD array).getAppFnArgs | throwError "not a function on an array of words"
@@ -755,10 +756,10 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Expr × Expr × Accepted)
   unless n ≤ 32 do throwError "elements that are not in the array itself"
   withLocalDeclD `xs (mkApp (mkConst ``Array [0]) (mkConst type)) fun xs => do
     let fxs := mkApp (mkConst f) xs
-    let named (type p : Expr) (text : String) (word? : Option Nat) (plan : Option Plan) : MetaM (Expr × Expr × Accepted) := do
+    let named (type p : Expr) (text : String) (word? : Option Nat) (plan : Option P) : MetaM (Expr × Expr × Accepted P) := do
       let some plan := plan | throwError "no code for several words at a time"
-      let some again := planOf? plan.name | throwError "no name for the plan"
-      unless again.name == plan.name do throwError "no name for the plan"
+      let some again := makers.planOf? (makers.name plan) | throwError "no name for the plan"
+      unless makers.name again == makers.name plan do throwError "no name for the plan"
       return (type, p, { plan, word?, statement := text, axioms := [] })
     let equal (side p : Expr) := return (← mkEq (mkConst f) side, ← mkFunExt (← mkLambdaFVars #[xs] p))
     if let .const sum _ := result then
@@ -771,22 +772,22 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Expr × Expr × Accepted)
         pure a
       if let some op := op then
         let (type, p) ← equal (← mkAppOptM ``joined #[mkConst type, mkConst sum, none, none, none, none, quoteJoin op, quote g, mkRawNatLit i]) p
-        return ← named type p s!"{f} = Entry.joined {repr op} ({repr g}) {i}" m (joinPlan? n op g i)
+        return ← named type p s!"{f} = Entry.joined {repr op} ({repr g}) {i}" m (makers.joined n op g i)
       let (type, p) ← equal (← mkAppOptM ``total #[mkConst type, mkConst sum, none, none, none, none, quote g, mkRawNatLit i]) p
-      return ← named type p s!"{f} = Entry.total ({repr g}) {i}" m (foldPlan? n g i)
+      return ← named type p s!"{f} = Entry.total ({repr g}) {i}" m (makers.total n g i)
     let (``Array, #[to]) := result.getAppFnArgs | throwError "no words and no word"
     let same ← isType to type
     -- the entry for the same numbers as `UInt32` (`sends_correct`)
-    let numbers (c : Term 32 .cond) (g : Term 32 .word) (p : Expr) : MetaM (Expr × Expr × Accepted) := do
+    let numbers (c : Term 32 .cond) (g : Term 32 .word) (p : Expr) : MetaM (Expr × Expr × Accepted P) := do
       named (← mkForallFVars #[xs] (← mkAppM ``Sends #[xs, fxs, quote c, quote g])) (← mkLambdaFVars #[xs] p)
-        s!"∀ xs, Entry.Sends xs ({f} xs) ({repr c}) ({repr g})" none (emitPlan? c g)
+        s!"∀ xs, Entry.Sends xs ({f} xs) ({repr c}) ({repr g})" none (makers.emit c g)
     if h : n = 32 then
       if same then
         let read ← try Except.ok <$> chain n type own xs fxs catch x => pure (.error x)
         match read with
         | .ok (c, g, p) =>
           let (type, p) ← equal (← mkAppOptM ``emit #[mkConst type, none, none, quote c, quote g]) p
-          return ← named type p s!"{f} = Entry.emit ({repr c}) ({repr g})" none (emitPlan? (h ▸ c) (h ▸ g))
+          return ← named type p s!"{f} = Entry.emit ({repr c}) ({repr g})" none (makers.emit (h ▸ c) (h ▸ g))
         | .error x =>
           let (c, g, p) ← try sending own xs fxs catch _ => throw x
           return ← numbers c g p
@@ -794,12 +795,12 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Expr × Expr × Accepted)
     numbers c g p
 
 /-- Decides about one function. An error is the reason for the receipt. -/
-def accept (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String Accepted) := do
+def accept {P : Type} (makers : Makers P) (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String (Accepted P)) := do
   let start ← getEnv
   try
     addAgain program.find? start f
     let before ← getEnv
-    let (type, proof, a) ← (equation (fun n => program.contains n && !start.contains n) f).run'
+    let (type, proof, a) ← (equation makers (fun n => program.contains n && !start.contains n) f).run'
     -- the lemmas that the search has made are checked again too
     let made ← getEnv
     setEnv before
@@ -814,19 +815,19 @@ def accept (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String Ac
   finally setEnv start
 
 /-- Decides about functions of the module in the file `main`. `sysroot` is the toolchain, `terms` the folder with
-the compiled `Entry.Term`, `Entry.Total`, `Entry.Wide` and `Entry.Join`. -/
-unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : IO (List (Except String Accepted)) := do
+the compiled `Rules.Term`, `Rules.Total`, `Rules.Wide` and `Rules.Join`. -/
+unsafe def acceptAll {P : Type} (makers : Makers P) (sysroot terms main : System.FilePath) (fs : List Name) : IO (List (Except String (Accepted P))) := do
   searchPathRef.set [sysroot / "lib" / "lean"]
   let (module, _) ← readModuleData main
   let program : NameMap ConstantInfo := module.constants.foldl (fun m c => m.insert c.name c) {}
   let arts : NameMap ImportArtifacts := [`Term, `Total, `Wide, `Join].foldl (init := {}) fun m n =>
-    m.insert (`Entry ++ n) (.ofArrays #[#[(terms / n.toString).addExtension "olean"]])
+    m.insert (`Rules ++ n) (.ofArrays #[#[(terms / n.toString).addExtension "olean"]])
   for i in module.imports do
     unless ← (sysroot / "lib" / "lean" / (System.mkFilePath (i.module.components.map toString))).addExtension "olean" |>.pathExists do
       throw (.userError s!"{i.module} is not a module of the toolchain")
   enableInitializersExecution
-  let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Entry.Join }) {}
-  let (answers, _) ← (fs.mapM (accept program)).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
+  let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Rules.Join }) {}
+  let (answers, _) ← (fs.mapM (accept makers program)).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
   return answers
 
 end Entry.Gate

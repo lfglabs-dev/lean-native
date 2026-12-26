@@ -1,4 +1,4 @@
-import Entry.Term
+import Rules.Term
 
 /-!
 # Sums: what a loop that only adds may say

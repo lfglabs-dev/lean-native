@@ -1,4 +1,4 @@
-import Entry.Total
+import Rules.Total
 
 /-!
 # Smaller words inside wider ones

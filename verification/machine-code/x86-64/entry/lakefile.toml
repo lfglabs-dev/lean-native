@@ -11,6 +11,10 @@ warningAsError = true
 name = "x86-installed"
 path = "../installed"
 
+[[require]]
+name = "rules"
+path = "../../rules"
+
 [[lean_lib]]
 name = "Entry"
 globs = ["Entry.+"]

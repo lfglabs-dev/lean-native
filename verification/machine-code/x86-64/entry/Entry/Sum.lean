@@ -30,17 +30,6 @@ def sumPlan : Plan where
   base := sumK
   fast := some (sumFast, [.sse2, .avx512f])
 
-theorem load64_ok {b : ByteArray} {inp : Nat → ByteArray} {s : LeanNative.Loop.St} {x : Nat} {off : Exp .i64} {i : Nat} (h0 : inp 0 = b)
-    (ho : off.eval s.vars = BitVec.ofNat 64 (8 * i)) (hi : i < b.size / 8) (hb : b.size < 2 ^ 64) (hk : s.ok = true) :
-    ((Stmt.load .i64 x (.inp 0) off).exec inp s).ok = true := by
-  show (s.ok && decide ((off.eval s.vars).toNat + 8 ≤ (inp 0).size)) = true
-  rw [hk, h0, at_ ho (by omega), decide_eq_true (by omega)]; rfl
-
-theorem shift3 (i : Nat) : BitVec.ofNat 64 i <<< 3 = BitVec.ofNat 64 (8 * i) := by
-  apply BitVec.eq_of_toNat_eq
-  simp only [BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.shiftLeft_eq]
-  omega
-
 theorem sum_bounds {b : ByteArray} (hb : b.size < 2 ^ 64) : sumK.inBounds [.bytes b] = true := by
   let inp := inputBuf [.bytes b]
   let s : LeanNative.Loop.St := { vars := [⟨(.i64, 0), BitVec.ofNat 64 b.size⟩] }

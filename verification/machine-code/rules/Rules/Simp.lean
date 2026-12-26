@@ -1,4 +1,4 @@
-import Entry.Term
+import Rules.Term
 
 /-!
 # Terms without divisions

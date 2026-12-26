@@ -1,5 +1,5 @@
 import Entry.EmitUser
-import Entry.Wide
+import Rules.Wide
 
 /-!
 # Arrays of smaller words

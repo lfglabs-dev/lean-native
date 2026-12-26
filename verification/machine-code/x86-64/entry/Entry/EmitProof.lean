@@ -296,25 +296,6 @@ theorem emit_finish (hb : b.size < 2 ^ 62) (h : Went c g b (b.size / 4) s) :
   rw [e]; rfl
 
 /-- The constants are in their variables, and the other variables are as before. -/
-theorem hoist_exec {n : Nat} {w : IntWidth} (cs : List Nat) : ∀ (i : Nat) (s : St), ((hoist n w i cs).exec inp s).ok = s.ok ∧ ((hoist n w i cs).exec inp s).bufs = s.bufs ∧
-    (∀ v : Var, (∀ j, v ≠ (.vec n w, i + j)) → ((hoist n w i cs).exec inp s).vars.get v = s.vars.get v) ∧
-    ∀ j u, cs[j]? = some u → ((hoist n w i cs).exec inp s).vars.get (.vec n w, i + j) = Vector.replicate n (BitVec.ofNat w.bits u) := by
-  induction cs with
-  | nil => intro i s; exact ⟨rfl, rfl, fun _ _ => rfl, fun j u h => by simp at h⟩
-  | cons v cs ih =>
-    intro i s
-    let t := s.setVar (.vec n w, i) (Vector.replicate n (BitVec.ofNat w.bits v))
-    have e : (hoist n w i (v :: cs)).exec inp s = (hoist n w (i + 1) cs).exec inp t := rfl
-    obtain ⟨h1, h2, h3, h4⟩ := ih (i + 1) t
-    rw [e]
-    refine ⟨h1, h2, fun x hx => (h3 x fun j => ?_).trans (get_setVar_ne _ _ (hx 0)), fun j u hu => ?_⟩
-    · rw [show i + 1 + j = i + (j + 1) by omega]; exact hx _
-    · cases j with
-      | zero =>
-        cases Option.some.inj hu
-        exact (h3 _ fun j e => by have : i = i + 1 + j := congrArg Prod.snd e; omega).trans (get_setVar _ _ _)
-      | succ j => rw [show i + (j + 1) = i + 1 + j by omega]; exact h4 j u hu
-
 theorem emit_start (hb : b.size < 2 ^ 62) : Went c g b 0 ((set 11 bytesOfWords).exec inp (begin3 b)) := by
   have ok : (begin3 b).ok = true := by
     show (true && decide (4 * (b.size / 4) + 8 < 2 ^ 63)) = true

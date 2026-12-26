@@ -1,5 +1,6 @@
 import Entry.Files
-import Entry.Gate
+import Entry.Name
+import Rules.Gate
 import Entry.FoldWrapper
 
 /-!
@@ -28,20 +29,20 @@ structure Question where
   functions : List Request
   deriving FromJson
 
-/-- The folder with the compiled `Entry.Term`, `Entry.Total`, `Entry.Wide` and `Entry.Join` of the package that this program was built in. -/
+/-- The folder with the compiled `Rules.Term`, `Rules.Total`, `Rules.Wide` and `Rules.Join`, next to the package that this program was built in. -/
 def termFiles : IO System.FilePath := do
-  let some build := (← IO.appPath).parent >>= (·.parent) | throw (.userError "no package around x86-entry")
-  return build / "lib" / "lean" / "Entry"
+  let some all := (List.range 6).foldl (fun p _ => p >>= (·.parent)) (some (← IO.appPath)) | throw (.userError "no package around x86-entry")
+  return all / "rules" / ".lake" / "build" / "lib" / "lean" / "Rules"
 
 unsafe def offer (dir : System.FilePath) : IO Unit := do
   let q : Question ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "request.json")) >>= fromJson?)
-  let answers ← Gate.acceptAll q.sysroot (← termFiles) q.main (q.functions.map (·.decl.toName))
+  let answers ← Gate.acceptAll makers q.sysroot (← termFiles) q.main (q.functions.map (·.decl.toName))
   let both := q.functions.zip answers
   let refused := both.filterMap fun | (r, .error why) => some (Json.mkObj [("decl", r.decl), ("reason", why)]) | _ => none
   let uses := both.filterMap fun | (r, .ok a) => some (r, a) | _ => none
   let plans := (uses.map (·.2.plan)).foldl (fun ps p => if ps.any (·.name == p.name) then ps else ps ++ [p]) []
   IO.FS.writeBinFile (dir / "image.o") (← IO.ofExcept (Files.object plans))
-  let use (r : Request) (a : Gate.Accepted) : Wrapper.Use := { symbol := r.symbol, ordinary := r.ordinary, entry := a.plan.name, owned := r.owned }
+  let use (r : Request) (a : Gate.Accepted Plan) : Wrapper.Use := { symbol := r.symbol, ordinary := r.ordinary, entry := a.plan.name, owned := r.owned }
   let arrays := uses.filterMap fun (r, a) => if a.word?.isNone then some (use r a) else none
   let words := uses.filterMap fun (r, a) => return { use r a with bits := ← [(8, .i8), (16, .i16), (32, .i32), (64, .i64)].lookup (← a.word?) }
   -- for the tests: an entry is called for short arrays too

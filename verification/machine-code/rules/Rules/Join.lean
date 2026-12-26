@@ -1,4 +1,4 @@
-import Entry.Wide
+import Rules.Wide
 
 /-!
 # Loops that keep a minimum, a maximum, or the bits of words

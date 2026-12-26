@@ -15,39 +15,6 @@ open Installed (Agree Used Unpushed bits isCall slot returnsTo)
 
 variable {α β : Type} {n m : Nat} [Word α n] [Word β m]
 
-theorem met_list (op : Join) (g : BitVec 64 → BitVec 64) (i : Nat) (hn : n ≤ 32) (xs : Array α) :
-    met op g i (boxed xs) xs.size = xs.toList.foldl (fun a x => op.den a (g ((Word.bits x).setWidth 64))) (BitVec.ofNat 64 i) := by
-  have : xs.toList.map (fun x => (Word.bits x).setWidth 64) = (List.range xs.size).map fun i => boxedAt (boxed xs) i >>> 1 := by
-    apply List.ext_getElem
-    · simp
-    · intro i h1 h2
-      simp only [List.getElem_map, List.getElem_range]
-      exact (boxedAt_boxed hn xs (by simpa using h1)).symm
-  have := congrArg (List.foldl (fun a y => op.den a (g y)) (BitVec.ofNat 64 i)) this
-  rw [List.foldl_map, List.foldl_map] at this
-  exact this.symm
-
-theorem joinTerm_den (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (g : Term m .word) (x : BitVec n) :
-    (foldTerm n (g.widen 64 true)).den (x.setWidth 64) = (g.den (x.setWidth m)).setWidth 64 := by
-  have := x.isLt
-  have := Nat.pow_le_pow_right (n := 2) (by omega) hn
-  rw [foldTerm, Term.thin_den (by rw [BitVec.toNat_setWidth]; exact Nat.le_trans (Nat.mod_le ..) (by omega)), Term.simp_den,
-    ← again (m := 64) nm]
-  exact widen_word hm h0 _ g
-
-/-- **The kernel's word is the result, with zeros above.** -/
-theorem met_joined (op : Join) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (g : Term m .word) (i : Nat) (xs : Array α) :
-    met op (foldTerm n (g.widen 64 true)).den (i % 2 ^ m) (boxed xs) xs.size = (Word.bits (joined op g i xs : β)).setWidth 64 := by
-  rw [met_list op _ _ hn, joined, Word.bits_word, ← Array.foldl_toList]
-  have start : BitVec.ofNat 64 (i % 2 ^ m) = (BitVec.ofNat m i).setWidth 64 := by
-    apply BitVec.eq_of_toNat_eq
-    rw [BitVec.toNat_setWidth, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
-  rw [start]
-  generalize BitVec.ofNat m i = t
-  induction xs.toList generalizing t with
-  | nil => rfl
-  | cons x l ih => rw [List.foldl, List.foldl, joinTerm_den hn nm hm h0, op.den_wide hm]; exact ih _
-
 /-! ## The call -/
 
 variable {name : String} {op : Join} {g : Term m .word} {i : Nat} {cs : List Nat}
