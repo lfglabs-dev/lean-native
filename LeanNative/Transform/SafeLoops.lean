@@ -160,7 +160,7 @@ theorem upto_eq_list {γ : Type u} {β : Type v} {m : Type v → Type w} [Monad 
 
 /-! ### Ranges -/
 open Std.Legacy in
-@[inline] def rangeForIn' {β : Type v} {m : Type v → Type w} [Monad m] (r : Range) (init : β)
+@[specialize] def rangeForIn' {β : Type v} {m : Type v → Type w} [Monad m] (r : Range) (init : β)
     (f : (i : Nat) → i ∈ r → β → m (ForInStep β)) : m β :=
   if h : r.step = 1 ∧ r.stop ≤ limit then
     if hs : r.start < r.stop then
@@ -209,7 +209,7 @@ theorem rangeForIn'_eq {β : Type v} {m : Type v → Type w} [Monad m] (r : Rang
   exact rangeForIn'_eq r init f
 
 /-! ### Arrays -/
-@[inline] def arrForIn' {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (as : Array α)
+@[specialize] def arrForIn' {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (as : Array α)
     (b : β) (f : (a : α) → a ∈ as → β → m (ForInStep β)) : m β :=
   if h : as.size ≤ limit then
     upto (UInt32.ofNat as.size) (fun _ => True) (fun _ _ => trivial) (fun i lt _ b =>
@@ -324,7 +324,7 @@ theorem arrFoldlM_eq' {α : Type u} {β : Type v} {m : Type v → Type w} [Monad
   exact arrFoldlM_eq' (m := Id) (fun b a => pure (f b a)) init as start stop
 
 /-! ### `ByteArray` -/
-@[inline] def bytesForIn {β : Type v} {m : Type v → Type w} [Monad m] (as : ByteArray)
+@[specialize] def bytesForIn {β : Type v} {m : Type v → Type w} [Monad m] (as : ByteArray)
     (b : β) (f : UInt8 → β → m (ForInStep β)) : m β :=
   if h : as.size ≤ limit then
     upto (UInt32.ofNat as.size) (fun _ => True) (fun _ _ => trivial) (fun i lt _ b =>
