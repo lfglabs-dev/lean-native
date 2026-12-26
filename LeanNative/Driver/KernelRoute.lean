@@ -1,3 +1,4 @@
+import LeanNative.IR.ToolchainOrigin
 import LeanNative.Driver.KernelBase
 import LeanNative.Driver.KernelOffer
 
@@ -36,6 +37,7 @@ structure Program where
   module : LNIR0.Module
   fallbacks : List (String × String)
   stockC : String
+  staticRuntime : Bool := false
   deriving ToJson, FromJson
 
 /-- What `build-exe` hands to `kernel-install`: names, the digests of the two files, and the program. -/
@@ -81,13 +83,7 @@ def writeTable (dir : System.FilePath) (o : KernelOffer.Offer) (program : Progra
   let table : Table := { fn := toString o.fn, thm := toString theoremName, main := ds[0]!, proof := ds[1]!, program }
   IO.FS.writeFile (dir / tableFile) (toJson table).compress
 
-/-- Whether there is a file. `System.FilePath.pathExists` answers `false` for every error; here an error that leaves the
-    question open stays an error. -/
-def present (p : System.FilePath) : IO Bool := do
-  match ← p.metadata.toBaseIO with
-  | .ok _ => return true
-  | .error (.noFileOrDirectory ..) => return false
-  | .error e => throw e
+export LeanNative.IR (present)
 
 /-- After `kernel-install`. `.ok`: the mark is there, so the kernel stays, whether or not the output of `kernel-install`
     could be read. An outcome that is not known counts as this, with the error: the outputs may be written already. -/
@@ -190,7 +186,7 @@ def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (l
     let some (text, stats) ← ArtifactCache.emitCachedModuleLLVMExtAttr? closed arch ltoMode | throw "llvm: not lowered"
     if let some why := Gate.textRefusal f closed arch text then throw why
     return {
-      module := closed, receipt, stockC := p.stockC, stats, text
+      module := closed, receipt := { receipt with staticRuntime := p.staticRuntime }, stockC := p.stockC, stats, text
       fields := handover.append [("path", "kernel"), ("decl", f), ("source", toString fn), ("theorem", table.thm),
         ("statement", toString a.statement), ("k", (repr a.k).pretty 1000000), ("calls", toJson calls),
         ("table", Json.mkObj [("Main", table.main), (toString proofModule, table.proof)]),

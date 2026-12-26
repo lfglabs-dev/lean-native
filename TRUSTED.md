@@ -19,8 +19,14 @@ Each entry names its files with their exact line counts, which `lean-native lint
 ## Trusted by every Lean program and native build
 
 The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (`lean.h`,
-`libleanshared`), `clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the
-host CPU hardware.
+`libleanshared` with `libLake_shared`, or the static link of the toolchain's `leanc`),
+`clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the host CPU hardware.
+On the static link `leanc` chooses what is linked: the toolchain's start-up objects, `libleancpp`,
+`libLean`, `libStd`, `libInit`, `libleanrt` (with mimalloc), `libLake`, `libLeanExport`, `libcadical`,
+`libc++`, `libc++abi`, `libunwind`, `libgmp`, `libuv`, `libssl`, `libcrypto`, the clang builtins, and
+the glibc stubs with `libc_nonshared.a` and `libpthread_nonshared.a`. The link runs without the
+caller's environment, except `TMPDIR`, `LEAN_STACK_SIZE_KB` and `MIMALLOC_ARENA_RESERVE`; the compile
+steps inherit it, as does a link with a `clang` from outside the toolchain or on macOS.
 
 ## Native C runtime shim
 
@@ -60,7 +66,7 @@ host CPU hardware.
     heap `m_rc` branches), and `ctor_get_uint64`/`ctor_set_uint64` bodies are proved in
     `RuntimeShimLLVMProofs`. `ParsedObjRuntime` models the 8-byte `HeapMemS` header (unconstrained
     `m_cs_sz`), fresh allocation and single-threaded RC fast path. Heap stays L2: C forwarders
-    delegate to `libleanshared`; linked allocation and recursive `lean_del_object` remain trusted.
+    delegate to the linked Lean runtime; linked allocation and recursive `lean_del_object` remain trusted.
 - **Not tested:** Concurrent multi-threaded `m_rc < 0` (`MT`) atomic reference-count transitions
   inside `OmniEval`, which models single-threaded positive reference counts (`rc ≥ 1`).
 
@@ -170,7 +176,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1154 lines
+`LeanNative/Driver/BuildExe.lean`, 1162 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -189,9 +195,11 @@ the runtime.
     closed term, and the global `sym` (set by the module initializer) otherwise.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
-  - `Lean.findSysroot` (which honours `LEAN_SYSROOT`), `Lean.findOLean` and `realPath` find the
-    toolchain directory and the `.olean` that was imported, and nobody else writes in that directory.
-    If the test fails, the module counts as user code.
+  - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's
+    directory under `ELAN_HOME`, `~/.elan` or two fixed directories of our machines), `Lean.findOLean`
+    and `realPath` find the toolchain directory and the `.olean` that was imported, and nobody else
+    writes in that directory. If the test fails, the module counts as user code, and the program is
+    linked with the shared library.
   - The second compile of a candidate, in a fresh environment with the toolchain's modules and
     default options, gives the code stock Lean gives for that definition when no module of the user's
     interferes. Its comparison with the code stock C is printed from leaves out what `EmitC` does not
