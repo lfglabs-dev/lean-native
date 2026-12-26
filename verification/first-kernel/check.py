@@ -307,6 +307,52 @@ if out(exe, small) != out(stock("reach"), small) or out(exe, small)[0].split() !
     bad("reach: value")
 print(f"reach: {path(rec)}, stock.o {symbol(KEPT / 'stock.o')}, lnir.o {symbol(KEPT / 'lnir.o')}", flush=True)
 
+# 3c. the file is elaborated once, with a kernel and without: its commands run once
+for name, step, want in [("once", "a * 3 + i.toUInt64", "kernel"), ("once_refused", 'dbgTraceIfShared "x" (a * 3 + i.toUInt64)', "ordinary")]:
+    ran = WORK / f"{name}.txt"
+    src = f"""#eval (do IO.FS.withFile {json.dumps(str(ran))} .append fun h => h.putStrLn "x" : IO Unit)
+@[noinline] def f (n : UInt64) : UInt64 := n.toNat.fold (fun i _ a => {step}) 1
+"""
+    exe, rec, _ = build(name, src=src + main_of("f a"))
+    if path(rec) != want: bad(f"{name}: {rec.get('kernel')}")
+    if ran.read_text() != "x\n": bad(f"{name}: the commands of the file ran {len(ran.read_text().split())} times")
+    if out(exe, small) != out(stock(name), small): bad(f"{name}: value")
+
+# 3d. the safe loops come from the compiler's own module: outside the checkout and without LEAN_PATH, also for a loop that
+# `--enable-dataflow` rewrites; and a module of that name in the project or on LEAN_PATH is not used
+GIVEN_PATH = ENV.pop("LEAN_PATH", None)
+SQUARES = """@[noinline] def squares (n : UInt64) : UInt64 :=
+  (List.range n.toNat).foldl (fun acc i => let x := UInt64.ofNat i; acc + x * x) 0
+@[noinline] def total (xs : Array Nat) : Nat := xs.foldl (· + ·) 0
+def main (args : List String) : IO Unit := do
+  IO.println s!"{total (Array.range 5)} {squares args.length.toUInt64}"
+"""
+def loops(name, want, *flags, cc=CC):
+    exe, rec, _ = build(name, *flags, cc=cc, src=SQUARES)
+    if rec.get("safe_loops") != want: bad(f"{name}: {rec.get('safe_loops')}")
+    if out(exe, ["a"] * 5) != ("10 30\n", "", 0): bad(f"{name}: printed {out(exe, ['a'] * 5)}")
+    return rec
+SAFE = {"path": "safe"}
+loops("dataflow", SAFE, "--enable-dataflow")
+r = run([CC, "build-exe", "dataflow.lean", "--backend=hybrid", "--enable-dataflow", "-o", WORK / "out" / "dataflow"])
+if "dataflow_rewritten=1 " not in r.stderr: bad(f"dataflow: not rewritten: {r.stderr[:300]}")
+FAKE = WORK / "LeanNative" / "Transform"; FAKE.mkdir(parents=True)
+(FAKE / "SafeLoops.lean").write_text("""namespace LeanNative.SafeLoops
+def noFold {α : Type u} {β : Type v} (_ : β → α → β) (init : β) (as : Array α) (_ : Nat := 0) (_ : Nat := as.size) : β := init
+axiom lie : @Array.foldl = @noFold
+attribute [csimp] lie
+""")
+r = run(["lean", "-o", FAKE / "SafeLoops.olean", FAKE / "SafeLoops.lean"]); assert r.returncode == 0, r.stdout + r.stderr
+ALONE = WORK / "alone" / "bin" / "lean-native"; ALONE.parent.mkdir(parents=True); shutil.copy(CC, ALONE)
+for where in ["in the project", "on LEAN_PATH"]:
+    if where == "on LEAN_PATH": ENV["LEAN_PATH"] = str(WORK)
+    loops("planted", SAFE)
+    loops("planted", {"path": "ordinary", "reason": "the compiler's own module is missing"}, cc=ALONE)
+del ENV["LEAN_PATH"]
+if GIVEN_PATH is not None: ENV["LEAN_PATH"] = GIVEN_PATH
+shutil.rmtree(WORK / "LeanNative"); shutil.rmtree(WORK / "alone")
+print("safe loops: the compiler's own", flush=True)
+
 # 4. near misses: the ordinary build, the same text and binary as without the route, and stock's output with its effects
 def f1(step="acc + d", cond="n % d == 0", attr="@[noinline] ", seed="0", count="n.toNat"):
     return f"""{attr}def f (n : UInt64) : UInt64 :=

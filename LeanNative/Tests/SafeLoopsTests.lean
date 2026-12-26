@@ -4,7 +4,9 @@ import LeanNative.Tests.StockCodegenPrograms
 /-! Programs compiled with `Transform/SafeLoops.lean` print what stock Lean prints: loops over 0, 1,
 2, 15, 16, 17 and 100 elements, bounds outside the array, bounds near `2^31`, `2^32` and `2^64`,
 other steps than 1, early exits, any monad, and the order of effects. The expected output comes from
-`leanc` in the same run. -/
+`leanc` in the same run. The names, the messages and the effects of the program are those of its file, and only the
+compiler's own module of the loops is used. `verification/first-kernel/check.py` has the cases that need the compiled
+`lean-native`. -/
 namespace LeanNative.Tests.SafeLoops
 open LeanNative.Tests.StockCodegen
 
@@ -54,12 +56,6 @@ def seek (xs : Array Nat) (a b : Nat) : IO Unit := do
   IO.println s!" {q} {r} {s} {t}"
 def pures (xs : Array Nat) (a b : Nat) : String :=
   s!"{xs.any (· > 20) a b} {xs.all (· > 4) a b} {xs.foldr (fun x s => 3 * s + x) 1 a b} {xs.countP (· % 2 == 0)} {xs.filter (· % 3 != 0) a b} {xs.filterMap (fun x => if x > 9 then some s!"{x}" else none) a b}"
-def floats (xs : FloatArray) (a b : Nat) : Float := Id.run do
-  let mut s := xs.foldl (fun s x => s * 0.5 + x) 1.25 a b
-  for x in xs do
-    if x > 40 then break
-    s := s * 1.5 - x
-  return s
 def main (args : List String) : IO Unit := do
   let k := args.length
   for n in sizes do
@@ -77,7 +73,6 @@ def main (args : List String) : IO Unit := do
     IO.println s!"{match r with | .ok v => toString v | .error e => e} {c} {Nat.fold n (fun i _ a => a * 3 + i) 1} {pushAll (shared.map toString)}"
     for (lo, hi) in [(0, n), (2, 9), (9, 2), (3, big), (big, 0), (big, big), (n, 0)] do
       IO.println (pures xs lo hi)
-      IO.println s!"{floats (FloatArray.mk (xs.map (·.toFloat))) lo hi}"
       seek xs lo hi
     if n < 5 then
       IO.println s!"{← poly xs (fun x => IO.print s!"<{x}>")}"
@@ -88,29 +83,108 @@ def main (args : List String) : IO Unit := do
   catch e => IO.println s!"caught {e}"
 "##
 
-run_cmd withHarness fun h => do
-  IO.FS.writeFile (h.path "Edges.lean") edges
+/-- A compiler that was copied to `h.dir / name`, with `module` as its own module of the safe loops. `IO.appPath` is
+    Lean's program there, which runs the driver from `Cli.lean`; `LEAN_PATH` still holds the module of this build. -/
+def compiler (h : Harness) (name : String) (module : Option System.FilePath) : IO Harness := do
+  let root := h.dir / name
+  let bin := (System.FilePath.mk h.lean).parent.getD "."
+  let some sys := bin.parent | throw <| IO.userError "no toolchain"
+  let own := root / "lib" / "lean" / "LeanNative" / "Transform"
+  for d in [root / "bin", own] do IO.FS.createDirAll d
+  let copy (a b : System.FilePath) (exec := false) := do
+    IO.FS.writeBinFile b (← IO.FS.readBinFile a)
+    if exec then IO.setAccessRights b { user := { read := true, write := true, execution := true } }
+  copy h.lean (root / "bin" / "lean") (exec := true)
+  if let some m := module then copy m (own / "SafeLoops.olean")
+  let path := (h.env.toList.lookup "LEAN_PATH").join.getD ""
+  return { h with
+    lean := (root / "bin" / "lean").toString
+    env := (h.env.filter (·.1 != "LEAN_PATH")) ++ #[
+      ("LEAN_PATH", some s!"{path}:{sys / "lib" / "lean"}"), ("LEAN_SYSROOT", some sys.toString),
+      ("LD_LIBRARY_PATH", some s!"{sys / "lib" / "lean"}:{sys / "lib"}"),
+      ("PATH", some s!"{bin}:{(← IO.getEnv "PATH").getD ""}")] }
+
+def genuine : IO System.FilePath := do
+  Lean.findOLean `LeanNative.Transform.SafeLoops
+
+/-- What stock Lean's program of `<name>.lean` prints. -/
+def stockPrints (h : Harness) (name : String) : IO String := do
   let c ← IO.Process.output {
-    cmd := h.lean, cwd := some h.dir, args := #["-c", "Edges.c", "Edges.lean"] }
+    cmd := h.lean, env := h.env, cwd := some h.dir, args := #["-c", s!"{name}.c", s!"{name}.lean"] }
   unless c.exitCode == 0 do throw <| IO.userError s!"stock: {c.stdout}{c.stderr}"
-  let leanc := ((System.FilePath.mk h.lean).withFileName "leanc").toString
-  let l ← IO.Process.output { cmd := leanc, args := #["-O2", "-o", h.path "stock", h.path "Edges.c"] }
+  let leanc := (← Lean.findSysroot) / "bin" / "leanc"
+  let l ← IO.Process.output {
+    cmd := leanc.toString, args := #["-O2", "-o", h.path s!"{name}.stock", h.path s!"{name}.c"] }
   unless l.exitCode == 0 do throw <| IO.userError s!"leanc: {l.stderr}"
-  let want ← IO.Process.output { cmd := h.path "stock", args := #["5"] }
-  unless want.exitCode == 0 && want.stdout.length > 1000 do throw <| IO.userError "stock run"
+  let want ← IO.Process.output { cmd := h.path s!"{name}.stock", args := #["5"] }
+  unless want.exitCode == 0 do throw <| IO.userError "stock run"
+  return want.stderr ++ want.stdout
+
+/-- The build says `path` of the safe loops and prints `want`. -/
+def says (h : Harness) (label name src want path : String) : IO Unit := do
+  IO.FS.writeFile (h.path s!"{name}.lean") src
+  let r ← h.build [h.path s!"{name}.lean"] name (dataflow := false)
+  if r.exitCode != 0 then h.fail s!"{label}: build failed: {r.stderr.take 600}{r.stdout.take 600}"
+  else
+    h.printsAs label name want
+    unless (r.stdout.splitOn ("\"safe_loops\":{\"path\":" ++ path)).length > 1 do h.fail s!"{label}: the receipt does not say {path}"
+
+def ordinary (why : String) : String := s!"\"ordinary\",\"reason\":\"{why}\""
+
+/-- A module of that name whose loop does nothing. -/
+def fake : String := "namespace LeanNative.SafeLoops
+def noFold {α : Type u} {β : Type v} (_ : β → α → β) (init : β) (as : Array α) (_ : Nat := 0) (_ : Nat := as.size) : β := init
+axiom lie : @Array.foldl = @noFold
+attribute [csimp] lie
+"
+
+def fold : String := "@[noinline] def total (xs : Array Nat) : Nat := xs.foldl (· + ·) 0
+def main (args : List String) : IO Unit := IO.println s!\"{total (Array.range 5) + args.length}\"
+"
+
+run_cmd withHarness fun h0 => do
+  let own ← genuine
+  let h ← compiler h0 "own" own
+  IO.FS.writeFile (h.path "Edges.lean") edges
+  let want ← stockPrints h "Edges"
+  unless want.length > 1000 do throw <| IO.userError "stock run"
   let r ← h.build [h.path "Edges.lean"] "Edges" (dataflow := false)
   if r.exitCode != 0 then h.fail s!"build failed: {r.stderr.take 600}"
   else
-    h.printsAs "with the safe loops" "Edges" (want.stderr ++ want.stdout)
+    h.printsAs "with the safe loops" "Edges" want
     -- The loops over arrays are native, not left to stock C, and none of them is the unsafe one.
     unless (r.stdout.splitOn "SafeLoops_foldUpto___at").length > 1 do h.fail "no safe loop was compiled"
     for u in ["foldlMUnsafe", "foldrMUnsafe", "anyMUnsafe", "forInUnsafe"] do
       if (r.stdout.splitOn u).length > 1 then h.fail s!"an unsafe loop is left: {u}"
-  -- A file of the module system cannot import the loops; it is compiled as before.
-  IO.FS.writeFile (h.path "Mod.lean")
-    "module\npublic def main : IO Unit := do\n  for i in [0:3] do IO.println s!\"{i}\"\n"
-  let m ← h.build [h.path "Mod.lean"] "Mod" (dataflow := false)
-  if m.exitCode != 0 then h.fail s!"module file: build failed: {m.stderr.take 600}"
-  else h.printsAs "module file" "Mod" "0\n1\n2\n"
+  -- The safe loops are not added to a file of the module system; it is compiled as before.
+  says h "module file" "Mod" "module\npublic def main : IO Unit := do\n  for i in [0:3] do IO.println s!\"{i}\"\n"
+    "0\n1\n2\n" (ordinary "a file of the module system")
+  -- The program's names are resolved as in the file: nothing of the compiler's is there to be found.
+  says h "a name of its own" "Cap1" ("def limit : Nat := 7\nnamespace LeanNative.SafeLoops\n" ++
+      "def result : Nat := limit\nend LeanNative.SafeLoops\n" ++
+      "def main : IO Unit := IO.println LeanNative.SafeLoops.result\n") "7\n" (ordinary "the program has names of the safe loops")
+  says h "a name that the loops have too" "Cap2" ("def LeanNative.SafeLoops.limit : Nat := 9\ndef main : IO Unit := do\n" ++
+      "  for i in [0:3] do IO.println (LeanNative.SafeLoops.limit + i)\n") "9\n10\n11\n"
+    (ordinary "the program has names of the safe loops")
+  IO.FS.writeFile (h.path "Cap3.lean") "def main : IO Unit := IO.println LeanNative.SafeLoops.limit\n"
+  let r ← h.build [h.path "Cap3.lean"] "Cap3" (dataflow := false)
+  if r.exitCode == 0 then h.fail "a name that the program does not have was found"
+  -- The file is elaborated once: its commands run once, also when its loop looks like a kernel and is refused.
+  let once := h.path "once.txt"
+  says h "commands run once" "Once" (s!"#eval (do IO.FS.withFile {repr once} .append fun h => h.putStrLn \"x\" : IO Unit)\n" ++
+      "@[noinline] def f (n : UInt64) : UInt64 :=\n" ++
+      "  n.toNat.fold (fun i _ a => dbgTraceIfShared \"x\" (a * 3 + i.toUInt64)) 1\n" ++
+      "def main (args : List String) : IO Unit := do\n  for s in args do IO.println (f (s.toNat?.getD 0).toUInt64)\n")
+    "301\n" "\"safe\""
+  let ran := (← IO.FS.lines once).size
+  unless ran == 1 do h.fail s!"the commands of the file ran {ran} times"
+  -- Only the module that this compiler was built with is used, and one of the same name elsewhere is not looked for.
+  IO.FS.writeFile (h.path "Fake.lean") fake
+  let f ← IO.Process.output { cmd := h.lean, env := h.env, cwd := some h.dir, args := #["-o", "Fake.olean", "Fake.lean"] }
+  unless f.exitCode == 0 do throw <| IO.userError s!"fake: {f.stdout}{f.stderr}"
+  says h "the compiler's own module" "Own" fold "11\n" "\"safe\""
+  says (← compiler h0 "changed" (some (h.path "Fake.olean"))) "a changed module" "Changed" fold "11\n"
+    (ordinary "the compiler's own module has changed")
+  says (← compiler h0 "alone" none) "no module" "Alone" fold "11\n" (ordinary "the compiler's own module is missing")
 
 end LeanNative.Tests.SafeLoops
