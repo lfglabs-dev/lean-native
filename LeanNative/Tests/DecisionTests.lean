@@ -123,6 +123,13 @@ def blocked := module [callee, decl "f" [word 0] (.call 1 u64 "nowhere" [0] (.ca
 #guard OptFacts.unresolved { blocked with externSigs := [("nowhere", [u64], u64)] } ["g"] "f" == []
 #guard OptFacts.unresolved blocked [] "f" == ["nowhere", "g"]
 
+/-- Calls below the third level stay; the pass takes them when it runs again. -/
+def chain := (List.range 5).map fun i => decl s!"f{i}" [word 0] (.call 1 u64 s!"f{i + 1}" [0] (.ret 1))
+#guard onceMore (optimizeModuleCore (module (chain ++ [decl "f5" [word 0] (.ret 0)]))) |>.any fun (p, ds) =>
+  p == "inline-cases" && ds.contains "f0"
+#guard onceMore (optimizeModuleCore everything) |>.all (·.2.isEmpty)
+#guard (onceMore everything).map (·.1) == (recordedPasses.eraseIdx 5 |>.eraseIdx 5).map (·.pass.name)
+
 /-! ## The flag -/
 
 #guard (OptFacts.outputOf ["a.lean", "-o", "a"]).toOption == some ""

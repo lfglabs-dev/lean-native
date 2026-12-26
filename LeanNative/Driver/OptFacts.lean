@@ -79,6 +79,8 @@ def render (source : String) (final : IR.LNIR0.Module) (stages : List Stage) (un
     else some ((fallbackJson d.name why).setObjVal! "unresolved" (toJson (unresolved final native d.name)))
   .mkObj [("schema", .str "lean-native-opt-facts/1"), ("source", .str source),
     ("stages", .arr (stages.zipIdx.map fun (s, i) => stageJson i s).toArray),
+    ("once_more", .arr ((onceMore final).map fun (pass, decls) =>
+      .mkObj [("pass", .str pass), ("declarations", toJson decls)]).toArray),
     ("never_reached_a_pass", .arr (unreached.map fun (n, why) => fallbackJson n why).toArray),
     ("fell_back_after_the_passes", .arr later.toArray)]
 
