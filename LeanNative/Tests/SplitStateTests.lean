@@ -207,4 +207,148 @@ def main (args : List String) : IO Unit := do
 
 run_cmd FuseLoops.check [program] split whole
 
+/-- The same over lists. `rows` writes into the elements of a list, `parts` moves its nodes. -/
+def splitLists : List String := ["lStats", "lFold", "lEight", "lStops", "lReturns", "lNested",
+  "lPrints", "lFails", "lBig", "parts", "rows", "sharedRows", "words", "lMaybe", "lState", "anyType"]
+def wholeLists : List String := ["lOneVar", "lHanded"]
+
+def listProgram : String := r##"def lStats (a : List UInt64) : UInt64 × UInt64 × UInt64 := Id.run do
+  let mut n := 0
+  let mut s := 0
+  let mut h := 7
+  for x in a do
+    n := n + 1
+    s := s + x
+    h := h * 31 + (x ^^^ s)
+  return (n, s, h)
+def lFold (a : List Nat) : Nat × Nat := a.foldl (fun (p, q) x => (q + x, p + 1)) (0, 1)
+def lEight (a : List Nat) : Nat := Id.run do
+  let mut (p, q, r, s) := (0, 1, 2, 3)
+  let mut (t, u, v, w) := (4, 5, 6, 7)
+  for x in a do
+    p := p + x; q := q + p % 7; r := r + q % 5; s := s + r % 3
+    t := t + s % 11; u := u + t % 13; v := v + u % 17; w := w + v % 19
+  return p + 3 * q + 5 * r + 7 * s + 11 * t + 13 * u + 17 * v + 19 * w
+def lStops (a : List Nat) : Nat × Nat := Id.run do
+  let mut n := 0
+  let mut s := 0
+  for x in a do
+    if x > 60 then break
+    if x % 3 == 0 then continue
+    n := n + 1
+    s := s + x
+  return (n, s)
+def lReturns (a : List Nat) : Nat := Id.run do
+  let mut n := 0
+  let mut s := 1
+  for x in a do
+    if s > 5000 then return n
+    n := n + 1
+    s := s * 2 + x
+  return 1000 + n + s
+def lNested (a : List Nat) : Nat × Nat := Id.run do
+  let mut n := 0
+  let mut s := 0
+  for x in a do
+    for y in a do
+      if y > x then break
+      n := n + 1
+      s := (s * 3 + y) % 1000003
+  return (n, s)
+def lPrints (a : List Nat) : IO (Nat × Nat) := do
+  let mut n := 0
+  let mut s := 0
+  for x in a do
+    if x % 5 == 0 then IO.println s!"at {n}: {s}"
+    if x % 11 == 10 then IO.eprintln s!"err {x}"
+    n := n + 1
+    s := s + x
+  return (n, s)
+def lFails (a : List Nat) : IO Nat := do
+  let mut n := 0
+  let mut s := 0
+  for x in a do
+    if x > 100 then throw <| IO.userError s!"stopped at {n} with {s}"
+    n := n + 1
+    s := s + #[1, 2][x]!
+  return n + s
+def lBig (a : List Nat) : Nat × Nat := Id.run do
+  let mut p := 1
+  let mut q := 1
+  for x in a do
+    p := p * (x + 1)
+    q := p + q * 3
+  return (p, q)
+def parts (a : List Nat) : List Nat × List Nat := Id.run do
+  let mut p := []
+  let mut q := []
+  for x in a do
+    if x % 2 == 0 then p := x :: p else q := x :: q
+  return (p, q)
+def rows (a : List (Array Nat)) : Array (Array Nat) × Nat := Id.run do
+  let mut p := #[]
+  let mut n := 0
+  for x in a do
+    p := p.push ((dbgTraceIfShared "row" x).push n)
+    n := n + 1
+  return (p, n)
+def sharedRows (a : List (Array Nat)) : Array (Array Nat) × Nat × Nat := Id.run do
+  let mut p := #[]
+  let mut n := 0
+  for x in a do
+    p := p.push (x.push n)
+    n := n + 1
+  return (p, n, a.foldl (· + ·.size) 0)
+def words (a : List String) : String × Nat := Id.run do
+  let mut p := ""
+  let mut n := 0
+  for x in a do
+    p := p ++ x.push ' '
+    n := n + x.length
+  return (p, n)
+def lMaybe (a : List Nat) : Option (Nat × Nat) := do
+  let mut p := 0
+  let mut q := 0
+  for x in a do
+    guard (x < 90)
+    p := p + x
+    q := q + p % 7
+  return (p, q)
+def lState (a : List Nat) : StateM Nat (Nat × Nat) := do
+  let mut p := 0
+  let mut q := 0
+  for x in a do
+    modify (· + p % 3)
+    p := p + x
+    q := q + (← get)
+  return (p, q)
+def anyType {α : Type} [Inhabited α] (a : List α) (f : α → Nat) : Nat × α := Id.run do
+  let mut n := 0
+  let mut last := default
+  for x in a do
+    n := n * 3 + f x
+    last := x
+  return (n, last)
+def lOneVar (a : List Nat) : Nat := Id.run do
+  let mut s := 0
+  for x in a do s := s * 3 + x
+  return s
+@[noinline] def lNext (s : Nat × Nat) (x : Nat) : Nat × Nat := (s.2 + x, s.1)
+def lHanded (a : List Nat) : Nat × Nat := a.foldl (fun s x => lNext s x) (0, 1)
+def main (args : List String) : IO Unit := do
+  let k := args.length
+  for n in [0, 1, 2, 15, 16, 17, 100] do
+    let ns := (List.range n).map (· * 7 + k)
+    let table := fun (_ : Unit) => ns.map fun i => (Array.range (i % 5)).push i
+    let kept := table ()
+    IO.println s!"{lStats (ns.map (·.toUInt64))} {lFold ns} {lEight ns} {lStops ns} {lReturns ns} {lNested ns}"
+    IO.println s!"{← lPrints ns} {lBig ns} {parts ns} {parts ((List.range n).map (· + k))}"
+    try IO.println s!"{← lFails ns}" catch e => IO.println s!"caught {e}"
+    IO.println s!"{rows (table ())} {sharedRows kept} {words (ns.map toString)} {kept}"
+    IO.println s!"{lMaybe ns} {(lState ns).run 5} {anyType ns (· % 5)} {anyType (ns.map toString) (·.length)}"
+    IO.println s!"{lOneVar ns} {lHanded ns} {ns}"
+"##
+
+run_cmd FuseLoops.check [listProgram] splitLists wholeLists
+
 end LeanNative.Tests.SplitState

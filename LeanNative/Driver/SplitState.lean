@@ -4,8 +4,8 @@ import Lean
 # Loop states without a pair (`LeanNative/Driver/SplitState.lean`)
 
 `for x in xs do a := …; b := …` keeps `(a, b)` in one object, made anew in each step. This file
-proposes the same loop with `a` and `b` as separate arguments (`apart2` … `apart8` of
-`Transform/SafeLoops.lean`) and the proof that both loops are equal. The body is left as it is and
+proposes the same loop with `a` and `b` as separate arguments (`apart2` … `apart8`, over a
+list `listApart2` …, `listRead2` …, of `Transform/SafeLoops.lean`) and the proof that both loops are equal. The body is left as it is and
 runs with the same states in the same order, so prints, panics and copies are those of the program.
 
 Only the gain is decided here: a part of the state is taken apart if the body reads no more than its
@@ -182,9 +182,11 @@ def start (cut : List (List Nat)) (fuel : Nat) (p : List Nat) (t s : Expr)
 /-- The equations, by the function at the root of their left side, with the place of the state among the
     parameters of the body. -/
 def rules : Name → List (Name × Nat)
-  | ``ForIn.forIn => [(`split_array, 1), (`split_range, 1), (`split_bytes, 1), (`split_floats, 1)]
+  | ``ForIn.forIn => [(`split_array, 1), (`split_range, 1), (`split_bytes, 1), (`split_floats, 1),
+      (`split_list, 1)]
   | ``ForIn'.forIn' => [(`split_array', 2), (`split_range', 2)]
   | ``Array.foldl => [(`split_foldl, 0)]
+  | ``List.foldl => [(`split_list_foldl, 0)]
   | ``Nat.fold => [(`split_fold, 2)]
   | `LeanNative.SafeLoops.forSome => [(`split_some, 1)]
   | _ => []
@@ -193,8 +195,9 @@ def rules : Name → List (Name × Nat)
 def candidate (e : Expr) : Bool :=
   (e.find? fun e => e.isConst && !(rules e.constName!).isEmpty).isSome
 
-/-- The loop `e` with its state in parts, and a proof of `e = new`. -/
-def split? (e : Expr) : MetaM (Option (Expr × Expr)) := do
+/-- The loop `e` with its state in parts, and a proof of `e = new`. `plain` holds of a type whose values
+    hold no array or string. -/
+def split? (plain : Expr → MetaM Bool) (e : Expr) : MetaM (Option (Expr × Expr)) := do
   let .const c _ := e.getAppFn | return none
   for (rule, at_) in rules c do
     let name := `LeanNative.SafeLoops ++ rule
@@ -234,9 +237,15 @@ def split? (e : Expr) : MetaM (Option (Expr × Expr)) := do
         mkLambdaFVars #[s, k] (← takeApart cut r 20 [] β s fun xs => return mkAppN k xs)
     let law ← withLocalDeclD `g (← mkArrow β r) fun g => withLocalDeclD `b β fun b => do
       mkLambdaFVars #[g, b] (← mkEqRefl (mkApp g b))
+    -- The loops over a list take the type of the elements too. A loop that could use the list again, as
+    -- one that writes into its elements or moves its nodes to another list, may own it.
+    let elem? ← if rule ∈ [`split_list, `split_list_foldl] then (named.lookup `α).mapM instantiateMVars else pure none
+    let kind ← match elem? with
+      | none => pure "split"
+      | some α => pure <| if (← plain α) && (g.find? (·.isConstOf ``List.cons)).isNone then "readList" else "splitList"
     let (new, pf) ← start cut 20 [] β init fun vals named => do
-      let split ← mkAppOptM (`LeanNative.SafeLoops ++ Name.mkSimple s!"split{n}")
-        ((Array.replicate n none) ++ #[some β, some m, none, some mk, some el, some law] ++ vals.map some)
+      let split ← mkAppOptM (`LeanNative.SafeLoops ++ Name.mkSimple s!"{kind}{n}")
+        ((elem?.map some).toArray ++ (Array.replicate n none) ++ #[some β, some m, none, some mk, some el, some law] ++ vals.map some)
       let .app (.app _ runVal) _ := (← inferType split) | throwError "shape"
       let runVal ← Core.betaReduce runVal
       let put := fun e : Expr => e.replace fun e =>

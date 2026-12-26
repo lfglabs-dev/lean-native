@@ -1703,4 +1703,381 @@ theorem split_some {γ : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
   · rw [h, someUpto_eq_upto _ _ _ _ _ _ rfl]
   · rfl
 
+/-! ### Loops over a list with a state of several values
+
+The same as above with the list in the place of the counter. `listApart2` … leave it to the compiler
+whether the loop owns the list, so that a body may write into the elements of a list that nothing else
+holds, or use its nodes again. `listRead2` … only read the list: the compiler would else take it apart
+node by node just to make the final state in the last one. -/
+/-- What a loop over a list still needs once its start value is known. -/
+abbrev ListRun (α : Type u) (β : Type v) (m : Type v → Type w) :=
+  (α → β → m (ForInStep β)) → List α → m β
+
+/-- `run` does what `for` does from `b`. -/
+def RunsList {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (run : ListRun α β m) (b : β) : Prop :=
+  ∀ g l, run g l = forIn l b g
+
+/-- `for` over a list whose state is 2 values. -/
+@[specialize] def listApart2 {α : Type x} {A1 A2 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → β) (el : β → (A1 → A2 → m β) → m β)
+    (f : α → A1 → A2 → m (ForInStep β)) : List α → A1 → A2 → m β
+  | [], a1, a2 => pure (mk a1 a2)
+  | a :: l, a1, a2 => do
+    match ← f a a1 a2 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 => listApart2 mk el f l a1 a2
+
+theorem splitList2 {α : Type x} {A1 A2 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → β) (el : β → (A1 → A2 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 => g (mk a1 a2)) = g b) (a1 : A1) (a2 : A2) :
+    RunsList (fun g l => listApart2 mk el (fun (a : α) a1 a2 => g a (mk a1 a2)) l a1 a2) (mk a1 a2) := by
+  intro g l
+  show listApart2 mk el (fun a a1 a2 => g a (mk a1 a2)) l a1 a2 = _
+  induction l generalizing a1 a2 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listApart2, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 2 values, and which only reads the list. -/
+@[specialize] def listRead2 {α : Type x} {A1 A2 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → β) (el : β → (A1 → A2 → m β) → m β)
+    (f : α → A1 → A2 → m (ForInStep β)) : (@& List α) → A1 → A2 → m β
+  | [], a1, a2 => pure (mk a1 a2)
+  | a :: l, a1, a2 => do
+    match ← f a a1 a2 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 => listRead2 mk el f l a1 a2
+
+theorem readList2 {α : Type x} {A1 A2 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → β) (el : β → (A1 → A2 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 => g (mk a1 a2)) = g b) (a1 : A1) (a2 : A2) :
+    RunsList (fun g l => listRead2 mk el (fun (a : α) a1 a2 => g a (mk a1 a2)) l a1 a2) (mk a1 a2) := by
+  intro g l
+  show listRead2 mk el (fun a a1 a2 => g a (mk a1 a2)) l a1 a2 = _
+  induction l generalizing a1 a2 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listRead2, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 3 values. -/
+@[specialize] def listApart3 {α : Type x} {A1 A2 A3 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → β) (el : β → (A1 → A2 → A3 → m β) → m β)
+    (f : α → A1 → A2 → A3 → m (ForInStep β)) : List α → A1 → A2 → A3 → m β
+  | [], a1, a2, a3 => pure (mk a1 a2 a3)
+  | a :: l, a1, a2, a3 => do
+    match ← f a a1 a2 a3 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 => listApart3 mk el f l a1 a2 a3
+
+theorem splitList3 {α : Type x} {A1 A2 A3 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → β) (el : β → (A1 → A2 → A3 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 => g (mk a1 a2 a3)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) :
+    RunsList (fun g l => listApart3 mk el (fun (a : α) a1 a2 a3 => g a (mk a1 a2 a3)) l a1 a2 a3) (mk a1 a2 a3) := by
+  intro g l
+  show listApart3 mk el (fun a a1 a2 a3 => g a (mk a1 a2 a3)) l a1 a2 a3 = _
+  induction l generalizing a1 a2 a3 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listApart3, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 3 values, and which only reads the list. -/
+@[specialize] def listRead3 {α : Type x} {A1 A2 A3 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → β) (el : β → (A1 → A2 → A3 → m β) → m β)
+    (f : α → A1 → A2 → A3 → m (ForInStep β)) : (@& List α) → A1 → A2 → A3 → m β
+  | [], a1, a2, a3 => pure (mk a1 a2 a3)
+  | a :: l, a1, a2, a3 => do
+    match ← f a a1 a2 a3 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 => listRead3 mk el f l a1 a2 a3
+
+theorem readList3 {α : Type x} {A1 A2 A3 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → β) (el : β → (A1 → A2 → A3 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 => g (mk a1 a2 a3)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) :
+    RunsList (fun g l => listRead3 mk el (fun (a : α) a1 a2 a3 => g a (mk a1 a2 a3)) l a1 a2 a3) (mk a1 a2 a3) := by
+  intro g l
+  show listRead3 mk el (fun a a1 a2 a3 => g a (mk a1 a2 a3)) l a1 a2 a3 = _
+  induction l generalizing a1 a2 a3 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listRead3, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 4 values. -/
+@[specialize] def listApart4 {α : Type x} {A1 A2 A3 A4 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → β) (el : β → (A1 → A2 → A3 → A4 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → m (ForInStep β)) : List α → A1 → A2 → A3 → A4 → m β
+  | [], a1, a2, a3, a4 => pure (mk a1 a2 a3 a4)
+  | a :: l, a1, a2, a3, a4 => do
+    match ← f a a1 a2 a3 a4 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 => listApart4 mk el f l a1 a2 a3 a4
+
+theorem splitList4 {α : Type x} {A1 A2 A3 A4 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → β) (el : β → (A1 → A2 → A3 → A4 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 => g (mk a1 a2 a3 a4)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) :
+    RunsList (fun g l => listApart4 mk el (fun (a : α) a1 a2 a3 a4 => g a (mk a1 a2 a3 a4)) l a1 a2 a3 a4) (mk a1 a2 a3 a4) := by
+  intro g l
+  show listApart4 mk el (fun a a1 a2 a3 a4 => g a (mk a1 a2 a3 a4)) l a1 a2 a3 a4 = _
+  induction l generalizing a1 a2 a3 a4 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listApart4, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 4 values, and which only reads the list. -/
+@[specialize] def listRead4 {α : Type x} {A1 A2 A3 A4 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → β) (el : β → (A1 → A2 → A3 → A4 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → m (ForInStep β)) : (@& List α) → A1 → A2 → A3 → A4 → m β
+  | [], a1, a2, a3, a4 => pure (mk a1 a2 a3 a4)
+  | a :: l, a1, a2, a3, a4 => do
+    match ← f a a1 a2 a3 a4 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 => listRead4 mk el f l a1 a2 a3 a4
+
+theorem readList4 {α : Type x} {A1 A2 A3 A4 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → β) (el : β → (A1 → A2 → A3 → A4 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 => g (mk a1 a2 a3 a4)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) :
+    RunsList (fun g l => listRead4 mk el (fun (a : α) a1 a2 a3 a4 => g a (mk a1 a2 a3 a4)) l a1 a2 a3 a4) (mk a1 a2 a3 a4) := by
+  intro g l
+  show listRead4 mk el (fun a a1 a2 a3 a4 => g a (mk a1 a2 a3 a4)) l a1 a2 a3 a4 = _
+  induction l generalizing a1 a2 a3 a4 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listRead4, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 5 values. -/
+@[specialize] def listApart5 {α : Type x} {A1 A2 A3 A4 A5 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → A5 → m (ForInStep β)) : List α → A1 → A2 → A3 → A4 → A5 → m β
+  | [], a1, a2, a3, a4, a5 => pure (mk a1 a2 a3 a4 a5)
+  | a :: l, a1, a2, a3, a4, a5 => do
+    match ← f a a1 a2 a3 a4 a5 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 a5 => listApart5 mk el f l a1 a2 a3 a4 a5
+
+theorem splitList5 {α : Type x} {A1 A2 A3 A4 A5 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 => g (mk a1 a2 a3 a4 a5)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) :
+    RunsList (fun g l => listApart5 mk el (fun (a : α) a1 a2 a3 a4 a5 => g a (mk a1 a2 a3 a4 a5)) l a1 a2 a3 a4 a5) (mk a1 a2 a3 a4 a5) := by
+  intro g l
+  show listApart5 mk el (fun a a1 a2 a3 a4 a5 => g a (mk a1 a2 a3 a4 a5)) l a1 a2 a3 a4 a5 = _
+  induction l generalizing a1 a2 a3 a4 a5 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listApart5, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 5 values, and which only reads the list. -/
+@[specialize] def listRead5 {α : Type x} {A1 A2 A3 A4 A5 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → A5 → m (ForInStep β)) : (@& List α) → A1 → A2 → A3 → A4 → A5 → m β
+  | [], a1, a2, a3, a4, a5 => pure (mk a1 a2 a3 a4 a5)
+  | a :: l, a1, a2, a3, a4, a5 => do
+    match ← f a a1 a2 a3 a4 a5 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 a5 => listRead5 mk el f l a1 a2 a3 a4 a5
+
+theorem readList5 {α : Type x} {A1 A2 A3 A4 A5 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 => g (mk a1 a2 a3 a4 a5)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) :
+    RunsList (fun g l => listRead5 mk el (fun (a : α) a1 a2 a3 a4 a5 => g a (mk a1 a2 a3 a4 a5)) l a1 a2 a3 a4 a5) (mk a1 a2 a3 a4 a5) := by
+  intro g l
+  show listRead5 mk el (fun a a1 a2 a3 a4 a5 => g a (mk a1 a2 a3 a4 a5)) l a1 a2 a3 a4 a5 = _
+  induction l generalizing a1 a2 a3 a4 a5 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listRead5, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 6 values. -/
+@[specialize] def listApart6 {α : Type x} {A1 A2 A3 A4 A5 A6 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → A5 → A6 → m (ForInStep β)) : List α → A1 → A2 → A3 → A4 → A5 → A6 → m β
+  | [], a1, a2, a3, a4, a5, a6 => pure (mk a1 a2 a3 a4 a5 a6)
+  | a :: l, a1, a2, a3, a4, a5, a6 => do
+    match ← f a a1 a2 a3 a4 a5 a6 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 a5 a6 => listApart6 mk el f l a1 a2 a3 a4 a5 a6
+
+theorem splitList6 {α : Type x} {A1 A2 A3 A4 A5 A6 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 a6 => g (mk a1 a2 a3 a4 a5 a6)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) (a6 : A6) :
+    RunsList (fun g l => listApart6 mk el (fun (a : α) a1 a2 a3 a4 a5 a6 => g a (mk a1 a2 a3 a4 a5 a6)) l a1 a2 a3 a4 a5 a6) (mk a1 a2 a3 a4 a5 a6) := by
+  intro g l
+  show listApart6 mk el (fun a a1 a2 a3 a4 a5 a6 => g a (mk a1 a2 a3 a4 a5 a6)) l a1 a2 a3 a4 a5 a6 = _
+  induction l generalizing a1 a2 a3 a4 a5 a6 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listApart6, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 6 values, and which only reads the list. -/
+@[specialize] def listRead6 {α : Type x} {A1 A2 A3 A4 A5 A6 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → A5 → A6 → m (ForInStep β)) : (@& List α) → A1 → A2 → A3 → A4 → A5 → A6 → m β
+  | [], a1, a2, a3, a4, a5, a6 => pure (mk a1 a2 a3 a4 a5 a6)
+  | a :: l, a1, a2, a3, a4, a5, a6 => do
+    match ← f a a1 a2 a3 a4 a5 a6 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 a5 a6 => listRead6 mk el f l a1 a2 a3 a4 a5 a6
+
+theorem readList6 {α : Type x} {A1 A2 A3 A4 A5 A6 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 a6 => g (mk a1 a2 a3 a4 a5 a6)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) (a6 : A6) :
+    RunsList (fun g l => listRead6 mk el (fun (a : α) a1 a2 a3 a4 a5 a6 => g a (mk a1 a2 a3 a4 a5 a6)) l a1 a2 a3 a4 a5 a6) (mk a1 a2 a3 a4 a5 a6) := by
+  intro g l
+  show listRead6 mk el (fun a a1 a2 a3 a4 a5 a6 => g a (mk a1 a2 a3 a4 a5 a6)) l a1 a2 a3 a4 a5 a6 = _
+  induction l generalizing a1 a2 a3 a4 a5 a6 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listRead6, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 7 values. -/
+@[specialize] def listApart7 {α : Type x} {A1 A2 A3 A4 A5 A6 A7 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → A5 → A6 → A7 → m (ForInStep β)) : List α → A1 → A2 → A3 → A4 → A5 → A6 → A7 → m β
+  | [], a1, a2, a3, a4, a5, a6, a7 => pure (mk a1 a2 a3 a4 a5 a6 a7)
+  | a :: l, a1, a2, a3, a4, a5, a6, a7 => do
+    match ← f a a1 a2 a3 a4 a5 a6 a7 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 a5 a6 a7 => listApart7 mk el f l a1 a2 a3 a4 a5 a6 a7
+
+theorem splitList7 {α : Type x} {A1 A2 A3 A4 A5 A6 A7 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 a6 a7 => g (mk a1 a2 a3 a4 a5 a6 a7)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) (a6 : A6) (a7 : A7) :
+    RunsList (fun g l => listApart7 mk el (fun (a : α) a1 a2 a3 a4 a5 a6 a7 => g a (mk a1 a2 a3 a4 a5 a6 a7)) l a1 a2 a3 a4 a5 a6 a7) (mk a1 a2 a3 a4 a5 a6 a7) := by
+  intro g l
+  show listApart7 mk el (fun a a1 a2 a3 a4 a5 a6 a7 => g a (mk a1 a2 a3 a4 a5 a6 a7)) l a1 a2 a3 a4 a5 a6 a7 = _
+  induction l generalizing a1 a2 a3 a4 a5 a6 a7 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listApart7, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 7 values, and which only reads the list. -/
+@[specialize] def listRead7 {α : Type x} {A1 A2 A3 A4 A5 A6 A7 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → A5 → A6 → A7 → m (ForInStep β)) : (@& List α) → A1 → A2 → A3 → A4 → A5 → A6 → A7 → m β
+  | [], a1, a2, a3, a4, a5, a6, a7 => pure (mk a1 a2 a3 a4 a5 a6 a7)
+  | a :: l, a1, a2, a3, a4, a5, a6, a7 => do
+    match ← f a a1 a2 a3 a4 a5 a6 a7 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 a5 a6 a7 => listRead7 mk el f l a1 a2 a3 a4 a5 a6 a7
+
+theorem readList7 {α : Type x} {A1 A2 A3 A4 A5 A6 A7 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 a6 a7 => g (mk a1 a2 a3 a4 a5 a6 a7)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) (a6 : A6) (a7 : A7) :
+    RunsList (fun g l => listRead7 mk el (fun (a : α) a1 a2 a3 a4 a5 a6 a7 => g a (mk a1 a2 a3 a4 a5 a6 a7)) l a1 a2 a3 a4 a5 a6 a7) (mk a1 a2 a3 a4 a5 a6 a7) := by
+  intro g l
+  show listRead7 mk el (fun a a1 a2 a3 a4 a5 a6 a7 => g a (mk a1 a2 a3 a4 a5 a6 a7)) l a1 a2 a3 a4 a5 a6 a7 = _
+  induction l generalizing a1 a2 a3 a4 a5 a6 a7 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listRead7, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 8 values. -/
+@[specialize] def listApart8 {α : Type x} {A1 A2 A3 A4 A5 A6 A7 A8 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m (ForInStep β)) : List α → A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m β
+  | [], a1, a2, a3, a4, a5, a6, a7, a8 => pure (mk a1 a2 a3 a4 a5 a6 a7 a8)
+  | a :: l, a1, a2, a3, a4, a5, a6, a7, a8 => do
+    match ← f a a1 a2 a3 a4 a5 a6 a7 a8 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 a5 a6 a7 a8 => listApart8 mk el f l a1 a2 a3 a4 a5 a6 a7 a8
+
+theorem splitList8 {α : Type x} {A1 A2 A3 A4 A5 A6 A7 A8 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 a6 a7 a8 => g (mk a1 a2 a3 a4 a5 a6 a7 a8)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) (a6 : A6) (a7 : A7) (a8 : A8) :
+    RunsList (fun g l => listApart8 mk el (fun (a : α) a1 a2 a3 a4 a5 a6 a7 a8 => g a (mk a1 a2 a3 a4 a5 a6 a7 a8)) l a1 a2 a3 a4 a5 a6 a7 a8) (mk a1 a2 a3 a4 a5 a6 a7 a8) := by
+  intro g l
+  show listApart8 mk el (fun a a1 a2 a3 a4 a5 a6 a7 a8 => g a (mk a1 a2 a3 a4 a5 a6 a7 a8)) l a1 a2 a3 a4 a5 a6 a7 a8 = _
+  induction l generalizing a1 a2 a3 a4 a5 a6 a7 a8 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listApart8, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+/-- `for` over a list whose state is 8 values, and which only reads the list. -/
+@[specialize] def listRead8 {α : Type x} {A1 A2 A3 A4 A5 A6 A7 A8 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m β) → m β)
+    (f : α → A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m (ForInStep β)) : (@& List α) → A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m β
+  | [], a1, a2, a3, a4, a5, a6, a7, a8 => pure (mk a1 a2 a3 a4 a5 a6 a7 a8)
+  | a :: l, a1, a2, a3, a4, a5, a6, a7, a8 => do
+    match ← f a a1 a2 a3 a4 a5 a6 a7 a8 with
+    | .done b => pure b
+    | .yield b => el b fun a1 a2 a3 a4 a5 a6 a7 a8 => listRead8 mk el f l a1 a2 a3 a4 a5 a6 a7 a8
+
+theorem readList8 {α : Type x} {A1 A2 A3 A4 A5 A6 A7 A8 : Type u} {β : Type v} {m : Type v → Type w} [Monad m]
+    (mk : A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → β) (el : β → (A1 → A2 → A3 → A4 → A5 → A6 → A7 → A8 → m β) → m β)
+    (law : ∀ (g : β → m β) (b : β), el b (fun a1 a2 a3 a4 a5 a6 a7 a8 => g (mk a1 a2 a3 a4 a5 a6 a7 a8)) = g b) (a1 : A1) (a2 : A2) (a3 : A3) (a4 : A4) (a5 : A5) (a6 : A6) (a7 : A7) (a8 : A8) :
+    RunsList (fun g l => listRead8 mk el (fun (a : α) a1 a2 a3 a4 a5 a6 a7 a8 => g a (mk a1 a2 a3 a4 a5 a6 a7 a8)) l a1 a2 a3 a4 a5 a6 a7 a8) (mk a1 a2 a3 a4 a5 a6 a7 a8) := by
+  intro g l
+  show listRead8 mk el (fun a a1 a2 a3 a4 a5 a6 a7 a8 => g a (mk a1 a2 a3 a4 a5 a6 a7 a8)) l a1 a2 a3 a4 a5 a6 a7 a8 = _
+  induction l generalizing a1 a2 a3 a4 a5 a6 a7 a8 with
+  | nil => rfl
+  | cons a l ih =>
+    rw [listRead8, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done b => rfl
+    | yield b => simp only [ih]; exact law (fun b => forIn l b g) b
+
+@[inline] def listRun {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (as : List α)
+    (f : α → β → m (ForInStep β)) (run : ListRun α β m) : m β := run f as
+
+theorem split_list {α : Type u} {β : Type v} {m : Type v → Type w} [Monad m] (xs : List α)
+    (init : β) (g : α → β → m (ForInStep β)) (run : ListRun α β m) (h : RunsList run init) :
+    forIn xs init g = listRun xs g run := (h g xs).symm
+
+theorem split_list_foldl {α : Type u} {β : Type v} (xs : List α) (init : β) (g : β → α → β)
+    (run : ListRun α β Id) (h : RunsList run init) :
+    xs.foldl g init = Id.run (listRun xs (fun a b => pure (.yield (g b a))) run) := by
+  rw [← split_list xs init (fun a b => pure (.yield (g b a))) run h]
+  simp
+
 end LeanNative.SafeLoops

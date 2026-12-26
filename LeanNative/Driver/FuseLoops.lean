@@ -418,7 +418,7 @@ def fuse? (e : Expr) : MetaM (Option (Expr × Expr)) := do
     if let some (e', pf) ← step? 100 e then
       done.set true
       return .visit { expr := e', proof? := some pf }
-    if let some (e', pf) ← SplitState.split? e then
+    if let some (e', pf) ← SplitState.split? (plain · false) e then
       done.set true
       return .visit { expr := e', proof? := some pf }
     return .continue
