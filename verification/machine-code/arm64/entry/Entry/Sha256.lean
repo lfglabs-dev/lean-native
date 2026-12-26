@@ -39,7 +39,7 @@ def schedule (b : ByteArray) (o : Nat) : Array UInt32 :=
       (rotr y 17 ^^^ rotr y 19 ^^^ (y >>> 10))))
     ((List.range 16).foldl (fun w i => w.push (word b (o + 4 * i))) #[])
 
-def block (b : ByteArray) (h : Array UInt32) (o : Nat) : Array UInt32 :=
+def compress (b : ByteArray) (h : Array UInt32) (o : Nat) : Array UInt32 :=
   let w := schedule b o
   let r := (List.range 64).foldl (fun s i =>
     let a := s.getD 0 0; let e := s.getD 4 0
@@ -52,7 +52,7 @@ def block (b : ByteArray) (h : Array UInt32) (o : Nat) : Array UInt32 :=
 
 def hash (b : ByteArray) : Array UInt32 :=
   let p := pad b
-  (List.range (p.size / 64)).foldl (fun h i => block p h (64 * i)) start
+  (List.range (p.size / 64)).foldl (fun h i => compress p h (64 * i)) start
 
 /-- 64 hexadecimal digits. -/
 def hex (b : ByteArray) : String :=
