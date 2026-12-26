@@ -32,6 +32,7 @@ def positionalInput? (args : List String) : Option String :=
     | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
+    | "--no-safe-loops" :: rest => go rest
     | tok :: rest =>
       if tok.startsWith "-" then go rest else some tok
   go args
@@ -331,6 +332,9 @@ def optimizeValidated (srcPath : String) (outDir : System.FilePath) (runs : Nat)
         throw <| IO.userError s!"[lean-native] optimize: fail-closed: ingest validation rejected {rejected}")
     (withPrivateBenchDir bench)
 
+/-- How far the search for a kernel came: `running` stays when `KernelRoute.attempt` threw, after the kernel stays. -/
+inductive KernelTry where | before | running | refused
+
 /-- Links a classified module and reports it: the stage-4 receipt, the backend receipt and telemetry. Only a build with a
     kernel has a `stage`: it links there and takes the digest of the executable, and then `begin` says that the kernel
     stays. Before that no output is touched. -/
@@ -390,7 +394,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel] [--no-safe-loops]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -464,7 +468,7 @@ def runMain (args : List String) : IO UInt32 := do
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch "off" fromOlean? (strict := true)
-            (mutate := ← ingestMutantFromEnv)
+            (mutate := ← ingestMutantFromEnv) (safeLoops := !rest.contains "--no-safe-loops")
           let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod arch "off"
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
@@ -506,13 +510,32 @@ def runMain (args : List String) : IO UInt32 := do
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
         | none =>
-          classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
-            (enableDataflow := enableDataflow) (inspect := fun module fallbacks stockC => do
-              if tryKernel then
-                let state ← get
-                match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC } with
-                | .ok code => IO.Process.exit code.toUInt8
-                | .error reason => set state; why.set (some reason))
+          let safeLoops := mode == .hybrid && fromOlean?.isNone && !rest.contains "--no-safe-loops"
+          let classify (safeLoops : Bool) (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit) :=
+            classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
+              (enableDataflow := enableDataflow) (inspect := inspect) (safeLoops := safeLoops)
+          -- the replacement is about the program as written, without the import of the safe loops
+          let state ← IO.mkRef KernelTry.before
+          let attempt (module : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) : Lean.CoreM Unit := do
+            let saved ← get
+            state.set .running
+            match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC } with
+            | .ok code => IO.Process.exit code.toUInt8
+            | .error reason => set saved; why.set (some reason); state.set .refused
+          if !safeLoops then classify false fun m f c => do if tryKernel then attempt m f c
+          else
+            let built ← classify true fun _ _ _ => do
+              if tryKernel then why.set (← KernelOffer.noCandidate? safeLoopsModule)
+            if tryKernel && (← why.get).isNone then
+              -- stop after a refusal: `built` is the program; an error of a kernel that stays is an error of the build
+              try
+                let _ ← classify false fun m f c => do attempt m f c; Lean.throwError "refused"
+              catch e =>
+                match ← state.get with
+                | .before => why.set (some s!"without the safe loops: {e}")
+                | .running => throw e
+                | .refused => pure ()
+            pure built
       let compiled ←
         if nativeMod.decls.isEmpty then pure none
         else
