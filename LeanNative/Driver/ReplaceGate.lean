@@ -11,11 +11,13 @@ import LeanNative.Transform.Replace.Install
 
 /-! # The replacement gate
 
-Used by `kernel-install` (`LeanNative/Driver/KernelRoute.lean`).
-It accepts the theorem that replaces a function by a kernel. Contract: `CONTRACT.md` of the gate with its amendments A1
-to A8. The order of the checks is the order of the sections below; the first defect in that order is reported.
-Trusted with it: `Decode.lean`, the Lean kernel and runtime, `/usr/bin/sha256sum`, the manifest (`KernelBase`), and that
-nobody else writes in the gate's private directory (A3.1). -/
+The checks that the replacement of a function `f` by a kernel relies on. TRUSTED.md, "Replacement gate", states them.
+1. `accept`: the theorem `f = K.denote k` holds for the function in a hashed `.olean`. Contract: `CONTRACT.md` of the gate
+   with its amendments A1 to A8. The order of the checks is the order of the sections; the first defect in that order is
+   reported. Trusted with it: `Decode.lean`, the Lean kernel and runtime, `/usr/bin/sha256sum`, the manifest
+   (`KernelBase`), and that nobody else writes in the gate's private directory (A3.1).
+2. The last section, about the program that is built: `loudCall?` and `followsStock` run in `build-exe`
+   (`KernelOffer.lean`), `programRefusal`, `closedRefusal` and `textRefusal` in `kernel-install` (`KernelRoute.lean`). -/
 
 namespace LeanNative.Replace.Gate
 

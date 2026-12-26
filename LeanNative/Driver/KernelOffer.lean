@@ -244,7 +244,10 @@ def find (m : IR.LNIR0.Module) (stockC : String) : CoreM (Except String Offer) :
     let some (.defnInfo ci) := env.find? n | continue
     unless ci.levelParams.isEmpty && ci.safety == .safe do continue
     let f := IR.LCNFIngest.mangleDeclName "" n
-    let some (k, statement, proof) ← try (kernelOf? n ci.value).run' catch _ => pure none | continue
+    let some (k, statement, proof) ← try (kernelOf? n ci.value).run' catch e => do
+      why := s!"reading {n}: {← e.toMessageData.toString}"
+      pure none
+      | continue
     if n == `main || (toString n).toName != n || (getExportNameFor? env n).isSome ||
         n.components.any (fun c => c.toString.startsWith "_") then
       why := "name"; continue

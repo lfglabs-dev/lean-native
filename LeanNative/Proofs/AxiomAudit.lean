@@ -200,6 +200,7 @@ import LeanNative.Proofs.Par.LL.Check
 import LeanNative.Proofs.Par.Adler
 import LeanNative.Proofs.Par.MarkFold
 import LeanNative.Proofs.Replace.InstallProof
+import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
 
 /-!
@@ -2713,6 +2714,7 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.install_ok
   , ``LeanNative.Replace.install_some
   , ``LeanNative.Replace.install_source
+  , ``LeanNative.Replace.installed_program
   , ``LeanNative.Replace.sample_run
   , ``LeanNative.Replace.sample_refused
   , ``LeanNative.Replace.decode_encode

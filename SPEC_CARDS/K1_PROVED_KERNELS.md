@@ -1,6 +1,6 @@
 # K1: one function of a program replaced by a proved kernel
 
-**Covers:** `LeanNative/Transform/Replace/**`, `LeanNative/Proofs/Replace/InstallProof.lean`,
+**Covers:** `LeanNative/Transform/Replace/**`, `LeanNative/Proofs/Replace/{Install,Callers}Proof.lean`,
 `LeanNative/Driver/Kernel{Base,Offer,Route}.lean` and the gate, `LeanNative/Driver/ReplaceGate.lean`.
 
 `build-exe --backend=hybrid` looks in an unchanged program for a function from words to a word whose definition is one
@@ -22,6 +22,11 @@ process ingested, as in the ordinary build. `install` puts `lower f k` in after 
 | After `install`, every call of `f` does that | `Replace.install_ok` |
 | With `f = K.denote k`, which the gate accepted, that value is the source function's | `Replace.install_source` |
 | `install` refuses no module that meets its conditions | `Replace.install_some` |
+| If `callsWithWords` accepts the module, a run of any of its functions in which `f` is the source function is a run with the kernel, with a result of the declared type | `Replace.installed_program` |
+
+For a call of `f` with anything but one word for each parameter the source function has no value, and the last theorem
+assumes nothing about such a call: it holds because the check excludes them. It assumes that functions outside the module, the runtime among them, return values of the types that `externSigs` and
+`Gate.runtimeTy?` have for them (`OutsideOK`), and that the function that is run gets arguments of its declared types.
 
 These are about `LNIR0`. For each program, Lean's kernel checks `f = K.denote k` twice: when it is offered and in the gate.
 
@@ -29,10 +34,13 @@ These are about `LNIR0`. For each program, Lean's kernel checks `f = K.denote k`
 
 `verification/first-kernel/check.py`: functions that print, or whose code is changed by `@[implemented_by]`, `@[extern]`,
 `@[csimp]` or `@[export]`; a C symbol of the same name; a startup initializer; loops outside the family. The build is then
-the ordinary one, byte for byte. With a kernel, the functions other than `f` and its callers are too. Theorems made for another program or function, files changed after hashing, a forged name
+the ordinary one, byte for byte, with the stage-4 key of `--no-kernel`; so it is where `sha256sum` is not on `PATH`. The
+stage-4 receipt of a replacement has another key, and its signature binds the fields of the kernel. With a kernel, the functions other than `f` and its callers are too. Theorems made for another program or function, files changed after hashing, a forged name
 index, `sorry` and axioms are refused by the gate. `Replace.sample_refused`: modules in which `f` has another type, is
-there twice, or has its address taken. The route refuses a kernel without parameters, a caller that does not
-pass one `i64` for each parameter, and a symbol that does not start with `l_`. The program `reach` of `check.py`: a startup constant, a boxed closure and an `@[export]` caller run the kernel.
+there twice, or has its address taken. The route refuses a kernel without parameters, a symbol that does not start with `l_`, and a module in
+which a value has another `LNIR0` type than the one declared where it is bound: literals, results of operations and
+calls, arguments of calls and jumps, constructor fields and return values. `usize` and `i64` are one type for LLVM, so
+nothing after this check would see it. `Tests/KernelRouteTests.lean` has a row for each. The program `reach` of `check.py`: a startup constant, a boxed closure and an `@[export]` caller run the kernel.
 
 ## Unchecked
 
@@ -41,7 +49,7 @@ pass one `i64` for each parameter, and a symbol that does not start with `l_`. T
   the two. The receipt says this in `program_authenticated` and `not_checked`.
 * That the gate and `Decode` are right, and the passes and LLVM after `install`: see `TRUSTED.md`.
 * Effects: definitional equality does not see `dbgTrace`. The functions that stock's code calls are compared with the list
-  `KernelOffer.quiet`, no theorem.
+  `Gate.quiet`, no theorem. That stock's code is that of the definition is compared (`Gate.followsStock`), no theorem either.
 
 ## Outside scope
 

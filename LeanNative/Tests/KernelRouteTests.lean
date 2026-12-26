@@ -41,9 +41,9 @@ def usize : LNIRType := .scalar .usize
 
 /-- Does the module with this code of the caller pass, with `more` functions? `assembleModule` takes every one of them: the
     types are the same for LLVM. -/
-def passes (body : LNIR0.Code) (more : List LNIR0.Decl := []) (extern : List (String × List LNIRType × LNIRType) := [])
+def passes (body : LNIR0.Code) (more : List LNIR0.Decl := []) (outside : List (String × List LNIRType × LNIRType) := [])
     (out : LNIRType := i64) : Option Bool :=
-  let m := (withCaller [] out body).map fun m => { m with decls := m.decls ++ more, externSigs := m.externSigs ++ extern }
+  let m := (withCaller [] out body).map fun m => { m with decls := m.decls ++ more, externSigs := m.externSigs ++ outside }
   if assembles m then some (words m) else none
 
 /-! Each row is one way to bind a variable or to hand a value on, first with the declared type and then with the other one of
@@ -155,5 +155,24 @@ run_cmd
   for n in ["lean_native_rt_dec", "ln_pool_sumsq", "ln_pool_eqwork", "ln_eqwork_chunk"] do
     unless names.contains n do throwError "{n} is not found: {names}"
   if let some n := names.find? (·.startsWith "l_") then throwError "the runtime defines {n}"
+
+/-! ## The digest of the stage-4 receipt: another one for each kernel, and the present one for a build without -/
+
+def digestOf := KernelRoute.policyDigest "policy"
+
+#guard digestOf none == "policy" && digestOf (some (.error "calls")) == "policy"
+#guard digestOf (some (.ok [("k", "1")])) != "policy" && digestOf (some (.ok [("k", "1")])) != digestOf (some (.ok [("k", "2")]))
+
+/-- The summary of an emitted receipt has the fields of the kernel, and a signature over it does not hold for others. -/
+def emitted (kernel : List (String × Json)) : IO ArtifactCache.Stage4Receipt := do
+  let dir ← IO.FS.createTempDir
+  try ArtifactCache.emitStage4Receipt "t" "p" default {} (cacheDirOverride? := some dir) (kernel := kernel)
+  finally IO.FS.removeDirAll dir
+
+run_cmd
+  let kernelOf (r : ArtifactCache.Stage4Receipt) := ((Json.parse r.summaryJson).bind (·.getObjVal? "kernel")).toOption
+  let (bare, one, two) := (← emitted [], ← emitted [("k", "1")], ← emitted [("k", "2")])
+  unless (kernelOf bare).isNone && kernelOf one == some (Json.mkObj [("k", "1")]) do throwError "the kernel is not in the summary"
+  unless one.signingPayload != two.signingPayload && one.signingPayload != bare.signingPayload do throwError "not signed"
 
 end LeanNative.Tests.KernelRoute

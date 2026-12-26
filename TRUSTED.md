@@ -156,8 +156,8 @@ the runtime.
   it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file, and
   `withImportedOlean` and `stockCandidates` before `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
-  that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate
-  import with `loadExts := false`, which runs no initializer.
+  that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
+  `accept` import with `loadExts := false`, which runs no initializer.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
@@ -181,10 +181,7 @@ the runtime.
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
   `BuildExe.stockCandidates` does so before it imports the toolchain's modules alone, to compile a
-  candidate again with the toolchain's own passes: for dataflow, and for a function that a proved kernel
-  may replace. For the latter, `build-exe --backend=hybrid` compares that code with the program's, looks
-  up the functions it calls in the list `KernelOffer.quiet`, and starts `kernel-install`
-  (`LeanNative/Driver/KernelRoute.lean`), which asks the gate below. `--no-kernel` turns this off.
+  candidate again with the toolchain's own passes: for dataflow, and for the replacement gate below.
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
@@ -200,42 +197,65 @@ the runtime.
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
     inline mark. It includes the attributes `EmitC` reads for each of these functions and for each
     toolchain function they call, except the export name of the candidate itself.
-  - The handover: `build-exe` gives `kernel-install` the module it ingested, its fallbacks and stock's C
-    text, and they are those of the program in the hashed `.olean`. `kernel-install` does not authenticate
-    them and nothing compares them, so a valid proof about one artifact (the hashed `.olean`) authorizes a
-    replacement in another (the program handed over). The receipt of a replacement says so.
-  - `build-exe` has run the program's elaboration code when it decides which function is offered, that
-    stock's code of it follows its definition, and by `quiet` that the code has no effect Lean's equality
-    does not see. That no function in `quiet` has such an effect is trusted.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
-  project C libraries, so those calls are exercised only by the coverage census. An elaborator of the
-  user's that attacks the process it runs in, and with it the handover.
+  project C libraries, so those calls are exercised only by the coverage census.
 
 ### Replacement gate
 
-`LeanNative/Driver/ReplaceGate.lean`, 813 lines
+`LeanNative/Driver/ReplaceGate.lean`, 983 lines
 
-- **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel only after
-  `LeanNative.Replace.Gate.accept` has accepted the theorem `f = K.denote k`. The gate copies the
-  `.olean` files that a table names into a private directory, compares their digests with the table's,
-  and reads only those copies. It reads compacted `.olean` regions and their extension entries with
-  `unsafe` casts, rebuilds the constants and has Lean's kernel check them again. It refuses any other
-  form of statement, any axiom besides `propext`, `Classical.choice` and `Quot.sound`, and attributes
-  that give `f` or what it reaches other code. It returns the `k` it decoded and the C names that the
-  modules claim.
-- **Trusted:** This is new trusted code, and no theorem is about it. If it accepts an equation that does
-  not hold, a kernel with another meaning takes the place of `f`: the program can then give wrong results
-  without any error, and no later check compares the kernel with `f`. Taken on trust:
-  - What the gate accepts is a theorem of Lean's kernel about the function in the hashed file.
-  - The compiled `K.decode` (`LeanNative/Transform/Replace/Decode.lean`) computes the function its theorem
-    is about.
-  - The attributes the gate reads name every C symbol that a module claims.
+- **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
+  `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
+  process, decides. The file holds the checks:
+  - `accept`: the theorem `f = K.denote k`. It copies the `.olean` files that a table names into a private
+    directory, compares their digests with the table's, and reads only those copies. It reads compacted
+    `.olean` regions and their extension entries with `unsafe` casts, rebuilds the constants and has Lean's
+    kernel check them again. It refuses any other form of statement, any axiom besides `propext`,
+    `Classical.choice` and `Quot.sound`, and attributes that give `f` or what it reaches other code. It
+    returns the `k` it decoded and the C names that the modules claim.
+  - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
+    code is what the toolchain alone makes of the definition. Both run in `build-exe`.
+  - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
+    in stock's C text and a symbol that nothing else claims, and nothing takes its address.
+  - `closedRefusal`, after the optimizer: the declaration `f` is `lower f k` (`exactEq`), its address is not
+    taken (`callsOnly`), and every value has the type declared for it (`callsWithWords`, `wordCalls`), so
+    that each call of `f` passes one `i64` for each parameter.
+  - `textRefusal`: the LLVM text is the one made of that module, and only calls `f` (`onlyCalled`).
+- **Trusted:** One assumption: the replacement is right. If it is not, the program can give wrong results
+  without any error, and no later check compares the kernel with `f`. No theorem is about these checks,
+  except that `Replace.installed_program` shows what `callsWithWords` gives in the semantics of `LNIR0`. It
+  assumes that functions outside the module, the runtime among them, return values of the types that
+  `externSigs` and `runtimeTy?` have for them. Taken on trust in this file:
+  - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
+    attributes it reads name every C symbol that a module claims.
+  - No function in `quiet` has an effect that Lean's equality does not see, and the refusals above are
+    enough for the calls in the module, in stock's C text and in closures to reach the kernel.
   - Lean's kernel and runtime and `/usr/bin/sha256sum` are right, and nobody else writes in the gate's
     private directory.
+
+  Outside this file, each with its reason:
+  - The handover (`LeanNative/Driver/KernelRoute.lean`, `attempt` and `install`, which also call the checks):
+    `build-exe` gives `kernel-install` the module it ingested, its fallbacks and stock's C text, and they are
+    those of the program in the hashed `.olean`. `kernel-install` does not authenticate them and nothing
+    compares them, so a valid proof about one artifact (the hashed `.olean`) authorizes a replacement in
+    another (the program handed over). The receipt of a replacement says so. The process that hands over has
+    run the program's elaboration code.
+  - `find` (`LeanNative/Driver/KernelOffer.lean`) offers only what `loudCall?` and `followsStock` let pass:
+    they need the environment of the elaboration, which `kernel-install` does not have.
+  - `K.decode` (`LeanNative/Transform/Replace/Decode.lean`), compiled, computes the function its theorem is
+    about. `install` and `callsOnly` (`LeanNative/Transform/Replace/Install.lean`), compiled, are those of
+    the theorem `install_ok`. They stay beside the definitions that the proofs import.
   - The digests of the toolchain's modules and of `Kernel.olean`, taken when this compiler was built
-    (`LeanNative/Driver/KernelBase.lean`), are those of an honest Lean 4.37.1.
-- **Not tested:** CI does not run the gate's attack suite, which takes longer than ten minutes. A change of
-  the gate needs a run by hand.
+    (`LeanNative/Driver/KernelBase.lean`), are those of an honest Lean 4.37.1. That file is data, made by
+    the build.
+  - `reachedCalls`, `stockCandidates` and `extractExportedDefSym?` (`LeanNative/Driver/BuildExe.lean`, the
+    entry above), `addFresh` (`LeanNative/Driver/ParRecognise.lean`), `mangleDeclName`
+    (`LeanNative/IR/LCNFIngest.lean`) and `exactEq` (`LeanNative/IR/LNIR0.lean`) do what their names say:
+    code that the ordinary or the parallel build uses as well.
+  - The passes after `install`, `assembleModule` and LLVM keep the meaning of the program, as in every build.
+- **Not tested:** CI does not run the attack suite of `accept`, which takes longer than ten minutes. A change
+  of the gate needs a run by hand. An elaborator of the user's that attacks the process it runs in, and with
+  it the handover.
 
 ## Not trusted
 

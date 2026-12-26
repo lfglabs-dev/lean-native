@@ -77,23 +77,29 @@ def writeTable (dir : System.FilePath) (o : KernelOffer.Offer) (program : Progra
   IO.FS.writeFile (dir / tableFile) (toJson table).compress
 
 /-- Tries the replacement in the program just ingested. `none`: it was built, linked and reported. Otherwise the reason
-    why the caller goes on as if nothing had been tried. -/
+    why the caller goes on as if nothing had been tried: no error leaves here, and the steps of the search are not counted. -/
 def attempt (args : List String) (program : Program) : CoreM (Option String) := do
-  let o ← match ← try KernelOffer.find program.module program.stockC catch _ => pure (.error "recognition") with
-    | .ok o => pure o
-    | .error why => return some why
-  let dir ← IO.FS.createTempDir
-  try
-    writeTable dir o program
-    let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["kernel-install", dir.toString] ++ args
-                                  env := #[("LEAN_ABORT_ON_PANIC", "1")] }
-    if out.exitCode == 0 && (← (dir / doneFile).pathExists) then
-      IO.print out.stdout
-      IO.eprint out.stderr
-      return none
-    return some (← try IO.FS.readFile (dir / refusalFile) catch _ => pure "kernel-install failed")
-  catch e => return some s!"offer: {← e.toMessageData.toString}"
-  finally try IO.FS.removeDirAll dir catch _ => pure ()
+  let steps ← IO.getNumHeartbeats
+  try withCurrHeartbeats do
+    let o ← match ← tryCatchRuntimeEx (KernelOffer.find program.module program.stockC)
+        fun e => return .error s!"search: {← e.toMessageData.toString}" with
+      | .ok o => pure o
+      | .error why => return some why
+    tryCatchRuntimeEx (handOver o) fun e => return some s!"offer: {← e.toMessageData.toString}"
+  finally IO.setNumHeartbeats steps
+where
+  handOver (o : KernelOffer.Offer) : CoreM (Option String) := do
+    let dir ← IO.FS.createTempDir
+    try
+      writeTable dir o program
+      let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["kernel-install", dir.toString] ++ args
+                                    env := #[("LEAN_ABORT_ON_PANIC", "1")] }
+      if out.exitCode == 0 && (← (dir / doneFile).pathExists) then
+        IO.print out.stdout
+        IO.eprint out.stderr
+        return none
+      return some (← try IO.FS.readFile (dir / refusalFile) catch _ => pure "kernel-install failed")
+    finally try IO.FS.removeDirAll dir catch _ => pure ()
 
 /-! ## 2. In the process that decides -/
 
@@ -149,7 +155,19 @@ def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (l
         ("lnir0_blake3", ArtifactCache.blake3Str (reprStr (lower f a.k))), ("llvm_blake3", ArtifactCache.blake3Str text)] }
   finally try IO.FS.removeDirAll own catch _ => pure ()
 
-/-! ## The receipt -/
+/-! ## The receipts -/
+
+/-- What `build-exe` reports about the replacement: the fields of an installed kernel, or why there is none. -/
+abbrev Outcome := Except String (List (String × Json))
+
+/-- Changes whenever the conditions of a replacement do. -/
+def policyVersion := "1"
+
+/-- The policy digest of the stage-4 receipt. With a kernel it also stands for the rules of the replacement and for the
+    fields of the kernel. Without one the build is that of `--no-kernel`, and so is the digest. -/
+def policyDigest (policy : String) : Option Outcome → String
+  | some (.ok fields) => ArtifactCache.blake3Str s!"{policy}\nkernel={policyVersion}\n{(Json.mkObj fields).compress}"
+  | _ => policy
 
 /-- The field `kernel` of a receipt: the installed kernel, or why there is none. -/
 def receiptField (json : String) (fields : List (String × Json)) : String :=
