@@ -150,6 +150,15 @@ private def check : IO Unit := do
     refused "imported shim name" "lean_native_rt_nat_mul"
       #["build-exe", user, "--backend=hybrid", "-o", p "ShimUser.bin"] #[("LEAN_PATH", some leanPath)]
 
+    -- An imported declaration whose signature native code does not support is refused by its name too.
+    IO.FS.writeFile (p "ShimFloat.lean") "@[extern \"lean_native_rt_nat_mul\"] opaque e : Float → Float\n"
+    let lib ← IO.Process.output
+      { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimFloat.olean", p "ShimFloat.lean"] }
+    unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
+    let user ← source "FloatUser" "import ShimFloat\ndef main : IO Unit := IO.println s!\"e={e 2.0}\"\n"
+    refused "imported shim name, Float" "lean_native_rt_nat_mul"
+      #["build-exe", user, "--backend=hybrid", "-o", p "FloatUser.bin"] #[("LEAN_PATH", some leanPath)]
+
     -- The other ingesting routes refuse as well, on source and on `--from-olean`.
     let src ← source "Routes" (fH "l_f")
     refused "emit-llvm" "l_f" #["emit-llvm", src, "-o", p "routes.ll"]
