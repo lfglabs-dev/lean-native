@@ -1,3 +1,4 @@
+import LeanNative.Tests.KernelRouteTests
 import LeanNative.Tests.Wave1BTests
 import LeanNative.Tests.WaveNext1LachesisSpecLock
 import LeanNative.Tests.Wave2BTests
