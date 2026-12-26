@@ -11,6 +11,10 @@ warningAsError = true
 name = "arm64-installed"
 path = "../installed"
 
+[[require]]
+name = "rules"
+path = "../../rules"
+
 [[lean_lib]]
 name = "Entry"
 globs = ["Entry.+"]

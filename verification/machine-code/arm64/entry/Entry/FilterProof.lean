@@ -1,4 +1,5 @@
 import Entry.Filter
+import Rules.Loops
 
 /-!
 # What the two kernels for `x % 3 == 0` compute
@@ -28,18 +29,7 @@ def filtered (b : ByteArray) : ByteArray :=
 
 variable {b : ByteArray} {inp : Nat → ByteArray} {s : St}
 
-theorem get_setVar_ne (s : St) {v u : Var} (a : v.1.Val) (h : u ≠ v) : (s.setVar v a).vars.get u = s.vars.get u :=
-  Env.get_set_ne _ _ h
-
-theorem get_setVar (s : St) (v : Var) (a : v.1.Val) : (s.setVar v a).vars.get v = a := Env.get_set_same _ _ _
-
 /-! ### Statements -/
-
-theorem small {n : Nat} (h : n < 2 ^ 64) : (BitVec.ofNat 64 n).toNat = n := by
-  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt h]
-
-theorem at_ {e : Exp .i64} {n : Nat} (h : e.eval s.vars = BitVec.ofNat 64 n) (hn : n < 2 ^ 64) :
-    (e.eval s.vars).toNat = n := (congrArg BitVec.toNat h).trans (small hn)
 
 theorem load_exec {x j o : Nat} {off : Exp .i64} (h0 : inp j = b) (ho : off.eval s.vars = BitVec.ofNat 64 (4 * o))
     (hs : 4 * o + 4 ≤ b.size) (hl : 4 * o < 2 ^ 64) (hk : s.ok = true) :
@@ -78,18 +68,6 @@ theorem vstore_exec {off : Exp .i64} {e : VExp 4 .i32} {B : ByteArray} {o : Nat}
   simp only [Stmt.exec, at_ ho hl, hB, show Bufs.get #[B] 0 = B from rfl, this, ite_true]
   rfl
 
-/-- A loop from `lo` for `n` rounds. -/
-theorem for_exec {x : Nat} {lo hi step : Exp .i64} {body : Stmt} {l n d : Nat} (hlo : lo.eval s.vars = BitVec.ofNat 64 l)
-    (hhi : hi.eval s.vars = BitVec.ofNat 64 (l + n * d)) (hst : step.eval s.vars = BitVec.ofNat 64 d) (hd : 0 < d)
-    (hb : l + n * d + d < 2 ^ 64) (hk : s.ok = true) :
-    (Stmt.for_ x lo hi step body).exec inp s =
-      (loop (fun i t => body.exec inp (t.setVar (.i64, x) (BitVec.ofNat 64 i))) d n l s).setVar (.i64, x)
-        (s.vars.get (.i64, x)) := by
-  have : s.need (decide (d ≠ 0 ∧ l + n * d + d ≤ 2 ^ 64)) = s := by
-    rw [decide_eq_true ⟨by omega, by omega⟩]
-    cases s; simp only [St.need, Bool.and_true]
-  simp only [Stmt.exec, at_ hlo (by omega), at_ hhi (by omega), at_ hst (by omega), trip_mul l n hd, this]
-
 /-! ### One word -/
 
 /-- After `i` words. Variable 12 is free. -/
@@ -116,10 +94,6 @@ theorem Inv.keep {i : Nat} (h : Inv b i s) (v : Var) (a : v.1.Val) (h13 : (.i64,
 theorem Consts.set12 (h : Consts b s) (a : BitVec 64) : Consts b (s.setVar (.i64, 12) a) :=
   ⟨(get_setVar_ne _ _ (by decide)).trans h.v10, (get_setVar_ne _ _ (by decide)).trans h.m1,
     (get_setVar_ne _ _ (by decide)).trans h.m2⟩
-
-theorem sel_eval {env : Env} {w : IntWidth} {c : Exp .i1} {x y : Exp w} {t : Bool} (h : c.eval env = BitVec.ofBool t) :
-    (Exp.sel c x y).eval env = if t then x.eval env else y.eval env := by
-  simp only [Exp.eval, h]; cases t <;> rfl
 
 theorem wordStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i < b.size / 4) (h : Inv b i s)
     (h12 : s.vars.get (.i64, 12) = BitVec.ofNat 64 (4 * i)) : Inv b (i + 1) (wordStep.exec inp s) := by
