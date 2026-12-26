@@ -25,7 +25,7 @@ namespace Entry
 open Arm64 AsmCore Feas ArmLower LeanNative.Backend.TargetIR
 open LeanNative.Loop hiding St
 open LeanNative.Loop.Mach (rdN Args Result)
-open LeanNative.Loop.Compact (Pred nums size_nums rd_nums num)
+open LeanNative.Loop.Compact (Pred keptWords)
 
 /-! ## The slots as bytes -/
 
@@ -47,31 +47,32 @@ theorem read_slots (xs : Array UInt32) {i : Nat} (h : i < xs.size) : readLE (slo
   simp only [List.getElem_map, Array.getElem_toList, slotOf_toNat]
   exact Nat.mod_eq_of_lt (by have := xs[i].toNat_lt; omega)
 
-theorem num_slots (xs : Array UInt32) {i : Nat} (h : i < xs.size) : num (slotBytes xs) i = xs[i].toBitVec := by
-  have e : rd .i64 (slotBytes xs) i = slotOf xs[i] := by
-    show BitVec.ofNat 64 (readLE (slotBytes xs) (i * 8) 8) = _
-    rw [Nat.mul_comm, read_slots xs h]; rfl
-  have e' : num (slotBytes xs) i = (slotOf xs[i] >>> 1).setWidth 32 := congrArg (fun v : BitVec 64 => (v >>> 1).setWidth 32) e
-  have h32 : (slotOf xs[i] >>> 1).setWidth 32 = xs[i].toBitVec := by
-    have hx := xs[i].toNat_lt
-    apply BitVec.eq_of_toNat_eq
-    rw [BitVec.toNat_setWidth, BitVec.toNat_ushiftRight, slotOf_toNat, Nat.shiftRight_eq_div_pow]
-    show (2 * xs[i].toNat + 1) / 2 ^ 1 % 2 ^ 32 = xs[i].toNat
-    omega
-  exact e'.trans h32
+theorem word_slots (xs : Array UInt32) {i : Nat} (h : i < xs.size) : rd .i64 (slotBytes xs) i = slotOf xs[i] := by
+  show BitVec.ofNat 64 (readLE (slotBytes xs) (i * 8) 8) = _
+  rw [Nat.mul_comm, read_slots xs h]; rfl
 
-theorem passed_slots {p : Pred} (hp : p.good = true) (xs : Array UInt32) :
-    passed p (nums (slotBytes xs)) = (xs.filter p.keep).toList.map (·.toBitVec) := by
-  have n8 : (slotBytes xs).size / 8 = xs.size := by rw [size_slots, Nat.mul_div_cancel_left _ (by decide)]
-  have hw : (List.range xs.size).map (rd .i32 (nums (slotBytes xs))) = xs.toList.map (·.toBitVec) := by
+theorem slotOf_num (x : UInt32) : (slotOf x >>> 1).setWidth 32 = x.toBitVec := by
+  have hx := x.toNat_lt
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_setWidth, BitVec.toNat_ushiftRight, slotOf_toNat, Nat.shiftRight_eq_div_pow]
+  show (2 * x.toNat + 1) / 2 ^ 1 % 2 ^ 32 = x.toNat
+  omega
+
+theorem kept_slots {p : Pred} (hp : p.good = true) (xs : Array UInt32) :
+    keptWords p (slotBytes xs) ((slotBytes xs).size / 8) = (xs.filter p.keep).toList.map slotOf := by
+  have hw : (List.range xs.size).map (rd .i64 (slotBytes xs)) = xs.toList.map slotOf := by
     apply List.ext_getElem
     · rw [List.length_map, List.length_range]; exact (List.length_map ..).symm
     · intro i h1 h2
       have hi : i < xs.size := by rwa [List.length_map, List.length_range] at h1
       rw [List.getElem_map, List.getElem_range]
-      exact ((rd_nums (by rw [n8]; exact hi)).trans (num_slots xs hi)).trans (List.getElem_map (·.toBitVec) (l := xs.toList)).symm
-  rw [passed, nums_count, n8, Array.toList_filter]
-  exact (congrArg (List.filter p.bit) hw).trans (filter_words _ _ _ (Pred.bit_eq p hp) _)
+      exact (word_slots xs hi).trans (List.getElem_map slotOf (l := xs.toList)).symm
+  rw [size_slots, Nat.mul_div_cancel_left _ (by decide), Array.toList_filter]
+  refine (congrArg (List.filter p.slot) hw).trans ?_
+  rw [List.filter_map]
+  refine congrArg (List.map slotOf) (List.filter_congr fun x _ => ?_)
+  show p.bit ((slotOf x >>> 1).setWidth 32) = _
+  rw [slotOf_num]; exact Pred.bit_eq p hp x
 
 theorem holds_slots {m : LeanNative.Loop.Mach.FlatMem} {p : BitVec 64} {xs : Array UInt32}
     (h : ∀ i (hi : i < xs.size), rdN m (p + BitVec.ofNat 64 (8 * i)) 8 = 2 * xs[i].toNat + 1) :
@@ -195,7 +196,7 @@ theorem object_answer {ret : BitVec 64} (hp : p.good = true) (h : ObjectCall cpu
   rw [g, fm] at hme
   rw [g] at hst
   have yes : xs.size < 2 ^ 57 → u.regs.regs 0#5 = s.regs.regs 2#5 + 8#64 ∧
-      Boxed p (nums (slotBytes xs)) (s.regs.regs 2#5 + 8#64) u.mem.read8 := fun r => by
+      Slotted p (slotBytes xs) (s.regs.regs 2#5 + 8#64) u.mem.read8 := fun r => by
     have := hu.run (g.trans (decide_eq_true r))
     rw [show (slotTask p).buffer (moved objectMoves s) = s.regs.regs 2#5 + 8#64 from r2] at this
     exact this
@@ -206,20 +207,20 @@ theorem object_answer {ret : BitVec 64} (hp : p.good = true) (h : ObjectCall cpu
     · rename_i r; exact (yes r).1
     · rename_i r; exact hu.notRun (g.trans (decide_eq_false r))
   · obtain ⟨-, b⟩ := yes r
-    have e := passed_slots hp xs
-    have hl : (passed p (nums (slotBytes xs))).length = (xs.filter p.keep).size := by
+    have e := kept_slots hp xs
+    have hl : (keptWords p (slotBytes xs) ((slotBytes xs).size / 8)).length = (xs.filter p.keep).size := by
       rw [e, List.length_map, Array.length_toList]
     have a8 : ∀ n, s.regs.regs 2#5 + 8#64 + BitVec.ofNat 64 n = s.regs.regs 2#5 + BitVec.ofNat 64 (8 + n) :=
       fun n => LeanNative.Loop.Mach.add_ofNat _ 8 n
     refine ⟨b.size.trans hl, ?_, fun i hi => ?_⟩
     · have := b.capacity
-      rw [show s.regs.regs 2#5 + 8#64 + 8#64 = _ from a8 8, nums_count, size_slots, Nat.mul_div_cancel_left _ (by decide)] at this
+      rw [show s.regs.regs 2#5 + 8#64 + 8#64 = _ from a8 8, size_slots, Nat.mul_div_cancel_left _ (by decide)] at this
       exact this
     · have := b.slot i (hl ▸ hi)
       rw [a8, show 8 + (16 + 8 * i) = 24 + 8 * i by omega] at this
       refine this.trans ?_
       rw [e, List.getD_eq_getElem?_getD, List.getElem?_map, Array.getElem?_toList, Array.getElem?_eq_getElem hi]
-      rfl
+      exact slotOf_toNat _
   · exact (hme a).2 fun hb => ha ⟨of_decide_eq_true hb.1, space_iff.1 hb.2⟩
 
 /-! ## From the file -/

@@ -6,7 +6,7 @@ import LeanNative.Roadmap.Loop.CompactSlots
 
 `slotPlan p` keeps the elements of a Lean `Array UInt32` that pass the test `p`. Input and buffer have the same layout: 8 bytes
 for an element. The buffer holds what is behind the header of the new array, as in `Entry.Boxed`: the number kept, the number
-read as the capacity, then the word `2 * x + 1` for each kept `x`. `slotTask` says nothing about the words behind the last
+read as the capacity, then the kept words, `2 * x + 1` for the number `x`. `slotTask` says nothing about the words behind the last
 element. `slot_fits` gives what `call_correct` needs.
 -/
 
@@ -16,15 +16,22 @@ open Arm64 AsmCore Feas ArmLower LeanNative.Backend.TargetIR
 open LeanNative.Loop hiding St
 open LeanNative.Loop.Mach (rdN Args Result Holds)
 open LeanNative.Loop.Compact (Pred SlotMiddle slotFrame slotK slotWordK slotArmK none_slotMiddle slotBlocks_middle
-  slotFrame_exec nums size_nums)
+  slotFrame_exec keptWords keptWords_le)
 
-/-- The guard of `boxedTask`, a buffer of 8 bytes for each slot and 16 more, and the contract for the numbers of the slots. -/
+/-- The kept slots of `b` as a filter from array to array leaves them at `o`: how many, how many the input has, the words. -/
+structure Slotted (p : Pred) (b : ByteArray) (o : BitVec 64) (m : LeanNative.Loop.Mach.FlatMem) : Prop where
+  size : rdN m o 8 = (keptWords p b (b.size / 8)).length
+  capacity : rdN m (o + 8#64) 8 = b.size / 8
+  slot : ∀ i, i < (keptWords p b (b.size / 8)).length →
+    rdN m (o + BitVec.ofNat 64 (16 + 8 * i)) 8 = ((keptWords p b (b.size / 8)).getD i 0).toNat
+
+/-- The guard of `boxedTask`, a buffer of 8 bytes for each slot and 16 more, and the contract for the kept slots. -/
 def slotTask (p : Pred) : Task where
   params := [.bytes]
   guard := boxedGuard
   into := true
   size xs := 16 + 8 * ((inputBuf xs 0).size / 8)
-  post xs o v m := v = o ∧ Boxed p (nums (inputBuf xs 0)) o m
+  post xs o v m := v = o ∧ Slotted p (inputBuf xs 0) o m
 
 variable {name : String} {p : Pred} {mid : Stmt} {b : ByteArray}
 
@@ -35,15 +42,12 @@ theorem slotK_size (hb : b.size < 2 ^ 60) : ((slotK name p mid).outSize [.bytes 
   rw [BitVec.toNat_add, BitVec.toNat_mul, BitVec.toNat_udiv, small (n := b.size) (by omega), h8, h16]
   omega
 
-theorem nums_count (b : ByteArray) : (nums b).size / 4 = b.size / 8 := by
-  rw [size_nums, Nat.mul_div_cancel _ (by decide)]
-
-/-- A run stays in bounds, and the buffer is as `Boxed` says, whatever it held before. -/
+/-- A run stays in bounds, and the buffer is as `Slotted` says, whatever it held before. -/
 theorem slotK_run (hm : SlotMiddle p mid) (hb : b.size < 2 ^ 60) {B : ByteArray}
     (hB : B.size = ((slotK name p mid).outSize [.bytes b]).toNat) :
     let t := (slotFrame p mid).exec (inputBuf [.bytes b]) { (slotK name p mid).start [.bytes b] with bufs := Bufs.put #[] 0 B }
     t.ok = true ∧ ∀ {o v : BitVec 64} {m : LeanNative.Loop.Mach.FlatMem},
-      Result o v m (.buf (t.bufs.get 0)) → v = o ∧ Boxed p (nums b) o m := by
+      Result o v m (.buf (t.bufs.get 0)) → v = o ∧ Slotted p b o m := by
   let s : LeanNative.Loop.St := { (slotK name p mid).start [.bytes b] with bufs := Bufs.put #[] 0 B }
   have hz : (s.bufs.get 0).size = 16 + 8 * (b.size / 8) :=
     (congrArg ByteArray.size (Bufs.get_put_same _ _ _)).trans (hB.trans (slotK_size hb))
@@ -52,13 +56,12 @@ theorem slotK_run (hm : SlotMiddle p mid) (hb : b.size < 2 ^ 60) {B : ByteArray}
     show (true && decide (((slotK name p mid).outSize [.bytes b]).toNat < 2 ^ 63)) = true
     rw [slotK_size hb, Bool.true_and, decide_eq_true_eq]; omega
   obtain ⟨h1, h2, h3, h4⟩ := slotFrame_exec hm (inp := inputBuf [.bytes b]) h0 rfl rfl hz hb ok
-  have hk : Compact.kept p (nums b) (b.size / 8) = passed p (nums b) := by rw [passed, nums_count]
-  change _ = BitVec.ofNat 64 (Compact.kept p (nums b) (b.size / 8)).length at h2
-  change ∀ i, i < (Compact.kept p (nums b) (b.size / 8)).length → _ at h4
+  change _ = BitVec.ofNat 64 (keptWords p b (b.size / 8)).length at h2
+  change ∀ i, i < (keptWords p b (b.size / 8)).length → _ = (keptWords p b (b.size / 8)).getD i 0 at h4
   refine ⟨h1, fun {o v m} r => ?_⟩
   have r : v = o ∧ Holds m o (((slotFrame p mid).exec (inputBuf [.bytes b]) s).bufs.get 0) := r
   have size := (exec_size (inputBuf [.bytes b]) (slotFrame p mid) s 0).trans hz
-  have len : (passed p (nums b)).length ≤ b.size / 8 := hk ▸ Compact.kept_le p (nums b) _
+  have len := keptWords_le p b (b.size / 8)
   -- word `i` of the buffer in memory
   have word : ∀ i x, i * 8 + 8 ≤ 16 + 8 * (b.size / 8) → x < 2 ^ 64 →
       rd .i64 (((slotFrame p mid).exec (inputBuf [.bytes b]) s).bufs.get 0) i = BitVec.ofNat 64 x →
@@ -66,12 +69,11 @@ theorem slotK_run (hm : SlotMiddle p mid) (hb : b.size < 2 ^ 60) {B : ByteArray}
     intro i x hi hx e
     have e := (rd_toNat (by decide) _ i).symm.trans ((congrArg BitVec.toNat e).trans (small hx))
     exact (r.2.read 8 _ (by rw [size]; exact hi)).trans e
-  refine ⟨r.1, ?_, (word 1 _ (by omega) (by omega) h3).trans (nums_count b).symm, fun i hi => ?_⟩
-  · have := word 0 (passed p (nums b)).length (by omega) (by omega) (by rw [← hk]; exact h2)
+  refine ⟨r.1, ?_, word 1 _ (by omega) (by omega) h3, fun i hi => ?_⟩
+  · have := word 0 _ (by omega) (by omega) h2
     rwa [Nat.zero_mul, show o + BitVec.ofNat 64 0 = o from BitVec.add_zero o] at this
-  · have hv := ((passed p (nums b)).getD i 0).isLt
-    have := word (2 + i) (2 * ((passed p (nums b)).getD i 0).toNat + 1) (by omega) (by omega)
-      (by have := h4 i (by rw [hk]; exact hi); rwa [show inputBuf [.bytes b] 0 = b from rfl, hk] at this)
+  · have := word (2 + i) ((keptWords p b (b.size / 8)).getD i 0).toNat (by omega) (BitVec.isLt _)
+      ((h4 i hi).trans (BitVec.ofNat_toNat .. |>.trans (BitVec.setWidth_eq _)).symm)
     rwa [show (2 + i) * 8 = 16 + 8 * i by omega] at this
 
 theorem slotK_kernel (hm : SlotMiddle p mid) {c : Stmt}
