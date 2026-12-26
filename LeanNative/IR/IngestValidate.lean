@@ -360,6 +360,18 @@ def validateDecl (src : Decl .impure) (d : LNIR0.Decl) (pkgPfx : String := "") (
     (callees : List (Lean.Name × CalleeInfo) := []) : Bool :=
   decide (d.name = mangleDeclName pkgPfx src.name) && validateBody src d pkgPfx fuel callees
 
+/-- `validateDecl` against each source in turn, with the sources' symbols computed beforehand. -/
+def validatedByAny (srcs : List (String × Decl .impure)) (d : LNIR0.Decl) (pkgPfx : String)
+    (fuel : Nat) (callees : List (Lean.Name × CalleeInfo)) : Bool :=
+  srcs.any fun (sym, src) => decide (d.name = sym) && validateBody src d pkgPfx fuel callees
+
+/-- It is the same check: one source accepts `d` exactly when one accepts it through `validateDecl`. -/
+theorem validatedByAny_eq (srcs : List (Decl .impure)) (d : LNIR0.Decl) (pkgPfx : String)
+    (fuel : Nat) (callees : List (Lean.Name × CalleeInfo)) :
+    validatedByAny (srcs.map fun s => (mangleDeclName pkgPfx s.name, s)) d pkgPfx fuel callees =
+      srcs.any fun s => validateDecl s d pkgPfx fuel callees := by
+  simp only [validatedByAny, List.any_map, Function.comp_def, validateDecl]
+
 /-- The local impure declarations and their callee table, collected as `ingestLocalImpureModule` does. -/
 def localImpureSources (pkgPfx : String := "") :
     CoreM (List (Decl .impure) × List (Lean.Name × CalleeInfo)) := do
@@ -487,8 +499,8 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
   let raw := { raw with decls := raw.decls.filter (!stock.contains ·.name) }
   let m := mutate raw
   let (srcs, callees) ← localImpureSources pkgPfx
-  let (kept, rejected) := m.decls.partition fun d =>
-    srcs.any fun s => validateDecl s d pkgPfx 16384 callees
+  let named := srcs.map fun s => (mangleDeclName pkgPfx s.name, s)
+  let (kept, rejected) := m.decls.partition fun d => validatedByAny named d pkgPfx 16384 callees
   let rej := rejected.map (·.name)
   return ({ m with decls := kept }, fbs ++ rej.map (·, "ingest_validate_rejected"), rej)
 
