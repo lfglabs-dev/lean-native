@@ -54,6 +54,15 @@ def encQuad (load : Bool) (t : BitVec 5) : AddrMode → Option (BitVec 32)
 def encElem : SveElemSize → BitVec 32
   | .B8 => 0 | .H16 => 0x400000 | .S32 => 0x800000 | .D64 => 0xc00000
 
+/-- An SVE instruction under a predicate, with two more register fields. -/
+def encPred (w : BitVec 32) (sz : SveElemSize) (g : BitVec 3) (n d : BitVec 5) : BitVec 32 :=
+  w ||| encElem sz ||| g.setWidth 32 <<< 10 ||| n.setWidth 32 <<< 5 ||| d.setWidth 32
+
+/-- Two registers of 16 bytes at `b + o`; the field holds `o / 16` as a signed number. -/
+def encPair (w : BitVec 32) (t1 t2 : BitVec 5) : AddrMode → Option (BitVec 32)
+  | .Offset b o => some (fields (w ||| (o.extractLsb' 4 7).setWidth 32 <<< 15 ||| t2.setWidth 32 <<< 10) (.gpr t1) b (.gpr 0))
+  | _ => none
+
 def encode : Arm64.Instr → Option (BitVec 32)
   | .addSubImm .W64 op d n c false =>
     some (fields (0x91000000 ||| encAddSub op ||| c.setWidth 32 <<< 10) d n (.gpr 0))
@@ -111,6 +120,26 @@ def encode : Arm64.Instr → Option (BitVec 32)
       g.setWidth 32 <<< 10 ||| n.setWidth 32 <<< 5 ||| d.setWidth 32)
   | .sve (.compact wide g n d) => some ((if wide then 0x05e18000 else 0x05a18000) ||| g.setWidth 32 <<< 10 |||
       n.setWidth 32 <<< 5 ||| d.setWidth 32)
+  | .simdThreeDiff q u sz m op n d =>
+    some (encVec (0x0e200000 ||| sz.setWidth 32 <<< 22 ||| m.setWidth 32 <<< 16 ||| op.setWidth 32 <<< 12) q u n d)
+  | .ldpSimd .Q128 t1 t2 a => encPair 0xad400000 t1 t2 a
+  | .stpSimd .Q128 t1 t2 a => encPair 0xad000000 t1 t2 a
+  | .sve (.cntp sz g n d) => some (0x25208000 ||| encElem sz ||| g.setWidth 32 <<< 10 ||| n.setWidth 32 <<< 5 |||
+      d.setWidth 32)
+  | .sve (.intBinPred sz op g m d) => match op with
+    | .mul => some (encPred 0x04100000 sz g m d)
+    | .umax => some (encPred 0x04090000 sz g m d)
+    | .umin => some (encPred 0x040b0000 sz g m d)
+    | _ => none
+  | .sve (.sve2MulUnpred sz .mul n m d) => some (0x04206000 ||| encElem sz ||| m.setWidth 32 <<< 16 ||| n.setWidth 32 <<< 5 |||
+      d.setWidth 32)
+  | .sve (.intCmpVec sz op g n m d) =>
+    let w : BitVec 32 → Option (BitVec 32) := fun w =>
+      some (encPred w sz g n (d.setWidth 5) ||| m.setWidth 32 <<< 16)
+    match op with
+    | .hs => w 0x24000000 | .hi => w 0x24000010 | .ge => w 0x24008000 | .gt => w 0x24008010
+    | .eq => w 0x2400a000 | .ne => w 0x2400a010
+    | _ => none
   | _ => none
 
 def bytesOf (w : BitVec 32) : List (BitVec 8) :=

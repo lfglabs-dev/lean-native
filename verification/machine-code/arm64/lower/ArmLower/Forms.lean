@@ -53,6 +53,9 @@ def Forms.amount (h : BitVec 4) (b : BitVec 3) : BitVec 4 × BitVec 3 :=
   else if h.toNat < 4 then (h, b)
   else if h.toNat < 8 then (4, 0) else (8, 0)
 
+/-- The offsets of `LDP` and `STP` with 16 bytes a register: multiples of 16 from -1024 to 1008. -/
+def Forms.pairable (o : BitVec 64) : Bool := o.toNat % 16 = 0 ∧ (o + 1024).toNat < 2048
+
 open Forms in
 /-- Where a field decides what an instruction does or what another field means, only the values that `emit` uses are
 erased, and any other instruction stays as it is. -/
@@ -85,6 +88,8 @@ def form : Arm64.Instr → Arm64.Instr
   | .simdImmShift q u h b op n d =>
     -- with `h = 0` these words are `MVNI` and the like, and `n` is a part of the constant
     if q = true ∧ u = true ∧ op = 0 ∧ h ≠ 0 then .simdImmShift q u (amount h b).1 (amount h b).2 op 0 0
+    -- `SHRN`; from `h = 8` on the word is no instruction
+    else if u = false ∧ op = 0x10 ∧ (h = 4 ∨ h = 5 ∨ h = 6 ∨ h = 7) then .simdImmShift q u 4 1 op 0 0
     else .simdImmShift q u h b op n d
   | .simdPermute q sz _ op _ _ => .simdPermute q sz 0 op 0 0
   | .ldrSimd .Q128 t a => .ldrSimd .Q128 (data a t 0) (addr 16 a)
@@ -92,6 +97,16 @@ def form : Arm64.Instr → Arm64.Instr
   | .sve (.ptrue sz st p _) => .sve (.ptrue sz st p 0)
   | .sve (.intCmpImm sz op _ _ i _) => .sve (.intCmpImm sz op 0 0 i 0)
   | .sve (.compact w _ _ _) => .sve (.compact w 0 0 0)
+  | .simdThreeDiff q u sz _ op _ _ => .simdThreeDiff q u sz 0 op 0 0
+  -- a load of one register twice is no instruction
+  | .ldpSimd .Q128 t u (.Offset b o) =>
+    if t ≠ u ∧ pairable o then .ldpSimd .Q128 0 1 (.Offset (reg b) 0) else .ldpSimd .Q128 t u (.Offset b o)
+  | .stpSimd .Q128 t u (.Offset b o) =>
+    if pairable o then .stpSimd .Q128 0 0 (.Offset (reg b) 0) else .stpSimd .Q128 t u (.Offset b o)
+  | .sve (.cntp sz _ _ d) => .sve (.cntp sz 0 0 (fld d))
+  | .sve (.intBinPred sz op _ _ _) => .sve (.intBinPred sz op 0 0 0)
+  | .sve (.sve2MulUnpred sz op _ _ _) => .sve (.sve2MulUnpred sz op 0 0 0)
+  | .sve (.intCmpVec sz op _ _ _ _) => .sve (.intCmpVec sz op 0 0 0 0)
   | i => i
 
 /-! ## Examples with every shape -/
@@ -115,7 +130,7 @@ def rhs : List (Rhs Nat) :=
   (List.range 4).map (.lane 32 · 0) ++ (List.range 2).map (.lane 64 · 0)
 
 def vrhs : List (VRhs Nat) :=
-  [.mov 0, .blend 0 1 2, .ext 4 0 1, .bin 32 .mul 0 1] ++ opds.map (.load 0 ·) ++ [32, 64].flatMap fun k =>
+  [.mov 0, .blend 0 1 2, .blend 1 2 0, .blend 1 0 2, .blend 1 2 3, .ext 4 0 1, .bin 32 .mul 0 1] ++ opds.map (.load 0 ·) ++ [32, 64].flatMap fun k =>
     opds.map (.splat k) ++ [VBin.and_, .or_, .xor, .add, .sub].map (.bin k · 0 1) ++
     cmpOps.map (.cmp k · 0 1) ++ [.compress k 0 1, .shift k .lshr 0 1, .zip k false 0 1, .zip k true 0 1]
 
@@ -133,5 +148,35 @@ end Forms
 /-- All forms, each once; the return to the caller comes after the code. -/
 def forms : List Arm64.Instr :=
   ((Forms.codes.flatMap emit ++ [Arm64.Instr.ret (x 30)]).map form).eraseDups
+
+/-! ## Forms that run on hardware before the lowering uses them -/
+
+/-- Instructions that the lowering does not emit yet, all or some of them: `d` and `e` are two targets, `n` and `m` sources,
+`g` and `p` predicates, `i` gives the constants. With them in the table one run on hardware is enough for the next steps. -/
+def Forms.more (d e n m : BitVec 5) (g : BitVec 3) (p q : BitVec 4) (i : Nat) : List Arm64.Instr :=
+  let shr := BitVec.ofNat 7 (64 - (1 + i % 32))
+  let off := BitVec.ofNat 64 (16 * (i % 128)) - (if i % 128 < 64 then 0 else 2048)
+  [same true 1 3 d n m, same true 2 3 d n m, same true 3 3 d n m,  -- BSL, BIT, BIF
+    same true 2 0x0c d n m, same true 2 0x0d d n m,                -- UMAX, UMIN on 32 bits
+    same false 2 0x12 d n m, same false 3 0x11 d n m, same false 2 0x11 d n m,  -- MLA, CMTST
+    .simdPermute true 2 m 1 n d, .simdPermute true 3 m 1 n d,      -- UZP1
+    .simdPermute true 2 m 5 n d, .simdPermute true 3 m 5 n d,      -- UZP2
+    .simdTwoRegMisc false false 2 0x12 n d, .simdTwoRegMisc true false 2 0x12 n d,  -- XTN, XTN2
+    .simdImmShift false false (shr.extractLsb' 3 4) (shr.extractLsb' 0 3) 0x10 n d,  -- SHRN, SHRN2
+    .simdImmShift true false (shr.extractLsb' 3 4) (shr.extractLsb' 0 3) 0x10 n d,
+    .simdThreeDiff false true 2 m 0x0c n d, .simdThreeDiff true true 2 m 0x0c n d,  -- UMULL, UMULL2
+    .simdThreeDiff false true 2 m 0x08 n d, .simdThreeDiff true true 2 m 0x08 n d,  -- UMLAL, UMLAL2
+    .simdTwoRegMisc true true 2 0x02 n d, .simdTwoRegMisc true true 2 0x06 n d,  -- UADDLP, UADALP
+    .ldpSimd .Q128 d e (.Offset (.gpr n) off), .stpSimd .Q128 n m (.Offset (.gpr d) off),
+    .sve (.intBinPred .D64 .mul g m d), .sve (.sve2MulUnpred .D64 .mul n m d),  -- the second is SVE2
+    .sve (.intBinPred .D64 .umax g m d), .sve (.intBinPred .D64 .umin g m d)] ++
+  [SveElemSize.S32, .D64].flatMap fun sz =>
+    [SveIntCmpOp.eq, .ne, .hi, .hs, .gt, .ge].map (fun op => .sve (.intCmpVec sz op g n m q)) ++
+    [.sve (.cntp sz p q d)]
+
+/-- The forms of the hardware table: the emitted ones and `Forms.more`, each once, in the order of their words. -/
+def Forms.tested (word : Arm64.Instr → Option (BitVec 32)) : List Arm64.Instr :=
+  ((forms ++ (Forms.more 0 1 2 3 0 0 0 0).map form).eraseDups).mergeSort fun a b =>
+    ((word a).getD 0).toNat ≤ ((word b).getD 0).toNat
 
 end ArmLower

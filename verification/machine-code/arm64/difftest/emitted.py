@@ -1,4 +1,4 @@
-"""Every instruction form that the lowering emits, compared between the ISA model and a processor or qemu.
+"""Every instruction form that the lowering emits, and those of `Forms.more` that it does not emit yet, compared between the ISA model and a processor or qemu.
 usage: emitted.py QEMU WORKDIR [SEED [SCALE]]   (after `lake build` in ../lower; SCALE multiplies the random states)
 QEMU = "native" runs on this ARM64 Linux machine with 128-bit SVE vectors, on the core CORE=n (required).
 
@@ -41,8 +41,9 @@ def generate(out, table, *drop):
     return lake('lean', '--run', 'test/Snippets.lean', f'{WD}/old.txt', f'{WD}/{out}', f'{WD}/{table}', SEED, *drop,
                 stderr=subprocess.PIPE if drop else None, stdout=subprocess.PIPE if drop else None, text=True)
 if generate('snippets.txt', 'table.tsv').returncode: sys.exit('a form has no snippet')
-r = generate('dropped.txt', 'dropped.tsv', '3')
-assert r.returncode == 1 and r.stderr.startswith('form 3 has no snippet'), f'a missing snippet was not found: {r.stderr}'
+ADD = next(l.split('\t')[0] for l in open(f'{WD}/table.tsv') if l.split('\t')[1] == '8b000000')  # add x, x, x
+r = generate('dropped.txt', 'dropped.tsv', ADD)
+assert r.returncode == 1 and r.stderr.startswith(f'form {ADD} has no snippet'), f'a missing snippet was not found: {r.stderr}'
 SNIPPETS = [l.rstrip('\n').split('|') for l in open(f'{WD}/snippets.txt')]
 
 # --- states
@@ -59,7 +60,7 @@ def states(name, xs, vs, ps, mem, flags, i, n):
     regs = flags or xs[:2]
     if len(set(regs)) == 2: values = list(itertools.product(EDGE, EDGE))[i::n]
     elif regs: values = [(v,) * len(regs) for v in EDGE]
-    else: values = [()] * (len(PRED) + 14 if vs or mem else 4)
+    else: values = [()] * (len(PRED) + 14 if vs or ps or mem else 4)
     if len(values) < 12: values += [None] * (12 - len(values))
     for j, v in enumerate(values + [None] * (6 * SCALE)):
         rnd.seed(f'{SEED} {name} {j} {xs} {vs} {mem} {flags}')
@@ -83,7 +84,8 @@ def states(name, xs, vs, ps, mem, flags, i, n):
         for a in vs[1:]:  # equal lanes in two sources
             if rnd.random() < .5: m = sum(rnd.choice([0, 2**32 - 1]) << s for s in range(0, 128, 32)); w[a] = w[a] & ~m | w[vs[0]] & m
         for a, y in enumerate(w): struct.pack_into('<2Q', d, 512 + 16 * a, y % M, y >> 64)
-        for a in ps: struct.pack_into('<H', d, 256 + 2 * a, PRED[j] if j < len(PRED) else rnd.getrandbits(16))
+        for h, a in enumerate(ps):  # a second predicate is independent of the first
+            struct.pack_into('<H', d, 256 + 2 * a, rnd.choice([*PRED, rnd.getrandbits(16)]) if h else PRED[j] if j < len(PRED) else rnd.getrandbits(16))
         yield bytes(d), x
 ints = lambda s: [int(a) for a in s.split(',') if a]
 def nzcv(a, b):
@@ -167,11 +169,11 @@ broken = [n for n, t in result.items() if t[1] or t[2]]
 print(f'{len(rows) - 1} forms, {len(rows) - 1 - bad} agree; {len(cases)} cases, {sum(t[0] for t in result.values())} equal')
 
 # --- a fault that must be found: the processor subtracts where the case says add
-some = [c for c in cases if c[0] in ('7.2', '7.4')]
+some = [c for c in cases if c[0] in (f'{ADD}.2', f'{ADD}.4')]
 wrong = bytes(a | b for a, b in zip(some[0][2], bytes.fromhex('00000040')))
-assert some[0][0] == '7.2' and wrong != some[0][2]
-r = run(some, fault=('7.2', wrong))
-assert r['7.2'][1] > 0 and r['7.4'][1:3] == [0, 0], 'the planted fault was not found'
+assert some[0][0] == f'{ADD}.2' and wrong != some[0][2]
+r = run(some, fault=(f'{ADD}.2', wrong))
+assert r[f'{ADD}.2'][1] > 0 and r[f'{ADD}.4'][1:3] == [0, 0], 'the planted fault was not found'
 shutil.rmtree(f'{WD}/parts/fault0')
 print('planted fault found')
 if bad or broken: sys.exit(f'NOT EQUAL: {bad} forms, {len(broken)} snippets; the cases are in {WD}/parts')

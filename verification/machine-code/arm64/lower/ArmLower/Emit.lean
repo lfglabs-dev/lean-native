@@ -162,6 +162,14 @@ def vcmp (k d a b : Nat) : CmpOp → Arm
   | .slt => [same false (size k) 6 (v d) (v b) (v a)]
   | .sle => [same false (size k) 7 (v d) (v b) (v a)]
 
+/-- The bits of `a` where `c` is one and those of `b` where it is zero. `BSL` takes the mask from its target, `BIT` and
+`BIF` put bits of one source into the other. -/
+def blend (d c a b : Nat) : Arm :=
+  if d = c then [same true 1 3 (v d) (v a) (v b)]
+  else if d = b then [same true 2 3 (v d) (v a) (v c)]
+  else if d = a then [same true 3 3 (v d) (v b) (v c)]
+  else [same false 2 3 (v d) (v c) (v c), same true 1 3 (v d) (v a) (v b)]
+
 def vset (d : Nat) : VRhs Nat → Arm
   | .mov a => [same false 2 3 (v d) (v a) (v a)]
   | .splat k a => (opR 16 a).1 ++
@@ -170,7 +178,7 @@ def vset (d : Nat) : VRhs Nat → Arm
   | .cmp k op a b => vcmp k d a b op
   | .shift k _ a n => [ushr k d a n]
   | .sel .. => []
-  | .blend c a b => [same false 0 3 0 (v a) (v c), same false 1 3 1 (v b) (v c), same false 2 3 (v d) 0 1]
+  | .blend c a b => blend d c a b
   | .ext n a b => [.simdExt true (v b) (BitVec.ofNat 4 n) (v a) (v d)]
   | .compress k c a =>
     [.sve (.ptrue (elem k) false (if k = 64 then 2 else 4) 0), .sve (.intCmpImm (elem k) .ne 0 (v c) 0 1),

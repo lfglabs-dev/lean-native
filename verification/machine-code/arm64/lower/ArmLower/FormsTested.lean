@@ -5,7 +5,7 @@ import ArmLower.Encode
 # The list of forms is the one that ran on hardware
 
 `test/forms-spark.tsv` is the table of the run on the DGX Spark, one line for each form. The build of this package fails
-if `forms` gives other instruction words, or gives them in another order, if a line does not say that the form ran and
+if `Forms.tested` gives other instruction words, or gives them in another order, if a line does not say that the form ran and
 agreed (at least one equal case, no different one, no error), or if the text is anything but the heading and these lines.
 This is a check that the compiler evaluates, not a theorem. Replace the table only by one from a run on hardware (`HARDWARE.md`).
 -/
@@ -34,9 +34,9 @@ def Forms.allAgree (words : List String) (text : String) : Bool :=
       ((words.zip lines).zipIdx.all fun ((w, l), n) => Forms.agrees n w l)
 
 /-- The words of the list. -/
-def Forms.words : List String := forms.map fun i => ((encode i).map (·.toHex)).getD "none"
+def Forms.words : List String := (Forms.tested encode).map fun i => ((encode i).map (·.toHex)).getD "none"
 
-#guard Forms.words.length = 188 && Forms.allAgree Forms.words Forms.table
+#guard Forms.words.length = 229 && Forms.allAgree Forms.words Forms.table
 
 /-- A line of the table with these results. -/
 def Forms.row (n w results : String) : String := s!"{n}\t{w}\tf\t\t\t\t{results}"
@@ -89,9 +89,16 @@ def Forms.apart : List (Arm64.Instr × Arm64.Instr) := [
   (.simdImmShift true true 1 0 0 0 0, .simdImmShift true true 1 1 0 0 0),
   (.simdImmShift true true 2 0 0 0 0, .simdImmShift true true 2 1 0 0 0),
   (.simdImmShift true true 4 0 0 0 0, .simdImmShift true true 4 1 0 0 0),
-  (.simdImmShift true true 8 0 0 0 0, .simdImmShift true true 8 1 0 0 0)]
+  (.simdImmShift true true 8 0 0 0 0, .simdImmShift true true 8 1 0 0 0),
+  -- a narrowing shift from lanes of 128 bits
+  (.simdImmShift false false 8 1 0x10 0 0, .simdImmShift false false 4 1 0x10 0 0),
+  -- pairs: one register loaded twice, offsets that the field does not hold, a base register that changes
+  (.ldpSimd .Q128 2 2 (.Offset (.gpr 1) 0), .ldpSimd .Q128 2 3 (.Offset (.gpr 1) 0)),
+  (.ldpSimd .Q128 2 3 (.Offset (.gpr 1) 8), .ldpSimd .Q128 2 3 (.Offset (.gpr 1) 16)),
+  (.stpSimd .Q128 2 3 (.Offset (.gpr 1) 1024), .stpSimd .Q128 2 3 (.Offset (.gpr 1) 1008)),
+  (.stpSimd .Q128 2 3 (.PostIndex (.gpr 1) 32), .stpSimd .Q128 2 3 (.Offset (.gpr 1) 32))]
 
 /- `form` keeps them apart, and the first of each has no form in the list. -/
-#guard Forms.apart.all fun (a, b) => form a ≠ form b && !forms.contains (form a)
+#guard Forms.apart.all fun (a, b) => form a ≠ form b && !(Forms.tested encode).contains (form a)
 
 end ArmLower
