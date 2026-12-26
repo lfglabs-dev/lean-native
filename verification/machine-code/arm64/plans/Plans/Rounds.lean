@@ -107,7 +107,6 @@ def IsBlock (n : Nat) (v : Var) : Prop := ∃ j, j < n ∧ v = vec (20 + j)
 
 theorem not_block {n x : Nat} (h : x < 20) : ¬ IsBlock n (vec x) := fun ⟨j, _, e⟩ => vec_ne (by omega) e
 theorem not_block_word {n x : Nat} : ¬ IsBlock n (.i64, x) := fun ⟨_, _, e⟩ => Ty.noConfusion (congrArg Prod.fst e)
-theorem not_block_after {n j : Nat} (h : n ≤ j) : ¬ IsBlock n (vec (20 + j)) := fun ⟨k, hk, e⟩ => vec_ne (x := 20 + j) (by omega) e
 
 theorem loadUp_exec (h0 : inp 0 = b) (hl : cs.length ≤ 16) {ps : List (Term 64 .word)} {o : Nat} (hb : b.size < 2 ^ 64) : ∀ {n : Nat} {a : Stmt},
     loadUp cs ps n = some a → 8 * o + 16 * n ≤ b.size → s.ok = true → Hoisted 2 .i64 cs s.vars →

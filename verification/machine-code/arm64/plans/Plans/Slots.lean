@@ -92,8 +92,6 @@ theorem Term.plus_den (a : Term 64 .word) (c : Nat) (x : BitVec 64) : (a.plus c)
 
 def Term.half : Term 64 .word := .bin .shr .x (.lit 1)
 
-theorem Term.half_den (x : BitVec 64) : Term.half.den x = x >>> 1 := rfl
-
 /-- `k * v + c`, for the slot of `v`. -/
 def multiple (k c : Nat) : Term 64 .word :=
   let a := Term.x.repeated (k / 2)

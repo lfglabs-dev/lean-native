@@ -134,11 +134,6 @@ def compile (p : Plan) : Option Built := do
   let bytes := (← (p.task.instrs b s).mapM encode).flatMap bytesOf
   if check p f g bytes then some ⟨f, g, bytes⟩ else none
 
-theorem compile_check {p : Plan} {b : Built} (h : compile p = some b) : check p b.base b.sve b.bytes = true := by
-  simp only [compile, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.ite_none_right_eq_some, Option.some.injEq] at h
-  obtain ⟨_, _, _, _, h, rfl⟩ := h
-  exact h
-
 /-- **The code keeps the contract of a task**, if the body does from every start contents of the buffer. -/
 theorem body_kernel {k : K} {f : Found} {is : Arm} (h : body k f = some is) {T : Task} (hT : T.params = k.params) {size : Exp .i64}
     (ho' : k.out = .into size) (hs : ∀ {xs}, Typed k.params xs → T.guard.holds xs = true → (k.outSize xs).toNat = T.size xs)
