@@ -1,5 +1,5 @@
 """Random programs with chains of filters and maps, or with sums, with an image against stock Lean's C code:
-programs.py NATIVE [SEED [PROGRAMS]] [--maps | --folds].
+programs.py NATIVE [SEED [PROGRAMS]] [--maps | --folds | --mixed]. With --mixed the words of a chain have several sizes.
 
 Each program has several functions with random tests and bodies. The output is compared for the sizes below and for random ones, as this
 CPU is, with a feature word without AVX-512, and with one without CMOV, when no entry may run."""
@@ -14,7 +14,7 @@ os.environ['X86_ENTRY_ALWAYS'] = '1'
 SIZES = [0, 1, 15, 16, 17, 1003, 1000003]
 MACHINES = {'no avx512': (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7),
             'no cmov': (7, word.ALL, word.ALL & ~(1 << 15), word.ALL, 0xe7)}
-MAPS, FOLDS = '--maps' in sys.argv, '--folds' in sys.argv
+MAPS, FOLDS, MIXED = '--maps' in sys.argv, '--folds' in sys.argv, '--mixed' in sys.argv
 MAIN = '''
 def mix (x : UInt64) : UInt64 :=
   let z := (x + 0x9e3779b97f4a7c15) * 0xbf58476d1ce4e5b9
@@ -101,6 +101,45 @@ def function(rng, name, depth=2, bits=32):
     return f'@[noinline] def {name} (xs : Array {t}) : Array {t} := {e}'
 
 
+def other(e, a, b):
+    """The word `e` of `a` bits with `b` bits."""
+    return e if a == b else f'{e}.toUInt{b}'
+
+
+def through(rng, n):
+    """The element, of `n` bits, as a word of another size, perhaps after some steps: the text and the size."""
+    e = 'x'
+    for _ in range(rng.randrange(3)):
+        k = rng.choice((8, 16, 32))
+        e, n = f'({other(expr(rng, 1, e, n), n, k)})', k
+    return e, n
+
+
+def mixed(rng):
+    """A chain where the type of the words changes: the bits of the first and the last type, and the text."""
+    first = n = rng.choice((8, 16, 32))
+    e = 'xs'
+    for _ in range(rng.choice((1, 1, 2, 3))):
+        x, k = through(rng, n)
+        if rng.random() < .6:
+            to = rng.choice((8, 16, 32))
+            e, n = f'({e}.map fun (x : UInt{n}) => ({other(expr(rng, 1, x, k), k, to)} : UInt{to}))', to
+        else:
+            e = f'({e}.filter fun (x : UInt{n}) => {test(rng, 1, x, k)})'
+    return first, n, e
+
+
+def mix(rng, name):
+    """Such a chain, or a loop after it, and the line that prints the result."""
+    n, to, e = mixed(rng)
+    xs = f'{name} xs{"" if n == 32 else n}'
+    if rng.random() < .3:
+        m = rng.choice((32, 64))
+        e = f'{e}.foldl (fun (s : UInt{m}) (x : UInt{to}) => s + {expr(rng, 1, other("x", to, m), m)}) {number(rng, m)}'
+        return f'@[noinline] def {name} (xs : Array UInt{n}) : UInt{m} := {e}', f'  IO.println s!"{{{xs}}}"\n'
+    return f'@[noinline] def {name} (xs : Array UInt{n}) : Array UInt{to} := {e}', f'  show_ (({xs}).map fun x => {other("x", to, 32)})\n'
+
+
 def shown(rng, name):
     """A chain on words of some size, and the line that prints it."""
     n = rng.choice((8, 16, 32, 32))
@@ -118,7 +157,7 @@ def main():
         exe = word.tool(tmp)
         for i in range(programs):
             names = [f'f{j}' for j in range(20)]
-            made = [fold(rng, n) if FOLDS else shown(rng, n) for n in names]
+            made = [(fold if FOLDS else mix if MIXED else shown)(rng, n) for n in names]
             source = '\n'.join(f for f, _ in made) + MAIN + SHORT + ''.join(s for _, s in made)
             path = f'{tmp}/p{i}.lean'
             open(path, 'w').write(source)

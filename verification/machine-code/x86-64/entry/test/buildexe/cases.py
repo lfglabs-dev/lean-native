@@ -83,7 +83,14 @@ CASES = {
     'u16_map': (small(F + 'xs.map (fun x => if x * x < 40000 then x - 1 else x * 3)\n' + MAIN, 16), IMAGE),
     'u8_nat': (small(test('fun x => x.toNat % 10 = 3'), 8), IMAGE),
     'u8_wide': (small(F + 'xs.filter (fun x => x.toUInt64 * 1000 > 70000)\n' + MAIN, 8), 'a filter with a test that uses UInt64'),
-    'u8_to_u32': ('def f (xs : Array UInt8) : Array UInt32 := xs.map (·.toUInt32)\n' + MAIN.replace('.toUInt32)\n    let ys', '.toUInt8)\n    let ys')
+    'u8_through': ('def f (xs : Array UInt8) : Array UInt8 := xs.map (fun x => (x.toUInt32 * 77 / 256 + 300).toUInt8)\n' + small(MAIN, 8), IMAGE),
+    'u8_there': ('def g (xs : Array UInt8) : Array UInt32 := (xs.map (fun x => x.toUInt32 * 70001)).filter (· % 3 != 1)\n'
+                 'def f (xs : Array UInt32) : Array UInt32 := g ((xs.map (·.toUInt8)).filter (· < 200))\n' + MAIN, {'f': IMAGE, 'g': IMAGE}),
+    'to_u16': ('def g (xs : Array UInt32) : Array UInt16 := (xs.filter (· % 2 == 0)).map (fun x => ((~~~x.toUInt16 : UInt16) <<< (17 : UInt16)) + x.toUInt8.toUInt16)\n'
+               'def f (xs : Array UInt32) : Array UInt32 := (g xs).map (·.toUInt32)\n' + MAIN, {'f': IMAGE, 'g': IMAGE}),
+    'deep': (F + 'xs.map (fun x => if x < 9 then x &&& 255 else x % 1000)\n' + MAIN, 'no code for several words at a time'),
+    'by_byte': (F + 'xs.map (fun x => if x.toUInt8 < 9 ∨ x.toUInt8.toNat = 77 then x.toUInt8.toUInt32 else (x.toNat &&& 1000).toUInt32)\n' + MAIN, IMAGE),
+    'u8_to_u64': ('def f (xs : Array UInt8) : Array UInt64 := xs.map (·.toUInt64)\n' + MAIN.replace('.toUInt32)\n    let ys', '.toUInt8)\n    let ys')
                   .replace('{xs.foldl (fun h y => h * 31 + y) 7}', ''), 'a map to other elements'),
     'u8_trace': (small(test('fun x => dbgTrace "seen" fun _ => x % 3 == 0'), 8), 'reaches dbgTrace'),
     'and_or': (test('fun x => (x > 100 && x &&& 7 != 3) || !(x ^^^ 5 ≤ 9)'), IMAGE),
@@ -136,6 +143,8 @@ CASES = {
     'sum_nat': (total('xs.foldl (fun s x => s + x.toNat.toUInt64) 0'), IMAGE),
     'sum_u8': (total('xs.foldl (· + ·) 0', 8, 8), IMAGE),
     'sum_u8_wide': (total('xs.foldl (fun s x => s + x.toUInt64) 0', 64, 8), IMAGE),
+    'sum_other': (total('(xs.map (·.toUInt32 * 1000)).foldl (fun s x => s + x.toUInt64) 0', 64, 8), IMAGE),
+    'sum_bytes': (total('((xs.map (·.toUInt8)).filter (· > 100)).foldl (fun s x => s + x.toUInt32) 7', 32), IMAGE),
     'sum_u16': (total('xs.foldl (fun s x => if x > 300 then s + x.toUInt32 else s) 0', 32, 16), IMAGE),
     'sum_own': (total('xs.foldl add 0', before='def add (s : UInt64) (x : UInt32) : UInt64 := s + x.toUInt64\n'), IMAGE),
     'sum_u64': (total('xs.foldl (· + ·) 0', 64, 64), 'elements that are not in the array itself'),

@@ -1,17 +1,18 @@
 import Lean
 import Entry.Name
-import Entry.Total
+import Entry.Wide
 
 /-!
 # Which functions of a program get an entry
 
 `build-exe` hands over the module of the program as an `.olean` file and the names of functions on arrays of words. A function `f`
 is accepted if the kernel accepts a theorem `f = Entry.emit c g`, where `c` is the condition and `g` the body that the search has read off
-the definition of `f` (`Term.lean`), or `f = Entry.total g i` (`Total.lean`). Any chain of `filter` and `map` over the whole array has the
-first form, and a `foldl` or a `for` loop after it that only adds has the second. Names are not looked at. How the proof is found does not matter: the search may fail, but it cannot make the kernel accept anything.
+the definition of `f` (`Term.lean`), or `f = Entry.total g i` (`Total.lean`), or, where the words are smaller
+or of several types, `f xs = Entry.emit c g xs` as numbers for all `xs` (`Entry.Sends`, `Wide.lean`). Any chain of `filter` and `map` over the whole array has the
+first or last form, and a `foldl` or a `for` loop after it that only adds has the second. Names are not looked at. How the proof is found does not matter: the search may fail, but it cannot make the kernel accept anything.
 
 The definitions of the program are read from the file as data and given to the kernel again, on top of the toolchain's modules and
-`Entry.Total`. Nothing of the program is run here, and no theorem of the program is believed. The initializers that run are those of the
+`Entry.Wide`. Nothing of the program is run here, and no theorem of the program is believed. The initializers that run are those of the
 toolchain's modules that the program imports.
 -/
 
@@ -59,12 +60,14 @@ def size {n : Nat} : {k : Kind} → Term n k → Nat
   | _, .ite c a b => size c + size a + size b + 1
   | _, .not a => size a + 1
 
+def quoteOp (op : Op) : Expr := mkConst (match op with
+  | .add => ``Op.add | .sub => ``Op.sub | .mul => ``Op.mul | .div => ``Op.div | .mod => ``Op.mod
+  | .and => ``Op.and | .or => ``Op.or | .xor => ``Op.xor | .shl => ``Op.shl | .shr => ``Op.shr)
+
 def quote {n : Nat} : {k : Kind} → Term n k → Expr
   | _, .x => mkApp (mkConst ``Term.x) (mkRawNatLit n)
   | _, .lit v => mkApp2 (mkConst ``Term.lit) (mkRawNatLit n) (mkRawNatLit v)
-  | _, .bin op a b => mkApp4 (mkConst ``Term.bin) (mkRawNatLit n) (mkConst (match op with
-      | .add => ``Op.add | .sub => ``Op.sub | .mul => ``Op.mul | .div => ``Op.div | .mod => ``Op.mod
-      | .and => ``Op.and | .or => ``Op.or | .xor => ``Op.xor | .shl => ``Op.shl | .shr => ``Op.shr)) (quote a) (quote b)
+  | _, .bin op a b => mkApp4 (mkConst ``Term.bin) (mkRawNatLit n) (quoteOp op) (quote a) (quote b)
   | _, .ite c a b => mkApp4 (mkConst ``Term.ite) (mkRawNatLit n) (quote c) (quote a) (quote b)
   | _, .bool b => mkApp2 (mkConst ``Term.bool) (mkRawNatLit n) (toExpr b)
   | _, .cmp op a b => mkApp4 (mkConst ``Term.cmp) (mkRawNatLit n)
@@ -76,29 +79,33 @@ def quote {n : Nat} : {k : Kind} → Term n k → Expr
 def widthOf (type : Name) : Option Nat := [(``UInt8, 8), (``UInt16, 16), (``UInt32, 32), (``UInt64, 64)].lookup type
 
 /-- The element, and the type `type` of the words of `n` bits that are read. In a chain the value is that of the variable `x`; in a sum it
-is that of `x : elem` with zeros above, `sum` is the variable of the loop, and there may be words of several sizes. -/
+is that of `x : elem` with zeros above, `sum` is the variable of the loop, and there may be words of several sizes. With `wide` there may be
+too, and every term has `n` bits, also for a smaller `type`. -/
 structure Elem (n : Nat) where
   type : Name
   x : Expr
   own : Name → Bool
   elem : Name := type
   sum : Option Expr := none
+  wide : Bool := false
 
 /-- A term and the proof that an expression means it. -/
 abbrev Read (n : Nat) (k : Kind) := Term n k × Expr
 
 /-- One of the relations of `Term.lean`, for the element. -/
-def relation {n : Nat} {k : Kind} (el : Elem n) (r : Name) (e : Expr) (t : Term n k) : MetaM Expr := do
+def relation {n : Nat} {k : Kind} (el : Elem n) (r : Name) (e : Expr) (t : Term n k) (shape : Expr := quote t) :
+    MetaM Expr := do
   let v ← mkAppM ``Word.bits #[el.x]
-  let v ← if el.sum.isSome then mkAppM ``BitVec.setWidth #[mkRawNatLit n, v] else pure v
-  if let (true, some a) := (r == ``Adds || r == ``Yields, el.sum) then mkAppOptM r #[mkConst el.type, none, none, v, e, a, quote t] else
-  if r == ``Is then mkAppOptM r #[mkConst el.type, none, none, v, e, quote t] else mkAppM r #[v, e, quote t]
+  let v ← if el.sum.isSome || el.wide then mkAppM ``BitVec.setWidth #[mkRawNatLit n, v] else pure v
+  if let (true, some a) := (r == ``Adds || r == ``Yields, el.sum) then mkAppOptM r #[mkConst el.type, none, none, v, e, a, shape] else
+  if r == ``Wide then mkAppOptM r #[mkConst el.type, none, none, none, v, e, shape] else
+  if r == ``Is then mkAppOptM r #[mkConst el.type, none, none, v, e, shape] else mkAppM r #[v, e, shape]
 
-/-- The term `t` for `e`, by a lemma and proofs of its hypotheses. -/
+/-- The term `t` for `e`, by a lemma and proofs of its hypotheses. `shape`: `t` as the lemma has it, if that is a function that gives `t`. -/
 def by_ {n : Nat} {k : Kind} (el : Elem n) (r : Name) (e : Expr) (t : Term n k) (lemma : Name) (hs : Array Expr)
-    (exact : Bool := true) : MetaM (Read n k) := do
+    (exact : Bool := true) (shape : Expr := quote t) : MetaM (Read n k) := do
   if size t > largest then throwError "a term that is too large"
-  let goal ← relation el r e t
+  let goal ← relation el r e t shape
   let thm ← mkConstWithFreshMVarLevels lemma
   let (xs, bis, type) ← forallMetaTelescope (← inferType thm)
   unless ← (if exact then withReducibleAndInstances else id) (isDefEq type goal) do throwError "an operation of the program's own"
@@ -111,7 +118,15 @@ def by_ {n : Nat} {k : Kind} (el : Elem n) (r : Name) (e : Expr) (t : Term n k) 
     else if bi.isInstImplicit then unless ← x.mvarId!.isAssigned do x.mvarId!.assign (← synthInstance (← inferType x))
   let proof ← instantiateMVars (mkAppN thm xs)
   if proof.hasExprMVar then throwError "{lemma}: an open hypothesis"
-  return (t, ← mkExpectedTypeHint proof goal)
+  return (t, ← mkExpectedTypeHint (← mkExpectedTypeHint proof goal) (← relation el r e t))
+
+def le (a b : Nat) : MetaM Expr := mkDecideProof (mkNatLE (mkRawNatLit a) (mkRawNatLit b))
+
+/-- With `wide`, the bits of the words of `type` that are read, and that there are at most `n`. -/
+def Elem.fits {n : Nat} (el : Elem n) (type : Name := el.type) : MetaM (Nat × Expr) := do
+  let some k := widthOf type | throwError "uses {type}"
+  unless k ≤ n do throwError "uses {type}"
+  return (k, ← le k n)
 
 /-- The element for words of another size. -/
 def Elem.at_ {n : Nat} (el : Elem n) (type : Name) (k : Nat) : MetaM (Elem k) := do
@@ -125,7 +140,6 @@ def widened {n k : Nat} {j : Kind} (el : Elem n) (r : Name) (lemma : Name) (e : 
   unless k ≤ n do throwError "uses words of {k} bits"
   let t := a.1.widen n true
   if size t > largest then throwError "a term that is too large"
-  let le (a b : Nat) := mkDecideProof (mkNatLE (mkRawNatLit a) (mkRawNatLit b))
   let hs := #[← le low k, ← le k n, ← mkDecideProof (← mkAppM ``LT.lt #[mkRawNatLit 0, mkRawNatLit k]), a.2]
   let p ← if r == ``Is then mkAppM lemma #[hs[0]!, a.2] else mkAppM lemma hs
   return (t, ← mkExpectedTypeHint p (← relation el r e t))
@@ -170,9 +184,9 @@ partial def reading {n : Nat} {k : Kind} (el : Elem n) (r : Name) (known : Expr 
   return (t, ← mkExpectedTypeHint p (← relation el r e t))
 
 /-- The operations of a type of words. -/
-def operations : List (Name × Op × String) := [(``HAdd.hAdd, .add, "is_add"), (``HSub.hSub, .sub, "is_sub"), (``HMul.hMul, .mul, "is_mul"),
-  (``HDiv.hDiv, .div, "is_div"), (``HMod.hMod, .mod, "is_mod"), (``HAnd.hAnd, .and, "is_and"), (``HOr.hOr, .or, "is_or"),
-  (``HXor.hXor, .xor, "is_xor"), (``HShiftLeft.hShiftLeft, .shl, "is_shl"), (``HShiftRight.hShiftRight, .shr, "is_shr")]
+def operations : List (Name × Op × String) := [(``HAdd.hAdd, .add, "add"), (``HSub.hSub, .sub, "sub"), (``HMul.hMul, .mul, "mul"),
+  (``HDiv.hDiv, .div, "div"), (``HMod.hMod, .mod, "mod"), (``HAnd.hAnd, .and, "and"), (``HOr.hOr, .or, "or"),
+  (``HXor.hXor, .xor, "xor"), (``HShiftLeft.hShiftLeft, .shl, "shl"), (``HShiftRight.hShiftRight, .shr, "shr")]
 
 /-- `known` of an operation: nothing if the operation is the program's own, for that is unfolded. -/
 def ownOr {α : Type} (a : MetaM α) : MetaM (Option α) := do
@@ -189,38 +203,66 @@ def branch {n : Nat} {k : Kind} (read : Expr → MetaM (Read n k)) (p a : Expr) 
 
 mutual
 
-partial def word {n : Nat} (el : Elem n) : Expr → MetaM (Read n .word) := reading el ``Is fun e => do
-  let lemma (s : String) : Name := `Entry ++ el.type ++ .mkSimple s
-  if e == el.x then return ← by_ el ``Is e .x (if el.sum.isSome then ``is_same else ``is_x) #[el.x]
-  if let some k ← number? (mkApp (mkConst (el.type ++ `toNat)) e) then
-    return ← by_ el ``Is e (.lit k) (lemma "is_lit") #[mkRawNatLit k, ← mkEqRefl (mkApp (mkConst (el.type ++ `toBitVec)) e)]
+partial def word {n : Nat} (el : Elem n) : Expr → MetaM (Read n .word) := reading el (if el.wide then ``Wide else ``Is) fun e => do
+  if el.wide then if let some a ← wideWord el e then return a
+  let r := if el.wide then ``Wide else ``Is
+  let fits ← if el.wide then pure #[(← el.fits).2] else pure #[]
+  -- the lemmas of `Term.lean`, or those of `Wide.lean`
+  let is (s : String) : Name := .mkSimple ((if el.wide then "wide_" else "is_") ++ s)
+  let lemma (s : String) : Name := `Entry ++ el.type ++ is s
+  if e == el.x && !el.wide then return ← by_ el ``Is e .x (if el.sum.isSome then ``is_same else ``is_x) #[el.x]
+  if let (false, some k) := (el.wide, ← number? (mkApp (mkConst (el.type ++ `toNat)) e)) then
+    return ← by_ el ``Is e (.lit k) (lemma "lit") #[mkRawNatLit k, ← mkEqRefl (mkApp (mkConst (el.type ++ `toBitVec)) e)]
   match e.getAppFnArgs with
   | (f, #[a]) =>
     for (type, k) in [(``UInt8, 8), (``UInt16, 16), (``UInt32, 32)] do
-      if f == type ++ .mkSimple s!"to{el.type}" && k < n then
+      if !el.wide && f == type ++ .mkSimple s!"to{el.type}" && k < n then
         return ← widened el ``Is (`Entry ++ f ++ `is_wide) e (← word (← el.at_ type k) a)
-    if f != el.type ++ `ofNat then return none
+    if el.wide || f != el.type ++ `ofNat then return none
     let (a, ha) ← nat el a
-    by_ el ``Is e a (lemma "of_nat") #[ha]
+    by_ el ``Is e a (`Entry ++ el.type ++ `of_nat) #[ha]
   | (``ite, #[_, p, _, a, b]) =>
     let (c, hc) ← prop el p; let (a, ha) ← word el a; let (b, hb) ← word el b
-    by_ el ``Is e (.ite c a b) ``is_ite #[hc, ha, hb]
+    by_ el r e (.ite c a b) (`Entry ++ is "ite") #[hc, ha, hb]
   | (``dite, #[_, p, _, a, b]) =>
     let (c, hc) ← prop el p; let (a, ha) ← branch (word el) p a; let (b, hb) ← branch (word el) (mkNot p) b
-    by_ el ``Is e (.ite c a b) ``is_dite #[hc, ha, hb]
+    by_ el r e (.ite c a b) (`Entry ++ is "dite") #[hc, ha, hb]
   | (``cond, #[_, c, a, b]) =>
     let (c, hc) ← test el c; let (a, ha) ← word el a; let (b, hb) ← word el b
-    by_ el ``Is e (.ite c a b) ``is_cond #[hc, ha, hb]
-  | (``Eq.ndrec_symm, #[_, _, _, a, _, h]) => let (a, ha) ← word el a; by_ el ``Is e a ``is_symm #[h, ha]
+    by_ el r e (.ite c a b) (`Entry ++ is "cond") #[hc, ha, hb]
+  | (``Eq.ndrec_symm, #[_, _, _, a, _, h]) => let (a, ha) ← word el a; by_ el r e a (`Entry ++ is "symm") #[h, ha]
   | (``Bool.rec, #[_, b, a, c]) => return some (← word el (← mkAppM ``cond #[c, a, b]))
   | (``Complement.complement, #[_, _, a]) =>
     let (a, ha) ← word el a
-    ownOr (by_ el ``Is e (.bin .xor a (.lit (2 ^ n - 1))) (lemma "is_not") #[ha])
+    let k := (widthOf el.type).getD n
+    ownOr (by_ el r e (.bin .xor a (.lit (2 ^ k - 1))) (lemma "not") (fits.push ha))
   | (f, #[_, _, _, _, a, b]) =>
     let some (_, op, l) := operations.find? (·.1 == f) | return none
     let (a, ha) ← word el a; let (b, hb) ← word el b
-    ownOr (by_ el ``Is e (.bin op a b) (lemma l) #[ha, hb])
+    if !el.wide then return ← ownOr (by_ el r e (.bin op a b) (lemma l) #[ha, hb])
+    let (k, _) ← el.fits
+    let shape := mkApp5 (mkConst ``Op.wide) (mkRawNatLit n) (mkRawNatLit k) (quoteOp op) (quote a) (quote b)
+    ownOr (by_ el r e (op.wide k a b) (lemma l) (fits ++ #[ha, hb]) (shape := shape))
   | _ => return none
+
+/-- What is different in `word` where all terms have `n` bits. -/
+partial def wideWord {n : Nat} (el : Elem n) (e : Expr) : MetaM (Option (Read n .word)) := do
+  let (k, fits) ← el.fits
+  if e == el.x then return ← by_ el ``Wide e .x ``wide_x #[el.x]
+  if let some v ← number? (mkApp (mkConst (el.type ++ `toNat)) e) then
+    return ← by_ el ``Wide e (.lit v) ``wide_lit #[mkRawNatLit v, fits, ← mkEqRefl (mkRawNatLit v),
+      ← mkEqRefl (mkApp (mkConst (el.type ++ `toBitVec)) e)]
+  let (f, #[a]) := e.getAppFnArgs | return none
+  let cut (a : Term n .word) := mkApp4 (mkConst ``Term.cut) (mkRawNatLit k) (mkRawNatLit n) (toExpr true) (quote a)
+  if f == el.type ++ `ofNat then
+    let (a, ha) ← nat el a
+    return ← by_ el ``Wide e (a.cut k n true) (`Entry ++ el.type ++ `wide_of_nat) #[fits, ha] (shape := cut a)
+  let some j := widthOf f.getPrefix | return none
+  unless f == f.getPrefix ++ .mkSimple s!"to{el.type}" && j != k do return none
+  let (_, low) ← el.fits f.getPrefix
+  let (a, ha) ← word { el with type := f.getPrefix } a
+  let lemma := `Entry ++ f.getPrefix ++ .mkSimple s!"wide_to{el.type}"
+  if k < j then by_ el ``Wide e (a.cut k n true) lemma #[low, ha] (shape := cut a) else by_ el ``Wide e a lemma #[low, ha]
 
 /-- Natural numbers that are smaller than `2^n` in every step. -/
 partial def nat {n : Nat} (el : Elem n) : Expr → MetaM (Read n .word) := reading el ``IsNat fun e => do
@@ -230,6 +272,11 @@ partial def nat {n : Nat} (el : Elem n) : Expr → MetaM (Read n .word) := readi
     return (t, ← mkExpectedTypeHint p (← relation el ``IsNat e t))
   match e.getAppFnArgs with
   | (f, #[a]) =>
+    if let (true, some _) := (el.wide, widthOf f.getPrefix) then
+      if f != f.getPrefix ++ `toNat then return none
+      let (_, fits) ← el.fits f.getPrefix
+      let (a, ha) ← word { el with type := f.getPrefix } a
+      return ← by_ el ``IsNat e a (`Entry ++ f.getPrefix ++ `nat_wide) #[fits, ha]
     if let some k := widthOf f.getPrefix then
       if f == f.getPrefix ++ `toNat && f.getPrefix != el.type then
         let el' ← el.at_ f.getPrefix k
@@ -275,6 +322,11 @@ partial def test {n : Nat} (el : Elem n) : Expr → MetaM (Read n .cond) := read
 partial def prop {n : Nat} (el : Elem n) : Expr → MetaM (Read n .cond) := reading el ``Says fun e => do
   let is (t : Term n .cond) := by_ el ``Says e t
   let words (type : Expr) (op : Cmp) (a b : Expr) (l l' : Name) : MetaM (Option (Read n .cond)) := do
+    if let (true, some t) := (el.wide && !type.isConstOf ``Nat, type.constName?) then
+      if (widthOf t).isNone then return none
+      let el := { el with type := t }
+      let (a, ha) ← word el a; let (b, hb) ← word el b
+      return ← ownOr (is (.cmp op a b) (`Entry ++ t ++ match op with | .eq => `wide_eq | .lt => `wide_lt | _ => `wide_le) #[(← el.fits).2, ha, hb])
     if type.isConstOf el.type then
       let (a, ha) ← word el a; let (b, hb) ← word el b
       ownOr (is (.cmp op a b) l #[ha, hb])
@@ -413,8 +465,50 @@ partial def chain (n : Nat) (type : Name) (own : Name → Bool) (xs e : Expr) : 
     let (c, g, p) ← try chain n type own xs e' catch x => if mine || !e.getAppFn.isConst then throw x else throwError why
     finish c g p
 
+/-- Reads a chain of loops over `xs`, with words of several types: the condition, the body, and a proof of `Sends xs e c g`. -/
+partial def sending (own : Name → Bool) (xs e : Expr) : MetaM (Chain 32) := withIncRecDepth do
+  let e := (← instantiateMVars e).consumeMData.headBeta
+  let finish (c : Term 32 .cond) (g : Term 32 .word) (p : Expr) : MetaM (Chain 32) := do
+    if size c + size g > largest then throwError "a term that is too large"
+    return (c, g, ← mkExpectedTypeHint p (← mkAppM ``Sends #[xs, e, quote c, quote g]))
+  let words (α : Expr) (what : String) : MetaM Name := do
+    let .const t _ ← whnfD α | throwError what
+    unless (widthOf t).any (· ≤ 32) do throwError what
+    return t
+  let elem {k : Kind} (type to : Name) (what : String) (read : Elem 32 → MetaM (Read 32 k × Expr)) : MetaM (Read 32 k) :=
+    withLocalDeclD `x (mkConst type) fun x => do
+      let ((t, h), goal) ← try read { type := to, x, own, elem := type, wide := true } catch x => throwError "{what} that {x.toMessageData}"
+      return (t, ← mkLambdaFVars #[x] (← mkExpectedTypeHint h goal))
+  if e == xs then return ← finish (.bool true) .x (← mkAppM ``sends_self #[xs])
+  match e.getAppFnArgs with
+  | (``Array.filter, #[α, p, ys, start, stop]) =>
+    let type ← words α "a filter of other elements"
+    unless ← withReducibleAndInstances (isDefEq start (mkNatLit 0) <&&> isDefEq stop (← mkAppM ``Array.size #[ys])) do
+      throwError "a filter of a part of the array"
+    let (c, g, hy) ← sending own xs ys
+    let (d, hp) ← elem type type "a filter with a test" fun el => do
+      let (d, h) ← test el (mkApp p el.x)
+      return ((d, h), ← relation el ``Holds (mkApp p el.x) d)
+    finish (.and c (d.after g)) g (← mkAppM ``sends_filter #[hy, hp])
+  | (``Array.map, #[α, β, f, ys]) =>
+    let type ← words α "a map of other elements"
+    let to ← words β "a map to other elements"
+    let (c, g, hy) ← sending own xs ys
+    let (h, hf) ← elem type to "a map with a body" fun el => do
+      let (t, h) ← word el (mkApp f el.x)
+      return ((t, h), ← relation el ``Wide (mkApp f el.x) t)
+    finish c (h.after g) (← mkAppM ``sends_map #[hy, hf])
+  | _ =>
+    let why := "not a chain of filters and maps of the whole array"
+    let mine := match e.getAppFn with
+      | .const n _ => own n
+      | _ => false
+    let e' ← try step e catch _ => throwError why
+    let (c, g, p) ← try sending own xs e' catch x => if mine || !e.getAppFn.isConst then throw x else throwError why
+    finish c g p
+
 /-- Reads a loop that adds, over a chain over `xs`: the body, the number at the start, and a proof of `e = total g i xs`. `type` is the type of
-the elements, of `n` bits, and `sum` that of the result, of `m` bits. -/
+the elements, of `n` bits, and `sum` that of the result, of `m` bits. The elements of the chain may have another type. -/
 partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (xs e : Expr) : MetaM (Term m .word × Nat × Expr) := withIncRecDepth do
   let e := (← instantiateMVars e).consumeMData.headBeta
   let goal (e ys : Expr) (g : Term m .word) (i : Nat) : MetaM Expr := do
@@ -423,17 +517,29 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (xs e : 
   let after (ys : Expr) (g : Term m .word) (i : Nat) (p : Expr) : MetaM (Term m .word × Nat × Expr) := do
     let p ← mkExpectedTypeHint p (← goal e ys g i)
     if ys == xs then return (g, i, p)
-    let (c, h, hy) ← chain n type own xs ys
-    let t : Term m .word := .ite (c.widen m true) (g.after (h.widen m true)) (.lit 0)
-    if size t > largest then throwError "a term that is too large"
-    let p ← mkAppM ``total_emit #[← mkDecideProof (mkNatLE (mkRawNatLit n) (mkRawNatLit m)),
-      ← mkDecideProof (← mkAppM ``LT.lt #[mkRawNatLit 0, mkRawNatLit n]), hy, p]
-    return (t, i, ← mkExpectedTypeHint p (← goal e xs t i))
+    let done {k : Nat} (c : Term k .cond) (h : Term k .word) (lemma : Name) (hs : Array Expr) : MetaM (Term m .word × Nat × Expr) := do
+      let t : Term m .word := .ite (c.widen m true) (g.after (h.widen m true)) (.lit 0)
+      if size t > largest then throwError "a term that is too large"
+      return (t, i, ← mkExpectedTypeHint (← mkAppM lemma (hs.push p)) (← goal e xs t i))
+    let same : MetaM (Term m .word × Nat × Expr) := do
+      let (c, h, hy) ← chain n type own xs ys
+      done c h ``total_emit #[← le n m, ← mkDecideProof (← mkAppM ``LT.lt #[mkRawNatLit 0, mkRawNatLit n]), hy]
+    unless 32 ≤ m do return ← same
+    try same catch _ =>
+      let (``Array, #[elem]) := (← whnfD (← inferType ys)).getAppFnArgs | throwError "a loop over something else than the array"
+      let some k := (← whnfD elem).constName?.bind widthOf | throwError "a loop over other elements"
+      let (c, h, hy) ← sending own xs ys
+      done c h ``total_sends #[← le n 32, ← le k 32, ← le 32 m, hy]
   let start (i : Expr) : MetaM (Nat × Expr) := do
     let some k ← number? (mkApp (mkConst (sum ++ `toNat)) i) | throwError "a loop whose first value is not a constant"
     let v ← mkAppOptM ``Word.bits #[mkConst sum, none, none, i]
     return (k, ← mkExpectedTypeHint (← mkEqRefl v) (← mkEq v (← mkAppM ``BitVec.ofNat #[mkRawNatLit m, mkRawNatLit k])))
-  let round (r : Name) (f : Expr) (sumFirst : Bool) : MetaM (Term m .word × Expr) :=
+  let words (α : Expr) : MetaM Name := do
+    let .const t _ ← whnfD α | throwError "a loop over other elements"
+    let some k := widthOf t | throwError "a loop over other elements"
+    unless k ≤ m && k ≤ 32 do throwError "a loop over other elements"
+    return t
+  let round (type : Name) (r : Name) (f : Expr) (sumFirst : Bool) : MetaM (Term m .word × Expr) :=
     withLocalDeclD `a (mkConst sum) fun a => withLocalDeclD `x (mkConst type) fun x => do
       let el : Elem m := { type := sum, x, own, elem := type, sum := some a }
       let vs := if sumFirst then #[a, x] else #[x, a]
@@ -445,19 +551,21 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (xs e : 
       throwError "a loop over a part of the array"
   match e.getAppFnArgs with
   | (``Array.foldl, #[α, β, f, i, ys, from_, to]) =>
-    unless ← isType α type <&&> isType β sum do throwError "a loop over other elements"
+    let type ← words α
+    unless ← isType β sum do throwError "a loop over other elements"
     whole ys from_ to
     let (k, hi) ← start i
-    let (g, hf) ← round ``Adds f true
+    let (g, hf) ← round type ``Adds f true
     after ys g k (← mkAppOptM ``total_foldl #[mkConst type, mkConst sum, none, none, none, none, f, quote g, ys, i, mkRawNatLit k, hi, hf])
   | (``ForIn.forIn, #[.const ``Id _, ρ, α, _, β, ys, i, f]) =>
-    unless ← isDefEq ρ (mkApp (mkConst ``Array [0]) (mkConst type)) <&&> isType α type do throwError "a loop over something else than the array"
+    let type ← words α
+    unless ← isDefEq ρ (mkApp (mkConst ``Array [0]) (mkConst type)) do throwError "a loop over something else than the array"
     unless ← isType β sum do throwError "a loop with more than one variable"
     let (k, hi) ← start i
-    let (g, hf) ← round ``Yields f false
+    let (g, hf) ← round type ``Yields f false
     after ys g k (← mkAppOptM ``total_forIn #[mkConst type, mkConst sum, none, none, none, none, f, quote g, ys, i, mkRawNatLit k, hi, hf])
   | (``Array.sum, #[α, _, _, ys]) =>
-    unless ← isType α type <&&> pure (type == sum) do throwError "a sum of other elements"
+    unless ← isType α sum do throwError "a sum of other elements"
     after ys .x 0 (← mkAppOptM (`Entry ++ sum ++ `total_sum) #[ys])
   | _ =>
     if let some e' := inId? e then
@@ -477,33 +585,41 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Expr × Expr × Accepted)
   let .forallE _ array result _ ← whnfD (← inferType (mkConst f)) | throwError "not a function"
   let (``Array, #[elem]) := (← whnfD array).getAppFnArgs | throwError "not a function on an array of words"
   let .const type _ ← whnfD elem | throwError "not a function on an array of words"
+  let some n := widthOf type | throwError "not a function on an array of words"
+  let result ← whnfD result
+  unless n ≤ 32 do throwError "elements that are not in the array itself"
   withLocalDeclD `xs array fun xs => do
-    let named (side : Expr) (p : Expr) (text : String) (word? : Option Nat) (plan : Option Plan) : MetaM (Expr × Expr × Accepted) := do
+    let fxs := mkApp (mkConst f) xs
+    let named (type p : Expr) (text : String) (word? : Option Nat) (plan : Option Plan) : MetaM (Expr × Expr × Accepted) := do
       let some plan := plan | throwError "no code for several words at a time"
       let some again := planOf? plan.name | throwError "no name for the plan"
       unless again.name == plan.name do throwError "no name for the plan"
-      return (← mkEq (mkConst f) side, ← mkFunExt (← mkLambdaFVars #[xs] p), { plan, word?, statement := s!"{f} = {text}", axioms := [] })
-    match ← whnfD result with
-    | .const sum _ =>
-      let (some n, some m) := (widthOf type, widthOf sum) | throwError "no sum of words"
-      unless n ≤ 32 do throwError "elements that are not in the array itself"
+      return (type, p, { plan, word?, statement := text, axioms := [] })
+    let equal (side p : Expr) := return (← mkEq (mkConst f) side, ← mkFunExt (← mkLambdaFVars #[xs] p))
+    if let .const sum _ := result then
+      let some m := widthOf sum | throwError "no sum of words"
       unless n ≤ m do throwError "a sum with fewer bits than the elements"
-      let (g, i, p) ← summing n m type sum own xs (mkApp (mkConst f) xs)
-      let side ← mkAppOptM ``total #[mkConst type, mkConst sum, none, none, none, none, quote g, mkRawNatLit i]
-      named side p s!"Entry.total ({repr g}) {i}" m (foldPlan? n g i)
-    | _ =>
-      let (``Array, #[to]) := (← whnfD result).getAppFnArgs | throwError "no words and no word"
-      unless ← isType to type do throwError "a map to other elements"
-      let some n := widthOf type | throwError "not a function on an array of words"
-      unless n ≤ 32 do throwError "elements that are not in the array itself"
-      let (c, g, p) ← chain n type own xs (mkApp (mkConst f) xs)
-      let side ← mkAppOptM ``emit #[mkConst type, none, none, quote c, quote g]
-      if h : n = 32 then named side p s!"Entry.emit ({repr c}) ({repr g})" none (emitPlan? (h ▸ c) (h ▸ g))
-      else
-        -- the entry for the same numbers as `UInt32` (`narrow_correct`)
-        let (c', g') := (c.widen 32 true, g.widen 32 true)
-        if size c' + size g' > largest then throwError "a term that is too large"
-        named side p s!"Entry.emit (α := {type}) ({repr c}) ({repr g})" none (emitPlan? c' g')
+      let (g, i, p) ← summing n m type sum own xs fxs
+      let (type, p) ← equal (← mkAppOptM ``total #[mkConst type, mkConst sum, none, none, none, none, quote g, mkRawNatLit i]) p
+      return ← named type p s!"{f} = Entry.total ({repr g}) {i}" m (foldPlan? n g i)
+    let (``Array, #[to]) := result.getAppFnArgs | throwError "no words and no word"
+    let same ← isType to type
+    -- the entry for the same numbers as `UInt32` (`sends_correct`)
+    let numbers (c : Term 32 .cond) (g : Term 32 .word) (p : Expr) : MetaM (Expr × Expr × Accepted) := do
+      named (← mkForallFVars #[xs] (← mkAppM ``Sends #[xs, fxs, quote c, quote g])) (← mkLambdaFVars #[xs] p)
+        s!"∀ xs, Entry.Sends xs ({f} xs) ({repr c}) ({repr g})" none (emitPlan? c g)
+    if h : n = 32 then
+      if same then
+        let read ← try Except.ok <$> chain n type own xs fxs catch x => pure (.error x)
+        match read with
+        | .ok (c, g, p) =>
+          let (type, p) ← equal (← mkAppOptM ``emit #[mkConst type, none, none, quote c, quote g]) p
+          return ← named type p s!"{f} = Entry.emit ({repr c}) ({repr g})" none (emitPlan? (h ▸ c) (h ▸ g))
+        | .error x =>
+          let (c, g, p) ← try sending own xs fxs catch _ => throw x
+          return ← numbers c g p
+    let (c, g, p) ← sending own xs fxs
+    numbers c g p
 
 /-- Decides about one function. An error is the reason for the receipt. -/
 def accept (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String Accepted) := do
@@ -526,18 +642,18 @@ def accept (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String Ac
   finally setEnv start
 
 /-- Decides about functions of the module in the file `main`. `sysroot` is the toolchain, `terms` the folder with
-the compiled `Entry.Term` and `Entry.Total`. -/
+the compiled `Entry.Term`, `Entry.Total` and `Entry.Wide`. -/
 unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : IO (List (Except String Accepted)) := do
   searchPathRef.set [sysroot / "lib" / "lean"]
   let (module, _) ← readModuleData main
   let program : NameMap ConstantInfo := module.constants.foldl (fun m c => m.insert c.name c) {}
-  let arts : NameMap ImportArtifacts := [`Term, `Total].foldl (init := {}) fun m n =>
+  let arts : NameMap ImportArtifacts := [`Term, `Total, `Wide].foldl (init := {}) fun m n =>
     m.insert (`Entry ++ n) (.ofArrays #[#[(terms / n.toString).addExtension "olean"]])
   for i in module.imports do
     unless ← (sysroot / "lib" / "lean" / (System.mkFilePath (i.module.components.map toString))).addExtension "olean" |>.pathExists do
       throw (.userError s!"{i.module} is not a module of the toolchain")
   enableInitializersExecution
-  let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Entry.Total }) {}
+  let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Entry.Wide }) {}
   let (answers, _) ← (fs.mapM (accept program)).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
   return answers
 

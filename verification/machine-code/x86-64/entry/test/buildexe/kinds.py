@@ -43,8 +43,15 @@ BYTES = {
     'u8 map x * 3 + 1': 'xs.map (fun x => x * 3 + 1)',
     'u8 map clamp': 'xs.map (fun x => if x < 16 then 0 else if x > 235 then 255 else x - 16)',
     'u8 filter, map': '(xs.filter (· != 0)).map (255 - ·)',
+    'u8 through u16': 'xs.map (fun x => (x.toUInt16 * 77 / 256).toUInt8)',
 }
-FAMILIES = {'filters': FILTERS, 'maps': MAPS, 'folds': FOLDS, 'bytes': BYTES}
+# the result has words of 8 bits
+MIXED = {
+    'to u8': 'xs.map (fun (x : UInt32) => (x >>> 24).toUInt8)',
+    'to u8, filter': '(xs.map (·.toUInt8)).filter (· < 100)',
+    'to u16 and u8': '((xs.map (fun (x : UInt32) => x.toUInt16 / 10)).filter (· % 2 == 0)).map (·.toUInt8)',
+}
+FAMILIES = {'filters': FILTERS, 'maps': MAPS, 'folds': FOLDS, 'bytes': BYTES, 'mixed': MIXED}
 
 
 def main():
@@ -62,6 +69,8 @@ def main():
             text = source.replace(old, body)
             if sys.argv[3:4] == ['bytes']:
                 text = text.replace('UInt32', 'UInt8')
+            if sys.argv[3:4] == ['mixed']:
+                text = text.replace('(xs : Array UInt32) : Array UInt32 :=', '(xs : Array UInt32) : Array UInt8 :=')
             if folds:
                 text = text.replace(': Array UInt32 := xs', ': UInt64 := xs') if 'toUInt64' in body or 'count' in name else text.replace(
                     '(xs : Array UInt32) : Array UInt32 :=', '(xs : Array UInt32) : UInt32 :=')

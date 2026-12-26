@@ -19,7 +19,7 @@ open Entry
 #print axioms filterRule
 #print axioms emit_correct
 #print axioms emitRule
-#print axioms narrow_correct
+#print axioms sends_correct
 #print axioms fold_correct
 #print axioms foldRule
 #print axioms sumRule

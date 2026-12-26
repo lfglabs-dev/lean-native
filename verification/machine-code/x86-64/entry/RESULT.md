@@ -52,14 +52,23 @@ A CPU without AVX-512 was not at hand: that version ran on this machine, chosen 
 
 ## In a program of `build-exe`
 `lake build` here also makes the program `x86-entry`; then `lean-native build-exe --backend=hybrid` of this repository puts an entry into a program for each
-function `f : Array UInt32 → Array UInt32` that is a chain of filters and maps of the whole array. There is no list of functions: `Entry/Term.lean` has a
-language of tests and words with a denotation, `Entry/Gate.lean` reads the definition of `f` and proves `f = emit c g` (keep by `c`, then `g`), the kernel accepts
-this equation for each program, and `emit_correct` (`Entry/EmitUser.lean`) says for every `c` and `g` that the bytes give `emit c g xs`.
-`Entry/Emit.lean` makes the loops of `c` and `g`, `emitRule` proves them. The build stops if `check` refuses the linked file. Any other function keeps its ordinary code, with the reason.
-The version for one word at a time is not faster than LLVM's code (0.7 to 1.0 of its speed), so such an entry asks for AVX-512 and otherwise the ordinary code runs.
-Not proved: the wrapper (`Entry/Wrapper.lean`, compiled by clang), the runtime's allocation, and that the CPUID code (`Entry/CpuWord.lean`) follows `wordOf`.
+function on an `Array` of UInt8, UInt16 or UInt32 that is a chain of filters and maps of the whole array, or a `foldl`, `for` or `sum` after it that adds words that do
+not depend on the sum (the sum has at least as many bits as the elements). There is no list of functions: `Entry/Term.lean` has a language of tests and words with a
+denotation, `Entry/Gate.lean` reads the definition of `f`, and the kernel accepts one of these theorems for each function of each program:
+
+| the function | the theorem | from the bytes of the linked file | the loops |
+|---|---|---|---|
+| UInt32 to UInt32 | `f = emit c g`: keep by `c`, then `g` | `emit_correct` (`EmitUser.lean`) | `Emit.lean`, `EmitProof.lean` |
+| other words, also of several types | `∀ xs, Sends xs (f xs) c g`: the same as numbers (`Wide.lean`) | `sends_correct` (`Narrow.lean`) | the same |
+| to a word | `f = total g i`: `i` plus all `g` (`Total.lean`) | `fold_correct` (`FoldUser.lean`) | `Fold.lean` |
+
+The build stops if `check` refuses the linked file. Any other function keeps its ordinary code, with the reason in the receipt. Without vectors for a term there is no entry.
+When the entry is not better, the ordinary code runs: for few elements (`least` in `Entry/Name.lean`), and without AVX-512 if the filter or the body is one that LLVM does as well.
+Not proved: the wrappers (`Entry/Wrapper.lean`, `Entry/FoldWrapper.lean`, compiled by clang), the runtime's allocation, that the CPUID code (`Entry/CpuWord.lean`)
+follows `wordOf`, and that Lean's compiler follows the definition. UInt64 elements are objects on the heap and are refused.
 Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`,
-`programs.py` (random programs against stock), `kinds.py` (timings of several functions); planted wrong plans are in `test/Wrong.lean`.
+`programs.py` (random programs against stock; `--maps`, `--folds`, `--mixed`), `kinds.py` (timings: `filters`, `maps`, `folds`, `bytes`, `mixed`); planted wrong plans are
+in `test/Wrong.lean`.
 
 ## Later to be shared with `arm64/entry`
 Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.
