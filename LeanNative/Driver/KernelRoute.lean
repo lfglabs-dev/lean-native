@@ -100,9 +100,10 @@ def attempt (args : List String) (program : Program) : CoreM (Option String) := 
 /-- An error is the reason for the receipt. -/
 abbrev Install := ExceptT String IO
 
-/-- The C names that stand for `fn` and for nothing else. `callsOnly` and `install` look at the module itself. -/
+/-- The C names that stand for `fn` and for nothing else. `callsOnly` and `install` look at the module itself. Symbols of
+    declarations start with `l_`; no function of the runtime or of the thread pool does (`Tests/KernelRouteTests`). -/
 def nameRefusal (a : Gate.Accepted) (fn : Name) (f : String) (m : LNIR0.Module) : Option String :=
-  if fn == `main || fn.components.any (·.toString.startsWith "_") then some "name: reserved"
+  if !f.startsWith "l_" || fn == `main || fn.components.any (·.toString.startsWith "_") then some "name: reserved"
   else if a.names.any fun n => n != fn && LCNFIngest.mangleDeclName "" n == f then some "name: two constants with this symbol"
   else if !a.patterns.isEmpty then some "name: an extern with a C pattern"
   else if a.cNames.any fun (c, n) => n == fn || c == f || m.decls.any (·.name == c) then
@@ -146,6 +147,8 @@ def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (l
     let fn := table.fn.toName
     let f := LCNFIngest.mangleDeclName "" fn
     let p := table.program
+    -- stock's code of a constant is a variable that the initializer fills, no function
+    if a.k.params.isEmpty then throw "install: no parameter"
     if let some why := nameRefusal a fn f p.module then throw why
     unless (p.module.decls.filter (·.name == f)).length == 1 && !p.fallbacks.any (·.1 == f) do throw "install: not one declaration"
     unless ((p.stockC.splitOn "\n").filterMap BuildExe.extractExportedDefSym?).count f == 1 do throw "install: not one definition in C"

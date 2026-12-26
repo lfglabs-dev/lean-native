@@ -142,6 +142,9 @@ def main (args : List String) : IO Unit := do
  "main": ("""@[noinline] def Inner.main (n : UInt64) : UInt64 := n.toNat.fold (fun i _ a => a * 7 + i.toUInt64) 3""", main_of("Inner.main a"),
    fold(lambda n: n, lambda n: 3, lambda n, i, a: a * 7 + i)),
 }
+# the name of a function of the runtime; the symbol is `l_lean__native__rt__dec`
+VARIANTS["runtime"] = ("""@[noinline] def lean_native_rt_dec (n : UInt64) : UInt64 := n.toNat.fold (fun i _ a => a * 9 + i.toUInt64) 4""",
+   main_of("lean_native_rt_dec a"), fold(lambda n: n, lambda n: 4, lambda n, i, a: a * 9 + i))
 for name, (src, main, oracle) in VARIANTS.items():
     exe, rec, ll = build(name, src=src + "\n" + main)
     if path(rec) != "kernel": bad(f"variant {name}: {rec.get('kernel')}")
@@ -159,6 +162,31 @@ for name, (src, main, oracle) in VARIANTS.items():
     if want[0].split() != [str(oracle(n)) for n in small]: bad(f"variant {name}: stock and the oracle differ")
     if out(exe, small) != want: bad(f"variant {name}: value")
     print(f"variant {name}: {path(rec)}", flush=True)
+
+# 3b. everything that reaches the function from outside the native module reaches the kernel: a constant that the
+# initializer computes, a closure of the boxed form, and an exported function that calls it
+REACH = """@[noinline] def f (n : UInt64) : UInt64 := n.toNat.fold (fun i _ a => a * 3 + i.toUInt64) 1
+@[noinline] def five : UInt64 := f 5
+@[export reach_alias] def alias (n : UInt64) : UInt64 := f n + 1
+@[extern "reach_alias"] opaque viaC (n : UInt64) : UInt64
+@[noinline, nospecialize] def app (h : UInt64 → UInt64) (n : UInt64) : UInt64 := h n
+""" + main_of("five + app f a + viaC a")
+KEPT = WORK / "kept"
+ENV |= {"LEAN_NATIVE_KEEP_WORK_DIR": str(KEPT), "TMPDIR": str(WORK)}
+exe, rec, ll = build("reach", src=REACH)
+del ENV["LEAN_NATIVE_KEEP_WORK_DIR"], ENV["TMPDIR"]
+if path(rec) != "kernel" or rec["kernel"]["decl"] != "l_f": bad(f"reach: {rec.get('kernel')}")
+c = (KEPT / "stock.c").read_text()
+if re.search(r"^LEAN_EXPORT [^;\n]*\bl_f\([^;\n]*\{", c, flags=re.M): bad("reach: stock C still defines the function")
+def symbol(obj): return [l.split()[-2] for l in run(["nm", obj]).stdout.splitlines() if l.split()[-1] == "l_f"]
+if symbol(KEPT / "stock.o") != ["U"]: bad(f"reach: stock.o {symbol(KEPT / 'stock.o')}")
+if symbol(KEPT / "lnir.o") != ["T"]: bad(f"reach: lnir.o {symbol(KEPT / 'lnir.o')}")
+if len(symbol(exe)) != 1: bad(f"reach: program {symbol(exe)}")
+if not re.search(r"= *l_f\(", c): bad("reach: nothing in stock C calls the function")
+g = fold(lambda n: n, lambda n: 1, lambda n, i, a: a * 3 + i)
+if out(exe, small) != out(stock("reach"), small) or out(exe, small)[0].split() != [str((g(5) + 2 * g(n) + 1) % M) for n in small]:
+    bad("reach: value")
+print(f"reach: {path(rec)}, stock.o {symbol(KEPT / 'stock.o')}, lnir.o {symbol(KEPT / 'lnir.o')}", flush=True)
 
 # 4. near misses: the ordinary build, the same text and binary as without the route, and stock's output with its effects
 def f1(step="acc + d", cond="n % d == 0", attr="@[noinline] ", seed="0", count="n.toNat"):
@@ -209,9 +237,10 @@ def olean(name, src):
     return WORK / f"{name}.olean"
 def kernel(step): return f"""LeanNative.Replace.K.denote ⟨[.u64], .param (nat_lit 0), .lit (nat_lit 0),
   .bin .add .acc (.bin .{step} .idx (.lit (nat_lit 3))), .acc⟩"""
-def two(f, g): return f"""@[noinline] def f (n : UInt64) : UInt64 := n.toNat.fold (fun i _ a => a + (i.toUInt64 {f} 3)) 0
+def two(f, g): return f"""@[noinline] def c : UInt64 := Nat.fold 4 (fun i _ a => a + i.toUInt64) 1
+@[noinline] def f (n : UInt64) : UInt64 := n.toNat.fold (fun i _ a => a + (i.toUInt64 {f} 3)) 0
 @[noinline] def g (n : UInt64) : UInt64 := n.toNat.fold (fun i _ a => a + (i.toUInt64 {g} 3)) 0
-""" + main_of("f a + g a")
+""" + main_of("f a + g a + c")
 PROOF = f"""import Main
 import LeanNative.Transform.Replace.Kernel
 theorem forF : f = {kernel("mul")} := rfl
@@ -219,6 +248,7 @@ theorem forG : g = {kernel("xor")} := rfl
 def word : UInt64 → UInt64 := {kernel("mul")}
 theorem turned : {kernel("mul")} = f := rfl
 theorem folded : f = word := rfl
+theorem constant : c = LeanNative.Replace.K.denote ⟨[], .lit (nat_lit 4), .lit (nat_lit 1), .bin .add .acc .idx, .acc⟩ := rfl
 axiom because : f = {kernel("mul")}
 theorem fromAxiom : f = {kernel("mul")} := because
 theorem fromSorry : f = {kernel("mul")} := sorry
@@ -291,6 +321,7 @@ for name, fn, thm in [("f", "f", "forF"), ("g", "g", "forG")]:
     if exe is None: bad(f"table {name}: {why}")
     elif out(exe, small) != want: bad(f"table {name}: value")
     print(f"table {name}: {'installed' if exe else why}", flush=True)
+REASON = {"unseen by the kernel": "KERNEL", "no parameter": "install: no parameter"}
 def flip(name, at=-9):
     def go(d): b = bytearray((d / name).read_bytes()); b[at] ^= 1; (d / name).write_bytes(b)
     return go
@@ -305,10 +336,11 @@ for name, args in {
  "axiom": dict(thm="because"), "from an axiom": dict(thm="fromAxiom"), "sorry": dict(thm="fromSorry"),
  "unseen by the kernel": dict(proof=unseen),
  "no theorem": dict(thm="nothing"), "no function": dict(fn="nothing"), "no such code": dict(program=dict(PROGRAM, stockC=PROGRAM["stockC"].replace("l_f(", "l_e("))),
+ "no parameter": dict(fn="c", thm="constant"),
  "no table": dict(spoil=lambda d: (d / "table.json").unlink()),
 }.items():
     exe, why = install(name, **args)
-    if exe or (name == "unseen by the kernel" and not why.startswith("KERNEL")): bad(f"table {name}: {why}")
+    if exe or not why.startswith(REASON.get(name, "")): bad(f"table {name}: {why}")
     print(f"table {name}: {why[:150]!r}", flush=True)
 
 # 6. a program that reads the environment while it is elaborated: one elaboration gives program, theorem and kernel
