@@ -508,7 +508,7 @@ static void run(u64 n, u64 r) {
     size_t sp = 0;
     u64 acc = k, ex = 0;
 #define POP() (sp ? st[--sp] : 1)
-#ifdef V2
+#if defined(V2) && !defined(SAME_LOOP)
     for (u64 i = 0; i < n; i += 5) {
       u64 m = n - i;
       st[sp++] = i;
@@ -649,13 +649,13 @@ static void run(u64 n, u64 r) {
 #elif defined(P_knapsack)
 static void run(u64 n, u64 r) {
   u64 *best = xmalloc((n + 1) * sizeof *best);
-#ifdef V2
+#if defined(V2) && !defined(SAME_LOOP)
   u64 *old = xmalloc((n + 1) * sizeof *old);
 #endif
   u64 total = 0;
   for (u64 k = 0; k < r; k++) {
     memset(best, 0, (n + 1) * sizeof *best);
-#ifdef V2
+#if defined(V2) && !defined(SAME_LOOP)
     /* two rows: the inner loop vectorizes */
     memset(old, 0, (n + 1) * sizeof *old);
     for (u64 i = 0; i < 100; i++) {
@@ -686,18 +686,25 @@ static void run(u64 n, u64 r) {
 
 /* ------------------------------------------------------------------ */
 #elif defined(P_bit_count)
+/* SAME_LOOP keeps the Lean program's two loops; the empty asm emits nothing and only stops clang
+   from replacing them by popcnt and tzcnt. */
+#ifdef SAME_LOOP
+#define KEEP_LOOP(x) __asm__ volatile("" : "+r"(x))
+#else
+#define KEEP_LOOP(x) (void)0
+#endif
 static void run(u64 n, u64 r) {
   u64 ones = 0, zeros = 0;
   for (u64 k = 0; k < r; k++) {
     u64 s = k + 9;
     for (u64 i = 0; i < n; i++) {
       s = next(s);
-#ifdef V2
+#if defined(V2) || defined(SAME_LOOP)
       u64 c = 0, x = s;
-      while (x) { x &= x - 1; c++; }
+      while (x) { x &= x - 1; KEEP_LOOP(x); c++; }
       ones += c;
       u64 z = 64;
-      if (s) { z = 0; x = s; while (!(x & 1)) { x >>= 1; z++; } }
+      if (s) { z = 0; x = s; while (!(x & 1)) { x >>= 1; KEEP_LOOP(x); z++; } }
       zeros += z;
 #else
       ones += (u64)__builtin_popcountll(s);

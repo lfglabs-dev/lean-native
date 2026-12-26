@@ -19,6 +19,10 @@ Compiler work must not be tuned for these eight:
 - `suite.json`: sizes and the held-out flag.
 - `bench.py`: the runner.
 
+`C` is the strongest expert C and the only one used for geomeans and claims. For `bit_count`,
+`knapsack` and `state_monad` it computes the result another way (popcnt, two rows that vectorize,
+five steps unrolled), so the extra column `C, same loop` runs the Lean program's loop.
+
 ## Use
 
 Each `--rev` is a checkout with `lake build lean-native` done. Configurations

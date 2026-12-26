@@ -8,6 +8,7 @@
   },
   {
    "name": "bit_count",
+   "same_loop": true,
    "n": 3000000,
    "r": 17,
    "held_out": false
@@ -62,6 +63,7 @@
   },
   {
    "name": "knapsack",
+   "same_loop": true,
    "n": 10000,
    "r": 500,
    "held_out": false
@@ -110,6 +112,7 @@
   },
   {
    "name": "state_monad",
+   "same_loop": true,
    "n": 1000000,
    "r": 195,
    "held_out": false
