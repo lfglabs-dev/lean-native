@@ -22,7 +22,8 @@ Compiler work must not be tuned for these eight:
 ## Use
 
 Each `--rev` is a checkout with `lake build lean-native` done. Configurations
-with kernels also need `lake build LeanNativeProofs`.
+with kernels also need `lake build LeanNativeProofs`; machine code also needs
+`lake build` in `verification/machine-code/x86-64/entry`.
 
     python3 benchmarks/ordinary/bench.py run --rev main=../main --rev new=../new --out result.json
     python3 benchmarks/ordinary/bench.py report result.json
@@ -33,11 +34,11 @@ with kernels also need `lake build LeanNativeProofs`.
 
 | name | meaning |
 |---|---|
-| `stock` | `lean -c` and `leanc -O3 -DNDEBUG` |
+| `stock` | `lean -c` and `leanc -O3 -DNDEBUG`, the flags of a Lake release build |
 | `c` | `clang -O3 -march=native -flto` (`kmeans` adds `-ffp-contract=off`), faster of two variants |
 | `llvm` | lean-native through LLVM, no specialised replacement |
 | `llvm+kernels` | specialised kernels through LLVM, where the revision has them |
-| `hybrid` | LLVM plus proved machine code; no revision measured so far can switch it on |
+| `hybrid-experimental` | LLVM plus proved machine code, only on revisions with `ImageRoute.lean` (`exp/mc-build-exe`) and a built `x86-entry`; `llvm` then passes `--x86-entry off` |
 
 ## Method
 
@@ -58,8 +59,8 @@ intervals, expect about one false report per configuration pair.
 The backend receipt lists compiled and fallback declarations but does not say
 whether a declaration was replaced by a specialised kernel. The runner infers it
 from the emitted `.lnir.ll` (originals renamed `e2_fallback_<symbol>`) and the
-`[route]` lines of the build log, and records both.
+`[route]` lines of the build log, and records both. Machine code is read from the
+receipt's `image` field.
 
 The smallest honest fix is a compiler change: add
-`specialised_decls: [{decl, route}]` and `machine_code_decls: [decl]` to the
-receipt, and one switch each for kernels and machine code.
+`specialised_decls: [{decl, route}]` to the receipt.

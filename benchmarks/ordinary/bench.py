@@ -18,6 +18,7 @@ CFLAGS_PER_PROGRAM = {"kmeans": ["-ffp-contract=off"]}
 STOCK_FLAGS = ["-O3", "-DNDEBUG"]
 KERNEL_ENV = {"LEAN_NATIVE_E2": "1", "LEAN_NATIVE_RULES": "1"}
 TIMEOUT = 600
+X86_ENTRY = "verification/machine-code/x86-64/entry/.lake/build/bin/x86-entry"
 
 
 def sh(cmd, cwd=None, env=None, check=True):
@@ -52,6 +53,8 @@ def rev_info(name, path):
         "dirty": bool(sh(["git", "status", "--porcelain", "--untracked-files=no"], cwd=path).stdout.strip()),
         "binary_sha256": sha(binary),
         "has_kernel_switch": all(k in driver for k in KERNEL_ENV),
+        "has_machine_code": (path / "LeanNative/Driver/ImageRoute.lean").exists(),
+        "x86_entry_sha256": sha(path / X86_ENTRY) if (path / X86_ENTRY).exists() else None,
         "lean": sh(["lake", "env", "lean", "--version"], cwd=path).stdout.strip(),
     }
 
@@ -59,7 +62,15 @@ def rev_info(name, path):
 def configs_for(rev):
     """Configurations a revision offers. A route is never guessed: a missing switch is reported."""
     out = {"llvm": {"env": {}}}
-    missing = {"hybrid": "no switch and no receipt field: the driver emits no proved machine code"}
+    missing = {}
+    if rev["has_machine_code"]:
+        out["llvm"]["args"] = ["--x86-entry", "off"]
+        if rev["x86_entry_sha256"]:
+            out["hybrid-experimental"] = {"env": {}}
+        else:
+            missing["hybrid-experimental"] = f"{X86_ENTRY} is not built"
+    else:
+        missing["hybrid-experimental"] = "the driver of this revision emits no proved machine code"
     if rev["has_kernel_switch"]:
         out["llvm+kernels"] = {"env": KERNEL_ENV}
     else:
@@ -95,11 +106,15 @@ def build_lean_native(rev, config, env_extra, src, work, extra_args=()):
     if receipt is None:
         result["error"] = "no build receipt"
         return result
+    image = receipt.get("image") or {}
+    if image.get("path") == "image":
+        route["machine_code"] = [f.get("decl") for f in image.get("functions", [])]
+        route["specialised"] = True
     if receipt.get("dataflow_rewritten"):
         route["specialised"] = True
     result.update(binary=str(out), route=route, receipt={
         k: receipt.get(k) for k in ("backend", "lto_mode", "compiled_count", "fallback_count", "proved_count",
-                                    "fallback_decls", "dataflow_rewritten", "enable_dataflow")})
+                                    "fallback_decls", "dataflow_rewritten", "enable_dataflow", "image")})
     result["route_lines"] = [l for l in log.splitlines() if l.startswith(("[route]", "[K1]", "[E8]"))][:60]
     if config == "llvm" and route["specialised"]:
         result["error"] = f"specialised replacement in the llvm configuration: {route}"
@@ -213,7 +228,7 @@ def cmd_run(a):
             for config, spec in configs_for(rev)[0].items():
                 if config in wanted:
                     add(f"{rev['name']}/{config}",
-                        lambda d, src: build_lean_native(rev, config, spec["env"], src, d))
+                        lambda d, src: build_lean_native(rev, config, spec["env"], src, d, spec.get("args", [])))
         # equal answers: stock is the reference, at edge sizes and at the measured size
         answers = {}
         for key, t in targets.items():
@@ -287,7 +302,7 @@ def report(result):
     for mode in result["cores"]:
         cols = columns(result)
         lines += [f"### {'1 pinned core' if mode == 'one' else 'all cores'}: median ms (times C); "
-                  "K = kernel replaced, R = rules rewrote, * = held out", "",
+                  "K = kernel replaced, R = rules rewrote, M = machine code, * = held out", "",
                   "| program | C | " + " | ".join(cols) + " |", "|---|---:|" + "---:|" * len(cols)]
         ratios = {}
         for name, prog in result["programs"].items():
@@ -300,7 +315,7 @@ def report(result):
                     continue
                 m = t["time"][mode]["median"]
                 route = t.get("route", {})
-                tag = (" K" if route.get("kernels") else "") + (" R" if route.get("rules") else "")
+                tag = (" K" if route.get("kernels") else "") + (" R" if route.get("rules") else "") + (" M" if route.get("machine_code") else "")
                 row.append(f"{m * 1000:.1f} ({m / c[0]:.2f}x){tag}")
                 ratios.setdefault((k, "all"), []).append(m / c[0])
                 ratios.setdefault((k, "held" if prog["held_out"] else "open"), []).append(m / c[0])
@@ -424,7 +439,7 @@ def main():
     r.add_argument("--rounds", type=int, default=11)
     r.add_argument("--cpu", type=int, help="pinned core (default: the last one)")
     r.add_argument("--cores", default="one,all")
-    r.add_argument("--configs", default="llvm,llvm+kernels")
+    r.add_argument("--configs", default="llvm,llvm+kernels,hybrid-experimental")
     r.add_argument("--programs", help="comma-separated subset")
     r.add_argument("--work-dir")
     r.set_defaults(f=cmd_run)
