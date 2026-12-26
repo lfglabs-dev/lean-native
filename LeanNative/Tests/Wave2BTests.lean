@@ -8,6 +8,7 @@ import LeanNative.Transform.WordPeephole
 import LeanNative.Backend.VeIRValidator
 import LeanNative.Driver.BuildExe
 import LeanNative.Driver.Optimize
+import LeanNative.Semantics.HeapAndPrim
 
 /-!
 # Wave 2B Executable Regression Suite (`LeanNative.Tests.Wave2BTests`)
@@ -289,13 +290,13 @@ private def unchanged (k : Code) (v : BitVec 64 := 0) : Bool :=
   let m := fixture k v
   (FoldScalarInit.runModule m).decls == m.decls
 
+-- Writes may come in any order and may leave a field at zero.
+#guard [first consume, second consume, second (first consume)].all fun k => !unchanged k
 -- A malformed second write must not permit even a partial fold of the first.
-#guard unchanged (first consume)
 #guard unchanged (first (second consume 7))
 #guard unchanged (first (second consume 0x100000008)) -- high bits outside i32
 #guard unchanged (first (second consume 8 "lean_native_rt_ctor_set_usize"))
 #guard unchanged (first (second consume 8 "lean_native_rt_ctor_set_uint16"))
-#guard unchanged (second (first consume))
 #guard unchanged (first (second consume)) 1
 #guard unchanged (first (second consume) (src := 1))  -- wrong source type
 #guard unchanged (first (second consume) (src := 12)) -- unbound source
@@ -322,97 +323,196 @@ end ScalarInit
 
 namespace ScalarJoin
 
-private def reads (k : Code) : Code :=
-  .letOp 11 (.scalar .i32) (.projScalar 8 .i32) [10] <|
-    .letOp 12 (.scalar .i64) (.projScalar 0 .i64) [10] k
+/-! Every fixture runs in the reference semantics before and after the pass. Results, the state of
+the caller's object and the number of live cells must agree; the count of allocations shows
+whether the pass fired. -/
+open LeanNative.Semantics
 
-private def finish : Code := .call 13 (.scalar .i64) "combine" [11,12] (.ret 13)
-private def consume := reads (.rcDec 10 1 finish)
+/-- Result, heap and number of allocations; `none` when the program is stuck. `peek` borrows its
+argument, `keep` takes one reference and never gives it back. -/
+private def exec : Nat → VarEnv → JPEnv → Heap → Nat → Code → Option (Val × Heap × Nat)
+  | 0, _, _, _, _, _ => none
+  | n+1, e, js, h, c, .letLit d _ l k => exec n (e.bind d (evalLit l)) js h c k
+  | n+1, e, js, h, c, .letOp d _ op args k => do
+    exec n (e.bind d (← evalPrimOp op (← args.mapM e.lookup?) h)) js h c k
+  | n+1, e, js, h, c, .alloc d tag os ss k => do
+    let fields ← ss.mapM fun (x, s) => do
+      match ← e.lookup? x with
+      | .word t w => if s == t then some (s, s.clamp w) else none
+      | _ => none
+    let (v, h) ← heapAlloc h tag (← os.mapM e.lookup?) fields
+    exec n (e.bind d v) js h (c+1) k
+  | n+1, e, js, h, c, .rcInc x m k => do exec n e js (← heapRcInc h (← e.lookup? x) m) c k
+  | n+1, e, js, h, c, .rcDec x m k => do exec n e js (← heapRcDec h (← e.lookup? x) m) c k
+  | n+1, e, js, h, c, .call d _ _ args k => do
+    let vs ← args.mapM e.lookup?
+    if vs.all (valWellFormed h) then exec n (e.bind d .unit) js h c k else none
+  | n+1, e, js, h, c, .cases x as df => do
+    let (e, b) ← matchCases (← e.lookup? x) h e as df
+    exec n e js h c b
+  | n+1, e, js, h, c, .jp i ps b k => exec n e (.mk i ps e js b :: js.filter (·.id != i)) h c k
+  | n+1, e, js, h, c, .jmp i args => do
+    let .mk _ ps e' js' b ← js.find? (·.id == i)
+    let e ← bindParamList ps (← args.mapM e.lookup?) e'
+    exec n e (.mk i ps e' js' b :: js'.filter (·.id != i)) h c b
+  | _, e, _, h, c, .ret x => do
+    let v ← e.lookup? x
+    if valWellFormed h v then some (v, h, c) else none
+  | _, _, _, _, _, _ => none
 
-private def branches (left right : Code) : Code :=
-  .letLit 3 (.scalar .i64) (.word .i64 1) <|
-    .cases 0 [
-      .litAlt (.word .i8 0) (.letOp 4 (.scalar .i64) (.add .i64) [1,3] left),
-      .litAlt (.word .i8 1) (.letLit 5 (.scalar .i32) (.word .i32 2) right)] none
+/-- A value with its counts and fields, without addresses. -/
+private def render (h : Heap) : Nat → Val → String
+  | n+1, .ptr a => match h.lookup? a with
+    | some o => s!"({o.rc},{o.tag},{o.objs.map (render h n)},{reprStr o.scalars})"
+    | none => "dead"
+  | _, v => reprStr v
 
-private def leftAlloc : Code := .alloc 6 0 [] [(4,.i64),(2,.i32)] (.jmp 9 [6])
-private def rightAlloc : Code := .alloc 7 0 [] [(1,.i64),(5,.i32)] (.jmp 9 [7])
-private def entry := branches leftAlloc rightAlloc
+/-- What a caller can see, for the arm `sel` and an object argument with `rc` references. -/
+private def observe (m : Module) (sel : BitVec 64) (rc : Nat) : Option (String × Nat × Nat) := do
+  let d ← m.decls.head?
+  let inner : HeapObj := { rc := 1, tag := 3, objs := [], scalars := [(.i64, 77)] }
+  let arg : HeapObj := { rc, tag := 0, objs := [.ptr 100], scalars := [(.i64, 5), (.i32, 6)] }
+  let h : Heap := { cells := [(100, inner), (101, arg)], nextAddr := 102 }
+  let e ← bindParamList d.params [.word .i8 sel, .word .i64 0x123456789, .word .i32 9, .ptr 101] []
+  let (v, h, c) ← exec 200 e [] h 0 d.body
+  pure (render h 5 v ++ render h 5 (.ptr 101), (h.cells.filter (·.2.rc ≥ 1)).length, c)
 
-private def fixture (k : Code) (body : Code := consume) (borrow : Bool := false) : Module :=
+private def runs : List (BitVec 64 × Nat) := [(0,1), (1,1), (0,2), (1,2)]
+
+private def fixture (body k : Code) (borrow : Bool := false) : Module :=
   { moduleName := "Join", decls := [{
-      name := "choose", retTy := .scalar .i64
+      name := "choose", retTy := .obj
       params := [{ id := 0, ty := .scalar .i8 }, { id := 1, ty := .scalar .i64 },
-                 { id := 2, ty := .scalar .i32 }]
-      body := .jp 9 [{ id := 10, ty := .obj, borrow := borrow }] body k }] }
+                 { id := 2, ty := .scalar .i32 }, { id := 3, ty := .obj }]
+      body := .jp 9 [{ id := 10, ty := .obj, borrow }] body k }] }
 
--- The intermediate join rebuilds one object. Unboxing must then forward both
--- projections in byte-offset order, leaving neither a constructor nor a drop.
-private def scalarized (m : Module) (k : Code) : Bool :=
-  let x := m.decls.head!.maxVar + 1 + 2 * 10
-  let y := x + 1
-  let joinWith := fun (body : Code) => Code.jp 9
-    [{ id := x, ty := .scalar .i64 }, { id := y, ty := .scalar .i32 }] body k
-  (ScalarJoinArgs.factorModule m).decls.head!.body.exactEq
-    (joinWith (.alloc 10 0 [] [(x,.i64),(y,.i32)] consume)) &&
-  (ScalarJoinArgs.runModule m).decls.head!.body.exactEq
-    (joinWith (.letOp 11 (.scalar .i32) .copy [y] <| .letOp 12 (.scalar .i64) .copy [x] finish))
+/-- `out` behaves like `m`, which is never stuck, and never allocates more. -/
+private def agrees (m out : Module) : Bool :=
+  runs.all fun (sel, rc) => match observe m sel rc, observe out sel rc with
+    | some (v, live, c), some (v', live', c') => v == v' && live == live' && c' ≤ c
+    | _, _ => false
 
-#guard scalarized (fixture entry) (branches (.jmp 9 [4,2]) (.jmp 9 [1,5]))
+/-- The pass agrees, and saves exactly these allocations in the two arms. -/
+private def saves (m : Module) (left right : Nat) : Bool :=
+  let out := ScalarJoinArgs.runModule m
+  agrees m out && runs.all fun (sel, rc) => match observe m sel rc, observe out sel rc with
+    | some (_, _, c), some (_, _, c') => c - c' == if sel == 0 then left else right
+    | _, _ => false
 
--- Like Flag, the last field is written first. The offset and setter results
--- disappear, but the arm-local literal bindings preceding the allocation stay.
-private def zeros (k : Code) : Code :=
-  .letLit 14 (.scalar .i64) (.word .i64 0) <| .letLit 15 (.scalar .i32) (.word .i32 0) k
+private def arms (left right : Code) : Code :=
+  .cases 0 [.litAlt (.word .i8 0) left,
+    .litAlt (.word .i8 1) (.letLit 5 (.scalar .i64) (.word .i64 8) right)] none
 
-private def setters (reordered : Bool) (off : BitVec 64 := 8) (src : VarId := 5)
-    (lowOff : BitVec 64 := 0) : Code :=
-  let high := fun (k : Code) => Code.letLit 16 (.scalar .i32) (.word .i32 off) <|
-    .call 17 .unit "lean_native_rt_ctor_set_uint32" [7,16,src] k
-  let low := fun (k : Code) => Code.letLit 18 (.scalar .i32) (.word .i32 lowOff) <|
-    .call 19 .unit "lean_native_rt_ctor_set_uint64" [7,18,1] k
-  zeros <| .alloc 7 0 [] [(14,.i64),(15,.i32)] <|
-    if reordered then low (high (.jmp 9 [7])) else high (low (.jmp 9 [7]))
+private def slots : List (VarId × ScalarTy) := [(1,.i64),(2,.i32)]
+private def left : Code := .alloc 6 0 [3] slots (.jmp 9 [6])
+private def right (tag : Nat := 0) : Code := .alloc 7 tag [3] [(5,.i64),(2,.i32)] (.jmp 9 [7])
+/-- The result keeps every field, so a wrong word or a lost reference shows. -/
+private def answer : Code := .alloc 14 1 [11] [(12,.i64),(13,.i32)] (.ret 14)
+private def reads (k : Code) (drop : Code → Code := .rcDec 10 1) : Code :=
+  .letOp 11 .obj (.projObj 0) [10] <| .rcInc 11 1 <| .letOp 12 (.scalar .i64) (.projScalar 8 .i64) [10] <|
+    .letOp 13 (.scalar .i32) (.projScalar 16 .i32) [10] <| drop k
 
--- Jump arguments follow the layout, not the order of writes.
-#guard [false, true].all fun reordered =>
-  scalarized (fixture (branches leftAlloc (setters reordered)))
-    (branches (.jmp 9 [4,2]) (zeros (.jmp 9 [1,5])))
+-- An object field and two widths. Neither the tag nor the number of fields matters.
+#guard saves (fixture (reads answer) (arms left right)) 1 1
+#guard saves (fixture (reads answer) (arms left (right 5))) 1 1
+#guard saves (fixture (.letOp 11 .obj (.projObj 0) [10] <| .rcInc 11 1 <| .rcDec 10 1 (.ret 11))
+  (arms (.alloc 6 0 [3] [] (.jmp 9 [6])) (.alloc 7 2 [3] [(5,.i64),(1,.i64),(2,.i32),(0,.i8)] (.jmp 9 [7])))) 1 1
+-- The field that nothing reads is dropped once, and a field read twice keeps both references.
+#guard saves (fixture (.letOp 12 (.scalar .i64) (.projScalar 8 .i64) [10] <| .rcDec 10 1 <|
+  .alloc 14 1 [] [(12,.i64)] (.ret 14)) (arms (.rcInc 3 1 left) (.rcInc 3 1 right))) 1 1
+#guard saves (fixture (.letOp 11 .obj (.projObj 0) [10] <| .rcInc 11 1 <| .letOp 15 .obj (.projObj 0) [10] <|
+  .rcInc 15 1 <| .rcDec 10 1 <| .alloc 14 1 [11,15] [] (.ret 14)) (arms left right)) 1 1
 
-private def unchanged (m : Module) : Bool :=
-  (ScalarJoinArgs.factorModule m).decls == m.decls && (ScalarJoinArgs.runModule m).decls == m.decls
+-- Fields written after the allocation, in either order.
+private def setters (reordered : Bool) (off : BitVec 64 := 16) : Code :=
+  let high := fun (k : Code) => Code.letLit 18 (.scalar .i32) (.word .i32 off) <|
+    .call 19 .unit "lean_native_rt_ctor_set_uint32" [7,18,2] k
+  let low := fun (k : Code) => Code.letLit 20 (.scalar .i32) (.word .i32 8) <|
+    .call 21 .unit "lean_native_rt_ctor_set_uint64" [7,20,1] k
+  .letLit 16 (.scalar .i64) (.word .i64 0) <| .letLit 17 (.scalar .i32) (.word .i32 0) <|
+    .alloc 7 0 [3] [(16,.i64),(17,.i32)] <|
+      if reordered then low (high (.jmp 9 [7])) else high (low (.jmp 9 [7]))
+private def cells : Code → Nat
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => cells k
+  | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => cells k + 1
+  | .jp _ _ b k => cells b + cells k
+  | .cases _ [.litAlt _ a, .litAlt _ b] none => cells a + cells b
+  | _ => 0
+private def sites (m : Module) : Nat := cells (ScalarJoinArgs.runModule m).decls.head!.body
+#guard [false, true].all fun r => sites (fixture (reads answer) (arms left (setters r))) == 1
+#guard sites (fixture (reads answer) (arms left (setters false 12))) == 2 -- not a field offset
+#guard sites (fixture (reads answer) (arms left (setters false 8))) == 2 -- wrong width for the slot
 
-private def rejectRight (right : Code) : Bool := unchanged (fixture (branches leftAlloc right))
+-- The object escapes on one path only: that path keeps it, the other one loses it.
+#guard saves (fixture (reads answer) (arms left
+  (.alloc 7 0 [3] slots <| .rcInc 7 1 <| .alloc 22 0 [7] [] <| .jmp 9 [7]))) 1 0
+#guard saves (fixture (reads answer) (arms left
+  (.alloc 7 0 [3] slots <| .call 22 .unit "peek" [7] <| .jmp 9 [7]))) 1 0
+-- It is stored in another object, and a closure captures it.
+#guard saves (fixture (reads (.rcInc 11 1 <| .alloc 14 1 [10,11] [] (.ret 14)) id) (arms left right)) 0 0
+#guard saves (fixture (reads (.call 23 .unit "lean_native_rt_closure_set" [10,12,10] <| .rcDec 10 1 answer) id)
+  (arms left right)) 0 0
+-- Read again after a drop that leaves it alive, and with a count above one at the end.
+#guard saves (fixture (.rcInc 10 1 <| .rcDec 10 1 <| reads answer) (arms left right)) 1 1
+#guard agrees (fixture (.rcInc 10 1 <| reads answer) (arms left right))
+  (ScalarJoinArgs.runModule (fixture (.rcInc 10 1 <| reads answer) (arms left right)))
+-- The body looks at the tag: both arms keep their object.
+#guard saves (fixture (.cases 10 [.ctorAlt 0 [11] [(12,.i64),(13,.i32)] (.rcInc 11 1 <| .rcDec 10 1 answer),
+  .ctorAlt 5 [11] [(12,.i64),(13,.i32)] (.rcInc 11 1 <| .rcDec 10 1 <| .ret 11)] none) (arms left (right 5))) 0 0
+-- One arm passes the caller's own object, shared or not: only the other arm changes.
+#guard saves (fixture (reads answer) (arms left (.jmp 9 [3]))) 1 0
+-- The join borrows its parameter.
+#guard saves (fixture (reads answer) (arms left right) true) 0 0
 
--- One unsupported predecessor must veto the whole rewrite, including the good arm.
-#guard
-  let m := fixture (branches leftAlloc (.jmp 9 [8]))
-  let d := m.decls.head!
-  unchanged { m with decls := [{ d with params := d.params ++ [{ id := 8, ty := .obj }] }] }
-#guard rejectRight (.alloc 7 1 [] [(1,.i64),(5,.i32)] (.jmp 9 [7]))
-#guard rejectRight (.alloc 7 0 [] [(5,.i32),(1,.i64)] (.jmp 9 [7]))
-#guard rejectRight (.alloc 7 0 [] [(5,.i64),(5,.i32)] (.jmp 9 [7])) -- wrong source type
-#guard rejectRight (.alloc 7 0 [] [(4,.i64),(5,.i32)] (.jmp 9 [7])) -- other arm's local
-#guard rejectRight (.alloc 7 0 [] [(1,.i64),(5,.i32)] (.jmp 9 [7,7]))
-#guard rejectRight (.alloc 7 0 [] [(1,.i64),(5,.i32)] (.jmp 8 [7]))
-#guard rejectRight (setters false 0 (lowOff := 8)) -- swapped field offsets
-#guard rejectRight (setters true 0) -- both writes target offset zero
-#guard rejectRight (setters false 4)
-#guard rejectRight (setters false 8 1)
-#guard rejectRight (.alloc 6 0 [] [(1,.i64),(5,.i32)] (.jmp 9 [6])) -- duplicate binder
-#guard unchanged (fixture entry consume true)
-#guard unchanged (fixture entry (reads (.rcDec 10 1 (.ret 4)))) -- not in the captured environment
-#guard rejectRight (.alloc 7 0 [] [(1,.i64),(5,.i32)] <|
-  .letOp 20 .obj .copy [7] (.jmp 9 [20]))
-#guard rejectRight (zeros <| .alloc 7 0 [] [(14,.i64),(15,.i32)] <|
-  .letLit 16 (.scalar .i32) (.word .i32 8) <|
-  .call 17 .unit "lean_native_rt_ctor_set_uint32" [7,16,5] (.jmp 9 [7]))
-#guard unchanged (fixture entry (.letOp 20 (.scalar .i32) (.projScalar 4 .i32) [10] consume))
-#guard unchanged (fixture entry (reads finish))
-#guard unchanged (fixture entry (reads (.rcDec 10 2 finish)))
-#guard unchanged (fixture entry (.letOp 20 .obj .copy [10] <| reads <| .rcDec 10 1 <|
-  .call 21 .unit "escape" [20] finish))
-#guard unchanged (fixture entry (reads (.rcDec 10 1 (.call 20 .unit "escape" [10] finish))))
+/-- The transformed `m` still reads the object. -/
+private def keepsRead (off : Nat) (s : ScalarTy) (m : Module) : Bool :=
+  (reprStr (ScalarJoinArgs.runModule m).decls.head!.body).contains (reprStr (PrimOp.projScalar off s))
+-- A field wider than its slot, one that starts inside a slot, and one of another width.
+#guard [(16, ScalarTy.i64), (12, .i32), (8, .i32)].all fun (off, s) => keepsRead off s <|
+  fixture (.letOp 12 (.scalar s) (.projScalar off s) [10] <| .rcDec 10 1 (.ret 12)) (arms left right)
+
+-- Planted faults: the comparison must see each of them.
+private def mutate (f : Code → Code) : Code → Code
+  | .letLit d t l k => f (.letLit d t l (mutate f k))
+  | .letOp d t o as k => f (.letOp d t o as (mutate f k))
+  | .alloc d t os ss k => f (.alloc d t os ss (mutate f k))
+  | .rcInc x n k => f (.rcInc x n (mutate f k))
+  | .rcDec x n k => f (.rcDec x n (mutate f k))
+  | .jp i ps b k => .jp i ps (mutate f b) (mutate f k)
+  | .cases x [.litAlt l a, .litAlt l' b] none => .cases x [.litAlt l (mutate f a), .litAlt l' (mutate f b)] none
+  | c => f c
+private def caught (body k : Code) (f : Code → Code) : Bool :=
+  let m := fixture body k
+  let out := ScalarJoinArgs.runModule m
+  agrees m out && !agrees m { out with decls := out.decls.map fun d => { d with body := mutate f d.body } }
+private def twice : Code := .letOp 11 .obj (.projObj 0) [10] <| .rcInc 11 1 <| .letOp 15 .obj (.projObj 0) [10] <|
+  .rcInc 15 1 <| .rcDec 10 1 <| .alloc 14 1 [11,15] [] (.ret 14)
+#guard caught twice (arms left right) fun | .rcInc _ _ k => k | c => c -- lost increment
+#guard caught (.letOp 12 (.scalar .i64) (.projScalar 8 .i64) [10] <| .rcDec 10 1 <| .alloc 14 1 [] [(12,.i64)] (.ret 14))
+  (arms (.rcInc 3 1 left) (.rcInc 3 1 right)) fun | .rcDec _ _ k => k | c => c -- leaked field
+#guard caught (reads answer) (arms left right) fun
+  | .letOp d t .copy [1] k => .letOp d t .copy [5] k | .jmp 9 as => .jmp 9 as.reverse | c => c -- swapped fields
+#guard caught (reads answer) (arms left right) fun | .ret x => .alloc 30 0 [] [] (.ret x) | c => c -- one more cell
+
+/-- A drop frees a field while its tuple is held; the read may only become a copy of that
+field when a later step needs the field alive. -/
+private def held (k : Code) : Code :=
+  .letLit 24 (.scalar .i64) (.word .i64 1) <| .alloc 6 0 [] [(24,.i64)] <| .alloc 7 0 [6] [] <|
+    .rcDec 6 1 <| .letOp 11 .obj (.projObj 0) [7] k
+private def heldCopy : Code → Bool
+  | .letLit _ _ _ k | .alloc _ _ _ _ k | .rcDec _ _ k | .rcInc _ _ k => heldCopy k
+  | .letOp _ _ op _ _ => op == .copy
+  | _ => false
+private def straight (k : Code) : Module :=
+  { fixture .unreachable .unreachable with decls := (fixture .unreachable .unreachable).decls.map ({ · with body := k }) }
+#guard !heldCopy (UnboxScalarTuple.runModule (straight (held (.ret 1)))).decls.head!.body
+#guard agrees (straight (held (.ret 1))) (UnboxScalarTuple.runModule (straight (held (.ret 1))))
+-- The fault that the witness prevents: the copy reads a dead object and is stuck.
+#guard !agrees (straight (held (.ret 1))) (straight (.letLit 24 (.scalar .i64) (.word .i64 1) <|
+  .alloc 6 0 [] [(24,.i64)] <| .alloc 7 0 [6] [] <| .rcDec 6 1 <| .letOp 11 .obj .copy [6] (.ret 1)))
+#guard heldCopy (UnboxScalarTuple.runModule (straight
+  (.letLit 24 (.scalar .i64) (.word .i64 1) <| .alloc 7 0 [3] [] <| .rcDec 6 1 <|
+    .letOp 11 .obj (.projObj 0) [7] <| .rcInc 11 1 <| .rcDec 7 1 (.ret 11)))).decls.head!.body
 
 end ScalarJoin
 
