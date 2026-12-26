@@ -41,7 +41,7 @@ def Term.without {n : Nat} (s : Term n .word) : {k : Kind} → Term n k → Term
   | _, t => t
 
 /-- What `t` uses more than once becomes a step, if the rest does not need the element itself. -/
-def cutSteps : (most : Nat) → Term 64 .word → List (Term 64 .word) × Term 64 .word
+def splitOff : (most : Nat) → Term 64 .word → List (Term 64 .word) × Term 64 .word
   | 0, t => ([], t)
   | n + 1, t =>
     let ws := t.words
@@ -51,18 +51,21 @@ def cutSteps : (most : Nat) → Term 64 .word → List (Term 64 .word) × Term 6
     match good.foldl (fun (b : Option (Term 64 .word)) s => match b with
       | some a => if s.size < a.size then some s else b
       | none => some s) none with
-    | some s => let (ps, o) := cutSteps n (Term.without s t); (s :: ps, o)
+    | some s => let (ps, o) := splitOff n (Term.without s t); (s :: ps, o)
     | none => ([], t)
 
 /-! ## The choice of a plan
 
-The choice cannot be wrong, only slow: the best first, and the first one whose kernels compile. A constant without a register costs more than a
-test of the loop. -/
+The choice cannot be wrong, only slow. A constant without a register costs more than a test of the loop, so first come the constants, then the
+number of blocks in a round. -/
 
-/-- With the constants of `lits` in registers or fewer, and with `2 ^ e` blocks in a round or fewer. -/
-def choices {α : Type} (lits : List Nat) (e : Nat) (f : Nat → List Nat → α) : List α :=
-  let all := lits.eraseDups
-  ((List.range (min 12 all.length + 1)).reverse.map all.take).flatMap fun cs => (List.range (e + 1)).reverse.map fun e => f e cs
+/-- The first of `f e cs` that there is, with the constants of `lits` or fewer, and `e` or less. If one block is too much, then so are more. -/
+def most {α : Type} (lits : List Nat) (e : Nat) (f : Nat → List Nat → Option α) : Option α :=
+  (f 0 []).bind fun _ => ((List.range (lits.length + 1)).reverse.map lits.take).findSome? fun cs =>
+    (f 0 cs).bind fun a => ((List.range e).reverse.findSome? fun e => f (e + 1) cs) <|> some a
+
+/-- What may be in registers. -/
+def constants {k : Kind} (cs : List Nat) (ts : List (Term 64 k)) : List Nat := (cs ++ ts.flatMap Term.lits).eraseDups.take 12
 
 def compiles (p : Option Plan) : Option Plan := p.filter fun p => (Keep.compile p).isSome
 
@@ -70,42 +73,42 @@ def compiles (p : Option Plan) : Option Plan := p.filter fun p => (Keep.compile 
 def cuts (c : Term 32 .cond) (g : Term 32 .word) : List Cut :=
   let r := g.lane.toSlot
   if c = .bool true then
-    let (steps, value) := cutSteps 8 r
-    choices ((value :: steps).flatMap Term.lits) 3 fun e cs => { e, apart := none, steps, keep := .bool true, value, cs }
+    let (steps, value) := splitOff 8 r
+    [{ e := 3, apart := none, steps, keep := .bool true, value, cs := constants [] (value :: steps) }]
   else
-    let make (t : Term 64 .word) (apart : Bool) : List Cut := match cutSteps 8 t with
+    let make (t : Term 64 .word) (apart : Bool) : List Cut := match splitOff 8 t with
       | (steps, .ite keep value _) =>
-        let lits := 8 :: (keep.lits ++ (value :: r :: steps).flatMap Term.lits)
+        let cs := constants (8 :: keep.lits) (value :: r :: steps)
         let value := if apart then r else value
-        choices lits 2 fun e cs => match apart, steps with
-          | true, p :: steps => { e, apart := some p, steps, keep, value, cs }
-          | _, _ => { e, apart := none, steps, keep, value, cs }
+        match apart, steps with
+        | true, p :: steps => [{ e := 2, apart := some p, steps, keep, value, cs }]
+        | _, _ => [{ e := 2, apart := none, steps, keep, value, cs }]
       | _ => []
     let alone := make (.ite c.lane.onSlot (.lit 0) (.lit 0)) true
     let both := make (.ite c.lane.onSlot r (.lit 0)) false
     if r = .x then alone else both ++ alone
 
-/-- Words for `emit c g`. -/
-def words (c : Term 32 .cond) (g : Term 32 .word) : List Words :=
-  choices ((slotCond c).lits ++ (slotWord g).lits) 3 Words.mk
-
-/-- The plan for `emit c g`, if the kernels compile: the words first, then with vectors if there is a cut. -/
+/-- The plan for `emit c g`, if the kernels compile: with vectors if a cut has a vector form, and the most words. -/
 def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=
-  let plan := emitPlan (emitName c g) c g
-  let w := (words c.simp g.simp).find? fun w => (compiles (plan none (some w))).isSome
-  (cuts c.simp g.simp).findSome? (fun k => compiles (plan (some k) w)) <|> compiles (plan none w)
+  let plan k w := compiles (emitPlan (emitName c g) c g k w)
+  let cut := (cuts c.simp g.simp).findSome? fun k => most k.cs k.e fun e cs => (plan (some { k with e, cs }) none).map fun p => ({ k with e, cs }, p)
+  let words := most (constants (slotCond c).lits [slotWord g]) 3 fun e cs => plan (cut.map (·.1)) (some { e, cs })
+  match cut with
+  | some (_, p) => if c.simp = .bool true then some p else words
+  | none => words
 
-/-- Shapes for a fold with the body `t`. -/
-def shapes (op : Mix) (t : Term 64 .word) : List Shape :=
+/-- The shape for a fold with the body `t`. -/
+def shape (op : Mix) (t : Term 64 .word) : Shape :=
   let late := op.isJoin && t = .x
-  let (steps, outer) := if late then ([], .x) else cutSteps 8 t.onSlot
+  let (steps, outer) := if late then ([], .x) else splitOff 8 t.onSlot
   let (steps, outer) := if op.twice && outer != .x then (steps ++ [outer], .x) else (steps, outer)
-  choices ((steps ++ [outer]).flatMap Term.lits) 3 fun e cs => { e, steps, outer, late, cs }
+  { e := 3, steps, outer, late, cs := constants [] (steps ++ [outer]) }
 
 /-- The plan for `total g i` or `joined op g i` on elements of `n` bits, if the kernel compiles: with vectors, or else without. -/
 def mixPlan? {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) : Option Plan :=
-  let plan (sh : Option Shape) := compiles (mixPlan name n op g i sh)
-  (shapes op (gatherTerm n op g true)).findSome? (plan ∘ some) <|> plan none
+  let plan sh := compiles (mixPlan name n op g i sh)
+  let sh := shape op (gatherTerm n op g true)
+  (most sh.cs sh.e fun e cs => plan (some { sh with e, cs })) <|> plan none
 
 def makers : Makers Plan where
   name := (·.name)

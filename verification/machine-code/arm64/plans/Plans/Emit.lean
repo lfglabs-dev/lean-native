@@ -175,16 +175,15 @@ def boxedGuard : Guard := [⟨0, .ult, 0x1000000000000000⟩]
 /-- The plan for `emit c g`: a filter has a version for SVE, and a map uses vectors on every CPU. Without a cut there are no vectors, for terms
 that have no vector form. The other versions go by `w`. -/
 def emitPlan (name : String) (c : Term 32 .cond) (g : Term 32 .word) (k : Option Cut) (w : Option Words) : Option Plan :=
-  let (c, g) := (c.simp, g.simp)
-  let plan (base : K) (sve : Option K) : Plan := { name, guard := boxedGuard, base, sve }
-  if c = .bool true then
+  let plan (base : Stmt) (sve : Option Stmt) : Plan := { name, guard := boxedGuard, base := slotsK name base, sve := sve.map (slotsK name) }
+  if c.simp = .bool true then
     match k with
-    | some k => (mapRounds g k).map fun blocks => plan (slotsK name (mapLoops g blocks)) none
-    | none => some (plan (slotsK name (mapLoops g (wordRounds (mapWord g) w))) none)
+    | some k => (mapRounds g.simp k).map fun blocks => plan (mapLoops g.simp blocks) none
+    | none => some (plan (mapLoops g.simp (wordRounds (mapWord g) w)) none)
   else
-    let base := slotsK name (emitLoops c g (wordRounds (keptWord c g) w))
+    let base := emitLoops c.simp g.simp (wordRounds (keptWord c g) w)
     match k with
-    | some k => (emitRounds c g k).map fun blocks => plan base (some (slotsK name (emitLoops c g blocks)))
+    | some k => (emitRounds c.simp g.simp k).map fun blocks => plan base (some (emitLoops c.simp g.simp blocks))
     | none => some (plan base none)
 
 end Entry

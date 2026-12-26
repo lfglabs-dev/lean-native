@@ -98,9 +98,6 @@ theorem slotsK_kernel (hl : Loops.Right c g l) {f : Found} {is : Arm} (h : Keep.
   · obtain ⟨b, rfl, hb⟩ := boxed_array ty hg
     exact slotsK_run hl hb h0
 
-theorem made_simp : made c.simp g.simp = made c g := by
-  funext b t; simp only [made, Term.simp_den]
-
 theorem emitTask_simp : emitTask c.simp g.simp = emitTask c g := by unfold emitTask; rw [made_simp]
 
 /-- **Accepted bytes fit the task**, for every condition, every body, every cut and all words. -/
@@ -128,13 +125,13 @@ theorem emit_fits {p : Plan} (hp : emitPlan name c g cut words = some p) {f k : 
     · obtain ⟨m, hm, e⟩ := Option.map_eq_some_iff.1 hp
       exact done e.symm (mapRounds_middle hm)
     · exact done (Option.some.inj hp).symm fun hn sm => mapWords_middle hn sm
-  · have base {is : Arm} (h1 : Keep.body (slotsK name (emitLoops c.simp g.simp (wordRounds (keptWord c.simp g.simp) words))) f = some is) :
+  · have base {is : Arm} (h1 : Keep.body (slotsK name (emitLoops c.simp g.simp (wordRounds (keptWord c g) words))) f = some is) :
         Kernel (emitTask c.simp g.simp) is :=
-      slotsK_kernel (l := emitLoops c.simp g.simp (wordRounds (keptWord c.simp g.simp) words))
+      slotsK_kernel (l := emitLoops c.simp g.simp (wordRounds (keptWord c g) words))
         (fun h0 hn hb sm ok => emitLoops_exec (keptWords_middle hn sm) h0 hn hb sm ok) h1
     split at hp
     · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hp
-      simp only [Keep.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
+      simp only [Keep.bodies, Option.map_some, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
       obtain ⟨_, h1, _, h2, hb⟩ := hb
       cases hb
       exact ⟨_, _, base h1, fun is e => by

@@ -650,11 +650,14 @@ theorem mapRounds_middle {k : Cut} {m : Stmt} (h : mapRounds g k = some m) (hn :
 
 /-! ## One word after the other -/
 
+theorem small_num (y : BitVec 32) : (y.setWidth 64).toNat < 2 ^ 32 := by
+  have := y.isLt; rw [BitVec.toNat_setWidth]; omega
+
 theorem slotCond_right (c : Term 32 .cond) {w : BitVec 64} (hw : w = tag (num w)) : (slotCond c).den w = c.den (num w) := by
-  rw [slotCond, Term.upper_den, Term.onSlot_den (slot_tag hw), good_shift hw, Term.simp_den, widen_cond (by decide) (by decide)]
+  rw [slotCond, Term.once_den, Term.upper_den, Term.onSlot_den (slot_tag hw), good_shift hw, Term.quick_den (small_num _), Term.simp_den, widen_cond (by decide) (by decide)]
 
 theorem slotWord_right (g : Term 32 .word) {w : BitVec 64} (hw : w = tag (num w)) : (slotWord g).den w = tag (g.den (num w)) := by
-  rw [slotWord, Term.toSlot_den (slot_tag hw), good_shift hw, Term.simp_den, widen_word (by decide) (by decide)]; rfl
+  rw [slotWord, Term.once_den, Term.toSlot_den (slot_tag hw), good_shift hw, Term.quick_den (small_num _), Term.simp_den, widen_word (by decide) (by decide)]; rfl
 
 theorem held_value (hh : Held cs s.vars) {w : BitVec 64} (h4 : s.vars.get (.i64, 4) = w) {k : Kind} (t : Term 64 k) :
     (t.held cs (v64 4)).eval s.vars = k.bv .i64 (t.den w) := by
@@ -762,17 +765,24 @@ theorem wordRounds_middle {P : Nat → St → Prop} {f : List Nat → Nat → St
         ((congrArg BitVec.toNat (keep (.i64, 2) (by decide) (by decide))).trans h2) (by omega) ((exec_size inp _ s 0).trans hb)
       exact ⟨k2.trans k1, I2⟩
 
+theorem made_simp : made c.simp g.simp = made c g := by
+  funext b t; simp only [made, Term.simp_den]
+
 theorem keptWords_middle {w : Option Words} (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60) :
-    Middle (Sent c g (inp 0) n) inp n (wordRounds (keptWord c g) w) :=
-  wordRounds_middle sent_stays hn small (fun cs i v hv => by
+    Middle (Sent c.simp g.simp (inp 0) n) inp n (wordRounds (keptWord c g) w) := by
+  have e : Sent c.simp g.simp (inp 0) n = Sent c g (inp 0) n := by unfold Sent; rw [made_simp]
+  rw [e]
+  exact wordRounds_middle sent_stays hn small (fun cs i v hv => by
       simp only [keptWord, block, Loops.set, Stmt.assigned, List.singleton_append, List.mem_cons, List.not_mem_nil, or_false,
         List.nil_append] at hv
       exact hv.symm)
     fun _ _ _ _ I hh h2 ht hb => keptWord_exec I hh h2 ht hn small hb
 
 theorem mapWords_middle {w : Option Words} (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60) :
-    Middle (Mapped g (inp 0) n) inp n (wordRounds (mapWord g) w) :=
-  wordRounds_middle mapped_stays hn small (fun cs i v hv => by
+    Middle (Mapped g.simp (inp 0) n) inp n (wordRounds (mapWord g) w) := by
+  have e : Mapped g.simp (inp 0) n = Mapped g (inp 0) n := by unfold Mapped; simp only [Term.simp_den]
+  rw [e]
+  exact wordRounds_middle mapped_stays hn small (fun cs i v hv => by
       simp only [mapWord, block, Stmt.assigned, List.mem_cons, List.append_nil, List.not_mem_nil, or_false] at hv
       exact .inr hv)
     fun _ _ _ _ I hh h2 ht hb => mapWord_exec I hh h2 ht hn small hb

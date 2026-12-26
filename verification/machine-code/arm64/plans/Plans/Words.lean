@@ -1,4 +1,4 @@
-import Rules.Total
+import Plans.Quick
 import Plans.Slots
 
 /-!
@@ -119,7 +119,7 @@ theorem Term.upper_den (x : BitVec 64) (t : Term 64 .cond) : t.upper.den x = t.d
   | case6 => rfl
 
 /-- A term for numbers of 32 bits, on the slot. -/
-def slotCond (c : Term 32 .cond) : Term 64 .cond := (c.widen 64 true).simp.onSlot.upper
-def slotWord (g : Term 32 .word) : Term 64 .word := (g.widen 64 true).simp.toSlot
+def slotCond (c : Term 32 .cond) : Term 64 .cond := (c.widen 64 true).simp.quick.onSlot.upper.once
+def slotWord (g : Term 32 .word) : Term 64 .word := (g.widen 64 true).simp.quick.toSlot.once
 
 end Entry
