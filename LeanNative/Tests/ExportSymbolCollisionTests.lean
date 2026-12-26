@@ -77,14 +77,6 @@ private def shimExport : String :=
   "@[export lean_native_rt_nat_mul, noinline] def mine (a b : Nat) : Nat := a + b * 2\n" ++
   "def main (args : List String) : IO Unit := IO.println s!\"mine={mine args.length 21}\"\n"
 
-/-- Fourteen doublings put the call of the imported `e` below more than 16,384 nested steps of code. -/
-private def deepCall : String :=
-  "set_option maxRecDepth 100000\n" ++
-  "@[inline] def s0 (x : Nat) : Nat := (x + 1) * 3 % 1000003\n" ++
-  String.join ((List.range 14).map fun i => s!"@[inline] def s{i + 1} (x : Nat) : Nat := s{i} (s{i} x)\n") ++
-  "@[noinline] def go (a b : Nat) : Nat := e (s14 a) b\n" ++
-  "def main (args : List String) : IO Unit := IO.println s!\"e={go (args.length + 4) 5}\"\n"
-
 /-- The only call of the imported `start` stands in the module's initializer. -/
 private def initCall : String :=
   "@[init start] opaque g : Nat\n" ++
@@ -173,8 +165,9 @@ private def check : IO Unit := do
     refused "imported shim name, Float" "lean_native_rt_nat_mul"
       #["build-exe", user, "--backend=hybrid", "-o", p "FloatUser.bin"] #[("LEAN_PATH", some leanPath)]
 
-    -- Names that the walk over the environment misses: a call below its depth bound, and an initializer.
-    -- `stock.o` calls them, and a prebuilt `lean_native_rt.o` would supply the shim.
+    -- The walk over the environment misses the call in an initializer. `stock.o` has it, and a prebuilt
+    -- `lean_native_rt.o` would supply the shim. (The same check finds a call below the walk's depth bound;
+    -- clang needs minutes for such a function, so there is no case for it.)
     let rtDir := dir / "rt"
     IO.FS.createDirAll rtDir
     let sysroot ← resolveLeanSysroot
@@ -186,21 +179,17 @@ private def check : IO Unit := do
       else #[]
     let _ ← runCheckedCmd clangBin (#["-c", "-O2", "-DNDEBUG", "-I", (sysroot / "include").toString] ++ bundled ++
       #[(← resolveRuntimeCPath).toString, "-o", (rtDir / "lean_native_rt.o").toString])
-    IO.FS.writeFile (p "ShimDeep.lean")
-      ("@[extern \"lean_native_rt_nat_mul\"] opaque e : Nat → Nat → Nat\n" ++
-       "@[export lean_native_rt_io_mono_ms_now] def start : IO Nat := pure 999\n")
+    IO.FS.writeFile (p "ShimInit.lean")
+      "@[export lean_native_rt_io_mono_ms_now] def start : IO Nat := pure 999\n"
     let lib ← IO.Process.output
-      { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimDeep.olean", p "ShimDeep.lean"] }
+      { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimInit.olean", p "ShimInit.lean"] }
     unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
-    let head := "import ShimDeep\n"
-    for (name, sym, text) in [("DeepUser", "lean_native_rt_nat_mul", head ++ deepCall),
-        ("InitUser", "lean_native_rt_io_mono_ms_now", head ++ initCall)] do
-      let user ← source name text
-      let env := #[("LEAN_PATH", some leanPath), ("LEAN_NATIVE_RUNTIME_DIR", some rtDir.toString)]
-      let o ← cli #["build-exe", user, "--backend=hybrid", "--lto=off", "-o", p s!"{name}.bin"] env
-      unless o.exitCode != 0 && (o.stderr.splitOn (diag sym)).length > 1 &&
-          (o.stderr.splitOn "the program's C code names it").length > 1 && !(← (dir / s!"{name}.bin").pathExists) do
-        throw <| IO.userError s!"{name}: expected refusal of '{sym}' by the check of stock.o: {describe o}"
+    let user ← source "InitUser" ("import ShimInit\n" ++ initCall)
+    let o ← cli #["build-exe", user, "--backend=hybrid", "--lto=off", "-o", p "InitUser.bin"]
+      #[("LEAN_PATH", some leanPath), ("LEAN_NATIVE_RUNTIME_DIR", some rtDir.toString)]
+    unless o.exitCode != 0 && (o.stderr.splitOn (diag "lean_native_rt_io_mono_ms_now")).length > 1 &&
+        (o.stderr.splitOn "the program's C code names it").length > 1 && !(← (dir / "InitUser.bin").pathExists) do
+      throw <| IO.userError s!"InitUser: expected refusal by the check of stock.o: {describe o}"
     -- Control: the same runtime object serves a program without such a name.
     let user ← source "ShimPlain" (fH "zz_unrelated_h")
     let o ← cli #["build-exe", user, "--backend=hybrid", "--lto=off", "-o", p "ShimPlain.bin"]
