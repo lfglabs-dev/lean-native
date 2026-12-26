@@ -1,4 +1,4 @@
-import LeanNative.Proofs.Passes.UnboxSimAlloc
+import LeanNative.Proofs.Passes.UnboxSettle
 import LeanNative.Proofs.Passes.PerceusRC
 
 /-!
@@ -27,16 +27,6 @@ theorem foldl_erase_params (u : UnboxEnv) (ps : List Param) :
     ps.foldl (fun acc p => acc.erase p.id) u = (ps.map (·.id)).foldl UnboxEnv.erase u := by
   rw [List.foldl_map]
 
-theorem dst_filter {D : List VarId} {dst : VarId} {k : Code} {pre : VarId → Bool}
-    (hU : ∀ x ∈ D, (pre x || if dst == x then false else k.usesVar x) = false) :
-    ∀ x ∈ D.filter (· != dst), k.usesVar x = false := by
-  intro x hx
-  obtain ⟨h1, h2⟩ := List.mem_filter.mp hx
-  have := hU x h1
-  simp only [bne_iff_ne, ne_eq] at h2
-  simp only [Bool.or_eq_false_iff, beq_iff_eq, Ne.symm h2, ↓reduceIte] at this
-  exact this.2
-
 theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = progR.decls.map runDecl)
     (hExtEq : progO.extCall = progR.extCall) (hX : ExtRename n₀ progO) (hXN : ExtNorm progO)
     {envR : VarEnv} {jpsR : JPEnv} {hR : Heap} {c : Code} {Q : Val → Heap → Prop}
@@ -59,7 +49,7 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     simp only [bne_iff_ne, ne_eq] at h2
     simp only [Code.usesVar, beq_iff_eq, Ne.symm h2, ↓reduceIte] at this
     exact this
-  | letOp hm he _ ih => exact sim_letOp hm he ih
+  | letOp hm he hk ih => exact sim_letOp hm he hk ih
   | alloc hm hs ha _ ih => exact sim_alloc hX hm hs ha ih
   | @reuse env jps h h' dst slot slotVal tag objs scalars objVals scPairs v k Q hsl hm hs ha _ ih =>
     rintro u ρ D envO jpsO hO ⟨H, hE, hU, hF, hJ, hNe, hNh, hNj⟩
@@ -78,7 +68,7 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     obtain ⟨a, rfl, hcell, hwf⟩ := heapReuse_cell ha
     have hF' := ufacts_bindTuple (dst := dst) (tag := tag) (objs := objs) (scs := scalars)
       (ufacts_clear (ufacts_erase slot hF (fun _ _ => rfl)) h') a
-      (fun a o h => ⟨o, h, rfl, rfl, rfl⟩) hm hs hcell rfl rfl rfl hwf
+      (fun a o h => ⟨o, h, rfl, rfl, rfl⟩) (older_refl h') hm hs hcell rfl rfl rfl hwf
     refine .reuse hsl' hm' (scalars_rel hE hscs hs) ha' (OmniEval.mono (ih _ ρ' _ _ jpsO hO'
       ⟨H', envRel_bind dst hv (envRel_mono hext (fun _ hm => hm) hE), ?_, hF', ujpsRel_mono hext hJ,
         bind_norm hNe hvn, hHn, hNj⟩) (fun _ _ hq => lift_mono hext hq))
@@ -90,13 +80,21 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     exact this.2
   | @rcInc env jps h h' src v n k Q hl hi _ ih =>
     rintro u ρ D envO jpsO hO ⟨H, hE, hU, hF, hJ, hNe, hNh, hNj⟩
-    simp only [unboxCode] at hU ⊢
+    simp only [unboxCode, settle_uses, incStep_uses] at hU ⊢
     have hsrc : src ∉ D := fun hD => by have := hU src hD; simp [Code.usesVar] at this
     obtain ⟨w, hl', hv⟩ := envRel_lookup hE hsrc hl
     obtain ⟨hO', hi', H'⟩ := heapRcInc_rel H hv hi
-    exact .rcInc hl' hi' (ih u ρ D envO jpsO hO' ⟨H', hE, fun x hx => by
+    have hb : ∀ a b, ρ a = some b → b < hO.nextAddr := fun a b h => (H.bound a b h).2
+    have hfix : ∀ a b, ρ a = some b → idBelow hO.nextAddr b = some b := fun a b h => idBelow_of_lt (hb a b h)
+    have hEs := envRel_bound_self hb hE
+    have hJs := ujpsRel_self hb hJ
+    have plain := OmniEval.rcInc hl' hi' (ih u ρ D envO jpsO hO' ⟨H', hE, fun x hx => by
       have := hU x hx; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2,
-      ufacts_heap hF (heapRcInc_keep hi), hJ, hNe, heapRcInc_norm hNh hi', hNj⟩)
+      ufacts_heap hF (heapRcInc_keep hi) (fewer_inc hi).older, hJ, hNe, heapRcInc_norm hNh hi', hNj⟩)
+    have step := incStep_sound hX plain (heapRel_self H) hEs hU hJs
+    exact OmniEval.mono (settle_sound hX _ step (heapRel_self H) hEs
+      (fun y hy => by rw [incStep_uses]; exact hU y hy) hJs)
+      (fun _ _ hq => lift_comp hfix (lift_comp idBelow_idem hq))
   | @rcDec env jps h h' src v n k Q hl hi _ ih =>
     rintro u ρ D envO jpsO hO ⟨H, hE, hU, hF, hJ, hNe, hNh, hNj⟩
     simp only [unboxCode] at hU ⊢
@@ -111,9 +109,11 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
       have hsrc : src ∉ D := fun hD => by have := hU src hD; simp [Code.usesVar] at this
       obtain ⟨w, hl', hv⟩ := envRel_lookup hE hsrc hl
       obtain ⟨hO', hi', H'⟩ := heapRcDec_rel H hv hi
+      have hlive : ∀ a, h.isLive a = true → a < h.nextAddr := fun a hl => by
+        obtain ⟨b, hb⟩ := H.liveR a hl; exact (H.bound a b hb).1
       exact .rcDec hl' hi' (ih _ ρ D envO jpsO hO' ⟨H', hE, fun x hx => by
         have := hU x hx; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2,
-        ufacts_clear (ufacts_erase src hF (fun _ _ => rfl)) h', hJ, hNe, heapRcDec_norm hNh hi', hNj⟩)
+        ufacts_drop hF hlive (fewer_dec hi).older, hJ, hNe, heapRcDec_norm hNh hi', hNj⟩)
   | @callInternal env jps h dst ty fn args argVals d calleeEnv k Q Qmid hm hf hb _ _ ihb ihk =>
     rintro u ρ D envO jpsO hO ⟨H, hE, hU, hF, hJ, hNe, hNh, hNj⟩
     simp only [unboxCode] at hU ⊢
@@ -185,13 +185,13 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
       have := hU x hx; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2,
       hF, ⟨?_, ujpsRel_filter id hJ⟩, hNe, hNh, ⟨⟨hNe, hNj⟩, jpsNorm_filter _ hNj⟩⟩)
     simp only [UJPRel]
-    refine ⟨trivial, trivial, hJ, D, _, hE, fun x hx hn => ?_, rfl, rfl, fun f hf => ?_⟩
+    refine ⟨trivial, trivial, hJ, D, _, hE, fun x hx hn => ?_, rfl, rfl, rfl, fun f hf => ?_⟩
     · have := hU x hx
       have hn' : params.any (·.id == x) = false := by
         simpa [List.contains_map] using hn
       simp only [Code.usesVar, hn', Bool.false_eq_true, ↓reduceIte, Bool.or_eq_false_iff] at this
       exact this.1
-    · simp only at hf
+    · simp only [UnboxEnv.clearTuples] at hf
       rw [foldl_erase_params] at hf
       obtain ⟨h1, h2, h3⟩ := mem_foldl_erase_box _ hf
       exact ⟨hF.1 f h1, by simpa using h2, by simpa using h3⟩
@@ -204,11 +204,11 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     obtain ⟨⟨i', ps', capO, cjO, bO⟩, hf', hrel⟩ := ujpsRel_find id hJ hf
     have hrel0 := hrel
     simp only [UJPRel] at hrel
-    obtain ⟨rfl, rfl, hJc, Dc, uB, hEc, hUc, rfl, hlt, hbf⟩ := hrel
+    obtain ⟨rfl, rfl, hJc, Dc, uB, hEc, hUc, rfl, hlt, hht, hbf⟩ := hrel
     obtain ⟨envO', hb', hE'⟩ := bindParamList_rel hvs hEc hb
     have hen := jpsNorm_find hNj hf'
     simp only [JPEntryNorm] at hen
-    refine .jmp hm' hf' hb' (ih uB ρ _ envO' _ hO ⟨H, hE', fun x hx => ?_, ⟨fun f hf => ?_, ?_⟩,
+    refine .jmp hm' hf' hb' (ih uB ρ _ envO' _ hO ⟨H, hE', fun x hx => ?_, ⟨fun f hf => ?_, ?_, ?_⟩,
       ⟨hrel0, ujpsRel_filter id hJc⟩, bindParamList_norm (mapM_norm hNe hm') hen.1 hb', hNh,
       ⟨⟨hen.1, hen.2⟩, jpsNorm_filter _ hen.2⟩⟩)
     · obtain ⟨h1, h2⟩ := List.mem_filter.mp hx
@@ -216,6 +216,7 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     · obtain ⟨hbx, h1, h2⟩ := hbf f hf
       exact boxFact_congr hbx (bindParamList_lookup_notin hb h1) (bindParamList_lookup_notin hb h2)
     · intro f hf; rw [hlt] at hf; simp at hf
+    · intro f hf; rw [hht] at hf; simp at hf
   | @guardTrue env jps h cond fast refFallback Q hg _ ih =>
     rintro u ρ D envO jpsO hO ⟨H, hE, hU, hF, hJ, hNe, hNh, hNj⟩
     simp only [unboxCode] at hU ⊢

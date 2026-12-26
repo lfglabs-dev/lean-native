@@ -24,12 +24,24 @@ open LeanNative.IR.LNIR0
 structure UnboxEnv where
   boxedScalars : List (VarId × ScalarTy × VarId) := []
   localTuples  : List (VarId × Nat × List VarId × List (VarId × ScalarTy)) := []
+  /-- Tuples built before some later drop. That drop may have freed a field, so forwarding an
+      object field from here needs a witness that the field is still alive. -/
+  heldTuples   : List (VarId × Nat × List VarId × List (VarId × ScalarTy)) := []
   deriving Repr, Inhabited
 
 def UnboxEnv.erase (u : UnboxEnv) (x : VarId) : UnboxEnv :=
   { boxedScalars := u.boxedScalars.filter (fun (b, _, src) => b != x && src != x)
     localTuples  := u.localTuples.filter (fun (t, _, objs, scs) =>
+      t != x && !objs.contains x && !scs.any (·.1 == x))
+    heldTuples   := u.heldTuples.filter (fun (t, _, objs, scs) =>
       t != x && !objs.contains x && !scs.any (·.1 == x)) }
+
+/-- Forget every tuple: a call or a reuse may write to its cell. -/
+def UnboxEnv.clearTuples (u : UnboxEnv) : UnboxEnv := { boxedScalars := u.boxedScalars }
+
+/-- A drop may free cells, and it never changes the fields of a cell that stays alive. -/
+def UnboxEnv.drop (u : UnboxEnv) : UnboxEnv :=
+  { boxedScalars := u.boxedScalars, heldTuples := u.localTuples ++ u.heldTuples }
 
 def UnboxEnv.bindBox (u : UnboxEnv) (dst : VarId) (s : ScalarTy) (src : VarId) : UnboxEnv :=
   let u1 := u.erase dst
@@ -64,6 +76,26 @@ def UnboxEnv.lookupScalarField? (u : UnboxEnv) (t : VarId) (byteOff : Nat) (s : 
   if byteOff < objBytes then none
   else lookupScalarVarAtByte? (byteOff - objBytes) s scs
 
+/-- The next steps of `k` need `x` alive, so `x` is alive before `k`. -/
+def witnessed (x : VarId) : Code → Bool
+  | .rcInc y _ k | .rcDec y _ k => y == x || witnessed x k
+  | .letLit dst _ _ k | .letOp dst _ _ _ k => dst != x && witnessed x k
+  | .alloc _ _ objs _ _ => objs.contains x
+  | .ret y => y == x
+  | _ => false
+
+/-- The variable that holds object field `idx` of `t`; `dst` is its new name in `k`. -/
+def UnboxEnv.objField? (u : UnboxEnv) (t : VarId) (idx : Nat) (dst : VarId) (k : Code) : Option VarId :=
+  match u.lookupObjField? t idx with
+  | some x => some x
+  | none => if witnessed dst k then { u with localTuples := u.heldTuples }.lookupObjField? t idx else none
+
+/-- The variable that holds the scalar of type `s` at `byteOff` of `t`. -/
+def UnboxEnv.scalarField? (u : UnboxEnv) (t : VarId) (byteOff : Nat) (s : ScalarTy) : Option VarId :=
+  match u.lookupScalarField? t byteOff s with
+  | some x => some x
+  | none => { u with localTuples := u.heldTuples }.lookupScalarField? t byteOff s
+
 /-- Check if `k` consumes `t` solely via a single `.rcDec t 1 kRest` after pure `letLit`/`letOp` steps
     that no longer reference `t`, replacing `.rcDec t 1 kRest` with `objs` drops + `kRest`. -/
 def eliminateDeadTupleDrop? (t : VarId) (objs : List VarId) : Code → Option Code
@@ -80,7 +112,28 @@ def eliminateDeadTupleDrop? (t : VarId) (objs : List VarId) : Code → Option Co
   | .letOp dst ty op args k =>
     if dst == t || objs.contains dst || args.contains t || op == .isShared then none
     else (eliminateDeadTupleDrop? t objs k).map (.letOp dst ty op args)
+  | .rcInc src n k =>
+    if src == t then none else (eliminateDeadTupleDrop? t objs k).map (.rcInc src n)
   | _ => none
+
+/-- Delete the drop that balances an increment of `x`. Only pure steps and other increments
+    may stand between them, and `x` must stay in use, so its owner still holds it. -/
+def dropPair? (x : VarId) : Code → Option Code
+  | .rcDec y n k => if y == x && n == 1 && k.usesVar x then some k else none
+  | .letLit dst ty lit k => if dst == x then none else (dropPair? x k).map (.letLit dst ty lit)
+  | .letOp dst ty op args k =>
+    if dst == x || op == .isShared then none else (dropPair? x k).map (.letOp dst ty op args)
+  | .rcInc y n k => (dropPair? x k).map (.rcInc y n)
+  | _ => none
+
+/-- An increment, unless a later drop balances it. -/
+def incStep (x : VarId) (n : Nat) (k : Code) : Code :=
+  if n == 1 then (dropPair? x k).getD (.rcInc x n k) else .rcInc x n k
+
+/-- The deleted drop may have hidden the drop of a later increment: try those again. -/
+def settle : Code → Code
+  | .rcInc x n k => incStep x n (settle k)
+  | k => k
 
 mutual
 
@@ -120,14 +173,14 @@ def unboxCode (u : UnboxEnv) : Code → Code
     else
       .letOp dst (.scalar s) (.unbox s') [src] (unboxCode (u.erase dst) k)
   | .letOp dst .obj (.projObj idx) [src] k =>
-    match u.lookupObjField? src idx with
+    match u.objField? src idx dst k with
     | some fieldVar =>
       .letOp dst .obj .copy [fieldVar] (unboxCode (u.erase dst) k)
     | none =>
       .letOp dst .obj (.projObj idx) [src] (unboxCode (u.erase dst) k)
   | .letOp dst (.scalar s) (.projScalar byteOff s') [src] k =>
     if s == s' then
-      match u.lookupScalarField? src byteOff s with
+      match u.scalarField? src byteOff s with
       | some fieldVar =>
         .letOp dst (.scalar s) .copy [fieldVar] (unboxCode (u.erase dst) k)
       | none =>
@@ -142,20 +195,20 @@ def unboxCode (u : UnboxEnv) : Code → Code
     | some kElim => kElim
     | none => .alloc dst tag objs scalars k'
   | .reuse dst slot tag objs scalars k =>
-    let uCleared := { (u.erase slot) with localTuples := [] }
+    let uCleared := (u.erase slot).clearTuples
     .reuse dst slot tag objs scalars (unboxCode (uCleared.bindTuple dst tag objs scalars) k)
   | .rcInc src n k =>
-    .rcInc src n (unboxCode u k)
+    settle (incStep src n (unboxCode u k))
   | .rcDec src n k =>
     if n == 0 then unboxCode u k
-    else .rcDec src n (unboxCode { (u.erase src) with localTuples := [] } k)
+    else .rcDec src n (unboxCode u.drop k)
   | .call dst ty fn args k =>
-    let u' := { (args.foldl UnboxEnv.erase (u.erase dst)) with localTuples := [] }
+    let u' := (args.foldl UnboxEnv.erase (u.erase dst)).clearTuples
     .call dst ty fn args (unboxCode u' k)
   | .cases scrut alts default? =>
     .cases scrut (unboxAltList u alts) (unboxOpt u default?)
   | .jp id params body k =>
-    let uBody := { (params.foldl (fun acc p => acc.erase p.id) u) with localTuples := [] }
+    let uBody := (params.foldl (fun acc p => acc.erase p.id) u).clearTuples
     .jp id params (unboxCode uBody body) (unboxCode u k)
   | .jmp id args =>
     .jmp id args
