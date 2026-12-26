@@ -252,19 +252,40 @@ theorem long_nat (A B n : BitVec 64) (k : Nat) (hn : n.toNat = k) (h : A.toNat <
     k < B.toNat - A.toNat := by
   rwa [hn, BitVec.toNat_sub_of_le (Nat.le_of_lt h)] at h'
 
-theorem long_spec {lo hi : Exp .i64} {env : Env} (h : truth ((long p lo hi).eval env) = true) (hl : p.log ≤ 3) :
+/-- One comparison: below `n` the difference wraps and is too large. -/
+theorem from_nat (B c d : BitVec 64) (n : Nat) (hc : c.toNat = n) (hd : d.toNat = 2 ^ 60 - n) (h : (B - c).toNat < d.toNat) :
+    n ≤ B.toNat ∧ B.toNat < 2 ^ 60 := by
+  rw [BitVec.toNat_sub, hc, hd] at h
+  omega
+
+theorem long_spec {lo hi : Exp .i64} {env : Env} (h : truth ((long lo hi).eval env) = true) :
     (lo.eval env).toNat < (hi.eval env).toNat ∧ (hi.eval env).toNat < 2 ^ 60 ∧
-      p.lanes < (hi.eval env).toNat - (lo.eval env).toNat := by
-  have h2 := lanes_lt hl
+      least < (hi.eval env).toNat - (lo.eval env).toNat := by
   have ands : ∀ a b : BitVec 1, truth (a &&& b) = true → truth a = true ∧ truth b = true := by decide
-  simp only [long, Exp.eval, BinOp.eval] at h
-  obtain ⟨h1, h⟩ := ands _ _ h
-  obtain ⟨h3, h4⟩ := ands _ _ h
-  rw [truth_ofBool] at h1 h3 h4
-  simp only [CmpOp.eval, BitVec.ult, decide_eq_true_eq] at h1 h3 h4
-  have e1 := lit_nat (n := 2 ^ 60) (by decide) env
-  have e2 := lit_nat (n := 2 ^ (3 + p.log)) (by rw [← lanes_pow]; omega) env
-  exact ⟨h1, Nat.lt_of_lt_of_eq h3 e1, long_nat _ _ _ _ (e2.trans (lanes_pow p).symm) h1 h4⟩
+  have all : truth ((Exp.bin .and_ (.cmp .ult lo hi) (.bin .and_ (.cmp .ult hi (lit (2 ^ 60)))
+      (.cmp .ult (lit least) (.bin .sub hi lo))) : Exp .i1).eval env) = true → (lo.eval env).toNat < (hi.eval env).toNat ∧
+      (hi.eval env).toNat < 2 ^ 60 ∧ least < (hi.eval env).toNat - (lo.eval env).toNat := fun h => by
+    simp only [Exp.eval, BinOp.eval] at h
+    obtain ⟨h1, h⟩ := ands _ _ h
+    obtain ⟨h3, h4⟩ := ands _ _ h
+    rw [truth_ofBool] at h1 h3 h4
+    simp only [CmpOp.eval, BitVec.ult, decide_eq_true_eq] at h1 h3 h4
+    exact ⟨h1, Nat.lt_of_lt_of_eq h3 (lit_nat (n := 2 ^ 60) (by decide) env),
+      long_nat _ _ _ _ (lit_nat (n := least) (by decide) env) h1 h4⟩
+  unfold long at h
+  split at h
+  · rename_i v
+    dsimp only at h
+    split at h
+    · rename_i hn
+      simp only [Exp.eval] at h
+      rw [truth_ofBool] at h
+      simp only [CmpOp.eval, BitVec.ult, decide_eq_true_eq] at h
+      have nat : ∀ V B L : Nat, V + L + 1 ≤ B → V < B ∧ L < B - V := by omega
+      obtain ⟨h1, h2⟩ := from_nat _ _ _ (BitVec.toNat v + least + 1) (lit_nat (by omega) env) (lit_nat (by omega) env) h
+      exact ⟨(nat _ _ _ h1).1, h2, (nat _ _ _ h1).2⟩
+    · exact all h
+  · exact all h
 
 theorem middle_nat (A B o m : BitVec 64) (k : Nat) (ho : o.toNat = 1) (hm : m.toNat = 2 ^ k - 1) (h : A.toNat < B.toNat) :
     (B - o - ((B - o - A) &&& m)).toNat = B.toNat - 1 - (B.toNat - 1 - A.toNat) % 2 ^ k := by
@@ -301,6 +322,101 @@ theorem for_exec {lo hi d : Exp .i64} {s : Stmt} (t : St) (l h n : Nat) (hl : (l
   simp only [Stmt.exec, hl, hh, hd]
   rw [decide_eq_true ⟨h0, h1⟩, need_true]
 
+theorem odd_nat (A B : BitVec 64) (h : A.toNat < B.toNat) :
+    (8#64 - ((B - 1#64 - A) &&& 7#64)).toNat = 8 - (B.toNat - 1 - A.toNat) % 8 := by
+  have e3 : (B - 1#64).toNat = B.toNat - 1 := BitVec.toNat_sub_of_le (show 1 ≤ B.toNat by omega)
+  have e4 : (B - 1#64 - A).toNat = B.toNat - 1 - A.toNat := by rw [BitVec.toNat_sub_of_le (show A.toNat ≤ _ by omega), e3]
+  have e5 : ((B - 1#64 - A) &&& 7#64).toNat = (B.toNat - 1 - A.toNat) % 8 := by
+    rw [BitVec.toNat_and, e4]; exact Nat.and_two_pow_sub_one_eq_mod _ 3
+  rw [BitVec.toNat_sub_of_le (show BitVec.toNat _ ≤ 8 by omega), e5]; rfl
+
+theorem less_nat {k : Nat} (B o : BitVec 64) (ho : o.toNat = k) (h : k ≤ B.toNat) : (B - o).toNat = B.toNat - k := by
+  rw [BitVec.toNat_sub_of_le (show o.toNat ≤ B.toNat by omega), ho]
+
+/-- Between the new loops: the vectors have the sums of the first `m` rounds, and all words are as before them. -/
+structure Mid (inp : Nat → ByteArray) (p : Plan) (s : Stmt) (x A : Nat) (b : St) (m : Nat) (t : St) : Prop where
+  inv : Inv p (x :: sets s) x b t (loop (round inp x s) 1 m A b)
+  words : ∀ w y, wd t w y = wd b w y
+
+/-- A loop puts the old value back in its variable. -/
+theorem back_words {t : St} (h : ∀ w y, (w = .i64 → y ≠ x) → wd t w y = wd b w y) (v : BitVec 64) (hv : v = word b x) :
+    ∀ w y, wd (t.setVar (.int .i64, x) v) w y = wd b w y := fun w y => by
+  by_cases e : (w, y) = (.i64, x)
+  · cases e; exact (wd_same _ .i64 _ _).trans hv
+  · exact (wd_word _ _ _ _ _ _ e).trans (h w y fun e1 e2 => e (by rw [e1, e2]))
+
+theorem Mid.close {t t0 : St} {s : Stmt} {A m : Nat} (h : Inv p (x :: sets s) x b t (loop (round inp x s) 1 m A b))
+    (h0 : ∀ w y, wd t0 w y = wd b w y) : Mid inp p s x A b m (t.setVar (.int .i64, x) (word t0 x)) :=
+  ⟨⟨h.ready.set _, h.rest, fun a ha => (h.sums a ha).trans (congrArg (_ + ·) (add_congr _ fun j _ =>
+      (congrArg (lane · j) (vc_word _ _ _ _ _)).symm)), h.bufU, h.ok⟩,
+    back_words h.ready.words _ (h0 .i64 x)⟩
+
+/-- A loop with vectors from round `m` on. -/
+theorem Mid.loop {lo' hi' d : Exp .i64} {s : Stmt} {A m q : Nat} {t : St} (h : Mid inp p s x A b m t)
+    (hlo : (lo'.eval b.vars).toNat = A + m) (hhi : (hi'.eval b.vars).toNat = A + m + q * p.lanes)
+    (hd : ∀ env, (d.eval env).toNat = p.lanes) (hl : p.log ≤ 3) (h60 : A + m + q * p.lanes < 2 ^ 60)
+    (hW : ∀ y ∈ x :: sets s, y < p.base) (hs : ∀ a ∈ p.sums, a ∈ x :: sets s ∧ a ≠ x)
+    (hok : okS p (x :: sets s) x s [x] = some D') (hS : ∀ y ∈ sets s, y ∈ x :: sets s ∧ y ≠ x) :
+    Mid inp p s x A b (m + q * p.lanes)
+      ((Stmt.for_ x lo' hi' d (.seq (counters p x) (wide p (x :: sets s) x s))).exec inp t) := by
+  obtain ⟨n1, n2⟩ := lanes_lt hl
+  have e : ∀ e : Exp .i64, e.eval t.vars = e.eval b.vars := fun e => eval_congr e fun w y _ => h.words w y
+  rw [for_exec t _ _ p.lanes ((congrArg BitVec.toNat (e lo')).trans hlo) ((congrArg BitVec.toNat (e hi')).trans hhi) (hd _)
+    (by omega) (by omega), trip_mul _ _ n1]
+  refine Mid.close ?_ h.words
+  rw [loop_add, Nat.mul_one]
+  exact Inv.steps (.head _) hW hs hok hS q (A + m) h.inv (by omega)
+
+theorem okS_one : ∀ (s : Stmt) (D : List Nat), okS p.one W x s D = okS p W x s D := by
+  intro s
+  induction s with
+  | seq a b iha ihb =>
+    intro D
+    simp only [okS, iha]
+    exact congrArg _ (funext ihb)
+  | set w y e | load w y src o => intro D; unfold okS; split <;> simp_all
+  | _ => intro D; rfl
+
+/-- The rounds that are left before the last one. -/
+theorem mid_rest {lo hi : Exp .i64} {s : Stmt} {A B : Nat} {t : St} (M : Mid inp p.one s x A b (B - 1 - A - (B - 1 - A) % 8) t)
+    (h8 : 8 < B - A) (h60 : B < 2 ^ 60)
+    (k4 : (show BitVec 64 from (Exp.bin .sub (lit 8) (odd p.one lo hi) : Exp .i64).eval b.vars).toNat = 8 - (B - 1 - A) % 8)
+    (k5 : ((last hi).eval b.vars).toNat = B - 1)
+    (k6 : (show BitVec 64 from (Exp.bin .sub hi (lit 9) : Exp .i64).eval b.vars).toNat = B - 9)
+    (hr : ∀ y ∈ reads lo ++ reads hi, y ≠ x ∧ y ∉ sets s)
+    (hW : ∀ y ∈ x :: sets s, y < p.base) (hs : ∀ a ∈ p.sums, a ∈ x :: sets s ∧ a ≠ x) (hn : p.sums.Nodup)
+    (hok : okS p (x :: sets s) x s [x] = some D') (hS : ∀ y ∈ sets s, y ∈ x :: sets s ∧ y ≠ x) :
+    Mid inp p.one s x A b (B - 1 - A) ((rest p.one (x :: sets s) x lo hi s).exec inp t) := by
+  have e : ∀ e : Exp .i64, e.eval t.vars = e.eval b.vars := fun e => eval_congr e fun w y _ => M.words w y
+  let V := fun j => loop (round inp x s) 1 (B - 1 - A - 8 + j) A b
+  have hk : B - 1 - A - (B - 1 - A) % 8 = B - 1 - A - 8 + (8 - (B - 1 - A) % 8) := by omega
+  have R := rest_step (inp := inp) (p := p) (W := x :: sets s) (x := x) (b := b) (T := t) (i := B - 9) (s0 := s) (V := V)
+    (k := 8 - (B - 1 - A) % 8) (e := .bin .sub (lit 8) (odd p.one lo hi)) (by have := M.inv; rw [hk] at this; exact this) (by omega) (.head _) hW hs hn (by omega)
+    ((okS_one _ _).trans hok) hS
+    (fun j hj => by
+      have := loop_next (round inp x s) A (B - 1 - A - 8 + j) b
+      rw [show A + (B - 1 - A - 8 + j) = B - 9 + j by omega] at this
+      exact this)
+    (fun j => old_frame (.head _) hok hS ⟨fun _ _ _ => rfl, rfl⟩ _)
+    (fun h j hj => by
+      have h1 : V 8 = loop (round inp x s) 1 (8 - j) (A + (B - 1 - A - 8 + j) * 1) (V j) := by
+        rw [← loop_add]
+        show loop _ _ _ _ _ = _
+        congr 1; omega
+      rw [h1] at h
+      exact (loop_later (round_later inp x s) _ _ _ _).1 h)
+    (fun t ht => (congrArg BitVec.toNat (eval_congr _ fun w y m => ht w y fun _ => (hr y (by
+      simp only [odd, last, reads, lit, List.mem_append, List.not_mem_nil, false_or, or_false] at m ⊢
+      exact m.symm)).1)).trans k4)
+  rw [Wide.rest, for_exec t (B - 9) (B - 9 + 1 * 8) 8 ((congrArg BitVec.toNat (e _)).trans k6)
+    ((congrArg BitVec.toNat (e _)).trans (k5.trans (by omega))) (lit_nat (by decide) _) (by decide) (by omega), trip_mul _ _ (by decide)]
+  refine Mid.close ?_ M.words
+  have h8 : V 8 = loop (round inp x s) 1 (B - 1 - A) A b := by
+    show loop _ _ _ _ _ = _
+    congr 1; omega
+  rw [← h8]
+  exact R
+
 /-- The loops of `fast` do what the old loop does. -/
 theorem fast_exec {lo hi : Exp .i64} {s : Stmt} (h : fits p x lo hi s = true) (b : St) :
     Rel ((Stmt.for_ x lo hi (lit 1) s).exec inp b) ((fast p x lo hi s).exec inp b) := by
@@ -313,47 +429,83 @@ theorem fast_exec {lo hi : Exp .i64} {s : Stmt} (h : fits p x lo hi s = true) (b
   split
   case isFalse => exact .refl _
   rename_i hlong
-  obtain ⟨l1, l2, l3⟩ := long_spec hlong hlog
-  obtain ⟨q, m1, m2⟩ := middle_spec hlog l1
-  obtain ⟨n1, n2⟩ := lanes_lt hlog
-  simp only [Stmt.exec.eq_2]
+  obtain ⟨l1, l2, l3⟩ := long_spec hlong
+  have l3 : 8 < (hi.eval b.vars).toNat - (lo.eval b.vars).toNat := Nat.lt_of_le_of_lt (by decide) l3
+  have l4 : 9 ≤ (hi.eval b.vars).toNat := by omega
+  have hok1 := (okS_one (p := p) (W := x :: sets s) (x := x) s [x]).trans hok
   have hW' : ∀ y ∈ x :: sets s, y < p.base := List.forall_mem_cons.2 ⟨hxb, fun y m => (hW y m).1⟩
   have hs' : ∀ a ∈ p.sums, a ∈ x :: sets s ∧ a ≠ x := fun a m => ⟨.tail _ (hsum a m), fun e => hx (e ▸ hsum a m)⟩
   have hS : ∀ y ∈ sets s, y ∈ x :: sets s ∧ y ≠ x := fun y m => ⟨.tail _ m, fun e => hx (e ▸ m)⟩
-  -- before the loop
-  have I := pre_exec (inp := inp) (W := x :: sets s) (x := x) b fun a m => hW' a (hs' a m).1
-  have w1 : ∀ w y, wd ((pre p).exec inp b) w y = wd b w y := (pre_words b fun a m => hW' a (hs' a m).1)
-  generalize (pre p).exec inp b = t1 at I w1 ⊢
+  have hb : ∀ a ∈ p.sums, a < p.base := fun a m => hW' a (hs' a m).1
+  have few : p.copies ≤ 8 := Nat.pow_le_pow_right (by decide) hlog
+  obtain ⟨q1, m1, m2⟩ := middle_spec hlog l1
+  obtain ⟨q2, k1, k2⟩ := middle_spec (p := p.one) (Nat.zero_le 3) l1
+  have k1 : _ = (lo.eval b.vars).toNat + q2 * 8 := k1
+  have k2 : (lo.eval b.vars).toNat + q2 * 8 < _ := k2
+  have k3 := middle_nat _ _ _ _ 3 (lit_nat (n := 1) (by decide) b.vars) (lit_nat (n := 2 ^ 3 - 1) (by decide) b.vars) l1
+  have k3 : ((middle p.one lo hi).eval b.vars).toNat = _ := k3
+  have k3 : (lo.eval b.vars).toNat + q2 * 8 =
+      (hi.eval b.vars).toNat - 1 - ((hi.eval b.vars).toNat - 1 - (lo.eval b.vars).toNat) % 8 := k1.symm.trans k3
+  have k4 : (show BitVec 64 from (Exp.bin .sub (lit 8) (odd p.one lo hi) : Exp .i64).eval b.vars).toNat = _ :=
+    odd_nat _ _ l1
+  have k5 : ((last hi).eval b.vars).toNat = _ := less_nat _ _ (lit_nat (n := 1) (by decide) b.vars) (Nat.le_trans (by decide) l4)
+  have k6 : (show BitVec 64 from (Exp.bin .sub hi (lit 9) : Exp .i64).eval b.vars).toNat = _ :=
+    less_nat _ _ (lit_nat (n := 9) (by decide) b.vars) l4
+  simp only [Stmt.exec.eq_2]
+  -- before the loops
+  have M0 : Mid inp p s x (lo.eval b.vars).toNat b 0 ((pre p).exec inp b) := ⟨pre_exec b few hb, pre_words b hb⟩
+  generalize (pre p).exec inp b = t0 at M0 ⊢
+  -- all copies
+  have M1 : ∃ q, ((if p.log = 0 then lo else middle p lo hi).eval b.vars).toNat = (lo.eval b.vars).toNat + q * 8 ∧
+      (lo.eval b.vars).toNat + q * 8 < (hi.eval b.vars).toNat ∧
+      Mid inp p.one s x (lo.eval b.vars).toNat b (q * 8) ((if p.log = 0 then .skip else .seq (main p (x :: sets s) x lo hi s)
+        (block (p.sums.map (fold p))) : Stmt).exec inp t0) := by
+    by_cases e : p.log = 0
+    · simp only [ite_eq_left e]
+      have : p.one = p := by cases p; cases e; rfl
+      exact ⟨0, by omega, by omega, by rw [this, Nat.zero_mul]; exact M0⟩
+    · simp only [ite_eq_right e]
+      have e8 : q1 * p.lanes = q1 * p.copies * 8 := by
+        rw [show p.lanes = 8 * p.copies from rfl, Nat.mul_assoc, Nat.mul_comm 8]
+      refine ⟨q1 * p.copies, by omega, by omega, ?_⟩
+      have M := M0.loop (lo' := lo) (hi' := middle p lo hi) (d := lit (2 ^ (3 + p.log))) (q := q1) rfl (by omega)
+        (fun env => (lit_nat (by rw [← lanes_pow]; have := lanes_lt hlog; omega) env).trans (lanes_pow p).symm) hlog (by omega) hW' hs' hok hS
+      rw [Nat.zero_add, e8] at M
+      refine ⟨M.inv.fold hnd hb, fun w y => ((folds_exec p.sums _ hnd hb).1.wd w y).trans (M.words w y)⟩
+  obtain ⟨q, n1, n2, M1⟩ := M1
+  generalize (if p.log = 0 then _ else _ : Stmt).exec inp t0 = t1 at M1 ⊢
+  -- one copy
+  have hq : q ≤ q2 := by omega
+  have h8 : (q2 - q) * p.one.lanes = (q2 - q) * 8 := rfl
+  have M2 := M1.loop (lo' := if p.log = 0 then lo else middle p lo hi) (hi' := middle p.one lo hi) (d := lit 8) (q := q2 - q)
+    (by omega) (by omega)
+    (fun env => lit_nat (by decide) env) (Nat.zero_le 3) (by omega) hW' hs' hok1 hS
+  rw [show q * 8 + (q2 - q) * p.one.lanes = q2 * 8 by omega] at M2
+  generalize Stmt.exec inp (.for_ x _ _ (lit 8) _) t1 = t2 at M2 ⊢
+  -- the rounds that are left before the last
   have ev : ∀ {t : St}, (∀ w y, (w = .i64 → y ∉ sets s) → wd t w y = wd b w y) → lo.eval t.vars = lo.eval b.vars ∧
-      hi.eval t.vars = hi.eval b.vars ∧ (middle p lo hi).eval t.vars = (middle p lo hi).eval b.vars := fun h => by
-    refine ⟨eval_congr _ fun w y m => h w y fun _ => hr y (List.mem_append.2 (.inl m)),
-      eval_congr _ fun w y m => h w y fun _ => hr y (List.mem_append.2 (.inr m)), eval_congr _ fun w y m => h w y fun _ => hr y ?_⟩
-    simp only [middle, reads, lit, List.mem_append, List.not_mem_nil, or_false] at m ⊢
-    grind
-  obtain ⟨a1, _, a3⟩ := ev fun w y _ => w1 w y
-  rw [for_exec t1 _ _ p.lanes (congrArg BitVec.toNat a1) ((congrArg BitVec.toNat a3).trans m1)
-    ((lit_nat (by rw [← lanes_pow]; omega) _).trans (lanes_pow p).symm) (by omega) (by omega), trip_mul _ _ n1]
-  have J := I.steps (inp := inp) (.head _) hW' hs' hok hS q (lo.eval b.vars).toNat (by omega)
-  generalize loop _ p.lanes q _ t1 = t2 at J ⊢
+      hi.eval t.vars = hi.eval b.vars := fun h =>
+    ⟨eval_congr _ fun w y m => h w y fun _ => (hr y (List.mem_append.2 (.inl m))).2,
+      eval_congr _ fun w y m => h w y fun _ => (hr y (List.mem_append.2 (.inr m))).2⟩
+  rw [show q2 * 8 = (hi.eval b.vars).toNat - 1 - (lo.eval b.vars).toNat -
+    ((hi.eval b.vars).toNat - 1 - (lo.eval b.vars).toNat) % 8 by omega] at M2
+  have M3 := mid_rest M2 l3 l2 k4 k5 k6 hr hW' hs' hnd hok hS
+  generalize Stmt.exec inp (rest ..) t2 = t3 at M3 ⊢
   -- the sums
-  obtain ⟨b1, b2, b3, b4⟩ := totals_exec (inp := inp) p.sums (t2.setVar (.int .i64, x) (word t1 x)) hnd fun a m => hW' a (hs' a m).1
-  have w2 : ∀ w y, wd (t2.setVar (.int .i64, x) (word t1 x)) w y = wd b w y := fun w y => by
-    by_cases e : (w, y) = (.i64, x)
-    · cases e; exact (wd_same _ .i64 _ _).trans (w1 .i64 x)
-    · exact (wd_word _ _ _ _ _ _ e).trans (J.words w y fun e1 e2 => e (by rw [e1, e2]))
-  have b2 : ∀ a ∈ p.sums, _ = word b a + add (val p t2 a) p.lanes := fun a m => (b2 a m).trans <| by
-    rw [show word _ a = word b a from w2 .i64 a]
-    exact congrArg (_ + ·) (add_congr _ fun j _ => congrArg (lane · j) (vc_word _ _ _ _ _))
-  generalize (block (p.sums.map (total p))).exec inp _ = t3 at b1 b2 b3 b4 ⊢
-  have w3 : ∀ w y, (w = .i64 → y ∉ p.sums) → wd t3 w y = wd b w y := fun w y n => (b1 w y n).trans (w2 w y)
-  -- the last rounds
-  obtain ⟨_, c2, c3⟩ := ev (t := t3) fun w y n => w3 w y fun e m => n e (hsum y m)
-  rw [for_exec t3 _ _ 1 ((congrArg BitVec.toNat c3).trans m1) (congrArg BitVec.toNat c2) (lit_nat (by decide) _) (by decide) (by omega),
-    for_exec b _ _ 1 rfl rfl (lit_nat (by decide) _) (by decide) (by omega), trip_one, trip_one,
-    show (hi.eval b.vars).toNat - (lo.eval b.vars).toNat = q * p.lanes +
-      ((hi.eval b.vars).toNat - ((lo.eval b.vars).toNat + q * p.lanes)) by omega, loop_add, Nat.mul_one,
-    show word t3 x = word b x from w3 .i64 x fun _ m => (hs' x m).2 rfl]
-  refine (tail_rel hok (fun y => ?_) (by omega) _ ⟨fun w y n => ?_, ?_, fun o => ?_⟩).put .i64 x _
+  obtain ⟨b1, b2, b3, b4⟩ := totals_exec (inp := inp) p.sums t3 hnd
+  generalize (block (p.sums.map total)).exec inp t3 = t4 at b1 b2 b3 b4 ⊢
+  have w4 : ∀ w y, (w = .i64 → y ∉ p.sums) → wd t4 w y = wd b w y := fun w y n => (b1 w y n).trans (M3.words w y)
+  have J := M3.inv
+  -- the last round
+  obtain ⟨_, c2⟩ := ev (t := t4) fun w y n => w4 w y fun e m => n e (hsum y m)
+  have c3 : (last hi).eval t4.vars = (last hi).eval b.vars := by simp only [last, Exp.eval, c2]; rfl
+  rw [for_exec t4 ((hi.eval b.vars).toNat - 1) (hi.eval b.vars).toNat 1 ((congrArg BitVec.toNat c3).trans k5) (congrArg BitVec.toNat c2) (lit_nat (by decide) _) (by decide) (by omega),
+    for_exec b (lo.eval b.vars).toNat (hi.eval b.vars).toNat 1 rfl rfl (lit_nat (by decide) _) (by decide) (by omega), trip_one, trip_one,
+    show (hi.eval b.vars).toNat - (lo.eval b.vars).toNat = (hi.eval b.vars).toNat - 1 - (lo.eval b.vars).toNat + 1 by omega,
+    show (hi.eval b.vars).toNat - ((hi.eval b.vars).toNat - 1) = 1 by omega, loop_add, Nat.mul_one,
+    show (lo.eval b.vars).toNat + ((hi.eval b.vars).toNat - 1 - (lo.eval b.vars).toNat) = (hi.eval b.vars).toNat - 1 by omega,
+    show word t4 x = word b x from w4 .i64 x fun _ m => (hs' x m).2 rfl]
+  refine (tail_rel hok (fun y => ?_) (by decide) _ ⟨fun w y n => ?_, ?_, fun o => ?_⟩).put .i64 x _
   · by_cases e : y ∈ x :: sets s
     · refine .inr ?_
       rcases List.mem_cons.1 e with rfl | m
@@ -362,10 +514,12 @@ theorem fast_exec {lo hi : Exp .i64} {s : Stmt} (h : fits p x lo hi s = true) (b
     · exact .inl e
   · by_cases m : w = .i64 ∧ y ∈ p.sums
     · obtain ⟨rfl, m⟩ := m
-      exact (J.sums y m).trans (b2 y m).symm
-    · refine (J.rest w y fun e => ?_).trans (w3 w y fun e m' => m ⟨e, m'⟩).symm
+      refine (J.sums y m).trans (Eq.trans ?_ (b2 y m).symm)
+      rw [show word t3 y = word b y from M3.words .i64 y]
+      exact congrArg (word b y + ·) (add_congr 8 fun j hj => val_one _ _ hj)
+    · refine (J.rest w y fun e => ?_).trans (w4 w y fun e m' => m ⟨e, m'⟩).symm
       exact (n e).elim id fun h => h.elim (fun h => absurd ⟨e, h⟩ m) fun h => absurd h List.not_mem_nil
-  · exact J.bufU.trans (b3.trans J.bufT).symm
+  · exact J.bufU.trans (b3.trans J.ready.bufs).symm
   · exact b4.trans (J.ok o)
 
 /-! ## Programs -/

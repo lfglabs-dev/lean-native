@@ -91,7 +91,7 @@ theorem loadReg_rule {v : Bits sz.bits} (plain : Plain x.saved.user)
   exact .done rfl ⟨l.saved, _, rfl, l.mem.eq ▸ k⟩
 
 theorem storeReg_rule {m : Contents} {old : List Byte} (plain : Plain x.saved.user)
-    (apart : s.space.Apart) (value : Bits sz.bits)
+    (own : Distinct s.space la.toNat (sz.bits / 8)) (value : Bits sz.bits)
     (from_ : Bits.zext sz.bits (a.int.gpr.get g) = value)
     (starts : ∀ r : Regs, registers r.user = a → Starts r at_ la)
     (low : la.toNat + sz.bits / 8 ≤ 2 ^ 47)
@@ -109,7 +109,7 @@ theorem storeReg_rule {m : Contents} {old : List Byte} (plain : Plain x.saved.us
   refine .bind (.done rfl (.bind (.done rfl ?_)))
   refine SPar.runs (SPar.writeMem
     (G := Target.of s.space m la.toNat (Bits.zext sz.bits (r.gpr.get g)).toBytes) o plain
-    (starts r rfl) low mapped writes (Target.takes apart room (by rw [size_toBytes, size])))
+    (starts r rfl) low mapped writes (Target.takes (by rwa [size_toBytes]) room (by rw [size_toBytes, size])))
     (fun y l => restarts y l.saved (part.trans l.mem)) ?_
   intro _ y l done
   refine ⟨l.saved, registers r.user, rfl, ?_⟩
