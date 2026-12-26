@@ -1,0 +1,304 @@
+test hardware.sh
+date 2026-12-26T15:45Z
+upstream 3237c1496bb7566637d2bacf51c67d8c984d4e56
+patch 62301f16a430856dd088f3095aa9d46974b26ec1ecd976e612cdb4f98ef08956
+system Linux 7.0.0-44-generic
+compiler Ubuntu clang version 18.1.3 (1ubuntu1)
+lean Lean (version 4.37.1, x86_64-unknown-linux-gnu, commit 6be762c4573d467cf3159beda61a8e74cc269a36, Release)
+seed 1
+cases 512
+file 552b159e43025368f08afbf7c4cf283acbc05a5f1bcfc2fe6ed1a27715189d78  LeanNative/Backend/TargetIR.lean
+file 258b71c4ef86fc7c94633a9f6a388f96f481000c77c93c9d4f836e93f3c12599  verification/machine-code/x86-64/kernels/Kernels/MemRules.lean
+file 2a22cf7cdbf1cec23c5f049a40757e89103d4e932eea98b8e009f6a1e1f368fb  verification/machine-code/x86-64/kernels/Kernels/Rules.lean
+file c60be6bab1c98dec8df767b591dccc16c21783aa314d9f2dd76db4c0f179246c  verification/machine-code/x86-64/kernels/Kernels/WideHost.lean
+file 997b7176c3ba61af21283aa3b0c0bfdbab5eefb4318be84a974a5a7f9f06604b  verification/machine-code/x86-64/lower/X86Lower/Base.lean
+file 225ea574ab9e2aa934ae1b2da41d35ce06e7d19b577452a6ceff2f306a8a083a  verification/machine-code/x86-64/lower/X86Lower/Emit.lean
+file 659a79c1c1bd972b5e2d92438967a2be472d072049e33f3aea1712fa967fc995  verification/machine-code/x86-64/lower/X86Lower/Forms.lean
+file ef4635fe9b79eccf145d2a81f50f28a46e61f812b660a3da99e4af81ef38a793  verification/machine-code/x86-64/lower/X86Lower/Mem.lean
+file 24b84ce0449efff2571c2e7049dbb85f11023c157dd01d0e5045478c08eafd28  verification/machine-code/x86-64/lower/X86Lower/Rules.lean
+file ee90d1a2f961502ac27cb4286355c962d4b278ab14264bc4b243d2c6da2ee8fc  verification/machine-code/x86-64/lower/X86Lower/VecIns.lean
+file 3c3fe57be7a91b1bc6b61825987ab4bb5e6b3333d2bf61bb3962fcc6aa6826b2  verification/machine-code/x86-64/lower/test/Hardware.lean
+file 4847e66f4fc2a7a3c5205a8d845ca128512be268ee0e5e62d694462e20df9e1a  verification/machine-code/x86-64/lower/test/hardware.c
+file a28c8683e0383419364ff48a5556c55f94661ce816802a14ccbeffbacfc5b86f  verification/machine-code/x86-64/lower/test/hardware.sh
+log
+processor: AMD EPYC, signature 0xb40f40, in a virtual machine
+form                            cases differences      #DE undefined flags  not Zen 5
+MOV r64, r64                      512           0        0                          0
+MOV r32, imm32                    512           0        0                          0
+MOV r64, imm64                    512           0        0                          0
+MOV r32, r32                      512           0        0                          0
+IMUL r64, r64                     512           0        0            PAZS          0
+DIV RCX                           512           0      100          CPAZSO          0
+POPCNT r64, r64                   512           0        0                          0
+TEST RCX, RCX                     512           0        0               A          0
+CMP r64, r64                      512           0        0                          0
+CMP r64, imm                      512           0        0                          0
+JMP rel                           512           0        0                          0
+RET                               512           0        0                          0
+MOVQ xmm, r64                     512           0        0                          0
+MOVQ r64, xmm                     512           0        0                          0
+ADD r64, r64                      512           0        0                          0
+ADD r64, imm                      512           0        0                          0
+SUB r64, r64                      512           0        0                          0
+SUB r64, imm                      512           0        0                          0
+AND r64, r64                      512           0        0               A          0
+AND r64, imm                      512           0        0               A          0
+OR r64, r64                       512           0        0               A          0
+OR r64, imm                       512           0        0               A          0
+XOR r64, r64                      512           0        0               A          0
+XOR r64, imm                      512           0        0               A          0
+SHL r64, imm8                     512           0        0              AO          0
+SHL r64, CL                       512           0        0              AO          0
+SHR r64, imm8                     512           0        0              AO          0
+SHR r64, CL                       512           0        0              AO          0
+SAR r64, imm8                     512           0        0              AO          0
+SAR r64, CL                       512           0        0              AO          0
+CMOVE r64, r64                    512           0        0                          0
+JE rel                            512           0        0                          0
+CMOVNE r64, r64                   512           0        0                          0
+JNE rel                           512           0        0                          0
+CMOVB r64, r64                    512           0        0                          0
+JB rel                            512           0        0                          0
+CMOVAE r64, r64                   512           0        0                          0
+JAE rel                           512           0        0                          0
+CMOVBE r64, r64                   512           0        0                          0
+JBE rel                           512           0        0                          0
+CMOVA r64, r64                    512           0        0                          0
+JA rel                            512           0        0                          0
+CMOVL r64, r64                    512           0        0                          0
+JL rel                            512           0        0                          0
+CMOVGE r64, r64                   512           0        0                          0
+JGE rel                           512           0        0                          0
+CMOVLE r64, r64                   512           0        0                          0
+JLE rel                           512           0        0                          0
+CMOVG r64, r64                    512           0        0                          0
+JG rel                            512           0        0                          0
+load8 [b+disp]                    512           0        0                          0
+load8 [b+1*i+disp]                512           0        0                          0
+load8 [b+2*i+disp]                512           0        0                          0
+load8 [b+4*i+disp]                512           0        0                          0
+load8 [b+8*i+disp]                512           0        0                          0
+store8 [b+disp]                   512           0        0                          0
+store8 [b+1*i+disp]               512           0        0                          0
+store8 [b+2*i+disp]               512           0        0                          0
+store8 [b+4*i+disp]               512           0        0                          0
+store8 [b+8*i+disp]               512           0        0                          0
+load16 [b+disp]                   512           0        0                          0
+load16 [b+1*i+disp]               512           0        0                          0
+load16 [b+2*i+disp]               512           0        0                          0
+load16 [b+4*i+disp]               512           0        0                          0
+load16 [b+8*i+disp]               512           0        0                          0
+store16 [b+disp]                  512           0        0                          0
+store16 [b+1*i+disp]              512           0        0                          0
+store16 [b+2*i+disp]              512           0        0                          0
+store16 [b+4*i+disp]              512           0        0                          0
+store16 [b+8*i+disp]              512           0        0                          0
+load32 [b+disp]                   512           0        0                          0
+load32 [b+1*i+disp]               512           0        0                          0
+load32 [b+2*i+disp]               512           0        0                          0
+load32 [b+4*i+disp]               512           0        0                          0
+load32 [b+8*i+disp]               512           0        0                          0
+store32 [b+disp]                  512           0        0                          0
+store32 [b+1*i+disp]              512           0        0                          0
+store32 [b+2*i+disp]              512           0        0                          0
+store32 [b+4*i+disp]              512           0        0                          0
+store32 [b+8*i+disp]              512           0        0                          0
+load64 [b+disp]                   512           0        0                          0
+load64 [b+1*i+disp]               512           0        0                          0
+load64 [b+2*i+disp]               512           0        0                          0
+load64 [b+4*i+disp]               512           0        0                          0
+load64 [b+8*i+disp]               512           0        0                          0
+store64 [b+disp]                  512           0        0                          0
+store64 [b+1*i+disp]              512           0        0                          0
+store64 [b+2*i+disp]              512           0        0                          0
+store64 [b+4*i+disp]              512           0        0                          0
+store64 [b+8*i+disp]              512           0        0                          0
+VMOV32 r, xmm                     512           0        0                          0
+VMOV64 r, xmm                     512           0        0                          0
+VMOVDQU32 128                     512           0        0                          0
+VPANDN64 128                      512           0        0                          0
+VALIGND 128                       512           0        0                          0
+VMOVDQU32 128, [b+disp]           512           0        0                          0
+VMOVDQU32 128, [b+1*i+disp]       512           0        0                          0
+VMOVDQU32 128, [b+2*i+disp]       512           0        0                          0
+VMOVDQU32 128, [b+4*i+disp]       512           0        0                          0
+VMOVDQU32 128, [b+8*i+disp]       512           0        0                          0
+VMOVDQU32 [b+disp], 128           512           0        0                          0
+VMOVDQU32 [b+1*i+disp], 128       512           0        0                          0
+VMOVDQU32 [b+2*i+disp], 128       512           0        0                          0
+VMOVDQU32 [b+4*i+disp], 128       512           0        0                          0
+VMOVDQU32 [b+8*i+disp], 128       512           0        0                          0
+VPBROADCAST32 128, r              512           0        0                          0
+VPMOVM232 128                     512           0        0                          0
+VPBLENDM32 128                    512           0        0                          0
+VPCOMPRESS32 128                  512           0        0                          0
+VPADD32 128                       512           0        0                          0
+VPSUB32 128                       512           0        0                          0
+VPMULL32 128                      512           0        0                          0
+VPAND32 128                       512           0        0                          0
+VPOR32 128                        512           0        0                          0
+VPXOR32 128                       512           0        0                          0
+VPMINU32 128                      512           0        0                          0
+VPMAXU32 128                      512           0        0                          0
+VPMINS32 128                      512           0        0                          0
+VPMAXS32 128                      512           0        0                          0
+VPSLL32 128, imm8                 512           0        0                          0
+VPSRL32 128, imm8                 512           0        0                          0
+VPSRA32 128, imm8                 512           0        0                          0
+VPCMPEQ32 128                     512           0        0                          0
+VPCMPNEQ32 128                    512           0        0                          0
+VPCMPLTU32 128                    512           0        0                          0
+VPCMPLEU32 128                    512           0        0                          0
+VPCMPLT32 128                     512           0        0                          0
+VPCMPLE32 128                     512           0        0                          0
+VPTESTM32 128                     512           0        0                          0
+VPBROADCAST64 128, r              512           0        0                          0
+VPMOVM264 128                     512           0        0                          0
+VPBLENDM64 128                    512           0        0                          0
+VPCOMPRESS64 128                  512           0        0                          0
+VPADD64 128                       512           0        0                          0
+VPSUB64 128                       512           0        0                          0
+VPMULL64 128                      512           0        0                          0
+VPAND64 128                       512           0        0                          0
+VPOR64 128                        512           0        0                          0
+VPXOR64 128                       512           0        0                          0
+VPMINU64 128                      512           0        0                          0
+VPMAXU64 128                      512           0        0                          0
+VPMINS64 128                      512           0        0                          0
+VPMAXS64 128                      512           0        0                          0
+VPSLL64 128, imm8                 512           0        0                          0
+VPSRL64 128, imm8                 512           0        0                          0
+VPSRA64 128, imm8                 512           0        0                          0
+VPCMPEQ64 128                     512           0        0                          0
+VPCMPNEQ64 128                    512           0        0                          0
+VPCMPLTU64 128                    512           0        0                          0
+VPCMPLEU64 128                    512           0        0                          0
+VPCMPLT64 128                     512           0        0                          0
+VPCMPLE64 128                     512           0        0                          0
+VPTESTM64 128                     512           0        0                          0
+VMOVDQU32 256                     512           0        0                          0
+VPANDN64 256                      512           0        0                          0
+VALIGND 256                       512           0        0                          0
+VMOVDQU32 256, [b+disp]           512           0        0                          0
+VMOVDQU32 256, [b+1*i+disp]       512           0        0                          0
+VMOVDQU32 256, [b+2*i+disp]       512           0        0                          0
+VMOVDQU32 256, [b+4*i+disp]       512           0        0                          0
+VMOVDQU32 256, [b+8*i+disp]       512           0        0                          0
+VMOVDQU32 [b+disp], 256           512           0        0                          0
+VMOVDQU32 [b+1*i+disp], 256       512           0        0                          0
+VMOVDQU32 [b+2*i+disp], 256       512           0        0                          0
+VMOVDQU32 [b+4*i+disp], 256       512           0        0                          0
+VMOVDQU32 [b+8*i+disp], 256       512           0        0                          0
+VPBROADCAST32 256, r              512           0        0                          0
+VPMOVM232 256                     512           0        0                          0
+VPBLENDM32 256                    512           0        0                          0
+VPCOMPRESS32 256                  512           0        0                          0
+VPADD32 256                       512           0        0                          0
+VPSUB32 256                       512           0        0                          0
+VPMULL32 256                      512           0        0                          0
+VPAND32 256                       512           0        0                          0
+VPOR32 256                        512           0        0                          0
+VPXOR32 256                       512           0        0                          0
+VPMINU32 256                      512           0        0                          0
+VPMAXU32 256                      512           0        0                          0
+VPMINS32 256                      512           0        0                          0
+VPMAXS32 256                      512           0        0                          0
+VPSLL32 256, imm8                 512           0        0                          0
+VPSRL32 256, imm8                 512           0        0                          0
+VPSRA32 256, imm8                 512           0        0                          0
+VPCMPEQ32 256                     512           0        0                          0
+VPCMPNEQ32 256                    512           0        0                          0
+VPCMPLTU32 256                    512           0        0                          0
+VPCMPLEU32 256                    512           0        0                          0
+VPCMPLT32 256                     512           0        0                          0
+VPCMPLE32 256                     512           0        0                          0
+VPTESTM32 256                     512           0        0                          0
+VPBROADCAST64 256, r              512           0        0                          0
+VPMOVM264 256                     512           0        0                          0
+VPBLENDM64 256                    512           0        0                          0
+VPCOMPRESS64 256                  512           0        0                          0
+VPADD64 256                       512           0        0                          0
+VPSUB64 256                       512           0        0                          0
+VPMULL64 256                      512           0        0                          0
+VPAND64 256                       512           0        0                          0
+VPOR64 256                        512           0        0                          0
+VPXOR64 256                       512           0        0                          0
+VPMINU64 256                      512           0        0                          0
+VPMAXU64 256                      512           0        0                          0
+VPMINS64 256                      512           0        0                          0
+VPMAXS64 256                      512           0        0                          0
+VPSLL64 256, imm8                 512           0        0                          0
+VPSRL64 256, imm8                 512           0        0                          0
+VPSRA64 256, imm8                 512           0        0                          0
+VPCMPEQ64 256                     512           0        0                          0
+VPCMPNEQ64 256                    512           0        0                          0
+VPCMPLTU64 256                    512           0        0                          0
+VPCMPLEU64 256                    512           0        0                          0
+VPCMPLT64 256                     512           0        0                          0
+VPCMPLE64 256                     512           0        0                          0
+VPTESTM64 256                     512           0        0                          0
+VMOVDQU32 512                     512           0        0                          0
+VPANDN64 512                      512           0        0                          0
+VALIGND 512                       512           0        0                          0
+VMOVDQU32 512, [b+disp]           512           0        0                          0
+VMOVDQU32 512, [b+1*i+disp]       512           0        0                          0
+VMOVDQU32 512, [b+2*i+disp]       512           0        0                          0
+VMOVDQU32 512, [b+4*i+disp]       512           0        0                          0
+VMOVDQU32 512, [b+8*i+disp]       512           0        0                          0
+VMOVDQU32 [b+disp], 512           512           0        0                          0
+VMOVDQU32 [b+1*i+disp], 512       512           0        0                          0
+VMOVDQU32 [b+2*i+disp], 512       512           0        0                          0
+VMOVDQU32 [b+4*i+disp], 512       512           0        0                          0
+VMOVDQU32 [b+8*i+disp], 512       512           0        0                          0
+VPBROADCAST32 512, r              512           0        0                          0
+VPMOVM232 512                     512           0        0                          0
+VPBLENDM32 512                    512           0        0                          0
+VPCOMPRESS32 512                  512           0        0                          0
+VPADD32 512                       512           0        0                          0
+VPSUB32 512                       512           0        0                          0
+VPMULL32 512                      512           0        0                          0
+VPAND32 512                       512           0        0                          0
+VPOR32 512                        512           0        0                          0
+VPXOR32 512                       512           0        0                          0
+VPMINU32 512                      512           0        0                          0
+VPMAXU32 512                      512           0        0                          0
+VPMINS32 512                      512           0        0                          0
+VPMAXS32 512                      512           0        0                          0
+VPSLL32 512, imm8                 512           0        0                          0
+VPSRL32 512, imm8                 512           0        0                          0
+VPSRA32 512, imm8                 512           0        0                          0
+VPCMPEQ32 512                     512           0        0                          0
+VPCMPNEQ32 512                    512           0        0                          0
+VPCMPLTU32 512                    512           0        0                          0
+VPCMPLEU32 512                    512           0        0                          0
+VPCMPLT32 512                     512           0        0                          0
+VPCMPLE32 512                     512           0        0                          0
+VPTESTM32 512                     512           0        0                          0
+VPBROADCAST64 512, r              512           0        0                          0
+VPMOVM264 512                     512           0        0                          0
+VPBLENDM64 512                    512           0        0                          0
+VPCOMPRESS64 512                  512           0        0                          0
+VPADD64 512                       512           0        0                          0
+VPSUB64 512                       512           0        0                          0
+VPMULL64 512                      512           0        0                          0
+VPAND64 512                       512           0        0                          0
+VPOR64 512                        512           0        0                          0
+VPXOR64 512                       512           0        0                          0
+VPMINU64 512                      512           0        0                          0
+VPMAXU64 512                      512           0        0                          0
+VPMINS64 512                      512           0        0                          0
+VPMAXS64 512                      512           0        0                          0
+VPSLL64 512, imm8                 512           0        0                          0
+VPSRL64 512, imm8                 512           0        0                          0
+VPSRA64 512, imm8                 512           0        0                          0
+VPCMPEQ64 512                     512           0        0                          0
+VPCMPNEQ64 512                    512           0        0                          0
+VPCMPLTU64 512                    512           0        0                          0
+VPCMPLEU64 512                    512           0        0                          0
+VPCMPLT64 512                     512           0        0                          0
+VPCMPLE64 512                     512           0        0                          0
+VPTESTM64 512                     512           0        0                          0
+275 forms, 0 without cases, 0 with differences; 140800 cases, 0 differences, 100 divide errors
+one wrong case for each form; every one has to be reported:
+275 forms, 0 without cases, 275 with differences; 275 cases, 275 differences, 18 divide errors
+passed
