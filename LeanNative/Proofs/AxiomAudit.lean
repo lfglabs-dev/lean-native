@@ -200,6 +200,7 @@ import LeanNative.Proofs.Par.LL.Check
 import LeanNative.Proofs.Par.Adler
 import LeanNative.Proofs.Par.MarkFold
 import LeanNative.Proofs.Par.Sum
+import LeanNative.Proofs.PushFastArrayProofs
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
@@ -2696,6 +2697,13 @@ def pureKernelTheorems : List Name :=
   , ``ThreadRules.LL.threads_ok_checked
   , ``ThreadRules.LL.threads_ok_fold
   , ``ThreadRules.LL.threads_ok_orc
+  , ``LeanNative.Backend.PushFast.pushFast_call
+  , ``LeanNative.Backend.PushFast.pushFast_same
+  , ``LeanNative.Backend.PushFast.fast_push
+  , ``LeanNative.Backend.PushFast.fast_cow
+  , ``LeanNative.Backend.PushFast.fast_bytes
+  , ``LeanNative.Backend.PushFast.model_ok
+  , ``LeanNative.Backend.PushFast.eager_wrong
   , ``ThreadRules.Fold.join_law
   , ``ThreadRules.Fold.chunks_law
   , ``ThreadRules.Fold.step_eval
