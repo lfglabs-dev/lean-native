@@ -30,6 +30,9 @@ CASES = {
                     'a is not a definition'),
     'mixed_name': ('def Entry.Sends (xs : Array UInt32) : Array UInt8 := xs.map (·.toUInt8)\ndef f := Entry.Sends',
                    'Entry.Sends has the name of another function'),
+    # too deep for the search: a reason, not the end of the helper
+    'deep': ('def g0 (x : UInt32) : UInt32 := x\n' + ''.join(f'def g{i + 1} (x : UInt32) : UInt32 := ((g{i} x ^^^ {i}) * 3 + 1) ^^^ 5\n' for i in range(200))
+             + 'def f (xs : Array UInt32) : Array UInt32 := xs.map g200', 'maximum recursion depth'),
     'absent': ('def g := 0', 'f is not in the program'),
 }
 
