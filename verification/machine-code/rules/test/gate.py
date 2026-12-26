@@ -74,6 +74,25 @@ CASES = {
         accepted('join_or_u32_u32_0_nv1_')),
     'low_bit_xor': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s ^^^ (x &&& 1)) 0',
         accepted('join_xor_u32_u32_0_nv1_')),
+    # compiled code that is not the definition
+    'implemented_by': ('def bad (xs : Array UInt32) : Array UInt32 := xs.map (· + 1)\n@[implemented_by bad] ' + F + '(fun x => x % 3 == 0)',
+        refused('f has implemented_by: compiled code that is not the definition')),
+    'implemented_by_step': ('def bad (x : UInt32) : Bool := x % 5 == 0\n@[implemented_by bad] def step (x : UInt32) : Bool := x % 3 == 0\n' + F + 'step',
+        refused('step has implemented_by: compiled code that is not the definition')),
+    'implemented_by_other': ('def bad (x : UInt32) : Bool := x % 5 == 0\n@[implemented_by bad] def g (x : UInt32) : Bool := x % 3 == 0\n' + F + '(fun x => x % 3 == 0)',
+        accepted('emit_u32_ATErv3_0_v')),
+    'extern': ('@[extern "other_step"] def step (x : UInt32) : Bool := x % 3 == 0\n' + F + 'step',
+        refused('step has extern: compiled code that is not the definition')),
+    'csimp': ('def step (x : UInt32) : Bool := x % 3 == 0\ndef other (x : UInt32) : Bool := !(x % 3 != 0)\n'
+              '@[csimp] theorem same : @step = @other := by funext x; simp [step, other, bne]\n' + F + 'step',
+        refused('step has csimp: compiled code that is not the definition')),
+    'csimp_toolchain': ('def other {α : Type u} (p : α → Bool) (xs : Array α) (a : Nat := 0) (b : Nat := xs.size) : Array α := Array.filter p xs a b\n'
+                        '@[csimp] theorem same : @Array.filter = @other := rfl\n' + F + '(fun x => x % 3 == 0)',
+        refused('Array.filter has csimp: compiled code that is not the definition')),
+    'unsafe_rec': ('unsafe def step._unsafe_rec (x : UInt32) : Bool := x % 5 == 0\ndef step (x : UInt32) : Bool := x % 3 == 0\n' + F + 'step',
+        refused('step has code of its own, step._unsafe_rec: compiled code that is not the definition')),
+    'compiler_pass': ('import Lean\nopen Lean.Compiler.LCNF\n@[cpass] meta def pass : PassInstaller := { phase := .base, install := pure }\n' + F + '(fun x => x % 3 == 0)',
+        refused('the module has entries for Lean.Compiler.LCNF.passManagerExt, which may change compiled code')),
     # the kernel must not count to the constant
     'large_constant': ('def f (xs : Array UInt8) : UInt64 := xs.foldl (fun s x => if s ≥ x.toUInt64 * 8796093022208 && x > 51 then x.toUInt64 * 8796093022208 else s) 18446744073709551615',
         accepted('join_min_u8_u64_18446744073709551615_iL51_vmv8796093022208_18446744073709551615_')),
