@@ -84,7 +84,7 @@ theorem inline_modRefinesOn_of_inv {Fr : Type} {ext : ExtOracle} {m : Module} (h
   obtain ⟨⟨F, hF⟩, hdom⟩ := hEntry fn d roots env h hd hp hA
   have hdm : d.body.maxVar ≤ d.maxVar := Nat.le_max_right _ _
   exact inline_sim hI (progInl_of_nodup ext hN) hev F 3
-    (m.decls.filter (fun c => c.name != d.name && !c.recursive)) (d.maxVar + 1) (d.body.maxJp + 1) 0 0
+    (m.decls.filter (eligible d)) (d.maxVar + 1) (d.body.maxJp + 1) 0 0
     (d.body.maxJp + 1) 0 none env [] [] [] Q _ hF
     (canon_filter (progR := progOf ext m) (fun d hd => canon_of_nodup (l := m.decls) hN d hd) _) (fun x v h => by simpa using h)
     (fun x v hx => by

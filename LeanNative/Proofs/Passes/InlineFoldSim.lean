@@ -186,7 +186,7 @@ theorem fold_modRefines {ext : ExtOracle} (hN : ∀ m, ExtNorm (progOf ext m)) (
 
 /-- The inlining half of `InlineCases.runDecl`. -/
 def inlineDecl (allDecls : List Decl) (d : Decl) : Decl :=
-  { d with body := (inlineCode 3 (allDecls.filter (fun c => c.name != d.name && !c.recursive))
+  { d with body := (inlineCode 3 (allDecls.filter (eligible d))
       (d.maxVar + 1) (d.body.maxJp + 1) d.body).1 }
 
 def inlineModule (m : Module) : Module := { m with decls := m.decls.map (inlineDecl m.decls) }

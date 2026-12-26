@@ -361,11 +361,35 @@ def inlineCode : Nat → List Decl → Nat → Nat → Code → Code × Nat × N
   | 0, _, nv, nj, code => (code, nv, nj)
   | depth' + 1, decls, nv, nj, code => inlineCodeRound (inlineCode depth') decls nv nj code
 
+mutual
+/-- Number of instructions in a body. -/
+def nodes : Code → Nat
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
+  | .call _ _ _ _ k => nodes k + 1
+  | .cases _ as df => nodesAlts as + nodesOpt df + 1
+  | .jp _ _ b k => nodes b + nodes k
+  | .guard _ f r => nodes f + nodes r + 1
+  | .jmp .. | .ret _ | .unreachable => 1
+def nodesAlts : List (Alt Code) → Nat
+  | [] => 0
+  | .litAlt _ b :: as | .ctorAlt _ _ _ b :: as => nodes b + nodesAlts as
+def nodesOpt : Option Code → Nat
+  | none => 0
+  | some b => nodes b
+end
+
+/-- A callee with more instructions than this stays a call. LLVM decides about it later, as it does for stock's C;
+an inlined copy can never be shared again. -/
+def inlineLimit : Nat := 30
+
+/-- May `c` be inlined into `d`? -/
+def eligible (d c : Decl) : Bool := c.name != d.name && !c.recursive && nodes c.body ≤ inlineLimit
+
 def runDecl (allDecls : List Decl) (inlineDepth : Nat := 3) (d : Decl) : Decl :=
-  let eligible := allDecls.filter (fun c => c.name != d.name && !c.recursive)
+  let callees := allDecls.filter (eligible d)
   let nv0 := d.maxVar + 1
   let nj0 := d.body.maxJp + 1
-  let (inlined, _, _) := inlineCode inlineDepth eligible nv0 nj0 d.body
+  let (inlined, _, _) := inlineCode inlineDepth callees nv0 nj0 d.body
   let folded := foldCasesCode [] inlined
   { d with body := folded }
 

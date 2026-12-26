@@ -93,7 +93,7 @@ def ProgInl (progR progO : ProgEnv) : Prop :=
   progO.extCall = progR.extCall ∧
   (∀ fn, progR.decls.find? (·.name == fn) = none → progO.decls.find? (·.name == fn) = none) ∧
   (∀ fn d, progR.decls.find? (·.name == fn) = some d → ∃ d', progO.decls.find? (·.name == fn) = some d' ∧
-    d'.params = d.params ∧ d'.body = (inlineCode 3 (progR.decls.filter (fun c => c.name != d.name && !c.recursive))
+    d'.params = d.params ∧ d'.body = (inlineCode 3 (progR.decls.filter (eligible d))
       (d.maxVar + 1) (d.body.maxJp + 1) d.body).1) ∧
   Canon progR progR.decls
 
@@ -252,7 +252,7 @@ theorem sim_callInt (hI : InvOK progR I Po) (hP : ProgInl progR progO) {envR : V
       fun v h' ⟨hq, hpo⟩ => ihk v h' hq F n decls nv nj vo jo JB L M _ jpsO envS jpsS Qo c'' (hIk v h' hpo) hC
         (envSub_bind hE dst v) (domLt_bind hD (by jomega) _) (by jomega) hmj hJB hL1 hL2 hF5 hJs
         (modeAt_change hMA (agree_bind _ (by jomega) _) (fun _ _ => rfl) (fun _ _ => rfl)) hJF hRes hc''
-    exact ihb F' 3 (progR.decls.filter (fun c => c.name != d.name && !c.recursive)) (d.maxVar + 1)
+    exact ihb F' 3 (progR.decls.filter (eligible d)) (d.maxVar + 1)
       (d.body.maxJp + 1) 0 0 (d.body.maxJp + 1) 0 none ce [] [] [] _ d'.body hIb (canon_filter hP.2.2.2 _)
       (fun x v h => by simpa using h)
       (bindParamList_domLt (fun p hp => by have := params_le d p hp; jomega) (domLt_nil _ _) hb)
