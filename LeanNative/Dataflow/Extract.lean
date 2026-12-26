@@ -320,11 +320,12 @@ def room : Expr → Nat → Option Nat
   | .proj _ _ e, n+1 => room e n
   | _, n+1 => some n
 
-/-- The most nodes that `recognizeZeta?` reads in one pass. The square loop has a few hundred. -/
-def nodeLimit : Nat := 4096
+/-- The most nodes that `recognizeZeta?` reads in one pass. The square loop has less than a hundred. -/
+def nodeLimit : Nat := 65536
 
-/-- `zetaNorm`, but `none` as soon as the term has `nodeLimit` nodes. An unfolded `let` shares its value, so forty times
-`let x := x + x` is a small term in memory and has 2 ^ 40 nodes for a function that reads it as a tree. -/
+/-- `zetaNorm`, but `none` if the term has more than `nodeLimit` nodes before any pass, also where a later pass would
+drop them again. An unfolded `let` shares its value, so forty times `let x := x + x` is a small term in memory and has
+2 ^ 40 nodes for a function that reads it as a tree. -/
 def zetaWithin : Nat → Expr → Option Expr
   | 0, e => if (room e nodeLimit).isNone || hasLet e then none else some e
   | fuel+1, e =>
