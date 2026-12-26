@@ -40,6 +40,11 @@ def isCopy : Code → Bool | .letOp _ _ .copy _ _ => true | _ => false
 #guard guards Eligible.foldScalarInit (Decision.record 0) idle
 #guard guards Eligible.scalarJoinArgs (Decision.joined .i64 Decision.reads) idle
 #guard guards Eligible.unboxScalarTuple (tuple (.rcDec 1 1 (.ret 0))) (tuple (.ret 1))
+-- The pass also deletes a release of no references. A test that takes it for a real one loses that.
+#guard guards Eligible.unboxScalarTuple [decl "f" [object 0, word 1] (.rcDec 0 0 (.ret 1))] idle fun _ d =>
+  match d.body with
+  | .rcDec x 0 k => Eligible.UnboxScalarTuple.eligible { d with body := .rcDec x 1 k }
+  | _ => Eligible.UnboxScalarTuple.eligible d
 #guard guards Eligible.perceusReuse
   (borrowed (.letOp 1 u64 (.projScalar 0 .i64) [0] (.rcDec 0 1 (.ret 1)))) idle
 #guard guards Eligible.wordPeephole (scaled 8) idle
