@@ -268,6 +268,10 @@ def check_decisions(ev: dict, catalog: list[dict]) -> None:
                 raise ValueError("a held-out program has a row of its own")
             if [s["pass"] for s in row["stages"]] != [c["pass"] for c in catalog]:
                 raise ValueError(f"{row['id']}: stages differ from defaultPasses")
+            if set(row["once_more"]) != {c["pass"] for c in catalog}:
+                raise ValueError(f"{row['id']}: the second look misses a pass")
+            if any(not 0 <= c["programs"] <= min(c["declarations"], row["programs"]) for c in row["once_more"].values()):
+                raise ValueError(f"{row['id']}: more programs than declarations or programs in the second look")
             for i, (s, c) in enumerate(zip(row["stages"], catalog)):
                 where, total = f"{row['id']}, stage {i} ({s['pass']})", {"refused": 0, "not_eligible": 0}
                 for reason, cell in s["reasons"].items():
@@ -305,7 +309,8 @@ def decision_row(name: str, facts: dict, profile: dict | None) -> dict:
     for d in facts["never_reached_a_pass"]:
         reason = d["reason"].split(":")[0].strip()
         fell[reason] = fell.get(reason, 0) + 1
-    return {"id": name, "programs": 1, "profiled": int(bool(samples)), "stages": stages, "never_reached_a_pass": fell}
+    again = {x["pass"]: {"declarations": len(x["declarations"]), "programs": int(bool(x["declarations"]))} for x in facts["once_more"]}
+    return {"id": name, "programs": 1, "profiled": int(bool(samples)), "stages": stages, "once_more": again, "never_reached_a_pass": fell}
 
 
 def add_rows(name: str, rows: list[dict]) -> dict:
@@ -378,6 +383,7 @@ def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
                        "reasons": sorted(rows, key=lambda r: (-r["sites"], r["reason"]))})
     return {"collected_from": ev["collected_from"], "programs": {g: sums[g]["programs"] for g in CORPUS_GROUPS},
             "profiled": {g: sums[g]["profiled"] for g in CORPUS_GROUPS}, "stages": stages,
+            "once_more": total["once_more"],
             "never_reached_a_pass": {g: sums[g]["never_reached_a_pass"] for g in CORPUS_GROUPS}}
 
 
@@ -421,6 +427,9 @@ def render_decisions(d: dict) -> list[str]:
         unseen.setdefault(s["pass"], {r["reason"] for r in s["reasons"]}).intersection_update(r["reason"] for r in s["reasons"] if not r["sites"])
     lines += ["", "Reasons on the closed lists that no site had: "
               + "; ".join(f"`{p}`: " + ", ".join(f"`{r}`" for r in sorted(rs)) for p, rs in unseen.items() if rs) + ".", "",
+              "Missed optimizations: every pass once more on the finished module.", "",
+              "| Pass | Declarations it still changes | Programs |", "| :--- | ---: | ---: |",
+              *(f"| `{p}` | {c['declarations']} | {c['programs']} of {n} |" for p, c in d["once_more"].items()), "",
               "Declarations that never reached a pass (stock Lean compiles them):", "",
               "| Reason | Ordinary open | Ordinary held out | native-benchmarks | Real modules |", "| :--- | ---: | ---: | ---: | ---: |"]
     fell = d["never_reached_a_pass"]
@@ -560,7 +569,7 @@ def run_self_test() -> None:
     assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 42 then y")
     assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- nqueens in comment\nif fn.name == "lean_native_rt_box" then x')
     decision_self_test()
-    print("optimization_observatory self-test: PASS (26 checks, including epistemic, firewall & decision-record mutants)")
+    print("optimization_observatory self-test: PASS (28 checks, including epistemic, firewall & decision-record mutants)")
 
 
 def decision_self_test() -> None:
@@ -592,6 +601,8 @@ def decision_self_test() -> None:
     caught("is not considered", lambda ev, row: row["stages"][0].update(considered=row["stages"][0]["considered"] + 1))
     caught("is not considered", lambda ev, row: row["stages"][0].update(applied=row["stages"][0]["applied"] + 1))
     caught("reasons do not add up", misfile)
+    caught("misses a pass", lambda ev, row: row["once_more"].popitem() and None)
+    caught("more programs than", lambda ev, row: row["once_more"]["inline-cases"].update(declarations=0, programs=1))
     caught("row of its own", lambda ev, row: row.update(id=SEALED_HOLDOUT_IDS[0]))
     caught("row of its own", lambda ev, row: ev["groups"]["ordinary_held_out"][0].update(id=SEALED_HOLDOUT_IDS[0]))
     caught("misses a corpus group", lambda ev, row: ev["groups"].pop("real_world") and None)
