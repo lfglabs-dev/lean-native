@@ -1,4 +1,5 @@
 import LeanNative.Transform.Pipeline
+import LeanNative.Transform.Eligible.Pipeline
 import LeanNative.Transform.Decision.CopyForward
 import LeanNative.Transform.Decision.FoldScalarInit
 import LeanNative.Transform.Decision.InlineCases
@@ -148,13 +149,14 @@ def optimizeRecorded (m : Module) : Module × List Stage := runRecorded recorded
 theorem optimizeRecorded_fst (m : Module) : (optimizeRecorded m).1 = optimizeModuleCore m := by
   rw [optimizeRecorded, runRecorded_fst, recordedPasses_eq]; rfl
 
-/-- What the driver calls. Without `record` no recording code runs. -/
+/-- What the driver calls. Without `record` no recording code runs, and declarations that a pass cannot change are
+skipped. -/
 def optimizeWith (record : Bool) (m : Module) : Module × List Stage :=
-  if record then optimizeRecorded m else (optimizeModuleCore m, [])
+  if record then optimizeRecorded m else (Eligible.optimizeSkipping m, [])
 
 theorem optimizeWith_fst (record : Bool) (m : Module) : (optimizeWith record m).1 = optimizeModuleCore m := by
   cases record
-  · rfl
+  · exact Eligible.optimizeSkipping_eq m
   · exact optimizeRecorded_fst m
 
 /-- Every default pass once more on an optimized module: the declarations it still changes are missed
