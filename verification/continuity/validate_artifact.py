@@ -692,6 +692,12 @@ def validate_zero_emitc_lnir_artifact() -> dict:
         if mutant_probe.returncode == r1.returncode:
             raise ValueError('rot18 lnir mutant did not change the observed non-empty-args exit code')
 
+        # The driver links the toolchain's static runtime archives, like `leanc`.
+        dyn = subprocess.run(['objdump', '-p', str(out_bin)], capture_output=True, text=True, check=True).stdout
+        shared_runtime = [m for m in re.findall(r'NEEDED\s+(\S+)', dyn) if m.startswith('liblean')]
+        if shared_runtime:
+            raise ValueError(f'lnir ELF needs the shared Lean runtime {shared_runtime}, expected the static archives')
+
         artifact_digests = {
             'program_sha256': program_sha256,
             'lnir_ll_sha256': sha256_file(ll_path),
@@ -708,7 +714,7 @@ def validate_zero_emitc_lnir_artifact() -> dict:
         'stock_o_linked': False,
         'driver_main_o_linked': True,
         'link_inputs': ['driver_main.o', 'lnir.o'],
-        'shared_runtime_libs': ['libleanshared.so'],
+        'shared_runtime_libs': shared_runtime,
         'undefined_lean_fn_symbols': [],
         'compiled_decls': compiled_decls,
         'compiled_decl_count': len(compiled_decls),
@@ -754,7 +760,8 @@ def resolve_toolchain_pins(lean_native_bin: Path) -> dict:
     lean_h = sysroot / 'include/lean/lean.h'
     lib_shared = sysroot / 'lib/lean/libleanshared.so'
     rt_c = ROOT / 'runtime/lean_native_rt.c'
-    for p in (lean_native_bin, clang_bin_for_hash, lean_h, lib_shared, rt_c):
+    archives = {f'{n}_a_sha256': sysroot / f'lib/lean/{n}.a' for n in ('libleanrt', 'libleancpp', 'libInit')}
+    for p in (lean_native_bin, clang_bin_for_hash, lean_h, lib_shared, rt_c, *archives.values()):
         if not p.is_file():
             raise ValueError(f'missing required toolchain/runtime file: {p}')
     return {
@@ -766,6 +773,7 @@ def resolve_toolchain_pins(lean_native_bin: Path) -> dict:
         'clang_entrypoint_sha256': sha256_file(clang_path),
         'lean_h_sha256': sha256_file(lean_h),
         'libleanshared_so_sha256': sha256_file(lib_shared),
+        **{k: sha256_file(p) for k, p in archives.items()},
         'lean_native_rt_c_sha256': sha256_file(rt_c),
         'lean_native_bin_sha256': sha256_file(lean_native_bin),
     }
@@ -894,7 +902,7 @@ def validate_slice_artifact(allow_uncommitted_inventory: bool = False) -> dict:
         'residual_tcb': [
             'frontend (Lean 4.37 elaborator + .impure LCNF + EmitC for _lean_main I/O harness)',
             'kernel (Lean 4.37 kernel + OmniEval/LLVMAst/x86-64 specification adequacy)',
-            'runtime (libleanshared.so stdin/stdout and Nat/UInt64 boundary conversion in _lean_main)',
+            'runtime (static libleanrt.a, libleancpp.a, libInit.a: stdin/stdout and Nat/UInt64 boundary conversion in _lean_main)',
             'toolchain (lld relocation patching outside l_sipRoundV1/l_rotl64Sip 0-relocation .text bodies)',
             'host (Linux x86-64 loader, OS, and CPU hardware)',
         ],

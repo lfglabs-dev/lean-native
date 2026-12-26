@@ -969,12 +969,33 @@ def compileWithRuntime (clangBin optFlag : String) (ltoFlags : Array String) (wo
   let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-Xclang", "-mlink-bitcode-file", "-Xclang", bc,
     "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-x", "c", empty, "-o", out] ++ ltoFlags)
 
-/-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. -/
+/-- `stock.c` initializes modules of `Init` and `Std` only, so the program cannot start Lean's
+    interpreter, which looks up compiled functions in `libleanshared` by name. -/
+def importsOnlyInitStd (stockC : String) : Bool :=
+  (stockC.splitOn "\n").all fun line =>
+    match line.dropPrefix? "lean_object* initialize_" with
+    | none => true
+    | some m => ["Init(", "Init_", "Std(", "Std_"].any (m.toString.startsWith ·)
+
+/-- Link the runtime from the toolchain's static archives through `leanc`, as Lake links every Lean
+    executable: runtime calls are then direct instead of through the PLT of `libleanshared`. The
+    shared library stays for programs that import more than `Init` and `Std`, for macOS, and when the
+    objects do not come from the toolchain's own clang. -/
+def linksStatically (sysroot : System.FilePath) (clangBin : String) (arch : TargetArch)
+    (stockC : String) : IO Bool := do
+  if arch.isDarwin || System.Platform.isOSX || clangBin != (sysroot / "bin" / "clang").toString then
+    return false
+  return importsOnlyInitStd stockC && (← (sysroot / "bin" / "leanc").pathExists) &&
+    (← (sysroot / "lib" / "lean" / "libleanrt.a").pathExists)
+
+/-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`.
+    `sharedRuntime` keeps `libleanshared`: a build that was asked for worker threads must have no other thread start
+    in the executable, and the static runtime starts threads of its own. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
     (preEmittedLLVM? : Option String := none)
-    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) :
+    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) (sharedRuntime : Bool := false) :
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
@@ -1126,10 +1147,15 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockObj]
 
     seeLinkInputs linkInputs
-    let linkArgs : Array String :=
-      #[optFlag] ++ ltoFlags ++ linkInputs ++
-      #[s!"-L{libLeanDir}", s!"-Wl,-rpath,{libLeanDir}", "-lleanshared", "-lm", "-lpthread", "-ldl", "-o", outBin]
-    let _ ← runCheckedCmd clangBin linkArgs
+    let linkArgs := #[optFlag] ++ ltoFlags ++ linkInputs ++ #["-o", outBin]
+    if ← pure !sharedRuntime <&&> linksStatically sysroot clangBin arch stockC then
+      let leanc := (sysroot / "bin" / "leanc").toString
+      let out ← IO.Process.output { cmd := leanc, args := linkArgs, env := #[("LEAN_CC", none)] }
+      if out.exitCode != 0 then
+        throw <| IO.userError s!"[lean-native] link failed ({leanc} {linkArgs.toList}): {out.stderr}"
+    else
+      let _ ← runCheckedCmd clangBin (linkArgs ++
+        #[s!"-L{libLeanDir}", s!"-Wl,-rpath,{libLeanDir}", "-lleanshared", "-lm", "-lpthread", "-ldl"])
     return (nativeMod, llOutPath, receipt)
   finally
     match ← IO.getEnv "LEAN_NATIVE_KEEP_WORK_DIR" with | some d => try IO.FS.rename workDir d catch _ => pure () | none => try IO.FS.removeDirAll workDir catch _ => pure ()

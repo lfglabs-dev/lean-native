@@ -12,8 +12,8 @@ import LeanNative.Driver.Main
 binary calls the wrong function. These checks drive the real CLI through `lean --run`:
 colliding modules are refused by every ingesting route, `lake-llvm` and non-colliding modules
 keep the answer of stock Lean. An export name that the toolchain library already defines is
-refused on every backend: stock `leanc` rejects it as a duplicate symbol, while the dynamic link
-of lean-native would let it replace the library function. Toolchain modules are told apart by
+refused on every backend: a link can let it replace the library function, also where the library
+hides the name. The runtime is linked statically unless the program can start the interpreter. Toolchain modules are told apart by
 where their `.olean` lies, so a user module named `Lake.*` gets no exemption.
 -/
 
@@ -69,6 +69,17 @@ private def shimExport : String :=
 private def shimExtern : String :=
   "@[extern \"lean_native_rt_nat_mul\"] opaque e : UInt64 → UInt64\n" ++
   "def main : IO Unit := IO.println s!\"e={e 5}\"\n"
+
+/-- Interprets a definition that is not compiled: the interpreter finds `Nat.add` in the shared library. -/
+private def interprets : String :=
+  "import Lean\nopen Lean\nunsafe def main : IO Unit := do\n" ++
+  "  initSearchPath (← findSysroot)\n  enableInitializersExecution\n" ++
+  "  let env ← importModules #[{module := `Init}] {} (loadExts := true)\n" ++
+  "  let d := Declaration.defnDecl {\n" ++
+  "    name := `zz, levelParams := [], type := mkConst ``Nat\n" ++
+  "    value := mkApp2 (mkConst ``Nat.add) (mkRawNatLit 40) (mkRawNatLit 2), hints := .abbrev, safety := .safe }\n" ++
+  "  let (_, s) ← (addAndCompile d).toIO { fileName := \"\", fileMap := default } { env }\n" ++
+  "  IO.println s!\"zz={(s.env.evalConst Nat {} `zz).toOption}\"\n"
 
 private def check : IO Unit := do
   let lean := ((← resolveLeanSysroot) / "bin" / "lean").toString
@@ -127,6 +138,18 @@ private def check : IO Unit := do
       -- Controls: an `@[extern]` only calls its symbol, so these agree with stock Lean.
       runs "ExternBody" externBody backend "h=500\n"
       runs "ExternRuntime" externRuntime backend "mine=6 gcd=6\n"
+
+    -- A function of a static archive that `libleanshared` keeps hidden.
+    if System.Platform.isLinux then refusedBuild "HiddenRuntime" "uv__accept" (exportImported "uv__accept")
+
+    -- The runtime is linked statically, except for a program that can start the interpreter.
+    for (name, text, expected, shared) in [("Static", fG "zz_f", "f=500 g=6\n", false),
+        ("Interprets", interprets, "zz=(some 42)\n", true)] do
+      runs name text "hybrid" expected
+      if System.Platform.isLinux then
+        let o ← IO.Process.output { cmd := "objdump", args := #["-p", p s!"{name}.hybrid.bin"] }
+        unless o.exitCode == 0 && decide ((o.stdout.splitOn "libleanshared").length > 1) == shared do
+          throw <| IO.userError s!"{name}: wrong runtime link: {describe o}"
 
     -- The shims stay inside `lnir.o`: a program may use their names, and cannot call them by accident.
     for lto in ["off", "thin"] do

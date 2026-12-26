@@ -284,7 +284,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
     let staged := (stage / name).toString
     try
       let _ ← buildExecutableFromClassified m recp stockC staged arch optFlag ltoMode (some text)
-        fun paths => do inputs.set (← inputSymbols paths)
+        (fun paths => do inputs.set (← inputSymbols paths)) (sharedRuntime := true)
     catch ex =>
       IO.eprintln s!"{ex}"
       return refuse "link"

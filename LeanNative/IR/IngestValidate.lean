@@ -403,9 +403,10 @@ def exportSymbolCollision? (env : Environment) (pkgPfx : String) (names : List N
       return (sym, n, owner)
     byExport <|> byExtern
 
-/-- `(sym, decl)` when the local `decl` exports a symbol that `libleanshared`, linked into every
-    binary, already defines. The dynamic link would let `decl` replace that function. A toolchain
-    module's own declarations are exempt: under `--from-olean` the symbol is theirs. -/
+/-- `(sym, decl)` when the local `decl` exports a symbol that Lean's runtime already defines, in
+    `libleanshared` or (hidden there) in one of the archives of a static link. The link would let
+    `decl` replace that function. A toolchain module's own declarations are exempt: under
+    `--from-olean` the symbol is theirs. -/
 def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     IO (Option (String × Name)) := do
   let exported ← names.filterMapM fun n => do
@@ -416,13 +417,20 @@ def toolchainSymbolCollision? (env : Environment) (names : List Name) :
   if exported.isEmpty then return none
   let osx := System.Platform.isOSX
   let lib := (← findSysroot) / "lib" / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
-  let flags := if osx then #["-gU"] else #["-D", "--defined-only"]
-  let out ← IO.Process.output { cmd := "nm", args := flags.push lib.toString }
-  unless out.exitCode == 0 && !out.stdout.isEmpty do
-    throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {lib}: {out.stderr}"
+  let list (flags : Array String) (lib : System.FilePath) : IO String := do
+    let out ← IO.Process.output { cmd := "nm", args := flags.push lib.toString }
+    unless out.exitCode == 0 && !out.stdout.isEmpty do
+      throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {lib}: {out.stderr}"
+    return out.stdout
+  let mut text ← list (if osx then #["-gU"] else #["-D", "--defined-only"]) lib
+  unless osx do
+    for a in ["lean/libleanrt", "lean/libleancpp", "lean/libcadical", "libgmp", "libuv", "libssl",
+        "libcrypto", "libc++", "libc++abi"] do
+      let archive := (← findSysroot) / "lib" / s!"{a}.a"
+      if ← archive.pathExists then text := text ++ (← list #["-g", "--defined-only"] archive)
   let wanted : Std.HashMap String (String × Name) :=
     exported.foldl (fun m (s, n) => m.insert (if osx then "_" ++ s else s) (s, n)) {}
-  return (out.stdout.splitOn "\n").findSome? fun line => wanted[(line.splitOn " ").getLast!]?
+  return (text.splitOn "\n").findSome? fun line => wanted[(line.splitOn " ").getLast!]?
 
 /-- Declarations that call a local declaration which has compiled code and an `extern` entry that is C
     text: `EmitC` prints the text in place of the call, and native code would call the compiled code. -/
