@@ -13,7 +13,8 @@ open LeanNative.Loop hiding St
 
 variable {C : Ctx} {D : List Nat} {L : Option Length} {t t' : MSt (width L) Nat} {s u v : St} {is js : Items}
 
-theorem rhs_sets {d : Nat} {r : Rhs Nat} (hd : d < 12) (hl : ∀ k i a, r ≠ .lane k i a) (hr : okR L r = true) (hs : Sim C t s) (ho : r.Ok C.rd C.wr t) :
+theorem rhs_sets {d : Nat} {r : Rhs Nat} (hd : d < 12) (hl : ∀ k i a, r ≠ .lane k i a)
+    (hc : ∀ k a, r ≠ .count k a) (hr : okR L r = true) (hs : Sim C t s) (ho : r.Ok C.rd C.wr t) :
     Sets C (ins L (.set d r)) s (may d) fun u => rg u d = r.eval t := by
   cases r with
   | opd a =>
@@ -42,6 +43,7 @@ theorem rhs_sets {d : Nat} {r : Rhs Nat} (hd : d < 12) (hl : ∀ k i a, r ≠ .l
     rw [Rhs.eval, ← hs.ov hr]
     exact pop_sets
   | lane k i a => exact absurd rfl (hl k i a)
+  | count k a => exact absurd rfl (hc k a)
   | load w b o =>
     simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine (address_sets o hr.2).after (by simp) fun u ku ⟨b', x, d', e, hu⟩ => ?_
@@ -62,7 +64,14 @@ theorem rhs_do {d : Nat} {r : Rhs Nat} (hd : d < 12) (hA : L.isSome = true → A
     | some L =>
       simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at hr
       exact lane_do (hA rfl) hr.1.1 hr.1.2 hr.2 hs
-  · exact (rhs_sets hd (fun k i a e => h ⟨k, i, a, e⟩) hr hs ho).mono fun u ⟨a, b⟩ => ⟨a.weaken (fun _ h => h) (by simp), b⟩
+  by_cases h' : ∃ k a, r = .count k a
+  · obtain ⟨k, a, rfl⟩ := h'
+    cases L with
+    | none => cases hr
+    | some L =>
+      simp only [okR, Bool.and_eq_true] at hr
+      exact count_do (hA rfl) hr.1 hr.2 hs
+  · exact (rhs_sets hd (fun k i a e => h ⟨k, i, a, e⟩) (fun k a e => h' ⟨k, a, e⟩) hr hs ho).mono fun u ⟨a, b⟩ => ⟨a.weaken (fun _ h => h) (by simp), b⟩
 
 theorem ins_do {i : Mach.Instr Nat} (hA : L.isSome = true → Avx512 C.h) (hi : okI L D i = true) (hs : Sim C t s) (ho : i.Ok C.rd C.wr t) :
     Do C (ins L i) s fun u => Sim C (i.exec t) u ∧ Stay D s u := by

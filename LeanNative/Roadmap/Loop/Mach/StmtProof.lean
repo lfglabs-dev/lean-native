@@ -295,6 +295,20 @@ theorem sound_lane (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (i : Nat) (
   · exact (hm.keep g.tmp.m (Keep.vtmp (lv := lv) (l := l) g.tmp)).keep rfl (Keep.set (l := l) (.cur w x) _ _)
   · exact (Keep.vtmp g.tmp).trans (Keep.set (.cur w x) _ _)
 
+theorem sound_count (n x : Nat) (m : VExp n .i1) (h : vexpSup W m = true) : Sound W rd wr inp (.count n x m) := by
+  intro lv l _ s t hr hm _
+  have g := compVExp_spec lv s.vars m h 0 t hr
+  have hv : (Rhs.count (W / n) (compVExp W lv m 0).2).eval (execL t (compVExp W lv m 0).1) =
+      (BitVec.ofNat 64 (lanesSet (m.eval s.vars))).setWidth 64 := by
+    simp only [Rhs.eval, g.val]
+    exact (congrArg (BitVec.ofNat 64) (count_rep (shape_lanes (vexpSup_shape m h)) _)).trans (BitVec.setWidth_eq _).symm
+  refine ⟨_, runs_append (vpure_runs _ t g.pure) (runs_one trivial), ?_, ?_, ?_⟩
+  · show Rel lv (s.vars.set (.int .i64, x) _) _
+    simp only [Instr.exec, hv]
+    exact (hr.vtmp g.tmp).set .i64 x (BitVec.ofNat 64 (lanesSet (m.eval s.vars)))
+  · exact (hm.keep g.tmp.m (Keep.vtmp (lv := lv) (l := l) g.tmp)).keep rfl (Keep.set (l := l) (.cur .i64 x) _ _)
+  · exact (Keep.vtmp g.tmp).trans (Keep.set (.cur .i64 x) _ _)
+
 theorem sound_vload (n : Nat) (w : IntWidth) (x : Nat) (src : Src) (off : Exp .i64) (h1 : wide W n w = true)
     (hs : srcSup src = true) (h : expSup off = true) : Sound W rd wr inp (.vload n w x src off) := by
   intro lv l _ s t hr hm hok
@@ -673,6 +687,7 @@ theorem compStmt_sound (c : Stmt) (h : stmtSup W c = true) : Sound W rd wr inp c
   | lane n w x e i =>
     simp only [stmtSup, Bool.and_eq_true, decide_eq_true_eq] at h
     exact sound_lane n w x e i h.1.1 h.1.2 h.2
+  | count n x m => exact sound_count n x m h
   | alloc => simp [stmtSup] at h
 
 end LeanNative.Loop.Mach

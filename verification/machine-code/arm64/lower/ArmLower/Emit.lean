@@ -192,6 +192,7 @@ def ins : Mach.Instr Nat → Arm
         [.ldr (regWidth w) (memSize w) false (x d) (address w.byteSize b o).2]
     | .lane k i a =>
         [.simdInsDup (k = 64) false (BitVec.ofNat 5 (if k = 64 then 16 * i + 8 else 8 * i + 4)) 7 (v a) (BitVec.ofNat 5 d)]
+    | .count .. => []
   | .store w b o a =>
     (opR 16 a).1 ++
       ((address w.byteSize b o).1 ++ [.str (memSize w) (opR 16 a).2 (address w.byteSize b o).2])
@@ -246,6 +247,7 @@ def okR : Rhs Nat → Bool
   | .pop a => okO a
   | .load w b o => okW w && decide (b < 16) && okF o
   | .lane k i a => okK k && decide (i < 128 / k) && okV a
+  | .count .. => false
 
 def okVR : VRhs Nat → Bool
   | .mov a => okV a

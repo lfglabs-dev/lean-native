@@ -174,53 +174,6 @@ theorem kept_block (b : ByteArray) (i n : Nat) : kept b (i + n) =
     apply List.ext_getElem <;> simp
   rw [kept, slotsOf, List.range_add, List.map_append, List.filter_append, List.map_map, e]; rfl
 
-/-- 1 in the lanes of the mask, else 0. -/
-def ones (m : Vector (BitVec 1) 8) : Vector (BitVec 64) 8 :=
-  Vector.ofFn fun i => if CmpOp.ne.eval m[i] (Vector.replicate 8 0#1)[i] then (Vector.replicate 8 1#64)[i]
-    else (Vector.replicate 8 0#64)[i]
-
-/-- What `turn d` does. -/
-def turned (d : Nat) (c : Vector (BitVec 64) 8) : Vector (BitVec 64) 8 :=
-  Vector.zipWith (VBin.eval .add) c
-    (Vector.ofFn fun i => (c ++ c).toArray.getD (maskAt ((List.range 8).map fun i => (i + d) % 8) 8 i) 0)
-
-theorem turned_get (d : Nat) (c : Vector (BitVec 64) 8) (i : Nat) (hi : i < 8) :
-    (turned d c)[i] = c[i] + c[(i + d) % 8]'(Nat.mod_lt _ (by decide)) := by
-  have hm : maskAt ((List.range 8).map fun i => (i + d) % 8) 8 i = (i + d) % 8 := by
-    rw [maskAt, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range hi]
-    exact Nat.mod_eq_of_lt (by show (i + d) % 8 < 16; omega)
-  have hl : (i + d) % 8 < 8 := Nat.mod_lt _ (by decide)
-  simp only [turned, Vector.getElem_zipWith, Vector.getElem_ofFn, hm]
-  refine congrArg (c[i] + ·) ?_
-  rw [Array.getD_eq_getD_getElem?, Vector.getElem?_toArray, Vector.getElem?_append_left hl, Vector.getElem?_eq_getElem hl]; rfl
-
-theorem ones_get (p : Fin 8 → Bool) (i : Nat) (hi : i < 8) :
-    (ones (Vector.ofFn fun i => BitVec.ofBool (p i)))[i] = BitVec.ofNat 64 (p ⟨i, hi⟩).toNat := by
-  simp only [ones, Vector.getElem_ofFn, Fin.getElem_fin, Vector.getElem_replicate]
-  cases p ⟨i, hi⟩ <;> rfl
-
-theorem filter_cons_length {α : Type} (p : α → Bool) (x : α) (l : List α) :
-    ((x :: l).filter p).length = (p x).toNat + (l.filter p).length := by
-  rw [List.filter_cons]
-  cases p x
-  · exact (Nat.zero_add _).symm
-  · exact Nat.add_comm _ _
-
-/-- After the turns by 4, 2 and 1, lane 0 is the sum of all lanes. -/
-theorem count_lanes (p : BitVec 64 → Bool) (f : Fin 8 → BitVec 64) :
-    (turned 1 (turned 2 (turned 4 (ones (Vector.ofFn fun i => BitVec.ofBool (p (f i))))))).toArray.getD 0 0 =
-      BitVec.ofNat 64 (((List.finRange 8).map f).filter p).length := by
-  have e : (List.finRange 8).map f = [f 0, f 1, f 2, f 3, f 4, f 5, f 6, f 7] := rfl
-  have g : ∀ v : Vector (BitVec 64) 8, v.toArray.getD 0 0 = v[0] := fun v => by
-    rw [Array.getD_eq_getD_getElem?, Vector.getElem?_toArray, Vector.getElem?_eq_getElem (by decide)]; rfl
-  rw [g, e]
-  simp only [filter_cons_length, List.filter_nil, List.length_nil, turned_get, ones_get, Nat.reduceAdd, Nat.reduceMod,
-    ← BitVec.ofNat_add]
-  refine congrArg _ ?_
-  show _ = (p (f ⟨0, _⟩)).toNat + ((p (f ⟨1, _⟩)).toNat + ((p (f ⟨2, _⟩)).toNat + ((p (f ⟨3, _⟩)).toNat +
-    ((p (f ⟨4, _⟩)).toNat + ((p (f ⟨5, _⟩)).toNat + ((p (f ⟨6, _⟩)).toNat + ((p (f ⟨7, _⟩)).toNat + 0)))))))
-  omega
-
 /-! The expressions of a block, for any variables. -/
 
 theorem mask_eval {env : Env} {f : Fin 8 → BitVec 64} (g0 : env.get (.vec 8 .i64, 0) = Vector.ofFn f)
@@ -252,10 +205,6 @@ theorem next_free {k n : Nat} :
   simp only [BitVec.toNat_add, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.shiftLeft_eq]
   omega
 
-theorem turn_exec {d : Nat} {c : Vector (BitVec 64) 8} (h : s.vars.get (.vec 8 .i64, 3) = c) :
-    (turn d).exec inp s = s.setVar (.vec 8 .i64, 3) (turned d c) := by
-  rw [← h]; rfl
-
 theorem blockStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i + 8 ≤ b.size / 8) (h : Inv b i s)
     (hc : Consts b s) (h12 : s.vars.get (.i64, 12) = BitVec.ofNat 64 (8 * i)) :
     Inv b (i + 8) (blockStep.exec inp s) ∧ Consts b (blockStep.exec inp s) := by
@@ -280,7 +229,8 @@ theorem blockStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i 
   have g13 : s2.vars.get (.i64, 13) = BitVec.ofNat 64 (16 + 8 * (kept b i).length) :=
     (get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans h.v13)
   obtain ⟨z, hz'⟩ := pack_lanes m w
-  rw [show keptLanes m w = ks from keptLanes_filter test3 f] at hz'
+  have hk : keptLanes m w = ks := keptLanes_filter test3 f
+  rw [hk] at hz'
   have hlen : (ks ++ List.replicate z 0).length = 8 := by rw [← hz']; simp
   let B' := writeWords B (16 + 8 * (kept b i).length) 8 ((ks ++ List.replicate z 0).map BitVec.toNat)
   let s3 := { s2 with bufs := #[B'] }
@@ -290,50 +240,34 @@ theorem blockStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i 
         (ks ++ List.replicate z 0).map BitVec.toNat := by
       rw [← hz', compress_eval g0 gm]; rfl
     exact congrArg (fun B => { s2 with bufs := #[B] }) (congrArg (writeWords _ _ 8) this)
-  let s4 := s3.setVar (.vec 8 .i64, 3) (ones m)
-  have x4 : (Stmt.vset 8 .i64 3 (.sel .ne (.var 0 : VExp 8 .i1) (.splat (.lit 0#1)) (.splat (.lit 1#64))
-      (.splat (.lit 0#64)))).exec inp s3 = s4 := by
-    show s3.setVar (.vec 8 .i64, 3) (ones (s2.vars.get (.vec 8 .i1, 0))) = _
-    rw [gm]
-  let c5 := turned 4 (ones m)
-  let c6 := turned 2 c5
-  let s5 := s4.setVar (.vec 8 .i64, 3) c5
-  have x5 : (turn 4).exec inp s4 = s5 := turn_exec (get_setVar _ _ _)
-  let s6 := s5.setVar (.vec 8 .i64, 3) c6
-  have x6 : (turn 2).exec inp s5 = s6 := turn_exec (get_setVar _ _ _)
-  let s8 := s6.setVar (.vec 8 .i64, 3) (turned 1 c6)
-  have x8 : (turn 1).exec inp s6 = s8 := turn_exec (get_setVar _ _ _)
-  let s9 := s8.setVar (.int .i64, 20) (BitVec.ofNat 64 ks.length)
-  have x9 : (Stmt.lane 8 .i64 20 (.var 3) 0).exec inp s8 = s9 := by
-    show s8.setVar (.int .i64, 20) ((show Vector (BitVec 64) 8 from s8.vars.get (.vec 8 .i64, 3)).toArray.getD 0 0) = _
-    rw [show s8.vars.get (.vec 8 .i64, 3) = turned 1 c6 from get_setVar _ _ _]
-    exact congrArg (s8.setVar (.int .i64, 20)) (count_lanes test3 f)
-  have keep : ∀ v : Var, v ≠ (.int .i64, 20) → v ≠ (.vec 8 .i64, 3) → v ≠ (.vec 8 .i1, 0) → v ≠ (.vec 8 .i64, 0) →
-      s9.vars.get v = s.vars.get v := fun v h1 h2 h3 h4 =>
-    (get_setVar_ne _ _ h1).trans ((get_setVar_ne _ _ h2).trans ((get_setVar_ne _ _ h2).trans ((get_setVar_ne _ _ h2).trans
-      ((get_setVar_ne _ _ h2).trans ((get_setVar_ne _ _ h3).trans (get_setVar_ne _ _ h4))))))
-  let u := s9.setVar (.i64, 13) (BitVec.ofNat 64 (16 + 8 * (kept b (i + 8)).length))
-  have x10 : (set 13 (v64 13 + .bin .shl (v64 20) (c64 3))).exec inp s9 = u := by
-    have g : s9.vars.get (.i64, 13) = BitVec.ofNat 64 (16 + 8 * (kept b i).length) :=
-      (keep _ (by decide) (by decide) (by decide) (by decide)).trans h.v13
-    have g' : s9.vars.get (.i64, 20) = BitVec.ofNat 64 ks.length := get_setVar _ _ _
-    exact congrArg (s9.setVar (.i64, 13)) ((next_eval g g').trans (next_free.trans
+  let s4 := s3.setVar (.i64, 20) (BitVec.ofNat 64 ks.length)
+  have x4 : (Stmt.count 8 20 (.var 0)).exec inp s3 = s4 := by
+    show s3.setVar (.i64, 20) (BitVec.ofNat 64 (lanesSet (s2.vars.get (.vec 8 .i1, 0)))) = _
+    rw [gm, ← keptLanes_length m w, hk]
+  have keep : ∀ v : Var, v ≠ (.i64, 20) → v ≠ (.vec 8 .i1, 0) → v ≠ (.vec 8 .i64, 0) →
+      s4.vars.get v = s.vars.get v := fun v h1 h2 h3 =>
+    (get_setVar_ne _ _ h1).trans ((get_setVar_ne _ _ h2).trans (get_setVar_ne _ _ h3))
+  let u := s4.setVar (.i64, 13) (BitVec.ofNat 64 (16 + 8 * (kept b (i + 8)).length))
+  have x5 : (set 13 (v64 13 + .bin .shl (v64 20) (c64 3))).exec inp s4 = u := by
+    have g : s4.vars.get (.i64, 13) = BitVec.ofNat 64 (16 + 8 * (kept b i).length) :=
+      (keep _ (by decide) (by decide) (by decide)).trans h.v13
+    have g' : s4.vars.get (.i64, 20) = BitVec.ofNat 64 ks.length := get_setVar _ _ _
+    exact congrArg (s4.setVar (.i64, 13)) ((next_eval g g').trans (next_free.trans
       (by rw [hkb, List.length_append])))
   have : blockStep.exec inp s = u := by
-    show Stmt.exec inp (set 13 _) (Stmt.exec inp (.lane ..) (Stmt.exec inp (turn 1) (Stmt.exec inp (turn 2)
-      (Stmt.exec inp (turn 4) (Stmt.exec inp (.vset ..) (Stmt.exec inp (.vstore ..)
-        (Stmt.exec inp (.vset ..) (Stmt.exec inp (.vload ..) s)))))))) = u
-    rw [x1, x2, x3, x4, x5, x6, x8, x9, x10]
+    show Stmt.exec inp (set 13 _) (Stmt.exec inp (.count ..) (Stmt.exec inp (.vstore ..)
+      (Stmt.exec inp (.vset ..) (Stmt.exec inp (.vload ..) s)))) = u
+    rw [x1, x2, x3, x4, x5]
   rw [this]
-  have keep' : ∀ v : Var, v ≠ (.i64, 13) → v ≠ (.int .i64, 20) → v ≠ (.vec 8 .i64, 3) → v ≠ (.vec 8 .i1, 0) →
-      v ≠ (.vec 8 .i64, 0) → u.vars.get v = s.vars.get v := fun v h1 h2 h3 h4 h5 =>
-    (get_setVar_ne _ _ h1).trans (keep v h2 h3 h4 h5)
+  have keep' : ∀ v : Var, v ≠ (.i64, 13) → v ≠ (.i64, 20) → v ≠ (.vec 8 .i1, 0) → v ≠ (.vec 8 .i64, 0) →
+      u.vars.get v = s.vars.get v := fun v h1 h2 h3 h4 =>
+    (get_setVar_ne _ _ h1).trans (keep v h2 h3 h4)
   refine ⟨⟨h.ok, ⟨B', rfl, (size_writeWords ..).trans hz, ?_⟩, get_setVar _ _ _,
-      (keep' _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans h.v11,
-      (keep' _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans h.v0⟩,
-    (keep' _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans hc.v10,
-    (keep' _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans hc.m1,
-    (keep' _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans hc.m2⟩
+      (keep' _ (by decide) (by decide) (by decide) (by decide)).trans h.v11,
+      (keep' _ (by decide) (by decide) (by decide) (by decide)).trans h.v0⟩,
+    (keep' _ (by decide) (by decide) (by decide) (by decide)).trans hc.v10,
+    (keep' _ (by decide) (by decide) (by decide) (by decide)).trans hc.m1,
+    (keep' _ (by decide) (by decide) (by decide) (by decide)).trans hc.m2⟩
   rw [hkb]
   exact hh.append ks _ (by rw [hz, hlen]; omega)
 

@@ -124,6 +124,7 @@ def shapes : Stmt → List (Nat × IntWidth)
   | .seq a b | .ite _ a b => shapes a ++ shapes b
   | .while_ _ _ b | .for_ _ _ _ _ b => shapes b
   | .vload n w .. | .vstore n w .. | .vset n w .. | .lane n w .. => [(n, w)]
+  | .count n .. => [(n, .i1)]
   | _ => []
 
 /-- The length of the vectors in a program: from the first shape with whole lanes, or else from the lanes of a mask,

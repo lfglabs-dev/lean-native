@@ -208,6 +208,7 @@ theorem ins_flow {L : Option Length} {i : Mach.Instr Nat} : Flow (ins L i) := by
       cases L with
       | none => exact .nil
       | some L => simp only [ins, lane]; split <;> first | exact .one rfl | exact .cons rfl (.one rfl)
+    | count k a => cases L <;> first | exact .nil | exact .cons rfl (.cons rfl (.one rfl))
   | store => exact .append reg_movs.flow (.append address_movs.flow (.one rfl))
   | vset => cases L <;> first | exact .nil | exact vset_flow
   | vstore => cases L <;> first | exact .nil | exact .append address_movs.flow (.one rfl)

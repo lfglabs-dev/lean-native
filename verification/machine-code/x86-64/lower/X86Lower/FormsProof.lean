@@ -380,6 +380,14 @@ theorem ins_all {L : Option Length} {D : List Nat} {i : Mach.Instr Nat} (h : okI
       | some L =>
         simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at h
         exact lane_all h.1.1 h.1.2 h.2
+    | count k a =>
+      cases L with
+      | none => exact .nil
+      | some L =>
+        simp only [okR, Bool.and_eq_true] at h
+        refine .cons (vcmp_listed h.1 (by simp [predicates]) (okV_high h.2) (okV_high h.2)) (.cons (listed .kmov { d := .rcx }
+          (by simp [forms]) (by decide)) (.one (listed .popcnt { d := R n, a := .rcx } (word_mem (by simp [wordForms]))
+          (by simp [Form.ok, R_word]; decide))))
   | store w b o a =>
     simp only [okI, Bool.and_eq_true] at h
     have r := reg_all (g := .rax) (a := a) (by decide)

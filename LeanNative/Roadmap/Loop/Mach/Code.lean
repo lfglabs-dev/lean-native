@@ -48,6 +48,8 @@ inductive Rhs (R : Type) where
   | load (w : IntWidth) (b : R) (o : Off R)
   /-- Lane `i` of the vector `a`, for lanes of `k` bits. -/
   | lane (k i : Nat) (a : R)
+  /-- The number of lanes of `k` bits of the vector `a` that are not 0. -/
+  | count (k : Nat) (a : R)
   deriving Repr, DecidableEq
 
 /-- What a vector register is set to. Lanes have `k` bits. -/
@@ -217,6 +219,7 @@ def Rhs.eval (s : MSt W R) : Rhs R → BitVec 64
   | .pop a => BitVec.ofNat 64 (ones (a.eval s))
   | .load w b o => BitVec.ofNat 64 (rdN s.m (s.x b + o.eval s) w.byteSize)
   | .lane k i a => (laneAt k (s.v a) i).setWidth 64
+  | .count k a => BitVec.ofNat 64 ((List.range (W / k)).countP fun i => laneAt k (s.v a) i != 0)
 
 def VRhs.eval (s : MSt W R) : VRhs R → BitVec W
   | .mov a => s.v a

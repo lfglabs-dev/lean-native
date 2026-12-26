@@ -164,6 +164,10 @@ def lane (L : Length) (k i : Nat) (g : Gpr) (a : Nat) : Items :=
   if i = 0 then [vi .v512 (vlowI k g (V a))]
   else [vi L (valignI L T (V a) (V a) (i * k / 8 / 4)), vi .v512 (vlowI k g T)]
 
+/-- `d :=` the number of lanes of `a` that are not 0. -/
+def maskCount (L : Length) (k d a : Nat) : Items :=
+  [vi L (vcmpI L .overlap k (V a) (V a)), vi .v512 (kmovI .rcx), enc [.popcnt] (popcnt (R d) .rcx)]
+
 /-- Bits of a vector; `none` for a program without vectors. -/
 def width : Option Length → Nat
   | some L => L.bits
@@ -180,6 +184,7 @@ def ins (L : Option Length) : Mach.Instr Nat → Items
     | .pop a => (reg .rcx a).1 ++ [enc [.popcnt] (popcnt (R d) (reg .rcx a).2)]
     | .load w b o => (address b o).1 ++ [plain (loadIns w (R d) (address b o).2)]
     | .lane k i a => match L with | some L => lane L k i (R d) a | none => []
+    | .count k a => match L with | some L => maskCount L k d a | none => []
   | .store w b o a =>
     (reg .rax a).1 ++ ((address b o).1 ++ [plain (storeReg (szOf w) (address b o).2 (reg .rax a).2)])
   | .vset d r => match L with | some L => vset L d r | none => []
@@ -239,6 +244,7 @@ def okR (L : Option Length) : Rhs Nat → Bool
   | .pop a => okO a
   | .load w b o => okW w && decide (b < 12) && okF o
   | .lane k i a => match L with | some L => okK k && okV a && decide ((i + 1) * k ≤ L.bits) | none => false
+  | .count k a => match L with | some _ => okK k && okV a | none => false
 
 def okVR (L : Length) : VRhs Nat → Bool
   | .mov a => okV a

@@ -511,6 +511,7 @@ theorem listed_op {i : Mach.Instr Nat} (h : okI i = true) : Listed (ins i) := by
     | load w b o =>
       simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at h
       exact listed_load hd h.1.2 h.2 h.1.1
+    | count => cases h
     | lane k i a =>
       simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨⟨hk, hi⟩, _⟩ := h

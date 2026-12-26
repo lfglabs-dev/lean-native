@@ -61,22 +61,15 @@ def finish : Stmt := block [
 
 def bytesOfSlots : Exp .i64 := .bin .shl (lshr (v64 0) 3) (c64 3)
 
-/-- Every lane of vector 3 plus the lane `d` further on, around the end. -/
-def turn (d : Nat) : Stmt :=
-  .vset 8 .i64 3 (.bin .add (.var 3) (.shuffle ((List.range 8).map fun i => (i + d) % 8) (.var (n := 8) 3) (.var 3)))
-
 def maskExp : VExp 8 .i1 :=
   .sel .ule (.bin .mul (.bin .lshr (.var 0) (.splat (.lit 1#64))) (.var 1) : VExp 8 .i64) (.var 2) (.splat (.lit 1#1)) (.splat (.lit 0#1))
 
-/-- Vectors of 8 slots: 0 slots, 1 the inverse, 2 the limit, 3 count; of width `i1`: 0 mask. After the three turns each
-lane of vector 3 is the number of the slots kept. -/
+/-- Vectors of 8 slots: 0 slots, 1 the inverse, 2 the limit; of width `i1`: 0 mask. -/
 def blockStep : Stmt := block [
   .vload 8 .i64 0 (.inp 0) (v64 12),
   .vset 8 .i1 0 maskExp,
   .vstore 8 .i64 0 (v64 13) (.compress (.var 0) (.var 0)),
-  .vset 8 .i64 3 (.sel .ne (.var 0 : VExp 8 .i1) (.splat (.lit 0#1)) (.splat (.lit 1#64)) (.splat (.lit 0#64))),
-  turn 4, turn 2, turn 1,
-  .lane 8 .i64 20 (.var 3) 0,
+  .count 8 20 (.var 0),
   set 13 (v64 13 + .bin .shl (v64 20) (c64 3))]
 
 /-- One slot at a time, without a branch in the loop. -/
@@ -101,7 +94,7 @@ def filterPlan : Plan where
   guard := [⟨0, .ult, 0x4000000000000000⟩]
   base := filterBase
   needs := [.sse2, .cmov]
-  fast := some (filterFast, [.sse2, .cmov, .avx512f, .avx512dq])
+  fast := some (filterFast, [.sse2, .cmov, .popcnt, .avx512f, .avx512dq])
   anyStart := true
   moves := [(0, 24), (2, 8)]
 
