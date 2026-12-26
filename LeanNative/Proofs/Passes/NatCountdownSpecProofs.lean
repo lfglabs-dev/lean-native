@@ -333,7 +333,7 @@ theorem natCountdownSpec_passSound (spec : NatShimSpec ext) :
   intro roots e h Q ad _ he
   exact entry spec cl hd ad he (sim spec cl he)
 
-/- A total model of the five required equations. The pointer case is an
+/- A total model of the five required equations and of boxing a word. The pointer case is an
    abstract boxed zero. Unboxing a pointer has no derivation. -/
 def model : ExtOracle
   | "lean_native_rt_is_scalar", [v], h, q => q (.word .i8 (if small v then 1 else 0)) h
@@ -342,6 +342,7 @@ def model : ExtOracle
   | "lean_native_rt_nat_dec_eq", [.ptr 0,.imm 0], h, q => q (.word .i8 1) h
   | "lean_native_rt_nat_sub", [.imm n,.imm b], h, q => q (.imm (n-b)) h
   | "lean_native_rt_uint64_of_nat", [.imm n], h, q => q (word n) h
+  | "lean_native_rt_box", [.word .i64 b], h, q => q (.imm b.toNat) h
   | _, _, _, _ => False
 
 theorem model_spec : NatShimSpec model := by
@@ -358,7 +359,7 @@ def unguarded : Code := .call 3 (.scalar .i64) "lean_native_rt_unbox" [0]
 
 theorem countdown_fires : runModule ref = singleton (guarded (source exampleTail) inner) := rfl
 
-private theorem base {u : Val} {h' : Heap} {v : Val}
+theorem base {u : Val} {h' : Heap} {v : Val}
     (eq : ∀ q, model "lean_native_rt_nat_dec_eq" [u,.imm 0] h q ↔ q (.word .i8 1) h)
     (dec : heapRcDec h u 1 = some h') (wf : valWellFormed h' v = true) (q : Q v h') :
     OmniEval (progOf model ref) [(1,v),(0,u)] [] h (source exampleTail) Q := by
