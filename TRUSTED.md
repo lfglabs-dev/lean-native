@@ -26,7 +26,7 @@ host CPU hardware.
 
 ### `lean.h` ABI forwarding shim and Stage C1 scalar pool
 
-`runtime/lean_native_rt.c`, 568 lines
+`runtime/lean_native_rt.c`, 570 lines
 
 - **Does:** Exports 165 non-inline C symbols (`lean_native_rt_*`) in 1-to-1 bijection with
   `LeanNative/Backend/RuntimeAbi.lean` forwarding `static inline` helpers from Lean 4's `<lean/lean.h>`
@@ -41,7 +41,7 @@ host CPU hardware.
   `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` resolves a
   pre-compiled `lean_native_rt.bc` (for `--lto=thin`) or `lean_native_rt.o` (for `--lto=off`) when
   installed in the runtime search path, falling back to compiling `runtime/lean_native_rt.c` to
-  bitcode and linking it into `lnir.o` with `-mlink-builtin-bitcode`.
+  bitcode and linking it into `lnir.o` with `-mlink-bitcode-file`.
 - **Trusted:**
   - Each `lean_native_rt_*` C function forwards its `<lean/lean.h>` primitive unchanged, so
     ownership is the primitive's own (the `b_lean_obj_arg` / `lean_obj_arg` / `lean_obj_res`
@@ -168,7 +168,7 @@ the runtime.
 ### Nullary constant reads and project FFI calls
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1133 lines
+`LeanNative/Driver/BuildExe.lean`, 1143 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`

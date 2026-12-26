@@ -87,7 +87,7 @@ flowchart LR
 ### 3.2 `LLVMAst` & `VeIRWord` (`LeanNative/Backend/LLVMAst/`)
 - **Total Printer/Parser Inversion**: `LLVMAst.PP.ppModule` and `LLVMAst.Parse.parseModule` satisfy the kernel-proved theorem `ppModule_roundtrip` over all `WellFormed` modules, binding in-memory AST verification directly to emitted `.ll` text.
 - **Two-Polarity Poison Semantics (`VeIRWord`)**: Bitwise/arithmetic validators (`VeIRValidator`, `CongruenceDag`) model poison propagation explicitly (`.poison` vs. `.bits w`), distinguishing exact equivalence (`eqExact`, required under `.symm` and `freeze`) from forward poison-monotone refinement (`refines`).
-- **Closed Runtime ABI (`RuntimeAbi.lean` + `runtime/lean_native_rt.c`)**: 165 runtime symbols in 1-to-1 bijection enforced by `scripts/check_runtime_abi_sync.py`, compiled to bitcode and inlined via `-mlink-builtin-bitcode`.
+- **Closed Runtime ABI (`RuntimeAbi.lean` + `runtime/lean_native_rt.c`)**: 165 runtime symbols in 1-to-1 bijection enforced by `scripts/check_runtime_abi_sync.py`, compiled to bitcode and inlined via `-mlink-bitcode-file`.
 
 ---
 
