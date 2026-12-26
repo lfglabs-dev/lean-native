@@ -73,6 +73,11 @@ def tuple (k : Code) := [decl "f" [word 0] (.alloc 1 0 [] [(0, .i64)] k)]
 #guard tells unboxScalarTuple (tuple (.rcDec 1 1 (.ret 0)))
   (tuple (.call 2 u64 "h" [1] (.ret 2))) "passed-to-call"
 
+-- Two sites in one declaration, each with its own reason: both are recorded.
+#guard said unboxScalarTuple [decl "f" [word 0] <|
+    .alloc 1 0 [] [(0, .i64)] <| .alloc 2 0 [] [(0, .i64)] <| .call 3 u64 "h" [1] (.ret 2)]
+  == ["allocation-before-release", "call-before-release"]
+
 /-! ## perceus-reuse -/
 
 def borrowed (k : Code) := [decl "f" [object 0] (.rcInc 0 1 k)]
