@@ -32,7 +32,7 @@ def csimp? (env : Environment) (n : Name) : Option Name :=
   ((Compiler.CSimp.ext.getState env).map.find? n).map (·.toDeclName)
 
 /-- Running `e` cannot print, panic or fail to end: every constant it can reach is defined in Lean
-    without `partial` or `unsafe`, or is a `pureExtern`. -/
+    as a total, safe function, or is a `pureExtern`. -/
 def silent (e : Expr) : CoreM Bool := do
   let env ← getEnv
   let mut todo := e.getUsedConstants.toList
@@ -60,20 +60,17 @@ def silent (e : Expr) : CoreM Bool := do
   return false
 
 /-- Apply a `fun` to `args`. An argument that computes something becomes a `let`, so that no work
-    is done twice. -/
-partial def applyLet (f : Expr) (args : List Expr) : Expr :=
-  match f, args with
-  | .lam n t b _, a :: as =>
-    let a := reduce a
-    if a.isAtomic || a.isLambda then applyLet (b.instantiate1 a) as
-    else .letE n t a (applyLet b (as.map (·.liftLooseBVars 0 1))) false
-  | f, as => mkAppN f as.toArray
-where reduce (e : Expr) : Expr :=
-  if e.getAppFn.isLambda then applyLet e.getAppFn e.getAppArgs.toList else e
+    is done twice. `fuel` bounds the depth; without it the application stays as it is. -/
+def applyLet : (fuel : Nat) → Expr → List Expr → Expr
+  | fuel + 1, .lam n t b _, a :: as =>
+    let a := if a.getAppFn.isLambda then applyLet fuel a.getAppFn a.getAppArgs.toList else a
+    if a.isAtomic || a.isLambda then applyLet fuel (b.instantiate1 a) as
+    else .letE n t a (applyLet fuel b (as.map (·.liftLooseBVars 0 1))) false
+  | _, f, as => mkAppN f as.toArray
 
 def applyLets (e : Expr) : Expr :=
   e.replace fun e => if e.isApp && e.getAppFn.isLambda then
-    some (applyLet e.getAppFn e.getAppArgs.toList) else none
+    some (applyLet 100 e.getAppFn e.getAppArgs.toList) else none
 
 def isZero (e : Expr) : Bool := e.nat? == some 0 || e.rawNatLit? == some 0
 
@@ -171,8 +168,10 @@ def inlineLet? (e : Expr) : MetaM (Option Expr) := do
   unless ← silent v do return none
   return some (b.instantiate1 v)
 
-/-- `inlineLet?` everywhere in `e`. -/
-partial def inlineLets (e : Expr) : MetaM Expr := do
+/-- `inlineLet?` everywhere in `e`, down to the depth `fuel`. -/
+def inlineLets (fuel : Nat) (e : Expr) : MetaM Expr := do
+  let fuel + 1 := fuel | return e
+  let inlineLets := inlineLets fuel
   match e with
   | .letE n t v b nondep =>
     if let some e' ← inlineLet? e then return ← inlineLets e'
@@ -187,7 +186,7 @@ partial def inlineLets (e : Expr) : MetaM Expr := do
 /-- `e` with all loops fused, and a proof; `none` if there was nothing to do. -/
 def fuse? (e : Expr) : MetaM (Option (Expr × Expr)) := do
   if (e.find? fun e => (producer? e).isSome).isNone then return none
-  let e ← inlineLets e
+  let e ← inlineLets 1000 e
   let done ← IO.mkRef false
   let pre (e : Expr) : SimpM Simp.Step := do
     if let some (e', pf) ← step? e then
@@ -244,6 +243,8 @@ def elabAndFuse : Elab.Command.CommandElab := fun stx => do
   unless Elab.Command.isDefLike stx[1] do return
   let id := stx[1][1][0].getId
   let env ← getEnv
+  -- A program with access to the compiler can change the code of single functions by their names.
+  if env.contains ``Compiler.LCNF.passManagerExt then return
   let full := (← getCurrNamespace) ++ id
   let some n := [full, mkPrivateName env full, id].find? env.contains | return
   if let some (.defnInfo d) := env.find? n then if skip d.value then return
