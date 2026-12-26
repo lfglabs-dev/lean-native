@@ -6,7 +6,8 @@
 An unchanged Lean Adler-32 over a borrowed `ByteArray` goes through the `build-exe` options of P1. Schedule, start,
 join, checks and receipt are those of P1: a `Plan` is `sum` or `fold`. The parent gives each worker the address of the
 first byte as one more word. Threads are used from 65,536 bytes for W up to 4, 131,072 for W up to 8, else 262,144.
-The reductions below use them from 4,194,304 bytes: LLVM vectorises their sequential loop.
+The reductions below use them from 4,194,304 bytes: the sequential loops measured were much faster than Adler-32, since
+LLVM vectorised them. It does not vectorise every accepted step; for a slower one the bound is only cautious.
 
 **Family.** One to three components of the state, each step a linear form of the state plus a function of the byte,
 modulo m. With step matrix A and N = A - 1, N*N must be 0 modulo m. A chunk of L bytes with result r from the zero state

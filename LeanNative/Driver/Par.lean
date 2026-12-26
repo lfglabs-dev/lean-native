@@ -66,8 +66,8 @@ def minItems (W : Nat) : Nat := if W ≤ 4 then 131072 else 1048576
     Adler-32 was faster than every sequential one (`verification/par-bytes/bench.py --small`). -/
 def minBytes (W : Nat) : Nat := if W ≤ 4 then 65536 else if W ≤ 8 then 131072 else 262144
 
-/-- The same for a reduction of words over bytes. Its loop is vectorised and takes about 0.1 ns a byte, a twentieth of
-    Adler-32, so a start costs as much as a megabyte. -/
+/-- The same for a reduction of words over bytes. The loops measured were vectorised and took about 0.1 ns a byte, a
+    twentieth of Adler-32. LLVM does not vectorise every accepted step; for a slower one the bound is only cautious. -/
 def minRedBytes : Nat := 4194304
 
 def minOf (p : ThreadRules.Plan) (W : Nat) : Nat :=

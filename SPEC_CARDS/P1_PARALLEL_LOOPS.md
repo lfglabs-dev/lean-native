@@ -66,7 +66,7 @@ Such a loop is also refused if its compiled code calls anything but `ThreadRules
   "Threads started by generated code" in `TRUSTED.md`.
 * A further premise, for a fold over a `ByteArray` only (`Given` and `Arr` in `Proofs/Par/LL/Main.lean`): the argument is
   an initialized array object in one live block, aligned to 8, whose element addresses are numbers of 64 bits, with
-  `d.size < 2^63` (`Arr.small`). So no index into it is negative when `getelementptr inbounds i8` reads it as signed.
+  `d.size < 2^63` (`Arr.small`). So no index into it is negative when `getelementptr i8` reads it as signed.
   For Lean's arrays this holds because the elements lie in one allocation of the process: `lean_alloc_sarray` checks
   the byte count for overflow and panics, as does an allocation that fails, and x86-64 Linux gives a process at most
   2^56 bytes of addresses. No theorem says so; it rests on the trusted runtime and system. A reduction over the numbers
