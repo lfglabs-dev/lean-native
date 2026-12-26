@@ -7,7 +7,7 @@ import Image.Proof
 `call_correct` and `callFast_correct`: at every branch that the checker of the linked file reports, the CPU model goes to the
 proved bytes, runs them and comes back with the result of `K.denote`. `call_total` and `callFast_total` are about whole machines.
 
-The branch is `call` or `jmp`, as the byte in memory says (`isCall`). After `call`, control returns to the instruction after
+The branch is `call` or `jmp`, as the byte in memory says (`isCall`), and as the object of the caller says (`branch_of_object`). After `call`, control returns to the instruction after
 it. A `jmp` is a tail call: control returns to the address that RSP points at before it, in the caller's caller.
 -/
 
@@ -384,6 +384,23 @@ theorem done_of_after {b : Vec.Registers} {mem' : Contents}
   upper := h.upper
 
 /-! ## From the file to the result -/
+
+/-- Each branch that the checker reports is the place of a use `u` of the kernel in the object `c` of a caller, and is `call`
+in memory if it is `call` there, and `jmp` if it is `jmp` there. So the theorems below speak of the branch that the caller's
+compiler wrote. -/
+theorem branch_of_object {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}
+    (hk : Image.check f name code callers = .ok r) (hv : r.view.machine = .x86_64) {P b : Nat}
+    (hl : Image.Loaded P f r.view b m) (hs : site ∈ r.sites) :
+    ∃ c ∈ callers, ∃ u, Image.From f name r.view c u site ∧
+      isCall m (b + site) = Image.isCall .x86_64 fun i => u.byte c (u.call + i) := by
+  obtain ⟨c, hc, u, hu⟩ := (Image.callers_sound hk).2 site hs
+  obtain ⟨a, ha, copied⟩ := hu.copied
+  have kind := (copied hl).kind
+  rw [hv] at kind
+  refine ⟨c, hc, u, hu, Eq.trans ?_ kind⟩
+  subst ha
+  simp only [isCall, Image.isCall, Nat.add_zero, Nat.add_assoc]
+  exact Bool.beq_eq_decide_eq ..
 
 /-- For any correct bytes. -/
 theorem installed_correct {f name code : ByteArray} {callers : List ByteArray} {r : Image.Report}

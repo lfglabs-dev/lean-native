@@ -144,7 +144,7 @@ theorem load_size {f : ByteArray} {v : Image.View} (h : Image.view f = .ok v) {s
     s.off + s.filesz ≤ f.size := by
   have h := Image.view_loads h s hs
   simp only [Image.goodLoad, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1.1.2
+  exact h.1.1.1.1.2
 
 theorem segment_end : segment.off + segment.filesz = 356 := by
   have := code_size

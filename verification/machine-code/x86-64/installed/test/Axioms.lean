@@ -2,6 +2,7 @@ import Installed.Witness
 /-! `lake env lean test/Axioms.lean`: only propext, Classical.choice and Quot.sound may appear. -/
 open Installed
 #print axioms branch_decodes
+#print axioms branch_of_object
 #print axioms installed_correct
 #print axioms call_correct
 #print axioms callFast_correct
