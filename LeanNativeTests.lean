@@ -40,4 +40,5 @@ import LeanNative.Tests.ParCheckTests
 import LeanNative.Tests.ExportSymbolCollisionTests
 import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.StockCodegenWorkerTests
+import LeanNative.Tests.FlatLoopsTests
 import LeanNative.Tests.RoadmapAxiomTests
