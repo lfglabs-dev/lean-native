@@ -83,7 +83,7 @@ def Plan.whole (p : Plan) (base : Items) (fast : Option (Items × List Feature))
 
 /-- The code of a kernel for the choices `f`, without its return, if these are right and `fs` are enough features. -/
 def kernel (k : K) (fs : List Feature) (f : Found) : Option Items :=
-  match assign f.at (virtual (width f.len) f.zero k f.keep) f.heads [(false, .res)] with
+  match assign f.at (virtual (width f.len) f.zero k f.keep f.level) f.heads [(false, .res)] with
   | some (c, L) =>
     if sup (width f.len) k && decide (abiArgs k ≤ 6) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
         fit f.len (written c) c && entryOk (abiArgs k) f.at L && decide ((kept c).length ≤ 6) &&

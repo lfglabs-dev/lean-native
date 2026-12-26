@@ -4,6 +4,7 @@ import X86Lower.Tidy
 import X86Lower.Index
 import LeanNative.Roadmap.Loop.Mach.Main
 import LeanNative.Roadmap.Loop.Mach.AssignProof
+import LeanNative.Roadmap.Loop.Mach.OptProof
 
 /-!
 # The checker and the theorem
@@ -51,17 +52,24 @@ def retItem : Item := plain Kernels.ret
 
 /-- What the search found: registers to clear at entry, the register of each virtual register, and the
 live registers at the loop heads; the length of the vectors, `none` for a program without; `keep` if the caller's buffer is not
-cleared, see `Full.lean`. -/
+cleared, see `Full.lean`; the level of `optimize`. The registers `VR.new n` are not in `place`: `news` has the place plus 1 in bits
+`8 * n` to `8 * n + 7`. -/
 structure Found where
   len : Option Length := none
   zero : Live VR
   place : List (VR × Nat)
   heads : Hint VR
   keep : Bool := false
+  level : Nat := 0
+  news : Nat := 0
   deriving Inhabited
 
 /-- 99 is no register, so `fit` rejects code with a virtual register that has no place. -/
-def Found.at (f : Found) (r : VR) : Nat := (f.place.lookup r).getD 99
+def Found.at (f : Found) : VR → Nat
+  | .new n => match Nat.mod (Nat.shiftRight f.news (Nat.mul 8 n)) 256 with
+    | 0 => 99
+    | p + 1 => p
+  | r => (f.place.lookup r).getD 99
 
 def isArg : VR → Bool
   | .arg _ => true
@@ -74,11 +82,12 @@ def entryOk (n : Nat) (ρ : VR → Nat) (L : Live VR) : Bool :=
     | _ => false
 
 /-- The program with virtual registers. -/
-def virtual (W : Nat) (zero : Live VR) (k : K) (keep : Bool) : Code VR := tidy (fuse (index (comp W zero k keep) []).1)
+def virtual (W : Nat) (zero : Live VR) (k : K) (keep : Bool) (level : Nat) : Code VR :=
+  optimize W false level (tidy (fuse (index (comp W zero k keep) []).1))
 
 /-- The instructions for the choices `f`. -/
 def items (k : K) (f : Found) : Items :=
-  match assign f.at (virtual (width f.len) f.zero k f.keep) f.heads [(false, .res)] with
+  match assign f.at (virtual (width f.len) f.zero k f.keep f.level) f.heads [(false, .res)] with
   | some (c, _) => body f.len (abiArgs k) c ++ [retItem]
   | none => []
 
@@ -88,7 +97,7 @@ def needs (k : K) (f : Found) : List Feature :=
 
 def check (k : K) (f : Found) (bytes : List Byte) : Bool :=
   sup (width f.len) k && decide (abiArgs k ≤ 6) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
-    match assign f.at (virtual (width f.len) f.zero k f.keep) f.heads [(false, .res)] with
+    match assign f.at (virtual (width f.len) f.zero k f.keep f.level) f.heads [(false, .res)] with
     | some (c, L) =>
       fit f.len (written c) c && entryOk (abiArgs k) f.at L && decide ((kept c).length ≤ 6) &&
         (kept c).all (· < 12) && (items k f).all (fun i => !i.bytes.isEmpty) &&
@@ -448,7 +457,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
     obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero full (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb (args_imp hs.args (m' := C.flat m) (fun _ h _ => h) fun p hp => C.flat_in (.inl hp)) hbuf
-    have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)
+    obtain ⟨t1, hr, hx, hm1⟩ := optimize_runs false f.level (tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1))
     have hA : f.len.isSome = true → Avx512 h := fun e => hs.os (by
       rw [needs, ite_eq_left e, List.contains_iff_mem, List.mem_eraseDups]; simp)
     let s : St := ⟨a.int.gpr, a.int.flags, a.vec, a.mask, m⟩
@@ -470,7 +479,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
       refine ⟨T', hT', ?_⟩
       have e := ha'.x .res (by simp)
       rw [hres] at e
-      rw [e, ha'.m]; exact hres'
+      rw [e, ha'.m, hx, hm1]; exact hres'
     have hitems : items k f = body f.len (abiArgs k) c ++ [retItem] := by simp only [items, hasg]
     have hat : At C 0 (body f.len (abiArgs k) c ++ [retItem]) := by
       refine at_of_bytes (features := needs k f) hs.cpu ?_ (fun i m => ?_) fun i m x mx => ?_

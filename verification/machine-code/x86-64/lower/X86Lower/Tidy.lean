@@ -130,7 +130,7 @@ variable {x : VR} {y : BitVec W}
 
 theorem rhs_other {r : Rhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v := upd s.v x y } = r.eval s := by
   cases r with
-  | lane k i a =>
+  | lane k i a | count k a =>
     have : a ≠ x := fun e => h (by simp [Rhs.uses, e])
     simp [Rhs.eval, upd, this]
   | _ => rfl
@@ -140,8 +140,8 @@ theorem vrhs_other {r : VRhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v 
     ite_eq_right fun e : z = x => h (e ▸ hz)
   cases r with
   | splat | load => rfl
-  | mov a | shift k op a c => simp only [VRhs.eval, o a (by simp [VRhs.uses])]
-  | bin k op a b | cmp k op a b | ext n a b | compress k a b | zip k hi a b =>
+  | mov a | shift k op a c | nz k a => simp only [VRhs.eval, o a (by simp [VRhs.uses])]
+  | bin k op a b | cmp k op a b | ext n a b | compress k a b | zip k hi a b | test k op a b =>
     simp only [VRhs.eval, o a (by simp [VRhs.uses]), o b (by simp [VRhs.uses])]
   | blend c a b => simp only [VRhs.eval, o a (by simp [VRhs.uses]), o b (by simp [VRhs.uses]), o c (by simp [VRhs.uses])]
   | sel k op c d a b =>
