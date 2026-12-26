@@ -42,3 +42,4 @@ import LeanNative.Tests.StockCodegenWorkerTests
 import LeanNative.Tests.RoadmapAxiomTests
 import LeanNative.Tests.SafeLoopsTests
 import LeanNative.Tests.FuseLoopsTests
+import LeanNative.Tests.SplitStateTests

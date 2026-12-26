@@ -287,6 +287,22 @@ def loopFusionTheorems : List Name :=
   , ``LeanNative.SafeLoops.fuse_foldlM_map
   , ``LeanNative.SafeLoops.fuse_list_forIn_map
   , ``LeanNative.SafeLoops.forSome_eq
+  , ``LeanNative.SafeLoops.split2
+  , ``LeanNative.SafeLoops.split3
+  , ``LeanNative.SafeLoops.split4
+  , ``LeanNative.SafeLoops.split5
+  , ``LeanNative.SafeLoops.split6
+  , ``LeanNative.SafeLoops.split7
+  , ``LeanNative.SafeLoops.split8
+  , ``LeanNative.SafeLoops.split_array'
+  , ``LeanNative.SafeLoops.split_array
+  , ``LeanNative.SafeLoops.split_bytes
+  , ``LeanNative.SafeLoops.split_floats
+  , ``LeanNative.SafeLoops.split_range'
+  , ``LeanNative.SafeLoops.split_range
+  , ``LeanNative.SafeLoops.split_foldl
+  , ``LeanNative.SafeLoops.split_fold
+  , ``LeanNative.SafeLoops.split_some
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/

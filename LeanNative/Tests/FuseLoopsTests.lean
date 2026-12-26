@@ -212,7 +212,10 @@ def main (args : List String) : IO Unit := do
     IO.println s!"{forLoudBody ns} {forLoudMap ns} {loudKept ns} {countLoudTest ns} {countLoudMap ns} {countLoudRange n} {loudGone ns} {anyLoudTest ns} {anyLoudMap ns} {sumLoud ns}"
 "##]
 
-run_cmd withHarness fun h => do
+/-- Each program prints what stock Lean prints, on both streams; exactly the functions in `joined`
+get a twin. -/
+def check (programs joined apart : List String) : Lean.Elab.Command.CommandElabM Unit :=
+    withHarness fun h => do
   let mut found := []
   for program in programs do
     IO.FS.writeFile (h.path "Fuse.lean") program
@@ -243,5 +246,7 @@ run_cmd withHarness fun h => do
   let wrong := (joined ++ apart).filter fun n =>
     found.filter (·.1 == n) != [(n, joined.contains n)]
   unless wrong.isEmpty do h.fail s!"not fused, or fused in error: {wrong}"
+
+run_cmd check programs joined apart
 
 end LeanNative.Tests.FuseLoops
