@@ -73,14 +73,17 @@ private def compiledAgain (env : Environment) (add : CoreM Unit) : IO (Environme
   if s.messages.hasErrors then throw <| .userError "a message of the compiler"
   return (s.env, own)
 
-/-- `n` and what it needs of `own`, every constant after those it mentions. -/
-private partial def visit (own : NameMap ConstantInfo) (n : Name) : StateM (NameSet × Array ConstantInfo) Unit := do
+/-- `n` and what it needs of `own`, every constant after those it mentions. A path from one constant to another meets
+    each at most once, so the number of constants is enough for `depth`. -/
+private def visit (own : NameMap ConstantInfo) (depth : Nat) (n : Name) :
+    StateM (NameSet × Array ConstantInfo) Unit := do
+  let depth + 1 := depth | return
   let some info := own.find? n | return
   if (← get).1.contains n then return
   modify fun s => (s.1.insert n, s.2)
   -- the code of a recursive definition is that of this partner
-  visit own (mkUnsafeRecName n)
-  for m in info.getUsedConstantsAsSet do visit own m
+  visit own depth (mkUnsafeRecName n)
+  for m in info.getUsedConstantsAsSet do visit own depth m
   modify fun s => (s.1, s.2.push info)
 
 private def toDeclaration : ConstantInfo → CoreM Declaration
@@ -97,7 +100,7 @@ private def ofLibrary (env : Environment) (n : Name) : Bool :=
     compiles them, and switches the theorems on. -/
 def addLoops (d : ModuleData) : CoreM Unit := do
   let own : NameMap ConstantInfo := d.constants.foldl (fun m c => m.insert c.name c) {}
-  let (_, needed, infos) := (notes.rules.forM (visit own ·.toDeclName)).run ({}, #[])
+  let (_, needed, infos) := (notes.rules.forM (visit own (d.constants.size + 1) ·.toDeclName)).run ({}, #[])
   -- helpers that Lean made here for a definition of the library, and made there too
   let there (info : ConstantInfo) : CoreM Bool := do
     let some old := (← getEnv).find? info.name | return false
@@ -144,16 +147,24 @@ private def tally (c : String) : UInt64 := Id.run do
   return sum + mixHash word 11
 
 /-- The functions that `c` calls or makes closures of. -/
-private partial def callees (c : LCNF.Code .impure) (s : Array Name) : Array Name :=
-  match c with
-  | .let d k => callees k <| match d.value with
-      | .fap g _ _ | .pap g _ _ => s.push g
-      | _ => s
-  | .jp d k => callees k (callees d.value s)
-  | .cases cs => cs.alts.foldl (fun s a => callees a.getCode s) s
-  | .oset (k := k) .. | .uset (k := k) .. | .sset (k := k) .. | .setTag (k := k) .. | .inc (k := k) .. | .dec (k := k) ..
-  | .del (k := k) .. => callees k s
-  | .jmp .. | .return .. | .unreach .. => s
+private def callees (c : LCNF.Code .impure) (s : Array Name) : Array Name := Id.run do
+  let mut s := s
+  let mut todo := #[c]
+  while !todo.isEmpty do
+    let c := todo.back!
+    todo := todo.pop
+    match c with
+    | .let d k =>
+      match d.value with
+      | .fap g _ _ | .pap g _ _ => s := s.push g
+      | _ => pure ()
+      todo := todo.push k
+    | .jp d k => todo := (todo.push d.value).push k
+    | .cases cs => todo := todo ++ cs.alts.map (·.getCode)
+    | .oset (k := k) .. | .uset (k := k) .. | .sset (k := k) .. | .setTag (k := k) .. | .inc (k := k) .. | .dec (k := k) ..
+    | .del (k := k) .. => todo := todo.push k
+    | .jmp .. | .return .. | .unreach .. => pure ()
+  return s
 
 /-- `env` without the functions in `own` that nothing else in it reaches. -/
 private def withoutUnused (env : Environment) (own : NameSet) : Environment := Id.run do
