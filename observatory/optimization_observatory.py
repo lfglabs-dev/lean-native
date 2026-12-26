@@ -130,7 +130,7 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
         "tcb_footprint": parse_tcb_footprint(root),
         "brittle_specializers": {
             "unbox_32bit_cap": "s.bits ≤ 32" in unbox or "s.bits <= 32" in unbox,
-            "scalar_join_2field_cap": "s0, s1" in join_args or "[(_, s1), (_, s2)]" in join_args,
+            "scalar_join_2field_cap": "second : ScalarTy" in join_args or "[(_,s),(_,t)]" in join_args,
             "countdown_fixed_pattern": "lean_native_rt_nat_sub" in countdown,
         },
     }

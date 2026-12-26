@@ -504,4 +504,69 @@ def callerWithCallDecl : Decl := {
   (parseBenchStdout "unparseable\n").2.1 == 1 &&
   (parseBenchStdout "").2.1 == 1
 
+-- 8. Generalized k-field `ScalarJoinArgs` (1-field wrapper, 3-field loop triple, misaligned rejection):
+private def mkTwoArm (a b : Code) : Code :=
+  .cases 0 [.litAlt (.word .i8 0) a, .litAlt (.word .i8 1) b] none
+
+private def oneFieldMod : Module :=
+  { moduleName := "Join1", decls := [{
+      name := "wrap1", retTy := .scalar .i64
+      params := [{ id := 0, ty := .scalar .i8 }, { id := 1, ty := .scalar .i64 }, { id := 2, ty := .scalar .i64 }]
+      body := .jp 9 [{ id := 10, ty := .obj }]
+        (.letOp 11 (.scalar .i64) (.projScalar 0 .i64) [10] (.rcDec 10 1 (.ret 11)))
+        (mkTwoArm (.alloc 6 0 [] [(1, .i64)] (.jmp 9 [6])) (.alloc 7 0 [] [(2, .i64)] (.jmp 9 [7]))) }] }
+
+private def threeFieldMod : Module :=
+  { moduleName := "Join3", decls := [{
+      name := "triple3", retTy := .scalar .i64
+      params := [{ id := 0, ty := .scalar .i8 }, { id := 1, ty := .scalar .i64 },
+                 { id := 2, ty := .scalar .i64 }, { id := 3, ty := .scalar .i32 }]
+      body := .jp 9 [{ id := 10, ty := .obj }]
+        (.letOp 11 (.scalar .i64) (.projScalar 0 .i64) [10]
+          (.letOp 12 (.scalar .i64) (.projScalar 8 .i64) [10]
+            (.letOp 13 (.scalar .i32) (.projScalar 16 .i32) [10]
+              (.rcDec 10 1 (.letOp 14 (.scalar .i64) (.add .i64) [11, 12] (.ret 14))))))
+        (mkTwoArm
+          (.alloc 6 0 [] [(1, .i64), (2, .i64), (3, .i32)] (.jmp 9 [6]))
+          (.alloc 7 0 [] [(2, .i64), (1, .i64), (3, .i32)] (.jmp 9 [7]))) }] }
+
+-- Misaligned 3-field layout (`i32` at 0, then `i64` at byte offset 4: `4 % 8 != 0`) must be rejected.
+private def misalignedThreeFieldMod : Module :=
+  { moduleName := "Join3Misaligned", decls := [{
+      name := "bad3", retTy := .scalar .i64
+      params := [{ id := 0, ty := .scalar .i8 }, { id := 1, ty := .scalar .i32 },
+                 { id := 2, ty := .scalar .i64 }, { id := 3, ty := .scalar .i32 }]
+      body := .jp 9 [{ id := 10, ty := .obj }]
+        (.letOp 11 (.scalar .i64) (.projScalar 4 .i64) [10] (.rcDec 10 1 (.ret 11)))
+        (mkTwoArm
+          (.alloc 6 0 [] [(1, .i32), (2, .i64), (3, .i32)] (.jmp 9 [6]))
+          (.alloc 7 0 [] [(3, .i32), (2, .i64), (1, .i32)] (.jmp 9 [7]))) }] }
+
+-- Mixed-arity regression: an unrelated 3-field allocation in the same declaration (`maxVar = 20`,
+-- `base = 21`) must NOT shift a 2-field join (`p.id = 10`) away from `[base + 20, base + 21]` = `[41, 42]`.
+private def mixedArityPairMod : Module :=
+  { moduleName := "JoinMixed23", decls := [{
+      name := "pairWithTriple", retTy := .scalar .i64
+      params := [{ id := 0, ty := .scalar .i8 }, { id := 1, ty := .scalar .i64 },
+                 { id := 2, ty := .scalar .i64 }, { id := 3, ty := .scalar .i32 }]
+      body := .alloc 20 1 [] [(1, .i64), (2, .i64), (3, .i32)]
+        (.rcDec 20 1
+          (.jp 9 [{ id := 10, ty := .obj }]
+            (.letOp 11 (.scalar .i64) (.projScalar 0 .i64) [10]
+              (.letOp 12 (.scalar .i64) (.projScalar 8 .i64) [10]
+                (.rcDec 10 1 (.letOp 13 (.scalar .i64) (.add .i64) [11, 12] (.ret 13)))))
+            (mkTwoArm
+              (.alloc 6 0 [] [(1, .i64), (2, .i64)] (.jmp 9 [6]))
+              (.alloc 7 0 [] [(2, .i64), (1, .i64)] (.jmp 9 [7]))))) }] }
+
+private def jpParamIds : Code → List VarId
+  | .alloc _ _ _ _ k | .rcDec _ _ k => jpParamIds k
+  | .jp _ ps _ _ => ps.map Param.id
+  | _ => []
+
+#guard ScalarJoinArgs.maxScalarArity (ScalarJoinArgs.runModule oneFieldMod).decls.head!.body == 0
+#guard ScalarJoinArgs.maxScalarArity (ScalarJoinArgs.runModule threeFieldMod).decls.head!.body == 0
+#guard (ScalarJoinArgs.runModule misalignedThreeFieldMod).decls == misalignedThreeFieldMod.decls
+#guard jpParamIds (ScalarJoinArgs.factorModule mixedArityPairMod).decls.head!.body == [41, 42]
+
 end LeanNative.Tests.Wave2B
