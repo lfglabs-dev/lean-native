@@ -339,9 +339,10 @@ def withinBudget (c budget : Counts) : Bool :=
 def reachableBudget : Counts :=
   { alloc := 26, inc := 26, dec := 59, inplace := 27, box := 15, closure := 2, apply := 3 }
 
-/-- The same sites after `small-loop`: at most twice as many, and a `box` for each loop natural. -/
+/-- The same sites after `small-loop`: at most twice as many, and a `box` for each loop natural
+    and for each literal, difference and sum that the loop has as a word. -/
 def loopCounts : Counts :=
-  { alloc := 34, reuse := 1, inc := 34, dec := 90, shared := 3, inplace := 39, box := 30, closure := 4,
+  { alloc := 34, reuse := 1, inc := 34, dec := 90, shared := 3, inplace := 39, box := 42, closure := 4,
     apply := 3 }
 
 def flagBudget : Counts := { alloc := 0, dec := 2, inplace := 0, box := 0 }
