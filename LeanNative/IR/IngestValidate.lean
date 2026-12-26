@@ -428,9 +428,10 @@ def shimSymbolCollision? (env : Environment) (decls : List (Decl .impure)) : Opt
     ((exportOf env n).toList ++ (getExternNameFor env `c n).toList).find? (·.startsWith "lean_native_rt_")
       |>.map fun sym => (sym, n)
 
-/-- `(sym, decl)` when the local `decl` exports a symbol that `libleanshared`, linked into every
-    binary, already defines. The dynamic link would let `decl` replace that function. A toolchain
-    module's own declarations are exempt: under `--from-olean` the symbol is theirs. -/
+/-- `(sym, decl)` when the local `decl` exports a symbol that the linked Lean runtime already defines:
+    `libleanshared`, `libLake_shared`, or a file of the static link (`staticLinkInputs`), the C library
+    included. The program would run `decl` in place of that function. A toolchain module's own declarations are exempt: under `--from-olean`
+    the symbol is theirs. -/
 def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     IO (Option (String × Name)) := do
   let exported ← names.filterMapM fun n => do
@@ -440,14 +441,26 @@ def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     return some (sym, n)
   if exported.isEmpty then return none
   let osx := System.Platform.isOSX
-  let lib := (← findSysroot) / "lib" / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
-  let flags := if osx then #["-gU"] else #["-D", "--defined-only"]
-  let out ← IO.Process.output { cmd := "nm", args := flags.push lib.toString }
-  unless out.exitCode == 0 && !out.stdout.isEmpty do
-    throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {lib}: {out.stderr}"
+  let sysroot ← resolveLeanSysroot
+  let lib := sysroot / "lib" / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
+  let lake := sysroot / "lib" / "lean" / "libLake_shared.so"
+  let shared := #[(lib, true)] ++ (if !osx && (← present lake) then #[(lake, true)] else #[])
+  let inputs ← match ← staticLeanc? sysroot with
+    | some leanc => staticLinkInputs leanc
+    | none => pure #[]
+  let tables ← (shared ++ inputs).mapM fun (a, dynamic) => do
+    let flags := if osx then #["-gU"] else #[if dynamic then "-D" else "-g", "--defined-only"]
+    let o ← IO.Process.output { cmd := "nm", args := flags.push a.toString }
+    -- Some members and start-up objects define nothing; any other complaint means a part was not read.
+    let complaints := (o.stderr.splitOn "\n").filter fun l => !l.isEmpty && !l.endsWith ": no symbols"
+    unless o.exitCode == 0 && complaints.isEmpty && ((!dynamic && a.extension != some "a") || !o.stdout.isEmpty) do
+      throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {a}: {o.stderr}"
+    return o.stdout
   let wanted : Std.HashMap String (String × Name) :=
     exported.foldl (fun m (s, n) => m.insert (if osx then "_" ++ s else s) (s, n)) {}
-  return (out.stdout.splitOn "\n").findSome? fun line => wanted[(line.splitOn " ").getLast!]?
+  -- A shared library's table gives a version after the name: `read@@GLIBC_2.2.5`.
+  return tables.findSome? fun table =>
+    (table.splitOn "\n").findSome? fun line => wanted[((line.splitOn " ").getLast!.splitOn "@").head!]?
 
 /-- Declarations that call a local declaration which has compiled code and an `extern` entry that is C
     text: `EmitC` prints the text in place of the call, and native code would call the compiled code. -/
