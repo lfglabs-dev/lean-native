@@ -201,6 +201,7 @@ import LeanNative.Proofs.Par.Adler
 import LeanNative.Proofs.Par.MarkFold
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Transform.Replace.Decode
+import LeanNative.Transform.SafeLoops
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -1222,6 +1223,14 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Wave1Mutation.unguardedCtorSet_not_contract
   , ``LeanNative.Proofs.Wave1Mutation.unguardedCtorSet_corrupts_root
   , ``LeanNative.Transform.optimizeModuleCore_eq
+  , ``LeanNative.SafeLoops.range_eq
+  , ``LeanNative.SafeLoops.arr_eq
+  , ``LeanNative.SafeLoops.arrFoldlM_eq
+  , ``LeanNative.SafeLoops.foldArray_eq
+  , ``LeanNative.SafeLoops.bytes_eq
+  , ``LeanNative.SafeLoops.bytesFoldlM_eq
+  , ``LeanNative.SafeLoops.foldBytes_eq
+  , ``LeanNative.SafeLoops.natFold_eq
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.externShimSym_byteArray_array_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteArrayData_not_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteUget_extCall_iff
