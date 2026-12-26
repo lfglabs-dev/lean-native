@@ -41,6 +41,7 @@ def Rhs.map (ρ : R → Q) : Rhs R → Rhs Q
   | .pop a => .pop (a.map ρ)
   | .load w b o => .load w (ρ b) (o.map ρ)
   | .lane k i a => .lane k i (ρ a)
+  | .count k a => .count k (ρ a)
 
 def VRhs.map (ρ : R → Q) : VRhs R → VRhs Q
   | .mov a => .mov (ρ a)
@@ -71,7 +72,7 @@ def Rhs.uses : Rhs R → Live R
   | .cset c => c.uses
   | .csel c t e => c.uses ++ (t.uses ++ e.uses)
   | .load _ b o => (false, b) :: o.uses
-  | .lane _ _ a => [(true, a)]
+  | .lane _ _ a | .count _ a => [(true, a)]
 
 def VRhs.uses : VRhs R → Live R
   | .mov a | .shift _ _ a _ => [(true, a)]

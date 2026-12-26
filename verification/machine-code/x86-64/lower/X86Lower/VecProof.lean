@@ -229,4 +229,40 @@ theorem lane_do {i : Nat} (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = t
     refine ⟨⟨fun g m => ?_, fun v m => get_other s (by simpa using m) _, rfl, rfl⟩, upd_get (f := s.flags)⟩
     exact (upd_keep (s := s) (f := s.flags) rfl).gpr g (by simp at m; simpa using m.1)
 
+/-- The one bits of a word that has them only below `n`. -/
+theorem ones_below {n : Nat} {x : BitVec 64} {p : Nat → Bool} (hn : n ≤ 64)
+    (h : ∀ i, x.getLsbD i = (decide (i < n) && p i)) : LeanNative.Loop.ones x = (List.range n).countP p := by
+  have h0 : List.range 64 = List.range n ++ (List.range (64 - n)).map (n + ·) := by
+    rw [← List.range_add]; exact congrArg _ (by omega)
+  rw [LeanNative.Loop.ones, h0, List.countP_append, List.countP_map]
+  have h1 : (List.range n).countP x.getLsbD = (List.range n).countP p :=
+    List.countP_congr fun i hi => by rw [h, decide_eq_true (List.mem_range.1 hi), Bool.true_and]
+  have h2 : (List.range (64 - n)).countP (x.getLsbD ∘ (n + ·)) = 0 :=
+    List.countP_eq_zero.2 fun i _ => by simp [h, show ¬n + i < n by omega]
+  rw [h1, h2, Nat.add_zero]
+
+theorem count_do (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = true) (hs : Sim C t s) :
+    Do C (maskCount L k d a) s fun u => Keep (may d) [T] s u ∧ rg u d =
+      BitVec.ofNat 64 ((List.range (L.bits / k)).countP fun i => Mach.laneAt k (t.v a) i != 0) := by
+  have hk := okK_or hk
+  simp only [okV, decide_eq_true_eq] at ha
+  have ⟨_, _, small⟩ := len_lanes (L := L) hk
+  refine Do.cons (fun g => vcmp_all hk avx g) ?_
+  rintro _ ⟨m, rfl, hm⟩
+  refine Do.cons (fun g => kmov_ex avx g) ?_
+  rintro _ rfl
+  refine Do.one fun g => (popcnt_wr.ex g).mono fun u ⟨ku, hu, _⟩ => ⟨?_, hu.trans ?_⟩
+  · refine ⟨fun g m => ?_, fun v _ => ku.vec v (by simp), ku.df, ku.mem⟩
+    simp only [may, List.mem_cons, List.not_mem_nil, or_false, not_or] at m
+    exact (ku.gpr g (by simp [m])).trans (upd_keep (s := s) (f := s.flags) rfl |>.gpr g (by simp [m]))
+  · rw [ones_eq]
+    refine congrArg _ (ones_below (by omega) fun i => ?_)
+    rw [show ∀ x, (({ s with mask := m } : St).set .rcx x).gpr.get .rcx = x from fun x => upd_get (f := s.flags)]
+    simp only [BitVec.getLsbD_setWidth, hm, hs.v a ha]
+    by_cases hi : i < L.bits / k
+    · simp only [hi, show i < 16 by omega, show i < 64 by omega, decide_true, Bool.true_and]
+      show (_ &&& _ != 0#k) = _
+      rw [BitVec.and_self]; rfl
+    · simp only [hi, decide_false, Bool.false_and, Bool.and_false]
+
 end X86Lower
