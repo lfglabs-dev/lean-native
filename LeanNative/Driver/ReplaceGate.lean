@@ -4,15 +4,20 @@ import Lean.Compiler.ImplementedByAttr
 import Lean.Compiler.InitAttr
 import Lean.Compiler.ExportAttr
 import Lean.Compiler.ExternAttr
+import LeanNative.Driver.BuildExe
+import LeanNative.Driver.ParRecognise
 import LeanNative.Transform.Replace.Decode
+import LeanNative.Transform.Replace.Install
 
 /-! # The replacement gate
 
-Used by `kernel-install` (`LeanNative/Driver/KernelRoute.lean`).
-It accepts the theorem that replaces a function by a kernel. Contract: `CONTRACT.md` of the gate with its amendments A1
-to A8. The order of the checks is the order of the sections below; the first defect in that order is reported.
-Trusted with it: `Decode.lean`, the Lean kernel and runtime, `/usr/bin/sha256sum`, the manifest (`KernelBase`), and that
-nobody else writes in the gate's private directory (A3.1). -/
+The checks that the replacement of a function `f` by a kernel relies on. TRUSTED.md, "Replacement gate", states them.
+1. `accept`: the theorem `f = K.denote k` holds for the function in a hashed `.olean`. Contract: `CONTRACT.md` of the gate
+   with its amendments A1 to A8. The order of the checks is the order of the sections; the first defect in that order is
+   reported. Trusted with it: `Decode.lean`, the Lean kernel and runtime, `/usr/bin/sha256sum`, the manifest
+   (`KernelBase`), and that nobody else writes in the gate's private directory (A3.1).
+2. The last section, about the program that is built: `loudCall?` and `followsStock` run in `build-exe`
+   (`KernelOffer.lean`), `programRefusal`, `closedRefusal` and `textRefusal` in `kernel-install` (`KernelRoute.lean`). -/
 
 namespace LeanNative.Replace.Gate
 
@@ -809,5 +814,176 @@ unsafe def acceptUnsafe (a : Args) (dir : System.FilePath) : IO (Except String A
 /-- Runs the gate on the files `a` names, with private copies in `dir`. An exception is no acceptance either. -/
 @[implemented_by acceptUnsafe]
 opaque accept (a : Args) (dir : System.FilePath) : IO (Except String Accepted)
+
+/-! ## The program around the function
+
+The gate's answer is about `f` in a hashed file. These checks are about the program that `build-exe` hands over, and what
+becomes of it. `build-exe` runs the first two, `kernel-install` the others, in this order. -/
+
+section
+open LeanNative.IR
+
+/-- What the compiled code may call. Definitional equality does not see the effect of a function such as `dbgTrace`,
+    whose definition is its value and whose code prints, so the calls are looked at. -/
+def quiet (n : Name) : Bool :=
+  [``UInt64.add, ``UInt64.sub, ``UInt64.mul, ``UInt64.div, ``UInt64.mod, ``UInt64.land, ``UInt64.lor, ``UInt64.xor,
+    ``UInt64.decEq, ``UInt64.decLt, ``UInt64.decLe, ``UInt64.shiftLeft, ``UInt64.shiftRight, ``UInt64.ofNat, ``UInt64.toNat,
+    ``Nat.decEq, ``Nat.decLt, ``Nat.add, ``Nat.sub].contains n
+
+/-- A function that the code of `n` reaches and that is not known to be without effect. -/
+def loudCall? (n : Name) : CoreM (Option Name) := do
+  let calls ← try Driver.BuildExe.reachedCalls n catch _ => pure #[.anonymous]
+  return calls.find? (!quiet ·)
+
+/-- Those of the symbols `fs` whose code in the program is what the toolchain alone makes of the definition. -/
+def followsStock (fs : List String) : CoreM (List String) := do
+  let cands ← Driver.BuildExe.stockCandidates "" (fun f _ => fs.contains f) (ThreadRules.addFresh (← getEnv))
+  return fs.filter fun f => cands.any (·.1 == f)
+
+/-- The C names that stand for `fn` and for nothing else. `callsOnly` and `install` look at the module itself. Symbols of
+    declarations start with `l_`; no function of the runtime or of the thread pool does (`Tests/KernelRouteTests`). -/
+def nameRefusal (a : Accepted) (fn : Name) (f : String) (m : LNIR0.Module) : Option String :=
+  if !f.startsWith "l_" || fn == `main || fn.components.any (·.toString.startsWith "_") then some "name: reserved"
+  else if a.names.any fun n => n != fn && LCNFIngest.mangleDeclName "" n == f then some "name: two constants with this symbol"
+  else if !a.patterns.isEmpty then some "name: an extern with a C pattern"
+  else if a.cNames.any fun (c, n) => n == fn || c == f || m.decls.any (·.name == c) then
+    some "name: an export or extern has the symbol of a declaration"
+  else none
+
+/-- The program before the replacement: `f` is a function with parameters (stock's code of a constant is a variable that
+    the initializer fills), defined once in the module and once in stock's C text, and only called. -/
+def programRefusal (a : Accepted) (fn : Name) (f : String) (m : LNIR0.Module) (fallbacks : List String) (stockC : String) :
+    Option String :=
+  if a.k.params.isEmpty then some "install: no parameter"
+  else if let some why := nameRefusal a fn f m then some why
+  else if (m.decls.filter (·.name == f)).length != 1 || fallbacks.contains f then some "install: not one declaration"
+  else if ((stockC.splitOn "\n").filterMap Driver.BuildExe.extractExportedDefSym?).count f != 1 then
+    some "install: not one definition in C"
+  else if !callsOnly f m then some "install: the address is taken"
+  else none
+
+/-! ### Types
+
+`assembleModule` compares LLVM types, where `usize` and `i64` are the same, and the semantics binds a value as it is. So
+the declared types are checked here for every binding and every use that hands a value on. `ts` has the variables in scope,
+the last bound first, `js` the join points. `Proofs/Replace/CallersProof` has what this gives. -/
+
+abbrev Types := List (VarId × LNIRType)
+abbrev Joins := List (JoinPointId × List LNIRType)
+
+/-- The type of a result of an operation. The operands decide it only for a copy. -/
+def primTy? : LNIR0.PrimOp → List (Option LNIRType) → Option LNIRType
+  | .copy, [t] => t
+  | .add s, _ | .sub s, _ | .mul s, _ | .udiv s, _ | .urem s, _ | .sdiv s, _ | .srem s, _ | .band s, _ | .bor s, _
+  | .bxor s, _ | .shl s, _ | .lshr s, _ | .ashr s, _ | .not s, _ | .neg s, _ | .zext _ s, _ | .sext _ s, _ | .trunc _ s, _
+  | .select s, _ | .unbox s, _ | .projScalar _ s, _ => some (.scalar s)
+  | .eq _, _ | .ne _, _ | .ult _, _ | .ule _, _ | .slt _, _ | .sle _, _ => some (.scalar .i1)
+  | .ctorTag, _ => some (.scalar .i32)
+  | .isShared, _ => some (.scalar .i8)
+  | .box _, _ | .projObj _, _ | .fnAddr _, _ => some .obj
+  | .copy, _ => none
+
+def litTy : LNIR0.Lit → LNIRType
+  | .word s _ => .scalar s
+  | .imm _ => .obj
+  | .unit => .unit
+
+/-- What a function takes and returns. -/
+abbrev Signature := List LNIRType × LNIRType
+
+/-- Of a function of the runtime. LLVM's `i64` stands for two types, so the functions that have one are listed. -/
+def runtimeSig? (g : String) : Option Signature := do
+  let abi ← Backend.RuntimeAbi.lookupRuntimeShim? g
+  let g := g.drop "lean_native_rt_".length |>.toString
+  let ty? : Backend.LLVMAst.LLVMType → Option LNIRType
+    | .void => some .unit
+    | .ptr _ => some .obj
+    | .int .i8 => some (.scalar .i8)
+    | .int .i16 => some (.scalar .i16)
+    | .int .i32 => some (.scalar .i32)
+    | .int .i64 =>
+      if ["box", "unbox", "box_uint64", "unbox_uint64", "ctor_get_uint64", "ctor_set_uint64", "uint64_of_nat", "uint64_to_nat",
+          "int64_of_int", "string_hash", "uint64_mix_hash"].contains g then some (.scalar .i64)
+      else if ["box_usize", "unbox_usize", "ctor_set_usize", "array_size", "sarray_size", "array_uget", "array_uget_borrowed",
+          "array_uset", "byte_array_uget", "byte_array_uset", "usize_of_nat", "usize_to_nat", "uint32_to_usize"].contains g then
+        some (.scalar .usize)
+      else none
+    | _ => none
+  return (← abi.paramTys.mapM ty?, ← ty? abi.retTy)
+
+/-- Of a function that is no declaration of the module. -/
+def outsideSig? (m : LNIR0.Module) (g : String) : Option Signature :=
+  if g.startsWith "lean_native_rt_" then runtimeSig? g else (m.externSigs.find? (·.1 == g)).map (·.2)
+
+/-- A call passes exactly the declared types and binds the declared result. A function without a known signature is refused. -/
+def callFits (m : LNIR0.Module) (g : String) (args : List (Option LNIRType)) (ty : LNIRType) : Bool :=
+  match m.decls.find? (·.name == g) with
+  | some d => args == d.params.map (some ·.ty) && ty == d.retTy
+  | none => (outsideSig? m g).any fun s => args == s.1.map some && ty == s.2
+
+/-- More variables, bound from the first to the last. -/
+def bound (ts : Types) (new : Types) : Types := new.reverse ++ ts
+
+def paramTys (ps : List LNIR0.Param) : Types := ps.map fun p => (p.id, p.ty)
+
+mutual
+
+/-- Every value in the code of a function with result `ret` has the type declared for it. -/
+def wordCalls (m : LNIR0.Module) (ret : LNIRType) (js : Joins) (ts : Types) : LNIR0.Code → Bool
+  | .letLit x ty l c => ty == litTy l && wordCalls m ret js ((x, ty) :: ts) c
+  | .letOp x ty op xs c => primTy? op (xs.map (List.lookup · ts)) == some ty && wordCalls m ret js ((x, ty) :: ts) c
+  | .alloc x _ _ _ c | .reuse x _ _ _ _ c => wordCalls m ret js ((x, .obj) :: ts) c
+  | .rcInc _ _ c | .rcDec _ _ c => wordCalls m ret js ts c
+  | .call x ty g xs c => callFits m g (xs.map (List.lookup · ts)) ty && wordCalls m ret js ((x, ty) :: ts) c
+  | .cases _ alts none => wordCallsAlts m ret js ts alts
+  | .cases _ alts (some c) => wordCallsAlts m ret js ts alts && wordCalls m ret js ts c
+  | .jp j ps b c =>
+    let js := (j, ps.map (·.ty)) :: js.filter (·.1 != j)
+    wordCalls m ret js (bound ts (paramTys ps)) b && wordCalls m ret js ts c
+  | .jmp j xs => (js.find? (·.1 == j)).any fun e => xs.map (List.lookup · ts) == e.2.map some
+  | .guard _ a b => wordCalls m ret js ts a && wordCalls m ret js ts b
+  | .ret x => ts.lookup x == some ret
+  | .unreachable => true
+
+def wordCallsAlts (m : LNIR0.Module) (ret : LNIRType) (js : Joins) (ts : Types) : List (LNIR0.Alt LNIR0.Code) → Bool
+  | [] => true
+  | .ctorAlt _ os ss c :: rest =>
+    wordCalls m ret js (bound (bound ts (os.map (·, .obj))) (ss.map fun (x, s) => (x, .scalar s))) c &&
+      wordCallsAlts m ret js ts rest
+  | .litAlt _ c :: rest => wordCalls m ret js ts c && wordCallsAlts m ret js ts rest
+
+end
+
+/-- `f` takes one `i64` for each parameter of `k` and returns one, and all declarations keep to the declared types. -/
+def callsWithWords (f : String) (k : K) (m : LNIR0.Module) : Bool :=
+  (m.decls.find? (·.name == f)).any (fun d => d.params.map (·.ty) == List.replicate k.params.length i64 && d.retTy == i64) &&
+    m.decls.all fun d => wordCalls m d.retTy [] (bound [] (paramTys d.params)) d.body
+
+/-- The program after the replacement and the passes that follow it. -/
+def closedRefusal (f : String) (k : K) (closed : LNIR0.Module) : Option String :=
+  match closed.decls.filter (·.name == f) with
+  | [d] =>
+    let want := lower f k
+    if !d.exactEq want then some "install: not the kernel"
+    else if !callsOnly f closed then some "install: the address is taken"
+    else if !callsWithWords f k closed then some "install: a value without its declared type"
+    else none
+  | _ => some "install: not in the native module"
+
+/-- Every use of the symbol in LLVM text is as the name of a definition or the callee of a call. -/
+def onlyCalled (f text : String) : Bool :=
+  (text.splitOn s!"@{f}").drop 1 |>.all fun rest =>
+    match rest.toList.head? with
+    | some c => c == '(' || c.isAlphanum || c == '_' || c == '.' || c == '$'
+    | none => false
+
+/-- The text for LLVM is the one just made of `closed`, not only one the cache holds, and takes no address of `f`. -/
+def textRefusal (f : String) (closed : LNIR0.Module) (arch : TargetArch) (text : String) : Option String :=
+  let fresh := (Backend.LLVMLower.assembleModule closed arch).bind (Backend.ExtAttrs.verifyAnnotatedExtAttrs? arch)
+  if fresh.map Backend.LLVMAst.PP.ppModule != some text then some "llvm: the cache holds something else"
+  else if !onlyCalled f text then some "llvm: the address is taken"
+  else none
+
+end
 
 end LeanNative.Replace.Gate

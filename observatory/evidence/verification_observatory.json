@@ -836,9 +836,11 @@
       "RV32Xor.xor_failure": 1,
       "Replace.decode_encode": 1,
       "Replace.encode_decode": 1,
+      "Replace.every_call_words": 1,
       "Replace.install_ok": 1,
       "Replace.install_some": 1,
       "Replace.install_source": 1,
+      "Replace.installed_program": 1,
       "Replace.lower_ok": 1,
       "Replace.sample_refused": 1,
       "Replace.sample_run": 1,
@@ -938,8 +940,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2478,
-    "pure_kernel_theorem_unique": 2478,
+    "pure_kernel_theorem_entries": 2480,
+    "pure_kernel_theorem_unique": 2480,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -959,7 +961,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "a2e4d49f366edac5894909a7afa2152c05cc0a07ddd12d242da326e66a1ffe45",
+  "continuity_tree_sha256": "3c8f0905a5d09937fa831452800200ba151bb15cc9610d7bf4ca3823f129bde6",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1927,7 +1929,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "14faaa880b513e40a1d72a795b629c34e2123fd09fa94b35b03ec2ea831e8d49",
+  "evidence_tree_sha256": "f4c1852ff1830ca370a8daf0a27abc39db7dd74b892500dfcfb5247fb8081183",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2131,7 +2133,7 @@
       }
     ]
   },
-  "git_revision": "f17dfa80c4b127e8ccc5721daa8011d4ee8469e5",
+  "git_revision": "073635129c7204e950014cce6f1d59bfc9e77e96",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3134,7 +3136,7 @@
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
-        "lines": 813,
+        "lines": 989,
         "path": "LeanNative/Driver/ReplaceGate.lean"
       }
     ],
@@ -3146,7 +3148,7 @@
     "trusted_subsections": [
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
-      "Nullary constant reads and project FFI calls",
+      "Constant reads, project FFI calls, toolchain modules and their second compile",
       "Replacement gate"
     ]
   }

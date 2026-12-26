@@ -1,6 +1,7 @@
 # Attack suite of the replacement gate
 
-800 rows against `LeanNative/Driver/ReplaceGate.lean`. Each row is a set of files that the gate must refuse with one
+800 rows against `Gate.accept` in `LeanNative/Driver/ReplaceGate.lean`; the checks of the program around the function are in
+`Tests/KernelRouteTests.lean` and `verification/first-kernel/check.py`. Each row is a set of files that the gate must refuse with one
 given code, or must accept. `expected.tsv` holds the codes, `EVIDENCE.md` says what each row is.
 
     lake build && (cd verification/replace-gate && lake build)
