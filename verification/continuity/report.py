@@ -498,6 +498,7 @@ NOT_TRUSTED_FILES = (
     'benchmarks/G10Pool.lean',
     'benchmarks/G10EqWork.lean',
     'benchmarks/g10_progressive.c',
+    'benchmarks/ordinary/programs.c',
     'runtime/lean_native_par_rt.c',
 )
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
