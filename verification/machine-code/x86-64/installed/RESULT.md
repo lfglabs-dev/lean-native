@@ -20,14 +20,19 @@ The checker accepts both, and the theorems cover both. The byte in memory decide
 "No physical byte at two addresses" was a hypothesis about all addresses and is false on Linux. `compile_correct`, `compile_total` and the fast
 ones now ask only (`Clear`, `once`): the buffer has no byte twice, and a store into it does not reach an input, the return address or the
 code. Here the part about the code is not a hypothesis: it follows from `Installed.alone` of `check_sound`. For `call` the pushed return address must not
-hit an input either (`Unpushed`). All other aliases are allowed. `Before.of_apart` gives the old form.
+hit an input either (`Unpushed`), and the kernel's own bytes must not be mapped writable (`Agree`, below). All other aliases are allowed. `Before.of_apart` gives the old form.
 ## Still assumed about the operating system
 1. `Image.Loaded` describes the Linux loader.
 2. `Agree`, only at the addresses of the kernel and the branch: they are below 2^47 - 4096; the page table maps them for execution and the bytes of
-   `m` are still there; nobody writes or remaps them during the call. For all pages: none is writable that is not so in `m`, and two
-   addresses with one physical byte have one in `m` too (nobody maps the program file again, shared and writable).
+   `m` are still there; nobody writes or remaps them during the call. For all pages: none is writable that is not so in `m`, and a
+   writable address with the physical byte of an executable one has it in `m` too (nobody maps the program file again, shared and writable;
+   a second mapping that only reads is allowed).
 3. Buffer, inputs and stack are mapped with the usual permissions, and no other thread or device changes them during the call.
 4. The AVX-512 state is switched on, if the code uses vectors. There is no CPU test in the code: the needed features are a hypothesis.
+
+For `call_total` and `callFast_total` also, as in `compile_total`: the model has no other thread (`Alone`), and the calling task meets the
+upstream model's `Plain`: among other things it is the only task and runs as root, with no registered rseq area and no signal handlers. A process
+started by glibc registers rseq, so these two do not speak of it as it is; `call_correct` and `callFast_correct` have no such condition.
 
 Assumed about the caller: `Ready`, that is, its compiler put the arguments where System V wants them. The CPU model is trusted.
 ## The hypotheses can be met (`Installed/Witness.lean`)
@@ -46,6 +51,7 @@ the `_total` theorems; their extra hypotheses are those of `compileFast_correct`
 | the same, `test/tamper.py`: each kernel byte with 3 changes, each branch byte with all 255 | 14808 programs, 0 accepted, 0 wrong messages |
 The counts of `test/link.sh` with running programs, `leanchecker` and `audit-spec` are from the merge with `image` at 1860ea2f. With main at da43e7cd
 (the final `image`) the build, the axioms, `leanchecker` and `test/tamper.py` were repeated with the same results; the programs were not run there (no AVX-512).
+The same was done once more after `Agree.phys` was weakened and the strict-aliasing error in `test/main.c` was repaired.
 
 ## What this uses of `image` (as on main da43e7cd, code unchanged)
 - In statements: `check`, `Report` (`view`, `addr`, `sites`), `View.machine`, `Machine.x86_64`, `Loaded`, `Memory` (`byte`, `w`, `x`, `phys`), `Installed`,

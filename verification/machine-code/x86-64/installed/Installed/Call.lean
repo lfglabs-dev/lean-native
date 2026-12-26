@@ -22,7 +22,7 @@ open LeanNative.Loop hiding St
 
 /-- What is assumed of the operating system besides `Image.Loaded`: `m`, the memory that the loader made, is what the page
 table `v` and the physical memory `mem` give at the time of the call. `used` are the addresses of the kernel and the
-branch. Any page may be mapped at other addresses too. -/
+branch. Any page may be mapped at other addresses too; only the code of the file must not be mapped writable. -/
 structure Agree (used : Nat → Prop) (m : Image.Memory) (fp : Footprint) (v : View) (mem : Contents) : Prop where
   /-- Linux maps no user page at 2^47 - 4096 or higher. -/
   low : ∀ a, used a → a < 2 ^ 47 - 4096
@@ -32,8 +32,9 @@ structure Agree (used : Nat → Prop) (m : Image.Memory) (fp : Footprint) (v : V
     ∃ c, v.kernel.space.lookup .execute a = some c ∧ mem.get c = (m.byte a).toBitVec ∧ fp.code c
   /-- No page is writable that is not so in `m`. -/
   write : ∀ a c, v.kernel.space.lookup .write a = some c → m.w a = true
-  /-- Two addresses with the same physical byte have the same one in `m`. -/
-  phys : ∀ kind kind' a a' c, v.kernel.space.lookup kind a = some c → v.kernel.space.lookup kind' a' = some c →
+  /-- A writable address that shows the physical byte of an executable one does so in `m` too: nobody has mapped the program
+  file again, shared and writable. Further mappings that only read are allowed. -/
+  phys : ∀ a a' c, v.kernel.space.lookup .write a = some c → v.kernel.space.lookup .execute a' = some c →
     m.phys a = m.phys a'
 
 /-- The addresses of `size` bytes of code at `base` and of the branch at `site`. -/
@@ -62,7 +63,7 @@ theorem text_of_installed (h : Image.Installed .x86_64 code m base sites) (hm : 
 theorem never_written (h : Image.Installed .x86_64 code m base sites) (hm : Agree used m fp v mem) {i a : Nat} {c : PAddr}
     (hi : i < code.size) (w : v.kernel.space.lookup .write a = some c) :
     v.kernel.space.lookup .execute (base + i) ≠ some c := fun x => by
-  have e := h.alone i hi a (hm.phys _ _ _ _ _ w x)
+  have e := h.alone i hi a (hm.phys _ _ _ w x)
   subst e
   exact absurd (hm.write _ _ w) (by simp [(h.perms i hi).2.1])
 

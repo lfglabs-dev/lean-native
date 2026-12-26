@@ -208,7 +208,7 @@ theorem agree {site : Nat} (hs : site ∈ report.sites) :
     have e : site = 4276 ∨ site = 4286 := by simpa [report] using hs
     simp only [Used, report] at h
     omega
-  refine ⟨fun a h => by have := used a h; omega, fun a h _ _ => ?_, fun a c h => ?_, fun _ _ a a' c h h' => ?_⟩
+  refine ⟨fun a h => by have := used a h; omega, fun a h _ _ => ?_, fun a c h => ?_, fun a a' c h h' => ?_⟩
   · have e := used a h
     have p : place a = a := ite_eq_right (by omega)
     refine ⟨a, lookup_eq.2 ⟨e, p.symm⟩, ?_, e⟩

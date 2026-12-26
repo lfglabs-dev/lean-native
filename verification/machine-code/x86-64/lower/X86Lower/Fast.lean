@@ -56,7 +56,7 @@ theorem widenStore_correct (h : compile (widenStore l n k) = some bytes) (hb : k
     exact ⟨q.rip, q.rsp, e ▸ q.result, q.memory, q.saved, q.df, q.upper⟩
   · exact fun h hs _ _ => compile_correct h hb hs
 
-/-- `widenStore` if it finds a loop that stores, else `widen`. -/
+/-- `widenStore`, which widens loops that store and loops that add up, if it makes vectors at all; else `widen`. -/
 def vectors (l n : Nat) (k : K) : K := if .avx512f ∈ features (widenStore l n k) then widenStore l n k else widen l n k
 
 theorem vectors_correct (h : compile (vectors l n k) = some bytes) (hb : k.inBounds xs = true)
