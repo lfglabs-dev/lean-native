@@ -108,12 +108,16 @@ def shape (op : Mix) (t : Term 64 .word) : Shape :=
   let (steps, outer) := if op.twice && outer != .x then (steps ++ [outer], .x) else (steps, outer)
   { e := 3, steps, outer, late, cs := constants [] (steps ++ [outer]) }
 
-/-- The plan for `total g i` or `joined op g i` on elements of `n` bits, if the kernel compiles: with vectors, or else one word after the other. -/
+/-- The plan for `total g i` or `joined op g i` on elements of `n` bits, if the kernel compiles: with vectors, or else one word after the other
+and, for CPUs with SVE, with vectors. The second is for terms with a product: NEON has none of 64-bit lanes. -/
 def mixPlan? {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) : Option Plan :=
-  let plan way := compiles (mixPlan name n op g i way)
+  let plan way sve := compiles (mixPlan name n op g i way sve)
   let sh := shape op (gatherTerm n op g true)
-  (most sh.cs sh.e fun e cs => plan (.inl { sh with e, cs })) <|>
-    most (constants [] [foldWord (gatherTerm n op g false)]) 3 fun e cs => plan (.inr { e, cs })
+  let one := most (constants [] [foldWord (gatherTerm n op g false)]) 3
+  (most sh.cs sh.e fun e cs => plan (.inl { sh with e, cs }) none) <|>
+    ((most sh.cs sh.e fun e cs => (plan (.inr { e := 0, cs := [] }) (some { sh with e, cs })).map fun _ => { sh with e, cs }).bind fun sh =>
+      one fun e cs => plan (.inr { e, cs }) (some sh)) <|>
+    one fun e cs => plan (.inr { e, cs }) none
 
 /-! ## From what the search returns to the plan
 
@@ -157,23 +161,20 @@ theorem planOf_emit {c : Term 32 .cond} {g : Term 32 .word} {p : Plan} (h : plan
   · obtain ⟨e, cs, h⟩ := most_plan h; exact ⟨_, _, compiles_plan h⟩
 
 theorem mixPlan?_plan {n m : Nat} {name : String} {op : Mix} {g : Term m .word} {i : Nat} {p : Plan} (h : mixPlan? name n op g i = some p) :
-    ∃ way, mixPlan name n op g i way = some p := by
-  simp only [mixPlan?] at h
-  let left : Option Plan := most (shape op (gatherTerm n op g true)).cs (shape op (gatherTerm n op g true)).e fun e cs =>
-    compiles (mixPlan name n op g i (.inl { shape op (gatherTerm n op g true) with e, cs }))
-  cases r : left with
-  | some q => rw [show most _ _ _ = some q from r] at h; cases h; obtain ⟨e, cs, h⟩ := most_plan r; exact ⟨_, compiles_plan h⟩
-  | none =>
-    rw [show most _ _ _ = none from r] at h
-    replace h : most _ 3 (fun e cs => compiles (mixPlan name n op g i (.inr { e, cs }))) = some p := h
-    obtain ⟨e, cs, h⟩ := most_plan h; exact ⟨_, compiles_plan h⟩
+    ∃ way sve, mixPlan name n op g i way sve = some p := by
+  simp only [mixPlan?, Option.orElse_eq_orElse, Option.orElse_eq_or, Option.or_eq_some_iff] at h
+  rcases h with h | ⟨-, h | ⟨-, h⟩⟩
+  · obtain ⟨e, cs, h⟩ := most_plan h; exact ⟨_, _, compiles_plan h⟩
+  · obtain ⟨sh, -, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨e, cs, h⟩ := most_plan h; exact ⟨_, _, compiles_plan h⟩
+  · obtain ⟨e, cs, h⟩ := most_plan h; exact ⟨_, _, compiles_plan h⟩
 
 /-- `mixed_correct` holds for the plan of `total g i`. -/
 theorem planOf_total {n m : Nat} {g : Term m .word} {i : Nat} {p : Plan} (h : planOf (.total n g i) = some p) :
-    ∃ way, mixPlan (Spec.total n g i).text n .add g i way = some p := mixPlan?_plan h
+    ∃ way sve, mixPlan (Spec.total n g i).text n .add g i way sve = some p := mixPlan?_plan h
 
 /-- `mixed_correct` holds for the plan of `joined op g i`. -/
 theorem planOf_joined {n m : Nat} {op : Join} {g : Term m .word} {i : Nat} {p : Plan} (h : planOf (.joined n op g i) = some p) :
-    ∃ way, mixPlan (Spec.joined n op g i).text n (.join op) g i way = some p := mixPlan?_plan h
+    ∃ way sve, mixPlan (Spec.joined n op g i).text n (.join op) g i way sve = some p := mixPlan?_plan h
 
 end Entry

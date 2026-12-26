@@ -4,10 +4,12 @@ import Plans.Name
 import Rules.Boxes
 
 /-! Test cases for `../entry/test/harness.c`: the bytes of a plan, arguments, the status and the result. `cases FILE SEED COUNT KIND`, where
-KIND is `arrays` (filters and maps), `words` (sums and other folds) or `wrong` (cases that must fail), and COUNT the number of random terms.
+KIND is `arrays` (filters and maps), `words` (sums and other folds), `words-no-sve` (the same for a CPU without SVE) or `wrong` (cases that must fail), and COUNT the
+number of random terms.
 Every case is there twice: for the entry itself, with the address of the slots, and for `compileMoved`, the code that the theorems are about,
 with the address of an array object.
-Each expected result is that of the user's function in Lean. -/
+Each expected result is that of the user's function in Lean. For a fold all 64 bits of x0 are compared, also those above the user's number;
+there the version for SVE may differ from the other one, so there are two files. -/
 
 open Entry ArmLower LeanNative.Loop LeanNative.Backend.TargetIR
 
@@ -187,14 +189,15 @@ def blocks : Stmt → Bool
   | .vload .. => true
   | _ => false
 
-def hasVectors (p : Plan) : Bool := blocks p.base.body
+/-- Whether the version for this CPU, with SVE or without it, reads blocks. -/
+def hasVectors (sve : Bool) (p : Plan) : Bool := blocks ((if sve then p.sve else none).getD p.base).body
 
 /-- The number of the kernel, computed as the theorems say. -/
 def numberOf (op : Mix) (m : Nat) (g : Term m .word) (i : Nat) (vectors : Bool) (xs : Array UInt32) : Option (BitVec 64) :=
   some <| gathered op (gatherTerm 32 op g vectors).den (op.start m i) (slotted xs) xs.size
 
 /-- Seven sizes for a random body. -/
-def some8 {α β : Type} {n m : Nat} [Word α n] [Word β m] (o : File) (op : Mix) (d i : Nat) : G (Option (File × Nat × Nat)) := do
+def some8 {α β : Type} {n m : Nat} [Word α n] [Word β m] (sve : Bool) (o : File) (op : Mix) (d i : Nat) : G (Option (File × Nat × Nat)) := do
   let g : Term m .word ← randTerm d .word
   let i := i % 2 ^ m
   let some p := (match op with | .add => planOf (.total n g i) | .join op => planOf (.joined n op g i)) | return none
@@ -204,12 +207,12 @@ def some8 {α β : Type} {n m : Nat} [Word α n] [Word β m] (o : File) (op : Mi
   let mut o := o
   for k in [0, 1, 2, 3, 15, 16, 17, ← below 200] do
     let xs : Array α ← randElements k
-    let whole := gathered op (gatherTerm n op g (hasVectors p)).den (op.start m i) (slotted xs) xs.size
+    let whole := gathered op (gatherTerm n op g (hasVectors sve p)).den (op.start m i) (slotted xs) xs.size
     o ← o.addWord code whole xs (mixed op g i xs : β)
-  return some (o, code.entry.size, if hasVectors p then 1 else 0)
+  return some (o, code.entry.size, if hasVectors sve p then 1 else 0)
 
 def main (args : List String) : IO Unit := do
-  let [path, seed, count, kind] := args | throw (.userError "cases FILE SEED COUNT (arrays | words | wrong)")
+  let [path, seed, count, kind] := args | throw (.userError "cases FILE SEED COUNT (arrays | words | words-no-sve | wrong)")
   let arrays : G File := do
     let mut o : File := {}
     for (name, f) in users do
@@ -235,7 +238,7 @@ def main (args : List String) : IO Unit := do
         for mode in [0, 1] do o := o.addSlots code mode xs (emit c g xs)
     IO.println s!"random terms: {count}, {none_} without a plan, {size} bytes of code, {o.cases - before} cases"
     return o
-  let words : G File := do
+  let words (sve : Bool) : G File := do
     let mut o : File := {}
     let whole (name : String) (vectors : Bool) (xs : Array UInt32) : Option (BitVec 64) :=
       -- the number of the kernel, computed as the theorems say
@@ -251,7 +254,7 @@ def main (args : List String) : IO Unit := do
     for (name, f) in adders do
       let some p := planOf? name | IO.println s!"{name}: no plan"; continue
       let c ← codeOf p
-      let fast := hasVectors p
+      let fast := hasVectors sve p
       for n in (if name = "total_u32_u32_0_v" then sizes else sizes.filter (· < 10000)) ++ [2, 3, 4, 5, 6, 7, 8, ← below 300, ← below 5000] do
         let xs ← randWords n
         let some w := whole name fast xs | throw (.userError name)
@@ -261,7 +264,7 @@ def main (args : List String) : IO Unit := do
     for (name, f) in wideAdders do
       let some p := planOf? name | IO.println s!"{name}: no plan"; continue
       let c ← codeOf p
-      let fast := hasVectors p
+      let fast := hasVectors sve p
       for n in sizes.filter (· < 10000) ++ [2, 3, 4, 5, 6, 7, 8, ← below 300, ← below 5000] do
         let xs ← randWords n
         let some w := whole name fast xs | throw (.userError name)
@@ -277,10 +280,10 @@ def main (args : List String) : IO Unit := do
       let d ← below 4
       let i0 ← rand64
       match i % 5 with
-      | 0 => if let some (o', s, v) ← some8 o (α := UInt8) (β := UInt8) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
-      | 1 => if let some (o', s, v) ← some8 o (α := UInt16) (β := UInt32) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
-      | 2 => if let some (o', s, v) ← some8 o (α := UInt32) (β := UInt64) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
-      | _ => if let some (o', s, v) ← some8 o (α := UInt32) (β := UInt32) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
+      | 0 => if let some (o', s, v) ← some8 sve o (α := UInt8) (β := UInt8) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
+      | 1 => if let some (o', s, v) ← some8 sve o (α := UInt16) (β := UInt32) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
+      | 2 => if let some (o', s, v) ← some8 sve o (α := UInt32) (β := UInt64) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
+      | _ => if let some (o', s, v) ← some8 sve o (α := UInt32) (β := UInt32) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
     IO.println s!"random terms: {count}, {fast} with vectors, {none_} without a plan, {size} bytes of code, {o.cases - before} cases"
     return o
   -- six cases with a wrong last slot, a wrong sum or the code of another filter, then three right ones, each with one whose additions are wrong
@@ -291,7 +294,7 @@ def main (args : List String) : IO Unit := do
     let some t := planOf? "total_u32_u32_0_v" | throw (.userError "no plan")
     let ys := xs.filter (· % 3 == 0)
     let sum := xs.foldl (· + ·) 0
-    let some whole := numberOf .add 32 .x 0 (hasVectors t) xs | throw (.userError "no number")
+    let some whole := numberOf .add 32 .x 0 (hasVectors true t) xs | throw (.userError "no number")
     let o := ({} : File).addSlots (← codeOf p) 0 xs (ys.pop.push 6)
     let o ← o.addWord (← codeOf t) (whole + 1) xs (sum + 1)
     let o := o.addSlots (← codeOf q) 0 xs ys
@@ -299,7 +302,7 @@ def main (args : List String) : IO Unit := do
     let o := o.addSlots (← codeWith [(0, 16), (2, 8)] p) 0 xs ys
     return o.addSlots (← codeWith [(0, 24), (2, 0)] p) 0 xs ys
   let go ← match kind with
-    | "arrays" => pure arrays | "words" => pure words | "wrong" => pure wrong
+    | "arrays" => pure arrays | "words" => pure (words true) | "words-no-sve" => pure (words false) | "wrong" => pure wrong
     | _ => throw (.userError "no such kind")
   let (o, _) ← go.run (mkStdGen seed.toNat!)
   IO.println s!"all: {o.cases} cases, {o.run} run"
