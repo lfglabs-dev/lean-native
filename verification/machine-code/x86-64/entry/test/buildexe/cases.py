@@ -16,6 +16,7 @@ def test(p, before='', after=''):
     return before + F + f'xs.filter ({p})\n' + after + MAIN
 
 
+SUM = '@[noinline] def sum (n : UInt64) : UInt64 :=\n  (List.range n.toNat).foldl (fun a i => let x := UInt64.ofNat i; a + x * x) 0\n'
 IMAGE = 'image'
 NONE = 'no function from Array UInt32 to Array UInt32'
 # name: (source, answer about `f` or, if a dict, about each function)
@@ -77,6 +78,9 @@ CASES = {
     # symbols
     'taken': ('@[export filter_mod3] def g (x : UInt32) : UInt32 := x + 1\n' + test('fun x => x % 3 == 0').replace('f xs\n', '(f xs).push (g 2)\n'),
               'the program has the name filter_mod3'),
+    # with `--dataflow-workers`: no function for the threads, so the build is the one without the flag; and one that has such a function
+    'workers_refused': (test('fun x => x % 3 == 0'), IMAGE),
+    'workers': (test('fun x => x % 3 == 0', SUM).replace('f xs\n', '(f xs).push (sum 1000).toUInt32\n'), '--dataflow-workers'),
 }
 
 
@@ -95,7 +99,8 @@ def run(native, lean, name, tmp):
     plain = subprocess.run([lean, '--run', path], capture_output=True, text=True)
     if plain.returncode != 0:
         return f'the source is wrong: {plain.stdout}{plain.stderr}'
-    built = subprocess.run([native, 'build-exe', '--backend=hybrid', path, '-o', exe], capture_output=True, text=True)
+    flags = ['--enable-dataflow', '--dataflow-workers=4'] if name.startswith('workers') else []
+    built = subprocess.run([native, 'build-exe', '--backend=hybrid', *flags, path, '-o', exe], capture_output=True, text=True)
     if built.returncode != 0:
         return f'not built: {built.stdout}{built.stderr}'
     image = json.loads(built.stdout.strip().splitlines()[-1])['image']

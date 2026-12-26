@@ -439,18 +439,18 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
-      let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
-        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out
-      if built then return 0
-      let image ← IO.mkRef (ImageRoute.ordinary Par.flagName)
       let imageRefusal := ImageRoute.buildRefusal arch ltoMode fromOlean?.isSome
+      let image ← IO.mkRef (ImageRoute.ordinary (imageRefusal.getD "the source was not elaborated"))
       let prepare : BuildExe.Prepare := if mode == .hybrid && imageRefusal.isNone then
           ImageRoute.tryPrepare (findFlagVal rest ImageRoute.helperFlag "") image
         else fun m fallbacks stockC => pure (m, fallbacks, stockC)
+      let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
+        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out prepare
+        (ImageRoute.withField · (ImageRoute.ordinary Par.flagName))
+      if built then return 0
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
         | none =>
-          if let some why := imageRefusal then image.set (ImageRoute.ordinary why)
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true)
             (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow) (prepare := prepare)
       let (preLL?, cacheStats) ←
@@ -465,8 +465,8 @@ def runMain (args : List String) : IO UInt32 := do
       let targetDigest ← computeTargetDigest srcPath fromOlean?
       let policyDigest := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag enableDataflow
       let _ ← ArtifactCache.emitStage4Receipt targetDigest policyDigest recp cacheStats stage4Out
-      let json ← Par.sequentialJson recp.toJson outBin (parRefused.map (·.1))
-      let json := if mode == .hybrid then ImageRoute.withField json made else json
+      let json := if mode == .hybrid then ImageRoute.withField recp.toJson made else recp.toJson
+      let json ← Par.sequentialJson json outBin (parRefused.map (·.1))
       if !recPath.isEmpty then
         ArtifactCache.writeFileAtomic recPath (json ++ "\n")
       IO.println json
