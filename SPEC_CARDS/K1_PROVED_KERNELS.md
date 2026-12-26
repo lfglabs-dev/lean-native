@@ -23,12 +23,13 @@ process ingested, as in the ordinary build. `install` puts `lower f k` in after 
 | With `f = K.denote k`, which the gate accepted, that value is the source function's | `Replace.install_source` |
 | `install` refuses no module that meets its conditions | `Replace.install_some` |
 | If `callsWithWords` accepts the module, every call of `f` in a run of any of its functions passes one `.word .i64` for each parameter, the premise of `install_source` | `Replace.every_call_words` |
-| If `callsWithWords` accepts the module, a run of any of its functions in which `f` is the source function is a run with the kernel, with a result of the declared type | `Replace.installed_program` |
+| If `callsWithWords` accepts the module, a run of any of its functions in which `f` is the source function is a run with the kernel; if the declared result is a scalar, the result is a word of that type | `Replace.installed_program` |
 
 For a call of `f` with anything but one word for each parameter the source function has no value, and the last two theorems
 assume nothing about such a call: they hold because the check excludes them. They assume that a function outside the
-module, the runtime among them, returns a value of its type in `externSigs` or `Gate.runtimeSig?` when it is called with
-arguments of its types there (`OutsideOK`), and that the function that is run gets arguments of its declared types.
+module, the runtime among them, returns a word of its type in `externSigs` or `Gate.runtimeSig?`, if that is a scalar
+type, when it is called with words of its scalar argument types there (`OutsideOK`), and that the function that is run gets
+words of its scalar parameter types. About objects they assume and show nothing: `HasTy` holds for every value of type `.obj`.
 
 These are about `LNIR0`. For each program, Lean's kernel checks `f = K.denote k` twice: when it is offered and in the gate.
 

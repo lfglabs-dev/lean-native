@@ -140,6 +140,48 @@ def without_digests(name, why, **kw):
 without_digests("divisor_sum", r"internal: .*no such file or directory.*sha256sum.*")
 without_digests("hello", "recognition", src='def main : IO Unit := IO.println "hello"')
 
+# 2d. nothing is published before the kernel stays: the last step that can refuse it, the digest of the linked program, fails
+OUT, KEPT, SEEN = WORK / "out", WORK / "kept", WORK / "seen"
+(TOOLS / "sha256sum").write_text(f'''#!/bin/sh
+case "$*" in *.stage-*) ls "{OUT}" "{WORK}" > "{SEEN}"; exit 1;; esac
+exec {shutil.which("sha256sum")} "$@"
+''')
+(TOOLS / "sha256sum").chmod(0o755)
+STAGE4 = WORK / "late.stage4.json"
+def late(*flags):
+    for p in [OUT / "divisor_sum", OUT / "divisor_sum.lnir.ll", WORK / "divisor_sum.json", STAGE4, SEEN]: p.unlink(missing_ok=True)
+    shutil.rmtree(KEPT, ignore_errors=True)
+    ENV["LEAN_NATIVE_KEEP_WORK_DIR"] = str(KEPT)
+    exe, rec, text = build("divisor_sum", f"--receipt-out={STAGE4}", *flags)
+    del ENV["LEAN_NATIVE_KEEP_WORK_DIR"]
+    if list(OUT.glob("*.stage-*")): bad("late: the stage is still there")
+    return exe.read_bytes(), text, (KEPT / "stock.c").read_text(), json.loads(STAGE4.read_text())["receipt_key"], rec.get("kernel", {})
+with_kernel, plain = late(), late("--no-kernel")
+if with_kernel[4].get("path") != "kernel" or any(a == b for a, b in zip(with_kernel[:4], plain[:4])): bad("late: not the build with the kernel")
+PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
+failed = late()
+ENV["PATH"] = PATH
+if failed[:4] != plain[:4]: bad("late: not the build of --no-kernel")
+if not re.fullmatch(r"internal: .*sha256sum failed on .*\.stage-\d+/exe.*", failed[4].get("reason", ""), flags=re.S): bad(f"late: {failed[4]}")
+seen = SEEN.read_text().split() if SEEN.exists() else None
+if seen is None or {"divisor_sum", "divisor_sum.lnir.ll", "divisor_sum.json", STAGE4.name, KEPT.name} & set(seen): bad(f"late: published before the refusal: {seen}")
+print(f"late refusal: {failed[4]}", flush=True)
+
+# 2e. outputs with and without the kernel: one file for both receipts ends as the backend receipt; an error in writing the
+# stage-4 receipt is the error of the build, after the program and before the backend receipt
+def outputs(*flags):
+    exe, rec = OUT / "divisor_sum", WORK / "order.json"
+    for p in [exe, rec]: p.unlink(missing_ok=True)
+    r = run([CC, "build-exe", "divisor_sum.lean", "--backend=hybrid", f"--backend-receipt={rec}", "-o", exe, *flags, *EXTRA])
+    return r, exe.read_bytes() if exe.exists() else None, json.loads(rec.read_text()) if rec.exists() else None
+(WORK / "file").write_text("")
+for name, flags, want in [("kernel", [], with_kernel), ("--no-kernel", ["--no-kernel"], plain)]:
+    r, exe, rec = outputs(f"--receipt-out={WORK / 'order.json'}", *flags)
+    if r.returncode or exe != want[0] or rec is None or "receipt_key" in rec or rec != json.loads(r.stdout): bad(f"order, {name}: {r.returncode} {rec}")
+    r, exe, rec = outputs(f"--receipt-out={WORK / 'file' / 'x.json'}", *flags)
+    if r.returncode != 1 or exe != want[0] or rec is not None or "x.json" not in r.stderr: bad(f"stage-4 receipt not written, {name}: {r}")
+    print(f"order, {name}: {r.stderr.strip()}", flush=True)
+
 # 3. renamed, refactored and independent programs
 def main_of(call, two=False):
     pair = "\n    let b := a / 1000\n    let a := a % 1000" if two else ""
@@ -377,7 +419,8 @@ def install(name, fn="f", thm="forF", main=old, proof=proofs, program=PROGRAM, s
     (d / "table.json").write_text(json.dumps(table))
     spoil(d)
     exe = d / "exe"
-    r = subprocess.run([CC, "kernel-install", d, "Main.lean", "--backend=hybrid", "-o", exe, *EXTRA], cwd=WORK, capture_output=True,
+    (d / "stage").mkdir()
+    r = subprocess.run([CC, "kernel-install", d, d / "stage", "Main.lean", "--backend=hybrid", "-o", exe, *EXTRA], cwd=WORK, capture_output=True,
                        text=True, env=dict(ENV, LEAN_ABORT_ON_PANIC="1"))
     done = r.returncode == 0 and (d / "installed").exists()
     if done != exe.exists(): bad(f"table {name}: a program without its mark, or the mark without a program")

@@ -226,7 +226,8 @@ the runtime.
   without any error, and no later check compares the kernel with `f`. No theorem is about these checks,
   except that `Replace.every_call_words` and `Replace.installed_program` show what `callsWithWords` gives in
   the semantics of `LNIR0`. They assume that a function outside the module, the runtime among them, returns a
-  value of its type in `externSigs` or `runtimeSig?` when it is called with arguments of its types there.
+  word of its scalar type in `externSigs` or `runtimeSig?` when it is called with words of the scalar types
+  there. They assume and show nothing about the type of an object.
   Taken on trust in this file:
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.

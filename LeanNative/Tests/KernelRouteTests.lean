@@ -67,6 +67,8 @@ the two that LLVM does not tell apart. The value goes on to a call of `l_f`. -/
 #guard [0, 3].map (fun x => words (withCaller [] (body := .letOp 5 i64 .copy [x] (callOf 5)))) == [true, false]
 #guard [.i64, .usize].map (fun s => words (withCaller [] (body := .letOp 5 i64 (.zext .i32 s) [0] (callOf 5)))) == [true, false]
 #guard [.i64, .usize].map (fun s => words (withCaller [] (body := .letOp 5 i64 (.projScalar 0 s) [1] (callOf 5)))) == [true, false]
+-- a field read as `usize` and declared so; the runtime has one function for both types, the `LNIR0` type still differs
+#guard [.i64, .usize].map (fun s => passes (.letOp 5 (.scalar s) (.projScalar 0 s) [1] (callOf 5))) == [some true, some false]
 -- the argument, the result and the declared result of another function of the module
 def other (inTy outTy : LNIRType) (x : Nat := 0) : List LNIR0.Decl :=
   [{ name := "l_o", params := [{ id := 0, ty := inTy }, { id := 3, ty := usize }], retTy := outTy, body := .ret x }]
