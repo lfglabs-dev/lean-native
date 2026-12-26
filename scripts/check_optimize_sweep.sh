@@ -8,6 +8,7 @@
 # require-gain: the gate must pass, and every <cone> must be certified.
 # follow-gain:  the gate may pass or refuse, but must agree with the measured medians: a pass
 #               certifies every <cone>, a refusal writes no certificate.
+# <out-dir> must not exist: afterwards it holds exactly the files that the decision allows.
 # Env: LEAN_NATIVE (binary), TL_BIN, TL_FLAGS, TL_TRUST_DOMAIN.
 set -euo pipefail
 
@@ -28,9 +29,15 @@ check() {
     fail "receipt check failed: $1"
 }
 
-# Everything `optimizeArtifactPaths` names besides the receipt.
-emitted=("$stage1" "$stage2" "$out/certs/Certs.lean" "$out/certs/lakefile.lean" "$out/certs/lean-toolchain")
-rm -f "$receipts" "${emitted[@]}"
+# The regular files under <out-dir> are exactly the named ones, and there is no link or other special file.
+only_files() {
+  local found wanted
+  found=$(find "$out" -mindepth 1 ! -type d -printf '%y %P\n' | LC_ALL=C sort)
+  wanted=$(printf 'f %s\n' "$@" | LC_ALL=C sort)
+  [[ $found == "$wanted" ]] || fail "$out holds other files than expected:"$'\n'"$(diff <(echo "$wanted") <(echo "$found") || true)"
+}
+
+[[ ! -e $out && ! -L $out ]] || fail "$out exists already"
 status=0
 "$lean_native" optimize "$src" --out-dir "$out" --runs 11 || status=$?
 [[ -f $receipts ]] || fail "no receipt (optimize exited $status)"
@@ -124,9 +131,9 @@ if [[ $passed == true ]]; then
     check "[.cones[] | select(.decl == \"l_$cone\")][0].certified == true"
     [[ $arg == "$cone" ]] || check "[.cones[] | select(.decl == \"l_$cone\")][0].dag_landed == true"
   done
-  for file in "${emitted[@]}"; do
-    [[ -f $file ]] || fail "gate passed but $file is missing"
-  done
+  # Everything that `optimizeArtifactPaths` names.
+  only_files certs/receipts.json "${stem}Optimized.lean" "certs/Certs/${stem}Cert.lean" certs/Certs.lean \
+    certs/lakefile.lean certs/lean-toolchain
   # The two modules prove one theorem of the expected form for each certified cone, named or not (`cleanNameOf`), and
   # nothing else; `leanchecker` lets the kernel check them again.
   mapfile -t certified < <(jq -r '.cones[] | select(.certified) | .decl | ltrimstr("l_") | gsub("\\."; "_")' "$receipts")
@@ -144,8 +151,6 @@ else
     and all(.cones[]; .dag_landed == false)
     and .gate_reason == (if .ab_gain_permille == 0 then "ab_gain_permille = 0"
       else "ab_gain_permille \(.ab_gain_permille) < 2 * aa_spread_permille \(.aa_spread_permille)" end)'
-  for file in "${emitted[@]}"; do
-    [[ ! -e $file && ! -L $file ]] || fail "refused but wrote $file"
-  done
+  only_files certs/receipts.json
   echo "$stem: refused, no certificates ($(jq -r .gate_reason "$receipts"))"
 fi

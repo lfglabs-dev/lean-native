@@ -36,8 +36,9 @@ def samples : Nat → Nat
   | 2 => 25 * 25 + 256
   | _ => 256
 
-/-- Receipt name and type of every function of `module`, without the definitions that Lean itself adds to a recursive
-function `f` (such as `f._unsafe_rec`). Any other name counts as a function, so an unknown one is refused. -/
+/-- Receipt name and type of every function of `module`, without the four definitions listed below, which Lean adds to a
+recursive function `f`. Lean adds others in other cases (`f._unary`, or `T.casesOn` for a type `T`). Those count as
+functions, so a program that needs them is refused until they are listed here. -/
 def sourceFunctions (module : Name) : IO (List (String × Expr)) := do
   let constants := (← declared module).2
   let added : Name → Bool
