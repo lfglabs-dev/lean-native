@@ -18,7 +18,10 @@ def test(p, before='', after=''):
 
 
 SUM = '@[noinline] def sum (n : UInt64) : UInt64 :=\n  (List.range n.toNat).foldl (fun a i => let x := UInt64.ofNat i; a + x * x) 0\n'
+DEEP = 'abbrev Deep : Nat → Type\n  | 0 => Array UInt32 → Array UInt32\n  | n + 1 => Deep n\n'
 IMAGE = 'image'
+TOO_DEEP = ('search: maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\n'
+            'use `set_option diagnostics true` to get diagnostic information')
 NONE = 'no function from Array UInt32 to Array UInt32'
 # name: (source, answer about `f` or, if a dict, about each function)
 CASES = {
@@ -55,6 +58,16 @@ CASES = {
     'part': (F + 'xs.filter (fun x => x % 3 == 0) 1\n' + MAIN, 'not a filter'),
     'twice': (F + '(xs.filter (fun x => x % 3 == 0)).push 3\n' + MAIN, 'not a filter'),
     'loop': (F + 'Id.run do\n  let mut ys := #[]\n  for x in xs do\n    if x % 3 == 0 then ys := ys.push x\n  return ys\n' + MAIN, 'not a filter'),
+    # definitions of the program that the search has to read and leave alone. Lean makes `Shape.dot.elim`, whose type depends on its argument
+    'inductive': (test('fun x => x % 3 == 0', 'inductive Shape where\n  | dot (n : UInt32)\n  | line (a b : UInt32)\n'
+                       'def area : Shape → UInt32\n  | .dot n => n\n  | .line a b => a * b\n').replace('f xs\n', '(f xs).push (area (.line 3 4))\n'), IMAGE),
+    'family': (test('fun x => x % 3 == 0', 'def pick (F : Bool → Type) (b : Bool) (x : F b) : F b := x\n').replace(
+        'f xs\n', 'pick (fun _ => Array UInt32) true (f xs)\n'), IMAGE),
+    'by_match': (test('fun x => x % 3 == 0', '@[reducible] def If (b : Bool) : Type := match b with | true => UInt32 | false => Unit\n'
+                      'def pick (b : Bool) : If b := match b with | true => (3 : UInt32) | false => ()\n').replace(
+        'f xs\n', '(f xs).push (pick true : UInt32)\n'), IMAGE),
+    # the search ends with an error that plain `try` lets through
+    'deep_type': (DEEP + 'set_option maxRecDepth 100000 in\ndef deep : Deep 3000 := fun xs => xs\n' + test('fun x => x % 3 == 0'), TOO_DEEP),
     'u64': (test('fun x => x % 3 == 0').replace('UInt32', 'UInt64'), NONE),
     # a test that looks right
     'own_beq': (test('fun x => x % 3 == 0', 'instance (priority := high) : BEq UInt32 := ⟨fun a b => a.toNat % 2 == b.toNat⟩\n'), 'a filter with a test that no entry has'),
