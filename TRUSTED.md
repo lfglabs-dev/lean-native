@@ -218,9 +218,11 @@ the runtime.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
     in stock's C text and a symbol that nothing else claims, and nothing takes its address.
   - `closedRefusal`, after the optimizer: the declaration `f` is `lower f k` (`exactEq`), its address is not
-    taken (`callsOnly`), and every value has the type declared for it (`callsWithWords`, `wordCalls`), so
-    that each call of `f` passes one `i64` for each parameter. That covers jumps, returns, and arguments and
-    results of every call; a call of a function whose signature is not known (`outsideSig?`) is refused.
+    taken (`callsOnly`), and the declared types agree from each binding to each use (`callsWithWords`,
+    `wordCalls`), so that each call of `f` passes one `i64` for each parameter. That covers jumps, returns,
+    and arguments and results of every call; a call of a function whose signature is not known
+    (`outsideSig?`) is refused. A scalar read from an object counts with the type that the read names; the
+    check does not compare it with the type that was stored.
   - `textRefusal`: the LLVM text is the one made of that module, and only calls `f` (`onlyCalled`).
 - **Trusted:** One assumption: the replacement is right. If it is not, the program can give wrong results
   without any error, and no later check compares the kernel with `f`. No theorem is about these checks,
@@ -228,7 +230,9 @@ the runtime.
   the semantics of `LNIR0`. They assume that a function outside the module, the runtime among them, returns a
   word of its scalar type in `externSigs` or `runtimeSig?` when it is called with words of the scalar types
   there, and that code outside the module that enters one of its functions passes words of the scalar types
-  of the parameters. They assume and show nothing about the type of an object.
+  of the parameters. They assume and show nothing about the type of an object. In the semantics a read of a
+  scalar at another type than the stored one has no result, so they say nothing about a run with such a read;
+  the compiled code would pass the 64 stored bits on.
   Taken on trust in this file:
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.

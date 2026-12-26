@@ -30,6 +30,8 @@ assume nothing about such a call: they hold because the check excludes them. The
 module, the runtime among them, returns a word of its type in `externSigs` or `Gate.runtimeSig?`, if that is a scalar
 type, when it is called with words of its scalar argument types there (`OutsideOK`), and that the function that is run gets
 words of its scalar parameter types. About objects they assume and show nothing: `HasTy` holds for every value of type `.obj`.
+A scalar read from an object counts with the type that the read names. The check does not compare it with the type that was
+stored; in the semantics a read at another type has no result, so the theorems say nothing about a run with such a read.
 
 These are about `LNIR0`. For each program, Lean's kernel checks `f = K.denote k` twice: when it is offered and in the gate.
 
@@ -42,7 +44,7 @@ stage-4 receipt of a replacement has another key, and its signature binds the fi
 index, `sorry` and axioms are refused by the gate. `Replace.sample_refused`: modules in which `f` has another type, is
 there twice, or has its address taken. The route refuses a kernel without parameters, a symbol that does not start with `l_`, and a module in
 which a value has another `LNIR0` type than the one declared where it is bound: literals, results of operations and
-calls, arguments of calls and jumps, constructor fields and return values. Calls of the runtime and of other functions
+calls, arguments of calls and jumps, constructor fields (at the type that the read names) and return values. Calls of the runtime and of other functions
 outside the module are included; one without a known signature is refused. `usize` and `i64` are one type for LLVM, so
 nothing after this check would see it. `Tests/KernelRouteTests.lean` has a row for each. The program `reach` of `check.py`: a startup constant, a boxed closure and an `@[export]` caller run the kernel.
 
