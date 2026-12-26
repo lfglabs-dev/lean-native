@@ -248,8 +248,9 @@ theorem below_iff {t : St} {a b : U64} (h : ∃ f0, t.flags = compareFlags a b f
   obtain ⟨f0, h⟩ := h
   rw [h]; exact (code_holds .ult _ _ f0).1
 
-theorem at_least {t : St} {v : Bits 32} {n : Nat} (hn : n < 2 ^ 32) (h : ∃ f0, t.flags = compareFlags (low32 v) (BitVec.ofNat 64 n) f0)
-    (f : Insn.Cond.below.holds t.flags = false) : n ≤ v.toNat := by
+theorem at_least {t : St} {v : Bits 32} {n : Nat} (hn : n < 2 ^ 32) :
+    (∃ f0, t.flags = compareFlags (low32 v) (BitVec.ofNat 64 n) f0) → Insn.Cond.below.holds t.flags = false → n ≤ v.toNat := by
+  intro h f
   rw [below_iff h] at f
   have f := of_decide_eq_false f
   change ¬ (low32 v).toNat < n % 2 ^ 64 at f

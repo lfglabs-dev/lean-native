@@ -19,7 +19,7 @@ without it, and a refusal. Status in RDX: 1 is run, 0 is not run, and then nothi
 - `entry_forms`: every instruction of an accepted entry is of a form in `lower/HARDWARE.md`; the stub needs no new form.
 
 ## CPU features
-The entry reads a **word that the program makes once, before the first call of the entry**; it does not run CPUID.
+The entry reads a **word that the program makes before the first call of the entry and then keeps**; it does not run CPUID.
 - `FeatureWordTrue` is the only hypothesis about features and the operating system: a set bit is true on every core, and the bit of
   AVX-512F also says that OSXSAVE is set and XCR0 has SSE, AVX, opmask, ZMM_Hi256 and Hi16_ZMM.
 - `feature_word_true` (`Entry/Feature.lean`) proves it for a word made by the rule `wordOf` from CPUID leaves 1 and 7 and from XCR0, on
@@ -57,7 +57,7 @@ A CPU without AVX-512 was not at hand: that version ran on this machine, chosen 
 function `f : Array UInt32 → Array UInt32` is equal to `multiplesOf3` by a theorem that the replacement gate of the root package accepts (`Entry/Gate.lean` looks for it, `Entry/Accept.lean` calls the gate). `program_correct` joins this
 equation to `multiplesOf3_correct`. The build stops if `check` refuses the linked file. Any other function keeps its ordinary code.
 The wrapper is the LNIR0 declaration `arrayWrapper` of the root package; `arrayWrapper_ok` says that it returns `f xs`, if the calls it makes do what `Contracts` says.
-Not proved: `Contracts` for the runtime and for the machine code in the program, and that the program makes the feature word once and hands it on.
+Not proved: `Contracts` for the runtime and for the machine code in the program, and that the program keeps the feature word and hands it on.
 Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`.
 `refuse.sh` runs without and with `--lto=thin --enable-dataflow`; `tamper.py`, `behaviour.py` and `cases.py` take such flags from FLAGS.
 

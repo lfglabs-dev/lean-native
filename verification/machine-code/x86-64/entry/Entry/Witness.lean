@@ -139,10 +139,11 @@ theorem writable {p : BitVec 64} (h : p.toNat / 4096 = 2 ∨ p.toNat / 4096 = 3)
 theorem is_call : isCall loaded (0 + 0x4000b8) = true := by decide +kernel
 
 /-- The theorem for this program: only the array and the registers are left to say. -/
-theorem from_call {h : UserConfig} {xs : Array UInt32} (rip : a.int.rip = 0x4000b8)
-    (s : ArrayCall h footprint (view v₀) true back xs a (memory data stack)) :
+theorem from_call {h : UserConfig} {xs : Array UInt32} (rip : a.int.rip = 0x4000b8) :
+    ArrayCall h footprint (view v₀) true back xs a (memory data stack) →
     Vec.Reaches h footprint (view v₀) (fun b mem' => Answer (view v₀) true 0x4000b8 back xs (multiplesOf3 xs) a (memory data stack) b mem')
       a (memory data stack) := by
+  intro s
   have r := multiplesOf3_correct entry_accepted program_accepted rfl is_loaded (site := 0x4000b8) (.head _) agree rip
     (by rw [is_call]; exact s)
   rw [is_call] at r
