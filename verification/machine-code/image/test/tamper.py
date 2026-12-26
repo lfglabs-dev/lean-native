@@ -167,7 +167,7 @@ def tamper(arch, prog, kind, name, every):
     for p in e.ph:
         kind_ = get(b, 'I', p)
         if kind_ in (4, 6, 7, 0x6474e550, 0x6474e553):
-            go('program header', 'another program header' + ('|PT_PHDR is not' if kind_ == 6 else ''), ('Q', p + 16, addr), ('Q', p + 32, 1), ('Q', p + 40, 1))
+            go('program header', 'another program header' + ('|PT_PHDR is not' if kind_ == 6 else ''), ('Q', p + 8, e.offset(addr)[0]), ('Q', p + 16, addr), ('Q', p + 32, 1), ('Q', p + 40, 1))
         if kind_ == 0x6474e552:
             for at, n in ((addr, 1), (page, 1), (addr - 1, 2)):
                 go('RELRO', 'RELRO', ('Q', p + 16, at), ('Q', p + 32, 0), ('Q', p + 40, n))
@@ -352,6 +352,20 @@ def loader(arch, prog, kind):
         if get(b, 'I', p) in (4, 7, 0x6474e550, 0x6474e553):
             go('program header on the kernel, empty in memory', 'impossible sizes', ('Q', p + 16, kernel), ('Q', p + 32, 20), ('Q', p + 40, 0))
             go('program header behind the address space', 'impossible sizes', ('Q', p + 16, 2 ** 64 - 8))
+    for p in e.ph:
+        if get(b, 'I', p) in (4, 7, 0x6474e550, 0x6474e553) and q(p, 4):
+            go('program header with another place in the file', 'another place in the file', ('Q', p + 8, q(p, 1) + 8))
+    for o, t, v in e.tags():
+        if t in (14, 15, 29):
+            go('library name or run path outside the names', 'a name outside', ('Q', o + 8, 2 ** 40))
+    for p in e.segments(7):
+        for n in 0, 3, 2 ** 17, 2 ** 63, 2 ** 64 - 1:
+            go('alignment of PT_TLS', 'impossible sizes', ('Q', p + 48, n))
+    # without the tag for the size of an entry, musl reads DT_JMPREL with 16 bytes for each
+    tags = {t: (o, v) for o, t, v in e.tags()}
+    for name, entry, size in ('DT_RELAENT', 9, 8), ('DT_PLTREL', 20, 2), ('DT_RELRENT', 37, 35):
+        if tags.get(size, (0, 0))[1]:
+            go(f'{name} missing', 'a relocation table without', ('Q', tags[entry][0], 16), ('Q', tags[entry][0] + 8, 0))
     for p in e.segments(2):
         go('dynamic section larger in memory', 'impossible sizes', ('Q', p + 40, q(p, 5) + 16))
         go('PT_DYNAMIC missing', 'no PT_DYNAMIC' if get(b, 'H', 16) == 3 else '_DYNAMIC is not', ('I', p, 0))
@@ -434,6 +448,18 @@ def static_pie():
         at = get(e.b, 'Q', p + 16) + end - get(e.b, 'Q', p + 8)
         expect(f'x86_64 {ld} static PIE: empty PT_DYNAMIC', '_DYNAMIC is not',
                e.put(('Q', p + 8, end), ('Q', p + 16, at), ('Q', p + 24, at), ('Q', p + 32, 16), ('Q', p + 40, 16)), *args)
+        # the same without a section that says that there are dynamic symbols: only the rule about _DYNAMIC is left
+        t = e.section('.dynsym')
+        if t:
+            hide = 'I', t[0] + 4, 1
+            go('PT_DYNAMIC missing, .dynsym hidden', 'no PT_DYNAMIC', ('I', p, 0), hide)
+            go('empty PT_DYNAMIC, .dynsym hidden', '_DYNAMIC is not', ('Q', p + 8, end), ('Q', p + 16, at), ('Q', p + 24, at),
+               ('Q', p + 32, 16), ('Q', p + 40, 16), hide)
+        # the start code takes __ehdr_start for the load address, but at a fixed address Linux adds nothing
+        fixed = TMP / 'static-pie-fixed'
+        subprocess.run([CC, '-static-pie', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', fixed,
+                        '-Wl,--image-base=0x400000' if ld == 'lld' else '-Wl,-Ttext-segment=0x400000'], check=True, capture_output=True)
+        gap(f'x86_64 {ld} static PIE: at a fixed address', 'PT_DYNAMIC in a static program', Elf(fixed.read_bytes()).put(('H', 16, 2)), *args)
         h = e.symbol('__ehdr_start')
         if h:
             go('__ehdr_start elsewhere', '__ehdr_start is not', ('Q', h + 8, 4096))
