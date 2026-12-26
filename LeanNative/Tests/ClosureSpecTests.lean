@@ -150,11 +150,27 @@ def made (n : Nat) (seen : Array Nat) : Nat :=
   a.size + seen.size + a[0]!
 "
 
+/-- Few enough copies, but of a function so large that together they pass the limit on growth. -/
+def large := "def sumBy (f : Nat → Nat) : Nat → Nat → Nat
+  | 0, acc => acc
+  | n+1, acc => sumBy f n (acc" ++ String.join ((List.range 90).map fun i => s!" + f (n + {i}) % {i + 2}") ++ ")\n"
+
+/-- A compiler pass of the user's changes `slow` in both runs of the compiler. -/
+def pass := "import Lean
+open Lean Compiler LCNF
+run_cmd modifyEnv fun env => passManagerExt.setState env ([], { builtinPassManager with
+  monoPasses := builtinPassManager.monoPasses.push <| .mkPerDeclaration `changes .mono fun d =>
+    if d.name == `slow then return { d with value := .code (.return d.params[0]!.fvarId) } else return d })
+@[noinline] def slow (x : Nat) : Nat := x * x + 1
+"
+
 /-- `(name, source, functions that must have a copy, functions that must have none)` -/
 def programs : List (String × String × List String × List String) :=
   [ ("Edge", edge, ["sumBy", "even", "odd", "each", "wide", "fill", "flt", "usum"], ["grow", "chainA", "chainB", "kept", "slow"])
   , ("AtLimit", sumBy ++ main' (calls 16), ["sumBy"], [])
   , ("OverLimit", sumBy ++ main' (calls 17), [], ["sumBy"])
+  , ("Large", large ++ main' (calls 15), [], ["sumBy"])
+  , ("Pass", pass ++ sumBy ++ main' "  IO.println (sumBy slow n 0)", ["sumBy"], [])
   , ("Chain", sumBy ++ chain ++ main' "  IO.println (nest (· * n) n + sumBy (· + n) n 0)", ["sumBy"], ["nest"])
   , ("Nospecialize", "@[nospecialize] " ++ sumBy ++ main' (calls 2), [], ["sumBy"])
   , ("Unique", unique ++ main' "  IO.println (made (n + 1) (Array.range n))", ["build"], []) ]
