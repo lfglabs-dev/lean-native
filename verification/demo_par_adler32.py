@@ -3,7 +3,7 @@
 
 Eight checks; exit 0 only if all pass. A check that cannot run fails; nothing is skipped or retried.
 No check uses a time as a pass criterion (the 60 s waits only turn a deadlock into a failure).
-Needs: a built driver, lake, the Lean toolchain (lean, leanc, libleanshared), cc, nm, x86-64 glibc.
+Needs: a built driver, lake, the Lean toolchain (lean, leanc, runtime library), cc, nm, objdump, x86-64 glibc.
 Shares helpers with demo_par_sum_squares.py, which must be in the same directory.
 
 Observed from outside, by an LD_PRELOAD library: pthread_create/join of routines inside the executable,
@@ -125,14 +125,18 @@ OBSERVER_C = r"""
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/auxv.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 typedef void *(*fn_t)(void *);
@@ -165,6 +169,7 @@ static void say(const char *fmt, ...) {
   if (logfd >= 0 && len > 0 && write(logfd, line, (size_t)len) != len) _exit(97);
 }
 static long tid(void) { return syscall(SYS_gettid); }
+static uintptr_t runtime_start; /* Lean's own thread routine, linked into the executable; 0 if absent */
 static int in_exe(const void *p) { Dl_info d; return dladdr(p, &d) && d.dli_fbase == exe_base; }
 
 /* Read a Lean byte array header without faulting if the memory was given back. */
@@ -184,6 +189,49 @@ static void state(char *out, size_t cap) {
   else snprintf(out, cap, "- - -");
 }
 
+static void released(const char *how, void *o);
+/* A release routine that is linked into the executable cannot be replaced by name. An int3 on its entry
+   reports the call; its first instruction runs from a copy, so no thread ever sees it removed. */
+static struct { char name[32]; unsigned char *at, *copy; } release[3];
+static int nrelease;
+static void on_trap(int sig, siginfo_t *si, void *uc_) {
+  greg_t *r = ((ucontext_t *)uc_)->uc_mcontext.gregs;
+  (void)sig; (void)si;
+  for (int i = 0; i < nrelease; i++)
+    if (release[i].at == (unsigned char *)r[REG_RIP] - 1) {
+      int saved = errno;
+      released(release[i].name, (void *)r[REG_RDI]);
+      errno = saved;
+      r[REG_RIP] = (greg_t)release[i].copy;
+      return;
+    }
+  _exit(98);
+}
+/* spec: "name=rel:address:length" for each routine, separated by commas */
+static void arm(const char *spec) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = on_trap;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction(SIGTRAP, &sa, 0);
+  for (; spec; spec = strchr(spec, ',') ? strchr(spec, ',') + 1 : 0) {
+    unsigned long long addr; int len;
+    if (nrelease == 3 || sscanf(spec, "%31[a-z_]=rel:%llx:%d", release[nrelease].name, &addr, &len) != 3
+        || len < 1 || len > 15) _exit(96);
+    unsigned char *at = (unsigned char *)exe_base + addr;
+    unsigned char *copy = mmap(0, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    uintptr_t page = (uintptr_t)at & ~(uintptr_t)4095;
+    uint64_t back = (uint64_t)(uintptr_t)(at + len);
+    if (copy == MAP_FAILED || mprotect((void *)page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC)) _exit(96);
+    memcpy(copy, at, (size_t)len);
+    memcpy(copy + len, "\xff\x25\0\0\0\0", 6);
+    memcpy(copy + len + 6, &back, 8);
+    release[nrelease].at = at;
+    release[nrelease++].copy = copy;
+    *at = 0xcc;
+  }
+}
+
 __attribute__((constructor)) static void init(void) {
   real_create = (create_t)dlsym(RTLD_NEXT, "pthread_create");
   real_join = (join_t)dlsym(RTLD_NEXT, "pthread_join");
@@ -194,6 +242,8 @@ __attribute__((constructor)) static void init(void) {
   if (!dladdr((void *)getauxval(AT_ENTRY), &d)) _exit(95);
   exe_base = d.dli_fbase;
 #define NUM(name, dflt) (getenv(name) ? strtoll(getenv(name), 0, 0) : (dflt))
+  runtime_start = (uintptr_t)NUM("ADOBS_RUNTIME", 0);
+  if (runtime_start) runtime_start += (uintptr_t)exe_base;
   expect_w = (int)NUM("ADOBS_W", 1);
   refuse_mask = (unsigned long long)NUM("ADOBS_REFUSE", 0);
   fail_join = (int)NUM("ADOBS_FAILJOIN", -1);
@@ -202,6 +252,7 @@ __attribute__((constructor)) static void init(void) {
   swap_args = (int)NUM("ADOBS_SWAP_ARGS", 0);
   want_size = (unsigned long long)NUM("ADOBS_SIZE", -1);
   say("B %llx\n", (unsigned long long)(uintptr_t)exe_base);
+  if (getenv("ADOBS_RELEASE")) arm(getenv("ADOBS_RELEASE"));
 }
 
 size_t fread(void *p, size_t size, size_t n, FILE *f) {
@@ -226,6 +277,7 @@ static void released(const char *how, void *o) {
   int rc; unsigned tag; unsigned long long size;
   if (header(o, &rc, &tag, &size)) say("F %s %ld %d\n", how, tid(), rc);
 }
+/* the same routines in a program that loads libleanshared */
 #define RELEASE(name) \
   void name(void *o) { \
     static void (*real)(void *); \
@@ -286,7 +338,7 @@ static void *shim(void *p) {
 int pthread_create(pthread_t *t, const pthread_attr_t *attr, fn_t fn, void *arg) {
   if (!real_create) real_create = (create_t)dlsym(RTLD_NEXT, "pthread_create");
   if (logfd < 0) return real_create(t, attr, fn, arg);
-  if (!in_exe((const void *)fn)) {
+  if (!in_exe((const void *)fn) || (runtime_start && (uintptr_t)fn == runtime_start)) {
     int rc = real_create(t, attr, fn, arg);
     pthread_mutex_lock(&mu);
     for (int i = 0; !rc && i < CAP; i++)
@@ -598,7 +650,11 @@ class Ctx:
         os.close(fd)
         n = path.stat().st_size
         env = {**os.environ, "LD_PRELOAD": str(self.observer), "ADOBS_LOG": log, "ADOBS_W": str(W),
-               "ADOBS_REFUSE": str(refuse), "ADOBS_SIZE": str(n)}
+               "ADOBS_REFUSE": str(refuse), "ADOBS_SIZE": str(n),
+               "ADOBS_RUNTIME": p1.runtime_start(exe)}
+        linked = {s for s, t, _ in symbols(exe) if t in "Tt"} & {"lean_dec_ref_cold", "lean_free_object", "lean_del_object"}
+        if linked:
+            env["ADOBS_RELEASE"] = ",".join(f"{s}={p1.breakpoint_spec(exe, s)}" for s in sorted(linked))
         if fail_join is not None:
             env["ADOBS_FAILJOIN"] = str(fail_join)
         if swap:

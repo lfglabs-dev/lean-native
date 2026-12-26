@@ -182,6 +182,7 @@ static void say(const char *fmt, ...) {
 }
 static long tid(void) { return syscall(SYS_gettid); }
 static uint64_t word(const void *p, int off) { uint64_t v; memcpy(&v, (const char *)p + off, 8); return v; }
+static uintptr_t runtime_start; /* Lean's own thread routine, linked into the executable; 0 if absent */
 static int in_exe(const void *p) { Dl_info d; return dladdr(p, &d) && d.dli_fbase == exe_base; }
 
 static void on_trap(int sig, siginfo_t *si, void *uc_) {
@@ -230,6 +231,8 @@ __attribute__((constructor)) static void init(void) {
   Dl_info d;
   if (!dladdr((void *)getauxval(AT_ENTRY), &d)) _exit(95);
   exe_base = d.dli_fbase;
+  runtime_start = envnum("PAROBS_RUNTIME", 0);
+  if (runtime_start) runtime_start += (uintptr_t)exe_base;
   expect_w = (int)envnum("PAROBS_W", 0);
   refuse_mask = envnum("PAROBS_REFUSE", 0);
   fail_join = (int)envnum("PAROBS_FAILJOIN", (unsigned long long)-1);
@@ -271,7 +274,7 @@ static void *shim(void *p) {
 int pthread_create(pthread_t *t, const pthread_attr_t *attr, void *(*fn)(void *), void *arg) {
   if (!real_create) real_create = (create_t)dlsym(RTLD_NEXT, "pthread_create");
   if (logfd < 0) return real_create(t, attr, fn, arg);
-  if (!in_exe((const void *)fn)) {
+  if (!in_exe((const void *)fn) || (runtime_start && (uintptr_t)fn == runtime_start)) {
     int rc = real_create(t, attr, fn, arg);
     pthread_mutex_lock(&mu);
     for (int i = 0; !rc && i < CAP; i++)
@@ -398,6 +401,14 @@ def symbol_address(exe: Path, name: str) -> int:
     return found[0]
 
 
+def runtime_start(exe: Path) -> str:
+    """Offset in `exe` of the routine that starts the threads of the Lean runtime, or 0. The static link puts it into
+    the executable; build-exe refuses a program that exports a name of the runtime."""
+    found = [a for s, _, a in symbols(exe) if s == "_ZN4lean7lthread3imp5_mainEPv" and a]
+    require(len(found) <= 1 and (not found or is_pie(exe)), f"{exe.name}: unexpected runtime thread routine {found}")
+    return str(found[0] if found else 0)
+
+
 def is_pie(exe: Path) -> bool:
     return int.from_bytes(exe.read_bytes()[16:18], "little") == 3
 
@@ -469,7 +480,8 @@ def observe(observer: Path, exe: Path, n: int, W: int, work: Path, *, sym: str =
     fd, log = tempfile.mkstemp(dir=work, suffix=".log")
     os.close(fd)
     os.chmod(log, 0o666)
-    env = {"LD_PRELOAD": str(observer), "PAROBS_LOG": log, "PAROBS_W": str(W), "PAROBS_REFUSE": str(refuse)}
+    env = {"LD_PRELOAD": str(observer), "PAROBS_LOG": log, "PAROBS_W": str(W), "PAROBS_REFUSE": str(refuse),
+           "PAROBS_RUNTIME": runtime_start(exe)}
     if fail_join is not None:
         env["PAROBS_FAILJOIN"] = str(fail_join)
     if delta_k is not None:

@@ -12,8 +12,8 @@ import LeanNative.Driver.Main
 binary calls the wrong function. These checks drive the real CLI through `lean --run`:
 colliding modules are refused by every ingesting route, `lake-llvm` and non-colliding modules
 keep the answer of stock Lean. An export name that the toolchain library already defines is
-refused on every backend: stock `leanc` rejects it as a duplicate symbol, while the dynamic link
-of lean-native would let it replace the library function. Toolchain modules are told apart by
+refused on every backend: stock `leanc` rejects it as a duplicate symbol or lets it replace the
+library function. Toolchain modules are told apart by
 where their `.olean` lies, so a user module named `Lake.*` gets no exemption.
 -/
 
@@ -107,11 +107,13 @@ private def check : IO Unit := do
     runs "ExternExported" (externOf "@[export zz_g] " "zz_g") "hybrid" "e=6 g=6\n"
     runs "ExternUnexported" (externOf "" "l_g") "hybrid" "e=6 g=6\n"
 
-    -- An export name that the linked toolchain library defines: a Lean function, then a C one.
+    -- An export name that the linked toolchain library defines: a Lean function, then a C one, then
+    -- one of a C library that `libleanshared` hides and the static link does not.
     for backend in ["hybrid", "lake-llvm"] do
       refusedBuild "ImportedDecl" "l_List_range" (exportImported "l_List_range") backend
       refusedBuild "ImportedFold" "l_Nat_foldRev" (exportImported "l_Nat_foldRev") backend
       refusedBuild "ImportedRuntime" "lean_apply_1" (exportImported "lean_apply_1") backend
+      refusedBuild "HiddenLibrary" "uv__accept" (exportImported "uv__accept") backend
       -- Controls: an `@[extern]` only calls its symbol, so these agree with stock Lean.
       runs "ExternBody" externBody backend "h=500\n"
       runs "ExternRuntime" externRuntime backend "mine=6 gcd=6\n"

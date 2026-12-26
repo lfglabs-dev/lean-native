@@ -19,8 +19,8 @@ Each entry names its files with their exact line counts, which `lean-native lint
 ## Trusted by every Lean program and native build
 
 The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (`lean.h`,
-`libleanshared`), `clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the
-host CPU hardware.
+`libleanshared`, or the same code in the static libraries that the toolchain's `leanc` links),
+`clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the host CPU hardware.
 
 ## Native C runtime shim
 
@@ -168,7 +168,7 @@ the runtime.
 ### Nullary constant reads and project FFI calls
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1130 lines
+`LeanNative/Driver/BuildExe.lean`, 1146 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
