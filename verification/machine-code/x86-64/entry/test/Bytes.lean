@@ -1,4 +1,4 @@
-import Entry.FilterProof
+import Entry.SlotsProof
 import Entry.Sum
 
 /-! `lake env lean --run test/Bytes.lean DIR`: what the compiler makes now: `DIR/filter_mod3.bin` and `DIR/sum_u64.bin`. -/

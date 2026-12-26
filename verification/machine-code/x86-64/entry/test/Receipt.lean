@@ -1,5 +1,5 @@
 import Entry.Receipt
-import Entry.Filter
+import Entry.Slots
 
 /-! `lake env lean --run test/Receipt.lean PROGRAM CODE CALLER.o..`: the receipt for `filter_mod3` in a linked program.
 Then every byte of the entry in the program is changed, and `Image.check` must refuse each change. -/

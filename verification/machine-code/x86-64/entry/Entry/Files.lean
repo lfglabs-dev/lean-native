@@ -1,5 +1,5 @@
 import Entry.CpuWord
-import Entry.Filter
+import Entry.Slots
 import Entry.Receipt
 import Image.Object
 import Lean.Data.Json

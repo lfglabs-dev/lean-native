@@ -1,5 +1,5 @@
 import Lean
-import Entry.Filter
+import Entry.Slots
 import Entry.Spec
 
 /-!

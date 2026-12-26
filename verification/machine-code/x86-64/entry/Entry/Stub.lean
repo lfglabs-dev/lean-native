@@ -81,21 +81,22 @@ def Plan.pick (p : Plan) (base : Items) : Option (Items × List Feature) → Ite
 def Plan.whole (p : Plan) (base : Items) (fast : Option (Items × List Feature)) : Items :=
   guarded p.base.params (featured (abi p.feature) p.needs (p.pick base fast) refuse) refuse p.guard
 
-/-- The code of a kernel for the choices `f`, without its return, if these are right and `fs` are enough features. -/
-def kernel (k : K) (fs : List Feature) (f : Found) : Option Items :=
+/-- The code of a kernel for the choices `f`, without its return, if these are right and `fs` are enough features.
+`any`: the buffer need not be cleared, whatever the program does with it. -/
+def kernel (any : Bool) (k : K) (fs : List Feature) (f : Found) : Option Items :=
   match assign f.at (virtual (width f.len) f.zero k f.keep) f.heads [(false, .res)] with
   | some (c, L) =>
     if sup (width f.len) k && decide (abiArgs k ≤ 6) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
         fit f.len (written c) c && entryOk (abiArgs k) f.at L && decide ((kept c).length ≤ 6) &&
-        (!f.keep || fills k) && (needs k f).all fs.contains
+        (!f.keep || any || fills k) && (needs k f).all fs.contains
     then some (body f.len (abiArgs k) c) else none
   | none => none
 
 /-- The versions, and the hints for them. -/
 def Plan.bodies (p : Plan) (f g : Found) : Option (Items × Option (Items × List Feature)) :=
-  match kernel p.base p.needs f, p.fast with
+  match kernel p.anyStart p.base p.needs f, p.fast with
   | some b, none => some (b, none)
-  | some b, some (k, fs) => (kernel k fs g).map fun c => (b, some (c, fs))
+  | some b, some (k, fs) => (kernel p.anyStart k fs g).map fun c => (b, some (c, fs))
   | none, _ => none
 
 /-- The parameter exists and fits in a register. -/
@@ -107,14 +108,25 @@ def Atom.ok (ps : List PTy) (a : Atom) : Bool :=
 /-- The features have bits in the word, and the mask is a constant for one instruction. -/
 def testable (fs : List Feature) : Bool := fs.all (· ∈ table) && small (mask fs)
 
-/-- **The checker.** The hints `f` and `g` are not trusted, and neither is the encoder: each instruction in the list comes with the
-fact that its bytes decode to it. The checker accepts one list of bytes only, see `check_unique`. -/
-def check (p : Plan) (f g : Found) (bytes : List Byte) : Bool :=
+/-- The additions to the arguments. -/
+def adds (ms : List (Nat × U64)) : Items := ms.map fun m => plain (alu .add (abi m.1) (.i m.2))
+
+/-- Only arguments are changed, by constants for one instruction. -/
+def movable (ms : List (Nat × U64)) : Bool := ms.all fun m => decide (m.1 < 6) && small m.2 && !(plain (alu .add (abi m.1) (.i m.2))).bytes.isEmpty
+
+/-- The checker for the code after the additions. -/
+def checkRest (p : Plan) (f g : Found) (bytes : List Byte) : Bool :=
   decide (p.feature < 6) && p.guard.all (·.ok p.base.params) && testable p.needs &&
     p.fast.all (fun k => testable k.2) &&
     match p.bodies f g with
     | some (b, s) => (p.whole b s).all (fun i => !i.bytes.isEmpty) && (p.whole b s).flatMap (·.bytes) == bytes
     | none => false
+
+/-- **The checker.** The hints `f` and `g` are not trusted, and neither is the encoder: each instruction in the list comes with the
+fact that its bytes decode to it. The checker accepts one list of bytes only, see `check_unique`. -/
+def check (p : Plan) (f g : Found) (bytes : List Byte) : Bool :=
+  let first := (adds p.moves).flatMap (·.bytes)
+  movable p.moves && bytes.take first.length == first && checkRest p f g (bytes.drop first.length)
 
 structure Built where
   base : Found
@@ -123,10 +135,10 @@ structure Built where
 
 /-- Search registers, assemble, check. -/
 def compile (p : Plan) : Option Built := do
-  let f := search p.base
-  let g := match p.fast with | some k => search k.1 | none => default
+  let f := search p.base (p.anyStart || fills p.base)
+  let g := match p.fast with | some k => search k.1 (p.anyStart || fills k.1) | none => default
   let (b, s) ← p.bodies f g
-  let bytes := (p.whole b s).flatMap (·.bytes)
+  let bytes := (adds p.moves ++ p.whole b s).flatMap (·.bytes)
   if check p f g bytes then some ⟨f, g, bytes⟩ else none
 
 theorem compile_check {p : Plan} {b : Built} (h : compile p = some b) : check p b.base b.fast b.bytes = true := by
@@ -134,15 +146,25 @@ theorem compile_check {p : Plan} {b : Built} (h : compile p = some b) : check p 
   obtain ⟨_, _, h, rfl⟩ := h
   exact h
 
+theorem check_split {p : Plan} {f g : Found} {bytes : List Byte} (h : check p f g bytes = true) :
+    movable p.moves = true ∧ ∃ rest, bytes = (adds p.moves).flatMap (·.bytes) ++ rest ∧ checkRest p f g rest = true := by
+  obtain ⟨h, h3⟩ := Bool.and_eq_true_iff.1 h
+  obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.1 h
+  have h2 := beq_iff_eq.1 h2
+  exact ⟨h1, _, by conv => rhs; lhs; rw [← h2]
+                   exact (List.take_append_drop _ _).symm, h3⟩
+
 /-- **One accepted string of bytes for a plan and its hints.** So the checker refuses every change of the bytes. -/
 theorem check_unique {p : Plan} {f g : Found} {b1 b2 : List Byte} (h1 : check p f g b1 = true)
     (h2 : check p f g b2 = true) : b1 = b2 := by
-  simp only [check, Bool.and_eq_true] at h1 h2
+  obtain ⟨-, r1, e1, h1⟩ := check_split h1
+  obtain ⟨-, r2, e2, h2⟩ := check_split h2
+  simp only [checkRest, Bool.and_eq_true] at h1 h2
   obtain ⟨-, h1⟩ := h1
   obtain ⟨-, h2⟩ := h2
   rcases hb : p.bodies f g with _ | ⟨b, s⟩ <;> rw [hb] at h1 h2
   · cases h1
   · simp only [Bool.and_eq_true, beq_iff_eq] at h1 h2
-    exact h1.2.symm.trans h2.2
+    rw [e1, e2, ← h1.2, ← h2.2]
 
 end Entry

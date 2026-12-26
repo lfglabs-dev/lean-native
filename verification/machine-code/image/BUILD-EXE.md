@@ -30,9 +30,9 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    small fixed program and the better goal, because then no LLVM output lies between a checked guard and the kernel.
    `Out.into` also needs a buffer from the runtime, apart from the inputs: `Before.args` and `Before.buffer` ask for it.
    AArch64 and x86-64 differ in the sum: byte size against number of words. One convention should be fixed.
-   *x86-64:* the small fixed program is enough only for arrays that hold their elements as bytes. An `Array UInt32` holds boxed words of 8
-   bytes: the wrapper has to allocate the result, unpack the input, call, and box the kept words. It is printed as LLVM text from syntax
-   trees and compiled by clang; it is tested, and nothing about it is proved. A kernel on 8-byte slots would need no loops in the wrapper.
+   *x86-64:* the kernel takes the address of the array object and reads and writes the 8-byte slots itself, and the size and capacity fields.
+   So the wrapper has no loop: it allocates, calls, and returns the new array, or frees it and calls the ordinary code. It is printed as LLVM
+   text from syntax trees and compiled by clang; it is tested, and nothing about it is proved.
 4. **CPU features.** On `mc/arm64-lowering` the bytes use base Armv8-A with Advanced SIMD. The runtime
    and clang's output for `aarch64-linux-gnu` need it already, so no new check; a system without `HWCAP_ASIMD` is not supported. Bytes with SVE `COMPACT` (`mc/arm64-compress`), AVX2, AVX-512 or SSE4.2 `crc32` need one.
    - *Which features*: a function `needs : bytes → list of features`, computed from the decoded instructions, with a theorem
@@ -62,7 +62,7 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    run in CI with the linker that ships with Lean. Benchmarks: a kernel that is slower than LLVM's code should not be chosen.
    Speed of the ARM64 bytes has not been measured.
    *x86-64:* the tamper test exists (`tamper.py`) but no CI job runs it. Author's timing (`time.py`, one Zen 5 machine, random words): faster than stock Lean from
-   16 elements on, 2.7 times at 1003; slower for 0 and 1 elements, where the wrapper allocates for nothing, and slower than the LLVM kernel of
+   16 elements on, 4.0 times at 1003; slower for 0 and 1 elements, where the wrapper allocates for nothing, and slower than the LLVM kernel of
    `exp/int-16` on an array that exists, which holds 4 bytes for each element there. The driver has no rule yet that looks at speed.
 
 Not planned here: Mach-O and PE files, shared libraries (the checker accepts a DYN file, but a hidden kernel can only be
