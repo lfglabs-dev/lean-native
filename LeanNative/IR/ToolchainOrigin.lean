@@ -24,16 +24,14 @@ def resolveLeanSysroot : IO System.FilePath := do
     if out.exitCode == 0 && !out.stdout.trimAscii.isEmpty then
       return System.FilePath.mk out.stdout.trimAscii.toString
   catch _ => pure ()
-  try
-    Lean.findSysroot
-  catch _ =>
-    let home := (← IO.getEnv "HOME").getD ""
-    let elan := (← IO.getEnv "ELAN_HOME").getD s!"{home}/.elan"
-    let tc := (Lean.toolchain.replace "/" "--").replace ":" "---"
-    for base in [elan, "/var/lib/sandboxed-node/.elan", "/var/lib/orb-node/work/caches/elan"] do
-      let p := System.FilePath.mk base / "toolchains" / tc
-      if !tc.isEmpty && (← (p / "bin" / "lean").pathExists) then return p
-    throw <| IO.userError s!"could not locate the Lean sysroot for {Lean.toolchain}"
+  -- Not `Lean.findSysroot`: it answers "" for an empty `LEAN_SYSROOT`.
+  let home := (← IO.getEnv "HOME").getD ""
+  let elan := (← IO.getEnv "ELAN_HOME").getD s!"{home}/.elan"
+  let tc := (Lean.toolchain.replace "/" "--").replace ":" "---"
+  for base in [elan, "/var/lib/sandboxed-node/.elan", "/var/lib/orb-node/work/caches/elan"] do
+    let p := System.FilePath.mk base / "toolchains" / tc
+    if !tc.isEmpty && (← (p / "bin" / "lean").pathExists) then return p
+  throw <| IO.userError s!"could not locate the Lean sysroot for {Lean.toolchain}"
 
 /-- Whether the `.olean` that `modName` resolves to lies in the toolchain's library directory, both
     paths resolved. `none` when that cannot be determined. -/

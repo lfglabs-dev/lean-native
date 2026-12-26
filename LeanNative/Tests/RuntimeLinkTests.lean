@@ -59,6 +59,18 @@ run_cmd withHarness fun h => do
       let needed ← IO.Process.run { cmd := "ldd", args := #[h.path name] }
       if decide ((needed.splitOn "libleanshared").length > 1) == static then
         h.fail s!"{name}: want static={static}, linked with {needed}"
+  -- The same without a `lean` on the `PATH`, where the toolchain is looked for in `ELAN_HOME`.
+  let elan := h.dir / "elan"
+  let link := elan / "toolchains" / (Lean.toolchain.replace "/" "--").replace ":" "---"
+  IO.FS.createDirAll (elan / "toolchains")
+  discard <| IO.Process.run { cmd := "ln", args := #["-s", root, link.toString] }
+  IO.FS.writeFile (h.path "Root.lean")
+    "import LeanNative.IR.ToolchainOrigin\ndef main : IO Unit := do IO.print (← LeanNative.IR.resolveLeanSysroot)"
+  for sysroot in [none, some ""] do
+    let env := #[("LEAN_SYSROOT", sysroot), ("PATH", some "/does/not/exist"), ("ELAN_HOME", some elan.toString)]
+    let r ← IO.Process.output { cmd := s!"{root}/bin/lean", args := #["--run", h.path "Root.lean"], env }
+    unless r.exitCode == 0 && r.stdout == link.toString do
+      h.fail s!"LEAN_SYSROOT={sysroot}, no lean on the PATH: {r.stdout}{r.stderr}"
   -- `--opt` reaches the link and must not change what is linked.
   for opt in ["-lleanshared", "-lLeanChecker", "-Ofast", ""] do
     let r ← h.build [h.path "Plain.lean", s!"--opt={opt}"] "Opt"
