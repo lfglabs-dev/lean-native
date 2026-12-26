@@ -192,6 +192,11 @@ theorem factHolds_frame {xs : List VarId} {env env' : VarEnv} {y : VarId} {f : W
     have hb : b ∉ xs := fun hm => by have := (hy b hm).2; simp [factSafeForDst] at this
     obtain ⟨va, vb, h1, h2, h3⟩ := h
     exact ⟨va, vb, by rw [hfr a ha, h1], by rw [hfr b hb, h2], by rw [hfr y hyn, h3]⟩
+  | orPair s a b t =>
+    have ha : a ∉ xs := fun hm => by have := (hy a hm).2; simp [factSafeForDst] at this
+    have hb : b ∉ xs := fun hm => by have := (hy b hm).2; simp [factSafeForDst] at this
+    obtain ⟨va, vb, h1, h2, h3, hm⟩ := h
+    exact ⟨va, vb, by rw [hfr a ha, h1], by rw [hfr b hb, h2], by rw [hfr y hyn, h3], hm⟩
   | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ =>
     have ha : a ∉ xs := fun hm => by have := (hy a hm).2; simp [factSafeForDst] at this
     obtain ⟨va, h1, h3⟩ := h

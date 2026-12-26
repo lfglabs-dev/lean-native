@@ -33,6 +33,7 @@ open LeanNative.IR.LNIR0
 inductive WordFact where
   | constWord (ty : ScalarTy) (bits : BitVec 64)
   | xorPair (ty : ScalarTy) (lhs rhs : VarId)
+  | orPair (ty : ScalarTy) (lhs rhs : VarId) (t : LeanNative.Analysis.Tnum64)
   | bitNot (ty : ScalarTy) (src : VarId)
   | arithNeg (ty : ScalarTy) (src : VarId)
   | addConst (ty : ScalarTy) (src : VarId) (c : BitVec 64)
@@ -44,7 +45,7 @@ abbrev WordEnv := List (VarId × WordFact)
 
 def factSafeForDst (dst : VarId) : WordFact → Bool
   | .constWord _ _ | .tnum _ _ => true
-  | .xorPair _ a b => dst != a && dst != b
+  | .xorPair _ a b | .orPair _ a b _ => dst != a && dst != b
   | .bitNot _ s => dst != s
   | .arithNeg _ s | .addConst _ s _ | .andMask _ s _ => dst != s
 
@@ -58,27 +59,41 @@ def bindFact (wenv : WordEnv) (x : VarId) (f : WordFact) : WordEnv :=
 def lookupFact? (wenv : WordEnv) (x : VarId) : Option WordFact :=
   (wenv.find? (·.1 == x)).map Prod.snd
 
-/-- Derive multi-width KnownBits (`Tnum64`) for variable `x` at scalar width `s`. -/
-def lookupTnum (wenv : WordEnv) (x : VarId) (s : ScalarTy) : LeanNative.Analysis.Tnum64 :=
+/-- Base KnownBits (`Tnum64`) without traversing unary complement edges. -/
+def lookupBaseTnum (wenv : WordEnv) (x : VarId) (s : ScalarTy) : LeanNative.Analysis.Tnum64 :=
   match lookupFact? wenv x with
   | some (.constWord s' bv) =>
     if s == s' then .ofConst (s.clamp bv) else .topMask s.mask64
   | some (.andMask s' _ m) =>
     if s == s' then ((LeanNative.Analysis.Tnum64.topMask s.mask64).and (.ofConst (s.clamp m))).clamp s.mask64
     else .topMask s.mask64
-  | some (.tnum s' t) =>
+  | some (.orPair s' _ _ t) | some (.tnum s' t) =>
     if s == s' then t.clamp s.mask64 else .topMask s.mask64
   | _ => .topMask s.mask64
+
+/-- Derive multi-width KnownBits (`Tnum64`) for variable `x` at scalar width `s`
+    (including 1-hop bitwise complement via `Tnum64.notMask`). -/
+def lookupTnum (wenv : WordEnv) (x : VarId) (s : ScalarTy) : LeanNative.Analysis.Tnum64 :=
+  match lookupFact? wenv x with
+  | some (.bitNot s' src) =>
+    if s == s' then (lookupBaseTnum wenv src s).notMask s.mask64 else .topMask s.mask64
+  | _ => lookupBaseTnum wenv x s
 
 def lookupConst? (wenv : WordEnv) (x : VarId) (s : ScalarTy) : Option (BitVec 64) :=
   (lookupTnum wenv x s).isConst?
 
-def lookupAnyConst? (wenv : WordEnv) (x : VarId) : Option (ScalarTy × BitVec 64) := do
+def lookupAnyTnum? (wenv : WordEnv) (x : VarId) : Option (ScalarTy × LeanNative.Analysis.Tnum64) := do
   let (_, f) ← wenv.find? (·.1 == x)
   match f with
-  | .constWord s bv => some (s, s.clamp bv)
-  | .tnum s t => (t.clamp s.mask64).isConst?.map fun c => (s, c)
+  | .constWord s bv => some (s, .ofConst (s.clamp bv))
+  | .andMask s _ m =>
+    some (s, ((LeanNative.Analysis.Tnum64.topMask s.mask64).and (.ofConst (s.clamp m))).clamp s.mask64)
+  | .orPair s _ _ t | .tnum s t => some (s, t.clamp s.mask64)
   | _ => none
+
+def lookupAnyConst? (wenv : WordEnv) (x : VarId) : Option (ScalarTy × BitVec 64) := do
+  let (s, t) ← lookupAnyTnum? wenv x
+  t.isConst?.map fun c => (s, c)
 
 /-- Exact base-2 logarithm `k` (`1 ≤ k < s.bits`) when `c` is an exact power of two `1 <<< k`. -/
 def exactPow2Shift? (s : ScalarTy) (c : BitVec 64) : Option Nat :=
@@ -176,6 +191,14 @@ def rewriteOp (wenv : WordEnv) (op : PrimOp) (args : List VarId) : RewrittenStep
         else match tb.isConst?, lookupFact? wenv a with
           | some cb, some (.andMask t x m) =>
             if s == t then .litThenFactOp s (s.clamp (m &&& cb)) (.band s) x else .op op args
+          | some cb, some (.xorPair t x y) =>
+            if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (.band s) [x, b]
+            else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (.band s) [y, b]
+            else .op op args
+          | some cb, some (.orPair t x y _) =>
+            if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (.band s) [x, b]
+            else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (.band s) [y, b]
+            else .op op args
           | _, _ => .op op args
   | .bor s, [a, b] =>
     if a == b then .op .copy [a]
@@ -232,9 +255,11 @@ def rewriteOp (wenv : WordEnv) (op : PrimOp) (args : List VarId) : RewrittenStep
   | .select _, [c, t, e] =>
     if t == e then .op .copy [t]
     else
-      match lookupAnyConst? wenv c with
-      | some (_, cb) =>
-        if cb != 0#64 then .op .copy [t] else .op .copy [e]
+      match lookupAnyTnum? wenv c with
+      | some (_, tc) =>
+        if tc.minVal > 0 then .op .copy [t]
+        else if tc.maxVal == 0 then .op .copy [e]
+        else .op op args
       | none => .op op args
   | _, _ => .op op args
 
@@ -263,7 +288,9 @@ def wordOpFacts (wenv : WordEnv) (dst : VarId) (op : PrimOp) (args : List VarId)
     | none =>
       bindFact wenv dst (.tnum s (((lookupTnum wenv a s).and (lookupTnum wenv b s)).clamp s.mask64))
   | .bor s, [a, b] =>
-    bindFact wenv dst (.tnum s (((lookupTnum wenv a s).or (lookupTnum wenv b s)).clamp s.mask64))
+    let t := ((lookupTnum wenv a s).or (lookupTnum wenv b s)).clamp s.mask64
+    if dst != a && dst != b then bindFact wenv dst (.orPair s a b t)
+    else bindFact wenv dst (.tnum s t)
   | .lshr s, [a, b] =>
     match lookupConst? wenv b s with
     | some cb =>

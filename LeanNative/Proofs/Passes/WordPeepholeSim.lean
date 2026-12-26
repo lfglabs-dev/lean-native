@@ -104,7 +104,9 @@ theorem wordOpFacts_sound {w : WordEnv} {env : VarEnv} {h : Heap} {dst : VarId} 
     · rename_i _ _ _ _ _ _ hm
       exact factsSound_bind hF fun hs => factHolds_andMask hF hN hm hA hE hs
     · exact factsSound_bind hF fun _ => factHolds_bandTnum hF hN hA hE
-  · exact factsSound_bind hF fun _ => factHolds_borTnum hF hN hA hE
+  · split
+    · exact factsSound_bind hF fun hs => factHolds_orPair hF hN hA hE hs
+    · exact factsSound_bind hF fun _ => factHolds_borTnum hF hN hA hE
   · split
     · rename_i _ _ _ _ _ _ hc
       exact factsSound_bind hF fun _ => factHolds_lshrTnum hF hN hc hA hE

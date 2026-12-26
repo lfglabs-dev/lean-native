@@ -50,6 +50,11 @@ theorem factHolds_bind_other {env : VarEnv} {x y : VarId} {v : Val} {f : WordFac
     obtain ⟨va, vb, ha, hb, hx⟩ := h
     exact ⟨va, vb, by rw [lb_ne (Ne.symm hs.1)]; exact ha,
       by rw [lb_ne (Ne.symm hs.2)]; exact hb, by rw [lb_ne hy]; exact hx⟩
+  | orPair s a b t =>
+    simp only [factSafeForDst, Bool.and_eq_true, bne_iff_ne, ne_eq] at hs
+    obtain ⟨va, vb, ha, hb, hx, hm⟩ := h
+    exact ⟨va, vb, by rw [lb_ne (Ne.symm hs.1)]; exact ha,
+      by rw [lb_ne (Ne.symm hs.2)]; exact hb, by rw [lb_ne hy]; exact hx, hm⟩
   | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ =>
     simp only [factSafeForDst, bne_iff_ne, ne_eq] at hs
     obtain ⟨va, ha, hx⟩ := h
@@ -104,6 +109,11 @@ theorem factHolds_copy {env : VarEnv} {src dst : VarId} {w : Val} {f : WordFact}
     obtain ⟨va, vb, ha, hb, hx⟩ := hf
     exact ⟨va, vb, by rw [lb_ne (Ne.symm hs.1)]; exact ha,
       by rw [lb_ne (Ne.symm hs.2)]; exact hb, by rw [lb_self, ← hsrc, hx]⟩
+  | orPair s a b t =>
+    simp only [factSafeForDst, Bool.and_eq_true, bne_iff_ne, ne_eq] at hs
+    obtain ⟨va, vb, ha, hb, hx, hm⟩ := hf
+    exact ⟨va, vb, by rw [lb_ne (Ne.symm hs.1)]; exact ha,
+      by rw [lb_ne (Ne.symm hs.2)]; exact hb, by rw [lb_self, ← hsrc, hx], hm⟩
   | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ =>
     simp only [factSafeForDst, bne_iff_ne, ne_eq] at hs
     obtain ⟨va, ha, hx⟩ := hf
@@ -192,6 +202,21 @@ theorem factHolds_borTnum {w : WordEnv} {env : VarEnv} {a b dst : VarId} {s : Sc
   obtain ⟨x, y, rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
   simp [evalPrimOp] at hOp; subst v
   exact ⟨s.clamp (x ||| y), lb_self,
+    Tnum64Proofs.clamp_mem s.mask64
+      (Tnum64Proofs.or_mem (lookupTnum_sound_norm hF hN ha) (lookupTnum_sound_norm hF hN hb))⟩
+
+theorem factHolds_orPair {w : WordEnv} {env : VarEnv} {a b dst : VarId} {s : ScalarTy}
+    {vs : List Val} {v : Val} {h : Heap} (hF : FactsSound w env) (hN : EnvNorm env)
+    (hA : [a, b].mapM env.lookup? = some vs) (hOp : evalPrimOp (.bor s) vs h = some v)
+    (hs : factSafeForDst dst (.orPair s a b (((lookupTnum w a s).or (lookupTnum w b s)).clamp s.mask64)) = true) :
+    FactHolds (env.bind dst v) dst
+      (.orPair s a b (((lookupTnum w a s).or (lookupTnum w b s)).clamp s.mask64)) := by
+  simp only [factSafeForDst, Bool.and_eq_true, bne_iff_ne, ne_eq] at hs
+  obtain ⟨va, vb, ha, hb, rfl⟩ := mapM2 hA
+  obtain ⟨x, y, rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
+  simp [evalPrimOp] at hOp; subst v
+  exact ⟨x, y, by rw [lb_ne (Ne.symm hs.1)]; exact ha,
+    by rw [lb_ne (Ne.symm hs.2)]; exact hb, lb_self,
     Tnum64Proofs.clamp_mem s.mask64
       (Tnum64Proofs.or_mem (lookupTnum_sound_norm hF hN ha) (lookupTnum_sound_norm hF hN hb))⟩
 

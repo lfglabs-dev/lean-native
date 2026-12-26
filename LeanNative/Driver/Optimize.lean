@@ -481,7 +481,8 @@ def certBitVecSimpLemmas : String :=
   "BitVec.xor_self, BitVec.xor_zero, BitVec.zero_xor, BitVec.xor_assoc, BitVec.xor_comm, " ++
   "BitVec.not_not, BitVec.neg_neg, " ++
   "BitVec.shiftLeft_eq', BitVec.ushiftRight_eq', BitVec.shiftLeft_zero, BitVec.ushiftRight_zero, " ++
-  "lnir_shiftLeft_lit, lnir_ushiftRight_lit, BitVec.add_assoc, BitVec.sub_eq_add_neg, BitVec.and_assoc, " ++
+  "lnir_shiftLeft_lit, lnir_ushiftRight_lit, BitVec.add_assoc, BitVec.sub_eq_add_neg, " ++
+  "BitVec.add_right_neg, BitVec.add_left_neg, BitVec.neg_zero, BitVec.and_assoc, " ++
   "lnir_and_ones, lnir_ones_and, lnir_or_ones, lnir_ones_or, " ++
   "lnir_xor_left_comm, lnir_xor_cancel_left, lnir_umod_pow2, " ++
   "BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceDiv, BitVec.reduceMod, " ++

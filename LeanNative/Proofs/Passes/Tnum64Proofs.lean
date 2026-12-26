@@ -25,6 +25,31 @@ theorem mem_wf {t : Tnum64} {x : BitVec 64} (h : t.mem x) : t.WF := by
   rw [BitVec.getElem_and, bit_of_mem h i hi, BitVec.getElem_zero]
   cases x[i] <;> cases t.mask[i] <;> rfl
 
+private theorem getElem_ofNat64 (n i : Nat) (hi : i < 64) :
+    (BitVec.ofNat 64 n)[i] = n.testBit i := by
+  rw [← BitVec.getLsbD_eq_getElem hi, BitVec.getLsbD_ofNat, decide_eq_true hi, Bool.true_and]
+
+theorem ofTnum_wf (t : Tnum) : (Tnum64.ofTnum t).WF := by
+  unfold Tnum64.WF Tnum64.ofTnum; ext i hi; simp
+
+/-- Bidirectional semantic equivalence between 64-bit `AiPcc.Tnum` and `Tnum64` (zero `WF` assumptions). -/
+theorem ofTnum_mem_iff {t : Tnum} {v : Nat} :
+    (Tnum64.ofTnum t).mem (BitVec.ofNat 64 v) ↔ t.mem v := by
+  constructor
+  · intro hm i hi hmask
+    have hi64 : i < 64 := hi
+    have hbit := congrArg (fun b : BitVec 64 => b[i]) hm
+    simp only [Tnum64.ofTnum, BitVec.getElem_and, BitVec.getElem_not,
+      getElem_ofNat64 _ i hi64, hmask] at hbit
+    simpa using hbit
+  · intro hm
+    ext i hi
+    have hw : i < wordBits := hi
+    simp only [Tnum64.ofTnum, BitVec.getElem_and, BitVec.getElem_not, getElem_ofNat64 _ i hi]
+    cases hmask : t.mask.testBit i
+    · simpa using hm i hw hmask
+    · simp
+
 /-- Semantic bridge from `BitVec 64` `Tnum64.mem` to `Nat` `AiPcc.Tnum.mem`. -/
 theorem mem_toTnum {t : Tnum64} {x : BitVec 64} (h : t.mem x) : t.toTnum.mem x.toNat := by
   intro i hi hm
@@ -35,6 +60,14 @@ theorem mem_toTnum {t : Tnum64} {x : BitVec 64} (h : t.mem x) : t.toTnum.mem x.t
       ← BitVec.getElem_eq_testBit_toNat t.val i (h := hi64),
       bit_of_mem h i hi64, hm]
   simp
+
+theorem toTnum_mem_of_ofNat {t : Tnum64} {v : Nat} (h : t.mem (BitVec.ofNat 64 v)) :
+    t.toTnum.mem v := by
+  have h1 := mem_toTnum h
+  intro i hi hm
+  have hi64 : i < 64 := hi
+  have h2 := h1 i hi hm
+  rwa [BitVec.toNat_ofNat, Nat.testBit_mod_two_pow, decide_eq_true hi64, Bool.true_and] at h2
 
 theorem ofConst_wf (c : BitVec 64) : (Tnum64.ofConst c).WF := by
   simp [Tnum64.WF, Tnum64.ofConst]
@@ -147,6 +180,15 @@ theorem toNat_le_maxVal {t : Tnum64} {x : BitVec 64} (ht : t.mem x) :
     x.toNat ≤ t.maxVal := by
   unfold Tnum64.maxVal
   rw [← and_val_or_mask_eq ht, BitVec.toNat_and]
+  exact Nat.and_le_right
+
+theorem maxVal_and_ofConst_le (t : Tnum64) (c : BitVec 64) :
+    (t.and (.ofConst c)).maxVal ≤ c.toNat := by
+  have hsub : ((t.and (.ofConst c)).val ||| (t.and (.ofConst c)).mask) =
+      (((t.and (.ofConst c)).val ||| (t.and (.ofConst c)).mask) &&& c) := by
+    ext i hi; simp [Tnum64.and, Tnum64.ofConst]; cases c[i] <;> simp
+  unfold Tnum64.maxVal
+  rw [hsub, BitVec.toNat_and]
   exact Nat.and_le_right
 
 theorem minVal_le_toNat {t : Tnum64} {x : BitVec 64} (ht : t.mem x) :

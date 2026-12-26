@@ -111,28 +111,114 @@ def meet (a b : Tnum) : Tnum :=
 
 end Tnum
 
-/-! ## `Tnum` transfer functions -/
+/-! ## Shared Multi-Width `BitVec 64` `Tnum64` & `DemandedBits` Engine
 
-/-- Known-bits conjunction.  A result bit stays unknown only when it is unknown in an operand
-    *and* neither operand already pins it to zero, so `b &&& 63` is known to be below `64`. -/
-def tnumAnd (a b : Tnum) : Tnum :=
-  ⟨a.value &&& b.value,
-   (a.mask ||| b.mask) &&& (a.value ||| a.mask) &&& (b.value ||| b.mask)⟩
+Unified KnownBits / range-bound / demanded-bits domain shared across `AiPcc`, `WordPeephole`
+(`ScalarTy` width masks), and `CongruenceDag` (`IntWidth` width masks) without a separate
+algebraic representation. Every constructor maintains the canonical invariant `val &&& mask = 0#64`. -/
 
-/-- Known-bits disjunction: a known-1 bit in either operand forces the result bit to 1 even when
-    the other operand is unknown (`known1` clears the unknown mask without assuming `WF`). -/
-def tnumOr (a b : Tnum) : Tnum :=
-  let known1 := (a.value &&& wnot a.mask) ||| (b.value &&& wnot b.mask)
-  ⟨a.value ||| b.value, (a.mask ||| b.mask) &&& wnot known1⟩
+structure Tnum64 where
+  val  : BitVec 64
+  mask : BitVec 64
+  deriving Repr, DecidableEq, Inhabited
 
-/-- Known-bits exclusive or. -/
-def tnumXor (a b : Tnum) : Tnum := ⟨a.value ^^^ b.value, a.mask ||| b.mask⟩
+namespace Tnum64
 
-/-- Known-bits left shift by a constant amount. -/
-def tnumShl (a : Tnum) (k : Nat) : Tnum := ⟨a.value <<< k, a.mask <<< k⟩
+/-- Canonical invariant: no bit is simultaneously marked known-1 and unknown. -/
+def WF (t : Tnum64) : Prop := t.val &&& t.mask = 0#64
 
-/-- Known-bits logical right shift by a constant amount. -/
-def tnumShr (a : Tnum) (k : Nat) : Tnum := ⟨a.value >>> k, a.mask >>> k⟩
+/-- Concretization over `BitVec 64`: known bits agree with `val` (and `WF` holds when inhabited). -/
+def mem (t : Tnum64) (x : BitVec 64) : Prop := x &&& ~~~t.mask = t.val
+
+/-- Canonical lift from 64-bit `Nat` `AiPcc.Tnum` into `Tnum64` (clearing `value` on unknown bits). -/
+def ofTnum (t : Tnum) : Tnum64 :=
+  let m := BitVec.ofNat 64 t.mask
+  ⟨BitVec.ofNat 64 t.value &&& ~~~m, m⟩
+
+/-- Bridge from `Tnum64` to the 64-bit `Nat` `AiPcc.Tnum` domain. -/
+def toTnum (t : Tnum64) : Tnum := ⟨t.val.toNat, t.mask.toNat⟩
+
+/-- Exact constant `c`. -/
+def ofConst (c : BitVec 64) : Tnum64 := ⟨c, 0#64⟩
+
+/-- Top value clamped to width mask `wmask` (all bits outside `wmask` known-0). -/
+def topMask (wmask : BitVec 64) : Tnum64 := ⟨0#64, wmask⟩
+
+/-- Clamp an existing `Tnum64` to width mask `wmask`. -/
+def clamp (wmask : BitVec 64) (t : Tnum64) : Tnum64 := ⟨t.val &&& wmask, t.mask &&& wmask⟩
+
+/-- Known-bits bitwise AND. -/
+def and (a b : Tnum64) : Tnum64 :=
+  let v := a.val &&& b.val
+  let m := (a.mask ||| b.mask) &&& (a.val ||| a.mask) &&& (b.val ||| b.mask) &&& ~~~v
+  ⟨v, m⟩
+
+/-- Known-bits bitwise OR (known-1 in either operand clears unknown mask bit). -/
+def or (a b : Tnum64) : Tnum64 :=
+  let v := a.val ||| b.val
+  ⟨v, (a.mask ||| b.mask) &&& ~~~v⟩
+
+/-- Known-bits bitwise XOR. -/
+def xor (a b : Tnum64) : Tnum64 :=
+  let m := a.mask ||| b.mask
+  ⟨(a.val ^^^ b.val) &&& ~~~m, m⟩
+
+/-- Width-clamped bitwise complement `(~~~x) &&& wmask`. -/
+def notMask (wmask : BitVec 64) (a : Tnum64) : Tnum64 :=
+  ⟨(~~~(a.val ||| a.mask)) &&& wmask, a.mask &&& wmask⟩
+
+/-- Width-clamped left shift by constant `k`: `((x <<< k) &&& wmask)`. -/
+def shlConst (wmask : BitVec 64) (a : Tnum64) (k : Nat) : Tnum64 :=
+  ⟨(a.val <<< k) &&& wmask, (a.mask <<< k) &&& wmask⟩
+
+/-- Logical right shift by constant `k`: `x >>> k` (high `k` bits become known-0). -/
+def lshrConst (a : Tnum64) (k : Nat) : Tnum64 := ⟨a.val >>> k, a.mask >>> k⟩
+
+/-- Extract singleton constant when all 64 bits are known (`mask == 0`). -/
+def isConst? (t : Tnum64) : Option (BitVec 64) :=
+  if t.mask == 0#64 then some t.val else none
+
+/-- Inclusive upper bound on `x.toNat` for any `x` with `t.mem x`. -/
+def maxVal (t : Tnum64) : Nat := (t.val ||| t.mask).toNat
+
+/-- Inclusive lower bound on `x.toNat` for any `x` with `t.mem x`. -/
+def minVal (t : Tnum64) : Nat := t.val.toNat
+
+/-- True when `a` and `b` have disjoint possible-1 bit positions (`x &&& y = 0`). -/
+def andDisjoint (a b : Tnum64) : Bool := ((a.val ||| a.mask) &&& (b.val ||| b.mask)) == 0#64
+
+/-- True when every possible-1 bit of `a` is already known-1 in `b` (`x &&& y = x`). -/
+def andCovers (a b : Tnum64) : Bool := ((a.val ||| a.mask) &&& ~~~b.val) == 0#64
+
+/-- True when every possible-1 bit of `b` is already known-1 in `a` (`x ||| y = x`). -/
+def orSubsumed (a b : Tnum64) : Bool := ((b.val ||| b.mask) &&& ~~~a.val) == 0#64
+
+/-- True when known-1 bits of `a` and `b` together cover all bits of `wmask` (`x ||| y = wmask`). -/
+def orSaturatesPair (a b : Tnum64) (wmask : BitVec 64) : Bool :=
+  ((a.val ||| b.val) &&& wmask) == wmask
+
+/-- Backward DemandedBits check: `t` has zero possible-1 bits inside `demanded`. -/
+def unobservedUnderMask (t : Tnum64) (demanded : BitVec 64) : Bool :=
+  ((t.val ||| t.mask) &&& demanded) == 0#64
+
+end Tnum64
+
+/-! ## `Tnum` transfer functions (bitwise & shift transfers delegated directly to `Tnum64`) -/
+
+/-- Known-bits conjunction, delegated directly to `Tnum64.and`. -/
+def tnumAnd (a b : Tnum) : Tnum := ((Tnum64.ofTnum a).and (Tnum64.ofTnum b)).toTnum
+
+/-- Known-bits disjunction, delegated directly to `Tnum64.or` (known-1 clears unknown mask). -/
+def tnumOr (a b : Tnum) : Tnum := ((Tnum64.ofTnum a).or (Tnum64.ofTnum b)).toTnum
+
+/-- Known-bits exclusive or, delegated directly to `Tnum64.xor`. -/
+def tnumXor (a b : Tnum) : Tnum := ((Tnum64.ofTnum a).xor (Tnum64.ofTnum b)).toTnum
+
+/-- Known-bits left shift by a constant amount, delegated directly to `Tnum64.shlConst`. -/
+def tnumShl (a : Tnum) (k : Nat) : Tnum := ((Tnum64.ofTnum a).shlConst (~~~0#64) k).toTnum
+
+/-- Known-bits logical right shift by a constant amount, delegated directly to `Tnum64.lshrConst`. -/
+def tnumShr (a : Tnum) (k : Nat) : Tnum := ((Tnum64.ofTnum a).lshrConst k).toTnum
 
 /-- Known-bits addition.  The low `lowestUnknown (a.mask ||| b.mask)` bits of the sum are exact
     (no unknown operand bit can inject a carry below that position); every higher bit is
@@ -652,92 +738,5 @@ def witnessCfg : Cfg :=
       else
         { instrs := [], guard? := none }
     succ := fun v => if v = 0 then [1] else [] }
-
-/-! ## Shared Multi-Width `BitVec 64` `Tnum64` & `DemandedBits` Engine
-
-Unified KnownBits / range-bound / demanded-bits domain shared across `AiPcc`, `WordPeephole`
-(`ScalarTy` width masks), and `CongruenceDag` (`IntWidth` width masks) without a separate
-algebraic representation. Every constructor maintains the canonical invariant `val &&& mask = 0#64`. -/
-
-structure Tnum64 where
-  val  : BitVec 64
-  mask : BitVec 64
-  deriving Repr, DecidableEq, Inhabited
-
-namespace Tnum64
-
-/-- Canonical invariant: no bit is simultaneously marked known-1 and unknown. -/
-def WF (t : Tnum64) : Prop := t.val &&& t.mask = 0#64
-
-/-- Concretization over `BitVec 64`: known bits agree with `val` (and `WF` holds when inhabited). -/
-def mem (t : Tnum64) (x : BitVec 64) : Prop := x &&& ~~~t.mask = t.val
-
-/-- Bridge to the 64-bit `Nat` `AiPcc.Tnum` domain. -/
-def toTnum (t : Tnum64) : Tnum := ⟨t.val.toNat, t.mask.toNat⟩
-
-/-- Exact constant `c`. -/
-def ofConst (c : BitVec 64) : Tnum64 := ⟨c, 0#64⟩
-
-/-- Top value clamped to width mask `wmask` (all bits outside `wmask` known-0). -/
-def topMask (wmask : BitVec 64) : Tnum64 := ⟨0#64, wmask⟩
-
-/-- Clamp an existing `Tnum64` to width mask `wmask`. -/
-def clamp (wmask : BitVec 64) (t : Tnum64) : Tnum64 := ⟨t.val &&& wmask, t.mask &&& wmask⟩
-
-/-- Known-bits bitwise AND. -/
-def and (a b : Tnum64) : Tnum64 :=
-  let v := a.val &&& b.val
-  let m := (a.mask ||| b.mask) &&& (a.val ||| a.mask) &&& (b.val ||| b.mask) &&& ~~~v
-  ⟨v, m⟩
-
-/-- Known-bits bitwise OR (known-1 in either operand clears unknown mask bit). -/
-def or (a b : Tnum64) : Tnum64 :=
-  let v := a.val ||| b.val
-  ⟨v, (a.mask ||| b.mask) &&& ~~~v⟩
-
-/-- Known-bits bitwise XOR. -/
-def xor (a b : Tnum64) : Tnum64 :=
-  let m := a.mask ||| b.mask
-  ⟨(a.val ^^^ b.val) &&& ~~~m, m⟩
-
-/-- Width-clamped bitwise complement `(~~~x) &&& wmask`. -/
-def notMask (wmask : BitVec 64) (a : Tnum64) : Tnum64 :=
-  ⟨(~~~(a.val ||| a.mask)) &&& wmask, a.mask &&& wmask⟩
-
-/-- Width-clamped left shift by constant `k`: `((x <<< k) &&& wmask)`. -/
-def shlConst (wmask : BitVec 64) (a : Tnum64) (k : Nat) : Tnum64 :=
-  ⟨(a.val <<< k) &&& wmask, (a.mask <<< k) &&& wmask⟩
-
-/-- Logical right shift by constant `k`: `x >>> k` (high `k` bits become known-0). -/
-def lshrConst (a : Tnum64) (k : Nat) : Tnum64 := ⟨a.val >>> k, a.mask >>> k⟩
-
-/-- Extract singleton constant when all 64 bits are known (`mask == 0`). -/
-def isConst? (t : Tnum64) : Option (BitVec 64) :=
-  if t.mask == 0#64 then some t.val else none
-
-/-- Inclusive upper bound on `x.toNat` for any `x` with `t.mem x`. -/
-def maxVal (t : Tnum64) : Nat := (t.val ||| t.mask).toNat
-
-/-- Inclusive lower bound on `x.toNat` for any `x` with `t.mem x`. -/
-def minVal (t : Tnum64) : Nat := t.val.toNat
-
-/-- True when `a` and `b` have disjoint possible-1 bit positions (`x &&& y = 0`). -/
-def andDisjoint (a b : Tnum64) : Bool := ((a.val ||| a.mask) &&& (b.val ||| b.mask)) == 0#64
-
-/-- True when every possible-1 bit of `a` is already known-1 in `b` (`x &&& y = x`). -/
-def andCovers (a b : Tnum64) : Bool := ((a.val ||| a.mask) &&& ~~~b.val) == 0#64
-
-/-- True when every possible-1 bit of `b` is already known-1 in `a` (`x ||| y = x`). -/
-def orSubsumed (a b : Tnum64) : Bool := ((b.val ||| b.mask) &&& ~~~a.val) == 0#64
-
-/-- True when known-1 bits of `a` and `b` together cover all bits of `wmask` (`x ||| y = wmask`). -/
-def orSaturatesPair (a b : Tnum64) (wmask : BitVec 64) : Bool :=
-  ((a.val ||| b.val) &&& wmask) == wmask
-
-/-- Backward DemandedBits check: `t` has zero possible-1 bits inside `demanded`. -/
-def unobservedUnderMask (t : Tnum64) (demanded : BitVec 64) : Bool :=
-  ((t.val ||| t.mask) &&& demanded) == 0#64
-
-end Tnum64
 
 end LeanNative.Analysis

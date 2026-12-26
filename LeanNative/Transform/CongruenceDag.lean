@@ -151,32 +151,63 @@ def CtxFact.Holds (env : Nat → VeIRWord) (dag : Dag) : CtxFact → Prop
   | .shiftLt n => ∀ w b, evalDag env dag n = .bits w b → b.toNat < (widthBound64 dag.width).toNat
   | .bitsLt n u => ∀ w b, evalDag env dag n = .bits w b → b.toNat < u
 
-/-- Structural KnownBits (`Tnum64`) inference over DAG nodes up to topological depth `fuel`,
-    reusing `LeanNative.Analysis.Tnum64` across arbitrary `IntWidth`s. -/
-def dagTnum (dag : Dag) : Nat → Nat → LeanNative.Analysis.Tnum64
-  | 0, _ => .topMask (maskWidth dag.width)
-  | fuel + 1, n =>
-    let wm := maskWidth dag.width
-    match nodeAt dag n with
-    | some ⟨.const c, _, _⟩ => .ofConst (clampWidth dag.width c)
-    | some ⟨.band, l, r⟩ => ((dagTnum dag fuel l).and (dagTnum dag fuel r)).clamp wm
-    | some ⟨.bor, l, r⟩ => ((dagTnum dag fuel l).or (dagTnum dag fuel r)).clamp wm
-    | some ⟨.bxor, l, r⟩ => ((dagTnum dag fuel l).xor (dagTnum dag fuel r)).clamp wm
-    | some ⟨.lshr, l, r⟩ =>
-      match (dagTnum dag fuel r).isConst? with
-      | some k => ((dagTnum dag fuel l).lshrConst k.toNat).clamp wm
-      | none => .topMask wm
-    | some ⟨.shl, l, r⟩ =>
-      match (dagTnum dag fuel r).isConst? with
-      | some k => (dagTnum dag fuel l).shlConst wm k.toNat
-      | none => .topMask wm
-    | _ => .topMask wm
+/-- Single-node KnownBits (`Tnum64`) transfer over DAG operators at width `w`. -/
+def dagTnumOp (w : IntWidth) (op : DagOp) (tl tr : LeanNative.Analysis.Tnum64) :
+    LeanNative.Analysis.Tnum64 :=
+  let wm := maskWidth w
+  match op with
+  | .const c => .ofConst (clampWidth w c)
+  | .band => (tl.and tr).clamp wm
+  | .bor => (tl.or tr).clamp wm
+  | .bxor => (tl.xor tr).clamp wm
+  | .lshr =>
+    match tr.isConst? with
+    | some k => (tl.lshrConst k.toNat).clamp wm
+    | none => .topMask wm
+  | .shl =>
+    match tr.isConst? with
+    | some k => tl.shlConst wm k.toNat
+    | none => .topMask wm
+  | _ => .topMask wm
 
-/-- Structural inclusive upper bound on node `n`'s defined value from shared `Tnum64.maxVal`
-    (`none` when out-of-range or when `Tnum64` leaves the full width range unconstrained). -/
+def tnumAt (w : IntWidth) (tbl : Array LeanNative.Analysis.Tnum64) (i : Nat) :
+    LeanNative.Analysis.Tnum64 :=
+  tbl[i]?.getD (.topMask (maskWidth w))
+
+/-- Compute KnownBits (`Tnum64`) across `dag.nodes` in one linear `O(|V|)` bottom-up pass
+    (preventing exponential DAG re-traversal on shared diamond cones). -/
+def dagTnumFrom (w : IntWidth) (tbl : Array LeanNative.Analysis.Tnum64) :
+    List DagNode → Array LeanNative.Analysis.Tnum64
+  | [] => tbl
+  | n :: rest =>
+    let k := tbl.size
+    let ok := (n.op.arity < 1 || n.lhs < k) && (n.op.arity < 2 || n.rhs < k)
+    let t :=
+      if ok then dagTnumOp w n.op (tnumAt w tbl n.lhs) (tnumAt w tbl n.rhs)
+      else .topMask (maskWidth w)
+    dagTnumFrom w (tbl.push t) rest
+
+def dagTnumTable (dag : Dag) : Array LeanNative.Analysis.Tnum64 :=
+  dagTnumFrom dag.width #[] dag.nodes.toList
+
+def dagTnum (dag : Dag) (n : Nat) : LeanNative.Analysis.Tnum64 :=
+  tnumAt dag.width (dagTnumTable dag) n
+
+def hasExplicitBandMask (dag : Dag) (tbl : Array LeanNative.Analysis.Tnum64) (n : Nat) : Bool :=
+  match nodeAt dag n with
+  | some ⟨.band, l, r⟩ =>
+    (tnumAt dag.width tbl l).mask == 0#64 || (tnumAt dag.width tbl r).mask == 0#64
+  | _ => false
+
+/-- Structural inclusive upper bound on node `n`'s defined value from shared `Tnum64.maxVal`.
+    Preserves constant-masked `.band` bounds (including full-width masks such as `x & 0xff` at
+    `.i8` and `x & -1` at `.i64`) while returning `none` when unconstrained (`y | 5`, `x + 5`). -/
 def bitsUpper (dag : Dag) (n : Nat) : Option Nat :=
-  let t := dagTnum dag (n + 1) n
-  if (nodeAt dag n).isSome && (t.mask == 0#64 || decide (t.maxVal < (maskWidth dag.width).toNat)) then
+  let tbl := dagTnumTable dag
+  let t := tnumAt dag.width tbl n
+  if (nodeAt dag n).isSome &&
+      (t.mask == 0#64 || hasExplicitBandMask dag tbl n ||
+       decide (t.maxVal < (maskWidth dag.width).toNat)) then
     some t.maxVal
   else none
 
