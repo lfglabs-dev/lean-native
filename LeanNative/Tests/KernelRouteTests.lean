@@ -200,4 +200,45 @@ run_cmd
   unless (kernelOf bare).isNone && kernelOf one == some (Json.mkObj [("k", "1")]) do throwError "the kernel is not in the summary"
   unless one.signingPayload != two.signingPayload && one.signingPayload != bare.signingPayload do throwError "not signed"
 
+/-! ## The mark of `kernel-install`, and the directory for the outputs -/
+
+run_cmd Elab.Command.liftCoreM do
+  let dir ← IO.FS.createTempDir
+  try
+    let ended : Except IO.Error IO.Process.Output := .ok { exitCode := 0, stdout := "out", stderr := "" }
+    let kind (d : System.FilePath) (e := ended) : CoreM String := do
+      match ← (KernelRoute.outcome d e).toBaseIO with
+      | .ok (.ok (.ok o)) => return s!"installed {o.stdout}"
+      | .ok (.ok (.error _)) => return "error of the build"
+      | .ok (.error why) => return s!"ordinary build: {why}"
+      | .error _ => return "ordinary build after an error"
+    let want (what expected : String) := unless what == expected do throwError "{what}, not {expected}"
+    want (← kind dir) "ordinary build: kernel-install failed"
+    want (← kind dir (.error (.userError "no output"))) "ordinary build after an error"
+    IO.FS.writeFile (dir / KernelRoute.refusalFile) "no"
+    want (← kind dir) "ordinary build: no"
+    -- a lookup that fails for another reason than a missing file: `pathExists` says `false` here too
+    if ← (dir / KernelRoute.refusalFile / KernelRoute.doneFile).pathExists then throwError "a file below a file"
+    want (← kind (dir / KernelRoute.refusalFile)) "error of the build"
+    want (← kind (dir / KernelRoute.refusalFile) (.error (.userError "no output"))) "error of the build"
+    IO.FS.writeFile (dir / KernelRoute.doneFile) ""
+    want (← kind dir) "installed out"
+    want (← kind dir (.error (.userError "no output"))) "error of the build"
+    -- a directory that was there before is neither used nor removed; a new one is removed, also after an error
+    let stage := dir / "stage"
+    let tried (act : CoreM Unit) : CoreM Bool := try KernelRoute.withStage stage act; pure true catch _ => pure false
+    IO.FS.createDir stage
+    IO.FS.writeFile (stage / "mine") ""
+    if ← tried (pure ()) then throwError "used"
+    unless ← (stage / "mine").pathExists do throwError "removed"
+    IO.FS.removeDirAll stage
+    for (act, ok) in [((pure () : CoreM Unit), true), (throwError "x", false)] do
+      let here : CoreM Unit := do
+        unless ← stage.pathExists do throwError "not created"
+        IO.FS.writeFile (dir / "ran") ""
+        act
+      unless (← tried here) == ok && (← (dir / "ran").pathExists) && !(← stage.pathExists) do throwError "stage"
+      IO.FS.removeFile (dir / "ran")
+  finally IO.FS.removeDirAll dir
+
 end LeanNative.Tests.KernelRoute

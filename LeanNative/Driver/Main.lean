@@ -378,8 +378,10 @@ def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UIn
       return 0
     | .error why => IO.FS.writeFile (dir / KernelRoute.refusalFile) why
   catch e =>
-    if ← (dir / KernelRoute.doneFile).pathExists then IO.eprintln s!"{e}"
-    else IO.FS.writeFile (dir / KernelRoute.refusalFile) s!"internal: {e}"
+    -- a refusal only if there is surely no mark; the caller looks for the mark itself
+    match ← (KernelRoute.present (dir / KernelRoute.doneFile)).toBaseIO with
+    | .ok false => IO.FS.writeFile (dir / KernelRoute.refusalFile) s!"internal: {e}"
+    | _ => IO.eprintln s!"{e}"
   return 1
 
 def printUsage : IO Unit := do

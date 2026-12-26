@@ -232,7 +232,7 @@ the runtime.
   there, and that code outside the module that enters one of its functions passes words of the scalar types
   of the parameters. They assume and show nothing about the type of an object. In the semantics a read of a
   scalar at another type than the stored one has no result, so they say nothing about a run with such a read;
-  the compiled code would pass the 64 stored bits on.
+  the compiled code reads a `usize` and an `i64` alike and would pass the 64 stored bits on.
   Taken on trust in this file:
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.
