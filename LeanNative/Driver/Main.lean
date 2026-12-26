@@ -332,7 +332,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin with --backend=hybrid)] [--enable-dataflow]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -431,10 +431,10 @@ def runMain (args : List String) : IO UInt32 := do
       let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
       let outBin := findFlagVal rest "-o" "a.out"
       let optFlag := findFlagVal rest "--opt" "-O3"
-      let ltoMode := findFlagVal rest "--lto" "off"
+      let arch := TargetArch.hostDefault
+      let ltoMode := findFlagVal rest "--lto" (← defaultLtoMode mode arch)
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
-      let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
       let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow

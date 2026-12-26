@@ -224,6 +224,8 @@ def sequentialCandidates (env : Lean.Environment) (kept : List (String × Lean.E
     (LeanNative.Dataflow.extractNormalized c.2 0).isNone ||
       (kept.any (·.1 == c.1) && ThreadRules.addedAlone env known c.2)
 
+/-- Without LTO, as `workersOf` requires: the checks read the machine code that is linked. `ltoMode` is for the
+    sequential build after a refusal, which is the same as without `--dataflow-workers`. -/
 def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (ltoMode optFlag outBin : String)
     (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (pick : Pick := pickRecognised) :
     IO (Except Refused Built) := do
@@ -239,7 +241,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
       | .error _ => rawMod
     -- the marked function is not offered to the sequential rewrite, which would replace the loop
     let cands := all.filter fun c => some c.1 != name?
-    let (closed, recp) ← classifyFromIngested srcPath markedMod fallbacks mode arch ltoMode true cands (unmarked picked.toOption)
+    let (closed, recp) ← classifyFromIngested srcPath markedMod fallbacks mode arch "off" true cands (unmarked picked.toOption)
     let sequential : Sequential := do
       let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch ltoMode true
         (← sequentialCandidates env all)
@@ -256,7 +258,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
   -- A caller of a thread operation has no entry: its LLVM text does not parse before the calls are redirected.
   let withOps := ThreadRules.withThreadOps m f e
   let pending ← IO.mkRef (#[] : Array (System.FilePath × String))
-  let some (base, stats) ← ArtifactCache.assembleCachedModule? withOps arch ltoMode none (cacheTag W)
+  let some (base, stats) ← ArtifactCache.assembleCachedModule? withOps arch "off" none (cacheTag W)
     (fun p t => pending.modify (·.push (p, t))) (·.body.callees.any ThreadRules.reserved) | return refuse "lowerPar"
   if LeanNative.Backend.LLVMLower.assembleModule withOps arch != some base then return refuse "lowerPar"
   let some ll := ThreadRules.lowerParFrom base m f e W minN | return refuse "lowerPar"
@@ -272,7 +274,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
   try
     let staged := (stage / name).toString
     try
-      let _ ← buildExecutableFromClassified m recp stockC staged arch optFlag ltoMode (some text)
+      let _ ← buildExecutableFromClassified m recp stockC staged arch optFlag "off" (some text)
         fun paths => do inputs.set (← inputSymbols paths)
     catch ex =>
       IO.eprintln s!"{ex}"
@@ -300,7 +302,7 @@ def tryBuild (args : List String) (srcPath : String) (mode : BackendMode) (arch 
   let some W ← IO.ofExcept (workersOf args mode enableDataflow fromOlean (← glibcHost)) | return (false, none)
   match ← buildParallel srcPath mode arch ltoMode optFlag outBin W (← ingestMutantFromEnv) with
   | .ok (recp, stats, json) =>
-    let policy := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag enableDataflow
+    let policy := ArtifactCache.computePolicyBlake3 mode arch "off" optFlag enableDataflow
     let policyDigest := ArtifactCache.blake3Str (policy ++ cacheTag W)
     let _ ← ArtifactCache.emitStage4Receipt (← targetDigest) policyDigest recp stats stage4Out
     if !recPath.isEmpty then ArtifactCache.writeFileAtomic recPath (json ++ "\n")

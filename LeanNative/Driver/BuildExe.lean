@@ -873,6 +873,13 @@ def runCheckedCmd (cmd : String) (args : Array String) (env : Array (String × O
     throw <| IO.userError s!"[lean-native] command failed ({cmd} {args.toList}): {out.stderr}"
   return out.stdout
 
+/-- The default of `build-exe --lto`: `thin` for hybrid builds with the toolchain's bundled `clang`, whose linker reads
+    its bitcode. `off` on macOS and with another compiler (not tested), and for `--backend=lnir`, whose machine code
+    is compared byte for byte (`validate_artifact.py`). `--dataflow-workers` never uses LTO for a parallel build. -/
+def defaultLtoMode (mode : BackendMode) (arch : TargetArch) : IO String := do
+  if mode != .hybrid || arch.isDarwin then return "off"
+  return if ← ((← resolveLeanSysroot) / "bin" / "clang").pathExists then "thin" else "off"
+
 /-- Compile `runtime/lean_native_rt.c` to bitcode, not yet optimised: the shims are to be optimised where they are
     inlined. Optimised alone, `lean_is_scalar(a) && lean_is_scalar(b)` is one merged test, and a caller that knows
     the answer for `a` can no longer use it. -/
@@ -923,7 +930,8 @@ def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin stockC : String) (
       runCheckedCmd (sysroot / "bin" / "leanc").toString (args.push "-Wl,--fat-lto-objects")
         #[("LEAN_CC", none), ("LEAN_SYSROOT", some sysroot.toString)]
     else
-      runCheckedCmd clangBin (args ++
+      let fat := if args.contains "-ffat-lto-objects" then #["-Wl,--fat-lto-objects"] else #[]
+      runCheckedCmd clangBin (args ++ fat ++
         #[s!"-L{libDir}", s!"-Wl,-rpath,{libDir}", "-lleanshared", "-lm", "-lpthread", "-ldl"])
 
 /-- Zero-EmitC `--backend=lnir` process entry (`driver_main.c`). Initializes the Lean runtime
@@ -1098,7 +1106,10 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
 
-    let ltoFlags : Array String := if ltoMode == "thin" then #["-flto=thin"] else #[]
+    -- With the bundled `clang`, `lnir.o` too holds machine code beside the bitcode, so its symbols are checked as without LTO.
+    let checkLnir := ltoMode == "off" || (!arch.isDarwin && clangBin == (sysroot / "bin" / "clang").toString)
+    let ltoFlags : Array String :=
+      if ltoMode == "off" then #[] else if checkLnir then #["-flto=thin", "-ffat-lto-objects"] else #["-flto=thin"]
 
     if !nativeMod.decls.isEmpty then
       let llText ← match preEmittedLLVM? with
@@ -1137,7 +1148,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         compileRuntimeBitcode clangBin optFlag rtSrc.toString rtBc cFlags
         compileWithRuntimeBitcode clangBin optFlag llOutPath rtBc lnirObj ltoFlags
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
-      -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
+      -- only), and `lnir.o` (when it holds machine code) defines every native decl as `T` with 0
       -- init/closed symbols leaked.
       if receipt.mode != .lnir then
         let stockSyms ← machineSymbols sysroot stockObj stockFatLto
@@ -1145,9 +1156,9 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
-      if ltoMode == "off" then
-        let nmArgsLnir := if arch.isDarwin then #["-g", lnirObj] else #["--defined-only", lnirObj]
-        let lnirSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsLnir) arch.isDarwin
+      if checkLnir then
+        let lnirSyms ← machineSymbols sysroot lnirObj (ltoMode != "off")
+          (if arch.isDarwin then #["-g"] else #["--defined-only"]) arch.isDarwin
         for d in nativeMod.decls do
           if !lnirSyms.any (fun (ty, s) => ty == "T" && s == d.name) then
             throw <| IO.userError s!"[lean-native] nm verification failed: expected exact T symbol {d.name} in lnir.o"
@@ -1155,9 +1166,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           if ty != "U" && ty != "u" && isInitOrClosedSym s then
             throw <| IO.userError s!"[lean-native] forbidden init/closed symbol {s} leaked into lnir.o"
         if receipt.mode == .lnir then
-          let undefSyms := parseNmSymbols (← runCheckedCmd "nm" #["-u", lnirObj]) arch.isDarwin
-          for (_, s) in undefSyms do
-            if s.startsWith "l_" then
+          for (ty, s) in ← machineSymbols sysroot lnirObj (ltoMode != "off") #[] arch.isDarwin do
+            if (ty == "U" || ty == "u") && s.startsWith "l_" then
               throw <| IO.userError s!"[lean-native] --backend=lnir lnir.o references external stock-EmitC Lean symbol {s}"
       linkInputs :=
         if receipt.mode == .lnir then #[mainObj, lnirObj] ++ rtExtraLinkObjs
