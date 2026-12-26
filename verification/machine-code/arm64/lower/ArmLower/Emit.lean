@@ -60,13 +60,11 @@ def addSub (op : AddSubOp) (d : Reg) (a b : Opd Nat) : Arm :=
 def logic (op : LogicalOp) (d : Nat) (a b : Opd Nat) : Arm :=
   two a b fun a b => [.logicalShift .W64 op (x d) a b .LSL 0]
 
-/-- A shift; a constant amount goes into the instruction. -/
-def shift (op : DataProc2Op) (f : Nat → BitfieldOp × Nat × Nat) (d : Nat) (a : Opd Nat) :
-    Opd Nat → Arm
-  | .reg n => (opR 16 a).1 ++ [.dataProc2 .W64 op (x d) (opR 16 a).2 (x n)]
-  | .imm v =>
-    let (o, r, s) := f (v.toNat % 64)
-    (opR 16 a).1 ++ [.bitfield .W64 o (x d) (opR 16 a).2 r s]
+/-- A shift: `op` for an amount in a register, the bit field `f k` for a constant amount `k`. -/
+def shift (op : DataProc2Op) (f : Nat → BitfieldOp × Nat × Nat) (d : Nat) (a b : Opd Nat) : Arm :=
+  (opR 16 a).1 ++ [match b with
+    | .reg n => .dataProc2 .W64 op (x d) (opR 16 a).2 (x n)
+    | .imm v => .bitfield .W64 (f (v.toNat % 64)).1 (x d) (opR 16 a).2 (f (v.toNat % 64)).2.1 (f (v.toNat % 64)).2.2]
 
 def bin (d : Nat) (op : BinOp) (a b : Opd Nat) : Arm :=
   match op with
