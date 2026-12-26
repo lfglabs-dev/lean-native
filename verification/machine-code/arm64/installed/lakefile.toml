@@ -1,0 +1,20 @@
+# The theorem of `../../image` (what an accepted file puts into memory) joined with `compile_correct` of `../lower`.
+name = "arm64-installed"
+defaultTargets = ["Installed"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+[[require]]
+name = "arm64-lowering"
+path = "../lower"
+
+[[require]]
+name = "image"
+path = "../../image"
+
+[[lean_lib]]
+name = "Installed"
+globs = ["Installed.+"]

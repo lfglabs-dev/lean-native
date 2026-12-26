@@ -81,7 +81,7 @@ def main (args : List String) : IO UInt32 := do
 PROGRAMS = {
     "sq": dict(range="n.toNat", step="acc + x * x", seed="0"),
     "start-value-1": dict(range="n.toNat", step="acc + x * x", seed="1"),
-    "acc-minus-x": dict(range="n.toNat", step="acc - x", seed="0"),
+    "x-minus-acc": dict(range="n.toNat", step="x - acc", seed="0"),
     "other-range": dict(range="(n.toNat + 1)", step="acc + x * x", seed="0"),
 }
 
@@ -121,8 +121,8 @@ def oracle_total(program: str, n: int) -> int:
         return squares_below(n) & MASK64
     if program == "start-value-1":
         return (1 + squares_below(n)) & MASK64
-    if program == "acc-minus-x":
-        return (-(n * (n - 1) // 2)) & MASK64
+    if program == "x-minus-acc":
+        return n // 2
     if program == "other-range":
         return squares_below(n + 1) & MASK64
     raise KeyError(program)
@@ -900,7 +900,7 @@ def test7_zero_starts(ctx: Ctx) -> str:
         b = ctx.build(program=name, W=4)
         for n in (65536, BIG_N):
             zero_starts(ctx, b["exe"], n, name, name)
-        no_parallel_entry(b, name, "recognition")
+        no_parallel_entry(b, name, "join" if name == "x-minus-acc" else "recognition")
 
     def spoiled(name):
         b = ctx.patched_build(name, SPOILS[name])

@@ -1,0 +1,17 @@
+# From proved bytes to a checked executable: ELF64 object writer, post-link checker and its theorem.
+# Core Lean only; nothing here depends on a processor model.
+name = "image"
+defaultTargets = ["Image", "image"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+[[lean_lib]]
+name = "Image"
+globs = ["Image.+"]
+
+[[lean_exe]]
+name = "image"
+root = "Main"
