@@ -743,7 +743,7 @@ private def autoPrebuiltOleanEnabled : IO Bool := do
 private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : BackendMode)
     (strict : Bool) (mutate : LNIR0.Module → LNIR0.Module) (validationStarted : IO.Ref Bool)
     (enableDataflow : Bool := false) :
-    IO (LNIR0.Module × List (String × String) × List Lean.Name × String × List (String × Lean.Expr)) := do
+    IO (LNIR0.Module × List (String × String) × List Lean.Name × String × List (String × Lean.Expr) × Bool) := do
   let emitStockC := mode != .lnir
   withImportedOlean modName fun pkgPfx pkg? directImports => do
     let env ← Lean.getEnv
@@ -752,7 +752,8 @@ private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : Ba
     validationStarted.set true
     let (rawMod, initFallbacks) ← ingestValidatedForMode label mode strict mutate pkgPfx
     let cands ← if enableDataflow then stockCandidates pkgPfx else pure []
-    return (rawMod, initFallbacks, (directImports.map (·.module)).toList, fixedC, cands)
+    return (rawMod, initFallbacks, (directImports.map (·.module)).toList, fixedC, cands,
+      ← onlyInitAndStd env.header.moduleNames)
 
 /-- Resolve the `.olean` candidate and effective source path for `filePath` / `--from-olean <Mod>`:
     `(candidate module, effective source path, source exists)`. -/
@@ -805,13 +806,13 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
-      let (rawMod, initFallbacks, directImportMods, cOut, cands) ←
+      let (rawMod, initFallbacks, directImportMods, cOut, cands, staticRuntime) ←
         ingestFromOleanRaw label targetMod mode strict mutate validationStarted enableDataflow
       if mode == .lnir && directImportMods.any (· != `Init) then
         throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
       let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch ltoMode
         enableDataflow cands
-      return (closedMod, recp, cOut))
+      return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main do
         if mode == .lnir then
@@ -825,7 +826,8 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands
-        return (closedMod, recp, cOut)
+        let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
+        return (closedMod, { recp with staticRuntime }, cOut)
 
 /-- The `ingest-check` CLI gate: ingest `filePath` (or `--from-olean <modName>`, choosing the input
     through `withIngestInput` exactly as `classifyAndEmitSource` does) and run
@@ -868,30 +870,36 @@ def resolveClangBin (sysroot : System.FilePath) : IO String := do
       return probe.stdout.trimAscii.toString
   throw <| IO.userError "[lean-native] clang not found in Lean sysroot or PATH"
 
-def runCheckedCmd (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) :
-    IO String := do
-  let out ← IO.Process.output { cmd := cmd, args := args, env := env }
+def runCheckedCmd (cmd : String) (args : Array String) : IO String := do
+  let out ← IO.Process.output { cmd := cmd, args := args }
   if out.exitCode != 0 then
     throw <| IO.userError s!"[lean-native] command failed ({cmd} {args.toList}): {out.stderr}"
   return out.stdout
 
 /-- Link `args` (options, objects and `-o`) with the Lean runtime. `leanc` links it from the static
-    libraries, as Lake does for stock programs. The shared library stays for a program that imports
-    `Lean` (it finds compiled code of `Lean` by symbol name, which the static link drops), on macOS
-    (not tested) and for a toolchain without the bundled `clang` or static libraries. -/
-def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin stockC : String) (arch : TargetArch)
+    libraries, as Lake does for stock programs. `static` is false for a program whose import closure has
+    a toolchain module outside `Init` and `Std`: it keeps the shared library, where compiled code of
+    `Lean` is found by symbol name (the static link drops it). So do macOS and a toolchain without the
+    bundled `clang` or static libraries. -/
+def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin : String) (arch : TargetArch) (static : Bool)
     (args : Array String) : IO Unit := do
-  let leanc := sysroot / "bin" / "leanc"
   let libDir := sysroot / "lib" / "lean"
-  let static := !arch.isDarwin && (stockC.splitOn "initialize_Lean").length == 1 &&
-    clangBin == (sysroot / "bin" / "clang").toString &&
-    (← leanc.pathExists) && (← (libDir / "libleanrt.a").pathExists)
-  let _ ← if static then
-      -- `LEAN_CC` would replace the bundled `clang`, which wrote the objects.
-      runCheckedCmd leanc.toString args #[("LEAN_CC", none), ("LEAN_SYSROOT", some sysroot.toString)]
-    else
-      runCheckedCmd clangBin (args ++
-        #[s!"-L{libDir}", s!"-Wl,-rpath,{libDir}", "-lleanshared", "-lm", "-lpthread", "-ldl"])
+  let bundled := clangBin == (sysroot / "bin" / "clang").toString
+  let leanc? ← if static && !arch.isDarwin && bundled then staticLeanc? sysroot else pure none
+  -- `libleanshared` does not hold `Lake`.
+  let lake := if !arch.isDarwin && (← (libDir / "libLake_shared.so").pathExists) then
+    #["-Wl,--as-needed", "-lLake_shared", "-Wl,--no-as-needed"] else #[]
+  let sharedArgs := args ++ #[s!"-L{libDir}", s!"-Wl,-rpath,{libDir}"] ++ lake ++
+    #["-lleanshared", "-lm", "-lpthread", "-ldl"]
+  let spawn ← match leanc? with
+    | some leanc => cleanLinkArgs leanc.toString args
+    | none =>
+      if bundled && !arch.isDarwin then cleanLinkArgs clangBin sharedArgs
+      -- A `clang` from outside the toolchain may need the caller's environment.
+      else pure { cmd := clangBin, args := sharedArgs }
+  let out ← IO.Process.output spawn
+  if out.exitCode != 0 then
+    throw <| IO.userError s!"[lean-native] command failed ({spawn.cmd} {spawn.args.toList}): {out.stderr}"
 
 /-- Zero-EmitC `--backend=lnir` process entry (`driver_main.c`). Initializes the Lean runtime
     directly (`lean_initialize_runtime_module` + `initialize_Init(1)` — no `initialize_Main` from a
@@ -1129,7 +1137,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockObj]
 
     seeLinkInputs linkInputs
-    linkWithLeanRuntime sysroot clangBin stockC arch
+    linkWithLeanRuntime sysroot clangBin arch receipt.staticRuntime
       (#[optFlag] ++ ltoFlags ++ linkInputs ++ #["-o", outBin])
     return (nativeMod, llOutPath, receipt)
   finally

@@ -510,7 +510,8 @@ def runMain (args : List String) : IO UInt32 := do
             (enableDataflow := enableDataflow) (inspect := fun module fallbacks stockC => do
               if tryKernel then
                 let state ← get
-                match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC } with
+                let staticRuntime ← IR.onlyInitAndStd (← Lean.getEnv).header.moduleNames
+                match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime } with
                 | .ok code => IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
       let compiled ←
