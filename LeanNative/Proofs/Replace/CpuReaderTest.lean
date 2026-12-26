@@ -1,0 +1,55 @@
+import LeanNative.Transform.Replace.CpuReader
+import LeanNative.Backend.LLVMAst.Eval
+import LeanNative.Backend.LLVMAst.Parse
+
+/-! # Runs of `cpuReader` in the evaluator
+
+A function that calls the reader once for each number of a list, in one run, so the variables keep their values. It gives the last
+answer, or how often the CPU was asked. -/
+
+namespace LeanNative.Replace.CpuReaderTest
+
+open LeanNative.Backend.TargetIR LeanNative.Backend.LLVMAst LeanNative.Replace
+
+def r : CpuReader := { reader := "read", ask := "ask" }
+
+private abbrev i64 : LLVMType := .int .i64
+private def lit (n : Nat) : Operand := .constInt .i64 (BitVec.ofNat 64 n)
+
+/-- Calls the reader with each number and gives its last answer. -/
+def calls (ns : List Nat) : LLVMFn where
+  name := "calls"
+  retTy := i64
+  params := []
+  blocks := [{ label := "entry"
+               body := ns.map fun n => .call (some "last") i64 r.reader [(i64, lit n)]
+               term := .ret (some (i64, .reg "last")) }]
+
+def program (ns : List Nat) : LLVMModule :=
+  r.addTo { externs := [{ name := r.reader, retTy := i64, paramTys := [i64] }], fns := [calls ns] }
+
+/-- The machine code answers `w`. -/
+def answers (w : Nat) (name : GlobalSym) (args : List LLVMVal) (mem : ByteMem) : Option ExtResult :=
+  if name == r.ask && args.isEmpty then some { dst := some (.bits .i64 (BitVec.ofNat 64 w)), mem } else none
+
+def last (ns : List Nat) (w : Nat) : ExecOutcome := execFn (program ns) (calls ns) [] 100 (answers w)
+def word (w : Nat) : ExecOutcome := .returned (some (.bits .i64 (BitVec.ofNat 64 w)))
+
+-- below the limit nobody asks: with an oracle that knows no function the run would stop
+#guard execFn (program [511]) (calls [511]) [] 100 == word 0
+#guard execFn (program [512]) (calls [512]) [] 100 != word 0
+#guard last [511] 27 == word 0
+#guard last [512] 27 == word 27
+#guard last [1003] 27 == word 27
+-- the sizes add up over the calls
+#guard last [500, 11] 27 == word 0
+#guard last [500, 11, 1] 27 == word 27
+#guard last (List.replicate 31 16) 27 == word 0
+#guard last (List.replicate 32 16) 27 == word 27
+-- a kept word is given to small arrays too; the answer 0 is not kept, and the next large array asks again
+#guard last [512, 0] 27 == word 27
+#guard last [512, 0] 0 == word 0
+-- the text that the driver prints reads back as the same module
+#guard parseModule (PP.ppModule (program [1, 2])) == some (program [1, 2])
+
+end LeanNative.Replace.CpuReaderTest

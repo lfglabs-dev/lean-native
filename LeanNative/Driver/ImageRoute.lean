@@ -1,6 +1,7 @@
 import LeanNative.Driver.Par
 import LeanNative.Driver.KernelRoute
 import LeanNative.Transform.Replace.ArrayWrapper
+import LeanNative.Transform.Replace.CpuReader
 
 /-! # Functions of the program that run proved x86-64 machine code
 
@@ -68,22 +69,8 @@ def renameInC (stockC : String) (symbol ordinary : String) : Except String Strin
       | [before, after] => [s!"{before}{symbol}({(after.trimAsciiEnd.dropEnd 1).toString};", s!"{before}{ordinary}({after}"]
       | _ => [line]
 
-/-- The function that reads the word for the CPU. -/
-def Offer.reader (o : Offer) : String := s!"__lnir_{o.cpuWord}"
-
-/-- The CPU is asked at the call with which the arrays so far have this many elements in all. Below it the ordinary code takes less
-time than asking and what else the first use of the machine code costs. Measured, not proved. The result does not depend on it. -/
-def askAfter : Nat := 512
-
-/-- `reader n` gives the word of an earlier call. Without one it adds `n` to the elements so far and gives 0, or it asks the CPU.
-Two threads may both ask, or lose a count: each word that is stored is an answer of `cpuWord`. -/
-def readerInC (o : Offer) : String :=
-  let w := o.cpuWord
-  let load (x : String) := s!"__atomic_load_n(&{w}_{x}, __ATOMIC_RELAXED)"
-  let store (x v : String) := s!"__atomic_store_n(&{w}_{x}, {v}, __ATOMIC_RELAXED);"
-  s!"\nextern size_t {w}(void);\nstatic size_t {w}_value, {w}_seen;\nLEAN_EXPORT size_t {o.reader}(size_t n) \{\n" ++
-    s!"  size_t w = {load "value"};\n  if (w) return w;\n  n += {load "seen"};\n" ++
-    s!"  if (n < {askAfter}) \{ {store "seen" "n"} return 0; }\n  w = {w}();\n  {store "value" "w"}\n  return w;\n}\n"
+/-- The function that keeps the word for the CPU. -/
+def Offer.reader (o : Offer) : CpuReader := { reader := s!"__lnir_{o.cpuWord}", ask := o.cpuWord }
 
 /-- The wrappers of the functions that `x86-entry` accepted. -/
 def wrappers (rs : List Request) (o : Offer) : List ArrayWrapper :=
@@ -91,18 +78,23 @@ def wrappers (rs : List Request) (o : Offer) : List ArrayWrapper :=
     let j ← o.functions.find? fun j => (j.getObjValAs? String "decl").toOption == some r.decl
     let entry ← (j.getObjValAs? String "entry").toOption
     guard (o.plans.contains entry)
-    return { name := r.symbol, entry, cpuWord := o.reader, ordinary := r.ordinary, owned := r.owned }
+    return { name := r.symbol, entry, cpuWord := o.reader.reader, ordinary := r.ordinary, owned := r.owned }
 
-/-- The wrappers as a module of their own. With `--lto=thin` too it becomes an ELF object, which `check` can read. -/
+/-- The wrappers as a module of their own. -/
 def wrapperModule (ws : List ArrayWrapper) : LNIR0.Module :=
   { moduleName := "wrappers", decls := ws.map arrayWrapper, externSigs := (ws.flatMap (·.sigs)).eraseDups }
+
+/-- The LLVM text of the wrappers and the reader. With `--lto=thin` too it becomes an ELF object, which `check` can read. -/
+def callersText (ws : List ArrayWrapper) (r : CpuReader) : IO (Option String) := do
+  let some (m, _) ← ArtifactCache.assembleCachedModule? (wrapperModule ws) .x86_64 "off" | return none
+  return ArtifactCache.moduleText? (r.addTo m) .x86_64
 
 /-- Gives each `w.name` to the wrapper. Calls inside the module become calls of an extern function, so nothing is inlined. -/
 def install (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
     Except String (LNIR0.Module × List (String × String) × String) := do
   for s in o.cpuWord :: o.plans ++ ws.map (·.ordinary) do
     if occurs s stockC || m.decls.any (·.name == s) then throw s!"the program has the name {s}"
-  let mut c := stockC ++ readerInC o
+  let mut c := stockC
   for w in ws do c ← renameInC c w.name w.ordinary
   let new (n : String) : String := ((ws.find? (·.name == n)).map (·.ordinary)).getD n
   let sigs := ws.filter (fun w => !m.externSigs.any (·.1 == w.name)) |>.map fun w => (w.name, [LNIRType.obj], LNIRType.obj)
@@ -219,7 +211,7 @@ def attempt (helperPath : String) (result : IO.Ref Outcome) (m : LNIR0.Module) (
     let refused := refused ++ o.refused
     let ws := wrappers rs o
     if ws.isEmpty then return ← refuse "every function refused" refused
-    let some (callers, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? (wrapperModule ws) .x86_64
+    let some callers ← callersText ws o.reader
       | return ← refuse "the wrapper is not lowered" refused
     let changed ← match install ws o m fallbacks stockC with
       | .ok changed => pure changed

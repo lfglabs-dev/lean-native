@@ -15,7 +15,7 @@ flags = os.environ.get('FLAGS', '').split()  # for `build-exe` with the image
 count = int(sys.argv[2]) if len(sys.argv) > 2 else 60
 SIZES = [0, 1, 3, 4, 5, 15, 16, 17, 511, 512, 1003, 1000003]
 SHORT = 4  # `short` in Transform/Replace/ArrayWrapper.lean
-LIMIT = 512  # `askAfter` in Driver/ImageRoute.lean
+LIMIT = 512  # `askAfter` in Transform/Replace/CpuReader.lean
 CLANG = r'''#!/usr/bin/python3 -I
 import os, re, sys
 for path in sys.argv[1:]:

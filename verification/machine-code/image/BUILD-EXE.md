@@ -16,7 +16,7 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    and proves it by `decide +kernel`, as `Instances.lean` does.
    *x86-64:* the driver cannot run `compile`, `object` or `check`: this package depends on the root package. They run in the program
    `x86-entry` (`offer` before the link, `check` after it), compiled Lean code that is trusted. The callers that `check` reads are an
-   object of its own with the wrappers only, not `lnir.o`, and stock's C object, which has the one call of the code for the feature word. Without the program or an equation the build is the ordinary one, with the reason in the receipt.
+   object of its own with the wrappers and the function that asks for the feature word, not `lnir.o`, and stock's C object. Without the program or an equation the build is the ordinary one, with the reason in the receipt.
 2. **Build options.** `--lto=thin` must be off for the wrapper: `check` reads its object, and bitcode is no object. The program
    must not be stripped before the check (afterwards the bytes may be compared again without symbols, not yet written).
    The linker needs `-z separate-loadable-segments`, so that no other segment maps the kernel's page of the file.
@@ -43,7 +43,7 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
      once at the start. Not by IFUNC: the checker refuses it, since the call would no longer be direct. `targetHas` in the
      driver asks clang about `-march`, at build time; this is right only for the machine that builds.
      *x86-64:* the test is in the kernel's own code, not in the wrapper (`call_correct`); the wrapper hands over a word that is made at the call
-     with which the arrays so far have 512 elements in all, and then kept; the ordinary code takes the calls before (`readerInC` in `ImageRoute.lean`). CPUID and XGETBV are encoded from our syntax trees. `cpuWord_true`: the word that this code
+     with which the arrays so far have 512 elements in all, and then kept; the ordinary code takes the calls before (`Transform/Replace/CpuReader.lean`, printed from our LLVM syntax). CPUID and XGETBV are encoded from our syntax trees. `cpuWord_true`: the word that this code
      returns is true, on every valid machine of the CPU model. That it leaves out no feature is tested (`word.py`), not proved; nor is it
      proved that the program keeps the word and hands it on.
    - *Trusted*: that the kernel of the OS reports the features correctly and does not move the thread to a core without them.
