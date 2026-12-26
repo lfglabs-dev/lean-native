@@ -16,6 +16,13 @@ def refused(why):
     return f'refused: {why}'
 
 
+MAP = 'def f (xs : Array UInt32) : Array UInt32 := xs.map <| '
+
+
+def loud(name):
+    return refused(f'f reaches {name}, whose code may do more than its definition says')
+
+
 EVIL = 'import Lean\nopen Lean Elab Tactic\ninitialize (do IO.println "an initializer of the program has run")\n'
 FALSE = """set_option debug.skipKernelTC true in
 theorem a : (3 : UInt32) = 5 := by
@@ -132,6 +139,23 @@ CASES = {
         accepted('emit_u32_ATErv3_0_v')),
     'equation_of_values': (STEP + 'theorem same (x : UInt32) : step x = !(x % 3 != 0) := by simp [step, bne]\n' + F + 'step',
         accepted('emit_u32_ATErv3_0_v')),
+    'local_csimp_map': (QUIET + 'def fakeMap.{u, v} {α : Type u} {β : Type v} (_ : α → β) (_ : Array α) : Array β := #[]\n'
+                        'axiom lieMap.{u, v} : @Array.map.{u, v} = @fakeMap.{u, v}\nattribute [local csimp] lieMap\n' + MAP + '(· + 1)',
+        refused('Array.map has an equation for csimp, lieMap: ' + MAYBE)),
+    # code that panics, prints or waits, where the definition is only a value
+    'panic': (MAP + 'fun x => if x == 0 then panic! "BOOM" else x + 1', loud('panicWithPosWithDecl')),
+    'panic_helper': ('def step (x : UInt32) : UInt32 := if x == 0 then panic! "BOOM" else x + 1\n' + MAP + 'step', loud('panicWithPosWithDecl')),
+    'trace': (MAP + 'fun x => dbgTrace "x" fun _ => x + 1', loud('dbgTrace')),
+    'trace_helper': ('def step (x : UInt32) : UInt32 := dbgTrace "x" fun _ => x + 1\n' + MAP + 'step', loud('dbgTrace')),
+    'sleep': (MAP + 'fun x => dbgSleep 1 fun _ => x + 1', loud('dbgSleep')),
+    'sleep_helper': ('def step (x : UInt32) : UInt32 := dbgSleep 1 fun _ => x + 1\n' + MAP + 'step', loud('dbgSleep')),
+    'panic_index': (MAP + 'fun x => x + (#[1, 2] : Array UInt32)[x.toNat]!', loud('Array.get!Internal')),
+    'panic_option': (MAP + 'fun x => (if x == 0 then none else some x).get!', loud('panicWithPosWithDecl')),
+    'quiet': ('def step (x : UInt32) : UInt32 := if x == 0 then 7 else x + 1\n' + MAP + 'step',
+        accepted('emit_u32_TiEv0_7_av1_')),
+    'dependent_result': ('def Ret (xs : Array UInt32) : Type := if xs.size == 0 then UInt32 else UInt32\n'
+                         'def f (xs : Array UInt32) : Ret xs := by unfold Ret; split <;> exact 0',
+        refused('the type of the result depends on the argument')),
     'unsafe_rec': ('unsafe def step._unsafe_rec (x : UInt32) : Bool := x % 5 == 0\ndef step (x : UInt32) : Bool := x % 3 == 0\n' + F + 'step',
         refused('step has code of its own, step._unsafe_rec: compiled code that may not be the definition')),
     'compiler_pass': ('import Lean\nopen Lean.Compiler.LCNF\n@[cpass] meta def pass : PassInstaller := { phase := .base, install := pure }\n' + F + '(fun x => x % 3 == 0)',
@@ -170,7 +194,7 @@ def run(gate, lean, sysroot, case):
     source, _, *imports = case
     with tempfile.TemporaryDirectory() as tmp:
         def do(*command):
-            return subprocess.run(command, cwd=tmp, env={**os.environ, 'LEAN_PATH': tmp}, capture_output=True, text=True)
+            return subprocess.run(command, cwd=tmp, env={**os.environ, 'LEAN_PATH': tmp, 'LEAN_ABORT_ON_PANIC': '1'}, capture_output=True, text=True)
         steps = []
         if 'Evil' in source:
             steps = [('Evil', EVIL + FALSE)]
