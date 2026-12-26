@@ -1,0 +1,21 @@
+# Plans for every filter, map, sum, minimum, maximum and fold of bits that has a term, on top of `../entry`; proved for all terms and all inputs.
+name = "arm64-plans"
+defaultTargets = ["Plans"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+[[require]]
+name = "arm64-entry"
+path = "../entry"
+
+[[require]]
+name = "rules"
+path = "../../rules"
+
+[[lean_lib]]
+name = "Plans"
+globs = ["Plans.+"]
+
