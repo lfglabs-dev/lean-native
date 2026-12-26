@@ -54,9 +54,10 @@ Run by the native-benchmarks team on a DGX Spark (Linux 6.14.0-1015-nvidia) on 2
 
 The planted faults were found on both. The table was the same on both cores: `test/forms-spark.tsv`. No other ARM64 processor was tested.
 
-`Forms.lean` changed after that run: `form` merged instructions that `emit` does not give with ones that it gives, for example shifts
-by the whole lane, moves that read the zero register, loads that change the register they are loaded into, and `MVNI`. `LDUR` and
-`STUR` always had forms of their own. The list did not change, and the changed file
+`Forms.lean` changed after that run. `form` then gave one form to some instructions that do different things. None of these was a
+word that `emit` gives. Two examples: loads with pre- or post-index, whether or not they load into their own base register, and
+`MVNI` with different constants. An offset that the 12-bit field cannot hold was merged with the offsets that `emit` uses, but no word of that
+instruction encodes one. So no form in the table stood for an instruction with another meaning. The list did not change, and the changed file
 makes the same snippets, byte for byte (seed 1 with factor 5, as on the Spark, and seed 2); they agree under qemu too.
 
 An earlier run, at `c8f75ec9` with 126471 cases on each core, had no difference either, but the snippets made for seven forms
