@@ -10,8 +10,8 @@ import Lean.Compiler.InlineAttrs
 
 Sums (`parTerm?`): `markPar_sound` is in `Proofs/Par/Recognise`.
 
-Other sums over the numbers below a word (`sumTerm?`) as the folds below: `Nat.fold`, `foldl` over `List.range` or
-`for` is read into the syntax `U`, written back and compared by the kernel. `U.split` then finds the term of the sum.
+Other reductions over the numbers below a word (`sumTerm?`: `+`, `|||`, `^^^`, `max`) as the folds below: `Nat.fold`, `foldl` over `List.range` or
+`for` is read into the syntax `U`, written back and compared by the kernel. `U.split` then finds the term.
 
 Folds over a byte array (`foldTerm?`) in three steps.
 1. `ByteArray.foldl` over the whole parameter is the only use of the parameter. Step, seed and result are read
@@ -257,7 +257,7 @@ def foldTerm? (src : Expr) : MetaM (Except NoFold Fold) := do
       if !(← sameByKernel src F.source) then return .error .shape
       return if (Plan.fold F).ok then .ok F else .error .join
 
-/-! ## Sums over the numbers below a word -/
+/-! ## Reductions over the numbers below a word -/
 
 def opW : LeanNative.Replace.Op → WOp
   | .add => .add | .sub => .sub | .mul => .mul | .div => .div | .mod => .mod | .and => .and | .or => .or | .xor => .xor
@@ -377,8 +377,8 @@ def readTurn (v : LoopVars) (e : Expr) : (fuel : Nat := 256) → ReadM (Option T
     return some (.ite c a b t e)
   | _ => return none
 
-/-- The loop of a definition from words to words and the term of its sum. -/
-def sumTerm? (src : Expr) : MetaM (Except NoFold (Loop × Exp)) := do
+/-- The loop of a definition from words to words and its plan. -/
+def sumTerm? (src : Expr) : MetaM (Except NoFold (Loop × Plan)) := do
   let .lam _ (.const ``UInt64 _) _ _ := src | return .error .shape
   Lean.Meta.lambdaBoundedTelescope src 1 fun xs body => do
     let #[n] := xs | return .error .shape
@@ -405,13 +405,13 @@ def sumTerm? (src : Expr) : MetaM (Except NoFold (Loop × Exp)) := do
       let some l ← read.run' readLimit | return .error .shape
       -- the source is this definition: checked by the kernel
       if !(← sameByKernel src l.source) then return .error .shape
-      let some e := l.term? | return .error .join
-      return if (Plan.sum e).ok then .ok (l, e) else .error .shape
+      let some (o, e) := l.term? | return .error .join
+      return if (Plan.sum e o).ok then .ok (l, .sum e o) else .error .shape
 
 /-- `sumTerm?` as a whole: the sequential form that production writes in place of the ingested declaration. -/
 def markSum (d : Decl) (l : Loop) : Option (Plan × Decl) := do
-  let e ← l.term?
-  if wordFn d && (Plan.sum e).ok then some (.sum e, { seqDecl d.name (.sum e) with recursive := true }) else none
+  let (o, e) ← l.term?
+  if wordFn d && (Plan.sum e o).ok then some (.sum e o, { seqDecl d.name (.sum e o) with recursive := true }) else none
 
 /-- What the compiled code of a loop may call: the operations of the syntax and those of the loops over bytes and numbers.
     None of them does anything but give its value. Definitional equality does not see the effect of a function such

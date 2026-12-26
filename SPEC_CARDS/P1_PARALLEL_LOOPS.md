@@ -11,7 +11,9 @@ runs. Without the option the output does not change.
 
 **Loops.** `f : UInt64 → UInt64` whose body is `n.toNat.fold`, `foldl` over `List.range n.toNat` or
 `for i in [0:n.toNat]` with one variable, from 0, that is the result. On every path a turn adds something that does not
-depend on the accumulator: `acc + e`, `acc - e`, `if c then acc + e else acc`, also nested. `e` and `c` are any terms of
+depend on the accumulator: `acc + e`, `acc - e`, `if c then acc + e else acc`, also nested. Instead of `+` it may be
+`|||`, `^^^` or `max` (as `max`, or as `if` with any of `<`, `≤`, `>`, `≥`), one operation in the whole loop. `min`, `&&&` and
+`*` are refused (`join`): 0 is not their unit, and every chunk starts from 0. `e` and `c` are any terms of
 `UInt64` operations, comparisons, shifts by literals and `if` over `i`, `n` and literals; functions of the source are
 unfolded, up to a fixed depth. Other terms, such as `i <<< n`, stay sequential. `U.split` derives `e` from the turn (`Transform/ParSum`). Names and sizes are not looked at.
 
@@ -25,7 +27,7 @@ A chunk whose start is refused runs on the caller. A failed join calls `abort`.
 |---|---|
 | The recognized source definition evaluates to what the written loop returns | `ThreadRules.markPar_sound` |
 | If `U.split` gives `e`, a turn adds `e`, for every index, parameter and accumulator | `ThreadRules.U.split_val` |
-| The sequential loop of an accepted sum returns the meaning of the written-back source | `ThreadRules.markSum_sound` |
+| The sequential loop of an accepted reduction returns the meaning of the written-back source | `ThreadRules.markSum_sound` |
 | So does the LLVM module that `threadsOk` accepts, under the premises below | `ThreadRules.sum_module_source` |
 | The chunk totals add up to the sequential total, for every W | `ThreadRules.cuts_ok` |
 | For every pattern of refused starts the parent returns that sum and leaves the heap as it was | `ThreadRules.chunks_ok`, `parallel_ok` |

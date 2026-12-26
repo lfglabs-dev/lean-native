@@ -125,7 +125,7 @@ def plainCall : LLVMInstr → Bool
 /-- A call of `f` as `f` is defined: one word or object in, one word out, C convention, no attribute. -/
 def callOfOk (f : String) (p : Plan) : LLVMInstr → Bool
   | i@(.call _ ty g args _ _ _) => g != f || (plainCall i && match p with
-      | .sum _ => ty == w64 && args.map (·.1) == [w64]
+      | .sum .. => ty == w64 && args.map (·.1) == [w64]
       | .fold _ => ty == llvmTypeOfLNIR p.ret && args.map (·.1) == [ptrTy])
   | _ => true
 
