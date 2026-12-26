@@ -303,12 +303,20 @@ def readOnce (k : Nat) (e : Expr) : Bool :=
     | .mdata _ e | .proj _ _ e => readOnce k e
     | _ => false
 
+/-- Does `e` use the variable `k` exactly once, and not under a `fun`? -/
+def onceOutside (k : Nat) : Expr → Bool
+  | .bvar i => i == k
+  | .app f a => (uses k f == 0 && onceOutside k a) || (uses k a == 0 && onceOutside k f)
+  | .letE _ _ v b _ => (uses k v == 0 && onceOutside (k+1) b) || (uses (k+1) b == 0 && onceOutside k v)
+  | .mdata _ b | .proj _ _ b => onceOutside k b
+  | _ => false
+
 /-- `let xs := loop; … xs.foldl …` with no other use of `xs` is `… loop.foldl …`. The loop then runs
     later, so it must be silent, and nothing in the body may use an array that it reads, except for its
     size: that array would still be shared there, and a write to it would copy it. -/
 def inlineLet? (e : Expr) : MetaM (Option Expr) := do
   let .letE _ _ v b _ := e | return none
-  if !isProducer v || !readOnce 0 b then return none
+  if !isProducer v || !(readOnce 0 b || onceOutside 0 b) then return none
   let rest := b.replace fun e =>
     if e.isAppOfArity ``Array.size 2 && e.appArg!.isFVar then some (mkConst ``Nat.zero) else none
   for x in (collectFVars {} v).fvarIds do
@@ -318,13 +326,79 @@ def inlineLet? (e : Expr) : MetaM (Option Expr) := do
   unless ← silent v do return none
   return some (b.instantiate1 v)
 
-/-- `inlineLet?` everywhere in `e`, down to the depth `fuel`. -/
+/-- Definitions whose code Lean makes in another way, or which others name, stay alone. -/
+def eligible (env : Environment) (d : DefinitionVal) : Bool :=
+  d.safety == .safe && !isExtern env d.name && (Compiler.getImplementedBy? env d.name).isNone &&
+  !isExport env d.name && !Compiler.hasSpecializeAttribute env d.name && !isNoncomputable env d.name &&
+  !(isInstanceCore env d.name) && (csimp? env d.name).isNone &&
+  !d.value.getUsedConstants.any fun n =>
+    n == d.name || isRecCore env n || isBRecOnRecursor env n || n.getRoot == `WellFounded ||
+    n.getRoot == `_private.Init.WF || (`Lean.Order).isPrefixOf n
+
+/-- Fusion is on for the file being elaborated, except for the definitions this holds of. -/
+initialize enabled : IO.Ref (Option (Expr → Bool)) ← IO.mkRef none
+
+/-- The body of the program's own function `c` at the arguments of `e = c a₁ … aₙ`, if `ok` holds of it.
+    No argument may be computed again: each is a variable or a constant, or its parameter is used once
+    and not under a `fun` (or as the array of a loop and its size, as in `mk.filter p`). Functions of the library, `@[noinline]` ones and large ones stay calls. -/
+def openCall? (e : Expr) (ok : Expr → Bool) : MetaM (Option Expr) := do
+  let .const c us := e.getAppFn | return none
+  let env ← getEnv
+  let some (.defnInfo d) := env.find? c | return none
+  if let some m := env.getModuleIdxFor? c then
+    if (env.header.moduleNames[m.toNat]!).getRoot ∈ [`Init, `Std, `Lean, `Lake] then return none
+  let mut body := d.value
+  for _ in e.getAppArgs do
+    let .lam _ _ b _ := body | return none
+    body := b
+  if !ok body || body.sizeWithoutSharing > 2000 ||
+      Compiler.getInlineAttribute? env c matches some .noinline then return none
+  -- The twin of `c` is no obstacle; any other replacement of its code is.
+  unless (csimp? env c).all (· == c ++ `_fused) && eligible env d do return none
+  if ((← enabled.get).any (· d.value)) then return none
+  let args := e.getAppArgs
+  for a in args, i in [0:args.size] do
+    let k := args.size - 1 - i
+    unless a.isAtomic || a.isAppOfArity ``OfNat.ofNat 3 || uses k body == 0 || onceOutside k body || readOnce k body || (← isType a) || (← isInstance a) do
+      return none
+  return some (body.instantiateLevelParams d.levelParams us |>.instantiateRev args)
+where
+  isInstance (a : Expr) : MetaM Bool := return (← isClass? (← inferType a)).isSome
+
+/-- A call of a function that only makes an array, as the loop it stands for. -/
+def maker? (e : Expr) : MetaM (Option Expr) :=
+  if isProducer e then return none else openCall? e isProducer
+
+/-- A loop over a call of such a function is a loop over a loop, and a call of a function that is one
+    loop over its argument, with a fresh array as argument, is that loop. -/
+def openLoops (e : Expr) : MetaM Expr := do
+  let mut e := e
+  if e.getAppFn.isConst && (source? e).isNone && !isProducer e then
+    let args := e.getAppArgs
+    for a in args, i in [0:args.size] do
+      if isProducer a || (← maker? a).isSome then
+        let k := args.size - 1 - i
+        let reads := fun b => (source? b).any (fun j => b.getAppArgs[j]! == .bvar k) && readOnce k b
+        if let some e' ← openCall? e reads then
+          e := e'
+          break
+  if let some j := source? e then
+    if let some xs ← maker? e.getAppArgs[j]! then
+      let old := e.getAppArgs[j]!
+      e := mkAppN e.getAppFn (e.getAppArgs.map fun a =>
+        if a == old then xs else if a.isAppOfArity ``Array.size 2 && a.appArg! == old then
+          mkApp a.appFn! xs else a)
+  return e
+
+/-- `inlineLet?` and `openLoops` everywhere in `e`, down to the depth `fuel`. -/
 def inlineLets (fuel : Nat) (e : Expr) : MetaM Expr := do
   let fuel + 1 := fuel | return e
   let inlineLets := inlineLets fuel
+  let e ← openLoops e
   match e with
   | .letE n t v b nondep =>
-    if let some e' ← inlineLet? e then return ← inlineLets e'
+    let opened := .letE n t ((← maker? v).getD v) b nondep
+    if let some e' ← inlineLet? opened then return ← inlineLets e'
     withLetDecl n t (← inlineLets v) (nondep := nondep) fun x => do
       mkLetFVars (usedLetOnly := false) (generalizeNondepLet := false) #[x] (← inlineLets (b.instantiate1 x))
   | .lam n t b i => withLocalDecl n i t fun x => do mkLambdaFVars #[x] (← inlineLets (b.instantiate1 x))
@@ -335,8 +409,9 @@ def inlineLets (fuel : Nat) (e : Expr) : MetaM Expr := do
 
 /-- `e` with all loops fused, and a proof; `none` if there was nothing to do. -/
 def fuse? (e : Expr) : MetaM (Option (Expr × Expr)) := do
+  let e ← inlineLets 1000 e
   if (e.find? isProducer).isNone then return none
-  let e := markShared (← inlineLets 1000 e)
+  let e := markShared e
   let done ← IO.mkRef false
   let pre (e : Expr) : SimpM Simp.Step := do
     if kept e && e.mdataExpr!.isAppOf ``Array.size then return .done { expr := e }
@@ -352,15 +427,6 @@ def fuse? (e : Expr) : MetaM (Option (Expr × Expr)) := do
   let (r, _) ← Simp.main e ctx (methods := { pre, post := fun e => pure (.done { expr := e }) })
   unless ← done.get do return none
   return some (r.expr, ← r.getProof)
-
-/-- Definitions whose code Lean makes in another way, or which others name, stay alone. -/
-def eligible (env : Environment) (d : DefinitionVal) : Bool :=
-  d.safety == .safe && !isExtern env d.name && (Compiler.getImplementedBy? env d.name).isNone &&
-  !isExport env d.name && !Compiler.hasSpecializeAttribute env d.name && !isNoncomputable env d.name &&
-  !(isInstanceCore env d.name) && (csimp? env d.name).isNone &&
-  !d.value.getUsedConstants.any fun n =>
-    n == d.name || isRecCore env n || isBRecOnRecursor env n || n.getRoot == `WellFounded ||
-    n.getRoot == `_private.Init.WF || (`Lean.Order).isPrefixOf n
 
 /-- Add the twin of `n`, if fusion changes it. -/
 def addTwin (n : Name) : MetaM Bool := do
@@ -382,8 +448,6 @@ def addTwin (n : Name) : MetaM Bool := do
   Compiler.CSimp.add eqn .global
   return true
 
-/-- Fusion is on for the file being elaborated, except for the definitions this holds of. -/
-initialize enabled : IO.Ref (Option (Expr → Bool)) ← IO.mkRef none
 initialize installed : IO.Ref Bool ← IO.mkRef false
 
 /-- Lean's own handler for declarations, then a twin for the definition it added. A failure in the

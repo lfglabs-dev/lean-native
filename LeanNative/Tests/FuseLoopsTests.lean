@@ -13,12 +13,14 @@ def joined : List String := ["chain", "zipped", "ranged", "listed", "someHalf", 
   "branch", "bigNat", "twoMaps", "quietSum", "strings", "Inner.hidden", "capture",
   "sized", "after",
   "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9",
-  "e3", "e4", "e5", "e6", "forLoudBody", "loudKept", "anyLoudTest", "rowSum", "countLoudTest"]
+  "e3", "e4", "e5", "e6", "forLoudBody", "loudKept", "anyLoudTest", "rowSum", "countLoudTest",
+  "h1", "h2", "h3", "h4", "h5", "h7"]
 /-- None of these does. -/
 def apart : List String := ["loud", "bothPanic", "twice", "keepsOwner", "part", "again", "swapped",
   "generic", "bothUnknown", "rowSizes",
   "e1", "e2", "stateOwnsRows", "rowsInState", "writesKept", "forLoudMap", "loudGone", "anyLoudMap", "sumLoud", "twice2", "twice3", "twice4",
-  "countLoudMap", "countLoudRange"]
+  "countLoudMap", "countLoudRange",
+  "n1", "n2", "n3", "n4", "n6", "h6"]
 
 def program : String := r##"def chain (a : Array UInt32) : UInt64 :=
   (((a.map (· * 3)).filter (· % 5 != 0)).map (fun (x : UInt32) => x ^^^ (x >>> 3))).foldl (fun s x => s * 7 + x.toUInt64) 1
@@ -150,6 +152,30 @@ def loudGone (a : Array Nat) : Nat := (a.map fun x => dbgTrace s!"gone{x}" fun _
 def anyLoudTest (a : Array Nat) : Bool := (a.map (· + 1)).any fun x => dbgTrace s!"q{x}" fun _ => x > 9
 def anyLoudMap (a : Array Nat) : Bool := (a.map fun x => dbgTrace s!"m{x}" fun _ => x + 1).any (· > 9)
 def sumLoud (a : Array Nat) : Nat := (a.map fun x => dbgTrace s!"sum{x}" fun _ => x + 1).sum
+-- Loops in functions of their own.
+def compact (a : Array UInt32) : Array UInt32 := a.filter fun x => x % 3 == 0
+def scale (k : UInt32) (a : Array UInt32) : Array UInt32 := a.map (· * k)
+@[noinline] def stays (a : Array UInt32) : Array UInt32 := a.filter fun x => x % 3 == 0
+def total (a : Array UInt32) : UInt64 := a.foldl (fun h x => h * 31 + x.toUInt64) 7
+def withSize (a : Array UInt32) : UInt64 := a.foldl (fun h x => h * 31 + x.toUInt64) a.size.toUInt64
+def noisy (a : Array Nat) : Nat := (a.map fun x => dbgTrace s!"o{x}" fun _ => x).foldl (fun s x => dbgTrace s!"i{x}" fun _ => s + x) 0
+def spoken (a : Array Nat) : Array Nat := a.map fun x => dbgTrace s!"y{x}" fun _ => x + 1
+def h1 (a : Array UInt32) : UInt64 := (compact a).foldl (fun h x => h * 31 + x.toUInt64) 7
+def h2 (a : Array UInt32) : UInt64 := total (compact (scale 7 a))
+def h3 (a : Array UInt32) : UInt64 := let b := compact a; let c := scale 3 b; total c
+def h4 (a : Array UInt32) : UInt64 := Id.run do
+  let mut s := 0
+  for x in compact a do s := s * 3 + x.toUInt64
+  return s
+def h5 (a : Array UInt32) : Nat := (compact a).size
+def n1 (a : Array UInt32) : UInt64 := total (stays a)
+def n2 (a : Array UInt32) : UInt64 := withSize (compact a)
+def n3 (a : Array UInt32) : UInt64 := total (scale (total a).toUInt32 a)
+def n4 (a : Array UInt32) : UInt64 := let b := compact a; total b + b.size.toUInt64
+def n5 (a : Array Nat) : Nat := noisy (a.map (· + 1))
+def n6 (a : Array Nat) : Nat := (spoken a).foldl (fun s x => dbgTrace s!"n{x}" fun _ => s + x) 0
+def h6 (a : Array Nat) : Nat := let b := spoken a; let c := b.size; c + 1
+def h7 (a : Array Nat) : Nat := (spoken a).foldl (· + ·) 0
 def main (args : List String) : IO Unit := do
   let k := args.length
   for n in [0, 1, 2, 15, 16, 17, 100] do
@@ -159,6 +185,8 @@ def main (args : List String) : IO Unit := do
     IO.println s!"{generic (·.toNat) ws} {viaLet ws 5} {branch ws 3} {branch ws 4} {bigNat ns} {twoMaps ns} {strings ns}"
     IO.println s!"{quietSum ns ns} {Inner.callScoped ns} {capture ns ns} {twice ns} {twice2 ns} {twice3 ns} {twice4 ns} {(keepsOwner ns).1} {(keepsOwner ns).2}"
     IO.println s!"{part ns} {again ns 4} {swapped ns} {loud (ns.extract 0 3)} {bothPanic (ns.extract 0 3) ns} {sized ns} {after ns} {ns}"
+    IO.println s!"{h1 ws} {h2 ws} {h3 ws} {h4 ws} {h5 ws} {n1 ws} {n2 ws} {n3 ws} {n4 ws}"
+    IO.println s!"{n5 ns} {n6 ns} {h6 ns} {h7 ns}"
     let f := fun x => dbgTrace s!"f{x}" fun _ => x + 1
     let g := fun s x => dbgTrace s!"g{x}" fun _ => s * 3 + x
     IO.println s!"{bothUnknown f g (ns.extract 0 3)} {rowSizes (ns.map (Array.range ·))} {structs (ns.map fun x => ⟨x, x % 5, x % 3 == 0⟩)}"
