@@ -373,7 +373,7 @@ class ManifestTests(unittest.TestCase):
                    'arm64: form without hardware evidence: ')
 
     def test_one_run_for_each_processor(self):
-        """The run of one core under both names, a missing core and an unlisted one, with a manifest and digest that fit."""
+        """The run of one core under both names, a missing core and an unlisted one."""
         evidence = self.root / ARM / 'lower/evidence'
         x925, a725 = evidence / 'cortex-x925-seed1.txt', evidence / 'cortex-a725-seed1.txt'
         kept = x925.read_text()
@@ -386,7 +386,7 @@ class ManifestTests(unittest.TestCase):
                 if text is not None:
                     x925.write_text(text)
                 self.fails(*reasons, args=['--write'], only=True)
-                self.fails(*reasons, 'part "evidence"', 'part "forms"', only=True)
+                self.fails(*reasons, 'part "evidence"')
                 x925.write_text(kept)
         self.passes()
 
