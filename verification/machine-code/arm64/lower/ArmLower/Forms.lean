@@ -5,7 +5,8 @@ import ArmLower.Compress
 
 `form i` is `i` without its register numbers and without the immediates that vary. `forms` is computed by
 running `emit` on small examples; `emit_forms` proves that no accepted program gives any other form. The
-difference test must cover each of them (`difftest/emitted.py`).
+difference test must cover each of them (`difftest/emitted.py`), and `FormsTested.lean` compares the list with
+the one that ran on hardware.
 -/
 
 namespace ArmLower
@@ -30,6 +31,11 @@ def Forms.addr : AddrMode → AddrMode
 /-- Shifts right by a constant are one form, shifts left another; the rest are extensions, each its own. -/
 def Forms.shift (r s : Nat) : Nat × Nat := if s = 63 then (1, 63) else if r = s + 1 then (63, 62) else (r, s)
 
+/-- The lane size of a vector shift by a constant. The numbers below 4 are another instruction or other lanes. A shift
+right by the whole lane is not a constant that the test runs, so it gets a number of its own. -/
+def Forms.lane (h : BitVec 4) (b : BitVec 3) : BitVec 4 :=
+  if h.toNat < 4 then h else if h.toNat < 8 then (if h = 4 ∧ b = 0 then 5 else 4) else if h = 8 ∧ b = 0 then 9 else 8
+
 open Forms in
 def form : Arm64.Instr → Arm64.Instr
   | .addSubImm w op d n _ sh => .addSubImm w op (reg d) (reg n) 0 sh
@@ -45,13 +51,13 @@ def form : Arm64.Instr → Arm64.Instr
   | .b _ => .b 0
   | .bCond c _ => .bCond c 0
   | .ret n => .ret (reg n)
-  | .fmovGprVec q ty mode op n _ => .fmovGprVec q ty mode op (if op = 7 then fld n else 0) 0
+  | .fmovGprVec q ty mode op n d => .fmovGprVec q ty mode op (if op = 7 then fld n else 0) (if op = 7 then 0 else fld d)
   | .simdTwoRegMisc q u sz op _ _ => .simdTwoRegMisc q u sz op 0 0
   | .simdAcrossLanes q u sz op _ _ => .simdAcrossLanes q u sz op 0 0
   | .simdThreeSame q u sz _ op _ _ => .simdThreeSame q u sz 0 op 0 0
-  | .simdInsDup q u i j n _ => .simdInsDup q u i j (if j = 1 then fld n else 0) 0
+  | .simdInsDup q u i j n d => .simdInsDup q u i j (if j = 1 then fld n else 0) (if j = 1 then 0 else fld d)
   | .simdExt q _ _ _ _ => .simdExt q 0 0 0 0
-  | .simdImmShift q u h _ op _ _ => .simdImmShift q u (if h.toNat < 8 then 4 else 8) 0 op 0 0
+  | .simdImmShift q u h b op _ _ => .simdImmShift q u (lane h b) 0 op 0 0
   | .simdPermute q sz _ op _ _ => .simdPermute q sz 0 op 0 0
   | .ldrSimd sz _ a => .ldrSimd sz 0 (addr a)
   | .strSimd sz _ a => .strSimd sz 0 (addr a)

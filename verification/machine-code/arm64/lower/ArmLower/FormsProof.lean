@@ -335,12 +335,14 @@ theorem fld_v (n : Nat) (h : n < 16) : Forms.fld (BitVec.ofNat 5 n) = 0 := by
 
 theorem form_ushr {k n : Nat} (h : okK k = true) (h0 : 0 < n) (hn : n < k) (d a : Nat) :
     form (ushr k d a n) = form (ushr k 0 0 1) := by
-  have h32 : ∀ n : Fin 32, 0 < n.val → ((BitVec.ofNat 7 (2 * 32 - n)).extractLsb' 3 4).toNat < 8 := by decide
-  have h64 : ∀ n : Fin 64, 0 < n.val → ¬ ((BitVec.ofNat 7 (2 * 64 - n)).extractLsb' 3 4).toNat < 8 := by decide
+  have h32 : ∀ n : Fin 32, 0 < n.val → Forms.lane ((BitVec.ofNat 7 (2 * 32 - n)).extractLsb' 3 4)
+      ((BitVec.ofNat 7 (2 * 32 - n)).extractLsb' 0 3) = 4 := by decide
+  have h64 : ∀ n : Fin 64, 0 < n.val → Forms.lane ((BitVec.ofNat 7 (2 * 64 - n)).extractLsb' 3 4)
+      ((BitVec.ofNat 7 (2 * 64 - n)).extractLsb' 0 3) = 8 := by decide
   rcases okK_iff.1 h with rfl | rfl
-  · simp only [form, ushr, ite_eq_left (h32 ⟨n, hn⟩ h0)]
+  · simp only [form, ushr, h32 ⟨n, hn⟩ h0]
     rfl
-  · simp only [form, ushr, ite_eq_right (h64 ⟨n, hn⟩ h0)]
+  · simp only [form, ushr, h64 ⟨n, hn⟩ h0]
     rfl
 
 theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset d r) := by
@@ -352,7 +354,7 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
     simp only [okVR, Bool.and_eq_true] at h
     refine listed_append (listed_opR _ _) (listed_ins (vk_mem h.1 (r := .splat k (rep a)) ?_) ?_)
     · simp only [List.mem_append, List.mem_map]; exact .inl (.inl (.inl ⟨_, rep_mem a, rfl⟩))
-    · simp only [List.map, form, fld_opR (by omega : 16 < 31) h.2]
+    · simp only [List.map, form, ite_true, fld_opR (by omega : 16 < 31) h.2]
       rcases okK_iff.1 h.1 with rfl | rfl <;> rcases rep_cases a with h' | h' | h' <;> rw [h'] <;> decide
   | bin k op a b =>
     simp only [okVR, Bool.and_eq_true] at h
@@ -426,6 +428,7 @@ theorem listed_op {i : Mach.Instr Nat} (h : okI i = true) : Listed (ins i) := by
       simp only [List.map, form, e]; decide
   | set d r =>
     simp only [okI, Bool.and_eq_true] at h
+    have hd : d < 16 := by simpa using h.1
     have h := h.2
     cases r with
     | opd a =>
@@ -456,10 +459,11 @@ theorem listed_op {i : Mach.Instr Nat} (h : okI i = true) : Listed (ins i) := by
       cases c.op <;> by_rep a, b
     | pop a =>
       simp only [okR] at h
+      have hd := fld_v d hd
       refine listed_append (listed_opR _ _) (listed_ins (j := .set 0 (.pop (rep a))) (set_mem ?_) ?_)
       · simp only [Forms.rhs, List.mem_append, List.mem_map]
         exact .inl (.inl (.inl (.inr ⟨_, rep_mem a, rfl⟩)))
-      · simp only [pop, List.map, form, fld_opR (by omega : 16 < 31) h]
+      · simp only [pop, List.map, form, hd, fld_opR (by omega : 16 < 31) h]
         rcases rep_cases a with h' | h' | h' <;> rw [h'] <;> decide
     | load w b o =>
       simp only [okR, Bool.and_eq_true] at h
@@ -473,7 +477,7 @@ theorem listed_op {i : Mach.Instr Nat} (h : okI i = true) : Listed (ins i) := by
         · exact .inl (.inr ⟨i, by omega, rfl⟩)
         · exact .inr ⟨i, by omega, rfl⟩
       · have e : ((7 : BitVec 4) = 1) = False := by decide
-        simp only [ins, List.map, form, e, ite_false]
+        simp only [ins, List.map, form, e, ite_false, fld_v d hd]
         rcases okK_iff.1 hk with rfl | rfl
         · have : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
           rcases this with rfl | rfl | rfl | rfl <;> decide

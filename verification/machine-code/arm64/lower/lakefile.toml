@@ -15,6 +15,13 @@ path = "../../../.."
 name = "arm64-feasibility"
 path = ".."
 
+# `ArmLower/FormsTested.lean` reads this table.
+[[input_file]]
+name = "forms-spark"
+path = "test/forms-spark.tsv"
+text = true
+
 [[lean_lib]]
 name = "ArmLower"
 globs = ["ArmLower.+"]
+needs = ["forms-spark"]
