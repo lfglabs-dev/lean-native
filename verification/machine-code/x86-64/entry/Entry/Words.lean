@@ -160,18 +160,13 @@ theorem trip_mul (lo n : Nat) {d : Nat} (h : 0 < d) : trip lo (lo + n * d) d = n
   rw [trip, ite_eq_right (by omega), show lo + n * d - lo + d - 1 = d - 1 + n * d by omega,
     Nat.add_mul_div_right _ _ h, Nat.div_eq_of_lt (by omega), Nat.zero_add]
 
-/-! ## Four lanes -/
+/-! ## Lanes -/
 
-theorem four {α : Type} (v : Vector α 4) : v = #v[v[0], v[1], v[2], v[3]] := by
-  ext i h
-  match i, h with
-  | 0, _ | 1, _ | 2, _ | 3, _ => rfl
-
-theorem pack_four (m : Vector (BitVec 1) 4) (v : Vector (BitVec 32) 4) :
+theorem pack_lanes {n : Nat} (m : Vector (BitVec 1) n) (v : Vector (BitVec 32) n) :
     ∃ z, (pack m v).toList = keptLanes m v ++ List.replicate z 0 := by
-  refine ⟨4 - (keptLanes m v).length, ?_⟩
-  have h : (keptLanes m v).length ≤ 4 := by
-    simpa [keptLanes] using List.length_filterMap_le (fun i : Fin 4 => if m[i] == 1#1 then some v[i] else none) (List.finRange 4)
+  refine ⟨n - (keptLanes m v).length, ?_⟩
+  have h : (keptLanes m v).length ≤ n := by
+    simpa [keptLanes] using List.length_filterMap_le (fun i : Fin n => if m[i] == 1#1 then some v[i] else none) (List.finRange n)
   apply List.ext_getElem
   · simp; omega
   · intro i h1 h2
@@ -180,19 +175,16 @@ theorem pack_four (m : Vector (BitVec 1) 4) (v : Vector (BitVec 32) 4) :
     · rename_i h; rw [List.getElem?_eq_getElem h]; rfl
     · rename_i h; rw [List.getElem?_eq_none (by omega)]; simp
 
-theorem keptLanes_four (p : BitVec 32 → Bool) (v : Vector (BitVec 32) 4) (m : Vector (BitVec 1) 4)
-    (h : ∀ i (hi : i < 4), m[i] = BitVec.ofBool (p v[i])) :
-    keptLanes m v = [v[0], v[1], v[2], v[3]].filter p := by
+theorem keptLanes_filter {n : Nat} (p : BitVec 32 → Bool) (f : Fin n → BitVec 32) :
+    keptLanes (Vector.ofFn fun i => BitVec.ofBool (p (f i))) (Vector.ofFn f) = ((List.finRange n).map f).filter p := by
   have e : ∀ b, (BitVec.ofBool b == 1#1) = b := by decide
-  have g : ∀ l : List (Fin 4), l.filterMap (fun i => if m[i] == 1#1 then some v[i] else none) =
-      (l.map fun i => v[i]).filter p := by
-    intro l
-    induction l with
-    | nil => rfl
-    | cons i l ih =>
-      have := h i i.2
-      rw [List.filterMap_cons, ih, List.map_cons, List.filter_cons, show m[i] = BitVec.ofBool (p v[i]) from this, e]
-      cases p v[i] <;> rfl
-  exact g _
+  unfold keptLanes
+  generalize List.finRange n = l
+  induction l with
+  | nil => rfl
+  | cons i l ih =>
+    rw [List.filterMap_cons, ih, List.map_cons, List.filter_cons]
+    simp only [Fin.getElem_fin, Vector.getElem_ofFn, Fin.eta, e]
+    cases p (f i) <;> rfl
 
 end Entry
