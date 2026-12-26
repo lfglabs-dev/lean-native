@@ -21,9 +21,9 @@ def present (k : K) (xs : List Arg) (s : St) : ByteArray := bytesAt s.mem.read8 
 /-- As `check`, with the code of `compOn`. -/
 def checkOn (k : K) (f : Found) (bytes : List (BitVec 8)) : Bool :=
   sup k && k.out.isInto && decide (abiArgs k ≤ 8) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
-    match assign f.at (compOn f.zero k) f.heads [(false, .res)], words bytes with
+    match assign f.at (optimize f.level (compOn f.zero k)) f.heads [(false, .res)], words bytes with
     | some (c, L), some ws =>
-      fit c && entryOk f.at L && ws.map decode == (emit c ++ [Instr.ret (x 30)]).map some
+      fit (preds c) c && entryOk f.at L && ws.map decode == (emitAll c ++ [Instr.ret (x 30)]).map some
     | _, _ => false
 
 /-- As `After`, with the result for the bytes that were in the buffer. -/
@@ -51,7 +51,8 @@ theorem checkOn_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check
     obtain ⟨t', hr, hres'⟩ := compOn_runs hk hi f.zero (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb hs.args hbuf
-    let t : MSt Nat := ⟨rg s, fun n => vg s (16 + n), s.mem.read8⟩
+    obtain ⟨t0, hr, hres0, hmem0⟩ := optimize_runs f.level hr
+    let t : MSt Nat := ⟨rg s, fun n => if n < 16 then vg s (16 + n) else BitVec.allOnes 128, s.mem.read8⟩
     have ha : Agree f.at L ⟨initX (rg s), fun _ => 0, s.mem.read8⟩ t := by
       have hent := List.all_eq_true.1 hent
       refine ⟨fun r hr => ?_, fun r hr => ?_, rfl⟩
@@ -65,15 +66,16 @@ theorem checkOn_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check
     obtain ⟨u', hu, ha'⟩ := assign_runs hr hc ha
     have hp : Perms (fun a => (s.mem.perm a).r = true) (Buffer k xs s) s.mem := ⟨fun _ h => h, hs.buffer⟩
     have hat := at_of_mapped hs.aligned hs.mapped hw hd fun a h => (hs.buffer a h).2.2
-    refine emit_reaches hu hfit s ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩ hs.running hp hat.left fun u h1 h2 h3 => ?_
-    refine ((hat.right.keep h2.mem).cast h3.symm).step nofun (h2.status.trans hs.running) (.here ?_)
+    refine emitAll_reaches hu hfit (fun _ _ => rfl) (fun _ hn => (ite_eq_left hn).symm) (fun _ hn => ite_eq_right (Nat.not_lt.2 hn)) rfl
+      hs.running hp hat fun u h1 h2 h3 => ?_
+    refine h3.step nofun (h2.status.trans hs.running) (.here ?_)
     have h30 : u.readReg64 (x 30) = s.regs.regs 30#5 :=
       (read_x u (by omega)).trans (h2.reg 30 (by omega) (by omega))
     refine ⟨h2.status.trans hs.running, h30, ?_, fun a => ⟨h2.mem.perm a, h2.mem.cell a⟩, h2.sp, fun r h18 _ => ?_,
       fun r h8 h15 => ?_⟩
     · have e0 : rg u 0 = t'.x .res := by
-        rw [h1.x 0 (by omega), ← ha'.x .res (by simp), hres]
-      have em : u.mem.read8 = t'.m := h1.m.symm.trans ha'.m
+        rw [h1.x 0 (by omega), ← hres0, ← ha'.x .res (by simp), hres]
+      have em : u.mem.read8 = t'.m := h1.m.symm.trans (ha'.m.trans hmem0)
       show Result _ (rg u 0) u.mem.read8 _
       rw [e0, em]; exact hres'
     · have := h2.reg r.toNat h18 r.isLt
@@ -86,32 +88,23 @@ theorem checkOn_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check
 
 /-! ## The compiler, as in `Search.lean` -/
 
-def searchOn (k : K) : Found :=
-  let zero := ((live (compOn [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
-  let c := compOn zero k
-  let h := (live c [(false, .res)]).1
-  let g := (graph c h [(false, .res)] {}).1
-  let rest := g.nodes.filter fun r => (fixed r).isNone
-  let place := g.nodes.filterMap fun r => (fixed r).map (r, ·)
-  let place := if .res ∈ g.nodes then place else (.res, 0) :: place
-  ⟨zero, colour g (order rest.length (rest.map fun r => (r, neighbours g.edges r |>.filter (· ∈ rest))) []) place, h⟩
+def searchOn (k : K) (level : Nat := 2) : Found :=
+  let zero := unset (compOn [] k)
+  allot level zero (optimize level (compOn zero k))
 
-/-- The bytes for the choices `f`. -/
-def assembleOn (k : K) (f : Found) : Option (List (BitVec 8)) := do
-  let (c, _) ← assign f.at (compOn f.zero k) f.heads [(false, .res)]
-  let ws ← (emit c ++ [Instr.ret (x 30)]).mapM encode
-  return ws.flatMap bytesOf
-
-def compileOn (k : K) : Option (List (BitVec 8)) := do
-  let f := searchOn k
-  let bytes ← assembleOn k f
+def compileOnAt (k : K) (level : Nat) : Option (List (BitVec 8)) := do
+  let f := searchOn k level
+  let bytes ← assemble (optimize level (compOn f.zero k)) f
   if checkOn k f bytes then some bytes else none
+
+def compileOn (k : K) : Option (List (BitVec 8)) := [2, 1, 0].findSome? (compileOnAt k)
 
 /-- **Correctness of the compiler.** -/
 theorem compileOn_correct {k : K} {bytes : List (BitVec 8)} (h : compileOn k = some bytes) {xs : List Arg}
     (prog : CpuProgram) {s : St} (hb : (k.runOn xs (present k xs s)).ok = true) (hs : Before k xs bytes s) :
     StepReaches prog (AfterOn k xs s) s := by
-  simp only [compileOn, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨l, -, h⟩ := List.exists_of_findSome?_eq_some h
+  simp only [compileOnAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨b, -, h⟩ := h
   split at h
   · cases h; exact checkOn_correct (by assumption) prog hb hs

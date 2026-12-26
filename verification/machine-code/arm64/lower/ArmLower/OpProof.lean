@@ -1,4 +1,4 @@
-import ArmLower.Bits
+import ArmLower.Sve
 
 /-!
 # One operation on words
@@ -131,6 +131,11 @@ theorem x_add (d : Reg) (r q : Reg) : execInstPure (.addSubShift .W64 .ADD d r q
     (s.writeReg64 d (s.readReg64 r + s.readReg64 q)).advancePC := by
   rw [← awc_add]; simp [execInstPure, evalAddSub, shiftVal, shift64, CpuState.readReg, CpuState.writeReg]
 
+theorem x_sha (d : Reg) (r q : Reg) {n : Nat} (hn : n < 64) : execInstPure (.addSubShift .W64 .ADD d r q .LSL n) s =
+    (s.writeReg64 d (s.readReg64 r + s.readReg64 q <<< n)).advancePC := by
+  rw [← awc_add]
+  simp [execInstPure, evalAddSub, shiftVal, shift64, CpuState.readReg, CpuState.writeReg, Nat.mod_eq_of_lt hn]
+
 theorem x_sub (d : Reg) (r q : Reg) : execInstPure (.addSubShift .W64 .SUB d r q .LSL 0) s =
     (s.writeReg64 d (s.readReg64 r - s.readReg64 q)).advancePC := by
   rw [← awc_sub]; simp [execInstPure, evalAddSub, shiftVal, shift64, CpuState.readReg, CpuState.writeReg]
@@ -159,7 +164,7 @@ theorem x_logic (op : LogicalOp) (d r q : Reg) (f : BitVec 64 → BitVec 64 → 
 
 theorem flags_goes {i : Arm64.Instr} {p : PState} (h : execInstPure i s = (s.setPState p).advancePC)
     (hn : i ≠ .system false 0#16) : Goes wr K [i] s fun u => u.pstate = p := by
-  exact .step h hn rfl ⟨rfl, rfl, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩ rfl
+  exact .step h hn rfl ⟨rfl, rfl, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl, rfl, fun _ _ _ _ => rfl⟩ rfl
 
 theorem cmp_goes {c : Cond Nat} (hc : okC c = true) :
     Goes wr [16, 17] (cmp c) s fun u => u.pstate = flags (ov s c.a) (ov s c.b) := by
@@ -358,11 +363,20 @@ theorem x_str {w : IntWidth} {r : Reg} {md : AddrMode} {a : BitVec 64} (hw : okW
 
 /-! ## Simulation -/
 
-/-- The 16 registers of each file and memory. -/
-structure Sim (t : MSt Nat) (s : St) : Prop where
+/-- The predicate places of `P`: the lanes that are not 0 are active, no lane above 128 bits is. -/
+def Marks (P : List Nat) (t : MSt Nat) (s : St) : Prop :=
+  ∀ n ∈ P, 16 ≤ n → n < 20 → Active (laneOf n) s ((gov (laneOf n)).setWidth 4) (all (laneOf n)) ∧
+    Active (laneOf n) s (pr n) (marked (laneOf n) (t.v n))
+
+/-- The 16 registers of each file, the predicates and memory. -/
+structure Sim (P : List Nat) (t : MSt Nat) (s : St) : Prop where
   x : ∀ n, n < 16 → rg s n = t.x n
   v : ∀ n, n < 16 → vg s (16 + n) = t.v n
+  p : Marks P t s
   m : t.m = s.mem.read8
+
+theorem gov_nat (k : Nat) : (gov k).setWidth 4 = BitVec.ofNat 4 (if k = 64 then 3 else 2) := by
+  rw [gov]; split <;> rfl
 
 /-- What code never changes. -/
 structure Stay (wr : BitVec 64 → Prop) (s u : St) : Prop where
@@ -379,12 +393,21 @@ theorem Stay.trans {s t u : St} (h : Stay wr s t) (h' : Stay wr t u) : Stay wr s
     fun n a b => (h'.vreg n a b).trans (h.vreg n a b),
     fun n a b => (h'.reg n a b).trans (h.reg n a b)⟩
 
+theorem Marks.same {P : List Nat} {t t' : MSt Nat} {u : St} (h : Marks P t s) (hu : Same K s u) (hK : ∀ n ∈ K, n < 64)
+    (ht : ∀ n, 16 ≤ n → t'.v n = t.v n) : Marks P t' u := by
+  intro n hn h1 h2
+  obtain ⟨a, b⟩ := h n hn h1 h2
+  rw [ht n h1]
+  refine ⟨?_, b.same hu (by omega) (by omega) fun e => by have := hK _ e; omega⟩
+  rw [gov_nat] at a ⊢
+  exact a.same hu (by split <;> omega) (by split <;> omega) fun e => by have := hK _ e; omega
+
 theorem Same.stay {u : St} (h : Same K s u) (hK : ∀ n ∈ K, n < 18 ∨ 32 ≤ n ∧ (n < 40 ∨ 48 ≤ n)) : Stay wr s u :=
   ⟨h.status, by rw [h.mem]; exact .refl _, h.sp,
     fun n a b => h.vreg n (by omega) fun e => by have := hK _ e; omega,
     fun n a b => h.reg n b fun e => by have := hK n e; omega⟩
 
-theorem Sim.ov {t : MSt Nat} (h : Sim t s) {o : Opd Nat} (ho : okO o = true) : ov s o = o.eval t := by
+theorem Sim.ov {P : List Nat} {t : MSt Nat} (h : Sim P t s) {o : Opd Nat} (ho : okO o = true) : ov s o = o.eval t := by
   cases o with
   | imm v => rfl
   | reg n => exact h.x n (of_decide_eq_true ho)
