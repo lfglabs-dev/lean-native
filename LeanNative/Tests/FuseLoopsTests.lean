@@ -22,7 +22,7 @@ def apart : List String := ["loud", "bothPanic", "twice", "keepsOwner", "part", 
   "countLoudMap", "countLoudRange",
   "n1", "n2", "n3", "n4", "n6", "h6"]
 
-def program : String := r##"def chain (a : Array UInt32) : UInt64 :=
+def programs : List String := [r##"def chain (a : Array UInt32) : UInt64 :=
   (((a.map (· * 3)).filter (· % 5 != 0)).map (fun (x : UInt32) => x ^^^ (x >>> 3))).foldl (fun s x => s * 7 + x.toUInt64) 1
 def zipped (a : Array UInt32) (b : Array Nat) : Nat := (a.zip b).foldl (fun s p => 3 * s + p.1.toNat * p.2) 1
 def ranged (n : Nat) : UInt64 := ((Array.range n).map (·.toUInt64 * 3)).foldl (fun s x => s * 5 + x) 0
@@ -77,7 +77,20 @@ def again (a : Array Nat) : Nat → Nat
   | n + 1 => (a.map (· + n)).foldl (· + ·) (again a n)
 def slowSwap (a : Array Nat) : Nat := a.size
 @[implemented_by slowSwap] def swapped (a : Array Nat) : Nat := (a.map fun _ => 1).foldl (· + ·) 0
-def c1 (a : Array UInt32) : UInt64 := (a.map (· * 3)).foldl (fun s x => s * 7 + x.toUInt64) 1
+def main (args : List String) : IO Unit := do
+  let k := args.length
+  for n in [0, 1, 2, 15, 16, 17, 100] do
+    let ns := (Array.range n).map (· * 7 + k)
+    let ws := ns.map (·.toUInt32)
+    IO.println s!"{chain ws} {zipped ws ns} {zipped ws #[1, 2, 3]} {zipped #[5] ns} {ranged n} {listed n} {someHalf ns}"
+    IO.println s!"{generic (·.toNat) ws} {viaLet ws 5} {branch ws 3} {branch ws 4} {bigNat ns} {twoMaps ns} {strings ns}"
+    IO.println s!"{quietSum ns ns} {Inner.callScoped ns} {capture ns ns} {twice ns} {twice2 ns} {twice3 ns} {twice4 ns} {(keepsOwner ns).1} {(keepsOwner ns).2}"
+    IO.println s!"{part ns} {again ns 4} {swapped ns} {loud (ns.extract 0 3)} {bothPanic (ns.extract 0 3) ns} {sized ns} {after ns} {ns}"
+    let f := fun x => dbgTrace s!"f{x}" fun _ => x + 1
+    let g := fun s x => dbgTrace s!"g{x}" fun _ => s * 3 + x
+    IO.println s!"{bothUnknown f g (ns.extract 0 3)} {rowSizes (ns.map (Array.range ·))} {structs (ns.map fun x => ⟨x, x % 5, x % 3 == 0⟩)}"
+"##,
+r##"def c1 (a : Array UInt32) : UInt64 := (a.map (· * 3)).foldl (fun s x => s * 7 + x.toUInt64) 1
 def c2 (a : Array UInt32) : UInt32 := (a.filter (· % 3 == 0)).foldl (· + ·) 0
 def c3 (a : Array UInt32) : Array UInt32 := (a.map (· * 5)).filter (· % 3 == 0)
 def c4 (a : Array UInt32) : Nat := (a.filter (· % 3 == 0)).size
@@ -122,7 +135,18 @@ def e5 (a : Array Nat) : ExceptT String (StateM Nat) Nat := do
     modify (· * 3 + x + y)
   get
 def e6 (a : Array Nat) : Nat := ((a.filter (· > 3)).filter (· < 90)).countP (· % 2 == 0)
--- What a fused loop holds on to while it runs: `dbgTraceIfShared` prints if a write would copy.
+def main (args : List String) : IO Unit := do
+  let k := args.length
+  for n in [0, 1, 2, 15, 16, 17, 100] do
+    let ns := (Array.range n).map (· * 7 + k)
+    let ws := ns.map (·.toUInt32)
+    IO.println s!"{c1 ws} {c2 ws} {c3 ws} {c4 ws} {c5 n} {c6 ws} {c7 ws} {c8 n} {c9 ws ws}"
+    d1 ns; IO.println ((d2 ns).run 5).2; d9 ns.toList
+    IO.println s!"{d3 ns} {d4 ns} {d5 ns} {d6 n} {d7 ns} {d8 ns ns} {e1 ns} {e2 ns} {e3 ns}"
+    e4 ns fun x => IO.println s!"e4 {x}"
+    IO.println s!"{repr ((e5 ns).run.run 1).1.toOption} {((e5 ns).run.run 1).2} {e6 ns}"
+"##,
+r##"-- What a fused loop holds on to while it runs: `dbgTraceIfShared` prints if a write would copy.
 def stateOwnsRows (a : Array (Array Nat)) : Array (Array Nat) := (a.map (·.size)).foldl
   (fun s k => s.modify (k % s.size) fun r => (dbgTraceIfShared "row" r).push k) a
 def rowsInState : StateM (Array (Array Nat)) Unit := do
@@ -181,50 +205,43 @@ def main (args : List String) : IO Unit := do
   for n in [0, 1, 2, 15, 16, 17, 100] do
     let ns := (Array.range n).map (· * 7 + k)
     let ws := ns.map (·.toUInt32)
-    IO.println s!"{chain ws} {zipped ws ns} {zipped ws #[1, 2, 3]} {zipped #[5] ns} {ranged n} {listed n} {someHalf ns}"
-    IO.println s!"{generic (·.toNat) ws} {viaLet ws 5} {branch ws 3} {branch ws 4} {bigNat ns} {twoMaps ns} {strings ns}"
-    IO.println s!"{quietSum ns ns} {Inner.callScoped ns} {capture ns ns} {twice ns} {twice2 ns} {twice3 ns} {twice4 ns} {(keepsOwner ns).1} {(keepsOwner ns).2}"
-    IO.println s!"{part ns} {again ns 4} {swapped ns} {loud (ns.extract 0 3)} {bothPanic (ns.extract 0 3) ns} {sized ns} {after ns} {ns}"
     IO.println s!"{h1 ws} {h2 ws} {h3 ws} {h4 ws} {h5 ws} {n1 ws} {n2 ws} {n3 ws} {n4 ws}"
     IO.println s!"{n5 ns} {n6 ns} {h6 ns} {h7 ns}"
-    let f := fun x => dbgTrace s!"f{x}" fun _ => x + 1
-    let g := fun s x => dbgTrace s!"g{x}" fun _ => s * 3 + x
-    IO.println s!"{bothUnknown f g (ns.extract 0 3)} {rowSizes (ns.map (Array.range ·))} {structs (ns.map fun x => ⟨x, x % 5, x % 3 == 0⟩)}"
-    IO.println s!"{c1 ws} {c2 ws} {c3 ws} {c4 ws} {c5 n} {c6 ws} {c7 ws} {c8 n} {c9 ws ws}"
-    d1 ns; IO.println ((d2 ns).run 5).2; d9 ns.toList
-    IO.println s!"{d3 ns} {d4 ns} {d5 ns} {d6 n} {d7 ns} {d8 ns ns} {e1 ns} {e2 ns} {e3 ns}"
-    e4 ns fun x => IO.println s!"e4 {x}"
-    IO.println s!"{repr ((e5 ns).run.run 1).1.toOption} {((e5 ns).run.run 1).2} {e6 ns}"
     let rows := fun (_ : Unit) => (Array.range (n % 20)).map (Array.replicate · k)
     IO.println s!"{stateOwnsRows (rows ())} {(rowsInState.run (rows ())).2} {writesKept (rows ())} {rowSum (rows ())}"
     IO.println s!"{forLoudBody ns} {forLoudMap ns} {loudKept ns} {countLoudTest ns} {countLoudMap ns} {countLoudRange n} {loudGone ns} {anyLoudTest ns} {anyLoudMap ns} {sumLoud ns}"
-"##
+"##]
 
 run_cmd withHarness fun h => do
-  IO.FS.writeFile (h.path "Fuse.lean") program
-  let c ← IO.Process.output {
-    cmd := h.lean, cwd := some h.dir, args := #["-c", "Fuse.c", "Fuse.lean"] }
-  unless c.exitCode == 0 do throw <| IO.userError s!"stock: {c.stdout}{c.stderr}"
-  let leanc := ((System.FilePath.mk h.lean).withFileName "leanc").toString
-  let l ← IO.Process.output { cmd := leanc, args := #["-O2", "-o", h.path "stock", h.path "Fuse.c"] }
-  unless l.exitCode == 0 do throw <| IO.userError s!"leanc: {l.stderr}"
-  let want ← IO.Process.output { cmd := h.path "stock", args := #["5"], env := #[("LEAN_BACKTRACE", some "0")] }
-  unless want.exitCode == 0 && want.stdout.length > 1000 && want.stderr.length > 100 do
-    throw <| IO.userError "stock run"
-  let r ← h.build [h.path "Fuse.lean"] "Fuse" (dataflow := false)
-  if r.exitCode != 0 then h.fail s!"build failed: {r.stderr.take 600}"
-  else
-    let got ← IO.Process.output { cmd := h.path "Fuse", args := #["5"], env := #[("LEAN_BACKTRACE", some "0")] }
-    unless got.stdout == want.stdout do h.fail "stdout differs from stock"
-    unless got.stderr == want.stderr do h.fail s!"messages differ from stock: {got.stderr.take 600}"
-  let some dir ← LeanNative.Driver.BuildExe.safeLoopsDir? | throw <| IO.userError "no loops module"
-  let twins ← LeanNative.Driver.BuildExe.withElaboratedFile (h.path "Fuse.lean")
-    (loops? := some dir) (act := do
-    let env ← Lean.getEnv
-    let has (n : String) :=
-      let n := n.toName
-      env.contains (n ++ `_fused_eq) || env.contains (Lean.mkPrivateName env n ++ `_fused_eq)
-    return (joined.filter (!has ·), apart.filter has))
-  unless twins == ([], []) do h.fail s!"not fused, or fused in error: {twins}"
+  let mut found := []
+  for program in programs do
+    IO.FS.writeFile (h.path "Fuse.lean") program
+    let c ← IO.Process.output {
+      cmd := h.lean, cwd := some h.dir, args := #["-c", "Fuse.c", "Fuse.lean"] }
+    unless c.exitCode == 0 do throw <| IO.userError s!"stock: {c.stdout}{c.stderr}"
+    let leanc := ((System.FilePath.mk h.lean).withFileName "leanc").toString
+    let l ← IO.Process.output { cmd := leanc, args := #["-O2", "-o", h.path "stock", h.path "Fuse.c"] }
+    unless l.exitCode == 0 do throw <| IO.userError s!"leanc: {l.stderr}"
+    let want ← IO.Process.output { cmd := h.path "stock", args := #["5"], env := #[("LEAN_BACKTRACE", some "0")] }
+    unless want.exitCode == 0 && want.stdout.length > 1000 do throw <| IO.userError "stock run"
+    let r ← h.build [h.path "Fuse.lean"] "Fuse" (dataflow := false)
+    if r.exitCode != 0 then h.fail s!"build failed: {r.stderr.take 600}"
+    else
+      let got ← IO.Process.output { cmd := h.path "Fuse", args := #["5"], env := #[("LEAN_BACKTRACE", some "0")] }
+      unless got.stdout == want.stdout do h.fail "stdout differs from stock"
+      unless got.stderr == want.stderr do h.fail s!"messages differ from stock: {got.stderr.take 600}"
+    let some dir ← LeanNative.Driver.BuildExe.safeLoopsDir? | throw <| IO.userError "no loops module"
+    found := found ++ (← LeanNative.Driver.BuildExe.withElaboratedFile (h.path "Fuse.lean")
+      (loops? := some dir) (act := do
+      let env ← Lean.getEnv
+      let has (n : String) (suffix : Lean.Name) :=
+        let n := n.toName
+        env.contains (n ++ suffix) || env.contains (Lean.mkPrivateName env n ++ suffix)
+      return (joined ++ apart).filterMap fun n =>
+        if has n .anonymous then some (n, has n `_fused_eq) else none))
+  -- Each name once, fused if and only if it is in `joined`.
+  let wrong := (joined ++ apart).filter fun n =>
+    found.filter (·.1 == n) != [(n, joined.contains n)]
+  unless wrong.isEmpty do h.fail s!"not fused, or fused in error: {wrong}"
 
 end LeanNative.Tests.FuseLoops
