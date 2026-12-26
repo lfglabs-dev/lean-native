@@ -866,11 +866,30 @@ def resolveClangBin (sysroot : System.FilePath) : IO String := do
       return probe.stdout.trimAscii.toString
   throw <| IO.userError "[lean-native] clang not found in Lean sysroot or PATH"
 
-def runCheckedCmd (cmd : String) (args : Array String) : IO String := do
-  let out ← IO.Process.output { cmd := cmd, args := args }
+def runCheckedCmd (cmd : String) (args : Array String) (env : Array (String × Option String) := #[]) :
+    IO String := do
+  let out ← IO.Process.output { cmd := cmd, args := args, env := env }
   if out.exitCode != 0 then
     throw <| IO.userError s!"[lean-native] command failed ({cmd} {args.toList}): {out.stderr}"
   return out.stdout
+
+/-- Link `args` (options, objects and `-o`) with the Lean runtime. `leanc` links it from the static
+    libraries, as Lake does for stock programs. The shared library stays for a program that imports
+    `Lean` (it finds compiled code of `Lean` by symbol name, which the static link drops), on macOS
+    (not tested) and for a toolchain without the bundled `clang` or static libraries. -/
+def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin stockC : String) (arch : TargetArch)
+    (args : Array String) : IO Unit := do
+  let leanc := sysroot / "bin" / "leanc"
+  let libDir := sysroot / "lib" / "lean"
+  let static := !arch.isDarwin && (stockC.splitOn "initialize_Lean").length == 1 &&
+    clangBin == (sysroot / "bin" / "clang").toString &&
+    (← leanc.pathExists) && (← (libDir / "libleanrt.a").pathExists)
+  let _ ← if static then
+      -- `LEAN_CC` would replace the bundled `clang`, which wrote the objects.
+      runCheckedCmd leanc.toString args #[("LEAN_CC", none), ("LEAN_SYSROOT", some sysroot.toString)]
+    else
+      runCheckedCmd clangBin (args ++
+        #[s!"-L{libDir}", s!"-Wl,-rpath,{libDir}", "-lleanshared", "-lm", "-lpthread", "-ldl"])
 
 /-- Zero-EmitC `--backend=lnir` process entry (`driver_main.c`). Initializes the Lean runtime
     directly (`lean_initialize_runtime_module` + `initialize_Init(1)` — no `initialize_Main` from a
@@ -968,7 +987,6 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     if clangBin == (sysroot / "bin" / "clang").toString && (← clangBuiltinInc.pathExists) then
       #["-isystem", clangBuiltinInc.toString]
     else #[]
-  let libLeanDir := (sysroot / "lib" / "lean").toString
   let nonce ← IO.monoNanosNow
   let tmpBase := (← IO.getEnv "TMPDIR").getD "/tmp"
   let workDir := System.FilePath.mk s!"{tmpBase}/lean-native-build-{nonce}"
@@ -1109,10 +1127,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockObj]
 
     seeLinkInputs linkInputs
-    let linkArgs : Array String :=
-      #[optFlag] ++ ltoFlags ++ linkInputs ++
-      #[s!"-L{libLeanDir}", s!"-Wl,-rpath,{libLeanDir}", "-lleanshared", "-lm", "-lpthread", "-ldl", "-o", outBin]
-    let _ ← runCheckedCmd clangBin linkArgs
+    linkWithLeanRuntime sysroot clangBin stockC arch
+      (#[optFlag] ++ ltoFlags ++ linkInputs ++ #["-o", outBin])
     return (nativeMod, llOutPath, receipt)
   finally
     match ← IO.getEnv "LEAN_NATIVE_KEEP_WORK_DIR" with | some d => try IO.FS.rename workDir d catch _ => pure () | none => try IO.FS.removeDirAll workDir catch _ => pure ()

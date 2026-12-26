@@ -403,9 +403,9 @@ def exportSymbolCollision? (env : Environment) (pkgPfx : String) (names : List N
       return (sym, n, owner)
     byExport <|> byExtern
 
-/-- `(sym, decl)` when the local `decl` exports a symbol that `libleanshared`, linked into every
-    binary, already defines. The dynamic link would let `decl` replace that function. A toolchain
-    module's own declarations are exempt: under `--from-olean` the symbol is theirs. -/
+/-- `(sym, decl)` when the local `decl` exports a symbol that the linked Lean runtime already defines:
+    `libleanshared`, or a C library that only the static link makes visible. The link would let `decl`
+    replace that function. A toolchain module's own declarations are exempt: under `--from-olean` the symbol is theirs. -/
 def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     IO (Option (String × Name)) := do
   let exported ← names.filterMapM fun n => do
@@ -415,14 +415,24 @@ def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     return some (sym, n)
   if exported.isEmpty then return none
   let osx := System.Platform.isOSX
-  let lib := (← findSysroot) / "lib" / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
+  let libDir := (← findSysroot) / "lib"
+  let lib := libDir / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
   let flags := if osx then #["-gU"] else #["-D", "--defined-only"]
   let out ← IO.Process.output { cmd := "nm", args := flags.push lib.toString }
   unless out.exitCode == 0 && !out.stdout.isEmpty do
     throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {lib}: {out.stderr}"
+  let archives ← if osx then pure [] else
+    [libDir / "lean" / "libleanrt.a", libDir / "libgmp.a", libDir / "libuv.a", libDir / "libssl.a",
+      libDir / "libcrypto.a"].filterM (·.pathExists)
+  let static ← archives.mapM fun a => do
+    let o ← IO.Process.output { cmd := "nm", args := #["-g", "--defined-only", a.toString] }
+    unless o.exitCode == 0 && !o.stdout.isEmpty do
+      throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {a}: {o.stderr}"
+    return o.stdout
   let wanted : Std.HashMap String (String × Name) :=
     exported.foldl (fun m (s, n) => m.insert (if osx then "_" ++ s else s) (s, n)) {}
-  return (out.stdout.splitOn "\n").findSome? fun line => wanted[(line.splitOn " ").getLast!]?
+  return (out.stdout :: static).findSome? fun table =>
+    (table.splitOn "\n").findSome? fun line => wanted[(line.splitOn " ").getLast!]?
 
 /-- Declarations that call a local declaration which has compiled code and an `extern` entry that is C
     text: `EmitC` prints the text in place of the call, and native code would call the compiled code. -/
