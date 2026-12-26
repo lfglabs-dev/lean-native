@@ -49,7 +49,8 @@ The checks of `tamper.py` are mostly changed programs; some are unchanged ones a
 some calling functions, permissions, symbol, relocations (also RELR and their types in the object), RELRO, segments, a second mapping of the kernel's file page, calls and headers, cuts files,
 and links with an exported, weak, duplicate or stripped symbol, `--wrap`, a shared library and `-N`. With `OLD`, a checker built from `22a67ea0`, each
 case of a gap closed since then must be accepted by that one; these checks are counted too.
-The script fails if a line with a case is never reached, except the static glibc programs on a machine that cannot link them.
+The script fails if a line with a case is never reached. The only exceptions: the cases for static glibc programs if no linker of the machine can make them, and
+the cases about `__ehdr_start` and a hidden `.dynsym` if none of these programs has them. It says so then.
 Tried by hand before the rule on file pages: zig 0.14.1 programs for AArch64 with musl (run under qemu) and glibc (accepted, not run).
 
 ## One physical byte at two addresses

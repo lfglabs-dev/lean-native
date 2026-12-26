@@ -443,13 +443,13 @@ def hidden(arch, user, visible):
 
 def static_pie():
     """A static PIE of glibc finds its dynamic section and its load address by two symbols."""
-    d, out = DIR / 'x86_64', TMP / 'static-pie'
+    d, out, good = DIR / 'x86_64', TMP / 'static-pie', False
     objs = [d / 'main-libc-pie.o', d / 'user-pie.o', d / 'kernels.o']
     for ld, z in ('lld', 'separate-loadable-segments'), ('bfd', 'separate-code'):
         if subprocess.run([CC, '-static-pie', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', out], capture_output=True).returncode:
             print(f'no static PIE with libc for {ld}: not tested')
-            absent.append('static_pie')
             continue
+        good = True
         args = 'sum_u64', d / 'sum_u64.bin', [d / 'user-pie.o']
         e = Elf(out.read_bytes())
         go = lambda what, reason, *edits: gap(f'x86_64 {ld} static PIE: {what}', reason, e.put(*edits), *args)
@@ -469,6 +469,9 @@ def static_pie():
             go('PT_DYNAMIC missing, .dynsym hidden', 'no PT_DYNAMIC', ('I', p, 0), hide)
             go('empty PT_DYNAMIC, .dynsym hidden', '_DYNAMIC is not', ('Q', p + 8, end), ('Q', p + 16, at), ('Q', p + 24, at),
                ('Q', p + 32, 16), ('Q', p + 40, 16), hide)
+        else:
+            print(f'{ld}: no .dynsym in a static PIE: not tested')
+            absent.extend(('PT_DYNAMIC missing, .dynsym hidden', 'empty PT_DYNAMIC, .dynsym hidden'))
         # the start code takes __ehdr_start for the load address, but at a fixed address Linux adds nothing
         fixed = TMP / 'static-pie-fixed'
         subprocess.run([CC, '-static-pie', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', fixed,
@@ -479,18 +482,20 @@ def static_pie():
             go('__ehdr_start elsewhere', '__ehdr_start is not', ('Q', h + 8, 4096))
         else:
             print(f'{ld}: no __ehdr_start in a static PIE: not tested')
-            absent.append('static_pie')
+            absent.append('__ehdr_start elsewhere')
+    if not good:
+        absent.append('static_pie')
 
 
 def start_table():
     """A static program of glibc relocates itself with a table that only two symbols name."""
-    d, out = DIR / 'x86_64', TMP / 'static'
+    d, out, good = DIR / 'x86_64', TMP / 'static', False
     objs = [d / 'main-libc-exec.o', d / 'user-exec.o', d / 'kernels.o']
     for ld, z in ('lld', 'separate-loadable-segments'), ('bfd', 'separate-code'):
         if subprocess.run([CC, '-static', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', out], capture_output=True).returncode:
             print(f'no static libc for {ld}: not tested')
-            absent.append('start_table')
             continue
+        good = True
         args = 'sum_u64', d / 'sum_u64.bin', [d / 'user-exec.o']
         e = Elf(out.read_bytes())
         expect(f'x86_64 {ld}: static with libc', None, e.b, *args)
@@ -500,6 +505,8 @@ def start_table():
         gap(f'x86_64 {ld}: relocation at the start, section hidden', 'a relocation touches',
             e.put(('I', s + 4, 1), ('Q', o, kernel)), *args)
         expect(f'x86_64 {ld}: relocation at the start', 'a relocation touches', e.put(('Q', o, kernel)), *args)
+    if not good:
+        absent.append('start_table')
 
 
 SEPARATE = {'lld': ['-Wl,-z,separate-loadable-segments'], 'bfd': ['-Wl,-z,separate-code']}
@@ -634,17 +641,19 @@ for j in jobs:
             print('WRONG', what, '|', out)
 for (what, out), n in sorted(done.items()):
     print(f'{n:7} {what}: {out}')
-# no case may be left out in silence: each call that makes one was reached, and so was each kind in the loops over tags and headers
+# no case may be left out in silence: each line that makes one was reached, and so were the kinds of tags and headers that are named below
 for f in ast.parse(Path(__file__).read_text()).body:
     for c in ast.walk(f):
         if isinstance(c, ast.Call) and getattr(c.func, 'id', '') in ('go', 'gap', 'expect', 'linked') and c.lineno not in ran:
-            if getattr(f, 'name', '') not in absent:
+            # left out only: a function for which no linker works here, or one case whose symbol or section no linker makes
+            if getattr(f, 'name', '') not in absent and getattr(c.args[0], 'value', '') not in absent:
                 bad += 1
                 print(f'NEVER RUN: the case in line {c.lineno}')
 for arch in 'aarch64', 'x86_64':
     names = {j.result()[0].split(': ')[1] for j in jobs if j.result()[0].startswith(arch)}
-    for what in [f'{t} missing' for t in ('DT_RELAENT', 'DT_RELRENT')] + ['DF_TEXTREL', 'program header 0x7 with another place in the file'] + \
-            [f'{a} {t} {b}' for t in (14, 15, 29) for a, b in (('name of tag', 'outside the names'), ('tag', 'without a table of names'))]:
+    for what in [f'{t} missing' for t in ('DT_RELAENT', 'DT_RELRENT')] + ['DF_TEXTREL'] + \
+            [f'program header {t} with another place in the file' for t in ['0x7'] + ['0x4', '0x6474e550'] * (arch == 'x86_64')] + \
+            [f'{a} {t} {b}' for t in [14, 15, 29] + [1] * (arch == 'x86_64') for a, b in (('name of tag', 'outside the names'), ('tag', 'without a table of names'))]:
         if what not in names:
             bad += 1
             print(f'NEVER RUN: {arch}, {what}')
