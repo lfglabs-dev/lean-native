@@ -31,7 +31,7 @@
       "copyright": "Copyright (c) 2026 Rysana, Inc.",
       "notice_file": "registry/sources/notices/SRC-FTLC.txt",
       "notice_sha256": "c5bb7ace7bcf5b8c29c12907ddb747d1b1ca687f2c904df1a271a2310236ac9d",
-      "excluded_paths": ["src/rt/runtime/math*.c", "docs/apache-2.0.txt"],
+      "excluded_paths": ["src/rt/runtime/math*", "docs/apache-2.0.txt"],
       "derived_files": [],
       "studied_subsystems": [
         "src/ir/pipeline.cpp: adaptive scheduling, checked skip predicates, memoization",

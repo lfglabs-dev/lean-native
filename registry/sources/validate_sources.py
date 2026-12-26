@@ -2,7 +2,7 @@
 """Validator for reproducible optimization knowledge provenance manifests (registry/sources/)."""
 from __future__ import annotations
 
-import argparse, hashlib, json, re, sys
+import argparse, hashlib, json, re, sys, tempfile
 from pathlib import Path
 
 SRC_DIR = Path(__file__).resolve().parent
@@ -19,26 +19,39 @@ CLEAN_ROOM = "independent_mathematical_formalization_only"
 REUSE = "permissive_reuse_with_attribution"
 REUSE_FIELDS = {"copyright", "notice_file", "notice_sha256", "excluded_paths", "derived_files"}
 
+# The sources whose licence was reviewed for reuse. The manifest must agree with this table, so another
+# source, revision, licence text or set of exclusions needs a reviewed change here, not only in the manifest.
+REVIEWED_REUSE = {
+    "SRC-FTLC": {
+        "url": "https://github.com/rysana-os/ftlc",
+        "pinned_revision": "2233c5577e30965c7735b2ea15bb3e5c34c0a0a5",
+        "spdx_license": "MIT",
+        "copyright": "Copyright (c) 2026 Rysana, Inc.",
+        "notice_file": "registry/sources/notices/SRC-FTLC.txt",
+        "notice_sha256": "c5bb7ace7bcf5b8c29c12907ddb747d1b1ca687f2c904df1a271a2310236ac9d",
+        "excluded_paths": ["src/rt/runtime/math*", "docs/apache-2.0.txt"],
+    },
+}
+
 
 def validate_reuse(s: dict, root: Path) -> list[str]:
-    """Code may be adapted only under MIT, with the licence text kept here and every adapted file marked."""
+    """Code may be adapted only from a source reviewed above, with every adapted file listed and marked."""
     sid = s["id"]
-    if s["spdx_license"] != "MIT":
-        return [f"{sid}: {REUSE} is allowed only for SPDX MIT, not {s['spdx_license']!r}"]
-    if missing := REUSE_FIELDS - set(s):
-        return [f"{sid}: {REUSE} needs {sorted(missing)}"]
-    errs = []
-    notice = root / s["notice_file"]
+    if (reviewed := REVIEWED_REUSE.get(sid)) is None:
+        return [f"{sid}: not reviewed for {REUSE}"]
+    errs = [f"{sid}: {k} differs from the reviewed value" for k, v in reviewed.items() if s.get(k) != v]
+    notice = root / reviewed["notice_file"]
     if not notice.is_file():
-        errs.append(f"{sid}: notice file {s['notice_file']!r} does not exist")
-    elif hashlib.sha256(notice.read_bytes()).hexdigest() != s["notice_sha256"]:
-        errs.append(f"{sid}: notice file differs from notice_sha256")
-    elif not s["copyright"].startswith("Copyright") or s["copyright"] not in notice.read_text():
-        errs.append(f"{sid}: copyright line is not in the notice file")
-    for f in s["derived_files"]:
+        errs.append(f"{sid}: notice file does not exist")
+    elif hashlib.sha256(notice.read_bytes()).hexdigest() != reviewed["notice_sha256"]:
+        errs.append(f"{sid}: notice file differs from the reviewed licence text")
+    derived = s.get("derived_files")
+    if not isinstance(derived, list) or not all(isinstance(f, str) for f in derived):
+        return errs + [f"{sid}: derived_files must be a list of paths"]
+    for f in derived:
         if not (root / f).is_file():
             errs.append(f"{sid}: derived file {f!r} does not exist")
-        elif s["copyright"] not in (root / f).read_text():
+        elif reviewed["copyright"] not in (root / f).read_text():
             errs.append(f"{sid}: derived file {f!r} lacks the copyright line")
     return errs
 
@@ -65,6 +78,8 @@ def validate_manifest_doc(doc: dict, root: Path = REPO_ROOT) -> list[str]:
             errs += validate_reuse(s, root)
         elif s["redistribution_policy"] != CLEAN_ROOM:
             errs.append(f"{sid}: redistribution_policy must enforce clean-room independent formalization")
+        elif extra := REUSE_FIELDS & set(s):
+            errs.append(f"{sid}: clean-room source must not have {sorted(extra)}")
         if s["kind"] == "git":
             if not HEX40.match(s["pinned_revision"]):
                 errs.append(f"{sid}: git source must pin an exact 40-char lowercase hex commit SHA")
@@ -93,24 +108,44 @@ def run_self_test() -> None:
     bad_tgt = json.loads(json.dumps(doc))
     bad_tgt["sources"][0]["lean_native_targets"] = ["LeanNative/NonExistent.lean"]
     assert any("does not exist" in e for e in validate_manifest_doc(bad_tgt))
-    k = next(i for i, s in enumerate(doc["sources"]) if s["id"] == "SRC-FTLC")
-    for change, reason in (
-        ({"spdx_license": "GPL-3.0-or-later"}, "only for SPDX MIT"),
-        ({"notice_sha256": "0" * 64}, "differs from notice_sha256"),
-        ({"notice_file": "registry/sources/notices/none.txt"}, "does not exist"),
-        ({"copyright": "Copyright (c) 2026 Somebody"}, "not in the notice file"),
-        ({"derived_files": ["registry/sources/README.md"]}, "lacks the copyright line"),
-        ({"derived_files": ["LeanNative/NonExistent.lean"]}, "does not exist"),
-    ):
+    def errors(sid: str, change: dict) -> list[str]:
         bad = json.loads(json.dumps(doc))
-        bad["sources"][k].update(change)
-        errs = validate_manifest_doc(bad)
-        assert len(errs) == 1 and reason in errs[0], (change, errs)
-    for field in sorted(REUSE_FIELDS):
-        bad = json.loads(json.dumps(doc))
-        del bad["sources"][k][field]
-        assert any(field in e for e in validate_manifest_doc(bad)), field
-    print(f"validate_sources self-test: PASS ({len(doc['sources'])} pinned sources + {9 + len(REUSE_FIELDS)} negative mutants)")
+        next(s for s in bad["sources"] if s["id"] == sid).update(change)
+        return validate_manifest_doc(bad)
+
+    ftlc = next(s for s in doc["sources"] if s["id"] == "SRC-FTLC")
+    mutants = [("SRC-FTLC", {k: v}, f"{k} differs from the reviewed value") for k, v in (
+        ("url", "https://example.org/other"),
+        ("pinned_revision", "0" * 40),
+        ("spdx_license", "GPL-3.0-or-later"),
+        ("copyright", "Copyright"),
+        ("notice_file", "LeanNative/IR/ToolchainOrigin.lean"),
+        ("notice_sha256", "0" * 64),
+        ("excluded_paths", []),
+        ("excluded_paths", None),
+    )]
+    mutants += [
+        ("SRC-FTLC", {"derived_files": {}}, "must be a list of paths"),
+        ("SRC-FTLC", {"derived_files": None}, "must be a list of paths"),
+        ("SRC-FTLC", {"derived_files": ["registry/sources/README.md"]}, "lacks the copyright line"),
+        ("SRC-FTLC", {"derived_files": ["LeanNative/NonExistent.lean"]}, "'LeanNative/NonExistent.lean' does not exist"),
+        ("SRC-GCC-MATCHPD", {"derived_files": ["README.md"]}, "clean-room source must not have ['derived_files']"),
+        # Another source with FTLC's licence data.
+        ("SRC-GCC-MATCHPD", {"redistribution_policy": REUSE, "spdx_license": "MIT",
+                             **{k: ftlc[k] for k in REUSE_FIELDS}}, "not reviewed for"),
+    ]
+    for sid, change, reason in mutants:
+        errs = errors(sid, change)
+        assert any(e.startswith(f"{sid}: ") and reason in e for e in errs), (sid, change, errs)
+    # A file that carries the copyright line is accepted.
+    assert not errors("SRC-FTLC", {"derived_files": ["registry/sources/notices/SRC-FTLC.txt"]})
+    # The licence text itself is compared, not only the digest in the manifest.
+    with tempfile.TemporaryDirectory() as tmp:
+        notice = Path(tmp) / ftlc["notice_file"]
+        notice.parent.mkdir(parents=True)
+        notice.write_bytes((REPO_ROOT / ftlc["notice_file"]).read_bytes() + b"x")
+        assert validate_reuse(ftlc, Path(tmp)) == ["SRC-FTLC: notice file differs from the reviewed licence text"]
+    print(f"validate_sources self-test: PASS ({len(doc['sources'])} pinned sources + {len(mutants) + 4} negative mutants)")
 
 
 def main() -> int:
