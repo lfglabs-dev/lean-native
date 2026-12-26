@@ -1,6 +1,7 @@
 import LeanNative
 import LeanNative.Driver.Telemetry
 import LeanNative.Driver.Par
+import LeanNative.Driver.ImageRoute
 
 namespace LeanNative.Driver
 
@@ -28,7 +29,8 @@ def positionalInput? (args : List String) : Option String :=
     | "-o" :: _ :: rest | "--backend" :: _ :: rest | "--backend-receipt" :: _ :: rest
     | "--arch" :: _ :: rest | "--lto" :: _ :: rest | "--opt" :: _ :: rest | "--program" :: _ :: rest
     | "--module" :: _ :: rest | "--out-dir" :: _ :: rest | "--runs" :: _ :: rest
-    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest =>
+    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest
+    | "--x86-entry" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
     | tok :: rest =>
@@ -332,7 +334,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--x86-entry <path>|off]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -437,14 +439,20 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
+      let imageRefusal := ImageRoute.buildRefusal arch fromOlean?.isSome
+      let image ← IO.mkRef (ImageRoute.ordinary (imageRefusal.getD "the source was not elaborated"))
+      let prepare : BuildExe.Prepare := if mode == .hybrid && imageRefusal.isNone then
+          ImageRoute.tryPrepare (findFlagVal rest ImageRoute.helperFlag "") image
+        else fun m fallbacks stockC => pure (m, fallbacks, stockC)
       let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
-        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out
+        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out prepare
+        (ImageRoute.withField · (ImageRoute.ordinary Par.flagName))
       if built then return 0
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true)
-            (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow)
+            (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow) (prepare := prepare)
       let (preLL?, cacheStats) ←
         if nativeMod.decls.isEmpty then
           pure (none, ({} : ArtifactCache.DeclCacheStats))
@@ -452,11 +460,13 @@ def runMain (args : List String) : IO UInt32 := do
           match ← ArtifactCache.emitCachedModuleLLVMExtAttr? nativeMod arch ltoMode with
           | some (txt, st) => pure (some txt, st)
           | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
-      let _ ← buildExecutableFromClassified nativeMod recp stockC outBin arch optFlag ltoMode preLL?
+      let _ ← buildExecutableFromClassified nativeMod recp stockC outBin arch optFlag ltoMode preLL? (image? := (← image.get).image?)
+      let made ← image.get
       let targetDigest ← computeTargetDigest srcPath fromOlean?
       let policyDigest := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag enableDataflow
       let _ ← ArtifactCache.emitStage4Receipt targetDigest policyDigest recp cacheStats stage4Out
-      let json ← Par.sequentialJson recp.toJson outBin (parRefused.map (·.1))
+      let json := if mode == .hybrid then ImageRoute.withField recp.toJson made else recp.toJson
+      let json ← Par.sequentialJson json outBin (parRefused.map (·.1))
       if !recPath.isEmpty then
         ArtifactCache.writeFileAtomic recPath (json ++ "\n")
       IO.println json

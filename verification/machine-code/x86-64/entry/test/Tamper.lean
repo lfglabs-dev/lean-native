@@ -1,4 +1,4 @@
-import Entry.FilterProof
+import Entry.SlotsProof
 import Entry.Sum
 
 /-! Every byte of the entries, with each of the 255 other values: how many does `check` accept?

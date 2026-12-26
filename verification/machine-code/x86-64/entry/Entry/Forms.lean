@@ -54,7 +54,7 @@ theorem refuse_all : All refuse := .append (movI_all (by decide)) (.append (movI
 
 theorem ran_all {is : Items} (h : All is) : All (ran is) := .append h (.append (movI_all (by decide)) ret_all)
 
-theorem kernel_all {is : Items} (h : kernel k fs f = some is) : All is := by
+theorem kernel_all {is : Items} {any : Bool} (h : kernel any k fs f = some is) : All is := by
   unfold kernel at h
   split at h
   · next c L _ =>
@@ -67,10 +67,16 @@ theorem kernel_all {is : Items} (h : kernel k fs f = some is) : All is := by
       (.cons (movRR_listed (by decide) (by decide)) (restores_all (by omega)))))
   · cases h
 
-/-- **Every instruction of an entry is in the list of `lower`.** -/
-theorem entry_forms {p : Plan} {f g : Found} {bytes : List Byte} (h : check p f g bytes = true) :
+theorem adds_all : ∀ {ms : List (Nat × U64)}, movable ms = true → ∀ i ∈ adds ms, i.bytes ≠ [] ∧ Listed i := by
+  intro ms h i hi
+  obtain ⟨m, hm, rfl⟩ := List.mem_map.1 hi
+  have := List.all_eq_true.1 h m hm
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at this
+  exact ⟨this.2, alu_listed (abi_word _) this.1.2⟩
+
+theorem rest_forms {p : Plan} {f g : Found} {bytes : List Byte} (h : checkRest p f g bytes = true) :
     ∃ is : Items, bytes = is.flatMap (·.bytes) ∧ ∀ i ∈ is, i.bytes ≠ [] ∧ Listed i := by
-  simp only [check, testable, Bool.and_eq_true] at h
+  simp only [checkRest, testable, Bool.and_eq_true] at h
   obtain ⟨⟨⟨-, -, s⟩, t⟩, h⟩ := h
   split at h
   · next b q e =>
@@ -88,5 +94,12 @@ theorem entry_forms {p : Plan} {f g : Found} {bytes : List Byte} (h : check p f 
       exact featured_all (abi_word _) t.2 (ran_all (kernel_all hc)) (ran_all (kernel_all hb))
     · cases e
   · cases h
+
+/-- **Every instruction of an entry is in the list of `lower`.** -/
+theorem entry_forms {p : Plan} {f g : Found} {bytes : List Byte} (h : check p f g bytes = true) :
+    ∃ is : Items, bytes = is.flatMap (·.bytes) ∧ ∀ i ∈ is, i.bytes ≠ [] ∧ Listed i := by
+  obtain ⟨hm, rest, rfl, h'⟩ := check_split h
+  obtain ⟨is, rfl, hi⟩ := rest_forms h'
+  exact ⟨adds p.moves ++ is, List.flatMap_append.symm, fun i m => (List.mem_append.1 m).elim (adds_all hm i) (hi i)⟩
 
 end Entry

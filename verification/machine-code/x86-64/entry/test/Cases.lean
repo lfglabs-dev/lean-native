@@ -1,6 +1,6 @@
 import Entry.Sum
 import Entry.User
-import Entry.FilterProof
+import Entry.SlotsProof
 import X86Lower.Instances
 
 /-! Test cases for `harness.c`: the bytes of an entry, arguments, the status and the result.
@@ -54,50 +54,62 @@ def codeOf (p : Plan) : G ByteArray := do
   let some b := compile p | throw (.userError s!"{p.name} does not compile")
   return ⟨(b.bytes.map UInt8.ofBitVec).toArray⟩
 
-/-- Garbage in the open upper bits of a narrow word. -/
-def putArg (b : ByteArray) : Arg → G ByteArray
+/-- What the code adds to the argument in register `i`; the caller gives a pointer that is lower by so much. -/
+def movedBy (p : Plan) (i : Nat) : Nat := ((p.moves.find? (·.1 = i)).map (·.2.toNat)).getD 0
+
+/-- Garbage in the open upper bits of a narrow word. `less`: how far the pointer is before the bytes. -/
+def putArg (less : Nat) (b : ByteArray) : Arg → G ByteArray
   | .word w v => do return putWord (putWord b 0) ((v.toNat + 2 ^ w.bits * (← rand64)) % 2 ^ 64)
-  | .bytes v => return putBytes (putWord b 1) v
+  | .bytes v => return putBytes (putWord (putWord b 1) less) v
+
+/-- How many bytes of the result `v` are said: a plan for any buffer says nothing of the bytes behind the last slot. -/
+def saidOf (p : Plan) (v : ByteArray) : Nat := if p.anyStart then 16 + 8 * readLE v 0 8 else v.size
 
 /-- A call with real arrays and the feature word `word`. `want` is the result if it is known in another way than by `K.denote`. -/
 def File.add (o : File) (p : Plan) (code : ByteArray) (word : Nat) (xs : List Arg) (want : Option ByteArray := none) : G File := do
   let mut b := putWord (putWord (putBytes o.file code) word) xs.length
-  for x in xs do b ← putArg b x
+  for x in xs do b ← putArg (movedBy p 0) b x
   let has (fs : List X86.Feature) : Bool := covers (BitVec.ofNat 64 word) fs
   let run := p.guard.holds xs && has p.needs
   let fast := run && p.fast.any (has ·.2)
   -- the fast sum has no vectors for fewer than 18 words
   let short := p.base.name == sumK.name && xs.any fun | .bytes b => b.size < 8 * 18 | _ => false
   b := putWord (putWord b (if run then 1 else 0)) (if fast then (if short then 2 else 1) else if run && p.needs.contains .avx512f then 2 else 0)
+  -- the version that runs: the two may leave other bytes where the plan says nothing
+  let k := if fast then (p.fast.map (·.1)).getD p.base else p.base
   if run && want.isNone && !p.base.inBounds xs then throw (.userError s!"{p.name}: the guard is not enough")
   match p.base.out with
   | .word .. =>
-    b := putWord (putWord b 0) (match if run then p.base.denote xs else .word .i64 0 with | .word _ v => v.toNat | .buf _ => 0)
+    b := putWord (putWord b 0) (match if run then k.denote xs else .word .i64 0 with | .word _ v => v.toNat | .buf _ => 0)
   | _ =>
     let v := match want with
       | some v => v
-      | none => match if run then p.base.denote xs else .buf (.mk (Array.replicate (p.base.outSize xs).toNat 0)) with
+      | none => match if run then k.denote xs else .buf (.mk (Array.replicate (p.base.outSize xs).toNat 0)) with
         | .buf v => v
         | .word .. => .empty
-    b := putBytes (putWord (putWord b 1) 0) v
+    b := putBytes (putWord (putWord (putWord (putWord b 1) 0) (movedBy p 2)) (if run then saidOf p v else 0)) v
   return { file := b, cases := o.cases + 1, run := o.run + if run then 1 else 0, fast := o.fast + if fast then 1 else 0 }
 
 /-- A call with a size that the guard refuses, and with pointers to nothing. -/
 def File.refused (o : File) (code : ByteArray) (word size : Nat) : File :=
   let b := putWord (putWord (putWord (putWord (putBytes o.file code) word) 1) 2) size
   let b := putWord (putWord (putWord (putWord b 0) 0) 1) 1
-  { o with file := putWord b (size + 8), cases := o.cases + 1 }
+  { o with file := putWord (putWord (putWord b 0) 0) (size + 16), cases := o.cases + 1 }
 
-def pushWord (b : ByteArray) (y : UInt32) : ByteArray :=
-  b.push y.toUInt8 |>.push (y >>> 8).toUInt8 |>.push (y >>> 16).toUInt8 |>.push (y >>> 24).toUInt8
+/-- The slots of the array object. -/
+def slots (xs : Array UInt32) (b : ByteArray := .emptyWithCapacity (8 * xs.size)) : ByteArray :=
+  xs.foldl (fun b x => putWord b (2 * x.toNat + 1)) b
 
-def bytesOfArray (xs : Array UInt32) : ByteArray := xs.foldl pushWord (.emptyWithCapacity (4 * xs.size))
-
-/-- What the user's function gives, in the layout of the buffer. -/
+/-- What the user's function gives: the size, the room, the slots; behind them zeros, which no test looks at. -/
 def answer (xs : Array UInt32) : ByteArray :=
   let ys := multiplesOf3 xs
-  let b := ys.foldl pushWord (.emptyWithCapacity (4 * xs.size + 8))
-  putWord ((List.range (xs.size - ys.size)).foldl (fun b _ => pushWord b 0) b) ys.size
+  let b := slots ys (putWord (putWord (.emptyWithCapacity (8 * xs.size + 16)) ys.size) xs.size)
+  (List.range (xs.size - ys.size)).foldl (fun b _ => putWord b 0) b
+
+/-- The same bytes as far as they are said. -/
+def agrees (xs : Array UInt32) : LeanNative.Loop.Res → Bool
+  | .buf v => v.size == 8 * xs.size + 16 && v.extract 0 (saidOf filterPlan v) == (answer xs).extract 0 (saidOf filterPlan (answer xs))
+  | .word .. => false
 
 def sizes : List Nat := [0, 1, 15, 16, 17, 1003, 1000003]
 
@@ -133,15 +145,15 @@ def main (args : List String) : IO Unit := do
     for n in sizes ++ [← below 5000, ← below 5000, ← below 100000] do
       for share in if n < 10000 then [0, 3, 10] else [3] do
         let xs ← randArray n share
-        let b := bytesOfArray xs
+        let b := slots xs
         if n < 2000 then
-          unless filterBase.denote [.bytes b] == .buf (answer xs) && filterFast.denote [.bytes b] == .buf (answer xs) do
+          unless agrees xs (filterBase.denote [.bytes b]) && agrees xs (filterFast.denote [.bytes b]) do
             throw (.userError "K.denote is not the user's function")
         for w in if n < 10000 then featureWords else [0x3f, 0x7] do
           o ← o.add filterPlan c (w + (← garbage)) [.bytes b] (some (answer xs))
-    -- sizes in bytes that are no multiple of 4
+    -- sizes in bytes that are no multiple of 8
     for n in [1, 2, 3, 5, 63, 65, 66, 67, 1001] do for w in featureWords do o ← o.add filterPlan c w [.bytes (← randBytes n)]
-    for n in [2 ^ 62, 2 ^ 62 + 4, 2 ^ 63, 2 ^ 64 - 16, 2 ^ 64 - 1, 2 ^ 62 + (← below (2 ^ 62))] do
+    for n in [2 ^ 62, 2 ^ 62 + 8, 2 ^ 63, 2 ^ 64 - 16, 2 ^ 64 - 1, 2 ^ 62 + (← below (2 ^ 62))] do
       for w in featureWords do o := o.refused c w n
     let c ← codeOf sumPlan
     IO.println s!"{sumPlan.name}: {c.size} bytes"
@@ -164,13 +176,13 @@ def main (args : List String) : IO Unit := do
   let wrong : G File := do
     let xs ← randArray 16 5
     let c ← codeOf filterPlan
-    let b := bytesOfArray xs
+    let b := slots xs
     let two : ByteArray := ⟨#[0xb8, 0, 0, 0, 0, 0xba, 2, 0, 0, 0, 0xc3]⟩ -- mov eax, 0; mov edx, 2; ret
     let o := ({} : File).refused two 0x3f (2 ^ 62)
     let store : ByteArray := ⟨#[0xc6, 0x02, 0]⟩ -- mov byte [rdx], 0
     let p := { filterPlan with guard := [⟨0, .ult, 8⟩] }
     let o ← o.add p (store ++ (← codeOf p)) 0x3f [.bytes b]
-    let o ← o.add { filterPlan with guard := [⟨0, .ne, 64⟩] } c 0x3f [.bytes b]
+    let o ← o.add { filterPlan with guard := [⟨0, .ne, 128⟩] } c 0x3f [.bytes b]
     o.add { filterPlan with fast := none } c 0x3f [.bytes b] (some (answer xs))
   let (o, _) ← (if kind = ["wrong"] then wrong else go).run (mkStdGen seed.toNat!)
   IO.FS.writeBinFile path o.file
