@@ -6,17 +6,25 @@
    around it is test code. A word is above the limit iff its complement is below the complement of the limit. */
 u64 compact_step(const unsigned *p, unsigned bound, unsigned *out);
 u64 kept(const void *p, u64 size, unsigned limit, void *out, u64 room) {
-  const unsigned *in = p;
-  unsigned *o = out;
+  /* memcpy, because the buffers are arrays of unsigned char */
+  const char *in = p;
+  char *o = out;
   u64 n = size / 4, k = 0;
   for (u64 i = 0; i < n; i += 16) {
     unsigned a[16], b[16];
-    for (int j = 0; j < 16; j++) a[j] = i + j < n ? ~in[i + j] : ~0u;
+    for (int j = 0; j < 16; j++) {
+      a[j] = 0;
+      if (i + j < n) __builtin_memcpy(&a[j], in + 4 * (i + j), 4);
+      a[j] = ~a[j];
+    }
     u64 c = compact_step(a, ~limit, b);
-    for (u64 j = 0; j < c; j++) o[k++] = ~b[j];
+    for (u64 j = 0; j < c; j++, k++) {
+      unsigned w = ~b[j];
+      __builtin_memcpy(o + 4 * k, &w, 4);
+    }
   }
-  for (u64 i = k; i < n; i++) o[i] = 0;
-  __builtin_memcpy(o + n, &k, 8);
+  for (u64 i = 4 * k; i < 4 * n; i++) o[i] = 0;
+  __builtin_memcpy(o + 4 * n, &k, 8);
   return k;
 }
 #else
