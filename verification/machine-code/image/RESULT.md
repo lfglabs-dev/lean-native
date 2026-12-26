@@ -40,8 +40,8 @@ From a fresh clone of the bundle (clang and lld 18.1.3, gcc 13.3, GNU ld 2.42, q
 | `test/lean.sh`: a Lean program linked by `leanc`, -O0, -O2, -O3, PIE and non-PIE, with the proved x86-64 sum | 6 of 6: right result, accepted |
 | `test/tamper.py`, with `OLD` | 75848 checks, 0 wrong answers |
 
-The three counts of programs and checks above are from before the last rules (first segment, sizes, `DT_RELACOUNT`, `_DYNAMIC`). With these rules, on a machine
-without AVX-512, GNU ld for AArch64 and musl: 220 programs of `accept.sh` accepted, none of them run; 64607 checks of `tamper.py`, 0 wrong answers. The AArch64 programs of
+The three counts of programs and checks above are from before the last rules (first segment, sizes, `DT_RELACOUNT`, `_DYNAMIC`, names). With these rules, on a machine
+without AVX-512, GNU ld for AArch64 and musl: 220 programs of `accept.sh` accepted, none of them run; 67362 checks of `tamper.py`, 0 wrong answers. The AArch64 programs of
 `link.sh` ran under qemu, 23 cases each, 0 failures.
 
 `accept.sh` does not run the musl programs and those of `test/rewrite.c`, which only make the linkers rewrite instructions.
@@ -49,6 +49,8 @@ The checks of `tamper.py` are mostly changed programs; some are unchanged ones a
 some calling functions, permissions, symbol, relocations (also RELR and their types in the object), RELRO, segments, a second mapping of the kernel's file page, calls and headers, cuts files,
 and links with an exported, weak, duplicate or stripped symbol, `--wrap`, a shared library and `-N`. With `OLD`, a checker built from `22a67ea0`, each
 case of a gap closed since then must be accepted by that one; these checks are counted too.
+The script fails if a line with a case is never reached. The only exceptions: the cases for static glibc programs if no linker of the machine can make them, and
+the cases about `__ehdr_start` and a hidden `.dynsym` if none of these programs has them. It says so then.
 Tried by hand before the rule on file pages: zig 0.14.1 programs for AArch64 with musl (run under qemu) and glibc (accepted, not run).
 
 ## One physical byte at two addresses
@@ -69,11 +71,17 @@ checker before accepted:
   where it is loaded; a needed library with a path or without `.so` in its name (it could be the program itself);
 - a segment that is executable and not readable; on AArch64 an alignment below 65536;
 - `.dynsym` and `.dynstr` that are not what `DT_SYMTAB`, `DT_STRTAB` and `DT_STRSZ` name, or more than one `SHT_DYNSYM`; symbols that the hash tables reach behind the end of `.dynsym`;
+  a dynamic section with any tag but without these tables; `DT_NEEDED`, `DT_SONAME`, `DT_RPATH` or `DT_RUNPATH` with a name outside `.dynstr`;
 - program headers outside the first segment, or `PT_PHDR` with another place (glibc and musl compute the load address from it);
 - a position-independent program whose first segment is not at address 0 (the load address that Linux chooses can then be negative);
-- a program header with a larger size in the file than in memory, or beyond 2^63; a dynamic section with two different sizes;
+- a program header with a larger size in the file than in memory, or beyond 2^63 (not `PT_NULL`, which nobody reads, nor `PT_GNU_STACK`, which has no place);
+  a dynamic section with two different sizes; an alignment of `PT_TLS` that is no power of two or above 65536;
+- a relocation table that is not empty and has no `DT_RELAENT`, `DT_PLTREL` or `DT_RELRENT`: without `DT_PLTREL` musl takes 16 bytes for an entry, not 24;
 - `DT_RELACOUNT` that counts more relocations than the table has (glibc applies them all);
-- `_DYNAMIC` in `.symtab` that is not the address in `PT_DYNAMIC`, or is absent without an interpreter; no `PT_DYNAMIC` in a position-independent program;
+- a `PT_DYNAMIC` in a static program at a fixed address: the start code of a static PIE of glibc would take `__ehdr_start` for its load address and apply the relocations
+  and `mprotect` at other places; a note, `PT_TLS`, `PT_GNU_EH_FRAME` or `PT_GNU_PROPERTY` with one place in the file and another in memory;
+- `_DYNAMIC` in `.symtab` that is not the address in `PT_DYNAMIC`, or is absent without an interpreter although there is a `PT_DYNAMIC`; no `PT_DYNAMIC` in a position-independent program
+  (a static program at a fixed address may have neither);
   `__ehdr_start` that is not the start of the file in memory;
 - two segments on one page of memory; tables of the dynamic linker in a writable segment; relocations of the dynamic section
   or beyond 2^63; in a static program, relocations between `__rela_iplt_start` and `__rela_iplt_end` that hit the kernel, whatever the type of their section.
@@ -81,32 +89,46 @@ checker before accepted:
 `DT_RELA`, `DT_JMPREL`, `DT_RELR` and their sizes are read as the dynamic linker reads them, not through section headers;
 relocation sections are read in addition. A tag that occurs twice is refused, except `DT_NEEDED`.
 
-Who reads what, and the rule that makes the readers agree. "Start code" is that of a static program of glibc or musl.
+Who reads what, and the rule that makes the readers agree. "Start code" is that of a static program of glibc or musl. Fields whose
+value is not checked are in the second table.
 
 | Field | Read by | Rule |
 |---|---|---|
+| `e_ident`, `e_machine`, `e_version`, `e_flags`, `e_phentsize` | Linux, dynamic linker, start code | the one usual value for each machine |
 | `e_type`, `e_phoff`, `e_phnum` | Linux; through it the dynamic linker and the start code | table in the first segment, in no other |
 | `PT_LOAD` | Linux; the dynamic linker for its limits | `goodLoad`, `ordered`; first address 0 if position-independent |
 | `PT_INTERP` | Linux by offset, dynamic linker by address | known name, both places the same |
 | `PT_PHDR` | dynamic linker, musl start code: load address | the place of the table |
-| `PT_DYNAMIC` | dynamic linker by address up to `DT_NULL`; musl start code: load address | same place in file and memory, equal sizes, ends inside, no relocation there |
-| `PT_GNU_RELRO` | dynamic linker, start code: `mprotect` | sizes; no page of the kernel or of a compared function |
-| `PT_TLS` | dynamic linker, start code: copies the file size into a block of the memory size | sizes |
-| `PT_NOTE`, `PT_GNU_PROPERTY`, `PT_GNU_EH_FRAME` | Linux, dynamic linker, unwinder: only read | sizes; not on the kernel |
-| `PT_GNU_STACK` | Linux, dynamic linker | exactly one, not executable |
-| `DT_RELA`, `DT_JMPREL`, `DT_RELR`, sizes, entry sizes, `DT_RELACOUNT`, `DT_PLTGOT` | dynamic linker, start code: places that are written | all places computed; tables cannot be written; count inside the table |
-| `DT_SYMTAB`, `DT_STRTAB`, `DT_STRSZ`, hash tables, `DT_NEEDED` | dynamic linker | the one `SHT_DYNSYM` section and its names |
+| `PT_DYNAMIC` | dynamic linker by address up to `DT_NULL`; musl start code: load address | same place in file and memory, equal sizes, ends inside, no relocation there; not in a static program at a fixed address |
+| `PT_GNU_RELRO` | dynamic linker, start code of glibc: `mprotect` | sizes; no page of the kernel or of a compared function |
+| `PT_TLS` | dynamic linker, start code: copies the file size into a new block, made from memory size and alignment | sizes; one place in file and memory; alignment a power of two up to 65536 |
+| `PT_NOTE`, `PT_GNU_PROPERTY`, `PT_GNU_EH_FRAME` | Linux, dynamic linker, unwinder: only read | sizes; one place in file and memory; not on the kernel |
+| `PT_GNU_STACK`, flags | Linux, dynamic linker | exactly one, not executable |
+| `DT_RELA`, `DT_JMPREL`, `DT_RELR`, sizes, `DT_RELAENT`, `DT_PLTREL`, `DT_RELRENT`, `DT_RELACOUNT`, `DT_PLTGOT` | dynamic linker, start code: places that are written | all places computed; tables cannot be written; the tag for the entry size present and usual; count inside the table |
+| `DT_SYMTAB`, `DT_STRTAB`, `DT_STRSZ`, hash tables, `DT_NEEDED` | dynamic linker; start code of a static PIE of glibc | the one `SHT_DYNSYM` section and its names |
 | other tags | dynamic linker | in `knownTags`, once each; every other tag is refused |
 | `_DYNAMIC`, `__ehdr_start`, `__rela_iplt_start`, `__rela_iplt_end` | start code, as symbols that the linker resolved | the addresses in `.symtab`, compared with the headers; the table between the last two is read |
 
-The table was made from knowledge of Linux, glibc and musl, not by a tool; it is no proof that no other field matters.
+Read, but the value is **not** checked:
+
+| Field | Read by | Why it is left open |
+|---|---|---|
+| `e_entry` | Linux, dynamic linker: where the program starts | the theorems speak of a run that is at a reported branch; they do not say that the program gets there |
+| `PT_GNU_STACK`, size in memory | musl: size of the stacks of new threads | a stack that is too small is a fault of the program, not of the kernel's bytes; the CPU theorems ask for a mapped stack |
+| contents of `PT_NOTE`, `PT_GNU_PROPERTY`, `PT_GNU_EH_FRAME` | Linux and dynamic linker (BTI, shadow stack), unwinder | they can forbid indirect branches; the checked calls are direct. The return is covered by the CPU theorem only without a shadow stack |
+| `PT_DYNAMIC`, flags | glibc: whether it writes addresses into the dynamic section | the section counts as written in any case |
+| `DT_INIT`, `DT_FINI`, their arrays and the symbols `__preinit_array_start`, `__init_array_start` and their ends; which file a `DT_NEEDED` name, a run path or a version leads to; `DT_FLAGS` other than `DF_TEXTREL` | dynamic linker, start code: which code runs before `main` | that code is outside the claim, see "Trusted" |
+
+The tables were made from knowledge of Linux, glibc and musl, not by a tool; they are no proof that no other field matters.
 
 ## Trusted
 - `Image/Loader.lean` as a description of the Linux loader, dynamic linker and OS: what PT_LOAD puts where, with which permissions;
   and the list of places that relocations write (`writes`, computed in `View.lean`). It is a definition, not a theorem about Linux.
-- Nothing calls `mprotect` or remaps these pages later. The file that runs is the file that was checked, and it does not have the name of a library that it or `LD_PRELOAD` loads.
-- The start code of a static program uses `_DYNAMIC`, `__ehdr_start` and the two `__rela_iplt` symbols at the addresses that `.symtab` gives them, and applies no other
-  tables. If `.symtab` lacks one of the last three, the start code does not use it. The instructions of the start code are not compared, and glibc before 2.35, which
+- Nothing, no code that runs before `main` either, calls `mprotect` or remaps these pages later. The file that runs is the file that was checked, and it does not have the name of a library that it or `LD_PRELOAD` loads.
+- If the start code of a static program uses `_DYNAMIC`, `__ehdr_start` or one of the two `__rela_iplt` symbols, it uses the address that `.symtab` gives, and it applies no
+  other tables. If `.symtab` lacks one of them, the start code does not use it (in a static program `_DYNAMIC` can be absent only at a fixed address
+  and without `PT_DYNAMIC`; in a program with an interpreter it can always be absent, because the dynamic linker does not use the symbol).
+  The instructions of the start code are not compared, and glibc before 2.35, which
   computes its load address from the first word of the global offset table, is not covered for static PIE.
 - The CPU model, and `Agree`: its memory holds what `Loaded` describes.
 - The compiler of the caller, up to its object file: that the source call became this call instruction, with arguments as `Before` wants.
