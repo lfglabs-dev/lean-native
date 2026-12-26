@@ -836,9 +836,11 @@
       "RV32Xor.xor_failure": 1,
       "Replace.decode_encode": 1,
       "Replace.encode_decode": 1,
+      "Replace.every_call_words": 1,
       "Replace.install_ok": 1,
       "Replace.install_some": 1,
       "Replace.install_source": 1,
+      "Replace.installed_program": 1,
       "Replace.lower_ok": 1,
       "Replace.sample_refused": 1,
       "Replace.sample_run": 1,
@@ -938,17 +940,17 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2478,
-    "pure_kernel_theorem_unique": 2478,
+    "pure_kernel_theorem_entries": 2480,
+    "pure_kernel_theorem_unique": 2480,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 3,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 3
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -959,7 +961,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "51d24c0fbab036369a74eea3ff816a3d2ab3f3f34646da918fbbd96f5013e585",
+  "continuity_tree_sha256": "4addc8be554eb2cc44deb4351b2e23ab1160a34d56d50d6d800ead3c065aad43",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1927,7 +1929,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "5bebc0a311016fd0812993d89eaa3c82dfee076f15f710337cd713f6f82a4254",
+  "evidence_tree_sha256": "597d6b74cc6ffec6f69de3a8c36625db29ce2482057ec19961c3a44a07c259df",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2070,6 +2072,11 @@
         "path": "verification/continuity/"
       },
       {
+        "curated": false,
+        "kind": "discovered_package",
+        "path": "verification/first-kernel/"
+      },
+      {
         "curated": true,
         "kind": "recursive_corpus_research",
         "path": "verification/h31-recursive-corpus/"
@@ -2126,7 +2133,7 @@
       }
     ]
   },
-  "git_revision": "cf348a6e4e44a39fa9e7a5d670348e74b1f4bce6",
+  "git_revision": "f538096fb869df7a650da2f1891e8b8b7499f389",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3103,9 +3110,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 3,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 3
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -3125,8 +3132,12 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1128,
+        "lines": 1130,
         "path": "LeanNative/Driver/BuildExe.lean"
+      },
+      {
+        "lines": 989,
+        "path": "LeanNative/Driver/ReplaceGate.lean"
       }
     ],
     "trusted_sections": [
@@ -3137,7 +3148,8 @@
     "trusted_subsections": [
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
-      "Nullary constant reads and project FFI calls"
+      "Constant reads, project FFI calls, toolchain modules and their second compile",
+      "Replacement gate"
     ]
   }
 }
