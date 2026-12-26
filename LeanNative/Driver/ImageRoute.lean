@@ -182,10 +182,19 @@ def choose (stockC : String) : CoreM (Except String (List Request × List Json))
   let (good, bad) := rs.toList.partition fun r => follows.any (·.1 == r.symbol)
   return .ok (good, refused.toList ++ bad.map fun r => because r.decl "compiled code")
 
-/-- As for a kernel (`KernelRoute.handover`): what the proof does not cover. -/
-def handover : List (String × Json) := [("program_authenticated", false),
-  ("not_checked", "the theorem is about the function in the module Main that build-exe wrote; nothing compares that module with the " ++
-    "code around the image, which build-exe has from its own elaboration")]
+/-- What binds the theorem to this build, and what the proof does not cover. `source` is the digest of the text that was elaborated. -/
+def handover (source : String) : List (String × Json) := [("program_authenticated", true), ("source_sha256", source),
+  ("not_checked", "the compiler of the code around the image; and that code of the program that runs while it is elaborated leaves " ++
+    "build-exe itself alone")]
+
+/-- Whether `file`, with the digest that the gate accepted (`Main` in each table), holds the declarations of this build: the same
+constants with the same types and values. `choose` compares the compiled code with these definitions. -/
+def sameProgram (file : System.FilePath) (o : Offer) : CoreM Bool := do
+  let digest := (← Gate.digests #[file])[0]!
+  let accepted (j : Json) : Bool := (j.getObjVal? "table" >>= (·.getObjValAs? String "Main")).toOption == some digest
+  let (read, _) ← readModuleData file
+  let mine := (← getEnv).toKernelEnv.constants.foldStage2 (fun (m : NameMap ConstantInfo) n c => m.insert n c) {}
+  return o.functions.all accepted && read.constants.size == mine.size && read.constants.all fun c => mine.find? c.name == some c
 
 /-- The outcome, and the program to go on with. `result` is only for `check`, which runs later, on the linked program. -/
 def attempt (helperPath : String) (result : IO.Ref Outcome) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
@@ -206,6 +215,8 @@ def attempt (helperPath : String) (result : IO.Ref Outcome) (m : LNIR0.Module) (
     { cmd := exe.toString, args := #[command] ++ args, env := #[("LEAN_ABORT_ON_PANIC", "1")] }
   try
     writeModule (← getEnv) (dir / "Main.olean")
+    IO.FS.writeFile (dir / "source") (← getFileMap).source
+    let source := (← Gate.digests #[dir / "source"])[0]!
     IO.FS.writeFile (dir / "request.json") (Json.mkObj [("sysroot", (← BuildExe.resolveLeanSysroot).toString),
       ("lib", (← KernelRoute.libDir).toString), ("main", (dir / "Main.olean").toString), ("functions", toJson rs),
       ("declared", toJson (m.decls.map (·.name)))]).compress
@@ -216,6 +227,7 @@ def attempt (helperPath : String) (result : IO.Ref Outcome) (m : LNIR0.Module) (
         return ← refuse s!"x86-entry {step} (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
     let o : Offer ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "accepted.json")) >>= fromJson?)
     let refused := refused ++ o.refused
+    unless ← sameProgram (dir / "Main.olean") o do return ← refuse "the gate read another program" refused
     let ws := wrappers rs o
     if ws.isEmpty then return ← refuse "every function refused" refused
     let some callers ← callersText ws o.reader
@@ -228,7 +240,7 @@ def attempt (helperPath : String) (result : IO.Ref Outcome) (m : LNIR0.Module) (
       match out.exitCode, Json.parse out.stdout >>= Json.getObj? with
       | 0, .ok fields => result.modify fun r => { r with fields := r.fields ++ fields.toList }
       | code, _ => throw <| .userError s!"[lean-native] the linked program was refused (exit code {code}): {tail (out.stdout ++ out.stderr)}"
-    return ({ fields := ("path", "image") :: ("functions", toJson o.functions) :: ("refused", toJson refused) :: handover
+    return ({ fields := ("path", "image") :: ("functions", toJson o.functions) :: ("refused", toJson refused) :: handover source
               image? := some { object := ← IO.FS.readBinFile (dir / "image.o"), callers, check } }, changed)
   catch e => refuse s!"offer: {← e.toMessageData.toString}" refused
   finally IO.FS.removeDirAll dir
