@@ -19,9 +19,10 @@ for kind in arrays words; do
     if [ "$code" != 0 ] || ! grep -q ": $want and .* 0 failures\$" "$tmp/log"; then echo "NOT passed: exit code $code, expected $want"; exit 1; fi
   done
 done
-echo "wrong cases, 3 failures expected:"
+echo "12 cases, 9 of them wrong:"
 .lake/build/bin/cases "$tmp/cases" 1 1 wrong
 if "$qemu" -cpu max "$tmp/harness" "$tmp/cases" > "$tmp/log"; then code=0; else code=$?; fi
 cat "$tmp/log"
-if [ "$code" != 1 ] || ! grep -q '^3 cases, 3 run and 0 refused by the guard, 3 failures$' "$tmp/log"; then echo "NOT passed: a wrong case was not reported"; exit 1; fi
+bad=$(sed -n 's/^\(.*bit: \)*case \([0-9]*\): .*/\2/p' "$tmp/log" | tr '\n' ' ')
+if [ "$code" != 1 ] || [ "$bad" != "0 1 2 3 4 5 7 9 11 " ]; then echo "NOT passed: expected the cases 0 to 5, 7, 9 and 11"; exit 1; fi
 echo passed
