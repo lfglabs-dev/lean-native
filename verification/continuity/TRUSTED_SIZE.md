@@ -10,8 +10,9 @@ The entries of `TRUSTED.md`.
 |---|---:|---:|
 | `runtime/lean_native_rt.c` | 1 | 568 |
 | `LeanNative/IR/LCNFIngest.lean` | 1 | 880 |
-| `LeanNative/Driver/BuildExe.lean` | 1 | 1,128 |
-| **Total** | **3** | **2,576** |
+| `LeanNative/Driver/BuildExe.lean` | 1 | 1,132 |
+| `LeanNative/Driver/ReplaceGate.lean` | 1 | 989 |
+| **Total** | **4** | **3,569** |
 
 ## Experimental, not relied on yet
 Models of processors for the machine code backend. No claim about the product uses them, and `TRUSTED.md` does not
@@ -33,7 +34,14 @@ Its text relies on these files, but they are no entries, so no total has them.
 | File | Lines |
 |---|---:|
 | `LeanNative/Backend/RuntimeAbi.lean` | 204 |
+| `LeanNative/Driver/KernelBase.lean` | 35 |
+| `LeanNative/Driver/KernelOffer.lean` | 263 |
+| `LeanNative/Driver/KernelRoute.lean` | 221 |
+| `LeanNative/Driver/ParRecognise.lean` | 472 |
+| `LeanNative/IR/LNIR0.lean` | 407 |
 | `LeanNative/IR/ToolchainOrigin.lean` | 29 |
+| `LeanNative/Transform/Replace/Decode.lean` | 285 |
+| `LeanNative/Transform/Replace/Install.lean` | 40 |
 | `scripts/check_runtime_abi_sync.py` | 180 |
 
 ## Trusted without a size here
