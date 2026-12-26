@@ -125,7 +125,7 @@ def counted (h : Harness) (name : String) (r : IO.Process.Output) (want : Nat) :
     h.fail s!"{name}: want dataflow_rewritten={want}, got {r.stderr.take 300}"
 
 def printsAs (h : Harness) (label out expected : String) (n : String := "5") : IO Unit := do
-  let run ← IO.Process.output { cmd := h.path out, args := #[n] }
+  let run ← IO.Process.output { cmd := h.path out, args := #[n], env := #[("LEAN_BACKTRACE", some "0")] }
   unless run.stderr ++ run.stdout == expected do
     h.fail s!"{label}: printed {repr (run.stderr ++ run.stdout)}, stock prints {repr expected}"
 
