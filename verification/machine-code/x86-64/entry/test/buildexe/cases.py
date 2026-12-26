@@ -56,7 +56,7 @@ CASES = {
     'part': (F + 'xs.filter (fun x => x % 3 == 0) 1\n' + MAIN, 'not a filter'),
     'twice': (F + '(xs.filter (fun x => x % 3 == 0)).push 3\n' + MAIN, 'not a filter'),
     'loop': (F + 'Id.run do\n  let mut ys := #[]\n  for x in xs do\n    if x % 3 == 0 then ys := ys.push x\n  return ys\n' + MAIN, 'not a filter'),
-    'u64': (test('fun x => x % 3 == 0').replace('UInt32', 'UInt64'), NONE),
+    'u64': (test('fun x => x % 3 == 0').replace('UInt32', 'UInt64'), 'not a filter'),
     # a test that looks right
     'own_beq': (test('fun x => x % 3 == 0', 'instance (priority := high) : BEq UInt32 := ⟨fun a b => a.toNat % 2 == b.toNat⟩\n'), 'a filter with a test that no entry has'),
     'own_mod': (test('fun x => x % 3 == 0', 'instance (priority := high) : HMod UInt32 UInt32 UInt32 := ⟨fun a _ => a % 5⟩\n'), 'a filter with a test that no entry has'),

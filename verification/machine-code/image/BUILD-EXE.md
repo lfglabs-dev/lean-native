@@ -1,6 +1,8 @@
 # What is missing until `build-exe` can choose this path by itself
 
-**It does, for x86-64 and AArch64 Linux and one kernel**, the filter `x % 3 == 0` on `Array UInt32` (`../x86-64/entry`:
+**It does, for x86-64 and AArch64 Linux.** On this branch x86-64 has one kernel, the filter `x % 3 == 0` on `Array UInt32`; the general rules for
+x86-64 are on the branch `p2-rules`. ARM64 has the general rules (`../rules`, the same folder in both): chains of filters and maps, and
+sums, xor, and, or, min, max and counts over them, for elements of 8, 16 and 32 bits. (`../x86-64/entry`:
 `Entry/Gate.lean`, `Main.lean`; `LeanNative/Driver/ImageRoute.lean`, `LeanNative/Transform/Replace/ArrayWrapper.lean`; tests in
 `test/buildexe`; for ARM64 the same files in `../arm64/entry`). Lines that begin with *x86-64:* say what was done there, and where this
 file was wrong before. *ARM64:* says where ARM64 differs; where no such line stands, it is done as for x86-64.
@@ -62,6 +64,7 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
      so that it cannot be left out;
      *x86-64:* so it is: a `Rule` has the proof, the guard is part of the proved code, and if it fails the code returns status 0 and the wrapper calls
      the ordinary code. `program_correct` joins this to `f = multiplesOf3`, which the kernel checks for each program;
+     *ARM64:* the same with `emit_correct`, `sends_correct` and `mixed_correct`, each for all conditions and bodies of its form;
    - the arguments must keep their bytes during the call: true for borrowed objects, unless another thread writes to them.
 6. **Receipt.** Record for each kernel: name, SHA-256 of the bytes, address, call addresses, the text of the checker's answer and the
    SHA-256 of the final file. `verification/continuity/report.py` pins the driver's files, so the pin moves with this change.
@@ -72,13 +75,16 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
 7. **Before default use.** The hardware test must agree for every form in the kernel (`mc/arm64-hw`), and the tamper test must
    run in CI with the linker that ships with Lean. Benchmarks: a kernel that is slower than LLVM's code should not be chosen.
    Speed of the ARM64 bytes has not been measured.
-   *ARM64:* `tamper.py` and `behaviour.py` ran under qemu only, and no CI job runs them. The forms of this kernel are all in the list of 218.
+   *ARM64:* `tamper.py` and `behaviour.py` ran under qemu only, and no CI job runs them. `test/Forms.lean` finds only
+   forms of the list of 218 in the plans that it looks at.
+   A function gets no entry if LLVM's code may need fewer instructions for an element: `Entry/Count.lean` counts the loop of the entry and
+   compares it with LLVM's cheapest loop of that form, counted under QEMU (`test/buildexe/count.py`). Nothing about speed follows from it.
    *x86-64:* the tamper test exists (`tamper.py`) but no CI job runs it. Author's timing (`time.py`, one Zen 5 machine, random words): faster than stock Lean from
    16 elements on, 4.0 times at 1003; slower for 0 and 1 elements, where the wrapper allocates for nothing, and slower than the LLVM kernel of
-   `exp/int-16` on an array that exists, which holds 4 bytes for each element there. The driver has no rule yet that looks at speed.
+   `exp/int-16` on an array that exists, which holds 4 bytes for each element there. The driver has no rule for x86-64 yet that looks at speed.
 
 Not planned here: Mach-O and PE files, shared libraries (the checker accepts a DYN file, but a hidden kernel can only be
 called inside it), profilers and debuggers (kernels have no unwind table), `-z force-bti` (kernels have no BTI note; direct calls
 do not need `bti c`, but the linker drops the mark for the whole program).
 
-Left for ARM64: 3 as machine code; the test on hardware through `build-exe`; a rule in the driver that looks at speed; CI.
+Left for ARM64: 3 as machine code; the test on hardware through `build-exe`; times, since only instructions are counted; CI.
