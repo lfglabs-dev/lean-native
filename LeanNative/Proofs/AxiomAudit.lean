@@ -234,6 +234,61 @@ namespace LeanNative.Proofs
 
 open Lean Elab Command
 
+/-- The equations of loop fusion: part of `pureKernelTheorems`, whose literal has reached the depth
+that Lean elaborates. -/
+def loopFusionTheorems : List Name :=
+  [ ``LeanNative.SafeLoops.fuse_foldl_map
+  , ``LeanNative.SafeLoops.fuse_foldl_filter
+  , ``LeanNative.SafeLoops.fuse_foldl_filterMap
+  , ``LeanNative.SafeLoops.fuse_map_map
+  , ``LeanNative.SafeLoops.fuse_list_foldl_map
+  , ``LeanNative.SafeLoops.fuse_list_foldl_filter
+  , ``LeanNative.SafeLoops.fuse_list_foldl_range
+  , ``LeanNative.SafeLoops.fuse_foldl_range
+  , ``LeanNative.SafeLoops.fuse_foldl_zip
+  , ``LeanNative.SafeLoops.fuse_forIn_filterMap
+  , ``LeanNative.SafeLoops.fuse_forIn_filter
+  , ``LeanNative.SafeLoops.fuse_forIn_map
+  , ``LeanNative.SafeLoops.fuse_forIn_range
+  , ``LeanNative.SafeLoops.fuse_forIn_zip
+  , ``LeanNative.SafeLoops.fuse_forIn_filterMap_range
+  , ``LeanNative.SafeLoops.fuse_forIn_filterMap_zip
+  , ``LeanNative.SafeLoops.fuse_forIn_filter_range
+  , ``LeanNative.SafeLoops.fuse_forIn_filter_zip
+  , ``LeanNative.SafeLoops.fuse_filterMap_filterMap
+  , ``LeanNative.SafeLoops.fuse_filterMap_map
+  , ``LeanNative.SafeLoops.fuse_filterMap_filter
+  , ``LeanNative.SafeLoops.fuse_filter_map
+  , ``LeanNative.SafeLoops.fuse_filter_filter
+  , ``LeanNative.SafeLoops.fuse_filter_filterMap
+  , ``LeanNative.SafeLoops.fuse_map_filter
+  , ``LeanNative.SafeLoops.fuse_map_filterMap
+  , ``LeanNative.SafeLoops.fuse_filterMap_range
+  , ``LeanNative.SafeLoops.fuse_filter_range
+  , ``LeanNative.SafeLoops.fuse_map_range
+  , ``LeanNative.SafeLoops.fuse_filterMap_zip
+  , ``LeanNative.SafeLoops.fuse_filter_zip
+  , ``LeanNative.SafeLoops.fuse_map_zip
+  , ``LeanNative.SafeLoops.fuse_size_map
+  , ``LeanNative.SafeLoops.fuse_countP_map
+  , ``LeanNative.SafeLoops.fuse_countP_filter
+  , ``LeanNative.SafeLoops.fuse_size_filter
+  , ``LeanNative.SafeLoops.fuse_size_filterMap
+  , ``LeanNative.SafeLoops.fuse_countP_range
+  , ``LeanNative.SafeLoops.fuse_countP_zip
+  , ``LeanNative.SafeLoops.fuse_any_map
+  , ``LeanNative.SafeLoops.fuse_any_filter
+  , ``LeanNative.SafeLoops.fuse_all_map
+  , ``LeanNative.SafeLoops.fuse_all_filter
+  , ``LeanNative.SafeLoops.fuse_foldr_map
+  , ``LeanNative.SafeLoops.fuse_foldr_filter
+  , ``LeanNative.SafeLoops.fuse_sum_map
+  , ``LeanNative.SafeLoops.fuse_sum_filter
+  , ``LeanNative.SafeLoops.fuse_foldlM_map
+  , ``LeanNative.SafeLoops.fuse_list_forIn_map
+  , ``LeanNative.SafeLoops.forSome_eq
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
 def pureKernelTheorems : List Name :=
   [ ``LeanNative.AMDGPU.HsacoTV.parsed_source
@@ -1244,56 +1299,6 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.SafeLoops.floats_eq
   , ``LeanNative.SafeLoops.floatsFoldlM_eq
   , ``LeanNative.SafeLoops.foldFloats_eq
-  , ``LeanNative.SafeLoops.fuse_foldl_map
-  , ``LeanNative.SafeLoops.fuse_foldl_filter
-  , ``LeanNative.SafeLoops.fuse_foldl_filterMap
-  , ``LeanNative.SafeLoops.fuse_map_map
-  , ``LeanNative.SafeLoops.fuse_list_foldl_map
-  , ``LeanNative.SafeLoops.fuse_list_foldl_filter
-  , ``LeanNative.SafeLoops.fuse_list_foldl_range
-  , ``LeanNative.SafeLoops.fuse_foldl_range
-  , ``LeanNative.SafeLoops.fuse_foldl_zip
-  , ``LeanNative.SafeLoops.fuse_forIn_filterMap
-  , ``LeanNative.SafeLoops.fuse_forIn_filter
-  , ``LeanNative.SafeLoops.fuse_forIn_map
-  , ``LeanNative.SafeLoops.fuse_forIn_range
-  , ``LeanNative.SafeLoops.fuse_forIn_zip
-  , ``LeanNative.SafeLoops.fuse_forIn_filterMap_range
-  , ``LeanNative.SafeLoops.fuse_forIn_filterMap_zip
-  , ``LeanNative.SafeLoops.fuse_forIn_filter_range
-  , ``LeanNative.SafeLoops.fuse_forIn_filter_zip
-  , ``LeanNative.SafeLoops.fuse_filterMap_filterMap
-  , ``LeanNative.SafeLoops.fuse_filterMap_map
-  , ``LeanNative.SafeLoops.fuse_filterMap_filter
-  , ``LeanNative.SafeLoops.fuse_filter_map
-  , ``LeanNative.SafeLoops.fuse_filter_filter
-  , ``LeanNative.SafeLoops.fuse_filter_filterMap
-  , ``LeanNative.SafeLoops.fuse_map_filter
-  , ``LeanNative.SafeLoops.fuse_map_filterMap
-  , ``LeanNative.SafeLoops.fuse_filterMap_range
-  , ``LeanNative.SafeLoops.fuse_filter_range
-  , ``LeanNative.SafeLoops.fuse_map_range
-  , ``LeanNative.SafeLoops.fuse_filterMap_zip
-  , ``LeanNative.SafeLoops.fuse_filter_zip
-  , ``LeanNative.SafeLoops.fuse_map_zip
-  , ``LeanNative.SafeLoops.fuse_size_map
-  , ``LeanNative.SafeLoops.fuse_countP_map
-  , ``LeanNative.SafeLoops.fuse_countP_filter
-  , ``LeanNative.SafeLoops.fuse_size_filter
-  , ``LeanNative.SafeLoops.fuse_size_filterMap
-  , ``LeanNative.SafeLoops.fuse_countP_range
-  , ``LeanNative.SafeLoops.fuse_countP_zip
-  , ``LeanNative.SafeLoops.fuse_any_map
-  , ``LeanNative.SafeLoops.fuse_any_filter
-  , ``LeanNative.SafeLoops.fuse_all_map
-  , ``LeanNative.SafeLoops.fuse_all_filter
-  , ``LeanNative.SafeLoops.fuse_foldr_map
-  , ``LeanNative.SafeLoops.fuse_foldr_filter
-  , ``LeanNative.SafeLoops.fuse_sum_map
-  , ``LeanNative.SafeLoops.fuse_sum_filter
-  , ``LeanNative.SafeLoops.fuse_foldlM_map
-  , ``LeanNative.SafeLoops.fuse_list_forIn_map
-  , ``LeanNative.SafeLoops.forSome_eq
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.externShimSym_byteArray_array_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteArrayData_not_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteUget_extCall_iff
@@ -2790,6 +2795,7 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.decode_encode
   , ``LeanNative.Replace.encode_decode
   ]
+  ++ loopFusionTheorems
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/
