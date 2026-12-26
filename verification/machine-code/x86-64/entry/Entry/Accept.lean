@@ -5,7 +5,8 @@ import LeanNative.Driver.KernelRoute
 # The replacement gate decides
 
 For each proof that the search has written, `accept` runs the gate of the root package (`Replace.Gate.acceptEquation`) on the module of
-the program, `Entry.Spec` and the proof. The gate compares `Entry.Spec` with the digest of the file that this program was compiled
+the program, `Entry.Spec` and the proof. The gate gives the constant on the right side of the theorem; `accept` compares it with the
+specification of the plan. The gate compares `Entry.Spec` with the digest of the file that this program was compiled
 with. The process that runs `accept` enables no initializer and runs nothing of the program.
 -/
 
@@ -48,7 +49,7 @@ def accept (fs : Files) (f : Found) (symbol : String) (declared : List String) :
       { toolchain, lib := fs.lib, manifest := own / "manifest", table := own / "table", fn := f.fn, thm := f.thm } own with
     | .error why => return .error s!"gate: {why}"
     | .ok a =>
-      unless a.k.isConstOf k.spec do return .error s!"the theorem is not about {k.spec}"
+      unless a.k == k.spec do return .error s!"the theorem is not about {k.spec}"
       if LeanNative.IR.LCNFIngest.mangleDeclName "" fn != symbol then return .error "name: another symbol"
       -- only the names of the declarations are looked at
       let module : LeanNative.IR.LNIR0.Module :=
