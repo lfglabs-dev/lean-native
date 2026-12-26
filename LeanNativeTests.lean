@@ -1,4 +1,5 @@
 import LeanNative.Tests.KernelRouteTests
+import LeanNative.Tests.ClangRemarksTests
 import LeanNative.Tests.DecisionTests
 import LeanNative.Tests.EligibleTests
 import LeanNative.Tests.PassComparison
