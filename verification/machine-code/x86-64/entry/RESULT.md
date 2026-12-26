@@ -19,12 +19,13 @@ without it, and a refusal. Status in RDX: 1 is run, 0 is not run, and then nothi
 - `entry_forms`: every instruction of an accepted entry is of a form in `lower/HARDWARE.md`; the stub needs no new form.
 
 ## CPU features
-The entry reads a **word that the program makes once at its start**; it does not run CPUID.
+The entry reads a **word that the program makes once, before the first call of the entry**; it does not run CPUID.
 - `FeatureWordTrue` is the only hypothesis about features and the operating system: a set bit is true on every core, and the bit of
   AVX-512F also says that OSXSAVE is set and XCR0 has SSE, AVX, opmask, ZMM_Hi256 and Hi16_ZMM.
 - `feature_word_true` (`Entry/Feature.lean`) proves it for a word made by the rule `wordOf` from CPUID leaves 1 and 7 and from XCR0, on
-  every valid machine of the CPU model (reported features work; all cores report the same). `test/feature.h` is this rule in C; that the C
-  code follows the rule is not proved.
+  every valid machine of the CPU model (reported features work; all cores report the same). `test/feature.h` is this rule in C, for the tests.
+- `cpuWord_true` (`Entry/CpuWordProof.lean`): the bytes that `build-exe` uses (`Entry/CpuWord.lean`) return a word that is true, on every valid
+  machine, and keep memory and the caller's registers. That they leave out no feature is tested (`word.py`), not proved.
 - Why a word: no new instruction form, RBX is not touched by a CPUID, and the cost. **Author's timing**, Ryzen 9 9950X in a KVM
   guest, `test/time.sh`, medians: CPUID 641 ns (it leaves the guest), the word 1744 ns; the filter in its first form, on 4-byte words, with the word at hand 5.9, 11.3, 309 ns for
   0, 16, 1003 elements, and 1727, 1828, 1933 ns if the word is made for each call. On bare metal CPUID is cheaper; not measured.
@@ -38,7 +39,7 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 ## Tests (AMD Ryzen 9 9950X, AVX-512; no other processor)
 | | |
 |---|---|
-| `test/Axioms.lean`, 17 theorems | propext, Classical.choice, Quot.sound |
+| `test/Axioms.lean`, 19 theorems | propext, Classical.choice, Quot.sound |
 | `leanchecker`, all modules | exit 0; at most 35 s and 5.2 GiB for a module |
 | `audit-spec` of turbo-lean eed12784, conditions of CI | 155 specs, 155 tight, 0 vacuous, 0 trivial; this version has no flag `--tight` |
 | `test/run.sh`: entries against plain Lean `Array.filter` and `K.denote`, sizes 0, 1, 15, 16, 17, 1003, 1000003, random; 450 random guards | 2172 cases, 940 run, 1232 not run, 0 failures; 4 of 4 planted faults reported |
@@ -55,8 +56,8 @@ A CPU without AVX-512 was not at hand: that version ran on this machine, chosen 
 `lake build` here also makes the program `x86-entry`; then `lean-native build-exe --backend=hybrid` of this repository puts the filter entry into a program whose
 function `f : Array UInt32 → Array UInt32` is equal to `multiplesOf3` by a theorem that the kernel accepts (`Entry/Gate.lean`). `program_correct` joins this
 equation to `multiplesOf3_correct`. The build stops if `check` refuses the linked file. Any other function keeps its ordinary code.
-The wrapper has no loop: it allocates the result, calls, and returns it, or frees it and calls the ordinary code.
-Not proved: the wrapper (`Entry/Wrapper.lean`, compiled by clang), the runtime's allocation, and that the CPUID code (`Entry/CpuWord.lean`) follows `wordOf`.
+The wrapper is the LNIR0 declaration `arrayWrapper` of the root package; `arrayWrapper_ok` says that it returns `f xs`, if the calls it makes do what `Contracts` says.
+Not proved: `Contracts` for the runtime and for the machine code in the program, and that the program makes the feature word once and hands it on.
 Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`.
 `refuse.sh` runs without and with `--lto=thin --enable-dataflow`; `tamper.py`, `behaviour.py` and `cases.py` take such flags from FLAGS.
 

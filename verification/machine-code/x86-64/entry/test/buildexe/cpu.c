@@ -57,17 +57,20 @@ int main(int argc, char **argv) {
   unsigned long at = entry_of(p) + v[5];
   long old = ptrace(PTRACE_PEEKTEXT, p, at, 0);
   if (ptrace(PTRACE_POKETEXT, p, at, (old & ~0xffL) | 0xcc)) die("poke");
-  if (ptrace(PTRACE_CONT, p, 0, 0)) die("cont");
-  stopped(p);
-  ptrace(PTRACE_POKETEXT, p, at, old);
+  /* the word is made by the first call of a wrapper, in any thread */
+  int s;
+  ptrace(PTRACE_SETOPTIONS, p, 0, PTRACE_O_TRACECLONE);
+  pid_t t = next_trap(p, p, &s);
+  if (!t) { fprintf(stderr, "cpu: the function was not reached\n"); return 125; }
+  ptrace(PTRACE_POKETEXT, t, at, old);
   struct user_regs_struct r;
-  ptrace(PTRACE_GETREGS, p, 0, &r);
+  ptrace(PTRACE_GETREGS, t, 0, &r);
   if (r.rip != at + 1) { fprintf(stderr, "cpu: stopped elsewhere\n"); return 125; }
   r.rip = at;
-  ptrace(PTRACE_SETREGS, p, 0, &r);
+  ptrace(PTRACE_SETREGS, t, 0, &r);
   unsigned long rsp = r.rsp;
   while (r.rsp <= rsp) {
-    unsigned long w = ptrace(PTRACE_PEEKTEXT, p, r.rip, 0);
+    unsigned long w = ptrace(PTRACE_PEEKTEXT, t, r.rip, 0);
     if ((w & 0xffff) == 0xa20f) {
       unsigned leaf = r.rax, sub = r.rcx;
       r.rax = r.rbx = r.rcx = r.rdx = 0;
@@ -75,28 +78,26 @@ int main(int argc, char **argv) {
       else if (leaf == 1) { r.rcx = v[1]; r.rdx = v[2]; }
       else if (leaf == 7 && sub == 0) r.rbx = v[3];
       r.rip += 2;
-      ptrace(PTRACE_SETREGS, p, 0, &r);
+      ptrace(PTRACE_SETREGS, t, 0, &r);
     } else if ((w & 0xffffff) == 0xd0010f) {
       if (!(v[1] >> 27 & 1)) { fprintf(stderr, "cpu: XGETBV without OSXSAVE\n"); return 125; }
       r.rax = (unsigned)v[4]; r.rdx = v[4] >> 32;
       r.rip += 3;
-      ptrace(PTRACE_SETREGS, p, 0, &r);
+      ptrace(PTRACE_SETREGS, t, 0, &r);
     } else {
-      if (ptrace(PTRACE_SINGLESTEP, p, 0, 0)) die("step");
-      stopped(p);
-      ptrace(PTRACE_GETREGS, p, 0, &r);
+      if (ptrace(PTRACE_SINGLESTEP, t, 0, 0)) die("step");
+      stopped(t);
+      ptrace(PTRACE_GETREGS, t, 0, &r);
     }
   }
   fprintf(stderr, "%llx\n", r.rax);
-  int s;
   unsigned long image, size, calls = 0, steps = 0, evex = 0;
   char *trace = getenv("CPU_IMAGE");
   if (trace && sscanf(trace, "%lx %lx", &image, &size) == 2) {
     image += entry_of(p);
-    ptrace(PTRACE_SETOPTIONS, p, 0, PTRACE_O_TRACECLONE);
-    long first = ptrace(PTRACE_PEEKTEXT, p, image, 0);
-    ptrace(PTRACE_POKETEXT, p, image, (first & ~0xffL) | 0xcc);
-    for (pid_t t = p; (t = next_trap(p, t, &s));) {
+    long first = ptrace(PTRACE_PEEKTEXT, t, image, 0);
+    ptrace(PTRACE_POKETEXT, t, image, (first & ~0xffL) | 0xcc);
+    for (; (t = next_trap(p, t, &s));) {
       ptrace(PTRACE_POKETEXT, t, image, first);
       ptrace(PTRACE_GETREGS, t, 0, &r);
       if (r.rip != image + 1) { fprintf(stderr, "cpu: stopped elsewhere\n"); return 125; }
@@ -115,7 +116,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "calls %lu instructions %lu avx512 %lu\n", calls, steps, evex);
     return WIFEXITED(s) ? WEXITSTATUS(s) : 128 + WTERMSIG(s);
   }
-  if (ptrace(PTRACE_DETACH, p, 0, 0)) die("detach");
-  waitpid(p, &s, 0);
+  if (next_trap(p, t, &s)) { fprintf(stderr, "cpu: a second call\n"); return 125; }
   return WIFEXITED(s) ? WEXITSTATUS(s) : 128 + WTERMSIG(s);
 }

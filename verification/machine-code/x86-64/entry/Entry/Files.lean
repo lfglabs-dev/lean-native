@@ -35,21 +35,21 @@ def fields (name : String) (code : ByteArray) (at_ : Nat × List Nat) (more : Li
   Json.mkObj ([("name", toJson name), ("sha256", toJson (Sha256.hex code)), ("size", toJson code.size),
     ("address", toJson at_.1), ("calls", toJson at_.2)] ++ more)
 
-/-- One plan in the final file `file`; `caller` is the object of the wrappers. An error is the reason of the refusal. -/
-def planChecked (file caller : ByteArray) (p : Plan) : Except String Json := do
+/-- One plan in the final file `file`; `callers` are the other objects of the program. An error is the reason of the refusal. -/
+def planChecked (file : ByteArray) (callers : List ByteArray) (p : Plan) : Except String Json := do
   let some b := compile p | throw s!"{p.name} does not compile"
   let code := raw b.bytes
-  let r := receipt p b.base b.fast file code [caller]
+  let r := receipt p b.base b.fast file code callers
   unless r.entry do throw s!"{p.name}: the checker of the entry refuses the bytes"
   match r.image with
   | .error e => throw s!"{p.name}: {e}"
   | .ok a => return fields p.name code a [("needs", toJson r.always), ("faster_with", toJson r.ifSet)]
 
 /-- The images of the plans, then the code that makes the feature word. -/
-def checked (file caller : ByteArray) (ps : List Plan) : Except String (List Json) := do
+def checked (file : ByteArray) (callers : List ByteArray) (ps : List Plan) : Except String (List Json) := do
   let some w := cpuWordBytes | throw "no bytes for the feature word"
-  let js ← ps.mapM (planChecked file caller)
-  match imageAnswer file cpuWordName.toUTF8 (raw w) [caller] with
+  let js ← ps.mapM (planChecked file callers)
+  match imageAnswer file cpuWordName.toUTF8 (raw w) callers with
   | .error e => throw s!"{cpuWordName}: {e}"
   | .ok a => return js ++ [fields cpuWordName (raw w) a []]
 

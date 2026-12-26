@@ -1,4 +1,4 @@
-"""behaviour.py NATIVE HELPER [RANDOM]: Behave.lean built with an image against the same program from stock Lean's C code.
+"""behaviour.py NATIVE [RANDOM]: Behave.lean built with an image against the same program from stock Lean's C code.
 
 Compares all output, as this CPU is and with a feature word made from other answers of CPUID (`cpu.c`): without AVX-512, without
 AVX-512DQ, and without CMOV, when no entry may run. Then peak memory for few and for many calls."""
@@ -10,18 +10,17 @@ import word
 
 native = os.path.abspath(sys.argv[1])
 flags = os.environ.get('FLAGS', '').split()  # for `build-exe` with the image
-count = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+count = int(sys.argv[2]) if len(sys.argv) > 2 else 60
 SIZES = [0, 1, 15, 16, 17, 1003, 1000003]
-LEAKY = r'''#!/usr/bin/python3 -I
-import re, subprocess, sys
-code = subprocess.run(['%s', *sys.argv[1:]]).returncode
-if sys.argv[1] == 'offer':
-    path = sys.argv[2] + '/wrapper.ll'
-    text = open(path).read()
-    new = re.sub(r'(?m)^ *call void @lean_native_rt_dec\(.*\n', '', text)
-    assert new != text
-    open(path, 'w').write(new)
-sys.exit(code)
+CLANG = r'''#!/usr/bin/python3 -I
+import os, re, sys
+for path in sys.argv[1:]:
+    if path.endswith('/callers.ll'):
+        text = open(path).read()
+        new = re.sub(r'(?m)^ *call void @lean_native_rt_dec\(.*\n', '', text)
+        assert new != text
+        open(path, 'w').write(new)
+os.execv('%s', ['%s', *sys.argv[1:]])
 '''
 MACHINES = {
     'no avx512': (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7),
@@ -56,6 +55,26 @@ def arrays(b):
         n = struct.unpack_from('<Q', b, at)[0]
         out.append(struct.unpack_from('<%dI' % n, b, at + 8))
         at += 8 + 4 * n
+    return out
+
+
+def leaky(tmp, src):
+    """The program with wrappers that never free: the toolchain with another `clang`, which takes `dec` out of `callers.ll`."""
+    real = run(['lean', '--print-prefix']).stdout.decode().strip()
+    os.makedirs(tmp + '/sysroot/bin')
+    for d in os.listdir(real):
+        if d != 'bin':
+            os.symlink(f'{real}/{d}', f'{tmp}/sysroot/{d}')
+    for f in os.listdir(real + '/bin'):
+        if f != 'clang':
+            os.symlink(f'{real}/bin/{f}', f'{tmp}/sysroot/bin/{f}')
+    with open(tmp + '/sysroot/bin/clang', 'w') as f:
+        f.write(CLANG % ((real + '/bin/clang',) * 2))
+    os.chmod(tmp + '/sysroot/bin/clang', 0o755)
+    out = tmp + '/leaks'
+    made = subprocess.run([native, 'build-exe', '--backend=hybrid', *flags, src, '-o', out], capture_output=True, check=True,
+                          env={**os.environ, 'LEAN_SYSROOT': tmp + '/sysroot'})
+    assert b'"path":"image"' in made.stdout
     return out
 
 
@@ -110,16 +129,13 @@ def main():
                     failures += 1
                     print('wrong code ran')
 
-        # memory; the control is a build whose wrapper lost the `dec` of the result that it does not use
-        with open(tmp + '/leaky', 'w') as f:
-            f.write(LEAKY % os.path.abspath(sys.argv[2]))
-        os.chmod(tmp + '/leaky', 0o755)
-        leaky = tmp + '/leaks'
-        assert b'"path":"image"' in run([native, 'build-exe', '--backend=hybrid', *flags, '--x86-entry', tmp + '/leaky', src, '-o', leaky]).stdout
+        # memory; the controls are a mode of the program that keeps every argument, and wrappers that lost their `dec`
+        bad = leaky(tmp, src)
         print('peak memory in KiB for few and many calls: stock, image; what a leak of one array for each call would add')
-        for mode, n, few, many in (('again', 100003, 20, 2000), ('fresh', 100003, 20, 2000), ('again', 17, 1000, 2000000),
-                                   ('fresh', 17, 1000, 2000000), ('fresh', 0, 1000, 2000000)):
-            for name, program in ('this', mine), ('no cmov', mine), ('no cmov', leaky):
+        for n, few, many in (100003, 20, 2000), (17, 1000, 2000000), (0, 1000, 2000000):
+            for mode, name, leaks in [(m, c, False) for m in ('again', 'fresh', 'kept') for c in ('this', 'no cmov')] + [
+                    ('again', 'no cmov', True), ('fresh', 'no cmov', True)]:
+                program = bad if leaks else mine
                 row = []
                 for k in (few, many):
                     args = [mode, str(n), '1', '0', str(k)]
@@ -128,10 +144,9 @@ def main():
                     row.append((peak([stock, *args]), peak(cmd)))
                 leak = (many - few) * (8 * n + 32) // 1024
                 grown = row[1][1] - row[0][1]
-                ok = grown > leak // 2 if program == leaky else grown < leak // 20
+                ok = grown > leak // 2 if leaks or mode == 'kept' else grown < leak // 20
                 failures += not ok
-                print('%-5s n = %6d %7d calls %-7s %-7s %s %d%s' % (
-                    mode, n, many, name, 'control' if program == leaky else '', row, leak, '' if ok else ' WRONG'))
+                print('%-5s n = %6d %7d calls %-7s %-7s %s %d%s' % (mode, n, many, name, 'no dec' if leaks else '', row, leak, '' if ok else ' WRONG'))
     sys.exit('NOT passed' if failures else print('passed'))
 
 

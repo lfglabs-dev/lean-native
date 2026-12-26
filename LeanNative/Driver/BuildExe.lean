@@ -977,12 +977,12 @@ def compileWithRuntime (clangBin optFlag ltoMode : String) (incFlags : Array Str
   | .prebuiltObject objPath => compile #[]; return #[objPath.toString]
   | .cSource rtSrc => fromSource rtSrc; return #[]
 
-/-- Machine code to link into the program: an object with the code, LLVM text with its callers, and the check of the linked
-    program, given that file and the object of the callers. It throws if the program must not be used. -/
+/-- Machine code to link into the program: an object with the code, the lowered module with its callers, and the check of the linked
+    program, given that file, the object of the callers and stock's object. It throws if the program must not be used. -/
 structure Image where
   object : ByteArray
   callers : String
-  check : (file callers : String) → IO Unit
+  check : (file callers stock : String) → IO Unit
 
 /-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`.
     With `image?` the program gets its name only after the check. -/
@@ -1133,7 +1133,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       #[s!"-L{libLeanDir}", s!"-Wl,-rpath,{libLeanDir}", "-lleanshared", "-lm", "-lpthread", "-ldl", "-o", linked]
     let _ ← runCheckedCmd clangBin linkArgs
     if let some image := image? then
-      try image.check linked callersObj catch e => IO.FS.removeFile linked; throw e
+      try image.check linked callersObj stockObj catch e => IO.FS.removeFile linked; throw e
       IO.FS.rename linked outBin
     return (nativeMod, llOutPath, receipt)
   finally
