@@ -448,8 +448,9 @@ private def sites (m : Module) : Nat := cells (ScalarJoinArgs.runModule m).decls
   (.alloc 7 0 [3] slots <| .rcInc 7 1 <| .alloc 22 0 [7] [] <| .jmp 9 [7]))) 1 0
 #guard saves (fixture (reads answer) (arms left
   (.alloc 7 0 [3] slots <| .call 22 .unit "peek" [7] <| .jmp 9 [7]))) 1 0
--- It is stored in another object, and a closure captures it.
+-- It is stored in another object or in an array, and a closure captures it.
 #guard saves (fixture (reads (.rcInc 11 1 <| .alloc 14 1 [10,11] [] (.ret 14)) id) (arms left right)) 0 0
+#guard saves (fixture (reads (.call 23 .obj "lean_native_rt_array_push" [3,10] answer) id) (arms left right)) 0 0
 #guard saves (fixture (reads (.call 23 .unit "lean_native_rt_closure_set" [10,12,10] <| .rcDec 10 1 answer) id)
   (arms left right)) 0 0
 -- Read again after a drop that leaves it alive, and with a count above one at the end.
