@@ -174,13 +174,22 @@ class ManifestTests(unittest.TestCase):
         manifest = json.loads((self.root / X86 / 'manifest.json').read_text(encoding='utf-8'))
         name = next(n for n in manifest['not_imported'] if '/x86/lean/X86/' in n)
         module = name.removeprefix('port/x86-model/x86/lean/').removesuffix('.lean').replace('/', '.')
-        # A file on which no hardware log depends.
-        self.replace(X86 + 'lower/X86Lower/Main.lean', 'import ', f'import {module}\nimport ')
-        self.fails(f'{name}: imported by our theorems but not in the manifest')
+        # Files on which no hardware log depends: of the lowering, and of the two packages that use it.
+        for ours in ('lower/X86Lower/Main.lean', 'installed/Installed/Call.lean', 'entry/Entry/Call.lean'):
+            with self.subTest(ours):
+                kept = (self.root / X86 / ours).read_bytes()
+                self.replace(X86 + ours, 'import ', f'import {module}\nimport ')
+                self.fails(f'{name}: imported by our theorems but not in the manifest')
+                (self.root / X86 / ours).write_bytes(kept)
 
     def test_import_that_no_file_has(self):
         self.replace(X86 + 'lower/X86Lower/Main.lean', 'import ', 'import Unknown.Model\nimport ')
         self.fails('import Unknown.Model in lower/X86Lower/Main.lean: 0 files have this name', only=True)
+
+    def test_import_from_elsewhere(self):
+        """The package of another repository that the root package uses is no way around the check."""
+        self.replace(X86 + 'entry/Entry/Call.lean', 'import ', 'import LeanSys.Par\nimport ')
+        self.fails('import LeanSys.Par in entry/Entry/Call.lean: 0 files have this name', only=True)
 
     def test_manifest_leaves_out_an_import(self):
         def leave_out(m):
