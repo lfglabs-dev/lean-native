@@ -234,7 +234,8 @@ the runtime.
     private directory.
   - The digests of the toolchain's modules and of `Kernel.olean`, taken when this compiler was built
     (`LeanNative/Driver/KernelBase.lean`), are those of an honest Lean 4.37.1.
-- **Not tested:** Kernels with byte arrays (`bytes`): no case of the gate's attack suite uses them.
+- **Not tested:** CI does not run the gate's attack suite, which takes longer than ten minutes. A change of
+  the gate needs a run by hand.
 
 ## Not trusted
 
