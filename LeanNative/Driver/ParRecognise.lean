@@ -1,5 +1,6 @@
 import LeanNative.Dataflow.Extract
 import LeanNative.Transform.ParCheck
+import LeanNative.Driver.ParHeads
 import Lean.Meta.Match.MatcherInfo
 import Lean.Meta.WHNF
 import Lean.Compiler.LCNF.Main
@@ -8,6 +9,9 @@ import Lean.Compiler.InlineAttrs
 /-! # P1 rule 2 and P2: the plan of a source definition
 
 Sums (`parTerm?`): `markPar_sound` is in `Proofs/Par/Recognise`.
+
+Other sums over the numbers below a word (`sumTerm?`) as the folds below: `Nat.fold`, `foldl` over `List.range` or
+`for` is read into the syntax `U`, written back and compared by the kernel. `U.split` then finds the term of the sum.
 
 Folds over a byte array (`foldTerm?`) in three steps.
 1. `ByteArray.foldl` over the whole parameter is the only use of the parameter. Step, seed and result are read
@@ -116,10 +120,25 @@ def stateWidths? : Expr → Option (List W)
   | .app (.app (.const ``Prod _) a) b => do return (← W.ofType? a) :: (← stateWidths? b)
   | t => do return [← W.ofType? t]
 
+/-- How many nodes the readers may still visit. Terms of Lean share equal parts and those of the syntax do not: `let x := x + x`
+    forty times is a small definition and a term with 2^40 leaves. All that follows a reader takes time in the size of the term. -/
+abbrev ReadM := StateRefT Nat MetaM
+
+/-- For one definition. -/
+def readLimit : Nat := 1024
+
+/-- One more node, if there may be one. -/
+def node : ReadM Bool := do
+  Lean.Core.checkSystem "loop reader"
+  let left ← get
+  set (left - 1)
+  return left != 0
+
 /-- Reads a word term. `known` are the variables of the components and the byte. -/
-def readS (known : List (Expr × S)) (e : Expr) : (fuel : Nat := 256) → MetaM (Option S)
+def readS (known : List (Expr × S)) (e : Expr) : (fuel : Nat := 256) → ReadM (Option S)
   | 0 => return none
   | fuel + 1 => do
+  if !(← node) then return none
   let e ← Lean.Meta.whnfCore e
   if let some (_, s) := known.find? (·.1 == e) then return some s
   let go e := readS known e fuel
@@ -159,7 +178,7 @@ def readTuple : Nat → Expr → MetaM (Option (List Expr))
   return some (e.getArg! 2 :: rest)
 
 /-- Reads all of them. -/
-def readAll (known : List (Expr × S)) (es : List Expr) : MetaM (Option (List S)) := do
+def readAll (known : List (Expr × S)) (es : List Expr) : ReadM (Option (List S)) := do
   let mut out := []
   for e in es do
     let some s ← readS known e | return none
@@ -179,6 +198,23 @@ inductive NoFold where
   /-- It is a fold of the pattern, and no joining law was derived from its step. -/
   | join
   deriving BEq, Inhabited
+
+/-- The work that the kernel may do for one comparison, in its own unit; about a second. The usual one needs far less. -/
+def kernelWork : USize := 2000000
+
+/-- Lean's kernel accepts `a = b` by reflexivity. `Kernel.isDefEq` has no limit, and a loop with a fixed bound can keep it
+    busy for hours; here an answer that takes too long is `false`. The declaration is checked and thrown away. The kernel
+    counts on from call to call within one task, so every comparison has its own. -/
+def sameByKernel (a b : Expr) : MetaM Bool := do
+  let type ← Lean.Meta.inferType a
+  let u ← Lean.Meta.getLevel type
+  let decl := .thmDecl {
+    name := `_lean_native.same, levelParams := (Lean.collectLevelParams {} a).params.toList
+    type := mkApp3 (mkConst ``Eq [u]) type a b, value := Lean.mkApp2 (mkConst ``Eq.refl [u]) type a }
+  let env := (← Lean.getEnv).toKernelEnv
+  let depth := (Lean.maxRecDepth.get (← Lean.getOptions)).toUSize
+  let answer := (Task.spawn (prio := .dedicated) fun _ => env.addDeclCore kernelWork depth decl none).get
+  return answer matches .ok _
 
 /-- A step that is not in the syntax still makes the definition a fold without a law. -/
 instance : Inhabited (Except NoFold Fold) := ⟨.error .shape⟩
@@ -209,25 +245,182 @@ def foldTerm? (src : Expr) : MetaM (Except NoFold Fold) := do
       -- the result, with the fold replaced by its components
       let out := body.replace fun e => if e == fold then some state else none
       if out.containsFVar data.fvarId! then return .error .shape
-      let some finish ← readS comps out | return .error .shape
+      let some finish ← (readS comps out).run' readLimit | return .error .shape
       let some seeds ← readTuple n seed | return .error .shape
-      let some seeds ← readAll [] seeds | return .error .shape
+      let some seeds ← (readAll [] seeds).run' readLimit | return .error .shape
       let next := (mkApp (mkApp step state) x).headBeta
       let some next ← readTuple n next | return .error .join
-      let some steps ← readAll ((x, .byte) :: comps) next | return .error .join
+      let some steps ← (readAll ((x, .byte) :: comps) next).run' readLimit | return .error .join
       let F : Fold := { widths := ws, steps, seeds := seeds.map (·.val [] 0), m := modulusOf ws steps, finish }
       if finish.width ws == .w8 then return .error .shape
       -- the source is this definition: checked by the kernel
-      let same := match Lean.Kernel.isDefEq (← Lean.getEnv) {} src F.source with | .ok b => b | .error _ => false
-      if !same then return .error .shape
+      if !(← sameByKernel src F.source) then return .error .shape
       return if (Plan.fold F).ok then .ok F else .error .join
 
-/-- What the compiled code of a fold may call: the operations of the syntax and those of the loop over the bytes.
+/-! ## Sums over the numbers below a word -/
+
+def opW : LeanNative.Replace.Op → WOp
+  | .add => .add | .sub => .sub | .mul => .mul | .div => .div | .mod => .mod | .and => .and | .or => .or | .xor => .xor
+
+/-- The Lean term of `U` under the variables of the parameter, the index and the accumulator. -/
+def U.term : U → Expr
+  | .acc => .bvar 0
+  | .idx => .bvar 1
+  | .n => .bvar 2
+  | .lit k => mkApp (mkConst ``UInt64.ofNat) (mkNatLit k)
+  | .bin op a b => mkApp (mkApp (mkConst ((opW op).const .w64)) a.term) b.term
+  | .shl a k => mkApp (mkApp (mkConst ``UInt64.shiftLeft) a.term) (mkApp (mkConst ``UInt64.ofNat) (mkNatLit k))
+  | .shr a k => mkApp (mkApp (mkConst ``UInt64.shiftRight) a.term) (mkApp (mkConst ``UInt64.ofNat) (mkNatLit k))
+  | .ite c a b t e => mkApp (mkApp (mkApp (mkApp (Head.ite c).expr a.term) b.term) t.term) e.term
+
+def Turn.term : Turn → Expr
+  | .yield u => mkApp Head.yield.expr u.term
+  | .ite c a b t e => mkApp (mkApp (mkApp (mkApp (Head.iteTurn c).expr a.term) b.term) t.term) e.term
+
+/-- The definition that a `Loop` stands for. -/
+def Loop.source (l : Loop) : Expr :=
+  let word := mkConst ``UInt64
+  let (head, turn) := match l with
+    | .fold u => (Head.fold.expr, u.term)
+    | .range u => (Head.range.expr, u.term)
+    | .forIn t => (Head.forIn.expr, t.term)
+  .lam `n word (mkApp (mkApp head (.lam `i word (.lam `a word turn .default) .default)) (.bvar 0)) .default
+
+/-- The variables of a turn: the parameter and the accumulator are words, the index is a number. -/
+structure LoopVars where
+  n : Expr
+  i : Expr
+  acc : Expr
+
+/-- The words that a condition of `if` compares. -/
+def readCnd (c : Expr) : MetaM (Option (Cnd × Expr × Expr)) := do
+  let c ← Lean.instantiateMVars c
+  let args := c.getAppArgs
+  let word (t : Expr) := return (← Lean.Meta.whnfR t).isConstOf ``UInt64
+  match c.getAppFn, args with
+  | .const ``Eq _, #[t, a, b] =>
+    if ← word t then return some (.eq, a, b)
+    let a ← Lean.Meta.whnfR a
+    match a.getAppFn, a.getAppArgs, b.isConstOf ``Bool.true with
+    | .const ``BEq.beq _, #[t, _, a, b], true => if ← word t then return some (.beq, a, b) else return none
+    | .const ``bne _, #[t, _, a, b], true => if ← word t then return some (.bne, a, b) else return none
+    | _, _, _ => return none
+  | .const ``Ne _, #[t, a, b] => if ← word t then return some (.ne, a, b) else return none
+  | .const ``LT.lt _, #[t, _, a, b] => if ← word t then return some (.lt, a, b) else return none
+  | .const ``GT.gt _, #[t, _, a, b] => if ← word t then return some (.lt, b, a) else return none
+  | .const ``LE.le _, #[t, _, a, b] => if ← word t then return some (.le, a, b) else return none
+  | .const ``GE.ge _, #[t, _, a, b] => if ← word t then return some (.le, b, a) else return none
+  | _, _ => return none
+
+/-- Reads a word term. -/
+def readU (v : LoopVars) (e : Expr) : (fuel : Nat := 256) → ReadM (Option U)
+  | 0 => return none
+  | fuel + 1 => do
+  if !(← node) then return none
+  let e ← Lean.Meta.whnfCore e
+  if e == v.n then return some .n
+  if e == v.acc then return some .acc
+  let go e := readU v e fuel
+  let .const c _ := e.getAppFn | return none
+  let args := e.getAppArgs
+  if (c == ``UInt64.ofNat || c == ``Nat.toUInt64) && args.size == 1 && args[0]! == v.i then return some .idx
+  if c == ``ite && args.size == 5 then
+    let some (c, a, b) ← readCnd args[1]! | return none
+    let some a ← go a | return none
+    let some b ← go b | return none
+    let some t ← go args[3]! | return none
+    let some e ← go args[4]! | return none
+    return some (.ite c a b t e)
+  for op in allOps do
+    let two? := if c == op.names.1 && args.size == 6 then some (args[4]!, args[5]!)
+      else if c == op.names.2.2.1 && args.size == 4 then some (args[2]!, args[3]!)
+      else if c == op.const .w64 && args.size == 2 then some (args[0]!, args[1]!) else none
+    if let some (a, b) := two? then
+      let some a ← go a | return none
+      let some b ← go b | return none
+      return match op, b with
+        | .add, _ => some (.bin .add a b) | .sub, _ => some (.bin .sub a b) | .mul, _ => some (.bin .mul a b)
+        | .div, _ => some (.bin .div a b) | .mod, _ => some (.bin .mod a b) | .and, _ => some (.bin .and a b)
+        | .or, _ => some (.bin .or a b) | .xor, _ => some (.bin .xor a b)
+        | .shl, .lit k => some (.shl a k) | .shr, .lit k => some (.shr a k)
+        | _, _ => none
+  let num? := if c == ``OfNat.ofNat && args.size == 3 then some args[1]!
+    else if c == ``UInt64.ofNat && args.size == 1 then some args[0]! else none
+  if let some k := num? then
+    let some k ← Lean.Meta.getNatValue? k <||> (return (← Lean.Meta.whnf k).rawNatLit?) | return none
+    return some (.lit (k % 2 ^ 64))
+  -- a function or constant of the source
+  if let some e' ← Lean.Meta.unfoldDefinition? e then return ← go e'
+  return none
+
+/-- Reads one turn of a `for` loop. -/
+def readTurn (v : LoopVars) (e : Expr) : (fuel : Nat := 256) → ReadM (Option Turn)
+  | 0 => return none
+  | fuel + 1 => do
+  if !(← node) then return none
+  let e ← Lean.Meta.whnfCore e
+  let args := e.getAppArgs
+  match e.getAppFn with
+  | .const ``Pure.pure _ => if args.size == 4 then readTurn v args[3]! fuel else return none
+  | .const ``Bind.bind _ => if args.size == 6 then readTurn v (mkApp args[5]! args[4]!) fuel else return none
+  | .const ``ForInStep.yield _ =>
+    if args.size != 2 then return none
+    let some u ← readU v args[1]! | return none
+    return some (.yield u)
+  | .const ``ite _ =>
+    if args.size != 5 then return none
+    let some (c, a, b) ← readCnd args[1]! | return none
+    let some a ← readU v a | return none
+    let some b ← readU v b | return none
+    let some t ← readTurn v args[3]! fuel | return none
+    let some e ← readTurn v args[4]! fuel | return none
+    return some (.ite c a b t e)
+  | _ => return none
+
+/-- The loop of a definition from words to words and the term of its sum. -/
+def sumTerm? (src : Expr) : MetaM (Except NoFold (Loop × Exp)) := do
+  let .lam _ (.const ``UInt64 _) _ _ := src | return .error .shape
+  Lean.Meta.lambdaBoundedTelescope src 1 fun xs body => do
+    let #[n] := xs | return .error .shape
+    let isLoop (e : Expr) := !e.hasLooseBVars &&
+      (e.isAppOfArity ``Nat.fold 4 || e.isAppOfArity ``List.foldl 5 || (e.isAppOf ``ForIn.forIn && e.getAppNumArgs ≥ 4))
+    let mut body ← Lean.Meta.zetaReduce body
+    -- a definition that only calls another one of the source
+    for _ in [0:8] do
+      if (body.find? isLoop).isNone then
+        let some b ← Lean.Meta.unfoldDefinition? body | break
+        body ← Lean.Meta.zetaReduce b
+    let some loop := body.find? isLoop | return .error .shape
+    let args := loop.getAppArgs
+    let word := mkConst ``UInt64
+    Lean.Meta.withLocalDeclsDND #[(`i, mkConst ``Nat), (`acc, word)] fun vs => do
+      let #[i, acc] := vs | return .error .shape
+      let v : LoopVars := { n, i, acc }
+      let read : ReadM (Option Loop) := match loop.getAppFn with
+        | .const ``Nat.fold _ => do
+          Lean.Meta.withLocalDeclD `h (← Lean.Meta.mkLt i args[1]!) fun h => do
+            return (← readU v (mkApp3 args[2]! i h acc).headBeta).map .fold
+        | .const ``List.foldl _ => return (← readU v (mkApp (mkApp args[2]! acc) i).headBeta).map .range
+        | _ => return (← readTurn v (mkApp (mkApp args.back! i) acc).headBeta).map .forIn
+      let some l ← read.run' readLimit | return .error .shape
+      -- the source is this definition: checked by the kernel
+      if !(← sameByKernel src l.source) then return .error .shape
+      let some e := l.term? | return .error .join
+      return if (Plan.sum e).ok then .ok (l, e) else .error .shape
+
+/-- `sumTerm?` as a whole: the sequential form that production writes in place of the ingested declaration. -/
+def markSum (d : Decl) (l : Loop) : Option (Plan × Decl) := do
+  let e ← l.term?
+  if wordFn d && (Plan.sum e).ok then some (.sum e, { seqDecl d.name (.sum e) with recursive := true }) else none
+
+/-- What the compiled code of a loop may call: the operations of the syntax and those of the loops over bytes and numbers.
     None of them does anything but give its value. Definitional equality does not see the effect of a function such
     as `dbgTrace`, whose definition is its value and whose code prints, so the calls are looked at. -/
 def quiet (n : Name) : Bool :=
   let ws := [W.w8, .w32, .w64]
-  [``ByteArray.size, ``ByteArray.uget, ``Nat.decLt, ``USize.ofNat, ``USize.add, ``USize.decEq].contains n ||
+  [``ByteArray.size, ``ByteArray.uget, ``Nat.decLt, ``USize.ofNat, ``USize.add, ``USize.decEq,
+    ``UInt64.toNat, ``UInt64.decEq, ``UInt64.decLt, ``UInt64.decLe, ``UInt64.ofNat, ``Nat.add, ``Nat.sub, ``Nat.decEq,
+    ``List.range].contains n ||
     ws.any fun a => allOps.any (WOp.const a · == n) || ws.any (castName a · == n)
 
 /-- Declarations with this type are replaced: one borrowed object and the result's word. -/
