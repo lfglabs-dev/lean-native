@@ -3,8 +3,8 @@
 
 python3 -I test/tamper.py DIR      DIR as made by test/link.sh; CC can be set.
 OLD: an `image` built before the gaps were closed (22a67ea0); then every case made by `gap` must be accepted by it.
-Exit code 0: all programs accepted, all changed ones refused with the expected reason."""
-import os, shutil, struct, subprocess, sys, tempfile
+Exit code 0: all programs accepted, all changed ones refused with the expected reason, and no case in this file was left out."""
+import ast, os, shutil, struct, subprocess, sys, tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent.parent
 IMAGE, CC, OLD = HERE / '.lake/build/bin/image', os.environ.get('CC', 'clang'), os.environ.get('OLD')
 DIR, TMP = Path(sys.argv[1]).resolve(), Path(tempfile.mkdtemp())
 pool, jobs, done = ThreadPoolExecutor(os.cpu_count()), [], Counter()
+ran, absent = set(), []  # the lines of this file that made a case; what this machine cannot link
 get = lambda b, f, o: struct.unpack_from('<' + f, b, o)[0]
 
 
@@ -27,6 +28,10 @@ def check(data, name, code, callers, image=IMAGE):
 
 def expect(what, reason, data, *args):
     """reason None: must be accepted."""
+    frame = sys._getframe()
+    while frame:
+        ran.add(frame.f_lineno)
+        frame = frame.f_back
     def run():
         code, out = check(bytes(data), *args)
         good = code == 0 if reason is None else code == 1 and any(r in out for r in reason.split('|'))
@@ -162,12 +167,14 @@ def tamper(arch, prog, kind, name, every):
     if loads.index(text):
         v = get(b, 'Q', before + 16)
         go('segment grows', 'overlapping', ('Q', before + 40, addr + 1 - v))
-        if tv % align and tv // align == addr // align:
-            go('segment on the same page', 'on the pages', ('Q', before + 40, tv - v))
+        # the first bytes of the text segment go away, and the segment before it ends on that page
+        if tv // align == addr // align and addr >= tv + 32:
+            go('segment on the same page', 'on the pages|on one page', ('Q', text + 8, get(b, 'Q', text + 8) + 16), ('Q', text + 16, tv + 16),
+               ('Q', text + 32, get(b, 'Q', text + 32) - 16), ('Q', text + 40, get(b, 'Q', text + 40) - 16), ('Q', before + 40, tv + 8 - v))
     for p in e.ph:
         kind_ = get(b, 'I', p)
         if kind_ in (4, 6, 7, 0x6474e550, 0x6474e553):
-            go('program header', 'another program header' + ('|PT_PHDR is not' if kind_ == 6 else ''), ('Q', p + 16, addr), ('Q', p + 32, 1), ('Q', p + 40, 1))
+            go('program header', 'another program header' + ('|PT_PHDR is not' if kind_ == 6 else ''), ('Q', p + 8, e.offset(addr)[0]), ('Q', p + 16, addr), ('Q', p + 32, 1), ('Q', p + 40, 1))
         if kind_ == 0x6474e552:
             for at, n in ((addr, 1), (page, 1), (addr - 1, 2)):
                 go('RELRO', 'RELRO', ('Q', p + 16, at), ('Q', p + 32, 0), ('Q', p + 40, n))
@@ -193,8 +200,6 @@ def tamper(arch, prog, kind, name, every):
         if t in (3, 21, 25, 0x6ffffffb):
             for bad in (17, 22, 34, 0x6000000f, 0x7fffffff):
                 go('dynamic tag', 'unknown dynamic tag', ('Q', o, bad))
-        if t == 30:
-            go('DF_TEXTREL', 'DF_TEXTREL', ('Q', o + 8, v | 4))
         if t in (7, 23, 36):
             go('relocation table moved', 'no segment, or in two|relocation', ('Q', o + 8, 2 ** 40))
     # calls
@@ -305,11 +310,11 @@ def caller(arch, what, file, obj, user, forms=False):
             gap(f'{arch} {what} {user}: unknown relocation in the object', 'is unknown', b, 'sum_u64', args[1], [fake])
 
 
-def loader(arch, prog, kind):
+def loader(arch, prog, file, user):
     """Files that Linux or the dynamic linker would load in another way than the checker believed."""
     d = DIR / arch
-    args = 'sum_u64', d / 'sum_u64.bin', [d / f'user-{kind}.o']
-    e = Elf((d / prog).read_bytes())
+    args = 'sum_u64', d / 'sum_u64.bin', [user]
+    e = Elf(file.read_bytes())
     b, loads = e.b, e.segments(1)
     go = lambda what, reason, *edits: gap(f'{arch} {prog}: {what}', reason, e.put(*edits), *args)
     q = lambda p, i: get(b, 'Q', p + 8 * i)  # 1 offset, 2 address, 4 size in the file, 5 in memory, 6 alignment
@@ -352,6 +357,26 @@ def loader(arch, prog, kind):
         if get(b, 'I', p) in (4, 7, 0x6474e550, 0x6474e553):
             go('program header on the kernel, empty in memory', 'impossible sizes', ('Q', p + 16, kernel), ('Q', p + 32, 20), ('Q', p + 40, 0))
             go('program header behind the address space', 'impossible sizes', ('Q', p + 16, 2 ** 64 - 8))
+    for p in e.ph:
+        if get(b, 'I', p) in (4, 7, 0x6474e550, 0x6474e553) and q(p, 4):
+            go(f'program header {get(b, "I", p):#x} with another place in the file', 'another place in the file', ('Q', p + 8, q(p, 1) + 8))
+    for o, t, v in e.tags():
+        if t == 30:
+            expect(f'{arch} {prog}: DF_TEXTREL', 'DF_TEXTREL', e.put(('Q', o + 8, v | 4)), *args)
+        if t in (1, 14, 15, 29):
+            go(f'name of tag {t} outside the names', 'a name outside', ('Q', o + 8, 2 ** 40))
+            # only this tag is left, and nothing says where the names are
+            first = q(e.segments(2)[0], 1)
+            go(f'tag {t} without a table of names', 'no unique section with the dynamic symbols', ('Q', first, t), ('Q', first + 8, 2 ** 40),
+               ('Q', first + 16, 0), ('Q', first + 24, 0), ('I', e.section('.dynsym')[0] + 4, 1))
+    for p in e.segments(7):
+        for n in 0, 3, 2 ** 17, 2 ** 63, 2 ** 64 - 1:
+            go('alignment of PT_TLS', 'impossible sizes', ('Q', p + 48, n))
+    # without the tag for the size of an entry, musl reads DT_JMPREL with 16 bytes for each
+    tags = {t: (o, v) for o, t, v in e.tags()}
+    for name, entry, size in ('DT_RELAENT', 9, 8), ('DT_PLTREL', 20, 2), ('DT_RELRENT', 37, 35):
+        if tags.get(size, (0, 0))[1]:
+            go(f'{name} missing', 'a relocation table without', ('Q', tags[entry][0], 16), ('Q', tags[entry][0] + 8, 0))
     for p in e.segments(2):
         go('dynamic section larger in memory', 'impossible sizes', ('Q', p + 40, q(p, 5) + 16))
         go('PT_DYNAMIC missing', 'no PT_DYNAMIC' if get(b, 'H', 16) == 3 else '_DYNAMIC is not', ('I', p, 0))
@@ -373,6 +398,8 @@ def loader(arch, prog, kind):
     link, first = get(b, 'I', s + 40), e.sh[0]
     for t in 1, 7, 14, 0x6fffffff, 0:
         go('.dynsym with another type', 'no unique section with the dynamic symbols', ('I', s + 4, t))
+    expect(f'{arch} {prog}: two sections with dynamic symbols', 'no unique section with the dynamic symbols|unknown symbol table',
+           e.put(('I', e.section('.text')[0] + 4, 11)), *args)
     go('.dynsym at another address', 'DT_SYMTAB', ('Q', s + 16, get(b, 'Q', s + 16) + 24))
     go('.dynsym at another place', 'DT_SYMTAB', ('Q', s + 24, o + 24), ('Q', s + 32, n - 24))
     go('.dynsym not in memory', 'DT_SYMTAB', ('Q', s + 8, 0))
@@ -421,6 +448,7 @@ def static_pie():
     for ld, z in ('lld', 'separate-loadable-segments'), ('bfd', 'separate-code'):
         if subprocess.run([CC, '-static-pie', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', out], capture_output=True).returncode:
             print(f'no static PIE with libc for {ld}: not tested')
+            absent.append('static_pie')
             continue
         args = 'sum_u64', d / 'sum_u64.bin', [d / 'user-pie.o']
         e = Elf(out.read_bytes())
@@ -434,11 +462,24 @@ def static_pie():
         at = get(e.b, 'Q', p + 16) + end - get(e.b, 'Q', p + 8)
         expect(f'x86_64 {ld} static PIE: empty PT_DYNAMIC', '_DYNAMIC is not',
                e.put(('Q', p + 8, end), ('Q', p + 16, at), ('Q', p + 24, at), ('Q', p + 32, 16), ('Q', p + 40, 16)), *args)
+        # the same without a section that says that there are dynamic symbols: only the rule about _DYNAMIC is left
+        t = e.section('.dynsym')
+        if t:
+            hide = 'I', t[0] + 4, 1
+            go('PT_DYNAMIC missing, .dynsym hidden', 'no PT_DYNAMIC', ('I', p, 0), hide)
+            go('empty PT_DYNAMIC, .dynsym hidden', '_DYNAMIC is not', ('Q', p + 8, end), ('Q', p + 16, at), ('Q', p + 24, at),
+               ('Q', p + 32, 16), ('Q', p + 40, 16), hide)
+        # the start code takes __ehdr_start for the load address, but at a fixed address Linux adds nothing
+        fixed = TMP / 'static-pie-fixed'
+        subprocess.run([CC, '-static-pie', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', fixed,
+                        '-Wl,--image-base=0x400000' if ld == 'lld' else '-Wl,-Ttext-segment=0x400000'], check=True, capture_output=True)
+        gap(f'x86_64 {ld} static PIE: at a fixed address', 'PT_DYNAMIC in a static program', Elf(fixed.read_bytes()).put(('H', 16, 2)), *args)
         h = e.symbol('__ehdr_start')
         if h:
             go('__ehdr_start elsewhere', '__ehdr_start is not', ('Q', h + 8, 4096))
         else:
             print(f'{ld}: no __ehdr_start in a static PIE: not tested')
+            absent.append('static_pie')
 
 
 def start_table():
@@ -448,6 +489,7 @@ def start_table():
     for ld, z in ('lld', 'separate-loadable-segments'), ('bfd', 'separate-code'):
         if subprocess.run([CC, '-static', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', out], capture_output=True).returncode:
             print(f'no static libc for {ld}: not tested')
+            absent.append('start_table')
             continue
         args = 'sum_u64', d / 'sum_u64.bin', [d / 'user-exec.o']
         e = Elf(out.read_bytes())
@@ -508,7 +550,7 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
         if (d / prog).exists():
             for name in 'sum_u64', second:
                 tamper(arch, prog, prog[-4:].strip('-'), name, name == 'sum_u64' and prog == 'pie')
-            loader(arch, prog, prog[-4:].strip('-'))
+            loader(arch, prog, d / prog, d / f'user-{prog[-4:].strip("-")}.o')
     user, kernels = d / 'user-pie.o', d / 'kernels.o'
     e = Elf(kernels.read_bytes())
     visible, weak = TMP / f'visible-{arch}.o', TMP / f'weak-{arch}.o'
@@ -558,12 +600,23 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
     caller(arch, 'tail call', out, tail, 'total')
     for prog in 'exec', 'pie':
         caller(arch, prog, d / prog, d / f'user-{prog}.o', 'total')
+    # a variable and another call, and nothing that a linker rewrites: here each bit of an address must be free
+    plain = compiled(arch, CALL + '''static int near = 5; __attribute__((noinline)) static int f(int x) { return x * 3; }
+unsigned long total(const void *p, unsigned long n) { near += f(near); return sum_u64(p, n) + near; }\n''' + REST)
+    out = linked(arch, 'a variable and another call', None, plain, pie + ['-Wl,--no-relax'], kernels)
+    caller(arch, 'a variable and another call', out, plain, 'total')
     # variables, other calls, and what the linkers rewrite: the table of addresses, weak functions, thread-local variables
     many = compiled(arch, CALL + REST + MANY)
     for ld in LINKERS[arch]:
         for how in '-static-pie', '-pie', '-no-pie':
             out = linked(arch, f'rewritten instructions, {ld} {how}', None, many, [how], kernels, ld=ld)
             caller(arch, f'{ld} {how}', out, many, 'total', True)
+    # thread-local variables, packed relocations, a name of its own and a run path, of the new and the old kind
+    full = compiled(arch, CALL + REST + MANY + 'void *table[] = {' + '&far,' * 80 + '};')
+    for tags in 'enable', 'disable':
+        what = f'all tags, {tags}-new-dtags'
+        out = linked(arch, what, None, full, ['-pie', '-Wl,-z,pack-relative-relocs', '-Wl,-soname=libname.so', '-Wl,-rpath=/opt/lib', '-Wl,-z,now', f'-Wl,--{tags}-new-dtags'], kernels)
+        loader(arch, what, out, full)
     static = compiled(arch, CALL + '__attribute__((noinline)) static unsigned long f(const void *p) { return sum_u64(p, 1) + 1; }\n'
                       'unsigned long total(const void *p) { return f(p) + f(p + 8); }\n' + REST)
     linked(arch, 'call in a static function', None, static, pie, kernels)
@@ -581,5 +634,22 @@ for j in jobs:
             print('WRONG', what, '|', out)
 for (what, out), n in sorted(done.items()):
     print(f'{n:7} {what}: {out}')
+# no case may be left out in silence: each call that makes one was reached, and so was each kind in the loops over tags and headers
+for f in ast.parse(Path(__file__).read_text()).body:
+    for c in ast.walk(f):
+        if isinstance(c, ast.Call) and getattr(c.func, 'id', '') in ('go', 'gap', 'expect', 'linked') and c.lineno not in ran:
+            if getattr(f, 'name', '') not in absent:
+                bad += 1
+                print(f'NEVER RUN: the case in line {c.lineno}')
+for arch in 'aarch64', 'x86_64':
+    names = {j.result()[0].split(': ')[1] for j in jobs if j.result()[0].startswith(arch)}
+    for what in [f'{t} missing' for t in ('DT_RELAENT', 'DT_RELRENT')] + ['DF_TEXTREL', 'program header 0x7 with another place in the file'] + \
+            [f'{a} {t} {b}' for t in (14, 15, 29) for a, b in (('name of tag', 'outside the names'), ('tag', 'without a table of names'))]:
+        if what not in names:
+            bad += 1
+            print(f'NEVER RUN: {arch}, {what}')
+if not any('DT_PLTREL missing' in j.result()[0] for j in jobs):
+    bad += 1
+    print('NEVER RUN: DT_PLTREL missing')
 print(f'{len(jobs)} checks, {bad} wrong answers')
 sys.exit(bad != 0)
