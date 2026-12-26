@@ -17,6 +17,7 @@ import LeanNative.Backend.LLVMLower
 import LeanNative.Driver.BackendMode
 import LeanNative.Driver.ArtifactCache
 import LeanNative.Driver.OptFacts
+import LeanNative.Driver.ClangRemarks
 import LeanNative.Dataflow.Extract
 import LeanNative.Dataflow.Lower
 
@@ -1039,21 +1040,23 @@ an empty C file. With the module itself as the input clang marks every function 
 that runs threads in step: it knows no language options for LLVM text. That is not true of the Lean runtime, and LLVM then
 does not thread a known test past a call. Of the runtime only what the module uses is linked, with internal linkage. -/
 def compileWithRuntime (clangBin optFlag : String) (ltoFlags : Array String) (workDir : System.FilePath)
-    (ll rtBc out : String) : IO Unit := do
+    (ll rtBc out : String) (explain : Array String → IO Unit := fun _ => pure ()) : IO Unit := do
   let bc := (workDir / "lnir.bc").toString
   -- bitcode records the name of its source, so with LTO it must not be in the temporary directory
   let empty := if ltoFlags.isEmpty then (workDir / "empty.c").toString else "/dev/null"
   if ltoFlags.isEmpty then IO.FS.writeFile empty ""
   let _ ← runCheckedCmd clangBin #["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes", "-x", "ir", ll, "-o", bc]
-  let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-Xclang", "-mlink-bitcode-file", "-Xclang", bc,
-    "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-x", "c", empty, "-o", out] ++ ltoFlags)
+  let args := #["-c", optFlag, "-Xclang", "-mlink-bitcode-file", "-Xclang", bc,
+    "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-x", "c", empty, "-o", out] ++ ltoFlags
+  let _ ← runCheckedCmd clangBin args
+  explain args
 
 /-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
     (preEmittedLLVM? : Option String := none)
-    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) :
+    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) (remarksOut : String := "") :
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
@@ -1073,6 +1076,12 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
   -- With `--lto=thin` and `fatLto`, `stock.o` is optimized together with `lnir.o`, so small functions are inlined
   -- between stock C and native code. Otherwise only `lnir.o` is bitcode.
   let fatLto ← if ltoMode == "thin" then canFatLto arch else pure false
+  -- `--clang-remarks`: called where the machine code of the program is made, that is by the compiler or by the link
+  let remarks ← IO.mkRef ([] : List ClangRemarks.Remark)
+  let explain (run : Array String → IO Unit) (args : Array String) (link : Bool := false) : IO Unit := do
+    unless remarksOut.isEmpty do
+      let more ← ClangRemarks.collect run args link
+      remarks.modify (· ++ more)
   let nonce ← IO.monoNanosNow
   let tmpBase := (← IO.getEnv "TMPDIR").getD "/tmp"
   let workDir := System.FilePath.mk s!"{tmpBase}/lean-native-build-{nonce}"
@@ -1142,8 +1151,10 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       -- bitcode records the name of its source: from stdin it is the same in every build
       let (stockSrc, stdin?) ← if fatLto then pure (#["-x", "c", "-"], some (← IO.FS.readFile stockCPath))
         else pure (#[stockCPath], none)
-      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ (if fatLto then fatLtoFlags else #[]) ++ cFlags ++
-        stockSrc ++ #["-o", stockObj]) stdin?
+      let stockArgs := #["-c", optFlag] ++ (if fatLto then fatLtoFlags else #[]) ++ cFlags ++ stockSrc ++ #["-o", stockObj]
+      let compile (args : Array String) : IO Unit := discard <| runCheckedCmd clangBin args stdin?
+      compile stockArgs
+      unless fatLto do explain compile stockArgs
       if !stockHasMain then
         let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
@@ -1162,10 +1173,11 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       let rtArt ← resolveRuntimeArtifact ltoMode
       -- compiles `obj`; the result is what else the linker needs
       let compileLnir (flags : Array String) (obj : String) : IO (Array String) := do
+        let explain (args : Array String) : IO Unit := if ltoMode == "off" then explain (discard <| runCheckedCmd clangBin ·) args else pure ()
         match rtArt with
         | .prebuiltBitcode bcPath =>
           let prebuiltOk ← try
-            compileWithRuntime clangBin optFlag flags workDir llOutPath bcPath.toString obj
+            compileWithRuntime clangBin optFlag flags workDir llOutPath bcPath.toString obj explain
             pure true
           catch e =>
             let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
@@ -1173,20 +1185,22 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
             | some rtSrc =>
               let rtBc := (workDir / "lean_native_rt.bc").toString
               let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-              compileWithRuntime clangBin optFlag flags workDir llOutPath rtBc obj
+              compileWithRuntime clangBin optFlag flags workDir llOutPath rtBc obj explain
               pure true
             | none => throw e
           if !prebuiltOk then
             throw <| IO.userError "[lean-native] bitcode runtime link failed"
         | .prebuiltObject objPath =>
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath, "-o", obj] ++ flags)
+          let args := #["-c", optFlag, "-x", "ir", llOutPath, "-o", obj] ++ flags
+          let _ ← runCheckedCmd clangBin args
+          explain args
           return #[objPath.toString]
         | .cSource rtSrc =>
           -- Link the runtime as bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
           -- shims are inlined, and `lnir.o` defines them, so no separate `lean_native_rt.o` is linked.
           let rtBc := (workDir / "lean_native_rt.bc").toString
           let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-          compileWithRuntime clangBin optFlag flags workDir llOutPath rtBc obj
+          compileWithRuntime clangBin optFlag flags workDir llOutPath rtBc obj explain
         return #[]
       let rtExtraLinkObjs ← compileLnir ltoFlags lnirObj
       -- Symbols are read from machine code. An object that is only bitcode is checked through a second compile.
@@ -1223,8 +1237,13 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
 
     seeLinkInputs linkInputs
     let fatFlags := if fatLto then #["-Wl,--fat-lto-objects"] else #[]
-    linkWithLeanRuntime sysroot clangBin arch receipt.staticRuntime
-      (#[optFlag] ++ ltoFlags ++ fatFlags ++ linkInputs ++ #["-o", outBin])
+    let link := linkWithLeanRuntime sysroot clangBin arch receipt.staticRuntime
+    let linkArgs := #[optFlag] ++ ltoFlags ++ fatFlags ++ linkInputs ++ #["-o", outBin]
+    link linkArgs
+    if ltoMode == "thin" then explain link linkArgs (link := true)
+    unless remarksOut.isEmpty do
+      ClangRemarks.write remarksOut receipt.moduleName ltoMode
+        (overriddenNames ++ (stockC.splitOn "\n").filterMap extractExportedDefSym?) (← remarks.get)
     return (nativeMod, llOutPath, receipt)
   finally
     match ← IO.getEnv "LEAN_NATIVE_KEEP_WORK_DIR" with | some d => try IO.FS.rename workDir d catch _ => pure () | none => try IO.FS.removeDirAll workDir catch _ => pure ()

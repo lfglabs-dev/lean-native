@@ -16,7 +16,7 @@ open LeanNative.Transform.Decision
 def flag := "--opt-facts"
 
 /-- The file named by the flag, `""` without the flag. A flag without a file is an error. -/
-def outputOf (args : List String) : Except String String :=
+def outputOf (args : List String) (flag : String := flag) : Except String String :=
   let rec values : List String → List String
     | [] => []
     | tok :: rest =>

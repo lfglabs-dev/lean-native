@@ -30,7 +30,7 @@ def positionalInput? (args : List String) : Option String :=
     | "--arch" :: _ :: rest | "--lto" :: _ :: rest | "--opt" :: _ :: rest | "--program" :: _ :: rest
     | "--module" :: _ :: rest | "--out-dir" :: _ :: rest | "--runs" :: _ :: rest
     | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest
-    | "--opt-facts" :: _ :: rest =>
+    | "--opt-facts" :: _ :: rest | "--clang-remarks" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
     | tok :: rest =>
@@ -352,6 +352,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let arch := TargetArch.hostDefault
   let exe := match stage with | some (dir, _) => (dir / "exe").toString | none => outBin
   let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode (compiled.map (·.1))
+    (remarksOut := ← IO.ofExcept (OptFacts.outputOf rest ClangRemarks.flag))
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch (← policyLtoMode mode ltoMode arch) optFlag
     (rest.contains "--enable-dataflow")
@@ -400,7 +401,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--no-kernel] [--opt-facts <json>]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--no-kernel] [--opt-facts <json>] [--clang-remarks <json>]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>] [--opt-facts <json>]"
@@ -506,6 +507,8 @@ def runMain (args : List String) : IO UInt32 := do
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
       let factsOut ← IO.ofExcept (OptFacts.outputOf rest)
+      if !(← IO.ofExcept (OptFacts.outputOf rest ClangRemarks.flag)).isEmpty && rest.any (·.startsWith Par.flagName) then
+        throw <| IO.userError s!"[lean-native] {ClangRemarks.flag} and {Par.flagName} do not go together"
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
