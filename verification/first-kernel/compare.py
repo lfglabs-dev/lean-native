@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Every given program built with and without the kernel route: same output, and which functions were replaced.
 Usage: compare.py <result.json> <workdir> <jobs> <file or directory>...
-A directory stands for its `.lean` files with a `def main` at the start of a line. A program runs with the `TEST_ARGS` and
-the standard input of its `.init.sh`, if there is one (test suite of Lean). It is not part of CI."""
+The work directory must not exist yet. A directory in the list stands for its `.lean` files with a `def main` at the start of a
+line. A program runs with the `TEST_ARGS` and the standard input of its `.init.sh`, if there is one (test suite of Lean).
+It is not part of CI."""
 import collections, concurrent.futures, hashlib, json, os, re, resource, shutil, subprocess, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -63,7 +64,7 @@ def one(job):
     shutil.rmtree(d / "cache", ignore_errors=True)
     return row
 
-shutil.rmtree(WORK, ignore_errors=True); WORK.mkdir(parents=True)
+WORK.mkdir(parents=True)  # an error if it exists: nothing that was there before is removed
 todo = [f for a in sys.argv[4:] for f in programs(a)]
 with concurrent.futures.ThreadPoolExecutor(JOBS) as pool: rows = list(pool.map(one, enumerate(todo)))
 RESULT.write_text(json.dumps(rows, indent=1))
