@@ -1,6 +1,6 @@
 /* cpu LEAF0_EAX LEAF1_ECX LEAF1_EDX LEAF7_EBX XCR0 OFFSET PROGRAM ARGS...: runs PROGRAM, unchanged, with other answers from CPUID and XGETBV
-   in the function whose first byte is OFFSET bytes after the ELF entry point, and only there. Prints the RAX that this function returns
-   to stderr. Numbers are hexadecimal. With "OFFSET SIZE" of an image in the variable CPU_IMAGE it also steps through each call of the image
+   in the function whose first byte is OFFSET bytes after the ELF entry point, and only there. Prints the RAX of each call of this function
+   to stderr, one in a line. Numbers are hexadecimal. With "OFFSET SIZE" of an image in the variable CPU_IMAGE it also steps through each call of the image
 and prints how many calls and instructions there were, and how many of the instructions begin with 0x62, as all of AVX-512 except its
 mask instructions do in 64-bit code. */
 #include <elf.h>
@@ -57,18 +57,20 @@ int main(int argc, char **argv) {
   unsigned long at = entry_of(p) + v[5];
   long old = ptrace(PTRACE_PEEKTEXT, p, at, 0);
   if (ptrace(PTRACE_POKETEXT, p, at, (old & ~0xffL) | 0xcc)) die("poke");
-  /* the word is made by the first call of a wrapper, in any thread */
   int s;
   ptrace(PTRACE_SETOPTIONS, p, 0, PTRACE_O_TRACECLONE);
   pid_t t = next_trap(p, p, &s);
   if (!t) { fprintf(stderr, "cpu: the function was not reached\n"); return 125; }
-  ptrace(PTRACE_POKETEXT, t, at, old);
   struct user_regs_struct r;
+  /* any thread may call the function, and two may do so at the same time */
+answer:
+  ptrace(PTRACE_POKETEXT, t, at, old);
   ptrace(PTRACE_GETREGS, t, 0, &r);
   if (r.rip != at + 1) { fprintf(stderr, "cpu: stopped elsewhere\n"); return 125; }
   r.rip = at;
   ptrace(PTRACE_SETREGS, t, 0, &r);
   unsigned long rsp = r.rsp;
+  int armed = 0;
   while (r.rsp <= rsp) {
     unsigned long w = ptrace(PTRACE_PEEKTEXT, t, r.rip, 0);
     if ((w & 0xffff) == 0xa20f) {
@@ -89,6 +91,7 @@ int main(int argc, char **argv) {
       stopped(t);
       ptrace(PTRACE_GETREGS, t, 0, &r);
     }
+    if (!armed++) ptrace(PTRACE_POKETEXT, t, at, (old & ~0xffL) | 0xcc);
   }
   fprintf(stderr, "%llx\n", r.rax);
   unsigned long image, size, calls = 0, steps = 0, evex = 0;
@@ -116,6 +119,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "calls %lu instructions %lu avx512 %lu\n", calls, steps, evex);
     return WIFEXITED(s) ? WEXITSTATUS(s) : 128 + WTERMSIG(s);
   }
-  if (next_trap(p, t, &s)) { fprintf(stderr, "cpu: a second call\n"); return 125; }
+  if ((t = next_trap(p, t, &s))) goto answer;
   return WIFEXITED(s) ? WEXITSTATUS(s) : 128 + WTERMSIG(s);
 }
