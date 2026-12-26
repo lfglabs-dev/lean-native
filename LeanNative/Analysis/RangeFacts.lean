@@ -21,13 +21,33 @@ def Cmp.eval : Cmp → Nat → Nat → Bool
   | .le, a, b => decide (a ≤ b)
   | .eq, a, b => decide (a = b)
 
+/-- What is known of the order of two numbers: the outcomes that are still possible. A test is the set of
+    outcomes on which it answers yes, so one rule covers every test and its negation. -/
+structure Rel where
+  lt : Bool
+  eq : Bool
+  gt : Bool
+  deriving Repr, DecidableEq, Inhabited
+
+def Rel.eval (r : Rel) (a b : Nat) : Bool := if a < b then r.lt else if a = b then r.eq else r.gt
+
+def Rel.not (r : Rel) : Rel := ⟨!r.lt, !r.eq, !r.gt⟩
+def Rel.inter (r s : Rel) : Rel := ⟨r.lt && s.lt, r.eq && s.eq, r.gt && s.gt⟩
+def Rel.none (r : Rel) : Bool := !r.lt && !r.eq && !r.gt
+
+def Cmp.rel : Cmp → Rel
+  | .lt => ⟨true, false, false⟩
+  | .le => ⟨true, true, false⟩
+  | .eq => ⟨false, true, false⟩
+
 /-- `nat x`: an immediate `Nat` below `2^63` whose word is also held by the shadow variable of `x`.
-    `rng x lo hi`: `lo ≤ x ≤ hi`. `le x y k`: `x + k ≤ y`. `cmp b op x y`: `b` is the outcome of `op x y`. -/
+    `rng x lo hi`: `lo ≤ x ≤ hi`. `le x y k`: `x + k ≤ y`. `cmp b r x y`: `b` is not 0 exactly when the
+    order of `x` and `y` is in `r`. -/
 inductive Fact where
   | nat (x : VarId)
   | rng (x : VarId) (lo hi : Nat)
   | le  (x y : VarId) (k : Nat)
-  | cmp (b : VarId) (op : Cmp) (x y : VarId)
+  | cmp (b : VarId) (r : Rel) (x y : VarId)
   deriving Repr, DecidableEq, Inhabited
 
 def Fact.uses (z : VarId) : Fact → Bool
@@ -82,13 +102,16 @@ def atLeast (k : Nat) : Option Nat → Bool
   | some g => decide (k ≤ g)
   | none => false
 
-def decided (Γ : Facts) (op : Cmp) (x y : VarId) : Option Bool :=
-  match op with
-  | .lt => if atLeast 1 (gap Γ x y) then some true else if atLeast 0 (gap Γ y x) then some false else none
-  | .le => if atLeast 0 (gap Γ x y) then some true else if atLeast 1 (gap Γ y x) then some false else none
-  | .eq =>
-    if atLeast 1 (gap Γ x y) || atLeast 1 (gap Γ y x) then some false
-    else if atLeast 0 (gap Γ x y) && atLeast 0 (gap Γ y x) then some true else none
+/-- The outcomes that the recorded distances leave open. -/
+def known (Γ : Facts) (x y : VarId) : Rel :=
+  let up := gap Γ x y
+  let down := gap Γ y x
+  ⟨!atLeast 0 down, !(atLeast 1 up || atLeast 1 down), !atLeast 0 up⟩
+
+/-- Yes if every open outcome is in the set, no if none is. -/
+def decided (Γ : Facts) (r : Rel) (x y : VarId) : Option Bool :=
+  let k := known Γ x y
+  if (k.inter r.not).none then some true else if (k.inter r).none then some false else none
 
 /-- `x + k ≤ y`, with the ranges it narrows. -/
 def close (Γ : Facts) (x y : VarId) (k : Nat) : Facts :=
@@ -96,24 +119,19 @@ def close (Γ : Facts) (x y : VarId) (k : Nat) : Facts :=
     | some (lx, hx), some (ly, hy) => [.rng x lx (min hx (hy - k)), .rng y (max ly (lx + k)) hy]
     | _, _ => []
 
-/-- What the outcome `t` of `op x y` says. -/
-def learn (Γ : Facts) (op : Cmp) (x y : VarId) (t : Bool) : Facts :=
-  match op, t with
-  | .lt, true => close Γ x y 1
-  | .lt, false => close Γ y x 0
-  | .le, true => close Γ x y 0
-  | .le, false => close Γ y x 1
-  | .eq, true => close Γ x y 0 ++ close Γ y x 0
-  | .eq, false =>
-    if atLeast 0 (apart Γ y x) then close Γ y x 1 else if atLeast 0 (apart Γ x y) then close Γ x y 1 else []
+/-- What it says that the order of `x` and `y` is in `r`. -/
+def learn (Γ : Facts) (r : Rel) (x y : VarId) : Facts :=
+  let r := r.inter (known Γ x y)
+  let strict := if r.eq then 0 else 1
+  (if r.gt then [] else close Γ x y strict) ++ if r.lt then [] else close Γ y x strict
 
 /-- Facts of the branch taken when `b` equals the literal `l`; `all` is the whole context. -/
 def refine (all : Facts) (b : VarId) (l : Lit) : Facts → Facts
   | [] => []
-  | .cmp c op x y :: Γ =>
+  | .cmp c r x y :: Γ =>
     if c = b then
       match l with
-      | .word s w => learn all op x y (decide ((s.clamp w).toNat ≠ 0)) ++ refine all b l Γ
+      | .word s w => learn all (if (s.clamp w).toNat = 0 then r.not else r) x y ++ refine all b l Γ
       | _ => refine all b l Γ
     else refine all b l Γ
   | _ :: Γ => refine all b l Γ

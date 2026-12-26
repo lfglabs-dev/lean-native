@@ -450,8 +450,9 @@ theorem callRule_shim {f : String} {args : List VarId} {st : Step} (hr : callRul
 
 theorem cmp_fact {op : Cmp} {n m : Nat} {s : ScalarTy} (had : a ≠ d) (hbd : b ≠ d) (ea : at? e a = some n)
     (eb : at? e b = some m) (o' : VarEnv) :
-    All M (e.bind d (bit s (op.eval n m))) o' [.cmp d op a b] := by
+    All M (e.bind d (bit s (op.eval n m))) o' [.cmp d op.rel a b] := by
   refine all_cons.mpr ⟨⟨_, _, _, at?_new (num_bit s _), at?_old had ea, at?_old hbd eb, ?_⟩, all_nil⟩
+  rw [rel_eval]
   cases op.eval n m <;> rfl
 
 theorem bit_lit (s : ScalarTy) (c : Bool) : evalLit (.word s (if c then 1 else 0)) = bit s c := by
@@ -486,7 +487,7 @@ theorem callRule_ok (S : Shims t) (i : Inv M Γ e o) {f : String} {args : List V
       have hq : Qmid (bit .i8 (op.eval n m)) h := S.spec.cmp op n m hn hm h _ hx
       split at hr' <;> cases hr'
       · rename_i t' hdec
-        have := decided_sound i.facts ea eb hdec
+        have := (rel_eval _ _ _).symm.trans (decided_sound i.facts ea eb hdec)
         refine .letLit ?_
         rw [← this, bit_lit]
         exact hk _ _ hq _ (i.same hd (cmp_fact had hbd ea eb))
@@ -603,9 +604,9 @@ theorem opRule_ok (i : Inv M Γ e o) {op : PrimOp} {args : List VarId} {vs : Lis
     exact ⟨u, rfl, hu, by simpa using hb⟩
   have cmp : ∀ {p : Cmp} {s : ScalarTy} {a b : VarId}, op = cmpOp p s → args = [a, b] →
       (if a == d || b == d then (Code.letOp d ty op args, []) else
-        match decided Γ p a b with
-        | some t => (Code.letLit d ty (.word .i1 (if t then 1 else 0)), [Fact.cmp d p a b])
-        | none => (Code.letOp d ty op args, [.cmp d p a b])) = (c, fs) → OmniEval t o ks h (c k) Q := by
+        match decided Γ p.rel a b with
+        | some t => (Code.letLit d ty (.word .i1 (if t then 1 else 0)), [Fact.cmp d p.rel a b])
+        | none => (Code.letOp d ty op args, [.cmp d p.rel a b])) = (c, fs) → OmniEval t o ks h (c k) Q := by
     intro p s a b hop hargs hr
     split at hr
     · exact same hr fun _ => all_nil
@@ -618,7 +619,7 @@ theorem opRule_ok (i : Inv M Γ e o) {op : PrimOp} {args : List VarId} {vs : Lis
       split at hr
       · rename_i t' hdec
         cases hr
-        have := decided_sound i.facts ea eb hdec
+        have := (rel_eval _ _ _).symm.trans (decided_sound i.facts ea eb hdec)
         refine .letLit ?_
         rw [← this, bit_lit, ← h3]
         exact hk _ (i.same hd (h3 ▸ cmp_fact hne.1 hne.2 ea eb))

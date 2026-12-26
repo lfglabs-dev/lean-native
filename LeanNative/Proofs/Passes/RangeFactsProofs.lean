@@ -25,8 +25,8 @@ def Holds (M : Nat) (e o : VarEnv) : Fact → Prop
   | .nat x => x < M ∧ ∃ n, n < 2 ^ 63 ∧ e.lookup? x = some (.imm n) ∧ o.lookup? (M + x) = some (word64 n)
   | .rng x lo hi => ∃ n, at? e x = some n ∧ lo ≤ n ∧ n ≤ hi
   | .le x y k => ∃ a b, at? e x = some a ∧ at? e y = some b ∧ a + k ≤ b
-  | .cmp c op x y => ∃ p a b, at? e c = some p ∧ at? e x = some a ∧ at? e y = some b ∧
-      decide (p ≠ 0) = op.eval a b
+  | .cmp c r x y => ∃ p a b, at? e c = some p ∧ at? e x = some a ∧ at? e y = some b ∧
+      decide (p ≠ 0) = r.eval a b
 
 def All (M : Nat) (e o : VarEnv) (Γ : Facts) : Prop := ∀ f ∈ Γ, Holds M e o f
 
@@ -137,25 +137,47 @@ theorem Gap.le {a b : Nat} (g : Gap e x y k) (ha : at? e x = some a) (hb : at? e
   obtain ⟨a', b', ha', hb', h⟩ := g
   rw [ha] at ha'; rw [hb] at hb'; cases ha'; cases hb'; exact h
 
-theorem decided_sound (H : All M e o Γ) {op : Cmp} {t : Bool} {a b : Nat}
-    (ha : at? e x = some a) (hb : at? e y = some b) (h : decided Γ op x y = some t) : op.eval a b = t := by
-  have gxy := fun k (h : atLeast k (gap Γ x y) = true) => (atLeast_sound (gap_sound H) h).le ha hb
-  have gyx := fun k (h : atLeast k (gap Γ y x) = true) => (atLeast_sound (gap_sound H) h).le hb ha
-  cases op <;> simp only [decided] at h <;> split at h
-  · cases h; have := gxy _ ‹_›; simp only [Cmp.eval, decide_eq_true_eq]; omega
-  · split at h <;> cases h; have := gyx _ ‹_›; simp only [Cmp.eval, decide_eq_false_iff_not]; omega
-  · cases h; have := gxy _ ‹_›; simp only [Cmp.eval, decide_eq_true_eq]; omega
-  · split at h <;> cases h; have := gyx _ ‹_›; simp only [Cmp.eval, decide_eq_false_iff_not]; omega
+theorem rel_eval (op : Cmp) (a b : Nat) : op.rel.eval a b = op.eval a b := by
+  cases op <;> simp only [Cmp.rel, Rel.eval, Cmp.eval] <;> split <;> simp <;> omega
+
+theorem eval_not (r : Rel) (a b : Nat) : r.not.eval a b = !r.eval a b := by
+  simp only [Rel.eval, Rel.not]; split <;> try split
+  all_goals rfl
+
+theorem eval_inter (r s : Rel) (a b : Nat) : (r.inter s).eval a b = (r.eval a b && s.eval a b) := by
+  simp only [Rel.eval, Rel.inter]; split <;> try split
+  all_goals rfl
+
+theorem eval_none {r : Rel} (h : r.none = true) (a b : Nat) : r.eval a b = false := by
+  obtain ⟨l, e, g⟩ := r
+  cases l <;> cases e <;> cases g <;> first | (cases h; done) | simp [Rel.eval]
+
+/-- The actual order is among the outcomes left open. -/
+theorem known_sound (H : All M e o Γ) {a b : Nat} (ha : at? e x = some a) (hb : at? e y = some b) :
+    (known Γ x y).eval a b = true := by
+  have up := fun k (h : atLeast k (gap Γ x y) = true) => (atLeast_sound (gap_sound H) h).le ha hb
+  have down := fun k (h : atLeast k (gap Γ y x) = true) => (atLeast_sound (gap_sound H) h).le hb ha
+  simp only [known, Rel.eval]
+  split
+  · rw [Bool.not_eq_true', Bool.eq_false_iff]; intro c; have := down _ c; omega
+  · split
+    · rw [Bool.not_eq_true', Bool.eq_false_iff]; intro c
+      rcases Bool.or_eq_true_iff.mp c with c | c
+      · have := up _ c; omega
+      · have := down _ c; omega
+    · rw [Bool.not_eq_true', Bool.eq_false_iff]; intro c; have := up _ c; omega
+
+theorem decided_sound (H : All M e o Γ) {r : Rel} {t : Bool} {a b : Nat}
+    (ha : at? e x = some a) (hb : at? e y = some b) (h : decided Γ r x y = some t) : r.eval a b = t := by
+  have k := known_sound H ha hb
+  simp only [decided] at h
+  split at h
   · cases h
-    rename_i c
-    simp only [Cmp.eval, decide_eq_false_iff_not]
-    rcases Bool.or_eq_true_iff.mp c with c | c
-    · have := gxy _ c; omega
-    · have := gyx _ c; omega
+    have := eval_none ‹_› a b
+    rwa [eval_inter, k, eval_not, Bool.true_and, Bool.not_eq_false'] at this
   · split at h <;> cases h
-    rename_i c
-    obtain ⟨c1, c2⟩ := Bool.and_eq_true_iff.mp c
-    have := gxy _ c1; have := gyx _ c2; simp only [Cmp.eval, decide_eq_true_eq]; omega
+    have := eval_none ‹_› a b
+    rwa [eval_inter, k, Bool.true_and] at this
 
 theorem close_sound (H : All M e o Γ) (g : Gap e x y k) : All M e o (close Γ x y k) := by
   unfold close
@@ -168,22 +190,22 @@ theorem close_sound (H : All M e o Γ) (g : Gap e x y k) : All M e o (close Γ x
     exact all_cons.mpr ⟨⟨n, hn, h1, by omega⟩, all_cons.mpr ⟨⟨m, hm, by omega, h4⟩, all_nil⟩⟩
   · exact all_nil
 
-theorem learn_sound (H : All M e o Γ) {op : Cmp} {t : Bool} {a b : Nat}
-    (ha : at? e x = some a) (hb : at? e y = some b) (h : op.eval a b = t) : All M e o (learn Γ op x y t) := by
-  cases op <;> cases t <;>
-    simp only [Cmp.eval, decide_eq_true_eq, decide_eq_false_iff_not] at h <;> simp only [learn]
-  · exact close_sound H ⟨b, a, hb, ha, by omega⟩
-  · exact close_sound H ⟨a, b, ha, hb, by omega⟩
-  · exact close_sound H ⟨b, a, hb, ha, by omega⟩
-  · exact close_sound H ⟨a, b, ha, hb, by omega⟩
-  · split
-    · have := (atLeast_sound (apart_sound H) ‹_›).le hb ha
-      exact close_sound H ⟨b, a, hb, ha, by omega⟩
-    · split
-      · have := (atLeast_sound (apart_sound H) ‹_›).le ha hb
-        exact close_sound H ⟨a, b, ha, hb, by omega⟩
-      · exact all_nil
-  · exact all_append.mpr ⟨close_sound H ⟨a, b, ha, hb, by omega⟩, close_sound H ⟨b, a, hb, ha, by omega⟩⟩
+theorem learn_sound (H : All M e o Γ) {r : Rel} {a b : Nat}
+    (ha : at? e x = some a) (hb : at? e y = some b) (h : r.eval a b = true) : All M e o (learn Γ r x y) := by
+  have h : (r.inter (known Γ x y)).eval a b = true := by rw [eval_inter, h, known_sound H ha hb]; rfl
+  simp only [learn]
+  generalize r.inter (known Γ x y) = r at h ⊢
+  obtain ⟨l, q, g⟩ := r
+  simp only [Rel.eval] at h
+  refine all_append.mpr ⟨?_, ?_⟩
+  · cases g
+    · refine close_sound H ⟨a, b, ha, hb, ?_⟩
+      by_cases h1 : a < b <;> by_cases h2 : a = b <;> cases q <;> simp [h1, h2] at h ⊢ <;> omega
+    · exact all_nil
+  · cases l
+    · refine close_sound H ⟨b, a, hb, ha, ?_⟩
+      by_cases h1 : a < b <;> by_cases h2 : a = b <;> cases q <;> simp [h1, h2] at h ⊢ <;> omega
+    · exact all_nil
 
 theorem refine_sound (A : All M e o Δ) (H : All M e o Γ) {l : Lit}
     (hl : ∀ s w, l = .word s w → at? e b = some (s.clamp w).toNat) : All M e o (refine Δ b l Γ) := by
@@ -202,7 +224,9 @@ theorem refine_sound (A : All M e o Δ) (H : All M e o Γ) {l : Lit}
           obtain ⟨p, a, b', hp, ha, hb, h⟩ := hf
           rw [hl s w rfl] at hp; cases hp
           refine all_append.mpr ⟨learn_sound A ha hb ?_, ih Ht⟩
-          rw [← h]
+          split
+          · rename_i z; rw [eval_not, ← h, z]; rfl
+          · rename_i z; rw [← h]; exact decide_eq_true z
         · exact ih Ht
       · exact ih Ht
     | _ => simpa only [refine] using ih Ht

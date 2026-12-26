@@ -67,11 +67,11 @@ def nat (d : VarId) (op : Arith) (a b : VarId) (k : Code) : Code := .call d obj 
 def one (d : VarId) (k : Code) : Code := .letLit d obj (.imm 1) k
 def again (args : List VarId) : Code := .call 9 obj "f" args (.ret 9)
 
-/-- `f i n acc := if i < n then step else acc`. -/
-def loop (step : Code) : Decl :=
+/-- `f i n acc := if i < n then step else acc`, or with another comparison. -/
+def loop (step : Code) (test : Cmp := .lt) : Decl :=
   { name := "f", params := [{ id := 0, ty := .obj }, { id := 1, ty := .obj }, { id := 2, ty := .obj }],
     retTy := .obj, recursive := true, body :=
-      .call 3 (.scalar .i8) "lean_native_rt_nat_dec_lt" [0, 1] <|
+      .call 3 (.scalar .i8) (cmpSym test) [0, 1] <|
       .cases 3 [.litAlt (.word .i8 0) (.ret 2), .litAlt (.word .i8 1) step] none }
 
 /-- `f (i + 1) n (acc + 1)`. -/
@@ -149,8 +149,8 @@ theorem unchecked_not_modRefines : ¬ ModRefines model entryAdm (alone product) 
 
 /-- Does the checker take loop invariant `cert` for `f i n acc := if i < n then step else acc`?
     The entry tests establish each fact, so a refusal comes from the back edge. -/
-def accepts (cert : Facts) (step : Code) : Bool :=
-  let d := loop step
+def accepts (cert : Facts) (step : Code) (test : Cmp := .lt) : Bool :=
+  let d := loop step test
   let tests := (natsOf cert).map (.small · (2 ^ 31)) ++ cert.filterMap fun
     | .rng x lo _ => if lo = 0 then none else some (.least x lo)
     | .le x y 0 => some (.le x y)
@@ -163,6 +163,17 @@ def accepts (cert : Facts) (step : Code) : Bool :=
 def below : Facts := [.nat 0, .nat 1, .rng 0 0 (2 ^ 31), .rng 1 0 (2 ^ 31), .le 0 1 0]
 
 theorem step_one : accepts below (one 4 <| nat 5 .add 0 4 <| again [5, 1, 2]) = true := by decide +kernel
+/-- Planted fault: `≤` where the loop needs `<`. After `i ≤ n` the next `i` may be `n + 1`. -/
+theorem le_for_lt : accepts below (one 4 <| nat 5 .add 0 4 <| again [5, 1, 2]) .le = false := by decide +kernel
+
+/-- Planted fault: "not less" is not "greater"; the two numbers may be equal. -/
+theorem not_less : decided (learn [] Cmp.lt.rel.not 0 1) ⟨false, false, true⟩ 0 1 = none ∧
+    decided (learn [] Cmp.lt.rel.not 0 1) Cmp.lt.rel 0 1 = some false := by decide +kernel
+/-- `i ≤ n` and `i ≠ n` give `i < n`; without the first nothing follows. -/
+theorem not_equal : decided (learn [.le 0 1 0] Cmp.eq.rel.not 0 1) Cmp.lt.rel 0 1 = some true ∧
+    decided (learn [] Cmp.eq.rel.not 0 1) Cmp.lt.rel 0 1 = none := by decide +kernel
+/-- A fact goes when its variable is bound again. -/
+theorem bound_again : decided (kill (learn [] Cmp.lt.rel 0 1) 0) Cmp.lt.rel 0 1 = none := by decide +kernel
 
 /-- The sum may pass any bound, up to and over `2^64`. -/
 theorem no_bound : accepts [.nat 2, .rng 2 0 (2 ^ 31)] (nat 5 .add 2 2 <| again [0, 1, 5]) = false := by decide +kernel
@@ -226,6 +237,6 @@ theorem out_of_scope : accepts below (.jp 1 [] (.jmp 2 []) <| .jp 2 [] (.jmp 1 [
 
 /-- A certificate may not name a local variable, a comparison, or a parameter twice. -/
 theorem local_variable : accepts [.nat 4] (one 4 <| again [4, 1, 2]) = false := by decide +kernel
-theorem outcome : accepts [.cmp 3 .lt 0 1] (again [0, 1, 2]) = false := by decide +kernel
+theorem outcome : accepts [.cmp 3 Cmp.lt.rel 0 1] (again [0, 1, 2]) = false := by decide +kernel
 
 end LeanNative.Proofs.Passes.RangeSpecWitness

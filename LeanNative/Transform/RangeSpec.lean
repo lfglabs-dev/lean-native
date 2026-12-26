@@ -218,10 +218,10 @@ def callRule (M : Nat) (Γ : Facts) (d : VarId) (ty : LNIRType) (f : String) (ar
       | some op => (arith M Γ op d a b ty).map fun (e, fs) => (e, .nat d :: fs)
       | none =>
         (cmp? f).map fun op =>
-          match decided Γ op a b with
-          | some t => (.letLit d ty (.word .i8 (if t then 1 else 0)), [.cmp d op a b])
+          match decided Γ op.rel a b with
+          | some t => (.letLit d ty (.word .i8 (if t then 1 else 0)), [.cmp d op.rel a b])
           | none => (fun k => .letOp (2 * M) (.scalar .i1) (cmpOp op .i64) [M + a, M + b]
-              (.letOp d ty (.zext .i1 .i8) [2 * M] k), [.cmp d op a b])
+              (.letOp d ty (.zext .i1 .i8) [2 * M] k), [.cmp d op.rel a b])
     else none
   | [a] =>
     if a == d then none else
@@ -243,9 +243,9 @@ def opRule (M : Nat) (Γ : Facts) (d : VarId) (ty : LNIRType) (op : PrimOp) (arg
   let same (fs : Facts) : Step := (Code.letOp d ty op args, fs)
   let compare (c : Cmp) (a b : VarId) : Step :=
     if a == d || b == d then same [] else
-    match decided Γ c a b with
-    | some t => (Code.letLit d ty (.word .i1 (if t then 1 else 0)), [Fact.cmp d c a b])
-    | none => same [.cmp d c a b]
+    match decided Γ c.rel a b with
+    | some t => (Code.letLit d ty (.word .i1 (if t then 1 else 0)), [Fact.cmp d c.rel a b])
+    | none => same [.cmp d c.rel a b]
   match op, args with
   | .ult _, [a, b] => compare .lt a b
   | .ule _, [a, b] => compare .le a b
