@@ -120,8 +120,9 @@ def dynSymbols (f : ByteArray) (secs : List Sec) (loads : List Seg) (d : List (N
   (get 4).forM (hashInside f loads n)
   (get 0x6ffffef5).forM (gnuHashInside f loads n)
   for (k, v) in d do
+    -- `DT_NEEDED`, `DT_SONAME`, `DT_RPATH`, `DT_RUNPATH`
+    if [1, 14, 15, 29].contains k then need (v < str.size) "a name outside the table of names"
     if k = 1 then
-      need (v < str.size) "a name outside the table of names"
       let l := (cstring f (str.off + v)).data.toList
       need (!l.contains 47 && (List.range l.length).any fun i => [46, 115, 111].isPrefixOf (l.drop i))
         "a needed library has a path, or a name without .so: it could be the program itself"
@@ -134,6 +135,9 @@ def dynWrites (f : ByteArray) (m : Machine) (loads : List Seg) (s : Seg) : Read 
   let get (t : Nat) : Option Nat := (d.find? (·.1 = t)).map (·.2)
   need (((get 30).getD 0) &&& 4 = 0) "relocations of the program text (DF_TEXTREL)"
   need ((get 9).getD 24 = 24 && (get 11).getD 24 = 24 && (get 20).getD 7 = 7 && (get 37).getD 8 = 8) "unknown entry size"
+  -- without its tag musl takes 16 bytes for an entry of `DT_JMPREL`; glibc reads the other two without a look whether they exist
+  need ([(8, 9), (2, 20), (35, 37)].all fun (size, entry) => (get size).getD 0 = 0 || (get entry).isSome)
+    "a relocation table without DT_RELAENT, DT_PLTREL or DT_RELRENT"
   let read (t size : Nat) : Read (List (Nat × Nat)) := do
     match get t, get size with
     | none, none => return []
@@ -210,11 +214,16 @@ def goodInterp (f : ByteArray) (h : Header) (loads : List Seg) : Read Unit :=
   | _ => .error "two interpreters"
 
 /-- The sizes of a program header that says something about memory. Some readers use the size in the file, others the size in
-memory; for the dynamic section, which its readers follow to `DT_NULL`, they must be equal. `PT_NULL` is read by nobody, and
-`PT_GNU_STACK` has no place. -/
+memory; for the dynamic section, which its readers follow to `DT_NULL`, they must be equal. The start code computes the size of
+the thread's memory from the alignment of `PT_TLS`. `PT_NULL` is read by nobody, and `PT_GNU_STACK` has no place. -/
 def goodSizes (s : Seg) : Bool :=
   s.type = 0 || s.type = 0x6474e551 ||
-    (s.filesz ≤ s.memsz && s.vaddr + s.memsz ≤ 2 ^ 63 && (s.type ≠ 2 || s.filesz = s.memsz))
+    (s.filesz ≤ s.memsz && s.vaddr + s.memsz ≤ 2 ^ 63 && (s.type ≠ 2 || s.filesz = s.memsz) &&
+      (s.type ≠ 7 || 2 ^ s.align.log2 = s.align && s.align ≤ 65536))
+
+/-- Notes, `PT_TLS`, the unwinder's table and `PT_GNU_PROPERTY`: Linux reads by the place in the file, the others by address. -/
+def goodPlace (loads : List Seg) (s : Seg) : Bool :=
+  ![4, 7, 0x6474e550, 0x6474e553].contains s.type || s.filesz = 0 || (place loads s.vaddr s.filesz).toOption = some s.off
 
 /-- Linux reads the program headers in the file, the dynamic linker reads them in memory and gets the load address from
 `PT_PHDR`. Both must see the same: the table is in the first segment, in no other, and `PT_PHDR` tells its address.
@@ -223,6 +232,7 @@ address is not 0, the load address can be negative, and `Loaded` does not speak 
 def goodHeaders (h : Header) (loads : List Seg) : Read Unit := do
   let s :: rest := loads | .error "no segments"
   need (h.segs.all goodSizes) "a program header with impossible sizes"
+  need (h.segs.all (goodPlace loads)) "a program header with another place in the file than in memory"
   need (h.type = 2 || s.vaddr = 0) "a position-independent program that does not start at address 0"
   let n := 56 * h.segs.length
   need (!s.w && s.off ≤ h.phoff && h.phoff + n ≤ s.off + s.filesz) "the program headers are not in the first segment"
@@ -237,12 +247,15 @@ def goodHeaders (h : Header) (loads : List Seg) : Read Unit := do
   | _ => .error "two PT_PHDR"
 
 /-- The start code of a static program finds the dynamic section by the symbol `_DYNAMIC` and its own load address by
-`__ehdr_start`; the dynamic linker reads `PT_DYNAMIC` and `PT_PHDR`. Both ways must lead to the same place. -/
+`__ehdr_start`; the dynamic linker reads `PT_DYNAMIC` and `PT_PHDR`. Both ways must lead to the same place. The start code of
+glibc that finds a dynamic section takes `__ehdr_start` for the distance from the addresses in the file, which is wrong for a
+program at a fixed address: such a program may have a dynamic section only for the dynamic linker. -/
 def startPlaces (f : ByteArray) (h : Header) (loads : List Seg) : Read Unit := do
   let l := (← symtab f h.secs).filter (·.sec ≠ 0)
   let dyn := (h.segs.filter (·.type = 2)).map (·.vaddr)
   let interp := h.segs.any (·.type = 3)
   need (!dyn.isEmpty || h.type = 2) "no PT_DYNAMIC in a position-independent program"
+  need (dyn.isEmpty || h.type = 3 || interp) "PT_DYNAMIC in a static program at a fixed address"
   let named := (l.filter (named f "_DYNAMIC".toUTF8)).map (·.value)
   need (named = dyn || named.isEmpty && interp) "_DYNAMIC is not the address in PT_DYNAMIC"
   need ((l.filter (Image.named f "__ehdr_start".toUTF8)).all fun s => loads.head?.any fun t => t.off = 0 && s.value = t.vaddr)
