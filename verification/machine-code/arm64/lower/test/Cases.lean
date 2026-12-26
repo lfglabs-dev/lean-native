@@ -1,5 +1,5 @@
 import ArmLower.Compress
-import LeanNative.Roadmap.Loop.CompactK4
+import ArmLower.Packed
 
 /-! Test cases for `harness.c`: compiled bytes, arguments and the value of `K.denote`.
 `lake env lean --run test/Cases.lean FILE SEED PROGRAMS`; with `wrong` for PROGRAMS, three cases of wrong
@@ -47,15 +47,24 @@ def putArg (b : ByteArray) : Arg → G ByteArray
   | .word w v => do return putWord (putWord b 0) ((v.toNat + 2 ^ w.bits * (← rand64)) % 2 ^ 64)
   | .bytes v => return putBytes (putWord b 1) v
 
-def Out'.add (o : Out') (k : K) (code : List (BitVec 8)) (xs : List Arg) : G Out' := do
-  if !k.inBounds xs then return { o with outside := o.outside + 1 }
+def Out'.put (o : Out') (code : List (BitVec 8)) (xs : List Arg) (r : Res) : G Out' := do
   let mut b := putBytes o.file ⟨(code.map UInt8.ofBitVec).toArray⟩
   b := putWord b xs.length
   for x in xs do b ← putArg b x
-  match k.denote xs with
+  match r with
   | .word _ v => b := putWord (putWord b 0) v.toNat
   | .buf v => b := putBytes (putWord b 1) v
   return { o with file := b, cases := o.cases + 1 }
+
+def Out'.add (o : Out') (k : K) (code : List (BitVec 8)) (xs : List Arg) : G Out' := do
+  if !k.inBounds xs then return { o with outside := o.outside + 1 }
+  o.put code xs (k.denote xs)
+
+/-- For code of `compileOn`: the harness gives a buffer of bytes 0xcc. -/
+def Out'.addOn (o : Out') (k : K) (code : List (BitVec 8)) (xs : List Arg) : G Out' := do
+  let b : ByteArray := ⟨Array.replicate (k.outSize xs).toNat 0xcc⟩
+  if !(k.runOn xs b).ok then return { o with outside := o.outside + 1 }
+  o.put code xs (.buf (k.denoteOn xs b))
 
 /-! ## Random programs of the supported subset -/
 
@@ -191,6 +200,12 @@ def main (args : List String) : IO Unit := do
       for n in sizes do
         o ← o.add k c [.bytes (← randBytes (4 * n))]
         o ← o.add k c [.bytes (← randBytes n)]
+      -- without clearing the buffer, with boxed and with packed results; sizes around the unrolled loop
+      for k in [k, Compact.compactWordK "filter" p, Compact.packedArmK "packed" p, Compact.packedWordK "packed" p] do
+        let some c := compileOn k | throw (.userError s!"{k.name} does not compile")
+        for n in sizes ++ [3, 4, 5, 12, 19, 20, 28, 31, 32, 33, 47, 48, 64] do
+          o ← o.addOn k c [.bytes (← randBytes (4 * n))]
+          o ← o.addOn k c [.bytes (← randBytes n)]
     let c ← need trialK; let d ← need divisorK
     for n in sizes ++ [360, 65536] do
       o ← o.add trialK c [.word .i64 (BitVec.ofNat _ n)]
