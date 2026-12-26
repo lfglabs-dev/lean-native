@@ -112,6 +112,8 @@ structure BackendReceipt where
   enableDataflow          : Bool := false
   dataflowRewritten       : Nat := 0
   dataflowFallback        : Nat := 0
+  /-- Set when the import closure allows the static link of the Lean runtime (`onlyInitAndStd`). -/
+  staticRuntime           : Bool := false
   deriving Repr, DecidableEq, Inhabited, BEq
 
 /-- JSON string escaping: the quote, the backslash and every character below U+0020. -/

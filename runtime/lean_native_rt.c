@@ -191,17 +191,19 @@ LEAN_EXPORT uint32_t lean_native_rt_uint8_to_uint32(uint8_t a0);
 
 LEAN_EXPORT lean_obj_res lean_native_rt_box(size_t a0) { return lean_box(a0); }
 LEAN_EXPORT size_t lean_native_rt_unbox(b_lean_obj_arg a0) { return lean_unbox(a0); }
-LEAN_EXPORT uint8_t lean_native_rt_is_scalar(b_lean_obj_arg a0) { return lean_is_scalar(a0) ? 1 : 0; }
+/* A shim that forwards to a `LEAN_ALWAYS_INLINE` function of `lean.h` is `LEAN_ALWAYS_INLINE` too: LLVM then
+   inlines it before it simplifies it, as it does in stock's C, and the caller keeps the tests apart. */
+LEAN_EXPORT LEAN_ALWAYS_INLINE uint8_t lean_native_rt_is_scalar(b_lean_obj_arg a0) { return lean_is_scalar(a0) ? 1 : 0; }
 LEAN_EXPORT lean_obj_res lean_native_rt_box_uint32(uint32_t a0) { return lean_box_uint32(a0); }
 LEAN_EXPORT unsigned lean_native_rt_unbox_uint32(b_lean_obj_arg a0) { return lean_unbox_uint32(a0); }
 LEAN_EXPORT lean_obj_res lean_native_rt_box_uint64(uint64_t a0) { return lean_box_uint64(a0); }
 LEAN_EXPORT uint64_t lean_native_rt_unbox_uint64(b_lean_obj_arg a0) { return lean_unbox_uint64(a0); }
 LEAN_EXPORT lean_obj_res lean_native_rt_box_usize(size_t a0) { return lean_box_usize(a0); }
 LEAN_EXPORT size_t lean_native_rt_unbox_usize(b_lean_obj_arg a0) { return lean_unbox_usize(a0); }
-LEAN_EXPORT void lean_native_rt_inc(b_lean_obj_arg a0) { lean_inc(a0); }
-LEAN_EXPORT void lean_native_rt_dec(lean_obj_arg a0) { lean_dec(a0); }
+LEAN_EXPORT LEAN_ALWAYS_INLINE void lean_native_rt_inc(b_lean_obj_arg a0) { lean_inc(a0); }
+LEAN_EXPORT LEAN_ALWAYS_INLINE void lean_native_rt_dec(lean_obj_arg a0) { lean_dec(a0); }
 LEAN_EXPORT void lean_native_rt_inc_ref(b_lean_obj_arg a0) { lean_inc_ref(a0); }
-LEAN_EXPORT void lean_native_rt_dec_ref(lean_obj_arg a0) { lean_dec_ref(a0); }
+LEAN_EXPORT LEAN_ALWAYS_INLINE void lean_native_rt_dec_ref(lean_obj_arg a0) { lean_dec_ref(a0); }
 LEAN_EXPORT uint8_t lean_native_rt_is_exclusive_obj(b_lean_obj_arg a0) { return (!lean_is_scalar(a0) && lean_is_exclusive(a0)) ? 1 : 0; }
 LEAN_EXPORT unsigned lean_native_rt_obj_tag(b_lean_obj_arg a0) { return lean_obj_tag(a0); }
 LEAN_EXPORT lean_obj_res lean_native_rt_alloc_ctor(unsigned a0, unsigned a1, unsigned a2) { return lean_alloc_ctor(a0, a1, a2); }
@@ -243,9 +245,9 @@ LEAN_EXPORT void lean_native_rt_ctor_set_uint32(b_lean_obj_arg a0, unsigned a1, 
 LEAN_EXPORT uint64_t lean_native_rt_ctor_get_uint64(b_lean_obj_arg a0, unsigned a1) { return lean_ctor_get_uint64(a0, a1); }
 LEAN_EXPORT void lean_native_rt_ctor_set_uint64(b_lean_obj_arg a0, unsigned a1, uint64_t a2) { lean_ctor_set_uint64(a0, a1, a2); }
 LEAN_EXPORT uint8_t lean_native_rt_ptr_eq(b_lean_obj_arg a0, b_lean_obj_arg a1) { return (lean_ptr_addr(a0) == lean_ptr_addr(a1)) ? 1 : 0; }
-LEAN_EXPORT lean_obj_res lean_native_rt_nat_add(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_add(a0, a1); }
-LEAN_EXPORT uint8_t lean_native_rt_nat_dec_eq(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_dec_eq(a0, a1); }
-LEAN_EXPORT uint8_t lean_native_rt_nat_dec_le(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_dec_le(a0, a1); }
+LEAN_EXPORT LEAN_ALWAYS_INLINE lean_obj_res lean_native_rt_nat_add(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_add(a0, a1); }
+LEAN_EXPORT LEAN_ALWAYS_INLINE uint8_t lean_native_rt_nat_dec_eq(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_dec_eq(a0, a1); }
+LEAN_EXPORT LEAN_ALWAYS_INLINE uint8_t lean_native_rt_nat_dec_le(b_lean_obj_arg a0, b_lean_obj_arg a1) { return lean_nat_dec_le(a0, a1); }
 LEAN_EXPORT lean_obj_res lean_native_rt_array_get_size(b_lean_obj_arg a0) { return lean_array_get_size(a0); }
 LEAN_EXPORT size_t lean_native_rt_array_size(b_lean_obj_arg a0) { return lean_array_size(a0); }
 LEAN_EXPORT lean_obj_res lean_native_rt_array_uget(b_lean_obj_arg a0, size_t a1) { return lean_array_uget(a0, a1); }
@@ -273,11 +275,11 @@ LEAN_EXPORT lean_obj_res lean_native_rt_array_pop(lean_obj_arg a0) { return lean
 LEAN_EXPORT lean_obj_res lean_native_rt_array_fswap(lean_obj_arg a0, lean_obj_arg a1, lean_obj_arg a2) { return lean_array_fswap(a0, a1, a2); }
 LEAN_EXPORT lean_obj_res lean_native_rt_array_swap(lean_obj_arg a0, lean_obj_arg a1, lean_obj_arg a2) { return lean_array_swap(a0, a1, a2); }
 LEAN_EXPORT lean_obj_res lean_native_rt_mk_array(lean_obj_arg a0, lean_obj_arg a1) { return lean_mk_array(a0, a1); }
-LEAN_EXPORT lean_obj_res lean_native_rt_nat_sub(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_sub(a0, a1); }
-LEAN_EXPORT lean_obj_res lean_native_rt_nat_mul(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_mul(a0, a1); }
+LEAN_EXPORT LEAN_ALWAYS_INLINE lean_obj_res lean_native_rt_nat_sub(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_sub(a0, a1); }
+LEAN_EXPORT LEAN_ALWAYS_INLINE lean_obj_res lean_native_rt_nat_mul(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_mul(a0, a1); }
 LEAN_EXPORT lean_obj_res lean_native_rt_nat_div(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_div(a0, a1); }
 LEAN_EXPORT lean_obj_res lean_native_rt_nat_mod(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_mod(a0, a1); }
-LEAN_EXPORT uint8_t lean_native_rt_nat_dec_lt(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_dec_lt(a0, a1); }
+LEAN_EXPORT LEAN_ALWAYS_INLINE uint8_t lean_native_rt_nat_dec_lt(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_dec_lt(a0, a1); }
 LEAN_EXPORT lean_obj_res lean_native_rt_nat_land(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_land(a0, a1); }
 LEAN_EXPORT lean_obj_res lean_native_rt_nat_lor(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_lor(a0, a1); }
 LEAN_EXPORT lean_obj_res lean_native_rt_nat_lxor(lean_obj_arg a0, lean_obj_arg a1) { return lean_nat_lxor(a0, a1); }

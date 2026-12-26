@@ -19,14 +19,20 @@ Each entry names its files with their exact line counts, which `lean-native lint
 ## Trusted by every Lean program and native build
 
 The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (`lean.h`,
-`libleanshared`), `clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the
-host CPU hardware.
+`libleanshared` with `libLake_shared`, or the static link of the toolchain's `leanc`),
+`clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the host CPU hardware.
+On the static link `leanc` chooses what is linked: the toolchain's start-up objects, `libleancpp`,
+`libLean`, `libStd`, `libInit`, `libleanrt` (with mimalloc), `libLake`, `libLeanExport`, `libcadical`,
+`libc++`, `libc++abi`, `libunwind`, `libgmp`, `libuv`, `libssl`, `libcrypto`, the clang builtins, and
+the glibc stubs with `libc_nonshared.a` and `libpthread_nonshared.a`. The link runs without the
+caller's environment, except `TMPDIR`, `LEAN_STACK_SIZE_KB` and `MIMALLOC_ARENA_RESERVE`; the compile
+steps inherit it, as does a link with a `clang` from outside the toolchain or on macOS.
 
 ## Native C runtime shim
 
 ### `lean.h` ABI forwarding shim and Stage C1 scalar pool
 
-`runtime/lean_native_rt.c`, 568 lines
+`runtime/lean_native_rt.c`, 570 lines
 
 - **Does:** Exports 165 non-inline C symbols (`lean_native_rt_*`) in 1-to-1 bijection with
   `LeanNative/Backend/RuntimeAbi.lean` forwarding `static inline` helpers from Lean 4's `<lean/lean.h>`
@@ -41,7 +47,8 @@ host CPU hardware.
   `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` resolves a
   pre-compiled `lean_native_rt.bc` (for `--lto=thin`) or `lean_native_rt.o` (for `--lto=off`) when
   installed in the runtime search path, falling back to compiling `runtime/lean_native_rt.c` to
-  bitcode and linking it into `lnir.o` with `-mlink-builtin-bitcode`.
+  bitcode. `BuildExe.compileWithRuntime` links the bitcode with the generated module into `lnir.o`
+  (clang's `-mlink-bitcode-file` for the module, `-mlink-builtin-bitcode` for the shims).
 - **Trusted:**
   - Each `lean_native_rt_*` C function forwards its `<lean/lean.h>` primitive unchanged, so
     ownership is the primitive's own (the `b_lean_obj_arg` / `lean_obj_arg` / `lean_obj_res`
@@ -59,7 +66,7 @@ host CPU hardware.
     heap `m_rc` branches), and `ctor_get_uint64`/`ctor_set_uint64` bodies are proved in
     `RuntimeShimLLVMProofs`. `ParsedObjRuntime` models the 8-byte `HeapMemS` header (unconstrained
     `m_cs_sz`), fresh allocation and single-threaded RC fast path. Heap stays L2: C forwarders
-    delegate to `libleanshared`; linked allocation and recursive `lean_del_object` remain trusted.
+    delegate to the linked Lean runtime; linked allocation and recursive `lean_del_object` remain trusted.
 - **Not tested:** Concurrent multi-threaded `m_rc < 0` (`MT`) atomic reference-count transitions
   inside `OmniEval`, which models single-threaded positive reference counts (`rc ≥ 1`).
 
@@ -169,7 +176,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1135 lines
+`LeanNative/Driver/BuildExe.lean`, 1231 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -188,21 +195,25 @@ the runtime.
     closed term, and the global `sym` (set by the module initializer) otherwise.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
-  - `Lean.findSysroot` (which honours `LEAN_SYSROOT`), `Lean.findOLean` and `realPath` find the
-    toolchain directory and the `.olean` that was imported, and nobody else writes in that directory.
-    If the test fails, the module counts as user code.
+  - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's
+    directory under `ELAN_HOME`, `~/.elan` or two fixed directories of our machines), `Lean.findOLean`
+    and `realPath` find the toolchain directory and the `.olean` that was imported, and nobody else
+    writes in that directory. If the test fails, the module counts as user code, and the program is
+    linked with the shared library.
   - The second compile of a candidate, in a fresh environment with the toolchain's modules and
     default options, gives the code stock Lean gives for that definition when no module of the user's
     interferes. Its comparison with the code stock C is printed from leaves out what `EmitC` does not
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
     inline mark. It includes the attributes `EmitC` reads for each of these functions and for each
     toolchain function they call, except the export name of the candidate itself.
+  - With ThinLTO an object holds machine code and bitcode, both from one run of `clang`. The symbol checks read
+    the machine code and LLD links the bitcode: both name the same symbols.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
 ### Replacement gate
 
-`LeanNative/Driver/ReplaceGate.lean`, 989 lines
+`LeanNative/Driver/ReplaceGate.lean`, 1019 lines
 
 - **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
   `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
@@ -213,6 +224,10 @@ the runtime.
     kernel check them again. It refuses any other form of statement, any axiom besides `propext`,
     `Classical.choice` and `Quot.sound`, and attributes that give `f` or what it reaches other code. It
     returns the `k` it decoded and the C names that the modules claim.
+  - `acceptEquation homes`: the same checks for a theorem `f = s`. `s` must be a definition of a module in
+    `homes`, and everything it depends on must be in `homes` or in the gate's base: `Init`, `Std` and
+    `LeanNative.Transform.Replace.Kernel`. It returns the name `s`. Only the check `verification/gate-equation`
+    calls it so far, no command of the compiler.
   - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
     code is what the toolchain alone makes of the definition. Both run in `build-exe`.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
@@ -236,6 +251,9 @@ the runtime.
   Taken on trust in this file:
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.
+  - A caller of `acceptEquation` chooses `homes`, puts digests that it knows for these modules into the table,
+    and decides whether `s` is what its replacement computes. `Replace.every_call_words` and
+    `Replace.installed_program` say nothing about such a replacement.
   - No function in `quiet` has an effect that Lean's equality does not see, and the refusals above are
     enough for the calls in the module, in stock's C text and in closures to reach the kernel.
   - Lean's kernel and runtime and `/usr/bin/sha256sum` are right, and nobody else writes in the gate's
@@ -270,6 +288,14 @@ the runtime.
   it the handover.
 
 ## Not trusted
+
+`benchmarks/ordinary/programs.c`, 1235 lines
+
+C counterparts of the programs in `benchmarks/ordinary/programs`, compiled only
+by `benchmarks/ordinary/bench.py` as standalone executables. They are measured
+data: nothing links them into the compiler or into a user's program, and no
+proof relies on them. Only the reported timings and answer comparisons depend on
+them.
 
 `LeanNative/Tests/Wave1CoverageTests.lean`, 194 lines
 
