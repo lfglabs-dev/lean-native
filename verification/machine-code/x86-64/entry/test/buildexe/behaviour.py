@@ -1,7 +1,8 @@
 """behaviour.py NATIVE [RANDOM]: Behave.lean built with an image against the same program from stock Lean's C code.
 
 Compares all output, as this CPU is and with a feature word made from other answers of CPUID (`cpu.c`): without AVX-512, without
-AVX-512DQ, and without CMOV, when no entry may run. Then peak memory for few and for many calls."""
+AVX-512DQ, and without CMOV, when no entry may run. A program whose arrays all have fewer than
+SHORT elements may not ask the CPU. Then peak memory for few and for many calls."""
 import itertools, os, random, struct, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -12,6 +13,7 @@ native = os.path.abspath(sys.argv[1])
 flags = os.environ.get('FLAGS', '').split()  # for `build-exe` with the image
 count = int(sys.argv[2]) if len(sys.argv) > 2 else 60
 SIZES = [0, 1, 3, 4, 5, 15, 16, 17, 1003, 1000003]
+SHORT = 4  # `short` in Transform/Replace/ArrayWrapper.lean
 CLANG = r'''#!/usr/bin/python3 -I
 import os, re, sys
 for path in sys.argv[1:]:
@@ -34,6 +36,11 @@ def run(cmd, env=None):
     p = subprocess.run(cmd, capture_output=True, env={**os.environ, **(env or {})})
     assert p.returncode == 0, (cmd, p.returncode, p.stderr[-500:])
     return p
+
+
+def asks(mode, n):
+    """Whether the program gives its function an array of SHORT elements or more."""
+    return {'own': n + 20, 'shared': n + 1, 'table': 1003}.get(mode, n) >= SHORT
 
 
 PEAK = """import os, sys
@@ -92,7 +99,7 @@ def main():
         cases += [('table', 0, 0, 0)]
         cases += [(rng.choice(('own', 'shared', 'alone', 'tasks')), rng.choice((rng.randrange(80), rng.randrange(5000), rng.randrange(300000))),
                    rng.getrandbits(40), rng.randrange(4)) for _ in range(count)]
-        done = {}
+        done, short = {}, 0
         for mode, n, seed, pattern in cases:
             args = [mode, str(n), str(seed), str(pattern), '0']
             want = run([stock, *args]).stdout
@@ -102,14 +109,20 @@ def main():
                 assert len(a[2]) == n and a[0] == a[1] == keep and a[3] == keep + (6,) and a[4] == a[2] + (6,)
             for name in ['this', *MACHINES]:
                 cmd = [mine, *args] if name == 'this' else word.command(exe, MACHINES[name], mine, args)
-                p = run(cmd)
+                reached = name == 'this' or asks(mode, n)
+                if reached:
+                    p = run(cmd)
+                else:
+                    p = subprocess.run(cmd, capture_output=True)
+                    assert (p.returncode, p.stderr) == (125, b'cpu: the function was not reached\n'), (cmd, p.returncode, p.stderr[-500:])
+                    short += 1
                 done[name] = done.get(name, 0) + 1
                 if p.stdout != want:
                     failures += 1
                     print('differs:', name, args)
-                if name != 'this':
+                if name != 'this' and reached:
                     assert int(p.stderr, 16) == word.word(MACHINES[name])
-        print('same output as stock Lean:', done, 'failures:', failures)
+        print('same output as stock Lean:', done, 'failures:', failures, 'runs that did not ask the CPU:', short)
 
         # which code ran: every instruction of the image is counted
         nm = subprocess.run(['nm', '-S', mine], capture_output=True, text=True, check=True).stdout
@@ -132,9 +145,10 @@ def main():
         # memory; the controls are a mode of the program that keeps every argument, and wrappers that lost their `dec`
         bad = leaky(tmp, src)
         print('peak memory in KiB for few and many calls: stock, image; what a leak of one array for each call would add')
-        for n, few, many in (100003, 20, 2000), (17, 1000, 2000000), (0, 1000, 2000000):
+        for n, few, many in (100003, 20, 2000), (17, 1000, 2000000), (4, 1000, 2000000), (0, 1000, 2000000):
             for mode, name, leaks in [(m, c, False) for m in ('again', 'fresh', 'kept') for c in ('this', 'no cmov')] + [
                     ('again', 'no cmov', True), ('fresh', 'no cmov', True)]:
+                if name != 'this' and n < SHORT: continue
                 program = bad if leaks else mine
                 row = []
                 for k in (few, many):
