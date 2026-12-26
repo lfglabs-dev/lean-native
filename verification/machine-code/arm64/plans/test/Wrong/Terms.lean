@@ -29,3 +29,12 @@ def acceptsSum {m : Nat} (elem sum : Name) (g : Term m .word) (i : Nat) (f : Nam
     return true
   catch _ => return false
   finally setEnv before
+
+/-- Whether the kernel takes `proof` as a proof of `type`. Only the answer that it proves something else is a no; every other error, as a
+statement without a type or a proof that takes too long, ends the test. -/
+def kernelTakes (type proof : Expr) : MetaM Bool := do
+  match (← getEnv).addDeclCore (Core.getMaxHeartbeats {}).toUSize defaultMaxRecDepth.toUSize
+      (.thmDecl { name := `planted, levelParams := [], type, value := proof }) none with
+  | .ok _ => return true
+  | .error (.declTypeMismatch ..) => return false
+  | .error e => throwError "no answer of the kernel: {e.toMessageData (← getOptions)}"

@@ -27,7 +27,7 @@ def cases : List (Name × Term 32 .cond × Term 32 .word) := [
 set_option maxHeartbeats 0 in
 run_meta do
   for (f, c, g) in cases do
-    let (_, proof, _) ← equation makers (fun _ => false) f
+    let (_, _, proof) ← equation (fun _ => false) f
     unless ← accepts c g f proof do throwError "{f}: the right plan was refused"
     let mut n : Nat := 0
     for (c, g) in (wrong c).map (·, g) ++ (wrong g).map (c, ·) do

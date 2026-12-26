@@ -160,7 +160,7 @@ def numberOf (op : Mix) (m : Nat) (g : Term m .word) (i : Nat) (vectors : Bool) 
 def some8 {α β : Type} {n m : Nat} [Word α n] [Word β m] (o : File) (op : Mix) (d i : Nat) : G (Option (File × Nat × Nat)) := do
   let g : Term m .word ← randTerm d .word
   let i := i % 2 ^ m
-  let some p := (match op with | .add => makers.total n g i | .join op => makers.joined n op g i) | return none
+  let some p := (match op with | .add => planOf (.total n g i) | .join op => planOf (.joined n op g i)) | return none
   let some q := planOf? p.name | throw (.userError s!"{p.name} is no name")
   unless q.name = p.name do throw (.userError "another plan")
   let code ← codeOf p

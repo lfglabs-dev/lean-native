@@ -16,3 +16,6 @@ open Entry
 #print axioms gathered_mixed
 #print axioms mixed_correct
 #print axioms sends_correct
+#print axioms planOf_emit
+#print axioms planOf_total
+#print axioms planOf_joined
