@@ -29,6 +29,15 @@ LOCAL = 'section\nattribute [local csimp] change\n'
 QUIET = 'set_option linter.all false\n'
 MAYBE = 'compiled code that may not be the definition'
 
+MAP = 'def f (xs : Array UInt32) : Array UInt32 := xs.map fun x => '
+
+
+def loud(*names):
+    return refused(f'the compiled code calls {", ".join(names)}: a call that may have an effect')
+
+
+PANIC = loud('mkPanicMessageWithDecl', 'panicCore')
+
 # The program, and the exact answer about its function `f`; if there is more: the imports that the compiled module gets, in place of its own, with
 # TMP for its folder. There are modules `Evil` and `E»vil` in that folder: they have a false theorem and an initializer.
 CASES = {
@@ -136,6 +145,70 @@ CASES = {
         refused('step has code of its own, step._unsafe_rec: compiled code that may not be the definition')),
     'compiler_pass': ('import Lean\nopen Lean.Compiler.LCNF\n@[cpass] meta def pass : PassInstaller := { phase := .base, install := pure }\n' + F + '(fun x => x % 3 == 0)',
         refused('the module has entries for Lean.Compiler.LCNF.passManagerExt, which may change compiled code'), 'Init'),
+    # code with an effect: the kernel sees only the value
+    'panic': (MAP + 'if x > 3 then panic! "no" else x',
+        PANIC),
+    'panic_position': (MAP + 'if x > 3 then panicWithPos "M" 1 2 "no" else x',
+        loud('mkPanicMessage', 'panicCore')),
+    'panic_unreachable': (MAP + 'if x > 3 then unreachable! else x',
+        PANIC),
+    'panic_assert': (MAP + 'assert! x > 3; x',
+        PANIC),
+    'panic_constant': ('def c : UInt32 := panic! "no"\n' + MAP + 'x + c',
+        PANIC),
+    'panic_helper': ('def h (x : UInt32) : UInt32 := if x > 3 then panic! "no" else x\n@[noinline] def h2 (x : UInt32) : UInt32 := h x + 1\n' + MAP + 'h2 x',
+        PANIC),
+    'panic_array': (MAP + 'x + (#[1, 2] : Array UInt32)[5]!',
+        loud('Array.get!InternalBorrowed')),
+    'panic_list': (MAP + 'x + ([] : List UInt32).head!',
+        loud('List.head!._redArg')),
+    'panic_option': (MAP + 'x + (none : Option UInt32).get!',
+        PANIC),
+    'trace': (MAP + 'dbgTrace "x" fun _ => x + 1',
+        loud('dbgTrace')),
+    'trace_syntax': (MAP + 'dbg_trace "x"; x + 1',
+        loud('dbgTrace')),
+    'trace_value': (MAP + 'dbgTraceVal (x + 1)',
+        loud('Nat.reprFast', 'dbgTrace')),
+    'trace_shared': ('def f (xs : Array UInt32) : Array UInt32 := (dbgTraceIfShared "shared" xs).map (· + 1)',
+        loud('dbgTraceIfShared')),
+    'trace_stack': (MAP + 'dbgStackTrace fun _ => x + 1',
+        loud('dbgStackTrace')),
+    'trace_stack_if': (MAP + 'dbgStackTraceIf (x > 3) fun _ => x + 1',
+        loud('dbgStackTraceIf._redArg')),
+    'trace_outside': ('def f (xs : Array UInt32) : Array UInt32 := dbgTrace "x" fun _ => xs.map (· + 1)',
+        loud('dbgTrace')),
+    'trace_test': (F + '(fun x => dbgTrace "x" fun _ => x > 3)',
+        loud('dbgTrace')),
+    'trace_sum': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => dbgTrace "x" fun _ => s + x) 7',
+        loud('dbgTrace')),
+    'trace_start': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + x) (dbgTrace "x" fun _ => 7)',
+        loud('dbgTrace')),
+    'trace_max': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => dbgTrace "x" fun _ => max s x) 0',
+        loud('dbgTrace')),
+    'trace_mixed': ('def f (xs : Array UInt8) : Array UInt32 := xs.map fun x => dbgTrace "x" fun _ => x.toUInt32',
+        loud('dbgTrace')),
+    'sleep': (MAP + 'dbgSleep 1 fun _ => x + 1',
+        loud('dbgSleep')),
+    'task': (MAP + '(Task.spawn fun _ => x + 1).get',
+        loud('Task.spawn', 'Task.get')),
+    'linear': ('def f (xs : Array UInt32) : Array UInt32 := xs.markLinear.map (· + 1)',
+        loud('Array.markLinear')),
+    'io_unsafe': ('unsafe def say (x : UInt32) : UInt32 := unsafeBaseIO do\n  let _ ← (IO.println "x").toBaseIO\n  return x\n@[implemented_by say] def h (x : UInt32) : UInt32 := x\n' + MAP + 'h x',
+        refused('h has implemented_by: ' + MAYBE)),
+    'address_unsafe': ('unsafe def f (xs : Array UInt32) : Array UInt32 := xs.map fun x => x + (ptrAddrUnsafe xs).toUInt32',
+        refused('f is unsafe or partial')),
+    'no_code': ('noncomputable ' + MAP + 'x + 1',
+        refused('f has no compiled code')),
+    # here the effect is not in the code: the compiler removes a value that is not used, and `h` is not reached
+    'trace_unused': (QUIET + MAP + 'let _y := dbgTrace "x" fun _ => x + 1; x + 2',
+        accepted('emit_u32_Tav2_')),
+    'trace_other': ('def h (x : UInt32) : UInt32 := dbgTrace "x" fun _ => x\n' + MAP + 'x + 2',
+        accepted('emit_u32_Tav2_')),
+    'address': (MAP + 'withPtrAddr xs (fun _ => x + 1) (fun _ _ => rfl)',
+        accepted('emit_u32_Tav1_')),
+    'helper': ('@[noinline] def h (x : UInt32) : UInt32 := x + 1\n' + MAP + 'h x',
+        accepted('emit_u32_Tav1_')),
     # imports: a name with » is printed without quotes, and Lean makes a path from it as it is
     'import_std': ('import Std.Data.HashMap\n' + F + '(fun x => x % 3 == 0)',
         accepted('emit_u32_ATErv3_0_v')),
