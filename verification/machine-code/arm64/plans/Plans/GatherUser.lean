@@ -39,7 +39,8 @@ structure WordCall (cpu : Cpu) (xs : Array α) (s : St) : Prop where
 /-- From the object to its slots. -/
 def wordMoves : Moves := [(0, 24)]
 
-/-- After the return to `ret`: status 1 and `r` in the low bits of x0. The entry has run in every case. Memory is as before, and the registers
+/-- After the return to `ret`: status 1 and `r` in the low `m` bits of x0. For `m < 64` nothing is said about the bits above them, which need not
+be zero: the caller must take the low `m` bits only. The entry has run in every case. Memory is as before, and the registers
 are as the procedure call standard says. -/
 structure WordAnswer (r : β) (s : St) (ret : BitVec 64) (u : St) : Prop where
   running : u.status = .Running

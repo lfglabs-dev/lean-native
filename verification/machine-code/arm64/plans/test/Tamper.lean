@@ -5,7 +5,7 @@ import ArmLower.Forms
 
 /-! `tamper PLAN...`: the instructions of these plans, with the additions in front, are of forms in the list of `ArmLower/Forms.lean`, which
 `difftest/emitted.py` compares with a processor. Then every byte with each of the 255 other values: how many does `checkMoved` accept?
-The theorem `checkMoved_unique` says it for every change of any number of bytes. -/
+The theorem `checkMoved_unique` says it for every change of any number of bytes, for the same plan and the same choice of registers. -/
 
 open Entry ArmLower
 
