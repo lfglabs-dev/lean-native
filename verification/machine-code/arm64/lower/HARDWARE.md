@@ -2,11 +2,11 @@
 
 Rule: an instruction may be used only after the CPU model and real hardware gave the same results for it.
 
-- `ArmLower/Forms.lean` computes the list of forms (188) by running `emit` on examples. A form is an instruction without
+- `ArmLower/Forms.lean` computes the list of forms (218) by running `emit` on examples. A form is an instruction without
   its register numbers and varying constants; the zero register, lane numbers, extension widths and conditions stay.
-- `ArmLower/FormsProof.lean`, `emit_forms`: for all code that `fit` accepts, every emitted instruction has a form
+- `ArmLower/FormsProof.lean`, `emitAll_forms`: for all code that `fit` accepts, every emitted instruction has a form
   in the list. So a new case in `emit` or `Sve.lean` that is not in the list breaks the build.
-- `test/Snippets.lean` makes 2528 snippets, up to 12 for a form, more where all constants are tested. They are single instructions
+- `test/Snippets.lean` makes 2894 snippets, up to 12 for a form, more where all constants are tested. They are single instructions
   that `emit` gives with random registers (equal ones too), after a comparison if they read the flags; branches run in whole
   programs, forwards and backwards. It exits with 1 if a form, or an end of a range of constants, has no snippet.
 - `../difftest/emitted.py` runs them and writes `forms.tsv`: form, constants, the snippets of `cases.py` that contain it,
@@ -39,6 +39,6 @@ Under qemu: `sh test/run.sh` with `QEMU=path`, and `python3 -I ../difftest/emitt
 
 ## Not covered
 - Branch distances: up to 500 instructions, not the ends of the encodable range.
-- Other vector lengths than 128 bits: only `test/run.sh` under qemu runs the three SVE instructions with them.
+- Other vector lengths than 128 bits: only `test/run.sh` under qemu runs the SVE instructions with them.
 - Not every register number with every form; the initial flags are 0; x28 to x30 and SP are not compared.
 - `emitted.py` compares single instructions. Timing, memory ordering between threads and self-modifying code are no part of it.

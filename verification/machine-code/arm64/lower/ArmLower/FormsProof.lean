@@ -47,10 +47,12 @@ theorem rep_mem (a : Opd Nat) : rep a ∈ Forms.opds := by
   | imm v => simp only [rep]; split <;> simp [Forms.opds]
 
 theorem set_mem {r : Rhs Nat} (h : r ∈ Forms.rhs) : .set 0 r ∈ Forms.instrs := by
-  simp only [Forms.instrs, List.mem_append, List.mem_map]; exact .inl (.inl (.inl ⟨r, h, rfl⟩))
+  simp only [Forms.instrs, List.mem_append, List.mem_map]; exact .inl (.inl (.inl (.inl ⟨r, h, rfl⟩)))
 
 theorem vset_mem {r : VRhs Nat} (h : r ∈ Forms.vrhs) : .vset 0 r ∈ Forms.instrs := by
-  simp only [Forms.instrs, List.mem_append, List.mem_map]; exact .inl (.inr ⟨r, h, rfl⟩)
+  simp only [Forms.instrs, List.mem_append, List.mem_map]; exact .inl (.inl (.inr ⟨r, h, rfl⟩))
+
+theorem more_mem {i : Mach.Instr Nat} (h : i ∈ Forms.more) : i ∈ Forms.instrs := List.mem_append_right _ h
 
 theorem opd_mem {a : Opd Nat} (h : a ∈ Forms.opds) : .opd a ∈ Forms.rhs := by
   simp only [Forms.rhs, List.mem_append, List.mem_map]
@@ -294,7 +296,7 @@ theorem load_mem {w : IntWidth} (h : okW w = true) {o : Opd Nat} (ho : o ∈ For
 theorem store_mem {w : IntWidth} (h : okW w = true) {o a : Opd Nat} (ho : o ∈ Forms.opds) (ha : a ∈ Forms.opds) :
     .store w 0 o a ∈ Forms.instrs := by
   simp only [Forms.instrs, List.mem_append, List.mem_map, Forms.pairs, List.mem_flatMap]
-  refine .inl (.inl (.inr ⟨(w, o, a), ⟨w, ?_, (o, a), ⟨o, ho, a, ha, rfl⟩, rfl⟩, rfl⟩))
+  refine .inl (.inl (.inl (.inr ⟨(w, o, a), ⟨w, ?_, (o, a), ⟨o, ho, a, ha, rfl⟩, rfl⟩, rfl⟩)))
   cases w <;> first | (simp [Forms.widths]; done) | cases h
 
 theorem listed_load (d b : Nat) (o : Opd Nat) {w : IntWidth} (h : okW w = true) : Listed (ins (.set d (.load w b o))) := by
@@ -342,7 +344,7 @@ theorem form_ushr {k n : Nat} (h : okK k = true) (h0 : 0 < n) (hn : n < k) (d a 
   · simp only [form, ushr, ite_eq_right (h64 ⟨n, hn⟩ h0)]
     rfl
 
-theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset d r) := by
+theorem listed_vset (d : Nat) {P : List Nat} {r : VRhs Nat} (h : okVR P r = true) : Listed (vset d r) := by
   cases r with
   | mov a =>
     refine listed_ins (vset_mem (r := .mov 0) (by simp [Forms.vrhs])) ?_
@@ -382,7 +384,8 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
   | compress k c a =>
     simp only [okVR, Bool.and_eq_true] at h
     refine listed_ins (vk_mem h.1.1 (r := .compress k 0 1) (by simp)) ?_
-    rcases k_mem h.1.1 with rfl | rfl <;> (simp only [vset, List.map, form]; decide)
+    rw [vset]
+    split <;> rcases k_mem h.1.1 with rfl | rfl <;> (simp only [List.map, form]; decide)
   | shr k n a =>
     simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at h
     refine listed_ins (vk_mem h.1.1 (r := .shr k 1 0) (by simp)) ?_
@@ -401,21 +404,64 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
       simp only [List.map, form, e]; decide
     · refine listed_ins (hm _ (rep_mem (.reg 0))) ?_
       simp only [List.map, form, e]; decide
+  | test => cases h
+  | nz => cases h
+
+/-! ## Predicates -/
+
+theorem okP_k {P : List Nat} {k n : Nat} (h : okP P k n = true) : okK k = true := by
+  simp only [okP, Bool.and_eq_true, beq_iff_eq] at h
+  rw [← h.2, laneOf]
+  split <;> rfl
+
+theorem listed_test (d : Nat) {P : List Nat} {r : VRhs Nat} (h : okT P d r = true) : Listed (vset d r) := by
+  cases r with
+  | test k op a b =>
+    simp only [okT, Bool.and_eq_true] at h
+    rcases k_mem (okP_k h.1.1) with rfl | rfl
+    · refine listed_ins (j := .vset 16 (.test 32 op 0 1)) (more_mem ?_) ?_
+      · cases op <;> simp [Forms.more, Forms.pairs, Forms.cmpOps]
+      · cases op <;> (simp only [vset, vtest, List.map, form]; decide)
+    · refine listed_ins (j := .vset 18 (.test 64 op 0 1)) (more_mem ?_) ?_
+      · cases op <;> simp [Forms.more, Forms.pairs, Forms.cmpOps]
+      · cases op <;> (simp only [vset, vtest, List.map, form]; decide)
+  | nz k a =>
+    simp only [okT, Bool.and_eq_true] at h
+    rcases k_mem (okP_k h.1) with rfl | rfl
+    · refine listed_ins (j := .vset 16 (.nz 32 0)) (more_mem (by simp [Forms.more])) ?_
+      simp only [vset, List.map, form]; decide
+    · refine listed_ins (j := .vset 18 (.nz 64 0)) (more_mem (by simp [Forms.more])) ?_
+      simp only [vset, List.map, form]; decide
+  | _ => cases h
+
+theorem listed_ptrue {k : Nat} (h : okK k = true) (p : BitVec 4) : Listed [ptrue k p] := by
+  refine listed_ins (vk_mem h (r := .compress k 0 1) (by simp)) ?_
+  rcases k_mem h with rfl | rfl <;> (simp only [ptrue, List.map, form]; decide)
+
+theorem listed_start (P : List Nat) : Listed (start P) := by
+  intro i hi
+  obtain ⟨⟨p, k, l⟩, hp, hi⟩ := List.mem_flatMap.1 hi
+  dsimp only at hi
+  split at hi
+  · refine listed_ptrue ?_ _ i hi
+    simp only [List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hp
+    rcases hp with h | h | h | h | h | h <;> rw [h.2.1] <;> rfl
+  · cases hi
 
 /-! ## All operations -/
 
-theorem listed_op {i : Mach.Instr Nat} (h : okI i = true) : Listed (ins i) := by
+theorem listed_op {P : List Nat} {i : Mach.Instr Nat} (h : okI P i = true) : Listed (ins i) := by
   cases i with
   | store w b o a =>
     simp only [okI, Bool.and_eq_true] at h
     exact listed_store b o a h.1.1.1
   | vset d r =>
-    simp only [okI, Bool.and_eq_true] at h
-    exact listed_vset d h.2
+    simp only [okI, Bool.or_eq_true, Bool.and_eq_true] at h
+    exact h.elim (fun h => listed_vset d h.2) (listed_test d)
   | vstore b o a =>
     refine listed_append (listed_address _ _ _) ?_
     have hm : ∀ o ∈ Forms.opds, .vstore 0 o 0 ∈ Forms.instrs := fun o ho => by
-      simp only [Forms.instrs, List.mem_append, List.mem_map]; exact .inr ⟨o, ho, rfl⟩
+      simp only [Forms.instrs, List.mem_append, List.mem_map]; exact .inl (.inr ⟨o, ho, rfl⟩)
     rcases form_address 16 b o with e | e
     · refine listed_ins (hm _ (rep_mem (.imm 0))) ?_
       simp only [List.map, form, e]; decide
@@ -461,6 +507,21 @@ theorem listed_op {i : Mach.Instr Nat} (h : okI i = true) : Listed (ins i) := by
     | load w b o =>
       simp only [okR, Bool.and_eq_true] at h
       exact listed_load d b o h.1.1
+    | sha n a b =>
+      simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at h
+      have hn : n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 := by omega
+      rw [ins]
+      refine listed_two _ _ (listed_ins (j := .set 0 (.sha n (rep a) (rep b))) (more_mem ?_) ?_)
+      · simp only [Forms.more, List.mem_append, List.mem_map, Forms.pairs, List.mem_flatMap]
+        exact .inl (.inl ⟨(n, rep a, rep b), ⟨n, by simpa using hn, _, ⟨_, rep_mem a, _, rep_mem b, rfl⟩, rfl⟩, rfl⟩)
+      · simp only [List.map, form, reg_x, reg_opR _ a, reg_opR _ b]
+        rcases hn with rfl | rfl | rfl | rfl <;> by_rep a, b
+    | count k c =>
+      rcases k_mem (okP_k h) with rfl | rfl
+      · refine listed_ins (j := .set 0 (.count 32 16)) (more_mem (by simp [Forms.more])) ?_
+        simp only [ins, List.map, form]; decide
+      · refine listed_ins (j := .set 0 (.count 64 18)) (more_mem (by simp [Forms.more])) ?_
+        simp only [ins, List.map, form]; decide
     | lane k i a =>
       simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨⟨hk, hi⟩, _⟩ := h
@@ -501,8 +562,7 @@ theorem listed_back (op : LeanNative.Loop.CmpOp) (t : BitVec 64) : Listed [.bCon
   refine listed_of (cond_mem op _ (.tail _ (.tail _ (.head _)))) ?_
   simp only [List.map, form]; cases op <;> decide
 
-/-- **The list of forms is complete.** -/
-theorem emit_forms : ∀ {c : Code Nat}, fit c = true → Listed (emit c)
+theorem emit_forms {P : List Nat} : ∀ {c : Code Nat}, fit P c = true → Listed (emit c)
   | .skip, _ => listed_nil
   | .ins _, h => listed_op h
   | .seq _ _, h => by
@@ -522,6 +582,10 @@ theorem emit_forms : ∀ {c : Code Nat}, fit c = true → Listed (emit c)
     simp only [fit, Bool.and_eq_true] at h
     exact listed_append (listed_b _) (listed_append (emit_forms h.2)
       (listed_append (listed_append (emit_forms h.1.1) (listed_cmp c)) (listed_back c.op _)))
+
+/-- **The list of forms is complete.** -/
+theorem emitAll_forms {P : List Nat} {c : Code Nat} (h : fit P c = true) : Listed (emitAll c) :=
+  listed_append (listed_start _) (emit_forms h)
 
 theorem ret_listed : Listed [.ret (x 30)] := by
   intro i hi

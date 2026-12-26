@@ -59,7 +59,7 @@ def states(xs, vs, ps, mem, flags, i, n):
     regs = flags or xs[:2]
     if len(set(regs)) == 2: values = list(itertools.product(EDGE, EDGE))[i::n]
     elif regs: values = [(v,) * len(regs) for v in EDGE]
-    else: values = [()] * (len(PRED) + 14 if vs or mem else 4)
+    else: values = [()] * (len(PRED) + 14 if vs or ps or mem else 4)
     if len(values) < 12: values += [None] * (12 - len(values))
     for j, v in enumerate(values + [None] * (6 * SCALE)):
         rnd.seed(f'{SEED} {i} {j} {xs} {vs} {mem} {flags}')
