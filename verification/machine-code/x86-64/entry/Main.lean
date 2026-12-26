@@ -8,7 +8,7 @@ import Entry.Accept
 and writes them in `DIR`, and `DIR/offer.json`.
 `x86-entry accept DIR` decides about each proof (`Accept.lean`) and writes `DIR/image.o` and `DIR/accepted.json`.
 `x86-entry check FILE PLAN,PLAN... OBJECT...` looks at the linked program `FILE`; the `OBJECT`s are those with the callers:
-the wrappers, and stock's object, which calls the code for the feature word. It prints the fields for the receipt, or the reason of the
+the wrappers with the function that asks for the feature word, and stock's object, which has none. It prints the fields for the receipt, or the reason of the
 refusal, and then ends with exit code 1.
 -/
 
