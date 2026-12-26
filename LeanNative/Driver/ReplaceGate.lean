@@ -899,7 +899,7 @@ the last bound first, `js` the join points. `Proofs/Replace/CallersProof` has wh
 abbrev Types := List (VarId × LNIRType)
 abbrev Joins := List (JoinPointId × List LNIRType)
 
-/-- The type of a result of an operation. The operands decide it only for a copy. -/
+/-- The type of a result of an operation. The operands decide it only for a copy; a field read has the type it names. -/
 def primTy? : LNIR0.PrimOp → List (Option LNIRType) → Option LNIRType
   | .copy, [t] => t
   | .add s, _ | .sub s, _ | .mul s, _ | .udiv s, _ | .urem s, _ | .sdiv s, _ | .srem s, _ | .band s, _ | .bor s, _
