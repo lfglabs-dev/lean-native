@@ -10,6 +10,7 @@ def lit(b):
 
 
 program, caller, code = (open(p, 'rb').read() for p in sys.argv[1:4])
+end = 0xd0 + len(code)  # the one segment: headers, caller, entry
 print(f'''import Entry.User
 
 /-!
@@ -37,7 +38,7 @@ def entryCode : ByteArray := {lit(code)}
 def entryName : ByteArray := ⟨#[{', '.join(str(c) for c in b'filter_mod3')}]⟩
 
 def report : Image.Report where
-  view := {{ machine := .aarch64, fixed := true, loads := [⟨1, 5, 0, 0x400000, 0x3b0, 0x3b0, 0x1000⟩], relro := [], writes := [] }}
+  view := {{ machine := .aarch64, fixed := true, loads := [⟨1, 5, 0, 0x400000, {end:#x}, {end:#x}, 0x1000⟩], relro := [], writes := [] }}
   addr := 0x4000d0
   sites := [0x4000bc]
 

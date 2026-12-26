@@ -16,7 +16,7 @@ open LeanNative.Loop hiding St
 open LeanNative.Loop.Mach (rdN)
 
 /-- The segment of the program at its address. -/
-def segment : Region := ⟨0x400000, .rx, (program.data.toList.take 0x3b0).map (·.toBitVec)⟩
+def segment : Region := ⟨0x400000, .rx, (program.data.toList.take 0x488).map (·.toBitVec)⟩
 
 /-- The CPU at the call instruction, with the program in memory. -/
 def atCall (rs : List Region) (args : List Nat) : St where
@@ -36,9 +36,9 @@ def imageOf (m : Mem) : Image.Memory where
 
 theorem agree_imageOf (m : Mem) : Installed.Agree (imageOf m) m := fun _ _ => ⟨rfl, rfl, rfl⟩
 
-theorem size_program : program.data.toList.length = 1480 := by decide +kernel
+theorem size_program : program.data.toList.length = 1696 := by decide +kernel
 
-theorem cell_program (rs : List Region) {i : Nat} (h : i < 0x3b0) :
+theorem cell_program (rs : List Region) {i : Nat} (h : i < 0x488) :
     ∃ b, program.data.toList[i]? = some b ∧
       (memory (segment :: rs)).cells (BitVec.ofNat 64 (0x400000 + i)) = some (some (Perm.rx, ()), b.toBitVec) := by
   have hl : i < program.data.toList.length := by rw [size_program]; omega
@@ -55,9 +55,9 @@ theorem cell_program (rs : List Region) {i : Nat} (h : i < 0x3b0) :
 /-- The program is loaded as `Image.Loaded` says, whatever else is in memory. -/
 theorem loaded (rs : List Region) : Image.Loaded 4096 program report.view 0 (imageOf (memory (segment :: rs))) := by
   have key : ∀ i s a, Image.Quiet 4096 report.view i s a →
-      s = ⟨1, 5, 0, 0x400000, 0x3b0, 0x3b0, 0x1000⟩ ∧ ∃ k, k < 0x3b0 ∧ a = 0x400000 + k := by
+      s = ⟨1, 5, 0, 0x400000, 0x488, 0x488, 0x1000⟩ ∧ ∃ k, k < 0x488 ∧ a = 0x400000 + k := by
     intro i s a q
-    have hs : s = ⟨1, 5, 0, 0x400000, 0x3b0, 0x3b0, 0x1000⟩ := by
+    have hs : s = ⟨1, 5, 0, 0x400000, 0x488, 0x488, 0x1000⟩ := by
       have := List.mem_of_getElem? q.seg
       simpa [report] using this
     subst hs

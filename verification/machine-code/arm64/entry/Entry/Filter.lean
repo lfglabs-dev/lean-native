@@ -51,11 +51,32 @@ def finish : Stmt := .store .i64 0 (v64 11) (lshr (v64 13) 2)
 
 def bytesOfWords : Exp .i64 := .bin .shl (lshr (v64 0) 2) (c64 2)
 
-/-- One word at a time, without a branch in the loop. -/
+/-- Lane `i` of vector 0 goes to the free byte in variable `p`; variable `q` is the next free byte: lane `i` of vector 3 is
+the size of the word if it is kept, else 0. -/
+def laneStep (p q i : Nat) : Stmt := block [
+  .lane 4 .i32 20 (.var 0) i,
+  .store .i32 0 (v64 p) (.var 20),
+  .lane 4 .i32 20 (.var 3) i,
+  set q (v64 p + .conv false .i64 (.var (w := .i32) 20))]
+
+/-- Four words, tested at once and then stored one by one, without a branch. Vectors: 0 words, 1 the inverse, 2 the limit,
+3 the mask, 5 zeros, 6 ones, 7 the size of a word. Each word goes over the zero of the dropped word before it. -/
+def lanesStep : Stmt := block [
+  .vload 4 .i32 0 (.inp 0) (v64 12),
+  .vset 4 .i32 3 (.sel .ule (.bin .mul (.var 0) (.var 1) : VExp 4 .i32) (.var 2) (.var 6) (.var 5)),
+  .vset 4 .i32 0 (.bin .and_ (.var 0) (.var 3)),
+  .vset 4 .i32 3 (.bin .and_ (.var 3) (.var 7)),
+  laneStep 13 14 0, laneStep 14 15 1, laneStep 15 16 2, laneStep 16 13 3]
+
+/-- Four words at a time with NEON; a loop over words takes the rest. -/
 def filterBase : K where
   name := "filter_mod3"
   params := [.bytes]
-  body := block [set 11 bytesOfWords, .for_ 12 (c64 0) (v64 11) (c64 4) wordStep, finish]
+  body := block [set 11 bytesOfWords, set 10 (.bin .shl (lshr (v64 0) 4) (c64 4)),
+    .vset 4 .i32 1 (.splat (.lit inv3)), .vset 4 .i32 2 (.splat (.lit max3)), .vset 4 .i32 5 (.splat (.lit 0#32)),
+    .vset 4 .i32 6 (.splat (.lit 0xffffffff#32)), .vset 4 .i32 7 (.splat (.lit 4#32)),
+    .for_ 12 (c64 0) (v64 10) (c64 16) lanesStep,
+    .for_ 12 (v64 10) (v64 11) (c64 4) wordStep, finish]
   out := .into (bytesOfWords + c64 8)
 
 /-- Vectors of four words: 0 words, 1 the inverse, 2 the limit, 3 count; of width `i1`: 0 mask. -/
@@ -69,7 +90,7 @@ def blockStep : Stmt := block [
   .lane 4 .i32 20 (.var 3) 0,
   set 13 (v64 13 + .bin .shl (.conv false .i64 (.var (w := .i32) 20)) (c64 2))]
 
-/-- Four words at a time with SVE `COMPACT`; the loop of `filterBase` takes the rest. -/
+/-- Four words at a time with SVE `COMPACT`; the same loop over words takes the rest. -/
 def filterSve : K where
   name := "filter_mod3_sve"
   params := [.bytes]

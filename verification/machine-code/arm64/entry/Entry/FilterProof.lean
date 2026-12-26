@@ -160,7 +160,7 @@ theorem wordStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i <
   exact ⟨h.ok, rfl, get_setVar _ _ _,
     (get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans h.v11)⟩
 
-/-! ### Four words -/
+/-! ### Four words with SVE -/
 
 theorem kept_block (b : ByteArray) (i : Nat) : kept b (i + 4) =
     kept b i ++ [wordAt b i, wordAt b (i + 1), wordAt b (i + 2), wordAt b (i + 3)].filter test3 := by
@@ -307,6 +307,198 @@ theorem blockStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i 
     (keep' _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans hc.m1,
     (keep' _ (by decide) (by decide) (by decide) (by decide) (by decide)).trans hc.m2⟩
 
+/-! ### Four words, lane by lane -/
+
+/-- The constants of `lanesStep`. -/
+structure Lanes (b : ByteArray) (s : St) : Prop extends Consts b s where
+  m5 : s.vars.get (.vec 4 .i32, 5) = Vector.replicate 4 0#32
+  m6 : s.vars.get (.vec 4 .i32, 6) = Vector.replicate 4 0xffffffff#32
+  m7 : s.vars.get (.vec 4 .i32, 7) = Vector.replicate 4 4#32
+
+theorem Lanes.of_eq {t : St} (h : Lanes b s) (h10 : t.vars.get (.i64, 10) = s.vars.get (.i64, 10))
+    (hv : ∀ i, i ≠ 0 → i ≠ 3 → t.vars.get (.vec 4 .i32, i) = s.vars.get (.vec 4 .i32, i)) : Lanes b t :=
+  ⟨⟨h10.trans h.v10, (hv 1 (by decide) (by decide)).trans h.m1, (hv 2 (by decide) (by decide)).trans h.m2⟩,
+    (hv 5 (by decide) (by decide)).trans h.m5, (hv 6 (by decide) (by decide)).trans h.m6,
+    (hv 7 (by decide) (by decide)).trans h.m7⟩
+
+/-- A kept word, else 0. -/
+def wordOr0 (x : BitVec 32) : BitVec 32 := if test3 x then x else 0
+def sizeOr0 (x : BitVec 32) : BitVec 32 := if test3 x then 4 else 0
+def maskOf (x : BitVec 32) : BitVec 32 := if test3 x then 0xffffffff else 0
+
+theorem and_mask (x : BitVec 32) : x &&& maskOf x = wordOr0 x := by
+  rw [maskOf, wordOr0]
+  split
+  · exact BitVec.and_allOnes
+  · exact BitVec.and_zero
+
+theorem mask_and (x : BitVec 32) : maskOf x &&& 4#32 = sizeOr0 x := by
+  rw [maskOf, sizeOr0]; split <;> rfl
+
+theorem masks_eval {env : Env} {x y z t : BitVec 32} (g0 : env.get (.vec 4 .i32, 0) = #v[x, y, z, t])
+    (g1 : env.get (.vec 4 .i32, 1) = Vector.replicate 4 inv3) (g2 : env.get (.vec 4 .i32, 2) = Vector.replicate 4 max3)
+    (g5 : env.get (.vec 4 .i32, 5) = Vector.replicate 4 0#32)
+    (g6 : env.get (.vec 4 .i32, 6) = Vector.replicate 4 0xffffffff#32) :
+    (VExp.sel .ule (.bin .mul (.var 0) (.var 1) : VExp 4 .i32) (.var 2) (.var 6) (.var 5) : VExp 4 .i32).eval env =
+      #v[maskOf x, maskOf y, maskOf z, maskOf t] := by
+  have e : (VExp.sel .ule (.bin .mul (.var 0) (.var 1) : VExp 4 .i32) (.var 2) (.var 6) (.var 5) : VExp 4 .i32).eval env =
+      Vector.ofFn fun i : Fin 4 => if CmpOp.ule.eval (Vector.zipWith (VBin.eval .mul) #v[x, y, z, t] (Vector.replicate 4 inv3))[i]
+        (Vector.replicate 4 max3)[i] then (Vector.replicate 4 0xffffffff#32)[i] else (Vector.replicate 4 0#32)[i] := by
+    rw [← g0, ← g1, ← g2, ← g5, ← g6]; rfl
+  rw [e]
+  refine (congrArg Vector.ofFn (funext fun i => ?_)).trans ((ofFn_four fun i => maskOf #v[x, y, z, t][i]).trans
+    (at_four maskOf x y z t))
+  simp only [Fin.getElem_fin, Vector.getElem_zipWith, Vector.getElem_replicate]
+  rfl
+
+theorem zip_four {α : Type} (f : α → α → α) (x y z t x' y' z' t' : α) :
+    Vector.zipWith f #v[x, y, z, t] #v[x', y', z', t'] = #v[f x x', f y y', f z z', f t t'] := by
+  refine Vector.ext fun i hi => ?_
+  rw [Vector.getElem_zipWith]
+  match i, hi with
+  | 0, _ | 1, _ | 2, _ | 3, _ => rfl
+
+theorem and_eval {env : Env} {i j : Nat} {x y z t x' y' z' t' : BitVec 32} (g : env.get (.vec 4 .i32, i) = #v[x, y, z, t])
+    (g' : env.get (.vec 4 .i32, j) = #v[x', y', z', t']) :
+    (.bin .and_ (.var i) (.var j) : VExp 4 .i32).eval env = #v[x &&& x', y &&& y', z &&& z', t &&& t'] := by
+  show Vector.zipWith (VBin.eval .and_) (env.get (.vec 4 .i32, i)) (env.get (.vec 4 .i32, j)) = _
+  rw [g, g']; exact zip_four (VBin.and_.eval (n := 32)) x y z t x' y' z' t'
+
+/-- After `i` words, with the next free byte in variable `p`. -/
+structure Upto (b : ByteArray) (i p : Nat) (s : St) : Prop where
+  ok : s.ok = true
+  bufs : s.bufs = #[packed (4 * (b.size / 4) + 8) (kept b i)]
+  free : s.vars.get (.i64, p) = BitVec.ofNat 64 (4 * (kept b i).length)
+
+theorem lane_exec {x i j : Nat} {v : BitVec 32}
+    (h : (show Vector (BitVec 32) 4 from s.vars.get (.vec 4 .i32, j)).toArray.getD i 0 = v) :
+    (Stmt.lane 4 .i32 x (.var j) i).exec inp s = s.setVar (.int .i32, x) v := congrArg (s.setVar (.int .i32, x)) h
+
+theorem laneStep_run (hb : b.size < 2 ^ 62) {i p q l : Nat} (hi : i < b.size / 4) (h : Upto b i p s)
+    (h0 : (show Vector (BitVec 32) 4 from s.vars.get (.vec 4 .i32, 0)).toArray.getD l 0 = wordOr0 (wordAt b i))
+    (h3 : (show Vector (BitVec 32) 4 from s.vars.get (.vec 4 .i32, 3)).toArray.getD l 0 = sizeOr0 (wordAt b i)) :
+    Upto b (i + 1) q ((laneStep p q l).exec inp s) ∧ ∀ v : Var, v ≠ (.int .i32, 20) → v ≠ (.i64, q) →
+      ((laneStep p q l).exec inp s).vars.get v = s.vars.get v := by
+  have hl := kept_length b i
+  have hp : ((.i64, p) : Var) ≠ (.int .i32, 20) := fun h => by cases h
+  let s1 := s.setVar (.int .i32, 20) (wordOr0 (wordAt b i))
+  have x1 : (Stmt.lane 4 .i32 20 (.var 0) l).exec inp s = s1 := lane_exec h0
+  have g20 : s1.vars.get (.int .i32, 20) = wordOr0 (wordAt b i) := get_setVar _ _ _
+  have gp : s1.vars.get (.i64, p) = BitVec.ofNat 64 (4 * (kept b i).length) := (get_setVar_ne _ _ hp).trans h.free
+  let s2 := { s1 with bufs := #[packed (4 * (b.size / 4) + 8) (kept b (i + 1))] }
+  have x2 : (Stmt.store .i32 0 (v64 p) (.var 20)).exec inp s1 = s2 := by
+    rw [store_exec (w := .i32) (off := v64 p) (s := s1) (o := 4 * (kept b i).length) h.bufs gp (by omega)
+      (by rw [size_packed]; show 4 * (kept b i).length + 4 ≤ _; omega)]
+    have := packed_append (4 * (b.size / 4) + 8) (kept b i) (if test3 (wordAt b i) then [wordAt b i] else [])
+      (if test3 (wordAt b i) then 0 else 1)
+    rw [← kept_succ] at this
+    show _ = { s1 with bufs := #[packed (4 * (b.size / 4) + 8) (kept b (i + 1))] }
+    rw [← this, show (Exp.var (w := .i32) 20).eval s1.vars = _ from g20, wordOr0]
+    cases test3 (wordAt b i) <;> rfl
+  let s3 := s2.setVar (.int .i32, 20) (sizeOr0 (wordAt b i))
+  have x3 : (Stmt.lane 4 .i32 20 (.var 3) l).exec inp s2 = s3 :=
+    lane_exec ((congrArg (fun v : Vector (BitVec 32) 4 => v.toArray.getD l 0) (get_setVar_ne s _ (by decide))).trans h3)
+  have g20' : s3.vars.get (.int .i32, 20) = sizeOr0 (wordAt b i) := get_setVar _ _ _
+  have gp' : s3.vars.get (.i64, p) = BitVec.ofNat 64 (4 * (kept b i).length) := (get_setVar_ne _ _ hp).trans gp
+  let s4 := s3.setVar (.i64, q) (BitVec.ofNat 64 (4 * (kept b (i + 1)).length))
+  have x4 : (set q (v64 p + .conv false .i64 (.var (w := .i32) 20))).exec inp s3 = s4 := by
+    refine congrArg (s3.setVar (.i64, q)) ?_
+    show (show BitVec 64 from s3.vars.get (.i64, p)) + (show BitVec 32 from s3.vars.get (.int .i32, 20)).setWidth 64 = _
+    rw [g20', gp', kept_succ, sizeOr0]
+    cases test3 (wordAt b i)
+    · rw [List.length_append]; exact (BitVec.ofNat_add _ 0).symm
+    · rw [List.length_append]; exact (BitVec.ofNat_add _ 4).symm
+  have : (laneStep p q l).exec inp s = s4 := by
+    show Stmt.exec inp (set q _) (Stmt.exec inp (.lane ..) (Stmt.exec inp (.store ..) (Stmt.exec inp (.lane ..) s))) = s4
+    rw [x1, x2, x3, x4]
+  rw [this]
+  exact ⟨⟨h.ok, rfl, get_setVar _ _ _⟩, fun v h1 h2 =>
+    (get_setVar_ne _ _ h2).trans ((get_setVar_ne _ _ h1).trans (get_setVar_ne _ _ h1))⟩
+
+theorem lane_get {v : Vector (BitVec 32) 4} {x y z t : BitVec 32} (h : v = #v[x, y, z, t]) :
+    v.toArray.getD 0 0 = x ∧ v.toArray.getD 1 0 = y ∧ v.toArray.getD 2 0 = z ∧ v.toArray.getD 3 0 = t := by
+  subst h; exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- The four stores. -/
+theorem four_lanes (hb : b.size < 2 ^ 62) {i : Nat} (hi : i + 4 ≤ b.size / 4) {s4 : St} (u4 : Upto b i 13 s4)
+    {w0 w3 : Vector (BitVec 32) 4} (g0 : s4.vars.get (.vec 4 .i32, 0) = w0) (g3 : s4.vars.get (.vec 4 .i32, 3) = w3)
+    (e0 : w0 = #v[wordOr0 (wordAt b i), wordOr0 (wordAt b (i + 1)), wordOr0 (wordAt b (i + 2)), wordOr0 (wordAt b (i + 3))])
+    (e3 : w3 = #v[sizeOr0 (wordAt b i), sizeOr0 (wordAt b (i + 1)), sizeOr0 (wordAt b (i + 2)), sizeOr0 (wordAt b (i + 3))]) :
+    ∃ u, (laneStep 16 13 3).exec inp ((laneStep 15 16 2).exec inp ((laneStep 14 15 1).exec inp
+      ((laneStep 13 14 0).exec inp s4))) = u ∧ Upto b (i + 4) 13 u ∧ ∀ v : Var, v ≠ (.int .i32, 20) → v ≠ (.i64, 13) → v ≠ (.i64, 14) → v ≠ (.i64, 15) →
+      v ≠ (.i64, 16) → u.vars.get v = s4.vars.get v := by
+  replace g0 := g0.trans e0
+  replace g3 := g3.trans e3
+  clear e0 e3
+  obtain ⟨u5, k5⟩ := laneStep_run (inp := inp) (p := 13) (q := 14) (l := 0) hb (by omega)
+    u4 (lane_get g0).1 (lane_get g3).1
+  generalize hs5 : (laneStep 13 14 0).exec inp s4 = s5 at u5 k5
+  obtain ⟨u6, k6⟩ := laneStep_run (inp := inp) (p := 14) (q := 15) (l := 1) hb (by omega) u5
+    (lane_get ((k5 _ (by decide) (by decide)).trans g0)).2.1 (lane_get ((k5 _ (by decide) (by decide)).trans g3)).2.1
+  generalize hs6 : (laneStep 14 15 1).exec inp s5 = s6 at u6 k6
+  obtain ⟨u7, k7⟩ := laneStep_run (inp := inp) (p := 15) (q := 16) (l := 2) hb (by omega) u6
+    (lane_get ((k6 _ (by decide) (by decide)).trans ((k5 _ (by decide) (by decide)).trans g0))).2.2.1
+    (lane_get ((k6 _ (by decide) (by decide)).trans ((k5 _ (by decide) (by decide)).trans g3))).2.2.1
+  generalize hs7 : (laneStep 15 16 2).exec inp s6 = s7 at u7 k7
+  obtain ⟨u8, k8⟩ := laneStep_run (inp := inp) (p := 16) (q := 13) (l := 3) hb (by omega) u7
+    (lane_get ((k7 _ (by decide) (by decide)).trans ((k6 _ (by decide) (by decide)).trans
+      ((k5 _ (by decide) (by decide)).trans g0)))).2.2.2
+    (lane_get ((k7 _ (by decide) (by decide)).trans ((k6 _ (by decide) (by decide)).trans
+      ((k5 _ (by decide) (by decide)).trans g3)))).2.2.2
+  generalize hs8 : (laneStep 16 13 3).exec inp s7 = s8 at u8 k8
+  refine ⟨s8, rfl, u8, ?_⟩
+  exact fun v a c d e f => (k8 v a c).trans ((k7 v a f).trans ((k6 v a e).trans (k5 v a d)))
+
+theorem lanesStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i + 4 ≤ b.size / 4) (h : Inv b i s)
+    (hc : Lanes b s) (h12 : s.vars.get (.i64, 12) = BitVec.ofNat 64 (4 * i)) :
+    Inv b (i + 4) (lanesStep.exec inp s) ∧ Lanes b (lanesStep.exec inp s) := by
+  let x := wordAt b i
+  let y := wordAt b (i + 1)
+  let z := wordAt b (i + 2)
+  let t := wordAt b (i + 3)
+  let s1 := s.setVar (.vec 4 .i32, 0) #v[x, y, z, t]
+  have x1 : (Stmt.vload 4 .i32 0 (.inp 0) (v64 12)).exec inp s = s1 := vload_exec h0 h12 (by omega) (by omega) h.ok
+  let s2 := s1.setVar (.vec 4 .i32, 3) #v[maskOf x, maskOf y, maskOf z, maskOf t]
+  have x2 : (Stmt.vset 4 .i32 3 (.sel .ule (.bin .mul (.var 0) (.var 1) : VExp 4 .i32) (.var 2) (.var 6) (.var 5))).exec inp s1 =
+      s2 := congrArg (s1.setVar (.vec 4 .i32, 3)) (masks_eval (get_setVar _ _ _)
+        ((get_setVar_ne _ _ (by decide)).trans hc.m1) ((get_setVar_ne _ _ (by decide)).trans hc.m2)
+        ((get_setVar_ne _ _ (by decide)).trans hc.m5) ((get_setVar_ne _ _ (by decide)).trans hc.m6))
+  let w0 : Vector (BitVec 32) 4 := #v[wordOr0 x, wordOr0 y, wordOr0 z, wordOr0 t]
+  let w3 : Vector (BitVec 32) 4 := #v[sizeOr0 x, sizeOr0 y, sizeOr0 z, sizeOr0 t]
+  let s3 := s2.setVar (.vec 4 .i32, 0) w0
+  have x3 : (Stmt.vset 4 .i32 0 (.bin .and_ (.var 0) (.var 3))).exec inp s2 = s3 := by
+    refine congrArg (s2.setVar (.vec 4 .i32, 0)) ((and_eval ((get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _))
+      (get_setVar _ _ _)).trans ?_)
+    rw [and_mask, and_mask, and_mask, and_mask]
+  let s4 := s3.setVar (.vec 4 .i32, 3) w3
+  have x4 : (Stmt.vset 4 .i32 3 (.bin .and_ (.var 3) (.var 7))).exec inp s3 = s4 := by
+    refine congrArg (s3.setVar (.vec 4 .i32, 3)) ((and_eval (x' := 4#32) (y' := 4#32) (z' := 4#32) (t' := 4#32)
+      ((get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _))
+      ((get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans
+        hc.m7)))).trans ?_)
+    rw [mask_and, mask_and, mask_and, mask_and]
+  have k4 : ∀ v : Var, v ≠ (.vec 4 .i32, 0) → v ≠ (.vec 4 .i32, 3) → s4.vars.get v = s.vars.get v := fun v a c =>
+    (get_setVar_ne _ _ c).trans ((get_setVar_ne _ _ a).trans ((get_setVar_ne _ _ c).trans (get_setVar_ne _ _ a)))
+  have g0 : s4.vars.get (.vec 4 .i32, 0) = w0 := (get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _)
+  have g3 : s4.vars.get (.vec 4 .i32, 3) = w3 := get_setVar _ _ _
+  obtain ⟨s8, hs8, u8, k8⟩ := four_lanes (inp := inp) (s4 := s4) hb hi ⟨h.ok, h.bufs, (k4 _ (by decide) (by decide)).trans h.v13⟩ g0 g3 rfl rfl
+  have : lanesStep.exec inp s = s8 := by
+    show Stmt.exec inp (laneStep 16 13 3) (Stmt.exec inp (laneStep 15 16 2) (Stmt.exec inp (laneStep 14 15 1)
+      (Stmt.exec inp (laneStep 13 14 0) (Stmt.exec inp (.vset ..) (Stmt.exec inp (.vset ..) (Stmt.exec inp (.vset ..)
+        (Stmt.exec inp (.vload ..) s))))))) = s8
+    rw [x1, x2, x3, x4, hs8]
+  rw [this]
+  have keep : ∀ v : Var, v ≠ (.int .i32, 20) → v ≠ (.i64, 13) → v ≠ (.i64, 14) → v ≠ (.i64, 15) → v ≠ (.i64, 16) →
+      v ≠ (.vec 4 .i32, 0) → v ≠ (.vec 4 .i32, 3) → s8.vars.get v = s.vars.get v := fun v a b c d e f g =>
+    (k8 v a b c d e).trans (k4 v f g)
+  have vec : ∀ {j : Nat} {w : Var}, w.1 = .i64 ∨ w.1 = .int .i32 → ((.vec 4 .i32, j) : Var) ≠ w := by
+    rintro j w (h | h) rfl <;> cases h
+  exact ⟨⟨u8.ok, u8.bufs, u8.free, (keep _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide)).trans h.v11⟩,
+    hc.of_eq (keep _ (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide)) fun j h0 h3 =>
+      keep _ (vec (.inr rfl)) (vec (.inl rfl)) (vec (.inl rfl)) (vec (.inl rfl)) (vec (.inl rfl))
+        (fun h => h0 (Prod.mk.inj h).2) (fun h => h3 (Prod.mk.inj h).2)⟩
+
 /-! ### The programs -/
 
 /-- The loop over the words from word `k` on. -/
@@ -321,19 +513,23 @@ theorem words_loop (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {lo : Exp .i64} {k : 
       wordStep_inv h0 hb (by omega) (ht.set12 _) ((get_setVar _ _ _).trans (by congr 1; omega))
   rwa [show k + (b.size / 4 - k) = b.size / 4 by omega] at this
 
-theorem blocks_loop (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) (h : Inv b 0 s) (hc : Consts b s) :
-    let u := (Stmt.for_ 12 (c64 0) (v64 10) (c64 16) blockStep).exec inp s
-    Inv b (4 * (b.size / 16)) u ∧ Consts b u := by
+/-- The loop over blocks of four words, for each version: `C` is what its block needs. -/
+theorem blocks_loop (hb : b.size < 2 ^ 62) {step : Stmt} {C : St → Prop}
+    (c10 : ∀ {t}, C t → t.vars.get (.i64, 10) = BitVec.ofNat 64 (16 * (b.size / 16)))
+    (c12 : ∀ {t} a, C t → C (t.setVar (.i64, 12) a))
+    (hstep : ∀ {i t}, i + 4 ≤ b.size / 4 → Inv b i t → C t → t.vars.get (.i64, 12) = BitVec.ofNat 64 (4 * i) →
+      Inv b (i + 4) (step.exec inp t) ∧ C (step.exec inp t)) (h : Inv b 0 s) (hc : C s) :
+    let u := (Stmt.for_ 12 (c64 0) (v64 10) (c64 16) step).exec inp s
+    Inv b (4 * (b.size / 16)) u ∧ C u := by
   intro u
   have hu : u = _ := for_exec (hi := v64 10) (l := 0) (n := b.size / 16) (d := 16) rfl
-    (hc.v10.trans (by congr 1; omega)) rfl (by omega) (by omega) h.ok
+    ((c10 hc).trans (by congr 1; omega)) rfl (by omega) (by omega) h.ok
   rw [hu]
-  have := loop_inv (f := fun i t => blockStep.exec inp (t.setVar (.i64, 12) (BitVec.ofNat 64 i))) (d := 16)
-    (fun j t => Inv b (4 * j) t ∧ Consts b t) (b.size / 16) 0 s 0 ⟨h, hc⟩ fun j t hj ht =>
-      blockStep_inv (i := 4 * (0 + j)) h0 hb (by omega) (ht.1.set12 _) (ht.2.set12 _)
-        ((get_setVar _ _ _).trans (by congr 1; omega))
+  have := loop_inv (f := fun i t => step.exec inp (t.setVar (.i64, 12) (BitVec.ofNat 64 i))) (d := 16)
+    (fun j t => Inv b (4 * j) t ∧ C t) (b.size / 16) 0 s 0 ⟨h, hc⟩ fun j t hj ht =>
+      hstep (i := 4 * (0 + j)) (by omega) (ht.1.set12 _) (c12 _ ht.2) ((get_setVar _ _ _).trans (by congr 1; omega))
   rw [Nat.zero_add] at this
-  exact ⟨this.1.set12 _, this.2.set12 _⟩
+  exact ⟨this.1.set12 _, c12 _ this.2⟩
 
 theorem finish_run (hb : b.size < 2 ^ 62) (h : Inv b (b.size / 4) s) :
     (finish.exec inp s).ok = true ∧ (finish.exec inp s).bufs = #[filtered b] := by
@@ -380,12 +576,45 @@ theorem run_into {k : K} {e : Exp .i64} {xs : List Arg} {u : St} {r : ByteArray}
 theorem base_run (hb : b.size < 2 ^ 62) :
     filterBase.inBounds [.bytes b] = true ∧ filterBase.denote [.bytes b] = .buf (filtered b) := by
   have h0 : inputBuf [.bytes b] 0 = b := rfl
-  have i0 := start_inv (inp := inputBuf [.bytes b]) hb
+  let s1 := (set 11 bytesOfWords).exec (inputBuf [.bytes b]) (begin3 b)
+  have i1 : Inv b 0 s1 := start_inv hb
+  have g0 : s1.vars.get (.i64, 0) = BitVec.ofNat 64 b.size := (get_setVar_ne _ _ (by decide)).trans rfl
+  let s2 := s1.setVar (.i64, 10) (BitVec.ofNat 64 (16 * (b.size / 16)))
+  have x2 : (set 10 (.bin .shl (lshr (v64 0) 4) (c64 4))).exec (inputBuf [.bytes b]) s1 = s2 := by
+    show s1.setVar (.i64, 10) (((show BitVec 64 from s1.vars.get (.i64, 0)) >>> 4) <<< 4) = _
+    rw [g0, size_blocks hb]
+  let s3 := s2.setVar (.vec 4 .i32, 1) (Vector.replicate 4 inv3)
+  let s4 := s3.setVar (.vec 4 .i32, 2) (Vector.replicate 4 max3)
+  let s5 := s4.setVar (.vec 4 .i32, 5) (Vector.replicate 4 0#32)
+  let s6 := s5.setVar (.vec 4 .i32, 6) (Vector.replicate 4 0xffffffff#32)
+  let s7 := s6.setVar (.vec 4 .i32, 7) (Vector.replicate 4 4#32)
+  have i7 : Inv b 0 s7 := (((((i1.keep _ _ (by decide) (by decide)).keep _ _ (by decide) (by decide)).keep _ _ (by decide)
+    (by decide)).keep _ _ (by decide) (by decide)).keep _ _ (by decide) (by decide)).keep _ _ (by decide) (by decide)
+  have g7 : ∀ v : Var, v ≠ (.vec 4 .i32, 5) → v ≠ (.vec 4 .i32, 6) → v ≠ (.vec 4 .i32, 7) → s7.vars.get v = s4.vars.get v :=
+    fun v a c d => (get_setVar_ne _ _ d).trans ((get_setVar_ne _ _ c).trans (get_setVar_ne _ _ a))
+  have c7 : Lanes b s7 := ⟨⟨(g7 _ (by decide) (by decide) (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans
+      ((get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _))),
+    (g7 _ (by decide) (by decide) (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _)),
+    (g7 _ (by decide) (by decide) (by decide)).trans (get_setVar _ _ _)⟩,
+    (get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _)),
+    (get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _), get_setVar _ _ _⟩
+  have h := blocks_loop (inp := inputBuf [.bytes b]) hb (fun h => h.v10) (fun a h => h.of_eq (get_setVar_ne _ _ (by decide))
+    fun _ _ _ => get_setVar_ne _ _ fun h => by cases h) (lanesStep_inv h0 hb) i7 c7
   have h := finish_run (inp := inputBuf [.bytes b]) hb
-    (words_loop (lo := c64 0) (k := 0) h0 hb (Nat.zero_le _) rfl i0)
-  have e : filterBase.run [.bytes b] = finish.exec (inputBuf [.bytes b]) ((Stmt.for_ 12 (c64 0) (v64 11) (c64 4) wordStep).exec
-      (inputBuf [.bytes b]) ((set 11 bytesOfWords).exec (inputBuf [.bytes b]) (begin3 b))) :=
-    congrArg (filterBase.body.exec (inputBuf [.bytes b])) (start_eq hb)
+    (words_loop (lo := v64 10) (k := 4 * (b.size / 16)) h0 hb (by omega) (h.2.v10.trans (by congr 1; omega)) h.1)
+  have e : filterBase.run [.bytes b] = finish.exec (inputBuf [.bytes b])
+      ((Stmt.for_ 12 (v64 10) (v64 11) (c64 4) wordStep).exec (inputBuf [.bytes b])
+        ((Stmt.for_ 12 (c64 0) (v64 10) (c64 16) lanesStep).exec (inputBuf [.bytes b]) s7)) := by
+    refine (congrArg (filterBase.body.exec (inputBuf [.bytes b])) (start_eq hb)).trans ?_
+    show finish.exec (inputBuf [.bytes b]) (Stmt.exec (inputBuf [.bytes b]) (.for_ 12 (v64 10) (v64 11) (c64 4) wordStep)
+      (Stmt.exec (inputBuf [.bytes b]) (.for_ 12 (c64 0) (v64 10) (c64 16) lanesStep)
+        (Stmt.exec (inputBuf [.bytes b]) (.vset 4 .i32 7 (.splat (.lit 4#32)))
+        (Stmt.exec (inputBuf [.bytes b]) (.vset 4 .i32 6 (.splat (.lit 0xffffffff#32)))
+        (Stmt.exec (inputBuf [.bytes b]) (.vset 4 .i32 5 (.splat (.lit 0#32)))
+        (Stmt.exec (inputBuf [.bytes b]) (.vset 4 .i32 2 (.splat (.lit max3)))
+        (Stmt.exec (inputBuf [.bytes b]) (.vset 4 .i32 1 (.splat (.lit inv3)))
+          (Stmt.exec (inputBuf [.bytes b]) (set 10 (.bin .shl (lshr (v64 0) 4) (c64 4))) s1)))))))) = _
+    rw [x2]; rfl
   exact run_into rfl e h
 
 theorem sve_run (hb : b.size < 2 ^ 62) :
@@ -403,7 +632,7 @@ theorem sve_run (hb : b.size < 2 ^ 62) :
   have i4 : Inv b 0 s4 := ((i1.keep _ _ (by decide) (by decide)).keep _ _ (by decide) (by decide)).keep _ _ (by decide) (by decide)
   have c4 : Consts b s4 := ⟨(get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _)),
     (get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _), get_setVar _ _ _⟩
-  have h := blocks_loop (inp := inputBuf [.bytes b]) h0 hb i4 c4
+  have h := blocks_loop (inp := inputBuf [.bytes b]) hb Consts.v10 (fun a h => h.set12 a) (blockStep_inv h0 hb) i4 c4
   have h := finish_run (inp := inputBuf [.bytes b]) hb
     (words_loop (lo := v64 10) (k := 4 * (b.size / 16)) h0 hb (by omega) (h.2.v10.trans (by congr 1; omega)) h.1)
   have e : filterSve.run [.bytes b] = finish.exec (inputBuf [.bytes b])
