@@ -214,8 +214,9 @@ the runtime.
     `Classical.choice` and `Quot.sound`, and attributes that give `f` or what it reaches other code. It
     returns the `k` it decoded and the C names that the modules claim.
   - `acceptEquation homes`: the same checks for a theorem `f = s`. `s` must be a definition of a module in
-    `homes`, and everything it depends on must be in the toolchain's modules or in `homes`. It returns the name
-    `s`. No command calls it yet.
+    `homes`, and everything it depends on must be in `homes` or in the gate's base: `Init`, `Std` and
+    `LeanNative.Transform.Replace.Kernel`. It returns the name `s`. Only the check `verification/gate-equation`
+    calls it so far, no command of the compiler.
   - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
     code is what the toolchain alone makes of the definition. Both run in `build-exe`.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition

@@ -16,7 +16,7 @@ namespace Home
 def step (x : Nat) : Nat := x + 1
 def s (x : Nat) : Nat := step x + 1
 def by_two (k x : Nat) : Nat := x + k
-def level.{u} (_ : PUnit.{u + 1}) : Nat := 2
+def level.{u} : Nat := (fun _ : PUnit.{u + 1} => 2) ⟨⟩
 def two : Nat := 2
 abbrev same := s
 inductive T | a
@@ -39,12 +39,14 @@ CASES = {
     "a_number": ("theorem t : h = Home.two := rfl", "ACCEPTED Home.two", {"fn": "h"}),
     "home_uses_another_home": ("theorem t : f = Home.s := rfl", "ACCEPTED Home.s",
                                {"Home": "import Other\ndef Home.s := Other.s\n", "homes": ["Home", "Other"]}),
+    "home_uses_the_base": ("theorem t : f = Home.s := rfl", "ACCEPTED Home.s",
+                           {"Home": "import LeanNative.Transform.Replace.Kernel\ndef Home.s (x : Nat) : Nat := (fun _ : LeanNative.Replace.Val => x + 2) (.u64 2)\n"}),
     "proof_in_main": ("", "ACCEPTED Home.s", {"Main": "import Home\n" + MAIN + "theorem t : f = Home.s := rfl\n"}),
     # the right side is no constant
     "lambda": ("theorem t : f = fun x => Home.s x := rfl", NAMED, {}),
     "application": ("theorem t : f = Home.by_two 2 := by funext x; rfl", NAMED, {}),
     "literal": ("theorem t : h = 2 := rfl", "is not of the form h = s", {"fn": "h"}),
-    "levels": ("theorem t : h = Home.level.{0} ⟨⟩ := rfl", "is not of the form h = s", {"fn": "h"}),
+    "levels": ("theorem t : h = Home.level.{0} := rfl", "is not of the form h = s", {"fn": "h"}),
     "metadata": ("theorem t : f = Home.s := rfl", NAMED, {"forge": "metadata"}),
     # the right side is a constant, but not the caller's
     "of_the_program": ("theorem t : f = g := rfl", "g " + FOREIGN, {}),
@@ -80,8 +82,8 @@ CASES = {
     "no_kernel": ("theorem t : f = Home.s := rfl", "REFUSED KERNEL", {"forge": "proof"}),
     "other_code": ("theorem t : f = Home.s := rfl", "REFUSED ATTR",
                    {"Main": "def g (x : Nat) : Nat := x + 5\n@[implemented_by g] def f (x : Nat) : Nat := x + 2\n"}),
-    "home_changed": ("theorem t : f = Home.s := rfl", "REFUSED", {"edit": "Home"}),
-    "main_changed": ("theorem t : f = Home.s := rfl", "REFUSED", {"edit": "Main"}),
+    "home_changed": ("theorem t : f = Home.s := rfl", "REFUSED DIGEST", {"edit": "Home"}),
+    "main_changed": ("theorem t : f = Home.s := rfl", "REFUSED DIGEST", {"edit": "Main"}),
 }
 
 
