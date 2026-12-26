@@ -1,4 +1,5 @@
 import LeanNative.Driver.FuseLoops
+import LeanNative.Transform.SafeLoops
 import LeanNative.Tests.StockCodegenPrograms
 
 /-! Programs whose loops `Driver/FuseLoops.lean` joins print what stock Lean prints, with 0, 1, 2,
@@ -10,10 +11,14 @@ open LeanNative.Tests.StockCodegen
 /-- Each of these gets a fused twin. -/
 def joined : List String := ["chain", "zipped", "ranged", "listed", "someHalf", "structs", "viaLet",
   "branch", "bigNat", "twoMaps", "quietSum", "strings", "Inner.hidden", "capture",
-  "sized", "after"]
+  "sized", "after",
+  "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9",
+  "e3", "e4", "e5", "e6", "forLoudBody", "loudKept", "anyLoudTest", "rowSum", "countLoudTest"]
 /-- None of these does. -/
 def apart : List String := ["loud", "bothPanic", "twice", "keepsOwner", "part", "again", "swapped",
-  "generic", "bothUnknown", "rowSizes"]
+  "generic", "bothUnknown", "rowSizes",
+  "e1", "e2", "stateOwnsRows", "rowsInState", "writesKept", "forLoudMap", "loudGone", "anyLoudMap", "sumLoud", "twice2", "twice3", "twice4",
+  "countLoudMap", "countLoudRange"]
 
 def program : String := r##"def chain (a : Array UInt32) : UInt64 :=
   (((a.map (· * 3)).filter (· % 5 != 0)).map (fun (x : UInt32) => x ^^^ (x >>> 3))).foldl (fun s x => s * 7 + x.toUInt64) 1
@@ -57,6 +62,9 @@ def loud (a : Array Nat) : Nat :=
   (a.map (fun x => dbgTrace s!"m{x}" fun _ => x + 1)).foldl (fun s x => dbgTrace s!"f{x}" fun _ => 3 * s + x) 0
 def bothPanic (a b : Array Nat) : Nat := (a.map (fun i => b[i]!)).foldl (fun s x => 3 * s + b[x + 9]!) 0
 def twice (a : Array Nat) : Nat := let b := a.map (· * 3); b.foldl (fun s x => 3 * s + x) b.size
+def twice2 (a : Array Nat) : Nat := (a.map (· * 3)).foldl (fun s x => 3 * s + x) (a.map (· * 3)).size
+def twice3 (a : Array Nat) : Nat := let b := a.filter (· > 3); b.foldr (fun x s => 3 * s + x) b.size
+def twice4 (a : Array Nat) : Nat := let b := a.map (· + 3); b.foldl (fun s x => 3 * s + x) 0 (b.size / 2)
 def keepsOwner (a : Array Nat) : Array Nat × Nat :=
   let b := a.map (· * 3)
   let c := a.push 1
@@ -67,6 +75,81 @@ def again (a : Array Nat) : Nat → Nat
   | n + 1 => (a.map (· + n)).foldl (· + ·) (again a n)
 def slowSwap (a : Array Nat) : Nat := a.size
 @[implemented_by slowSwap] def swapped (a : Array Nat) : Nat := (a.map fun _ => 1).foldl (· + ·) 0
+def c1 (a : Array UInt32) : UInt64 := (a.map (· * 3)).foldl (fun s x => s * 7 + x.toUInt64) 1
+def c2 (a : Array UInt32) : UInt32 := (a.filter (· % 3 == 0)).foldl (· + ·) 0
+def c3 (a : Array UInt32) : Array UInt32 := (a.map (· * 5)).filter (· % 3 == 0)
+def c4 (a : Array UInt32) : Nat := (a.filter (· % 3 == 0)).size
+def c5 (n : Nat) : UInt64 := (Array.range n).map (·.toUInt64 * 3) |>.foldl (· + ·) 0
+def c6 (a : Array UInt32) : UInt32 := Id.run do
+  let mut s := 0
+  for x in (a.map (· * 3)).filter (· > 2) do
+    if x == 7 then break
+    s := s + x
+  return s
+def c7 (a : Array UInt32) : UInt32 := Id.run do
+  let mut s := 0
+  for x in a.map (· * 3) do s := s ^^^ x
+  return s
+def c8 (n : Nat) : Nat := Id.run do
+  let mut s := 0
+  for x in (Array.range n).filter (· % 3 == 1) do s := 3 * s + x
+  return s
+def c9 (a b : Array UInt32) : UInt32 := Id.run do
+  let mut s := 0
+  for (x, y) in a.zip b do s := s + x * y
+  return s
+def d1 (a : Array Nat) : IO Unit := do
+  for x in (a.map (· * 3)).filter (· > 2) do IO.println x
+def d2 (a : Array Nat) : StateM Nat Unit := do
+  for x in a.filter (· > 2) do modify (· + x)
+def d3 (a : Array Nat) : Bool := (a.map (· * 3)).any (· == 21)
+def d4 (a : Array Nat) : Nat := (a.map (· * 3)).sum
+def d5 (a : Array Nat) : Array Nat := (a.filter (· % 2 == 0)).map (· * 3)
+def d6 (n : Nat) : Array Nat := (Array.range n).map (· * 3)
+def d7 (a : Array Nat) : Bool := ((a.map (· * 3)).filter (· % 2 == 0)).all (· > 4)
+def d8 (a b : Array Nat) : Array Nat := (a.zip b).map fun (x, y) => x * y
+def d9 (a : List Nat) : IO Unit := do for x in a.map (· * 3) do IO.println x
+def e1 (a : Array Nat) : Nat := (a.filter (· > 3)).size + (a.filter (· > 3)).foldl (· + ·) 0
+def e2 (a : Array Nat) : Nat := let b := a.filter (· > 3); b.size + b.foldl (· + ·) 0
+def e3 (a : Array Nat) : Nat := let b := a.filter (· > 3); b.size
+def e4 {m} [Monad m] (a : Array Nat) (f : Nat → m Unit) : m Unit := do for x in a.filter (· > 3) do f x
+def e5 (a : Array Nat) : ExceptT String (StateM Nat) Nat := do
+  let ys := (a.map (· + 1)).filterMap fun x => if x % 2 == 0 then some (x, x + 1) else none
+  for (x, y) in ys do
+    if x == 12 then throw "twelve"
+    modify (· * 3 + x + y)
+  get
+def e6 (a : Array Nat) : Nat := ((a.filter (· > 3)).filter (· < 90)).countP (· % 2 == 0)
+-- What a fused loop holds on to while it runs: `dbgTraceIfShared` prints if a write would copy.
+def stateOwnsRows (a : Array (Array Nat)) : Array (Array Nat) := (a.map (·.size)).foldl
+  (fun s k => s.modify (k % s.size) fun r => (dbgTraceIfShared "row" r).push k) a
+def rowsInState : StateM (Array (Array Nat)) Unit := do
+  for k in (← get).map (·.size) do
+    modify fun s => s.modify (k % s.size) fun r => (dbgTraceIfShared "state" r).push k
+def writesKept (a : Array (Array Nat)) : Array (Array Nat) :=
+  (a.filter (·.size % 2 == 1)).map fun r => (dbgTraceIfShared "kept" r).push 1
+def rowSum (a : Array (Array Nat)) : Nat := (a.map (·.size)).foldl (· + ·) 0
+-- Loops that stop early, run backwards or drop calls.
+def forLoudBody (a : Array Nat) : Nat := Id.run do
+  let mut s := 0
+  for x in a.map (· + 1) do
+    if x > 20 then break
+    s := dbgTrace s!"body {x}" fun _ => s + x
+  return s
+def forLoudMap (a : Array Nat) : Nat := Id.run do
+  let mut s := 0
+  for x in a.map (fun x => dbgTrace s!"map {x}" fun _ => x + 1) do
+    if x > 9 then break
+    s := s + x
+  return s
+def loudKept (a : Array Nat) : Nat := (a.filter fun x => dbgTrace s!"p{x}" fun _ => x > 9).size
+def countLoudTest (a : Array Nat) : Nat := (a.map (· + 1)).countP fun x => dbgTrace s!"t{x}" fun _ => x > 9
+def countLoudMap (a : Array Nat) : Nat := (a.map fun x => dbgTrace s!"cm{x}" fun _ => x + 1).countP (· > 9)
+def countLoudRange (n : Nat) : Nat := (Array.range n).countP fun x => dbgTrace s!"r{x}" fun _ => x > 9
+def loudGone (a : Array Nat) : Nat := (a.map fun x => dbgTrace s!"gone{x}" fun _ => x > 9).size
+def anyLoudTest (a : Array Nat) : Bool := (a.map (· + 1)).any fun x => dbgTrace s!"q{x}" fun _ => x > 9
+def anyLoudMap (a : Array Nat) : Bool := (a.map fun x => dbgTrace s!"m{x}" fun _ => x + 1).any (· > 9)
+def sumLoud (a : Array Nat) : Nat := (a.map fun x => dbgTrace s!"sum{x}" fun _ => x + 1).sum
 def main (args : List String) : IO Unit := do
   let k := args.length
   for n in [0, 1, 2, 15, 16, 17, 100] do
@@ -74,11 +157,19 @@ def main (args : List String) : IO Unit := do
     let ws := ns.map (·.toUInt32)
     IO.println s!"{chain ws} {zipped ws ns} {zipped ws #[1, 2, 3]} {zipped #[5] ns} {ranged n} {listed n} {someHalf ns}"
     IO.println s!"{generic (·.toNat) ws} {viaLet ws 5} {branch ws 3} {branch ws 4} {bigNat ns} {twoMaps ns} {strings ns}"
-    IO.println s!"{quietSum ns ns} {Inner.callScoped ns} {capture ns ns} {twice ns} {(keepsOwner ns).1} {(keepsOwner ns).2}"
+    IO.println s!"{quietSum ns ns} {Inner.callScoped ns} {capture ns ns} {twice ns} {twice2 ns} {twice3 ns} {twice4 ns} {(keepsOwner ns).1} {(keepsOwner ns).2}"
     IO.println s!"{part ns} {again ns 4} {swapped ns} {loud (ns.extract 0 3)} {bothPanic (ns.extract 0 3) ns} {sized ns} {after ns} {ns}"
     let f := fun x => dbgTrace s!"f{x}" fun _ => x + 1
     let g := fun s x => dbgTrace s!"g{x}" fun _ => s * 3 + x
     IO.println s!"{bothUnknown f g (ns.extract 0 3)} {rowSizes (ns.map (Array.range ·))} {structs (ns.map fun x => ⟨x, x % 5, x % 3 == 0⟩)}"
+    IO.println s!"{c1 ws} {c2 ws} {c3 ws} {c4 ws} {c5 n} {c6 ws} {c7 ws} {c8 n} {c9 ws ws}"
+    d1 ns; IO.println ((d2 ns).run 5).2; d9 ns.toList
+    IO.println s!"{d3 ns} {d4 ns} {d5 ns} {d6 n} {d7 ns} {d8 ns ns} {e1 ns} {e2 ns} {e3 ns}"
+    e4 ns fun x => IO.println s!"e4 {x}"
+    IO.println s!"{repr ((e5 ns).run.run 1).1.toOption} {((e5 ns).run.run 1).2} {e6 ns}"
+    let rows := fun (_ : Unit) => (Array.range (n % 20)).map (Array.replicate · k)
+    IO.println s!"{stateOwnsRows (rows ())} {(rowsInState.run (rows ())).2} {writesKept (rows ())} {rowSum (rows ())}"
+    IO.println s!"{forLoudBody ns} {forLoudMap ns} {loudKept ns} {countLoudTest ns} {countLoudMap ns} {countLoudRange n} {loudGone ns} {anyLoudTest ns} {anyLoudMap ns} {sumLoud ns}"
 "##
 
 run_cmd withHarness fun h => do
