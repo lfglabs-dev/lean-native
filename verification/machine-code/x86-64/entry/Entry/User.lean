@@ -238,9 +238,9 @@ theorem Answer.ran {site : Nat} {xs ys : Array UInt32} (s : Answer v call site b
 
 theorem size_filter_le (xs : Array UInt32) : (multiplesOf3 xs).size ≤ xs.size := Array.size_filter_le
 
-theorem array_of {xs : Array UInt32} {B : ByteArray} {m : LeanNative.Loop.Mach.FlatMem} {p : BitVec 64}
-    (f : Filtered (flat xs) B) (hm : LeanNative.Loop.Mach.Holds m (p + BitVec.ofNat 64 8) B) :
-    ArrayAt m p xs.size (multiplesOf3 xs) := by
+theorem array_of {xs : Array UInt32} {B : ByteArray} {m : LeanNative.Loop.Mach.FlatMem} {p : BitVec 64} :
+    Filtered (flat xs) B → LeanNative.Loop.Mach.Holds m (p + BitVec.ofNat 64 8) B → ArrayAt m p xs.size (multiplesOf3 xs) := by
+  intro f hm
   have hl := size_filter_le xs
   obtain ⟨z, c, r, w⟩ := f
   rw [size_flat, Nat.mul_div_cancel_left _ (by decide)] at z c r w
@@ -252,9 +252,10 @@ theorem array_of {xs : Array UInt32} {B : ByteArray} {m : LeanNative.Loop.Mach.F
   rw [show 24 + 8 * i = 8 + (16 + 8 * i) by omega, rd _ (by omega), w i (by simpa using hi)]
   simp only [List.getElem_map, Array.getElem_toList, slotOf_toNat]
 
-theorem answer_of {xs : Array UInt32} {site : Nat} (s : ArrayCall h fp v call back xs a mem)
-    (d : Done filterPlan (Kept [.bytes (flat xs)]) [.bytes (flat xs)] v call site back (filterPlan.moved a) mem b mem') :
+theorem answer_of {xs : Array UInt32} {site : Nat} (s : ArrayCall h fp v call back xs a mem) :
+    Done filterPlan (Kept [.bytes (flat xs)]) [.bytes (flat xs)] v call site back (filterPlan.moved a) mem b mem' →
     Answer v call site back xs (multiplesOf3 xs) a mem b mem' := by
+  intro d
   have h64 : 8 * xs.size < 2 ^ 64 := s.size ▸ (a.int.gpr.get .rsi).isLt
   have g := runs_flat (a := a) h64
   have yes : Runs xs a → b.int.gpr.get .rax = a.int.gpr.get .rdx + 8#64 ∧
