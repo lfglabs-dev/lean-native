@@ -959,6 +959,24 @@ def extractModuleInitSym (stockC : String) : String :=
     | none => none
   hits.getLastD "initialize_Main"
 
+/-- Compile the runtime shims to bitcode without optimising them on their own (`optFlag` only records the level):
+a shim is optimised once, in its caller, like a `static inline` function of `lean.h` in stock's C. -/
+def runtimeBitcodeArgs (optFlag : String) : Array String :=
+  #["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes"]
+
+/-- Compile the generated module `ll` together with the runtime's bitcode `rtBc` to the object `out`. Both are linked into
+an empty C file. With the module itself as the input clang marks every function of the runtime `convergent`, as for a GPU
+that runs threads in step: it knows no language options for LLVM text. That is not true of the Lean runtime, and LLVM then
+does not thread a known test past a call. Of the runtime only what the module uses is linked, with internal linkage. -/
+def compileWithRuntime (clangBin optFlag : String) (ltoFlags : Array String) (workDir : System.FilePath)
+    (ll rtBc out : String) : IO Unit := do
+  let bc := (workDir / "lnir.bc").toString
+  let empty := (workDir / "empty.c").toString
+  IO.FS.writeFile empty ""
+  let _ ← runCheckedCmd clangBin #["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes", "-x", "ir", ll, "-o", bc]
+  let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-Xclang", "-mlink-bitcode-file", "-Xclang", bc,
+    "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-x", "c", empty, "-o", out] ++ ltoFlags)
+
 /-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
@@ -1068,17 +1086,15 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       match rtArt with
       | .prebuiltBitcode bcPath =>
         let prebuiltOk ← try
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-            "-Xclang", "-mlink-builtin-bitcode", "-Xclang", bcPath.toString, "-o", lnirObj] ++ ltoFlags)
+          compileWithRuntime clangBin optFlag ltoFlags workDir llOutPath bcPath.toString lnirObj
           pure true
         catch e =>
           let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
           match cFallback? with
           | some rtSrc =>
             let rtBc := (workDir / "lean_native_rt.bc").toString
-            let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-            let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-              "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+            let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
+            compileWithRuntime clangBin optFlag ltoFlags workDir llOutPath rtBc lnirObj
             pure true
           | none => throw e
         if !prebuiltOk then
@@ -1087,18 +1103,24 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath, "-o", lnirObj] ++ ltoFlags)
         rtExtraLinkObjs := #[objPath.toString]
       | .cSource rtSrc =>
-        -- Link the runtime as builtin bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
-        -- shims are inlined and internalized (no `T` symbols), so no separate `lean_native_rt.o` is linked.
+        -- Link the runtime as bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
+        -- shims are inlined, and `lnir.o` defines them, so no separate `lean_native_rt.o` is linked.
         let rtBc := (workDir / "lean_native_rt.bc").toString
-        let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-          "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
-      -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
-      -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
+        let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
+        compileWithRuntime clangBin optFlag ltoFlags workDir llOutPath rtBc lnirObj
+      -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions and neither
+      -- defines nor calls a runtime shim (hybrid only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
       -- init/closed symbols leaked.
       if receipt.mode != .lnir then
-        let nmArgsStock := if arch.isDarwin then #["-g", stockObj] else #["--defined-only", stockObj]
+        let nmArgsStock := if arch.isDarwin then #["-g", stockObj] else #[stockObj]
         let stockSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsStock) arch.isDarwin
+        if stockSyms.isEmpty then
+          throw <| IO.userError "[lean-native] fail-closed: nm lists no symbol of stock.o"
+        -- Only the program itself can bring such a name into `stock.o`. `shimSymbolCollision?` finds most of
+        -- them earlier; this check sees every one that the linker would bind to a shim.
+        if let some (_, sym) := stockSyms.find? (·.2.startsWith "lean_native_rt_") then
+          throw <| IO.userError s!"[lean-native] fail-closed: export symbol collision on '{sym}': the program's \
+            C code names it and names with the prefix lean_native_rt_ belong to the lean-native runtime; rename the symbol"
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
