@@ -109,7 +109,7 @@ if "kernel" in stage4["unreplaced"]["summary"]: bad("stage 4: a kernel in the re
 (WORK / "stage4.lean").write_text("""import LeanNative.Driver.ArtifactCache
 open Lean LeanNative LeanNative.Driver LeanNative.Driver.ArtifactCache
 def main (args : List String) : IO Unit := do
-  let policy := computePolicyBlake3 .hybrid IR.TargetArch.hostDefault "off" "-O3"
+  let policy := computePolicyBlake3 .hybrid IR.TargetArch.hostDefault "off" "-O3" (flatLoops := true)
   for a in args.drop 1 do
     let some r := parseStage4Receipt? (← IO.FS.readFile a) | throw (.userError a)
     let ok := verifyStage4Receipt r.receiptKey r.targetBlake3 r.policyBlake3 args[0]! r
@@ -304,6 +304,32 @@ g = fold(lambda n: n, lambda n: 1, lambda n, i, a: a * 3 + i)
 if out(exe, small) != out(stock("reach"), small) or out(exe, small)[0].split() != [str((g(5) + 2 * g(n) + 1) % M) for n in small]:
     bad("reach: value")
 print(f"reach: {path(rec)}, stock.o {symbol(KEPT / 'stock.o')}, lnir.o {symbol(KEPT / 'lnir.o')}", flush=True)
+
+# 3c. the flat loops come from the compiler's own module; one of that name in the project or on LEAN_PATH is not used
+GIVEN_PATH = ENV.pop("LEAN_PATH", None)
+PAIR = """def pair (n : Nat) : Nat := Id.run do
+  let mut a := 0
+  let mut b := 1
+  for _ in [0:n] do (a, b) := (b, a + b)
+  return a
+def main (args : List String) : IO Unit := IO.println s!"{pair (5 + args.length)}"
+"""
+def flat(name, want, cc=CC):
+    exe, rec, _ = build(name, cc=cc, src=PAIR)
+    if rec.get("flat_loops") != want: bad(f"{name}: {rec.get('flat_loops')}")
+    if out(exe, ["a"] * 5) != ("55\n", "", 0): bad(f"{name}: printed {out(exe, ['a'] * 5)}")
+FAKE = WORK / "LeanNative" / "Transform"; FAKE.mkdir(parents=True)
+(FAKE / "FlatLoops.lean").write_text("axiom LeanNative.Flat.range2P_eq : False\n")
+r = run(["lean", "-o", FAKE / "FlatLoops.olean", FAKE / "FlatLoops.lean"]); assert r.returncode == 0, r.stdout + r.stderr
+ALONE = WORK / "alone" / "bin" / "lean-native"; ALONE.parent.mkdir(parents=True); shutil.copy(CC, ALONE)
+for where in ["in the project", "on LEAN_PATH"]:
+    if where == "on LEAN_PATH": ENV["LEAN_PATH"] = str(WORK)
+    flat("planted", {"path": "flat", "definitions": ["pair"]})
+    flat("planted", {"path": "ordinary", "reason": "the compiler's own module is missing"}, cc=ALONE)
+del ENV["LEAN_PATH"]
+if GIVEN_PATH is not None: ENV["LEAN_PATH"] = GIVEN_PATH
+shutil.rmtree(WORK / "LeanNative"); shutil.rmtree(WORK / "alone")
+print("flat loops: the compiler's own", flush=True)
 
 # 4. near misses: the ordinary build, the same text and binary as without the route, and stock's output with its effects
 def f1(step="acc + d", cond="n % d == 0", attr="@[noinline] ", seed="0", count="n.toNat"):

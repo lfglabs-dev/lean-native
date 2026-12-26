@@ -170,7 +170,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1154 lines
+`LeanNative/Driver/BuildExe.lean`, 1163 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -183,6 +183,10 @@ the runtime.
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
   `BuildExe.stockCandidates` does so before it imports the toolchain's modules alone, to compile a
   candidate again with the toolchain's own passes: for dataflow, and for the replacement gate below.
+  `BuildExe.classifyAndEmitSource` compiles a whole program from source a second time
+  (`LeanNative/Driver/SecondCompile.lean`), unless `--no-flat-loops` is given or it has no such loop: each definition
+  `f` with a loop over several variables gets an equal one, `f._flat.0`, and the `@[csimp]` entry of the theorem
+  `f = f._flat.0` (`LeanNative/Driver/FlatLoopsCompile.lean`).
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
@@ -198,6 +202,13 @@ the runtime.
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
     inline mark. It includes the attributes `EmitC` reads for each of these functions and for each
     toolchain function they call, except the export name of the candidate itself.
+  - The second compile of a program gives code that behaves as stock's. This rests on Lean's compiler and its
+    use of `@[csimp]` theorems, on Lean's kernel, which checks there every definition and theorem that is
+    added, and on `SecondCompile.forgetCode`, which empties the compiler's tables first. Before anything is added,
+    the program is compiled again as it is and must give the statements of stock's C text; that comparison leaves
+    out their order and the numbers of variables, and adds up 64-bit hashes. The definitions of the loops are
+    read from `LeanNative/Transform/FlatLoops.olean` beside the compiler, if it has the SHA-256 digest recorded
+    when the compiler was built. If any step fails, the program keeps stock's code, and the receipt says why.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
