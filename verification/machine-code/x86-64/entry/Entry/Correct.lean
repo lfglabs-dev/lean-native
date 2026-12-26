@@ -279,10 +279,11 @@ theorem ends_kernel {k : K} {fs : List Feature} {f : Found} (h : kernel k fs f =
   rename_i c L hasg
   simp only [Option.ite_none_right_eq_some, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', decide_eq_true_eq,
     Option.some.injEq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨hk, hn⟩, hz⟩, hres⟩, hfit⟩, hent⟩, hlen⟩, hneed⟩, rfl⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hk, hn⟩, hz⟩, hres⟩, hfit⟩, hent⟩, hlen⟩, hkeep⟩, hneed⟩, rfl⟩ := h
+  have full : f.keep = true → AnyStart k xs := fun e => fills_sound (by simpa [e] using hkeep) hb
   have hneed : ∀ x ∈ needs k f, x ∈ fs := fun x m => by simpa using List.all_eq_true.1 hneed x m
   have hitems : items k f = body f.len (abiArgs k) c ++ [retItem] := by simp only [items, hasg]
-  obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fun r hr p e => by
+  obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero full (fun r hr p e => by
     rw [List.any_eq_false] at hz
     exact hz r hr (by rw [e]; rfl)) hb ha ho
   have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)
@@ -393,7 +394,7 @@ theorem check_correct {r : Rule} {f g : Found} {bytes : List Byte} (hc : check r
       simp only [kernel] at hk
       split at hk
       · simp only [Option.ite_none_right_eq_some, Bool.and_eq_true] at hk
-        exact hk.1.1.1.1.1.1.1.1
+        exact hk.1.1.1.1.1.1.1.1.1
       · cases hk
     have ho : k.outSize xs = r.base.outSize xs := by simp only [K.outSize, e1, e2]
     have hp : outPtr k a.int.gpr = outPtr r.base a.int.gpr := by simp only [outPtr, e1]

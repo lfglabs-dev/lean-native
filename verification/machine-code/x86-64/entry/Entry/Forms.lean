@@ -61,7 +61,7 @@ theorem kernel_all {is : Items} (h : kernel k fs f = some is) : All is := by
     rw [Option.ite_none_right_eq_some] at h
     obtain ⟨h, e⟩ := h
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨⟨⟨-, fits⟩, -⟩, six⟩, -⟩ := h
+    obtain ⟨⟨⟨⟨⟨-, fits⟩, -⟩, six⟩, -⟩, -⟩ := h
     cases e
     exact .append (saves_all (by omega)) (.append moves_all (.append (emit_all fits)
       (.cons (movRR_listed (by decide) (by decide)) (restores_all (by omega)))))
