@@ -122,6 +122,10 @@ def addLoops (d : ModuleData) : CoreM Unit := do
   for (n, args) in notes.specialized do
     if needed.contains n then env ← ofExcept (specializeAttr.setParam env n args)
   setEnv env
+  for n in notes.instances do
+    if needed.contains n then
+      setReducibilityStatus n .implicitReducible
+      (Meta.addInstance n .global 0).run'
   for info in infos do
     if info matches .defnInfo _ && (isUnsafeRecName? info.name).isNone then LCNF.main #[info.name] {}
   for r in notes.rules do

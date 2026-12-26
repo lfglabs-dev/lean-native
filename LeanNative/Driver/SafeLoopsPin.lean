@@ -43,6 +43,8 @@ structure Notes where
   matchers : Array (Name × Nat × Nat × Array Meta.Match.AltParamInfo × Option Nat × Array Meta.Match.DiscrInfo)
   inlined : Array (Name × InlineAttributeKind)
   specialized : Array (Name × Array Nat)
+  /-- The instances, all `implicit_reducible`. -/
+  instances : Array Name
   deriving ToExpr
 
 elab "record_notes%" : term => do
@@ -51,8 +53,11 @@ elab "record_notes%" : term => do
   let matchers ← (Meta.Match.Extension.extension.getModuleEntries env i).mapM fun ⟨n, m⟩ => do
     unless m.overlaps.map.isEmpty do throwError "{n}: overlapping alternatives are not recorded"
     return (n, m.numParams, m.numDiscrs, m.altInfos, m.uElimPos?, m.discrInfos)
+  let instances := (env.header.moduleData[i]!.constNames).filter (Meta.isInstanceCore env)
+  for n in instances do
+    unless (← getReducibilityStatus n) matches .implicitReducible do throwError "{n} is not implicit_reducible"
   return toExpr ({
-    matchers
+    matchers, instances
     rules := (CSimp.ext.ext.getModuleEntries env i).filterMap fun | .global e => some e | _ => none
     inlined := inlineAttrs.ext.getModuleEntries env i
     specialized := specializeAttr.ext.getModuleEntries env i } : Notes)

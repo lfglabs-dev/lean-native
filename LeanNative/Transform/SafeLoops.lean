@@ -782,4 +782,9 @@ theorem arrAnyM_eq' {α : Type u} {m : Type → Type w} [Monad m] (p : α → m 
   unfold Array.all allArray
   rw [arrAllM_eq]
 
+/- Lean's compiler unfolds an instance only where a method of it is called. Without this mark it would unfold these
+    three at once and share their methods between the loops of a function as closures. No program sees them: they are
+    added after it is elaborated. -/
+attribute [instance 0] instRange instArr instBytes
+
 end LeanNative.SafeLoops
