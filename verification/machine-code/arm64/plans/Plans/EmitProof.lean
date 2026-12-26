@@ -3,8 +3,8 @@ import Plans.Emit
 /-!
 # The kernels of `Emit.lean` write what they should, for all terms
 
-`made c g b t` are the new slots for the first `t` slots of `b`. The loop for one slot computes on 32 bits and the one for two on lanes of
-64, and they agree only on slots that Lean writes: `Tagged`. A run stays in bounds for any bytes, and leaves `made c g b n` if they are
+`made c g b t` are the new slots for the first `t` slots of `b`. The loop for one slot computes on 32 bits and the blocks on lanes of 64, and
+they agree only on slots that Lean writes: `Tagged`. A run stays in bounds for any bytes, and leaves `made c g b n` if they are
 `Tagged`: that is `emitTask`. `emit_fits` gives what `call_correct` needs, for every plan of `emitPlan`.
 -/
 
@@ -18,113 +18,6 @@ attribute [local reducible] IntWidth.bits
 variable {inp : Nat → ByteArray} {s : St} {b : ByteArray} {n t : Nat} {c : Term 32 .cond} {g : Term 32 .word} {cs : List Nat}
 
 theorem exec_cons (a : Stmt) (l : List Stmt) : (block (a :: l)).exec inp s = (block l).exec inp (a.exec inp s) := by cases l <;> rfl
-
-/-! ## Terms on lanes of 64 bits -/
-
-theorem Term.noShl_bin {n : Nat} {op : Op} {a b : Term n .word} (h : ∀ d, op = .shl → b = .lit d → False) :
-    (Term.bin op a b).noShl = .bin op a.noShl b.noShl := by
-  cases op <;> cases b <;> first | rfl | exact (h _ rfl rfl).elim
-
-theorem Term.noShl_den {n : Nat} (x : BitVec n) {k : Kind} (t : Term n k) : t.noShl.den x = t.den x := by
-  induction t with
-  | x | lit | bool => rfl
-  | cmp _ _ _ h1 h2 | and _ _ h1 h2 | or _ _ h1 h2 => simp only [Term.noShl, Term.den, h1, h2]
-  | ite _ _ _ h1 h2 h3 => simp only [Term.noShl, Term.den, h1, h2, h3]
-  | not _ h => simp only [Term.noShl, Term.den, h]
-  | bin op a b h1 h2 =>
-    by_cases h : ∃ d, op = .shl ∧ b = .lit d
-    · obtain ⟨d, rfl, rfl⟩ := h
-      simp only [Term.noShl, Term.den, h1, Op.den]
-      apply BitVec.eq_of_toNat_eq
-      rw [BitVec.toNat_mul, BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.shiftLeft_eq, Nat.mul_mod_mod]
-    · rw [Term.noShl_bin fun d e1 e2 => h ⟨d, e1, e2⟩]
-      simp only [Term.den, h1, h2]
-
-theorem Term.masked_den (a : Term 64 .word) (x : BitVec 64) : a.masked.den x = a.den x &&& 4294967295#64 := by
-  unfold Term.masked
-  split
-  · show _ &&& 4294967295#64 = (_ &&& 4294967295#64) &&& 4294967295#64
-    rw [BitVec.and_assoc, BitVec.and_self]
-  · rfl
-
-theorem Term.times_den (a b : Term 64 .word) (x : BitVec 64) : (Term.times a b).den x = a.den x * b.den x := by
-  unfold Term.times
-  split
-  · exact BitVec.mul_comm _ _
-  · rfl
-
-/-- Equal, or equal in the lower 32 bits. -/
-def Low : Bool → {k : Kind} → k.T 64 → k.T 64 → Prop
-  | false, .word, a, b => a.setWidth 32 = b.setWidth 32
-  | _, _, a, b => a = b
-
-theorem Low.of_eq {e : Bool} {k : Kind} {a b : k.T 64} (h : a = b) : Low e a b := by
-  subst h; cases e <;> cases k <;> rfl
-
-theorem low_mask {a b : BitVec 64} (h : a.setWidth 32 = b.setWidth 32) : a &&& 4294967295#64 = b &&& 4294967295#64 := by
-  have k : ∀ v : BitVec 64, (v &&& 4294967295#64).toNat = (v.setWidth 32).toNat := fun v => by
-    rw [BitVec.toNat_and, BitVec.toNat_setWidth]; exact Nat.and_two_pow_sub_one_eq_mod _ 32
-  exact BitVec.eq_of_toNat_eq (by rw [k, k, h])
-
-theorem mask_low (a : BitVec 64) : (a &&& 4294967295#64).setWidth 32 = a.setWidth 32 := by
-  apply BitVec.eq_of_toNat_eq
-  rw [BitVec.toNat_setWidth, BitVec.toNat_and, BitVec.toNat_setWidth]
-  exact (congrArg (· % 2 ^ 32) (Nat.and_two_pow_sub_one_eq_mod a.toNat 32)).trans (Nat.mod_mod _ _)
-
-theorem Low.bin {e : Bool} {op : Op} (h : op = .add ∨ op = .sub ∨ op = .mul ∨ op = .and ∨ op = .or ∨ op = .xor) {a a' b b' : BitVec 64}
-    (ha : Low (k := .word) e a a') (hb : Low (k := .word) e b b') : Low (k := .word) e (op.den a b) (op.den a' b') := by
-  cases e with
-  | true =>
-    have ha : a = a' := ha
-    have hb : b = b' := hb
-    rw [ha, hb]; exact .of_eq rfl
-  | false =>
-    have ha : a.setWidth 32 = a'.setWidth 32 := ha
-    have hb : b.setWidth 32 = b'.setWidth 32 := hb
-    show (op.den a b).setWidth 32 = (op.den a' b').setWidth 32
-    rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> simp only [Op.den]
-    · rw [BitVec.setWidth_add _ _ (by decide), BitVec.setWidth_add _ _ (by decide), ha, hb]
-    · have k := congrArg BitVec.toNat ha
-      have l := congrArg BitVec.toNat hb
-      apply BitVec.eq_of_toNat_eq
-      simp only [BitVec.toNat_setWidth, BitVec.toNat_sub] at k l ⊢
-      omega
-    · rw [BitVec.setWidth_mul _ _ (by decide), BitVec.setWidth_mul _ _ (by decide), ha, hb]
-    · rw [BitVec.setWidth_and, BitVec.setWidth_and, ha, hb]
-    · rw [BitVec.setWidth_or, BitVec.setWidth_or, ha, hb]
-    · rw [BitVec.setWidth_xor, BitVec.setWidth_xor, ha, hb]
-
-theorem Term.lowMul_den (x : BitVec 64) (e : Bool) {k : Kind} (t : Term 64 k) : Low e ((t.lowMul e).den x) (t.den x) := by
-  have eqs : ∀ {k : Kind} {a b : k.T 64}, Low true a b → a = b := fun {k _ _} h => by cases k <;> exact h
-  fun_induction Term.lowMul e t with
-  | case1 a b ha hb =>
-    show ((Term.masked _).den x).setWidth 32 = _
-    rw [Term.masked_den, mask_low, Term.times_den]
-    exact Low.bin (op := .mul) (e := false) (by simp) ha hb
-  | case2 e a ha =>
-    refine .of_eq ?_
-    rw [Term.masked_den]; exact low_mask ha
-  | case3 e a b ha hb | case4 e a b ha hb | case5 e a b _ ha hb | case6 e a b ha hb | case7 e a b ha hb =>
-    exact Low.bin (by simp) ha hb
-  | case8 e op a b _ _ _ _ _ _ _ ha hb => refine .of_eq ?_; simp only [Term.den, eqs ha, eqs hb]
-  | case9 e c a b hc ha hb =>
-    have hc := eqs hc
-    simp only [Term.den, hc]
-    cases c.den x
-    · exact hb
-    · exact ha
-  | case10 e op a b ha hb => refine .of_eq ?_; simp only [Term.den, eqs ha, eqs hb]
-  | case11 e a b ha hb => refine .of_eq ?_; simp only [Term.den, eqs ha, eqs hb]
-  | case12 e a b ha hb => refine .of_eq ?_; simp only [Term.den, eqs ha, eqs hb]
-  | case13 e a ha => refine .of_eq ?_; simp only [Term.den, eqs ha]
-  | case14 => exact .of_eq rfl
-
-theorem lane_word (t : Term 32 .word) (x : BitVec 32) : t.lane.den (x.setWidth 64) = (t.den x).setWidth 64 :=
-  (Term.lowMul_den _ true _ : _ = _).trans
-    ((Term.noShl_den _ _).trans ((Term.simp_den _ _).trans (widen_word (by decide) (by decide) x t)))
-theorem lane_cond (t : Term 32 .cond) (x : BitVec 32) : t.lane.den (x.setWidth 64) = t.den x :=
-  (Term.lowMul_den _ true _ : _ = _).trans
-    ((Term.noShl_den _ _).trans ((Term.simp_den _ _).trans (widen_cond (by decide) (by decide) x t)))
 
 /-! ## Slots -/
 
@@ -168,10 +61,8 @@ theorem made_succ (t : Nat) : made c g b (t + 1) =
   rw [made_add, show List.range 1 = [0] from rfl, List.filter_cons, List.filter_nil, Nat.add_zero]
   split <;> rfl
 
-/-- What the loops write for the slot `w`: by numbers of 32 bits, and by lanes. -/
+/-- What the loop for one slot writes for the slot `w`. -/
 def narrow (g : Term 32 .word) (w : BitVec 64) : BitVec 64 := if g = .x then w else tag (g.den (num w))
-def slotWord (g : Term 32 .word) (w : BitVec 64) : BitVec 64 :=
-  if g = .x then w else g.lane.den (w >>> 1) + g.lane.den (w >>> 1) + 1#64
 
 theorem good_shift {w : BitVec 64} (h : w = tag (num w)) : w >>> 1 = (num w).setWidth 64 :=
   (congrArg (fun v : BitVec 64 => v >>> 1) h).trans (tag_shift _)
@@ -181,11 +72,6 @@ theorem narrow_good {w : BitVec 64} (h : w = tag (num w)) : narrow g w = tag (g.
   · next e => rw [e]; exact h
   · rfl
 
-theorem slotWord_good {w : BitVec 64} (h : w = tag (num w)) : slotWord g w = tag (g.den (num w)) := by
-  unfold slotWord; split
-  · next e => rw [e]; exact h
-  · rw [good_shift h, lane_word]; rfl
-
 theorem newSlot_eval {env : Env} {w : BitVec 64} (h4 : env.get (.i64, 4) = w) (h0 : env.get (.int .i32, 0) = num w) :
     (newSlot g).eval env = narrow g w := by
   unfold newSlot narrow
@@ -194,19 +80,25 @@ theorem newSlot_eval {env : Env} {w : BitVec 64} (h4 : env.get (.i64, 4) = w) (h
   · show ((g.exp (w := .i32) (.var 0)).eval env).setWidth 64 + ((g.exp (w := .i32) (.var 0)).eval env).setWidth 64 + 1#64 = _
     rw [Term.exp_eval, show (Exp.var 0 : Exp .i32).eval env = num w from h0]; rfl
 
-theorem newSlots_eval {env : Env} {f : Nat → BitVec 64} (hh : Hoisted 2 .i64 cs env) (h0 : env.get (.vec 2 .i64, 0) = L2 f)
-    (h2 : env.get (.vec 2 .i64, 2) = L2 fun i => f i >>> 1) {r : Pair} (hr : newSlots cs g = some r) :
-    r.eval env = L2 fun i => slotWord g (f i) := by
-  unfold newSlots at hr
-  unfold slotWord
-  split at hr
-  · next e => cases hr; simp only [e, ite_true]; exact h0
-  · next e =>
-    obtain ⟨r, h, rfl⟩ := Option.map_eq_some_iff.mp hr
-    have v := Term.vexp_eval hh (e := nums) (f := fun i : Fin 2 => f i >>> 1) h2 _ h
-    simp only [e, ite_false]
-    exact bin2 .add (bin2 .add (f := fun i => g.lane.den (f i >>> 1)) (g := fun i => g.lane.den (f i >>> 1)) v v)
-      (g := fun _ => 1#64) (constant_eval hh 1)
+theorem slot_tag {w : BitVec 64} (h : w = tag (num w)) : IsSlot w :=
+  ⟨(num w).toNat, (num w).isLt, BitVec.eq_of_toNat_eq (by
+    have := (num w).isLt
+    have e := congrArg BitVec.toNat h
+    rw [tag_toNat] at e
+    rw [BitVec.toNat_ofNat]; omega)⟩
+
+theorem Cut.keeps_right {k : Cut} (h : k.fitsKeep c = true) {w : BitVec 64} (hw : w = tag (num w)) : k.keeps w = c.den (num w) := by
+  have h : k.keep.after (joinedSteps k.all) = c.lane.onSlot := of_decide_eq_true h
+  rw [Cut.keeps, chain_eq, ← Term.after_den, h, Term.onSlot_den (slot_tag hw), good_shift hw, lane_cond]
+
+theorem Cut.word_right {k : Cut} (h : k.fitsWord g = true) {w : BitVec 64} (hw : w = tag (num w)) : k.word w = tag (g.den (num w)) := by
+  have h := of_decide_eq_true (Bool.and_eq_true_iff.1 h).2
+  have e : k.word w = g.lane.toSlot.den w := by
+    rw [← h, Cut.word]
+    split
+    · rfl
+    · rw [chain_eq, ← Term.after_den]
+  rw [e, Term.toSlot_den (slot_tag hw), good_shift hw, lane_word]; rfl
 
 /-! ## The frame of both loops -/
 
@@ -300,66 +192,172 @@ theorem hoist_assigned : ∀ (vs : List Nat) (i j : Nat), (Ty.i64, j) ∉ (hoist
   | [], _, _ => by simp [hoist, Stmt.assigned]
   | _ :: vs, i, j => by simp [hoist, Stmt.assigned, hoist_assigned vs (i + 1) j]
 
-theorem pairs_middle {P : Nat → St → Prop} {two : Stmt} (stay : Stays P) (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60)
-    (h1 : (.i64, 1) ∉ two.assigned) (h5 : (.i64, 5) ∉ two.assigned) (hc : ∀ i, (.vec 2 .i64, first + i) ∉ two.assigned)
-    (step : ∀ s t, P t s → Hoisted 2 .i64 cs s.vars → rg s 2 = t * 8 → t + 2 ≤ n → (s.bufs.get 0).size = 16 + 8 * n →
-      (two.exec inp s).ok = s.ok ∧ P (t + 2) (two.exec inp s)) : Middle P inp n (pairs cs two) := by
+/-- What a block may change. -/
+def InBlock (v : Var) : Prop := v = vec 0 ∨ v = vec 1 ∨ v = vec 2 ∨ v = (.vec 2 .i1, 0) ∨ v = (.i64, 3) ∨ v = (.i64, 4)
+
+theorem InBlock.not_const (i : Nat) : ¬ InBlock (.vec 2 .i64, first + i) := by simp [InBlock, first]; omega
+
+theorem inRow_assigned {f : Nat → Stmt} (hf : ∀ j, ∀ v ∈ (f j).assigned, InBlock v) : ∀ n, ∀ v ∈ (inRow f n).assigned, InBlock v
+  | 0, _, h => absurd h (by simp [inRow, Stmt.assigned])
+  | n + 1, v, h => by
+    rw [inRow, Stmt.assigned, List.mem_append] at h
+    exact h.elim (inRow_assigned hf n v) (hf n v)
+
+theorem inRow_exec {P : Nat → St → Prop} {f : Nat → Stmt} {o : Nat} (hf : ∀ j, ∀ v ∈ (f j).assigned, InBlock v)
+    (hh : Hoisted 2 .i64 cs s.vars) (h2 : rg s 2 = o * 8) (hb : (s.bufs.get 0).size = 16 + 8 * n) (h : P o s)
+    (step : ∀ s j, P (o + 2 * j) s → Hoisted 2 .i64 cs s.vars → rg s 2 = o * 8 → o + 2 * j + 2 ≤ n → (s.bufs.get 0).size = 16 + 8 * n →
+      ((f j).exec inp s).ok = s.ok ∧ P (o + 2 * j + 2) ((f j).exec inp s)) :
+    ∀ m, o + 2 * m ≤ n → ((inRow f m).exec inp s).ok = s.ok ∧ P (o + 2 * m) ((inRow f m).exec inp s)
+  | 0, _ => ⟨rfl, h⟩
+  | m + 1, hm => by
+    obtain ⟨h1, h3⟩ := inRow_exec hf hh h2 hb h step m (by omega)
+    have keep : ∀ v, ¬ InBlock v → ((inRow f m).exec inp s).vars.get v = s.vars.get v := fun v hv =>
+      exec_vars inp _ (fun e => hv (inRow_assigned hf m v e)) s
+    obtain ⟨k1, k3⟩ := step _ m h3 (hh.keep fun i => keep _ (InBlock.not_const i))
+      ((congrArg BitVec.toNat (keep (.i64, 2) (by simp [InBlock]))).trans h2) (by omega) ((exec_size inp _ s 0).trans hb)
+    exact ⟨k1.trans h1, k3⟩
+
+theorem rounds_middle {P : Nat → St → Prop} {f : Nat → Stmt} {e : Nat} (he : e ≤ 3) (stay : Stays P) (hn : n = (inp 0).size / 8)
+    (small : (inp 0).size < 2 ^ 60) (hf : ∀ j, ∀ v ∈ (f j).assigned, InBlock v)
+    (step : ∀ s o j, P (o + 2 * j) s → Hoisted 2 .i64 cs s.vars → rg s 2 = o * 8 → o + 2 * j + 2 ≤ n → (s.bufs.get 0).size = 16 + 8 * n →
+      ((f j).exec inp s).ok = s.ok ∧ P (o + 2 * j + 2) ((f j).exec inp s)) : Middle P inp n (rounds cs (2 ^ e) f) := by
+  have ha := inRow_assigned hf (2 ^ e)
+  have h1 : (.i64, 1) ∉ (inRow f (2 ^ e)).assigned := fun h => absurd (ha _ h) (by simp [InBlock])
+  have h5 : (.i64, 5) ∉ (inRow f (2 ^ e)).assigned := fun h => absurd (ha _ h) (by simp [InBlock])
+  have hc : ∀ i, (.vec 2 .i64, first + i) ∉ (inRow f (2 ^ e)).assigned := fun i h => InBlock.not_const i (ha _ h)
   refine ⟨?_, fun s h0 hb ok I => ?_⟩
-  · simp [pairs, block, Loops.set, Stmt.assigned, hoist_assigned, h5]
+  · simp [rounds, block, Loops.set, Stmt.assigned, hoist_assigned, h5]
   obtain ⟨z, hz⟩ : ∃ z, z = (inp 0).size := ⟨_, rfl⟩
   rw [← hz] at h0 hn small
-  have d16 := Nat.div_mul_le_self z 16
+  obtain ⟨q, hq⟩ : ∃ q, q = 2 ^ e := ⟨_, rfl⟩
+  have same : inRow f (2 ^ e) = inRow f q := by rw [hq]
+  unfold rounds
+  rw [same] at h1 h5 hc
+  rw [← hq]
+  have hq : q = 1 ∨ q = 2 ∨ q = 4 ∨ q = 8 := by
+    rcases (by omega : e = 0 ∨ e = 1 ∨ e = 2 ∨ e = 3) with rfl | rfl | rfl | rfl <;> simp [hq]
+  have hq0 : 0 < 16 * q ∧ 16 * q ≤ 128 := by omega
+  have row := fun s o (I : P o s) hh h2 ho hb => inRow_exec (P := P) (inp := inp) (cs := cs) (n := n) (o := o) hf hh h2 hb I (fun s j => step s o j) q ho
+  clear same
+  generalize inRow f q = two at *
+  have dq := Nat.div_mul_le_self z (16 * q)
   obtain ⟨a1, a2, a3, a4⟩ := hoist_exec (inp := inp) (n := 2) (w := .i64) cs first s
   obtain ⟨s1, e1⟩ : ∃ s1, s1 = (hoist 2 .i64 first cs).exec inp s := ⟨_, rfl⟩
   rw [← e1] at a1 a2 a3 a4
   have r1 : ∀ j, rg s1 j = rg s j := fun j => congrArg BitVec.toNat (a3 _ fun _ e => by cases (Prod.mk.inj e).1)
-  obtain ⟨b1, b2⟩ := set_ok (inp := inp) (s := s1) (i := 1) (x := z / 16 * 16) (e := .bin .udiv (v64 0) (c64 16) * c64 16)
-    (EvN.mul (evDiv (show EvN s1.vars (v64 0) z from (r1 0).trans h0) 16 (by decide)) (EvN.lit 16 (by decide)) (by omega))
-  obtain ⟨s2, e2⟩ : ∃ s2, s2 = (Stmt.set .i64 1 (.bin .udiv (v64 0) (c64 16) * c64 16)).exec inp s1 := ⟨_, rfl⟩
+  obtain ⟨b1, b2⟩ := set_ok (inp := inp) (s := s1) (i := 1) (x := z / (16 * q) * (16 * q)) (e := .bin .udiv (v64 0) (c64 (16 * q)) * c64 (16 * q))
+    (EvN.mul (evDiv (show EvN s1.vars (v64 0) z from (r1 0).trans h0) (16 * q) (by omega)) (EvN.lit (16 * q) (by omega)) (by omega))
+  obtain ⟨s2, e2⟩ : ∃ s2, s2 = (Stmt.set .i64 1 (.bin .udiv (v64 0) (c64 (16 * q)) * c64 (16 * q))).exec inp s1 := ⟨_, rfl⟩
   have x2 : s2.bufs = s1.bufs ∧ s2.ok = s1.ok := by rw [e2]; exact set_bufs _ _ _
   have H2 : Hoisted 2 .i64 cs s2.vars := Hoisted.keep (env := s1.vars) a4 fun i => by
     rw [e2]; exact setVar_ne _ _ fun e => by cases (Prod.mk.inj e).1
   rw [← e2] at b1 b2
   have B2 : (s2.bufs.get 0).size = 16 + 8 * n := by rw [x2.1, a2, hb]
-  have I2 : P (0 * 2) s2 := stay 0 s s2 (x2.1.trans a2) ((b2 0 (by decide)).trans (r1 0)) ((b2 3 (by decide)).trans (r1 3)) I
-  obtain ⟨o3, J3, H3⟩ := for_rule (inp := inp) (x := 2) (lo := c64 0) (hi := v64 1) (step := c64 16) (body := two) (s := s2)
-    (fun k t => P (k * 2) t ∧ Hoisted 2 .i64 cs t.vars) (EvN.lit 0 (by decide)) (show EvN s2.vars (v64 1) _ from b1)
-    (EvN.lit 16 (by decide)) (by decide) (by omega) (by rw [x2.2, a1, ok])
+  have I2 : P (0 * (2 * q)) s2 := by
+    rw [Nat.zero_mul]
+    exact stay 0 s s2 (x2.1.trans a2) ((b2 0 (by decide)).trans (r1 0)) ((b2 3 (by decide)).trans (r1 3)) I
+  have ends : ∀ k, k < z / (16 * q) → k * (2 * q) + 2 * q ≤ n := fun k hk => by
+    rcases hq with rfl | rfl | rfl | rfl <;> omega
+  obtain ⟨o3, J3, H3⟩ := for_rule (inp := inp) (x := 2) (lo := c64 0) (hi := v64 1) (step := c64 (16 * q)) (body := two) (s := s2)
+    (fun k t => P (k * (2 * q)) t ∧ Hoisted 2 .i64 cs t.vars) (EvN.lit 0 (by decide)) (show EvN s2.vars (v64 1) _ from b1)
+    (EvN.lit (16 * q) (by omega)) (by omega) (by omega) (by rw [x2.2, a1, ok])
     (fun k t a I => ⟨stay.set _ (by decide) (by decide) I.1, I.2.keep fun _ => setVar_ne _ _ fun e => by cases (Prod.mk.inj e).1⟩) ⟨I2, H2⟩
     (fun k t hk I ot ar h2 => by
-      obtain ⟨y1, y2⟩ := step t (k * 2) I.1 I.2 (h2.trans (by omega)) (by omega) ((ar.size 0).trans B2)
+      have hk : k < z / (16 * q) := by
+        rcases hq with rfl | rfl | rfl | rfl <;> omega
+      obtain ⟨y1, y2⟩ := row t (k * (2 * q)) I.1 I.2 (h2.trans (by rcases hq with rfl | rfl | rfl | rfl <;> omega)) (ends k hk) ((ar.size 0).trans B2)
       exact ⟨y1.trans ot, by rw [Nat.succ_mul]; exact y2, I.2.keep fun i => exec_vars inp _ (hc i) t⟩)
-  have rounds := trip_mul 0 (z / 16) (d := 16) (by decide)
-  rw [Nat.zero_add] at rounds
-  rw [rounds] at J3
-  have ex : (pairs cs two).exec inp s = (Stmt.for_ 2 (c64 0) (v64 1) (c64 16) two).exec inp s2 := by rw [e2, e1]; rfl
+  have count := trip_mul 0 (z / (16 * q)) (d := 16 * q) (by omega)
+  rw [Nat.zero_add] at count
+  rw [count] at J3
+  have ex : (block [hoist 2 .i64 first cs, Loops.set 1 (.bin .udiv (v64 0) (c64 (16 * q)) * c64 (16 * q)),
+      .for_ 2 (c64 0) (v64 1) (c64 (16 * q)) two]).exec inp s = (Stmt.for_ 2 (c64 0) (v64 1) (c64 (16 * q)) two).exec inp s2 := by rw [e2, e1]; rfl
   rw [ex]
-  refine ⟨z / 16 * 2, by omega, o3, J3, Eq.trans ?_ (b1.trans (by omega))⟩
-  exact congrArg BitVec.toNat (exec_vars inp _ (by simp [Stmt.assigned, h1]) s2)
+  refine ⟨z / (16 * q) * (2 * q), by rcases hq with rfl | rfl | rfl | rfl <;> omega, o3, J3, Eq.trans ?_ (b1.trans ?_)⟩
+  · exact congrArg BitVec.toNat (exec_vars inp _ (by simp [Stmt.assigned, h1]) s2)
+  · rcases hq with rfl | rfl | rfl | rfl <;> omega
 
-/-- After the load: the slots, their numbers, and nothing else is new. -/
-theorem loadTwo_exec {l : List Stmt} (hh : Hoisted 2 .i64 cs s.vars) (h2 : rg s 2 = t * 8) (ht : (t + 2) * 8 ≤ (inp 0).size) :
-    ∃ u, (block (loadTwo ++ l)).exec inp s = (block l).exec inp u ∧ u.bufs = s.bufs ∧ u.ok = s.ok ∧ (∀ j, rg u j = rg s j) ∧
-      Hoisted 2 .i64 cs u.vars ∧ u.vars.get (.vec 2 .i64, 0) = L2 (fun i => rd .i64 (inp 0) (t + i)) ∧
-      u.vars.get (.vec 2 .i64, 2) = L2 fun i => rd .i64 (inp 0) (t + i) >>> 1 := by
-  obtain ⟨f, ef⟩ : ∃ f : Nat → BitVec 64, f = fun i => rd .i64 (inp 0) (t + i) := ⟨_, rfl⟩
-  have r1 : (Stmt.vload 2 .i64 0 (.inp 0) (v64 2)).exec inp s = s.setVar (.vec 2 .i64, 0) (L2 f) := by
-    rw [ef]; exact vload2 (src := .inp 0) (p := t) (show EvN s.vars (v64 2) (t * 8) from h2) ht
-  obtain ⟨s1, e1⟩ : ∃ s1, s1 = s.setVar (.vec 2 .i64, 0) (L2 f) := ⟨_, rfl⟩
-  have v1 : s1.vars.get (.vec 2 .i64, 0) = L2 f := by rw [e1]; exact setVar_same _ _ _
-  have r2 : (Stmt.vset 2 .i64 2 (.bin .lshr (.var 0) (.splat (.lit 1#64)))).exec inp s1 =
-      s1.setVar (.vec 2 .i64, 2) (L2 fun i => f i >>> 1) :=
-    congrArg (s1.setVar _) (bin2 .lshr (x := .var 0) v1 (g := fun _ => 1#64) rfl)
-  refine ⟨s1.setVar (.vec 2 .i64, 2) (L2 fun i => f i >>> 1), ?_, by rw [e1]; rfl, by rw [e1]; rfl, fun j => ?_, hh.keep fun i => ?_,
-    ?_, ?_⟩
-  · show (block (_ :: _ :: l)).exec inp s = _
-    rw [exec_cons, exec_cons, r1, ← e1, r2]
-  · rw [e1]; exact congrArg BitVec.toNat ((setVar_ne _ _ (by simp)).trans (setVar_ne _ _ (by simp)))
-  · rw [e1]
-    exact (setVar_ne _ _ fun e => by have := (Prod.mk.inj e).2; simp [first] at this; omega).trans
-      (setVar_ne _ _ fun e => by have := (Prod.mk.inj e).2; simp [first] at this)
-  · rw [← ef]; exact (setVar_ne _ _ (by decide)).trans v1
-  · rw [show (fun i => rd .i64 (inp 0) (t + i) >>> 1) = fun i => f i >>> 1 by rw [ef]]; exact setVar_same _ _ _
+/-! ## The start of a block -/
+
+theorem behind_eval {k m : Nat} (h2 : rg s 2 = m * 8) (h : m * 8 + 8 * k < 2 ^ 64) : EvN s.vars (behind (8 * k)) ((m + k) * 8) := by
+  unfold behind
+  split
+  · exact (show EvN s.vars (v64 2) (m * 8) from h2).to (by omega)
+  · exact (EvN.add (show EvN s.vars (v64 2) (m * 8) from h2) (EvN.lit (8 * k) (by omega)) h).to (by omega)
+
+theorem stepOn_frame {x : Nat} : ∀ {ps : List (Term 64 .word)} {a : Stmt}, stepOn cs x ps = some a →
+    (∀ v ∈ a.assigned, v = vec x) ∧ ∀ s, (a.exec inp s).bufs = s.bufs ∧ (a.exec inp s).ok = s.ok
+  | [], a, h => by cases h; exact ⟨fun _ h => absurd h (by simp [Stmt.assigned]), fun _ => ⟨rfl, rfl⟩⟩
+  | p :: ps, a, h => by
+    obtain ⟨r, -, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨h1, h2⟩ := stepOn_frame ha
+    refine ⟨fun v hv => ?_, fun s => h2 _⟩
+    simp only [Stmt.assigned, List.singleton_append, List.mem_cons] at hv
+    exact hv.elim id (h1 v)
+
+theorem Cut.prepare_frame {k : Cut} {a : Stmt} (h : k.prepare = some a) :
+    (∀ v ∈ a.assigned, v = vec 0 ∨ v = vec 2) ∧ ∀ s, (a.exec inp s).bufs = s.bufs ∧ (a.exec inp s).ok = s.ok := by
+  unfold Cut.prepare at h
+  split at h
+  · obtain ⟨r, -, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨h1, h2⟩ := stepOn_frame (inp := inp) ha
+    refine ⟨fun v hv => ?_, fun s => h2 _⟩
+    simp only [Stmt.assigned, List.singleton_append, List.mem_cons] at hv
+    exact .inr (hv.elim id (h1 v))
+  · obtain ⟨h1, h2⟩ := stepOn_frame (inp := inp) h
+    exact ⟨fun v hv => .inl (h1 v hv), h2⟩
+
+/-- After the load and the steps: what the mask and the new slots are made of, and nothing else is new. -/
+theorem blockStart_exec {k : Cut} {a : Stmt} {l : List Stmt} (ha : k.prepare = some a) (hh : Hoisted 2 .i64 k.cs s.vars) {o j : Nat}
+    (h2 : rg s 2 = o * 8) (ht : (o + 2 * j + 2) * 8 ≤ (inp 0).size) (small : (inp 0).size < 2 ^ 60) :
+    ∃ u, (block (.vload 2 .i64 0 (.inp 0) (behind (16 * j)) :: a :: l)).exec inp s = (block l).exec inp u ∧ u.bufs = s.bufs ∧ u.ok = s.ok ∧
+      (∀ i, rg u i = rg s i) ∧ Hoisted 2 .i64 k.cs u.vars ∧
+      u.vars.get (vec k.last) = L2 (fun i => chain k.all (rd .i64 (inp 0) (o + 2 * j + i))) ∧
+      ∀ {r : Pair}, k.value.vexp 2 k.cs (w := .i64) (.var 0) = some r → ∀ {t : St}, (∀ x, t.vars.get (vec x) = u.vars.get (vec x)) →
+        r.eval t.vars = L2 fun i => k.word (rd .i64 (inp 0) (o + 2 * j + i)) := by
+  obtain ⟨f, ef⟩ : ∃ f : Nat → BitVec 64, f = fun i => rd .i64 (inp 0) (o + 2 * j + i) := ⟨_, rfl⟩
+  have r1 : (Stmt.vload 2 .i64 0 (.inp 0) (behind (16 * j))).exec inp s = s.setVar (vec 0) (L2 f) := by
+    rw [ef, show 16 * j = 8 * (2 * j) by omega]
+    exact vload2 (src := .inp 0) (p := o + 2 * j) (behind_eval h2 (by omega)) ht
+  obtain ⟨s1, e1⟩ : ∃ s1, s1 = s.setVar (vec 0) (L2 f) := ⟨_, rfl⟩
+  have v1 : s1.vars.get (vec 0) = L2 f := by rw [e1]; exact setVar_same _ _ _
+  have H1 : Hoisted 2 .i64 k.cs s1.vars := hh.keep fun i => by
+    rw [e1]; exact setVar_ne _ _ fun e => by have := (Prod.mk.inj e).2; simp [first] at this
+  obtain ⟨fr1, fr2⟩ := Cut.prepare_frame (inp := inp) ha
+  have keep : ∀ v, v ≠ vec 0 → v ≠ vec 2 → (a.exec inp s1).vars.get v = s1.vars.get v := fun v n0 n2 =>
+    exec_vars inp _ (fun h => (fr1 v h).elim n0 n2) s1
+  have H : Hoisted 2 .i64 k.cs (a.exec inp s1).vars := H1.keep fun i => keep _ (by simp [first]) (by simp [first]; omega)
+  have vals : (∀ x, x = k.last → (a.exec inp s1).vars.get (vec x) = L2 (fun i => chain k.all (f i))) ∧
+      (a.exec inp s1).vars.get (vec 0) = L2 fun i => if k.apart.isSome then f i else chain k.steps (f i) := by
+    have hx : ∀ x, x < 4 → ∀ j, j < k.cs.length → x ≠ first + j := fun x hx j _ => by unfold first; omega
+    unfold Cut.prepare at ha
+    unfold Cut.last Cut.all
+    split at ha
+    · next p hp =>
+      obtain ⟨r, hr, ha⟩ := Option.bind_eq_some_iff.1 ha
+      obtain ⟨a, ha', rfl⟩ := Option.map_eq_some_iff.1 ha
+      have e : r.eval s1.vars = Vector.ofFn fun l : Fin 2 => p.den (f l) := p.vexp_eval H1 (e := .var 0) v1 hr
+      obtain ⟨h1, h3⟩ := stepOn_exec (inp := inp) (hx 2 (by decide)) (s := (Stmt.vset 2 .i64 2 r).exec inp s1) (f := fun l => p.den (f l)) ha'
+        (H1.only (w := (· = vec 2)) (.set _ _ rfl) fun j hj => (vec_ne (hx 2 (by decide) j hj)).symm) ((get_setVar _ _ _).trans e)
+      simp only [hp, Option.isSome_some, ite_true]
+      exact ⟨fun x hx => by subst hx; exact h3, (h1.same _ (vec_ne (by decide))).trans ((setVar_ne _ _ (vec_ne (by decide))).trans v1)⟩
+    · next hp =>
+      obtain ⟨h1, h3⟩ := stepOn_exec (inp := inp) (hx 0 (by decide)) ha H1 v1
+      simp only [hp, Option.isSome_none, Bool.false_eq_true, ite_false]
+      exact ⟨fun x hx => by subst hx; exact h3, h3⟩
+  refine ⟨a.exec inp s1, ?_, ?_, ?_, fun i => ?_, H, ?_, fun {r} hr {t} ht => ?_⟩
+  · rw [exec_cons, exec_cons, r1, ← e1]
+  · rw [(fr2 s1).1, e1]; rfl
+  · rw [(fr2 s1).2, e1]; rfl
+  · exact congrArg BitVec.toNat ((keep _ (by simp) (by simp)).trans (by rw [e1]; exact setVar_ne _ _ (by simp)))
+  · rw [vals.1 _ rfl, ef]
+  · have := Term.vexp_eval (H.keep (env' := t.vars) fun i => ht _) (e := (.var 0 : Pair)) (f := fun i : Fin 2 => if k.apart.isSome then f i else chain k.steps (f i))
+      ((ht 0).trans vals.2) _ hr
+    rw [this]
+    refine L2_congr (f := fun i => k.value.den (if k.apart.isSome then f i else chain k.steps (f i))) fun i _ => ?_
+    rw [ef]; unfold Cut.word; split <;> rfl
 
 /-! ## The filter -/
 
@@ -446,100 +444,96 @@ theorem oneEmit_exec (I : Sent c g (inp 0) n t s) (h2 : rg s 2 = t * 8) (ht : t 
     · exact absurd hi (by simp)
   · rw [ma, hm G, hw G]
 
-theorem twoEmit_exec {m : VExp 2 .i1} {r : Pair} (hm : c.lane.vexp 2 cs (w := .i64) nums = some m) (hr : newSlots cs g = some r)
-    (I : Sent c g (inp 0) n t s) (hh : Hoisted 2 .i64 cs s.vars) (h2 : rg s 2 = t * 8) (ht : t + 2 ≤ n) (hn : n = (inp 0).size / 8)
-    (small : (inp 0).size < 2 ^ 60) (hb : (s.bufs.get 0).size = 16 + 8 * n) :
-    ((twoEmit m r (constant 2 .i64 cs 1)).exec inp s).ok = s.ok ∧
-      Sent c g (inp 0) n (t + 2) ((twoEmit m r (constant 2 .i64 cs 1)).exec inp s) := by
+theorem keptBlock_exec {k : Cut} {a : Stmt} {m : Mask} {r : Pair} (hc : k.fitsKeep c = true) (hg : k.fitsWord g = true) (ha : k.prepare = some a)
+    (hm : k.keep.vexp 2 k.cs (w := .i64) (.var k.last) = some m) (hr : k.value.vexp 2 k.cs (w := .i64) (.var 0) = some r) {o j : Nat}
+    (I : Sent c g (inp 0) n (o + 2 * j) s) (hh : Hoisted 2 .i64 k.cs s.vars) (h2 : rg s 2 = o * 8) (ht : o + 2 * j + 2 ≤ n)
+    (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60) (hb : (s.bufs.get 0).size = 16 + 8 * n) :
+    ((keptBlock a m r (constant 2 .i64 k.cs 8) j).exec inp s).ok = s.ok ∧
+      Sent c g (inp 0) n (o + 2 * j + 2) ((keptBlock a m r (constant 2 .i64 k.cs 8) j).exec inp s) := by
   obtain ⟨L, hL, I, hk⟩ := I
-  obtain ⟨u, eu, ub, uk, uv, uh, u0, u2⟩ := loadTwo_exec (inp := inp) (l := [
-    .vset 2 .i1 0 m, .vstore 2 .i64 0 (v64 3) (.compress (.var 0) r), .vset 2 .i64 1 (.compress (.var 0) (constant 2 .i64 cs 1)),
-    .vset 2 .i64 1 (.bin .add (.var 1) (.shuffle [1, 0] (.var 1 : Pair) (.var 1))), .lane 2 .i64 4 (.var 1) 0,
-    Loops.set 3 (v64 3 + .bin .shl (v64 4) (c64 3))]) hh h2 (by omega)
+  obtain ⟨u, eu, ub, uk, uv, uh, u0, ur⟩ := blockStart_exec (inp := inp) (j := j) (l := [
+    .vset 2 .i1 0 m, .vstore 2 .i64 0 (v64 3) (.compress (.var 0) r), .vset 2 .i64 1 (.compress (.var 0) (constant 2 .i64 k.cs 8)),
+    .lane 2 .i64 4 (.bin .add (.var 1) (.shuffle [1, 0] (.var 1 : Pair) (.var 1))) 0, Loops.set 3 (v64 3 + v64 4)]) ha hh h2 (by omega) small
+  obtain ⟨t, et⟩ : ∃ t, t = o + 2 * j := ⟨_, rfl⟩
+  rw [← et] at u0 ur ht hL hk ⊢
   have hw : Tagged (inp 0) n → ∀ i, i < 2 → rd .i64 (inp 0) (t + i) = tag (num (rd .i64 (inp 0) (t + i))) := fun G i hi => G _ (by omega)
   have ma := made_add (c := c) (g := g) (b := inp 0) t 2
   obtain ⟨f, ef⟩ : ∃ f : Nat → BitVec 64, f = fun i => rd .i64 (inp 0) (t + i) := ⟨_, rfl⟩
   have ef' : ∀ i, rd .i64 (inp 0) (t + i) = f i := fun i => by rw [ef]
-  simp only [ef'] at u0 u2 hw ma
-  obtain ⟨k, ek⟩ : ∃ k : Nat → Bool, k = fun i => c.lane.den (f i >>> 1) := ⟨_, rfl⟩
-  obtain ⟨h, eh⟩ : ∃ h : Nat → BitVec 64, h = fun i => slotWord g (f i) := ⟨_, rfl⟩
-  have em : m.eval u.vars = B2 k := by
-    rw [ek]; exact Term.vexp_eval uh (e := nums) (f := fun i : Fin 2 => f i >>> 1) u2 _ hm
-  have er : r.eval u.vars = L2 h := by rw [eh]; exact newSlots_eval uh u0 u2 hr
-  have eo : (constant 2 .i64 cs 1).eval u.vars = L2 fun _ => 1#64 := constant_eval uh 1
-  have eB : Tagged (inp 0) n → block2 k h = ((List.range 2).filter fun i => c.den (num (f i))).map fun i => tag (g.den (num (f i))) := by
+  simp only [ef'] at u0 ur hw ma
+  obtain ⟨p, ep⟩ : ∃ p : Nat → Bool, p = fun i => k.keeps (f i) := ⟨_, rfl⟩
+  obtain ⟨h, eh⟩ : ∃ h : Nat → BitVec 64, h = fun i => k.word (f i) := ⟨_, rfl⟩
+  have em : m.eval u.vars = B2 p := by
+    rw [ep]; exact Term.vexp_eval uh (e := (.var k.last : Pair)) (f := fun i : Fin 2 => chain k.all (f i)) u0 _ hm
+  have eB : Tagged (inp 0) n → block2 p h = ((List.range 2).filter fun i => c.den (num (f i))).map fun i => tag (g.den (num (f i))) := by
     intro G
-    have a : ∀ i, i < 2 → k i = c.den (num (f i)) := fun i hi => by rw [ek]; show c.lane.den _ = _; rw [good_shift (hw G i hi), lane_cond]
-    have b : ∀ i, i < 2 → h i = tag (g.den (num (f i))) := fun i hi => by rw [eh]; exact slotWord_good (hw G i hi)
+    have a : ∀ i, i < 2 → p i = c.den (num (f i)) := fun i hi => by rw [ep]; exact Cut.keeps_right hc (hw G i hi)
+    have b : ∀ i, i < 2 → h i = tag (g.den (num (f i))) := fun i hi => by rw [eh]; exact Cut.word_right hg (hw G i hi)
     unfold block2
     rw [List.filter_congr fun i hi => a i (List.mem_range.1 hi)]
     exact List.map_congr_left fun i hi => b i (List.mem_range.1 (List.mem_filter.1 hi).1)
   -- the mask
-  obtain ⟨s2, e2⟩ : ∃ s2, s2 = u.setVar (.vec 2 .i1, 0) (B2 k) := ⟨_, rfl⟩
+  obtain ⟨s2, e2⟩ : ∃ s2, s2 = u.setVar (.vec 2 .i1, 0) (B2 p) := ⟨_, rfl⟩
   have r2 : (Stmt.vset 2 .i1 0 m).exec inp u = s2 := by rw [e2]; exact congrArg (u.setVar _) em
-  have m2 : (VExp.var 0 : VExp 2 .i1).eval s2.vars = B2 k := by rw [e2]; exact setVar_same _ _ _
+  have m2 : (VExp.var 0 : VExp 2 .i1).eval s2.vars = B2 p := by rw [e2]; exact setVar_same _ _ _
   have er2 : r.eval s2.vars = L2 h := by
-    rw [eh]
-    exact newSlots_eval (uh.keep fun i => by rw [e2]; exact setVar_ne _ _ fun e => by cases (Prod.mk.inj e).1)
-      (by rw [e2]; exact (setVar_ne _ _ (by decide)).trans u0) (by rw [e2]; exact (setVar_ne _ _ (by decide)).trans u2) hr
-  have eo2 : (constant 2 .i64 cs 1).eval s2.vars = L2 fun _ => 1#64 :=
-    constant_eval (uh.keep fun i => by rw [e2]; exact setVar_ne _ _ fun e => by cases (Prod.mk.inj e).1) 1
+    rw [eh]; exact ur hr fun x => by rw [e2]; exact setVar_ne _ _ fun e => by cases (Prod.mk.inj e).1
+  have eo2 : (constant 2 .i64 k.cs 8).eval s2.vars = L2 fun _ => 8#64 :=
+    constant_eval (uh.keep fun i => by rw [e2]; exact setVar_ne _ _ fun e => by cases (Prod.mk.inj e).1) 8
   have j2 : rg s2 3 = (2 + L.length) * 8 := by
     rw [e2]; exact (congrArg BitVec.toNat (setVar_ne _ _ (by decide))).trans (((uv 3).trans I.j).trans (by omega))
   have b2 : s2.bufs = s.bufs := by rw [e2]; exact ub
   have z2 : (2 + L.length + 2) * 8 ≤ (s2.bufs.get 0).size := by rw [b2]; omega
   -- the kept slots
   have r3 := vstore2 (inp := inp) (p := 2 + L.length) (show EvN s2.vars (v64 3) ((2 + L.length) * 8) from j2) (compress2 m2 er2) z2
-  obtain ⟨s3, e3⟩ : ∃ s3, s3 = put2 s2 0 (2 + L.length) fun i => (block2 k h).getD i 0 := ⟨_, rfl⟩
+  obtain ⟨s3, e3⟩ : ∃ s3, s3 = put2 s2 0 (2 + L.length) fun i => (block2 p h).getD i 0 := ⟨_, rfl⟩
   rw [← e3] at r3
   have w3 : s3.vars = s2.vars := by rw [e3]; rfl
   -- their number
-  have hB := block2_le k h
-  obtain ⟨q, eq⟩ : ∃ q, q = (block2 k h).length := ⟨_, rfl⟩
-  obtain ⟨o, eo'⟩ : ∃ o : Nat → Nat, o = fun i => if i < q then 1 else 0 := ⟨_, rfl⟩
-  have ones : ∀ i, (block2 k fun _ => 1#64).getD i 0 = BitVec.ofNat 64 (o i) := by
+  have hB := block2_le p h
+  obtain ⟨q, eq⟩ : ∃ q, q = (block2 p h).length := ⟨_, rfl⟩
+  obtain ⟨o8, eo'⟩ : ∃ o8 : Nat → Nat, o8 = fun i => if i < q then 8 else 0 := ⟨_, rfl⟩
+  have ones : ∀ i, (block2 p fun _ => 8#64).getD i 0 = BitVec.ofNat 64 (o8 i) := by
     intro i
-    have a : block2 k (fun _ => 1#64) = List.replicate q 1#64 := by
+    have a : block2 p (fun _ => 8#64) = List.replicate q 8#64 := by
       rw [eq, block2, block2, List.length_map]; exact List.map_const' ..
     rw [a, List.getD_eq_getElem?_getD, List.getElem?_replicate, eo']
-    show Option.getD (if i < q then _ else _) _ = BitVec.ofNat 64 (if i < q then 1 else 0)
+    show Option.getD (if i < q then _ else _) _ = BitVec.ofNat 64 (if i < q then 8 else 0)
     split <;> rfl
-  obtain ⟨s4, e4⟩ : ∃ s4, s4 = s3.setVar (.vec 2 .i64, 1) (L2 fun i => BitVec.ofNat 64 (o i)) := ⟨_, rfl⟩
-  have r4 : (Stmt.vset 2 .i64 1 (.compress (.var 0) (constant 2 .i64 cs 1))).exec inp s3 = s4 := by
+  obtain ⟨s4, e4⟩ : ∃ s4, s4 = s3.setVar (.vec 2 .i64, 1) (L2 fun i => BitVec.ofNat 64 (o8 i)) := ⟨_, rfl⟩
+  have r4 : (Stmt.vset 2 .i64 1 (.compress (.var 0) (constant 2 .i64 k.cs 8))).exec inp s3 = s4 := by
     rw [e4]
     exact congrArg (s3.setVar _) ((compress2 (by rw [w3]; exact m2) (by rw [w3]; exact eo2)).trans (L2_congr fun i _ => ones i))
-  have v4 : (VExp.var 1 : Pair).eval s4.vars = L2 fun i => BitVec.ofNat 64 (o i) := by rw [e4]; exact setVar_same _ _ _
-  obtain ⟨s5, e5⟩ : ∃ s5, s5 = s4.setVar (.vec 2 .i64, 1) (L2 fun i => BitVec.ofNat 64 (o i + o (maskAt [1, 0] 2 i))) := ⟨_, rfl⟩
-  have r5 : (Stmt.vset 2 .i64 1 (.bin .add (.var 1) (.shuffle [1, 0] (.var 1 : Pair) (.var 1)))).exec inp s4 = s5 := by
-    rw [e5]
-    refine congrArg (s4.setVar _) ((bin2 .add v4 (shuffle2 v4 (by decide))).trans (L2_congr fun i _ => ?_))
-    show BitVec.ofNat 64 (o i) + BitVec.ofNat 64 (o (maskAt [1, 0] 2 i)) = _
+  have v4 : (VExp.var 1 : Pair).eval s4.vars = L2 fun i => BitVec.ofNat 64 (o8 i) := by rw [e4]; exact setVar_same _ _ _
+  have v5 : (VExp.bin .add (.var 1) (.shuffle [1, 0] (.var 1 : Pair) (.var 1))).eval s4.vars =
+      L2 fun i => BitVec.ofNat 64 (o8 i + o8 (maskAt [1, 0] 2 i)) := by
+    refine (bin2 .add v4 (shuffle2 v4 (by decide))).trans (L2_congr fun i _ => ?_)
+    show BitVec.ofNat 64 (o8 i) + BitVec.ofNat 64 (o8 (maskAt [1, 0] 2 i)) = _
     rw [BitVec.ofNat_add]
-  obtain ⟨s6, e6⟩ : ∃ s6, s6 = (Stmt.lane 2 .i64 4 (.var 1) 0).exec inp s5 := ⟨_, rfl⟩
-  have o6 : s6.ok = s.ok := by rw [e6, e5, e4]; show s3.ok = _; rw [e3, e2]; exact uk
-  have b6 : s6.bufs = s3.bufs := by rw [e6, e5, e4]; rfl
+  obtain ⟨s6, e6⟩ : ∃ s6, s6 = (Stmt.lane 2 .i64 4 (.bin .add (.var 1) (.shuffle [1, 0] (.var 1 : Pair) (.var 1))) 0).exec inp s4 := ⟨_, rfl⟩
+  have o6 : s6.ok = s.ok := by rw [e6, e4]; show s3.ok = _; rw [e3, e2]; exact uk
+  have b6 : s6.bufs = s3.bufs := by rw [e6, e4]; rfl
   have j6 : rg s6 3 = 16 + 8 * L.length := by
-    rw [e6, e5, e4]
-    refine (congrArg BitVec.toNat ((setVar_ne _ _ (by decide)).trans ((setVar_ne _ _ (by decide)).trans (setVar_ne _ _ (by decide))))).trans ?_
+    rw [e6, e4]
+    refine (congrArg BitVec.toNat ((setVar_ne _ _ (by decide)).trans (setVar_ne _ _ (by decide)))).trans ?_
     rw [w3]; exact j2.trans (by omega)
-  have v6 : EvN s6.vars (v64 4) (block2 k h).length := by
+  have v6 : EvN s6.vars (v64 4) ((block2 p h).length * 8) := by
     rw [e6]
     refine (congrArg BitVec.toNat (setVar_same _ _ _)).trans ?_
-    rw [show (VExp.var 1 : Pair).eval s5.vars = _ from (by rw [e5]; exact setVar_same _ _ _ :
-      s5.vars.get (.vec 2 .i64, 1) = L2 fun i => BitVec.ofNat 64 (o i + o (maskAt [1, 0] 2 i))), ← eq]
-    show (BitVec.ofNat 64 (o 0 + o 1)).toNat = q
+    rw [v5, ← eq]
+    show (BitVec.ofNat 64 (o8 0 + o8 1)).toNat = q * 8
     rw [eo']
     rcases (by omega : q = 0 ∨ q = 1 ∨ q = 2) with e | e | e <;> subst e <;> rfl
-  have ex : (twoEmit m r (constant 2 .i64 cs 1)).exec inp s = (next (v64 4)).exec inp s6 := by
+  have ex : (keptBlock a m r (constant 2 .i64 k.cs 8) j).exec inp s = (Loops.set 3 (v64 3 + v64 4)).exec inp s6 := by
     refine eu.trans ?_
-    rw [exec_cons, r2, exec_cons, r3, exec_cons, r4, exec_cons, r5, exec_cons, ← e6]
+    rw [exec_cons, r2, exec_cons, r3, exec_cons, r4, exec_cons, ← e6]
     exact rfl
-  have hj := next_exec (inp := inp) j6 v6 (by omega)
-  have rb : ∀ i, rd .i64 (((twoEmit m r (constant 2 .i64 cs 1)).exec inp s).bufs.get 0) i = if i = 2 + L.length then (block2 k h).getD 0 0
-      else if i = 2 + L.length + 1 then (block2 k h).getD 1 0 else rd .i64 (s.bufs.get 0) i := by
+  have hj := (set_ok (inp := inp) (s := s6) (i := 3) (EvN.add (show EvN s6.vars (v64 3) _ from j6) v6 (by omega))).1
+  have rb : ∀ i, rd .i64 (((keptBlock a m r (constant 2 .i64 k.cs 8) j).exec inp s).bufs.get 0) i = if i = 2 + L.length then (block2 p h).getD 0 0
+      else if i = 2 + L.length + 1 then (block2 p h).getD 1 0 else rd .i64 (s.bufs.get 0) i := by
     intro i
-    rw [ex, show ((next (v64 4)).exec inp s6).bufs = s6.bufs from rfl, b6, e3, rd_put2 z2, b2]
-  refine ⟨by rw [ex]; exact o6, L ++ block2 k h, by rw [List.length_append]; omega,
+    rw [ex, show ((Loops.set 3 (v64 3 + v64 4)).exec inp s6).bufs = s6.bufs from rfl, b6, e3, rd_put2 z2, b2]
+  refine ⟨by rw [ex]; exact o6, L ++ block2 p h, by rw [List.length_append]; omega,
     I.more (by rw [ex]; exact hj) (fun i hi => (rb i).trans (by rw [ite_eq_right (by omega), ite_eq_right (by omega)])) fun i hi => ?_,
     fun G => by rw [ma, hk G, eB G]⟩
   refine (rb _).trans ?_
@@ -547,14 +541,20 @@ theorem twoEmit_exec {m : VExp 2 .i1} {r : Pair} (hm : c.lane.vexp 2 cs (w := .i
   · exact ite_eq_left rfl
   · rw [ite_eq_right (by omega), ite_eq_left rfl]
 
-theorem emitPairs_middle {m : Stmt} (h : emitPairs c g cs = some m) (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60) :
+theorem emitRounds_middle {k : Cut} {m : Stmt} (h : emitRounds c g k = some m) (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60) :
     Middle (Sent c g (inp 0) n) inp n m := by
-  simp only [emitPairs, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-  obtain ⟨m, hm, r, hr, rfl⟩ := h
-  have a : ∀ r one, (twoEmit m r one).assigned = [(.vec 2 .i64, 0), (.vec 2 .i64, 2), (.vec 2 .i1, 0), (.vec 2 .i64, 1),
-    (.vec 2 .i64, 1), (.i64, 4), (.i64, 3)] := fun _ _ => rfl
-  refine pairs_middle sent_stays hn small (by simp [a]) (by simp [a]) (fun i => by simp [a, first]; omega) fun s t I hh h2 ht hb => ?_
-  exact twoEmit_exec hm hr I hh h2 ht hn small hb
+  unfold emitRounds at h
+  split at h
+  case isFalse => cases h
+  rename_i fits
+  obtain ⟨hc, hg⟩ := Bool.and_eq_true_iff.1 fits
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  obtain ⟨a, ha, m, hm, r, hr, rfl⟩ := h
+  refine rounds_middle (of_decide_eq_true (Bool.and_eq_true_iff.1 hg).1) sent_stays hn small (fun j v hv => ?_) fun s o j I hh h2 ht hb =>
+    keptBlock_exec hc hg ha hm hr I hh h2 ht hn small hb
+  simp only [keptBlock, block, Loops.set, Stmt.assigned, List.singleton_append, List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hv
+  have := (Cut.prepare_frame (inp := inp) ha).1 v
+  unfold InBlock; grind
 
 /-! ## The map -/
 
@@ -584,35 +584,44 @@ theorem oneMap_exec (I : Mapped g (inp 0) n t s) (h2 : rg s 2 = t * 8) (ht : t <
   · subst e; rw [ite_eq_left rfl]; exact narrow_good (G i ht)
   · rw [ite_eq_right (by omega)]; exact I.2.2 G i (by omega)
 
-theorem twoMap_exec {r : Pair} (hr : newSlots cs g = some r) (I : Mapped g (inp 0) n t s) (hh : Hoisted 2 .i64 cs s.vars)
-    (h2 : rg s 2 = t * 8) (ht : t + 2 ≤ n) (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60)
-    (hb : (s.bufs.get 0).size = 16 + 8 * n) :
-    ((twoMap r).exec inp s).ok = s.ok ∧ Mapped g (inp 0) n (t + 2) ((twoMap r).exec inp s) := by
-  obtain ⟨u, eu, ub, uk, uv, uh, u0, u2⟩ := loadTwo_exec (inp := inp) (l := [.vstore 2 .i64 0 (v64 2 + c64 16) r]) hh h2 (by omega)
-  have er := newSlots_eval (f := fun i => rd .i64 (inp 0) (t + i)) uh u0 u2 hr
+theorem mapBlock_exec {k : Cut} {a : Stmt} {r : Pair} (hg : k.fitsWord g = true) (ha : k.prepare = some a)
+    (hr : k.value.vexp 2 k.cs (w := .i64) (.var 0) = some r) {o j : Nat} (I : Mapped g (inp 0) n (o + 2 * j) s)
+    (hh : Hoisted 2 .i64 k.cs s.vars) (h2 : rg s 2 = o * 8) (ht : o + 2 * j + 2 ≤ n) (hn : n = (inp 0).size / 8)
+    (small : (inp 0).size < 2 ^ 60) (hb : (s.bufs.get 0).size = 16 + 8 * n) :
+    ((mapBlock a r j).exec inp s).ok = s.ok ∧ Mapped g (inp 0) n (o + 2 * j + 2) ((mapBlock a r j).exec inp s) := by
+  obtain ⟨u, eu, ub, uk, uv, uh, u0, ur⟩ := blockStart_exec (inp := inp) (j := j) (l := [.vstore 2 .i64 0 (behind (16 * j + 16)) r]) ha hh h2 (by omega) small
+  have er := ur hr (t := u) fun _ => rfl
+  have st := behind_eval (s := u) (k := 2 * j + 2) ((uv 2).trans h2) (by omega)
+  rw [show 8 * (2 * j + 2) = 16 * j + 16 by omega, show o + (2 * j + 2) = 2 + (o + 2 * j) by omega] at st
+  obtain ⟨t, et⟩ : ∃ t, t = o + 2 * j := ⟨_, rfl⟩
+  rw [← et] at er st I ht ⊢
   have z2 : (2 + t + 2) * 8 ≤ (u.bufs.get 0).size := by rw [ub]; omega
-  have ex : (twoMap r).exec inp s = put2 u 0 (2 + t) fun i => slotWord g (rd .i64 (inp 0) (t + i)) :=
-    eu.trans (vstore2 (p := 2 + t) ((EvN.add (show EvN u.vars (v64 2) (t * 8) from (uv 2).trans h2)
-      (EvN.lit 16 (by decide)) (by omega)).to (show t * 8 + 16 = (2 + t) * 8 by omega)) er z2)
-  have rb : ∀ i, rd .i64 (((twoMap r).exec inp s).bufs.get 0) i = if i = 2 + t then slotWord g (rd .i64 (inp 0) t)
-      else if i = 2 + t + 1 then slotWord g (rd .i64 (inp 0) (t + 1)) else rd .i64 (s.bufs.get 0) i := by
+  have ex : (mapBlock a r j).exec inp s = put2 u 0 (2 + t) fun i => k.word (rd .i64 (inp 0) (t + i)) := eu.trans (vstore2 (p := 2 + t) st er z2)
+  have rb : ∀ i, rd .i64 (((mapBlock a r j).exec inp s).bufs.get 0) i = if i = 2 + t then k.word (rd .i64 (inp 0) t)
+      else if i = 2 + t + 1 then k.word (rd .i64 (inp 0) (t + 1)) else rd .i64 (s.bufs.get 0) i := by
     intro i; rw [ex, rd_put2 z2, ub]; rfl
   refine ⟨by rw [ex]; exact uk, by rw [ex]; exact (uv 0).trans I.1,
     by rw [rb, ite_eq_right (by omega), ite_eq_right (by omega)]; exact I.2.1, fun G i hi => ?_⟩
   rw [rb]
   by_cases e : i = t
-  · subst e; rw [ite_eq_left rfl]; exact slotWord_good (G i (by omega))
+  · subst e; rw [ite_eq_left rfl]; exact Cut.word_right hg (G i (by omega))
   by_cases e : i = t + 1
-  · subst e; rw [ite_eq_right (by omega), ite_eq_left (by omega)]; exact slotWord_good (G _ (by omega))
+  · subst e; rw [ite_eq_right (by omega), ite_eq_left (by omega)]; exact Cut.word_right hg (G _ (by omega))
   · rw [ite_eq_right (by omega), ite_eq_right (by omega)]; exact I.2.2 G i (by omega)
 
-theorem mapPairs_middle {m : Stmt} (h : mapPairs g cs = some m) (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60) :
+theorem mapRounds_middle {k : Cut} {m : Stmt} (h : mapRounds g k = some m) (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60) :
     Middle (Mapped g (inp 0) n) inp n m := by
-  simp only [mapPairs, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
-  obtain ⟨r, hr, rfl⟩ := h
-  have a : ∀ r, (twoMap r).assigned = [(.vec 2 .i64, 0), (.vec 2 .i64, 2)] := fun _ => rfl
-  refine pairs_middle mapped_stays hn small (by simp [a]) (by simp [a]) (fun i => by simp [a, first]; omega) fun s t I hh h2 ht hb => ?_
-  exact twoMap_exec hr I hh h2 ht hn small hb
+  unfold mapRounds at h
+  split at h
+  case isFalse => cases h
+  rename_i hg
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h
+  obtain ⟨a, ha, r, hr, rfl⟩ := h
+  refine rounds_middle (of_decide_eq_true (Bool.and_eq_true_iff.1 hg).1) mapped_stays hn small (fun j v hv => ?_) fun s o j I hh h2 ht hb =>
+    mapBlock_exec hg ha hr I hh h2 ht hn small hb
+  simp only [mapBlock, block, Stmt.assigned, List.singleton_append, List.mem_cons, List.append_nil] at hv
+  have := (Cut.prepare_frame (inp := inp) ha).1 v
+  unfold InBlock; grind
 
 /-! ## The contract -/
 

@@ -117,7 +117,7 @@ theorem word_answer (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) 
 execution from a call site returns to the caller with the number `prog xs`. -/
 theorem mixed_correct {prog : Array α → β} (e : ∀ xs, prog xs = mixed op g i xs) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m)
     (hp : mixPlan name n op g i sh = some p) {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : checkMoved wordMoves (check p f k) (Installed.bits code) = true)
+    (hc : checkMoved wordMoves (Keep.check p f k) (Installed.bits code) = true)
     (hk : Image.check file fn code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {l : Image.Memory}
     (hl : Image.Loaded P file rep.view b l) (cpuProg : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites)
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (ha : Installed.Agree l s.mem) (hs : WordCall cpu xs s) :

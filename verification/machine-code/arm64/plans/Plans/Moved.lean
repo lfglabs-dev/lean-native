@@ -1,5 +1,5 @@
 import Entry.Call
-import Entry.Rule
+import Plans.Keep
 
 /-!
 # Additions in front of an entry
@@ -49,12 +49,12 @@ theorem checkMoved_unique {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : �
   rw [← List.take_append_drop (4 * ms.length) b1, ← List.take_append_drop (4 * ms.length) b2, hr _ _ r1 r2,
     words_flat hw1, words_flat hw2]
 
-/-- `compile`, with the additions in front. -/
+/-- `Keep.compile`, with the additions in front. -/
 def compileMoved (ms : Moves) (p : Plan) : Option Built := do
-  let b ← compile p
+  let b ← Keep.compile p
   let front ← (adds ms).mapM encode
   let bytes := front.flatMap bytesOf ++ b.bytes
-  if checkMoved ms (check p b.base b.sve) bytes then some { b with bytes } else none
+  if checkMoved ms (Keep.check p b.base b.sve) bytes then some { b with bytes } else none
 
 /-! ## The state -/
 

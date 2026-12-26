@@ -1,3 +1,4 @@
+import Plans.Keep
 import Plans.Rounds
 import Entry.FilterProof
 import Rules.Boxes
@@ -14,15 +15,6 @@ namespace Entry
 open LeanNative.Backend.TargetIR LeanNative.Loop Loops
 
 /-! ## The test of a shape -/
-
-/-- The steps as one term. -/
-def joinedSteps : List (Term 64 .word) → Term 64 .word
-  | [] => .x
-  | p :: ps => (joinedSteps ps).after p
-
-theorem chain_eq (x : BitVec 64) : ∀ ps, chain ps x = (joinedSteps ps).den x
-  | [] => rfl
-  | p :: ps => by rw [chain, chain_eq _ ps, joinedSteps, Term.after_den]
 
 def Mix.isJoin : Mix → Bool
   | .add => false
@@ -96,12 +88,13 @@ def gatherPlan (name : String) (op : Mix) (t : Term 64 .word) (i : Nat) (sh : Op
 
 /-- **The code of every accepted plan does what its kernel says.** -/
 theorem gather_fits {name : String} {op : Mix} {i : Nat} {t : Term 64 .word} {sh : Option Shape} {p : Plan} (hp : gatherPlan name op t i sh = some p)
-    {f k : ArmLower.Found} {bytes : List (BitVec 8)} (h : check p f k bytes = true) : Fits p.task bytes := by
+    {f k : ArmLower.Found} {bytes : List (BitVec 8)} (h : Keep.check p f k bytes = true) : Fits p.task bytes := by
   obtain ⟨K, hK, rfl⟩ := Option.map_eq_some_iff.1 hp
   have bounds : ∀ {xs}, Typed K.params xs → Guard.holds [] xs = true → K.inBounds xs = true := fun ty _ => by
     rw [(gatherKernel_run hK).1] at ty
     obtain ⟨b, rfl, hb⟩ := typed_bytes ty
     exact ((gatherKernel_run hK).2.2 hb).1
+  rw [Keep.check_word (gatherKernel_run hK).2.1] at h
   exact check_fits (r := { name, guard := [], base := K, bounds, same := fun _ e => by cases e }) h
 
 /-! ## On the elements of a Lean array -/

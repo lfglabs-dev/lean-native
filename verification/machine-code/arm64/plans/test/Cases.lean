@@ -28,7 +28,7 @@ structure File where
   run : Nat := 0
 
 def codeOf (p : Plan) : G ByteArray := do
-  let some b := compile p | throw (.userError s!"{p.name} does not compile")
+  let some b := Keep.compile p | throw (.userError s!"{p.name} does not compile")
   return ⟨(b.bytes.map UInt8.ofBitVec).toArray⟩
 
 /-- A call with a size that the guard refuses, and with pointers to nothing. -/

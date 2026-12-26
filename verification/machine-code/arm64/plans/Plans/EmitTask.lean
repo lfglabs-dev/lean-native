@@ -1,5 +1,6 @@
 import Entry.FilterProof
 import Plans.EmitProof
+import Plans.Keep
 
 /-!
 # The entry for every filter with a body and every map
@@ -30,7 +31,7 @@ def emitTask (c : Term 32 .cond) (g : Term 32 .word) : Task where
   post xs o v m := v = o ∧ (Tagged (inputBuf xs 0) ((inputBuf xs 0).size / 8) →
     Written (made c g (inputBuf xs 0) ((inputBuf xs 0).size / 8)) ((inputBuf xs 0).size / 8) o m)
 
-variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cs : Option (List Nat)} {b : ByteArray} {l : Stmt}
+variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cut : Option Cut} {b b0 : ByteArray} {l : Stmt}
 
 theorem slotsK_size (hb : b.size < 2 ^ 60) : ((slotsK name l).outSize [.bytes b]).toNat = 16 + 8 * (b.size / 8) := by
   show (16#64 + 8#64 * (BitVec.ofNat 64 b.size / 8#64)).toNat = _
@@ -44,15 +45,19 @@ def Loops.Right (c : Term 32 .cond) (g : Term 32 .word) (l : Stmt) : Prop :=
   ∀ {inp : Nat → ByteArray} {n : Nat} {s : LeanNative.Loop.St}, Loops.rg s 0 = (inp 0).size → n = (inp 0).size / 8 →
     (s.bufs.get 0).size = 16 + 8 * n → (inp 0).size < 2 ^ 60 → s.ok = true → (l.exec inp s).ok = true ∧ Leaves c g inp n (l.exec inp s)
 
-/-- A run stays in bounds, and the buffer is as the task says. -/
-theorem slotsK_run (hl : Loops.Right c g l) (hb : b.size < 2 ^ 60) :
-    (slotsK name l).inBounds [.bytes b] = true ∧ ∀ {o v : BitVec 64} {m : LeanNative.Loop.Mach.FlatMem},
-      Result o v m ((slotsK name l).denote [.bytes b]) → (emitTask c g).post [.bytes b] o v m := by
-  let s : LeanNative.Loop.St := (slotsK name l).start [.bytes b]
-  have hz : (s.bufs.get 0).size = 16 + 8 * (b.size / 8) :=
-    (congrArg ByteArray.size (Bufs.get_put_same _ _ _)).trans ((size_zeros _).trans (slotsK_size (name := name) (l := l) hb))
-  have h0 : Loops.rg s 0 = b.size := small (n := b.size) (by omega)
+/-- A run stays in bounds, and the buffer is as the task says, whatever it held before. -/
+theorem slotsK_run (hl : Loops.Right c g l) (hb : b.size < 2 ^ 60) (hz : b0.size = 16 + 8 * (b.size / 8)) :
+    (l.exec (inputBuf [.bytes b]) (Keep.start (slotsK name l) [.bytes b] b0)).ok = true ∧
+      ∀ {o v : BitVec 64} {m : LeanNative.Loop.Mach.FlatMem},
+        Result o v m (.buf ((l.exec (inputBuf [.bytes b]) (Keep.start (slotsK name l) [.bytes b] b0)).bufs.get 0)) →
+          (emitTask c g).post [.bytes b] o v m := by
+  obtain ⟨s, es⟩ : ∃ s, s = Keep.start (slotsK name l) [.bytes b] b0 := ⟨_, rfl⟩
+  rw [← es]
+  have hz : (s.bufs.get 0).size = 16 + 8 * (b.size / 8) := by
+    rw [es]; exact (congrArg ByteArray.size (Bufs.get_put_same _ _ _)).trans hz
+  have h0 : Loops.rg s 0 = b.size := by rw [es]; exact small (n := b.size) (by omega)
   have ok : s.ok = true := by
+    rw [es]
     show (true && decide (((slotsK name l).outSize [.bytes b]).toNat < 2 ^ 63)) = true
     rw [slotsK_size hb, Bool.true_and, decide_eq_true_eq]; omega
   obtain ⟨h1, h3, h⟩ := hl (inp := inputBuf [.bytes b]) h0 rfl hz hb ok
@@ -85,29 +90,26 @@ theorem boxed_array {xs : List Arg} (h : Typed [.bytes] xs) (hg : boxedGuard.hol
   rw [BitVec.ult, decide_eq_true_eq, small hb] at h1
   exact ⟨b, rfl, h1⟩
 
-theorem slotsK_kernel (hl : Loops.Right c g l) {f : Found} {is : Arm} (h : body (slotsK name l) f = some is) :
+theorem slotsK_kernel (hl : Loops.Right c g l) {f : Found} {is : Arm} (h : Keep.body (slotsK name l) f = some is) :
     Kernel (emitTask c g) is := by
-  intro rd wr cpu prog done xs t ty hg hv ha ho
-  have k : Kernel (K.task (slotsK name l) boxedGuard) is := body_kernel h fun ty hg => by
-    obtain ⟨b, rfl, hb⟩ := boxed_array ty hg
-    exact (slotsK_run hl hb).1
-  obtain ⟨b, rfl, hb⟩ := boxed_array ty hg
-  refine (k (prog := prog) (done := done) ty hg hv ha ?_).mono fun t' q => (slotsK_run hl hb).2 q
-  show LeanNative.Loop.Mach.Span wr _ ((slotsK name l).outSize [.bytes b]).toNat
-  rw [slotsK_size hb]; exact ho
+  refine Keep.body_kernel h rfl rfl (fun ty hg => ?_) fun ty hg b0 h0 => ?_
+  · obtain ⟨b, rfl, hb⟩ := boxed_array ty hg
+    exact slotsK_size hb
+  · obtain ⟨b, rfl, hb⟩ := boxed_array ty hg
+    exact slotsK_run hl hb h0
 
 theorem made_simp : made c.simp g.simp = made c g := by
   funext b t; simp only [made, Term.simp_den]
 
 theorem emitTask_simp : emitTask c.simp g.simp = emitTask c g := by unfold emitTask; rw [made_simp]
 
-/-- **Accepted bytes fit the task**, for every condition, every body and every choice of constants. -/
-theorem emit_fits {p : Plan} (hp : emitPlan name c g cs = some p) {f k : Found} {bytes : List (BitVec 8)}
-    (h : check p f k bytes = true) : Fits (emitTask c g) bytes := by
+/-- **Accepted bytes fit the task**, for every condition, every body and every cut. -/
+theorem emit_fits {p : Plan} (hp : emitPlan name c g cut = some p) {f k : Found} {bytes : List (BitVec 8)}
+    (h : Keep.check p f k bytes = true) : Fits (emitTask c g) bytes := by
   rw [← emitTask_simp]
   unfold emitPlan at hp
   dsimp only at hp
-  unfold check at h
+  unfold Keep.check at h
   split at h
   case h_2 => cases h
   rename_i bs sv hb
@@ -118,29 +120,29 @@ theorem emit_fits {p : Plan} (hp : emitPlan name c g cs = some p) {f k : Found} 
         (hm : ∀ {inp : Nat → ByteArray} {n : Nat}, n = (inp 0).size / 8 → (inp 0).size < 2 ^ 60 → Middle (Mapped g.simp (inp 0) n) inp n m) :
         Fits (emitTask (.bool true) g.simp) bytes := by
       subst hp
-      simp only [Plan.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
+      simp only [Keep.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
       obtain ⟨_, h1, hb⟩ := hb
       cases hb
       exact ⟨_, _, slotsK_kernel (l := mapLoops g.simp m) (fun h0 hn hb sm ok => mapLoops_exec (hm hn sm) h0 hn hb sm ok) h1, fun _ e => (by cases e), h⟩
     split at hp
     · obtain ⟨m, hm, e⟩ := Option.map_eq_some_iff.1 hp
-      exact done e.symm (mapPairs_middle hm)
+      exact done e.symm (mapRounds_middle hm)
     · exact done (Option.some.inj hp).symm fun _ _ => none_middle mapped_stays
-  · have base {is : Arm} (h1 : body (slotsK name (emitLoops c.simp g.simp noBlocks)) f = some is) :
+  · have base {is : Arm} (h1 : Keep.body (slotsK name (emitLoops c.simp g.simp noBlocks)) f = some is) :
         Kernel (emitTask c.simp g.simp) is :=
       slotsK_kernel (l := emitLoops c.simp g.simp noBlocks)
         (fun h0 hn hb sm ok => emitLoops_exec (none_middle sent_stays) h0 hn hb sm ok) h1
     split at hp
     · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hp
-      simp only [Plan.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
+      simp only [Keep.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
       obtain ⟨_, h1, _, h2, hb⟩ := hb
       cases hb
       exact ⟨_, _, base h1, fun is e => by
         cases e
         exact slotsK_kernel (l := emitLoops c.simp g.simp m)
-          (fun h0 hn hb sm ok => emitLoops_exec (emitPairs_middle hm hn sm) h0 hn hb sm ok) h2, h⟩
+          (fun h0 hn hb sm ok => emitLoops_exec (emitRounds_middle hm hn sm) h0 hn hb sm ok) h2, h⟩
     · cases Option.some.inj hp
-      simp only [Plan.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
+      simp only [Keep.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
       obtain ⟨_, h1, hb⟩ := hb
       cases hb
       exact ⟨_, _, base h1, fun _ e => (by cases e), h⟩

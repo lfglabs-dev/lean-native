@@ -16,7 +16,7 @@ open LeanNative.Loop hiding St
 open LeanNative.Loop.Mach (rdN Args Result)
 open Loops (rd)
 
-variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cs : Option (List Nat)} {cpu : Cpu} {xs : Array UInt32} {s u : St}
+variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cut : Option Cut} {cpu : Cpu} {xs : Array UInt32} {s u : St}
 
 theorem slotOf_tag (x : UInt32) : slotOf x = tag x.toBitVec :=
   BitVec.eq_of_toNat_eq ((slotOf_toNat x).trans (tag_toNat _).symm)
@@ -90,8 +90,8 @@ accepts, with `code` as its function `name`, and `code` is accepted by the check
 at one of the call sites with an array and a second object as `ObjectCall` says. Then every execution returns to the caller, with the array
 `prog xs` in the second object, or with status 0. -/
 theorem emit_correct {prog : Array UInt32 → Array UInt32} (e : ∀ xs, prog xs = emit c g xs) {p : Plan}
-    (hp : emitPlan name c g cs = some p) {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : checkMoved objectMoves (check p f k) (Installed.bits code) = true)
+    (hp : emitPlan name c g cut = some p) {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    (hc : checkMoved objectMoves (Keep.check p f k) (Installed.bits code) = true)
     (hk : Image.check file fn code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
     (hl : Image.Loaded P file rep.view b m) (cpuProg : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites)
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : ObjectCall cpu xs s) :

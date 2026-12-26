@@ -12,14 +12,14 @@ namespace Entry
 
 open Arm64 AsmCore Feas ArmLower LeanNative.Backend.TargetIR
 
-variable {α β : Type} {n k : Nat} [Word α n] [Word β k] {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cs : Option (List Nat)}
+variable {α β : Type} {n k : Nat} [Word α n] [Word β k] {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cut : Option Cut}
   {cpu : Cpu} {xs : Array α} {s : St} {p : Plan}
 
 /-- **`emit_correct` for a function `prog` on arrays of smaller words**: the array is handed over as `UInt32`, and the second object holds the
 elements of `prog xs` as `UInt32`, with zeros above. -/
-theorem sends_correct {prog : Array α → Array β} (e : ∀ xs, Sends xs (prog xs) c g) (hp : emitPlan name c g cs = some p)
+theorem sends_correct {prog : Array α → Array β} (e : ∀ xs, Sends xs (prog xs) c g) (hp : emitPlan name c g cut = some p)
     {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : checkMoved objectMoves (check p f k) (Installed.bits code) = true)
+    (hc : checkMoved objectMoves (Keep.check p f k) (Installed.bits code) = true)
     (hk : Image.check file fn code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
     (hl : Image.Loaded P file rep.view b m) (cpuProg : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites)
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : ObjectCall cpu (wide xs) s) :
