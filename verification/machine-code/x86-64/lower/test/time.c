@@ -66,14 +66,16 @@ int main(int argc, char **argv) {
     race(title, s, (u64)words, sizes[i], 0, 0);
   }
   static u64 out[1 << 16] __attribute__((aligned(64)));
-  fn m[KINDS] = {code(argv[1], "map.bin"), code(argv[1], "map_fast.bin"), map_base, map_scalar, map_native};
-  for (int i = 0; i < 10; i++) {
+  fn maps[2][KINDS] = {{code(argv[1], "map.bin"), code(argv[1], "map_fast.bin"), map_base, map_scalar, map_native},
+                       {code(argv[1], "map_clear.bin"), code(argv[1], "map_fast_clear.bin"), map_base, map_scalar, map_native}};
+  for (int c = 0; c < 2; c++) for (int i = 0; i < 10; i++) {
+    fn *m = maps[c];
     for (int k = 0; k < KINDS; k++) {
       memset(out, 1, sizeof out);
       m[k]((u64)words, sizes[i], 5, (u64)out, sizes[i]);
       for (u64 j = 0; j < sizes[i] / 8; j++) if (out[j] != 3 * words[j] + 5) { puts("wrong words"); exit(1); }
     }
-    snprintf(title, sizeof title, "map_u64, %lu bytes", sizes[i]);
+    snprintf(title, sizeof title, "map_u64%s, %lu bytes", c ? " (compile and compileFast clear the buffer first)" : "", sizes[i]);
     race(title, m, (u64)words, sizes[i], 5, (u64)out);
   }
 }

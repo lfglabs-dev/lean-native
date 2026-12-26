@@ -36,7 +36,7 @@ started by glibc registers rseq, so these two do not speak of it as it is; `call
 
 Assumed about the caller: `Ready`, that is, its compiler put the arguments where System V wants them. The CPU model is trusted.
 ## The hypotheses can be met (`Installed/Witness.lean`)
-An executable of 726 bytes is built in Lean with the bytes of `compile scaleK` (words `3 * x + c` into a buffer), a caller with `call` and one with `jmp`.
+An executable of 649 bytes is built in Lean with the bytes of `compile scaleK` (words `3 * x + c` into a buffer), a caller with `call` and one with `jmp`.
 The kernel of Lean runs the checker on it (`accepted`). On a machine whose data page is mapped twice, with the input read through the second address,
 `Apart` is false (`not_apart`), the checker finds a `call` and a `jmp` in the object (`object_branches`), and `call_witness` and `jmp_witness` get 20, 8, 2 in the buffer. There is no such witness for `compileFast` or for
 the `_total` theorems; their extra hypotheses are those of `compileFast_correct` and `compile_total`.
