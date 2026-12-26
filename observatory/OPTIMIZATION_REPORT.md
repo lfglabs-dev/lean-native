@@ -45,7 +45,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 ## 4. Considered, Applied and Refused Sites
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `17f6b394a5f3`, ordinary suite `a0b4e2ccf1e5`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `0a112bdaf9ad`, ordinary suite `a0b4e2ccf1e5`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
 
 **These are counts of code sites, not speed.** Refused: the shape was there and a condition stopped the rewrite. Not eligible: the shape was not there. A pass that runs twice has two stages and counts a site in both.
 
