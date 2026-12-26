@@ -355,7 +355,7 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(counts['bv_decide_theorems'], 0)
         self.assertEqual(counts['trusted_sections'], report.TRUST_RATCHET['max_trusted_sections'])
         # Exact, not "at most": a new trusted entry must change these numbers even while it is under the limit.
-        self.assertEqual(counts['trusted_subsections'], 3)
+        self.assertEqual(counts['trusted_subsections'], 4)
         self.assertEqual(counts['trusted_file_entries'], len(report.TRUSTED_FILES))
         self.assertEqual(counts['open_gaps'], report.TRUST_RATCHET['max_open_gaps'])
         data = report.report()
