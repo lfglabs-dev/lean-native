@@ -107,7 +107,7 @@ theorem loop_inv {f : Nat → St → St} {d : Nat} (P : Nat → St → Prop) :
     have := hs (j + 1) t (by omega) (by rwa [show k + (j + 1) = k + 1 + j by omega])
     rwa [show k + (j + 1) + 1 = k + 1 + j + 1 by omega, show i + (j + 1) * d = i + d + j * d by rw [Nat.succ_mul]; omega] at this
 
-theorem trip_mul (lo n : Nat) {d : Nat} (h : 0 < d) : trip lo (lo + n * d) d = n := by
+theorem trip_mul {d : Nat} (h : 0 < d) (lo n : Nat) : trip lo (lo + n * d) d = n := by
   rw [trip, ite_eq_right (by omega), show lo + n * d - lo + d - 1 = d - 1 + n * d by omega,
     Nat.add_mul_div_right _ _ h, Nat.div_eq_of_lt (by omega), Nat.zero_add]
 

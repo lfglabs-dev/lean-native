@@ -92,8 +92,9 @@ theorem dec_imms (fuel : Nat) (h : Heap) : ∀ l : List UInt32, heapRcDecList fu
     rw [this]; exact dec_imms fuel h l
 
 /-- One reference to an array less. -/
-theorem dec_array {h : Heap} {a : Addr} {rc : Nat} {xs : Array UInt32} (ha : h.lookup? a = some (arrayCell rc xs)) :
+theorem dec_array {h : Heap} {a : Addr} {rc : Nat} {xs : Array UInt32} : h.lookup? a = some (arrayCell rc xs) →
     ∃ h', heapRcDec h (.ptr a) 1 = some h' ∧ ∀ c, h'.lookup? c = if c = a then left true rc xs else h.lookup? c := by
+  intro ha
   have hrc : 1 ≤ rc := by
     unfold Heap.lookup? at ha; split at ha
     · split at ha
