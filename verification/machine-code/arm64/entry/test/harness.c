@@ -3,8 +3,9 @@
    are padded to 8 bytes:
      code size, code, feature mode (0 the AT_HWCAP of this process, 1 zero, 2 the SVE bit set),
      argument count, arguments (0, word | 1, size, bytes | 2, size: a pointer to nothing),
-     expected status, 0 for a word or 1 for a buffer, then
-       word: x0 | buffer: 0, size, bytes, or 1, size: the buffer is a pointer to nothing.
+     expected status, 0 for a word, 1 for a buffer or 2 for a buffer of which only a first part is specified, then
+       word: x0 | buffer: 0, size, bytes, or 1, size: the buffer is a pointer to nothing
+       | first part: 0, size of the buffer, size of the part, its bytes.
    Each array ends at an unmapped page, so an access past its end is a fault. */
 typedef unsigned long u64;
 typedef unsigned char u8;
@@ -107,12 +108,12 @@ void run(u64 *stack) {
         a[na++] = (u64)bufs[nb].p; a[na++] = sz; nb++;
       }
     }
-    u64 status = word(), kind = word(), none = 0, want; const u8 *wb = 0; struct buf out;
+    u64 status = word(), kind = word(), none = 0, want, part; const u8 *wb = 0; struct buf out;
     if (kind) {
-      none = word(); want = word();
+      none = word(); want = word(); part = kind == 2 ? word() : want;
       if (none) a[na++] = 1;
       else {
-        wb = bytes(want); out = fresh(want); a[na++] = (u64)out.p;
+        wb = bytes(part); out = fresh(want); a[na++] = (u64)out.p;
         for (u64 i = 0; i < want; i++) out.p[i] = 0xcc;
       }
       a[na++] = want;
@@ -126,7 +127,7 @@ void run(u64 *stack) {
       if (a[9] != status) why = "wrong status";
       if (a[8] != (status ? r : 0)) why = "wrong x0";
       if (kind && !none) {
-        if (status && !same(out.p, wb, want)) why = "wrong buffer";
+        if (status && !same(out.p, wb, part)) why = "wrong buffer";
         if (!status) for (u64 i = 0; i < want; i++) if (out.p[i] != 0xcc) why = "not run, but the buffer changed";
         if (!guarded(out)) why = "write before the buffer";
       }
