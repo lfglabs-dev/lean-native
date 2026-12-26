@@ -17,7 +17,8 @@ open LeanNative.Backend.TargetIR LeanNative.Loop LeanNative.Loop.E3
 def loadSlot : Stmt :=
   .seq (.load .i64 4 (.inp 0) (q 2)) (.set .i32 0 (.conv false .i32 (.bin .lshr (q 4) (c 1))))
 
-/-- 4 slots: the low and the high words apart, then the numbers in vector variable 0. -/
+/-- 4 slots: the low and the high words apart, then the numbers in vector variable 0. The product is a shift to the left by 31,
+which the lowering for ARM64 does not have for vectors. -/
 def loadSlots : List Stmt :=
   [.vload 4 .i32 5 (.inp 0) (q 2),
    .vload 4 .i32 6 (.inp 0) (q 2 + c 16),
@@ -25,7 +26,7 @@ def loadSlots : List Stmt :=
    .vset 4 .i32 5 (.shuffle [2, 6, 3, 7] (w4 5) (w4 6)),
    .vset 4 .i32 6 (.shuffle [0, 4, 1, 5] (w4 7) (w4 5)),
    .vset 4 .i32 5 (.shuffle [2, 6, 3, 7] (w4 7) (w4 5)),
-   .vset 4 .i32 0 (.bin .or_ (.bin .lshr (w4 6) (.splat (.lit 1#32))) (.bin .shl (w4 5) (.splat (.lit 31#32))))]
+   .vset 4 .i32 0 (.bin .or_ (.bin .lshr (w4 6) (.splat (.lit 1#32))) (.bin .mul (w4 5) (.splat (.lit 0x80000000#32))))]
 
 def oneSlot (p : Pred) : Stmt := .seq loadSlot (wordRest p)
 def fourSlots (p : Pred) : Stmt := .seq (block loadSlots) (fourRest p)
@@ -184,10 +185,10 @@ theorem loadSlots_exec {inp : Nat → ByteArray} {s : St} {t : Nat} (h2 : rg s 2
   · refine ⟨?_, ?_, setVar_same _ _ _⟩
     · show s6.ok = s.ok; rw [e6, e5, e4, e3, e2, e1]; rfl
     · show s6.bufs = s.bufs; rw [e6, e5, e4, e3, e2, e1]; rfl
-  · refine (bin4 .or_ (bin4 .lshr y6 (g := fun _ => 1#32) rfl) (bin4 .shl x6 (g := fun _ => 31#32) rfl)).trans ?_
+  · refine (bin4 .or_ (bin4 .lshr y6 (g := fun _ => 1#32) rfl) (bin4 .mul x6 (g := fun _ => 0x80000000#32) rfl)).trans ?_
     refine L4_congr fun i hi => ?_
-    show (L i >>> 1 ||| H i <<< 31 : BitVec 32) = _
-    rw [rd_nums (by omega), ← num_words]
+    show (L i >>> 1 ||| H i * 0x80000000#32 : BitVec 32) = _
+    rw [rd_nums (by omega), ← num_words, show H i * 0x80000000#32 = H i <<< 31 from (BitVec.shiftLeft_eq_mul_twoPow _ 31).symm]
     have hL : L i = rd .i32 (inp 0) (2 * (t + i)) := by
       rw [eL, eC, eD, eA, eB]
       rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3) with e | e | e | e <;> subst e <;>
