@@ -1,7 +1,7 @@
 import LeanNative.Transform.CopyForward
 
 /-! Fold fresh scalar record initialization before projection forwarding.
-Only accept the straight-line, layout-order byte setters emitted by `sset`.
+Only accept straight-line byte setters as emitted by `sset`, in any order.
 `uset` takes a slot index, not a byte offset, and is deliberately separate.
 Keep the literal and replace the call by a unit binding so that even captured
 continuations have exactly the original environment. -/
@@ -30,8 +30,10 @@ def known (ts : Facts) (x : VarId) (s : ScalarTy) (zero : Bool) : Bool :=
 def localUse (d : VarId) : Code → Bool
   | .letOp y (.scalar t) (.projScalar _ s) [x] k =>
     y != d && (x != d || t == s) && localUse d k
+  | .letOp y .obj (.projObj _) [_] k => y != d && localUse d k
   | .letLit y _ _ k => y != d && localUse d k
   | .letOp y _ _ args k => y != d && !args.contains d && localUse d k
+  | .rcInc x _ k => x != d && localUse d k
   | .rcDec x 1 k => x == d && !k.usesVar d
   | _ => false
 
@@ -40,27 +42,40 @@ def safeStep (ts : Facts) (z i r x : VarId) (s : ScalarTy) (k : Code) : Bool :=
   !ts.any (fun p => p.1 == i || p.1 == r) && !k.usesVar r && !k.usesVar i &&
   !CopyForward.bindsVar k r && !CopyForward.bindsVar k i && !CopyForward.bindsVar k x
 
-/-- The cursor advances by one complete field per call. The base case checks
-that no further writes or aliases precede the drop. -/
-def collect (ds : List Decl) (ts : Facts) (d : VarId) (pos : Nat) (bound : List VarId) :
-    Slots → Code → Option (Slots × Code)
-  | [], k => if localUse d k then some ([], k) else none
-  | (z,s)::ss, .letLit i (.scalar .i32) (.word .i32 off) (.call r .unit fn [a,b,x] k) =>
-    if a = d ∧ b = i ∧ i ≠ d ∧ r ≠ d ∧ x ≠ i ∧ x ∉ bound ∧ i ∉ bound ∧ r ∉ bound ∧ shim s = some fn ∧
-        ds.find? (·.name == fn) = none ∧ (ScalarTy.i32.clamp off).toNat = pos ∧
-        off.toNat = pos ∧ pos % s.byteSize = 0 ∧ safeStep ts z i r x s k then
-      match collect ds ts d (pos + s.byteSize) (r::i::bound) ss k with
-      | some (vs, body) => some ((x,s)::vs,
-          .letLit i (.scalar .i32) (.word .i32 off) (.letLit r .unit .unit body))
+/-- The field at a byte offset, with the fields before and after it. -/
+def field? : Nat → Slots → Option (Slots × (VarId × ScalarTy) × Slots)
+  | _, [] => none
+  | off, (z,s)::ss =>
+    if off = 0 then some ([], (z,s), ss)
+    else if s.byteSize ≤ off then
+      match field? (off - s.byteSize) ss with
+      | some (pre, f, post) => some ((z,s)::pre, f, post)
       | none => none
     else none
-  | _, _ => none
+
+/-- Each write replaces the operand of one field, in any order; `base` is the offset of
+the first scalar field. The base case checks that no other write or alias precedes the drop. -/
+def collect (ds : List Decl) (ts : Facts) (d : VarId) (base : Nat) (bound : List VarId)
+    (ss : Slots) : Code → Option (Slots × Code)
+  | .letLit i (.scalar .i32) (.word .i32 off) (.call r .unit fn [a,b,x] k) =>
+    match field? (off.toNat - base) ss with
+    | some (pre, (z,s), post) =>
+      if a = d ∧ b = i ∧ i ≠ d ∧ r ≠ d ∧ x ≠ i ∧ x ∉ bound ∧ i ∉ bound ∧ r ∉ bound ∧ shim s = some fn ∧
+          ds.find? (·.name == fn) = none ∧ (ScalarTy.i32.clamp off).toNat = off.toNat ∧
+          base ≤ off.toNat ∧ off.toNat % s.byteSize = 0 ∧ safeStep ts z i r x s k then
+        match collect ds ts d base (r::i::bound) (pre ++ (x,s)::post) k with
+        | some (vs, body) => some (vs,
+            .letLit i (.scalar .i32) (.word .i32 off) (.letLit r .unit .unit body))
+        | none => none
+      else none
+    | none => none
+  | k => if localUse d k then some (ss, k) else none
 
 def window (ds : List Decl) (ts : Facts) (d : VarId) (tag : Nat) (os : List VarId)
     (ss : Slots) (k : Code) : Code :=
-  if os = [] ∧ !ss.isEmpty ∧ !ts.any (·.1 == d) ∧ !CopyForward.bindsVar k d then
-    match collect ds ts d 0 [d] ss k with
-    | some (vs, body) => .alloc d tag [] vs body
+  if !ss.isEmpty ∧ !ts.any (·.1 == d) ∧ !CopyForward.bindsVar k d then
+    match collect ds ts d (8 * os.length) [d] ss k with
+    | some (vs, body) => .alloc d tag os vs body
     | none => .alloc d tag os ss k
   else .alloc d tag os ss k
 
