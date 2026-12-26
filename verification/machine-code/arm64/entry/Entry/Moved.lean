@@ -49,6 +49,19 @@ theorem checkMoved_unique {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : �
   rw [← List.take_append_drop (4 * ms.length) b1, ← List.take_append_drop (4 * ms.length) b2, hr _ _ r1 r2,
     words_flat hw1, words_flat hw2]
 
+/-- `compile`, with the additions in front. -/
+def compileMoved (ms : Moves) (p : Plan) : Option Built := do
+  let b ← compile p
+  let front ← (adds ms).mapM encode
+  let bytes := front.flatMap bytesOf ++ b.bytes
+  if checkMoved ms (check p b.base b.sve) bytes then some { b with bytes } else none
+
+theorem compileMoved_check {ms : Moves} {p : Plan} {b : Built} (h : compileMoved ms p = some b) :
+    checkMoved ms (check p b.base b.sve) b.bytes = true := by
+  simp only [compileMoved, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.ite_none_right_eq_some, Option.some.injEq] at h
+  obtain ⟨_, _, _, _, h, rfl⟩ := h
+  exact h
+
 /-! ## The state -/
 
 theorem moved_facts : ∀ (ms : Moves) (s : St), (moved ms s).mem = s.mem ∧ (moved ms s).status = s.status ∧
