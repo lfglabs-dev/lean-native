@@ -242,9 +242,9 @@ def total (g : Term m .word) (i : Nat) (xs : Array α) : β :=
   word (xs.foldl (fun a x => a + g.den ((bits x).setWidth m)) (BitVec.ofNat m i))
 
 /-- One round: `s` is `a` and what `G` means for the element. -/
-abbrev Adds (v : BitVec m) (s a : β) (G : Term m .word) : Prop := bits s = bits a + G.den v
+@[reducible] def Adds (v : BitVec m) (s a : β) (G : Term m .word) : Prop := bits s = bits a + G.den v
 /-- One round of a `for` loop, which does not end it. -/
-abbrev Yields (v : BitVec m) (e : Id (ForInStep β)) (a : β) (G : Term m .word) : Prop := ∃ s, e = ForInStep.yield s ∧ Adds v s a G
+@[reducible] def Yields (v : BitVec m) (e : Id (ForInStep β)) (a : β) (G : Term m .word) : Prop := ∃ s, e = ForInStep.yield s ∧ Adds v s a G
 
 theorem total_list {f : β → α → β} {g : Term m .word} (hf : ∀ a x, Adds ((bits x).setWidth m) (f a x) a g) (l : List α) (i : β) :
     l.foldl f i = word (l.foldl (fun a x => a + g.den ((bits x).setWidth m)) (bits i)) := by
