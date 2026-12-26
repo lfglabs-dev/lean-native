@@ -1,5 +1,6 @@
 """Programs for `lean-native build-exe`: which functions get the image, with which reason the others do not, and that every program
-prints what the interpreter of Lean prints: cases.py NATIVE LEAN [NAME...]. FLAGS holds more flags for `build-exe`."""
+prints what the interpreter of Lean prints: cases.py NATIVE LEAN [NAME...]. FLAGS holds more flags for `build-exe`; RUN is a command
+that runs the programs, for a NATIVE that builds for another CPU."""
 import json, os, subprocess, sys, tempfile
 
 FLAGS = os.environ.get('FLAGS', '').split()
@@ -116,7 +117,7 @@ def run(native, lean, name, tmp):
             return f'{n}: {got[n]!r}, expected {want[n]!r}'
     if (image['path'] == IMAGE) != (IMAGE in got.values()) or (image['path'] == IMAGE) != ('executable_sha256' in image):
         return f'path {image["path"]}'
-    out = subprocess.run([exe], capture_output=True, text=True)
+    out = subprocess.run([*os.environ.get('RUN', '').split(), exe], capture_output=True, text=True)
     if (out.returncode, out.stdout) != (0, plain.stdout):
         return f'output {out.returncode}:\n{out.stdout}instead of\n{plain.stdout}'
     return None
