@@ -6,75 +6,89 @@ namespace LeanNative.Loop.Mach
 
 open LeanNative.Backend.TargetIR
 
+variable {W : Nat}
+
 /-! ## Shapes -/
 
-theorem shape_cases {n : Nat} {w : IntWidth} (h : shape n w = true) :
-    n = 4 ∧ w = .i32 ∨ n = 2 ∧ w = .i64 ∨ n = 4 ∧ w = .i1 ∨ n = 2 ∧ w = .i1 := by
-  simp only [shape, wide, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
-  rcases h with (h | h) | ⟨h | h, h'⟩ <;> simp [*]
+/-- Lanes of 32 or 64 bits fill the register. -/
+abbrev Full (W n : Nat) : Prop := full W n = true
 
-theorem wide_cases {n : Nat} {w : IntWidth} (h : wide n w = true) : n = 4 ∧ w = .i32 ∨ n = 2 ∧ w = .i64 := by
-  simpa [wide] using h
+theorem lanes_full {n : Nat} (h : Full W n) : n * (W / n) = W := by
+  simp only [Full, full, Bool.and_eq_true, beq_iff_eq] at h; exact h.1
 
-/-- The number of lanes is 2 or 4. -/
-theorem shape_lanes {n : Nat} {w : IntWidth} (h : shape n w = true) : n = 4 ∨ n = 2 := by
-  rcases shape_cases h with h | h | h | h <;> simp [h]
+theorem lane_bits {n : Nat} (h : Full W n) : W / n = 32 ∨ W / n = 64 := by
+  simp only [Full, full, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h; exact h.2
 
-theorem lanes_full {n : Nat} (h : n = 4 ∨ n = 2) : n * (128 / n) = 128 := by
-  rcases h with rfl | rfl <;> rfl
+/-- A lane of `k` bits holds a word of width `w`, or a mask bit. -/
+def Fits (k : Nat) (w : IntWidth) : Prop := (k = 32 ∨ k = 64) ∧ (k = w.bits ∨ w = .i1)
 
-theorem rep_lane {n : Nat} {w : IntWidth} (hn : n = 4 ∨ n = 2) (a : Vector (BitVec w.bits) n) {i : Nat}
-    (hi : i < n) : laneAt (128 / n) (rep a) i = (a[i]).signExtend (128 / n) := by
+theorem shape_lanes {n : Nat} {w : IntWidth} (h : shape W n w = true) : Full W n := by
+  simp only [shape, Bool.and_eq_true] at h; exact h.1
+
+theorem shape_fits {n : Nat} {w : IntWidth} (h : shape W n w = true) : Fits (W / n) w := by
+  refine ⟨lane_bits (shape_lanes h), ?_⟩
+  simp only [shape, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
+  exact h.2.imp Eq.symm id
+
+theorem wide_shape {n : Nat} {w : IntWidth} (h : wide W n w = true) : shape W n w = true := by
+  simp only [wide, Bool.and_eq_true] at h
+  simp [shape, h]
+
+theorem wide_width {n : Nat} {w : IntWidth} (h : wide W n w = true) : W / n = w.bits := by
+  simp only [wide, Bool.and_eq_true, beq_iff_eq] at h; exact h.2.symm
+
+theorem rep_lane {n : Nat} {w : IntWidth} (hn : Full W n) (a : Vector (BitVec w.bits) n) {i : Nat}
+    (hi : i < n) : laneAt (W / n) (rep a : BitVec W) i = (a[i]).signExtend (W / n) := by
   rw [rep, laneAt_vec]
   · simp [Array.getD_eq_getD_getElem?, hi]
   · exact Nat.le_trans (Nat.mul_le_mul_right _ hi) (by rw [lanes_full hn]; exact Nat.le_refl _)
 
 /-- A vector register is known by its lanes. -/
-theorem eq_rep {n : Nat} {w : IntWidth} (hn : n = 4 ∨ n = 2) {v : BitVec 128} {a : Vector (BitVec w.bits) n}
-    (h : ∀ i (hi : i < n), laneAt (128 / n) v i = (a[i]).signExtend (128 / n)) : v = rep a :=
+theorem eq_rep {n : Nat} {w : IntWidth} (hn : Full W n) {v : BitVec W} {a : Vector (BitVec w.bits) n}
+    (h : ∀ i (hi : i < n), laneAt (W / n) v i = (a[i]).signExtend (W / n)) : v = rep a :=
   lanes_ext (lanes_full hn) fun i hi => (h i hi).trans (rep_lane hn a hi).symm
 
-theorem vec_rep {n : Nat} {w : IntWidth} (hn : n = 4 ∨ n = 2) {f : Nat → BitVec (128 / n)}
-    {a : Vector (BitVec w.bits) n} (h : ∀ i (hi : i < n), f i = (a[i]).signExtend (128 / n)) :
-    vec (128 / n) f = rep a :=
+theorem vec_rep {n : Nat} {w : IntWidth} (hn : Full W n) {f : Nat → BitVec (W / n)}
+    {a : Vector (BitVec w.bits) n} (h : ∀ i (hi : i < n), f i = (a[i]).signExtend (W / n)) :
+    (vec (W / n) f : BitVec W) = rep a :=
   eq_rep hn fun i hi => by
     rw [laneAt_vec, h i hi]
     exact Nat.le_trans (Nat.mul_le_mul_right _ hi) (by rw [lanes_full hn]; exact Nat.le_refl _)
 
 /-! ## Lanes -/
 
-theorem laneAt_and (k : Nat) (a b : BitVec 128) (i : Nat) :
+theorem laneAt_and (k : Nat) (a b : BitVec W) (i : Nat) :
     laneAt k (a &&& b) i = laneAt k a i &&& laneAt k b i := by
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
   simp [laneAt, hj]
 
-theorem laneAt_or (k : Nat) (a b : BitVec 128) (i : Nat) :
+theorem laneAt_or (k : Nat) (a b : BitVec W) (i : Nat) :
     laneAt k (a ||| b) i = laneAt k a i ||| laneAt k b i := by
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
   simp [laneAt, hj]
 
-theorem laneAt_not {k i : Nat} (a : BitVec 128) (h : (i + 1) * k ≤ 128) :
+theorem laneAt_not {k i : Nat} (a : BitVec W) (h : (i + 1) * k ≤ W) :
     laneAt k (~~~a) i = ~~~laneAt k a i := by
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
   rw [Nat.add_mul] at h
-  simp [laneAt, hj, show i * k + j < 128 by omega]
+  simp [laneAt, hj, show i * k + j < W by omega]
 
-theorem blend_lane {k i : Nat} (h : (i + 1) * k ≤ 128) (a b c : BitVec 128) {p : Bool}
+theorem blend_lane {k i : Nat} (h : (i + 1) * k ≤ W) (a b c : BitVec W) {p : Bool}
     (hc : laneAt k c i = mask k p) :
     laneAt k ((a &&& c) ||| (b &&& ~~~c)) i = if p then laneAt k a i else laneAt k b i := by
   rw [laneAt_or, laneAt_and, laneAt_and, laneAt_not _ h, hc]
   cases p <;> simp [mask]
 
 /-- Lanes of the window from lane `s` on. -/
-theorem ext_lane {k n s i : Nat} (hn : n * k = 128) (hk : 8 ∣ k) (hi : i < n)
-    (a b : BitVec 128) : laneAt k (((b ++ a) >>> (8 * (s * k / 8))).setWidth 128) i =
+theorem ext_lane {k n s i : Nat} (hn : n * k = W) (hk : 8 ∣ k) (hi : i < n)
+    (a b : BitVec W) : laneAt k (((b ++ a) >>> (8 * (s * k / 8))).setWidth W) i =
       if s + i < n then laneAt k a (s + i) else laneAt k b (s + i - n) := by
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
-  have h1 : (i + 1) * k ≤ 128 := hn ▸ Nat.mul_le_mul_right k hi
+  have h1 : (i + 1) * k ≤ W := hn ▸ Nat.mul_le_mul_right k hi
   rw [Nat.add_mul] at h1
   have h2 : 8 * (s * k / 8) = s * k := Nat.mul_div_cancel' (Nat.dvd_trans hk (Nat.dvd_mul_left k s))
   rw [laneAt, BitVec.getLsbD_extractLsb', BitVec.getLsbD_setWidth, BitVec.getLsbD_ushiftRight, h2,
@@ -84,59 +98,92 @@ theorem ext_lane {k n s i : Nat} (hn : n * k = 128) (hk : 8 ∣ k) (hi : i < n)
   by_cases h : s + i < n
   · have h4 := Nat.mul_le_mul_right k h
     rw [hn, Nat.succ_mul] at h4
-    simp [laneAt, hj, h, show i * k + j < 128 by omega, show (s + i) * k + j < 128 by omega]
+    simp [laneAt, hj, h, show i * k + j < W by omega, show (s + i) * k + j < W by omega]
   · have h4 := Nat.mul_le_mul_right k (Nat.le_of_not_lt h)
     rw [hn] at h4
-    have h5 : (s + i - n) * k = (s + i) * k - 128 := by rw [Nat.sub_mul, hn]
-    simp [laneAt, hj, h, show i * k + j < 128 by omega, show ¬ (s + i) * k + j < 128 by omega, h5,
-      show (s + i) * k + j - 128 = (s + i) * k - 128 + j by omega]
+    have h5 : (s + i - n) * k = (s + i) * k - W := by rw [Nat.sub_mul, hn]
+    simp [laneAt, hj, h, show i * k + j < W by omega, show ¬ (s + i) * k + j < W by omega, h5,
+      show (s + i) * k + j - W = (s + i) * k - W + j by omega]
 
 /-! ## Operations on extended lanes -/
 
-theorem cmp_lane {n : Nat} {w : IntWidth} (h : shape n w = true) (op : CmpOp) (x y : BitVec w.bits) :
-    op.eval (x.signExtend (128 / n)) (y.signExtend (128 / n)) = op.eval x y := by
-  rcases shape_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+theorem cmp_fits {k : Nat} {w : IntWidth} (h : Fits k w) (op : CmpOp) (x y : BitVec w.bits) :
+    op.eval (x.signExtend k) (y.signExtend k) = op.eval x y := by
+  obtain ⟨hk, rfl | rfl⟩ := h
   · exact congr (congrArg _ (BitVec.signExtend_eq x)) (BitVec.signExtend_eq y)
-  · exact congr (congrArg _ (BitVec.signExtend_eq x)) (BitVec.signExtend_eq y)
-  · revert x y; cases op <;> decide
-  · revert x y; cases op <;> decide
+  · rcases hk with rfl | rfl <;> revert x y <;> cases op <;> decide
 
-theorem bin_lane {n : Nat} {w : IntWidth} (h : shape n w = true) {op : VBin}
-    (ho : (op == .and_ || op == .or_ || op == .xor || (op == .add || op == .sub) && wide n w) = true)
+theorem cmp_lane {n : Nat} {w : IntWidth} (h : shape W n w = true) (op : CmpOp) (x y : BitVec w.bits) :
+    op.eval (x.signExtend (W / n)) (y.signExtend (W / n)) = op.eval x y := cmp_fits (shape_fits h) op x y
+
+theorem bin_fits {k : Nat} {w : IntWidth} (h : Fits k w) {op : VBin}
+    (ho : k = w.bits ∨ (op == .and_ || op == .or_ || op == .xor) = true) (x y : BitVec w.bits) :
+    op.eval (x.signExtend k) (y.signExtend k) = (op.eval x y).signExtend k := by
+  by_cases e : k = w.bits
+  · subst e
+    exact (congr (congrArg _ (BitVec.signExtend_eq x)) (BitVec.signExtend_eq y)).trans (BitVec.signExtend_eq _).symm
+  · obtain rfl := h.2.resolve_left e
+    have ho := ho.resolve_left e
+    rcases h.1 with rfl | rfl <;> revert x y ho <;> cases op <;> decide
+
+theorem bin_lane {n : Nat} {w : IntWidth} (h : shape W n w = true) {op : VBin}
+    {p : Bool} (ho : (op == .and_ || op == .or_ || op == .xor || p && wide W n w) = true)
     (x y : BitVec w.bits) :
-    op.eval (x.signExtend (128 / n)) (y.signExtend (128 / n)) = (op.eval x y).signExtend (128 / n) := by
-  rcases shape_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · exact (congr (congrArg _ (BitVec.signExtend_eq x)) (BitVec.signExtend_eq y)).trans (BitVec.signExtend_eq _).symm
-  · exact (congr (congrArg _ (BitVec.signExtend_eq x)) (BitVec.signExtend_eq y)).trans (BitVec.signExtend_eq _).symm
-  · revert x y ho; cases op <;> decide
-  · revert x y ho; cases op <;> decide
+    op.eval (x.signExtend (W / n)) (y.signExtend (W / n)) = (op.eval x y).signExtend (W / n) := by
+  refine bin_fits (shape_fits h) ?_ x y
+  rcases (Bool.or_eq_true _ _).mp ho with ho | ho
+  · exact .inr ho
+  · exact .inl (wide_width ((Bool.and_eq_true _ _).mp ho).2)
 
-theorem mask_lane {n : Nat} (hn : n = 4 ∨ n = 2) (p : Bool) :
-    mask (128 / n) p = (if p then 1#1 else 0#1).signExtend (128 / n) := by
-  rcases hn with rfl | rfl <;> cases p <;> decide
+/-- A shift by a constant takes the amount modulo the width. -/
+theorem shiftBy_eval {n : Nat} {w : IntWidth} {op : VBin} {b : VExp n w} {c : Nat} (h : shiftBy op b = some c)
+    (env : Env) {i : Nat} (hi : i < n) (x : BitVec w.bits) :
+    op.eval x (b.eval env)[i] = op.eval x (BitVec.ofNat w.bits c) := by
+  have e : ∀ v : BitVec w.bits, v.toNat % w.bits % 2 ^ w.bits % w.bits = v.toNat % w.bits := fun v => by
+    rw [Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.mod_le _ _) v.isLt), Nat.mod_mod]
+  unfold shiftBy at h
+  split at h <;> cases h <;>
+    simp only [VExp.eval, Exp.eval, Vector.getElem_replicate, VBin.eval, BitVec.toNat_ofNat, e]
 
-theorem mask_zero {n : Nat} (hn : n = 4 ∨ n = 2) (c : BitVec 1) :
-    c.signExtend (128 / n) = 0 ↔ ¬ (c == 1#1) = true := by
-  rcases hn with rfl | rfl <;> revert c <;> decide
+theorem mask_lane {n : Nat} (hn : Full W n) (p : Bool) :
+    mask (W / n) p = (if p then 1#1 else 0#1).signExtend (W / n) := by
+  have h := lane_bits hn
+  generalize W / n = k at h
+  rcases h with rfl | rfl <;> cases p <;> decide
 
-theorem splat_lane {n : Nat} {w : IntWidth} (h : shape n w = true) (x : BitVec w.bits) :
-    (if w = .i1 then 0 - x.setWidth 64 else x.setWidth 64).setWidth (128 / n) = x.signExtend (128 / n) := by
-  rcases shape_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-  · exact (BitVec.setWidth_setWidth_of_le x (by decide)).trans ((BitVec.setWidth_eq x).trans (BitVec.signExtend_eq x).symm)
-  · exact (BitVec.setWidth_eq _).trans ((BitVec.setWidth_eq x).trans (BitVec.signExtend_eq x).symm)
-  · revert x; decide
-  · revert x; decide
+theorem mask_zero {n : Nat} (hn : Full W n) (c : BitVec 1) :
+    c.signExtend (W / n) = 0 ↔ ¬ (c == 1#1) = true := by
+  have h := lane_bits hn
+  generalize W / n = k at h
+  rcases h with rfl | rfl <;> revert c <;> decide
 
-theorem kept_rep {n : Nat} {w : IntWidth} (hn : n = 4 ∨ n = 2) (c : Vector (BitVec 1) n)
-    (a : Vector (BitVec w.bits) n) : kept (128 / n) (rep (w := .i1) c) (rep a) =
-      (keptLanes c a).map (·.signExtend (128 / n)) := by
-  have h1 : 128 / (128 / n) = n := by rcases hn with rfl | rfl <;> rfl
+theorem splat_fits {k : Nat} {w : IntWidth} (h : Fits k w) (x : BitVec w.bits) :
+    (if w = .i1 then 0 - x.setWidth 64 else x.setWidth 64).setWidth k = x.signExtend k := by
+  by_cases e : w = .i1
+  · subst e
+    rcases h.1 with rfl | rfl <;> revert x <;> decide
+  · obtain rfl := h.2.resolve_right e
+    rw [ite_eq_right e]
+    have : w.bits ≤ 64 := by rcases h.1 with h | h <;> omega
+    exact (BitVec.setWidth_setWidth_of_le x this).trans ((BitVec.setWidth_eq x).trans (BitVec.signExtend_eq x).symm)
+
+theorem splat_lane {n : Nat} {w : IntWidth} (h : shape W n w = true) (x : BitVec w.bits) :
+    (if w = .i1 then 0 - x.setWidth 64 else x.setWidth 64).setWidth (W / n) = x.signExtend (W / n) :=
+  splat_fits (shape_fits h) x
+
+theorem kept_rep {n : Nat} {w : IntWidth} (hn : Full W n) (c : Vector (BitVec 1) n)
+    (a : Vector (BitVec w.bits) n) : kept (W / n) (rep (w := .i1) c : BitVec W) (rep a) =
+      (keptLanes c a).map (·.signExtend (W / n)) := by
+  have h1 : W / (W / n) = n := by
+    have h := lanes_full hn
+    have h' := lane_bits hn
+    exact Nat.div_eq_of_eq_mul_left (by omega) h.symm
   have h2 : List.range n = (List.finRange n).map (·.val) := List.ext_getElem (by simp) (by simp)
   unfold keptLanes
   rw [kept, h1, h2, List.filterMap_map,
     List.map_filterMap]
   refine congrArg (List.filterMap · _) (funext fun i => ?_)
-  have hc : laneAt (128 / n) (rep (w := .i1) c) i = (c[i]).signExtend (128 / n) := rep_lane hn (w := .i1) c i.isLt
+  have hc : laneAt (W / n) (rep (w := .i1) c : BitVec W) i = (c[i]).signExtend (W / n) := rep_lane hn (w := .i1) c i.isLt
   simp only [Function.comp, rep_lane hn a i.isLt, hc]
   by_cases h : (c[i] == 1#1) = true
   · refine (ite_eq_right ((not_congr (mask_zero hn _)).2 fun h' => h' h)).trans ?_
@@ -149,24 +196,24 @@ theorem kept_rep {n : Nat} {w : IntWidth} (hn : n = 4 ∨ n = 2) (c : Vector (Bi
 /-- Code that sets any `tmp`, and `vtmp k` or later ones, and does not load. -/
 inductive VPure (k : Nat) : VInstr → Prop
   | word {i : VInstr} (h : Pure 0 i) : VPure k i
-  | vec {j : Nat} {r : VRhs VR} (h : k ≤ j) (hr : ∀ rd wr s, r.Ok rd wr s) : VPure k (.vset (.vtmp j) r)
+  | vec {j : Nat} {r : VRhs VR} (h : k ≤ j) (hr : ∀ {W : Nat} rd wr (s : VSt W), r.Ok rd wr s) : VPure k (.vset (.vtmp j) r)
 
 theorem VPure.mono {n m : Nat} {i : VInstr} (h : VPure m i) (hn : n ≤ m) : VPure n i := by
   cases h with
   | word h => exact .word h
   | vec h hr => exact .vec (Nat.le_trans hn h) hr
 
-structure VTmp (k : Nat) (s t : VSt) : Prop where
+structure VTmp (k : Nat) (s t : VSt W) : Prop where
   x : ∀ r, (∀ j, r ≠ .tmp j) → t.x r = s.x r
   v : ∀ r, (∀ j, k ≤ j → r ≠ .vtmp j) → t.v r = s.v r
   m : t.m = s.m
 
-theorem VTmp.refl (k : Nat) (s : VSt) : VTmp k s s := ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩
+theorem VTmp.refl (k : Nat) (s : VSt W) : VTmp k s s := ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩
 
-theorem VTmp.trans {k : Nat} {s t u : VSt} (h : VTmp k s t) (h' : VTmp k t u) : VTmp k s u :=
+theorem VTmp.trans {k : Nat} {s t u : VSt W} (h : VTmp k s t) (h' : VTmp k t u) : VTmp k s u :=
   ⟨fun r hr => (h'.x r hr).trans (h.x r hr), fun r hr => (h'.v r hr).trans (h.v r hr), h'.m.trans h.m⟩
 
-theorem vpure_tmp {k : Nat} : ∀ (is : List VInstr) (s : VSt), (∀ i ∈ is, VPure k i) →
+theorem vpure_tmp {k : Nat} : ∀ (is : List VInstr) (s : VSt W), (∀ i ∈ is, VPure k i) →
     VTmp k s (execL s is)
   | [], s, _ => .refl k s
   | i :: is, s, h => by
@@ -177,7 +224,7 @@ theorem vpure_tmp {k : Nat} : ∀ (is : List VInstr) (s : VSt), (∀ i ∈ is, V
       exact ⟨fun r hr => upd_ne _ _ (hr _), fun _ _ => rfl, rfl⟩
     | vec h' _ => exact ⟨fun _ _ => rfl, fun r hr => upd_ne _ _ (hr _ h'), rfl⟩
 
-theorem vpure_runs {k : Nat} {rd wr : BitVec 64 → Prop} : ∀ (is : List VInstr) (s : VSt),
+theorem vpure_runs {k : Nat} {rd wr : BitVec 64 → Prop} : ∀ (is : List VInstr) (s : VSt W),
     (∀ i ∈ is, VPure k i) → Runs rd wr (block is) s (execL s is)
   | [], _, _ => .skip
   | i :: is, s, h => by
@@ -186,22 +233,22 @@ theorem vpure_runs {k : Nat} {rd wr : BitVec 64 → Prop} : ∀ (is : List VInst
     | word h => obtain ⟨_, hr⟩ := h; exact hr _ _ _
     | vec _ hr => exact hr _ _ _
 
-theorem Rel.vtmp {lv : Lv} {env : Env} {k : Nat} {s t : VSt} (h : Rel lv env s) (ht : VTmp k s t) :
+theorem Rel.vtmp {lv : Lv} {env : Env} {k : Nat} {s t : VSt W} (h : Rel lv env s) (ht : VTmp k s t) :
     Rel lv env t :=
   ⟨fun w i hw => (ht.x _ (by intro j; simp [nm])).trans (h.x w i hw),
     fun n w i => (ht.v _ (by simp)).trans (h.v n w i)⟩
 
 /-- What is known of the code `is` for the vector `v` in register `r`: a variable or `vtmp k`. -/
-structure VGood (k : Nat) (s : VSt) (is : List VInstr) (r : VR) (v : BitVec 128) : Prop where
+structure VGood (k : Nat) (s : VSt W) (is : List VInstr) (r : VR) (v : BitVec W) : Prop where
   pure : ∀ i ∈ is, VPure k i
   val : (execL s is).v r = v
   low : ∀ j, r = .vtmp j → j = k
 
-theorem VGood.tmp {k : Nat} {s : VSt} {is : List VInstr} {r : VR} {v : BitVec 128} (h : VGood k s is r v) :
+theorem VGood.tmp {k : Nat} {s : VSt W} {is : List VInstr} {r : VR} {v : BitVec W} (h : VGood k s is r v) :
     VTmp k s (execL s is) := vpure_tmp is s h.pure
 
 /-- Code for one operand, then for a second one with later temporaries. -/
-theorem VGood.pair {k m : Nat} {s : VSt} {is js : List VInstr} {o p : VR} {x y : BitVec 128}
+theorem VGood.pair {k m : Nat} {s : VSt W} {is js : List VInstr} {o p : VR} {x y : BitVec W}
     (h : VGood k s is o x) (hm : k < m) (h' : VGood m (execL s is) js p y) :
     (∀ i ∈ is ++ js, VPure k i) ∧ (execL s (is ++ js)).v o = x ∧ (execL s (is ++ js)).v p = y := by
   refine ⟨?_, ?_, ?_⟩
@@ -213,8 +260,8 @@ theorem VGood.pair {k m : Nat} {s : VSt} {is js : List VInstr} {o p : VR} {x y :
   · rw [execL_append, h'.val]
 
 /-- One more instruction, which sets `vtmp k`. -/
-theorem VGood.last {k : Nat} {s : VSt} {is : List VInstr} {r : VRhs VR} {v : BitVec 128}
-    (hp : ∀ i ∈ is, VPure k i) (hr : ∀ rd wr s, r.Ok rd wr s) (hv : r.eval (execL s is) = v) :
+theorem VGood.last {k : Nat} {s : VSt W} {is : List VInstr} {r : VRhs VR} {v : BitVec W}
+    (hp : ∀ i ∈ is, VPure k i) (hr : ∀ {W : Nat} rd wr (s : VSt W), r.Ok rd wr s) (hv : r.eval (execL s is) = v) :
     VGood k s (is ++ [.vset (.vtmp k) r]) (.vtmp k) v := by
   refine ⟨?_, ?_, fun j h => by simpa using h.symm⟩
   · simp only [List.mem_append, List.mem_singleton]
@@ -224,7 +271,7 @@ theorem VGood.last {k : Nat} {s : VSt} {is : List VInstr} {r : VRhs VR} {v : Bit
   · rw [execL_append]
     simp only [execL, Instr.exec, upd_same, hv]
 
-theorem vexpSup_shape : {n : Nat} → {w : IntWidth} → (e : VExp n w) → vexpSup e = true → shape n w = true
+theorem vexpSup_shape : {n : Nat} → {w : IntWidth} → (e : VExp n w) → vexpSup W e = true → shape W n w = true
   | _, _, .splat _, h => by simp only [vexpSup, Bool.and_eq_true] at h; exact h.1
   | _, _, .var _, h => h
   | _, _, .bin _ a _, h => by simp only [vexpSup, Bool.and_eq_true] at h; exact vexpSup_shape a h.1.1
@@ -235,7 +282,7 @@ theorem vexpSup_shape : {n : Nat} → {w : IntWidth} → (e : VExp n w) → vexp
     exact vexpSup_shape a h
   | _, _, .compress _ v, h => by simp only [vexpSup, Bool.and_eq_true] at h; exact vexpSup_shape v h.2
 
-theorem lane_fits {n i : Nat} (hn : n = 4 ∨ n = 2) (hi : i < n) : (i + 1) * (128 / n) ≤ 128 :=
+theorem lane_fits {n i : Nat} (hn : Full W n) (hi : i < n) : (i + 1) * (W / n) ≤ W :=
   Nat.le_trans (Nat.mul_le_mul_right _ hi) (by rw [lanes_full hn]; exact Nat.le_refl _)
 
 theorem rotation_spec {n s : Nat} {idx : List Nat} (h : rotation n idx = some s) (hn : 0 < n) :
@@ -277,8 +324,8 @@ theorem isMask_spec {n : Nat} {w : IntWidth} {t e : VExp n w} (h : isMask t e = 
   · cases h
 
 theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (e : VExp n w) →
-    vexpSup e = true → ∀ (k : Nat) (s : VSt), Rel lv env s →
-      VGood k s (compVExp lv e k).1 (compVExp lv e k).2 (rep (e.eval env))
+    vexpSup W e = true → ∀ (k : Nat) (s : VSt W), Rel lv env s →
+      VGood k s (compVExp W lv e k).1 (compVExp W lv e k).2 (rep (e.eval env))
   | n, w, .splat e, h, k, s, hr => by
     simp only [vexpSup, Bool.and_eq_true] at h
     have hn := shape_lanes h.1
@@ -309,15 +356,33 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
     simp only [vexpSup, Bool.and_eq_true] at h
     have hn := shape_lanes hs
     have ga := compVExp_spec lv env a h.1.1 k s hr
-    have gb := compVExp_spec lv env b h.1.2 (k + 1) _ (hr.vtmp ga.tmp)
-    obtain ⟨hp, ea, eb⟩ := ga.pair (Nat.lt_succ_self k) gb
     simp only [compVExp]
-    rw [← List.append_assoc]
-    refine VGood.last hp (fun _ _ _ => trivial) ?_
-    simp only [VRhs.eval, ea, eb]
-    refine vec_rep hn fun i hi => ?_
-    rw [rep_lane hn _ hi, rep_lane hn _ hi, bin_lane hs h.2]
-    simp [VExp.eval]
+    split
+    · next c hc =>
+      refine VGood.last ga.pure (fun _ _ _ => trivial) ?_
+      simp only [VRhs.eval, ga.val]
+      refine vec_rep hn fun i hi => ?_
+      have hw : W / n = w.bits := by
+        have h2 := h.2
+        unfold shiftBy at hc
+        split at hc <;> first
+          | (cases hc; done)
+          | cases e : wide W n w
+            · rw [e, Bool.and_false] at h2; exact absurd h2 (by decide)
+            · exact wide_width e
+      rw [rep_lane hn _ hi]
+      simp only [VExp.eval, Vector.getElem_zipWith, shiftBy_eval hc env hi]
+      generalize W / n = q at hw
+      subst hw
+      exact (congrArg (op.eval · _) (BitVec.signExtend_eq _)).trans (BitVec.signExtend_eq _).symm
+    · have gb := compVExp_spec lv env b h.1.2 (k + 1) _ (hr.vtmp ga.tmp)
+      obtain ⟨hp, ea, eb⟩ := ga.pair (Nat.lt_succ_self k) gb
+      rw [← List.append_assoc]
+      refine VGood.last hp (fun _ _ _ => trivial) ?_
+      simp only [VRhs.eval, ea, eb]
+      refine vec_rep hn fun i hi => ?_
+      rw [rep_lane hn _ hi, rep_lane hn _ hi, bin_lane hs h.2]
+      simp [VExp.eval]
   | n, w, .sel (w' := w') op a b t e, h, k, s, hr => by
     have hs := vexpSup_shape _ h
     simp only [vexpSup, Bool.and_eq_true] at h
@@ -327,12 +392,13 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
     have ga := compVExp_spec lv env a h1 k s hr
     have gb := compVExp_spec lv env b h2 (k + 1) _ (hr.vtmp ga.tmp)
     obtain ⟨hp, ea, eb⟩ := ga.pair (Nat.lt_succ_self k) gb
-    have gc := VGood.last (s := s) (r := .cmp (128 / n) op (compVExp lv a k).2 (compVExp lv b (k + 1)).2) hp
+    have gc := VGood.last (s := s) (r := .cmp (W / n) op (compVExp W lv a k).2 (compVExp W lv b (k + 1)).2) hp
       (fun _ _ _ => trivial) rfl
     simp only [VRhs.eval, ea, eb] at gc
-    have lane : ∀ i (hi : i < n), laneAt (128 / n) (vec (128 / n) fun i => mask (128 / n)
-        (op.eval (laneAt (128 / n) (rep (a.eval env)) i) (laneAt (128 / n) (rep (b.eval env)) i))) i =
-        mask (128 / n) (op.eval (a.eval env)[i] (b.eval env)[i]) := by
+    have lane : ∀ i (hi : i < n), laneAt (W / n) (vec (W / n) fun i => mask (W / n)
+        (op.eval (laneAt (W / n) (rep (a.eval env) : BitVec W) i) (laneAt (W / n) (rep (b.eval env) : BitVec W) i)) :
+          BitVec W) i =
+        mask (W / n) (op.eval (a.eval env)[i] (b.eval env)[i]) := by
       intro i hi
       rw [laneAt_vec _ (lane_fits hn hi), rep_lane hn _ hi, rep_lane hn _ hi, cmp_lane hs']
     simp only [compVExp]
@@ -340,7 +406,7 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
     · next hm =>
       obtain ⟨rfl, ho⟩ := isMask_spec hm env
       rw [← List.append_assoc]
-      rw [show rep (VExp.eval env (.sel op a b t e)) = _ from (eq_rep hn fun i hi => ?_).symm]
+      rw [show (rep (VExp.eval env (.sel op a b t e)) : BitVec W) = _ from (eq_rep hn fun i hi => ?_).symm]
       · exact gc
       · rw [lane i hi, mask_lane hn]
         congr 1
@@ -350,17 +416,18 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
         · exact (ho i hi).2.symm
         · exact (ho i hi).1.symm
     · have hrc := hr.vtmp gc.tmp
-      have gt := compVExp_spec lv env t h3 (k + 1) _ hrc
-      have ge := compVExp_spec lv env e h4 (k + 2) _ (hrc.vtmp gt.tmp)
+      have up := lt_above W k
+      have gt := compVExp_spec lv env t h3 (above W k) _ hrc
+      have ge := compVExp_spec lv env e h4 (above W k + 1) _ (hrc.vtmp gt.tmp)
       obtain ⟨hq, et, ee⟩ := gt.pair (Nat.lt_succ_self _) ge
-      have ec : ∀ q, (execL q ((compVExp lv t (k + 1)).1 ++ (compVExp lv e (k + 2)).1)).v (.vtmp k) =
+      have ec : ∀ q : VSt W, (execL q ((compVExp W lv t (above W k)).1 ++ (compVExp W lv e (above W k + 1)).1)).v (.vtmp k) =
           q.v (.vtmp k) := fun q => (vpure_tmp _ q hq).v _ fun j hj => by
         simp only [ne_eq, VR.vtmp.injEq]; omega
       have hv := gc.val
-      rw [show ∀ (c : VInstr) (z : List VInstr), (compVExp lv a k).1 ++ ((compVExp lv b (k + 1)).1 ++ c ::
-          ((compVExp lv t (k + 1)).1 ++ ((compVExp lv e (k + 2)).1 ++ z))) =
-          (((compVExp lv a k).1 ++ (compVExp lv b (k + 1)).1 ++ [c]) ++
-            ((compVExp lv t (k + 1)).1 ++ (compVExp lv e (k + 2)).1)) ++ z by simp]
+      rw [show ∀ (c : VInstr) (z : List VInstr), (compVExp W lv a k).1 ++ ((compVExp W lv b (k + 1)).1 ++ c ::
+          ((compVExp W lv t (above W k)).1 ++ ((compVExp W lv e (above W k + 1)).1 ++ z))) =
+          (((compVExp W lv a k).1 ++ (compVExp W lv b (k + 1)).1 ++ [c]) ++
+            ((compVExp W lv t (above W k)).1 ++ (compVExp W lv e (above W k + 1)).1)) ++ z by simp]
       refine VGood.last ?_ (fun _ _ _ => trivial) ?_
       · intro i hi
         rcases List.mem_append.1 hi with hi | hi
@@ -376,8 +443,12 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
     simp only [vexpSup, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨⟨rfl, h1⟩, h2⟩, h3⟩ := h
     have hn := shape_lanes (vexpSup_shape a h1)
-    have hpos : 0 < m := by omega
-    have h8 : 8 ∣ 128 / m := by rcases hn with rfl | rfl <;> decide
+    have hpos : 0 < m := by
+      refine Nat.pos_of_ne_zero fun e => ?_
+      have := lane_bits hn
+      rw [e, Nat.div_zero] at this
+      omega
+    have h8 : 8 ∣ W / m := by rcases lane_bits hn with h | h <;> rw [h] <;> decide
     have ga := compVExp_spec lv env a h1 k s hr
     simp only [compVExp]
     split
@@ -425,7 +496,7 @@ theorem compVExp_spec (lv : Lv) (env : Env) : {n : Nat} → {w : IntWidth} → (
     rw [← List.append_assoc]
     refine VGood.last hp (fun _ _ _ => trivial) ?_
     simp only [VRhs.eval, ea, eb]
-    have hk : kept (128 / n) (rep (c.eval env)) (rep (v.eval env)) = _ := kept_rep hn (c.eval env) (v.eval env)
+    have hk : kept (W / n) (rep (c.eval env) : BitVec W) (rep (v.eval env)) = _ := kept_rep hn (c.eval env) (v.eval env)
     rw [hk]
     refine vec_rep hn fun i hi => ?_
     simp only [VExp.eval, pack, Vector.getElem_ofFn]
