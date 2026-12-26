@@ -1,3 +1,4 @@
+import LeanNative.Proofs.Par.ParCheck
 import LeanNative.Proofs.Passes.ScalarJoinArgsProofs
 import LeanNative.Proofs.Passes.UnboxPass
 import LeanNative.Proofs.Passes.CopyForwardProofs
@@ -247,7 +248,7 @@ theorem model'_norm (m : Module) : ExtNorm (progOf model' m) := by
   · exact absurd hc id
 
 theorem model'_setter : ScalarSetter.SetterSpec model' := by
-  intro s fn h tag pre post old off v Q hf _ _ hc
+  intro s fn h tag os pre post old off v Q hf _ _ hc
   cases s <;> cases hf <;> exact False.elim hc
 
 /-- The pipeline premises hold together on an input that reaches the guarded loop. -/
@@ -302,16 +303,24 @@ def joinModule : Module :=
           .letLit 11 (.scalar .i32) (.word .i32 0) <|
           .call 12 .unit "lean_native_rt_ctor_set_uint64" [8,11,1] (.jmp 1 [8])] none }] }
 
+theorem oneBody {bs : List Code} {c : Code}
+    (h : (match bs with | [b] => b.exactEq c | _ => false) = true) : bs = [c] := by
+  split at h
+  · rw [Code.exactEq_sound _ _ h]
+  · contradiction
+
 theorem join_firing :
     ModRefines ScalarSetter.model UnboxSim.unboxAdm joinModule (optimizeModule joinModule).1 ∧
     (optimizeModule joinModule).1.decls.map (·.body) =
-      [.jp 1 [{ id := 19, ty := .scalar .i64 }, { id := 20, ty := .scalar .i32 }] (.ret 20) <|
-        .cases 0 [.litAlt (.word .i8 0) (.jmp 1 [1,2]),
+      [.jp 1 [{ id := 4, ty := .scalar .i32 }] (.ret 4) <|
+        .cases 0 [.litAlt (.word .i8 0) (.jmp 1 [2]),
           .litAlt (.word .i8 1) <| .letLit 6 (.scalar .i64) (.word .i64 0) <|
-            .letLit 7 (.scalar .i32) (.word .i32 0) (.jmp 1 [1,2])] none] := by
+            .letLit 7 (.scalar .i32) (.word .i32 0) <| .letLit 9 (.scalar .i32) (.word .i32 8) <|
+            .letLit 10 .unit .unit <| .letLit 11 (.scalar .i32) (.word .i32 0) <|
+            .letLit 12 .unit .unit (.jmp 1 [2])] none] := by
   refine ⟨optimizeModule_refines_of_inlineId ScalarSetter.model_extRename ScalarSetter.model_extNorm
-    ScalarSetter.model_spec rfl ?_ rfl, ?_⟩
-  · decide
-  · rw [← optimizeModuleCore_eq]; rfl
+    ScalarSetter.model_spec rfl ?_ (by decide +kernel), ?_⟩
+  · decide +kernel
+  · rw [← optimizeModuleCore_eq]; exact oneBody (by decide +kernel)
 
 end LeanNative.Proofs.Passes.PipelineRefines

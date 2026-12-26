@@ -1465,6 +1465,10 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.ScalarSetter.model_extRename
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findDecl
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.slot_cons
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.slots_bytes
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.field_split
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.slots_split
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.slots_join
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.collect_sim
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.window_sim
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.branchSim
@@ -1475,18 +1479,23 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.foldScalarInit_passSound
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findApply
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.apply_refines
-  , ``LeanNative.Proofs.Passes.JoinInitProofs.isJump_eq
-  , ``LeanNative.Proofs.Passes.JoinInitProofs.step_sim
-  , ``LeanNative.Proofs.Passes.JoinInitProofs.sources_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.Agree.bind
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.Agree.args
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.Agree.one
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.linear_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.jump_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.arms_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.edge_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.edges_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.factor_sim
+  , ``LeanNative.Proofs.Passes.EnvCongr.congr
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_build
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.split_valid
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.hoist
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.uses_sink
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_sim
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_refines
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_idle
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.rounds_step
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.rounds_refine
+  , ``LeanNative.Proofs.Passes.UnboxSim.witnessed_alive
+  , ``LeanNative.Proofs.Passes.UnboxSim.heldObjField_fact
+  , ``LeanNative.Proofs.Passes.UnboxSim.heldScalarField_fact
+  , ``LeanNative.Proofs.Passes.UnboxSim.settle_uses
+  , ``LeanNative.Proofs.Passes.UnboxSim.drop_pair
+  , ``LeanNative.Proofs.Passes.UnboxSim.incStep_sound
+  , ``LeanNative.Proofs.Passes.UnboxSim.settle_sound
   , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.factor_passSound
   , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.scalarJoinArgs_passSound
   , ``LeanNative.Proofs.Passes.PipelineRefines.model'_setter
