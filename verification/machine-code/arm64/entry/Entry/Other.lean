@@ -33,7 +33,7 @@ def checkOther (p : Plan) (f g : Found) (bytes : List (BitVec 8)) : Bool :=
   | none => false
 
 theorem other_fits {f g : Found} {bytes : List (BitVec 8)} (h : checkOther filterPlan f g bytes = true) :
-    Fits filterPlan.task bytes := by
+    Meets filterPlan.task bytes := by
   unfold checkOther at h
   split at h
   case h_2 => cases h

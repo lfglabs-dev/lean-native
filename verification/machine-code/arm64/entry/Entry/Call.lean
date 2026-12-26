@@ -57,7 +57,7 @@ theorem Same.returned (h : Same s s') {ret : BitVec 64} {u : St} (hp : T.feature
   refine (hu.saved r h1 h2).trans (h.reg r fun e => ?_)
   rw [e] at h2; exact absurd h2 (by decide)
 
-theorem Fits.feature {bytes : List (BitVec 8)} (h : Fits T bytes) : T.feature < 8 := by
+theorem Meets.feature {bytes : List (BitVec 8)} (h : Meets T bytes) : T.feature < 8 := by
   obtain ⟨_, _, _, _, h⟩ := h
   simp only [accepts, Bool.and_eq_true, decide_eq_true_eq] at h
   exact h.1.1.1
@@ -100,7 +100,7 @@ every call from there, the CPU, with or without SVE, comes back after finitely m
 branch in the object is a `bl`, to the caller's caller if it is a `b`. If the guard holds, the status is 1 and the result
 is that of the task; if not, the status is 0 and memory is as it was. -/
 theorem object_call_correct {T : Task} {file name code : ByteArray} {callers : List ByteArray}
-    {rep : Image.Report} (hc : Fits T (Installed.bits code))
+    {rep : Image.Report} (hc : Meets T (Installed.bits code))
     (hk : Image.check file name code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
     (hl : Image.Loaded P file rep.view b m) (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) :
     ∃ c ∈ callers, ∃ u, Image.From file name rep.view c u site ∧
@@ -116,7 +116,7 @@ theorem object_call_correct {T : Task} {file name code : ByteArray} {callers : L
 
 /-- The same without the object: some direct branch, `bl` or `b`. `object_call_correct` says which. -/
 theorem call_correct {T : Task} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : Fits T (Installed.bits code)) (hk : Image.check file name code callers = .ok rep)
+    (hc : Meets T (Installed.bits code)) (hk : Image.check file name code callers = .ok rep)
     (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
     (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) {cpu : Cpu} {xs : List Arg} {s : St}
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : Called cpu T xs s) :

@@ -76,7 +76,7 @@ theorem entry_accepted :
       (Installed.bits entryCode) = true := by
   decide +kernel
 
-theorem entry_fits : Fits (boxedTask by3) (Installed.bits entryCode) := boxed_fits entry_accepted
+theorem entry_fits : Meets (boxedTask by3) (Installed.bits entryCode) := boxed_fits entry_accepted
 
 /-- `Image.check` accepts the program: the entry is at 0x4000d0, and the one call at 0x4000bc goes there. -/
 theorem program_accepted : Image.check program entryName entryCode [callerObject] = .ok report := by

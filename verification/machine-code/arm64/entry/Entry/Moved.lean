@@ -134,7 +134,7 @@ theorem Mapped.drop {m : Mem} {p : BitVec 64} {bytes : List (BitVec 8)} (h : Map
 
 /-- **Correctness with the additions in front.** -/
 theorem moved_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) → Bool} {bytes : List (BitVec 8)}
-    (hr : ∀ b, rest b = true → Fits T b) (h : checkMoved ms rest bytes = true) {cpu : Cpu} {xs : List Arg} (prog : CpuProgram)
+    (hr : ∀ b, rest b = true → Meets T b) (h : checkMoved ms rest bytes = true) {cpu : Cpu} {xs : List Arg} (prog : CpuProgram)
     {s : St} (hs : Called cpu T xs (moved ms s)) (h4 : s.pc.toNat % 4 = 0) (hm : Mapped s.mem s.pc bytes) :
     Reaches cpu prog (Returned T xs (moved ms s) (s.regs.regs 30#5)) s := by
   simp only [checkMoved, Bool.and_eq_true] at h
@@ -151,7 +151,7 @@ theorem moved_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) → Bool} 
   rwa [moved_other (by decide) ms s h8] at this
 
 /-- **From the file to the result**, as `object_call_correct`, for code with additions in front of an entry. -/
-theorem moved_object_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : ∀ b, rest b = true → Fits T b)
+theorem moved_object_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : ∀ b, rest b = true → Meets T b)
     {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
     (hc : checkMoved ms rest (Installed.bits code) = true) (hk : Image.check file name code callers = .ok rep)
     (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
@@ -172,7 +172,7 @@ theorem moved_object_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) →
   rw [h30] at hu
   exact same'.returned hf hu
 
-theorem moved_call_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : ∀ b, rest b = true → Fits T b)
+theorem moved_call_correct {T : Task} {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : ∀ b, rest b = true → Meets T b)
     {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
     (hc : checkMoved ms rest (Installed.bits code) = true) (hk : Image.check file name code callers = .ok rep)
     (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)

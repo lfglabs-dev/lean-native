@@ -204,7 +204,7 @@ kernels in it (`check_fits` gives this for those of the lowering). The file is l
 call sites with an array as `ArrayCall` says. Then every execution returns to the caller, keeps the registers, the stack
 pointer and the memory of the caller as `Returned` says, and has the result of `multiplesOf3`, or status 0. -/
 theorem multiplesOf3_correct {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : Fits filterPlan.task (Installed.bits code)) (hk : Image.check file name code callers = .ok rep)
+    (hc : Meets filterPlan.task (Installed.bits code)) (hk : Image.check file name code callers = .ok rep)
     (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
     (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) {cpu : Cpu} {xs : Array UInt32} {s : St}
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : ArrayCall cpu xs s) :

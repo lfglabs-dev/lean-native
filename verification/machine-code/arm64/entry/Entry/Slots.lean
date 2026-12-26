@@ -106,7 +106,7 @@ def slotPlan (name : String) (p : Pred) : Plan where
 
 /-- **Accepted bytes fit the task.** -/
 theorem slot_fits {f g : Found} {bytes : List (BitVec 8)} (h : check (slotPlan name p) f g bytes = true) :
-    Fits (slotTask p) bytes := by
+    Meets (slotTask p) bytes := by
   unfold check at h
   split at h
   case h_2 => cases h

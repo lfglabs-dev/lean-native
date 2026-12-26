@@ -126,7 +126,7 @@ def boxedPlan (name : String) (p : Pred) : Plan where
 
 /-- **Accepted bytes fit the task.** -/
 theorem boxed_fits {f g : Found} {bytes : List (BitVec 8)} (h : check (boxedPlan name p) f g bytes = true) :
-    Fits (boxedTask p) bytes := by
+    Meets (boxedTask p) bytes := by
   unfold check at h
   split at h
   case h_2 => cases h
@@ -230,7 +230,7 @@ theorem boxed_answer {cpu : Cpu} {xs : Array UInt32} {s u : St} {ret : BitVec 64
 /-- **From the final file to the user's function**, as `multiplesOf3_correct`, for every test `p` whose inverses are right,
 and with the result as the elements of a Lean array. -/
 theorem boxed_correct {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report} (hp : p.good = true)
-    (hc : Fits (boxedTask p) (Installed.bits code)) (hk : Image.check file name code callers = .ok rep)
+    (hc : Meets (boxedTask p) (Installed.bits code)) (hk : Image.check file name code callers = .ok rep)
     (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
     (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) {cpu : Cpu} {xs : Array UInt32} {s : St}
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : BoxedCall cpu xs s) :

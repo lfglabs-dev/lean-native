@@ -181,7 +181,7 @@ theorem bodies_kernel {r : Rule} {f g : Found} {b : Arm} {sv : Option Arm} (h : 
 
 /-- **Accepted bytes fit the task.** -/
 theorem check_fits {r : Rule} {f g : Found} {bytes : List (BitVec 8)} (h : check r.toPlan f g bytes = true) :
-    Fits r.toPlan.task bytes := by
+    Meets r.toPlan.task bytes := by
   unfold check at h
   split at h
   case h_2 => cases h

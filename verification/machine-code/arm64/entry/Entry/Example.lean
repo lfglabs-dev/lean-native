@@ -101,7 +101,7 @@ def report : Image.Report where
 theorem entry_accepted : check filterPlan (search filterPlan.base) (search filterSve) (Installed.bits entryCode) = true := by
   decide +kernel
 
-theorem entry_fits : Fits filterPlan.task (Installed.bits entryCode) := check_fits (r := filterRule) entry_accepted
+theorem entry_fits : Meets filterPlan.task (Installed.bits entryCode) := check_fits (r := filterRule) entry_accepted
 
 deriving instance DecidableEq for Image.View, Image.Report
 

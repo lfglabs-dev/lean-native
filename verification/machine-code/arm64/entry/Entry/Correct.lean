@@ -13,7 +13,7 @@ open Arm64 AsmCore Feas ArmLower LeanNative.Loop.Mach LeanNative.Backend.TargetI
 open LeanNative.Loop hiding St
 
 /-- **Bytes that fit a task:** the code of `Task.whole` around some kernels that keep their contract. -/
-def Fits (T : Task) (bytes : List (BitVec 8)) : Prop :=
+def Meets (T : Task) (bytes : List (BitVec 8)) : Prop :=
   ∃ base sve, Kernel T base ∧ (∀ is, sve = some is → Kernel T is) ∧ accepts T base sve bytes = true
 
 /-! ## Caller and result -/
@@ -174,7 +174,7 @@ theorem ends_refuse {t : MSt 128 Nat} : Ends rd wr cpu prog done refuse t fun t'
 /-- **Correctness of an entry, whatever its kernels are.** If `bytes` fit the task, then from every call, on a CPU with or
 without SVE, every execution of the model returns to the caller. If the guard holds for the arguments, the status is 1 and
 the result is that of the task; if not, the status is 0 and no byte has changed. -/
-theorem fits_correct {T : Task} {bytes : List (BitVec 8)} (h : Fits T bytes) {cpu : Cpu} {xs : List Arg} (prog : CpuProgram)
+theorem fits_correct {T : Task} {bytes : List (BitVec 8)} (h : Meets T bytes) {cpu : Cpu} {xs : List Arg} (prog : CpuProgram)
     {s : St} (hs : Called cpu T xs s) (h4 : s.pc.toNat % 4 = 0) (hm : Mapped s.mem s.pc bytes) :
     Reaches cpu prog (Returned T xs s (s.regs.regs 30#5)) s := by
   obtain ⟨b, sv, kb, ks, h⟩ := h
