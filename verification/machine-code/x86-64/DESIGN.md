@@ -79,3 +79,4 @@ Added: inputs below 2^47 (user half).
 ## From the linked file
 `installed/` joins this with the checker of the linked file (`../image`): from an accepted file, the loader's memory and RIP at a reported `call` or `jmp` to
 `K.denote`. What stays assumed about the operating system is in `installed/RESULT.md`.
+`entry/` puts the check of the arguments and the choice between two versions in front of the kernels, and goes on to a Lean function: `entry/RESULT.md`.
