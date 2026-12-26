@@ -267,6 +267,35 @@ run_cmd do
 #guard (LeanNative.Driver.Par.cacheTag 4 != LeanNative.Driver.Par.cacheTag 8) && LeanNative.Driver.Par.cacheTag 4 != ""
 #guard LeanNative.Driver.Par.minItems 4 == 131072 && LeanNative.Driver.Par.minItems 5 == 1048576
 
+/-! ## How the readers see `>`, `≥` and `max`
+
+These pin what Lean's library makes of them. A change there would leave such a loop sequential, with no other sign. -/
+
+def pinGt (a b : UInt64) : UInt64 := if a > b then 1 else 2
+def pinGe (a b : UInt64) : UInt64 := if a ≥ b then 1 else 2
+def pinMax (a b : UInt64) : UInt64 := max a b
+def pinMaxLoop (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => max acc i.toUInt64) 0
+def pinGtLoop (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if i.toUInt64 > acc then i.toUInt64 else acc) 0
+def pinGeLoop (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if i.toUInt64 ≥ acc then i.toUInt64 else acc) 0
+
+open Lean Meta in
+run_meta do
+  let body {α} (f : Name) (k : Expr → Expr → Expr → MetaM α) : MetaM α := do
+    lambdaBoundedTelescope (← getConstInfo f).value! 2 fun xs e => k xs[0]! xs[1]! e
+  for (f, want, swapped) in [(``pinGt, Cnd.lt, true), (``pinGe, Cnd.le, true)] do
+    body f fun a b e => do
+      let some (c, x, y) ← readCnd (e.getArg! 1) | throwError "{f}: the condition is not read: {e}"
+      unless c == want && x == (if swapped then b else a) && y == (if swapped then a else b) do
+        throwError "{f}: read as another comparison: {e}"
+  -- `max a b` unfolds to `if a ≤ b then b else a`
+  body ``pinMax fun a b e => do
+    let u ← (readU { n := a, i := a, acc := b } e).run' readLimit
+    unless u == some (.ite .le .n .acc .acc .n) do throwError "max is no longer `if a ≤ b then b else a`: {e}"
+  for f in [``pinMaxLoop, ``pinGtLoop, ``pinGeLoop] do
+    match ← sumTerm? (← getConstInfo f).value! with
+    | .ok (_, .sum _ .max) => pure ()
+    | _ => throwError "{f}: not read as a reduction with max"
+
 #guard LeanNative.Driver.escJson "a\"\\\n\t\r\x00\x1f é" == "a\\\"\\\\\\n\\u0009\\u000d\\u0000\\u001f é"
 
 open LeanNative.Driver.Par (objectsOk)
