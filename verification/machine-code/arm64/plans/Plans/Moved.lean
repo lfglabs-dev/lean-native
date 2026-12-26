@@ -31,7 +31,8 @@ def checkMoved (ms : Moves) (rest : List (BitVec 8) → Bool) (bytes : List (Bit
     | some ws => ws.map decode == (adds ms).map some && (adds ms).mapM encode == some ws
     | none => false
 
-/-- One accepted string of bytes, if `rest` accepts only one. -/
+/-- One accepted string of bytes, if `rest` accepts only one. For `rest = check p f k` that is so for one plan `p` and one choice of registers
+`f` and `k` (`check_unique`); another choice may have other bytes, which are right too. -/
 theorem checkMoved_unique {ms : Moves} {rest : List (BitVec 8) → Bool} (hr : ∀ a b, rest a = true → rest b = true → a = b)
     {b1 b2 : List (BitVec 8)} (h1 : checkMoved ms rest b1 = true) (h2 : checkMoved ms rest b2 = true) : b1 = b2 := by
   simp only [checkMoved, Bool.and_eq_true] at h1 h2
