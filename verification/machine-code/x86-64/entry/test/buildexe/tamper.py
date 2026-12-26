@@ -1,4 +1,4 @@
-"""tamper.py NATIVE HELPER [WORKERS]: changes the image in a program that `build-exe` made, one byte at a time, and asks the checker.
+"""tamper.py NATIVE HELPER [WORKERS]: with the flags for `build-exe` in FLAGS, changes the image in a program that `build-exe` made, one byte at a time, and asks the checker.
 
 1. The receipt: name, address, size, SHA-256, calls and the SHA-256 of the file are compared with the file, read here with `struct`.
 2. Every byte of the image and of the feature word's code, each with one bit flipped and with one random other value: all must be
@@ -10,6 +10,7 @@ import concurrent.futures, hashlib, json, os, random, shutil, struct, subprocess
 here = os.path.dirname(os.path.abspath(__file__))
 native, helper = map(os.path.abspath, sys.argv[1:3])
 workers = int(sys.argv[3]) if len(sys.argv) > 3 else 12
+flags = os.environ.get('FLAGS', '').split()
 
 HELPER = '''#!/usr/bin/python3 -I
 """Stands for x86-entry: keeps what `check` gets, and changes the byte that {tmp}/change names."""
@@ -28,7 +29,7 @@ sys.exit(subprocess.run(['{helper}', *sys.argv[1:]]).returncode)
 
 
 def build(tmp, out):
-    return subprocess.run([native, 'build-exe', '--backend=hybrid', '--x86-entry', tmp + '/helper', os.path.join(here, 'Thirds.lean'),
+    return subprocess.run([native, 'build-exe', '--backend=hybrid', *flags, '--x86-entry', tmp + '/helper', os.path.join(here, 'Thirds.lean'),
                            '-o', out, '--backend-receipt', tmp + '/receipt'], capture_output=True, text=True)
 
 

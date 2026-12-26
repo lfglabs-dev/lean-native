@@ -200,12 +200,10 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
   finally IO.FS.removeDirAll dir
 
 /-- Why no function of this build can get an image, whatever the program is. -/
-def buildRefusal (arch : TargetArch) (ltoMode : String) (fromOlean : Bool) : Option String :=
+def buildRefusal (arch : TargetArch) (fromOlean : Bool) : Option String :=
   if arch != .x86_64 || !System.Platform.target.startsWith "x86_64-" || !System.Platform.target.endsWith "-linux-gnu" then
     some "not x86-64 Linux"
   else if fromOlean then some "--from-olean"
-  -- the checker reads the caller's machine code
-  else if ltoMode != "off" then some s!"--lto {ltoMode}"
   else none
 
 /-- The field `image` of a receipt. -/

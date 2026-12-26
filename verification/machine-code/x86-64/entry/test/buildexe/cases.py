@@ -1,7 +1,8 @@
 """Programs for `lean-native build-exe`: which functions get the image, with which reason the others do not, and that every program
-prints what the interpreter of Lean prints: cases.py NATIVE LEAN [NAME...]"""
+prints what the interpreter of Lean prints: cases.py NATIVE LEAN [NAME...]. FLAGS holds more flags for `build-exe`."""
 import json, os, subprocess, sys, tempfile
 
+FLAGS = os.environ.get('FLAGS', '').split()
 MAIN = '''
 def main : IO Unit := do
   for n in [0, 1, 15, 16, 17, 1003] do
@@ -100,7 +101,10 @@ def run(native, lean, name, tmp):
     if plain.returncode != 0:
         return f'the source is wrong: {plain.stdout}{plain.stderr}'
     flags = ['--enable-dataflow', '--dataflow-workers=4'] if name.startswith('workers') else []
-    built = subprocess.run([native, 'build-exe', '--backend=hybrid', *flags, path, '-o', exe], capture_output=True, text=True)
+    built = subprocess.run([native, 'build-exe', '--backend=hybrid', *FLAGS, *flags, path, '-o', exe], capture_output=True, text=True)
+    if name.startswith('workers') and '--lto=thin' in FLAGS:  # a rule of the driver, with or without an image
+        print(f'{name}: not built, --dataflow-workers requires --lto=off', flush=True)
+        return None if built.returncode != 0 and 'requires --lto=off' in built.stderr else 'built with --lto=thin'
     if built.returncode != 0:
         return f'not built: {built.stdout}{built.stderr}'
     image = json.loads(built.stdout.strip().splitlines()[-1])['image']

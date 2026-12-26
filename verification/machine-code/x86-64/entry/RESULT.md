@@ -56,6 +56,7 @@ function `f : Array UInt32 → Array UInt32` is equal to `multiplesOf3` by a the
 equation to `multiplesOf3_correct`. The build stops if `check` refuses the linked file. Any other function keeps its ordinary code.
 Not proved: the wrapper (`Entry/Wrapper.lean`, compiled by clang), the runtime's allocation, and that the CPUID code (`Entry/CpuWord.lean`) follows `wordOf`.
 Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`.
+`refuse.sh` runs without and with `--lto=thin --enable-dataflow`; `tamper.py`, `behaviour.py` and `cases.py` take such flags from FLAGS.
 
 ## Later to be shared with `arm64/entry`
 Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.

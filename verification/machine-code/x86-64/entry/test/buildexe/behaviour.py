@@ -9,6 +9,7 @@ sys.path.insert(0, here)
 import word
 
 native = os.path.abspath(sys.argv[1])
+flags = os.environ.get('FLAGS', '').split()  # for `build-exe` with the image
 count = int(sys.argv[3]) if len(sys.argv) > 3 else 60
 SIZES = [0, 1, 15, 16, 17, 1003, 1000003]
 LEAKY = r'''#!/usr/bin/python3 -I
@@ -64,7 +65,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         mine, stock = tmp + '/mine', tmp + '/stock'
         src = os.path.join(here, 'Behave.lean')
-        assert b'"path":"image"' in run([native, 'build-exe', '--backend=hybrid', src, '-o', mine]).stdout
+        assert b'"path":"image"' in run([native, 'build-exe', '--backend=hybrid', *flags, src, '-o', mine]).stdout
         assert b'"path":"image"' not in run([native, 'build-exe', '--backend=lake-llvm', src, '-o', stock]).stdout
         exe = word.tool(tmp)
         cases = [(m, n, 1, p) for m, n, p in itertools.product(('own', 'shared', 'alone', 'tasks'), SIZES, range(4))
@@ -114,7 +115,7 @@ def main():
             f.write(LEAKY % os.path.abspath(sys.argv[2]))
         os.chmod(tmp + '/leaky', 0o755)
         leaky = tmp + '/leaks'
-        assert b'"path":"image"' in run([native, 'build-exe', '--backend=hybrid', '--x86-entry', tmp + '/leaky', src, '-o', leaky]).stdout
+        assert b'"path":"image"' in run([native, 'build-exe', '--backend=hybrid', *flags, '--x86-entry', tmp + '/leaky', src, '-o', leaky]).stdout
         print('peak memory in KiB for few and many calls: stock, image; what a leak of one array for each call would add')
         for mode, n, few, many in (('again', 100003, 20, 2000), ('fresh', 100003, 20, 2000), ('again', 17, 1000, 2000000),
                                    ('fresh', 17, 1000, 2000000), ('fresh', 0, 1000, 2000000)):

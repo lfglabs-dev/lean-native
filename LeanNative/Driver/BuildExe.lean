@@ -1120,7 +1120,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       let (ll, imageObj) := (workDir / "callers.ll", workDir / "image.o")
       IO.FS.writeFile ll image.callers
       IO.FS.writeBinFile imageObj image.object
-      let rtObjs ← compileWithRuntime clangBin optFlag "off" (#["-I", includeDir] ++ bundledIncFlags) workDir ll.toString callersObj
+      let rtObjs ← compileWithRuntime clangBin optFlag "off" (#["-I", includeDir] ++ bundledIncFlags) workDir ll.toString callersObj  -- never bitcode: `check` reads it
       linkInputs := linkInputs ++ #[callersObj, imageObj.toString] ++ rtObjs.filter (!linkInputs.contains ·)
       -- no other segment may map the pages of the image
       linkFlags := #["-Wl,-z,separate-loadable-segments"]

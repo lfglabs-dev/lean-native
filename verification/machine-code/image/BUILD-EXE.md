@@ -21,7 +21,8 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    must not be stripped before the check (afterwards the bytes may be compared again without symbols, not yet written).
    The linker needs `-z separate-loadable-segments`, so that no other segment maps the kernel's page of the file.
    `--emit-relocs` and `-fno-plt` on x86-64 are refused. The kernel symbol needs a fresh name (`unusedSym` exists).
-   *x86-64:* with `--lto` the build is the ordinary one. The kernel's name is fixed; a program that has this name itself gets the ordinary build.
+   *x86-64:* `--lto=thin` works: the wrappers are a module of their own, compiled without `-flto` to an ELF object, which the linker places
+   beside the bitcode; `check` reads this object and the linked file. The kernel's name is fixed; a program that has this name itself gets the ordinary build.
    The function must be made external before LLVM text is printed: otherwise the driver's inliner copies its old body into the callers.
 3. **Wrapper and calling convention.** `Before` speaks about x0 to x7 at the first instruction; `BorrowedView.guard_sound`
    speaks about the arguments of an LLVM call. Between them stands clang, for the wrapper only. It is trusted, or the wrapper
