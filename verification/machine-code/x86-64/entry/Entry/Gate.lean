@@ -1,17 +1,18 @@
 import Lean
 import Entry.Slots
 import Entry.Spec
+import LeanNative.Driver.ReplaceGate
 
 /-!
 # Which functions of a program get an entry
 
-`build-exe` hands over the module of the program as an `.olean` file and the names of functions on `Array UInt32`. A function `f`
-is accepted if the kernel accepts a theorem `f = Entry.multiplesOf3`, or the same for another function that has a plan. Names are not
-looked at. How the proof is found does not matter: the search may fail, but it cannot make the kernel accept anything.
+`build-exe` hands over the module of the program as an `.olean` file and the names of functions on `Array UInt32`. This file looks for
+a proof that such a function `f` is `Entry.multiplesOf3`, or another function that has a plan, and writes it as the module `EntryProof`,
+an `.olean` file. Names are not looked at. Nothing here decides: `Accept.lean` gives the file to the replacement gate of the root
+package in another process.
 
-The definitions of the program are read from the file as data and given to the kernel again, on top of the toolchain's modules and
-`Entry.Spec`. Nothing of the program is run here, and no theorem of the program is believed. The initializers that run are those of the
-toolchain's modules that the program imports.
+The search runs tactics, with the initializers of the toolchain's modules that the program imports. The definitions of the program are
+read from the file as data and given to the kernel again; nothing of the program is run.
 -/
 
 namespace Entry.Gate
@@ -25,13 +26,17 @@ structure Known where
 
 def known : List Known := [{ spec := ``Entry.multiplesOf3, plan := filterPlan }]
 
-/-- The function of the program and its proof. -/
-structure Accepted where
-  plan : Plan
-  statement : String
-  axioms : List Name
+/-- A function of the program, the module that proves `f = spec`, and that theorem. -/
+structure Found where
+  fn : String
+  spec : String
+  file : String
+  sha256 : String
+  thm : String
+  deriving ToJson, FromJson
 
-def allowed : List Name := [``propext, ``Classical.choice, ``Quot.sound]
+def proofModule : Name := `EntryProof
+def theoremName : Name := `EntryProof.equation
 
 /-- Adds the definition or theorem `n` of `source` and, before it, those that it uses. The kernel checks each. A name that `start` has
 too is refused: it would be read as the other function. -/
@@ -91,43 +96,55 @@ def equation? (own : Name → Bool) (f : Name) (k : Known) : MetaM (Except Strin
       mkLambdaFVars #[p] (← mkAppM ``Array.filter #[p, xs, mkNatLit 0, ← mkAppM ``Array.size #[xs]])
     return .ok (statement, ← mkFunExt (← mkLambdaFVars #[xs] (← mkCongrArg filter test)))
 
-/-- Decides about one function. An error is the reason for the receipt. -/
-def accept (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String Accepted) := do
+/-- Looks for a function with a plan that `f` equals, and writes the proof in `dir`, on top of `fresh`: the program and `Entry.Spec`
+as they were compiled. An error is the reason for the receipt. -/
+def find (program : NameMap ConstantInfo) (fresh : Environment) (dir : System.FilePath) (f : Name) :
+    CoreM (Except String Found) := do
   let start ← getEnv
   try
     addAgain program.find? start f
-    let before ← getEnv
     let mut why := "no entry"
     for k in known do
       match ← (equation? (fun n => program.contains n && !start.contains n) f k).run' with
       | .error e => why := e
       | .ok (statement, proof) =>
-        -- the lemmas that the search has made are checked again too
+        -- the lemmas that the search has made
         let made ← getEnv
-        setEnv before
+        setEnv fresh
         for u in proof.getUsedConstants do
-          addAgain (fun n => if before.contains n then none else made.find? n) before u
-        let name := `Entry.Gate.equation
-        addAgain.add (.thmDecl { name, levelParams := [], type := statement, value := proof })
-        let axioms ← collectAxioms name
-        unless axioms.all (allowed.contains ·) do return .error s!"the proof uses {axioms.toList}"
-        return .ok { plan := k.plan, statement := s!"{f} = {k.spec}", axioms := axioms.toList }
+          addAgain (fun n => if fresh.contains n then none else made.find? n) fresh u
+        addAgain.add (.thmDecl { name := theoremName, levelParams := [], type := statement, value := proof })
+        IO.FS.createDirAll dir
+        let file := dir / "EntryProof.olean"
+        writeModule ((← getEnv).setMainModule proofModule) file
+        let some sha256 := (← LeanNative.Replace.Gate.digests #[file])[0]? | throwError "no digest"
+        return .ok { fn := toString f, spec := toString k.spec, file := file.toString, sha256, thm := toString theoremName }
     return .error why
   catch e => return .error (← e.toMessageData.toString)
   finally setEnv start
 
-/-- Decides about functions of the module in the file `main`. `sysroot` is the toolchain, `spec` the compiled `Entry.Spec`. -/
-unsafe def acceptAll (sysroot spec main : System.FilePath) (fs : List Name) : IO (List (Except String Accepted)) := do
+/-- Looks at functions of the module in the file `main`. `sysroot` is the toolchain, `spec` the compiled `Entry.Spec`. The proofs go
+to directories in `dir`. -/
+unsafe def findAll (sysroot spec main dir : System.FilePath) (fs : List Name) : IO (List (Except String Found)) := do
   searchPathRef.set [sysroot / "lib" / "lean"]
   let (module, _) ← readModuleData main
   let program : NameMap ConstantInfo := module.constants.foldl (fun m c => m.insert c.name c) {}
-  let arts : NameMap ImportArtifacts := NameMap.insert {} `Entry.Spec (.ofArrays #[#[spec]])
+  let arts : NameMap ImportArtifacts := ({} : NameMap ImportArtifacts).insert `Entry.Spec (.ofArrays #[#[spec]])
   for i in module.imports do
     unless ← (sysroot / "lib" / "lean" / (System.mkFilePath (i.module.components.map toString))).addExtension "olean" |>.pathExists do
       throw (.userError s!"{i.module} is not a module of the toolchain")
+  -- fails when the program has a name of `Entry.Spec`
+  let both ← (importModules (arts := arts.insert `Main (.ofArrays #[#[main]])) (loadExts := false)
+    #[{ module := `Main }, { module := `Entry.Spec }] {}).toBaseIO
+  let fresh ← match both with
+    | .ok env => pure env
+    | .error e => return fs.map fun _ => .error (toString e)
   enableInitializersExecution
   let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Entry.Spec }) {}
-  let (answers, _) ← (fs.mapM (accept program)).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
+  let ctx : Core.Context := { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} }
+  let search : CoreM (List (Except String Found)) :=
+    fs.zipIdx.mapM fun ((f, i) : Name × Nat) => find program fresh (dir / s!"proof{i}") f
+  let (answers, _) ← search.toIO ctx { env }
   return answers
 
 end Entry.Gate

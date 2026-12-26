@@ -1,51 +1,151 @@
-"""`x86-entry offer` alone, on modules that `build-exe` would not hand over: gate.py HELPER LEAN SYSROOT"""
-import json, os, subprocess, sys, tempfile
+"""`x86-entry offer` and `accept` alone: gate.py HELPER LEAN SYSROOT LIB, where LIB has the compiled root package.
+
+1. Programs that `build-exe` would not hand over. 2. Proof modules that `offer` would not write: `accept` has to refuse them."""
+import hashlib, json, os, shutil, subprocess, sys, tempfile
 
 F = 'def f (xs : Array UInt32) : Array UInt32 := xs.filter '
+PLAIN = F + '(fun x => x % 3 == 0)'
 IMAGE = 'image'
-CASES = {
-    'plain': (F + '(fun x => x % 3 == 0)', IMAGE),
+SKIP = ('open Lean Elab Tactic\nset_option debug.skipKernelTC true in\ntheorem %s := by\n'
+        '  run_tac do (← getMainGoal).assign (mkConst ``True.intro)\n')
+# writes a proof module with the same imports as a real one; the kernel has not seen the theorem
+FORGE = '''import Lean
+open Lean
+def main (args : List String) : IO Unit := do
+  let [sysroot, dir, specs, lemma] := args | throw (.userError "args")
+  searchPathRef.set [sysroot ++ "/lib/lean", dir, specs]
+  let env ← importModules #[`Main, `Entry.Spec] {}
+  let type := mkApp3 (mkConst ``Eq [1]) (← IO.ofExcept (env.find? `f |>.map (·.type) |>.getDM (.error "f"))) (mkConst `f) (mkConst `Entry.multiplesOf3)
+  let add (env : Environment) (name : Name) (value : Expr) : IO Environment :=
+    match env.addDeclCore 0 1000 (.thmDecl { name, levelParams := [], type, value }) none (doCheck := false) with
+    | .ok env => return env
+    | .error _ => throw (.userError "not added")
+  let env ← if lemma == "" then add env `EntryProof.equation (mkConst ``True.intro) else do
+    add (← add env `a (mkConst ``True.intro)) `EntryProof.equation (mkConst `a)
+  writeModule (env.setMainModule `EntryProof) (dir ++ "/EntryProof.olean")
+'''
+# name: (program, start of the reason of the refusal)
+PROGRAMS = {
+    'plain': (PLAIN, IMAGE),
     'false_axiom': ('axiom a : (3 : UInt32) = 5\ndef good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n' + F + 'good',
                     'a is not a definition'),
-    'false_theorem': ('import Lean\nopen Lean Elab Tactic\nset_option debug.skipKernelTC true in\ntheorem a : (3 : UInt32) = 5 := by\n'
-                      '  run_tac do (← getMainGoal).assign (mkConst ``True.intro)\n'
+    'false_theorem': ('import Lean\n' + SKIP % 'a : (3 : UInt32) = 5' +
                       'def good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n' + F + 'good',
                       '(kernel) declaration type mismatch'),
-    'unsafe': ('unsafe ' + F + '(fun x => x % 3 == 0)', 'f is unsafe or partial'),
+    'unsafe': ('unsafe ' + PLAIN, 'f is unsafe or partial'),
     'spec_name': ('def Entry.multiplesOf3 (xs : Array UInt32) : Array UInt32 := xs\ndef f := Entry.multiplesOf3',
-                  'Entry.multiplesOf3 has the name of another function'),
+                  'import Entry.Spec failed, environment already contains \'Entry.multiplesOf3\' from Main'),
     'opaque': ('opaque f : Array UInt32 → Array UInt32', 'f is not a definition'),
     'other_type': ('def f (xs : Array UInt64) : Array UInt64 := xs.filter (fun x => x % 3 == 0)', None),
     'absent': ('def g := 0', 'f is not in the program'),
+    'import_lean': ('import Lean\n' + PLAIN, 'gate: '),
+}
+E = 'theorem EntryProof.equation : f = Entry.multiplesOf3 := '
+MOD5 = F + '(fun x => x % 5 == 0)'
+# name: (program, proof module after its imports, start of the reason); the statement of `EntryProof.equation` is false for MOD5
+PROOFS = {
+    'good': (PLAIN, E + 'rfl', IMAGE),
+    'sorry': (MOD5, E + 'sorry', 'gate: '),
+    'axiom': (MOD5, 'axiom a : f = Entry.multiplesOf3\n' + E + 'a', 'gate: '),
+    'native': (PLAIN, 'theorem t : (3 : Nat) = 3 := by native_decide\n' + E + 'have := t; rfl', 'gate: '),
+    'no_kernel': (MOD5, SKIP % 'EntryProof.equation : f = Entry.multiplesOf3', 'gate: '),
+    'no_kernel_lemma': (MOD5, SKIP % 'a : f = Entry.multiplesOf3' + E + 'a', 'gate: '),
+    'forged': (MOD5, None, 'gate: '),
+    'forged_lemma': (MOD5, None, 'gate: '),
+    'other_statement': (MOD5, 'theorem EntryProof.equation : f = f := rfl', 'gate: '),
+    'other_function': (MOD5, 'def g := Entry.multiplesOf3\ntheorem EntryProof.equation : g = Entry.multiplesOf3 := rfl', 'gate: '),
+    'hypothesis': (MOD5, 'theorem EntryProof.equation (h : f = Entry.multiplesOf3) : f = Entry.multiplesOf3 := h', 'gate: '),
+    'definition': (PLAIN, 'def EntryProof.equation : f = Entry.multiplesOf3 := rfl', None),
+    'other_name': (PLAIN, 'theorem EntryProof.other : f = Entry.multiplesOf3 := rfl', 'gate: '),
+    'proof_digest': (PLAIN, E + 'rfl', 'gate: '),
+    'main_digest': (PLAIN, E + 'rfl', 'gate: '),
+    'spec_changed': (MOD5, E + 'rfl', 'gate: '),
+    'other_side': (PLAIN, 'theorem EntryProof.equation : f = fun xs => xs.filter (fun x => x % 3 == 0) := rfl',
+                   'the theorem is not about Entry.multiplesOf3'),
+    'no_plan': (PLAIN, E + 'rfl', 'Entry.other has no plan'),
 }
 
 
+def sha256(path):
+    return hashlib.sha256(open(path, 'rb').read()).hexdigest()
+
+
+def compile_(lean, tmp, name, source, path):
+    with open(f'{tmp}/{name}.lean', 'w') as f:
+        f.write(source + '\n')
+    p = subprocess.run([lean, '-o', f'{tmp}/{name}.olean', f'{name}.lean'], cwd=tmp, capture_output=True, text=True,
+                       env={**os.environ, 'LEAN_PATH': path})
+    if p.returncode:
+        sys.exit(f'NOT passed: the source of {name} is wrong: {p.stdout}{p.stderr}')
+
+
+def forge(lean, sysroot, tmp, specs, lemma):
+    with open(f'{tmp}/Forge.lean', 'w') as f:
+        f.write(FORGE)
+    p = subprocess.run([lean, '--run', f'{tmp}/Forge.lean', sysroot, tmp, specs, lemma], capture_output=True, text=True)
+    if p.returncode:
+        sys.exit(f'NOT passed: Forge.lean: {p.stdout}{p.stderr}')
+
+
+def answer(helper, tmp, command):
+    p = subprocess.run([helper, command, tmp], capture_output=True, text=True, env={**os.environ, 'LEAN_ABORT_ON_PANIC': '1'})
+    return f'exit code {p.returncode}: {p.stderr}' if p.returncode else None
+
+
+def verdict(tmp):
+    got = json.load(open(f'{tmp}/accepted.json'))
+    return IMAGE if got['functions'] else got['refused'][0]['reason']
+
+
 def main():
-    helper, lean, sysroot = sys.argv[1:]
+    helper, lean, sysroot, lib = map(os.path.abspath, sys.argv[1:])
+    package = os.path.dirname(os.path.dirname(helper))
     failed = 0
-    for name, (source, want) in CASES.items():
-        with tempfile.TemporaryDirectory() as tmp:
-            with open(f'{tmp}/Main.lean', 'w') as f:
-                f.write(source + '\n')
-            made = subprocess.run([lean, '-o', f'{tmp}/Main.olean', 'Main.lean'], cwd=tmp, capture_output=True, text=True)
-            if made.returncode:
-                print(f'FAIL {name}: the source is wrong: {made.stdout}{made.stderr}')
-                failed += 1
-                continue
-            with open(f'{tmp}/request.json', 'w') as f:
-                json.dump({'sysroot': sysroot, 'main': f'{tmp}/Main.olean',
-                           'functions': [{'decl': 'f', 'symbol': 'l_f', 'ordinary': 'l_f__ordinary', 'owned': True}]}, f)
-            out = subprocess.run([helper, 'offer', tmp], capture_output=True, text=True)
-            if out.returncode:
-                got = f'exit code {out.returncode}: {out.stderr}'
-            else:
-                offer = json.load(open(f'{tmp}/offer.json'))
-                got = IMAGE if offer['functions'] else offer['refused'][0]['reason']
+
+    def say(name, got, want):
+        nonlocal failed
         print(f'{name}: {got}')
-        if want is None and got == IMAGE or want is not None and not got.startswith(want):
+        # a crash is never what is wanted
+        if got.startswith('exit code') or (got == IMAGE if want is None else not got.startswith(want)):
             failed += 1
             print(f'FAIL {name}: expected {want}')
-    print(f'{len(CASES)} modules, {failed} failures')
+
+    def request(tmp):
+        with open(f'{tmp}/request.json', 'w') as f:
+            json.dump({'sysroot': sysroot, 'lib': lib, 'main': f'{tmp}/Main.olean', 'declared': ['l_f'],
+                       'functions': [{'decl': 'f', 'symbol': 'l_f', 'ordinary': 'l_f__ordinary', 'owned': True}]}, f)
+
+    for name, (source, want) in PROGRAMS.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            compile_(lean, tmp, 'Main', source, '')
+            request(tmp)
+            say(name, answer(helper, tmp, 'offer') or answer(helper, tmp, 'accept') or verdict(tmp), want)
+    for name, (source, proof, want) in PROOFS.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            use = helper
+            if name == 'spec_changed':
+                # the compiled `Entry.Spec` beside the program is another one, for which the equation is true
+                use = f'{tmp}/package/bin/x86-entry'
+                os.makedirs(f'{tmp}/package/bin')
+                os.makedirs(f'{tmp}/package/lib/lean/Entry')
+                shutil.copy(helper, use)
+                compile_(lean, tmp, 'Spec', 'def Entry.multiplesOf3 (xs : Array UInt32) : Array UInt32 := xs.filter (fun x => x % 5 == 0)', '')
+                shutil.move(f'{tmp}/Spec.olean', f'{tmp}/package/lib/lean/Entry/Spec.olean')
+            specs = f'{tmp}/package/lib/lean' if use != helper else f'{package}/lib/lean'
+            compile_(lean, tmp, 'Main', source, '')
+            if proof is None:
+                forge(lean, sysroot, tmp, specs, 'a' if name == 'forged_lemma' else '')
+            head = ('import Lean\n' if name.startswith('no_kernel') else '') + 'import Main\nimport Entry.Spec\n'
+            if proof is not None:
+                compile_(lean, tmp, 'EntryProof', head + proof, f'{tmp}:{specs}')
+            request(tmp)
+            digests = {n: '0' * 64 if name == n + '_digest' else sha256(f'{tmp}/{f}.olean') for n, f in (('main', 'Main'), ('proof', 'EntryProof'))}
+            with open(f'{tmp}/offer.json', 'w') as f:
+                json.dump({'mainSha256': digests['main'], 'refused': [], 'found': [
+                    {'fn': 'f', 'spec': 'Entry.other' if name == 'no_plan' else 'Entry.multiplesOf3', 'file': f'{tmp}/EntryProof.olean',
+                     'sha256': digests['proof'], 'thm': 'EntryProof.equation'}]}, f)
+            say('proof ' + name, answer(use, tmp, 'accept') or verdict(tmp), want)
+    print(f'{len(PROGRAMS)} programs, {len(PROOFS)} proofs, {failed} failures')
     sys.exit(1 if failed else 0)
 
 

@@ -1,4 +1,4 @@
-"""Stands for `x86-entry` and spoils one thing: badhelper.py REAL HOW offer DIR | check FILE PLANS OBJECT...
+"""Stands for `x86-entry` and spoils one thing: badhelper.py REAL HOW offer DIR | accept DIR | check FILE PLANS OBJECT...
 
 HOW: `linked` changes a byte of the image in the linked program before the check, `object` changes it before the link,
 `crash` ends the check with a signal, `silent` answers nothing with exit code 0."""
@@ -23,6 +23,6 @@ code = open(os.path.join(os.path.dirname(__file__), 'filter_mod3.bin'), 'rb').re
 if command == 'check' and how == 'linked':
     spoil(args[0], code)
 out = subprocess.run([real, command, *args])
-if command == 'offer' and how == 'object':
+if command == 'accept' and how == 'object':
     spoil(os.path.join(args[0], 'image.o'), code)
 sys.exit(out.returncode)

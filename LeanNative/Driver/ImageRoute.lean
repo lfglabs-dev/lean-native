@@ -1,14 +1,13 @@
 import LeanNative.Driver.Par
+import LeanNative.Driver.KernelRoute
 import LeanNative.Transform.Replace.ArrayWrapper
 
 /-! # Functions of the program that run proved x86-64 machine code
 
 The machine code, its proof and the checker are in `verification/machine-code/x86-64/entry`, which depends on this package. So they
-are reached through its program `x86-entry`: `offer` gives the object with the code, `check` looks at the linked program. Without that
-program the build is the ordinary one.
-
-`x86-entry` decides which functions get an image: only those for which the kernel accepts an equation. This module picks the
-functions it asks about, and refuses those whose compiled code may do more than the definition says.
+are reached through its program `x86-entry`: `offer` looks for equations and writes a module that proves them, `accept` runs the
+replacement gate on it and gives the object with the code, `check` looks at the linked program. Without that program the build is the
+ordinary one. This module picks the functions it asks about, and refuses those whose compiled code may do more than the definition says.
 
 The function `f` keeps its symbol, which the declaration `arrayWrapper` takes (`Transform/Replace/ArrayWrapper`); its ordinary code
 gets a new name and runs when the image cannot. -/
@@ -19,7 +18,7 @@ open Lean LeanNative.IR LeanNative.Replace
 -- also in `positionalInput?`
 abbrev helperFlag := "--x86-entry"
 
-/-- A function that may get an image; `x86-entry offer` reads this. -/
+/-- A function that may get an image; `x86-entry` reads this. -/
 structure Request where
   decl : String
   symbol : String
@@ -27,13 +26,13 @@ structure Request where
   owned : Bool
   deriving ToJson
 
-/-- What `x86-entry offer` says about the object that it wrote. -/
+/-- What `x86-entry accept` says about the object that it wrote. -/
 structure Offer where
   /-- the symbols of the machine code that the object defines -/
   plans : List String
   /-- the symbol of the code in the object that makes the word for the CPU -/
   cpuWord : String
-  /-- the functions that get an image, with the theorem about each: `decl` and `entry` are read here -/
+  /-- the functions that the gate accepted, with the theorem about each: `decl` and `entry` are read here -/
   functions : List Json
   /-- the others, with the reason -/
   refused : List Json
@@ -176,6 +175,11 @@ def choose (stockC : String) : CoreM (Except String (List Request × List Json))
   let (good, bad) := rs.toList.partition fun r => follows.any (·.1 == r.symbol)
   return .ok (good, refused.toList ++ bad.map fun r => because r.decl "compiled code")
 
+/-- As for a kernel (`KernelRoute.handover`): what the proof does not cover. -/
+def handover : List (String × Json) := [("program_authenticated", false),
+  ("not_checked", "the theorem is about the function in the module Main that build-exe wrote; nothing compares that module with the " ++
+    "code around the image, which build-exe has from its own elaboration")]
+
 def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepare := fun m fallbacks stockC => do
   let refuse (why : String) (refused : List Json := []) := do
     let o := ordinary why
@@ -194,10 +198,14 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
   try
     writeModule (← getEnv) (dir / "Main.olean")
     IO.FS.writeFile (dir / "request.json") (Json.mkObj [("sysroot", (← BuildExe.resolveLeanSysroot).toString),
-      ("main", (dir / "Main.olean").toString), ("functions", toJson rs)]).compress
-    let out ← run "offer" #[dir.toString]
-    if out.exitCode != 0 then return ← refuse s!"x86-entry offer (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
-    let o : Offer ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "offer.json")) >>= fromJson?)
+      ("lib", (← KernelRoute.libDir).toString), ("main", (dir / "Main.olean").toString), ("functions", toJson rs),
+      ("declared", toJson (m.decls.map (·.name)))]).compress
+    -- `offer` runs tactics to find the proofs; `accept` is a process of its own, runs nothing of the program, and decides
+    for step in ["offer", "accept"] do
+      let out ← run step #[dir.toString]
+      if out.exitCode != 0 then
+        return ← refuse s!"x86-entry {step} (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
+    let o : Offer ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "accepted.json")) >>= fromJson?)
     let refused := refused ++ o.refused
     let ws := wrappers rs o
     if ws.isEmpty then return ← refuse "every function refused" refused
@@ -211,7 +219,7 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
       match out.exitCode, Json.parse out.stdout >>= Json.getObj? with
       | 0, .ok fields => result.modify fun r => { r with fields := r.fields ++ fields.toList }
       | code, _ => throw <| .userError s!"[lean-native] the linked program was refused (exit code {code}): {tail (out.stdout ++ out.stderr)}"
-    result.set { fields := [("path", "image"), ("functions", toJson o.functions), ("refused", toJson refused)]
+    result.set { fields := ("path", "image") :: ("functions", toJson o.functions) :: ("refused", toJson refused) :: handover
                  image? := some { object := ← IO.FS.readBinFile (dir / "image.o"), callers, check } }
     return changed
   catch e => refuse s!"offer: {← e.toMessageData.toString}" refused
