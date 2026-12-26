@@ -5,18 +5,31 @@ import ArmLower.Encode
 # The list of forms is the one that ran on hardware
 
 `test/forms-spark.tsv` is the table of the run on the DGX Spark, one line for each form. The build of this package fails
-if `forms` gives other instruction words, or gives them in another order. This is a check that the compiler evaluates,
+if `forms` gives other instruction words, or gives them in another order, or if a line does not say that the form ran and
+agreed: at least one equal case, no different one, no error. This is a check that the compiler evaluates,
 not a theorem. Replace the table only by one from a run on hardware (`HARDWARE.md`).
 -/
 
 namespace ArmLower
 
+/-- The lines of the table without its heading, split into columns. -/
+def Forms.table : List (List String) :=
+  ((include_str "../test/forms-spark.tsv").splitOn "\n").drop 1 |>.filter (· ≠ "") |>.map (·.splitOn "\t")
+
 /-- The instruction words of the table: its second column. -/
-def Forms.tested : List String :=
-  ((include_str "../test/forms-spark.tsv").splitOn "\n").drop 1 |>.filter (· ≠ "") |>.map fun l =>
-    (l.splitOn "\t").getD 1 ""
+def Forms.tested : List String := Forms.table.map (·.getD 1 "")
+
+/-- The line says that the form ran and agreed: columns `equal`, `different`, `error` and `verdict`. -/
+def Forms.agrees (line : List String) : Bool :=
+  ((line.getD 6 "").toNat?.any (0 < ·)) && line.getD 7 "" == "0" && line.getD 8 "" == "0" && line.getD 9 "" == "agrees"
 
 #guard Forms.tested.length = 188 && forms.map (fun i => ((encode i).map (·.toHex)).getD "none") = Forms.tested
+#guard Forms.table.all Forms.agrees
+
+/- Lines that must not pass: not run, a difference, an error, blocked, and a table without results. -/
+#guard [["0", "aa0003e0", "", "", "", "", "0", "0", "0", "agrees"], ["0", "aa0003e0", "", "", "", "", "5", "1", "0", "agrees"],
+  ["0", "aa0003e0", "", "", "", "", "5", "0", "1", "agrees"], ["0", "aa0003e0", "", "", "", "", "5", "0", "0", "BLOCKED"],
+  ["0", "aa0003e0", "", "", "", ""]].all (!Forms.agrees ·)
 
 /-- Pairs of instructions that differ in what they do, though they look alike. `emit` gives at most the second of each. -/
 def Forms.apart : List (Arm64.Instr × Arm64.Instr) := [
