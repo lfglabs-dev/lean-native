@@ -112,7 +112,9 @@ open Lean LeanNative LeanNative.Driver LeanNative.Driver.ArtifactCache
 def main (args : List String) : IO Unit := do
   let host := IR.TargetArch.hostDefault
   let lto ← if args[1]! == "default" then LeanNative.Driver.BuildExe.defaultLtoMode .hybrid host false else pure args[1]!
-  let policy := computePolicyBlake3 .hybrid host (← LeanNative.Driver.BuildExe.policyLtoMode lto host) "-O3"
+  let recorded ← LeanNative.Driver.BuildExe.policyLtoMode .hybrid lto host
+  IO.println recorded
+  let policy := computePolicyBlake3 .hybrid host recorded "-O3"
   for a in args.drop 2 do
     let some r := parseStage4Receipt? (← IO.FS.readFile a) | throw (.userError a)
     let ok := verifyStage4Receipt r.receiptKey r.targetBlake3 r.policyBlake3 args[0]! r
@@ -129,7 +131,8 @@ LIBS = ":".join(str(p) for p in [CC.parent.parent / "lib/lean", *ROOT.glob(".lak
 LTO = next((a.split("=", 1)[1] for a in EXTRA if a.startswith("--lto=")), "default")
 r = subprocess.run(["lean", "--run", "stage4.lean", SIGNER, LTO, *map(str, files)], cwd=WORK, capture_output=True, text=True,
                    env=dict(ENV, LEAN_PATH=LIBS))
-want = ["true false", "true true"] + ["false false"] * (len(files) - 2)
+# this check runs with the toolchain of `lean-toolchain` on Linux, whose `clang` can link both objects with ThinLTO
+want = ["off" if LTO == "off" else "thin+stock", "true false", "true true"] + ["false false"] * (len(files) - 2)
 if r.stdout.splitlines() != want or len(files) < 10: bad(f"stage 4: signatures {r.stdout.split()}{r.stderr}")
 print(f"stage 4: {len(files) - 2} changed receipts refused", flush=True)
 

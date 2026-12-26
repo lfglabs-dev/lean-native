@@ -878,15 +878,19 @@ def runCheckedCmd (cmd : String) (args : Array String) (input? : Option String :
 /-- The flags of an object that holds machine code, which is checked, and bitcode, which the linker uses. -/
 def fatLtoFlags : Array String := #["-flto=thin", "-ffat-lto-objects"]
 
-/-- Whether `clang` writes such objects and links them with an LLD that can be told to read the bitcode. Found by
-    doing it: without that option LLD silently takes the machine code, and GNU `ld` refuses the option. -/
+/-- Whether `clang` writes such objects and links them with an LLD that reads the bitcode. Found by doing it: a link of
+    bitcode makes `lean_native_probe` local and drops it, a link of the machine code keeps it. So this also sees what the
+    environment changes (`CCC_OVERRIDE_OPTIONS`), and GNU `ld` refuses the option. -/
 def fatLtoLinks (clang : String) (extra : Array String := #[]) : IO Bool := do
   try IO.FS.withTempDir fun dir => do
     let src := (dir / "probe.c").toString
-    IO.FS.writeFile src "int main(void) { return 0; }\n"
-    let out ← IO.Process.output { cmd := clang, args := fatLtoFlags ++ extra ++
-      #["-Wl,--fat-lto-objects", "-Wl,-v", src, "-o", (dir / "probe").toString] }
-    return out.exitCode == 0 && (out.stdout.splitOn "LLD ").length > 1
+    IO.FS.writeFile src "int lean_native_probe(void) { return 0; }\nint main(void) { return lean_native_probe(); }\n"
+    let exe := (dir / "probe").toString
+    let out ← IO.Process.output { cmd := clang, args :=
+      fatLtoFlags ++ #["-O3", "-Wl,--fat-lto-objects"] ++ extra ++ #[src, "-o", exe] }
+    if out.exitCode != 0 then return false
+    let syms := parseNmSymbols (← runCheckedCmd "nm" #[exe]) false
+    return syms.any (·.2 == "main") && !syms.any (·.2 == "lean_native_probe")
   catch _ => return false
 
 initialize bundledFatLto : IO.Ref (Option Bool) ← IO.mkRef none
@@ -909,8 +913,8 @@ def defaultLtoMode (mode : BackendMode) (arch : TargetArch) (fromOlean : Bool) :
   return if ← canFatLto arch then "thin" else "off"
 
 /-- What the stage-4 policy digest records as the LTO mode: it also says whether `stock.o` took part. -/
-def policyLtoMode (ltoMode : String) (arch : TargetArch) : IO String := do
-  return if ltoMode == "thin" && (← canFatLto arch) then "thin+stock" else ltoMode
+def policyLtoMode (mode : BackendMode) (ltoMode : String) (arch : TargetArch) : IO String := do
+  return if ltoMode == "thin" && mode != .lnir && (← canFatLto arch) then "thin+stock" else ltoMode
 
 /-- The symbols that `nm args` reports for the machine code of `obj`. From a fat LTO object a relocatable link
     without `--fat-lto-objects` first drops the bitcode: GNU `nm` with LLVM's linker plugin installed reads the bitcode
@@ -1186,7 +1190,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           throw <| IO.userError s!"[lean-native] forbidden init/closed symbol {s} leaked into lnir.o"
       if receipt.mode == .lnir then
         for (ty, s) in lnirSyms do
-          if (ty == "U" || ty == "u") && s.startsWith "l_" then
+          if ["U", "u", "w", "v"].contains ty && s.startsWith "l_" then
             throw <| IO.userError s!"[lean-native] --backend=lnir lnir.o references external stock-EmitC Lean symbol {s}"
       linkInputs :=
         if receipt.mode == .lnir then #[mainObj, lnirObj] ++ rtExtraLinkObjs

@@ -170,7 +170,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1214 lines
+`LeanNative/Driver/BuildExe.lean`, 1218 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -198,6 +198,8 @@ the runtime.
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
     inline mark. It includes the attributes `EmitC` reads for each of these functions and for each
     toolchain function they call, except the export name of the candidate itself.
+  - With ThinLTO an object holds machine code and bitcode, both from one run of `clang`. The symbol checks read
+    the machine code and LLD links the bitcode: both name the same symbols.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
