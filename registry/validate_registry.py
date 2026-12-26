@@ -23,6 +23,9 @@ import sys
 from pathlib import Path
 
 REGISTRY = Path(__file__).resolve().parent
+sys.path.insert(0, str(REGISTRY / "sources"))
+import validate_sources  # noqa: E402
+
 REPO_ROOT = REGISTRY.parent
 SCHEMA_DIR = REGISTRY / "schemas"
 ACTIVE_RESERVED_GLOBS = (
@@ -1431,9 +1434,11 @@ def main(argv: list[str]) -> int:
         return 2
 
     if "--self-test" in flags:
+        validate_sources.run_self_test()
         return run_self_test()
 
     records, errors = load_records(allow_shallow=("--allow-shallow" in flags))
+    errors += validate_sources.validate_manifest_doc(json.loads(validate_sources.MANIFEST.read_text(encoding="utf-8")))
     if errors:
         for error in errors:
             print(f"ERROR {error}", file=sys.stderr)
