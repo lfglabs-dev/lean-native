@@ -39,7 +39,7 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 ## Tests (AMD Ryzen 9 9950X, AVX-512; no other processor)
 | | |
 |---|---|
-| `test/Axioms.lean`, 19 theorems | propext, Classical.choice, Quot.sound |
+| `test/Axioms.lean`, 24 theorems | propext, Classical.choice, Quot.sound |
 | `leanchecker`, all modules | exit 0, 62 s for all together |
 | `audit-spec` of turbo-lean eed12784, conditions of CI | 216 specs, 216 tight, 0 vacuous, 0 trivial |
 | `test/run.sh`: entries against plain Lean `Array.filter` and `K.denote`, sizes 0, 1, 15, 16, 17, 1003, 1000003, random; 450 random guards | 2218 cases, 962 run, 1256 not run, 0 failures; 4 of 4 planted faults reported |
@@ -50,6 +50,20 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 
 A fast version is judged by its own text: `fills` can be false for a program that `vectors` has already changed, and then its buffer is still cleared.
 A CPU without AVX-512 was not at hand: that version ran on this machine, chosen by the word.
+
+## The program `x86-entry`
+`lake build x86-entry` makes it. For a function `f : Array UInt32 → Array UInt32` of a compiled module, `Entry/Gate.lean` looks for a proof of
+`f = multiplesOf3`, and `Entry/Accept.lean` gives the proof to the replacement gate of the root package (`acceptEquation`), which decides.
+`Entry/Files.lean` writes the object with the machine code, and looks at the bytes, the calls and the segments of the linked program.
+`program_correct` joins the equation to `multiplesOf3_correct`.
+The wrapper is the LNIR0 declaration `arrayWrapper` of the root package; `arrayWrapper_ok` says that it returns `f xs`, if the calls it makes do what `Contracts` says.
+`wrapper_on_machine` (`Entry/Joined.lean`) joins the two: the part of `Contracts` about the machine code follows from `multiplesOf3_correct`, if
+each live object of the heap lies in memory as `Holds` says (objects apart, in user memory, no byte mapped twice, an array as the size, the
+capacity and the slots) and calling the entry is running its bytes in the CPU model (`machineCall`). The object's header may be anything that depends on its 8 bytes only.
+`Entry/JoinedWitness.lean`: such a state exists (3, 5, 6, 7, 9 gives 3, 6, 9), and so does a program for which every hypothesis is proved.
+Not proved: what `Contracts` says of the runtime's functions, that the compiled wrapper makes the call as `machineCall` says with
+the heap in memory as `Holds` says, and that the program keeps the feature word and hands it on.
+Test: `test/buildexe/gate.py HELPER LEAN SYSROOT LIB`, programs and forged proofs that must be refused.
 
 ## Later to be shared with `arm64/entry`
 Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.
