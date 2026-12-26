@@ -155,8 +155,9 @@ the runtime.
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
   it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file, and
   `withImportedOlean` and `stockCandidates` before `Lean.importModules`. Each import that
-  Lean starts clears the flag when it ends. All commands of the CLI reach the frontend and the import
-  only through these three.
+  Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
+  that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate
+  import with `loadExts := false`, which runs no initializer.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
@@ -214,21 +215,26 @@ the runtime.
 
 `LeanNative/Driver/ReplaceGate.lean`, 813 lines
 
-- **Does:** `LeanNative.Replace.Gate.accept` accepts or refuses the theorem `f = K.denote k` that is
-  needed to replace a function `f` by a proved kernel. It copies the `.olean` files a table names into
-  a private directory, compares their digests with the table's, and loads those copies. It reads
-  compacted `.olean` regions and their extension entries with `unsafe` casts, rebuilds the constants,
-  has Lean's kernel check them again, and refuses any other form of statement, any axiom besides
-  `propext`, `Classical.choice` and `Quot.sound`, and attributes that give `f` or what it reaches other
-  code. It returns the `k` it decoded and the C names that the modules claim.
-- **Trusted:**
-  - The gate as a whole: that what it accepts is a theorem of Lean's kernel about the function in the
-    hashed file, that `K.decode` in `LeanNative/Transform/Replace/Decode.lean` as it runs is the function
-    its theorem is about, and that the attributes it reads name every C symbol a module claims.
-  - Lean's kernel and runtime, `/usr/bin/sha256sum`, and that nobody else writes in its private directory.
+- **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel only after
+  `LeanNative.Replace.Gate.accept` has accepted the theorem `f = K.denote k`. The gate copies the
+  `.olean` files that a table names into a private directory, compares their digests with the table's,
+  and reads only those copies. It reads compacted `.olean` regions and their extension entries with
+  `unsafe` casts, rebuilds the constants and has Lean's kernel check them again. It refuses any other
+  form of statement, any axiom besides `propext`, `Classical.choice` and `Quot.sound`, and attributes
+  that give `f` or what it reaches other code. It returns the `k` it decoded and the C names that the
+  modules claim.
+- **Trusted:** This is new trusted code, and no theorem is about it. If it accepts an equation that does
+  not hold, a kernel with another meaning takes the place of `f`: the program can then give wrong results
+  without any error, and no later check compares the kernel with `f`. Taken on trust:
+  - What the gate accepts is a theorem of Lean's kernel about the function in the hashed file.
+  - The compiled `K.decode` (`LeanNative/Transform/Replace/Decode.lean`) computes the function its theorem
+    is about.
+  - The attributes the gate reads name every C symbol that a module claims.
+  - Lean's kernel and runtime and `/usr/bin/sha256sum` are right, and nobody else writes in the gate's
+    private directory.
   - The digests of the toolchain's modules and of `Kernel.olean`, taken when this compiler was built
     (`LeanNative/Driver/KernelBase.lean`), are those of an honest Lean 4.37.1.
-- **Not tested:** `K` with byte arrays (`bytes`): no case of the gate's suite uses them.
+- **Not tested:** Kernels with byte arrays (`bytes`): no case of the gate's attack suite uses them.
 
 ## Not trusted
 
