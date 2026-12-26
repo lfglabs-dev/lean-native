@@ -14,10 +14,10 @@ oracle can make fusion sound**.
 
 Smallest counterexample (`heapAliasModule`, one declaration `f ()` with no parameters):
 
-    alloc x0 := ctor0 [] []; alloc x1 := ctor1 [x0] []; dec x0; alloc x2 := ctor0 [] []; ret x1
+    x9 := 7; alloc x0 := ctor0 [] [x9]; alloc x1 := ctor1 [x0] []; dec x0; alloc x2 := ctor0 [] [x9]; ret x1
 
 From the empty environment and the empty heap, the reference returns a cell whose field dangles
-(`denote = none`); the optimized code returns `ctor1 [ctor0]`. The slot is allocated locally (so
+(`denote = none`); the optimized code returns `ctor1 [ctor0 [7]]`. The slot is allocated locally (so
 no parameter aliasing is involved), the module satisfies `SlotUnread` (`slot` is never mentioned
 after the fused `rcDec`), and the caller has no roots.
 
@@ -39,7 +39,8 @@ open LeanNative.Proofs.Passes.PerceusReuseReject
 
 /-- Body of the counterexample: `x1`'s field aliases `slot = x0`. -/
 def heapAliasCode : Code :=
-  .alloc 0 0 [] [] (.alloc 1 1 [0] [] (.rcDec 0 1 (.alloc 2 0 [] [] (.ret 1))))
+  .letLit 9 (.scalar .i64) (.word .i64 7) (.alloc 0 0 [] [(9, .i64)]
+    (.alloc 1 1 [0] [] (.rcDec 0 1 (.alloc 2 0 [] [(9, .i64)] (.ret 1)))))
 
 /-- The counterexample declaration `f (x0 : obj)`. -/
 def heapAliasDecl : Decl :=
@@ -55,7 +56,8 @@ theorem heapAliasModule_not_fusionFree : ¬ FusionFree heapAliasModule := by dec
 /-- The pass fuses `dec x0; alloc x2` into `reuse x2 x0`. -/
 theorem perceus_heapAlias_reuse :
     (runDecl heapAliasDecl).body =
-      .alloc 0 0 [] [] (.alloc 1 1 [0] [] (.reuse 2 0 0 [] [] (.ret 1))) := rfl
+      .letLit 9 (.scalar .i64) (.word .i64 7) (.alloc 0 0 [] [(9, .i64)]
+        (.alloc 1 1 [0] [] (.reuse 2 0 0 [] [(9, .i64)] (.ret 1)))) := rfl
 
 /-- The empty heap. -/
 def heapE : Heap := { cells := [], nextAddr := 0 }
@@ -91,7 +93,7 @@ theorem perceus_not_modRefines_heapAlias (ext : ExtOracle) :
     exact (Option.some.inj hd').symm
   subst hd'eq
   have hE : OmniEval (progOf ext heapAliasModule) [] [] heapE heapAliasCode retNone := by
-    refine .alloc rfl rfl rfl ?_
+    refine .letLit (.alloc rfl rfl rfl ?_)
     refine .alloc rfl rfl rfl ?_
     refine .rcDec rfl (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell,
       heapE, Heap.writeCell]; rfl) ?_
@@ -100,6 +102,8 @@ theorem perceus_not_modRefines_heapAlias (ext : ExtOracle) :
       Heap.writeCell, heapE])
   have hOpt := hRef [] _ heapE retNone strongAdm_empty retNone_obsClosed hE
   rw [perceus_heapAlias_reuse] at hOpt
+  cases hOpt with
+  | letLit hOpt =>
   cases hOpt with
   | alloc hO0 hS0 hA0 hk0 =>
     cases hO0; cases hS0

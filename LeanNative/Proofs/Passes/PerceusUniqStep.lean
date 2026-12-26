@@ -14,6 +14,7 @@ open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.PerceusReuse
+open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.PerceusSim
 open LeanNative.Proofs.Passes.PerceusFrag
@@ -55,10 +56,9 @@ theorem perceusCode_fused {ov : List VarId} {slot dst : VarId} {n tag : Nat} {ob
     {scs : List (VarId × ScalarTy)} {k0 : Code}
     (hf : fuses ov slot n (perceusCode ov (.alloc dst tag objs scs k0)) = true) :
     perceusCode ov (.rcDec slot n (.alloc dst tag objs scs k0)) =
-      .reuse dst slot tag objs scs (perceusCode (setVarType ov dst .obj) k0) := by
+      .reuse dst slot tag objs scs (perceusCode (noteAlloc ov dst objs scs) k0) := by
   simp only [perceusCode, fuses, Bool.and_eq_true, beq_iff_eq] at hf ⊢
   obtain ⟨⟨rfl, h2⟩, h3⟩ := hf
-  simp only [List.contains_iff_mem, Bool.not_eq_true'] at h2 h3
   simp_all
 
 /-! ## The tracked-variable invariant -/

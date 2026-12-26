@@ -135,7 +135,7 @@ def mixedTupleProjDecl : Decl := {
   Code.exactEq d'.body (.letOp 4 (.scalar .i64) .copy [2] (.rcDec 0 1 (.ret 4)))
 
 -- 3. Pass 3 (`PerceusReuse`): cancels read-only RC borrow pair, blocks borrow cancel across `.isShared`,
---    fuses `rcDec 1 + alloc` on `.obj` slots, and refuses `.reuse` on scalar slots!
+--    fuses `rcDec 1 + alloc` on slots known to hold a boxed 64-bit number, and on no others.
 def borrowAcrossIsSharedCode : Code :=
   .rcInc 0 1
     (.letOp 1 (.scalar .i8) .isShared [0]
@@ -159,7 +159,7 @@ def borrowAndReuseCode : Code :=
       (.reuse 3 2 0 [] [(1, .i64)]
         (.ret 3)))
 
--- Scalar slot `2` (not in `objVars = [0]`) must NOT fuse into `.reuse`!
+-- Slot `2` is not known to be a box (`boxes = [0]`), so it must NOT fuse into `.reuse`.
 #guard
   let cScalar := PerceusReuse.perceusCode [0] borrowAndReuseCode
   Code.exactEq cScalar
@@ -167,6 +167,43 @@ def borrowAndReuseCode : Code :=
       (.rcDec 2 1
         (.alloc 3 0 [] [(1, .i64)]
           (.ret 3))))
+
+-- Moving the drop of a box to the next box allocation (`SinkBoxDrop`), then fusing.
+/-- `mid` stands between the drop of `x0` and an allocation of shape `objs`, `scs`. -/
+def unboxThen (off : Nat) (ty : ScalarTy) (mid : Code → Code) (objs : List VarId)
+    (scs : List (VarId × ScalarTy)) : Module :=
+  { moduleName := "box", decls := [{
+      name := "f", params := [{ id := 0, ty := .obj }, { id := 9, ty := .obj }], retTy := .obj
+      body := .letOp 1 (.scalar ty) (.projScalar off ty) [0] <| .rcDec 0 1 <|
+        mid (.alloc 3 0 objs scs (.ret 3)) }] }
+
+def addOne (k : Code) : Code :=
+  .letLit 4 (.scalar .i64) (.word .i64 1) (.letOp 2 (.scalar .i64) (.add .i64) [1, 4] k)
+
+def bodyIs (m : Module) (c : Code) : Bool := m.decls.all fun d => Code.exactEq d.body c
+
+def unchanged (m : Module) : Bool :=
+  (PerceusReuse.runModule m).decls.zip m.decls |>.all fun (a, b) => Code.exactEq a.body b.body
+
+-- `box (unbox x + 1)` writes into the cell of `x`.
+#guard bodyIs (PerceusReuse.runModule (unboxThen 0 .i64 addOne [] [(2, .i64)]))
+  (.letOp 1 (.scalar .i64) (.projScalar 0 .i64) [0]
+    (addOne (.reuse 3 0 0 [] [(2, .i64)] (.ret 3))))
+-- Not after a read elsewhere in the cell, or of another width: the cell's size is not known.
+#guard unchanged (unboxThen 8 .i64 addOne [] [(2, .i64)])
+#guard unchanged (unboxThen 0 .i32 addOne [] [(2, .i64)])
+-- Not for an allocation of another size.
+#guard unchanged (unboxThen 0 .i64 addOne [] [(2, .i32)])
+#guard unchanged (unboxThen 0 .i64 addOne [] [(2, .i64), (4, .i64)])
+#guard unchanged (unboxThen 0 .i64 addOne [9] [(2, .i64)])
+-- Not over a reference-count test, a call, or a new binding of the slot.
+#guard unchanged (unboxThen 0 .i64 (fun k => .letOp 5 (.scalar .i8) .isShared [9] (addOne k)) [] [(2, .i64)])
+#guard unchanged (unboxThen 0 .i64 (fun k => addOne (.call 5 .obj "g" [9] k)) [] [(2, .i64)])
+#guard unchanged (unboxThen 0 .i64 (fun k => .letLit 0 .obj (.word .i64 0) (addOne k)) [] [(2, .i64)])
+-- A new binding forgets the read: this `x0` is not the box that was read.
+#guard Code.exactEq
+  (PerceusReuse.perceusCode [0] (.letLit 0 .obj (.word .i64 0) (.rcDec 0 1 (.alloc 3 0 [] [(1, .i64)] (.ret 3)))))
+  (.letLit 0 .obj (.word .i64 0) (.rcDec 0 1 (.alloc 3 0 [] [(1, .i64)] (.ret 3))))
 
 -- 4. Pass 4 (`WordPeephole`): folds `x * 8 -> x <<< 3`, and NEVER folds self-shadowed `v0 := bxor v0 v1; v2 := bxor v0 v1`!
 def mul8PeepholeDecl : Decl := {

@@ -92,7 +92,7 @@ theorem osim_callInternal {progR progO : ProgEnv} (hDecls : progO.decls = progR.
         have hPc : Pres (R ++ FT S1.2.1 env) h h :=
           pres_refl (rcInv_sub hCP.2.1 (fun a => by simp only [pc_append]; omega))
         have hbody := ihb (S := Sc) (h₀ := h) (ρ₀ := restrictTo ρ (Reach (R ++ FT S1.2.1 env) h))
-          (ρr := ρ) (ρ := ρ) (jpsO := []) (ov := (d.params.filter (·.ty == .obj)).map (·.id))
+          (ρr := ρ) (ρ := ρ) (jpsO := []) (ov := [])
           hFc hPc (fun a b e => (restrictTo_some e).2) (rangeSub_refl ρ) (fun a b e => (restrictTo_some e).1)
           H (envRel_mono (aext_refl ρ) (fun x hx => by simp at hx) hEc)
           (fun x b hx => inRange_of_rel hEc (by simp) hx) trivial (by rw [hJc]; trivial) hokd

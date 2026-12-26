@@ -257,9 +257,9 @@ set_option maxHeartbeats 600000 in
     `nestedMask` lands at `x &&& 15` (Stage 3 rejected). -/
 theorem stratWit_composed_bodies :
     ((runDagStrategy witStrategy (optimizeModule stratWitModule).1).decls.find? (·.name == "f")).map (·.body) =
-      some (.reuse 1 0 0 [] [] (.ret 1)) ∧
+      some (.letOp 2 (.scalar .i64) (.projScalar 0 .i64) [0] (.reuse 1 0 0 [] [(2, .i64)] (.ret 1))) ∧
     ((runDagStrategy witStrategy (optimizeModule stratWitModule).1).decls.find? (·.name == "main")).map (·.body) =
-      some (.reuse 4 0 0 [] [] (.ret 4)) ∧
+      some (.letOp 5 (.scalar .i64) (.projScalar 0 .i64) [0] (.reuse 4 0 0 [] [(5, .i64)] (.ret 4))) ∧
     ((runDagStrategy witStrategy (optimizeModule stratWitModule).1).decls.find? (·.name == "nestedMask")).map (·.body) =
       some nestedMaskStage2Code := by
   rw [← optimizeModuleCore_eq]
@@ -288,11 +288,13 @@ def stratWitStage2 : Module :=
 private def stratWitStage2Val : Module :=
   { moduleName := "stratWit"
     decls :=
-      [{ ownDecl with body := .reuse 1 0 0 [] [] (.ret 1) },
+      [{ ownDecl with body := .letOp 2 (.scalar .i64) (.projScalar 0 .i64) [0] (.reuse 1 0 0 [] [(2, .i64)] (.ret 1)) },
        { inlMainDecl with
-         body := .reuse 4 0 0 [] [] (.ret 4) },
+         body := .letOp 5 (.scalar .i64) (.projScalar 0 .i64) [0] (.reuse 4 0 0 [] [(5, .i64)] (.ret 4)) },
        { nestedMaskDecl with body := nestedMaskStage2Code },
-       { gDecl with body := .letLit 0 .obj (.word .i64 0) (.reuse 1 0 0 [] [] (.ret 1)) }] }
+       { gDecl with
+         body := .letLit 9 (.scalar .i64) (.word .i64 7) (.alloc 0 0 [] [(9, .i64)]
+           (.alloc 1 1 [0] [] (.reuse 2 0 0 [] [(9, .i64)] (.ret 1)))) }] }
 
 private theorem stratWitStage2_eq : stratWitStage2 = stratWitStage2Val := rfl
 
