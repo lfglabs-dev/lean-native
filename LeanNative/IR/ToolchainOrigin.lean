@@ -14,23 +14,49 @@ namespace LeanNative.IR
 
 initialize toolchainLibCache : IO.Ref (Option System.FilePath) ← IO.mkRef none
 
+/-- Locate the active Lean toolchain sysroot reliably across hosted and managed-VM environments. -/
+def resolveLeanSysroot : IO System.FilePath := do
+  if let some envRoot ← IO.getEnv "LEAN_SYSROOT" then
+    if !envRoot.isEmpty then
+      return System.FilePath.mk envRoot
+  try
+    let out ← IO.Process.output { cmd := "lean", args := #["--print-prefix"] }
+    if out.exitCode == 0 && !out.stdout.trimAscii.isEmpty then
+      return System.FilePath.mk out.stdout.trimAscii.toString
+  catch _ => pure ()
+  try
+    Lean.findSysroot
+  catch _ =>
+    let home := (← IO.getEnv "HOME").getD ""
+    let elan := (← IO.getEnv "ELAN_HOME").getD s!"{home}/.elan"
+    let tc := (Lean.toolchain.replace "/" "--").replace ":" "---"
+    for base in [elan, "/var/lib/sandboxed-node/.elan", "/var/lib/orb-node/work/caches/elan"] do
+      let p := System.FilePath.mk base / "toolchains" / tc
+      if !tc.isEmpty && (← (p / "bin" / "lean").pathExists) then return p
+    throw <| IO.userError s!"could not locate the Lean sysroot for {Lean.toolchain}"
+
 /-- Whether the `.olean` that `modName` resolves to lies in the toolchain's library directory, both
-    paths resolved. `false` when that cannot be determined. -/
-def isToolchainModule (modName : Lean.Name) : IO Bool := do
+    paths resolved. `none` when that cannot be determined. -/
+def toolchainModule? (modName : Lean.Name) : IO (Option Bool) := do
   try
     let lib ← match ← toolchainLibCache.get with
       | some lib => pure lib
-      | none => IO.FS.realPath ((← Lean.findSysroot) / "lib" / "lean")
+      | none => IO.FS.realPath ((← resolveLeanSysroot) / "lib" / "lean")
     toolchainLibCache.set (some lib)
     let olean ← IO.FS.realPath (← Lean.findOLean modName)
-    return olean.toString.startsWith (lib.toString.push System.FilePath.pathSeparator)
-  catch _ => return false
+    return some (olean.toString.startsWith (lib.toString.push System.FilePath.pathSeparator))
+  catch _ => return none
 
-/-- Whether every toolchain module among `modules`, an import closure, is in `Init` or `Std`. -/
+/-- `toolchainModule?`, where an unknown origin counts as the user's. -/
+def isToolchainModule (modName : Lean.Name) : IO Bool :=
+  return (← toolchainModule? modName) == some true
+
+/-- Whether every module among `modules`, an import closure, is in `Init` or `Std` or is known to be
+    outside the toolchain. -/
 def onlyInitAndStd (modules : Array Lean.Name) : IO Bool :=
   modules.allM fun m => do
     if m.getRoot == `Init || m.getRoot == `Std then return true
-    return !(← isToolchainModule m)
+    return (← toolchainModule? m) == some false
 
 /-- The toolchain's `leanc` when `build-exe` can link with it: not on macOS (not tested), and only with
     the bundled `clang`, which writes the objects, and the static libraries. -/

@@ -44,7 +44,8 @@ private def callerEnv (h : Harness) : IO (Array (String × Option String)) := do
 
 run_cmd withHarness fun h => do
   let root := (← resolveLeanSysroot).toString
-  let h := { h with env := h.env ++ (← callerEnv h) }
+  -- An empty `LEAN_SYSROOT` counts as unset wherever the toolchain is looked for.
+  let h := { h with env := h.env ++ (← callerEnv h) |>.push ("LEAN_SYSROOT", some "") }
   for (name, src, arg, expected, static) in
       [ ("Plain", plain, "x", "291606130317200591945728 1\n", true)
       , ("Interprets", interprets "Lean", root, "3\n", false)
@@ -58,5 +59,14 @@ run_cmd withHarness fun h => do
       let needed ← IO.Process.run { cmd := "ldd", args := #[h.path name] }
       if decide ((needed.splitOn "libleanshared").length > 1) == static then
         h.fail s!"{name}: want static={static}, linked with {needed}"
+  -- `--opt` reaches the link and must not change what is linked.
+  for opt in ["-lleanshared", "-lLeanChecker", "-Ofast", ""] do
+    let r ← h.build [h.path "Plain.lean", s!"--opt={opt}"] "Opt"
+    unless r.exitCode.toNat != 0 && (r.stderr.splitOn "invalid --opt value").length > 1 do
+      h.fail s!"--opt={opt}: want a refusal, got {r.exitCode} {r.stderr.take 300}"
+  -- A module of unknown origin keeps the shared library.
+  if ← LeanNative.IR.onlyInitAndStd #[`Init, `No.Such.Module] then h.fail "unknown origin linked statically"
+  unless ← LeanNative.IR.onlyInitAndStd #[`Init, `LeanNative.IR.ToolchainOrigin] do
+    h.fail "a user's module keeps the shared library"
 
 end LeanNative.Tests.RuntimeLink

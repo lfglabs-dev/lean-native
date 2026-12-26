@@ -53,26 +53,7 @@ open LeanNative.Transform
 open LeanNative.Backend.LLVMLower
 open LeanNative.Dataflow
 
-/-- Locate the active Lean toolchain sysroot reliably across hosted and managed-VM environments. -/
-def resolveLeanSysroot : IO System.FilePath := do
-  if let some envRoot ← IO.getEnv "LEAN_SYSROOT" then
-    if !envRoot.isEmpty then
-      return System.FilePath.mk envRoot
-  try
-    let out ← IO.Process.output { cmd := "lean", args := #["--print-prefix"] }
-    if out.exitCode == 0 && !out.stdout.trimAscii.isEmpty then
-      return System.FilePath.mk out.stdout.trimAscii.toString
-  catch _ => pure ()
-  try
-    Lean.findSysroot
-  catch _ =>
-    let home := (← IO.getEnv "HOME").getD ""
-    let elan := (← IO.getEnv "ELAN_HOME").getD s!"{home}/.elan"
-    let tc := (Lean.toolchain.replace "/" "--").replace ":" "---"
-    for base in [elan, "/var/lib/sandboxed-node/.elan", "/var/lib/orb-node/work/caches/elan"] do
-      let p := System.FilePath.mk base / "toolchains" / tc
-      if !tc.isEmpty && (← (p / "bin" / "lean").pathExists) then return p
-    throw <| IO.userError s!"could not locate the Lean sysroot for {Lean.toolchain}"
+export LeanNative.IR (resolveLeanSysroot)
 
 /-- Resolved runtime shim artifact for `lean_native_rt` / `lean_native_par_rt`:
     pre-compiled LLVM bitcode (`.bc` for ThinLTO), pre-compiled object (`.o` for `--lto=off`),
@@ -878,7 +859,7 @@ def runCheckedCmd (cmd : String) (args : Array String) : IO String := do
 
 /-- Link `args` (options, objects and `-o`) with the Lean runtime. `leanc` links it from the static
     libraries, as Lake does for stock programs. `static` is false for a program whose import closure has
-    a toolchain module outside `Init` and `Std`: it keeps the shared library, where compiled code of
+    a toolchain module outside `Init` and `Std`, or one of unknown origin: it keeps the shared library, where compiled code of
     `Lean` is found by symbol name (the static link drops it). So do macOS and a toolchain without the
     bundled `clang` or static libraries. -/
 def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin : String) (arch : TargetArch) (static : Bool)
@@ -987,6 +968,9 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
+  -- `--opt` also reaches the link: any other option could change what is linked.
+  unless ["-O0", "-O1", "-O2", "-O3", "-Os", "-Oz"].contains optFlag do
+    throw <| IO.userError s!"[lean-native] invalid --opt value '{optFlag}' (expected -O0, -O1, -O2, -O3, -Os or -Oz)"
   let sysroot ← resolveLeanSysroot
   let clangBin ← resolveClangBin sysroot
   let includeDir := (sysroot / "include").toString

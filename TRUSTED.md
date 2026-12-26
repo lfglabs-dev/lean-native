@@ -175,7 +175,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1156 lines
+`LeanNative/Driver/BuildExe.lean`, 1140 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -194,9 +194,10 @@ the runtime.
     closed term, and the global `sym` (set by the module initializer) otherwise.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
-  - `Lean.findSysroot` (which honours `LEAN_SYSROOT`), `Lean.findOLean` and `realPath` find the
-    toolchain directory and the `.olean` that was imported, and nobody else writes in that directory.
-    If the test fails, the module counts as user code.
+  - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`), `Lean.findOLean`
+    and `realPath` find the toolchain directory and the `.olean` that was imported, and nobody else
+    writes in that directory. If the test fails, the module counts as user code, and the program is
+    linked with the shared library.
   - The second compile of a candidate, in a fresh environment with the toolchain's modules and
     default options, gives the code stock Lean gives for that definition when no module of the user's
     interferes. Its comparison with the code stock C is printed from leaves out what `EmitC` does not

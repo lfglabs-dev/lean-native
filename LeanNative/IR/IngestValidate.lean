@@ -416,7 +416,7 @@ def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     return some (sym, n)
   if exported.isEmpty then return none
   let osx := System.Platform.isOSX
-  let sysroot ← findSysroot
+  let sysroot ← resolveLeanSysroot
   let lib := sysroot / "lib" / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
   let flags := if osx then #["-gU"] else #["-D", "--defined-only"]
   let out ← IO.Process.output { cmd := "nm", args := flags.push lib.toString }
