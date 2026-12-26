@@ -376,6 +376,97 @@ def fixedFor (n : UInt64) : UInt64 := Id.run do
   return c
 def heavy : Nat → UInt64 | 0 => 0 | k + 1 => heavy k * 3 + 1
 def beside (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + i.toUInt64) 0 + heavy 20
+-- small definitions whose terms have 2^40 leaves: in a function of the source, in the loop, and in the branches of a turn
+def doubling (x : UInt64) : UInt64 :=
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  x
+def shared (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + doubling i.toUInt64) 0
+def sharedHere (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc =>
+  let x := i.toUInt64
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  acc + x) 0
+def sharedFor (n : UInt64) : UInt64 := Id.run do
+  let mut c := 0
+  for i in [0:n.toNat] do if doubling i.toUInt64 < n then c := c + i.toUInt64
+  return c
 
 def sumSeen (c : Lean.Name) : Lean.MetaM String := do
   let some (.defnInfo i) := (← Lean.getEnv).find? c | throwError "no definition"
@@ -392,6 +483,8 @@ def sumSeen (c : Lean.Name) : Lean.MetaM String := do
 #guard_msgs in #eval [``seed1, ``shorter, ``leaves, ``from1, ``plus1].mapM sumSeen
 /-- info: ["shape", "sum", "shape", "sum", "shape", "sum"] -/
 #guard_msgs in #eval [``fixedFold, ``cube, ``fixedFor, ``viaFold, ``beside, ``viaFor].mapM sumSeen
+/-- info: ["shape", "sum", "shape", "sum", "shape", "sum"] -/
+#guard_msgs in #eval [``shared, ``cube, ``sharedHere, ``viaFold, ``sharedFor, ``viaFor].mapM sumSeen
 
 /-! ## `foldTerm?` -/
 
@@ -402,6 +495,7 @@ def product (data : ByteArray) : UInt32 := data.foldl (fun a x => (a * x.toUInt3
 def byteXor (data : ByteArray) : UInt32 := data.foldl (fun a x => a ^^^ x.toUInt32) 0
 def fromOne (data : ByteArray) : UInt32 := data.foldl (fun a x => (a + x.toUInt32) % 65521) 0 1
 def sizeToo (data : ByteArray) : UInt32 := data.foldl (fun a x => (a + x.toUInt32) % 65521) 0 + data.size.toUInt32
+def sharedFold (data : ByteArray) : UInt64 := data.foldl (fun a x => (a + doubling x.toUInt64) % 65521) 0
 
 def foldSeen (c : Lean.Name) : Lean.MetaM String := do
   let some (.defnInfo i) := (← Lean.getEnv).find? c | throwError "no definition"
@@ -412,5 +506,7 @@ def foldSeen (c : Lean.Name) : Lean.MetaM String := do
 
 /-- info: ["twoSums", "join", "join", "shape", "shape"] -/
 #guard_msgs in #eval [``adler, ``product, ``byteXor, ``fromOne, ``sizeToo].mapM foldSeen
+/-- info: ["join", "twoSums"] -/
+#guard_msgs in #eval [``sharedFold, ``adler].mapM foldSeen
 
 end ThreadRules.Tests

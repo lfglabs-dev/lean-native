@@ -2,8 +2,8 @@
 """End-to-end check of sums other than the sum of squares (`--dataflow-workers`): run on a built repository.
 
 Each program is built with 4 workers and without the option. The values are compared with a Python oracle, and a library
-loaded before libc counts the calls of `pthread_create`. The Lean runtime starts threads of its own, so the count of the
-build without the option is subtracted: none more below the threshold, 3 or 4 more from there on."""
+loaded before libc counts the calls of `pthread_create`, successful or not. The Lean runtime starts threads of its own, so
+the count of the build without the option is subtracted: none more below the threshold, 3 or 4 more from there on."""
 import argparse
 import json
 import os

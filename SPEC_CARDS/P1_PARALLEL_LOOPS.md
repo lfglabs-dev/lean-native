@@ -43,8 +43,8 @@ sequentially. That `installPar`, `parOk`, `threadsOk` or `parLinkOk` is switched
 noticed by test 8 of `verification/demo_par_sum_squares.py`; for the stack bound and the comparison of cached and
 fresh assembly, by `stack.py` and `cache.py` in `verification/par-threads/`.
 
-`verification/par-threads/sums.py` builds three newly accepted sums and two that stay sequential, and compares values and the number of
-started threads below and above the threshold.
+`verification/par-threads/sums.py` builds sums that are split and others that stay sequential, and compares values and the number of
+calls of `pthread_create` below and above the threshold.
 
 Other loops from words to words: `join` if the turn was read and no term was derived from it, else `recognition`.
 Such a loop is also refused if its compiled code calls anything but `ThreadRules.quiet`.
@@ -53,6 +53,8 @@ Such a loop is also refused if its compiled code calls anything but `ThreadRules
 
 * The reader that turns a source into a `Loop` is not proved. In each build Lean's kernel compares `Loop.source` with the
   source by definitional equality, with a limit on its work of about a second; past it the build is sequential.
+  The readers of sums and of byte folds visit at most `ThreadRules.readLimit` nodes of a term. A larger term, also one that is small
+  in the source because `let` shares its parts, stays sequential.
 
 * Premises of `threads_ok_checked`: `Runtime` (allocate, set, get, release) and `Threads` (what
   `pthread_create` and `pthread_join` do and what may change in between). That glibc satisfies them is trusted, see

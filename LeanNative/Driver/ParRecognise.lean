@@ -120,10 +120,25 @@ def stateWidths? : Expr → Option (List W)
   | .app (.app (.const ``Prod _) a) b => do return (← W.ofType? a) :: (← stateWidths? b)
   | t => do return [← W.ofType? t]
 
+/-- How many nodes the readers may still visit. Terms of Lean share equal parts and those of the syntax do not: `let x := x + x`
+    forty times is a small definition and a term with 2^40 leaves. All that follows a reader takes time in the size of the term. -/
+abbrev ReadM := StateRefT Nat MetaM
+
+/-- For one definition. -/
+def readLimit : Nat := 1024
+
+/-- One more node, if there may be one. -/
+def node : ReadM Bool := do
+  Lean.Core.checkSystem "loop reader"
+  let left ← get
+  set (left - 1)
+  return left != 0
+
 /-- Reads a word term. `known` are the variables of the components and the byte. -/
-def readS (known : List (Expr × S)) (e : Expr) : (fuel : Nat := 256) → MetaM (Option S)
+def readS (known : List (Expr × S)) (e : Expr) : (fuel : Nat := 256) → ReadM (Option S)
   | 0 => return none
   | fuel + 1 => do
+  if !(← node) then return none
   let e ← Lean.Meta.whnfCore e
   if let some (_, s) := known.find? (·.1 == e) then return some s
   let go e := readS known e fuel
@@ -163,7 +178,7 @@ def readTuple : Nat → Expr → MetaM (Option (List Expr))
   return some (e.getArg! 2 :: rest)
 
 /-- Reads all of them. -/
-def readAll (known : List (Expr × S)) (es : List Expr) : MetaM (Option (List S)) := do
+def readAll (known : List (Expr × S)) (es : List Expr) : ReadM (Option (List S)) := do
   let mut out := []
   for e in es do
     let some s ← readS known e | return none
@@ -189,7 +204,7 @@ def kernelWork : USize := 2000000
 
 /-- Lean's kernel accepts `a = b` by reflexivity. `Kernel.isDefEq` has no limit, and a loop with a fixed bound can keep it
     busy for hours; here an answer that takes too long is `false`. The declaration is checked and thrown away. The kernel
-    counts its work for each thread, so every comparison has its own. -/
+    counts on from call to call within one task, so every comparison has its own. -/
 def sameByKernel (a b : Expr) : MetaM Bool := do
   let type ← Lean.Meta.inferType a
   let u ← Lean.Meta.getLevel type
@@ -230,12 +245,12 @@ def foldTerm? (src : Expr) : MetaM (Except NoFold Fold) := do
       -- the result, with the fold replaced by its components
       let out := body.replace fun e => if e == fold then some state else none
       if out.containsFVar data.fvarId! then return .error .shape
-      let some finish ← readS comps out | return .error .shape
+      let some finish ← (readS comps out).run' readLimit | return .error .shape
       let some seeds ← readTuple n seed | return .error .shape
-      let some seeds ← readAll [] seeds | return .error .shape
+      let some seeds ← (readAll [] seeds).run' readLimit | return .error .shape
       let next := (mkApp (mkApp step state) x).headBeta
       let some next ← readTuple n next | return .error .join
-      let some steps ← readAll ((x, .byte) :: comps) next | return .error .join
+      let some steps ← (readAll ((x, .byte) :: comps) next).run' readLimit | return .error .join
       let F : Fold := { widths := ws, steps, seeds := seeds.map (·.val [] 0), m := modulusOf ws steps, finish }
       if finish.width ws == .w8 then return .error .shape
       -- the source is this definition: checked by the kernel
@@ -298,9 +313,10 @@ def readCnd (c : Expr) : MetaM (Option (Cnd × Expr × Expr)) := do
   | _, _ => return none
 
 /-- Reads a word term. -/
-def readU (v : LoopVars) (e : Expr) : (fuel : Nat := 256) → MetaM (Option U)
+def readU (v : LoopVars) (e : Expr) : (fuel : Nat := 256) → ReadM (Option U)
   | 0 => return none
   | fuel + 1 => do
+  if !(← node) then return none
   let e ← Lean.Meta.whnfCore e
   if e == v.n then return some .n
   if e == v.acc then return some .acc
@@ -338,9 +354,10 @@ def readU (v : LoopVars) (e : Expr) : (fuel : Nat := 256) → MetaM (Option U)
   return none
 
 /-- Reads one turn of a `for` loop. -/
-def readTurn (v : LoopVars) (e : Expr) : (fuel : Nat := 256) → MetaM (Option Turn)
+def readTurn (v : LoopVars) (e : Expr) : (fuel : Nat := 256) → ReadM (Option Turn)
   | 0 => return none
   | fuel + 1 => do
+  if !(← node) then return none
   let e ← Lean.Meta.whnfCore e
   let args := e.getAppArgs
   match e.getAppFn with
@@ -379,13 +396,13 @@ def sumTerm? (src : Expr) : MetaM (Except NoFold (Loop × Exp)) := do
     Lean.Meta.withLocalDeclsDND #[(`i, mkConst ``Nat), (`acc, word)] fun vs => do
       let #[i, acc] := vs | return .error .shape
       let v : LoopVars := { n, i, acc }
-      let read : MetaM (Option Loop) := match loop.getAppFn with
+      let read : ReadM (Option Loop) := match loop.getAppFn with
         | .const ``Nat.fold _ => do
           Lean.Meta.withLocalDeclD `h (← Lean.Meta.mkLt i args[1]!) fun h => do
             return (← readU v (mkApp3 args[2]! i h acc).headBeta).map .fold
         | .const ``List.foldl _ => return (← readU v (mkApp (mkApp args[2]! acc) i).headBeta).map .range
         | _ => return (← readTurn v (mkApp (mkApp args.back! i) acc).headBeta).map .forIn
-      let some l ← read | return .error .shape
+      let some l ← read.run' readLimit | return .error .shape
       -- the source is this definition: checked by the kernel
       if !(← sameByKernel src l.source) then return .error .shape
       let some e := l.term? | return .error .join
