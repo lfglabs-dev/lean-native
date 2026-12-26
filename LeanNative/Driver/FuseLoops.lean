@@ -106,65 +106,181 @@ def applyLets (e : Expr) : Expr :=
   e.replace fun e => if e.isApp && e.getAppFn.isLambda then
     some (applyLet 100 e.getAppFn e.getAppArgs.toList) else none
 
-def isZero (e : Expr) : Bool := e.nat? == some 0 || e.rawNatLit? == some 0
+/-- The functions that build an array or a list and nothing else. -/
+def isProducer (e : Expr) : Bool :=
+  [``Array.map, ``Array.filter, ``Array.filterMap, ``Array.range, ``Array.zip,
+    ``List.map, ``List.filter, ``List.range].any e.isAppOf
 
-/-- `xs.foldl g init` over all of `xs`, as `(g, init, xs)`; also `List.foldl`. -/
-def fold? (e : Expr) : Option (Expr × Expr × Expr) :=
-  match e.getAppFnArgs with
-  | (``Array.foldl, #[_, _, g, init, xs, start, stop]) =>
-    if isZero start && stop.isAppOfArity ``Array.size 2 && stop.appArg! == xs then some (g, init, xs)
-    else none
-  | (``List.foldl, #[_, _, g, init, xs]) => some (g, init, xs)
-  | _ => none
+/-- The equations, by the function at the root of their left side: `fuse_<reader>_<maker>…`. Their
+    arguments have fixed names: `f` belongs to the loop that makes the array, `g` and `init` to the
+    loop that reads it. Earlier entries are tried first. -/
+def rules : Name → List Name
+  | ``Array.foldl => [`foldl_map, `foldl_filter, `foldl_filterMap, `foldl_range, `foldl_zip]
+  | ``List.foldl => [`list_foldl_map, `list_foldl_filter, `list_foldl_range]
+  | ``Array.foldr => [`foldr_map, `foldr_filter]
+  | ``Array.sum => [`sum_map, `sum_filter]
+  | ``Array.foldlM => [`foldlM_map]
+  | ``Array.map => [`map_map, `map_filter, `map_filterMap, `map_range, `map_zip]
+  | ``Array.filter => [`filter_map, `filter_filter, `filter_filterMap, `filter_range, `filter_zip]
+  | ``Array.filterMap => [`filterMap_map, `filterMap_filter, `filterMap_filterMap, `filterMap_range,
+      `filterMap_zip]
+  | ``Array.size => [`size_map, `size_filter, `size_filterMap]
+  | ``Array.countP => [`countP_map, `countP_filter, `countP_range, `countP_zip]
+  | ``Array.any => [`any_map, `any_filter]
+  | ``Array.all => [`all_map, `all_filter]
+  | ``ForIn.forIn => [`forIn_map, `forIn_filterMap_range, `forIn_filterMap_zip, `forIn_filter_range,
+      `forIn_filter_zip, `forIn_filter, `forIn_filterMap, `forIn_range, `forIn_zip, `list_forIn_map]
+  | _ => []
 
-/-- The theorem for a consumer of `xs`, its first arguments, and the function it calls. -/
-def producer? (xs : Expr) : Option (Name × Array Expr × Option Expr) :=
-  let whole (ys start stop : Expr) :=
-    isZero start && stop.isAppOfArity ``Array.size 2 && stop.appArg! == ys
-  match xs.getAppFnArgs with
-  | (``Array.map, #[_, _, f, ys]) => some (`fuse_foldl_map, #[f, ys], some f)
-  | (``Array.filter, #[_, p, ys, start, stop]) =>
-    if whole ys start stop then some (`fuse_foldl_filter, #[p, ys], some p) else none
-  | (``Array.filterMap, #[_, _, f, ys, start, stop]) =>
-    if whole ys start stop then some (`fuse_foldl_filterMap, #[f, ys], some f) else none
-  | (``Array.range, #[n]) => some (`fuse_foldl_range, #[n], none)
-  | (``Array.zip, #[_, _, ys, zs]) => some (`fuse_foldl_zip, #[ys, zs], none)
-  | (``List.map, #[_, _, f, ys]) => some (`fuse_list_foldl_map, #[f, ys], some f)
-  | (``List.filter, #[_, p, ys]) => some (`fuse_list_foldl_filter, #[p, ys], some p)
-  | (``List.range, #[n]) => some (`fuse_list_foldl_range, #[n], none)
-  | _ => none
+/-- These readers may stop early, run backwards, or drop the calls of `f`: `f` itself must be silent. -/
+def strict (rule : Name) : Bool :=
+  [`foldr_map, `foldr_filter, `sum_map, `sum_filter, `foldlM_map, `size_map, `any_map, `any_filter,
+    `countP_map, `countP_filter, `all_map, `all_filter].contains rule || (`forIn).toString.isPrefixOf rule.toString ||
+    rule == `list_forIn_map
 
-def thm (n : Name) : Name := `LeanNative.SafeLoops ++ n
+/-- `countP` runs backwards and these equations forwards: `g` must be silent. -/
+def turns (rule : Name) : Bool := rule == `countP_range || rule == `countP_zip
 
-/-- One fusion step at the root of `e`: the new expression and a proof of `e = new`. -/
-def step? (e : Expr) : MetaM (Option (Expr × Expr)) := do
-  let use (t : Name) (args : Array Expr) (calls? : Option Expr) (g : Expr) := do
-    if let some f := calls? then unless ← silent f do
-      unless ← silent g do return none
-      -- `map` takes each element out of its array, so `f` can write a row in place. A fold does not,
-      -- and `f` would copy the row. A silent `f` has no such writes: they are no `pureExtern`.
-      if t == `fuse_foldl_map || t == `fuse_list_foldl_map then
-        unless ← plain (← whnfR (← inferType f)).bindingDomain! false do return none
-    let pf ← mkAppM (thm t) args
-    -- `instantiateForall` would copy an argument into every place that reads it, so the functions
-    -- go in as variables first.
-    let some rhs ← withLocalDeclsD (← args.mapM fun a => do
-        return (`f, fun _ => inferType a)) fun xs => do
-      let some (_, _, rhs) := (← inferType (mkAppN (← mkAppM (thm t) xs) #[])).eq? | return none
-      return some (rhs.replace fun e => do args[← xs.idxOf? e]?)
-      | return none
-    let rhs := applyLets rhs
-    return some (rhs, ← mkExpectedTypeHint pf (← mkEq e rhs))
-  if let some (g, init, xs) := fold? e then
-    let some (t, args, calls?) := producer? xs | return none
-    match args with
-    | #[f, ys] => if calls?.isSome then use t #[f, g, init, ys] calls? g else use t #[g, init, f, ys] none g
-    | args => use t (#[g, init] ++ args) none g
-  else match e.getAppFnArgs with
-    | (``Array.map, #[_, _, g, xs]) => match xs.getAppFnArgs with
-      | (``Array.map, #[_, _, f, ys]) => use `fuse_map_map #[f, g, ys] (some f) g
-      | _ => return none
-    | _ => return none
+/-- An array with this mark is read in more than one place, so it stays. -/
+def keep : Name := `LeanNative.keep
+def addKeep (e : Expr) : Expr := .mdata (KVMap.empty.setBool keep true) e
+def kept : Expr → Bool
+  | .mdata d _ => d.contains keep
+  | _ => false
+
+/-- Where a function that reads an array has this array among its arguments. -/
+def source? (e : Expr) : Option Nat := do
+  let (at?, arity) ← match e.getAppFn.constName? with
+    | some ``Array.foldl | some ``Array.foldr => some (4, 7)
+    | some ``Array.foldlM => some (6, 9)
+    | some ``Array.sum | some ``Array.map | some ``List.map => some (3, 4)
+    | some ``Array.filter => some (2, 5)
+    | some ``Array.filterMap => some (3, 6)
+    | some ``Array.size => some (1, 2)
+    | some ``Array.countP | some ``List.filter => some (2, 3)
+    | some ``Array.any | some ``Array.all => some (1, 5)
+    | some ``List.foldl => some (4, 5)
+    | some ``ForIn.forIn => some (5, 8)
+    | _ => none
+  guard (e.getAppNumArgs == arity)
+  return at?
+
+/-- Where the library's loops name the size of their array as the end of the run. The same size at any
+    other place, such as the start value, is a second use of the array. -/
+def endsAt (e : Expr) : Nat := if e.isAppOf ``Array.foldr then 5 else e.getAppNumArgs - 1
+
+/-- Is the argument `i` of the loop `e` the size of `xs`, named as its end? -/
+def isEnd (e : Expr) (i : Nat) (a xs : Expr) : Bool :=
+  i == endsAt e && a.isAppOfArity ``Array.size 2 && a.appArg! == xs
+
+/-- Is the fused loop free to hold the source arrays while it runs? The two loops of the program let go
+    of them earlier, and a write to something they share would copy it where stock Lean does not. With
+    elements that hold no array or string, that is at most one copy of the source per loop, in the
+    place of the array that is no longer built. With other elements, every row could be copied. -/
+def mayHold (rule : Name) (arg : Name → Option Expr) (sources : Array Expr) (fSilent : Bool) :
+    MetaM Bool := do
+  if ← sources.allM (plain · false) then return true
+  -- `map` takes each element out of its array, so its function can write a row in place. The other
+  -- loops do not. A silent function has no such writes: they are no `pureExtern`.
+  let maker := rule.toString.splitOn "_" |>.getLast!
+  let reader := rule.toString.splitOn "_" |>.head!
+  if maker == "map" && reader != "map" && !fSilent then return false
+  if reader == "map" && maker != "map" then
+    if let some g := arg `g then unless ← silent g do return false
+  -- The start value of a fold, or the state of its monad, may own a source or its rows.
+  if let some init := arg `init then
+    if let some m := arg `m then unless (← whnfR m).isConstOf ``Id do return false
+    for x in (collectFVars {} init).fvarIds do
+      unless ← plain (← instantiateMVars (← x.getType)) false do return false
+  return true
+
+/-- Use one equation at the root of `e`, if its conditions hold. -/
+def use? (e : Expr) (rule : Name) : MetaM (Option (Expr × Expr)) := do
+  let name := `LeanNative.SafeLoops ++ Name.mkSimple s!"fuse_{rule}"
+  let us ← mkFreshLevelMVars (← getConstInfo name).levelParams.length
+  let thm := mkConst name us
+  let (xs, _, type) ← forallMetaTelescope (← inferType thm)
+  let some (_, lhs, rhs) := type.eq? | return none
+  unless ← withReducibleAndInstances (isDefEq lhs e) do return none
+  let vals ← xs.mapM instantiateMVars
+  if vals.any (·.hasExprMVar) then return none
+  let mut named : List (Name × Expr) := []
+  let mut sources := #[]
+  for x in xs, v in vals do
+    named := (← x.mvarId!.getDecl).userName |> fun n => (n, v) :: named
+    let t ← whnfR (← inferType v)
+    if named.head!.1 matches `xs | `ys then if t.isAppOfArity ``Array 1 || t.isAppOfArity ``List 1 then sources := sources.push t.appArg!
+  let arg := fun n => named.lookup n
+  let fSilent ← match arg `f with | some f => silent f | none => pure true
+  if !fSilent && strict rule then return none
+  if !fSilent || turns rule then
+    if let some g := arg `g then unless ← silent g do return none
+  unless ← mayHold rule arg sources fSilent do return none
+  -- Put the arguments in without `beta`, which would copy them into every place that reads them.
+  let rhs := rhs.replace fun e => do vals[← xs.idxOf? e]?
+  let rhs := applyLets (← instantiateMVars rhs)
+  return some (rhs, ← mkExpectedTypeHint (← instantiateMVars (mkAppN thm vals)) (← mkEq e rhs))
+
+/-- One fusion step at the root of `e`: the new expression and a proof of `e = new`. A `for` first
+    joins the stages that make its array, as it cannot look through two of them. -/
+def step? (fuel : Nat) (e : Expr) : MetaM (Option (Expr × Expr)) := do
+  let fuel + 1 := fuel | return none
+  let .const c _ := e.getAppFn | return none
+  let some i := source? e | return none
+  let xs := e.getAppArgs[i]!
+  if kept xs || !isProducer xs then return none
+  if c == ``ForIn.forIn && !(xs.isAppOf ``Array.map || xs.isAppOf ``List.map) then
+    if let some j := source? xs then
+      let inner := xs.getAppArgs[j]!
+      -- A range or pairs below the last stage have equations of their own.
+      if isProducer inner && !(inner.isAppOf ``Array.range || inner.isAppOf ``Array.zip) then
+        if let some (xs', pf) ← step? fuel xs then
+          let put := fun x => mkAppN e.getAppFn (e.getAppArgs.set! i x)
+          let motive ← withLocalDeclD `x (← inferType xs) fun x => mkLambdaFVars #[x] (put x)
+          return some (put xs', ← mkExpectedTypeHint (← mkCongrArg motive pf) (← mkEq e (put xs')))
+  for rule in rules c do
+    if let some r ← use? e rule then return some r
+  return none
+
+/-- Mark every array that is built at one place in the text and again, with the same arguments, at
+    another. Lean's compiler builds such an array once; fused loops would do the work twice. The bound
+    variables of `e` are numbered in the order in which they are met, so both passes agree. The
+    `xs.size` that the library's loops name as their end is not a second use. `spine` is the loop of
+    which `e` is the function part, with its array. -/
+def visit (count? : Option (Std.HashMap Expr Nat)) (e : Expr) (bound : Array Expr)
+    (spine : Option (Expr × Option Expr)) : StateM (Nat × Std.HashMap Expr Nat) Expr := do
+  let bind (act : Expr → StateM (Nat × Std.HashMap Expr Nat) Expr) := do
+    let (n, m) ← get
+    set (n + 1, m)
+    act (mkFVar ⟨.num `LeanNative n⟩)
+  let mut mark := false
+  if isProducer e && spine.isNone then
+    let key := e.instantiateRev bound
+    match count? with
+    | none => modify fun (n, m) => (n, m.insert key (m.getD key 0 + 1))
+    | some m => mark := m.getD key 0 > 1
+  let e' ← match e with
+    | .app f a =>
+      let (loop, xs?) := spine.getD (e, (source? e).map (e.getAppArgs[·]!))
+      let i := f.getAppNumArgs
+      let f ← visit count? f bound (some (loop, xs?))
+      if xs?.any fun xs => isProducer xs && isEnd loop i a xs then
+        pure (.app f (addKeep a))
+      else pure (.app f (← visit count? a bound none))
+    | .lam n t b i => do
+      let t ← visit count? t bound none
+      bind fun x => return .lam n t (← visit count? b (bound.push x) none) i
+    | .letE n t v b nd => do
+      let v ← visit count? v bound none
+      bind fun x => return .letE n t v (← visit count? b (bound.push x) none) nd
+    | .mdata d b => return .mdata d (← visit count? b bound none)
+    | .proj s i b => return .proj s i (← visit count? b bound none)
+    | e => pure e
+  return if mark then addKeep e' else e'
+
+def markShared (e : Expr) : Expr :=
+  let (_, _, m) := visit none e #[] none |>.run (0, {})
+  visit (some m) e #[] none |>.run' (0, {})
 
 /-- How often the variable `k` occurs in `e`. -/
 def uses (k : Nat) : Expr → Nat
@@ -178,14 +294,9 @@ def uses (k : Nat) : Expr → Nat
 /-- Does `e` run one loop over the variable `k`, with every use of `k` in that loop and none under
     a `fun`, which could run many times? -/
 def readOnce (k : Nat) (e : Expr) : Bool :=
-  let once := e.isAppOf ``Array.map || e.isAppOf ``List.foldl || e.isAppOf ``List.map ||
-    e.isAppOf ``List.filter
-  let source := match fold? e, producer? e with
-    | some (_, _, xs), _ => some xs
-    | _, some (_, args, _) => args.back?
-    | _, _ => none
-  -- The other array loops name the array a second time, for its size.
-  if source == some (.bvar k) then uses k e == (if once then 1 else 2)
+  let args := e.getAppArgs
+  if (source? e).any fun i => args[i]! == .bvar k then
+    uses k e == if args[endsAt e]?.any (isEnd e (endsAt e) · (.bvar k)) then 2 else 1
   else match e with
     | .app f a => (uses k f == 0 && readOnce k a) || (uses k a == 0 && readOnce k f)
     | .letE _ _ v b _ => (uses k v == 0 && readOnce (k+1) b) || (uses (k+1) b == 0 && readOnce k v)
@@ -197,7 +308,7 @@ def readOnce (k : Nat) (e : Expr) : Bool :=
     size: that array would still be shared there, and a write to it would copy it. -/
 def inlineLet? (e : Expr) : MetaM (Option Expr) := do
   let .letE _ _ v b _ := e | return none
-  if (producer? v).isNone || !readOnce 0 b then return none
+  if !isProducer v || !readOnce 0 b then return none
   let rest := b.replace fun e =>
     if e.isAppOfArity ``Array.size 2 && e.appArg!.isFVar then some (mkConst ``Nat.zero) else none
   for x in (collectFVars {} v).fvarIds do
@@ -224,11 +335,12 @@ def inlineLets (fuel : Nat) (e : Expr) : MetaM Expr := do
 
 /-- `e` with all loops fused, and a proof; `none` if there was nothing to do. -/
 def fuse? (e : Expr) : MetaM (Option (Expr × Expr)) := do
-  if (e.find? fun e => (producer? e).isSome).isNone then return none
-  let e ← inlineLets 1000 e
+  if (e.find? isProducer).isNone then return none
+  let e := markShared (← inlineLets 1000 e)
   let done ← IO.mkRef false
   let pre (e : Expr) : SimpM Simp.Step := do
-    if let some (e', pf) ← step? e then
+    if kept e && e.mdataExpr!.isAppOf ``Array.size then return .done { expr := e }
+    if let some (e', pf) ← step? 100 e then
       done.set true
       return .visit { expr := e', proof? := some pf }
     return .continue
