@@ -211,9 +211,13 @@ def sourceProg (P : ProgEnv) (f : String) (k : K) (g : Fn k.params) : ProgEnv wh
       ∀ xs : List UInt64, xs.length = k.params.length → vs = xs.map word → Q (word (apply k.params g xs)) heap
     else P.extCall fn vs heap Q
 
-/-- Not checked: a function outside the module returns a value of the type that `outsideTy?` has for it. -/
-def OutsideOK (m : Module) (P : ProgEnv) : Prop := ∀ fn vs heap Q ty, outsideTy? m fn = some ty → P.extCall fn vs heap Q →
-  P.extCall fn vs heap fun v t => Q v t ∧ HasTy v ty
+/-- Not checked: a function outside the module that is called with arguments of its types returns a value of its type. -/
+def OutsideOK (m : Module) (P : ProgEnv) : Prop := ∀ fn vs heap Q s, outsideSig? m fn = some s → Each HasTy vs s.1 →
+  P.extCall fn vs heap Q → P.extCall fn vs heap fun v t => Q v t ∧ HasTy v s.2
+
+theorem Each.hasTy {vs : List Semantics.Val} : ∀ {ts : List LNIRType}, Each Fits vs (ts.map some) → Each HasTy vs ts
+  | [], h => by cases vs with | nil => trivial | cons => exact h.elim
+  | _ :: _, h => by cases vs with | nil => exact h.elim | cons => exact ⟨h.1 _ rfl, Each.hasTy h.2⟩
 
 theorem find_filter {ds : List Decl} {f fn : String} (h : fn ≠ f) :
     (ds.filter (·.name != f)).find? (·.name == fn) = ds.find? (·.name == fn) := by
@@ -225,11 +229,13 @@ theorem find_filter {ds : List Decl} {f fn : String} (h : fn ≠ f) :
 theorem find_removed (ds : List Decl) (f : String) : (ds.filter (·.name != f)).find? (·.name == f) = none := by
   simp [List.find?_eq_none]
 
-theorem checked_eval {m : Module} {P : ProgEnv} {f : String} {k : K} {g : Fn k.params} (sc : k.scalar = true)
-    (hg : g = K.denote k) (hP : P.decls = m.decls) (ok : CallOK P f k) (chk : callsWithWords f k m = true)
+/-- For any program `P'` that has the functions of `P` besides `f`, and in which a call of `f` with words does what `k` says. -/
+theorem checked_eval {m : Module} {P P' : ProgEnv} {f : String} {k : K} {g : Fn k.params} (sc : k.scalar = true)
+    (hg : g = K.denote k) (hP : P.decls = m.decls) (hd' : ∀ fn, fn ≠ f → P'.decls.find? (·.name == fn) = P.decls.find? (·.name == fn))
+    (hx' : ∀ fn, fn ≠ f → P'.extCall fn = P.extCall fn) (ok : CallOK P' f k) (chk : callsWithWords f k m = true)
     (out : OutsideOK m P) {env jps heap c Q} (h : OmniEval (sourceProg P f k g) env jps heap c Q) :
     ∀ {ret js ts}, EnvOK ts env → JoinsOK m ret js jps → wordCalls m ret js ts c = true →
-      OmniEval P env jps heap c fun v t => Q v t ∧ HasTy v ret := by
+      OmniEval P' env jps heap c fun v t => Q v t ∧ HasTy v ret := by
   simp only [callsWithWords, Bool.and_eq_true, List.all_eq_true, Option.any_eq_true, beq_iff_eq] at chk
   obtain ⟨⟨df, hf, pf, rf⟩, chk⟩ := chk
   induction h with
@@ -270,7 +276,7 @@ theorem checked_eval {m : Module} {P : ProgEnv} {f : String} {k : K} {g : Fn k.p
     have e0 : EnvOK [] [] := by intro x v hv; simp [VarEnv.lookup?] at hv
     have a := he.args ha
     rw [wa] at a
-    refine .callInternal ha (hP ▸ hd) hb (ih (e0.params a hb) (by simp [JoinsOK]) (chk d (List.mem_of_find?_eq_some hd))) ?_
+    refine .callInternal ha (by rw [hd' _ nf, hP]; exact hd) hb (ih (e0.params a hb) (by simp [JoinsOK]) (chk d (List.mem_of_find?_eq_some hd))) ?_
     intro v t hq
     exact ihk v t hq.1 (he.bind (wt ▸ hq.2)) hj w
   | @callExtern env jps heap dst ty fn args vs c Q Qmid ha hd hx _ ihk =>
@@ -289,11 +295,14 @@ theorem checked_eval {m : Module} {P : ProgEnv} {f : String} {k : K} {g : Fn k.p
       rw [wt, rf] at w ⊢
       exact ok env jps heap args xs dst c _ l ha (ihk _ _ q (he.bind (ty := .scalar .i64) ⟨_, rfl⟩) hj w)
     · rw [sourceProg, find_filter e, hP] at hd
-      simp only [wordCalls, callFits, hd, Bool.and_eq_true, beq_iff_eq] at w
+      simp only [wordCalls, callFits, hd, Bool.and_eq_true, Option.any_eq_true, beq_iff_eq] at w
+      obtain ⟨⟨s, hs, wa, rfl⟩, w⟩ := w
+      have a := he.args ha
+      rw [wa] at a
       simp only [sourceProg, ite_eq_right e] at hx
-      refine .callExtern ha (hP ▸ hd) (out _ _ _ _ _ w.1 hx) ?_
+      refine .callExtern ha (by rw [hd' _ e, hP]; exact hd) (by rw [hx' _ e]; exact out _ _ _ _ _ hs a.hasTy hx) ?_
       intro v t hq
-      exact ihk v t hq.1 (he.bind hq.2) hj w.2
+      exact ihk v t hq.1 (he.bind hq.2) hj w
   | @cases env jps heap x v alts d env' b Q hx hm _ ih =>
     intro ret js ts he hj w
     have ⟨wa, wd⟩ : wordCallsAlts m ret js ts alts = true ∧ ∀ c, d = some c → wordCalls m ret js ts c = true := by
@@ -322,6 +331,42 @@ theorem checked_eval {m : Module} {P : ProgEnv} {f : String} {k : K} {g : Fn k.p
     simp only [wordCalls, Bool.and_eq_true] at w
     exact .guardFalse a (ih he hj w.2)
 
+theorem Each.fits {vs : List Semantics.Val} : ∀ {ps : List Param}, Each HasTy vs (ps.map (·.ty)) → Each Fits vs (ps.map (some ·.ty))
+  | [], h => by cases vs with | nil => trivial | cons => exact h.elim
+  | _ :: _, h => by cases vs with | nil => exact h.elim | cons => exact ⟨by rintro _ ⟨⟩; exact h.1, Each.fits h.2⟩
+
+theorem EnvOK.start {ps : List Param} {vs env} (args : Each HasTy vs (ps.map (·.ty))) (h : bindParamList ps vs [] = some env) :
+    EnvOK (bound [] (paramTys ps)) env :=
+  EnvOK.params (ts := []) (by intro x v hv; simp [VarEnv.lookup?] at hv) args.fits h
+
+/-- `P` where a call of `f` has a result only if it passes one `.word .i64` for each parameter: after any other call no
+    postcondition holds. -/
+def wordsProg (P : ProgEnv) (f : String) (k : K) (g : Fn k.params) : ProgEnv where
+  decls := P.decls.filter (·.name != f)
+  extCall fn vs heap Q := if fn = f then
+      ∃ xs : List UInt64, xs.length = k.params.length ∧ vs = xs.map word ∧ Q (word (apply k.params g xs)) heap
+    else P.extCall fn vs heap Q
+
+/-- The check implies the premise of `install_source` at every call: a run of a function of the module that assumes nothing
+    about a call of `f` with other arguments is a run in which each call of `f` passes one `.word .i64` for each parameter. -/
+theorem every_call_words {m : Module} {P : ProgEnv} {f : String} {k : K} {g : Fn k.params}
+    (sc : k.scalar = true) (accepted : g = K.denote k) (hP : P.decls = m.decls)
+    (chk : callsWithWords f k m = true) (out : OutsideOK m P)
+    {d : Decl} (hd : d ∈ m.decls) {vs env heap Q} (args : Each HasTy vs (d.params.map (·.ty)))
+    (start : bindParamList d.params vs [] = some env) (h : OmniEval (sourceProg P f k g) env [] heap d.body Q) :
+    OmniEval (wordsProg P f k g) env [] heap d.body fun v t => Q v t ∧ HasTy v d.retTy := by
+  have c := chk
+  simp only [callsWithWords, Bool.and_eq_true, List.all_eq_true] at c
+  refine checked_eval sc accepted hP (fun _ n => find_filter n) (fun _ n => by simp [wordsProg, n]) ?_ chk out h
+    (.start args start) (by simp [JoinsOK]) (c.2 d hd)
+  intro env jps heap vars xs dst rest Q l hv hr
+  refine .callExtern (Qmid := fun v t => v = word (apply k.params g xs) ∧ t = heap) hv (find_removed _ _) ?_ ?_
+  · simp only [wordsProg, ite_true]
+    exact ⟨xs, l, rfl, rfl, trivial⟩
+  · rintro _ _ ⟨rfl, rfl⟩
+    have e : apply k.params g xs = k.value xs := by rw [accepted, K.denote, apply_curry _ _ _ sc l]; rfl
+    rw [e]; exact hr
+
 /-- The whole program. `m` is the module that goes to `LLVMLower`; it has `lower f k` as its declaration `f`. A declaration
     `d` is started with arguments of its declared types, and functions outside the module return values of theirs. -/
 theorem installed_program {m : Module} {P : ProgEnv} {f : String} {k : K} {g : Fn k.params} (wf : k.wf = true)
@@ -332,16 +377,7 @@ theorem installed_program {m : Module} {P : ProgEnv} {f : String} {k : K} {g : F
     OmniEval P env [] heap d.body fun v t => Q v t ∧ HasTy v d.retTy := by
   have c := chk
   simp only [callsWithWords, Bool.and_eq_true, List.all_eq_true] at c
-  have e0 : EnvOK [] [] := by intro x v hv; simp [VarEnv.lookup?] at hv
-  have a : Each Fits vs (d.params.map (some ·.ty)) := by
-    clear start
-    generalize d.params = ps at args
-    induction ps generalizing vs with
-    | nil => cases vs with | nil => trivial | cons => exact args.elim
-    | cons p ps ih =>
-      cases vs with
-      | nil => exact args.elim
-      | cons => exact ⟨by rintro _ ⟨⟩; exact args.1, ih args.2⟩
-  exact checked_eval sc accepted hP ((lower_ok f k wf sc).2 P (hP ▸ there)) chk out h (e0.params a start) (by simp [JoinsOK]) (c.2 d hd)
+  exact checked_eval sc accepted hP (fun _ _ => rfl) (fun _ _ => rfl) ((lower_ok f k wf sc).2 P (hP ▸ there)) chk out h
+    (.start args start) (by simp [JoinsOK]) (c.2 d hd)
 
 end LeanNative.Replace

@@ -388,26 +388,42 @@ for name, fn, thm in [("f", "f", "forF"), ("g", "g", "forG")]:
     if exe is None: bad(f"table {name}: {why}")
     elif out(exe, small) != want: bad(f"table {name}: value")
     print(f"table {name}: {'installed' if exe else why}", flush=True)
-# each caller casts the word to `usize` and passes that to `f`: LLVM has one type for both
-def usize(x):
-    if isinstance(x, list): return [usize(y) for y in x]
-    if not isinstance(x, dict): return x
-    x = {k: usize(y) for k, y in x.items()}
-    if x.get("call", {}).get("callee") != "l_f": return x
-    return {"letOp": dict(dst=9999, ty={"scalar": {"s": "usize"}}, op={"zext": {"fromTy": "i64", "toTy": "usize"}},
-                          args=x["call"]["args"], k={"call": dict(x["call"], args=[9999])})}
-CAST = dict(PROGRAM, module=usize(PROGRAM["module"]))
-# the same through the parameter of a join point, declared `i64`: the call itself looks right
-def joined(x):
-    if isinstance(x, list): return [joined(y) for y in x]
-    if not isinstance(x, dict): return x
-    c = x.get("call", {})
-    if c.get("callee") != "l_f": return {k: joined(y) for k, y in x.items()}
-    return {"jp": dict(id=9998, params=[dict(id=9997, name="", borrow=False, ty={"scalar": {"s": "i64"}})], body={"call": dict(c, args=[9997])},
-                       k={"letOp": dict(dst=9999, ty={"scalar": {"s": "usize"}}, op={"zext": {"fromTy": "i64", "toTy": "usize"}},
-                                        args=c["args"], k={"jmp": dict(id=9998, args=[9999])})})}
-JOINED = dict(PROGRAM, module=joined(PROGRAM["module"]))
-if CAST == PROGRAM or JOINED == PROGRAM: sys.exit("no call of l_f")
+# The program with other code around each call of `l_f`. LLVM has one type for `i64` and `usize`, so it takes all of these.
+# Each way is tried with a word, which has to be installed, and with a `usize` that arrives where `i64` is declared.
+I64, USIZE = {"scalar": {"s": "i64"}}, {"scalar": {"s": "usize"}}
+def call(dst, ty, callee, args, k): return {"call": dict(dst=dst, ty=ty, callee=callee, args=args, k=k)}
+def cast(ty, x, k):
+    return {"letOp": dict(dst=9999, ty=ty, op={"zext": {"fromTy": "i64", "toTy": ty["scalar"]["s"]}}, args=[x], k=k)}
+def param(id, ty): return dict(id=id, name="", borrow=False, ty=ty)
+# `recursive` keeps the optimizer from copying the body into the caller
+def decl(name, ty, body): return dict(name=name, params=[param(0, ty)], retTy=I64, recursive=True, body=body)
+def around(make, more=()):
+    def go(x):
+        if isinstance(x, list): return [go(y) for y in x]
+        if not isinstance(x, dict): return x
+        if x.get("call", {}).get("callee") == "l_f": return make(x["call"], x["call"]["args"][0])
+        return {k: go(y) for k, y in x.items()}
+    module = go(PROGRAM["module"])
+    if module == PROGRAM["module"]: sys.exit("no call of l_f")
+    return dict(PROGRAM, module=dict(module, decls=module["decls"] + list(more)))
+WAYS = {
+ "directly": lambda ty: around(lambda c, x: cast(ty, x, {"call": dict(c, args=[9999])})),
+ "through a join point": lambda ty: around(lambda c, x: {"jp": dict(id=9998, params=[param(9997, I64)],
+    body={"call": dict(c, args=[9997])}, k=cast(ty, x, {"jmp": dict(id=9998, args=[9999])}))}),
+ "through a helper": lambda ty: around(lambda c, x: cast(ty, x, {"call": dict(c, callee="l_zg", args=[9999])}),
+    [decl("l_zg", I64, call(1, I64, "l_f", [0], {"ret": dict(src=1)}))]),
+ "from a call": lambda ty: around(lambda c, x: cast(ty, x,
+    call(9998, "obj", "lean_native_rt_box_" + BOX[ty["scalar"]["s"]], [9999],
+         call(9997, I64, "lean_native_rt_unbox_" + BOX[ty["scalar"]["s"]], [9998], {"call": dict(c, args=[9997])})))),
+ "from a return": lambda ty: around(lambda c, x: cast(ty, x, call(9998, I64, "l_zr", [9999], {"call": dict(c, args=[9998])})),
+    [decl("l_zr", ty, {"ret": dict(src=0)})]),
+}
+BOX = dict(i64="uint64", usize="usize")
+for way, make in WAYS.items():
+    exe, why = install("word " + way, program=make(I64))
+    if exe is None: bad(f"table word {way}: {why}")
+    elif out(exe, small) != want: bad(f"table word {way}: value")
+    print(f"table word {way}: {'installed' if exe else why}", flush=True)
 def flip(name, at=-9):
     def go(d): b = bytearray((d / name).read_bytes()); b[at] ^= 1; (d / name).write_bytes(b)
     return go
@@ -433,8 +449,7 @@ for name, (why, args) in {
  "no theorem": ("MISSING nothing not found", dict(thm="nothing")), "no function": ("MISSING nothing not found", dict(fn="nothing")),
  "no such code": ("install: not one definition in C", dict(program=dict(PROGRAM, stockC=PROGRAM["stockC"].replace("l_f(", "l_e(")))),
  "no parameter": ("install: no parameter", dict(fn="c", thm="constant")),
- "usize for the word": ("install: a value without its declared type", dict(program=CAST)),
- "usize through a join point": ("install: a value without its declared type", dict(program=JOINED)),
+ **{"usize " + way: ("install: a value without its declared type", dict(program=make(USIZE))) for way, make in WAYS.items()},
  "no table": (r"internal: no such file or directory .*table\.json", dict(spoil=lambda d: (d / "table.json").unlink())),
 }.items():
     exe, got = install(name, **args)

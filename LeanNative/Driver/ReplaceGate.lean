@@ -888,32 +888,38 @@ def litTy : LNIR0.Lit → LNIRType
   | .imm _ => .obj
   | .unit => .unit
 
-/-- The type of a result of the runtime. LLVM's `i64` stands for two types, so these functions are listed. -/
-def runtimeTy? (g : String) : Option LNIRType := do
-  match (← Backend.RuntimeAbi.lookupRuntimeShim? g).retTy with
-  | .void => some .unit
-  | .ptr _ => some .obj
-  | .int .i8 => some (.scalar .i8)
-  | .int .i16 => some (.scalar .i16)
-  | .int .i32 => some (.scalar .i32)
-  | .int .i64 =>
-    let g := g.drop "lean_native_rt_".length |>.toString
-    if ["unbox", "unbox_uint64", "ctor_get_uint64", "uint64_of_nat", "int64_of_int", "string_hash", "uint64_mix_hash"].contains g then
-      some (.scalar .i64)
-    else if ["unbox_usize", "array_size", "sarray_size", "usize_of_nat", "uint32_to_usize"].contains g then
-      some (.scalar .usize)
-    else none
-  | _ => none
+/-- What a function takes and returns. -/
+abbrev Signature := List LNIRType × LNIRType
 
-/-- The declared type of a result of a function that is no declaration of the module. -/
-def outsideTy? (m : LNIR0.Module) (g : String) : Option LNIRType :=
-  if g.startsWith "lean_native_rt_" then runtimeTy? g else (m.externSigs.find? (·.1 == g)).map (·.2.2)
+/-- Of a function of the runtime. LLVM's `i64` stands for two types, so the functions that have one are listed. -/
+def runtimeSig? (g : String) : Option Signature := do
+  let abi ← Backend.RuntimeAbi.lookupRuntimeShim? g
+  let g := g.drop "lean_native_rt_".length |>.toString
+  let ty? : Backend.LLVMAst.LLVMType → Option LNIRType
+    | .void => some .unit
+    | .ptr _ => some .obj
+    | .int .i8 => some (.scalar .i8)
+    | .int .i16 => some (.scalar .i16)
+    | .int .i32 => some (.scalar .i32)
+    | .int .i64 =>
+      if ["box", "unbox", "box_uint64", "unbox_uint64", "ctor_get_uint64", "ctor_set_uint64", "uint64_of_nat", "uint64_to_nat",
+          "int64_of_int", "string_hash", "uint64_mix_hash"].contains g then some (.scalar .i64)
+      else if ["box_usize", "unbox_usize", "ctor_set_usize", "array_size", "sarray_size", "array_uget", "array_uget_borrowed",
+          "array_uset", "byte_array_uget", "byte_array_uset", "usize_of_nat", "usize_to_nat", "uint32_to_usize"].contains g then
+        some (.scalar .usize)
+      else none
+    | _ => none
+  return (← abi.paramTys.mapM ty?, ← ty? abi.retTy)
 
-/-- A call passes the declared types, when the callee is a declaration of the module, and binds the declared result. -/
+/-- Of a function that is no declaration of the module. -/
+def outsideSig? (m : LNIR0.Module) (g : String) : Option Signature :=
+  if g.startsWith "lean_native_rt_" then runtimeSig? g else (m.externSigs.find? (·.1 == g)).map (·.2)
+
+/-- A call passes exactly the declared types and binds the declared result. A function without a known signature is refused. -/
 def callFits (m : LNIR0.Module) (g : String) (args : List (Option LNIRType)) (ty : LNIRType) : Bool :=
   match m.decls.find? (·.name == g) with
   | some d => args == d.params.map (some ·.ty) && ty == d.retTy
-  | none => outsideTy? m g == some ty
+  | none => (outsideSig? m g).any fun s => args == s.1.map some && ty == s.2
 
 /-- More variables, bound from the first to the last. -/
 def bound (ts : Types) (new : Types) : Types := new.reverse ++ ts

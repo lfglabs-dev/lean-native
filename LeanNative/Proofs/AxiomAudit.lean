@@ -2714,6 +2714,7 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.install_ok
   , ``LeanNative.Replace.install_some
   , ``LeanNative.Replace.install_source
+  , ``LeanNative.Replace.every_call_words
   , ``LeanNative.Replace.installed_program
   , ``LeanNative.Replace.sample_run
   , ``LeanNative.Replace.sample_refused

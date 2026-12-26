@@ -166,7 +166,7 @@ the runtime.
 - **Not tested:** Elaborating untrusted third-party metaprograms that execute arbitrary `IO` inside
   `initialize` blocks during compilation.
 
-### Nullary constant reads and project FFI calls
+### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
 `LeanNative/Driver/BuildExe.lean`, 1130 lines
@@ -202,7 +202,7 @@ the runtime.
 
 ### Replacement gate
 
-`LeanNative/Driver/ReplaceGate.lean`, 983 lines
+`LeanNative/Driver/ReplaceGate.lean`, 989 lines
 
 - **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
   `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
@@ -219,13 +219,15 @@ the runtime.
     in stock's C text and a symbol that nothing else claims, and nothing takes its address.
   - `closedRefusal`, after the optimizer: the declaration `f` is `lower f k` (`exactEq`), its address is not
     taken (`callsOnly`), and every value has the type declared for it (`callsWithWords`, `wordCalls`), so
-    that each call of `f` passes one `i64` for each parameter.
+    that each call of `f` passes one `i64` for each parameter. That covers jumps, returns, and arguments and
+    results of every call; a call of a function whose signature is not known (`outsideSig?`) is refused.
   - `textRefusal`: the LLVM text is the one made of that module, and only calls `f` (`onlyCalled`).
 - **Trusted:** One assumption: the replacement is right. If it is not, the program can give wrong results
   without any error, and no later check compares the kernel with `f`. No theorem is about these checks,
-  except that `Replace.installed_program` shows what `callsWithWords` gives in the semantics of `LNIR0`. It
-  assumes that functions outside the module, the runtime among them, return values of the types that
-  `externSigs` and `runtimeTy?` have for them. Taken on trust in this file:
+  except that `Replace.every_call_words` and `Replace.installed_program` show what `callsWithWords` gives in
+  the semantics of `LNIR0`. They assume that a function outside the module, the runtime among them, returns a
+  value of its type in `externSigs` or `runtimeSig?` when it is called with arguments of its types there.
+  Taken on trust in this file:
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.
   - No function in `quiet` has an effect that Lean's equality does not see, and the refusals above are

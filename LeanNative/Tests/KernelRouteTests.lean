@@ -75,10 +75,33 @@ def viaOther : LNIR0.Code := .call 5 i64 "l_o" [0, 3] (callOf 5)
   [some true, some false, some false, some false]
 -- the caller itself returns something else than it declares
 #guard [0, 3].map (fun x => passes (.ret x)) == [some true, some false]
--- the result of a function outside the module, and of the runtime
+-- a function outside the module and the runtime: the result, then an argument
 #guard [i64, usize].map (fun ty => passes (.call 5 i64 "l_e" [0] (callOf 5)) [] [("l_e", [i64], ty)]) == [some true, some false]
-#guard ["uint64_of_nat", "usize_of_nat"].map (fun g => passes (.call 5 i64 ("lean_native_rt_" ++ g) [1] (callOf 5))) ==
-  [some true, some false]
+#guard [i64, usize].map (fun ty => passes (.call 5 i64 "l_e" [0] (callOf 5)) [] [("l_e", [ty], i64)]) == [some true, some false]
+#guard ["uint64_of_nat", "usize_of_nat", "unbox_uint64", "unbox_usize"].map (fun g =>
+  passes (.call 5 i64 ("lean_native_rt_" ++ g) [1] (callOf 5))) == [some true, some false, some true, some false]
+#guard ["box_uint64", "box_usize", "uint64_to_nat", "usize_to_nat"].map (fun g =>
+  passes (.call 5 .obj ("lean_native_rt_" ++ g) [0] (callOf 0))) == [some true, some false, some true, some false]
+
+/-! The four ways of the second review, each with the reason that `kernel-install` gives. -/
+
+/-- The reason for the module with this code of the caller. -/
+def why (body : LNIR0.Code) (more : List LNIR0.Decl := []) : Option String := do
+  let m ← withCaller [] (body := body)
+  let m : LNIR0.Module := { m with decls := m.decls ++ more }
+  if assembles (some m) then Gate.closedRefusal "l_f" divisorK m else some "LLVM types"
+def noType := some "install: a value without its declared type"
+/-- `l_g (p : ty) := l_f p` -/
+def helper (ty : LNIRType) : List LNIR0.Decl := [{ name := "l_g", params := [{ id := 0, ty }], retTy := i64, body := callOf 0 }]
+
+-- (a) a jump
+#guard [0, 3].map (fun x => why (.jp 0 [{ id := 5, ty := i64 }] (callOf 5) (.jmp 0 [x]))) == [none, noType]
+-- (b) a helper that hands its parameter on: called with a `usize`, or declared with one
+#guard [(0, i64), (3, i64), (3, usize)].map (fun (x, ty) => why (.call 5 i64 "l_g" [x] (.ret 5)) (helper ty)) == [none, noType, noType]
+-- (c) the result of a call
+#guard ["unbox_uint64", "unbox_usize"].map (fun g => why (.call 5 i64 ("lean_native_rt_" ++ g) [1] (callOf 5))) == [none, noType]
+-- (d) the return of another function: only its own `.ret` is wrong
+#guard [0, 3].map (fun x => why viaOther (other i64 i64 x)) == [none, noType]
 -- two bindings of one name: the last one counts
 #guard passes (.jp 0 [{ id := 5, ty := i64 }, { id := 5, ty := usize }] (callOf 5) (.jmp 0 [0, 3])) != some true
 #guard !words (withCaller [] (body := .cases 1 [.ctorAlt 0 [] [(5, .i64), (5, .usize)] (callOf 5)] none))
@@ -96,7 +119,7 @@ def viaOther : LNIR0.Code := .call 5 i64 "l_o" [0, 3] (callOf 5)
 #guard !words (withCaller [] (body := .guard (.constBool true) (callOf 0) (callOf 3)))
 
 -- no function of the runtime with an `i64` for LLVM is left without one of the two types
-#guard Backend.RuntimeAbi.allRuntimeShimAbis.all fun s => (Gate.runtimeTy? s.symbol).isSome
+#guard Backend.RuntimeAbi.allRuntimeShimAbis.all fun s => (Gate.runtimeSig? s.symbol).isSome
 
 /-! ## Stock C loses the old function -/
 
