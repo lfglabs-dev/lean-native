@@ -39,6 +39,8 @@ IMAGE = 'image'
 NAME = 'emit_u32_ATErv3_0_v'
 CHAIN = 'not a chain of filters and maps of the whole array'
 NONE = 'no function on an array of words'
+SAME = 'a loop whose body does not depend on the element'
+SETTLES = "a loop that compares its variable with a constant: LLVM's code may skip the elements after that"
 NOT_ADDS = 'not a loop over the whole array that adds'
 # name: (source, answer about `f` or, if a dict, about each function)
 CASES = {
@@ -67,6 +69,10 @@ CASES = {
     'closure': (test('fun x => x % 3 == 0').replace('f xs\n', '(#[xs, xs].map f)[1]!\n'), IMAGE),
     'startup': (test('fun x => x % 3 == 0', after='def early : Nat := (f #[3, 4, 6]).size\n').replace('{xs.size}', '{early} {xs.size}'), IMAGE),
     'task': (test('fun x => x % 3 == 0').replace('f xs\n', '(Task.spawn fun _ => f xs).get\n'), IMAGE),
+    # a function that is too long for the search does not take the other one with it
+    'too_long': (test('fun x => x % 3 == 0', 'def g0 (x : UInt32) : UInt32 := x\n' + ''.join(
+        f'def g{i + 1} (x : UInt32) : UInt32 := ((g{i} x ^^^ {i}) * 3 + 1) ^^^ 5\n' for i in range(200))
+        + 'def g (xs : Array UInt32) : Array UInt32 := xs.map g200\n').replace('f xs\n', 'g (f xs)\n'), {'f': IMAGE, 'g': None}),
     # other functions
     'mod5': (test('fun x => x % 5 == 0'), IMAGE),
     'rest1': (test('fun x => x % 3 == 1'), IMAGE),
@@ -174,6 +180,20 @@ CASES = {
     # the kernel may not count up to a constant of 64 bits
     'min_down': (total('xs.foldl (fun s x => if s > x.toUInt64 * 18446744073709551615 + 9223372036854775807 then x.toUInt64 * 18446744073709551615 + 9223372036854775807 else s) 2251799813685248'), IMAGE),
     'max_far': (total('xs.foldl (fun s x => if s < x.toUInt64 * 9223372036854775809 then x.toUInt64 * 9223372036854775809 else s) 0'), IMAGE),
+    'min_shifted': (total('xs.foldl (fun s x => if s ≥ x.toUInt64 * 8796093022208 then x.toUInt64 * 8796093022208 else s) 18446744073709551615', 64, 8), IMAGE),
+    # faster than LLVM's code only as long as the variable is below the constant
+    'max_settles': (total('xs.foldl (fun s x => if s < 9 && x &&& 1 == 1 then 9 else s) 0', 32), SETTLES),
+    'min_settles': (total('xs.foldl (fun s x => if 9 < s && x.toUInt32 % 34 == 3 then 9 else s) 4294967295', 32, 8), SETTLES),
+    'max_settles_own': (total('xs.foldl mark 0', 32, before='def mark (s x : UInt32) : UInt32 := if x % 7 = 3 ∧ s ≤ 8 then 9 else s\n'), SETTLES),
+    'max_settles_for': (total(FOR % 'if s < 9 && x &&& 1 == 1 then s := 9', 32), SETTLES),
+    # LLVM's code has no loop
+    'sum_ones': (total('xs.foldl (fun s _ => s + 3) 0', 32), SAME),
+    'max_same': (total('xs.foldl (fun s x => max s (x ^^^ x)) 0', 32), SAME),
+    'xor_same': (total('xs.foldl (fun s x => s ^^^ (x - x)) 0', 32), SAME),
+    'never': (test('fun _ => false'), 'a filter that keeps nothing'),
+    # two values, and LLVM's code looks at each element
+    'or_bit': (total('xs.foldl (fun s x => s ||| (x &&& 1)) 0', 32), IMAGE),
+    'max_two': (total('xs.foldl (fun s x => max s (if x &&& 1 == 1 then 9 else 4)) 0', 32), IMAGE),
     'sum_gated': (total(FOR % 'if (x * 3 + 1) &&& 5 != 0 then s := s + (x * 3 + 1)', 32), IMAGE),
     # loops with another operation than `+`
     'max': (total('xs.foldl max 0', 32), IMAGE),

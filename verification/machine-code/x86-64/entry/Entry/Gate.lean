@@ -486,6 +486,10 @@ partial def value (state : Expr) (e : Expr) : MetaM (Expr × Expr) := withIncRec
     let (s, p) ← value state e'
     return (s, ← mkExpectedTypeHint p (goal e s))
 
+/-- Why `if s < 9 && p x then 9 else s` is refused. It has a proof, and an entry where `s` stays below 9 is faster than LLVM's code. But where `s`
+is soon 9, LLVM's code needs five instructions for an element: less than an entry without AVX-512, and with it for few elements. -/
+def settles : String := "compares its variable with a constant: LLVM's code may skip the elements after that"
+
 /-- Reads what a round gives, for the operation `op`: the variable and something. -/
 partial def joins {n : Nat} (op : Join) (el : Elem n) (a : Expr) : Expr → MetaM (Read n .word) := reading el ``Joins fun e => do
   let lemma (s : String) : Name := `Entry ++ el.type ++ .mkSimple s!"{op.text}_{s}"
@@ -512,6 +516,8 @@ partial def joins {n : Nat} (op : Join) (el : Elem n) (a : Expr) : Expr → Meta
       let some r := [(``LT.lt, "lt"), (``LE.le, "le")].lookup f | twice
       unless op == .min || op == .max do twice
       let (first, other) ← if x == a && none y then pure (true, y) else if y == a && none x then pure (false, x) else twice
+      -- once the variable has passed the number, LLVM's code goes over the other elements without a look at them
+      unless other.containsFVar el.x.fvarId! do throwError settles
       let (t, h) ← word el other
       try by_ el ``Joins e t (lemma s!"{r}_{if first then "right" else "left"}") #[h] catch _ => twice
     | (``Not, #[q]) => through ``joins_not (← chosen type q t s)
@@ -744,6 +750,15 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (op : Op
     let (g, i, p) ← try summing n m type sum own op xs e' catch x => if mine || !e.getAppFn.isConst then throw x else throwError why
     return (g, i, ← mkExpectedTypeHint p (← goal e xs g i))
 
+/-- Whether `g` seems to have the same value for all elements of `n` bits. LLVM's code is then without a loop, and an entry has one. This only chooses
+what is refused: with too few samples a good entry is lost, and nothing else. -/
+def constant {m : Nat} (n : Nat) (g : Term m .word) : Bool :=
+  let near := ((List.range (n + 1)).map (2 ^ ·) ++ g.lits).flatMap fun v => [v - 1, v, v + 1]
+  let far := (List.range 300).map (· * 2654435761 % 4294967311)
+  match (near ++ far).map fun v => g.den (.ofNat m (v % 2 ^ n)) with
+  | [] => true
+  | v :: vs => vs.all (· == v)
+
 /-- The plan that the search of `Name.lean` finds, if its name gives it back. -/
 def searched (find : Unit → Option Plan) : Except String Plan := do
   let some plan := find () | throw "no code for several words at a time"
@@ -773,9 +788,15 @@ def equation (own : Name → Bool) (f : Name) (search : (Unit → Option Plan) �
       unless n ≤ m do throwError "a sum with fewer bits than the elements"
       -- a loop is read as a sum first; the reason why it is not one is kept
       let (op, g, i, p) ← try pure (none, ← summing n m type sum own none xs fxs) catch x =>
-        let read ← [Join.xor, .and, .or, .min, .max].findSomeM? fun op => observing? do pure (some op, ← summing n m type sum own (some op) xs fxs)
-        let some a := read | throw x
+        let mut why := x
+        let mut read := none
+        for op in [Join.xor, .and, .or, .min, .max] do
+          if read.isNone then
+            try read := some (some op, ← summing n m type sum own (some op) xs fxs)
+            catch y => if (← y.toMessageData.toString) == "a loop that " ++ settles then why := y
+        let some a := read | throw why
         pure a
+      if constant n g then throwError "a loop whose body does not depend on the element"
       if let some op := op then
         let (type, p) ← equal (← mkAppOptM ``joined #[mkConst type, mkConst sum, none, none, none, none, quoteJoin op, quote g, mkRawNatLit i]) p
         return ← named type p s!"{f} = Entry.joined {repr op} ({repr g}) {i}" m fun _ => joinPlan? n op g i
@@ -785,6 +806,7 @@ def equation (own : Name → Bool) (f : Name) (search : (Unit → Option Plan) �
     let same ← isType to type
     -- the entry for the same numbers as `UInt32` (`sends_correct`)
     let numbers (c : Term 32 .cond) (g : Term 32 .word) (p : Expr) : MetaM (Expr × Expr × Accepted) := do
+      if c.simp == .bool false then throwError "a filter that keeps nothing"
       named (← mkForallFVars #[xs] (← mkAppM ``Sends #[xs, fxs, quote c, quote g])) (← mkLambdaFVars #[xs] p)
         s!"∀ xs, Entry.Sends xs ({f} xs) ({repr c}) ({repr g})" none fun _ => emitPlan? c g
     if h : n = 32 then
@@ -792,6 +814,7 @@ def equation (own : Name → Bool) (f : Name) (search : (Unit → Option Plan) �
         let read ← try Except.ok <$> chain n type own xs fxs catch x => pure (.error x)
         match read with
         | .ok (c, g, p) =>
+          if c.simp == .bool false then throwError "a filter that keeps nothing"
           let (type, p) ← equal (← mkAppOptM ``emit #[mkConst type, none, none, quote c, quote g]) p
           return ← named type p s!"{f} = Entry.emit ({repr c}) ({repr g})" none fun _ => emitPlan? (h ▸ c) (h ▸ g)
         | .error x =>
@@ -833,7 +856,9 @@ unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : I
       throw (.userError s!"{i.module} is not a module of the toolchain")
   enableInitializersExecution
   let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Entry.Join }) {}
-  let (answers, _) ← (fs.mapM (accept program)).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
+  -- the limits of depth and time hold for each function: one that reaches them does not take the others with it
+  let decide (f : Name) := withCurrHeartbeats (tryCatchRuntimeEx (accept program f) fun e => return .error (← e.toMessageData.toString))
+  let (answers, _) ← (fs.mapM decide).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
   return answers
 
 end Entry.Gate

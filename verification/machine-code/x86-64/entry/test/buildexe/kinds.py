@@ -1,4 +1,4 @@
-"""kinds.py NATIVE CORE [FAMILY [SIZE,SIZE...]]: the time of one call for several functions, by stock Lean, by the ordinary build and with an image.
+"""kinds.py NATIVE CORE [FAMILY [SIZE,SIZE... [PART OF A NAME]]]: the time of one call for several functions, by stock Lean, by the ordinary build and with an image.
 
 Time.lean with another function in the place of `thirds`. The array exists before the clock starts. Nanoseconds, median of the rounds;
 the programs take turns. `scalar` is the image with a feature word without AVX-512. `made` is the time for making an array and one call
@@ -49,6 +49,22 @@ JOINS = {
     'countP': '(xs.countP (· < 2147483648)).toUInt32',
     'filter, map, max': '((xs.filter (· % 2 == 0)).map (· / 3)).foldl max 0',
 }
+# the accumulator has at most two values
+TWO = {
+    'or x &&& 1': 'xs.foldl (fun s x => s ||| (x &&& 1)) 0',
+    'or if x == 77': 'xs.foldl (fun s x => s ||| (if x == 77 then 1 else 0)) 0',
+    'max if x == 77': 'xs.foldl (fun s x => max s (if x == 77 then 9 else 4)) 0',
+    'min if x < 5': 'xs.foldl (fun s x => min s (if x < 5 then 3 else 8)) 100',
+    'and x ||| ~1': 'xs.foldl (fun s x => s &&& (x ||| 4294967294)) 4294967295',
+    'max x % 2': 'xs.foldl (fun s x => max s (x % 2)) 0',
+    'or if x % 3 == 0': 'xs.foldl (fun s x => if x % 3 == 0 then s ||| 1 else s) 0',
+    'for, if x == 77': 'Id.run do\n  let mut m := 0\n  for x in xs do\n    if x == 77 then m := max m 1\n  return m',
+    # the loop of LLVM does not look at the element any more when `s` has its last value
+    's < 9 && odd': 'xs.foldl (fun s x => if s < 9 && x &&& 1 == 1 then 9 else s) 0',
+    's < 9 && x % 7 == 3': 'xs.foldl (fun s x => if s < 9 && x % 7 == 3 then 9 else s) 0',
+    's < 9 && never': 'xs.foldl (fun s x => if s < 9 && x == 77 then 9 else s) 0',
+    'max x &&& 1, u64': 'xs.foldl (fun s x => max s (x.toUInt64 &&& 1)) 0',
+}
 BYTES = {
     'u8 x < 100': 'xs.filter (fun x => x < 100)',
     'u8 x % 10 == 7': 'xs.filter (fun x => x % 10 == 7)',
@@ -63,7 +79,7 @@ MIXED = {
     'to u8, filter': '(xs.map (·.toUInt8)).filter (· < 100)',
     'to u16 and u8': '((xs.map (fun (x : UInt32) => x.toUInt16 / 10)).filter (· % 2 == 0)).map (·.toUInt8)',
 }
-FAMILIES = {'filters': FILTERS, 'maps': MAPS, 'folds': FOLDS, 'joins': JOINS, 'bytes': BYTES, 'mixed': MIXED}
+FAMILIES = {'filters': FILTERS, 'maps': MAPS, 'folds': FOLDS, 'joins': JOINS, 'two': TWO, 'bytes': BYTES, 'mixed': MIXED}
 
 
 def main():
@@ -72,10 +88,12 @@ def main():
     assert source.count(old) == 1
     no512 = (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7)
     print('%-26s %8s' % ('ns for one call', 'n'), *('%11s' % s for s in ('stock', 'ordinary', 'image', 'scalar')), ' ordinary/image  ordinary/scalar  made: ordinary       image')
-    folds = sys.argv[3:4] in (['folds'], ['joins'])
+    folds = sys.argv[3:4] in (['folds'], ['joins'], ['two'])
     if folds:
         source = source.replace('(thirds xs).size', '(thirds xs).toNat').replace('(thirds (make i n)).size', '(thirds (make i n)).toNat')
     for name, body in FAMILIES[sys.argv[3] if len(sys.argv) > 3 else 'filters'].items():
+        if len(sys.argv) > 5 and sys.argv[5] not in name:
+            continue
         with tempfile.TemporaryDirectory() as tmp:
             path = tmp + '/T.lean'
             text = source.replace(old, body)

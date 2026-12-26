@@ -66,7 +66,9 @@ denotation, `Entry/Gate.lean` reads the definition of `f`, and the kernel accept
 | to a word | `f = total g i`: `i` plus all `g` (`Total.lean`) | `fold_correct` (`FoldUser.lean`) | `Fold.lean` |
 | to a word | `f = joined op g i`: `i` and all `g`, joined by `op` (`Join.lean`) | `join_correct` (`JoinUser.lean`) | `Reduce.lean` |
 
-The build stops if `check` refuses the linked file. Any other function keeps its ordinary code, with the reason in the receipt. Without vectors for a term there is no entry.
+The build stops if `check` refuses the linked file. Any other function keeps its ordinary code, with the reason in the receipt. So does a loop that LLVM's code may finish without a look at the elements:
+one that compares its variable with a constant (`if s < 9 && p x then 9 else s`), one whose body is the same for all elements, and a filter that keeps nothing.
+A function that reaches a limit of the search is refused alone. Without vectors for a term there is no entry.
 When the entry is not better, the ordinary code runs: for few elements (below 4 for a result array, `short` in `ArrayWrapper.lean`; `least` in `Entry/Name.lean` for a word),
 and without AVX-512 if the filter or the body is one that LLVM does as well.
 The wrappers are LNIR0 declarations of the root package: `arrayWrapper_ok` and `wordWrapper_ok` say that they return `f xs`, if the calls they make do what `Contracts` says.

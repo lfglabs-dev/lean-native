@@ -30,6 +30,12 @@ CASES = {
                     'a is not a definition'),
     'mixed_name': ('def Entry.Sends (xs : Array UInt32) : Array UInt8 := xs.map (·.toUInt8)\ndef f := Entry.Sends',
                    'Entry.Sends has the name of another function'),
+    # the kernel must not count up to the constant
+    'large_constant': ('def f (xs : Array UInt8) : UInt64 := xs.foldl (fun s x => if s ≥ x.toUInt64 * 8796093022208 then x.toUInt64 * 8796093022208 else s) 18446744073709551615',
+                       IMAGE),
+    # too deep for the search: a reason, not the end of the helper
+    'too_long': ('def g0 (x : UInt32) : UInt32 := x\n' + ''.join(f'def g{i + 1} (x : UInt32) : UInt32 := ((g{i} x ^^^ {i}) * 3 + 1) ^^^ 5\n' for i in range(200))
+                 + 'def f (xs : Array UInt32) : Array UInt32 := xs.map g200', 'maximum recursion depth'),
     'absent': ('def g := 0', 'f is not in the program'),
 }
 
