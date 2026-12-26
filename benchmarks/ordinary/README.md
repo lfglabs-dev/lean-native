@@ -42,7 +42,10 @@ with kernels also need `lake build LeanNativeProofs`; machine code also needs
 | `c` | `clang -O3 -march=native -flto` (`kmeans` adds `-ffp-contract=off`), faster of two variants |
 | `llvm` | lean-native through LLVM, no specialised replacement |
 | `llvm+kernels` | specialised kernels through LLVM, where the revision has them |
-| `hybrid-experimental` | LLVM plus proved machine code, only on revisions with `ImageRoute.lean` (`exp/mc-build-exe`) and a built `x86-entry`; `llvm` then passes `--x86-entry off` |
+| `hybrid-experimental` | the revision's default build: LLVM, its kernels, and proved machine code, only on revisions with `ImageRoute.lean` (`exp/mc-build-exe`) and a built `x86-entry` |
+
+`llvm` passes `--no-kernel` and `--x86-entry off` where the revision has them, `llvm+kernels` only the second.
+A build that leaves no emitted LLVM text counts as failed.
 
 ## Method
 

@@ -60,7 +60,7 @@ static inline u64 hstr(const char *s, size_t n) {
   return h;
 }
 static void run(u64 n, u64 r) {
-  Buf text = {0};
+  Buf text = {xmalloc(64), 0, 64};  // never null: n may be 0
   u64 s = 42;
   for (u64 i = 0; i < n; i++) {
     s = next(s);

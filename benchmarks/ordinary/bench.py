@@ -19,6 +19,7 @@ STOCK_FLAGS = ["-O3", "-DNDEBUG"]
 KERNEL_ENV = {"LEAN_NATIVE_E2": "1", "LEAN_NATIVE_RULES": "1"}
 TIMEOUT = 600
 SAME_LOOP = "C, same loop"  # extra column, never part of C or of a geomean
+C_TARGETS = ("c/1", "c/2")
 X86_ENTRY = "verification/machine-code/x86-64/entry/.lake/build/bin/x86-entry"
 
 
@@ -41,6 +42,17 @@ def clean_env(work, extra=None):
     return env
 
 
+def rev_names(specs):
+    """Names of `NAME=CHECKOUT`. A name must not be mistaken for another target such as `c/1` or `stock`."""
+    names = [spec.partition("=")[0] for spec in specs]
+    for spec, name in zip(specs, names):
+        if "=" not in spec or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name in ("c", "stock"):
+            sys.exit(f"bad --rev {spec!r}: need NAME=CHECKOUT, NAME not `c` or `stock`")
+    if len(set(names)) != len(names):
+        sys.exit(f"--rev names repeat: {names}")
+    return names
+
+
 def rev_info(name, path):
     path = Path(path).resolve()
     binary = path / ".lake/build/bin/lean-native"
@@ -54,6 +66,7 @@ def rev_info(name, path):
         "dirty": bool(sh(["git", "status", "--porcelain", "--untracked-files=no"], cwd=path).stdout.strip()),
         "binary_sha256": sha(binary),
         "has_kernel_switch": all(k in driver for k in KERNEL_ENV),
+        "has_no_kernel_flag": '"--no-kernel"' in driver,
         "has_machine_code": (path / "LeanNative/Driver/ImageRoute.lean").exists(),
         "x86_entry_sha256": sha(path / X86_ENTRY) if (path / X86_ENTRY).exists() else None,
         "lean": sh(["lake", "env", "lean", "--version"], cwd=path).stdout.strip(),
@@ -62,20 +75,20 @@ def rev_info(name, path):
 
 def configs_for(rev):
     """Configurations a revision offers. A route is never guessed: a missing switch is reported."""
-    out = {"llvm": {"env": {}}}
+    no_image = ["--x86-entry", "off"] if rev["has_machine_code"] else []
+    no_kernel = ["--no-kernel"] if rev["has_no_kernel_flag"] else []
+    out = {"llvm": {"env": {}, "args": no_image + no_kernel}}
     missing = {}
-    if rev["has_machine_code"]:
-        out["llvm"]["args"] = ["--x86-entry", "off"]
-        if rev["x86_entry_sha256"]:
-            out["hybrid-experimental"] = {"env": {}}
-        else:
-            missing["hybrid-experimental"] = f"{X86_ENTRY} is not built"
-    else:
+    if not rev["has_machine_code"]:
         missing["hybrid-experimental"] = "the driver of this revision emits no proved machine code"
-    if rev["has_kernel_switch"]:
-        out["llvm+kernels"] = {"env": KERNEL_ENV}
+    elif rev["x86_entry_sha256"]:
+        out["hybrid-experimental"] = {"env": {}, "args": []}
     else:
-        missing["llvm+kernels"] = "no specialised-kernel switch (LEAN_NATIVE_E2/LEAN_NATIVE_RULES) in LeanNative/Driver"
+        missing["hybrid-experimental"] = f"{X86_ENTRY} is not built"
+    if rev["has_kernel_switch"] or rev["has_no_kernel_flag"]:
+        out["llvm+kernels"] = {"env": KERNEL_ENV if rev["has_kernel_switch"] else {}, "args": no_image}
+    else:
+        missing["llvm+kernels"] = "this revision has no specialised kernels (no LEAN_NATIVE_E2/RULES, no --no-kernel)"
     return out, missing
 
 
@@ -102,11 +115,18 @@ def build_lean_native(rev, config, env_extra, src, work, extra_args=()):
         result["error"] = log.strip()[-600:]
         return result
     ll = Path(f"{out}.lnir.ll")
-    route = parse_route(log, ll.read_text() if ll.exists() else "")
+    if not ll.exists():
+        result["error"] = f"no emitted LLVM text at {ll.name}: replaced code cannot be ruled out"
+        return result
+    route = parse_route(log, ll.read_text())
     receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else None
     if receipt is None:
         result["error"] = "no build receipt"
         return result
+    kernel = receipt.get("kernel") or {}
+    if kernel.get("path") == "kernel":
+        route["kernels"].append(kernel.get("decl"))
+        route["specialised"] = True
     image = receipt.get("image") or {}
     if image.get("path") == "image":
         route["machine_code"] = [f.get("decl") for f in image.get("functions", [])]
@@ -115,10 +135,12 @@ def build_lean_native(rev, config, env_extra, src, work, extra_args=()):
         route["specialised"] = True
     result.update(binary=str(out), route=route, receipt={
         k: receipt.get(k) for k in ("backend", "lto_mode", "compiled_count", "fallback_count", "proved_count",
-                                    "fallback_decls", "dataflow_rewritten", "enable_dataflow", "image")})
+                                    "fallback_decls", "dataflow_rewritten", "enable_dataflow", "kernel", "image")})
     result["route_lines"] = [l for l in log.splitlines() if l.startswith(("[route]", "[K1]", "[E8]"))][:60]
     if config == "llvm" and route["specialised"]:
         result["error"] = f"specialised replacement in the llvm configuration: {route}"
+    if config == "llvm+kernels" and route.get("machine_code"):
+        result["error"] = f"machine code in the llvm+kernels configuration: {route}"
     return result
 
 
@@ -191,8 +213,8 @@ def cmd_run(a):
             sys.exit(f"unknown programs: {sorted(unknown)}")
         suite = [p for p in suite if p["name"] in wanted]
     revs = []
-    for spec in a.rev:
-        name, _, path = spec.partition("=")
+    for name, spec in zip(rev_names(a.rev), a.rev):
+        path = spec.partition("=")[2]
         revs.append(rev_info(name, path))
     work = Path(a.work_dir or tempfile.mkdtemp(prefix="ordinary-")).resolve()
     all_cpus = os.sched_getaffinity(0)
@@ -287,7 +309,7 @@ def cmd_run(a):
 
 
 def best_c(prog, mode):
-    cs = [(t["time"][mode]["median"], k) for k, t in prog["targets"].items() if k.startswith("c/") and "time" in t]
+    cs = [(t["time"][mode]["median"], k) for k, t in prog["targets"].items() if k in C_TARGETS and "time" in t]
     return min(cs) if cs else None
 
 
@@ -295,7 +317,7 @@ def columns(result):
     keys = []
     for prog in result["programs"].values():
         for k in prog["targets"]:
-            if not k.startswith("c/") and k not in keys:
+            if k not in C_TARGETS and k not in keys:
                 keys.append(k)
     return keys
 
@@ -417,6 +439,20 @@ def cmd_self_test(_):
     log = "[route] g: R, rules\n[route] neither: h\n"
     assert parse_route(log, ll) == {"kernels": ["l_f"], "rules": ["g"], "rules_build_failed": False, "specialised": True}
     assert not parse_route(log + "rules: build failed, building without rules", "")["specialised"]
+    rev = lambda **k: {"has_kernel_switch": False, "has_no_kernel_flag": False, "has_machine_code": False,
+                       "x86_entry_sha256": None, **k}
+    assert configs_for(rev())[0] == {"llvm": {"env": {}, "args": []}}
+    both = configs_for(rev(has_kernel_switch=True, has_no_kernel_flag=True, has_machine_code=True, x86_entry_sha256="0"))[0]
+    assert both == {"llvm": {"env": {}, "args": ["--x86-entry", "off", "--no-kernel"]},
+                    "llvm+kernels": {"env": KERNEL_ENV, "args": ["--x86-entry", "off"]},
+                    "hybrid-experimental": {"env": {}, "args": []}}, both
+    assert rev_names(["main=/a", "new=/b"]) == ["main", "new"]
+    for bad in (["c=/a"], ["stock=/a"], ["c/1=/a"], ["=/a"], ["main"], ["x=/a", "x=/b"]):
+        try:
+            rev_names(bad)
+        except SystemExit:
+            continue
+        raise AssertionError(f"accepted --rev {bad}")
     t = lambda ms, spec: {"route": {"specialised": spec}, "time": {"one": {"median": ms, "lo": ms * .99, "hi": ms * 1.01}}}
     res = lambda rev, xs: {"cores": ["one"], "programs": {
         n: {"args": [], "source_sha256": "", "targets": {f"{rev}/llvm": v}} for n, v in xs.items()}}
