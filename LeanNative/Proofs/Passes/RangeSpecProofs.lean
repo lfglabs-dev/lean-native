@@ -698,4 +698,18 @@ theorem runModule_passSound (spec : RangeShimSpec ext) (plan : Decl → Option P
   · have : runModule plan m = m := by unfold runModule; rw [ite_eq_right hc]
     rw [this]; exact ModRefines.refl _ _ _
 
+/-- No declaration has a plan, so the pass changes nothing. -/
+def idle (plan : Decl → Option Plan) (m : Module) : Bool := m.decls.all fun d => (plan d).isNone
+
+theorem runModule_idle (h : idle plan m = true) : runModule plan m = m := by
+  have same : m.decls.map (runDecl plan) = m.decls := by
+    refine (List.map_congr_left fun d hd => ?_).trans (List.map_id _)
+    have := List.all_eq_true.mp h d hd
+    rw [Option.isNone_iff_eq_none] at this
+    simp [runDecl, this]
+  unfold runModule
+  split
+  · rw [same]
+  · rfl
+
 end LeanNative.Proofs.Passes.RangeSpecRules

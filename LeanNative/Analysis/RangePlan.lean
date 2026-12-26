@@ -37,7 +37,8 @@ def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List V
   else if f == "lean_native_rt_is_scalar" || f == "lean_native_rt_unbox" then { s with done := true }
   else if ty == .obj then { s with opaq := d :: s.opaq } else s
 
-partial def scan (fn : String) (s : Scan) : Code → Scan
+mutual
+def scan (fn : String) (s : Scan) : Code → Scan
   | .letLit _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k =>
     scan fn { s with size := s.size + 1 } k
   | .letOp d ty _ _ k =>
@@ -45,14 +46,20 @@ partial def scan (fn : String) (s : Scan) : Code → Scan
   | .call d ty f args k =>
     let s := { s with size := s.size + 1 }
     if f == fn && isRet d k then { s with tails := args :: s.tails } else scan fn (s.call d ty f args) k
-  | .cases _ as df =>
-    let s := as.foldl (init := { s with size := s.size + 1 }) fun s a =>
-      match a with | .ctorAlt _ _ _ b | .litAlt _ b => scan fn s b
-    match df with | some c => scan fn s c | none => s
+  | .cases _ as df => scanOpt fn (scanAlts fn { s with size := s.size + 1 } as) df
   | .jp i ps b k => scan fn (scan fn { s with size := s.size + 1, joins := (i, ps) :: s.joins } b) k
   | .jmp i args => { s with size := s.size + 1, jumps := (i, args) :: s.jumps }
   | .guard _ a b => scan fn (scan fn s a) b
   | .ret _ | .unreachable => { s with size := s.size + 1 }
+
+def scanAlts (fn : String) (s : Scan) : List (Alt Code) → Scan
+  | [] => s
+  | .ctorAlt _ _ _ b :: as | .litAlt _ b :: as => scanAlts fn (scan fn s b) as
+
+def scanOpt (fn : String) (s : Scan) : Option Code → Scan
+  | none => s
+  | some c => scan fn s c
+end
 
 /-- Values that flow into a wanted parameter are wanted too. -/
 def flow (s : Scan) (ps : List Param) (want : List VarId) : List VarId :=
