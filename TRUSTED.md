@@ -324,8 +324,9 @@ result, and `program_correct` joins it with the theorem `F = multiplesOf3` that 
   they ask only for (3), but they speak about the steps of the calling thread and not about the whole machine.
 - (10) *Our code that decides and joins.* No theorem is about it, and no later check finds each of its errors:
   - `LeanNative/Driver/ImageRoute.lean` picks the functions, refuses those with other effects (`quiet`), moves the ordinary code to another
-    symbol, puts the wrapper in its place, and hands over the program. As for a kernel, nothing compares the module that the gate
-    reads with the program that is compiled; the receipt says so.
+    symbol, puts the wrapper in its place, and hands over the program. The module that the gate read is compared with the declarations
+    that this build compiles (`sameProgram`), and the compiled code of `F` with its definition (`choose`): code, no theorem. Both run in
+    the process that has run the program's elaboration code, which must have left that process alone.
   - `verification/machine-code/x86-64/entry/Main.lean` and `verification/machine-code/x86-64/entry/Entry/Accept.lean` call
     the gate with `homes = [Entry.Spec]` and the digest of that module, and compare the right side with `multiplesOf3`.
   - `verification/machine-code/x86-64/entry/Entry/Files.lean` writes the object, and passes the linked file to the

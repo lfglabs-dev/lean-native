@@ -3,7 +3,7 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 557 files with 87,222 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 557 files with 87,234 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
 ## In use by the product
@@ -37,7 +37,7 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | File | Files | Lines |
 |---|---:|---:|
 | `LeanNative/Backend/RuntimeAbi.lean` | 1 | 204 |
-| `LeanNative/Driver/ImageRoute.lean` | 1 | 262 |
+| `LeanNative/Driver/ImageRoute.lean` | 1 | 274 |
 | `LeanNative/Driver/KernelBase.lean` | 1 | 35 |
 | `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
 | `LeanNative/Driver/KernelRoute.lean` | 1 | 221 |
@@ -54,8 +54,8 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `verification/machine-code/x86-64/entry/Entry/Accept.lean` | 1 | 63 |
 | `verification/machine-code/x86-64/entry/Entry/Files.lean` | 1 | 56 |
 | `verification/machine-code/x86-64/entry/Main.lean` | 1 | 98 |
-| **Total** | **18** | **2,895** |
-| **Entries and named files** | **557** | **87,222** |
+| **Total** | **18** | **2,907** |
+| **Entries and named files** | **557** | **87,234** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.
