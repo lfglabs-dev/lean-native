@@ -1,4 +1,5 @@
 import Entry.Call
+import Entry.Rule
 import Entry.FilterProof
 
 /-!
@@ -113,7 +114,7 @@ structure ArrayCall (cpu : Cpu) (xs : Array UInt32) (s : St) : Prop where
     (s.mem.perm a).r = true ∧ (s.mem.perm a).w = true ∧ (s.mem.perm a).x = false
 
 theorem guard_flat {xs : Array UInt32} (h : 4 * xs.size < 2 ^ 64) :
-    filterPlan.guard.holds [.bytes (flat xs)] = decide (xs.size < 2 ^ 60) := by
+    filterPlan.task.guard.holds [.bytes (flat xs)] = decide (xs.size < 2 ^ 60) := by
   show ((BitVec.ofNat 64 (flat xs).size).ult 0x4000000000000000#64 && true) = _
   rw [Bool.and_true, BitVec.ult, size_flat, small h, Bool.eq_iff_iff, decide_eq_true_eq, decide_eq_true_eq]
   show 4 * xs.size < 4611686018427387904 ↔ _
@@ -127,11 +128,11 @@ theorem outSize_flat {xs : Array UInt32} (h : xs.size < 2 ^ 60) :
     rwa [size_flat, Nat.mul_div_cancel_left _ (by decide)] at this, ← BitVec.ofNat_add, small (by omega)]
 
 theorem ArrayCall.called {cpu : Cpu} {xs : Array UInt32} {s : St} (h : ArrayCall cpu xs s) :
-    Called cpu filterPlan [.bytes (flat xs)] s := by
+    Called cpu filterPlan.task [.bytes (flat xs)] s := by
   have h64 : 4 * xs.size < 2 ^ 64 := h.size ▸ (s.regs.regs 1#5).isLt
-  have hs : filterPlan.guard.holds [.bytes (flat xs)] = true → xs.size < 2 ^ 60 := fun g => by
+  have hs : filterPlan.task.guard.holds [.bytes (flat xs)] = true → xs.size < 2 ^ 60 := fun g => by
     rw [guard_flat h64] at g; exact of_decide_eq_true g
-  have space : xs.size < 2 ^ 60 → ∀ a, Buffer filterBase [.bytes (flat xs)] s a → Space xs s a := by
+  have space : xs.size < 2 ^ 60 → ∀ a, Buffer filterPlan.task [.bytes (flat xs)] s a → Space xs s a := by
     rintro h1 a ⟨i, hi, e⟩
     exact ⟨i, outSize_flat h1 ▸ hi, e⟩
   refine ⟨h.running, .bytes (h.size.trans (size_flat xs).symm) .nil, h.feature, fun g => ?_, fun g a ha =>
@@ -174,7 +175,7 @@ theorem filtered_flat (xs : Array UInt32) (h : xs.size < 2 ^ 60) : (filtered (fl
     rw [this]; simp
 
 theorem answer_of {cpu : Cpu} {xs : Array UInt32} {s u : St} {ret : BitVec 64} (h : ArrayCall cpu xs s)
-    (hu : Returned filterPlan [.bytes (flat xs)] s ret u) : Answer xs s u := by
+    (hu : Returned filterPlan.task [.bytes (flat xs)] s ret u) : Answer xs s u := by
   have h64 : 4 * xs.size < 2 ^ 64 := h.size ▸ (s.regs.regs 1#5).isLt
   have g := guard_flat h64
   rw [Answer]
@@ -184,6 +185,7 @@ theorem answer_of {cpu : Cpu} {xs : Array UInt32} {s u : St} {ret : BitVec 64} (
     have hst := hu.status
     rw [g] at hst
     have hr := hu.run g
+    have hr : Result (s.regs.regs 2#5) (u.regs.regs 0#5) u.mem.read8 (filterPlan.base.denote [.bytes (flat xs)]) := hr
     rw [show filterPlan.base.denote [.bytes (flat xs)] = _ from (base_run (by rw [size_flat]; omega)).2] at hr
     obtain ⟨h0, hm⟩ := hr
     obtain ⟨z, c, w⟩ := filtered_flat xs hs
@@ -199,17 +201,18 @@ theorem answer_of {cpu : Cpu} {xs : Array UInt32} {s u : St} {ret : BitVec 64} (
     exact ⟨hst, hu.notRun g, fun a => (hu.memory a).2 fun hb => by rw [g] at hb; exact Bool.noConfusion hb.1⟩
 
 /-- **From the final file to the user's function.** `file` is a program or library that `Image.check` accepts, with `code`
-as its function `name`, and `code` is accepted by the checker of the entry. The file is loaded, and the CPU is at one of the
+as its function `name`, and `code` fits the task, with any
+kernels in it (`check_fits` gives this for those of the lowering). The file is loaded, and the CPU is at one of the
 call sites with an array as `ArrayCall` says. Then every execution returns to the caller, keeps the registers, the stack
 pointer and the memory of the caller as `Returned` says, and has the result of `multiplesOf3`, or status 0. -/
-theorem multiplesOf3_correct {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check filterPlan f g (Installed.bits code) = true) (hk : Image.check file name code callers = .ok rep)
+theorem multiplesOf3_correct {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    (hc : Fits filterPlan.task (Installed.bits code)) (hk : Image.check file name code callers = .ok rep)
     (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
     (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) {cpu : Cpu} {xs : Array UInt32} {s : St}
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : ArrayCall cpu xs s) :
     ∃ call : Bool, Reaches cpu prog (fun u => Answer xs s u ∧
-      Returned filterPlan [.bytes (flat xs)] s (if call then s.pc + 4#64 else s.regs.regs 30#5) u) s := by
-  obtain ⟨call, h⟩ := call_correct (r := filterRule) hc hk hv hl prog hsite hpc hm hs.called
+      Returned filterPlan.task [.bytes (flat xs)] s (if call then s.pc + 4#64 else s.regs.regs 30#5) u) s := by
+  obtain ⟨call, h⟩ := call_correct hc hk hv hl prog hsite hpc hm hs.called
   exact ⟨call, h.mono fun u hu => ⟨answer_of hs hu, hu⟩⟩
 
 end Entry

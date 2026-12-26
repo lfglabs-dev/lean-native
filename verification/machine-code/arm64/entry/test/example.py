@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints Entry/Example.lean, from files made by test/example.sh: example.py PROGRAM CALLER.o CODE"""
+"""Prints Entry/Example.lean, from files made by test/example.sh: example.py PROGRAM CALLER.o CODE [other]"""
 import sys
 
 
@@ -9,9 +9,12 @@ def lit(b):
     return f'unpack {len(b)} [\n  ' + ',\n  '.join(lines) + ']'
 
 
+other = sys.argv[4:] == ['other']
 program, caller, code = (open(p, 'rb').read() for p in sys.argv[1:4])
 end = 0xd0 + len(code)  # the one segment: headers, caller, entry
-print(f'''import Entry.User
+print(f'''import Entry.{'Other' if other else 'Rule'}
+import Entry.FilterProof
+import Entry.User
 
 /-!
 # A linked program
@@ -37,14 +40,22 @@ def entryCode : ByteArray := {lit(code)}
 /-- The bytes of `filter_mod3`. -/
 def entryName : ByteArray := ⟨#[{', '.join(str(c) for c in b'filter_mod3')}]⟩
 
+/-- The program is one segment at 0x400000, of so many bytes. -/
+def loadSize : Nat := {end:#x}
+
+/-- The address of the call. -/
+def site : Nat := 0x4000bc
+
 def report : Image.Report where
-  view := {{ machine := .aarch64, fixed := true, loads := [⟨1, 5, 0, 0x400000, {end:#x}, {end:#x}, 0x10000⟩], relro := [], writes := [] }}
+  view := {{ machine := .aarch64, fixed := true, loads := [⟨1, 5, 0, 0x400000, loadSize, loadSize, 0x10000⟩], relro := [], writes := [] }}
   addr := 0x4000d0
-  sites := [0x4000bc]
+  sites := [site]
 
 /-- The checker of the entry accepts the bytes. -/
-theorem entry_accepted : check filterPlan (search filterPlan.base) (search filterSve) (Installed.bits entryCode) = true := by
+theorem entry_accepted : {"checkOther" if other else "check"} filterPlan (search filterPlan.base) (search filterSve) (Installed.bits entryCode) = true := by
   decide +kernel
+
+theorem entry_fits : Fits filterPlan.task (Installed.bits entryCode) := {"other_fits" if other else "check_fits (r := filterRule)"} entry_accepted
 
 deriving instance DecidableEq for Image.View, Image.Report
 

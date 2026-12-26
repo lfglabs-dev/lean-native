@@ -1,8 +1,18 @@
 import Entry.Filter
+import Entry.Other
 
-/-! `lake env lean --run test/Bytes.lean FILE`: the machine code of `filterPlan`. -/
+/-! `lake env lean --run test/Bytes.lean FILE [other]`: the machine code of `filterPlan`; with `other`, the entry around the
+kernels of `Entry/Other.lean`. -/
+
+open Entry
 
 def main (args : List String) : IO Unit := do
-  let [path] := args | throw (.userError "FILE")
-  let some b := Entry.compile Entry.filterPlan | throw (.userError "does not compile")
-  IO.FS.writeBinFile path ⟨(b.bytes.map UInt8.ofBitVec).toArray⟩
+  let path :: rest := args | throw (.userError "FILE [other]")
+  let some b := compile filterPlan | throw (.userError "does not compile")
+  let bytes ← if rest != ["other"] then pure b.bytes else do
+    let some (k, s) := filterPlan.bodies b.base b.sve | throw (.userError "no kernels")
+    let some ws := (filterPlan.task.instrs (padded k) (s.map padded)).mapM ArmLower.encode | throw (.userError "no encoding")
+    let bytes := ws.flatMap ArmLower.bytesOf
+    unless checkOther filterPlan b.base b.sve bytes && !check filterPlan b.base b.sve bytes do throw (.userError "wrong check")
+    pure bytes
+  IO.FS.writeBinFile path ⟨(bytes.map UInt8.ofBitVec).toArray⟩

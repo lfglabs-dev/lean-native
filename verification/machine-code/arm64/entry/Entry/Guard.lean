@@ -4,8 +4,7 @@ import LeanNative.Roadmap.Loop.Mach.Main
 # Guards
 
 A guard is a list of comparisons of an argument with a constant. The argument of a comparison is a word, extended with
-zeros to 64 bits, or the size of a byte array. A `Rule` is a kernel in one or two versions with a guard, and with proofs
-that the guard is enough.
+zeros to 64 bits, or the size of a byte array.
 -/
 
 namespace Entry
@@ -39,21 +38,6 @@ def Typed : List PTy → List Arg → Prop
   | .word w :: ps, .word w' _ :: xs => w' = w ∧ Typed ps xs
   | .bytes :: ps, .bytes b :: xs => b.size < 2 ^ 64 ∧ Typed ps xs
   | _, _ => False
-
-/-- What the stub is made from: a kernel for every CPU, and perhaps one for CPUs with SVE. -/
-structure Plan where
-  name : String
-  guard : Guard
-  base : K
-  sve : Option K := none
-
-/-- A plan with its proofs. `bounds` cannot be left out: no rule without a guard that is enough. -/
-structure Rule extends Plan where
-  /-- **Guard true → in bounds.** -/
-  bounds : ∀ {xs}, Typed base.params xs → guard.holds xs = true → base.inBounds xs = true
-  /-- The version for SVE has the same interface, is in bounds too, and means the same. -/
-  same : ∀ k, sve = some k → k.params = base.params ∧ k.out = base.out ∧
-    ∀ {xs}, Typed base.params xs → guard.holds xs = true → k.inBounds xs = true ∧ k.denote xs = base.denote xs
 
 /-! ## Arguments in registers -/
 
@@ -100,5 +84,32 @@ theorem place_value {A : Nat → BitVec 64} {p : Nat} {ps : List PTy} {xs : List
       show ((A (p + 1)).setWidth 64).setWidth 64 = BitVec.ofNat 64 b.size
       rw [← hs]; simp
     | succ j => exact ⟨(ih h).1, by have := (ih h).2; simp only [argCount]; omega⟩
+
+theorem Regs.congr {A B : Nat → BitVec 64} {p : Nat} {ps : List PTy} {xs : List Arg} (h : Regs A p ps xs) :
+    (∀ q, q < p + argCount ps → B q = A q) → Regs B p ps xs := by
+  induction h with
+  | nil => intro _; exact .nil
+  | word hv _ ih =>
+    intro e
+    simp only [argCount] at e
+    exact .word (by rw [e _ (by omega)]; exact hv) (ih fun q hq => e q (by omega))
+  | bytes hs _ ih =>
+    intro e
+    simp only [argCount] at e
+    exact .bytes (by rw [e _ (by omega)]; exact hs) (ih fun q hq => e q (by omega))
+
+theorem args_congr {rd wr : BitVec 64 → Prop} {A B : Nat → BitVec 64} {m : FlatMem} {p : Nat} {ps : List PTy}
+    {xs : List Arg} (h : Args rd wr A m p ps xs) : (∀ q, q < p + argCount ps → B q = A q) → Args rd wr B m p ps xs := by
+  induction h with
+  | nil => intro _; exact .nil
+  | word hv _ ih =>
+    intro e
+    simp only [argCount] at e
+    exact .word (by rw [e _ (by omega)]; exact hv) (ih fun q hq => e q (by omega))
+  | bytes h1 h2 h3 _ ih =>
+    intro e
+    simp only [argCount] at e
+    exact .bytes (by rw [e _ (by omega)]; exact h1) (by rw [e _ (by omega)]; exact h2)
+      (by rw [e _ (by omega)]; exact h3) (ih fun q hq => e q (by omega))
 
 end Entry

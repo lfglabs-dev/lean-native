@@ -1,4 +1,4 @@
-import Entry.Stub
+import Entry.Rule
 import Entry.Words
 import ArmLower.Programs
 

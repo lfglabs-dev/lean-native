@@ -16,13 +16,13 @@ open LeanNative.Loop hiding St
 open LeanNative.Loop.Mach (rdN)
 
 /-- The segment of the program at its address. -/
-def segment : Region := ⟨0x400000, .rx, (program.data.toList.take 0x488).map (·.toBitVec)⟩
+def segment : Region := ⟨0x400000, .rx, (program.data.toList.take loadSize).map (·.toBitVec)⟩
 
 /-- The CPU at the call instruction, with the program in memory. -/
 def atCall (rs : List Region) (args : List Nat) : St where
   regs := ⟨fun r => BitVec.ofNat 64 (args.getD r.toNat 7)⟩
   sp := 0x8000#64
-  pc := 0x4000bc#64
+  pc := BitVec.ofNat 64 site
   os := ()
   mem := memory (segment :: rs)
 
@@ -36,13 +36,14 @@ def imageOf (m : Mem) : Image.Memory where
 
 theorem agree_imageOf (m : Mem) : Installed.Agree (imageOf m) m := fun _ _ => ⟨rfl, rfl, rfl⟩
 
-theorem size_program : program.data.toList.length = 1696 := by decide +kernel
+theorem size_program : loadSize ≤ program.data.toList.length ∧ loadSize < 2 ^ 32 := by decide +kernel
 
-theorem cell_program (rs : List Region) {i : Nat} (h : i < 0x488) :
+theorem cell_program (rs : List Region) {i : Nat} (h : i < loadSize) :
     ∃ b, program.data.toList[i]? = some b ∧
       (memory (segment :: rs)).cells (BitVec.ofNat 64 (0x400000 + i)) = some (some (Perm.rx, ()), b.toBitVec) := by
-  have hl : i < program.data.toList.length := by rw [size_program]; omega
+  have hl : i < program.data.toList.length := Nat.lt_of_lt_of_le h size_program.1
   refine ⟨_, List.getElem?_eq_getElem hl, ?_⟩
+  have := size_program.2
   have e : (BitVec.ofNat 64 (0x400000 + i)).toNat = 0x400000 + i := by
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
   have : segment.cell (BitVec.ofNat 64 (0x400000 + i)) = some (some (Perm.rx, ()), (program.data.toList[i]).toBitVec) := by
@@ -55,9 +56,9 @@ theorem cell_program (rs : List Region) {i : Nat} (h : i < 0x488) :
 /-- The program is loaded as `Image.Loaded` says, whatever else is in memory. -/
 theorem loaded (rs : List Region) : Image.Loaded 4096 program report.view 0 (imageOf (memory (segment :: rs))) := by
   have key : ∀ i s a, Image.Quiet 4096 report.view i s a →
-      s = ⟨1, 5, 0, 0x400000, 0x488, 0x488, 0x10000⟩ ∧ ∃ k, k < 0x488 ∧ a = 0x400000 + k := by
+      s = ⟨1, 5, 0, 0x400000, loadSize, loadSize, 0x10000⟩ ∧ ∃ k, k < loadSize ∧ a = 0x400000 + k := by
     intro i s a q
-    have hs : s = ⟨1, 5, 0, 0x400000, 0x488, 0x488, 0x10000⟩ := by
+    have hs : s = ⟨1, 5, 0, 0x400000, loadSize, loadSize, 0x10000⟩ := by
       have := List.mem_of_getElem? q.seg
       simpa [report] using this
     subst hs
@@ -84,9 +85,9 @@ theorem loaded (rs : List Region) : Image.Loaded 4096 program report.view 0 (ima
 /-- The theorem for this program: only the array and the registers are left to say. -/
 theorem from_call (prog : CpuProgram) {cpu : Cpu} {xs : Array UInt32} {rs : List Region} {args : List Nat}
     (h : ArrayCall cpu xs (atCall rs args)) : ∃ call : Bool, Reaches cpu prog (fun u => Answer xs (atCall rs args) u ∧
-      Returned filterPlan [.bytes (flat xs)] (atCall rs args) 
+      Returned filterPlan.task [.bytes (flat xs)] (atCall rs args) 
         (if call then (atCall rs args).pc + 4#64 else (atCall rs args).regs.regs 30#5) u) (atCall rs args) :=
-  multiplesOf3_correct entry_accepted program_accepted rfl (loaded rs) prog (site := 0x4000bc) (.head _) rfl
+  multiplesOf3_correct entry_fits program_accepted rfl (loaded rs) prog (site := site) (.head _) rfl
     (agree_imageOf _) h
 
 /-! ## The array 3, 5, 6, 7, 9 -/

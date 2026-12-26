@@ -4,7 +4,7 @@ import Entry.Sha256
 /-!
 # What a driver can record about an entry
 
-`receipt` is a pure function of the plan, the hints, and the bytes of the files. A receipt is a record, not a proof; but if
+`receipt` is a pure function of a name, a checker of entries such as `check p f g`, and the bytes of the files. A receipt is a record, not a proof; but if
 its answers are both yes, then the hypotheses of `call_correct` about the files are true: see `receipt_checked`.
 -/
 
@@ -40,25 +40,25 @@ def imageAnswer (file name code : ByteArray) (callers : List ByteArray) : Except
   | .error e => .error e
 
 /-- `file` is the linked program or library, `code` the bytes that `compile` made, `callers` the objects that call it. -/
-def receipt (p : Plan) (f g : Found) (file code : ByteArray) (callers : List ByteArray) : Receipt where
-  name := p.name
+def receipt (name : String) (accept : List (BitVec 8) → Bool) (file code : ByteArray) (callers : List ByteArray) : Receipt where
+  name := name
   sha256 := Sha256.hex code
   size := code.size
   always := ["asimd"]
   ifSet := if ((words (Installed.bits code)).getD []).any fun w => (decode w).any needsSve then ["sve"] else []
-  entry := check p f g (Installed.bits code)
-  image := imageAnswer file p.name.toUTF8 code callers
+  entry := accept (Installed.bits code)
+  image := imageAnswer file name.toUTF8 code callers
 
 /-- An accepted receipt gives the hypotheses about the files. -/
-theorem receipt_checked {p : Plan} {f g : Found} {file code : ByteArray} {callers : List ByteArray}
-    (h : (receipt p f g file code callers).accepted = true) :
-    check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code callers = .ok rep ∧
-      rep.view.machine = .aarch64 ∧ (receipt p f g file code callers).image = .ok (rep.addr, rep.sites) := by
+theorem receipt_checked {name : String} {accept : List (BitVec 8) → Bool} {file code : ByteArray} {callers : List ByteArray}
+    (h : (receipt name accept file code callers).accepted = true) :
+    accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code callers = .ok rep ∧
+      rep.view.machine = .aarch64 ∧ (receipt name accept file code callers).image = .ok (rep.addr, rep.sites) := by
   rw [Receipt.accepted, Bool.and_eq_true] at h
   refine ⟨h.1, ?_⟩
-  have h2 : (imageAnswer file p.name.toUTF8 code callers).toBool = true := h.2
-  show ∃ rep, _ ∧ _ ∧ imageAnswer file p.name.toUTF8 code callers = _
-  cases hk : Image.check file p.name.toUTF8 code callers with
+  have h2 : (imageAnswer file name.toUTF8 code callers).toBool = true := h.2
+  show ∃ rep, _ ∧ _ ∧ imageAnswer file name.toUTF8 code callers = _
+  cases hk : Image.check file name.toUTF8 code callers with
   | error e => rw [imageAnswer, hk] at h2; cases h2
   | ok rep =>
     refine ⟨rep, rfl, ?_⟩

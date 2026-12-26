@@ -1,3 +1,5 @@
+import Entry.Rule
+import Entry.FilterProof
 import Entry.User
 
 /-!
@@ -97,14 +99,22 @@ def entryCode : ByteArray := unpack 952 [
 /-- The bytes of `filter_mod3`. -/
 def entryName : ByteArray := ⟨#[102, 105, 108, 116, 101, 114, 95, 109, 111, 100, 51]⟩
 
+/-- The program is one segment at 0x400000, of so many bytes. -/
+def loadSize : Nat := 0x488
+
+/-- The address of the call. -/
+def site : Nat := 0x4000bc
+
 def report : Image.Report where
-  view := { machine := .aarch64, fixed := true, loads := [⟨1, 5, 0, 0x400000, 0x488, 0x488, 0x10000⟩], relro := [], writes := [] }
+  view := { machine := .aarch64, fixed := true, loads := [⟨1, 5, 0, 0x400000, loadSize, loadSize, 0x10000⟩], relro := [], writes := [] }
   addr := 0x4000d0
-  sites := [0x4000bc]
+  sites := [site]
 
 /-- The checker of the entry accepts the bytes. -/
 theorem entry_accepted : check filterPlan (search filterPlan.base) (search filterSve) (Installed.bits entryCode) = true := by
   decide +kernel
+
+theorem entry_fits : Fits filterPlan.task (Installed.bits entryCode) := check_fits (r := filterRule) entry_accepted
 
 deriving instance DecidableEq for Image.View, Image.Report
 
