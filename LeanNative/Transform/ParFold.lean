@@ -1,4 +1,4 @@
-import LeanNative.Transform.Replace.Kernel
+import LeanNative.Transform.ParSum
 
 /-! # Folds over bytes whose step is affine modulo a constant
 
@@ -13,6 +13,9 @@ byte. With `N = A - 1` and `N * N = 0` the matrix of `L` steps is `1 + L N`, so 
 with result `r` from the zero state, the state after it is
 
     s'ᵢ = (sᵢ + rᵢ + L * Σⱼ Nᵢⱼ sⱼ) % m
+
+A step `s op e(x)` on one `UInt64` with `op` one of `+`, `|||`, `^^^` needs no matrix: `op` is associative with 0 as
+unit, so the join is `s op r`. `Fold.red?` finds it; its modulus is the number of words.
 
 The state of up to three components is packed in one word. The theorems are in `Proofs/Par/Fold`. -/
 
@@ -179,6 +182,18 @@ def top (F : Fold) : Nat := F.m - 1
 /-- Bits of one component in the packed word. -/
 def radix (F : Fold) : Nat := 64 / F.dim
 
+def WOp.red? : WOp → Option Red
+  | .add => some .add
+  | .or => some .or
+  | .xor => some .xor
+  | _ => none
+
+/-- A reduction of 64-bit words: its operation and the term of the byte. -/
+def red? (F : Fold) : Option (Red × S) :=
+  match F.widths, F.steps with
+  | [.w64], [.bin .w64 op (.comp 0) e] => if e.free && F.m == 2 ^ 64 then (WOp.red? op).map (·, e) else none
+  | _, _ => none
+
 /-- The rows of `A`. -/
 def rows (F : Fold) : Option (List (List Nat)) := F.steps.mapM (S.row F.dim F.m F.top)
 
@@ -196,10 +211,10 @@ def square0 (F : Fold) : Bool :=
   (List.range F.dim).all fun i => (List.range F.dim).all fun j =>
     ((List.range F.dim).map fun k => entry N i k * entry N k j).sum % F.m == 0
 
-/-- The rule: one to three components below `m`, a derived matrix with `N * N = 0`. -/
+/-- One to three components below `m`, typed as the source writes them. -/
 def shapeOk (F : Fold) : Bool :=
   decide (1 ≤ F.dim) && decide (F.dim ≤ 3) && F.widths.length == F.dim && F.seeds.length == F.dim &&
-  decide (2 ≤ F.m) && decide (F.m ≤ 2 ^ 32) && decide (F.m ≤ 2 ^ F.radix) &&
+  decide (2 ≤ F.m) && decide (F.m ≤ 2 ^ F.radix) &&
   F.seeds.all (fun s => decide (s < F.m)) && F.widths.all (fun w => decide (F.m ≤ w.card)) &&
   (F.steps.zip F.widths).all (fun (e, w) => e.width F.widths == w && e.typed F.widths true) &&
   F.finish.typed F.widths false
@@ -207,7 +222,9 @@ def shapeOk (F : Fold) : Bool :=
 /-- Every component of the next state is below `m`. -/
 def reduced (F : Fold) : Bool := F.steps.all fun e => decide (e.bound F.top < F.m)
 
-def ok (F : Fold) : Bool := F.shapeOk && F.reduced && F.rows.isSome && F.square0
+/-- The rule: a reduction, or a derived matrix with `N * N = 0` and products that fit in a word. -/
+def ok (F : Fold) : Bool :=
+  F.shapeOk && F.reduced && (F.red?.isSome || (decide (F.m ≤ 2 ^ 32) && F.rows.isSome && F.square0))
 
 /-! ## The packed word -/
 
@@ -240,6 +257,9 @@ def rowE (F : Fold) (s : Exp) (row : List Nat) : Option Exp :=
     source's step at the zero state. It equals the source's step by the theorem on `S.row` that the join needs too,
     and no component waits for another one of the same turn. Parameter 1 is the byte array. -/
 def step (F : Fold) : Exp :=
+  match F.red? with
+  | some (o, e) => o.exp .acc (e.exp F.top (fun _ => .lit 0) (.read 1 .idx))
+  | none =>
   let A := F.rows.getD []
   F.pack <| F.steps.zipIdx.map fun (e, i) =>
     let c := e.exp F.top (fun _ => .lit 0) (.read 1 .idx)
@@ -247,6 +267,9 @@ def step (F : Fold) : Exp :=
 
 /-- The join: `s` before the chunk, `r` the result of the chunk from the zero state, `L` its length. -/
 def join (F : Fold) (s r L : Exp) : Exp :=
+  match F.red? with
+  | some (o, _) => o.exp s r
+  | none =>
   F.pack <| (List.range F.dim).map fun i =>
     let sum := .bin .add (F.unpack s i) (F.unpack r i)
     let all := match F.rowE s (F.nil.getD i []) with

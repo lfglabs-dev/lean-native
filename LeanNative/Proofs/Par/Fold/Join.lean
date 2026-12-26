@@ -1,10 +1,11 @@
 import LeanNative.Proofs.Par.Fold.Affine
+import LeanNative.Proofs.Par.Red
 
 /-! # The joining law, once for the whole family
 
 `Fold.join_law`: for every accepted fold `F`, every state `s` below `m` and every list of bytes, the fold from
 `s` is `joinV s r L`, where `r` is the fold of the same bytes from the zero state and `L` their number.
-Only `Fold.ok` is used: the rows that `S.row` derives and the check `N * N = 0`. -/
+Only `Fold.ok` is used: the rows that `S.row` derives and the check `N * N = 0`, or that the step is a reduction. -/
 
 namespace ThreadRules
 
@@ -119,6 +120,31 @@ theorem Affine.law {β d m N good f c} (h : @Affine β d m N good f c) (hm : 0 <
       s.getD i 0 + (L + 1) * sg d (fun j => N i j * s.getD j 0) + (f r x).getD i 0 by grind, this]
     congr 1; grind
 
+/-- Values stay inside their word. -/
+theorem S.val_lt {ws : List W} {bo : Bool} {s : List Nat} {x : Nat} (hx : x ≤ 255) (hw : ∀ i < ws.length, s.getD i 0 < (ws.getD i .w8).card) :
+    ∀ e : S, e.typed ws bo = true → e.val s x < (e.width ws).card := by
+  intro e
+  induction e with
+  | comp i => intro h; exact hw i (by simpa [S.typed] using h)
+  | byte => intro _; simp only [S.val, S.width, W.card, W.bits]; omega
+  | lit w n => intro _; exact Nat.mod_lt _ w.card_pos
+  | cast w a _ => intro _; exact Nat.mod_lt _ w.card_pos
+  | bin w op a b iha ihb =>
+    intro h
+    simp only [S.typed, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨⟨wa, wb⟩, ta⟩, tb⟩, _⟩ := h
+    have ha := iha ta; have hb := ihb tb
+    rw [wa] at ha; rw [wb] at hb
+    simp only [S.val, S.width]
+    cases op <;> simp only [WOp.val]
+    case add | sub | mul | shl => exact Nat.mod_lt _ w.card_pos
+    case div => exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha
+    case mod => exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) ha
+    case and => exact Nat.lt_of_le_of_lt Nat.and_le_left ha
+    case or => exact Nat.or_lt_two_pow ha hb
+    case xor => exact Nat.xor_lt_two_pow ha hb
+    case shr => rw [Nat.shiftRight_eq_div_pow]; exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha
+
 /-! ## The folds that the compiler accepts -/
 
 namespace Fold
@@ -131,10 +157,18 @@ def N (F : Fold) (i j : Nat) : Nat := (F.nil.getD i []).getD j 0
 
 /-- The join on lists of components: `s` before the chunk, `r` the chunk from the zero state, `L` its length. -/
 def joinV (F : Fold) (s r : List Nat) (L : Nat) : List Nat :=
-  (List.range F.dim).map fun i => (s.getD i 0 + r.getD i 0 + L * sg F.dim (fun j => F.N i j * s.getD j 0)) % F.m
+  match F.red? with
+  | some (o, _) => [(o.eval (UInt64.ofNat (s.getD 0 0)) (UInt64.ofNat (r.getD 0 0))).toNat]
+  | none => (List.range F.dim).map fun i => (s.getD i 0 + r.getD i 0 + L * sg F.dim (fun j => F.N i j * s.getD j 0)) % F.m
 
 theorem getD_map_range {α} (f : Nat → α) (z : α) {i d : Nat} (h : i < d) : ((List.range d).map f).getD i z = f i := by
   simp [List.getD_eq_getElem?_getD, h]
+
+/-- What the joining law of a matrix needs. -/
+structure Mat (F : Fold) : Prop where
+  m32 : F.m ≤ 2 ^ 32
+  rows : F.rows.isSome = true
+  square : F.square0 = true
 
 /-- What `Fold.ok` gives, as propositions. -/
 structure Ok (F : Fold) : Prop where
@@ -143,14 +177,12 @@ structure Ok (F : Fold) : Prop where
   seeds : F.seeds.length = F.dim
   widths : F.widths.length = F.dim
   m2 : 2 ≤ F.m
-  m32 : F.m ≤ 2 ^ 32
   radix : F.m ≤ 2 ^ F.radix
   seedLt : ∀ s ∈ F.seeds, s < F.m
   typed : ∀ e ∈ F.steps, e.typed F.widths true = true
   finish : F.finish.typed F.widths false = true
   reduced : ∀ e ∈ F.steps, e.bound F.top < F.m
-  rows : F.rows.isSome = true
-  square : F.square0 = true
+  mat : F.red? = none → F.Mat
   stepW : ∀ i < F.dim, (F.steps.getD i .byte).width F.widths = F.widths.getD i .w8
   mW : ∀ w ∈ F.widths, F.m ≤ w.card
 
@@ -164,10 +196,12 @@ theorem mem_zip_fst {α β} : ∀ {l : List α} {l' : List β}, l.length = l'.le
 
 theorem ok_iff {F : Fold} (h : F.ok = true) : F.Ok := by
   simp only [ok, shapeOk, reduced, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨a, b⟩, c⟩, d⟩, e⟩, f⟩, g⟩, s⟩, w⟩, z⟩, i⟩, j⟩, k⟩, l⟩ := h
-  refine ⟨a, b, d, c, e, f, g, s, fun e he => ?_, i, j, k, l, fun i hi => ?_, w⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨a, b⟩, c⟩, d⟩, e⟩, g⟩, s⟩, w⟩, z⟩, i⟩, j⟩, k⟩ := h
+  refine ⟨a, b, d, c, e, g, s, fun e he => ?_, i, j, fun hn => ?_, fun i hi => ?_, w⟩
   · obtain ⟨w, hw⟩ := mem_zip_fst (l := F.steps) (l' := F.widths) (by rw [c]; rfl) e he
     exact (z _ hw).2
+  · simp only [hn, Option.isSome_none, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at k
+    exact ⟨k.1.1, k.1.2, k.2⟩
   · have h1 : i < F.steps.length := hi
     have h2 : i < F.widths.length := by omega
     have := (z (F.steps[i], F.widths[i]) (by rw [List.mem_iff_getElem]; exact ⟨i, by rw [List.length_zip]; omega, by simp⟩)).1
@@ -191,10 +225,10 @@ theorem mapM_getD {α β} (f : α → Option β) : ∀ {l : List α} {r : List �
     | succ i => simpa using h2 i (by simpa using hi)
 
 /-- The derived matrix: its rows have the right length, and they describe the step. -/
-theorem Ok.rows_eq (h : F.Ok) : ∃ A, F.rows = some A ∧ ∀ i, (hi : i < F.dim) →
+theorem Ok.rows_eq (h : F.Ok) (hn : F.red? = none) : ∃ A, F.rows = some A ∧ ∀ i, (hi : i < F.dim) →
     (A.getD i []).length = F.dim ∧ ∀ {s x}, Below F.dim F.m s → x ≤ 255 →
       (F.steps[i]'hi).val s x % F.m = (lin (A.getD i []) s + (F.steps[i]'hi).val (List.replicate F.dim 0) x) % F.m := by
-  obtain ⟨A, hA⟩ := Option.isSome_iff_exists.mp h.rows
+  obtain ⟨A, hA⟩ := Option.isSome_iff_exists.mp (h.mat hn).rows
   refine ⟨A, hA, fun i hi => ?_⟩
   obtain ⟨_, h2⟩ := mapM_getD _ hA
   obtain ⟨b, hb, hr⟩ := h2 i hi
@@ -240,35 +274,118 @@ theorem N_row {A : List (List Nat)} (hA : F.rows = some A) (hm : 0 < F.m) {i : N
     rw [this, Nat.add_mul_mod_self_right]
   · simp [h1]
 
-theorem Ok.affine (h : F.Ok) : Affine F.dim F.m F.N (fun x : Nat => x ≤ 255) F.stepV
+theorem Ok.below_step (h : F.Ok) {s : List Nat} {x : Nat} (hs : Below F.dim F.m s) (hx : x ≤ 255) : Below F.dim F.m (F.stepV s x) := by
+  refine ⟨by simp [stepV, dim], fun i => ?_⟩
+  simp only [stepV, List.getD_eq_getElem?_getD, List.getElem?_map]
+  cases hi : F.steps[i]? with
+  | none => have := h.m2; simp; omega
+  | some e =>
+    have := List.mem_of_getElem? hi
+    exact Nat.lt_of_le_of_lt (S.val_le (Below.small hs hx) e (h.typed e this)) (h.reduced e this)
+
+theorem Ok.affine (h : F.Ok) (hn : F.red? = none) : Affine F.dim F.m F.N (fun x : Nat => x ≤ 255) F.stepV
     (fun x i => (F.steps.getD i .byte).val (List.replicate F.dim 0) x) := by
-  obtain ⟨A, hA, hr⟩ := h.rows_eq
+  obtain ⟨A, hA, hr⟩ := h.rows_eq hn
   have hm : 0 < F.m := by have := h.m2; omega
-  refine ⟨fun {s x} hs hx => ⟨by simp [stepV, dim], fun i => ?_⟩, fun {s x i} hs hx hi => ?_⟩
-  · simp only [stepV, List.getD_eq_getElem?_getD, List.getElem?_map]
-    cases hi : F.steps[i]? with
-    | none => simpa
-    | some e =>
-      have := List.mem_of_getElem? hi
-      exact Nat.lt_of_le_of_lt (S.val_le (Below.small hs hx) e (h.typed e this)) (h.reduced e this)
+  refine ⟨h.below_step, fun {s x i} hs hx hi => ?_⟩
   · have hi' : i < F.steps.length := hi
     have e1 : (F.stepV s x).getD i 0 = (F.steps[i]'hi').val s x := by simp [stepV, List.getD_eq_getElem?_getD, hi']
     have e2 : F.steps.getD i .byte = F.steps[i]'hi' := by simp [List.getD_eq_getElem?_getD, hi']
     rw [e1, e2]; refine ((hr i hi).2 hs hx).trans ?_
     exact mod_add_congr (N_row hA hm hi (hr i hi).1 hs.len).symm rfl
 
-theorem Ok.N_square (h : F.Ok) : ∀ i < F.dim, ∀ j < F.dim, sg F.dim (fun k => F.N i k * F.N k j) % F.m = 0 := by
+theorem Ok.N_square (h : F.Ok) (hn : F.red? = none) : ∀ i < F.dim, ∀ j < F.dim, sg F.dim (fun k => F.N i k * F.N k j) % F.m = 0 := by
   intro i hi j hj
-  have := h.square
+  have := (h.mat hn).square
   simp only [square0, List.all_eq_true, List.mem_range, beq_iff_eq] at this
   exact this i hi j hj
 
 theorem Ok.below_run (h : F.Ok) {s : List Nat} (hs : Below F.dim F.m s) {xs : List Nat} (hx : ∀ x ∈ xs, x ≤ 255) :
-    Below F.dim F.m (xs.foldl F.stepV s) := h.affine.below_fold hs hx
+    Below F.dim F.m (xs.foldl F.stepV s) := by
+  induction xs generalizing s with
+  | nil => exact hs
+  | cons x xs ih => exact ih (h.below_step hs (hx x (by simp))) fun y hy => hx y (by simp [hy])
 
-theorem below_joinV (hm : 0 < F.m) (s r : List Nat) (L : Nat) : Below F.dim F.m (F.joinV s r L) :=
-  ⟨by simp [joinV], fun i => by
-    simp only [joinV, List.getD_eq_getElem?_getD, List.getElem?_map]
+/-! ### Reductions -/
+
+/-- What `red?` says about the fold. -/
+theorem red_some {o : Red} {e : S} (h : F.red? = some (o, e)) :
+    F.widths = [.w64] ∧ F.m = 2 ^ 64 ∧ e.free = true ∧ ∃ op, WOp.red? op = some o ∧ F.steps = [.bin .w64 op (.comp 0) e] := by
+  unfold red? at h
+  split at h
+  · next hw hs =>
+    split at h
+    · next c =>
+      simp only [Bool.and_eq_true, beq_iff_eq] at c
+      obtain ⟨o', ho, he⟩ := Option.map_eq_some_iff.mp h
+      cases he
+      exact ⟨hw, c.2, c.1, _, ho, hs⟩
+    · cases h
+  · cases h
+
+theorem red_dim {o : Red} {e : S} (h : F.red? = some (o, e)) : F.dim = 1 := by
+  obtain ⟨_, _, _, _, _, hs⟩ := red_some h; simp [dim, hs]
+
+/-- The operation of the words is that of the numbers. -/
+theorem red_val {op : WOp} {o : Red} (h : WOp.red? op = some o) (a b : UInt64) :
+    (o.eval a b).toNat = op.val .w64 a.toNat b.toNat := by
+  cases op <;> simp only [WOp.red?, Option.some.injEq, reduceCtorEq] at h <;> subst h
+  · exact UInt64.toNat_add a b
+  · exact UInt64.toNat_or a b
+  · exact UInt64.toNat_xor a b
+
+/-- The state of a reduction is one word. -/
+theorem red_state {o : Red} {e : S} (h : F.red? = some (o, e)) {s : List Nat} (hs : Below F.dim F.m s) :
+    s = [(UInt64.ofNat (s.getD 0 0)).toNat] := by
+  have l := hs.len
+  have b := hs.lt 0
+  rw [red_dim h] at l
+  rw [(red_some h).2.1] at b
+  match s, l with
+  | [a], _ => simp only [List.getD_cons_zero] at *; rw [UInt64.toNat_ofNat_of_lt' b]
+
+/-- A turn joins the term of the byte to the state. -/
+theorem red_step (h : F.Ok) {o : Red} {e : S} (hr : F.red? = some (o, e)) (u : UInt64) {x : Nat} (hx : x ≤ 255) :
+    F.stepV [u.toNat] x = [(o.eval u (UInt64.ofNat (e.val [0] x))).toNat] := by
+  obtain ⟨_, hm, hf, op, ho, hs⟩ := red_some hr
+  have t := h.typed _ (by rw [hs]; exact List.mem_singleton.mpr rfl)
+  simp only [S.typed, Bool.and_eq_true] at t
+  have small : Small F.top [0] x := ⟨fun i => by cases i <;> simp, hx⟩
+  have b : e.val [0] x < 2 ^ 64 := by
+    have w : e.width F.widths = .w64 := by simpa using t.1.1.1.2
+    have := S.val_lt (s := [0]) hx (ws := F.widths) (bo := true) (fun i _ => by
+      rw [show ([0] : List Nat).getD i 0 = 0 by cases i <;> simp]; exact W.card_pos _) e t.1.2
+    rwa [w] at this
+  rw [red_val ho, UInt64.toNat_ofNat_of_lt' b, stepV, hs]
+  simp only [List.map_cons, List.map_nil, S.val, List.getD_cons_zero, S.val_free (s := [u.toNat]) (s' := [0]) e hf]
+
+theorem red_fold (h : F.Ok) {o : Red} {e : S} (hr : F.red? = some (o, e)) : ∀ {xs : List Nat} (u : UInt64), (∀ x ∈ xs, x ≤ 255) →
+    xs.foldl F.stepV [u.toNat] = [(xs.foldl (fun u x => o.eval u (UInt64.ofNat (e.val [0] x))) u).toNat]
+  | [], _, _ => rfl
+  | x :: xs, u, hx => by
+    rw [List.foldl_cons, red_step h hr u (hx x (by simp))]
+    exact red_fold h hr _ fun y hy => hx y (by simp [hy])
+
+theorem red_shift (o : Red) (g : Nat → UInt64) (u : UInt64) : ∀ (xs : List Nat) (v : UInt64),
+    xs.foldl (fun u x => o.eval u (g x)) (o.eval u v) = o.eval u (xs.foldl (fun u x => o.eval u (g x)) v)
+  | [], _ => rfl
+  | x :: xs, v => by rw [List.foldl_cons, List.foldl_cons, Red.assoc]; exact red_shift o g u xs _
+
+/-- The joining law of a reduction. -/
+theorem red_law (h : F.Ok) {o : Red} {e : S} (hr : F.red? = some (o, e)) {s : List Nat} (hs : Below F.dim F.m s) {xs : List Nat}
+    (hx : ∀ x ∈ xs, x ≤ 255) :
+    xs.foldl F.stepV s = F.joinV s (xs.foldl F.stepV (List.replicate F.dim 0)) xs.length := by
+  have z : List.replicate F.dim 0 = [(0 : UInt64).toNat] := by rw [red_dim hr]; rfl
+  have k := red_shift o (fun x => UInt64.ofNat (e.val [0] x)) (UInt64.ofNat (s.getD 0 0)) xs 0
+  rw [Red.zero_right] at k
+  simp only [joinV, hr]
+  rw [z, red_fold h hr 0 hx, List.getD_cons_zero, UInt64.ofNat_toNat, ← k]
+  conv => lhs; rw [red_state hr hs]
+  exact red_fold h hr _ hx
+
+theorem below_joinV (hn : F.red? = none) (hm : 0 < F.m) (s r : List Nat) (L : Nat) : Below F.dim F.m (F.joinV s r L) :=
+  ⟨by simp [joinV, hn], fun i => by
+    simp only [joinV, hn, List.getD_eq_getElem?_getD, List.getElem?_map]
     cases (List.range F.dim)[i]? with
     | none => simpa
     | some _ => exact Nat.mod_lt _ hm⟩
@@ -277,12 +394,15 @@ theorem below_joinV (hm : 0 < F.m) (s r : List Nat) (L : Nat) : Below F.dim F.m 
 theorem join_law (h : F.ok = true) {s : List Nat} (hs : Below F.dim F.m s) {xs : List Nat} (hx : ∀ x ∈ xs, x ≤ 255) :
     xs.foldl F.stepV s = F.joinV s (xs.foldl F.stepV (List.replicate F.dim 0)) xs.length := by
   have h := ok_iff h
+  cases hn : F.red? with
+  | some r => exact red_law h hn hs hx
+  | none =>
   have hm : 0 < F.m := by have := h.m2; omega
-  apply Below.ext (h.below_run hs hx) (below_joinV hm ..)
+  apply Below.ext (h.below_run hs hx) (below_joinV hn hm ..)
   intro i hi
-  have := h.affine.law hm h.N_square hs xs hx i hi
+  have := (h.affine hn).law hm (h.N_square hn) hs xs hx i hi
   rw [Nat.mod_eq_of_lt ((h.below_run hs hx).lt i)] at this
-  rw [this, joinV, getD_map_range _ _ hi]
+  simp only [this, joinV, hn, getD_map_range _ _ hi]
 
 theorem Ok.seeds_below (h : F.Ok) : Below F.dim F.m F.seeds :=
   ⟨h.seeds, fun i => by

@@ -160,6 +160,20 @@ def twoSums (m : Nat) : Fold :=
     { twoSums 65521 with steps := [.comp 1, .comp 0] }, { twoSums 65521 with seeds := [65521, 0] },
     { twoSums 65521 with seeds := [1] } ].all fun F => !(Plan.fold F).ok
 
+/-- One 64-bit word, joined by `op` to a term of the byte. -/
+def byteRed (op : WOp) : Fold :=
+  { widths := [.w64], steps := [.bin .w64 op (.comp 0) (.bin .w64 .mul (.cast .w64 .byte) (.lit .w64 3))], seeds := [7], m := 2 ^ 64,
+    finish := .comp 0 }
+
+-- a reduction of words needs no modulus; the operation must be associative with unit 0, its term free of the state
+#guard [.add, .or, .xor].all fun op => (Plan.fold (byteRed op)).ok
+#guard [.sub, .mul, .and, .div, .mod].all fun op => !(Plan.fold (byteRed op)).ok
+#guard [ { byteRed .add with m := 2 ^ 63 }, { byteRed .xor with m := 2 ^ 32 }, { byteRed .xor with steps := [.bin .w64 .xor (.comp 0) (.comp 0)] },
+    { byteRed .xor with steps := [.bin .w64 .xor (.bin .w64 .add (.comp 0) (.lit .w64 1)) (.cast .w64 .byte)] },
+    { byteRed .xor with seeds := [2 ^ 64] } ].all fun F => !(Plan.fold F).ok
+#guard (installPar (withReadOps (.fold (byteRed .xor)) { moduleName := "Main", decls := [seqDecl "f" (.fold (byteRed .xor))] })
+  "f" (.fold (byteRed .xor)) 4 65536).isSome
+
 def foldF : Plan := .fold (twoSums 65521)
 def beforeF : Module := withReadOps foldF { moduleName := "Main", decls := [
   { name := "g", params := [{ id := 0, ty := i64 }], retTy := i64, body := .ret 0 }, seqDecl "f" foldF] }

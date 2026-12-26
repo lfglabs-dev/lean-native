@@ -6,11 +6,15 @@
 An unchanged Lean Adler-32 over a borrowed `ByteArray` goes through the `build-exe` options of P1. Schedule, start,
 join, checks and receipt are those of P1: a `Plan` is `sum` or `fold`. The parent gives each worker the address of the
 first byte as one more word. Threads are used from 65,536 bytes for W up to 4, 131,072 for W up to 8, else 262,144.
+The reductions below use them from 4,194,304 bytes: LLVM vectorises their sequential loop.
 
 **Family.** One to three components of the state, each step a linear form of the state plus a function of the byte,
 modulo m. With step matrix A and N = A - 1, N*N must be 0 modulo m. A chunk of L bytes with result r from the zero state
 is joined by `s'_i = (s_i + r_i + L * sum N_ij s_j) % m`. The state is packed into one 64-bit word, so m is at most 2^32
 for one or two components and 2^21 for three. Each start value is a literal below m.
+
+**Reductions.** Also one `UInt64` state with a step `s op e(byte)`, where op is `+`, `|||` or `^^^` and e does not read
+the state. The joined value is `s op r`; no matrix is needed, and m is 2^64. A condition around the step is refused.
 
 ## Proved (kernel-checked, in `AxiomAudit`)
 
