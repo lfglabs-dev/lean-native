@@ -8,8 +8,11 @@ Package `installed`: `../../image` (unchanged) joined with `../lower`. No sorry,
 - `callFast_correct`: the same for `compileFast` and the CPU features that it reports.
 - `call_total`, `callFast_total`: the same for whole machines, at the level of `compile_total`: store buffers, page faults, interrupts, other
   processors. As there, the caller's code after the return must end well, and that is a hypothesis.
+- `object_call_correct`, `object_callFast_correct`, `object_call_total`, `object_callFast_total`: the same, but `call` or `jmp` is read from the object
+  that the caller's compiler wrote (`ObjectCall`), not from the linked file. They also give `Image.From`: the whole function around the branch is the
+  one in that object, up to the listed linker forms, and no 66 prefix shortens the branch.
 ## `call` or `jmp`
-The checker accepts both, and the theorems cover both. The byte in memory decides (`isCall`).
+The checker accepts both, and the theorems cover both. The byte in memory decides (`isCall`), and it is the one in the object (`isCall_of_object`).
 - `call`: control returns to the instruction after it, `site + 5`. RSP is as before. The buffer and the 8 bytes below RSP may change, nothing else.
 - `jmp`, a tail call: before it RSP must point at a return address. Control goes there, to the caller's caller, **not** behind the `jmp`.
   RSP is 8 higher than at the `jmp`. Only the buffer may change.
@@ -30,29 +33,27 @@ Assumed about the caller: `Ready`, that is, its compiler put the arguments where
 ## The hypotheses can be met (`Installed/Witness.lean`)
 An executable of 726 bytes is built in Lean with the bytes of `compile scaleK` (words `3 * x + c` into a buffer), a caller with `call` and one with `jmp`.
 The kernel of Lean runs the checker on it (`accepted`). On a machine whose data page is mapped twice, with the input read through the second address,
-`Apart` is false (`not_apart`), and `call_witness` and `jmp_witness` get 20, 8, 2 in the buffer. There is no such witness for `compileFast` or for
+`Apart` is false (`not_apart`), the checker finds a `call` and a `jmp` in the object (`object_branches`), and `call_witness` and `jmp_witness` get 20, 8, 2 in the buffer. There is no such witness for `compileFast` or for
 the `_total` theorems; their extra hypotheses are those of `compileFast_correct` and `compile_total`.
 ## Tests
 | | |
 |---|---|
-| build of the package after `lower` | 26 s, one module at a time |
+| build of the package after `lower` and `image` | 52 s at most |
 | `test/Axioms.lean` | propext, Classical.choice, Quot.sound |
 | `leanchecker`, 3 modules | exit 0 |
-| `audit-spec --tight` | 54 specs, 0 trivial, 0 vacuous |
+| `audit-spec` | 60 specs, 60 tight, 0 trivial, 0 vacuous |
 | `test/link.sh DIR`: `sum_u64` (`compileFast`) and `scale_u32` (`compile`) linked by clang and lld with libc, PIE and not, run here | 2 programs, 1204 cases each, 0 failures |
-| the same, `test/tamper.py`: each kernel byte with 3 changes, each branch byte with all 255 | 14808 programs, all refused but the 8 below, 0 wrong answers |
-## What this uses of `image` (on its head dcbc12fd; listed by a program from the compiled modules, only small helpers left out)
-- In statements: `check`, `Report` (`view`, `addr`, `sites`), `View.machine`, `Machine.x86_64`, `Loaded`, `Memory` (`byte`, `w`, `x`, `phys`), `Installed`, `Reaches`, `signed`.
-- In proofs of `Call.lean`: `check_sound`; `Installed.bytes`, `.perms`, `.alone`, `.calls`; `Reaches` taken apart by position (4 fields); `branch` unfolded; `check_ok`
-  taken apart by position, and `quiet_pos`. The last four are not on the list of names and shapes that stay: a change there needs a small repair here.
-- In `Witness.lean`: also `view`, `view_loads`, `goodLoad` (by position), `Seg`, `View`, `Quiet`, `Shows`, `byteAt`, `Object.file`, and `check` run by the kernel on a fixed file.
+| the same, `test/tamper.py`: each kernel byte with 3 changes, each branch byte with all 255 | 14808 programs, 0 accepted, 0 wrong messages |
+## What this uses of `image` (head a0f3c8a8, unchanged; also built and tested on feecd172)
+- In statements: `check`, `Report` (`view`, `addr`, `sites`), `View.machine`, `Machine.x86_64`, `Loaded`, `Memory` (`byte`, `w`, `x`, `phys`), `Installed`,
+  `Reaches`, `signed`, and new `From`, `Caller` (`call`, `byte`), `isCall`.
+- In proofs of `Call.lean`: `check_sound`, `callers_sound`; `Installed.bytes`, `.perms`, `.alone`, `.calls`; `From.copied`, `Copied.kind`; `Reaches` and `check_ok` taken apart
+  by position; `branch` and `isCall` unfolded; `quiet_pos`.
+- In `Witness.lean`: also `view`, `view_loads`, `goodLoad` (by position), `Seg`, `View`, `Quiet`, `byteAt`, `Object.file`, `uses`, and `check` run by the kernel on a fixed file.
   `loaded_exists` is not used. The tests use the output of `image object` and `image check`.
 ## What this needs and `image` does not give
-1. `0 < code.size`: not in `check_sound` or `Installed`, so it is taken from `check_ok` and `quiet_pos`. A field of `Installed` would do.
-2. `call` or `jmp` as in the caller's object. The checker accepts one bit that turns one into the other (the 8 programs above). The theorems stay true, since `isCall`
-   reads the final file, but then `Ready` would not hold. If the repair refuses these, `test/tamper.py` must expect 0 accepted, and perhaps another message.
-3. That control gets to `site`, at the start of an instruction, with the arguments in place, and goes on well at `site + 5`. RIP = `site` and `Ready` are hypotheses. With a
-   66 prefix before e8 the CPU starts one byte earlier, so the theorem would say nothing. Comparing the calling function closes the gap in the file, not the hypothesis.
-4. Addresses below 2^47 - 4096 (`Loaded.fits` says 2^64), and all of `Agree`: `Loaded` is about the memory after the start, not about the page table during the call.
-5. That the program named in PT_INTERP is the usual dynamic linker: part of the trust in `Loaded`.
-Not needed here: read permission on code (only `x` and not `w` are used), `.dynsym`, AArch64 alignment.
+1. `0 < code.size`: still taken from `check_ok` and `quiet_pos`. A field of `Installed` would do.
+2. That control gets to `site` with the arguments in place: RIP = `site` and `Ready` are hypotheses. The file now holds the function that the compiler wrote, but no
+   theorem here runs it up to the branch, or on from `site + 5`.
+3. Addresses below 2^47 - 4096 (`Loaded.fits` says 2^64), and all of `Agree`: `Loaded` is about the memory after the start, not about the page table during the call.
+Closed by the repair: `call` or `jmp` as in the object; a 66 prefix before the branch; an unknown program in PT_INTERP (the known dynamic linkers stay trusted).
