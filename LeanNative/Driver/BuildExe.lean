@@ -858,6 +858,14 @@ def runCheckedCmd (cmd : String) (args : Array String) (input? : Option String :
     throw <| IO.userError s!"[lean-native] command failed ({cmd} {args.toList}): {out.stderr}"
   return out.stdout
 
+/-- Runs `a` and `b` at the same time and waits for both, also when one fails. So no command still writes a file when this
+    returns, and no result is used unless both succeeded. If both fail, the error is that of `a`. -/
+def together {α β : Type} (a : IO α) (b : IO β) : IO (α × β) := do
+  let first ← IO.asTask a .dedicated
+  let second ← b.toBaseIO
+  let first ← IO.wait first
+  return (← IO.ofExcept first, ← IO.ofExcept second)
+
 /-- The flags of an object that holds machine code, which is checked, and bitcode, which the linker uses. -/
 def fatLtoFlags : Array String := #["-flto=thin", "-ffat-lto-objects"]
 
@@ -1075,6 +1083,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let llOutPath := s!"{outBin}.lnir.ll"
     let mut linkInputs : Array String := #[]
     let mut stockHasMain := false
+    -- compiles `linkInputs`
+    let mut compileStock : IO Unit := pure ()
     if receipt.mode == .lnir then
       -- Zero-EmitC `--backend=lnir`: neither `stock.c` nor `stock.o` is emitted or compiled. The
       -- stock entry `_lean_main` lowered natively (see `classifyFromIngested`), so `driver_main.c`
@@ -1088,7 +1098,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           else throw <| IO.userError "[lean-native] --backend=lnir requires _lean_main with arity 0 or 1"
         | none => throw <| IO.userError "[lean-native] --backend=lnir requires compiled native _lean_main"
       IO.FS.writeFile mainWrapperPath (lnirDriverMainC arityOne)
-      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
+      compileStock := discard <| runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := #[mainObj]
     else
       let effectiveStockC := stripOverriddenCDefs stockC overriddenNames ++
@@ -1127,19 +1137,22 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         "  }\n" ++
         "}\n"
       )
-      stockHasMain := (effectiveStockC.splitOn "\nint main(").length > 1 || effectiveStockC.startsWith "int main("
+      let hasMain := (effectiveStockC.splitOn "\nint main(").length > 1 || effectiveStockC.startsWith "int main("
+      stockHasMain := hasMain
       -- bitcode records the name of its source: from stdin it is the same in every build
       let (stockSrc, stdin?) ← if fatLto then pure (#["-x", "c", "-"], some (← IO.FS.readFile stockCPath))
         else pure (#[stockCPath], none)
-      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ (if fatLto then fatLtoFlags else #[]) ++ cFlags ++
-        stockSrc ++ #["-o", stockObj]) stdin?
-      if !stockHasMain then
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
+      compileStock := do
+        let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ (if fatLto then fatLtoFlags else #[]) ++ cFlags ++
+          stockSrc ++ #["-o", stockObj]) stdin?
+        if !hasMain then
+          let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
 
     let ltoFlags : Array String := if fatLto then fatLtoFlags else if ltoMode == "thin" then #["-flto=thin"] else #[]
 
-    if !nativeMod.decls.isEmpty then
+    if nativeMod.decls.isEmpty then compileStock
+    else
       let llText ← match preEmittedLLVM? with
         | some txt => pure txt
         | none =>
@@ -1177,7 +1190,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
           compileWithRuntime clangBin optFlag flags workDir llOutPath rtBc obj
         return #[]
-      let rtExtraLinkObjs ← compileLnir ltoFlags lnirObj
+      let (_, rtExtraLinkObjs) ← together compileStock (compileLnir ltoFlags lnirObj)
       -- Symbols are read from machine code. An object that is only bitcode is checked through a second compile.
       let checkObj := if ltoMode == "thin" && !fatLto then (workDir / "lnir.check.o").toString else lnirObj
       if checkObj != lnirObj then
@@ -1185,8 +1198,10 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions and neither
       -- defines nor calls a runtime shim (hybrid only), and `lnir.o` defines every native decl as `T` with 0
       -- init/closed symbols leaked.
+      let (stockSyms, lnirSyms) ← together
+        (if receipt.mode == .lnir then pure [] else machineSymbols clangBin stockObj fatLto arch.isDarwin)
+        (machineSymbols clangBin checkObj fatLto arch.isDarwin)
       if receipt.mode != .lnir then
-        let stockSyms ← machineSymbols clangBin stockObj fatLto arch.isDarwin
         -- Only the program itself can bring such a name into `stock.o`. `shimSymbolCollision?` finds most of
         -- them earlier; this check sees every one that the linker would bind to a shim.
         if let some (_, sym) := stockSyms.find? (·.2.startsWith "lean_native_rt_") then
@@ -1195,7 +1210,6 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
-      let lnirSyms ← machineSymbols clangBin checkObj fatLto arch.isDarwin
       for d in nativeMod.decls do
         if !lnirSyms.any (fun (ty, s) => ty == "T" && s == d.name) then
           throw <| IO.userError s!"[lean-native] nm verification failed: expected exact T symbol {d.name} in lnir.o"

@@ -5,7 +5,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 import LeanNative.Driver.Main
 
 /-!
-# `build-exe --lto=thin`: the default, the toolchain probe and the symbol checks
+# `build-exe --lto=thin`: the default, the toolchain probe, the symbol checks and the two compiles
 
 The symbol checks read the machine code of `stock.o` and `lnir.o`. Each mutant puts the forbidden symbol
 into one of the two objects and must be refused by the check itself, before the link.
@@ -115,5 +115,41 @@ run_cmd do
       let weak ← build dir lto "" "\ndeclare extern_weak void @l_missing()\ndefine ptr @weakref() {\n  ret ptr @l_missing\n}\n" .lnir
       require s!"{lto}, weak: {weak}"
         ((weak.splitOn "references external stock-EmitC Lean symbol l_missing").length == 2)
+
+-- `together` waits for both, also when one fails, and reports the first command's error
+run_cmd do
+  let slow (done : IO.Ref Bool) (fails : Bool) : IO Nat := do
+    IO.sleep 200
+    done.set true
+    if fails then throw <| IO.userError "slow" else return 1
+  let quick (fails : Bool) : IO Nat := if fails then throw <| IO.userError "quick" else return 2
+  for slowFirst in [true, false] do
+    for slowFails in [true, false] do
+      for quickFails in [true, false] do
+        let done ← IO.mkRef false
+        let both := if slowFirst then together (slow done slowFails) (quick quickFails)
+          else Prod.swap <$> together (quick quickFails) (slow done slowFails)
+        let got := match ← both.toBaseIO with
+          | .ok (a, b) => s!"{a}{b}"
+          | .error e => toString e
+        let want := match slowFails, quickFails with
+          | false, false => "12"
+          | true, false => "slow"
+          | false, true => "quick"
+          | true, true => if slowFirst then "slow" else "quick"
+        require s!"together {slowFirst} {slowFails} {quickFails}: {got}" (got == want)
+        require s!"together {slowFirst} {slowFails} {quickFails}: did not wait" (← done.get)
+
+-- `stock.o` and `lnir.o` are compiled at the same time: when either compile fails there is an error and no program
+run_cmd do
+  IO.FS.withTempDir fun dir => do
+    for lto in ["off", "thin"] do
+      let badStock := stockC ++ "#error stock\n"
+      let badLnir := "\ndefine void @broken(\n"
+      for (what, stock, leak, part) in [("stock.o", badStock, "", "error: stock"), ("lnir.o", stockC, badLnir, "exe.lnir.ll:"),
+          ("both", badStock, badLnir, "error: stock")] do
+        let got ← build dir lto stock leak
+        require s!"{lto}, {what} fails: {got}" ((got.splitOn part).length > 1)
+        require s!"{lto}, {what} fails: a program was written" !(← (dir / "exe").pathExists)
 
 end LeanNative.Tests.ThinLto
