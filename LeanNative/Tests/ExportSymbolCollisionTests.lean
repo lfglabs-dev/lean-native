@@ -141,7 +141,7 @@ private def check : IO Unit := do
         throw <| IO.userError s!"shim export, lto={lto}: {describe r}"
       if lto == "off" then
         let syms ← IO.Process.output { cmd := "nm", args := #["--defined-only", "-g", (work / "lnir.o").toString] }
-        unless syms.exitCode == 0 && (syms.stdout.splitOn " T l_times").length == 2 &&
+        unless syms.exitCode == 0 && (syms.stdout.splitOn " T l_times\n").length == 2 &&
             (syms.stdout.splitOn "lean_native_rt_").length == 1 do
           throw <| IO.userError s!"lnir.o exports a shim: {describe syms}"
       let o ← cli #["build-exe", ← source "ShimExtern" shimExtern, "--backend=hybrid", s!"--lto={lto}", "-o", bin]
