@@ -335,6 +335,11 @@ theorem vset_all {n : Nat} {r : VRhs Nat} (hd : okV n = true) (h : okVR L r = tr
     refine .cons (vcmp_listed h.1.1 (by simp [predicates]) (okV_high h.1.2) (okV_high h.1.2))
       (.one (listed (.vcompress L k) { x := V n, y := V a } (vec_mem L ?_) (by simp [Form.ok, d, okV_high h.2])))
     rcases okK_cases h.1.1 with rfl | rfl <;> simp [vectorForms]
+  | compressOp k op a b c =>
+    simp only [okVR, Bool.and_eq_true] at h
+    refine .cons (vcmp_listed h.1.1.1 (by cases op <;> simp [pred, predicates]) (okV_high h.1.1.2) (okV_high h.1.2))
+      (.one (listed (.vcompress L k) { x := V n, y := V c } (vec_mem L ?_) (by simp [Form.ok, d, okV_high h.2])))
+    rcases okK_cases h.1.1.1 with rfl | rfl <;> simp [vectorForms]
   | load b o =>
     simp only [okVR, Bool.and_eq_true] at h
     obtain ⟨a, q, ix, ok, e⟩ := address_all (b := b) h.2
@@ -352,6 +357,11 @@ theorem lane_all {n a : Nat} (hk : okK k = true) (ha : okV a = true) {j : Nat} (
   · exact .one (vlow_listed hk (R_word n) (okV_high ha))
   · refine .cons (valign_listed (by decide) (okV_high ha) (okV_high ha) ?_) (.one (vlow_listed hk (R_word n) (by decide)))
     rcases okK_cases hk with rfl | rfl <;> cases L <;> simp only [Length.bits] at hj ⊢ <;> omega
+
+theorem maskCount_all {p : IntPredicate} {n a b : Nat} (hk : okK k = true) (hp : p ∈ predicates) (ha : okV a = true)
+    (hb : okV b = true) : All (maskCount L p k n a b) :=
+  .cons (vcmp_listed hk hp (okV_high ha) (okV_high hb)) (.cons (listed .kmov { d := .rcx } (by simp [forms]) (by decide))
+    (.one (listed .popcnt { d := R n, a := .rcx } (word_mem (by simp [wordForms])) (by simp [Form.ok, R_word]; decide))))
 
 /-! ## Programs -/
 
@@ -380,6 +390,18 @@ theorem ins_all {L : Option Length} {D : List Nat} {i : Mach.Instr Nat} (h : okI
       | some L =>
         simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at h
         exact lane_all h.1.1 h.1.2 h.2
+    | count k a =>
+      cases L with
+      | none => exact .nil
+      | some L =>
+        simp only [okR, Bool.and_eq_true] at h
+        exact maskCount_all h.1 (by simp [predicates]) h.2 h.2
+    | countOp k op a b =>
+      cases L with
+      | none => exact .nil
+      | some L =>
+        simp only [okR, Bool.and_eq_true] at h
+        exact maskCount_all h.1.1 (by cases op <;> simp [pred, predicates]) h.1.2 h.2
   | store w b o a =>
     simp only [okI, Bool.and_eq_true] at h
     have r := reg_all (g := .rax) (a := a) (by decide)

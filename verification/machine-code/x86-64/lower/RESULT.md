@@ -47,8 +47,8 @@ The work was built and tested on `mc/arm64-compress` at 1fedb77b (#381) and then
   725220 changes, 0 accepted (before the port 9 programs, 427380, 0). x86 tamper test, all 255 other values of each byte: 10 programs, 625005 changes, 0 accepted.
 - **Not run**: `leanchecker` on this base, `verification/lean-mlir-bridge`, the ARM native tests (no `qemu-aarch64` here).
 ## Part B: the emitted instructions on a processor (HARDWARE.md has commands and limits)
-- **Proved**: `emit_forms`, `compile_forms`: accepted or compiled bytes are instances of the listed forms, one after the other: 275 with part C,
-  203 in the bundle of part B. `flags_defined`: every CMOVcc and Jcc comes after a CMP, or is JE after TEST, with only MOVs between.
+- **Proved**: `emit_forms`, `compile_forms`: accepted or compiled bytes are instances of the listed forms, one after the other: 276 with part G,
+  275 with part C, 203 in the bundle of part B. `flags_defined`: every CMOVcc and Jcc comes after a CMP, or is JE after TEST, with only MOVs between.
 - `test/hardware.sh 1 512` on an AMD EPYC 9575F (Zen 5) in a virtual machine, on the 275 forms: **passed**:
   140800 cases, **0 differences**, no form blocked, all 275 wrong cases reported. Undefined flags are masked only as in the manuals' table and listed for each form.
 - The same on lean.ci, AMD Ryzen 9 9950X3D (Zen 5) in a virtual machine, seeds 1 and 2: **passed**, 140800 cases each, 0 differences, 275 of 275
@@ -104,6 +104,12 @@ The work was built and tested on `mc/arm64-compress` at 1fedb77b (#381) and then
 - **Run, passed**: `test/run.sh 101 1000`: 9049 cases, 0 failures, 6 of 6 planted faults reported; the buffer holds 0xcc before each call; of 1000 random loops that store 574
   ran without clearing, 195 with it, 231 did not fit in the registers. Tamper test, one bit in each byte: 13 programs, 41800 changes, 0 accepted.
 - **Not run** on this code: the tamper test with all 255 values, `test/hardware.sh` (no new form: `compile_forms`).
+## Part G: count the kept lanes, and compare straight into the mask
+- **Proved**, same three axioms: `Rhs.count` (VPTESTMQ, KMOVW, POPCNT), and what `fuse` makes of a comparison and the first use of its mask: `compressOp` (VPCMP
+  into K1, VPCOMPRESS) and `countOp` (VPCMP into K1, KMOVW, POPCNT). `compile_correct` and `compileFast_correct`, `_total` and `_forms` keep their statements.
+  KMOVW is the one new form. ARM64 refuses the three.
+- **Run, passed**, on a Ryzen 9 9950X in a VM: `test/hardware.sh 1 512` on the 276 forms, 141312 cases, 0 differences, 276 of 276 wrong cases reported;
+  `test/run.sh`: 3112 cases, 0 failures, 6 of 6 planted faults reported.
 ## Missing
 - No spills: more than 12 live words or 15 live vectors gives `none`, as can an unlucky colouring. `inBounds` stays a hypothesis; no check of it is compiled.
 - `none` for `alloc`, `Out.buf`, words above 64 bits, more than 6 argument registers, vector min and max, vector shifts by

@@ -125,7 +125,9 @@ def randVec (bits : Nat) (into : Bool) : G Stmt := do
   | 0 => return .vload n w (← below 2) (if into ∧ (← below 2) = 0 then .priv 0 else .inp 0) off
   | 1 => return .vset n .i1 (← below 2) (← randVExp bits 2 n .i1)
   | 2 => return .vset n w (← below 2) (← randVExp bits 2 n w)
-  | 3 | 4 => return .lane n w (2 + (← below 2)) (← randVExp bits 1 n w) (← below n)
+  | 3 | 4 =>
+    if (← below 2) = 0 then return .count n (2 + (← below 2)) (← randVExp bits 1 n .i1)
+    return .lane n w (2 + (← below 2)) (← randVExp bits 1 n w) (← below n)
   | _ => return .vstore n w 0 off (← randVExp bits 1 n w)
 
 /-- Loops at level `l` use counters 10 + l and 20 + l, which no other statement sets. -/

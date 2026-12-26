@@ -264,7 +264,7 @@ def stmt (log limit : Nat) : Stmt → Stmt
 def scalar : Stmt → Bool
   | .seq a b | .ite _ a b => scalar a && scalar b
   | .for_ _ _ _ _ s | .while_ _ _ s | .alloc _ _ s => scalar s
-  | .vset .. | .vload .. | .vstore .. | .lane .. => false
+  | .vset .. | .vload .. | .vstore .. | .lane .. | .count .. => false
   | _ => true
 
 end X86Lower.Wide

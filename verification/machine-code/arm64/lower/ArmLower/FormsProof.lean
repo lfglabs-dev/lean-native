@@ -418,7 +418,7 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
     simp only [okVR, Bool.and_eq_true] at h
     refine listed_ins (vk_mem h.1.1 (r := .compress k 0 1) (by simp)) ?_
     rcases okK_iff.1 h.1.1 with rfl | rfl <;> (simp only [vset, List.map, form]; decide)
-  | sel => exact absurd h (by simp [okVR])
+  | sel | compressOp => exact absurd h (by simp [okVR])
   | shift k op a n =>
     simp only [okVR, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
     obtain ⟨⟨⟨-, hk⟩, h0⟩, -⟩ := h
@@ -511,6 +511,7 @@ theorem listed_op {i : Mach.Instr Nat} (h : okI i = true) : Listed (ins i) := by
     | load w b o =>
       simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at h
       exact listed_load hd h.1.2 h.2 h.1.1
+    | count | countOp => cases h
     | lane k i a =>
       simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at h
       obtain ⟨⟨hk, hi⟩, _⟩ := h
