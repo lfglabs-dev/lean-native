@@ -3,7 +3,7 @@
 The theorem is about the CPU model. This test compares the model with a processor, for every instruction that the compiler can emit.
 
 ## Which instructions
-`X86Lower/Forms.lean` has a finite list, `forms`, of 275 forms. A form fixes the operation, the width, the condition and the kind of
+`X86Lower/Forms.lean` has a finite list, `forms`, of 276 forms. A form fixes the operation, the width, the condition and the kind of
 operands; registers, constants and displacements vary within `Form.ok`. Proved in `X86Lower/FormsProof.lean`:
 ```lean
 theorem compile_forms {k : K} {bytes : List Byte} (h : compile k = some bytes) :
@@ -20,10 +20,11 @@ It needs Linux on x86-64 with POPCNT and AVX-512 F, DQ and VL, clang (or `CC=gcc
     test/hardware.sh 1 512           # SEED, CASES PER FORM; 16 minutes on the author's machine, one thread
     test/hardware.sh 2 512           # other random cases
 
-Run on two processors, both under a hypervisor, 512 cases per form: AMD EPYC 9575F (seed 1) and AMD Ryzen 9 9950X3D on lean.ci (seeds 1
-and 2): 140800 cases each, 0 differences, all 275 wrong cases reported. Both are Zen 5; no Intel processor has been tested.
+Run on AMD EPYC 9575F under a hypervisor, 512 cases per form, seed 1: 141312 cases, 0 differences, all 276 wrong cases reported.
+Before KMOVW was added, the other 275 forms ran there and on AMD Ryzen 9 9950X3D on lean.ci (seeds 1 and 2): 140800 cases each, 0
+differences. Both are Zen 5; no Intel processor has been tested.
 
-The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 275 wrong cases (below) are
+The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 276 wrong cases (below) are
 reported. Exit code 2: the test could not run. The output has one line for each form. A form with a difference is **blocked**. For
 its first three differences the test prints the bytes and what differs: values for registers and flags, only the place for memory, MXCSR and
 segments. Not compared: flags that the manuals leave undefined (the
@@ -64,7 +65,7 @@ statement: the model lets an undefined flag have any value, and `compile_correct
 ## Wrong cases
 `test/Hardware.lean SEED 1 wrong` makes one wrong case for each form: another value in a register, RSP, RIP, a flag, a mask register, each part of
 a vector, memory, the signal, or, for the memory forms, the bytes at another place, where the first byte is another one by construction. The harness has
-to report all 275; the script fails otherwise.
+to report all 276; the script fails otherwise.
 
 ## Not covered
 - Accesses that fault, page tables, other cores, interrupts, self-modifying code, and the order of memory accesses; one instruction at a time.
