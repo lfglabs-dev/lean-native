@@ -1,0 +1,137 @@
+"""behaviour.py NATIVE HELPER [RANDOM]: Behave.lean built with an image against the same program from stock Lean's C code.
+
+Compares all output, as this CPU is and with a feature word made from other answers of CPUID (`cpu.c`): without AVX-512, without
+AVX-512DQ, and without CMOV, when no entry may run. Then peak memory for few and for many calls."""
+import itertools, os, random, struct, subprocess, sys, tempfile
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+import word
+
+native = os.path.abspath(sys.argv[1])
+count = int(sys.argv[3]) if len(sys.argv) > 3 else 60
+SIZES = [0, 1, 15, 16, 17, 1003, 1000003]
+LEAKY = r'''#!/usr/bin/python3 -I
+import re, subprocess, sys
+code = subprocess.run(['%s', *sys.argv[1:]]).returncode
+if sys.argv[1] == 'offer':
+    path = sys.argv[2] + '/wrapper.ll'
+    text = open(path).read()
+    new = re.sub(r'(?m)^ *call void @lean_native_rt_dec\(.*\n', '', text)
+    assert new != text
+    open(path, 'w').write(new)
+sys.exit(code)
+'''
+MACHINES = {
+    'no avx512': (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7),
+    'no avx512dq': (7, word.ALL, word.ALL, word.ALL & ~(1 << 17), 0xe7),
+    'avx512 not in xcr0': (7, word.ALL, word.ALL, word.ALL, 7),
+    'no cmov': (7, word.ALL, word.ALL & ~(1 << 15), word.ALL, 0xe7),
+}
+
+
+def run(cmd, env=None):
+    p = subprocess.run(cmd, capture_output=True, env={**os.environ, **(env or {})})
+    assert p.returncode == 0, (cmd, p.returncode, p.stderr[-500:])
+    return p
+
+
+PEAK = """import os, sys
+null = [(os.POSIX_SPAWN_OPEN, fd, '/dev/null', os.O_WRONLY, 0) for fd in (1, 2)]
+_, status, use = os.wait4(os.posix_spawn(sys.argv[1], sys.argv[1:], os.environ, file_actions=null), 0)
+print(status, use.ru_maxrss)"""
+
+
+def peak(cmd):
+    """Peak resident memory in KiB. Started from a small process, because a child's number begins with its parent's size."""
+    status, kib = map(int, run([sys.executable, '-I', '-c', PEAK, *cmd]).stdout.split())
+    assert status == 0 and kib > 20000, (cmd, status, kib)
+    return kib
+
+
+def arrays(b):
+    out, at = [], 0
+    while at < len(b):
+        n = struct.unpack_from('<Q', b, at)[0]
+        out.append(struct.unpack_from('<%dI' % n, b, at + 8))
+        at += 8 + 4 * n
+    return out
+
+
+def main():
+    rng = random.Random(int(os.environ.get('SEED', '1')))
+    failures = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        mine, stock = tmp + '/mine', tmp + '/stock'
+        src = os.path.join(here, 'Behave.lean')
+        assert b'"path":"image"' in run([native, 'build-exe', '--backend=hybrid', src, '-o', mine]).stdout
+        assert b'"path":"image"' not in run([native, 'build-exe', '--backend=lake-llvm', src, '-o', stock]).stdout
+        exe = word.tool(tmp)
+        cases = [(m, n, 1, p) for m, n, p in itertools.product(('own', 'shared', 'alone', 'tasks'), SIZES, range(4))
+                 if n < 1000000 or p != 3]
+        cases += [('table', 0, 0, 0)]
+        cases += [(rng.choice(('own', 'shared', 'alone', 'tasks')), rng.choice((rng.randrange(80), rng.randrange(5000), rng.randrange(300000))),
+                   rng.getrandbits(40), rng.randrange(4)) for _ in range(count)]
+        done = {}
+        for mode, n, seed, pattern in cases:
+            args = [mode, str(n), str(seed), str(pattern), '0']
+            want = run([stock, *args]).stdout
+            if mode == 'shared':
+                a = arrays(want)
+                keep = tuple(x for x in a[2] if x % 3 == 0)
+                assert len(a[2]) == n and a[0] == a[1] == keep and a[3] == keep + (6,) and a[4] == a[2] + (6,)
+            for name in ['this', *MACHINES]:
+                cmd = [mine, *args] if name == 'this' else word.command(exe, MACHINES[name], mine, args)
+                p = run(cmd)
+                done[name] = done.get(name, 0) + 1
+                if p.stdout != want:
+                    failures += 1
+                    print('differs:', name, args)
+                if name != 'this':
+                    assert int(p.stderr, 16) == word.word(MACHINES[name])
+        print('same output as stock Lean:', done, 'failures:', failures)
+
+        # which code ran: every instruction of the image is counted
+        nm = subprocess.run(['nm', '-S', mine], capture_output=True, text=True, check=True).stdout
+        size = next(int(l.split()[1], 16) for l in nm.splitlines() if l.endswith(' filter_mod3'))
+        env = {'CPU_IMAGE': '%x %x' % (word.start_of(mine, 'filter_mod3') & (1 << 64) - 1, size)}
+        for name, m in [('avx512', word.FULL), *MACHINES.items()]:
+            for n in (16, 1003):
+                args = ['own', str(n), '1', '0', '0']
+                p = run(word.command(exe, m, mine, args), env)
+                assert p.stdout == run([stock, *args]).stdout
+                w, line = p.stderr.decode().split('\n')[:2]
+                print('%-20s word %-3s n = %4d: %s' % (name, w, n, line))
+                _, calls, _, steps, _, wide = line.split()
+                fast = int(w, 16) & 0x1b == 0x1b
+                runs = int(w, 16) & 3 == 3
+                if int(calls) != 2 or (int(wide) > 0) != fast or (int(steps) > 2 * n) and not runs:
+                    failures += 1
+                    print('wrong code ran')
+
+        # memory; the control is a build whose wrapper lost the `dec` of the result that it does not use
+        with open(tmp + '/leaky', 'w') as f:
+            f.write(LEAKY % os.path.abspath(sys.argv[2]))
+        os.chmod(tmp + '/leaky', 0o755)
+        leaky = tmp + '/leaks'
+        assert b'"path":"image"' in run([native, 'build-exe', '--backend=hybrid', '--x86-entry', tmp + '/leaky', src, '-o', leaky]).stdout
+        print('peak memory in KiB for few and many calls: stock, image; what a leak of one array for each call would add')
+        for mode, n, few, many in (('again', 100003, 20, 2000), ('fresh', 100003, 20, 2000), ('again', 17, 1000, 2000000),
+                                   ('fresh', 17, 1000, 2000000), ('fresh', 0, 1000, 2000000)):
+            for name, program in ('this', mine), ('no cmov', mine), ('no cmov', leaky):
+                row = []
+                for k in (few, many):
+                    args = [mode, str(n), '1', '0', str(k)]
+                    cmd = [program, *args] if name == 'this' else word.command(exe, MACHINES[name], program, args)
+                    assert run(cmd).stdout == run([stock, *args]).stdout
+                    row.append((peak([stock, *args]), peak(cmd)))
+                leak = (many - few) * (8 * n + 32) // 1024
+                grown = row[1][1] - row[0][1]
+                ok = grown > leak // 2 if program == leaky else grown < leak // 20
+                failures += not ok
+                print('%-5s n = %6d %7d calls %-7s %-7s %s %d%s' % (
+                    mode, n, many, name, 'control' if program == leaky else '', row, leak, '' if ok else ' WRONG'))
+    sys.exit('NOT passed' if failures else print('passed'))
+
+
+main()

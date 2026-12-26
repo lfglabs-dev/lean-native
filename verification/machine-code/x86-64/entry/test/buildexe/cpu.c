@@ -1,7 +1,10 @@
 /* cpu LEAF0_EAX LEAF1_ECX LEAF1_EDX LEAF7_EBX XCR0 OFFSET PROGRAM ARGS...: runs PROGRAM, unchanged, with other answers from CPUID and XGETBV
    in the function whose first byte is OFFSET bytes after the ELF entry point, and only there. Prints the RAX that this function returns
-   to stderr. Numbers are hexadecimal. */
+   to stderr. Numbers are hexadecimal. With "OFFSET SIZE" of an image in the variable CPU_IMAGE it also steps through each call of the image
+and prints how many calls and instructions there were, and how many of the instructions begin with 0x62, as all of AVX-512 except its
+mask instructions do in 64-bit code. */
 #include <elf.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,8 +16,25 @@
 static void die(const char *s) { perror(s); exit(125); }
 static void stopped(pid_t p) {
   int s;
-  if (waitpid(p, &s, 0) < 0) die("waitpid");
+  if (waitpid(p, &s, __WALL) < 0) die("waitpid");
   if (!WIFSTOPPED(s) || WSTOPSIG(s) != SIGTRAP) { fprintf(stderr, "cpu: the function was not reached\n"); exit(125); }
+}
+/* Lets the thread that stopped last go on, and waits for a breakpoint: the thread that reached it, or 0 when the program has ended.
+   New threads are followed; other signals go to the program. */
+static pid_t next_trap(pid_t program, pid_t t, int *s) {
+  long sig = 0;
+  for (;;) {
+    if (ptrace(PTRACE_CONT, t, 0, sig)) die("cont");
+    for (;;) {
+      if ((t = waitpid(-1, s, __WALL)) < 0) die("waitpid");
+      if (WIFSTOPPED(*s)) break;
+      if (t == program) return 0;
+    }
+    sig = WSTOPSIG(*s);
+    if (*s >> 16) sig = 0;                /* the event "new thread" */
+    else if (sig == SIGTRAP) return t;
+    else if (sig == SIGSTOP) sig = 0;     /* the first stop of a new thread */
+  }
 }
 static unsigned long entry_of(pid_t p) {
   char name[64];
@@ -68,8 +88,34 @@ int main(int argc, char **argv) {
     }
   }
   fprintf(stderr, "%llx\n", r.rax);
-  if (ptrace(PTRACE_DETACH, p, 0, 0)) die("detach");
   int s;
+  unsigned long image, size, calls = 0, steps = 0, evex = 0;
+  char *trace = getenv("CPU_IMAGE");
+  if (trace && sscanf(trace, "%lx %lx", &image, &size) == 2) {
+    image += entry_of(p);
+    ptrace(PTRACE_SETOPTIONS, p, 0, PTRACE_O_TRACECLONE);
+    long first = ptrace(PTRACE_PEEKTEXT, p, image, 0);
+    ptrace(PTRACE_POKETEXT, p, image, (first & ~0xffL) | 0xcc);
+    for (pid_t t = p; (t = next_trap(p, t, &s));) {
+      ptrace(PTRACE_POKETEXT, t, image, first);
+      ptrace(PTRACE_GETREGS, t, 0, &r);
+      if (r.rip != image + 1) { fprintf(stderr, "cpu: stopped elsewhere\n"); return 125; }
+      r.rip = image;
+      ptrace(PTRACE_SETREGS, t, 0, &r);
+      calls++;
+      while (r.rip - image < size) {
+        steps++;
+        evex += (ptrace(PTRACE_PEEKTEXT, t, r.rip, 0) & 0xff) == 0x62;
+        if (ptrace(PTRACE_SINGLESTEP, t, 0, 0)) die("step");
+        stopped(t);
+        ptrace(PTRACE_GETREGS, t, 0, &r);
+      }
+      ptrace(PTRACE_POKETEXT, t, image, (first & ~0xffL) | 0xcc);
+    }
+    fprintf(stderr, "calls %lu instructions %lu avx512 %lu\n", calls, steps, evex);
+    return WIFEXITED(s) ? WEXITSTATUS(s) : 128 + WTERMSIG(s);
+  }
+  if (ptrace(PTRACE_DETACH, p, 0, 0)) die("detach");
   waitpid(p, &s, 0);
   return WIFEXITED(s) ? WEXITSTATUS(s) : 128 + WTERMSIG(s);
 }
