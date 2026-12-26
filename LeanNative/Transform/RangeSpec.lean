@@ -376,7 +376,15 @@ structure Plan where
   tests : List Test
   deriving Repr, Inhabited
 
-/-- Rewrite a declaration by a plan: test the parameters, enter the loop, keep the original otherwise. -/
+/-- `d` as a loop with the certificate `L.cert`, entered from its parameters under the facts `Γ`. -/
+def loopOf (cfg : Cfg) (split : Bool) (L : Loop) (Γ : Facts) (d : Decl) : Out Code := do
+  let cfg := { cfg with loop := some L }
+  let body ← tr cfg split [] L.cert d.body
+  let enter ← jump cfg.M Γ none L.id d.params L.cert (d.params.map (·.id))
+  return .jp L.id (d.params ++ wordParams cfg.M L.cert) body enter
+
+/-- Rewrite a declaration by a plan: test the parameters once, then enter the loop with the certificate or
+    the same loop with an empty one, which runs the original code and never tests again. -/
 def trDecl (p : Plan) (d : Decl) : Out Code :=
   let M := p.cfg.M
   let own (x : VarId) := (d.params.map (·.id)).contains x
@@ -387,10 +395,8 @@ def trDecl (p : Plan) (d : Decl) : Out Code :=
     if p.tests.isEmpty then return fast else return branch M p.tests fast (← tr p.cfg false [] [] d.body)
   | some L =>
     if L.fn == d.name && decide (L.params = d.params) && certOk M d.params L.cert then do
-      let body ← tr p.cfg true [] L.cert d.body
-      let enter ← jump M (testFacts p.tests) none L.id d.params L.cert (d.params.map (·.id))
-      let slow ← tr { p.cfg with loop := none } false [] [] d.body
-      return branch M p.tests (.jp L.id (d.params ++ wordParams M L.cert) body enter) slow
+      let fast ← loopOf p.cfg true L (testFacts p.tests) d
+      return branch M p.tests fast (← loopOf p.cfg false { L with cert := [] } [] d)
     else .error (none, [])
 
 def runDecl (plan : Decl → Option Plan) (d : Decl) : Decl :=

@@ -151,8 +151,8 @@ theorem Stack.loop {cfg : Cfg} {J : Code} {L : Loop} (hL : cfg.loop = some L) :
 
 /-- The loop of a configuration is a declaration of the module, and `J` its translated body. -/
 def LoopOk (m : Module) (cfg : Cfg) (J : Code) : Prop :=
-  ∀ L, cfg.loop = some L → ∃ d, m.decls.find? (·.name == L.fn) = some d ∧ d.params = L.params ∧
-    certOk cfg.M L.params L.cert = true ∧ tr cfg true [] L.cert d.body = .ok J
+  ∀ L, cfg.loop = some L → ∃ d s, m.decls.find? (·.name == L.fn) = some d ∧ d.params = L.params ∧
+    certOk cfg.M L.params L.cert = true ∧ tr cfg s [] L.cert d.body = .ok J
 
 /-! ## Agreement of the remaining reads -/
 
@@ -380,6 +380,43 @@ theorem mapM_length : ∀ {xs : List VarId} {vs : List Val}, xs.mapM e.lookup? =
 
 theorem Inv.empty : Inv M [] e e := ⟨fun _ _ _ h => h, all_nil⟩
 
+/-- The empty certificate fits every loop. -/
+theorem certOk_nil {ps : List Param} {C : Facts} (h : certOk M ps C = true) : certOk M ps [] = true := by
+  simp only [certOk, Bool.and_eq_true] at h ⊢
+  exact ⟨⟨h.1.1, rfl⟩, rfl⟩
+
+/-- A declaration as a loop does what its body does, for every certificate that `Γ` establishes. -/
+theorem loopOf_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
+    (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v)
+    (H : Sim ext m (runModule plan m) e [] h d.body Q) {cfg : Cfg} {split : Bool} {L : Loop} {c : Code}
+    (hfn : L.fn = d.name) (hps : L.params = d.params) (hC : certOk cfg.M d.params L.cert = true)
+    (hb : loopOf cfg split L Γ d = .ok c) (i : Inv cfg.M Γ e o) :
+    OmniEval (progOf ext (runModule plan m)) o [] h c Q := by
+  unfold loopOf at hb
+  obtain ⟨J, hJ, hb⟩ := ok_bind hb
+  obtain ⟨en, hen, hb⟩ := ok_bind hb
+  cases hb
+  obtain ⟨vs, hvs⟩ := mapM_bound hv
+  obtain ⟨e', he'⟩ := bind_total (ps := d.params) (vs := vs) e (by simpa using mapM_length hvs)
+  obtain ⟨args', ws, o2, rfl, h1, h2, i2⟩ := jump_ok (Γc := []) (ce := e) (co := o) i
+    (i.weaken (by simp)) hC hen hvs he'
+  have hsame : ∀ x, e'.lookup? x = e.lookup? x := fun x => by
+    by_cases hx : x ∈ d.params.map (·.id)
+    · simp only [certOk, Bool.and_eq_true] at hC
+      rw [(params_new hvs he' hC.1.1.1 hx).1, pick_self]
+    · exact params_old he' hx
+  have i3 : Inv cfg.M L.cert e o2 := by
+    refine ⟨fun x hx v hv => i2.agree x hx v (by rw [hsame, hv]), fun f hf => ?_⟩
+    have := i2.facts f (List.mem_append_left _ hf)
+    cases f <;> simpa only [Holds, at?, hsame] using this
+  have ok : LoopOk m { cfg with loop := some L } J := fun L' hL' => by
+    cases hL'
+    exact ⟨d, split, by rw [hfn]; exact hd, hps.symm, hps ▸ hC, hJ⟩
+  have base : Stack { cfg with loop := some L } J [] [.mk L.id (L.params ++ wordParams cfg.M L.cert) o [] J] [] := by
+    unfold Stack Base; exact ⟨rfl, o, rfl⟩
+  rw [hps] at base
+  exact .jp (.jmp h1 (by simp [JPEntry.id]) h2 (H.2 { cfg with loop := some L } J _ _ _ _ _ _ ok hJ i3 base))
+
 /-- A rewritten declaration does what the original does, given the simulation for its body. -/
 theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v)
@@ -422,33 +459,12 @@ theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.
     rename_i hc
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
     obtain ⟨⟨hfn, hps⟩, hC⟩ := hc
-    obtain ⟨J, hJ, hb⟩ := ok_bind hb
-    obtain ⟨en, hen, hb⟩ := ok_bind hb
+    obtain ⟨fast, hf, hb⟩ := ok_bind hb
     obtain ⟨slow, hs, hb⟩ := ok_bind hb
     cases hb
-    refine branch_ok S .empty hts.1 hvt (fun o' i => ?_) fun o' i => ?_
-    · obtain ⟨vs, hvs⟩ := mapM_bound hv
-      obtain ⟨e', he'⟩ := bind_total (ps := d.params) (vs := vs) e (by simpa using mapM_length hvs)
-      obtain ⟨args', ws, o2, rfl, h1, h2, i2⟩ := jump_ok (Γc := []) (ce := e) (co := o') (i.weaken (by simp))
-        (i.weaken (by simp)) hC hen hvs he'
-      have hsame : ∀ x, e'.lookup? x = e.lookup? x := fun x => by
-        by_cases hx : x ∈ d.params.map (·.id)
-        · simp only [certOk, Bool.and_eq_true] at hC
-          rw [(params_new hvs he' hC.1.1.1 hx).1, pick_self]
-        · exact params_old he' hx
-      have i3 : Inv p.cfg.M L.cert e o2 := by
-        refine ⟨fun x hx v hv => i2.agree x hx v (by rw [hsame, hv]), fun f hf => ?_⟩
-        have := i2.facts f (List.mem_append_left _ hf)
-        cases f <;> simpa only [Holds, at?, hsame] using this
-      have ok : LoopOk m p.cfg J := fun L' hL' => by
-        rw [hL] at hL'; cases hL'
-        exact ⟨d, by rw [hfn]; exact hd, hps.symm, hps ▸ hC, hJ⟩
-      have base : Stack p.cfg J [] [.mk L.id (L.params ++ wordParams p.cfg.M L.cert) o' [] J] [] := by
-        unfold Stack Base; rw [hL]; exact ⟨rfl, o', rfl⟩
-      rw [hps] at base
-      exact .jp (.jmp h1 (by simp [JPEntry.id]) h2 (B p.cfg J _ _ _ _ _ _ ok hJ i3 base))
-    · have ok : LoopOk m { p.cfg with loop := none } .unreachable := fun L h => by cases h
-      exact B { p.cfg with loop := none } .unreachable _ _ _ _ _ _ ok hs i (by unfold Stack Base; exact ⟨rfl, rfl⟩)
+    exact branch_ok S .empty hts.1 hvt
+      (fun o' i => loopOf_ok hd hv ⟨A, B⟩ hfn hps hC hf (by simpa using i))
+      (fun o' i => loopOf_ok (L := { L with cert := [] }) hd hv ⟨A, B⟩ hfn hps (certOk_nil hC) hs i)
 
 theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = true) {js : JPEnv} {c : Code}
     (H : OmniEval (progOf ext m) e js h c Q) : Sim ext m (runModule plan m) e js h c Q := by
@@ -559,7 +575,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
       split at hT <;> try contradiction
       rename_i hcond
       rw [Bool.and_eq_true] at hcond
-      obtain ⟨D', hD', hpar, hC, hJ⟩ := hL L hLoop
+      obtain ⟨D', s, hD', hpar, hC, hJ⟩ := hL L hLoop
       rw [← eq_of_beq hcond.1, show m.decls.find? (·.name == fn) = _ from hf] at hD'
       cases hD'
       rw [hpar] at hp
@@ -615,7 +631,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
       split at hT <;> try contradiction
       rename_i hcond
       rw [Bool.and_eq_true] at hcond
-      obtain ⟨D', hD', -⟩ := hL L hLoop
+      obtain ⟨D', -, hD', -⟩ := hL L hLoop
       rw [← eq_of_beq hcond.1, show m.decls.find? (·.name == fn) = _ from hf] at hD'
       cases hD'
     · split at ht
