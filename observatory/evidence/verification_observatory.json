@@ -1933,7 +1933,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "64c499f6b5c9d9a3f31c5e18fe7c70ca14ea47f21e07d0f107d2c9c091801a68",
+  "evidence_tree_sha256": "d046753885bccc3ea49335560f6293d6f04de4bb78520cca4d7078878fec5598",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2142,7 +2142,7 @@
       }
     ]
   },
-  "git_revision": "9be77fed811de7ef293ed0dbbd8eb2a7f42438e5",
+  "git_revision": "0bd4e926f5d92e685b248eb7c9af2af5a97d6b91",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3141,7 +3141,7 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1222,
+        "lines": 1250,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
