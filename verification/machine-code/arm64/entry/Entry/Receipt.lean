@@ -1,11 +1,13 @@
 import Entry.Call
+import Entry.Rule
 import Entry.Sha256
 
 /-!
 # What a driver can record about an entry
 
 `receipt` is a pure function of a name, a checker of entries such as `check p f g`, and the bytes of the files. A receipt is a record, not a proof; but if
-its answers are both yes, then the hypotheses of `call_correct` about the files are true: see `receipt_checked`.
+its answers are both yes and the checker is `check` of a rule, then the hypotheses of `call_correct` about the files are true: see `receipt_fits`.
+`receipt_checked` holds for any checker and says only that it answered yes.
 -/
 
 namespace Entry
@@ -49,7 +51,7 @@ def receipt (name : String) (accept : List (BitVec 8) → Bool) (file code : Byt
   entry := accept (Installed.bits code)
   image := imageAnswer file name.toUTF8 code callers
 
-/-- An accepted receipt gives the hypotheses about the files. -/
+/-- An accepted receipt: the given checker said yes, whatever it is worth, and `Image.check` accepts the file. -/
 theorem receipt_checked {name : String} {accept : List (BitVec 8) → Bool} {file code : ByteArray} {callers : List ByteArray}
     (h : (receipt name accept file code callers).accepted = true) :
     accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code callers = .ok rep ∧
@@ -66,5 +68,12 @@ theorem receipt_checked {name : String} {accept : List (BitVec 8) → Bool} {fil
     by_cases hm : rep.view.machine = .aarch64
     · exact ⟨hm, by simp only [hm, ite_true]⟩
     · simp only [hm, ite_false] at h2; cases h2
+
+/-- **An accepted receipt made with the checker of a rule gives the hypotheses of `call_correct` about the files.** -/
+theorem receipt_fits {r : Rule} {f g : Found} {name : String} {file code : ByteArray} {callers : List ByteArray}
+    (h : (receipt name (check r.toPlan f g) file code callers).accepted = true) :
+    Fits r.toPlan.task (Installed.bits code) ∧ ∃ rep, Image.check file name.toUTF8 code callers = .ok rep ∧
+      rep.view.machine = .aarch64 ∧ (receipt name (check r.toPlan f g) file code callers).image = .ok (rep.addr, rep.sites) :=
+  (receipt_checked h).imp_left check_fits
 
 end Entry

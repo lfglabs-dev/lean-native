@@ -8,10 +8,15 @@ image=${IMAGE:-../../image/.lake/build/bin/image}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 $cc -nostdlib -static -O1 -fuse-ld=lld -Wall test/harness.c -o "$tmp/harness"
-lake env lean --run test/Cases.lean "$tmp/cases" "${1:-1}" "${2:-400}"
+lake env lean --run test/Cases.lean "$tmp/cases" "${1:-1}" "${2:-400}" > "$tmp/log"
+cat "$tmp/log"
+want=$(sed -n 's/.* all: \([0-9]* cases, [0-9]* run\)$/\1/p' "$tmp/log")
+case $want in "" | 0*) echo "NOT passed: no cases"; exit 1;; esac
 for cpu in max max,sve-default-vector-length=16 max,sve-default-vector-length=256 max,sve=off; do
   echo "CPU $cpu:"
-  "$qemu" -cpu $cpu "$tmp/harness" "$tmp/cases"
+  if "$qemu" -cpu $cpu "$tmp/harness" "$tmp/cases" > "$tmp/log"; then code=0; else code=$?; fi
+  cat "$tmp/log"
+  if [ "$code" != 0 ] || ! grep -q ": $want and .* 0 failures\$" "$tmp/log"; then echo "NOT passed: exit code $code, expected $want"; exit 1; fi
 done
 echo "wrong code, 3 failures expected:"
 lake env lean --run test/Cases.lean "$tmp/wrong" 1 1 wrong

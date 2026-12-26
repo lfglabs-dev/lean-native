@@ -141,6 +141,6 @@ void run(u64 *stack) {
   }
   num(count); put(" cases, "); num(ran); put(" run and "); num(count - ran); put(" refused by the guard, ");
   num(bad); put(" failures\n");
-  quit(bad != 0);
+  quit(bad != 0 || count == 0);
 }
 __asm__(".globl _start\n_start:\n  mov x0, sp\n  bl run\n");
