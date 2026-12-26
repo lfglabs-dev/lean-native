@@ -196,6 +196,12 @@ def jump (M : Nat) (Γ : Facts) (who : Option JoinPointId) (id : JoinPointId) (p
 def bound (M : Nat) (xs : List VarId) (k : Out Code) : Out Code :=
   if xs.all (· < M) then k else .error (none, [])
 
+/-- The largest number the word `a` of type `s` can hold. -/
+def top (Γ : Facts) (a : VarId) (s : ScalarTy) : Nat :=
+  match rngOf Γ a with
+  | some (_, h) => min h (2 ^ s.bits - 1)
+  | none => 2 ^ s.bits - 1
+
 /-- The rewrite of `d := f args`, with the facts it adds. -/
 def callRule (M : Nat) (Γ : Facts) (d : VarId) (ty : LNIRType) (f : String) (args : List VarId) :
     Option Step :=
@@ -218,9 +224,8 @@ def callRule (M : Nat) (Γ : Facts) (d : VarId) (ty : LNIRType) (f : String) (ar
     | none =>
       match toNat.lookup f with
       | some s =>
-        let hi := match rngOf Γ a with | some (_, h) => min h (2 ^ s.bits - 1) | none => 2 ^ s.bits - 1
-        if hi < 2 ^ 63 then
-          some (fun k => .letOp (M + d) i64 (.zext s .i64) [a] (finish M d ty k), [.nat d, .rng d 0 hi])
+        if top Γ a s < 2 ^ 63 then
+          some (fun k => .letOp (M + d) i64 (.zext s .i64) [a] (finish M d ty k), [.nat d, .rng d 0 (top Γ a s)])
         else none
       | none => (sizes.lookup f).map fun hi =>
         (fun k => .call d ty f [a] (.call (M + d) i64 "lean_native_rt_unbox" [d] k), [.nat d, .rng d 0 hi])
@@ -293,6 +298,13 @@ def certOf (cfg : Cfg) (split : Bool) (id : JoinPointId) : Facts :=
   | true, some (_, C) => C
   | _, _ => []
 
+/-- Continue with the tests the planner wants on `ds`; the untested arm runs no further tests. -/
+def gate (cfg : Cfg) (split : Bool) (Γ : Facts) (ds : List VarId) (go : Bool → Facts → Out Code) : Out Code :=
+  match wanted cfg split Γ ds with
+  | [] => go split Γ
+  | t :: ts => do
+    return branch cfg.M (t :: ts) (← go split (testFacts (t :: ts) ++ Γ)) (← go false Γ)
+
 mutual
 def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out Code
   | .letLit d ty l k => bound cfg.M [d] do
@@ -300,10 +312,7 @@ def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out
     return e (← tr cfg split Δ (fs ++ kill Γ d) k)
   | .letOp d ty op args k => bound cfg.M (d :: args) do
     let (e, fs) := opRule cfg.M Γ d ty op args
-    let Γ' := fs ++ kill Γ d
-    match wanted cfg split Γ' [d] with
-    | [] => return e (← tr cfg split Δ Γ' k)
-    | ts => return e (branch cfg.M ts (← tr cfg split Δ (testFacts ts ++ Γ') k) (← tr cfg false Δ Γ' k))
+    return e (← gate cfg split (fs ++ kill Γ d) [d] fun s Γ => tr cfg s Δ Γ k)
   | .alloc d t os ss k => bound cfg.M (d :: os ++ ss.map (·.1)) do
     return .alloc d t os ss (← tr cfg split Δ (kill Γ d) k)
   | .reuse d x t os ss k => bound cfg.M (d :: x :: os ++ ss.map (·.1)) do
@@ -316,11 +325,8 @@ def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out
     return if isNat Γ x then k' else .rcDec x n k'
   | .call d ty f args k => bound cfg.M (d :: args) <|
     let (e, fs) := (callRule cfg.M Γ d ty f args).getD (.call d ty f args, [])
-    let Γ' := fs ++ kill Γ d
     let plain : Out Code := do
-      match wanted cfg split Γ' [d] with
-      | [] => return e (← tr cfg split Δ Γ' k)
-      | ts => return e (branch cfg.M ts (← tr cfg split Δ (testFacts ts ++ Γ') k) (← tr cfg false Δ Γ' k))
+      return e (← gate cfg split (fs ++ kill Γ d) [d] fun s Γ => tr cfg s Δ Γ k)
     match tail? cfg Γ d f args k with
     | some (.ok c) => .ok c
     | some (.error e) => if cfg.strict && split then .error e else plain
@@ -331,10 +337,7 @@ def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out
     let C := certOf cfg split i
     if certOk cfg.M ps C && !loopIs cfg i then do
       let Δ' := pushHeader ⟨i, ps, C⟩ Δ
-      let Γ' := C ++ ps.foldl (fun Γ p => kill Γ p.id) Γ
-      let body' ← match wanted cfg split Γ' (ps.map (·.id)) with
-        | [] => tr cfg split Δ' Γ' body
-        | ts => return branch cfg.M ts (← tr cfg split Δ' (testFacts ts ++ Γ') body) (← tr cfg false Δ' Γ' body)
+      let body' ← gate cfg split (C ++ (ps.map (·.id)).foldl kill Γ) (ps.map (·.id)) fun s Γ => tr cfg s Δ' Γ body
       return .jp i (ps ++ wordParams cfg.M C) body' (← tr cfg split Δ' Γ k)
     else .error (some i, [])
   | .jmp i args =>
@@ -377,7 +380,7 @@ def trDecl (p : Plan) (d : Decl) : Out Code :=
     let fast ← tr p.cfg true [] (testFacts p.tests) d.body
     if p.tests.isEmpty then return fast else return branch M p.tests fast (← tr p.cfg false [] [] d.body)
   | some L =>
-    if L.fn == d.name && L.params == d.params && certOk M d.params L.cert then do
+    if L.fn == d.name && decide (L.params = d.params) && certOk M d.params L.cert then do
       let body ← tr p.cfg true [] L.cert d.body
       let enter ← jump M (testFacts p.tests) none L.id d.params L.cert (d.params.map (·.id))
       let slow ← tr { p.cfg with loop := none } false [] [] d.body
