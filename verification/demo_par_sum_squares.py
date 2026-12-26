@@ -22,7 +22,7 @@ from pathlib import Path
 # --- Everything the contract may still change -------------------------------
 WORKERS_ON = (2, 3, 4, 8, 16)
 WORKERS_ALL = (1,) + WORKERS_ON
-MIN_N = {w: 65536 if w <= 4 else 1048576 for w in range(2, 17)}
+MIN_N = {w: 131072 if w <= 4 else 1048576 for w in range(2, 17)}
 WORKERS_ACCEPTED = tuple(w for w in range(2, 17) if w not in WORKERS_ON)
 BIG_N = 4194304
 BIG_VALUE = 6148905895144194048
@@ -182,6 +182,7 @@ static void say(const char *fmt, ...) {
 }
 static long tid(void) { return syscall(SYS_gettid); }
 static uint64_t word(const void *p, int off) { uint64_t v; memcpy(&v, (const char *)p + off, 8); return v; }
+static uintptr_t runtime_start; /* Lean's own thread routine, linked into the executable; 0 if absent */
 static int in_exe(const void *p) { Dl_info d; return dladdr(p, &d) && d.dli_fbase == exe_base; }
 
 static void on_trap(int sig, siginfo_t *si, void *uc_) {
@@ -230,6 +231,8 @@ __attribute__((constructor)) static void init(void) {
   Dl_info d;
   if (!dladdr((void *)getauxval(AT_ENTRY), &d)) _exit(95);
   exe_base = d.dli_fbase;
+  runtime_start = envnum("PAROBS_RUNTIME", 0);
+  if (runtime_start) runtime_start += (uintptr_t)exe_base;
   expect_w = (int)envnum("PAROBS_W", 0);
   refuse_mask = envnum("PAROBS_REFUSE", 0);
   fail_join = (int)envnum("PAROBS_FAILJOIN", (unsigned long long)-1);
@@ -271,7 +274,7 @@ static void *shim(void *p) {
 int pthread_create(pthread_t *t, const pthread_attr_t *attr, void *(*fn)(void *), void *arg) {
   if (!real_create) real_create = (create_t)dlsym(RTLD_NEXT, "pthread_create");
   if (logfd < 0) return real_create(t, attr, fn, arg);
-  if (!in_exe((const void *)fn)) {
+  if (!in_exe((const void *)fn) || (runtime_start && (uintptr_t)fn == runtime_start)) {
     int rc = real_create(t, attr, fn, arg);
     pthread_mutex_lock(&mu);
     for (int i = 0; !rc && i < CAP; i++)
@@ -398,6 +401,14 @@ def symbol_address(exe: Path, name: str) -> int:
     return found[0]
 
 
+def runtime_start(exe: Path) -> str:
+    """Offset in `exe` of the routine that starts the threads of the Lean runtime, or 0. The static link puts it into
+    the executable; build-exe refuses a program that exports a name of the runtime."""
+    found = [a for s, _, a in symbols(exe) if s == "_ZN4lean7lthread3imp5_mainEPv" and a]
+    require(len(found) <= 1 and (not found or is_pie(exe)), f"{exe.name}: unexpected runtime thread routine {found}")
+    return str(found[0] if found else 0)
+
+
 def is_pie(exe: Path) -> bool:
     return int.from_bytes(exe.read_bytes()[16:18], "little") == 3
 
@@ -469,7 +480,8 @@ def observe(observer: Path, exe: Path, n: int, W: int, work: Path, *, sym: str =
     fd, log = tempfile.mkstemp(dir=work, suffix=".log")
     os.close(fd)
     os.chmod(log, 0o666)
-    env = {"LD_PRELOAD": str(observer), "PAROBS_LOG": log, "PAROBS_W": str(W), "PAROBS_REFUSE": str(refuse)}
+    env = {"LD_PRELOAD": str(observer), "PAROBS_LOG": log, "PAROBS_W": str(W), "PAROBS_REFUSE": str(refuse),
+           "PAROBS_RUNTIME": runtime_start(exe)}
     if fail_join is not None:
         env["PAROBS_FAILJOIN"] = str(fail_join)
     if delta_k is not None:
@@ -887,7 +899,7 @@ def test7_zero_starts(ctx: Ctx) -> str:
         for W in (None, 1):
             b = ctx.build(W=W)
             no_parallel_entry(b, f"W={W}")
-            for n in (65536, BIG_N):
+            for n in (131072, BIG_N):
                 zero_starts(ctx, b["exe"], n, "sq", f"flag {'absent' if W is None else '=1'}")
         ll = [Path(f"{ctx.build(W=W)['exe']}.lnir.ll").read_bytes() for W in (None, 1)]
         require(ll[0] == ll[1], "LLVM text with W=1 differs from the flag being absent")
@@ -898,7 +910,7 @@ def test7_zero_starts(ctx: Ctx) -> str:
 
     def variant(name):
         b = ctx.build(program=name, W=4)
-        for n in (65536, BIG_N):
+        for n in (131072, BIG_N):
             zero_starts(ctx, b["exe"], n, name, name)
         no_parallel_entry(b, name, "join" if name == "x-minus-acc" else "recognition")
 
@@ -979,7 +991,7 @@ def refused_forms() -> list[tuple[list[str], list[str], str]]:
     for W in (4, 1):
         flag = f"{FLAG}={W}"
         forms += [(on + hybrid, [flag, *extra], f"{' '.join(extra)} at W={W}") for extra in (
-            ["--lto=thin"], ["--opt=-O2", "--opt=-O3"], ["--opt=-Os"], ["--opt=-O4"])]
+            ["--lto=full"], ["--opt=-O2", "--opt=-O3"], ["--opt=-Os"], ["--opt=-O4"])]
         forms += [(on + [f"--backend={b}"], [flag], f"backend {b} at W={W}") for b in ("lnir", "lake-llvm")]
         forms += [(on, [flag], f"no --backend at W={W}"), (hybrid, [flag], f"no --enable-dataflow at W={W}")]
     return forms
@@ -1007,6 +1019,9 @@ def check_accepted_values(ctx: Ctx) -> None:
         check_build_receipt(b, W)
         zero_starts(ctx, b["exe"], MIN_N[W] - 1, "sq", f"W={W}")
         parallel_ok(ctx, b["exe"], MIN_N[W], W)
+    b = ctx.compile("sq", [f"{FLAG}=4", "--lto=thin"])
+    check_build_receipt(b, 4)
+    parallel_ok(ctx, b["exe"], MIN_N[4], 4)
 
 
 def test9_cache_and_options(ctx: Ctx) -> str:
