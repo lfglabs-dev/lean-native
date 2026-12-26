@@ -806,12 +806,61 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Spec × Bool × Expr) := 
         | .error x => return ← try numbers catch _ => throw x
     numbers
 
-/-- Decides about one function. An error is the reason for the receipt. -/
-def accept (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String Accepted) := do
+/-! ## Compiled code that is not the definition
+
+The theorem is about the definition. A module can tell the compiler to use other code for it, and then the entry would compute what the
+program says and not what the program does. -/
+
+/-- What a module stores for these extensions is for the elaborator and the printer, or it is what the compiler itself writes down about
+definitions and their code. -/
+def harmless : List String := [
+  "Lean.protectedExt", "Lean.Namespace.0.Lean.namespacesExt", "Lean.auxRecExt", "Lean.AuxRecursor.0.Lean.sparseCasesOnExt", "Lean.noConfusionExt",
+  "Lean.declRangeExt", "Lean.docStringExt", "Lean.noncomputableExt", "Lean.Compiler.MetaAttr.0.Lean.metaExt", "Lean.classExtension",
+  "reducibilityCore", "recExt", "Lean.Compiler.inlineAttrs", "Lean.Util.CollectAxioms.0.Lean.exportedAxiomsExt", "Lean.projectionFnInfoExt",
+  "Lean.Structure.0.Lean.structureExt", "Lean.Compiler.ModPkgExt.0.Lean.modPkgExt", "Lean.exportAttr", "Lean.Meta.Match.Extension.extension",
+  "Lean.Meta.structuralRecArgPosExt", "Lean.Meta.instanceExtension", "Lean.Meta.instanceExtension.moduleSummary", "Lean.Compiler.specializeAttr",
+  "Lean.IR.declMapExt", "Lean.ExtraModUses.0.Lean.extraModUses", "Lean.Meta.coeExt", "Lean.Parser.parserExtension", "Lean.Linter.deprecatedAttr",
+  "Lean.Elab.macroAttribute", "Lean.backwardDefeqAttr", "Lean.defeqAttr", "Lean.Meta.simpExtension", "Lean.Meta.simpExtension.moduleSummary",
+  "Lean.Meta.completionBlackListExt", "Lean.Elab.Term.elabAsElim", "Lean.Elab.Structural.eqnInfoExt", "Lean.deprecatedModuleExt",
+  "Lean.Elab.WF.eqnInfoExt", "Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr", "Lean.Compiler.LCNF.MonoTypes.0.Lean.Compiler.LCNF.trivialStructureInfoExt",
+  "Lean.Compiler.LCNF.monoTypeExt", "Lean.Compiler.LCNF.baseExt", "Lean.Compiler.LCNF.monoExt", "Lean.Compiler.LCNF.impureSigExt",
+  "Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTypeExt", "Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.impureTrivialStructureInfoExt",
+  "Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt", "Lean.Compiler.LCNF.specExtension",
+  "Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt", "Lean.Compiler.LCNF.UnreachableBranches.functionSummariesExt",
+  "Lean.Meta.Ext.extExtension", "Lean.Meta.Grind.grindExt", "Lean.Meta.congrKindsExt", "Lean.PrettyPrinter.Delaborator.appUnexpanderAttribute",
+  "Lean.neverExtractAttr", "Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt", "Lean.OriginalConstKind.0.Lean.privateConstKindsExt",
+  "cbvOpaqueExt"]
+
+/-- The constants that the compiler replaces by other code because of the module, with the reason. An extension that is not known here could do it
+too, so a module with one is refused. The rule for the attributes is that of `checkAttributes` in `LeanNative/Driver/ReplaceGate.lean`, which this
+package does not import, because it brings the whole driver. The compiler also takes `n._unsafe_rec` for `n`, if there is one. -/
+unsafe def replaced (module : ModuleData) : Except String (List (Name × String)) := do
+  let pairs : List (Name × String) := [
+    (Compiler.implementedByAttr.ext.name, "implemented_by"), (externAttr.ext.name, "extern"),
+    (regularInitAttr.ext.name, "init"), (builtinInitAttr.ext.name, "builtin_init")]
+  let mut out := module.constants.toList.filterMap fun c => (Compiler.isUnsafeRecName? c.name).map (·, s!"code of its own, {c.name}")
+  for (ext, es) in module.entries do
+    if es.isEmpty then continue
+    if let some what := pairs.lookup ext then
+      -- `Name × _` in all four; the second component is not looked at
+      let es : Array (Name × NonScalar) := unsafeCast es
+      out := es.toList.map (fun e => (e.1, what)) ++ out
+    else if ext == Compiler.CSimp.ext.ext.name then
+      let es : Array (ScopedEnvExtension.Entry Compiler.CSimp.Entry) := unsafeCast es
+      out := es.toList.map (fun | .global e | .scoped _ e => (e.fromDeclName, "csimp")) ++ out
+    else unless harmless.contains ((ext.toString (escape := false)).dropPrefix "_private.").copy do
+      throw s!"the module has entries for {ext}, which may change compiled code"
+  return out
+
+/-- Decides about one function. An error is the reason for the receipt. `replaced`: functions whose compiled code is not their definition. -/
+def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (f : Name) : CoreM (Except String Accepted) := do
   let start ← getEnv
   try
     addAgain program.find? start f
     let before ← getEnv
+    -- what is now there and was not before is what `f` reaches in the program; code for functions of the toolchain may be used anywhere
+    for (n, what) in replaced do
+      if before.contains n || !program.contains n then throwError "{n} has {what}: compiled code that is not the definition"
     let (spec, same, proof) ← (equation (fun n => program.contains n && !start.contains n) f).run'
     let (type, text) ← (statement f spec same).run'
     -- the lemmas that the search has made are checked again too
@@ -832,6 +881,9 @@ the compiled `Rules.Term`, `Rules.Total`, `Rules.Wide` and `Rules.Join`. -/
 unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : IO (List (Except String Accepted)) := do
   searchPathRef.set [sysroot / "lib" / "lean"]
   let (module, _) ← readModuleData main
+  let other ← match replaced module with
+    | .ok other => pure other
+    | .error why => return fs.map fun _ => .error why
   let program : NameMap ConstantInfo := module.constants.foldl (fun m c => m.insert c.name c) {}
   let arts : NameMap ImportArtifacts := [`Term, `Total, `Wide, `Join].foldl (init := {}) fun m n =>
     m.insert (`Rules ++ n) (.ofArrays #[#[(terms / n.toString).addExtension "olean"]])
@@ -841,7 +893,7 @@ unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : I
   enableInitializersExecution
   let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Rules.Join }) {}
   -- the limits of depth and time hold for each function: one that reaches them does not take the others with it
-  let decide (f : Name) := withCurrHeartbeats (tryCatchRuntimeEx (accept program f) fun e => return .error (← e.toMessageData.toString))
+  let decide (f : Name) := withCurrHeartbeats (tryCatchRuntimeEx (accept program other f) fun e => return .error (← e.toMessageData.toString))
   let (answers, _) ← (fs.mapM decide).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
   return answers
 
