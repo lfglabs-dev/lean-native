@@ -33,8 +33,8 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    *x86-64:* the kernel takes the address of the array object and reads and writes the 8-byte slots itself, and the size and capacity fields.
    So the wrapper has no loop: it allocates, calls, and returns the new array, or frees it and calls the ordinary code. It is an LNIR0
    declaration (`arrayWrapper`) and goes through the lowering of the compiler. `arrayWrapper_ok`: it returns `f xs`, for every `f`, if the code
-   that it calls does what `Contracts` says. That the runtime and the bytes in memory do this is assumed: the heap there has cells,
-   `call_correct` has bytes, and nothing joins them. clang still stands between the wrapper and the machine.
+   that it calls does what `Contracts` says. For the machine code this is proved (`wrapper_on_machine` in `x86-64/entry`), if the heap
+   lies in memory as `Holds` says and the call is `machineCall`; for the runtime's functions it is assumed. clang still stands between the wrapper and the machine.
 4. **CPU features.** On `mc/arm64-lowering` the bytes use base Armv8-A with Advanced SIMD. The runtime
    and clang's output for `aarch64-linux-gnu` need it already, so no new check; a system without `HWCAP_ASIMD` is not supported. Bytes with SVE `COMPACT` (`mc/arm64-compress`), AVX2, AVX-512 or SSE4.2 `crc32` need one.
    - *Which features*: a function `needs : bytes → list of features`, computed from the decoded instructions, with a theorem

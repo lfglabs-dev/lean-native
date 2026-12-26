@@ -7,9 +7,9 @@ import LeanNative.Semantics.OmniEval
 `arrayWrapper_ok`: if the ordinary code computes `f`, and the operations of the runtime and the machine code do what `Contracts` says,
 then the wrapper computes `f` too. The reference counts are part of the statement.
 
-`Contracts` is assumed here. Its part about the machine code has the shape of the theorem about the bytes (`multiplesOf3_correct` in
-`verification/machine-code/x86-64/entry`), but the heap here is made of cells and the memory there of bytes; that a cell is
-the array object in memory is not proved. `contracts_met`: there is a program that does what `Contracts` says.
+`Contracts` is assumed here. Its part about the machine code is proved for one entry in `Entry/Joined.lean` of
+`verification/machine-code/x86-64/entry`, from the theorem about the bytes of that entry. `contracts_met`: there is a program that does
+what `Contracts` says.
 -/
 
 namespace LeanNative.Replace
