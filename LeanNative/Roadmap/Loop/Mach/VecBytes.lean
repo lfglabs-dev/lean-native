@@ -1,11 +1,13 @@
 import LeanNative.Roadmap.Loop.Mach.VecProof
 import LeanNative.Roadmap.Loop.Into
 
-/-! # The 16 bytes of a vector are the bytes of its lanes -/
+/-! # The bytes of a vector are the bytes of its lanes -/
 
 namespace LeanNative.Loop.Mach
 
 open LeanNative.Backend.TargetIR
+
+variable {W : Nat}
 
 theorem readLE_lt (b : ByteArray) (n : Nat) : ∀ o, readLE b o n < 2 ^ (8 * n) := by
   induction n with
@@ -67,39 +69,49 @@ theorem writeWords_eq (q : Nat) : ∀ (vs : List Nat) (b : ByteArray) (o v : Nat
     rw [Nat.div_div_eq_div_mul, ← Nat.pow_add, ← Nat.mul_add, Nat.add_comm q, ← Nat.succ_mul]
     simpa using this
 
-theorem wide_shape {n : Nat} {w : IntWidth} (h : wide n w = true) : shape n w = true := by
-  simp [shape, h]
+theorem wide_bits {n : Nat} {w : IntWidth} (h : wide W n w = true) : W / n = w.bits ∧ w.bits = 8 * w.byteSize := by
+  refine ⟨wide_width h, ?_⟩
+  have h1 := lane_bits (shape_lanes (wide_shape h))
+  rw [wide_width h] at h1
+  cases w <;> first | rfl | (simp [IntWidth.bits] at h1)
 
-theorem wide_size {n : Nat} {w : IntWidth} (h : wide n w = true) : n * w.byteSize = 16 := by
-  rcases wide_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
+theorem wide_size {n : Nat} {w : IntWidth} (h : wide W n w = true) : n * w.byteSize = W / 8 := by
+  have h1 := lanes_full (shape_lanes (wide_shape h))
+  rw [(wide_bits h).1, (wide_bits h).2, Nat.mul_left_comm] at h1
+  omega
 
-theorem wide_bits {n : Nat} {w : IntWidth} (h : wide n w = true) : 128 / n = w.bits ∧ w.bits = 8 * w.byteSize := by
-  rcases wide_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact ⟨rfl, rfl⟩
+theorem wide_eight {n : Nat} {w : IntWidth} (h : wide W n w = true) : 8 * (W / 8) = W := by
+  have h1 := lanes_full (shape_lanes (wide_shape h))
+  rw [(wide_bits h).1, (wide_bits h).2, Nat.mul_left_comm] at h1
+  omega
 
-theorem laneAt_toNat (k : Nat) (v : BitVec 128) (i : Nat) :
+theorem laneAt_toNat (k : Nat) (v : BitVec W) (i : Nat) :
     (laneAt k v i).toNat = v.toNat / 2 ^ (i * k) % 2 ^ k := by
   rw [laneAt, BitVec.extractLsb'_toNat, Nat.shiftRight_eq_div_pow]
 
-theorem wide_lane {n : Nat} {w : IntWidth} (h : wide n w = true) (a : Vector (BitVec w.bits) n) {i : Nat}
-    (hi : i < n) : (laneAt (128 / n) (rep a) i).toNat = (a[i]).toNat := by
+theorem wide_lane {n : Nat} {w : IntWidth} (h : wide W n w = true) (a : Vector (BitVec w.bits) n) {i : Nat}
+    (hi : i < n) : (laneAt (W / n) (rep a : BitVec W) i).toNat = (a[i]).toNat := by
   rw [rep_lane (shape_lanes (wide_shape h)) _ hi]
-  rcases wide_cases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact congrArg _ (BitVec.signExtend_eq _)
+  have e := wide_width h
+  generalize W / n = k at e
+  subst e
+  exact congrArg _ (BitVec.signExtend_eq _)
 
-theorem load_rep {n : Nat} {w : IntWidth} (h : wide n w = true) (b : ByteArray) (o : Nat) :
-    BitVec.ofNat 128 (readLE b o 16) = rep (Vector.ofFn fun i : Fin n =>
+theorem load_rep {n : Nat} {w : IntWidth} (h : wide W n w = true) (b : ByteArray) (o : Nat) :
+    BitVec.ofNat W (readLE b o (W / 8)) = rep (Vector.ofFn fun i : Fin n =>
       BitVec.ofNat w.bits (readLE b (o + i * w.byteSize) w.byteSize)) := by
   have hn := shape_lanes (wide_shape h)
   refine eq_rep hn fun i hi => BitVec.eq_of_toNat_eq ?_
   rw [← rep_lane hn _ hi, wide_lane h _ hi, laneAt_toNat, BitVec.toNat_ofNat,
-    Nat.mod_eq_of_lt (readLE_lt b 16 o), Vector.getElem_ofFn, BitVec.toNat_ofNat, (wide_bits h).1,
+    Nat.mod_eq_of_lt (Nat.lt_of_lt_of_eq (readLE_lt b (W / 8) o) (congrArg (2 ^ ·) (wide_eight h))), Vector.getElem_ofFn, BitVec.toNat_ofNat, (wide_bits h).1,
     (wide_bits h).2, Nat.mod_eq_of_lt (readLE_lt b _ _),
-    ← readLE_part b (n := 16) (p := i * w.byteSize) (by
+    ← readLE_part b (n := (W / 8)) (p := i * w.byteSize) (by
       rw [← wide_size h, ← Nat.succ_mul]; exact Nat.mul_le_mul_right _ hi) o, Nat.mul_left_comm]
 
-theorem store_rep {n : Nat} {w : IntWidth} (h : wide n w = true) (b : ByteArray) (o : Nat)
+theorem store_rep {n : Nat} {w : IntWidth} (h : wide W n w = true) (b : ByteArray) (o : Nat)
     (a : Vector (BitVec w.bits) n) :
-    writeWords b o w.byteSize (a.toList.map BitVec.toNat) = writeLE b o 16 (rep a).toNat := by
-  rw [writeWords_eq _ _ _ _ (rep a).toNat fun i hi => ?_]
+    writeWords b o w.byteSize (a.toList.map BitVec.toNat) = writeLE b o (W / 8) (rep a : BitVec W).toNat := by
+  rw [writeWords_eq _ _ _ _ (rep a : BitVec W).toNat fun i hi => ?_]
   · simp [wide_size h]
   · have hi : i < n := by simpa using hi
     have := wide_lane h a hi

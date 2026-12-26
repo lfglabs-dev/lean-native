@@ -26,9 +26,9 @@ def initX (A : Nat → BitVec 64) : VR → BitVec 64
   | .arg p => A p
   | _ => 0
 
-variable {rd wr : BitVec 64 → Prop} {A : Nat → BitVec 64} {m : FlatMem}
+variable {W : Nat} {rd wr : BitVec 64 → Prop} {A : Nat → BitVec 64} {m : FlatMem}
 
-theorem entry_word {w : IntWidth} (hw : w.bits ≤ 64) (t : VSt) (p : Nat) :
+theorem entry_word {w : IntWidth} (hw : w.bits ≤ 64) (t : VSt W) (p : Nat) :
     Rhs.eval t (if w = .i64 then .opd (.reg (.arg p)) else .ext false w (.reg (.arg p))) =
       ((t.x (.arg p)).setWidth w.bits).setWidth 64 := by
   split
@@ -46,7 +46,7 @@ theorem upd_arg (f : VR → BitVec 64) (lv : Lv) (w : IntWidth) (i p : Nat) (v :
     upd f (nm lv w i) v (.arg p) = f (.arg p) := upd_ne _ _ (nm_ne_arg lv w i p).symm
 
 theorem entry_runs {ps : List PTy} {xs : List Arg} {p : Nat} (h : Args rd wr A m p ps xs) :
-    ∀ (j : Nat) (env : Env) (t : VSt), ps.all (fun | .word w => fits w | .bytes => true) = true →
+    ∀ (j : Nat) (env : Env) (t : VSt W), ps.all (fun | .word w => fits w | .bytes => true) = true →
       (∀ q, t.x (.arg q) = A q) → t.m = m → Rel (fun _ => 0) env t →
       ∃ t', Runs rd wr (block (entry j p ps)) t t' ∧ t'.m = m ∧ (∀ q, t'.x (.arg q) = A q) ∧
         Rel (fun _ => 0) (initVars j ps xs env).1 t' ∧
@@ -104,7 +104,7 @@ theorem entry_runs {ps : List PTy} {xs : List Arg} {p : Nat} (h : Args rd wr A m
         rw [show j + (i + 1) = j + 1 + i by omega]
         exact hb i b' (by simpa using hx)
 
-theorem vec_zero (k : Nat) : vec k (fun _ => 0) = 0 :=
+theorem vec_zero (k : Nat) : (vec k (fun _ => 0) : BitVec W) = 0 :=
   BitVec.eq_of_getLsbD_eq fun i hi => by simp [vec_bit]
 
 theorem upd_self {R α : Type} [DecidableEq R] (f : R → α) (r : R) {v : α} (h : f r = v) : upd f r v = f := by
@@ -113,7 +113,7 @@ theorem upd_self {R α : Type} [DecidableEq R] (f : R → α) (r : R) {v : α} (
   · rfl
 
 /-- Registers that hold 0 may be cleared. -/
-theorem zero_runs : ∀ (zs : Live VR) (t : VSt),
+theorem zero_runs : ∀ (zs : Live VR) (t : VSt W),
     (∀ r ∈ zs, (r.1 = false → t.x r.2 = 0) ∧ (r.1 = true → t.v r.2 = 0)) → Runs rd wr (block (zs.map clean)) t t
   | [], _, _ => .skip
   | (f, r) :: zs, t, h => by
@@ -122,7 +122,7 @@ theorem zero_runs : ∀ (zs : Live VR) (t : VSt),
       cases f with
       | false => exact ⟨trivial, by simp only [clean, Instr.exec, Rhs.eval, Opd.eval, upd_self _ _ (h0.1 rfl)]⟩
       | true =>
-        have hv : vec 64 (fun _ => (0 : BitVec 64).setWidth 64) = 0 := vec_zero 64
+        have hv : (vec 64 (fun _ => (0 : BitVec 64).setWidth 64) : BitVec W) = 0 := vec_zero 64
         exact ⟨trivial, by simp only [clean, Instr.exec, VRhs.eval, Opd.eval, hv, upd_self _ _ (h0.2 rfl)]⟩
     have h2 := Runs.ins he.1
     rw [he.2] at h2
@@ -276,7 +276,7 @@ def Result (q : BitVec 64) (r : BitVec 64) (m : FlatMem) : Res → Prop
   | .word _ v => r = v.setWidth 64
   | .buf b => r = q ∧ Holds m q b
 
-theorem inputs_sim {xs : List Arg} {t : VSt} {bufs : Bufs}
+theorem inputs_sim {xs : List Arg} {t : VSt W} {bufs : Bufs}
     (hb : ∀ i b, xs[i]? = some (.bytes b) → Holds t.m (t.x (.inp (0 + i))) b ∧
       Span (fun a => rd a ∧ ¬ wr a) (t.x (.inp (0 + i))) b.size)
     (h1 : Holds t.m (t.x .out) (bufs.get 0)) (h2 : Span wr (t.x .out) (bufs.get 0).size)
@@ -303,8 +303,8 @@ theorem holds_bytesAt (m : FlatMem) (p : BitVec 64) (n : Nat) : Holds m p (bytes
     unfold getB; rw [dite_eq_left hi]; exact Array.getElem_ofFn _
   rw [h]
 
-theorem rep_zero (n : Nat) (w : IntWidth) : rep (Vector.replicate n 0#w.bits) = 0 := by
-  have h : ∀ i, ((Vector.replicate n 0#w.bits).toArray.getD i 0).signExtend (128 / n) = 0 := by
+theorem rep_zero (n : Nat) (w : IntWidth) : (rep (Vector.replicate n 0#w.bits) : BitVec W) = 0 := by
+  have h : ∀ i, ((Vector.replicate n 0#w.bits).toArray.getD i 0).signExtend (W / n) = 0 := by
     intro i
     have h0 : (Vector.replicate n 0#w.bits).toArray.getD i 0 = 0 := by
       rw [Array.getD_eq_getD_getElem?, Vector.toArray_replicate, Array.getElem?_replicate]
@@ -313,22 +313,22 @@ theorem rep_zero (n : Nat) (w : IntWidth) : rep (Vector.replicate n 0#w.bits) = 
   simp only [rep, h]
   exact vec_zero _
 
-theorem comp_runs {k : K} (hk : sup k = true) {xs : List Arg} (zs : Live VR)
+theorem comp_runs {k : K} (hk : sup W k = true) {xs : List Arg} (zs : Live VR)
     (hz : ∀ r ∈ zs, ∀ p, r ≠ (false, .arg p)) (hb : k.inBounds xs = true)
     (ha : Args rd wr A m 0 k.params xs)
     (ho : Span wr (A (argCount k.params)) (k.outSize xs).toNat) :
-    ∃ t', Runs rd wr (comp zs k) ⟨initX A, fun _ => 0, m⟩ t' ∧
+    ∃ t' : VSt W, Runs rd wr (comp W zs k) ⟨initX A, fun _ => 0, m⟩ t' ∧
       Result (A (argCount k.params)) (t'.x .res) t'.m (k.denote xs) := by
   simp only [sup, Bool.and_eq_true] at hk
   obtain ⟨⟨hp, hs⟩, hout⟩ := hk
-  have r0 := zero_runs (rd := rd) (wr := wr) zs ⟨initX A, fun _ => 0, m⟩ fun r hr => by
+  have r0 := zero_runs (W := W) (rd := rd) (wr := wr) zs ⟨initX A, fun _ => 0, m⟩ fun r hr => by
     obtain ⟨f, r⟩ := r
     refine ⟨fun h => ?_, fun _ => rfl⟩
     cases h
     cases r with
     | arg p => exact absurd rfl (hz _ hr p)
     | _ => rfl
-  obtain ⟨t, r1, hm, hA, hr, _, hi⟩ := entry_runs ha 0 [] ⟨initX A, fun _ => 0, m⟩ hp (fun _ => rfl) rfl
+  obtain ⟨t, r1, hm, hA, hr, _, hi⟩ := entry_runs (W := W) ha 0 [] ⟨initX A, fun _ => 0, m⟩ hp (fun _ => rfl) rfl
     ⟨fun w i _ => by simp [initX, nm, Env.get, Ty.zero], fun n w i => (rep_zero n w).symm⟩
   have hl : ∀ i, (fun _ => 0 : Lv) i ≤ 0 := fun _ => Nat.le_refl _
   have hb' := (exec_later (inputBuf xs) k.body (k.start xs)).1 hb
@@ -380,7 +380,7 @@ theorem comp_runs {k : K} (hk : sup k = true) {xs : List Arg} (zs : Live VR)
     have hs0 : (s0.bufs.get 0).size = n := by rw [hg0]; exact size_bytesAt _ _ _
     obtain ⟨c1, c2, c3, c4⟩ := clear_exec (inp := inputBuf xs) (size := size) (s := s0)
       (by rw [← hn, hsz]; rfl) hn' rfl hs0 0
-    have hsup : stmtSup (clear 0 size) = true := by
+    have hsup : stmtSup W (clear 0 size) = true := by
       have : expSup size = true := hout
       simp [clear, stmtSup, expSup, this, fits, IntWidth.bits]
     obtain ⟨u, r2, hr2, hm2, k2⟩ := compStmt_sound (clear 0 size) hsup (fun _ => 0) 0 hl s0 t1

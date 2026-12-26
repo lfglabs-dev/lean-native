@@ -112,12 +112,13 @@ def regWidth : IntWidth → RegWidth
   | _ => .W64
 
 /-- The address `b + o`, for an access of `n` bytes. -/
-def address (n : Nat) (b : Nat) (o : Opd Nat) : Arm × AddrMode :=
+def address (n : Nat) (b : Nat) (o : Off Nat) : Arm × AddrMode :=
   match o with
-  | .reg i => ([], .RegOffset (x b) (x i) .UXTX 0)
-  | .imm v =>
+  | .opd (.reg i) => ([], .RegOffset (x b) (x i) .UXTX 0)
+  | .opd (.imm v) =>
     if v.toNat % n = 0 ∧ v.toNat / n < 4096 then ([], .Offset (x b) v)
     else (movImm 17 v, .RegOffset (x b) (x 17) .UXTX 0)
+  | .idx .. => ([], .Offset (x b) 0)
 
 /-! ## Vectors -/
 
@@ -163,6 +164,7 @@ def vset (d : Nat) : VRhs Nat → Arm
       [.simdInsDup true false (if k = 64 then 8 else 4) 1 (field (opR 16 a).2) (v d)]
   | .bin k op a b => vbin k d a b op
   | .cmp k op a b => vcmp k d a b op
+  | .shift .. | .sel .. => []
   | .blend c a b => [same false 0 3 0 (v a) (v c), same false 1 3 1 (v b) (v c), same false 2 3 (v d) 0 1]
   | .ext n a b => [.simdExt true (v b) (BitVec.ofNat 4 n) (v a) (v d)]
   | .compress k c a =>
@@ -216,6 +218,10 @@ def okO : Opd Nat → Bool
   | .reg n => decide (n < 16)
   | .imm _ => true
 
+def okF : Off Nat → Bool
+  | .opd a => okO a
+  | .idx .. => false
+
 def okC (c : Cond Nat) : Bool := okO c.a && okO c.b
 
 def okW (w : IntWidth) : Bool := w == .i8 || w == .i16 || w == .i32 || w == .i64
@@ -232,23 +238,24 @@ def okR : Rhs Nat → Bool
   | .cset c => okC c
   | .csel c a b => okC c && okO a && okO b
   | .pop a => okO a
-  | .load w b o => okW w && decide (b < 16) && okO o
+  | .load w b o => okW w && decide (b < 16) && okF o
   | .lane k i a => okK k && decide (i < 128 / k) && okV a
 
 def okVR : VRhs Nat → Bool
   | .mov a => okV a
   | .splat k a => okK k && okO a
   | .bin k op a b => (op == .and_ || op == .or_ || op == .xor || op == .add || op == .sub) && okK k && okV a && okV b
+  | .shift .. | .sel .. => false
   | .cmp k _ a b | .compress k a b => okK k && okV a && okV b
   | .blend c a b => okV c && okV a && okV b
   | .ext n a b => decide (n < 16) && okV a && okV b
-  | .load b o => decide (b < 16) && okO o
+  | .load b o => decide (b < 16) && okF o
 
 def okI : Mach.Instr Nat → Bool
   | .set d r => decide (d < 16) && okR r
-  | .store w b o a => okW w && decide (b < 16) && okO o && okO a
+  | .store w b o a => okW w && decide (b < 16) && okF o && okO a
   | .vset d r => okV d && okVR r
-  | .vstore b o a => decide (b < 16) && okO o && okV a
+  | .vstore b o a => decide (b < 16) && okF o && okV a
 
 def fit : Code Nat → Bool
   | .skip => true

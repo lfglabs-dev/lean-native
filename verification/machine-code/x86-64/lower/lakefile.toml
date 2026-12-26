@@ -1,0 +1,21 @@
+# The proved lowering from `K` to x86-64 bytes: the language of the root package, and the CPU model with the rules
+# of `../kernels`. Run `../fetch.sh` first; it fetches the CPU model into `../port`.
+name = "x86-lowering"
+defaultTargets = ["X86Lower"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+[[require]]
+name = "lean-native"
+path = "../../../.."
+
+[[require]]
+name = "kernels"
+path = "../kernels"
+
+[[lean_lib]]
+name = "X86Lower"
+globs = ["X86Lower.+"]
