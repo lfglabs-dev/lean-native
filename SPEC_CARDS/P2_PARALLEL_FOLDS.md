@@ -28,7 +28,7 @@ the state. The joined value is `s op r`; no matrix is needed, and m is 2^64. A c
 
 `threads_ok_fold` assumes, and `threadsOk` does not check:
 
-* `Arr`: the argument is an initialized `ByteArray` object in one live block, aligned to 8, with fewer than 2^63 bytes;
+* `Arr`: the argument is an initialized `ByteArray` object in one live block, aligned to 8, with fewer than 2^63 bytes (why this holds: [P1](P1_PARALLEL_LOOPS.md), Unchecked);
 * `Heap`: the caller's memory is well formed;
 * `Runtime` and its `Room`: Lean's allocator behaves as specified and has enough free memory for the threads' data;
 * `Threads`: thread start and join behave as specified;
