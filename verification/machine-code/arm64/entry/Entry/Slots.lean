@@ -87,7 +87,7 @@ theorem slotK_kernel (hm : SlotMiddle p mid) {c : Stmt}
 theorem slotWord_kernel {f : Found} {is : Arm} (h : body (slotWordK name p) f true = some is) : Kernel (slotTask p) is :=
   slotK_kernel (none_slotMiddle p) (fun _ _ _ => rfl) h
 
-/-- The program for SVE, with 4 copies of the body of its loop. -/
+/-- The program for SVE, with copies of the body of its loop if it is small enough. -/
 def slotSveK (name : String) (p : Pred) : K := (slotArmK name p).unroll 3
 
 theorem slotSve_kernel {f : Found} {is : Arm} (h : body (slotSveK name p) f true = some is) : Kernel (slotTask p) is :=

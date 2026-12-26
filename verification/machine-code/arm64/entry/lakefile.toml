@@ -14,3 +14,9 @@ path = "../installed"
 [[lean_lib]]
 name = "Entry"
 globs = ["Entry.+"]
+
+# The program that `lean-native build-exe` calls: `offer` before the link, `check` after it.
+[[lean_exe]]
+name = "arm64-entry"
+root = "Main"
+supportInterpreter = true
