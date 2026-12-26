@@ -103,7 +103,7 @@ partial def randVExp (depth n : Nat) (w : IntWidth) : G (VExp n w) := do
   | 0 => return .bin ([VBin.and_, .or_, .xor].getD (← below 3) .xor) (← again w) (← again w)
   | 1 =>
     if w = .i1 then return .bin .xor (← again w) (← again w)
-    else return .bin (if (← below 2) = 0 then .add else .sub) (← again w) (← again w)
+    else return .bin ([VBin.add, .sub, .mul].getD (← below 3) .add) (← again w) (← again w)
   | 2 =>
     let op := cmpOps.getD (← below 6) .eq
     if w = .i1 then return .sel op (← again wide) (← again wide) (.splat (.lit (BitVec.ofNat _ 1))) (.splat (.lit (BitVec.ofNat _ 0)))

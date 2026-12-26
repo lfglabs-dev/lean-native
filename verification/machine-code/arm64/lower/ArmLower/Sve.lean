@@ -2,10 +2,10 @@ import ArmLower.Lanes
 import Feas.Lanes
 
 /-!
-# `COMPACT` on the first 128 bits
+# `COMPACT` and `MUL` on the first 128 bits
 
 Three SVE instructions compute `VRhs.compress`, for every vector length: `PTRUE` with a fixed number of
-lanes, a comparison of the mask with 0, and `COMPACT`.
+lanes, a comparison of the mask with 0, and `COMPACT`. `PTRUE` and `MUL` give the product of 64-bit lanes.
 -/
 
 namespace ArmLower
@@ -76,6 +76,9 @@ theorem wide_mask (h : k = 32 ∨ k = 64) (x : BitVec k) : x.setWidth 64 &&& lan
   by_cases hi : i < k
   · simp [hi]
   · simp [hi, x.getLsbD_of_ge i (by omega)]
+
+theorem wide_mask_64 (x : BitVec 64) : x &&& laneMask64 64 = x := by
+  simpa only [BitVec.setWidth_eq] using wide_mask (k := 64) (.inr rfl) x
 
 theorem get_read (h : k = 32 ∨ k = 64) (s : St) (r : BitVec 5) (i : Nat) (hi : i < 128 / k) :
     getZLane64 (s.readZReg r) i k = (laneAt k (s.vregs.regs r) i).setWidth 64 := by
@@ -236,6 +239,27 @@ theorem x_compact (h : k = 32 ∨ k = 64) (s : St) (c : BitVec 128) (a d : BitVe
         rw [keptN, keptN, Nat.min_eq_right (by omega), Nat.min_eq_right (by omega)]
       rw [hk]
       simpa [h1] using ⟨hx, hl⟩
+
+theorem x_mulp (s : St) (m d : BitVec 5)
+    (hp : ∀ e, e < count 64 s → activePredElem (s.readPReg 0) e 8 = decide (e < 2)) :
+    ∃ z, execInstPure (.sve (.intBinPred .D64 .mul 0 m d)) s = (s.writeZReg d z).advancePC ∧
+      ∀ j, j < 128 / 64 → getZLane64 z j 64 = (laneAt 64 (s.vregs.regs d) j * laneAt 64 (s.vregs.regs m) j).setWidth 64 := by
+  have h : 64 = 32 ∨ 64 = 64 := .inr rfl
+  have hc := count_le h s
+  refine ⟨_, rfl, fun j hj => ?_⟩
+  refine foldNat_ind (fun e acc => ∀ j, j < e → j < 2 → getZLane64 acc j 64 =
+    (laneAt 64 (s.vregs.regs d) j * laneAt 64 (s.vregs.regs m) j).setWidth 64) _ (count 64 s) 0#2048
+    (fun j hj => absurd hj (Nat.not_lt_zero _)) ?_ j (Nat.lt_of_lt_of_le hj hc.2) hj
+  intro e acc he ih j hj h2
+  refine (get_set h _ _ _ _ (by omega)).trans ?_
+  by_cases h3 : j = e
+  · subst h3
+    rw [ite_eq_left rfl, wide_mask_64]
+    refine (ite_eq_left ((hp j he).trans (by simpa using h2))).trans ?_
+    show (getZLane64 (s.readZReg d) j 64 * getZLane64 (s.readZReg m) j 64) &&& laneMask64 64 = _
+    rw [get_read h s d j h2, get_read h s m j h2, wide_mask_64]
+    simp only [BitVec.setWidth_eq]
+  · rw [ite_eq_right h3]; exact ih j (by omega) h2
 
 theorem writeZ_vec (h : k = 32 ∨ k = 64) (s : St) (d : BitVec 5) (z : BitVec 2048) (f : Nat → BitVec k)
     (hz : ∀ j, j < 128 / k → getZLane64 z j k = (f j).setWidth 64) :

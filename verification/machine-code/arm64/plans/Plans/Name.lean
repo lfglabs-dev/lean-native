@@ -69,7 +69,11 @@ def constants {k : Kind} (cs : List Nat) (ts : List (Term 64 k)) : List Nat := (
 
 def compiles (p : Option Plan) : Option Plan := p.filter fun p => (Keep.compile p).isSome
 
-/-- Cuts for `emit c g`: a filter that does not change the slots needs them after the steps, else the steps are for both terms. -/
+/-- Has `t` a product? -/
+def Term.multiplies {n : Nat} {k : Kind} (t : Term n k) : Bool := t.words.any fun | .bin .mul _ _ => true | _ => false
+
+/-- Cuts for `emit c g`: a filter that does not change the slots needs them after the steps, else the steps are for both terms. A filter with
+a product has none: NEON has no product of 64-bit lanes, and with SVE the loop executes more instructions than the one on words. -/
 def cuts (c : Term 32 .cond) (g : Term 32 .word) : List Cut :=
   let r := g.lane.toSlot
   if c = .bool true then
@@ -86,7 +90,7 @@ def cuts (c : Term 32 .cond) (g : Term 32 .word) : List Cut :=
       | _ => []
     let alone := make (.ite c.lane.onSlot (.lit 0) (.lit 0)) true
     let both := make (.ite c.lane.onSlot r (.lit 0)) false
-    if r = .x then alone else both ++ alone
+    (if r = .x then alone else both ++ alone).filter fun k => !(k.keep.multiplies || k.value.multiplies || k.steps.any (·.multiplies) || k.apart.any (·.multiplies))
 
 /-- The plan for `emit c g`, if the kernels compile: with vectors if a cut has a vector form, and the most words. -/
 def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=

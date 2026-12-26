@@ -55,8 +55,8 @@ inductive, a run is finite, and (B) and (C) are inductions over it, with no term
 * No spills at first: a program that needs more than 16 live words is rejected with `none`.
 * Clearing the caller's buffer is itself a `Stmt`, so it goes through the same theorem.
 * `Stmt.alloc`, `Out.buf`, words above 64 bits and more than 8 argument registers are rejected.
-* Vectors have 128 bits, in `v16` to `v31`, by NEON. The one exception is `compress`, for 4 x u32 and 2 x u64: SVE
-  `PTRUE` with a fixed count, `CMPNE`, `COMPACT`. The predicate is active in the first 128 bits only and an SVE write
+* Vectors have 128 bits, in `v16` to `v31`, by NEON. There are two exceptions. `compress`, for 4 x u32 and 2 x u64, is SVE
+  `PTRUE` with a fixed count, `CMPNE`, `COMPACT`. The product of 64-bit lanes is `PTRUE` and the SVE `MUL`. The predicate is active in the first 128 bits only and an SVE write
   clears the rest, so the proof holds for every vector length. The cost: a CPU with SVE. `test/` runs 4 vector lengths.
 * `compress` with 16 lanes is for LLVM only: ARM vectors here have 128 bits, so `compile` gives `none`.
 * Without SVE, compaction is a program of `K` that does not use `compress` (`Programs.compactK`): count the
@@ -80,7 +80,7 @@ In `verification/machine-code/arm64/lower/`:
 |---|---|
 | `ArmLower/Emit` | instruction selection, branches |
 | `ArmLower/{Straight,Bits,OpProof}` | straight-line runs of the model, bit lemmas, scalar operations |
-| `ArmLower/{Lanes,Sve,VecOp}` | NEON lanes, SVE `COMPACT`, vector operations |
+| `ArmLower/{Lanes,Sve,VecOp}` | NEON lanes, SVE `COMPACT` and `MUL`, vector operations |
 | `ArmLower/{InsProof,EmitProof}` | (C): one instruction, then branches and loops |
 | `ArmLower/Main` | `check`, `Before`, `After`, `check_correct` |
 | `ArmLower/{Encode,Search}` | untrusted encoder and register search; `compile`, `compile_correct` |
