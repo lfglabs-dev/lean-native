@@ -22,8 +22,8 @@ ZMM16 to ZMM30; ZMM31 and K1 are scratch. All are EVEX-only, so the upper halves
 
 **Vectors.** A program has one vector length, 128, 256 or 512 bits, which the search takes from its first vector statement
 (`Found.len`); `none` means no vectors, and then every vector instruction is refused. Lanes have 32 or 64 bits. All instructions
-are AVX-512: a comparison without `fuse` sets K1 and VPMOVM2D or VPMOVM2Q expands it to a mask in a register, as `Mach` wants it; `compress` tests that mask into
-K1 again and is one VPCOMPRESS. Needed: AVX512F, AVX512DQ for masks, AVX512VL below 512 bits. `needs k` gives the exact list.
+are AVX-512: a comparison without `fuse` sets K1 and VPMOVM2D or VPMOVM2Q expands it to a mask in a register, as `Mach` wants it; a `compress` or
+`count` without `fuse` tests that mask into K1 again. Needed: AVX512F, AVX512DQ for masks, AVX512VL below 512 bits. `needs k` gives the exact list.
 
 **Two operands, flags.** `d = a op b` is `mov g, a; op g, b; mov d, g` with `g = d` unless `d` is `b`; then `g = RAX`. Flags live
 only between a comparison and the conditional move or jump behind it. Division by zero (0 and `a` in `K`) is a jump over DIV.
@@ -55,7 +55,9 @@ Each step is a function on programs or code with a theorem that all runs, or the
   `compileFast` runs the check on the program as written; `fills_of_sim` carries the result to the one with vectors, since both have the same runs.
 - **`index`** (`Index.lean`): a load or store at `b + t`, where `t` was set to `i * 2 ^ k + d`, uses that address. `Off` in `Mach/Code.lean` has the new
   case; the ARM `emit` refuses it, and `comp` never makes it.
-- **`fuse`** (`Tidy.lean`): a comparison and the blend that uses its mask become one `sel`, VPCMP into K1 and VPBLENDM, with no mask in a register.
+- **`fuse`** (`Tidy.lean`): a comparison and the first use of its mask become one instruction of `Mach` if that use is a blend, a compress or a count:
+  `sel` (VPCMP into K1, VPBLENDM), `compressOp` (VPCMP into K1, VPCOMPRESS) or `countOp` (VPCMP into K1, KMOVW, POPCNT). A count is mostly followed by
+  a compress with the same mask, so the comparison is kept behind it for the next use; if nothing reads the mask, `assign` drops it.
   For this `comp` keeps the operands of the comparison alive if vectors are longer than 128 bits (`above`); for ARM the numbers are as before.
 - **`tidy`** (`Tidy.lean`): `t := r; x := t` becomes `x := r; t := x`, and `assign` drops the second if nothing reads `t`.
 - **`emit`**: no move from a register to itself, a constant always as the second operand if the operation commutes, VPXORQ for a vector 0,

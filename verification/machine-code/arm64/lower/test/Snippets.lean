@@ -72,6 +72,7 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
       | .load w _ a => pure (.load w (← r) (← off rs (offset t w.byteSize) a))
       | .lane k i _ => pure (.lane k i (← r))
       | .count k _ => pure (.count k (← r))
+      | .countOp k op _ _ => pure (.countOp k op (← r) (← r))
     return .set (← r) e
   | .vset _ e =>
     let e ← match e with
@@ -85,6 +86,7 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
       | .shift k op _ _ => pure (.shift k op (← r) (1 + t % (k - 1)))
       | .zip k hi _ _ => pure (.zip k hi (← r) (← r))
       | .sel k op x y a b => pure (.sel k op x y a b)
+      | .compressOp k op x y a => pure (.compressOp k op x y a)
       | .load _ a => pure (.load (← r) (← off rs (offset t 16) a))
     return .vset (← r) e
 

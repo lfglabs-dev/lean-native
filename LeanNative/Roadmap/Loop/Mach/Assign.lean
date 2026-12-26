@@ -42,6 +42,7 @@ def Rhs.map (ρ : R → Q) : Rhs R → Rhs Q
   | .load w b o => .load w (ρ b) (o.map ρ)
   | .lane k i a => .lane k i (ρ a)
   | .count k a => .count k (ρ a)
+  | .countOp k op a b => .countOp k op (ρ a) (ρ b)
 
 def VRhs.map (ρ : R → Q) : VRhs R → VRhs Q
   | .mov a => .mov (ρ a)
@@ -53,6 +54,7 @@ def VRhs.map (ρ : R → Q) : VRhs R → VRhs Q
   | .sel k op x y a b => .sel k op (ρ x) (ρ y) (ρ a) (ρ b)
   | .ext n a b => .ext n (ρ a) (ρ b)
   | .compress k c a => .compress k (ρ c) (ρ a)
+  | .compressOp k op x y a => .compressOp k op (ρ x) (ρ y) (ρ a)
   | .zip k hi a b => .zip k hi (ρ a) (ρ b)
   | .load b o => .load (ρ b) (o.map ρ)
 
@@ -73,6 +75,7 @@ def Rhs.uses : Rhs R → Live R
   | .csel c t e => c.uses ++ (t.uses ++ e.uses)
   | .load _ b o => (false, b) :: o.uses
   | .lane _ _ a | .count _ a => [(true, a)]
+  | .countOp _ _ a b => [(true, a), (true, b)]
 
 def VRhs.uses : VRhs R → Live R
   | .mov a | .shift _ _ a _ => [(true, a)]
@@ -81,6 +84,7 @@ def VRhs.uses : VRhs R → Live R
     [(true, a), (true, b)]
   | .blend c a b => [(true, c), (true, a), (true, b)]
   | .sel _ _ x y a b => [(true, x), (true, y), (true, a), (true, b)]
+  | .compressOp _ _ x y a => [(true, x), (true, y), (true, a)]
   | .load b o => (false, b) :: o.uses
 
 /-! ## The checker -/

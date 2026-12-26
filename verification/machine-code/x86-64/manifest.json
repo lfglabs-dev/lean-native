@@ -22,7 +22,7 @@
   "complete_by": "X86Lower.emit_forms"
  },
  "evidence": {
-  "lower/evidence/ryzen-9950x-seed1.txt": {"sha256": "8e1399faa48961abe4a66c2423a7e8c85cafe0870ea6d8548d919dbe34566b4b", "cpu": "AMD Ryzen 9 9950X 16-Core Processor            , signature 0xb40f40, in a virtual machine", "date": "2026-12-26T16:31Z", "system": "Linux 7.0.0-44-generic", "seed": 1, "cases_per_form": 512, "forms": 276, "cases": 141312, "differences": 0}
+  "lower/evidence/ryzen-9950x-seed1.txt": {"sha256": "cfa4312309757e28b3d08eaed82e3a7f1b334c6676e03e7efba387139bf13acf", "cpu": "AMD Ryzen 9 9950X 16-Core Processor            , signature 0xb40f40, in a virtual machine", "date": "2026-12-26T16:36Z", "system": "Linux 7.0.0-44-generic", "seed": 1, "cases_per_form": 512, "forms": 276, "cases": 141312, "differences": 0}
  },
  "evidence_not_by_form": {
   "lower/HARDWARE.md": ["6a64359e1ccfac924266c8fc7c2a7dbecd6fc8de34eec5f380a4fb8a06f90ba4", "Runs without a log here: AMD EPYC 9575F, 276 forms, seed 1; before KMOVW was added, 275 forms on AMD Ryzen 9 9950X3D, seeds 1 and 2, and on an AMD EPYC with signature 0xb40f40, seed 1; 512 cases for each form, 0 differences"]

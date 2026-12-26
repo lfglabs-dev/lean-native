@@ -71,6 +71,12 @@ theorem get_other (s : St) {d e : VReg} (h : e ≠ d) (y : Bits 512) : (s.vec.se
 theorem put_vec (gs : List Gpr) (s : St) (d : VReg) (y : Bits 512) : Keep gs [d] s { s with vec := s.vec.set d y } :=
   ⟨fun _ _ => rfl, fun v m => get_other s (by simpa using m) y, rfl, rfl⟩
 
+/-- A lane of a mask is not 0 where the mask is set. -/
+theorem masked_lane (hk : k = 32 ∨ k = 64) (f : Nat → Bool) {i : Nat} (hi : i < L.bits / k) :
+    (Mach.laneAt k (vec k fun i => mask k (f i) : BitVec L.bits) i != 0) = f i := by
+  rw [laneAt_vec _ (Nat.le_trans (Nat.mul_le_mul_right k hi) (Nat.le_of_eq (len_lanes (L := L) hk).2.1))]
+  rcases hk with rfl | rfl <;> cases f i <;> decide
+
 /-- The end of an operation: `y` is written. -/
 theorem put_end {m : Table KReg U64} {y z : BitVec L.bits} (e : y = z) :
     Keep scr [V d, T] s { s with vec := s.vec.set (V d) (Bits.zext 512 y), mask := m } ∧
@@ -181,6 +187,18 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
     rintro _ rfl
     refine put_end ?_
     rw [VRhs.eval, hs.v a hr.2]
+  | compressOp k op x y a =>
+    simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
+    have hk := okK_or hr.1.1.1
+    refine Do.cons (fun g => vcmp_ex hk avx g) ?_
+    rintro _ ⟨m, rfl, hm⟩
+    refine Do.one fun g => (vcompress_ex (c := vec k fun i => mask k (op.eval (Mach.laneAt k (t.v x) i) (Mach.laneAt k (t.v y) i)))
+      hk avx g fun i hi => ?_).mono ?_
+    · rw [hm i hi, pred_holds, hs.v x hr.1.1.2, hs.v y hr.1.2]
+      exact (masked_lane hk (fun i => op.eval (Mach.laneAt k (t.v x) i) (Mach.laneAt k (t.v y) i)) hi).symm
+    rintro _ rfl
+    refine put_end ?_
+    rw [VRhs.eval, hs.v a hr.2]
   | load b o =>
     simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine Do.append (address_sets o hr.2) fun u ⟨ku, b', x, d', e, hu⟩ => ?_
@@ -241,11 +259,11 @@ theorem ones_below {n : Nat} {x : BitVec 64} {p : Nat → Bool} (hn : n ≤ 64)
     List.countP_eq_zero.2 fun i _ => by simp [h, show ¬n + i < n by omega]
   rw [h1, h2, Nat.add_zero]
 
-theorem count_do (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = true) (hs : Sim C t s) :
-    Do C (maskCount L k d a) s fun u => Keep (may d) [T] s u ∧ rg u d =
-      BitVec.ofNat 64 ((List.range (L.bits / k)).countP fun i => Mach.laneAt k (t.v a) i != 0) := by
+theorem maskCount_do {p : IntPredicate} (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = true) (hb : okV b = true)
+    (hs : Sim C t s) : Do C (maskCount L p k d a b) s fun u => Keep (may d) [T] s u ∧ rg u d = BitVec.ofNat 64
+      ((List.range (L.bits / k)).countP fun i => p.holds (Mach.laneAt k (t.v a) i) (Mach.laneAt k (t.v b) i)) := by
   have hk := okK_or hk
-  simp only [okV, decide_eq_true_eq] at ha
+  simp only [okV, decide_eq_true_eq] at ha hb
   have ⟨_, _, small⟩ := len_lanes (L := L) hk
   refine Do.cons (fun g => vcmp_all hk avx g) ?_
   rintro _ ⟨m, rfl, hm⟩
@@ -258,11 +276,23 @@ theorem count_do (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = true) (hs 
   · rw [ones_eq]
     refine congrArg _ (ones_below (by omega) fun i => ?_)
     rw [show ∀ x, (({ s with mask := m } : St).set .rcx x).gpr.get .rcx = x from fun x => upd_get (f := s.flags)]
-    simp only [BitVec.getLsbD_setWidth, hm, hs.v a ha]
+    simp only [BitVec.getLsbD_setWidth, hm, hs.v a ha, hs.v b hb]
     by_cases hi : i < L.bits / k
     · simp only [hi, show i < 16 by omega, show i < 64 by omega, decide_true, Bool.true_and]
-      show (_ &&& _ != 0#k) = _
-      rw [BitVec.and_self]; rfl
     · simp only [hi, decide_false, Bool.false_and, Bool.and_false]
+
+theorem count_do (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = true) (hs : Sim C t s) :
+    Do C (maskCount L .overlap k d a a) s fun u => Keep (may d) [T] s u ∧ rg u d = (Rhs.count k a).eval t := by
+  refine (maskCount_do avx hk ha ha hs).mono fun u ⟨h, e⟩ => ⟨h, e.trans (congrArg _ (congrArg (List.countP · _) ?_))⟩
+  funext i
+  show (_ &&& _ != 0#k) = _
+  rw [BitVec.and_self]; rfl
+
+theorem countOp_do {op : CmpOp} (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = true) (hb : okV b = true)
+    (hs : Sim C t s) :
+    Do C (maskCount L (pred op) k d a b) s fun u => Keep (may d) [T] s u ∧ rg u d = (Rhs.countOp k op a b).eval t := by
+  refine (maskCount_do avx hk ha hb hs).mono fun u ⟨h, e⟩ =>
+    ⟨h, e.trans (congrArg _ (List.countP_congr fun i hi => ?_))⟩
+  rw [masked_lane (okK_or hk) _ (List.mem_range.1 hi), pred_holds]
 
 end X86Lower

@@ -77,14 +77,14 @@ def memoryOf (f : ByteArray) : Image.Memory where
 
 def loaded : Image.Memory := memoryOf program
 
-theorem size_program : program.size = 1224 := by
+theorem size_program : program.size = 1208 := by
   rw [← ByteArray.size_data, ← Array.length_toList]; decide +kernel
 
-theorem loaded_of {f : ByteArray} (size : 0x2e1 ≤ f.size) : Image.Loaded 4096 f report.view 0 (memoryOf f) := by
+theorem loaded_of {f : ByteArray} (size : 0x2d6 ≤ f.size) : Image.Loaded 4096 f report.view 0 (memoryOf f) := by
   have key : ∀ i s a, Image.Quiet 4096 report.view i s a →
-      s = ⟨1, 5, 0, 0x400000, 0x2e1, 0x2e1, 0x1000⟩ ∧ 0x400000 ≤ a ∧ a < 0x400000 + 0x2e1 := by
+      s = ⟨1, 5, 0, 0x400000, 0x2d6, 0x2d6, 0x1000⟩ ∧ 0x400000 ≤ a ∧ a < 0x400000 + 0x2d6 := by
     intro i s a q
-    have hs : s = ⟨1, 5, 0, 0x400000, 0x2e1, 0x2e1, 0x1000⟩ := by
+    have hs : s = ⟨1, 5, 0, 0x400000, 0x2d6, 0x2d6, 0x1000⟩ := by
       have := List.mem_of_getElem? q.seg
       simpa [report] using this
     subst hs
@@ -111,7 +111,7 @@ def memory (data : List Byte) (stack : Nat → Byte) : Contents := .ofFn fun c =
 
 variable {v₀ : View} {data : List Byte} {stack : Nat → Byte} {a : Vec.Registers} {back : U64}
 
-theorem size_code : entryCode.size = 529 := by
+theorem size_code : entryCode.size = 518 := by
   rw [← ByteArray.size_data, ← Array.length_toList]; decide +kernel
 
 theorem agree : Agree (Used (0 + report.addr) entryCode.size (0 + 0x4000b8)) loaded footprint (view v₀) (memory data stack) := by

@@ -176,23 +176,33 @@ theorem kept_block (b : ByteArray) (i n : Nat) : kept b (i + n) =
 
 /-! The expressions of a block, for any variables. -/
 
-theorem mask_eval {env : Env} {f : Fin 8 → BitVec 64} (g0 : env.get (.vec 8 .i64, 0) = Vector.ofFn f)
-    (g1 : env.get (.vec 8 .i64, 1) = Vector.replicate 8 inv3) (g2 : env.get (.vec 8 .i64, 2) = Vector.replicate 8 max3) :
+theorem prod_eval {env : Env} {f : Fin 8 → BitVec 64} (g0 : env.get (.vec 8 .i64, 0) = Vector.ofFn f)
+    (g1 : env.get (.vec 8 .i64, 1) = Vector.replicate 8 inv3) :
+    prodExp.eval env = Vector.ofFn fun i => f i >>> 1 * inv3 := by
+  have : prodExp.eval env = Vector.zipWith (VBin.eval .mul) (Vector.zipWith (VBin.eval .lshr) (Vector.ofFn f)
+      (Vector.replicate 8 1#64)) (Vector.replicate 8 inv3) := by rw [← g0, ← g1]; rfl
+  rw [this]
+  refine Vector.ext fun i hi => ?_
+  simp only [Vector.getElem_zipWith, Vector.getElem_replicate, Vector.getElem_ofFn]
+  rfl
+
+theorem mask_eval {env : Env} {f : Fin 8 → BitVec 64}
+    (g3 : env.get (.vec 8 .i64, 3) = Vector.ofFn fun i => f i >>> 1 * inv3)
+    (g2 : env.get (.vec 8 .i64, 2) = Vector.replicate 8 max3) :
     maskExp.eval env = Vector.ofFn fun i => BitVec.ofBool (test3 (f i)) := by
   have e : ∀ x : BitVec 64, (if test3 x then 1#1 else 0#1) = BitVec.ofBool (test3 x) := fun x => by cases test3 x <;> rfl
   have : maskExp.eval env = Vector.ofFn fun i : Fin 8 =>
-        if CmpOp.ule.eval (Vector.zipWith (VBin.eval .mul) (Vector.zipWith (VBin.eval .lshr) (Vector.ofFn f)
-          (Vector.replicate 8 1#64)) (Vector.replicate 8 inv3))[i]
+        if CmpOp.ule.eval (Vector.ofFn fun i => f i >>> 1 * inv3)[i]
           (Vector.replicate 8 max3)[i] then (Vector.replicate 8 1#1)[i] else (Vector.replicate 8 0#1)[i] := by
-    rw [← g0, ← g1, ← g2]; rfl
+    rw [← g3, ← g2]; rfl
   rw [this]
   refine congrArg Vector.ofFn (funext fun i => ?_)
-  simp only [Fin.getElem_fin, Vector.getElem_zipWith, Vector.getElem_replicate, Vector.getElem_ofFn]
+  simp only [Fin.getElem_fin, Vector.getElem_replicate, Vector.getElem_ofFn]
   exact e _
 
 theorem compress_eval {env : Env} {w : Vector (BitVec 64) 8} {m : Vector (BitVec 1) 8}
-    (g0 : env.get (.vec 8 .i64, 0) = w) (gm : env.get (.vec 8 .i1, 0) = m) :
-    (VExp.compress (.var 0) (.var 0) : VExp 8 .i64).eval env = pack m w := by
+    (g0 : env.get (.vec 8 .i64, 0) = w) (gm : maskExp.eval env = m) :
+    (VExp.compress maskExp (.var 0) : VExp 8 .i64).eval env = pack m w := by
   rw [← g0, ← gm]; rfl
 
 theorem next_eval {env : Env} {a n : BitVec 64} (g13 : env.get (.i64, 13) = a) (g20 : env.get (.i64, 20) = n) :
@@ -218,14 +228,14 @@ theorem blockStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i 
   have hkb : kept b (i + 8) = kept b i ++ ks := kept_block b i 8
   let s1 := s.setVar (.vec 8 .i64, 0) w
   have x1 : (Stmt.vload 8 .i64 0 (.inp 0) (v64 12)).exec inp s = s1 := vload_exec h0 h12 (by omega) (by omega) h.ok
-  let s2 := s1.setVar (.vec 8 .i1, 0) m
-  have x2 : (Stmt.vset 8 .i1 0 maskExp).exec inp s1 = s2 := by
+  let s2 := s1.setVar (.vec 8 .i64, 3) (Vector.ofFn fun j => f j >>> 1 * inv3)
+  have x2 : (Stmt.vset 8 .i64 3 prodExp).exec inp s1 = s2 := by
     have g0 : s1.vars.get (.vec 8 .i64, 0) = w := get_setVar _ _ _
     have g1 : s1.vars.get (.vec 8 .i64, 1) = Vector.replicate 8 inv3 := (get_setVar_ne _ _ (by decide)).trans hc.m1
-    have g2 : s1.vars.get (.vec 8 .i64, 2) = Vector.replicate 8 max3 := (get_setVar_ne _ _ (by decide)).trans hc.m2
-    exact congrArg (s1.setVar (.vec 8 .i1, 0)) (mask_eval g0 g1 g2)
+    exact congrArg (s1.setVar (.vec 8 .i64, 3)) (prod_eval g0 g1)
   have g0 : s2.vars.get (.vec 8 .i64, 0) = w := (get_setVar_ne _ _ (by decide)).trans (get_setVar _ _ _)
-  have gm : s2.vars.get (.vec 8 .i1, 0) = m := get_setVar _ _ _
+  have gm : maskExp.eval s2.vars = m :=
+    mask_eval (get_setVar _ _ _) ((get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans hc.m2))
   have g13 : s2.vars.get (.i64, 13) = BitVec.ofNat 64 (16 + 8 * (kept b i).length) :=
     (get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ (by decide)).trans h.v13)
   obtain ⟨z, hz'⟩ := pack_lanes m w
@@ -234,17 +244,17 @@ theorem blockStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i 
   have hlen : (ks ++ List.replicate z 0).length = 8 := by rw [← hz']; simp
   let B' := writeWords B (16 + 8 * (kept b i).length) 8 ((ks ++ List.replicate z 0).map BitVec.toNat)
   let s3 := { s2 with bufs := #[B'] }
-  have x3 : (Stmt.vstore 8 .i64 0 (v64 13) (.compress (.var 0) (.var 0))).exec inp s2 = s3 := by
+  have x3 : (Stmt.vstore 8 .i64 0 (v64 13) (.compress maskExp (.var 0))).exec inp s2 = s3 := by
     rw [vstore_exec (off := v64 13) (s := s2) (o := 16 + 8 * (kept b i).length) hB g13 (by omega) (by rw [hz]; omega)]
-    have : ((VExp.compress (.var 0) (.var 0) : VExp 8 .i64).eval s2.vars).toList.map BitVec.toNat =
+    have : ((VExp.compress maskExp (.var 0) : VExp 8 .i64).eval s2.vars).toList.map BitVec.toNat =
         (ks ++ List.replicate z 0).map BitVec.toNat := by
       rw [← hz', compress_eval g0 gm]; rfl
     exact congrArg (fun B => { s2 with bufs := #[B] }) (congrArg (writeWords _ _ 8) this)
   let s4 := s3.setVar (.i64, 20) (BitVec.ofNat 64 ks.length)
-  have x4 : (Stmt.count 8 20 (.var 0)).exec inp s3 = s4 := by
-    show s3.setVar (.i64, 20) (BitVec.ofNat 64 (lanesSet (s2.vars.get (.vec 8 .i1, 0)))) = _
+  have x4 : (Stmt.count 8 20 maskExp).exec inp s3 = s4 := by
+    show s3.setVar (.i64, 20) (BitVec.ofNat 64 (lanesSet (maskExp.eval s2.vars))) = _
     rw [gm, ← keptLanes_length m w, hk]
-  have keep : ∀ v : Var, v ≠ (.i64, 20) → v ≠ (.vec 8 .i1, 0) → v ≠ (.vec 8 .i64, 0) →
+  have keep : ∀ v : Var, v ≠ (.i64, 20) → v ≠ (.vec 8 .i64, 3) → v ≠ (.vec 8 .i64, 0) →
       s4.vars.get v = s.vars.get v := fun v h1 h2 h3 =>
     (get_setVar_ne _ _ h1).trans ((get_setVar_ne _ _ h2).trans (get_setVar_ne _ _ h3))
   let u := s4.setVar (.i64, 13) (BitVec.ofNat 64 (16 + 8 * (kept b (i + 8)).length))
@@ -259,7 +269,7 @@ theorem blockStep_inv (h0 : inp 0 = b) (hb : b.size < 2 ^ 62) {i : Nat} (hi : i 
       (Stmt.exec inp (.vset ..) (Stmt.exec inp (.vload ..) s)))) = u
     rw [x1, x2, x3, x4, x5]
   rw [this]
-  have keep' : ∀ v : Var, v ≠ (.i64, 13) → v ≠ (.i64, 20) → v ≠ (.vec 8 .i1, 0) → v ≠ (.vec 8 .i64, 0) →
+  have keep' : ∀ v : Var, v ≠ (.i64, 13) → v ≠ (.i64, 20) → v ≠ (.vec 8 .i64, 3) → v ≠ (.vec 8 .i64, 0) →
       u.vars.get v = s.vars.get v := fun v h1 h2 h3 h4 =>
     (get_setVar_ne _ _ h1).trans (keep v h2 h3 h4)
   refine ⟨⟨h.ok, ⟨B', rfl, (size_writeWords ..).trans hz, ?_⟩, get_setVar _ _ _,

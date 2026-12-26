@@ -57,6 +57,8 @@ theorem Agree.rhs {r : Rhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈
     simp only [Rhs.eval, Rhs.map, h.off fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
   | lane k i a => simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses]))]
   | count k a => simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses]))]
+  | countOp k op a b =>
+    simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses])), h.v b (hs _ (by simp [Rhs.uses]))]
 
 theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈ L) :
     (r.map ρ).eval t = r.eval s := by
@@ -75,6 +77,9 @@ theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q �
   | sel k op x y a b =>
     simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses])),
       h.v x (hs _ (by simp [VRhs.uses])), h.v y (hs _ (by simp [VRhs.uses]))]
+  | compressOp k op x y a =>
+    simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v x (hs _ (by simp [VRhs.uses])),
+      h.v y (hs _ (by simp [VRhs.uses]))]
 
 theorem Agree.vok {rd wr : BitVec 64 → Prop} {r : VRhs R} (h : Agree ρ L s t)
     (hs : ∀ q ∈ r.uses, q ∈ L) (hr : r.Ok rd wr s) : (r.map ρ).Ok rd wr t := by

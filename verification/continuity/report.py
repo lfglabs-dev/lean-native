@@ -86,7 +86,7 @@ def program():
     return data
 
 
-TREE = 'ef54ab4517974f23271f15173cd393509c9c1120397c8175336cc7180826b830'
+TREE = '2297feda0bd68c050444d12064883d845388a3ca97b823b55049168aaaa7a439'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -514,7 +514,7 @@ LAKEFILE_TEXT = '2403336a2dc2c0738bfaec5e01f6f27212965b6d96b22e149971cdb0bf26949
 # what changed in it, then the new value is written here by hand. No script updates it.
 MANIFESTS = {
     'verification/machine-code/arm64/manifest.json': 'c24cde76406504dc0dee2ff7872331fc0cca2dbfc77ce7226b63f7a19054af66',
-    'verification/machine-code/x86-64/manifest.json': '2e6af26141bbf359c83e9535be1dda7a823449affc82366df9d8511a89c4de9d',
+    'verification/machine-code/x86-64/manifest.json': '6c560ab51379cffb2dbb6d1908e388954d6417103652c1eee26bc133b3cca573',
 }
 
 BV_DECIDE_FORBIDDEN_FILES = (

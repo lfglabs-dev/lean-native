@@ -61,15 +61,17 @@ def finish : Stmt := block [
 
 def bytesOfSlots : Exp .i64 := .bin .shl (lshr (v64 0) 3) (c64 3)
 
-def maskExp : VExp 8 .i1 :=
-  .sel .ule (.bin .mul (.bin .lshr (.var 0) (.splat (.lit 1#64))) (.var 1) : VExp 8 .i64) (.var 2) (.splat (.lit 1#1)) (.splat (.lit 0#1))
+def prodExp : VExp 8 .i64 := .bin .mul (.bin .lshr (.var 0) (.splat (.lit 1#64))) (.var 1)
 
-/-- Vectors of 8 slots: 0 slots, 1 the inverse, 2 the limit; of width `i1`: 0 mask. -/
+def maskExp : VExp 8 .i1 := .sel .ule (.var 3 : VExp 8 .i64) (.var 2) (.splat (.lit 1#1)) (.splat (.lit 0#1))
+
+/-- Vectors of 8 slots: 0 slots, 1 the inverse, 2 the limit, 3 the elements times the inverse. The mask has no variable, so
+`X86Lower.fuse` can compare for `VPCOMPRESSQ` and for the count directly. -/
 def blockStep : Stmt := block [
   .vload 8 .i64 0 (.inp 0) (v64 12),
-  .vset 8 .i1 0 maskExp,
-  .vstore 8 .i64 0 (v64 13) (.compress (.var 0) (.var 0)),
-  .count 8 20 (.var 0),
+  .vset 8 .i64 3 prodExp,
+  .vstore 8 .i64 0 (v64 13) (.compress maskExp (.var 0)),
+  .count 8 20 maskExp,
   set 13 (v64 13 + .bin .shl (v64 20) (c64 3))]
 
 /-- One slot at a time, without a branch in the loop. -/
