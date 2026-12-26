@@ -1,9 +1,10 @@
 import Entry.Sum
 import Entry.User
+import Entry.Boxed
 import ArmLower.Compress
 
 /-! Test cases for `harness.c`: the bytes of an entry, arguments, the status and the result.
-`lake env lean --run test/Cases.lean FILE SEED PLANS [wrong | illegal]` -/
+`lake env lean --run test/Cases.lean FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong]` -/
 
 open Entry ArmLower Programs LeanNative.Loop LeanNative.Backend.TargetIR
 
@@ -94,6 +95,26 @@ def answer (xs : Array UInt32) : ByteArray :=
   let b := ys.foldl pushWord (.emptyWithCapacity (4 * xs.size + 8))
   putWord ((List.range (xs.size - ys.size)).foldl (fun b _ => pushWord b 0) b) ys.size
 
+/-! ## `boxedPlan`: the words behind the last element are not specified -/
+
+/-- The whole words of `b`. -/
+def wordsOf (b : ByteArray) : Array UInt32 :=
+  Array.ofFn (n := b.size / 4) fun i => ((List.range 4).foldr (fun j v => 256 * v + (b.get! (4 * i.val + j)).toNat) 0).toUInt32
+
+/-- The number kept, the number read, and `2 * x + 1` for each element that Lean's `filter` keeps. -/
+def boxedAnswer (p : Compact.Pred) (xs : Array UInt32) : ByteArray :=
+  let ys := xs.filter p.keep
+  ys.foldl (fun b y => putWord b (2 * y.toNat + 1)) (putWord (putWord (.emptyWithCapacity (16 + 8 * ys.size)) ys.size) xs.size)
+
+/-- A call that runs. Only the bytes of `want` are compared. -/
+def File.addBoxed (o : File) (code : ByteArray) (mode : Nat) (b want : ByteArray) : File :=
+  let f := putBytes (putWord (putWord (putWord (putBytes o.file code) mode) 1) 1) b
+  { file := putBytes (putWord (putWord (putWord f 1) 2) (16 + 8 * (b.size / 4))) want, cases := o.cases + 1, run := o.run + 1 }
+
+/-- `by3` first; the others are for tests only. -/
+def tests : List Compact.Pred := [by3, .dvd 7 0xb6db6db7, .eq 5, .ne 0, .lt 0x80000000, .le 9, .gt 0x7fffffff, .ge 0xfffffff0,
+  .mask 1 0, .neg (.mask 6 2), .conj by3 (.lt 0xc0000000), .disj (.dvd 5 0xcccccccd) (.mask 3 3)]
+
 def sizes : List Nat := [0, 1, 15, 16, 17, 1003, 1000003]
 
 /-! ## Plans for tests only: they have no `Rule`, and their guards are any comparisons -/
@@ -114,7 +135,7 @@ def randArgs (k : K) : G (List Arg) := k.params.mapM fun
   | .word w => return .word w (BitVec.ofNat _ (← if k.name == trialK.name then below 300 else oddWord))
 
 def main (args : List String) : IO Unit := do
-  let path :: seed :: plans :: kind := args | throw (.userError "FILE SEED PLANS [wrong | illegal]")
+  let path :: seed :: plans :: kind := args | throw (.userError "FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong]")
   let go : G File := do
     let mut o : File := {}
     let c ← codeOf filterPlan
@@ -159,5 +180,31 @@ def main (args : List String) : IO Unit := do
   let illegal : G File := do
     let xs ← randArray 16 5
     ({} : File).add filterPlan (← codeOf filterPlan) 2 [.bytes (bytesOfArray xs)] (some (answer xs))
-  let (o, _) ← (match kind with | ["wrong"] => wrong | ["illegal"] => illegal | _ => go).run (mkStdGen seed.toNat!)
+  let boxed : G File := do
+    let mut o : File := {}
+    for p in tests do
+      unless p.good do throw (.userError "a wrong inverse")
+      let c ← codeOf (boxedPlan "boxed" p)
+      let before := o.cases
+      let more := [2, 3, 4, 5, 6, 7, 8, ← below 5000, ← below 100000]
+      for n in if p = by3 then sizes ++ more else [0, 1, 3, 4, 18, 301] do
+        for share in if n < 10000 then [0, 3, 10] else [3] do
+          -- also small numbers, so that every test keeps some
+          let xs := (← randArray n share).mapIdx fun i x => if i % 4 = 1 then x % 16 else x
+          for mode in [0, 1] do o := o.addBoxed c mode (bytesOfArray xs) (boxedAnswer p xs)
+      for n in [1, 2, 3, 5, 63, 65, 66, 67, 1001] do
+        let b ← randBytes n
+        for mode in [0, 1] do o := o.addBoxed c mode b (boxedAnswer p (wordsOf b))
+      for n in [2 ^ 60, 2 ^ 60 + 4, 2 ^ 62, 2 ^ 63, 2 ^ 64 - 1, 2 ^ 60 + (← below (2 ^ 63))] do
+        for mode in [0, 1] do o := o.refused c mode n true
+      IO.println s!"boxed, {repr p}: {c.size} bytes, {o.cases - before} cases"
+    return o
+  -- a wrong last element, the code of another test
+  let boxedWrong : G File := do
+    let xs ← randArray 17 5
+    let b := bytesOfArray (xs.push 3)
+    let want := boxedAnswer by3 (xs.push 3)
+    let o := ({} : File).addBoxed (← codeOf boxed3Plan) 0 b (want.set! (want.size - 1) 1)
+    return o.addBoxed (← codeOf (boxedPlan "boxed" (.ne 0))) 0 b want
+  let (o, _) ← (match kind with | ["wrong"] => wrong | ["illegal"] => illegal | ["boxed"] => boxed | ["boxed-wrong"] => boxedWrong | _ => go).run (mkStdGen seed.toNat!)
   IO.FS.writeBinFile path o.file

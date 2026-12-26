@@ -13,6 +13,17 @@ for cpu in max max,sve-default-vector-length=16 max,sve-default-vector-length=25
   echo "CPU $cpu:"
   "$qemu" -cpu $cpu "$tmp/harness" "$tmp/cases"
 done
+echo "the filters that write a Lean array:"
+lake env lean --run test/Cases.lean "$tmp/boxed" "${1:-1}" 1 boxed
+for cpu in max max,sve-default-vector-length=16 max,sve-default-vector-length=256 max,sve=off; do
+  echo "CPU $cpu:"
+  "$qemu" -cpu $cpu "$tmp/harness" "$tmp/boxed"
+done
+echo "the same with wrong code, 2 failures expected:"
+lake env lean --run test/Cases.lean "$tmp/wrong" 1 1 boxed-wrong
+if "$qemu" -cpu max "$tmp/harness" "$tmp/wrong" > "$tmp/log"; then code=0; else code=$?; fi
+cat "$tmp/log"
+if [ "$code" != 1 ] || ! grep -q '2 cases, 2 run and 0 refused by the guard, 2 failures$' "$tmp/log"; then echo "NOT passed: a wrong case was not reported"; exit 1; fi
 echo "wrong code, 3 failures expected:"
 lake env lean --run test/Cases.lean "$tmp/wrong" 1 1 wrong
 if "$qemu" -cpu max "$tmp/harness" "$tmp/wrong" > "$tmp/log"; then code=0; else code=$?; fi

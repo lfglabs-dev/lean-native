@@ -42,6 +42,18 @@ start of the function. Loads are not joined, because memory changes. The optimiz
 Before a loop, `wanted` also looks at a first result for the loop. A constant that still needs a register there is loaded
 before the loop. An access to `b + (i + c)` becomes one to `(b + c) + i`, with `b + c` computed before the loop.
 
+## An entry that writes a Lean array
+
+`Entry/Boxed.lean` (package `entry`) has the entry of `xs.filter p` for a small language of tests `p` (`Compact.Pred`). The
+buffer holds the size, the capacity and the word `2 * x + 1` for each kept `x`: what is behind the header of a Lean
+`Array UInt32`. The caller writes the header. The input is an array of 32-bit words, not a Lean array.
+
+The SVE version stores 4 words at a time and the base version one, so the words behind the last element differ and
+`Rule.same` does not hold. `boxedTask p` is a `Task` of its own that says what is specified, and nothing about the words
+behind. `base_kernel` and `sve_kernel` give the `Kernel` contract, and `call_correct` applies without change. The size must be
+below 2^60 bytes. `boxed_correct` is the end-to-end theorem for every `p` whose inverses are right; `by3_filter` says that
+one of them is `x % 3 == 0`. `BoxedExample` and `BoxedWitness` meet its hypotheses for a linked program.
+
 ## Simulation relations
 
 * **(A)** Each variable has a structured name `var level w i`. A `for_` body gets a new level for its
