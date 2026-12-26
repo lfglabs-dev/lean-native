@@ -10,8 +10,10 @@ Package `installed`: `../../image` (unchanged) joined with `../lower`. No sorry,
 - `call_total`, `callFast_total`: the same for whole machines, at the level of `compile_total`: store buffers, page faults, interrupts, other
   processors. As there, the caller's code after the return must end well, and that is a hypothesis.
 
+- `branch_of_object`: a branch that the checker reports has in memory the opcode that it has in the caller's object file.
+
 ## `call` or `jmp`
-The checker accepts both, and the theorems cover both. The byte in memory decides (`isCall`).
+The checker accepts both, but only as the caller's object has it; the theorems cover both. The byte in memory decides (`isCall`).
 - `call`: control returns to the instruction after it, `site + 5`. RSP is as before. The buffer and the 8 bytes below RSP may change, nothing else.
 - `jmp`, a tail call: before it RSP must point at a return address. Control goes there, to the caller's caller, **not** behind the `jmp`.
   RSP is 8 higher than at the `jmp`. Only the buffer may change.
@@ -45,10 +47,5 @@ the `_total` theorems; their extra hypotheses are those of `compileFast_correct`
 | `test/Axioms.lean` | propext, Classical.choice, Quot.sound |
 | `leanchecker`, 3 modules | exit 0 |
 | `audit-spec --tight` | 54 specs, 0 trivial, 0 vacuous |
-| `test/link.sh DIR`: `sum_u64` (`compileFast`) and `scale_u32` (`compile`) linked by clang and lld with libc, PIE and not, run here | 2 programs, 1204 cases each, 0 failures |
-| the same, `test/tamper.py`: each kernel byte with 3 changes, each branch byte with all 255 | 13572 programs, all refused but the 8 below, 0 wrong answers |
-
-## Finding in `image` (not changed)
-The checker accepts a final file where one bit turns the caller's `call` into `jmp`, or the reverse (the 8 programs above). The theorems stay true, since
-`isCall` reads the final file, but the caller's code was made for the other one, so its `Ready` would not hold. Proposal: `callSites` also returns the opcode in
-the caller's object, and `goodSite` compares it with the byte in the final file. Until then "the linker keeps `call` and `jmp`" is part of the trust in the caller's side.
+| `test/link.sh DIR`: `sum_u64` (`compileFast`) and `scale_u32` (`compile`) linked by clang and lld with libc, PIE and not, run here | `image` at feecd172: 2 programs, 1204 cases each, 0 failures |
+| the same, `test/tamper.py`: each kernel byte with 3 changes, each branch byte with all 255 | 14808 programs, all refused, the 8 with `call` for `jmp` or the reverse among them |
