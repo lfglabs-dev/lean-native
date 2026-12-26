@@ -202,7 +202,7 @@ the runtime.
 
 ### Replacement gate
 
-`LeanNative/Driver/ReplaceGate.lean`, 989 lines
+`LeanNative/Driver/ReplaceGate.lean`, 1019 lines
 
 - **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
   `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
@@ -213,6 +213,9 @@ the runtime.
     kernel check them again. It refuses any other form of statement, any axiom besides `propext`,
     `Classical.choice` and `Quot.sound`, and attributes that give `f` or what it reaches other code. It
     returns the `k` it decoded and the C names that the modules claim.
+  - `acceptEquation homes`: the same checks for a theorem `f = s`. `s` must be a definition of a module in
+    `homes`, and everything it depends on must be in the toolchain's modules or in `homes`. It returns the name
+    `s`. No command calls it yet.
   - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
     code is what the toolchain alone makes of the definition. Both run in `build-exe`.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
@@ -236,6 +239,9 @@ the runtime.
   Taken on trust in this file:
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.
+  - A caller of `acceptEquation` chooses `homes`, puts digests that it knows for these modules into the table,
+    and decides whether `s` is what its replacement computes. `Replace.every_call_words` and
+    `Replace.installed_program` say nothing about such a replacement.
   - No function in `quiet` has an effect that Lean's equality does not see, and the refusals above are
     enough for the calls in the module, in stock's C text and in closures to reach the kernel.
   - Lean's kernel and runtime and `/usr/bin/sha256sum` are right, and nobody else writes in the gate's
