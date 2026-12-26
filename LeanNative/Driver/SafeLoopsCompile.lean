@@ -93,6 +93,19 @@ private def toDeclaration : ConstantInfo → CoreM Declaration
   | .opaqueInfo v => return .opaqueDecl v
   | c => throwError "unexpected kind of declaration: {c.name}"
 
+/-- What `own` declares privately, under a name that no file can declare. Lean gives the helpers of a proof the same private
+    name in every module, and an environment has room for one such name in all that is not imported. -/
+private def unlikeAny (own : NameMap ConstantInfo) (n : Name) : Name :=
+  if isPrivateName n && own.contains n then .num `LeanNative._pinned 0 ++ n else n
+
+private def renamed (f : Name → Name) (info : ConstantInfo) : ConstantInfo :=
+  let on (e : Expr) := e.replace fun | .const n us => some (.const (f n) us) | _ => none
+  match info with
+  | .defnInfo v => .defnInfo { v with name := f v.name, type := on v.type, value := on v.value, all := v.all.map f }
+  | .thmInfo v => .thmInfo { v with name := f v.name, type := on v.type, value := on v.value, all := v.all.map f }
+  | .opaqueInfo v => .opaqueInfo { v with name := f v.name, type := on v.type, value := on v.value, all := v.all.map f }
+  | c => c
+
 /-- Whether Lean's own library declares `n`. -/
 private def ofLibrary (env : Environment) (n : Name) : Bool :=
   (env.getModuleIdxFor? n).any fun i => [`Init, `Std, `Lean].contains env.header.moduleNames[i]!.getRoot
@@ -108,6 +121,8 @@ def addPinned (d : ModuleData) (notes : Notes) (roots : Array Name) : CoreM Unit
       throwError "{info.name} is declared already"
     return true
   let infos ← infos.filterM fun info => return !(← there info)
+  let name := unlikeAny own
+  let infos := infos.map (renamed name)
   for info in infos do
     let decl ← toDeclaration info
     match (← getEnv).addDeclCore 0 defaultMaxRecDepth.toUSize decl none with
@@ -116,14 +131,14 @@ def addPinned (d : ModuleData) (notes : Notes) (roots : Array Name) : CoreM Unit
   let mut env ← getEnv
   for (n, numParams, numDiscrs, altInfos, uElimPos?, discrInfos) in notes.matchers do
     if needed.contains n then
-      env := Meta.Match.Extension.addMatcherInfo env n { numParams, numDiscrs, altInfos, uElimPos?, discrInfos, overlaps := {} }
+      env := Meta.Match.Extension.addMatcherInfo env (name n) { numParams, numDiscrs, altInfos, uElimPos?, discrInfos, overlaps := {} }
   for (n, kind) in notes.inlined do
-    if needed.contains n then env := inlineAttrs.ext.addEntry (asyncDecl := n) env (n, kind)
+    if needed.contains n then env := inlineAttrs.ext.addEntry (asyncDecl := name n) env (name n, kind)
   for (n, args) in notes.specialized do
-    if needed.contains n then env ← ofExcept (specializeAttr.setParam env n args)
+    if needed.contains n then env ← ofExcept (specializeAttr.setParam env (name n) args)
   setEnv env
   for info in infos do
-    if (info matches .defnInfo _ && (isUnsafeRecName? info.name).isNone) || needed.contains (mkUnsafeRecName info.name) then
+    if (info matches .defnInfo _ && (isUnsafeRecName? info.name).isNone) || infos.any (·.name == mkUnsafeRecName info.name) then
       LCNF.main #[info.name] {}
 
 /-- Adds the definitions that the `@[csimp]` theorems of `d` put in, and switches the theorems on. -/

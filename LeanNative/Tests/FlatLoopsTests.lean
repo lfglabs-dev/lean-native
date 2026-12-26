@@ -249,6 +249,10 @@ def tellTales : List (String × String × String) :=
   , ("a syntax error", loop "f" ++ say "s!\"once {f 10}\"" ++ "def g : Nat := )\n" ++ main "f 10", "")
   , ("a warning and output", loop "f" ++ "theorem t : 1 = 2 := sorry\n" ++ say "s!\"once {f 10}\"" ++ "#print axioms f\n#check f\n#eval f 11\n" ++
       main "f 10", "\"path\":\"flat\"")
+  , ("the helpers of a proof", "@[specialize] def each {α β : Type} (r : Array α) (f : α → β → Id (ForInStep β)) (b : β) (i : Nat) : Id β :=\n" ++
+      "  if h : i < r.size then do\n    match ← f r[i] b with\n    | .done b => pure b\n    | .yield b => each r f b (i + 1)\n" ++
+      "  else pure b\ntermination_by r.size - i\n" ++ loop "f" ++ main "(f 10, Id.run (each #[1, 2] (fun a b => .yield (a + b)) 0))",
+      "\"path\":\"flat\"")
   , ("the environment", "import Lean\nopen Lean Elab Command\n" ++ loop "f" ++ "def g := f\n" ++
       "run_cmd do\n  let env ← getEnv\n  let own := env.constants.foldStage2 (s := #[]) fun s n _ => s.push n.toString\n" ++
       "  logInfo m!\"{own.qsort (· < ·)}\"\n  logInfo m!\"{(Compiler.CSimp.ext.getState env).map.toList.length}\"\n" ++
@@ -271,6 +275,7 @@ def checkTellTales (h : Harness) : IO Unit := do
     write "ours"
     let r ← h.build [src] s!"t{i}" (dataflow := false)
     let r := { r with stdout := r.stdout.replace (file "ours") (file "stock") }
+    if (r.stderr.splitOn "PANIC").length > 1 then h.fail s!"{label}: {r.stderr.take 300}"
     unless (r.exitCode == 0) == (lean.exitCode == 0) do h.fail s!"{label}: exit {r.exitCode}, stock {lean.exitCode}: {r.stderr}"
     unless r.stdout.startsWith lean.stdout do h.fail s!"{label}: says {r.stdout.take 2000}\nstock says {lean.stdout}"
     unless (← effects "ours") == (← effects "stock") do h.fail s!"{label}: effects {← effects "ours"}, stock {← effects "stock"}"
