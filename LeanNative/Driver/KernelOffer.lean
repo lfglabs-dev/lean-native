@@ -230,21 +230,50 @@ structure Offer where
   statement : Expr
   proof : Expr
 
-/-- The first function of the program, in source order, that can be offered; an error is the reason for the receipt. -/
-def find (m : IR.LNIR0.Module) (stockC : String) : CoreM (Except String Offer) := do
+/-- Why no function of the program is looked at. `added` is an import that the compiler has added. -/
+def programRefusal? (added : Name := .anonymous) : CoreM (Option String) := do
   let env ← getEnv
-  unless env.header.moduleNames.all fun n => [`Init, `Std].contains n.getRoot do return .error "imports"
-  if env.header.isModule then return .error "module"
-  if Par.hasStartup env then return .error "startup"
+  unless env.header.moduleNames.all fun n => n == added || [`Init, `Std].contains n.getRoot do return some "imports"
+  if env.header.isModule then return some "module"
+  if Par.hasStartup env then return some "startup"
+  return none
+
+/-- The definitions that are looked at, in source order. -/
+def functions : CoreM (Array (Name × Expr)) := do
+  let env ← getEnv
   let impure := (Compiler.LCNF.impureExt.getState env).toList.map (·.2.name)
   let ordered := (impure.map fun n => (Par.sourcePos env n, n)).toArray.qsort fun a b => Prod.lexLt a.1 b.1
+  return ordered.filterMap fun (_, n) => do
+    let some (.defnInfo ci) := env.find? n | none
+    guard (ci.levelParams.isEmpty && ci.safety == .safe)
+    return (n, ci.value)
+
+/-- The reason for the receipt if `find` would read no kernel in the program without the import `added`. It decides
+    nothing but whether the program is elaborated again for `find`. Like `KernelRoute.attempt` it leaves no trace. -/
+def noCandidate? (added : Name) : CoreM (Option String) := do
+  let steps ← IO.getNumHeartbeats
+  let saved ← get
+  try withCurrHeartbeats do
+    tryCatchRuntimeEx (do
+      if let some why ← programRefusal? added then return some why
+      let mut why := "recognition"
+      for (n, value) in ← functions do
+        try if (← (kernelOf? n value).run').isSome then return none
+        catch e => why := s!"reading {n}: {← e.toMessageData.toString}"
+      return some why) fun e => return some s!"search: {← e.toMessageData.toString}"
+  finally
+    set saved
+    IO.setNumHeartbeats steps
+
+/-- The first function of the program, in source order, that can be offered; an error is the reason for the receipt. -/
+def find (m : IR.LNIR0.Module) (stockC : String) : CoreM (Except String Offer) := do
+  if let some why ← programRefusal? then return .error why
+  let env ← getEnv
   let mut found : Array (String × Offer) := #[]
   let mut why := "recognition"
-  for (_, n) in ordered do
-    let some (.defnInfo ci) := env.find? n | continue
-    unless ci.levelParams.isEmpty && ci.safety == .safe do continue
+  for (n, value) in ← functions do
     let f := IR.LCNFIngest.mangleDeclName "" n
-    let some (k, statement, proof) ← try (kernelOf? n ci.value).run' catch e => do
+    let some (k, statement, proof) ← try (kernelOf? n value).run' catch e => do
       why := s!"reading {n}: {← e.toMessageData.toString}"
       pure none
       | continue
