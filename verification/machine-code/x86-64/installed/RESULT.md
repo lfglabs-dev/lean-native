@@ -31,7 +31,7 @@ hit an input either (`Unpushed`), and the kernel's own bytes must not be mapped 
 4. The AVX-512 state is switched on, if the code uses vectors. There is no CPU test in the code: the needed features are a hypothesis.
 
 For `call_total` and `callFast_total` also, as in `compile_total`: the model has no other thread (`Alone`), and the calling task meets the
-upstream model's `Plain`: among other things it is the only task and runs as root, with no registered rseq area and no signal handlers. A process
+upstream model's `Plain`: among other things it is the only task and the first process of the model (`isRoot`, not the superuser), with no registered rseq area and no signal handlers. A process
 started by glibc registers rseq, so these two do not speak of it as it is; `call_correct` and `callFast_correct` have no such condition.
 
 Assumed about the caller: `Ready`, that is, its compiler put the arguments where System V wants them. The CPU model is trusted.
