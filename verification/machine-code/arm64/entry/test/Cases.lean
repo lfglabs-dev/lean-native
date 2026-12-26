@@ -2,10 +2,11 @@ import Entry.Sum
 import Entry.User
 import Entry.Boxed
 import Entry.Name
+import Rules.Boxes
 import ArmLower.Compress
 
 /-! Test cases for `harness.c`: the bytes of an entry, arguments, the status and the result.
-`lake env lean --run test/Cases.lean FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong | rules]` -/
+`lake env lean --run test/Cases.lean FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong | rules | words]` -/
 
 open Entry ArmLower Programs LeanNative.Loop LeanNative.Backend.TargetIR
 
@@ -146,7 +147,7 @@ def randConstant : G Nat := do
   | 3 => below 2000
   | _ => below (2 ^ 32)
 
-def randTerm : (depth : Nat) → (k : Kind) → G (Term 32 k)
+def randTerm {m : Nat} : (depth : Nat) → (k : Kind) → G (Term m k)
   | 0, .word => do if (← below 2) = 0 then return .x else return .lit (← randConstant)
   | 0, .cond => return .cmp (← randCmp) .x (.lit (← randConstant))
   | d + 1, .word => do
@@ -184,6 +185,42 @@ def randWords (n : Nat) : G (Array UInt32) := do
     a := a.push (UInt32.ofNat (match i % 4 with | 0 => r % 300 | 1 => 2 ^ (r % 33) + 2 ^ 32 - 2 + r / 64 % 4 | _ => r))
   return a
 
+/-! ## Entries for `total g i` and `joined op g i` -/
+
+/-- `boxed`, in time proportional to the size. -/
+def slotted {α : Type} {n : Nat} [Word α n] (xs : Array α) : ByteArray :=
+  let b := xs.foldl (fun b x => putWord b (tagged x)) (.emptyWithCapacity (8 * xs.size))
+  if xs.size < 40 && b != boxed xs then panic! "slotted" else b
+
+/-- A call of `p`, which is `mixPlan _ n op g i _`. The low bits of the result are those of `want`; what is above them is not specified, so that
+comes from the loop itself. -/
+def File.addWord {α β : Type} {n m : Nat} [Word α n] [Word β m] (o : File) (code : ByteArray) (whole : BitVec 64) (xs : Array α) (want : β) : G File := do
+  unless whole.setWidth m = Word.bits want do throw (.userError "the loop is not the user's function")
+  let f := putBytes (putWord (putWord (putWord (putBytes o.file code) 0) 1) 1) (slotted xs)
+  return { file := putWord (putWord (putWord f 1) 0) whole.toNat, cases := o.cases + 1, run := o.run + 1 }
+
+def randElements {α : Type} {n : Nat} [Word α n] (k : Nat) : G (Array α) :=
+  return (← randWords k).map fun x => Word.word (x.toBitVec.setWidth n)
+
+/-- Functions as a user writes them. -/
+def adders : List (String × (Array UInt32 → UInt32)) := [
+  ("total_u32_u32_0_v", fun xs => xs.foldl (· + ·) 0),
+  ("total_u32_u32_7_mvv", fun xs => xs.foldl (fun a x => a + x * x) 7),
+  ("total_u32_u32_0_iErv3_0_1_0_", fun xs => xs.foldl (fun a x => if x % 3 == 0 then a + 1 else a) 0),
+  ("total_u32_u32_0_iErv3_0_v0_", fun xs => (xs.filter (· % 3 == 0)).foldl (· + ·) 0),
+  ("total_u32_u32_0_dv10_", fun xs => xs.foldl (fun a x => a + x / 10) 0),
+  ("join_xor_u32_u32_0_v", fun xs => xs.foldl (· ^^^ ·) 0),
+  ("join_and_u32_u32_4294967295_v", fun xs => xs.foldl (· &&& ·) 0xffffffff),
+  ("join_or_u32_u32_0_av1_", fun xs => xs.foldl (fun a x => a ||| (x + 1)) 0),
+  ("join_min_u32_u32_4294967295_v", fun xs => xs.foldl min 0xffffffff),
+  ("join_max_u32_u32_0_xv255_", fun xs => xs.foldl (fun a x => max a (x ^^^ 255)) 0)]
+
+def wideAdders : List (String × (Array UInt32 → UInt64)) := [
+  ("total_u32_u64_0_v", fun xs => xs.foldl (fun a x => a + x.toUInt64) 0),
+  ("total_u32_u64_0_mvv", fun xs => xs.foldl (fun a x => a + x.toUInt64 * x.toUInt64) 0),
+  ("total_u32_u64_0_iErv3_0_v0_", fun xs => xs.foldl (fun a x => if x % 3 == 0 then a + x.toUInt64 else a) 0),
+  ("join_max_u32_u64_0_v", fun xs => xs.foldl (fun a x => max a x.toUInt64) 0)]
+
 /-! ## Plans for tests only: they have no `Rule`, and their guards are any comparisons -/
 
 def cmpOps : List LeanNative.Loop.CmpOp := [.eq, .ne, .ult, .ule, .slt, .sle]
@@ -201,8 +238,36 @@ def randArgs (k : K) : G (List Arg) := k.params.mapM fun
   | .bytes => return .bytes (← randBytes (8 * (← below 12)))
   | .word w => return .word w (BitVec.ofNat _ (← if k.name == trialK.name then below 300 else oddWord))
 
+/-- Whether a statement reads blocks. -/
+def blocks : Stmt → Bool
+  | .seq a b | .ite _ a b => blocks a || blocks b
+  | .for_ _ _ _ _ a | .alloc _ _ a | .while_ _ _ a => blocks a
+  | .vload .. => true
+  | _ => false
+
+def hasVectors (p : Plan) : Bool := blocks p.base.body
+
+/-- The number of the kernel, computed as the theorems say. -/
+def numberOf (op : Mix) (m : Nat) (g : Term m .word) (i : Nat) (vectors : Bool) (xs : Array UInt32) : Option (BitVec 64) :=
+  some <| gathered op (gatherTerm 32 op g vectors).den (op.start m i) (slotted xs) xs.size
+
+/-- Seven sizes for a random body. -/
+def some8 {α β : Type} {n m : Nat} [Word α n] [Word β m] (o : File) (op : Mix) (d i : Nat) : G (Option (File × Nat × Nat)) := do
+  let g : Term m .word ← randTerm d .word
+  let i := i % 2 ^ m
+  let some p := (match op with | .add => makers.total n g i | .join op => makers.joined n op g i) | return none
+  let some q := planOf? p.name | throw (.userError s!"{p.name} is no name")
+  unless q.name = p.name do throw (.userError "another plan")
+  let code ← codeOf p
+  let mut o := o
+  for k in [0, 1, 2, 3, 15, 16, 17, ← below 200] do
+    let xs : Array α ← randElements k
+    let whole := gathered op (gatherTerm n op g (hasVectors p)).den (op.start m i) (slotted xs) xs.size
+    o ← o.addWord code whole xs (mixed op g i xs : β)
+  return some (o, code.size, if hasVectors p then 1 else 0)
+
 def main (args : List String) : IO Unit := do
-  let path :: seed :: plans :: kind := args | throw (.userError "FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong | rules]")
+  let path :: seed :: plans :: kind := args | throw (.userError "FILE SEED PLANS [wrong | illegal | boxed | boxed-wrong | rules | words]")
   let go : G File := do
     let mut o : File := {}
     let c ← codeOf filterPlan
@@ -297,5 +362,53 @@ def main (args : List String) : IO Unit := do
         for mode in [0, 1] do o := o.addSlots code mode xs (emit c g xs)
     IO.println s!"random terms: {plans}, {none_} without a plan, {size} bytes of code, {o.cases - before} cases"
     return o
-  let (o, _) ← (match kind with | ["rules"] => rules | ["wrong"] => wrong | ["illegal"] => illegal | ["boxed"] => boxed | ["boxed-wrong"] => boxedWrong | _ => go).run (mkStdGen seed.toNat!)
+  let words : G File := do
+    let mut o : File := {}
+    let whole (name : String) (vectors : Bool) (xs : Array UInt32) : Option (BitVec 64) :=
+      -- the number of the kernel, computed as the theorems say
+      match name.splitOn "_" with
+      | "total" :: _ :: m :: i :: rest => do
+        let (g, _) ← Term.read (if m = "u64" then 64 else 32) 1000 .word ("_".intercalate rest).toList
+        numberOf .add (if m = "u64" then 64 else 32) g (← i.toNat?) vectors xs
+      | "join" :: op :: _ :: m :: i :: rest => do
+        let op ← [Join.xor, .and, .or, .min, .max].find? (·.text == op)
+        let (g, _) ← Term.read (if m = "u64" then 64 else 32) 1000 .word ("_".intercalate rest).toList
+        numberOf (.join op) (if m = "u64" then 64 else 32) g (← i.toNat?) vectors xs
+      | _ => none
+    for (name, f) in adders do
+      let some p := planOf? name | IO.println s!"{name}: no plan"; continue
+      let c ← codeOf p
+      let fast := hasVectors p
+      for n in (if name = "total_u32_u32_0_v" then sizes else sizes.filter (· < 10000)) ++ [2, 3, 4, 5, 6, 7, 8, ← below 300, ← below 5000] do
+        let xs ← randWords n
+        let some w := whole name fast xs | throw (.userError name)
+        o ← o.addWord c w xs (f xs)
+      IO.println s!"{p.name}: {c.size} bytes, {if fast then "vectors" else "one at a time"}"
+      (← IO.getStdout).flush
+    for (name, f) in wideAdders do
+      let some p := planOf? name | IO.println s!"{name}: no plan"; continue
+      let c ← codeOf p
+      let fast := hasVectors p
+      for n in sizes.filter (· < 10000) ++ [2, 3, 4, 5, 6, 7, 8, ← below 300, ← below 5000] do
+        let xs ← randWords n
+        let some w := whole name fast xs | throw (.userError name)
+        o ← o.addWord c w xs (f xs)
+      IO.println s!"{p.name}: {c.size} bytes, {if fast then "vectors" else "one at a time"}"
+      (← IO.getStdout).flush
+    let mut size := 0
+    let mut fast := 0
+    let mut none_ := 0
+    let before := o.cases
+    for i in [0:plans.toNat!] do
+      let op := [Mix.add, .add, .add, .join .xor, .join .and, .join .or, .join .min, .join .max].getD (← below 8) .add
+      let d ← below 4
+      let i0 ← rand64
+      match i % 5 with
+      | 0 => if let some (o', s, v) ← some8 o (α := UInt8) (β := UInt8) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
+      | 1 => if let some (o', s, v) ← some8 o (α := UInt16) (β := UInt32) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
+      | 2 => if let some (o', s, v) ← some8 o (α := UInt32) (β := UInt64) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
+      | _ => if let some (o', s, v) ← some8 o (α := UInt32) (β := UInt32) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
+    IO.println s!"random terms: {plans}, {fast} with vectors, {none_} without a plan, {size} bytes of code, {o.cases - before} cases"
+    return o
+  let (o, _) ← (match kind with | ["rules"] => rules | ["words"] => words | ["wrong"] => wrong | ["illegal"] => illegal | ["boxed"] => boxed | ["boxed-wrong"] => boxedWrong | _ => go).run (mkStdGen seed.toNat!)
   IO.FS.writeBinFile path o.file

@@ -1,4 +1,5 @@
 import Entry.EmitUser
+import Entry.GatherUser
 import Entry.Example
 import Entry.Name
 import Entry.Receipt
@@ -16,3 +17,6 @@ open Entry
 #print axioms sumRule
 #print axioms summed_total
 #print axioms met_joined
+#print axioms gather_fits
+#print axioms gathered_mixed
+#print axioms mixed_correct

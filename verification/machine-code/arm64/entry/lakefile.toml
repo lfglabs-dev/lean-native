@@ -24,3 +24,16 @@ globs = ["Entry.+"]
 name = "arm64-entry"
 root = "Main"
 supportInterpreter = true
+
+# Two of the tests as programs: interpreted, they take hours.
+[[lean_exe]]
+name = "cases"
+srcDir = "test"
+root = "Cases"
+supportInterpreter = true
+
+[[lean_exe]]
+name = "tamper"
+srcDir = "test"
+root = "Tamper"
+supportInterpreter = true
