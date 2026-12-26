@@ -211,7 +211,8 @@ def sourceProg (P : ProgEnv) (f : String) (k : K) (g : Fn k.params) : ProgEnv wh
       ∀ xs : List UInt64, xs.length = k.params.length → vs = xs.map word → Q (word (apply k.params g xs)) heap
     else P.extCall fn vs heap Q
 
-/-- Not checked: a function outside the module that is called with arguments of its types returns a value of its type. -/
+/-- Not checked: a function outside the module that is called with words of its scalar argument types returns a word of its
+    type, if that is a scalar type. For objects `HasTy` says nothing, neither here nor below. -/
 def OutsideOK (m : Module) (P : ProgEnv) : Prop := ∀ fn vs heap Q s, outsideSig? m fn = some s → Each HasTy vs s.1 →
   P.extCall fn vs heap Q → P.extCall fn vs heap fun v t => Q v t ∧ HasTy v s.2
 
@@ -368,7 +369,8 @@ theorem every_call_words {m : Module} {P : ProgEnv} {f : String} {k : K} {g : Fn
     rw [e]; exact hr
 
 /-- The whole program. `m` is the module that goes to `LLVMLower`; it has `lower f k` as its declaration `f`. A declaration
-    `d` is started with arguments of its declared types, and functions outside the module return values of theirs. -/
+    `d` is started with words of its scalar parameter types, and functions outside the module return words of theirs. The
+    result is a word of the declared type if that is a scalar type; about an object nothing is said. -/
 theorem installed_program {m : Module} {P : ProgEnv} {f : String} {k : K} {g : Fn k.params} (wf : k.wf = true)
     (sc : k.scalar = true) (accepted : g = K.denote k) (hP : P.decls = m.decls)
     (there : m.decls.find? (·.name == f) = some (lower f k)) (chk : callsWithWords f k m = true) (out : OutsideOK m P)

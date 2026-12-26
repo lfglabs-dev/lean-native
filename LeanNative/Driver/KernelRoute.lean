@@ -13,7 +13,9 @@ The module comes from 1 and is not ingested again from the `.olean`: that file h
 are extracted, and going on from there gives another program around the kernel than the ordinary build.
 So 2 does not authenticate the program: the proof is about the function in the hashed `.olean`, and it authorizes a
 replacement in another artifact, the module and C text of 1. Nothing compares the two; the receipt says so.
-A refusal in 2, or its end by a signal, leaves 1 where it was: it goes on with the ordinary build. -/
+2 links in a directory of its own and marks its work as done before it moves or writes any output that was asked for. A
+refusal, an error or a signal before the mark leaves no output, and 1 goes on with the ordinary build. After the mark the
+build is that of 2: an error in writing the outputs is the error of `build-exe`, as in the ordinary build. -/
 
 namespace LeanNative.Driver.KernelRoute
 open Lean LeanNative.IR LeanNative.Replace
@@ -47,7 +49,10 @@ structure Table where
 
 def tableFile := "table.json"
 def refusalFile := "refusal"
+/-- The mark: everything that can refuse the kernel is behind, and publishing begins. -/
 def doneFile := "installed"
+/-- Where 2 leaves the working directory if `LEAN_NATIVE_KEEP_WORK_DIR` asks for it. -/
+def keepVar := "LEAN_NATIVE_KEEP_WORK_DIR"
 def proofModule : Name := `KernelProof
 def theoremName : Name := `KernelProof.equation
 
@@ -76,30 +81,46 @@ def writeTable (dir : System.FilePath) (o : KernelOffer.Offer) (program : Progra
   let table : Table := { fn := toString o.fn, thm := toString theoremName, main := ds[0]!, proof := ds[1]!, program }
   IO.FS.writeFile (dir / tableFile) (toJson table).compress
 
-/-- Tries the replacement in the program just ingested. `none`: it was built, linked and reported. Otherwise the reason
-    why the caller goes on as if nothing had been tried: no error leaves here, and the steps of the search are not counted. -/
-def attempt (args : List String) (program : Program) : CoreM (Option String) := do
+/-- Tries the replacement in the program just ingested, for the executable `outBin`. An exit code: the build with the kernel
+    is over, and `build-exe` ends with it. Otherwise the reason why the caller goes on as if nothing had been tried: no error
+    leaves here before the kernel stays, no output was touched, and the steps of the search are not counted. Once it stays,
+    an error is an error of the build. -/
+def attempt (args : List String) (outBin : String) (program : Program) : CoreM (Except String UInt32) := do
   let steps ← IO.getNumHeartbeats
   try withCurrHeartbeats do
     let o ← match ← tryCatchRuntimeEx (KernelOffer.find program.module program.stockC)
         fun e => return .error s!"search: {← e.toMessageData.toString}" with
       | .ok o => pure o
-      | .error why => return some why
-    tryCatchRuntimeEx (handOver o) fun e => return some s!"offer: {← e.toMessageData.toString}"
+      | .error why => return .error why
+    let ended ← match ← tryCatchRuntimeEx (handOver o) fun e => return .error s!"offer: {← e.toMessageData.toString}" with
+      | .ok ended => pure ended
+      | .error why => return .error why
+    -- the kernel stays: from here on nothing may lead to the ordinary build
+    let out ← (EIO.ofExcept ended : IO _)
+    IO.print out.stdout
+    IO.eprint out.stderr
+    return .ok out.exitCode
   finally IO.setNumHeartbeats steps
 where
-  handOver (o : KernelOffer.Offer) : CoreM (Option String) := do
+  /-- `.ok`: the mark is there, so the kernel stays, whether or not the output of `kernel-install` could be read. -/
+  handOver (o : KernelOffer.Offer) : CoreM (Except String (Except IO.Error IO.Process.Output)) := do
     let dir ← IO.FS.createTempDir
+    -- beside the executable, so that a rename puts it in place
+    let stage := System.FilePath.mk s!"{outBin}.stage-{← IO.monoNanosNow}"
     try
       writeTable dir o program
-      let out ← IO.Process.output { cmd := (← IO.appPath).toString, args := #["kernel-install", dir.toString] ++ args
-                                    env := #[("LEAN_ABORT_ON_PANIC", "1")] }
-      if out.exitCode == 0 && (← (dir / doneFile).pathExists) then
-        IO.print out.stdout
-        IO.eprint out.stderr
-        return none
-      return some (← try IO.FS.readFile (dir / refusalFile) catch _ => pure "kernel-install failed")
-    finally try IO.FS.removeDirAll dir catch _ => pure ()
+      IO.FS.createDir stage
+      let keep ← IO.getEnv keepVar
+      let ended ← EIO.toBaseIO <| IO.Process.output {
+        cmd := (← IO.appPath).toString
+        args := #["kernel-install", dir.toString, stage.toString] ++ args
+        env := #[("LEAN_ABORT_ON_PANIC", "1"), (keepVar, keep.map fun _ => (dir / "work").toString)] }
+      if ← (dir / doneFile).pathExists then
+        if let some d := keep then try IO.FS.rename (dir / "work") d catch _ => pure ()
+        return .ok ended
+      let _ ← (EIO.ofExcept ended : IO _)
+      return .error (← try IO.FS.readFile (dir / refusalFile) catch _ => pure "kernel-install failed")
+    finally for d in [dir, stage] do try IO.FS.removeDirAll d catch _ => pure ()
 
 /-! ## 2. In the process that decides -/
 
