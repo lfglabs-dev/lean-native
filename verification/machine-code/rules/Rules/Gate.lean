@@ -827,7 +827,9 @@ unsafe def acceptAll {P : Type} (makers : Makers P) (sysroot terms main : System
       throw (.userError s!"{i.module} is not a module of the toolchain")
   enableInitializersExecution
   let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Rules.Join }) {}
-  let (answers, _) ← (fs.mapM (accept makers program)).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
+  -- the limits of depth and time hold for each function: one that reaches them does not take the others with it
+  let decide (f : Name) := withCurrHeartbeats (tryCatchRuntimeEx (accept makers program f) fun e => return .error (← e.toMessageData.toString))
+  let (answers, _) ← (fs.mapM decide).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
   return answers
 
 end Entry.Gate

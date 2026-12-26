@@ -47,6 +47,9 @@ CASES = {
                        IMAGE),
     'large_constant_map': ('def f (xs : Array UInt32) : Array UInt32 := xs.map (fun x => if x * 2147483648 > x + 5 then x * 2147483648 else x)', IMAGE),
     'long_sum': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + x / 7 + x * 3) 0', LOSES + '31 for 2 elements here'),
+    # too deep for the search: a reason, not the end of the helper
+    'deep': ('def g0 (x : UInt32) : UInt32 := x\n' + ''.join(f'def g{i + 1} (x : UInt32) : UInt32 := ((g{i} x ^^^ {i}) * 3 + 1) ^^^ 5\n' for i in range(200))
+             + 'def f (xs : Array UInt32) : Array UInt32 := xs.map g200', 'maximum recursion depth'),
     'absent': ('def g := 0', 'f is not in the program'),
 }
 
