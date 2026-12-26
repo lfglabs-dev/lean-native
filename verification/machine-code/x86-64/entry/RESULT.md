@@ -51,11 +51,15 @@ be false for a program that `vectors` has already changed, and then its buffer i
 A CPU without AVX-512 was not at hand: that version ran on this machine, chosen by the word.
 
 ## In a program of `build-exe`
-`lake build` here also makes the program `x86-entry`; then `lean-native build-exe --backend=hybrid` of this repository puts the filter entry into a program whose
-function `f : Array UInt32 → Array UInt32` is equal to `multiplesOf3` by a theorem that the kernel accepts (`Entry/Gate.lean`). `program_correct` joins this
-equation to `multiplesOf3_correct`. The build stops if `check` refuses the linked file. Any other function keeps its ordinary code.
+`lake build` here also makes the program `x86-entry`; then `lean-native build-exe --backend=hybrid` of this repository puts an entry into a program for each
+function `f : Array UInt32 → Array UInt32` that is a chain of filters and maps of the whole array. There is no list of functions: `Entry/Term.lean` has a
+language of tests and words with a denotation, `Entry/Gate.lean` reads the definition of `f` and proves `f = emit c g` (keep by `c`, then `g`), the kernel accepts
+this equation for each program, and `emit_correct` (`Entry/EmitUser.lean`) says for every `c` and `g` that the bytes give `emit c g xs`.
+`Entry/Emit.lean` makes the loops of `c` and `g`, `emitRule` proves them. The build stops if `check` refuses the linked file. Any other function keeps its ordinary code, with the reason.
+The version for one word at a time is not faster than LLVM's code (0.7 to 1.0 of its speed), so such an entry asks for AVX-512 and otherwise the ordinary code runs.
 Not proved: the wrapper (`Entry/Wrapper.lean`, compiled by clang), the runtime's allocation, and that the CPUID code (`Entry/CpuWord.lean`) follows `wordOf`.
-Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`.
+Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`,
+`programs.py` (random programs against stock), `kinds.py` (timings of several functions); planted wrong plans are in `test/Wrong.lean`.
 
 ## Later to be shared with `arm64/entry`
 Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.

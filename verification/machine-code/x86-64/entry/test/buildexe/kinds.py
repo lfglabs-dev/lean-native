@@ -1,0 +1,71 @@
+"""kinds.py NATIVE CORE [FAMILY]: the time of one call for several functions, by stock Lean, by the ordinary build and with an image.
+
+Time.lean with another function in the place of `thirds`. The array exists before the clock starts. Nanoseconds, median of the rounds;
+the programs take turns. `scalar` is the image with a feature word without AVX-512."""
+import os, statistics, subprocess, sys, tempfile
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+import word
+
+native, core = os.path.abspath(sys.argv[1]), int(sys.argv[2])
+TURNS, ROUNDS = 7, 7
+SIZES = [0, 16, 100, 1003, 100003, 1000003]
+FILTERS = {
+    'x % 3 == 0': 'xs.filter (fun x => x % 3 == 0)',
+    'x % 10 == 7': 'xs.filter (fun x => x % 10 == 7)',
+    'x < 2^31': 'xs.filter (fun x => x < 2147483648)',
+    'x < 2^31 || x % 7 == 1': 'xs.filter (fun x => x < 2147483648 || x % 7 == 1)',
+    'x &&& 255 == 9': 'xs.filter (fun x => x &&& 255 == 9)',
+    'all': 'xs.filter (fun _ => true)',
+    'x / 7 % 2 == 0': 'xs.filter (fun x => x / 7 % 2 == 0)',
+    'two filters': '(xs.filter (fun x => x % 2 == 0)).filter (fun x => x > 1000000)',
+}
+MAPS = {
+    'map x * 3 + 1': 'xs.map (fun x => x * 3 + 1)',
+    'map x / 10': 'xs.map (fun x => x / 10)',
+    'map if': 'xs.map (fun x => if x % 2 == 0 then x / 2 else 3 * x + 1)',
+    'map, filter, map': '((xs.map (· + 1)).filter (· % 4 != 0)).map (· ^^^ 5)',
+}
+FAMILIES = {'filters': FILTERS, 'maps': MAPS}
+
+
+def main():
+    source = open(os.path.join(here, 'Time.lean')).read()
+    old = 'xs.filter (fun x => x % 3 == 0)'
+    assert source.count(old) == 1
+    no512 = (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7)
+    print('%-26s %8s' % ('ns for one call', 'n'), *('%11s' % s for s in ('stock', 'ordinary', 'image', 'scalar')), ' ordinary/image  ordinary/scalar')
+    for name, body in FAMILIES[sys.argv[3] if len(sys.argv) > 3 else 'filters'].items():
+        with tempfile.TemporaryDirectory() as tmp:
+            path = tmp + '/T.lean'
+            open(path, 'w').write(source.replace(old, body))
+            for out, *flags in ('image', 'hybrid'), ('ordinary', 'hybrid', '--x86-entry', tmp + '/none'), ('stock', 'lake-llvm'):
+                p = subprocess.run([native, 'build-exe', '--backend=' + flags[0], *flags[1:], path, '-o', f'{tmp}/{out}'],
+                                   capture_output=True, text=True, check=True)
+                if out == 'image' and '"path":"image"' not in p.stdout:
+                    print(f'{name}: no image: {p.stdout.strip().splitlines()[-1][-200:]}')
+            exe = word.tool(tmp)
+            os.sched_setaffinity(0, {core})
+            has = 'cpu_feature_word' in subprocess.run(['nm', tmp + '/image'], capture_output=True, text=True).stdout
+            programs = {'stock': lambda a: [tmp + '/stock', *a], 'ordinary': lambda a: [tmp + '/ordinary', *a],
+                        'image': lambda a: [tmp + '/image', *a]}
+            if has:
+                programs['scalar'] = lambda a: word.command(exe, no512, tmp + '/image', a)
+            for n in SIZES:
+                times = {p: [] for p in programs}
+                totals = set()
+                args = [str(n), str(ROUNDS + 1), str(max(2, 1000000 // (n + 20)))]
+                for turn in range(TURNS):
+                    order = list(programs)
+                    for p in order[turn % len(order):] + order[:turn % len(order)]:
+                        *lines, total = subprocess.run(programs[p](args), capture_output=True, text=True, check=True).stdout.splitlines()
+                        totals.add(total)
+                        times[p] += [float(l.split()[0]) for l in lines[1:]]
+                assert len(totals) == 1
+                m = {p: statistics.median(t) for p, t in times.items()}
+                print('%-26s %8d' % (name, n), *('%11.*f' % (n < 1000, m[p]) for p in m),
+                      *('%13.2f' % (m['ordinary'] / m[p]) for p in ('image', 'scalar') if p in m), flush=True)
+
+
+main()

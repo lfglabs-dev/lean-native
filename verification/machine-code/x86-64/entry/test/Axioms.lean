@@ -1,3 +1,4 @@
+import Entry.EmitUser
 import Entry.Example
 import Entry.Feature
 import Entry.Forms
@@ -14,6 +15,8 @@ open Entry
 #print axioms multiplesOf3_correct
 #print axioms program_correct
 #print axioms filterRule
+#print axioms emit_correct
+#print axioms emitRule
 #print axioms sumRule
 #print axioms feature_word_true
 #print axioms entry_forms
