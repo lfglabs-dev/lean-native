@@ -53,7 +53,11 @@ inductive, a run is finite, and (B) and (C) are inductions over it, with no term
 * A linear IR was rejected: with structured code each proof is a plain induction, and branch offsets
   appear only in (C).
 * No spills at first: a program that needs more than 16 live words is rejected with `none`.
-* Clearing the caller's buffer is itself a `Stmt`, so it goes through the same theorem.
+* Clearing the caller's buffer is itself a `Stmt`, so it goes through the same theorem. It is left out if `Mach.fills k` holds:
+  a check that every byte of the buffer is written before the end, that the program reads no buffer, and that it has no private one.
+  It follows assignments, branches, and loops that write `a` times their step in each round, from a place `a * lower bound + b` on.
+  `fills_sound`: then the start content cannot be seen in the result, so `comp_runs` still ends in `K.denote`. No program is
+  named; one that the check does not understand is cleared as before.
 * `Stmt.alloc`, `Out.buf`, words above 64 bits and more than 8 argument registers are rejected.
 * Vectors have 128 bits, in `v16` to `v31`, by NEON. The one exception is `compress`, for 4 x u32 and 2 x u64: SVE
   `PTRUE` with a fixed count, `CMPNE`, `COMPACT`. The predicate is active in the first 128 bits only and an SVE write
@@ -72,6 +76,7 @@ In `LeanNative/Roadmap/Loop/Mach/`, for any CPU:
 | `Code` | registers, operations, `Code`, `Runs` |
 | `Comp` | `comp : K -> Code VR`, the supported subset `sup` |
 | `ExpProof`, `VecBytes`, `VecProof`, `StmtProof`, `Main` | (A): words, vectors, statements, `comp_runs` |
+| `Full`, `FullProof` | `fills`: the program writes all of the buffer; `fills_sound` |
 | `Assign`, `AssignProof` | (B): the checker for a register assignment, `assign_runs` |
 
 In `verification/machine-code/arm64/lower/`:

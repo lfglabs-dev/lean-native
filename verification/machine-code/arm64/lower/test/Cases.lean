@@ -1,7 +1,7 @@
 import ArmLower.Compress
 
 /-! Test cases for `harness.c`: compiled bytes, arguments and the value of `K.denote`.
-`lake env lean --run test/Cases.lean FILE SEED PROGRAMS`; with `wrong` for PROGRAMS, three cases of wrong
+`lake env lean --run test/Cases.lean FILE SEED PROGRAMS`; with `wrong` for PROGRAMS, four cases of wrong
 code that the harness must report. -/
 
 open ArmLower Programs LeanNative.Loop LeanNative.Backend.TargetIR
@@ -154,6 +154,35 @@ def randK : G K := do
   return { name := "random", params := [.bytes, .word .i64, .word (← randWidth)], body
            out := if into then .into (c64 64) else .word w e }
 
+/-! ## Random loops that fill the buffer -/
+
+/-- One or two stores in each round, one behind the other. Most of the programs write all of the buffer; the others
+start late, leave a store out, store in one case only, or have a longer buffer. The harness fills the buffer with 0xcc before the call. -/
+def randFill : G K := do
+  let w ← randWidth
+  let s := match w with | .i8 => 0 | .i16 => 1 | .i32 => 2 | _ => 3
+  let w := match w with | .i8 => .i8 | .i16 => .i16 | .i32 => .i32 | _ => IntWidth.i64
+  let u ← below 2
+  let fault ← below 11
+  let at_ (j : Nat) : Exp .i64 := .bin .shl (v64 10) (c64 (s + u)) + c64 (2 ^ s * j)
+  let one (j : Nat) : G Stmt := do
+    let a := Stmt.store w 0 (at_ j) (← randExp 2 w)
+    let e ← randExp 1 w
+    let b := if fault = 0 then .skip else .store w 0 (at_ j) e
+    match ← below 4 with
+    | 0 => return .ite (← randCond 1) a b
+    | _ => return a
+  let mut body := Stmt.seq (.load .i64 2 (.inp 0) (.bin .shl (v64 10) (c64 3))) (← one 0)
+  if u = 1 ∧ fault ≠ 1 then body := .seq body (← one 1)
+  let rounds := lshr (v64 1) 3
+  let size : Exp .i64 := .bin .shl rounds (c64 (s + u))
+  let tail := (← below 2) = 0
+  let last ← randExp 1 .i64
+  let main := Stmt.seq (set 1 (v64 0)) (.for_ 10 (c64 (if fault = 2 then 1 else 0)) rounds (c64 1) body)
+  return { name := "fill", params := [.bytes, .word .i64, .word .i64]
+           body := if tail then .seq main (.store .i64 0 size last) else main
+           out := .into (.bin .shl (lshr (v64 0) 3) (c64 (s + u)) + c64 ((if tail then 8 else 0) + if fault = 3 then 8 else 0)) }
+
 /-! ## All cases -/
 
 def sizes : List Nat := [0, 1, 2, 15, 16, 17, 1003]
@@ -199,12 +228,23 @@ def main (args : List String) : IO Unit := do
           let w := match k.params with | [_, _, .word w] => w | _ => .i64
           o ← o.add k c [.bytes (← randBytes (64 + (← below 9))), .word .i64 (BitVec.ofNat _ (← oddWord)), .word w (BitVec.ofNat _ (← oddWord))]
     IO.println s!"random programs: {programs}, refused {o.refused}, {o.size} bytes of code"
+    let mut (filled, cleared, refused) := (0, 0, 0)
+    for _ in [0:programs.toNat!] do
+      let k ← randFill
+      match compile k with
+      | none => refused := refused + 1
+      | some c =>
+        if Mach.fills k then filled := filled + 1 else cleared := cleared + 1
+        for n in [0, 9 + (← below 30), 80 + (← below 100)] do
+          o ← o.add k c [.bytes (← randBytes n), .word .i64 (BitVec.ofNat _ (← oddWord)), .word .i64 (BitVec.ofNat _ (← oddWord))]
+    IO.println s!"random loops that store: buffer not cleared {filled}, cleared {cleared}, refused (registers) {refused}"
     IO.println s!"all: {o.cases} cases, {o.outside} out of contract"
     return o
   let wrong : G Out' := do
     let xs := [Arg.bytes (← randBytes 128)]
     let o ← ({} : Out').add sumK (sumCode.set 34 2) xs          -- adds a wrong register
     let o ← o.add sumK (ofWords [0xd2800013#32] ++ sumCode) xs  -- clears x19
-    o.add sumK (ofWords [0x3900001f#32] ++ sumCode) xs          -- clears a byte of the input
+    let o ← o.add sumK (ofWords [0x3900001f#32] ++ sumCode) xs  -- clears a byte of the input
+    o.add { scaleK with out := .into (v64 0 + c64 8) } scaleCode [.bytes (← randBytes 128), .word .i8 5]  -- 8 bytes not written
   let (o, _) ← (if programs = "wrong" then wrong else go).run (mkStdGen seed.toNat!)
   IO.FS.writeBinFile path o.file

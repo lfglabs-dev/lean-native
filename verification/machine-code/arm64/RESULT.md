@@ -19,7 +19,7 @@ theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some 
 
 What `Before` and `After` do not promise:
 - The flags, x0-x17, v0-v7, v16-v31 and the high halves of v8-v15 may change, as AAPCS64 allows.
-- Inputs may overlap each other, but not the output buffer. The buffer is cleared first.
+- Inputs may overlap each other, but not the output buffer. The buffer is cleared first, unless `Mach.fills` shows that the program writes all of it (`DESIGN.md`).
 - The length register that follows a buffer pointer is not constrained and not used: the size comes from `K.outSize`.
 - A narrow result is zero-extended in x0.
 - The model is one user thread on ordinary little-endian memory. Whoever maps the bytes at run time must make them visible to
@@ -41,7 +41,7 @@ What `Before` and `After` do not promise:
   max, add/sub on masks, other shuffles and other vector shapes.
 - Nothing ran on real hardware, only under qemu. No object file, linking or threads.
 - Compaction code is 692 bytes (u32) and 476 (u64). `mc/arm64-compress`, on top, has SVE `COMPACT`.
-  Speed was not measured. The code is not tuned: `Out.into` first clears the buffer.
+  Speed was not measured. The code is not tuned: `Out.into` first clears the buffer, unless `Mach.fills` accepts the program (later addition).
 
 ## Numbers (16 cores, Lean 4.37.1)
 | | Time | Peak memory of a process |
