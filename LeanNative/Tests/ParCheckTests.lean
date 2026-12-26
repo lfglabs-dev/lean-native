@@ -368,6 +368,14 @@ def from1 (n : UInt64) : UInt64 := Id.run do
   for i in [1:n.toNat] do c := c + i.toUInt64
   return c
 def plus1 (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + i.toUInt64) 0 + 1
+-- loops that the kernel would work on for hours: a fixed bound, and a slow term beside the loop
+def fixedFold (n : UInt64) : UInt64 := (65536 : Nat).fold (fun i _ acc => acc + (i.toUInt64 ^^^ n)) 0
+def fixedFor (n : UInt64) : UInt64 := Id.run do
+  let mut c := 0
+  for i in [0:65536] do c := c + (i.toUInt64 ^^^ n)
+  return c
+def heavy : Nat → UInt64 | 0 => 0 | k + 1 => heavy k * 3 + 1
+def beside (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + i.toUInt64) 0 + heavy 20
 
 def sumSeen (c : Lean.Name) : Lean.MetaM String := do
   let some (.defnInfo i) := (← Lean.getEnv).find? c | throwError "no definition"
@@ -382,6 +390,8 @@ def sumSeen (c : Lean.Name) : Lean.MetaM String := do
 #guard_msgs in #eval [``subSrc, ``horner, ``capped, ``doubled, ``swapped].mapM sumSeen
 /-- info: ["shape", "shape", "shape", "shape", "shape"] -/
 #guard_msgs in #eval [``seed1, ``shorter, ``leaves, ``from1, ``plus1].mapM sumSeen
+/-- info: ["shape", "sum", "shape", "sum", "shape", "sum"] -/
+#guard_msgs in #eval [``fixedFold, ``cube, ``fixedFor, ``viaFold, ``beside, ``viaFor].mapM sumSeen
 
 /-! ## `foldTerm?` -/
 

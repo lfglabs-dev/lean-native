@@ -44,6 +44,10 @@ PROGRAMS = {
 def f (n : UInt64) : UInt64 := (List.range n.toNat).foldl
   (fun acc i => if i.toUInt64 % 3 < 2 then acc + term i.toUInt64 n else acc - 5) 0""",
               lambda n, i, a: a + ((i * 11400714819323198485 % M ^ n) >> 7) if i % 3 < 2 else a - 5, True),
+    # beside a loop with a fixed bound, which the kernel would compare for hours without a limit
+    "beside": ("""def fixed (n : UInt64) : UInt64 := (65536 : Nat).fold (fun i _ acc => acc + (i.toUInt64 ^^^ n)) 0
+def f (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + (i.toUInt64 ^^^ n)) 0""",
+               lambda n, i, a: a + (i ^ n), True),
     # the shift is no literal, so the reader stops; the turn uses the accumulator twice
     "shift": ("def f (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + (i.toUInt64 <<< n)) 0",
               lambda n, i, a: a + (i << n % 64), False),

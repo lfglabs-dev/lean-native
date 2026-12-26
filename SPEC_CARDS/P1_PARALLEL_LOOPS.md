@@ -52,7 +52,7 @@ Such a loop is also refused if its compiled code calls anything but `ThreadRules
 ## Unchecked
 
 * The reader that turns a source into a `Loop` is not proved. In each build Lean's kernel compares `Loop.source` with the
-  source by definitional equality.
+  source by definitional equality, with a limit on its work of about a second; past it the build is sequential.
 
 * Premises of `threads_ok_checked`: `Runtime` (allocate, set, get, release) and `Threads` (what
   `pthread_create` and `pthread_join` do and what may change in between). That glibc satisfies them is trusted, see

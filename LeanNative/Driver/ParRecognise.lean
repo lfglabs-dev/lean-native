@@ -184,6 +184,23 @@ inductive NoFold where
   | join
   deriving BEq, Inhabited
 
+/-- The work that the kernel may do for one comparison, in its own unit; about a second. The usual one needs far less. -/
+def kernelWork : USize := 2000000
+
+/-- Lean's kernel accepts `a = b` by reflexivity. `Kernel.isDefEq` has no limit, and a loop with a fixed bound can keep it
+    busy for hours; here an answer that takes too long is `false`. The declaration is checked and thrown away. The kernel
+    counts its work for each thread, so every comparison has its own. -/
+def sameByKernel (a b : Expr) : MetaM Bool := do
+  let type ← Lean.Meta.inferType a
+  let u ← Lean.Meta.getLevel type
+  let decl := .thmDecl {
+    name := `_lean_native.same, levelParams := (Lean.collectLevelParams {} a).params.toList
+    type := mkApp3 (mkConst ``Eq [u]) type a b, value := Lean.mkApp2 (mkConst ``Eq.refl [u]) type a }
+  let env := (← Lean.getEnv).toKernelEnv
+  let depth := (Lean.maxRecDepth.get (← Lean.getOptions)).toUSize
+  let answer := (Task.spawn (prio := .dedicated) fun _ => env.addDeclCore kernelWork depth decl none).get
+  return answer matches .ok _
+
 /-- A step that is not in the syntax still makes the definition a fold without a law. -/
 instance : Inhabited (Except NoFold Fold) := ⟨.error .shape⟩
 
@@ -222,8 +239,7 @@ def foldTerm? (src : Expr) : MetaM (Except NoFold Fold) := do
       let F : Fold := { widths := ws, steps, seeds := seeds.map (·.val [] 0), m := modulusOf ws steps, finish }
       if finish.width ws == .w8 then return .error .shape
       -- the source is this definition: checked by the kernel
-      let same := match Lean.Kernel.isDefEq (← Lean.getEnv) {} src F.source with | .ok b => b | .error _ => false
-      if !same then return .error .shape
+      if !(← sameByKernel src F.source) then return .error .shape
       return if (Plan.fold F).ok then .ok F else .error .join
 
 /-! ## Sums over the numbers below a word -/
@@ -371,8 +387,7 @@ def sumTerm? (src : Expr) : MetaM (Except NoFold (Loop × Exp)) := do
         | _ => return (← readTurn v (mkApp (mkApp args.back! i) acc).headBeta).map .forIn
       let some l ← read | return .error .shape
       -- the source is this definition: checked by the kernel
-      let same := match Lean.Kernel.isDefEq (← Lean.getEnv) {} src l.source with | .ok b => b | .error _ => false
-      if !same then return .error .shape
+      if !(← sameByKernel src l.source) then return .error .shape
       let some e := l.term? | return .error .join
       return if (Plan.sum e).ok then .ok (l, e) else .error .shape
 
