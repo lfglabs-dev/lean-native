@@ -1,0 +1,20 @@
+# The theorem of `../../image` (what an accepted file puts into memory) joined with the theorems of `../lower`.
+name = "x86-installed"
+defaultTargets = ["Installed"]
+
+[leanOptions]
+autoImplicit = false
+relaxedAutoImplicit = false
+warningAsError = true
+
+[[require]]
+name = "x86-lowering"
+path = "../lower"
+
+[[require]]
+name = "image"
+path = "../../image"
+
+[[lean_lib]]
+name = "Installed"
+globs = ["Installed.+"]

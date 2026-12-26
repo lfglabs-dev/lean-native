@@ -3,6 +3,8 @@ import X86Lower.FastInstances
 import X86Lower.FlagsProof
 open X86Lower
 #print axioms check_correct
+#print axioms LeanNative.Loop.Mach.fills_sound
+#print axioms compile_correct'
 #print axioms compile_correct
 #print axioms compile_total
 #print axioms sum_code
@@ -20,6 +22,9 @@ open X86Lower
 #print axioms flags_defined
 #print axioms widen_denote
 #print axioms widen_inBounds
+#print axioms widenStore_denote
+#print axioms widenStore_inBounds
+#print axioms vectors_correct
 #print axioms compileFast_correct
 #print axioms compileFast_total
 #print axioms compileFast_forms

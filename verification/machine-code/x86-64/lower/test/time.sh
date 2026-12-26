@@ -1,5 +1,5 @@
 #!/bin/sh
-# Time of `divisor_sum` and `sum_u64`: compiled bytes against clang on the LLVM text of the same programs. Needs clang.
+# Time of `divisor_sum`, `sum_u64` and a loop that stores: compiled bytes against clang on the LLVM text of the same programs. Needs clang.
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -9,8 +9,8 @@ lake env lean --run test/Text.lean "$tmp"
 cc=${CC:-clang}
 build() {
   name=$1; shift
-  for p in divisor sum; do
-    sed "s/@divisor_sum/@divisor_$name/; s/@sum_u64/@sum_$name/" "$tmp/$p.ll" > "$tmp/${p}_$name.ll"
+  for p in divisor sum map; do
+    sed "s/@divisor_sum/@divisor_$name/; s/@sum_u64/@sum_$name/; s/@map_u64/@map_$name/" "$tmp/$p.ll" > "$tmp/${p}_$name.ll"
     "$cc" -O3 "$@" -Wno-override-module -c "$tmp/${p}_$name.ll" -o "$tmp/${p}_$name.o"
   done
 }

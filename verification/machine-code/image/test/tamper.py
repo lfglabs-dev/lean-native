@@ -443,13 +443,13 @@ def hidden(arch, user, visible):
 
 def static_pie():
     """A static PIE of glibc finds its dynamic section and its load address by two symbols."""
-    d, out, good = DIR / 'x86_64', TMP / 'static-pie', False
+    d, out, good = DIR / 'x86_64', TMP / 'static-pie', set()
     objs = [d / 'main-libc-pie.o', d / 'user-pie.o', d / 'kernels.o']
     for ld, z in ('lld', 'separate-loadable-segments'), ('bfd', 'separate-code'):
         if subprocess.run([CC, '-static-pie', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', out], capture_output=True).returncode:
             print(f'no static PIE with libc for {ld}: not tested')
             continue
-        good = True
+        good.add('program')
         args = 'sum_u64', d / 'sum_u64.bin', [d / 'user-pie.o']
         e = Elf(out.read_bytes())
         go = lambda what, reason, *edits: gap(f'x86_64 {ld} static PIE: {what}', reason, e.put(*edits), *args)
@@ -465,13 +465,13 @@ def static_pie():
         # the same without a section that says that there are dynamic symbols: only the rule about _DYNAMIC is left
         t = e.section('.dynsym')
         if t:
+            good.add('.dynsym')
             hide = 'I', t[0] + 4, 1
             go('PT_DYNAMIC missing, .dynsym hidden', 'no PT_DYNAMIC', ('I', p, 0), hide)
             go('empty PT_DYNAMIC, .dynsym hidden', '_DYNAMIC is not', ('Q', p + 8, end), ('Q', p + 16, at), ('Q', p + 24, at),
                ('Q', p + 32, 16), ('Q', p + 40, 16), hide)
         else:
             print(f'{ld}: no .dynsym in a static PIE: not tested')
-            absent.extend(('PT_DYNAMIC missing, .dynsym hidden', 'empty PT_DYNAMIC, .dynsym hidden'))
         # the start code takes __ehdr_start for the load address, but at a fixed address Linux adds nothing
         fixed = TMP / 'static-pie-fixed'
         subprocess.run([CC, '-static-pie', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', fixed,
@@ -479,12 +479,15 @@ def static_pie():
         gap(f'x86_64 {ld} static PIE: at a fixed address', 'PT_DYNAMIC in a static program', Elf(fixed.read_bytes()).put(('H', 16, 2)), *args)
         h = e.symbol('__ehdr_start')
         if h:
+            good.add('__ehdr_start')
             go('__ehdr_start elsewhere', '__ehdr_start is not', ('Q', h + 8, 4096))
         else:
             print(f'{ld}: no __ehdr_start in a static PIE: not tested')
-            absent.append('__ehdr_start elsewhere')
-    if not good:
-        absent.append('static_pie')
+    # only what no linker here can make is left out
+    for what, *cases in ('program', 'static_pie'), ('__ehdr_start', '__ehdr_start elsewhere'), \
+            ('.dynsym', 'PT_DYNAMIC missing, .dynsym hidden', 'empty PT_DYNAMIC, .dynsym hidden'):
+        if what not in good:
+            absent.extend(cases)
 
 
 def start_table():
