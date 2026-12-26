@@ -31,6 +31,7 @@ def positionalInput? (args : List String) : Option String :=
     | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
+    | "--no-safe-loops" :: rest => go rest
     | tok :: rest =>
       if tok.startsWith "-" then go rest else some tok
   go args
@@ -332,7 +333,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-safe-loops]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -406,7 +407,7 @@ def runMain (args : List String) : IO UInt32 := do
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch "off" fromOlean? (strict := true)
-            (mutate := ← ingestMutantFromEnv)
+            (mutate := ← ingestMutantFromEnv) (safeLoops := !rest.contains "--no-safe-loops")
           let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod arch "off"
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
@@ -445,6 +446,7 @@ def runMain (args : List String) : IO UInt32 := do
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true)
             (mutate := ← ingestMutantFromEnv) (enableDataflow := enableDataflow)
+            (safeLoops := !rest.contains "--no-safe-loops")
       let (preLL?, cacheStats) ←
         if nativeMod.decls.isEmpty then
           pure (none, ({} : ArtifactCache.DeclCacheStats))

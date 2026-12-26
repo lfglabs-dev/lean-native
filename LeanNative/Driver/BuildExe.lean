@@ -308,11 +308,12 @@ private def hydrateImpureFromMono (monoEntries : Array (Lean.Compiler.LCNF.Decl 
     from persisted `monoExt` / `postponedCompileDeclsExt` without re-running `Lean.Elab.runFrontend`,
     and run `act` with `(pkgSymbolPrefix, modulePackage?, directImports)`. -/
 def withImportedOlean {α : Type} (modName : Lean.Name)
-    (act : String → Option Lean.PkgId → Array Lean.Import → Lean.CoreM α) : IO α := do
+    (act : String → Option Lean.PkgId → Array Lean.Import → Lean.CoreM α)
+    (firstDir? : Option System.FilePath := none) : IO α := do
   if modName == .anonymous then
     throw <| IO.userError "[lean-native] --from-olean requires a non-empty module name"
   let sysroot ← resolveLeanSysroot
-  let extra ← oleanSearchDirs
+  let extra := firstDir?.toList ++ (← oleanSearchDirs)
   Lean.initSearchPath sysroot extra
   unsafe Lean.enableInitializersExecution
   let opts : Lean.Options := {}
@@ -347,9 +348,44 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
     act pkgPfx pkg? modData.imports
   ).toIO ctx { env := env }
 
-/-- Elaborate `filePath` and execute `act` inside `CoreM`. -/
+/-- The module with safe, proved replacements for the library's loops. -/
+def safeLoopsModule : Lean.Name := `LeanNative.Transform.SafeLoops
+
+/-- The directory whose `.olean` files hold `safeLoopsModule`: the build that `lean-native` itself
+    comes from, or else a directory of `oleanSearchDirs`. `none` leaves the library's loops alone. -/
+def safeLoopsDir? : IO (Option System.FilePath) := do
+  let some rel := oleanRelPathOfModule safeLoopsModule | return none
+  let own ← try
+      let some build := (← IO.appPath).parent.bind (·.parent) | pure []
+      pure [build / "lib" / "lean"]
+    catch _ => pure []
+  for dir in own ++ (← oleanSearchDirs) do
+    if ← hasOleanMagic (dir / rel) then return some dir
+  return none
+
+/-- The stock C of `safeLoopsModule`, linked next to a program that imports it. -/
+def safeLoopsC (dir : System.FilePath) : IO String :=
+  withImportedOlean safeLoopsModule (firstDir? := some dir) fun _ pkg? directImports => do
+    return rewriteSelfInitInEmitC (← Lean.getEnv) safeLoopsModule pkg? directImports
+      (← Lean.Compiler.LCNF.emitC safeLoopsModule)
+
+/-- `src`'s header with one more import, `safeLoopsModule`. `none` for a file of the module system
+    (it may only import its own kind) and for one without `Init`. -/
+def safeLoopsSetup? (src filePath : String) (modName : Lean.Name) (dir : System.FilePath) :
+    IO (Option Lean.ModuleSetup) := do
+  let some rel := oleanRelPathOfModule safeLoopsModule | return none
+  let header ← try Lean.parseImports' src filePath catch _ => return none
+  if header.isModule || !header.imports.any (·.module == `Init) then return none
+  return some {
+    name := modName
+    imports? := some (header.imports.push { module := safeLoopsModule })
+    importArts := ({} : Lean.NameMap Lean.ImportArtifacts).insert safeLoopsModule
+      (.ofArrays #[#[dir / rel]]) }
+
+/-- Elaborate `filePath` and execute `act` inside `CoreM`. With `loops? := some dir` the file is
+    compiled with the replacements of `safeLoopsModule`; its text and line numbers stay as they are. -/
 def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `Main)
-    (act : Lean.CoreM α) : IO α := do
+    (act : Lean.CoreM α) (loops? : Option System.FilePath := none) : IO α := do
   let sysroot ← resolveLeanSysroot
   let extra ← oleanSearchDirs
   Lean.initSearchPath sysroot extra
@@ -357,7 +393,10 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
   unsafe Lean.enableInitializersExecution
   let src ← IO.FS.readFile filePath
   let opts : Lean.Options := {}
-  let some env ← Lean.Elab.runFrontend src opts filePath modName
+  let setup? ← match loops? with
+    | some dir => safeLoopsSetup? src filePath modName dir
+    | none => pure none
+  let some env ← Lean.Elab.runFrontend src opts filePath modName (setup? := setup?)
     | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
   let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
   Prod.fst <$> act.toIO ctx { env := env }
@@ -602,7 +641,7 @@ where
 def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (← reachedCode root).2.2
 
 /-- The candidates for which stock's code follows the definition: compiled again in a fresh environment
-    that imports the toolchain modules only, the definition gives the code stock C holds. A compiler pass,
+    that imports only the toolchain's modules and `safeLoopsModule` if the program has it, the definition gives the code stock C holds. A compiler pass,
     a constant folder or a `@[csimp]` theorem of the user's that changed that code is seen here, also when
     it is no longer registered, and so is an attribute that changes how `EmitC` prints it. A definition the recognizer refuses is not compiled again: it is kept as
     it is by `tryCheckedDataflow`, unless `also` holds for it. `add` puts it into the fresh environment. -/
@@ -613,7 +652,8 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
     (LeanNative.Dataflow.extractNormalized c.2 0).isSome || also c.1 c.2
   let cands := dataflowCandidates env pkgPfx
   if !cands.any recognized then return cands
-  let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
+  let toolchain ← env.header.moduleNames.filterM fun n =>
+    if n == safeLoopsModule then pure true else IR.isToolchainModule n
   unsafe Lean.enableInitializersExecution
   let fresh ← Lean.importModules (toolchain.map ({ module := · })) {} (loadExts := true) (level := .private)
   let mut follows := []
@@ -797,11 +837,14 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
     falling back to `withElaboratedFile` when a candidate `.olean` is absent, stale, or fails before
     validation starts (`withIngestInput`). Both routes run `ingestValidatedForMode`; `strict` makes
-    every rejection throw (the CLI default). -/
+    every rejection throw (the CLI default). `safeLoops` compiles a source file in hybrid mode with
+    `safeLoopsModule`; an `.olean` is compiled already, and the other two modes link or stand for
+    code without it. -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
-    (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false) :
-    IO (LNIR0.Module × BackendReceipt × String) :=
+    (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
+    (safeLoops : Bool := false) : IO (LNIR0.Module × BackendReceipt × String) := do
+  let loops? ← if safeLoops && mode == .hybrid then safeLoopsDir? else pure none
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
       let (rawMod, initFallbacks, directImportMods, cOut, cands) ←
@@ -824,6 +867,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands
         return (closedMod, recp, cOut)
+      (loops? := loops?)
 
 /-- The `ingest-check` CLI gate: ingest `filePath` (or `--from-olean <modName>`, choosing the input
     through `withIngestInput` exactly as `classifyAndEmitSource` does) and run
@@ -982,6 +1026,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let llOutPath := s!"{outBin}.lnir.ll"
     let mut linkInputs : Array String := #[]
     let mut stockHasMain := false
+    let mut loopsObjs : Array String := #[]
     if receipt.mode == .lnir then
       -- Zero-EmitC `--backend=lnir`: neither `stock.c` nor `stock.o` is emitted or compiled. The
       -- stock entry `_lean_main` lowered natively (see `classifyFromIngested`), so `driver_main.c`
@@ -1036,6 +1081,15 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       )
       stockHasMain := (effectiveStockC.splitOn "\nint main(").length > 1 || effectiveStockC.startsWith "int main("
       let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[stockCPath, "-o", stockObj])
+      -- The initializer of a program compiled with `safeLoopsModule` calls that module's.
+      if (stockC.splitOn "LeanNative_Transform_SafeLoops(uint8_t builtin)").length > 1 then
+        let some dir ← safeLoopsDir?
+          | throw <| IO.userError s!"[lean-native] {safeLoopsModule} not found next to the binary"
+        let loopsC := (workDir / "safe_loops.c").toString
+        let loopsObj := (workDir / "safe_loops.o").toString
+        IO.FS.writeFile loopsC (← safeLoopsC dir)
+        let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[loopsC, "-o", loopsObj])
+        loopsObjs := #[loopsObj]
       if !stockHasMain then
         let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
@@ -1108,6 +1162,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         if receipt.mode == .lnir then #[mainObj, lnirObj] ++ rtExtraLinkObjs
         else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockObj]
 
+    linkInputs := linkInputs ++ loopsObjs
     seeLinkInputs linkInputs
     let linkArgs : Array String :=
       #[optFlag] ++ ltoFlags ++ linkInputs ++
