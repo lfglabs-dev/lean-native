@@ -1,7 +1,9 @@
 """The search on programs that try to deceive it, and on some that it should read. After `lake build gate`:
 python3 test/gate.py .lake/build/bin/gate "$(lake env which lean)" "$(lake env lean --print-prefix)" [CASE...]
 """
-import subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
+
+PLANT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Plant.lean')
 
 F = 'def f (xs : Array UInt32) : Array UInt32 := xs.filter '
 
@@ -14,16 +16,22 @@ def refused(why):
     return f'refused: {why}'
 
 
-# The program, and the exact answer about its function `f`.
+EVIL = 'import Lean\nopen Lean Elab Tactic\ninitialize (do IO.println "an initializer of the program has run")\n'
+FALSE = """set_option debug.skipKernelTC true in
+theorem a : (3 : UInt32) = 5 := by
+  run_tac do (← getMainGoal).assign (mkConst ``True.intro)
+"""
+GOOD = 'def good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n' + F + 'good'
+
+# The program, and the exact answer about its function `f`; if there is more: the imports that the compiled module gets, in place of its own, with
+# TMP for its folder. There are modules `Evil` and `E»vil` in that folder: they have a false theorem and an initializer.
 CASES = {
     'plain': (F + '(fun x => x % 3 == 0)',
         accepted('emit_u32_ATErv3_0_v')),
     'false_axiom': ('axiom a : (3 : UInt32) = 5\ndef good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n' + F + 'good',
         refused('a is not a definition')),
-    'false_theorem': ('import Lean\nopen Lean Elab Tactic\nset_option debug.skipKernelTC true in\ntheorem a : (3 : UInt32) = 5 := by\n'
-                      '  run_tac do (← getMainGoal).assign (mkConst ``True.intro)\n'
-                      'def good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n' + F + 'good',
-        refused("(kernel) declaration type mismatch, 'a' has type\n  True\nbut it is expected to have type\n  3 = 5")),
+    'false_theorem': ('import Lean\nopen Lean Elab Tactic\n' + FALSE + GOOD,
+        refused("(kernel) declaration type mismatch, 'a' has type\n  True\nbut it is expected to have type\n  3 = 5"), 'Init'),
     'unsafe': ('unsafe ' + F + '(fun x => x % 3 == 0)',
         refused('f is unsafe or partial')),
     'spec_name': ('def Entry.emit (xs : Array UInt32) : Array UInt32 := xs\ndef f := Entry.emit',
@@ -92,7 +100,20 @@ CASES = {
     'unsafe_rec': ('unsafe def step._unsafe_rec (x : UInt32) : Bool := x % 5 == 0\ndef step (x : UInt32) : Bool := x % 3 == 0\n' + F + 'step',
         refused('step has code of its own, step._unsafe_rec: compiled code that is not the definition')),
     'compiler_pass': ('import Lean\nopen Lean.Compiler.LCNF\n@[cpass] meta def pass : PassInstaller := { phase := .base, install := pure }\n' + F + '(fun x => x % 3 == 0)',
-        refused('the module has entries for Lean.Compiler.LCNF.passManagerExt, which may change compiled code')),
+        refused('the module has entries for Lean.Compiler.LCNF.passManagerExt, which may change compiled code'), 'Init'),
+    # imports: a name with » is printed without quotes, and Lean makes a path from it as it is
+    'import_std': ('import Std.Data.HashMap\n' + F + '(fun x => x % 3 == 0)',
+        accepted('emit_u32_ATErv3_0_v')),
+    'import_lean': ('import Lean\n' + F + '(fun x => x % 3 == 0)',
+        refused('Lean is not a module of Init or Std')),
+    'import_program': ('import Evil\n' + GOOD,
+        refused('Evil is not a module of Init or Std')),
+    'import_path': ('import Evil\n' + GOOD,
+        refused('TMP/E»vil is not a module of Init or Std'), 'Init', 'TMP/E»vil'),
+    'import_absent': (F + '(fun x => x % 3 == 0)',
+        refused('Init.Evil is not a module of Init or Std'), 'Init', 'Init.Evil'),
+    'module_system': ('module\n@[expose] public section\n' + F + '(fun x => x % 3 == 0)',
+        refused('the program takes part in the module system')),
     # the kernel must not count to the constant
     'large_constant': ('def f (xs : Array UInt8) : UInt64 := xs.foldl (fun s x => if s ≥ x.toUInt64 * 8796093022208 && x > 51 then x.toUInt64 * 8796093022208 else s) 18446744073709551615',
         accepted('join_min_u8_u64_18446744073709551615_iL51_vmv8796093022208_18446744073709551615_')),
@@ -111,21 +132,34 @@ CASES = {
 
 def run(gate, lean, sysroot, case):
     """The answer of the search, or why there is none: a program that ends with an error has not refused anything."""
-    source, _ = case
+    source, _, *imports = case
     with tempfile.TemporaryDirectory() as tmp:
-        with open(f'{tmp}/Main.lean', 'w') as f:
-            f.write(source + '\n')
-        made = subprocess.run([lean, '-o', f'{tmp}/Main.olean', 'Main.lean'], cwd=tmp, capture_output=True, text=True)
-        if made.returncode:
-            return f'the source is wrong: {made.stdout}{made.stderr}'
-        out = subprocess.run([gate, sysroot, f'{tmp}/Main.olean', 'f'], capture_output=True, text=True)
-    if out.returncode or out.stderr:
-        return f'exit code {out.returncode}: {out.stdout}{out.stderr}'
-    return out.stdout.removesuffix('\n')
+        def do(*command):
+            return subprocess.run(command, cwd=tmp, env={**os.environ, 'LEAN_PATH': tmp}, capture_output=True, text=True)
+        steps = []
+        if 'Evil' in source:
+            steps = [('Evil', EVIL + FALSE)]
+        for name, text in steps + [('Main', source)]:
+            with open(f'{tmp}/{name}.lean', 'w') as f:
+                f.write(text + '\n')
+            made = do(lean, '-o', f'{tmp}/{name}.olean', f'{name}.lean')
+            if made.returncode:
+                return f'the source is wrong: {made.stdout}{made.stderr}'
+        if steps:
+            shutil.copy(f'{tmp}/Evil.olean', f'{tmp}/E»vil.olean')
+        if imports:
+            made = do(lean, '--run', PLANT, f'{tmp}/Main.olean', *[i.replace('TMP', tmp) for i in imports])
+            if made.returncode:
+                return f'the imports are not planted: {made.stdout}{made.stderr}'
+        out = do(gate, sysroot, f'{tmp}/Main.olean', 'f')
+        if out.returncode or out.stderr:
+            return f'exit code {out.returncode}: {out.stdout}{out.stderr}'
+        return out.stdout.removesuffix('\n').replace(tmp, 'TMP')
 
 
 def main():
     gate, lean, sysroot, *names = sys.argv[1:]
+    gate = os.path.abspath(gate)
     cases = {name: case for name, case in CASES.items() if not names or name in names}
     failed = 0
     for name, case in cases.items():

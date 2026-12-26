@@ -16,8 +16,8 @@ only keeps a minimum, a maximum, or the `xor`, `and` or `or` of words the third.
 and `quote`, which writes a term as an expression, must be right, and the search need not be.
 
 The definitions of the program are read from the file as data and given to the kernel again, on top of the toolchain's modules and
-`Rules.Join`. Nothing of the program is run here, and no theorem of the program is believed. The initializers that run are those of the
-toolchain's modules that the program imports.
+`Rules.Join`. Nothing of the program is run here, and no theorem of the program is believed. A program may import modules of `Init` and `Std`
+only (the base of `LeanNative/Driver/ReplaceGate.lean`), and only their initializers run.
 -/
 
 namespace Entry.Gate
@@ -876,20 +876,31 @@ def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (
   catch e => return .error (← e.toMessageData.toString)
   finally setEnv start
 
+/-- Whether `n` is a module of `Init` or `Std`, with its file in the folder `lib` of the toolchain. Each component is letters, digits and `_`: Lean
+makes a path from it as it is, and a component with `/` would lead anywhere. -/
+def inBase (lib : System.FilePath) (n : Name) : IO Bool := do
+  let parts := n.components.map fun | .str _ s => s | _ => ""
+  unless parts.all (fun s => !s.isEmpty && s.all fun c => c.isAlphanum || c == '_') && ["Init", "Std"].contains (parts.headD "") do return false
+  let file := (parts.foldl (· / ·) lib).addExtension "olean"
+  unless ← file.pathExists do return false
+  return (← IO.FS.realPath file).toString.startsWith ((← IO.FS.realPath lib).toString ++ "/")
+
 /-- Decides about functions of the module in the file `main`. `sysroot` is the toolchain, `terms` the folder with
 the compiled `Rules.Term`, `Rules.Total`, `Rules.Wide` and `Rules.Join`. -/
 unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : IO (List (Except String Accepted)) := do
   searchPathRef.set [sysroot / "lib" / "lean"]
   let (module, _) ← readModuleData main
+  -- before anything is loaded: an import runs initializers, and its theorems are believed. A module of Lean's module system may have parts of
+  -- its data in other files.
+  if module.isModule then return fs.map fun _ => .error "the program takes part in the module system"
+  for i in module.imports do
+    unless ← inBase (sysroot / "lib" / "lean") i.module do return fs.map fun _ => .error s!"{i.module} is not a module of Init or Std"
   let other ← match replaced module with
     | .ok other => pure other
     | .error why => return fs.map fun _ => .error why
   let program : NameMap ConstantInfo := module.constants.foldl (fun m c => m.insert c.name c) {}
   let arts : NameMap ImportArtifacts := [`Term, `Total, `Wide, `Join].foldl (init := {}) fun m n =>
     m.insert (`Rules ++ n) (.ofArrays #[#[(terms / n.toString).addExtension "olean"]])
-  for i in module.imports do
-    unless ← (sysroot / "lib" / "lean" / (System.mkFilePath (i.module.components.map toString))).addExtension "olean" |>.pathExists do
-      throw (.userError s!"{i.module} is not a module of the toolchain")
   enableInitializersExecution
   let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Rules.Join }) {}
   -- the limits of depth and time hold for each function: one that reaches them does not take the others with it
