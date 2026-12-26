@@ -32,7 +32,7 @@ theorem squareSource {src : Lean.Expr} {probe z : UInt64}
   simp only [extractNormalized, extractZeta?, recognizeZeta?, bind, Option.bind_eq_some_iff,
     Option.pure_def, Option.some.injEq] at h
   obtain ⟨k, ⟨norm, hz, hk⟩, f, hf, shape⟩ := h
-  refine ⟨norm, hz, fun n => ?_⟩
+  refine ⟨norm, zetaWithin_norm hz, fun n => ?_⟩
   have run := (recognize_sound noExtensions.sound hk (show ValRel (exprEnv n) n from fun _ => rfl)).trans
     (extract_sound hf (show ValRel (exprEnv n) n from fun _ => rfl))
   rw [specializeSquare hf shape n] at run
