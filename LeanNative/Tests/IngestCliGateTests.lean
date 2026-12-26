@@ -739,6 +739,35 @@ run_cmd do
   if valid overMax forgedOver || valid overMax forged || valid atMax forged || valid overMax dAtMax then
     throwError s!"over-arity closure application accepted: forgedOver={valid overMax forgedOver} forged={valid overMax forged} atMaxForged={valid atMax forged} atMaxIngest={valid overMax dAtMax}"
 
+  -- (d) callee side of the same limit: `lean_apply_*` passes one packed array to a `_boxed` wrapper with
+  -- more than 16 parameters, so ingest and validator refuse it. Its 16-parameter twin and an unboxed
+  -- 17-parameter function are lowered.
+  let wide (nm : Name) (n : Nat) : Compiler.LCNF.Decl .impure :=
+    { mkDecl "wide" ((List.range n).map (s!"p{·}")) (.return (fv "p0")) with name := nm }
+  for ok in [wide `wide._boxed maxApplyArity, wide `wide (maxApplyArity + 1)] do
+    let some d := ingest ok | throwError s!"ingest refused {ok.name} with {ok.params.size} parameters"
+    unless valid ok d do throwError s!"validator rejects {ok.name} with {ok.params.size} parameters"
+  let packed := wide `wide._boxed (maxApplyArity + 1)
+  if (ingest packed).isSome || (IngestValidate.normDecl packed "" 16384 []).isSome then
+    throwError "a _boxed wrapper with 17 parameters must be left to stock C"
+  -- The same limit at a call site: a direct call of a packed wrapper is refused by ingest and validator,
+  -- also below a join point; taking its address for a closure is not.
+  let table (packed : Bool) : List (Name × CalleeInfo) :=
+    [(`wide._boxed, { sym := "wide___boxed", keep := [true], params := [.obj], retTy := .obj, arity := 1,
+                      isExtern := false, packed })]
+  let use (v : Compiler.LCNF.LetValue .impure) : Compiler.LCNF.Code .impure := .let (letD "r" v) (.return (fv "r"))
+  let call := use (.fap `wide._boxed #[.fvar (fv "p0")])
+  let nested : Compiler.LCNF.Code .impure := .jp (.mk (fv "j") `j #[] (.const ``lcAny []) call) (.jmp (fv "j") #[])
+  let accepts (packed : Bool) (code : Compiler.LCNF.Code .impure) : Bool × Bool :=
+    let src := mkDecl "caller" ["p0"] code
+    ((lowerImpureDecl src (callees := table packed)).toOption.isSome,
+      (IngestValidate.normDecl src "" 16384 (table packed)).isSome)
+  for (what, code) in [("call", call), ("call below a join point", nested)] do
+    unless accepts false code == (true, true) do throwError s!"{what} of an ordinary callee refused"
+    unless accepts true code == (false, false) do throwError s!"{what} of a packed wrapper accepted"
+  unless accepts true (use (.pap `wide._boxed #[])) == (true, true) do
+    throwError "closure over a packed wrapper refused"
+
 -- 10. Foreign declarations under `--from-olean`: a target module `Tgt` imports a non-`Init`
 --     dependency `Dep`, and no declaration of either shares a prefix with either module name; `Dep`
 --     even puts `Omega.depShared` in the target's own `Omega` namespace. Lean 4.36's `impureExt` is a
