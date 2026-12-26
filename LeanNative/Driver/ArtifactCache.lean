@@ -7,6 +7,7 @@ import LeanNative.Backend.LLVMAst
 import LeanNative.Backend.RuntimeAbi
 import LeanNative.Backend.LLVMLower
 import LeanNative.Backend.ExtAttrs
+import LeanNative.Backend.PushFast
 import LeanNative.Backend.VeIRValidator
 import LeanNative.Backend.FastCheck
 import LeanNative.Driver.BackendMode
@@ -878,12 +879,13 @@ def assembleCachedModule? (m : LNIR0.Module) (arch : TargetArch) (ltoMode : Stri
     }
     return some (assembled, stats)
 
-/-- `assembleCachedModule?`, then `verifyModuleRoundtrip` and `ExtAttrs.verifyAnnotatedExtAttrs?`, as text. -/
+/-- `assembleCachedModule?` and `pushFast`, then `verifyModuleRoundtrip` and `ExtAttrs.verifyAnnotatedExtAttrs?`, as text.
+    For a module without a push this is the text of `ExtAttrs.emitModuleLLVMExtAttr?`. -/
 def emitCachedModuleLLVMExtAttr? (m : LNIR0.Module) (arch : TargetArch := TargetArch.hostDefault)
     (ltoMode : String := "off") (cacheDirOverride? : Option System.FilePath := none) :
     IO (Option (String × DeclCacheStats)) := do
   let some (assembled, stats) ← assembleCachedModule? m arch ltoMode cacheDirOverride? | return none
-  let some verified := verifyModuleRoundtrip assembled | return none
+  let some verified := verifyModuleRoundtrip (Backend.PushFast.pushFast assembled) | return none
   let some annotated := LeanNative.Backend.ExtAttrs.verifyAnnotatedExtAttrs? arch verified | return none
   return some (PP.ppModule annotated, stats)
 

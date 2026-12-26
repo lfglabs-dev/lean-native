@@ -1009,7 +1009,7 @@ def onlyCalled (f text : String) : Bool :=
 
 /-- The text for LLVM is the one just made of `closed`, not only one the cache holds, and takes no address of `f`. -/
 def textRefusal (f : String) (closed : LNIR0.Module) (arch : TargetArch) (text : String) : Option String :=
-  let fresh := (Backend.LLVMLower.assembleModule closed arch).bind (Backend.ExtAttrs.verifyAnnotatedExtAttrs? arch)
+  let fresh := ((Backend.LLVMLower.assembleModule closed arch).map Backend.PushFast.pushFast).bind (Backend.ExtAttrs.verifyAnnotatedExtAttrs? arch)
   if fresh.map Backend.LLVMAst.PP.ppModule != some text then some "llvm: the cache holds something else"
   else if !onlyCalled f text then some "llvm: the address is taken"
   else none
