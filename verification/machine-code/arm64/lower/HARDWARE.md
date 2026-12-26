@@ -37,6 +37,18 @@ Every log must end with `passed` and `exit 0`. The last argument, 5, multiplies 
 keep `~/hw/forms-*/parts`: it holds the cases, both answers and the report.
 Under qemu: `sh test/run.sh` with `QEMU=path`, and `python3 -I ../difftest/emitted.py path WORKDIR`.
 
+## Results on hardware
+Run by the native-benchmarks team on a DGX Spark on 25 December 2026, at commit `c8f75ec9` (branch `exp/mc-arm-1`), whose
+`Forms.lean` and `test/Snippets.lean` are the files of this directory
+([report with logs](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8079412624)):
+
+| Core | MIDR | Forms that agree | Cases | Differences |
+|---|---|---|---|---|
+| 19, Cortex-X925 | 0x410fd851 | 188 of 188 | 126471 | 0 |
+| 4, Cortex-A725 | 0x410fd871 | 188 of 188 | 126471 | 0 |
+
+The planted fault was found on both. The table was the same on both cores: `test/forms-spark.tsv`. No other ARM64 processor was tested.
+
 ## Not covered
 - Branch distances: up to 500 instructions, not the ends of the encodable range.
 - Other vector lengths than 128 bits: only `test/run.sh` under qemu runs the three SVE instructions with them.
