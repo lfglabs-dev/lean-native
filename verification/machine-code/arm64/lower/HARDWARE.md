@@ -41,6 +41,13 @@ On the DGX Spark core 19 is a Cortex-X925 and core 4 a Cortex-A725; both scripts
 
 Every log must end with `passed` and `exit 0`. The last argument, 5, multiplies the random states. If a form is `BLOCKED`, also
 keep `~/hw/forms-*/parts`: it holds the cases, both answers and the report.
+For a log that the manifest accepts (`../../MANIFEST.md`), run instead of `emitted.py`, one core after the other, on a clean commit:
+
+    ../fetch.sh && git rm -q evidence/*.txt && mkdir -p evidence
+    CORE=19 test/evidence.sh evidence/cortex-x925-seed1.txt 1 5
+    CORE=4 test/evidence.sh evidence/cortex-a725-seed1.txt 1 5
+    git status --short    # `test/forms-spark.tsv` changes only if the list of forms or the counts did
+
 Under qemu: `sh test/run.sh` with `QEMU=path`, and `python3 -I ../difftest/emitted.py path WORKDIR`.
 
 ## Results on hardware
@@ -61,6 +68,7 @@ makes the same snippets, byte for byte (seed 1 with factor 5, as on the Spark, a
 An earlier run, at `c8f75ec9` with 126471 cases on each core, had no difference either, but lacked 94 pairs of edge values for seven forms.
 
 ## Not covered
+- Every ARM64 processor but the Cortex-X925 and the Cortex-A725 of one DGX Spark.
 - Branch distances: up to about 500 instructions, not the ends of the encodable range.
 - Other vector lengths than 128 bits: only `test/run.sh` under qemu runs the three SVE instructions with them.
 - The table counts a snippet for every form in its code, also for the comparison before a conditional select.

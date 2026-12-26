@@ -22,7 +22,7 @@
   "complete_by": "X86Lower.emit_forms"
  },
  "evidence": {
-  "lower/evidence/epyc-zen5-seed1.txt": {"sha256": "40468625fb4b0b73829ac9142ddd647ddf9bff623c0f301bcb2b9bd42d05432b", "cpu": "AMD EPYC, signature 0xb40f40, in a virtual machine", "date": "2026-12-26T06:37Z", "system": "Linux 7.0.0-44-generic", "seed": 1, "cases_per_form": 512, "forms": 275, "cases": 140800, "differences": 0}
+  "lower/evidence/epyc-zen5-seed1.txt": {"sha256": "32161dc18c73212bf1de21f8ed461af4aaf9a95f6830307b177b3c8db72e5354", "cpu": "AMD EPYC, signature 0xb40f40, in a virtual machine", "date": "2026-12-26T07:43Z", "system": "Linux 7.0.0-44-generic", "seed": 1, "cases_per_form": 512, "forms": 275, "cases": 140800, "differences": 0}
  },
  "evidence_not_by_form": {
   "lower/HARDWARE.md": ["9b119b358977e19d80b55ba35b97c2eda69579af91c8917096ff0e47e793043f", "Runs without a log here: AMD EPYC 9575F, seed 1; AMD Ryzen 9 9950X3D, seeds 1 and 2; 512 cases for each of 275 forms, 0 differences"]

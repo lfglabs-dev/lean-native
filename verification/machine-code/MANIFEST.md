@@ -6,7 +6,7 @@ stays. The models are no entries of `TRUSTED.md` yet: no claim about the product
 | | x86-64 | arm64 |
 |---|---|---|
 | Upstream | anthropics/rattle `3237c149`, with `port.patch` | google-deepmind/code-verification `af5086ea`, unchanged |
-| Instruction forms | all in `X86Lower/Forms.lean`, each with a hardware run | no list on `main` |
+| Instruction forms | all in `X86Lower/Forms.lean`, each with a hardware run | 188, all in `ArmLower/Forms.lean`; two hardware runs, both at an earlier revision |
 | Status | complete | **incomplete**: cannot be an entry |
 
 The sizes are in [TRUSTED_SIZE.md](../continuity/TRUSTED_SIZE.md).
@@ -16,7 +16,7 @@ The sizes are in [TRUSTED_SIZE.md](../continuity/TRUSTED_SIZE.md).
   removed); every file of the model that our theorems import, and the other Lean files of the same libraries, with SHA-256 and
   lines; build files; each form with the hardware runs that cover it; each run with file, hash, CPU, date, seed and cases; what was not tested.
 - `manifest.py` checks them, `manifest.py --write` writes them. `test_manifest.py` plants the faults.
-- `x86-64/lower/evidence/`: the logs of the hardware runs, written by `x86-64/lower/test/evidence.sh`.
+- `x86-64/lower/evidence/`, `arm64/lower/evidence/`: the logs of the hardware runs, written by `test/evidence.sh` next to them.
 - `../continuity/report.py`: `MANIFESTS` has the digest of each manifest. No script writes it.
 - `../continuity/TRUSTED_SIZE.md`: the size of the trusted code, checked by `../continuity/trusted_size.py`.
 
@@ -43,13 +43,16 @@ It computes everything again and only then compares, so a manifest cannot vouch 
 - Other proofs of the lowering: nothing, unless they import another file of the model.
 
 ## ARM
-Without `ArmLower/Forms.lean` the manifest lists the instructions of `ArmLower/Encode.lean`. That is more than what is emitted, so its status
-is `incomplete`. With it, the forms are the rows of `lower/test/forms-spark.tsv`; `FormsTested.lean` compares them with `Forms.lean` in the
-Lean build, not here. Each log in `lower/evidence/` is one run of `difftest/emitted.py` on one kind of core. It names the hash of that table and of
-the files that decide the cases, and has the same lines at its top as an x86 log.
+The forms are the 188 rows of `arm64/lower/test/forms-spark.tsv`; `FormsTested.lean` compares them with `Forms.lean` in the
+Lean build, not here. Each log in `arm64/lower/evidence/` is one run of `difftest/emitted.py` on one kind of core. It names the hash of that
+table and of the files that decide the cases, and has the same lines at its top as an x86 log. `arm64/lower/test/evidence.sh` writes it.
 
 A log for another revision counts for no form. For x86 that is an error. For ARM the status says it, `incomplete: ... evidence for another
 revision: ...`, and `report.py` refuses the entry. This is `may_be_incomplete` in `manifest.py`; remove it with the first complete manifest.
+
+Both logs that are here ran at `11d35e7c`, and `ArmLower/Forms.lean` changed after it. The snippets and the table that the test makes from it are
+the same byte for byte (seed 1), so a new run would be expected to give the same. The check does not know that and does not guess: the
+manifest stays `incomplete` until `evidence.sh` ran at the present revision, which `arm64/lower/HARDWARE.md` describes.
 
 ## CI
 One step of `roadmap-conformance.yml`, for every pull request and every push to `main`: fetch both trees, check, plant the faults, check the size and
