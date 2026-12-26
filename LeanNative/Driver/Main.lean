@@ -2,6 +2,7 @@ import LeanNative
 import LeanNative.Driver.Telemetry
 import LeanNative.Driver.Par
 import LeanNative.Driver.KernelRoute
+import LeanNative.Driver.ImageRoute
 
 namespace LeanNative.Driver
 
@@ -29,7 +30,8 @@ def positionalInput? (args : List String) : Option String :=
     | "-o" :: _ :: rest | "--backend" :: _ :: rest | "--backend-receipt" :: _ :: rest
     | "--arch" :: _ :: rest | "--lto" :: _ :: rest | "--opt" :: _ :: rest | "--program" :: _ :: rest
     | "--module" :: _ :: rest | "--out-dir" :: _ :: rest | "--runs" :: _ :: rest
-    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest =>
+    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest
+    | "--x86-entry" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
     | tok :: rest =>
@@ -336,7 +338,8 @@ def optimizeValidated (srcPath : String) (outDir : System.FilePath) (runs : Nat)
     stays. Before that no output is touched. -/
 def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
     (compiled : Option (String × ArtifactCache.DeclCacheStats)) (kernel : Option KernelRoute.Outcome)
-    (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none) : IO Unit := do
+    (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none)
+    (image : Option (IO.Ref ImageRoute.Outcome) := none) : IO Unit := do
   let fromOlean? := parseFromOleanArg? rest
   let srcPath := (positionalInput? rest).getD ""
   let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
@@ -346,7 +349,10 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let recPath := findFlagVal rest "--backend-receipt" ""
   let arch := TargetArch.hostDefault
   let exe := match stage with | some (dir, _) => (dir / "exe").toString | none => outBin
-  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode (compiled.map (·.1))
+  let image? ← match image with
+    | some r => pure (← r.get).image?
+    | none => pure none
+  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode (compiled.map (·.1)) (image? := image?)
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag (rest.contains "--enable-dataflow")
   let installed : List (String × Lean.Json) ← match kernel with
@@ -358,7 +364,11 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
     IO.FS.rename exe outBin
   let _ ← ArtifactCache.emitStage4Receipt targetDigest (KernelRoute.policyDigest policy kernel) recp
     ((compiled.map (·.2)).getD {}) (findFlagVal rest "--receipt-out" "") (kernel := installed)
-  let json ← Par.sequentialJson recp.toJson outBin parRefused
+  -- the check of the linked program has added its fields
+  let withImage ← match image with
+    | some r => pure (ImageRoute.withField recp.toJson (← r.get))
+    | none => pure recp.toJson
+  let json ← Par.sequentialJson withImage outBin parRefused
   let json := match kernel with
     | some (.ok _) => KernelRoute.receiptField json installed
     | some (.error why) => KernelRoute.receiptField json (KernelRoute.ordinary why)
@@ -390,7 +400,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel] [--x86-entry <path>|off]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -495,8 +505,14 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
+      let imageRefusal := ImageRoute.buildRefusal arch fromOlean?.isSome
+      let image ← IO.mkRef (ImageRoute.ordinary (imageRefusal.getD "the source was not elaborated"))
+      let prepare : BuildExe.Prepare := if mode == .hybrid && imageRefusal.isNone then
+          ImageRoute.tryPrepare (findFlagVal rest ImageRoute.helperFlag "") image
+        else fun m fallbacks stockC => pure (m, fallbacks, stockC)
       let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
-        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out
+        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out prepare
+        (ImageRoute.withField · (ImageRoute.ordinary Par.flagName))
       if built then return 0
       let mutate ← ingestMutantFromEnv
       -- on success the replacement has written everything, and this process is done
@@ -507,8 +523,10 @@ def runMain (args : List String) : IO UInt32 := do
         | some (_, sequential) => sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
-            (enableDataflow := enableDataflow) (inspect := fun module fallbacks stockC => do
-              if tryKernel then
+            (enableDataflow := enableDataflow) (prepare := prepare) (inspect := fun module fallbacks stockC => do
+              -- a program gets images or a kernel, not both; an image goes first
+              if (← image.get).image?.isSome then why.set (some "image")
+              else if tryKernel then
                 let state ← get
                 match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC } with
                 | .ok code => IO.Process.exit code.toUInt8
@@ -520,7 +538,7 @@ def runMain (args : List String) : IO UInt32 := do
           | some r => pure (some r)
           | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
       finishBuild rest start nativeMod recp stockC compiled ((← why.get).map .error)
-        (parRefused.map (·.1))
+        (parRefused.map (·.1)) (image := if mode == .hybrid then some image else none)
       return 0
     | "optimize" :: rest =>
       let some srcPath := positionalInput? rest

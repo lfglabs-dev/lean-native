@@ -236,7 +236,7 @@ def sequentialCandidates (env : Lean.Environment) (kept : List (String × Lean.E
       (kept.any (·.1 == c.1) && ThreadRules.addedAlone env known c.2)
 
 def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (ltoMode optFlag outBin : String)
-    (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (pick : Pick := pickRecognised) :
+    (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (prepare : BuildExe.Prepare) (pick : Pick := pickRecognised) :
     IO (Except Refused Built) := do
   let (closed, recp, stockC, picked, startup, sequential) ← withElaboratedFile srcPath `Main do
     let cOut ← Lean.Compiler.LCNF.emitC `Main
@@ -251,9 +251,13 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
     -- the marked function is not offered to the sequential rewrite, which would replace the loop
     let cands := all.filter fun c => some c.1 != name?
     let (closed, recp) ← classifyFromIngested srcPath markedMod fallbacks mode arch ltoMode true cands (unmarked picked.toOption)
+    let ctx ← read
+    let state ← get
     let sequential : Sequential := do
-      let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch ltoMode true
-        (← sequentialCandidates env all)
+      let cands ← sequentialCandidates env all
+      let ((rawMod, fallbacks, cOut), _) ←
+        (prepare rawMod fallbacks cOut).toIO { ctx with initHeartbeats := ← IO.getNumHeartbeats } state
+      let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch ltoMode true cands
       return (closed, recp, cOut)
     return (closed, recp, cOut, picked, hasStartup env, sequential)
   let refuse (reason : String) : Except Refused Built := .error (reason, sequential)
@@ -303,14 +307,16 @@ def sequentialJson (json outBin : String) : Option String → IO String
   | some reason => withFields json outBin none (some reason)
   | none => pure json
 
-/-- The `build-exe` step for `--dataflow-workers`. `(true, _)`: the parallel build was published and reported.
-    `(false, refused?)`: build sequentially. -/
+/-- The `build-exe` step for `--dataflow-workers`. `(true, _)`: the parallel build was published and reported, with
+    `finish` applied to its receipt. `(false, refused?)`: build sequentially; this runs `prepare`. -/
 def tryBuild (args : List String) (srcPath : String) (mode : BackendMode) (arch : TargetArch)
     (ltoMode optFlag outBin recPath : String) (enableDataflow fromOlean : Bool) (start : Nat)
-    (targetDigest : IO String) (stage4Out : String) : IO (Bool × Option Refused) := do
+    (targetDigest : IO String) (stage4Out : String) (prepare : BuildExe.Prepare) (finish : String → String) :
+    IO (Bool × Option Refused) := do
   let some W ← IO.ofExcept (workersOf args mode enableDataflow fromOlean (← glibcHost)) | return (false, none)
-  match ← buildParallel srcPath mode arch ltoMode optFlag outBin W (← ingestMutantFromEnv) with
+  match ← buildParallel srcPath mode arch ltoMode optFlag outBin W (← ingestMutantFromEnv) prepare with
   | .ok (recp, stats, json) =>
+    let json := finish json
     let policy := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag enableDataflow
     let policyDigest := ArtifactCache.blake3Str (policy ++ cacheTag W)
     let _ ← ArtifactCache.emitStage4Receipt (← targetDigest) policyDigest recp stats stage4Out

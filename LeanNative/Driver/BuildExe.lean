@@ -794,13 +794,17 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
       throw <| IO.userError s!"[lean-native] prebuilt .olean for '{targetMod}' not found (and source '{effectiveSrcPath}' is absent)"
   onSource effectiveSrcPath
 
+/-- A change of the ingested module, its fallbacks and stock's C text, in the environment of the program. -/
+abbrev Prepare := LNIR0.Module → List (String × String) → String → CoreM (LNIR0.Module × List (String × String) × String)
+
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
     falling back to `withElaboratedFile` when a candidate `.olean` is absent, stale, or fails before
     validation starts (`withIngestInput`). Both routes run `ingestValidatedForMode`; `strict` makes
-    every rejection throw (the CLI default). `inspect` sees what the source route ingested. -/
+    every rejection throw (the CLI default). `prepare` runs on the source route only, then `inspect` sees the result. -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
+    (prepare : Prepare := fun m fallbacks stockC => pure (m, fallbacks, stockC))
     (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
@@ -821,8 +825,9 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         -- Zero-EmitC `--backend=lnir`: no `EmitC` stock C is generated at all (`stockC = ""`).
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
-        inspect rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
+        let (rawMod, initFallbacks, cOut) ← prepare rawMod initFallbacks cOut
+        inspect rawMod initFallbacks cOut
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands
         return (closedMod, recp, cOut)
@@ -974,12 +979,20 @@ def compileWithRuntime (clangBin optFlag ltoMode : String) (incFlags : Array Str
   | .prebuiltObject objPath => compile #[]; return #[objPath.toString]
   | .cSource rtSrc => fromSource rtSrc; return #[]
 
-/-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. -/
+/-- Machine code to link into the program: an object with the code, the lowered module with its callers, and the check of the linked
+    program, given that file, the object of the callers and stock's object. It throws if the program must not be used. -/
+structure Image where
+  object : ByteArray
+  callers : String
+  check : (file callers stock : String) → IO Unit
+
+/-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`.
+    With `image?` the program gets its name only after the check. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
     (preEmittedLLVM? : Option String := none)
-    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) :
+    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) (image? : Option Image := none) :
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
@@ -1104,11 +1117,28 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         if receipt.mode == .lnir then #[mainObj, lnirObj] ++ rtExtraLinkObjs
         else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockObj]
 
+    let mut linked := outBin
+    let mut linkFlags : Array String := #[]
+    let callersObj := (workDir / "callers.o").toString
+    if let some image := image? then
+      let (ll, imageObj) := (workDir / "callers.ll", workDir / "image.o")
+      IO.FS.writeFile ll image.callers
+      IO.FS.writeBinFile imageObj image.object
+      let rtObjs ← compileWithRuntime clangBin optFlag "off" cFlags workDir ll.toString callersObj  -- never bitcode: `check` reads it
+      linkInputs := linkInputs ++ #[callersObj, imageObj.toString] ++ rtObjs.filter (!linkInputs.contains ·)
+      -- no other segment may map the pages of the image
+      linkFlags := #["-Wl,-z,separate-loadable-segments"]
+      linked := outBin ++ ".unchecked"
+      if ← System.FilePath.pathExists outBin then IO.FS.removeFile outBin
+
     seeLinkInputs linkInputs
     let linkArgs : Array String :=
-      #[optFlag] ++ ltoFlags ++ linkInputs ++
-      #[s!"-L{libLeanDir}", s!"-Wl,-rpath,{libLeanDir}", "-lleanshared", "-lm", "-lpthread", "-ldl", "-o", outBin]
+      #[optFlag] ++ ltoFlags ++ linkFlags ++ linkInputs ++
+      #[s!"-L{libLeanDir}", s!"-Wl,-rpath,{libLeanDir}", "-lleanshared", "-lm", "-lpthread", "-ldl", "-o", linked]
     let _ ← runCheckedCmd clangBin linkArgs
+    if let some image := image? then
+      try image.check linked callersObj stockObj catch e => IO.FS.removeFile linked; throw e
+      IO.FS.rename linked outBin
     return (nativeMod, llOutPath, receipt)
   finally
     match ← IO.getEnv "LEAN_NATIVE_KEEP_WORK_DIR" with | some d => try IO.FS.rename workDir d catch _ => pure () | none => try IO.FS.removeDirAll workDir catch _ => pure ()
