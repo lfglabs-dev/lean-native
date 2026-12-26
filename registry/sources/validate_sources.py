@@ -49,7 +49,9 @@ def validate_reuse(s: dict, root: Path) -> list[str]:
     if not isinstance(derived, list) or not all(isinstance(f, str) for f in derived):
         return errs + [f"{sid}: derived_files must be a list of paths"]
     for f in derived:
-        if not (root / f).is_file():
+        if Path(f).is_absolute() or not (root / f).resolve().is_relative_to(root.resolve()):
+            errs.append(f"{sid}: derived file {f!r} is outside the repository")
+        elif not (root / f).is_file():
             errs.append(f"{sid}: derived file {f!r} does not exist")
         elif reviewed["copyright"] not in (root / f).read_text():
             errs.append(f"{sid}: derived file {f!r} lacks the copyright line")
@@ -129,6 +131,8 @@ def run_self_test() -> None:
         ("SRC-FTLC", {"derived_files": None}, "must be a list of paths"),
         ("SRC-FTLC", {"derived_files": ["registry/sources/README.md"]}, "lacks the copyright line"),
         ("SRC-FTLC", {"derived_files": ["LeanNative/NonExistent.lean"]}, "'LeanNative/NonExistent.lean' does not exist"),
+        ("SRC-FTLC", {"derived_files": [str(REPO_ROOT / ftlc["notice_file"])]}, "is outside the repository"),
+        ("SRC-FTLC", {"derived_files": ["../other.c"]}, "is outside the repository"),
         ("SRC-GCC-MATCHPD", {"derived_files": ["README.md"]}, "clean-room source must not have ['derived_files']"),
         # Another source with FTLC's licence data.
         ("SRC-GCC-MATCHPD", {"redistribution_policy": REUSE, "spdx_license": "MIT",
@@ -139,13 +143,23 @@ def run_self_test() -> None:
         assert any(e.startswith(f"{sid}: ") and reason in e for e in errs), (sid, change, errs)
     # A file that carries the copyright line is accepted.
     assert not errors("SRC-FTLC", {"derived_files": ["registry/sources/notices/SRC-FTLC.txt"]})
-    # The licence text itself is compared, not only the digest in the manifest.
+    # The licence text itself is compared, not only the digest in the manifest; links do not leave the repository.
     with tempfile.TemporaryDirectory() as tmp:
-        notice = Path(tmp) / ftlc["notice_file"]
+        root = Path(tmp) / "repo"
+        notice = root / ftlc["notice_file"]
         notice.parent.mkdir(parents=True)
-        notice.write_bytes((REPO_ROOT / ftlc["notice_file"]).read_bytes() + b"x")
-        assert validate_reuse(ftlc, Path(tmp)) == ["SRC-FTLC: notice file differs from the reviewed licence text"]
-    print(f"validate_sources self-test: PASS ({len(doc['sources'])} pinned sources + {len(mutants) + 4} negative mutants)")
+        text = (REPO_ROOT / ftlc["notice_file"]).read_bytes()
+        notice.write_bytes(text)
+        (Path(tmp) / "outside.c").write_bytes(text)
+        (root / "inside.c").write_bytes(text)
+        (root / "link.c").symlink_to(Path(tmp) / "outside.c")
+        assert validate_reuse({**ftlc, "derived_files": ["inside.c"]}, root) == []
+        assert validate_reuse({**ftlc, "derived_files": ["link.c"]}, root) == [
+            "SRC-FTLC: derived file 'link.c' is outside the repository"]
+        notice.write_bytes(text + b"x")
+        assert validate_reuse({**ftlc, "derived_files": []}, root) == [
+            "SRC-FTLC: notice file differs from the reviewed licence text"]
+    print(f"validate_sources self-test: PASS ({len(doc['sources'])} pinned sources + {len(mutants) + 5} negative mutants)")
 
 
 def main() -> int:
