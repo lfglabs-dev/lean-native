@@ -96,7 +96,7 @@ def interfaceVersion : String := "3"
 /-- Types of the operations that the plan's code uses. -/
 def opSigs (f : String) (p : Plan) : List (String × List LNIRType × LNIRType) :=
   ("thread_start:" ++ workerName f, [.obj, .obj], .scalar .i32) :: ("thread_join", [.obj], .scalar .i32) ::
-    match p with | .sum _ => [] | .fold _ => readOps
+    match p with | .sum .. => [] | .fold _ => readOps
 
 /-- `m` with these operations declared, as the code generator is given it. -/
 def withThreadOps (m : Module) (f : String) (p : Plan) : Module :=

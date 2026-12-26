@@ -359,7 +359,20 @@ def viaFor (n : UInt64) : UInt64 := Id.run do
 def horner (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc * 3 + i.toUInt64) 0
 def capped (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if acc < 100 then acc + i.toUInt64 else acc) 0
 def doubled (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + (acc + i.toUInt64)) 0
+def smallest (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if mix i.toUInt64 < acc then mix i.toUInt64 else acc) 0
+def both (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => (acc ||| i.toUInt64) ^^^ mix i.toUInt64) 0
 def swapped (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => i.toUInt64 - acc) 0
+-- other operations than `+`
+def viaXor (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if i.toUInt64 % 3 = 0 then acc else mix i.toUInt64 ^^^ acc) 0
+def viaOr (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc ||| (i.toUInt64 * 6)) 0
+def viaMax (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => max acc (mix i.toUInt64)) 0
+def record (n : UInt64) : UInt64 := Id.run do
+  let mut m := 0
+  for i in [0:n.toNat] do
+    let v := mix i.toUInt64
+    if v > m then m := v
+  return m
+def atLeast (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if acc ≥ mix i.toUInt64 then acc else mix i.toUInt64) 0
 -- other loops: a start value, an end before n, a `break`, a result that is not the sum
 def leaves (n : UInt64) : UInt64 := Id.run do
   let mut c := 0
@@ -475,14 +488,19 @@ def sharedFor (n : UInt64) : UInt64 := Id.run do
 def sumSeen (c : Lean.Name) : Lean.MetaM String := do
   let some (.defnInfo i) := (← Lean.getEnv).find? c | throwError "no definition"
   return match ← sumTerm? i.value with
-    | .ok (l, _) => if (markSum cand l).isSome && (markSum { cand with retTy := .scalar .i32 } l).isNone then "sum" else "refused"
+    | .ok (l, .sum _ o) =>
+      if (markSum cand l).isNone || (markSum { cand with retTy := .scalar .i32 } l).isSome then "refused"
+      else if o = .add then "sum" else ((reprStr o).splitOn ".").getLast!
+    | .ok _ => "fold"
     | .error .join => "join"
     | .error .shape => "shape"
 
 /-- info: ["sum", "sum", "sum", "sum", "sum"] -/
 #guard_msgs in #eval [``okSrc, ``cube, ``viaFold, ``divisors, ``viaFor].mapM sumSeen
-/-- info: ["sum", "join", "join", "join", "join"] -/
-#guard_msgs in #eval [``subSrc, ``horner, ``capped, ``doubled, ``swapped].mapM sumSeen
+/-- info: ["xor", "or", "max", "max", "max"] -/
+#guard_msgs in #eval [``viaXor, ``viaOr, ``viaMax, ``record, ``atLeast].mapM sumSeen
+/-- info: ["sum", "join", "join", "join", "join", "join", "join"] -/
+#guard_msgs in #eval [``subSrc, ``horner, ``capped, ``doubled, ``swapped, ``smallest, ``both].mapM sumSeen
 /-- info: ["shape", "shape", "shape", "shape", "shape"] -/
 #guard_msgs in #eval [``seed1, ``shorter, ``leaves, ``from1, ``plus1].mapM sumSeen
 /-- info: ["shape", "sum", "shape", "sum", "shape", "sum"] -/

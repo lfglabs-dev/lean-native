@@ -33,7 +33,8 @@ theorem names_of_check {m : Module} {ll : LLVMModule} {f : String} {p : Plan} {W
     exact Bool.noConfusion hr.2
 
 /-- For a sum: the value of the sequential loop itself. -/
-theorem outV_sum (e : Exp) (n : BitVec 64) : outV (.sum e) (UInt64.ofBitVec (seqVal (.sum e) n [])) = .bits .i64 (value e n) :=
+theorem outV_sum (e : Exp) (n : BitVec 64) {o : Red} :
+    outV (.sum e o) (UInt64.ofBitVec (seqVal (.sum e o) n [])) = .bits .i64 (value e n o) :=
   congrArg (LLVMVal.bits .i64) (BitVec.setWidth_eq _)
 
 /-- For a fold: the step of the source folded over the bytes, then its last expression. -/
@@ -44,13 +45,13 @@ theorem outV_fold {F : Fold} (hp : (Plan.fold F).ok = true) {d : ByteArray} (hs 
   congrArg (LLVMVal.bits _) ((BitVec.ofNat_toNat ..).symm.trans (congrArg (BitVec.ofNat _) (fold_value hp (Nat.lt_trans hs (by decide)))))
 
 /-- `threads_ok` without a premise about names, for a sum: a call returns the value of the sequential loop. -/
-theorem threads_ok_checked {m : Module} {ll : LLVMModule} {f : String} {e : Exp} {W minN : Nat}
-    (h : threadsOk m ll f (.sum e) W minN = true) {O : Oracle} (R : Runtime O)
+theorem threads_ok_checked {m : Module} {ll : LLVMModule} {f : String} {e : Exp} {o : Red} {W minN : Nat}
+    (h : threadsOk m ll f (.sum e o) W minN = true) {O : Oracle} (R : Runtime O)
     {gl : List (GlobalSym × BitVec 64)} {a : BitVec 64} (ha : gl.lookup (startName f) = some a)
     (T : Threads O R.Room rtNames ll gl (startName f) a)
     (n : BitVec 64) {μ : ByteMem} (hm : Heap μ) (hr : R.Room ((2 + T.cost) * W) μ) :
     ∃ μ', μ'.allocs = μ.allocs ∧ Keeps (fun _ => True) μ μ' ∧
-      Gives ll O gl w64 f [.bits .i64 n] μ (.bits .i64 (value e n)) μ' :=
+      Gives ll O gl w64 f [.bits .i64 n] μ (.bits .i64 (value e n o)) μ' :=
   outV_sum e n ▸ threads_ok h (names_of_check h) R ha T (.sum e n) hm hr
 
 /-- The same for a fold: called with the array object at `a'` that holds the bytes `d`, `f` returns the step of the

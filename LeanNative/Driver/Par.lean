@@ -67,7 +67,7 @@ def minItems (W : Nat) : Nat := if W ≤ 4 then 65536 else 1048576
 def minBytes (W : Nat) : Nat := if W ≤ 4 then 65536 else if W ≤ 8 then 131072 else 262144
 
 def minOf (p : ThreadRules.Plan) (W : Nat) : Nat :=
-  match p with | .sum _ => minItems W | .fold _ => minBytes W
+  match p with | .sum .. => minItems W | .fold _ => minBytes W
 
 /-- What a parallel build adds to its cache keys: declaration entries and the stage-4 receipt. -/
 def cacheTag (W : Nat) : String :=
