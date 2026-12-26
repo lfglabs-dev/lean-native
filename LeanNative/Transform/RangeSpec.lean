@@ -96,6 +96,12 @@ abbrev Step := (Code → Code) × Facts
 def finish (M : Nat) (d : VarId) (ty : LNIRType) (k : Code) : Code :=
   .call d ty "lean_native_rt_box" [M + d] k
 
+/-- `d ≤ a + h`, so `d` stays below everything that `a` keeps a distance of `h` from. -/
+def stepped (a : VarId) (h : Nat) (d : VarId) : Facts → Facts
+  | [] => []
+  | .le x y k :: Γ => if x = a ∧ y ≠ d ∧ h ≤ k then .le d y (k - h) :: stepped a h d Γ else stepped a h d Γ
+  | _ :: Γ => stepped a h d Γ
+
 /-- The word operation for `d := op a b` and what it says about `d`, if the exact result is below `2^63`. -/
 def arith (M : Nat) (Γ : Facts) (op : Arith) (d a b : VarId) (ty : LNIRType) : Option Step :=
   match rngOf Γ a, rngOf Γ b with
@@ -103,7 +109,8 @@ def arith (M : Nat) (Γ : Facts) (op : Arith) (d a b : VarId) (ty : LNIRType) : 
     let word (o : PrimOp) (fs : Facts) : Option Step := some (fun k => .letOp (M + d) i64 o [M + a, M + b] (finish M d ty k), fs)
     match op with
     | .add => if ha + hb < 2 ^ 63 then
-        word (.add .i64) [.rng d (la + lb) (ha + hb), .le a d lb, .le b d la] else none
+        word (.add .i64)
+        ([.rng d (la + lb) (ha + hb), .le a d lb, .le b d la] ++ (stepped a hb d Γ ++ stepped b ha d Γ)) else none
     | .mul => if ha * hb < 2 ^ 63 then word (.mul .i64) [.rng d (la * lb) (ha * hb)] else none
     | .div => word (.udiv .i64) [.rng d 0 ha]
     | .mod => word (.urem .i64) (if 0 < lb then [.rng d 0 (min ha (hb - 1)), .le d b 1] else [.rng d 0 ha])
@@ -112,7 +119,7 @@ def arith (M : Nat) (Γ : Facts) (op : Arith) (d a b : VarId) (ty : LNIRType) : 
       else some (fun k =>
         .letLit (2 * M) i64 (.word .i64 0) <| .letOp (2 * M + 1) (.scalar .i1) (.ult .i64) [M + a, M + b] <|
         .letOp (2 * M + 2) i64 (.sub .i64) [M + a, M + b] <|
-        .letOp (M + d) i64 (.select .i64) [2 * M + 1, 2 * M, 2 * M + 2] (finish M d ty k), [.rng d 0 ha])
+        .letOp (M + d) i64 (.select .i64) [2 * M + 1, 2 * M, 2 * M + 2] (finish M d ty k), [.rng d 0 ha, .le d a 0])
   | _, _ => none
 
 inductive Test where

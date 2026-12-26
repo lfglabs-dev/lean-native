@@ -315,6 +315,24 @@ theorem eval_choose {n m : Nat} (hn : n < 2 ^ 63) (hm : m < 2 ^ 63) :
   · refine ⟨_, eval_sub hn (by omega), ?_⟩
     simp only [Cmp.eval, hlt, decide_false, evalPrimOp, bit, beq64, Bool.and_self, ↓reduceIte, i64_clamp]; rfl
 
+theorem stepped_ok {n m r hi : Nat} (ea : at? e a = some n) (hm : m ≤ hi) (hr : r = n + m) (o' : VarEnv) :
+    ∀ {Γ : Facts}, All M e o Γ → All M (e.bind d (.imm r)) o' (stepped a hi d Γ)
+  | [], _ => all_nil
+  | f :: Γ, H => by
+    obtain ⟨hf, Ht⟩ := all_cons.mp H
+    have ih := stepped_ok ea hm hr o' Ht
+    cases f with
+    | le x y k =>
+      simp only [stepped]
+      split
+      · rename_i hc
+        obtain ⟨rfl, hy, hk⟩ := hc
+        obtain ⟨p, q, h1, h2, h3⟩ := hf
+        rw [ea] at h1; cases h1
+        exact all_cons.mpr ⟨⟨r, q, at?_new rfl, at?_old hy h2, by omega⟩, ih⟩
+      · exact ih
+    | _ => simpa only [stepped] using ih
+
 theorem arith_ok (S : Shims t) (i : Inv M Γ e o) (hd : d < M) {op : Arith} {c : Code → Code} {n m : Nat}
     (hr : arith M Γ op d a b ty = some (c, fs)) (had : a ≠ d) (hbd : b ≠ d) (hn : n < 2 ^ 63) (hm : m < 2 ^ 63)
     (haM : a < M) (hbM : b < M) (ea : at? e a = some n) (eb : at? e b = some m)
@@ -335,6 +353,7 @@ theorem arith_ok (S : Shims t) (i : Inv M Γ e o) (hd : d < M) {op : Arith} {c :
   · split at hr <;> cases hr
     have : n + m < 2 ^ 63 := by omega
     refine ⟨this, fun k => word_ok S i hd this oa ob (eval_add n m) fun o' => ?_⟩
+    refine all_append.mpr ⟨?_, all_append.mpr ⟨stepped_ok ea b2 rfl o' i.facts, stepped_ok eb a2 (Nat.add_comm ..) o' i.facts⟩⟩
     simp only [all_cons, all_nil, and_true]
     exact ⟨⟨_, ed _, by omega, by omega⟩, ⟨_, _, ea' _, ed _, by omega⟩, ⟨_, _, eb' _, ed _, by omega⟩⟩
   · split at hr
@@ -355,10 +374,10 @@ theorem arith_ok (S : Shims t) (i : Inv M Γ e o) (hd : d < M) {op : Arith} {c :
           ((((o.bind (2 * M) (evalLit (.word .i64 0))).bind (2 * M + 1) (bit .i1 (Cmp.eval .lt n m))).bind
             (2 * M + 2) (.word .i64 w)).lookup?) =
           some [bit .i1 (Cmp.eval .lt n m), .word .i64 0#64, .word .i64 w] := by
-        simp [skip, hit, lookup_bind, evalLit, i64_clamp]
-      refine emit_op hsel hs (finish_ok (fs := [.rng d 0 ha]) S (i.temp (by tmp) |>.temp (by tmp) |>.temp (by tmp) |>.shadow) hd this hit (fun o' => ?_) ?_)
+        simp [skip, hit, evalLit, i64_clamp]
+      refine emit_op hsel hs (finish_ok (fs := [.rng d 0 ha, .le d a 0]) S (i.temp (by tmp) |>.temp (by tmp) |>.temp (by tmp) |>.shadow) hd this hit (fun o' => ?_) ?_)
       · simp only [all_cons, all_nil, and_true]
-        exact ⟨_, ed _, Nat.zero_le _, by omega⟩
+        exact ⟨⟨_, ed _, Nat.zero_le _, by omega⟩, ⟨_, _, ed _, ea' _, by omega⟩⟩
       · intro o' j
         refine hk o' (j.weaken fun f hf => ?_)
         simp only [List.mem_append, List.mem_cons, mem_kill] at hf ⊢
@@ -487,7 +506,7 @@ theorem callRule_ok (S : Shims t) (i : Inv M Γ e o) {f : String} {args : List V
       obtain ⟨la, n, hn, l1, l2, ea⟩ := nat_get i.facts na
       rw [l1] at hu; cases hu
       refine emit_op (v := .word s (s.clamp (BitVec.ofNat 64 n))) (one l2) ?_ (hk _ _ (S.spec.ofNat f s (mem_lookup hs) n hn h _ hx) _ (i.same hd fun _ => all_nil))
-      simp only [evalPrimOp, word64, i64_clamp, beq64, Bool.true_and]
+      simp only [evalPrimOp, word64, beq64, Bool.true_and]
       rw [ite_eq_left (fits s)]
     · split at hr
       · rename_i s hs
@@ -655,7 +674,7 @@ theorem opRule_ok (i : Inv M Γ e o) {op : PrimOp} {args : List VarId} {vs : Lis
       simp only [evalPrimOp] at hv
       split at hv <;> cases hv
       refine emit_op (one l2) ?_ (hk _ (i.same hd fun _ => all_nil))
-      simp only [evalPrimOp, word64, i64_clamp, beq64, Bool.true_and]
+      simp only [evalPrimOp, word64, beq64, Bool.true_and]
       rw [ite_eq_left (fits s)]
     · exact same hr fun _ => all_nil
   · rename_i s a b
