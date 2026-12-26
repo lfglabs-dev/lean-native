@@ -211,32 +211,49 @@ def some8 {α β : Type} {n m : Nat} [Word α n] [Word β m] (sve : Bool) (o : F
     o ← o.addWord code whole xs (mixed op g i xs : β)
   return some (o, code.entry.size, if hasVectors sve p then 1 else 0)
 
+/-- The plan with this name; if it is a filter for which the choice leaves out the loop with SVE, the plan with that loop too. -/
+def bothPlans (name : String) : List Plan := match planOf? name with
+  | none => []
+  | some p => match Spec.read name with
+    | some (.emit c g) => match p.sve, emitPlan? c g true with
+      | none, some q => if q.sve.isSome then [p, q] else [p]
+      | _, _ => [p]
+    | _ => [p]
+
 def main (args : List String) : IO Unit := do
   let [path, seed, count, kind] := args | throw (.userError "cases FILE SEED COUNT (arrays | words | words-no-sve | wrong)")
   let arrays : G File := do
     let mut o : File := {}
     for (name, f) in users do
-      let some p := planOf? ("emit_u32_" ++ name) | IO.println s!"emit_u32_{name}: no plan"; continue
-      let c ← codeOf p
-      let before := o.cases
-      for n in (if name = "ATErv3_0_v" || name = "Tav1_" then sizes else sizes.filter (· < 10000)) ++ [2, 3, 4, 5, ← below 300, ← below 5000] do
-        let xs ← randWords n
-        for mode in [0, 1] do o := o.addSlots c mode xs (f xs)
-      for n in tooLarge do for mode in [0, 1] do o := o.refused c mode n
-      IO.println s!"{p.name}: {c.entry.size} bytes, {o.cases - before} cases"
+      let plans := bothPlans ("emit_u32_" ++ name)
+      if plans.isEmpty then IO.println s!"emit_u32_{name}: no plan"
+      for p in plans do
+        let c ← codeOf p
+        let before := o.cases
+        for n in (if name = "ATErv3_0_v" || name = "Tav1_" then sizes else sizes.filter (· < 10000)) ++ [2, 3, 4, 5, ← below 300, ← below 5000] do
+          let xs ← randWords n
+          for mode in [0, 1] do o := o.addSlots c mode xs (f xs)
+        for n in tooLarge do for mode in [0, 1] do o := o.refused c mode n
+        IO.println s!"{p.name}: {c.entry.size} bytes, {if p.sve.isSome then "SVE too, " else ""}{o.cases - before} cases"
     let mut none_ := 0
     let mut size := 0
+    let mut left := 0
+    let mut sve := 0
     let before := o.cases
     for i in [0:count.toNat!] do
       let c ← if i % 3 = 0 then pure (.bool true) else randTerm (← below 3) .cond
       let g ← if i % 3 = 1 then pure .x else randTerm (← below 4) .word
-      let some p := planOf? (emitName c g) | none_ := none_ + 1; continue
-      let code ← codeOf p
-      size := size + code.entry.size
-      for n in [0, 1, 2, 15, 16, 17, ← below 200] do
-        let xs ← randWords n
-        for mode in [0, 1] do o := o.addSlots code mode xs (emit c g xs)
-    IO.println s!"random terms: {count}, {none_} without a plan, {size} bytes of code, {o.cases - before} cases"
+      let plans := bothPlans (emitName c g)
+      if plans.isEmpty then none_ := none_ + 1
+      if plans.length = 2 then left := left + 1
+      if plans.any (·.sve.isSome) then sve := sve + 1
+      for p in plans do
+        let code ← codeOf p
+        size := size + code.entry.size
+        for n in [0, 1, 2, 15, 16, 17, ← below 200] do
+          let xs ← randWords n
+          for mode in [0, 1] do o := o.addSlots code mode xs (emit c g xs)
+    IO.println s!"random terms: {count}, {none_} without a plan, {sve} with SVE ({left} of them left out by the choice), {size} bytes of code, {o.cases - before} cases"
     return o
   let words (sve : Bool) : G File := do
     let mut o : File := {}
