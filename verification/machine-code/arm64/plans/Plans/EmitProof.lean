@@ -657,7 +657,7 @@ theorem slotCond_right (c : Term 32 .cond) {w : BitVec 64} (hw : w = tag (num w)
   rw [slotCond, Term.once_den, Term.upper_den, Term.onSlot_den (slot_tag hw), good_shift hw, Term.quick_den (small_num _), Term.simp_den, widen_cond (by decide) (by decide)]
 
 theorem slotWord_right (g : Term 32 .word) {w : BitVec 64} (hw : w = tag (num w)) : (slotWord g).den w = tag (g.den (num w)) := by
-  rw [slotWord, Term.once_den, Term.toSlot_den (slot_tag hw), good_shift hw, Term.quick_den (small_num _), Term.simp_den, widen_word (by decide) (by decide)]; rfl
+  rw [slotWord, Term.once_den, Term.upper_den, Term.toSlot_den (slot_tag hw), good_shift hw, Term.quick_den (small_num _), Term.simp_den, widen_word (by decide) (by decide)]; rfl
 
 theorem held_value (hh : Held cs s.vars) {w : BitVec 64} (h4 : s.vars.get (.i64, 4) = w) {k : Kind} (t : Term 64 k) :
     (t.held cs (v64 4)).eval s.vars = k.bv .i64 (t.den w) := by

@@ -86,14 +86,16 @@ theorem Term.held_eval {cs : List Nat} {env : Env} (h : Held cs env) (e : Exp .i
   | not a ha => simp only [Term.held, Term.exp, Exp.eval, ha]; rfl
 
 /-- A product of 32 bits compared with a constant: it is computed in the upper half of the word, so that nothing has to be cut off. -/
-def Term.upper : Term 64 .cond → Term 64 .cond
-  | .cmp op (.bin .and (.bin .mul a (.lit k)) (.lit m)) (.lit c) =>
+def Term.upper : {k : Kind} → Term 64 k → Term 64 k
+  | _, .cmp op (.bin .and (.bin .mul a (.lit k)) (.lit m)) (.lit c) =>
     if m = 2 ^ 32 - 1 ∧ c < 2 ^ 32 then .cmp op (.bin .mul a (.lit (k * 2 ^ 32 % 2 ^ 64))) (.lit (c * 2 ^ 32))
     else .cmp op (.bin .and (.bin .mul a (.lit k)) (.lit m)) (.lit c)
-  | .and a b => .and a.upper b.upper
-  | .or a b => .or a.upper b.upper
-  | .not a => .not a.upper
-  | t => t
+  | _, .and a b => .and a.upper b.upper
+  | _, .or a b => .or a.upper b.upper
+  | _, .not a => .not a.upper
+  | _, .ite c a b => .ite c.upper a.upper b.upper
+  | _, .bin op a b => .bin op a.upper b.upper
+  | _, t => t
 
 theorem upper_product (a : BitVec 64) (k : Nat) : (a * BitVec.ofNat 64 (k * 2 ^ 32 % 2 ^ 64)).toNat =
     (a * BitVec.ofNat 64 k &&& BitVec.ofNat 64 (2 ^ 32 - 1)).toNat * 2 ^ 32 := by
@@ -103,7 +105,7 @@ theorem upper_product (a : BitVec 64) (k : Nat) : (a * BitVec.ofNat 64 (k * 2 ^ 
   generalize a.toNat * k = y
   omega
 
-theorem Term.upper_den (x : BitVec 64) (t : Term 64 .cond) : t.upper.den x = t.den x := by
+theorem Term.upper_den (x : BitVec 64) {k : Kind} (t : Term 64 k) : t.upper.den x = t.den x := by
   fun_induction Term.upper t with
   | case1 op a k m c h =>
     obtain ⟨rfl, hc⟩ := h
@@ -116,10 +118,12 @@ theorem Term.upper_den (x : BitVec 64) (t : Term 64 .cond) : t.upper.den x = t.d
   | case2 => rfl
   | case3 a b ha hb | case4 a b ha hb => simp only [Term.den, ha, hb]
   | case5 a ha => simp only [Term.den, ha]
-  | case6 => rfl
+  | case6 c a b hc ha hb => simp only [Term.den, hc, ha, hb]
+  | case7 op a b ha hb => simp only [Term.den, ha, hb]
+  | case8 => rfl
 
 /-- A term for numbers of 32 bits, on the slot. -/
 def slotCond (c : Term 32 .cond) : Term 64 .cond := (c.widen 64 true).simp.quick.onSlot.upper.once
-def slotWord (g : Term 32 .word) : Term 64 .word := (g.widen 64 true).simp.quick.toSlot.once
+def slotWord (g : Term 32 .word) : Term 64 .word := (g.widen 64 true).simp.quick.toSlot.upper.once
 
 end Entry

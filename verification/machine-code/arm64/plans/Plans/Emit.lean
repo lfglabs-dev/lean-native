@@ -8,8 +8,9 @@ import Entry.Rule
 
 For every condition `c` and every body `g` in the language of `Term.lean`, programs that write the slots with `g x` for the elements `x` of
 the input for which `c` holds, in order. Input and buffer have 8 bytes for an element, `2 * x + 1`, and the buffer holds what is behind the
-header of the new array: size, capacity, slots. The filter has one version for one slot at a time and one for SVE; the map has one version
-with vectors for every CPU. The proofs are in `EmitProof.lean`, one for each loop, for all terms and all cuts.
+header of the new array: size, capacity, slots. A round of a loop treats several slots, and the slots that are left go one at a time. A filter
+has a version for every CPU, one word after the other, and one with the vectors of SVE; a map has one version, with vectors if its body has a
+vector form. The proofs are in `EmitProof.lean`, one for each loop, for all terms and all cuts.
 -/
 
 namespace Entry
@@ -95,7 +96,7 @@ def inRow (f : Nat → Stmt) : Nat → Stmt
   | 0 => .skip
   | n + 1 => .seq (inRow f n) (f n)
 
-/-! ## Blocks of two slots, one word after the other
+/-! ## Pairs of slots, one word after the other
 
 For every CPU, and for every term. -/
 

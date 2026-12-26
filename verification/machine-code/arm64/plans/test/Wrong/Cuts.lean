@@ -32,7 +32,7 @@ def ofCut (c : Term 32 .cond) (g : Term 32 .word) : CoreM Unit :=
   refused (emitName c g) (cuts c.simp g.simp) (·.others (c = .bool true)) fun k => emitPlan "f" c g (some k) none
 
 def ofShape (name : String) (n : Nat) {m : Nat} (op : Mix) (g : Term m .word) : CoreM Unit :=
-  refused name [shape op (gatherTerm n op g true)] Shape.others fun sh => mixPlan "f" n op g 0 (some sh)
+  refused name [shape op (gatherTerm n op g true)] Shape.others fun sh => mixPlan "f" n op g 0 (.inl sh)
 
 run_meta do
   let odd : Term 32 .cond := .cmp .eq (.bin .and .x (.lit 1)) (.lit 1)

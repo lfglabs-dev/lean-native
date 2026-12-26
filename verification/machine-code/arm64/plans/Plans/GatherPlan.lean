@@ -1,13 +1,13 @@
 import Plans.Keep
-import Plans.Rounds
+import Plans.WordRounds
 import Entry.FilterProof
 import Rules.Boxes
 
 /-!
 # The plan for every sum, minimum, maximum, and fold of bits over an array
 
-`mixPlan` takes a `Shape` that nobody has to trust: `Shape.fits` tests that the parts are the body again, on the slots. Without a shape the
-loop takes one element at a time.
+`mixPlan` takes a `Shape` that nobody has to trust: `Shape.fits` tests that the parts are the body again, on the slots. For a body that has no
+vector form it takes `Words`, all of which are right.
 -/
 
 namespace Entry
@@ -61,33 +61,30 @@ theorem Shape.fits_right {op : Mix} {sh : Shape} {t : Term 64 .word} {i : Nat} (
 
 /-! ## The plan and its rule -/
 
-/-- The kernel for the term `t` on the elements: with the blocks and rounds of a shape, or one element at a time. -/
-def gatherKernel (name : String) (op : Mix) (t : Term 64 .word) (i : Nat) : Option Shape → Option K
-  | some sh => if sh.fits op t i then (sh.round op).map fun a => gatherRounds name op sh a (t.flat (v64 4)) i else none
-  | none => some (gatherK name op (t.flat (v64 4)) i)
+/-- The kernel for the term `t` on the elements: with the vectors of a shape, or one word after the other. -/
+def gatherKernel (name : String) (op : Mix) (t : Term 64 .word) (i : Nat) : Shape ⊕ Words → Option K
+  | .inl sh => if sh.fits op t i then (sh.round op).map fun a => gatherRounds name op sh a (t.flat (v64 4)) i else none
+  | .inr w => some (wordsK name op w t i)
 
-theorem gatherKernel_run {name : String} {op : Mix} {i : Nat} {t : Term 64 .word} {sh : Option Shape} {k : K}
-    (h : gatherKernel name op t i sh = some k) :
+theorem gatherKernel_run {name : String} {op : Mix} {i : Nat} {t : Term 64 .word} {way : Shape ⊕ Words} {k : K}
+    (h : gatherKernel name op t i way = some k) :
     k.params = [.bytes] ∧ k.out = .word .i64 (v64 3) ∧ ∀ {b : ByteArray}, b.size < 2 ^ 64 → k.inBounds [.bytes b] = true ∧
       (Slots b → k.denote [.bytes b] = .word .i64 (gathered op t.den i b (b.size / 8))) := by
-  have he : ∀ env : Env, (t.flat (v64 4)).eval env = t.den (env.get (.i64, 4)) := fun env => Term.flat_eval env (v64 4) t
-  cases sh with
-  | none =>
-    cases h
-    exact ⟨rfl, rfl, fun hb => have r := gather_run (name := name) (op := op) (g := t.den) (i := i) he hb; ⟨r.1, fun _ => r.2⟩⟩
-  | some sh =>
+  cases way with
+  | inr w => cases h; exact ⟨rfl, rfl, words_run⟩
+  | inl sh =>
     have h : (if sh.fits op t i then (sh.round op).map fun a => gatherRounds name op sh a (t.flat (v64 4)) i else none) = some k := h
     split at h
     · rename_i f
       obtain ⟨a, ha, rfl⟩ := Option.map_eq_some_iff.1 h
-      exact ⟨rfl, rfl, rounds_run ha (Shape.fits_right f) he⟩
+      exact ⟨rfl, rfl, rounds_run ha (Shape.fits_right f) fun env => Term.flat_eval env (v64 4) t⟩
     · cases h
 
-def gatherPlan (name : String) (op : Mix) (t : Term 64 .word) (i : Nat) (sh : Option Shape) : Option Plan :=
-  (gatherKernel name op t i sh).map fun base => { name, guard := [], base }
+def gatherPlan (name : String) (op : Mix) (t : Term 64 .word) (i : Nat) (way : Shape ⊕ Words) : Option Plan :=
+  (gatherKernel name op t i way).map fun base => { name, guard := [], base }
 
 /-- **The code of every accepted plan does what its kernel says.** -/
-theorem gather_fits {name : String} {op : Mix} {i : Nat} {t : Term 64 .word} {sh : Option Shape} {p : Plan} (hp : gatherPlan name op t i sh = some p)
+theorem gather_fits {name : String} {op : Mix} {i : Nat} {t : Term 64 .word} {way : Shape ⊕ Words} {p : Plan} (hp : gatherPlan name op t i way = some p)
     {f k : ArmLower.Found} {bytes : List (BitVec 8)} (h : Keep.check p f k bytes = true) : Fits p.task bytes := by
   obtain ⟨K, hK, rfl⟩ := Option.map_eq_some_iff.1 hp
   have bounds : ∀ {xs}, Typed K.params xs → Guard.holds [] xs = true → K.inBounds xs = true := fun ty _ => by
@@ -100,11 +97,13 @@ theorem gather_fits {name : String} {op : Mix} {i : Nat} {t : Term 64 .word} {sh
 /-! ## On the elements of a Lean array -/
 
 /-- The body for elements of `n` bits and results of `m` bits. With vectors products have a mask if the upper bits do not matter: a lane has
-the lower half of a product only. -/
+the lower half of a product only. Without them quotients stay as they are, for `Term.quick`. -/
 def gatherTerm {m : Nat} (n : Nat) (op : Mix) (g : Term m .word) (vectors : Bool) : Term 64 .word :=
   let exact := op != .add
-  let t := foldTerm n (g.simp.widen 64 exact)
-  if vectors then t.noShl.adds.lowMul (exact || decide (32 < m)) else t
+  if vectors then (foldTerm n (g.simp.widen 64 exact)).noShl.adds.lowMul (exact || decide (32 < m)) else foldTerm n (g.widen 64 exact)
+
+/-- The body that `gatherTerm` starts from. -/
+def startTerm {m : Nat} (g : Term m .word) (vectors : Bool) : Term m .word := if vectors then g.simp else g
 
 /-- What a loop of a program starts from. -/
 def Mix.start (op : Mix) (m i : Nat) : Nat := if op = .add then i else i % 2 ^ m
@@ -119,7 +118,7 @@ section
 variable {α β : Type} {n m : Nat} [Word α n] [Word β m]
 
 theorem gatherTerm_low (hm : m ≤ 64) (g : Term m .word) (v : Bool) (x : BitVec 64) :
-    ((gatherTerm n .add g v).den x).setWidth m = ((foldTerm n (g.simp.widen 64 false)).den x).setWidth m := by
+    ((gatherTerm n .add g v).den x).setWidth m = ((foldTerm n ((startTerm g v).widen 64 false)).den x).setWidth m := by
   cases v with
   | false => rfl
   | true =>
@@ -128,6 +127,7 @@ theorem gatherTerm_low (hm : m ≤ 64) (g : Term m .word) (v : Bool) (x : BitVec
       rw [this]
       have l : _ = _ := Term.lowMul_den x true (foldTerm n (g.simp.widen 64 false)).noShl.adds
       rw [l, Term.adds_den, Term.noShl_den]
+      rfl
     · have : gatherTerm n .add g true = (foldTerm n (g.simp.widen 64 false)).noShl.adds.lowMul false := by simp [gatherTerm, h]
       rw [this]
       have l : BitVec.setWidth 32 _ = BitVec.setWidth 32 _ := Term.lowMul_den x false (foldTerm n (g.simp.widen 64 false)).noShl.adds
@@ -136,7 +136,7 @@ theorem gatherTerm_low (hm : m ≤ 64) (g : Term m .word) (v : Bool) (x : BitVec
       rwa [BitVec.setWidth_setWidth_of_le _ (by omega), BitVec.setWidth_setWidth_of_le _ (by omega)] at this
 
 theorem gatherTerm_exact (op : Join) (g : Term m .word) (v : Bool) :
-    (gatherTerm n (.join op) g v).den = (foldTerm n (g.simp.widen 64 true)).den := by
+    (gatherTerm n (.join op) g v).den = (foldTerm n ((startTerm g v).widen 64 true)).den := by
   funext x
   cases v with
   | false => rfl
@@ -147,6 +147,7 @@ theorem gatherTerm_exact (op : Join) (g : Term m .word) (v : Bool) :
     rw [this]
     have l : _ = _ := Term.lowMul_den x true (foldTerm n (g.simp.widen 64 true)).noShl.adds
     rw [l, Term.adds_den, Term.noShl_den]
+    rfl
 
 theorem gathered_low (hm : m ≤ 64) {f g : BitVec 64 → BitVec 64} (h : ∀ x, (f x).setWidth m = (g x).setWidth m) (i : Nat) (b : ByteArray)
     (k : Nat) : (gathered .add f i b k).setWidth m = (summed g b k + BitVec.ofNat 64 i).setWidth m := by
@@ -161,19 +162,22 @@ theorem gathered_low (hm : m ≤ 64) {f g : BitVec 64 → BitVec 64} (h : ∀ x,
 /-- **The low bits of the kernel's word are the result.** -/
 theorem gathered_mixed (op : Mix) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (g : Term m .word) (i : Nat) (v : Bool)
     (xs : Array α) : (gathered op (gatherTerm n op g v).den (op.start m i) (boxed xs) xs.size).setWidth m = Word.bits (mixed op g i xs : β) := by
+  have same : ∀ x, (startTerm g v).den x = g.den x := fun x => by cases v with
+    | false => rfl
+    | true => exact Term.simp_den ..
   cases op with
   | add =>
-    refine (gathered_low hm (gatherTerm_low hm g v) i _ _).trans ((summed_total (β := β) hn nm hm h0 g.simp i xs).trans ?_)
-    show Word.bits (total g.simp i xs : β) = Word.bits (total g i xs : β)
-    simp only [total, Term.simp_den]
+    refine (gathered_low hm (gatherTerm_low hm g v) i _ _).trans ((summed_total (β := β) hn nm hm h0 (startTerm g v) i xs).trans ?_)
+    show Word.bits (total (startTerm g v) i xs : β) = Word.bits (total g i xs : β)
+    simp only [total, same]
   | join op =>
     have e : gathered (.join op) (gatherTerm n (.join op) g v).den ((Mix.join op).start m i) (boxed xs) xs.size =
-        met op (foldTerm n (g.simp.widen 64 true)).den (i % 2 ^ m) (boxed xs) xs.size := by
+        met op (foldTerm n ((startTerm g v).widen 64 true)).den (i % 2 ^ m) (boxed xs) xs.size := by
       rw [gatherTerm_exact, show (Mix.join op).start m i = i % 2 ^ m from ite_eq_right nofun]; rfl
-    rw [e, met_joined (β := β) op hn nm hm h0 g.simp i xs]
+    rw [e, met_joined (β := β) op hn nm hm h0 (startTerm g v) i xs]
     refine ((again hm).trans (BitVec.setWidth_eq _)).trans ?_
-    show Word.bits (joined op g.simp i xs : β) = Word.bits (joined op g i xs : β)
-    simp only [joined, Term.simp_den]
+    show Word.bits (joined op (startTerm g v) i xs : β) = Word.bits (joined op g i xs : β)
+    simp only [joined, same]
 
 /-- The slots of a Lean array hold what `Slots` says. -/
 theorem slots_boxed (hn : n ≤ 32) (xs : Array α) : Slots (boxed xs) := fun j hj => by
@@ -184,7 +188,7 @@ theorem slots_boxed (hn : n ≤ 32) (xs : Array α) : Slots (boxed xs) := fun j 
 end
 
 /-- The plan for `total g i` or `joined op g i` with elements of `n` bits. -/
-def mixPlan {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) (sh : Option Shape) : Option Plan :=
-  gatherPlan name op (gatherTerm n op g sh.isSome) (op.start m i) sh
+def mixPlan {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) (way : Shape ⊕ Words) : Option Plan :=
+  gatherPlan name op (gatherTerm n op g way.isLeft) (op.start m i) way
 
 end Entry

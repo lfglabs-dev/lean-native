@@ -52,7 +52,7 @@ structure WordAnswer (r : β) (s : St) (ret : BitVec 64) (u : St) : Prop where
   savedD : ∀ r : BitVec 5, 8 ≤ r.toNat → r.toNat ≤ 15 →
     (u.vregs.regs r).setWidth 64 = (s.vregs.regs r).setWidth 64
 
-variable {name : String} {op : Mix} {g : Term m .word} {i : Nat} {sh : Option Shape} {cpu : Cpu} {xs : Array α} {s u : St} {p : Plan}
+variable {name : String} {op : Mix} {g : Term m .word} {i : Nat} {way : Shape ⊕ Words} {cpu : Cpu} {xs : Array α} {s u : St} {p : Plan}
 
 theorem word_reg (s : St) : (moved wordMoves s).regs.regs 0#5 = s.regs.regs 0#5 + BitVec.ofNat 64 24 ∧
     (moved wordMoves s).regs.regs 1#5 = s.regs.regs 1#5 ∧ (moved wordMoves s).regs.regs 2#5 = s.regs.regs 2#5 := by
@@ -60,14 +60,14 @@ theorem word_reg (s : St) : (moved wordMoves s).regs.regs 0#5 = s.regs.regs 0#5 
     simp [wordMoves, moved, x, CpuState.writeReg64, CpuState.readReg64, CpuState.advancePC, RegFile.write, RegFile.read]
 
 /-- A plan for a loop: its task, in the words of the program. -/
-theorem mixPlan_task (hp : mixPlan name n op g i sh = some p) : ∃ k : K, p.task = K.task k [] ∧ k.params = [.bytes] ∧
+theorem mixPlan_task (hp : mixPlan name n op g i way = some p) : ∃ k : K, p.task = K.task k [] ∧ k.params = [.bytes] ∧
     k.out = .word .i64 (Loops.v64 3) ∧ ∀ {b : ByteArray}, b.size < 2 ^ 64 → Slots b →
-      k.denote [.bytes b] = .word .i64 (gathered op (gatherTerm n op g sh.isSome).den (op.start m i) b (b.size / 8)) := by
+      k.denote [.bytes b] = .word .i64 (gathered op (gatherTerm n op g way.isLeft).den (op.start m i) b (b.size / 8)) := by
   obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 hp
   obtain ⟨h1, h2, h3⟩ := gatherKernel_run hk
   exact ⟨k, rfl, h1, h2, fun hb hs => (h3 hb).2 hs⟩
 
-theorem WordCall.called (hn : n ≤ 32) (hp : mixPlan name n op g i sh = some p) (h : WordCall cpu xs s) :
+theorem WordCall.called (hn : n ≤ 32) (hp : mixPlan name n op g i way = some p) (h : WordCall cpu xs s) :
     Called cpu p.task [.bytes (boxed xs)] (moved wordMoves s) := by
   obtain ⟨k, e, h1, h2, -⟩ := mixPlan_task hp
   have h64 : 8 * xs.size < 2 ^ 64 := h.size ▸ (s.regs.regs 1#5).isLt
@@ -92,7 +92,7 @@ theorem WordCall.called (hn : n ≤ 32) (hp : mixPlan name n op g i sh = some p)
       rw [e0, LeanNative.Loop.Mach.add_ofNat]
       exact h.readable i (size_boxed xs ▸ hi)
 
-theorem word_answer (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (hp : mixPlan name n op g i sh = some p) {ret : BitVec 64}
+theorem word_answer (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (hp : mixPlan name n op g i way = some p) {ret : BitVec 64}
     (h : WordCall cpu xs s) (hu : Returned p.task [.bytes (boxed xs)] (moved wordMoves s) ret u) :
     WordAnswer (mixed op g i xs : β) s ret u := by
   obtain ⟨k, e, h1, h2, h3⟩ := mixPlan_task hp
@@ -102,7 +102,7 @@ theorem word_answer (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) 
   have no : ∀ a, ¬ Buffer p.task [.bytes (boxed xs)] (moved wordMoves s) a := fun a ⟨j, hj, _⟩ => by
     rw [hsz] at hj; exact absurd hj (Nat.not_lt_zero j)
   obtain ⟨fm, -, fsp, fv, -⟩ := moved_facts wordMoves s
-  have hr : u.regs.regs 0#5 = gathered op (gatherTerm n op g sh.isSome).den (op.start m i) (boxed xs) xs.size := by
+  have hr : u.regs.regs 0#5 = gathered op (gatherTerm n op g way.isLeft).den (op.start m i) (boxed xs) xs.size := by
     have := hu.run yes
     rw [e] at this
     have this : Result _ _ _ (k.denote [.bytes (boxed xs)]) := this
@@ -116,7 +116,7 @@ theorem word_answer (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) 
 /-- **From the final file to the user's function**, for any sum, minimum, maximum and fold of bits with any body, as `emit_correct`: every
 execution from a call site returns to the caller with the number `prog xs`. -/
 theorem mixed_correct {prog : Array α → β} (e : ∀ xs, prog xs = mixed op g i xs) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m)
-    (hp : mixPlan name n op g i sh = some p) {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    (hp : mixPlan name n op g i way = some p) {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
     (hc : checkMoved wordMoves (Keep.check p f k) (Installed.bits code) = true)
     (hk : Image.check file fn code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {l : Image.Memory}
     (hl : Image.Loaded P file rep.view b l) (cpuProg : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites)

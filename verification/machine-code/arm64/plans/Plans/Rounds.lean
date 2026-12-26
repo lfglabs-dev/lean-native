@@ -298,11 +298,10 @@ theorem tail_ok {e : Exp .i64} (h0 : inp 0 = b) (hb : b.size < 2 ^ 64) {lo : Exp
       load64_ok (x := 2) (s := t.setVar (.i64, 1) (BitVec.ofNat 64 (k + j * 1))) h0
         (offset (k := k + j) ((get_setVar _ _ _).trans (by congr 1; omega))) (by omega) hb ht
 
-theorem end_eval {n : Nat} (hn : n < 2 ^ 64) (h : sh.e ≤ 3) (h0 : s.vars.get (.i64, 0) = BitVec.ofNat 64 n) :
-    (Exp.bin .shl (lshr (.bin .shl (v64 0) (c64 1)) (5 + sh.e)) (c64 (4 + sh.e))).eval s.vars =
-      BitVec.ofNat 64 (n % 2 ^ 63 / 2 ^ (4 + sh.e) * 2 ^ (4 + sh.e)) := by
-  generalize sh.e = k at h
-  match k, h with
+theorem end_eval {n e : Nat} (hn : n < 2 ^ 64) (h : e ≤ 3) (h0 : s.vars.get (.i64, 0) = BitVec.ofNat 64 n) :
+    (Exp.bin .shl (lshr (.bin .shl (v64 0) (c64 1)) (5 + e)) (c64 (4 + e))).eval s.vars =
+      BitVec.ofNat 64 (n % 2 ^ 63 / 2 ^ (4 + e) * 2 ^ (4 + e)) := by
+  match e, h with
   | 0, _ =>
     show (((show BitVec 64 from s.vars.get (.i64, 0)) <<< 1) >>> 5) <<< 4 = _
     rw [h0]

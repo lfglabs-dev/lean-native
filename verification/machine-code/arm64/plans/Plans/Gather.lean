@@ -3,12 +3,11 @@ import Entry.FilterProof
 import Rules.Boxes
 
 /-!
-# One loop for every sum, minimum, maximum, and fold of bits over an array
+# The operations of a fold over an array, and the loop for one element
 
-`mixPlan` has, for every operation of `Mix` and every body `g`, a kernel that joins `g` of all elements to `i`, two
-elements at a time if the body has a vector form. It reads the elements as Lean has them, each a word of 8 bytes that holds `2 * v + 1`.
-The proof is one for all operations and bodies: the operations may be done in any order. Every CPU has these vectors, so there is no
-version for SVE.
+A kernel of `mixPlan` joins `g` of all elements to `i`, for every operation of `Mix` and every body `g`. It reads the elements as Lean has
+them, each a word of 8 bytes that holds `2 * v + 1`. The operations may be done in any order. Every CPU has the vectors that a fold uses, so
+there is no version for SVE.
 -/
 
 namespace Entry
@@ -85,21 +84,14 @@ theorem vexp_eval (a b : Pair) (env : Env) : (op.vexp a b).eval env = Vector.zip
 
 end Mix
 
-/-! ## The kernels
+/-! ## The loop for one element
 
 64-bit variables: 0 size in bytes, 1 number of the element, 2 as Lean has it, 4 the element and then what the body makes of it, 3 the result
-so far, 10 end of the pairs, 5 and 6 the results of the two lanes. Vectors: 0 elements, 1 what the body makes of them, 2 the result so far,
-from `first` on the constants. -/
+so far. It does what the rounds of `Rounds.lean` and `WordRounds.lean` leave. -/
 
 def oneGather (op : Mix) (e : Exp .i64) : Stmt := block [
   .load .i64 2 (.inp 0) (.bin .shl (v64 1) (c64 3)),
   set 4 (lshr (v64 2) 1), set 4 e, set 3 (op.exp (v64 3) (v64 4))]
-
-def gatherK (name : String) (op : Mix) (e : Exp .i64) (i : Nat) : K where
-  name := name
-  params := [.bytes]
-  body := block [set 3 (c64 i), .for_ 1 (c64 0) (lshr (v64 0) 3) (c64 1) (oneGather op e)]
-  out := .word .i64 (v64 3)
 
 /-! ## What they compute -/
 
@@ -159,13 +151,6 @@ theorem gather_words (he : ∀ env : Env, e.eval env = g (env.get (.i64, 4))) (h
         ((get_setVar _ _ _).trans (by congr 1; omega))
   rw [show k + (b.size / 8 - k) = b.size / 8 by omega] at this
   exact ⟨this.ok, (get_setVar_ne _ _ (by decide)).trans this.v0, (get_setVar_ne _ _ (by decide)).trans this.v3⟩
-
-theorem gather_run {name : String} (he : ∀ env : Env, e.eval env = g (env.get (.i64, 4))) (hb : b.size < 2 ^ 64) :
-    (gatherK name op e i).inBounds [.bytes b] = true ∧
-      (gatherK name op e i).denote [.bytes b] = .word .i64 (gathered op g i b (b.size / 8)) := by
-  have := gather_words (op := op) (i := i) (inp := inputBuf [.bytes b]) (lo := c64 0) (k := 0) he rfl hb (Nat.zero_le _) rfl
-    (s := (set 3 (c64 i)).exec (inputBuf [.bytes b]) { vars := [⟨(.i64, 0), BitVec.ofNat 64 b.size⟩] }) ⟨rfl, rfl, rfl⟩
-  exact run_word rfl rfl ⟨this.ok, this.v3⟩
 
 /-! ## Two at a time -/
 

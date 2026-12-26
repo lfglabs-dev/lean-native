@@ -104,11 +104,12 @@ def shape (op : Mix) (t : Term 64 .word) : Shape :=
   let (steps, outer) := if op.twice && outer != .x then (steps ++ [outer], .x) else (steps, outer)
   { e := 3, steps, outer, late, cs := constants [] (steps ++ [outer]) }
 
-/-- The plan for `total g i` or `joined op g i` on elements of `n` bits, if the kernel compiles: with vectors, or else without. -/
+/-- The plan for `total g i` or `joined op g i` on elements of `n` bits, if the kernel compiles: with vectors, or else one word after the other. -/
 def mixPlan? {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) : Option Plan :=
-  let plan sh := compiles (mixPlan name n op g i sh)
+  let plan way := compiles (mixPlan name n op g i way)
   let sh := shape op (gatherTerm n op g true)
-  (most sh.cs sh.e fun e cs => plan (some { sh with e, cs })) <|> plan none
+  (most sh.cs sh.e fun e cs => plan (.inl { sh with e, cs })) <|>
+    most (constants [] [foldWord (gatherTerm n op g false)]) 3 fun e cs => plan (.inr { e, cs })
 
 def makers : Makers Plan where
   name := (·.name)
