@@ -507,6 +507,13 @@ TRUSTED_TEXT = '4dea6109b7a723eb119fada96637043d476fcddef4737b8fb9eb1d5a82749b30
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
 LAKEFILE_TEXT = '2403336a2dc2c0738bfaec5e01f6f27212965b6d96b22e149971cdb0bf269493'
+# SHA-256 of the manifest of each CPU model. A manifest names every file, form and hardware run of its model
+# (verification/machine-code/MANIFEST.md), and only such a manifest may be one entry for many files. Reviewers read
+# what changed in it, then the new value is written here by hand. No script updates it.
+MANIFESTS = {
+    'verification/machine-code/arm64/manifest.json': '6fe5688c4f295a72a6e25150bbf69212425a499805e9a1deb4209649bcdac5cd',
+    'verification/machine-code/x86-64/manifest.json': 'c80db9b91cb0d608e37833965471e39e0da428a241eeccce117b7eac958a1962',
+}
 
 BV_DECIDE_FORBIDDEN_FILES = (
     'LeanNative/Proofs/AxiomAudit.lean',
@@ -647,6 +654,48 @@ def check_trusted_files(text, sources):
     check_entry_sizes(text)
 
 
+def check_manifests():
+    """The manifests are the reviewed ones, and TRUSTED.md names a CPU model only by a complete one. That a manifest
+    is true is checked by verification/machine-code/manifest.py."""
+    folder = ROOT / 'verification/machine-code'
+    found = sorted(path.relative_to(ROOT).as_posix() for path in folder.glob('*/manifest.json'))
+    if found != sorted(MANIFESTS):
+        raise ValueError(f'TRUST_RATCHET: the manifests {found} are not the reviewed list {sorted(MANIFESTS)}')
+    for path, reviewed in MANIFESTS.items():
+        digest = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
+        if digest != reviewed:
+            raise ValueError(f'TRUST_RATCHET: {path} changed. Reviewers must read the change for added trust; '
+                             f'then set its value in MANIFESTS to {digest}')
+    for path in trusted_entries(trusted_document().partition('\n## Not trusted\n')[0]):
+        if not path.startswith('verification/machine-code/'):
+            continue
+        if path not in MANIFESTS:
+            raise ValueError(f'TRUST_RATCHET: {path} is part of a CPU model; the entry must name its manifest.json')
+        status = json.loads((ROOT / path).read_text(encoding='utf-8'))['status']
+        if status != 'complete':
+            raise ValueError(f'TRUST_RATCHET: {path} cannot be a trusted entry: {status}')
+
+
+# A file with an extension, as TRUSTED.md names it in its sentences.
+FILE_NAME_RE = re.compile(r'`([\w./-]+/[\w.-]+\.[a-z]+)`')
+
+
+def trusted_size(read=lambda path: (ROOT / path).read_bytes() if (ROOT / path).is_file() else None):
+    """Files and lines behind each trusted entry, however few the entries are. `read` gives the bytes of a file or None.
+    The manifest of a CPU model stands for all files of the model that our theorems import."""
+    def lines(path):
+        data = read(path)
+        if data is None:
+            raise ValueError(f'TRUSTED_SIZE: {path} is missing')
+        return data.count(b'\n') + (not data.endswith(b'\n') and data != b'')
+    models = {path: json.loads(data)['size'] for path in MANIFESTS if (data := read(path)) is not None}
+    text = read('TRUSTED.md').decode('utf-8').partition('\n## Not trusted\n')[0]
+    entries = trusted_entries(text)
+    product = {path: models.pop(path) if path in models else {'files': 1, 'lines': lines(path)} for path in entries}
+    named = sorted({path for path in FILE_NAME_RE.findall(text) if path not in entries and read(path) is not None})
+    return {'product': product, 'experimental': models, 'named_without_entry': {path: lines(path) for path in named}}
+
+
 def lean_sources():
     """Every Lean file that git tracks, in any folder, whatever library or package it belongs to. Like
     `trusted_document`, this keeps carriage returns, so the digest of lakefile.lean covers them."""
@@ -665,6 +714,7 @@ def validate(data):
         if ratchet[metric] > TRUST_RATCHET[limit_key]:
             raise ValueError(f"{metric} count {ratchet[metric]} exceeds TRUST_RATCHET ({TRUST_RATCHET[limit_key]})")
     check_trusted_files(trusted_document(), lean_sources())
+    check_manifests()
     open_gaps = max(ratchet['open_gaps'], len(data['proof_gap_ledger']))
     if open_gaps > TRUST_RATCHET['max_open_gaps']:
         raise ValueError(f"open gap count {open_gaps} exceeds TRUST_RATCHET ({TRUST_RATCHET['max_open_gaps']})")
@@ -853,6 +903,7 @@ def report(artifact_receipt: dict | None = None):
         semantics=[locate(files, 'Semantics/OmniEval', 'OmniEval', 'inductive'),
                    locate(files, 'IR/LNIR0', 'Code', 'inductive')],
         trusted_contract=files['TRUSTED.md'],
+        trusted_size=trusted_size(),
         input=dict(path=SIP, blob=files[SIP],
                    root='sipRoundV1', helper='rotl64Sip', target='x86_64-unknown-linux-gnu',
                    mode='hybrid', opt='-O3', lto='off',
