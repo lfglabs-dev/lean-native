@@ -60,14 +60,14 @@ def sumFast : List Byte :=
     0x4d, 0x8b, 0x04, 0xfb, 0x4d, 0x01, 0xc2, 0x48, 0x83, 0xc7, 0x01, 0x48, 0x39, 0xf7, 0x72, 0xf0,
     0x4c, 0x89, 0xd7, 0x48, 0x89, 0xf8, 0x66, 0x48, 0x0f, 0x7e, 0xc3, 0xc3]
 
-theorem sumFast_code : compile (widen 2 15 sumK) = some sumFast := by decide +kernel
+theorem sumFast_code : compile (widen 2 15 sumK) (fills sumK) = some sumFast := by decide +kernel
 
-theorem sumFast_features : features (widen 2 15 sumK) = [.sse2, .avx512f] := by decide +kernel
+theorem sumFast_features : features (widen 2 15 sumK) (fills sumK) = [.sse2, .avx512f] := by decide +kernel
 
 theorem sumFast_correct (hb : sumK.inBounds xs = true)
     (hs : Before sumK [.sse2, .avx512f] xs sumFast cfg fp v base ret a m) :
     Vec.Reaches cfg fp v (After sumK xs v ret a m) a m :=
-  widen_correct sumFast_code hb (sumFast_features ▸ hs)
+  widen_correct sumFast_code id hb (sumFast_features ▸ hs)
 
 def divisorFast : List Byte :=
   [
@@ -201,13 +201,13 @@ def divisorFast : List Byte :=
     0x0f, 0xaf, 0xfe, 0x48, 0x89, 0xf8, 0x66, 0x49, 0x0f, 0x7e, 0xc4, 0x66, 0x48, 0x0f, 0x7e, 0xcb,
     0x66, 0x49, 0x0f, 0x7e, 0xd5, 0x66, 0x48, 0x0f, 0x7e, 0xdd, 0xc3]
 
-theorem divisorFast_code : compile (widen 1 15 divisorK) = some divisorFast := by decide +kernel
+theorem divisorFast_code : compile (widen 1 15 divisorK) (fills divisorK) = some divisorFast := by decide +kernel
 
-theorem divisorFast_features : features (widen 1 15 divisorK) = [.sse2, .cmov, .avx512f, .avx512dq] := by decide +kernel
+theorem divisorFast_features : features (widen 1 15 divisorK) (fills divisorK) = [.sse2, .cmov, .avx512f, .avx512dq] := by decide +kernel
 
 theorem divisorFast_correct (hb : divisorK.inBounds xs = true)
     (hs : Before divisorK [.sse2, .cmov, .avx512f, .avx512dq] xs divisorFast cfg fp v base ret a m) :
     Vec.Reaches cfg fp v (After divisorK xs v ret a m) a m :=
-  widen_correct divisorFast_code hb (divisorFast_features ▸ hs)
+  widen_correct divisorFast_code id hb (divisorFast_features ▸ hs)
 
 end X86Lower

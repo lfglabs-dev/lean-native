@@ -135,35 +135,44 @@ def lengthOf (s : Stmt) : Option Length :=
     | none, none => 0
   if bits = 128 then some .v128 else if bits = 256 then some .v256 else if bits = 512 then some .v512 else none
 
-def search (k : K) : Found :=
+/-- `keep`: the caller's buffer is not cleared. That is right for programs that `fills` accepts. -/
+def search (k : K) (keep : Bool := fills k) : Found :=
   let len := lengthOf k.body
   let W := width len
-  let zero := ((live (virtual W [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
-  let c := virtual W zero k
+  let zero := ((live (virtual W [] k keep) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
+  let c := virtual W zero k keep
   let h := (live c [(false, .res)]).1
   let g := (graph c h [(false, .res)] {}).1
   let rest := g.nodes.filter fun r => (fixed r).isNone
   let place := g.nodes.filterMap fun r => (fixed r).map (r, ·)
   let place := if .res ∈ g.nodes then place else (.res, 0) :: place
-  ⟨len, zero, colour g (order rest.length (rest.map fun r => (r, neighbours g.edges r |>.filter (· ∈ rest))) []) place, h⟩
+  ⟨len, zero, colour g (order rest.length (rest.map fun r => (r, neighbours g.edges r |>.filter (· ∈ rest))) []) place, h, keep⟩
 
 /-- The bytes for the choices `f`; empty if there are none. -/
 def assemble (k : K) (f : Found) : List Byte := (items k f).flatMap (·.bytes)
 
-def compile (k : K) : Option (List Byte) :=
-  let f := search k
+def compile (k : K) (keep : Bool := fills k) : Option (List Byte) :=
+  let f := search k keep
   let bytes := assemble k f
   if check k f bytes then some bytes else none
 
 /-- The CPU features that the compiled code needs. -/
-def features (k : K) : List Feature := needs k (search k)
+def features (k : K) (keep : Bool := fills k) : List Feature := needs k (search k keep)
 
-theorem compile_check {k : K} {bytes : List Byte} (h : compile k = some bytes) :
-    check k (search k) bytes = true := by
+theorem compile_check {k : K} {keep : Bool} {bytes : List Byte} (h : compile k keep = some bytes) :
+    check k (search k keep) bytes = true := by
   simp only [compile] at h
   split at h
   · cases h; assumption
   · cases h
+
+/-- `compile_correct` for any reason why the start contents of the caller's buffer have no influence. -/
+theorem compile_correct' {k : K} {keep : Bool} {bytes : List Byte} (h : compile k keep = some bytes)
+    {xs : List Arg} (hb : k.inBounds xs = true) (full : keep = true → AnyStart k xs)
+    {cfg : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64}
+    {a : Vec.Registers} {m : Contents} (hs : Before k (features k keep) xs bytes cfg fp v base ret a m) :
+    Vec.Reaches cfg fp v (After k xs v ret a m) a m :=
+  check_correct (compile_check h) hb full hs
 
 /-- **Correctness of the compiler.** Every run from a call of compiled bytes, with arguments `xs` in the
 contract of `k`, returns to the caller with `K.denote k xs`. -/
@@ -171,7 +180,7 @@ theorem compile_correct {k : K} {bytes : List Byte} (h : compile k = some bytes)
     {xs : List Arg} (hb : k.inBounds xs = true) {cfg : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64}
     {a : Vec.Registers} {m : Contents} (hs : Before k (features k) xs bytes cfg fp v base ret a m) :
     Vec.Reaches cfg fp v (After k xs v ret a m) a m :=
-  check_correct (compile_check h) hb hs
+  compile_correct' h hb (fills_sound · hb) hs
 
 /-- The same for whole machines: if the caller ends well after every correct return, then every fair run of the
 closed machine from the call ends, and well. Store buffers, torn accesses, paging, faults, interrupts and

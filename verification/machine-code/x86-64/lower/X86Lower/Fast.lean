@@ -15,7 +15,31 @@ open X86 X86.User X86.Insn Kernels LeanNative.Loop.Mach LeanNative.Backend.Targe
 open LeanNative.Loop hiding St
 
 variable {k : K} {l n : Nat} {xs : List Arg} {bytes : List Byte} {fs : List Feature} {cfg : UserConfig} {fp : Footprint}
-  {v : View} {base : Nat} {ret : U64} {a b : Vec.Registers} {m m' : Contents}
+  {keep : Bool} {v : View} {base : Nat} {ret : U64} {a b : Vec.Registers} {m m' : Contents}
+
+/-- What `fills` finds in the program as written holds for a program that does the same step by step. -/
+theorem fills_of_sim {k' : K} (h : fills k = true) (hb : k.inBounds xs = true) (st : k'.start xs = k.start xs)
+    (sim : Wide.SimOk (inputBuf xs) k.body k'.body) : AnyStart k' xs := by
+  intro B hB
+  rw [st] at hB ⊢
+  obtain ⟨o, e⟩ := fills_sound h hb B hB
+  have r := sim _ _ (.refl _) o
+  have r' := sim _ _ (.refl (k.start xs)) hb
+  refine ⟨r.ok o, ?_⟩
+  rw [← r.bufs, e]
+  simp only [K.run, st, r'.bufs]
+
+theorem fills_widen (h : fills k = true) (hb : k.inBounds xs = true) : AnyStart (widen l n k) xs := by
+  unfold X86Lower.widen
+  split
+  · exact fills_of_sim h hb rfl (Wide.stmt_sim l n k.body ‹_›).toOk
+  · exact fills_sound h hb
+
+theorem fills_widenStore (h : fills k = true) (hb : k.inBounds xs = true) : AnyStart (widenStore l n k) xs := by
+  unfold X86Lower.widenStore
+  split
+  · exact fills_of_sim h hb rfl (Wide.stmtS_sim l n k.body ‹_›)
+  · exact fills_sound h hb
 
 /-- A call for `k` is one for `widen l n k`. -/
 theorem Before.widen (h : Before k fs xs bytes cfg fp v base ret a m) :
@@ -36,53 +60,58 @@ theorem After.of_widen (h : After (widen l n k) xs v ret a m b m') : After k xs 
   · exact fun h _ => h
 
 /-- **Correctness with vectors for loops**, for any choice of `l` and `n`. -/
-theorem widen_correct (h : compile (widen l n k) = some bytes) (hb : k.inBounds xs = true)
-    (hs : Before k (features (widen l n k)) xs bytes cfg fp v base ret a m) :
+theorem widen_correct (h : compile (widen l n k) keep = some bytes) (full : keep = true → fills k = true)
+    (hb : k.inBounds xs = true) (hs : Before k (features (widen l n k) keep) xs bytes cfg fp v base ret a m) :
     Vec.Reaches cfg fp v (After k xs v ret a m) a m :=
-  (compile_correct h (widen_inBounds l n k xs hb) hs.widen).trans fun _ _ q => .done q.of_widen
+  (compile_correct' h (widen_inBounds l n k xs hb) (fun e => fills_widen (full e) hb) hs.widen).trans fun _ _ q => .done q.of_widen
 
 /-- **Correctness with vectors for loops, those that store too**, for any choice of `l` and `n`. -/
-theorem widenStore_correct (h : compile (widenStore l n k) = some bytes) (hb : k.inBounds xs = true)
-    (hs : Before k (features (widenStore l n k)) xs bytes cfg fp v base ret a m) :
+theorem widenStore_correct (h : compile (widenStore l n k) keep = some bytes) (full : keep = true → fills k = true)
+    (hb : k.inBounds xs = true) (hs : Before k (features (widenStore l n k) keep) xs bytes cfg fp v base ret a m) :
     Vec.Reaches cfg fp v (After k xs v ret a m) a m := by
   have o := widenStore_inBounds l n k xs hb
   have e := widenStore_denote l n k xs hb
-  revert h hs o e
-  unfold X86Lower.widenStore
-  split
-  · intro h hs o e
-    refine (compile_correct h o ⟨hs.text, hs.textLow, hs.rip, hs.args, hs.buffer, hs.once, hs.textClear, hs.slot, hs.slotClear,
+  have w : keep = true → AnyStart (widenStore l n k) xs := fun e => fills_widenStore (full e) hb
+  by_cases c : Wide.scalar k.body = true
+  · have q : X86Lower.widenStore l n k = { k with body := Wide.stmtS l n k.body } := ite_eq_left c
+    rw [q] at h hs o e w
+    refine (compile_correct' h o w ⟨hs.text, hs.textLow, hs.rip, hs.args, hs.buffer, hs.once, hs.textClear, hs.slot, hs.slotClear,
       hs.slotLow, hs.slotAligned, hs.retLow, hs.cpu, hs.os⟩).trans fun _ _ q => .done ?_
     exact ⟨q.rip, q.rsp, e ▸ q.result, q.memory, q.saved, q.df, q.upper⟩
-  · exact fun h hs _ _ => compile_correct h hb hs
+  · have q : X86Lower.widenStore l n k = k := ite_eq_right c
+    rw [q] at h hs w
+    exact compile_correct' h hb w hs
 
 /-- `widenStore` if it finds a loop that stores, else `widen`. -/
-def vectors (l n : Nat) (k : K) : K := if .avx512f ∈ features (widenStore l n k) then widenStore l n k else widen l n k
+def vectors (l n : Nat) (k : K) : K := if .avx512f ∈ features (widenStore l n k) (fills k) then widenStore l n k else widen l n k
 
-theorem vectors_correct (h : compile (vectors l n k) = some bytes) (hb : k.inBounds xs = true)
-    (hs : Before k (features (vectors l n k)) xs bytes cfg fp v base ret a m) :
+theorem vectors_correct (h : compile (vectors l n k) (fills k) = some bytes) (hb : k.inBounds xs = true)
+    (hs : Before k (features (vectors l n k) (fills k)) xs bytes cfg fp v base ret a m) :
     Vec.Reaches cfg fp v (After k xs v ret a m) a m := by
-  revert h hs
-  unfold vectors
-  split
-  · exact fun h hs => widenStore_correct h hb hs
-  · exact fun h hs => widen_correct h hb hs
+  by_cases c : .avx512f ∈ features (widenStore l n k) (fills k)
+  · have q : vectors l n k = widenStore l n k := ite_eq_left c
+    rw [q] at h hs
+    exact widenStore_correct h id hb hs
+  · have q : vectors l n k = widen l n k := ite_eq_right c
+    rw [q] at h hs
+    exact widen_correct h id hb hs
 
 /-- What to try: four vectors for each variable if all constant words fit in registers too; then two, then one, with fewer
 and fewer constant words in registers. -/
 def choices : List (Nat × Nat) :=
   (2, 15) :: [1, 0].flatMap fun l => (List.range 16).reverse.map fun n => (l, n)
 
-/-- The bytes and the CPU features that they need. If no choice fits in the registers, those of `compile`. -/
+/-- The bytes and the CPU features that they need. Whether the caller's buffer is cleared follows from the program as written. If no choice fits in the registers, those of `compile`. -/
 def compileFast (k : K) : Option (List Byte × List Feature) :=
   (compile k).map fun bytes =>
-    (choices.findSome? fun c => (compile (vectors c.1 c.2 k)).map (·, features (vectors c.1 c.2 k))).getD (bytes, features k)
+    (choices.findSome? fun c => (compile (vectors c.1 c.2 k) (fills k)).map (·, features (vectors c.1 c.2 k) (fills k))).getD (bytes, features k)
 
 theorem compileFast_cases (h : compileFast k = some (bytes, fs)) :
-    (compile k = some bytes ∧ features k = fs) ∨ ∃ l n, compile (vectors l n k) = some bytes ∧ features (vectors l n k) = fs := by
+    (compile k = some bytes ∧ features k = fs) ∨ ∃ l n,
+      compile (vectors l n k) (fills k) = some bytes ∧ features (vectors l n k) (fills k) = fs := by
   simp only [compileFast, Option.map_eq_some_iff] at h
   obtain ⟨p, hp, h⟩ := h
-  cases e : choices.findSome? fun c => (compile (vectors c.1 c.2 k)).map (·, features (vectors c.1 c.2 k)) with
+  cases e : choices.findSome? fun c => (compile (vectors c.1 c.2 k) (fills k)).map (·, features (vectors c.1 c.2 k) (fills k)) with
   | none => rw [e] at h; cases h; exact .inl ⟨hp, rfl⟩
   | some q =>
     rw [e] at h
