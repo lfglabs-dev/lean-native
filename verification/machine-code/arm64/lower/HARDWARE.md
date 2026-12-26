@@ -8,7 +8,8 @@ Rule: an instruction may be used only after the CPU model and real hardware gave
 - `ArmLower/FormsProof.lean`, `emit_forms`: for all code that `fit` accepts, every emitted instruction has a form
   in the list.
 - `ArmLower/FormsTested.lean` compares the words of the list with `test/forms-spark.tsv`, the table that ran on hardware.
-  `lake build` of this package fails if they differ, if a line has no equal case, a difference or an error, or if one of 21 instructions that `emit` does not give, such as
+  `lake build` of this package fails if they differ, if a line has no equal case, a difference or an error, if the file
+  is not exactly the heading and one such line of eleven columns for each form, or if one of 21 instructions that `emit` does not give, such as
   `LDUR`, a load that changes its base register or a shift by the whole lane, gets a form of the list or that of its neighbour. The compiler evaluates this comparison; it is not a theorem, and no
   CI workflow builds this package yet.
 - `test/Snippets.lean` makes 2528 snippets, up to 12 for a form, more where all constants are tested. They are single instructions

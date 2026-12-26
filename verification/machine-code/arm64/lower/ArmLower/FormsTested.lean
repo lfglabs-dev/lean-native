@@ -5,31 +5,58 @@ import ArmLower.Encode
 # The list of forms is the one that ran on hardware
 
 `test/forms-spark.tsv` is the table of the run on the DGX Spark, one line for each form. The build of this package fails
-if `forms` gives other instruction words, or gives them in another order, or if a line does not say that the form ran and
-agreed: at least one equal case, no different one, no error. This is a check that the compiler evaluates,
-not a theorem. Replace the table only by one from a run on hardware (`HARDWARE.md`).
+if `forms` gives other instruction words, or gives them in another order, if a line does not say that the form ran and
+agreed (at least one equal case, no different one, no error), or if the text is anything but the heading and these lines.
+This is a check that the compiler evaluates, not a theorem. Replace the table only by one from a run on hardware (`HARDWARE.md`).
 -/
 
 namespace ArmLower
 
-/-- The lines of the table without its heading, split into columns. -/
-def Forms.table : List (List String) :=
-  ((include_str "../test/forms-spark.tsv").splitOn "\n").drop 1 |>.filter (· ≠ "") |>.map (·.splitOn "\t")
+/-- The table as `emitted.py` wrote it. -/
+def Forms.table : String := include_str "../test/forms-spark.tsv"
 
-/-- The instruction words of the table: its second column. -/
-def Forms.tested : List String := Forms.table.map (·.getD 1 "")
+def Forms.heading : String :=
+  "number\tword\tform\tconstants\tsnippets of cases.py\tnew snippets\tequal\tdifferent\terror\tverdict\tnote"
 
-/-- The line says that the form ran and agreed: columns `equal`, `different`, `error` and `verdict`. -/
-def Forms.agrees (line : List String) : Bool :=
-  ((line.getD 6 "").toNat?.any (0 < ·)) && line.getD 7 "" == "0" && line.getD 8 "" == "0" && line.getD 9 "" == "agrees"
+/-- The line says that the form with this number and this instruction word ran and agreed: eleven columns, at least one
+    equal case, no different one, no error, the verdict, no note. -/
+def Forms.agrees (number : Nat) (word line : String) : Bool :=
+  match line.splitOn "\t" with
+  | [n, w, _, _, _, _, equal, different, error, verdict, note] => n == toString number && w == word &&
+      equal.toNat?.any (0 < ·) && different == "0" && error == "0" && verdict == "agrees" && note == ""
+  | _ => false
 
-#guard Forms.tested.length = 188 && forms.map (fun i => ((encode i).map (·.toHex)).getD "none") = Forms.tested
-#guard Forms.table.all Forms.agrees
+/-- The text is the heading, then one line that agrees for each of the words, in their order, and nothing else. -/
+def Forms.allAgree (words : List String) (text : String) : Bool :=
+  match text.splitOn "\n" with
+  | [] => false
+  | first :: lines => first == Forms.heading && lines.length == words.length + 1 && lines.getLast? == some "" &&
+      ((words.zip lines).zipIdx.all fun ((w, l), n) => Forms.agrees n w l)
 
-/- Lines that must not pass: not run, a difference, an error, blocked, and a table without results. -/
-#guard [["0", "aa0003e0", "", "", "", "", "0", "0", "0", "agrees"], ["0", "aa0003e0", "", "", "", "", "5", "1", "0", "agrees"],
-  ["0", "aa0003e0", "", "", "", "", "5", "0", "1", "agrees"], ["0", "aa0003e0", "", "", "", "", "5", "0", "0", "BLOCKED"],
-  ["0", "aa0003e0", "", "", "", ""]].all (!Forms.agrees ·)
+/-- The words of the list. -/
+def Forms.words : List String := forms.map fun i => ((encode i).map (·.toHex)).getD "none"
+
+#guard Forms.words.length = 188 && Forms.allAgree Forms.words Forms.table
+
+/-- A line of the table with these results. -/
+def Forms.row (n w results : String) : String := s!"{n}\t{w}\tf\t\t\t\t{results}"
+
+/- Two words: the good table passes, each of the others fails. -/
+#guard
+  let table (ls : List String) := "\n".intercalate (Forms.heading :: ls ++ [""])
+  let ok := "5\t0\t0\tagrees\t"
+  let (a, b) := (Forms.row "0" "aa" ok, Forms.row "1" "bb" ok)
+  let bad := Forms.row "0" "aa" "5\t1\t0\tBLOCKED\t"
+  Forms.allAgree ["aa", "bb"] (table [a, b]) && [
+    -- not run, a difference, an error, blocked, a note, no number
+    table [Forms.row "0" "aa" "0\t0\t0\tagrees\t", b], table [Forms.row "0" "aa" "5\t1\t0\tagrees\t", b],
+    table [Forms.row "0" "aa" "5\t0\t1\tagrees\t", b], table [Forms.row "0" "aa" "5\t0\t0\tBLOCKED\t", b],
+    table [Forms.row "0" "aa" "5\t0\t0\tagrees\tx", b], table [Forms.row "0" "aa" "x\t0\t0\tagrees\t", b],
+    -- a bad line in place of the heading, at the end of a good line, as one more line, between empty ones
+    "\n".intercalate [bad, a, b, ""], table [a ++ bad, b], table [a, b, bad], table [bad, a, b], table [a, b, "", bad],
+    -- columns missing, one more, lines missing, exchanged, twice, no end of the last line, a carriage return, nothing
+    table ["0\taa\tf", b], table [Forms.row "0" "aa" "5\t0\t0\tagrees", b], table [a ++ "\t", b], table [a], table [b, a], table [a, a],
+    "\n".intercalate [Forms.heading, a, b], table [a ++ "\r", b], table [], ""].all (!Forms.allAgree ["aa", "bb"] ·)
 
 /-- Pairs of instructions that differ in what they do, though they look alike. `emit` gives at most the second of each. -/
 def Forms.apart : List (Arm64.Instr × Arm64.Instr) := [
