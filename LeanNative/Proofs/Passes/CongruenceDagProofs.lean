@@ -1,4 +1,5 @@
 import LeanNative.Transform.CongruenceDag
+import LeanNative.Proofs.Passes.Tnum64Proofs
 
 /-!
 # Soundness of `CertifiedGate` and the Two-Polarity DAG Checker
@@ -180,22 +181,146 @@ theorem clampWidth_toNat_le (w : IntWidth) (b : BitVec 64) :
     (clampWidth w b).toNat ≤ b.toNat := by
   simp only [clampWidth, BitVec.toNat_and]; exact Nat.and_le_left
 
+/-- `dagTnumOp` soundly over-approximates every defined `evalOp` result. -/
+private theorem dagTnumOp_mem {op : DagOp} {vl vr : VeIRWord} {tl tr : LeanNative.Analysis.Tnum64}
+    {w : IntWidth} {b : BitVec 64}
+    (hwf : WordWf dag.width (.bits w b))
+    (hvl : WordWf dag.width vl) (hvr : WordWf dag.width vr)
+    (hl : ∀ {wl bl}, vl = .bits wl bl → tl.mem bl)
+    (hr : ∀ {wr br}, vr = .bits wr br → tr.mem br)
+    (hev : evalOp env dag.width op vl vr = .bits w b) :
+    (dagTnumOp dag.width op tl tr).mem b := by
+  cases op with
+  | const c =>
+    simp only [dagTnumOp]; simp only [evalOp, VeIRWord.bits.injEq] at hev
+    rw [← hev.2]; exact Tnum64Proofs.ofConst_mem _
+  | band =>
+    simp only [dagTnumOp]; simp only [evalOp] at hev
+    cases vl <;> cases vr <;> simp [evalBin] at hev
+    rw [← hev.2]
+    exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.and_mem (hl rfl) (hr rfl))
+  | bor =>
+    simp only [dagTnumOp]; simp only [evalOp] at hev
+    cases vl <;> cases vr <;> simp [evalBin] at hev
+    rw [← hev.2]
+    exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.or_mem (hl rfl) (hr rfl))
+  | bxor =>
+    simp only [dagTnumOp]; simp only [evalOp] at hev
+    cases vl <;> cases vr <;> simp [evalBin] at hev
+    rw [← hev.2]
+    exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.xor_mem (hl rfl) (hr rfl))
+  | lshr =>
+    simp only [dagTnumOp]
+    rcases hk : tr.isConst? with _ | k
+    · exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+    · dsimp only; simp only [evalOp] at hev
+      cases vl <;> cases vr <;> simp only [evalLshr] at hev
+      · simp at hev
+      · simp at hev
+      · simp at hev
+      · split at hev
+        · simp only [VeIRWord.bits.injEq] at hev
+          have hbk := Tnum64Proofs.isConst_sound (hr rfl) hk
+          rw [← hev.2, hvl.2, hvr.2, hbk, BitVec.ushiftRight_eq']
+          exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.lshrConst_mem _ (hl rfl))
+        · simp at hev
+  | shl =>
+    simp only [dagTnumOp]
+    rcases hk : tr.isConst? with _ | k
+    · exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+    · dsimp only; simp only [evalOp] at hev
+      cases vl <;> cases vr <;> simp only [evalShl] at hev
+      · simp at hev
+      · simp at hev
+      · simp at hev
+      · split at hev
+        · simp only [VeIRWord.bits.injEq] at hev
+          have hbk := Tnum64Proofs.isConst_sound (hr rfl) hk
+          rw [← hev.2, hvr.2, hbk, BitVec.shiftLeft_eq']
+          exact Tnum64Proofs.shlConst_mem _ _ (hl rfl)
+        · simp at hev
+  | _ => simp only [dagTnumOp]; exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+
+private theorem dagTnumFrom_sound :
+    ∀ (rest : List DagNode) (tbl : Array LeanNative.Analysis.Tnum64),
+      (∀ j, rest[j]? = dag.nodes[tbl.size + j]?) →
+      (∀ i < tbl.size, ∀ {w b}, evalDag env dag i = .bits w b → (tnumAt dag.width tbl i).mem b) →
+      ∀ i < (dagTnumFrom dag.width tbl rest).size, ∀ {w b},
+        evalDag env dag i = .bits w b → (tnumAt dag.width (dagTnumFrom dag.width tbl rest) i).mem b
+  | [], tbl, _, htbl, i, hi, _, _, hv => htbl i hi hv
+  | n :: rest, tbl, hnodes, htbl, i, hi, w, b, hv => by
+    simp only [dagTnumFrom] at hi ⊢
+    refine dagTnumFrom_sound rest _ ?_ ?_ i hi hv
+    · intro j
+      rw [Array.size_push]
+      have hj := hnodes (j + 1)
+      simpa [Nat.add_assoc, Nat.add_comm 1 j] using hj
+    · intro m hm wm bm hvm
+      rw [Array.size_push] at hm
+      have hwf := evalDag_wf (env := env) (dag := dag) m
+      rw [hvm] at hwf
+      by_cases hlt : m < tbl.size
+      · unfold tnumAt
+        rw [Array.getElem?_push, ite_eq_right (by omega)]
+        exact htbl m hlt hvm
+      · have hmeq : m = tbl.size := by omega
+        subst hmeq
+        unfold tnumAt
+        rw [Array.getElem?_push, ite_eq_left rfl, Option.getD_some]
+        split
+        · rename_i hok
+          simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hok
+          have hn0 : dag.nodes[tbl.size]? = some n := by simpa using (hnodes 0).symm
+          have hnode : nodeAt dag tbl.size = some n := by
+            simp only [nodeAt, hn0, Option.filter_eq_some_iff, Bool.and_eq_true,
+              Bool.or_eq_true, decide_eq_true_eq]
+            exact ⟨trivial, hok⟩
+          have hev := evalDag_node (env := env) hnode
+          rw [hvm] at hev
+          refine dagTnumOp_mem hwf (evalDag_wf n.lhs) (evalDag_wf n.rhs) ?_ ?_ hev.symm
+          · intro wl bl hvl
+            rcases hok.1 with ha1 | hl1
+            · have hwfL := evalDag_wf (env := env) (dag := dag) n.lhs; rw [hvl] at hwfL
+              cases hget : tbl[n.lhs]? with
+              | none =>
+                simpa [tnumAt, hget] using Tnum64Proofs.topMask_mem_of_clamped hwfL.2
+              | some _ =>
+                have hltL : n.lhs < tbl.size := Nat.lt_of_not_le fun hge => by
+                  rw [Array.getElem?_eq_none hge] at hget; cases hget
+                simpa [tnumAt, hget] using htbl n.lhs hltL hvl
+            · exact htbl n.lhs hl1 hvl
+          · intro wr br hvr
+            rcases hok.2 with ha2 | hr2
+            · have hwfR := evalDag_wf (env := env) (dag := dag) n.rhs; rw [hvr] at hwfR
+              cases hget : tbl[n.rhs]? with
+              | none =>
+                simpa [tnumAt, hget] using Tnum64Proofs.topMask_mem_of_clamped hwfR.2
+              | some _ =>
+                have hltR : n.rhs < tbl.size := Nat.lt_of_not_le fun hge => by
+                  rw [Array.getElem?_eq_none hge] at hget; cases hget
+                simpa [tnumAt, hget] using htbl n.rhs hltR hvr
+            · exact htbl n.rhs hr2 hvr
+        · exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+
+/-- Linear `O(|V|)` `dagTnum` soundly over-approximates every defined DAG node value. -/
+theorem dagTnum_mem (n : Nat) {w : IntWidth} {b : BitVec 64}
+    (hv : evalDag env dag n = .bits w b) : (dagTnum dag n).mem b := by
+  have hwf := evalDag_wf (env := env) (dag := dag) n
+  rw [hv] at hwf
+  unfold dagTnum
+  by_cases hlt : n < (dagTnumTable dag).size
+  · exact dagTnumFrom_sound dag.nodes.toList #[]
+      (fun j => by simp) (fun i hi => by simp at hi) n hlt hv
+  · unfold tnumAt
+    rw [Array.getElem?_eq_none (Nat.le_of_not_lt hlt)]
+    exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+
 /-- `bitsUpper` is an inclusive upper bound on the node's defined value in every environment. -/
 theorem bitsUpper_sound {n u : Nat} (h : bitsUpper dag n = some u) {w : IntWidth} {b : BitVec 64}
     (hv : evalDag env dag n = .bits w b) : b.toNat ≤ u := by
-  unfold bitsUpper at h; split at h
-  · rename_i c _ _ hn; cases h
-    rw [evalDag_node hn] at hv; cases hv; exact Nat.le_refl _
-  · rename_i y k hn; split at h
-    · rename_i c hk; cases h
-      rw [evalDag_node hn, evalDag_const hk] at hv; simp only [evalOp] at hv
-      revert hv; cases evalDag env dag y with
-      | poison => simp [evalBin]
-      | bits _ yb =>
-        simp only [evalBin, VeIRWord.bits.injEq, and_imp]; rintro - rfl
-        refine Nat.le_trans (clampWidth_toNat_le _ _) ?_
-        rw [BitVec.toNat_and]; exact Nat.and_le_right
-    · cases h
+  unfold bitsUpper at h; dsimp only at h; split at h
+  · simp only [Option.some.injEq] at h; rw [← h]
+    exact Tnum64Proofs.toNat_le_maxVal (dagTnum_mem n hv)
   · cases h
 
 /-- **Discharge soundness.** A structurally discharged guard holds in every environment. -/

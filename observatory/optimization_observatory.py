@@ -117,7 +117,7 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
         "word_peephole_monolithic": "def rewriteOp" in wp,
         "congruence_dag_ad_hoc_steps": dag_steps > 0,
         "optimize_raw_string_theorems": str_proofs > 0,
-        "aipcc_fixed_64bit_nat_model": "def wordBits : Nat := 64" in ai and "structure Tnum64" not in ai,
+        "aipcc_fixed_64bit_nat_model": "def wordBits : Nat := 64" in ai and "((Tnum64.ofTnum a).and (Tnum64.ofTnum b)).toTnum" not in ai,
         "dataflow_separate_monoid_laws": (root / "LeanNative/Dataflow/Algebra.lean").exists(),
     }
     return {

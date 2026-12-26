@@ -1,5 +1,6 @@
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
+import LeanNative.Analysis.AiPcc
 
 /-!
 # Pass 4: Word Peepholes (`LeanNative.Transform.WordPeephole`)
@@ -32,17 +33,19 @@ open LeanNative.IR.LNIR0
 inductive WordFact where
   | constWord (ty : ScalarTy) (bits : BitVec 64)
   | xorPair (ty : ScalarTy) (lhs rhs : VarId)
+  | orPair (ty : ScalarTy) (lhs rhs : VarId) (t : LeanNative.Analysis.Tnum64)
   | bitNot (ty : ScalarTy) (src : VarId)
   | arithNeg (ty : ScalarTy) (src : VarId)
   | addConst (ty : ScalarTy) (src : VarId) (c : BitVec 64)
   | andMask (ty : ScalarTy) (src : VarId) (m : BitVec 64)
+  | tnum (ty : ScalarTy) (t : LeanNative.Analysis.Tnum64)
   deriving Repr, DecidableEq, Inhabited
 
 abbrev WordEnv := List (VarId × WordFact)
 
 def factSafeForDst (dst : VarId) : WordFact → Bool
-  | .constWord _ _ => true
-  | .xorPair _ a b => dst != a && dst != b
+  | .constWord _ _ | .tnum _ _ => true
+  | .xorPair _ a b | .orPair _ a b _ => dst != a && dst != b
   | .bitNot _ s => dst != s
   | .arithNeg _ s | .addConst _ s _ | .andMask _ s _ => dst != s
 
@@ -53,20 +56,44 @@ def bindFact (wenv : WordEnv) (x : VarId) (f : WordFact) : WordEnv :=
   let w1 := eraseFact wenv x
   if factSafeForDst x f then (x, f) :: w1 else w1
 
-def lookupConst? (wenv : WordEnv) (x : VarId) (s : ScalarTy) : Option (BitVec 64) := do
+def lookupFact? (wenv : WordEnv) (x : VarId) : Option WordFact :=
+  (wenv.find? (·.1 == x)).map Prod.snd
+
+/-- Base KnownBits (`Tnum64`) without traversing unary complement edges. -/
+def lookupBaseTnum (wenv : WordEnv) (x : VarId) (s : ScalarTy) : LeanNative.Analysis.Tnum64 :=
+  match lookupFact? wenv x with
+  | some (.constWord s' bv) =>
+    if s == s' then .ofConst (s.clamp bv) else .topMask s.mask64
+  | some (.andMask s' _ m) =>
+    if s == s' then ((LeanNative.Analysis.Tnum64.topMask s.mask64).and (.ofConst (s.clamp m))).clamp s.mask64
+    else .topMask s.mask64
+  | some (.orPair s' _ _ t) | some (.tnum s' t) =>
+    if s == s' then t.clamp s.mask64 else .topMask s.mask64
+  | _ => .topMask s.mask64
+
+/-- Derive multi-width KnownBits (`Tnum64`) for variable `x` at scalar width `s`
+    (including 1-hop bitwise complement via `Tnum64.notMask`). -/
+def lookupTnum (wenv : WordEnv) (x : VarId) (s : ScalarTy) : LeanNative.Analysis.Tnum64 :=
+  match lookupFact? wenv x with
+  | some (.bitNot s' src) =>
+    if s == s' then (lookupBaseTnum wenv src s).notMask s.mask64 else .topMask s.mask64
+  | _ => lookupBaseTnum wenv x s
+
+def lookupConst? (wenv : WordEnv) (x : VarId) (s : ScalarTy) : Option (BitVec 64) :=
+  (lookupTnum wenv x s).isConst?
+
+def lookupAnyTnum? (wenv : WordEnv) (x : VarId) : Option (ScalarTy × LeanNative.Analysis.Tnum64) := do
   let (_, f) ← wenv.find? (·.1 == x)
   match f with
-  | .constWord s' bv => if s == s' then some (s.clamp bv) else none
+  | .constWord s bv => some (s, .ofConst (s.clamp bv))
+  | .andMask s _ m =>
+    some (s, ((LeanNative.Analysis.Tnum64.topMask s.mask64).and (.ofConst (s.clamp m))).clamp s.mask64)
+  | .orPair s _ _ t | .tnum s t => some (s, t.clamp s.mask64)
   | _ => none
 
 def lookupAnyConst? (wenv : WordEnv) (x : VarId) : Option (ScalarTy × BitVec 64) := do
-  let (_, f) ← wenv.find? (·.1 == x)
-  match f with
-  | .constWord s bv => some (s, s.clamp bv)
-  | _ => none
-
-def lookupFact? (wenv : WordEnv) (x : VarId) : Option WordFact :=
-  (wenv.find? (·.1 == x)).map Prod.snd
+  let (s, t) ← lookupAnyTnum? wenv x
+  t.isConst?.map fun c => (s, c)
 
 /-- Exact base-2 logarithm `k` (`1 ≤ k < s.bits`) when `c` is an exact power of two `1 <<< k`. -/
 def exactPow2Shift? (s : ScalarTy) (c : BitVec 64) : Option Nat :=
@@ -153,34 +180,38 @@ def rewriteOp (wenv : WordEnv) (op : PrimOp) (args : List VarId) : RewrittenStep
   | .band s, [a, b] =>
     if a == b then .op .copy [a]
     else
-      match lookupConst? wenv a s, lookupConst? wenv b s with
+      let ta := lookupTnum wenv a s
+      let tb := lookupTnum wenv b s
+      match ta.isConst?, tb.isConst? with
       | some ca, some cb => .lit (.word s (s.clamp (ca &&& cb)))
-      | _, some cb =>
-        if cb == 0#64 then .lit (.word s 0#64)
-        else if cb == s.mask64 then .op .copy [a]
-        else match lookupFact? wenv a with
-          | some (.andMask t x m) =>
+      | _, _ =>
+        if ta.andDisjoint tb then .lit (.word s 0#64)
+        else if ta.andCovers tb then .op .copy [a]
+        else if tb.andCovers ta then .op .copy [b]
+        else match tb.isConst?, lookupFact? wenv a with
+          | some cb, some (.andMask t x m) =>
             if s == t then .litThenFactOp s (s.clamp (m &&& cb)) (.band s) x else .op op args
-          | _ => .op op args
-      | some ca, _ =>
-        if ca == 0#64 then .lit (.word s 0#64)
-        else if ca == s.mask64 then .op .copy [b]
-        else .op op args
-      | none, none => .op op args
+          | some cb, some (.xorPair t x y) =>
+            if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (.band s) [x, b]
+            else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (.band s) [y, b]
+            else .op op args
+          | some cb, some (.orPair t x y _) =>
+            if s == t && (lookupTnum wenv y s).unobservedUnderMask cb then .op (.band s) [x, b]
+            else if s == t && (lookupTnum wenv x s).unobservedUnderMask cb then .op (.band s) [y, b]
+            else .op op args
+          | _, _ => .op op args
   | .bor s, [a, b] =>
     if a == b then .op .copy [a]
     else
-      match lookupConst? wenv a s, lookupConst? wenv b s with
+      let ta := lookupTnum wenv a s
+      let tb := lookupTnum wenv b s
+      match ta.isConst?, tb.isConst? with
       | some ca, some cb => .lit (.word s (s.clamp (ca ||| cb)))
-      | _, some cb =>
-        if cb == 0#64 then .op .copy [a]
-        else if cb == s.mask64 then .lit (.word s s.mask64)
+      | _, _ =>
+        if ta.orSaturatesPair tb s.mask64 then .lit (.word s s.mask64)
+        else if ta.orSubsumed tb then .op .copy [a]
+        else if tb.orSubsumed ta then .op .copy [b]
         else .op op args
-      | some ca, _ =>
-        if ca == 0#64 then .op .copy [b]
-        else if ca == s.mask64 then .lit (.word s s.mask64)
-        else .op op args
-      | none, none => .op op args
   | .bxor s, [a, b] =>
     if a == b then .lit (.word s 0#64)
     else
@@ -196,15 +227,17 @@ def rewriteOp (wenv : WordEnv) (op : PrimOp) (args : List VarId) : RewrittenStep
           else .op op args
         | _ => .op op args
   | .shl s, [a, b] =>
-    match lookupConst? wenv a s, lookupConst? wenv b s with
+    let tb := lookupTnum wenv b s
+    match lookupConst? wenv a s, tb.isConst? with
     | some ca, some cb => .lit (.word s (s.clamp (ca <<< (cb &&& s.shiftMask64))))
-    | _, some cb => if (cb &&& s.shiftMask64) == 0#64 then .op .copy [a] else .op op args
-    | _, _ => .op op args
+    | _, _ =>
+      if tb.unobservedUnderMask s.shiftMask64 then .op .copy [a] else .op op args
   | .lshr s, [a, b] =>
-    match lookupConst? wenv a s, lookupConst? wenv b s with
+    let tb := lookupTnum wenv b s
+    match lookupConst? wenv a s, tb.isConst? with
     | some ca, some cb => .lit (.word s (s.clamp (ca >>> (cb &&& s.shiftMask64))))
-    | _, some cb => if (cb &&& s.shiftMask64) == 0#64 then .op .copy [a] else .op op args
-    | _, _ => .op op args
+    | _, _ =>
+      if tb.unobservedUnderMask s.shiftMask64 then .op .copy [a] else .op op args
   | .not s, [a] =>
     match lookupConst? wenv a s with
     | some ca => .lit (.word s (s.clamp (~~~ca)))
@@ -222,9 +255,11 @@ def rewriteOp (wenv : WordEnv) (op : PrimOp) (args : List VarId) : RewrittenStep
   | .select _, [c, t, e] =>
     if t == e then .op .copy [t]
     else
-      match lookupAnyConst? wenv c with
-      | some (_, cb) =>
-        if cb != 0#64 then .op .copy [t] else .op .copy [e]
+      match lookupAnyTnum? wenv c with
+      | some (_, tc) =>
+        if tc.minVal > 0 then .op .copy [t]
+        else if tc.maxVal == 0 then .op .copy [e]
+        else .op op args
       | none => .op op args
   | _, _ => .op op args
 
@@ -250,6 +285,23 @@ def wordOpFacts (wenv : WordEnv) (dst : VarId) (op : PrimOp) (args : List VarId)
   | .band s, [a, b] =>
     match lookupConst? wenv b s with
     | some m => bindFact wenv dst (.andMask s a m)
+    | none =>
+      bindFact wenv dst (.tnum s (((lookupTnum wenv a s).and (lookupTnum wenv b s)).clamp s.mask64))
+  | .bor s, [a, b] =>
+    let t := ((lookupTnum wenv a s).or (lookupTnum wenv b s)).clamp s.mask64
+    if dst != a && dst != b then bindFact wenv dst (.orPair s a b t)
+    else bindFact wenv dst (.tnum s t)
+  | .lshr s, [a, b] =>
+    match lookupConst? wenv b s with
+    | some cb =>
+      bindFact wenv dst
+        (.tnum s (((lookupTnum wenv a s).lshrConst (cb &&& s.shiftMask64).toNat).clamp s.mask64))
+    | none => eraseFact wenv dst
+  | .shl s, [a, b] =>
+    match lookupConst? wenv b s with
+    | some cb =>
+      bindFact wenv dst
+        (.tnum s ((lookupTnum wenv a s).shlConst s.mask64 (cb &&& s.shiftMask64).toNat))
     | none => eraseFact wenv dst
   | _, _ => opFacts wenv dst op args
 

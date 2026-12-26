@@ -22,6 +22,16 @@ theorem clamp_or_mask (s : ScalarTy) (x : BitVec 64) : s.clamp x ||| s.mask64 = 
 
 theorem clamp_mask (s : ScalarTy) : s.clamp s.mask64 = s.mask64 := BitVec.and_self
 
+private theorem clamp_and_of_clamped {s : ScalarTy} {z c : BitVec 64} (hc : s.clamp c = c) :
+    s.clamp (z &&& c) = z &&& c := by
+  simp only [ScalarTy.clamp] at hc ⊢
+  rw [BitVec.and_assoc, hc]
+
+private theorem clamp_lhs_and_of_clamped {s : ScalarTy} {z c : BitVec 64} (hc : s.clamp c = c) :
+    s.clamp z &&& c = z &&& c := by
+  simp only [ScalarTy.clamp] at hc ⊢
+  rw [BitVec.and_assoc, BitVec.and_comm s.mask64 c, hc]
+
 theorem mapM1 {env : VarEnv} {a : VarId} {vs : List Val} (h : [a].mapM env.lookup? = some vs) :
     ∃ va, env.lookup? a = some va ∧ vs = [va] := by
   obtain ⟨va, r, ha, hr, rfl⟩ := AiPccJoinProofs.mapM_cons_some h
@@ -36,42 +46,93 @@ theorem band_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a 
   obtain ⟨x, y, rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
   have nx : s.clamp x = x := lookup_norm hN ha
   have ny : s.clamp y = y := lookup_norm hN hb
+  have hta := lookupTnum_sound_norm hF hN ha
+  have htb := lookupTnum_sound_norm hF hN hb
   simp [evalPrimOp] at hOp; subst hOp
   simp only [rewriteOp]
   split
   · rename_i hab; simp at hab; subst hab
     obtain rfl := sameVar ha hb
     exact step_copy ha (by rw [BitVec.and_self, nx])
-  · rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
-      dsimp only
-    · exact step_same hA (by simp [evalPrimOp])
-    · rw [lookupConst_sound hF hb hcb]
-      split
-      · rename_i hz; simp at hz
-        exact step_lit (by rw [clamp_and, hz, BitVec.and_zero, clamp_zero])
+  · split
+    · rename_i ca cb hca hcb
+      rw [← Tnum64Proofs.isConst_sound hta hca, ← Tnum64Proofs.isConst_sound htb hcb]
+      exact step_lit (by rw [clamp_idem])
+    · split
+      · rename_i hd
+        exact step_lit (by rw [Tnum64Proofs.and_eq_zero_of_disjoint hta htb hd])
       · split
-        · rename_i _ hm; simp at hm
-          exact step_copy ha (by rw [clamp_and, hm, nx]; exact congrArg _ nx.symm)
+        · rename_i _ hcov
+          exact step_copy ha (by rw [Tnum64Proofs.and_eq_left_of_covers hta htb hcov, nx])
         · split
-          · rename_i t src m hf
-            split
-            · rename_i ht
-              obtain rfl := sty_beq ht
-              obtain ⟨u, hu, hx⟩ := lookupFact_sound hF hf
-              have hx' : x = s.clamp (u &&& m) := by simpa [ha] using hx
-              exact ⟨_, hu, by simp [evalPrimOp, evalLit, hx', clamp_and, clamp_idem, BitVec.and_assoc]⟩
+          · rename_i _ _ hcov
+            exact step_copy hb (by rw [BitVec.and_comm x y, Tnum64Proofs.and_eq_left_of_covers htb hta hcov, ny])
+          · split
+            · rename_i _ _ cb t src m hcb hf
+              split
+              · rename_i ht; obtain rfl := sty_beq ht
+                obtain ⟨u, hu, hx⟩ := lookupFact_sound hF hf
+                have hx' : x = s.clamp (u &&& m) := by simpa [ha] using hx
+                have hy' : y = cb := Tnum64Proofs.isConst_sound htb hcb
+                exact ⟨_, hu, by simp [evalPrimOp, evalLit, hx', hy', clamp_and, clamp_idem, BitVec.and_assoc]⟩
+              · exact step_same hA (by simp [evalPrimOp])
+            · rename_i _ _ cb t xl xr hcb hf
+              have hy' : y = cb := Tnum64Proofs.isConst_sound htb hcb
+              have ncb : s.clamp cb = cb := hy' ▸ ny
+              split
+              · rename_i hu; simp only [Bool.and_eq_true] at hu
+                obtain rfl := sty_beq hu.1
+                obtain ⟨vl, vr, hl, hr, hx⟩ := lookupFact_sound hF hf
+                have hx' : x = s.clamp (vl ^^^ vr) := by simpa [ha] using hx
+                have htr := lookupTnum_sound_norm hF hN hr
+                have heq : s.clamp (x &&& y) = s.clamp (vl &&& y) := by
+                  rw [hx', hy', clamp_and_of_clamped ncb, clamp_lhs_and_of_clamped ncb,
+                    clamp_and_of_clamped ncb]
+                  exact Tnum64Proofs.demanded_xor_drop_right htr hu.2
+                exact ⟨[.word s vl, .word s y], by simp [List.mapM_cons, hl, hb],
+                  by simp [evalPrimOp, heq]⟩
+              · split
+                · rename_i _ hu; simp only [Bool.and_eq_true] at hu
+                  obtain rfl := sty_beq hu.1
+                  obtain ⟨vl, vr, hl, hr, hx⟩ := lookupFact_sound hF hf
+                  have hx' : x = s.clamp (vl ^^^ vr) := by simpa [ha] using hx
+                  have htl := lookupTnum_sound_norm hF hN hl
+                  have heq : s.clamp (x &&& y) = s.clamp (vr &&& y) := by
+                    rw [hx', hy', BitVec.xor_comm vl vr, clamp_and_of_clamped ncb,
+                      clamp_lhs_and_of_clamped ncb, clamp_and_of_clamped ncb]
+                    exact Tnum64Proofs.demanded_xor_drop_right htl hu.2
+                  exact ⟨[.word s vr, .word s y], by simp [List.mapM_cons, hr, hb],
+                    by simp [evalPrimOp, heq]⟩
+                · exact step_same hA (by simp [evalPrimOp])
+            · rename_i _ _ cb t xl xr _ hcb hf
+              have hy' : y = cb := Tnum64Proofs.isConst_sound htb hcb
+              have ncb : s.clamp cb = cb := hy' ▸ ny
+              split
+              · rename_i hu; simp only [Bool.and_eq_true] at hu
+                obtain rfl := sty_beq hu.1
+                obtain ⟨vl, vr, hl, hr, hx, _⟩ := lookupFact_sound hF hf
+                have hx' : x = s.clamp (vl ||| vr) := by simpa [ha] using hx
+                have htr := lookupTnum_sound_norm hF hN hr
+                have heq : s.clamp (x &&& y) = s.clamp (vl &&& y) := by
+                  rw [hx', hy', clamp_and_of_clamped ncb, clamp_lhs_and_of_clamped ncb,
+                    clamp_and_of_clamped ncb]
+                  exact Tnum64Proofs.demanded_or_drop_right htr hu.2
+                exact ⟨[.word s vl, .word s y], by simp [List.mapM_cons, hl, hb],
+                  by simp [evalPrimOp, heq]⟩
+              · split
+                · rename_i _ hu; simp only [Bool.and_eq_true] at hu
+                  obtain rfl := sty_beq hu.1
+                  obtain ⟨vl, vr, hl, hr, hx, _⟩ := lookupFact_sound hF hf
+                  have hx' : x = s.clamp (vl ||| vr) := by simpa [ha] using hx
+                  have htl := lookupTnum_sound_norm hF hN hl
+                  have heq : s.clamp (x &&& y) = s.clamp (vr &&& y) := by
+                    rw [hx', hy', BitVec.or_comm vl vr, clamp_and_of_clamped ncb,
+                      clamp_lhs_and_of_clamped ncb, clamp_and_of_clamped ncb]
+                    exact Tnum64Proofs.demanded_or_drop_right htl hu.2
+                  exact ⟨[.word s vr, .word s y], by simp [List.mapM_cons, hr, hb],
+                    by simp [evalPrimOp, heq]⟩
+                · exact step_same hA (by simp [evalPrimOp])
             · exact step_same hA (by simp [evalPrimOp])
-          · exact step_same hA (by simp [evalPrimOp])
-    · rw [lookupConst_sound hF ha hca]
-      split
-      · rename_i hz; simp at hz
-        exact step_lit (by rw [clamp_and, hz, BitVec.zero_and, clamp_zero])
-      · split
-        · rename_i _ hm; simp at hm
-          exact step_copy hb (by rw [clamp_and, hm, ny, BitVec.and_comm]; exact congrArg _ ny.symm)
-        · exact step_same hA (by simp [evalPrimOp])
-    · rw [lookupConst_sound hF ha hca, lookupConst_sound hF hb hcb]
-      exact step_lit (by rw [← clamp_and]; rw [clamp_idem, clamp_idem])
 
 theorem bor_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b : VarId}
     {vs : List Val} {v : Val} (hF : FactsSound wenv env) (hN : EnvNorm env)
@@ -81,33 +142,28 @@ theorem bor_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b
   obtain ⟨x, y, rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
   have nx : s.clamp x = x := lookup_norm hN ha
   have ny : s.clamp y = y := lookup_norm hN hb
+  have hta := lookupTnum_sound_norm hF hN ha
+  have htb := lookupTnum_sound_norm hF hN hb
   simp [evalPrimOp] at hOp; subst hOp
   simp only [rewriteOp]
   split
   · rename_i hab; simp at hab; subst hab
     obtain rfl := sameVar ha hb
     exact step_copy ha (by rw [BitVec.or_self, nx])
-  · rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
-      dsimp only
-    · exact step_same hA (by simp [evalPrimOp])
-    · rw [lookupConst_sound hF hb hcb]
-      split
-      · rename_i hz; simp at hz
-        exact step_copy ha (by rw [clamp_or, hz, BitVec.or_zero, nx])
+  · split
+    · rename_i ca cb hca hcb
+      rw [← Tnum64Proofs.isConst_sound hta hca, ← Tnum64Proofs.isConst_sound htb hcb]
+      exact step_lit (by rw [clamp_idem])
+    · split
+      · rename_i hsat
+        exact step_lit (by rw [Tnum64Proofs.or_eq_wmask_of_saturates hta htb nx ny hsat])
       · split
-        · rename_i _ hm; simp at hm
-          exact step_lit (by rw [clamp_or, hm, clamp_or_mask, clamp_mask])
-        · exact step_same hA (by simp [evalPrimOp])
-    · rw [lookupConst_sound hF ha hca]
-      split
-      · rename_i hz; simp at hz
-        exact step_copy hb (by rw [clamp_or, hz, BitVec.zero_or, ny])
-      · split
-        · rename_i _ hm; simp at hm
-          exact step_lit (by rw [clamp_or, hm, BitVec.or_comm, clamp_or_mask, clamp_mask])
-        · exact step_same hA (by simp [evalPrimOp])
-    · rw [lookupConst_sound hF ha hca, lookupConst_sound hF hb hcb]
-      exact step_lit (by rw [← clamp_or]; rw [clamp_idem, clamp_idem])
+        · rename_i _ hsub
+          exact step_copy ha (by rw [Tnum64Proofs.or_eq_left_of_subsumed hta htb hsub, nx])
+        · split
+          · rename_i _ _ hsub
+            exact step_copy hb (by rw [BitVec.or_comm x y, Tnum64Proofs.or_eq_left_of_subsumed htb hta hsub, ny])
+          · exact step_same hA (by simp [evalPrimOp])
 
 theorem bxor_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b : VarId}
     {vs : List Val} {v : Val} (hF : FactsSound wenv env) (hN : EnvNorm env)
@@ -149,7 +205,7 @@ theorem bxor_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a 
             · exact step_same hA (by simp [evalPrimOp])
         | constWord => exact step_same hA (by simp [evalPrimOp])
         | bitNot => exact step_same hA (by simp [evalPrimOp])
-        | arithNeg | addConst | andMask => exact step_same hA (by simp [evalPrimOp])
+        | orPair | arithNeg | addConst | andMask | tnum => exact step_same hA (by simp [evalPrimOp])
     · rw [lookupConst_sound hF hb hcb]
       split
       · rename_i hz; simp at hz
@@ -170,20 +226,23 @@ theorem shl_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b
   obtain ⟨va, vb, ha, hb, rfl⟩ := mapM2 hA
   obtain ⟨x, y, rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
   have nx : s.clamp x = x := lookup_norm hN ha
+  have htb := lookupTnum_sound_norm hF hN hb
   simp [evalPrimOp] at hOp; subst hOp
   simp only [rewriteOp]
-  rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
-    dsimp only
-  · exact step_same hA (by simp [evalPrimOp])
-  · rw [lookupConst_sound hF hb hcb]
+  rcases hca : lookupConst? wenv a s with _ | ca <;>
+    rcases hcb : (lookupTnum wenv b s).isConst? with _ | cb <;> dsimp only
+  all_goals try (
     split
-    · rename_i hz; simp only [beq_iff_eq] at hz; rw [shiftMask_and_mask] at hz
+    · rename_i hu
+      have hd : (lookupTnum wenv b s).andDisjoint (.ofConst s.shiftMask64) = true := by
+        unfold LeanNative.Analysis.Tnum64.andDisjoint LeanNative.Analysis.Tnum64.ofConst
+        simpa [LeanNative.Analysis.Tnum64.unobservedUnderMask] using hu
+      have hz := Tnum64Proofs.and_eq_zero_of_disjoint htb (Tnum64Proofs.ofConst_mem _) hd
       have hz' : (y.toNat &&& s.shiftMask64.toNat) = 0 := by rw [← BitVec.toNat_and, hz]; rfl
       exact step_copy ha (by simp [hz', nx])
-    · exact step_same hA (by simp [evalPrimOp])
-  · exact step_same hA (by simp [evalPrimOp])
-  · rw [lookupConst_sound hF ha hca, lookupConst_sound hF hb hcb]
-    exact step_lit (by rw [clamp_idem, shiftMask_and_mask, ← BitVec.toNat_and]; rfl)
+    · exact step_same hA (by simp [evalPrimOp]))
+  · rw [lookupConst_sound hF ha hca, ← Tnum64Proofs.isConst_sound htb hcb]
+    exact step_lit (by rw [clamp_idem, ← BitVec.toNat_and]; rfl)
 
 theorem lshr_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a b : VarId}
     {vs : List Val} {v : Val} (hF : FactsSound wenv env) (hN : EnvNorm env)
@@ -192,20 +251,23 @@ theorem lshr_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a 
   obtain ⟨va, vb, ha, hb, rfl⟩ := mapM2 hA
   obtain ⟨x, y, rfl, rfl⟩ := inv_word2 (s := s) (by simp) hOp
   have nx : s.clamp x = x := lookup_norm hN ha
+  have htb := lookupTnum_sound_norm hF hN hb
   simp [evalPrimOp] at hOp; subst hOp
   simp only [rewriteOp]
-  rcases hca : lookupConst? wenv a s with _ | ca <;> rcases hcb : lookupConst? wenv b s with _ | cb <;>
-    dsimp only
-  · exact step_same hA (by simp [evalPrimOp])
-  · rw [lookupConst_sound hF hb hcb]
+  rcases hca : lookupConst? wenv a s with _ | ca <;>
+    rcases hcb : (lookupTnum wenv b s).isConst? with _ | cb <;> dsimp only
+  all_goals try (
     split
-    · rename_i hz; simp only [beq_iff_eq] at hz; rw [shiftMask_and_mask] at hz
+    · rename_i hu
+      have hd : (lookupTnum wenv b s).andDisjoint (.ofConst s.shiftMask64) = true := by
+        unfold LeanNative.Analysis.Tnum64.andDisjoint LeanNative.Analysis.Tnum64.ofConst
+        simpa [LeanNative.Analysis.Tnum64.unobservedUnderMask] using hu
+      have hz := Tnum64Proofs.and_eq_zero_of_disjoint htb (Tnum64Proofs.ofConst_mem _) hd
       have hz' : (y.toNat &&& s.shiftMask64.toNat) = 0 := by rw [← BitVec.toNat_and, hz]; rfl
       exact step_copy ha (by simp [hz', nx])
-    · exact step_same hA (by simp [evalPrimOp])
-  · exact step_same hA (by simp [evalPrimOp])
-  · rw [lookupConst_sound hF ha hca, lookupConst_sound hF hb hcb]
-    exact step_lit (by rw [clamp_idem, shiftMask_and_mask, ← BitVec.toNat_and]; rfl)
+    · exact step_same hA (by simp [evalPrimOp]))
+  · rw [lookupConst_sound hF ha hca, ← Tnum64Proofs.isConst_sound htb hcb]
+    exact step_lit (by rw [clamp_idem, ← BitVec.toNat_and]; rfl)
 
 theorem not_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {a : VarId}
     {vs : List Val} {v : Val} (hF : FactsSound wenv env) (hN : EnvNorm env)
@@ -274,13 +336,26 @@ theorem select_sound {wenv : WordEnv} {env : VarEnv} {h : Heap} {s : ScalarTy} {
   · rename_i hte; simp at hte; subst hte
     obtain rfl := sameVar ht he
     exact step_copy ht (by simp [nt])
-  · rcases hk : lookupAnyConst? wenv c with _ | ⟨s', cb⟩ <;> dsimp only
+  · rcases hk : lookupAnyTnum? wenv c with _ | ⟨s', tc⟩ <;> dsimp only
     · exact step_same hA (by simp [evalPrimOp])
-    · obtain ⟨bv, hc', rfl⟩ := lookupAnyConst_sound hF hk
+    · obtain ⟨bv, hc', hmem⟩ := lookupAnyTnum_sound hF hk
       rw [hc] at hc'; cases hc'
       split
-      · rename_i hz; exact step_copy ht (by simp_all)
-      · rename_i hz; exact step_copy he (by simp_all)
+      · rename_i hmin
+        have hpos : 0 < (sc.clamp cc).toNat :=
+          Nat.lt_of_lt_of_le hmin (Tnum64Proofs.minVal_le_toNat hmem)
+        have hne : sc.clamp cc ≠ 0#64 := fun h0 => by
+          rw [h0] at hpos; simp at hpos
+        exact step_copy ht (by simp [hne, nt])
+      · split
+        · rename_i _ hmax
+          simp only [beq_iff_eq] at hmax
+          have hle0 : (sc.clamp cc).toNat ≤ 0 := by
+            rw [← hmax]; exact Tnum64Proofs.toNat_le_maxVal hmem
+          have hz0 : sc.clamp cc = 0#64 :=
+            BitVec.eq_of_toNat_eq (Nat.eq_zero_of_le_zero hle0)
+          exact step_copy he (by simp [hz0, ne])
+        · exact step_same hA (by simp [evalPrimOp])
 
 /-- Umbrella: every `rewriteOp` result computes the original primitive's value, provided the
     pass facts are sound and the environment holds only clamped words. -/

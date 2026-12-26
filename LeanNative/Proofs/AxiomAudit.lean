@@ -2724,6 +2724,47 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.sample_refused
   , ``LeanNative.Replace.decode_encode
   , ``LeanNative.Replace.encode_decode
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.mem_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofTnum_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofTnum_mem_iff
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.mem_toTnum
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.toTnum_mem_of_ofNat
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofConst_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofConst_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_mem_of_clamped
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.clamp_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.clamp_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.xor_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.xor_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.notMask_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.notMask_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.shlConst_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.lshrConst_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.isConst_sound
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_val_or_mask_eq
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.val_and_eq_val
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.toNat_le_maxVal
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.minVal_le_toNat
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_eq_zero_of_disjoint
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_eq_left_of_covers
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_eq_left_of_subsumed
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_eq_wmask_of_saturates
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.demanded_or_drop_right
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.demanded_xor_drop_right
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.naiveOr_not_wf_and_empty
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_unclamped_refuted
+  , ``LeanNative.Proofs.Passes.CongruenceDagProofs.dagTnum_mem
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.lookupBaseTnum_sound
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.lookupTnum_sound
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.lookupTnum_sound_norm
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.lookupAnyTnum_sound
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.factHolds_orPair
   ]
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only

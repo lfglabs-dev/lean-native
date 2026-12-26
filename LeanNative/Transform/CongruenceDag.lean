@@ -1,3 +1,4 @@
+import LeanNative.Analysis.AiPcc
 import LeanNative.Backend.VeIRValidator
 import LeanNative.Transform.CertifiedGate
 
@@ -150,15 +151,65 @@ def CtxFact.Holds (env : Nat → VeIRWord) (dag : Dag) : CtxFact → Prop
   | .shiftLt n => ∀ w b, evalDag env dag n = .bits w b → b.toNat < (widthBound64 dag.width).toNat
   | .bitsLt n u => ∀ w b, evalDag env dag n = .bits w b → b.toNat < u
 
-/-- Structural inclusive upper bound on node `n`'s defined value: a constant, or `y & const`. -/
-def bitsUpper (dag : Dag) (n : Nat) : Option Nat :=
+/-- Single-node KnownBits (`Tnum64`) transfer over DAG operators at width `w`. -/
+def dagTnumOp (w : IntWidth) (op : DagOp) (tl tr : LeanNative.Analysis.Tnum64) :
+    LeanNative.Analysis.Tnum64 :=
+  let wm := maskWidth w
+  match op with
+  | .const c => .ofConst (clampWidth w c)
+  | .band => (tl.and tr).clamp wm
+  | .bor => (tl.or tr).clamp wm
+  | .bxor => (tl.xor tr).clamp wm
+  | .lshr =>
+    match tr.isConst? with
+    | some k => (tl.lshrConst k.toNat).clamp wm
+    | none => .topMask wm
+  | .shl =>
+    match tr.isConst? with
+    | some k => tl.shlConst wm k.toNat
+    | none => .topMask wm
+  | _ => .topMask wm
+
+def tnumAt (w : IntWidth) (tbl : Array LeanNative.Analysis.Tnum64) (i : Nat) :
+    LeanNative.Analysis.Tnum64 :=
+  tbl[i]?.getD (.topMask (maskWidth w))
+
+/-- Compute KnownBits (`Tnum64`) across `dag.nodes` in one linear `O(|V|)` bottom-up pass
+    (preventing exponential DAG re-traversal on shared diamond cones). -/
+def dagTnumFrom (w : IntWidth) (tbl : Array LeanNative.Analysis.Tnum64) :
+    List DagNode → Array LeanNative.Analysis.Tnum64
+  | [] => tbl
+  | n :: rest =>
+    let k := tbl.size
+    let ok := (n.op.arity < 1 || n.lhs < k) && (n.op.arity < 2 || n.rhs < k)
+    let t :=
+      if ok then dagTnumOp w n.op (tnumAt w tbl n.lhs) (tnumAt w tbl n.rhs)
+      else .topMask (maskWidth w)
+    dagTnumFrom w (tbl.push t) rest
+
+def dagTnumTable (dag : Dag) : Array LeanNative.Analysis.Tnum64 :=
+  dagTnumFrom dag.width #[] dag.nodes.toList
+
+def dagTnum (dag : Dag) (n : Nat) : LeanNative.Analysis.Tnum64 :=
+  tnumAt dag.width (dagTnumTable dag) n
+
+def hasExplicitBandMask (dag : Dag) (tbl : Array LeanNative.Analysis.Tnum64) (n : Nat) : Bool :=
   match nodeAt dag n with
-  | some ⟨.const c, _, _⟩ => some (clampWidth dag.width c).toNat
-  | some ⟨.band, _, k⟩ =>
-    match opAt dag k with
-    | some (.const c) => some (clampWidth dag.width c).toNat
-    | _ => none
-  | _ => none
+  | some ⟨.band, l, r⟩ =>
+    (tnumAt dag.width tbl l).mask == 0#64 || (tnumAt dag.width tbl r).mask == 0#64
+  | _ => false
+
+/-- Structural inclusive upper bound on node `n`'s defined value from shared `Tnum64.maxVal`.
+    Preserves constant-masked `.band` bounds (including full-width masks such as `x & 0xff` at
+    `.i8` and `x & -1` at `.i64`) while returning `none` when unconstrained (`y | 5`, `x + 5`). -/
+def bitsUpper (dag : Dag) (n : Nat) : Option Nat :=
+  let tbl := dagTnumTable dag
+  let t := tnumAt dag.width tbl n
+  if (nodeAt dag n).isSome &&
+      (t.mask == 0#64 || hasExplicitBandMask dag tbl n ||
+       decide (t.maxVal < (maskWidth dag.width).toNat)) then
+    some t.maxVal
+  else none
 
 /-- Discharge a guard fact from the DAG structure alone; `true` means it holds in every
 environment. Undischargeable facts must stay caller assumptions. -/
