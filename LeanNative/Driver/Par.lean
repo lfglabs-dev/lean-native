@@ -250,7 +250,9 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
       | .error _ => rawMod
     -- the marked function is not offered to the sequential rewrite, which would replace the loop
     let cands := all.filter fun c => some c.1 != name?
+    let staticRuntime ← IR.onlyInitAndStd env.header.moduleNames
     let (closed, recp) ← classifyFromIngested srcPath markedMod fallbacks mode arch ltoMode true cands (unmarked picked.toOption)
+    let recp := { recp with staticRuntime }
     let ctx ← read
     let state ← get
     let sequential : Sequential := do
@@ -258,7 +260,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
       let ((rawMod, fallbacks, cOut), _) ←
         (prepare rawMod fallbacks cOut).toIO { ctx with initHeartbeats := ← IO.getNumHeartbeats } state
       let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch ltoMode true cands
-      return (closed, recp, cOut)
+      return (closed, { recp with staticRuntime }, cOut)
     return (closed, recp, cOut, picked, hasStartup env, sequential)
   let refuse (reason : String) : Except Refused Built := .error (reason, sequential)
   let (f, e, _) ← match picked with | .ok c => pure c | .error why => return refuse why

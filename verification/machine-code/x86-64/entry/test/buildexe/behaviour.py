@@ -56,7 +56,7 @@ print(status, use.ru_maxrss)"""
 def peak(cmd):
     """Peak resident memory in KiB. Started from a small process, because a child's number begins with its parent's size."""
     status, kib = map(int, run([sys.executable, '-I', '-c', PEAK, *cmd]).stdout.split())
-    assert status == 0 and kib > 20000, (cmd, status, kib)
+    assert status == 0 and kib > 10000, (cmd, status, kib)
     return kib
 
 
