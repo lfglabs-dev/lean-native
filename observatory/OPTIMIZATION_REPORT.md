@@ -17,10 +17,10 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 | Metric | Current Value |
 | :--- | ---: |
-| Active algebra representations (target: consolidate 5 -> 1 shared bridge) | 5 |
+| Active algebra representations (target: consolidate 5 -> 1 shared bridge) | 4 |
 | `WordPeephole.rewriteOp` monolithic dispatch arms | 13 |
 | `CongruenceDag.DagStep` hardcoded algebraic constructors | 18 |
-| `Driver/Optimize.lean` raw string-emitted helper theorems | 12 |
+| `Driver/Optimize.lean` raw string-emitted helper theorems | 9 |
 | `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 7 |
 | Trusted entries (`TRUSTED.md`, hard cap `<= 6`) | 3 |
 | Trusted files / total trusted LOC | 3 files / 2578 LOC |
