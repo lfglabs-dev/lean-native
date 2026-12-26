@@ -41,7 +41,7 @@ def Plan.task (p : Plan) : Task := K.task p.base p.guard
 
 /-- The code of a kernel with the registers of `f`, if these are right. -/
 def body (k : K) (f : Found) : Option Arm :=
-  match assign f.at (comp 128 f.zero k) f.heads [(false, .res)] with
+  match assign f.at (comp 128 f.zero k (fills k)) f.heads [(false, .res)] with
   | some (c, L) =>
     if sup 128 k && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 && fit c && entryOk f.at L then some (emit c) else none
   | none => none
@@ -95,7 +95,7 @@ theorem body_kernel {k : K} {f : Found} {is : Arm} (h : body k f = some is) {g :
   rename_i c' L hc
   simp only [Option.ite_none_right_eq_some, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', Option.some.injEq] at h
   obtain ⟨⟨⟨⟨⟨hk, hz⟩, hres⟩, hfit⟩, hent⟩, rfl⟩ := h
-  obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fun r hr p e => by
+  obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fills_sound · (hb ty hg)) (fun r hr p e => by
     rw [List.any_eq_false] at hz
     exact hz r hr (by rw [e]; rfl)) (hb ty hg) ha ho
   have ha' : Agree f.at L ⟨initX t.x, fun _ => 0, t.m⟩ t := by

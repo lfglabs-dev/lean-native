@@ -23,7 +23,11 @@ def main (args : List String) : IO Unit := do
   let some map := compile mapK | throw (.userError "map_u64")
   let some (mapFast, fs) := compileFast mapK | throw (.userError "map_u64")
   unless fs.contains .avx512f do throw (.userError "map_u64 has no vectors")
-  for (n, c) in [("map", map), ("map_fast", mapFast), ("divisor", divisorCode), ("divisor_fast", divisorFast), ("sum", sumCode), ("sum_fast", sumFast)] do
+  -- the same programs with a buffer that is cleared first, as before `fills`
+  let some mapClear := compile mapK false | throw (.userError "map_u64")
+  let some mapFastClear := choices.findSome? fun c => compile (vectors c.1 c.2 mapK) false | throw (.userError "map_u64")
+  for (n, c) in [("map", map), ("map_fast", mapFast), ("map_clear", mapClear), ("map_fast_clear", mapFastClear),
+      ("divisor", divisorCode), ("divisor_fast", divisorFast), ("sum", sumCode), ("sum_fast", sumFast)] do
     IO.FS.writeBinFile s!"{dir}/{n}.bin" ⟨(c.map UInt8.ofBitVec).toArray⟩
   for (n, k) in [("map", mapK), ("divisor", divisorK), ("sum", sumK)] do
     IO.FS.writeFile s!"{dir}/{n}.ll" (LeanNative.Backend.LLVMAst.PP.ppModule (lowerModule k))

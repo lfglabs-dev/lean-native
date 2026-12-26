@@ -141,7 +141,7 @@ def memoryOf (f : ByteArray) : Image.Memory where
 
 def loaded : Image.Memory := memoryOf program
 
-theorem code_size : codeBytes.size = 148 := by decide +kernel
+theorem code_size : codeBytes.size = 71 := by decide +kernel
 
 theorem load_size {f : ByteArray} {v : Image.View} (h : Image.view f = .ok v) {s : Image.Seg} (hs : s ∈ v.loads) :
     s.off + s.filesz ≤ f.size := by
@@ -149,19 +149,19 @@ theorem load_size {f : ByteArray} {v : Image.View} (h : Image.view f = .ok v) {s
   simp only [Image.goodLoad, Bool.and_eq_true, decide_eq_true_eq] at h
   exact h.1.1.1.1.2
 
-theorem segment_end : segment.off + segment.filesz = 356 := by
+theorem segment_end : segment.off + segment.filesz = 279 := by
   have := code_size
   simp only [segment, textEnd]
   omega
 
-theorem size_of {f : ByteArray} (h : Image.view f = .ok report.view) : 356 ≤ f.size := by
+theorem size_of {f : ByteArray} (h : Image.view f = .ok report.view) : 279 ≤ f.size := by
   have h := load_size h (s := segment) (List.mem_singleton.2 rfl)
   rwa [segment_end] at h
 
-theorem program_size : 356 ≤ program.size := size_of (Image.check_sound accepted).1
+theorem program_size : 279 ≤ program.size := size_of (Image.check_sound accepted).1
 
-theorem loaded_of {f : ByteArray} (size : 356 ≤ f.size) : Image.Loaded 4096 f report.view 0 (memoryOf f) := by
-  have only : ∀ {i s a}, Image.Quiet 4096 report.view i s a → s = segment ∧ 4096 ≤ a ∧ a < 4096 + 356 := by
+theorem loaded_of {f : ByteArray} (size : 279 ≤ f.size) : Image.Loaded 4096 f report.view 0 (memoryOf f) := by
+  have only : ∀ {i s a}, Image.Quiet 4096 report.view i s a → s = segment ∧ 4096 ≤ a ∧ a < 4096 + 279 := by
     intro i s a q
     have hs : s = segment := by
       have := List.mem_of_getElem? q.seg

@@ -92,6 +92,18 @@ The work was built and tested on `mc/arm64-compress` at 1fedb77b (#381) and then
   with vectors, of 3000 that store 2260; 1280 and 638 did not fit in the registers. (One lemma was restated during the run; no definition changed.)
 - Tamper test, the 8 changes of one bit in each byte: 13 programs, 0 accepted, 43128 changes. The twelve named programs ran before the
   commit for stores and the new one after it; `check` and the bytes of the twelve did not change between.
+## Part F: a buffer that the program fills is not cleared (`Mach.fills`, DESIGN.md, "Faster code")
+- **Proved**, same three axioms: `fills_sound` (`LeanNative/Roadmap/Loop/Mach/FullProof.lean`, for ARM too): if `fills k` and `k.inBounds xs`, the result does not depend
+  on what the buffer holds at the start. `compile` and `compileFast` then leave the clearing out. `compile_correct`, `compileFast_correct`, `_total` and `_forms`
+  keep their statements, with `k.denote xs`; `compile_correct'` says it for a caller that chooses to clear or not.
+- `fills` holds for `scaleK` (71 bytes, before 148) and `mapK` (`compile` 59, before 148; `compileFast` 488). It is false for the other instances: they have no buffer or do not
+  write all of it for sure (a filter); their bytes are the same. A program that `fills` does not understand is cleared as before.
+- **The author's own timings, not confirmed by anyone**: `test/time.sh`, Ryzen 9 9950X in a VM, idle, clang 18.1.3; medians of one run, the middle of three at 32 KiB; other
+  runs differ by up to 1.3x there. `map_u64`, cleared first / not cleared: `compileFast` 512 B 23.4 / 9.2, 4 KiB 152 / 21.0, 32 KiB 1229 / 276 ns;
+  `compile` 49.8 / 30.6, 358 / 188, 2947 / 1598 ns. clang -O3 -march=native beside the second: 10.2, 40.2, 391 ns. At 64 B no gain for `compileFast` (6.4 / 6.5).
+- **Run, passed**: `test/run.sh 101 1000`: 9049 cases, 0 failures, 6 of 6 planted faults reported; the buffer holds 0xcc before each call; of 1000 random loops that store 574
+  ran without clearing, 195 with it, 231 did not fit in the registers. Tamper test, one bit in each byte: 13 programs, 41800 changes, 0 accepted.
+- **Not run** on this code: the tamper test with all 255 values, `test/hardware.sh` (no new form: `compile_forms`).
 ## Missing
 - No spills: more than 12 live words or 15 live vectors gives `none`, as can an unlucky colouring. `inBounds` stays a hypothesis; no check of it is compiled.
 - `none` for `alloc`, `Out.buf`, words above 64 bits, more than 6 argument registers, vector min and max, vector shifts by
