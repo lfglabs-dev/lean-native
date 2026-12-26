@@ -52,7 +52,7 @@ structure Contracts (P : ProgEnv) (w : ArrayWrapper) (f : Array UInt32 → Array
   /-- A new object, at an address where nothing lives. -/
   empty : ∀ h n Q, (∀ b, h.lookup? b = none → Room b n → Q (.ptr b) (h.writeCell b (arrayCell 1 #[]))) →
     P.extCall rtEmpty [.imm n] h Q
-  cpuWord : ∀ h Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [] h Q
+  cpuWord : ∀ h n Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [sizeWord n] h Q
   /-- The machine code does nothing and answers 0, or it makes the second object the array `f xs`. -/
   entry : ∀ h a rc xs b z n Q, h.lookup? a = some (arrayCell rc xs) → h.lookup? b = some (arrayCell 1 #[]) → ArrayFits xs →
     Room b xs.size → Cpu z → Q (.word .usize 0#64) h →
@@ -92,8 +92,9 @@ theorem dec_imms (fuel : Nat) (h : Heap) : ∀ l : List UInt32, heapRcDecList fu
     rw [this]; exact dec_imms fuel h l
 
 /-- One reference to an array less. -/
-theorem dec_array {h : Heap} {a : Addr} {rc : Nat} {xs : Array UInt32} (ha : h.lookup? a = some (arrayCell rc xs)) :
+theorem dec_array {h : Heap} {a : Addr} {rc : Nat} {xs : Array UInt32} : h.lookup? a = some (arrayCell rc xs) →
     ∃ h', heapRcDec h (.ptr a) 1 = some h' ∧ ∀ c, h'.lookup? c = if c = a then left true rc xs else h.lookup? c := by
+  intro ha
   have hrc : 1 ≤ rc := by
     unfold Heap.lookup? at ha; split at ha
     · split at ha
@@ -154,6 +155,16 @@ theorem arrayWrapper_ok {P : ProgEnv} {w : ArrayWrapper} {f : Array UInt32 → A
     exact .ret rfl (by simp [valWellFormed, Heap.isLive, hk]) ⟨k, n, rfl, hk, g⟩
   | false =>
   refine .guardFalse (congrArg some few) ?_
+  refine .callExtern (argVals := [sizeWord xs.size]) (Qmid := fun v h' => ∃ z, Cpu z ∧ v = .word .usize z ∧ h = h') rfl e4
+    (c.cpuWord _ _ _ fun z hz => ⟨z, hz, rfl, rfl⟩) ?_
+  rintro _ _ ⟨z, hz, rfl, rfl⟩
+  cases asked : ScalarTy.clamp .usize z != 0#64 with
+  | false =>
+    refine .guardFalse (congrArg some asked) (ordinary _ _ h a rc xs 0 8 _ _ rfl ha fits fun v h' g => ?_)
+    obtain ⟨k, n, rfl, hk, g⟩ := g
+    exact .ret rfl (by simp [valWellFormed, Heap.isLive, hk]) ⟨k, n, rfl, hk, g⟩
+  | true =>
+  refine .guardTrue (congrArg some asked) ?_
   refine .callExtern (argVals := [sizeWord xs.size]) (Qmid := fun v h' => v = .imm xs.size ∧ h = h') rfl e2
     (c.toNat _ _ _ (by omega) ⟨rfl, rfl⟩) ?_
   rintro _ _ ⟨rfl, rfl⟩
@@ -166,9 +177,6 @@ theorem arrayWrapper_ok {P : ProgEnv} {w : ArrayWrapper} {f : Array UInt32 → A
     fun ys k => lookup_write _ _ _ _ (Nat.le_refl 1)
   refine .letLit (.letOp (argVals := [sizeWord xs.size, .word .usize 3#64]) (v := sizeWord (8 * xs.size)) rfl ?_ ?_)
   · exact congrArg (fun z => some (Val.word .usize z)) (times8 _)
-  refine .callExtern (argVals := []) (Qmid := fun v h' => ∃ z, Cpu z ∧ v = .word .usize z ∧ h' = h.writeCell b (arrayCell 1 #[])) rfl e4
-    (c.cpuWord _ _ fun z hz => ⟨z, hz, rfl, rfl⟩) ?_
-  rintro _ _ ⟨z, hz, rfl, rfl⟩
   refine .callExtern (argVals := [.ptr a, sizeWord (8 * xs.size), .ptr b, sizeWord (8 * xs.size), .word .usize z])
     (Qmid := fun v h' => (v = .word .usize 0#64 ∧ h' = h.writeCell b (arrayCell 1 #[])) ∨
       ∃ r, r ≠ 0#64 ∧ v = .word .usize r ∧ h' = (h.writeCell b (arrayCell 1 #[])).writeCell b (arrayCell 1 (f xs))) rfl e5
@@ -232,7 +240,7 @@ def ideal (w : ArrayWrapper) (f : Array UInt32 → Array UInt32) (fn : String) (
   (fn = rtSize ∧ ∃ a rc xs, args = [.ptr a] ∧ h.lookup? a = some (arrayCell rc xs) ∧ Q (sizeWord xs.size) h) ∨
   (fn = rtToNat ∧ ∃ n, args = [sizeWord n] ∧ n < 2 ^ 63 ∧ Q (.imm n) h) ∨
   (fn = rtEmpty ∧ ∃ n, args = [.imm n] ∧ Q (.ptr (unused h)) (h.writeCell (unused h) (arrayCell 1 #[]))) ∨
-  (fn = w.cpuWord ∧ args = [] ∧ Q (.word .usize 0#64) h) ∨
+  (fn = w.cpuWord ∧ ∃ n, args = [sizeWord n] ∧ Q (.word .usize 1#64) h) ∨
   (fn = w.entry ∧ ∃ a rc xs b n z, args = [.ptr a, sizeWord (8 * xs.size), .ptr b, n, .word .usize z] ∧
     h.lookup? a = some (arrayCell rc xs) ∧ Q (.word .usize 1#64) (h.writeCell b (arrayCell 1 (f xs))))
 
@@ -243,7 +251,7 @@ theorem contracts_met (w : ArrayWrapper) (f : Array UInt32 → Array UInt32) (ds
   size h a rc xs Q ha q := .inl ⟨rfl, a, rc, xs, rfl, ha, q⟩
   toNat h n Q hn q := .inr (.inl ⟨rfl, n, rfl, hn, q⟩)
   empty h n Q q := .inr (.inr (.inl ⟨rfl, n, rfl, q _ (unused_free h) trivial⟩))
-  cpuWord h Q q := .inr (.inr (.inr (.inl ⟨rfl, rfl, q _ trivial⟩)))
+  cpuWord h n Q q := .inr (.inr (.inr (.inl ⟨rfl, n, rfl, q _ trivial⟩)))
   entry h a rc xs b z n Q ha _ _ _ _ _ q := .inr (.inr (.inr (.inr ⟨rfl, a, rc, xs, b, n, z, rfl, ha, q _ (by decide)⟩)))
 
 end LeanNative.Replace

@@ -95,7 +95,7 @@ theorem for_exec {x : Nat} {lo hi step : Exp .i64} {body : Stmt} {l n d : Nat} (
   have : s.need (decide (d ≠ 0 ∧ l + n * d + d ≤ 2 ^ 64)) = s := by
     rw [decide_eq_true ⟨by omega, by omega⟩]
     cases s; simp only [St.need, Bool.and_true]
-  simp only [Stmt.exec, at_ hlo (by omega), at_ hhi (by omega), at_ hst (by omega), trip_mul l n hd, this]
+  simp only [Stmt.exec, at_ hlo (by omega), at_ hhi (by omega), at_ hst (by omega), trip_mul hd l n, this]
 
 /-! ### One slot -/
 

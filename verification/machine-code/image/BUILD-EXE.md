@@ -42,10 +42,10 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    - *Where*: in the wrapper, as a part of the guard: `getauxval(AT_HWCAP)` with `HWCAP_SVE`; `cpuid` with `xgetbv` on x86-64. The answer is stored
      once at the start. Not by IFUNC: the checker refuses it, since the call would no longer be direct. `targetHas` in the
      driver asks clang about `-march`, at build time; this is right only for the machine that builds.
-     *x86-64:* the test is in the kernel's own code, not in the wrapper (`call_correct`); the wrapper hands over a word that is made at the first call
-     of a wrapper and then kept (`lean_usize_once`). CPUID and XGETBV are encoded from our syntax trees. `cpuWord_true`: the word that this code
+     *x86-64:* the test is in the kernel's own code, not in the wrapper (`call_correct`); the wrapper hands over a word that is made at the call
+     with which the arrays so far have 512 elements in all, and then kept; the ordinary code takes the calls before (`readerInC` in `ImageRoute.lean`). CPUID and XGETBV are encoded from our syntax trees. `cpuWord_true`: the word that this code
      returns is true, on every valid machine of the CPU model. That it leaves out no feature is tested (`word.py`), not proved; nor is it
-     proved that the program makes the word once and hands it on.
+     proved that the program keeps the word and hands it on.
    - *Trusted*: that the kernel of the OS reports the features correctly and does not move the thread to a core without them.
 5. **Who proves `inBounds` at run time.** Nobody evaluates it at run time, it would run the program twice. The guard does it:
    each recognition rule proves, once, "guard true → `k.inBounds xs = true`" for all inputs, as `chacha_correct`

@@ -1,5 +1,6 @@
-/-! One function that `build-exe` gives an image, called in several ways: `behave MODE N SEED PATTERN REPEAT`. The program writes the
-elements of every array it has, so two builds of it can be compared byte by byte (`behaviour.py`). -/
+/-! One function that `build-exe` gives an image, called in several ways: `behave MODE N SEED PATTERN REPEAT FIRST`. If `FIRST` is
+not 0, the first call gets `FIRST` elements. The program writes the elements of every array it has, so two builds of it can be compared
+byte by byte (`behaviour.py`). -/
 
 def thirds (xs : Array UInt32) : Array UInt32 := xs.filter (fun x => x % 3 == 0)
 
@@ -39,7 +40,8 @@ unsafe def alone (what : String) (xs : Array UInt32) : IO Unit := do
 
 unsafe def main (args : List String) : IO Unit := do
   let mode := args.headD "own"
-  let [n, seed, pattern, repeats] := (args.drop 1).map (·.toNat!) | throw (.userError "MODE N SEED PATTERN REPEAT")
+  let [n, seed, pattern, repeats, first] := (args.drop 1).map (·.toNat!) | throw (.userError "MODE N SEED PATTERN REPEAT FIRST")
+  if first != 0 then show_ (thirds (_root_.make first 7 0))
   let make (k : Nat) := make n (seed + k).toUInt64 pattern
   match mode with
   | "own" =>
