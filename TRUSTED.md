@@ -248,9 +248,9 @@ the runtime.
   - The digests of the toolchain's modules and of `Kernel.olean`, taken when this compiler was built
     (`LeanNative/Driver/KernelBase.lean`), are those of an honest Lean 4.37.1. That file is data, made by
     the build.
-  - `reachedCalls`, `stockCandidates` and `extractExportedDefSym?` (`LeanNative/Driver/BuildExe.lean`, the
-    entry above), `addFresh` (`LeanNative/Driver/ParRecognise.lean`), `mangleDeclName`
-    (`LeanNative/IR/LCNFIngest.lean`) and `exactEq` (`LeanNative/IR/LNIR0.lean`) do what their names say:
+  - `reachedCalls`, `stockCandidates` and `extractExportedDefSym?` in `LeanNative/Driver/BuildExe.lean` (the
+    entry above), `addFresh` in `LeanNative/Driver/ParRecognise.lean`, `mangleDeclName` in
+    `LeanNative/IR/LCNFIngest.lean` and `exactEq` in `LeanNative/IR/LNIR0.lean` do what their names say:
     code that the ordinary or the parallel build uses as well.
   - The passes after `install`, `assembleModule` and LLVM keep the meaning of the program, as in every build.
 - **Not tested:** CI does not run the attack suite of `accept`, which takes longer than ten minutes. A change
