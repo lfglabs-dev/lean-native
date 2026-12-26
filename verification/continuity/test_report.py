@@ -343,6 +343,19 @@ class ContinuityTests(unittest.TestCase):
             with self.subTest(comment=line):
                 report.check_trusted_files(text, {**sources, 'LeanNative.lean': f'{line}\n{sources["LeanNative.lean"]}'})
 
+    def test_manifests_are_the_reviewed_ones(self):
+        """The other faults are in verification/machine-code/test_manifest.py."""
+        data = report.report()
+        path = next(iter(report.MANIFESTS))
+        for bad, message in (({**report.MANIFESTS, path: 'a' * 64}, 'changed. Reviewers must read'),
+                             ({path: report.MANIFESTS[path]}, 'are not the reviewed list')):
+            with self.subTest(message), patch.object(report, 'MANIFESTS', bad):
+                with self.assertRaisesRegex(ValueError, message):
+                    report.validate(data)
+        size = data['trusted_size']
+        self.assertEqual(sorted(size['product']), sorted(report.TRUSTED_FILES))
+        self.assertEqual(sorted(size['experimental']), sorted(set(report.MANIFESTS) - set(report.TRUSTED_FILES)))
+
     def test_trust_ratchet_blocks_growth(self):
         self.assertEqual(report.TRUST_RATCHET, {
             'max_bv_decide_theorems': 0,
