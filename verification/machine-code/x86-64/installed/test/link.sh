@@ -11,7 +11,8 @@ for kind in exec pie; do
   [ $kind = pie ] && c=-fPIE l=-pie || { c=-fno-pie; l=-no-pie; }
   for s in user main; do $cc -O2 -Wall $c -c test/$s.c -o "$dir/$s-$kind.o"; done
   $cc $l -fuse-ld=lld -Wl,-z,separate-loadable-segments "$dir/main-$kind.o" "$dir/user-$kind.o" "$dir/kernels.o" -o "$dir/$kind"
-  echo "$kind: $("$dir/$kind")"
+  out=$("$dir/$kind")  # on its own line, so that a crash ends the script
+  echo "$kind: $out"
   for k in sum_u64 scale_u32; do $image check "$dir/$kind" $k "$dir/$k.bin" "$dir/user-$kind.o"; done
 done
 python3 -I test/tamper.py "$PWD/$image" "$dir"
