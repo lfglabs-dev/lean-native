@@ -1,10 +1,11 @@
 import Entry.Call
 import Entry.FilterProof
+import Entry.Spec
 
 /-!
 # The machine code computes the user's function
 
-The function is `multiplesOf3` below, an ordinary Lean function on `Array UInt32`. `multiplesOf3_correct` speaks about
+The function is `multiplesOf3` of `Spec.lean`, an ordinary Lean function on `Array UInt32`. `multiplesOf3_correct` speaks about
 the bytes of the final file, the registers and the memory at the call, and `multiplesOf3 xs`; no kernel, no `K.denote`
 and no `inBounds` is left in it.
 
@@ -27,9 +28,6 @@ open X86 X86.User X86.User.Linux Kernels X86Lower LeanNative.Backend.TargetIR
 open LeanNative.Loop hiding St
 open LeanNative.Loop.Mach (rdN Args Result)
 open Installed (Agree Used Unpushed bits isCall slot returnsTo)
-
-/-- **The user's function.** -/
-def multiplesOf3 (xs : Array UInt32) : Array UInt32 := xs.filter (fun x => x % 3 == 0)
 
 /-! ## The array as bytes -/
 
