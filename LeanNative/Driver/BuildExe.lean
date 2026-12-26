@@ -1098,12 +1098,19 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         let rtBc := (workDir / "lean_native_rt.bc").toString
         let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
         compileWithRuntime clangBin optFlag ltoFlags workDir llOutPath rtBc lnirObj
-      -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
-      -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
+      -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions and neither
+      -- defines nor calls a runtime shim (hybrid only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
       -- init/closed symbols leaked.
       if receipt.mode != .lnir then
-        let nmArgsStock := if arch.isDarwin then #["-g", stockObj] else #["--defined-only", stockObj]
+        let nmArgsStock := if arch.isDarwin then #["-g", stockObj] else #[stockObj]
         let stockSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsStock) arch.isDarwin
+        if stockSyms.isEmpty then
+          throw <| IO.userError "[lean-native] fail-closed: nm lists no symbol of stock.o"
+        -- Only the program itself can bring such a name into `stock.o`. `shimSymbolCollision?` finds most of
+        -- them earlier; this check sees every one that the linker would bind to a shim.
+        if let some (_, sym) := stockSyms.find? (·.2.startsWith "lean_native_rt_") then
+          throw <| IO.userError s!"[lean-native] fail-closed: export symbol collision on '{sym}': the program's \
+            C code names it and names with the prefix lean_native_rt_ belong to the lean-native runtime; rename the symbol"
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
