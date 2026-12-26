@@ -50,12 +50,14 @@ def retItem : Item := plain Kernels.ret
 /-! ## The checker -/
 
 /-- What the search found: registers to clear at entry, the register of each virtual register, and the
-live registers at the loop heads; the length of the vectors, `none` for a program without. -/
+live registers at the loop heads; the length of the vectors, `none` for a program without; `keep` if the caller's buffer is not
+cleared, see `Full.lean`. -/
 structure Found where
   len : Option Length := none
   zero : Live VR
   place : List (VR × Nat)
   heads : Hint VR
+  keep : Bool := false
   deriving Inhabited
 
 /-- 99 is no register, so `fit` rejects code with a virtual register that has no place. -/
@@ -72,11 +74,11 @@ def entryOk (n : Nat) (ρ : VR → Nat) (L : Live VR) : Bool :=
     | _ => false
 
 /-- The program with virtual registers. -/
-def virtual (W : Nat) (zero : Live VR) (k : K) : Code VR := tidy (fuse (index (comp W zero k) []).1)
+def virtual (W : Nat) (zero : Live VR) (k : K) (keep : Bool) : Code VR := tidy (fuse (index (comp W zero k keep) []).1)
 
 /-- The instructions for the choices `f`. -/
 def items (k : K) (f : Found) : Items :=
-  match assign f.at (virtual (width f.len) f.zero k) f.heads [(false, .res)] with
+  match assign f.at (virtual (width f.len) f.zero k f.keep) f.heads [(false, .res)] with
   | some (c, _) => body f.len (abiArgs k) c ++ [retItem]
   | none => []
 
@@ -86,7 +88,7 @@ def needs (k : K) (f : Found) : List Feature :=
 
 def check (k : K) (f : Found) (bytes : List Byte) : Bool :=
   sup (width f.len) k && decide (abiArgs k ≤ 6) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
-    match assign f.at (virtual (width f.len) f.zero k) f.heads [(false, .res)] with
+    match assign f.at (virtual (width f.len) f.zero k f.keep) f.heads [(false, .res)] with
     | some (c, L) =>
       fit f.len (written c) c && entryOk (abiArgs k) f.at L && decide ((kept c).length ≤ 6) &&
         (kept c).all (· < 12) && (items k f).all (fun i => !i.bytes.isEmpty) &&
@@ -98,10 +100,7 @@ def check (k : K) (f : Found) (bytes : List Byte) : Bool :=
 abbrev View := X86.User.View Linux.interface Linux.State
 
 /-- The bytes of the program's address space: 0 where nothing is readable. -/
-def flat (v : View) (m : Contents) : FlatMem := fun p =>
-  match v.kernel.space.lookup .read p.toNat with
-  | some a => m.get a
-  | none => 0#8
+def flat (v : View) (m : Contents) : FlatMem := shown v.kernel.space m
 
 /-- Readable user memory that no other process changes. -/
 def Readable (fp : Footprint) (v : View) (p : BitVec 64) : Prop :=
@@ -121,6 +120,15 @@ def outPtr (k : K) (g : Table Gpr U64) : BitVec 64 := argOf g (argCount k.params
 def Buffer (k : K) (xs : List Arg) (g : Table Gpr U64) (p : BitVec 64) : Prop :=
   ∃ i, i < (k.outSize xs).toNat ∧ p = outPtr k g + BitVec.ofNat 64 i
 
+/-- A store into the output buffer does not reach the byte that address `q` shows to an access of this kind. Two
+addresses of a process may well show one physical byte; this is only about `q` and the buffer. -/
+def Clear (k : K) (xs : List Arg) (g : Table Gpr U64) (v : View) (kind : AccessKind) (q : Nat) : Prop :=
+  ∀ p a, Buffer k xs g p → v.kernel.space.lookup .write p.toNat = some a → v.kernel.space.lookup kind q ≠ some a
+
+/-- Readable user memory that a store into the output buffer does not change. -/
+def Input (k : K) (xs : List Arg) (g : Table Gpr U64) (fp : Footprint) (v : View) (p : BitVec 64) : Prop :=
+  Readable fp v p ∧ Clear k xs g v .read p.toNat
+
 /-- A call of the bytes at `base` with the arguments `xs`, which returns to `ret`. `features` are the CPU
 features that the code needs. -/
 structure Before (k : K) (features : List Feature) (xs : List Arg) (bytes : List Byte) (h : UserConfig)
@@ -130,16 +138,19 @@ structure Before (k : K) (features : List Feature) (xs : List Arg) (bytes : List
   rip : a.int.rip = Bits.ofNat 64 base
   /-- Words are in RDI, RSI, RDX, RCX, R8, R9 with open upper bits; each byte array is given by pointer and
   size, is readable, holds its bytes and is apart from the output buffer. -/
-  args : Args (Readable fp v) (Buffer k xs a.int.gpr) (argOf a.int.gpr) (flat v m) 0 k.params xs
-  buffer : ∀ p, Buffer k xs a.int.gpr p → Writable fp v p ∧ (p.toNat < base ∨ base + bytes.length ≤ p.toNat) ∧
-    (p.toNat < (a.int.gpr.get .rsp).toNat ∨ (a.int.gpr.get .rsp).toNat + 8 ≤ p.toNat)
+  args : Args (Input k xs a.int.gpr fp v) (Buffer k xs a.int.gpr) (argOf a.int.gpr) (flat v m) 0 k.params xs
+  buffer : ∀ p, Buffer k xs a.int.gpr p → Writable fp v p
+  /-- The buffer has no byte twice. -/
+  once : ∀ p q a', Buffer k xs a.int.gpr p → v.kernel.space.lookup .write p.toNat = some a' →
+    Buffer k xs a.int.gpr q → v.kernel.space.lookup .read q.toNat = some a' → q = p
+  /-- The buffer is apart from the code. -/
+  textClear : ∀ i, i < bytes.length → Clear k xs a.int.gpr v .execute (base + i)
   /-- The return address is on the stack. -/
   slot : PointsTo v.kernel.space fp m .read (a.int.gpr.get .rsp).toNat ret.toBytes
+  slotClear : ∀ i, i < 8 → Clear k xs a.int.gpr v .read ((a.int.gpr.get .rsp).toNat + i)
   slotLow : (a.int.gpr.get .rsp).toNat < 2 ^ 47
   slotAligned : (a.int.gpr.get .rsp).toNat % 8 = 0
   retLow : ret.toNat < 2 ^ 47
-  /-- No byte has two linear addresses. -/
-  apart : v.kernel.space.Apart
   cpu : ∀ j, features.all (h.cfg.cpu j).has = true
   /-- Only for code with vectors: the operating system has switched on the AVX-512 state. -/
   os : features.contains .avx512f = true → Avx512 h
@@ -160,6 +171,51 @@ structure After (k : K) (xs : List Arg) (v : View) (ret : U64) (a : Vec.Register
   /-- Bits 128 to 511 of ZMM0 to ZMM15 are as before or 0, so no VZEROUPPER is needed. -/
   upper : ∀ r : VReg, r.toNat < 16 → (b.vec.get r).extractLsb' 128 384 = (a.vec.get r).extractLsb' 128 384 ∨
     (b.vec.get r).extractLsb' 128 384 = 0
+
+/-! ## Machines without shared bytes -/
+
+theorem args_imp {rd rd' wr : BitVec 64 → Prop} {A : Nat → BitVec 64} {m m' : FlatMem} {n : Nat} {ps : List PTy}
+    {xs : List Arg} (h : Args rd wr A m n ps xs) (hr : ∀ p, rd p → ¬ wr p → rd' p) (hm : ∀ p, rd p → m' p = m p) :
+    Args rd' wr A m' n ps xs := by
+  induction h with
+  | nil => exact .nil
+  | word hv _ ih => exact .word hv ih
+  | bytes hs hb hsp _ ih =>
+    exact .bytes hs (fun i hi => (hm _ (hsp i hi).1).trans (hb i hi)) (fun i hi => ⟨hr _ (hsp i hi).1 (hsp i hi).2, (hsp i hi).2⟩) ih
+
+/-- If no byte of the machine has two linear addresses, it is enough that the addresses are apart. -/
+theorem Before.of_apart {k : K} {features : List Feature} {xs : List Arg} {bytes : List Byte} {h : UserConfig}
+    {fp : Footprint} {v : View} {base : Nat} {ret : U64} {a : Vec.Registers} {m : Contents}
+    (apart : v.kernel.space.Apart) (text : PointsTo v.kernel.space fp m .execute base bytes)
+    (textLow : base + bytes.length < 2 ^ 47) (rip : a.int.rip = Bits.ofNat 64 base)
+    (args : Args (Readable fp v) (Buffer k xs a.int.gpr) (argOf a.int.gpr) (flat v m) 0 k.params xs)
+    (buffer : ∀ p, Buffer k xs a.int.gpr p → Writable fp v p ∧ (p.toNat < base ∨ base + bytes.length ≤ p.toNat) ∧
+      (p.toNat < (a.int.gpr.get .rsp).toNat ∨ (a.int.gpr.get .rsp).toNat + 8 ≤ p.toNat))
+    (slot : PointsTo v.kernel.space fp m .read (a.int.gpr.get .rsp).toNat ret.toBytes)
+    (slotLow : (a.int.gpr.get .rsp).toNat < 2 ^ 47) (slotAligned : (a.int.gpr.get .rsp).toNat % 8 = 0)
+    (retLow : ret.toNat < 2 ^ 47) (cpu : ∀ j, features.all (h.cfg.cpu j).has = true)
+    (os : features.contains .avx512f = true → Avx512 h) : Before k features xs bytes h fp v base ret a m where
+  text; textLow; rip; slot; slotLow; slotAligned; retLow; cpu; os
+  args := args_imp args (fun q hq nb => ⟨hq, fun p _ hp e e' => nb (BitVec.eq_of_toNat_eq (apart _ _ _ _ _ e' e) ▸ hp)⟩) fun _ _ => rfl
+  buffer p hp := (buffer p hp).1
+  once _ _ _ _ e _ e' := BitVec.eq_of_toNat_eq (apart _ _ _ _ _ e' e)
+  textClear i hi p _ hp e e' := by have := apart _ _ _ _ _ e' e; have := (buffer p hp).2.1; omega
+  slotClear i hi p _ hp e e' := by have := apart _ _ _ _ _ e' e; have := (buffer p hp).2.2; omega
+
+/-! ## The size of the result -/
+
+theorem denote_size {W : Nat} {k : K} (hk : sup W k = true) {xs : List Arg} {b : ByteArray} (h : k.denote xs = .buf b) :
+    b.size = (k.outSize xs).toNat := by
+  simp only [sup, Bool.and_eq_true] at hk
+  cases ho : k.out with
+  | buf size => rw [ho] at hk; simp at hk
+  | word w e => simp only [K.denote, ho] at h; cases h
+  | into size =>
+    simp only [K.denote, ho] at h
+    cases h
+    rw [K.run, exec_size]
+    simp only [K.start, K.outSize, ho, St.lend, Bufs.get_put_same, size_zeros]
+    rfl
 
 /-! ## The code around the program: proof -/
 
@@ -365,7 +421,8 @@ from a call of `bytes` with arguments `xs` in the contract of `k` returns to the
 `K.denote k xs`. `Vec.Reaches` is about each instruction decoded from memory, all answers to the model's
 nondeterministic questions, and restarts after page faults; `total` below is about whole machines. -/
 theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f bytes = true)
-    {xs : List Arg} (hb : k.inBounds xs = true) {h : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64}
+    {xs : List Arg} (hb : k.inBounds xs = true) (full : f.keep = true → AnyStart k xs)
+    {h : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64}
     {a : Vec.Registers} {m : Contents} (hs : Before k (needs k f) xs bytes h fp v base ret a m) :
     Vec.Reaches h fp v (After k xs v ret a m) a m := by
   simp only [check, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true'] at hc
@@ -376,21 +433,21 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
     obtain ⟨⟨⟨⟨⟨hfit, hent⟩, hlen⟩, -⟩, hne⟩, hbytes⟩ := hc
     let C : Ctx := {
       h, f := fp, v, base, code := bytes, m0 := m
-      rd := Readable fp v
+      rd := Input k xs a.int.gpr fp v
       wr := Buffer k xs a.int.gpr
       Fin := After k xs v ret a m
       text := hs.text
       low := hs.textLow
-      apart := hs.apart
-      notText := fun p hp => (hs.buffer p hp).2.1
-      user := fun p hp => hp.elim (·.1) fun hp => (hs.buffer p hp).1.1.1
-      read := fun p hp => hp.elim (·.2) fun hp => (hs.buffer p hp).1.1.2
-      write := fun p hp => (hs.buffer p hp).1.2 }
+      textClear := fun p x hp e i hi => hs.textClear i hi p x hp e
+      once := fun p q x hp e hq e' => hq.elim (fun hq => absurd e' (hq.2 p x hp e)) fun hq => hs.once p q x hp e hq e'
+      user := fun p hp => hp.elim (·.1.1) fun hp => (hs.buffer p hp).1.1
+      read := fun p hp => hp.elim (·.1.2) fun hp => (hs.buffer p hp).1.2
+      write := fun p hp => (hs.buffer p hp).2 }
     have hbuf : Span (Buffer k xs a.int.gpr) (argOf a.int.gpr (argCount k.params)) (k.outSize xs).toNat :=
       fun i hi => ⟨i, hi, rfl⟩
-    obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fun r hr p e => by
+    obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero full (fun r hr p e => by
       rw [List.any_eq_false] at hz
-      exact hz r hr (by rw [e]; rfl)) hb hs.args hbuf
+      exact hz r hr (by rw [e]; rfl)) hb (args_imp hs.args (m' := C.flat m) (fun _ h _ => h) fun p hp => C.flat_in (.inl hp)) hbuf
     have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)
     have hA : f.len.isSome = true → Avx512 h := fun e => hs.os (by
       rw [needs, ite_eq_left e, List.contains_iff_mem, List.mem_eraseDups]; simp)
@@ -398,7 +455,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
     have hdo : Do C (body f.len (abiArgs k) c) s fun t => (∃ T : MSt (width f.len) Nat, Result (outPtr k a.int.gpr) (T.x 0) T.m (k.denote xs) ∧
         t.gpr.get .rax = T.x 0 ∧ T.m = C.flat t.mem) ∧ Left s t := by
       refine body_do (P := fun T => Result (outPtr k a.int.gpr) (T.x 0) T.m (k.denote xs)) hn hA hfit hlen fun T hT hm => ?_
-      have ha : Agree f.at L ⟨initX (argOf a.int.gpr), fun _ => 0, flat v m⟩ T := by
+      have ha : Agree f.at L ⟨initX (argOf a.int.gpr), fun _ => 0, C.flat m⟩ T := by
         have hent := List.all_eq_true.1 hent
         refine ⟨fun r hr => ?_, fun r hr => ?_, hm⟩
         · have := hent _ hr
@@ -430,17 +487,22 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
       refine reach_ret (w := ret) hat.2 gt ?_ (by rw [hsp]; exact hs.slotAligned) (by rw [hsp]; exact hs.slotLow) hs.retLow ?_
       · rw [hsp]
         refine hs.slot.congr fun j x within found _ => gt x fun p hp e => ?_
-        have e1 := hs.apart _ _ _ _ _ found e
-        have e2 := (hs.buffer p hp).2.2
         rw [size_toBytes] at within
-        omega
+        exact hs.slotClear j within p x hp e found
       · have get : ∀ g, g ≠ .rsp → (t.gpr.set .rsp (t.gpr.get .rsp + 8#64)).get g = t.gpr.get g := fun g hg => by
           simp [Table.get_set', hg]
         refine ⟨rfl, ?_, ?_, gt, fun g mg => ?_, hl.df, hl.upper⟩
         · show (t.gpr.set .rsp (t.gpr.get .rsp + 8#64)).get .rsp = _
           rw [hsp]; simp [Table.get_set']
-        · show Result _ ((t.gpr.set .rsp (t.gpr.get .rsp + 8#64)).get .rax) (C.flat t.mem) _
-          rw [get _ (by decide), hax, ← hTm]; exact hT
+        · show Result _ ((t.gpr.set .rsp (t.gpr.get .rsp + 8#64)).get .rax) (flat v t.mem) _
+          rw [get _ (by decide), hax]
+          rw [hTm] at hT
+          cases hd : k.denote xs with
+          | word w e => rw [hd] at hT; exact hT
+          | buf b =>
+            rw [hd] at hT
+            refine ⟨hT.1, fun i hi => ?_⟩
+            exact (C.flat_in (.inr ⟨i, denote_size hk hd ▸ hi, rfl⟩)).symm.trans (hT.2 i hi)
         · refine (get g ?_).trans (hl.saved g mg)
           rintro rfl; exact absurd mg (by decide)
     have e : s.at (Bits.ofNat 64 (C.base + 0)) = a := by

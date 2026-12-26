@@ -48,7 +48,7 @@ theorem writable {p : BitVec 64} (h : p.toNat / 4096 = 2) : Writable fp (view v�
 theorem flat_data {p : BitVec 64} (h : p.toNat / 4096 = 2) :
     flat (view v₀) (contents code data ret) p = data.getD (p.toNat - 8192) 0#8 := by
   have ⟨x, h1, _⟩ := (readable (v₀ := v₀) h).2
-  rw [flat, h1]
+  rw [flat, shown, h1]
   have e : x = p.toNat := AddConst.lookup_same h1
   subst e
   simp [contents, h]
@@ -62,33 +62,24 @@ theorem call_ok {features : List Feature} (gpr : a.int.gpr = regs args) (rip : a
       (flat (view v₀) (contents code data ret)) 0 k.params xs)
     (hbuf : ∀ p, Buffer k xs (regs args) p → p.toNat / 4096 = 2)
     (cpu : ∀ j, features.all (host.cfg.cpu j).has = true) :
-    Before k features xs code host fp (view v₀) 4096 ret a (contents code data ret) where
-  text := on_page (n := 1) (offset := 0) (by decide) (by omega) fun k lt => by
-    have e : (1 * 4096 + 0 + k) / 4096 = 1 := by omega
+    Before k features xs code host fp (view v₀) 4096 ret a (contents code data ret) := by
+  refine .of_apart AddConst.apart (on_page (n := 1) (offset := 0) (by decide) (by omega) fun k lt => ?_) (by omega) rip
+    (gpr ▸ hargs) (fun p hp => ?_) ?_ (by rw [gpr]; exact (by decide : (12288#64 : U64).toNat < 2 ^ 47))
+    (by rw [gpr]; exact (by decide : (12288#64 : U64).toNat % 8 = 0)) low cpu fun _ => host_avx
+  · have e : (1 * 4096 + 0 + k) / 4096 = 1 := by omega
     simp only [contents, Table.get_ofFn, e]
     rw [show 1 * 4096 + 0 + k - 4096 = k by omega]; rfl
-  textLow := by omega
-  rip := rip
-  args := gpr ▸ hargs
-  buffer p hp := by
-    rw [gpr] at hp ⊢
+  · rw [gpr] at hp ⊢
     have h := hbuf p hp
     refine ⟨writable h, .inr (by omega), .inl ?_⟩
     show _ < (12288#64 : U64).toNat
     simp; omega
-  slot := by
-    rw [gpr]
+  · rw [gpr]
     refine on_page (n := 3) (offset := 0) (by decide) (by rw [size_toBytes]; decide) fun k lt => ?_
     rw [size_toBytes] at lt
     have e : (3 * 4096 + 0 + k) / 4096 = 3 := by omega
     simp only [contents, Table.get_ofFn, e]
     rw [show 3 * 4096 + 0 + k - 12288 = k by omega]; rfl
-  slotLow := by rw [gpr]; exact (by decide : (12288#64 : U64).toNat < 2 ^ 47)
-  slotAligned := by rw [gpr]; exact (by decide : (12288#64 : U64).toNat % 8 = 0)
-  retLow := low
-  apart := AddConst.apart
-  cpu := cpu
-  os _ := host_avx
 
 theorem machine_valid : host.Valid .manual ∧ fp.Valid := ⟨wide_valid (by decide), footprint_valid⟩
 

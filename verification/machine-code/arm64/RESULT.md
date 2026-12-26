@@ -19,7 +19,7 @@ theorem compile_correct {k : K} {bytes : List (BitVec 8)} (h : compile k = some 
 
 What `Before` and `After` do not promise:
 - The flags, x0-x17, v0-v7, v16-v31 and the high halves of v8-v15 may change, as AAPCS64 allows.
-- Inputs may overlap each other, but not the output buffer. The buffer is cleared first.
+- Inputs may overlap each other, but not the output buffer. The buffer is cleared first, unless `Mach.fills` shows that the program writes all of it (`DESIGN.md`).
 - The length register that follows a buffer pointer is not constrained and not used: the size comes from `K.outSize`.
 - A narrow result is zero-extended in x0.
 - The model is one user thread on ordinary little-endian memory. Whoever maps the bytes at run time must make them visible to
@@ -41,7 +41,7 @@ What `Before` and `After` do not promise:
   max, add/sub on masks, other shuffles and other vector shapes.
 - Nothing ran on real hardware, only under qemu. No object file, linking or threads.
 - Compaction code is 692 bytes (u32) and 476 (u64). `mc/arm64-compress`, on top, has SVE `COMPACT`.
-  Speed was not measured. The code is not tuned: `Out.into` first clears the buffer.
+  Speed was not measured. The code is not tuned: `Out.into` first clears the buffer, unless `Mach.fills` accepts the program (later addition).
 
 ## Numbers (16 cores, Lean 4.37.1)
 | | Time | Peak memory of a process |
@@ -58,6 +58,12 @@ What `Before` and `After` do not promise:
   15, 16, 17, 1003 and random programs. Inputs end at an unmapped page. The harness reports all 3 planted faults.
 - Changed bytes: `test/Tamper.lean` puts the 255 other values into every byte of the 9 examples: 549780 changes, 0 accepted.
   `mutants_refused` proves it in the kernel for each single bit of the sum.
+
+## Later: no clearing of a buffer that is filled
+`compile` leaves the clearing out if `Mach.fills k` holds (`DESIGN.md`); `compile_correct` is as before, and of the examples only `scaleK`
+changes, from 172 to 80 bytes. Speed was not measured. On this code, under qemu 8.2.2: `test/run.sh 101 3000`, 20088 cases at each of 4 SVE lengths, 0 failures,
+4 of 4 planted faults reported; of 3000 random loops that store, 2125 were not cleared, 763 were, 112 did not fit in the registers. `test/Tamper.lean`: 11
+programs, 699720 changes, 0 accepted.
 
 ## Commands
     git fetch origin mc/arm64-lowering; git checkout FETCH_HEAD; cd verification/machine-code/arm64/lower
