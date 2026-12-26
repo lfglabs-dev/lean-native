@@ -20,9 +20,14 @@ It needs Linux on x86-64 with POPCNT and AVX-512 F, DQ and VL, clang (or `CC=gcc
     test/hardware.sh 1 512           # SEED, CASES PER FORM; 16 minutes on the author's machine, one thread
     test/hardware.sh 2 512           # other random cases
 
+Run on two processors, both under a hypervisor, 512 cases per form: AMD EPYC 9575F (seed 1) and AMD Ryzen 9 9950X3D on lean.ci (seeds 1
+and 2): 140800 cases each, 0 differences, all 275 wrong cases reported. Both are Zen 5; no Intel processor has been tested.
+
 The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 275 wrong cases (below) are
-reported. Exit code 2: the test could not run. The output has one line for each form. A form with a difference is **blocked**: the test
-prints bytes, expected and actual values, and masks nothing.
+reported. Exit code 2: the test could not run. The output has one line for each form. A form with a difference is **blocked**. For
+its first three differences the test prints the bytes and what differs: values for registers and flags, only the place for memory, MXCSR and
+segments. Not compared: flags that the manuals leave undefined (the
+output names them for each form), TF, RF, and memory outside the two areas described below.
 
 ## What is compared
 `test/Hardware.lean` runs the model (`Instr.dispatch`, the function in the theorem) and writes start and end states; `test/hardware.c` runs
@@ -31,9 +36,10 @@ the same bytes, one instruction alone in a traced child process (`PTRACE_SINGLES
   registers of 512 bits, 8 mask registers. Compared as well: MXCSR, segment registers, FS and GS base, the signal.
 - Memory: two areas of four pages. 192 bytes around the access are random and compared; the rest is compared with a fixed pattern.
 - Addresses `base + displacement` and `base + index * 1, 2, 4, 8 + displacement`.
-- Operands: all 225 pairs of registers, all immediate shift counts, all VALIGND counts, all 128 values of the status flags and DF, then
-  random ones. Values: 0, 1, -1, the ends of 8, 16, 32 and 64 bits, single bits, random; lanes of two vectors are often equal or differ in one
-  bit. Constants and displacements at the ends of 8 and 32 bits. Data unaligned, across cache lines and pages, at low and high addresses,
+- Operands: all 225 pairs of the two operand registers (in an address: data and index register); the base register and the vector
+  registers are sampled, and all registers after the first 225 cases. Immediate shift counts, VALIGND counts and the 128 values of the
+  status flags and DF follow from the case number: all of them, then the same again. Values: 0, 1, -1, the ends of 8, 16, 32 and 64
+  bits, single bits, random; lanes of two vectors are often equal or differ in one bit. Constants and displacements at the ends of 8 and 32 bits. Data unaligned, across cache lines and pages, at low and high addresses,
   with sums of base and index that wrap; code across a page end. DIV also with divisor 0 and too large a quotient (the model's fault is the
   processor's).
 - Each case runs four times in the model with different answers to what it leaves open. Anything but flags that then varies is an error.
@@ -57,7 +63,8 @@ statement: the model lets an undefined flag have any value, and `compile_correct
 
 ## Wrong cases
 `test/Hardware.lean SEED 1 wrong` makes one wrong case for each form: another value in a register, RSP, RIP, a flag, a mask register, each part of
-a vector, memory, the signal, or, for the memory forms, the bytes at another place. The harness has to report all 275.
+a vector, memory, the signal, or, for the memory forms, the bytes at another place, where the first byte is another one by construction. The harness has
+to report all 275; the script fails otherwise.
 
 ## Not covered
 - Accesses that fault, page tables, other cores, interrupts, self-modifying code, and the order of memory accesses; one instruction at a time.

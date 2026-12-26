@@ -176,6 +176,11 @@ def usesMemory : Form → Option (Option Insn.Scale)
   | .load _ ix | .store _ ix | .vload _ ix | .vstore _ ix => some ix
   | _ => none
 
+/-- The byte that `hardware.c` keeps at an address of a data area outside the window (`blank` there). -/
+def background (address : Nat) : UInt8 :=
+  let i := address - (if address < dataHigh then dataLow else dataHigh)
+  .ofNat (i * 167 + i / 256 * 59 + 13)
+
 def mkCase (index : Nat) (f : Form) (i : Nat) : Gen (Except String Case) := do
   let mut o ← operands f i
   let at_ ← target
@@ -340,14 +345,14 @@ def name : Form → String
   | .load w ix => s!"load{w.bits} [{place ix}]"
   | .store w ix => s!"store{w.bits} [{place ix}]"
   | .save => "MOVQ xmm, r64" | .restore => "MOVQ r64, xmm"
-  | .vmov L => s!"VMOVDQA64 {L.bits}" | .vsplat L k => s!"VPBROADCAST{k} {L.bits}, r"
+  | .vmov L => s!"VMOVDQU32 {L.bits}" | .vsplat L k => s!"VPBROADCAST{k} {L.bits}, r"
   | .vbin L op k => s!"{packedName op}{k} {L.bits}" | .vcmp L p k => s!"{predName p}{k} {L.bits}"
   | .vshift L op k => s!"{match op with | .shl => "VPSLL" | .shr => "VPSRL" | _ => "VPSRA"}{k} {L.bits}, imm8"
   | .vblend L k => s!"VPBLENDM{k} {L.bits}"
   | .vfill L k => s!"VPMOVM2{k} {L.bits}" | .valign L => s!"VALIGND {L.bits}"
   | .vcompress L k => s!"VPCOMPRESS{k} {L.bits}" | .vlow k => s!"VMOV{k} r, xmm"
-  | .vload L ix => s!"VMOVDQU64 {L.bits}, [{place ix}]"
-  | .vstore L ix => s!"VMOVDQU64 [{place ix}], {L.bits}"
+  | .vload L ix => s!"VMOVDQU32 {L.bits}, [{place ix}]"
+  | .vstore L ix => s!"VMOVDQU32 [{place ix}], {L.bits}"
 
 def main (args : List String) : IO Unit := do
   let seed := (args.getD 0 "1").toNat!
@@ -373,6 +378,11 @@ def main (args : List String) : IO Unit := do
       match c with
       | .error m => fail m
       | .ok c =>
+        let kind := if (usesMemory f).isSome then 12 else index % 12
+        -- a wrong memory case differs for every seed: the first byte is not the one that `hardware.c` has at the real place
+        let c := if wrong && kind == 12 then
+            { c with window := { c.window with bytes := c.window.bytes.set! 64 (background (c.window.at_ + 64) ^^^ 0x55) } }
+          else c
         let insn := f.insn o
         match wishes.mapM (run cpu · c insn), run zen ⟨false, fun _ => 0⟩ c insn with
         | .ok (x :: xs), .ok z =>
@@ -382,7 +392,6 @@ def main (args : List String) : IO Unit := do
           let manual := if x.divide then 0 else undefinedFlags o (c.start.gpr[1]!).toNat f
           if opened ≠ manual then fail s!"the model leaves {opened} open, the manuals {manual}"
           if (z.flags ^^^ x.flags) &&& (0xFFF - manual) ≠ 0 then fail "defined flags differ"
-          let kind := if (usesMemory f).isSome then 12 else index % 12
           let x := if wrong && kind < 12 then spoil kind x else x
           let base := if wrong && kind == 12 then c.window.at_ + 1024 else c.window.at_
           let undef := if wrong then 0 else manual

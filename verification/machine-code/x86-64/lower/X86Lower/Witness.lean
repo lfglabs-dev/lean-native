@@ -114,7 +114,7 @@ theorem sum_witness (gpr : a.int.gpr = regs [0x2000, 24]) (rip : a.int.rip = 409
 
 /-! ## `3 * x + 5` for the u32 words 5, 1, 2^32-1, into a buffer of 12 bytes
 
-The code saves RBX and RBP. The buffer at 0x2040 has other contents before the call. -/
+The buffer at 0x2040 has other contents before the call. -/
 
 def threeSmall : ByteArray := ⟨#[5, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 255]⟩
 
