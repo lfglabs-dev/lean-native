@@ -11,6 +11,10 @@ One page of the file can be mapped at two addresses, if two segments use parts o
 `MAP_PRIVATE`: both addresses may then show the same physical page, also when one of them is writable, until the first
 store there gives this address its own copy. So the bytes at the other address never change, but "no physical byte is
 visible at two addresses" is false for such a file. `Loaded.shared` says when it can happen.
+
+The clauses are meant for files that `view` accepts; it refuses the files known to break them, such as a program that is its
+own interpreter (mapped twice), a segment that is only executable (readable on x86-64), and tables of the dynamic linker that
+a relocation could change.
 -/
 
 namespace Image

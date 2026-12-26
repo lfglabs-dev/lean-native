@@ -20,8 +20,8 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    small fixed program and the better goal, because then no LLVM output lies between a checked guard and the kernel.
    `Out.into` also needs a buffer from the runtime, apart from the inputs: `Before.args` and `Before.buffer` ask for it.
    AArch64 and x86-64 differ in the sum: byte size against number of words. One convention should be fixed.
-4. **CPU features.** On `mc/arm64-lowering` the bytes use base Armv8-A with Advanced SIMD, which every AArch64 Linux has:
-   no check. Bytes with SVE `COMPACT` (`mc/arm64-compress`), AVX2, AVX-512 or SSE4.2 `crc32` need one.
+4. **CPU features.** On `mc/arm64-lowering` the bytes use base Armv8-A with Advanced SIMD. The runtime
+   and clang's output for `aarch64-linux-gnu` need it already, so no new check; a system without `HWCAP_ASIMD` is not supported. Bytes with SVE `COMPACT` (`mc/arm64-compress`), AVX2, AVX-512 or SSE4.2 `crc32` need one.
    - *Which features*: a function `needs : bytes → list of features`, computed from the decoded instructions, with a theorem
      that it covers every instruction (`emit_forms` on `mc/arm64-hw` already bounds the list of instructions).
    - *Where*: in the wrapper, as a part of the guard: `getauxval(AT_HWCAP)` with `HWCAP_SVE`; `cpuid` with `xgetbv` on x86-64. The answer is stored

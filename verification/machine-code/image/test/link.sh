@@ -8,7 +8,7 @@ dir=$1; image=.lake/build/bin/image; cc=${CC:-clang}; qemu=${QEMU:-qemu-aarch64}
 mkdir -p "$dir/aarch64" "$dir/x86_64"; dir=$(cd "$dir" && pwd)
 (cd ../arm64/lower && lake env lean --run test/Bytes.lean "$dir")
 mv "$dir/sum_u64.bin" "$dir/compact_u32.bin" "$dir/aarch64/"
-# x86-64: the proved `Kernels.Sum.code` (origin/main) and `Kernels.Compact.code` (origin/mc/x86-avx512) of ../x86-64.
+# x86-64: the proved `Kernels.Sum.code` (origin/main) and `Kernels.Compact.code` (origin/main) of ../x86-64.
 for k in sum compact_step; do n=$k; [ $k = sum ] && n=sum_u64
   python3 -I -c 'import sys; open(sys.argv[2], "wb").write(bytes.fromhex(open(sys.argv[1]).read()))' \
     test/${k}_x86_64.hex "$dir/x86_64/$n.bin"
@@ -38,6 +38,8 @@ if [ "$(uname -m)" = x86_64 ]; then
     $cc -DLIBC -O1 $c -I"$dir" -c test/main.c -o "$d/main-libc-$kind.o"
     [ $ld = lld ] && z=separate-loadable-segments || z=separate-code
     $cc $l -fuse-ld=$ld -Wl,-z,$z "$d/main-libc-$kind.o" "$d/user-$kind.o" "$d/kernels.o" -o "$d/libc-$ld-$kind"
-    [ -z "$avx" ] || echo "x86_64 libc $ld $kind: $("$d/libc-$ld-$kind")"
+    [ -z "$avx" ] && continue
+    text=$("$d/libc-$ld-$kind") || { echo "x86_64 libc $ld $kind failed: $text"; exit 1; }
+    echo "x86_64 libc $ld $kind: $text"
   done; done
 fi
