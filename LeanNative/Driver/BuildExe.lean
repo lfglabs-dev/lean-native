@@ -53,7 +53,7 @@ open LeanNative.Transform
 open LeanNative.Backend.LLVMLower
 open LeanNative.Dataflow
 
-export LeanNative.IR (resolveLeanSysroot)
+export LeanNative.IR (resolveLeanSysroot present)
 
 /-- Resolved runtime shim artifact for `lean_native_rt` / `lean_native_par_rt`:
     pre-compiled LLVM bitcode (`.bc` for ThinLTO), pre-compiled object (`.o` for `--lto=off`),
@@ -868,7 +868,7 @@ def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin : String) (arch : 
   let bundled := clangBin == (sysroot / "bin" / "clang").toString
   let leanc? ← if static && !arch.isDarwin && bundled then staticLeanc? sysroot else pure none
   -- `libleanshared` does not hold `Lake`.
-  let lake := if !arch.isDarwin && (← (libDir / "libLake_shared.so").pathExists) then
+  let lake := if !arch.isDarwin && (← present (libDir / "libLake_shared.so")) then
     #["-Wl,--as-needed", "-lLake_shared", "-Wl,--no-as-needed"] else #[]
   let sharedArgs := args ++ #[s!"-L{libDir}", s!"-Wl,-rpath,{libDir}"] ++ lake ++
     #["-lleanshared", "-lm", "-lpthread", "-ldl"]

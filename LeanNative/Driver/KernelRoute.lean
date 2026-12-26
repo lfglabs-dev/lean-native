@@ -1,3 +1,4 @@
+import LeanNative.IR.ToolchainOrigin
 import LeanNative.Driver.KernelBase
 import LeanNative.Driver.KernelOffer
 
@@ -82,13 +83,7 @@ def writeTable (dir : System.FilePath) (o : KernelOffer.Offer) (program : Progra
   let table : Table := { fn := toString o.fn, thm := toString theoremName, main := ds[0]!, proof := ds[1]!, program }
   IO.FS.writeFile (dir / tableFile) (toJson table).compress
 
-/-- Whether there is a file. `System.FilePath.pathExists` answers `false` for every error; here an error that leaves the
-    question open stays an error. -/
-def present (p : System.FilePath) : IO Bool := do
-  match ← p.metadata.toBaseIO with
-  | .ok _ => return true
-  | .error (.noFileOrDirectory ..) => return false
-  | .error e => throw e
+export LeanNative.IR (present)
 
 /-- After `kernel-install`. `.ok`: the mark is there, so the kernel stays, whether or not the output of `kernel-install`
     could be read. An outcome that is not known counts as this, with the error: the outputs may be written already. -/

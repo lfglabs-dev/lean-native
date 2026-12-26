@@ -58,12 +58,20 @@ def onlyInitAndStd (modules : Array Lean.Name) : IO Bool :=
     if m.getRoot == `Init || m.getRoot == `Std then return true
     return (← toolchainModule? m) == some false
 
+/-- Whether there is a file. `System.FilePath.pathExists` answers `false` for every error; here an error that leaves the
+    question open stays an error. -/
+def present (p : System.FilePath) : IO Bool := do
+  match ← p.metadata.toBaseIO with
+  | .ok _ => return true
+  | .error (.noFileOrDirectory ..) => return false
+  | .error e => throw e
+
 /-- The toolchain's `leanc` when `build-exe` can link with it: not on macOS (not tested), and only with
     the bundled `clang`, which writes the objects, and the static libraries. -/
 def staticLeanc? (sysroot : System.FilePath) : IO (Option System.FilePath) := do
   let leanc := sysroot / "bin" / "leanc"
-  let found := !System.Platform.isOSX && (← leanc.pathExists) &&
-    (← (sysroot / "bin" / "clang").pathExists) && (← (sysroot / "lib" / "lean" / "libleanrt.a").pathExists)
+  let found := !System.Platform.isOSX && (← present leanc) &&
+    (← present (sysroot / "bin" / "clang")) && (← present (sysroot / "lib" / "lean" / "libleanrt.a"))
   return if found then some leanc else none
 
 /-- The process that links runs `clang` without the caller's environment: `LIBRARY_PATH`,
@@ -102,7 +110,7 @@ private def linkerFiles (words : List String) : IO (Array System.FilePath) := do
   let find (names : List String) : IO System.FilePath := do
     for d in dirs do
       for n in names do
-        if ← (d / n).pathExists then return d / n
+        if ← present (d / n) then return d / n
     throw <| IO.userError s!"[lean-native] fail-closed: no file {names} for the linker in {dirs}"
   let rec go (static : Bool) (files : Array System.FilePath) : List String → IO (Array System.FilePath)
     | [] => return files
@@ -125,27 +133,28 @@ private def linkerFiles (words : List String) : IO (Array System.FilePath) := do
       else throw <| IO.userError s!"[lean-native] fail-closed: unknown linker option '{w}'"
   go false #[] words
 
-/-- The archives and objects that `leanc` really links into an executable, read from `leanc -###`.
-    Shared libraries are left out. Throws when a file cannot be read or is of another kind. -/
-def staticLinkInputs (leanc : System.FilePath) : IO (Array System.FilePath) := do
+/-- The files that `leanc` really links into an executable, read from `leanc -###`, each with whether it
+    is a shared library. Throws when a file cannot be read or is of another kind. -/
+def staticLinkInputs (leanc : System.FilePath) : IO (Array (System.FilePath × Bool)) := do
   -- `/dev/null` stands for the program's objects.
   let out ← IO.Process.output (← cleanLinkArgs leanc.toString #["-###", "/dev/null", "-o", "a.out"])
+  unless out.exitCode == 0 do
+    throw <| IO.userError s!"[lean-native] fail-closed: {leanc} -### failed: {out.stderr}"
   let commands := (out.stderr.splitOn "\n").map quotedWords |>.filter fun ws =>
     (ws[0]?.bind (System.FilePath.fileName ⟨·⟩)) == some "ld.lld"
   let [command] := commands
     | throw <| IO.userError s!"[lean-native] fail-closed: no single link command from {leanc}: {out.stderr}"
-  let mut inputs := #[]
+  let mut inputs : Array (System.FilePath × Bool) := #[]
   for f in ← linkerFiles (command.toList.drop 1) do
-    if f.toString == "/dev/null" || inputs.contains f then continue
+    if f.toString == "/dev/null" || inputs.any (·.1 == f) then continue
     let head ← IO.FS.withFile f .read fun h => h.read 18
     let isArchive := head.extract 0 8 == "!<arch>\n".toUTF8 || head.extract 0 8 == "!<thin>\n".toUTF8
     -- ELF `e_type`, little-endian: 1 is an object, 3 a shared library.
     let elfType := if head.extract 0 4 == ⟨#[0x7f, 0x45, 0x4c, 0x46]⟩ && head.size == 18 then
       head[16]!.toNat + 256 * head[17]!.toNat else 0
-    if elfType == 3 then continue
-    unless isArchive || elfType == 1 do
+    unless isArchive || elfType == 1 || elfType == 3 do
       throw <| IO.userError s!"[lean-native] fail-closed: cannot read the link input {f}"
-    inputs := inputs.push f
+    inputs := inputs.push (f, elfType == 3)
   return inputs
 
 end LeanNative.IR

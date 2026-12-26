@@ -115,7 +115,9 @@ private def check : IO Unit := do
       refusedBuild "ImportedRuntime" "lean_apply_1" (exportImported "lean_apply_1") backend
       refusedBuild "HiddenLibrary" "uv__accept" (exportImported "uv__accept") backend
       -- Other inputs of the static link: each of these names once gave a program that crashed.
-      for sym in ["pthread_atfork", "logAPIs", "initialize_Lake", "ccadical_init", "mi_malloc"] do
+      for sym in ["pthread_atfork", "logAPIs", "initialize_Lake", "ccadical_init", "mi_malloc",
+          -- Shared libraries of the link: a definition in the program goes before theirs at run time.
+          "pthread_create", "read", "exp"] do
         refusedBuild s!"Linked_{sym}" sym (exportImported sym) backend
       runs "NormalExport" (exportImported "my_export") backend "mine=[1003] range=[0, 1, 2]\n"
       -- Controls: an `@[extern]` only calls its symbol, so these agree with stock Lean.
