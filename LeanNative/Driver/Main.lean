@@ -43,8 +43,10 @@ def parseFromOleanArg? (args : List String) : Option Lean.Name :=
     let m := parseDottedModuleName raw
     if m == .anonymous then none else some m
 
+/-- The digest of the source, else of the `.olean`, else of the names. A lookup of the source that fails for another reason
+    than a missing file is an error: the receipt would name something else than what was compiled. -/
 def computeTargetDigest (srcPath : String) (fromOlean? : Option Lean.Name) : IO String := do
-  if !srcPath.isEmpty && (← (System.FilePath.mk srcPath).pathExists) then
+  if !srcPath.isEmpty && (← KernelRoute.present srcPath) then
     return ArtifactCache.blake3Hex (← IO.FS.readBinFile (System.FilePath.mk srcPath))
   if let some modName := fromOlean? then
     if let some oleanPath ← findFreshOlean? modName none then
