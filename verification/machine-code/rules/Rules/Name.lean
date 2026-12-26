@@ -67,35 +67,41 @@ def emitName (c : Term 32 .cond) (g : Term 32 .word) : String := s!"emit_u32_{c.
 def Join.text : Join → String
   | .xor => "xor" | .and => "and" | .or => "or" | .min => "min" | .max => "max"
 
-/-- The plans that a CPU has: for `emit c g`, for `total g i` and `joined op g i` on elements of `n` bits. None: no plan is good enough. -/
-structure Makers (P : Type) where
-  name : P → String
-  emit : Term 32 .cond → Term 32 .word → Option P
-  total : {m : Nat} → (n : Nat) → Term m .word → Nat → Option P
-  joined : {m : Nat} → (n : Nat) → Join → Term m .word → Nat → Option P
+/-- What a function computes: `emit c g`, or `total g i` or `joined op g i` on elements of `n` bits. The search returns it (`Gate.lean`), and
+the bytes for it follow from it alone: a CPU has a function from `Spec` to its plans, with theorems about every plan that it gives. -/
+inductive Spec where
+  | emit (c : Term 32 .cond) (g : Term 32 .word)
+  | total (n : Nat) {m : Nat} (g : Term m .word) (i : Nat)
+  | joined (n : Nat) (op : Join) {m : Nat} (g : Term m .word) (i : Nat)
 
-/-- The plan with this name. -/
-def Makers.planOf? {P : Type} (makers : Makers P) (name : String) : Option P := do
-  let p ← match name.splitOn "_" with
+/-- The name of the plan for it. -/
+def Spec.text : Spec → String
+  | .emit c g => emitName c g
+  | .total n (m := m) g i => s!"total_u{n}_u{m}_{i}_{g.text}"
+  | .joined n op (m := m) g i => s!"join_{op.text}_u{n}_u{m}_{i}_{g.text}"
+
+/-- The way back. -/
+def Spec.read (name : String) : Option Spec := do
+  let s ← match name.splitOn "_" with
     | "emit" :: "u32" :: rest =>
       let s := ("_".intercalate rest).toList
       let (c, s) ← Term.read 32 s.length .cond s
       let (g, []) ← Term.read 32 s.length .word s | none
-      makers.emit c g
+      some (.emit c g)
     | "total" :: n :: m :: i :: rest =>
       let n ← [8, 16, 32].find? (s!"u{·}" == n)
       let m ← [8, 16, 32, 64].find? (s!"u{·}" == m)
       let s := ("_".intercalate rest).toList
       let (g, []) ← Term.read m s.length .word s | none
-      makers.total n g (← i.toNat?)
+      some (.total n g (← i.toNat?))
     | "join" :: op :: n :: m :: i :: rest =>
       let op ← [Join.xor, .and, .or, .min, .max].find? (·.text == op)
       let n ← [8, 16, 32].find? (s!"u{·}" == n)
       let m ← [8, 16, 32, 64].find? (s!"u{·}" == m)
       let s := ("_".intercalate rest).toList
       let (g, []) ← Term.read m s.length .word s | none
-      makers.joined n op g (← i.toNat?)
+      some (.joined n op g (← i.toNat?))
     | _ => none
-  if makers.name p = name then some p else none
+  if s.text = name then some s else none
 
 end Entry
