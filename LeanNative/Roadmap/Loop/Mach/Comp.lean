@@ -238,6 +238,12 @@ def into (r : VR) (is : List VInstr) (v : Val) : List VInstr :=
   | .opd (.reg (.tmp 0)), some (.set (.tmp 0) e) => is.dropLast ++ [.set r e]
   | _, _ => is ++ [.set r v.rhs]
 
+/-- The same for a vector and `vtmp 0`. Only for 128 bits: the code for longer vectors stays as it was measured. -/
+def vinto (W : Nat) (r : VR) (is : List VInstr) (v : VR) : List VInstr :=
+  match v, is.getLast? with
+  | .vtmp 0, some (.vset (.vtmp 0) e) => if W = 128 then is.dropLast ++ [.vset r e] else is ++ [.vset r (.mov v)]
+  | _, _ => is ++ [.vset r (.mov v)]
+
 def compStmt (W : Nat) : Lv → Nat → Stmt → Code VR
   | _, _, .skip => .skip
   | lv, l, .seq a b => .seq (compStmt W lv l a) (compStmt W lv l b)
@@ -271,7 +277,7 @@ def compStmt (W : Nat) : Lv → Nat → Stmt → Code VR
     .loop (block is) v.toCond (compStmt W lv l body)
   | lv, _, .vset n w x e =>
     let (is, r) := compVExp W lv e 0
-    block (is ++ [.vset (.vec n w x) (.mov r)])
+    block (vinto W (.vec n w x) is r)
   | lv, _, .vload n w x src off =>
     let (is, o) := compOpd lv off 0
     block (is ++ [.vset (.vec n w x) (.load (ptr src) o)])
