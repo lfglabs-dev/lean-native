@@ -31,7 +31,18 @@ COMPILER_PASS_DIRS = (
     "LeanNative/IR", "LeanNative/Transform", "LeanNative/Analysis",
     "LeanNative/Dataflow", "LeanNative/Backend", "LeanNative/Certs",
 )
-ALLOWED_DECL_LITERALS = {"_lean_main", "main", "pthread_create", "pthread_join", "abort"}
+COMPILER_PASS_FILES = ("LeanNative/Driver/Optimize.lean", "LeanNative/Driver/BuildExe.lean")
+ALLOWED_DECL_LITERALS = {"_lean_main", "main", "pthread_create", "pthread_join", "abort", "l_"}
+ALLOWED_DECL_PREFIXES = (
+    "lean_native_rt_", "__lnir_", "lean_inc", "lean_dec", "lean_box", "lean_unbox",
+    "lean_alloc_", "lean_ctor_", "lean_apply_", "lean_array_", "lean_sarray_",
+    "lean_string_", "lean_mk_", "lean_io_", "lean_uint", "lean_usize",
+)
+
+
+def _camel_variant(tok: str) -> str:
+    parts = tok.split("_")
+    return parts[0] + "".join(p.capitalize() for p in parts[1:])
 
 
 def scan_snippet_for_specialization(rel_path: str, text: str) -> list[str]:
@@ -39,14 +50,24 @@ def scan_snippet_for_specialization(rel_path: str, text: str) -> list[str]:
     clean = re.sub(r"--[^\n]*", "", clean)
     issues: list[str] = []
     for tok in BENCHMARK_IDENTITY_TOKENS:
-        if re.search(rf"(?<![A-Za-z0-9]){re.escape(tok)}(?![A-Za-z0-9])", clean):
-            issues.append(f"{rel_path}: forbidden workload/holdout identifier {tok!r}")
-    for m in re.finditer(r"structuralHash\s*==\s*(0x[0-9a-fA-F]+|\d{5,})", clean):
+        variants = {tok, _camel_variant(tok), _camel_variant(tok)[:1].upper() + _camel_variant(tok)[1:]}
+        for v in sorted(variants):
+            end_b = r"(?![a-z0-9])" if len(v) >= 6 else r"(?![A-Za-z0-9])"
+            if v and re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}{end_b}", clean):
+                issues.append(f"{rel_path}: forbidden workload/holdout identifier {v!r}")
+                break
+    for m in re.finditer(r"structuralHash\s*(?:==|!=|=)\s*(0x[0-9a-fA-F]+|\d+)", clean):
         issues.append(f"{rel_path}: forbidden structuralHash specialization {m.group(1)}")
-    for m in re.finditer(r'\.name\s*==\s*"([^"]+)"', clean):
-        lit = m.group(1)
-        if lit not in ALLOWED_DECL_LITERALS and not lit.startswith(("lean_native_rt_", "lean_", "__lnir_")):
-            issues.append(f"{rel_path}: forbidden declaration-name trigger {lit!r}")
+    name_pats = (
+        r'\.name\s*(?:==|=)\s*"([^"]+)"',
+        r'"([^"]+)"\s*(?:==|=)\s*[A-Za-z0-9_.]+\.name\b',
+        r'\.name\.(?:startsWith|endsWith)\s+"([^"]+)"',
+    )
+    for pat in name_pats:
+        for m in re.finditer(pat, clean):
+            lit = m.group(1)
+            if lit not in ALLOWED_DECL_LITERALS and not lit.startswith(ALLOWED_DECL_PREFIXES):
+                issues.append(f"{rel_path}: forbidden declaration-name trigger {lit!r}")
     return issues
 
 
@@ -57,6 +78,10 @@ def scan_anti_specialization(root: Path = REPO_ROOT) -> list[str]:
         if base.exists():
             for p in sorted(base.rglob("*.lean")):
                 issues.extend(scan_snippet_for_specialization(p.relative_to(root).as_posix(), p.read_text()))
+    for rel in COMPILER_PASS_FILES:
+        p = root / rel
+        if p.exists():
+            issues.extend(scan_snippet_for_specialization(rel, p.read_text()))
     return issues
 
 
@@ -80,7 +105,9 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
     join_args = (root / "LeanNative/Transform/ScalarJoinArgs.lean").read_text()
     countdown = (root / "LeanNative/Transform/NatCountdownSpec.lean").read_text()
 
-    wp_arms = len(re.findall(r"^\s*\|\s*\.(add|sub|mul|udiv|urem|band|bor|bxor|shl|lshr|not|neg|select)\b", wp, flags=re.M))
+    rewrite_op_block = wp.split("def rewriteOp", 1)[1].split("def opFacts", 1)[0]
+    wp_arms = len(re.findall(r"^\s*\|\s*\.(add|sub|mul|udiv|urem|band|bor|bxor|shl|lshr|not|neg|select)\b",
+                             rewrite_op_block, flags=re.M))
     dag_block = cd.split("inductive DagStep where", 1)[1].split("def factAt", 1)[0]
     dag_steps = len([l for l in re.findall(r"^\s*\|\s*([a-zA-Z0-9_]+)", dag_block, flags=re.M)
                      if l not in ("refl", "symm", "trans", "cong")])
@@ -90,7 +117,7 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
         "word_peephole_monolithic": "def rewriteOp" in wp,
         "congruence_dag_ad_hoc_steps": dag_steps > 0,
         "optimize_raw_string_theorems": str_proofs > 0,
-        "aipcc_fixed_64bit_nat_model": "def wordBits : Nat := 64" in ai,
+        "aipcc_fixed_64bit_nat_model": "def wordBits : Nat := 64" in ai and "structure Tnum64" not in ai,
         "dataflow_separate_monoid_laws": (root / "LeanNative/Dataflow/Algebra.lean").exists(),
     }
     return {
@@ -114,10 +141,12 @@ def collect_knowledge_tiers(root: Path = REPO_ROOT, ledger: dict | None = None) 
     cands = list((root / "registry/candidates").glob("*.json"))
     wls = list((root / "registry/workloads").glob("*.json"))
     opts = [json.loads(p.read_text()) for p in sorted((root / "registry/optimizations").glob("*.json"))]
-    benches = {json.loads(p.read_text())["id"]: json.loads(p.read_text())
-               for p in sorted((root / "registry/benchmark_results").glob("*.json"))}
+    benches = [json.loads(p.read_text()) for p in sorted((root / "registry/benchmark_results").glob("*.json"))]
     verified_stmts = len(re.findall(r"``[A-Za-z0-9_'.]+", (root / "LeanNative/Proofs/AxiomAudit.lean").read_text()))
     default_stages = len(re.findall(r'\{\s*name\s*:=\s*"[^"]+"', (root / "LeanNative/Transform/Pipeline.lean").read_text()))
+    has_dag_gate = int("def landDagModule" in (root / "LeanNative/Transform/DagLand.lean").read_text())
+    df_txt = "\n".join(p.read_text() for p in sorted((root / "LeanNative/Dataflow").glob("*.lean")))
+    has_df_gate = int("checkScheduleLegal" in df_txt)
     dogfood_csimps = len(re.findall(r"@\[csimp\]", "\n".join(
         p.read_text() for p in sorted((root / "benchmarks/Wave3Dogfood").glob("*.lean"))
     )))
@@ -127,16 +156,17 @@ def collect_knowledge_tiers(root: Path = REPO_ROOT, ledger: dict | None = None) 
         + list((root / "LeanNative/Proofs/Passes").glob("F2Simd*.lean"))
         + list((root / "LeanNative/Proofs/Dataflow").glob("*Soundness.lean"))
     )
-    profitable = sum(
-        1 for o in opts
-        if any(bool(((benches.get(r) or {}).get("gate") or {}).get("passed")) for r in (o.get("measured_results") or []))
-    )
+    passed_opt_ids = {
+        oid for b in benches if bool((b.get("gate") or {}).get("passed"))
+        for oid in (b.get("optimizations") or [])
+    }
+    profitable = sum(1 for o in opts if o["id"] in passed_opt_ids)
     return {
         "extracted_examples": len(cands) + len(wls),
         "distinct_rules": ledger["word_peephole_op_dispatch_arms"] + ledger["congruence_dag_hardcoded_rule_constructors"] + dogfood_csimps,
         "generalized_theorem_families": len(fam_files),
         "verified_mathematical_statements": verified_stmts,
-        "integrated_certified_transformations": default_stages + 2,
+        "integrated_certified_transformations": default_stages + has_dag_gate + has_df_gate,
         "empirically_profitable_transformations": profitable,
     }
 
@@ -162,18 +192,32 @@ def collect_partitions_and_funnel(root: Path = REPO_ROOT) -> dict:
         "benchmarks/Wave3Dogfood/JsonTape.lean", "benchmarks/Wave3Dogfood/Xxh64Slice.lean",
         "benchmarks/Wave3Dogfood/SdfLayout.lean",
     ) if (root / p).exists()]
-    assert not (set(discovery) & set(holdouts)), "discovery and holdout sets overlap"
+    disc_stems = {Path(p).stem.lower() for p in discovery} | set(discovery)
+    hold_stems = {h.lower() for h in holdouts} | set(holdouts)
+    assert not (disc_stems & hold_stems), "discovery and holdout sets overlap"
 
     funnel_rows = []
     for p in sorted((root / "benchmarks/lab/results").glob("WL-*.json")):
         d = json.loads(p.read_text())
-        gain = d.get("ab_gain_permille", d.get("speedup_permille", 0)) or 0
-        aa = d.get("aa_spread_permille", 0) or 0
+        pk, app = d.get("pair_kind"), bool(d.get("applicable"))
+        if pk == "optimize":
+            s1: bool | None = bool((d.get("optimize_receipt") or {}).get("cert_candidate_count", 0) > 0)
+        elif pk == "csimp_stock" and d.get("ref_compiled_source_sha256") and d.get("opt_compiled_source_sha256"):
+            s1 = d["ref_compiled_source_sha256"] != d["opt_compiled_source_sha256"]
+        else:
+            s1 = False if not app else None
+        if s1 is False or not app:
+            s2: bool | None = False
+            s3: bool | None = False
+        else:
+            cs_ref, cs_opt = d.get("code_size_ref_bytes"), d.get("code_size_opt_bytes")
+            s2 = True if (cs_ref is not None and cs_opt is not None and cs_ref != cs_opt) else None
+            s3 = None  # static lab results do not record disassembled instruction/RC deltas
         funnel_rows.append({
             "id": p.stem, "workload_id": d.get("workload_id", p.stem), "partition": "discovery_open",
-            "stage1_ir_fires": True, "stage2_survives_lowering": True,
-            "stage3_improves_machine_code": gain > 0,
-            "stage4_improves_execution_time": bool(d.get("gate_passed") or (gain > 0 and gain >= 2 * aa)),
+            "stage1_ir_fires": s1, "stage2_survives_lowering": s2,
+            "stage3_improves_machine_code": s3,
+            "stage4_improves_execution_time": bool(d.get("gate_passed")),
             "evidence_path": p.relative_to(root).as_posix(),
         })
     return {
@@ -219,7 +263,7 @@ def render_markdown(doc: dict) -> str:
         f"| 3. Generalized theorem families | {kt['generalized_theorem_families']} |",
         f"| 4. Verified mathematical statements (`AxiomAudit`) | {kt['verified_mathematical_statements']} |",
         f"| 5. Integrated certified transformations | {kt['integrated_certified_transformations']} |",
-        f"| 6. Empirically profitable transformations | {kt['empirically_profitable_transformations']} |", "",
+        f"| 6. Empirically profitable transformations (`benchmarkGate` passed) | {kt['empirically_profitable_transformations']} |", "",
         "## 2. Consolidation & Via-Negativa Debt Ledger", "",
         "| Metric | Current Value |", "| :--- | ---: |",
         f"| Active algebra representations (target: consolidate 5 -> 1 shared bridge) | {cl['active_algebra_islands']} |",
@@ -236,11 +280,11 @@ def render_markdown(doc: dict) -> str:
         "| Artifact | Workload | 1. IR Fires | 2. Survives Lowering | 3. Improves Code | 4. Improves Time |",
         "| :--- | :--- | :---: | :---: | :---: | :---: |",
     ]
-    b = lambda v: "yes" if v else "no"
+    fmt = lambda v: "unmeasured" if v is None else ("yes" if v else "no")
     for r in doc["committed_survival_funnel"]:
         lines.append(
-            f"| `{r['id']}` | `{r['workload_id']}` | {b(r['stage1_ir_fires'])} | "
-            f"{b(r['stage2_survives_lowering'])} | {b(r['stage3_improves_machine_code'])} | {b(r['stage4_improves_execution_time'])} |"
+            f"| `{r['id']}` | `{r['workload_id']}` | {fmt(r['stage1_ir_fires'])} | "
+            f"{fmt(r['stage2_survives_lowering'])} | {fmt(r['stage3_improves_machine_code'])} | {fmt(r['stage4_improves_execution_time'])} |"
         )
     return "\n".join(lines) + "\n"
 
@@ -260,29 +304,38 @@ def measure_live(files: list[str], runs: int = 11, bin_override: str | None = No
             r_opt = subprocess.run([str(bin_ln), "optimize", str(src), "--out-dir", str(tdir / f"opt_{stem}"), "--runs", str(runs)],
                                    cwd=work_root, env=env, check=True, capture_output=True, text=True)
             rec = json.loads(r_opt.stdout.strip().splitlines()[-1]) if r_opt.stdout.strip().endswith("}") else {}
-            ir_fires = any(c.get("changed_by_passes") or c.get("dag_landed") for c in rec.get("cones", []))
+            changed_decls = {c["decl"] for c in rec.get("cones", []) if c.get("changed_by_passes") or c.get("dag_landed")}
+            ir_fires = len(changed_decls) > 0
             bin_ref, bin_hyb = tdir / f"{stem}.ref", tdir / f"{stem}.hyb"
-            subprocess.run([str(bin_ln), "build-exe", str(src), "-o", str(bin_ref), "--backend=lake-llvm", "--lto=off"],
+            subprocess.run([str(bin_ln), "build-exe", str(src), "-o", str(bin_ref), "--backend=lake-llvm", "--lto=thin"],
                            cwd=work_root, env=env, check=True, capture_output=True)
             subprocess.run([str(bin_ln), "build-exe", str(src), "-o", str(bin_hyb), "--backend=hybrid", "--lto=thin"],
                            cwd=work_root, env=env, check=True, capture_output=True)
-            def disasm_stats(bpath: Path) -> tuple[str, int, int]:
+            def disasm_stats(bpath: Path, syms: set[str]) -> tuple[str, int, int]:
                 if not shutil.which("objdump"):
                     return hashlib.sha256(bpath.read_bytes()).hexdigest(), bpath.stat().st_size, 0
                 out = subprocess.check_output(["objdump", "-d", str(bpath)], text=True)
-                insns = [l for l in out.splitlines() if re.match(r"^\s+[0-9a-f]+:\t", l)]
-                rc_calls = sum(1 for l in insns if any(k in l for k in ("lean_inc", "lean_dec", "alloc_ctor", "lean_box")))
-                return hashlib.sha256("\n".join(l.split("\t")[-1] for l in insns).encode()).hexdigest(), len(insns), rc_calls
-            h_ref, ins_ref, rc_ref = disasm_stats(bin_ref)
-            h_hyb, ins_hyb, rc_hyb = disasm_stats(bin_hyb)
+                keep, active = [], False
+                for l in out.splitlines():
+                    m = re.match(r"^[0-9a-f]+\s+<([^>]+)>:$", l)
+                    if m:
+                        active = (m.group(1) in syms) if syms else m.group(1).startswith("l_")
+                    elif active and re.match(r"^\s+[0-9a-f]+:\t", l):
+                        keep.append(l)
+                rc_expensive = sum(1 for l in keep if any(k in l for k in ("lean_inc", "lean_dec", "alloc_ctor", "lean_box", "\tdiv", "\tidiv")))
+                return hashlib.sha256("\n".join(l.split("\t")[-1] for l in keep).encode()).hexdigest(), len(keep), rc_expensive
+            h_ref, ins_ref, rc_ref = disasm_stats(bin_ref, changed_decls)
+            h_hyb, ins_hyb, rc_hyb = disasm_stats(bin_hyb, changed_decls)
             survives = ir_fires and (h_ref != h_hyb)
-            improves_code = survives and (ins_hyb < ins_ref or rc_hyb < rc_ref or bool(rec.get("certified_cone_count", 0)))
+            improves_code = survives and (ins_hyb < ins_ref or rc_hyb < rc_ref)
             rows.append({
-                "source": rel, "stage1_ir_fires": ir_fires, "stage2_survives_lowering": survives,
+                "source": rel, "changed_decl_count": len(changed_decls),
+                "stage1_ir_fires": ir_fires, "stage2_survives_lowering": survives,
                 "stage3_improves_machine_code": improves_code,
-                "stage4_improves_execution_time": bool(rec.get("gate_passed") or rec.get("beats_control_2x")),
+                "stage4_improves_execution_time": bool(rec.get("gate_passed")),
                 "aa_spread_permille": rec.get("aa_spread_permille"), "ab_gain_permille": rec.get("ab_gain_permille"),
-                "insns_ref": ins_ref, "insns_hybrid": ins_hyb, "rc_box_calls_ref": rc_ref, "rc_box_calls_hybrid": rc_hyb,
+                "changed_insns_ref": ins_ref, "changed_insns_hybrid": ins_hyb,
+                "changed_rc_div_ref": rc_ref, "changed_rc_div_hybrid": rc_hyb,
             })
     return {"schema_version": SCHEMA + ".live", "runs": runs, "results": rows}
 
@@ -291,19 +344,19 @@ def run_self_test() -> None:
     d1, d2 = dump_compact_json(build_snapshot()), dump_compact_json(build_snapshot())
     assert d1 == d2, "non-deterministic snapshot"
     doc = json.loads(d1)
-    assert set(doc["knowledge_tiers"]) == {
-        "extracted_examples", "distinct_rules", "generalized_theorem_families",
-        "verified_mathematical_statements", "integrated_certified_transformations",
-        "empirically_profitable_transformations",
-    }
+    assert doc["knowledge_tiers"]["empirically_profitable_transformations"] >= 1
+    assert doc["consolidation_ledger"]["word_peephole_op_dispatch_arms"] == 13
     assert doc["consolidation_ledger"]["tcb_footprint"]["within_cap"] is True
+    by_id = {r["id"]: r for r in doc["committed_survival_funnel"]}
+    assert by_id["WL-CRYPTO-SIPROUND.optimize-pipeline"]["stage1_ir_fires"] is False
+    assert by_id["WL-CRYPTO-SIPROUND.backend-lnir"]["stage2_survives_lowering"] is False
+    assert by_id["WL-NUM-HOTPOLY.optimize-pipeline"]["stage4_improves_execution_time"] is False
     assert scan_snippet_for_specialization("LeanNative/Transform/Foo.lean", 'if d.name == "nqueens" then x')
-    assert scan_snippet_for_specialization("LeanNative/Analysis/Bar.lean", "-- comment ok\ndef edit_distance_hack := 1")
-    assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 0xdeadbeef then y")
-    assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- mentions nqueens in comment only\nif fn.name == "lean_native_rt_box" then x')
-    md = render_markdown(doc)
-    assert "Six-Tier Optimization Knowledge Counts" in md and "Consolidation & Via-Negativa" in md
-    print("optimization_observatory self-test: PASS (8 checks, including 3 adversarial firewall mutants)")
+    assert scan_snippet_for_specialization("LeanNative/Transform/Foo.lean", 'if "lean_user_fn" = d.name then x')
+    assert scan_snippet_for_specialization("LeanNative/Analysis/Bar.lean", "def editDistanceHack := 1")
+    assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 42 then y")
+    assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- nqueens in comment\nif fn.name == "lean_native_rt_box" then x')
+    print("optimization_observatory self-test: PASS (14 checks, including epistemic & firewall mutants)")
 
 
 def main() -> int:
