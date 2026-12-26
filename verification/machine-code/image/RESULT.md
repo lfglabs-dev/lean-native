@@ -40,8 +40,8 @@ From a fresh clone of the bundle (clang and lld 18.1.3, gcc 13.3, GNU ld 2.42, q
 | `test/lean.sh`: a Lean program linked by `leanc`, -O0, -O2, -O3, PIE and non-PIE, with the proved x86-64 sum | 6 of 6: right result, accepted |
 | `test/tamper.py`, with `OLD` | 75848 checks, 0 wrong answers |
 
-The three counts of programs and checks above are from before the last rules (first segment, sizes, `DT_RELACOUNT`, `_DYNAMIC`). With these rules, on a machine
-without AVX-512, GNU ld for AArch64 and musl: 220 programs of `accept.sh` accepted, none of them run; 64607 checks of `tamper.py`, 0 wrong answers. The AArch64 programs of
+The three counts of programs and checks above are from before the last rules (first segment, sizes, `DT_RELACOUNT`, `_DYNAMIC`, names). With these rules, on a machine
+without AVX-512, GNU ld for AArch64 and musl: 220 programs of `accept.sh` accepted, none of them run; 67362 checks of `tamper.py`, 0 wrong answers. The AArch64 programs of
 `link.sh` ran under qemu, 23 cases each, 0 failures.
 
 `accept.sh` does not run the musl programs and those of `test/rewrite.c`, which only make the linkers rewrite instructions.
@@ -49,6 +49,7 @@ The checks of `tamper.py` are mostly changed programs; some are unchanged ones a
 some calling functions, permissions, symbol, relocations (also RELR and their types in the object), RELRO, segments, a second mapping of the kernel's file page, calls and headers, cuts files,
 and links with an exported, weak, duplicate or stripped symbol, `--wrap`, a shared library and `-N`. With `OLD`, a checker built from `22a67ea0`, each
 case of a gap closed since then must be accepted by that one; these checks are counted too.
+The script fails if a line with a case is never reached, except the static glibc programs on a machine that cannot link them.
 Tried by hand before the rule on file pages: zig 0.14.1 programs for AArch64 with musl (run under qemu) and glibc (accepted, not run).
 
 ## One physical byte at two addresses
@@ -69,6 +70,7 @@ checker before accepted:
   where it is loaded; a needed library with a path or without `.so` in its name (it could be the program itself);
 - a segment that is executable and not readable; on AArch64 an alignment below 65536;
 - `.dynsym` and `.dynstr` that are not what `DT_SYMTAB`, `DT_STRTAB` and `DT_STRSZ` name, or more than one `SHT_DYNSYM`; symbols that the hash tables reach behind the end of `.dynsym`;
+  a dynamic section with any tag but without these tables; `DT_NEEDED`, `DT_SONAME`, `DT_RPATH` or `DT_RUNPATH` with a name outside `.dynstr`;
 - program headers outside the first segment, or `PT_PHDR` with another place (glibc and musl compute the load address from it);
 - a position-independent program whose first segment is not at address 0 (the load address that Linux chooses can then be negative);
 - a program header with a larger size in the file than in memory, or beyond 2^63 (not `PT_NULL`, which nobody reads, nor `PT_GNU_STACK`, which has no place);
@@ -123,7 +125,8 @@ The tables were made from knowledge of Linux, glibc and musl, not by a tool; the
   and the list of places that relocations write (`writes`, computed in `View.lean`). It is a definition, not a theorem about Linux.
 - Nothing, no code that runs before `main` either, calls `mprotect` or remaps these pages later. The file that runs is the file that was checked, and it does not have the name of a library that it or `LD_PRELOAD` loads.
 - If the start code of a static program uses `_DYNAMIC`, `__ehdr_start` or one of the two `__rela_iplt` symbols, it uses the address that `.symtab` gives, and it applies no
-  other tables. If `.symtab` lacks one of them, the start code does not use it (`_DYNAMIC` can be absent only from a static program at a fixed address without `PT_DYNAMIC`).
+  other tables. If `.symtab` lacks one of them, the start code does not use it (in a static program `_DYNAMIC` can be absent only at a fixed address
+  and without `PT_DYNAMIC`; in a program with an interpreter it can always be absent, because the dynamic linker does not use the symbol).
   The instructions of the start code are not compared, and glibc before 2.35, which
   computes its load address from the first word of the global offset table, is not covered for static PIE.
 - The CPU model, and `Agree`: its memory holds what `Loaded` describes.

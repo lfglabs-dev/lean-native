@@ -102,11 +102,12 @@ def gnuHashInside (f : ByteArray) (loads : List Seg) (n a : Nat) : Read Unit := 
   need (l.any (· % 2 = 1)) "DT_GNU_HASH leads outside the dynamic symbols"
 
 /-- The symbols and names that the loader uses are those of the one section of type `SHT_DYNSYM`, in which `check` looks for
-the kernel, and no library that the program needs has a path or a name without `.so`. -/
+the kernel, and no library that the program needs has a path or a name without `.so`. Only an empty dynamic section may lack
+these tables: any other can hold a name or a symbol. -/
 def dynSymbols (f : ByteArray) (secs : List Sec) (loads : List Seg) (d : List (Nat × Nat)) : Read Unit := do
   let get (t : Nat) : Option Nat := (d.find? (·.1 = t)).map (·.2)
   let tables := secs.filter (·.type = 11)
-  if d.all fun (t, _) => ![1, 4, 5, 6, 10, 0x6ffffef5].contains t then
+  if d.isEmpty then
     need tables.isEmpty "dynamic symbols that PT_DYNAMIC does not name"
     return
   let [t] := tables | .error "no unique section with the dynamic symbols"
