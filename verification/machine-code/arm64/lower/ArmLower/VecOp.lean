@@ -104,7 +104,7 @@ theorem x_zip (h : k = 32 ∨ k = 64) (hi : Bool) (d a b : Nat) :
     intro f
     apply BitVec.eq_of_getLsbD_eq
     intro j hj
-    rw [BitVec.getLsbD_and, low_bit (.inr h), BitVec.getLsbD_setWidth]
+    rw [BitVec.getLsbD_and, low_bit hj, BitVec.getLsbD_setWidth]
     by_cases hh : j < k
     · simp [hh]
     · simp [hh, BitVec.getLsbD_of_ge f j (by omega)]
@@ -117,7 +117,7 @@ theorem x_zip (h : k = 32 ∨ k = 64) (hi : Bool) (d a b : Nat) :
         (getSimdLane (vg s (16 + b)) k (o + i) <<< ((2 * i + 1) * k))) 0#128 := fun o n => loop_range n _ _
   rw [← fold]
   simp only [wide]
-  have lane : ∀ (x : BitVec 128) i, getSimdLane x k i = (laneAt k x i).setWidth 128 := fun x i => laneAt_wide h x i
+  have lane : ∀ (x : BitVec 128) i, getSimdLane x k i = (laneAt k x i).setWidth 128 := fun x i => laneAt_wide k x i
   simp only [lane] at loop
   have e : execInstPure (.simdPermute true (size k) (v b) (if hi then 7 else 3) (v a) (v d)) s = (s.writeVReg128 (v d)
       ((List.range (128 / k / 2)).foldl (fun acc i =>
@@ -251,7 +251,7 @@ theorem x_dup (h : k = 32 ∨ k = 64) (r d : BitVec 5) :
   funext i
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
-  simp [low_bit (.inr h), hj, show j < 128 by omega]
+  simp [low_bit (show j < 128 by omega), hj]
 
 /-! ## Counting bits -/
 
@@ -285,7 +285,7 @@ theorem lane_goes {d i a : Nat} (hd : d < 16) (hK : d ∈ K) (hk : okK k = true)
   have h := okK_iff.1 hk
   have e : Reg.fromZRBits (BitVec.ofNat 5 d) = x d := by simp [Reg.fromZRBits, x, ne31 (show d < 31 by omega)]
   have hv : ((vg s (16 + a) >>> (i * k)) &&& low k).setWidth 64 = (laneAt k (vg s (16 + a)) i).setWidth 64 := by
-    rw [laneAt_wide h, BitVec.setWidth_setWidth_of_le _ (by omega)]
+    rw [laneAt_wide, BitVec.setWidth_setWidth_of_le _ (by omega)]
   rcases h with rfl | rfl
   · refine .val (v := ((((vg s (16 + a) >>> (i * 32)) &&& low 32).setWidth 64).setWidth 32).setWidth 64) (by omega) hK ?_
       ?_ nofun
