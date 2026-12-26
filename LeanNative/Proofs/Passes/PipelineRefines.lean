@@ -188,11 +188,18 @@ theorem optimizeModule_refines_witness :
     ScalarSetter.spec_none pipeModule_inlineId pipeModule_unbox_localUnique rfl rfl
 
 open LeanNative.Transform.NatCountdownSpec LeanNative.Proofs.Passes.NatCountdownSpecProofs
+open LeanNative.Transform.RangeSpec (ofNat sizes)
+
+/-- What unboxing yields; any word would do for a value that is not immediate. -/
+def tag : Val → Nat
+  | .imm n => n
+  | _ => 0
 
 /-- Omit the mutant countermodel's address-sensitive pointer clause for heap renaming. -/
 def model' : ExtOracle
   | "lean_native_rt_is_scalar", [v], h, q => q (.word .i8 (if small v then 1 else 0)) h
-  | "lean_native_rt_unbox", [.imm n], h, q => q (word n) h
+  | "lean_native_rt_unbox", [v], h, q => q (word (tag v)) h
+  | "lean_native_rt_box", [.word .i64 w], h, q => q (.imm w.toNat) h
   | "lean_native_rt_nat_dec_eq", [.imm n,.imm b], h, q => q (.word .i8 (if n = b then 1 else 0)) h
   | "lean_native_rt_nat_sub", [.imm n,.imm b], h, q => q (.imm (n-b)) h
   | "lean_native_rt_uint64_of_nat", [.imm n], h, q => q (word n) h
@@ -200,7 +207,34 @@ def model' : ExtOracle
 
 theorem model'_spec : NatShimSpec model' := by constructor <;> intros <;> rfl
 
+theorem model'_range : RangeShimSpec model' where
+  test _ _ _ hq := hq
+  unbox v _ := ⟨_, fun _ hv _ => by rw [hv]; rfl, fun _ hq => hq⟩
+  box n hn h Q hq := by
+    show Q (.imm (BitVec.ofNat 64 n).toNat) h
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; exact hq
+  arith op n m _ _ _ h Q hc := by cases op <;> first | exact hc | exact False.elim hc
+  cmp op n m _ _ h Q hc := by
+    cases op <;> first | exact False.elim hc | simpa [LeanNative.Analysis.RangeFacts.Cmp.eval] using (show Q (.word .i8 (if n = m then 1 else 0)) h from hc)
+  ofNat f s hf n _ h Q hc := by
+    simp only [ofNat, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
+    rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      first | (rw [AiPccJoinProofs.i64_clamp]; exact hc) | exact False.elim hc
+  toNat f s hf v h Q hc := by
+    simp only [RangeSpec.toNat, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
+    rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact False.elim hc
+  size f hi hf v h Q hc := by
+    simp only [sizes, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
+    rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact False.elim hc
+
 private theorem small_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : small w = small v := by
+  cases v <;> simp only [ValRel] at hr
+  · subst hr; rfl
+  · subst hr; rfl
+  · obtain ⟨b, _, rfl⟩ := hr; rfl
+  · subst hr; rfl
+
+private theorem tag_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : tag w = tag v := by
   cases v <;> simp only [ValRel] at hr
   · subst hr; rfl
   · subst hr; rfl
@@ -219,6 +253,12 @@ theorem model'_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model' 
       simp only [ValsRel, and_true] at hV
       show Lift n₀ ρ Q (.word .i8 (if small w then 1 else 0)) hO
       rw [small_rel hV]
+      exact keep _ hc (fun _ => rfl)
+  · match args', hV with
+    | [w], hV =>
+      simp only [ValsRel, and_true] at hV
+      show Lift n₀ ρ Q (word (tag w)) hO
+      rw [tag_rel hV]
       exact keep _ hc (fun _ => rfl)
   · match args', hV with
     | [w], hV =>
@@ -249,6 +289,7 @@ theorem model'_norm (m : Module) : ExtNorm (progOf model' m) := by
   split at hc
   · exact ⟨hc, i8bit _, hh⟩
   · exact ⟨hc, AiPccJoinProofs.i64_clamp _, hh⟩
+  · exact ⟨hc, trivial, hh⟩
   · exact ⟨hc, i8bit _, hh⟩
   · exact ⟨hc, trivial, hh⟩
   · exact ⟨hc, AiPccJoinProofs.i64_clamp _, hh⟩
@@ -264,7 +305,7 @@ theorem joint_firing :
       (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
       ref (optimizeModule ref).1 ∧
     (optimizeModule ref).1 = singleton (guarded (source exampleTail) inner) := by
-  refine ⟨optimizeModule_refines model'_rename model'_norm model'_setter ?_ ?_ model'_spec, ?_⟩
+  refine ⟨optimizeModule_refines model'_rename model'_norm model'_setter ?_ ?_ model'_spec model'_range, ?_⟩
   · have : InlineCases.runModule ref = ref := rfl
     rw [this]; exact ModRefines.refl _ _ _
   · decide

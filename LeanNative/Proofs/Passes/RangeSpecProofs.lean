@@ -304,10 +304,10 @@ theorem Inv.cases (i : Inv M Γ e o) {cfg : Cfg} (hM : cfg.M = M) {split : Bool}
         · rename_i hc
           rw [ite_eq_right hc]; exact rest hm
 
-theorem inc_imm {a : Nat} (hh : heapRcInc h (.imm a) n = some h') : h' = h := by
+theorem inc_imm {a n : Nat} {h h' : Heap} (hh : heapRcInc h (.imm a) n = some h') : h' = h := by
   cases n <;> simp_all [heapRcInc, valWellFormed]
 
-theorem dec_imm {a : Nat} (hh : heapRcDec h (.imm a) n = some h') : h' = h := by
+theorem dec_imm {a n : Nat} {h h' : Heap} (hh : heapRcDec h (.imm a) n = some h') : h' = h := by
   cases n <;> simp_all [heapRcDec, heapRcDecAux, valWellFormed]
 
 /-! ## The simulation -/
