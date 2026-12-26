@@ -16,6 +16,7 @@ import LeanNative.Transform.Pipeline
 import LeanNative.Backend.LLVMLower
 import LeanNative.Driver.BackendMode
 import LeanNative.Driver.ArtifactCache
+import LeanNative.Driver.FlatLoopsCompile
 import LeanNative.Dataflow.Extract
 import LeanNative.Dataflow.Lower
 
@@ -780,12 +781,13 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
     falling back to `withElaboratedFile` when a candidate `.olean` is absent, stale, or fails before
     validation starts (`withIngestInput`). Both routes run `ingestValidatedForMode`; `strict` makes
-    every rejection throw (the CLI default). `inspect` sees what the source route ingested. -/
+    every rejection throw (the CLI default). `inspect` sees what the source route ingested. With `flat`,
+    hybrid mode without dataflow then compiles a program from source with flat loops, or leaves it stock's (`FlatLoops.withFlat`). -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
-    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
-    IO (LNIR0.Module × BackendReceipt × String) :=
+    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ())
+    (flat : Option (Except String FlatLoops.Report → IO Unit) := none) : IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
       let (rawMod, initFallbacks, directImportMods, cOut, cands, staticRuntime) ←
@@ -805,10 +807,17 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
         inspect rawMod initFallbacks cOut
+        let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
+        if let (.hybrid, false, some tell) := (mode, enableDataflow, flat) then
+          let built ← FlatLoops.withFlat tell cOut do
+            let cOut ← Lean.Compiler.LCNF.emitC `Main
+            let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
+            let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
+            return (closedMod, { recp with staticRuntime }, cOut)
+          if let some r := built then return r
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands
-        let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
         return (closedMod, { recp with staticRuntime }, cOut)
 
 /-- The `ingest-check` CLI gate: ingest `filePath` (or `--from-olean <modName>`, choosing the input

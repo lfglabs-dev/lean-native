@@ -203,6 +203,7 @@ import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
+import LeanNative.Transform.FlatLoops
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -2726,7 +2727,7 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.decode_encode
   , ``LeanNative.Replace.encode_decode
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
-  ]
+  ] ++ LeanNative.Transform.FlatLoops.shapes.map (·.eqName)
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/
