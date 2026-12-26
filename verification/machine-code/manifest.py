@@ -22,6 +22,8 @@ sys.path.insert(0, str(ROOT / 'verification/continuity'))
 import report  # noqa: E402
 
 # `package`: the Lake package of the lowering; its lakefiles say where modules are. `model`: the folder with the model.
+# `forms`: the list of instruction forms. `bound`: every file of this repository that decides the cases of the hardware test, `/` for the
+# root; each log must name exactly these. `Depends.lean` found them.
 # `upstream`: what `fetch.sh` fetches, and the folder in that repository that `model` holds.
 CPUS = {
     'x86-64': dict(package='lower', model='port/x86-model', upstream=('port', 'x86-model'), patches=['port.patch'],
@@ -29,7 +31,11 @@ CPUS = {
                             ['port/LICENSE', 'port/NOTICE', 'port/x86-model/x86/NOTICE', 'port/x86-model/x86-user/NOTICE',
                              'port/x86-model/third_party/xed/LICENSE', 'port/x86-model/third_party/cephes/readme']),
                    theorem='X86Lower.emit_forms', not_tested=[('lower/HARDWARE.md', '## Not covered')],
-                   bound=['lower/X86Lower/Forms.lean', 'lower/test/Hardware.lean', 'lower/test/hardware.c',
+                   forms='lower/X86Lower/Forms.lean',
+                   bound=['/LeanNative/Backend/TargetIR.lean', 'kernels/Kernels/MemRules.lean', 'kernels/Kernels/Rules.lean',
+                          'kernels/Kernels/WideHost.lean', 'lower/X86Lower/Base.lean', 'lower/X86Lower/Emit.lean',
+                          'lower/X86Lower/Forms.lean', 'lower/X86Lower/Mem.lean', 'lower/X86Lower/Rules.lean',
+                          'lower/X86Lower/VecIns.lean', 'lower/test/Hardware.lean', 'lower/test/hardware.c',
                           'lower/test/hardware.sh'],
                    # written by hand from the files, for readers; no check relies on it
                    summaries={'lower/HARDWARE.md': 'Runs without a log here: AMD EPYC 9575F, seed 1; AMD Ryzen 9 9950X3D, seeds 1 '
@@ -37,8 +43,10 @@ CPUS = {
     'arm64': dict(package='lower', model='vendor', upstream=('upstream', 'arm64-semantics'), patches=[],
                   licence=('Apache-2.0', ['vendor/LICENSE']),
                   theorem='ArmLower.emit_forms', not_tested=[('lower/HARDWARE.md', '## Not covered'), ('README.md', '## Not done')],
-                  bound=['lower/ArmLower/Forms.lean', 'lower/ArmLower/Emit.lean', 'lower/ArmLower/Encode.lean',
-                         'lower/test/Snippets.lean', 'lower/test/forms-spark.tsv', 'difftest/emitted.py', 'difftest/cases.py',
+                  forms='lower/ArmLower/Forms.lean',
+                  bound=['/LeanNative/Backend/TargetIR.lean', '/LeanNative/Roadmap/Loop/Lang.lean',
+                         '/LeanNative/Roadmap/Loop/Mach/Code.lean', 'lower/ArmLower/Forms.lean', 'lower/ArmLower/Emit.lean',
+                         'lower/ArmLower/Encode.lean', 'lower/test/Snippets.lean', 'lower/test/forms-spark.tsv', 'difftest/emitted.py', 'difftest/cases.py',
                          'difftest/compare.py', 'difftest/Run.lean'],
                   summaries={'results/difftest-spark-hardware.md': 'Snippets, not forms: Cortex-X925 and Cortex-A725, 25 December '
                              '2026, 100 seeds; 71 of 74 snippets agree',
@@ -163,7 +171,7 @@ class Check:
     def packages(self):
         """The folders with modules, as (source folder, library or None, is it our own?). They come from the lakefiles,
         starting at the lowering."""
-        found, todo, seen = [], [self.dir / self.config['package']], set()
+        found, todo, seen, self.package_dirs = [], [self.dir / self.config['package']], set(), []
         while todo:
             package = todo.pop().resolve()
             if package in seen:
@@ -181,9 +189,22 @@ class Check:
                 todo.append(package / need['path'])
             for lib in lake.get('lean_lib', []):
                 source = (package / lake.get('srcDir', '.') / lib.get('srcDir', '.')).resolve()
-                found.append((source, lib['name'], not source.is_relative_to(self.model)))
-        self.package_dirs = [p for p in seen if p.is_relative_to(self.model) or p == self.model.parent]
+                # As Lake: the modules that `globs` gives, else `roots`, else the name of the library. Of each, its first part
+                # counts with all modules below it, so a file that upstream has and no root names is found too.
+                roots = lib.get('globs', lib.get('roots', [lib['name']]))
+                roots = [roots] if isinstance(roots, str) else roots
+                if not roots or not all(isinstance(r, str) and re.fullmatch(r'\w+(\.\w+)*(\.[+*])?', r) for r in roots):
+                    raise Refused(f'{self.name(package)}: cannot read the roots of {lib["name"]}')
+                for root in sorted({r.split('.')[0] for r in roots}):
+                    found.append((source, root, not source.is_relative_to(self.model)))
+                if source.is_relative_to(self.model) and package not in self.package_dirs:
+                    self.package_dirs.append(package)
         return found
+
+    @staticmethod
+    def modules(source, root):
+        """The file of the module `root` and all modules below it."""
+        return {p for p in [source / f'{root}.lean', *walk(source / root)] if p.suffix == '.lean' and p.is_file()}
 
     def closure(self):
         """The files of the model that the theorems import, directly or not."""
@@ -192,7 +213,7 @@ class Check:
         todo = []
         for source, lib, ours in packages:
             if ours:
-                todo += [p for p in [source / f'{lib}.lean', *walk(source / lib)] if p.suffix == '.lean' and p.is_file()]
+                todo += self.modules(source, lib)
         if not todo:
             raise Refused('no theorem found')
         self.theorems, seen, asked = len(todo), set(), {}
@@ -212,19 +233,13 @@ class Check:
                     self.error(f'import {module} in {os.path.relpath(file, self.dir)}: '
                                f'{len(asked[module])} files have this name')
                 todo += asked[module]
-        self.libraries = [source / lib for source, lib, ours in packages if lib and not ours]
+        self.others = {self.name(p) for source, lib, ours in packages if lib and not ours for p in self.modules(source, lib)}
         return {self.name(p) for p in seen if p.is_relative_to(self.model)}
 
     def model_files(self):
         files = self.closure()
-        others, build = set(), set()
-        for p in walk(self.model):
-            name = self.name(p)
-            if p.suffix == '.lean' and name not in files and any(
-                    p.is_relative_to(lib) or p == lib.with_suffix('.lean') for lib in self.libraries):
-                others.add(name)
-            elif p.name in BUILD_FILES and p.parent in self.package_dirs:
-                build.add(name)
+        others = self.others - files
+        build = {self.name(folder / name) for folder in self.package_dirs for name in BUILD_FILES if (folder / name).is_file()}
         return [{name: entry(self.dir / name) for name in sorted(names)} for names in (files, others, build)]
 
     def patches(self):
@@ -239,16 +254,18 @@ class Check:
     # Forms and evidence
 
     def check_bound(self, label, files):
-        """The log says which files of this repository it depends on; `Depends.lean` follows the definitions to
-        find them. Without Lean this checks that the test itself is there and that each instruction `Form.insn` names
-        has a definition in one of these files."""
+        """The log must name exactly the files of `bound`, whatever it says about itself. A definition that the cases newly
+        reach needs an edit of a file that reached it, so of one of these, and then a new run, whose list `Depends.lean` makes.
+        For x86 this also checks that each instruction `Form.insn` names has a definition in one of them."""
         prefix = self.dir.relative_to(ROOT).as_posix() + '/'
-        for name in self.config['bound']:
-            if prefix + name not in files:
-                self.error(f'{label}: does not say which {name} it tested')
+        bound = {name[1:] if name.startswith('/') else prefix + name for name in self.config['bound']}
+        for name in sorted(bound - files.keys()):
+            self.error(f'{label}: does not say which {name} it tested')
+        for name in sorted(files.keys() - bound):
+            self.error(f'{label}: names {name}, which is not in the list `bound` of manifest.py')
         if self.cpu != 'x86-64':
             return
-        text = (self.dir / self.config['bound'][0]).read_text(encoding='utf-8')
+        text = (self.dir / self.config['forms']).read_text(encoding='utf-8')
         cases = re.findall(r'^  \| .*? => (.*)$', text.split('def Form.insn', 1)[1].split('/--', 1)[0], re.M)
         used = set(re.findall(r'(?<![\w.])(?:X86Lower\.|Kernels\.)?([A-Za-z_]\w*)', '\n'.join(cases)))
         where = {}
@@ -349,7 +366,7 @@ class Check:
             runs[self.name(path)] = run
             for name, cases in rows.items():
                 covered.setdefault(name, {})[self.name(path)] = cases
-        listed = self.dir / self.config['bound'][0]
+        listed = self.dir / self.config['forms']
         if self.cpu == 'x86-64':
             names = x86_forms(listed.read_text(encoding='utf-8'))
         else:
@@ -399,8 +416,7 @@ class Check:
             'licence': {'id': licence, 'files': licences},
             'size': {'files': len(model[0]), 'lines': sum(n for _, n in model[0].values())},
             'patches': self.patches(),
-            'forms_from': {'list': self.config['bound'][0], 'complete_by': self.config['theorem']}
-            if (self.dir / self.config['bound'][0]).is_file() else {'list': 'lower/ArmLower/Encode.lean'},
+            'forms_from': {'list': self.config['forms'], 'complete_by': self.config['theorem']},
             'evidence': runs,
             'evidence_not_by_form': {name: [entry(self.dir / name)[0], says]
                                      for name, says in self.config['summaries'].items()},

@@ -111,6 +111,27 @@ class ManifestTests(unittest.TestCase):
                    'vendor/Arm64/Planted.lean: extra file',
                    'vendor/Arm64/Planted.lean: a file of the model that is not in the manifest', only=True)
 
+    def test_vendor_file_of_upstream(self):
+        """Upstream has the file, so only the manifest can tell. With and without a root in the lakefile."""
+        name = 'AsmCore/Pure/Align.lean'
+        text = subprocess.run(['git', '-c', 'safe.directory=*', '-C', ROOT / ARM / 'upstream', 'show',
+                               f'af5086ea93b3b41e989462d01991333ff78d5553:arm64-semantics/{name}'], capture_output=True, check=True)
+        (self.root / ARM / 'vendor' / name).write_bytes(text.stdout)
+        reason = f'vendor/{name}: a file of the model that is not in the manifest'
+        self.fails(reason, only=True)
+        self.replace(ARM + 'lakefile.toml', '  "AsmCore.Pure.BitVecOps",', '  "AsmCore.Pure.Align",\n  "AsmCore.Pure.BitVecOps",')
+        self.fails(reason, 'lakefile.toml: changed, the manifest has', only=True)
+
+    def test_changed_build_file(self):
+        names = ('lakefile.toml', 'lake-manifest.json', 'lean-toolchain')
+        for name in names:
+            self.append(ARM + name, '\n')
+        self.fails(*(f'arm64: {name}: changed, the manifest has' for name in names), only=True)
+
+    def test_roots_that_the_reader_does_not_know(self):
+        self.replace(ARM + 'lakefile.toml', '"AsmCore.Memory"', '"«AsmCore».Memory"')
+        self.fails('cannot read the roots of Arm64')
+
     def test_changed_file(self):
         self.append(MODEL + 'Fetch.lean')
         self.append(ISA)
@@ -251,12 +272,26 @@ class ManifestTests(unittest.TestCase):
         self.fails('evidence for another revision: upstream is not', 'part "evidence"', only=True)
 
     def test_log_that_does_not_name_a_file(self):
-        for name in ('X86Lower/Forms.lean', 'X86Lower/VecIns.lean'):
-            with self.subTest(name):
-                log = self.root / self.log()
-                log.write_text('\n'.join(ln for ln in log.read_text().split('\n')
-                                         if not (ln.startswith('file ') and ln.endswith(name))))
-                self.fails('does not say which')
+        """Each file, in each log of both CPUs, also if the manifest is written again."""
+        for cpu, count in (X86, 13), (ARM, 12):
+            for log in sorted((self.root / cpu / 'lower/evidence').iterdir()):
+                text = log.read_text()
+                lines = [ln for ln in text.split('\n') if ln.startswith('file ')]
+                self.assertEqual(len(lines), count)
+                for line in lines:
+                    with self.subTest(log=log.name, line=line):
+                        log.write_text(text.replace(line + '\n', ''))
+                        reason = f'{log.name}: does not say which {line.split("  ")[1]} it tested'
+                        self.fails(reason, args=['--offline'])
+                        self.fails(reason, args=['--offline', '--write'])
+                log.write_text(text)
+
+    def test_log_that_names_another_file(self):
+        log = self.root / self.log()
+        name = X86 + 'lower/X86Lower/Search.lean'
+        digest = hashlib.sha256((self.root / name).read_bytes()).hexdigest()
+        log.write_text(log.read_text().replace('\nlog\n', f'\nfile {digest}  {name}\nlog\n', 1))
+        self.fails(f'names {name}, which is not in the list `bound`')
 
     def test_no_evidence(self):
         shutil.rmtree(self.root / X86 / 'lower/evidence')
@@ -265,9 +300,10 @@ class ManifestTests(unittest.TestCase):
     def arm_with_forms(self):
         """ArmLower with a list of two forms and one run."""
         bound = ['lower/ArmLower/Forms.lean', 'lower/ArmLower/Emit.lean', 'lower/ArmLower/Encode.lean', 'lower/test/Snippets.lean',
-                 'lower/test/forms-spark.tsv', 'difftest/emitted.py', 'difftest/cases.py', 'difftest/compare.py', 'difftest/Run.lean']
+                 'lower/test/forms-spark.tsv', '/LeanNative/Backend/TargetIR.lean', '/LeanNative/Roadmap/Loop/Lang.lean',
+                 '/LeanNative/Roadmap/Loop/Mach/Code.lean', 'difftest/emitted.py', 'difftest/cases.py', 'difftest/compare.py', 'difftest/Run.lean']
         for name in bound:
-            if not (self.root / ARM / name).exists():
+            if not name.startswith('/') and not (self.root / ARM / name).exists():
                 (self.root / ARM / name).write_text('-- a new file\n')
         (self.root / TABLE).write_text(
             'number\tword\tform\tequal\tdifferent\terror\tverdict\tnote\n'
@@ -279,7 +315,8 @@ class ManifestTests(unittest.TestCase):
     def arm_log(self, bound):
         commit = re.search('^pin=(.*)$', (self.root / ARM / 'fetch.sh').read_text(), re.M)[1]
         head = ['test emitted.py', 'date 2026-12-26', f'upstream {commit}', 'system Linux', 'seed 1', 'cases 560']
-        head += [f'file {hashlib.sha256((self.root / ARM / n).read_bytes()).hexdigest()}  {ARM}{n}' for n in bound]
+        names = [n[1:] if n.startswith('/') else ARM + n for n in bound]
+        head += [f'file {hashlib.sha256((self.root / n).read_bytes()).hexdigest()}  {n}' for n in names]
         body = ['log', 'core 1: MIDR 0x0', '2 forms, 2 agree; 560 cases, 560 equal', 'planted fault found', 'passed', '']
         (self.root / ARM_LOG).write_text('\n'.join(head + body))
 

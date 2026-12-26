@@ -14,7 +14,7 @@ The sizes are in [TRUSTED_SIZE.md](../continuity/TRUSTED_SIZE.md).
 ## Files
 - `x86-64/manifest.json`, `arm64/manifest.json`: upstream URL, commit and licence; each local patch (hash, lines, files, lines added and
   removed); every file of the model that our theorems import, and the other Lean files of the same libraries, with SHA-256 and
-  lines; build files; each form with the hardware runs that cover it; each run with file, hash, CPU, date, seed and cases; what was not tested.
+  lines; the build files of the packages that these libraries are in; each form with the hardware runs that cover it; each run with file, hash, CPU, date, seed and cases; what was not tested.
 - `manifest.py` checks them, `manifest.py --write` writes them. `test_manifest.py` plants the faults.
 - `x86-64/lower/evidence/`, `arm64/lower/evidence/`: the logs of the hardware runs, written by `test/evidence.sh` next to them.
 - `../continuity/report.py`: `MANIFESTS` has the digest of each manifest. No script writes it.
@@ -23,7 +23,8 @@ The sizes are in [TRUSTED_SIZE.md](../continuity/TRUSTED_SIZE.md).
 ## What the check does
 It computes everything again and only then compares, so a manifest cannot vouch for itself.
 1. **Imports.** It follows the imports from every file of `X86Lower`, `Kernels`, `ArmLower` and `Feas`; the lakefiles say where modules are.
-   An import that is neither Lean, Std, Init nor exactly one file is an error. The files found must be exactly those of the manifest.
+   An import that is neither Lean, Std, Init nor exactly one file is an error. The files found must be exactly those of the manifest. So must the
+   other files below the first name of each root of these libraries (`Arm64/`, `AsmCore/`), whether a lakefile names them or not.
 2. **Content.** x86: `port/` is at the commit that `fetch.sh` names. A git commit is a hash of its content; the check applies the patch to
    a temporary index of that commit, and every file of the working tree must have the hash it finds there, with none missing and none extra. So
    neither the network nor the working tree has to be trusted. ARM: the same for each file of `vendor/`, except that files left out of `vendor/`
@@ -32,12 +33,18 @@ It computes everything again and only then compares, so a manifest cannot vouch 
    that the lowering emits nothing else.
 4. **Evidence.** Each form needs a row with cases and without differences. The log names the model's commit, the patch, and every file of
    this repository that decides the cases: `Depends.lean` follows the definitions in Lean. If one of them has another hash now, the
-   log is evidence for another revision and the check fails.
+   log is evidence for another revision and the check fails. `manifest.py` has its own list of these files (`bound`), and a log must name
+   exactly them, so a log cannot leave one out. CI does not run `Depends.lean`: while none of the listed files changes, their definitions name
+   nothing new, and after a change the new run makes a new list, which a reviewer compares.
 5. **Review.** Any change of a manifest fails until its digest in `report.py` is changed by hand. `report.py` also refuses an entry
    of `TRUSTED.md` whose manifest does not say `complete`, or for a single file of a model.
+   **CI can demand the changed digest, not the review.** `CODEOWNERS` names an owner for these files, but `main` has no branch protection on GitHub (26
+   December 2026), so GitHub itself does not stop a merge without review or with a failed check. The review is a rule of this project until the
+   owner of the repository turns the protection on.
 
 ## When something changes
-- Model, patch or imports: `fetch.sh`, then `manifest.py --write`, `trusted_size.py --write`, review, digest in `report.py`.
+- Model, patch or imports: `fetch.sh`, then `manifest.py --write`, review, digest in `report.py`, and last `trusted_size.py --write`, which
+  checks the digests before it writes.
 - A file that a log names, for example `LeanNative/Backend/TargetIR.lean` or `X86Lower/Mem.lean`: also a new hardware run on an x86-64 processor with
   AVX-512 F, DQ and VL. The run has one thread and takes about a quarter of an hour. Even a changed comment needs it; the check cannot tell the difference.
 - Other proofs of the lowering: nothing, unless they import another file of the model.
