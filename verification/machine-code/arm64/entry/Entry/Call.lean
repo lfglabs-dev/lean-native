@@ -62,6 +62,37 @@ theorem Fits.feature {bytes : List (BitVec 8)} (h : Fits T bytes) : T.feature < 
   simp only [accepts, Bool.and_eq_true, decide_eq_true_eq] at h
   exact h.1.1.1
 
+/-- **From a call site to the code.** Let `Image.check` accept the linked file with `code` in it, and let the loader and the
+processor model agree on the memory. Each branch to the code that `Image.check` reports is the place of a call `u` in the
+object `c` of a caller (`From`). A CPU there comes to the first byte of `code`, in a state with the same registers but x30. -/
+theorem object_arrives {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    (hk : Image.check file name code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
+    (hl : Image.Loaded P file rep.view b m) (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) :
+    ∃ c ∈ callers, ∃ u, Image.From file name rep.view c u site ∧
+      ∀ {cpu : Cpu} {done : St → Prop} {s : St}, s.pc = BitVec.ofNat 64 (b + site) → Installed.Agree m s.mem →
+        s.status = .Running →
+        (∀ s', Same s s' → s'.regs.regs 30#5 =
+            (if Image.isCall .aarch64 fun i => u.byte c (u.call + i) then s.pc + 4#64 else s.regs.regs 30#5) →
+          s'.pc.toNat % 4 = 0 → Mapped s'.mem s'.pc (Installed.bits code) → Reaches cpu prog done s') →
+        Reaches cpu prog done s := by
+  have h := (Image.check_sound hk).2.2 hl
+  obtain ⟨c, hcs, u, hu⟩ := (Image.callers_sound hk).2 site hsite
+  refine ⟨c, hcs, u, hu, fun {cpu done s} hpc hm hr k => ?_⟩
+  obtain ⟨a, ha, hcopy⟩ := hu.copied
+  have hkind := (hcopy hl).kind
+  simp only [hv, ← Nat.add_assoc, show b + a + u.call = b + site by omega] at hkind
+  rw [hv] at h
+  rw [← hkind] at k
+  refine Installed.reaches_step (h.calls _ (List.mem_map_of_mem hsite)) hm hr hpc cpu ?_
+  generalize (Image.isCall .aarch64 fun i => m.byte (b + site + i)) = call at k
+  have same := same_arrive call (BitVec.ofNat 64 (b + rep.addr)) s
+  obtain ⟨h1, -, -, h30⟩ := Installed.arrive_facts call (BitVec.ofNat 64 (b + rep.addr)) s
+  have h0 : 0 < code.size := by
+    obtain ⟨_, _, ⟨o, ho, _⟩, _⟩ := Image.check_ok hk
+    exact Image.quiet_pos ho
+  obtain ⟨g1, g2⟩ := Installed.mapped_of_installed h hm h0
+  exact k _ same h30 (by rw [h1]; exact g1) (by rw [h1, same.mem]; exact g2)
+
 /-- **From the file to the result, for all inputs.** Let the bytes `code` fit the task `T`, with any kernels,
 let `Image.check` accept the linked file with `code` in it, and let the loader and the processor model agree on the memory.
 Each branch to the entry that `Image.check` reports is the place of a call `u` in the object `c` of a caller (`From`). For
@@ -77,27 +108,11 @@ theorem object_call_correct {T : Task} {file name code : ByteArray} {callers : L
         Called cpu T xs s →
         Reaches cpu prog (Returned T xs s
           (if Image.isCall .aarch64 fun i => u.byte c (u.call + i) then s.pc + 4#64 else s.regs.regs 30#5)) s := by
-  have h := (Image.check_sound hk).2.2 hl
-  obtain ⟨c, hcs, u, hu⟩ := (Image.callers_sound hk).2 site hsite
-  refine ⟨c, hcs, u, hu, fun {cpu xs s} hpc hm hs => ?_⟩
-  obtain ⟨a, ha, hcopy⟩ := hu.copied
-  have hkind := (hcopy hl).kind
-  simp only [hv, ← Nat.add_assoc, show b + a + u.call = b + site by omega] at hkind
-  rw [hv] at h
-  rw [← hkind]
-  refine Installed.reaches_step (h.calls _ (List.mem_map_of_mem hsite)) hm hs.running hpc cpu ?_
-  generalize (Image.isCall .aarch64 fun i => m.byte (b + site + i)) = call
-  have same := same_arrive call (BitVec.ofNat 64 (b + rep.addr)) s
-  obtain ⟨h1, -, -, h30⟩ := Installed.arrive_facts call (BitVec.ofNat 64 (b + rep.addr)) s
-  have h0 : 0 < code.size := by
-    obtain ⟨_, _, ⟨o, ho, _⟩, _⟩ := Image.check_ok hk
-    exact Image.quiet_pos ho
-  obtain ⟨g1, g2⟩ := Installed.mapped_of_installed h hm h0
-  have h8 := hc.feature
-  refine (fits_correct hc prog (same.called h8 hs) (by rw [h1]; exact g1) (by rw [h1, same.mem]; exact g2)).mono
-    fun u hu => ?_
+  obtain ⟨c, hcs, u, hu, k⟩ := object_arrives hk hv hl prog hsite
+  refine ⟨c, hcs, u, hu, fun {cpu xs s} hpc hm hs => k hpc hm hs.running fun s' same h30 g1 g2 => ?_⟩
+  refine (fits_correct hc prog (same.called hc.feature hs) g1 g2).mono fun u hu => ?_
   rw [h30] at hu
-  exact same.returned h8 hu
+  exact same.returned hc.feature hu
 
 /-- The same without the object: some direct branch, `bl` or `b`. `object_call_correct` says which. -/
 theorem call_correct {T : Task} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
