@@ -951,6 +951,29 @@ def extractModuleInitSym (stockC : String) : String :=
     | none => none
   hits.getLastD "initialize_Main"
 
+/-- Compile LLVM text to `obj` with the runtime shims as builtin bitcode: they are inlined and internalized. The answer is what
+    else has to be linked: the runtime's own object, when only that is there. -/
+def compileWithRuntime (clangBin optFlag ltoMode : String) (incFlags : Array String) (workDir : System.FilePath)
+    (ll obj : String) : IO (Array String) := do
+  let ltoFlags : Array String := if ltoMode == "thin" then #["-flto=thin"] else #[]
+  let compile (bc : Array String) : IO Unit := do
+    let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", ll] ++ bc ++ #["-o", obj] ++ ltoFlags)
+  let withBitcode (bc : String) := compile #["-Xclang", "-mlink-builtin-bitcode", "-Xclang", bc]
+  let fromSource (rtSrc : System.FilePath) : IO Unit := do
+    let rtBc := (workDir / "lean_native_rt.bc").toString
+    let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ incFlags ++ #[rtSrc.toString, "-o", rtBc])
+    withBitcode rtBc
+  match ← resolveRuntimeArtifact ltoMode with
+  | .prebuiltBitcode bcPath =>
+    try withBitcode bcPath.toString
+    catch e =>
+      match ← try some <$> resolveRuntimeCPath catch _ => pure none with
+      | some rtSrc => fromSource rtSrc
+      | none => throw e
+    return #[]
+  | .prebuiltObject objPath => compile #[]; return #[objPath.toString]
+  | .cSource rtSrc => fromSource rtSrc; return #[]
+
 /-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
@@ -1053,36 +1076,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           pure txt
       IO.FS.writeFile llOutPath llText
       let lnirObj := (workDir / "lnir.o").toString
-      let rtArt ← resolveRuntimeArtifact ltoMode
-      let mut rtExtraLinkObjs : Array String := #[]
-      match rtArt with
-      | .prebuiltBitcode bcPath =>
-        let prebuiltOk ← try
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-            "-Xclang", "-mlink-builtin-bitcode", "-Xclang", bcPath.toString, "-o", lnirObj] ++ ltoFlags)
-          pure true
-        catch e =>
-          let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
-          match cFallback? with
-          | some rtSrc =>
-            let rtBc := (workDir / "lean_native_rt.bc").toString
-            let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-            let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-              "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
-            pure true
-          | none => throw e
-        if !prebuiltOk then
-          throw <| IO.userError "[lean-native] bitcode runtime link failed"
-      | .prebuiltObject objPath =>
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath, "-o", lnirObj] ++ ltoFlags)
-        rtExtraLinkObjs := #[objPath.toString]
-      | .cSource rtSrc =>
-        -- Link the runtime as builtin bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
-        -- shims are inlined and internalized (no `T` symbols), so no separate `lean_native_rt.o` is linked.
-        let rtBc := (workDir / "lean_native_rt.bc").toString
-        let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-          "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+      let rtExtraLinkObjs ← compileWithRuntime clangBin optFlag ltoMode cFlags workDir llOutPath lnirObj
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
       -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
       -- init/closed symbols leaked.
