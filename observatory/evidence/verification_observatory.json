@@ -836,11 +836,9 @@
       "RV32Xor.xor_failure": 1,
       "Replace.decode_encode": 1,
       "Replace.encode_decode": 1,
-      "Replace.every_call_words": 1,
       "Replace.install_ok": 1,
       "Replace.install_some": 1,
       "Replace.install_source": 1,
-      "Replace.installed_program": 1,
       "Replace.lower_ok": 1,
       "Replace.sample_refused": 1,
       "Replace.sample_run": 1,
@@ -940,17 +938,17 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2480,
-    "pure_kernel_theorem_unique": 2480,
+    "pure_kernel_theorem_entries": 2478,
+    "pure_kernel_theorem_unique": 2478,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 3,
         "trusted_sections": 3,
-        "trusted_subsections": 4
+        "trusted_subsections": 3
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -961,7 +959,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "b5fec42a1db26ab4011b270294485b3c070748cd1d775d21711811e3c286f072",
+  "continuity_tree_sha256": "5ae6be5a6f5bc7f1569b07a1999426ec4cf93087f31a631795884662d06e65ba",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1929,7 +1927,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "a8a429c85fda1c737ef12d7c7515d2370d036fc3ccb536675aa2d196b32fb30c",
+  "evidence_tree_sha256": "f31ddb6b44541170e8de619c6ec30d6f444125ce5f2e9ed88c4f4993e016c1f7",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2072,11 +2070,6 @@
         "path": "verification/continuity/"
       },
       {
-        "curated": false,
-        "kind": "discovered_package",
-        "path": "verification/first-kernel/"
-      },
-      {
         "curated": true,
         "kind": "recursive_corpus_research",
         "path": "verification/h31-recursive-corpus/"
@@ -2133,7 +2126,7 @@
       }
     ]
   },
-  "git_revision": "4aeacf2c0b2de09c76f687a43d2bf7297238528f",
+  "git_revision": "a12114b25d8d3bd2806e289480209102deae2ae1",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3110,9 +3103,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 3,
         "trusted_sections": 3,
-        "trusted_subsections": 4
+        "trusted_subsections": 3
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -3134,10 +3127,6 @@
       {
         "lines": 1130,
         "path": "LeanNative/Driver/BuildExe.lean"
-      },
-      {
-        "lines": 989,
-        "path": "LeanNative/Driver/ReplaceGate.lean"
       }
     ],
     "trusted_sections": [
@@ -3148,8 +3137,7 @@
     "trusted_subsections": [
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
-      "Constant reads, project FFI calls, toolchain modules and their second compile",
-      "Replacement gate"
+      "Nullary constant reads and project FFI calls"
     ]
   }
 }
