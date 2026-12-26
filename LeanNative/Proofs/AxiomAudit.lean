@@ -303,6 +303,33 @@ def loopFusionTheorems : List Name :=
   , ``LeanNative.SafeLoops.split_foldl
   , ``LeanNative.SafeLoops.split_fold
   , ``LeanNative.SafeLoops.split_some
+  , ``LeanNative.SafeLoops.split_list
+  , ``LeanNative.SafeLoops.split_list_foldl
+  , ``LeanNative.SafeLoops.splitList2
+  , ``LeanNative.SafeLoops.splitList3
+  , ``LeanNative.SafeLoops.splitList4
+  , ``LeanNative.SafeLoops.splitList5
+  , ``LeanNative.SafeLoops.splitList6
+  , ``LeanNative.SafeLoops.splitList7
+  , ``LeanNative.SafeLoops.splitList8
+  , ``LeanNative.SafeLoops.readList2
+  , ``LeanNative.SafeLoops.readList3
+  , ``LeanNative.SafeLoops.readList4
+  , ``LeanNative.SafeLoops.readList5
+  , ``LeanNative.SafeLoops.readList6
+  , ``LeanNative.SafeLoops.readList7
+  , ``LeanNative.SafeLoops.readList8
+  , ``LeanNative.SafeLoops.lawful_est
+  , ``LeanNative.SafeLoops.lawful_st
+  , ``LeanNative.SafeLoops.fuse_foldl_zipIdx
+  , ``LeanNative.SafeLoops.fuse_forIn_zipIdx
+  , ``LeanNative.SafeLoops.fuse_forIn_filterMap_zipIdx
+  , ``LeanNative.SafeLoops.fuse_forIn_filter_zipIdx
+  , ``LeanNative.SafeLoops.fuse_filterMap_zipIdx
+  , ``LeanNative.SafeLoops.fuse_filter_zipIdx
+  , ``LeanNative.SafeLoops.fuse_map_zipIdx
+  , ``LeanNative.SafeLoops.fuse_list_foldl_zipIdx
+  , ``LeanNative.SafeLoops.fuse_list_forIn_zipIdx
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
