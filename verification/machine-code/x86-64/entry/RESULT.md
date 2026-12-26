@@ -70,7 +70,7 @@ Not proved: the wrappers (`Entry/Wrapper.lean`, `Entry/FoldWrapper.lean`, compil
 follows `wordOf`, and that Lean's compiler follows the definition. UInt64 elements are objects on the heap and are refused.
 Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`,
 `programs.py` (random programs against stock; `--maps`, `--folds`, `--mixed`), `kinds.py` (timings: `filters`, `maps`, `folds`, `joins`, `bytes`, `mixed`), `expert.py` (against the expert C of native-benchmarks); planted wrong plans are
-in `test/Wrong.lean`.
+in `test/Wrong` (`lake build Wrong`).
 
 ## Later to be shared with `arm64/entry`
 Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.

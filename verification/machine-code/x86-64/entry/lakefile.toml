@@ -30,3 +30,9 @@ supportInterpreter = true
 name = "tamper"
 root = "Tamper"
 srcDir = "test"
+
+# Planted wrong plans; the modules only say what they refused.
+[[lean_lib]]
+name = "Wrong"
+srcDir = "test"
+globs = ["Wrong.+"]
