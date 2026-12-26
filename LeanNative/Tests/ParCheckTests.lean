@@ -337,6 +337,155 @@ def seen (d : Decl) (c : Lean.Name) : Lean.CoreM Bool := do
 /-- info: false -/
 #guard_msgs in #eval seen { cand with retTy := .scalar .i32 } ``okSrc
 
+/-! ## `sumTerm?` -/
+
+def mix (x : UInt64) : UInt64 := let z := (x ^^^ (x >>> 30)) * 0xbf58476d1ce4e5b9; z ^^^ (z <<< 7)
+def viaFold (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + mix i.toUInt64 % 1000) 0
+def divisors (n : UInt64) : UInt64 :=
+  n.toNat.fold (fun i _ acc => let d := i.toUInt64 + 1; if n % d == 0 then acc + d else acc) 0
+def viaFor (n : UInt64) : UInt64 := Id.run do
+  let mut c := 0
+  for i in [0:n.toNat] do
+    let x := i.toUInt64
+    if x % 7 ≠ 3 then
+      if x > 100 then c := c + x else c := c - 1
+    c := c + (x &&& 5)
+  return c
+-- the accumulator in the term, in a condition, or under another operation
+def horner (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc * 3 + i.toUInt64) 0
+def capped (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if acc < 100 then acc + i.toUInt64 else acc) 0
+def doubled (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + (acc + i.toUInt64)) 0
+def swapped (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => i.toUInt64 - acc) 0
+-- other loops: a start value, an end before n, a `break`, a result that is not the sum
+def leaves (n : UInt64) : UInt64 := Id.run do
+  let mut c := 0
+  for i in [0:n.toNat] do
+    if i.toUInt64 > 100 then break
+    c := c + 1
+  return c
+def from1 (n : UInt64) : UInt64 := Id.run do
+  let mut c := 0
+  for i in [1:n.toNat] do c := c + i.toUInt64
+  return c
+def plus1 (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + i.toUInt64) 0 + 1
+-- loops that the kernel would work on for hours: a fixed bound, and a slow term beside the loop
+def fixedFold (n : UInt64) : UInt64 := (65536 : Nat).fold (fun i _ acc => acc + (i.toUInt64 ^^^ n)) 0
+def fixedFor (n : UInt64) : UInt64 := Id.run do
+  let mut c := 0
+  for i in [0:65536] do c := c + (i.toUInt64 ^^^ n)
+  return c
+def heavy : Nat → UInt64 | 0 => 0 | k + 1 => heavy k * 3 + 1
+def beside (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + i.toUInt64) 0 + heavy 20
+-- small definitions whose terms have 2^40 leaves: in a function of the source, in the loop, and in the branches of a turn
+def doubling (x : UInt64) : UInt64 :=
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  x
+def shared (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + doubling i.toUInt64) 0
+def sharedHere (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc =>
+  let x := i.toUInt64
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  let x := x + x
+  acc + x) 0
+def sharedFor (n : UInt64) : UInt64 := Id.run do
+  let mut c := 0
+  for i in [0:n.toNat] do if doubling i.toUInt64 < n then c := c + i.toUInt64
+  return c
+
+def sumSeen (c : Lean.Name) : Lean.MetaM String := do
+  let some (.defnInfo i) := (← Lean.getEnv).find? c | throwError "no definition"
+  return match ← sumTerm? i.value with
+    | .ok (l, _) => if (markSum cand l).isSome && (markSum { cand with retTy := .scalar .i32 } l).isNone then "sum" else "refused"
+    | .error .join => "join"
+    | .error .shape => "shape"
+
+/-- info: ["sum", "sum", "sum", "sum", "sum"] -/
+#guard_msgs in #eval [``okSrc, ``cube, ``viaFold, ``divisors, ``viaFor].mapM sumSeen
+/-- info: ["sum", "join", "join", "join", "join"] -/
+#guard_msgs in #eval [``subSrc, ``horner, ``capped, ``doubled, ``swapped].mapM sumSeen
+/-- info: ["shape", "shape", "shape", "shape", "shape"] -/
+#guard_msgs in #eval [``seed1, ``shorter, ``leaves, ``from1, ``plus1].mapM sumSeen
+/-- info: ["shape", "sum", "shape", "sum", "shape", "sum"] -/
+#guard_msgs in #eval [``fixedFold, ``cube, ``fixedFor, ``viaFold, ``beside, ``viaFor].mapM sumSeen
+/-- info: ["shape", "sum", "shape", "sum", "shape", "sum"] -/
+#guard_msgs in #eval [``shared, ``cube, ``sharedHere, ``viaFold, ``sharedFor, ``viaFor].mapM sumSeen
+
 /-! ## `foldTerm?` -/
 
 def adler (data : ByteArray) : UInt32 :=
@@ -346,6 +495,7 @@ def product (data : ByteArray) : UInt32 := data.foldl (fun a x => (a * x.toUInt3
 def byteXor (data : ByteArray) : UInt32 := data.foldl (fun a x => a ^^^ x.toUInt32) 0
 def fromOne (data : ByteArray) : UInt32 := data.foldl (fun a x => (a + x.toUInt32) % 65521) 0 1
 def sizeToo (data : ByteArray) : UInt32 := data.foldl (fun a x => (a + x.toUInt32) % 65521) 0 + data.size.toUInt32
+def sharedFold (data : ByteArray) : UInt64 := data.foldl (fun a x => (a + doubling x.toUInt64) % 65521) 0
 
 def foldSeen (c : Lean.Name) : Lean.MetaM String := do
   let some (.defnInfo i) := (← Lean.getEnv).find? c | throwError "no definition"
@@ -356,5 +506,7 @@ def foldSeen (c : Lean.Name) : Lean.MetaM String := do
 
 /-- info: ["twoSums", "join", "join", "shape", "shape"] -/
 #guard_msgs in #eval [``adler, ``product, ``byteXor, ``fromOne, ``sizeToo].mapM foldSeen
+/-- info: ["join", "twoSums"] -/
+#guard_msgs in #eval [``sharedFold, ``adler].mapM foldSeen
 
 end ThreadRules.Tests
