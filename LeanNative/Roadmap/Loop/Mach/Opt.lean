@@ -166,6 +166,14 @@ def Env.countOf (e : Env W) (k i : Nat) (a : VR) : Option VR :=
       | _ => none
     else none
 
+/-- `a + b`. If `a` is itself a sum with a constant, the two constants become one. -/
+def Env.sum (e : Env W) : VOpd → VOpd → Rhs VR
+  | .reg r, .imm c =>
+    match e.fx.lookup r with
+    | some (.bin .add a (.imm c')) => .bin .add a (.imm (c' + c))
+    | _ => .bin .add (.reg r) (.imm c)
+  | a, b => .bin .add a b
+
 def Env.simp (e : Env W) : Rhs VR → Rhs VR
   | .bin op a b =>
     match simpBin op a b with
@@ -173,7 +181,7 @@ def Env.simp (e : Env W) : Rhs VR → Rhs VR
       match e.scaled b, e.scaled a with
       | some (n, c), _ => .sha n a c
       | none, some (n, c) => .sha n b c
-      | none, none => .bin .add a b
+      | none, none => e.sum a b
     | r => r
   | .ext s w (.imm v) => .opd (.imm (extend s w.bits v))
   | .lane k i a => (e.countOf k i a).elim (.lane k i a) (.count k)

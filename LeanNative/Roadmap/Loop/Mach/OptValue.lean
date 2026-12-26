@@ -707,6 +707,21 @@ theorem countOf_ok (hg : Known e u) {k i : Nat} {a c : VR} (ha : Below e.n a) (h
       · cases h
     · cases h
 
+theorem sum_ok (hg : Known e u) {a b : VOpd} (ha : Under e.n a.uses) (hb : Under e.n b.uses) :
+    Under e.n (e.sum a b).uses ∧ (e.sum a b).pure = true ∧ (e.sum a b).eval u = (Rhs.bin .add a b).eval u := by
+  unfold Env.sum
+  split
+  · rename_i r c
+    split
+    · next hf =>
+      have := hg.fx _ (mem_lookup hf)
+      simp only [Rhs.uses, under_append] at this ⊢
+      refine ⟨this.2.1, rfl, ?_⟩
+      simp only [Rhs.eval, Opd.eval, BinOp.eval] at this ⊢
+      rw [this.2.2.2, BitVec.add_assoc]
+    · exact ⟨by simp only [Rhs.uses, under_append]; exact ⟨ha, hb⟩, rfl, rfl⟩
+  · exact ⟨by simp only [Rhs.uses, under_append]; exact ⟨ha, hb⟩, rfl, rfl⟩
+
 theorem simp_ok (hg : Known e u) {r : Rhs VR} (hl : Under e.n r.uses) (hp : r.pure = true) :
     Under e.n (e.simp r).uses ∧ (e.simp r).pure = true ∧ (e.simp r).eval u = r.eval u := by
   unfold Env.simp
@@ -727,7 +742,8 @@ theorem simp_ok (hg : Known e u) {r : Rhs VR} (hl : Under e.n r.uses) (hp : r.pu
         have h1 := scaled_ok hg h1
         exact ⟨by simp only [Rhs.uses, under_append]; exact ⟨h.1.2, h1.1⟩, rfl,
           (congrArg (b'.eval u + ·) h1.2).symm.trans ((BitVec.add_comm _ _).trans h.2.2)⟩
-      · exact ⟨by simp only [Rhs.uses, under_append]; exact h.1, rfl, h.2.2⟩
+      · have h1 := sum_ok hg h.1.1 h.1.2
+        exact ⟨h1.1, h1.2.1, h1.2.2.trans h.2.2⟩
     · exact h
   · exact ⟨under_nil, rfl, rfl⟩
   · rename_i k i a
