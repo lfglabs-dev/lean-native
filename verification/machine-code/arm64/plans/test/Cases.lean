@@ -1,8 +1,12 @@
+import Plans.EmitUser
+import Plans.GatherUser
 import Plans.Name
 import Rules.Boxes
 
 /-! Test cases for `../entry/test/harness.c`: the bytes of a plan, arguments, the status and the result. `cases FILE SEED COUNT KIND`, where
 KIND is `arrays` (filters and maps), `words` (sums and other folds) or `wrong` (cases that must fail), and COUNT the number of random terms.
+Every case is there twice: for the entry itself, with the address of the slots, and for `compileMoved`, the code that the theorems are about,
+with the address of an array object.
 Each expected result is that of the user's function in Lean. -/
 
 open Entry ArmLower LeanNative.Loop LeanNative.Backend.TargetIR
@@ -27,14 +31,38 @@ structure File where
   cases : Nat := 0
   run : Nat := 0
 
-def codeOf (p : Plan) : G ByteArray := do
-  let some b := compile p | throw (.userError s!"{p.name} does not compile")
-  return ⟨(b.bytes.map UInt8.ofBitVec).toArray⟩
+/-- An entry, and the same behind the additions of `moves`. -/
+structure Code where
+  entry : ByteArray
+  moved : ByteArray
+
+/-- The additions for a plan: a filter and a map have two objects, a fold has one. -/
+def movesOf (p : Plan) : Moves := match p.base.out with
+  | .word .. => wordMoves
+  | _ => objectMoves
+
+def codeWith (moves : Moves) (p : Plan) : G Code := do
+  let some a := compile p | throw (.userError s!"{p.name} does not compile")
+  let some b := compileMoved moves p | throw (.userError s!"{p.name} does not compile with the additions")
+  let array (b : Built) : ByteArray := ⟨(b.bytes.map UInt8.ofBitVec).toArray⟩
+  return { entry := array a, moved := array b }
+
+def codeOf (p : Plan) : G Code := codeWith (movesOf p) p
+
+/-- The bytes of an array object before its slots, with nothing that looks like a slot of a small number. -/
+def header : ByteArray := ⟨Array.replicate 24 0x5a⟩
+
+/-- One argument, an array: its slots, or the object. -/
+def putArray (b : ByteArray) (object : Bool) (slots : ByteArray) : ByteArray :=
+  let b := putWord b 1
+  if object then putBytes (putWord (putWord b 3) header.size) (header ++ slots) else putBytes (putWord b 1) slots
 
 /-- A call with a size that the guard refuses, and with pointers to nothing. -/
-def File.refused (o : File) (code : ByteArray) (mode size : Nat) : File :=
-  let b := putWord (putWord (putWord (putWord (putBytes o.file code) mode) 1) 2) size
-  { o with file := putWord (putWord (putWord (putWord b 0) 1) 1) (size + 8), cases := o.cases + 1 }
+def File.refused (o : File) (code : Code) (mode size : Nat) : File :=
+  let one (f code : ByteArray) : ByteArray :=
+    let b := putWord (putWord (putWord (putWord (putBytes f code) mode) 1) 2) size
+    putWord (putWord (putWord (putWord b 0) 1) 1) (size + 8)
+  { o with file := one (one o.file code.entry) code.moved, cases := o.cases + 2 }
 
 /-! ## Plans for `emit c g`, on the slots of Lean arrays -/
 
@@ -93,9 +121,16 @@ def slotsOf (xs : Array UInt32) : ByteArray := xs.foldl (fun b x => putWord b (2
 /-- The number of results, the capacity, the slots of the results; the slots behind them are not specified. -/
 def slotAnswer (n : Nat) (ys : Array UInt32) : ByteArray := putWord (putWord .empty ys.size) n ++ slotsOf ys
 
-def File.addSlots (o : File) (code : ByteArray) (mode : Nat) (xs ys : Array UInt32) : File :=
-  let f := putBytes (putWord (putWord (putWord (putBytes o.file code) mode) 1) 1) (slotsOf xs)
-  { file := putBytes (putWord (putWord (putWord (putWord f 1) 2) 0) (16 + 8 * xs.size)) (slotAnswer xs.size ys), cases := o.cases + 1, run := o.run + 1 }
+/-- The second object has 8 bytes before its size. -/
+def File.addSlots (o : File) (code : Code) (mode : Nat) (xs ys : Array UInt32) : File :=
+  let slots := slotsOf xs
+  let answer := slotAnswer xs.size ys
+  let room := 16 + 8 * xs.size
+  let one (f code : ByteArray) (object : Bool) : ByteArray :=
+    let f := putWord (putArray (putWord (putBytes f code) mode) object slots) 1
+    let f := if object then putWord (putWord (putWord (putWord f 3) 8) 0) (8 + room) else putWord (putWord (putWord f 2) 0) room
+    putBytes f answer
+  { file := one (one o.file code.entry false) code.moved true, cases := o.cases + 2, run := o.run + 2 }
 
 def sizes : List Nat := [0, 1, 15, 16, 17, 1003, 1000003]
 
@@ -116,10 +151,12 @@ def slotted {α : Type} {n : Nat} [Word α n] (xs : Array α) : ByteArray :=
 
 /-- A call of `p`, which is `mixPlan _ n op g i _`. The low bits of the result are those of `want`; what is above them is not specified, so that
 comes from the loop itself. -/
-def File.addWord {α β : Type} {n m : Nat} [Word α n] [Word β m] (o : File) (code : ByteArray) (whole : BitVec 64) (xs : Array α) (want : β) : G File := do
+def File.addWord {α β : Type} {n m : Nat} [Word α n] [Word β m] (o : File) (code : Code) (whole : BitVec 64) (xs : Array α) (want : β) : G File := do
   unless whole.setWidth m = Word.bits want do throw (.userError "the loop is not the user's function")
-  let f := putBytes (putWord (putWord (putWord (putBytes o.file code) 0) 1) 1) (slotted xs)
-  return { file := putWord (putWord (putWord f 1) 0) whole.toNat, cases := o.cases + 1, run := o.run + 1 }
+  let slots := slotted xs
+  let one (f code : ByteArray) (object : Bool) : ByteArray :=
+    putWord (putWord (putWord (putArray (putWord (putBytes f code) 0) object slots) 1) 0) whole.toNat
+  return { file := one (one o.file code.entry false) code.moved true, cases := o.cases + 2, run := o.run + 2 }
 
 def randElements {α : Type} {n : Nat} [Word α n] (k : Nat) : G (Array α) :=
   return (← randWords k).map fun x => Word.word (x.toBitVec.setWidth n)
@@ -160,7 +197,7 @@ def numberOf (op : Mix) (m : Nat) (g : Term m .word) (i : Nat) (vectors : Bool) 
 def some8 {α β : Type} {n m : Nat} [Word α n] [Word β m] (o : File) (op : Mix) (d i : Nat) : G (Option (File × Nat × Nat)) := do
   let g : Term m .word ← randTerm d .word
   let i := i % 2 ^ m
-  let some p := (match op with | .add => makers.total n g i | .join op => makers.joined n op g i) | return none
+  let some p := (match op with | .add => planOf (.total n g i) | .join op => planOf (.joined n op g i)) | return none
   let some q := planOf? p.name | throw (.userError s!"{p.name} is no name")
   unless q.name = p.name do throw (.userError "another plan")
   let code ← codeOf p
@@ -169,7 +206,7 @@ def some8 {α β : Type} {n m : Nat} [Word α n] [Word β m] (o : File) (op : Mi
     let xs : Array α ← randElements k
     let whole := gathered op (gatherTerm n op g (hasVectors p)).den (op.start m i) (slotted xs) xs.size
     o ← o.addWord code whole xs (mixed op g i xs : β)
-  return some (o, code.size, if hasVectors p then 1 else 0)
+  return some (o, code.entry.size, if hasVectors p then 1 else 0)
 
 def main (args : List String) : IO Unit := do
   let [path, seed, count, kind] := args | throw (.userError "cases FILE SEED COUNT (arrays | words | wrong)")
@@ -183,7 +220,7 @@ def main (args : List String) : IO Unit := do
         let xs ← randWords n
         for mode in [0, 1] do o := o.addSlots c mode xs (f xs)
       for n in tooLarge do for mode in [0, 1] do o := o.refused c mode n
-      IO.println s!"{p.name}: {c.size} bytes, {o.cases - before} cases"
+      IO.println s!"{p.name}: {c.entry.size} bytes, {o.cases - before} cases"
     let mut none_ := 0
     let mut size := 0
     let before := o.cases
@@ -192,7 +229,7 @@ def main (args : List String) : IO Unit := do
       let g ← if i % 3 = 1 then pure .x else randTerm (← below 4) .word
       let some p := planOf? (emitName c g) | none_ := none_ + 1; continue
       let code ← codeOf p
-      size := size + code.size
+      size := size + code.entry.size
       for n in [0, 1, 2, 15, 16, 17, ← below 200] do
         let xs ← randWords n
         for mode in [0, 1] do o := o.addSlots code mode xs (emit c g xs)
@@ -219,7 +256,7 @@ def main (args : List String) : IO Unit := do
         let xs ← randWords n
         let some w := whole name fast xs | throw (.userError name)
         o ← o.addWord c w xs (f xs)
-      IO.println s!"{p.name}: {c.size} bytes, {if fast then "vectors" else "one at a time"}"
+      IO.println s!"{p.name}: {c.entry.size} bytes, {if fast then "vectors" else "one at a time"}"
       (← IO.getStdout).flush
     for (name, f) in wideAdders do
       let some p := planOf? name | IO.println s!"{name}: no plan"; continue
@@ -229,7 +266,7 @@ def main (args : List String) : IO Unit := do
         let xs ← randWords n
         let some w := whole name fast xs | throw (.userError name)
         o ← o.addWord c w xs (f xs)
-      IO.println s!"{p.name}: {c.size} bytes, {if fast then "vectors" else "one at a time"}"
+      IO.println s!"{p.name}: {c.entry.size} bytes, {if fast then "vectors" else "one at a time"}"
       (← IO.getStdout).flush
     let mut size := 0
     let mut fast := 0
@@ -246,17 +283,21 @@ def main (args : List String) : IO Unit := do
       | _ => if let some (o', s, v) ← some8 o (α := UInt32) (β := UInt32) op d i0 then o := o'; size := size + s; fast := fast + v else none_ := none_ + 1
     IO.println s!"random terms: {count}, {fast} with vectors, {none_} without a plan, {size} bytes of code, {o.cases - before} cases"
     return o
-  -- a wrong last slot, a wrong sum, the code of another filter
+  -- six cases with a wrong last slot, a wrong sum or the code of another filter, then three right ones, each with one whose additions are wrong
   let wrong : G File := do
-    let xs ← randWords 17
-    let xs := xs.push 3
+    let xs := (← randWords 17).push 3
     let some p := planOf? "emit_u32_ATErv3_0_v" | throw (.userError "no plan")
     let some q := planOf? "emit_u32_Nv0_dv2_" | throw (.userError "no plan")
     let some t := planOf? "total_u32_u32_0_v" | throw (.userError "no plan")
     let ys := xs.filter (· % 3 == 0)
+    let sum := xs.foldl (· + ·) 0
+    let some whole := numberOf .add 32 .x 0 (hasVectors t) xs | throw (.userError "no number")
     let o := ({} : File).addSlots (← codeOf p) 0 xs (ys.pop.push 6)
-    let o ← o.addWord (← codeOf t) ((xs.foldl (· + ·) 0 + 1).toBitVec.setWidth 64) xs (xs.foldl (· + ·) 0 + 1)
-    return o.addSlots (← codeOf q) 0 xs ys
+    let o ← o.addWord (← codeOf t) (whole + 1) xs (sum + 1)
+    let o := o.addSlots (← codeOf q) 0 xs ys
+    let o ← o.addWord (← codeWith [(0, 16)] t) whole xs sum
+    let o := o.addSlots (← codeWith [(0, 16), (2, 8)] p) 0 xs ys
+    return o.addSlots (← codeWith [(0, 24), (2, 0)] p) 0 xs ys
   let go ← match kind with
     | "arrays" => pure arrays | "words" => pure words | "wrong" => pure wrong
     | _ => throw (.userError "no such kind")

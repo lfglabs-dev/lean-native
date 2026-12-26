@@ -35,7 +35,7 @@ supportInterpreter = true
 [[lean_exe]]
 name = "gate"
 srcDir = "test"
-root = "Gate"
+root = "PlanGate"
 supportInterpreter = true
 
 # Planted wrong plans; the modules only say what they refused.

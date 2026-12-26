@@ -39,7 +39,8 @@ structure WordCall (cpu : Cpu) (xs : Array α) (s : St) : Prop where
 /-- From the object to its slots. -/
 def wordMoves : Moves := [(0, 24)]
 
-/-- After the return to `ret`: status 1 and `r` in the low bits of x0. The entry has run in every case. Memory is as before, and the registers
+/-- After the return to `ret`: status 1 and `r` in the low `m` bits of x0. For `m < 64` nothing is said about the bits above them, which need not
+be zero: the caller must take the low `m` bits only. The entry has run in every case. Memory is as before, and the registers
 are as the procedure call standard says. -/
 structure WordAnswer (r : β) (s : St) (ret : BitVec 64) (u : St) : Prop where
   running : u.status = .Running
@@ -63,12 +64,13 @@ theorem word_reg (s : St) : (moved wordMoves s).regs.regs 0#5 = s.regs.regs 0#5 
 theorem mixPlan_task (hp : mixPlan name n op g i cs = some p) : ∃ k : K, p.task = K.task k [] ∧ k.params = [.bytes] ∧
     k.out = .word .i64 (Loops.v64 3) ∧ ∀ {b : ByteArray}, b.size < 2 ^ 64 →
       k.denote [.bytes b] = .word .i64 (gathered op (gatherTerm n op g cs.isSome).den (op.start m i) b (b.size / 8)) := by
-  obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 hp
+  obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 (mixPlan_some hp).2
   obtain ⟨h1, h2, h3⟩ := gatherKernel_run hk
   exact ⟨k, rfl, h1, h2, fun hb => (h3 hb).2⟩
 
-theorem WordCall.called (hn : n ≤ 32) (hp : mixPlan name n op g i cs = some p) (h : WordCall cpu xs s) :
+theorem WordCall.called (hp : mixPlan name n op g i cs = some p) (h : WordCall cpu xs s) :
     Called cpu p.task [.bytes (boxed xs)] (moved wordMoves s) := by
+  obtain ⟨⟨hn, -⟩, -⟩ := mixPlan_some hp
   obtain ⟨k, e, h1, h2, -⟩ := mixPlan_task hp
   have h64 : 8 * xs.size < 2 ^ 64 := h.size ▸ (s.regs.regs 1#5).isLt
   obtain ⟨r0, r1, r2⟩ := word_reg s
@@ -92,9 +94,10 @@ theorem WordCall.called (hn : n ≤ 32) (hp : mixPlan name n op g i cs = some p)
       rw [e0, LeanNative.Loop.Mach.add_ofNat]
       exact h.readable i (size_boxed xs ▸ hi)
 
-theorem word_answer (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (hp : mixPlan name n op g i cs = some p) {ret : BitVec 64}
+theorem word_answer (hp : mixPlan name n op g i cs = some p) {ret : BitVec 64}
     (h : WordCall cpu xs s) (hu : Returned p.task [.bytes (boxed xs)] (moved wordMoves s) ret u) :
     WordAnswer (mixed op g i xs : β) s ret u := by
+  obtain ⟨⟨hn, nm, hm, h0⟩, -⟩ := mixPlan_some hp
   obtain ⟨k, e, h1, h2, h3⟩ := mixPlan_task hp
   have h64 : 8 * xs.size < 2 ^ 64 := h.size ▸ (s.regs.regs 1#5).isLt
   have hsz : p.task.size [.bytes (boxed xs)] = 0 := by rw [e]; simp [K.task, K.outSize, h2]
@@ -114,8 +117,9 @@ theorem word_answer (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) 
   · rw [← fm]; exact ⟨(hu.memory a).1, (hu.memory a).2 fun hb => no a hb.2⟩
 
 /-- **From the final file to the user's function**, for any sum, minimum, maximum and fold of bits with any body, as `emit_correct`: every
-execution from a call site returns to the caller with the number `prog xs`. -/
-theorem mixed_correct {prog : Array α → β} (e : ∀ xs, prog xs = mixed op g i xs) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m)
+execution from a call site returns to the caller with the number `prog xs`. The theorem needs `n ≤ 32`, `n ≤ m` and `0 < m ≤ 64` for elements of
+`n` bits and a result of `m` bits; `mixPlan` gives a plan only then (`mixPlan_some`). -/
+theorem mixed_correct {prog : Array α → β} (e : ∀ xs, prog xs = mixed op g i xs)
     (hp : mixPlan name n op g i cs = some p) {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
     (hc : checkMoved wordMoves (check p f k) (Installed.bits code) = true)
     (hk : Image.check file fn code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {l : Image.Memory}
@@ -123,7 +127,7 @@ theorem mixed_correct {prog : Array α → β} (e : ∀ xs, prog xs = mixed op g
     (hpc : s.pc = BitVec.ofNat 64 (b + site)) (ha : Installed.Agree l s.mem) (hs : WordCall cpu xs s) :
     ∃ call : Bool, Reaches cpu cpuProg
       (WordAnswer (prog xs) s (if call then s.pc + 4#64 else s.regs.regs 30#5)) s := by
-  obtain ⟨call, h⟩ := moved_call_correct (fun _ => gather_fits hp) hc hk hv hl cpuProg hsite hpc ha (hs.called hn hp)
-  exact ⟨call, h.mono fun _ hu => e xs ▸ word_answer hn nm hm h0 hp hs hu⟩
+  obtain ⟨call, h⟩ := moved_call_correct (fun _ => gather_fits (mixPlan_some hp).2) hc hk hv hl cpuProg hsite hpc ha (hs.called hp)
+  exact ⟨call, h.mono fun _ hu => e xs ▸ word_answer hp hs hu⟩
 
 end Entry

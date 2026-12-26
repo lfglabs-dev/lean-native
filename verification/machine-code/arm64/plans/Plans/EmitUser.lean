@@ -88,7 +88,7 @@ theorem emit_answer {ret : BitVec 64} (h : ObjectCall cpu xs s)
 /-- **From the final file to the user's function**, for any filter with a body and any map. `file` is a program or library that `Image.check`
 accepts, with `code` as its function `name`, and `code` is accepted by the checker of a plan of `emitPlan`. The CPU, with or without SVE, is
 at one of the call sites with an array and a second object as `ObjectCall` says. Then every execution returns to the caller, with the array
-`prog xs` in the second object, or with status 0. -/
+`prog xs` in the second object, or with status 0 if `xs` has 2^57 elements or more. `ObjectCall` holds for fewer than 2^61 elements only. -/
 theorem emit_correct {prog : Array UInt32 → Array UInt32} (e : ∀ xs, prog xs = emit c g xs) {p : Plan}
     (hp : emitPlan name c g cs = some p) {f k : Found} {file fn code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
     (hc : checkMoved objectMoves (check p f k) (Installed.bits code) = true)

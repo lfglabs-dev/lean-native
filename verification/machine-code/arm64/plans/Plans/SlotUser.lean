@@ -18,7 +18,8 @@ so for the runtime or a caller to guarantee:
 * Reference counts: that nobody writes to the slots of the first object or frees it during the call.
 * The feature word: it must be `AT_HWCAP` of the auxiliary vector, and the kernel must report it right, so that
   `FeatureWordTrue` is true.
-* What to do with status 0: the caller has to call the ordinary compiled function.
+* What to do with status 0: the caller has to call the ordinary compiled function. That is the answer for 2^57 elements or more. x1 holds
+  `8 * xs.size` as a number (`ObjectCall.size`), so the theorem covers sizes below 2^61 and says nothing about larger ones.
 -/
 
 namespace Entry
@@ -147,7 +148,8 @@ theorem ObjectCall.called (h : ObjectCall cpu xs s) :
 /-! ## The answer -/
 
 /-- After the return to `ret`: either status 1 and the second object is the array `ys`, with room for as many elements as `xs`
-has, or status 0; no other byte of memory has changed; and the registers are as the procedure call standard says. -/
+has, or status 0. For a call as in `ObjectCall`, status 0 means a size from 2^57 up to, but not including, 2^61. No other byte of
+memory has changed, and the registers are as the procedure call standard says. -/
 structure ObjectAnswer (xs ys : Array UInt32) (s : St) (ret : BitVec 64) (u : St) : Prop where
   running : u.status = .Running
   pc : u.pc = ret
