@@ -138,9 +138,9 @@ def allot (level : Nat) (zero : Live VR) (c : Code VR) : Found :=
   let place := if .res ∈ g.nodes then place else (.res, 0) :: place
   ⟨level, zero, colour g (masks c) (order rest.length (rest.map fun r => (r, neighbours g.edges r |>.filter (· ∈ rest))) []) place, h⟩
 
-def search (k : K) (level : Nat := 2) : Found :=
-  let zero := unset (comp 128 [] k (fills k))
-  allot level zero (optimize 128 true level (comp 128 zero k (fills k)))
+def search (k : K) (level : Nat := 2) (keep : Bool := fills k) : Found :=
+  let zero := unset (comp 128 [] k keep)
+  allot level zero (optimize 128 true level (comp 128 zero k keep))
 
 /-- The bytes of `c` for the choices `f`. -/
 def assemble (c : Code VR) (f : Found) : Option (List (BitVec 8)) := do
