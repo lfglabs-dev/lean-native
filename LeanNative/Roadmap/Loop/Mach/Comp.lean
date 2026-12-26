@@ -346,8 +346,9 @@ def clean : Bool × VR → VInstr
   | (true, r) => .vset r (.splat 64 (.imm 0))
 
 /-- Clear `zs`, take the arguments, run the statement and set the result. The pointer of the
-caller's buffer is also the result. -/
-def comp (W : Nat) (zs : Live VR) (k : K) : Code VR :=
+caller's buffer is also the result. With `keep` the buffer is not cleared before the statement: right if the
+program writes all of it, see `Full.lean`. -/
+def comp (W : Nat) (zs : Live VR) (k : K) (keep : Bool := false) : Code VR :=
   let lv : Lv := fun _ => 0
   let start := entry 0 0 k.params
   let zero := zs.map clean
@@ -357,7 +358,7 @@ def comp (W : Nat) (zs : Live VR) (k : K) : Code VR :=
     .seq (block (zero ++ start)) (.seq (compStmt W lv 0 k.body) (block (is ++ [.set .res v.rhs])))
   | .into size =>
     .seq (block (zero ++ (start ++ [.set .out (.opd (.reg (.arg (argCount k.params))))])))
-      (.seq (compStmt W lv 0 (.seq (clear 0 size) k.body)) (.ins (.set .res (.opd (.reg .out)))))
+      (.seq (compStmt W lv 0 (if keep then k.body else .seq (clear 0 size) k.body)) (.ins (.set .res (.opd (.reg .out)))))
   | .buf _ => .skip
 
 def sup (W : Nat) (k : K) : Bool :=
