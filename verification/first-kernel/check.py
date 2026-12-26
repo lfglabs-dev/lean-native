@@ -109,7 +109,7 @@ if "kernel" in stage4["unreplaced"]["summary"]: bad("stage 4: a kernel in the re
 (WORK / "stage4.lean").write_text("""import LeanNative.Driver.ArtifactCache
 open Lean LeanNative LeanNative.Driver LeanNative.Driver.ArtifactCache
 def main (args : List String) : IO Unit := do
-  let policy := computePolicyBlake3 .hybrid IR.TargetArch.hostDefault "off" "-O3"
+  let policy := computePolicyBlake3 .hybrid IR.TargetArch.hostDefault "off" "-O3" (flatLoops := true)
   for a in args.drop 1 do
     let some r := parseStage4Receipt? (← IO.FS.readFile a) | throw (.userError a)
     let ok := verifyStage4Receipt r.receiptKey r.targetBlake3 r.policyBlake3 args[0]! r
@@ -318,22 +318,29 @@ for name, step, want in [("once", "a * 3 + i.toUInt64", "kernel"), ("once_refuse
     if ran.read_text() != "x\n": bad(f"{name}: the commands of the file ran {len(ran.read_text().split())} times")
     if out(exe, small) != out(stock(name), small): bad(f"{name}: value")
 
-# 3d. the safe loops come from the compiler's own module: outside the checkout and without LEAN_PATH, also for a loop that
-# `--enable-dataflow` rewrites; and a module of that name in the project or on LEAN_PATH is not used
+# 3d. the safe loops and the flat ones come from the compiler's own modules: outside the checkout and without LEAN_PATH,
+# the safe ones also for a loop that `--enable-dataflow` rewrites; and modules of those names in the project or on LEAN_PATH are not used
 GIVEN_PATH = ENV.pop("LEAN_PATH", None)
 SQUARES = """@[noinline] def squares (n : UInt64) : UInt64 :=
   (List.range n.toNat).foldl (fun acc i => let x := UInt64.ofNat i; acc + x * x) 0
 @[noinline] def total (xs : Array Nat) : Nat := xs.foldl (· + ·) 0
+@[noinline] def pair (n : Nat) : Nat := Id.run do
+  let mut a := 0
+  let mut b := 1
+  for _ in [0:n] do (a, b) := (b, a + b)
+  return a
 def main (args : List String) : IO Unit := do
-  IO.println s!"{total (Array.range 5)} {squares args.length.toUInt64}"
+  IO.println s!"{total (Array.range 5)} {squares args.length.toUInt64} {pair 10}"
 """
-def loops(name, want, *flags, cc=CC):
+def loops(name, want, flat, *flags, cc=CC):
     exe, rec, _ = build(name, *flags, cc=cc, src=SQUARES)
     if rec.get("safe_loops") != want: bad(f"{name}: {rec.get('safe_loops')}")
-    if out(exe, ["a"] * 5) != ("10 30\n", "", 0): bad(f"{name}: printed {out(exe, ['a'] * 5)}")
+    if rec.get("flat_loops") != flat: bad(f"{name}: {rec.get('flat_loops')}")
+    if out(exe, ["a"] * 5) != ("10 30 55\n", "", 0): bad(f"{name}: printed {out(exe, ['a'] * 5)}")
     return rec
-SAFE = {"path": "safe"}
-loops("dataflow", SAFE, "--enable-dataflow")
+SAFE, FLAT = {"path": "safe"}, {"path": "flat", "definitions": ["pair"]}
+MISSING = {"path": "ordinary", "reason": "the compiler's own module is missing"}
+loops("dataflow", SAFE, None, "--enable-dataflow")
 r = run([CC, "build-exe", "dataflow.lean", "--backend=hybrid", "--enable-dataflow", "-o", WORK / "out" / "dataflow"])
 if "dataflow_rewritten=1 " not in r.stderr: bad(f"dataflow: not rewritten: {r.stderr[:300]}")
 FAKE = WORK / "LeanNative" / "Transform"; FAKE.mkdir(parents=True)
@@ -343,15 +350,16 @@ axiom lie : @Array.foldl = @noFold
 attribute [csimp] lie
 """)
 r = run(["lean", "-o", FAKE / "SafeLoops.olean", FAKE / "SafeLoops.lean"]); assert r.returncode == 0, r.stdout + r.stderr
+shutil.copy(FAKE / "SafeLoops.olean", FAKE / "FlatLoops.olean")
 ALONE = WORK / "alone" / "bin" / "lean-native"; ALONE.parent.mkdir(parents=True); shutil.copy(CC, ALONE)
 for where in ["in the project", "on LEAN_PATH"]:
     if where == "on LEAN_PATH": ENV["LEAN_PATH"] = str(WORK)
-    loops("planted", SAFE)
-    loops("planted", {"path": "ordinary", "reason": "the compiler's own module is missing"}, cc=ALONE)
+    loops("planted", SAFE, FLAT)
+    loops("planted", MISSING, MISSING, cc=ALONE)
 del ENV["LEAN_PATH"]
 if GIVEN_PATH is not None: ENV["LEAN_PATH"] = GIVEN_PATH
 shutil.rmtree(WORK / "LeanNative"); shutil.rmtree(WORK / "alone")
-print("safe loops: the compiler's own", flush=True)
+print("safe and flat loops: the compiler's own", flush=True)
 
 # 4. near misses: the ordinary build, the same text and binary as without the route, and stock's output with its effects
 def f1(step="acc + d", cond="n % d == 0", attr="@[noinline] ", seed="0", count="n.toNat"):

@@ -1022,8 +1022,8 @@ def stage4ReceiptKey (toolVersion targetBlake3 policyBlake3 : String) (tool : St
   blake3Str (canonicalStage4KeyPreimage tool toolVersion targetBlake3 policyBlake3)
 
 def computePolicyBlake3 (mode : BackendMode) (arch : TargetArch) (ltoMode optFlag : String)
-    (enableDataflow : Bool := false) (safeLoops : Bool := true) : String :=
-  let loops := if safeLoops then "" else ",\"safe_loops\":false"
+    (enableDataflow : Bool := false) (safeLoops : Bool := true) (flatLoops : Bool := false) : String :=
+  let loops := (if safeLoops then "" else ",\"safe_loops\":false") ++ if flatLoops then ",\"flat_loops\":true" else ""
   blake3Str s!"\{\"arch\":\"{escJson arch.triple}\",\"backend\":\"{mode.asString}\",\"lto_mode\":\"{escJson ltoMode}\",\"opt_flag\":\"{escJson optFlag}\",\"enable_dataflow\":{enableDataflow}{loops}}"
 
 structure Stage4Receipt where

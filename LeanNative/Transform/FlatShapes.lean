@@ -1,0 +1,249 @@
+import Lean
+
+/-! # Loop variables as arguments (`LeanNative/Transform/FlatShapes.lean`)
+
+`for` over a range, an array or a list, and `while`, keep their variables in one tuple when there are several. Compiled,
+the tuple lives in the heap: it is allocated or refilled in every round, and a `UInt64` or `Float` in it is boxed. For
+every such loop of 2 to `maxVars` variables `Transform/FlatLoops.lean` defines one that passes the variables as arguments, and proves
+that the loop of the library is equal to it, for every monad (`while`: for `Id`) and without a monad law.
+
+The definitions and proofs are written once, as text over the number of variables (`shapeText`), and `flat_loops`
+elaborates them there when the compiler is built. `build-exe` takes them from the `.olean` of that file that has the digest
+recorded then (`Driver/SafeLoopsPin.lean`), and puts them into a program after Lean has elaborated it
+(`Driver/FlatLoopsCompile.lean`). -/
+
+namespace LeanNative.Transform.FlatLoops
+open Lean Elab
+
+/-- What a loop runs over. `while` is a loop over `Lean.Loop`. -/
+inductive Kind where
+  | while | range | array | list
+  deriving BEq, Hashable, Repr
+
+def Kind.name : Kind → String
+  | .while => "while" | .range => "range" | .array => "array" | .list => "list"
+
+/-- The kind of the collection of a `forIn`, from its type. -/
+def Kind.of? (type : Expr) : Option Kind :=
+  match type.consumeMData.getAppFn with
+  | .const ``Lean.Loop _ => some .while
+  | .const ``Std.Legacy.Range _ => some .range
+  | .const ``Array _ => some .array
+  | .const ``List _ => some .list
+  | _ => none
+
+/-- A loop with a tuple: what it runs over, `MProd` or `Prod`, and the number of variables. -/
+structure Shape where
+  kind : Kind
+  isMProd : Bool
+  vars : Nat
+  deriving BEq, Hashable, Repr
+
+def Shape.base (s : Shape) : String :=
+  s.kind.name ++ toString s.vars ++ (if s.isMProd then "M" else "P")
+
+def Shape.eqName (s : Shape) : Name := .str `LeanNative.Flat (s.base ++ "_eq")
+
+/-- With more variables than this the last argument is the tuple of the rest. -/
+def maxVars : Nat := 8
+
+/-- What the shapes of a kind have in common. -/
+def Kind.text : Kind → String
+  | .while => "
+namespace LeanNative.Flat
+universe u
+
+theorem while_step {β : Type u} (f : Unit → β → Id (ForInStep β)) (b : β) :
+    forIn (m := Id) Lean.Loop.mk b f = match f () b with
+      | .done s => s
+      | .yield s => forIn (m := Id) Lean.Loop.mk s f :=
+  Lean.Loop.forIn_eq_of_monadTail (m := Id)
+
+end LeanNative.Flat
+"
+  | .range => "
+namespace LeanNative.Flat
+
+theorem steps_zero {stop i step : Nat} (hp : 0 < step) (h : (stop - i + step - 1) / step = 0) : ¬ i < stop := fun hi =>
+  Nat.not_lt.2 (Nat.le_sub_of_add_le (Nat.add_comm step 1 ▸ Nat.add_le_add_right (Nat.sub_pos_of_lt hi) step))
+    ((Nat.div_eq_zero_iff_lt hp).1 h)
+
+theorem steps_succ {stop i step k : Nat} (hp : 0 < step) (h : (stop - i + step - 1) / step = k + 1) :
+    i < stop ∧ (stop - (i + step) + step - 1) / step = k := by
+  have none : (0 + step - 1) / step = 0 := Nat.div_eq_of_lt (by rw [Nat.zero_add]; exact Nat.sub_lt hp Nat.one_pos)
+  have hi : i < stop := Nat.lt_of_not_le fun hle => by
+    rw [Nat.sub_eq_zero_of_le hle, none] at h
+    exact Nat.noConfusion h
+  rw [Nat.sub_add_comm (Nat.sub_pos_of_lt hi), Nat.add_div_right _ hp] at h
+  refine ⟨hi, ?_⟩
+  rw [Nat.sub_add_eq]
+  by_cases hs : step ≤ stop - i
+  · rw [Nat.sub_add_cancel hs]; exact Nat.succ.inj h
+  · have hs := Nat.lt_of_not_le hs
+    rw [Nat.sub_eq_zero_of_le (Nat.le_of_lt hs), none, ← Nat.succ.inj h]
+    exact (Nat.div_eq_of_lt (Nat.lt_of_le_of_lt (Nat.sub_le _ 1) hs)).symm
+
+end LeanNative.Flat
+"
+  | .array | .list => ""
+
+/-- The loop of a shape with its variables as arguments, and the theorem that the loop of the library is this one. -/
+def shapeText (s : Shape) : String := Id.run do
+  let idx := List.range s.vars
+  let names (c : String) := idx.map fun i => s!"{c}{i}"
+  let tuple (c : String) := "⟨" ++ ", ".intercalate (names c) ++ "⟩"
+  let args (c : String) := " ".intercalate (names c)
+  let prod := if s.isMProd then "MProd" else "Prod"
+  let types := names "α"
+  let S := types.dropLast.foldr (fun t acc => s!"({prod} {t} {acc})") types.getLast!
+  let binders := " ".intercalate (idx.map fun i => s!"(a{i} : α{i})")
+  let n := s.base
+  let head := s!"
+namespace LeanNative.Flat
+universe u v w
+"
+  let blanks := " ".intercalate (idx.map fun _ => "_")
+  let monadic := s!"\{m : Type u → Type v} [Monad m] \{{args "α"} : Type u}"
+  let body := match s.kind with
+    | .while => s!"
+section
+local instance \{α : Sort u} (x : α) : Nonempty \{ s : α // s = x } := ⟨⟨x, rfl⟩⟩
+
+@[specialize] partial def {n}Core \{{args "α"} : Type u} (f : Unit → {S} → Id (ForInStep {S})) {binders} :
+    \{ s : {S} // s = forIn (m := Id) Lean.Loop.mk ({tuple "a"} : {S}) f } :=
+  match h : f () {tuple "a"} with
+  | .done s => ⟨s, by rw [while_step, h]⟩
+  | .yield {tuple "b"} => ⟨({n}Core f {args "b"}).val,
+      ({n}Core f {args "b"}).property.trans (by rw [while_step f {tuple "a"}, h])⟩
+end
+
+@[inline] def {n} \{{args "α"} : Type u} (f : Unit → {S} → Id (ForInStep {S})) {binders} : Id {S} :=
+  ({n}Core f {args "a"}).val
+
+theorem {n}_eq \{{args "α"} : Type u} {binders} (l : Lean.Loop) (f : Unit → {S} → Id (ForInStep {S})) :
+    forIn (m := Id) l ({tuple "a"} : {S}) f = {n} f {args "a"} :=
+  ({n}Core f {args "a"}).property.symm
+"
+    | .range => s!"
+@[specialize] def {n} {monadic} (r : Std.Legacy.Range)
+    (f : Nat → {S} → m (ForInStep {S})) {binders} (i : Nat) : m {S} := do
+  if i < r.stop then
+    match ← f i {tuple "a"} with
+    | .done s => pure s
+    | .yield {tuple "b"} => {n} r f {args "b"} (i + r.step)
+  else pure {tuple "a"}
+termination_by r.stop - i
+decreasing_by exact Nat.sub_lt_sub_left (by assumption) (Nat.lt_add_of_pos_right r.step_pos)
+
+theorem {n}_loop {monadic} (r : Std.Legacy.Range)
+    (f : Nat → {S} → m (ForInStep {S})) (k : Nat) : ∀ {binders} (i : Nat),
+    (r.stop - i + r.step - 1) / r.step = k →
+    forIn (List.range' i k r.step) ({tuple "a"} : {S}) f = {n} r f {args "a"} i := by
+  induction k with
+  | zero =>
+    intro {args "a"} i hk
+    unfold {n}
+    rw [ite_eq_right (steps_zero r.step_pos hk)]
+    rfl
+  | succ k ih =>
+    intro {args "a"} i hk
+    have hs := steps_succ r.step_pos hk
+    unfold {n}
+    rw [ite_eq_left hs.1, List.range'_succ, List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done s => rfl
+    | yield s => exact ih {blanks} _ hs.2
+
+theorem {n}_eq {monadic} (r : Std.Legacy.Range) {binders}
+    (f : Nat → {S} → m (ForInStep {S})) :
+    forIn r ({tuple "a"} : {S}) f = {n} r f {args "a"} r.start := by
+  rw [Std.Legacy.Range.forIn_eq_forIn_range']
+  exact {n}_loop r f _ {args "a"} r.start rfl
+"
+    | .array => s!"
+@[specialize] def {n} {monadic} \{γ : Type w} (r : Array γ)
+    (f : γ → {S} → m (ForInStep {S})) {binders} (i : Nat) : m {S} := do
+  if h : i < r.size then
+    match ← f r[i] {tuple "a"} with
+    | .done s => pure s
+    | .yield {tuple "b"} => {n} r f {args "b"} (i + 1)
+  else pure {tuple "a"}
+termination_by r.size - i
+decreasing_by exact Nat.sub_succ_lt_self _ _ h
+
+theorem {n}_loop {monadic} \{γ : Type w} (r : Array γ)
+    (f : γ → {S} → m (ForInStep {S})) (k : Nat) : ∀ {binders} (i : Nat), r.size - i = k →
+    forIn (r.toList.drop i) ({tuple "a"} : {S}) f = {n} r f {args "a"} i := by
+  induction k with
+  | zero =>
+    intro {args "a"} i hk
+    unfold {n}
+    rw [dite_eq_right (Nat.not_lt.2 (Nat.le_of_sub_eq_zero hk)), List.drop_eq_nil_of_le (Nat.le_of_sub_eq_zero hk)]
+    rfl
+  | succ k ih =>
+    intro {args "a"} i hk
+    have hi : i < r.size := Nat.lt_of_sub_eq_succ hk
+    unfold {n}
+    rw [dite_eq_left hi, List.drop_eq_getElem_cons (l := r.toList) hi, List.forIn_cons, Array.getElem_toList]
+    congr 1; funext s
+    cases s with
+    | done s => rfl
+    | yield s => exact ih {blanks} _ (by rw [Nat.sub_add_eq, hk]; rfl)
+
+theorem {n}_eq {monadic} \{γ : Type w} (r : Array γ) {binders}
+    (f : γ → {S} → m (ForInStep {S})) :
+    forIn r ({tuple "a"} : {S}) f = {n} r f {args "a"} 0 := by
+  rw [← Array.forIn_toList]
+  exact {n}_loop r f _ {args "a"} 0 rfl
+"
+    | .list => s!"
+@[specialize] def {n} {monadic} \{γ : Type w} (f : γ → {S} → m (ForInStep {S}))
+    (r : List γ) {binders} : m {S} := do
+  match r with
+  | [] => pure {tuple "a"}
+  | x :: r =>
+    match ← f x {tuple "a"} with
+    | .done s => pure s
+    | .yield {tuple "b"} => {n} f r {args "b"}
+
+theorem {n}_eq {monadic} \{γ : Type w} (r : List γ) {binders}
+    (f : γ → {S} → m (ForInStep {S})) :
+    forIn r ({tuple "a"} : {S}) f = {n} f r {args "a"} := by
+  induction r generalizing {args "a"} with
+  | nil => rfl
+  | cons x r ih =>
+    unfold {n}
+    rw [List.forIn_cons]
+    congr 1; funext s
+    cases s with
+    | done s => rfl
+    | yield s => exact ih {blanks}
+"
+  return head ++ body ++ "
+end LeanNative.Flat
+"
+
+def shapes : List Shape :=
+  [.while, .range, .array, .list].flatMap fun kind => [true, false].flatMap fun isMProd =>
+    (List.range (maxVars - 1)).map fun i => { kind, isMProd, vars := i + 2 }
+
+/-- Elaborates the commands of a text of this module. -/
+def elabText (text : String) : Command.CommandElabM Unit := do
+  let input := Parser.mkInputContext text "<flat loops>"
+  let mut state : Parser.ModuleParserState := {}
+  for _ in [0:text.length + 1] do
+    let scope ← Command.getScope
+    let ctx := { env := ← getEnv, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls }
+    let (stx, next, messages) := Parser.parseCommand input ctx state {}
+    if messages.hasErrors then throwError "{← messages.toList.mapM (·.toString)}"
+    if Parser.isTerminalCommand stx then return
+    state := next
+    Command.elabCommand stx
+  throwError "the text has more commands than characters"
+
+elab "flat_loops" : command => do
+  for k in [Kind.while, .range] do elabText k.text
+  for s in shapes do elabText (shapeText s)
+
+end LeanNative.Transform.FlatLoops

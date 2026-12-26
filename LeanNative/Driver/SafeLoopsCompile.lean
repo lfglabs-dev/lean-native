@@ -62,12 +62,13 @@ private def compiledGroups (env : Environment) : Array (Array Name) := Id.run do
 private def compileAll (groups : Array (Array Name)) : CoreM Unit :=
   groups.forM (LCNF.main · {})
 
-/-- `add` and then the declarations of the program, compiled from nothing; and the functions that `add` compiled. -/
-private def compiledAgain (env : Environment) (add : CoreM Unit) : IO (Environment × NameSet) := do
+/-- `add` and then the declarations of the program, compiled from nothing; and the functions that `add` compiled. A
+    declaration to which `add` gives another is not compiled: the other one is, in its place. -/
+private def compiledAgain (env : Environment) (add : CoreM (NameMap Name)) : IO (Environment × NameSet) := do
   let act : CoreM NameSet := do
-    add
+    let other ← add
     let own := (LCNF.impureExt.getState (← getEnv)).foldl (fun s n _ => s.insert n) {}
-    compileAll (compiledGroups env)
+    compileAll ((compiledGroups env).map (·.map fun n => (other.find? n).getD n))
     return own
   let (own, s) ← act.toIO { fileName := "", fileMap := "".toFileMap } { env := forgetCode env }
   if s.messages.hasErrors then throw <| .userError "a message of the compiler"
@@ -96,11 +97,10 @@ private def toDeclaration : ConstantInfo → CoreM Declaration
 private def ofLibrary (env : Environment) (n : Name) : Bool :=
   (env.getModuleIdxFor? n).any fun i => [`Init, `Std, `Lean].contains env.header.moduleNames[i]!.getRoot
 
-/-- Adds the definitions that the `@[csimp]` theorems of `d` put in and what they need, each checked by the kernel,
-    compiles them, and switches the theorems on. -/
-def addLoops (d : ModuleData) : CoreM Unit := do
+/-- Adds `roots` and what they need of `d`, each checked by the kernel, and compiles them. -/
+def addPinned (d : ModuleData) (notes : Notes) (roots : Array Name) : CoreM Unit := do
   let own : NameMap ConstantInfo := d.constants.foldl (fun m c => m.insert c.name c) {}
-  let (_, needed, infos) := (notes.rules.forM (visit own (d.constants.size + 1) ·.toDeclName)).run ({}, #[])
+  let (_, needed, infos) := (roots.forM (visit own (d.constants.size + 1))).run ({}, #[])
   -- helpers that Lean made here for a definition of the library, and made there too
   let there (info : ConstantInfo) : CoreM Bool := do
     let some old := (← getEnv).find? info.name | return false
@@ -123,8 +123,13 @@ def addLoops (d : ModuleData) : CoreM Unit := do
     if needed.contains n then env ← ofExcept (specializeAttr.setParam env n args)
   setEnv env
   for info in infos do
-    if info matches .defnInfo _ && (isUnsafeRecName? info.name).isNone then LCNF.main #[info.name] {}
-  for r in notes.rules do
+    if (info matches .defnInfo _ && (isUnsafeRecName? info.name).isNone) || needed.contains (mkUnsafeRecName info.name) then
+      LCNF.main #[info.name] {}
+
+/-- Adds the definitions that the `@[csimp]` theorems of `d` put in, and switches the theorems on. -/
+def addLoops (d : ModuleData) : CoreM Unit := do
+  addPinned d safePin.notes (safePin.notes.rules.map (·.toDeclName))
+  for r in safePin.notes.rules do
     if let some e := (CSimp.ext.getState (← getEnv)).map.find? r.fromDeclName then
       unless ofLibrary (← getEnv) e.thmName do throwError "{r.fromDeclName} has a replacement"
     modifyEnv (CSimp.ext.addEntry · r)
@@ -196,26 +201,38 @@ private def extendsCompiler (env : Environment) : Bool :=
       !(LCNF.passManagerExt.getModuleEntries env i).isEmpty ||
         !(LCNF.Simp.ConstantFold.folderExt.getModuleEntries env i).isEmpty
 
-/-- What `build-exe` compiles: the program of `env`, whose C text by stock Lean is `stockC`, with the loops of `d`; or the
-    reason why it stays as it is. `env` itself is not changed. -/
-def withLoops (env : Environment) (stockC : String) (d : ModuleData) : IO (Except String Environment) := do
-  if env.header.isModule then return .error "a file of the module system"
-  unless env.header.moduleNames.contains `Init do return .error "Init is not imported"
+/-- The declarations of the safe loops, unless the program has one of their names. -/
+def loadFor (env : Environment) (stockC : String) : IO (Except String ModuleData) := do
+  let d ← match ← safePin.load with
+    | .ok d => pure d
+    | why => return why
   if (stockC.splitOn "LeanNative_SafeLoops").length > 1 ||
       d.constNames.any fun n => n.getRoot == `LeanNative && env.contains n then
     return .error "the program has names of the safe loops"
+  return .ok d
+
+/-- The reasons of `withLoops` that have nothing to do with the loops that are added. -/
+def general : List String := ["a file of the module system", "Init is not imported", "the program extends the compiler",
+  "compiled again, the program differs", "no loop to replace"]
+
+/-- What `build-exe` compiles: the program of `env`, whose C text by stock Lean is `stockC`, with the loops of `d?` and with
+    what `more` adds (`FlatLoops.addFlat`); or the reason why it stays as it is. `env` itself is not changed. -/
+def withLoops (env : Environment) (stockC : String) (d? : Option ModuleData)
+    (more : CoreM (NameMap Name) := pure {}) : IO (Except String Environment) := do
+  if env.header.isModule then return .error "a file of the module system"
+  unless env.header.moduleNames.contains `Init do return .error "Init is not imported"
   if extendsCompiler env then return .error "the program extends the compiler"
   let text (env : Environment) : IO String :=
     Prod.fst <$> (LCNF.emitC env.mainModule).toIO { fileName := "", fileMap := "".toFileMap } { env }
   try
-    let (again, _) ← compiledAgain env (pure ())
+    let (again, _) ← compiledAgain env (pure {})
     -- Lean marks some helpers of an inductive type as not to be compiled after it has compiled them
     let kept := LCNF.impureExt.getState again
     let gone := (LCNF.impureExt.getState env).foldl (init := NameSet.empty) fun s n _ =>
       if kept.contains n || isExport env n then s else s.insert n
     let want := tally (← if gone.isEmpty then pure stockC else text (withoutUnused env gone))
     unless tally (← text again) == want do return .error "compiled again, the program differs"
-    let (new, own) ← compiledAgain env (addLoops d)
+    let (new, own) ← compiledAgain env ((d?.forM addLoops) *> more)
     let new := withoutUnused new own
     if tally (← text new) == want then return .error "no loop to replace"
     return .ok new

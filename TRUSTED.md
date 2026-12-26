@@ -169,7 +169,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1155 lines
+`LeanNative/Driver/BuildExe.lean`, 1148 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -185,6 +185,9 @@ the runtime.
   dataflow in a program that was compiled with the compiler's safe loops, it then adds the definitions and
   `@[csimp]` entries of `LeanNative/Transform/SafeLoops.lean` to that environment. They come from the file
   beside the compiler that has the digest recorded when the compiler was built, and from no import.
+  For a program from source, `FlatLoops.addFlat` adds in the same way, in the program's second compile only,
+  the definitions of `LeanNative/Transform/FlatLoops.lean` that it needs, and for each definition `f` with such
+  a loop an equal one, `f._flat.0`, and the entry of the theorem `f = f._flat.0`, which Lean's kernel checks there.
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a

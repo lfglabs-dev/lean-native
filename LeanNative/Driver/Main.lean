@@ -336,7 +336,8 @@ def optimizeValidated (srcPath : String) (outDir : System.FilePath) (runs : Nat)
     stays. Before that no output is touched. -/
 def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
     (compiled : Option (String × ArtifactCache.DeclCacheStats)) (kernel : Option KernelRoute.Outcome)
-    (parRefused : Option String := none) (loops : Option (Option String) := none) (stage : Option (System.FilePath × IO Unit) := none) : IO Unit := do
+    (parRefused : Option String := none) (loops : Option (Option String) := none)
+    (flat : Option (Except String FlatLoops.Report) := none) (stage : Option (System.FilePath × IO Unit) := none) : IO Unit := do
   let fromOlean? := parseFromOleanArg? rest
   let srcPath := (positionalInput? rest).getD ""
   let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
@@ -350,6 +351,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag (rest.contains "--enable-dataflow")
     (safeLoops := !rest.contains SafeLoops.offFlag && !(loops matches some (some _)))
+    (flatLoops := flat matches some (.ok _))
   let installed : List (String × Lean.Json) ← match kernel with
     | some (.ok fields) => pure (fields ++ [("executable_sha256", .str (← Par.sha256Of exe))])
     | _ => pure []
@@ -367,6 +369,10 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let json := match loops with
     | some none => KernelRoute.receiptField json [("path", "safe")] "safe_loops"
     | some (some why) => KernelRoute.receiptField json (KernelRoute.ordinary why) "safe_loops"
+    | none => json
+  let json := match flat with
+    | some (.ok report) => KernelRoute.receiptField json report.fields "flat_loops"
+    | some (.error why) => KernelRoute.receiptField json (KernelRoute.ordinary why) "flat_loops"
     | none => json
   if !recPath.isEmpty then
     ArtifactCache.writeFileAtomic recPath (json ++ "\n")
@@ -395,7 +401,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel] [--no-safe-loops]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel] [--no-safe-loops] [--no-flat-loops]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -470,7 +476,9 @@ def runMain (args : List String) : IO UInt32 := do
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch "off" fromOlean? (strict := true)
             (mutate := ← ingestMutantFromEnv)
-            (safeLoops? := if rest.contains SafeLoops.offFlag then none else some fun _ => pure ())
+            (loops := {
+              safe := if rest.contains SafeLoops.offFlag then none else some fun _ => pure ()
+              flat := if rest.contains FlatLoops.offFlag then none else some fun _ => pure () })
           let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod arch "off"
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
@@ -510,9 +518,11 @@ def runMain (args : List String) : IO UInt32 := do
         !rest.contains KernelRoute.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
       let why ← IO.mkRef (none : Option String)
       let loops ← IO.mkRef (none : Option (Option String))
+      let flat ← IO.mkRef (none : Option (Except String FlatLoops.Report))
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) =>
           unless rest.contains SafeLoops.offFlag do loops.set (some (some Par.loopsReason))
+          unless rest.contains FlatLoops.offFlag do flat.set (some (.error Par.loopsReason))
           sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
@@ -522,7 +532,9 @@ def runMain (args : List String) : IO UInt32 := do
                 match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC } with
                 | .ok code => IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
-            (safeLoops? := if rest.contains SafeLoops.offFlag then none else some fun r => loops.set (some r))
+            (loops := {
+              safe := if rest.contains SafeLoops.offFlag then none else some fun r => loops.set (some r)
+              flat := if rest.contains FlatLoops.offFlag || enableDataflow then none else some fun r => flat.set (some r) })
       let compiled ←
         if nativeMod.decls.isEmpty then pure none
         else
@@ -530,7 +542,7 @@ def runMain (args : List String) : IO UInt32 := do
           | some r => pure (some r)
           | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
       finishBuild rest start nativeMod recp stockC compiled ((← why.get).map .error)
-        (parRefused.map (·.1)) (loops := ← loops.get)
+        (parRefused.map (·.1)) (loops := ← loops.get) (flat := ← flat.get)
       return 0
     | "optimize" :: rest =>
       let some srcPath := positionalInput? rest

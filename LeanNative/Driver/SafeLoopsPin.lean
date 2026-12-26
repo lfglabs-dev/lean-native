@@ -1,17 +1,15 @@
 import Lean
 import LeanNative.Transform.SafeLoops
+import LeanNative.Transform.FlatLoops
 
-/-! # The one `.olean` of the safe loops that this compiler accepts
+/-! # The one `.olean` of the safe loops that this compiler accepts, and that of the flat loops
 
-`Transform/SafeLoops.lean` is compiled with the compiler, and the digest of its `.olean` is recorded here while the
-compiler is built. `load` takes the file of this name beside the compiler, never one that `LEAN_PATH` or the project
+`Transform/SafeLoops.lean` and `Transform/FlatLoops.lean` are compiled with the compiler, and the digests of their
+`.olean`s are recorded here while the compiler is built. `load` takes the file of this name beside the compiler, never one that `LEAN_PATH` or the project
 holds, and reads it only if it has that digest. A build that cannot record a digest accepts no file. -/
 
 namespace LeanNative.Driver.SafeLoops
 open Lean Compiler
-
-/-- The module with safe, proved replacements for the library's loops. -/
-def moduleName : Name := `LeanNative.Transform.SafeLoops
 
 /-- The flag that leaves the library's loops alone. -/
 abbrev offFlag := "--no-safe-loops"
@@ -27,8 +25,8 @@ def sha256 (file : System.FilePath) : IO String := do
 /-- The constant `n` that is private to Lean's module `m`: two of the compiler's tables have no public name. -/
 elab "private_of% " m:ident n:ident : term => return mkConst (mkPrivateNameCore m.getId n.getId)
 
-elab "record_safe_loops%" : term => do
-  return toExpr (← try sha256 (← findOLean moduleName) catch _ => pure "")
+elab "record_digest% " m:ident : term => do
+  return toExpr (← try sha256 (← findOLean m.getId) catch _ => pure "")
 
 deriving instance ToExpr for CSimp.Entry
 deriving instance ToExpr for InlineAttributeKind
@@ -45,8 +43,9 @@ structure Notes where
   specialized : Array (Name × Array Nat)
   deriving ToExpr
 
-elab "record_notes%" : term => do
+elab "record_notes% " m:ident : term => do
   let env ← getEnv
+  let moduleName := m.getId
   let some i := env.getModuleIdx? moduleName | throwError "{moduleName} is not imported"
   let matchers ← (Meta.Match.Extension.extension.getModuleEntries env i).mapM fun ⟨n, m⟩ => do
     unless m.overlaps.map.isEmpty do throwError "{n}: overlapping alternatives are not recorded"
@@ -57,26 +56,43 @@ elab "record_notes%" : term => do
     inlined := inlineAttrs.ext.getModuleEntries env i
     specialized := specializeAttr.ext.getModuleEntries env i } : Notes)
 
-/-- The digest of the `.olean` that was compiled with this compiler. -/
-def recorded : String := record_safe_loops%
+/-- A module that was compiled with this compiler. -/
+structure Pin where
+  moduleName : Name
+  /-- The digest of its `.olean`. -/
+  recorded : String
+  /-- Its attributes, read by Lean when this compiler was built: the `.olean` holds them untyped. -/
+  notes : Notes
 
-/-- Its attributes, read by Lean when this compiler was built: the `.olean` holds them untyped. -/
-def notes : Notes := record_notes%
+/-- The module with safe, proved replacements for the library's loops. -/
+def safePin : Pin where
+  moduleName := `LeanNative.Transform.SafeLoops
+  recorded := record_digest% LeanNative.Transform.SafeLoops
+  notes := record_notes% LeanNative.Transform.SafeLoops
+
+/-- The module with the loops that pass their variables as arguments. -/
+def flatPin : Pin where
+  moduleName := `LeanNative.Transform.FlatLoops
+  recorded := record_digest% LeanNative.Transform.FlatLoops
+  notes := record_notes% LeanNative.Transform.FlatLoops
 
 /-- Where that file lies: in the build this program comes from. -/
-def artifact : IO System.FilePath := do
+def Pin.artifact (pin : Pin) : IO System.FilePath := do
   let some build := (← IO.appPath).parent >>= (·.parent) | throw (.userError "no library beside the compiler")
-  return modToFilePath (build / "lib" / "lean") moduleName "olean"
+  return modToFilePath (build / "lib" / "lean") pin.moduleName "olean"
 
 /-- The declarations in `file`, or why they are refused. The digest is that of a private copy, and the copy is read. -/
-def load (file : System.FilePath) : IO (Except String ModuleData) := do
+def Pin.loadFrom (pin : Pin) (file : System.FilePath) : IO (Except String ModuleData) := do
   let bytes ← try IO.FS.readBinFile file catch _ => return .error "the compiler's own module is missing"
   let dir ← IO.FS.createTempDir
   try
-    let own := dir / "SafeLoops.olean"
+    let own := dir / "Loops.olean"
     IO.FS.writeBinFile own bytes
-    unless recorded != "" && (← sha256 own) == recorded do return .error "the compiler's own module has changed"
+    unless pin.recorded != "" && (← sha256 own) == pin.recorded do return .error "the compiler's own module has changed"
     return .ok (← readModuleData own).1
   finally IO.FS.removeDirAll dir
+
+/-- The declarations of the module beside the compiler, or why they are refused. -/
+def Pin.load (pin : Pin) : IO (Except String ModuleData) := do pin.loadFrom (← pin.artifact)
 
 end LeanNative.Driver.SafeLoops
