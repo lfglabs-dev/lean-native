@@ -1304,7 +1304,7 @@ private theorem parseCallRest_append (dst? : Option RegName) (retTy : LLVMType) 
   rw [parseIdent_append callee _ hcallee (by simp [NotIdentHead, isIdentChar])]
   simp only [Bind.bind, Option.bind, Parse.parseLit, beq_self_eq_true, ↓reduceIte]
   simp only [argStr, PP.ppCallArgs]
-  rw [callArgs_str args argExtAttrs,
+  rw [callArgs_str args argExtAttrs, Parse.parseCallArgsFull,
     parseCallArgsAux_append args (callArgAttrs args argExtAttrs)
       (callArgAttrs_length args argExtAttrs hlen)
       (callArgAttrs_known args argExtAttrs hes) rest _
@@ -1621,7 +1621,7 @@ private theorem parseDst_shuf (dst : RegName) (n m : Nat) (et : LLVMType) (aOp b
     Parse.parseDstInstrRhs dst ('s' :: 'h' :: 'u' :: 'f' :: 'f' :: 'l' :: 'e' :: 'v' :: 'e' :: 'c' :: 't' :: 'o' :: 'r' :: ' ' :: cs) =
       (do let r4 ← Parse.parseLit [',', ' ', '<'] r3; let (k, r5) ← Parse.parseNat r4
           let r6 ← Parse.parseLit [' ', 'x', ' ', 'i', '3', '2', '>', ' ', '<'] r5
-          let (mask, r7) ← Parse.parseMaskItems (r6.length + 1) r6
+          let (mask, r7) ← Parse.parseMaskItemsFull r6
           if mask.length == k then some (.shufflevector dst n m et aOp bOp mask, r7) else none) := by
   change Option.bind (Parse.parseTypedOp cs) _ = _
   rw [ha]; simp only [Bind.bind, Option.bind, Parse.parseLit, beq_self_eq_true, ↓reduceIte]
@@ -2243,7 +2243,7 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
     simp only [Bind.bind, Option.bind, beq_self_eq_true, ↓reduceIte, Parse.parseLit]
     rw [parseNat_append mask.length _ (by simp [NotDigitHead, isDigitChar])]
     simp only [Bind.bind, Option.bind, Parse.parseLit, beq_self_eq_true, ↓reduceIte]
-    rw [parseMaskItems_append mask ('\n' :: rest) _ (maskItems_len_le mask ('\n' :: rest))]
+    rw [Parse.parseMaskItemsFull, parseMaskItems_append mask ('\n' :: rest) _ (maskItems_len_le mask ('\n' :: rest))]
     simp
   | insertvalue dst ty aggOp elemTy elemOp idxs =>
     rcases hwf with ⟨hdst, hagg, helem⟩
@@ -2410,7 +2410,7 @@ private theorem parsePhi_append (p : PhiNode) (rest : List Char) (hwf : WellForm
       | cons b bs => simp [str_intercalate_cons2, str_append_toList, tl_phiOpen]; exact .spaceNeA '[' _ (by decide)
   rw [parseTypeFull_append p.ty _ hsuf]
   simp only [Bind.bind, Option.bind, Parse.parseLit, beq_self_eq_true, ↓reduceIte]
-  rw [parsePhiArmsAux_append p.ty p.incomings rest _ (phiArms_len_le p.ty p.incomings ('\n' :: rest)) hne harms]
+  rw [Parse.parsePhiArmsFull, parsePhiArmsAux_append p.ty p.incomings rest _ (phiArms_len_le p.ty p.incomings ('\n' :: rest)) hne harms]
 
 private theorem parseSwitchCasesAux_append (w : IntWidth) (cases_ : List (BitVec w.bits × BlockLabel))
     (rest : List Char) (fuel : Nat) (hf : cases_.length < fuel)
@@ -2565,7 +2565,7 @@ private theorem parseTerm_append (t : Terminator) (rest : List Char) (hwf : Well
     simp only [Bind.bind, Option.bind, Parse.parseLit, beq_self_eq_true, ↓reduceIte]
     rw [parseIdent_append defLbl _ hd (by simp [NotIdentHead, isIdentChar])]
     simp only [Bind.bind, Option.bind, Parse.parseLit, beq_self_eq_true, ↓reduceIte]
-    rw [parseSwitchCasesAux_append w cases_ ('\n' :: rest) _ (switchCases_len_le w cases_ ('\n' :: rest)) hc]
+    rw [Parse.parseSwitchCasesFull, parseSwitchCasesAux_append w cases_ ('\n' :: rest) _ (switchCases_len_le w cases_ ('\n' :: rest)) hc]
   | ret rv =>
     cases rv with
     | none => rfl
@@ -2939,7 +2939,7 @@ private theorem parseBlock_append (b : LLVMBlock) (rest : List Char) (hwf : Well
       ((String.join (List.map (fun i => "  " ++ PP.ppInstr i ++ "\n") b.body)).toList ++
         ' ' :: ' ' :: ((PP.ppTerm b.term).toList ++ '\n' :: rest)) =
       (String.join (b.phis.map fun p => "  " ++ PP.ppPhi p ++ "\n")).toList ++ afterPhis from rfl]
-  rw [parseBlockPhis_append b.phis afterPhis _ hphiLen hphis hstopPhi]
+  rw [Parse.parseBlockPhisFull, parseBlockPhis_append b.phis afterPhis _ hphiLen hphis hstopPhi]
   simp only
   have hstopBody : ∀ r, (' ' :: ' ' :: ((PP.ppTerm b.term).toList ++ '\n' :: rest)) = ' ' :: ' ' :: r → Parse.parseInstr r = none := by
     intro r hr
@@ -2947,7 +2947,7 @@ private theorem parseBlock_append (b : LLVMBlock) (rest : List Char) (hwf : Well
     rw [← hr']
     exact parseInstr_on_term_none b.term ('\n' :: rest)
   have hbodyLen := join_lines_len_le b.body PP.ppInstr (' ' :: ' ' :: ((PP.ppTerm b.term).toList ++ '\n' :: rest))
-  rw [parseBlockBody_append b.body (' ' :: ' ' :: ((PP.ppTerm b.term).toList ++ '\n' :: rest)) _ hbodyLen hbody hstopBody]
+  rw [Parse.parseBlockBodyFull, parseBlockBody_append b.body (' ' :: ' ' :: ((PP.ppTerm b.term).toList ++ '\n' :: rest)) _ hbodyLen hbody hstopBody]
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
   rw [parseTerm_append b.term rest hterm]
 
@@ -3034,7 +3034,7 @@ private theorem parseParam_append (p : LLVMParam) (rest : List Char)
         exact .spaceNeA _ _ (by decide)
   rw [parseTypeFull_append p.ty _ hsuf]
   simp only [Bind.bind, Option.bind]
-  rw [parseParamAttrs_append p.attrs (p.name.toList ++ rest) _ (paramAttrs_len_le p.attrs (p.name.toList ++ rest))]
+  rw [Parse.parseParamAttrsFull, parseParamAttrs_append p.attrs (p.name.toList ++ rest) _ (paramAttrs_len_le p.attrs (p.name.toList ++ rest))]
   simp only [Bind.bind, Option.bind, Parse.parseLit, beq_self_eq_true, ↓reduceIte]
   rw [parseIdent_append p.name rest hwf hni]
 
@@ -3215,9 +3215,9 @@ private theorem parseFn_append (fn : LLVMFn) (rest : List Char) (hwf : WellForme
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
   rw [parseIdent_append fn.name _ hname (by simp [NotIdentHead, isIdentChar])]
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
-  rw [parseParamsAux_append fn.params _ _ (params_len_le fn.params _) hparams]
+  rw [Parse.parseParamsFull, parseParamsAux_append fn.params _ _ (params_len_le fn.params _) hparams]
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
-  rw [parseBlocksAux_append fn.blocks rest _ (blocks_len_le fn.blocks rest) hne hblocks]
+  rw [Parse.parseBlocksFull, parseBlocksAux_append fn.blocks rest _ (blocks_len_le fn.blocks rest) hne hblocks]
 
 private theorem parseExtAttrSuffix_at_rpar (r1 : List Char) :
     (Parse.parseExtAttrSuffix (')' :: r1)) = (none, ')' :: r1) := rfl
@@ -3480,7 +3480,7 @@ private theorem parseExtern_append (e : LLVMExtern) (rest : List Char) (hwf : We
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
   rw [parseIdent_append e.name _ hname (by simp [NotIdentHead, isIdentChar])]
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
-  rw [extParams_str e, parseExternParams_append e.paramTys (extParams e) (extParams_length e hlen)
+  rw [extParams_str e, Parse.parseExternParamTysFull, parseExternParams_append e.paramTys (extParams e) (extParams_length e hlen)
     (extParams_known e hes) rest _ (externParams_len_le e.paramTys (extParams e) (extParams_length e hlen) rest)]
   simp only []
   rw [extParams_parse e hall hlen]
@@ -3782,10 +3782,10 @@ theorem ppModule_roundtrip (m : LLVMModule) (hwf : WellFormed m) :
       simp only [PP.ppFn, str_append_toList, List.append_assoc, tl_nl, tl_define, List.cons_append, List.nil_append]
       exact ⟨_, rfl⟩
   have hgsLen := sec_len_le m.globals PP.ppGlobal (esCs ++ fnsCs)
-  rw [parseGlobalsSec_append m.globals (esCs ++ fnsCs) _ hgsLen hgs htailG]
+  rw [Parse.parseGlobalsSecFull, parseGlobalsSec_append m.globals (esCs ++ fnsCs) _ hgsLen hgs htailG]
   simp only [Bind.bind, Option.bind]
   have hesLen := sec_len_le m.externs PP.ppExtern fnsCs
-  rw [parseExternsSec_append m.externs fnsCs _ hesLen hes htailE]
+  rw [Parse.parseExternsSecFull, parseExternsSec_append m.externs fnsCs _ hesLen hes htailE]
   simp only [Bind.bind, Option.bind]
   have hfnsLen : m.fns.length < fnsCs.length + 1 := by
     have h0 : m.fns.length < fnsOnly.length + 1 := by
@@ -3798,7 +3798,7 @@ theorem ppModule_roundtrip (m : LLVMModule) (hwf : WellFormed m) :
     split at heq
     · exact loopMD_ne_define r heq
     · simp [tl_empty] at heq
-  rw [parseFnsSec_append m.fns mdCs _ hfnsLen hfns hstop]
+  rw [Parse.parseFnsSecFull, parseFnsSec_append m.fns mdCs _ hfnsLen hfns hstop]
   simp only [Bind.bind, Option.bind, mdCs]
   have hmod : LLVMModule.mk m.dataLayout m.triple m.globals m.externs m.fns = m := by
     cases m; rfl
