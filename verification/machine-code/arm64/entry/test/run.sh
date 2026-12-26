@@ -17,12 +17,13 @@ echo "wrong code, 3 failures expected:"
 lake env lean --run test/Cases.lean "$tmp/wrong" 1 1 wrong
 if "$qemu" -cpu max "$tmp/harness" "$tmp/wrong" > "$tmp/log"; then code=0; else code=$?; fi
 cat "$tmp/log"
-[ "$code" = 1 ] && grep -q "refused by the guard, 3 failures" "$tmp/log"
+if [ "$code" != 1 ] || ! grep -q '3 cases, 0 run and 3 refused by the guard, 3 failures$' "$tmp/log"; then echo "NOT passed: a wrong case was not reported"; exit 1; fi
 echo "the SVE bit set by force: right with SVE, an illegal instruction without it:"
 lake env lean --run test/Cases.lean "$tmp/illegal" 1 1 illegal
 "$qemu" -cpu max "$tmp/harness" "$tmp/illegal"
 if (ulimit -c 0; exec "$qemu" -cpu max,sve=off "$tmp/harness" "$tmp/illegal") > "$tmp/log" 2>&1; then code=0; else code=$?; fi
-[ "$code" = 132 ] && echo "illegal instruction"
+if [ "$code" != 132 ]; then cat "$tmp/log"; echo "NOT passed: exit code $code, not an illegal instruction"; exit 1; fi
+echo "illegal instruction"
 echo "linked programs:"
 lake env lean --run test/Bytes.lean "$tmp/filter.bin"
 "$image" object aarch64 "$tmp/k.o" filter_mod3="$tmp/filter.bin"
@@ -33,6 +34,7 @@ for kind in exec pie; do
   for cpu in max max,sve=off; do "$qemu" -cpu $cpu "$tmp/$kind"; echo "$kind, CPU $cpu: right"; done
   lake env lean --run test/Receipt.lean "$tmp/$kind" "$tmp/filter.bin" "$tmp/caller.o" > "$tmp/log"
   cat "$tmp/log"
-  grep -q "^sha256 $(sha256sum "$tmp/filter.bin" | cut -d' ' -f1)$" "$tmp/log" && echo "sha256sum agrees"
+  if ! grep -q "^sha256 $(sha256sum "$tmp/filter.bin" | cut -d' ' -f1)$" "$tmp/log"; then echo "NOT passed: sha256sum disagrees"; exit 1; fi
+  echo "sha256sum agrees"
 done
 echo passed
