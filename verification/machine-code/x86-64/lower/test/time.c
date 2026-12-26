@@ -58,8 +58,8 @@ int main(int argc, char **argv) {
   }
   static u64 words[1 << 16] __attribute__((aligned(64)));
   for (u64 i = 0; i < 1 << 16; i++) words[i] = i * 0x9E3779B97F4A7C15;
-  const u64 sizes[] = {8, 64, 512, 1 << 15, 1 << 19};
-  for (int i = 0; i < 5; i++) {
+  const u64 sizes[] = {8, 64, 128, 144, 256, 512, 1024, 4096, 1 << 15, 1 << 19};
+  for (int i = 0; i < 10; i++) {
     snprintf(title, sizeof title, "sum_u64, %lu bytes", sizes[i]);
     race(title, s, (u64)words, sizes[i]);
   }

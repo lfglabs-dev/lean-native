@@ -38,10 +38,14 @@ the model, with store buffers, torn accesses, page faults, interrupts and migrat
 Each step is a function on programs or code with a theorem that all runs, or the meaning, stay. None looks at the name or shape of one benchmark.
 - **`widen log limit : K → K`** (`Widen*.lean`; `widen_denote`, `widen_inBounds`): an innermost loop over 64-bit words with step 1 and a
   straight body gets vectors of eight lanes, `2 ^ log` for each variable. Variables that are only added to are summed by lanes and added up at the
-  end. A test before the loop sends short loops, and bounds for which an address would wrap, to the loop as written; the last rounds, at least one, also run there.
+  end. In order: the loop with `2 ^ log` vectors; a loop with one; one step for up to seven rounds that are left; the last round, as written, which gives
+  every variable its last value. The one step does the eight rounds before the last again and adds only the new lanes to the sums, so it loads
+  nothing that the loop does not load, and needs no masked load (`Mach` has none). A test before the loops, one comparison if the lower bound is a constant,
+  sends loops of at most 16 rounds (`least`), and bounds for which an address would wrap, to the loop as written. 16 is measured on
+  `sum_u64` (equal at 17 to 18 rounds), and one number for all loops; the theorems hold for every `least` from 8 on.
 - **`compileFast`** (`Fast.lean`): the first of `choices` that fits in the registers: four vectors for each variable with all constants in registers,
   else two, else one, with fewer and fewer constants in registers; else `compile`. `compileFast_correct` speaks of the meaning of the program as written, for
-  every choice. A widened loop needs AVX512F and CMOV, and AVX512DQ if it multiplies; there is no test of the CPU at run time, so the loader picks `compile` or `compileFast`.
+  every choice. A widened loop needs AVX512F and SSE2 (`features` lists CMOV, AVX512DQ and others where they are used); there is no test of the CPU at run time, so the loader picks `compile` or `compileFast`.
 - **`index`** (`Index.lean`): a load or store at `b + t`, where `t` was set to `i * 2 ^ k + d`, uses that address. `Off` in `Mach/Code.lean` has the new
   case; the ARM `emit` refuses it, and `comp` never makes it.
 - **`fuse`** (`Tidy.lean`): a comparison and the blend that uses its mask become one `sel`, VPCMP into K1 and VPBLENDM, with no mask in a register.
