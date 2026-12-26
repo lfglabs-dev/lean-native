@@ -115,7 +115,13 @@ def balanced (facts : Lean.Json) : Except String Bool := do
     return (← n s "applied") + (← n s "refused") + (← n s "not_eligible") == (← n s "considered") &&
       sites.size == (← n s "considered") && byReason.sum + (← n s "applied") == (← n s "considered")
 
-#guard (balanced (OptFacts.render "M" (optimizeWith true everything).2 [] [])).toOption == some true
+#guard (balanced (OptFacts.render "M" (module []) (optimizeWith true everything).2 [] [])).toOption == some true
+
+/-- `f` calls a name that nothing provides, and `g`, which has to be native. -/
+def blocked := module [callee, decl "f" [word 0] (.call 1 u64 "nowhere" [0] (.call 2 u64 "g" [1] (.ret 2)))]
+#guard OptFacts.unresolved blocked ["g"] "f" == ["nowhere"]
+#guard OptFacts.unresolved { blocked with externSigs := [("nowhere", [u64], u64)] } ["g"] "f" == []
+#guard OptFacts.unresolved blocked [] "f" == ["nowhere", "g"]
 
 /-! ## The flag -/
 

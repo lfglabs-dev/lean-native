@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 SUFFIXES = ("__seq", "__par_worker", "__par_start", "__par_spawn", "__par_join")
-SIZES = (0, 5, 65536, 100000)
+SIZES = (0, 5, 65536, 200000)
 FN = "l_sumSquares"
 SUM = """def sumSquares (n : UInt64) : UInt64 :=
   (List.range n.toNat).foldl (fun acc i =>

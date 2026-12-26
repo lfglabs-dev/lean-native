@@ -202,6 +202,7 @@ import LeanNative.Proofs.Par.MarkFold
 import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
+import LeanNative.Transform.Decision.Pipeline
 import LeanNative.Transform.Replace.Decode
 
 /-!
@@ -1225,6 +1226,10 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Wave1Mutation.unguardedCtorSet_not_contract
   , ``LeanNative.Proofs.Wave1Mutation.unguardedCtorSet_corrupts_root
   , ``LeanNative.Transform.optimizeModuleCore_eq
+  , ``LeanNative.Transform.Decision.runRecorded_fst
+  , ``LeanNative.Transform.Decision.runRecorded_listed
+  , ``LeanNative.Transform.Decision.optimizeRecorded_fst
+  , ``LeanNative.Transform.Decision.optimizeWith_fst
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.externShimSym_byteArray_array_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteArrayData_not_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteUget_extCall_iff
@@ -2725,6 +2730,7 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.sample_refused
   , ``LeanNative.Replace.decode_encode
   , ``LeanNative.Replace.encode_decode
+  , ``LeanNative.IR.IngestValidate.validatedByAny_eq
   ]
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
@@ -2837,6 +2843,26 @@ def dogfoodCsimpTheorems : List (Name × Name) :=
   , (`Wave3Dogfood.SdfLayout, `Wave3Dogfood.Sdf.sdfRoundedRect16_csimp)
   ]
 
+/-- The `@[csimp]` theorems of the parser of LLVM text, `(defining module, theorem)`: the check that
+printed text parses back runs faster functions than the ones `ppModule_roundtrip` speaks about. -/
+def parserCsimpTheorems : List (Name × Name) :=
+  [ (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseGepIdxsFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseCallArgsFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseMaskItemsFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseNatTailFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parsePhiArmsFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseSwitchCasesFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseBlockPhisFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseBlockBodyFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseParamAttrsFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseParamsFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseBlocksFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseExternParamTysFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseGlobalsSecFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseExternsSecFull_eq_fast)
+  , (`LeanNative.Backend.LLVMAst.Parse, ``LeanNative.Backend.LLVMAst.Parse.parseFnsSecFull_eq_fast)
+  ]
+
 /-- Pure screen of the axiom list collected for `thm`: one violation per axiom outside
 `allowedPureAxioms`, in collection order. `csimpRootViolations` applies it to the result of
 `Lean.collectAxioms`; it takes the list as an argument so the screen can be tested on its own. -/
@@ -2882,9 +2908,9 @@ def unregisteredCsimp (env : Environment) (mod : Name) (registered : List Name) 
   (Compiler.CSimp.ext.getState env).thmNames.toList.filter fun n =>
     moduleOf? env n == some mod && !registered.contains n
 
-/-- `#verify_lean_native_axioms for M` audits the `dogfoodCsimpTheorems` registered for the
-imported module `M`. It fails closed when `M` is not imported, when nothing is registered for it,
-when a registered theorem is defined elsewhere, when `M` defines a globally tagged `@[csimp]`
+/-- `#verify_lean_native_axioms for M` audits the theorems of `dogfoodCsimpTheorems` and
+`parserCsimpTheorems` registered for the imported module `M`. It fails closed when `M` is not
+imported, when nothing is registered for it, when a registered theorem is defined elsewhere, when `M` defines a globally tagged `@[csimp]`
 theorem that is not registered, and on any `csimpRootViolations`. `local` and `scoped` `csimp`
 attributes are not visible in `Compiler.CSimp.ext.getState` from an importing module, so they are
 outside this check; the three frozen kernels use plain global `@[csimp]`. -/
@@ -2893,7 +2919,7 @@ elab "#verify_lean_native_axioms " "for " mod:ident : command => do
   let modName := mod.getId
   if (env.getModuleIdx? modName).isNone then
     throwError "[AxiomAudit] module {modName} is not imported"
-  let registered := (dogfoodCsimpTheorems.filter (·.1 == modName)).map (·.2)
+  let registered := ((dogfoodCsimpTheorems ++ parserCsimpTheorems).filter (·.1 == modName)).map (·.2)
   if registered.isEmpty then
     throwError "[AxiomAudit] no @[csimp] theorem registered for module {modName}"
   for thm in registered do
@@ -2906,5 +2932,7 @@ elab "#verify_lean_native_axioms " "for " mod:ident : command => do
   unless vs.isEmpty do
     throwError "[AxiomAudit] @[csimp] audit rejected {modName}: {String.intercalate "; " vs}"
   logInfo m!"[AxiomAudit] Verified {registered.length} @[csimp] theorems of {modName} (0 sorryAx, 0 native_decide, 0 trustCompiler) + executable cone audit: {registered}"
+
+#verify_lean_native_axioms for LeanNative.Backend.LLVMAst.Parse
 
 end LeanNative.Proofs

@@ -6,6 +6,45 @@ namespace LeanNative.Tests.StockCodegen
 
 private def workers := "--dataflow-workers=4"
 
+/-- Writes to stderr the number of calls of `pthread_create`, successful or not. -/
+private def counter := "#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+static int started;
+int pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *x) {
+  int (*next)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *) = dlsym(RTLD_NEXT, \"pthread_create\");
+  __atomic_add_fetch(&started, 1, __ATOMIC_SEQ_CST);
+  return next(t, a, f, x);
+}
+__attribute__((destructor)) static void report(void) { fprintf(stderr, \"started %d\\n\", started); }
+"
+
+/-- The threads that `Plain` starts with the argument `n`, after its value has been compared with stock's. -/
+private def startedBy (h : Harness) (out : String) (n : Nat) : IO Nat := do
+  let run ← IO.Process.output
+    { cmd := h.path out, args := #[toString n], env := #[("LD_PRELOAD", some (h.path "counter.so"))] }
+  let value := s!"{(n - 1) * n * (2 * n - 1) / 6}\n"
+  unless run.exitCode == 0 && run.stdout == value do
+    h.fail s!"{out} {n}: exit {run.exitCode}, printed {repr run.stdout}, stock prints {repr value}"
+  let count := (run.stderr.trimAscii.toString.splitOn "started ").getLast?.bind String.toNat?
+  if count.isNone then h.fail s!"{out} {n}: no count of threads: {repr run.stderr}"
+  return count.getD 0
+
+/-- `Plain` at the first size that goes to the threads. Lean's runtime starts threads of its own, so the count of the
+build without the option is subtracted. -/
+private def plainOnThreads (h : Harness) (src : String) : IO Unit := do
+  IO.FS.writeFile (h.path "counter.c") counter
+  let cc ← IO.Process.output { cmd := (← IO.getEnv "CC").getD "cc"
+                               args := #["-shared", "-fPIC", "-o", h.path "counter.so", h.path "counter.c", "-ldl"] }
+  unless cc.exitCode == 0 do h.fail s!"counter: {cc.stderr.take 600}"; return
+  IO.FS.writeFile (h.path "PlainSeq.lean") src
+  let seq ← h.build [h.path "PlainSeq.lean"] "PlainSeq"
+  unless seq.exitCode == 0 do h.fail s!"Plain without workers: {seq.stderr.take 600}"; return
+  let n := LeanNative.Driver.Par.minItems 4
+  let more := (← startedBy h "Plain" n) - (← startedBy h "PlainSeq" n)
+  unless more == 3 || more == 4 do h.fail s!"Plain {n}: {more} more threads than without workers, want 3 or 4"
+
 run_cmd withHarness fun h => do
   if System.Platform.target.startsWith "aarch64" then
     let (name, src, _) := programs.head!
@@ -26,8 +65,7 @@ run_cmd withHarness fun h => do
     if w.exitCode != 0 then h.fail s!"{name} with workers: build failed: {w.stderr.take 600}"
     else
       h.printsAs s!"{name} with workers" name expected
-      -- Above the threshold of 65536 the threads run.
-      if name == "Plain" then h.printsAs "Plain on threads" name "333328333350000\n" "100000"
+      if name == "Plain" then plainOnThreads h src
       if name.startsWith "Startup" then
         -- After a refusal the LLVM text and the receipt are those of a build without the flag; the receipt
         -- only gains fields at its end.

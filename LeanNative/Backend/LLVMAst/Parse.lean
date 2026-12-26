@@ -482,6 +482,32 @@ def parseGepIdxs : Nat → List Char → Option (List (IntWidth × Operand) × L
     some ((w, op) :: more, r4)
   | _ + 1, cs => some ([], cs)
 
+def parseGepIdxsBy : List Char → List Char → Option (List (IntWidth × Operand) × List Char)
+  | [], cs => some ([], cs)
+  | _ :: fuel, ',' :: ' ' :: rest => do
+    let (w, r1) ← parseIntWidth rest
+    let r2 ← parseLit [' '] r1
+    let (op, r3) ← parseOp (.int w) r2
+    let (more, r4) ← parseGepIdxsBy fuel r3
+    some ((w, op) :: more, r4)
+  | _ :: _, cs => some ([], cs)
+
+theorem parseGepIdxsBy_eq (fuel cs : List Char) : parseGepIdxsBy fuel cs = parseGepIdxs fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseGepIdxsBy parseGepIdxs; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseGepIdxsBy parseGepIdxs; (repeat' split) <;> simp_all
+
+/-- `parseGepIdxs` with fuel for the whole text. -/
+def parseGepIdxsFull (cs : List Char) : Option (List (IntWidth × Operand) × List Char) :=
+  parseGepIdxs (cs.length + 1) cs
+
+def parseGepIdxsFast (cs : List Char) : Option (List (IntWidth × Operand) × List Char) :=
+  parseGepIdxsBy (' ' :: cs) cs
+
+@[csimp] theorem parseGepIdxsFull_eq_fast : @parseGepIdxsFull = @parseGepIdxsFast := by
+  funext cs; exact (parseGepIdxsBy_eq (' ' :: cs) cs).symm
+
 def parseCallArgsAux : Nat → List Char →
     Option ((List (LLVMType × Operand) × List (Option ParamAttr)) × List Char)
   | 0, _ => none
@@ -495,6 +521,35 @@ def parseCallArgsAux : Nat → List Char →
       some ((arg :: q.1, a :: q.2), r2)
     | _ => none
 
+def parseCallArgsBy : List Char → List Char →
+    Option ((List (LLVMType × Operand) × List (Option ParamAttr)) × List Char)
+  | [], _ => none
+  | _ :: _, ')' :: rest => some (([], []), rest)
+  | _ :: fuel, cs => do
+    let (arg, a, r1) ← parseCallArg cs
+    match r1 with
+    | ')' :: rest => some (([arg], [a]), rest)
+    | ',' :: ' ' :: rest =>
+      let (q, r2) ← parseCallArgsBy fuel rest
+      some ((arg :: q.1, a :: q.2), r2)
+    | _ => none
+
+theorem parseCallArgsBy_eq (fuel cs : List Char) : parseCallArgsBy fuel cs = parseCallArgsAux fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseCallArgsBy parseCallArgsAux; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseCallArgsBy parseCallArgsAux; (repeat' split) <;> simp_all
+
+/-- `parseCallArgsAux` with fuel for the whole text. -/
+def parseCallArgsFull (cs : List Char) : Option ((List (LLVMType × Operand) × List (Option ParamAttr)) × List Char) :=
+  parseCallArgsAux (cs.length + 1) cs
+
+def parseCallArgsFast (cs : List Char) : Option ((List (LLVMType × Operand) × List (Option ParamAttr)) × List Char) :=
+  parseCallArgsBy (' ' :: cs) cs
+
+@[csimp] theorem parseCallArgsFull_eq_fast : @parseCallArgsFull = @parseCallArgsFast := by
+  funext cs; exact (parseCallArgsBy_eq (' ' :: cs) cs).symm
+
 def parseCallRest (dst? : Option RegName) (cs : List Char) : Option (LLVMInstr × List Char) := do
   let (cc, r1) := parseCallCC cs
   let (retExtAttr, r1b) := parseExtAttrPrefix r1
@@ -502,7 +557,7 @@ def parseCallRest (dst? : Option RegName) (cs : List Char) : Option (LLVMInstr �
   let r3 ← parseLit [' ', '@'] r2
   let (callee, r4) ← parseIdent r3
   let r5 ← parseLit ['('] r4
-  let (q, r6) ← parseCallArgsAux (r5.length + 1) r5
+  let (q, r6) ← parseCallArgsFull r5
   let pa := if q.1.isEmpty then [] else if q.2.all (fun a => a.isNone) then [] else q.2
   some (.call dst? retTy callee q.1 cc retExtAttr pa, r6)
 
@@ -519,6 +574,35 @@ def parseMaskItems : Nat → List Char → Option (List Nat × List Char)
       some (n :: more, r3)
     | _ => none
 
+def parseMaskItemsBy : List Char → List Char → Option (List Nat × List Char)
+  | [], _ => none
+  | _ :: _, '>' :: rest => some ([], rest)
+  | _ :: fuel, cs => do
+    let r1 ← parseLit ['i', '3', '2', ' '] cs
+    let (n, r2) ← parseNat r1
+    match r2 with
+    | '>' :: rest => some ([n], rest)
+    | ',' :: ' ' :: rest =>
+      let (more, r3) ← parseMaskItemsBy fuel rest
+      some (n :: more, r3)
+    | _ => none
+
+theorem parseMaskItemsBy_eq (fuel cs : List Char) : parseMaskItemsBy fuel cs = parseMaskItems fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseMaskItemsBy parseMaskItems; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseMaskItemsBy parseMaskItems; (repeat' split) <;> simp_all
+
+/-- `parseMaskItems` with fuel for the whole text. -/
+def parseMaskItemsFull (cs : List Char) : Option (List Nat × List Char) :=
+  parseMaskItems (cs.length + 1) cs
+
+def parseMaskItemsFast (cs : List Char) : Option (List Nat × List Char) :=
+  parseMaskItemsBy (' ' :: cs) cs
+
+@[csimp] theorem parseMaskItemsFull_eq_fast : @parseMaskItemsFull = @parseMaskItemsFast := by
+  funext cs; exact (parseMaskItemsBy_eq (' ' :: cs) cs).symm
+
 def parseNatTail : Nat → List Char → Option (List Nat × List Char)
   | 0, cs => some ([], cs)
   | fuel + 1, ',' :: ' ' :: rest => do
@@ -526,6 +610,30 @@ def parseNatTail : Nat → List Char → Option (List Nat × List Char)
     let (more, r2) ← parseNatTail fuel r1
     some (n :: more, r2)
   | _ + 1, cs => some ([], cs)
+
+def parseNatTailBy : List Char → List Char → Option (List Nat × List Char)
+  | [], cs => some ([], cs)
+  | _ :: fuel, ',' :: ' ' :: rest => do
+    let (n, r1) ← parseNat rest
+    let (more, r2) ← parseNatTailBy fuel r1
+    some (n :: more, r2)
+  | _ :: _, cs => some ([], cs)
+
+theorem parseNatTailBy_eq (fuel cs : List Char) : parseNatTailBy fuel cs = parseNatTail fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseNatTailBy parseNatTail; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseNatTailBy parseNatTail; (repeat' split) <;> simp_all
+
+/-- `parseNatTail` with fuel for the whole text. -/
+def parseNatTailFull (cs : List Char) : Option (List Nat × List Char) :=
+  parseNatTail (cs.length + 1) cs
+
+def parseNatTailFast (cs : List Char) : Option (List Nat × List Char) :=
+  parseNatTailBy (' ' :: cs) cs
+
+@[csimp] theorem parseNatTailFull_eq_fast : @parseNatTailFull = @parseNatTailFast := by
+  funext cs; exact (parseNatTailBy_eq (' ' :: cs) cs).symm
 
 /-- Operand at `<N x iW>` in the proved fragment: a plain operand (register, global,
     `zeroinitializer`, `poison`). -/
@@ -687,7 +795,7 @@ def parseDstInstrRhs (dst : RegName) (cs : List Char) : Option (LLVMInstr × Lis
     let (as_, r5) ← parsePtrAddrSpace r4
     let r6 ← parseLit [' '] r5
     let (baseOp, r7) ← parseOp (.ptr as_) r6
-    let (idxs, r8) ← parseGepIdxs (r7.length + 1) r7
+    let (idxs, r8) ← parseGepIdxsFull r7
     some (.getelementptr dst inb ty baseOp idxs as_, r8)
   | 's' :: 'e' :: 'l' :: 'e' :: 'c' :: 't' :: ' ' :: 'i' :: '1' :: ' ' :: rest => do
     let (condOp, r1) ← parseOp (.int .i1) rest
@@ -743,7 +851,7 @@ def parseDstInstrRhs (dst : RegName) (cs : List Char) : Option (LLVMInstr × Lis
         let r4 ← parseLit [',', ' ', '<'] r3
         let (k, r5) ← parseNat r4
         let r6 ← parseLit [' ', 'x', ' ', 'i', '3', '2', '>', ' ', '<'] r5
-        let (mask, r7) ← parseMaskItems (r6.length + 1) r6
+        let (mask, r7) ← parseMaskItemsFull r6
         if mask.length == k then
           some (.shufflevector dst n m et aOp bOp mask, r7)
         else none
@@ -753,11 +861,11 @@ def parseDstInstrRhs (dst : RegName) (cs : List Char) : Option (LLVMInstr × Lis
     let ((ty, aggOp), r1) ← parseTypedOp rest
     let r2 ← parseLit [',', ' '] r1
     let ((elemTy, elemOp), r3) ← parseTypedOp r2
-    let (idxs, r4) ← parseNatTail (r3.length + 1) r3
+    let (idxs, r4) ← parseNatTailFull r3
     some (.insertvalue dst ty aggOp elemTy elemOp idxs, r4)
   | 'e' :: 'x' :: 't' :: 'r' :: 'a' :: 'c' :: 't' :: 'v' :: 'a' :: 'l' :: 'u' :: 'e' :: ' ' :: rest => do
     let ((ty, aggOp), r1) ← parseTypedOp rest
-    let (idxs, r2) ← parseNatTail (r1.length + 1) r1
+    let (idxs, r2) ← parseNatTailFull r1
     some (.extractvalue dst ty aggOp idxs, r2)
   | _ => none
 
@@ -794,13 +902,43 @@ def parsePhiArmsAux (ty : LLVMType) : Nat → List Char → Option (List (Operan
       some ((op, lbl) :: more, r6)
     | _ => some ([(op, lbl)], r5)
 
+def parsePhiArmsBy (ty : LLVMType) : List Char → List Char → Option (List (Operand × BlockLabel) × List Char)
+  | [], _ => none
+  | _ :: fuel, cs => do
+    let r1 ← parseLit ['[', ' '] cs
+    let (op, r2) ← parseOp ty r1
+    let r3 ← parseLit [',', ' ', '%'] r2
+    let (lbl, r4) ← parseIdent r3
+    let r5 ← parseLit [' ', ']'] r4
+    match r5 with
+    | ',' :: ' ' :: rest =>
+      let (more, r6) ← parsePhiArmsBy ty fuel rest
+      some ((op, lbl) :: more, r6)
+    | _ => some ([(op, lbl)], r5)
+
+theorem parsePhiArmsBy_eq (ty : LLVMType) (fuel cs : List Char) : parsePhiArmsBy ty fuel cs = parsePhiArmsAux ty fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parsePhiArmsBy parsePhiArmsAux; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parsePhiArmsBy parsePhiArmsAux; simp only [ih]
+
+/-- `parsePhiArmsAux` with fuel for the whole text. -/
+def parsePhiArmsFull (ty : LLVMType) (cs : List Char) : Option (List (Operand × BlockLabel) × List Char) :=
+  parsePhiArmsAux ty (cs.length + 1) cs
+
+def parsePhiArmsFast (ty : LLVMType) (cs : List Char) : Option (List (Operand × BlockLabel) × List Char) :=
+  parsePhiArmsBy ty (' ' :: cs) cs
+
+@[csimp] theorem parsePhiArmsFull_eq_fast : @parsePhiArmsFull = @parsePhiArmsFast := by
+  funext ty cs; exact (parsePhiArmsBy_eq ty (' ' :: cs) cs).symm
+
 def parsePhi (cs : List Char) : Option (PhiNode × List Char) := do
   let r1 ← parseLit ['%'] cs
   let (dst, r2) ← parseIdent r1
   let r3 ← parseLit [' ', '=', ' ', 'p', 'h', 'i', ' '] r2
   let (ty, r4) ← parseTypeFull r3
   let r5 ← parseLit [' '] r4
-  let (arms, r6) ← parsePhiArmsAux ty (r5.length + 1) r5
+  let (arms, r6) ← parsePhiArmsFull ty r5
   some ({ dst, ty, incomings := arms }, r6)
 
 def parseSwitchCasesAux (w : IntWidth) : Nat → List Char → Option (List (BitVec w.bits × BlockLabel) × List Char)
@@ -821,6 +959,41 @@ def parseSwitchCasesAux (w : IntWidth) : Nat → List Char → Option (List (Bit
         some ((BitVec.ofNat w.bits k, lbl) :: more, r7)
       | _ => none
     else none
+
+def parseSwitchCasesBy (w : IntWidth) : List Char → List Char → Option (List (BitVec w.bits × BlockLabel) × List Char)
+  | [], _ => none
+  | _ :: _, '\n' :: ' ' :: ' ' :: ']' :: rest => some ([], rest)
+  | _ :: fuel, cs => do
+    let r1 ← parseLit [' ', ' ', ' ', ' '] cs
+    let (w2, r2) ← parseIntWidth r1
+    if w2 == w then
+      let r3 ← parseLit [' '] r2
+      let (k, r4) ← parseNat r3
+      let r5 ← parseLit [',', ' ', 'l', 'a', 'b', 'e', 'l', ' ', '%'] r4
+      let (lbl, r6) ← parseIdent r5
+      match r6 with
+      | '\n' :: ' ' :: ' ' :: ']' :: rest => some ([(BitVec.ofNat w.bits k, lbl)], rest)
+      | '\n' :: rest =>
+        let (more, r7) ← parseSwitchCasesBy w fuel rest
+        some ((BitVec.ofNat w.bits k, lbl) :: more, r7)
+      | _ => none
+    else none
+
+theorem parseSwitchCasesBy_eq (w : IntWidth) (fuel cs : List Char) : parseSwitchCasesBy w fuel cs = parseSwitchCasesAux w fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseSwitchCasesBy parseSwitchCasesAux; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseSwitchCasesBy parseSwitchCasesAux; (repeat' split) <;> simp_all
+
+/-- `parseSwitchCasesAux` with fuel for the whole text. -/
+def parseSwitchCasesFull (w : IntWidth) (cs : List Char) : Option (List (BitVec w.bits × BlockLabel) × List Char) :=
+  parseSwitchCasesAux w (cs.length + 1) cs
+
+def parseSwitchCasesFast (w : IntWidth) (cs : List Char) : Option (List (BitVec w.bits × BlockLabel) × List Char) :=
+  parseSwitchCasesBy w (' ' :: cs) cs
+
+@[csimp] theorem parseSwitchCasesFull_eq_fast : @parseSwitchCasesFull = @parseSwitchCasesFast := by
+  funext w cs; exact (parseSwitchCasesBy_eq w (' ' :: cs) cs).symm
 
 /-- `, !llvm.loop !0` after a `br label %` ident. Anything else (including a newline)
 keeps the plain `.br` terminator, so existing branches do not change. -/
@@ -850,7 +1023,7 @@ def parseTerm (cs : List Char) : Option (Terminator × List Char) :=
     let r4 ← parseLit [',', ' ', 'l', 'a', 'b', 'e', 'l', ' ', '%'] r3
     let (defLbl, r5) ← parseIdent r4
     let r6 ← parseLit [' ', '[', '\n'] r5
-    let (cases, r7) ← parseSwitchCasesAux w (r6.length + 1) r6
+    let (cases, r7) ← parseSwitchCasesFull w r6
     some (.switch w scrut defLbl cases, r7)
   | 'r' :: 'e' :: 't' :: ' ' :: 'v' :: 'o' :: 'i' :: 'd' :: rest =>
     some (.ret none, rest)
@@ -871,6 +1044,32 @@ def parseBlockPhis : Nat → List Char → List PhiNode × List Char
     | _ => ([], ' ' :: ' ' :: rest)
   | _ + 1, cs => ([], cs)
 
+def parseBlockPhisBy : List Char → List Char → List PhiNode × List Char
+  | [], cs => ([], cs)
+  | _ :: fuel, ' ' :: ' ' :: rest =>
+    match parsePhi rest with
+    | some (p, '\n' :: r1) =>
+      let (more, r2) := parseBlockPhisBy fuel r1
+      (p :: more, r2)
+    | _ => ([], ' ' :: ' ' :: rest)
+  | _ :: _, cs => ([], cs)
+
+theorem parseBlockPhisBy_eq (fuel cs : List Char) : parseBlockPhisBy fuel cs = parseBlockPhis fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseBlockPhisBy parseBlockPhis; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseBlockPhisBy parseBlockPhis; (repeat' split) <;> simp_all
+
+/-- `parseBlockPhis` with fuel for the whole text. -/
+def parseBlockPhisFull (cs : List Char) : List PhiNode × List Char :=
+  parseBlockPhis (cs.length + 1) cs
+
+def parseBlockPhisFast (cs : List Char) : List PhiNode × List Char :=
+  parseBlockPhisBy (' ' :: cs) cs
+
+@[csimp] theorem parseBlockPhisFull_eq_fast : @parseBlockPhisFull = @parseBlockPhisFast := by
+  funext cs; exact (parseBlockPhisBy_eq (' ' :: cs) cs).symm
+
 def parseBlockBody : Nat → List Char → List LLVMInstr × List Char
   | 0, cs => ([], cs)
   | fuel + 1, ' ' :: ' ' :: rest =>
@@ -881,11 +1080,37 @@ def parseBlockBody : Nat → List Char → List LLVMInstr × List Char
     | _ => ([], ' ' :: ' ' :: rest)
   | _ + 1, cs => ([], cs)
 
+def parseBlockBodyBy : List Char → List Char → List LLVMInstr × List Char
+  | [], cs => ([], cs)
+  | _ :: fuel, ' ' :: ' ' :: rest =>
+    match parseInstr rest with
+    | some (ins, '\n' :: r1) =>
+      let (more, r2) := parseBlockBodyBy fuel r1
+      (ins :: more, r2)
+    | _ => ([], ' ' :: ' ' :: rest)
+  | _ :: _, cs => ([], cs)
+
+theorem parseBlockBodyBy_eq (fuel cs : List Char) : parseBlockBodyBy fuel cs = parseBlockBody fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseBlockBodyBy parseBlockBody; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseBlockBodyBy parseBlockBody; (repeat' split) <;> simp_all
+
+/-- `parseBlockBody` with fuel for the whole text. -/
+def parseBlockBodyFull (cs : List Char) : List LLVMInstr × List Char :=
+  parseBlockBody (cs.length + 1) cs
+
+def parseBlockBodyFast (cs : List Char) : List LLVMInstr × List Char :=
+  parseBlockBodyBy (' ' :: cs) cs
+
+@[csimp] theorem parseBlockBodyFull_eq_fast : @parseBlockBodyFull = @parseBlockBodyFast := by
+  funext cs; exact (parseBlockBodyBy_eq (' ' :: cs) cs).symm
+
 def parseBlock (cs : List Char) : Option (LLVMBlock × List Char) := do
   let (lbl, r1) ← parseIdent cs
   let r2 ← parseLit [':', '\n'] r1
-  let (phis, r3) := parseBlockPhis (r2.length + 1) r2
-  let (body, r4) := parseBlockBody (r3.length + 1) r3
+  let (phis, r3) := parseBlockPhisFull r2
+  let (body, r4) := parseBlockBodyFull r3
   let r5 ← parseLit [' ', ' '] r4
   let (term, r6) ← parseTerm r5
   some ({ label := lbl, phis, body, term }, r6)
@@ -899,9 +1124,35 @@ def parseParamAttrs : Nat → List Char → Option (List ParamAttr × List Char)
     some (a :: more, r2)
   | _ + 1, _ => none
 
+def parseParamAttrsBy : List Char → List Char → Option (List ParamAttr × List Char)
+  | [], _ => none
+  | _ :: _, ' ' :: '%' :: rest => some ([], '%' :: rest)
+  | _ :: fuel, ' ' :: rest => do
+    let (a, r1) ← parseAttr rest
+    let (more, r2) ← parseParamAttrsBy fuel r1
+    some (a :: more, r2)
+  | _ :: _, _ => none
+
+theorem parseParamAttrsBy_eq (fuel cs : List Char) : parseParamAttrsBy fuel cs = parseParamAttrs fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseParamAttrsBy parseParamAttrs; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseParamAttrsBy parseParamAttrs; (repeat' split) <;> simp_all
+    rename_i h _ e; exact absurd e.symm (h _)
+
+/-- `parseParamAttrs` with fuel for the whole text. -/
+def parseParamAttrsFull (cs : List Char) : Option (List ParamAttr × List Char) :=
+  parseParamAttrs (cs.length + 1) cs
+
+def parseParamAttrsFast (cs : List Char) : Option (List ParamAttr × List Char) :=
+  parseParamAttrsBy (' ' :: cs) cs
+
+@[csimp] theorem parseParamAttrsFull_eq_fast : @parseParamAttrsFull = @parseParamAttrsFast := by
+  funext cs; exact (parseParamAttrsBy_eq (' ' :: cs) cs).symm
+
 def parseParam (cs : List Char) : Option (LLVMParam × List Char) := do
   let (ty, r1) ← parseTypeFull cs
-  let (attrs, r2) ← parseParamAttrs (r1.length + 1) r1
+  let (attrs, r2) ← parseParamAttrsFull r1
   let r3 ← parseLit ['%'] r2
   let (name, r4) ← parseIdent r3
   some ({ name, ty, attrs }, r4)
@@ -918,6 +1169,34 @@ def parseParamsAux : Nat → List Char → Option (List LLVMParam × List Char)
       some (p :: more, r2)
     | _ => none
 
+def parseParamsBy : List Char → List Char → Option (List LLVMParam × List Char)
+  | [], _ => none
+  | _ :: _, ')' :: rest => some ([], rest)
+  | _ :: fuel, cs => do
+    let (p, r1) ← parseParam cs
+    match r1 with
+    | ')' :: rest => some ([p], rest)
+    | ',' :: ' ' :: rest =>
+      let (more, r2) ← parseParamsBy fuel rest
+      some (p :: more, r2)
+    | _ => none
+
+theorem parseParamsBy_eq (fuel cs : List Char) : parseParamsBy fuel cs = parseParamsAux fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseParamsBy parseParamsAux; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseParamsBy parseParamsAux; (repeat' split) <;> simp_all
+
+/-- `parseParamsAux` with fuel for the whole text. -/
+def parseParamsFull (cs : List Char) : Option (List LLVMParam × List Char) :=
+  parseParamsAux (cs.length + 1) cs
+
+def parseParamsFast (cs : List Char) : Option (List LLVMParam × List Char) :=
+  parseParamsBy (' ' :: cs) cs
+
+@[csimp] theorem parseParamsFull_eq_fast : @parseParamsFull = @parseParamsFast := by
+  funext cs; exact (parseParamsBy_eq (' ' :: cs) cs).symm
+
 def parseBlocksAux : Nat → List Char → Option (List LLVMBlock × List Char)
   | 0, _ => none
   | fuel + 1, cs => do
@@ -929,6 +1208,33 @@ def parseBlocksAux : Nat → List Char → Option (List LLVMBlock × List Char)
       some (b :: more, r2)
     | _ => none
 
+def parseBlocksBy : List Char → List Char → Option (List LLVMBlock × List Char)
+  | [], _ => none
+  | _ :: fuel, cs => do
+    let (b, r1) ← parseBlock cs
+    match r1 with
+    | '\n' :: '}' :: rest => some ([b], rest)
+    | '\n' :: rest =>
+      let (more, r2) ← parseBlocksBy fuel rest
+      some (b :: more, r2)
+    | _ => none
+
+theorem parseBlocksBy_eq (fuel cs : List Char) : parseBlocksBy fuel cs = parseBlocksAux fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseBlocksBy parseBlocksAux; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseBlocksBy parseBlocksAux; simp only [ih]
+
+/-- `parseBlocksAux` with fuel for the whole text. -/
+def parseBlocksFull (cs : List Char) : Option (List LLVMBlock × List Char) :=
+  parseBlocksAux (cs.length + 1) cs
+
+def parseBlocksFast (cs : List Char) : Option (List LLVMBlock × List Char) :=
+  parseBlocksBy (' ' :: cs) cs
+
+@[csimp] theorem parseBlocksFull_eq_fast : @parseBlocksFull = @parseBlocksFast := by
+  funext cs; exact (parseBlocksBy_eq (' ' :: cs) cs).symm
+
 def parseFn (cs : List Char) : Option (LLVMFn × List Char) := do
   let r1 ← parseLit ['d', 'e', 'f', 'i', 'n', 'e', ' '] cs
   let (cc, r2) ← parseCC r1
@@ -938,9 +1244,9 @@ def parseFn (cs : List Char) : Option (LLVMFn × List Char) := do
   let r5 ← parseLit [' ', '@'] r4
   let (name, r6) ← parseIdent r5
   let r7 ← parseLit ['('] r6
-  let (params, r8) ← parseParamsAux (r7.length + 1) r7
+  let (params, r8) ← parseParamsFull r7
   let r9 ← parseLit [' ', '{', '\n'] r8
-  let (blocks, r10) ← parseBlocksAux (r9.length + 1) r9
+  let (blocks, r10) ← parseBlocksFull r9
   some ({ name, retTy, params, cc, blocks, retExtAttr }, r10)
 
 def parseExternParamTys : Nat → List Char → Option ((List LLVMType × List (Option ParamAttr)) × List Char)
@@ -956,6 +1262,35 @@ def parseExternParamTys : Nat → List Char → Option ((List LLVMType × List (
       some ((ty :: q.1, a :: q.2), r2)
     | _ => none
 
+def parseExternParamTysBy : List Char → List Char → Option ((List LLVMType × List (Option ParamAttr)) × List Char)
+  | [], _ => none
+  | _ :: _, ')' :: rest => some (([], []), rest)
+  | _ :: fuel, cs => do
+    let (ty, r0) ← parseTypeFull cs
+    let (a, r1) := parseExtAttrSuffix r0
+    match r1 with
+    | ')' :: rest => some (([ty], [a]), rest)
+    | ',' :: ' ' :: rest =>
+      let (q, r2) ← parseExternParamTysBy fuel rest
+      some ((ty :: q.1, a :: q.2), r2)
+    | _ => none
+
+theorem parseExternParamTysBy_eq (fuel cs : List Char) : parseExternParamTysBy fuel cs = parseExternParamTys fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseExternParamTysBy parseExternParamTys; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseExternParamTysBy parseExternParamTys; (repeat' split) <;> simp_all
+
+/-- `parseExternParamTys` with fuel for the whole text. -/
+def parseExternParamTysFull (cs : List Char) : Option ((List LLVMType × List (Option ParamAttr)) × List Char) :=
+  parseExternParamTys (cs.length + 1) cs
+
+def parseExternParamTysFast (cs : List Char) : Option ((List LLVMType × List (Option ParamAttr)) × List Char) :=
+  parseExternParamTysBy (' ' :: cs) cs
+
+@[csimp] theorem parseExternParamTysFull_eq_fast : @parseExternParamTysFull = @parseExternParamTysFast := by
+  funext cs; exact (parseExternParamTysBy_eq (' ' :: cs) cs).symm
+
 def parseExtern (cs : List Char) : Option (LLVMExtern × List Char) := do
   let r1 ← parseLit ['d', 'e', 'c', 'l', 'a', 'r', 'e', ' '] cs
   let (retExtAttr, r1b) := parseExtAttrPrefix r1
@@ -963,7 +1298,7 @@ def parseExtern (cs : List Char) : Option (LLVMExtern × List Char) := do
   let r3 ← parseLit [' ', '@'] r2
   let (name, r4) ← parseIdent r3
   let r5 ← parseLit ['('] r4
-  let (q, r6) ← parseExternParamTys (r5.length + 1) r5
+  let (q, r6) ← parseExternParamTysFull r5
   let pa := if q.1.isEmpty then [] else if q.2.all (fun a => a.isNone) then [] else q.2
   some ({ name, retTy, paramTys := q.1, retExtAttr, paramExtAttrs := pa }, r6)
 
@@ -1001,6 +1336,30 @@ def parseGlobalsSec : Nat → List Char → Option (List LLVMGlobal × List Char
     some (g :: more, r2)
   | _ + 1, cs => some ([], cs)
 
+def parseGlobalsSecBy : List Char → List Char → Option (List LLVMGlobal × List Char)
+  | [], cs => some ([], cs)
+  | _ :: fuel, '\n' :: '@' :: rest => do
+    let (g, r1) ← parseGlobal ('@' :: rest)
+    let (more, r2) ← parseGlobalsSecBy fuel r1
+    some (g :: more, r2)
+  | _ :: _, cs => some ([], cs)
+
+theorem parseGlobalsSecBy_eq (fuel cs : List Char) : parseGlobalsSecBy fuel cs = parseGlobalsSec fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseGlobalsSecBy parseGlobalsSec; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseGlobalsSecBy parseGlobalsSec; (repeat' split) <;> simp_all
+
+/-- `parseGlobalsSec` with fuel for the whole text. -/
+def parseGlobalsSecFull (cs : List Char) : Option (List LLVMGlobal × List Char) :=
+  parseGlobalsSec (cs.length + 1) cs
+
+def parseGlobalsSecFast (cs : List Char) : Option (List LLVMGlobal × List Char) :=
+  parseGlobalsSecBy (' ' :: cs) cs
+
+@[csimp] theorem parseGlobalsSecFull_eq_fast : @parseGlobalsSecFull = @parseGlobalsSecFast := by
+  funext cs; exact (parseGlobalsSecBy_eq (' ' :: cs) cs).symm
+
 def parseExternsSec : Nat → List Char → Option (List LLVMExtern × List Char)
   | 0, cs => some ([], cs)
   | fuel + 1, '\n' :: 'd' :: 'e' :: 'c' :: 'l' :: 'a' :: 'r' :: 'e' :: ' ' :: rest => do
@@ -1008,6 +1367,30 @@ def parseExternsSec : Nat → List Char → Option (List LLVMExtern × List Char
     let (more, r2) ← parseExternsSec fuel r1
     some (e :: more, r2)
   | _ + 1, cs => some ([], cs)
+
+def parseExternsSecBy : List Char → List Char → Option (List LLVMExtern × List Char)
+  | [], cs => some ([], cs)
+  | _ :: fuel, '\n' :: 'd' :: 'e' :: 'c' :: 'l' :: 'a' :: 'r' :: 'e' :: ' ' :: rest => do
+    let (e, r1) ← parseExtern ('d' :: 'e' :: 'c' :: 'l' :: 'a' :: 'r' :: 'e' :: ' ' :: rest)
+    let (more, r2) ← parseExternsSecBy fuel r1
+    some (e :: more, r2)
+  | _ :: _, cs => some ([], cs)
+
+theorem parseExternsSecBy_eq (fuel cs : List Char) : parseExternsSecBy fuel cs = parseExternsSec fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseExternsSecBy parseExternsSec; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseExternsSecBy parseExternsSec; (repeat' split) <;> simp_all
+
+/-- `parseExternsSec` with fuel for the whole text. -/
+def parseExternsSecFull (cs : List Char) : Option (List LLVMExtern × List Char) :=
+  parseExternsSec (cs.length + 1) cs
+
+def parseExternsSecFast (cs : List Char) : Option (List LLVMExtern × List Char) :=
+  parseExternsSecBy (' ' :: cs) cs
+
+@[csimp] theorem parseExternsSecFull_eq_fast : @parseExternsSecFull = @parseExternsSecFast := by
+  funext cs; exact (parseExternsSecBy_eq (' ' :: cs) cs).symm
 
 def parseFnsSec : Nat → List Char → Option (List LLVMFn × List Char)
   | 0, cs => some ([], cs)
@@ -1017,14 +1400,38 @@ def parseFnsSec : Nat → List Char → Option (List LLVMFn × List Char)
     some (fn :: more, r2)
   | _ + 1, cs => some ([], cs)
 
+def parseFnsSecBy : List Char → List Char → Option (List LLVMFn × List Char)
+  | [], cs => some ([], cs)
+  | _ :: fuel, '\n' :: 'd' :: 'e' :: 'f' :: 'i' :: 'n' :: 'e' :: ' ' :: rest => do
+    let (fn, r1) ← parseFn ('d' :: 'e' :: 'f' :: 'i' :: 'n' :: 'e' :: ' ' :: rest)
+    let (more, r2) ← parseFnsSecBy fuel r1
+    some (fn :: more, r2)
+  | _ :: _, cs => some ([], cs)
+
+theorem parseFnsSecBy_eq (fuel cs : List Char) : parseFnsSecBy fuel cs = parseFnsSec fuel.length cs := by
+  induction fuel generalizing cs with
+  | nil => unfold parseFnsSecBy parseFnsSec; rfl
+  | cons _ fuel ih =>
+    rw [List.length_cons]; unfold parseFnsSecBy parseFnsSec; (repeat' split) <;> simp_all
+
+/-- `parseFnsSec` with fuel for the whole text. -/
+def parseFnsSecFull (cs : List Char) : Option (List LLVMFn × List Char) :=
+  parseFnsSec (cs.length + 1) cs
+
+def parseFnsSecFast (cs : List Char) : Option (List LLVMFn × List Char) :=
+  parseFnsSecBy (' ' :: cs) cs
+
+@[csimp] theorem parseFnsSecFull_eq_fast : @parseFnsSecFull = @parseFnsSecFast := by
+  funext cs; exact (parseFnsSecBy_eq (' ' :: cs) cs).symm
+
 def parseModuleChars (cs : List Char) : Option LLVMModule := do
   let r1 ← parseLit "target datalayout = \"".toList cs
   let (dataLayout, r2) ← parseHeaderStr r1
   let r3 ← parseLit "\ntarget triple = \"".toList r2
   let (triple, r4) ← parseHeaderStr r3
-  let (globals, r5) ← parseGlobalsSec (r4.length + 1) r4
-  let (externs, r6) ← parseExternsSec (r5.length + 1) r5
-  let (fns, r7) ← parseFnsSec (r6.length + 1) r6
+  let (globals, r5) ← parseGlobalsSecFull r4
+  let (externs, r6) ← parseExternsSecFull r5
+  let (fns, r7) ← parseFnsSecFull r6
   let m : LLVMModule := { dataLayout, triple, globals, externs, fns }
   if r7 == (PP.loopMDSuffix m).toList then some m else none
 

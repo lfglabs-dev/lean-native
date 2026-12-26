@@ -10,7 +10,8 @@ LLVM text, `lower k`. Here exist `compile k` (ARM64), the object writer, the che
    `lnir.o` as the caller, and stop the build if it refuses. `compile` and `check` can run compiled: the kernel need not
    evaluate them if the compiled Lean code is trusted, as it is for `lower`. Otherwise the build writes `compile k = some ..`
    and proves it by `decide +kernel`, as `Instances.lean` does.
-2. **Build options.** `--lto=thin` must be off for the wrapper: `check` reads its object, and bitcode is no object. The program
+2. **Build options.** `--lto=thin` must be off for the wrapper: `check` reads its object, and bitcode is no object (a hybrid build from source takes `thin`
+   by default where the bundled toolchain can, so such a build passes `--lto=off`). The program
    must not be stripped before the check (afterwards the bytes may be compared again without symbols, not yet written).
    The linker needs `-z separate-loadable-segments`, so that no other segment maps the kernel's page of the file.
    `--emit-relocs` and `-fno-plt` on x86-64 are refused. The kernel symbol needs a fresh name (`unusedSym` exists).

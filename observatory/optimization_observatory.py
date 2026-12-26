@@ -6,6 +6,8 @@ Modes:
   --write                  write observatory/evidence/optimization_observatory.json & OPTIMIZATION_REPORT.md
   --check                  verify committed JSON/Markdown match fresh deterministic collection
   --measure-live [FILE..]  run live 4-stage funnel (IR fire -> LLVM -O3 survival -> objdump code -> A/B time)
+  --collect-decisions      run `emit-llvm --opt-facts` over the corpus and write
+                           observatory/evidence/optimization_decisions.json (needs --ordinary, --native-benchmarks)
 """
 from __future__ import annotations
 
@@ -17,6 +19,9 @@ REPO_ROOT = OBS_DIR.parent
 OUT_JSON = OBS_DIR / "evidence" / "optimization_observatory.json"
 OUT_MD = OBS_DIR / "OPTIMIZATION_REPORT.md"
 SCHEMA = "lean-native.optimization_observatory.v1"
+DECISIONS_JSON = OBS_DIR / "evidence" / "optimization_decisions.json"
+DECISIONS_SCHEMA = "lean-native.optimization_decisions.v1"
+FACTS_SCHEMA = "lean-native-opt-facts/1"
 
 SEALED_HOLDOUT_IDS = (
     "calculator", "edit_distance", "hashmap_churn", "priority_queue",
@@ -27,6 +32,14 @@ BENCHMARK_IDENTITY_TOKENS = SEALED_HOLDOUT_IDS + (
     "crc32c", "expr_trees", "lower_bound", "compaction", "bignum_fib",
     "knapsack", "EqualArgsBenchmark", "HotPolyBenchmark", "AllocRcBench",
 )
+REAL_WORLD_MODULES = (
+    "LeanNative/Backend/LLVMAst/PP.lean", "LeanNative/Transform/CongruenceDag.lean",
+    "LeanNative/Analysis/AiPcc.lean",
+    "verification/c2-lake-packages/C2CryptoSipHash/C2CryptoSipHash/SipRound.lean",
+    "benchmarks/Wave3Dogfood/JsonTape.lean", "benchmarks/Wave3Dogfood/Xxh64Slice.lean",
+    "benchmarks/Wave3Dogfood/SdfLayout.lean",
+)
+CORPUS_GROUPS = ("ordinary", "ordinary_held_out", "native_benchmarks", "real_world")
 COMPILER_PASS_DIRS = (
     "LeanNative/IR", "LeanNative/Transform", "LeanNative/Analysis",
     "LeanNative/Dataflow", "LeanNative/Backend", "LeanNative/Certs",
@@ -185,13 +198,7 @@ def collect_partitions_and_funnel(root: Path = REPO_ROOT) -> dict:
                 holdouts.append(row["name"])
             elif not row.get("held_out") and (root / rel).exists():
                 discovery.append(rel)
-    real_apps = [p for p in (
-        "LeanNative/Backend/LLVMAst/PP.lean", "LeanNative/Transform/CongruenceDag.lean",
-        "LeanNative/Analysis/AiPcc.lean",
-        "verification/c2-lake-packages/C2CryptoSipHash/C2CryptoSipHash/SipRound.lean",
-        "benchmarks/Wave3Dogfood/JsonTape.lean", "benchmarks/Wave3Dogfood/Xxh64Slice.lean",
-        "benchmarks/Wave3Dogfood/SdfLayout.lean",
-    ) if (root / p).exists()]
+    real_apps = [p for p in REAL_WORLD_MODULES if (root / p).exists()]
     disc_stems = {Path(p).stem.lower() for p in discovery} | set(discovery)
     hold_stems = {h.lower() for h in holdouts} | set(holdouts)
     assert not (disc_stems & hold_stems), "discovery and holdout sets overlap"
@@ -229,6 +236,293 @@ def collect_partitions_and_funnel(root: Path = REPO_ROOT) -> dict:
     }
 
 
+def decision_catalog(root: Path = REPO_ROOT) -> list[dict]:
+    """The stages of `defaultPasses` with the closed reason list of each pass, read from the Lean sources."""
+    strip = lambda p: re.sub(r"/-.*?-/|--[^\n]*", "", (root / p).read_text(), flags=re.S)
+    default = strip("LeanNative/Transform/Pipeline.lean").split("def defaultPasses", 1)[1].split("\ndef ", 1)[0]
+    recorded = dict(re.findall(r'name := "([^"]+)"[^}]*\}\s*reasons := Explains\.codes (\w+)\.Reason',
+                               strip("LeanNative/Transform/Decision/Pipeline.lean")))
+    stages = []
+    for name in re.findall(r'name := "([^"]+)"', default):
+        if name not in recorded:
+            raise ValueError(f"default pass {name} has no decision records")
+        listed = re.search(r"\n  codes := \[(.*?)\]\n", strip(f"LeanNative/Transform/Decision/{recorded[name]}.lean"), re.S)
+        codes = {c: ("refused" if r == "true" else "not_eligible")
+                 for c, r in re.findall(r'\("([^"]+)", (true|false)\)', listed.group(1) if listed else "")}
+        if not codes:
+            raise ValueError(f"no reason list found for {name}")
+        stages.append({"pass": name, "reasons": codes})
+    return stages
+
+
+def check_decisions(ev: dict, catalog: list[dict]) -> None:
+    """Fails on an unknown reason, a missing pass, counts that do not add up, or a row naming a held-out program."""
+    if ev.get("schema_version") != DECISIONS_SCHEMA:
+        raise ValueError("decision evidence has another schema")
+    if set(ev["groups"]) != set(CORPUS_GROUPS):
+        raise ValueError("decision evidence misses a corpus group")
+    for group, rows in ev["groups"].items():
+        for row in rows:
+            sealed = group == "ordinary_held_out"
+            if (row["id"] != "aggregate") if sealed else (Path(row["id"]).stem in SEALED_HOLDOUT_IDS):
+                raise ValueError("a held-out program has a row of its own")
+            if [s["pass"] for s in row["stages"]] != [c["pass"] for c in catalog]:
+                raise ValueError(f"{row['id']}: stages differ from defaultPasses")
+            if sealed == ("hot" in row):
+                raise ValueError(f"{row['id']}: only an open program names its functions, and each one does")
+            if set(row["stock_functions"]) != set(STOCK_KINDS):
+                raise ValueError(f"{row['id']}: a kind of stock function is missing")
+            cells = [c for k in row["stock_functions"].values() for by in k.values() for c in by.values()]
+            if any(not 0 < c["programs"] <= min(c["functions"], row["programs"]) for c in cells):
+                raise ValueError(f"{row['id']}: a stock function without a program")
+            for k, by in row["stock_functions"].items():
+                if {r: sum(c["functions"] for c in t.values()) for r, t in by.items()} != {r: c["functions"] for r, c in row["stock_reasons"][k].items()}:
+                    raise ValueError(f"{row['id']}: the functions of a reason do not add up")
+            # Every function has one reason, so the shares add up, but for the rounding of each cell.
+            share = sum(c.get("time_permille", 0) for c in cells)
+            if abs(share - row["stock_time"]["permille"]) > len(cells) * row["programs"] or share > 1000 * row["profiled"] + len(cells):
+                raise ValueError(f"{row['id']}: the time in stock functions does not add up")
+            for i, (s, c) in enumerate(zip(row["stages"], catalog)):
+                where, total = f"{row['id']}, stage {i} ({s['pass']})", {"refused": 0, "not_eligible": 0}
+                for reason, cell in s["reasons"].items():
+                    if reason not in c["reasons"]:
+                        raise ValueError(f"{where}: unknown reason {reason}")
+                    total[c["reasons"][reason]] += cell["sites"]
+                if any(s[k] != total[k] for k in total):
+                    raise ValueError(f"{where}: reasons do not add up to the refused and not eligible sites")
+                if s["considered"] != s["applied"] + s["refused"] + s["not_eligible"]:
+                    raise ValueError(f"{where}: applied + refused + not eligible is not considered")
+
+
+STOCK_KINDS = ("never_reached_a_pass", "fell_back_after_the_passes")
+HOT_PERMILLE = 10
+
+
+def template_of(symbol: str) -> str:
+    """The generic function that a specialised symbol is a copy of, such as `repeatM_erased`; else "own code"."""
+    head, at, _ = symbol.partition("___at___")
+    return re.sub(r"^l_(__private_.*?_0__)?", "", head) if at else "own code"
+
+
+def stock_functions(facts: dict, profile: dict | None) -> dict:
+    """The functions that stock Lean compiles, by reason and template. `hot` names those with 1 % of the samples or more."""
+    samples = (profile or {}).get("samples", 0)
+    table: dict = {k: {} for k in STOCK_KINDS}
+    unresolved: dict = {}
+    per_reason: dict = {k: {} for k in STOCK_KINDS}
+    hot, held = [], 0
+    for kind in STOCK_KINDS:
+        for d in facts[kind]:
+            reason, n = d["reason"].split(":")[0].strip(), (profile or {}).get("decls", {}).get(d["decl"], 0)
+            c = table[kind].setdefault(reason, {}).setdefault(template_of(d["decl"]), {"functions": 0, "programs": 1, "samples": 0})
+            total = per_reason[kind].setdefault(reason, {"functions": 0, "programs": 1, "samples": 0})
+            blockers = [unresolved.setdefault(callee, {"functions": 0, "programs": 1, "samples": 0}) for callee in d.get("unresolved", [])]
+            for x in (c, total, *blockers):
+                x["functions"] += 1
+                x["samples"] += n
+            held += n
+            if samples and 1000 * n >= HOT_PERMILLE * samples:
+                hot.append({"function": d["decl"], "when": kind, "reason": reason, "time_permille": round(1000 * n / samples)})
+    for cells in (*(c for r in table.values() for c in r.values()), *per_reason.values(), unresolved):
+        for c in cells.values():
+            n = c.pop("samples")
+            if samples:
+                c["time_permille"] = round(1000 * n / samples)
+    return {"stock_functions": table, "stock_reasons": per_reason, "unresolved_callees": unresolved, "stock_time": {"permille": round(1000 * held / samples) if samples else 0,
+            "programs_over_half": int(bool(samples) and 2 * held > samples)},
+            "hot": sorted(hot, key=lambda h: (-h["time_permille"], h["function"]))}
+
+
+def seal_stock(row: dict, open_rows: list[dict]) -> dict:
+    """The sum of the held-out programs without function names; a template that no open program has becomes "other"."""
+    known = {t for r in open_rows for k in r["stock_functions"].values() for cells in k.values() for t in cells}
+    for reasons in row["stock_functions"].values():
+        for reason, cells in reasons.items():
+            parts = [{"other" if t not in known else t: c} for t, c in cells.items()]
+            reasons[reason] = {k: v for k, v in add_rows("", parts).items() if k != "id"} if parts else {}
+    callees = {c for r in open_rows for c in r["unresolved_callees"]}
+    parts = [{"other" if t not in callees else t: c} for t, c in row["unresolved_callees"].items()]
+    row["unresolved_callees"] = {k: v for k, v in add_rows("", parts).items() if k != "id"} if parts else {}
+    return row
+
+
+def decision_row(name: str, facts: dict, profile: dict | None) -> dict:
+    """One program. `time_permille`: CPU samples in declarations that hold at least one such site."""
+    if facts.get("schema") != FACTS_SCHEMA:
+        raise ValueError(f"{name}: unexpected --opt-facts schema")
+    samples = (profile or {}).get("samples", 0)
+
+    def cell(sites: list[dict]) -> dict:
+        out = {"sites": len(sites), "programs": int(bool(sites))}
+        if samples:
+            out["time_permille"] = round(1000 * sum(profile["decls"].get(d, 0) for d in {x["decl"] for x in sites}) / samples)
+        return out
+
+    stages = []
+    for s in facts["stages"]:
+        by_reason: dict[str, list[dict]] = {}
+        for x in s["decisions"]:
+            by_reason.setdefault(x.get("reason", ""), []).append(x)
+        applied = cell(by_reason.pop("", []))
+        stages.append({"pass": s["pass"], "considered": s["considered"], "applied": s["applied"], "refused": s["refused"],
+                       "not_eligible": s["not_eligible"], "applied_in": applied,
+                       "reasons": {r: cell(v) for r, v in sorted(by_reason.items())}})
+    return {"id": name, "programs": 1, "profiled": int(bool(samples)), "stages": stages, **stock_functions(facts, profile)}
+
+
+def add_rows(name: str, rows: list[dict]) -> dict:
+    """The sum of rows. Permilles are summed too; divide by `profiled` for the mean over programs."""
+    def add(x, y):
+        if isinstance(x, dict):
+            return {k: add(x[k], y[k]) if k in x and k in y else x.get(k, y.get(k)) for k in sorted({*x, *y})}
+        if isinstance(x, list):
+            return [add(a, b) for a, b in zip(x, y, strict=True)]
+        return x if isinstance(x, str) else x + y
+    rows = [{k: v for k, v in r.items() if k != "hot"} for r in rows]
+    out = rows[0]
+    for r in rows[1:]:
+        out = add(out, r)
+    return {**out, "id": name}
+
+
+def collect_decisions(ordinary: Path, native: Path, profiles: Path | None, bin_override: str | None) -> dict:
+    bin_ln = Path(bin_override).resolve() if bin_override else REPO_ROOT / ".lake/build/bin/lean-native"
+    prof = json.loads(profiles.read_text()) if profiles else {}
+
+    def revision(d: Path) -> str:
+        git = lambda *a: subprocess.check_output(["git", "-C", str(d), *a], text=True).strip()
+        if git("status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude)observatory"):
+            raise SystemExit(f"{d} has uncommitted changes; the evidence names a revision")
+        return git("rev-parse", "HEAD")
+
+    held = {r["name"] for r in json.loads((ordinary / "suite.json").read_text())["programs"] if r["held_out"]} | set(SEALED_HOLDOUT_IDS)
+    head, tail = ((native / f"common/harness.lean.{p}").read_text() for p in ("head", "tail"))
+    groups: dict[str, list[dict]] = {g: [] for g in CORPUS_GROUPS}
+    with tempfile.TemporaryDirectory(prefix="ln-opt-dec-") as td:
+        def run(name: str, src: Path) -> dict:
+            out = Path(td) / "facts.json"
+            out.unlink(missing_ok=True)
+            r = subprocess.run([str(bin_ln), "emit-llvm", str(src), "-o", str(Path(td) / "out.ll"), "--opt-facts", str(out)],
+                               cwd=REPO_ROOT, env={**os.environ, "LEAN_NATIVE_TELEMETRY": "off"}, capture_output=True, text=True)
+            if r.returncode:
+                raise SystemExit(f"emit-llvm failed on a corpus program: {'(held out)' if name in held else name + ': ' + r.stderr[-500:]}")
+            return decision_row(name, json.loads(out.read_text()), prof.get(name))
+        for src in sorted((ordinary / "programs").glob("*.lean")):
+            groups["ordinary_held_out" if src.stem in held else "ordinary"].append(run(src.stem, src))
+        for src in sorted((native / "programs").glob("*/naive.lean")):
+            wrapped = Path(td) / f"{src.parent.name}.lean"
+            wrapped.write_text(head + src.read_text() + tail)
+            groups["native_benchmarks"].append(run(src.parent.name, wrapped))
+        for rel in REAL_WORLD_MODULES:
+            groups["real_world"].append(run(rel, REPO_ROOT / rel))
+    seen = [r for g, rows in groups.items() if g != "ordinary_held_out" for r in rows]
+    groups["ordinary_held_out"] = [seal_stock(add_rows("aggregate", groups["ordinary_held_out"]), seen)]
+    return {"schema_version": DECISIONS_SCHEMA, "groups": groups, "collected_from": {
+        "lean_native": revision(REPO_ROOT), "ordinary": revision(ordinary), "native_benchmarks": revision(native)}}
+
+
+def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
+    check_decisions(ev, catalog)
+    sums = {g: add_rows(g, ev["groups"][g]) for g in CORPUS_GROUPS}
+    total = add_rows("total", list(sums.values()))
+    # Without the key every program with such a site lacks a profile; a mean of 0 would say more than is known.
+    mean = lambda c: round(c["time_permille"] / total["profiled"]) if "time_permille" in c else None
+    stages = []
+    for i, c in enumerate(catalog):
+        s, rows = total["stages"][i], []
+        for reason, outcome in c["reasons"].items():
+            cell = s["reasons"].get(reason, {"sites": 0, "programs": 0})
+            rows.append({"reason": reason, "outcome": outcome, "sites": cell["sites"], "programs": cell["programs"],
+                         "share_of_sites_permille": round(1000 * cell["sites"] / s["considered"]) if s["considered"] else 0,
+                         "programs_by_group": {g: sums[g]["stages"][i]["reasons"].get(reason, {"programs": 0})["programs"]
+                                               for g in CORPUS_GROUPS},
+                         "mean_time_permille": mean(cell)})
+        stages.append({"stage": i, "pass": c["pass"], **{k: s[k] for k in ("considered", "applied", "refused", "not_eligible")},
+                       "programs_applied": s["applied_in"]["programs"], "mean_time_permille_applied": mean(s["applied_in"]),
+                       "reasons": sorted(rows, key=lambda r: (-r["sites"], r["reason"]))})
+    return {"collected_from": ev["collected_from"], "programs": {g: sums[g]["programs"] for g in CORPUS_GROUPS},
+            "profiled": {g: sums[g]["profiled"] for g in CORPUS_GROUPS}, "stages": stages,
+            "stock_time": {"mean_permille": round(total["stock_time"]["permille"] / max(1, total["profiled"])),
+                           "programs_over_half": total["stock_time"]["programs_over_half"]},
+            "stock_reasons": [{"when": k, "reason": r, "functions": c["functions"], "programs": c["programs"], "mean_time_permille": mean(c)}
+                              for k in STOCK_KINDS for r, c in sorted(total["stock_reasons"][k].items())],
+            "unresolved_callees": [{"callee": t, "functions": c["functions"], "programs": c["programs"], "mean_time_permille": mean(c)}
+                                   for t, c in sorted(total["unresolved_callees"].items())],
+            "stock_functions": [
+                {"when": k, "reason": reason, "template": t, "functions": c["functions"], "programs": c["programs"],
+                 "programs_by_group": {g: sums[g]["stock_functions"][k].get(reason, {}).get(t, {"programs": 0})["programs"]
+                                       for g in CORPUS_GROUPS}, "mean_time_permille": mean(c)}
+                for k in STOCK_KINDS for reason, by in sorted(total["stock_functions"][k].items()) for t, c in sorted(by.items())],
+            "hot_stock_functions": [{"program": r["id"], **h} for g in CORPUS_GROUPS for r in ev["groups"][g] for h in r.get("hot", [])]}
+
+
+def render_decisions(d: dict) -> list[str]:
+    pr, n, src = d["programs"], sum(d["programs"].values()), d["collected_from"]
+    time = lambda v: "no profile" if v is None else f"{v / 10:.1f} %"
+    lines = [
+        "", "## 4. Considered, Applied and Refused Sites", "",
+        f"`emit-llvm --opt-facts` over {n} programs: {pr['ordinary'] + pr['ordinary_held_out']} ordinary programs "
+        f"({pr['ordinary_held_out']} held out, only in the sums), {pr['native_benchmarks']} of native-benchmarks (with its harness), "
+        f"{pr['real_world']} real modules. Compiler `{src['lean_native'][:12]}`, ordinary suite `{src['ordinary'][:12]}`, "
+        f"native-benchmarks `{src['native_benchmarks'][:12]}`. Later compiler changes show only after a new `--collect-decisions`.", "",
+        "**These are counts of code sites, not speed.** Refused: the shape was there and a condition stopped the rewrite. "
+        "Not eligible: the shape was not there. A pass that runs twice has two stages and counts a site in both.", "",
+        f"Time column: mean share of CPU samples in declarations that hold at least one such site, runtime calls included, over "
+        f"{sum(d['profiled'].values())} profiled programs. It says where the code is hot, is no gain estimate, and does not add up. "
+        f"No profile exists for {n - sum(d['profiled'].values())} programs"
+        + (" (the real modules, which have no `main`)." if d["profiled"]["real_world"] == 0 and sum(d["profiled"].values()) == n - pr["real_world"] else "."), "",
+        "| Stage | Pass | Considered | Applied | Refused | Not eligible | Programs with a rewrite | Time in rewritten declarations |",
+        "| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for s in d["stages"]:
+        lines.append(f"| {s['stage']} | `{s['pass']}` | {s['considered']} | {s['applied']} | {s['refused']} | {s['not_eligible']} | "
+                     f"{s['programs_applied']} of {n} | {time(s['mean_time_permille_applied'])} |")
+    lines += ["", "Programs: all (ordinary open / ordinary held out / native-benchmarks / real modules).", "",
+              "| Stage | Pass | Reason | Outcome | Sites | Share of the stage's sites | Programs | Time in such declarations |",
+              "| ---: | :--- | :--- | :--- | ---: | ---: | :--- | ---: |"]
+    shown: dict[str, dict] = {}
+    for s in d["stages"]:
+        seen = [r for r in s["reasons"] if r["sites"]]
+        if seen and s["pass"] in shown and shown[s["pass"]]["reasons"] == s["reasons"]:
+            lines.append(f"| {s['stage']} | `{s['pass']}` | same rows as stage {shown[s['pass']]['stage']} | | | | | |")
+            continue
+        shown[s["pass"]] = s
+        for r in seen:
+            split = " / ".join(str(r["programs_by_group"][g]) for g in CORPUS_GROUPS)
+            lines.append(f"| {s['stage']} | `{s['pass']}` | `{r['reason']}` | {r['outcome'].replace('_', ' ')} | {r['sites']} | "
+                         f"{r['share_of_sites_permille'] / 10:.1f} % | {r['programs']} ({split}) | {time(r['mean_time_permille'])} |")
+    unseen: dict[str, set] = {}
+    for s in d["stages"]:
+        unseen.setdefault(s["pass"], {r["reason"] for r in s["reasons"]}).intersection_update(r["reason"] for r in s["reasons"] if not r["sites"])
+    lines += ["", "Reasons on the closed lists that no site had: "
+              + "; ".join(f"`{p}`: " + ", ".join(f"`{r}`" for r in sorted(rs)) for p, rs in unseen.items() if rs) + ".", "",
+              "### Functions left to stock Lean", "",
+              f"No rewrite of any pass is in their machine code. They hold {d['stock_time']['mean_permille'] / 10:.1f} % of the CPU samples "
+              f"(mean over the {sum(d['profiled'].values())} profiled programs) and more than half in {d['stock_time']['programs_over_half']} "
+              "of them. Each function has one reason, so these shares add up. They bound where time is spent, not what a rewrite would gain.", "",
+              "`never reached`: refused before the first pass. `fell back`: the passes ran, then the result was dropped.", "",
+              "| When | Reason | Functions | Programs | Time in them |", "| :--- | :--- | ---: | ---: | ---: |"]
+    label = {"never_reached_a_pass": "never reached", "fell_back_after_the_passes": "fell back"}
+    hottest = lambda v: -1 if v is None else v
+    for r in sorted(d["stock_reasons"], key=lambda r: (-hottest(r["mean_time_permille"]), r["reason"])):
+        lines.append(f"| {label[r['when']]} | `{r['reason']}` | {r['functions']} | {r['programs']} | {time(r['mean_time_permille'])} |")
+    lines += ["", "What the functions that fell back call and nothing provides. One can lack several, so these shares do not add up:", "",
+              "| Callee | Functions | Programs | Time in them |", "| :--- | ---: | ---: | ---: |"]
+    for r in sorted(d["unresolved_callees"], key=lambda r: (-hottest(r["mean_time_permille"]), r["callee"])):
+        lines.append(f"| `{r['callee']}` | {r['functions']} | {r['programs']} | {time(r['mean_time_permille'])} |")
+    lines += ["", "By the library function they are copies of (0.1 % of the time or more; programs: all, then the four groups as above):", "",
+              "| Copy of | When | Reason | Functions | Programs | Time in them |", "| :--- | :--- | :--- | ---: | :--- | ---: |"]
+    for r in sorted(d["stock_functions"], key=lambda r: (-hottest(r["mean_time_permille"]), r["reason"], r["template"])):
+        if r["mean_time_permille"]:
+            split = " / ".join(str(r["programs_by_group"][g]) for g in CORPUS_GROUPS)
+            lines.append(f"| `{r['template']}` | {label[r['when']]} | `{r['reason']}` | {r['functions']} | {r['programs']} ({split}) | {time(r['mean_time_permille'])} |")
+    lines += ["", f"Each such function with {HOT_PERMILLE / 10:.0f} % or more of its program's samples (open programs only):", "",
+              "| Program | Function | When | Reason | Time |", "| :--- | :--- | :--- | :--- | ---: |"]
+    for h in sorted(d["hot_stock_functions"], key=lambda h: (-h["time_permille"], h["program"], h["function"])):
+        lines.append(f"| `{h['program']}` | `{h['function']}` | {label[h['when']]} | `{h['reason']}` | {time(h['time_permille'])} |")
+    return lines
+
+
 def build_snapshot(root: Path = REPO_ROOT) -> dict:
     issues = scan_anti_specialization(root)
     if issues:
@@ -242,6 +536,8 @@ def build_snapshot(root: Path = REPO_ROOT) -> dict:
         "knowledge_tiers": collect_knowledge_tiers(root, ledger),
         "consolidation_ledger": ledger,
         "partitions": pf["partitions"], "committed_survival_funnel": pf["committed_survival_funnel"],
+        "optimization_decisions": summarize_decisions(
+            json.loads((root / DECISIONS_JSON.relative_to(REPO_ROOT)).read_text()), decision_catalog(root)),
     }
 
 
@@ -286,6 +582,7 @@ def render_markdown(doc: dict) -> str:
             f"| `{r['id']}` | `{r['workload_id']}` | {fmt(r['stage1_ir_fires'])} | "
             f"{fmt(r['stage2_survives_lowering'])} | {fmt(r['stage3_improves_machine_code'])} | {fmt(r['stage4_improves_execution_time'])} |"
         )
+    lines += render_decisions(doc["optimization_decisions"])
     return "\n".join(lines) + "\n"
 
 
@@ -356,7 +653,54 @@ def run_self_test() -> None:
     assert scan_snippet_for_specialization("LeanNative/Analysis/Bar.lean", "def editDistanceHack := 1")
     assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 42 then y")
     assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- nqueens in comment\nif fn.name == "lean_native_rt_box" then x')
-    print("optimization_observatory self-test: PASS (14 checks, including epistemic & firewall mutants)")
+    decision_self_test()
+    print("optimization_observatory self-test: PASS (33 checks, including epistemic, firewall & decision-record mutants)")
+
+
+def decision_self_test() -> None:
+    catalog, text = decision_catalog(), DECISIONS_JSON.read_text()
+    check_decisions(json.loads(text), catalog)
+
+    def caught(message: str, fault) -> None:
+        ev = json.loads(text)
+        ev = fault(ev, ev["groups"]["ordinary"][0]) or ev
+        try:
+            summarize_decisions(ev, catalog)
+        except ValueError as e:
+            assert message in str(e), f"wrong finding for a planted fault: {e}"
+        else:
+            raise AssertionError(f"planted fault not caught: {message}")
+
+    def rename(ev: dict, row: dict) -> None:
+        reasons = next(s["reasons"] for s in row["stages"] if s["reasons"])
+        reasons["free-text"] = reasons.pop(next(iter(reasons)))
+
+    def misfile(ev: dict, row: dict) -> None:
+        s = next(s for s in row["stages"] if s["not_eligible"])
+        s["not_eligible"] -= 1
+        s["refused"] += 1
+
+    caught("unknown reason free-text", rename)
+    caught("stages differ from defaultPasses", lambda ev, row: row["stages"].pop() and None)
+    caught("stages differ from defaultPasses", lambda ev, row: row["stages"].insert(0, row["stages"].pop()))
+    caught("is not considered", lambda ev, row: row["stages"][0].update(considered=row["stages"][0]["considered"] + 1))
+    caught("is not considered", lambda ev, row: row["stages"][0].update(applied=row["stages"][0]["applied"] + 1))
+    caught("reasons do not add up", misfile)
+    caught("names its functions", lambda ev, row: ev["groups"]["ordinary_held_out"][0].update(hot=[]))
+    caught("of a reason do not add up", lambda ev, row: next(c for r in ev["groups"]["ordinary"] for k in r["stock_reasons"].values()
+                                                             for c in k.values()).update(functions=99))
+    caught("kind of stock function", lambda ev, row: row["stock_functions"].popitem() and None)
+    caught("time in stock functions", lambda ev, row: row["stock_time"].update(permille=row["stock_time"]["permille"] + 500))
+    caught("without a program", lambda ev, row: next(c for r in ev["groups"]["ordinary"] for k in r["stock_functions"].values()
+                                                     for by in k.values() for c in by.values()).update(functions=0))
+    assert template_of("l___private_Init_While_0__repeatM_erased___at___00f_spec__0___redArg") == "repeatM_erased"
+    assert template_of("l_f") == "own code"
+    caught("row of its own", lambda ev, row: row.update(id=SEALED_HOLDOUT_IDS[0]))
+    caught("row of its own", lambda ev, row: ev["groups"]["ordinary_held_out"][0].update(id=SEALED_HOLDOUT_IDS[0]))
+    caught("misses a corpus group", lambda ev, row: ev["groups"].pop("real_world") and None)
+    # Held-out names appear in the evidence nowhere, and the report calls the numbers counts.
+    assert not any(f'"{h}"' in text for h in SEALED_HOLDOUT_IDS)
+    assert "not speed" in "\n".join(render_decisions(summarize_decisions(json.loads(text), catalog)))
 
 
 def main() -> int:
@@ -365,6 +709,10 @@ def main() -> int:
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--measure-live", nargs="*")
+    ap.add_argument("--collect-decisions", action="store_true")
+    ap.add_argument("--ordinary", type=Path, help="benchmarks/ordinary of a checkout that has it")
+    ap.add_argument("--native-benchmarks", type=Path, help="checkout of native-benchmarks")
+    ap.add_argument("--profiles", type=Path, help='JSON {program: {"samples": n, "decls": {declaration: samples}}}')
     ap.add_argument("--runs", type=int, default=11)
     ap.add_argument("--lean-native-bin", default=None)
     args = ap.parse_args()
@@ -373,6 +721,14 @@ def main() -> int:
         return 0
     if args.measure_live is not None:
         print(json.dumps(measure_live(args.measure_live, args.runs, args.lean_native_bin), indent=2))
+        return 0
+    if args.collect_decisions:
+        if not (args.ordinary and args.native_benchmarks):
+            ap.error("--collect-decisions needs --ordinary and --native-benchmarks")
+        ev = collect_decisions(args.ordinary.resolve(), args.native_benchmarks.resolve(), args.profiles, args.lean_native_bin)
+        check_decisions(ev, decision_catalog())
+        DECISIONS_JSON.write_text(dump_compact_json(ev))
+        print(f"wrote {DECISIONS_JSON.relative_to(REPO_ROOT)}; now run --write")
         return 0
     doc = build_snapshot()
     jtxt, mtxt = dump_compact_json(doc), render_markdown(doc)
