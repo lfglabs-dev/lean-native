@@ -181,28 +181,46 @@ theorem mapStep_steps {cs : List Nat} {ts : List (Term 64 .word)} {l : Stmt × T
   exact ⟨same, ⟨⟨B, rfl, hz, hh⟩, get_setVar _ _ _, (same.vars 0 (by decide)).trans h.v0⟩,
     ⟨fun f p hp => (get_setVar_ne _ _ word_vec).trans (hf2.consts f p hp)⟩⟩
 
-theorem filterStep_steps {cs : List Nat} {ts : List (Term 64 .word)} {l : Stmt × Table 64} {r : VExp 8 .i64} {m : VExp 8 .i1}
+/-- `keepMask` changes one variable, which no term reads. -/
+theorem mask_exec (keep : Bool) (m : VExp 8 .i1) (s : St) : let t := (keepMask keep m).exec inp s
+    Same s t ∧ t.bufs = s.bufs ∧ (theMask keep m).eval t.vars = m.eval s.vars ∧ (∀ i, t.vars.get (.i64, i) = s.vars.get (.i64, i)) ∧
+      ∀ i, t.vars.get (.vec 8 .i64, i) = s.vars.get (.vec 8 .i64, i) := by
+  cases keep
+  · exact ⟨.refl, rfl, rfl, fun _ => rfl, fun _ => rfl⟩
+  · exact ⟨Same.vec s _, rfl, get_setVar _ _ _, fun _ => get_setVar_ne _ _ fun e => Ty.noConfusion (congrArg Prod.fst e),
+      fun _ => get_setVar_ne _ _ fun e => Ty.noConfusion (congrArg Prod.fst e) fun _ e => IntWidth.noConfusion e⟩
+
+theorem filterStep_steps {keep : Bool} {cs : List Nat} {ts : List (Term 64 .word)} {l : Stmt × Table 64} {r : VExp 8 .i64} {m : VExp 8 .i1}
     (hl : vlets 8 .i64 0 (16 + cs.length) (hoisted 64 16 cs) ts = some l) (hr : (odd g).vexpIn 8 (w := .i64) l.2 (.var 0) = some r)
-    (hm : c.vexpIn 8 (w := .i64) l.2 (.var 0) = some m) : Steps c g cs (filterStep l.1 m r) := by
+    (hm : c.vexpIn 8 (w := .i64) l.2 (.var 0) = some m) : Steps c g cs (filterStep keep l.1 m r) := by
   intro b inp s h0 hb j k hk ok h1 ⟨h, hf⟩
-  let s2 := l.1.exec inp ((Stmt.vload 8 .i64 0 (.inp 0) (spot j)).exec inp s)
-  obtain ⟨a, bu, w, hf2, g0, kn⟩ := open_step hl h0 hb hk ok h1 hf s2 rfl
+  let s1 := l.1.exec inp ((Stmt.vload 8 .i64 0 (.inp 0) (spot j)).exec inp s)
+  obtain ⟨a, bu, w, hf2, g0, kn⟩ := open_step hl h0 hb hk ok h1 hf s1 rfl
   let f : Fin 8 → BitVec 64 := fun m => slotAt b (8 * (k + j) + m)
-  have er : r.eval s2.vars = Vector.ofFn fun m => (odd g).den (f m) := (odd g).vexpIn_eval kn (e := .var 0) g0 hr
-  have em : m.eval s2.vars = Vector.ofFn fun m => BitVec.ofBool (c.den (f m)) := c.vexpIn_eval kn (e := .var 0) g0 hm
+  have em : m.eval s1.vars = Vector.ofFn fun m => BitVec.ofBool (c.den (f m)) := c.vexpIn_eval kn (e := .var 0) g0 hm
+  let s2 := (keepMask keep m).exec inp s1
+  obtain ⟨a', bu', em', w', v'⟩ := mask_exec (inp := inp) keep m s1
+  replace em := em'.trans em
+  replace a := a.trans a'
+  replace bu := bu'.trans bu
+  replace w := fun i => (w' i).trans (w i)
+  have hf2 : Fixed cs b s2 := ⟨fun f p hp => (v' _).trans (hf2.consts f p hp)⟩
+  have er : r.eval s2.vars = Vector.ofFn fun m => (odd g).den (f m) :=
+    (odd g).vexpIn_eval (VKnown.keep (w := .i64) kn fun p _ => v' p.2) (e := .var 0) ((v' 0).trans g0) hr
+  generalize hq : theMask keep m = q at em
   let ks := (((List.finRange 8).map f).filter fun x => c.den x).map fun x => (odd g).den x
   have hks : sent c g b (8 * (k + j) + 8) = sent c g b (8 * (k + j)) ++ ks := sent_block b _ 8
-  obtain ⟨z, hz'⟩ : ∃ z, ((VExp.compress m r).eval s2.vars).toList = ks ++ List.replicate z 0 := by
-    obtain ⟨z, h⟩ := pack_lanes (m.eval s2.vars) (r.eval s2.vars)
-    refine ⟨z, (show _ = (pack (m.eval s2.vars) (r.eval s2.vars)).toList from rfl).trans (h.trans ?_)⟩
+  obtain ⟨z, hz'⟩ : ∃ z, ((VExp.compress q r).eval s2.vars).toList = ks ++ List.replicate z 0 := by
+    obtain ⟨z, h⟩ := pack_lanes (q.eval s2.vars) (r.eval s2.vars)
+    refine ⟨z, (show _ = (pack (q.eval s2.vars) (r.eval s2.vars)).toList from rfl).trans (h.trans ?_)⟩
     have k := keptLanes_map (fun x : BitVec 64 => c.den x) (fun x : BitVec 64 => (odd g).den x) f
     exact congrArg (· ++ List.replicate z 0) ((congr (congrArg keptLanes em) er).trans k)
   have h2 : Went c g b (8 * (k + j)) s2 := ⟨bu.symm ▸ h.bufs, (w 13).trans h.v13, (w 0).trans h.v0⟩
   obtain ⟨B, x4, hz, hh⟩ := put_exec (inp := inp) (z := z) (ks := ks) hb (by omega) h2 hz' hks
   let s4 := { s2 with bufs := #[B] }
   let s5 := s4.setVar (.i64, 4) (BitVec.ofNat 64 ks.length)
-  have x5 : (Stmt.count 8 4 m).exec inp s4 = s5 := by
-    show s4.setVar (.i64, 4) (BitVec.ofNat 64 (lanesSet (m.eval s2.vars))) = _
+  have x5 : (Stmt.count 8 4 q).exec inp s4 = s5 := by
+    show s4.setVar (.i64, 4) (BitVec.ofNat 64 (lanesSet (q.eval s2.vars))) = _
     rw [em, ← keptLanes_length _ (Vector.ofFn fun m => (odd g).den (f m)),
       keptLanes_map (fun x : BitVec 64 => c.den x) (fun x : BitVec 64 => (odd g).den x) f]
   let s6 := s5.setVar (.i64, 13) (BitVec.ofNat 64 (16 + 8 * (sent c g b (8 * (k + j) + 8)).length))
@@ -215,7 +233,8 @@ theorem filterStep_steps {cs : List Nat} {ts : List (Term 64 .word)} {l : Stmt �
     rw [BitVec.toNat_add, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
     simp only [BitVec.toNat_ofNat]
     omega
-  have : (filterStep l.1 m r j).exec inp s = s6 := by
+  have : (filterStep keep l.1 m r j).exec inp s = s6 := by
+    subst hq
     show (set 13 _).exec inp ((Stmt.count ..).exec inp ((Stmt.vstore ..).exec inp s2)) = s6
     rw [x4, x5, x6]
   rw [this]
@@ -365,7 +384,7 @@ def slotWord (n : Nat) (g : Term 64 .word) : Term 64 .word :=
   | .x => .x
   | t => .bin .shl (t.after unslot) (.lit 1)
 
-/-- Whether the version for one slot at a time may be worth it: maps with a short body. Measured (`test/buildexe/kinds.py`): the ordinary code of
+/-- Whether the version for one slot at a time may be worth it: maps with a short body. Measured (`test/time/time.py`): the ordinary code of
 the others jumps over what it does not need. -/
 def oneByOne (c : Term 64 .cond) (g : Term 64 .word) : Bool := c == .bool true && g.ops ≤ 8
 
