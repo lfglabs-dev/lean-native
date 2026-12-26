@@ -68,7 +68,8 @@ def Join.text : Join → String
   | .xor => "xor" | .and => "and" | .or => "or" | .min => "min" | .max => "max"
 
 /-- What a function computes: `emit c g`, or `total g i` or `joined op g i` on elements of `n` bits. The search returns it (`Gate.lean`), and
-the bytes for it follow from it alone: a CPU has a function from `Spec` to its plans, with theorems about every plan that it gives. -/
+the bytes for it follow from it alone: a CPU has a function from `Spec` to its plans, with theorems about every plan that it gives. The theorems
+need `n ≤ 32`, `n ≤ m` and `0 < m ≤ 64` (`summed_total`, `met_joined`), so there may be no plan for other sizes: `read` takes such a name too. -/
 inductive Spec where
   | emit (c : Term 32 .cond) (g : Term 32 .word)
   | total (n : Nat) {m : Nat} (g : Term m .word) (i : Nat)
