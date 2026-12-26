@@ -8,7 +8,9 @@ fetched in part: LLVM `llvm/lib/{Transforms,Analysis,CodeGen,Passes,Target/X86}`
 
 lean-native cells: **default** = runs in a normal `build-exe`; **behind a flag**; **not wired** = in the tree, no normal
 build calls it; **branch only** = file on a pull request ref; **none**. "LLVM after us" says whether LLVM does the work on
-our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all other statements are read from the code.
+our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`, [run F2] to `../loops/RESULT.md`; all other
+statements are read from the code. Rows marked *F1 and F2* or *F2* contain the second review; "more places" are its
+references, each checked: the file and the line exist and the expected word stands within 3 lines.
 
 ### V1 Constant folding and algebraic rules on one word
 
@@ -45,14 +47,16 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 
 ### V4 Reassociation of sums and products
 
+*F1 and F2: F2 kept for Cranelift, a clearer place.*
+
 | | |
 |---|---|
-| FTLC | `reassoc.cpp:136` |
-| LLVM | `Transforms/Scalar/Reassociate.cpp:2733` |
-| GCC | `tree-ssa-reassoc.cc:7089` |
-| Cranelift | part: `codegen/src/opts/arithmetic.isle:307` rules for constants |
-| Go | part: `ssa/_gen/generic.rules:1252` rules for constants |
-| lean-native | **default** `LeanNative/Transform/WordPeephole.lean:11` `(x+c1)+c2` and masks only. LLVM after us: yes for words |
+| FTLC | `reassoc.cpp:136`; more places: `reassoc.cpp:13,15,31` |
+| LLVM | `Transforms/Scalar/Reassociate.cpp:2733`; more places: `Passes/PassBuilderPipelines.cpp:400,571` |
+| GCC | `tree-ssa-reassoc.cc:7089`; more places: `passes.def:269,359` |
+| Cranelift | part: `codegen/src/opts/cprop.isle:179` rules for constants; more places: `codegen/src/opts/cprop.isle:187,246` |
+| Go | part: `ssa/_gen/generic.rules:1252` rules for constants; more places: `ssa/_gen/generic.rules:1255` |
+| lean-native | **default** `LeanNative/Transform/WordPeephole.lean:11` `(x+c1)+c2` and masks only; more places: `LeanNative/Transform/WordPeephole.lean:280`. LLVM after us: yes for words |
 
 ### V5 Known bits and demanded bits
 
@@ -61,7 +65,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | FTLC | `simplify.cpp:803` |
 | LLVM | `Transforms/InstCombine/InstCombineSimplifyDemanded.cpp:124` |
 | GCC | `tree-ssa-ccp.cc:1496` |
-| Cranelift | none found (`known_?bits\|demanded`: 3 files hit, se the word for wanted flags) |
+| Cranelift | none found (`known_?bits\|demanded`: 3 files hit, use the word for wanted flags) |
 | Go | `ssa/known_bits.go:16` |
 | lean-native | **not wired** `LeanNative/Analysis/AiPcc.lean:6` no pass uses the result. LLVM after us: yes for words, not for `Nat` values behind a tag |
 
@@ -72,7 +76,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | FTLC | `ranges.cpp:100` |
 | LLVM | `Transforms/Scalar/CorrelatedValuePropagation.cpp:125` |
 | GCC | `tree-vrp.cc:1097` |
-| Cranelift | none found (`value_range\|range_analysis\|interval`: 2 files hit, re sets of types, bit patterns of immediates and a comment in lowering, not a range analysis) |
+| Cranelift | none found (`value_range\|range_analysis\|interval`: 2 files hit, are sets of types, bit patterns of immediates and a comment in lowering, not a range analysis) |
 | Go | `ssacompile/prove.go:1231` |
 | lean-native | **not wired** `LeanNative/Analysis/AiPccJoin.lean:42` not imported by the driver. LLVM after us: yes for words; the test `i < a.size` stays when the bound was read before an opaque call [run R25] |
 
@@ -83,7 +87,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | FTLC | `jumpthread.cpp:143` sets of less, equal, greater |
 | LLVM | `Transforms/Scalar/ConstraintElimination.cpp:2765` |
 | GCC | `value-relation.cc:133` |
-| Cranelift | none found (`transitiv`: 4 files hit, re about unique uses and predecessors, no order facts) |
+| Cranelift | none found (`transitiv`: 4 files hit, are about unique uses and predecessors, no order facts) |
 | Go | `ssa/poset.go:921` |
 | lean-native | **none** (`poset\|orderSet\|ConstraintElim`). LLVM after us: in part: clang 23 kept `b < a` after `not a < b` and `a != b` [run R26] |
 
@@ -103,10 +107,10 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | | |
 |---|---|
 | FTLC | `constants.cpp:492` 32 bits |
-| LLVM | none found (`reciprocal.*(invariant\|loop)\|(invariant\|loop).*reciprocal`: 1 files hit, re for floating point) |
+| LLVM | none found (`reciprocal.*(invariant\|loop)\|(invariant\|loop).*reciprocal`: 1 files hit, are for floating point) |
 | GCC | part: `tree-ssa-math-opts.cc:756` floating point only |
-| Cranelift | none found (`reciprocal`: 1 files hit, re floating point estimate instructions) |
-| Go | none found (`reciprocal`: 7 files hit, re the constant-divisor rules) |
+| Cranelift | none found (`reciprocal`: 1 files hit, are floating point estimate instructions) |
+| Go | none found (`reciprocal`: 7 files hit, are the constant-divisor rules) |
 | lean-native | **none** (`reciprocal\|invariantDiv`). LLVM after us: no: the division stays in the loop [run R27] |
 
 ### V10 Remainder tests by multiplication (x % c == 0)
@@ -164,6 +168,19 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | Go | part: `ssa/_gen/generic.rules:142` constants |
 | lean-native | **none** (`floatFold\|f64\.add.*rewrite`). LLVM after us: yes, without fast-math |
 
+### V15 Floating point arithmetic in the narrower type
+
+*F2: taken from F2; V11 stays for integers, where F2 names `narrow_low_half_arith` only.*
+
+| | |
+|---|---|
+| FTLC | `narrow.cpp:372`; more places: `narrow.cpp:299` |
+| LLVM | `Transforms/InstCombine/InstCombineCasts.cpp:2305`; more places: `Passes/PassBuilderPipelines.cpp:1499` |
+| GCC | `match.pd:11137`; more places: `match.pd:10863,11138` |
+| Cranelift | none found (`fdemote\|fpromote`) |
+| Go | part: `ssa/_gen/generic.rules:1388` square root only |
+| lean-native | **none** (`fptrunc\|narrowFloat`); more places: `LeanNative/IR/LCNFIngest.lean:131`. LLVM after us: yes, but through `stock.c`: our ingestion refuses floats; small C loop vectorised by all three C compilers [run F2] |
+
 ### C1 Jump threading: a test decided on an edge
 
 | | |
@@ -171,7 +188,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | FTLC | `jumpthread.cpp:508` |
 | LLVM | `Transforms/Scalar/JumpThreading.cpp:265` |
 | GCC | `tree-ssa-threadbackward.cc:191` |
-| Cranelift | none found (`jump.?thread`: 1 files hit, a comment at inline.rs:1206 says there is none) |
+| Cranelift | none found (`jump.?thread`: 1 files hit,  a comment at inline.rs:1206 says there is none) |
 | Go | part: `ssacompile/shortcircuit.go:17` boolean phi only |
 | lean-native | **default** `LeanNative/Transform/InlineCases.lean:5` case of a known constructor or literal. LLVM after us: yes for words; not for a tag of an object after a call |
 
@@ -188,13 +205,15 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 
 ### C3 If-conversion to select
 
+*F1 and F2: same finding; F2 adds places.*
+
 | | |
 |---|---|
-| FTLC | `ifconvert.cpp:299` |
-| LLVM | `Transforms/Utils/SimplifyCFG.cpp:307` |
-| GCC | `ifcvt.cc:5038` |
-| Cranelift | none found (`if.?conver`) |
-| Go | `ssacompile/branchelim.go:27` |
+| FTLC | `ifconvert.cpp:299`; more places: `ifconvert.cpp:21,113,599,723` |
+| LLVM | `Transforms/Utils/SimplifyCFG.cpp:307`; more places: `Transforms/Vectorize/VPlanPredicator.cpp:1` |
+| GCC | `ifcvt.cc:5038`; more places: `passes.def:101,321,487` |
+| Cranelift | none found (`if.?conver`); more places: `codegen/src/opts/selects.isle:1` |
+| Go | `ssacompile/branchelim.go:27`; more places: `ssacompile/phiopt.go:34` |
 | lean-native | **none** (`ifConvert\|ifConversion`). LLVM after us: yes for words |
 
 ### C4 Chains of equality tests to mask or range
@@ -217,7 +236,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | GCC | `tree-switch-conversion.cc:1546` |
 | Cranelift | `codegen/src/isa/x64/lower.isle:4221` |
 | Go | `walk/switch.go:301` |
-| lean-native | **none** (`switch i(8\|32\|64)\|\.switch`: 4 files hit, re the syntax, its printer, parser and checks; the lowering never writes it). LLVM after us: yes: it forms the switch from our `icmp` chain |
+| lean-native | **none** (`switch i(8\|32\|64)\|\.switch`: 4 files hit, are the syntax, its printer, parser and checks; the lowering never writes it). LLVM after us: yes: it forms the switch from our `icmp` chain |
 
 ### C6 Joining equal arms and duplicate phis, tail merging
 
@@ -254,14 +273,16 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 
 ### L1 Tail recursion to a loop
 
+*F1 and F2: F1 kept for Cranelift, which has explicit tail calls; the accumulator is row L2.*
+
 | | |
 |---|---|
-| FTLC | `tailrec.cpp:134` |
-| LLVM | `Transforms/Scalar/TailRecursionElimination.cpp:855` |
-| GCC | `tree-tailcall.cc:2010` |
+| FTLC | `tailrec.cpp:134`; more places: `tailrec.cpp:214,225` |
+| LLVM | `Transforms/Scalar/TailRecursionElimination.cpp:855`; more places: `Transforms/Scalar/TailRecursionElimination.cpp:96`, `Passes/PassBuilderPipelines.cpp:563` |
+| GCC | `tree-tailcall.cc:2010`; more places: `tree-tailcall.cc:63`, `passes.def:105,250` |
 | Cranelift | part: `codegen/src/isa/x64/lower.isle:4119` explicit tail calls |
-| Go | none found (`tail.?call\|tail.?recurs`: 39 files hit, re wrappers that jump to a method) |
-| lean-native | **none** (`musttail\|tail call`). LLVM after us: yes for a self call in tail position (all loops of R25 became loops) |
+| Go | none found (`tail.?call\|tail.?recurs`: 39 files hit, are wrappers that jump to a method) |
+| lean-native | **none** (`musttail\|tail call`). LLVM after us: yes for a self call in tail position (all loops of R25 became loops; 78 recursions in 24 programs [run F2]) |
 
 ### L2 Recursion made iterative with an accumulator (x + f rest)
 
@@ -276,14 +297,16 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 
 ### L3 Loop invariant code motion
 
+*F1 and F2: same finding; F2 adds places and counts.*
+
 | | |
 |---|---|
-| FTLC | `licm.cpp:338` |
-| LLVM | `Transforms/Scalar/LICM.cpp:438` |
-| GCC | `tree-ssa-loop-im.cc:3702` |
-| Cranelift | `codegen/src/egraph/elaborate.rs:55` |
+| FTLC | `licm.cpp:338`; more places: `licm.cpp:98,200,205` |
+| LLVM | `Transforms/Scalar/LICM.cpp:438`; more places: `Passes/PassBuilderPipelines.cpp:425,431,599,605,1318` |
+| GCC | `tree-ssa-loop-im.cc:3702`; more places: `passes.def:137,279,314,340` |
+| Cranelift | `codegen/src/egraph/elaborate.rs:55`; more places: `codegen/src/egraph/elaborate.rs:139,258,695` |
 | Go | `ssacompile/licm.go:42` |
-| lean-native | **none** (`loopInvariant\|hoistInv`). LLVM after us: yes for words; a load is not moved past an opaque runtime call |
+| lean-native | **none** (`loopInvariant\|hoistInv`). LLVM after us: yes for words; a load is not moved past an opaque runtime call: 391 hoists, 631 loads that stayed [run F2] |
 
 ### L4 Counting loops in closed form
 
@@ -293,7 +316,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | LLVM | `Transforms/Scalar/IndVarSimplify.cpp:2069` |
 | GCC | `tree-scalar-evolution.cc:4050` |
 | Cranelift | none found (`scalar.?evolution\|trip.?count`) |
-| Go | none found (`scalar.?evolution\|closed.?form`: 1 files hit, re one test that says "unclosed forms") |
+| Go | none found (`scalar.?evolution\|closed.?form`: 1 files hit, are one test that says "unclosed forms") |
 | lean-native | **not wired** `LeanNative/Dataflow/Recurrence.lean:23` theory of linear recurrences only. LLVM after us: only if the counter is a word: `acc + k` 20 ns, `acc + 3` 5.9 ms for 20 million turns [run R30] |
 
 ### L5 Running constant loops at compile time
@@ -303,7 +326,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | FTLC | `constants.cpp:1121` |
 | LLVM | `Analysis/ScalarEvolution.cpp:9176` |
 | GCC | `tree-ssa-loop-ivcanon.cc:170` |
-| Cranelift | none found (`unroll\|trip.?count`: 5 files hit, re stack probes and an elaboration stack) |
+| Cranelift | none found (`unroll\|trip.?count`: 5 files hit, are stack probes and an elaboration stack) |
 | Go | none found (`constant.?loop\|evaluat.*loop`) |
 | lean-native | **none** (`evalLoop\|constantLoop`). LLVM after us: yes for words; stock Lean also lifts closed terms and runs them once at start |
 
@@ -315,7 +338,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | LLVM | `Transforms/Scalar/LoopDeletion.cpp:405` |
 | GCC | `tree-ssa-dce.cc:565` |
 | Cranelift | none found (`dead.?loop\|loop.?delet`) |
-| Go | none found (`dead.?loop\|loop.?delet\|empty loop`: 1 files hit, re a test of loops that cannot be reached) |
+| Go | none found (`dead.?loop\|loop.?delet\|empty loop`: 1 files hit, are a test of loops that cannot be reached) |
 | lean-native | **none** (`deadLoop\|removeLoop`). LLVM after us: only when it can count the turns; our text rightly has no `mustprogress` |
 
 ### L7 Bit loops to one instruction (popcount, clz)
@@ -333,54 +356,58 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 
 | | |
 |---|---|
-| FTLC | none found (`crc`: 1 files hit, re target instructions in ir.h) |
+| FTLC | none found (`crc`: 1 files hit, are target instructions in ir.h) |
 | LLVM | `Transforms/Scalar/LoopIdiomRecognize.cpp:202` |
 | GCC | `gimple-crc-optimization.cc:40` |
 | Cranelift | none found (`crc`) |
-| Go | none found (`crc`: 1 files hit, re intrinsic instructions and a checksum that seeds a compiler self-check) |
+| Go | none found (`crc`: 1 files hit, are intrinsic instructions and a checksum that seeds a compiler self-check) |
 | lean-native | **branch only** `refs/pr/386:LeanNative/Rewrite/CrcFold.lean:12` with `Rewrite/Crc.lean`. LLVM after us: word loops only |
 
 ### L9 Unrolling
 
-| | |
-|---|---|
-| FTLC | `unroll.cpp:1949` |
-| LLVM | `Transforms/Scalar/LoopUnrollPass.cpp:1112` |
-| GCC | `tree-ssa-loop-ivcanon.cc:747` |
-| Cranelift | none found (`unroll`: 5 files hit, re stack probes and an elaboration stack) |
-| Go | none found (`unroll`: 4 files hit, re comments (loops already unrolled in the source)) |
-| lean-native | **none** (`unrollLoop`). LLVM after us: yes for word loops |
-
-### L10 Unroll and jam, interchange, fusion, distribution
+*F1 and F2: same finding; F2 adds that we switch LLVM off for one loop shape.*
 
 | | |
 |---|---|
-| FTLC | `unroll_jam.cpp:363` jam only |
-| LLVM | `Transforms/Scalar/LoopInterchange.cpp:2755` interchange and fusion run only if the tuning options ask (`Passes/PassBuilderPipelines.cpp:1535,1543`); the default value was not in the fetched files; unroll and jam is off (`PassesOptions.td:81`) |
+| FTLC | `unroll.cpp:1949`; more places: `unroll.cpp:65,72,267,468,1207` |
+| LLVM | `Transforms/Scalar/LoopUnrollPass.cpp:1112`; more places: `Passes/PassBuilderPipelines.cpp:451,1276,1377` |
+| GCC | `tree-ssa-loop-ivcanon.cc:747`; more places: `passes.def:227,329,496` |
+| Cranelift | none found (`unroll`: 5 files hit, are stack probes and an elaboration stack) |
+| Go | none found (`unroll`: 4 files hit, are comments (loops already unrolled in the source)) |
+| lean-native | **none** (`unrollLoop`); more places: `LeanNative/Backend/LLVMLower.lean:250`, `LeanNative/Tests/CountdownNoUnrollTests.lean:5`. LLVM after us: yes for word loops; we switch it off for the `Nat` countdown loop |
+
+### L10 Interchange, fusion, distribution
+
+| | |
+|---|---|
+| FTLC | none found (`interchange_?loop\|loop_?interchange\|fuse_?loops\|loop_?fusion\|loop_?distribut`: it only joins nests with constant counts, `vectorize.cpp:3058`) |
+| LLVM | `Transforms/Scalar/LoopInterchange.cpp:2755` interchange and fusion run only if the tuning options ask (`Passes/PassBuilderPipelines.cpp:1535,1543`); the default value was not in the fetched files |
 | GCC | `gimple-loop-interchange.cc:1748` |
-| Cranelift | none found (`unroll\|interchange`: 5 files hit, re stack probes and an elaboration stack) |
-| Go | none found (`interchange\|loop fusion`: 1 files hit, re the word interchangeably) |
+| Cranelift | none found (`interchange\|loop.?fusion`) |
+| Go | none found (`interchange\|loop fusion`: 1 files hit, are the word interchangeably) |
 | lean-native | **behind a flag** `LeanNative/Dataflow/StreamFuse.lean:10` `--enable-dataflow`; matching of plain programs not measured. LLVM after us: no in most cases: array reads with panic branches and boxed counters |
 
 ### L11 Loop unswitching
 
+*F1 and F2: same finding; F2 adds the levels.*
+
 | | |
 |---|---|
-| FTLC | `unswitch.cpp:304` |
-| LLVM | `Transforms/Scalar/SimpleLoopUnswitch.cpp:3394` |
-| GCC | `tree-ssa-loop-unswitch.cc:976` |
+| FTLC | `unswitch.cpp:304`; more places: `unswitch.cpp:13` |
+| LLVM | `Transforms/Scalar/SimpleLoopUnswitch.cpp:3394`; more places: `Passes/PassBuilderPipelines.cpp:433,608,617,1320` |
+| GCC | `tree-ssa-loop-unswitch.cc:976`; more places: `passes.def:298`, `opts.cc:713` |
 | Cranelift | none found (`unswitch`) |
 | Go | none found (`unswitch`) |
-| lean-native | **none** (`unswitch`). LLVM after us: yes: it split the loop on `d == 0` by itself [run R25] |
+| lean-native | **none** (`unswitch`). LLVM after us: yes: it split the loop on `d == 0` by itself [run R25]; for values that are not trivial only at -O3 |
 
 ### L12 Splitting a loop at an index, removing range checks inside
 
 | | |
 |---|---|
 | FTLC | part: `ranges.cpp:281` folds only, no split |
-| LLVM | `Transforms/Scalar/InductiveRangeCheckElimination.cpp:954` |
-| GCC | `tree-ssa-loop-split.cc:566` |
-| Cranelift | none found (`range.?check\|bounds.?check.*elim`: 5 files hit, re one compare rule and label distances) |
+| LLVM | `Transforms/Scalar/InductiveRangeCheckElimination.cpp:954` not in the default pipeline: `lib/Passes` names it only in the registry |
+| GCC | `tree-ssa-loop-split.cc:566` from -O3 on, `opts.cc:710` |
+| Cranelift | none found (`range.?check\|bounds.?check.*elim`: 5 files hit, are one compare rule and label distances) |
 | Go | `ssacompile/loopbce.go:122` |
 | lean-native | **branch only** `refs/pr/414:LeanNative/Transform/SafeLoops.lean:18`. LLVM after us: no while the counter is a tagged `Nat` [run R25] |
 
@@ -397,14 +424,16 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 
 ### L14 Word counter in place of a wider or checked counter
 
+*F1 and F2: F1 kept for lean-native: F2 has "none", but `NatCountdownSpec` does it for one shape.*
+
 | | |
 |---|---|
-| FTLC | `widen.cpp:463` 32 to 64 bits |
-| LLVM | `Transforms/Utils/SimplifyIndVar.cpp:1092` |
-| GCC | `tree-ssa-loop-ivopts.cc:3348` |
+| FTLC | `widen.cpp:463` 32 to 64 bits; more places: `widen.cpp:269,461,631,639` |
+| LLVM | `Transforms/Utils/SimplifyIndVar.cpp:1092`; more places: `Passes/PassBuilderPipelines.cpp:438,613` |
+| GCC | `tree-ssa-loop-ivopts.cc:3348`; more places: `passes.def:339` |
 | Cranelift | none found (`induction`) |
 | Go | none found (`widen.*induction\|induction.*widen`) |
-| lean-native | **default** `LeanNative/Transform/NatCountdownSpec.lean:57` one shape: `Nat` counting down, one `UInt64`, predecessor converted. LLVM after us: no: the big-number path joins the counter again each turn [run R25, R30] |
+| lean-native | **default** `LeanNative/Transform/NatCountdownSpec.lean:57` one shape: `Nat` counting down, one `UInt64`, predecessor converted; more places: `LeanNative/Backend/ExtAttrs.lean:88`. LLVM after us: no: the big-number path joins the counter again each turn [run R25, R30] |
 
 ### L15 Prefetching
 
@@ -414,30 +443,34 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | LLVM | `Transforms/Scalar/LoopDataPrefetch.cpp:195` |
 | GCC | `tree-ssa-loop-prefetch.cc:1898` |
 | Cranelift | none found (`prefetch`) |
-| Go | none found (`prefetch`: 14 files hit, re the intrinsic) |
+| Go | none found (`prefetch`: 14 files hit, are the intrinsic) |
 | lean-native | **none** (`prefetch`). LLVM after us: no on x86-64 by default |
 
 ### L16 Loop vectorisation
 
+*F1 and F2: lean-native cell corrected in both: F1 had named a helper, F2 had put `LowerSimd` behind `--enable-dataflow`, but no driver file calls it.*
+
 | | |
 |---|---|
-| FTLC | `vectorize.cpp:5034` |
-| LLVM | `Transforms/Vectorize/LoopVectorize.cpp:7385` |
-| GCC | `tree-vect-loop.cc:1612` |
-| Cranelift | none found (`vectori[sz]`: 2 files hit, re NaN handling and a comment) |
-| Go | none found (`auto.?vectori[sz]`) |
-| lean-native | **not wired** `LeanNative/Backend/SimdChoose.lean:17` used by no pass. LLVM after us: only for word loops without calls: summing 20 MB takes 13.5 ms by `for i in [0:n]`, 2.0 ms by a word loop [run R31] |
+| FTLC | `vectorize.cpp:5034`; more places: `vectorize.cpp:124,254,464,904` |
+| LLVM | `Transforms/Vectorize/LoopVectorize.cpp:7385`; more places: `Passes/PassBuilderPipelines.cpp:1255` |
+| GCC | `tree-vect-loop.cc:1612`; more places: `tree-vect-loop-manip.cc:4468,4508`, `passes.def:324`, `opts.cc:692` |
+| Cranelift | none found (`vectori[sz]`: 2 files hit, are NaN handling and a comment) |
+| Go | none found (`auto.?vectori[sz]`); more places: `ssacompile/simdenlarge.go:38` |
+| lean-native | **not wired** `LeanNative/Dataflow/LowerSimd.lean:52` one square-and-add kernel, called by tests only. LLVM after us: only for word loops without calls: summing 20 MB takes 13.5 ms by `for i in [0:n]`, 2.0 ms by a word loop [run R31]; none of the loops of 24 programs [run F2] |
 
 ### L17 Straight-line (SLP) vectorisation
 
+*F1 and F2: same finding; F2 adds cost test and pipeline.*
+
 | | |
 |---|---|
-| FTLC | `slp.cpp:1108` |
-| LLVM | `Transforms/Vectorize/SLPVectorizer.cpp:32678` |
-| GCC | `tree-vect-slp.cc:11146` |
-| Cranelift | none found (`vectori[sz]`: 2 files hit, re NaN handling and a comment) |
+| FTLC | `slp.cpp:1108`; more places: `slp.cpp:769,886,915` |
+| LLVM | `Transforms/Vectorize/SLPVectorizer.cpp:32678`; more places: `Passes/PassBuilderPipelines.cpp:1356` |
+| GCC | `tree-vect-slp.cc:11146`; more places: `passes.def:335,347`, `opts.cc:693` |
+| Cranelift | none found (`vectori[sz]`: 2 files hit, are NaN handling and a comment) |
 | Go | none found (`\bslp\b`) |
-| lean-native | **none** (`SLP\|superword`). LLVM after us: yes for unboxed bytes and floats |
+| lean-native | **none** (`SLP\|superword`). LLVM after us: yes for unboxed words, bytes and floats without calls; 1 group in 24 programs [run F2] |
 
 ### L18 Loops split over threads
 
@@ -449,6 +482,19 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | Cranelift | none found (`paralleli[sz]e`) |
 | Go | none found (`paralleli[sz]e`) |
 | lean-native | **behind a flag** `LeanNative/Driver/Par.lean:16` `--dataflow-workers=W` with `--enable-dataflow`. LLVM after us: no |
+
+### L19 Unroll and jam
+
+*F2: taken from F2; it was a part of L10.*
+
+| | |
+|---|---|
+| FTLC | `unroll_jam.cpp:363` factor 2 |
+| LLVM | `Transforms/Scalar/LoopUnrollAndJamPass.cpp:425` off by default; more places: `Passes/PassBuilderPipelines.cpp:1273,1373`, `Passes/PassesOptions.td:81` |
+| GCC | `gimple-loop-jam.cc:504` from -O3 on; more places: `passes.def:302`, `opts.cc:707` |
+| Cranelift | none found (`unroll`: 5 files hit, are stack probes and an elaboration stack) |
+| Go | none found (`unroll.*jam\|\bjam\b`) |
+| lean-native | **none** (`unroll.*jam\|\bjam\b`). LLVM after us: no, the pass is off |
 
 ### M1 Locals to registers (mem2reg), aggregates to scalars
 
@@ -514,17 +560,19 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | GCC | `tree-ssa-structalias.cc:1292` |
 | Cranelift | `codegen/src/alias_analysis.rs:97` |
 | Go | `ssa/rewrite.go:353` |
-| lean-native | **none** (`noalias\|aliasAnalysis`: 3 files hit, re the syntax, its printer and parser; the lowering never writes it). LLVM after us: from the shims only; no `noalias`, no fact on unique objects reaches LLVM |
+| lean-native | **none** (`noalias\|aliasAnalysis`: 3 files hit, are the syntax, its printer and parser; the lowering never writes it). LLVM after us: from the shims only; no `noalias`, no fact on unique objects reaches LLVM |
 
 ### M7 Escape analysis, stack in place of heap
 
+*F1 and F2: F2 kept for FTLC (F1 had the capture facts only).*
+
 | | |
 |---|---|
-| FTLC | `alias.cpp:379` capture only |
-| LLVM | `Transforms/InstCombine/InstructionCombining.cpp:3933` deletes unused allocations |
-| GCC | `tree-ssa-dce.cc:869` deletes unused allocation pairs |
-| Cranelift | none found (`escape`: 1 files hit, re text escapes) |
-| Go | `escape/escape.go:144` |
+| FTLC | `vector_buffers.cpp:24` buffers of `std::vector` with constant size, 64 bytes together; more places: `vector_buffers.cpp:20,142`, `alias.cpp:379` |
+| LLVM | `Transforms/InstCombine/InstructionCombining.cpp:3933` deletes unused allocations; heap to stack exists but is off by default; more places: `Transforms/IPO/AttributorAttributes.cpp:6154`, `Passes/PassesOptions.td:21`, `Passes/PassBuilderPipelines.cpp:899,1094` |
+| GCC | `tree-ssa-dce.cc:869` deletes unused allocation pairs; more places: `tree-ssa-dce.cc:301,829` |
+| Cranelift | none found (`escape`: 1 files hit, are text escapes) |
+| Go | `escape/escape.go:144`; more places: `ir/cfg.go:8,19`, `base/debug.go:95` |
 | lean-native | **none** (`escapeAnalysis\|stackAlloc`). LLVM after us: no: `lean_alloc_small_object_core` and `lean_dec_ref_cold` are opaque to it |
 
 ### M8 Reference count pairs, reuse
@@ -534,8 +582,8 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | FTLC | none found (`refcount\|retain\|release_pair`) |
 | LLVM | `Transforms/ObjCARC/ObjCARCOpts.cpp:561` Objective-C counts only |
 | GCC | none found (`reference.?count.*(pair\|elim)`) |
-| Cranelift | none found (`ref(erence)?.?count`: 1 files hit, ount uses inside the compiler) |
-| Go | none found (`ref(erence)?.?count`: 1 files hit, ount uses inside the compiler) |
+| Cranelift | none found (`ref(erence)?.?count`: 1 files hit, count uses inside the compiler) |
+| Go | none found (`ref(erence)?.?count`: 1 files hit, count uses inside the compiler) |
 | lean-native | **default** `LeanNative/Transform/PerceusReuse.lean:27`. LLVM after us: no: after inlining it sees loads, tests and stores of the count and keeps them |
 
 ### M9 Boxing of scalars
@@ -578,7 +626,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | FTLC | `constants.cpp:1646` |
 | LLVM | `Transforms/IPO/FunctionSpecialization.cpp:611` |
 | GCC | `ipa-cp.cc:6706` |
-| Cranelift | none found (`speciali[sz]e.*function`: 1 files hit, re a calling convention for stack probes) |
+| Cranelift | none found (`speciali[sz]e.*function`: 1 files hit, are a calling convention for stack probes) |
 | Go | none found (`function speciali[sz]ation`) |
 | lean-native | **none** (`specializeConst\|constArgSpec`). LLVM after us: yes for words; stock Lean specialises on type classes and closures before us |
 
@@ -612,7 +660,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | LLVM | `Transforms/IPO/MergeFunctions.cpp:442` off by default (`Passes/PassesOptions.td:60`) |
 | GCC | `ipa-icf.cc:529` |
 | Cranelift | none found (`identical.*function`) |
-| Go | none found (`identical.*function\|merge.*functions`: 2 files hit, re about type equality and linker symbols) |
+| Go | none found (`identical.*function\|merge.*functions`: 2 files hit, are about type equality and linker symbols) |
 | lean-native | **none** (`sameBody\|mergeFunctions`). LLVM after us: off by default |
 
 ### I7 Function facts (reads only, no capture, no throw)
@@ -624,7 +672,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | GCC | `ipa-modref.cc:3235` |
 | Cranelift | part: `codegen/src/inst_predicates.rs:58` per instruction |
 | Go | part: `ssacompile/writebarrier.go:76` for barriers |
-| lean-native | **none** (`memory\(read\|nocapture\|captures\(\|readonly`: 3 files hit, re the syntax, its printer and parser; the lowering never writes it). LLVM after us: yes for bodies it sees; nothing for the big-number and allocation calls [run R25] |
+| lean-native | **none** (`memory\(read\|nocapture\|captures\(\|readonly`: 3 files hit, are the syntax, its printer and parser; the lowering never writes it). LLVM after us: yes for bodies it sees; nothing for the big-number and allocation calls [run R25] |
 
 ### I8 Devirtualisation, known closures
 
@@ -666,7 +714,7 @@ our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all oth
 | FTLC | part: `facts.h:12` facts and decisions as JSON, see out/1 |
 | LLVM | `Transforms/Vectorize/LoopVectorize.cpp:2447` |
 | GCC | `tree-vect-loop.cc:215` |
-| Cranelift | none found (`missed.?optimi[sz]ation`: 1 files hit, re one comment) |
+| Cranelift | none found (`missed.?optimi[sz]ation`: 1 files hit, are one comment) |
 | Go | part: `logopt/log_opts.go:336` JSON log |
 | lean-native | **none** (`missedReason\|refusalReason`). LLVM after us: `-Rpass-missed` would report on our text; not used |
 

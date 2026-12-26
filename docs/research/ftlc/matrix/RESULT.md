@@ -1,8 +1,8 @@
 # F1, delivery 3: coverage matrix and proposals
-FTLC 2233c557, lean-native cabc1177. Read `PROPOSALS.md` (13 records), then `MATRIX.md` (61 families, 6 compilers; data in `matrix.json`).
+FTLC 2233c557, lean-native cabc1177. Read `PROPOSALS.md` (18 records), then `MATRIX.md` (63 families, 6 compilers; data in `matrix.json`).
 
 ## What it says
-1. **Make values into words first; LLVM then does the rest.** 37 of 61 families have no counterpart in lean-native, but for most
+1. **Make values into words first; LLVM then does the rest.** 39 of 63 families have no counterpart in lean-native, but for most
    of them LLVM works on our text once the values are words. Counters on `Nat`, tuples, counts and boxes hide them.
 2. **P1, one word-counter theorem for all `Nat` loops, comes first.** Summing 20 MB: 13 ms as `for i in [0:n]`, 2 ms as a word
    loop. The shape is in 23 functions of 13 of 16 ordinary programs. The core theorem with its guard is proved in `runs/E.lean`.
@@ -16,6 +16,8 @@ FTLC 2233c557, lean-native cabc1177. Read `PROPOSALS.md` (13 records), then `MAT
    format for facts, not as a pass of its own.
 7. On my programs lean-native and stock Lean are about equally fast. The clear exception is one loop shape that
    `nat-countdown-spec` knows (8 ms against below 1 µs).
+8. **From the second review:** P14 (loop split), P15 (refusal report) and P16 to P18 (our own build). Its measurements remove the
+   reason for P10 (skipping passes saves at most 0.1 %) and rule out a function cache and the joining of identical functions.
 
 P9 to P13 are the full records that F3, F4 and F5 still had to get. The questions of DECISION-ftlc are answered at the end.
 
@@ -24,10 +26,11 @@ P9 to P13 are the full records that F3, F4 and F5 still had to get. The question
 (C, clang-18); R28 table; R29 list recursion; R30 closed forms on `Nat`; R31 `Nat` range against word loop; R32 tuples, and three-way
 against four-way order test; R33 FTLC keeps an unused argument and resolves a known function pointer; R34 proofs and their timings,
 with a planted fault that the proof refuses; R35 count of places in 16 programs (`runs/census.py`).
-`check_matrix.py` found the pattern of every found cell and reran every "none found" search: 366 cells, 0 failures.
+`check_matrix.py` found the pattern of every found cell and reran every "none found" search: 378 cells, 0 failures. It also checks
+124 places of the second review (file, line, word within 3 lines). With all their lines moved by 40, 122 of the 124 are refused.
 
 ## Limits
-- **F2's rows have not come.** The loop and vector rows are from my own search. To merge them, add them to `rows.py` and rerun.
+- F2's 12 families are merged at the same pins; each such row says what was kept. F2's timings and [run F2] marks were not repeated.
 - "None found" means this search in these folders. LLVM, GCC, Go and Wasmtime were fetched in part (folders in `MATRIX.md`).
   A found line shows that code exists, not that it fires. One cell (I8, FTLC) rests on a run, its line was not located.
 - Timings are best of 11 on my own small programs, not the project's protocol. Some at 10 to 40 ns are at the clock's resolution.
@@ -39,7 +42,7 @@ with a planted fault that the proof refuses; R35 count of places in 16 programs 
 ## Requests about other workers' files
 - F5: P12, then P2 (a), both in `Transform/UnboxScalarTuple.lean`. Please check against #420, which does loop variables.
 - F4: P1 would give `i < n` for counting loops without a separate analysis; settle the order with the coordinator.
-- F3: P9, P10, P13. Coordinator: please send F2's `rows.json`; decide who builds P1.
+- F3: P9, P13, P15; P10 no longer for speed. Owner of `Driver`: P16 to P18. Coordinator: decide who builds P1.
 
 ## Taken from FTLC
 Nothing. No text and no code was copied; ideas are named with file and line. Test programs and proofs are my own.

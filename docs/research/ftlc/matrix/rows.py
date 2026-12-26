@@ -11,7 +11,9 @@ fetched in part: LLVM `llvm/lib/{Transforms,Analysis,CodeGen,Passes,Target/X86}`
 
 lean-native cells: **default** = runs in a normal `build-exe`; **behind a flag**; **not wired** = in the tree, no normal
 build calls it; **branch only** = file on a pull request ref; **none**. "LLVM after us" says whether LLVM does the work on
-our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`; all other statements are read from the code.
+our lowered text, or what hides it. Marks [run Rn] refer to `RESULT.md`, [run F2] to `../loops/RESULT.md`; all other
+statements are read from the code. Rows marked *F1 and F2* or *F2* contain the second review; "more places" are its
+references, each checked: the file and the line exist and the expected word stands within 3 lines.
 '''
 LT=['Transforms','Analysis']; LA=['Transforms','Analysis','CodeGen']; G=['.']; CL=['codegen/src']; GO=['ssa','ssacompile']; GA=['.']; F=['.']; T=['LeanNative/Transform','LeanNative/Backend','LeanNative/Driver']; TA=T+['LeanNative/Analysis','LeanNative/Dataflow']
 def y(f,p,n=''): return ('yes',f,p,n)
@@ -34,7 +36,7 @@ R('V3','Partial redundancy elimination',
  no('partial.?redundan|\\bpre_insert\\b',F),y('Transforms/Scalar/GVN.cpp',r'performScalarPRE'),y('tree-ssa-pre.cc',r'^do_pre|pass_pre::execute'),no('partial.?redundan',CL),no('partial.?redundan',GO),
  no('partial.?redundan|PartialRedund',TA),'yes for words')
 R('V4','Reassociation of sums and products',
- y('reassoc.cpp',r'^bool reassociate_loop_chains'),y('Transforms/Scalar/Reassociate.cpp',r'ReassociatePass::run'),y('tree-ssa-reassoc.cc',r'^reassociate_bb|reassociate_bb \('),pt('codegen/src/opts/arithmetic.isle',r'iadd ty \(iadd|reassociate|Reassoc','rules for constants'),pt('ssa/_gen/generic.rules',r'[Rr]eassociat','rules for constants'),
+ y('reassoc.cpp',r'^bool reassociate_loop_chains'),y('Transforms/Scalar/Reassociate.cpp',r'ReassociatePass::run'),y('tree-ssa-reassoc.cc',r'^reassociate_bb|reassociate_bb \('),pt('codegen/src/opts/cprop.isle',r'Canonicalize via associativity','rules for constants'),pt('ssa/_gen/generic.rules',r'[Rr]eassociat','rules for constants'),
  d('Transform/WordPeephole.lean',r'c1|addConst|assoc','`(x+c1)+c2` and masks only'),'yes for words')
 R('V5','Known bits and demanded bits',
  y('simplify.cpp',r'known_zero_bits'),y('Transforms/InstCombine/InstCombineSimplifyDemanded.cpp',r'SimplifyDemandedUseBits'),y('tree-ssa-ccp.cc',r'^bit_value_binop'),no('known_?bits|demanded',CL,'hits use the word for wanted flags'),y('ssa/known_bits.go',r'^func'),
@@ -66,6 +68,9 @@ R('V13','Magic tables and small functions as tables',
 R('V14','Floating point rules under exactness',
  y('narrow.cpp',r'exact_in_double'),y('Transforms/InstCombine/InstCombineAddSub.cpp',r'visitFAdd'),y('match.pd',r'&& ?!HONOR_SNANS'),pt('codegen/src/opts/arithmetic.isle',r'^\(rule \(simplify \(fneg','few rules; constants in `opts/cprop.isle`'),pt('ssa/_gen/generic.rules',r'Add64F','constants'),
  no('floatFold|f64\\.add.*rewrite',['LeanNative/Transform']),'yes, without fast-math')
+R('V15','Floating point arithmetic in the narrower type',
+ y('narrow.cpp',r'^bool narrow_floats'),y('Transforms/InstCombine/InstCombineCasts.cpp',r'InstCombinerImpl::visitFPTrunc'),y('match.pd',r'^/\* Convert \(outertype\)\(\(innertype0\)a\+\(innertype1\)b\)'),no('fdemote|fpromote',['codegen/src/opts']),pt('ssa/_gen/generic.rules',r'^\(Cvt64Fto32F sqrt0','square root only'),
+ no('fptrunc|narrowFloat',T),'yes, but through `stock.c`: our ingestion refuses floats; small C loop vectorised by all three C compilers [run F2]')
 
 # --- control
 R('C1','Jump threading: a test decided on an edge',
@@ -96,13 +101,13 @@ R('C8','Never-returning calls',
 # --- loops
 R('L1','Tail recursion to a loop',
  y('tailrec.cpp',r'eliminate_tail_recursion'),y('Transforms/Scalar/TailRecursionElimination.cpp',r'TailRecursionEliminator::eliminateCall'),y('tree-tailcall.cc',r'^tree_optimize_tail_calls_1'),pt('codegen/src/isa/x64/lower.isle',r'return_call','explicit tail calls'),no('tail.?call|tail.?recurs',GO,'hits are wrappers that jump to a method'),
- no('musttail|tail call',['LeanNative/Backend']),'yes for a self call in tail position (all loops of R25 became loops)')
+ no('musttail|tail call',['LeanNative/Backend']),'yes for a self call in tail position (all loops of R25 became loops; 78 recursions in 24 programs [run F2])')
 R('L2','Recursion made iterative with an accumulator (x + f rest)',
  y('tailrec.cpp',r'accum|Add','`+` only [run R12, out/2]'),y('Transforms/Scalar/TailRecursionElimination.cpp',r'AccumulatorRecursionInstr'),y('tree-tailcall.cc',r'm_acc|a_acc'),no('accumulator.*recurs|recurs.*accumulator',CL),no('accumulator.*recurs|recurs.*accumulator',GO),
  no('accumulatorIntro|monoidAccum',TA),'no: the element is loaded after the call, or a release follows it [run R29]')
 R('L3','Loop invariant code motion',
  y('licm.cpp',r'hoist_loop_invariants'),y('Transforms/Scalar/LICM.cpp',r'hoistRegion'),y('tree-ssa-loop-im.cc',r'^loop_invariant_motion_in_fun|^tree_ssa_lim'),y('codegen/src/egraph/elaborate.rs',r'LICM|licm|hoist'),y('ssacompile/licm.go',r'^func licm'),
- no('loopInvariant|hoistInv',['LeanNative/Transform']),'yes for words; a load is not moved past an opaque runtime call')
+ no('loopInvariant|hoistInv',['LeanNative/Transform']),'yes for words; a load is not moved past an opaque runtime call: 391 hoists, 631 loads that stayed [run F2]')
 R('L4','Counting loops in closed form',
  y('constants.cpp',r'fold_counting_loops'),y('Transforms/Scalar/IndVarSimplify.cpp',r'rewriteLoopExitValues'),y('tree-scalar-evolution.cc',r'^final_value_replacement_loop'),no('scalar.?evolution|trip.?count',CL),no('scalar.?evolution|closed.?form',GO,'hits are one test that says "unclosed forms"'),
  u('Dataflow/Recurrence.lean',r'^(theorem|def|structure)','theory of linear recurrences only'),'only if the counter is a word: `acc + k` 20 ns, `acc + 3` 5.9 ms for 20 million turns [run R30]')
@@ -120,15 +125,15 @@ R('L8','CRC loops to a table or instruction',
  ('branch', 'refs/pr/386:LeanNative/Rewrite/CrcFold.lean', '^(theorem|def|structure|namespace)', 'with `Rewrite/Crc.lean`'),'word loops only')
 R('L9','Unrolling',
  y('unroll.cpp',r'^int unroll_loops'),y('Transforms/Scalar/LoopUnrollPass.cpp',r'tryToUnrollLoop'),y('tree-ssa-loop-ivcanon.cc',r'^try_unroll_loop_completely'),no('unroll',CL,'hits are stack probes and an elaboration stack'),no('unroll',GO,'hits are comments (loops already unrolled in the source)'),
- no('unrollLoop',['LeanNative/Transform']),'yes for word loops')
-R('L10','Unroll and jam, interchange, fusion, distribution',
- y('unroll_jam.cpp',r'^bool unroll_and_jam','jam only'),y('Transforms/Scalar/LoopInterchange.cpp',r'LoopInterchangePass::run','interchange and fusion run only if the tuning options ask (`Passes/PassBuilderPipelines.cpp:1535,1543`); the default value was not in the fetched files; unroll and jam is off (`PassesOptions.td:81`)'),y('gimple-loop-interchange.cc',r'pass_linterchange'),no('unroll|interchange',CL,'hits are stack probes and an elaboration stack'),no('interchange|loop fusion',GO,'hits are the word interchangeably'),
+ no('unrollLoop',['LeanNative/Transform']),'yes for word loops; we switch it off for the `Nat` countdown loop')
+R('L10','Interchange, fusion, distribution',
+ no('interchange_?loop|loop_?interchange|fuse_?loops|loop_?fusion|loop_?distribut',F,'it only joins nests with constant counts, `vectorize.cpp:3058`'),y('Transforms/Scalar/LoopInterchange.cpp',r'LoopInterchangePass::run','interchange and fusion run only if the tuning options ask (`Passes/PassBuilderPipelines.cpp:1535,1543`); the default value was not in the fetched files'),y('gimple-loop-interchange.cc',r'pass_linterchange'),no('interchange|loop.?fusion',CL),no('interchange|loop fusion',GO,'hits are the word interchangeably'),
  fl('Dataflow/StreamFuse.lean',r'^(def|theorem)','`--enable-dataflow`; matching of plain programs not measured'),'no in most cases: array reads with panic branches and boxed counters')
 R('L11','Loop unswitching',
  y('unswitch.cpp',r'^bool unswitch_loops'),y('Transforms/Scalar/SimpleLoopUnswitch.cpp',r'unswitchLoop'),y('tree-ssa-loop-unswitch.cc',r'^tree_unswitch_single_loop'),no('unswitch',CL),no('unswitch',GO),
- no('unswitch',['LeanNative/Transform']),'yes: it split the loop on `d == 0` by itself [run R25]')
+ no('unswitch',['LeanNative/Transform']),'yes: it split the loop on `d == 0` by itself [run R25]; for values that are not trivial only at -O3')
 R('L12','Splitting a loop at an index, removing range checks inside',
- pt('ranges.cpp',r'^bool fold_loop_bound_compares','folds only, no split'),y('Transforms/Scalar/InductiveRangeCheckElimination.cpp',r'InductiveRangeCheckElimination::run'),y('tree-ssa-loop-split.cc',r'^split_loop'),no('range.?check|bounds.?check.*elim',CL,'hits are one compare rule and label distances'),y('ssacompile/loopbce.go',r'^func findIndVar'),
+ pt('ranges.cpp',r'^bool fold_loop_bound_compares','folds only, no split'),y('Transforms/Scalar/InductiveRangeCheckElimination.cpp',r'InductiveRangeCheckElimination::run','not in the default pipeline: `lib/Passes` names it only in the registry'),y('tree-ssa-loop-split.cc',r'^split_loop','from -O3 on, `opts.cc:710`'),no('range.?check|bounds.?check.*elim',CL,'hits are one compare rule and label distances'),y('ssacompile/loopbce.go',r'^func findIndVar'),
  ('branch', 'refs/pr/414:LeanNative/Transform/SafeLoops.lean', '^(theorem|def|structure|namespace)', ''),'no while the counter is a tagged `Nat` [run R25]')
 R('L13','Strength reduction of index products',
  y('unroll.cpp',r'^bool reduce_counter_products'),y('Transforms/Scalar/LoopStrengthReduce.cpp',r'ReduceLoopStrength'),y('tree-ssa-loop-ivopts.cc',r'^tree_ssa_iv_optimize'),no('strength.?reduc.*loop|induction',CL),no('strength.?reduc.*loop',GO),
@@ -141,13 +146,16 @@ R('L15','Prefetching',
  no('prefetch',['LeanNative/Transform','LeanNative/Backend']),'no on x86-64 by default')
 R('L16','Loop vectorisation',
  y('vectorize.cpp',r'^bool vectorize_loops'),y('Transforms/Vectorize/LoopVectorize.cpp',r'processLoop'),y('tree-vect-loop.cc',r'^vect_analyze_loop'),no('vectori[sz]',CL,'hits are NaN handling and a comment'),no('auto.?vectori[sz]',GO),
- u('Backend/SimdChoose.lean',r'^def ','used by no pass'),'only for word loops without calls: summing 20 MB takes 13.5 ms by `for i in [0:n]`, 2.0 ms by a word loop [run R31]')
+ u('Dataflow/LowerSimd.lean',r'^def lowerSimd','one square-and-add kernel, called by tests only'),'only for word loops without calls: summing 20 MB takes 13.5 ms by `for i in [0:n]`, 2.0 ms by a word loop [run R31]; none of the loops of 24 programs [run F2]')
 R('L17','Straight-line (SLP) vectorisation',
  y('slp.cpp',r'^bool slp_vectorize\('),y('Transforms/Vectorize/SLPVectorizer.cpp',r'SLPVectorizerPass::runImpl'),y('tree-vect-slp.cc',r'^vect_slp_bbs|^vect_slp_function'),no('vectori[sz]',CL,'hits are NaN handling and a comment'),no('\\bslp\\b',GO),
- no('SLP|superword',['LeanNative/Transform','LeanNative/Backend']),'yes for unboxed bytes and floats')
+ no('SLP|superword',['LeanNative/Transform','LeanNative/Backend']),'yes for unboxed words, bytes and floats without calls; 1 group in 24 programs [run F2]')
 R('L18','Loops split over threads',
  no('parallel(ize|ise)|openmp',F),no('parallelize|parloop',['Transforms/Scalar','Transforms/Vectorize'],''),y('tree-parloops.cc',r'^parallelize_loops'),no('paralleli[sz]e',CL),no('paralleli[sz]e',GO),
  fl('Driver/Par.lean',r'flagName :=','`--dataflow-workers=W` with `--enable-dataflow`'),'no')
+R('L19','Unroll and jam',
+ y('unroll_jam.cpp',r'^bool unroll_and_jam','factor 2'),y('Transforms/Scalar/LoopUnrollAndJamPass.cpp',r'LoopUnrollAndJamPass::run','off by default'),y('gimple-loop-jam.cc',r'^tree_loop_unroll_and_jam','from -O3 on'),no('unroll',CL,'hits are stack probes and an elaboration stack'),no('unroll.*jam|\\bjam\\b',GO),
+ no('unroll.*jam|\\bjam\\b',T),'no, the pass is off')
 
 # --- memory
 R('M1','Locals to registers (mem2reg), aggregates to scalars',
@@ -169,7 +177,7 @@ R('M6','Alias analysis',
  y('alias.cpp',r'compute_roots'),y('Analysis/BasicAliasAnalysis.cpp',r'BasicAAResult::alias'),y('tree-ssa-structalias.cc',r'compute_points_to_sets|compute_may_aliases'),y('codegen/src/alias_analysis.rs',r'LastStores'),y('ssa/rewrite.go',r'^func Disjoint'),
  no('noalias|aliasAnalysis',['LeanNative/Backend','LeanNative/Transform'],'hits are the syntax, its printer and parser; the lowering never writes it'),'from the shims only; no `noalias`, no fact on unique objects reaches LLVM')
 R('M7','Escape analysis, stack in place of heap',
- y('alias.cpp',r'compute_no_capture','capture only'),y('Transforms/InstCombine/InstructionCombining.cpp',r'visitAllocSite','deletes unused allocations'),y('tree-ssa-dce.cc',r'^valid_new_delete_pair_p','deletes unused allocation pairs'),no('escape',CL,'hits are text escapes'),y('escape/escape.go',r'^func Batch'),
+ y('vector_buffers.cpp',r'^bool promote_vector_buffers','buffers of `std::vector` with constant size, 64 bytes together'),y('Transforms/InstCombine/InstructionCombining.cpp',r'visitAllocSite','deletes unused allocations; heap to stack exists but is off by default'),y('tree-ssa-dce.cc',r'^valid_new_delete_pair_p','deletes unused allocation pairs'),no('escape',CL,'hits are text escapes'),y('escape/escape.go',r'^func Batch'),
  no('escapeAnalysis|stackAlloc',TA),'no: `lean_alloc_small_object_core` and `lean_dec_ref_cold` are opaque to it')
 R('M8','Reference count pairs, reuse',
  no('refcount|retain|release_pair',F),y('Transforms/ObjCARC/ObjCARCOpts.cpp',r'PerformCodePlacement','Objective-C counts only'),no('reference.?count.*(pair|elim)',G),no('ref(erence)?.?count',CL,'hits count uses inside the compiler'),no('ref(erence)?.?count',GO,'hits count uses inside the compiler'),
@@ -217,3 +225,45 @@ R('Q2','Record of missed optimisations with a reason',
 R('Q3','Equality graph with cost',
  no('\\be-?graphs?\\b|equality.saturation',F),no('\\be-?graphs?\\b|equality.saturation',LT),no('\\be-?graphs?\\b|equality.saturation',G),y('codegen/src/egraph/cost.rs',r'struct Cost'),no('\\be-?graphs?\\b|equality.saturation',GO),
  u('Transform/DagEmbed.lean',r'^def |^structure ','CongruenceDag/DagLand run by `lean-native optimize` only'),'no')
+
+# --- second review (F2, `../loops/rows.json`, same pins): 12 families merged into the rows above.
+# Refs: 'column file:line word'. Each is checked: the file and the line exist, the word stands within 3 lines.
+def F2(i,fam,by,decision,refs):
+    r=next(r for r in ROWS if r['id']==i)
+    r['by']=by; r['merge']=dict(family=fam,decision=decision)
+    r['refs']=[(c,)+re.match(r'(\S+):(\d+) (.+)',x).groups() for c,x in refs]
+PB='Passes/PassBuilderPipelines.cpp:'; LN='LeanNative/'
+F2('L16','vectorize','F1 and F2','lean-native cell corrected in both: F1 had named a helper, F2 had put `LowerSimd` behind `--enable-dataflow`, but no driver file calls it',[
+ ('FTLC','vectorize.cpp:124 ranges_apart'),('FTLC','vectorize.cpp:254 tiny_trip'),('FTLC','vectorize.cpp:464 try_block'),('FTLC','vectorize.cpp:904 enter_guard'),('FTLC','vectorize.cpp:5034 vectorize_loops'),
+ ('LLVM',PB+'1255 LoopVectorizePass'),('GCC','tree-vect-loop-manip.cc:4468 vect_create_cond_for_alias_checks'),('GCC','tree-vect-loop-manip.cc:4508 vect_loop_versioning'),('GCC','passes.def:324 pass_vectorize'),('GCC','opts.cc:692 OPT_LEVELS_2_PLUS_SPEED_ONLY, OPT_ftree_loop_vectorize'),
+ ('Go','ssacompile/simdenlarge.go:38 simdEnlarge'),('lean-native',LN+'Dataflow/LowerSimd.lean:52 lowerSimd')])
+F2('L17','slp','F1 and F2','same finding; F2 adds cost test and pipeline',[
+ ('FTLC','slp.cpp:769 accumulators'),('FTLC','slp.cpp:886 gain > cost'),('FTLC','slp.cpp:915 sums'),('LLVM',PB+'1356 SLPVectorizerPass'),('GCC','passes.def:335 pass_slp_vectorize'),('GCC','passes.def:347 pass_slp_vectorize'),('GCC','opts.cc:693 OPT_LEVELS_2_PLUS_SPEED_ONLY, OPT_ftree_slp_vectorize')])
+F2('L9','unroll','F1 and F2','same finding; F2 adds that we switch LLVM off for one loop shape',[
+ ('FTLC','unroll.cpp:65 base_unroll_factor'),('FTLC','unroll.cpp:72 max_body'),('FTLC','unroll.cpp:267 try_counted'),('FTLC','unroll.cpp:468 max_trip'),('FTLC','unroll.cpp:1207 max_trip'),
+ ('LLVM',PB+'451 LoopFullUnrollPass'),('LLVM',PB+'1276 LoopUnrollPass'),('LLVM',PB+'1377 LoopUnrollPass'),('GCC','passes.def:227 pass_complete_unrolli'),('GCC','passes.def:329 pass_complete_unroll'),('GCC','passes.def:496 pass_rtl_unroll_loops'),
+ ('lean-native',LN+'Backend/LLVMLower.lean:250 applyLatchMarks'),('lean-native',LN+'Tests/CountdownNoUnrollTests.lean:5 unroll.disable')])
+F2('L19','unroll_jam','F2','taken from F2; it was a part of L10',[
+ ('FTLC','unroll_jam.cpp:363 unroll_and_jam'),('LLVM',PB+'1273 enable_unroll_and_jam'),('LLVM',PB+'1373 enable_unroll_and_jam'),('LLVM','Passes/PassesOptions.td:81 "enable-unroll-and-jam", "false"'),('GCC','passes.def:302 pass_loop_jam'),('GCC','opts.cc:707 OPT_LEVELS_3_PLUS, OPT_floop_unroll_and_jam')])
+F2('L11','unswitch','F1 and F2','same finding; F2 adds the levels',[
+ ('FTLC','unswitch.cpp:13 max_growth'),('LLVM',PB+'433 SimpleLoopUnswitchPass'),('LLVM',PB+'608 NonTrivial'),('LLVM',PB+'617 NonTrivial'),('LLVM',PB+'1320 NonTrivial'),('GCC','passes.def:298 pass_tree_unswitch'),('GCC','opts.cc:713 OPT_LEVELS_3_PLUS, OPT_funswitch_loops')])
+F2('L14','widen','F1 and F2','F1 kept for lean-native: F2 has "none", but `NatCountdownSpec` does it for one shape',[
+ ('FTLC','widen.cpp:269 nsw'),('FTLC','widen.cpp:461 widen_sign_extensions'),('FTLC','widen.cpp:463 widen_counted_extensions'),('FTLC','widen.cpp:631 retire_narrow_counters'),('FTLC','widen.cpp:639 nsw'),
+ ('LLVM',PB+'438 IndVarSimplifyPass'),('LLVM',PB+'613 IndVarSimplifyPass'),('GCC','passes.def:339 pass_iv_optimize'),('lean-native',LN+'Backend/ExtAttrs.lean:88 widenFn')])
+F2('V15','narrow','F2','taken from F2; V11 stays for integers, where F2 names `narrow_low_half_arith` only',[
+ ('FTLC','narrow.cpp:299 float_phi_webs'),('FTLC','narrow.cpp:372 narrow_floats'),('LLVM','Transforms/InstCombine/InstCombineCasts.cpp:2305 visitFPTrunc'),('LLVM',PB+'1499 Float2IntPass'),('GCC','match.pd:10863 double_value_p'),('GCC','match.pd:11138 newtype'),
+ ('Go','ssa/_gen/generic.rules:1388 Sqrt32'),('lean-native',LN+'IR/LCNFIngest.lean:131 Float/Float32')])
+F2('V4','reassoc','F1 and F2','F2 kept for Cranelift, a clearer place',[
+ ('FTLC','reassoc.cpp:13 max_leaves'),('FTLC','reassoc.cpp:15 assoc_vop'),('FTLC','reassoc.cpp:31 assoc_op'),('FTLC','reassoc.cpp:136 reassociate_loop_chains'),('LLVM',PB+'400 ReassociatePass'),('LLVM',PB+'571 ReassociatePass'),('GCC','passes.def:269 pass_reassoc'),('GCC','passes.def:359 pass_reassoc'),
+ ('Cranelift','codegen/src/opts/cprop.isle:187 associative'),('Cranelift','codegen/src/opts/cprop.isle:246 Reassociate across'),('Go','ssa/_gen/generic.rules:1252 Reassociate'),('Go','ssa/_gen/generic.rules:1255 Reassociate'),('lean-native',LN+'Transform/WordPeephole.lean:280 reassociation')])
+F2('C3','ifconvert','F1 and F2','same finding; F2 adds places',[
+ ('FTLC','ifconvert.cpp:21 hoistable'),('FTLC','ifconvert.cpp:113 RareChains'),('FTLC','ifconvert.cpp:299 if_convert'),('FTLC','ifconvert.cpp:599 branch_loaded_steps'),('FTLC','ifconvert.cpp:723 branch_recurrent_selects'),
+ ('LLVM','Transforms/Vectorize/VPlanPredicator.cpp:1 VPlan predicator'),('GCC','passes.def:101 pass_phiopt'),('GCC','passes.def:321 pass_if_conversion'),('GCC','passes.def:487 pass_rtl_ifcvt'),('Cranelift','codegen/src/opts/selects.isle:1 rewrites'),('Go','ssacompile/branchelim.go:27 branchelim'),('Go','ssacompile/phiopt.go:34 phiopt')])
+F2('M7','vector_buffers','F1 and F2','F2 kept for FTLC (F1 had the capture facts only)',[
+ ('FTLC','vector_buffers.cpp:20 vs_budget = 64'),('FTLC','vector_buffers.cpp:142 in_d'),('FTLC','alias.cpp:379 compute_no_capture'),('LLVM','Transforms/IPO/AttributorAttributes.cpp:6154 AAHeapToStackFunction'),('LLVM','Passes/PassesOptions.td:21 AttributorRunOption::NONE'),('LLVM',PB+'899 attributor_enable'),('LLVM',PB+'1094 attributor_enable'),
+ ('GCC','tree-ssa-dce.cc:301 OPERATOR_NEW'),('GCC','tree-ssa-dce.cc:829 OPERATOR_NEW'),('Go','ir/cfg.go:8 MaxStackVarSize'),('Go','ir/cfg.go:19 MaxImplicitStackVarSize'),('Go','base/debug.go:95 VariableMakeThreshold')])
+F2('L3','licm','F1 and F2','same finding; F2 adds places and counts',[
+ ('FTLC','licm.cpp:98 dereferenceable_at'),('FTLC','licm.cpp:200 may_write_memory'),('FTLC','licm.cpp:205 hoist_into_guard'),('FTLC','licm.cpp:338 hoist_loop_invariants')]+[('LLVM',PB+n+' LICMPass') for n in ('425','431','599','605','1318')]+[('GCC','passes.def:'+n+' pass_lim') for n in ('137','279','314','340')]+[
+ ('Cranelift','codegen/src/egraph/elaborate.rs:139 loop-invariant'),('Cranelift','codegen/src/egraph/elaborate.rs:258 enable_licm'),('Cranelift','codegen/src/egraph/elaborate.rs:695 elaborate_licm_hoist'),('Go','ssacompile/licm.go:42 licm')])
+F2('L1','tailrec','F1 and F2','F1 kept for Cranelift, which has explicit tail calls; the accumulator is row L2',[
+ ('FTLC','tailrec.cpp:134 eliminate_tail_recursion'),('FTLC','tailrec.cpp:214 Op::Add'),('FTLC','tailrec.cpp:225 Op::Add'),('LLVM','Transforms/Scalar/TailRecursionElimination.cpp:96 NumAccumAdded'),('LLVM',PB+'563 TailCallElimPass'),('GCC','tree-tailcall.cc:63 accumulators'),('GCC','passes.def:105 pass_tail_recursion'),('GCC','passes.def:250 pass_tail_recursion')])

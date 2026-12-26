@@ -2,8 +2,8 @@
 
 FTLC 2233c557 (paths below `src/ir`), lean-native cabc1177 (paths below `LeanNative`). **[run Rn]** = checked by a run, output
 in `runs/output.txt`; everything else is read in the source. The other compilers' places are in `MATRIX.md` under the row
-named in each record. Timings: AMD EPYC, best of 11, one core, my own small programs. They show what is possible at one
-place, not what a real program gains, and they do not follow the project's benchmark protocol.
+named in each record. **[F2]** = measured in the second review (`../loops`, `../measurements`), not repeated by me.
+Timings: AMD EPYC, best of 11, one core, my own small programs. They show what is possible at one place, not what a real program gains, and they do not follow the project's benchmark protocol.
 
 Terms. *Effort* is in changed lines, estimated from the size of existing passes (`NatCountdownSpec` 84 lines with 413
 lines of proof, `UnboxScalarTuple` 175, `InlineCases` 375). *Compile time* is my expectation, not measured, unless marked.
@@ -21,7 +21,8 @@ Each hypothesis is for the project's protocol (at least 11 pairs, gain at least 
 | P6 | Reciprocal before the loop | 2.1 times | 1 word division, 24 on `Nat` | medium |
 | P7 | Tell LLVM what the runtime calls touch | not measured | not counted | none, but trust grows |
 | P8 | Comparisons as sets | none measured | | low |
-| P9 to P12 | Records, gate, ranges, scalar fields, two-level test (F3, F4, F5) | | | |
+| P9 to P13 | Records, gate, ranges, scalar fields, two-level test (F3, F4, F5) | | | |
+| P14 to P18 | From the second review: loop split, refusal report, three savings in our own build | see the records | | none to low |
 
 The counts are places that have the shape, in the text before LLVM, without the 8 held-out workloads. For P1 and for
 results in P2, `main` and the loops specialised in it are left out, since they mostly run once (with them: 42 and 29).
@@ -46,6 +47,11 @@ results in P2, `main` and the loops specialised in it are left out, since they m
 - **Refuse.** Bound changed in the loop; counter stored in an object or passed on as `Nat`; step 0 or a step that can jump
   over the end; body that calls code with the `Nat` itself. **Planted faults:** guard `n <= 2^64`; body given `w` in
   place of `w - 1`; reference count of the bound not released on the fast path.
+- **What it cannot reach [F2].** `unsafe` declarations never enter LNIR (`IR/LCNFIngest.lean:702`), and F2 found that most
+  loops written with `while`, `foldl` or `for x in a` end there. An LNIR pass sees none of them; they need `feat/flat-loops`.
+- **Extension (F2, loops record 1).** The same guard can also test tags, sizes and exclusivity of arrays once. *Hypothesis:* at
+  least 50 % less time on four array loops at n = 1000 (hand-written C bound: 79 to 90 % less). *Refuted* by the same bench on
+  compiler output. Before any `-march=native`: `-ffp-contract=off`, or float results change [F2].
 - **Effort.** 250 to 400 lines of pass (replaces 84), 500 to 900 of proof. Risk low for the loop, medium for the counts.
 - **Hypothesis.** Loops with a simple body: at least 30 % less time (seen: byte sum 13 ms to 2.0 ms [run R31]; `acc + 3`
   6 ms to below clock resolution, `acc*3+1` 8 ms to 2.0 ms [run R34]). *Refuted if* the ordinary suite gains under 2 % in
@@ -204,8 +210,9 @@ results in P2, `main` and the loops specialised in it are left out, since they m
 - **Lean legality.** No C rule involved. **Proof.** Structural induction per pass; no assumption.
 - **Refuse, planted fault.** Leave out `rcDec x 0`, which `UnboxScalarTuple.lean:150` deletes: the proof must fail.
 - **Effort.** 15 to 40 lines per pass, 40 to 120 of proof. Low risk.
-- **Hypothesis.** At least 30 % of pass time saved on large modules. *Refuted if* less; then drop it, the passes are linear.
-- **Compile time.** This is its whole purpose.
+- **Corrected by F2's measurement.** I had proposed this to save compile time. All our LNIR passes together take 0.5 to 4.8 ms;
+  skipping those that change nothing saves at most 0.1 % of a build. **Do not build it for speed.**
+- **What is left (hypothesis).** The theorem gives "not eligible" in P9 a meaning. *Refuted if* P9's sums add up without it.
 
 ## P11. Ranges, first `i < n` (F4)
 - **Source.** `ranges.cpp:100`, `:281`; does not decide `i < n` (out/1, R6). Go `prove.go` does. Matrix V6, L12.
@@ -243,6 +250,56 @@ results in P2, `main` and the loops specialised in it are left out, since they m
 
 ---
 
+# Records from the second review (F2)
+
+Short form; numbers are F2's, places were looked up again at the pins. Every hypothesis is untested on compiler output.
+The three on our build use no C rule and need no semantic proof: the linked code should stay the same.
+
+## P14. Loop split at the array length
+- **Source.** GCC `tree-ssa-loop-split.cc:566`, `-O3`. Matrix L12. gcc vectorises the checked sum, clang and FTLC do not [F2].
+- **Trigger, correct if.** Counted loop to `n` with test `i < size`, size fixed. Run to `m = min n size`, then the old loop from `m`.
+- **Lean legality, proof.** No C rule. A fold over `[0,n)` is the fold over `[0,m)`, then over `[m,n)`; panics stay in the second.
+- **Refuse.** Length that changes in the loop. **Planted fault:** `m + 1`.
+- **Effort.** 200 to 400 lines, low risk (F2). Unlike P11 it needs no proof that `n <= size`.
+- **Hypothesis.** At least 60 % less time on the `ByteArray` sum (C bound: 0.403 to 0.148 ns per element). *Refuted* by that bench on
+  compiler output. *Try first, also a hypothesis:* LLVM's own pass `irce`, which its default pipeline does not run, may do it.
+- **Compile time.** Two loops for one; not measured.
+
+## P15. Refusal report from LLVM's remarks
+- **Source.** FTLC `vectorize.cpp:464-469` names the reason. Matrix Q2. P9 covers our passes, this covers LLVM's.
+- **Trigger.** A flag: collect clang's missed-optimisation remarks per Lean definition. No semantics, no proof.
+- **Planted fault.** A loop with a call must be named with that reason.
+- **Effort.** About 100 lines. **Compile time.** None when off.
+- **Hypothesis.** Calls explain at least 80 % of refused loops (134 of 146 functions, 92 %, in F2's 24 programs). *Refuted* on another suite.
+
+## P16. Stored runtime bitcode
+- **Source.** `Driver/BuildExe.lean:1095-1100` compiles the runtime in each build; a ready `.bc` is already accepted (`:1077`), not shipped.
+- **Correct if** clang, flags, headers and source are the same: key by their hash. *Assumed:* clang, file system.
+- **Refuse.** Changed flag or source must miss; a damaged file must be built again.
+- **Effort.** 40 to 80 lines, low risk. **Saves** 16 to 85 ms per build, measured on the clang calls alone.
+- **Hypothesis.** At least 4 % less build time on `poly_eval`. *Refuted* by F2's stage timing on the real change.
+
+## P17. Two clang runs at once
+- **Source.** `Driver/BuildExe.lean:1058-1100`: `stock.o` and `lnir.o` do not depend on each other. Needs two cores.
+- **Correct if** outputs are separate and both exit codes are checked before `nm`. **Planted fault:** either run fails; the build must fail.
+- **Effort.** 30 to 60 lines, low risk. More peak memory, not measured.
+- **Hypothesis.** With P16 at least 10 % less on the four small programs (clang calls alone: 12 to 18 %; `JsonTape` 3 %). *Refuted* as P16.
+
+## P18. One checked lowering
+- **Source.** `Driver/BuildExe.lean:465-471` lowers and checks; `Driver/ArtifactCache.lean:740-760`, `:886` does it again.
+- **Correct if** module and signatures are identical. **Proof.** `rfl`, if the checked value itself is passed on.
+- **Planted fault.** A changed declaration must not reuse the old value.
+- **Effort.** 80 to 150 lines, low risk.
+- **Hypothesis.** At least 4 % less on `calculator`, `json_parse`, `JsonTape` (upper bounds 4.9, 6.8, 5.6 %). *Refuted* by the time of the cone stage.
+
+## What F2's measurements rule out
+- **Function cache: saves nothing.** With a filled cache the LLVM text stage takes 2 to 693 ms longer. A hit is parsed, checked and lowered
+  again (`Driver/ArtifactCache.lean:769-790`); that is why it can be trusted. F2 asks to have it off by default.
+- **Joining identical functions (matrix I6): at most 8 %**, in two of five programs; 0 to 0.6 % in the others. Not worth it.
+- **Skipping passes: at most 0.1 %** (P10). Functions spread over 4 cores: at most 2 to 20 %, nothing on one core.
+
+---
+
 # The questions of DECISION-ftlc
 
 | Question | Answer |
@@ -251,12 +308,14 @@ results in P2, `main` and the loops specialised in it are left out, since they m
 | Is invalidation correct? | Do not carry facts between passes; then there is nothing to prove. FTLC's stamps are set by hand and checked in one build only. |
 | Do passes compose? | Yes, by chaining the preservation theorems, as `optimizeModuleCore_eq` does. That does not say the order is good: measure it. |
 | Are runtime guards sound? | Pattern: `(if guard then fast else slow) = slow`. Proved once for loops (`guarded`, P1). The guard must be tested once, before the first effect. |
-| Register assignment | LLVM does it for us. Only of interest for direct machine code; that is F2's part, I did not study it. |
+| Register assignment | LLVM does it for us. For direct machine code see `../registers/RESULT.md`: count refusals for lack of registers first. |
+| Function cache, sharing of functions | Neither, see "What F2's measurements rule out". |
 
 **Missing families.** Reference counts and boxing (matrix M8, M9) have hardly any counterpart elsewhere: LLVM pairs
 Objective-C counts only, Go avoids allocation for small values. For ours, count pairs around a loop and unboxing across whole
 functions (`Transform/ClosureUnbox.lean`, not wired) are the open parts. Nobody else will do them for us. Ordinary word
-optimisation needs no new pass of ours: LLVM does it once the values are words, which is why P1 and P2 come first.
+optimisation needs hardly any new pass of ours: LLVM does it once the values are words, which is why P1 and P2 come first.
+The exception found by F2 is the loop split (P14).
 
 **Simpler than what is usual:** P3 (one theorem for four passes), P4 (evaluate instead of rules), P8 (sets instead of pairs),
 P5 (one theorem for all operators).

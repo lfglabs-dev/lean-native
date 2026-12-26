@@ -183,42 +183,112 @@
   {
    "id": "V4",
    "family": "Reassociation of sums and products",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
      "file": "reassoc.cpp",
      "line": 136,
      "pattern": "^bool reassociate_loop_chains",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "reassoc.cpp",
+       "line": 13,
+       "word": "max_leaves"
+      },
+      {
+       "file": "reassoc.cpp",
+       "line": 15,
+       "word": "assoc_vop"
+      },
+      {
+       "file": "reassoc.cpp",
+       "line": 31,
+       "word": "assoc_op"
+      },
+      {
+       "file": "reassoc.cpp",
+       "line": 136,
+       "word": "reassociate_loop_chains"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/Reassociate.cpp",
      "line": 2733,
      "pattern": "ReassociatePass::run",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 400,
+       "word": "ReassociatePass"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 571,
+       "word": "ReassociatePass"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-reassoc.cc",
      "line": 7089,
      "pattern": "^reassociate_bb|reassociate_bb \\(",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "passes.def",
+       "line": 269,
+       "word": "pass_reassoc"
+      },
+      {
+       "file": "passes.def",
+       "line": 359,
+       "word": "pass_reassoc"
+      }
+     ]
     },
     "Cranelift": {
      "status": "partial",
-     "file": "codegen/src/opts/arithmetic.isle",
-     "line": 307,
-     "pattern": "iadd ty \\(iadd|reassociate|Reassoc",
-     "note": "rules for constants"
+     "file": "codegen/src/opts/cprop.isle",
+     "line": 179,
+     "pattern": "Canonicalize via associativity",
+     "note": "rules for constants",
+     "more_places": [
+      {
+       "file": "codegen/src/opts/cprop.isle",
+       "line": 187,
+       "word": "associative"
+      },
+      {
+       "file": "codegen/src/opts/cprop.isle",
+       "line": 246,
+       "word": "Reassociate across"
+      }
+     ]
     },
     "Go": {
      "status": "partial",
      "file": "ssa/_gen/generic.rules",
      "line": 1252,
      "pattern": "[Rr]eassociat",
-     "note": "rules for constants"
+     "note": "rules for constants",
+     "more_places": [
+      {
+       "file": "ssa/_gen/generic.rules",
+       "line": 1252,
+       "word": "Reassociate"
+      },
+      {
+       "file": "ssa/_gen/generic.rules",
+       "line": 1255,
+       "word": "Reassociate"
+      }
+     ]
     },
     "lean-native": {
      "status": "default",
@@ -226,8 +296,19 @@
      "line": 11,
      "pattern": "c1|addConst|assoc",
      "note": "`(x+c1)+c2` and masks only",
-     "llvm_after_lowering": "yes for words"
+     "llvm_after_lowering": "yes for words",
+     "more_places": [
+      {
+       "file": "LeanNative/Transform/WordPeephole.lean",
+       "line": 280,
+       "word": "reassociation"
+      }
+     ]
     }
+   },
+   "second_review": {
+    "family": "reassoc",
+    "decision": "F2 kept for Cranelift, a clearer place"
    }
   },
   {
@@ -801,6 +882,116 @@
    }
   },
   {
+   "id": "V15",
+   "family": "Floating point arithmetic in the narrower type",
+   "filled_by": "F2",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "narrow.cpp",
+     "line": 372,
+     "pattern": "^bool narrow_floats",
+     "note": "",
+     "more_places": [
+      {
+       "file": "narrow.cpp",
+       "line": 299,
+       "word": "float_phi_webs"
+      },
+      {
+       "file": "narrow.cpp",
+       "line": 372,
+       "word": "narrow_floats"
+      }
+     ]
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/InstCombine/InstCombineCasts.cpp",
+     "line": 2305,
+     "pattern": "InstCombinerImpl::visitFPTrunc",
+     "note": "",
+     "more_places": [
+      {
+       "file": "Transforms/InstCombine/InstCombineCasts.cpp",
+       "line": 2305,
+       "word": "visitFPTrunc"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1499,
+       "word": "Float2IntPass"
+      }
+     ]
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "match.pd",
+     "line": 11137,
+     "pattern": "^/\\* Convert \\(outertype\\)\\(\\(innertype0\\)a\\+\\(innertype1\\)b\\)",
+     "note": "",
+     "more_places": [
+      {
+       "file": "match.pd",
+       "line": 10863,
+       "word": "double_value_p"
+      },
+      {
+       "file": "match.pd",
+       "line": 11138,
+       "word": "newtype"
+      }
+     ]
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "fdemote|fpromote",
+     "where": [
+      "codegen/src/opts"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "Go": {
+     "status": "partial",
+     "file": "ssa/_gen/generic.rules",
+     "line": 1388,
+     "pattern": "^\\(Cvt64Fto32F sqrt0",
+     "note": "square root only",
+     "more_places": [
+      {
+       "file": "ssa/_gen/generic.rules",
+       "line": 1388,
+       "word": "Sqrt32"
+      }
+     ]
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "fptrunc|narrowFloat",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "yes, but through `stock.c`: our ingestion refuses floats; small C loop vectorised by all three C compilers [run F2]",
+     "more_places": [
+      {
+       "file": "LeanNative/IR/LCNFIngest.lean",
+       "line": 131,
+       "word": "Float/Float32"
+      }
+     ]
+    }
+   },
+   "second_review": {
+    "family": "narrow",
+    "decision": "taken from F2; V11 stays for integers, where F2 names `narrow_low_half_arith` only"
+   }
+  },
+  {
    "id": "C1",
    "family": "Jump threading: a test decided on an edge",
    "filled_by": "F1",
@@ -913,28 +1104,79 @@
   {
    "id": "C3",
    "family": "If-conversion to select",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
      "file": "ifconvert.cpp",
      "line": 299,
      "pattern": "if_convert",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "ifconvert.cpp",
+       "line": 21,
+       "word": "hoistable"
+      },
+      {
+       "file": "ifconvert.cpp",
+       "line": 113,
+       "word": "RareChains"
+      },
+      {
+       "file": "ifconvert.cpp",
+       "line": 299,
+       "word": "if_convert"
+      },
+      {
+       "file": "ifconvert.cpp",
+       "line": 599,
+       "word": "branch_loaded_steps"
+      },
+      {
+       "file": "ifconvert.cpp",
+       "line": 723,
+       "word": "branch_recurrent_selects"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Utils/SimplifyCFG.cpp",
      "line": 307,
      "pattern": "foldTwoEntryPHINode|FoldTwoEntryPHINode|speculativelyExecuteBB",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "Transforms/Vectorize/VPlanPredicator.cpp",
+       "line": 1,
+       "word": "VPlan predicator"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "ifcvt.cc",
      "line": 5038,
      "pattern": "^noce_process_if_block",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "passes.def",
+       "line": 101,
+       "word": "pass_phiopt"
+      },
+      {
+       "file": "passes.def",
+       "line": 321,
+       "word": "pass_if_conversion"
+      },
+      {
+       "file": "passes.def",
+       "line": 487,
+       "word": "pass_rtl_ifcvt"
+      }
+     ]
     },
     "Cranelift": {
      "status": "none",
@@ -943,14 +1185,33 @@
       "codegen/src"
      ],
      "hits": [],
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "codegen/src/opts/selects.isle",
+       "line": 1,
+       "word": "rewrites"
+      }
+     ]
     },
     "Go": {
      "status": "yes",
      "file": "ssacompile/branchelim.go",
      "line": 27,
      "pattern": "^func branchelim",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "ssacompile/branchelim.go",
+       "line": 27,
+       "word": "branchelim"
+      },
+      {
+       "file": "ssacompile/phiopt.go",
+       "line": 34,
+       "word": "phiopt"
+      }
+     ]
     },
     "lean-native": {
      "status": "none",
@@ -966,6 +1227,10 @@
      "note": "",
      "llvm_after_lowering": "yes for words"
     }
+   },
+   "second_review": {
+    "family": "ifconvert",
+    "decision": "same finding; F2 adds places"
    }
   },
   {
@@ -1253,28 +1518,74 @@
   {
    "id": "L1",
    "family": "Tail recursion to a loop",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
      "file": "tailrec.cpp",
      "line": 134,
      "pattern": "eliminate_tail_recursion",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "tailrec.cpp",
+       "line": 134,
+       "word": "eliminate_tail_recursion"
+      },
+      {
+       "file": "tailrec.cpp",
+       "line": 214,
+       "word": "Op::Add"
+      },
+      {
+       "file": "tailrec.cpp",
+       "line": 225,
+       "word": "Op::Add"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/TailRecursionElimination.cpp",
      "line": 855,
      "pattern": "TailRecursionEliminator::eliminateCall",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "Transforms/Scalar/TailRecursionElimination.cpp",
+       "line": 96,
+       "word": "NumAccumAdded"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 563,
+       "word": "TailCallElimPass"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "tree-tailcall.cc",
      "line": 2010,
      "pattern": "^tree_optimize_tail_calls_1",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "tree-tailcall.cc",
+       "line": 63,
+       "word": "accumulators"
+      },
+      {
+       "file": "passes.def",
+       "line": 105,
+       "word": "pass_tail_recursion"
+      },
+      {
+       "file": "passes.def",
+       "line": 250,
+       "word": "pass_tail_recursion"
+      }
+     ]
     },
     "Cranelift": {
      "status": "partial",
@@ -1341,8 +1652,12 @@
      ],
      "hits": [],
      "note": "",
-     "llvm_after_lowering": "yes for a self call in tail position (all loops of R25 became loops)"
+     "llvm_after_lowering": "yes for a self call in tail position (all loops of R25 became loops; 78 recursions in 24 programs [run F2])"
     }
+   },
+   "second_review": {
+    "family": "tailrec",
+    "decision": "F1 kept for Cranelift, which has explicit tail calls; the accumulator is row L2"
    }
   },
   {
@@ -1409,42 +1724,137 @@
   {
    "id": "L3",
    "family": "Loop invariant code motion",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
      "file": "licm.cpp",
      "line": 338,
      "pattern": "hoist_loop_invariants",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "licm.cpp",
+       "line": 98,
+       "word": "dereferenceable_at"
+      },
+      {
+       "file": "licm.cpp",
+       "line": 200,
+       "word": "may_write_memory"
+      },
+      {
+       "file": "licm.cpp",
+       "line": 205,
+       "word": "hoist_into_guard"
+      },
+      {
+       "file": "licm.cpp",
+       "line": 338,
+       "word": "hoist_loop_invariants"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/LICM.cpp",
      "line": 438,
      "pattern": "hoistRegion",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 425,
+       "word": "LICMPass"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 431,
+       "word": "LICMPass"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 599,
+       "word": "LICMPass"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 605,
+       "word": "LICMPass"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1318,
+       "word": "LICMPass"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-loop-im.cc",
      "line": 3702,
      "pattern": "^loop_invariant_motion_in_fun|^tree_ssa_lim",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "passes.def",
+       "line": 137,
+       "word": "pass_lim"
+      },
+      {
+       "file": "passes.def",
+       "line": 279,
+       "word": "pass_lim"
+      },
+      {
+       "file": "passes.def",
+       "line": 314,
+       "word": "pass_lim"
+      },
+      {
+       "file": "passes.def",
+       "line": 340,
+       "word": "pass_lim"
+      }
+     ]
     },
     "Cranelift": {
      "status": "yes",
      "file": "codegen/src/egraph/elaborate.rs",
      "line": 55,
      "pattern": "LICM|licm|hoist",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "codegen/src/egraph/elaborate.rs",
+       "line": 139,
+       "word": "loop-invariant"
+      },
+      {
+       "file": "codegen/src/egraph/elaborate.rs",
+       "line": 258,
+       "word": "enable_licm"
+      },
+      {
+       "file": "codegen/src/egraph/elaborate.rs",
+       "line": 695,
+       "word": "elaborate_licm_hoist"
+      }
+     ]
     },
     "Go": {
      "status": "yes",
      "file": "ssacompile/licm.go",
      "line": 42,
      "pattern": "^func licm",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "ssacompile/licm.go",
+       "line": 42,
+       "word": "licm"
+      }
+     ]
     },
     "lean-native": {
      "status": "none",
@@ -1454,8 +1864,12 @@
      ],
      "hits": [],
      "note": "",
-     "llvm_after_lowering": "yes for words; a load is not moved past an opaque runtime call"
+     "llvm_after_lowering": "yes for words; a load is not moved past an opaque runtime call: 391 hoists, 631 loads that stayed [run F2]"
     }
+   },
+   "second_review": {
+    "family": "licm",
+    "decision": "same finding; F2 adds places and counts"
    }
   },
   {
@@ -1758,28 +2172,89 @@
   {
    "id": "L9",
    "family": "Unrolling",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
      "file": "unroll.cpp",
      "line": 1949,
      "pattern": "^int unroll_loops",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "unroll.cpp",
+       "line": 65,
+       "word": "base_unroll_factor"
+      },
+      {
+       "file": "unroll.cpp",
+       "line": 72,
+       "word": "max_body"
+      },
+      {
+       "file": "unroll.cpp",
+       "line": 267,
+       "word": "try_counted"
+      },
+      {
+       "file": "unroll.cpp",
+       "line": 468,
+       "word": "max_trip"
+      },
+      {
+       "file": "unroll.cpp",
+       "line": 1207,
+       "word": "max_trip"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/LoopUnrollPass.cpp",
      "line": 1112,
      "pattern": "tryToUnrollLoop",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 451,
+       "word": "LoopFullUnrollPass"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1276,
+       "word": "LoopUnrollPass"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1377,
+       "word": "LoopUnrollPass"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-loop-ivcanon.cc",
      "line": 747,
      "pattern": "^try_unroll_loop_completely",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "passes.def",
+       "line": 227,
+       "word": "pass_complete_unrolli"
+      },
+      {
+       "file": "passes.def",
+       "line": 329,
+       "word": "pass_complete_unroll"
+      },
+      {
+       "file": "passes.def",
+       "line": 496,
+       "word": "pass_rtl_unroll_loops"
+      }
+     ]
     },
     "Cranelift": {
      "status": "none",
@@ -1819,28 +2294,46 @@
      ],
      "hits": [],
      "note": "",
-     "llvm_after_lowering": "yes for word loops"
+     "llvm_after_lowering": "yes for word loops; we switch it off for the `Nat` countdown loop",
+     "more_places": [
+      {
+       "file": "LeanNative/Backend/LLVMLower.lean",
+       "line": 250,
+       "word": "applyLatchMarks"
+      },
+      {
+       "file": "LeanNative/Tests/CountdownNoUnrollTests.lean",
+       "line": 5,
+       "word": "unroll.disable"
+      }
+     ]
     }
+   },
+   "second_review": {
+    "family": "unroll",
+    "decision": "same finding; F2 adds that we switch LLVM off for one loop shape"
    }
   },
   {
    "id": "L10",
-   "family": "Unroll and jam, interchange, fusion, distribution",
+   "family": "Interchange, fusion, distribution",
    "filled_by": "F1",
    "cells": {
     "FTLC": {
-     "status": "yes",
-     "file": "unroll_jam.cpp",
-     "line": 363,
-     "pattern": "^bool unroll_and_jam",
-     "note": "jam only"
+     "status": "none",
+     "search": "interchange_?loop|loop_?interchange|fuse_?loops|loop_?fusion|loop_?distribut",
+     "where": [
+      "."
+     ],
+     "hits": [],
+     "note": "it only joins nests with constant counts, `vectorize.cpp:3058`"
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/LoopInterchange.cpp",
      "line": 2755,
      "pattern": "LoopInterchangePass::run",
-     "note": "interchange and fusion run only if the tuning options ask (`Passes/PassBuilderPipelines.cpp:1535,1543`); the default value was not in the fetched files; unroll and jam is off (`PassesOptions.td:81`)"
+     "note": "interchange and fusion run only if the tuning options ask (`Passes/PassBuilderPipelines.cpp:1535,1543`); the default value was not in the fetched files"
     },
     "GCC": {
      "status": "yes",
@@ -1851,18 +2344,12 @@
     },
     "Cranelift": {
      "status": "none",
-     "search": "unroll|interchange",
+     "search": "interchange|loop.?fusion",
      "where": [
       "codegen/src"
      ],
-     "hits": [
-      "codegen/src/egraph/elaborate.rs",
-      "codegen/src/isa/aarch64/abi.rs",
-      "codegen/src/isa/riscv64/abi.rs",
-      "codegen/src/isa/s390x/abi.rs",
-      "codegen/src/isa/x64/abi.rs"
-     ],
-     "note": "hits are stack probes and an elaboration stack"
+     "hits": [],
+     "note": ""
     },
     "Go": {
      "status": "none",
@@ -1889,28 +2376,69 @@
   {
    "id": "L11",
    "family": "Loop unswitching",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
      "file": "unswitch.cpp",
      "line": 304,
      "pattern": "^bool unswitch_loops",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "unswitch.cpp",
+       "line": 13,
+       "word": "max_growth"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/SimpleLoopUnswitch.cpp",
      "line": 3394,
      "pattern": "unswitchLoop",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 433,
+       "word": "SimpleLoopUnswitchPass"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 608,
+       "word": "NonTrivial"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 617,
+       "word": "NonTrivial"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1320,
+       "word": "NonTrivial"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-loop-unswitch.cc",
      "line": 976,
      "pattern": "^tree_unswitch_single_loop",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "passes.def",
+       "line": 298,
+       "word": "pass_tree_unswitch"
+      },
+      {
+       "file": "opts.cc",
+       "line": 713,
+       "word": "OPT_LEVELS_3_PLUS, OPT_funswitch_loops"
+      }
+     ]
     },
     "Cranelift": {
      "status": "none",
@@ -1939,8 +2467,12 @@
      ],
      "hits": [],
      "note": "",
-     "llvm_after_lowering": "yes: it split the loop on `d == 0` by itself [run R25]"
+     "llvm_after_lowering": "yes: it split the loop on `d == 0` by itself [run R25]; for values that are not trivial only at -O3"
     }
+   },
+   "second_review": {
+    "family": "unswitch",
+    "decision": "same finding; F2 adds the levels"
    }
   },
   {
@@ -1960,14 +2492,14 @@
      "file": "Transforms/Scalar/InductiveRangeCheckElimination.cpp",
      "line": 954,
      "pattern": "InductiveRangeCheckElimination::run",
-     "note": ""
+     "note": "not in the default pipeline: `lib/Passes` names it only in the registry"
     },
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-loop-split.cc",
      "line": 566,
      "pattern": "^split_loop",
-     "note": ""
+     "note": "from -O3 on, `opts.cc:710`"
     },
     "Cranelift": {
      "status": "none",
@@ -2061,28 +2593,74 @@
   {
    "id": "L14",
    "family": "Word counter in place of a wider or checked counter",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
      "file": "widen.cpp",
      "line": 463,
      "pattern": "^bool widen_counted_extensions",
-     "note": "32 to 64 bits"
+     "note": "32 to 64 bits",
+     "more_places": [
+      {
+       "file": "widen.cpp",
+       "line": 269,
+       "word": "nsw"
+      },
+      {
+       "file": "widen.cpp",
+       "line": 461,
+       "word": "widen_sign_extensions"
+      },
+      {
+       "file": "widen.cpp",
+       "line": 463,
+       "word": "widen_counted_extensions"
+      },
+      {
+       "file": "widen.cpp",
+       "line": 631,
+       "word": "retire_narrow_counters"
+      },
+      {
+       "file": "widen.cpp",
+       "line": 639,
+       "word": "nsw"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Utils/SimplifyIndVar.cpp",
      "line": 1092,
      "pattern": "WidenIV",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 438,
+       "word": "IndVarSimplifyPass"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 613,
+       "word": "IndVarSimplifyPass"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-loop-ivopts.cc",
      "line": 3348,
      "pattern": "add_iv_candidate",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "passes.def",
+       "line": 339,
+       "word": "pass_iv_optimize"
+      }
+     ]
     },
     "Cranelift": {
      "status": "none",
@@ -2109,8 +2687,19 @@
      "line": 57,
      "pattern": "^def candidate",
      "note": "one shape: `Nat` counting down, one `UInt64`, predecessor converted",
-     "llvm_after_lowering": "no: the big-number path joins the counter again each turn [run R25, R30]"
+     "llvm_after_lowering": "no: the big-number path joins the counter again each turn [run R25, R30]",
+     "more_places": [
+      {
+       "file": "LeanNative/Backend/ExtAttrs.lean",
+       "line": 88,
+       "word": "widenFn"
+      }
+     ]
     }
+   },
+   "second_review": {
+    "family": "widen",
+    "decision": "F1 kept for lean-native: F2 has \"none\", but `NatCountdownSpec` does it for one shape"
    }
   },
   {
@@ -2189,28 +2778,84 @@
   {
    "id": "L16",
    "family": "Loop vectorisation",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
      "file": "vectorize.cpp",
      "line": 5034,
      "pattern": "^bool vectorize_loops",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "vectorize.cpp",
+       "line": 124,
+       "word": "ranges_apart"
+      },
+      {
+       "file": "vectorize.cpp",
+       "line": 254,
+       "word": "tiny_trip"
+      },
+      {
+       "file": "vectorize.cpp",
+       "line": 464,
+       "word": "try_block"
+      },
+      {
+       "file": "vectorize.cpp",
+       "line": 904,
+       "word": "enter_guard"
+      },
+      {
+       "file": "vectorize.cpp",
+       "line": 5034,
+       "word": "vectorize_loops"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Vectorize/LoopVectorize.cpp",
      "line": 7385,
      "pattern": "processLoop",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1255,
+       "word": "LoopVectorizePass"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "tree-vect-loop.cc",
      "line": 1612,
      "pattern": "^vect_analyze_loop",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "tree-vect-loop-manip.cc",
+       "line": 4468,
+       "word": "vect_create_cond_for_alias_checks"
+      },
+      {
+       "file": "tree-vect-loop-manip.cc",
+       "line": 4508,
+       "word": "vect_loop_versioning"
+      },
+      {
+       "file": "passes.def",
+       "line": 324,
+       "word": "pass_vectorize"
+      },
+      {
+       "file": "opts.cc",
+       "line": 692,
+       "word": "OPT_LEVELS_2_PLUS_SPEED_ONLY, OPT_ftree_loop_vectorize"
+      }
+     ]
     },
     "Cranelift": {
      "status": "none",
@@ -2232,43 +2877,102 @@
       "ssacompile"
      ],
      "hits": [],
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "ssacompile/simdenlarge.go",
+       "line": 38,
+       "word": "simdEnlarge"
+      }
+     ]
     },
     "lean-native": {
      "status": "unwired",
-     "file": "LeanNative/Backend/SimdChoose.lean",
-     "line": 17,
-     "pattern": "^def ",
-     "note": "used by no pass",
-     "llvm_after_lowering": "only for word loops without calls: summing 20 MB takes 13.5 ms by `for i in [0:n]`, 2.0 ms by a word loop [run R31]"
+     "file": "LeanNative/Dataflow/LowerSimd.lean",
+     "line": 52,
+     "pattern": "^def lowerSimd",
+     "note": "one square-and-add kernel, called by tests only",
+     "llvm_after_lowering": "only for word loops without calls: summing 20 MB takes 13.5 ms by `for i in [0:n]`, 2.0 ms by a word loop [run R31]; none of the loops of 24 programs [run F2]",
+     "more_places": [
+      {
+       "file": "LeanNative/Dataflow/LowerSimd.lean",
+       "line": 52,
+       "word": "lowerSimd"
+      }
+     ]
     }
+   },
+   "second_review": {
+    "family": "vectorize",
+    "decision": "lean-native cell corrected in both: F1 had named a helper, F2 had put `LowerSimd` behind `--enable-dataflow`, but no driver file calls it"
    }
   },
   {
    "id": "L17",
    "family": "Straight-line (SLP) vectorisation",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
      "file": "slp.cpp",
      "line": 1108,
      "pattern": "^bool slp_vectorize\\(",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "slp.cpp",
+       "line": 769,
+       "word": "accumulators"
+      },
+      {
+       "file": "slp.cpp",
+       "line": 886,
+       "word": "gain > cost"
+      },
+      {
+       "file": "slp.cpp",
+       "line": 915,
+       "word": "sums"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Vectorize/SLPVectorizer.cpp",
      "line": 32678,
      "pattern": "SLPVectorizerPass::runImpl",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1356,
+       "word": "SLPVectorizerPass"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "tree-vect-slp.cc",
      "line": 11146,
      "pattern": "^vect_slp_bbs|^vect_slp_function",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "passes.def",
+       "line": 335,
+       "word": "pass_slp_vectorize"
+      },
+      {
+       "file": "passes.def",
+       "line": 347,
+       "word": "pass_slp_vectorize"
+      },
+      {
+       "file": "opts.cc",
+       "line": 693,
+       "word": "OPT_LEVELS_2_PLUS_SPEED_ONLY, OPT_ftree_slp_vectorize"
+      }
+     ]
     },
     "Cranelift": {
      "status": "none",
@@ -2301,8 +3005,12 @@
      ],
      "hits": [],
      "note": "",
-     "llvm_after_lowering": "yes for unboxed bytes and floats"
+     "llvm_after_lowering": "yes for unboxed words, bytes and floats without calls; 1 group in 24 programs [run F2]"
     }
+   },
+   "second_review": {
+    "family": "slp",
+    "decision": "same finding; F2 adds cost test and pipeline"
    }
   },
   {
@@ -2363,6 +3071,111 @@
      "note": "`--dataflow-workers=W` with `--enable-dataflow`",
      "llvm_after_lowering": "no"
     }
+   }
+  },
+  {
+   "id": "L19",
+   "family": "Unroll and jam",
+   "filled_by": "F2",
+   "cells": {
+    "FTLC": {
+     "status": "yes",
+     "file": "unroll_jam.cpp",
+     "line": 363,
+     "pattern": "^bool unroll_and_jam",
+     "note": "factor 2",
+     "more_places": [
+      {
+       "file": "unroll_jam.cpp",
+       "line": 363,
+       "word": "unroll_and_jam"
+      }
+     ]
+    },
+    "LLVM": {
+     "status": "yes",
+     "file": "Transforms/Scalar/LoopUnrollAndJamPass.cpp",
+     "line": 425,
+     "pattern": "LoopUnrollAndJamPass::run",
+     "note": "off by default",
+     "more_places": [
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1273,
+       "word": "enable_unroll_and_jam"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1373,
+       "word": "enable_unroll_and_jam"
+      },
+      {
+       "file": "Passes/PassesOptions.td",
+       "line": 81,
+       "word": "\"enable-unroll-and-jam\", \"false\""
+      }
+     ]
+    },
+    "GCC": {
+     "status": "yes",
+     "file": "gimple-loop-jam.cc",
+     "line": 504,
+     "pattern": "^tree_loop_unroll_and_jam",
+     "note": "from -O3 on",
+     "more_places": [
+      {
+       "file": "passes.def",
+       "line": 302,
+       "word": "pass_loop_jam"
+      },
+      {
+       "file": "opts.cc",
+       "line": 707,
+       "word": "OPT_LEVELS_3_PLUS, OPT_floop_unroll_and_jam"
+      }
+     ]
+    },
+    "Cranelift": {
+     "status": "none",
+     "search": "unroll",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [
+      "codegen/src/egraph/elaborate.rs",
+      "codegen/src/isa/aarch64/abi.rs",
+      "codegen/src/isa/riscv64/abi.rs",
+      "codegen/src/isa/s390x/abi.rs",
+      "codegen/src/isa/x64/abi.rs"
+     ],
+     "note": "hits are stack probes and an elaboration stack"
+    },
+    "Go": {
+     "status": "none",
+     "search": "unroll.*jam|\\bjam\\b",
+     "where": [
+      "ssa",
+      "ssacompile"
+     ],
+     "hits": [],
+     "note": ""
+    },
+    "lean-native": {
+     "status": "none",
+     "search": "unroll.*jam|\\bjam\\b",
+     "where": [
+      "LeanNative/Transform",
+      "LeanNative/Backend",
+      "LeanNative/Driver"
+     ],
+     "hits": [],
+     "note": "",
+     "llvm_after_lowering": "no, the pass is off"
+    }
+   },
+   "second_review": {
+    "family": "unroll_jam",
+    "decision": "taken from F2; it was a part of L10"
    }
   },
   {
@@ -2687,28 +3500,79 @@
   {
    "id": "M7",
    "family": "Escape analysis, stack in place of heap",
-   "filled_by": "F1",
+   "filled_by": "F1 and F2",
    "cells": {
     "FTLC": {
      "status": "yes",
-     "file": "alias.cpp",
-     "line": 379,
-     "pattern": "compute_no_capture",
-     "note": "capture only"
+     "file": "vector_buffers.cpp",
+     "line": 24,
+     "pattern": "^bool promote_vector_buffers",
+     "note": "buffers of `std::vector` with constant size, 64 bytes together",
+     "more_places": [
+      {
+       "file": "vector_buffers.cpp",
+       "line": 20,
+       "word": "vs_budget = 64"
+      },
+      {
+       "file": "vector_buffers.cpp",
+       "line": 142,
+       "word": "in_d"
+      },
+      {
+       "file": "alias.cpp",
+       "line": 379,
+       "word": "compute_no_capture"
+      }
+     ]
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/InstCombine/InstructionCombining.cpp",
      "line": 3933,
      "pattern": "visitAllocSite",
-     "note": "deletes unused allocations"
+     "note": "deletes unused allocations; heap to stack exists but is off by default",
+     "more_places": [
+      {
+       "file": "Transforms/IPO/AttributorAttributes.cpp",
+       "line": 6154,
+       "word": "AAHeapToStackFunction"
+      },
+      {
+       "file": "Passes/PassesOptions.td",
+       "line": 21,
+       "word": "AttributorRunOption::NONE"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 899,
+       "word": "attributor_enable"
+      },
+      {
+       "file": "Passes/PassBuilderPipelines.cpp",
+       "line": 1094,
+       "word": "attributor_enable"
+      }
+     ]
     },
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-dce.cc",
      "line": 869,
      "pattern": "^valid_new_delete_pair_p",
-     "note": "deletes unused allocation pairs"
+     "note": "deletes unused allocation pairs",
+     "more_places": [
+      {
+       "file": "tree-ssa-dce.cc",
+       "line": 301,
+       "word": "OPERATOR_NEW"
+      },
+      {
+       "file": "tree-ssa-dce.cc",
+       "line": 829,
+       "word": "OPERATOR_NEW"
+      }
+     ]
     },
     "Cranelift": {
      "status": "none",
@@ -2726,7 +3590,24 @@
      "file": "escape/escape.go",
      "line": 144,
      "pattern": "^func Batch",
-     "note": ""
+     "note": "",
+     "more_places": [
+      {
+       "file": "ir/cfg.go",
+       "line": 8,
+       "word": "MaxStackVarSize"
+      },
+      {
+       "file": "ir/cfg.go",
+       "line": 19,
+       "word": "MaxImplicitStackVarSize"
+      },
+      {
+       "file": "base/debug.go",
+       "line": 95,
+       "word": "VariableMakeThreshold"
+      }
+     ]
     },
     "lean-native": {
      "status": "none",
@@ -2742,6 +3623,10 @@
      "note": "",
      "llvm_after_lowering": "no: `lean_alloc_small_object_core` and `lean_dec_ref_cold` are opaque to it"
     }
+   },
+   "second_review": {
+    "family": "vector_buffers",
+    "decision": "F2 kept for FTLC (F1 had the capture facts only)"
    }
   },
   {
