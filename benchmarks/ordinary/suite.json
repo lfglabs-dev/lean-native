@@ -1,0 +1,151 @@
+{
+ "programs": [
+  {
+   "name": "bignum_fib",
+   "n": 40000,
+   "r": 35,
+   "held_out": false
+  },
+  {
+   "name": "bit_count",
+   "same_loop": true,
+   "n": 3000000,
+   "r": 17,
+   "held_out": false
+  },
+  {
+   "name": "bst_insert",
+   "n": 200000,
+   "r": 6,
+   "held_out": false
+  },
+  {
+   "name": "calculator",
+   "n": 2000,
+   "r": 20,
+   "held_out": true
+  },
+  {
+   "name": "edit_distance",
+   "n": 2000,
+   "r": 15,
+   "held_out": true
+  },
+  {
+   "name": "exceptions",
+   "n": 1000000,
+   "r": 10,
+   "held_out": false
+  },
+  {
+   "name": "graph_bfs",
+   "n": 100000,
+   "r": 20,
+   "held_out": false
+  },
+  {
+   "name": "hashmap_churn",
+   "n": 400000,
+   "r": 16,
+   "held_out": true
+  },
+  {
+   "name": "json_parse",
+   "n": 20000,
+   "r": 55,
+   "held_out": false
+  },
+  {
+   "name": "kmeans",
+   "n": 100000,
+   "r": 5,
+   "held_out": false
+  },
+  {
+   "name": "knapsack",
+   "same_loop": true,
+   "n": 10000,
+   "r": 500,
+   "held_out": false
+  },
+  {
+   "name": "merge_sort",
+   "n": 200000,
+   "r": 3,
+   "held_out": false
+  },
+  {
+   "name": "order_report",
+   "n": 100000,
+   "r": 100,
+   "held_out": false
+  },
+  {
+   "name": "poly_eval",
+   "n": 100000,
+   "r": 83,
+   "held_out": false
+  },
+  {
+   "name": "prefix_sums",
+   "n": 200000,
+   "r": 143,
+   "held_out": false
+  },
+  {
+   "name": "priority_queue",
+   "n": 200000,
+   "r": 2,
+   "held_out": true
+  },
+  {
+   "name": "records",
+   "n": 100000,
+   "r": 150,
+   "held_out": true
+  },
+  {
+   "name": "rle",
+   "n": 1000000,
+   "r": 48,
+   "held_out": true
+  },
+  {
+   "name": "state_monad",
+   "same_loop": true,
+   "n": 1000000,
+   "r": 195,
+   "held_out": false
+  },
+  {
+   "name": "string_builder",
+   "n": 100000,
+   "r": 79,
+   "held_out": false
+  },
+  {
+   "name": "text_format",
+   "n": 20000,
+   "r": 25,
+   "held_out": true
+  },
+  {
+   "name": "union_find",
+   "n": 300000,
+   "r": 7,
+   "held_out": true
+  },
+  {
+   "name": "utf8_decode",
+   "n": 500000,
+   "r": 27,
+   "held_out": false
+  },
+  {
+   "name": "wordcount",
+   "n": 100000,
+   "r": 27,
+   "held_out": false
+  }
+ ]
+}
