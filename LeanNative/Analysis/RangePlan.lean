@@ -101,11 +101,13 @@ def loopTests (C : Facts) : List Test :=
 def maxOps : Nat := 6
 /-- Without a loop a test pays only if it serves several operations. -/
 def minOps : Nat := 3
-def maxSize : Nat := 600
+def maxSize : Nat := 256
+/-- The pass copies the whole body, so it needs an operation on `Nat` in every `maxShare` instructions. -/
+def maxShare : Nat := 16
 
 def plan (d : Decl) : Option Plan :=
   let s := scan d.name {} d.body
-  if s.done || s.ops == 0 || s.size > maxSize then none else
+  if s.done || s.ops == 0 || s.size > maxSize || s.size > maxShare * s.ops then none else
   let M := d.maxVar + 1
   let want := flow s d.params s.nats
   let hints := ((s.opaq.filter want.contains).take maxOps).map (·, small)
