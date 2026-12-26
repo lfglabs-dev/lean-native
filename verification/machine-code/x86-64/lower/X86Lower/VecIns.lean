@@ -44,6 +44,8 @@ def valignI (L : Length) (d a b : VReg) (n : Nat) : X86.Instr :=
 def vcompressI (L : Length) (k : Nat) (d a : VReg) : X86.Instr :=
   .simdShuffle (.vcompress (laneK k) (.reg (.evex L (.zero .k1)) d a))
 def vlowI (k : Nat) (g : Gpr) (a : VReg) : X86.Instr := .simdMove (.movToInt .evex (size16K k) (.reg g) a)
+/-- The first 16 bits of K1, then zeros. -/
+def kmovI (g : Gpr) : X86.Instr := .opmask (.kmov .b16 (.toGpr g ⟨1#3⟩))
 def vloadI (L : Length) (d : VReg) (a : Address) : X86.Instr := .simdMove (.mov .unaligned .b32 (.evex L .none) d (.mem a))
 def vstoreI (L : Length) (a : Address) (d : VReg) : X86.Instr := .simdMove (.movStore .unaligned .b32 (.evex L none) a d)
 

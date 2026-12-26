@@ -208,19 +208,34 @@ theorem vblend_ex (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem
 theorem pred_holds (op : CmpOp) (x y : BitVec k) : IntPredicate.holds x y (pred op) = op.eval x y := by
   cases op <;> rfl
 
-theorem vcmp_ex {p : IntPredicate} (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem) :
-    Ex C (vcmpI L p k a b) s fun t => ∃ m, t = { s with mask := m } ∧ ∀ i, i < L.bits / k → (m.get ⟨1#3⟩).getLsbD i =
-      p.holds (Mach.laneAt k ((s.vec.get a).setWidth L.bits) i) (Mach.laneAt k ((s.vec.get b).setWidth L.bits) i) := by
+theorem vcmp_all {p : IntPredicate} (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem) :
+    Ex C (vcmpI L p k a b) s fun t => ∃ m, t = { s with mask := m } ∧ ∀ i, (m.get ⟨1#3⟩).getLsbD i =
+      (decide (i < L.bits / k) &&
+        p.holds (Mach.laneAt k ((s.vec.get a).setWidth L.bits) i) (Mach.laneAt k ((s.vec.get b).setWidth L.bits) i)) := by
   refine ⟨(· = s.mem), rfl, fun m e => e ▸ gd, ?_⟩
   rintro next m rfl onFault env saved e _ _
   refine Vec.compare_rule avx ⟨{ s with mask := s.mask.set ⟨1#3⟩ (Bits.ofFlags 64
     ((List.range (L.bits / (sizeK k).bits)).map fun i => (i, p.holds ((Bits.zext L.bits (s.vec.get a)).lane (sizeK k).bits i)
-      ((Bits.zext L.bits (s.vec.get b)).lane (sizeK k).bits i)))) }, rfl, rfl, gd, _, rfl, fun i hi => ?_⟩
+      ((Bits.zext L.bits (s.vec.get b)).lane (sizeK k).bits i)))) }, rfl, rfl, gd, _, rfl, fun i => ?_⟩
   have ⟨_, _, small⟩ := len_lanes (L := L) hk
   have sz : (sizeK k).bits = k := by rcases hk with rfl | rfl <;> rfl
   rw [Table.get_set', ite_eq_left rfl, getLsbD_ofFlags fun i => p.holds _ _]
-  simp only [sz, List.mem_range, hi, show i < 64 by omega, decide_true, Bool.true_and]
-  rcases hk with rfl | rfl <;> simp only [← lane_eq] <;> rfl
+  by_cases hi : i < L.bits / k
+  · simp only [sz, List.mem_range, hi, show i < 64 by omega, decide_true, Bool.true_and]
+    rcases hk with rfl | rfl <;> simp only [← lane_eq] <;> rfl
+  · simp only [sz, List.mem_range, hi, decide_false, Bool.and_false, Bool.false_and]
+
+theorem vcmp_ex {p : IntPredicate} (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem) :
+    Ex C (vcmpI L p k a b) s fun t => ∃ m, t = { s with mask := m } ∧ ∀ i, i < L.bits / k → (m.get ⟨1#3⟩).getLsbD i =
+      p.holds (Mach.laneAt k ((s.vec.get a).setWidth L.bits) i) (Mach.laneAt k ((s.vec.get b).setWidth L.bits) i) := by
+  refine (vcmp_all hk avx gd).mono fun t ⟨m, e, h⟩ => ⟨m, e, fun i hi => ?_⟩
+  rw [h, decide_eq_true hi, Bool.true_and]
+
+theorem kmov_ex {g : Gpr} (avx : Avx512 C.h) (gd : C.Good s.mem) :
+    Ex C (kmovI g) s fun t => t = s.set g (((s.mask.get ⟨1#3⟩).setWidth 16).setWidth 64) := by
+  refine ⟨(· = s.mem), rfl, fun m e => e ▸ gd, ?_⟩
+  rintro next m rfl onFault env saved e _ _
+  exact Vec.kmovToGpr_rule avx ⟨s.set g _, rfl, rfl, gd, rfl⟩
 
 theorem vlow_ex {g : Gpr} (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem) :
     Ex C (vlowI k g a) s fun t => t = s.set g ((Mach.laneAt k ((s.vec.get a).setWidth L.bits) 0).setWidth 64) := by

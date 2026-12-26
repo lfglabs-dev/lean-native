@@ -13,7 +13,12 @@ open LeanNative.Loop hiding St
 
 variable {C : Ctx} {D : List Nat} {L : Option Length} {t t' : MSt (width L) Nat} {s u v : St} {is js : Items}
 
-theorem rhs_sets {d : Nat} {r : Rhs Nat} (hd : d < 12) (hl : ∀ k i a, r ≠ .lane k i a) (hr : okR L r = true) (hs : Sim C t s) (ho : r.Ok C.rd C.wr t) :
+/-- Does the operation read a vector? -/
+def ofVector : Rhs Nat → Bool
+  | .lane .. | .count .. | .countOp .. => true
+  | _ => false
+
+theorem rhs_sets {d : Nat} {r : Rhs Nat} (hd : d < 12) (hv : ofVector r = false) (hr : okR L r = true) (hs : Sim C t s) (ho : r.Ok C.rd C.wr t) :
     Sets C (ins L (.set d r)) s (may d) fun u => rg u d = r.eval t := by
   cases r with
   | opd a =>
@@ -41,7 +46,7 @@ theorem rhs_sets {d : Nat} {r : Rhs Nat} (hd : d < 12) (hl : ∀ k i a, r ≠ .l
   | pop a =>
     rw [Rhs.eval, ← hs.ov hr]
     exact pop_sets
-  | lane k i a => exact absurd rfl (hl k i a)
+  | lane | count | countOp => cases hv
   | load w b o =>
     simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine (address_sets o hr.2).after (by simp) fun u ku ⟨b', x, d', e, hu⟩ => ?_
@@ -55,14 +60,30 @@ theorem rhs_sets {d : Nat} {r : Rhs Nat} (hd : d < 12) (hl : ∀ k i a, r ≠ .l
 theorem rhs_do {d : Nat} {r : Rhs Nat} (hd : d < 12) (hA : L.isSome = true → Avx512 C.h) (hr : okR L r = true)
     (hs : Sim C t s) (ho : r.Ok C.rd C.wr t) :
     Do C (ins L (.set d r)) s fun u => Keep (may d) [T] s u ∧ rg u d = r.eval t := by
-  by_cases h : ∃ k i a, r = .lane k i a
-  · obtain ⟨k, i, a, rfl⟩ := h
+  cases hv : ofVector r with
+  | false =>
+    exact (rhs_sets hd hv hr hs ho).mono fun u ⟨a, b⟩ => ⟨a.weaken (fun _ h => h) (by simp), b⟩
+  | true =>
+  cases r with
+  | lane k i a =>
     cases L with
     | none => cases hr
     | some L =>
       simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at hr
       exact lane_do (hA rfl) hr.1.1 hr.1.2 hr.2 hs
-  · exact (rhs_sets hd (fun k i a e => h ⟨k, i, a, e⟩) hr hs ho).mono fun u ⟨a, b⟩ => ⟨a.weaken (fun _ h => h) (by simp), b⟩
+  | count k a =>
+    cases L with
+    | none => cases hr
+    | some L =>
+      simp only [okR, Bool.and_eq_true] at hr
+      exact count_do (hA rfl) hr.1 hr.2 hs
+  | countOp k op a b =>
+    cases L with
+    | none => cases hr
+    | some L =>
+      simp only [okR, Bool.and_eq_true] at hr
+      exact countOp_do (hA rfl) hr.1.1 hr.1.2 hr.2 hs
+  | _ => cases hv
 
 theorem ins_do {i : Mach.Instr Nat} (hA : L.isSome = true → Avx512 C.h) (hi : okI L D i = true) (hs : Sim C t s) (ho : i.Ok C.rd C.wr t) :
     Do C (ins L i) s fun u => Sim C (i.exec t) u ∧ Stay D s u := by
