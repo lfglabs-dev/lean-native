@@ -201,6 +201,14 @@ the runtime.
 
 ## Not trusted
 
+`benchmarks/ordinary/programs.c`, 1228 lines
+
+C counterparts of the programs in `benchmarks/ordinary/programs`, compiled only
+by `benchmarks/ordinary/bench.py` as standalone executables. They are measured
+data: nothing links them into the compiler or into a user's program, and no
+proof relies on them. Only the reported timings and answer comparisons depend on
+them.
+
 `LeanNative/Tests/Wave1CoverageTests.lean`, 194 lines
 
 Regression test for extern ingestion. It declares real `@[extern c inline "…"]`, `@[extern "…"]` and
