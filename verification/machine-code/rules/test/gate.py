@@ -23,6 +23,12 @@ theorem a : (3 : UInt32) = 5 := by
 """
 GOOD = 'def good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n' + F + 'good'
 
+STEP = 'def step (x : UInt32) : Bool := x % 3 == 0\ndef alt (x : UInt32) : Bool := x % 5 == 0\n'
+LOCAL = 'section\nattribute [local csimp] change\n'
+# a warning of a linter is an entry that the search does not know
+QUIET = 'set_option linter.all false\n'
+MAYBE = 'compiled code that may not be the definition'
+
 # The program, and the exact answer about its function `f`; if there is more: the imports that the compiled module gets, in place of its own, with
 # TMP for its folder. There are modules `Evil` and `E»vil` in that folder: they have a false theorem and an initializer.
 CASES = {
@@ -84,21 +90,50 @@ CASES = {
         accepted('join_xor_u32_u32_0_nv1_')),
     # compiled code that is not the definition
     'implemented_by': ('def bad (xs : Array UInt32) : Array UInt32 := xs.map (· + 1)\n@[implemented_by bad] ' + F + '(fun x => x % 3 == 0)',
-        refused('f has implemented_by: compiled code that is not the definition')),
+        refused('f has implemented_by: compiled code that may not be the definition')),
     'implemented_by_step': ('def bad (x : UInt32) : Bool := x % 5 == 0\n@[implemented_by bad] def step (x : UInt32) : Bool := x % 3 == 0\n' + F + 'step',
-        refused('step has implemented_by: compiled code that is not the definition')),
+        refused('step has implemented_by: compiled code that may not be the definition')),
     'implemented_by_other': ('def bad (x : UInt32) : Bool := x % 5 == 0\n@[implemented_by bad] def g (x : UInt32) : Bool := x % 3 == 0\n' + F + '(fun x => x % 3 == 0)',
         accepted('emit_u32_ATErv3_0_v')),
     'extern': ('@[extern "other_step"] def step (x : UInt32) : Bool := x % 3 == 0\n' + F + 'step',
-        refused('step has extern: compiled code that is not the definition')),
+        refused('step has extern: compiled code that may not be the definition')),
     'csimp': ('def step (x : UInt32) : Bool := x % 3 == 0\ndef other (x : UInt32) : Bool := !(x % 3 != 0)\n'
               '@[csimp] theorem same : @step = @other := by funext x; simp [step, other, bne]\n' + F + 'step',
-        refused('step has csimp: compiled code that is not the definition')),
+        refused('step has csimp: compiled code that may not be the definition')),
     'csimp_toolchain': ('def other {α : Type u} (p : α → Bool) (xs : Array α) (a : Nat := 0) (b : Nat := xs.size) : Array α := Array.filter p xs a b\n'
                         '@[csimp] theorem same : @Array.filter = @other := rfl\n' + F + '(fun x => x % 3 == 0)',
-        refused('Array.filter has csimp: compiled code that is not the definition')),
+        refused('Array.filter has csimp: compiled code that may not be the definition')),
+    # a local csimp leaves no entry in the file: an equation that could be one is enough
+    'local_csimp_axiom': (STEP + 'axiom change : @step = @alt\n' + LOCAL + F + 'step\nend',
+        refused('step has an equation for csimp, change: ' + MAYBE)),
+    'local_csimp_sorry': (STEP + 'theorem change : @step = @alt := sorry\n' + LOCAL + F + 'step\nend',
+        refused('step has an equation for csimp, change: ' + MAYBE)),
+    'local_csimp_helper': ('def rest (x : UInt32) : UInt32 := x % 3\ndef other (x : UInt32) : UInt32 := x % 5\naxiom change : @rest = @other\n'
+                           'def step (x : UInt32) : Bool := rest x == 0\n' + LOCAL + '@[inline] def again := step\n' + F + 'again\nend',
+        refused('rest has an equation for csimp, change: ' + MAYBE)),
+    'local_csimp_itself': ('def f0 (xs : Array UInt32) : Array UInt32 := xs.filter (fun x => x % 5 == 0)\n' + F + '(fun x => x % 3 == 0)\n'
+                           'axiom change : @f = @f0\n' + LOCAL + 'def g := f\nend',
+        refused('f has an equation for csimp, change: ' + MAYBE)),
+    'local_csimp_toolchain': (QUIET + 'def other {α : Type u} (p : α → Bool) (xs : Array α) (a : Nat := 0) (b : Nat := xs.size) : Array α := #[]\n'
+                              'axiom change : @Array.filter.{u} = @other.{u}\n' + LOCAL + F + '(fun x => x % 3 == 0)\nend',
+        refused('Array.filter has an equation for csimp, change: ' + MAYBE)),
+    'local_csimp_size': (QUIET + 'def other {α : Type u} (xs : Array α) : Nat := 0\naxiom change : @Array.size.{u} = @other.{u}\n'
+                         + LOCAL + F + '(fun x => x % 3 == 0)\nend',
+        refused('Array.size has an equation for csimp, change: ' + MAYBE)),
+    'local_csimp_private': (STEP + 'namespace A.B\nprivate axiom change : @step = @alt\n' + LOCAL + 'def _root_.f (xs : Array UInt32) : Array UInt32 := xs.filter step\nend\nend A.B',
+        refused('step has an equation for csimp, _private.Main.0.A.B.change: ' + MAYBE)),
+    'local_csimp_definition': (QUIET + STEP + 'axiom change1 : @step = @alt\nnoncomputable def change : @step = @alt := change1\n' + LOCAL + F + 'step\nend',
+        refused('step has an equation for csimp, change: ' + MAYBE)),
+    'scoped_csimp': (STEP + 'namespace A\naxiom change : @step = @alt\nattribute [scoped csimp] change\nend A\nopen A in\n' + F + 'step',
+        refused('step has csimp: ' + MAYBE)),
+    'local_csimp_other': (STEP + 'axiom change : @step = @alt\n' + LOCAL + F + '(fun x => x % 3 == 0)\nend',
+        accepted('emit_u32_ATErv3_0_v')),
+    'local_csimp_std': ('section\nattribute [local csimp] List.map_eq_mapTR\n' + F + '(fun x => x % 3 == 0)\nend',
+        accepted('emit_u32_ATErv3_0_v')),
+    'equation_of_values': (STEP + 'theorem same (x : UInt32) : step x = !(x % 3 != 0) := by simp [step, bne]\n' + F + 'step',
+        accepted('emit_u32_ATErv3_0_v')),
     'unsafe_rec': ('unsafe def step._unsafe_rec (x : UInt32) : Bool := x % 5 == 0\ndef step (x : UInt32) : Bool := x % 3 == 0\n' + F + 'step',
-        refused('step has code of its own, step._unsafe_rec: compiled code that is not the definition')),
+        refused('step has code of its own, step._unsafe_rec: compiled code that may not be the definition')),
     'compiler_pass': ('import Lean\nopen Lean.Compiler.LCNF\n@[cpass] meta def pass : PassInstaller := { phase := .base, install := pure }\n' + F + '(fun x => x % 3 == 0)',
         refused('the module has entries for Lean.Compiler.LCNF.passManagerExt, which may change compiled code'), 'Init'),
     # imports: a name with » is printed without quotes, and Lean makes a path from it as it is
