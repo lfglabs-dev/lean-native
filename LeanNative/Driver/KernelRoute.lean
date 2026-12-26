@@ -83,7 +83,8 @@ def writeTable (dir : System.FilePath) (o : KernelOffer.Offer) (program : Progra
 
 /-- Tries the replacement in the program just ingested, for the executable `outBin`. An exit code: the build with the kernel
     is over, and `build-exe` ends with it. Otherwise the reason why the caller goes on as if nothing had been tried: no error
-    leaves here, no output was touched, and the steps of the search are not counted. -/
+    leaves here before the kernel stays, no output was touched, and the steps of the search are not counted. Once it stays,
+    an error is an error of the build. -/
 def attempt (args : List String) (outBin : String) (program : Program) : CoreM (Except String UInt32) := do
   let steps ← IO.getNumHeartbeats
   try withCurrHeartbeats do
@@ -91,10 +92,18 @@ def attempt (args : List String) (outBin : String) (program : Program) : CoreM (
         fun e => return .error s!"search: {← e.toMessageData.toString}" with
       | .ok o => pure o
       | .error why => return .error why
-    tryCatchRuntimeEx (handOver o) fun e => return .error s!"offer: {← e.toMessageData.toString}"
+    let ended ← match ← tryCatchRuntimeEx (handOver o) fun e => return .error s!"offer: {← e.toMessageData.toString}" with
+      | .ok ended => pure ended
+      | .error why => return .error why
+    -- the kernel stays: from here on nothing may lead to the ordinary build
+    let out ← (EIO.ofExcept ended : IO _)
+    IO.print out.stdout
+    IO.eprint out.stderr
+    return .ok out.exitCode
   finally IO.setNumHeartbeats steps
 where
-  handOver (o : KernelOffer.Offer) : CoreM (Except String UInt32) := do
+  /-- `.ok`: the mark is there, so the kernel stays, whether or not the output of `kernel-install` could be read. -/
+  handOver (o : KernelOffer.Offer) : CoreM (Except String (Except IO.Error IO.Process.Output)) := do
     let dir ← IO.FS.createTempDir
     -- beside the executable, so that a rename puts it in place
     let stage := System.FilePath.mk s!"{outBin}.stage-{← IO.monoNanosNow}"
@@ -102,14 +111,14 @@ where
       writeTable dir o program
       IO.FS.createDir stage
       let keep ← IO.getEnv keepVar
-      let out ← IO.Process.output { cmd := (← IO.appPath).toString
-                                    args := #["kernel-install", dir.toString, stage.toString] ++ args
-                                    env := #[("LEAN_ABORT_ON_PANIC", "1"), (keepVar, keep.map fun _ => (dir / "work").toString)] }
+      let ended ← EIO.toBaseIO <| IO.Process.output {
+        cmd := (← IO.appPath).toString
+        args := #["kernel-install", dir.toString, stage.toString] ++ args
+        env := #[("LEAN_ABORT_ON_PANIC", "1"), (keepVar, keep.map fun _ => (dir / "work").toString)] }
       if ← (dir / doneFile).pathExists then
         if let some d := keep then try IO.FS.rename (dir / "work") d catch _ => pure ()
-        IO.print out.stdout
-        IO.eprint out.stderr
-        return .ok out.exitCode
+        return .ok ended
+      let _ ← (EIO.ofExcept ended : IO _)
       return .error (← try IO.FS.readFile (dir / refusalFile) catch _ => pure "kernel-install failed")
     finally for d in [dir, stage] do try IO.FS.removeDirAll d catch _ => pure ()
 

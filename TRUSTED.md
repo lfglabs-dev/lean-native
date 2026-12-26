@@ -227,7 +227,8 @@ the runtime.
   except that `Replace.every_call_words` and `Replace.installed_program` show what `callsWithWords` gives in
   the semantics of `LNIR0`. They assume that a function outside the module, the runtime among them, returns a
   word of its scalar type in `externSigs` or `runtimeSig?` when it is called with words of the scalar types
-  there. They assume and show nothing about the type of an object.
+  there, and that code outside the module that enters one of its functions passes words of the scalar types
+  of the parameters. They assume and show nothing about the type of an object.
   Taken on trust in this file:
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.
@@ -243,6 +244,10 @@ the runtime.
     compares them, so a valid proof about one artifact (the hashed `.olean`) authorizes a replacement in
     another (the program handed over). The receipt of a replacement says so. The process that hands over has
     run the program's elaboration code.
+  - The entry into the module: stock's C code, initializers, the entry point and closures give each scalar
+    parameter of a function a word of its declared type. A closure enters by the boxed form (`_boxed`), which
+    must unbox each argument at that type before it calls the function. To reach the right symbol is not
+    enough. The theorems take this as a premise (`args`), and no check compares it with the code that enters.
   - `find` (`LeanNative/Driver/KernelOffer.lean`) offers only what `loudCall?` and `followsStock` let pass:
     they need the environment of the elaboration, which `kernel-install` does not have.
   - `K.decode` (`LeanNative/Transform/Replace/Decode.lean`), compiled, computes the function its theorem is

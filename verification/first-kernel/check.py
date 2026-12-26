@@ -183,6 +183,17 @@ for name, flags, want in [("kernel", [], with_kernel), ("--no-kernel", ["--no-ke
     r, exe, rec = outputs(f"--receipt-out={WORK / 'file' / 'x.json'}", *flags)
     if r.returncode != 1 or exe != want[0] or rec is not None or str(WORK / "file") not in r.stderr: bad(f"stage-4 receipt not written, {name}: {r}")
     print(f"order, {name}: {r.stderr.strip()}", flush=True)
+# the kernel stays when `build-exe` cannot pass on the output of `kernel-install` (more than one buffer of it): the build
+# ends with that error, and no ordinary build runs over what is published
+exe, rec = OUT / "divisor_sum", WORK / "full.json"
+for p in [exe, Path(f"{exe}.lnir.ll")]: p.unlink(missing_ok=True)
+with open("/dev/full", "w") as full:
+    r = subprocess.run([str(c) for c in [CC, "build-exe", "divisor_sum.lean", "--backend=hybrid", f"--backend-receipt={rec}", "-o", exe, *EXTRA]],
+                       cwd=WORK, env=ENV, stdout=full, stderr=subprocess.PIPE, text=True, timeout=120)
+if (r.returncode != 1 or "offer" in r.stderr or not r.stderr.strip() or not exe.exists() or exe.read_bytes() != with_kernel[0]
+        or Path(f"{exe}.lnir.ll").read_text() != with_kernel[1] or not rec.exists() or path(json.loads(rec.read_text())) != "kernel"):
+    bad(f"full: {r}")
+print(f"output not passed on: {r.stderr.strip()}", flush=True)
 
 # 3. renamed, refactored and independent programs
 def main_of(call, two=False):
