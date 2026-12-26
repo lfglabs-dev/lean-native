@@ -103,6 +103,9 @@ def run(native, lean, name, tmp):
         return f'the source is wrong: {plain.stdout}{plain.stderr}'
     flags = ['--enable-dataflow', '--dataflow-workers=4'] if name.startswith('workers') else []
     built = subprocess.run([native, 'build-exe', '--backend=hybrid', *FLAGS, *flags, path, '-o', exe], capture_output=True, text=True)
+    if name.startswith('workers') and os.environ.get('RUN'):  # another CPU: the driver must refuse the flag
+        print(f'{name}: not built, --dataflow-workers is for x86-64 only', flush=True)
+        return None if built.returncode != 0 and 'needs an x86-64 Linux host' in built.stderr else 'built for another CPU'
     if name.startswith('workers') and '--lto=thin' in FLAGS:  # a rule of the driver, with or without an image
         print(f'{name}: not built, --dataflow-workers requires --lto=off', flush=True)
         return None if built.returncode != 0 and 'requires --lto=off' in built.stderr else 'built with --lto=thin'
