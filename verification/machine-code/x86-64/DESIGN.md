@@ -43,6 +43,10 @@ Each step is a function on programs or code with a theorem that all runs, or the
   nothing that the loop does not load, and needs no masked load (`Mach` has none). A test before the loops, one comparison if the lower bound is a constant,
   sends loops of at most 16 rounds (`least`), and bounds for which an address would wrap, to the loop as written. 16 is measured on
   `sum_u64` (equal at 17 to 18 rounds), and one number for all loops; the theorems hold for every `least` from 8 on.
+- **`widenStore log limit : K → K`** (`WidenStore.lean`; `widenStore_denote`, `widenStore_inBounds`): the same for a loop
+  `for x { s; out[x] = e }` with loads from inputs and no sums. The step for the rounds that are left stores up to seven words again, with equal
+  values (`WidenBytes.lean`). Both theorems need `k.inBounds xs`: a run that leaves the buffer may differ, and no theorem about bytes speaks of one.
+  `vectors` takes this one if it finds such a loop, else `widen`; a program with both kinds of loops gets vectors only for those that store.
 - **`compileFast`** (`Fast.lean`): the first of `choices` that fits in the registers: four vectors for each variable with all constants in registers,
   else two, else one, with fewer and fewer constants in registers; else `compile`. `compileFast_correct` speaks of the meaning of the program as written, for
   every choice. A widened loop needs AVX512F and SSE2 (`features` lists CMOV, AVX512DQ and others where they are used); there is no test of the CPU at run time, so the loader picks `compile` or `compileFast`.

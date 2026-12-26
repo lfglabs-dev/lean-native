@@ -1,10 +1,10 @@
 import X86Lower.FormsProof
-import X86Lower.WidenAll
+import X86Lower.WidenStore
 
 /-!
 # The compiler with vectors for loops
 
-`compileFast` first gives loops over 64-bit words vectors (`Widen.lean`), then compiles as `compile` does. The meaning in
+`compileFast` first gives loops over 64-bit words vectors (`Widen.lean`, `WidenStore.lean`), then compiles as `compile` does. The meaning in
 its theorem is that of the program as written. The code needs AVX-512 if a loop has got vectors; `compile` stays for
 processors without it.
 -/
@@ -41,6 +41,33 @@ theorem widen_correct (h : compile (widen l n k) = some bytes) (hb : k.inBounds 
     Vec.Reaches cfg fp v (After k xs v ret a m) a m :=
   (compile_correct h (widen_inBounds l n k xs hb) hs.widen).trans fun _ _ q => .done q.of_widen
 
+/-- **Correctness with vectors for loops, those that store too**, for any choice of `l` and `n`. -/
+theorem widenStore_correct (h : compile (widenStore l n k) = some bytes) (hb : k.inBounds xs = true)
+    (hs : Before k (features (widenStore l n k)) xs bytes cfg fp v base ret a m) :
+    Vec.Reaches cfg fp v (After k xs v ret a m) a m := by
+  have o := widenStore_inBounds l n k xs hb
+  have e := widenStore_denote l n k xs hb
+  revert h hs o e
+  unfold X86Lower.widenStore
+  split
+  · intro h hs o e
+    refine (compile_correct h o ⟨hs.text, hs.textLow, hs.rip, hs.args, hs.buffer, hs.once, hs.textClear, hs.slot, hs.slotClear,
+      hs.slotLow, hs.slotAligned, hs.retLow, hs.cpu, hs.os⟩).trans fun _ _ q => .done ?_
+    exact ⟨q.rip, q.rsp, e ▸ q.result, q.memory, q.saved, q.df, q.upper⟩
+  · exact fun h hs _ _ => compile_correct h hb hs
+
+/-- `widenStore` if it finds a loop that stores, else `widen`. -/
+def vectors (l n : Nat) (k : K) : K := if .avx512f ∈ features (widenStore l n k) then widenStore l n k else widen l n k
+
+theorem vectors_correct (h : compile (vectors l n k) = some bytes) (hb : k.inBounds xs = true)
+    (hs : Before k (features (vectors l n k)) xs bytes cfg fp v base ret a m) :
+    Vec.Reaches cfg fp v (After k xs v ret a m) a m := by
+  revert h hs
+  unfold vectors
+  split
+  · exact fun h hs => widenStore_correct h hb hs
+  · exact fun h hs => widen_correct h hb hs
+
 /-- What to try: four vectors for each variable if all constant words fit in registers too; then two, then one, with fewer
 and fewer constant words in registers. -/
 def choices : List (Nat × Nat) :=
@@ -49,13 +76,13 @@ def choices : List (Nat × Nat) :=
 /-- The bytes and the CPU features that they need. If no choice fits in the registers, those of `compile`. -/
 def compileFast (k : K) : Option (List Byte × List Feature) :=
   (compile k).map fun bytes =>
-    (choices.findSome? fun c => (compile (widen c.1 c.2 k)).map (·, features (widen c.1 c.2 k))).getD (bytes, features k)
+    (choices.findSome? fun c => (compile (vectors c.1 c.2 k)).map (·, features (vectors c.1 c.2 k))).getD (bytes, features k)
 
 theorem compileFast_cases (h : compileFast k = some (bytes, fs)) :
-    (compile k = some bytes ∧ features k = fs) ∨ ∃ l n, compile (widen l n k) = some bytes ∧ features (widen l n k) = fs := by
+    (compile k = some bytes ∧ features k = fs) ∨ ∃ l n, compile (vectors l n k) = some bytes ∧ features (vectors l n k) = fs := by
   simp only [compileFast, Option.map_eq_some_iff] at h
   obtain ⟨p, hp, h⟩ := h
-  cases e : choices.findSome? fun c => (compile (widen c.1 c.2 k)).map (·, features (widen c.1 c.2 k)) with
+  cases e : choices.findSome? fun c => (compile (vectors c.1 c.2 k)).map (·, features (vectors c.1 c.2 k)) with
   | none => rw [e] at h; cases h; exact .inl ⟨hp, rfl⟩
   | some q =>
     rw [e] at h
@@ -73,7 +100,7 @@ theorem compileFast_correct (h : compileFast k = some (bytes, fs)) (hb : k.inBou
     (hs : Before k fs xs bytes cfg fp v base ret a m) : Vec.Reaches cfg fp v (After k xs v ret a m) a m := by
   rcases compileFast_cases h with ⟨h', rfl⟩ | ⟨l, n, h', rfl⟩
   · exact compile_correct h' hb hs
-  · exact widen_correct h' hb hs
+  · exact vectors_correct h' hb hs
 
 /-- The same for whole machines, as `compile_total`. -/
 theorem compileFast_total (h : compileFast k = some (bytes, fs)) (hb : k.inBounds xs = true) {X : Demo.Setting}

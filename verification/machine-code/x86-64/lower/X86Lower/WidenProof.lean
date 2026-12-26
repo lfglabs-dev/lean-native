@@ -604,14 +604,15 @@ theorem old_frame (hx : x ∈ W) (hok : okS p W x s0 [x] = some D') (hS : ∀ y 
     cases e; exact n rfl hx
 
 /-- The wide body against `p.lanes` old rounds, which go from `V 0` to `V p.lanes`: what it adds to the lanes of a sum is
-what they add to its word. -/
+what they add to its word. A variable that the body has set has in lane `j` its value after round `j`. -/
 theorem wide_step {V : Nat → St} (I : Ready p x b T) (hT : word T x = BitVec.ofNat 64 i) (hx : x ∈ W) (hW : ∀ y ∈ W, y < p.base)
     (hs : ∀ a ∈ p.sums, a ∈ W ∧ a ≠ x) (hi : i + p.lanes ≤ 2 ^ 60) (hok : okS p W x s0 [x] = some D')
     (hS : ∀ y ∈ sets s0, y ∈ W ∧ y ≠ x) (next : ∀ j < p.lanes, V (j + 1) = round inp x s0 (i + j) (V j))
     (hV : ∀ j, (∀ w y, (w = .i64 → y ∉ W) → wd (V j) w y = wd b w y) ∧ (V j).bufs = b.bufs) :
     let T' := (Stmt.seq (counters p x) (wide p W x s0)).exec inp T
     Ready p x b T' ∧ (∀ j < p.lanes, ∀ a ∈ p.sums, word (V (j + 1)) a = word (V j) a + (val p T' a j - val p T a j)) ∧
-      (T.ok = true → (∀ j < p.lanes, (V (j + 1)).ok = true) → T'.ok = true) := by
+      (T.ok = true → (∀ j < p.lanes, (V (j + 1)).ok = true) → T'.ok = true) ∧ word T' x = word T x ∧
+      ∀ y ∈ D', y ∈ W ∧ ∀ j < p.lanes, val p T' y j = word (V (j + 1)) y := by
   obtain ⟨c1, c2, c3⟩ := each_exec (inp := inp) (t := T) (y := x)
     (f := fun c => .vset 8 .i64 (p.at c x) (.bin .add (.splat (.bin .add (.var x) (lit (8 * c)))) (.var p.iota)))
     (v := fun c => Vector.ofFn fun l : Fin 8 => BitVec.ofNat 64 (i + 8 * c + l)) (P := fun _ => true) (hW x hx)
@@ -648,15 +649,16 @@ theorem wide_step {V : Nat → St} (I : Ready p x b T) (hT : word T x = BitVec.o
       congr 1; omega
     · rw [BitVec.sub_self, BitVec.add_zero]
       exact wd_word _ _ _ _ _ _ fun e => (hs a ha).2 (by cases e; rfl)
-  have R := (wide_rounds (inp := inp) hW (fun a m => (hs a m).1) hi s0 hok hS (fun y m => by
-    cases List.mem_singleton.1 m; exact ⟨hx, fun h => (hs _ h).2 rfl⟩) R0).2
+  obtain ⟨hD, R⟩ := wide_rounds (inp := inp) hW (fun a m => (hs a m).1) hi s0 hok hS (fun y m => by
+    cases List.mem_singleton.1 m; exact ⟨hx, fun h => (hs _ h).2 rfl⟩) R0
   have R : Rounds p W x i b t1 V D' ((wide p W x s0).exec inp t1) fun j => V (j + 1) := R.congr fun j hj => (next j hj).symm
   have e : T' = (wide p W x s0).exec inp t1 := by
     show (wide p W x s0).exec inp ((counters p x).exec inp _) = _
     rw [counters, ht1]
   rw [e]
   refine ⟨⟨I.few, fun w y n => (R.words w y).trans ((c1.wd w y).trans (I.words w y n)), R.fixed.pool, R.fixed.iota, R.bufs⟩,
-    fun j hj a ha => ?_, fun h0 h => R.ok (c3 h0 fun _ _ => rfl) h⟩
+    fun j hj a ha => ?_, fun h0 h => R.ok (c3 h0 fun _ _ => rfl) h,
+    R.start.trans hT.symm, fun y m => ⟨(hD y m).1, fun j hj => R.vals j hj y m⟩⟩
   rw [← old a ha j hj]
   exact R.sums j hj a ha
 
@@ -666,7 +668,7 @@ theorem Inv.step (I : Inv p W x b T U1) (hx : x ∈ W) (hW : ∀ y ∈ W, y < p.
   let V := fun j => loop (round inp x s0) 1 j i U1
   have hV : ∀ j, (∀ w y, (w = .i64 → y ∉ W) → wd (V j) w y = wd b w y) ∧ (V j).bufs = b.bufs :=
     old_frame hx hok hS ⟨I.rest, I.bufU⟩
-  obtain ⟨r1, r2, r3⟩ := wide_step (inp := inp) (V := V) (I.ready.set (BitVec.ofNat 64 i)) (wd_same _ .i64 _ _) hx hW hs hi hok hS
+  obtain ⟨r1, r2, r3, _⟩ := wide_step (inp := inp) (V := V) (I.ready.set (BitVec.ofNat 64 i)) (wd_same _ .i64 _ _) hx hW hs hi hok hS
     (fun j _ => loop_next _ _ _ _) hV
   have old : ∀ a j, val p (T.setVar (.int .i64, x) (BitVec.ofNat 64 i)) a j = val p T a j := fun a j =>
     congrArg (lane · j) (vc_word _ _ _ _ _)
@@ -986,7 +988,7 @@ theorem rest_step {V : Nat → St} {k : Nat} {e : Exp .i64} (I : Inv p.one W x b
   have R2 := R1.only b1 fun i ⟨a, m, e⟩ => by have := hb a m; show i < p.words; omega
   generalize (block (p.sums.map fun a => .vset 8 .i64 a (.splat (lit 0)))).exec inp T1 = T2 at b1 b2 b3 R2 ⊢
   -- the rounds
-  obtain ⟨c1, c2, c3⟩ := wide_step (inp := inp) (V := V) R2 ((b1.wd .i64 x).trans ((a1.wd .i64 x).trans hT0)) hx hW hs hi hok hS next hV
+  obtain ⟨c1, c2, c3, _⟩ := wide_step (inp := inp) (V := V) R2 ((b1.wd .i64 x).trans ((a1.wd .i64 x).trans hT0)) hx hW hs hi hok hS next hV
   have c4 := fun n => wide_other (inp := inp) (n := n) (p := p) (W := W) (x := x) (hW x hx) s0 (fun y m => hW y (hS y m).1) T2
   generalize (Stmt.seq (counters p.one x) (wide p.one W x s0)).exec inp T2 = T3 at c1 c2 c3 c4 ⊢
   have c5 : ∀ a ∈ p.sums, vc T3 (p.at 1 a) = vc T a := fun a m =>
