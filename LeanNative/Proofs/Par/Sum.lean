@@ -1,10 +1,10 @@
 import LeanNative.Proofs.Par.MarkFold
 
-/-! # Sums over the numbers below a word: from the recognised source to the code
+/-! # Reductions over the numbers below a word: from the recognised source to the code
 
 `sumTerm?` returns the loop `l` only if the kernel accepts the source definition and `l.source` as equal; that is a check
 in each build, not a theorem. From `l.source` on everything is proved: it has a meaning `g` (`Den`), and the sequential
-loop and the finished module with threads compute `g`, for every term of the sum. -/
+loop and the finished module with threads compute `g`, for every operation and term. -/
 
 set_option autoImplicit false
 
@@ -37,7 +37,7 @@ theorem U.exp_eval (n i acc : UInt64) (u : U) : u.exp.eval [.u64 n] i acc = u.va
     cases c <;> simp only [U.exp, U.val, Exp.eval, Cmp.eval, Cnd.eval, iha, ihb, iht, ihe] <;>
       by_cases h : a.val n i acc = b.val n i acc <;> simp [h]
 
-/-! ## The term of the sum -/
+/-! ## The term of the reduction -/
 
 theorem U.val_free (n i x y : UInt64) (u : U) (h : u.free = true) : u.val n i x = u.val n i y := by
   induction u with
@@ -51,39 +51,56 @@ theorem U.val_free (n i x y : UInt64) (u : U) (h : u.free = true) : u.val n i x 
     simp only [U.free, Bool.and_eq_true] at h
     simp only [U.val, iha h.1.1.1, ihb h.1.1.2, iht h.1.2, ihe h.2]
 
-theorem U.plus_val (n i x : UInt64) (a b : U) : (a.plus b).val n i x = a.val n i x + b.val n i x := by
-  unfold U.plus; split
-  · exact (UInt64.zero_add _).symm
-  · rfl
+theorem Red.zero_left (o : Red) (a : UInt64) : o.eval 0 a = a := (o.comm 0 a).trans (o.zero_right a)
 
-/-- One turn adds the term of the sum, whatever the accumulator is. -/
-theorem U.split_val (n i x y : UInt64) (u : U) : ∀ {e : U}, u.split = some e → u.val n i x = x + e.val n i y := by
+theorem U.join_val (o : Red) (n i x : UInt64) (a b : U) : (a.join o b).val n i x = o.eval (a.val n i x) (b.val n i x) := by
+  unfold U.join; split
+  · exact (o.zero_left _).symm
+  · cases o <;> first | rfl | simp [U.val, Red.eval, Cnd.eval]
+
+theorem Red.op_eval {o : Red} {op : Op} (h : o.op? = some op) (a b : UInt64) : op.eval a b = o.eval a b := by
+  cases o <;> cases h <;> rfl
+
+theorem U.side_val {o : Red} (n i x y : UInt64) {a b e : U} {a' b' : Option U}
+    (ha : ∀ {e : U}, a' = some e → a.val n i x = o.eval x (e.val n i y))
+    (hb : ∀ {e : U}, b' = some e → b.val n i x = o.eval x (e.val n i y)) (h : U.side o a b a' b' = some e) :
+    o.eval (a.val n i x) (b.val n i x) = o.eval x (e.val n i y) := by
+  unfold U.side at h
+  split at h
+  · next f =>
+    obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp h
+    rw [U.join_val, ha hs, U.val_free n i x y b f, o.assoc]
+  · split at h
+    · next f =>
+      obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp h
+      rw [U.join_val, hb hs, U.val_free n i x y a f, o.comm, o.assoc]
+    · cases h
+
+/-- Both ways to write the larger of two. -/
+theorem max_val {c : Cnd} (h : c = .lt ∨ c = .le) (a b : UInt64) : (if c.eval a b then b else a) = Red.max.eval a b := by
+  rcases h with rfl | rfl
+  · simp [Cnd.eval, Red.eval]
+  · simp only [Cnd.eval, Red.eval, decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt]
+    by_cases h₁ : a.toNat ≤ b.toNat <;> by_cases h₂ : a.toNat < b.toNat <;>
+      simp only [h₁, h₂, ite_true, ite_false] <;> first | omega | exact UInt64.toNat_inj.1 (by omega)
+
+/-- One turn joins the term of the reduction, whatever the accumulator is. -/
+theorem U.split_val (o : Red) (n i x y : UInt64) (u : U) :
+    ∀ {e : U}, u.split o = some e → u.val n i x = o.eval x (e.val n i y) := by
   induction u with
-  | acc => intro e h; cases h; exact (UInt64.add_zero _).symm
+  | acc => intro e h; cases h; exact (o.zero_right _).symm
   | idx | n | lit | shl | shr => intro e h; cases h
   | bin op a b iha ihb =>
     intro e h
-    cases op with
-    | add =>
-      simp only [U.split] at h
-      split at h
-      · next hb =>
+    simp only [U.split] at h
+    split at h
+    · next ho => exact (Red.op_eval ho _ _).trans (U.side_val n i x y iha ihb h)
+    · split at h
+      · next hs =>
+        obtain ⟨rfl, rfl, hb⟩ := hs
         obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp h
-        simp only [U.val, Op.eval, U.plus_val, iha hs, U.val_free n i x y b hb, UInt64.add_assoc]
-      · split at h
-        · next ha =>
-          obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp h
-          simp only [U.val, Op.eval, U.plus_val, ihb hs, U.val_free n i x y a ha]
-          rw [← UInt64.add_assoc, UInt64.add_comm _ x, UInt64.add_assoc, UInt64.add_comm (a.val n i y)]
-        · cases h
-    | sub =>
-      simp only [U.split] at h
-      split at h
-      · next hb =>
-        obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp h
-        simp only [U.val, Op.eval, iha hs, U.val_free n i x y b hb, UInt64.sub_eq_add_neg, UInt64.add_assoc]
+        simp only [U.val, Op.eval, iha hs, Red.eval, U.val_free n i x y b hb, UInt64.sub_eq_add_neg, UInt64.add_assoc]
       · cases h
-    | _ => cases h
   | ite c a b t e iha ihb iht ihe =>
     intro r h
     simp only [U.split] at h
@@ -94,7 +111,11 @@ theorem U.split_val (n i x y : UInt64) (u : U) : ∀ {e : U}, u.split = some e �
       obtain ⟨t', ht, e', he, rfl⟩ := h
       simp only [U.val, U.val_free n i x y a hf.1, U.val_free n i x y b hf.2, iht ht, ihe he]
       split <;> rfl
-    · cases h
+    · split at h
+      · next hm =>
+        obtain ⟨rfl, hc, rfl, rfl⟩ := hm
+        exact (max_val hc _ _).trans (U.side_val n i x y iha ihb h)
+      · cases h
 
 /-! ## What the written-back definition means -/
 
@@ -180,32 +201,36 @@ theorem Loop.source_den (l : Loop) : ∃ g : UInt64 → UInt64, Den [] l.source 
 /-! ## The loops that the compiler writes -/
 
 /-- The sequential loop over the term is the loop over the turn. -/
-theorem sum_value {l : Loop} {e : Exp} (h : l.term? = some e) (n : UInt64) :
-    (seqK (.sum e)).run [.u64 n] = n.toNat.fold (fun i _ a => l.turn.val n (UInt64.ofNat i) a) 0 := by
-  obtain ⟨s, hs, rfl⟩ := Option.map_eq_some_iff.mp h
+theorem sum_value {l : Loop} {o : Red} {e : Exp} (h : l.term? = some (o, e)) (n : UInt64) :
+    (seqK (.sum e o)).run [.u64 n] = n.toNat.fold (fun i _ a => l.turn.val n (UInt64.ofNat i) a) 0 := by
+  obtain ⟨o', _, h⟩ := List.exists_of_findSome?_eq_some h
+  obtain ⟨s, hs, h⟩ := Option.map_eq_some_iff.mp h
+  cases h
   rw [seqK_run]
-  show Nat.fold _ (fun i _ a => a + s.exp.eval [.u64 n] (UInt64.ofNat (0 + i)) a) 0 = _
-  simp only [U.exp_eval, Nat.zero_add, ← U.split_val n _ _ _ _ hs]
+  show Nat.fold _ (fun i _ a => (o.exp .acc s.exp).eval [.u64 n] (UInt64.ofNat (0 + i)) a) 0 = _
+  simp only [Red.exp_eval, Exp.eval, U.exp_eval, Nat.zero_add, ← U.split_val o n _ _ _ _ hs]
 
-/-- What `markSum` accepts is a sum, and its sequential loop computes the meaning of the written-back source. -/
+/-- What `markSum` accepts is a reduction, and its sequential loop computes the meaning of the written-back source. -/
 theorem markSum_sound {d d' : Decl} {l : Loop} {p : Plan} (h : markSum d l = some (p, d')) :
-    ∃ e, p = .sum e ∧ l.term? = some e ∧ ownE e = true ∧ d' = { lower d.name (seqK (.sum e)) with recursive := true } ∧
-      ∃ g : UInt64 → UInt64, Den [] l.source _ g ∧ ∀ n, (seqK (.sum e)).run [.u64 n] = g n := by
+    ∃ o e, p = .sum e o ∧ l.term? = some (o, e) ∧ ownE e = true ∧
+      d' = { lower d.name (seqK (.sum e o)) with recursive := true } ∧
+      ∃ g : UInt64 → UInt64, Den [] l.source _ g ∧ ∀ n, (seqK (.sum e o)).run [.u64 n] = g n := by
   simp only [markSum, bind, Option.bind_eq_some_iff] at h
-  obtain ⟨e, he, h⟩ := h
+  obtain ⟨⟨o, e⟩, he, h⟩ := h
+  dsimp only at h
   split at h
   · rename_i ok
     cases h
     simp only [Bool.and_eq_true, Plan.ok] at ok
     obtain ⟨g, h1, h2⟩ := l.source_den
-    exact ⟨e, rfl, he, ok.2.1, rfl, g, h1, fun n => (sum_value he n).trans (h2 n).symm⟩
+    exact ⟨o, e, rfl, he, ok.2.1, rfl, g, h1, fun n => (sum_value he n).trans (h2 n).symm⟩
   · cases h
 
 open LL LeanNative.Backend.TargetIR LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower in
 /-- The finished LLVM module computes the meaning of the written-back source, for every number of threads and whichever
 starts are refused. -/
-theorem sum_module_source {m : Module} {ll : LLVMModule} {f : String} {l : Loop} {e : Exp} {W minN : Nat}
-    (he : l.term? = some e) (h : threadsOk m ll f (.sum e) W minN = true) :
+theorem sum_module_source {m : Module} {ll : LLVMModule} {f : String} {l : Loop} {o : Red} {e : Exp} {W minN : Nat}
+    (he : l.term? = some (o, e)) (h : threadsOk m ll f (.sum e o) W minN = true) :
     ∃ g : UInt64 → UInt64, Den [] l.source _ g ∧
       ∀ {O : Oracle} (R : Runtime O) {gl : List (GlobalSym × BitVec 64)} {a : BitVec 64} (_ : gl.lookup (startName f) = some a)
         (T : Threads O R.Room rtNames ll gl (startName f) a) (n : UInt64) {μ : ByteMem}

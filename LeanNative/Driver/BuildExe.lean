@@ -951,12 +951,14 @@ def extractModuleInitSym (stockC : String) : String :=
     | none => none
   hits.getLastD "initialize_Main"
 
-/-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. -/
+/-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`.
+`lnir.o` is the only object that `--lto=thin` can make bitcode. `nativeObject` keeps it machine code, so that its
+symbols can be checked; the runtime is linked into it as bitcode either way. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
     (preEmittedLLVM? : Option String := none)
-    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) :
+    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) (nativeObject : Bool := false) :
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
@@ -1042,7 +1044,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
 
-    let ltoFlags : Array String := if ltoMode == "thin" then #["-flto=thin"] else #[]
+    let ltoObject := ltoMode == "thin" && !nativeObject
+    let ltoFlags : Array String := if ltoObject then #["-flto=thin"] else #[]
 
     if !nativeMod.decls.isEmpty then
       let llText ← match preEmittedLLVM? with
@@ -1092,7 +1095,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
-      if ltoMode == "off" then
+      if !ltoObject then
         let nmArgsLnir := if arch.isDarwin then #["-g", lnirObj] else #["--defined-only", lnirObj]
         let lnirSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsLnir) arch.isDarwin
         for d in nativeMod.decls do

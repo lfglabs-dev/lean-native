@@ -160,6 +160,20 @@ def twoSums (m : Nat) : Fold :=
     { twoSums 65521 with steps := [.comp 1, .comp 0] }, { twoSums 65521 with seeds := [65521, 0] },
     { twoSums 65521 with seeds := [1] } ].all fun F => !(Plan.fold F).ok
 
+/-- One 64-bit word, joined by `op` to a term of the byte. -/
+def byteRed (op : WOp) : Fold :=
+  { widths := [.w64], steps := [.bin .w64 op (.comp 0) (.bin .w64 .mul (.cast .w64 .byte) (.lit .w64 3))], seeds := [7], m := 2 ^ 64,
+    finish := .comp 0 }
+
+-- a reduction of words needs no modulus; the operation must be associative with unit 0, its term free of the state
+#guard [.add, .or, .xor].all fun op => (Plan.fold (byteRed op)).ok
+#guard [.sub, .mul, .and, .div, .mod].all fun op => !(Plan.fold (byteRed op)).ok
+#guard [ { byteRed .add with m := 2 ^ 63 }, { byteRed .xor with m := 2 ^ 32 }, { byteRed .xor with steps := [.bin .w64 .xor (.comp 0) (.comp 0)] },
+    { byteRed .xor with steps := [.bin .w64 .xor (.bin .w64 .add (.comp 0) (.lit .w64 1)) (.cast .w64 .byte)] },
+    { byteRed .xor with seeds := [2 ^ 64] } ].all fun F => !(Plan.fold F).ok
+#guard (installPar (withReadOps (.fold (byteRed .xor)) { moduleName := "Main", decls := [seqDecl "f" (.fold (byteRed .xor))] })
+  "f" (.fold (byteRed .xor)) 4 65536).isSome
+
 def foldF : Plan := .fold (twoSums 65521)
 def beforeF : Module := withReadOps foldF { moduleName := "Main", decls := [
   { name := "g", params := [{ id := 0, ty := i64 }], retTy := i64, body := .ret 0 }, seqDecl "f" foldF] }
@@ -236,6 +250,10 @@ def refusal (glibc : Bool) (v : String) : Option String :=
   match LeanNative.Driver.Par.workersOf ["--dataflow-workers=1", "--lto=off", "--opt=-O3", x] .hybrid true false true with
   | .error e => e.endsWith "given twice"
   | .ok _ => false
+#guard ["off", "thin", "full", ""].map (fun x =>
+  match LeanNative.Driver.Par.workersOf ["--dataflow-workers=4", "--lto=" ++ x] .hybrid true false true with
+  | .ok W => W == some 4
+  | .error _ => false) == [true, true, false, false]
 -- coreutils marks a digest whose path contains a backslash or a newline
 run_cmd do
   let dir ← IO.FS.createTempDir
@@ -247,7 +265,36 @@ run_cmd do
   IO.FS.removeDirAll dir
 -- W, min_n and the interface version are in every parallel cache key
 #guard (LeanNative.Driver.Par.cacheTag 4 != LeanNative.Driver.Par.cacheTag 8) && LeanNative.Driver.Par.cacheTag 4 != ""
-#guard LeanNative.Driver.Par.minItems 4 == 65536 && LeanNative.Driver.Par.minItems 5 == 1048576
+#guard LeanNative.Driver.Par.minItems 4 == 131072 && LeanNative.Driver.Par.minItems 5 == 1048576
+
+/-! ## How the readers see `>`, `≥` and `max`
+
+These pin what Lean's library makes of them. A change there would leave such a loop sequential, with no other sign. -/
+
+def pinGt (a b : UInt64) : UInt64 := if a > b then 1 else 2
+def pinGe (a b : UInt64) : UInt64 := if a ≥ b then 1 else 2
+def pinMax (a b : UInt64) : UInt64 := max a b
+def pinMaxLoop (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => max acc i.toUInt64) 0
+def pinGtLoop (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if i.toUInt64 > acc then i.toUInt64 else acc) 0
+def pinGeLoop (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if i.toUInt64 ≥ acc then i.toUInt64 else acc) 0
+
+open Lean Meta in
+run_meta do
+  let body {α} (f : Name) (k : Expr → Expr → Expr → MetaM α) : MetaM α := do
+    lambdaBoundedTelescope (← getConstInfo f).value! 2 fun xs e => k xs[0]! xs[1]! e
+  for (f, want, swapped) in [(``pinGt, Cnd.lt, true), (``pinGe, Cnd.le, true)] do
+    body f fun a b e => do
+      let some (c, x, y) ← readCnd (e.getArg! 1) | throwError "{f}: the condition is not read: {e}"
+      unless c == want && x == (if swapped then b else a) && y == (if swapped then a else b) do
+        throwError "{f}: read as another comparison: {e}"
+  -- `max a b` unfolds to `if a ≤ b then b else a`
+  body ``pinMax fun a b e => do
+    let u ← (readU { n := a, i := a, acc := b } e).run' readLimit
+    unless u == some (.ite .le .n .acc .acc .n) do throwError "max is no longer `if a ≤ b then b else a`: {e}"
+  for f in [``pinMaxLoop, ``pinGtLoop, ``pinGeLoop] do
+    match ← sumTerm? (← getConstInfo f).value! with
+    | .ok (_, .sum _ .max) => pure ()
+    | _ => throwError "{f}: not read as a reduction with max"
 
 #guard LeanNative.Driver.escJson "a\"\\\n\t\r\x00\x1f é" == "a\\\"\\\\\\n\\u0009\\u000d\\u0000\\u001f é"
 
@@ -355,7 +402,20 @@ def viaFor (n : UInt64) : UInt64 := Id.run do
 def horner (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc * 3 + i.toUInt64) 0
 def capped (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if acc < 100 then acc + i.toUInt64 else acc) 0
 def doubled (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc + (acc + i.toUInt64)) 0
+def smallest (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if mix i.toUInt64 < acc then mix i.toUInt64 else acc) 0
+def both (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => (acc ||| i.toUInt64) ^^^ mix i.toUInt64) 0
 def swapped (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => i.toUInt64 - acc) 0
+-- other operations than `+`
+def viaXor (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if i.toUInt64 % 3 = 0 then acc else mix i.toUInt64 ^^^ acc) 0
+def viaOr (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => acc ||| (i.toUInt64 * 6)) 0
+def viaMax (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => max acc (mix i.toUInt64)) 0
+def record (n : UInt64) : UInt64 := Id.run do
+  let mut m := 0
+  for i in [0:n.toNat] do
+    let v := mix i.toUInt64
+    if v > m then m := v
+  return m
+def atLeast (n : UInt64) : UInt64 := n.toNat.fold (fun i _ acc => if acc ≥ mix i.toUInt64 then acc else mix i.toUInt64) 0
 -- other loops: a start value, an end before n, a `break`, a result that is not the sum
 def leaves (n : UInt64) : UInt64 := Id.run do
   let mut c := 0
@@ -471,14 +531,19 @@ def sharedFor (n : UInt64) : UInt64 := Id.run do
 def sumSeen (c : Lean.Name) : Lean.MetaM String := do
   let some (.defnInfo i) := (← Lean.getEnv).find? c | throwError "no definition"
   return match ← sumTerm? i.value with
-    | .ok (l, _) => if (markSum cand l).isSome && (markSum { cand with retTy := .scalar .i32 } l).isNone then "sum" else "refused"
+    | .ok (l, .sum _ o) =>
+      if (markSum cand l).isNone || (markSum { cand with retTy := .scalar .i32 } l).isSome then "refused"
+      else if o = .add then "sum" else ((reprStr o).splitOn ".").getLast!
+    | .ok _ => "fold"
     | .error .join => "join"
     | .error .shape => "shape"
 
 /-- info: ["sum", "sum", "sum", "sum", "sum"] -/
 #guard_msgs in #eval [``okSrc, ``cube, ``viaFold, ``divisors, ``viaFor].mapM sumSeen
-/-- info: ["sum", "join", "join", "join", "join"] -/
-#guard_msgs in #eval [``subSrc, ``horner, ``capped, ``doubled, ``swapped].mapM sumSeen
+/-- info: ["xor", "or", "max", "max", "max"] -/
+#guard_msgs in #eval [``viaXor, ``viaOr, ``viaMax, ``record, ``atLeast].mapM sumSeen
+/-- info: ["sum", "join", "join", "join", "join", "join", "join"] -/
+#guard_msgs in #eval [``subSrc, ``horner, ``capped, ``doubled, ``swapped, ``smallest, ``both].mapM sumSeen
 /-- info: ["shape", "shape", "shape", "shape", "shape"] -/
 #guard_msgs in #eval [``seed1, ``shorter, ``leaves, ``from1, ``plus1].mapM sumSeen
 /-- info: ["shape", "sum", "shape", "sum", "shape", "sum"] -/

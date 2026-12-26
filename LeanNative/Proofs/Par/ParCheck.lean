@@ -155,18 +155,18 @@ theorem lookup_perm {h h' : Heap} (hi : Inv h) (hi' : Inv h') (hp : h'.cells.Per
 /-- The argument of a call of `f`: a word for a sum; for a fold an array object, live in the heap. -/
 def Arg (A : Arrays) (p : Plan) (h : Heap) (v : Val) (n : UInt64) (ex : List LVal) (ws : List UInt64) : Prop :=
   match p with
-  | .sum _ => v = word n ∧ ex = [] ∧ ws = []
+  | .sum .. => v = word n ∧ ex = [] ∧ ws = []
   | .fold _ => ∃ (a : Addr) (d : ByteArray), h.isLive a = true ∧ A.data a = some d ∧ d.size < 2 ^ 64 ∧
       v = .ptr a ∧ n = UInt64.ofNat d.size ∧ ex = [.bytes d] ∧ ws = [A.base a]
 
-theorem Arg.sum {A : Arrays} (e : Exp) (h : Heap) (n : UInt64) : Arg A (.sum e) h (word n) n [] [] := ⟨rfl, rfl, rfl⟩
+theorem Arg.sum {A : Arrays} (e : Exp) (h : Heap) (n : UInt64) {o : Red} : Arg A (.sum e o) h (word n) n [] [] := ⟨rfl, rfl, rfl⟩
 theorem Arg.fold {A : Arrays} (F : Fold) {h : Heap} {a : Addr} {d : ByteArray} (hl : h.isLive a = true) (hd : A.data a = some d)
     (hs : d.size < 2 ^ 64) : Arg A (.fold F) h (.ptr a) (UInt64.ofNat d.size) [.bytes d] [A.base a] :=
   ⟨a, d, hl, hd, hs, rfl, rfl, rfl, rfl⟩
 
 theorem Arg.input {A p h v n ex ws} (ha : Arg A p h v n ex ws) : Input A p n ex ws := by
   cases p with
-  | sum e => obtain ⟨rfl, rfl, rfl⟩ := ha; exact .sum _ _
+  | sum e o => obtain ⟨rfl, rfl, rfl⟩ := ha; exact .sum _ _
   | fold F => obtain ⟨a, d, _, hd, hs, rfl, rfl, rfl, rfl⟩ := ha; exact ⟨a, d, hd, hs, rfl, rfl, rfl⟩
 
 /-- What the sequential loop of the plan returns, as the value of `f`. -/
@@ -204,7 +204,7 @@ theorem mapM_one {env : VarEnv} {x v} (h : env.lookup? x = some v) : [x].mapM en
 
 theorem seqK_wf {p : Plan} (hp : p.ok = true) : (seqK p).wf = true := by
   cases p with
-  | sum e => have := (Plan.ok_step hp).1; simp only [K.wf, seqK, this]; rfl
+  | sum e o => have := (Plan.ok_step hp).1; simp only [K.wf, seqK, this]; rfl
   | fold F => simp only [Plan.ok, Bool.and_eq_true] at hp; exact hp.1.1.2
 
 /-- A call of the sequential loop with the words `n` and `ws`. -/
@@ -281,7 +281,7 @@ theorem par_call {A : Arrays} {m : Module} {f p W minN} (hk : parOk m f p W minN
     rintro v h' ⟨rfl, c, q⟩
     exact hr h' c q
   · cases p with
-    | sum e =>
+    | sum e o =>
       obtain ⟨rfl, rfl, rfl⟩ := ha
       refine go [(0, word n)] rfl (parBody_ok hk (.sum e n) ⟨hc.inv, hc.quiet, ?_⟩ ⟨rfl, rfl⟩)
       simp; rfl
@@ -329,7 +329,7 @@ theorem seqDecl_call {A : Arrays} {P : ProgEnv} {f : String} {p : Plan} (hp : p.
   have wf := seqK_wf hp
   have runs := (seqK_runs hp hi).2
   cases p with
-  | sum e =>
+  | sum e o =>
     obtain ⟨rfl, rfl, rfl⟩ := ha
     refine .callInternal (argVals := [word n]) (by simp [hx]) hd rfl
       (LeanNative.Replace.body_ok wf (hi.args.reads hr) runs (hi.args.holds (Nat.le_refl _) fun q x hq => ?_)) ?_

@@ -26,7 +26,7 @@ def adlerF : Fold :=
 theorem adler_law (L r0 r1 a b : Nat) :
     adlerF.joinV [a, b] [r0, r1] L = [(a + r0) % 65521, (b + r1 + L * a) % 65521] := by
   have h : adlerF.nil = [[0, 0], [1, 0]] := by decide +kernel
-  simp [Fold.joinV, Fold.N, h, sg, show adlerF.dim = 2 from rfl, show adlerF.m = 65521 from rfl, List.range_succ]
+  simp [Fold.joinV, show adlerF.red? = none from rfl, Fold.N, h, sg, show adlerF.dim = 2 from rfl, show adlerF.m = 65521 from rfl, List.range_succ]
 
 theorem adler_eq (d : ByteArray) :
     (adler32 d).toNat = adlerF.finish.val ((d.data.toList.map (·.toNat)).foldl adlerF.stepV adlerF.seeds) 0 := by

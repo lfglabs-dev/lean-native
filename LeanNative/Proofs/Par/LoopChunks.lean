@@ -126,17 +126,17 @@ abbrev LVal := LeanNative.Replace.Val
     `ex` are the arguments of the loop behind `n`, `ws` their machine words. -/
 def Input (A : Arrays) (p : Plan) (n : UInt64) (ex : List LVal) (ws : List UInt64) : Prop :=
   match p with
-  | .sum _ => ex = [] ∧ ws = []
+  | .sum .. => ex = [] ∧ ws = []
   | .fold _ => ∃ (a : Addr) (d : ByteArray), A.data a = some d ∧ d.size < 2 ^ 64 ∧
       n = UInt64.ofNat d.size ∧ ex = [.bytes d] ∧ ws = [A.base a]
 
-theorem Input.sum {A : Arrays} (e : Exp) (n : UInt64) : Input A (.sum e) n [] [] := ⟨rfl, rfl⟩
+theorem Input.sum {A : Arrays} (e : Exp) (n : UInt64) {o : Red} : Input A (.sum e o) n [] [] := ⟨rfl, rfl⟩
 
 variable {p : Plan} {n : UInt64} {ex : List LVal}
 
 theorem Input.args (h : Input A p n ex ws) : Args A (.u64 :: p.extra) (.u64 n :: ex) (n :: ws) := by
   cases p with
-  | sum e => obtain ⟨rfl, rfl⟩ := h; refine ⟨rfl, fun p hp => ?_, fun p hp => ?_⟩ <;> match p, hp with | 0, hp => simp_all [arg, LeanNative.Replace.Val.word]
+  | sum e o => obtain ⟨rfl, rfl⟩ := h; refine ⟨rfl, fun p hp => ?_, fun p hp => ?_⟩ <;> match p, hp with | 0, hp => simp_all [arg, LeanNative.Replace.Val.word]
   | fold F =>
     obtain ⟨a, d, hd, hn, rfl, rfl, rfl⟩ := h
     refine ⟨rfl, fun p hp => ?_, fun p hp => ?_⟩
@@ -197,11 +197,12 @@ theorem own_reads : ∀ e : Exp, ownE e = true → readsAtIdx e = true := by
 theorem Plan.ok_step (h : p.ok = true) : p.step.wf (.u64 :: p.extra) true true = true ∧ readsAtIdx p.step = true := by
   simp only [Plan.ok, Bool.and_eq_true] at h
   cases p with
-  | sum e =>
+  | sum e o =>
     have h : ownE e = true := h.1
-    refine ⟨?_, ?_⟩
-    · simp only [Plan.step, Plan.extra, Exp.wf, Bool.true_and]; exact wf_mono e h
-    · simp only [Plan.step, readsAtIdx, Bool.true_and]; exact own_reads e h
+    have w := wf_mono e h
+    have r := own_reads e h
+    cases o <;> simp only [Plan.step, Plan.extra, Red.exp, Exp.wf, readsAtIdx, Bool.true_and, Bool.and_true, Bool.and_self]
+      <;> first | exact ⟨w, r⟩ | simp only [w, r, Bool.and_self, and_self]
   | fold F =>
     have h := h.1
     simp only [Bool.and_eq_true, K.wf] at h
@@ -425,14 +426,14 @@ theorem ownE_acc (n i z : UInt64) : ∀ e : Exp, ownE e = true → e.eval [.u64 
   | read p j ih => intro h; simp only [Exp.wf, Bool.and_eq_true] at h; simp only [Exp.eval, ih h.2]
   | _ => intro _; rfl
 
-theorem turns_sum {e : Exp} (h : ownE e = true) (n : UInt64) (lo : Nat) (z : UInt64) :
-    ∀ m, turns (.sum e) n [] lo m z = z + turns (.sum e) n [] lo m 0
-  | 0 => by simp [turns]
+theorem turns_sum {e : Exp} {o : Red} (h : ownE e = true) (n : UInt64) (lo : Nat) (z : UInt64) :
+    ∀ m, turns (.sum e o) n [] lo m z = o.eval z (turns (.sum e o) n [] lo m 0)
+  | 0 => by simp [turns, Red.zero_right]
   | m + 1 => by
     rw [turns_succ, turns_succ, turns_sum h n lo z m]
-    show _ + e.eval _ _ _ = _ + (_ + e.eval _ _ _)
-    rw [ownE_acc n _ _ e h, ownE_acc n _ (turns _ _ _ _ _ 0) e h]
-    exact UInt64.add_assoc _ _ _
+    show (o.exp .acc e).eval _ _ _ = o.eval _ ((o.exp .acc e).eval _ _ _)
+    rw [o.exp_eval, o.exp_eval, ownE_acc n _ _ e h, ownE_acc n _ (turns _ _ _ _ _ 0) e h]
+    exact o.assoc _ _ _
 
 /-- The bytes `lo .. lo + m - 1` of an array, as numbers. -/
 def bytesAt (d : ByteArray) (lo m : Nat) : List Nat := (List.range' lo m).map fun i => (d.data.getD i 0).toNat
@@ -475,10 +476,10 @@ theorem join_turns (hp : p.ok = true) (hi : Input A p n ex ws) {x y : Nat} (hxy 
   have hn := n.toNat_lt
   rw [turns_add]
   cases p with
-  | sum e =>
+  | sum e o =>
     obtain ⟨rfl, rfl⟩ := hi
     have h : ownE e = true := by simp only [Plan.ok, Bool.and_eq_true] at hp; exact hp.1
-    rw [turns_sum h n x (turns (.sum e) n [] 0 x _)]; rfl
+    rw [turns_sum h n x (turns (.sum e o) n [] 0 x _)]; exact o.exp_eval _ _ _ _ _
   | fold F =>
     obtain ⟨a, d, hd, hs, rfl, rfl, rfl⟩ := hi
     have h : F.ok = true := by simp only [Plan.ok, Bool.and_eq_true] at hp; exact hp.1.1.1

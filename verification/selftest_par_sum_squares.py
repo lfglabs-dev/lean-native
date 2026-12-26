@@ -176,7 +176,7 @@ if w_flags:
     if BUG == "leading-zero": value = value.lstrip("0")
     if len(w_flags) > 1 or not eq or value not in [str(i) for i in range(1, 17)]: die()
     W = int(value)
-    combo = ("--enable-dataflow" not in flags or "--backend=hybrid" not in flags or "--lto=thin" in flags
+    combo = ("--enable-dataflow" not in flags or "--backend=hybrid" not in flags or "--lto=full" in flags
              or len(opts) > 1 or (opts and opts[0] not in ("-O0", "-O1", "-O2", "-O3")))
     if combo and not (BUG == "combo-at-W1" and W == 1): die()
 opt = opts[0] if opts else "-O3"
@@ -194,9 +194,9 @@ if W > 1:
     elif "threadsOk (x : Nat) : Bool := false" in lean: refused = "threadsOk"
     elif "IO Bool := pure false" in lean: refused = "link"
 parallel = W > 1 and refused is None
-min_n = 65536 if W <= (5 if BUG == "minN-5" else 4) else 1048576
+min_n = 131072 if W <= (5 if BUG == "minN-5" else 4) else 1048576
 defs = [f"-DPROGRAM={program}"] + ([f"-DW={W}", f"-DMIN_N={min_n}"] if parallel else ["-DSEQUENTIAL", "-DW=1"])
-if BUG == "minN-5-binary" and W == 5: defs = [d.replace("MIN_N=1048576", "MIN_N=65536") for d in defs]
+if BUG == "minN-5-binary" and W == 5: defs = [d.replace("MIN_N=1048576", "MIN_N=131072") for d in defs]
 if startup: defs.append("-DSTARTUP")
 sym = "l_sumSquares"
 if len(names) == 2:
@@ -247,7 +247,7 @@ def report(name: str, ok: bool, detail: str = "") -> None:
 
 def part_a() -> None:
     ok = all(demo.squares_below(m) == sum(i * i for i in range(m)) for m in range(300))
-    for n in (0, 1, 7, 65535, 65536, 65537):
+    for n in (0, 1, 7, 131071, 131072, 131073):
         for w in demo.WORKERS_ON:
             ok &= sum(demo.oracle_chunk(n, w, k) for k in range(w)) & demo.MASK64 == demo.oracle_total("sq", n)
     ok &= demo.oracle_total("sq", demo.BIG_N) == demo.BIG_VALUE
@@ -260,7 +260,7 @@ def standin(work: Path, bug: str | None, W: int = 4, opt: str = "-O0") -> Path:
     if not exe.exists():
         src = work / "standin.c"
         src.write_text(STANDIN_C)
-        defs = [f"-DW={W}", f"-DMIN_N={demo.MIN_N.get(W, 65536)}", "-DPROGRAM=0"] + ([f"-D{bug}"] if bug else [])
+        defs = [f"-DW={W}", f"-DMIN_N={demo.MIN_N.get(W, 131072)}", "-DPROGRAM=0"] + ([f"-D{bug}"] if bug else [])
         p = demo.run(["cc", opt, *defs, str(src), "-o", str(exe), "-pthread", "-ldl"])
         demo.require(p.returncode == 0, f"stand-in does not compile: {p.stderr[-500:]}")
     return exe
@@ -268,7 +268,7 @@ def standin(work: Path, bug: str | None, W: int = 4, opt: str = "-O0") -> Path:
 
 def part_b(work: Path) -> None:
     obs = demo.compile_observer(work)
-    n = 65537  # minN + 1 for W <= 4
+    n = 131073  # minN + 1 for W <= 4
 
     def case(name, bug, expect, *, check="parallel", W=4, opt="-O0", **kw):
         try:
@@ -306,7 +306,7 @@ def part_b(work: Path) -> None:
     case("join-failure-ignored", "BUG_IGNORE_JOIN", "no-abort", check="failed-join", fail_join=1)
 
     exe = standin(work, None)
-    r = demo.observe(obs, exe, 65535, 4, work)
+    r = demo.observe(obs, exe, 131071, 4, work)
     report("B-below-minN-zero-starts", not r.attempts and r.base is not None, f"{len(r.attempts)} starts")
     try:
         demo.check_link(exe)
@@ -380,13 +380,13 @@ def part_d(work: Path, root: Path, driver: Path) -> None:
 
     cache, start, two = "9-cache-and-options", "startup-action", "one-candidate"
     case("leading-zero-accepted", cache, r"value '04' \(rc=0", "leading-zero")
-    case("combination-accepted-at-W1", cache, r"--lto=thin at W=1 \(rc=0", "combo-at-W1")
+    case("combination-accepted-at-W1", cache, r"--lto=full at W=1 \(rc=0", "combo-at-W1")
     case("output-left-on-refusal", cache, r"left \['sq\.lnir\.ll'\]", "output-left")
-    case("minN-wrong-for-W5", cache, r"build receipt W=5: .{0,160}'min_n': 65536", "minN-5")
+    case("minN-wrong-for-W5", cache, r"build receipt W=5: .{0,160}'min_n': 131072", "minN-5")
     case("minN-wrong-in-the-W5-binary", cache, r"W=5 n=1048575: 5 thread starts", "minN-5-binary")
     case("variant-wrong-reason", "7-zero-starts", r"dataflow_parallel_refused='lowerPar', expected 'recognition'", "variant-reason")
     case("refused-list-absent", "7-zero-starts", r"dataflow_parallel=None, expected \[\]", "no-empty-list")
-    case("startup-not-refused", start, r"initialize n=65536: 4 thread starts", "startup-ignored")
+    case("startup-not-refused", start, r"initialize n=131072: 4 thread starts", "startup-ignored")
     case("startup-wrong-reason", start, r"dataflow_parallel_refused='install', expected 'startup'", "startup-reason")
     case("both-functions-parallel", two,
          r"only, found \['l_alphaSquares__[^\]]*'l_zetaSquares__[^\]]*\]", "both-parallel")

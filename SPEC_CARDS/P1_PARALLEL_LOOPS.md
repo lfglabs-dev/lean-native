@@ -4,14 +4,19 @@
 `LeanNative/Backend/{ParLower,ParLLVMCheck}.lean`, `LeanNative/Driver/{Par,ParHeads,ParRecognise,ParStack}.lean`,
 `LeanNative/Proofs/Par/**`, `LeanNative/Proofs/Replace/**`.
 
-An unchanged Lean sum of squares goes through `build-exe --backend=hybrid --enable-dataflow --lto=off
+An unchanged Lean sum of squares goes through `build-exe --backend=hybrid --enable-dataflow
 --dataflow-workers=W` (W = 2 to 16). Its loop is cut into W chunks. Generated code starts and joins the
-threads itself; no C is written. Below `minN` (65,536 for W up to 4, else 1,048,576) the sequential loop
+threads itself; no C is written. Below `minN` (131,072 for W up to 4, else 1,048,576) the sequential loop
 runs. Without the option the output does not change.
+
+`--lto=thin` is accepted with the option, but a build with threads compiles `lnir.o` as machine code, so that its
+symbols can be checked, and does no ThinLTO link. A build that falls back to sequential code does.
 
 **Loops.** `f : UInt64 → UInt64` whose body is `n.toNat.fold`, `foldl` over `List.range n.toNat` or
 `for i in [0:n.toNat]` with one variable, from 0, that is the result. On every path a turn adds something that does not
-depend on the accumulator: `acc + e`, `acc - e`, `if c then acc + e else acc`, also nested. `e` and `c` are any terms of
+depend on the accumulator: `acc + e`, `acc - e`, `if c then acc + e else acc`, also nested. Instead of `+` it may be
+`|||`, `^^^` or `max` (as `max`, or as `if` with any of `<`, `≤`, `>`, `≥`), one operation in the whole loop. `min`, `&&&` and
+`*` are refused (`join`): 0 is not their unit, and every chunk starts from 0. `e` and `c` are any terms of
 `UInt64` operations, comparisons, shifts by literals and `if` over `i`, `n` and literals; functions of the source are
 unfolded, up to a fixed depth. Other terms, such as `i <<< n`, stay sequential. `U.split` derives `e` from the turn (`Transform/ParSum`). Names and sizes are not looked at.
 
@@ -24,11 +29,11 @@ A chunk whose start is refused runs on the caller. A failed join calls `abort`.
 | Statement | Theorem |
 |---|---|
 | The recognized source definition evaluates to what the written loop returns | `ThreadRules.markPar_sound` |
-| If `U.split` gives `e`, a turn adds `e`, for every index, parameter and accumulator | `ThreadRules.U.split_val` |
-| The sequential loop of an accepted sum returns the meaning of the written-back source | `ThreadRules.markSum_sound` |
+| If `U.split o` gives `e`, a turn joins `e` to the accumulator with the selected operation `o` (`+`, `\|\|\|`, `^^^`, `max`), for every index, parameter and accumulator | `ThreadRules.U.split_val` |
+| The sequential loop of an accepted reduction returns the meaning of the written-back source | `ThreadRules.markSum_sound` |
 | So does the LLVM module that `threadsOk` accepts, under the premises below | `ThreadRules.sum_module_source` |
-| The chunk totals add up to the sequential total, for every W | `ThreadRules.cuts_ok` |
-| For every pattern of refused starts the parent returns that sum and leaves the heap as it was | `ThreadRules.chunks_ok`, `parallel_ok` |
+| The chunk totals, joined onto the start value in the order of the chunks with the loop's operation, give the sequential result, for every W from 1 below 2^64 | `ThreadRules.cuts_ok` |
+| For every pattern of refused starts the parent returns that ordered reduction and leaves the heap as it was | `ThreadRules.chunks_ok`, `parallel_ok` |
 | What can be observed of a run before the install, from a well-formed heap, also holds after it, for all calling code | `ThreadRules.installPar_observes` |
 | In a printed LLVM module that `threadsOk` accepts, a call of `f` returns the value of the loop, for every n and pattern of refused starts, and leaves the caller's memory unchanged | `ThreadRules.LL.threads_ok_checked` |
 | The premises of the last theorem can be met, with other orders of execution | `ThreadRules.LL.threads_ok_orc` |
@@ -59,6 +64,13 @@ Such a loop is also refused if its compiled code calls anything but `ThreadRules
 * Premises of `threads_ok_checked`: `Runtime` (allocate, set, get, release) and `Threads` (what
   `pthread_create` and `pthread_join` do and what may change in between). That glibc satisfies them is trusted, see
   "Threads started by generated code" in `TRUSTED.md`.
+* A further premise, for a fold over a `ByteArray` only (`Given` and `Arr` in `Proofs/Par/LL/Main.lean`): the argument is
+  an initialized array object in one live block, aligned to 8, whose element addresses are numbers of 64 bits, with
+  `d.size < 2^63` (`Arr.small`). So no index into it is negative when `getelementptr inbounds i8` reads it as signed.
+  For Lean's arrays this holds because the elements lie in one allocation of the process: `lean_alloc_sarray` checks
+  the byte count for overflow and panics, as does an allocation that fails, and x86-64 Linux gives a process at most
+  2^56 bytes of addresses. No theorem says so; it rests on the trusted runtime and system. A reduction over the numbers
+  below a word reads no array and has no such premise.
 * Premises of `installPar_observes` on external functions: `Ordinary`, `ExternDet`, `ExternSerial`, `ExtRename`.
   No concrete runtime is proved to satisfy them.
 * That the compiled program follows the source definition: compared by a second compile, no theorem.
@@ -68,7 +80,7 @@ Such a loop is also refused if its compiled code calls anything but `ThreadRules
 
 ## Outside scope
 
-Start values other than 0, other reductions than addition, other loops than those above and the folds of [P2](P2_PARALLEL_FOLDS.md), more than one loop per module,
+For loops from words to words: start values other than 0 and operations other than `+` (with `-`), `|||`, `^^^` and `max`. Also other loops than those above and the folds of [P2](P2_PARALLEL_FOLDS.md), more than one loop per module,
 workers that allocate, count references, or write shared memory, targets other than x86-64 Linux with glibc, any claim of speed for polynomial
 terms: clang turned the sums of squares and of cubes that we measured into a formula. It keeps the loop for other terms, such as `x¹⁶`.
 

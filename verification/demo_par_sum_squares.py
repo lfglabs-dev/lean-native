@@ -22,7 +22,7 @@ from pathlib import Path
 # --- Everything the contract may still change -------------------------------
 WORKERS_ON = (2, 3, 4, 8, 16)
 WORKERS_ALL = (1,) + WORKERS_ON
-MIN_N = {w: 65536 if w <= 4 else 1048576 for w in range(2, 17)}
+MIN_N = {w: 131072 if w <= 4 else 1048576 for w in range(2, 17)}
 WORKERS_ACCEPTED = tuple(w for w in range(2, 17) if w not in WORKERS_ON)
 BIG_N = 4194304
 BIG_VALUE = 6148905895144194048
@@ -887,7 +887,7 @@ def test7_zero_starts(ctx: Ctx) -> str:
         for W in (None, 1):
             b = ctx.build(W=W)
             no_parallel_entry(b, f"W={W}")
-            for n in (65536, BIG_N):
+            for n in (131072, BIG_N):
                 zero_starts(ctx, b["exe"], n, "sq", f"flag {'absent' if W is None else '=1'}")
         ll = [Path(f"{ctx.build(W=W)['exe']}.lnir.ll").read_bytes() for W in (None, 1)]
         require(ll[0] == ll[1], "LLVM text with W=1 differs from the flag being absent")
@@ -898,7 +898,7 @@ def test7_zero_starts(ctx: Ctx) -> str:
 
     def variant(name):
         b = ctx.build(program=name, W=4)
-        for n in (65536, BIG_N):
+        for n in (131072, BIG_N):
             zero_starts(ctx, b["exe"], n, name, name)
         no_parallel_entry(b, name, "join" if name == "x-minus-acc" else "recognition")
 
@@ -979,7 +979,7 @@ def refused_forms() -> list[tuple[list[str], list[str], str]]:
     for W in (4, 1):
         flag = f"{FLAG}={W}"
         forms += [(on + hybrid, [flag, *extra], f"{' '.join(extra)} at W={W}") for extra in (
-            ["--lto=thin"], ["--opt=-O2", "--opt=-O3"], ["--opt=-Os"], ["--opt=-O4"])]
+            ["--lto=full"], ["--opt=-O2", "--opt=-O3"], ["--opt=-Os"], ["--opt=-O4"])]
         forms += [(on + [f"--backend={b}"], [flag], f"backend {b} at W={W}") for b in ("lnir", "lake-llvm")]
         forms += [(on, [flag], f"no --backend at W={W}"), (hybrid, [flag], f"no --enable-dataflow at W={W}")]
     return forms
@@ -1007,6 +1007,9 @@ def check_accepted_values(ctx: Ctx) -> None:
         check_build_receipt(b, W)
         zero_starts(ctx, b["exe"], MIN_N[W] - 1, "sq", f"W={W}")
         parallel_ok(ctx, b["exe"], MIN_N[W], W)
+    b = ctx.compile("sq", [f"{FLAG}=4", "--lto=thin"])
+    check_build_receipt(b, 4)
+    parallel_ok(ctx, b["exe"], MIN_N[4], 4)
 
 
 def test9_cache_and_options(ctx: Ctx) -> str:
