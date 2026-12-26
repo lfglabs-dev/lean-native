@@ -329,6 +329,7 @@ theorem vset_all {n : Nat} {r : VRhs Nat} (hd : okV n = true) (h : okVR L r = tr
     simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at h
     exact .one (valign_listed d (okV_high h.1.2) (okV_high h.2) (by
       have := h.1.1.2; cases L <;> simp only [Length.bits] at this ⊢ <;> omega))
+  | zip => exact absurd h (by simp [okVR])
   | compress k c a =>
     simp only [okVR, Bool.and_eq_true] at h
     refine .cons (vcmp_listed h.1.1 (by simp [predicates]) (okV_high h.1.2) (okV_high h.1.2))

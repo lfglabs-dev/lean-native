@@ -52,6 +52,7 @@ def VRhs.map (ρ : R → Q) : VRhs R → VRhs Q
   | .sel k op x y a b => .sel k op (ρ x) (ρ y) (ρ a) (ρ b)
   | .ext n a b => .ext n (ρ a) (ρ b)
   | .compress k c a => .compress k (ρ c) (ρ a)
+  | .zip k hi a b => .zip k hi (ρ a) (ρ b)
   | .load b o => .load (ρ b) (o.map ρ)
 
 def Opd.uses : Opd R → Live R
@@ -75,7 +76,8 @@ def Rhs.uses : Rhs R → Live R
 def VRhs.uses : VRhs R → Live R
   | .mov a | .shift _ _ a _ => [(true, a)]
   | .splat _ a => a.uses
-  | .bin _ _ a b | .cmp _ _ a b | .ext _ a b | .compress _ a b => [(true, a), (true, b)]
+  | .bin _ _ a b | .cmp _ _ a b | .ext _ a b | .compress _ a b | .zip _ _ a b =>
+    [(true, a), (true, b)]
   | .blend c a b => [(true, c), (true, a), (true, b)]
   | .sel _ _ x y a b => [(true, x), (true, y), (true, a), (true, b)]
   | .load b o => (false, b) :: o.uses
