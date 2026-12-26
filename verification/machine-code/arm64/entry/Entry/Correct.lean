@@ -67,7 +67,7 @@ structure Returned (T : Task) (xs : List Arg) (s : St) (ret : BitVec 64) (u : St
 
 variable {rd wr : BitVec 64 → Prop} {cpu : Cpu} {prog : CpuProgram} {done : St → Prop}
 
-theorem Ends.seq {a b : Arm} {t : MSt Nat} {P Q : MSt Nat → Prop} (ha : Ends rd wr cpu prog done a t P)
+theorem Ends.seq {a b : Arm} {t : MSt 128 Nat} {P Q : MSt 128 Nat → Prop} (ha : Ends rd wr cpu prog done a t P)
     (hb : ∀ t1, P t1 → Ends rd wr cpu prog done b t1 Q) : Ends rd wr cpu prog done (a ++ b) t Q := by
   intro s hs hr hp h k
   refine ha s hs hr hp h.left fun u t1 h1 hu su pu => ?_
@@ -75,13 +75,13 @@ theorem Ends.seq {a b : Arm} {t : MSt Nat} {P Q : MSt Nat → Prop} (ha : Ends r
     fun v t2 h2 hv sv pv => k v t2 h2 hv (su.trans sv) ?_
   rw [pv, pu, ahead_add, List.length_append]
 
-theorem ends_put {d : Nat} {r : Rhs Nat} {t : MSt Nat} (hf : okI (.set d r) = true) (ho : r.Ok rd wr t)
+theorem ends_put {d : Nat} {r : Rhs Nat} {t : MSt 128 Nat} (hf : okI (.set d r) = true) (ho : r.Ok rd wr t)
     (hv : Allowed cpu (put d r)) : Ends rd wr cpu prog done (put d r) t (· = Instr.exec t (.set d r)) := by
   intro s hs hr hp ha k
   obtain ⟨u, h1, h2, h3⟩ := ins_str hf hs hp ho
   exact h1.reach hv (js := []) (by rw [List.append_nil]; exact ha) hr fun _ => k u _ rfl h2 h3 h1.pc
 
-theorem ends_choose {c : Cond Nat} {yes no : Arm} {t : MSt Nat} {Q : MSt Nat → Prop} (hf : okC c = true)
+theorem ends_choose {c : Cond Nat} {yes no : Arm} {t : MSt 128 Nat} {Q : MSt 128 Nat → Prop} (hf : okC c = true)
     (h1 : c.eval t = true → Ends rd wr cpu prog done yes t Q) (h0 : c.eval t = false → Ends rd wr cpu prog done no t Q) :
     Ends rd wr cpu prog done (choose c yes no) t Q := by
   intro s hs hr hp ha k
@@ -109,17 +109,17 @@ theorem ends_choose {c : Cond Nat} {yes no : Arm} {t : MSt Nat} {Q : MSt Nat →
     congr 2; omega
 
 /-- Equal but for x9. -/
-structure Near (t u : MSt Nat) : Prop where
+structure Near (t u : MSt 128 Nat) : Prop where
   x : ∀ n, n ≠ 9 → u.x n = t.x n
   m : u.m = t.m
 
-theorem Near.refl (t : MSt Nat) : Near t t := ⟨fun _ _ => rfl, rfl⟩
+theorem Near.refl (t : MSt 128 Nat) : Near t t := ⟨fun _ _ => rfl, rfl⟩
 
-theorem Near.set {t u : MSt Nat} (h : Near t u) (r : Rhs Nat) : Near t (Instr.exec u (.set 9 r)) :=
+theorem Near.set {t u : MSt 128 Nat} (h : Near t u) (r : Rhs Nat) : Near t (Instr.exec u (.set 9 r)) :=
   ⟨fun n hn => (upd_ne _ _ hn).trans (h.x n hn), h.m⟩
 
 /-- A choice on the value that x9 is set to. -/
-theorem ends_choice {r : Rhs Nat} {op : CmpOp} {b : BitVec 64} {yes no : Arm} {t : MSt Nat} {Q : MSt Nat → Prop}
+theorem ends_choice {r : Rhs Nat} {op : CmpOp} {b : BitVec 64} {yes no : Arm} {t : MSt 128 Nat} {Q : MSt 128 Nat → Prop}
     (hf : okR r = true) (ho : r.Ok rd wr t) (hv : Allowed cpu (put 9 r))
     (h1 : op.eval (r.eval t) b = true → Ends rd wr cpu prog done yes (Instr.exec t (.set 9 r)) Q)
     (h0 : op.eval (r.eval t) b = false → Ends rd wr cpu prog done no (Instr.exec t (.set 9 r)) Q) :
@@ -130,8 +130,8 @@ theorem ends_choice {r : Rhs Nat} {op : CmpOp} {b : BitVec 64} {yes no : Arm} {t
   rintro _ rfl
   exact ends_choose rfl (fun h => h1 (hc.symm.trans h)) fun h => h0 (hc.symm.trans h)
 
-theorem ends_guard {ps : List PTy} {xs : List Arg} {t : MSt Nat} (ha : Regs t.x 0 ps xs) (hc : argCount ps < 9)
-    {yes no : Arm} {Q : MSt Nat → Prop} : ∀ {g : Guard}, g.all (·.ok ps) = true →
+theorem ends_guard {ps : List PTy} {xs : List Arg} {t : MSt 128 Nat} (ha : Regs t.x 0 ps xs) (hc : argCount ps < 9)
+    {yes no : Arm} {Q : MSt 128 Nat → Prop} : ∀ {g : Guard}, g.all (·.ok ps) = true →
       (Guard.holds g xs = true → ∀ u, Near t u → Ends rd wr cpu prog done yes u Q) →
       (Guard.holds g xs = false → ∀ u, Near t u → Ends rd wr cpu prog done no u Q) →
       ∀ u, Near t u → Ends rd wr cpu prog done (guarded ps yes no g) u Q
@@ -155,14 +155,14 @@ theorem ends_guard {ps : List PTy} {xs : List Arg} {t : MSt Nat} (ha : Regs t.x 
     · rw [he] at h
       exact h0 (by rw [hh, h, Bool.false_and]) _ (hu.set _)
 
-theorem ends_ran {is : Arm} {t : MSt Nat} {P : BitVec 64 → FlatMem → Prop}
+theorem ends_ran {is : Arm} {t : MSt 128 Nat} {P : BitVec 64 → FlatMem → Prop}
     (h : Ends rd wr cpu prog done is t fun t' => P (t'.x 0) t'.m) :
     Ends rd wr cpu prog done (ran is) t fun t' => t'.x 1 = 1 ∧ P (t'.x 0) t'.m := by
   refine h.seq fun t1 q => (ends_put rfl (by trivial) (.none rfl)).mono ?_
   rintro _ rfl
   exact ⟨upd_same t1.x 1 1, by simpa only [Instr.exec, upd_ne _ _ (show (0 : Nat) ≠ 1 by decide)] using q⟩
 
-theorem ends_refuse {t : MSt Nat} : Ends rd wr cpu prog done refuse t fun t' => t'.x 1 = 0 ∧ t'.x 0 = 0 := by
+theorem ends_refuse {t : MSt 128 Nat} : Ends rd wr cpu prog done refuse t fun t' => t'.x 1 = 0 ∧ t'.x 0 = 0 := by
   refine (ends_put rfl (by trivial) (.none rfl)).seq ?_
   rintro _ rfl
   refine (ends_put rfl (by trivial) (.none rfl)).mono ?_
@@ -185,10 +185,10 @@ theorem fits_correct {T : Task} {bytes : List (BitVec 8)} (h : Fits T bytes) {cp
   rename_i ws hw
   simp only [Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨hd, -⟩ := h
-  let t : MSt Nat := ⟨rg s, fun n => vg s (16 + n), s.mem.read8⟩
+  let t : MSt 128 Nat := ⟨rg s, fun n => vg s (16 + n), s.mem.read8⟩
   have hsim : Sim t s := ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩
   have hf8 : argCount T.params ≤ T.feature := by simp only [Task.feature]; omega
-  let Q : MSt Nat → Prop := fun t' => t'.x 1 = (if T.guard.holds xs then 1 else 0) ∧
+  let Q : MSt 128 Nat → Prop := fun t' => t'.x 1 = (if T.guard.holds xs then 1 else 0) ∧
     (T.guard.holds xs = true → T.post xs (T.buffer s) (t'.x 0) t'.m) ∧ (T.guard.holds xs = false → t'.x 0 = 0)
   let wr : BitVec 64 → Prop := fun a => T.guard.holds xs = true ∧ Buffer T xs s a
   let rd : BitVec 64 → Prop := fun a => T.guard.holds xs = true ∧ (s.mem.perm a).r = true

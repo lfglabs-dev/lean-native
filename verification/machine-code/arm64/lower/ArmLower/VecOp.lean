@@ -148,7 +148,8 @@ theorem x_lanes (h : k = 32 ∨ k = 64) (u : Bool) (op : BitVec 5) (d n m : BitV
   · rcases h with rfl | rfl <;> decide
   · simp
 
-theorem mask_not (hk : 0 < k) (f : Nat → Bool) : ~~~vec k (fun i => mask k (f i)) = vec k fun i => mask k (!f i) := by
+theorem mask_not (hk : 0 < k) (f : Nat → Bool) :
+    ~~~(vec k (fun i => mask k (f i)) : BitVec 128) = vec k fun i => mask k (!f i) := by
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
   have := Nat.mod_lt j hk
@@ -406,7 +407,10 @@ theorem compress_goes {d c a : Nat} (hd : d < 16) (h : k = 32 ∨ k = 64) (hc : 
 
 /-! ## All operations -/
 
-theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt Nat} {d : Nat} {r : VRhs Nat} (hd : d < 16)
+theorem amount_mod {n : Nat} (hn : n < k) : n % 2 ^ k % k = n := by
+  rw [Nat.mod_eq_of_lt (Nat.lt_trans hn Nat.lt_two_pow_self), Nat.mod_eq_of_lt hn]
+
+theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : VRhs Nat} (hd : d < 16)
     (hr : okVR r = true) (hs : Sim t s) (hp : Perms rd wr s.mem) (ho : r.Ok rd wr t) :
     Goes wr [48 + d, 16, 17, 32, 33] (vset d r) s fun u => vg u (16 + d) = r.eval t := by
   have hK : 32 + (16 + d) ∈ [48 + d, 16, 17, 32, 33] := by simp; omega
@@ -428,6 +432,7 @@ theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt Nat} {d : Nat} {r : VRhs Na
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine (wide (vbin_goes hd (okK_iff.1 hr.1.1.2) hr.1.1.1)).imp fun u hu => ?_
     rw [hu, hs.v a hr.1.2, hs.v b hr.2]; rfl
+  | sel k op x y a b => cases hr
   | cmp k op a b =>
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine (wide (vcmp_goes hd hr.1.1 op)).imp fun u hu => ?_
@@ -453,10 +458,12 @@ theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt Nat} {d : Nat} {r : VRhs Na
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine (wide (compress_goes hd (okK_iff.1 hr.1.1) hr.1.2 hr.2)).imp fun u hu => ?_
     rw [hu, hs.v a hr.2, hs.v c hr.1.2]; rfl
-  | shr k n a =>
-    simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
-    refine Goes.imp (.vone (by omega) hK (x_ushr (okK_iff.1 hr.1.1) hr.1.2.1 hr.1.2.2 d a) nofun) fun u hu => ?_
-    rw [hu, hs.v a hr.2]; rfl
+  | shift k op a n =>
+    simp only [okVR, Bool.and_eq_true, okV, beq_iff_eq, decide_eq_true_eq] at hr
+    obtain ⟨⟨⟨rfl, hk⟩, h0, hn⟩, ha⟩ := hr
+    refine Goes.imp (.vone (by omega) hK (x_ushr (okK_iff.1 hk) h0 hn d a) nofun) fun u hu => ?_
+    rw [hu, hs.v a ha]
+    simp only [VRhs.eval, VBin.eval, BitVec.toNat_ofNat, amount_mod hn]
   | zip k hi a b =>
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine Goes.imp (.vone (by omega) hK (x_zip (okK_iff.1 hr.1.1) hi d a b) nofun) fun u hu => ?_
@@ -465,7 +472,7 @@ theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt Nat} {d : Nat} {r : VRhs Na
     simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine (address_goes hr.1 hr.2).after (by simp) ?_
     rintro u hu ⟨h1, h2⟩
-    rw [hs.x b hr.1, hs.ov hr.2] at h1
+    rw [hs.x b hr.1, hs.off hr.2] at h1
     refine Goes.imp (.vone (by omega) hK (x_ldrQ h1 h2 ?_) nofun) fun w hw => ?_
     · rw [canRead_iff, hu.mem]
       intro i hi

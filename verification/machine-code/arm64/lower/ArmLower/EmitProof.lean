@@ -20,13 +20,13 @@ theorem x_bCond (c : CondCode) (o : BitVec 64) (s : St) : execInstPure (.bCond c
   by_cases h : ConditionHolds c s.pstate = true <;>
     simp [execInstPure, h, CpuState.setPC, CpuState.advancePC]
 
-theorem Sim.pc {t : MSt Nat} {s : St} (h : Sim t s) (p : BitVec 64) : Sim t (s.setPC p) := ⟨h.x, h.v, h.m⟩
+theorem Sim.pc {t : MSt 128 Nat} {s : St} (h : Sim t s) (p : BitVec 64) : Sim t (s.setPC p) := ⟨h.x, h.v, h.m⟩
 
 theorem stay_pc (s : St) (p : BitVec 64) : Stay wr s (s.setPC p) :=
   ⟨rfl, .refl _, rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
 
 /-- The comparison before a branch. -/
-theorem cmp_str {c : Cond Nat} {t : MSt Nat} {s : St} (hc : okC c = true) (hs : Sim t s) :
+theorem cmp_str {c : Cond Nat} {t : MSt 128 Nat} {s : St} (hc : okC c = true) (hs : Sim t s) :
     ∃ u, Str wr (cmp c) s u ∧ Sim t u ∧ Stay wr s u ∧ ConditionHolds (code c.op).1 u.pstate = c.eval t ∧
       ConditionHolds (code c.op).2 u.pstate = !c.eval t := by
   obtain ⟨u, h1, h2, h3⟩ := cmp_goes (wr := wr) (s := s) hc
@@ -64,20 +64,20 @@ theorem At.cast {m : Mem} {p q : BitVec 64} {is : Arm} (h : At wr m p is) (e : p
 
 /-- From `s`, with `Sim t s` and `is` at the program counter, the machine reaches what it reaches from
 every state after `is` that corresponds to `t'`. -/
-def Does (rd wr : BitVec 64 → Prop) (cpu : Cpu) (prog : CpuProgram) (done : St → Prop) (is : Arm) (t t' : MSt Nat) : Prop :=
+def Does (rd wr : BitVec 64 → Prop) (cpu : Cpu) (prog : CpuProgram) (done : St → Prop) (is : Arm) (t t' : MSt 128 Nat) : Prop :=
   ∀ s : St, Sim t s → s.status = .Running → Perms rd wr s.mem → At wr s.mem s.pc is →
     (∀ u, Sim t' u → Stay wr s u → u.pc = s.pc + ahead is.length → Reaches cpu prog done u) →
     Reaches cpu prog done s
 
 /-- The same for a loop that starts at its condition: behind the first jump and the body. -/
-def Again (rd wr : BitVec 64 → Prop) (cpu : Cpu) (prog : CpuProgram) (done : St → Prop) (t t' : MSt Nat) : Code Nat → Prop
+def Again (rd wr : BitVec 64 → Prop) (cpu : Cpu) (prog : CpuProgram) (done : St → Prop) (t t' : MSt 128 Nat) : Code Nat → Prop
   | .loop pre c body => ∀ (s : St) (p : BitVec 64), Sim t s → s.status = .Running → Perms rd wr s.mem →
       At wr s.mem p (emit (.loop pre c body)) → s.pc = p + ahead ((emit body).length + 1) →
       (∀ u, Sim t' u → Stay wr s u → u.pc = p + ahead (emit (.loop pre c body)).length →
         Reaches cpu prog done u) → Reaches cpu prog done s
   | _ => True
 
-theorem Again.does {pre body : Code Nat} {c : Cond Nat} {t t' : MSt Nat}
+theorem Again.does {pre body : Code Nat} {c : Cond Nat} {t t' : MSt 128 Nat}
     (h : Again rd wr cpu prog done t t' (.loop pre c body)) : Does rd wr cpu prog done (emit (.loop pre c body)) t t' := by
   intro s hs hr hp ha k
   refine ha.step nofun nofun hr ?_
@@ -85,7 +85,7 @@ theorem Again.does {pre body : Code Nat} {c : Cond Nat} {t t' : MSt Nat}
   exact h _ s.pc (hs.pc _) hr hp ha rfl fun u hu su pu => k u hu ((stay_pc _ _).trans su) pu
 
 /-- One round of the condition, up to the branch. -/
-theorem round {pre body : Code Nat} {c : Cond Nat} {t t' : MSt Nat} (hc : okC c = true)
+theorem round {pre body : Code Nat} {c : Cond Nat} {t t' : MSt 128 Nat} (hc : okC c = true)
     (ih : Does rd wr cpu prog done (emit pre) t t') {s : St} {p : BitVec 64} (hs : Sim t s) (hr : s.status = .Running)
     (hp : Perms rd wr s.mem) (ha : At wr s.mem p (emit (.loop pre c body)))
     (e : s.pc = p + ahead ((emit body).length + 1))
@@ -109,7 +109,7 @@ theorem round {pre body : Code Nat} {c : Cond Nat} {t t' : MSt Nat} (hc : okC c 
     simp only [emit, List.length_append, List.length_cons, List.length_nil]
     omega
 
-theorem ite_does_a {c : Cond Nat} {a b : Code Nat} {t t' : MSt Nat} (hf : okC c = true) (hc : c.eval t = true)
+theorem ite_does_a {c : Cond Nat} {a b : Code Nat} {t t' : MSt 128 Nat} (hf : okC c = true) (hc : c.eval t = true)
     (ih : Does rd wr cpu prog done (emit a) t t') : Does rd wr cpu prog done (emit (.ite c a b)) t t' := by
   intro s hs hr hp ha k
   obtain ⟨u, h1, h2, h3, -, h5⟩ := cmp_str (wr := wr) hf hs
@@ -137,7 +137,7 @@ theorem ite_does_a {c : Cond Nat} {a b : Code Nat} {t t' : MSt Nat} (hf : okC c 
       List.length_append, List.length_cons]
     congr 2; omega
 
-theorem ite_does_b {c : Cond Nat} {a b : Code Nat} {t t' : MSt Nat} (hf : okC c = true) (hc : c.eval t = false)
+theorem ite_does_b {c : Cond Nat} {a b : Code Nat} {t t' : MSt 128 Nat} (hf : okC c = true) (hc : c.eval t = false)
     (ih : Does rd wr cpu prog done (emit b) t t') : Does rd wr cpu prog done (emit (.ite c a b)) t t' := by
   intro s hs hr hp ha k
   obtain ⟨u, h1, h2, h3, -, h5⟩ := cmp_str (wr := wr) hf hs
@@ -190,7 +190,7 @@ theorem loop_allowed {pre body : Code Nat} {c : Cond Nat} :
     one _ _ (show needsSve (.bCond _ _) = false from rfl), h, nil, and_true]
   exact And.comm
 
-theorem emit_again {c : Code Nat} {t t' : MSt Nat} (h : Runs rd wr c t t') :
+theorem emit_again {c : Code Nat} {t t' : MSt 128 Nat} (h : Runs rd wr c t t') :
     fit c = true → Allowed cpu (emit c) → Does rd wr cpu prog done (emit c) t t' ∧ Again rd wr cpu prog done t t' c := by
   induction h with
   | skip => refine fun _ _ => ⟨?_, trivial⟩; intro s hs _ _ _ k; exact k s hs (.refl s) (BitVec.add_zero _).symm
@@ -244,7 +244,7 @@ theorem emit_again {c : Code Nat} {t t' : MSt Nat} (h : Runs rd wr c t t') :
       fun w hw sw pw => k w hw (sv.trans sw) pw
     rw [pv, pu, ite_eq_left rfl, ahead_add, Nat.add_comm]
 
-theorem emit_reaches {c : Code Nat} {t t' : MSt Nat} (h : Runs rd wr c t t') (hf : fit c = true)
+theorem emit_reaches {c : Code Nat} {t t' : MSt 128 Nat} (h : Runs rd wr c t t') (hf : fit c = true)
     (hv : Allowed cpu (emit c)) : Does rd wr cpu prog done (emit c) t t' := (emit_again h hf hv).1
 
 end ArmLower

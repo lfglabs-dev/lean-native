@@ -41,9 +41,9 @@ def Plan.task (p : Plan) : Task := K.task p.base p.guard
 
 /-- The code of a kernel with the registers of `f`, if these are right. -/
 def body (k : K) (f : Found) : Option Arm :=
-  match assign f.at (comp f.zero k) f.heads [(false, .res)] with
+  match assign f.at (comp 128 f.zero k) f.heads [(false, .res)] with
   | some (c, L) =>
-    if sup k && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 && fit c && entryOk f.at L then some (emit c) else none
+    if sup 128 k && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 && fit c && entryOk f.at L then some (emit c) else none
   | none => none
 
 /-- The versions, and the hints for them. -/

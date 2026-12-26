@@ -118,8 +118,8 @@ def colour (g : Graph) : List VR → List (VR × Nat) → List (VR × Nat)
 /-! ## The compiler -/
 
 def search (k : K) : Found :=
-  let zero := ((live (comp [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
-  let c := comp zero k
+  let zero := ((live (comp 128 [] k) [(false, .res)]).2).filter fun r => r.1 || !isArg r.2
+  let c := comp 128 zero k
   let h := (live c [(false, .res)]).1
   let g := (graph c h [(false, .res)] {}).1
   let rest := g.nodes.filter fun r => (fixed r).isNone
@@ -129,7 +129,7 @@ def search (k : K) : Found :=
 
 /-- The bytes for the choices `f`. -/
 def assemble (k : K) (f : Found) : Option (List (BitVec 8)) := do
-  let (c, _) ← assign f.at (comp f.zero k) f.heads [(false, .res)]
+  let (c, _) ← assign f.at (comp 128 f.zero k) f.heads [(false, .res)]
   let ws ← (emit c ++ [Instr.ret (x 30)]).mapM encode
   return ws.flatMap bytesOf
 

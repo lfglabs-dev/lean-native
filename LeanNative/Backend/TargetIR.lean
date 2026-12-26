@@ -203,12 +203,13 @@ theorem rangesDisjoint_ne_in_bounds (b1 s1 b2 s2 i j : Nat)
   have hor : b1 + s1 ≤ b2 ∨ b2 + s2 ≤ b1 := of_decide_eq_true h_disj
   omega
 
-/-- One byte of memory. `lowBits k b` is the last byte that a store of a type with `k` more bits than whole
-bytes (`i1`, `<12 x i1>`) leaves: the low `k` bits are those of `b`. LLVM before version 23 does not say what
-the other bits are, so nothing may read them. -/
+/-- One byte of memory. `part n i b` is byte `i` of a stored `<n x i1>` where `n` is not a multiple of 8, or
+of a stored `i1` (`n = 0`). LLVM before version 23 lets only a load of the same type at the same address read
+such a store. If all bytes of a load have the same `n` and count up from 0, one store wrote them all: a later
+store that overlaps leaves another `n` or another `i` in some byte. -/
 inductive MemByte where
   | init : BitVec 8 → MemByte
-  | lowBits : Nat → BitVec 8 → MemByte
+  | part : Nat → Nat → BitVec 8 → MemByte
   | poisonByte : MemByte
   deriving Repr, DecidableEq, Inhabited
 
@@ -421,7 +422,7 @@ def bytesToNat? : List MemByte → Option Nat
   | .init b :: bs => do
     let rest ← bytesToNat? bs
     pure (b.toNat + 256 * rest)
-  | .lowBits _ _ :: _ | .poisonByte :: _ => none
+  | .part _ _ _ :: _ | .poisonByte :: _ => none
 
 def bytesToBv? (k : Nat) (bs : List MemByte) : Option (BitVec k) :=
   (bytesToNat? bs).map (BitVec.ofNat k)
@@ -450,14 +451,14 @@ theorem bytesToBv?_initBytes (k : Nat) (bs : List (BitVec 8)) :
 
 /-- The bytes that a store of an integer writes. `i1` is the only width that does not fill its bytes. -/
 def intToBytes (w : IntWidth) (v : BitVec w.bits) : List MemByte :=
-  if w = .i1 then [.lowBits 1 (BitVec.ofNat 8 v.toNat)] else initBytes (bvToLEBytes w.byteSize v)
+  if w = .i1 then [.part 0 0 (BitVec.ofNat 8 v.toNat)] else initBytes (bvToLEBytes w.byteSize v)
 
-/-- The integer that a load reads. An `i1` is read only from a byte that a store of one bit wrote: LLVM 23
+/-- The integer that a load reads. An `i1` is read only from a byte that a store of `i1` wrote: LLVM 23
 gives `poison` if a dropped bit is set, and older versions define nothing for a byte from another type. -/
 def bytesToInt? (w : IntWidth) (bs : List MemByte) : Option (BitVec w.bits) :=
   if w = .i1 then
     match bs with
-    | [.lowBits 1 b] => some (BitVec.ofNat w.bits b.toNat)
+    | [.part 0 0 b] => some (BitVec.ofNat w.bits b.toNat)
     | _ => none
   else bytesToBv? w.bits bs
 

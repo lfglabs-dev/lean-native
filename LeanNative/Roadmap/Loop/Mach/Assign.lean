@@ -26,6 +26,10 @@ def Opd.map (ρ : R → Q) : Opd R → Opd Q
   | .reg r => .reg (ρ r)
   | .imm v => .imm v
 
+def Off.map (ρ : R → Q) : Off R → Off Q
+  | .opd a => .opd (a.map ρ)
+  | .idx i k d => .idx (ρ i) k d
+
 def Cond.map (ρ : R → Q) (c : Cond R) : Cond Q := ⟨c.op, c.a.map ρ, c.b.map ρ⟩
 
 def Rhs.map (ρ : R → Q) : Rhs R → Rhs Q
@@ -42,17 +46,22 @@ def VRhs.map (ρ : R → Q) : VRhs R → VRhs Q
   | .mov a => .mov (ρ a)
   | .splat k a => .splat k (a.map ρ)
   | .bin k op a b => .bin k op (ρ a) (ρ b)
+  | .shift k op a c => .shift k op (ρ a) c
   | .cmp k op a b => .cmp k op (ρ a) (ρ b)
   | .blend c a b => .blend (ρ c) (ρ a) (ρ b)
+  | .sel k op x y a b => .sel k op (ρ x) (ρ y) (ρ a) (ρ b)
   | .ext n a b => .ext n (ρ a) (ρ b)
   | .compress k c a => .compress k (ρ c) (ρ a)
-  | .shr k n a => .shr k n (ρ a)
   | .zip k hi a b => .zip k hi (ρ a) (ρ b)
   | .load b o => .load (ρ b) (o.map ρ)
 
 def Opd.uses : Opd R → Live R
   | .reg r => [(false, r)]
   | .imm _ => []
+
+def Off.uses : Off R → Live R
+  | .opd a => a.uses
+  | .idx i _ _ => [(false, i)]
 
 def Cond.uses (c : Cond R) : Live R := c.a.uses ++ c.b.uses
 
@@ -65,11 +74,12 @@ def Rhs.uses : Rhs R → Live R
   | .lane _ _ a => [(true, a)]
 
 def VRhs.uses : VRhs R → Live R
-  | .mov a | .shr _ _ a => [(true, a)]
+  | .mov a | .shift _ _ a _ => [(true, a)]
   | .splat _ a => a.uses
   | .bin _ _ a b | .cmp _ _ a b | .ext _ a b | .compress _ a b | .zip _ _ a b =>
     [(true, a), (true, b)]
   | .blend c a b => [(true, c), (true, a), (true, b)]
+  | .sel _ _ x y a b => [(true, x), (true, y), (true, a), (true, b)]
   | .load b o => (false, b) :: o.uses
 
 /-! ## The checker -/

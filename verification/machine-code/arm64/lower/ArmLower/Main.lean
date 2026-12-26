@@ -46,8 +46,8 @@ def entryOk (ρ : VR → Nat) (L : Live VR) : Bool :=
 def abiArgs (k : K) : Nat := argCount k.params + match k.out with | .into _ => 2 | _ => 0
 
 def check (k : K) (f : Found) (bytes : List (BitVec 8)) : Bool :=
-  sup k && decide (abiArgs k ≤ 8) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
-    match assign f.at (comp f.zero k) f.heads [(false, .res)], words bytes with
+  sup 128 k && decide (abiArgs k ≤ 8) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
+    match assign f.at (comp 128 f.zero k) f.heads [(false, .res)], words bytes with
     | some (c, L), some ws =>
       fit c && entryOk f.at L && ws.map decode == (emit c ++ [Instr.ret (x 30)]).map some
     | _, _ => false
@@ -161,7 +161,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check k
     obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb hs.args hbuf
-    let t : MSt Nat := ⟨rg s, fun n => vg s (16 + n), s.mem.read8⟩
+    let t : MSt 128 Nat := ⟨rg s, fun n => vg s (16 + n), s.mem.read8⟩
     have ha : Agree f.at L ⟨initX (rg s), fun _ => 0, s.mem.read8⟩ t := by
       have hent := List.all_eq_true.1 hent
       refine ⟨fun r hr => ?_, fun r hr => ?_, rfl⟩
