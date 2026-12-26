@@ -54,7 +54,7 @@ A CPU without AVX-512 was not at hand: that version ran on this machine, chosen 
 
 ## In a program of `build-exe`
 `lake build` here also makes the program `x86-entry`; then `lean-native build-exe --backend=hybrid` of this repository puts the filter entry into a program whose
-function `f : Array UInt32 → Array UInt32` is equal to `multiplesOf3` by a theorem that the kernel accepts (`Entry/Gate.lean`). `program_correct` joins this
+function `f : Array UInt32 → Array UInt32` is equal to `multiplesOf3` by a theorem that the replacement gate of the root package accepts (`Entry/Gate.lean` looks for it, `Entry/Accept.lean` calls the gate). `program_correct` joins this
 equation to `multiplesOf3_correct`. The build stops if `check` refuses the linked file. Any other function keeps its ordinary code.
 The wrapper is the LNIR0 declaration `arrayWrapper` of the root package; `arrayWrapper_ok` says that it returns `f xs`, if the calls it makes do what `Contracts` says.
 Not proved: `Contracts` for the runtime and for the machine code in the program, and that the program makes the feature word once and hands it on.

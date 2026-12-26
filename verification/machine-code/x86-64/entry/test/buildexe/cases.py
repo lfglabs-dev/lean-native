@@ -18,6 +18,11 @@ def test(p, before='', after=''):
 
 
 SUM = '@[noinline] def sum (n : UInt64) : UInt64 :=\n  (List.range n.toNat).foldl (fun a i => let x := UInt64.ofNat i; a + x * x) 0\n'
+# the proved kernel that `Driver/KernelRoute.lean` puts in for it
+DIVISORS = ('def divisors (n : UInt64) : UInt64 :=\n  n.toNat.fold (fun i _ acc =>\n    let d := i.toUInt64 + 1\n'
+            '    if n % d == 0 then acc + d else acc) 0\n')
+# the field `kernel` of the receipt, without FLAGS: an image goes first, and a program does not get both
+KERNEL = {'image_not_kernel': ('ordinary', 'image'), 'kernel_not_image': ('kernel', None)}
 IMAGE = 'image'
 NONE = 'no function from Array UInt32 to Array UInt32'
 # name: (source, answer about `f` or, if a dict, about each function)
@@ -38,7 +43,7 @@ CASES = {
     'own_constant': (test('fun x => x % d == 0', 'def d : UInt32 := 3\n'), IMAGE),
     'abbrev': ('abbrev Words := Array UInt32\ndef f (xs : Words) : Words := xs.filter (fun x => x % 3 == 0)\n' + MAIN, IMAGE),
     # the same function under other names and in other places
-    'private': ('private ' + test('fun x => x % 3 == 0'), {'_private.Main.0.f': IMAGE}),
+    'private': ('private ' + test('fun x => x % 3 == 0'), {'_private.Main.0.f': 'name: reserved'}),
     'namespace': (('namespace My.Own\n' + F + 'xs.filter (· % 3 == 0)\nend My.Own\nopen My.Own' + MAIN), {'My.Own.f': IMAGE}),
     'two': (test('fun x => x % 3 == 0', 'def g (xs : Array UInt32) : Array UInt32 := xs.filter (· % 3 = 0)\n').replace('f xs\n', 'g (f xs)\n'),
             {'f': IMAGE, 'g': IMAGE}),
@@ -63,7 +68,7 @@ CASES = {
                    'xs.filter\' (fun x => x % 3 == 0)\n' + MAIN, {'f': 'reaches Array.pop'}),
     'spec_name': (test('fun x => x % 3 == 0', 'def Entry.multiplesOf3 (xs : Array UInt32) : Array UInt32 := xs.filter (· % 5 == 0)\n').replace(
         'f xs\n', 'Entry.multiplesOf3 (f xs)\n'),
-                  {'f': IMAGE, 'Entry.multiplesOf3': 'Entry.multiplesOf3 has the name of another function'}),
+                  dict.fromkeys(('f', 'Entry.multiplesOf3'), "import Entry.Spec failed, environment already contains 'Entry.multiplesOf3' from Main")),
     # effects, and code that is not the definition
     'trace': (test('fun x => dbgTrace "seen" fun _ => x % 3 == 0'), 'reaches dbgTrace'),
     'panic': (test('fun x => if x == 5 then panic! "five" else x % 3 == 0'), None),
@@ -81,6 +86,8 @@ CASES = {
               'the program has the name filter_mod3'),
     # with `--dataflow-workers`: no function for the threads, so the build is the one without the flag; and one that has such a function
     'workers_refused': (test('fun x => x % 3 == 0'), IMAGE),
+    'image_not_kernel': (test('fun x => x % 3 == 0', DIVISORS).replace('f xs\n', '(f xs).push (divisors xs.size.toUInt64).toUInt32\n'), IMAGE),
+    'kernel_not_image': (test('fun x => x % 5 == 0', DIVISORS).replace('f xs\n', '(f xs).push (divisors xs.size.toUInt64).toUInt32\n'), None),
     'workers': (test('fun x => x % 3 == 0', SUM).replace('f xs\n', '(f xs).push (sum 1000).toUInt32\n'), '--dataflow-workers'),
 }
 
@@ -107,7 +114,11 @@ def run(native, lean, name, tmp):
         return None if built.returncode != 0 and 'requires --lto=off' in built.stderr else 'built with --lto=thin'
     if built.returncode != 0:
         return f'not built: {built.stdout}{built.stderr}'
-    image = json.loads(built.stdout.strip().splitlines()[-1])['image']
+    receipt = json.loads(built.stdout.strip().splitlines()[-1])
+    kernel = receipt.get('kernel') or {}
+    if name in KERNEL and not FLAGS and (kernel.get('path'), kernel.get('reason')) != KERNEL[name]:
+        return f'kernel: {kernel}'
+    image = {'path': 'ordinary'} if kernel.get('path') == 'kernel' else receipt['image']
     want = want if isinstance(want, dict) else {'f': want}
     got = about(image, want)
     print(f'{name}: {got}', flush=True)
