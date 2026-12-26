@@ -297,14 +297,22 @@ def reachable (m : LNIR0.Module) (roots : List String) : List Decl := Id.run do
 def expectedFallbacks : List (String × String) :=
   [("l_Tree_ctorIdx___impl", "unsafe declaration excluded by policy")]
 
+/-- The default pipeline before its last stage, `small-loop`. That stage copies the body of a loop,
+    so each site of a loop occurs twice while a run still executes it once. The budgets count sites
+    before the copy. -/
+def beforeLoops (m : LNIR0.Module) : LNIR0.Module :=
+  (defaultPasses.take 10).foldl (fun cur p => p.runModule cur) m
+
+example (m : LNIR0.Module) : optimizeModuleCore m = SmallLoop.runModule (beforeLoops m) := rfl
+
 /-- Ingested module and the module the `optimize` driver benchmarks (DAG proposals, then the
-    default pipeline). -/
+    default pipeline), the latter before `small-loop`. -/
 def ingestWorkload (path : String) : IO (LNIR0.Module × LNIR0.Module) := do
   let (raw, fbs) ← withElaboratedFile path `Main do
     LCNFIngest.ingestLocalImpureModule path ""
   unless fbs == expectedFallbacks do
     throw <| IO.userError s!"unexpected ingestion fallbacks for {path}: {repr fbs}"
-  return (raw, optimizeModuleCore (proposeDagModule DagLand.produce [] raw))
+  return (raw, beforeLoops (proposeDagModule DagLand.produce [] raw))
 
 def declCounts (mods : LNIR0.Module × LNIR0.Module) (name : String) : IO (Counts × Counts) := do
   let some d := mods.1.findDecl? name | throw <| IO.userError s!"missing input {name}"
@@ -330,6 +338,11 @@ def withinBudget (c budget : Counts) : Bool :=
 /-- Upper bound on the optimized sites reachable from the stage entry points. -/
 def reachableBudget : Counts :=
   { alloc := 26, inc := 26, dec := 59, inplace := 27, box := 15, closure := 2, apply := 3 }
+
+/-- The same sites after `small-loop`: at most twice as many, and a `box` for each loop natural. -/
+def loopCounts : Counts :=
+  { alloc := 34, reuse := 1, inc := 34, dec := 90, shared := 3, inplace := 39, box := 30, closure := 4,
+    apply := 3 }
 
 def flagBudget : Counts := { alloc := 0, dec := 2, inplace := 0, box := 0 }
 def cellBudget : Counts := { alloc := 0, dec := 2, inplace := 0, box := 0 }
@@ -390,6 +403,9 @@ def checkSites (mods : LNIR0.Module × LNIR0.Module) : IO Unit := do
       fail s!"optimized {name} allocation/decrement/write counts changed: {repr actual}"
   let optReachable := moduleCounts (reachable mods.2 stageRoots)
   checkFold "reachable" optReachable reachableBudget
+  let looped := moduleCounts (reachable (SmallLoop.runModule mods.2) stageRoots)
+  unless looped == loopCounts do
+    fail s!"sites after small-loop changed: {repr looped}"
   checkFold "l_stageFlag" (← declCounts mods "l_stageFlag").2 flagBudget
   checkFold "l_stageCell" (← declCounts mods "l_stageCell").2 cellBudget
   unless withinBudget optReachable reachableBudget do
@@ -517,7 +533,7 @@ def checkDriver (raw : LNIR0.Module) : IO Unit := do
 run_cmd do
   let mods ← ingestWorkload workload
   checkSites mods
-  checkKernel mods
+  checkKernel (mods.1, SmallLoop.runModule mods.2)
   checkDriver mods.1
 
 end LeanNative.Tests.AllocRcBench
