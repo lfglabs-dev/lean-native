@@ -172,6 +172,22 @@ CASES = {
     'sum_abbrev': (total('xs.foldl (fun s x => s + x.toUInt64) 0', before='abbrev Row := Array UInt32\nabbrev Total := UInt64\n').replace(
         'def f (xs : Array UInt32) : UInt64', 'def f (xs : Row) : Total'), IMAGE),
     'sum_own_add': (total('xs.foldl (fun s x => s + x.toUInt64) 0', before='instance (priority := high) : HAdd UInt64 UInt64 UInt64 := ⟨fun a b => a.sub b⟩\n'), None),
+    # one shift behind the loop, and starts at both sides of its limits (Entry/Late.lean)
+    'late_sum': (total('xs.foldl (fun s x => s + x) 4000000000', 32, 32), IMAGE),
+    'late_sum_body': (total('xs.foldl (fun s x => s + (x * 77 + 5)) 9', 32, 32), IMAGE),
+    'late_sum_minus': (total('xs.foldl (fun s x => s + (7 - x)) 1', 32, 32), IMAGE),
+    'late_sum_u8': (total('xs.foldl (fun s x => s + x.toUInt32 * 70001) 3', 32, 8), IMAGE),
+    'late_sum_u16': (total('xs.foldl (fun s x => s + x) 65535', 16, 16), IMAGE),
+    'late_max': (total('xs.foldl (fun s x => max s x) 7', 32, 32), IMAGE),
+    'late_max_wide': (total('xs.foldl (fun s x => max s x.toUInt64) 9223372036854775813', 64, 32), IMAGE),
+    'late_min': (total('xs.foldl (fun s x => min s x) 4294967295', 32, 32), IMAGE),
+    # a start from 2 ^ 63 on, which the shift does not leave: here each slot is shifted (also in late_and)
+    'late_min_wide': (total('xs.foldl (fun s x => min s x.toUInt64) 18446744073709551615', 64, 32), IMAGE),
+    'late_min_below': (total('xs.foldl (fun s x => min s x.toUInt64) 9223372036854775807', 64, 32), IMAGE),
+    'late_and': (total('xs.foldl (fun s x => s &&& (x.toUInt64 ||| 5)) 18446744073709551615', 64, 32), IMAGE),
+    'late_or': (total('xs.foldl (fun s x => s ||| (x &&& 1000)) 0', 32, 32), IMAGE),
+    'late_xor': (total('xs.foldl (fun s x => s ^^^ (x ^^^ 12345)) 1', 32, 32), IMAGE),
+    'late_xor_wide': (total('xs.foldl (fun s x => s ^^^ x.toUInt64) 18446744073709551615', 64, 16), IMAGE),
     # bodies that have a shorter form on the slots `2 x + 1`
     'sum_half': (total('xs.foldl (fun s x => s + (x * 3 + 1)) 0', 32), IMAGE),
     'sum_half_wide': (total('xs.foldl (fun s x => s + (x.toUInt64 * 4294967295 + 2147483647)) 0'), IMAGE),

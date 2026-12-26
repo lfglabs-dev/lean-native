@@ -63,8 +63,11 @@ denotation, `Entry/Gate.lean` reads the definition of `f`, and the kernel accept
 |---|---|---|---|
 | UInt32 to UInt32 | `f = emit c g`: keep by `c`, then `g` | `emit_correct` (`EmitUser.lean`) | `Emit.lean`, `EmitProof.lean` |
 | other words, also of several types | `∀ xs, Sends xs (f xs) c g`: the same as numbers (`Wide.lean`) | `sends_correct` (`Narrow.lean`) | the same |
-| to a word | `f = total g i`: `i` plus all `g` (`Total.lean`) | `fold_correct` (`FoldUser.lean`) | `Fold.lean` |
-| to a word | `f = joined op g i`: `i` and all `g`, joined by `op` (`Join.lean`) | `join_correct` (`JoinUser.lean`) | `Reduce.lean` |
+| to a word | `f = total g i`: `i` plus all `g` (`Total.lean`) | `fold_correct` (`FoldUser.lean`) | `Reduce.lean`, `Late.lean` |
+| to a word | `f = joined op g i`: `i` and all `g`, joined by `op` (`Join.lean`) | `join_correct` (`JoinUser.lean`) | `Reduce.lean`, `Late.lean` |
+
+A slot of the array holds `2 x + 1`. Where the operation and the body allow it, the vector loop of a fold works on the slots as they lie and shifts once, behind the loop (`Late.lean`).
+A sum of 64 bits does not: the shift would lose its highest bit.
 
 The build stops if `check` refuses the linked file. Any other function keeps its ordinary code, with the reason in the receipt. So does a loop that LLVM's code may finish without a look at the elements:
 one that compares its variable with a constant (`if s < 9 && p x then 9 else s`), one whose body is the same for all elements, and a filter that keeps nothing.
