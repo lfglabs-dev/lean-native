@@ -189,7 +189,8 @@ theorem vset_flow {L : Length} {n : Nat} {r : VRhs Nat} : Flow (vset L n r) := b
   | mov => unfold vset; dsimp only; split <;> first | exact .nil | exact .one rfl
   | bin | shift | ext => exact .one rfl
   | splat => unfold vset; dsimp only; split <;> first | exact .one rfl | exact .append reg_movs.flow (.one rfl)
-  | cmp | sel | compress | compressOp => exact .cons rfl (.one rfl)
+  | cmp | compress | compressOp => exact .cons rfl (.one rfl)
+  | sel => unfold vset; dsimp only; split <;> (try split) <;> first | exact .one rfl | exact .cons rfl (.one rfl)
   | blend => exact .cons rfl (.cons rfl (.one rfl))
   | zip => exact .nil
   | load => exact .append address_movs.flow (.one rfl)
@@ -216,7 +217,13 @@ theorem ins_flow {L : Option Length} {i : Mach.Instr Nat} : Flow (ins L i) := by
 theorem emit_flow {L : Option Length} : ∀ {c : Code Nat}, Flow (emit L c)
   | .skip => .nil
   | .ins _ => ins_flow
-  | .seq _ _ => .append emit_flow emit_flow
+  | .seq a b => by
+    rw [emit]
+    cases e : both L a b with
+    | none => exact .append emit_flow emit_flow
+    | some is =>
+      obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := both_is e
+      exact .cons rfl (.cons rfl (.cons rfl (.one rfl)))
   | .ite c a b => by
     unfold emit; dsimp only; split
     · exact cmp_flow Movs.nil rfl emit_flow

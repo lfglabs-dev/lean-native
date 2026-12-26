@@ -283,4 +283,139 @@ theorem fuse_runs {c : Code VR} (h : Runs rd wr c s t) : Runs rd wr (fuse c) s t
       exact .seq ih jh
     all_goals simp_all
 
+/-! ## A count next to the compression with the same mask -/
+
+/-- `c; k` as one line. -/
+def line : Code VR → Code VR → Code VR
+  | .skip, k => k
+  | .ins i, k => .seq (.ins i) k
+  | .seq a b, k => line a (line b k)
+  | .ite c a b, k => .seq (.ite c (line a .skip) (line b .skip)) k
+  | .loop p c b, k => .seq (.loop (line p .skip) c (line b .skip)) k
+
+theorem line_runs {c : Code VR} (h : Runs rd wr c s t) : ∀ {k : Code VR} {u : MSt W VR}, Runs rd wr k t u → Runs rd wr (line c k) s u := by
+  induction h with
+  | skip => exact fun hk => hk
+  | ins h => exact fun hk => .seq (.ins h) hk
+  | seq _ _ ih jh => exact fun hk => ih (jh hk)
+  | iteT hc _ ih => exact fun hk => .seq (.iteT hc (ih .skip)) hk
+  | iteF hc _ ih => exact fun hk => .seq (.iteF hc (ih .skip)) hk
+  | stop _ hc ih => exact fun hk => .seq (.stop (ih .skip) hc) hk
+  | next _ hc _ _ ih jh kh => intro _ _ hk; cases kh hk with | seq hl hk => exact .seq (.next (ih .skip) hc (jh .skip) hl) hk
+
+/-- The comparison whose lanes `r` counts, or by which it compresses. The second word is `none` for the lanes that are not 0. -/
+def counted : Rhs VR → Option (Nat × Option LeanNative.Loop.CmpOp × VR × VR)
+  | .count k a => some (k, none, a, a)
+  | .countOp k op a b => some (k, some op, a, b)
+  | _ => none
+
+def packing : VRhs VR → Option (Nat × Option LeanNative.Loop.CmpOp × VR × VR)
+  | .compress k c _ => some (k, none, c, c)
+  | .compressOp k op a b _ => some (k, some op, a, b)
+  | _ => none
+
+/-- Is `l` a count with the comparison of the compression `i`, and may it move before `i` and the store `j`? -/
+def joint : Instr VR → Instr VR → Instr VR → Bool
+  | .vset d q, .vstore p o _, .set x r =>
+    match packing q, counted r with
+    | some m, some m' => decide (m' = m ∧ m.2.2.1 ≠ d ∧ m.2.2.2 ≠ d ∧ p ≠ x ∧ (false, x) ∉ o.uses)
+    | _, _ => false
+  | _, _, _ => false
+
+def near : Code VR → Code VR
+  | .seq (.ins i) (.seq (.ins j) (.seq (.ins l) c)) =>
+    if joint i j l then .seq (.seq (.ins l) (.ins i)) (.seq (.ins j) (near c)) else .seq (.ins i) (near (.seq (.ins j) (.seq (.ins l) c)))
+  | .seq a b => .seq (near a) (near b)
+  | .ite c a b => .ite c (near a) (near b)
+  | .loop p c b => .loop (near p) c (near b)
+  | c => c
+
+theorem joint_is {i j l : Instr VR} (h : joint i j l = true) : ∃ d q p o a x r m, i = .vset d q ∧ j = .vstore p o a ∧ l = .set x r ∧
+    packing q = some m ∧ counted r = some m ∧ m.2.2.1 ≠ d ∧ m.2.2.2 ≠ d ∧ p ≠ x ∧ (false, x) ∉ o.uses := by
+  unfold joint at h
+  split at h
+  · split at h
+    · rename_i e1 e2
+      obtain ⟨rfl, h⟩ := of_decide_eq_true h
+      exact ⟨_, _, _, _, _, _, _, _, rfl, rfl, rfl, e1, e2, h⟩
+    · cases h
+  · cases h
+
+theorem joint_runs {i j l : Instr VR} (h : joint i j l = true) (hj : j.Ok rd wr (i.exec s)) :
+    j.Ok rd wr (i.exec (l.exec s)) ∧ j.exec (i.exec (l.exec s)) = l.exec (j.exec (i.exec s)) := by
+  obtain ⟨d, q, p, o, a, x, r, m, rfl, rfl, rfl, hq, hr, ha, hb, hp, ho⟩ := joint_is h
+  have e : ∀ (X : BitVec 64) (V : VR → BitVec W) (m : FlatMem), upd s.x x X p + o.eval (⟨upd s.x x X, V, m⟩ : MSt W VR) =
+      s.x p + o.eval (⟨s.x, V, m⟩ : MSt W VR) := by
+    intro X V m
+    rw [upd_ne _ _ hp]
+    refine congrArg _ ?_
+    cases o with
+    | opd o =>
+      cases o with
+      | imm => rfl
+      | reg r => exact upd_ne _ _ fun e => ho (by simp [Off.uses, Opd.uses, e])
+    | idx r k d =>
+      have : r ≠ x := fun e => ho (by simp [Off.uses, e])
+      simp only [Off.eval, upd_ne _ _ this]
+  have e1 : ∀ X, q.eval { s with x := X } = q.eval s := by cases q <;> first | (cases hq; done) | exact fun _ => rfl
+  have e2 : ∀ (y : BitVec W) M, r.eval (⟨s.x, upd s.v d y, M⟩ : MSt W VR) = r.eval s := by
+    intro y M
+    cases r <;> first | (cases hr; done) | skip
+    all_goals
+      cases hr
+      simp only [Rhs.eval, upd_ne _ _ ha, upd_ne _ _ hb]
+  refine ⟨?_, ?_⟩
+  · simp only [Instr.Ok, Instr.exec] at hj ⊢
+    rw [e]; exact hj
+  · simp only [Instr.exec, e, e1, e2]
+
+theorem counted_ok {r : Rhs VR} {m} (h : counted r = some m) : r.Ok rd wr s := by cases r <;> first | trivial | cases h
+
+theorem packing_ok {q : VRhs VR} {m} (h : packing q = some m) : q.Ok rd wr s := by cases q <;> first | trivial | cases h
+
+/-- `near` keeps every run. -/
+theorem near_runs {c : Code VR} (h : Runs rd wr c s t) : Runs rd wr (near c) s t := by
+  have go : ∀ n, ∀ {c : Code VR} {s t : MSt W VR}, sizeOf c < n → Runs rd wr c s t → Runs rd wr (near c) s t := by
+    intro n
+    induction n with
+    | zero => intro c s t h; omega
+    | succ n ih =>
+      intro c s t hn h
+      induction h with
+      | skip => exact .skip
+      | ins h => exact .ins h
+      | iteT hc h => simp only [Code.ite.sizeOf_spec] at hn; exact .iteT hc (ih (by omega) h)
+      | iteF hc h => simp only [Code.ite.sizeOf_spec] at hn; exact .iteF hc (ih (by omega) h)
+      | stop h hc => simp only [Code.loop.sizeOf_spec] at hn; exact .stop (ih (by omega) h) hc
+      | next h hc hb hl _ _ il =>
+        have hn' := hn
+        simp only [Code.loop.sizeOf_spec] at hn'
+        exact .next (ih (by omega) h) hc (ih (by omega) hb) (il hn)
+      | @seq a b s u t ha hb =>
+        simp only [Code.seq.sizeOf_spec] at hn
+        unfold near
+        split
+        · rename_i i j l c heq
+          cases heq
+          simp only [Code.seq.sizeOf_spec] at hn
+          cases ha with | ins hi =>
+          split
+          · rename_i e
+            cases hb with | seq hj hb =>
+            cases hj with | ins hj =>
+            cases hb with | seq hl hc =>
+            cases hl
+            obtain ⟨h1, h2⟩ := joint_runs e hj
+            refine .seq (.seq (.ins ?_) (.ins ?_)) (.seq (.ins h1) (h2 ▸ ih (by omega) hc))
+            · obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl, _, hr, _⟩ := joint_is e
+              exact counted_ok hr
+            · obtain ⟨_, _, _, _, _, _, _, _, rfl, _, _, hq, _⟩ := joint_is e
+              exact packing_ok hq
+          · exact .seq (.ins hi) (ih (by simp only [Code.seq.sizeOf_spec]; omega) hb)
+        · rename_i heq
+          cases heq
+          exact .seq (ih (by omega) ha) (ih (by omega) hb)
+        all_goals simp_all
+  exact go _ (Nat.lt_succ_self _) h
+
 end X86Lower

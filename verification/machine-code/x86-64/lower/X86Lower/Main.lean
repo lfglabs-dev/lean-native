@@ -74,7 +74,13 @@ def entryOk (n : Nat) (ρ : VR → Nat) (L : Live VR) : Bool :=
     | _ => false
 
 /-- The program with virtual registers. -/
-def virtual (W : Nat) (zero : Live VR) (k : K) (keep : Bool) : Code VR := tidy (fuse (index (comp W zero k keep) []).1)
+def virtual (W : Nat) (zero : Live VR) (k : K) (keep : Bool) : Code VR :=
+  near (line (tidy (fuse (index (comp W zero k keep) []).1)) .skip)
+
+/-- `virtual` keeps every run of `comp`. -/
+theorem virtual_runs {W : Nat} {rd wr : BitVec 64 → Prop} {s t : MSt W VR} {zero : Live VR} {k : K} {keep : Bool}
+    (h : Runs rd wr (comp W zero k keep) s t) : Runs rd wr (virtual W zero k keep) s t :=
+  near_runs (line_runs (tidy_runs (fuse_runs (index_runs (E := []) h nofun).1)) .skip)
 
 /-- The instructions for the choices `f`. -/
 def items (k : K) (f : Found) : Items :=
@@ -448,7 +454,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
     obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero full (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb (args_imp hs.args (m' := C.flat m) (fun _ h _ => h) fun p hp => C.flat_in (.inl hp)) hbuf
-    have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)
+    have hr := virtual_runs hr
     have hA : f.len.isSome = true → Avx512 h := fun e => hs.os (by
       rw [needs, ite_eq_left e, List.contains_iff_mem, List.mem_eraseDups]; simp)
     let s : St := ⟨a.int.gpr, a.int.flags, a.vec, a.mask, m⟩

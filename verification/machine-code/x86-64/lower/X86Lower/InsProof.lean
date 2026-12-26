@@ -85,29 +85,49 @@ theorem rhs_do {d : Nat} {r : Rhs Nat} (hd : d < 12) (hA : L.isSome = true → A
       exact countOp_do (hA rfl) hr.1.1 hr.1.2 hr.2 hs
   | _ => cases hv
 
+/-- A word register is written. -/
+theorem set_sim {d : Nat} {y : BitVec 64} (hd : d < 12) (hD : d ∈ D) (hs : Sim C t s) (h2 : Keep (may d) [T] s u) (h3 : rg u d = y) :
+    Sim C { t with x := Mach.upd t.x d y } u ∧ Stay D s u := by
+  refine ⟨⟨fun n hn => ?_, fun n hn => ?_, ?_⟩, h2.stay ?_ ?_⟩
+  · by_cases e : n = d
+    · subst e; exact h3.trans (Mach.upd_same t.x n _).symm
+    · refine Eq.trans ?_ (Mach.upd_ne t.x _ e).symm
+      rw [← hs.x n hn]
+      refine h2.gpr _ ?_
+      intro m
+      rcases List.mem_cons.1 m with e' | m
+      · exact e (R_inj hn hd e')
+      · exact R_scr n m
+  · rw [h2.vec _ (by simpa using V_ne (by omega) (by omega) (by omega))]; exact hs.v n hn
+  · rw [h2.mem]; exact hs.m
+  · intro g m
+    rcases List.mem_cons.1 m with e | m
+    · exact .inr (e ▸ List.mem_map_of_mem hD)
+    · exact .inl m
+  · intro v m
+    rw [List.mem_singleton.1 m]; decide
+
+/-- A vector register is written. -/
+theorem vset_sim {L : Length} {t : MSt L.bits Nat} {d : Nat} {y : BitVec L.bits} (hd : d < 15) (hs : Sim C t s) (k : Keep scr [V d, T] s u)
+    (e : (u.vec.get (V d)).setWidth L.bits = y) : Sim C { t with v := Mach.upd t.v d y } u ∧ Stay D s u := by
+  refine ⟨⟨fun n hn => (k.rg (fun _ h => h) n).trans (hs.x n hn), fun n hn => ?_, by rw [k.mem]; exact hs.m⟩, k.stay (fun _ h => .inl h) ?_⟩
+  · by_cases c : n = d
+    · subst c; exact e.trans (Mach.upd_same t.v n _).symm
+    · refine Eq.trans ?_ (Mach.upd_ne t.v _ c).symm
+      rw [k.vec _ fun m => ?_]
+      · exact hs.v n hn
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at m
+        exact m.elim (V_ne (by omega) (by omega) c) (V_ne (by omega) (by omega) (by omega))
+  · intro v m
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at m
+    rcases m with rfl | rfl <;> rw [V_toNat (by omega)] <;> omega
+
 theorem ins_do {i : Mach.Instr Nat} (hA : L.isSome = true → Avx512 C.h) (hi : okI L D i = true) (hs : Sim C t s) (ho : i.Ok C.rd C.wr t) :
     Do C (ins L i) s fun u => Sim C (i.exec t) u ∧ Stay D s u := by
   cases i with
   | set d r =>
     simp only [okI, Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at hi
-    refine (rhs_do hi.1.1 hA hi.2 hs ho).mono fun u ⟨h2, h3⟩ => ⟨⟨fun n hn => ?_, fun n hn => ?_, ?_⟩, h2.stay ?_ ?_⟩
-    · by_cases e : n = d
-      · subst e; exact h3.trans (Mach.upd_same t.x n _).symm
-      · refine Eq.trans ?_ (Mach.upd_ne t.x _ e).symm
-        rw [← hs.x n hn]
-        refine h2.gpr _ ?_
-        intro m
-        rcases List.mem_cons.1 m with e' | m
-        · exact e (R_inj hn hi.1.1 e')
-        · exact R_scr n m
-    · rw [h2.vec _ (by simpa using V_ne (by omega) (by omega) (by omega))]; exact hs.v n hn
-    · rw [h2.mem]; exact hs.m
-    · intro g m
-      rcases List.mem_cons.1 m with e | m
-      · exact .inr (e ▸ List.mem_map_of_mem hi.1.2)
-      · exact .inl m
-    · intro v m
-      rw [List.mem_singleton.1 m]; decide
+    exact (rhs_do hi.1.1 hA hi.2 hs ho).mono fun u ⟨h2, h3⟩ => set_sim hi.1.1 hi.1.2 hs h2 h3
   | store w b o a =>
     simp only [okI, Bool.and_eq_true, decide_eq_true_eq] at hi
     refine Do.append (reg_sets (g := .rax) a) fun u ⟨ku, _, hu⟩ => ?_
@@ -133,19 +153,7 @@ theorem ins_do {i : Mach.Instr Nat} (hA : L.isSome = true → Avx512 C.h) (hi : 
     | none => cases hi
     | some L =>
       simp only [okI, okV, Bool.and_eq_true, decide_eq_true_eq] at hi
-      refine (vset_do (hA rfl) hi.1 hi.2 hs ho).mono fun u ⟨k, e⟩ =>
-        ⟨⟨fun n hn => (k.rg (fun _ h => h) n).trans (hs.x n hn), fun n hn => ?_, by rw [k.mem]; exact hs.m⟩,
-          k.stay (fun _ h => .inl h) ?_⟩
-      · by_cases c : n = d
-        · subst c; exact e.trans (Mach.upd_same t.v n _).symm
-        · refine Eq.trans ?_ (Mach.upd_ne t.v _ c).symm
-          rw [k.vec _ fun m => ?_]
-          · exact hs.v n hn
-          · simp only [List.mem_cons, List.not_mem_nil, or_false] at m
-            exact m.elim (V_ne (by omega) (by omega) c) (V_ne (by omega) (by omega) (by omega))
-      · intro v m
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at m
-        rcases m with rfl | rfl <;> rw [V_toNat (by omega)] <;> omega
+      exact (vset_do (hA rfl) hi.1 hi.2 hs ho).mono fun u ⟨k, e⟩ => vset_sim hi.1 hs k e
   | vstore b o a =>
     cases L with
     | none => cases hi
@@ -166,5 +174,19 @@ theorem ins_do {i : Mach.Instr Nat} (hA : L.isSome = true → Avx512 C.h) (hi : 
       · rw [h2]; exact k.vec v (by simp)
       · rw [h2]; exact k.vec v (by simp)
       · rw [h3]; exact k.df
+
+theorem both_do {a b : Mach.Code Nat} (h : both L a b = some is) (hA : L.isSome = true → Avx512 C.h) (ha : fit L D a = true)
+    (hb : fit L D b = true) (hs : Sim C t s) (h1 : Runs C.rd C.wr a t t') {w : MSt (width L) Nat} (h2 : Runs C.rd C.wr b t' w) :
+    Do C is s fun u => Sim C w u ∧ Stay D s u := by
+  obtain ⟨L, rfl, d, r, n, q, m, c, rfl, rfl, e1, e2, rfl⟩ := both_is h
+  cases h1
+  cases h2
+  simp only [fit, okI, okV, Bool.and_eq_true, decide_eq_true_eq, List.contains_iff_mem] at ha hb
+  refine (together_do (n := n) (d := d) (hA rfl) e1 e2 ha.2 hb.2 hs).mono fun u ⟨v, ⟨k1, y1⟩, k2, y2⟩ => ?_
+  obtain ⟨s1, z1⟩ := vset_sim (D := D) hb.1 hs k1 y1
+  obtain ⟨s2, z2⟩ := set_sim (L := some L) ha.1.1 ha.1.2 s1 k2 y2
+  have e : ∀ x, q.eval { t with x := x } = q.eval t := by cases q <;> first | (cases e2; done) | exact fun _ => rfl
+  simp only [Mach.Instr.exec, e]
+  exact ⟨s2, z1.trans z2⟩
 
 end X86Lower

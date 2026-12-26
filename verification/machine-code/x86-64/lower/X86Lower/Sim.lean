@@ -71,4 +71,19 @@ theorem Sim.cond (h : Sim C t s) {c : Mach.Cond Nat} (hc : okC c = true) :
   simp only [okC, Bool.and_eq_true] at hc
   rw [h.ov hc.1, h.ov hc.2]; rfl
 
+/-- When `both` takes two instructions, and what it makes of them. -/
+theorem both_is {L : Option Length} {a b : Mach.Code Nat} {is : Items} (h : both L a b = some is) : ∃ L', L = some L' ∧
+    ∃ d r n q m c, a = .ins (.set d r) ∧ b = .ins (.vset n q) ∧ counts r = some m ∧ packs q = some (m, c) ∧ is = together L' m d n c := by
+  unfold both at h
+  split at h
+  · split at h
+    · split at h
+      · rename_i e1 e2 e
+        subst e
+        cases h
+        exact ⟨_, rfl, _, _, _, _, _, _, rfl, rfl, e1, e2, rfl⟩
+      · cases h
+    · cases h
+  · cases h
+
 end X86Lower

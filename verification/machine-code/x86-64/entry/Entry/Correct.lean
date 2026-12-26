@@ -288,7 +288,7 @@ theorem ends_kernel {any : Bool} {k : K} {fs : List Feature} {f : Found} (h : ke
   obtain ⟨t', hr, r, hsize, hpost, hres'⟩ := comp_meets hk f.zero full hb (fun r hr p e => by
     rw [List.any_eq_false] at hz
     exact hz r hr (by rw [e]; rfl)) ha ho
-  have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)
+  have hr := virtual_runs hr
   have hA : f.len.isSome = true → Avx512 C.h := fun e => hos (hneed _ (by
     rw [needs, ite_eq_left e, List.mem_eraseDups]; simp))
   refine .of_do (P := fun t => (∃ T : MSt (width f.len) Nat, Result (outPtr k g) (T.x 0) T.m r ∧

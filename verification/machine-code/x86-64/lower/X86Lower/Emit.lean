@@ -153,7 +153,11 @@ def vset (L : Length) (d : Nat) : VRhs Nat → Items
       enc (needDQ L) (vfillI L k (V d))]
   | .blend c a b => [vi L (vbinI L .pand 64 T (V a) (V c)), vi L (vbinI L .pandn 64 (V d) (V c) (V b)),
       vi L (vbinI L .por 64 (V d) T (V d))]
-  | .sel k op x y a b => [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vblendI L k (V d) (V b) (V a))]
+  | .sel k op x y a b =>
+    -- `if x < y then y else x` and `if x < y then x else y` are one instruction.
+    if op = .ult ∧ a = y ∧ b = x then [vi L (vbinI L (.pmax .unsigned) k (V d) (V x) (V y))]
+    else if op = .ult ∧ a = x ∧ b = y then [vi L (vbinI L (.pmin .unsigned) k (V d) (V x) (V y))]
+    else [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vblendI L k (V d) (V b) (V a))]
   | .ext n a b => [vi L (valignI L (V d) (V a) (V b) (n / 4))]
   | .compress k c a => [vi L (vcmpI L .overlap k (V c) (V c)), vi L (vcompressI L k (V d) (V a))]
   | .compressOp k op x y a => [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vcompressI L k (V d) (V a))]
@@ -204,10 +208,36 @@ def back (c : Insn.Cond) (n : Nat) : Item :=
 def backOk (c : Insn.Cond) (n : Nat) : Bool :=
   (backN c n 2).bytes.length == 2 || (backN c n 6).bytes.length == 6
 
+deriving instance DecidableEq for IntPredicate
+
+/-- The comparison whose lanes `r` counts: `(k, p, x, y)`. -/
+def counts : Rhs Nat → Option (Nat × IntPredicate × Nat × Nat)
+  | .count k a => some (k, .overlap, a, a)
+  | .countOp k op x y => some (k, pred op, x, y)
+  | _ => none
+
+/-- The comparison by which `r` compresses, and what. -/
+def packs : VRhs Nat → Option ((Nat × IntPredicate × Nat × Nat) × Nat)
+  | .compress k c a => some ((k, .overlap, c, c), a)
+  | .compressOp k op x y a => some ((k, pred op, x, y), a)
+  | _ => none
+
+/-- A count and the compression by the same comparison: `V n` is compressed, `R d` is the count, and the comparison is made once. -/
+def together (L : Length) (m : Nat × IntPredicate × Nat × Nat) (d n c : Nat) : Items :=
+  [vi L (vcmpI L m.2.1 m.1 (V m.2.2.1) (V m.2.2.2)), vi L (vcompressI L m.1 (V n) (V c)), vi .v512 (kmovI .rcx),
+    enc [.popcnt] (popcnt (R d) .rcx)]
+
+def both : Option Length → Code Nat → Code Nat → Option Items
+  | some L, .ins (.set d r), .ins (.vset n q) =>
+    match counts r, packs q with
+    | some m, some (m', c) => if m = m' then some (together L m d n c) else none
+    | _, _ => none
+  | _, _, _ => none
+
 def emit (L : Option Length) : Code Nat → Items
   | .skip => []
   | .ins i => ins L i
-  | .seq a b => emit L a ++ emit L b
+  | .seq a b => (both L a b).getD (emit L a ++ emit L b)
   | .ite c a b =>
     let a := emit L a
     let b := emit L b
