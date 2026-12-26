@@ -1,9 +1,9 @@
 # Size of the trusted code
 
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
-(6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
+(13, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 557 files with 87,234 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 558 files with 87,414 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
 ## In use by the product
@@ -14,9 +14,17 @@ The entries of `TRUSTED.md`.
 | `runtime/lean_native_rt.c` | 1 | 570 |
 | `LeanNative/IR/LCNFIngest.lean` | 1 | 880 |
 | `LeanNative/Driver/BuildExe.lean` | 1 | 1,181 |
-| `LeanNative/Driver/ReplaceGate.lean` | 1 | 1,019 |
+| `LeanNative/Driver/ReplaceGate.lean` | 1 | 1,022 |
+| `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
+| `LeanNative/Driver/KernelRoute.lean` | 1 | 221 |
+| `LeanNative/Driver/ImageRoute.lean` | 1 | 273 |
+| `verification/machine-code/x86-64/entry/Main.lean` | 1 | 99 |
+| `verification/machine-code/x86-64/entry/Entry/Gate.lean` | 1 | 147 |
+| `verification/machine-code/x86-64/entry/Entry/Accept.lean` | 1 | 65 |
+| `verification/machine-code/x86-64/entry/Entry/Files.lean` | 1 | 62 |
 | `verification/machine-code/x86-64/manifest.json` | 535 | 80,677 |
-| **Total** | **539** | **84,327** |
+| `verification/machine-code/x86-64/entry/Entry/Feature.lean` | 1 | 84 |
+| **Total** | **547** | **85,544** |
 
 ## Experimental, not relied on yet
 Models of processors for the machine code backend. No claim about the product uses them, and `TRUSTED.md` does not
@@ -37,25 +45,18 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | File | Files | Lines |
 |---|---:|---:|
 | `LeanNative/Backend/RuntimeAbi.lean` | 1 | 204 |
-| `LeanNative/Driver/ImageRoute.lean` | 1 | 274 |
 | `LeanNative/Driver/KernelBase.lean` | 1 | 35 |
-| `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
-| `LeanNative/Driver/KernelRoute.lean` | 1 | 221 |
 | `LeanNative/Driver/ParRecognise.lean` | 1 | 472 |
 | `LeanNative/IR/LNIR0.lean` | 1 | 407 |
 | `LeanNative/IR/ToolchainOrigin.lean` | 1 | 29 |
-| `LeanNative/Transform/Replace/ArrayWrapper.lean` | 1 | 67 |
-| `LeanNative/Transform/Replace/CpuReader.lean` | 1 | 63 |
+| `LeanNative/Transform/Replace/ArrayWrapper.lean` | 1 | 68 |
 | `LeanNative/Transform/Replace/Decode.lean` | 1 | 285 |
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |
 | `scripts/check_runtime_abi_sync.py` | 1 | 180 |
 | `verification/machine-code/MANIFEST.md` | 1 | 74 |
 | `verification/machine-code/image/Image/Loader.lean` | 1 | 76 |
-| `verification/machine-code/x86-64/entry/Entry/Accept.lean` | 1 | 63 |
-| `verification/machine-code/x86-64/entry/Entry/Files.lean` | 1 | 56 |
-| `verification/machine-code/x86-64/entry/Main.lean` | 1 | 98 |
-| **Total** | **18** | **2,907** |
-| **Entries and named files** | **557** | **87,234** |
+| **Total** | **11** | **1,870** |
+| **Entries and named files** | **558** | **87,414** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.

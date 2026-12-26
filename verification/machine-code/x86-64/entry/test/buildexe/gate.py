@@ -15,7 +15,8 @@ def main (args : List String) : IO Unit := do
   let [sysroot, dir, specs, lemma] := args | throw (.userError "args")
   searchPathRef.set [sysroot ++ "/lib/lean", dir, specs]
   let env ← importModules #[`Main, `Entry.Spec] {}
-  let type := mkApp3 (mkConst ``Eq [1]) (← IO.ofExcept (env.find? `f |>.map (·.type) |>.getDM (.error "f"))) (mkConst `f) (mkConst `Entry.multiplesOf3)
+  let type := mkApp3 (mkConst ``Eq [1]) (← IO.ofExcept (env.find? `f |>.map (·.type) |>.getDM (.error "f"))) (mkConst `f)
+    (mkApp (mkConst `Entry.PlanName.denote) (mkConst `Entry.PlanName.filterMod3))
   let add (env : Environment) (name : Name) (value : Expr) : IO Environment :=
     match env.addDeclCore 0 1000 (.thmDecl { name, levelParams := [], type, value }) none (doCheck := false) with
     | .ok env => return env
@@ -40,29 +41,32 @@ PROGRAMS = {
     'absent': ('def g := 0', 'f is not in the program'),
     'import_lean': ('import Lean\n' + PLAIN, 'gate: '),
 }
-E = 'theorem EntryProof.equation : f = Entry.multiplesOf3 := '
+E = 'theorem EntryProof.equation : f = Entry.PlanName.denote .filterMod3 := '
 MOD5 = F + '(fun x => x % 5 == 0)'
 # name: (program, proof module after its imports, start of the reason); the statement of `EntryProof.equation` is false for MOD5
 PROOFS = {
     'good': (PLAIN, E + 'rfl', IMAGE),
     'sorry': (MOD5, E + 'sorry', 'gate: '),
-    'axiom': (MOD5, 'axiom a : f = Entry.multiplesOf3\n' + E + 'a', 'gate: '),
+    'axiom': (MOD5, 'axiom a : f = Entry.PlanName.denote .filterMod3\n' + E + 'a', 'gate: '),
     'native': (PLAIN, 'theorem t : (3 : Nat) = 3 := by native_decide\n' + E + 'have := t; rfl', 'gate: '),
-    'no_kernel': (MOD5, SKIP % 'EntryProof.equation : f = Entry.multiplesOf3', 'gate: '),
-    'no_kernel_lemma': (MOD5, SKIP % 'a : f = Entry.multiplesOf3' + E + 'a', 'gate: '),
+    'no_kernel': (MOD5, SKIP % 'EntryProof.equation : f = Entry.PlanName.denote .filterMod3', 'gate: '),
+    'no_kernel_lemma': (MOD5, SKIP % 'a : f = Entry.PlanName.denote .filterMod3' + E + 'a', 'gate: '),
     'forged': (MOD5, None, 'gate: '),
     'forged_lemma': (MOD5, None, 'gate: '),
     'other_statement': (MOD5, 'theorem EntryProof.equation : f = f := rfl', 'gate: '),
-    'other_function': (MOD5, 'def g := Entry.multiplesOf3\ntheorem EntryProof.equation : g = Entry.multiplesOf3 := rfl', 'gate: '),
-    'hypothesis': (MOD5, 'theorem EntryProof.equation (h : f = Entry.multiplesOf3) : f = Entry.multiplesOf3 := h', 'gate: '),
-    'definition': (PLAIN, 'def EntryProof.equation : f = Entry.multiplesOf3 := rfl', None),
-    'other_name': (PLAIN, 'theorem EntryProof.other : f = Entry.multiplesOf3 := rfl', 'gate: '),
+    'other_function': (MOD5, 'def g := Entry.multiplesOf3\ntheorem EntryProof.equation : g = Entry.PlanName.denote .filterMod3 := rfl', 'gate: '),
+    'hypothesis': (MOD5, 'theorem EntryProof.equation (h : f = Entry.PlanName.denote .filterMod3) : f = Entry.PlanName.denote .filterMod3 := h', 'gate: '),
+    'definition': (PLAIN, 'def EntryProof.equation : f = Entry.PlanName.denote .filterMod3 := rfl', None),
+    'other_name': (PLAIN, 'theorem EntryProof.other : f = Entry.PlanName.denote .filterMod3 := rfl', 'gate: '),
     'proof_digest': (PLAIN, E + 'rfl', 'gate: '),
     'main_digest': (PLAIN, E + 'rfl', 'gate: '),
     'spec_changed': (MOD5, E + 'rfl', 'gate: '),
     'other_side': (PLAIN, 'theorem EntryProof.equation : f = fun xs => xs.filter (fun x => x % 3 == 0) := rfl',
                    'gate: SHAPE'),
-    'no_plan': (PLAIN, E + 'rfl', 'Entry.other has no plan'),
+    # true, but not about a plan
+    'no_plan': (PLAIN, 'theorem EntryProof.equation : f = Entry.multiplesOf3 := rfl', 'Entry.multiplesOf3 names no plan'),
+    'own_plan': (MOD5, 'def d (_ : Entry.PlanName) := f\ntheorem EntryProof.equation : f = d .filterMod3 := rfl', 'gate: SHAPE'),
+    'own_name': (PLAIN, 'def p : Entry.PlanName := .filterMod3\ntheorem EntryProof.equation : f = Entry.PlanName.denote p := rfl', 'gate: SHAPE'),
 }
 
 
@@ -129,7 +133,8 @@ def main():
                 os.makedirs(f'{tmp}/package/bin')
                 os.makedirs(f'{tmp}/package/lib/lean/Entry')
                 shutil.copy(helper, use)
-                compile_(lean, tmp, 'Spec', 'def Entry.multiplesOf3 (xs : Array UInt32) : Array UInt32 := xs.filter (fun x => x % 5 == 0)', '')
+                compile_(lean, tmp, 'Spec', 'inductive Entry.PlanName where | filterMod3\n'
+                         'def Entry.PlanName.denote : Entry.PlanName → Array UInt32 → Array UInt32 | .filterMod3 => fun xs => xs.filter (fun x => x % 5 == 0)', '')
                 shutil.move(f'{tmp}/Spec.olean', f'{tmp}/package/lib/lean/Entry/Spec.olean')
             specs = f'{tmp}/package/lib/lean' if use != helper else f'{package}/lib/lean'
             compile_(lean, tmp, 'Main', source, '')
@@ -142,7 +147,7 @@ def main():
             digests = {n: '0' * 64 if name == n + '_digest' else sha256(f'{tmp}/{f}.olean') for n, f in (('main', 'Main'), ('proof', 'EntryProof'))}
             with open(f'{tmp}/offer.json', 'w') as f:
                 json.dump({'mainSha256': digests['main'], 'refused': [], 'found': [
-                    {'fn': 'f', 'spec': 'Entry.other' if name == 'no_plan' else 'Entry.multiplesOf3', 'file': f'{tmp}/EntryProof.olean',
+                    {'fn': 'f', 'file': f'{tmp}/EntryProof.olean',
                      'sha256': digests['proof'], 'thm': 'EntryProof.equation'}]}, f)
             say('proof ' + name, answer(use, tmp, 'accept') or verdict(tmp), want)
     print(f'{len(PROGRAMS)} programs, {len(PROOFS)} proofs, {failed} failures')

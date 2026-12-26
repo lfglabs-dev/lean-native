@@ -5,7 +5,7 @@ import LeanNative.Driver.ReplaceGate
 
 The reading of the function is not trusted: the gate checks the theorem, and refuses when the reading is wrong. `find` also
 runs two checks that nothing repeats later, `Gate.loudCall?` (effects) and `Gate.followsStock` (the compiled code is that of
-the definition). Those, and that `find` offers nothing they refuse, are trusted: `TRUSTED.md`, "Replacement gate".
+the definition). Those, and that `find` offers nothing they refuse, are trusted: `TRUSTED.md`, "Replacement of functions".
 
 The pattern is one `Nat.fold` over a `UInt64`, in a function from words to a word. Count, seed, step and result are read
 into `Exp`, unfolding `let` and the program's own functions on the way. Reading also writes the term back with the

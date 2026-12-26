@@ -1,7 +1,6 @@
 import LeanNative.Driver.Par
 import LeanNative.Driver.KernelRoute
 import LeanNative.Transform.Replace.ArrayWrapper
-import LeanNative.Transform.Replace.CpuReader
 
 /-! # Functions of the program that run proved x86-64 machine code
 
@@ -76,31 +75,30 @@ def renameInC (stockC : String) (symbol ordinary : String) : Except String Strin
       | [before, after] => [s!"{before}{symbol}({(after.trimAsciiEnd.dropEnd 1).toString};", s!"{before}{ordinary}({after}"]
       | _ => [line]
 
-/-- The function that keeps the word for the CPU. -/
-def Offer.reader (o : Offer) : CpuReader := { reader := s!"__lnir_{o.cpuWord}", ask := o.cpuWord }
-
 /-- The wrappers of the functions that `x86-entry` accepted. -/
 def wrappers (rs : List Request) (o : Offer) : List ArrayWrapper :=
   rs.filterMap fun r => do
     let j ← o.functions.find? fun j => (j.getObjValAs? String "decl").toOption == some r.decl
     let entry ← (j.getObjValAs? String "entry").toOption
     guard (o.plans.contains entry)
-    return { name := r.symbol, entry, cpuWord := o.reader.reader, ordinary := r.ordinary, owned := r.owned }
+    return { name := r.symbol, entry, cpuWord := o.cpuWord, ordinary := r.ordinary, owned := r.owned }
 
 /-- The wrappers as a module of their own. -/
 def wrapperModule (ws : List ArrayWrapper) : LNIR0.Module :=
   { moduleName := "wrappers", decls := ws.map arrayWrapper, externSigs := (ws.flatMap (·.sigs)).eraseDups }
 
-/-- The LLVM text of the wrappers and the reader. With `--lto=thin` too it becomes an ELF object, which `check` can read. -/
-def callersText (ws : List ArrayWrapper) (r : CpuReader) : IO (Option String) := do
+/-- The LLVM text of the wrappers. With `--lto=thin` too it becomes an ELF object, which `check` can read. -/
+def callersText (ws : List ArrayWrapper) : IO (Option String) := do
   let some (m, _) ← ArtifactCache.assembleCachedModule? (wrapperModule ws) .x86_64 "off" | return none
-  return ArtifactCache.moduleText? (r.addTo m) .x86_64
+  return ArtifactCache.moduleText? m .x86_64
 
 /-- Gives each `w.name` to the wrapper. Calls inside the module become calls of an extern function, so nothing is inlined. -/
 def install (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
     Except String (LNIR0.Module × List (String × String) × String) := do
+  -- anywhere in the module, not only as a declaration: `check` does not get the object made of it
+  let all := (toJson m).compress
   for s in o.cpuWord :: o.plans ++ ws.map (·.ordinary) do
-    if occurs s stockC || m.decls.any (·.name == s) then throw s!"the program has the name {s}"
+    if occurs s stockC || occurs s all then throw s!"the program has the name {s}"
   let mut c := stockC
   for w in ws do c ← renameInC c w.name w.ordinary
   let new (n : String) : String := ((ws.find? (·.name == n)).map (·.ordinary)).getD n
@@ -111,12 +109,12 @@ def install (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.Module) (fallbacks :
 /-! ## The functions to ask about -/
 
 /-- A function without a body in the program that has no effect besides its result. The equation does not see an effect such as
-    that of `dbgTrace`. -/
+    that of `dbgTrace`. The gate's list, the operations that are one LNIR operation on words, and what a loop over an array and a
+    test through `Nat` need besides: each is a total function whose compiled code only reads, allocates and frees. -/
 def quiet (n : Name) : Bool :=
-  (LCNFIngest.matchScalarPrimOp? n).isSome ||
+  Gate.quiet n || (LCNFIngest.matchScalarPrimOp? n).isSome ||
     [``Array.size, ``Array.usize, ``Array.uget, ``Array.ugetBorrowed, ``Array.push, ``Array.emptyWithCapacity, ``Array.mkEmpty,
-     ``USize.ofNat, ``USize.decLt, ``USize.decEq, ``USize.add, ``Nat.decEq, ``Nat.decLt, ``Nat.decLe, ``Nat.mod, ``Nat.div, ``Nat.add,
-     ``Nat.sub, ``Nat.mul, ``Nat.land, ``Nat.beq, ``Nat.ble, ``UInt32.toNat, ``UInt32.ofNat].contains n
+     ``USize.ofNat, ``Nat.decLe, ``Nat.mod, ``Nat.div, ``Nat.mul, ``Nat.land, ``Nat.beq, ``Nat.ble, ``UInt32.toNat, ``UInt32.ofNat].contains n
 
 /-- Whether stock's C text, which holds every function of the program, calls `f` or makes a closure of it. The boxed form of `f`
     is there for every function. -/
@@ -156,6 +154,7 @@ def request (env : Environment) (n : Name) (stockC : String) : CoreM (Except Str
   unless isObj p.type && isObj sig.type do return .error "arguments"
   if let some c := (← BuildExe.reachedCalls n).find? (!quiet ·) then return .error s!"reaches {c}"
   unless calledInC stockC symbol do return .error "no call"
+  -- `p.borrow` is the mark from which stock's C code and our lowering take who frees the argument, on both sides of every call
   return .ok { decl := toString n, symbol, ordinary := symbol ++ "__ordinary", owned := !p.borrow }
 
 /-- The functions on `Array UInt32`, in source order: requests, and the others with the reason. -/
@@ -230,13 +229,13 @@ def attempt (helperPath : String) (result : IO.Ref Outcome) (m : LNIR0.Module) (
     unless ← sameProgram (dir / "Main.olean") o do return ← refuse "the gate read another program" refused
     let ws := wrappers rs o
     if ws.isEmpty then return ← refuse "every function refused" refused
-    let some callers ← callersText ws o.reader
+    let some callers ← callersText ws
       | return ← refuse "the wrapper is not lowered" refused
     let changed ← match install ws o m fallbacks stockC with
       | .ok changed => pure changed
       | .error why => return ← refuse why refused
     let check (file callers stock : String) : IO Unit := do
-      let out ← run "check" #[file, ",".intercalate o.plans, callers, stock]
+      let out ← run "check" #[file, ",".intercalate (ws.map fun w => s!"{w.entry}:{w.name}"), callers, stock]
       match out.exitCode, Json.parse out.stdout >>= Json.getObj? with
       | 0, .ok fields => result.modify fun r => { r with fields := r.fields ++ fields.toList }
       | code, _ => throw <| .userError s!"[lean-native] the linked program was refused (exit code {code}): {tail (out.stdout ++ out.stderr)}"

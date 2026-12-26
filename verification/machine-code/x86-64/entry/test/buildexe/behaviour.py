@@ -1,9 +1,9 @@
 """behaviour.py NATIVE [RANDOM]: Behave.lean built with an image against the same program from stock Lean's C code.
 
 Compares all output, as this CPU is and with a feature word made from other answers of CPUID (`cpu.c`): without AVX-512, without
-AVX-512DQ, and without CMOV, when no entry may run. Each program also runs with a first call that makes it ask the CPU, so that the
-image gets the small arrays too. A program asks the CPU once, at the call with which its arrays have LIMIT elements in all; arrays of
-fewer than SHORT elements do not count. Then peak memory for few and for many calls."""
+AVX-512DQ, and without CMOV, when no entry may run. A program asks the CPU at each call with LIMIT elements or more and at no
+other; the image gets these arrays only (`../run.sh` gives it small ones too). The compiler joins the first two calls of `shared`.
+Then peak memory for few and for many calls."""
 import itertools, os, random, struct, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -13,9 +13,8 @@ import word
 native = os.path.abspath(sys.argv[1])
 flags = os.environ.get('FLAGS', '').split()  # for `build-exe` with the image
 count = int(sys.argv[2]) if len(sys.argv) > 2 else 60
-SIZES = [0, 1, 3, 4, 5, 15, 16, 17, 511, 512, 1003, 1000003]
-SHORT = 4  # `short` in Transform/Replace/ArrayWrapper.lean
-LIMIT = 512  # `askAfter` in Transform/Replace/CpuReader.lean
+SIZES = [0, 1, 3, 4, 5, 15, 16, 17, 1003, 2047, *range(2048, 2057), 2063, 2064, 2065, 1000003]
+LIMIT = 2048  # `short` in Transform/Replace/ArrayWrapper.lean
 CLANG = r'''#!/usr/bin/python3 -I
 import os, re, sys
 for path in sys.argv[1:]:
@@ -41,10 +40,10 @@ def run(cmd, env=None):
 
 
 def counted(mode, n, first, shown):
-    """The elements that the program gives its function in arrays of SHORT elements or more. `shown`: the arrays it writes after the first."""
-    calls = {'own': lambda: [n, len(shown[0]) + 20], 'shared': lambda: [n, n, n + 1], 'tasks': lambda: [n] * 8,
-             'table': lambda: [1003]}.get(mode, lambda: [n])()
-    return sum(k for k in [first, *calls] if k >= SHORT)
+    """How many arrays of LIMIT elements or more the program gives its function. `shown`: the arrays it writes after the first."""
+    calls = {'own': lambda: [n, len(shown[0]) + 20], 'shared': lambda: [n, n + 1], 'tasks': lambda: [n] * 8,
+             'table': lambda: [5003]}.get(mode, lambda: [n])()
+    return sum(k >= LIMIT for k in [first, *calls])
 
 
 PEAK = """import os, sys
@@ -118,8 +117,7 @@ def main():
                 reached = p.stderr != b'cpu: the function was not reached\n'
                 assert p.returncode == (0 if reached else 125), (cmd, p.returncode, p.stderr[-500:])
                 short += not reached
-                # threads that count at the same time may lose a count
-                if name != 'this' and reached != (total >= LIMIT) and not (mode == 'tasks' and max(n, first) < LIMIT <= total):
+                if name != 'this' and reached != (total > 0):
                     failures += 1
                     print('asked the CPU' if reached else 'did not ask the CPU', name, args, total)
                 done[name] = done.get(name, 0) + 1
@@ -128,43 +126,45 @@ def main():
                     print('differs:', name, args)
                 if name != 'this' and reached:
                     said = [int(l, 16) for l in p.stderr.split()]
-                    assert set(said) == {word.word(MACHINES[name])} and (len(said) == 1 or mode == 'tasks' and first == 0), (args, said)
+                    # while one thread is stepped through, another passes the breakpoint unseen
+                    seen = 1 <= len(said) <= total if mode == 'tasks' else len(said) == total
+                    assert seen and set(said) == {word.word(MACHINES[name])}, (args, said, total)
         print('same output as stock Lean:', done, 'failures:', failures, 'runs that did not ask the CPU:', short)
 
-        # many small calls: the CPU is asked at the call with which there are LIMIT elements, and not before
-        for n, calls in (16, 31), (16, 32), (4, 127), (4, 128), (3, 100000), (511, 1), (512, 1):
+        # many calls: nothing is kept from one to the next
+        for n, calls in (4, 1000), (2047, 100), (2048, 1), (2048, 100):
             for mode in 'again', 'fresh':
                 p = subprocess.run(word.command(exe, word.FULL, mine, [mode, str(n), '1', '0', str(calls), '0']), capture_output=True)
-                asked = p.stderr != b'cpu: the function was not reached\n'
-                print('%s: %d calls with %d elements: %s' % (mode, calls, n, 'asked' if asked else 'did not ask'))
-                failures += asked != (n >= SHORT and n * calls >= LIMIT)
+                asked = 0 if p.stderr == b'cpu: the function was not reached\n' else len(p.stderr.split())
+                print('%s: %d calls with %d elements: asked %d times' % (mode, calls, n, asked))
+                failures += asked != (calls if n >= LIMIT else 0)
 
         # which code ran: every instruction of the image is counted
         nm = subprocess.run(['nm', '-S', mine], capture_output=True, text=True, check=True).stdout
         size = next(int(l.split()[1], 16) for l in nm.splitlines() if l.endswith(' filter_mod3'))
         env = {'CPU_IMAGE': '%x %x' % (word.start_of(mine, 'filter_mod3') & (1 << 64) - 1, size)}
         for name, m in [('avx512', word.FULL), *MACHINES.items()]:
-            for n, first in (16, LIMIT), (1003, 0), (1003, LIMIT), (400, 0):
+            for n, first in (16, LIMIT), (2048, 0), (5003, LIMIT), (10007, 0):
                 args = ['own', str(n), '1', '0', '0', str(first)]
                 p = run(word.command(exe, m, mine, args), env)
                 assert p.stdout == run([stock, *args]).stdout
-                w, line = p.stderr.decode().split('\n')[:2]
-                print('%-20s word %-3s first %3d, n = %4d: %s' % (name, w, first, n, line))
+                *words, line = p.stderr.decode().strip().split('\n')
+                w, total = words[0], counted('own', n, first, arrays(p.stdout)[first > 0:])
+                print('%-20s word %-3s first %4d, n = %5d: %s' % (name, w, first, n, line))
                 _, calls, _, steps, _, wide = line.split()
                 fast = int(w, 16) & 0x1f == 0x1f
                 runs = int(w, 16) & 3 == 3
-                # with n = 400 the ordinary code takes the first of the two calls
-                if int(calls) != (1 if n == 400 else 2 + (first > 0)) or (int(wide) > 0) != fast or (int(steps) > 16 * int(calls)) and not runs:
+                if len(words) != total or int(calls) != total or (int(wide) > 0) != fast or (int(steps) > 16 * int(calls)) and not runs:
                     failures += 1
                     print('wrong code ran')
 
         # memory; the controls are a mode of the program that keeps every argument, and wrappers that lost their `dec`
         bad = leaky(tmp, src)
         print('peak memory in KiB for few and many calls: stock, image; what a leak of one array for each call would add')
-        for n, few, many in (100003, 20, 2000), (17, 1000, 2000000), (4, 1000, 2000000), (0, 1000, 2000000):
+        for n, few, many in (100003, 20, 2000), (2048, 100, 20000), (17, 1000, 2000000), (4, 1000, 2000000), (0, 1000, 2000000):
             for mode, name, leaks in [(m, c, False) for m in ('again', 'fresh', 'kept') for c in ('this', 'no cmov')] + [
                     ('again', 'no cmov', True), ('fresh', 'no cmov', True)]:
-                if name != 'this' and n < SHORT: continue
+                if name != 'this' and n < LIMIT: continue
                 program = bad if leaks else mine
                 row = []
                 for k in (few, many):

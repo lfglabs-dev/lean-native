@@ -18,8 +18,8 @@ for flags in "" "--lto=thin --enable-dataflow"; do
 echo "flags: $flags"
 build "$real" || { cat "$tmp/log"; exit 1; }
 grep -q '"path":"image"' "$tmp/log" || { echo "NOT passed: no image"; exit 1; }
-[ "$("$tmp/p" 1003)" = "334 1172841 1003" ] || { echo "NOT passed: wrong answer"; exit 1; }
-for how in linked object crash silent; do
+[ "$("$tmp/p" 5003)" = "1667 29185836 5003" ] || { echo "NOT passed: wrong answer"; exit 1; }
+for how in linked object symbol crash silent; do
   helper $how
   # an older program with this name must go too
   echo old > "$tmp/p"
@@ -31,7 +31,7 @@ done
 helper other
 build "$tmp/helper" "$tmp/Other.lean" || { cat "$tmp/log"; exit 1; }
 grep -q '"reason":"the gate read another program"' "$tmp/log" || { echo "NOT passed: other"; tail -n 1 "$tmp/log"; exit 1; }
-[ "$("$tmp/p" 1003)" != "334 1172841 1003" ] || { echo "NOT passed: other gives the answer of Thirds.lean"; exit 1; }
-echo "other: $("$tmp/p" 1003)"
+[ "$("$tmp/p" 5003)" != "1667 29185836 5003" ] || { echo "NOT passed: other gives the answer of Thirds.lean"; exit 1; }
+echo "other: $("$tmp/p" 5003)"
 done
 echo passed

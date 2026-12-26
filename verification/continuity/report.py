@@ -86,7 +86,7 @@ def program():
     return data
 
 
-TREE = '21c379cdb2047371e281fdac808a00ad3080752423369f6d2ef199502d8673e9'
+TREE = '9c44019463a7432754433f24cc201ec8b131a3ef65072a97a835f372fc7ef3f6'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -478,20 +478,30 @@ NEVER_VERIFIED_FRONTEND = ('front', 'lcnf')
 TRUST_RATCHET = {
     'max_bv_decide_theorems': 0,
     'max_trusted_sections': 3,
-    'max_trusted_subsections': 5,
-    'max_trusted_file_entries': 6,
+    'max_trusted_subsections': 6,
+    'max_trusted_file_entries': 13,
     'max_open_gaps': 4,
 }
 
-# Every trusted file by name. Adding, removing or swapping an entry of TRUSTED.md must change this
-# list in the same reviewed diff, also below the limit above.
-TRUSTED_FILES = (
-    'runtime/lean_native_rt.c',
-    'LeanNative/IR/LCNFIngest.lean',
-    'LeanNative/Driver/BuildExe.lean',
-    'LeanNative/Driver/ReplaceGate.lean',
-    'verification/machine-code/x86-64/manifest.json',
-)
+# Every trusted file by name, with its number of lines. Adding, removing or swapping an entry of TRUSTED.md, or changing the
+# number of lines of a file, must change this list in the same reviewed diff, also below the limit above. When a file has
+# grown, somebody else than its author reads what was added; then the number is written here by hand. No script updates it.
+TRUSTED_LINES = {
+    'runtime/lean_native_rt.c': 570,
+    'LeanNative/IR/LCNFIngest.lean': 880,
+    'LeanNative/Driver/BuildExe.lean': 1181,
+    'LeanNative/Driver/ReplaceGate.lean': 1022,
+    'LeanNative/Driver/KernelOffer.lean': 263,
+    'LeanNative/Driver/KernelRoute.lean': 221,
+    'LeanNative/Driver/ImageRoute.lean': 273,
+    'verification/machine-code/x86-64/entry/Main.lean': 99,
+    'verification/machine-code/x86-64/entry/Entry/Gate.lean': 147,
+    'verification/machine-code/x86-64/entry/Entry/Accept.lean': 65,
+    'verification/machine-code/x86-64/entry/Entry/Files.lean': 62,
+    'verification/machine-code/x86-64/manifest.json': 883,
+    'verification/machine-code/x86-64/entry/Entry/Feature.lean': 84,
+}
+TRUSTED_FILES = tuple(TRUSTED_LINES)
 # The same for the entries below `## Not trusted`.
 NOT_TRUSTED_FILES = (
     'LeanNative/Tests/Wave1CoverageTests.lean',
@@ -504,7 +514,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = 'fd16c0325c88b92c4860d32a52f2b1aabfec1ce9d7a3f98fd044f112cd1d348e'
+TRUSTED_TEXT = '035146f7f0a47c1d17e4e07497ac3ff7f68c81c599e32433497e2ebf7ef01e13'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -611,6 +621,9 @@ def check_entry_sizes(text):
             lines = data.count(b'\n') + (not data.endswith(b'\n') and data != b'')
             if entry[2] != str(lines):
                 raise ValueError(f'TRUST_RATCHET: {entry[1]} has {lines} lines, TRUSTED.md states {entry[2]}')
+            if lines != TRUSTED_LINES.get(entry[1], lines):
+                raise ValueError(f'TRUST_RATCHET: {entry[1]} has {lines} lines, {TRUSTED_LINES[entry[1]]} are reviewed. '
+                                 'Somebody else than the author must read the change; then set its number in TRUSTED_LINES')
 
 
 def is_test_module(rel):
@@ -669,7 +682,7 @@ def check_manifests():
             raise ValueError(f'TRUST_RATCHET: {path} changed. Reviewers must read the change for added trust; '
                              f'then set its value in MANIFESTS to {digest}')
     for path in trusted_entries(trusted_document().partition('\n## Not trusted\n')[0]):
-        if not path.startswith('verification/machine-code/'):
+        if not path.startswith('verification/machine-code/') or path in TRUSTED_LINES and path.endswith('.lean'):
             continue
         if path not in MANIFESTS:
             raise ValueError(f'TRUST_RATCHET: {path} is part of a CPU model; the entry must name its manifest.json')

@@ -343,6 +343,14 @@ class ContinuityTests(unittest.TestCase):
             with self.subTest(comment=line):
                 report.check_trusted_files(text, {**sources, 'LeanNative.lean': f'{line}\n{sources["LeanNative.lean"]}'})
 
+    def test_lines_of_trusted_files_are_reviewed(self):
+        """One more line in a trusted file fails, also when TRUSTED.md has the new number."""
+        text = report.trusted_document()
+        for path, lines in report.TRUSTED_LINES.items():
+            with self.subTest(path=path), patch.object(report, 'TRUSTED_LINES', {**report.TRUSTED_LINES, path: lines - 1}):
+                with self.assertRaisesRegex(ValueError, f'{path} has {lines} lines, {lines - 1} are reviewed'):
+                    report.check_entry_sizes(text)
+
     def test_manifests_are_the_reviewed_ones(self):
         """The other faults are in verification/machine-code/test_manifest.py."""
         data = report.report()
@@ -360,8 +368,8 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(report.TRUST_RATCHET, {
             'max_bv_decide_theorems': 0,
             'max_trusted_sections': 3,
-            'max_trusted_subsections': 5,
-            'max_trusted_file_entries': 6,
+            'max_trusted_subsections': 6,
+            'max_trusted_file_entries': 13,
             'max_open_gaps': 4,
         })
         counts = report.trust_ratchet_counts()
