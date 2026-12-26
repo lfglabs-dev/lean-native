@@ -253,8 +253,8 @@ def wideWord : U64 := wordOf (host.cfg.cpu 0).reports host.osxsave host.xcr0.toB
 def plainWord : U64 := wordOf ((plainHost 0 .manual).config.cfg.cpu 0).reports true (plainHost 0 .manual).config.xcr0.toBits
 
 /-- The first word asks for the AVX-512 version, the second one does not. -/
-theorem words_differ : covers wideWord [.sse2, .cmov, .avx512f, .avx512dq] = true ∧
-    covers plainWord [.sse2, .cmov, .avx512f, .avx512dq] = false := by decide +kernel
+theorem words_differ : covers wideWord [.sse2, .cmov, .popcnt, .avx512f, .avx512dq] = true ∧
+    covers plainWord [.sse2, .cmov, .popcnt, .avx512f, .avx512dq] = false := by decide +kernel
 
 /-- With AVX-512 in the machine and in the feature word: the AVX-512 version. -/
 theorem five_wide (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 wideWord) (rip : a.int.rip = 0x4000b8) :

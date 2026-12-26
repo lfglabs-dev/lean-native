@@ -16,4 +16,6 @@ if [ "$code" != 1 ] || ! grep -q "^6 cases, 6 failures" "$tmp/log"; then
   echo "NOT passed: a wrong case was not reported"
   exit 1
 fi
+: > "$tmp/none"
+if "$tmp/harness" "$tmp/none"; then echo "NOT passed: a file without cases was accepted"; exit 1; fi
 echo passed
