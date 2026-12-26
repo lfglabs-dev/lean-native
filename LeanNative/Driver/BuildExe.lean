@@ -1094,12 +1094,18 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
       -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
       -- init/closed symbols leaked.
+      let mut stockLinkObj := stockObj
       if receipt.mode != .lnir then
         let nmArgsStock := if arch.isDarwin then #["-g", stockObj] else #["--defined-only", stockObj]
         let stockSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsStock) arch.isDarwin
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
+        if ltoMode == "thin" then
+          -- `stock.o` is checked above; the link takes the same source as bitcode, so that calls between
+          -- stock C and native declarations are inlined as calls within stock C are.
+          stockLinkObj := (workDir / "stock.bc").toString
+          let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ ltoFlags ++ #[stockCPath, "-o", stockLinkObj])
       if ltoMode == "off" then
         let nmArgsLnir := if arch.isDarwin then #["-g", lnirObj] else #["--defined-only", lnirObj]
         let lnirSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsLnir) arch.isDarwin
@@ -1116,7 +1122,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
               throw <| IO.userError s!"[lean-native] --backend=lnir lnir.o references external stock-EmitC Lean symbol {s}"
       linkInputs :=
         if receipt.mode == .lnir then #[mainObj, lnirObj] ++ rtExtraLinkObjs
-        else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockObj]
+        else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockLinkObj]
 
     seeLinkInputs linkInputs
     let linkArgs : Array String :=
