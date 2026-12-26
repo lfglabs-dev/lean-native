@@ -20,8 +20,9 @@ def feat (k : K) : String :=
 def one (n : String) (k : K) : IO Unit := do
   let some bs := compile k | throw (.userError s!"{n} is refused")
   IO.println s!"def {n}Code : List Byte :=\n  [\n{",\n".intercalate (rows bs)}]\n"
-  IO.println s!"theorem {n}_code : compile {n}K = some {n}Code := by decide +kernel\n"
-  IO.println s!"theorem {n}_features : features {n}K = {feat k} := by decide +kernel\n"
+  IO.println s!"theorem {n}_made : compile {n}K = some {n}Code ∧ features {n}K = {feat k} := by decide +kernel\n"
+  IO.println s!"theorem {n}_code : compile {n}K = some {n}Code := {n}_made.1\n"
+  IO.println s!"theorem {n}_features : features {n}K = {feat k} := {n}_made.2\n"
 
 def main : IO Unit := do
   IO.println "import X86Lower.Programs

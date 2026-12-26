@@ -286,7 +286,7 @@ theorem ends_kernel {k : K} {fs : List Feature} {f : Found} (h : kernel k fs f =
   obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero full (fun r hr p e => by
     rw [List.any_eq_false] at hz
     exact hz r hr (by rw [e]; rfl)) hb ha ho
-  have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)
+  obtain ⟨t1, hr, hx, hm1⟩ := optimize_runs false f.level (tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1))
   have hA : f.len.isSome = true → Avx512 C.h := fun e => hos (hneed _ (by
     rw [needs, ite_eq_left e, List.mem_eraseDups]; simp))
   refine .of_do (P := fun t => (∃ T : MSt (width f.len) Nat, Result (outPtr k g) (T.x 0) T.m (k.denote xs) ∧
@@ -308,7 +308,7 @@ theorem ends_kernel {k : K} {fs : List Feature} {f : Found} (h : kernel k fs f =
     refine ⟨T', hT', ?_⟩
     have e := ha'.x .res (by simp)
     rw [hres] at e
-    rw [e, ha'.m]; exact hres'
+    rw [e, ha'.m, hx, hm1]; exact hres'
   · rw [needs, List.mem_eraseDups, hitems]
     exact List.mem_append_left _ (List.mem_flatMap.2 ⟨i, List.mem_append_left _ m, mx⟩)
 

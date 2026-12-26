@@ -141,7 +141,7 @@ def memoryOf (f : ByteArray) : Image.Memory where
 
 def loaded : Image.Memory := memoryOf program
 
-theorem code_size : codeBytes.size = 71 := by decide +kernel
+theorem code_size : codeBytes.size = 84 := by decide +kernel
 
 theorem load_size {f : ByteArray} {v : Image.View} (h : Image.view f = .ok v) {s : Image.Seg} (hs : s ∈ v.loads) :
     s.off + s.filesz ≤ f.size := by
@@ -149,19 +149,19 @@ theorem load_size {f : ByteArray} {v : Image.View} (h : Image.view f = .ok v) {s
   simp only [Image.goodLoad, Bool.and_eq_true, decide_eq_true_eq] at h
   exact h.1.1.1.1.2
 
-theorem segment_end : segment.off + segment.filesz = 279 := by
+theorem segment_end : segment.off + segment.filesz = 292 := by
   have := code_size
   simp only [segment, textEnd]
   omega
 
-theorem size_of {f : ByteArray} (h : Image.view f = .ok report.view) : 279 ≤ f.size := by
+theorem size_of {f : ByteArray} (h : Image.view f = .ok report.view) : 292 ≤ f.size := by
   have h := load_size h (s := segment) (List.mem_singleton.2 rfl)
   rwa [segment_end] at h
 
-theorem program_size : 279 ≤ program.size := size_of (Image.check_sound accepted).1
+theorem program_size : 292 ≤ program.size := size_of (Image.check_sound accepted).1
 
-theorem loaded_of {f : ByteArray} (size : 279 ≤ f.size) : Image.Loaded 4096 f report.view 0 (memoryOf f) := by
-  have only : ∀ {i s a}, Image.Quiet 4096 report.view i s a → s = segment ∧ 4096 ≤ a ∧ a < 4096 + 279 := by
+theorem loaded_of {f : ByteArray} (size : 292 ≤ f.size) : Image.Loaded 4096 f report.view 0 (memoryOf f) := by
+  have only : ∀ {i s a}, Image.Quiet 4096 report.view i s a → s = segment ∧ 4096 ≤ a ∧ a < 4096 + 292 := by
     intro i s a q
     have hs : s = segment := by
       have := List.mem_of_getElem? q.seg
@@ -251,7 +251,7 @@ theorem ready (gpr : a.int.gpr = regs call) (low : back.toNat < 2 ^ 47) :
   have at_ : ∀ i, i < 12 → (0x4000#64 + BitVec.ofNat 64 i).toNat = 0x4000 + i := fun i hi => by simp; omega
   have stack := slot_at gpr
   refine ⟨?_, fun p hp => ?_, fun p q c hp hc hq hc' => ?_, fun i hi p c hp hc hc' => ?_, by omega, by omega, fun _ i hi => ?_,
-    fun e => ⟨low, ⟨fun i b hi => ?_⟩⟩, fun _ => by rw [scale_features]; rfl, fun _ => host_avx⟩
+    fun e => ⟨low, ⟨fun i b hi => ?_⟩⟩, fun _ => by rw [scale_features]; decide +revert, fun _ => host_avx⟩
   · rw [gpr]
     refine .bytes rfl (fun i hi => ?_) (fun i hi => ⟨⟨⟨?_, fun p c hp hc hc' => ?_⟩, fun _ j c hj hc hc' => ?_⟩, fun hp => ?_⟩)
       (.word (by show (0xabcd05#64).setWidth 8 = 5#8; decide) .nil)
