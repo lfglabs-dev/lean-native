@@ -511,7 +511,9 @@ def runMain (args : List String) : IO UInt32 := do
       let why ← IO.mkRef (none : Option String)
       let loops ← IO.mkRef (none : Option (Option String))
       let (nativeMod, recp, stockC) ← match parRefused with
-        | some (_, sequential) => sequential
+        | some (_, sequential) =>
+          unless rest.contains SafeLoops.offFlag do loops.set (some (some Par.loopsReason))
+          sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
             (enableDataflow := enableDataflow) (inspect := fun module fallbacks stockC => do
