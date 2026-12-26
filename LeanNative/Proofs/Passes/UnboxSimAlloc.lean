@@ -59,8 +59,14 @@ theorem elim_uses_obj {t : VarId} {objs : List VarId} {o : VarId} (ho : o ∈ ob
       obtain ⟨k2, h2, rfl⟩ := Option.map_eq_some_iff.mp hE
       have hne : dst ≠ o := fun e => hc (by subst e; simp [ho])
       simp [Code.usesVar, hne, elim_uses_obj ho k h2]
+  | .rcInc src n k, kE, hE => by
+    simp only [eliminateDeadTupleDrop?] at hE
+    split at hE
+    · cases hE
+    · obtain ⟨k2, h2, rfl⟩ := Option.map_eq_some_iff.mp hE
+      simp [Code.usesVar, elim_uses_obj ho k h2]
   | .ret _, _, hE | .unreachable, _, hE | .jmp _ _, _, hE => by simp [eliminateDeadTupleDrop?] at hE
-  | .alloc .., _, hE | .reuse .., _, hE | .rcInc .., _, hE | .call .., _, hE | .cases .., _, hE
+  | .alloc .., _, hE | .reuse .., _, hE | .call .., _, hE | .cases .., _, hE
   | .jp .., _, hE | .guard .., _, hE => by simp [eliminateDeadTupleDrop?] at hE
 
 theorem usesVar_of_elim {t : VarId} {objs : List VarId} {x : VarId} (hx : x ≠ t) :
@@ -98,9 +104,16 @@ theorem usesVar_of_elim {t : VarId} {objs : List VarId} {x : VarId} (hx : x ≠ 
       split
       · rfl
       · rename_i hd; have := hU.2; simp only [hd] at this; exact usesVar_of_elim hx k h2 this
+  | .rcInc src n k, kE, hE, hU => by
+    simp only [eliminateDeadTupleDrop?] at hE
+    split at hE
+    · cases hE
+    · obtain ⟨k2, h2, rfl⟩ := Option.map_eq_some_iff.mp hE
+      simp only [Code.usesVar, Bool.or_eq_false_iff] at hU ⊢
+      exact ⟨hU.1, usesVar_of_elim hx k h2 hU.2⟩
   | .ret _, _, hE, _ | .unreachable, _, hE, _ | .jmp _ _, _, hE, _ => by
     simp [eliminateDeadTupleDrop?] at hE
-  | .alloc .., _, hE, _ | .reuse .., _, hE, _ | .rcInc .., _, hE, _ | .call .., _, hE, _
+  | .alloc .., _, hE, _ | .reuse .., _, hE, _ | .call .., _, hE, _
   | .cases .., _, hE, _ | .jp .., _, hE, _ | .guard .., _, hE, _ => by
     simp [eliminateDeadTupleDrop?] at hE
 
@@ -132,6 +145,16 @@ theorem ghost_alloc {h h' : Heap} {tag : Nat} {objs : List Val} {scs : List (Sca
     exact lookup_writeCell_ne _ _ (Ne.symm ha)
 
 /-! ## The `alloc` step -/
+
+theorem dst_filter {D : List VarId} {dst : VarId} {k : Code} {pre : VarId → Bool}
+    (hU : ∀ x ∈ D, (pre x || if dst == x then false else k.usesVar x) = false) :
+    ∀ x ∈ D.filter (· != dst), k.usesVar x = false := by
+  intro x hx
+  obtain ⟨h1, h2⟩ := List.mem_filter.mp hx
+  have := hU x h1
+  simp only [bne_iff_ne, ne_eq] at h2
+  simp only [Bool.or_eq_false_iff, beq_iff_eq, Ne.symm h2, ↓reduceIte] at this
+  exact this.2
 
 theorem allocArgs_notDead {D : List VarId} {dst : VarId} {tag : Nat} {objs : List VarId}
     {scalars : List (VarId × ScalarTy)} {k : Code}
@@ -167,7 +190,7 @@ theorem sim_alloc {n₀ : Nat} {progO : ProgEnv} (hX : ExtRename n₀ progO) {en
   have hb : ∀ a b, ρ a = some b → b < hO.nextAddr := fun a b h => (H.bound a b h).2
   obtain ⟨rfl, hcellR, hwfR⟩ := heapAlloc_cell ha
   have hF' : UFacts (u.bindTuple dst tag objs scalars) (envR.bind dst (.ptr hR.nextAddr)) hR' :=
-    ufacts_bindTuple hF hR.nextAddr (heapAlloc_keep ha hliveR) hm hs hcellR rfl rfl rfl hwfR
+    ufacts_bindTuple hF hR.nextAddr (heapAlloc_keep ha hliveR) (heapAlloc_older ha) hm hs hcellR rfl rfl rfl hwfR
   -- the optimized side allocates a copy of the cell (a ghost when the tuple is eliminated)
   have hobjsND : (∀ y ∈ objs, y ∉ D) → ∃ ws, objs.mapM envO.lookup? = some ws ∧ ValsRel ρ objVals ws :=
     fun h => mapM_rel hE h hm
