@@ -1148,18 +1148,19 @@ def lookupVerifiedStage4Receipt? (targetBlake3 policyBlake3 : String)
 
 /-- Construct, optionally Ed25519-sign (when `TURBO_LEAN_PACK_SIGNING_KEY` is present), persist to
     `LEAN_NATIVE_CACHE_DIR/receipts/<key>.json` (and optional `receiptOutPath`), and sync to
-    `/v1/cas/receipts/<key>`. -/
+    `/v1/cas/receipts/<key>`. `kernel`: the fields of an installed kernel, which the summary holds and the signature binds. -/
 def emitStage4Receipt (targetBlake3 policyBlake3 : String) (backendRec : BackendReceipt)
     (stats : DeclCacheStats) (receiptOutPath : String := "")
     (cacheDirOverride? : Option System.FilePath := none)
-    (useRemoteCas : Bool := cacheDirOverride?.isNone) : IO Stage4Receipt := do
+    (useRemoteCas : Bool := cacheDirOverride?.isNone) (kernel : List (String × Json) := []) : IO Stage4Receipt := do
   let key := stage4ReceiptKey compilerCacheVersion targetBlake3 policyBlake3
   let tsStr := ((← IO.getEnv "LEAN_NATIVE_RECEIPT_TIMESTAMP").getD "0").trimAscii.toString
   let createdAt := tsStr.toNat?.getD 0
   let summaryJson :=
     s!"\{\"backend_receipt\":{backendRec.toJson}," ++
     s!"\"decl_cache_hits\":{stats.declHits},\"decl_cache_misses\":{stats.declMisses}," ++
-    s!"\"tampered_cache_fallbacks\":{stats.tamperedFallbacks}}"
+    s!"\"tampered_cache_fallbacks\":{stats.tamperedFallbacks}" ++
+    (if kernel.isEmpty then "}" else s!",\"kernel\":{(Json.mkObj kernel).compress}}")
   let base : Stage4Receipt := {
     receiptKey := key
     targetBlake3 := targetBlake3
