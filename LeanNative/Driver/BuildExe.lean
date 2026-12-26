@@ -661,9 +661,9 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     (enableDataflow : Bool := false) (dataflowCands : List (String × Lean.Expr) := [])
     (unmark : LNIR0.Module → LNIR0.Module := id) (factsOut : String := "") : IO (LNIR0.Module × BackendReceipt) := do
   let optimize := Transform.Decision.optimizeWith (!factsOut.isEmpty)
-  let report (stages : List Transform.Decision.Stage) (unreached : List (String × String))
+  let report (final : LNIR0.Module) (stages : List Transform.Decision.Stage) (unreached : List (String × String))
       (backend : List BackendDeclSummary) : IO Unit :=
-    unless factsOut.isEmpty do OptFacts.write factsOut filePath stages unreached backend
+    unless factsOut.isEmpty do OptFacts.write factsOut filePath final stages unreached backend
   let (rawMod, dfStats) :=
     if enableDataflow && mode != .lakeLlvm then wireCheckedDataflowModule rawMod dataflowCands
     else (rawMod, { rewritten := 0, fallback := 0 : DataflowWireStats })
@@ -674,7 +674,7 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     let allNames := rawMod.decls.map (·.name) ++ initFallbacks.map (·.1)
     let summaries := allNames.map fun n =>
       { name := n, proved := false, compiledNative := false, fallbackReason? := some "stock_lake_llvm" : BackendDeclSummary }
-    report [] (allNames.map (·, "stock_lake_llvm")) summaries
+    report { rawMod with decls := [] } [] (allNames.map (·, "stock_lake_llvm")) summaries
     let recp0 ← IO.ofExcept (planBackendDispatch .lakeLlvm filePath summaries ltoMode)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := 0, dataflowFallback := 0 }
     return ({ moduleName := filePath, decls := [] }, recp)
@@ -709,7 +709,7 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
         compiledNative := ok
         fallbackReason? := if ok then none else some "lnir_unsupported_entry_or_construct"
       }]
-    report stages initFallbacks summaries
+    report optMod stages initFallbacks summaries
     let recp0 ← IO.ofExcept (planBackendDispatch .lnir filePath summaries ltoMode)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (pureMod, recp)
@@ -726,7 +726,7 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
       { name := d.name, proved := true, compiledNative := true, fallbackReason? := none : BackendDeclSummary }
     let fbSummaries := allFallbacks.map fun (n, r) =>
       { name := n, proved := false, compiledNative := false, fallbackReason? := some r : BackendDeclSummary }
-    report stages initFallbacks (nativeSummaries ++ fbSummaries)
+    report optimized stages initFallbacks (nativeSummaries ++ fbSummaries)
     let recp0 ← IO.ofExcept (planBackendDispatch .hybrid filePath (nativeSummaries ++ fbSummaries) ltoMode)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (closedMod, recp)

@@ -115,7 +115,14 @@ def balanced (facts : Lean.Json) : Except String Bool := do
     return (← n s "applied") + (← n s "refused") + (← n s "not_eligible") == (← n s "considered") &&
       sites.size == (← n s "considered") && byReason.sum + (← n s "applied") == (← n s "considered")
 
-#guard (balanced (OptFacts.render "M" (optimizeWith true everything).2 [] [])).toOption == some true
+#guard (balanced (OptFacts.render "M" (module []) (optimizeWith true everything).2 [] [])).toOption == some true
+
+/-- Calls below the third level stay; the pass takes them when it runs again. -/
+def chain := (List.range 5).map fun i => decl s!"f{i}" [word 0] (.call 1 u64 s!"f{i + 1}" [0] (.ret 1))
+#guard onceMore (optimizeModuleCore (module (chain ++ [decl "f5" [word 0] (.ret 0)]))) |>.any fun (p, ds) =>
+  p == "inline-cases" && ds.contains "f0"
+#guard onceMore (optimizeModuleCore everything) |>.all (·.2.isEmpty)
+#guard (onceMore everything).map (·.1) == (recordedPasses.eraseIdx 5 |>.eraseIdx 5).map (·.pass.name)
 
 /-! ## The flag -/
 

@@ -59,21 +59,24 @@ def stageJson (i : Nat) (s : Stage) : Json :=
 
 def fallbackJson (name reason : String) : Json := .mkObj [("decl", .str name), ("reason", .str reason)]
 
-/-- `unreached` never got to a pass; the other fallbacks of the receipt were optimized first. -/
-def render (source : String) (stages : List Stage) (unreached : List (String × String))
+/-- `final` is the module after the passes. `unreached` never got to a pass; the other fallbacks of the receipt were
+optimized first. -/
+def render (source : String) (final : IR.LNIR0.Module) (stages : List Stage) (unreached : List (String × String))
     (backend : List BackendDeclSummary) : Json :=
   let later := backend.filterMap fun d => do
     let why ← d.fallbackReason?
     if unreached.any (·.1 == d.name) then none else some (fallbackJson d.name why)
   .mkObj [("schema", .str "lean-native-opt-facts/1"), ("source", .str source),
     ("stages", .arr (stages.zipIdx.map fun (s, i) => stageJson i s).toArray),
+    ("once_more", .arr ((onceMore final).map fun (pass, decls) =>
+      .mkObj [("pass", .str pass), ("declarations", toJson decls)]).toArray),
     ("never_reached_a_pass", .arr (unreached.map fun (n, why) => fallbackJson n why).toArray),
     ("fell_back_after_the_passes", .arr later.toArray)]
 
 /-- Writes the file. An error of the file system ends the build. -/
-def write (file source : String) (stages : List Stage) (unreached : List (String × String))
+def write (file source : String) (final : IR.LNIR0.Module) (stages : List Stage) (unreached : List (String × String))
     (backend : List BackendDeclSummary) : IO Unit := do
-  try ArtifactCache.writeFileAtomic file ((render source stages unreached backend).compress ++ "\n")
+  try ArtifactCache.writeFileAtomic file ((render source final stages unreached backend).compress ++ "\n")
   catch e => throw <| IO.userError s!"[lean-native] {flag}: cannot write {file}: {e}"
 
 end LeanNative.Driver.OptFacts
