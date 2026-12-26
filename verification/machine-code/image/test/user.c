@@ -24,7 +24,9 @@ u64 kept(const void *p, u64 size, unsigned limit, void *out, u64 room) {
 void *compact_u32(const void *p, u64 size, unsigned limit, void *out, u64 room);
 u64 kept(const void *p, u64 size, unsigned limit, void *out, u64 room) {
   compact_u32(p, size, limit, out, room);
-  return *(u64 *)((char *)out + room - 8);
+  u64 k;
+  __builtin_memcpy(&k, (char *)out + room - 8, 8); /* this place need not be aligned */
+  return k;
 }
 #endif
 u64 sum_u64(const void *p, u64 size);

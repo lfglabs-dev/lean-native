@@ -151,13 +151,12 @@ the runtime.
 
 ### Initializer execution for frontend elaboration
 
-`LeanNative/Driver/Main.lean`, 500 lines
-
-- **Does:** Parses CLI commands (`lint`, `self-test`, `backend-plan`, `fast-check`, `emit-llvm`,
-  `build-exe`, `optimize`, `census`) and invokes `unsafe Lean.enableInitializersExecution`
-  immediately before running `Lean.Elab.runFrontend` on user `.lean` modules (again before each
-  Wave 1 row program and the native `Nat` countdown regression in `self-test`, because every
-  `importModules` clears the flag).
+- **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
+  `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
+  it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file, and
+  `withImportedOlean` and `stockCandidates` before `Lean.importModules`. Each import that
+  Lean starts clears the flag when it ends. All commands of the CLI reach the frontend and the import
+  only through these three.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
@@ -200,33 +199,27 @@ the runtime.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
-### Fail-closed extern ingestion regression
+## Not trusted
 
 `LeanNative/Tests/Wave1CoverageTests.lean`, 194 lines
 
-- **Does:** Declares real `@[extern c inline "…"]`, `@[extern "…"]` and `@[extern inline "…"]`
-  probes and asserts at elaboration time that `calleeInfo?` rejects the `c`-backend `inline` and
-  `adhoc` entries core's `EmitC` cannot mirror, while `standard`, `opaque` and `none` still lower.
-- **Trusted:** The `extern` markers are test fixtures only; no probe is called at runtime.
-- **Not tested:** An `@[extern]` (adhoc) declaration in a C-compiled module, which core's own
-  `EmitC` refuses to emit (`failed to emit extern application`); the adhoc entry is installed on a
-  real declaration with `Lean.externAttr.setParam` and the environment is restored afterwards.
-
-### Cone-audit rejection fixture
+Regression test for extern ingestion. It declares real `@[extern c inline "…"]`, `@[extern "…"]` and
+`@[extern inline "…"]` probes and asserts at elaboration time that `calleeInfo?` rejects the `c`-backend
+`inline` and `adhoc` entries core's `EmitC` cannot mirror, while `standard`, `opaque` and `none` still
+lower. No probe is called at runtime. Only `LeanNativeTests` imports it; neither the compiler nor any
+kernel proof does.
+Not tested: an `@[extern]` (adhoc) declaration in a C-compiled module, which core's own `EmitC` refuses to
+emit (`failed to emit extern application`); the adhoc entry is installed on a real declaration with
+`Lean.externAttr.setParam` and the environment is restored afterwards.
 
 `LeanNative/Tests/AxiomConeTests.lean`, 265 lines
 
-- **Does:** Declares a local `axiom coneProbeAxiom` and asserts at elaboration time that
-  `auditCone` rejects a theorem reaching it through an instance and an auxiliary definition, and an
-  inductive reaching it through its constructor list. A regression smoke test also checks that the
-  walk reaches it from the inductive's recursor; this does not isolate the `recInfo.all` edge,
-  because the recursor's type already names the inductive.
-- **Trusted:** The axiom is a test fixture only. It is not in `pureKernelTheorems`,
-  and no shipped or registered declaration depends on it.
-- **Not tested:** Nothing beyond the probes above; the fixture is not imported by
-  `LeanNative` or `LeanNativeProofs`.
-
-## Not trusted
+Rejection test for the axiom audit. It declares a local `axiom coneProbeAxiom` and asserts at elaboration
+time that `auditCone` rejects a theorem reaching it through an instance and an auxiliary definition, and an
+inductive reaching it through its constructor list. A smoke test also checks that the walk reaches it from
+the inductive's recursor; this does not isolate the `recInfo.all` edge, because the recursor's type already
+names the inductive. The axiom is not in `pureKernelTheorems`, and no shipped or registered declaration
+depends on it. Only `LeanNativeTests` imports the file; `LeanNative` and `LeanNativeProofs` do not.
 
 `benchmarks/G10Pool.lean`, 114 lines
 

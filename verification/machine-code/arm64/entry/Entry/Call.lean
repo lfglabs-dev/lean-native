@@ -90,19 +90,29 @@ theorem check_feature {f g : Found} {bytes : List (BitVec 8)} (h : check p f g b
 
 /-- **From the file to the result, for all inputs.** Let the checker of entries accept the bytes `code` for the rule `r`,
 let `Image.check` accept the linked file with `code` in it, and let the loader and the processor model agree on the memory.
-At each branch to the entry that `Image.check` followed, and for every call: the CPU, with or without SVE, comes back after
-finitely many steps, to the next instruction after a call or to the caller's caller after a jump. If the guard holds,
-the status is 1 and the result is `K.denote`; if not, the status is 0 and memory is as it was. -/
-theorem call_correct {r : Rule} {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check r.toPlan f g (Installed.bits code) = true) (hk : Image.check file name code callers = .ok rep)
-    (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
-    (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) {cpu : Cpu} {xs : List Arg} {s : St}
-    (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : Called cpu r.toPlan xs s) :
-    ∃ call : Bool, Reaches cpu prog (Returned r.toPlan xs s (if call then s.pc + 4#64 else s.regs.regs 30#5)) s := by
+Each branch to the entry that `Image.check` reports is the place of a call `u` in the object `c` of a caller (`From`). For
+every call from there, the CPU, with or without SVE, comes back after finitely many steps: to the next instruction if the
+branch in the object is a `bl`, to the caller's caller if it is a `b`. If the guard holds, the status is 1 and the result
+is `K.denote`; if not, the status is 0 and memory is as it was. -/
+theorem object_call_correct {r : Rule} {f g : Found} {file name code : ByteArray} {callers : List ByteArray}
+    {rep : Image.Report} (hc : check r.toPlan f g (Installed.bits code) = true)
+    (hk : Image.check file name code callers = .ok rep) (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory}
+    (hl : Image.Loaded P file rep.view b m) (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) :
+    ∃ c ∈ callers, ∃ u, Image.From file name rep.view c u site ∧
+      ∀ {cpu : Cpu} {xs : List Arg} {s : St}, s.pc = BitVec.ofNat 64 (b + site) → Installed.Agree m s.mem →
+        Called cpu r.toPlan xs s →
+        Reaches cpu prog (Returned r.toPlan xs s
+          (if Image.isCall .aarch64 fun i => u.byte c (u.call + i) then s.pc + 4#64 else s.regs.regs 30#5)) s := by
   have h := (Image.check_sound hk).2.2 hl
+  obtain ⟨c, hcs, u, hu⟩ := (Image.callers_sound hk).2 site hsite
+  refine ⟨c, hcs, u, hu, fun {cpu xs s} hpc hm hs => ?_⟩
+  obtain ⟨a, ha, hcopy⟩ := hu.copied
+  have hkind := (hcopy hl).kind
+  simp only [hv, ← Nat.add_assoc, show b + a + u.call = b + site by omega] at hkind
   rw [hv] at h
-  obtain ⟨call, hstep⟩ := Installed.reaches_step (h.calls _ (List.mem_map_of_mem hsite)) hm hs.running hpc cpu (prog := prog)
-  refine ⟨call, hstep ?_⟩
+  rw [← hkind]
+  refine Installed.reaches_step (h.calls _ (List.mem_map_of_mem hsite)) hm hs.running hpc cpu ?_
+  generalize (Image.isCall .aarch64 fun i => m.byte (b + site + i)) = call
   have same := same_arrive call (BitVec.ofNat 64 (b + rep.addr)) s
   obtain ⟨h1, -, -, h30⟩ := Installed.arrive_facts call (BitVec.ofNat 64 (b + rep.addr)) s
   have h0 : 0 < code.size := by
@@ -114,5 +124,15 @@ theorem call_correct {r : Rule} {f g : Found} {file name code : ByteArray} {call
     fun u hu => ?_
   rw [h30] at hu
   exact same.returned h8 hu
+
+/-- The same without the object: some direct branch, `bl` or `b`. `object_call_correct` says which. -/
+theorem call_correct {r : Rule} {f g : Found} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    (hc : check r.toPlan f g (Installed.bits code) = true) (hk : Image.check file name code callers = .ok rep)
+    (hv : rep.view.machine = .aarch64) {P b : Nat} {m : Image.Memory} (hl : Image.Loaded P file rep.view b m)
+    (prog : CpuProgram) {site : Nat} (hsite : site ∈ rep.sites) {cpu : Cpu} {xs : List Arg} {s : St}
+    (hpc : s.pc = BitVec.ofNat 64 (b + site)) (hm : Installed.Agree m s.mem) (hs : Called cpu r.toPlan xs s) :
+    ∃ call : Bool, Reaches cpu prog (Returned r.toPlan xs s (if call then s.pc + 4#64 else s.regs.regs 30#5)) s :=
+  let ⟨_, _, _, _, h⟩ := object_call_correct hc hk hv hl prog hsite
+  ⟨_, h hpc hm hs⟩
 
 end Entry
