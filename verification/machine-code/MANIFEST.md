@@ -1,42 +1,62 @@
-# Manifests of the CPU models (design)
+# Manifests of the CPU models
 
-A CPU model counts as one trusted entry only if CI enforces its complete manifest. The limit of six entries in
-`TRUST_RATCHET` stays. The models are not entries of `TRUSTED.md` yet: no product claim uses them.
+A CPU model may count as one trusted entry only if CI enforces its complete manifest. The limit of six entries in `TRUST_RATCHET`
+stays. The models are no entries of `TRUSTED.md` yet: no claim about the product uses them.
+
+| | x86-64 | arm64 |
+|---|---|---|
+| Upstream | anthropics/rattle `3237c149`, with `port.patch` | google-deepmind/code-verification `af5086ea`, unchanged |
+| Instruction forms | all in `X86Lower/Forms.lean`, each with a hardware run | no list on `main` |
+| Status | complete | **incomplete**: cannot be an entry |
+
+The sizes are in [TRUSTED_SIZE.md](../continuity/TRUSTED_SIZE.md).
 
 ## Files
-- `x86-64/manifest.json`, `arm64/manifest.json`: one per CPU. Upstream URL, commit and licence; each local patch with hash and
-  lines; **every** model file that our theorems import (closure of the imports) with SHA-256 and lines; the other Lean files of
-  the same upstream packages; build files; the instruction forms; the hardware evidence of each form.
-- `manifest.py`: `--write` generates the two files, no option checks them. The check computes everything again and only then
-  compares, so a wrong manifest cannot vouch for itself. Python standard library, `-I`, errors by `sys.exit`.
-- `test_manifest.py`: plants each fault in a copy and requires the failure with its own message.
-- `../continuity/report.py`: `MANIFESTS` holds the digest of each manifest, like `TRUSTED_TEXT`. No script writes it.
-- `../continuity/TRUSTED_SIZE.md`: the published size.
+- `x86-64/manifest.json`, `arm64/manifest.json`: upstream URL, commit and licence; each local patch (hash, lines, files, lines added and
+  removed); every file of the model that our theorems import, and the other Lean files of the same libraries, with SHA-256 and
+  lines; build files; each form with the hardware runs that cover it; each run with file, hash, CPU, date, seed and cases; what was not tested.
+- `manifest.py` checks them, `manifest.py --write` writes them. `test_manifest.py` plants the faults.
+- `x86-64/lower/evidence/`: the logs of the hardware runs, written by `x86-64/lower/test/evidence.sh`.
+- `../continuity/report.py`: `MANIFESTS` has the digest of each manifest. No script writes it.
+- `../continuity/TRUSTED_SIZE.md`: the size of the trusted code, checked by `../continuity/trusted_size.py`.
 
 ## What the check does
-1. **Imports.** From every file of `X86Lower`, `Kernels`, `ArmLower`, `Feas` it follows the imports. A name that is neither
-   Lean, Std, Init nor exactly one file is an error. The upstream files found must be exactly those of the manifest.
-2. **Content.** x86: the fetched tree has HEAD at the pinned commit; git's own objects of that commit plus `port.patch`, applied
-   to a temporary index, give the blob id of each file, and the working file must have it. So neither the network nor the
-   working tree is trusted. ARM: each file of `vendor/` has the blob id of the upstream commit. A missing upstream tree fails;
-   `--offline` checks the rest and says what it left out.
-3. **Forms.** x86: the lists of `Forms.lean` (275 forms, complete by `emit_forms`) are evaluated by a small strict reader that
-   refuses syntax it does not know. ARM: `main` has no list of forms yet; it comes with PR #384 (`mc/arm64-hw`).
-4. **Evidence.** One row per form: cases, differences. The header names CPU, date, seed, and the hashes of the model, the patch,
-   the definitions of the forms and the test program. Another hash means "evidence for another revision".
-   x86 has only prose in `HARDWARE.md` today, so the test runs again here (EPYC, AVX-512) and its log is committed.
-5. **ARM is incomplete and says so.** Until `ArmLower/Forms.lean` exists its manifest has the status `incomplete` with the reason.
-   `report.py` refuses an entry of `TRUSTED.md` for a manifest that is not complete. When the list arrives, the check demands the
-   table of #384 for each form; the status cannot stay as it is.
+It computes everything again and only then compares, so a manifest cannot vouch for itself.
+1. **Imports.** It follows the imports from every file of `X86Lower`, `Kernels`, `ArmLower` and `Feas`; the lakefiles say where modules are.
+   An import that is neither Lean, Std, Init nor exactly one file is an error. The files found must be exactly those of the manifest.
+2. **Content.** x86: `port/` is at the commit that `fetch.sh` names. A git commit is a hash of its content; the check applies the patch to
+   a temporary index of that commit, and every file of the working tree must have the hash it finds there, with none missing and none extra. So
+   neither the network nor the working tree has to be trusted. ARM: the same for each file of `vendor/`, except that files left out of `vendor/`
+   are no error, as long as no import needs them. If the upstream tree is not there, the check fails. `--offline` does the rest and says what it left out.
+3. **Forms.** x86: a small reader evaluates the lists of `X86Lower/Forms.lean` and refuses syntax that it does not know. `emit_forms` proves
+   that the lowering emits nothing else.
+4. **Evidence.** Each form needs a row with cases and without differences. The log names the model's commit, the patch, and every file of
+   this repository that decides the cases: `test/Depends.lean` follows the definitions in Lean. If one of them has another hash now, the
+   log is evidence for another revision and the check fails.
+5. **Review.** Any change of a manifest fails until its digest in `report.py` is changed by hand. `report.py` also refuses an entry
+   of `TRUSTED.md` for an incomplete manifest or for a single file of a model.
 
-## Published size
-Files and lines per entry, split into "in use by the product" (the three files of `TRUSTED.md`, 2,576 lines) and "experimental, not
-relied on yet" (x86: 535 files, 80,677 lines; ARM: 21 files, 13,462 lines). CI computes it from the files and prints the change
-against `main`. Lean, clang/LLVM, linker, loader, OS and hardware have no size here; they are listed by name and version.
+## When something changes
+- Model, patch or imports: `fetch.sh`, then `manifest.py --write`, `trusted_size.py --write`, review, digest in `report.py`.
+- A file that a log names, for example `LeanNative/Backend/TargetIR.lean` or `X86Lower/Mem.lean`: also a new hardware run on an x86-64 processor with
+  AVX-512 F, DQ and VL. The run has one thread and takes about a quarter of an hour. Even a changed comment needs it; the check cannot tell the difference.
+- Other proofs of the lowering: nothing, unless they import another file of the model.
+
+## ARM
+`ArmLower/Encode.lean` lists the instructions that can be encoded; that is more than what is emitted, and no hardware run is ordered by form. So the
+manifest says `incomplete` and why. Pull request #384 brings `ArmLower/Forms.lean`. From then on the check demands `arm64/lower/evidence/<name>` for these
+forms. It has the lines `test`, `date`, `upstream`, `system`, `seed`, `cases`, one line `file <SHA-256>  <path>` for each of `Forms.lean`, `Emit.lean`,
+`Encode.lean`, `test/Snippets.lean` and `difftest/emitted.py`, then `log`, `processor: <name>`, and the table of `difftest/emitted.py`. The table that #384 has now
+is not enough: it ran before the last changes of two of these files. Whether the table has every form is checked by `FormsTested.lean` in the Lean build, not here.
 
 ## CI
-One step in the job for pins of `roadmap-conformance.yml`, which also runs for changes of documents only. It fetches the two
-commits (sparse, one commit deep), runs the tests, the check, and the size. No Lean build.
+One step of `roadmap-conformance.yml`, for every pull request and every push to `main`: fetch both trees, check, plant the faults, check the size and
+print its change against `main`. No Lean build. So CI does not check `emit_forms` or the other machine code theorems again; a job that builds
+the x86 lowering with its model costs about 5 minutes on 8 cores (17 minutes of CPU time), one for ARM 1.2 minutes (1.5), measured without
+the installation of Lean; the x86 job needs the fetched model.
 
 ## What a manifest does not show
-That the model is right. It shows which text is trusted, that it has not changed, and which evidence exists.
+- **That the model is right.** It shows which text is trusted, that it is the reviewed one, and which evidence exists.
+- That a log is honest. It ties a log to a revision; a person ran the test, and a reviewer has to believe the log or run it again.
+- What the hardware runs leave out: other processors, faults, several threads, and everything under `not_tested`.
+- That the theorems say what a reader expects. Their own definitions, such as the meaning of the loop language, are not part of the model.

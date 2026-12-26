@@ -20,7 +20,11 @@ It needs Linux on x86-64 with POPCNT and AVX-512 F, DQ and VL, clang (or `CC=gcc
     test/hardware.sh 1 512           # SEED, CASES PER FORM; 16 minutes on the author's machine, one thread
     test/hardware.sh 2 512           # other random cases
 
-Run on two processors, both under a hypervisor, 512 cases per form: AMD EPYC 9575F (seed 1) and AMD Ryzen 9 9950X3D on lean.ci (seeds 1
+`test/evidence.sh OUT 1 512` runs the same test and writes its log to `OUT` with the date, the model's commit and patch, and the hashes of
+all files of this repository on which the cases depend. `../../manifest.py` accepts a form only with such a log in `evidence/`, and only as long
+as these files stay the same. After a change of one of them, run it again and replace the log ([MANIFEST.md](../../MANIFEST.md)).
+
+Before there were logs, run on two processors, both under a hypervisor, 512 cases per form: AMD EPYC 9575F (seed 1) and AMD Ryzen 9 9950X3D on lean.ci (seeds 1
 and 2): 140800 cases each, 0 differences, all 275 wrong cases reported. Both are Zen 5; no Intel processor has been tested.
 
 The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 275 wrong cases (below) are
