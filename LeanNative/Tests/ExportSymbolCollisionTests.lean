@@ -83,7 +83,9 @@ private def initCall : String :=
   "@[noinline] def twice (n : UInt64) : UInt64 := n * 2\n" ++
   "def main : IO Unit := IO.println s!\"g={g} {twice 4}\"\n"
 
-private def check : IO Unit := do
+/-- With a backend: the export names that the toolchain defines, on that backend. Without: all other checks. They
+    are separate modules because each of these builds searches the toolchain's libraries. -/
+def check (toolchain? : Option String := none) : IO Unit := do
   let lean := ((← resolveLeanSysroot) / "bin" / "lean").toString
   IO.FS.withTempDir fun dir => do
     let stub := (dir / "Cli.lean").toString
@@ -118,23 +120,9 @@ private def check : IO Unit := do
       unless r.exitCode == 0 && r.stdout == expected do
         throw <| IO.userError s!"{name} {backend}: expected {expected}: {describe r}"
 
-    -- The export name of one declaration is the mangled name of another.
-    refusedBuild "BodyTheft" "l_f" (fH "l_f")
-    refusedBuild "Duplicate" "l_g" (fG "l_g")
-    -- An exported declaration called through its mangled name, which stock Lean never defines.
-    refusedBuild "ExternMangled" "l_g" (externOf "@[export zz_g] " "l_g")
-
-    -- `lake-llvm` strips no stock body and keeps the stock answer.
-    runs "BodyTheftStock" (fH "l_f") "lake-llvm" "f=500 h=12\n"
-    -- Controls: no collision, a call through the export name, and through an unexported mangled name.
-    runs "DistinctExports" (fH "zz_unrelated_h") "hybrid" "f=500 h=12\n"
-    runs "OwnMangledName" (fG "l_f") "hybrid" "f=500 g=6\n"
-    runs "ExternExported" (externOf "@[export zz_g] " "zz_g") "hybrid" "e=6 g=6\n"
-    runs "ExternUnexported" (externOf "" "l_g") "hybrid" "e=6 g=6\n"
-
     -- An export name that the linked toolchain library defines: a Lean function, then a C one, then
     -- one of a C library that `libleanshared` hides and the static link does not.
-    for backend in ["hybrid", "lake-llvm"] do
+    if let some backend := toolchain? then
       refusedBuild "ImportedDecl" "l_List_range" (exportImported "l_List_range") backend
       refusedBuild "ImportedFold" "l_Nat_foldRev" (exportImported "l_Nat_foldRev") backend
       refusedBuild "ImportedRuntime" "lean_apply_1" (exportImported "lean_apply_1") backend
@@ -148,6 +136,21 @@ private def check : IO Unit := do
       -- Controls: an `@[extern]` only calls its symbol, so these agree with stock Lean.
       runs "ExternBody" externBody backend "h=500\n"
       runs "ExternRuntime" externRuntime backend "mine=6 gcd=6\n"
+      return
+
+    -- The export name of one declaration is the mangled name of another.
+    refusedBuild "BodyTheft" "l_f" (fH "l_f")
+    refusedBuild "Duplicate" "l_g" (fG "l_g")
+    -- An exported declaration called through its mangled name, which stock Lean never defines.
+    refusedBuild "ExternMangled" "l_g" (externOf "@[export zz_g] " "l_g")
+
+    -- `lake-llvm` strips no stock body and keeps the stock answer.
+    runs "BodyTheftStock" (fH "l_f") "lake-llvm" "f=500 h=12\n"
+    -- Controls: no collision, a call through the export name, and through an unexported mangled name.
+    runs "DistinctExports" (fH "zz_unrelated_h") "hybrid" "f=500 h=12\n"
+    runs "OwnMangledName" (fG "l_f") "hybrid" "f=500 g=6\n"
+    runs "ExternExported" (externOf "@[export zz_g] " "zz_g") "hybrid" "e=6 g=6\n"
+    runs "ExternUnexported" (externOf "" "l_g") "hybrid" "e=6 g=6\n"
 
     -- Names of the runtime shims are refused, however the runtime is linked; stock Lean may use them.
     refusedBuild "ShimBoth" "lean_native_rt_nat_mul" shimBoth
