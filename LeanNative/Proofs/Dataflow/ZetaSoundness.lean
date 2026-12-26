@@ -105,6 +105,25 @@ theorem zetaNorm_sound {fuel : Nat} {e r : Expr} (ρ : Nat → α)
 
 end
 
+/-- The limit on the nodes only refuses: what `zetaWithin` gives is what `zetaNorm` gives. -/
+theorem zetaWithin_norm {fuel : Nat} {e r : Expr} (ok : zetaWithin fuel e = some r) : zetaNorm fuel e = some r := by
+  induction fuel generalizing e with
+  | zero =>
+    rw [zetaWithin] at ok
+    split at ok <;> try contradiction
+    rename_i h
+    simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at h
+    rw [zetaNorm, h.2]; exact ok
+  | succ f ih =>
+    rw [zetaWithin] at ok
+    split at ok <;> try contradiction
+    rw [zetaNorm]
+    split at ok <;> rename_i h
+    · simp only [bind, Option.bind_eq_some_iff] at ok
+      obtain ⟨t, step, ht⟩ := ok
+      rw [ite_eq_left h, step]; exact ih ht
+    · rw [ite_eq_right h]; exact ok
+
 /-- Success is let-free and stable under every increase in the budget. -/
 theorem zetaNorm_complete {fuel : Nat} {e r : Expr} (ok : zetaNorm fuel e = some r) :
     hasLet r = false ∧ ∀ extra, zetaNorm (fuel + extra) e = some r := by
