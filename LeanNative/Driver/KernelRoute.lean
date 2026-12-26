@@ -81,6 +81,30 @@ def writeTable (dir : System.FilePath) (o : KernelOffer.Offer) (program : Progra
   let table : Table := { fn := toString o.fn, thm := toString theoremName, main := ds[0]!, proof := ds[1]!, program }
   IO.FS.writeFile (dir / tableFile) (toJson table).compress
 
+/-- Whether there is a file. `System.FilePath.pathExists` answers `false` for every error; here an error that leaves the
+    question open stays an error. -/
+def present (p : System.FilePath) : IO Bool := do
+  match ← p.metadata.toBaseIO with
+  | .ok _ => return true
+  | .error (.noFileOrDirectory ..) => return false
+  | .error e => throw e
+
+/-- After `kernel-install`. `.ok`: the mark is there, so the kernel stays, whether or not the output of `kernel-install`
+    could be read. An outcome that is not known counts as this, with the error: the outputs may be written already. -/
+def outcome (dir : System.FilePath) (ended : Except IO.Error IO.Process.Output) :
+    IO (Except String (Except IO.Error IO.Process.Output)) := do
+  match ← (present (dir / doneFile)).toBaseIO with
+  | .error e => return .ok (.error e)
+  | .ok true => return .ok ended
+  | .ok false =>
+    let _ ← EIO.ofExcept ended
+    return .error (← try IO.FS.readFile (dir / refusalFile) catch _ => pure "kernel-install failed")
+
+/-- Runs `act` with a new directory `stage`. One that was there before is an error and is not touched. -/
+def withStage {α} (stage : System.FilePath) (act : CoreM α) : CoreM α := do
+  IO.FS.createDir stage
+  try act finally try IO.FS.removeDirAll stage catch _ => pure ()
+
 /-- Tries the replacement in the program just ingested, for the executable `outBin`. An exit code: the build with the kernel
     is over, and `build-exe` ends with it. Otherwise the reason why the caller goes on as if nothing had been tried: no error
     leaves here before the kernel stays, no output was touched, and the steps of the search are not counted. Once it stays,
@@ -102,25 +126,23 @@ def attempt (args : List String) (outBin : String) (program : Program) : CoreM (
     return .ok out.exitCode
   finally IO.setNumHeartbeats steps
 where
-  /-- `.ok`: the mark is there, so the kernel stays, whether or not the output of `kernel-install` could be read. -/
   handOver (o : KernelOffer.Offer) : CoreM (Except String (Except IO.Error IO.Process.Output)) := do
     let dir ← IO.FS.createTempDir
-    -- beside the executable, so that a rename puts it in place
-    let stage := System.FilePath.mk s!"{outBin}.stage-{← IO.monoNanosNow}"
     try
       writeTable dir o program
-      IO.FS.createDir stage
-      let keep ← IO.getEnv keepVar
-      let ended ← EIO.toBaseIO <| IO.Process.output {
-        cmd := (← IO.appPath).toString
-        args := #["kernel-install", dir.toString, stage.toString] ++ args
-        env := #[("LEAN_ABORT_ON_PANIC", "1"), (keepVar, keep.map fun _ => (dir / "work").toString)] }
-      if ← (dir / doneFile).pathExists then
-        if let some d := keep then try IO.FS.rename (dir / "work") d catch _ => pure ()
-        return .ok ended
-      let _ ← (EIO.ofExcept ended : IO _)
-      return .error (← try IO.FS.readFile (dir / refusalFile) catch _ => pure "kernel-install failed")
-    finally for d in [dir, stage] do try IO.FS.removeDirAll d catch _ => pure ()
+      -- beside the executable, so that a rename puts it in place
+      let stage := System.FilePath.mk s!"{outBin}.stage-{← IO.monoNanosNow}"
+      withStage stage do
+        let keep ← IO.getEnv keepVar
+        let ended ← EIO.toBaseIO <| IO.Process.output {
+          cmd := (← IO.appPath).toString
+          args := #["kernel-install", dir.toString, stage.toString] ++ args
+          env := #[("LEAN_ABORT_ON_PANIC", "1"), (keepVar, keep.map fun _ => (dir / "work").toString)] }
+        let r ← outcome dir ended
+        if r matches .ok _ then
+          if let some d := keep then try IO.FS.rename (dir / "work") d catch _ => pure ()
+        return r
+    finally try IO.FS.removeDirAll dir catch _ => pure ()
 
 /-! ## 2. In the process that decides -/
 

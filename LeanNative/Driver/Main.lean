@@ -45,8 +45,10 @@ def parseFromOleanArg? (args : List String) : Option Lean.Name :=
     let m := parseDottedModuleName raw
     if m == .anonymous then none else some m
 
+/-- The digest of the source, else of the `.olean`, else of the names. A lookup of the source that fails for another reason
+    than a missing file is an error: the receipt would name something else than what was compiled. -/
 def computeTargetDigest (srcPath : String) (fromOlean? : Option Lean.Name) : IO String := do
-  if !srcPath.isEmpty && (← (System.FilePath.mk srcPath).pathExists) then
+  if !srcPath.isEmpty && (← KernelRoute.present srcPath) then
     return ArtifactCache.blake3Hex (← IO.FS.readBinFile (System.FilePath.mk srcPath))
   if let some modName := fromOlean? then
     if let some oleanPath ← findFreshOlean? modName none then
@@ -388,8 +390,10 @@ def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UIn
       return 0
     | .error why => IO.FS.writeFile (dir / KernelRoute.refusalFile) why
   catch e =>
-    if ← (dir / KernelRoute.doneFile).pathExists then IO.eprintln s!"{e}"
-    else IO.FS.writeFile (dir / KernelRoute.refusalFile) s!"internal: {e}"
+    -- a refusal only if there is surely no mark; the caller looks for the mark itself
+    match ← (KernelRoute.present (dir / KernelRoute.doneFile)).toBaseIO with
+    | .ok false => IO.FS.writeFile (dir / KernelRoute.refusalFile) s!"internal: {e}"
+    | _ => IO.eprintln s!"{e}"
   return 1
 
 def printUsage : IO Unit := do

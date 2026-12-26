@@ -2,16 +2,19 @@
 """One user function replaced by one proved kernel: the unchanged `divisor_sum` of native-benchmarks, variants that must
 be replaced, near misses that must not, and `--no-kernel`, against stock Lean and a Python oracle.
 Usage: check.py [path of lean-native] [workdir] [lean-native without the feature]. Needs lean (elan), nm, objdump.
+The work directory must not exist yet and is kept. Without one, or with an empty argument, the check makes a temporary one
+and removes it if it passes.
 With `EXTRA=--no-kernel` in the environment every build is made without the route, and the check must fail."""
-import hashlib, json, os, random, re, shutil, subprocess, sys
+import hashlib, json, os, random, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 CC = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / ".lake/build/bin/lean-native").resolve()
-WORK = Path(sys.argv[2] if len(sys.argv) > 2 else "/tmp/first-kernel").resolve()
+GIVEN = sys.argv[2] if len(sys.argv) > 2 else ""
+WORK = Path(GIVEN or tempfile.mkdtemp(prefix="first-kernel-")).resolve()
 BEFORE = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
 EXTRA = os.environ.get("EXTRA", "").split()
-shutil.rmtree(WORK, ignore_errors=True); WORK.mkdir(parents=True)
+if GIVEN: WORK.mkdir(parents=True)  # an error if it exists: nothing that was there before is removed
 shutil.copy(ROOT / "lean-toolchain", WORK)
 ENV = dict(os.environ, LEAN_NATIVE_TELEMETRY="off", LEAN_NATIVE_CACHE_DIR=str(WORK / "cache"), LEAN_NATIVE_RUNTIME_DIR=str(ROOT / "runtime"))
 # `LEAN_NATIVE_KEEP_WORK_DIR` is a rename, so the temporary files must be on the file system of WORK
@@ -526,4 +529,6 @@ for seed in ["5", "71"]:
     if out(exe, ["0"])[0] != seed + "\n": bad(f"seed {seed}: the program does not hold it")
     print(f"seed {seed}: {path(rec)}", flush=True)
 print("first-kernel:", "PASS" if not failures else f"FAIL {len(failures)}")
+if GIVEN or failures: print("work directory:", WORK)
+else: shutil.rmtree(WORK)  # only the one made above
 sys.exit(bool(failures))
