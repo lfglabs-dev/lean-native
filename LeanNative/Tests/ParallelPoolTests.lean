@@ -104,6 +104,44 @@ private def exercise (dir : System.FilePath) : IO Unit := do
   unless output == String.join (List.replicate widths.length "4194304 0 6148905895144194048\n") do
     throw <| IO.userError s!"pool differential: {output}"
   IO.println s!"[ParallelPool] W={widths}\n{output}"
+  -- The runtime keeps its two 17-parameter entries for boxed wrappers left to stock C. A program that
+  -- exports one of these names wins, as with stock Lean; otherwise a closure reaches the runtime's entry.
+  let params := " ".intercalate ((List.range 17).map (s!"x{·}"))
+  let own (sym : String) := s!"@[export {sym}, noinline] def own (a : UInt64) : UInt64 := a + 1\n" ++
+    "def main (xs : List String) : IO Unit := IO.println s!\"{own (xs.length.toUInt64 + 2)}\"\n"
+  let closure := s!"@[extern \"ln_pool_sumsq\"] opaque pool ({params} : UInt64) : UInt64\n" ++
+    s!"@[noinline] def wide ({params} : UInt64) : UInt64 := x0 + 2 * x1 + 3 * x2\n" ++
+    s!"@[noinline] def app (g : {String.join (List.replicate 17 "UInt64 → ")}UInt64) : UInt64 :=\n" ++
+    s!"  g 1000 2 500 {" ".intercalate (List.replicate 14 "0")}\n" ++
+    "def main : IO Unit := IO.println s!\"{app wide} {app pool}\"\n"
+  -- The same name with another number of parameters: LLVM must not adapt the call to the runtime's 17.
+  let clash (sym : String) (n : Nat) :=
+    let ps := " ".intercalate ((List.range n).map (s!"x{·}"))
+    s!"@[export {sym}, noinline] def own ({ps} : UInt64) : UInt64 := x{n - 1} + 1\n" ++
+    s!"@[extern \"{sym}\"] opaque pool ({ps} : UInt64) : UInt64\n" ++
+    s!"@[noinline] def call (x : UInt64) : UInt64 := pool {" ".intercalate (List.replicate n "x")} + 1\n" ++
+    "def main (xs : List String) : IO Unit := IO.println s!\"{call (xs.length.toUInt64 + 97)}\"\n"
+  -- `f` has a body and a C name whose call must stay with stock C: native code must not call the body instead.
+  let body := "@[export ln_pool_sumsq, noinline] def real (x y : UInt64) : UInt64 := x + 100 * y\n" ++
+    "@[noinline] def f (x y : UInt64) : UInt64 := x + 10 * y\n" ++ "attribute [extern \"ln_pool_sumsq\"] f\n" ++
+    "@[noinline] def call (x : UInt64) : UInt64 := f x (x + 1)\n" ++
+    "def main (xs : List String) : IO Unit := IO.println s!\"{call (xs.length.toUInt64 + 5)}\"\n"
+  for (name, program, expected) in [("Clash18", clash "ln_pool_sumsq" 18, "99\n"),
+      ("Clash19", clash "ln_pool_eqwork" 19, "99\n"), ("Clash2", clash "ln_pool_sumsq" 2, "99\n"),
+      ("Same17", clash "ln_pool_eqwork" 17, "99\n"),
+      ("Body", body, "605\n"),
+      ("Sumsq", own "ln_pool_sumsq", "3\n"),
+      ("Eqwork", own "ln_pool_eqwork", "3\n"), ("Closure", closure, "2504 332833500\n")] do
+    IO.FS.writeFile (path s!"{name}.lean") program
+    for lto in ["off", "thin"] do
+      let built ← IO.Process.output {
+        cmd := (root / "bin/lean").toString
+        args := #["--run", path "Cli.lean", "build-exe", path s!"{name}.lean", "--backend=hybrid",
+          s!"--lto={lto}", "-o", path name]
+        env := #[("LEAN_NATIVE_RUNTIME_DIR", some "runtime"), ("LEAN_NATIVE_TELEMETRY", some "off")] }
+      unless built.exitCode == 0 do throw <| IO.userError s!"{name}, lto {lto}: {built.stderr} {built.stdout}"
+      let got ← runCheckedCmd (path name) #[]
+      unless got == expected do throw <| IO.userError s!"{name}, lto {lto}: expected {expected}, got {got}"
 
 run_cmd do
   let dir := System.FilePath.mk ((← IO.getEnv "TMPDIR").getD "/tmp") / s!"ln-pool-{← IO.monoNanosNow}"
