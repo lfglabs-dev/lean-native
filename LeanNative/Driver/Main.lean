@@ -439,7 +439,7 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
-      let imageRefusal := ImageRoute.buildRefusal arch ltoMode fromOlean?.isSome
+      let imageRefusal := ImageRoute.buildRefusal arch fromOlean?.isSome
       let image ← IO.mkRef (ImageRoute.ordinary (imageRefusal.getD "the source was not elaborated"))
       let prepare : BuildExe.Prepare := if mode == .hybrid && imageRefusal.isNone then
           ProgramRoute.tryPrepare (findFlagVal rest ImageRoute.helperFlag "") image

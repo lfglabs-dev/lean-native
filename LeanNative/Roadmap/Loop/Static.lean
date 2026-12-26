@@ -317,6 +317,10 @@ theorem lowerS_static (s : Stmt) {pm : Nat → Operand} {vm : VMap} {n : Nat} (l
     have hle := Nat.le_trans ho.1 (Nat.le_trans he.1 (Nat.le_succ _))
     refine ⟨hle, Nat.le_refl _, .inl rfl, hb.mono hle, fun _ _ => rfl, ?_⟩
     simp only [lowerS, labs_ins]; exact .nil _ _
+  | count nl w x e =>
+    refine ⟨Nat.le_refl _, Nat.le_refl _, .inl rfl, hb.set _ ((Op.const .i64 0).int .i64), fun v hv => ?_, .nil _ _⟩
+    simp only [Stmt.assigned, List.mem_singleton] at hv
+    simp [lowerS, VMap.set, hv]
   | lane nl w x e i =>
     have he := lowerV_static e hb
     unfold lowerS
@@ -388,5 +392,6 @@ theorem exec_later (inp : Nat → ByteArray) (c : Stmt) (s : St) : Later s (c.ex
     · exact ⟨id, Nat.le_refl _⟩
     · exact need_later s _
   | lane n w x e i => exact ⟨id, Nat.le_refl _⟩
+  | count n w x e => exact ⟨id, Nat.le_refl _⟩
 
 end LeanNative.Loop

@@ -128,10 +128,45 @@ def randVec (bits : Nat) (into : Bool) : G Stmt := do
   | 3 | 4 => return .lane n w (2 + (← below 2)) (← randVExp bits 1 n w) (← below n)
   | _ => return .vstore n w 0 off (← randVExp bits 1 n w)
 
+/-- What the bodies of filters and folds are made of: a test, with a comparison of bits with 0 more often than not, and with it a compression and
+a count of the same lanes, or a sum with the word that changes nothing where the test fails, mostly; or min and max. -/
+def randShape (bits : Nat) (into : Bool) : G Stmt := do
+  let (n, w) := if (← below 2) = 0 then (bits / 32, IntWidth.i32) else (bits / 64, .i64)
+  let word := randVExp bits 1 n w
+  let splat (v : Nat) : VExp n w := .splat (.lit (BitVec.ofNat _ v))
+  let test {v : IntWidth} (t e : VExp n v) : G (VExp n v) := do
+    let op := cmpOps.getD (← below 6) .eq
+    let zero := cmpOps.getD (← below 2) .eq
+    match ← below 6 with
+    | 0 | 1 => return .sel op (← word) (← word) t e
+    | 2 => return .sel zero (← word) (splat 0) t e
+    | _ => return .sel zero (.bin .and_ (← word) (← word)) (splat 0) t e
+  let v ← below 2
+  match ← below 4 with
+  | 0 => do
+    let m := Stmt.vset n .i1 0 (← test (.splat (.lit (BitVec.ofNat _ 1))) (.splat (.lit (BitVec.ofNat _ 0))))
+    let count := Stmt.count n .i1 (2 + (← below 2)) (.var 0)
+    let c : VExp n w := .compress (.var 0) (← word)
+    let keep := if into then Stmt.vstore n w 0 (c64 0) c else .vset n w v c
+    return if w = .i64 ∨ n ≠ 8 then block [m, keep, count] else .seq m count
+  | 1 => return .count n w (2 + (← below 2)) (← word)
+  | 2 =>
+    let op := [VBin.umin, .umax].getD (← below 2) .umin
+    return .vset n w v (.bin op (.var v) (← word))
+  | _ =>
+    let op := [VBin.add, .sub, .mul, .and_, .or_, .xor, .umin, .umax].getD (← below 8) .add
+    let all := 2 ^ w.bits - 1
+    let unit := match op with | .and_ | .umin => all | .mul => 1 | _ => 0
+    let other := [0, 1, all].getD (← below 3) 0
+    let e := if (← below 6) = 0 then other else unit
+    return .vset n w v (.bin op (.var v) (← test (← word) (splat e)))
+
 /-- Loops at level `l` use counters 10 + l and 20 + l, which no other statement sets. -/
 partial def randStmt (bits : Nat) (into : Bool) (l depth : Nat) : G Stmt := do
   if depth = 0 then
-    if (← below 2) = 0 then return ← randVec bits into
+    if (← below 2) = 0 then
+      if (← below 3) = 0 then return ← randShape bits into
+      return ← randVec bits into
     match ← below (if into then 4 else 3) with
     | 0 | 1 => do let w ← randWidth; return .set w (2 + (← below 2)) (← randExp 2 w)
     | 2 => do let w ← randWidth; return .load w (2 + (← below 2)) (if into ∧ (← below 2) = 0 then .priv 0 else .inp 0) (← randOff)

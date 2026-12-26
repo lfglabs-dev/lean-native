@@ -172,6 +172,63 @@ theorem vcompress_ex (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.
   · exact compress_eq (.inl rfl) _ _ _ hc
   · exact compress_eq (.inr rfl) _ _ _ hc
 
+/-- A masked write: the lanes with a one in the mask are those of `y`, the others stay. -/
+theorem merge_eq {r : Regs} {env} {lane : Size} {m : Writemask} {y : Bits L.bits} (hk : lane.bits = 32 ∨ lane.bits = 64)
+    (wide : r.xcr0.zmmHi256 = true) :
+    writeLanes ⟨.evex, L, lane, .merge m⟩ d y env r = .ret ((), setVReg r d (Bits.zext 512 (vec lane.bits fun i =>
+      if (r.mask.get m.reg).bit i then Mach.laneAt lane.bits y i else Mach.laneAt lane.bits ((r.vec.get d).setWidth L.bits) i : BitVec L.bits))) := by
+  have ⟨pos, whole, _⟩ := len_lanes (L := L) hk
+  have big : max L.bits 128 = L.bits := by cases L <;> rfl
+  have e : Bits.zext (max L.bits 128) (setLanes (Bits.zext L.bits (r.vec.get d)) (((List.range (L.bits / lane.bits)).filter (r.mask.get m.reg).bit).map
+      fun i => (i, y.lane lane.bits i))) = Bits.zext (max L.bits 128) (vec lane.bits fun i =>
+      if (r.mask.get m.reg).bit i then Mach.laneAt lane.bits y i else Mach.laneAt lane.bits ((r.vec.get d).setWidth L.bits) i : BitVec L.bits) := by
+    congr 1
+    refine BitVec.eq_of_getLsbD_eq fun i lt => ?_
+    have hi : i / lane.bits < L.bits / lane.bits := Nat.div_lt_div_of_lt_of_dvd ⟨_, (Nat.mul_comm .. ▸ whole).symm⟩ lt
+    rw [getLsbD_setLanes _ _ pos, vec_bit]
+    simp only [List.mem_filter, List.mem_range, hi, true_and, lt, decide_true, Bool.true_and]
+    split
+    · exact (laneAt_bit _ y i pos).symm
+    · exact (laneAt_bit _ ((r.vec.get d).setWidth L.bits) i pos).symm
+  show writeVec .evex d (Bits.zext (max L.bits 128) (setLanes (Bits.zext L.bits (r.vec.get d))
+    (((List.range (L.bits / lane.bits)).filter (r.mask.get m.reg).bit).map fun i => (i, y.lane lane.bits i)))) env r = _
+  rw [e, writeVec_eq (encoding := .evex) nofun wide]
+  congr 3
+  refine BitVec.eq_of_getLsbD_eq fun i lt => ?_
+  simp only [Bits.zext, BitVec.getLsbD_setWidth]
+  by_cases inside : i < L.bits
+  · simp [show i < max L.bits 128 by omega]
+  · simp [BitVec.getLsbD_of_ge _ i (Nat.le_of_not_lt inside)]
+
+theorem vbinm_ex {op : PackedOp} (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem) {p : Nat → Bool}
+    (hp : ∀ i, i < L.bits / k → (s.mask.get ⟨1#3⟩).getLsbD i = p i) :
+    Ex C (vbinmI L op k d a b) s fun t => t = { s with vec := s.vec.set d (Bits.zext 512 (vec k fun i => if p i then
+      op.apply (Mach.laneAt k ((s.vec.get a).setWidth L.bits) i) (Mach.laneAt k ((s.vec.get b).setWidth L.bits) i)
+        else Mach.laneAt k ((s.vec.get d).setWidth L.bits) i : BitVec L.bits)) } := by
+  have sz : (sizeK k).bits = k := by rcases hk with rfl | rfl <;> rfl
+  have ⟨_, whole, _⟩ := len_lanes (L := L) hk
+  have key : (vec k fun i => if (s.mask.get Writemask.k1.reg).bit i then
+      Mach.laneAt k (Bits.ofLanes L.bits k fun i => op.apply (Bits.lane ((s.vec.get a).setWidth L.bits) k i) (Bits.lane ((s.vec.get b).setWidth L.bits) k i)) i
+        else Mach.laneAt k ((s.vec.get d).setWidth L.bits) i : BitVec L.bits) = (vec k fun i => if p i then
+      op.apply (Mach.laneAt k ((s.vec.get a).setWidth L.bits) i) (Mach.laneAt k ((s.vec.get b).setWidth L.bits) i)
+        else Mach.laneAt k ((s.vec.get d).setWidth L.bits) i : BitVec L.bits) := by
+    refine vec_congr whole fun i hi => ?_
+    have fits := Nat.le_trans (Nat.mul_le_mul_right k hi) (Nat.le_of_eq whole)
+    rw [show (s.mask.get Writemask.k1.reg).bit i = p i from hp i hi, ofLanes_eq hk, laneAt_vec _ fits, lane_eq, lane_eq]
+  refine vec_ex avx gd fun e x a' Q avx _ h2 h3 q => ?_
+  rw [← key, ← h2, ← h3] at q
+  rintro r o rfl
+  have m := fun env => merge_eq (env := env) (L := L) (d := d) (r := r) (lane := sizeK k) (m := .k1)
+    (y := zipLanes (sizeK k).bits (fun a b => op.apply a b) (Bits.zext L.bits ((Vec.registers r.user).vec.get a))
+      (Bits.zext L.bits (Bits.zext L.bits ((Vec.registers r.user).vec.get b)))) (by rw [sz]; exact hk) (avx.wide o)
+  generalize hy : (Bits.zext 512 (vec (sizeK k).bits _ : BitVec L.bits)) = y at m
+  refine .bind (.done (avx.enter (encoding := .evex) o nofun) (.bind (.done rfl (.bind (.done rfl (.bind (.done rfl
+    (.done (a := ()) (r' := setVReg r d y) ?_ ⟨rfl, (Vec.registers r.user).setVec d y, rfl, Eq.mpr ?_ q⟩))))))))
+  · exact m _
+  rw [← hy, zext_self]
+  congr 3
+  rcases hk with rfl | rfl <;> rfl
+
 /-- VPBLENDMD and VPBLENDMQ. -/
 theorem blend_rule {e : WpEnv} {x : InstrState} {r : Vec.Registers} {Q : Vec.Registers → Contents → Prop}
     (avx : Avx512 e.config) {lane : Lane} {m : Writemask}
@@ -205,22 +262,43 @@ theorem vblend_ex (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem
   rw [c]
   cases p i <;> rfl
 
-theorem pred_holds (op : CmpOp) (x y : BitVec k) : IntPredicate.holds x y (pred op) = op.eval x y := by
-  cases op <;> rfl
+theorem pred_holds (op : Test) (x y : BitVec k) : IntPredicate.holds x y (pred op) = op.eval x y := by
+  rcases op with (_ | _ | _ | _ | _ | _) | _ | _ <;> rfl
 
-theorem vcmp_ex {p : IntPredicate} (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem) :
-    Ex C (vcmpI L p k a b) s fun t => ∃ m, t = { s with mask := m } ∧ ∀ i, i < L.bits / k → (m.get ⟨1#3⟩).getLsbD i =
-      p.holds (Mach.laneAt k ((s.vec.get a).setWidth L.bits) i) (Mach.laneAt k ((s.vec.get b).setWidth L.bits) i) := by
+/-- The whole mask of a comparison: there is nothing above the lanes. -/
+theorem vcmp_all {p : IntPredicate} (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem) :
+    Ex C (vcmpI L p k a b) s fun t => ∃ m, t = { s with mask := m } ∧ ∀ i, (m.get ⟨1#3⟩).getLsbD i = (decide (i < L.bits / k) &&
+      p.holds (Mach.laneAt k ((s.vec.get a).setWidth L.bits) i) (Mach.laneAt k ((s.vec.get b).setWidth L.bits) i)) := by
   refine ⟨(· = s.mem), rfl, fun m e => e ▸ gd, ?_⟩
   rintro next m rfl onFault env saved e _ _
   refine Vec.compare_rule avx ⟨{ s with mask := s.mask.set ⟨1#3⟩ (Bits.ofFlags 64
     ((List.range (L.bits / (sizeK k).bits)).map fun i => (i, p.holds ((Bits.zext L.bits (s.vec.get a)).lane (sizeK k).bits i)
-      ((Bits.zext L.bits (s.vec.get b)).lane (sizeK k).bits i)))) }, rfl, rfl, gd, _, rfl, fun i hi => ?_⟩
+      ((Bits.zext L.bits (s.vec.get b)).lane (sizeK k).bits i)))) }, rfl, rfl, gd, _, rfl, fun i => ?_⟩
   have ⟨_, _, small⟩ := len_lanes (L := L) hk
   have sz : (sizeK k).bits = k := by rcases hk with rfl | rfl <;> rfl
   rw [Table.get_set', ite_eq_left rfl, getLsbD_ofFlags fun i => p.holds _ _]
-  simp only [sz, List.mem_range, hi, show i < 64 by omega, decide_true, Bool.true_and]
-  rcases hk with rfl | rfl <;> simp only [← lane_eq] <;> rfl
+  simp only [sz, List.mem_range]
+  by_cases hi : i < L.bits / k
+  · simp only [hi, show i < 64 by omega, decide_true, Bool.true_and]
+    rcases hk with rfl | rfl <;> simp only [← lane_eq] <;> rfl
+  · simp only [hi, decide_false, Bool.and_false, Bool.false_and]
+
+theorem vcmp_ex {p : IntPredicate} (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem) :
+    Ex C (vcmpI L p k a b) s fun t => ∃ m, t = { s with mask := m } ∧ ∀ i, i < L.bits / k → (m.get ⟨1#3⟩).getLsbD i =
+      p.holds (Mach.laneAt k ((s.vec.get a).setWidth L.bits) i) (Mach.laneAt k ((s.vec.get b).setWidth L.bits) i) :=
+  (vcmp_all hk avx gd).mono fun _ ⟨m, e, h⟩ => ⟨m, e, fun i hi => by rw [h i, decide_eq_true hi, Bool.true_and]⟩
+
+theorem kmov_ex {g : Gpr} (avx : Avx512 C.h) (gd : C.Good s.mem) :
+    Ex C (kmovI g) s fun t => t = s.set g (((s.mask.get ⟨1#3⟩).setWidth 16).setWidth 64) := by
+  refine ⟨(· = s.mem), rfl, fun m e => e ▸ gd, ?_⟩
+  rintro next m rfl onFault env saved e _ _ r o h
+  have h2 : r.mask = s.mask := congrArg Vec.Registers.mask h
+  have q : ∀ y, y = ((s.mask.get ⟨1#3⟩).setWidth 16).setWidth 64 →
+    ∃ t : St, { Vec.registers r.user with int := (Vec.registers r.user).int.set g y } = t.at next ∧ s.mem = t.mem ∧
+      C.Good t.mem ∧ t = s.set g (((s.mask.get ⟨1#3⟩).setWidth 16).setWidth 64) := by
+    rw [h]; exact fun y e => ⟨s.set g y, rfl, rfl, gd, by rw [e]⟩
+  exact .bind (.done (avx.enter (encoding := .evex) o nofun) (.bind (.done rfl (.done rfl
+    ⟨rfl, _, rfl, q (Bits.zext 64 (Bits.zext 16 (r.mask.get ⟨1#3⟩))) (by rw [h2]; rfl)⟩))))
 
 theorem vlow_ex {g : Gpr} (hk : k = 32 ∨ k = 64) (avx : Avx512 C.h) (gd : C.Good s.mem) :
     Ex C (vlowI k g a) s fun t => t = s.set g ((Mach.laneAt k ((s.vec.get a).setWidth L.bits) 0).setWidth 64) := by

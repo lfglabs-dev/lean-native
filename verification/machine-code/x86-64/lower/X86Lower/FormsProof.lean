@@ -253,6 +253,9 @@ theorem vbin_listed {op : PackedOp} (h : .vbin L op k ∈ vectorForms L) (hx : h
     (hz : high z = true) : Listed (enc (needB L op k) (vbinI L op k x y z)) :=
   listed (.vbin L op k) { x := x, y := y, z := z } (vec_mem L h) (by simp [Form.ok, hx, hy, hz])
 
+theorem pred_mem (op : Test) : pred op ∈ predicates := by
+  rcases op with (_ | _ | _ | _ | _ | _) | _ | _ <;> simp [pred, predicates]
+
 theorem vcmp_listed {p : IntPredicate} (hk : okK k = true) (hp : p ∈ predicates) (hy : high y = true)
     (hz : high z = true) : Listed (vi L (vcmpI L p k y z)) := by
   refine listed (.vcmp L p k) { y := y, z := z } (vec_mem L ?_) (by simp [Form.ok, hy, hz])
@@ -310,7 +313,7 @@ theorem vset_all {n : Nat} {r : VRhs Nat} (hd : okV n = true) (h : okVR L r = tr
     exact .one (vshift_listed h.1.1.1 (by cases op <;> simp_all [shiftOp]) d (okV_high h.2) h.1.2)
   | cmp k op a b =>
     simp only [okVR, Bool.and_eq_true] at h
-    refine .cons (vcmp_listed h.1.1 (by cases op <;> simp [pred, predicates]) (okV_high h.1.2) (okV_high h.2))
+    refine .cons (vcmp_listed h.1.1 (pred_mem op) (okV_high h.1.2) (okV_high h.2))
       (.one (listed (.vfill L k) { x := V n } (vec_mem L ?_) (by simp [Form.ok, d])))
     rcases okK_cases h.1.1 with rfl | rfl <;> simp [vectorForms]
   | blend c a b =>
@@ -321,10 +324,37 @@ theorem vset_all {n : Nat} {r : VRhs Nat} (hd : okV n = true) (h : okVR L r = tr
         (.one (vbin_listed (by simp [vectorForms, packedOps]) d t d)))
   | sel k op a b u e =>
     simp only [okVR, Bool.and_eq_true] at h
-    refine .cons (vcmp_listed h.1.1.1.1 (by cases op <;> simp [pred, predicates]) (okV_high h.1.1.1.2) (okV_high h.1.1.2))
+    have one {o : PackedOp} (ho : o ∈ packedOps) : Listed (enc (needB L o k) (vbinI L o k (V n) (V a) (V b))) := by
+      refine vbin_listed (List.mem_append_right _ (List.mem_flatMap.2 ⟨k, by simpa using okK_cases h.1.1.1.1, ?_⟩))
+        d (okV_high h.1.1.1.2) (okV_high h.1.1.2)
+      exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _
+        (List.mem_map_of_mem (f := (Form.vbin L · k)) ho)))
+    rw [vset]
+    split
+    · exact .one (one (by simp [packedOps]))
+    split
+    · exact .one (one (by simp [packedOps]))
+    refine .cons (vcmp_listed h.1.1.1.1 (pred_mem op) (okV_high h.1.1.1.2) (okV_high h.1.1.2))
       (.one (listed (.vblend L k) { x := V n, y := V e, z := V u } (vec_mem L ?_)
         (by simp [Form.ok, d, okV_high h.1.2, okV_high h.2])))
     rcases okK_cases h.1.1.1.1 with rfl | rfl <;> simp [vectorForms]
+  | gate k op x y o a b =>
+    simp only [okVR, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨⟨⟨hk, ho⟩, hx⟩, hy⟩, ha⟩, hb⟩ := h
+    have ho : (packed o).getD .pand ∈ packedOps := by cases o <;> simp [packed, packedOps]
+    have hk' : k ∈ [32, 64] := by simpa using okK_cases hk
+    have part {i : Form} (h : i ∈ [.vsplat L k, .vfill L k, .vblend L k, .vcompress L k] ++ packedOps.map (.vbin L · k) ++
+        [ShiftOp.shl, .shr, .sar].map (.vshift L · k) ++ predicates.map (.vcmp L · k)) : i ∈ vectorForms L :=
+      List.mem_append_right _ (List.mem_flatMap.2 ⟨k, hk', h⟩)
+    refine .cons (vcmp_listed hk (pred_mem op) (okV_high hx) (okV_high hy)) ?_
+    split
+    · exact .one (listed (.vbinm L _ k) { x := V n, y := V a, z := V b } (vec_mem L (List.mem_append_left _ (List.mem_append_right _
+        (List.mem_flatMap.2 ⟨k, hk', List.mem_map_of_mem (f := (Form.vbinm L · k)) ho⟩)))) (by simp [Form.ok, d, okV_high ha, okV_high hb]))
+    · refine .cons (vbin_listed (part ?_) (by decide) (okV_high ha) (okV_high hb))
+        (.one (listed (.vblend L k) { x := V n, y := V a, z := T } (vec_mem L (part (by simp)))
+          (by simp [Form.ok, d, okV_high ha]; decide)))
+      exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_right _
+        (List.mem_map_of_mem (f := (Form.vbin L · k)) ho)))
   | ext m a b =>
     simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at h
     exact .one (valign_listed d (okV_high h.1.2) (okV_high h.2) (by
@@ -334,6 +364,11 @@ theorem vset_all {n : Nat} {r : VRhs Nat} (hd : okV n = true) (h : okVR L r = tr
     refine .cons (vcmp_listed h.1.1 (by simp [predicates]) (okV_high h.1.2) (okV_high h.1.2))
       (.one (listed (.vcompress L k) { x := V n, y := V a } (vec_mem L ?_) (by simp [Form.ok, d, okV_high h.2])))
     rcases okK_cases h.1.1 with rfl | rfl <;> simp [vectorForms]
+  | pack k op x y a =>
+    simp only [okVR, Bool.and_eq_true] at h
+    refine .cons (vcmp_listed h.1.1.1 (pred_mem op) (okV_high h.1.1.2) (okV_high h.1.2))
+      (.one (listed (.vcompress L k) { x := V n, y := V a } (vec_mem L ?_) (by simp [Form.ok, d, okV_high h.2])))
+    rcases okK_cases h.1.1.1 with rfl | rfl <;> simp [vectorForms]
   | load b o =>
     simp only [okVR, Bool.and_eq_true] at h
     obtain ⟨a, q, ix, ok, e⟩ := address_all (b := b) h.2
@@ -373,6 +408,22 @@ theorem ins_all {L : Option Length} {D : List Nat} {i : Mach.Instr Nat} (h : okI
       simp only [okR, Bool.and_eq_true] at h
       have a := address_all (b := b) h.2
       exact .append a.1 (.one (load_listed h.1.1 (R_word n) a.2))
+    | count k a =>
+      cases L with
+      | none => exact .nil
+      | some L =>
+        simp only [okR, Bool.and_eq_true] at h
+        exact .cons (vcmp_listed h.1 (by simp [predicates]) (okV_high h.2) (okV_high h.2))
+          (.cons (listed .kmov { d := .rcx } (by simp [forms]) (by simp [Form.ok, words]))
+            (.one (listed .popcnt { d := R n, a := .rcx } (word_mem (by simp [wordForms])) ((Bool.and_eq_true _ _).mpr ⟨List.contains_iff_mem.mpr (R_word n), rfl⟩))))
+    | tally k op x y =>
+      cases L with
+      | none => exact .nil
+      | some L =>
+        simp only [okR, Bool.and_eq_true] at h
+        exact .cons (vcmp_listed h.1.1 (pred_mem op) (okV_high h.1.2) (okV_high h.2))
+          (.cons (listed .kmov { d := .rcx } (by simp [forms]) (by simp [Form.ok, words]))
+            (.one (listed .popcnt { d := R n, a := .rcx } (word_mem (by simp [wordForms])) ((Bool.and_eq_true _ _).mpr ⟨List.contains_iff_mem.mpr (R_word n), rfl⟩))))
     | lane k j a =>
       cases L with
       | none => exact .nil
@@ -409,7 +460,24 @@ theorem emit_all {L : Option Length} {D : List Nat} {c : Code Nat} (h : fit L D 
   | ins i => exact ins_all h
   | seq a b iha ihb =>
     simp only [fit, Bool.and_eq_true] at h
-    exact .append (iha h.1) (ihb h.2)
+    rw [emit]
+    cases e : both L a b with
+    | none => exact .append (iha h.1) (ihb h.2)
+    | some is =>
+      unfold both at e
+      split at e
+      · split at e
+        · rename_i L d _ _ _ _ n l p _ _ c q
+          obtain ⟨rfl, rfl, rfl, rfl⟩ := q
+          cases e
+          simp only [fit, okI, okR, okVR, Bool.and_eq_true] at h
+          refine .cons (vcmp_listed h.1.2.1.1 (pred_mem p) (okV_high h.1.2.1.2) (okV_high h.1.2.2))
+            (.cons (listed (.vcompress L l) { x := V n, y := V c } (vec_mem L ?_) (by simp [Form.ok, okV_high h.2.1, okV_high h.2.2.2]))
+              (.cons (listed .kmov { d := .rcx } (by simp [forms]) (by simp [Form.ok, words]))
+                (.one (listed .popcnt { d := R d, a := .rcx } (word_mem (by simp [wordForms])) ((Bool.and_eq_true _ _).mpr ⟨List.contains_iff_mem.mpr (R_word d), rfl⟩)))))
+          rcases okK_cases h.1.2.1.1 with rfl | rfl <;> simp [vectorForms]
+        · cases e
+      · cases e
   | ite c a b iha ihb =>
     simp only [fit, Bool.and_eq_true] at h
     have j {n} := jcc_listed (v := BitVec.ofNat 64 n) (code_conds c.op).2

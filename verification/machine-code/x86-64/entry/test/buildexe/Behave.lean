@@ -61,7 +61,7 @@ unsafe def main (args : List String) : IO Unit := do
     -- after the call nobody else holds the input or the result
     let xs := make 0
     let ys := thirds xs
-    -- an empty result is a constant of the program in stock's code and a new array in the wrapper
+    -- an empty result is a constant of the program in stock's code and a new array with an image
     if ys.isEmpty then show_ ys else alone "result" ys
     alone "input" xs
   | "tasks" =>
@@ -83,4 +83,13 @@ unsafe def main (args : List String) : IO Unit := do
       let ys := thirds (Array.replicate n k.toUInt32)
       total := total + ys.size
     IO.println total
+  | "kept" =>
+    -- as "fresh", but no argument is given back
+    let mut total := 0
+    let mut all := []
+    for k in [0:repeats] do
+      let xs := Array.replicate n k.toUInt32
+      total := total + (thirds xs).size
+      all := xs :: all
+    IO.println (total + all.length)
   | _ => throw (.userError "mode")

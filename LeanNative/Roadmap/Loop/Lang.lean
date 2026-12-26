@@ -84,6 +84,8 @@ inductive Stmt where
   | vstore (n : Nat) (w : IntWidth) (b : Nat) (off : Exp .i64) (e : VExp n w)
   /-- Word variable `x :=` lane `i` of `e`; 0 for `n ≤ i`. -/
   | lane (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (i : Nat)
+  /-- Word variable `x` of width `i64` `:=` the number of the lanes of `e` that are not 0. The LLVM lowering has no code for it. -/
+  | count (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w)
   deriving Repr
 
 /-- A parameter. A word at position `j` is variable `j` of its width. A borrowed byte array at
@@ -392,6 +394,7 @@ def Stmt.exec (inp : Nat → ByteArray) : Stmt → St → St
       { s with bufs := s.bufs.modify b fun a => writeWords a o w.byteSize v }
     else s.need false
   | .lane _ w x e i, s => s.setVar (.int w, x) ((e.eval s.vars).toArray.getD i 0)
+  | .count _ _ x e, s => s.setVar (.i64, x) (BitVec.ofNat 64 ((e.eval s.vars).toList.countP (· != 0)))
 
 /-! ## Programs -/
 
@@ -459,6 +462,7 @@ def Stmt.check : Stmt → Bool
   | .vload n w _ _ _ => laneCount n && laneOk n w
   | .vstore n w _ _ e => laneOk n w && e.check
   | .lane n _ _ e i => e.check && decide (i < n)
+  | .count .. => false
   | .seq a b | .ite _ a b => a.check && b.check
   | .for_ _ _ _ _ body | .alloc _ _ body | .while_ _ _ body => body.check
   | _ => true

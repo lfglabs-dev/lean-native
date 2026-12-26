@@ -1,18 +1,20 @@
 import LeanNative.Driver.Par
+import LeanNative.Transform.Replace.ArrayWrapper
 
 /-! # Functions of the program that run proved x86-64 machine code
 
-The machine code, its proof, the wrapper and the checker are in `verification/machine-code/x86-64/entry`, which depends on this
-package. So they are reached through its program `x86-entry`: `offer` gives the object with the code and the LLVM text of the
-wrappers, `check` looks at the linked program. Without that program the build is the ordinary one.
+The machine code, its proof and the checker are in `verification/machine-code/x86-64/entry`, which depends on this package. So they
+are reached through its program `x86-entry`: `offer` gives the object with the code, `check` looks at the linked program. Without that
+program the build is the ordinary one.
 
 `x86-entry` decides which functions get an image: only those for which the kernel accepts an equation. This module picks the
 functions it asks about, and refuses those whose compiled code may do more than the definition says.
 
-The function `f` keeps its symbol, which the wrapper takes; its ordinary code gets a new name and runs when the image cannot. -/
+The function `f` keeps its symbol, which the declaration `arrayWrapper` takes (`Transform/Replace/ArrayWrapper`); its ordinary code
+gets a new name and runs when the image cannot. -/
 
 namespace LeanNative.Driver.ImageRoute
-open Lean LeanNative.IR
+open Lean LeanNative.IR LeanNative.Replace
 
 -- also in `positionalInput?`
 abbrev helperFlag := "--x86-entry"
@@ -25,14 +27,13 @@ structure Request where
   owned : Bool
   deriving ToJson
 
-/-- What `x86-entry offer` says about the files that it wrote. -/
+/-- What `x86-entry offer` says about the object that it wrote. -/
 structure Offer where
+  /-- the symbols of the machine code that the object defines -/
   plans : List String
-  /-- to be called at the start of `main` -/
-  init : String
-  /-- the symbols that the files define, besides those of the functions -/
-  symbols : List String
-  /-- the functions that get an image, with the theorem about each -/
+  /-- the symbol of the code in the object that makes the word for the CPU -/
+  cpuWord : String
+  /-- the functions that get an image, with the theorem about each: `decl` and `entry` are read here -/
   functions : List Json
   /-- the others, with the reason -/
   refused : List Json
@@ -68,24 +69,39 @@ def renameInC (stockC : String) (symbol ordinary : String) : Except String Strin
       | [before, after] => [s!"{before}{symbol}({(after.trimAsciiEnd.dropEnd 1).toString};", s!"{before}{ordinary}({after}"]
       | _ => [line]
 
-def setupLine := "  argv = lean_setup_args(argc, argv);"
+/-- The function that reads the word for the CPU. -/
+def Offer.reader (o : Offer) : String := s!"__lnir_const_{o.cpuWord}"
 
-/-- `init` is called before the runtime starts a thread. -/
-def callInit (stockC init : String) : Except String String := do
-  let [before, after] := stockC.splitOn s!"\n{setupLine}\n" | throw "main is not the one of stock"
-  let some n := (before.splitOn "\nint main(")[1]? | throw "main is not the one of stock"
-  unless !occurs "\n}" n do throw "main is not the one of stock"
-  return s!"{before}\n  extern void {init}(void);\n  {init}();\n{setupLine}\n{after}"
+/-- The word is made once, at the first call, in the way of `EmitC` for a closed term. `ws` read it as a constant of stock's C. -/
+def onceInC (o : Offer) (ws : List ArrayWrapper) : String :=
+  let w := o.cpuWord
+  let read := s!"lean_usize_once(&{w}_value, &{w}_once, {w}_init)"
+  s!"\nextern size_t {w}(void);\nstatic lean_once_cell_t {w}_once = LEAN_ONCE_CELL_INITIALIZER;\n" ++
+    s!"static size_t {w}_value;\nstatic size_t {w}_init(void) \{ return {w}(); }\n" ++
+    BuildExe.constReadWrappers
+      { moduleName := "", decls := ws.map arrayWrapper, constReads := [(o.reader, "size_t", read)] }
 
-/-- Gives each `r.symbol` to the wrapper. Calls inside the module become calls of an extern function, so nothing is inlined. -/
-def install (rs : List Request) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
+/-- The wrappers of the functions that `x86-entry` accepted. -/
+def wrappers (rs : List Request) (o : Offer) : List ArrayWrapper :=
+  rs.filterMap fun r => do
+    let j ← o.functions.find? fun j => (j.getObjValAs? String "decl").toOption == some r.decl
+    let entry ← (j.getObjValAs? String "entry").toOption
+    guard (o.plans.contains entry)
+    return { name := r.symbol, entry, cpuWord := o.reader, ordinary := r.ordinary, owned := r.owned }
+
+/-- The wrappers as a module of their own. With `--lto=thin` too it becomes an ELF object, which `check` can read. -/
+def wrapperModule (ws : List ArrayWrapper) : LNIR0.Module :=
+  { moduleName := "wrappers", decls := ws.map arrayWrapper, externSigs := (ws.flatMap (·.sigs)).eraseDups }
+
+/-- Gives each `w.name` to the wrapper. Calls inside the module become calls of an extern function, so nothing is inlined. -/
+def install (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
     Except String (LNIR0.Module × List (String × String) × String) := do
-  for s in o.symbols ++ rs.map (·.ordinary) do
+  for s in o.cpuWord :: o.plans ++ ws.map (·.ordinary) do
     if occurs s stockC || m.decls.any (·.name == s) then throw s!"the program has the name {s}"
-  let mut c ← callInit stockC o.init
-  for r in rs do c ← renameInC c r.symbol r.ordinary
-  let new (n : String) : String := ((rs.find? (·.symbol == n)).map (·.ordinary)).getD n
-  let sigs := rs.filter (fun r => !m.externSigs.any (·.1 == r.symbol)) |>.map fun r => (r.symbol, [LNIRType.obj], LNIRType.obj)
+  let mut c := stockC ++ onceInC o ws
+  for w in ws do c ← renameInC c w.name w.ordinary
+  let new (n : String) : String := ((ws.find? (·.name == n)).map (·.ordinary)).getD n
+  let sigs := ws.filter (fun w => !m.externSigs.any (·.1 == w.name)) |>.map fun w => (w.name, [LNIRType.obj], LNIRType.obj)
   return ({ m with decls := m.decls.map fun d => { d with name := new d.name }, externSigs := m.externSigs ++ sigs },
     fallbacks.map fun (n, why) => (new n, why), c)
 
@@ -183,29 +199,29 @@ def tryPrepare (helperPath : String) (result : IO.Ref Outcome) : BuildExe.Prepar
     if out.exitCode != 0 then return ← refuse s!"x86-entry offer (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
     let o : Offer ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "offer.json")) >>= fromJson?)
     let refused := refused ++ o.refused
-    let accepted := rs.filter fun r => o.functions.any fun j => (j.getObjValAs? String "decl").toOption == some r.decl
-    if accepted.isEmpty then return ← refuse "every function refused" refused
-    let changed ← match install accepted o m fallbacks stockC with
+    let ws := wrappers rs o
+    if ws.isEmpty then return ← refuse "every function refused" refused
+    let some (callers, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? (wrapperModule ws) .x86_64
+      | return ← refuse "the wrapper is not lowered" refused
+    let changed ← match install ws o m fallbacks stockC with
       | .ok changed => pure changed
       | .error why => return ← refuse why refused
-    let check (file callers : String) : IO Unit := do
-      let out ← run "check" (#[file, callers] ++ o.plans)
+    let check (file callers stock : String) : IO Unit := do
+      let out ← run "check" #[file, ",".intercalate o.plans, callers, stock]
       match out.exitCode, Json.parse out.stdout >>= Json.getObj? with
       | 0, .ok fields => result.modify fun r => { r with fields := r.fields ++ fields.toList }
       | code, _ => throw <| .userError s!"[lean-native] the linked program was refused (exit code {code}): {tail (out.stdout ++ out.stderr)}"
     result.set { fields := [("path", "image"), ("functions", toJson o.functions), ("refused", toJson refused)]
-                 image? := some { object := ← IO.FS.readBinFile (dir / "image.o"), callers := ← IO.FS.readFile (dir / "wrapper.ll"), check } }
+                 image? := some { object := ← IO.FS.readBinFile (dir / "image.o"), callers, check } }
     return changed
   catch e => refuse s!"offer: {← e.toMessageData.toString}" refused
   finally IO.FS.removeDirAll dir
 
 /-- Why no function of this build can get an image, whatever the program is. -/
-def buildRefusal (arch : TargetArch) (ltoMode : String) (fromOlean : Bool) : Option String :=
+def buildRefusal (arch : TargetArch) (fromOlean : Bool) : Option String :=
   if arch != .x86_64 || !System.Platform.target.startsWith "x86_64-" || !System.Platform.target.endsWith "-linux-gnu" then
     some "not x86-64 Linux"
   else if fromOlean then some "--from-olean"
-  -- the checker reads the caller's machine code
-  else if ltoMode != "off" then some s!"--lto {ltoMode}"
   else none
 
 /-- The field `image` of a receipt. -/

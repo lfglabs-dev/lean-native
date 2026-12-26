@@ -132,6 +132,7 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
     rw [VRhs.eval]
     refine vec_congr (len_lanes hk).2.1 fun i hi => ?_
     rw [hm i hi, pred_holds, hs.v a hr.1.2, hs.v b hr.2]
+    rfl
   | blend c a b =>
     simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine Do.cons (fun g => vbin_ex (.inr rfl) avx g) ?_
@@ -152,6 +153,24 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
   | sel k op x y a b =>
     simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
     have hk := okK_or hr.1.1.1.1
+    have one {o : VBin} (ho : (packed o).isSome = true) (e : ∀ i, (laneAt k (t.v x) i |> o.eval <| laneAt k (t.v y) i) =
+        if op.eval (laneAt k (t.v x) i) (laneAt k (t.v y) i) then laneAt k (t.v a) i else laneAt k (t.v b) i) :
+        Do C [vi L (vbinI L ((packed o).getD .pand) k (V d) (V x) (V y))] s fun u =>
+          Keep scr [V d, T] s u ∧ (u.vec.get (V d)).setWidth L.bits = (VRhs.sel k op x y a b).eval t := by
+      refine Do.one fun g => (vbin_ex hk avx g).mono ?_
+      rintro _ rfl
+      refine put_end ?_
+      have ⟨_, whole, _⟩ := len_lanes (L := L) hk
+      refine Mach.lanes_ext whole fun i hi => ?_
+      have fits := Nat.le_trans (Nat.mul_le_mul_right k hi) (Nat.le_of_eq whole)
+      simp only [hs.v x hr.1.1.1.2, hs.v y hr.1.1.2, packed_eval ho]
+      rw [laneAt_vec _ fits, VRhs.eval, blend_lane fits _ _ _ (laneAt_vec _ fits)]
+      exact e i
+    rw [vset]
+    split
+    · next h => obtain ⟨rfl, rfl, rfl⟩ := h; exact one (o := .umax) rfl fun i => rfl
+    split
+    · next h => obtain ⟨rfl, rfl, rfl⟩ := h; exact one (o := .umin) rfl fun i => rfl
     refine Do.cons (fun g => vcmp_ex hk avx g) ?_
     rintro _ ⟨m, rfl, hm⟩
     refine Do.one fun g => (vblend_ex hk avx g hm).mono ?_
@@ -162,6 +181,35 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
     have fits := Nat.le_trans (Nat.mul_le_mul_right k hi) (Nat.le_of_eq whole)
     rw [laneAt_vec _ fits, VRhs.eval, blend_lane fits _ _ _ (laneAt_vec _ fits), pred_holds, hs.v x hr.1.1.1.2,
       hs.v y hr.1.1.2, hs.v a hr.1.2, hs.v b hr.2]
+  | gate k op x y o a b =>
+    simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
+    obtain ⟨⟨⟨⟨⟨hk, hop⟩, hx⟩, hy⟩, ha⟩, hb⟩ := hr
+    have hk := okK_or hk
+    have ⟨_, whole, _⟩ := len_lanes (L := L) hk
+    rw [vset]
+    refine Do.cons (fun g => vcmp_ex hk avx g) ?_
+    rintro _ ⟨m, rfl, hm⟩
+    split
+    · next e =>
+      subst e
+      refine Do.one fun g => (vbinm_ex hk avx g hm).mono ?_
+      rintro _ rfl
+      refine put_end ?_
+      rw [VRhs.eval]
+      refine vec_congr whole fun i hi => ?_
+      rw [pred_holds, packed_eval hop, hs.v x hx, hs.v y hy, hs.v d ha, hs.v b hb]
+    · refine Do.cons (fun g => vbin_ex hk avx g) ?_
+      rintro _ rfl
+      refine Do.one fun g => (vblend_ex hk avx g hm).mono ?_
+      rintro _ rfl
+      have nT : ∀ n, n < 15 → V n ≠ T := fun n h => V_ne (by omega) (by omega) (by omega)
+      refine ⟨⟨fun _ _ => rfl, fun v h => ?_, rfl, rfl⟩, ?_⟩
+      · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at h
+        simp [Table.get_set', h.1, h.2]
+      · simp only [Table.get_set', ite_true, low_zext, VRhs.eval]
+        refine vec_congr whole fun i hi => ?_
+        have fits := Nat.le_trans (Nat.mul_le_mul_right k hi) (Nat.le_of_eq whole)
+        rw [laneAt_vec _ fits, ite_eq_right (nT a ha), pred_holds, packed_eval hop, hs.v x hx, hs.v y hy, hs.v a ha, hs.v b hb]
   | ext n a b =>
     simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine Do.one fun g => (valign_ex hr.1.1.1 hr.1.1.2 avx g).mono ?_
@@ -177,6 +225,21 @@ theorem vset_do {r : VRhs Nat} (avx : Avx512 C.h) (hd : d < 15) (hr : okVR L r =
     · rw [hm i hi, hs.v c hr.1.2]
       show (_ &&& _ != 0#k) = _
       rw [BitVec.and_self]; rfl
+    rintro _ rfl
+    refine put_end ?_
+    rw [VRhs.eval, hs.v a hr.2]
+  | pack k op x y a =>
+    simp only [okVR, okV, Bool.and_eq_true, decide_eq_true_eq] at hr
+    have hk := okK_or hr.1.1.1
+    have ⟨_, whole, _⟩ := len_lanes (L := L) hk
+    refine Do.cons (fun g => vcmp_ex hk avx g) ?_
+    rintro _ ⟨m, rfl, hm⟩
+    refine Do.one fun g => (vcompress_ex (c := vec k fun i => mask k (op.eval (laneAt k (t.v x) i) (laneAt k (t.v y) i)))
+      hk avx g fun i hi => ?_).mono ?_
+    · have fits := Nat.le_trans (Nat.mul_le_mul_right k hi) (Nat.le_of_eq whole)
+      rw [hm i hi, hs.v x hr.1.1.2, hs.v y hr.1.2, pred_holds]
+      refine Eq.trans ?_ (congrArg (· != 0#k) (laneAt_vec _ fits).symm)
+      cases op.eval _ _ <;> rcases hk with rfl | rfl <;> rfl
     rintro _ rfl
     refine put_end ?_
     rw [VRhs.eval, hs.v a hr.2]
@@ -227,5 +290,93 @@ theorem lane_do {i : Nat} (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = t
     simp only [get_same, low_zext, hs.v a ha, lane_shift _ h32.2.2 hi]
     refine ⟨⟨fun g m => ?_, fun v m => get_other s (by simpa using m) _, rfl, rfl⟩, upd_get (f := s.flags)⟩
     exact (upd_keep (s := s) (f := s.flags) rfl).gpr g (by simp at m; simpa using m.1)
+
+theorem countP_below {p : Nat → Bool} {n m : Nat} (h : n ≤ m) :
+    (List.range m).countP (fun i => decide (i < n) && p i) = (List.range n).countP p := by
+  obtain ⟨j, rfl⟩ := Nat.le.dest h
+  rw [List.range_add, List.countP_append, List.countP_map]
+  refine (congr (congrArg (· + ·) (List.countP_congr fun i hi => ?_)) (List.countP_eq_zero.2 fun i _ => ?_)).trans (Nat.add_zero _)
+  · simp [List.mem_range.1 hi]
+  · simp only [Function.comp_apply, decide_eq_false (show ¬ n + i < n by omega), Bool.false_and]; exact Bool.false_ne_true
+
+/-- The number of the lanes in a mask. -/
+theorem mask_count {q : Nat → Bool} (avx : Avx512 C.h) (hk : k = 32 ∨ k = 64)
+    (hm : ∀ i, (s.mask.get ⟨1#3⟩).getLsbD i = (decide (i < L.bits / k) && q i)) :
+    Do C [enc [.avx512f] (kmovI .rcx), enc [.popcnt] (popcnt (R d) .rcx)] s fun u => Keep (may d) [] s u ∧
+      rg u d = BitVec.ofNat 64 ((List.range (L.bits / k)).countP q) := by
+  have small := (len_lanes (L := L) hk).2.2
+  let y := ((s.mask.get ⟨1#3⟩).setWidth 16).setWidth 64
+  refine Do.cons (fun g => kmov_ex avx g) ?_
+  rintro _ rfl
+  refine (Sets.wr1 (K := may d) popcnt_wr (by simp) fun u _ hu _ => hu).mono fun u ⟨ku, hu⟩ => ⟨?_, hu.trans ?_⟩
+  · refine Keep.trans (t := St.set s .rcx y) ?_ (ku.weaken (fun _ h => h) (by simp))
+    have h := upd_keep (s := s) (g := .rcx) (v := y) (f := s.flags) rfl
+    exact ⟨fun g n => h.gpr g fun q => n (by simp at q; simp [q]), fun _ _ => rfl, rfl, rfl⟩
+  · rw [show (St.set s .rcx y).gpr.get .rcx = y from upd_get (s := s) (f := s.flags), ones_eq]
+    refine congrArg (BitVec.ofNat 64) (Eq.trans (List.countP_congr fun i hi => ?_) (countP_below (Nat.le_trans small (by decide : 16 ≤ 64))))
+    have hi := List.mem_range.1 hi
+    have e : y.getLsbD i = (decide (i < L.bits / k) && q i) := by
+      show (((s.mask.get ⟨1#3⟩).setWidth 16).setWidth 64).getLsbD i = _
+      rw [BitVec.getLsbD_setWidth, BitVec.getLsbD_setWidth, hm i]
+      by_cases z : i < L.bits / k
+      · rw [decide_eq_true z, decide_eq_true hi, decide_eq_true (show i < 16 by omega)]; rfl
+      · simp [z]
+    rw [e]
+
+theorem holding_do {p : IntPredicate} {b : Nat} (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = true) (hb : okV b = true) (hs : Sim C t s)
+    {q : Nat → Bool} (hq : ∀ i, i < L.bits / k → p.holds (Mach.laneAt k (t.v a) i) (Mach.laneAt k (t.v b) i) = q i) :
+    Do C (holding L k p (R d) a b) s fun u => Keep (may d) [T] s u ∧ rg u d = BitVec.ofNat 64 ((List.range (L.bits / k)).countP q) := by
+  have hk := okK_or hk
+  simp only [okV, decide_eq_true_eq] at ha hb
+  refine Do.cons (fun g => vcmp_all hk avx g) ?_
+  rintro _ ⟨m, rfl, hm⟩
+  refine (mask_count (s := { s with mask := m }) (d := d) (q := q) avx hk fun i => ?_).mono fun u ⟨ku, hu⟩ =>
+    ⟨Keep.trans (t := { s with mask := m }) ⟨fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩ (ku.weaken (fun _ h => h) (by simp)), hu⟩
+  rw [hm i, hs.v a ha, hs.v b hb]
+  by_cases z : i < L.bits / k
+  · rw [hq i z]
+  · simp [z]
+
+/-- The lane of a comparison is not 0 if and only if it holds. -/
+theorem holds_lane {op : Test} {x y : BitVec L.bits} {i : Nat} (hk : k = 32 ∨ k = 64) (hi : i < L.bits / k) :
+    (pred op).holds (Mach.laneAt k x i) (Mach.laneAt k y i) =
+      (Mach.laneAt k (vec k fun i => mask k (op.eval (laneAt k x i) (laneAt k y i)) : BitVec L.bits) i != 0) := by
+  have fits := Nat.le_trans (Nat.mul_le_mul_right k hi) (Nat.le_of_eq (len_lanes (L := L) hk).2.1)
+  rw [pred_holds]
+  refine Eq.trans ?_ (congrArg (· != 0) (laneAt_vec _ fits).symm)
+  cases op.eval _ _ <;> rcases hk with rfl | rfl <;> rfl
+
+theorem count_do (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = true) (hs : Sim C t s) :
+    Do C (holding L k .overlap (R d) a a) s fun u => Keep (may d) [T] s u ∧ rg u d = (Rhs.count k a).eval t :=
+  holding_do avx hk ha ha hs fun i _ => by
+    show (_ &&& _ != 0#k) = _
+    rw [BitVec.and_self]; rfl
+
+theorem tally_do {op : Test} {b : Nat} (avx : Avx512 C.h) (hk : okK k = true) (ha : okV a = true) (hb : okV b = true) (hs : Sim C t s) :
+    Do C (holding L k (pred op) (R d) a b) s fun u => Keep (may d) [T] s u ∧ rg u d = (Rhs.tally k op a b).eval t :=
+  holding_do avx hk ha hb hs fun _ hi => holds_lane (okK_or hk) hi
+
+/-- A count and a compression with one comparison. -/
+theorem both_do {op : Test} {x y c : Nat} (avx : Avx512 C.h) (hk : okK k = true) (hx : okV x = true) (hy : okV y = true) (hc : okV c = true)
+    (hs : Sim C t s) :
+    Do C [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vcompressI L k (V n) (V c)), enc [.avx512f] (kmovI .rcx), enc [.popcnt] (popcnt (R d) .rcx)] s
+      fun u => ∃ r, (Keep scr [V n, T] s r ∧ (r.vec.get (V n)).setWidth L.bits = (VRhs.pack k op x y c).eval t) ∧
+        Keep (may d) [T] r u ∧ rg u d = (Rhs.tally k op x y).eval t := by
+  have hk := okK_or hk
+  simp only [okV, decide_eq_true_eq] at hx hy hc
+  refine Do.cons (fun g => vcmp_all hk avx g) ?_
+  rintro _ ⟨m, rfl, hm⟩
+  rw [hs.v x hx, hs.v y hy] at hm
+  refine Do.cons (fun g => vcompress_ex (c := vec k fun i => mask k (op.eval (laneAt k (t.v x) i) (laneAt k (t.v y) i)))
+    hk avx g fun i hi => ?_) ?_
+  · exact (hm i).trans ((congrArg (· && _) (decide_eq_true hi)).trans ((Bool.true_and _).trans (holds_lane hk hi)))
+  rintro _ rfl
+  refine (mask_count (d := d) (q := fun i => Mach.laneAt k (vec k fun i => mask k (op.eval (laneAt k (t.v x) i) (laneAt k (t.v y) i)) : BitVec L.bits) i != 0)
+    avx hk fun i => ?_).mono fun u ⟨ku, hu⟩ => ⟨_, put_end ?_, ku.weaken (fun _ h => h) (by simp), hu⟩
+  · refine (hm i).trans ?_
+    by_cases z : i < L.bits / k
+    · rw [holds_lane hk z]
+    · simp [z]
+  · rw [VRhs.eval, hs.v c hc]
 
 end X86Lower

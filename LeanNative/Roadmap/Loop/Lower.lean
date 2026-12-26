@@ -212,6 +212,7 @@ def Stmt.assigned : Stmt → List Var
   | .skip | .store .. | .vstore .. => []
   | .seq a b | .ite _ a b => a.assigned ++ b.assigned
   | .set w x _ | .load w x _ _ | .lane _ w x _ _ => [(.int w, x)]
+  | .count _ _ x _ => [(.i64, x)]
   | .vset n w x _ | .vload n w x _ _ => [(.vec n w, x)]
   | .while_ _ _ body => body.assigned
   | .for_ x _ _ _ body => body.assigned.filter (· ≠ (.i64, x))
@@ -328,6 +329,8 @@ def lowerS : Stmt → (pm : Nat → Operand) → (vm : VMap) → (n l cur : Nat)
     if i < nl then
       ⟨(c.is ++ [lane w c.n nl c.op i]).map .ins, vm.set (.int w, x) (reg c.n), c.n + 1, l, cur⟩
     else ⟨[], vm.set (.int w, x) (.constInt w 0), n, l, cur⟩
+  -- Not accepted by `check`.
+  | .count _ _ x _, _, vm, n, l, cur => ⟨[], vm.set (.i64, x) (.constInt .i64 0), n, l, cur⟩
 
 /-- Clear the `size` bytes at `p`, byte by byte (LLVM makes `memset` of it): blocks `b1` (test),
 `b2` (round) and `b3` (after), registers from `n` on. -/

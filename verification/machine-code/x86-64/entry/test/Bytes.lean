@@ -1,4 +1,4 @@
-import Entry.FilterProof
+import Entry.SlotsProof
 import Entry.Name
 import Entry.Sum
 

@@ -86,3 +86,5 @@ import LeanNative.Proofs.Dataflow.ProgressiveSoundness
 import LeanNative.Proofs.Dataflow.TiledMatmulSoundness
 import LeanNative.Proofs.Dataflow.GPUBridgeSoundness
 import LeanNative.Proofs.Par.Recognise
+import LeanNative.Proofs.Replace.ArrayWrapperProof
+import LeanNative.Proofs.Replace.WordWrapperProof

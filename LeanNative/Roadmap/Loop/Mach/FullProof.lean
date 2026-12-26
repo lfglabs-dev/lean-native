@@ -329,6 +329,7 @@ theorem scan_same (s : Stmt) : ∀ {D : Defs} {r}, scan D s = some r → ∀ {a 
   | set w x e => intro _ _ _ a b h; simp only [Stmt.exec, ← h.vars]; exact h.setVar _ _
   | vset n w x e => intro _ _ _ a b h; simp only [Stmt.exec, ← h.vars]; exact h.setVar _ _
   | lane n w x e i => intro _ _ _ a b h; simp only [Stmt.exec, ← h.vars]; exact h.setVar _ _
+  | count n w x e => intro _ _ _ a b h; simp only [Stmt.exec, ← h.vars]; exact h.setVar _ _
   | load w x src o =>
     intro _ _ q a b h
     cases src with
@@ -407,6 +408,7 @@ theorem but_mods (s : Stmt) : ∀ t : St, But (mods s) t.vars (s.exec inp t).var
   | set w x e => exact fun t => but_set _ t w x _ List.mem_cons_self
   | load w x src o => exact fun t => but_set _ (t.need _) w x _ List.mem_cons_self
   | lane n w x e i => exact fun t => but_set _ t w x _ List.mem_cons_self
+  | count n w x e => exact fun t => but_set _ t .i64 x _ List.mem_cons_self
   | vset n w x e => exact fun t => but_vset _ t n w x _
   | vload n w x src o => exact fun t => but_vset _ (t.need _) n w x _
   | store w b o e | vstore n w b o e => intro t; simp only [Stmt.exec]; split <;> exact fun _ _ => rfl
@@ -481,6 +483,9 @@ theorem scan_known (s : Stmt) : ∀ {D : Defs} {r}, scan D s = some r → ∀ {a
   | lane n w x e i =>
     intro D _ q a b _ hD _; simp only [scan, Option.some.injEq] at q; subst q
     exact ⟨hD.kill (but_mods (inp := inp) (.lane n w x e i) a), .nil⟩
+  | count n w x e =>
+    intro D _ q a b _ hD _; simp only [scan, Option.some.injEq] at q; subst q
+    exact ⟨hD.kill (but_mods (inp := inp) (.count n w x e) a), .nil⟩
   | load w x src o =>
     intro D _ q a b _ hD _
     cases src with

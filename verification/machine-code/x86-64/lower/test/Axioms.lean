@@ -33,3 +33,6 @@ open X86Lower
 #print axioms index_runs
 #print axioms fuse_runs
 #print axioms tidy_runs
+#print axioms line_runs
+#print axioms near_runs
+#print axioms sharp_runs

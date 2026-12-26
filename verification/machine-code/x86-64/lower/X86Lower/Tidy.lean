@@ -23,12 +23,19 @@ def aside (m a b : VR) : Instr VR → Bool
   | .vset d r => decide ((true, m) ∉ r.uses ∧ d ≠ m ∧ d ≠ a ∧ d ≠ b)
   | _ => false
 
-/-- `m := a op b; c` with the comparison moved to the first blend with `m`, and made one operation with it. -/
+/-- `m := a op b; c` with the comparison moved to the first blend, compression or count with `m`, and made one operation with it. A count leaves
+`m`, so there the comparison stays behind it, for `assign` to drop. -/
 def sink (k : Nat) (op : LeanNative.Loop.CmpOp) (m a b : VR) : Code VR → Option (Code VR)
   | .seq (.ins i) c =>
     match i with
     | .vset d (.blend q t e) =>
       if q = m ∧ d = m ∧ t ≠ m ∧ e ≠ m then some (.seq (.ins (.vset m (.sel k op a b t e))) c)
+      else if aside m a b i then (sink k op m a b c).map (.seq (.ins i)) else none
+    | .vset d (.compress l q t) =>
+      if l = k ∧ q = m ∧ d = m ∧ t ≠ m then some (.seq (.ins (.vset m (.pack k op a b t))) c)
+      else if aside m a b i then (sink k op m a b c).map (.seq (.ins i)) else none
+    | .set d (.count l q) =>
+      if l = k ∧ q = m then some (.seq (.ins (.set d (.tally k op a b))) (.seq (.ins (.vset m (.cmp k op a b))) c))
       else if aside m a b i then (sink k op m a b c).map (.seq (.ins i)) else none
     | _ => if aside m a b i then (sink k op m a b c).map (.seq (.ins i)) else none
   | _ => none
@@ -130,9 +137,13 @@ variable {x : VR} {y : BitVec W}
 
 theorem rhs_other {r : Rhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v := upd s.v x y } = r.eval s := by
   cases r with
-  | lane k i a =>
+  | lane k i a | count k a =>
     have : a ≠ x := fun e => h (by simp [Rhs.uses, e])
     simp [Rhs.eval, upd, this]
+  | tally k op a b =>
+    have ha : a ≠ x := fun e => h (by simp [Rhs.uses, e])
+    have hb : b ≠ x := fun e => h (by simp [Rhs.uses, e])
+    simp [Rhs.eval, upd, ha, hb]
   | _ => rfl
 
 theorem vrhs_other {r : VRhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v := upd s.v x y } = r.eval s := by
@@ -144,7 +155,9 @@ theorem vrhs_other {r : VRhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v 
   | bin k op a b | cmp k op a b | ext n a b | compress k a b =>
     simp only [VRhs.eval, o a (by simp [VRhs.uses]), o b (by simp [VRhs.uses])]
   | blend c a b => simp only [VRhs.eval, o a (by simp [VRhs.uses]), o b (by simp [VRhs.uses]), o c (by simp [VRhs.uses])]
-  | sel k op c d a b =>
+  | pack k op c d a =>
+    simp only [VRhs.eval, o a (by simp [VRhs.uses]), o c (by simp [VRhs.uses]), o d (by simp [VRhs.uses])]
+  | sel k op c d a b | gate k op c d o a b =>
     simp only [VRhs.eval, o a (by simp [VRhs.uses]), o b (by simp [VRhs.uses]), o c (by simp [VRhs.uses]),
       o d (by simp [VRhs.uses])]
 
@@ -205,6 +218,34 @@ theorem sink_runs {k : Nat} {op : LeanNative.Loop.CmpOp} {m a b : VR} : ∀ {c c
           split <;> rfl
         exact e ▸ hc
       · exact go h
+    · split at h
+      · rename_i d l q u hq
+        obtain ⟨rfl, rfl, rfl, hu⟩ := hq
+        cases h
+        cases hr with | seq hi hc =>
+        cases hi with | ins hi =>
+        refine .seq (.ins trivial) ?_
+        have e : (Instr.vset d (.pack l op a b u)).exec s =
+            (Instr.vset d (.compress l d u)).exec (compared l op d a b s) := by
+          simp only [compared, Instr.exec, VRhs.eval, upd, hu, ite_true, ite_false]
+          refine congrArg (MSt.mk s.x · s.m) ?_
+          funext z
+          simp only [upd]
+          split <;> rfl
+        exact e ▸ hc
+      · exact go h
+    · split at h
+      · rename_i d l q hq
+        obtain ⟨rfl, rfl⟩ := hq
+        cases h
+        cases hr with | seq hi hc =>
+        cases hi with | ins hi =>
+        refine .seq (.ins trivial) (.seq (.ins trivial) ?_)
+        have e : (Instr.vset q (.cmp l op a b)).exec ((Instr.set d (.tally l op a b)).exec s) =
+            (Instr.set d (.count l q)).exec (compared l op q a b s) := by
+          simp only [compared, Instr.exec, Rhs.eval, VRhs.eval, Test.eval, upd, ite_true]
+        exact e ▸ hc
+      · exact go h
     · exact go h
   | .skip, _, _, _, h, _ | .ins _, _, _, _, h, _ | .ite .., _, _, _, h, _ | .loop .., _, _, _, h, _
   | .seq .skip _, _, _, _, h, _ | .seq (.seq ..) _, _, _, _, h, _ | .seq (.ite ..) _, _, _, _, h, _
@@ -238,5 +279,107 @@ theorem fuse_runs {c : Code VR} (h : Runs rd wr c s t) : Runs rd wr (fuse c) s t
       cases heq
       exact .seq ih jh
     all_goals simp_all
+
+/-! ## A count next to the compression with the same mask -/
+
+/-- `c; k` as one line. -/
+def line : Code VR → Code VR → Code VR
+  | .skip, k => k
+  | .ins i, k => .seq (.ins i) k
+  | .seq a b, k => line a (line b k)
+  | .ite c a b, k => .seq (.ite c (line a .skip) (line b .skip)) k
+  | .loop p c b, k => .seq (.loop (line p .skip) c (line b .skip)) k
+
+theorem line_runs {c : Code VR} (h : Runs rd wr c s t) : ∀ {k : Code VR} {u : MSt W VR}, Runs rd wr k t u → Runs rd wr (line c k) s u := by
+  induction h with
+  | skip => exact fun hk => hk
+  | ins h => exact fun hk => .seq (.ins h) hk
+  | seq _ _ ih jh => exact fun hk => ih (jh hk)
+  | iteT hc _ ih => exact fun hk => .seq (.iteT hc (ih .skip)) hk
+  | iteF hc _ ih => exact fun hk => .seq (.iteF hc (ih .skip)) hk
+  | stop _ hc ih => exact fun hk => .seq (.stop (ih .skip) hc) hk
+  | next _ hc _ _ ih jh kh => intro _ _ hk; cases kh hk with | seq hl hk => exact .seq (.next (ih .skip) hc (jh .skip) hl) hk
+
+/-- Is `l` a count with the comparison of the compression `i`, and may it move before `i` and the store `j`? -/
+def joint : Instr VR → Instr VR → Instr VR → Bool
+  | .vset d (.pack k op a b _), .vstore p o _, .set x (.tally k' op' a' b') =>
+    decide (k' = k ∧ op' = op ∧ a' = a ∧ b' = b ∧ a ≠ d ∧ b ≠ d ∧ p ≠ x ∧ (false, x) ∉ o.uses)
+  | _, _, _ => false
+
+def near : Code VR → Code VR
+  | .seq (.ins i) (.seq (.ins j) (.seq (.ins l) c)) =>
+    if joint i j l then .seq (.seq (.ins l) (.ins i)) (.seq (.ins j) (near c)) else .seq (.ins i) (near (.seq (.ins j) (.seq (.ins l) c)))
+  | .seq a b => .seq (near a) (near b)
+  | .ite c a b => .ite c (near a) (near b)
+  | .loop p c b => .loop (near p) c (near b)
+  | c => c
+
+theorem joint_runs {i j l : Instr VR} (h : joint i j l = true) (hj : j.Ok rd wr (i.exec s)) :
+    j.Ok rd wr (i.exec (l.exec s)) ∧ j.exec (i.exec (l.exec s)) = l.exec (j.exec (i.exec s)) := by
+  unfold joint at h
+  split at h
+  · rename_i d k op a b c p o q x _ _ _ _
+    simp only [decide_eq_true_eq] at h
+    obtain ⟨rfl, rfl, rfl, rfl, ha, hb, hp, ho⟩ := h
+    have e : ∀ (X : BitVec 64) (V : VR → BitVec W) (m : FlatMem), upd s.x x X p + o.eval (⟨upd s.x x X, V, m⟩ : MSt W VR) =
+        s.x p + o.eval (⟨s.x, V, m⟩ : MSt W VR) := by
+      intro X V m
+      rw [upd_ne _ _ hp]
+      refine congrArg _ ?_
+      cases o with
+      | opd o =>
+        cases o with
+        | imm => rfl
+        | reg r => exact upd_ne _ _ fun e => ho (by simp [Off.uses, Opd.uses, e])
+      | idx r k d =>
+        have : r ≠ x := fun e => ho (by simp [Off.uses, e])
+        simp only [Off.eval, upd_ne _ _ this]
+    refine ⟨?_, ?_⟩
+    · simp only [Instr.Ok, Instr.exec] at hj ⊢
+      rw [e]; exact hj
+    · simp only [Instr.exec, Rhs.eval, VRhs.eval, upd_ne _ _ ha, upd_ne _ _ hb, e]
+  · cases h
+
+/-- `near` keeps every run. -/
+theorem near_runs {c : Code VR} (h : Runs rd wr c s t) : Runs rd wr (near c) s t := by
+  have go : ∀ n, ∀ {c : Code VR} {s t : MSt W VR}, sizeOf c < n → Runs rd wr c s t → Runs rd wr (near c) s t := by
+    intro n
+    induction n with
+    | zero => intro c s t h; omega
+    | succ n ih =>
+      intro c s t hn h
+      induction h with
+      | skip => exact .skip
+      | ins h => exact .ins h
+      | iteT hc h => simp only [Code.ite.sizeOf_spec] at hn; exact .iteT hc (ih (by omega) h)
+      | iteF hc h => simp only [Code.ite.sizeOf_spec] at hn; exact .iteF hc (ih (by omega) h)
+      | stop h hc => simp only [Code.loop.sizeOf_spec] at hn; exact .stop (ih (by omega) h) hc
+      | next h hc hb hl _ _ il =>
+        have hn' := hn
+        simp only [Code.loop.sizeOf_spec] at hn'
+        exact .next (ih (by omega) h) hc (ih (by omega) hb) (il hn)
+      | @seq a b s u t ha hb =>
+        simp only [Code.seq.sizeOf_spec] at hn
+        unfold near
+        split
+        · rename_i i j l c heq
+          cases heq
+          simp only [Code.seq.sizeOf_spec] at hn
+          cases ha with | ins hi =>
+          split
+          · rename_i e
+            cases hb with | seq hj hb =>
+            cases hj with | ins hj =>
+            cases hb with | seq hl hc =>
+            cases hl
+            obtain ⟨h1, h2⟩ := joint_runs e hj
+            refine .seq (.seq (.ins ?_) (.ins ?_)) (.seq (.ins h1) (h2 ▸ ih (by omega) hc))
+            all_goals (unfold joint at e; split at e <;> first | trivial | cases e)
+          · exact .seq (.ins hi) (ih (by simp only [Code.seq.sizeOf_spec]; omega) hb)
+        · rename_i heq
+          cases heq
+          exact .seq (ih (by omega) ha) (ih (by omega) hb)
+        all_goals simp_all
+  exact go _ (Nat.lt_succ_self _) h
 
 end X86Lower

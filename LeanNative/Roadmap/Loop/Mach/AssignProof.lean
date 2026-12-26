@@ -55,6 +55,9 @@ theorem Agree.rhs {r : Rhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈
   | load w b o =>
     simp only [Rhs.uses, List.mem_cons] at hs
     simp only [Rhs.eval, Rhs.map, h.off fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
+  | count k a => simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses]))]
+  | tally k op x y =>
+    simp only [Rhs.eval, Rhs.map, h.v x (hs _ (by simp [Rhs.uses])), h.v y (hs _ (by simp [Rhs.uses]))]
   | lane k i a => simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses]))]
 
 theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈ L) :
@@ -71,7 +74,10 @@ theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q �
   | blend c a b =>
     simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses])),
       h.v c (hs _ (by simp [VRhs.uses]))]
-  | sel k op x y a b =>
+  | pack k op x y a =>
+    simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v x (hs _ (by simp [VRhs.uses])),
+      h.v y (hs _ (by simp [VRhs.uses]))]
+  | sel k op x y a b | gate k op x y o a b =>
     simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses])),
       h.v x (hs _ (by simp [VRhs.uses])), h.v y (hs _ (by simp [VRhs.uses]))]
 

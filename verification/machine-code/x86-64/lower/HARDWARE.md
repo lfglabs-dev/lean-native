@@ -3,7 +3,7 @@
 The theorem is about the CPU model. This test compares the model with a processor, for every instruction that the compiler can emit.
 
 ## Which instructions
-`X86Lower/Forms.lean` has a finite list, `forms`, of 275 forms. A form fixes the operation, the width, the condition and the kind of
+`X86Lower/Forms.lean` has a finite list, `forms`, of 342 forms. A form fixes the operation, the width, the condition and the kind of
 operands; registers, constants and displacements vary within `Form.ok`. Proved in `X86Lower/FormsProof.lean`:
 ```lean
 theorem compile_forms {k : K} {bytes : List Byte} (h : compile k = some bytes) :

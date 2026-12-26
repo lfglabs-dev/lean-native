@@ -60,6 +60,7 @@ theorem rhs_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : Rhs 
     rintro u hu ⟨-, h⟩
     refine (pop_goes hd (by simp) (by simp) (opR_reg hr)).imp fun t ht => ?_
     rw [ht, h, hs.ov hr]; rfl
+  | count | tally => cases hr
   | lane k i a =>
     simp only [okR, Bool.and_eq_true, decide_eq_true_eq] at hr
     refine (lane_goes hd (by simp) hr.1.1 hr.1.2).imp fun t ht => ?_

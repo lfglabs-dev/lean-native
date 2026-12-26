@@ -34,6 +34,13 @@ structure Cond (R : Type) where
   b : Opd R
   deriving Repr, DecidableEq
 
+/-- A test of two lanes: a comparison, or whether they have a one in the same place. -/
+inductive Test where
+  | cmp (op : CmpOp) | overlap | disjoint
+  deriving Repr, DecidableEq
+
+instance : Coe CmpOp Test := ⟨.cmp⟩
+
 /-- What a word register is set to. -/
 inductive Rhs (R : Type) where
   | opd (a : Opd R)
@@ -48,6 +55,10 @@ inductive Rhs (R : Type) where
   | load (w : IntWidth) (b : R) (o : Off R)
   /-- Lane `i` of the vector `a`, for lanes of `k` bits. -/
   | lane (k i : Nat) (a : R)
+  /-- The number of the lanes of `a` that are not 0. -/
+  | count (k : Nat) (a : R)
+  /-- The number of the lanes where the test `x op y` holds. -/
+  | tally (k : Nat) (op : Test) (x y : R)
   deriving Repr, DecidableEq
 
 /-- What a vector register is set to. Lanes have `k` bits. -/
@@ -61,12 +72,16 @@ inductive VRhs (R : Type) where
   | cmp (k : Nat) (op : CmpOp) (a b : R)
   /-- The bits of `a` where `c` has ones, else those of `b`. -/
   | blend (c a b : R)
-  /-- The same with the comparison `x op y` of the lanes in place of `c`. -/
-  | sel (k : Nat) (op : CmpOp) (x y a b : R)
+  /-- The same with the test `x op y` of the lanes in place of `c`. -/
+  | sel (k : Nat) (op : Test) (x y a b : R)
+  /-- `a bop b` in each lane where the test `x op y` holds, else the lane of `a`. -/
+  | gate (k : Nat) (op : Test) (x y : R) (bop : VBin) (a b : R)
   /-- `W / 8` bytes of `a` followed by `b`, from byte `n` on. -/
   | ext (n : Nat) (a b : R)
   /-- The lanes of `a` where the lane of `c` is not 0, in order, then zeros. -/
   | compress (k : Nat) (c a : R)
+  /-- The same with the test `x op y` of the lanes in place of `c`. -/
+  | pack (k : Nat) (op : Test) (x y a : R)
   /-- The `W / 8` bytes at `b + o`. -/
   | load (b : R) (o : Off R)
   deriving Repr, DecidableEq
@@ -201,6 +216,11 @@ def Off.eval (s : MSt W R) : Off R → BitVec 64
   | .opd a => a.eval s
   | .idx i k d => (s.x i <<< k) + d
 
+def Test.eval {n : Nat} : Test → BitVec n → BitVec n → Bool
+  | .cmp op, a, b => op.eval a b
+  | .overlap, a, b => a &&& b != 0
+  | .disjoint, a, b => a &&& b == 0
+
 def Cond.eval (s : MSt W R) (c : Cond R) : Bool := c.op.eval (c.a.eval s) (c.b.eval s)
 
 def extend (signed : Bool) (n : Nat) (a : BitVec 64) : BitVec 64 :=
@@ -215,6 +235,10 @@ def Rhs.eval (s : MSt W R) : Rhs R → BitVec 64
   | .pop a => BitVec.ofNat 64 (ones (a.eval s))
   | .load w b o => BitVec.ofNat 64 (rdN s.m (s.x b + o.eval s) w.byteSize)
   | .lane k i a => (laneAt k (s.v a) i).setWidth 64
+  | .count k a => BitVec.ofNat 64 ((List.range (W / k)).countP fun i => laneAt k (s.v a) i != 0)
+  | .tally k op x y =>
+    let c : BitVec W := vec k fun i => mask k (op.eval (laneAt k (s.v x) i) (laneAt k (s.v y) i))
+    BitVec.ofNat 64 ((List.range (W / k)).countP fun i => laneAt k c i != 0)
 
 def VRhs.eval (s : MSt W R) : VRhs R → BitVec W
   | .mov a => s.v a
@@ -226,8 +250,13 @@ def VRhs.eval (s : MSt W R) : VRhs R → BitVec W
   | .sel k op x y a b =>
     let c : BitVec W := vec k fun i => mask k (op.eval (laneAt k (s.v x) i) (laneAt k (s.v y) i))
     (s.v a &&& c) ||| (s.v b &&& ~~~c)
+  | .gate k op x y bop a b => vec k fun i =>
+    if op.eval (laneAt k (s.v x) i) (laneAt k (s.v y) i) then bop.eval (laneAt k (s.v a) i) (laneAt k (s.v b) i) else laneAt k (s.v a) i
   | .ext n a b => ((s.v b ++ s.v a) >>> (8 * n)).setWidth W
   | .compress k c a => vec k fun i => (kept k (s.v c) (s.v a)).getD i 0
+  | .pack k op x y a =>
+    let c : BitVec W := vec k fun i => mask k (op.eval (laneAt k (s.v x) i) (laneAt k (s.v y) i))
+    vec k fun i => (kept k c (s.v a)).getD i 0
   | .load b o => BitVec.ofNat W (rdN s.m (s.x b + o.eval s) (W / 8))
 
 /-- Memory is only touched where it is allowed: `rd` for loads, `wr` for both. -/

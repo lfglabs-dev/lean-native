@@ -153,15 +153,28 @@ def vset (L : Length) (d : Nat) : VRhs Nat → Items
       enc (needDQ L) (vfillI L k (V d))]
   | .blend c a b => [vi L (vbinI L .pand 64 T (V a) (V c)), vi L (vbinI L .pandn 64 (V d) (V c) (V b)),
       vi L (vbinI L .por 64 (V d) T (V d))]
-  | .sel k op x y a b => [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vblendI L k (V d) (V b) (V a))]
+  | .sel k op x y a b =>
+    -- `if x < y then y else x` and `if x < y then x else y` are one instruction.
+    if op = .cmp .ult ∧ a = y ∧ b = x then [vi L (vbinI L (.pmax .unsigned) k (V d) (V x) (V y))]
+    else if op = .cmp .ult ∧ a = x ∧ b = y then [vi L (vbinI L (.pmin .unsigned) k (V d) (V x) (V y))]
+    else [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vblendI L k (V d) (V b) (V a))]
+  | .gate k op x y o a b =>
+    let o := (packed o).getD .pand
+    vi L (vcmpI L (pred op) k (V x) (V y)) :: if d = a then [enc (needB L o k) (vbinmI L o k (V d) (V a) (V b))]
+      else [enc (needB L o k) (vbinI L o k T (V a) (V b)), vi L (vblendI L k (V d) (V a) T)]
   | .ext n a b => [vi L (valignI L (V d) (V a) (V b) (n / 4))]
   | .compress k c a => [vi L (vcmpI L .overlap k (V c) (V c)), vi L (vcompressI L k (V d) (V a))]
+  | .pack k op x y a => [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vcompressI L k (V d) (V a))]
   | .load b o => (address b o).1 ++ [vi L (vloadI L (V d) (address b o).2)]
 
 /-- Lane `i` of `a`. -/
 def lane (L : Length) (k i : Nat) (g : Gpr) (a : Nat) : Items :=
   if i = 0 then [vi .v512 (vlowI k g (V a))]
   else [vi L (valignI L T (V a) (V a) (i * k / 8 / 4)), vi .v512 (vlowI k g T)]
+
+/-- The number of the lanes where `p` holds of `a` and `b`. No vector has more than 16 lanes of 32 or 64 bits. -/
+def holding (L : Length) (k : Nat) (p : IntPredicate) (g : Gpr) (a b : Nat) : Items :=
+  [vi L (vcmpI L p k (V a) (V b)), enc [.avx512f] (kmovI .rcx), enc [.popcnt] (popcnt g .rcx)]
 
 /-- Bits of a vector; `none` for a program without vectors. -/
 def width : Option Length → Nat
@@ -179,6 +192,8 @@ def ins (L : Option Length) : Mach.Instr Nat → Items
     | .pop a => (reg .rcx a).1 ++ [enc [.popcnt] (popcnt (R d) (reg .rcx a).2)]
     | .load w b o => (address b o).1 ++ [plain (loadIns w (R d) (address b o).2)]
     | .lane k i a => match L with | some L => lane L k i (R d) a | none => []
+    | .count k a => match L with | some L => holding L k .overlap (R d) a a | none => []
+    | .tally k op x y => match L with | some L => holding L k (pred op) (R d) x y | none => []
   | .store w b o a =>
     (reg .rax a).1 ++ ((address b o).1 ++ [plain (storeReg (szOf w) (address b o).2 (reg .rax a).2)])
   | .vset d r => match L with | some L => vset L d r | none => []
@@ -196,10 +211,17 @@ def back (c : Insn.Cond) (n : Nat) : Item :=
 def backOk (c : Insn.Cond) (n : Nat) : Bool :=
   (backN c n 2).bytes.length == 2 || (backN c n 6).bytes.length == 6
 
+/-- A count and a compression with the same comparison need it once. -/
+def both : Option Length → Code Nat → Code Nat → Option Items
+  | some L, .ins (.set d (.tally k op x y)), .ins (.vset n (.pack l p a b c)) =>
+    if l = k ∧ p = op ∧ a = x ∧ b = y then some [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vcompressI L k (V n) (V c)),
+      enc [.avx512f] (kmovI .rcx), enc [.popcnt] (popcnt (R d) .rcx)] else none
+  | _, _, _ => none
+
 def emit (L : Option Length) : Code Nat → Items
   | .skip => []
   | .ins i => ins L i
-  | .seq a b => emit L a ++ emit L b
+  | .seq a b => (both L a b).getD (emit L a ++ emit L b)
   | .ite c a b =>
     let a := emit L a
     let b := emit L b
@@ -238,6 +260,8 @@ def okR (L : Option Length) : Rhs Nat → Bool
   | .pop a => okO a
   | .load w b o => okW w && decide (b < 12) && okF o
   | .lane k i a => match L with | some L => okK k && okV a && decide ((i + 1) * k ≤ L.bits) | none => false
+  | .count k a => match L with | some _ => okK k && okV a | none => false
+  | .tally k _ x y => match L with | some _ => okK k && okV x && okV y | none => false
 
 def okVR (L : Length) : VRhs Nat → Bool
   | .mov a => okV a
@@ -247,8 +271,10 @@ def okVR (L : Length) : VRhs Nat → Bool
   | .cmp k _ a b => okK k && okV a && okV b
   | .blend c a b => okV c && okV a && okV b
   | .sel k _ x y a b => okK k && okV x && okV y && okV a && okV b
+  | .gate k _ x y o a b => okK k && (packed o).isSome && okV x && okV y && okV a && okV b
   | .ext n a b => decide (n % 4 = 0) && decide (n < L.bits / 8) && okV a && okV b
   | .compress k c a => okK k && okV c && okV a
+  | .pack k _ x y a => okK k && okV x && okV y && okV a
   | .load b o => decide (b < 12) && okF o
 
 /-- `D` are the word registers that may be written. -/

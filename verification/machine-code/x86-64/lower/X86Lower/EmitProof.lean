@@ -82,10 +82,13 @@ theorem emit_again {c : Code Nat} (hA : L.isSome = true → Avx512 C.h) (h : Run
   induction h with
   | skip => exact fun _ => ⟨fun s hs => .nil ⟨hs, .refl s⟩, trivial⟩
   | ins h => exact fun hf => ⟨fun s hs => ins_do hA hf hs h, trivial⟩
-  | seq _ _ ia ib =>
+  | seq ha hb ia ib =>
     refine fun hf => ⟨fun s hs => ?_, trivial⟩
     simp only [fit, Bool.and_eq_true] at hf
-    exact Do.append ((ia hf.1).1 s hs) fun u hu => ((ib hf.2).1 u hu.1).mono fun v hv => ⟨hv.1, hu.2.trans hv.2⟩
+    rw [emit]
+    cases e : both L _ _ with
+    | some is => exact both_ins e hA hf.1 hf.2 hs ha hb
+    | none => exact Do.append ((ia hf.1).1 s hs) fun u hu => ((ib hf.2).1 u hu.1).mono fun v hv => ⟨hv.1, hu.2.trans hv.2⟩
   | @iteT c a b t t' hc _ ia =>
     refine fun hf => ⟨fun s hs => ?_, trivial⟩
     simp only [fit, Bool.and_eq_true] at hf
