@@ -54,26 +54,7 @@ open LeanNative.Transform
 open LeanNative.Backend.LLVMLower
 open LeanNative.Dataflow
 
-/-- Locate the active Lean toolchain sysroot reliably across hosted and managed-VM environments. -/
-def resolveLeanSysroot : IO System.FilePath := do
-  if let some envRoot ← IO.getEnv "LEAN_SYSROOT" then
-    if !envRoot.isEmpty then
-      return System.FilePath.mk envRoot
-  try
-    let out ← IO.Process.output { cmd := "lean", args := #["--print-prefix"] }
-    if out.exitCode == 0 && !out.stdout.trimAscii.isEmpty then
-      return System.FilePath.mk out.stdout.trimAscii.toString
-  catch _ => pure ()
-  try
-    Lean.findSysroot
-  catch _ =>
-    let home := (← IO.getEnv "HOME").getD ""
-    let elan := (← IO.getEnv "ELAN_HOME").getD s!"{home}/.elan"
-    let tc := (Lean.toolchain.replace "/" "--").replace ":" "---"
-    for base in [elan, "/var/lib/sandboxed-node/.elan", "/var/lib/orb-node/work/caches/elan"] do
-      let p := System.FilePath.mk base / "toolchains" / tc
-      if !tc.isEmpty && (← (p / "bin" / "lean").pathExists) then return p
-    throw <| IO.userError s!"could not locate the Lean sysroot for {Lean.toolchain}"
+export LeanNative.IR (resolveLeanSysroot present)
 
 /-- Resolved runtime shim artifact for `lean_native_rt` / `lean_native_par_rt`:
     pre-compiled LLVM bitcode (`.bc` for ThinLTO), pre-compiled object (`.o` for `--lto=off`),
@@ -744,7 +725,7 @@ private def autoPrebuiltOleanEnabled : IO Bool := do
 private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : BackendMode)
     (strict : Bool) (mutate : LNIR0.Module → LNIR0.Module) (validationStarted : IO.Ref Bool)
     (enableDataflow : Bool := false) :
-    IO (LNIR0.Module × List (String × String) × List Lean.Name × String × List (String × Lean.Expr)) := do
+    IO (LNIR0.Module × List (String × String) × List Lean.Name × String × List (String × Lean.Expr) × Bool) := do
   let emitStockC := mode != .lnir
   withImportedOlean modName fun pkgPfx pkg? directImports => do
     let env ← Lean.getEnv
@@ -753,7 +734,8 @@ private def ingestFromOleanRaw (label : String) (modName : Lean.Name) (mode : Ba
     validationStarted.set true
     let (rawMod, initFallbacks) ← ingestValidatedForMode label mode strict mutate pkgPfx
     let cands ← if enableDataflow then stockCandidates pkgPfx else pure []
-    return (rawMod, initFallbacks, (directImports.map (·.module)).toList, fixedC, cands)
+    return (rawMod, initFallbacks, (directImports.map (·.module)).toList, fixedC, cands,
+      ← onlyInitAndStd env.header.moduleNames)
 
 /-- Resolve the `.olean` candidate and effective source path for `filePath` / `--from-olean <Mod>`:
     `(candidate module, effective source path, source exists)`. -/
@@ -810,13 +792,13 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
-      let (rawMod, initFallbacks, directImportMods, cOut, cands) ←
+      let (rawMod, initFallbacks, directImportMods, cOut, cands, staticRuntime) ←
         ingestFromOleanRaw label targetMod mode strict mutate validationStarted enableDataflow
       if mode == .lnir && directImportMods.any (· != `Init) then
         throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
       let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch ltoMode
         enableDataflow cands
-      return (closedMod, recp, cOut))
+      return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main do
         if mode == .lnir then
@@ -831,7 +813,8 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         inspect rawMod initFallbacks cOut
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
           enableDataflow cands
-        return (closedMod, recp, cOut)
+        let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
+        return (closedMod, { recp with staticRuntime }, cOut)
 
 /-- The `ingest-check` CLI gate: ingest `filePath` (or `--from-olean <modName>`, choosing the input
     through `withIngestInput` exactly as `classifyAndEmitSource` does) and run
@@ -937,6 +920,31 @@ def machineSymbols (clang obj : String) (fatLto : Bool) (isDarwin : Bool) : IO (
   if !syms.any (fun (ty, _) => ty != "U" && ty != "u" && ty != "w" && ty != "v") then
     throw <| IO.userError s!"[lean-native] nm verification failed: no defined symbol in {obj}"
   return syms
+
+/-- Link `args` (options, objects and `-o`) with the Lean runtime. `leanc` links it from the static
+    libraries, as Lake does for stock programs. `static` is false for a program whose import closure has
+    a toolchain module outside `Init` and `Std`, or one of unknown origin: it keeps the shared library, where compiled code of
+    `Lean` is found by symbol name (the static link drops it). So do macOS and a toolchain without the
+    bundled `clang` or static libraries. -/
+def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin : String) (arch : TargetArch) (static : Bool)
+    (args : Array String) : IO Unit := do
+  let libDir := sysroot / "lib" / "lean"
+  let bundled := clangBin == (sysroot / "bin" / "clang").toString
+  let leanc? ← if static && !arch.isDarwin && bundled then staticLeanc? sysroot else pure none
+  -- `libleanshared` does not hold `Lake`.
+  let lake := if !arch.isDarwin && (← present (libDir / "libLake_shared.so")) then
+    #["-Wl,--as-needed", "-lLake_shared", "-Wl,--no-as-needed"] else #[]
+  let sharedArgs := args ++ #[s!"-L{libDir}", s!"-Wl,-rpath,{libDir}"] ++ lake ++
+    #["-lleanshared", "-lm", "-lpthread", "-ldl"]
+  let spawn ← match leanc? with
+    | some leanc => cleanLinkArgs leanc.toString args
+    | none =>
+      if bundled && !arch.isDarwin then cleanLinkArgs clangBin sharedArgs
+      -- A `clang` from outside the toolchain may need the caller's environment.
+      else pure { cmd := clangBin, args := sharedArgs }
+  let out ← IO.Process.output spawn
+  if out.exitCode != 0 then
+    throw <| IO.userError s!"[lean-native] command failed ({spawn.cmd} {spawn.args.toList}): {out.stderr}"
 
 /-- Zero-EmitC `--backend=lnir` process entry (`driver_main.c`). Initializes the Lean runtime
     directly (`lean_initialize_runtime_module` + `initialize_Init(1)` — no `initialize_Main` from a
@@ -1073,6 +1081,9 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
+  -- `--opt` also reaches the link: any other option could change what is linked.
+  unless ["-O0", "-O1", "-O2", "-O3", "-Os", "-Oz"].contains optFlag do
+    throw <| IO.userError s!"[lean-native] invalid --opt value '{optFlag}' (expected -O0, -O1, -O2, -O3, -Os or -Oz)"
   let sysroot ← resolveLeanSysroot
   let clangBin ← resolveClangBin sysroot
   let includeDir := (sysroot / "include").toString
@@ -1083,7 +1094,6 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     if clangBin == (sysroot / "bin" / "clang").toString && (← clangBuiltinInc.pathExists) then
       #["-isystem", clangBuiltinInc.toString]
     else #[]
-  let libLeanDir := (sysroot / "lib" / "lean").toString
   -- With `--lto=thin` and `fatLto`, `stock.o` is optimized together with `lnir.o`, so small functions are inlined
   -- between stock C and native code. Otherwise only `lnir.o` is bitcode.
   let fatLto ← if ltoMode == "thin" then canFatLto arch else pure false
@@ -1221,10 +1231,9 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       if ← System.FilePath.pathExists outBin then IO.FS.removeFile outBin
 
     seeLinkInputs linkInputs
-    let linkArgs : Array String :=
-      #[optFlag] ++ ltoFlags ++ (if fatLto then #["-Wl,--fat-lto-objects"] else #[]) ++ linkFlags ++ linkInputs ++
-      #[s!"-L{libLeanDir}", s!"-Wl,-rpath,{libLeanDir}", "-lleanshared", "-lm", "-lpthread", "-ldl", "-o", linked]
-    let _ ← runCheckedCmd clangBin linkArgs
+    let fatFlags := if fatLto then #["-Wl,--fat-lto-objects"] else #[]
+    linkWithLeanRuntime sysroot clangBin arch receipt.staticRuntime
+      (#[optFlag] ++ ltoFlags ++ fatFlags ++ linkFlags ++ linkInputs ++ #["-o", linked])
     if let some image := image? then
       -- the check reads machine code: without the bitcode of a fat object
       let plainObj := if fatLto then (workDir / "stock.plain.o").toString else stockObj
