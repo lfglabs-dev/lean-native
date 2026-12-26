@@ -15,13 +15,15 @@ open LeanNative.IR LeanNative.IR.LNIR0
 inductive SiteKind where
   | call | cases | copy | record | join | box | unbox | objField | scalarField | tuple
   | retain | release | word | declaration
+  /-- For what clang did (`Driver.ClangRemarks`): a loop, and scalar operations side by side. -/
+  | loop | group
   deriving Repr, DecidableEq, Inhabited
 
 def SiteKind.code : SiteKind → String
   | .call => "call" | .cases => "cases" | .copy => "copy" | .record => "record" | .join => "join"
   | .box => "box" | .unbox => "unbox" | .objField => "obj-field" | .scalarField => "scalar-field"
   | .tuple => "tuple" | .retain => "retain" | .release => "release" | .word => "word"
-  | .declaration => "declaration"
+  | .declaration => "declaration" | .loop => "loop" | .group => "group"
 
 /-- One site: the variable or join point it binds, and why nothing was done there. `none` is an applied rewrite. -/
 structure Decision (ρ : Type) where
