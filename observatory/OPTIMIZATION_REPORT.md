@@ -9,7 +9,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | 1. Extracted examples | 14 |
 | 2. Distinct rules | 67 |
 | 3. Generalized theorem families | 13 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 2524 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 2527 |
 | 5. Integrated certified transformations | 12 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
@@ -45,7 +45,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 ## 4. Considered, Applied and Refused Sites
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `91702f9c4860`, ordinary suite `91702f9c4860`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `f71737c14e53`, ordinary suite `f71737c14e53`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
 
 **These are counts of code sites, not speed.** Refused: the shape was there and a condition stopped the rewrite. Not eligible: the shape was not there. A pass that runs twice has two stages and counts a site in both.
 
@@ -106,6 +106,19 @@ Programs: all (ordinary open / ordinary held out / native-benchmarks / real modu
 | 9 | `nat-countdown-spec` | `no-nat-test` | not eligible | 225 | 10.1 % | 43 (16 / 8 / 13 / 6) | 60.3 % |
 
 Reasons on the closed lists that no site had: `inline-cases`: `already-inlined-on-path`, `argument-count`, `arm-names-clash`, `arm-shape`, `no-matching-arm`, `return-type`; `copy-forward`: `malformed-copy`, `source-rebound-later`, `source-type-unknown`, `target-rebound-later`, `type-differs`; `fold-scalar-init`: `default-not-zero`, `name-reused`, `setter-for-another-object`, `setter-of-another-type`, `setter-out-of-order`, `setter-redefined`, `target-rebound`, `value-type-unknown`, `writes-stop-early`; `scalar-join-args`: `arms-differ`, `body-not-linear`, `body-reads-arm-local`, `duplicate-binders`, `field-size-order`, `object-used-otherwise`, `parameter-already-in-scope`, `parameter-not-owned-object`, `parameter-read-by-entry`; `unbox-scalar-tuple`: `field-released-first`, `forgotten-at-join`, `forgotten-at-rebinding`, `forgotten-at-release`, `forgotten-at-reuse`, `malformed`, `name-rebound`, `no-release`, `no-such-field`, `read-before-release`, `release-count`, `shared-test`, `too-wide`, `type-differs`, `used-after-release`; `perceus-reuse`: `name-rebound`, `release-count`, `release-smaller`, `shared-test`, `slot-is-field`, `slot-not-object`; `nat-countdown-spec`: `runtime-function-redefined`, `signature`, `step-not-scalar`.
+
+Missed optimizations: every pass once more on the finished module.
+
+| Pass | Declarations it still changes | Programs |
+| :--- | ---: | ---: |
+| `copy-forward` | 0 | 0 of 44 |
+| `fold-scalar-init` | 0 | 0 of 44 |
+| `inline-cases` | 24 | 3 of 44 |
+| `nat-countdown-spec` | 0 | 0 of 44 |
+| `perceus-reuse` | 0 | 0 of 44 |
+| `scalar-join-args` | 0 | 0 of 44 |
+| `unbox-scalar-tuple` | 0 | 0 of 44 |
+| `word-peephole` | 0 | 0 of 44 |
 
 ### Functions left to stock Lean
 
