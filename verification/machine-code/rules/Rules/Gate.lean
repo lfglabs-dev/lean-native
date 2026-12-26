@@ -12,6 +12,8 @@ the definition of `f` (`Term.lean`), `f = Entry.total g i` (`Total.lean`), `f = 
 or of several types, `f xs = Entry.emit c g xs` as numbers for all `xs` (`Entry.Sends`, `Wide.lean`). Any chain of `filter` and `map` over the whole array has the
 first or last form, and a `foldl` or a `for` loop after it that only adds has the second, one that
 only keeps a minimum, a maximum, or the `xor`, `and` or `or` of words the third. Names are not looked at. How the proof is found does not matter: the search may fail, but it cannot make the kernel accept anything.
+`statement` makes what the kernel checks from the terms, and the caller gets these terms and no plan: it makes the bytes from them. So `statement`
+and `quote`, which writes a term as an expression, must be right, and the search need not be.
 
 The definitions of the program are read from the file as data and given to the kernel again, on top of the toolchain's modules and
 `Rules.Join`. Nothing of the program is run here, and no theorem of the program is believed. The initializers that run are those of the
@@ -22,10 +24,10 @@ namespace Entry.Gate
 
 open Lean Meta
 
-/-- The function of the program and its proof; `P` is the type of the plans of a CPU. `word?`: the bits of the result, if that is a word. -/
-structure Accepted (P : Type) where
-  plan : P
-  word? : Option Nat
+/-- What an accepted function computes, the statement that the kernel has checked, which `statement` makes from `spec`, and the axioms of
+its proof. -/
+structure Accepted where
+  spec : Spec
   statement : String
   axioms : List Name
 
@@ -745,23 +747,44 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (op : Op
     let (g, i, p) ← try summing n m type sum own op xs e' catch x => if mine || !e.getAppFn.isConst then throw x else throwError why
     return (g, i, ← mkExpectedTypeHint p (← goal e xs g i))
 
-/-- A proof of `f = emit c g` or `f = total g i`, and the plan. -/
-def equation {P : Type} (makers : Makers P) (own : Name → Bool) (f : Name) : MetaM (Expr × Expr × Accepted P) := do
+/-- The type of the elements of the argument of `f`, and the type of its result. -/
+def types (f : Name) : MetaM (Name × Expr) := do
   -- the environment does not know which of the program's names are abbreviations
   let .forallE _ array result _ ← whnfD (← inferType (mkConst f)) | throwError "not a function"
   let (``Array, #[elem]) := (← whnfD array).getAppFnArgs | throwError "not a function on an array of words"
   let .const type _ ← whnfD elem | throwError "not a function on an array of words"
+  return (type, ← whnfD result)
+
+/-- **What the kernel is asked about `f`**: that `f` computes `s`. It is made from `f` and `s` alone, so what is accepted is a statement about the
+terms that the caller gets. `same`: the elements of the result are the terms' own words, `f = emit c g`; if not, `f xs` has the same numbers
+(`Sends`), and the entry for `UInt32` serves it (`sends_correct`). -/
+def statement (f : Name) (s : Spec) (same : Bool) : MetaM (Expr × String) := do
+  let (type, result) ← types f
+  let word (n m : Nat) : MetaM Expr := do
+    let .const sum _ := result | throwError "the result is not a word"
+    unless widthOf type == some n && widthOf sum == some m do throwError "words of another size"
+    return result
+  match s with
+  | .emit c g =>
+    if same then return (← mkEq (mkConst f) (← mkAppOptM ``emit #[mkConst type, none, none, quote c, quote g]), s!"{f} = Entry.emit ({repr c}) ({repr g})")
+    let all ← withLocalDeclD `xs (mkApp (mkConst ``Array [0]) (mkConst type)) fun xs => do
+      mkForallFVars #[xs] (← mkAppM ``Sends #[xs, mkApp (mkConst f) xs, quote c, quote g])
+    return (all, s!"∀ xs, Entry.Sends xs ({f} xs) ({repr c}) ({repr g})")
+  | .total n (m := m) g i =>
+    let side ← mkAppOptM ``total #[mkConst type, ← word n m, none, none, none, none, quote g, mkRawNatLit i]
+    return (← mkEq (mkConst f) side, s!"{f} = Entry.total ({repr g}) {i}")
+  | .joined n op (m := m) g i =>
+    let side ← mkAppOptM ``joined #[mkConst type, ← word n m, none, none, none, none, quoteJoin op, quote g, mkRawNatLit i]
+    return (← mkEq (mkConst f) side, s!"{f} = Entry.joined {repr op} ({repr g}) {i}")
+
+/-- What `f` computes, and a proof of `statement` with the same arguments. -/
+def equation (own : Name → Bool) (f : Name) : MetaM (Spec × Bool × Expr) := do
+  let (type, result) ← types f
   let some n := widthOf type | throwError "not a function on an array of words"
-  let result ← whnfD result
   unless n ≤ 32 do throwError "elements that are not in the array itself"
   withLocalDeclD `xs (mkApp (mkConst ``Array [0]) (mkConst type)) fun xs => do
     let fxs := mkApp (mkConst f) xs
-    let named (type p : Expr) (text : String) (word? : Option Nat) (plan : Option P) : MetaM (Expr × Expr × Accepted P) := do
-      let some plan := plan | throwError "no code for several words at a time"
-      let some again := makers.planOf? (makers.name plan) | throwError "no name for the plan"
-      unless makers.name again == makers.name plan do throwError "no name for the plan"
-      return (type, p, { plan, word?, statement := text, axioms := [] })
-    let equal (side p : Expr) := return (← mkEq (mkConst f) side, ← mkFunExt (← mkLambdaFVars #[xs] p))
+    let equal (p : Expr) := do mkFunExt (← mkLambdaFVars #[xs] p)
     if let .const sum _ := result then
       let some m := widthOf sum | throwError "no sum of words"
       unless n ≤ m do throwError "a sum with fewer bits than the elements"
@@ -770,37 +793,27 @@ def equation {P : Type} (makers : Makers P) (own : Name → Bool) (f : Name) : M
         let read ← [Join.xor, .and, .or, .min, .max].findSomeM? fun op => observing? do pure (some op, ← summing n m type sum own (some op) xs fxs)
         let some a := read | throw x
         pure a
-      if let some op := op then
-        let (type, p) ← equal (← mkAppOptM ``joined #[mkConst type, mkConst sum, none, none, none, none, quoteJoin op, quote g, mkRawNatLit i]) p
-        return ← named type p s!"{f} = Entry.joined {repr op} ({repr g}) {i}" m (makers.joined n op g i)
-      let (type, p) ← equal (← mkAppOptM ``total #[mkConst type, mkConst sum, none, none, none, none, quote g, mkRawNatLit i]) p
-      return ← named type p s!"{f} = Entry.total ({repr g}) {i}" m (makers.total n g i)
+      return (match op with | some op => .joined n op g i | none => .total n g i, true, ← equal p)
     let (``Array, #[to]) := result.getAppFnArgs | throwError "no words and no word"
-    let same ← isType to type
-    -- the entry for the same numbers as `UInt32` (`sends_correct`)
-    let numbers (c : Term 32 .cond) (g : Term 32 .word) (p : Expr) : MetaM (Expr × Expr × Accepted P) := do
-      named (← mkForallFVars #[xs] (← mkAppM ``Sends #[xs, fxs, quote c, quote g])) (← mkLambdaFVars #[xs] p)
-        s!"∀ xs, Entry.Sends xs ({f} xs) ({repr c}) ({repr g})" none (makers.emit c g)
+    let numbers := do
+      let (c, g, p) ← sending own xs fxs
+      return (Spec.emit c g, false, ← mkLambdaFVars #[xs] p)
     if h : n = 32 then
-      if same then
+      if ← isType to type then
         let read ← try Except.ok <$> chain n type own xs fxs catch x => pure (.error x)
         match read with
-        | .ok (c, g, p) =>
-          let (type, p) ← equal (← mkAppOptM ``emit #[mkConst type, none, none, quote c, quote g]) p
-          return ← named type p s!"{f} = Entry.emit ({repr c}) ({repr g})" none (makers.emit (h ▸ c) (h ▸ g))
-        | .error x =>
-          let (c, g, p) ← try sending own xs fxs catch _ => throw x
-          return ← numbers c g p
-    let (c, g, p) ← sending own xs fxs
-    numbers c g p
+        | .ok (c, g, p) => return (.emit (h ▸ c) (h ▸ g), true, ← equal p)
+        | .error x => return ← try numbers catch _ => throw x
+    numbers
 
 /-- Decides about one function. An error is the reason for the receipt. -/
-def accept {P : Type} (makers : Makers P) (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String (Accepted P)) := do
+def accept (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String Accepted) := do
   let start ← getEnv
   try
     addAgain program.find? start f
     let before ← getEnv
-    let (type, proof, a) ← (equation makers (fun n => program.contains n && !start.contains n) f).run'
+    let (spec, same, proof) ← (equation (fun n => program.contains n && !start.contains n) f).run'
+    let (type, text) ← (statement f spec same).run'
     -- the lemmas that the search has made are checked again too
     let made ← getEnv
     setEnv before
@@ -810,13 +823,13 @@ def accept {P : Type} (makers : Makers P) (program : NameMap ConstantInfo) (f : 
     addAgain.add (.thmDecl { name, levelParams := [], type, value := proof })
     let axioms ← collectAxioms name
     unless axioms.all (allowed.contains ·) do return .error s!"the proof uses {axioms.toList}"
-    return .ok { a with axioms := axioms.toList }
+    return .ok { spec, statement := text, axioms := axioms.toList }
   catch e => return .error (← e.toMessageData.toString)
   finally setEnv start
 
 /-- Decides about functions of the module in the file `main`. `sysroot` is the toolchain, `terms` the folder with
 the compiled `Rules.Term`, `Rules.Total`, `Rules.Wide` and `Rules.Join`. -/
-unsafe def acceptAll {P : Type} (makers : Makers P) (sysroot terms main : System.FilePath) (fs : List Name) : IO (List (Except String (Accepted P))) := do
+unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : IO (List (Except String Accepted)) := do
   searchPathRef.set [sysroot / "lib" / "lean"]
   let (module, _) ← readModuleData main
   let program : NameMap ConstantInfo := module.constants.foldl (fun m c => m.insert c.name c) {}
@@ -828,7 +841,7 @@ unsafe def acceptAll {P : Type} (makers : Makers P) (sysroot terms main : System
   enableInitializersExecution
   let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Rules.Join }) {}
   -- the limits of depth and time hold for each function: one that reaches them does not take the others with it
-  let decide (f : Name) := withCurrHeartbeats (tryCatchRuntimeEx (accept makers program f) fun e => return .error (← e.toMessageData.toString))
+  let decide (f : Name) := withCurrHeartbeats (tryCatchRuntimeEx (accept program f) fun e => return .error (← e.toMessageData.toString))
   let (answers, _) ← (fs.mapM decide).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
   return answers
 

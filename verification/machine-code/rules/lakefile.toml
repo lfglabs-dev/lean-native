@@ -15,3 +15,10 @@ path = "../../.."
 [[lean_lib]]
 name = "Rules"
 globs = ["Rules.+"]
+
+# The search on one function of a compiled module, for `test/gate.py`.
+[[lean_exe]]
+name = "gate"
+srcDir = "test"
+root = "Gate"
+supportInterpreter = true
