@@ -36,7 +36,7 @@ structure Program where
   module : LNIR0.Module
   fallbacks : List (String × String)
   stockC : String
-  staticRuntime : Bool
+  staticRuntime : Bool := false
   deriving ToJson, FromJson
 
 /-- What `build-exe` hands to `kernel-install`: names, the digests of the two files, and the program. -/
