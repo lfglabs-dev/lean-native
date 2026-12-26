@@ -1,13 +1,16 @@
 import LeanNative.IR.LNIR0
 
 /-!
-# `arrayWrapper`: a function on `Array UInt32` that calls machine code on two array objects
+# `arrayWrapper`: a function on an array of words that calls machine code on two array objects
 
 The machine code gets the address of the argument, the size of its slots in bytes, the address of a new array with room for as many
 elements, and a word that says what the CPU has. It answers a word: 0 if it did nothing, else the new array holds the result. The
 wrapper has no loop. It allocates, calls, and gives back the new array, or frees it and calls the ordinary code.
 
-`Proofs/Replace/ArrayWrapperProof` says what it returns. It goes through the same lowering as any other declaration of a module.
+`wordWrapper` is for a function that gives a word. There is no second array, and the machine code always runs. The word is in the low
+bits of its answer; what is above them is not specified, so the wrapper cuts it off.
+
+`Proofs/Replace/ArrayWrapperProof` says what they return. They go through the same lowering as any other declaration of a module.
 -/
 
 namespace LeanNative.Replace
@@ -51,5 +54,22 @@ def arrayWrapper (w : ArrayWrapper) : Decl :=
 /-- The types of what the wrapper calls and the runtime does not define. -/
 def ArrayWrapper.sigs (w : ArrayWrapper) : List (String × List LNIRType × LNIRType) :=
   [(w.entry, [.obj, size64, .obj, size64, size64], size64), (w.cpuWord, [], size64), (w.ordinary, [.obj], .obj)]
+
+/-- Variables as in `ArrayWrapper.body`; 8 is the result. -/
+def ArrayWrapper.wordBody (w : ArrayWrapper) (t : ScalarTy) : Code :=
+  .call 1 size64 rtSize [0] <|
+  .letLit 4 size64 (.word .usize 3#64) <|
+  .letOp 5 size64 (.shl .usize) [1, 4] <|
+  .call 6 size64 w.cpuWord [] <|
+  .call 7 size64 w.entry [0, 5, 6] <|
+  .letOp 8 (.scalar t) (.trunc .usize t) [7] <|
+  if w.owned then .rcDec 0 1 (.ret 8) else .ret 8
+
+/-- The wrapper of a function with a word of type `t` as its result. `w.ordinary` is not called. -/
+def wordWrapper (w : ArrayWrapper) (t : ScalarTy) : Decl :=
+  { name := w.name, params := [{ id := 0, ty := .obj, borrow := !w.owned }], retTy := .scalar t, body := w.wordBody t }
+
+def ArrayWrapper.wordSigs (w : ArrayWrapper) : List (String × List LNIRType × LNIRType) :=
+  [(w.entry, [.obj, size64, size64], size64), (w.cpuWord, [], size64)]
 
 end LeanNative.Replace

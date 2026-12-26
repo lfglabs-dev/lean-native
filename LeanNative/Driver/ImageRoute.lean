@@ -10,8 +10,8 @@ with the code, `check` looks at the linked program. Without that program the bui
 The helper decides which functions get an image: only those for which the kernel accepts an equation. This module picks the
 functions it asks about, and refuses those whose compiled code may do more than the definition says.
 
-The function `f` keeps its symbol, which the declaration `arrayWrapper` takes (`Transform/Replace/ArrayWrapper`); its ordinary code
-gets a new name and runs when the image cannot. -/
+The function `f` keeps its symbol, which the declaration `arrayWrapper` or `wordWrapper` takes (`Transform/Replace/ArrayWrapper`); its
+ordinary code gets a new name and runs when the image cannot. -/
 
 namespace LeanNative.Driver.ImageRoute
 open Lean LeanNative.IR LeanNative.Replace
@@ -47,7 +47,25 @@ structure Request where
   symbol : String
   ordinary : String
   owned : Bool
+  /-- the bits of an element of the array -/
+  elem : Nat
   deriving ToJson
+
+/-- A request, and the compiled type of the result. -/
+structure Asked extends Request where
+  result : LNIRType
+
+/-- The declaration that calls the machine code: the names in it, and the type of its result. -/
+structure Wrapper extends ArrayWrapper where
+  result : LNIRType
+
+def Wrapper.decl (w : Wrapper) : LNIR0.Decl := match w.result with
+  | .scalar t => wordWrapper w.toArrayWrapper t
+  | _ => arrayWrapper w.toArrayWrapper
+
+def Wrapper.sigs (w : Wrapper) : List (String × List LNIRType × LNIRType) := match w.result with
+  | .scalar _ => w.wordSigs
+  | _ => w.toArrayWrapper.sigs
 
 /-- What `offer` says about the object that it wrote. -/
 structure Offer where
@@ -55,7 +73,7 @@ structure Offer where
   plans : List String
   /-- the name of the function that makes the word for the CPU -/
   cpuWord : String
-  /-- the functions that get an image, with the theorem about each: `decl` and `entry` are read here -/
+  /-- the functions that get an image, with the theorem about each: `decl`, `entry` and `bits`, those of a result that is a word, are read here -/
   functions : List Json
   /-- the others, with the reason -/
   refused : List Json
@@ -95,42 +113,54 @@ def renameInC (stockC : String) (symbol ordinary : String) : Except String Strin
 def Offer.reader (o : Offer) : String := s!"__lnir_const_{o.cpuWord}"
 
 /-- The word is made once, at the first call, in the way of `EmitC` for a closed term. `ws` read it as a constant of stock's C. -/
-def onceInC (m : Machine) (o : Offer) (ws : List ArrayWrapper) : String :=
+def onceInC (m : Machine) (o : Offer) (ws : List Wrapper) : String :=
   let w := o.cpuWord
   let (declared, made) := m.wordInC w
   let read := s!"lean_usize_once(&{w}_value, &{w}_once, {w}_init)"
   s!"\n{declared}\nstatic lean_once_cell_t {w}_once = LEAN_ONCE_CELL_INITIALIZER;\n" ++
     s!"static size_t {w}_value;\nstatic size_t {w}_init(void) \{ return {made}; }\n" ++
     BuildExe.constReadWrappers
-      { moduleName := "", decls := ws.map arrayWrapper, constReads := [(o.reader, "size_t", read)] }
+      { moduleName := "", decls := ws.map (·.decl), constReads := [(o.reader, "size_t", read)] }
+
+/-- The bits of a result that is a word. -/
+def wordBits : LNIRType → Option Nat
+  | .scalar t => some t.bits
+  | _ => none
 
 /-- The wrappers of the functions that the helper accepted. -/
-def wrappers (rs : List Request) (o : Offer) : List ArrayWrapper :=
+def wrappers (rs : List Asked) (o : Offer) : List Wrapper :=
   rs.filterMap fun r => do
     let j ← o.functions.find? fun j => (j.getObjValAs? String "decl").toOption == some r.decl
     let entry ← (j.getObjValAs? String "entry").toOption
-    guard (o.plans.contains entry)
-    return { name := r.symbol, entry, cpuWord := o.reader, ordinary := r.ordinary, owned := r.owned }
+    guard (o.plans.contains entry && (j.getObjValAs? Nat "bits").toOption == wordBits r.result)
+    return { name := r.symbol, entry, cpuWord := o.reader, ordinary := r.ordinary, owned := r.owned, result := r.result }
 
 /-- The wrappers as a module of their own. With `--lto=thin` too it becomes an ELF object, which `check` can read. -/
-def wrapperModule (ws : List ArrayWrapper) : LNIR0.Module :=
-  { moduleName := "wrappers", decls := ws.map arrayWrapper, externSigs := (ws.flatMap (·.sigs)).eraseDups }
+def wrapperModule (ws : List Wrapper) : LNIR0.Module :=
+  { moduleName := "wrappers", decls := ws.map (·.decl), externSigs := (ws.flatMap (·.sigs)).eraseDups }
 
 /-- Gives each `w.name` to the wrapper. Calls inside the module become calls of an extern function, so nothing is inlined. -/
-def install (machine : Machine) (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String))
+def install (machine : Machine) (ws : List Wrapper) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String))
     (stockC : String) : Except String (LNIR0.Module × List (String × String) × String) := do
   for s in o.cpuWord :: o.plans ++ ws.map (·.ordinary) do
     if occurs s stockC || m.decls.any (·.name == s) then throw s!"the program has the name {s}"
   let mut c := stockC ++ onceInC machine o ws
   for w in ws do c ← renameInC c w.name w.ordinary
   let new (n : String) : String := ((ws.find? (·.name == n)).map (·.ordinary)).getD n
-  let sigs := ws.filter (fun w => !m.externSigs.any (·.1 == w.name)) |>.map fun w => (w.name, [LNIRType.obj], LNIRType.obj)
+  let sigs := ws.filter (fun w => !m.externSigs.any (·.1 == w.name)) |>.map fun w => (w.name, [LNIRType.obj], w.result)
   return ({ m with decls := m.decls.map fun d => { d with name := new d.name }, externSigs := m.externSigs ++ sigs },
     fallbacks.map fun (n, why) => (new n, why), c)
 
 /-! ## The functions to ask about -/
 
 def wordTypes : List Name := [``UInt8, ``UInt16, ``UInt32, ``UInt64]
+
+/-- The bits of an element of the array that a function takes. -/
+def elemBits? (type : Expr) : MetaM (Option Nat) := do
+  let .forallE _ a _ _ ← Meta.whnf type | return none
+  let (``Array, #[e]) := (← Meta.whnf a).getAppFnArgs | return none
+  let e ← Meta.whnf e
+  return (wordTypes.zip [8, 16, 32, 64]).findSome? fun (t, bits) => if e.isConstOf t then some bits else none
 
 /-- The operations of a type of words that are functions of the runtime without an effect. -/
 def onWord : List String := ["add", "sub", "mul", "div", "mod", "land", "lor", "xor", "shiftLeft", "shiftRight", "complement", "neg", "decEq",
@@ -159,37 +189,43 @@ where
     let parts := line.splitOn what
     parts.dropLast.any fun before => !(before.toList.getLast?.any fun c => c.isAlphanum || c == '_')
 
-def isWords (e : Expr) : MetaM Bool :=
-  Meta.withReducible (Meta.isDefEq e (mkApp (mkConst ``Array [0]) (mkConst ``UInt32)))
-
+/-- Whether a function has the type of a chain, from an array of words to one, or that of a loop that gives a word. -/
 def onWords (type : Expr) : MetaM Bool :=
   Meta.withReducible do
-    match ← Meta.whnf type with
-    | .forallE _ a b _ => return !b.hasLooseBVars && (← isWords a) && (← isWords b)
-    | _ => return false
+    let .forallE _ a b _ ← Meta.whnf type | return false
+    if b.hasLooseBVars then return false
+    let isWord (e : Expr) : MetaM Bool := return wordTypes.any (← Meta.whnf e).isConstOf
+    let areWords (e : Expr) : MetaM Bool := do
+      let (``Array, #[e]) := (← Meta.whnf e).getAppFnArgs | return false
+      isWord e
+    areWords a <&&> (isWord b <||> areWords b)
 
 /-- The request for `n`, or why its ordinary code stays. -/
-def request (env : Environment) (n : Name) (stockC : String) : CoreM (Except String Request) := do
+def request (env : Environment) (n : Name) (stockC : String) : CoreM (Except String Asked) := do
   let symbol := LCNFIngest.mangleDeclName "" n
   let user := (privateToUserName? n).getD n
   if (toString n).toName != n || (getExportNameFor? env n).isSome || (Compiler.getImplementedBy? env n).isSome ||
       user.components.any (·.toString.startsWith "_") then return .error "name"
   let some sig ← Compiler.LCNF.getImpureSignature? n | return .error "no compiled code"
-  let isObj (e : Expr) := (LCNFIngest.classifyImpureType? e).toOption == some .obj
+  let compiled (e : Expr) := (LCNFIngest.classifyImpureType? e).toOption
   let #[p] := sig.params | return .error "arguments"
-  unless isObj p.type && isObj sig.type do return .error "arguments"
+  let some result := compiled sig.type | return .error "arguments"
+  unless compiled p.type == some .obj && [.obj, .scalar .i8, .scalar .i16, .scalar .i32, .scalar .i64].contains result do
+    return .error "arguments"
   if let some c := (← BuildExe.reachedCalls n).find? (!quiet ·) then return .error s!"reaches {c}"
   unless calledInC stockC symbol do return .error "no call"
-  return .ok { decl := toString n, symbol, ordinary := symbol ++ "__ordinary", owned := !p.borrow }
+  let some c := env.find? n | return .error "no definition"
+  let some elem ← (elemBits? c.type).run' | return .error "arguments"
+  return .ok { decl := toString n, symbol, ordinary := symbol ++ "__ordinary", owned := !p.borrow, elem, result }
 
-/-- The functions on `Array UInt32`, in source order: requests, and the others with the reason. -/
-def choose (stockC : String) : CoreM (Except String (List Request × List Json)) := do
+/-- The functions on an array of words, in source order: requests, and the others with the reason. -/
+def choose (stockC : String) : CoreM (Except String (List Asked × List Json)) := do
   let env ← getEnv
   let mut names := #[]
   for (n, _) in (Compiler.LCNF.impureExt.getState env).toList do
     if let some (.defnInfo ci) := env.find? n then
       if n != `main && ci.levelParams.isEmpty && ci.safety == .safe && (← (onWords ci.type).run') then names := names.push n
-  if names.isEmpty then return .error "no function from Array UInt32 to Array UInt32"
+  if names.isEmpty then return .error "no function on an array of words"
   if env.header.isModule then return .error "module"
   unless ← env.header.moduleNames.allM (isToolchainModule ·) do return .error "imports"
   let mut rs := #[]
@@ -223,7 +259,7 @@ def tryPrepare (machine : Machine) (helperPath : String) (result : IO.Ref Outcom
   try
     writeModule (← getEnv) (dir / "Main.olean")
     IO.FS.writeFile (dir / "request.json") (Json.mkObj [("sysroot", (← BuildExe.resolveLeanSysroot).toString),
-      ("main", (dir / "Main.olean").toString), ("functions", toJson rs)]).compress
+      ("main", (dir / "Main.olean").toString), ("functions", toJson (rs.map (·.toRequest)))]).compress
     let out ← run "offer" #[dir.toString]
     if out.exitCode != 0 then return ← refuse s!"{machine.program} offer (exit code {out.exitCode}): {tail (out.stdout ++ out.stderr)}" refused
     let o : Offer ← IO.ofExcept (Json.parse (← IO.FS.readFile (dir / "offer.json")) >>= fromJson?)

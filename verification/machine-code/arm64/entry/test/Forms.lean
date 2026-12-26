@@ -16,7 +16,7 @@ def plans (names : List String) : IO (List Plan) := names.mapM fun n => match pl
 
 def main (args : List String) : IO UInt32 := do
   let mut bad := 0
-  for (p, moves) in [(sumPlan, []), (filterPlan, []), (boxed3Plan, []), (objectPlan, objectMoves)] ++ (← plans args).map (·, objectMoves) do
+  for (p, moves) in [(sumPlan, []), (filterPlan, []), (boxed3Plan, []), (objectPlan, objectMoves)] ++ (← plans args).map fun p => (p, Files.movesOf p) do
     let some b := compileMoved moves p | throw (.userError s!"{p.name} does not compile")
     let some ws := words b.bytes | throw (.userError "no words")
     let is := ws.filterMap Arm64.decode

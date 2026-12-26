@@ -1,7 +1,9 @@
 import Entry.EmitUser
 import Entry.GatherUser
 import Entry.Example
+import Entry.Files
 import Entry.Name
+import Entry.Narrow
 import Entry.Receipt
 import Entry.Sum
 import Entry.User
@@ -20,3 +22,6 @@ open Entry
 #print axioms gather_fits
 #print axioms gathered_mixed
 #print axioms mixed_correct
+#print axioms sends_correct
+#print axioms Files.moves_mix
+#print axioms Files.moves_emit

@@ -10,6 +10,9 @@ then the wrapper computes `f` too. The reference counts are part of the statemen
 `Contracts` is assumed here. Its part about the machine code has the shape of the theorem about the bytes (`multiplesOf3_correct` in
 `verification/machine-code/x86-64/entry`), but the heap here is made of cells and the memory there of bytes; that a cell is
 the array object in memory is not proved. `contracts_met`: there is a program that does what `Contracts` says.
+
+`wordWrapper_ok` and `wordContracts_met` are the same for a function that gives a word. The cells of an array of smaller words are those of
+the `Array UInt32` with the same numbers.
 -/
 
 namespace LeanNative.Replace
@@ -237,5 +240,71 @@ theorem contracts_met (w : ArrayWrapper) (f : Array UInt32 → Array UInt32) (ds
   empty h n Q q := .inr (.inr (.inl ⟨rfl, n, rfl, q _ (unused_free h) trivial⟩))
   cpuWord h Q q := .inr (.inr (.inr (.inl ⟨rfl, rfl, q _ trivial⟩)))
   entry h a rc xs b z n Q ha _ _ _ _ _ q := .inr (.inr (.inr (.inr ⟨rfl, a, rc, xs, b, n, z, rfl, ha, q _ (by decide)⟩)))
+
+/-! ## A word as the result -/
+
+/-- What a call with the array `xs` at `a` leaves if the result is a word. -/
+def Leaves (owned : Bool) (h : Heap) (a : Addr) (rc : Nat) (xs : Array UInt32) (h' : Heap) : Prop :=
+  h'.lookup? a = left owned rc xs ∧ ∀ c, c ≠ a → h'.lookup? c = h.lookup? c
+
+/-- In the program `P`, every call of `fn` with an array gives the low bits of `f`. -/
+def ComputesWord (P : ProgEnv) (fn : String) (owned : Bool) (t : ScalarTy) (f : Array UInt32 → BitVec 64) : Prop :=
+  ∀ env jps h a rc xs x dst rest Q, env.lookup? x = some (.ptr a) → h.lookup? a = some (arrayCell rc xs) → Fits xs →
+    (∀ h', Leaves owned h a rc xs h' → OmniEval P (env.bind dst (.word t (t.clamp (f xs)))) jps h' rest Q) →
+    OmniEval P env jps h (.call dst (.scalar t) fn [x] rest) Q
+
+/-- `Contracts` without a second array and without the ordinary code. -/
+structure WordContracts (P : ProgEnv) (w : ArrayWrapper) (t : ScalarTy) (f : Array UInt32 → BitVec 64) (Cpu : BitVec 64 → Prop) : Prop where
+  outside : ∀ n ∈ [rtSize, w.cpuWord, w.entry], P.decls.find? (·.name == n) = none
+  size : ∀ h a rc xs Q, h.lookup? a = some (arrayCell rc xs) → Q (sizeWord xs.size) h → P.extCall rtSize [.ptr a] h Q
+  cpuWord : ∀ h Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [] h Q
+  /-- The machine code answers any word with the low bits of `f xs`. -/
+  entry : ∀ h a rc xs z Q, h.lookup? a = some (arrayCell rc xs) → Fits xs → Cpu z →
+    (∀ r, t.clamp r = t.clamp (f xs) → Q (.word .usize r) h) → P.extCall w.entry [.ptr a, sizeWord (8 * xs.size), .word .usize z] h Q
+
+/-- **The wrapper computes the word that the machine code computes.** `f` is any function. -/
+theorem wordWrapper_ok {P : ProgEnv} {w : ArrayWrapper} {t : ScalarTy} {f : Array UInt32 → BitVec 64} {Cpu : BitVec 64 → Prop}
+    (here : P.decls.find? (·.name == w.name) = some (wordWrapper w t)) (c : WordContracts P w t f Cpu) :
+    ComputesWord P w.name w.owned t f := by
+  intro env jps h a rc xs x dst rest Q hx ha fits next
+  have ext := fun n hn => c.outside n hn
+  simp only [List.forall_mem_cons] at ext
+  obtain ⟨e1, e2, e3, -⟩ := ext
+  refine .callInternal (argVals := [.ptr a]) (calleeEnv := [(0, .ptr a)])
+    (Qmid := fun v h' => v = .word t (t.clamp (f xs)) ∧ Leaves w.owned h a rc xs h')
+    (by simp [hx]) here rfl ?_ (by rintro _ h' ⟨rfl, l⟩; exact next h' l)
+  refine .callExtern (argVals := [.ptr a]) (Qmid := fun v h' => v = sizeWord xs.size ∧ h = h') rfl e1 (c.size _ _ _ _ _ ha ⟨rfl, rfl⟩) ?_
+  rintro _ _ ⟨rfl, rfl⟩
+  refine .letLit (.letOp (argVals := [sizeWord xs.size, .word .usize 3#64]) (v := sizeWord (8 * xs.size)) rfl ?_ ?_)
+  · exact congrArg (fun z => some (Val.word .usize z)) (times8 _)
+  refine .callExtern (argVals := []) (Qmid := fun v h' => ∃ z, Cpu z ∧ v = .word .usize z ∧ h = h') rfl e2
+    (c.cpuWord _ _ fun z hz => ⟨z, hz, rfl, rfl⟩) ?_
+  rintro _ _ ⟨z, hz, rfl, rfl⟩
+  refine .callExtern (argVals := [.ptr a, sizeWord (8 * xs.size), .word .usize z])
+    (Qmid := fun v h' => ∃ r, t.clamp r = t.clamp (f xs) ∧ v = .word .usize r ∧ h = h') rfl e3
+    (c.entry _ a rc xs z _ ha fits hz fun r hr => ⟨r, hr, rfl, rfl⟩) ?_
+  rintro _ _ ⟨r, hr, rfl, rfl⟩
+  refine .letOp (argVals := [.word .usize r]) (v := .word t (t.clamp (f xs))) rfl ?_ ?_
+  · rw [← hr]; cases t <;> rfl
+  cases ow : w.owned with
+  | false => exact .ret rfl rfl ⟨rfl, ha, fun _ _ => rfl⟩
+  | true =>
+    obtain ⟨h', d, hd⟩ := dec_array ha
+    exact .rcDec (v := .ptr a) rfl d (.ret rfl rfl ⟨rfl, by rw [hd, ite_eq_left rfl], fun k ka => by rw [hd, ite_eq_right ka]⟩)
+
+/-- Externs that do exactly what `WordContracts` says and nothing else. -/
+def idealWord (w : ArrayWrapper) (f : Array UInt32 → BitVec 64) (fn : String) (args : List Val) (h : Heap) (Q : Val → Heap → Prop) : Prop :=
+  (fn = rtSize ∧ ∃ a rc xs, args = [.ptr a] ∧ h.lookup? a = some (arrayCell rc xs) ∧ Q (sizeWord xs.size) h) ∨
+  (fn = w.cpuWord ∧ args = [] ∧ Q (.word .usize 0#64) h) ∨
+  (fn = w.entry ∧ ∃ a rc xs z, args = [.ptr a, sizeWord (8 * xs.size), .word .usize z] ∧
+    h.lookup? a = some (arrayCell rc xs) ∧ Q (.word .usize (f xs)) h)
+
+theorem wordContracts_met (w : ArrayWrapper) (t : ScalarTy) (f : Array UInt32 → BitVec 64) (ds : List Decl)
+    (free : ∀ n ∈ [rtSize, w.cpuWord, w.entry], ds.find? (·.name == n) = none) :
+    WordContracts { decls := ds, extCall := idealWord w f } w t f (fun _ => True) where
+  outside := free
+  size _ a rc xs _ ha q := .inl ⟨rfl, a, rc, xs, rfl, ha, q⟩
+  cpuWord _ _ q := .inr (.inl ⟨rfl, rfl, q _ trivial⟩)
+  entry _ a rc xs z _ ha _ _ q := .inr (.inr ⟨rfl, a, rc, xs, z, rfl, ha, q _ rfl⟩)
 
 end LeanNative.Replace

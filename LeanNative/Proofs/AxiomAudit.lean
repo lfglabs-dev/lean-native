@@ -2709,6 +2709,7 @@ def pureKernelTheorems : List Name :=
   , ``ThreadRules.markFold_sound
   , ``ThreadRules.fold_module_source
   , ``LeanNative.Replace.arrayWrapper_ok
+  , ``LeanNative.Replace.wordWrapper_ok
   , ``LeanNative.Replace.contracts_met
   ]
 

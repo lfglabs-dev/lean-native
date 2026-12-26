@@ -20,7 +20,7 @@ def test(p, before='', after=''):
 
 SUM = '@[noinline] def sum (n : UInt64) : UInt64 :=\n  (List.range n.toNat).foldl (fun a i => let x := UInt64.ofNat i; a + x * x) 0\n'
 IMAGE = 'image'
-NONE = 'no function from Array UInt32 to Array UInt32'
+NONE = 'no function on an array of words'
 # name: (source, answer about `f` or, if a dict, about each function)
 CASES = {
     # the same test, written in other ways
