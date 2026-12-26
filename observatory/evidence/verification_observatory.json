@@ -834,6 +834,8 @@
       "RV32Xor.xorTwo___redArg_placed": 1,
       "RV32Xor.xorTwo_placed": 1,
       "RV32Xor.xor_failure": 1,
+      "Replace.arrayWrapper_ok": 1,
+      "Replace.contracts_met": 1,
       "SPIRV.UInt32_shiftLeft16": 1,
       "SPIRV.badMagicModule_rejected": 1,
       "SPIRV.badMagic_refuted": 1,
@@ -930,8 +932,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2470,
-    "pure_kernel_theorem_unique": 2470,
+    "pure_kernel_theorem_entries": 2472,
+    "pure_kernel_theorem_unique": 2472,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1919,7 +1921,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "c1e574b8027ee5204041cb323b21380fe1d469548de29cbf33fed2286b8628d0",
+  "evidence_tree_sha256": "7119c3bf437ec1674b501f8cf9c9782d5cc78be0e7826a3606542f4c00a5559c",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2118,7 +2120,7 @@
       }
     ]
   },
-  "git_revision": "2cd17d5cd3f76a9753f5d9a2dd850a227b430344",
+  "git_revision": "1ff706cc86f24cb34c868623c79ac7385c3bb7ec",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3117,7 +3119,7 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1128,
+        "lines": 1152,
         "path": "LeanNative/Driver/BuildExe.lean"
       }
     ],
