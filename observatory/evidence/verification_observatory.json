@@ -943,8 +943,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2483,
-    "pure_kernel_theorem_unique": 2483,
+    "pure_kernel_theorem_entries": 2524,
+    "pure_kernel_theorem_unique": 2524,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -1932,7 +1932,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "78fa0f8334159fdeb29843b35487fd5d5075dfee531ae0692e19b4b3df25774a",
+  "evidence_tree_sha256": "c0cbeb3c1fb85a72a65a148df306474b6d6d1002c3d9c6fe2bff1da004fa7c9a",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2136,7 +2136,7 @@
       }
     ]
   },
-  "git_revision": "19d61c500be54ec70a16ded43f682040f9031dff",
+  "git_revision": "2cfac2991965143c6235d9211a9ae1941ab444e0",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
