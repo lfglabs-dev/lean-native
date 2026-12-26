@@ -28,7 +28,7 @@ def emitTask (c : Term 32 .cond) (g : Term 32 .word) : Task where
   post xs o v m := v = o ∧ (Good (inputBuf xs 0) ((inputBuf xs 0).size / 8) →
     Written (made c g (inputBuf xs 0) ((inputBuf xs 0).size / 8)) ((inputBuf xs 0).size / 8) o m)
 
-variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cs : List Nat} {b : ByteArray} {l : Stmt}
+variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cs : Option (List Nat)} {b : ByteArray} {l : Stmt}
 
 theorem slotsK_size (hb : b.size < 2 ^ 60) : ((slotsK name l).outSize [.bytes b]).toNat = 16 + 8 * (b.size / 8) := by
   show (16#64 + 8#64 * (BitVec.ofNat 64 b.size / 8#64)).toNat = _
@@ -106,22 +106,37 @@ theorem emit_fits {p : Plan} (hp : emitPlan name c g cs = some p) {f k : Found} 
   rename_i bs sv hb
   split at hp
   · next e =>
-    obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hp
     rw [e]
-    simp only [Plan.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
-    obtain ⟨_, h1, hb⟩ := hb
-    cases hb
-    exact ⟨_, _, slotsK_kernel (l := mapLoops g.simp m) (fun h0 hn hb sm ok => mapLoops_exec (mapPairs_middle hm hn sm) h0 hn hb sm ok)
-      (fun _ s => unroll_exec 3 _ s) h1, fun _ e => (by cases e), h⟩
-  · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hp
-    simp only [Plan.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
-    obtain ⟨_, h1, _, h2, hb⟩ := hb
-    cases hb
-    exact ⟨_, _, slotsK_kernel (l := emitLoops c.simp g.simp noBlocks)
-        (fun h0 hn hb sm ok => emitLoops_exec (none_middle sent_stays) h0 hn hb sm ok) (fun _ _ _ => rfl) h1,
-      fun is e => by
+    have done {m : Stmt} (hp : p = { name, guard := boxedGuard, base := (slotsK name (mapLoops g.simp m)).unroll 3, keep := fun _ => true })
+        (hm : ∀ {inp : Nat → ByteArray} {n : Nat}, n = (inp 0).size / 8 → (inp 0).size < 2 ^ 60 → Middle (Mapped g.simp (inp 0) n) inp n m) :
+        Meets (emitTask (.bool true) g.simp) bytes := by
+      subst hp
+      simp only [Plan.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
+      obtain ⟨_, h1, hb⟩ := hb
+      cases hb
+      exact ⟨_, _, slotsK_kernel (l := mapLoops g.simp m) (fun h0 hn hb sm ok => mapLoops_exec (hm hn sm) h0 hn hb sm ok)
+        (fun _ s => unroll_exec 3 _ s) h1, fun _ e => (by cases e), h⟩
+    split at hp
+    · obtain ⟨m, hm, e⟩ := Option.map_eq_some_iff.1 hp
+      exact done e.symm (mapPairs_middle hm)
+    · exact done (Option.some.inj hp).symm fun _ _ => none_middle mapped_stays
+  · have base {is : Arm} (h1 : body (slotsK name (emitLoops c.simp g.simp noBlocks)) f true = some is) :
+        Kernel (emitTask c.simp g.simp) is :=
+      slotsK_kernel (l := emitLoops c.simp g.simp noBlocks)
+        (fun h0 hn hb sm ok => emitLoops_exec (none_middle sent_stays) h0 hn hb sm ok) (fun _ _ _ => rfl) h1
+    split at hp
+    · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hp
+      simp only [Plan.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
+      obtain ⟨_, h1, _, h2, hb⟩ := hb
+      cases hb
+      exact ⟨_, _, base h1, fun is e => by
         cases e
         exact slotsK_kernel (l := emitLoops c.simp g.simp m)
           (fun h0 hn hb sm ok => emitLoops_exec (emitPairs_middle hm hn sm) h0 hn hb sm ok) (fun _ s => unroll_exec 3 _ s) h2, h⟩
+    · cases Option.some.inj hp
+      simp only [Plan.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
+      obtain ⟨_, h1, hb⟩ := hb
+      cases hb
+      exact ⟨_, _, base h1, fun _ e => (by cases e), h⟩
 
 end Entry

@@ -16,9 +16,10 @@ def mostConstants (lits : List Nat) (plan : List Nat → Option Plan) : Option P
   let all := (1 :: lits).eraseDups
   ((List.range (min 8 all.length + 1)).reverse.map all.take).findSome? fun cs => (plan cs).filter fun p => (compile p).isSome
 
-/-- The plan for `emit c g`, if the kernels compile: a term may have no vector form. -/
+/-- The plan for `emit c g`, if the kernels compile: with vectors, or else without. -/
 def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=
-  mostConstants (g.simp.lane.lits ++ c.simp.lane.lits) (emitPlan (emitName c g) c g)
+  let plan := emitPlan (emitName c g) c g
+  mostConstants (g.simp.lane.lits ++ c.simp.lane.lits) (plan ∘ some) <|> (plan none).filter fun p => (compile p).isSome
 
 def makers : Makers Plan where
   name := (·.name)

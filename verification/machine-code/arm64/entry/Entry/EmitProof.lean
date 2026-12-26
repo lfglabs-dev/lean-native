@@ -44,10 +44,91 @@ theorem Term.noShl_den {n : Nat} (x : BitVec n) {k : Kind} (t : Term n k) : t.no
     · rw [Term.noShl_bin fun d e1 e2 => h ⟨d, e1, e2⟩]
       simp only [Term.den, h1, h2]
 
+theorem Term.masked_den (a : Term 64 .word) (x : BitVec 64) : a.masked.den x = a.den x &&& 4294967295#64 := by
+  unfold Term.masked
+  split
+  · show _ &&& 4294967295#64 = (_ &&& 4294967295#64) &&& 4294967295#64
+    rw [BitVec.and_assoc, BitVec.and_self]
+  · rfl
+
+theorem Term.times_den (a b : Term 64 .word) (x : BitVec 64) : (Term.times a b).den x = a.den x * b.den x := by
+  unfold Term.times
+  split
+  · exact BitVec.mul_comm _ _
+  · rfl
+
+/-- Equal, or equal in the lower 32 bits. -/
+def Low : Bool → {k : Kind} → k.T 64 → k.T 64 → Prop
+  | false, .word, a, b => a.setWidth 32 = b.setWidth 32
+  | _, _, a, b => a = b
+
+theorem Low.of_eq {e : Bool} {k : Kind} {a b : k.T 64} (h : a = b) : Low e a b := by
+  subst h; cases e <;> cases k <;> rfl
+
+theorem low_mask {a b : BitVec 64} (h : a.setWidth 32 = b.setWidth 32) : a &&& 4294967295#64 = b &&& 4294967295#64 := by
+  have k : ∀ v : BitVec 64, (v &&& 4294967295#64).toNat = (v.setWidth 32).toNat := fun v => by
+    rw [BitVec.toNat_and, BitVec.toNat_setWidth]; exact Nat.and_two_pow_sub_one_eq_mod _ 32
+  exact BitVec.eq_of_toNat_eq (by rw [k, k, h])
+
+theorem mask_low (a : BitVec 64) : (a &&& 4294967295#64).setWidth 32 = a.setWidth 32 := by
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_setWidth, BitVec.toNat_and, BitVec.toNat_setWidth]
+  exact (congrArg (· % 2 ^ 32) (Nat.and_two_pow_sub_one_eq_mod a.toNat 32)).trans (Nat.mod_mod _ _)
+
+theorem Low.bin {e : Bool} {op : Op} (h : op = .add ∨ op = .sub ∨ op = .mul ∨ op = .and ∨ op = .or ∨ op = .xor) {a a' b b' : BitVec 64}
+    (ha : Low (k := .word) e a a') (hb : Low (k := .word) e b b') : Low (k := .word) e (op.den a b) (op.den a' b') := by
+  cases e with
+  | true =>
+    have ha : a = a' := ha
+    have hb : b = b' := hb
+    rw [ha, hb]; exact .of_eq rfl
+  | false =>
+    have ha : a.setWidth 32 = a'.setWidth 32 := ha
+    have hb : b.setWidth 32 = b'.setWidth 32 := hb
+    show (op.den a b).setWidth 32 = (op.den a' b').setWidth 32
+    rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> simp only [Op.den]
+    · rw [BitVec.setWidth_add _ _ (by decide), BitVec.setWidth_add _ _ (by decide), ha, hb]
+    · have k := congrArg BitVec.toNat ha
+      have l := congrArg BitVec.toNat hb
+      apply BitVec.eq_of_toNat_eq
+      simp only [BitVec.toNat_setWidth, BitVec.toNat_sub] at k l ⊢
+      omega
+    · rw [BitVec.setWidth_mul _ _ (by decide), BitVec.setWidth_mul _ _ (by decide), ha, hb]
+    · rw [BitVec.setWidth_and, BitVec.setWidth_and, ha, hb]
+    · rw [BitVec.setWidth_or, BitVec.setWidth_or, ha, hb]
+    · rw [BitVec.setWidth_xor, BitVec.setWidth_xor, ha, hb]
+
+theorem Term.lowMul_den (x : BitVec 64) (e : Bool) {k : Kind} (t : Term 64 k) : Low e ((t.lowMul e).den x) (t.den x) := by
+  have eqs : ∀ {k : Kind} {a b : k.T 64}, Low true a b → a = b := fun {k _ _} h => by cases k <;> exact h
+  fun_induction Term.lowMul e t with
+  | case1 a b ha hb =>
+    show ((Term.masked _).den x).setWidth 32 = _
+    rw [Term.masked_den, mask_low, Term.times_den]
+    exact Low.bin (op := .mul) (e := false) (by simp) ha hb
+  | case2 e a ha =>
+    refine .of_eq ?_
+    rw [Term.masked_den]; exact low_mask ha
+  | case3 e a b ha hb | case4 e a b ha hb | case5 e a b _ ha hb | case6 e a b ha hb | case7 e a b ha hb =>
+    exact Low.bin (by simp) ha hb
+  | case8 e op a b _ _ _ _ _ _ _ ha hb => refine .of_eq ?_; simp only [Term.den, eqs ha, eqs hb]
+  | case9 e c a b hc ha hb =>
+    have hc := eqs hc
+    simp only [Term.den, hc]
+    cases c.den x
+    · exact hb
+    · exact ha
+  | case10 e op a b ha hb => refine .of_eq ?_; simp only [Term.den, eqs ha, eqs hb]
+  | case11 e a b ha hb => refine .of_eq ?_; simp only [Term.den, eqs ha, eqs hb]
+  | case12 e a b ha hb => refine .of_eq ?_; simp only [Term.den, eqs ha, eqs hb]
+  | case13 e a ha => refine .of_eq ?_; simp only [Term.den, eqs ha]
+  | case14 => exact .of_eq rfl
+
 theorem lane_word (t : Term 32 .word) (x : BitVec 32) : t.lane.den (x.setWidth 64) = (t.den x).setWidth 64 :=
-  (Term.noShl_den _ _).trans ((Term.simp_den _ _).trans (widen_word (by decide) (by decide) x t))
+  (Term.lowMul_den _ true _ : _ = _).trans
+    ((Term.noShl_den _ _).trans ((Term.simp_den _ _).trans (widen_word (by decide) (by decide) x t)))
 theorem lane_cond (t : Term 32 .cond) (x : BitVec 32) : t.lane.den (x.setWidth 64) = t.den x :=
-  (Term.noShl_den _ _).trans ((Term.simp_den _ _).trans (widen_cond (by decide) (by decide) x t))
+  (Term.lowMul_den _ true _ : _ = _).trans
+    ((Term.noShl_den _ _).trans ((Term.simp_den _ _).trans (widen_cond (by decide) (by decide) x t)))
 
 /-! ## Slots -/
 

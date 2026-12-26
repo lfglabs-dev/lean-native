@@ -54,8 +54,33 @@ def Term.noShl {n : Nat} : {k : Kind} → Term n k → Term n k
   | _, .not a => .not a.noShl
   | _, t => t
 
+/-- `a` without its upper 32 bits. -/
+def Term.masked : Term 64 .word → Term 64 .word
+  | .bin .and a (.lit 4294967295) => .bin .and a (.lit 4294967295)
+  | a => .bin .and a (.lit 4294967295)
+
+/-- The constant of a product goes to the right. -/
+def Term.times (a b : Term 64 .word) : Term 64 .word := if a.lit?.isSome then .bin .mul b a else .bin .mul a b
+
+/-- A lane has the lower half of a product, and only that. So where the upper bits do not matter, `exact` is false, a product gets a mask. -/
+def Term.lowMul : (exact : Bool) → {k : Kind} → Term 64 k → Term 64 k
+  | false, _, .bin .mul a b => (Term.times (a.lowMul false) (b.lowMul false)).masked
+  | _, _, .bin .and a (.lit 4294967295) => (a.lowMul false).masked
+  | e, _, .bin .add a b => .bin .add (a.lowMul e) (b.lowMul e)
+  | e, _, .bin .sub a b => .bin .sub (a.lowMul e) (b.lowMul e)
+  | e, _, .bin .and a b => .bin .and (a.lowMul e) (b.lowMul e)
+  | e, _, .bin .or a b => .bin .or (a.lowMul e) (b.lowMul e)
+  | e, _, .bin .xor a b => .bin .xor (a.lowMul e) (b.lowMul e)
+  | _, _, .bin op a b => .bin op (a.lowMul true) (b.lowMul true)
+  | e, _, .ite c a b => .ite (c.lowMul true) (a.lowMul e) (b.lowMul e)
+  | _, _, .cmp op a b => .cmp op (a.lowMul true) (b.lowMul true)
+  | _, _, .and a b => .and (a.lowMul true) (b.lowMul true)
+  | _, _, .or a b => .or (a.lowMul true) (b.lowMul true)
+  | _, _, .not a => .not (a.lowMul true)
+  | _, _, t => t
+
 /-- The term on a number of 32 bits in a lane of 64. -/
-def Term.lane {k : Kind} (t : Term 32 k) : Term 64 k := (t.widen 64 true).simp.noShl
+def Term.lane {k : Kind} (t : Term 32 k) : Term 64 k := (t.widen 64 true).simp.noShl.lowMul true
 
 abbrev Pair := VExp 2 .i64
 
@@ -117,13 +142,19 @@ def emitPairs (c : Term 32 .cond) (g : Term 32 .word) (cs : List Nat) : Option S
 
 def mapPairs (g : Term 32 .word) (cs : List Nat) : Option Stmt := do return pairs cs (twoMap (← newSlots cs g))
 
-/-- The plan for `emit c g`: a filter has a version for SVE, and a map uses vectors on every CPU. -/
-def emitPlan (name : String) (c : Term 32 .cond) (g : Term 32 .word) (cs : List Nat) : Option Plan :=
+/-- The plan for `emit c g`: a filter has a version for SVE, and a map uses vectors on every CPU. `cs` are the constants in registers;
+`none` is the plan without vectors, for terms that have no vector form. -/
+def emitPlan (name : String) (c : Term 32 .cond) (g : Term 32 .word) (cs : Option (List Nat)) : Option Plan :=
   let (c, g) := (c.simp, g.simp)
-  if c = .bool true then (mapPairs g cs).map fun blocks =>
-    { name, guard := boxedGuard, base := (slotsK name (mapLoops g blocks)).unroll 3, keep := fun _ => true }
-  else (emitPairs c g cs).map fun blocks =>
-    { name, guard := boxedGuard, base := slotsK name (emitLoops c g noBlocks), keep := fun _ => true,
-      sve := some ((slotsK name (emitLoops c g blocks)).unroll 3) }
+  let plan (base : K) (sve : Option K) : Plan := { name, guard := boxedGuard, base, sve, keep := fun _ => true }
+  if c = .bool true then
+    match cs with
+    | some cs => (mapPairs g cs).map fun blocks => plan ((slotsK name (mapLoops g blocks)).unroll 3) none
+    | none => some (plan ((slotsK name (mapLoops g noBlocks)).unroll 3) none)
+  else
+    match cs with
+    | some cs => (emitPairs c g cs).map fun blocks =>
+      plan (slotsK name (emitLoops c g noBlocks)) (some ((slotsK name (emitLoops c g blocks)).unroll 3))
+    | none => some (plan (slotsK name (emitLoops c g noBlocks)) none)
 
 end Entry

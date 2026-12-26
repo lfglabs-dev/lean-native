@@ -15,7 +15,7 @@ open Arm64 AsmCore Feas ArmLower LeanNative.Backend.TargetIR
 open LeanNative.Loop hiding St
 open LeanNative.Loop.Mach (rdN Args Result)
 
-variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cs : List Nat} {cpu : Cpu} {xs : Array UInt32} {s u : St}
+variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cs : Option (List Nat)} {cpu : Cpu} {xs : Array UInt32} {s u : St}
 
 theorem slotOf_tag (x : UInt32) : slotOf x = tag x.toBitVec :=
   BitVec.eq_of_toNat_eq ((slotOf_toNat x).trans (tag_toNat _).symm)

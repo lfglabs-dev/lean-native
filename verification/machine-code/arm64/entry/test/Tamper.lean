@@ -1,8 +1,9 @@
+import Entry.Name
 import Entry.Sum
 import Entry.Boxed
 
 /-! Every byte of the entries, with each of the 255 other values: how many does `check` accept?
-`lake env lean --run test/Tamper.lean`. The theorem `check_unique` says it for every change of any number of bytes. -/
+`lake env lean --run test/Tamper.lean PLAN...`. The theorem `check_unique` says it for every change of any number of bytes. -/
 
 open Entry
 
@@ -17,7 +18,12 @@ def sweep (p : Plan) : IO Nat := do
   IO.println s!"{p.name}: {b.bytes.length} bytes, {255 * b.bytes.length} changes, {bad.length} accepted {bad.take 8}"
   return bad.length
 
-def main : IO UInt32 := do
+/-- The plans with these names. -/
+def plans (names : List String) : IO (List Plan) := names.mapM fun n => match planOf? n with
+  | some p => pure p
+  | none => throw (.userError s!"{n}: no plan")
+
+def main (args : List String) : IO UInt32 := do
   let mut n := 0
-  for p in [sumPlan, filterPlan, boxed3Plan] do n := n + (← sweep p)
+  for p in [sumPlan, filterPlan, boxed3Plan] ++ (← plans args) do n := n + (← sweep p)
   return if n = 0 then 0 else 1
