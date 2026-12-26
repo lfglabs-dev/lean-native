@@ -169,7 +169,8 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1132 lines
+`LeanNative/Driver/BuildExe.lean`, 1151 lines\
+`LeanNative/Driver/ClosureSpec.lean`, 174 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -182,6 +183,10 @@ the runtime.
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
   `BuildExe.stockCandidates` does so before it imports the toolchain's modules alone, to compile a
   candidate again with the toolchain's own passes: for dataflow, and for the replacement gate below.
+  `build-exe` without dataflow also runs the compiler (not the elaborator) again on the user's functions
+  (`ClosureSpec.respecialised`), in the environments in which it ran during the one elaboration, with more
+  entries in the table of Lean's specialiser: functions that call a parameter count as `@[specialize]`. The
+  program is then built from that code, C text included.
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
@@ -197,6 +202,10 @@ the runtime.
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
     inline mark. It includes the attributes `EmitC` reads for each of these functions and for each
     toolchain function they call, except the export name of the candidate itself.
+  - Lean's compiler keeps the meaning of a function that it specialises without the user's `@[specialize]`,
+    as it does with it, and `ClosureSpec.withCodeOf` carries over all that one run of the compiler leaves
+    for the next. No theorem covers this. For each program, the same runs without the added entries must give
+    stock's C text byte for byte; if they do not, or the compiler reports an error, stock's code is used.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
