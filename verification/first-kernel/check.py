@@ -37,6 +37,9 @@ def out(exe, args):
     r = run([exe, *args])
     return r.stdout, r.stderr, r.returncode
 def path(rec): return rec.get("kernel", {}).get("path")
+def refused(rec, why):
+    """The build says that it is the ordinary one, and for this reason only. A receipt without the field does not."""
+    return rec.get("kernel") == {"path": "ordinary", "reason": why}
 def body(text, f): return text[text.index(f"@{f}(", text.index(f"define ccc i64 @{f}(")):].split("\n}", 1)[0]
 def around(text, rec):
     """The functions of the LLVM text that are neither the kernel, its boxed form, nor another caller of it."""
@@ -75,12 +78,67 @@ print(f"divisor_sum: {path(rec)}, {len(ns)} inputs", flush=True)
 # 2. without the route: the same text and binary as a compiler that does not have it
 exe, rec, off = build("divisor_sum", "--no-kernel")
 keep = exe.read_bytes()
-if path(rec) == "kernel" or off == ll: bad("--no-kernel: the kernel is still there")
+if "kernel" in rec or off == ll: bad("--no-kernel: the kernel is still there")
 if BEFORE:
     exe, rec0, before = build("divisor_sum", cc=BEFORE)
     if before != off or exe.read_bytes() != keep: bad("--no-kernel: text or binary differ from the compiler without the feature")
     if {k: v for k, v in rec.items() if k != "kernel"} != rec0: bad("--no-kernel: another receipt")
 print("--no-kernel:", "equal to the compiler without the feature" if BEFORE else "no kernel", flush=True)
+
+# 2b. the stage-4 receipts of the two builds, signed: other keys, and the signature holds for these fields of the kernel only
+ENV["TURBO_LEAN_PACK_SIGNING_KEY"] = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"  # RFC 8032, 7.1
+SIGNER = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+stage4, fields = {}, {}
+for name, flags in [("replaced", []), ("again", []), ("unreplaced", ["--no-kernel"])]:
+    _, rec, _ = build("divisor_sum", f"--receipt-out={WORK / name}.stage4.json", *flags)
+    stage4[name], fields[name] = json.loads((WORK / f"{name}.stage4.json").read_text()), rec.get("kernel")
+del ENV["TURBO_LEAN_PACK_SIGNING_KEY"]
+if stage4["replaced"] != stage4["again"]: bad("stage 4: two receipts of one build")
+for k in ["receipt_key", "policy_blake3"]:
+    if stage4["replaced"][k] == stage4["unreplaced"][k]: bad(f"stage 4: one {k} with and without the kernel")
+if stage4["replaced"]["target_blake3"] != stage4["unreplaced"]["target_blake3"]: bad("stage 4: two targets")
+if not fields["replaced"] or stage4["replaced"]["summary"].get("kernel") != fields["replaced"]: bad("stage 4: not the fields of the kernel")
+if "kernel" in stage4["unreplaced"]["summary"]: bad("stage 4: a kernel in the receipt of a build without one")
+# the key of a build without a kernel is made of what it always was
+(WORK / "stage4.lean").write_text("""import LeanNative.Driver.ArtifactCache
+open Lean LeanNative LeanNative.Driver LeanNative.Driver.ArtifactCache
+def main (args : List String) : IO Unit := do
+  let policy := computePolicyBlake3 .hybrid IR.TargetArch.hostDefault "off" "-O3"
+  for a in args.drop 1 do
+    let some r := parseStage4Receipt? (← IO.FS.readFile a) | throw (.userError a)
+    let ok := verifyStage4Receipt r.receiptKey r.targetBlake3 r.policyBlake3 args[0]! r
+    IO.println s!"{ok} {r.policyBlake3 == policy}"
+""")
+files = [WORK / "replaced.stage4.json", WORK / "unreplaced.stage4.json"]
+for field in stage4["replaced"]["summary"].get("kernel", {}):
+    for new in ["other", None]:
+        r = json.loads(files[0].read_text())
+        if new: r["summary"]["kernel"][field] = new
+        else: del r["summary"]["kernel"][field]
+        files.append(WORK / f"changed.{len(files)}.json"); files[-1].write_text(json.dumps(r))
+LIBS = ":".join(str(p) for p in [CC.parent.parent / "lib/lean", *ROOT.glob(".lake/packages/*/.lake/build/lib/lean")])
+r = subprocess.run(["lean", "--run", "stage4.lean", SIGNER, *map(str, files)], cwd=WORK, capture_output=True, text=True,
+                   env=dict(ENV, LEAN_PATH=LIBS))
+want = ["true false", "true true"] + ["false false"] * (len(files) - 2)
+if r.stdout.splitlines() != want or len(files) < 10: bad(f"stage 4: signatures {r.stdout.split()}{r.stderr}")
+print(f"stage 4: {len(files) - 2} changed receipts refused", flush=True)
+
+# 2c. no `sha256sum` on PATH: a replacement is refused before anything is linked, and every build is the ordinary one
+TOOLS = WORK / "tools"; TOOLS.mkdir()
+for d in ENV["PATH"].split(":"):
+    for tool in (sorted(Path(d).iterdir()) if Path(d).is_dir() else []):
+        if tool.name != "sha256sum" and not (TOOLS / tool.name).is_symlink(): (TOOLS / tool.name).symlink_to(tool)
+def without_digests(name, why, **kw):
+    PATH, ENV["PATH"] = ENV["PATH"], str(TOOLS)
+    if shutil.which("sha256sum", path=ENV["PATH"]): sys.exit("sha256sum is still on PATH")
+    exe, rec, ll = build(name, **kw)
+    ENV["PATH"], keep = PATH, exe.read_bytes()
+    if not re.fullmatch(why, rec.get("kernel", {}).get("reason", ""), flags=re.S) or path(rec) != "ordinary": bad(f"no sha256sum, {name}: {rec.get('kernel')}")
+    exe, _, off = build(name, "--no-kernel")
+    if off != ll or exe.read_bytes() != keep: bad(f"no sha256sum, {name}: not the build of --no-kernel")
+    print(f"no sha256sum, {name}: {rec.get('kernel')}", flush=True)
+without_digests("divisor_sum", r"internal: .*no such file or directory.*sha256sum.*")
+without_digests("hello", "recognition", src='def main : IO Unit := IO.println "hello"')
 
 # 3. renamed, refactored and independent programs
 def main_of(call, two=False):
@@ -195,6 +253,9 @@ def f1(step="acc + d", cond="n % d == 0", attr="@[noinline] ", seed="0", count="
     let d := i.toUInt64 + 1
     if {cond} then {step} else acc) {seed}"""
 F = main_of("f a")
+# the program the near misses are made from; so what is changed in each of them is what it is refused for
+exe, rec, _ = build("miss_none", src=f1() + "\n" + F)
+if path(rec) != "kernel": bad(f"near miss without a change: {rec.get('kernel')}")
 MISSES = {
  "trace": (f1(step='dbgTrace "seen" fun _ => acc + d'), F),
  "traceseed": (f1(seed='(dbgTrace "seen" fun _ => 0)'), F),
@@ -216,9 +277,16 @@ def h' (n : UInt64) : UInt64 := n + 0
  "nocount": (f1(count="(n.toNat + 1)"), F),
  "recursive": ("@[noinline] partial def f (n : UInt64) : UInt64 := if n == 0 then 0 else f (n - 1) + 1", F),
 }
+RECOGNITION = ["implemented", "extern", "natacc", "down", "index", "nocount", "recursive"]
+WHY = {
+ "trace": "reaches dbgTrace", "traceseed": "reaches dbgTrace", "tracehelper": "reaches dbgTrace",
+ "implementedhelper": "compiled code", "csimp": "ATTR h, reached from f, has csimp in Main", "uncalled": "calls",
+ "alias": "name: an export or extern has the symbol of a declaration", "exported": "name", "startup": "startup",
+ **{name: "recognition" for name in RECOGNITION}}
+if WHY.keys() != MISSES.keys(): sys.exit("a near miss without its reason")
 for name, (src, main) in MISSES.items():
     exe, rec, ll = build("miss_" + name, src=src + "\n" + main)
-    if path(rec) == "kernel": bad(f"near miss {name}: replaced")
+    if not refused(rec, WHY[name]): bad(f"near miss {name}: {rec.get('kernel')}, not {WHY[name]!r}")
     keep = exe.read_bytes()
     want, got = out(stock("miss_" + name), small[:12]), out(exe, small[:12])
     if got != want: bad(f"near miss {name}: {got}, stock {want}")
@@ -269,7 +337,6 @@ def main (args : List String) : IO Unit := do
   saveModuleData args[1]! `Main { d with constTrie? := some (.ofArrays d.constNames other) }
 """)
 (WORK / "Main.olean").write_bytes(old)
-LIBS = ":".join(str(p) for p in [CC.parent.parent / "lib/lean", *ROOT.glob(".lake/packages/*/.lake/build/lib/lean")])
 # what `build-exe` puts in the table: the program as it was ingested
 (WORK / "program.lean").write_text("""import LeanNative.Driver.KernelRoute
 open Lean LeanNative LeanNative.Driver
@@ -330,30 +397,49 @@ def usize(x):
     return {"letOp": dict(dst=9999, ty={"scalar": {"s": "usize"}}, op={"zext": {"fromTy": "i64", "toTy": "usize"}},
                           args=x["call"]["args"], k={"call": dict(x["call"], args=[9999])})}
 CAST = dict(PROGRAM, module=usize(PROGRAM["module"]))
-if CAST == PROGRAM: sys.exit("no call of l_f")
-REASON = {"unseen by the kernel": "KERNEL", "no parameter": "install: no parameter",
-          "usize for the word": "install: a call without one word for each parameter"}
+# the same through the parameter of a join point, declared `i64`: the call itself looks right
+def joined(x):
+    if isinstance(x, list): return [joined(y) for y in x]
+    if not isinstance(x, dict): return x
+    c = x.get("call", {})
+    if c.get("callee") != "l_f": return {k: joined(y) for k, y in x.items()}
+    return {"jp": dict(id=9998, params=[dict(id=9997, name="", borrow=False, ty={"scalar": {"s": "i64"}})], body={"call": dict(c, args=[9997])},
+                       k={"letOp": dict(dst=9999, ty={"scalar": {"s": "usize"}}, op={"zext": {"fromTy": "i64", "toTy": "usize"}},
+                                        args=c["args"], k={"jmp": dict(id=9998, args=[9999])})})}
+JOINED = dict(PROGRAM, module=joined(PROGRAM["module"]))
+if CAST == PROGRAM or JOINED == PROGRAM: sys.exit("no call of l_f")
 def flip(name, at=-9):
     def go(d): b = bytearray((d / name).read_bytes()); b[at] ^= 1; (d / name).write_bytes(b)
     return go
-for name, args in {
- "stale proof": dict(main=new),                      # digests are right, the theorem is about the program before
- "index": dict(main=forged),
- "crossed": dict(thm="forG"), "crossed back": dict(fn="g"),   # one signature
- "program changed": dict(spoil=flip("Main.olean")), "proof changed": dict(spoil=flip("KernelProof.olean")),
- "program exchanged": dict(spoil=lambda d: (d / "Main.olean").write_bytes(new)),
- "no program": dict(spoil=lambda d: (d / "Main.olean").unlink()),
- "turned": dict(thm="turned"), "folded": dict(thm="folded"), "conjunction": dict(thm="shown"),
- "axiom": dict(thm="because"), "from an axiom": dict(thm="fromAxiom"), "sorry": dict(thm="fromSorry"),
- "unseen by the kernel": dict(proof=unseen),
- "no theorem": dict(thm="nothing"), "no function": dict(fn="nothing"), "no such code": dict(program=dict(PROGRAM, stockC=PROGRAM["stockC"].replace("l_f(", "l_e("))),
- "no parameter": dict(fn="c", thm="constant"),
- "usize for the word": dict(program=CAST),
- "no table": dict(spoil=lambda d: (d / "table.json").unlink()),
+MISMATCH = r"KERNEL while replaying declaration '(%s)': \(kernel\) declaration type mismatch, "
+SHAPE = "SHAPE %s is not of the form %s = K.denote k"
+CHANGED = "DIGEST %s: table says [0-9a-f]{64}, file has [0-9a-f]{64}"
+# each row with the whole reason it has to give, as a regular expression; `exit 1`, the mark of a crash, is none of them
+for name, (why, args) in {
+ # digests are right, the theorems are about the program before
+ "stale proof": (MISMATCH % "forF|turned|folded|shown" + "'[a-zA-Z]+' has type .*", dict(main=new)),
+ "index": ("IMPORT Main: the name index does not agree with the constants", dict(main=forged)),
+ "crossed": (SHAPE % ("forG", "f"), dict(thm="forG")), "crossed back": (SHAPE % ("forF", "g"), dict(fn="g")),   # one signature
+ "program changed": (CHANGED % "Main", dict(spoil=flip("Main.olean"))),
+ "proof changed": (CHANGED % "KernelProof", dict(spoil=flip("KernelProof.olean"))),
+ "program exchanged": (CHANGED % "Main", dict(spoil=lambda d: (d / "Main.olean").write_bytes(new))),
+ "no program": (r"DIGEST Main: no such file or directory .*Main\.olean", dict(spoil=lambda d: (d / "Main.olean").unlink())),
+ "turned": (SHAPE % ("turned", "f"), dict(thm="turned")), "folded": (SHAPE % ("folded", "f"), dict(thm="folded")),
+ "conjunction": (SHAPE % ("shown", "f"), dict(thm="shown")),
+ "axiom": ("AXIOM because depends on the axiom because", dict(thm="because")),
+ "from an axiom": ("AXIOM fromAxiom depends on the axiom because", dict(thm="fromAxiom")),
+ "sorry": ("AXIOM fromSorry depends on the axiom sorryAx", dict(thm="fromSorry")),
+ "unseen by the kernel": (MISMATCH % "forF" + "'forF' has type True but .*", dict(proof=unseen)),
+ "no theorem": ("MISSING nothing not found", dict(thm="nothing")), "no function": ("MISSING nothing not found", dict(fn="nothing")),
+ "no such code": ("install: not one definition in C", dict(program=dict(PROGRAM, stockC=PROGRAM["stockC"].replace("l_f(", "l_e(")))),
+ "no parameter": ("install: no parameter", dict(fn="c", thm="constant")),
+ "usize for the word": ("install: a value without its declared type", dict(program=CAST)),
+ "usize through a join point": ("install: a value without its declared type", dict(program=JOINED)),
+ "no table": (r"internal: no such file or directory .*table\.json", dict(spoil=lambda d: (d / "table.json").unlink())),
 }.items():
-    exe, why = install(name, **args)
-    if exe or not why.startswith(REASON.get(name, "")): bad(f"table {name}: {why}")
-    print(f"table {name}: {why[:150]!r}", flush=True)
+    exe, got = install(name, **args)
+    if exe or not re.fullmatch(why, got, flags=re.S): bad(f"table {name}: {got}")
+    print(f"table {name}: {got[:150]!r}", flush=True)
 
 # 6. a program that reads the environment while it is elaborated: one elaboration gives program, theorem and kernel
 SEED = """unsafe def readSeed (_ : Unit) : String := match unsafeIO (IO.getEnv "SEED") with | .ok (some s) => s | _ => "0"
