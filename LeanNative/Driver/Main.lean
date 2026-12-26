@@ -1,7 +1,7 @@
 import LeanNative
 import LeanNative.Driver.Telemetry
 import LeanNative.Driver.Par
-import LeanNative.Driver.ImageRoute
+import LeanNative.Driver.ProgramRoute
 
 namespace LeanNative.Driver
 
@@ -442,7 +442,7 @@ def runMain (args : List String) : IO UInt32 := do
       let imageRefusal := ImageRoute.buildRefusal arch ltoMode fromOlean?.isSome
       let image ← IO.mkRef (ImageRoute.ordinary (imageRefusal.getD "the source was not elaborated"))
       let prepare : BuildExe.Prepare := if mode == .hybrid && imageRefusal.isNone then
-          ImageRoute.tryPrepare (findFlagVal rest ImageRoute.helperFlag "") image
+          ProgramRoute.tryPrepare (findFlagVal rest ImageRoute.helperFlag "") image
         else fun m fallbacks stockC => pure (m, fallbacks, stockC)
       let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
         fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out prepare
