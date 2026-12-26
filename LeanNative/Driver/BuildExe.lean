@@ -16,6 +16,7 @@ import LeanNative.Transform.Pipeline
 import LeanNative.Backend.LLVMLower
 import LeanNative.Driver.BackendMode
 import LeanNative.Driver.ArtifactCache
+import LeanNative.Driver.FuseLoops
 import LeanNative.Dataflow.Extract
 import LeanNative.Dataflow.Lower
 
@@ -383,7 +384,8 @@ def safeLoopsSetup? (src filePath : String) (modName : Lean.Name) (dir : System.
       (.ofArrays #[#[dir / rel]]) }
 
 /-- Elaborate `filePath` and execute `act` inside `CoreM`. With `loops? := some dir` the file is
-    compiled with the replacements of `safeLoopsModule`; its text and line numbers stay as they are. -/
+    compiled with the replacements of `safeLoopsModule`, and with loops fused by its equations; its
+    text and line numbers stay as they are. -/
 def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `Main)
     (act : Lean.CoreM α) (loops? : Option System.FilePath := none) : IO α := do
   let sysroot ← resolveLeanSysroot
@@ -396,7 +398,8 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
   let setup? ← match loops? with
     | some dir => safeLoopsSetup? src filePath modName dir
     | none => pure none
-  let some env ← Lean.Elab.runFrontend src opts filePath modName (setup? := setup?)
+  let some env ← FuseLoops.withFusion setup?.isSome <|
+      Lean.Elab.runFrontend src opts filePath modName (setup? := setup?)
     | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
   let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
   Prod.fst <$> act.toIO ctx { env := env }

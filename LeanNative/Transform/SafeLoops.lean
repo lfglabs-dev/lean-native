@@ -902,4 +902,60 @@ theorem floatsFoldlM_eq' {β : Type v} {m : Type v → Type w} [Monad m] (f : β
   funext β f init as start stop
   exact floatsFoldlM_eq' (m := Id) (fun b a => pure (f b a)) init as start stop
 
+/-! ### Fusion
+Two loops where the second reads only what the first produced are one loop. The driver rewrites a
+definition with these equations (`Driver/FuseLoops.lean`); the kernel checks each result. -/
+theorem fuse_foldl_map {α : Type u} {β : Type v} {γ : Type w} (f : α → β) (g : γ → β → γ) (init : γ)
+    (xs : Array α) : (xs.map f).foldl g init = xs.foldl (fun b a => g b (f a)) init :=
+  Array.foldl_map
+
+theorem fuse_foldl_filter {α : Type u} {γ : Type w} (p : α → Bool) (g : γ → α → γ) (init : γ)
+    (xs : Array α) :
+    (xs.filter p).foldl g init = xs.foldl (fun b a => if p a then g b a else b) init :=
+  Array.foldl_filter
+
+theorem fuse_foldl_filterMap {α : Type u} {β : Type v} {γ : Type w} (f : α → Option β)
+    (g : γ → β → γ) (init : γ) (xs : Array α) : (xs.filterMap f).foldl g init =
+      xs.foldl (fun b a => match f a with | some x => g b x | none => b) init := by
+  rw [Array.foldl_filterMap]; congr
+
+theorem fuse_map_map {α : Type u} {β : Type v} {γ : Type w} (f : α → β) (g : β → γ) (xs : Array α) :
+    (xs.map f).map g = xs.map (fun a => g (f a)) := by simp [Function.comp_def]
+
+theorem fuse_list_foldl_map {α : Type u} {β : Type v} {γ : Type w} (f : α → β) (g : γ → β → γ)
+    (init : γ) (xs : List α) : (xs.map f).foldl g init = xs.foldl (fun b a => g b (f a)) init :=
+  List.foldl_map
+
+theorem fuse_list_foldl_filter {α : Type u} {γ : Type w} (p : α → Bool) (g : γ → α → γ) (init : γ)
+    (xs : List α) :
+    (xs.filter p).foldl g init = xs.foldl (fun b a => if p a then g b a else b) init :=
+  List.foldl_filter
+
+theorem fuse_list_foldl_range {γ : Type w} (g : γ → Nat → γ) (init : γ) (n : Nat) :
+    (List.range n).foldl g init = n.fold (fun i _ b => g b i) init := by
+  induction n with
+  | zero => rfl
+  | succ n ih => rw [List.range_succ, List.foldl_append, ih]; simp
+
+theorem fuse_foldl_range {γ : Type w} (g : γ → Nat → γ) (init : γ) (n : Nat) :
+    (Array.range n).foldl g init = n.fold (fun i _ b => g b i) init := by
+  rw [← fuse_list_foldl_range, ← Array.foldl_toList]; simp
+
+theorem foldl_eq_fold {α : Type u} {γ : Type w} (g : γ → α → γ) (init : γ) (xs : Array α) (n : Nat)
+    (h : n = xs.size) : xs.foldl g init = n.fold (fun i lt b => g b (xs[i]'(h ▸ lt))) init := by
+  subst h
+  rw [fold_eq_nat]
+  show Array.foldlM (m := Id) (fun b a => pure (g b a)) init xs 0 xs.size = _
+  unfold Array.foldlM
+  rw [dite_eq_left (Nat.le_refl _)]
+  exact arr_loop_eq _ xs xs.size (Nat.le_refl _) _ _ rfl _
+
+theorem fuse_foldl_zip {α : Type u} {β : Type v} {γ : Type w} (g : γ → α × β → γ) (init : γ)
+    (xs : Array α) (ys : Array β) : (xs.zip ys).foldl g init =
+      (min xs.size ys.size).fold (fun i h b =>
+        g b (xs[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_left _ _)),
+          ys[i]'(Nat.lt_of_lt_of_le h (Nat.min_le_right _ _)))) init := by
+  rw [foldl_eq_fold g init (xs.zip ys) (min xs.size ys.size) (by simp)]
+  congr; funext i h b; simp
+
 end LeanNative.SafeLoops

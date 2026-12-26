@@ -1244,6 +1244,15 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.SafeLoops.floats_eq
   , ``LeanNative.SafeLoops.floatsFoldlM_eq
   , ``LeanNative.SafeLoops.foldFloats_eq
+  , ``LeanNative.SafeLoops.fuse_foldl_map
+  , ``LeanNative.SafeLoops.fuse_foldl_filter
+  , ``LeanNative.SafeLoops.fuse_foldl_filterMap
+  , ``LeanNative.SafeLoops.fuse_map_map
+  , ``LeanNative.SafeLoops.fuse_list_foldl_map
+  , ``LeanNative.SafeLoops.fuse_list_foldl_filter
+  , ``LeanNative.SafeLoops.fuse_list_foldl_range
+  , ``LeanNative.SafeLoops.fuse_foldl_range
+  , ``LeanNative.SafeLoops.fuse_foldl_zip
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.externShimSym_byteArray_array_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteArrayData_not_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteUget_extCall_iff
