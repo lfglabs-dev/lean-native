@@ -8,7 +8,7 @@ open Lean Meta Entry
 /-- What `planOf_emit` and `planOf_total` say of `planOf`. -/
 def Honest (maker : Spec → Option Plan) : Prop :=
   (∀ c g p, maker (.emit c g) = some p → ∃ cut words, emitPlan (emitName c g) c g cut words = some p) ∧
-  ∀ (n m : Nat) (g : Term m .word) (i : Nat) p, maker (.total n g i) = some p → ∃ way, mixPlan (Spec.total n g i).text n .add g i way = some p
+  ∀ (n m : Nat) (g : Term m .word) (i : Nat) p, maker (.total n g i) = some p → ∃ way sve, mixPlan (Spec.total n g i).text n .add g i way sve = some p
 
 theorem honest : Honest planOf := ⟨fun _ _ _ => planOf_emit, fun _ _ _ _ _ => planOf_total⟩
 

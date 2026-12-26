@@ -80,19 +80,75 @@ theorem gatherKernel_run {name : String} {op : Mix} {i : Nat} {t : Term 64 .word
       exact ⟨rfl, rfl, rounds_run ha (Shape.fits_right f) fun env => Term.flat_eval env (v64 4) t⟩
     · cases h
 
-def gatherPlan (name : String) (op : Mix) (t : Term 64 .word) (i : Nat) (way : Shape ⊕ Words) : Option Plan :=
-  (gatherKernel name op t i way).map fun base => { name, guard := [], base }
+/-- The plan with the kernel for `t`, and perhaps a version for CPUs with SVE: the vectors of a shape for another term. -/
+def gatherPlan (name : String) (op : Mix) (t : Term 64 .word) (i : Nat) (way : Shape ⊕ Words) (sve : Option (Term 64 .word × Shape)) : Option Plan :=
+  (gatherKernel name op t i way).bind fun base => match sve with
+    | none => some { name, guard := [], base }
+    | some (u, sh) => (gatherKernel name op u i (.inl sh)).map fun k => { name, guard := [], base, sve := some k }
 
-/-- **The code of every accepted plan does what its kernel says.** -/
-theorem gather_fits {name : String} {op : Mix} {i : Nat} {t : Term 64 .word} {way : Shape ⊕ Words} {p : Plan} (hp : gatherPlan name op t i way = some p)
-    {f k : ArmLower.Found} {bytes : List (BitVec 8)} (h : Keep.check p f k bytes = true) : Fits p.task bytes := by
-  obtain ⟨K, hK, rfl⟩ := Option.map_eq_some_iff.1 hp
-  have bounds : ∀ {xs}, Typed K.params xs → Guard.holds [] xs = true → K.inBounds xs = true := fun ty _ => by
-    rw [(gatherKernel_run hK).1] at ty
+/-- What the code is for: if the slots hold numbers as Lean stores them, x0 is the fold with one of the terms that `T` allows. The two
+versions may have different terms, whose results agree in the bits that count (`gathered_mixed`). -/
+def gatherTask (op : Mix) (T : Term 64 .word → Prop) (i : Nat) : Task where
+  params := [.bytes]
+  guard := []
+  into := false
+  size _ := 0
+  post xs _ v _ := ∀ b, xs = [.bytes b] → Slots b → ∃ t, T t ∧ v = gathered op t.den i b (b.size / 8)
+
+variable {name : String} {op : Mix} {i : Nat} {T : Term 64 .word → Prop}
+
+theorem gather_kernel {t : Term 64 .word} {way : Shape ⊕ Words} {k : K} (hk : gatherKernel name op t i way = some k) (ht : T t)
+    {f : ArmLower.Found} {is : ArmLower.Arm} (h : Keep.body k f = some is) : Kernel (gatherTask op T i) is := by
+  obtain ⟨e1, e2, e3⟩ := gatherKernel_run hk
+  rw [Keep.body_word e2] at h
+  have run : Kernel (K.task k []) is := body_kernel h fun ty _ => by
+    rw [e1] at ty
     obtain ⟨b, rfl, hb⟩ := typed_bytes ty
-    exact ((gatherKernel_run hK).2.2 hb).1
-  rw [Keep.check_word (gatherKernel_run hK).2.1] at h
-  exact check_fits (r := { name, guard := [], base := K, bounds, same := fun _ e => by cases e }) h
+    exact (e3 hb).1
+  intro rd wr cpu prog done xs s ty hg hv ha _
+  refine (run (prog := prog) (done := done) (xs := xs) (t := s) (by show Typed k.params xs; rw [e1]; exact ty) hg hv
+    (by show LeanNative.Loop.Mach.Args _ _ _ _ _ k.params _; rw [e1]; exact ha)
+    (by show LeanNative.Loop.Mach.Span _ _ (k.outSize xs).toNat; simp only [K.outSize, e2]; exact fun j hj => absurd hj (Nat.not_lt_zero j))).mono fun s' q => ?_
+  rintro b rfl hs
+  obtain ⟨_, e, hb⟩ := typed_bytes ty
+  cases e
+  have q : LeanNative.Loop.Mach.Result _ _ _ (k.denote [.bytes b]) := q
+  rw [(e3 hb).2 hs] at q
+  exact ⟨t, ht, q⟩
+
+theorem accepts_task {S S' : Task} (h1 : S.params = S'.params) (h2 : S.guard = S'.guard) (h3 : S.into = S'.into) {b : ArmLower.Arm}
+    {s : Option ArmLower.Arm} {bytes : List (BitVec 8)} (h : accepts S b s bytes = true) : accepts S' b s bytes = true := by
+  obtain ⟨⟩ := S; obtain ⟨⟩ := S'; cases h1; cases h2; cases h3; exact h
+
+/-- **Accepted bytes fit the task**, with or without a version for SVE. -/
+theorem gather_fits {t : Term 64 .word} {way : Shape ⊕ Words} {sve : Option (Term 64 .word × Shape)} {p : Plan}
+    (hp : gatherPlan name op t i way sve = some p) (ht : T t) (hu : ∀ u sh, sve = some (u, sh) → T u)
+    {f k : ArmLower.Found} {bytes : List (BitVec 8)} (h : Keep.check p f k bytes = true) : Fits (gatherTask op T i) bytes := by
+  obtain ⟨B, hB, hp⟩ := Option.bind_eq_some_iff.1 hp
+  obtain ⟨e1, e2, -⟩ := gatherKernel_run hB
+  have same : ∀ b s, accepts p.task b s bytes = true → accepts (gatherTask op T i) b s bytes = true := fun _ _ => by
+    have e : p.base = B ∧ p.guard = [] := by
+      split at hp
+      · cases hp; exact ⟨rfl, rfl⟩
+      · obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 hp; exact ⟨rfl, rfl⟩
+    exact accepts_task (by simp only [Plan.task, K.task, e.1, e1, gatherTask]) (by simp only [Plan.task, K.task, e.2, gatherTask])
+      (by simp only [Plan.task, K.task, e.1, e2, gatherTask])
+  unfold Keep.check at h
+  split at h
+  case h_2 => cases h
+  rename_i bs sv hb
+  split at hp
+  · cases hp
+    simp only [Keep.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
+    obtain ⟨_, h1, hb⟩ := hb
+    cases hb
+    exact ⟨_, none, gather_kernel hB ht h1, nofun, same _ _ h⟩
+  · rename_i u sh e
+    obtain ⟨V, hV, rfl⟩ := Option.map_eq_some_iff.1 hp
+    simp only [Keep.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb
+    obtain ⟨_, h1, _, h2, hb⟩ := hb
+    cases hb
+    exact ⟨_, some _, gather_kernel hB ht h1, fun is j => Option.some.inj j ▸ gather_kernel hV (hu u sh rfl) h2, same _ _ h⟩
 
 /-! ## On the elements of a Lean array -/
 
@@ -187,17 +243,33 @@ theorem slots_boxed (hn : n ≤ 32) (xs : Array α) : Slots (boxed xs) := fun j 
 
 end
 
-/-- The plan for `total g i` or `joined op g i` with elements of `n` bits and a result of `m` bits. There is none for sizes that
-`gathered_mixed` does not cover: a result with fewer bits than the elements would come from their low bits only. -/
-def mixPlan {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) (way : Shape ⊕ Words) : Option Plan :=
-  if n ≤ 32 ∧ n ≤ m ∧ m ≤ 64 ∧ 0 < m then gatherPlan name op (gatherTerm n op g way.isLeft) (op.start m i) way else none
+/-- The plan for `total g i` or `joined op g i` with elements of `n` bits and a result of `m` bits, and with `sve` a version for CPUs with SVE.
+There is none for sizes that `gathered_mixed` does not cover: a result with fewer bits than the elements would come from their low bits only. -/
+def mixPlan {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) (way : Shape ⊕ Words) (sve : Option Shape := none) :
+    Option Plan :=
+  if n ≤ 32 ∧ n ≤ m ∧ m ≤ 64 ∧ 0 < m then
+    gatherPlan name op (gatherTerm n op g way.isLeft) (op.start m i) way (sve.map fun sh => (gatherTerm n op g true, sh))
+  else none
 
-theorem mixPlan_some {m : Nat} {name : String} {n : Nat} {op : Mix} {g : Term m .word} {i : Nat} {way : Shape ⊕ Words} {p : Plan}
-    (hp : mixPlan name n op g i way = some p) :
-    (n ≤ 32 ∧ n ≤ m ∧ m ≤ 64 ∧ 0 < m) ∧ gatherPlan name op (gatherTerm n op g way.isLeft) (op.start m i) way = some p := by
+/-- The task of `mixPlan`. -/
+def mixTask {m : Nat} (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) : Task :=
+  gatherTask op (fun t => ∃ v, t = gatherTerm n op g v) (op.start m i)
+
+theorem mixPlan_sizes {m : Nat} {name : String} {n : Nat} {op : Mix} {g : Term m .word} {i : Nat} {way : Shape ⊕ Words} {sve : Option Shape}
+    {p : Plan} (hp : mixPlan name n op g i way sve = some p) : n ≤ 32 ∧ n ≤ m ∧ m ≤ 64 ∧ 0 < m := by
   unfold mixPlan at hp
   split at hp
-  · exact ⟨‹_›, hp⟩
+  · assumption
+  · cases hp
+
+theorem mix_fits {m : Nat} {name : String} {n : Nat} {op : Mix} {g : Term m .word} {i : Nat} {way : Shape ⊕ Words} {sve : Option Shape}
+    {p : Plan} (hp : mixPlan name n op g i way sve = some p) {f k : ArmLower.Found} {bytes : List (BitVec 8)}
+    (h : Keep.check p f k bytes = true) : Fits (mixTask n op g i) bytes := by
+  unfold mixPlan at hp
+  split at hp
+  · refine gather_fits hp ⟨_, rfl⟩ (fun u sh e => ?_) h
+    obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.1 e
+    cases e; exact ⟨true, rfl⟩
   · cases hp
 
 end Entry

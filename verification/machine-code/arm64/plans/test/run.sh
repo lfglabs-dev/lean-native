@@ -13,6 +13,10 @@ for kind in arrays words; do
   want=$(sed -n 's/^all: \([1-9][0-9]* cases, [0-9]* run\)$/\1/p' "$tmp/log")
   [ -n "$want" ] || { echo "NOT passed: no cases"; exit 1; }
   for cpu in max max,sve-default-vector-length=16 max,sve-default-vector-length=256 max,sve=off; do
+    if [ "$kind $cpu" = "words max,sve=off" ]; then
+      .lake/build/bin/cases "$tmp/cases" "${1:-1}" "${2:-100}" words-no-sve > "$tmp/log"
+      grep -q "^all: $want\$" "$tmp/log" || { echo "NOT passed: other cases without SVE"; exit 1; }
+    fi
     echo "CPU $cpu:"
     if "$qemu" -cpu $cpu "$tmp/harness" "$tmp/cases" > "$tmp/log"; then code=0; else code=$?; fi
     cat "$tmp/log"
