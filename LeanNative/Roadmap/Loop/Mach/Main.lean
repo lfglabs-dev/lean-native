@@ -346,9 +346,9 @@ theorem comp_runs {k : K} (hk : sup W k = true) {xs : List Arg} (zs : Live VR)
         (by rw [hst]; exact fun _ h => absurd h (Nat.not_lt_zero _)) (by rw [hst]; exact Nat.zero_le _)) hb
     obtain ⟨g, _⟩ := compExp_spec _ _ e hout 0 u hr2
     simp only [comp, ho', K.denote]
-    refine ⟨_, .seq (Runs.block _ _ _ _ _ r0 r1) (.seq r2 (runs_append (pure_runs _ u g.pure)
-      (runs_one (Val.rhs_ok _ _)))), ?_⟩
-    simp only [Result, Instr.exec, upd_same, Val.rhs_eval, g.val]; rfl
+    obtain ⟨_, _, r3⟩ := into_runs (rd := rd) (wr := wr) .res _ (compExp (fun _ => 0) e 0).2 u g.pure
+    refine ⟨_, .seq (Runs.block _ _ _ _ _ r0 r1) (.seq r2 r3), ?_⟩
+    simp only [Result, upd_same, g.val]; rfl
   | into size =>
     rw [ho'] at hout
     have hsz : k.outSize xs = size.eval (initVars 0 k.params xs []).1 := by

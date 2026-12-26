@@ -152,15 +152,35 @@ theorem runs_append {is js : List VInstr} {s t u : VSt W} (h : Runs rd wr (block
 theorem runs_one {i : VInstr} {s : VSt W} (h : i.Ok rd wr s) : Runs rd wr (block [i]) s (i.exec s) :=
   .seq (.ins h) .skip
 
+/-- `into` leaves the value in `r`; besides that only temporaries change. -/
+theorem into_runs (r : VR) (is : List VInstr) (v : Val) (s : VSt W) (h : ∀ i ∈ is, Pure 0 i) :
+    ∃ u, Tmp 0 s u ∧ Runs rd wr (block (into r is v)) s { u with x := upd u.x r (v.num (execL s is)) } := by
+  unfold into
+  split
+  · rename_i e hl
+    obtain ⟨hd, rfl⟩ : ∃ hd, is = hd ++ [.set (.tmp 0) e] := List.getLast?_eq_some_iff.1 hl
+    have hp : ∀ i ∈ hd, Pure 0 i := fun i hi => h i (by simp [hi])
+    have ho : e.Ok rd wr (execL s hd) := by
+      cases h (.set (.tmp 0) e) (by simp) with
+      | mk _ hr => exact hr _ _ _
+    refine ⟨_, pure_tmp hd s hp, ?_⟩
+    have hv : (Val.opd (.reg (.tmp 0))).num (execL s (hd ++ [.set (.tmp 0) e])) = e.eval (execL s hd) := by
+      simp only [Val.num, execL_append, execL, Instr.exec, Opd.eval_reg, upd_same]
+    rw [hv, List.dropLast_concat]
+    exact runs_append (pure_runs _ s hp) (runs_one ho)
+  · refine ⟨_, pure_tmp is s h, ?_⟩
+    rw [← Val.rhs_eval]
+    exact runs_append (pure_runs _ s h) (runs_one (Val.rhs_ok _ _))
+
 theorem sound_set (w : IntWidth) (x : Nat) (e : Exp w) (h : expSup e = true) :
     Sound W rd wr inp (.set w x e) := by
   intro lv l _ s t hr hm _
   obtain ⟨g, _⟩ := compExp_spec lv s.vars e h 0 t hr
-  have ht := g.tmp
+  obtain ⟨u, ht, hu⟩ := into_runs (rd := rd) (wr := wr) (nm lv w x) _ (compExp lv e 0).2 t g.pure
   have hw := (hr.tmp ht).set w x (e.eval s.vars)
-  refine ⟨_, runs_append (pure_runs _ t g.pure) (runs_one (Val.rhs_ok _ _)), ?_, ?_, ?_⟩
+  refine ⟨_, hu, ?_, ?_, ?_⟩
   · show Rel lv (s.vars.set (.int w, x) (e.eval s.vars)) _
-    simpa only [Instr.exec, Val.rhs_eval, g.val] using hw
+    simpa only [g.val] using hw
   · exact (hm.keep ht.m (Keep.tmp (lv := lv) (l := l) ht)).keep rfl
       (Keep.set (l := l) (.cur w x) _ _)
   · exact (Keep.tmp ht).trans (Keep.set (.cur w x) _ _)

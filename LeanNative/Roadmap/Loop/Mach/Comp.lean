@@ -231,12 +231,19 @@ def hold (r : VR) : Val → List VInstr × VOpd
   | .opd (.imm v) => ([], .imm v)
   | v => ([.set r v.rhs], .reg r)
 
+/-- `is`, then the value `v` in `r`. If the last instruction of `is` puts the value in the temporary 0, it writes to `r` at once:
+no copy. Only for temporaries that nothing reads later. -/
+def into (r : VR) (is : List VInstr) (v : Val) : List VInstr :=
+  match v, is.getLast? with
+  | .opd (.reg (.tmp 0)), some (.set (.tmp 0) e) => is.dropLast ++ [.set r e]
+  | _, _ => is ++ [.set r v.rhs]
+
 def compStmt (W : Nat) : Lv → Nat → Stmt → Code VR
   | _, _, .skip => .skip
   | lv, l, .seq a b => .seq (compStmt W lv l a) (compStmt W lv l b)
   | lv, _, .set w x e =>
     let (is, v) := compExp lv e 0
-    block (is ++ [.set (nm lv w x) v.rhs])
+    block (into (nm lv w x) is v)
   | lv, _, .load w x src off =>
     let (is, o) := compOpd lv off 0
     block (is ++ [.set (nm lv w x) (.load w (ptr src) o)])
@@ -365,7 +372,7 @@ def comp (W : Nat) (zs : Live VR) (k : K) : Code VR :=
   match k.out with
   | .word _ e =>
     let (is, v) := compExp lv e 0
-    .seq (block (zero ++ start)) (.seq (compStmt W lv 0 k.body) (block (is ++ [.set .res v.rhs])))
+    .seq (block (zero ++ start)) (.seq (compStmt W lv 0 k.body) (block (into .res is v)))
   | .into size =>
     .seq (block (zero ++ (start ++ [.set .out (.opd (.reg (.arg (argCount k.params))))])))
       (.seq (compStmt W lv 0 (.seq (clear 0 size) k.body)) (.ins (.set .res (.opd (.reg .out)))))

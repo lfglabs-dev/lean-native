@@ -69,7 +69,7 @@ do not depend on it, because their bytes do not come from `llc`.
 - `lake build` in `lower/`, with the root modules it needs: 139 jobs, 2 min 23 s, at most 2.7 GiB in a process. `LeanNative`, `Proofs`,
   `Tests`, `Roadmap` and the AMDGPU, Metal, CUDA, TPU and SPIR-V libraries build too. `leanchecker` on 25 modules: 99 s, 9.6 GiB.
 - Axioms of the theorems named here: `propext`, `Classical.choice`, `Quot.sound`.
-- Code size: 340 bytes (u32) and 332 (u64); NEON 620 and 436. Speed was not measured. Nothing ran on real hardware.
+- Code size: 324 bytes (u32) and 316 (u64); NEON 600 and 416. Speed was not measured. Nothing ran on real hardware.
 - Lines: 3280 in `Loop/Mach`, 3380 in `lower/ArmLower`, 418 in `lower/test`.
 - qemu against `K.denote`, `test/run.sh 505 5000`: 18656 cases at each of 4 SVE vector lengths (16, 32, 64, 256 bytes), 0 failures;
   444 of the 5000 random programs are refused. The harness reports all 3 planted faults.
