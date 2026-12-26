@@ -1,6 +1,7 @@
 import Lean
 import LeanNative.Proofs.Dataflow.LowerProofs
 import LeanNative.Proofs.Dataflow.RecurrenceProofs
+import LeanNative.Proofs.Dataflow.UnifiedAlgebraSoundness
 import LeanNative.Proofs.Dataflow.ScheduleSoundness
 import LeanNative.Proofs.Dataflow.WireSoundness
 import LeanNative.Proofs.Dataflow.TiledMatmulSoundness
@@ -234,6 +235,23 @@ and two-sided mutant theorems, enforcing:
 namespace LeanNative.Proofs
 
 open Lean Elab Command
+
+section ChunkedPureList
+
+local macro (priority := high) "[" xs:term,* "]" : term => do
+  let elems := xs.getElems
+  let rec build (fuel lo hi : Nat) : MacroM (TSyntax `term) := do
+    match fuel with
+    | 0 => elems.extract lo hi |>.foldrM (init := ← `(List.nil)) fun x acc => `(List.cons $x $acc)
+    | fuel' + 1 =>
+      if hi - lo ≤ 128 then
+        elems.extract lo hi |>.foldrM (init := ← `(List.nil)) fun x acc => `(List.cons $x $acc)
+      else
+        let mid := lo + (hi - lo) / 2
+        let l ← build fuel' lo mid
+        let r ← build fuel' mid hi
+        `(List.append $l $r)
+  build 20 0 elems.size
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
 def pureKernelTheorems : List Name :=
@@ -2726,7 +2744,38 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.decode_encode
   , ``LeanNative.Replace.encode_decode
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
+  , ``LeanNative.Dataflow.addCommLaw
+  , ``LeanNative.Dataflow.mulCommLaw
+  , ``LeanNative.Dataflow.xorCommLaw
+  , ``LeanNative.Dataflow.bandCommLaw
+  , ``LeanNative.Dataflow.borCommLaw
+  , ``LeanNative.Dataflow.CommUserMonoid.commLaw
+  , ``LeanNative.Dataflow.stridedLane_eq_laneFold
+  , ``LeanNative.Dataflow.kWayLanes_sound
+  , ``LeanNative.Dataflow.checkedKWay_sound
+  , ``LeanNative.Dataflow.checkedKWay_accepts
+  , ``LeanNative.Dataflow.monoidPowSeq_add
+  , ``LeanNative.Dataflow.monoidBinPow_eq_powSeq
+  , ``LeanNative.Dataflow.evalAffine_id
+  , ``LeanNative.Dataflow.evalAffine_comp
+  , ``LeanNative.Dataflow.affineLoop_eq_binPow
+  , ``LeanNative.Dataflow.loop_add
+  , ``LeanNative.Dataflow.loop_stripMine
+  , ``LeanNative.Dataflow.loopBinOp_add_commLaw
+  , ``LeanNative.Dataflow.loopBinOp_xor_commLaw
+  , ``LeanNative.Dataflow.loopBinOp_or_commLaw
+  , ``LeanNative.Dataflow.loopBinOp_and_commLaw
+  , ``LeanNative.Dataflow.loopAcc_strided_get
+  , ``LeanNative.Dataflow.loop_kWayBitVec_sound
+  , ``LeanNative.Dataflow.lfsrRec_checked_sound
+  , ``LeanNative.Dataflow.tropMinPathRec_checked_sound
+  , ``LeanNative.Dataflow.tropMaxCritRec_checked_sound
+  , ``LeanNative.Dataflow.false_goal_wrapping_u8_minPlus_not_distrib
+  , ``LeanNative.Dataflow.false_goal_maxPlus_zero_identity_refuted
+  , ``LeanNative.Dataflow.false_goal_nonComm_kWayLanes_refuted
   ]
+
+end ChunkedPureList
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/

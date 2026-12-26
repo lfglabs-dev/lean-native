@@ -1,23 +1,305 @@
+import LeanNative.Dataflow.Syntax
 import LeanNative.Transform.CertifiedGate
 
 /-!
-# Checked linear recurrences and 2D wavefronts (`LeanNative.Dataflow.Recurrence`)
+# Unified Monoid / Semiring Algebra, Superscalar `K`-Way Reductions, Checked Linear Recurrences & 2D Wavefronts (`LeanNative.Dataflow.Recurrence`)
 
-An untrusted solver proposes either a companion matrix for an order `L` linear recurrence over a
-semiring or an integer skew `U = [[a, b], [c, e]]` for a rectangular dynamic program. The
-checkers compare the proposal against the source recurrence and its complete dependency set;
-`CertifiedGate.withFallback` keeps the sequential definition whenever a check fails.
+Consolidates `Dataflow`'s monoid/homomorphism algebra (retiring the standalone `Dataflow/Algebra.lean`
+island) with `Lean.Grind.Semiring` matrix-power recurrences, tropical (`min-plus` / `max-plus`) and
+`GF(2)` semiring instances, `O(log n)` general monoid binary powering (`monoidBinPow`), and
+branch-free `K`-way superscalar strided accumulator splitting (`kWayLanes`).
 
-Each gate takes the proposal itself as its witness and bounds its list shape against a budget
-derived from the source (`recBudget`, `waveBudget`) before any check runs. The size is measured
-by `cellsCap`, which stops scanning once the budget is exceeded, so an oversize proposal costs
-`O(budget)` list steps to reject.
+An untrusted solver proposes either a `K`-way superscalar lane factor, a companion matrix for an
+order `L` linear recurrence over any `Semiring`, or an integer skew `U = [[a, b], [c, e]]` for a
+rectangular dynamic program. The checkers compare proposals against algebraic laws and dependency
+sets; `CertifiedGate.withFallback` keeps the sequential definition whenever a check fails.
 -/
 
 namespace LeanNative.Dataflow
 open Lean.Grind
 
-variable {α : Type}
+variable {α β : Type}
+
+/-! ## 1. Unified Monoid, Commutative Monoid, Homomorphism & `O(log n)` Powering Algebra -/
+
+def IsAssociative (op : α → α → α) := ∀ a b c, op (op a b) c = op a (op b c)
+def HasIdentity (op : α → α → α) (e : α) := (∀ a, op e a = a) ∧ (∀ a, op a e = a)
+def IsCommutative (op : α → α → α) := ∀ a b, op a b = op b a
+
+structure MonoidLaw (op : α → α → α) (idElem : α) : Prop where
+  assoc : IsAssociative op
+  identity : HasIdentity op idElem
+
+structure CommMonoidLaw (op : α → α → α) (idElem : α) : Prop extends MonoidLaw op idElem where
+  comm : IsCommutative op
+
+structure UserMonoid (α : Type) extends CustomOp α where
+  idElem : α
+  law : MonoidLaw apply idElem
+
+structure CommUserMonoid (α : Type) extends UserMonoid α where
+  comm : IsCommutative apply
+
+theorem CommUserMonoid.commLaw (m : CommUserMonoid α) : CommMonoidLaw m.apply m.idElem :=
+  { toMonoidLaw := m.law, comm := m.comm }
+
+def HomomorphismLaw (f : α → β) (op : α → α → α) (combine : β → β → β) :=
+  ∀ x y, f (op x y) = combine (f x) (f y)
+
+theorem addLaw : MonoidLaw ReduceOp.u64Add.eval 0 :=
+  ⟨UInt64.add_assoc, fun a => by simp [ReduceOp.eval], fun a => by simp [ReduceOp.eval]⟩
+theorem mulLaw : MonoidLaw ReduceOp.u64Mul.eval 1 :=
+  ⟨UInt64.mul_assoc, fun a => by simp [ReduceOp.eval], fun a => by simp [ReduceOp.eval]⟩
+theorem xorLaw : MonoidLaw ReduceOp.u64Xor.eval 0 := by
+  rw [show ReduceOp.u64Xor.eval = ConstructiveBitwise.wXor from rfl, ConstructiveBitwise.wXor_impl]
+  exact ⟨UInt64.xor_assoc, fun _ => UInt64.zero_xor, fun _ => UInt64.xor_zero⟩
+theorem bandLaw : MonoidLaw ReduceOp.u64Band.eval 0xffffffffffffffff := by
+  rw [show ReduceOp.u64Band.eval = ConstructiveBitwise.wAnd from rfl, ConstructiveBitwise.wAnd_impl]
+  exact ⟨UInt64.and_assoc, fun _ => UInt64.neg_one_and, fun _ => UInt64.and_neg_one⟩
+theorem borLaw : MonoidLaw ReduceOp.u64Bor.eval 0 := by
+  rw [show ReduceOp.u64Bor.eval = ConstructiveBitwise.wOr from rfl, ConstructiveBitwise.wOr_impl]
+  exact ⟨UInt64.or_assoc, fun _ => UInt64.zero_or, fun _ => UInt64.or_zero⟩
+theorem subNonAssoc : ∃ a b c : UInt64, (a - b) - c ≠ a - (b - c) :=
+  ⟨0, 0, 1, by decide⟩
+
+theorem addCommLaw : CommMonoidLaw ReduceOp.u64Add.eval 0 :=
+  { toMonoidLaw := addLaw, comm := UInt64.add_comm }
+theorem mulCommLaw : CommMonoidLaw ReduceOp.u64Mul.eval 1 :=
+  { toMonoidLaw := mulLaw, comm := UInt64.mul_comm }
+theorem xorCommLaw : CommMonoidLaw ReduceOp.u64Xor.eval 0 := by
+  refine { toMonoidLaw := xorLaw, comm := ?_ }
+  rw [show ReduceOp.u64Xor.eval = ConstructiveBitwise.wXor from rfl, ConstructiveBitwise.wXor_impl]
+  exact UInt64.xor_comm
+theorem bandCommLaw : CommMonoidLaw ReduceOp.u64Band.eval 0xffffffffffffffff := by
+  refine { toMonoidLaw := bandLaw, comm := ?_ }
+  rw [show ReduceOp.u64Band.eval = ConstructiveBitwise.wAnd from rfl, ConstructiveBitwise.wAnd_impl]
+  exact UInt64.and_comm
+theorem borCommLaw : CommMonoidLaw ReduceOp.u64Bor.eval 0 := by
+  refine { toMonoidLaw := borLaw, comm := ?_ }
+  rw [show ReduceOp.u64Bor.eval = ConstructiveBitwise.wOr from rfl, ConstructiveBitwise.wOr_impl]
+  exact UInt64.or_comm
+
+/-- A successful lookup carries its kernel evidence, never a caller-supplied flag. -/
+def ReduceOp.evidence (op : ReduceOp) : Option {e // MonoidLaw op.eval e} :=
+  match op with
+  | .u64Add => some ⟨0, addLaw⟩
+  | .u64Mul => some ⟨1, mulLaw⟩
+  | .u64Xor => some ⟨0, xorLaw⟩
+  | .u64Band => some ⟨_, bandLaw⟩
+  | .u64Bor => some ⟨0, borLaw⟩
+  | .u64Sub | .custom _ => none
+
+/-- Commutative monoid evidence required for strided `K`-way superscalar accumulator splitting. -/
+def ReduceOp.commEvidence (op : ReduceOp) : Option {e // CommMonoidLaw op.eval e} :=
+  match op with
+  | .u64Add => some ⟨0, addCommLaw⟩
+  | .u64Mul => some ⟨1, mulCommLaw⟩
+  | .u64Xor => some ⟨0, xorCommLaw⟩
+  | .u64Band => some ⟨_, bandCommLaw⟩
+  | .u64Bor => some ⟨0, borCommLaw⟩
+  | .u64Sub | .custom _ => none
+
+/-- `O(log n)` binary powering in any monoid `(op, e)` (including non-commutative affine maps). -/
+def monoidBinPow (op : α → α → α) (e x : α) : Nat → α
+  | 0 => e
+  | 1 => x
+  | k + 2 =>
+    let half := monoidBinPow op e x ((k + 2) / 2)
+    let sq := op half half
+    if (k + 2) % 2 = 0 then sq else op x sq
+termination_by k => k
+decreasing_by omega
+
+/-- Exact strided trip count for lane `r < K` over `[0, n)`: indices `r, r + K, r + 2K, … < n`. -/
+def laneTrips (n K r : Nat) : Nat :=
+  if n ≤ r then 0 else (n - 1 - r) / K + 1
+
+/-- Branch-free strided hardware accumulator loop for lane `r` (`m` steps of stride `K`). -/
+def stridedLane (op : α → α → α) (e : α) (K r : Nat) (f : Nat → α) : Nat → α
+  | 0 => e
+  | m + 1 => op (stridedLane op e K r f m) (f (m * K + r))
+
+/-- `K`-way superscalar / SIMD interleaved accumulator reduction over `[0, n)`:
+    runs `K` independent strided accumulators and folds their partial totals into `init`. -/
+def kWayLanes (op : α → α → α) (e : α) (K n : Nat) (init : α) (f : Nat → α) : α :=
+  op init (((List.range K).map fun r => stridedLane op e K r f (laneTrips n K r)).foldl op e)
+
+/-! ## 2. `GF(2)` & Tropical (`min-plus` / `max-plus`) `Lean.Grind.Semiring` Instances -/
+
+/-- `GF(2)` Boolean field (`⊕ = XOR`, `⊗ = AND`), enabling `O(L³ log n)` LFSR / parity recurrences. -/
+structure GF2 where
+  bit : Bool
+  deriving DecidableEq, Repr
+
+namespace GF2
+
+def zero : GF2 := ⟨false⟩
+def one : GF2 := ⟨true⟩
+def add (a b : GF2) : GF2 := ⟨xor a.bit b.bit⟩
+def mul (a b : GF2) : GF2 := ⟨a.bit && b.bit⟩
+
+def natCast : Nat → GF2
+  | 0 => zero
+  | n + 1 => add (natCast n) one
+
+def npow (a : GF2) : Nat → GF2
+  | 0 => one
+  | n + 1 => mul (npow a n) a
+
+instance : Add GF2 := ⟨add⟩
+instance : Mul GF2 := ⟨mul⟩
+instance : NatCast GF2 := ⟨natCast⟩
+instance (n : Nat) : OfNat GF2 n := ⟨natCast n⟩
+instance : SMul Nat GF2 := ⟨fun n a => mul (natCast n) a⟩
+instance : HPow GF2 Nat GF2 := ⟨npow⟩
+
+instance : Semiring GF2 where
+  add_zero a := by cases a with | mk b => cases b <;> rfl
+  add_comm a b := by cases a with | mk x => cases b with | mk y => cases x <;> cases y <;> rfl
+  add_assoc a b c := by
+    cases a with | mk x => cases b with | mk y => cases c with | mk z =>
+      cases x <;> cases y <;> cases z <;> rfl
+  mul_assoc a b c := by
+    cases a with | mk x => cases b with | mk y => cases c with | mk z =>
+      cases x <;> cases y <;> cases z <;> rfl
+  mul_one a := by cases a with | mk b => cases b <;> rfl
+  one_mul a := by cases a with | mk b => cases b <;> rfl
+  left_distrib a b c := by
+    cases a with | mk x => cases b with | mk y => cases c with | mk z =>
+      cases x <;> cases y <;> cases z <;> rfl
+  right_distrib a b c := by
+    cases a with | mk x => cases b with | mk y => cases c with | mk z =>
+      cases x <;> cases y <;> cases z <;> rfl
+  zero_mul a := by cases a with | mk b => cases b <;> rfl
+  mul_zero a := by cases a with | mk b => cases b <;> rfl
+  pow_zero _ := rfl
+  pow_succ _ _ := rfl
+
+end GF2
+
+/-- Tropical `min-plus` semiring over `ℕ ∪ {+∞}` (`none = +∞` is `0`, `some 0` is `1`,
+    `⊕ = min`, `⊗ = +`), enabling certified `O(L³ log n)` shortest-path / Viterbi recurrences. -/
+structure TropMin where
+  val : Option Nat
+  deriving DecidableEq, Repr
+
+namespace TropMin
+
+def zero : TropMin := ⟨none⟩
+def one : TropMin := ⟨some 0⟩
+
+def add (a b : TropMin) : TropMin :=
+  match a.val, b.val with
+  | none, y => ⟨y⟩
+  | x, none => ⟨x⟩
+  | some x, some y => ⟨some (min x y)⟩
+
+def mul (a b : TropMin) : TropMin :=
+  match a.val, b.val with
+  | some x, some y => ⟨some (x + y)⟩
+  | _, _ => ⟨none⟩
+
+def natCast : Nat → TropMin
+  | 0 => zero
+  | n + 1 => add (natCast n) one
+
+def npow (a : TropMin) : Nat → TropMin
+  | 0 => one
+  | n + 1 => mul (npow a n) a
+
+instance : Add TropMin := ⟨add⟩
+instance : Mul TropMin := ⟨mul⟩
+instance : NatCast TropMin := ⟨natCast⟩
+instance (n : Nat) : OfNat TropMin n := ⟨natCast n⟩
+instance : SMul Nat TropMin := ⟨fun n a => mul (natCast n) a⟩
+instance : HPow TropMin Nat TropMin := ⟨npow⟩
+
+instance : Semiring TropMin where
+  add_zero a := by rcases a with ⟨_ | x⟩ <;> rfl
+  add_comm a b := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> simp [HAdd.hAdd, Add.add, add, Nat.min_comm]
+  add_assoc a b c := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> rcases c with ⟨_ | z⟩ <;>
+      simp [HAdd.hAdd, Add.add, add, Nat.min_assoc]
+  mul_assoc a b c := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> rcases c with ⟨_ | z⟩ <;>
+      simp [HMul.hMul, Mul.mul, mul, Nat.add_assoc]
+  mul_one a := by rcases a with ⟨_ | x⟩ <;> simp [HMul.hMul, Mul.mul, mul, OfNat.ofNat, natCast, one, add, zero]
+  one_mul a := by rcases a with ⟨_ | x⟩ <;> simp [HMul.hMul, Mul.mul, mul, OfNat.ofNat, natCast, one, add, zero]
+  left_distrib a b c := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> rcases c with ⟨_ | z⟩ <;> try rfl
+    exact congrArg (TropMin.mk ∘ some) (show x + min y z = min (x + y) (x + z) by omega)
+  right_distrib a b c := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> rcases c with ⟨_ | z⟩ <;> try rfl
+    exact congrArg (TropMin.mk ∘ some) (show min x y + z = min (x + z) (y + z) by omega)
+  zero_mul a := by rcases a with ⟨_ | x⟩ <;> rfl
+  mul_zero a := by rcases a with ⟨_ | x⟩ <;> rfl
+  pow_zero _ := rfl
+  pow_succ _ _ := rfl
+
+end TropMin
+
+/-- Tropical `max-plus` semiring over `ℕ ∪ {-∞}` (`none = -∞` is `0`, `some 0` is `1`,
+    `⊕ = max`, `⊗ = +`), enabling certified `O(L³ log n)` critical-path / schedule recurrences. -/
+structure TropMax where
+  val : Option Nat
+  deriving DecidableEq, Repr
+
+namespace TropMax
+
+def zero : TropMax := ⟨none⟩
+def one : TropMax := ⟨some 0⟩
+
+def add (a b : TropMax) : TropMax :=
+  match a.val, b.val with
+  | none, y => ⟨y⟩
+  | x, none => ⟨x⟩
+  | some x, some y => ⟨some (max x y)⟩
+
+def mul (a b : TropMax) : TropMax :=
+  match a.val, b.val with
+  | some x, some y => ⟨some (x + y)⟩
+  | _, _ => ⟨none⟩
+
+def natCast : Nat → TropMax
+  | 0 => zero
+  | n + 1 => add (natCast n) one
+
+def npow (a : TropMax) : Nat → TropMax
+  | 0 => one
+  | n + 1 => mul (npow a n) a
+
+instance : Add TropMax := ⟨add⟩
+instance : Mul TropMax := ⟨mul⟩
+instance : NatCast TropMax := ⟨natCast⟩
+instance (n : Nat) : OfNat TropMax n := ⟨natCast n⟩
+instance : SMul Nat TropMax := ⟨fun n a => mul (natCast n) a⟩
+instance : HPow TropMax Nat TropMax := ⟨npow⟩
+
+instance : Semiring TropMax where
+  add_zero a := by rcases a with ⟨_ | x⟩ <;> rfl
+  add_comm a b := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> simp [HAdd.hAdd, Add.add, add, Nat.max_comm]
+  add_assoc a b c := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> rcases c with ⟨_ | z⟩ <;>
+      simp [HAdd.hAdd, Add.add, add, Nat.max_assoc]
+  mul_assoc a b c := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> rcases c with ⟨_ | z⟩ <;>
+      simp [HMul.hMul, Mul.mul, mul, Nat.add_assoc]
+  mul_one a := by rcases a with ⟨_ | x⟩ <;> simp [HMul.hMul, Mul.mul, mul, OfNat.ofNat, natCast, one, add, zero]
+  one_mul a := by rcases a with ⟨_ | x⟩ <;> simp [HMul.hMul, Mul.mul, mul, OfNat.ofNat, natCast, one, add, zero]
+  left_distrib a b c := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> rcases c with ⟨_ | z⟩ <;> try rfl
+    exact congrArg (TropMax.mk ∘ some) (show x + max y z = max (x + y) (x + z) by omega)
+  right_distrib a b c := by
+    rcases a with ⟨_ | x⟩ <;> rcases b with ⟨_ | y⟩ <;> rcases c with ⟨_ | z⟩ <;> try rfl
+    exact congrArg (TropMax.mk ∘ some) (show max x y + z = max (x + z) (y + z) by omega)
+  zero_mul a := by rcases a with ⟨_ | x⟩ <;> rfl
+  mul_zero a := by rcases a with ⟨_ | x⟩ <;> rfl
+  pow_zero _ := rfl
+  pow_succ _ _ := rfl
+
+end TropMax
 
 /-- `f 0 + ⋯ + f (n - 1)`, accumulated left to right (`n` additions). -/
 def sumN [Semiring α] (f : Nat → α) : Nat → α
