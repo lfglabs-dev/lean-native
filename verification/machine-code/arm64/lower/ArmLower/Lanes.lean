@@ -15,13 +15,18 @@ open Arm64 AsmCore LeanNative.Loop LeanNative.Loop.Mach LeanNative.Backend.Targe
 /-- The low `k` bits. -/
 def low (k : Nat) : BitVec 128 := (1#128 <<< k) - 1#128
 
-theorem low_bit {k : Nat} (h : k = 8 ∨ k = 32 ∨ k = 64) (j : Nat) : (low k).getLsbD j = decide (j < k) := by
-  have : low k = (BitVec.allOnes k).setWidth 128 := by rcases h with rfl | rfl | rfl <;> decide
-  rw [this, BitVec.getLsbD_setWidth, BitVec.getLsbD_allOnes]
-  by_cases e : j < k
-  · have : j < 128 := by omega
-    simp [e, this]
-  · simp [e]
+theorem low_bit {j : Nat} (hj : j < 128) (k : Nat) : (low k).getLsbD j = decide (j < k) := by
+  by_cases hk : k < 128
+  · have h : (1#128 <<< k).toNat = 2 ^ k := by
+      rw [BitVec.toNat_shiftLeft, BitVec.toNat_ofNat, Nat.one_mod_two_pow (by decide), Nat.one_shiftLeft,
+        Nat.mod_eq_of_lt (Nat.pow_lt_pow_right (by decide) hk)]
+    have h1 : 1#128 ≤ 1#128 <<< k := by rw [BitVec.le_def, h]; exact Nat.one_le_two_pow
+    rw [low, BitVec.getLsbD, BitVec.toNat_sub_of_le h1, h]
+    exact Nat.testBit_two_pow_sub_one k j
+  · have h : low k = BitVec.allOnes 128 := by
+      rw [low, BitVec.shiftLeft_eq_zero (by omega)]; decide
+    rw [h, BitVec.getLsbD_allOnes]
+    simp [hj, show j < k by omega]
 
 /-- A `for` loop of the model as a fold. -/
 theorem loop_range {β : Type} (n : Nat) (init : β) (f : Nat → β → β) :
@@ -37,7 +42,7 @@ theorem lane_fold {k : Nat} (h : k = 8 ∨ k = 32 ∨ k = 64) (g : Nat → BitVe
   | zero => simp
   | succ n ih =>
     rw [List.range_succ, List.foldl_append, List.foldl_cons, List.foldl_nil, BitVec.getLsbD_or, ih,
-      BitVec.getLsbD_shiftLeft, BitVec.getLsbD_and, low_bit h, Nat.succ_mul]
+      BitVec.getLsbD_shiftLeft, BitVec.getLsbD_and, low_bit (by omega), Nat.succ_mul]
     have hd := Nat.div_add_mod j k
     have hm := Nat.mod_lt j hk
     by_cases h1 : j < n * k
@@ -48,11 +53,11 @@ theorem lane_fold {k : Nat} (h : k = 8 ∨ k = 32 ∨ k = 64) (g : Nat → BitVe
         simp [h1, h2, e, e', hj, show j - n * k < k by omega]
       · simp [h1, h2, show ¬ j - n * k < k by omega]
 
-theorem laneAt_wide {k : Nat} (h : k = 32 ∨ k = 64) (v : BitVec 128) (i : Nat) :
+theorem laneAt_wide (k : Nat) (v : BitVec 128) (i : Nat) :
     (v >>> (i * k)) &&& low k = (laneAt k v i).setWidth 128 := by
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
-  rw [BitVec.getLsbD_and, low_bit (.inr h), BitVec.getLsbD_ushiftRight, BitVec.getLsbD_setWidth, laneAt,
+  rw [BitVec.getLsbD_and, low_bit hj, BitVec.getLsbD_ushiftRight, BitVec.getLsbD_setWidth, laneAt,
     BitVec.getLsbD_extractLsb']
   simp [hj, Bool.and_comm]
 
@@ -61,7 +66,7 @@ theorem zip_eq {k : Nat} (h : k = 32 ∨ k = 64) (a b : BitVec 128) (f : BitVec 
       vec k fun i => (f ((laneAt k a i).setWidth 128) ((laneAt k b i).setWidth 128)).setWidth k := by
   have e : zipSimdLanes true k a b f = (List.range (128 / k)).foldl
       (fun acc i => acc ||| ((f ((laneAt k a i).setWidth 128) ((laneAt k b i).setWidth 128) &&& low k) <<< (i * k))) 0 := by
-    simp only [← laneAt_wide h]
+    simp only [← laneAt_wide]
     exact loop_range (128 / k) 0#128 fun i acc => acc |||
       ((f (a >>> (i * k) &&& low k) (b >>> (i * k) &&& low k) &&& low k) <<< (i * k))
   have hk : 0 < k := by omega
@@ -144,12 +149,12 @@ theorem cnt_byte (x : BitVec 128) {i : Nat} (hi : i < 8) :
       ((List.range 8).countP fun j => ((x >>> (i * 8)) &&& low 8).getLsbD j) &&& low 8) <<< (i * 8))
   apply BitVec.eq_of_getLsbD_eq
   intro j hj
-  rw [BitVec.getLsbD_and, BitVec.getLsbD_ushiftRight, low_bit (.inl rfl), BitVec.getLsbD_ofNat]
+  rw [BitVec.getLsbD_and, BitVec.getLsbD_ushiftRight, low_bit hj, BitVec.getLsbD_ofNat]
   have hb := byteOnes_le x i
   by_cases h : j < 8
   · have hc : ((List.range 8).countP fun j => ((x >>> (i * 8)) &&& low 8).getLsbD j) = byteOnes x i := by
       refine List.countP_congr fun j hj => ?_
-      rw [BitVec.getLsbD_and, BitVec.getLsbD_ushiftRight, low_bit (.inl rfl)]
+      rw [BitVec.getLsbD_and, BitVec.getLsbD_ushiftRight, low_bit (by have := List.mem_range.1 hj; omega)]
       simp [List.mem_range.1 hj]
     rw [e, lane_fold (.inl rfl) _ _ _ (by omega), show (i * 8 + j) / 8 = i by omega,
       show (i * 8 + j) % 8 = j by omega, hc, BitVec.getLsbD_ofNat]
