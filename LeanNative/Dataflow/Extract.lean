@@ -309,10 +309,32 @@ def zetaNorm : Nat → Expr → Option Expr
   | fuel+1, e =>
     if hasLet e then do zetaNorm fuel (← zetaOnce e) else some e
 
+/-- What is left of a budget after one unit for each node of `e`, read as a tree. `none` if it does not suffice. -/
+def room : Expr → Nat → Option Nat
+  | _, 0 => none
+  | .app f a, n+1 => do room a (← room f n)
+  | .lam _ t b _, n+1 => do room b (← room t n)
+  | .forallE _ t b _, n+1 => do room b (← room t n)
+  | .letE _ t v b _, n+1 => do room b (← room v (← room t n))
+  | .mdata _ e, n+1 => room e n
+  | .proj _ _ e, n+1 => room e n
+  | _, n+1 => some n
+
+/-- The most nodes that `recognizeZeta?` reads in one pass. The square loop has a few hundred. -/
+def nodeLimit : Nat := 4096
+
+/-- `zetaNorm`, but `none` as soon as the term has `nodeLimit` nodes. An unfolded `let` shares its value, so forty times
+`let x := x + x` is a small term in memory and has 2 ^ 40 nodes for a function that reads it as a tree. -/
+def zetaWithin : Nat → Expr → Option Expr
+  | 0, e => if (room e nodeLimit).isNone || hasLet e then none else some e
+  | fuel+1, e =>
+    if (room e nodeLimit).isNone then none
+    else if hasLet e then do zetaWithin fuel (← zetaOnce e) else some e
+
 /-- Recognize `e` after one zeta-normalization of `let`-bound loop indices.
 The proved `view` / `recognizeBody` matchers are unchanged. -/
 def recognizeZeta? (e : Expr) (ext := noExtensions) : Option Kernel := do
-  recognize? (← zetaNorm 64 e) ext
+  recognize? (← zetaWithin 64 e) ext
 
 /-- Same as `extractExpr?` after one zeta-normalization. `none` on a refused body. -/
 def extractZeta? (body : Expr) (n : UInt64) (ext := noExtensions) : Option DataflowPlan := do
