@@ -403,6 +403,19 @@ def exportSymbolCollision? (env : Environment) (pkgPfx : String) (names : List N
       return (sym, n, owner)
     byExport <|> byExtern
 
+/-- `(sym, decl)` when a local declaration, or one that local code calls, has a C name with the prefix of the runtime
+    shims (`lean_native_rt_`) through `@[export]` or `@[extern]`. Native code calls its shims by these names, so such a
+    call would run the shim, where stock Lean runs the program's own function or finds none. The names are read from
+    the environment, not from `calleeInfo?`, which has no record of a callee with an unsupported signature. -/
+def shimSymbolCollision? (env : Environment) (decls : List (Decl .impure)) : Option (String × Name) :=
+  let called : List Name := decls.flatMap fun d =>
+    match d.value with
+    | .code code => collectCalleeNames 16384 code
+    | .extern _ => []
+  (decls.map (·.name) ++ called).findSome? fun n =>
+    ((exportOf env n).toList ++ (getExternNameFor env `c n).toList).find? (·.startsWith "lean_native_rt_")
+      |>.map fun sym => (sym, n)
+
 /-- `(sym, decl)` when the local `decl` exports a symbol that `libleanshared`, linked into every
     binary, already defines. The dynamic link would let `decl` replace that function. A toolchain
     module's own declarations are exempt: under `--from-olean` the symbol is theirs. -/
@@ -452,6 +465,9 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
     if let some (sym, decl, owner) := exportSymbolCollision? env pkgPfx names then
       throwError "[lean-native] fail-closed: export symbol collision on '{sym}': '{decl}' names it \
         and it is the mangled name of '{owner}'; rename the symbol"
+    if let some (sym, decl) := shimSymbolCollision? env impureDecls then
+      throwError "[lean-native] fail-closed: export symbol collision on '{sym}': '{decl}' names it \
+        and names with the prefix lean_native_rt_ belong to the lean-native runtime; rename the symbol"
   let (raw, fbs) ← ingestLocalImpureModule moduleName pkgPfx
   let stock := (inlineExternCallers env impureDecls).map (mangleDeclName pkgPfx)
   let fbs := fbs ++ (raw.decls.filter (stock.contains ·.name)).map (·.name, "calls_inline_extern")

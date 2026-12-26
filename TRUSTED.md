@@ -26,7 +26,7 @@ host CPU hardware.
 
 ### `lean.h` ABI forwarding shim and Stage C1 scalar pool
 
-`runtime/lean_native_rt.c`, 568 lines
+`runtime/lean_native_rt.c`, 570 lines
 
 - **Does:** Exports 165 non-inline C symbols (`lean_native_rt_*`) in 1-to-1 bijection with
   `LeanNative/Backend/RuntimeAbi.lean` forwarding `static inline` helpers from Lean 4's `<lean/lean.h>`
@@ -41,7 +41,8 @@ host CPU hardware.
   `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` resolves a
   pre-compiled `lean_native_rt.bc` (for `--lto=thin`) or `lean_native_rt.o` (for `--lto=off`) when
   installed in the runtime search path, falling back to compiling `runtime/lean_native_rt.c` to
-  bitcode and linking it into `lnir.o` with `-mlink-builtin-bitcode`.
+  bitcode. `BuildExe.compileWithRuntime` links the bitcode with the generated module into `lnir.o`
+  (clang's `-mlink-bitcode-file` for the module, `-mlink-builtin-bitcode` for the shims).
 - **Trusted:**
   - Each `lean_native_rt_*` C function forwards its `<lean/lean.h>` primitive unchanged, so
     ownership is the primitive's own (the `b_lean_obj_arg` / `lean_obj_arg` / `lean_obj_res`
@@ -169,7 +170,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1132 lines
+`LeanNative/Driver/BuildExe.lean`, 1154 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -202,7 +203,7 @@ the runtime.
 
 ### Replacement gate
 
-`LeanNative/Driver/ReplaceGate.lean`, 989 lines
+`LeanNative/Driver/ReplaceGate.lean`, 1019 lines
 
 - **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
   `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
@@ -213,6 +214,10 @@ the runtime.
     kernel check them again. It refuses any other form of statement, any axiom besides `propext`,
     `Classical.choice` and `Quot.sound`, and attributes that give `f` or what it reaches other code. It
     returns the `k` it decoded and the C names that the modules claim.
+  - `acceptEquation homes`: the same checks for a theorem `f = s`. `s` must be a definition of a module in
+    `homes`, and everything it depends on must be in `homes` or in the gate's base: `Init`, `Std` and
+    `LeanNative.Transform.Replace.Kernel`. It returns the name `s`. Only the check `verification/gate-equation`
+    calls it so far, no command of the compiler.
   - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
     code is what the toolchain alone makes of the definition. Both run in `build-exe`.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
@@ -236,6 +241,9 @@ the runtime.
   Taken on trust in this file:
   - What `accept` accepts is a theorem of Lean's kernel about the function in the hashed file, and the
     attributes it reads name every C symbol that a module claims.
+  - A caller of `acceptEquation` chooses `homes`, puts digests that it knows for these modules into the table,
+    and decides whether `s` is what its replacement computes. `Replace.every_call_words` and
+    `Replace.installed_program` say nothing about such a replacement.
   - No function in `quiet` has an effect that Lean's equality does not see, and the refusals above are
     enough for the calls in the module, in stock's C text and in closures to reach the kernel.
   - Lean's kernel and runtime and `/usr/bin/sha256sum` are right, and nobody else writes in the gate's
