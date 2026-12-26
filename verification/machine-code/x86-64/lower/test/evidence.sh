@@ -19,7 +19,7 @@ lake env lean -o "$tmp/Hardware.olean" test/Hardware.lean
   echo "lean $(lake env lean --version)"
   echo "seed $seed"
   echo "cases $cases"
-  lake env sh -c 'LEAN_PATH=$LEAN_PATH:$1 lean test/Depends.lean' sh "$tmp" > "$tmp/modules"
+  lake env sh -c 'LEAN_PATH=$LEAN_PATH:$1 TEST=Hardware lean ../../Depends.lean' sh "$tmp" > "$tmp/modules"
   sed -n -e 's|\.|/|g' -e 's|^LeanNative/.*|&.lean|p' -e 's|^Kernels/.*|verification/machine-code/x86-64/kernels/&.lean|p' \
     -e 's|^X86Lower/.*|verification/machine-code/x86-64/lower/&.lean|p' "$tmp/modules" > "$tmp/files"
   for f in Hardware.lean hardware.c hardware.sh; do echo "verification/machine-code/x86-64/lower/test/$f"; done >> "$tmp/files"

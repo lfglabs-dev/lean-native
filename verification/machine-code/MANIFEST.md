@@ -31,7 +31,7 @@ It computes everything again and only then compares, so a manifest cannot vouch 
 3. **Forms.** x86: a small reader evaluates the lists of `X86Lower/Forms.lean` and refuses syntax that it does not know. `emit_forms` proves
    that the lowering emits nothing else.
 4. **Evidence.** Each form needs a row with cases and without differences. The log names the model's commit, the patch, and every file of
-   this repository that decides the cases: `test/Depends.lean` follows the definitions in Lean. If one of them has another hash now, the
+   this repository that decides the cases: `Depends.lean` follows the definitions in Lean. If one of them has another hash now, the
    log is evidence for another revision and the check fails.
 5. **Review.** Any change of a manifest fails until its digest in `report.py` is changed by hand. `report.py` also refuses an entry
    of `TRUSTED.md` for an incomplete manifest or for a single file of a model.
@@ -43,11 +43,13 @@ It computes everything again and only then compares, so a manifest cannot vouch 
 - Other proofs of the lowering: nothing, unless they import another file of the model.
 
 ## ARM
-`ArmLower/Encode.lean` lists the instructions that can be encoded; that is more than what is emitted, and no hardware run is ordered by form. So the
-manifest says `incomplete` and why. Pull request #384 brings `ArmLower/Forms.lean`. From then on the check demands `arm64/lower/evidence/<name>` for these
-forms. It has the lines `test`, `date`, `upstream`, `system`, `seed`, `cases`, one line `file <SHA-256>  <path>` for each of `Forms.lean`, `Emit.lean`,
-`Encode.lean`, `test/Snippets.lean` and `difftest/emitted.py`, then `log`, `processor: <name>`, and the table of `difftest/emitted.py`. The table that #384 has now
-is not enough: it ran before the last changes of two of these files. Whether the table has every form is checked by `FormsTested.lean` in the Lean build, not here.
+Without `ArmLower/Forms.lean` the manifest lists the instructions of `ArmLower/Encode.lean`. That is more than what is emitted, so its status
+is `incomplete`. With it, the forms are the rows of `lower/test/forms-spark.tsv`; `FormsTested.lean` compares them with `Forms.lean` in the
+Lean build, not here. Each log in `lower/evidence/` is one run of `difftest/emitted.py` on one kind of core. It names the hash of that table and of
+the files that decide the cases, and has the same lines at its top as an x86 log.
+
+A log for another revision counts for no form. For x86 that is an error. For ARM the status says it, `incomplete: ... evidence for another
+revision: ...`, and `report.py` refuses the entry. This is `may_be_incomplete` in `manifest.py`; remove it with the first complete manifest.
 
 ## CI
 One step of `roadmap-conformance.yml`, for every pull request and every push to `main`: fetch both trees, check, plant the faults, check the size and

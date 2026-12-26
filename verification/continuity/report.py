@@ -512,7 +512,7 @@ LAKEFILE_TEXT = '2403336a2dc2c0738bfaec5e01f6f27212965b6d96b22e149971cdb0bf26949
 # what changed in it, then the new value is written here by hand. No script updates it.
 MANIFESTS = {
     'verification/machine-code/arm64/manifest.json': '6fe5688c4f295a72a6e25150bbf69212425a499805e9a1deb4209649bcdac5cd',
-    'verification/machine-code/x86-64/manifest.json': 'fd3361a53a2588f92a818a71a54633c46680ee6841c17a5764bfe484ebf6f877',
+    'verification/machine-code/x86-64/manifest.json': 'c80db9b91cb0d608e37833965471e39e0da428a241eeccce117b7eac958a1962',
 }
 
 BV_DECIDE_FORBIDDEN_FILES = (

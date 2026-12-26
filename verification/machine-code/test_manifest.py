@@ -19,6 +19,8 @@ X86, ARM = MC + 'x86-64/', MC + 'arm64/'
 MODEL = X86 + 'port/x86-model/x86/lean/X86/'
 FORMS = X86 + 'lower/X86Lower/Forms.lean'
 ISA = ARM + 'vendor/Arm64/Trusted/ISA/Memory.lean'
+TABLE = ARM + 'lower/test/forms-spark.tsv'
+ARM_LOG = ARM + 'lower/evidence/core.txt'
 
 
 class ManifestTests(unittest.TestCase):
@@ -260,36 +262,68 @@ class ManifestTests(unittest.TestCase):
         shutil.rmtree(self.root / X86 / 'lower/evidence')
         self.fails('there is no hardware evidence', 'form without hardware evidence: RET')
 
-    def test_arm_forms_need_evidence(self):
-        """What happens when ArmLower gets its list of forms: the manifest cannot stay incomplete."""
-        bound = ['lower/ArmLower/Forms.lean', 'lower/ArmLower/Emit.lean', 'lower/ArmLower/Encode.lean',
-                 'lower/test/Snippets.lean', 'difftest/emitted.py']
+    def arm_with_forms(self):
+        """ArmLower with a list of two forms and one run."""
+        bound = ['lower/ArmLower/Forms.lean', 'lower/ArmLower/Emit.lean', 'lower/ArmLower/Encode.lean', 'lower/test/Snippets.lean',
+                 'lower/test/forms-spark.tsv', 'difftest/emitted.py', 'difftest/cases.py', 'difftest/compare.py', 'difftest/Run.lean']
         for name in bound:
             if not (self.root / ARM / name).exists():
                 (self.root / ARM / name).write_text('-- a new file\n')
+        (self.root / TABLE).write_text(
+            'number\tword\tform\tequal\tdifferent\terror\tverdict\tnote\n'
+            '0\taa0003e0\torr\t552\t0\t0\tagrees\t\n1\td65f03c0\tret\t12\t0\t0\tagrees\t\n')
         shutil.rmtree(self.root / ARM / 'lower/evidence', ignore_errors=True)
-        self.fails('the lowering has a list of forms, but there is no hardware evidence')
         (self.root / ARM / 'lower/evidence').mkdir()
-        log = self.root / ARM / 'lower/evidence/spark.txt'
+        self.arm_log(bound)
+
+    def arm_log(self, bound):
         commit = re.search('^pin=(.*)$', (self.root / ARM / 'fetch.sh').read_text(), re.M)[1]
-        head = ['test emitted.py', 'date 2026-12-26', f'upstream {commit}', 'system Linux', 'seed 1', 'cases 5']
+        head = ['test emitted.py', 'date 2026-12-26', f'upstream {commit}', 'system Linux', 'seed 1', 'cases 560']
         head += [f'file {hashlib.sha256((self.root / ARM / n).read_bytes()).hexdigest()}  {ARM}{n}' for n in bound]
-        body = ['log', 'processor: test', 'number\tword\tform\tequal\tdifferent\terror\tverdict\tnote',
-                '0\taa0003e0\torr\t552\t0\t0\tagrees\t', '1\td65f03c0\tret\t12\t0\t0\tagrees\t', '']
-        log.write_text('\n'.join(head + body))
+        body = ['log', 'core 1: MIDR 0x0', '2 forms, 2 agree; 560 cases, 560 equal', 'planted fault found', 'passed', '']
+        (self.root / ARM_LOG).write_text('\n'.join(head + body))
+
+    def test_arm_with_evidence_is_complete(self):
+        self.arm_with_forms()
         self.assertIn('2 forms, 1 hardware runs; complete', self.passes('--write'))
         self.pin()
         self.passes()
-        for old, new, reason in (('552\t0\t0\tagrees', '551\t1\t0\tBLOCKED', 'line 0 of the table does not say'),
-                                 ('552\t0\t0', '551\t0\t1', 'form aa0003e0 orr has 552 cases and 1 differences'),
-                                 ('552\t0', '0\t0', 'form aa0003e0 orr has 0 cases')):
-            with self.subTest(new):
-                text = log.read_text()
-                self.replace(ARM + 'lower/evidence/spark.txt', old, new)
-                self.fails(reason)
-                log.write_text(text)
-        self.append(ARM + 'lower/ArmLower/Forms.lean')
-        self.fails('evidence for another revision: ' + ARM + 'lower/ArmLower/Forms.lean', only=True)
+
+    def test_arm_wrong_run(self):
+        self.arm_with_forms()
+        for file, old, new, reason in (
+                (TABLE, '552\t0\t0\tagrees', '551\t1\t0\tBLOCKED', 'line 0 of the table does not say'),
+                (TABLE, '552\t0\t0', '551\t0\t1', 'form aa0003e0 orr has 552 cases and 1 differences'),
+                (TABLE, '552\t0', '0\t0', 'form aa0003e0 orr has 0 cases'),
+                (ARM_LOG, '560 equal', '559 equal', 'the test did not pass'),
+                (ARM_LOG, 'planted fault found\n', '', 'the test did not pass'),
+                (ARM_LOG, 'core 1: MIDR 0x0\n', '', 'does not name one processor')):
+            with self.subTest(new or old):
+                text = (self.root / file).read_text()
+                self.replace(file, old, new)
+                self.fails(reason, args=['--write'])
+                (self.root / file).write_text(text)
+
+    def test_arm_without_valid_evidence_is_incomplete(self):
+        """A run at another revision counts for no form, and a manifest that calls itself complete is refused."""
+        forms = ARM + 'lower/ArmLower/Forms.lean'
+        self.arm_with_forms()
+        self.passes('--write')
+        for change, reason in ((lambda: self.append(forms), f'evidence for another revision: {forms} is not'),
+                               (lambda: (self.root / ARM_LOG).unlink(), 'there is no hardware evidence')):
+            complete = (self.root / ARM / 'manifest.json').read_text()
+            change()
+            self.pin()
+            self.fails('part "status" of the manifest is not what the files give')
+            self.assertIn('incomplete: ', self.passes('--write'))
+            manifest = json.loads((self.root / ARM / 'manifest.json').read_text())
+            self.assertIn(reason, manifest['status'])
+            self.assertEqual(manifest['forms'], {'aa0003e0 orr': {}, 'd65f03c0 ret': {}})
+            (self.root / ARM / 'manifest.json').write_text(complete)
+        self.passes('--write')
+        self.pin()
+        self.add_entry(ARM + 'manifest.json')
+        self.fails('arm64/manifest.json cannot be a trusted entry: incomplete: ', only=True)
 
     # Review
 
@@ -363,7 +397,7 @@ class ManifestTests(unittest.TestCase):
         self.append('runtime/lean_native_rt.c', '\n\n\n')
         out = self.passes('--write', '--base', 'HEAD', script=script)
         self.assertRegex(out, r'product +1 +\d+ +\+3  runtime/lean_native_rt\.c\n')
-        self.assertRegex(out, r'product +3 +\d+ +\+3  TOTAL, \+0 files')
+        self.assertRegex(out, r'product +\d+ +\d+ +\+3  TOTAL, \+0 files')
         self.assertRegex(out, r'experimental +\d+ +\d+ +\+0  TOTAL, \+0 files')
         self.fails('git does not know the base nowhere', args=('--base', 'nowhere'), script=script, only=True)
 

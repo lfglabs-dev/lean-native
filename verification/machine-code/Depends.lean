@@ -1,8 +1,7 @@
 import Lean
-import Hardware
 
-/-! The modules whose definitions decide the cases of `Hardware.lean` and the list of forms: all constants that this file
-reaches through types and values, without the proofs. `evidence.sh` binds a hardware log to these files, so that a changed
+/-! The modules whose definitions decide the cases of a hardware test and the list of forms: all constants that the module
+of the test, named by the variable `TEST`, reaches through types and values, without the proofs. `evidence.sh` binds a hardware log to these files, so that a changed
 proof does not call for a new run and a changed instruction does. -/
 
 open Lean
@@ -24,11 +23,12 @@ partial def reach (env : Environment) (todo : List Name) (seen : NameSet) : Name
       reach env (used.toList ++ more ++ rest) (seen.insert n)
 
 run_cmd
-  let env ← getEnv
-  let some test := env.getModuleIdx? `Hardware | throwError "Hardware is not imported"
+  let some name := (← IO.getEnv "TEST").map (·.toName) | throwError "TEST is not set"
+  let env ← importModules #[{ module := name }] {}
+  let some test := env.getModuleIdx? name | throwError "{name} is not imported"
   let reached := reach env (env.header.moduleData[test.toNat]!.constNames.toList) {}
   let mut modules : NameSet := {}
   for n in reached do
     if let some i := env.getModuleIdxFor? n then modules := modules.insert env.header.moduleNames[i.toNat]!
   for m in modules do
-    unless [`Init, `Std, `Lean, `Hardware].contains m.getRoot do IO.println m
+    unless [`Init, `Std, `Lean, name].contains m.getRoot do IO.println m

@@ -38,7 +38,10 @@ CPUS = {
                   licence=('Apache-2.0', ['vendor/LICENSE']),
                   theorem='ArmLower.emit_forms', not_tested=[('lower/HARDWARE.md', '## Not covered'), ('README.md', '## Not done')],
                   bound=['lower/ArmLower/Forms.lean', 'lower/ArmLower/Emit.lean', 'lower/ArmLower/Encode.lean',
-                         'lower/test/Snippets.lean', 'difftest/emitted.py'],
+                         'lower/test/Snippets.lean', 'lower/test/forms-spark.tsv', 'difftest/emitted.py', 'difftest/cases.py',
+                         'difftest/compare.py', 'difftest/Run.lean'],
+                  # Until the first complete manifest: a missing or outdated run makes it `incomplete`, not wrong.
+                  may_be_incomplete=True,
                   summaries={'results/difftest-spark-hardware.md': 'Snippets, not forms: Cortex-X925 and Cortex-A725, 25 December '
                              '2026, 100 seeds; 71 of 74 snippets agree',
                              'results/difftest-qemu10.0.13-vl128-100seeds.tsv': 'The same snippets under qemu, not on hardware'}),
@@ -77,7 +80,7 @@ def walk(folder):
 
 class Check:
     def __init__(self, cpu, offline):
-        self.cpu, self.offline, self.errors, self.notes = cpu, offline, [], []
+        self.cpu, self.offline, self.errors, self.notes, self.gaps = cpu, offline, [], [], []
         self.dir = HERE / cpu
         self.config = CPUS[cpu]
         self.model = self.dir / self.config['model']
@@ -85,6 +88,13 @@ class Check:
     def error(self, text):
         if text not in self.errors:
             self.errors.append(text)
+
+    def gap(self, text):
+        """Evidence that is missing or outdated."""
+        if self.config.get('may_be_incomplete'):
+            self.gaps.append(text)
+        else:
+            self.error(text)
 
     def name(self, path):
         return Path(path).relative_to(self.dir).as_posix()
@@ -238,7 +248,7 @@ class Check:
     # Forms and evidence
 
     def check_bound(self, label, files):
-        """The log says which files of this repository it depends on; `test/Depends.lean` follows the definitions to
+        """The log says which files of this repository it depends on; `Depends.lean` follows the definitions to
         find them. Without Lean this checks that the test itself is there and that each instruction `Form.insn` names
         has a definition in one of these files."""
         prefix = self.dir.relative_to(ROOT).as_posix() + '/'
@@ -280,7 +290,7 @@ class Check:
         need = {'date', 'upstream', 'system', 'seed', 'cases'}
         if not need <= head.keys():
             raise Refused(f'{label}: does not state {sorted(need - head.keys())}')
-        cpu = [ln.removeprefix('processor: ') for ln in body if ln.startswith('processor: ')]
+        cpu = [m[1] for ln in body if (m := re.fullmatch(r'(?:processor: |core \d+: (?=MIDR ))(.*)', ln))]
         if len(cpu) != 1:
             raise Refused(f'{label}: does not name one processor')
         _, commit = self.pin()
@@ -291,9 +301,9 @@ class Check:
             now = ROOT / name
             revision.append((name, digest, entry(now)[0] if now.is_file() else None))
         self.check_bound(label, files)
-        for name, tested, now in revision:
-            if tested != now:
-                self.error(f'{label}: evidence for another revision: {name} is not the one that was tested')
+        other = [name for name, tested, now in revision if tested != now]
+        for name in other:
+            self.gap(f'{label}: evidence for another revision: {name} is not the one that was tested')
         for name, cases, differences in self.rows(label, body, int(head['cases'])):
             if name in rows:
                 self.error(f'{label}: form {name} occurs twice')
@@ -301,23 +311,36 @@ class Check:
                 self.error(f'{label}: form {name} has {cases} cases and {differences} differences')
             rows[name] = cases
         run = dict(sha256=entry(path)[0], cpu=cpu[0], date=head['date'], system=head['system'], seed=int(head['seed']),
-                   cases_per_form=int(head['cases']), forms=len(rows), cases=sum(rows.values()), differences=0)
+                   cases_per_form=int(head['cases']) if self.cpu == 'x86-64'
+                   else [min(rows.values(), default=0), max(rows.values(), default=0)],
+                   forms=len(rows), cases=sum(rows.values()) if self.cpu == 'x86-64' else int(head['cases']), differences=0)
+        if other and self.config.get('may_be_incomplete'):
+            run['other_revision'] = other
         return run, rows
+
+    def table(self):
+        """Name, cases and differences of each ARM form, from the table of `difftest/emitted.py`. A comparison counts for several
+        forms, so the cases do not add up to those of the run."""
+        name = 'lower/test/forms-spark.tsv'
+        lines = (self.dir / name).read_text(encoding='utf-8').splitlines()
+        columns = lines[0].split('\t')
+        if columns[:3] != ['number', 'word', 'form'] or len(lines) < 2 or any(ln.count('\t') != len(columns) - 1 for ln in lines):
+            raise Refused(f'{name}: not the table of emitted.py')
+        for number, line in enumerate(lines[1:]):
+            row = dict(zip(columns, line.split('\t')))
+            if row['number'] != str(number) or row['verdict'] != 'agrees':
+                self.error(f'{name}: line {number} of the table does not say that the form agrees')
+            bad = int(row['different']) + int(row['error'])
+            yield f'{row["word"]} {row["form"]}', int(row['equal']) + bad, bad
 
     def rows(self, label, body, cases):
         if self.cpu == 'arm64':
-            # The table of `difftest/emitted.py`.
-            start = [i for i, ln in enumerate(body) if ln.startswith('number\tword\tform\t')]
-            if len(start) != 1:
-                raise Refused(f'{label}: not one table')
-            columns = body[start[0]].split('\t')
-            for number, line in enumerate(body[start[0] + 1:]):
-                row = dict(zip(columns, line.split('\t')))
-                if row.get('number') != str(number) or row.get('verdict') != 'agrees':
-                    self.error(f'{label}: line {number} of the table does not say that the form agrees')
-                    continue
-                bad = int(row['different']) + int(row['error'])
-                yield f'{row["word"]} {row["form"]}', int(row['equal']) + bad, bad
+            # The runs on all processors give the same table.
+            rows = list(self.table())
+            for line in (f'{len(rows)} forms, {len(rows)} agree; {cases} cases, {cases} equal', 'planted fault found', 'passed'):
+                if body.count(line) != 1:
+                    self.error(f'{label}: the test did not pass: no line "{line}"')
+            yield from rows
             return
         found = [m for ln in body if (m := re.fullmatch(r'(\S.*?) +(\d+) +(\d+) +(\d+) +([CPAZSO]*) +(\d+)', ln))]
         total = len(found)
@@ -336,14 +359,16 @@ class Check:
         for path in sorted((self.dir / 'lower/evidence').glob('*')):
             run, rows = self.log(path)
             runs[self.name(path)] = run
+            if self.gaps and 'other_revision' in run:
+                continue
             for name, cases in rows.items():
                 covered.setdefault(name, {})[self.name(path)] = cases
         listed = self.dir / self.config['bound'][0]
         if self.cpu == 'x86-64':
             names = x86_forms(listed.read_text(encoding='utf-8'))
         elif listed.is_file():
-            # The rows are the forms of the files that the log is bound to; Lean computes the list by running `emit`.
-            names = list(covered)
+            # Lean computes the list by running `emit`; `FormsTested.lean` compares it with this table.
+            names = [name for name, _, _ in self.table()]
         else:
             encode = (self.dir / 'lower/ArmLower/Encode.lean').read_text(encoding='utf-8')
             arms = re.findall(r'^  \| (\.\S.*?) =>', encode.split('\ndef encode ', 1)[1].split('\ndef ', 1)[0], re.M)
@@ -352,13 +377,13 @@ class Check:
             return ('incomplete: ArmLower has no list of the forms that it emits yet, so no run can cover each of them',
                     {arm: {} for arm in arms}, runs)
         if not runs:
-            self.error('the lowering has a list of forms, but there is no hardware evidence')
+            self.gap('the lowering has a list of forms, but there is no hardware evidence')
         for name in names:
-            if name not in covered:
+            if name not in covered and not self.gaps:
                 self.error(f'form without hardware evidence: {name}')
         for name in covered.keys() - set(names):
             self.error(f'evidence for a form that the lowering does not have: {name}')
-        return 'complete', {name: covered.get(name, {}) for name in names}, runs
+        return 'incomplete: ' + '; '.join(self.gaps) if self.gaps else 'complete', {name: covered.get(name, {}) for name in names}, runs
 
     def not_tested(self):
         file, heading = next(((f, h) for f, h in self.config['not_tested'] if (self.dir / f).is_file()), (None, None))
@@ -395,7 +420,7 @@ class Check:
             'size': {'files': len(model[0]), 'lines': sum(n for _, n in model[0].values())},
             'patches': self.patches(),
             'forms_from': {'list': self.config['bound'][0], 'complete_by': self.config['theorem']}
-            if status == 'complete' else {'list': 'lower/ArmLower/Encode.lean'},
+            if (self.dir / self.config['bound'][0]).is_file() else {'list': 'lower/ArmLower/Encode.lean'},
             'evidence': runs,
             'evidence_not_by_form': {name: [entry(self.dir / name)[0], says]
                                      for name, says in self.config['summaries'].items()},

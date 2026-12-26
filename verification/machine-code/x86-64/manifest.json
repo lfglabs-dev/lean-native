@@ -25,9 +25,10 @@
   "lower/evidence/epyc-zen5-seed1.txt": {"sha256": "40468625fb4b0b73829ac9142ddd647ddf9bff623c0f301bcb2b9bd42d05432b", "cpu": "AMD EPYC, signature 0xb40f40, in a virtual machine", "date": "2026-12-26T06:37Z", "system": "Linux 7.0.0-44-generic", "seed": 1, "cases_per_form": 512, "forms": 275, "cases": 140800, "differences": 0}
  },
  "evidence_not_by_form": {
-  "lower/HARDWARE.md": ["ad9a18da2017cbd829592db67c1d196f8f1613d4f52f7f1c218c3a983e3c4f7b", "Runs without a log here: AMD EPYC 9575F, seed 1; AMD Ryzen 9 9950X3D, seeds 1 and 2; 512 cases for each of 275 forms, 0 differences"]
+  "lower/HARDWARE.md": ["9b119b358977e19d80b55ba35b97c2eda69579af91c8917096ff0e47e793043f", "Runs without a log here: AMD EPYC 9575F, seed 1; AMD Ryzen 9 9950X3D, seeds 1 and 2; 512 cases for each of 275 forms, 0 differences"]
  },
  "not_tested": [
+  "Processors other than AMD Zen 5: no Intel processor has been tested.",
   "Accesses that fault, page tables, other cores, interrupts, self-modifying code, and the order of memory accesses; one instruction at a time.",
   "Whether the processor under a hypervisor behaves as without; the instructions here do not exit to one.",
   "A finite sample: evidence for the model, not a proof about the processor."

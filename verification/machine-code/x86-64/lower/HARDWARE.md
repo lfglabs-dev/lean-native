@@ -24,8 +24,17 @@ It needs Linux on x86-64 with POPCNT and AVX-512 F, DQ and VL, clang (or `CC=gcc
 all files of this repository on which the cases depend. `../../manifest.py` accepts a form only with such a log in `evidence/`, and only as long
 as these files stay the same. After a change of one of them, run it again and replace the log ([MANIFEST.md](../../MANIFEST.md)).
 
-Before there were logs, run on two processors, both under a hypervisor, 512 cases per form: AMD EPYC 9575F (seed 1) and AMD Ryzen 9 9950X3D on lean.ci (seeds 1
-and 2): 140800 cases each, 0 differences, all 275 wrong cases reported. Both are Zen 5; no Intel processor has been tested.
+Runs so far, all under a hypervisor, 512 cases per form; each had 140800 cases, 0 differences, and all 275 wrong cases reported:
+
+| Processor | Seeds | Log |
+|---|---|---|
+| AMD EPYC 9575F | 1 | none |
+| AMD Ryzen 9 9950X3D, on lean.ci | 1, 2 | none |
+| "AMD EPYC", signature 0xb40f40 (family 26, model 68) | 1 | `evidence/epyc-zen5-seed1.txt` |
+
+The hypervisor of the third machine hides the full name. By its signature it is another chip than the EPYC 9575F (model 2), but AMD gives
+model 68 also to the Ryzen 9 9950X3D, so it may be the same chip as in the second row. All are Zen 5. **No Intel processor has been tested**,
+and no older AMD one.
 
 The exit code is 0, and the last line `passed`, only if no case differs, every form has cases, and all 275 wrong cases (below) are
 reported. Exit code 2: the test could not run. The output has one line for each form. A form with a difference is **blocked**. For
@@ -71,6 +80,7 @@ a vector, memory, the signal, or, for the memory forms, the bytes at another pla
 to report all 275; the script fails otherwise.
 
 ## Not covered
+- Processors other than AMD Zen 5: no Intel processor has been tested.
 - Accesses that fault, page tables, other cores, interrupts, self-modifying code, and the order of memory accesses; one instruction at a time.
 - Whether the processor under a hypervisor behaves as without; the instructions here do not exit to one.
 - A finite sample: evidence for the model, not a proof about the processor.
