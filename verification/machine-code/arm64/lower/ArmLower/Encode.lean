@@ -54,10 +54,16 @@ def encQuad (load : Bool) (t : BitVec 5) : AddrMode → Option (BitVec 32)
 def encElem : SveElemSize → BitVec 32
   | .B8 => 0 | .H16 => 0x400000 | .S32 => 0x800000 | .D64 => 0xc00000
 
+/-- Bits 15 to 13 and bit 4 of a comparison of two vectors into a predicate. -/
+def encTest : SveIntCmpOp → BitVec 32
+  | .hs => 0 | .hi => 0x10 | .ge => 0x8000 | .gt => 0x8010 | .eq => 0xa000 | .ne => 0xa010
+  | .lt => 0x6000 | .le => 0x6010 | .lo => 0xe000 | .ls => 0xe010
+
 def encode : Arm64.Instr → Option (BitVec 32)
   | .addSubImm .W64 op d n c false =>
     some (fields (0x91000000 ||| encAddSub op ||| c.setWidth 32 <<< 10) d n (.gpr 0))
-  | .addSubShift .W64 op d n m .LSL 0 => some (fields (0x8b000000 ||| encAddSub op) d n m)
+  | .addSubShift .W64 op d n m .LSL k =>
+    some (fields (0x8b000000 ||| encAddSub op ||| (BitVec.ofNat 32 k &&& 63) <<< 10) d n m)
   | .logicalShift .W64 op d n m .LSL 0 =>
     match op with
     | .AND => some (fields 0x8a000000 d n m)
@@ -109,6 +115,10 @@ def encode : Arm64.Instr → Option (BitVec 32)
   | .sve (.ptrue sz false p d) => some (0x2518e000 ||| encElem sz ||| p.setWidth 32 <<< 5 ||| d.setWidth 32)
   | .sve (.intCmpImm sz .ne g n i d) => some (0x25008010 ||| encElem sz ||| (i.setWidth 32 &&& 31) <<< 16 |||
       g.setWidth 32 <<< 10 ||| n.setWidth 32 <<< 5 ||| d.setWidth 32)
+  | .sve (.intCmpVec sz op g n m d) => some (0x24000000 ||| encTest op ||| encElem sz ||| m.setWidth 32 <<< 16 |||
+      g.setWidth 32 <<< 10 ||| n.setWidth 32 <<< 5 ||| d.setWidth 32)
+  | .sve (.cntp sz g n d) => some (0x25208000 ||| encElem sz ||| g.setWidth 32 <<< 10 ||| n.setWidth 32 <<< 5 |||
+      d.setWidth 32)
   | .sve (.compact wide g n d) => some ((if wide then 0x05e18000 else 0x05a18000) ||| g.setWidth 32 <<< 10 |||
       n.setWidth 32 <<< 5 ||| d.setWidth 32)
   | _ => none

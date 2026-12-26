@@ -75,7 +75,7 @@ theorem Ends.seq {a b : Arm} {t : MSt 128 Nat} {P Q : MSt 128 Nat → Prop} (ha 
     fun v t2 h2 hv sv pv => k v t2 h2 hv (su.trans sv) ?_
   rw [pv, pu, ahead_add, List.length_append]
 
-theorem ends_put {d : Nat} {r : Rhs Nat} {t : MSt 128 Nat} (hf : okI (.set d r) = true) (ho : r.Ok rd wr t)
+theorem ends_put {d : Nat} {r : Rhs Nat} {t : MSt 128 Nat} (hf : okI [] (.set d r) = true) (ho : r.Ok rd wr t)
     (hv : Allowed cpu (put d r)) : Ends rd wr cpu prog done (put d r) t (· = Instr.exec t (.set d r)) := by
   intro s hs hr hp ha k
   obtain ⟨u, h1, h2, h3⟩ := ins_str hf hs hp ho
@@ -120,7 +120,7 @@ theorem Near.set {t u : MSt 128 Nat} (h : Near t u) (r : Rhs Nat) : Near t (Inst
 
 /-- A choice on the value that x9 is set to. -/
 theorem ends_choice {r : Rhs Nat} {op : CmpOp} {b : BitVec 64} {yes no : Arm} {t : MSt 128 Nat} {Q : MSt 128 Nat → Prop}
-    (hf : okR r = true) (ho : r.Ok rd wr t) (hv : Allowed cpu (put 9 r))
+    (hf : okR [] r = true) (ho : r.Ok rd wr t) (hv : Allowed cpu (put 9 r))
     (h1 : op.eval (r.eval t) b = true → Ends rd wr cpu prog done yes (Instr.exec t (.set 9 r)) Q)
     (h0 : op.eval (r.eval t) b = false → Ends rd wr cpu prog done no (Instr.exec t (.set 9 r)) Q) :
     Ends rd wr cpu prog done (put 9 r ++ choose ⟨op, .reg 9, .imm b⟩ yes no) t Q := by
@@ -186,7 +186,7 @@ theorem fits_correct {T : Task} {bytes : List (BitVec 8)} (h : Fits T bytes) {cp
   simp only [Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨hd, -⟩ := h
   let t : MSt 128 Nat := ⟨rg s, fun n => vg s (16 + n), s.mem.read8⟩
-  have hsim : Sim t s := ⟨fun _ _ => rfl, fun _ _ => rfl, rfl⟩
+  have hsim : Sim [] t s := ⟨fun _ _ => rfl, fun _ _ => rfl, nofun, rfl⟩
   have hf8 : argCount T.params ≤ T.feature := by simp only [Task.feature]; omega
   let Q : MSt 128 Nat → Prop := fun t' => t'.x 1 = (if T.guard.holds xs then 1 else 0) ∧
     (T.guard.holds xs = true → T.post xs (T.buffer s) (t'.x 0) t'.m) ∧ (T.guard.holds xs = false → t'.x 0 = 0)
