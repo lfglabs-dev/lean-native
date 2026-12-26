@@ -283,6 +283,7 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Dataflow.Extract.zetaNorm_complete
   , ``LeanNative.Dataflow.Extract.zetaNorm_deterministic
   , ``LeanNative.Dataflow.Extract.zetaNorm_refusal
+  , ``LeanNative.Dataflow.Extract.zetaWithin_norm
   , ``LeanNative.Dataflow.recognizeSquareSound
   , ``LeanNative.Dataflow.lowerCheckedSeqSound
   , ``LeanNative.Dataflow.lowerCheckedSound
