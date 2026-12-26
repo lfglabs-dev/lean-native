@@ -46,6 +46,7 @@ open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn
+open LeanNative.Proofs.Passes.SmallLoopOwn (LoopOK)
 open LeanNative.Proofs.Passes.DagLandProofs
 
 /-! ## Strategy execution and refinement -/
@@ -94,17 +95,18 @@ theorem runDagStrategy_modRefinesOn (P : String → Prop) (ext : ExtOracle) (Adm
     finite pre-pipeline DAG strategy `pre`, then `optimizeModule`, then an arbitrary finite
     post-pipeline DAG strategy `post` preserves `ModRefinesOn (· ∈ S) ext pipeOwnAdm` with scoped
     names `S` and admission `pipeOwnAdm` intact, provided `pipeOwnOK` holds on the module
-    `optimizeModule` receives. -/
+    `optimizeModule` receives and `LoopOK` on its result. -/
 theorem dagStrategy_optimize_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module}
     (S : List String) (pre post : List DagStage)
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
+    (hL : LoopOK ext (optimizeModule (runDagStrategy pre m)).1 S)
     (hC : pipeOwnOK extSig (runDagStrategy pre m) S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m
       (runDagStrategy post (optimizeModule (runDagStrategy pre m)).1) := by
   have hPre := runDagStrategy_modRefinesOn (· ∈ S) ext pipeOwnAdm pre m
-  have hOpt := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hC
+  have hOpt := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hL hC
   have hPost := runDagStrategy_modRefinesOn (· ∈ S) ext pipeOwnAdm post
     (optimizeModule (runDagStrategy pre m)).1
   exact ModRefinesOn.trans (ModRefinesOn.trans hPre hOpt) hPost
@@ -116,9 +118,10 @@ theorem dagStrategy_then_optimize_modRefinesOn_own {ext : ExtOracle} {extSig : S
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
+    (hL : LoopOK ext (optimizeModule (runDagStrategy pre m)).1 S)
     (hC : pipeOwnOK extSig (runDagStrategy pre m) S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule (runDagStrategy pre m)).1 :=
-  dagStrategy_optimize_modRefinesOn_own S pre [] hX hN hSet hE hD hC
+  dagStrategy_optimize_modRefinesOn_own S pre [] hX hN hSet hE hD hL hC
 
 /-- Post-pipeline composition (`optimizeModule` followed by `runDagStrategy`), keeping the exact
     `pipeOwnOK extSig m S = true` precondition on the original module `m`, with `S` and
@@ -128,9 +131,9 @@ theorem optimize_then_dagStrategy_modRefinesOn_own {ext : ExtOracle} {extSig : S
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
-    (hC : pipeOwnOK extSig m S = true) :
+    (hL : LoopOK ext (optimizeModule m).1 S) (hC : pipeOwnOK extSig m S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (runDagStrategy post (optimizeModule m).1) :=
-  dagStrategy_optimize_modRefinesOn_own S [] post hX hN hSet hE hD hC
+  dagStrategy_optimize_modRefinesOn_own S [] post hX hN hSet hE hD hL hC
 
 /-! ## Witnesses: nontrivial multi-step accepted change and rejected invalid candidate -/
 
@@ -199,7 +202,7 @@ theorem stratWit_optimize_then_strategy_refines (extSig : Sig) :
     UnboxSim.extRename_false WordPeepholePass.extNorm_false
       LeanNative.Proofs.Passes.ScalarSetter.spec_none
     (fun _ _ _ _ _ hF _ => hF.elim) (fun _ _ _ _ _ _ hF _ => hF.elim)
-    (stratWit_pipeOwnOK extSig)
+    (.inr (by rw [← optimizeModuleCore_eq]; rfl)) (stratWit_pipeOwnOK extSig)
 
 /-- **Non-vacuity (pre-pipeline composition)**: `witStrategy` followed by `optimizeModule`
     refines `stratWitModule` on `stratWitScope` under `pipeOwnAdm`. -/
@@ -210,7 +213,7 @@ theorem stratWit_strategy_then_optimize_refines (extSig : Sig) :
     UnboxSim.extRename_false WordPeepholePass.extNorm_false
       LeanNative.Proofs.Passes.ScalarSetter.spec_none
     (fun _ _ _ _ _ hF _ => hF.elim) (fun _ _ _ _ _ _ hF _ => hF.elim)
-    (stratWit_pre_pipeOwnOK extSig)
+    (.inr (by rw [← optimizeModuleCore_eq]; rfl)) (stratWit_pre_pipeOwnOK extSig)
 
 /-- `optimizeModule` retains all three masks in `nestedMask` after strength reduction. -/
 theorem stratWit_opt_keeps_nestedMask :

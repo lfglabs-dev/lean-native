@@ -20,6 +20,7 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Backend.T
 open LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower LeanNative.Proofs.Lowering.LowerSim
 open LeanNative.Transform LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.ValNorm
+open LeanNative.Proofs.Passes.SmallLoopOwn (notRt callsIn_and)
 
 /-- `fn_of_decl` for the default lowering `lowerModuleChecked`. -/
 theorem fn_of_declC {m ll d} (hl : lowerModuleChecked m = some ll) (hd : d ∈ m.decls) :
@@ -43,6 +44,33 @@ theorem fn_of_declC {m ll d} (hl : lowerModuleChecked m = some ll) (hd : d ∈ m
       have : d' = d := eq_of_name _ hnds d' hd' d hd (by rw [← lowerDeclToFn_name hle', hn'])
       subst this
       exact ⟨fn', e', rfl, hle'⟩
+
+theorem pCodeO_calls {P : String → Bool} : ∀ c, pCodeO c = true → callsIn P c = true
+  | .ret _, _ => rfl
+  | .letLit _ _ (.word _ _) k, h => pCodeO_calls k h
+  | .letOp _ _ _ _ k, h => by simp only [pCodeO, Bool.and_eq_true] at h; exact pCodeO_calls k h.2
+  | .letLit _ _ (.imm _) _, h | .letLit _ _ .unit _, h | .call .., h | .alloc .., h | .reuse .., h
+  | .rcInc .., h | .rcDec .., h | .cases .., h | .guard .., h | .jp .., h | .jmp .., h
+  | .unreachable, h => by simp [pCodeO] at h
+
+/-- Straight-line object code calls only admitted names, none of them of the runtime. -/
+theorem sCodeO_calls {ok : String → Bool} : ∀ c, sCodeO ok c = true → callsIn (fun f => ok f && notRt f) c = true
+  | .ret _, _ => rfl
+  | .letLit _ _ (.word _ _) k, h | .rcDec _ _ k, h => sCodeO_calls k h
+  | .letOp _ _ _ _ k, h => by simp only [sCodeO, Bool.and_eq_true] at h; exact sCodeO_calls k h.2
+  | .call _ _ _ _ k, h => by
+    simp only [sCodeO, Bool.and_eq_true] at h
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨⟨h.1.1.1, h.1.2⟩, sCodeO_calls k h.2⟩
+  | .alloc _ _ _ _ k, h => by simp only [sCodeO, Bool.and_eq_true] at h; exact pCodeO_calls k h.2
+  | .letLit _ _ (.imm _) _, h | .letLit _ _ .unit _, h | .reuse .., h | .rcInc .., h | .cases .., h
+  | .guard .., h | .jp .., h | .jmp .., h | .unreachable, h => by simp [sCodeO] at h
+
+/-- `sCodeO_calls` with a larger set of names. -/
+theorem sCodeO_callsIn {ok P : String → Bool} (hP : ∀ f, ok f = true → P f = true) {c : Code}
+    (h : sCodeO ok c = true) : callsIn P c = true ∧ callsIn notRt c = true :=
+  have a := sCodeO_calls c h
+  ⟨callsIn_and (fun f a _ => hP f (Bool.and_eq_true_iff.mp a).1) c a a,
+    callsIn_and (fun _ a _ => (Bool.and_eq_true_iff.mp a).2) c a a⟩
 
 /-- No lowered function is named like a runtime shim. -/
 def noShimNames (ll : LLVMModule) : Bool := ll.fns.all fun f => !f.name.startsWith "lean_native_rt_"
@@ -92,7 +120,10 @@ theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} 
     simp only [hl] at hL
     refine ⟨ll, rfl, ?_⟩
     intro d roots env h Q vals args φ hd hAd hQ hb hTy hV hO
-    obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
+    obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_calls S hX hN (.inl hSet) hE hD hA
+      (· == fn) (fun f d hf hd => by
+        rw [beq_iff_eq.mp hf] at hd
+        rw [hd] at hB; exact sCodeO_callsIn (fun _ h => absurd h Bool.false_ne_true) hB) fn d hd ⟨by simpa using hSf, by simp⟩
     have hO' := hR roots env h Q hAd hQ hO
     have hname : d'.name = fn := by simpa using List.find?_some hd'
     subst hname
@@ -141,7 +172,10 @@ theorem pipeline_lower_sim_fn_obj_mem {ext : ExtOracle} {extSig : Sig} {m : Modu
     simp only [hl] at hL
     refine ⟨ll, rfl, ?_⟩
     intro d roots env h Q vals args φ hd hAd hQ hb hTy hV hO
-    obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
+    obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_calls S hX hN (.inl hSet) hE hD hA
+      (· == fn) (fun f d hf hd => by
+        rw [beq_iff_eq.mp hf] at hd
+        rw [hd] at hB; exact sCodeO_callsIn (fun _ h => absurd h Bool.false_ne_true) hB) fn d hd ⟨by simpa using hSf, by simp⟩
     have hO' := hR roots env h Q hAd hQ hO
     have hname : d'.name = fn := by simpa using List.find?_some hd'
     subst hname

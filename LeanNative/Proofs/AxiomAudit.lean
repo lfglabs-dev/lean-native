@@ -97,6 +97,7 @@ import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
+import LeanNative.Proofs.Passes.SmallLoopProofs
 import LeanNative.Proofs.Passes.ValNormPost
 import LeanNative.Proofs.Passes.WordPeepholeRules2
 import LeanNative.Proofs.Passes.WordPeepholeFacts
@@ -1503,6 +1504,19 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.countdown_fires
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.countdown_positive
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.unguarded_not_modRefines
+  , ``LeanNative.Proofs.Passes.SmallLoopProofs.smallLoop_passSound
+  , ``LeanNative.Proofs.Passes.SmallLoopProofs.model_box
+  , ``LeanNative.Proofs.Passes.SmallLoopProofs.fires_example
+  , ``LeanNative.Proofs.Passes.SmallLoopProofs.example_refines
+  , ``LeanNative.Proofs.Passes.SmallLoopProofs.untested_not_modRefines
+  , ``LeanNative.Proofs.Passes.SmallLoopOwn.runModule_refinesOn
+  , ``LeanNative.Proofs.Passes.SmallLoopOwn.notRt_refines
+  , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_calls
+  , ``LeanNative.Proofs.Passes.InlOwn.loopWit_fires
+  , ``LeanNative.Proofs.Passes.InlOwn.natSig_ok
+  , ``LeanNative.Proofs.Passes.InlOwn.natSig_model
+  , ``LeanNative.Proofs.Passes.InlOwn.loopWit_refines
+  , ``LeanNative.Proofs.Passes.InlOwn.loopWit_needs_laws
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines_noCountdown
   , ``LeanNative.Proofs.Passes.PipelineRefines.joint_firing
   , ``LeanNative.Proofs.Passes.PipelineRefines.twoRounds_refines

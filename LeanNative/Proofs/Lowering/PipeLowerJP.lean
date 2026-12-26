@@ -21,6 +21,7 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Backend.LLVMAst LeanNative.Bac
 open LeanNative.Semantics LeanNative.Transform LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.ValNorm LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.SmallLoopOwn (notRt callsIn_and)
 
 /-! ## 1. Callee-closure restriction with `.jp` / `.jmp` (`rcodeJ`, `rjpsB`, `omni_restrictJ`) -/
 
@@ -47,6 +48,61 @@ def raltsJ (P : String → Bool) : List (Alt Code) → Bool
   | .ctorAlt _ _ _ b :: r => rcodeJ P b && raltsJ P r
   | .litAlt _ b :: r => rcodeJ P b && raltsJ P r
 end
+
+mutual
+theorem rcodeJ_calls {P : String → Bool} : ∀ c, rcodeJ P c = true → callsIn P c = true
+  | .ret _, _ | .unreachable, _ | .jmp _ _, _ => rfl
+  | .letLit _ _ _ k, h | .letOp _ _ _ _ k, h | .alloc _ _ _ _ k, h | .reuse _ _ _ _ _ k, h
+  | .rcInc _ _ k, h | .rcDec _ _ k, h => rcodeJ_calls k h
+  | .call _ _ _ _ k, h => by
+    simp only [rcodeJ, callsIn, Bool.and_eq_true] at h ⊢; exact ⟨h.1, rcodeJ_calls k h.2⟩
+  | .cases _ alts none, h => by
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨raltsJ_calls alts h, rfl⟩
+  | .cases _ alts (some c), h => by
+    simp only [rcodeJ, callsIn, Bool.and_eq_true] at h ⊢; exact ⟨raltsJ_calls alts h.1, rcodeJ_calls c h.2⟩
+  | .guard _ f r, h | .jp _ _ f r, h => by
+    simp only [rcodeJ, callsIn, Bool.and_eq_true] at h ⊢; exact ⟨rcodeJ_calls f h.1, rcodeJ_calls r h.2⟩
+theorem raltsJ_calls {P : String → Bool} : ∀ alts, raltsJ P alts = true → callsInAlts P alts = true
+  | [], _ => rfl
+  | .ctorAlt _ _ _ b :: r, h | .litAlt _ b :: r, h => by
+    simp only [raltsJ, callsInAlts, Bool.and_eq_true] at h ⊢; exact ⟨rcodeJ_calls b h.1, raltsJ_calls r h.2⟩
+end
+
+mutual
+theorem jCode_calls {cl tp} : ∀ act c, jCode cl tp act c = true → callsIn notRt c = true
+  | _, .ret _, _ | _, .jmp _ _, _ => rfl
+  | act, .letLit _ _ (.word _ _) k, h | act, .letLit _ _ .unit k, h | act, .letOp _ _ _ _ k, h => by
+    simp only [jCode, Bool.and_eq_true] at h; exact jCode_calls act k h.2
+  | _, .letLit _ _ (.imm _) _, h => by simp [jCode] at h
+  | act, .call _ _ _ _ k, h => by
+    simp only [jCode, Bool.and_eq_true] at h
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨h.1.2, jCode_calls act k h.2⟩
+  | act, .guard _ f r, h => by
+    simp only [jCode, Bool.and_eq_true] at h
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨jCode_calls act f h.1.2, jCode_calls act r h.2⟩
+  | act, .cases _ alts none, h => by
+    simp only [jCode, Bool.and_eq_true] at h
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨jAlts_calls act alts h.2, rfl⟩
+  | act, .cases _ alts (some c), h => by
+    simp only [jCode, Bool.and_eq_true] at h
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨jAlts_calls act alts h.1.2, jCode_calls act c h.2⟩
+  | act, .jp _ _ b k, h => by
+    simp only [jCode, Bool.and_eq_true] at h
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨jCode_calls _ b h.1.2, jCode_calls _ k h.2⟩
+  | _, .alloc .., h | _, .reuse .., h | _, .rcInc .., h | _, .rcDec .., h
+  | _, .unreachable, h => by simp [jCode] at h
+theorem jAlts_calls {cl tp} : ∀ act alts, jAlts cl tp act alts = true → callsInAlts notRt alts = true
+  | _, [], _ => rfl
+  | act, .litAlt (.word _ _) b :: r, h => by
+    simp only [jAlts, Bool.and_eq_true] at h
+    simp only [callsInAlts, Bool.and_eq_true]; exact ⟨jCode_calls act b h.1, jAlts_calls act r h.2⟩
+  | _, .litAlt (.imm _) _ :: _, h | _, .litAlt .unit _ :: _, h | _, .ctorAlt .. :: _, h => by simp [jAlts] at h
+end
+
+theorem callModJOK_calls {m : Module} (h : callModJOK m = true) {d : Decl} (hd : d ∈ m.decls) :
+    callsIn notRt d.body = true := by
+  simp only [callModJOK, Bool.and_eq_true, List.all_eq_true] at h
+  exact jCode_calls _ _ (h.2 d hd).1.1.1.1.1
 
 mutual
 /-- Join-point closure entry whose body and captured join points satisfy `rcodeJ P`. -/
@@ -199,7 +255,11 @@ theorem pipeline_lower_sim_declJ {ext : ExtOracle} {extSig : Sig} {m : Module} (
   obtain ⟨ll, hl⟩ := Option.isSome_iff_exists.mp hL
   refine ⟨ll, hl, ?_⟩
   intro fn d roots env h Q vals args hd hS hT hAd hQ hb hAL hAN hO
-  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN hSet hE hD hA fn d hd hS
+  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_calls S hX hN hSet hE hD hA
+    (T.contains ·) (fun f d hf hd => ⟨by
+      have := List.all_eq_true.mp hcl f (by simpa using hf)
+      rw [hd] at this; exact rcodeJ_calls _ this,
+      callModJOK_calls hM (List.mem_of_find?_eq_some ((find_sub hf).trans hd))⟩) fn d hd ⟨hS, by simpa using hT⟩
   have hO' := hR roots env h Q hAd hQ hO
   have hname : d'.name = fn := by simpa using List.find?_some hd'
   subst hname

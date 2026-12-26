@@ -25,6 +25,7 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Backend.LLVMAst LeanNative.Bac
 open LeanNative.Semantics LeanNative.Transform LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.ValNorm LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.SmallLoopOwn (notRt callsIn_and)
 
 /-! ## Restriction to a set of names -/
 
@@ -61,6 +62,26 @@ def closedB (T : List String) (m : Module) : Bool :=
   T.all fun n => match m.decls.find? (·.name == n) with
     | some d => rcode (T.contains ·) d.body
     | none => true
+
+mutual
+theorem rcode_calls {P : String → Bool} : ∀ c, rcode P c = true → callsIn P c = true
+  | .ret _, _ | .unreachable, _ => rfl
+  | .letLit _ _ _ k, h | .letOp _ _ _ _ k, h | .alloc _ _ _ _ k, h | .reuse _ _ _ _ _ k, h
+  | .rcInc _ _ k, h | .rcDec _ _ k, h => rcode_calls k h
+  | .call _ _ _ _ k, h => by
+    simp only [rcode, callsIn, Bool.and_eq_true] at h ⊢; exact ⟨h.1, rcode_calls k h.2⟩
+  | .cases _ alts none, h => by
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨ralts_calls alts h, rfl⟩
+  | .cases _ alts (some c), h => by
+    simp only [rcode, callsIn, Bool.and_eq_true] at h ⊢; exact ⟨ralts_calls alts h.1, rcode_calls c h.2⟩
+  | .guard _ f r, h => by
+    simp only [rcode, callsIn, Bool.and_eq_true] at h ⊢; exact ⟨rcode_calls f h.1, rcode_calls r h.2⟩
+  | .jp .., h | .jmp .., h => by simp [rcode] at h
+theorem ralts_calls {P : String → Bool} : ∀ alts, ralts P alts = true → callsInAlts P alts = true
+  | [], _ => rfl
+  | .ctorAlt _ _ _ b :: r, h | .litAlt _ b :: r, h => by
+    simp only [ralts, callsInAlts, Bool.and_eq_true] at h ⊢; exact ⟨rcode_calls b h.1, ralts_calls r h.2⟩
+end
 
 theorem find_filter_eq {p q : Decl → Bool} (hpq : ∀ x, p x = true → q x = true) :
     ∀ l : List Decl, (l.filter q).find? p = l.find? p
@@ -179,7 +200,11 @@ theorem pipeline_lower_sim_decl {ext : ExtOracle} {extSig : Sig} {m : Module} (S
   obtain ⟨ll, hl⟩ := Option.isSome_iff_exists.mp hL
   refine ⟨ll, hl, ?_⟩
   intro fn d roots env h Q vals args hd hS hT hAd hQ hb hAL hAN hO
-  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hA fn d hd hS
+  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_calls S hX hN (.inl hSet) hE hD hA
+    (T.contains ·) (fun f d hf hd => ⟨by
+      have := List.all_eq_true.mp hcl f (by simpa using hf)
+      rw [hd] at this; exact rcode_calls _ this,
+      callModOK_calls hM (List.mem_of_find?_eq_some ((find_sub hf).trans hd))⟩) fn d hd ⟨hS, by simpa using hT⟩
   have hO' := hR roots env h Q hAd hQ hO
   have hname : d'.name = fn := by simpa using List.find?_some hd'
   subst hname

@@ -29,6 +29,7 @@ open LeanNative.Transform LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.
 open LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Lowering.ObjRel
 open LeanNative.Proofs.Lowering
+open LeanNative.Proofs.Passes
 
 /-! ## 1. Interprocedural object pipeline theorem -/
 
@@ -887,6 +888,7 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Backend.T
 open LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower LeanNative.Backend.ExtAttrs
 open LeanNative.Transform LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn
+open LeanNative.Proofs.Passes.SmallLoopOwn (notRt callsIn_and)
 open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Lowering.ObjRel
 open LeanNative.Proofs.Lowering
 open LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.ValNorm
@@ -1202,6 +1204,31 @@ theorem lower_sim_fn_obj_calls_mem {m0 : Module} {arch : TargetArch} {fname : St
     have hM : NoShimFns ll := noShimFns_of hshim
     exact obj_decl_simN hS hM k ok ⟨hCS, hExt⟩ hMFr φ mem globals hsc hlow hnu hA hV H hI hR hb hO
 
+/-- `fn` and `scNames` are closed under calls, none of them to the runtime. -/
+theorem lowerFnObjCallsOK_calls {m0 : Module} {arch : TargetArch} {fn : String} {scNames : List String}
+    (hC : lowerFnObjCallsOK m0 arch fn scNames = true) {f : String} {d : Decl}
+    (hf : (f == fn || scNames.contains f) = true) (hd : m0.decls.find? (·.name == f) = some d) :
+    callsIn (fun g => g == fn || scNames.contains g) d.body = true ∧ callsIn notRt d.body = true := by
+  simp only [lowerFnObjCallsOK, Bool.and_eq_true] at hC
+  obtain ⟨⟨⟨⟨-, hcl⟩, hcall⟩, -⟩, hrest⟩ := hC
+  cases hs : scNames.contains f with
+  | true =>
+    have hc := List.all_eq_true.mp hcl f (by simpa using hs)
+    rw [hd] at hc
+    have hc := rcodeJ_calls _ hc
+    exact ⟨callsIn_and (fun g a _ => by simp only [a, Bool.or_true]) _ hc hc,
+      callModJOK_calls hcall (List.mem_filter.mpr ⟨List.mem_of_find?_eq_some hd, by
+        rw [show d.name = f by simpa using List.find?_some hd]; exact hs⟩)⟩
+  | false =>
+    obtain rfl : f = fn := by rw [hs, Bool.or_false] at hf; exact beq_iff_eq.mp hf
+    cases hl : lowerModuleChecked m0 arch with
+    | none => simp [hl] at hrest
+    | some ll =>
+      simp only [hl, hd, Bool.and_eq_true] at hrest
+      refine sCodeO_callsIn (fun g hg => ?_) hrest.1.1.2.1
+      have := (scSubMod_find_props (scNames := scNames) (f := g) (of_decide_eq_true hg)).1
+      simp only [this, Bool.or_true]
+
 theorem and_true_split {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true :=
   Eq.mp (Bool.and_eq_true a b) h
 
@@ -1244,7 +1271,12 @@ theorem pipeline_lower_sim_fn_obj_calls_mem {ext : ExtOracle} {extSig : Sig} {m 
   | some ll =>
     refine ⟨ll, rfl, ?_⟩
     intro d roots env h Q vals args φ hd hAd hQ hb hTy hV hO
-    obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
+    obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_calls S hX hN (.inl hSet) hE hD hA
+      (fun g => g == fn || scNames.contains g) (fun f d hf hd => by
+        refine lowerFnObjCallsOK_calls hC0 hf ((find_sub ?_).trans hd)
+        rcases Bool.or_eq_true_iff.mp hf with h | h
+        · rw [beq_iff_eq.mp h]; exact hT
+        · exact List.all_eq_true.mp hscAll f (by simpa using h)) fn d hd ⟨by simpa using hSf, by simp⟩
     have hO' := hR roots env h Q hAd hQ hO
     have hname : d'.name = fn := by simpa using List.find?_some hd'
     subst hname

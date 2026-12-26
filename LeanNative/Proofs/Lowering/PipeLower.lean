@@ -6,7 +6,7 @@ import LeanNative.Proofs.Passes.InlComp
 
 This file composes Track A and Track B for the real pipeline `lowerModuleFrag (optimizeModule m).1`:
 
-* Track A: `optimizeModule_modRefinesOn_own` (#145). For every declaration in `S`,
+* Track A: `optimizeModule_modRefinesOn_calls` (#145). For every declaration in `S`,
   `ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule m).1` holds under the checked condition `pipeOwnOK`.
 * Track B: `lower_sim_call_closed` (#162). Every `OmniEval` run of a declaration of a module that
   passes `callModOK` is matched by the lowered LLVM function.
@@ -26,11 +26,44 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Backend.LLVMAst LeanNative.Bac
 open LeanNative.Semantics LeanNative.Transform LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.ValNorm LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.SmallLoopOwn (notRt callsIn_and)
 
 /-- **The checked fragment of the composed pipeline**: Track A's `pipeOwnOK` on the source module,
     and Track B's `callModOK` plus successful lowering on the *optimized* module. -/
 def pipeLowerOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   pipeOwnOK extSig m S && callModOK (optimizeModule m).1 && (lowerModuleFrag (optimizeModule m).1).isSome
+
+/-! ### The fragment calls no runtime function, so no loop copy is in its reach -/
+
+mutual
+theorem tCode_calls {cl tp} : ∀ c, tCode cl tp c = true → callsIn notRt c = true
+  | .ret _, _ => rfl
+  | .letLit _ _ (.word _ _) k, h | .letLit _ _ .unit k, h | .letOp _ _ _ _ k, h => by
+    simp only [tCode, Bool.and_eq_true] at h; exact tCode_calls k h.2
+  | .letLit _ _ (.imm _) _, h => by simp [tCode] at h
+  | .call _ _ _ _ k, h => by
+    simp only [tCode, Bool.and_eq_true] at h
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨h.1.2, tCode_calls k h.2⟩
+  | .guard _ f r, h => by
+    simp only [tCode, Bool.and_eq_true] at h
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨tCode_calls f h.1.2, tCode_calls r h.2⟩
+  | .cases _ alts none, h => by
+    simp only [tCode, Bool.and_eq_true] at h
+    simp only [callsIn, Bool.and_eq_true]; exact ⟨tAlts_calls alts h.2, rfl⟩
+  | .cases _ _ (some _), h | .alloc .., h | .reuse .., h | .rcInc .., h | .rcDec .., h
+  | .jp .., h | .jmp .., h | .unreachable, h => by simp [tCode] at h
+theorem tAlts_calls {cl tp} : ∀ alts, tAlts cl tp alts = true → callsInAlts notRt alts = true
+  | [], _ => rfl
+  | .litAlt (.word _ _) b :: r, h => by
+    simp only [tAlts, Bool.and_eq_true] at h
+    simp only [callsInAlts, Bool.and_eq_true]; exact ⟨tCode_calls b h.1, tAlts_calls r h.2⟩
+  | .litAlt (.imm _) _ :: _, h | .litAlt .unit _ :: _, h | .ctorAlt .. :: _, h => by simp [tAlts] at h
+end
+
+theorem callModOK_calls {m : Module} (h : callModOK m = true) {d : Decl} (hd : d ∈ m.decls) :
+    callsIn notRt d.body = true := by
+  simp only [callModOK, Bool.and_eq_true, List.all_eq_true] at h
+  exact tCode_calls _ (h.2 d hd).1.1.1.1
 
 /-- **End-to-end: source `LNIR0` → `optimizeModule` → `lowerModuleFrag` → LLVM.**
     If `fn ∈ S` runs under `OmniEval` in the *source* module with postcondition `Q`, then the
@@ -57,7 +90,10 @@ theorem pipeline_lower_sim {ext : ExtOracle} {extSig : Sig} {m : Module} (S : Li
   obtain ⟨ll, hl⟩ := Option.isSome_iff_exists.mp hL
   refine ⟨ll, hl, ?_⟩
   intro fn d roots env h Q vals args hd hS hAd hQ hb hAL hAN hO
-  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hA fn d hd hS
+  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_calls S hX hN (.inl hSet) hE hD hA
+    (fun _ => true) (fun _ d _ hd =>
+      have h := callModOK_calls hM (List.mem_of_find?_eq_some hd)
+      ⟨callsIn_and (fun _ _ _ => rfl) _ h h, h⟩) fn d hd ⟨hS, rfl⟩
   have hO' := hR roots env h Q hAd hQ hO
   have hname : d'.name = fn := by simpa using List.find?_some hd'
   subst hname
