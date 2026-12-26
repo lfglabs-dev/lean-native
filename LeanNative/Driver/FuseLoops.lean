@@ -1,4 +1,4 @@
-import Lean
+import LeanNative.Driver.SplitState
 
 /-!
 # Fusion of library loops (`LeanNative/Driver/FuseLoops.lean`)
@@ -410,12 +410,15 @@ def inlineLets (fuel : Nat) (e : Expr) : MetaM Expr := do
 /-- `e` with all loops fused, and a proof; `none` if there was nothing to do. -/
 def fuse? (e : Expr) : MetaM (Option (Expr × Expr)) := do
   let e ← inlineLets 1000 e
-  if (e.find? isProducer).isNone then return none
+  if (e.find? isProducer).isNone && !SplitState.candidate e then return none
   let e := markShared e
   let done ← IO.mkRef false
   let pre (e : Expr) : SimpM Simp.Step := do
     if kept e && e.mdataExpr!.isAppOf ``Array.size then return .done { expr := e }
     if let some (e', pf) ← step? 100 e then
+      done.set true
+      return .visit { expr := e', proof? := some pf }
+    if let some (e', pf) ← SplitState.split? e then
       done.set true
       return .visit { expr := e', proof? := some pf }
     return .continue
