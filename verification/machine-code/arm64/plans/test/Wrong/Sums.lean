@@ -14,7 +14,7 @@ def looped (xs : Array UInt8) : UInt32 := Id.run do
 set_option maxHeartbeats 0 in
 run_meta do
   let plan {m : Nat} (elem sum : Name) (g : Term m .word) (i : Nat) (f : Name) : MetaM Unit := do
-    let (_, proof, _) ← equation makers (fun _ => false) f
+    let (_, _, proof) ← equation (fun _ => false) f
     unless ← acceptsSum elem sum g i f proof do throwError "{f}: the right plan was refused"
     let mut n : Nat := 0
     for (g, i) in (wrong g).map (·, i) ++ [(g, i + 1), (g, 2 ^ 32 + i + 1)] do

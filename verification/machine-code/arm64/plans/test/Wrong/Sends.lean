@@ -17,8 +17,8 @@ def acceptsSends (c : Term 32 .cond) (g : Term 32 .word) (f : Name) (proof : Exp
 
 /-- The plan is accepted, and none with one place changed. -/
 def planted (f : Name) (c : Term 32 .cond) (g : Term 32 .word) : MetaM Unit := do
-  let (_, proof, a) ← equation makers (fun _ => false) f
-  unless ← acceptsSends c g f proof do throwError "{f}: the right plan was refused; the search has {a.statement}"
+  let (found, _, proof) ← equation (fun _ => false) f
+  unless ← acceptsSends c g f proof do throwError "{f}: the right plan was refused; the search has {found.text}"
   let mut n : Nat := 0
   for (c, g) in (wrong c).map (·, g) ++ (wrong g).map (c, ·) do
     if ← acceptsSends c g f proof then throwError "{f}: a wrong plan was accepted: {repr c} {repr g}"
