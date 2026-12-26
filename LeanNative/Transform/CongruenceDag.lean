@@ -1,3 +1,4 @@
+import LeanNative.Analysis.AiPcc
 import LeanNative.Backend.VeIRValidator
 import LeanNative.Transform.CertifiedGate
 
@@ -8,13 +9,9 @@ Hash-consed, topologically ordered (`arg < nodeId`) expression DAGs over poison-
 `VeIRWord`s, plus an `O(|E|)` checker for e-graph rewrite traces under Alive2's two
 polarities: `eqExact` (`src = tgt`) and `refines` (`src = .poison ∨ tgt = src`).
 
-A trace is a list of `DagStep`s. Each step derives one `Fact` `(pol, lhs, rhs)` from earlier
-facts, from the DAG structure, and from contextual `CtxFact`s, each either assumed by the caller or
-discharged structurally by `dischargeCtx` (`shiftLt` / `bitsLt` guard the shift and low-mask
-rewrites). `.symm` is only accepted
-at `.eqExact`. `.cong` at `.refines` is only accepted through poison-monotone operators, so it is
-rejected under `freeze`; `.cong` of two distinct `freeze` nodes additionally needs `nonPoison` of
-the operand, since each `freeze` may independently choose a value for poison. Soundness is proved in `LeanNative.Proofs.Passes.CongruenceDagProofs`.
+Algebraic rewrite steps are consolidated into 6 closed, typed operator-family descriptors
+(`RightIdOp`, `IdemOp`, `EraseOp`, `AssocConstOp`, `GuardedOp`, `MbaOp`) rather than per-rule
+hardcoded constructors. Soundness is proved in `LeanNative.Proofs.Passes.CongruenceDagProofs`.
 -/
 
 namespace LeanNative.Transform.CongruenceDag
@@ -150,15 +147,65 @@ def CtxFact.Holds (env : Nat → VeIRWord) (dag : Dag) : CtxFact → Prop
   | .shiftLt n => ∀ w b, evalDag env dag n = .bits w b → b.toNat < (widthBound64 dag.width).toNat
   | .bitsLt n u => ∀ w b, evalDag env dag n = .bits w b → b.toNat < u
 
-/-- Structural inclusive upper bound on node `n`'s defined value: a constant, or `y & const`. -/
-def bitsUpper (dag : Dag) (n : Nat) : Option Nat :=
+/-- Single-node KnownBits (`Tnum64`) transfer over DAG operators at width `w`. -/
+def dagTnumOp (w : IntWidth) (op : DagOp) (tl tr : LeanNative.Analysis.Tnum64) :
+    LeanNative.Analysis.Tnum64 :=
+  let wm := maskWidth w
+  match op with
+  | .const c => .ofConst (clampWidth w c)
+  | .band => (tl.and tr).clamp wm
+  | .bor => (tl.or tr).clamp wm
+  | .bxor => (tl.xor tr).clamp wm
+  | .lshr =>
+    match tr.isConst? with
+    | some k => (tl.lshrConst k.toNat).clamp wm
+    | none => .topMask wm
+  | .shl =>
+    match tr.isConst? with
+    | some k => tl.shlConst wm k.toNat
+    | none => .topMask wm
+  | _ => .topMask wm
+
+def tnumAt (w : IntWidth) (tbl : Array LeanNative.Analysis.Tnum64) (i : Nat) :
+    LeanNative.Analysis.Tnum64 :=
+  tbl[i]?.getD (.topMask (maskWidth w))
+
+/-- Compute KnownBits (`Tnum64`) across `dag.nodes` in one linear `O(|V|)` bottom-up pass
+    (preventing exponential DAG re-traversal on shared diamond cones). -/
+def dagTnumFrom (w : IntWidth) (tbl : Array LeanNative.Analysis.Tnum64) :
+    List DagNode → Array LeanNative.Analysis.Tnum64
+  | [] => tbl
+  | n :: rest =>
+    let k := tbl.size
+    let ok := (n.op.arity < 1 || n.lhs < k) && (n.op.arity < 2 || n.rhs < k)
+    let t :=
+      if ok then dagTnumOp w n.op (tnumAt w tbl n.lhs) (tnumAt w tbl n.rhs)
+      else .topMask (maskWidth w)
+    dagTnumFrom w (tbl.push t) rest
+
+def dagTnumTable (dag : Dag) : Array LeanNative.Analysis.Tnum64 :=
+  dagTnumFrom dag.width #[] dag.nodes.toList
+
+def dagTnum (dag : Dag) (n : Nat) : LeanNative.Analysis.Tnum64 :=
+  tnumAt dag.width (dagTnumTable dag) n
+
+def hasExplicitBandMask (dag : Dag) (tbl : Array LeanNative.Analysis.Tnum64) (n : Nat) : Bool :=
   match nodeAt dag n with
-  | some ⟨.const c, _, _⟩ => some (clampWidth dag.width c).toNat
-  | some ⟨.band, _, k⟩ =>
-    match opAt dag k with
-    | some (.const c) => some (clampWidth dag.width c).toNat
-    | _ => none
-  | _ => none
+  | some ⟨.band, l, r⟩ =>
+    (tnumAt dag.width tbl l).mask == 0#64 || (tnumAt dag.width tbl r).mask == 0#64
+  | _ => false
+
+/-- Structural inclusive upper bound on node `n`'s defined value from shared `Tnum64.maxVal`.
+    Preserves constant-masked `.band` bounds (including full-width masks such as `x & 0xff` at
+    `.i8` and `x & -1` at `.i64`) while returning `none` when unconstrained (`y | 5`, `x + 5`). -/
+def bitsUpper (dag : Dag) (n : Nat) : Option Nat :=
+  let tbl := dagTnumTable dag
+  let t := tnumAt dag.width tbl n
+  if (nodeAt dag n).isSome &&
+      (t.mask == 0#64 || hasExplicitBandMask dag tbl n ||
+       decide (t.maxVal < (maskWidth dag.width).toNat)) then
+    some t.maxVal
+  else none
 
 /-- Discharge a guard fact from the DAG structure alone; `true` means it holds in every
 environment. Undischargeable facts must stay caller assumptions. -/
@@ -187,6 +234,97 @@ structure Fact where
   rhs : Nat
   deriving DecidableEq, Repr
 
+/-! ## Parameterized Algebraic Schema Descriptors -/
+
+/-- Right-unit operator family (`x ⊙ unit = x` at `.eqExact`). -/
+inductive RightIdOp where
+  | add | sub | bor | mul | shl | lshr
+  deriving DecidableEq, Repr
+
+def RightIdOp.dagOp : RightIdOp → DagOp
+  | .add => .add
+  | .sub => .sub
+  | .bor => .bor
+  | .mul => .mul
+  | .shl => .shl
+  | .lshr => .lshr
+
+def RightIdOp.unit : RightIdOp → BitVec 64
+  | .mul => 1
+  | .add | .sub | .bor | .shl | .lshr => 0
+
+/-- Idempotent binary operator family (`x ⊙ x = x` at `.eqExact`). -/
+inductive IdemOp where
+  | band | bor
+  deriving DecidableEq, Repr
+
+def IdemOp.dagOp : IdemOp → DagOp
+  | .band => .band
+  | .bor => .bor
+
+/-- Self-cancellation / annihilator operator family (requiring `nonPoison` at `.eqExact`). -/
+inductive EraseOp where
+  | xorSelf
+  | subSelf
+  | xorCancel
+  | bandZeroLhs
+  deriving DecidableEq, Repr
+
+/-- Associative constant-reassociation family (`(x ⊙ c₁) ⊙ c₂ = x ⊙ (c₁ ⊙ c₂)` at `.eqExact`). -/
+inductive AssocConstOp where
+  | add | mul | band | bor | bxor
+  deriving DecidableEq, Repr
+
+def AssocConstOp.dagOp : AssocConstOp → DagOp
+  | .add => .add
+  | .mul => .mul
+  | .band => .band
+  | .bor => .bor
+  | .bxor => .bxor
+
+def AssocConstOp.combine (w : IntWidth) : AssocConstOp → BitVec 64 → BitVec 64 → BitVec 64
+  | .add, v1, v2 => clampWidth w v1 + clampWidth w v2
+  | .mul, v1, v2 => clampWidth w v1 * clampWidth w v2
+  | .band, v1, v2 => clampWidth w v1 &&& clampWidth w v2
+  | .bor, v1, v2 => clampWidth w v1 ||| clampWidth w v2
+  | .bxor, v1, v2 => clampWidth w v1 ^^^ clampWidth w v2
+
+/-- Guarded freeze / shift-mask / low-mask elimination family. -/
+inductive GuardedOp where
+  | freezeNonPoison
+  | shlMaskedNonPoison
+  | freezeShift
+  | shiftMaskElim
+  | bandLowmask (j : Nat)
+  deriving DecidableEq, Repr
+
+/-- Mixed Boolean-Arithmetic (MBA) carry and `Tnum64`-disjoint equivalence family. -/
+inductive MbaOp where
+  /-- `(x | y) + (x & y) = x + y` (or `(x & y) + (x | y) = x + y`). -/
+  | orAddAnd
+  /-- `(x ^ y) + ((x & y) << 1) = x + y` at widths `≠ .i1` (avoiding `.i1` overshift poison). -/
+  | xorAddShlAnd
+  /-- `x + y = x | y` when `(dagTnum x).andDisjoint (dagTnum y)`. -/
+  | disjointAddOr
+  /-- `x | y = x ^ y` when `(dagTnum x).andDisjoint (dagTnum y)`. -/
+  | disjointOrXor
+  deriving DecidableEq, Repr
+
+/-- True iff `amt` evaluates in every environment to `.bits dag.width 1#64`: either a literal
+`const 1` (at `width ≠ .i1`), or `const 1 & const k` whose clamped mask keeps bit `0` and clears
+higher bits (`DagEmbed`'s `1 & 63` shift-amount wrapper). -/
+def isConstOneShiftAmt (dag : Dag) (amt : Nat) : Bool :=
+  match opAt dag amt with
+  | some (.const c) => clampWidth dag.width c == 1#64
+  | _ =>
+    match nodeAt dag amt with
+    | some ⟨.band, l, r⟩ =>
+      match opAt dag l, opAt dag r with
+      | some (.const c1), some (.const c2) =>
+        clampWidth dag.width (clampWidth dag.width c1 &&& clampWidth dag.width c2) == 1#64
+      | _, _ => false
+    | _ => false
+
 inductive DagStep where
   | refl (a : Nat)
   | symm (i : Nat)
@@ -195,51 +333,41 @@ inductive DagStep where
   distinct `freeze`s may pick different values for a poison operand, so merging them needs
   `nonPoison` of the operand. -/
   | cong (p : Polarity) (a b i j : Nat)
-  /-- `a = x + 0` ⟶ `x`. -/
-  | add_zero (a : Nat)
-  /-- `a = x ^ x` ⟶ `b = 0`; exact only under `nonPoison x`. -/
-  | xor_self (p : Polarity) (a b : Nat)
-  /-- `a = x & x` ⟶ `x`. -/
-  | band_idem (a : Nat)
-  /-- `a = freeze (x << (y & k))` ⟶ the `shl`, when `k < width` and `x`, `y` are non-poison. -/
-  | shl_masked_nonPoison (a : Nat)
-  /-- `a = freeze x` ⟶ `x` under `nonPoison x`. -/
-  | freeze_nonPoison (a : Nat)
-  /-- `a = x ⊙ (y & (width - 1))` ⟶ `b = x ⊙ y` for a shift `⊙ ∈ {shl, lshr}`, under
-  `shiftLt y`. -/
-  | shift_mask_elim (a b : Nat)
-  /-- `a = freeze (x ⊙ y)` ⟶ the shift `⊙ ∈ {shl, lshr}`, under `nonPoison x`, `nonPoison y`
-  and `shiftLt y`. -/
-  | freeze_shift (a : Nat)
-  /-- `a = y & k` ⟶ `y` when `k = 2^j - 1`, under `bitsLt y (2^j)`. `j > 64` is rejected
-  before `2^j` is computed, so an untrusted `j` cannot force unbounded work. -/
-  | band_lowmask (a j : Nat)
-  /-- `a = (x ^ y) ^ y` ⟶ `x`; exact only under `nonPoison y`. -/
-  | xor_cancel (p : Polarity) (a : Nat)
-  /-- `a = x - x` ⟶ `b = 0`; exact only under `nonPoison x`. -/
-  | sub_self (p : Polarity) (a b : Nat)
-  /-- `a = x - 0` ⟶ `x`. -/
-  | sub_zero (a : Nat)
-  /-- `a = x | 0` ⟶ `x`. -/
-  | or_zero (a : Nat)
-  /-- `a = x | x` ⟶ `x`. -/
-  | or_idem (a : Nat)
-  /-- `a = x * 1` ⟶ `x`. -/
-  | mul_one (a : Nat)
-  /-- `a = x << 0` ⟶ `x`. -/
-  | shl_zero (a : Nat)
-  /-- `a = x >>> 0` ⟶ `x`. -/
-  | lshr_zero (a : Nat)
-  /-- `a = (x + c1) + c2` ⟶ `b = x + (c1 + c2)`: an associative constant fold that exposes
-  `add_zero` when the constants sum to `0`. -/
-  | add_assoc_const (a b : Nat)
-  /-- `a = 0 & y` ⟶ `b = 0` when `y` is a constant or `nonPoison y ∈ ctx`. -/
-  | band_zero_lhs (a b : Nat)
+  | rightId (op : RightIdOp) (a : Nat)
+  | idem (op : IdemOp) (a : Nat)
+  | erase (op : EraseOp) (p : Polarity) (a b : Nat)
+  | assocConst (op : AssocConstOp) (a b : Nat)
+  | guarded (op : GuardedOp) (a b : Nat)
+  | mba (op : MbaOp) (a b : Nat)
+  deriving DecidableEq, Repr
 
 def factAt (facts : Array Fact) (i a b : Nat) (p : Polarity) : Bool :=
   match facts[i]? with
   | some f => f.lhs == a && f.rhs == b && f.pol.le p
   | none => false
+
+namespace DagStep
+
+@[match_pattern] abbrev add_zero (a : Nat) : DagStep := .rightId .add a
+@[match_pattern] abbrev sub_zero (a : Nat) : DagStep := .rightId .sub a
+@[match_pattern] abbrev or_zero (a : Nat) : DagStep := .rightId .bor a
+@[match_pattern] abbrev mul_one (a : Nat) : DagStep := .rightId .mul a
+@[match_pattern] abbrev shl_zero (a : Nat) : DagStep := .rightId .shl a
+@[match_pattern] abbrev lshr_zero (a : Nat) : DagStep := .rightId .lshr a
+@[match_pattern] abbrev band_idem (a : Nat) : DagStep := .idem .band a
+@[match_pattern] abbrev or_idem (a : Nat) : DagStep := .idem .bor a
+@[match_pattern] abbrev xor_self (p : Polarity) (a b : Nat) : DagStep := .erase .xorSelf p a b
+@[match_pattern] abbrev sub_self (p : Polarity) (a b : Nat) : DagStep := .erase .subSelf p a b
+@[match_pattern] abbrev xor_cancel (p : Polarity) (a : Nat) : DagStep := .erase .xorCancel p a 0
+@[match_pattern] abbrev band_zero_lhs (a b : Nat) : DagStep := .erase .bandZeroLhs .eqExact a b
+@[match_pattern] abbrev add_assoc_const (a b : Nat) : DagStep := .assocConst .add a b
+@[match_pattern] abbrev freeze_nonPoison (a : Nat) : DagStep := .guarded .freezeNonPoison a 0
+@[match_pattern] abbrev shl_masked_nonPoison (a : Nat) : DagStep := .guarded .shlMaskedNonPoison a 0
+@[match_pattern] abbrev freeze_shift (a : Nat) : DagStep := .guarded .freezeShift a 0
+@[match_pattern] abbrev shift_mask_elim (a b : Nat) : DagStep := .guarded .shiftMaskElim a b
+@[match_pattern] abbrev band_lowmask (a j : Nat) : DagStep := .guarded (.bandLowmask j) a 0
+
+end DagStep
 
 /-- Check one step against earlier `facts` in `O(1)` lookups; `none` rejects it. -/
 def checkDagStep (dag : Dag) (ctx : List CtxFact) (facts : Array Fact) : DagStep → Option Fact
@@ -258,86 +386,99 @@ def checkDagStep (dag : Dag) (ctx : List CtxFact) (facts : Array Fact) : DagStep
         (na.op.isPoisonMonotone ∨ a = b ∨ .nonPoison na.lhs ∈ ctx) ∧
         (na.op.arity < 1 ∨ factAt facts i na.lhs nb.lhs p) ∧
         (na.op.arity < 2 ∨ factAt facts j na.rhs nb.rhs p) then some ⟨p, a, b⟩ else none
-  | .add_zero a => do
-    let some ⟨.add, x, z⟩ := nodeAt dag a | none
-    if opAt dag z = some (.const 0) then some ⟨.eqExact, a, x⟩ else none
-  | .xor_self p a b => do
-    let some ⟨.bxor, x, y⟩ := nodeAt dag a | none
-    if x = y ∧ opAt dag b = some (.const 0) ∧ (p = .refines ∨ .nonPoison x ∈ ctx) then
-      some ⟨p, a, b⟩ else none
-  | .band_idem a => do
-    let some ⟨.band, x, y⟩ := nodeAt dag a | none
-    if x = y then some ⟨.eqExact, a, x⟩ else none
-  | .shl_masked_nonPoison a => do
-    let some ⟨.freeze, s, _⟩ := nodeAt dag a | none
-    let some ⟨.shl, x, m⟩ := nodeAt dag s | none
-    let some ⟨.band, y, k⟩ := nodeAt dag m | none
-    let some (.const c) := opAt dag k | none
-    if (clampWidth dag.width c).ult (widthBound64 dag.width) ∧ .nonPoison x ∈ ctx ∧
-        .nonPoison y ∈ ctx then some ⟨.eqExact, a, s⟩ else none
-  | .freeze_nonPoison a => do
-    let some ⟨.freeze, x, _⟩ := nodeAt dag a | none
-    if .nonPoison x ∈ ctx then some ⟨.eqExact, a, x⟩ else none
-  | .shift_mask_elim a b => do
-    let some ⟨op, x, m⟩ := nodeAt dag a | none
-    let some ⟨op', x', y'⟩ := nodeAt dag b | none
-    let some ⟨.band, y, k⟩ := nodeAt dag m | none
-    let some (.const c) := opAt dag k | none
-    if (op = .shl ∨ op = .lshr) ∧ op' = op ∧ x' = x ∧ y' = y ∧
-        (clampWidth dag.width c).toNat + 1 = (widthBound64 dag.width).toNat ∧
-        ctxHolds dag ctx (.shiftLt y) then some ⟨.eqExact, a, b⟩ else none
-  | .freeze_shift a => do
-    let some ⟨.freeze, s, _⟩ := nodeAt dag a | none
-    let some ⟨op, x, y⟩ := nodeAt dag s | none
-    if (op = .shl ∨ op = .lshr) ∧ ctxHolds dag ctx (.nonPoison x) ∧
-        ctxHolds dag ctx (.nonPoison y) ∧ ctxHolds dag ctx (.shiftLt y) then
-      some ⟨.eqExact, a, s⟩ else none
-  | .band_lowmask a j => do
-    let some ⟨.band, y, k⟩ := nodeAt dag a | none
-    let some (.const c) := opAt dag k | none
-    if j ≤ 64 then
-      if (clampWidth dag.width c).toNat + 1 = 2 ^ j ∧ ctxHolds dag ctx (.bitsLt y (2 ^ j)) then
-        some ⟨.eqExact, a, y⟩ else none
-    else none
-  | .xor_cancel p a => do
-    let some ⟨.bxor, s, y⟩ := nodeAt dag a | none
-    let some ⟨.bxor, x, y'⟩ := nodeAt dag s | none
-    if y' = y ∧ (p = .refines ∨ .nonPoison y ∈ ctx) then some ⟨p, a, x⟩ else none
-  | .sub_self p a b => do
-    let some ⟨.sub, x, y⟩ := nodeAt dag a | none
-    if x = y ∧ opAt dag b = some (.const 0) ∧ (p = .refines ∨ .nonPoison x ∈ ctx) then
-      some ⟨p, a, b⟩ else none
-  | .sub_zero a => do
-    let some ⟨.sub, x, z⟩ := nodeAt dag a | none
-    if opAt dag z = some (.const 0) then some ⟨.eqExact, a, x⟩ else none
-  | .or_zero a => do
-    let some ⟨.bor, x, z⟩ := nodeAt dag a | none
-    if opAt dag z = some (.const 0) then some ⟨.eqExact, a, x⟩ else none
-  | .or_idem a => do
-    let some ⟨.bor, x, y⟩ := nodeAt dag a | none
-    if x = y then some ⟨.eqExact, a, x⟩ else none
-  | .mul_one a => do
-    let some ⟨.mul, x, o⟩ := nodeAt dag a | none
-    if opAt dag o = some (.const 1) then some ⟨.eqExact, a, x⟩ else none
-  | .shl_zero a => do
-    let some ⟨.shl, x, z⟩ := nodeAt dag a | none
-    if opAt dag z = some (.const 0) then some ⟨.eqExact, a, x⟩ else none
-  | .lshr_zero a => do
-    let some ⟨.lshr, x, z⟩ := nodeAt dag a | none
-    if opAt dag z = some (.const 0) then some ⟨.eqExact, a, x⟩ else none
-  | .add_assoc_const a b => do
-    let some ⟨.add, s, c2⟩ := nodeAt dag a | none
-    let some ⟨.add, x, c1⟩ := nodeAt dag s | none
+  | .rightId rop a => do
+    let some ⟨op, x, z⟩ := nodeAt dag a | none
+    if op = rop.dagOp ∧ opAt dag z = some (.const rop.unit) then some ⟨.eqExact, a, x⟩ else none
+  | .idem iop a => do
+    let some ⟨op, x, y⟩ := nodeAt dag a | none
+    if op = iop.dagOp ∧ x = y then some ⟨.eqExact, a, x⟩ else none
+  | .erase eop p a b =>
+    match eop with
+    | .xorSelf => do
+      let some ⟨.bxor, x, y⟩ := nodeAt dag a | none
+      if x = y ∧ opAt dag b = some (.const 0) ∧ (p = .refines ∨ .nonPoison x ∈ ctx) then
+        some ⟨p, a, b⟩ else none
+    | .subSelf => do
+      let some ⟨.sub, x, y⟩ := nodeAt dag a | none
+      if x = y ∧ opAt dag b = some (.const 0) ∧ (p = .refines ∨ .nonPoison x ∈ ctx) then
+        some ⟨p, a, b⟩ else none
+    | .xorCancel => do
+      let some ⟨.bxor, s, y⟩ := nodeAt dag a | none
+      let some ⟨.bxor, x, y'⟩ := nodeAt dag s | none
+      if y' = y ∧ (p = .refines ∨ .nonPoison y ∈ ctx) then some ⟨p, a, x⟩ else none
+    | .bandZeroLhs => do
+      let some ⟨.band, x, y⟩ := nodeAt dag a | none
+      if p = .eqExact ∧ opAt dag x = some (.const 0) ∧ opAt dag b = some (.const 0) ∧
+          ctxHolds dag ctx (.nonPoison y) then
+        some ⟨.eqExact, a, b⟩ else none
+  | .assocConst aop a b => do
+    let some ⟨op1, s, c2⟩ := nodeAt dag a | none
+    let some ⟨op2, x, c1⟩ := nodeAt dag s | none
     let some (.const v1) := opAt dag c1 | none
     let some (.const v2) := opAt dag c2 | none
-    let some ⟨.add, x', k⟩ := nodeAt dag b | none
-    if x' = x ∧ opAt dag k = some (.const (clampWidth dag.width v1 + clampWidth dag.width v2)) then
+    let some ⟨op3, x', k⟩ := nodeAt dag b | none
+    if op1 = aop.dagOp ∧ op2 = aop.dagOp ∧ op3 = aop.dagOp ∧ x' = x ∧
+        opAt dag k = some (.const (aop.combine dag.width v1 v2)) then
       some ⟨.eqExact, a, b⟩ else none
-  | .band_zero_lhs a b => do
-    let some ⟨.band, x, y⟩ := nodeAt dag a | none
-    if opAt dag x = some (.const 0) ∧ opAt dag b = some (.const 0) ∧
-        ctxHolds dag ctx (.nonPoison y) then
-      some ⟨.eqExact, a, b⟩ else none
+  | .guarded gop a b =>
+    match gop with
+    | .freezeNonPoison => do
+      let some ⟨.freeze, x, _⟩ := nodeAt dag a | none
+      if .nonPoison x ∈ ctx then some ⟨.eqExact, a, x⟩ else none
+    | .shlMaskedNonPoison => do
+      let some ⟨.freeze, s, _⟩ := nodeAt dag a | none
+      let some ⟨.shl, x, m⟩ := nodeAt dag s | none
+      let some ⟨.band, y, k⟩ := nodeAt dag m | none
+      let some (.const c) := opAt dag k | none
+      if (clampWidth dag.width c).ult (widthBound64 dag.width) ∧ .nonPoison x ∈ ctx ∧
+          .nonPoison y ∈ ctx then some ⟨.eqExact, a, s⟩ else none
+    | .freezeShift => do
+      let some ⟨.freeze, s, _⟩ := nodeAt dag a | none
+      let some ⟨op, x, y⟩ := nodeAt dag s | none
+      if (op = .shl ∨ op = .lshr) ∧ ctxHolds dag ctx (.nonPoison x) ∧
+          ctxHolds dag ctx (.nonPoison y) ∧ ctxHolds dag ctx (.shiftLt y) then
+        some ⟨.eqExact, a, s⟩ else none
+    | .shiftMaskElim => do
+      let some ⟨op, x, m⟩ := nodeAt dag a | none
+      let some ⟨op', x', y'⟩ := nodeAt dag b | none
+      let some ⟨.band, y, k⟩ := nodeAt dag m | none
+      let some (.const c) := opAt dag k | none
+      if (op = .shl ∨ op = .lshr) ∧ op' = op ∧ x' = x ∧ y' = y ∧
+          (clampWidth dag.width c).toNat + 1 = (widthBound64 dag.width).toNat ∧
+          ctxHolds dag ctx (.shiftLt y) then some ⟨.eqExact, a, b⟩ else none
+    | .bandLowmask j => do
+      let some ⟨.band, y, k⟩ := nodeAt dag a | none
+      let some (.const c) := opAt dag k | none
+      if j ≤ 64 then
+        if (clampWidth dag.width c).toNat + 1 = 2 ^ j ∧ ctxHolds dag ctx (.bitsLt y (2 ^ j)) then
+          some ⟨.eqExact, a, y⟩ else none
+      else none
+  | .mba mop a b =>
+    match mop with
+    | .orAddAnd => do
+      let some ⟨.add, l, r⟩ := nodeAt dag a | none
+      let some ⟨.bor, x1, y1⟩ := nodeAt dag l | none
+      let some ⟨.band, x2, y2⟩ := nodeAt dag r | none
+      let some ⟨.add, x3, y3⟩ := nodeAt dag b | none
+      if x1 = x2 ∧ y1 = y2 ∧ x3 = x1 ∧ y3 = y1 then some ⟨.eqExact, a, b⟩ else none
+    | .xorAddShlAnd => do
+      let some ⟨.add, l, r⟩ := nodeAt dag a | none
+      let some ⟨.bxor, x1, y1⟩ := nodeAt dag l | none
+      let some ⟨.shl, bandN, amt⟩ := nodeAt dag r | none
+      let some ⟨.band, x2, y2⟩ := nodeAt dag bandN | none
+      let some ⟨.add, x3, y3⟩ := nodeAt dag b | none
+      if dag.width ≠ .i1 ∧ x1 = x2 ∧ y1 = y2 ∧ x3 = x1 ∧ y3 = y1 ∧ isConstOneShiftAmt dag amt then
+        some ⟨.eqExact, a, b⟩ else none
+    | .disjointAddOr => do
+      let some ⟨.add, x, y⟩ := nodeAt dag a | none
+      let some ⟨.bor, x', y'⟩ := nodeAt dag b | none
+      if x' = x ∧ y' = y ∧ (dagTnum dag x).andDisjoint (dagTnum dag y) then
+        some ⟨.eqExact, a, b⟩ else none
+    | .disjointOrXor => do
+      let some ⟨.bor, x, y⟩ := nodeAt dag a | none
+      let some ⟨.bxor, x', y'⟩ := nodeAt dag b | none
+      if x' = x ∧ y' = y ∧ (dagTnum dag x).andDisjoint (dagTnum dag y) then
+        some ⟨.eqExact, a, b⟩ else none
 
 /-- Run the trace, appending each derived fact. -/
 def runTrace (dag : Dag) (ctx : List CtxFact) : Array Fact → List DagStep → Option (Array Fact)

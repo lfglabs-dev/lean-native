@@ -13,6 +13,7 @@ import LeanNative.Backend.LLVMLower
 import LeanNative.Backend.VeIRValidator
 import LeanNative.Driver.BackendMode
 import LeanNative.Driver.BuildExe
+import LeanNative.Certs.WordCertLemmas
 
 /-!
 # Offline `lean-native optimize` Loop (`LeanNative.Driver.Optimize`)
@@ -417,76 +418,10 @@ def renderBitVecCertBody? (c : Code) (decls : List Decl := []) : Option (List St
   let (steps, retV) ← renderBitVecCertSteps? decls 64 "" c
   some (steps ++ [s!"  {retV}"])
 
-/-- General `BitVec 64` lemmas emitted once at the top of every Stage-1/2 file, each proved from
-core `BitVec` / `Nat` lemmas and checked by the kernel. They cover the `WordPeephole` / `DagLand`
-identities core states only for `allOnes`, for arbitrary associativity, or not at all: literal
-reassociation (including subtraction of a literal after call expansion), the all-ones literal, xor left-commutation and
-cancellation, constant shifts as the multiplication / division by `2^k` they strength-reduce from,
-and `x % 2^k → x &&& (2^k - 1)`; `simp` discharges their side conditions on literals with the `Nat`
-simprocs. -/
-def certHelperLemmas : List String := [
-  "private theorem lnir_add_lit_assoc (x : BitVec 64) (a b : Nat) :",
-  "    x + BitVec.ofNat 64 a + BitVec.ofNat 64 b = x + (BitVec.ofNat 64 a + BitVec.ofNat 64 b) :=",
-  "  BitVec.add_assoc _ _ _",
-  "",
-  -- Call expansion can fold (x + a) + b before the outer subtraction is visited.
-  -- Normalize even when a + b wraps to zero and the inner addition disappears.
-  "private theorem lnir_sub_lit (x : BitVec 64) (a : Nat) :",
-  "    x - BitVec.ofNat 64 a = x + -(BitVec.ofNat 64 a) :=",
-  "  BitVec.sub_eq_add_neg _ _",
-  "",
-  "private theorem lnir_and_lit_assoc (x : BitVec 64) (a b : Nat) :",
-  "    x &&& BitVec.ofNat 64 a &&& BitVec.ofNat 64 b = x &&& (BitVec.ofNat 64 a &&& BitVec.ofNat 64 b) :=",
-  "  BitVec.and_assoc _ _ _",
-  "",
-  "private theorem lnir_and_ones (x : BitVec 64) : x &&& 18446744073709551615#64 = x :=",
-  "  BitVec.and_allOnes",
-  "",
-  "private theorem lnir_ones_and (x : BitVec 64) : 18446744073709551615#64 &&& x = x :=",
-  "  BitVec.allOnes_and",
-  "",
-  "private theorem lnir_or_ones (x : BitVec 64) :",
-  "    x ||| 18446744073709551615#64 = 18446744073709551615#64 :=",
-  "  BitVec.or_allOnes",
-  "",
-  "private theorem lnir_ones_or (x : BitVec 64) :",
-  "    18446744073709551615#64 ||| x = 18446744073709551615#64 :=",
-  "  BitVec.allOnes_or",
-  "",
-  "private theorem lnir_xor_left_comm (x y z : BitVec 64) : x ^^^ (y ^^^ z) = y ^^^ (x ^^^ z) := by",
-  "  rw [← BitVec.xor_assoc, BitVec.xor_comm x y, BitVec.xor_assoc]",
-  "",
-  "private theorem lnir_xor_cancel_left (x y : BitVec 64) : x ^^^ (x ^^^ y) = y := by",
-  "  rw [← BitVec.xor_assoc, BitVec.xor_self, BitVec.zero_xor]",
-  "",
-  "private theorem lnir_shiftLeft_lit (x : BitVec 64) (k : Nat) :",
-  "    x <<< k = x * BitVec.ofNat 64 (2 ^ k) := by",
-  "  rw [BitVec.shiftLeft_eq_mul_twoPow]",
-  "  congr 1",
-  "  apply BitVec.eq_of_toNat_eq",
-  "  rw [BitVec.toNat_twoPow, BitVec.toNat_ofNat]",
-  "",
-  "private theorem lnir_ushiftRight_lit (x : BitVec 64) (k : Nat) (hk : k < 64) :",
-  "    x >>> k = x / BitVec.ofNat 64 (2 ^ k) := by",
-  "  rw [← BitVec.udiv_twoPow_eq_of_lt hk]",
-  "  congr 1",
-  "  apply BitVec.eq_of_toNat_eq",
-  "  rw [BitVec.toNat_twoPow, BitVec.toNat_ofNat]",
-  "",
-  "private theorem lnir_umod_pow2 (x : BitVec 64) (c : Nat) (h : c &&& (c - 1) = 0) (h0 : 0 < c)",
-  "    (hc : c < 2 ^ 64) : x % BitVec.ofNat 64 c = x &&& BitVec.ofNat 64 (c - 1) := by",
-  "  obtain ⟨k, rfl⟩ := (Nat.and_sub_one_eq_zero_iff_isPowerOfTwo (Nat.ne_of_gt h0)).mp h",
-  "  apply BitVec.eq_of_toNat_eq",
-  "  have hc1 : 2 ^ k - 1 < 2 ^ 64 := Nat.lt_of_le_of_lt (Nat.sub_le _ 1) hc",
-  "  rw [BitVec.toNat_umod, BitVec.toNat_and, BitVec.toNat_ofNat, BitVec.toNat_ofNat,",
-  "    Nat.mod_eq_of_lt hc, Nat.mod_eq_of_lt hc1, Nat.and_two_pow_sub_one_eq_mod]",
-  ""
-]
-
 /-- `simp only` set that normalizes both `let`-inlined `BitVec 64` endpoints of a cone to a common
-form: the `WordPeephole` / `DagLand` identities, literal folding (`BitVec` / `Nat` simprocs), constant
-shifts turned into the multiplication / division they strength-reduce from, and xor / mul
-commutation. -/
+form: core `Init` `BitVec` identities, literal folding (`BitVec` / `Nat` simprocs), and inline
+proof rules extracted from kernel-checked `LeanNative.Certs.WordCertLemmas` theorems (zero raw
+string-emitted preamble helper declarations). -/
 def certBitVecSimpLemmas : String :=
   "BitVec.add_zero, BitVec.zero_add, BitVec.sub_zero, BitVec.sub_self, BitVec.add_sub_cancel, " ++
   "BitVec.mul_one, BitVec.one_mul, BitVec.mul_zero, BitVec.zero_mul, BitVec.mul_comm, " ++
@@ -495,9 +430,9 @@ def certBitVecSimpLemmas : String :=
   "BitVec.xor_self, BitVec.xor_zero, BitVec.zero_xor, BitVec.xor_assoc, BitVec.xor_comm, " ++
   "BitVec.not_not, BitVec.neg_neg, " ++
   "BitVec.shiftLeft_eq', BitVec.ushiftRight_eq', BitVec.shiftLeft_zero, BitVec.ushiftRight_zero, " ++
-  "lnir_shiftLeft_lit, lnir_ushiftRight_lit, lnir_add_lit_assoc, lnir_sub_lit, lnir_and_lit_assoc, " ++
-  "lnir_and_ones, lnir_ones_and, lnir_or_ones, lnir_ones_or, " ++
-  "lnir_xor_left_comm, lnir_xor_cancel_left, lnir_umod_pow2, " ++
+  "BitVec.add_assoc, BitVec.sub_eq_add_neg, " ++
+  "BitVec.add_right_neg, BitVec.add_left_neg, BitVec.neg_zero, BitVec.and_assoc, " ++
+  String.intercalate ", " LeanNative.Certs.WordCertLemmas.certInlineSimpRules ++ ", " ++
   "BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceDiv, BitVec.reduceMod, " ++
   "BitVec.reduceAnd, BitVec.reduceOr, BitVec.reduceXOr, BitVec.reduceNot, BitVec.reduceNeg, " ++
   "BitVec.reduceHShiftLeft, BitVec.reduceHShiftLeft', BitVec.reduceHShiftRight, BitVec.reduceHShiftRight', " ++
@@ -625,7 +560,7 @@ private def writeSplitArtifacts (outDir : System.FilePath) (stem : String)
     "",
     s!"namespace {stem}Optimized",
     ""
-  ] ++ certHelperLemmas
+  ]
   let mut stage2Blocks : List String := [
     "/-!",
     s!"# Stage-2/3 Private `LNIR0`/`VeIR` Certificates for `{stem}`",
@@ -637,7 +572,7 @@ private def writeSplitArtifacts (outDir : System.FilePath) (stem : String)
     "",
     s!"namespace {stem}Certs",
     ""
-  ] ++ certHelperLemmas
+  ]
   let mut renderedNames : List String := []
 
   let mut certSections : List (String × String) := []

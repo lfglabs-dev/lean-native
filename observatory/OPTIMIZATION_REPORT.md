@@ -7,9 +7,9 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | Tier | Count |
 | :--- | ---: |
 | 1. Extracted examples | 14 |
-| 2. Distinct rules | 67 |
-| 3. Generalized theorem families | 13 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 2498 |
+| 2. Distinct rules | 55 |
+| 3. Generalized theorem families | 14 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 2606 |
 | 5. Integrated certified transformations | 12 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
@@ -17,13 +17,13 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 | Metric | Current Value |
 | :--- | ---: |
-| Active algebra representations (target: consolidate 5 -> 1 shared bridge) | 5 |
+| Active algebra representations (target: consolidate 5 -> 1 shared bridge) | 3 |
 | `WordPeephole.rewriteOp` monolithic dispatch arms | 13 |
-| `CongruenceDag.DagStep` hardcoded algebraic constructors | 18 |
-| `Driver/Optimize.lean` raw string-emitted helper theorems | 12 |
+| `CongruenceDag.DagStep` hardcoded algebraic constructors | 6 |
+| `Driver/Optimize.lean` raw string-emitted helper theorems | 0 |
 | `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 7 |
-| Trusted entries (`TRUSTED.md`, hard cap `<= 6`) | 3 |
-| Trusted files / total trusted LOC | 3 files / 2578 LOC |
+| Trusted entries (`TRUSTED.md`, hard cap `<= 6`) | 4 |
+| Trusted files / total trusted LOC | 4 files / 3623 LOC |
 
 ## 3. Partitioned Corpus & 4-Stage Survival Funnel
 

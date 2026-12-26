@@ -85,6 +85,9 @@ import LeanNative.Proofs.Wave1SliceWorldLoweringProofs
 import LeanNative.Semantics.Wave2Specs
 import LeanNative.CUDA.LachesisBridge
 import LeanNative.Proofs.Passes.CongruenceDagProofs
+import LeanNative.Proofs.Passes.Tnum64Proofs
+import LeanNative.Proofs.Passes.ModularDivMbaRules
+import LeanNative.Certs.WordCertLemmas
 import LeanNative.Proofs.Passes.FirewallProofs
 import LeanNative.Proofs.Passes.AiPccProofs
 import LeanNative.Proofs.SimdLoweringProofs
@@ -234,6 +237,23 @@ and two-sided mutant theorems, enforcing:
 namespace LeanNative.Proofs
 
 open Lean Elab Command
+
+section ChunkedPureList
+
+local macro (priority := high) "[" xs:term,* "]" : term => do
+  let elems := xs.getElems
+  let rec build (fuel lo hi : Nat) : MacroM (TSyntax `term) := do
+    match fuel with
+    | 0 => elems.extract lo hi |>.foldrM (init := ← `(List.nil)) fun x acc => `(List.cons $x $acc)
+    | fuel' + 1 =>
+      if hi - lo ≤ 128 then
+        elems.extract lo hi |>.foldrM (init := ← `(List.nil)) fun x acc => `(List.cons $x $acc)
+      else
+        let mid := lo + (hi - lo) / 2
+        let l ← build fuel' lo mid
+        let r ← build fuel' mid hi
+        `(List.append $l $r)
+  build 20 0 elems.size
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
 def pureKernelTheorems : List Name :=
@@ -2726,7 +2746,95 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.decode_encode
   , ``LeanNative.Replace.encode_decode
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.mem_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofTnum_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofTnum_mem_iff
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.mem_toTnum
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.toTnum_mem_of_ofNat
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofConst_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.ofConst_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_mem_of_clamped
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.clamp_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.clamp_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.xor_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.xor_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.notMask_wf
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.notMask_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.shlConst_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.lshrConst_mem
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.isConst_sound
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_val_or_mask_eq
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.val_and_eq_val
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.toNat_le_maxVal
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.maxVal_and_ofConst_le
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.minVal_le_toNat
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_eq_zero_of_disjoint
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.and_eq_left_of_covers
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_eq_left_of_subsumed
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.or_eq_wmask_of_saturates
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.demanded_or_drop_right
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.demanded_xor_drop_right
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.naiveOr_not_wf_and_empty
+  , ``LeanNative.Proofs.Passes.Tnum64Proofs.topMask_unclamped_refuted
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.nat_or_add_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.nat_xor_add_two_mul_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_or_add_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_xor_add_shl_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_neg_eq_not_add_one
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_disjoint_add_eq_or
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mba_disjoint_or_eq_xor
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.clamp_mba_or_add_and
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.inv2Adic_mul_right
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.inv2Adic_mul_left
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.mul_inv_le_iff
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.ror_divisible_core
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.udiv_eq_mul_inv2Adic
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.urem_eq_zero_iff_mul_inv_ule_of_odd
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.urem_eq_zero_iff_ror_mul_inv_ule
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.clamp_urem_eq_zero_iff_oddInv_ule
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.loopRotateRight_eval
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.intWidth_bits_le_512
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.optLoopExp_eval
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.ceilRecip_div_eq
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.lemire_direct_mod_eq
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.lemire_direct_dvd_iff
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.false_goal_even_div_odd_bound_refuted
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.false_goal_mba_shl_i1_poison_refuted
+  , ``LeanNative.Proofs.Passes.ModularDivMbaRules.false_goal_ceilRecip_over_bound_refuted
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_ones
+  , ``LeanNative.Certs.WordCertLemmas.cert_ones_and
+  , ``LeanNative.Certs.WordCertLemmas.cert_or_ones
+  , ``LeanNative.Certs.WordCertLemmas.cert_ones_or
+  , ``LeanNative.Certs.WordCertLemmas.cert_xor_left_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_xor_cancel_left
+  , ``LeanNative.Certs.WordCertLemmas.cert_shiftLeft_lit
+  , ``LeanNative.Certs.WordCertLemmas.cert_ushiftRight_lit
+  , ``LeanNative.Certs.WordCertLemmas.cert_umod_pow2
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_or_and
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_and_or
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_xor_shl
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_or_and_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_and_or_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_xor_two_mul
+  , ``LeanNative.Certs.WordCertLemmas.cert_mba_xor_two_mul_comm
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_or_distrib_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_and_xor_distrib_right
+  , ``LeanNative.Certs.WordCertLemmas.cert_disjoint_mask_add_eq_or
+  , ``LeanNative.Certs.WordCertLemmas.cert_disjoint_mask_or_eq_xor
+  , ``LeanNative.Proofs.Passes.CongruenceDagProofs.assocConst_clamp
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.eq_sound
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.ne_sound
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.factHolds_andPair
+  , ``LeanNative.Proofs.Passes.WordPeepholeRules.factHolds_uremOddConst
   ]
+
+end ChunkedPureList
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/

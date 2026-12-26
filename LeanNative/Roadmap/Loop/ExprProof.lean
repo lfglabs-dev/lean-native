@@ -1,5 +1,6 @@
 import LeanNative.Roadmap.Loop.Pop
 import LeanNative.Backend.LLVMAst.Eval
+import LeanNative.Proofs.Passes.ModularDivMbaRules
 import Std.Data.String.ToNat
 
 /-! # Registers, and the correctness of `lowerExp` -/
@@ -475,9 +476,9 @@ theorem ERuns.append {n : Nat} {st : ExecState} {c d e : ECode} {v u : LLVMVal}
     ho ▸ hn ▸ o2⟩
   rw [hi, execInstrs_append rc _ _ _ _ (r1 rc), r2 rc]
 
-theorem lowerE_ok {w : IntWidth} (e : Exp w) {vm : VMap} {env : Env} {n : Nat} {st : ExecState}
+theorem lowerExpRaw_ok {w : IntWidth} (e : Exp w) {vm : VMap} {env : Env} {n : Nat} {st : ExecState}
     (hb : VBound n vm) (hv : VRel vm env st) :
-    ERuns n st (lowerExp vm e n) (.bits w (e.eval env)) := by
+    ERuns n st (lowerExpRaw vm e n) (.bits w (e.eval env)) := by
   induction e generalizing n st with
   | lit v => exact ⟨⟨st, fun _ => rfl, rfl, fun _ _ => rfl, rfl⟩, Nat.le_refl _, .const _ _⟩
   | var i => exact ⟨⟨st, fun _ => rfl, hv _, fun _ _ => rfl, rfl⟩, Nat.le_refl _, (hb _).op⟩
@@ -519,5 +520,11 @@ theorem lowerE_ok {w : IntWidth} (e : Exp w) {vm : VMap} {env : Env} {n : Nat} {
   | popcount a iha =>
     have ha := iha hb hv
     exact ha.append (fun s1 f1 e1 => lowerPop_ok ha.op e1) rfl rfl rfl
+
+theorem lowerE_ok {w : IntWidth} (e : Exp w) {vm : VMap} {env : Env} {n : Nat} {st : ExecState}
+    (hb : VBound n vm) (hv : VRel vm env st) :
+    ERuns n st (lowerExp vm e n) (.bits w (e.eval env)) := by
+  rw [← LeanNative.Proofs.Passes.ModularDivMbaRules.optLoopExp_eval env e]
+  exact lowerExpRaw_ok (LeanNative.Analysis.ModularDiv.optLoopExp e) hb hv
 
 end LeanNative.Loop

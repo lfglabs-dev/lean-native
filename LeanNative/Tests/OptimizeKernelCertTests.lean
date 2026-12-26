@@ -144,7 +144,18 @@ def corpus : List Decl := [
                         (op 7 (.urem .i64) [5, 6] (lit 8 0 (op 9 (.bor .i64) [7, 8]
                         (op 10 (.add .i64) [9, 1] (.ret 10)))))))))),
   cone "nested_xor"   (op 2 (.add .i64) [0, 1] (op 3 (.bxor .i64) [2, 0] (op 4 (.bxor .i64) [3, 0]
-                        (lit 5 0 (op 6 (.sub .i64) [4, 5] (.ret 6))))))
+                        (lit 5 0 (op 6 (.sub .i64) [4, 5] (.ret 6)))))),
+  cone "mba_and_or_comm" (op 2 (.band .i64) [0, 1] (op 3 (.bor .i64) [1, 0]
+                           (op 4 (.add .i64) [2, 3] (.ret 4)))),
+  cone "mba_xor_shl"     (lit 2 1 (op 3 (.bxor .i64) [0, 1] (op 4 (.band .i64) [0, 1]
+                           (op 5 (.shl .i64) [4, 2] (op 6 (.add .i64) [3, 5] (.ret 6)))))),
+  cone "mba_xor_shl_rev" (lit 2 1 (op 3 (.bxor .i64) [1, 0] (op 4 (.band .i64) [1, 0]
+                           (op 5 (.shl .i64) [4, 2] (op 6 (.add .i64) [3, 5] (.ret 6)))))),
+  cone "demanded_or_mask" (lit 2 256 (op 3 (.band .i64) [1, 2] (op 4 (.bor .i64) [0, 3]
+                            (lit 5 255 (op 6 (.band .i64) [4, 5] (.ret 6)))))),
+  cone "disjoint_add_xor_cancel"
+    (lit 2 255 (op 3 (.band .i64) [0, 2] (lit 4 65280 (op 5 (.band .i64) [1, 4]
+      (op 6 (.add .i64) [3, 5] (op 7 (.bxor .i64) [6, 5] (.ret 7)))))))
 ]
 
 def corpusModule : LNIR0.Module := { moduleName := "KernelCertFixture", decls := corpus }
@@ -159,7 +170,7 @@ def checkedTriples : List (Decl × Decl × FastCheckResult String) :=
 def optDecls : List Decl :=
   (optimizeModuleCore (proposeDagModule DagLand.produce [] corpusModule)).decls
 
-#guard corpus.length == 78
+#guard corpus.length == 83
 #guard checkedTriples.length == corpus.length
 #guard checkedTriples.all fun (dRef, dOpt, fc) => coneCertEligible dRef dOpt fc
 

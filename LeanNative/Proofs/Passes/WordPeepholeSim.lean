@@ -103,6 +103,26 @@ theorem wordOpFacts_sound {w : WordEnv} {env : VarEnv} {h : Heap} {dst : VarId} 
   · split
     · rename_i _ _ _ _ _ _ hm
       exact factsSound_bind hF fun hs => factHolds_andMask hF hN hm hA hE hs
+    · split
+      · exact factsSound_bind hF fun hs => factHolds_andPair hF hN hA hE hs
+      · exact factsSound_bind hF fun _ => factHolds_bandTnum hF hN hA hE
+  · split
+    · rename_i _ _ _ _ _ _ hc
+      split
+      · rename_i hodd
+        exact factsSound_bind hF fun hs => factHolds_uremOddConst hF hc hodd hA hE hs
+      · exact factsSound_erase _ hF
+    · exact factsSound_erase _ hF
+  · split
+    · exact factsSound_bind hF fun hs => factHolds_orPair hF hN hA hE hs
+    · exact factsSound_bind hF fun _ => factHolds_borTnum hF hN hA hE
+  · split
+    · rename_i _ _ _ _ _ _ hc
+      exact factsSound_bind hF fun _ => factHolds_lshrTnum hF hN hc hA hE
+    · exact factsSound_erase _ hF
+  · split
+    · rename_i _ _ _ _ _ _ hc
+      exact factsSound_bind hF fun _ => factHolds_shlTnum hF hN hc hA hE
     · exact factsSound_erase _ hF
   · exact opFacts_sound hF hA hE
 
@@ -145,7 +165,8 @@ theorem peepholeCode_sim {progR progO : ProgEnv}
     have hS := rewriteOp_sound hF hN hargsO hop
     simp only [peepholeCode]
     generalize hrw : rewriteOp w op args = rs at hS
-    rcases rs with ⟨(⟨s, bv⟩ | n | _)⟩ | ⟨newOp, newArgs⟩ | ⟨s, bv, newOp, src⟩ | ⟨(⟨s, bv⟩ | n | _), newOp, lhs⟩ <;>
+    rcases rs with ⟨(⟨s, bv⟩ | n | _)⟩ | ⟨newOp, newArgs⟩ | ⟨s, bv, newOp, src⟩ |
+        ⟨(⟨s, bv⟩ | n | _), newOp, lhs⟩ | ⟨s, inv, bnd, isNe, src⟩ <;>
       dsimp only
     · simp only [StepSound] at hS
       refine .letLit ?_
@@ -187,7 +208,50 @@ theorem peepholeCode_sim {progR progO : ProgEnv}
           (agree_bind dst v (agree_bind_high _ hnv hA))
           (factsSound_erase v (factsSound_bind hF fun _ => factHolds_litClamp))
           (bind_norm (bind_norm hN (evalLit_norm _)) hvN) hH hJ
-    all_goals (obtain ⟨_, _, _, hl⟩ := rewriteOp_litThenOp hrw; cases hl)
+    · obtain ⟨ _, _, _, hl⟩ := rewriteOp_litThenOp hrw; cases hl
+    · obtain ⟨ _, _, _, hl⟩ := rewriteOp_litThenOp hrw; cases hl
+    · obtain ⟨vx, hsrc, rfl⟩ := hS
+      let tInv := max nv (src + 1)
+      let tProd := tInv + 1
+      let tBnd := tInv + 2
+      have hBtInv : B ≤ tInv := Nat.le_trans hnv (Nat.le_max_left _ _)
+      have hsrcLt : src < tInv := Nat.le_max_right _ _
+      let vInv : Val := evalLit (.word s (s.clamp inv))
+      let vProd : Val := .word s (s.clamp (vx * s.clamp inv))
+      let vBnd : Val := evalLit (.word s (s.clamp bnd))
+      let e1 := envO.bind tInv vInv
+      let e2 := e1.bind tProd vProd
+      let e3 := e2.bind tBnd vBnd
+      have hmulArgs : [src, tInv].mapM e1.lookup? = some [.word s vx, vInv] := by
+        simp [e1, lb_ne (Nat.ne_of_lt hsrcLt), hsrc, lb_self]
+      have hmulEval : evalPrimOp (.mul s) [.word s vx, vInv] h = some vProd := by
+        simp [evalPrimOp, vInv, vProd, evalLit, WordClamp.clamp_idem]
+      have hvProdN : ValNorm vProd := by simp [vProd, ValNorm, WordClamp.clamp_idem]
+      have hA3 : Agree B env e3 :=
+        agree_bind_high _ (by omega) (agree_bind_high _ (by omega) (agree_bind_high _ hBtInv hA))
+      have hN3 : EnvNorm e3 :=
+        bind_norm (bind_norm (bind_norm hN (evalLit_norm _)) hvProdN) (evalLit_norm _)
+      have hF3 : FactsSound (eraseFact (eraseFact (eraseFact w tInv) tProd) tBnd) e3 :=
+        factsSound_erase (x := tBnd) vBnd
+          (factsSound_erase (x := tProd) vProd (factsSound_erase (x := tInv) vInv hF))
+      refine .letLit (.letOp hmulArgs hmulEval (.letLit ?_))
+      cases isNe
+      · have hcmpArgs : [tProd, tBnd].mapM e3.lookup? = some [vProd, vBnd] := by
+          simp [e3, e2, lb_ne (show tProd ≠ tBnd by omega), lb_self]
+        have hcmpEval : evalPrimOp (.ule s) [vProd, vBnd] h =
+            some (.word .i1 (if (s.clamp (vx * s.clamp inv)).ule (s.clamp bnd) then 1#64 else 0#64)) := by
+          simp [evalPrimOp, vProd, vBnd, evalLit, WordClamp.clamp_idem]
+        exact .letOp hcmpArgs hcmpEval
+          (ih _ (tInv + 3) B _ jpsO hkB (by omega) (agree_bind dst _ hA3)
+            (factsSound_erase _ hF3) (bind_norm hN3 hvN) hH hJ)
+      · have hcmpArgs : [tBnd, tProd].mapM e3.lookup? = some [vBnd, vProd] := by
+          simp [e3, e2, lb_ne (show tProd ≠ tBnd by omega), lb_self]
+        have hcmpEval : evalPrimOp (.ult s) [vBnd, vProd] h =
+            some (.word .i1 (if (s.clamp bnd).ult (s.clamp (vx * s.clamp inv)) then 1#64 else 0#64)) := by
+          simp [evalPrimOp, vProd, vBnd, evalLit, WordClamp.clamp_idem]
+        exact .letOp hcmpArgs hcmpEval
+          (ih _ (tInv + 3) B _ jpsO hkB (by omega) (agree_bind dst _ hA3)
+            (factsSound_erase _ hF3) (bind_norm hN3 hvN) hH hJ)
   | @alloc env jps h h' dst tag objs scalars objVals scPairs v k Q hobjs hscs hal hk ih =>
     intro w nv B envO jpsO hB hnv hA hF hN hH hJ
     simp only [Code.maxVar, Nat.max_lt] at hB
