@@ -619,9 +619,9 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
   let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
   unsafe Lean.enableInitializersExecution
   let fresh ← Lean.importModules (toolchain.map ({ module := · })) {} (loadExts := true) (level := .private)
-  let fresh ← match loops with
-    | some d => (·.2.env) <$> (SafeLoops.addLoops d).toIO { fileName := "", fileMap := "".toFileMap } { env := fresh }
-    | none => pure fresh
+  let (compile, fresh) ← match loops with
+    | some d => (·.map id (·.env)) <$> (SafeLoops.addLoops d).toIO { fileName := "", fileMap := "".toFileMap } { env := fresh }
+    | none => pure (SafeLoops.compilePlain, fresh)
   let mut follows := []
   for (name, _) in (Lean.Compiler.LCNF.impureExt.getState env).toList do
     let some (.defnInfo ci) := env.find? name | continue
@@ -629,7 +629,7 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
     if recognized (symbol, ci.value) then
       let compiled : Lean.CoreM _ := do
         add ci
-        Lean.Compiler.LCNF.main #[name] {}
+        compile #[name]
         reachedCode name
       let same ← try
           let (want, _) ← compiled.toIO { fileName := "", fileMap := "".toFileMap } { env := fresh }
@@ -839,7 +839,12 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
           if mode == .hybrid then
             let saved ← get
             let built : Except String (LNIR0.Module × BackendReceipt × String) ← try
-                let d ← ofExcept (← SafeLoops.load (← SafeLoops.artifact))
+                let file ← SafeLoops.artifact
+                let d ← match ← SafeLoops.load file with
+                  | .ok d => pure d
+                  | .error why =>
+                    IO.eprintln s!"[lean-native] warning: built without the safe loops: {why} ({file})"
+                    Lean.throwError why
                 Lean.setEnv (← ofExcept (← SafeLoops.withLoops saved.env cOut d))
                 let cOut ← Lean.Compiler.LCNF.emitC `Main
                 let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate

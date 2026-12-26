@@ -142,6 +142,32 @@ def fold : String := "@[noinline] def total (xs : Array Nat) : Nat := xs.foldl (
 def main (args : List String) : IO Unit := IO.println s!\"{total (Array.range 5) + args.length}\"
 "
 
+/-- `each` calls its parameter in every step. The loops inside loops of `grid` and `main` are specialised. -/
+def closures (each : String) : String := s!"@[noinline] def each (xs : Array Nat) (f : Nat → Nat) : Nat := {each}
+" ++ "@[noinline] def grid (xs : Array Nat) (n : Nat) : Nat := Id.run do
+  let mut s := 0
+  for i in [0:n] do
+    let mut best := i
+    for x in xs do
+      for j in [0:n] do
+        if x * j % 7 < best then best := x * j % 7
+    for j in [i:n] do s := s + best * j
+  return s
+def main (args : List String) : IO Unit := do
+  let xs := Array.range (5 + args.length)
+  let mut s := 0
+  for i in [0:3] do
+    for j in [0:4] do s := s + grid xs (i * j) + each xs (· * i)
+  IO.println s!\"{s}\"
+"
+
+/-- The functions with a safe loop in the module that was linked, and those of them that call a closure. -/
+def loopsOf (h : Harness) (name : String) : IO (Nat × Nat) := do
+  let text ← IO.FS.readFile (h.path s!"{name}.lnir.ll")
+  let loops := (text.splitOn "\ndefine ").drop 1 |>.filter fun f =>
+    ((f.splitOn "{").head!.splitOn "LeanNative_SafeLoops_").length > 1
+  return (loops.length, (loops.filter fun f => (((f.splitOn "\n}").head!).splitOn "@lean_apply_").length > 1).length)
+
 run_cmd withHarness fun h0 => do
   let own ← genuine
   let h ← compiler h0 "own" own
@@ -152,13 +178,27 @@ run_cmd withHarness fun h0 => do
   if r.exitCode != 0 then h.fail s!"build failed: {r.stderr.take 600}"
   else
     h.printsAs "with the safe loops" "Edges" want
-    -- The loops over arrays are native, not left to stock C, and none of them is the unsafe one.
+    -- The loops over arrays are native, not left to stock C, and none is the unsafe one but those of `poly`, which
+    -- call its parameter `f` in every step.
     unless (r.stdout.splitOn "SafeLoops_foldUpto___at").length > 1 do h.fail "no safe loop was compiled"
     for u in ["foldlMUnsafe", "foldrMUnsafe", "anyMUnsafe", "forInUnsafe"] do
-      if (r.stdout.splitOn u).length > 1 then h.fail s!"an unsafe loop is left: {u}"
+      for name in (r.stdout.splitOn u).drop 1 do
+        unless ((name.splitOn "\"").head!.splitOn "___at___00poly___at___00main_").length > 1 do h.fail s!"an unsafe loop is left: {u}"
   -- The safe loops are not added to a file of the module system; it is compiled as before.
   says h "module file" "Mod" "module\npublic def main : IO Unit := do\n  for i in [0:3] do IO.println s!\"{i}\"\n"
     "0\n1\n2\n" (ordinary "a file of the module system")
+  -- A loop is replaced where its body is specialised. One that calls a closure in every step stays Lean's.
+  for (name, each) in [("Apply", "xs.foldl (fun s x => s + f x) 0"), ("Direct", "xs.foldl (fun s x => s + 2 * x) (f 1)")] do
+    IO.FS.writeFile (h.path s!"{name}.lean") (closures each)
+    says h "loops in loops" name (closures each) (← stockPrints h name) "\"safe\""
+    let (loops, bad) ← loopsOf h name
+    unless loops ≥ 6 && bad == 0 do h.fail s!"{name}: {loops} functions with safe loops, {bad} call a closure"
+    let r ← h.build [h.path s!"{name}.lean"] name (dataflow := false)
+    unless (r.stdout.splitOn "00each_spec").length > 1 && ((r.stdout.splitOn "SafeLoops_foldUpto___at___00each_spec").length > 1) == (name == "Direct") do
+      h.fail s!"{name}: the loop of each"
+  says h "only a loop with a closure" "OnlyApply" ("@[noinline] def each (xs : Array Nat) (f : Nat → Nat) : Nat := xs.foldl (fun s x => s + f x) 0\n" ++
+      "def main (args : List String) : IO Unit := IO.println s!\"{each (Array.range 5) (· + args.length)}\"\n") "15\n"
+    (ordinary "no loop to replace, or each would call a closure in its steps")
   -- The program's names are resolved as in the file: nothing of the compiler's is there to be found.
   says h "a name of its own" "Cap1" ("def limit : Nat := 7\nnamespace LeanNative.SafeLoops\n" ++
       "def result : Nat := limit\nend LeanNative.SafeLoops\n" ++
@@ -185,6 +225,10 @@ run_cmd withHarness fun h0 => do
   says h "the compiler's own module" "Own" fold "11\n" "\"safe\""
   says (← compiler h0 "changed" (some (h.path "Fake.olean"))) "a changed module" "Changed" fold "11\n"
     (ordinary "the compiler's own module has changed")
-  says (← compiler h0 "alone" none) "no module" "Alone" fold "11\n" (ordinary "the compiler's own module is missing")
+  let alone ← compiler h0 "alone" none
+  says alone "no module" "Alone" fold "11\n" (ordinary "the compiler's own module is missing")
+  let r ← alone.build [h.path "Alone.lean"] "Alone" (dataflow := false)
+  unless (r.stderr.splitOn "warning: built without the safe loops: the compiler's own module is missing").length > 1 do
+    h.fail "a missing module is not reported"
 
 end LeanNative.Tests.SafeLoops

@@ -169,7 +169,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1155 lines
+`LeanNative/Driver/BuildExe.lean`, 1160 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -183,7 +183,7 @@ the runtime.
   `BuildExe.stockCandidates` does so before it imports the toolchain's modules alone, to compile a
   candidate again with the toolchain's own passes: for dataflow, and for the replacement gate below. For
   dataflow in a program that was compiled with the compiler's safe loops, it then adds the definitions and
-  `@[csimp]` entries of `LeanNative/Transform/SafeLoops.lean` to that environment. They come from the file
+  attributes (`@[csimp]` and others) of `LeanNative/Transform/SafeLoops.lean` to that environment. They come from the file
   beside the compiler that has the digest recorded when the compiler was built, and from no import.
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
@@ -197,7 +197,8 @@ the runtime.
   - The second compile of a candidate, in a fresh environment with the toolchain's modules and
     default options, gives the code stock Lean gives for that definition when no module of the user's
     interferes. With the safe loops it gives the code stock Lean gives for it when that module's
-    `@[csimp]` theorems are in force; Lean's kernel checked them when the compiler was built. Its
+    `@[csimp]` theorems are in force, or without them if a safe loop would call a closure in its steps
+    (`SafeLoops.addLoops`); Lean's kernel checked them when the compiler was built. Its
     comparison with the code stock C is printed from leaves out what `EmitC` does not
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
     inline mark. It includes the attributes `EmitC` reads for each of these functions and for each

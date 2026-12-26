@@ -5,7 +5,7 @@ import LeanNative.Transform.SafeLoops
 
 `Transform/SafeLoops.lean` is compiled with the compiler, and the digest of its `.olean` is recorded here while the
 compiler is built. `load` takes the file of this name beside the compiler, never one that `LEAN_PATH` or the project
-holds, and reads it only if it has that digest. A build that cannot record a digest accepts no file. -/
+holds, and reads it only if it has that digest. A build that cannot record a digest says so and accepts no file. -/
 
 namespace LeanNative.Driver.SafeLoops
 open Lean Compiler
@@ -28,7 +28,11 @@ def sha256 (file : System.FilePath) : IO String := do
 elab "private_of% " m:ident n:ident : term => return mkConst (mkPrivateNameCore m.getId n.getId)
 
 elab "record_safe_loops%" : term => do
-  return toExpr (← try sha256 (← findOLean moduleName) catch _ => pure "")
+  let file ← findOLean moduleName
+  unless ← file.pathExists do throwError "{file} is missing: build {moduleName} first"
+  try return toExpr (← sha256 file) catch e =>
+    logWarning m!"this compiler will build every program without the safe loops: {e.toMessageData}"
+    return toExpr ""
 
 deriving instance ToExpr for CSimp.Entry
 deriving instance ToExpr for InlineAttributeKind
