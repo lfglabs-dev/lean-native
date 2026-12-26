@@ -25,15 +25,16 @@ def quiet (n : Name) : Bool :=
 structure Asked extends Request where
   result : LNIRType
 
-/-- Whether a function has the type of a chain (`Array UInt32` twice) or that of a loop that gives a word. -/
+/-- Whether a function has the type of a chain, from an array of words to one, or that of a loop that gives a word. -/
 def asked (type : Expr) : MetaM Bool :=
   Meta.withReducible do
     let .forallE _ a b _ ← Meta.whnf type | return false
     if b.hasLooseBVars then return false
-    let (``Array, #[e]) := (← Meta.whnf a).getAppFnArgs | return false
     let isWord (e : Expr) : MetaM Bool := return wordTypes.any (← Meta.whnf e).isConstOf
-    unless ← isWord e do return false
-    isWord b <||> (isWords a <&&> isWords b)
+    let areWords (e : Expr) : MetaM Bool := do
+      let (``Array, #[e]) := (← Meta.whnf e).getAppFnArgs | return false
+      isWord e
+    areWords a <&&> (isWord b <||> areWords b)
 
 /-- The request for `n`, or why its ordinary code stays. -/
 def request (env : Environment) (n : Name) (stockC : String) : CoreM (Except String Asked) := do

@@ -19,6 +19,7 @@ CASES = {
     'sum_wrong': ('def f (xs : Array UInt8) : UInt64 := xs.foldl (fun s x => s + x.toUInt64 * s) 7', None),
     'sum_name': ('def Entry.total (xs : Array UInt32) : UInt32 := xs.sum\ndef f := Entry.total', 'Entry.total has the name of another function'),
     'other_type': ('def f (xs : Array UInt64) : Array UInt64 := xs.filter (fun x => x % 3 == 0)', None),
+    'u8': ('def f (xs : Array UInt8) : Array UInt8 := xs.map (fun x => x * 200 + 100)', 'image'),
     'absent': ('def g := 0', 'f is not in the program'),
 }
 

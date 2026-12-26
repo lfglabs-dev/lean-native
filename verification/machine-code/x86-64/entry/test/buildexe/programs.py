@@ -94,11 +94,19 @@ def chain(rng, depth):
     return function(rng, '', depth).split(':= ', 1)[1]
 
 
-def function(rng, name, depth=2):
-    e = 'xs'
+def function(rng, name, depth=2, bits=32):
+    e, t = 'xs', f'UInt{bits}'
     for _ in range(rng.choice((1, 1, 1, 2, 3))):
-        e = f'({e}.map fun (x : UInt32) => {expr(rng, depth)})' if MAPS and rng.random() < .5 else f'({e}.filter fun (x : UInt32) => {test(rng, depth)})'
-    return f'@[noinline] def {name} (xs : Array UInt32) : Array UInt32 := {e}'
+        e = f'({e}.map fun (x : {t}) => {expr(rng, depth, bits=bits)})' if MAPS and rng.random() < .5 else f'({e}.filter fun (x : {t}) => {test(rng, depth, bits=bits)})'
+    return f'@[noinline] def {name} (xs : Array {t}) : Array {t} := {e}'
+
+
+def shown(rng, name):
+    """A chain on words of some size, and the line that prints it."""
+    n = rng.choice((8, 16, 32, 32))
+    if n == 32:
+        return function(rng, name), f'  show_ ({name} xs)\n'
+    return function(rng, name, bits=n), f'  show_ (({name} xs{n}).map (·.toUInt32))\n'
 
 
 def main():
@@ -110,8 +118,8 @@ def main():
         exe = word.tool(tmp)
         for i in range(programs):
             names = [f'f{j}' for j in range(20)]
-            made = [fold(rng, n) if FOLDS else (function(rng, n), f'  show_ ({n} xs)\n') for n in names]
-            source = '\n'.join(f for f, _ in made) + MAIN + (SHORT if FOLDS else '') + ''.join(s for _, s in made)
+            made = [fold(rng, n) if FOLDS else shown(rng, n) for n in names]
+            source = '\n'.join(f for f, _ in made) + MAIN + SHORT + ''.join(s for _, s in made)
             path = f'{tmp}/p{i}.lean'
             open(path, 'w').write(source)
             for out, how in ('mine', 'hybrid'), ('stock', 'lake-llvm'):

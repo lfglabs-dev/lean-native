@@ -16,6 +16,11 @@ def test(p, before='', after=''):
     return before + F + f'xs.filter ({p})\n' + after + MAIN
 
 
+def small(source, n):
+    """The same program with words of `n` bits."""
+    return source.replace('UInt32', f'UInt{n}')
+
+
 def total(body, m=64, n=32, before=''):
     """A program with a function that gives a word of `m` bits, on an array of words of `n` bits."""
     return before + f'''def f (xs : Array UInt{n}) : UInt{m} := {body}
@@ -69,7 +74,18 @@ CASES = {
     'part': (F + 'xs.filter (fun x => x % 3 == 0) 1\n' + MAIN, 'a filter of a part of the array'),
     'twice': (F + '(xs.filter (fun x => x % 3 == 0)).push 3\n' + MAIN, CHAIN),
     'loop': (F + 'Id.run do\n  let mut ys := #[]\n  for x in xs do\n    if x % 3 == 0 then ys := ys.push x\n  return ys\n' + MAIN, CHAIN),
-    'u64': (test('fun x => x % 3 == 0').replace('UInt32', 'UInt64'), 'no function on an array of words'),
+    'u64': (test('fun x => x % 3 == 0').replace('UInt32', 'UInt64'), 'elements that are not in the array itself'),
+    'u8': (small(test('fun x => x % 3 == 0'), 8), IMAGE),
+    'u16': (small(test('fun x => x / 7 < 1000 && x != 3'), 16), IMAGE),
+    'u8_map': (small(F + 'xs.map (fun x => x * 77 + 200)\n' + MAIN, 8), IMAGE),
+    'u8_not': (small(F + 'xs.map (fun x => ~~~x / 3 - x)\n' + MAIN, 8), IMAGE),
+    'u8_shift': (small(F + '(xs.map (fun (x : UInt32) => (x <<< 9) + ((x + 250) >>> 1))).filter (· > 7)\n' + MAIN, 8), IMAGE),
+    'u16_map': (small(F + 'xs.map (fun x => if x * x < 40000 then x - 1 else x * 3)\n' + MAIN, 16), IMAGE),
+    'u8_nat': (small(test('fun x => x.toNat % 10 = 3'), 8), IMAGE),
+    'u8_wide': (small(F + 'xs.filter (fun x => x.toUInt64 * 1000 > 70000)\n' + MAIN, 8), 'a filter with a test that uses UInt64'),
+    'u8_to_u32': ('def f (xs : Array UInt8) : Array UInt32 := xs.map (·.toUInt32)\n' + MAIN.replace('.toUInt32)\n    let ys', '.toUInt8)\n    let ys')
+                  .replace('{xs.foldl (fun h y => h * 31 + y) 7}', ''), 'a map to other elements'),
+    'u8_trace': (small(test('fun x => dbgTrace "seen" fun _ => x % 3 == 0'), 8), 'reaches dbgTrace'),
     'and_or': (test('fun x => (x > 100 && x &&& 7 != 3) || !(x ^^^ 5 ≤ 9)'), IMAGE),
     'props': (test('fun x => 100 < x ∧ ¬ (x &&& 1 = 0) ∨ x.toNat = 3'), IMAGE),
     'min': (test('fun x => min x 1000 == max x 7 || x - 5 < x * x'), IMAGE),

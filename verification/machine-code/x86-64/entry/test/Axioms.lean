@@ -3,6 +3,7 @@ import Entry.Example
 import Entry.Feature
 import Entry.FoldUser
 import Entry.Forms
+import Entry.Narrow
 import Entry.Receipt
 import Entry.Sum
 import Entry.User
@@ -18,6 +19,7 @@ open Entry
 #print axioms filterRule
 #print axioms emit_correct
 #print axioms emitRule
+#print axioms narrow_correct
 #print axioms fold_correct
 #print axioms foldRule
 #print axioms sumRule

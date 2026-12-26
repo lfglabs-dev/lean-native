@@ -37,7 +37,14 @@ FOLDS = {
     'sum x / 7': 'xs.foldl (fun s x => s + (x / 7).toUInt64) 0',
     'filter, map, sum': '((xs.filter (· % 2 == 0)).map (· * 3)).foldl (· + ·) 0',
 }
-FAMILIES = {'filters': FILTERS, 'maps': MAPS, 'folds': FOLDS}
+BYTES = {
+    'u8 x < 100': 'xs.filter (fun x => x < 100)',
+    'u8 x % 10 == 7': 'xs.filter (fun x => x % 10 == 7)',
+    'u8 map x * 3 + 1': 'xs.map (fun x => x * 3 + 1)',
+    'u8 map clamp': 'xs.map (fun x => if x < 16 then 0 else if x > 235 then 255 else x - 16)',
+    'u8 filter, map': '(xs.filter (· != 0)).map (255 - ·)',
+}
+FAMILIES = {'filters': FILTERS, 'maps': MAPS, 'folds': FOLDS, 'bytes': BYTES}
 
 
 def main():
@@ -53,6 +60,8 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             path = tmp + '/T.lean'
             text = source.replace(old, body)
+            if sys.argv[3:4] == ['bytes']:
+                text = text.replace('UInt32', 'UInt8')
             if folds:
                 text = text.replace(': Array UInt32 := xs', ': UInt64 := xs') if 'toUInt64' in body or 'count' in name else text.replace(
                     '(xs : Array UInt32) : Array UInt32 :=', '(xs : Array UInt32) : UInt32 :=')

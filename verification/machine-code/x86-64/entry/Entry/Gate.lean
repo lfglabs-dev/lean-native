@@ -492,10 +492,18 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Expr × Expr × Accepted)
       let side ← mkAppOptM ``total #[mkConst type, mkConst sum, none, none, none, none, quote g, mkRawNatLit i]
       named side p s!"Entry.total ({repr g}) {i}" m (foldPlan? n g i)
     | _ =>
-      unless type == ``UInt32 do throwError "no code for these elements"
-      let (c, g, p) ← chain 32 ``UInt32 own xs (mkApp (mkConst f) xs)
-      let side ← mkAppOptM ``emit #[mkConst ``UInt32, none, none, quote c, quote g]
-      named side p s!"Entry.emit ({repr c}) ({repr g})" none (emitPlan? c g)
+      let (``Array, #[to]) := (← whnfD result).getAppFnArgs | throwError "no words and no word"
+      unless ← isType to type do throwError "a map to other elements"
+      let some n := widthOf type | throwError "not a function on an array of words"
+      unless n ≤ 32 do throwError "elements that are not in the array itself"
+      let (c, g, p) ← chain n type own xs (mkApp (mkConst f) xs)
+      let side ← mkAppOptM ``emit #[mkConst type, none, none, quote c, quote g]
+      if h : n = 32 then named side p s!"Entry.emit ({repr c}) ({repr g})" none (emitPlan? (h ▸ c) (h ▸ g))
+      else
+        -- the entry for the same numbers as `UInt32` (`narrow_correct`)
+        let (c', g') := (c.widen 32 true, g.widen 32 true)
+        if size c' + size g' > largest then throwError "a term that is too large"
+        named side p s!"Entry.emit (α := {type}) ({repr c}) ({repr g})" none (emitPlan? c' g')
 
 /-- Decides about one function. An error is the reason for the receipt. -/
 def accept (program : NameMap ConstantInfo) (f : Name) : CoreM (Except String Accepted) := do
