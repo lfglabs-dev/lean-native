@@ -11,7 +11,8 @@ import LeanNative.Driver.Main
 `stock.c` every body carrying a native name. When the two coincide across declarations, a `hybrid`
 binary calls the wrong function. These checks drive the real CLI through `lean --run`:
 colliding modules are refused by every ingesting route, `lake-llvm` and non-colliding modules
-keep the answer of stock Lean. An export name that the toolchain library already defines is
+keep the answer of stock Lean. A name of the runtime shims (`lean_native_rt_*`) is refused
+in the same way. An export name that the toolchain library already defines is
 refused on every backend: stock `leanc` rejects it as a duplicate symbol, while the dynamic link
 of lean-native would let it replace the library function. Toolchain modules are told apart by
 where their `.olean` lies, so a user module named `Lake.*` gets no exemption.
@@ -58,17 +59,23 @@ private def externShimName : String :=
   "@[noinline] def useH (x : UInt32) : UInt32 := h x + 1\n" ++
   "def main : IO Unit := IO.println s!\"h={useH 5}\"\n"
 
-/-- A user function under the name of a shim that the native module links. Stock Lean knows no such name. -/
+/-- `mine` has the C name of a shim and `e` calls it: stock Lean prints 14, and native code would call the shim,
+    which multiplies (20). -/
+private def shimBoth : String :=
+  "@[export lean_native_rt_nat_mul] def mine (a b : Nat) : Nat := a + b * 2\n" ++
+  "@[extern \"lean_native_rt_nat_mul\"] opaque e : Nat → Nat → Nat\n" ++
+  "@[noinline] def go (a b : Nat) : Nat := e a b\n" ++
+  "def main (args : List String) : IO Unit := IO.println s!\"e={go (args.length + 4) 5}\"\n"
+
+/-- Stock Lean does not link this program: nothing defines the symbol. -/
+private def shimExtern : String :=
+  "@[extern \"lean_native_rt_nat_mul\"] opaque e : Nat → Nat → Nat\n" ++
+  "@[noinline] def go (a b : Nat) : Nat := e a b\n" ++
+  "def main (args : List String) : IO Unit := IO.println s!\"e={go (args.length + 4) 5}\"\n"
+
 private def shimExport : String :=
   "@[export lean_native_rt_nat_mul, noinline] def mine (a b : Nat) : Nat := a + b * 2\n" ++
-  "@[noinline] def times (a b : Nat) : Nat := a * b\n" ++
-  "def main (args : List String) : IO Unit :=\n" ++
-  "  IO.println s!\"mine={mine args.length 21} times={times (args.length + 6) 7}\"\n"
-
-/-- The same name called with a type that the shim does not have. -/
-private def shimExtern : String :=
-  "@[extern \"lean_native_rt_nat_mul\"] opaque e : UInt64 → UInt64\n" ++
-  "def main : IO Unit := IO.println s!\"e={e 5}\"\n"
+  "def main (args : List String) : IO Unit := IO.println s!\"mine={mine args.length 21}\"\n"
 
 private def check : IO Unit := do
   let lean := ((← resolveLeanSysroot) / "bin" / "lean").toString
@@ -128,24 +135,20 @@ private def check : IO Unit := do
       runs "ExternBody" externBody backend "h=500\n"
       runs "ExternRuntime" externRuntime backend "mine=6 gcd=6\n"
 
-    -- The shims stay inside `lnir.o`: a program may use their names, and cannot call them by accident.
-    for lto in ["off", "thin"] do
-      let src ← source "ShimExport" shimExport
-      let bin := p s!"shim.{lto}.bin"
-      let work := dir / s!"shim.{lto}"
-      let o ← cli #["build-exe", src, "--backend=hybrid", s!"--lto={lto}", "-o", bin]
-        #[("LEAN_NATIVE_KEEP_WORK_DIR", some work.toString), ("TMPDIR", some dir.toString)]
-      unless o.exitCode == 0 do throw <| IO.userError s!"shim export, lto={lto}: {describe o}"
-      let r ← IO.Process.output { cmd := bin }
-      unless r.exitCode == 0 && r.stdout == "mine=42 times=42\n" do
-        throw <| IO.userError s!"shim export, lto={lto}: {describe r}"
-      if lto == "off" then
-        let syms ← IO.Process.output { cmd := "nm", args := #["--defined-only", "-g", (work / "lnir.o").toString] }
-        unless syms.exitCode == 0 && (syms.stdout.splitOn " T l_times\n").length == 2 &&
-            (syms.stdout.splitOn "lean_native_rt_").length == 1 do
-          throw <| IO.userError s!"lnir.o exports a shim: {describe syms}"
-      let o ← cli #["build-exe", ← source "ShimExtern" shimExtern, "--backend=hybrid", s!"--lto={lto}", "-o", bin]
-      if o.exitCode == 0 then throw <| IO.userError s!"shim called with another type, lto={lto}: {describe o}"
+    -- Names of the runtime shims are refused, however the runtime is linked; stock Lean may use them.
+    refusedBuild "ShimBoth" "lean_native_rt_nat_mul" shimBoth
+    refusedBuild "ShimExtern" "lean_native_rt_nat_mul" shimExtern
+    refusedBuild "ShimExport" "lean_native_rt_nat_mul" shimExport
+    runs "ShimBothStock" shimBoth "lake-llvm" "e=14\n"
+    -- The same when both declarations are imported.
+    let leanPath := s!"{dir}{System.SearchPath.separator}{(← IO.getEnv "LEAN_PATH").getD ""}"
+    IO.FS.writeFile (p "ShimLib.lean") ((shimBoth.splitOn "@[noinline]").head!)
+    let lib ← IO.Process.output
+      { cmd := lean, args := #[s!"--root={dir}", "-o", p "ShimLib.olean", p "ShimLib.lean"] }
+    unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
+    let user ← source "ShimUser" ("import ShimLib\n@[noinline]" ++ (shimBoth.splitOn "@[noinline]").getLast!)
+    refused "imported shim name" "lean_native_rt_nat_mul"
+      #["build-exe", user, "--backend=hybrid", "-o", p "ShimUser.bin"] #[("LEAN_PATH", some leanPath)]
 
     -- The other ingesting routes refuse as well, on source and on `--from-olean`.
     let src ← source "Routes" (fH "l_f")
@@ -158,7 +161,6 @@ private def check : IO Unit := do
     let compiled ← IO.Process.output
       { cmd := lean, args := #[s!"--root={dir}", "-o", p "Routes.olean", src] }
     unless compiled.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe compiled}"
-    let leanPath := s!"{dir}{System.SearchPath.separator}{(← IO.getEnv "LEAN_PATH").getD ""}"
     refused "build-exe --from-olean" "l_f"
       #["build-exe", "--from-olean", "Routes", "--backend=hybrid", "-o", p "olean.bin"]
       #[("LEAN_PATH", some leanPath)]

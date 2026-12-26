@@ -403,6 +403,16 @@ def exportSymbolCollision? (env : Environment) (pkgPfx : String) (names : List N
       return (sym, n, owner)
     byExport <|> byExtern
 
+/-- `(sym, decl)` when a local declaration, or one that local code calls, has the C name of a runtime shim
+    (`lean_native_rt_*`) through `@[export]` or `@[extern]`. Native code calls its shims by these names, so such a
+    call would run the shim, where stock Lean runs the program's own function or finds none. -/
+def shimSymbolCollision? (env : Environment) (names : List Name) (callees : List (Name × CalleeInfo)) :
+    Option (String × Name) :=
+  let own : List (String × Name) := names.flatMap fun n =>
+    ((exportOf env n).toList ++ (getExternNameFor env `c n).toList).map fun sym => (sym, n)
+  let called : List (String × Name) := callees.map fun c => (c.2.sym, c.1)
+  (own ++ called).find? (·.1.startsWith "lean_native_rt_")
+
 /-- `(sym, decl)` when the local `decl` exports a symbol that `libleanshared`, linked into every
     binary, already defines. The dynamic link would let `decl` replace that function. A toolchain
     module's own declarations are exempt: under `--from-olean` the symbol is theirs. -/
@@ -452,6 +462,9 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
     if let some (sym, decl, owner) := exportSymbolCollision? env pkgPfx names then
       throwError "[lean-native] fail-closed: export symbol collision on '{sym}': '{decl}' names it \
         and it is the mangled name of '{owner}'; rename the symbol"
+    if let some (sym, decl) := shimSymbolCollision? env names (← localImpureSources pkgPfx).2 then
+      throwError "[lean-native] fail-closed: export symbol collision on '{sym}': '{decl}' names it \
+        and names with the prefix lean_native_rt_ belong to the lean-native runtime; rename the symbol"
   let (raw, fbs) ← ingestLocalImpureModule moduleName pkgPfx
   let stock := (inlineExternCallers env impureDecls).map (mangleDeclName pkgPfx)
   let fbs := fbs ++ (raw.decls.filter (stock.contains ·.name)).map (·.name, "calls_inline_extern")
