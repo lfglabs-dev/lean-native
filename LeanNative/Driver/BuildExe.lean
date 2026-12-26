@@ -949,6 +949,17 @@ def extractModuleInitSym (stockC : String) : String :=
     | none => none
   hits.getLastD "initialize_Main"
 
+/-- Remove `convergent` from the attribute groups of textual LLVM IR. For IR input, clang's
+    `-mlink-builtin-bitcode` (made for GPU libraries) gives it to every runtime function, which stops
+    LLVM from threading jumps through, or duplicating, any block that calls the Lean runtime. Clang
+    never gives it to the same calls in stock C, and nothing `lean-native` emits here carries it. -/
+def dropConvergent (ll : String) : String :=
+  "\n".intercalate <| (ll.splitOn "\n").map fun line =>
+    if line.startsWith "attributes #" then line.replace " convergent " " " else line
+
+#guard dropConvergent "attributes #1 = { cold convergent nounwind }\n@s = c\" convergent \"" ==
+  "attributes #1 = { cold nounwind }\n@s = c\" convergent \""
+
 /-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
@@ -1052,21 +1063,29 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       IO.FS.writeFile llOutPath llText
       let lnirObj := (workDir / "lnir.o").toString
       let rtArt ← resolveRuntimeArtifact ltoMode
+      -- The bitcode is left unoptimised: its shims are simplified once inlined, as in stock C.
+      let compileRuntime (rtSrc : System.FilePath) : IO String := do
+        let rtBc := (workDir / "lean_native_rt.bc").toString
+        let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes"] ++
+          cFlags ++ #[rtSrc.toString, "-o", rtBc])
+        return rtBc
+      let linkRuntime (rtBc : String) : IO Unit := do
+        let linked := (workDir / "lnir.linked.ll").toString
+        let _ ← runCheckedCmd clangBin #["-S", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes",
+          "-x", "ir", llOutPath, "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", linked]
+        IO.FS.writeFile linked (dropConvergent (← IO.FS.readFile linked))
+        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", linked, "-o", lnirObj] ++ ltoFlags)
       let mut rtExtraLinkObjs : Array String := #[]
       match rtArt with
       | .prebuiltBitcode bcPath =>
         let prebuiltOk ← try
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-            "-Xclang", "-mlink-builtin-bitcode", "-Xclang", bcPath.toString, "-o", lnirObj] ++ ltoFlags)
+          linkRuntime bcPath.toString
           pure true
         catch e =>
           let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
           match cFallback? with
           | some rtSrc =>
-            let rtBc := (workDir / "lean_native_rt.bc").toString
-            let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-            let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-              "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+            linkRuntime (← compileRuntime rtSrc)
             pure true
           | none => throw e
         if !prebuiltOk then
@@ -1077,10 +1096,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       | .cSource rtSrc =>
         -- Link the runtime as builtin bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
         -- shims are inlined and internalized (no `T` symbols), so no separate `lean_native_rt.o` is linked.
-        let rtBc := (workDir / "lean_native_rt.bc").toString
-        let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", optFlag] ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-          "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+        linkRuntime (← compileRuntime rtSrc)
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
       -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
       -- init/closed symbols leaked.

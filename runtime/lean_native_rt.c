@@ -18,6 +18,11 @@ LEAN_EXPORT lean_object* lean_string_from_utf8_unchecked(lean_object*);
 LEAN_EXPORT lean_object* lean_string_to_utf8(lean_object*);
 LEAN_EXPORT uint8_t lean_string_validate_utf8(lean_object*);
 
+/* Shims inline as early as the lean.h helpers they forward (same NDEBUG policy), so LLVM
+   simplifies them in the caller, as it does for stock C, and not once before inlining. */
+#undef LEAN_EXPORT
+#define LEAN_EXPORT LEAN_ALWAYS_INLINE
+
 #ifdef __cplusplus
 extern "C" {
 #endif
