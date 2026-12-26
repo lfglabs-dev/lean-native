@@ -227,6 +227,28 @@ def lanesUpTo (n : Nat) : Operand := lanesOp .i1 ((List.range n).map fun i => so
 #guard [(9, 12), (12, 9), (5, 4), (4, 5), (8, 4), (16, 12)].all fun (n, k) =>
   bothR ((reread (bitsTy n) (lanesUpTo n) (bitsTy k)).dropLast ++ [.load "r" false (bitsTy k) (.reg "p") 16 5]) =
   let v := some (LLVMVal.agg (List.replicate k .poison)); (v, v)
+-- Only the same type at the same address reads such a store: not the last byte of a longer one, not `i1` as `<1 x i1>`,
+-- not bytes that several stores wrote.
+def loadAt (k : Nat) (dst : LLVMType) : List LLVMInstr :=
+  [.getelementptr "q" false (.int .i8) (.reg "p") [(.i64, .constInt .i64 k)], .load "m" false dst (.reg "q") 1 5]
+def storeAt (k : Nat) (src : LLVMType) (v : Operand) : List LLVMInstr :=
+  [.getelementptr s!"w{k}" false (.int .i8) (.reg "p") [(.i64, .constInt .i64 k)], .store false src v (.reg s!"w{k}") 1 5]
+def slot4 : LLVMInstr := .alloca "p" (.int .i32) 16
+def allPoison (n : Nat) : Option LLVMVal × Option LLVMVal :=
+  let v := some (LLVMVal.agg (List.replicate n .poison)); (v, v)
+#guard bothR (slot4 :: storeAt 0 (bitsTy 12) (lanesUpTo 12) ++ loadAt 1 (bitsTy 4) ++ [compressCall valueOp (.reg "m") .constZero])
+  = (none, none)
+#guard bothR (slot4 :: storeAt 0 (bitsTy 9) (lanesUpTo 9) ++ loadAt 1 (.int .i1) ++ firstLane (.reg "m")) = (none, none)
+def loadR (k n : Nat) : List LLVMInstr :=
+  [.getelementptr "q" false (.int .i8) (.reg "p") [(.i64, .constInt .i64 k)], .load "r" false (bitsTy n) (.reg "q") 1 5]
+#guard bothR (slot4 :: storeAt 0 (.int .i1) (.constInt .i1 1) ++ loadR 0 1) = allPoison 1
+#guard bothR (slot4 :: storeAt 0 (.int .i8) (i8Op 5) ++ storeAt 1 (bitsTy 4) maskOp ++ loadR 0 12) = allPoison 12
+#guard bothR (slot4 :: storeAt 1 (bitsTy 4) maskOp ++ loadR 0 12) = allPoison 12
+#guard [0, 1].all fun k => bothR (slot4 :: storeAt k (bitsTy 12) (lanesUpTo 12) ++ storeAt (1 - k) (bitsTy 12) (lanesUpTo 12) ++
+  loadR k 12) = allPoison 12
+#guard bothR (slot4 :: storeAt 0 (bitsTy 12) (lanesUpTo 12) ++ loadR 0 8) = allPoison 8
+#guard bothR (slot4 :: storeAt 0 (.int .i16) (.constInt .i16 0xAA) ++ loadR 0 16) =
+  let v := some (LLVMVal.agg ((List.range 16).map fun i => .bits .i1 (BitVec.ofNat 1 (if i < 8 then i % 2 else 0)))); (v, v)
 -- Workgroup memory starts undefined too.
 #guard (do
   let lane ← wgInitLane "entry" {} [] { name := "f", params := [], retTy := .void, blocks := [] } 16 16 []

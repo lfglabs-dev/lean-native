@@ -39,7 +39,7 @@ Under qemu: `sh test/run.sh` with `QEMU=path`, and `python3 -I ../difftest/emitt
 
 ## Results on hardware
 Run by the native-benchmarks team on a DGX Spark on 25 December 2026, at commit `c8f75ec9` (branch `exp/mc-arm-1`), whose
-`Forms.lean` and `test/Snippets.lean` are the files of this directory
+`Forms.lean` and `test/Snippets.lean` made the list and the snippets
 ([report with logs](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8079412624)):
 
 | Core | MIDR | Forms that agree | Cases | Differences |
@@ -48,6 +48,9 @@ Run by the native-benchmarks team on a DGX Spark on 25 December 2026, at commit 
 | 4, Cortex-A725 | 0x410fd871 | 188 of 188 | 126471 | 0 |
 
 The planted fault was found on both. The table was the same on both cores: `test/forms-spark.tsv`. No other ARM64 processor was tested.
+
+Both files changed when the vector width came in (merge with `mc/x86-lowering`). The list did not: under qemu, seeds 1 and 2, its words,
+forms and constants are those of the table, and seed 1 makes the same snippets. The changed files did not run on hardware again.
 
 ## Not covered
 - Branch distances: up to 500 instructions, not the ends of the encodable range.

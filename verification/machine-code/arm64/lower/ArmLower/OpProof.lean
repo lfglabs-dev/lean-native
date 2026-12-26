@@ -20,6 +20,10 @@ def ov (s : St) : Opd Nat → BitVec 64
   | .reg n => rg s n
   | .imm v => v
 
+def off (s : St) : Off Nat → BitVec 64
+  | .opd a => ov s a
+  | .idx i k d => (rg s i <<< k) + d
+
 theorem Same.ov {u : St} (h : Same K s u) (hK : ∀ n ∈ K, 16 ≤ n) {o : Opd Nat} (ho : okO o = true) :
     ov u o = ov s o := by
   cases o with
@@ -27,6 +31,12 @@ theorem Same.ov {u : St} (h : Same K s u) (hK : ∀ n ∈ K, 16 ≤ n) {o : Opd 
   | reg n =>
     have hn : n < 16 := of_decide_eq_true ho
     exact h.reg n (by omega) fun e => by have := hK n e; omega
+
+theorem Same.off {u : St} (h : Same K s u) (hK : ∀ n ∈ K, 16 ≤ n) {o : Off Nat} (ho : okF o = true) :
+    off u o = off s o := by
+  cases o with
+  | opd a => exact h.ov hK ho
+  | idx => cases ho
 
 theorem Same.opR {u : St} (h : Same K s u) {k : Nat} (hk : k < 31) (hK : ∀ n ∈ K, 16 ≤ n ∧ n ≠ k)
     {o : Opd Nat} (ho : okO o = true) : u.readReg64 (opR k o).2 = s.readReg64 (opR k o).2 := by
@@ -289,10 +299,11 @@ end
 
 /-! ## Memory -/
 
-theorem address_goes {n b : Nat} {o : Opd Nat} (hb : b < 16) (ho : okO o = true) :
+theorem address_goes {n b : Nat} {o : Off Nat} (hb : b < 16) (ho : okF o = true) :
     Goes wr [17] (address n b o).1 s fun u =>
-      evalAddrMode u (address n b o).2 = (rg s b + ov s o, none) ∧
+      evalAddrMode u (address n b o).2 = (rg s b + off s o, none) ∧
         checkAddrSPAligned u (address n b o).2 = true := by
+  cases o with | idx => cases ho | opd o =>
   cases o with
   | reg n =>
     have hn : n < 16 := of_decide_eq_true ho
@@ -359,7 +370,7 @@ theorem x_str {w : IntWidth} {r : Reg} {md : AddrMode} {a : BitVec 64} (hw : okW
 /-! ## Simulation -/
 
 /-- The 16 registers of each file and memory. -/
-structure Sim (t : MSt Nat) (s : St) : Prop where
+structure Sim (t : MSt 128 Nat) (s : St) : Prop where
   x : ∀ n, n < 16 → rg s n = t.x n
   v : ∀ n, n < 16 → vg s (16 + n) = t.v n
   m : t.m = s.mem.read8
@@ -384,10 +395,15 @@ theorem Same.stay {u : St} (h : Same K s u) (hK : ∀ n ∈ K, n < 18 ∨ 32 ≤
     fun n a b => h.vreg n (by omega) fun e => by have := hK _ e; omega,
     fun n a b => h.reg n b fun e => by have := hK n e; omega⟩
 
-theorem Sim.ov {t : MSt Nat} (h : Sim t s) {o : Opd Nat} (ho : okO o = true) : ov s o = o.eval t := by
+theorem Sim.ov {t : MSt 128 Nat} (h : Sim t s) {o : Opd Nat} (ho : okO o = true) : ov s o = o.eval t := by
   cases o with
   | imm v => rfl
   | reg n => exact h.x n (of_decide_eq_true ho)
+
+theorem Sim.off {t : MSt 128 Nat} (h : Sim t s) {o : Off Nat} (ho : okF o = true) : off s o = o.eval t := by
+  cases o with
+  | opd a => exact h.ov ho
+  | idx => cases ho
 
 /-- The permissions that `rd` and `wr` stand for. -/
 structure Perms (rd wr : BitVec 64 → Prop) (m : Mem) : Prop where

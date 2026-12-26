@@ -40,6 +40,11 @@ def opd (rs : List Nat) (f : BitVec 64 → G (BitVec 64)) : Opd Nat → G (Opd N
   | .reg _ => return .reg (← pick rs 0)
   | .imm v => return .imm (← f v)
 
+/-- `opd` for an address; `emit` has no indexed one. -/
+def off (rs : List Nat) (f : BitVec 64 → G (BitVec 64)) : Off Nat → G (Off Nat)
+  | .opd a => return .opd (← opd rs f a)
+  | a => return a
+
 def offset (t n : Nat) (v : BitVec 64) : G (BitVec 64) := do
   if v = 1 then return BitVec.ofNat 64 (n * (← konst [1, 4095, 2, 2048, 4094] 4096 t))
   constant t v
@@ -54,8 +59,8 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
   let o := opd rs (constant t)
   let sh : Opd Nat → G (Opd Nat) := opd rs fun v => pure <| if v = 0 then 0 else BitVec.ofNat 64 (t % 64)
   match i with
-  | .store w _ a b => return .store w (← r) (← opd rs (offset t w.byteSize) a) (← o b)
-  | .vstore _ a _ => return .vstore (← r) (← opd rs (offset t 16) a) (← r)
+  | .store w _ a b => return .store w (← r) (← off rs (offset t w.byteSize) a) (← o b)
+  | .vstore _ a _ => return .vstore (← r) (← off rs (offset t 16) a) (← r)
   | .set _ e =>
     let e ← match e with
       | .opd a => pure (.opd (← o a))
@@ -64,7 +69,7 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
       | .cset c => pure (.cset ⟨c.op, ← o c.a, ← o c.b⟩)
       | .csel c a b => pure (.csel ⟨c.op, ← o c.a, ← o c.b⟩ (← o a) (← o b))
       | .pop a => pure (.pop (← o a))
-      | .load w _ a => pure (.load w (← r) (← opd rs (offset t w.byteSize) a))
+      | .load w _ a => pure (.load w (← r) (← off rs (offset t w.byteSize) a))
       | .lane k i _ => pure (.lane k i (← r))
     return .set (← r) e
   | .vset _ e =>
@@ -76,9 +81,10 @@ def vary (t : Nat) (i : Mach.Instr Nat) : G (Mach.Instr Nat) := do
       | .blend _ _ _ => pure (.blend (← r) (← r) (← r))
       | .ext _ _ _ => pure (.ext (t % 16) (← r) (← r))
       | .compress k _ _ => pure (.compress k (← r) (← r))
-      | .shr k _ _ => pure (.shr k (1 + t % (k - 1)) (← r))
+      | .shift k op _ _ => pure (.shift k op (← r) (1 + t % (k - 1)))
       | .zip k hi _ _ => pure (.zip k hi (← r) (← r))
-      | .load _ a => pure (.load (← r) (← opd rs (offset t 16) a))
+      | .sel k op x y a b => pure (.sel k op x y a b)
+      | .load _ a => pure (.load (← r) (← off rs (offset t 16) a))
     return .vset (← r) e
 
 /-! ## What an instruction reads -/

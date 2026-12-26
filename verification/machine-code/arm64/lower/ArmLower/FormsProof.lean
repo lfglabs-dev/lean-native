@@ -266,7 +266,8 @@ theorem listed_cmp (c : Cond Nat) : Listed (cmp c) := listed_addSub _ _ (.inr �
 
 /-! ## Memory -/
 
-theorem listed_address (n b : Nat) (o : Opd Nat) : Listed (address n b o).1 := by
+theorem listed_address (n b : Nat) (o : Off Nat) : Listed (address n b o).1 := by
+  cases o with | idx => exact listed_nil | opd o =>
   cases o with
   | reg i => exact listed_nil
   | imm v =>
@@ -275,8 +276,9 @@ theorem listed_address (n b : Nat) (o : Opd Nat) : Listed (address n b o).1 := b
     · exact listed_nil
     · exact listed_movImm _ _
 
-theorem form_address (n b : Nat) (o : Opd Nat) :
+theorem form_address (n b : Nat) (o : Off Nat) :
     Forms.addr (address n b o).2 = .Offset (.gpr 0) 0 ∨ Forms.addr (address n b o).2 = .RegOffset (.gpr 0) (.gpr 0) .UXTX 0 := by
+  cases o with | idx => exact .inl rfl | opd o =>
   cases o with
   | reg i => exact .inr rfl
   | imm v =>
@@ -298,7 +300,7 @@ theorem store_mem {w : IntWidth} (h : okW w = true) {o a : Opd Nat} (ho : o ∈ 
   refine .inl (.inl (.inr ⟨(w, o, a), ⟨w, ?_, (o, a), ⟨o, ho, a, ha, rfl⟩, rfl⟩, rfl⟩))
   cases w <;> first | (simp [Forms.widths]; done) | cases h
 
-theorem listed_load (d b : Nat) (o : Opd Nat) {w : IntWidth} (h : okW w = true) : Listed (ins (.set d (.load w b o))) := by
+theorem listed_load (d b : Nat) (o : Off Nat) {w : IntWidth} (h : okW w = true) : Listed (ins (.set d (.load w b o))) := by
   refine listed_append (listed_address _ _ _) ?_
   rcases form_address w.byteSize b o with e | e
   · refine listed_ins (load_mem h (rep_mem (.imm 0))) ?_
@@ -308,7 +310,7 @@ theorem listed_load (d b : Nat) (o : Opd Nat) {w : IntWidth} (h : okW w = true) 
     simp only [List.map, form, reg_x, e]
     cases w <;> first | decide | exact absurd h (by decide)
 
-theorem listed_store (b : Nat) (o a : Opd Nat) {w : IntWidth} (h : okW w = true) : Listed (ins (.store w b o a)) := by
+theorem listed_store (b : Nat) (o : Off Nat) (a : Opd Nat) {w : IntWidth} (h : okW w = true) : Listed (ins (.store w b o a)) := by
   refine listed_append (listed_opR _ _) (listed_append (listed_address _ _ _) ?_)
   rcases form_address w.byteSize b o with e | e
   · refine listed_ins (store_mem h (rep_mem (.imm 0)) (rep_mem a)) ?_
@@ -322,7 +324,7 @@ theorem listed_store (b : Nat) (o a : Opd Nat) {w : IntWidth} (h : okW w = true)
 
 theorem vk_mem {k : Nat} (h : okK k = true) {r : VRhs Nat}
     (hr : r ∈ Forms.opds.map (.splat k) ++ [VBin.and_, .or_, .xor, .add, .sub].map (.bin k · 0 1) ++
-      Forms.cmpOps.map (.cmp k · 0 1) ++ [.compress k 0 1, .shr k 1 0, .zip k false 0 1, .zip k true 0 1]) : .vset 0 r ∈ Forms.instrs := by
+      Forms.cmpOps.map (.cmp k · 0 1) ++ [.compress k 0 1, .shift k .lshr 0 1, .zip k false 0 1, .zip k true 0 1]) : .vset 0 r ∈ Forms.instrs := by
   refine vset_mem ?_
   rw [Forms.vrhs, List.mem_append, List.mem_flatMap]
   exact .inr ⟨k, by simpa using okK_iff.1 h, hr⟩
@@ -382,11 +384,13 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
     simp only [okVR, Bool.and_eq_true] at h
     refine listed_ins (vk_mem h.1.1 (r := .compress k 0 1) (by simp)) ?_
     rcases okK_iff.1 h.1.1 with rfl | rfl <;> (simp only [vset, List.map, form]; decide)
-  | shr k n a =>
-    simp only [okVR, Bool.and_eq_true, decide_eq_true_eq] at h
-    refine listed_ins (vk_mem h.1.1 (r := .shr k 1 0) (by simp)) ?_
-    simp only [vset, List.map, form_ushr h.1.1 h.1.2.1 h.1.2.2]
-    rcases okK_iff.1 h.1.1 with rfl | rfl <;> decide
+  | sel => exact absurd h (by simp [okVR])
+  | shift k op a n =>
+    simp only [okVR, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨-, hk⟩, h0⟩, -⟩ := h
+    refine listed_ins (vk_mem hk (r := .shift k .lshr 0 1) (by simp)) ?_
+    simp only [vset, List.map, form_ushr hk h0.1 h0.2]
+    rcases okK_iff.1 hk with rfl | rfl <;> decide
   | zip k hi a b =>
     simp only [okVR, Bool.and_eq_true] at h
     refine listed_ins (vk_mem h.1.1 (r := .zip k hi 0 1) (by cases hi <;> simp)) ?_
