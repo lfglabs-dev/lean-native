@@ -1,0 +1,18 @@
+import Entry.EmitUser
+import Entry.Example
+import Entry.Name
+import Entry.Receipt
+import Entry.Sum
+import Entry.User
+import Entry.Witness
+import Rules.Boxes
+/-! `lake env lean test/Axioms.lean`: only propext, Classical.choice and Quot.sound may appear. -/
+open Entry
+#print axioms check_fits
+#print axioms check_unique
+#print axioms emit_fits
+#print axioms emit_correct
+#print axioms filterRule
+#print axioms sumRule
+#print axioms summed_total
+#print axioms met_joined

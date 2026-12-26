@@ -25,7 +25,7 @@ def emitTask (c : Term 32 .cond) (g : Term 32 .word) : Task where
   guard := boxedGuard
   into := true
   size xs := 16 + 8 * ((inputBuf xs 0).size / 8)
-  post xs o v m := v = o ∧ (Good (inputBuf xs 0) ((inputBuf xs 0).size / 8) →
+  post xs o v m := v = o ∧ (Tagged (inputBuf xs 0) ((inputBuf xs 0).size / 8) →
     Written (made c g (inputBuf xs 0) ((inputBuf xs 0).size / 8)) ((inputBuf xs 0).size / 8) o m)
 
 variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cs : Option (List Nat)} {b : ByteArray} {l : Stmt}

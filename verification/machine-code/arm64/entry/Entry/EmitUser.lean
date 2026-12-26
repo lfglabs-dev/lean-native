@@ -23,7 +23,7 @@ theorem slotOf_tag (x : UInt32) : slotOf x = tag x.toBitVec :=
 theorem num_slots {i : Nat} (h : i < xs.size) : num (rd .i64 (slotBytes xs) i) = xs[i].toBitVec := by
   rw [word_slots xs h]; exact slotOf_num _
 
-theorem good_slots (xs : Array UInt32) : Good (slotBytes xs) xs.size := fun i h => by
+theorem good_slots (xs : Array UInt32) : Tagged (slotBytes xs) xs.size := fun i h => by
   rw [num_slots h, word_slots xs h, slotOf_tag]
 
 theorem made_slots (xs : Array UInt32) :
@@ -65,7 +65,7 @@ theorem emit_answer {ret : BitVec 64} (h : ObjectCall cpu xs s)
       Written ((emit c g xs).toList.map slotOf) xs.size (s.regs.regs 2#5 + 8#64) u.mem.read8 := fun r => by
     have := hu.run (g'.trans (decide_eq_true r))
     rw [show (emitTask c g).buffer (moved objectMoves s) = s.regs.regs 2#5 + 8#64 from r2] at this
-    have this : _ ∧ (Good (slotBytes xs) ((slotBytes xs).size / 8) →
+    have this : _ ∧ (Tagged (slotBytes xs) ((slotBytes xs).size / 8) →
       Written (made c g (slotBytes xs) ((slotBytes xs).size / 8)) ((slotBytes xs).size / 8) _ _) := this
     rw [n8, made_slots] at this
     exact ⟨this.1, this.2 (good_slots xs)⟩

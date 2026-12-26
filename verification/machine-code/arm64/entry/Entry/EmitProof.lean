@@ -5,8 +5,8 @@ import Entry.Slots
 # The kernels of `Emit.lean` write what they should, for all terms
 
 `made c g b t` are the new slots for the first `t` slots of `b`. The loop for one slot computes on 32 bits and the one for two on lanes of
-64, and they agree only on slots that Lean writes: `Good`. A run stays in bounds for any bytes, and leaves `made c g b n` if they are
-`Good`: that is `emitTask`. `emit_fits` gives what `call_correct` needs, for every plan of `emitPlan`.
+64, and they agree only on slots that Lean writes: `Tagged`. A run stays in bounds for any bytes, and leaves `made c g b n` if they are
+`Tagged`: that is `emitTask`. `emit_fits` gives what `call_correct` needs, for every plan of `emitPlan`.
 -/
 
 namespace Entry
@@ -148,7 +148,7 @@ theorem tag_shift (y : BitVec 32) : tag y >>> 1 = y.setWidth 64 := by
   rw [BitVec.toNat_ushiftRight, tag_toNat, BitVec.toNat_setWidth, Nat.shiftRight_eq_div_pow]; omega
 
 /-- The first `n` words are slots of numbers of 32 bits. -/
-def Good (b : ByteArray) (n : Nat) : Prop := ∀ i, i < n → rd .i64 b i = tag (num (rd .i64 b i))
+def Tagged (b : ByteArray) (n : Nat) : Prop := ∀ i, i < n → rd .i64 b i = tag (num (rd .i64 b i))
 
 /-- The new slots for the first `t` slots. -/
 def made (c : Term 32 .cond) (g : Term 32 .word) (b : ByteArray) (t : Nat) : List (BitVec 64) :=
@@ -174,7 +174,7 @@ theorem made_succ (t : Nat) : made c g b (t + 1) =
 
 /-- What the loops write for the slot `w`: by numbers of 32 bits, and by lanes. -/
 def narrow (g : Term 32 .word) (w : BitVec 64) : BitVec 64 := if g = .x then w else tag (g.den (num w))
-def wide (g : Term 32 .word) (w : BitVec 64) : BitVec 64 :=
+def slotWord (g : Term 32 .word) (w : BitVec 64) : BitVec 64 :=
   if g = .x then w else g.lane.den (w >>> 1) + g.lane.den (w >>> 1) + 1#64
 
 theorem good_shift {w : BitVec 64} (h : w = tag (num w)) : w >>> 1 = (num w).setWidth 64 :=
@@ -185,8 +185,8 @@ theorem narrow_good {w : BitVec 64} (h : w = tag (num w)) : narrow g w = tag (g.
   · next e => rw [e]; exact h
   · rfl
 
-theorem wide_good {w : BitVec 64} (h : w = tag (num w)) : wide g w = tag (g.den (num w)) := by
-  unfold wide; split
+theorem slotWord_good {w : BitVec 64} (h : w = tag (num w)) : slotWord g w = tag (g.den (num w)) := by
+  unfold slotWord; split
   · next e => rw [e]; exact h
   · rw [good_shift h, lane_word]; rfl
 
@@ -200,9 +200,9 @@ theorem newSlot_eval {env : Env} {w : BitVec 64} (h4 : env.get (.i64, 4) = w) (h
 
 theorem newSlots_eval {env : Env} {f : Nat → BitVec 64} (hh : Hoisted 2 .i64 cs env) (h0 : env.get (.vec 2 .i64, 0) = L2 f)
     (h2 : env.get (.vec 2 .i64, 2) = L2 fun i => f i >>> 1) {r : Pair} (hr : newSlots cs g = some r) :
-    r.eval env = L2 fun i => wide g (f i) := by
+    r.eval env = L2 fun i => slotWord g (f i) := by
   unfold newSlots at hr
-  unfold wide
+  unfold slotWord
   split at hr
   · next e => cases hr; simp only [e, ite_true]; exact h0
   · next e =>
@@ -381,9 +381,9 @@ theorem Filled.more {s s' : St} {L B : List (BitVec 64)} (I : Filled n L s) (hj 
   · rw [getD_right (by omega), ← new _ (by omega)]
     exact congrArg (rd .i64 _) (by omega)
 
-/-- After `t` slots: some new slots, at most `t`, and those of `made` if the input is `Good`. -/
+/-- After `t` slots: some new slots, at most `t`, and those of `made` if the input is `Tagged`. -/
 def Sent (c : Term 32 .cond) (g : Term 32 .word) (b : ByteArray) (n t : Nat) (s : St) : Prop :=
-  ∃ L, L.length ≤ t ∧ Filled n L s ∧ (Good b n → L = made c g b t)
+  ∃ L, L.length ≤ t ∧ Filled n L s ∧ (Tagged b n → L = made c g b t)
 
 theorem sent_stays : Stays (Sent c g b n) := fun _ _ _ hb _ h3 ⟨L, h1, I, h2⟩ =>
   ⟨L, h1, ⟨h3.trans I.j, by rw [hb]; exact I.slot, by rw [hb]; exact I.cap⟩, h2⟩
@@ -415,7 +415,7 @@ theorem oneEmit_exec (I : Sent c g (inp 0) n t s) (h2 : rg s 2 = t * 8) (ht : t 
   obtain ⟨L, hL, I, hm⟩ := I
   obtain ⟨u, eu, ub, uk, uv, u4, u0⟩ := loadOne_exec (inp := inp) (g := g) (l := [.store .i64 0 (v64 3) (newSlot g),
     Loops.set 3 (v64 3 + .bin .shl (.conv false .i64 (c.exp (w := .i32) (.var 0))) (c64 3))]) h2 (by omega)
-  have hw : Good (inp 0) n → narrow g (rd .i64 (inp 0) t) = tag (g.den (num (rd .i64 (inp 0) t))) := fun G => narrow_good (G t ht)
+  have hw : Tagged (inp 0) n → narrow g (rd .i64 (inp 0) t) = tag (g.den (num (rd .i64 (inp 0) t))) := fun G => narrow_good (G t ht)
   have ma := made_succ (c := c) (g := g) (b := inp 0) t
   generalize rd .i64 (inp 0) t = w at u4 u0 hw ma
   have j2 : rg u 3 = 16 + 8 * L.length := (uv 3 (by decide)).trans I.j
@@ -458,21 +458,21 @@ theorem twoEmit_exec {m : VExp 2 .i1} {r : Pair} (hm : c.lane.vexp 2 cs (w := .i
     .vset 2 .i1 0 m, .vstore 2 .i64 0 (v64 3) (.compress (.var 0) r), .vset 2 .i64 1 (.compress (.var 0) (constant 2 .i64 cs 1)),
     .vset 2 .i64 1 (.bin .add (.var 1) (.shuffle [1, 0] (.var 1 : Pair) (.var 1))), .lane 2 .i64 4 (.var 1) 0,
     Loops.set 3 (v64 3 + .bin .shl (v64 4) (c64 3))]) hh h2 (by omega)
-  have hw : Good (inp 0) n → ∀ i, i < 2 → rd .i64 (inp 0) (t + i) = tag (num (rd .i64 (inp 0) (t + i))) := fun G i hi => G _ (by omega)
+  have hw : Tagged (inp 0) n → ∀ i, i < 2 → rd .i64 (inp 0) (t + i) = tag (num (rd .i64 (inp 0) (t + i))) := fun G i hi => G _ (by omega)
   have ma := made_add (c := c) (g := g) (b := inp 0) t 2
   obtain ⟨f, ef⟩ : ∃ f : Nat → BitVec 64, f = fun i => rd .i64 (inp 0) (t + i) := ⟨_, rfl⟩
   have ef' : ∀ i, rd .i64 (inp 0) (t + i) = f i := fun i => by rw [ef]
   simp only [ef'] at u0 u2 hw ma
   obtain ⟨k, ek⟩ : ∃ k : Nat → Bool, k = fun i => c.lane.den (f i >>> 1) := ⟨_, rfl⟩
-  obtain ⟨h, eh⟩ : ∃ h : Nat → BitVec 64, h = fun i => wide g (f i) := ⟨_, rfl⟩
+  obtain ⟨h, eh⟩ : ∃ h : Nat → BitVec 64, h = fun i => slotWord g (f i) := ⟨_, rfl⟩
   have em : m.eval u.vars = B2 k := by
     rw [ek]; exact Term.vexp_eval uh (e := nums) (f := fun i : Fin 2 => f i >>> 1) u2 _ hm
   have er : r.eval u.vars = L2 h := by rw [eh]; exact newSlots_eval uh u0 u2 hr
   have eo : (constant 2 .i64 cs 1).eval u.vars = L2 fun _ => 1#64 := constant_eval uh 1
-  have eB : Good (inp 0) n → block2 k h = ((List.range 2).filter fun i => c.den (num (f i))).map fun i => tag (g.den (num (f i))) := by
+  have eB : Tagged (inp 0) n → block2 k h = ((List.range 2).filter fun i => c.den (num (f i))).map fun i => tag (g.den (num (f i))) := by
     intro G
     have a : ∀ i, i < 2 → k i = c.den (num (f i)) := fun i hi => by rw [ek]; show c.lane.den _ = _; rw [good_shift (hw G i hi), lane_cond]
-    have b : ∀ i, i < 2 → h i = tag (g.den (num (f i))) := fun i hi => by rw [eh]; exact wide_good (hw G i hi)
+    have b : ∀ i, i < 2 → h i = tag (g.den (num (f i))) := fun i hi => by rw [eh]; exact slotWord_good (hw G i hi)
     unfold block2
     rw [List.filter_congr fun i hi => a i (List.mem_range.1 hi)]
     exact List.map_congr_left fun i hi => b i (List.mem_range.1 (List.mem_filter.1 hi).1)
@@ -563,7 +563,7 @@ theorem emitPairs_middle {m : Stmt} (h : emitPairs c g cs = some m) (hn : n = (i
 /-- After `t` slots of the map: the new slot of each is behind its place in the input. -/
 def Mapped (g : Term 32 .word) (b : ByteArray) (n t : Nat) (s : St) : Prop :=
   rg s 0 = b.size ∧ rd .i64 (s.bufs.get 0) 1 = BitVec.ofNat 64 n ∧
-    (Good b n → ∀ i, i < t → rd .i64 (s.bufs.get 0) (2 + i) = tag (g.den (num (rd .i64 b i))))
+    (Tagged b n → ∀ i, i < t → rd .i64 (s.bufs.get 0) (2 + i) = tag (g.den (num (rd .i64 b i))))
 
 theorem mapped_stays : Stays (Mapped g b n) := fun _ _ _ hb h0 _ ⟨a, b, c⟩ => ⟨h0.trans a, by rw [hb]; exact b, by rw [hb]; exact c⟩
 
@@ -593,19 +593,19 @@ theorem twoMap_exec {r : Pair} (hr : newSlots cs g = some r) (I : Mapped g (inp 
   obtain ⟨u, eu, ub, uk, uv, uh, u0, u2⟩ := loadTwo_exec (inp := inp) (l := [.vstore 2 .i64 0 (v64 2 + c64 16) r]) hh h2 (by omega)
   have er := newSlots_eval (f := fun i => rd .i64 (inp 0) (t + i)) uh u0 u2 hr
   have z2 : (2 + t + 2) * 8 ≤ (u.bufs.get 0).size := by rw [ub]; omega
-  have ex : (twoMap r).exec inp s = put2 u 0 (2 + t) fun i => wide g (rd .i64 (inp 0) (t + i)) :=
+  have ex : (twoMap r).exec inp s = put2 u 0 (2 + t) fun i => slotWord g (rd .i64 (inp 0) (t + i)) :=
     eu.trans (vstore2 (p := 2 + t) ((EvN.add (show EvN u.vars (v64 2) (t * 8) from (uv 2).trans h2)
       (EvN.lit 16 (by decide)) (by omega)).to (show t * 8 + 16 = (2 + t) * 8 by omega)) er z2)
-  have rb : ∀ i, rd .i64 (((twoMap r).exec inp s).bufs.get 0) i = if i = 2 + t then wide g (rd .i64 (inp 0) t)
-      else if i = 2 + t + 1 then wide g (rd .i64 (inp 0) (t + 1)) else rd .i64 (s.bufs.get 0) i := by
+  have rb : ∀ i, rd .i64 (((twoMap r).exec inp s).bufs.get 0) i = if i = 2 + t then slotWord g (rd .i64 (inp 0) t)
+      else if i = 2 + t + 1 then slotWord g (rd .i64 (inp 0) (t + 1)) else rd .i64 (s.bufs.get 0) i := by
     intro i; rw [ex, rd_put2 z2, ub]; rfl
   refine ⟨by rw [ex]; exact uk, by rw [ex]; exact (uv 0).trans I.1,
     by rw [rb, ite_eq_right (by omega), ite_eq_right (by omega)]; exact I.2.1, fun G i hi => ?_⟩
   rw [rb]
   by_cases e : i = t
-  · subst e; rw [ite_eq_left rfl]; exact wide_good (G i (by omega))
+  · subst e; rw [ite_eq_left rfl]; exact slotWord_good (G i (by omega))
   by_cases e : i = t + 1
-  · subst e; rw [ite_eq_right (by omega), ite_eq_left (by omega)]; exact wide_good (G _ (by omega))
+  · subst e; rw [ite_eq_right (by omega), ite_eq_left (by omega)]; exact slotWord_good (G _ (by omega))
   · rw [ite_eq_right (by omega), ite_eq_right (by omega)]; exact I.2.2 G i (by omega)
 
 theorem mapPairs_middle {m : Stmt} (h : mapPairs g cs = some m) (hn : n = (inp 0).size / 8) (small : (inp 0).size < 2 ^ 60) :
@@ -620,7 +620,7 @@ theorem mapPairs_middle {m : Stmt} (h : mapPairs g cs = some m) (hn : n = (inp 0
 
 /-- What a loop leaves in its buffer. -/
 def Leaves (c : Term 32 .cond) (g : Term 32 .word) (inp : Nat → ByteArray) (n : Nat) (u : St) : Prop :=
-  rd .i64 (u.bufs.get 0) 1 = BitVec.ofNat 64 n ∧ (Good (inp 0) n →
+  rd .i64 (u.bufs.get 0) 1 = BitVec.ofNat 64 n ∧ (Tagged (inp 0) n →
     rd .i64 (u.bufs.get 0) 0 = BitVec.ofNat 64 (made c g (inp 0) n).length ∧
       ∀ i, i < (made c g (inp 0) n).length → rd .i64 (u.bufs.get 0) (2 + i) = (made c g (inp 0) n).getD i 0)
 
