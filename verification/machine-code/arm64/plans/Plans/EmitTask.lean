@@ -31,7 +31,7 @@ def emitTask (c : Term 32 .cond) (g : Term 32 .word) : Task where
   post xs o v m := v = o ∧ (Tagged (inputBuf xs 0) ((inputBuf xs 0).size / 8) →
     Written (made c g (inputBuf xs 0) ((inputBuf xs 0).size / 8)) ((inputBuf xs 0).size / 8) o m)
 
-variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cut : Option Cut} {b b0 : ByteArray} {l : Stmt}
+variable {name : String} {c : Term 32 .cond} {g : Term 32 .word} {cut : Option Cut} {words : Option Words} {b b0 : ByteArray} {l : Stmt}
 
 theorem slotsK_size (hb : b.size < 2 ^ 60) : ((slotsK name l).outSize [.bytes b]).toNat = 16 + 8 * (b.size / 8) := by
   show (16#64 + 8#64 * (BitVec.ofNat 64 b.size / 8#64)).toNat = _
@@ -103,8 +103,8 @@ theorem made_simp : made c.simp g.simp = made c g := by
 
 theorem emitTask_simp : emitTask c.simp g.simp = emitTask c g := by unfold emitTask; rw [made_simp]
 
-/-- **Accepted bytes fit the task**, for every condition, every body and every cut. -/
-theorem emit_fits {p : Plan} (hp : emitPlan name c g cut = some p) {f k : Found} {bytes : List (BitVec 8)}
+/-- **Accepted bytes fit the task**, for every condition, every body, every cut and all words. -/
+theorem emit_fits {p : Plan} (hp : emitPlan name c g cut words = some p) {f k : Found} {bytes : List (BitVec 8)}
     (h : Keep.check p f k bytes = true) : Fits (emitTask c g) bytes := by
   rw [← emitTask_simp]
   unfold emitPlan at hp
@@ -127,11 +127,11 @@ theorem emit_fits {p : Plan} (hp : emitPlan name c g cut = some p) {f k : Found}
     split at hp
     · obtain ⟨m, hm, e⟩ := Option.map_eq_some_iff.1 hp
       exact done e.symm (mapRounds_middle hm)
-    · exact done (Option.some.inj hp).symm fun _ _ => none_middle mapped_stays
-  · have base {is : Arm} (h1 : Keep.body (slotsK name (emitLoops c.simp g.simp noBlocks)) f = some is) :
+    · exact done (Option.some.inj hp).symm fun hn sm => mapWords_middle hn sm
+  · have base {is : Arm} (h1 : Keep.body (slotsK name (emitLoops c.simp g.simp (wordRounds (keptWord c.simp g.simp) words))) f = some is) :
         Kernel (emitTask c.simp g.simp) is :=
-      slotsK_kernel (l := emitLoops c.simp g.simp noBlocks)
-        (fun h0 hn hb sm ok => emitLoops_exec (none_middle sent_stays) h0 hn hb sm ok) h1
+      slotsK_kernel (l := emitLoops c.simp g.simp (wordRounds (keptWord c.simp g.simp) words))
+        (fun h0 hn hb sm ok => emitLoops_exec (keptWords_middle hn sm) h0 hn hb sm ok) h1
     split at hp
     · obtain ⟨m, hm, rfl⟩ := Option.map_eq_some_iff.1 hp
       simp only [Keep.bodies, Option.bind_eq_bind, Option.bind_eq_some_iff] at hb

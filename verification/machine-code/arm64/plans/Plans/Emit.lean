@@ -1,5 +1,6 @@
 import Rules.Lanes
 import Plans.Steps
+import Plans.Words
 import Entry.Rule
 
 /-!
@@ -94,6 +95,28 @@ def inRow (f : Nat → Stmt) : Nat → Stmt
   | 0 => .skip
   | n + 1 => .seq (inRow f n) (f n)
 
+/-! ## Blocks of two slots, one word after the other
+
+For every CPU, and for every term. -/
+
+/-- How many blocks a round has, `2 ^ e` and at most 8, and the constants in registers. Every value is right. -/
+structure Words where
+  e : Nat
+  cs : List Nat
+  deriving Repr, DecidableEq
+
+/-- Slot `i` of a round of a filter: write the new slot, and go on by 8 bytes if the condition holds. -/
+def keptWord (c : Term 32 .cond) (g : Term 32 .word) (cs : List Nat) (i : Nat) : Stmt := block [
+  .load .i64 4 (.inp 0) (behind (8 * i)),
+  .store .i64 0 (v64 3) ((slotWord g).held cs (v64 4)),
+  set 3 (.sel (w := .i64) ((slotCond c).held cs (v64 4)) (v64 3 + c64 8) (v64 3))]
+
+def mapWord (g : Term 32 .word) (cs : List Nat) (i : Nat) : Stmt := block [
+  .load .i64 4 (.inp 0) (behind (8 * i)),
+  .store .i64 0 (behind (8 * (i + 2))) ((slotWord g).held cs (v64 4))]
+
+def pair (f : Nat → Stmt) (j : Nat) : Stmt := .seq (f (2 * j)) (f (2 * j + 1))
+
 /-! ## The kernels -/
 
 def slotsEnd : Exp .i64 := .bin .udiv (v64 0) (c64 8)
@@ -109,11 +132,15 @@ def slotLoops (blocks : Stmt) (one : Stmt) (size : Exp .i64) : Stmt := block [
 
 def noBlocks : Stmt := set 1 (c64 0)
 
-/-- Rounds of `n` blocks, as many as there are. -/
-def rounds (cs : List Nat) (n : Nat) (f : Nat → Stmt) : Stmt := block [
-  hoist 2 .i64 first cs,
+/-- The constants, and rounds of `n` blocks, as many as there are. -/
+def rounds (constants : Stmt) (n : Nat) (f : Nat → Stmt) : Stmt := block [
+  constants,
   set 1 (.bin .udiv (v64 0) (c64 (16 * n)) * c64 (16 * n)),
   .for_ 2 (c64 0) (v64 1) (c64 (16 * n)) (inRow f n)]
+
+def wordRounds (f : List Nat → Nat → Stmt) : Option Words → Stmt
+  | none => noBlocks
+  | some w => rounds (holdAll 0 w.cs) (2 ^ min w.e 3) (pair (f w.cs))
 
 def slotsK (name : String) (body : Stmt) : K where
   name := name
@@ -132,32 +159,32 @@ def emitRounds (c : Term 32 .cond) (g : Term 32 .word) (k : Cut) : Option Stmt :
     let a ← k.prepare
     let m ← k.keep.vexp 2 k.cs (w := .i64) (.var k.last)
     let r ← k.value.vexp 2 k.cs (w := .i64) (.var 0)
-    return rounds k.cs (2 ^ k.e) (keptBlock a m r (constant 2 .i64 k.cs 8))
+    return rounds (hoist 2 .i64 first k.cs) (2 ^ k.e) (keptBlock a m r (constant 2 .i64 k.cs 8))
   else none
 
 def mapRounds (g : Term 32 .word) (k : Cut) : Option Stmt :=
   if k.fitsWord g then do
     let a ← k.prepare
     let r ← k.value.vexp 2 k.cs (w := .i64) (.var 0)
-    return rounds k.cs (2 ^ k.e) (mapBlock a r)
+    return rounds (hoist 2 .i64 first k.cs) (2 ^ k.e) (mapBlock a r)
   else none
 
 /-- The size of the input is below 2^60, so that no address or size wraps around. -/
 def boxedGuard : Guard := [⟨0, .ult, 0x1000000000000000⟩]
 
-/-- The plan for `emit c g`: a filter has a version for SVE, and a map uses vectors on every CPU. `none` is the plan without vectors, for terms
-that have no vector form. -/
-def emitPlan (name : String) (c : Term 32 .cond) (g : Term 32 .word) (k : Option Cut) : Option Plan :=
+/-- The plan for `emit c g`: a filter has a version for SVE, and a map uses vectors on every CPU. Without a cut there are no vectors, for terms
+that have no vector form. The other versions go by `w`. -/
+def emitPlan (name : String) (c : Term 32 .cond) (g : Term 32 .word) (k : Option Cut) (w : Option Words) : Option Plan :=
   let (c, g) := (c.simp, g.simp)
   let plan (base : K) (sve : Option K) : Plan := { name, guard := boxedGuard, base, sve }
   if c = .bool true then
     match k with
     | some k => (mapRounds g k).map fun blocks => plan (slotsK name (mapLoops g blocks)) none
-    | none => some (plan (slotsK name (mapLoops g noBlocks)) none)
+    | none => some (plan (slotsK name (mapLoops g (wordRounds (mapWord g) w))) none)
   else
+    let base := slotsK name (emitLoops c g (wordRounds (keptWord c g) w))
     match k with
-    | some k => (emitRounds c g k).map fun blocks =>
-      plan (slotsK name (emitLoops c g noBlocks)) (some (slotsK name (emitLoops c g blocks)))
-    | none => some (plan (slotsK name (emitLoops c g noBlocks)) none)
+    | some k => (emitRounds c g k).map fun blocks => plan base (some (slotsK name (emitLoops c g blocks)))
+    | none => some (plan base none)
 
 end Entry

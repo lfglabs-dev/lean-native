@@ -85,10 +85,15 @@ def cuts (c : Term 32 .cond) (g : Term 32 .word) : List Cut :=
     let both := make (.ite c.lane.onSlot r (.lit 0)) false
     if r = .x then alone else both ++ alone
 
-/-- The plan for `emit c g`, if the kernels compile: with vectors, or else without. -/
+/-- Words for `emit c g`. -/
+def words (c : Term 32 .cond) (g : Term 32 .word) : List Words :=
+  choices ((slotCond c).lits ++ (slotWord g).lits) 3 Words.mk
+
+/-- The plan for `emit c g`, if the kernels compile: the words first, then with vectors if there is a cut. -/
 def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=
   let plan := emitPlan (emitName c g) c g
-  (cuts c.simp g.simp).findSome? (fun k => compiles (plan (some k))) <|> compiles (plan none)
+  let w := (words c.simp g.simp).find? fun w => (compiles (plan none (some w))).isSome
+  (cuts c.simp g.simp).findSome? (fun k => compiles (plan (some k) w)) <|> compiles (plan none w)
 
 /-- Shapes for a fold with the body `t`. -/
 def shapes (op : Mix) (t : Term 64 .word) : List Shape :=
