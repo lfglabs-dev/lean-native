@@ -42,7 +42,8 @@ host CPU hardware.
   pre-compiled `lean_native_rt.bc` (for `--lto=thin`) or `lean_native_rt.o` (for `--lto=off`) when
   installed in the runtime search path, falling back to compiling `runtime/lean_native_rt.c` to
   bitcode and linking it into `lnir.o` with `-mlink-bitcode-file`. With `--lto=thin`, clang
-  also compiles `stock.c` to bitcode and links that in place of `stock.o`, whose symbols are checked.
+  also compiles the LLVM text and `stock.c` to bitcode, and the link takes these in place of `lnir.o` and
+  `stock.o`, whose symbols are checked in every mode.
 - **Trusted:**
   - Each `lean_native_rt_*` C function forwards its `<lean/lean.h>` primitive unchanged, so
     ownership is the primitive's own (the `b_lean_obj_arg` / `lean_obj_arg` / `lean_obj_res`
@@ -169,7 +170,7 @@ the runtime.
 ### Nullary constant reads and project FFI calls
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1146 lines
+`LeanNative/Driver/BuildExe.lean`, 1150 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`

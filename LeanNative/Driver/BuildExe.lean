@@ -1061,13 +1061,20 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           pure txt
       IO.FS.writeFile llOutPath llText
       let lnirObj := (workDir / "lnir.o").toString
+      -- With `--lto=thin` the link takes `lnir.bc`; `lnir.o` is machine code in every mode, for the checks below.
+      let lnirBc := (workDir / "lnir.bc").toString
+      let compileNative (runtime : Array String) : IO Unit := do
+        let args := #["-c", optFlag, "-x", "ir", llOutPath] ++ runtime
+        let _ ← runCheckedCmd clangBin (args ++ #["-o", lnirObj])
+        if ltoMode == "thin" then
+          let _ ← runCheckedCmd clangBin (args ++ ltoFlags ++ #["-o", lnirBc])
+      let withRuntime (bc : String) := compileNative #["-Xclang", runtimeLinkFlag, "-Xclang", bc]
       let rtArt ← resolveRuntimeArtifact ltoMode
       let mut rtExtraLinkObjs : Array String := #[]
       match rtArt with
       | .prebuiltBitcode bcPath =>
         let prebuiltOk ← try
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-            "-Xclang", runtimeLinkFlag, "-Xclang", bcPath.toString, "-o", lnirObj] ++ ltoFlags)
+          withRuntime bcPath.toString
           pure true
         catch e =>
           let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
@@ -1075,25 +1082,22 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           | some rtSrc =>
             let rtBc := (workDir / "lean_native_rt.bc").toString
             let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-            let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-              "-Xclang", runtimeLinkFlag, "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+            withRuntime rtBc
             pure true
           | none => throw e
         if !prebuiltOk then
           throw <| IO.userError "[lean-native] bitcode runtime link failed"
       | .prebuiltObject objPath =>
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath, "-o", lnirObj] ++ ltoFlags)
+        compileNative #[]
         rtExtraLinkObjs := #[objPath.toString]
       | .cSource rtSrc =>
         -- Link the runtime as bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
         -- shims are inlined, and `lnir.o` defines them, so no separate `lean_native_rt.o` is linked.
         let rtBc := (workDir / "lean_native_rt.bc").toString
         let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath,
-          "-Xclang", runtimeLinkFlag, "-Xclang", rtBc, "-o", lnirObj] ++ ltoFlags)
+        withRuntime rtBc
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions (hybrid
-      -- only), and `lnir.o` (when not bitcode LTO) defines every native decl as `T` with 0
-      -- init/closed symbols leaked.
+      -- only), and `lnir.o` defines every native decl as `T` with 0 init/closed symbols leaked.
       let mut stockLinkObj := stockObj
       if receipt.mode != .lnir then
         let nmArgsStock := if arch.isDarwin then #["-g", stockObj] else #["--defined-only", stockObj]
@@ -1106,23 +1110,23 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           -- stock C and native declarations are inlined as calls within stock C are.
           stockLinkObj := (workDir / "stock.bc").toString
           let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ ltoFlags ++ #[stockCPath, "-o", stockLinkObj])
-      if ltoMode == "off" then
-        let nmArgsLnir := if arch.isDarwin then #["-g", lnirObj] else #["--defined-only", lnirObj]
-        let lnirSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsLnir) arch.isDarwin
-        for d in nativeMod.decls do
-          if !lnirSyms.any (fun (ty, s) => ty == "T" && s == d.name) then
-            throw <| IO.userError s!"[lean-native] nm verification failed: expected exact T symbol {d.name} in lnir.o"
-        for (ty, s) in lnirSyms do
-          if ty != "U" && ty != "u" && isInitOrClosedSym s then
-            throw <| IO.userError s!"[lean-native] forbidden init/closed symbol {s} leaked into lnir.o"
-        if receipt.mode == .lnir then
-          let undefSyms := parseNmSymbols (← runCheckedCmd "nm" #["-u", lnirObj]) arch.isDarwin
-          for (_, s) in undefSyms do
-            if s.startsWith "l_" then
-              throw <| IO.userError s!"[lean-native] --backend=lnir lnir.o references external stock-EmitC Lean symbol {s}"
+      let nmArgsLnir := if arch.isDarwin then #["-g", lnirObj] else #["--defined-only", lnirObj]
+      let lnirSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsLnir) arch.isDarwin
+      for d in nativeMod.decls do
+        if !lnirSyms.any (fun (ty, s) => ty == "T" && s == d.name) then
+          throw <| IO.userError s!"[lean-native] nm verification failed: expected exact T symbol {d.name} in lnir.o"
+      for (ty, s) in lnirSyms do
+        if ty != "U" && ty != "u" && isInitOrClosedSym s then
+          throw <| IO.userError s!"[lean-native] forbidden init/closed symbol {s} leaked into lnir.o"
+      if receipt.mode == .lnir then
+        let undefSyms := parseNmSymbols (← runCheckedCmd "nm" #["-u", lnirObj]) arch.isDarwin
+        for (_, s) in undefSyms do
+          if s.startsWith "l_" then
+            throw <| IO.userError s!"[lean-native] --backend=lnir lnir.o references external stock-EmitC Lean symbol {s}"
+      let lnirLinkObj := if ltoMode == "thin" then lnirBc else lnirObj
       linkInputs :=
-        if receipt.mode == .lnir then #[mainObj, lnirObj] ++ rtExtraLinkObjs
-        else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockLinkObj]
+        if receipt.mode == .lnir then #[mainObj, lnirLinkObj] ++ rtExtraLinkObjs
+        else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirLinkObj] ++ rtExtraLinkObjs ++ #[stockLinkObj]
 
     seeLinkInputs linkInputs
     let linkArgs : Array String :=
