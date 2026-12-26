@@ -1,5 +1,5 @@
 test hardware.sh
-date 2026-12-26T07:43Z
+date 2026-12-26T15:45Z
 upstream 3237c1496bb7566637d2bacf51c67d8c984d4e56
 patch 62301f16a430856dd088f3095aa9d46974b26ec1ecd976e612cdb4f98ef08956
 system Linux 7.0.0-44-generic
@@ -8,13 +8,13 @@ lean Lean (version 4.37.1, x86_64-unknown-linux-gnu, commit 6be762c4573d467cf315
 seed 1
 cases 512
 file 552b159e43025368f08afbf7c4cf283acbc05a5f1bcfc2fe6ed1a27715189d78  LeanNative/Backend/TargetIR.lean
-file 64d3bb8d171aa94cba6196338a5f7e7e22ae0209458f1bb124983328cd6f23c0  verification/machine-code/x86-64/kernels/Kernels/MemRules.lean
+file 258b71c4ef86fc7c94633a9f6a388f96f481000c77c93c9d4f836e93f3c12599  verification/machine-code/x86-64/kernels/Kernels/MemRules.lean
 file 2a22cf7cdbf1cec23c5f049a40757e89103d4e932eea98b8e009f6a1e1f368fb  verification/machine-code/x86-64/kernels/Kernels/Rules.lean
 file c60be6bab1c98dec8df767b591dccc16c21783aa314d9f2dd76db4c0f179246c  verification/machine-code/x86-64/kernels/Kernels/WideHost.lean
-file efa9e025b63648fbe4de7767c7b33675f1e595f466b9d1be963bb4f4b39d16dd  verification/machine-code/x86-64/lower/X86Lower/Base.lean
+file 997b7176c3ba61af21283aa3b0c0bfdbab5eefb4318be84a974a5a7f9f06604b  verification/machine-code/x86-64/lower/X86Lower/Base.lean
 file 225ea574ab9e2aa934ae1b2da41d35ce06e7d19b577452a6ceff2f306a8a083a  verification/machine-code/x86-64/lower/X86Lower/Emit.lean
 file 659a79c1c1bd972b5e2d92438967a2be472d072049e33f3aea1712fa967fc995  verification/machine-code/x86-64/lower/X86Lower/Forms.lean
-file 782250ace5858446bd340058d3b41538e393e9c10cd6074544da7076a22fc4cb  verification/machine-code/x86-64/lower/X86Lower/Mem.lean
+file ef4635fe9b79eccf145d2a81f50f28a46e61f812b660a3da99e4af81ef38a793  verification/machine-code/x86-64/lower/X86Lower/Mem.lean
 file 24b84ce0449efff2571c2e7049dbb85f11023c157dd01d0e5045478c08eafd28  verification/machine-code/x86-64/lower/X86Lower/Rules.lean
 file ee90d1a2f961502ac27cb4286355c962d4b278ab14264bc4b243d2c6da2ee8fc  verification/machine-code/x86-64/lower/X86Lower/VecIns.lean
 file 3c3fe57be7a91b1bc6b61825987ab4bb5e6b3333d2bf61bb3962fcc6aa6826b2  verification/machine-code/x86-64/lower/test/Hardware.lean
