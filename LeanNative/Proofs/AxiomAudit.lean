@@ -2993,4 +2993,16 @@ elab "#verify_lean_native_axioms " "for " mod:ident : command => do
     throwError "[AxiomAudit] @[csimp] audit rejected {modName}: {String.intercalate "; " vs}"
   logInfo m!"[AxiomAudit] Verified {registered.length} @[csimp] theorems of {modName} (0 sorryAx, 0 native_decide, 0 trustCompiler) + executable cone audit: {registered}"
 
+/- The parser of LLVM text and the ingest check run faster functions than the ones their theorems
+speak about. The first is Lean's `@[csimp]`: each such theorem of the module is audited here, without
+a list in which one could be missing. -/
+run_cmd liftCoreM do
+  let env ← getEnv
+  let roots := unregisteredCsimp env `LeanNative.Backend.LLVMAst.Parse []
+  if roots.isEmpty then throwError "[AxiomAudit] the parser has no @[csimp] theorem"
+  let faster := ``LeanNative.IR.IngestValidate.validatedByAny_eq
+  let vs := (← csimpRootViolations roots) ++ csimpAxiomViolations faster (← Lean.collectAxioms faster)
+  unless vs.isEmpty do throwError "[AxiomAudit] {String.intercalate "; " vs}"
+  logInfo m!"[AxiomAudit] Verified {roots.length} @[csimp] theorems of the parser and {faster}"
+
 end LeanNative.Proofs
