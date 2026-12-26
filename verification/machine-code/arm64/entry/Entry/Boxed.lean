@@ -1,5 +1,6 @@
 import Entry.User
 import LeanNative.Roadmap.Loop.CompactProof4
+import LeanNative.Roadmap.Loop.Unroll
 
 /-!
 # A filter that writes the elements of a Lean array
@@ -10,7 +11,8 @@ import LeanNative.Roadmap.Loop.CompactProof4
 The version for SVE packs 4 words per round, the base version takes one word per round. The two leave different numbers in the
 words behind the last element, so they do not mean the same in the sense of `Rule.same`. `boxedTask` is therefore a
 task of its own: it says what the buffer holds up to the last element, and that nothing is said about the rest. Both versions
-keep this contract (`base_kernel`, `sve_kernel`), and `boxed_fits` gives what `call_correct` needs.
+keep this contract (`base_kernel`, `sve_kernel`), and `boxed_fits` gives what `call_correct` needs. Neither clears the
+buffer first: the contract holds for each content that the buffer can have at the start.
 -/
 
 namespace Entry
@@ -61,14 +63,15 @@ theorem frameK_size (hb : b.size < 2 ^ 60) :
   rw [BitVec.toNat_add, BitVec.toNat_mul, BitVec.toNat_udiv, small (n := b.size) (by omega), h4, h8, h16]
   omega
 
-/-- A run stays in bounds, and the buffer is as `Boxed` says. -/
-theorem frameK_run (hm : Middle p mid) (hb : b.size < 2 ^ 60) :
-    (frameK name p mid).inBounds [.bytes b] = true ∧ ∀ {o v : BitVec 64} {m : LeanNative.Loop.Mach.FlatMem},
-      Result o v m ((frameK name p mid).denote [.bytes b]) → v = o ∧ Boxed p b o m := by
-  let s := (frameK name p mid).start [.bytes b]
-  have hz : (s.bufs.get 0).size = 16 + 8 * (b.size / 4) := by
-    refine Eq.trans ?_ (frameK_size (name := name) (p := p) (mid := mid) hb)
-    exact (congrArg ByteArray.size (Bufs.get_put_same _ _ _)).trans (size_zeros _)
+/-- A run stays in bounds, and the buffer is as `Boxed` says, whatever it held before. -/
+theorem frameK_run (hm : Middle p mid) (hb : b.size < 2 ^ 60) {B : ByteArray}
+    (hB : B.size = ((frameK name p mid).outSize [.bytes b]).toNat) :
+    let t := (frame p mid).exec (inputBuf [.bytes b]) { (frameK name p mid).start [.bytes b] with bufs := Bufs.put #[] 0 B }
+    t.ok = true ∧ ∀ {o v : BitVec 64} {m : LeanNative.Loop.Mach.FlatMem},
+      Result o v m (.buf (t.bufs.get 0)) → v = o ∧ Boxed p b o m := by
+  let s : LeanNative.Loop.St := { (frameK name p mid).start [.bytes b] with bufs := Bufs.put #[] 0 B }
+  have hz : (s.bufs.get 0).size = 16 + 8 * (b.size / 4) :=
+    (congrArg ByteArray.size (Bufs.get_put_same _ _ _)).trans (hB.trans (frameK_size hb))
   have h0 : LeanNative.Loop.E3.rg s 0 = b.size := small (n := b.size) (by omega)
   have ok : s.ok = true := by
     show (true && decide (((frameK name p mid).outSize [.bytes b]).toNat < 2 ^ 63)) = true
@@ -92,23 +95,25 @@ theorem frameK_run (hm : Middle p mid) (hb : b.size < 2 ^ 60) :
     have := word (2 + i) (2 * ((passed p b).getD i 0).toNat + 1) (by omega) (by omega) (h4 i hi)
     rwa [show (2 + i) * 8 = 16 + 8 * i by omega] at this
 
-/-- Code of the lowering for a program with this frame keeps the contract. -/
-theorem frameK_kernel (hm : Middle p mid) {f : Found} {is : Arm} (h : body (frameK name p mid) f = some is) :
-    Kernel (boxedTask p) is := by
-  intro rd wr cpu prog done xs t ty hg hv ha ho
-  obtain ⟨b, rfl, hb⟩ := boxed_array ty hg
-  have k : Kernel (K.task (frameK name p mid) boxedGuard) is := body_kernel h fun ty hg => by
+/-- Code of the lowering for a program with this frame keeps the contract. The body may be any `c` that does the same. -/
+theorem frameK_kernel (hm : Middle p mid) {c : Stmt}
+    (hc : ∀ inp s, ((frame p mid).exec inp s).ok = true → c.exec inp s = (frame p mid).exec inp s) {f : Found} {is : Arm}
+    (h : body { frameK name p mid with body := c } f true = some is) : Kernel (boxedTask p) is :=
+  body_any_kernel h rfl rfl fun ty hg => by
     obtain ⟨b, rfl, hb⟩ := boxed_array ty hg
-    exact (frameK_run hm hb).1
-  refine (k ty hg hv ha ?_).mono fun t' q => (frameK_run hm hb).2 q
-  show LeanNative.Loop.Mach.Span _ _ ((frameK name p mid).outSize [.bytes b]).toNat
-  rw [frameK_size hb]; exact ho
+    refine ⟨frameK_size (name := name) (p := p) (mid := mid) hb, fun B hB => ?_⟩
+    have r := frameK_run (name := name) hm hb hB
+    rw [← hc _ _ r.1] at r
+    exact r
 
-theorem base_kernel {f : Found} {is : Arm} (h : body (compactWordK name p) f = some is) : Kernel (boxedTask p) is :=
-  frameK_kernel (none_middle p) h
+theorem base_kernel {f : Found} {is : Arm} (h : body (compactWordK name p) f true = some is) : Kernel (boxedTask p) is :=
+  frameK_kernel (none_middle p) (fun _ _ _ => rfl) h
 
-theorem sve_kernel {f : Found} {is : Arm} (h : body (compactArmK name p) f = some is) : Kernel (boxedTask p) is :=
-  frameK_kernel (blocks4_middle p) h
+/-- The program for SVE, with 4 copies of the body of its loop. -/
+def compactSveK (name : String) (p : Pred) : K := (compactArmK name p).unroll 3
+
+theorem sve_kernel {f : Found} {is : Arm} (h : body (compactSveK name p) f true = some is) : Kernel (boxedTask p) is :=
+  frameK_kernel (blocks4_middle p) (fun _ s => unroll_exec 3 _ s) h
 
 /-! ## The entry -/
 
@@ -116,7 +121,8 @@ def boxedPlan (name : String) (p : Pred) : Plan where
   name := name
   guard := boxedGuard
   base := compactWordK name p
-  sve := some (compactArmK name p)
+  sve := some (compactSveK name p)
+  keep _ := true
 
 /-- **Accepted bytes fit the task.** -/
 theorem boxed_fits {f g : Found} {bytes : List (BitVec 8)} (h : check (boxedPlan name p) f g bytes = true) :

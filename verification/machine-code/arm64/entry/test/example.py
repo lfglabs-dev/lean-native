@@ -40,7 +40,7 @@ def report : Image.Report := ⟨viewOf loadSize, 0x4000d0, [site]⟩
 
 /-- The checker of the entry accepts the bytes. -/
 theorem entry_accepted :
-    check boxed3Plan (search boxed3Plan.base) (search (LeanNative.Loop.Compact.compactArmK "filter_mod3_boxed" by3))
+    check boxed3Plan (search boxed3Plan.base 2 true) (search (compactSveK "filter_mod3_boxed" by3) 2 true)
       (Installed.bits entryCode) = true := by
   decide +kernel
 

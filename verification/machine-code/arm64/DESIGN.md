@@ -54,6 +54,10 @@ behind. `base_kernel` and `sve_kernel` give the `Kernel` contract, and `call_cor
 below 2^60 bytes. `boxed_correct` is the end-to-end theorem for every `p` whose inverses are right; `by3_filter` says that
 one of them is `x % 3 == 0`. `BoxedExample` and `BoxedWitness` meet its hypotheses for a linked program.
 
+Neither version clears the buffer (`body_any_kernel`): the contract holds for each content that the buffer can have at the
+start. The SVE version has 4 copies of the body of its loop (`K.unroll`, `unroll_exec`). For fewer than 32 numbers it runs
+the loop without copies. `test/count.sh` counts the instructions of one call under qemu for some sizes.
+
 ## Simulation relations
 
 * **(A)** Each variable has a structured name `var level w i`. A `for_` body gets a new level for its
