@@ -1,4 +1,5 @@
 import LeanNative.Proofs.Passes.RangeSpecProofs
+import LeanNative.Analysis.RangePlan
 
 /-!
 # Range specialization: witness, mutant and rejected certificates (`LeanNative.Proofs.Passes.RangeSpecWitness`)
@@ -94,6 +95,11 @@ theorem count_fires : ((runModule (some <| keep below ·) (alone count)).decls.m
 
 theorem count_modRefines : ModRefines model entryAdm (alone count) (runModule (some <| keep below ·) (alone count)) :=
   (runModule_passSound model_spec _ _ trivial).2
+
+/-- The default planner finds a plan for this loop too. -/
+theorem count_planned :
+    ((runModule LeanNative.Analysis.RangePlan.plan (alone count)).decls.map (·.body) == [count.body]) = false := by
+  decide +kernel
 
 /-! ## The planted fault: word arithmetic without the range check -/
 
