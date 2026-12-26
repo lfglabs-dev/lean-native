@@ -542,8 +542,31 @@ private def misalignedThreeFieldMod : Module :=
           (.alloc 6 0 [] [(1, .i32), (2, .i64), (3, .i32)] (.jmp 9 [6]))
           (.alloc 7 0 [] [(3, .i32), (2, .i64), (1, .i32)] (.jmp 9 [7]))) }] }
 
+-- Mixed-arity regression: an unrelated 3-field allocation in the same declaration (`maxVar = 20`,
+-- `base = 21`) must NOT shift a 2-field join (`p.id = 10`) away from `[base + 20, base + 21]` = `[41, 42]`.
+private def mixedArityPairMod : Module :=
+  { moduleName := "JoinMixed23", decls := [{
+      name := "pairWithTriple", retTy := .scalar .i64
+      params := [{ id := 0, ty := .scalar .i8 }, { id := 1, ty := .scalar .i64 },
+                 { id := 2, ty := .scalar .i64 }, { id := 3, ty := .scalar .i32 }]
+      body := .alloc 20 1 [] [(1, .i64), (2, .i64), (3, .i32)]
+        (.rcDec 20 1
+          (.jp 9 [{ id := 10, ty := .obj }]
+            (.letOp 11 (.scalar .i64) (.projScalar 0 .i64) [10]
+              (.letOp 12 (.scalar .i64) (.projScalar 8 .i64) [10]
+                (.rcDec 10 1 (.letOp 13 (.scalar .i64) (.add .i64) [11, 12] (.ret 13)))))
+            (mkTwoArm
+              (.alloc 6 0 [] [(1, .i64), (2, .i64)] (.jmp 9 [6]))
+              (.alloc 7 0 [] [(2, .i64), (1, .i64)] (.jmp 9 [7]))))) }] }
+
+private def jpParamIds : Code → List VarId
+  | .alloc _ _ _ _ k | .rcDec _ _ k => jpParamIds k
+  | .jp _ ps _ _ => ps.map Param.id
+  | _ => []
+
 #guard ScalarJoinArgs.maxScalarArity (ScalarJoinArgs.runModule oneFieldMod).decls.head!.body == 0
 #guard ScalarJoinArgs.maxScalarArity (ScalarJoinArgs.runModule threeFieldMod).decls.head!.body == 0
 #guard (ScalarJoinArgs.runModule misalignedThreeFieldMod).decls == misalignedThreeFieldMod.decls
+#guard jpParamIds (ScalarJoinArgs.factorModule mixedArityPairMod).decls.head!.body == [41, 42]
 
 end LeanNative.Tests.Wave2B

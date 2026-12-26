@@ -121,13 +121,18 @@ def maxScalarArity : Code → Nat
   | .jmp _ _ | .ret _ | .unreachable => 0
 end
 
+/-- Disjoint fresh-variable bands: `≤ 2`-field joins unconditionally preserve legacy `base + 2 * pid`
+    numbering in `[base, 3 * base)`, while `> 2`-field joins allocate above `3 * base` at `stride`. -/
+def slotBase (base stride arity pid : Nat) : Nat :=
+  if arity ≤ 2 then base + 2 * pid else 3 * base + stride * pid
+
 def factor (ds : List Decl) (base stride : Nat) (ts : Facts) (j : JoinPointId)
     (ps : List Param) (b k : Code) : Code :=
   let original := Code.jp j ps b k
   match ps, layout k with
   | [p], some l =>
-    let n := base + stride * p.id
     let arity := l.fields.length
+    let n := slotBase base stride arity p.id
     if p.ty = .obj ∧ p.borrow = false ∧ arity > 0 ∧ !ts.any (·.1 == p.id) ∧ !k.usesVar p.id ∧
         alignedFields 0 l.fields ∧ linear n arity b ∧ consumer l p.id b ∧
         inScope (p.id :: ts.map Prod.fst) b then
@@ -137,8 +142,9 @@ def factor (ds : List Decl) (base stride : Nat) (ts : Facts) (j : JoinPointId)
     else original
   | _, _ => original
 
-/-- Global binder uniqueness with `stride ≥ max 2 maxScalarArity` gives disjoint fresh ranges
-    across sibling joins while preserving `base + 2 * p.id` on all 1- and 2-field constructors. -/
+/-- Global binder uniqueness with two-band `slotBase` gives disjoint fresh ranges across sibling
+    joins while unconditionally preserving `base + 2 * p.id` on all 1- and 2-field joins (even in
+    mixed-arity declarations). -/
 def rules (ds : List Decl) (d : Decl) : Rule :=
   if (d.params.map Param.id ++ CopyForward.binders d.body).Nodup then
     { join := factor ds (d.maxVar + 1) (max 2 (maxScalarArity d.body)) }
