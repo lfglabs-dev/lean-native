@@ -35,7 +35,10 @@ try() { # arch name compiler
     p=$out/$arch-$name$o-$ld$kind-rewrite; what="$arch $name $o $ld $kind rewrite.c"; l=$kind
     $cc $o -fPIC -ffreestanding -c test/rewrite.c -o "$p-user.o" 2>/dev/null
     $cc $o -fPIC -ffreestanding -DDEFS -c test/rewrite.c -o "$p-defs.o" 2>/dev/null; defs=$p-defs.o
-    [ $kind = library ] && l=-pie defs=$p-defs.so && $cc -shared -nostdlib -fuse-ld=$ld -Wl,-soname,librewrite.so "$p-defs.o" -o "$defs" 2>/dev/null
+    if [ $kind = library ]; then
+      l=-pie; defs=$p-defs.so
+      $cc -shared -nostdlib -fuse-ld=$ld -Wl,-soname,librewrite.so "$p-defs.o" -o "$defs" 2>"$p.log" || { echo "does not link: $what (the library): $(tail -1 "$p.log")"; continue; }
+    fi
     $cc $l -nostdlib -fuse-ld=$ld -Wl,-z,$z "$p-user.o" "$defs" "$d/kernels.o" -o "$p" 2>"$p.log" || { echo "does not link: $what: $(tail -1 "$p.log")"; continue; }
     all=$((all + 1))
     text=$($image check "$p" sum_u64 "$d/sum_u64.bin" "$p-user.o") || { echo "REFUSED: $what: $text"; bad=$((bad + 1)); }

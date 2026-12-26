@@ -44,7 +44,7 @@ the `_total` theorems; their extra hypotheses are those of `compileFast_correct`
 | `audit-spec` | 60 specs, 60 tight, 0 trivial, 0 vacuous |
 | `test/link.sh DIR`: `sum_u64` (`compileFast`) and `scale_u32` (`compile`) linked by clang and lld with libc, PIE and not, run here | 2 programs, 1204 cases each, 0 failures |
 | the same, `test/tamper.py`: each kernel byte with 3 changes, each branch byte with all 255 | 14808 programs, 0 accepted, 0 wrong messages |
-## What this uses of `image` (head 192071aa, unchanged; also built and tested on feecd172)
+## What this uses of `image` (head 1860ea2f, unchanged)
 - In statements: `check`, `Report` (`view`, `addr`, `sites`), `View.machine`, `Machine.x86_64`, `Loaded`, `Memory` (`byte`, `w`, `x`, `phys`), `Installed`,
   `Reaches`, `signed`, and new `From`, `Caller` (`call`, `byte`), `isCall`.
 - In proofs of `Call.lean`: `check_sound`, `callers_sound`; `Installed.bytes`, `.perms`, `.alone`, `.calls`; `From.copied`, `Copied.kind`; `Reaches` and `check_ok` taken apart

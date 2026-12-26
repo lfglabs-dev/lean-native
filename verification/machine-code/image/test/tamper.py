@@ -167,10 +167,10 @@ def tamper(arch, prog, kind, name, every):
     for p in e.ph:
         kind_ = get(b, 'I', p)
         if kind_ in (4, 6, 7, 0x6474e550, 0x6474e553):
-            go('program header', 'another program header' + ('|PT_PHDR is not' if kind_ == 6 else ''), ('Q', p + 16, addr), ('Q', p + 40, 1))
+            go('program header', 'another program header' + ('|PT_PHDR is not' if kind_ == 6 else ''), ('Q', p + 16, addr), ('Q', p + 32, 1), ('Q', p + 40, 1))
         if kind_ == 0x6474e552:
             for at, n in ((addr, 1), (page, 1), (addr - 1, 2)):
-                go('RELRO', 'RELRO', ('Q', p + 16, at), ('Q', p + 40, n))
+                go('RELRO', 'RELRO', ('Q', p + 16, at), ('Q', p + 32, 0), ('Q', p + 40, n))
         if kind_ not in (1, 0x6474e551):
             go('unknown program header', 'unknown program header|no unique', ('I', p, 0x70000001))
             for q in range(page, addr + len(code), align):
@@ -344,6 +344,26 @@ def loader(arch, prog, kind):
         go('PT_PHDR moved', 'PT_PHDR is not', ('Q', p + 8, q(p, 1) + 56))
         if e.segments(3) and get(b, 'H', 16) == 3:
             go('PT_PHDR missing', 'no PT_PHDR', ('I', p, 0))
+    # sizes: one reader takes the size in the file, another the size in memory
+    kernel = get(b, 'Q', e.symbol('sum_u64') + 8)
+    for p in e.ph:
+        if get(b, 'I', p) in (2, 4, 7, 0x6474e550, 0x6474e552, 0x6474e553) and q(p, 4):
+            go('program header smaller in memory', 'impossible sizes', ('Q', p + 40, 0))
+        if get(b, 'I', p) in (4, 7, 0x6474e550, 0x6474e553):
+            go('program header on the kernel, empty in memory', 'impossible sizes', ('Q', p + 16, kernel), ('Q', p + 32, 20), ('Q', p + 40, 0))
+            go('program header behind the address space', 'impossible sizes', ('Q', p + 16, 2 ** 64 - 8))
+    for p in e.segments(2):
+        go('dynamic section larger in memory', 'impossible sizes', ('Q', p + 40, q(p, 5) + 16))
+        go('PT_DYNAMIC missing', 'no PT_DYNAMIC' if get(b, 'H', 16) == 3 else '_DYNAMIC is not', ('I', p, 0))
+        go('_DYNAMIC elsewhere', '_DYNAMIC is not', ('Q', e.symbol('_DYNAMIC') + 8, q(p, 2) + 16))
+        if not e.segments(3):
+            go('_DYNAMIC renamed', '_DYNAMIC is not', ('I', e.symbol('_DYNAMIC'), get(b, 'I', e.symbol('_DYNAMIC')) + 1))
+    for o, t, v in e.tags():
+        if t == 0x6ffffff9:
+            size = [n for _, k, n in e.tags() if k == 8][0]
+            for n in size // 24 + 1, 2 ** 40, 2 ** 64 - 1:
+                go('DT_RELACOUNT', 'DT_RELACOUNT', ('Q', o + 8, n))
+            expect(f'{arch} {prog}: DT_RELACOUNT for the whole table', None, e.put(('Q', o + 8, size // 24)), *args)
     # the dynamic section and the sections
     tag = {t: (o, v) for o, t, v in e.tags()}
     if not tag:
@@ -392,6 +412,33 @@ def hidden(arch, user, visible):
         go('.dynsym elsewhere', 'DT_SYMTAB', ('Q', s + 24, i + 24), ('Q', s + 32, 0))
         go('.dynstr elsewhere', 'DT_STRTAB', ('Q', t + 24, get(e.b, 'Q', t + 24) + 1), ('Q', t + 32, get(e.b, 'Q', t + 32) - 1))
         go('other names', 'DT_STRTAB', ('I', s + 40, e.sh.index(e.section('.shstrtab')[0])))
+
+
+def static_pie():
+    """A static PIE of glibc finds its dynamic section and its load address by two symbols."""
+    d, out = DIR / 'x86_64', TMP / 'static-pie'
+    objs = [d / 'main-libc-pie.o', d / 'user-pie.o', d / 'kernels.o']
+    for ld, z in ('lld', 'separate-loadable-segments'), ('bfd', 'separate-code'):
+        if subprocess.run([CC, '-static-pie', f'-fuse-ld={ld}', f'-Wl,-z,{z}', *objs, '-o', out], capture_output=True).returncode:
+            print(f'no static PIE with libc for {ld}: not tested')
+            continue
+        args = 'sum_u64', d / 'sum_u64.bin', [d / 'user-pie.o']
+        e = Elf(out.read_bytes())
+        go = lambda what, reason, *edits: gap(f'x86_64 {ld} static PIE: {what}', reason, e.put(*edits), *args)
+        expect(f'x86_64 {ld}: static PIE with libc', None, e.b, *args)
+        p, s = e.segments(2)[0], e.symbol('_DYNAMIC')
+        go('PT_DYNAMIC missing', 'no PT_DYNAMIC', ('I', p, 0))
+        go('_DYNAMIC elsewhere', '_DYNAMIC is not', ('Q', s + 8, get(e.b, 'Q', s + 8) + 16))
+        # an empty dynamic section for the checker, while the start code uses the real one
+        end = [o for o, _, _ in e.tags()][-1] + 16
+        at = get(e.b, 'Q', p + 16) + end - get(e.b, 'Q', p + 8)
+        expect(f'x86_64 {ld} static PIE: empty PT_DYNAMIC', '_DYNAMIC is not',
+               e.put(('Q', p + 8, end), ('Q', p + 16, at), ('Q', p + 24, at), ('Q', p + 32, 16), ('Q', p + 40, 16)), *args)
+        h = e.symbol('__ehdr_start')
+        if h:
+            go('__ehdr_start elsewhere', '__ehdr_start is not', ('Q', h + 8, 4096))
+        else:
+            print(f'{ld}: no __ehdr_start in a static PIE: not tested')
 
 
 def start_table():
@@ -480,6 +527,9 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
             ('last bit of the map', 'a relocation touches', ('Q', at, addr - 8 * 63), ('Q', at + 8, 1 << 63 | 1)),
             ('map first', 'starts with a bit map', ('Q', at, 3))):
         expect(f'{arch}: packed relocations, {what}', reason, e.put(*edits), *args)
+    for base in '0x10000', '0x700000000000':
+        high = linked(arch, f'position-independent at {base}', 'does not start at address 0', user, pie + [f'-Wl,--image-base={base}'], kernels)
+        gap(f'{arch}: position-independent at {base}', 'does not start at address 0', high.read_bytes(), 'sum_u64', d / 'sum_u64.bin', [user])
     linked(arch, 'segments that share a page of the file', TWICE, user, pie, kernels, layout=[])
     linked(arch, 'exported', 'dynamic symbol', user, ['-pie', '-Wl,-E'], visible)
     hidden(arch, user, visible)
@@ -519,6 +569,7 @@ for arch, second in ('aarch64', 'compact_u32'), ('x86_64', 'compact_step'):
     linked(arch, 'call in a static function', None, static, pie, kernels)
 
 start_table()
+static_pie()
 
 bad = 0
 for j in jobs:
