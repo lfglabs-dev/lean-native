@@ -113,7 +113,7 @@ def main (args : List String) : IO UInt32 := do
   let cnt ← IO.mkRef 0
   IO.println s!"withM {← withM (fun i => do cnt.modify (· + i); cnt.get) n} {withM (m := Option) (fun i => if i == 50 then none else some i) n}"
   let a := fill (fun a i => a.push (i + n)) n #[]
-  let b := fill (fun a i => a.set! i (a.getD (i + 1) 0 + 1)) (a.size + 2) a
+  let b := fill (fun a i => a.setIfInBounds i (a.getD (i + 1) 0 + 1)) (a.size + 2) a
   IO.println s!"fill {a} {b} {fill (fun _ i => a.push i) 2 a}"
   IO.println s!"wide {wide (fun a b c d e f g h i j k l m o p q r => a+2*b+3*c+4*d+5*e+f*g+h*i+j*k+l*m+o*p+q*r+n) 1 2 3 4 n}"
   IO.println s!"many {captureMany n 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 n}"
@@ -141,7 +141,7 @@ def chain := "def nest (f : Nat → Nat) : Nat → Nat
   | n+1 => nest (fun x => f (x + n)) n
 "
 
-/-- The captured array is used once at a time: a wrong count would make `push` copy it, which is reported. -/
+/-- What is printed depends on whether the array is shared, which a copy can change: no copies at all. -/
 def unique := "def build (f : Array Nat → Nat → Array Nat) : Nat → Array Nat → Array Nat
   | 0, a => a
   | n+1, a => build f n (f a n)
@@ -149,6 +149,63 @@ def made (n : Nat) (seen : Array Nat) : Nat :=
   let a := build (fun a i => (dbgTraceIfShared \"shared\" a).push (i + seen.size)) n #[]
   a.size + seen.size + a[0]!
 "
+
+/-- Calls that print a message without an `IO` token. A copy of `before` or `given` would not use their results, so
+they would be dropped with the messages: no copy. A copy of `inside` still makes the call. -/
+def messages := "def inside (f : Nat → Nat → Nat) : Nat → Array Nat → Nat → Nat
+  | 0, _, acc => acc
+  | n+1, a, acc => inside f n (a.set! (n + 100) 1) (acc + f n a.size)
+def before (f : Nat → Nat → Nat) (k : Nat) : Nat → Nat → Nat
+  | 0, acc => acc
+  | n+1, acc => before f k n (acc + f k n)
+def given (f : Nat → Nat × Nat) : Nat → Nat → Nat
+  | 0, acc => acc
+  | n+1, acc => given f n (acc + (f n).1)
+def quiet (f : Nat → Nat) : Nat → Nat → Nat
+  | 0, acc => acc
+  | n+1, acc => quiet f n (acc + f n)
+@[noinline] def viaInside (n : Nat) : Nat := inside (fun i _ => i * 2) n #[] 0
+@[noinline] def viaBefore (a : Array Nat) (n : Nat) : Nat := before (fun _ i => i * 3) (a[n + 7]!) n 0
+@[noinline] def viaGiven (a : Array Nat) (n : Nat) : Nat := given (fun i => (i, a[i + 9]!)) n 0
+"
+
+/-- Closures that print, which reach the call through memory, a task or a promise. No copy of `before`. -/
+def memory := r#"def before (f : Nat → Nat → Nat) (k : Nat) : Nat → Nat → Nat
+  | 0, acc => acc
+  | n+1, acc => before f k n (acc + f k n)
+structure Ops where
+  get : Nat → Nat
+  tag : Nat
+@[noinline] def viaRef (r : IO.Ref (Nat → Nat)) (n : Nat) : IO Nat := do
+  let g ← r.get
+  return before (fun _ i => i * 3) (g n) n 0
+@[noinline] def viaOps (r : IO.Ref (Option Ops)) (n : Nat) : IO Nat := do
+  match ← r.get with
+  | some o => return before (fun _ i => i * 5) (o.get n) n o.tag
+  | none => return 0
+@[noinline] def viaTask (t : Task (Nat → Nat)) (n : Nat) : Nat := before (fun _ i => i * 7) (t.get n) n 0
+@[noinline] def viaPromise (p : IO.Promise (Nat → Nat)) (n : Nat) : IO Nat := do
+  let some g := p.result?.get | return 1
+  return before (fun _ i => i * 9) (g n) n 0
+@[noinline] def viaSwap (r : IO.Ref (Array (Nat → Nat))) (put : (Nat → Nat) → BaseIO Unit) (a : Array Nat) (n : Nat) : IO Nat := do
+  put fun i => a[i + 50]!
+  let g := (← r.get)[0]?.getD id
+  return before (fun _ i => i * 11) (g n) n 0
+def main (args : List String) : IO Unit := do
+  let n := (args[0]? >>= String.toNat?).getD 9
+  let a := Array.range n
+  let r ← IO.mkRef fun i => a[i + 10]!
+  IO.println s!"{← viaRef r n}"
+  let o ← IO.mkRef none
+  o.set (some ⟨fun i => a[i + 20]!, 3⟩)
+  IO.println s!"{← viaOps o n}"
+  IO.println s!"{viaTask (Task.spawn fun _ => fun i => a[i + 30]!) n}"
+  let p ← IO.Promise.new
+  p.resolve fun i => a[i + 40]!
+  IO.println s!"{← viaPromise p n}"
+  let s ← IO.mkRef #[]
+  IO.println s!"{← viaSwap s (fun f => s.modify (·.push f)) a n}"
+"#
 
 /-- Few enough copies, but of a function so large that together they pass the limit on growth. -/
 def large := "def sumBy (f : Nat → Nat) : Nat → Nat → Nat
@@ -173,7 +230,11 @@ def programs : List (String × String × List String × List String) :=
   , ("Pass", pass ++ sumBy ++ main' "  IO.println (sumBy slow n 0)", ["sumBy"], [])
   , ("Chain", sumBy ++ chain ++ main' "  IO.println (nest (· * n) n + sumBy (· + n) n 0)", ["sumBy"], ["nest"])
   , ("Nospecialize", "@[nospecialize] " ++ sumBy ++ main' (calls 2), [], ["sumBy"])
-  , ("Unique", unique ++ main' "  IO.println (made (n + 1) (Array.range n))", ["build"], []) ]
+  , ("Unique", unique ++ main' "  IO.println (made (n + 1) (Array.range n))", [], ["build"])
+  , ("Messages", messages ++ main' "  let a := Array.range n
+  IO.println (viaInside n + viaBefore a n + viaGiven a n + quiet (· * n) n 0 + quiet (· + n) n a[n / 2]!)",
+      ["quiet", "inside"], ["before", "given"])
+  , ("Memory", memory, [], ["before"]) ]
 
 run_cmd withHarness fun h => do
   for (name, src, copied, kept) in programs do

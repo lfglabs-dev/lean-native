@@ -2,6 +2,7 @@ module
 
 public import Lean
 public import Lean.Compiler.LCNF.EmitC
+public import LeanNative.Driver.SpecEffects
 import all Lean.Compiler.LCNF.Specialize
 import all Lean.Compiler.LCNF.SimpleGroundExpr
 import all Lean.Compiler.LCNF.ElimDeadBranches
@@ -136,6 +137,12 @@ def copied (env : Environment) : List Name :=
     | .str _ s => if s.startsWith "spec_" then copyOf? n else none
     | _ => none
 
+/-- Which of the copied functions `copies` make `wrong` differ from stock's code: those that `wrong` is a copy of,
+or else those whose copies it calls (`called`), or else all. -/
+def causes (copies : List Name) (wrong : Name) (called : List Name) : List Name :=
+  let within (n : Name) := copies.filter fun g => (n.toString.splitOn s!"{g}._at_").length > 1
+  [within wrong, called.flatMap within].find? (!·.isEmpty) |>.getD copies
+
 def codeSize (env : Environment) : Nat :=
   (impureExt.getState env).foldl (fun n _ d => n + d.size) 0
 
@@ -144,8 +151,8 @@ def eligible (env : Environment) (dropped : List Name) (d : Decl .pure) : Bool :
   d.size ≤ maxSize && !d.inlineable && !hasNoInlineAttribute env d.name && !dropped.contains d.name
 
 /-- The environment with the code in which functions are specialised at known function arguments, or `none` to
-keep stock's code: nothing to do, too much growth, an error of the compiler, or a second run of the compiler
-that does not give stock's code when it has no further entries. `stockC` is what stock's `emitC` gives. -/
+keep stock's code: nothing to do, too much growth, messages that differ (`SpecEffects`), an error of the
+compiler, or a second run of the compiler that does not give stock's code when it has no further entries. `stockC` is what stock's `emitC` gives. -/
 def respecialised (stockC : String) : CoreM (Option Environment) := do
   let stock ← getEnv
   if stock.header.isModule then return none
@@ -156,14 +163,19 @@ def respecialised (stockC : String) : CoreM (Option Environment) := do
     let copies := (copied env).filter fun g => (specExtension.getState env).specInfo.contains g && !known.contains g
     if copies.isEmpty then return none
     let many := copies.eraseDups.filter fun g => copies.count g > maxCopies
-    match rounds, many.isEmpty with
-    | _, true => return if codeSize env ≤ codeSize stock * 3 / 2 + slack then some env else none
-    | 0, false => return none
-    | rounds + 1, false => within rounds (many ++ dropped)
+    let bad ← if many.isEmpty then
+        if codeSize env > codeSize stock * 3 / 2 + slack then return none
+        let some wrong ← SpecEffects.mismatches stock env | return none
+        pure (wrong.flatMap fun (f, called) => causes copies f called).eraseDups
+      else pure many
+    match rounds, bad with
+    | _, [] => return some env
+    | 0, _ => return none
+    | rounds + 1, bad => within rounds (bad ++ dropped)
   let state ← get
   let keepStock : Exception → CoreM (Option Environment) := fun _ => do set state; return none
   tryCatchRuntimeEx (handler := keepStock) do
-    let some env ← within 2 [] | return none
+    let some env ← within 4 [] | return none
     let again ← replay runs fun _ => false
     unless (declOrderExt.getState again).1 == (declOrderExt.getState stock).1 do return none
     setEnv again

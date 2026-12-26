@@ -169,8 +169,9 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1151 lines\
-`LeanNative/Driver/ClosureSpec.lean`, 174 lines
+`LeanNative/Driver/ClosureSpec.lean`, 186 lines\
+`LeanNative/Driver/SpecEffects.lean`, 442 lines\
+`LeanNative/Driver/BuildExe.lean`, 1151 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -186,7 +187,8 @@ the runtime.
   `build-exe` without dataflow also runs the compiler (not the elaborator) again on the user's functions
   (`ClosureSpec.respecialised`), in the environments in which it ran during the one elaboration, with more
   entries in the table of Lean's specialiser: functions that call a parameter count as `@[specialize]`. The
-  program is then built from that code, C text included.
+  program is then built from that code, C text included, if `SpecEffects.mismatches` finds in it the calls that
+  print without an `IO` token (`panic`, `a[i]!`, `dbgTrace`) as in stock's code, in the same order.
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
@@ -206,6 +208,9 @@ the runtime.
     as it does with it, and `ClosureSpec.withCodeOf` carries over all that one run of the compiler leaves
     for the next. No theorem covers this. For each program, the same runs without the added entries must give
     stock's C text byte for byte; if they do not, or the compiler reports an error, stock's code is used.
+  - The check of the messages can only reject code. That it finds each difference rests on `levelOfSymbol`, a list
+    made by hand of the runtime functions that print, and on `flow`, an estimate of what each closure can do.
+    Calls that do not end are not compared: Lean's compiler may drop one whose result is unused.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
