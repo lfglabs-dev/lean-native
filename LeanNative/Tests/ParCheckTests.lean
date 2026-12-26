@@ -251,7 +251,7 @@ run_cmd do
   IO.FS.removeDirAll dir
 -- W, min_n and the interface version are in every parallel cache key
 #guard (LeanNative.Driver.Par.cacheTag 4 != LeanNative.Driver.Par.cacheTag 8) && LeanNative.Driver.Par.cacheTag 4 != ""
-#guard LeanNative.Driver.Par.minItems 4 == 65536 && LeanNative.Driver.Par.minItems 5 == 1048576
+#guard LeanNative.Driver.Par.minItems 4 == 131072 && LeanNative.Driver.Par.minItems 5 == 1048576
 
 #guard LeanNative.Driver.escJson "a\"\\\n\t\r\x00\x1f é" == "a\\\"\\\\\\n\\u0009\\u000d\\u0000\\u001f é"
 

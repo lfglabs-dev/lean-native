@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-W, MIN_N, M = 4, 65536, 2**64
+W, MIN_N, M = 4, 131072, 2**64
 SIZES = (0, 1, 2, 1000, MIN_N - 1, MIN_N, MIN_N + 1, 200003)
 COUNTER = r"""
 #define _GNU_SOURCE

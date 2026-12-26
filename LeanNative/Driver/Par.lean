@@ -60,7 +60,7 @@ where
       else findFlagValue rest flag dflt
 
 /-- Contract rule 13. -/
-def minItems (W : Nat) : Nat := if W ≤ 4 then 65536 else 1048576
+def minItems (W : Nat) : Nat := if W ≤ 4 then 131072 else 1048576
 
 /-- The smallest number of bytes that a fold gives to threads: the least power of two at which every threaded round of
     Adler-32 was faster than every sequential one (`verification/par-bytes/bench.py --small`). -/
