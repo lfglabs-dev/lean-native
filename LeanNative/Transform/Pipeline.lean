@@ -46,7 +46,7 @@ def runPipeline (passes : List LNIRPass) (m : Module) : Module × List PassStepR
     let (next, recs) := runPassWithReceipts p cur
     (next, acc ++ recs)
 
-/-- Ten stages, each producing one receipt per declaration. -/
+/-- Eleven stages, each producing one receipt per declaration. -/
 def defaultPasses : List LNIRPass :=
   [ { name := "inline-cases", runModule := InlineCases.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }

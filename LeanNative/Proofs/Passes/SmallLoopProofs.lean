@@ -748,7 +748,8 @@ theorem smallLoop_passSound (nat : NatShimSpec ext) (box : BoxSpec ext) :
   unfold runModule
   split
   case isFalse => exact ModRefines.refl _ _ _
-  rename_i cl
+  rename_i on
+  have cl := of_decide_eq_true (Bool.and_eq_true_iff.mp on).2
   have decls : ∀ f, (m.decls.map runDecl).find? (·.name == f) = (m.decls.find? (·.name == f)).map runDecl := by
     intro f
     rw [List.find?_map]
@@ -761,5 +762,59 @@ theorem smallLoop_passSound (nat : NatShimSpec ext) (box : BoxSpec ext) :
   intro roots e h Q ad _ he
   have name : d.name = fn := by simpa using List.find?_some hd
   exact entry S (name ▸ hd) ad (sim S he)
+
+theorem runModule_off (off : enabled m = false) : runModule m = m := by
+  rw [runModule, off]; rfl
+
+/-! ### Witnesses -/
+
+open NatCountdownSpecProofs (model model_spec ref sample singleton base exampleTail)
+
+theorem model_box : BoxSpec model := by
+  intro n hn h Q
+  show Q (.imm (BitVec.ofNat 64 n).toNat) h ↔ _
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.lt_trans hn (by decide))]
+
+def example₁ : Decl := sample (Transform.NatCountdownSpec.source exampleTail)
+
+/-- The countdown example also has the general loop shape: the natural becomes a word and the
+    accumulator stays as it is. -/
+theorem fires_example : runModule ref = singleton (looped example₁) ∧
+    words (bound example₁) (marked example₁) =
+      [{ id := 8, ty := .scalar .i64 }, { id := 1, name := "a", ty := .scalar .i64 }] := by
+  refine ⟨rfl, rfl⟩
+
+theorem example_refines : ModRefines model admitted ref (singleton (looped example₁)) :=
+  fires_example.1 ▸ (smallLoop_passSound model_spec model_box ref trivial).2
+
+/-- Entering the loop without the tag test. -/
+def untested : Code :=
+  .jp (loopOf example₁).j (words (bound example₁) (marked example₁)) (head example₁) <|
+    .call 16 (.scalar .i64) "lean_native_rt_unbox" [0] (.jmp (loopOf example₁).j [16, 1])
+
+/-- Without the test a big natural has no run, while the source program does. -/
+theorem untested_not_modRefines : ¬ ModRefines model admitted ref (singleton untested) := by
+  intro r
+  obtain ⟨d, hd, _, hr⟩ := r "count" example₁ rfl
+  change some (sample untested) = some d at hd
+  cases hd
+  let heap : Heap := { nextAddr := 1, cells := [(0, ⟨2, 0, [], []⟩)] }
+  have he : OmniEval (progOf model ref) [(1, word 9), (0, .ptr 0)] [] heap
+      example₁.body (fun v _ => v = word 9) :=
+    base (u := .ptr 0) (v := word 9) (fun _ => Iff.rfl)
+      (by rw [heapRcDec, heapRcDecAux] <;> first | rfl | decide) rfl rfl
+  have bad := hr [] [(1, word 9), (0, .ptr 0)] heap _ (by
+    intro p hp
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact Option.some_ne_none (Val.ptr 0)
+    · cases List.mem_singleton.mp hp; exact Option.some_ne_none (word 9))
+    (AiPccJoinProofs.obsClosed_word 9) he
+  cases bad with
+  | jp bad =>
+    cases bad with
+    | callInternal _ hf => cases hf
+    | callExtern ha _ hx =>
+      change some [Val.ptr 0] = _ at ha
+      cases ha; exact hx
 
 end LeanNative.Proofs.Passes.SmallLoopProofs

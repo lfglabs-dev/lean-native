@@ -10,7 +10,7 @@ open LeanNative.IR LeanNative.IR.LNIR0
 
 /-- Runtime calls whose object arguments are all natural numbers. -/
 def natCall (f : String) : Bool :=
-  f.startsWith "lean_native_rt_nat_" ||
+  "lean_native_rt_nat_".toList.isPrefixOf f.toList ||
     ["lean_native_rt_uint8_of_nat", "lean_native_rt_uint16_of_nat", "lean_native_rt_uint32_of_nat",
      "lean_native_rt_uint64_of_nat", "lean_native_rt_usize_of_nat"].contains f
 
@@ -117,8 +117,10 @@ def orig (d : Decl) : JoinPointId := d.body.maxJp + 1
 def loopOf (d : Decl) : Loop :=
   { fn := d.name, j := orig d + 1, n := bound d + bound d, mask := (marked d).map (·.1) }
 
+/-- A body that already unboxes a natural was specialized before and stays as it is. -/
 def fires (d : Decl) : Bool :=
-  d.recursive && (marked d).any (·.1) && hasTail d.name d.body && decide (d.params.map (·.id)).Nodup
+  d.recursive && (marked d).any (·.1) && hasTail d.name d.body &&
+    !d.body.callees.contains "lean_native_rt_unbox" && decide (d.params.map (·.id)).Nodup
 
 def head (d : Decl) : Code := rebox (bound d) (tails (loopOf d) d.body) (marked d)
 
@@ -135,7 +137,9 @@ def clear (m : Module) : Prop :=
 
 instance (m : Module) : Decidable (clear m) := inferInstanceAs (Decidable (∀ _ ∈ _, _))
 
+def enabled (m : Module) : Bool := m.decls.any fires && decide (clear m)
+
 def runModule (m : Module) : Module :=
-  if clear m then { m with decls := m.decls.map runDecl } else m
+  if enabled m then { m with decls := m.decls.map runDecl } else m
 
 end LeanNative.Transform.SmallLoop

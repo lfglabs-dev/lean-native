@@ -74,7 +74,8 @@ def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots en
 def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
     ownClosed extSig (twoRounds (InlineCases.runModule m)) S &&
-    !NatCountdownSpec.enabled (PipelineRefines.beforeCountdown m)
+    !NatCountdownSpec.enabled (PipelineRefines.beforeCountdown m) &&
+    !SmallLoop.enabled (PipelineRefines.beforeCountdown m)
 
 /-- **End-to-end per-declaration refinement of the default pipeline on the ownership fragment.** -/
 theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
@@ -84,9 +85,11 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
     (hC : pipeOwnOK extSig m S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule m).1 := by
   simp only [pipeOwnOK, Bool.and_eq_true, decide_eq_true_eq] at hC
-  obtain ⟨⟨⟨⟨hNd, hS1⟩, hRF⟩, hS2⟩, off⟩ := hC
-  simp only [Bool.not_eq_true'] at off
-  rw [optimizeModule_fst, NatCountdownSpec.runModule, off, PipelineRefines.beforeCountdown, runModule_eq_fold]
+  obtain ⟨⟨⟨⟨⟨hNd, hS1⟩, hRF⟩, hS2⟩, off⟩, small⟩ := hC
+  simp only [Bool.not_eq_true'] at off small
+  rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
+  simp only [Bool.false_eq_true, ite_false, SmallLoopProofs.runModule_off small]
+  rw [PipelineRefines.beforeCountdown, runModule_eq_fold]
   have h1 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (inline_modRefinesOn_own (ext := ext) S hNd (extOwn_of_sig hE m) (extSelf_of (hX 0 m) (hD m)) hS1)
   have h2 : ModRefinesOn (· ∈ S) ext pipeOwnAdm (inlineModule m) (foldModule (inlineModule m)) :=
