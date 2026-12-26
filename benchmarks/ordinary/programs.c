@@ -501,6 +501,7 @@ static void run(u64 n, u64 r) {
 
 /* ------------------------------------------------------------------ */
 #elif defined(P_state_monad)
+/* One dispatch per step, as in the Lean program: no unrolling by five. */
 static void run(u64 n, u64 r) {
   u64 *st = xmalloc((n + 1) * sizeof *st);
   u64 total = 0;
@@ -508,16 +509,6 @@ static void run(u64 n, u64 r) {
     size_t sp = 0;
     u64 acc = k, ex = 0;
 #define POP() (sp ? st[--sp] : 1)
-#ifdef V2
-    for (u64 i = 0; i < n; i += 5) {
-      u64 m = n - i;
-      st[sp++] = i;
-      if (m > 1) st[sp++] = 3;
-      if (m > 2) { u64 a = POP(), b = POP(); st[sp++] = a * b + 1; }
-      if (m > 3) acc += POP();
-      if (m > 4) ex++;
-    }
-#else
     for (u64 i = 0; i < n; i++) {
       switch (i % 5) {
       case 0: st[sp++] = i; break;
@@ -527,7 +518,6 @@ static void run(u64 n, u64 r) {
       default: ex++;
       }
     }
-#endif
     total += acc + ex + sp;
   }
   printf("state %llu\n", (unsigned long long)total);
@@ -647,30 +637,12 @@ static void run(u64 n, u64 r) {
 
 /* ------------------------------------------------------------------ */
 #elif defined(P_knapsack)
+/* One row updated downwards, as in the Lean program: no two-row rewrite. */
 static void run(u64 n, u64 r) {
   u64 *best = xmalloc((n + 1) * sizeof *best);
-#ifdef V2
-  u64 *old = xmalloc((n + 1) * sizeof *old);
-#endif
   u64 total = 0;
   for (u64 k = 0; k < r; k++) {
     memset(best, 0, (n + 1) * sizeof *best);
-#ifdef V2
-    /* two rows: the inner loop vectorizes */
-    memset(old, 0, (n + 1) * sizeof *old);
-    for (u64 i = 0; i < 100; i++) {
-      u64 w = (i * 37 + k) % 97 + 1, v = (i * 53 + k * 7) % 101 + 1;
-      u64 *restrict dst = best;
-      const u64 *restrict src = old;
-      for (u64 c = 0; c < w && c <= n; c++) dst[c] = src[c];
-      for (u64 c = w; c <= n; c++) {
-        u64 take = src[c - w] + v;
-        dst[c] = take > src[c] ? take : src[c];
-      }
-      u64 *t = best; best = old; old = t;
-    }
-    total += old[n];
-#else
     for (u64 i = 0; i < 100; i++) {
       u64 w = (i * 37 + k) % 97 + 1, v = (i * 53 + k * 7) % 101 + 1;
       for (u64 c = n; c >= w; c--) {
@@ -679,30 +651,26 @@ static void run(u64 n, u64 r) {
       }
     }
     total += best[n];
-#endif
   }
   printf("knapsack %llu\n", (unsigned long long)total);
 }
 
 /* ------------------------------------------------------------------ */
 #elif defined(P_bit_count)
+/* The empty asm emits nothing; without it clang replaces the Lean program's loops by popcnt. */
+#define KEEP_LOOP(x) __asm__ volatile("" : "+r"(x))
 static void run(u64 n, u64 r) {
   u64 ones = 0, zeros = 0;
   for (u64 k = 0; k < r; k++) {
     u64 s = k + 9;
     for (u64 i = 0; i < n; i++) {
       s = next(s);
-#ifdef V2
       u64 c = 0, x = s;
-      while (x) { x &= x - 1; c++; }
+      while (x) { x &= x - 1; KEEP_LOOP(x); c++; }
       ones += c;
       u64 z = 64;
-      if (s) { z = 0; x = s; while (!(x & 1)) { x >>= 1; z++; } }
+      if (s) { z = 0; x = s; while (!(x & 1)) { x >>= 1; KEEP_LOOP(x); z++; } }
       zeros += z;
-#else
-      ones += (u64)__builtin_popcountll(s);
-      zeros += s ? (u64)__builtin_ctzll(s) : 64;
-#endif
     }
   }
   printf("bits %llu %llu\n", (unsigned long long)ones, (unsigned long long)zeros);

@@ -201,7 +201,7 @@ the runtime.
 
 ## Not trusted
 
-`benchmarks/ordinary/programs.c`, 1228 lines
+`benchmarks/ordinary/programs.c`, 1196 lines
 
 C counterparts of the programs in `benchmarks/ordinary/programs`, compiled only
 by `benchmarks/ordinary/bench.py` as standalone executables. They are measured

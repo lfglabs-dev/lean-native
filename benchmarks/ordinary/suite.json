@@ -9,7 +9,7 @@
   {
    "name": "bit_count",
    "n": 3000000,
-   "r": 17,
+   "r": 2,
    "held_out": false
   },
   {
@@ -63,7 +63,7 @@
   {
    "name": "knapsack",
    "n": 10000,
-   "r": 500,
+   "r": 100,
    "held_out": false
   },
   {
@@ -111,7 +111,7 @@
   {
    "name": "state_monad",
    "n": 1000000,
-   "r": 195,
+   "r": 45,
    "held_out": false
   },
   {
