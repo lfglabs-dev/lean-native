@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Change the linked programs of link.sh in the bytes that the join is about: each byte of a kernel, with 3 changes, and each
-byte of each branch to it, with all 255. `image check` must refuse, with one known exception: `call` for `jmp` and the reverse.
+byte of each branch to it, with all 255. `image check` must refuse them all, also `call` for `jmp` and the reverse.
 
 python3 -I test/tamper.py IMAGE DIR"""
 import os, re, struct, subprocess, sys, tempfile
@@ -36,12 +36,12 @@ with ThreadPoolExecutor(8) as pool:
             ops = sorted(data[offset(s)] for s in sites)
             assert ops == [0xe8, 0xe9], ops
             jobs = [(offset(addr) + i, x, 'the bytes are not the proved bytes') for i in range(size) for x in (1, 0x80, 0xff)]
-            jobs += [(offset(s) + i, x, None if i == 0 and x == 1 else 'a call does not reach the kernel')
+            jobs += [(offset(s) + i, x, 'a call does not reach the kernel' if i else 'the calling function was changed')
                      for s in sites for i in range(5) for x in range(1, 256)]
             programs = ((data[:o] + bytes([data[o] ^ x]) + data[o + 1:], name, kind) for o, x, _ in jobs)
             bad = [(o, x, out) for (o, x, why), (code, out) in zip(jobs, pool.map(check, programs))
-                   if (code != 0 if why is None else code != 1 or why not in out)]
+                   if code != 1 or why not in out]
             wrong += len(bad)
-            print(f'{kind} {name}: {len(jobs)} changed programs, {sum(j[2] is None for j in jobs)} call/jmp swaps accepted, '
+            print(f'{kind} {name}: {len(jobs)} changed programs, '
                   f'{len(bad)} wrong answers', *bad[:3], flush=True)
 sys.exit(wrong != 0)

@@ -69,6 +69,9 @@ def report : Image.Report := ⟨⟨.x86_64, true, [segment], [], []⟩, 4304, [4
 /-- The checker accepts, evaluated by the kernel of Lean. -/
 theorem accepted : Image.check program name codeBytes [object] = .ok report := by kernel_rfl
 
+/-- The checker finds a `call` and a `jmp` in the object. -/
+theorem object_branches : (Image.uses .x86_64 name object).map (·.map (ObjectCall object)) = .ok [true, false] := by kernel_rfl
+
 /-! ## The machine -/
 
 /-- The physical byte at an address: page 4 shows page 2 again. -/
@@ -144,7 +147,7 @@ theorem load_size {f : ByteArray} {v : Image.View} (h : Image.view f = .ok v) {s
     s.off + s.filesz ≤ f.size := by
   have h := Image.view_loads h s hs
   simp only [Image.goodLoad, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.1.1.1.2
+  exact h.1.1.1.1.2
 
 theorem segment_end : segment.off + segment.filesz = 356 := by
   have := code_size
