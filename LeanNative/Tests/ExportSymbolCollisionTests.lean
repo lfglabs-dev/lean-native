@@ -114,6 +114,10 @@ private def check : IO Unit := do
       refusedBuild "ImportedFold" "l_Nat_foldRev" (exportImported "l_Nat_foldRev") backend
       refusedBuild "ImportedRuntime" "lean_apply_1" (exportImported "lean_apply_1") backend
       refusedBuild "HiddenLibrary" "uv__accept" (exportImported "uv__accept") backend
+      -- Other inputs of the static link: each of these names once gave a program that crashed.
+      for sym in ["pthread_atfork", "logAPIs", "initialize_Lake", "ccadical_init", "mi_malloc"] do
+        refusedBuild s!"Linked_{sym}" sym (exportImported sym) backend
+      runs "NormalExport" (exportImported "my_export") backend "mine=[1003] range=[0, 1, 2]\n"
       -- Controls: an `@[extern]` only calls its symbol, so these agree with stock Lean.
       runs "ExternBody" externBody backend "h=500\n"
       runs "ExternRuntime" externRuntime backend "mine=6 gcd=6\n"
