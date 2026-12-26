@@ -94,6 +94,8 @@ structure Shape where
   consts : List Nat
   words : List (Term 64 .word)
   lanes : List (Term 64 .word)
+  /-- The lanes work on `2 v + 1`, with one shift behind the loop (`Late.lean`). -/
+  late : Bool := false
   deriving Repr, DecidableEq
 
 /-- 64-bit variables, with those of `Rounds.lean`: 3 the result so far, 4 a slot, 5 the result of the blocks, from 20 on the terms of the shape. -/
@@ -107,13 +109,13 @@ def foldK (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (ws : List (T
   body := block [ends 0, set 3 (c64 i), slotsLoop (c64 0) (foldSlot op g ws)]
   out := .word .i64 (v64 3)
 
-/-- Vectors of 8 words: 0 slots, from 1 on the results so far, from 16 on the constants and then the terms of the shape. -/
+/-- Vectors of 8 words: 0 slots, from 1 on the results so far, 9 lanes that have moved, from 16 on the constants and then the terms of the shape. -/
 def foldStep (op : Acc) (terms : Stmt) (r : VExp 8 .i64) (j : Nat) : Stmt :=
   .seq (.vload 8 .i64 0 (.inp 0) (spot j)) (.seq terms (.vset 8 .i64 (1 + j) (op.vexp (.var (1 + j)) r)))
 
 /-- Every lane of vector 1 joined with the lane `d` further on, around the end. -/
 def swirl (op : Acc) (d : Nat) : Stmt :=
-  .vset 8 .i64 1 (op.vexp (.var 1) (.shuffle ((List.range 8).map fun i => (i + d) % 8) (.var (n := 8) 1) (.var 1)))
+  .seq (.vset 8 .i64 9 (.shuffle ((List.range 8).map fun i => (i + d) % 8) (.var (n := 8) 1) (.var 1))) (.vset 8 .i64 1 (op.vexp (.var 1) (.var 9)))
 
 /-- The kernel for eight slots at a time. None: the body has no vector form. -/
 def foldFast (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Option K :=
@@ -316,9 +318,19 @@ theorem swirl_across (v : Vector (BitVec 64) 8) :
   simp only [swirled_get, Nat.reduceAdd, Nat.reduceMod, across]
 
 theorem swirl_exec {d : Nat} {c : Vector (BitVec 64) 8} (h : s.vars.get (.vec 8 .i64, 1) = c) :
-    (swirl op d).exec inp s = s.setVar (.vec 8 .i64, 1) (swirled op d c) := by
-  rw [← h]
-  exact congrArg (s.setVar (.vec 8 .i64, 1)) (op.vexp_eval _ _ s.vars)
+    let s' := (swirl op d).exec inp s
+    Same s s' ∧ s'.vars.get (.i64, 3) = s.vars.get (.i64, 3) ∧ s'.vars.get (.vec 8 .i64, 1) = swirled op d c := by
+  subst h
+  let c := s.vars.get (.vec 8 .i64, 1)
+  let m : Vector (BitVec 64) 8 := Vector.ofFn fun i => (c ++ c).toArray.getD (maskAt ((List.range 8).map fun i => (i + d) % 8) 8 i) 0
+  let s1 := s.setVar (.vec 8 .i64, 9) m
+  have x : (swirl op d).exec inp s = s1.setVar (.vec 8 .i64, 1) (Vector.zipWith op.den (s1.vars.get (.vec 8 .i64, 1)) (s1.vars.get (.vec 8 .i64, 9))) :=
+    congrArg (s1.setVar (.vec 8 .i64, 1)) (op.vexp_eval _ _ s1.vars)
+  rw [x]
+  refine ⟨(Same.vec s _).trans (Same.vec s1 _), (get_setVar_ne _ _ vec_word).trans (get_setVar_ne _ _ vec_word), (get_setVar _ _ _).trans ?_⟩
+  have g1 : s1.vars.get (.vec 8 .i64, 1) = c := get_setVar_ne _ _ (vec_ne (by decide))
+  have g9 : s1.vars.get (.vec 8 .i64, 9) = m := get_setVar _ _ _
+  rw [g1, g9]; rfl
 
 /-- The results 1, …, `n` go into result 0. -/
 theorem merge_exec {a : BitVec 64} (n : Nat) (s : St) :
@@ -367,26 +379,23 @@ theorem close_exec {a : BitVec 64} (h3 : s.vars.get (.i64, 3) = a) :
       ((swirl op 1).exec inp ((swirl op 2).exec inp ((swirl op 4).exec inp s))))
     Same s s' ∧ s'.vars.get (.i64, 3) = op.den a (part op s 0) := by
   let v : Vector (BitVec 64) 8 := s.vars.get (.vec 8 .i64, 1)
-  let s1 := s.setVar (.vec 8 .i64, 1) (swirled op 4 v)
-  have x1 : (swirl op 4).exec inp s = s1 := swirl_exec rfl
-  let s2 := s1.setVar (.vec 8 .i64, 1) (swirled op 2 (swirled op 4 v))
-  have x2 : (swirl op 2).exec inp s1 = s2 := swirl_exec (get_setVar _ _ _)
-  let s3 := s2.setVar (.vec 8 .i64, 1) (swirled op 1 (swirled op 2 (swirled op 4 v)))
-  have x3 : (swirl op 1).exec inp s2 = s3 := swirl_exec (get_setVar _ _ _)
+  obtain ⟨a1, w1, x1⟩ := swirl_exec (op := op) (inp := inp) (d := 4) (s := s) (c := v) rfl
+  generalize (swirl op 4).exec inp s = s1 at a1 w1 x1 ⊢
+  obtain ⟨a2, w2, x2⟩ := swirl_exec (op := op) (inp := inp) (d := 2) x1
+  generalize (swirl op 2).exec inp s1 = s2 at a2 w2 x2 ⊢
+  obtain ⟨a3, w3, x3⟩ := swirl_exec (op := op) (inp := inp) (d := 1) x2
+  generalize (swirl op 1).exec inp s2 = s3 at a3 w3 x3 ⊢
   let s4 := s3.setVar (.i64, 5) (across op v)
   have x4 : (Stmt.lane 8 .i64 5 (.var 1) 0).exec inp s3 = s4 := by
     refine congrArg (s3.setVar (.i64, 5)) ?_
-    have g : s3.vars.get (.vec 8 .i64, 1) = swirled op 1 (swirled op 2 (swirled op 4 v)) := get_setVar _ _ _
-    exact (congrArg (fun v : Vector (BitVec 64) 8 => v.toArray.getD 0 0) g).trans (swirl_across v)
+    exact (congrArg (fun v : Vector (BitVec 64) 8 => v.toArray.getD 0 0) x3).trans (swirl_across v)
   let s5 := s4.setVar (.i64, 3) (op.den a (across op v))
   have x5 : (set 3 (op.exp (v64 3) (v64 5))).exec inp s4 = s5 := by
     refine congrArg (s4.setVar (.i64, 3)) ((op.exp_eval _ _ _).trans ?_)
-    have g : s4.vars.get (.i64, 3) = a := (get_setVar_ne _ _ (by decide)).trans ((get_setVar_ne _ _ vec_word).trans
-      ((get_setVar_ne _ _ vec_word).trans ((get_setVar_ne _ _ vec_word).trans h3)))
+    have g : s4.vars.get (.i64, 3) = a := (get_setVar_ne _ _ (by decide)).trans (w3.trans (w2.trans (w1.trans h3)))
     exact congr (congrArg op.den g) (get_setVar _ _ _)
-  rw [x1, x2, x3, x4, x5]
-  exact ⟨(((Same.vec s _).trans (Same.vec _ _)).trans (Same.vec _ _)).trans ((Same.word s3 _ (by decide)).trans (Same.word _ _ (by decide))),
-    get_setVar _ _ _⟩
+  rw [x4, x5]
+  exact ⟨((a1.trans a2).trans a3).trans ((Same.word s3 _ (by decide)).trans (Same.word _ _ (by decide))), get_setVar _ _ _⟩
 
 theorem Blocks.still {cs : List Nat} {u : Nat} : Still (Blocks op g i cs b u) := fun _ _ _ h =>
   ⟨(get_setVar_ne _ _ (by decide)).trans h.v3, fun f p hp => (get_setVar_ne _ _ word_vec).trans (h.consts f p hp),
@@ -433,31 +442,5 @@ theorem fold_fast {name : String} {h : Shape} {k : K} (hk : foldFast name op t i
   obtain ⟨ok, vars, h3⟩ := blocks_exec (op := op) (i := i) (b := b) (inp := inp) he hl hr rfl hb a2 (get_setVar _ _ _) _ _ _ _ rfl rfl rfl rfl
   exact run_word rfl rfl (fold_slots (op := op) (i := i) (t := t) (inp := inp) (b := b) h.words rfl hb (lo := v64 10) (k := 8 * (b.size / 64))
     (by omega) ok ((vars 11 (by omega) (by omega)).trans a2.v11) ((vars 10 (by omega) (by omega)).trans a2.v10) h3)
-
-/-! ## The plan and its rule -/
-
-/-- The plan for the fold with `op`, the body `g` and the start `i`, over elements of `n` bits, with the choices of `h`. The
-caller passes the address of the array object; the slots begin 24 bytes behind it. -/
-def foldPlan (name : String) (n : Nat) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Plan where
-  name := name
-  guard := []
-  base := foldK name op (foldTerm n g) i h.words
-  needs := if shortBody n g then [.sse2, .cmov] else [.sse2, .cmov, .avx512f, .avx512dq]
-  fast := (foldFast name op (foldTerm n g) i h).map fun k => (k, [.sse2, .cmov, .avx512f, .avx512dq])
-  moves := [(0, 24)]
-
-def foldRule (name : String) (n : Nat) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Rule where
-  toPlan := foldPlan name n op g i h
-  post xs r := ∃ b, xs = [.bytes b] ∧ r = .word .i64 (met op (foldTerm n g).den i b (b.size / 8))
-  meets ht _ := by
-    obtain ⟨b, rfl, hb⟩ := typed_bytes ht
-    exact ⟨(fold_base _ hb).1, ⟨b, rfl, (fold_base _ hb).2⟩, nofun⟩
-  same k fs hk := by
-    obtain ⟨k', hk', e⟩ := Option.map_eq_some_iff.mp hk
-    cases e
-    have := fun {b} => fold_fast (b := b) hk'
-    refine ⟨(this (b := .empty) (by decide)).1, (this (b := .empty) (by decide)).2.1, fun ht _ => ?_⟩
-    obtain ⟨b, rfl, hb⟩ := typed_bytes ht
-    exact ⟨(this hb).2.2.1, ⟨b, rfl, (this hb).2.2.2⟩, nofun⟩
 
 end Entry

@@ -67,19 +67,28 @@ theorem met_list (op : Acc) (g : BitVec 64 → BitVec 64) (i : Nat) (hn : n ≤ 
   rw [List.foldl_map, List.foldl_map] at this
   exact this.symm
 
+theorem tagged_odd (hn : n ≤ 32) (x : α) :
+    BitVec.ofNat 64 (tagged x) = BitVec.ofNat 64 (tagged x) >>> 1 + BitVec.ofNat 64 (tagged x) >>> 1 + 1 := by
+  have := (Word.bits x).isLt
+  have := Nat.pow_le_pow_right (n := 2) (by omega) hn
+  rw [tagged_half hn]
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_add, BitVec.toNat_add, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
+  show _ = (_ + 1) % _
+  unfold tagged
+  omega
+
+theorem odds_boxed (hn : n ≤ 32) (xs : Array α) : Odds (boxed xs) := fun j hj => by
+  rw [size_boxed, Nat.mul_div_cancel_left _ (by decide)] at hj
+  rw [slotAt_boxed xs hn hj]
+  exact tagged_odd hn _
+
 /-- On the slot of an element, the body as the kernel has it is the body on the element. -/
 theorem foldTerm_den (hn : n ≤ 32) (g : Term 64 .word) (x : α) :
     (foldTerm n g).den (BitVec.ofNat 64 (tagged x)) = g.den ((Word.bits x).setWidth 64) := by
   have := (Word.bits x).isLt
   have := Nat.pow_le_pow_right (n := 2) (by omega) hn
-  have odd : BitVec.ofNat 64 (tagged x) = BitVec.ofNat 64 (tagged x) >>> 1 + BitVec.ofNat 64 (tagged x) >>> 1 + 1 := by
-    rw [tagged_half hn]
-    apply BitVec.eq_of_toNat_eq
-    rw [BitVec.toNat_add, BitVec.toNat_add, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
-    show _ = (_ + 1) % _
-    unfold tagged
-    omega
-  rw [foldTerm_slot n g odd, tagged_half hn, Term.thin_den (by rw [BitVec.toNat_setWidth]; exact Nat.le_trans (Nat.mod_le ..) (by omega)), Term.simp_den]
+  rw [foldTerm_slot n g (tagged_odd hn x), tagged_half hn, Term.thin_den (by rw [BitVec.toNat_setWidth]; exact Nat.le_trans (Nat.mod_le ..) (by omega)), Term.simp_den]
 
 theorem start_low (hm : m ≤ 64) (i : Nat) : (BitVec.ofNat 64 i).setWidth m = BitVec.ofNat m i := by
   apply BitVec.eq_of_toNat_eq
@@ -103,7 +112,7 @@ variable {h : UserConfig} {fp : Footprint} {v : View} {call : Bool} {back : U64}
 
 /-- Whether the entry runs: the features that the plan needs are in the feature word. There is no other condition. -/
 def folding (n : Nat) (g : Term 64 .word) (a : Vec.Registers) : Bool :=
-  covers (a.int.gpr.get .rdx) (foldPlan "" n .add g 0 ⟨0, [], [], []⟩).needs
+  covers (a.int.gpr.get .rdx) (foldPlan "" n .add g 0 ⟨0, [], [], [], false⟩).needs
 
 /-- What the caller must do: RDI is the address of the array object, RSI the size of its slots in bytes, RDX the feature word. There is
 no buffer. `call` and `back` as in `ArrayCall`. -/
@@ -169,7 +178,7 @@ structure Folded (runs : Bool) (r : β) (v : View) (call : Bool) (site : Nat) (b
   upper : ∀ r : VReg, r.toNat < 16 → (b.vec.get r).extractLsb' 128 384 = (a.vec.get r).extractLsb' 128 384 ∨
     (b.vec.get r).extractLsb' 128 384 = 0
 
-theorem folded_of {r : β} (hr : (met op (foldTerm n g).den i (boxed xs) xs.size).setWidth m = Word.bits r) {site : Nat}
+theorem folded_of {r : β} (hn : n ≤ 32) (hw : m ≤ op.width w.late) (hr : (met op (foldTerm n g).den i (boxed xs) xs.size).setWidth m = Word.bits r) {site : Nat}
     (d : Done (foldPlan name n op g i w) ((foldRule name n op g i w).post [.bytes (boxed xs)]) [.bytes (boxed xs)] v call site back
       ((foldPlan name n op g i w).moved a) mem b mem') :
     Folded (folding n g a) r v call site back a mem b mem' := by
@@ -178,32 +187,40 @@ theorem folded_of {r : β} (hr : (met op (foldTerm n g).den i (boxed xs) xs.size
   refine ⟨d.rip, by rw [d.rsp, rsp_moved], by rw [d.status, e], fun r => ?_, fun r => d.notRun (e.trans r),
     fun c hp => d.memory c (fun _ q ⟨i, hi, _⟩ => absurd hi (Nat.not_lt_zero i)) (es ▸ hp),
     fun r hr => (d.saved r hr).trans (movedGpr_other (not_abi (List.mem_cons_of_mem _ hr)) _ _), d.df, d.upper⟩
-  obtain ⟨_, ⟨b', e', rfl⟩, this⟩ := d.run (e.trans r)
+  obtain ⟨_, ⟨b', e', i', rfl, near⟩, this⟩ := d.run (e.trans r)
   cases e'
   rw [size_boxed, Nat.mul_div_cancel_left _ (by decide)] at this
   have this : b.int.gpr.get .rax = _ := this
-  rw [this, ← hr]
+  rw [this, ← hr, ← met_near (foldTerm n g).den hw (near (odds_boxed hn xs))]
   exact congrArg _ (BitVec.setWidth_eq _)
 
 /-- **From the final file to a function `prog` of a program**, for every fold of a word: every execution from a call site returns to the caller,
 and has `prog xs` in the low bits of RAX, or status 0. `hr` says what the word of the kernel is; `fold_correct` and `join_correct` prove it. -/
 theorem word_correct {prog : Array α → β} (hr : ∀ xs, (met op (foldTerm n g).den i (boxed xs) xs.size).setWidth m = Word.bits (prog xs))
-    (hn : n ≤ 32) {f f' : Found} {file symbol code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
+    (hn : n ≤ 32) (hw : m ≤ op.width w.late) {f f' : Found} {file symbol code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
     (hc : check (foldPlan name n op g i w) f f' (bits code) = true) (hk : Image.check file symbol code callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P k : Nat} {l : Image.Memory} (hl : Image.Loaded P file rep.view k l)
     {site : Nat} (hs : site ∈ rep.sites) (ha : Agree (Used (k + rep.addr) code.size (k + site)) l fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (k + site)) (s : FoldCall h fp v (isCall l (k + site)) back xs a mem) :
     Vec.Reaches h fp v (Folded (folding n g a) (prog xs) v (isCall l (k + site)) (k + site) back a mem) a mem :=
-  (call_correct (r := foldRule name n op g i w) hc hk hv hl hs ha rip (s.ready hn)).trans fun _ _ d => .done (folded_of (hr xs) d)
+  (call_correct (r := foldRule name n op g i w) hc hk hv hl hs ha rip (s.ready hn)).trans fun _ _ d => .done (folded_of hn hw (hr xs) d)
+
+theorem fit_width (hm : m ≤ 64) : m ≤ Acc.add.width (w.fit m).late := by
+  unfold Acc.width Shape.fit
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact h.2.2
+  · exact hm
 
 /-- **The same for a loop that adds.** -/
 theorem fold_correct {g : Term m .word} {prog : Array α → β} (e : prog = total g i) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m)
     {f f' : Found} {file symbol code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (hc : check (foldPlan name n .add (g.widen 64 false) i w) f f' (bits code) = true) (hk : Image.check file symbol code callers = .ok rep)
+    (hc : check (foldPlan name n .add (g.widen 64 false) i (w.fit m)) f f' (bits code) = true) (hk : Image.check file symbol code callers = .ok rep)
     (hv : rep.view.machine = .x86_64) {P k : Nat} {l : Image.Memory} (hl : Image.Loaded P file rep.view k l)
     {site : Nat} (hs : site ∈ rep.sites) (ha : Agree (Used (k + rep.addr) code.size (k + site)) l fp v mem)
     (rip : a.int.rip = Bits.ofNat 64 (k + site)) (s : FoldCall h fp v (isCall l (k + site)) back xs a mem) :
     Vec.Reaches h fp v (Folded (folding n (g.widen 64 false) a) (prog xs) v (isCall l (k + site)) (k + site) back a mem) a mem :=
-  word_correct (fun xs => e ▸ met_total hn nm hm h0 g i xs) hn hc hk hv hl hs ha rip s
+  word_correct (fun xs => e ▸ met_total hn nm hm h0 g i xs) hn (fit_width hm) hc hk hv hl hs ha rip s
 
 end Entry

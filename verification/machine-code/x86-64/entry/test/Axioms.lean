@@ -25,6 +25,7 @@ open Entry
 #print axioms sends_correct
 #print axioms fold_correct
 #print axioms foldRule
+#print axioms late_fast
 #print axioms join_correct
 #print axioms joined_wide
 #print axioms Term.inSlot_den
