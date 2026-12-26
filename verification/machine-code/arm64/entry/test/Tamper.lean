@@ -1,4 +1,5 @@
 import Entry.Sum
+import Entry.Boxed
 
 /-! Every byte of the entries, with each of the 255 other values: how many does `check` accept?
 `lake env lean --run test/Tamper.lean`. The theorem `check_unique` says it for every change of any number of bytes. -/
@@ -18,5 +19,5 @@ def sweep (p : Plan) : IO Nat := do
 
 def main : IO UInt32 := do
   let mut n := 0
-  for p in [sumPlan, filterPlan] do n := n + (← sweep p)
+  for p in [sumPlan, filterPlan, boxed3Plan] do n := n + (← sweep p)
   return if n = 0 then 0 else 1
