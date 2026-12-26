@@ -1,5 +1,6 @@
 #!/bin/sh
-# Makes Entry/Example.lean again: test/example.sh [DIR [OUT [other | boxed]]]. With `boxed`, OUT is Entry/BoxedExample.lean. Needs clang and ld.lld (those of the Lean toolchain will do).
+# Makes Entry/Example.lean again: test/example.sh [DIR [OUT [other | boxed | objects]]]. With `boxed`, OUT is Entry/BoxedExample.lean;
+# with `objects`, Entry/ObjectExample.lean. Needs clang and ld.lld (those of the Lean toolchain will do).
 set -eu
 cd "$(dirname "$0")/.."
 tmp=${1:-$(mktemp -d)}
