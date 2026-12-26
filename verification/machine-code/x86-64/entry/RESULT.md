@@ -39,7 +39,7 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 ## Tests (AMD Ryzen 9 9950X, AVX-512; no other processor)
 | | |
 |---|---|
-| `test/Axioms.lean`, 19 theorems | propext, Classical.choice, Quot.sound |
+| `test/Axioms.lean`, 24 theorems | propext, Classical.choice, Quot.sound |
 | `leanchecker`, all modules | exit 0; at most 35 s and 5.2 GiB for a module |
 | `audit-spec` of turbo-lean eed12784, conditions of CI | 155 specs, 155 tight, 0 vacuous, 0 trivial; this version has no flag `--tight` |
 | `test/run.sh`: entries against plain Lean `Array.filter` and `K.denote`, sizes 0, 1, 15, 16, 17, 1003, 1000003, random; 450 random guards | 2172 cases, 940 run, 1232 not run, 0 failures; 4 of 4 planted faults reported |
@@ -57,7 +57,12 @@ A CPU without AVX-512 was not at hand: that version ran on this machine, chosen 
 function `f : Array UInt32 → Array UInt32` is equal to `multiplesOf3` by a theorem that the replacement gate of the root package accepts (`Entry/Gate.lean` looks for it, `Entry/Accept.lean` calls the gate). `program_correct` joins this
 equation to `multiplesOf3_correct`. The build stops if `check` refuses the linked file. Any other function keeps its ordinary code.
 The wrapper is the LNIR0 declaration `arrayWrapper` of the root package; `arrayWrapper_ok` says that it returns `f xs`, if the calls it makes do what `Contracts` says.
-Not proved: `Contracts` for the runtime and for the machine code in the program, and that the program keeps the feature word and hands it on.
+`wrapper_on_machine` (`Entry/Joined.lean`) joins the two: the part of `Contracts` about the machine code follows from `multiplesOf3_correct`, if
+each live object of the heap lies in memory as `Holds` says (objects apart, in user memory, no byte mapped twice, an array as the size, the
+capacity and the slots) and calling the entry is running its bytes in the CPU model (`machineCall`). The object's header may be anything that depends on its 8 bytes only.
+`Entry/JoinedWitness.lean`: such a state exists (3, 5, 6, 7, 9 gives 3, 6, 9), and so does a program for which every hypothesis is proved.
+Not proved: what `Contracts` says of the runtime's functions, that the compiled wrapper makes the call as `machineCall` says with
+the heap in memory as `Holds` says, and that the program keeps the feature word and hands it on.
 Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`.
 `refuse.sh` runs without and with `--lto=thin --enable-dataflow`; `tamper.py`, `behaviour.py` and `cases.py` take such flags from FLAGS.
 
