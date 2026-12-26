@@ -23,6 +23,7 @@ import LeanNative.Proofs.Passes.DagLandProofs
 import LeanNative.Proofs.Passes.FirewallProofs
 import LeanNative.Proofs.Passes.AiPccProofs
 import LeanNative.Proofs.Passes.AiPccJoinProofs
+import LeanNative.Proofs.Passes.Tnum64Proofs
 import LeanNative.Proofs.VeIRValidatorProofs
 import LeanNative.Proofs.SimdCandidates
 import LeanNative.Proofs.SimdLoweringProofs

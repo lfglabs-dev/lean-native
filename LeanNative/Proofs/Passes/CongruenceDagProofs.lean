@@ -1,4 +1,5 @@
 import LeanNative.Transform.CongruenceDag
+import LeanNative.Proofs.Passes.Tnum64Proofs
 
 /-!
 # Soundness of `CertifiedGate` and the Two-Polarity DAG Checker
@@ -180,22 +181,87 @@ theorem clampWidth_toNat_le (w : IntWidth) (b : BitVec 64) :
     (clampWidth w b).toNat ≤ b.toNat := by
   simp only [clampWidth, BitVec.toNat_and]; exact Nat.and_le_left
 
+/-- `dagTnum` soundly over-approximates every defined DAG node value at arbitrary depth `fuel`. -/
+theorem dagTnum_mem : ∀ (fuel n : Nat) {w : IntWidth} {b : BitVec 64},
+    evalDag env dag n = .bits w b → (dagTnum dag fuel n).mem b
+  | 0, n, _, b, hv => by
+    have hwf := evalDag_wf (env := env) (dag := dag) n
+    rw [hv] at hwf
+    exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+  | fuel + 1, n, _, b, hv => by
+    have hwf := evalDag_wf (env := env) (dag := dag) n
+    rw [hv] at hwf
+    simp only [dagTnum]
+    rcases hn : nodeAt dag n with _ | ⟨op, l, r⟩
+    · exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+    · have hev := evalDag_node (env := env) hn
+      dsimp only at hev ⊢
+      cases op with
+      | const c =>
+        dsimp only
+        rw [hev] at hv; simp only [evalOp, VeIRWord.bits.injEq] at hv
+        rw [← hv.2]; exact Tnum64Proofs.ofConst_mem _
+      | band =>
+        dsimp only
+        rw [hev] at hv; simp only [evalOp] at hv
+        cases hl : evalDag env dag l <;> cases hr : evalDag env dag r <;> rw [hl, hr] at hv <;> simp [evalBin] at hv
+        rw [← hv.2]
+        exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.and_mem (dagTnum_mem fuel l hl) (dagTnum_mem fuel r hr))
+      | bor =>
+        dsimp only
+        rw [hev] at hv; simp only [evalOp] at hv
+        cases hl : evalDag env dag l <;> cases hr : evalDag env dag r <;> rw [hl, hr] at hv <;> simp [evalBin] at hv
+        rw [← hv.2]
+        exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.or_mem (dagTnum_mem fuel l hl) (dagTnum_mem fuel r hr))
+      | bxor =>
+        dsimp only
+        rw [hev] at hv; simp only [evalOp] at hv
+        cases hl : evalDag env dag l <;> cases hr : evalDag env dag r <;> rw [hl, hr] at hv <;> simp [evalBin] at hv
+        rw [← hv.2]
+        exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.xor_mem (dagTnum_mem fuel l hl) (dagTnum_mem fuel r hr))
+      | lshr =>
+        dsimp only
+        rcases hk : (dagTnum dag fuel r).isConst? with _ | k
+        · exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+        · dsimp only
+          rw [hev] at hv; simp only [evalOp] at hv
+          cases hl : evalDag env dag l <;> cases hr : evalDag env dag r <;> rw [hl, hr] at hv <;> simp only [evalLshr] at hv
+          · simp at hv
+          · simp at hv
+          · simp at hv
+          · split at hv
+            · simp only [VeIRWord.bits.injEq] at hv
+              have hlwf := evalDag_wf (env := env) (dag := dag) l; rw [hl] at hlwf
+              have hrwf := evalDag_wf (env := env) (dag := dag) r; rw [hr] at hrwf
+              have hbk := Tnum64Proofs.isConst_sound (dagTnum_mem fuel r hr) hk
+              rw [← hv.2, hlwf.2, hrwf.2, hbk, BitVec.ushiftRight_eq']
+              exact Tnum64Proofs.clamp_mem _ (Tnum64Proofs.lshrConst_mem _ (dagTnum_mem fuel l hl))
+            · simp at hv
+      | shl =>
+        dsimp only
+        rcases hk : (dagTnum dag fuel r).isConst? with _ | k
+        · exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+        · dsimp only
+          rw [hev] at hv; simp only [evalOp] at hv
+          cases hl : evalDag env dag l <;> cases hr : evalDag env dag r <;> rw [hl, hr] at hv <;> simp only [evalShl] at hv
+          · simp at hv
+          · simp at hv
+          · simp at hv
+          · split at hv
+            · simp only [VeIRWord.bits.injEq] at hv
+              have hrwf := evalDag_wf (env := env) (dag := dag) r; rw [hr] at hrwf
+              have hbk := Tnum64Proofs.isConst_sound (dagTnum_mem fuel r hr) hk
+              rw [← hv.2, hrwf.2, hbk, BitVec.shiftLeft_eq']
+              exact Tnum64Proofs.shlConst_mem _ _ (dagTnum_mem fuel l hl)
+            · simp at hv
+      | _ => dsimp only; exact Tnum64Proofs.topMask_mem_of_clamped hwf.2
+
 /-- `bitsUpper` is an inclusive upper bound on the node's defined value in every environment. -/
 theorem bitsUpper_sound {n u : Nat} (h : bitsUpper dag n = some u) {w : IntWidth} {b : BitVec 64}
     (hv : evalDag env dag n = .bits w b) : b.toNat ≤ u := by
-  unfold bitsUpper at h; split at h
-  · rename_i c _ _ hn; cases h
-    rw [evalDag_node hn] at hv; cases hv; exact Nat.le_refl _
-  · rename_i y k hn; split at h
-    · rename_i c hk; cases h
-      rw [evalDag_node hn, evalDag_const hk] at hv; simp only [evalOp] at hv
-      revert hv; cases evalDag env dag y with
-      | poison => simp [evalBin]
-      | bits _ yb =>
-        simp only [evalBin, VeIRWord.bits.injEq, and_imp]; rintro - rfl
-        refine Nat.le_trans (clampWidth_toNat_le _ _) ?_
-        rw [BitVec.toNat_and]; exact Nat.and_le_right
-    · cases h
+  unfold bitsUpper at h; dsimp only at h; split at h
+  · simp only [Option.some.injEq] at h; rw [← h]
+    exact Tnum64Proofs.toNat_le_maxVal (dagTnum_mem (n + 1) n hv)
   · cases h
 
 /-- **Discharge soundness.** A structurally discharged guard holds in every environment. -/

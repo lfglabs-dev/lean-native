@@ -1,3 +1,4 @@
+import LeanNative.Analysis.AiPcc
 import LeanNative.Backend.VeIRValidator
 import LeanNative.Transform.CertifiedGate
 
@@ -150,15 +151,34 @@ def CtxFact.Holds (env : Nat → VeIRWord) (dag : Dag) : CtxFact → Prop
   | .shiftLt n => ∀ w b, evalDag env dag n = .bits w b → b.toNat < (widthBound64 dag.width).toNat
   | .bitsLt n u => ∀ w b, evalDag env dag n = .bits w b → b.toNat < u
 
-/-- Structural inclusive upper bound on node `n`'s defined value: a constant, or `y & const`. -/
+/-- Structural KnownBits (`Tnum64`) inference over DAG nodes up to topological depth `fuel`,
+    reusing `LeanNative.Analysis.Tnum64` across arbitrary `IntWidth`s. -/
+def dagTnum (dag : Dag) : Nat → Nat → LeanNative.Analysis.Tnum64
+  | 0, _ => .topMask (maskWidth dag.width)
+  | fuel + 1, n =>
+    let wm := maskWidth dag.width
+    match nodeAt dag n with
+    | some ⟨.const c, _, _⟩ => .ofConst (clampWidth dag.width c)
+    | some ⟨.band, l, r⟩ => ((dagTnum dag fuel l).and (dagTnum dag fuel r)).clamp wm
+    | some ⟨.bor, l, r⟩ => ((dagTnum dag fuel l).or (dagTnum dag fuel r)).clamp wm
+    | some ⟨.bxor, l, r⟩ => ((dagTnum dag fuel l).xor (dagTnum dag fuel r)).clamp wm
+    | some ⟨.lshr, l, r⟩ =>
+      match (dagTnum dag fuel r).isConst? with
+      | some k => ((dagTnum dag fuel l).lshrConst k.toNat).clamp wm
+      | none => .topMask wm
+    | some ⟨.shl, l, r⟩ =>
+      match (dagTnum dag fuel r).isConst? with
+      | some k => (dagTnum dag fuel l).shlConst wm k.toNat
+      | none => .topMask wm
+    | _ => .topMask wm
+
+/-- Structural inclusive upper bound on node `n`'s defined value from shared `Tnum64.maxVal`
+    (`none` when out-of-range or when `Tnum64` leaves the full width range unconstrained). -/
 def bitsUpper (dag : Dag) (n : Nat) : Option Nat :=
-  match nodeAt dag n with
-  | some ⟨.const c, _, _⟩ => some (clampWidth dag.width c).toNat
-  | some ⟨.band, _, k⟩ =>
-    match opAt dag k with
-    | some (.const c) => some (clampWidth dag.width c).toNat
-    | _ => none
-  | _ => none
+  let t := dagTnum dag (n + 1) n
+  if (nodeAt dag n).isSome && (t.mask == 0#64 || decide (t.maxVal < (maskWidth dag.width).toNat)) then
+    some t.maxVal
+  else none
 
 /-- Discharge a guard fact from the DAG structure alone; `true` means it holds in every
 environment. Undischargeable facts must stay caller assumptions. -/

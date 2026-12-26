@@ -86,12 +86,11 @@ theorem tnumOr_sound {a b : Tnum} {v w : Nat} (ha : a.mem v) (hb : b.mem w) :
   unfold Tnum.mem
   intro i hi hm
   simp only [tnumOr, wor, Nat.testBit_mod_two_pow, decide_eq_true hi, Bool.true_and,
-    Nat.testBit_or] at hm ⊢
+    Nat.testBit_and, Nat.testBit_or, wnot_testBit _ hi] at hm ⊢
   have ha' : a.mask.testBit i = false → v.testBit i = a.value.testBit i := ha i hi
   have hb' : b.mask.testBit i = false → w.testBit i = b.value.testBit i := hb i hi
-  cases hx : (a.mask.testBit i || b.mask.testBit i) <;>
-    cases hy : (a.value.testBit i || a.mask.testBit i) <;>
-    cases hz : (b.value.testBit i || b.mask.testBit i) <;> simp_all
+  cases hma : a.mask.testBit i <;> cases hmb : b.mask.testBit i <;>
+    cases hva : a.value.testBit i <;> cases hvb : b.value.testBit i <;> simp_all
 
 theorem tnumXor_sound {a b : Tnum} {v w : Nat} (ha : a.mem v) (hb : b.mem w) :
     (tnumXor a b).mem (wxor v w) := by

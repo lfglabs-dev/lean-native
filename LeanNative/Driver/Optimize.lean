@@ -425,20 +425,6 @@ cancellation, constant shifts as the multiplication / division by `2^k` they str
 and `x % 2^k → x &&& (2^k - 1)`; `simp` discharges their side conditions on literals with the `Nat`
 simprocs. -/
 def certHelperLemmas : List String := [
-  "private theorem lnir_add_lit_assoc (x : BitVec 64) (a b : Nat) :",
-  "    x + BitVec.ofNat 64 a + BitVec.ofNat 64 b = x + (BitVec.ofNat 64 a + BitVec.ofNat 64 b) :=",
-  "  BitVec.add_assoc _ _ _",
-  "",
-  -- Call expansion can fold (x + a) + b before the outer subtraction is visited.
-  -- Normalize even when a + b wraps to zero and the inner addition disappears.
-  "private theorem lnir_sub_lit (x : BitVec 64) (a : Nat) :",
-  "    x - BitVec.ofNat 64 a = x + -(BitVec.ofNat 64 a) :=",
-  "  BitVec.sub_eq_add_neg _ _",
-  "",
-  "private theorem lnir_and_lit_assoc (x : BitVec 64) (a b : Nat) :",
-  "    x &&& BitVec.ofNat 64 a &&& BitVec.ofNat 64 b = x &&& (BitVec.ofNat 64 a &&& BitVec.ofNat 64 b) :=",
-  "  BitVec.and_assoc _ _ _",
-  "",
   "private theorem lnir_and_ones (x : BitVec 64) : x &&& 18446744073709551615#64 = x :=",
   "  BitVec.and_allOnes",
   "",
@@ -495,7 +481,7 @@ def certBitVecSimpLemmas : String :=
   "BitVec.xor_self, BitVec.xor_zero, BitVec.zero_xor, BitVec.xor_assoc, BitVec.xor_comm, " ++
   "BitVec.not_not, BitVec.neg_neg, " ++
   "BitVec.shiftLeft_eq', BitVec.ushiftRight_eq', BitVec.shiftLeft_zero, BitVec.ushiftRight_zero, " ++
-  "lnir_shiftLeft_lit, lnir_ushiftRight_lit, lnir_add_lit_assoc, lnir_sub_lit, lnir_and_lit_assoc, " ++
+  "lnir_shiftLeft_lit, lnir_ushiftRight_lit, BitVec.add_assoc, BitVec.sub_eq_add_neg, BitVec.and_assoc, " ++
   "lnir_and_ones, lnir_ones_and, lnir_or_ones, lnir_ones_or, " ++
   "lnir_xor_left_comm, lnir_xor_cancel_left, lnir_umod_pow2, " ++
   "BitVec.reduceAdd, BitVec.reduceSub, BitVec.reduceMul, BitVec.reduceDiv, BitVec.reduceMod, " ++

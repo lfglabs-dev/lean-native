@@ -40,3 +40,4 @@ import LeanNative.Tests.ExportSymbolCollisionTests
 import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.StockCodegenWorkerTests
 import LeanNative.Tests.RoadmapAxiomTests
+import LeanNative.Tests.Tnum64ConsolidationTests

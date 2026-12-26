@@ -1,6 +1,7 @@
 import LeanNative.Transform.WordPeephole
 import LeanNative.Proofs.Passes.WordClamp
 import LeanNative.Proofs.Passes.ValNorm
+import LeanNative.Proofs.Passes.Tnum64Proofs
 
 /-!
 # WordPeephole rule soundness, part 1
@@ -35,6 +36,7 @@ def FactHolds (env : VarEnv) (x : VarId) : WordFact → Prop
       env.lookup? x = some (.word s (s.clamp (va + c)))
   | .andMask s a m => ∃ va, env.lookup? a = some (.word s va) ∧
       env.lookup? x = some (.word s (s.clamp (va &&& m)))
+  | .tnum s t => ∃ va, env.lookup? x = some (.word s va) ∧ t.mem va
 
 /-- Every fact of the pass environment holds in the runtime environment. -/
 def FactsSound (wenv : WordEnv) (env : VarEnv) : Prop := ∀ p ∈ wenv, FactHolds env p.1 p.2
@@ -56,33 +58,51 @@ theorem lookupFact_sound {wenv : WordEnv} {env : VarEnv} {x : VarId} {f : WordFa
   have := hF p hm
   rwa [hk] at this
 
+/-- `lookupTnum` soundly over-approximates `s.clamp y` for every `s`-word `y` in `env`. -/
+theorem lookupTnum_sound {wenv : WordEnv} {env : VarEnv} {x : VarId} {s : ScalarTy}
+    {y : BitVec 64} (hF : FactsSound wenv env) (hx : env.lookup? x = some (.word s y)) :
+    (lookupTnum wenv x s).mem (s.clamp y) := by
+  unfold lookupTnum
+  rcases hf : lookupFact? wenv x with _ | f
+  · exact Tnum64Proofs.topMask_mem s.mask64 y
+  · have hfs := lookupFact_sound hF hf
+    cases f with
+    | constWord s' bv =>
+      dsimp only; split
+      · rename_i hs; cases sty_beq hs
+        simp only [FactHolds] at hfs; rw [hx] at hfs; cases hfs
+        exact Tnum64Proofs.ofConst_mem _
+      · exact Tnum64Proofs.topMask_mem s.mask64 y
+    | andMask s' src m =>
+      dsimp only; split
+      · rename_i hs; cases sty_beq hs
+        obtain ⟨va, _, hx'⟩ := hfs; rw [hx] at hx'; cases hx'
+        have h1 : s.clamp (s.clamp (va &&& m)) = ((va &&& s.mask64) &&& s.clamp m) &&& s.mask64 := by
+          rw [clamp_idem, clamp_and]; simp [ScalarTy.clamp, BitVec.and_assoc]
+        rw [h1]
+        exact Tnum64Proofs.clamp_mem _
+          (Tnum64Proofs.and_mem (Tnum64Proofs.topMask_mem _ va) (Tnum64Proofs.ofConst_mem _))
+      · exact Tnum64Proofs.topMask_mem s.mask64 y
+    | tnum s' t =>
+      dsimp only; split
+      · rename_i hs; cases sty_beq hs
+        obtain ⟨va, hx', hmem⟩ := hfs; rw [hx] at hx'; cases hx'
+        exact Tnum64Proofs.clamp_mem s.mask64 hmem
+      · exact Tnum64Proofs.topMask_mem s.mask64 y
+    | _ => exact Tnum64Proofs.topMask_mem s.mask64 y
+
+theorem lookupTnum_sound_norm {wenv : WordEnv} {env : VarEnv} {x : VarId} {s : ScalarTy}
+    {y : BitVec 64} (hF : FactsSound wenv env) (hN : EnvNorm env)
+    (hx : env.lookup? x = some (.word s y)) :
+    (lookupTnum wenv x s).mem y := by
+  have h := lookupTnum_sound hF hx
+  rwa [lookup_norm hN hx] at h
+
 /-- A constant read by `lookupConst?` is the clamped runtime word. -/
 theorem lookupConst_sound {wenv : WordEnv} {env : VarEnv} {x : VarId} {s : ScalarTy}
     {c y : BitVec 64} (hF : FactsSound wenv env) (hx : env.lookup? x = some (.word s y))
-    (h : lookupConst? wenv x s = some c) : c = s.clamp y := by
-  unfold lookupConst? at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨p, hp, h⟩ := h
-  obtain ⟨hk, hm⟩ := find_key hp
-  have hf := hF p hm
-  rw [hk] at hf
-  revert h hf
-  rcases p with ⟨_, f⟩
-  cases f with
-  | constWord s' bv =>
-    intro h hf
-    simp only at h
-    split at h
-    · rename_i hs
-      cases h
-      simp only [FactHolds] at hf
-      rw [hx] at hf
-      cases hf
-      rfl
-    · cases h
-  | xorPair => intro h; cases h
-  | bitNot => intro h; cases h
-  | arithNeg | addConst | andMask => intro h; cases h
+    (h : lookupConst? wenv x s = some c) : c = s.clamp y :=
+  (Tnum64Proofs.isConst_sound (lookupTnum_sound hF hx) h).symm
 
 theorem lookupAnyConst_sound {wenv : WordEnv} {env : VarEnv} {x : VarId} {s : ScalarTy}
     {c : BitVec 64} (hF : FactsSound wenv env) (h : lookupAnyConst? wenv x = some (s, c)) :
@@ -101,9 +121,12 @@ theorem lookupAnyConst_sound {wenv : WordEnv} {env : VarEnv} {x : VarId} {s : Sc
     simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨bv, hf, rfl⟩
-  | xorPair => intro h; cases h
-  | bitNot => intro h; cases h
-  | arithNeg | addConst | andMask => intro h; cases h
+  | tnum s' t =>
+    intro h ⟨bv, hbv, hmem⟩
+    simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
+    obtain ⟨c', hc', rfl, rfl⟩ := h
+    exact ⟨bv, hbv, (Tnum64Proofs.isConst_sound (Tnum64Proofs.clamp_mem _ hmem) hc').symm⟩
+  | _ => intro h; cases h
 
 /-! ## What a rewritten step must compute -/
 
