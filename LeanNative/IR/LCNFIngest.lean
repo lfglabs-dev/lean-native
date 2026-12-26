@@ -9,6 +9,7 @@ import Lean.Compiler.ClosedTermCache
 import Lean.Compiler.LCNF.SimpleGroundExpr
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
+import LeanNative.IR.SignedPrim
 import LeanNative.IR.ToolchainOrigin
 
 /-!
@@ -230,7 +231,7 @@ def matchScalarPrimOp? (fn : Lean.Name) : Option (PrimOp × LNIRType) :=
   else if fn == ``UInt64.toUInt16 then some (.trunc .i64 .i16, .scalar .i16)
   else if fn == ``UInt64.toUInt8 then some (.trunc .i64 .i8, .scalar .i8)
   else if fn == ``UInt32.toUInt8 then some (.trunc .i32 .i8, .scalar .i8)
-  else none
+  else matchSignedPrimOp? fn
 
 /-- Map `Init` runtime functions (`p5_lane4_coverage_and_lto.json` graduated shims) to their exact
     `RuntimeAbi`-validated `lean_native_rt_*` C shim symbols and `LNIRType` return slots. -/

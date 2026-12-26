@@ -2248,6 +2248,15 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_agree_val
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_agree_cmp
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_none_of_match_none
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signedTables
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_lookup
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_not_ult
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_not_lshr
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_not_zext
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_add_wraps
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_div_edges
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_shift_count
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_lt_signed
   , ``LeanNative.Proofs.Ingest.reset_reuse_lcnf
   , ``LeanNative.Proofs.Ingest.bindParams_varRel
   , ``LeanNative.Proofs.Ingest.ingest_sound_SL

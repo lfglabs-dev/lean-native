@@ -1,4 +1,4 @@
-import LeanNative.Semantics.HeapAndPrim
+import LeanNative.Semantics.LCNFSigned
 
 /-!
 # Scalar primitives of the impure LCNF semantics (`LeanNative.Semantics.LCNFPrim`)
@@ -153,7 +153,8 @@ def lcnfScalarFap (f : Lean.Name) (args : List Val) : Option Val :=
   else if f == ``UInt64.toUInt16 then lcUn rdU64 wrU16 UInt64.toUInt16 args
   else if f == ``UInt64.toUInt8 then lcUn rdU64 wrU8 UInt64.toUInt8 args
   else if f == ``UInt32.toUInt8 then lcUn rdU32 wrU8 UInt32.toUInt8 args
-  else none
+  -- Int8 .. Int64, ISize
+  else lcnfSignedFap f args
 
 /-! ## Positive witness and refuted mutant -/
 

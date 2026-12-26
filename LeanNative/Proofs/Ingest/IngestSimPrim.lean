@@ -155,7 +155,8 @@ theorem lcnfScalarFap_words {f : Lean.Name} {args : List Val} {v : Val}
   word_step ``UInt64.toUInt16
   word_step ``UInt64.toUInt8
   word_step ``UInt32.toUInt8
-  cases hv
+  obtain ⟨p, hp⟩ := signed_fap hv
+  exact (signed_entry hp).2.2.typed.words _ _ hv
 
 /-! ## Existence of defined arguments (converse of `lcnfScalarFap_none_of_match_none`) -/
 
@@ -237,7 +238,8 @@ theorem lcnfScalarFap_some_of_match {f : Lean.Name} {p : PrimOp × LNIRType}
   wit_step ``UInt64.toUInt16 => [.word .i64 0#64]
   wit_step ``UInt64.toUInt8 => [.word .i64 0#64]
   wit_step ``UInt32.toUInt8 => [.word .i32 0#64]
-  cases hm
+  obtain ⟨h1, -, he⟩ := signed_entry hm
+  rw [h1]; exact he.typed.defined
 
 /-- A name the LCNF semantics treats as a call (`fapLocal`/`fapExt` assume `lcnfScalarFap fn = none` on every
     argument list) is not a scalar primitive for ingest. -/

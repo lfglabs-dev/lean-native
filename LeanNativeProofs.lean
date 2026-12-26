@@ -67,6 +67,8 @@ import LeanNative.Proofs.Ingest.IngestSimPrim
 import LeanNative.Proofs.Ingest.IngestSimPrimStep
 import LeanNative.Proofs.Ingest.IngestSimPrimWorld
 import LeanNative.Proofs.Ingest.PrimAgree
+import LeanNative.Proofs.Ingest.PrimShape
+import LeanNative.Proofs.Ingest.SignedAgree
 import LeanNative.Proofs.Ingest.IngestRelLCNF
 import LeanNative.Proofs.Ingest.IngestRelParams
 import LeanNative.Proofs.Ingest.IngestUnfoldSim
