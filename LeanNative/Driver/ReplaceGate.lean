@@ -702,18 +702,20 @@ def checkStatement (base : Kernel.Environment) (u : User) (fn thm : Name) : G K 
   unless k.wf do refuse "WF" "K.wf k is false"
   return k
 
-/-- The other form, `fn = e`: the caller gets `e` and decides about it. Every constant that `e` depends on is in the base or in one
-of the modules `homes`. The caller chooses `homes` and writes digests that it knows for them into the table. -/
-def checkEquation (homes : List Name) (base : Kernel.Environment) (u : User) (fn thm : Name) : G Expr := do
+/-- The other form, `fn = s`, for a definition `s` of one of the modules `homes`. The caller gets `s` and decides about it. Every
+constant that `s` depends on is in the base or in `homes`. The caller chooses `homes` and writes digests that it knows for them into
+the table. -/
+def checkEquation (homes : List Name) (base : Kernel.Environment) (u : User) (fn thm : Name) : G Name := do
   let some (.thmInfo t) := u.consts[thm]? <|> base.find? thm | refuse "SHAPE" s!"{thm} is no theorem"
-  let some e := (match t.type with
-    | .app (.app (.app (.const ``Eq [_]) _) (.const f [])) e => if f == fn then some e else none
-    | _ => none) | refuse "SHAPE" s!"{thm} is not of the form {fn} = e"
-  for c in e.getUsedConstants do
-    let used := (closure (fun n => u.consts[n]? <|> base.find? n) c).1.toArray.map (·.1)
-    if let some n := least (used.filter fun n => !(base.find? n).isSome && !(u.home[n]?.any homes.contains)) then
-      refuse "SHAPE" s!"the right side depends on {n}, which no module of the caller defines"
-  return e
+  let some s := (match t.type with
+    | .app (.app (.app (.const ``Eq [_]) _) (.const f [])) (.const s []) => if f == fn then some s else none
+    | _ => none) | refuse "SHAPE" s!"{thm} is not of the form {fn} = s, with a constant s"
+  let atHome (n : Name) := u.home[n]?.any homes.contains
+  unless u.consts[s]? matches some (.defnInfo _) && atHome s do refuse "SHAPE" s!"{s} is no definition of the caller's modules"
+  let used := (closure (fun n => u.consts[n]? <|> base.find? n) s).1.toArray.map (·.1)
+  if let some n := least (used.filter fun n => (base.find? n).isNone && !atHome n) then
+    refuse "SHAPE" s!"{s} depends on {n}, which no module of the caller defines"
+  return s
 
 /-! ## Step 6: attributes -/
 
@@ -836,12 +838,12 @@ unsafe def acceptUnsafe (a : Args) (dir : System.FilePath) : IO (Except String A
 @[implemented_by acceptUnsafe]
 opaque accept (a : Args) (dir : System.FilePath) : IO (Except String Accepted)
 
-unsafe def acceptEquationUnsafe (homes : List Name) (a : Args) (dir : System.FilePath) : IO (Except String (AcceptedOf Expr)) :=
+unsafe def acceptEquationUnsafe (homes : List Name) (a : Args) (dir : System.FilePath) : IO (Except String (AcceptedOf Name)) :=
   answer (check (checkEquation homes) a dir)
 
-/-- The same for a theorem `fn = e`; see `checkEquation`. -/
+/-- The same for a theorem `fn = s`; see `checkEquation`. -/
 @[implemented_by acceptEquationUnsafe]
-opaque acceptEquation (homes : List Name) (a : Args) (dir : System.FilePath) : IO (Except String (AcceptedOf Expr))
+opaque acceptEquation (homes : List Name) (a : Args) (dir : System.FilePath) : IO (Except String (AcceptedOf Name))
 
 /-! ## The program around the function
 
