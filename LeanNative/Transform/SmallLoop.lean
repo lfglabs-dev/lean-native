@@ -106,17 +106,36 @@ def rebox (w : Nat) (b : Code) : List (Bool × Param) → Code
   | (false, _) :: r => rebox w b r
   | (true, p) :: r => .call p.id .obj "lean_native_rt_box" [w + p.id] (rebox w b r)
 
-def runDecl (d : Decl) : Decl :=
-  let mask := d.params.map (small d)
-  if d.recursive && mask.contains true && hasTail d.name d.body then
-    let w := d.maxVar + 1
-    let s := d.body.maxJp + 1
-    let l : Loop := { fn := d.name, j := s + 1, n := w + w, mask }
-    let ps := mask.zip d.params
-    let start := enter l.j (.jmp s []) l.n (mask.zip (d.params.map (·.id))) []
-    { d with body := .jp s [] d.body (.jp l.j (words w ps) (rebox w (tails l d.body) ps) start) }
-  else d
+def marked (d : Decl) : List (Bool × Param) := d.params.map fun p => (small d p, p)
 
-def runModule (m : Module) : Module := { m with decls := m.decls.map runDecl }
+/-- All variables of the declaration are below this. -/
+def bound (d : Decl) : Nat := d.maxVar + 1
+
+/-- The join point holding the unchanged body. -/
+def orig (d : Decl) : JoinPointId := d.body.maxJp + 1
+
+def loopOf (d : Decl) : Loop :=
+  { fn := d.name, j := orig d + 1, n := bound d + bound d, mask := (marked d).map (·.1) }
+
+def fires (d : Decl) : Bool :=
+  d.recursive && (marked d).any (·.1) && hasTail d.name d.body && decide (d.params.map (·.id)).Nodup
+
+def head (d : Decl) : Code := rebox (bound d) (tails (loopOf d) d.body) (marked d)
+
+def looped (d : Decl) : Code :=
+  .jp (orig d) [] d.body <| .jp (loopOf d).j (words (bound d) (marked d)) (head d) <|
+    enter (loopOf d).j (.jmp (orig d) []) (loopOf d).n ((marked d).map fun q => (q.1, q.2.id)) []
+
+def runDecl (d : Decl) : Decl := if fires d then { d with body := looped d } else d
+
+/-- The module must not define the runtime calls that the loop uses. -/
+def clear (m : Module) : Prop :=
+  ∀ f ∈ ["lean_native_rt_is_scalar", "lean_native_rt_unbox", "lean_native_rt_box"],
+    m.decls.find? (·.name == f) = none
+
+instance (m : Module) : Decidable (clear m) := inferInstanceAs (Decidable (∀ _ ∈ _, _))
+
+def runModule (m : Module) : Module :=
+  if clear m then { m with decls := m.decls.map runDecl } else m
 
 end LeanNative.Transform.SmallLoop
