@@ -946,9 +946,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 3,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 3
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -959,7 +959,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "453e07efa966149a3b768029a55b63a29a010a0c313c892227936bcdb38e2135",
+  "continuity_tree_sha256": "a2e4d49f366edac5894909a7afa2152c05cc0a07ddd12d242da326e66a1ffe45",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1927,7 +1927,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "ea955634e211ccf4402b11134b983b3cedd47e511a2ccfabe63632aeb6325e9f",
+  "evidence_tree_sha256": "0ccc1d390aea2a73507a1fcf2145d10ceacd8750a9378e00c8b4a0ee0b46b212",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2070,6 +2070,11 @@
         "path": "verification/continuity/"
       },
       {
+        "curated": false,
+        "kind": "discovered_package",
+        "path": "verification/first-kernel/"
+      },
+      {
         "curated": true,
         "kind": "recursive_corpus_research",
         "path": "verification/h31-recursive-corpus/"
@@ -2126,7 +2131,7 @@
       }
     ]
   },
-  "git_revision": "9b7b5c4c7ce29cce76212c068a03f2e27fa99bbc",
+  "git_revision": "8ef16d4ed348f36e7f1ab6f8c2bcd3001c14ec25",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3103,9 +3108,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 3,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 3
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -3125,8 +3130,12 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1128,
+        "lines": 1130,
         "path": "LeanNative/Driver/BuildExe.lean"
+      },
+      {
+        "lines": 813,
+        "path": "LeanNative/Driver/ReplaceGate.lean"
       }
     ],
     "trusted_sections": [
@@ -3137,7 +3146,8 @@
     "trusted_subsections": [
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
-      "Nullary constant reads and project FFI calls"
+      "Nullary constant reads and project FFI calls",
+      "Replacement gate"
     ]
   }
 }
