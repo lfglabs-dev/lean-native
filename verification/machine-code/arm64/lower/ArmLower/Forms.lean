@@ -32,6 +32,13 @@ def Forms.addr (n : Nat) : AddrMode → AddrMode
   | .RegOffset b i e s => .RegOffset (reg b) (reg i) e s
   | a => a
 
+/-- The register that is loaded or stored: erased (`e`) under the two address forms of `emit`, kept (`t`) under any other.
+Where the address changes the base register, it matters whether the two are the same. -/
+def Forms.data {α : Type} : AddrMode → α → α → α
+  | .Offset _ _, _, e => e
+  | .RegOffset _ _ _ _, _, e => e
+  | _, t, _ => t
+
 /-- On 64 bits, shifts right by a constant are one form and shifts left another. Every other bit field is its own. -/
 def Forms.shift (w : RegWidth) (op : BitfieldOp) (r s : Nat) : Nat × Nat :=
   if w = .W64 ∧ op ≠ .BFM ∧ r < 64 ∧ s = 63 then (1, 63)
@@ -58,8 +65,8 @@ def form : Arm64.Instr → Arm64.Instr
   | .dataProc2 w op d n m => .dataProc2 w op (reg d) (reg n) (reg m)
   | .dataProc3 w op d n m a => .dataProc3 w op (reg d) (reg n) (reg m) (reg a)
   | .condSelect w op d n m c => .condSelect w op (reg d) (reg n) (reg m) c
-  | .ldr w sz sg t a => .ldr w sz sg (reg t) (addr (bytes sz) a)
-  | .str sz t a => .str sz (reg t) (addr (bytes sz) a)
+  | .ldr w sz sg t a => .ldr w sz sg (data a t (reg t)) (addr (bytes sz) a)
+  | .str sz t a => .str sz (data a t (reg t)) (addr (bytes sz) a)
   | .b _ => .b 0
   | .bCond c _ => .bCond c 0
   | .ret n => .ret (reg n)
@@ -76,11 +83,12 @@ def form : Arm64.Instr → Arm64.Instr
     else .simdInsDup q u i j n d
   | .simdExt q m i n d => if q = true then .simdExt q 0 0 0 0 else .simdExt q m i n d
   | .simdImmShift q u h b op n d =>
-    if q = true ∧ u = true ∧ op = 0 then .simdImmShift q u (amount h b).1 (amount h b).2 op 0 0
+    -- with `h = 0` these words are `MVNI` and the like, and `n` is a part of the constant
+    if q = true ∧ u = true ∧ op = 0 ∧ h ≠ 0 then .simdImmShift q u (amount h b).1 (amount h b).2 op 0 0
     else .simdImmShift q u h b op n d
   | .simdPermute q sz _ op _ _ => .simdPermute q sz 0 op 0 0
-  | .ldrSimd .Q128 _ a => .ldrSimd .Q128 0 (addr 16 a)
-  | .strSimd .Q128 _ a => .strSimd .Q128 0 (addr 16 a)
+  | .ldrSimd .Q128 t a => .ldrSimd .Q128 (data a t 0) (addr 16 a)
+  | .strSimd .Q128 t a => .strSimd .Q128 (data a t 0) (addr 16 a)
   | .sve (.ptrue sz st p _) => .sve (.ptrue sz st p 0)
   | .sve (.intCmpImm sz op _ _ i _) => .sve (.intCmpImm sz op 0 0 i 0)
   | .sve (.compact w _ _ _) => .sve (.compact w 0 0 0)

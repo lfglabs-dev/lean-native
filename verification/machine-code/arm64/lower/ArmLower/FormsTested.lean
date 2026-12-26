@@ -22,10 +22,20 @@ def Forms.tested : List String :=
 def Forms.apart : List (Arm64.Instr × Arm64.Instr) := [
   -- x31 is no general register
   (.addSubImm .W64 .ADD (.gpr 31) (.gpr 1) 0 false, .addSubImm .W64 .ADD (.gpr 0) (.gpr 1) 0 false),
-  -- LDUR and STUR
+  -- offsets that the scaled field does not hold: no word has them
   (.ldr .W64 .X64 false (.gpr 0) (.Offset (.gpr 1) 1), .ldr .W64 .X64 false (.gpr 0) (.Offset (.gpr 1) 8)),
   (.str .W32 (.gpr 0) (.Offset (.gpr 1) (-4)), .str .W32 (.gpr 0) (.Offset (.gpr 1) 4)),
   (.ldrSimd .Q128 0 (.Offset (.gpr 1) 8), .ldrSimd .Q128 0 (.Offset (.gpr 1) 16)),
+  -- LDUR and STUR
+  (.ldr .W64 .X64 false (.gpr 0) (.UnscaledOffset (.gpr 1) 1), .ldr .W64 .X64 false (.gpr 0) (.Offset (.gpr 1) 8)),
+  (.str .W32 (.gpr 0) (.UnscaledOffset (.gpr 1) (-4)), .str .W32 (.gpr 0) (.Offset (.gpr 1) 4)),
+  (.ldrSimd .Q128 0 (.UnscaledOffset (.gpr 1) 8), .ldrSimd .Q128 0 (.Offset (.gpr 1) 16)),
+  -- an address that changes its base register, which is also loaded or stored
+  (.ldr .W64 .X64 false (.gpr 1) (.PreIndex (.gpr 1) 8), .ldr .W64 .X64 false (.gpr 2) (.PreIndex (.gpr 1) 8)),
+  (.ldr .W64 .X64 false (.gpr 1) (.PostIndex (.gpr 1) 8), .ldr .W64 .X64 false (.gpr 2) (.PostIndex (.gpr 1) 8)),
+  (.str .X64 (.gpr 1) (.PreIndex (.gpr 1) 8), .str .X64 (.gpr 2) (.PreIndex (.gpr 1) 8)),
+  -- MVNI with two constants
+  (.simdImmShift true true 0 0 0 0 0, .simdImmShift true true 0 0 0 1 0),
   -- SBFIZ, and bit fields on 32 bits
   (.bitfield .W64 .SBFM (.gpr 0) (.gpr 1) 60 59, .bitfield .W64 .UBFM (.gpr 0) (.gpr 1) 60 59),
   (.bitfield .W32 .UBFM (.gpr 0) (.gpr 1) 28 27, .bitfield .W32 .UBFM (.gpr 0) (.gpr 1) 27 26),

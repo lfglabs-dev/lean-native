@@ -8,8 +8,8 @@ Rule: an instruction may be used only after the CPU model and real hardware gave
 - `ArmLower/FormsProof.lean`, `emit_forms`: for all code that `fit` accepts, every emitted instruction has a form
   in the list.
 - `ArmLower/FormsTested.lean` compares the words of the list with `test/forms-spark.tsv`, the table that ran on hardware.
-  `lake build` of this package fails if they differ, or if one of 14 instructions that `emit` does not give, such as
-  `LDUR` or a shift by the whole lane, gets a form of the list or that of its neighbour. The compiler evaluates this comparison; it is not a theorem, and no
+  `lake build` of this package fails if they differ, or if one of 21 instructions that `emit` does not give, such as
+  `LDUR`, a load that changes its base register or a shift by the whole lane, gets a form of the list or that of its neighbour. The compiler evaluates this comparison; it is not a theorem, and no
   CI workflow builds this package yet.
 - `test/Snippets.lean` makes 2528 snippets, up to 12 for a form, more where all constants are tested. They are single instructions
   that `emit` gives with random registers (equal ones too), after a comparison if they read the flags; branches run in whole
@@ -54,11 +54,13 @@ Run by the native-benchmarks team on a DGX Spark (Linux 6.14.0-1015-nvidia) on 2
 
 The planted faults were found on both. The table was the same on both cores: `test/forms-spark.tsv`. No other ARM64 processor was tested.
 
-`Forms.lean` changed after that run: `form` merged instructions that `emit` does not give with ones that it gives, for example loads
-with an unscaled offset, shifts by the whole lane and moves that read the zero register. The list did not change, and the changed file
+`Forms.lean` changed after that run: `form` merged instructions that `emit` does not give with ones that it gives, for example shifts
+by the whole lane, moves that read the zero register, loads that change the register they are loaded into, and `MVNI`. `LDUR` and
+`STUR` always had forms of their own. The list did not change, and the changed file
 makes the same snippets, byte for byte (seed 1 with factor 5, as on the Spark, and seed 2); they agree under qemu too.
 
-An earlier run, at `c8f75ec9` with 126471 cases on each core, had no difference either, but lacked 94 pairs of edge values for seven forms.
+An earlier run, at `c8f75ec9` with 126471 cases on each core, had no difference either, but the snippets made for seven forms
+lacked 94 pairs of edge values; whether other snippets of the run had them was not counted.
 
 ## Not covered
 - Branch distances: up to about 500 instructions, not the ends of the encodable range.

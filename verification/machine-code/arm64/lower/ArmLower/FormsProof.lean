@@ -310,6 +310,13 @@ theorem form_address (n : Nat) {b : Nat} (hb : b < 16) {o : Off Nat} (ho : okF o
       simp (disch := omega) only [Forms.addr, reg_x, h, and_self, ite_true, true_or]
     · simp (disch := omega) only [Forms.addr, reg_x, or_true]
 
+/-- The register that is loaded or stored is erased. -/
+theorem data_address {α : Type} (n b : Nat) (o : Off Nat) (t e : α) : Forms.data (address n b o).2 t e = e := by
+  cases o with | idx => rfl | opd o =>
+  cases o with
+  | reg i => rfl
+  | imm v => rw [address]; split <;> rfl
+
 theorem load_mem {w : IntWidth} (h : okW w = true) {o : Opd Nat} (ho : o ∈ Forms.opds) :
     .set 0 (.load w 0 o) ∈ Forms.instrs := by
   refine set_mem ?_
@@ -327,20 +334,20 @@ theorem listed_load {d b : Nat} (hd : d < 16) (hb : b < 16) {o : Off Nat} (ho : 
   refine listed_append (listed_address _ _ _) ?_
   rcases form_address w.byteSize hb ho with e | e
   · refine listed_ins (load_mem h (rep_mem (.imm 0))) ?_
-    simp (disch := omega) only [List.map, form, reg_x, bytes_memSize h, e]
+    simp (disch := omega) only [List.map, form, reg_x, bytes_memSize h, data_address, e]
     cases w <;> first | decide | exact absurd h (by decide)
   · refine listed_ins (load_mem h (rep_mem (.reg 0))) ?_
-    simp (disch := omega) only [List.map, form, reg_x, bytes_memSize h, e]
+    simp (disch := omega) only [List.map, form, reg_x, bytes_memSize h, data_address, e]
     cases w <;> first | decide | exact absurd h (by decide)
 
 theorem listed_store {b : Nat} (hb : b < 16) {o : Off Nat} (ho : okF o = true) {a : Opd Nat} (ha : okO a = true) {w : IntWidth} (h : okW w = true) : Listed (ins (.store w b o a)) := by
   refine listed_append (listed_opR (by omega) _) (listed_append (listed_address _ _ _) ?_)
   rcases form_address w.byteSize hb ho with e | e
   · refine listed_ins (store_mem h (rep_mem (.imm 0)) (rep_mem a)) ?_
-    simp (disch := omega) only [List.map, form, bytes_memSize h, e, reg_opR ha]
+    simp (disch := omega) only [List.map, form, bytes_memSize h, data_address, e, reg_opR ha]
     rcases rep_cases a with h' | h' | h' <;> rw [h'] <;> cases w <;> first | decide | exact absurd h (by decide)
   · refine listed_ins (store_mem h (rep_mem (.reg 0)) (rep_mem a)) ?_
-    simp (disch := omega) only [List.map, form, bytes_memSize h, e, reg_opR ha]
+    simp (disch := omega) only [List.map, form, bytes_memSize h, data_address, e, reg_opR ha]
     rcases rep_cases a with h' | h' | h' <;> rw [h'] <;> cases w <;> first | decide | exact absurd h (by decide)
 
 /-! ## Vectors -/
@@ -358,14 +365,16 @@ theorem fld_v (n : Nat) (h : n < 16) : Forms.fld (BitVec.ofNat 5 n) = 0 := by
 
 theorem form_ushr {k n : Nat} (h : okK k = true) (h0 : 0 < n) (hn : n < k) (d a : Nat) :
     form (ushr k d a n) = form (ushr k 0 0 1) := by
+  have z32 : ∀ n : Fin 32, (BitVec.ofNat 7 (2 * 32 - n)).extractLsb' 3 4 ≠ 0 := by decide
   have h32 : ∀ n : Fin 32, 0 < n.val → Forms.amount ((BitVec.ofNat 7 (2 * 32 - n)).extractLsb' 3 4)
       ((BitVec.ofNat 7 (2 * 32 - n)).extractLsb' 0 3) = (4, 0) := by decide
+  have z64 : ∀ n : Fin 64, 0 < n.val → (BitVec.ofNat 7 (2 * 64 - n)).extractLsb' 3 4 ≠ 0 := by decide
   have h64 : ∀ n : Fin 64, 0 < n.val → Forms.amount ((BitVec.ofNat 7 (2 * 64 - n)).extractLsb' 3 4)
       ((BitVec.ofNat 7 (2 * 64 - n)).extractLsb' 0 3) = (8, 0) := by decide
   rcases okK_iff.1 h with rfl | rfl
-  · simp only [form, ushr, h32 ⟨n, hn⟩ h0, and_self, ite_true]
+  · simp only [form, ushr, h32 ⟨n, hn⟩ h0, ne_eq, z32 ⟨n, hn⟩, not_false_eq_true, and_self, ite_true]
     rfl
-  · simp only [form, ushr, h64 ⟨n, hn⟩ h0, and_self, ite_true]
+  · simp only [form, ushr, h64 ⟨n, hn⟩ h0, ne_eq, z64 ⟨n, hn⟩ h0, not_false_eq_true, and_self, ite_true]
     rfl
 
 theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset d r) := by
@@ -427,9 +436,9 @@ theorem listed_vset (d : Nat) {r : VRhs Nat} (h : okVR r = true) : Listed (vset 
       simp only [Forms.vrhs, List.mem_append, List.mem_map]; exact .inl (.inr ⟨o, ho, rfl⟩))
     rcases form_address 16 h.1 h.2 with e | e
     · refine listed_ins (hm _ (rep_mem (.imm 0))) ?_
-      simp (disch := omega) only [List.map, form, e]; decide
+      simp (disch := omega) only [List.map, form, data_address, e]; decide
     · refine listed_ins (hm _ (rep_mem (.reg 0))) ?_
-      simp (disch := omega) only [List.map, form, e]; decide
+      simp (disch := omega) only [List.map, form, data_address, e]; decide
 
 /-! ## All operations -/
 
@@ -448,9 +457,9 @@ theorem listed_op {i : Mach.Instr Nat} (h : okI i = true) : Listed (ins i) := by
       simp only [Forms.instrs, List.mem_append, List.mem_map]; exact .inr ⟨o, ho, rfl⟩
     rcases form_address 16 h.1.1 h.1.2 with e | e
     · refine listed_ins (hm _ (rep_mem (.imm 0))) ?_
-      simp (disch := omega) only [List.map, form, e]; decide
+      simp (disch := omega) only [List.map, form, data_address, e]; decide
     · refine listed_ins (hm _ (rep_mem (.reg 0))) ?_
-      simp (disch := omega) only [List.map, form, e]; decide
+      simp (disch := omega) only [List.map, form, data_address, e]; decide
   | set d r =>
     simp only [okI, Bool.and_eq_true] at h
     have hd : d < 16 := by simpa using h.1
