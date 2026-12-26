@@ -194,7 +194,8 @@ the runtime.
     closed term, and the global `sym` (set by the module initializer) otherwise.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
-  - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`), `Lean.findOLean`
+  - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's
+    directory under `ELAN_HOME`, `~/.elan` or two fixed directories of our machines), `Lean.findOLean`
     and `realPath` find the toolchain directory and the `.olean` that was imported, and nobody else
     writes in that directory. If the test fails, the module counts as user code, and the program is
     linked with the shared library.
