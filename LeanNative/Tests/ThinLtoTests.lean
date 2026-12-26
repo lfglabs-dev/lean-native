@@ -86,7 +86,7 @@ private def decl (mode : BackendMode) : LNIR0.Decl :=
 
 /-- The error of the build, or `""`. -/
 private def build (dir : System.FilePath) (lto stock leak : String) (mode : BackendMode := .hybrid)
-    (text? : Option String := none) : IO String := do
+    (text? : Option String := none) (runtime? : Option RuntimeArtifact := none) : IO String := do
   let mod : LNIR0.Module := { moduleName := "Main", decls := [decl mode] }
   let summary : BackendDeclSummary := { name := (decl mode).name, proved := true, compiledNative := true }
   let recp ← IO.ofExcept (planBackendDispatch mode "Main" [summary] lto)
@@ -94,7 +94,7 @@ private def build (dir : System.FilePath) (lto stock leak : String) (mode : Back
     | throw <| IO.userError "ThinLTO: not lowered"
   try
     let _ ← buildExecutableFromClassified mod recp stock (dir / "exe").toString
-      (ltoMode := lto) (preEmittedLLVM? := some (text?.getD (ll ++ leak)))
+      (ltoMode := lto) (preEmittedLLVM? := some (text?.getD (ll ++ leak))) (runtime? := runtime?)
     return ""
   catch e => return toString e
 
@@ -165,7 +165,7 @@ run_cmd do
       let badLnir := "\ndefine void @broken(\n"
       let text := dir / "exe.lnir.ll"
       for (what, stock, leak, part, textKept) in [("stock.o", badStock, "", "error: stock", true),
-          ("lnir.o", stockC, badLnir, "<stdin>:", false), ("both", badStock, badLnir, "error: stock", true)] do
+          ("lnir.o", stockC, badLnir, "exe.lnir.ll:", false), ("both", badStock, badLnir, "error: stock", true)] do
         IO.FS.writeFile text "earlier"
         let got ← build dir lto stock leak
         require s!"{lto}, {what} fails: {got}" ((got.splitOn part).length > 1)
@@ -183,5 +183,27 @@ run_cmd do
           ("both", stockC ++ duplicate, s!"stock.o still defines overridden symbol {sampleScalarDecl.name}")] do
         let got ← build dir lto stock "" (text? := nothing)
         require s!"{lto}, symbols of {what}: {got}" ((got.splitOn part).length == 2)
+
+-- With a prebuilt `lean_native_rt.o`, `lnir.o` holds only the program. So a module that defines nothing leaves no symbol in it;
+-- what is wrong with `stock.o` still comes first. The program's symbol table names the LLVM text by the file beside the program.
+run_cmd do
+  unless linux do return
+  let sysroot ← resolveLeanSysroot
+  let clang ← resolveClangBin sysroot
+  IO.FS.withTempDir fun dir => do
+    let obj := dir / "rt.o"
+    let _ ← runCheckedCmd clang #["-c", "-O3", "-DNDEBUG", "-I", (sysroot / "include").toString,
+      "-isystem", (sysroot / "include" / "clang").toString, (← resolveRuntimeCPath).toString, "-o", obj.toString]
+    let runtime? := some (RuntimeArtifact.prebuiltObject obj)
+    let clean ← build dir "off" stockC "" (runtime? := runtime?)
+    require s!"prebuilt object: {clean}" (clean == "")
+    let names ← runCheckedCmd "nm" #["-a", (dir / "exe").toString]
+    require s!"prebuilt object, name of the text: {names}"
+      ((names.splitOn " a exe.lnir.ll\n").length == 2 && (names.splitOn "stdin>").length == 1)
+    let nothing := some "declare void @nothing()\n"
+    for (what, stock, part) in [("lnir.o", stockC, "nm verification failed: no defined symbol in"),
+        ("both", stockC ++ duplicate, s!"stock.o still defines overridden symbol {sampleScalarDecl.name}")] do
+      let got ← build dir "off" stock "" (text? := nothing) (runtime? := runtime?)
+      require s!"prebuilt object, symbols of {what}: {got}" ((got.splitOn part).length == 2)
 
 end LeanNative.Tests.ThinLto
