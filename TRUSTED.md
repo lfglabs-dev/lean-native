@@ -19,8 +19,14 @@ Each entry names its files with their exact line counts, which `lean-native lint
 ## Trusted by every Lean program and native build
 
 The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (`lean.h`,
-`libleanshared`, or the same code in the static libraries that the toolchain's `leanc` links),
+`libleanshared` with `libLake_shared`, or the static link of the toolchain's `leanc`),
 `clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the host CPU hardware.
+On the static link `leanc` chooses what is linked: the toolchain's start-up objects, `libleancpp`,
+`libLean`, `libStd`, `libInit`, `libleanrt` (with mimalloc), `libLake`, `libLeanExport`, `libcadical`,
+`libc++`, `libc++abi`, `libunwind`, `libgmp`, `libuv`, `libssl`, `libcrypto`, the clang builtins, and
+the glibc stubs with `libc_nonshared.a` and `libpthread_nonshared.a`. The link runs without the
+caller's environment, except `TMPDIR`, `LEAN_STACK_SIZE_KB` and `MIMALLOC_ARENA_RESERVE`; the compile
+steps inherit it, as does a link with a `clang` from outside the toolchain or on macOS.
 
 ## Native C runtime shim
 
@@ -59,7 +65,7 @@ The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (
     heap `m_rc` branches), and `ctor_get_uint64`/`ctor_set_uint64` bodies are proved in
     `RuntimeShimLLVMProofs`. `ParsedObjRuntime` models the 8-byte `HeapMemS` header (unconstrained
     `m_cs_sz`), fresh allocation and single-threaded RC fast path. Heap stays L2: C forwarders
-    delegate to `libleanshared`; linked allocation and recursive `lean_del_object` remain trusted.
+    delegate to the linked Lean runtime; linked allocation and recursive `lean_del_object` remain trusted.
 - **Not tested:** Concurrent multi-threaded `m_rc < 0` (`MT`) atomic reference-count transitions
   inside `OmniEval`, which models single-threaded positive reference counts (`rc ≥ 1`).
 
@@ -169,7 +175,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1146 lines
+`LeanNative/Driver/BuildExe.lean`, 1156 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
