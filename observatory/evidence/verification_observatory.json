@@ -964,7 +964,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "b63cd2f91b48e2d293a999c76e7252e808d0bf2faf3c39c41451458652d99bb1",
+  "continuity_tree_sha256": "27dc4d5bc71f581c81170dd641211f175ef4d388fc4be5d44c60c8f50497e3ee",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1932,7 +1932,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "fcd54f69298db157e7536af7f54e08b791dba4fea72eebb5d8f33f4da2b02491",
+  "evidence_tree_sha256": "34624b2bbd56dd4e1d92ba5815585c238b15e994d6d94c81257d9216fb514dce",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2080,6 +2080,11 @@
         "path": "verification/first-kernel/"
       },
       {
+        "curated": false,
+        "kind": "discovered_package",
+        "path": "verification/gate-equation/"
+      },
+      {
         "curated": true,
         "kind": "recursive_corpus_research",
         "path": "verification/h31-recursive-corpus/"
@@ -2136,7 +2141,7 @@
       }
     ]
   },
-  "git_revision": "c427def8551e184811e14810f8232da2cf45d48d",
+  "git_revision": "c8f264c892450e49a4b133d29bed30131299ed29",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3127,7 +3132,7 @@
     },
     "trusted_file_entries": [
       {
-        "lines": 570,
+        "lines": 568,
         "path": "runtime/lean_native_rt.c"
       },
       {
@@ -3135,11 +3140,11 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1154,
+        "lines": 1132,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
-        "lines": 989,
+        "lines": 1019,
         "path": "LeanNative/Driver/ReplaceGate.lean"
       }
     ],
