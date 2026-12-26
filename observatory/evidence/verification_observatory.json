@@ -2080,6 +2080,11 @@
         "path": "verification/first-kernel/"
       },
       {
+        "curated": false,
+        "kind": "discovered_package",
+        "path": "verification/gate-equation/"
+      },
+      {
         "curated": true,
         "kind": "recursive_corpus_research",
         "path": "verification/h31-recursive-corpus/"
@@ -3139,7 +3144,7 @@
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
-        "lines": 989,
+        "lines": 1019,
         "path": "LeanNative/Driver/ReplaceGate.lean"
       }
     ],
