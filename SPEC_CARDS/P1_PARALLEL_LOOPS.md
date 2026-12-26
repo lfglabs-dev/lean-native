@@ -26,11 +26,11 @@ A chunk whose start is refused runs on the caller. A failed join calls `abort`.
 | Statement | Theorem |
 |---|---|
 | The recognized source definition evaluates to what the written loop returns | `ThreadRules.markPar_sound` |
-| If `U.split` gives `e`, a turn adds `e`, for every index, parameter and accumulator | `ThreadRules.U.split_val` |
+| If `U.split o` gives `e`, a turn joins `e` to the accumulator with the selected operation `o` (`+`, `\|\|\|`, `^^^`, `max`), for every index, parameter and accumulator | `ThreadRules.U.split_val` |
 | The sequential loop of an accepted reduction returns the meaning of the written-back source | `ThreadRules.markSum_sound` |
 | So does the LLVM module that `threadsOk` accepts, under the premises below | `ThreadRules.sum_module_source` |
-| The chunk totals add up to the sequential total, for every W | `ThreadRules.cuts_ok` |
-| For every pattern of refused starts the parent returns that sum and leaves the heap as it was | `ThreadRules.chunks_ok`, `parallel_ok` |
+| The chunk totals, joined onto the start value in the order of the chunks with the loop's operation, give the sequential result, for every W from 1 below 2^64 | `ThreadRules.cuts_ok` |
+| For every pattern of refused starts the parent returns that ordered reduction and leaves the heap as it was | `ThreadRules.chunks_ok`, `parallel_ok` |
 | What can be observed of a run before the install, from a well-formed heap, also holds after it, for all calling code | `ThreadRules.installPar_observes` |
 | In a printed LLVM module that `threadsOk` accepts, a call of `f` returns the value of the loop, for every n and pattern of refused starts, and leaves the caller's memory unchanged | `ThreadRules.LL.threads_ok_checked` |
 | The premises of the last theorem can be met, with other orders of execution | `ThreadRules.LL.threads_ok_orc` |
@@ -70,7 +70,7 @@ Such a loop is also refused if its compiled code calls anything but `ThreadRules
 
 ## Outside scope
 
-Start values other than 0, other reductions than addition, other loops than those above and the folds of [P2](P2_PARALLEL_FOLDS.md), more than one loop per module,
+For loops from words to words: start values other than 0 and operations other than `+` (with `-`), `|||`, `^^^` and `max`. Also other loops than those above and the folds of [P2](P2_PARALLEL_FOLDS.md), more than one loop per module,
 workers that allocate, count references, or write shared memory, targets other than x86-64 Linux with glibc, any claim of speed for polynomial
 terms: clang turned the sums of squares and of cubes that we measured into a formula. It keeps the loop for other terms, such as `x¹⁶`.
 
