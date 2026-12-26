@@ -5,12 +5,10 @@ making the array and one call. The programs take turns; the first round of each 
 import os, platform, statistics, subprocess, sys, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(here))  # `word.py`
-import word
 
 native, core = os.path.abspath(sys.argv[1]), int(sys.argv[2])
 TURNS, ROUNDS = 15, 9
-SIZES = [0, 1, 16, 100, 1003, 10007, 100003, 1000003]
+SIZES = [0, 16, 1003, 2047, 2048, 4096, 10007, 100003, 1000003]  # the image gets arrays of 2048 elements or more
 
 
 def build(out, *flags):
@@ -25,10 +23,7 @@ def main():
         assert build(image, '--backend=hybrid')
         assert not build(ordinary, '--backend=hybrid', '--x86-entry', tmp + '/none')
         assert not build(stock, '--backend=lake-llvm')
-        exe = word.tool(tmp)
-        no512 = (7, word.ALL, word.ALL, word.ALL & ~(1 << 16 | 1 << 17 | 1 << 31), 0xe7)
-        programs = {'stock': lambda a: [stock, *a], 'ordinary': lambda a: [ordinary, *a], 'image': lambda a: [image, *a],
-                    'no avx512': lambda a: word.command(exe, no512, image, a)}
+        programs = {'stock': lambda a: [stock, *a], 'ordinary': lambda a: [ordinary, *a], 'image': lambda a: [image, *a]}
         if len(sys.argv) > 3:
             programs['int-16'] = lambda a: [os.path.abspath(sys.argv[3]), *a]
         os.sched_setaffinity(0, {core})

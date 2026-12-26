@@ -1,6 +1,7 @@
 """Stands for `x86-entry` and spoils one thing: badhelper.py REAL HOW offer DIR | accept DIR | check FILE PLANS OBJECT...
 
 HOW: `linked` changes a byte of the image in the linked program before the check, `object` changes it before the link,
+`symbol` tells the check that another function has the machine code,
 `crash` ends the check with a signal, `silent` answers nothing with exit code 0. `other` gives the gate the program `Main.olean`
 beside this file."""
 import os, shutil, signal, subprocess, sys
@@ -22,6 +23,8 @@ if command == 'check' and how == 'silent':
     sys.exit(0)
 if command == 'offer' and how == 'other':
     shutil.copy(os.path.join(os.path.dirname(__file__), 'Main.olean'), args[0])
+if command == 'check' and how == 'symbol':
+    args[1] = args[1].replace('l_', 'l_other_')
 code = open(os.path.join(os.path.dirname(__file__), 'filter_mod3.bin'), 'rb').read()
 if command == 'check' and how == 'linked':
     spoil(args[0], code)

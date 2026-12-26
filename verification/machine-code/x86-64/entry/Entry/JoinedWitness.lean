@@ -166,7 +166,7 @@ def exampleProgram (cfg : UserConfig) (W : World) : ProgEnv where
 theorem joined_met (cfg : UserConfig) (W : World) : Computes (exampleProgram cfg W) "prog" true multiplesOf3 := by
   refine wrapper_on_machine (w := exampleWrapper) (cfg := cfg) (W := W) program_ok rfl
     ⟨show ∀ n ∈ _, List.find? (·.name == n) [arrayWrapper exampleWrapper] = none by decide,
-      fun h a rc xs Q ha q => ?_, fun h n Q hn q => ?_, fun h n Q q => ?_, fun h n Q q => ?_⟩ (fun args h Q c => ?_) ?_
+      fun h a rc xs Q ha q => ?_, fun h n Q hn q => ?_, fun h n Q q => ?_, fun h Q q => ?_⟩ (fun args h Q c => ?_) ?_
   · exact ⟨a, rc, xs, rfl, ha, q⟩
   · exact ⟨n, rfl, hn, q⟩
   · exact ⟨n, rfl, q⟩

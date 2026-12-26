@@ -14,7 +14,7 @@ open Entry
 #print axioms call_correct
 #print axioms call_total
 #print axioms multiplesOf3_correct
-#print axioms program_correct
+#print axioms plan_correct
 #print axioms Answer.ran
 #print axioms filterRule
 #print axioms sumRule
