@@ -1102,6 +1102,10 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       if receipt.mode != .lnir then
         let nmArgsStock := if arch.isDarwin then #["-g", stockObj] else #["--defined-only", stockObj]
         let stockSyms := parseNmSymbols (← runCheckedCmd "nm" nmArgsStock) arch.isDarwin
+        -- `stock.c` always defines its module initialiser. An empty list means `nm` could not read the object
+        -- (it exits with 0 on bitcode it does not know), so nothing would have been checked.
+        if stockSyms.isEmpty then
+          throw <| IO.userError "[lean-native] nm verification failed: no symbols read from stock.o"
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
