@@ -1,0 +1,119 @@
+/-
+Copyright (c) 2026 LFG Labs. All rights reserved.
+Released under Apache 2.0 license as described in the file LICENSE.
+-/
+import LeanNative.Driver.Main
+
+/-!
+# `build-exe --lto=thin`: the default, the toolchain probe and the symbol checks
+
+The symbol checks read the machine code of `stock.o` and `lnir.o`. Each mutant puts the forbidden symbol
+into one of the two objects and must be refused by the check itself, before the link.
+-/
+
+namespace LeanNative.Tests.ThinLto
+
+open LeanNative.IR LeanNative.Driver LeanNative.Driver.BuildExe
+
+private def require (what : String) (ok : Bool) : IO Unit := do
+  unless ok do throw <| IO.userError s!"ThinLTO: {what}"
+
+private def linux : Bool := !System.Platform.isOSX
+
+-- thin only for a hybrid build from source, and only where the toolchain can
+run_cmd do
+  let host := TargetArch.hostDefault
+  -- the toolchain that `lean-toolchain` names has a `clang` on Linux; one without it uses `off`
+  let can := linux && (← ((← resolveLeanSysroot) / "bin" / "clang").pathExists)
+  require "probe" ((← canFatLto host) == can)
+  require "hybrid" ((← defaultLtoMode .hybrid host false) == if can then "thin" else "off")
+  require "lnir" ((← defaultLtoMode .lnir host false) == "off")
+  require "lake-llvm" ((← defaultLtoMode .lakeLlvm host false) == "off")
+  require "--from-olean" ((← defaultLtoMode .hybrid host true) == "off")
+  require "macOS" ((← defaultLtoMode .hybrid .macosArm64 false) == "off")
+  require "policy of thin" ((← policyLtoMode .hybrid "thin" host) == if can then "thin+stock" else "thin")
+  require "policy of thin without stock.o" ((← policyLtoMode .lnir "thin" host) == "thin")
+  for mode in [.hybrid, .lnir] do
+    require "policy of off" ((← policyLtoMode mode "off" host) == "off")
+
+-- the probe answers from what the tools do
+run_cmd do
+  let clang := ((← resolveLeanSysroot) / "bin" / "clang").toString
+  require "no compiler" !(← fatLtoLinks "/nonexistent/clang")
+  unless linux do return
+  require "bundled clang" (← fatLtoLinks clang)
+  require "GNU ld" !(← fatLtoLinks clang #["-fuse-ld=bfd"])
+  -- both link without an error and without using bitcode
+  require "no bitcode in the object" !(← fatLtoLinks clang #["-fno-lto"])
+  require "bitcode not used" !(← fatLtoLinks clang #["-Wl,--no-fat-lto-objects"])
+  -- the linker may drop unused functions and symbol names without reading bitcode
+  require "unused sections dropped" !(← fatLtoLinks clang #["-fno-lto", "-ffunction-sections", "-Wl,--gc-sections"])
+  require "equal functions merged" !(← fatLtoLinks clang #["-fno-lto", "-Wl,--icf=all"])
+  require "no symbol names" !(← fatLtoLinks clang #["-fno-lto", "-Wl,-s"])
+
+-- an object that defines nothing is an error, not a pass, also when it is a fat LTO object
+run_cmd do
+  unless linux do return
+  let clang := ((← resolveLeanSysroot) / "bin" / "clang").toString
+  IO.FS.withTempDir fun dir => do
+    for (name, src) in [("some", "int f(void) { return 1; }"), ("none", "extern int g(void);")] do
+      IO.FS.writeFile (dir / s!"{name}.c") src
+      let _ ← runCheckedCmd clang (fatLtoFlags ++ #["-c", "-O3", (dir / s!"{name}.c").toString, "-o",
+        (dir / s!"{name}.o").toString])
+    require "fat object" ((← machineSymbols clang (dir / "some.o").toString true false).contains ("T", "f"))
+    let accepted ← try
+        let _ ← machineSymbols clang (dir / "none.o").toString true false
+        pure true
+      catch _ => pure false
+    require "an object without definitions was accepted" !accepted
+
+private def stockC : String :=
+  "#include <lean/lean.h>\n#include <stdio.h>\n#include <stdlib.h>\n" ++
+  s!"extern uint64_t {sampleScalarDecl.name}(uint64_t, uint64_t);\n" ++
+  "LEAN_EXPORT lean_object* initialize_Main(uint8_t builtin) { return lean_io_result_mk_ok(lean_box(0)); }\n" ++
+  "LEAN_EXPORT lean_object* _lean_main(void) {\n" ++
+  s!"  printf(\"%d\\n\", (int){sampleScalarDecl.name}(8, 50)); exit(7);\n}\n"
+
+-- a definition that `stripOverriddenCDefs` does not see
+private def duplicate : String :=
+  s!"void duplicate(void) __asm__(\"{sampleScalarDecl.name}\");\nvoid duplicate(void) \{}\n"
+
+/-- For `--backend=lnir` the module holds a `_lean_main` instead; the refusal comes before it is linked. -/
+private def decl (mode : BackendMode) : LNIR0.Decl :=
+  if mode == .lnir then
+    { sampleScalarDecl with name := "_lean_main", params := sampleScalarDecl.params.take 1, body := .ret 0 }
+  else sampleScalarDecl
+
+/-- The error of the build, or `""`. -/
+private def build (dir : System.FilePath) (lto stock leak : String) (mode : BackendMode := .hybrid) : IO String := do
+  let mod : LNIR0.Module := { moduleName := "Main", decls := [decl mode] }
+  let summary : BackendDeclSummary := { name := (decl mode).name, proved := true, compiledNative := true }
+  let recp ← IO.ofExcept (planBackendDispatch mode "Main" [summary] lto)
+  let some (ll, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod TargetArch.hostDefault lto
+    | throw <| IO.userError "ThinLTO: not lowered"
+  try
+    let _ ← buildExecutableFromClassified mod recp stock (dir / "exe").toString
+      (ltoMode := lto) (preEmittedLLVM? := some (ll ++ leak))
+    return ""
+  catch e => return toString e
+
+run_cmd do
+  IO.FS.withTempDir fun dir => do
+    for lto in ["off", "thin"] do
+      let clean ← build dir lto stockC ""
+      require s!"{lto}: {clean}" (clean == "")
+      let out ← IO.Process.output { cmd := (dir / "exe").toString }
+      require s!"{lto}, run: {out.exitCode} {out.stdout}{out.stderr}" (out.exitCode == 7 && out.stdout == "42\n")
+      let dup ← build dir lto (stockC ++ duplicate) ""
+      require s!"{lto}, duplicate: {dup}"
+        ((dup.splitOn s!"stock.o still defines overridden symbol {sampleScalarDecl.name}").length == 2)
+      for sym in ["_init_l_leak", "l_x___closed__0"] do
+        let got ← build dir lto stockC s!"\ndefine void @{sym}() \{\n  ret void\n}\n"
+        require s!"{lto}, {sym}: {got}"
+          ((got.splitOn s!"forbidden init/closed symbol {sym} leaked into lnir.o").length == 2)
+      -- `nm` marks an undefined weak symbol with `w`, and the link would accept it
+      let weak ← build dir lto "" "\ndeclare extern_weak void @l_missing()\ndefine ptr @weakref() {\n  ret ptr @l_missing\n}\n" .lnir
+      require s!"{lto}, weak: {weak}"
+        ((weak.splitOn "references external stock-EmitC Lean symbol l_missing").length == 2)
+
+end LeanNative.Tests.ThinLto

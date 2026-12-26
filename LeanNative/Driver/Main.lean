@@ -331,6 +331,10 @@ def optimizeValidated (srcPath : String) (outDir : System.FilePath) (runs : Nat)
         throw <| IO.userError s!"[lean-native] optimize: fail-closed: ingest validation rejected {rejected}")
     (withPrivateBenchDir bench)
 
+/-- The `--lto` of a `build-exe` command line, or its default. -/
+def buildLtoMode (rest : List String) (mode : BackendMode) : IO String := do
+  return findFlagVal rest "--lto" (← defaultLtoMode mode TargetArch.hostDefault (parseFromOleanArg? rest).isSome)
+
 /-- Links a classified module and reports it: the stage-4 receipt, the backend receipt and telemetry. Only a build with a
     kernel has a `stage`: it links there and takes the digest of the executable, and then `begin` says that the kernel
     stays. Before that no output is touched. -/
@@ -342,13 +346,14 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
   let outBin := findFlagVal rest "-o" "a.out"
   let optFlag := findFlagVal rest "--opt" "-O3"
-  let ltoMode := findFlagVal rest "--lto" "off"
+  let ltoMode ← buildLtoMode rest mode
   let recPath := findFlagVal rest "--backend-receipt" ""
   let arch := TargetArch.hostDefault
   let exe := match stage with | some (dir, _) => (dir / "exe").toString | none => outBin
   let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode (compiled.map (·.1))
   let targetDigest ← computeTargetDigest srcPath fromOlean?
-  let policy := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag (rest.contains "--enable-dataflow")
+  let policy := ArtifactCache.computePolicyBlake3 mode arch (← policyLtoMode mode ltoMode arch) optFlag
+    (rest.contains "--enable-dataflow")
   let installed : List (String × Lean.Json) ← match kernel with
     | some (.ok fields) => pure (fields ++ [("executable_sha256", .str (← Par.sha256Of exe))])
     | _ => pure []
@@ -372,8 +377,11 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
     initializers. -/
 def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UInt32 := do
   let start ← IO.monoMsNow
+  -- a replaced function keeps `off` unless told: ThinLTO copies it into its callers, where it cannot be inspected
+  let rest := if (findFlagVal rest "--lto" "").isEmpty then rest ++ ["--lto=off"] else rest
   try
-    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault (findFlagVal rest "--lto" "off")).run with
+    let ltoMode := findFlagVal rest "--lto" "off"
+    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode).run with
     | .ok i =>
       finishBuild rest start i.module i.receipt i.stockC (some (i.text, i.stats)) (some (.ok i.fields))
         (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) ""))
@@ -390,7 +398,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow] [--no-kernel]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--no-kernel]"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -416,7 +424,7 @@ def runMain (args : List String) : IO UInt32 := do
       return if pos.passed then 0 else 1
     | "backend-plan" :: rest =>
       let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
-      let lto := findFlagVal rest "--lto" "off"
+      let lto ← buildLtoMode rest mode
       let modStr := findFlagVal rest "--module" "Main"
       let fromOlean? := parseFromOleanArg? rest
       let mutate ← ingestMutantFromEnv
@@ -489,7 +497,7 @@ def runMain (args : List String) : IO UInt32 := do
       let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
       let outBin := findFlagVal rest "-o" "a.out"
       let optFlag := findFlagVal rest "--opt" "-O3"
-      let ltoMode := findFlagVal rest "--lto" "off"
+      let ltoMode ← buildLtoMode rest mode
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
       let arch := TargetArch.hostDefault
