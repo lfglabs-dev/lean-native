@@ -953,9 +953,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 5,
         "trusted_sections": 3,
-        "trusted_subsections": 4
+        "trusted_subsections": 5
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -966,7 +966,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "54cd340a57c1b978b1ded6991198c50bd39274dffca27b8939e2743c42b3448d",
+  "continuity_tree_sha256": "ef54ab4517974f23271f15173cd393509c9c1120397c8175336cc7180826b830",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1934,7 +1934,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "aba3c03f424daa8ebe48ab0682f779903c4a9047e1456a2420ceb58330110fca",
+  "evidence_tree_sha256": "e4b24ca7fff1da8de42e70e4bc7739f6ae0b9ca4d95ab4398b79851bcfaa2c13",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2143,7 +2143,7 @@
       }
     ]
   },
-  "git_revision": "0dc7a3f14befc23b8982388d1ca50e1209218ee4",
+  "git_revision": "9b0c977c92be68e635cdc3cef77cb4d47e13db15",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3120,9 +3120,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 5,
         "trusted_sections": 3,
-        "trusted_subsections": 4
+        "trusted_subsections": 5
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -3148,6 +3148,10 @@
       {
         "lines": 1019,
         "path": "LeanNative/Driver/ReplaceGate.lean"
+      },
+      {
+        "lines": 883,
+        "path": "verification/machine-code/x86-64/manifest.json"
       }
     ],
     "trusted_sections": [
@@ -3159,7 +3163,8 @@
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
       "Constant reads, project FFI calls, toolchain modules and their second compile",
-      "Replacement gate"
+      "Replacement gate",
+      "CPU model for x86-64 machine code"
     ]
   }
 }
