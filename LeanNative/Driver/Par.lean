@@ -46,7 +46,8 @@ def workersOf (args : List String) (mode : BackendMode) (enableDataflow fromOlea
         throw s!"[lean-native] {flagName}: {opt} given twice"
     if !["-O0", "-O1", "-O2", "-O3"].contains (findFlagValue args "--opt" "-O3") then
       throw s!"[lean-native] {flagName} supports --opt=-O0..-O3"
-    if findFlagValue args "--lto" "off" != "off" then throw s!"[lean-native] {flagName} requires --lto=off"
+    if !["off", "thin"].contains (findFlagValue args "--lto" "off") then
+      throw s!"[lean-native] {flagName} supports --lto=off and --lto=thin"
     return if W > 1 then some W else none
   | _ => throw s!"[lean-native] {flagName} given more than once"
 where
@@ -284,7 +285,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
     let staged := (stage / name).toString
     try
       let _ ← buildExecutableFromClassified m recp stockC staged arch optFlag ltoMode (some text)
-        fun paths => do inputs.set (← inputSymbols paths)
+        (fun paths => do inputs.set (← inputSymbols paths)) (nativeObject := true)
     catch ex =>
       IO.eprintln s!"{ex}"
       return refuse "link"
