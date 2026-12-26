@@ -859,12 +859,13 @@ def runCheckedCmd (cmd : String) (args : Array String) (input? : Option String :
   return out.stdout
 
 /-- Runs `a` and `b` at the same time and waits for both, also when one fails. So no command still writes a file when this
-    returns, and no result is used unless both succeeded. If both fail, the error is that of `a`. -/
-def together {α β : Type} (a : IO α) (b : IO β) : IO (α × β) := do
+    returns. An error of `a` is thrown. One of `b` is only returned: the caller first does what came between `a` and `b`
+    when they ran one after the other, so that the same error is reported and the same files are written as then. -/
+def together {α β : Type} (a : IO α) (b : IO β) : IO (α × Except IO.Error β) := do
   let first ← IO.asTask a .dedicated
   let second ← b.toBaseIO
   let first ← IO.wait first
-  return (← IO.ofExcept first, ← IO.ofExcept second)
+  return (← ofExcept first, second)
 
 /-- The flags of an object that holds machine code, which is checked, and bitcode, which the linker uses. -/
 def fatLtoFlags : Array String := #["-flto=thin", "-ffat-lto-objects"]
@@ -1031,7 +1032,7 @@ a shim is optimised once, in its caller, like a `static inline` function of `lea
 def runtimeBitcodeArgs (optFlag : String) : Array String :=
   #["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes"]
 
-/-- Compile the generated module `ll` together with the runtime's bitcode `rtBc` to the object `out`. Both are linked into
+/-- Compile the generated module, the LLVM text `ll`, together with the runtime's bitcode `rtBc` to the object `out`. Both are linked into
 an empty C file. With the module itself as the input clang marks every function of the runtime `convergent`, as for a GPU
 that runs threads in step: it knows no language options for LLVM text. That is not true of the Lean runtime, and LLVM then
 does not thread a known test past a call. Of the runtime only what the module uses is linked, with internal linkage. -/
@@ -1041,7 +1042,8 @@ def compileWithRuntime (clangBin optFlag : String) (ltoFlags : Array String) (wo
   -- bitcode records the name of its source, so with LTO it must not be in the temporary directory
   let empty := if ltoFlags.isEmpty then (workDir / "empty.c").toString else "/dev/null"
   if ltoFlags.isEmpty then IO.FS.writeFile empty ""
-  let _ ← runCheckedCmd clangBin #["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes", "-x", "ir", ll, "-o", bc]
+  let _ ← runCheckedCmd clangBin #["-c", "-emit-llvm", optFlag, "-Xclang", "-disable-llvm-passes", "-x", "ir", "-", "-o", bc]
+    ll
   let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-Xclang", "-mlink-bitcode-file", "-Xclang", bc,
     "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-x", "c", empty, "-o", out] ++ ltoFlags)
 
@@ -1153,21 +1155,20 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
 
     if nativeMod.decls.isEmpty then compileStock
     else
-      let llText ← match preEmittedLLVM? with
+      let emitText : IO String := match preEmittedLLVM? with
         | some txt => pure txt
-        | none =>
+        | none => do
           let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? nativeMod arch ltoMode
             | throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
           pure txt
-      IO.FS.writeFile llOutPath llText
       let lnirObj := (workDir / "lnir.o").toString
-      let rtArt ← resolveRuntimeArtifact ltoMode
-      -- compiles `obj`; the result is what else the linker needs
-      let compileLnir (flags : Array String) (obj : String) : IO (Array String) := do
+      -- compiles `llText` to `obj`; the result is what else the linker needs
+      let compileLnir (llText : String) (rtArt : RuntimeArtifact) (flags : Array String) (obj : String) :
+          IO (Array String) := do
         match rtArt with
         | .prebuiltBitcode bcPath =>
           let prebuiltOk ← try
-            compileWithRuntime clangBin optFlag flags workDir llOutPath bcPath.toString obj
+            compileWithRuntime clangBin optFlag flags workDir llText bcPath.toString obj
             pure true
           catch e =>
             let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
@@ -1175,26 +1176,35 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
             | some rtSrc =>
               let rtBc := (workDir / "lean_native_rt.bc").toString
               let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-              compileWithRuntime clangBin optFlag flags workDir llOutPath rtBc obj
+              compileWithRuntime clangBin optFlag flags workDir llText rtBc obj
               pure true
             | none => throw e
           if !prebuiltOk then
             throw <| IO.userError "[lean-native] bitcode runtime link failed"
         | .prebuiltObject objPath =>
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath, "-o", obj] ++ flags)
+          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", "-", "-o", obj] ++ flags) llText
           return #[objPath.toString]
         | .cSource rtSrc =>
           -- Link the runtime as bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
           -- shims are inlined, and `lnir.o` defines them, so no separate `lean_native_rt.o` is linked.
           let rtBc := (workDir / "lean_native_rt.bc").toString
           let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-          compileWithRuntime clangBin optFlag flags workDir llOutPath rtBc obj
+          compileWithRuntime clangBin optFlag flags workDir llText rtBc obj
         return #[]
-      let (_, rtExtraLinkObjs) ← together compileStock (compileLnir ltoFlags lnirObj)
+      let (_, native) ← together compileStock do
+        let llText ← emitText
+        let compiled ← (do
+          let rtArt ← resolveRuntimeArtifact ltoMode
+          return (rtArt, ← compileLnir llText rtArt ltoFlags lnirObj) : IO _).toBaseIO
+        return (llText, compiled)
+      -- Written only here: when `stock.o` fails, the text of an earlier build stays beside its program.
+      let (llText, compiled) ← ofExcept native
+      IO.FS.writeFile llOutPath llText
+      let (rtArt, rtExtraLinkObjs) ← ofExcept compiled
       -- Symbols are read from machine code. An object that is only bitcode is checked through a second compile.
       let checkObj := if ltoMode == "thin" && !fatLto then (workDir / "lnir.check.o").toString else lnirObj
       if checkObj != lnirObj then
-        let _ ← compileLnir #[] checkObj
+        let _ ← compileLnir llText rtArt #[] checkObj
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions and neither
       -- defines nor calls a runtime shim (hybrid only), and `lnir.o` defines every native decl as `T` with 0
       -- init/closed symbols leaked.
@@ -1210,6 +1220,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
+      let lnirSyms ← ofExcept lnirSyms
       for d in nativeMod.decls do
         if !lnirSyms.any (fun (ty, s) => ty == "T" && s == d.name) then
           throw <| IO.userError s!"[lean-native] nm verification failed: expected exact T symbol {d.name} in lnir.o"

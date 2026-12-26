@@ -85,7 +85,8 @@ private def decl (mode : BackendMode) : LNIR0.Decl :=
   else sampleScalarDecl
 
 /-- The error of the build, or `""`. -/
-private def build (dir : System.FilePath) (lto stock leak : String) (mode : BackendMode := .hybrid) : IO String := do
+private def build (dir : System.FilePath) (lto stock leak : String) (mode : BackendMode := .hybrid)
+    (text? : Option String := none) : IO String := do
   let mod : LNIR0.Module := { moduleName := "Main", decls := [decl mode] }
   let summary : BackendDeclSummary := { name := (decl mode).name, proved := true, compiledNative := true }
   let recp ← IO.ofExcept (planBackendDispatch mode "Main" [summary] lto)
@@ -93,7 +94,7 @@ private def build (dir : System.FilePath) (lto stock leak : String) (mode : Back
     | throw <| IO.userError "ThinLTO: not lowered"
   try
     let _ ← buildExecutableFromClassified mod recp stock (dir / "exe").toString
-      (ltoMode := lto) (preEmittedLLVM? := some (ll ++ leak))
+      (ltoMode := lto) (preEmittedLLVM? := some (text?.getD (ll ++ leak)))
     return ""
   catch e => return toString e
 
@@ -116,7 +117,7 @@ run_cmd do
       require s!"{lto}, weak: {weak}"
         ((weak.splitOn "references external stock-EmitC Lean symbol l_missing").length == 2)
 
--- `together` waits for both, also when one fails, and reports the first command's error
+-- `together` waits for both, also when one fails: it throws the error of the first and returns that of the second
 run_cmd do
   let slow (done : IO.Ref Bool) (fails : Bool) : IO Nat := do
     IO.sleep 200
@@ -128,28 +129,59 @@ run_cmd do
       for quickFails in [true, false] do
         let done ← IO.mkRef false
         let both := if slowFirst then together (slow done slowFails) (quick quickFails)
-          else Prod.swap <$> together (quick quickFails) (slow done slowFails)
+          else together (quick quickFails) (slow done slowFails)
         let got := match ← both.toBaseIO with
-          | .ok (a, b) => s!"{a}{b}"
-          | .error e => toString e
-        let want := match slowFails, quickFails with
-          | false, false => "12"
-          | true, false => "slow"
-          | false, true => "quick"
-          | true, true => if slowFirst then "slow" else "quick"
+          | .ok (a, .ok b) => s!"{a}{b}"
+          | .ok (a, .error e) => s!"{a} {e}"
+          | .error e => s!"thrown {e}"
+        let slowGot := if slowFails then "slow" else "1"
+        let quickGot := if quickFails then "quick" else "2"
+        let (first, second) := if slowFirst then (slowGot, quickGot) else (quickGot, slowGot)
+        let firstFails := if slowFirst then slowFails else quickFails
+        let secondFails := if slowFirst then quickFails else slowFails
+        let want := if firstFails then s!"thrown {first}" else if secondFails then s!"{first} {second}" else first ++ second
         require s!"together {slowFirst} {slowFails} {quickFails}: {got}" (got == want)
         require s!"together {slowFirst} {slowFails} {quickFails}: did not wait" (← done.get)
 
--- `stock.o` and `lnir.o` are compiled at the same time: when either compile fails there is an error and no program
+-- `together` runs both at the same time: each ends only after it has seen the other start
+run_cmd do
+  let one ← IO.mkRef false
+  let two ← IO.mkRef false
+  let meet (mine other : IO.Ref Bool) : IO Bool := do
+    mine.set true
+    for _ in [0:3000] do
+      if ← other.get then return true
+      IO.sleep 10
+    return false
+  let (a, b) ← together (meet one two) (meet two one)
+  require "together: one after the other" (a && (b matches .ok true))
+
+-- `stock.o` and `lnir.o` are compiled at the same time. A failure leaves what it left when `stock.o` came first: no program,
+-- and new LLVM text beside the program only if `stock.o` was compiled
 run_cmd do
   IO.FS.withTempDir fun dir => do
     for lto in ["off", "thin"] do
       let badStock := stockC ++ "#error stock\n"
       let badLnir := "\ndefine void @broken(\n"
-      for (what, stock, leak, part) in [("stock.o", badStock, "", "error: stock"), ("lnir.o", stockC, badLnir, "exe.lnir.ll:"),
-          ("both", badStock, badLnir, "error: stock")] do
+      let text := dir / "exe.lnir.ll"
+      for (what, stock, leak, part, textKept) in [("stock.o", badStock, "", "error: stock", true),
+          ("lnir.o", stockC, badLnir, "<stdin>:", false), ("both", badStock, badLnir, "error: stock", true)] do
+        IO.FS.writeFile text "earlier"
         let got ← build dir lto stock leak
         require s!"{lto}, {what} fails: {got}" ((got.splitOn part).length > 1)
         require s!"{lto}, {what} fails: a program was written" !(← (dir / "exe").pathExists)
+        let now ← IO.FS.readFile text
+        require s!"{lto}, {what} fails: LLVM text {now}"
+          (if textKept then now == "earlier" else (now.splitOn "define void @broken(").length == 2)
+
+-- the symbols of both objects are read at the same time, but what is wrong with `stock.o` is reported first
+run_cmd do
+  IO.FS.withTempDir fun dir => do
+    for lto in ["off", "thin"] do
+      let nothing := some "declare void @nothing()\n"
+      for (what, stock, part) in [("lnir.o", stockC, s!"expected exact T symbol {sampleScalarDecl.name}"),
+          ("both", stockC ++ duplicate, s!"stock.o still defines overridden symbol {sampleScalarDecl.name}")] do
+        let got ← build dir lto stock "" (text? := nothing)
+        require s!"{lto}, symbols of {what}: {got}" ((got.splitOn part).length == 2)
 
 end LeanNative.Tests.ThinLto
