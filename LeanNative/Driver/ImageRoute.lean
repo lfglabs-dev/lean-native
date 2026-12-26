@@ -70,16 +70,21 @@ def renameInC (stockC : String) (symbol ordinary : String) : Except String Strin
       | _ => [line]
 
 /-- The function that reads the word for the CPU. -/
-def Offer.reader (o : Offer) : String := s!"__lnir_const_{o.cpuWord}"
+def Offer.reader (o : Offer) : String := s!"__lnir_{o.cpuWord}"
 
-/-- The word is made once, at the first call, in the way of `EmitC` for a closed term. `ws` read it as a constant of stock's C. -/
-def onceInC (o : Offer) (ws : List ArrayWrapper) : String :=
+/-- The CPU is asked at the call with which the arrays so far have this many elements in all. Below it the ordinary code takes less
+time than asking and what else the first use of the machine code costs. Measured, not proved. The result does not depend on it. -/
+def askAfter : Nat := 512
+
+/-- `reader n` gives the word of an earlier call. Without one it adds `n` to the elements so far and gives 0, or it asks the CPU.
+Two threads may both ask, or lose a count: each word that is stored is an answer of `cpuWord`. -/
+def readerInC (o : Offer) : String :=
   let w := o.cpuWord
-  let read := s!"lean_usize_once(&{w}_value, &{w}_once, {w}_init)"
-  s!"\nextern size_t {w}(void);\nstatic lean_once_cell_t {w}_once = LEAN_ONCE_CELL_INITIALIZER;\n" ++
-    s!"static size_t {w}_value;\nstatic size_t {w}_init(void) \{ return {w}(); }\n" ++
-    BuildExe.constReadWrappers
-      { moduleName := "", decls := ws.map arrayWrapper, constReads := [(o.reader, "size_t", read)] }
+  let load (x : String) := s!"__atomic_load_n(&{w}_{x}, __ATOMIC_RELAXED)"
+  let store (x v : String) := s!"__atomic_store_n(&{w}_{x}, {v}, __ATOMIC_RELAXED);"
+  s!"\nextern size_t {w}(void);\nstatic size_t {w}_value, {w}_seen;\nLEAN_EXPORT size_t {o.reader}(size_t n) \{\n" ++
+    s!"  size_t w = {load "value"};\n  if (w) return w;\n  n += {load "seen"};\n" ++
+    s!"  if (n < {askAfter}) \{ {store "seen" "n"} return 0; }\n  w = {w}();\n  {store "value" "w"}\n  return w;\n}\n"
 
 /-- The wrappers of the functions that `x86-entry` accepted. -/
 def wrappers (rs : List Request) (o : Offer) : List ArrayWrapper :=
@@ -98,7 +103,7 @@ def install (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.Module) (fallbacks :
     Except String (LNIR0.Module × List (String × String) × String) := do
   for s in o.cpuWord :: o.plans ++ ws.map (·.ordinary) do
     if occurs s stockC || m.decls.any (·.name == s) then throw s!"the program has the name {s}"
-  let mut c := stockC ++ onceInC o ws
+  let mut c := stockC ++ readerInC o
   for w in ws do c ← renameInC c w.name w.ordinary
   let new (n : String) : String := ((ws.find? (·.name == n)).map (·.ordinary)).getD n
   let sigs := ws.filter (fun w => !m.externSigs.any (·.1 == w.name)) |>.map fun w => (w.name, [LNIRType.obj], LNIRType.obj)

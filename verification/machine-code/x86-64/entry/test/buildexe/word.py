@@ -1,4 +1,5 @@
-"""word.py PROGRAM [ARGS...]: the code that makes the feature word, in a program that `build-exe` made with an image.
+"""word.py PROGRAM [ARGS...]: the code that makes the feature word, in a program that `build-exe` made with an image. With ARGS the
+program has to give its function 512 elements or more, or it does not ask the CPU.
 
 Runs the program under `cpu.c` with chosen and random answers of CPUID and XGETBV, and compares the word with `wordOf` of
 Entry/Feature.lean, written again here; and once without it, against /proc/cpuinfo."""
@@ -66,7 +67,9 @@ def main():
             p = subprocess.run(command(exe, m, program, args), capture_output=True, text=True)
             count += 1
             # a machine that claims a feature which this one lacks may not run the program: only the word counts here
-            if p.returncode == 125 or int(p.stderr.split()[0], 16) != word(m):
+            # one thread asks once, or at each call if the answer was 0
+            said = [int(l, 16) for l in p.stderr.split()] if p.returncode != 125 else []
+            if set(said) != {word(m)} or len(said) != 1 and word(m) != 0:
                 bad += 1
                 print('wrong:', ['%x' % v for v in m], '%x' % word(m), p.stderr)
             elif p.stdout != want and p.returncode == 0:

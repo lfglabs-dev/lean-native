@@ -14,7 +14,7 @@ for flags in "" "--lto=thin --enable-dataflow"; do
 echo "flags: $flags"
 build "$real" || { cat "$tmp/log"; exit 1; }
 grep -q '"path":"image"' "$tmp/log" || { echo "NOT passed: no image"; exit 1; }
-[ "$("$tmp/p" 100)" = "33 11583 100" ] || { echo "NOT passed: wrong answer"; exit 1; }
+[ "$("$tmp/p" 1003)" = "334 1172841 1003" ] || { echo "NOT passed: wrong answer"; exit 1; }
 for how in linked object crash silent; do
   printf '#!/bin/sh\nexec python3 -I "%s" "%s" %s "$@"\n' "$tmp/badhelper.py" "$real" $how > "$tmp/helper"
   chmod +x "$tmp/helper"
