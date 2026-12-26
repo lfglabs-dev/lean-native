@@ -25,9 +25,12 @@ def ComputesWord (P : ProgEnv) (fn : String) (owned : Bool) (t : ScalarTy) (f : 
 
 /-- What the wrapper needs from the code that it calls. `Cpu z`: the bits of the word `z` are true of the CPU. -/
 structure WordContracts (P : ProgEnv) (w : WordWrapper) (f : Array UInt32 → BitVec 64) (Cpu : BitVec 64 → Prop) : Prop where
-  outside : ∀ n ∈ [rtSize, w.cpuWord, w.entry], P.decls.find? (·.name == n) = none
+  outside : ∀ n ∈ [rtSize, w.cpuWord, w.entry, rtFree], P.decls.find? (·.name == n) = none
   size : ∀ h a rc xs Q, h.lookup? a = some (arrayCell rc xs) → Q (sizeWord xs.size) h → P.extCall rtSize [.ptr a] h Q
   cpuWord : ∀ h Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [] h Q
+  /-- An array with one reference and no objects in its slots is gone afterwards, and nothing else changes. -/
+  free : ∀ h a xs Q, h.lookup? a = some (arrayCell 1 xs) →
+    (∀ v h', h'.lookup? a = none → (∀ c, c ≠ a → h'.lookup? c = h.lookup? c) → Q v h') → P.extCall rtFree [.ptr a] h Q
   /-- With the bits of the mask, the machine code answers a word with the lower bits of `f xs`, and writes to no object. -/
   entry : ∀ h a rc xs z Q, h.lookup? a = some (arrayCell rc xs) → Fits xs → Cpu z → z &&& w.mask = w.mask →
     (∀ r, w.result.clamp r = w.result.clamp (f xs) → Q (.word .i64 r) h) →
@@ -40,7 +43,7 @@ theorem wordWrapper_ok {P : ProgEnv} {w : WordWrapper} {f : Array UInt32 → Bit
   intro env jps h a rc xs x dst rest Q hx ha fits next
   have ext := fun n hn => c.outside n hn
   simp only [List.forall_mem_cons] at ext
-  obtain ⟨e1, e2, e3, -⟩ := ext
+  obtain ⟨e1, e2, e3, e4, -⟩ := ext
   have slow : ∀ env' : VarEnv, env'.lookup? 0 = some (.ptr a) → OmniEval P env' [] h
       (.call 8 (.scalar w.result) w.ordinary [0] (.ret 8))
       (fun v h' => v = .word w.result (w.result.clamp (f xs)) ∧ Leaves w.owned h a rc xs h') := fun env' h0 =>
@@ -79,9 +82,19 @@ theorem wordWrapper_ok {P : ProgEnv} {w : WordWrapper} {f : Array UInt32 → Bit
   cases ow : w.owned with
   | false => exact .ret (by rfl) (by rfl) ⟨rfl, ha, fun _ _ => rfl⟩
   | true =>
-    obtain ⟨h', d, hd⟩ := dec_array ha
-    exact .rcDec (v := .ptr a) rfl d (.ret (by rfl) (by rfl)
-      ⟨rfl, by rw [hd, ite_eq_left rfl], fun k hk => by rw [hd, ite_eq_right hk]⟩)
+    by_cases one : rc = 1
+    · subst one
+      refine .guardTrue (show (h.lookup? a).map (·.rc == 1) = some true by rw [ha]; rfl) ?_
+      refine .callExtern (argVals := [.ptr a])
+        (Qmid := fun _ h' => h'.lookup? a = none ∧ ∀ c, c ≠ a → h'.lookup? c = h.lookup? c) rfl e4
+        (c.free _ _ _ _ ha fun _ _ gone others => ⟨gone, others⟩) ?_
+      rintro _ _ ⟨gone, others⟩
+      exact .ret (by rfl) (by rfl) ⟨rfl, gone, others⟩
+    · refine .guardFalse (show (h.lookup? a).map (·.rc == 1) = some false by
+        rw [ha]; exact congrArg some (beq_eq_false_iff_ne.mpr one)) ?_
+      obtain ⟨h', d, hd⟩ := dec_array ha
+      exact .rcDec (v := .ptr a) rfl d (.ret (by rfl) (by rfl)
+        ⟨rfl, by rw [hd, ite_eq_left rfl], fun k hk => by rw [hd, ite_eq_right hk]⟩)
 
 /-! ## The contracts can be met -/
 
@@ -90,15 +103,18 @@ def idealWord (w : WordWrapper) (f : Array UInt32 → BitVec 64) (fn : String) (
     Prop :=
   (fn = rtSize ∧ ∃ a rc xs, args = [.ptr a] ∧ h.lookup? a = some (arrayCell rc xs) ∧ Q (sizeWord xs.size) h) ∨
   (fn = w.cpuWord ∧ args = [] ∧ Q (.word .usize (BitVec.allOnes 64)) h) ∨
+  (fn = rtFree ∧ ∃ a xs, args = [.ptr a] ∧ h.lookup? a = some (arrayCell 1 xs) ∧ Q .unit (h.eraseCell a)) ∨
   (fn = w.entry ∧ ∃ a rc xs z, args = [.ptr a, sizeWord (8 * xs.size), .word .usize z] ∧
     h.lookup? a = some (arrayCell rc xs) ∧ Q (.word .i64 (f xs)) h)
 
 theorem wordContracts_met (w : WordWrapper) (f : Array UInt32 → BitVec 64) (ds : List Decl)
-    (free : ∀ n ∈ [rtSize, w.cpuWord, w.entry], ds.find? (·.name == n) = none) :
+    (free : ∀ n ∈ [rtSize, w.cpuWord, w.entry, rtFree], ds.find? (·.name == n) = none) :
     WordContracts { decls := ds, extCall := idealWord w f } w f (fun _ => True) where
   outside := free
   size h a rc xs Q ha q := .inl ⟨rfl, a, rc, xs, rfl, ha, q⟩
   cpuWord h Q q := .inr (.inl ⟨rfl, rfl, q _ trivial⟩)
-  entry h a rc xs z Q ha _ _ _ q := .inr (.inr ⟨rfl, a, rc, xs, z, rfl, ha, q _ rfl⟩)
+  free h a xs Q ha q := .inr (.inr (.inl ⟨rfl, a, xs, rfl, ha, q _ _ (by rw [lookup_erase, ite_eq_left rfl])
+    fun c hc => by rw [lookup_erase, ite_eq_right hc]⟩))
+  entry h a rc xs z Q ha _ _ _ q := .inr (.inr (.inr ⟨rfl, a, rc, xs, z, rfl, ha, q _ rfl⟩))
 
 end LeanNative.Replace

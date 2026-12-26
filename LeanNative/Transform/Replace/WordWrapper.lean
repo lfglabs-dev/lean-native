@@ -7,6 +7,10 @@ As `arrayWrapper`, without a new array. The machine code gets the address of the
 for the CPU. Every word can be a result, so there is no answer that says "nothing done": the wrapper looks at the word for the CPU
 itself, and calls only if the bits of `mask` are set. The upper bits of the answer are cut off.
 
+A function that owns the argument gives it up at the end. If it has the only reference, the wrapper gives the array back to Lean's
+allocator at once, with `lean_free_object`. `rcDec` would look at every slot for objects to release, which took five times as long as
+the machine code; the slots of an array of `UInt8`, `UInt16` or `UInt32` hold none.
+
 `Proofs/Replace/WordWrapperProof` says what it returns.
 -/
 
@@ -22,8 +26,11 @@ structure WordWrapper extends ArrayWrapper where
   mask : BitVec 64
   deriving Repr, DecidableEq
 
+/-- Lean's own function that gives the memory of one object back and does not look into it. -/
+def rtFree : String := "lean_free_object"
+
 /-- Variables: 0 argument, 1 number of elements, 2 the limit, 3 word for the CPU, 4 mask, 5 their common bits, 7 bytes of the slots,
-8 result of the ordinary code, 9 answer, 10 its lower bits. -/
+8 result of the ordinary code, 9 answer, 10 its lower bits, 11 nothing. -/
 def WordWrapper.body (w : WordWrapper) : Code :=
   let slow : Code := .call 8 (.scalar w.result) w.ordinary [0] (.ret 8)
   .call 1 size64 rtSize [0] <|
@@ -37,7 +44,7 @@ def WordWrapper.body (w : WordWrapper) : Code :=
       .letOp 7 size64 (.shl .usize) [1, 6] <|
       .call 9 (.scalar .i64) w.entry [0, 7, 3] <|
       .letOp 10 (.scalar w.result) (.trunc .i64 w.result) [9] <|
-      if w.owned then .rcDec 0 1 (.ret 10) else .ret 10)
+      if w.owned then .guard (.isUniqueObj 0) (.call 11 .unit rtFree [0] (.ret 10)) (.rcDec 0 1 (.ret 10)) else .ret 10)
     slow
 
 def wordWrapper (w : WordWrapper) : Decl :=
@@ -45,6 +52,7 @@ def wordWrapper (w : WordWrapper) : Decl :=
 
 /-- The types of what the wrapper calls and the runtime does not define. -/
 def WordWrapper.sigs (w : WordWrapper) : List (String × List LNIRType × LNIRType) :=
-  [(w.entry, [.obj, size64, size64], .scalar .i64), (w.cpuWord, [], size64), (w.ordinary, [.obj], .scalar w.result)]
+  [(w.entry, [.obj, size64, size64], .scalar .i64), (w.cpuWord, [], size64), (w.ordinary, [.obj], .scalar w.result)] ++
+    if w.owned then [(rtFree, [.obj], .unit)] else []
 
 end LeanNative.Replace

@@ -70,12 +70,13 @@ The build stops if `check` refuses the linked file. Any other function keeps its
 When the entry is not better, the ordinary code runs: for few elements (below 4 for a result array, `short` in `ArrayWrapper.lean`; `least` in `Entry/Name.lean` for a word),
 and without AVX-512 if the filter or the body is one that LLVM does as well.
 The wrappers are LNIR0 declarations of the root package: `arrayWrapper_ok` and `wordWrapper_ok` say that they return `f xs`, if the calls they make do what `Contracts` says.
+`wordWrapper` gives an array that it owns alone back with Lean's `lean_free_object`, which does not walk the slots as a release does; that these slots hold no objects is part of its contract.
 Not proved: `Contracts` for the runtime and for the machine code in the program, that the program makes the feature word once and hands it on, that the CPUID code
 (`Entry/CpuWord.lean`) leaves out no feature, and that Lean's compiler follows the definition. UInt64 elements are objects on the heap and are refused.
 Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `word.py`, `tamper.py`, `behaviour.py`, `time.py`,
 `programs.py` (random programs against stock; `--maps`, `--folds`, `--mixed`), `kinds.py` (timings: `filters`, `maps`, `folds`, `joins`, `bytes`, `mixed`), `expert.py` (against the expert C of native-benchmarks); planted wrong plans are
 in `test/Wrong.lean`; `yardstick.py` (LLVM, hybrid, C on Lean's slots, expert C); `loops.c` (a kernel and that C on the same buffers),
-`release.c` (what Lean's runtime takes to release and to make an array).
+`release.c` (what Lean's runtime takes to release and to make an array). `own.sh`: arrays that the wrapper frees.
 `x86-entry offer` ends after 60 seconds (`X86_ENTRY_SECONDS`) with exit code 3, and `build-exe` then keeps LLVM's code for the whole program: the kernel cannot be interrupted.
 The relations of the gate (`Is`, `Joins`, ...) are `@[reducible] def` and not `abbrev`: the kernel unfolds an `abbrev` before it compares the arguments, and then counted up to
 the constant in a minimum or maximum of `x * 18446744073709551615 + d`.
