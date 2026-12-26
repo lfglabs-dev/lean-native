@@ -22,6 +22,16 @@ def findFlagVal (args : List String) (flag defaultVal : String) : String :=
     else findFlagVal rest flag defaultVal
 
 
+/-- `--lto` of `build-exe`. Without the flag a hybrid build is linked with ThinLTO, so that calls between stock C and
+    native declarations can be inlined. It stays `off` where that is refused (`--dataflow-workers`) and where the linker
+    may not read bitcode: only the clang and `ld.lld` of the Lean toolchain are known to fit together. -/
+def ltoModeOf (args : List String) (mode : BackendMode) : IO String := do
+  let asked := args.any fun a => a == "--lto" || a.startsWith "--lto="
+  if asked || mode != .hybrid || args.any (·.startsWith Par.flagName) || TargetArch.hostDefault.isDarwin then
+    return findFlagVal args "--lto" "off"
+  let bin := (← resolveLeanSysroot) / "bin"
+  return if (← (bin / "clang").pathExists) && (← (bin / "ld.lld").pathExists) then "thin" else "off"
+
 def positionalInput? (args : List String) : Option String :=
   let rec go : List String → Option String
     | [] => none
@@ -333,6 +343,7 @@ def printUsage : IO Unit := do
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
   IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin] [--enable-dataflow]"
+  IO.println "      without --lto: thin with --backend=hybrid (off with --dataflow-workers), else off"
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -431,7 +442,7 @@ def runMain (args : List String) : IO UInt32 := do
       let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
       let outBin := findFlagVal rest "-o" "a.out"
       let optFlag := findFlagVal rest "--opt" "-O3"
-      let ltoMode := findFlagVal rest "--lto" "off"
+      let ltoMode ← ltoModeOf rest mode
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
       let arch := TargetArch.hostDefault
