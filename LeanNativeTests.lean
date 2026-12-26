@@ -2,6 +2,7 @@ import LeanNative.Tests.KernelRouteTests
 import LeanNative.Tests.ClangRemarksTests
 import LeanNative.Tests.DecisionTests
 import LeanNative.Tests.EligibleTests
+import LeanNative.Tests.PassComparison
 import LeanNative.Tests.Wave1BTests
 import LeanNative.Tests.WaveNext1LachesisSpecLock
 import LeanNative.Tests.Wave2BTests
