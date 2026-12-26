@@ -29,6 +29,8 @@ inductive VR where
   /-- Vector variable `i` with `n` lanes of width `w`, and a vector for a short time. -/
   | vec (n : Nat) (w : IntWidth) (i : Nat)
   | vtmp (n : Nat)
+  /-- A name that `Opt.lean` makes. `comp` makes none. -/
+  | new (n : Nat)
   deriving Repr, DecidableEq
 
 abbrev VOpd := Opd VR

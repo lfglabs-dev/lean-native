@@ -49,7 +49,10 @@ theorem Agree.rhs {r : Rhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈
   | load w b o =>
     simp only [Rhs.uses, List.mem_cons] at hs
     simp only [Rhs.eval, Rhs.map, h.opd fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
-  | lane k i a => simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses]))]
+  | lane k i a | count k a => simp only [Rhs.eval, Rhs.map, h.v a (hs _ (by simp [Rhs.uses]))]
+  | sha n a b =>
+    simp only [Rhs.uses, List.mem_append] at hs
+    simp only [Rhs.eval, Rhs.map, h.opd fun r hr => hs r (.inl hr), h.opd fun r hr => hs r (.inr hr)]
 
 theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q ∈ L) :
     (r.map ρ).eval t = r.eval s := by
@@ -59,7 +62,8 @@ theorem Agree.vrhs {r : VRhs R} (h : Agree ρ L s t) (hs : ∀ q ∈ r.uses, q �
     simp only [VRhs.uses, List.mem_cons] at hs
     simp only [VRhs.eval, VRhs.map, h.opd fun r hr => hs r (.inr hr), h.x b (hs _ (.inl rfl)), h.m]
   | mov a => exact h.v a (hs _ (by simp [VRhs.uses]))
-  | bin k op a b | cmp k op a b | ext n a b | compress k a b =>
+  | nz k a => simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses]))]
+  | bin k op a b | cmp k op a b | ext n a b | compress k a b | test k op a b =>
     simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses]))]
   | blend c a b =>
     simp only [VRhs.eval, VRhs.map, h.v a (hs _ (by simp [VRhs.uses])), h.v b (hs _ (by simp [VRhs.uses])),
