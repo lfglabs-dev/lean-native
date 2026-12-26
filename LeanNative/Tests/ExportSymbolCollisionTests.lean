@@ -58,6 +58,18 @@ private def externShimName : String :=
   "@[noinline] def useH (x : UInt32) : UInt32 := h x + 1\n" ++
   "def main : IO Unit := IO.println s!\"h={useH 5}\"\n"
 
+/-- A user function under the name of a shim that the native module links. Stock Lean knows no such name. -/
+private def shimExport : String :=
+  "@[export lean_native_rt_nat_mul, noinline] def mine (a b : Nat) : Nat := a + b * 2\n" ++
+  "@[noinline] def times (a b : Nat) : Nat := a * b\n" ++
+  "def main (args : List String) : IO Unit :=\n" ++
+  "  IO.println s!\"mine={mine args.length 21} times={times (args.length + 6) 7}\"\n"
+
+/-- The same name called with a type that the shim does not have. -/
+private def shimExtern : String :=
+  "@[extern \"lean_native_rt_nat_mul\"] opaque e : UInt64 → UInt64\n" ++
+  "def main : IO Unit := IO.println s!\"e={e 5}\"\n"
+
 private def check : IO Unit := do
   let lean := ((← resolveLeanSysroot) / "bin" / "lean").toString
   IO.FS.withTempDir fun dir => do
@@ -115,6 +127,25 @@ private def check : IO Unit := do
       -- Controls: an `@[extern]` only calls its symbol, so these agree with stock Lean.
       runs "ExternBody" externBody backend "h=500\n"
       runs "ExternRuntime" externRuntime backend "mine=6 gcd=6\n"
+
+    -- The shims stay inside `lnir.o`: a program may use their names, and cannot call them by accident.
+    for lto in ["off", "thin"] do
+      let src ← source "ShimExport" shimExport
+      let bin := p s!"shim.{lto}.bin"
+      let work := dir / s!"shim.{lto}"
+      let o ← cli #["build-exe", src, "--backend=hybrid", s!"--lto={lto}", "-o", bin]
+        #[("LEAN_NATIVE_KEEP_WORK_DIR", some work.toString), ("TMPDIR", some dir.toString)]
+      unless o.exitCode == 0 do throw <| IO.userError s!"shim export, lto={lto}: {describe o}"
+      let r ← IO.Process.output { cmd := bin }
+      unless r.exitCode == 0 && r.stdout == "mine=42 times=42\n" do
+        throw <| IO.userError s!"shim export, lto={lto}: {describe r}"
+      if lto == "off" then
+        let syms ← IO.Process.output { cmd := "nm", args := #["--defined-only", "-g", (work / "lnir.o").toString] }
+        unless syms.exitCode == 0 && (syms.stdout.splitOn " T l_times").length == 2 &&
+            (syms.stdout.splitOn "lean_native_rt_").length == 1 do
+          throw <| IO.userError s!"lnir.o exports a shim: {describe syms}"
+      let o ← cli #["build-exe", ← source "ShimExtern" shimExtern, "--backend=hybrid", s!"--lto={lto}", "-o", bin]
+      if o.exitCode == 0 then throw <| IO.userError s!"shim called with another type, lto={lto}: {describe o}"
 
     -- The other ingesting routes refuse as well, on source and on `--from-olean`.
     let src ← source "Routes" (fH "l_f")

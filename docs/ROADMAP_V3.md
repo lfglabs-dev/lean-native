@@ -195,7 +195,7 @@ certified sub-cone DAG landing, `CtxFact` producer rules, ThinLTO hybrid bench),
 the LN-A5 / LN-B1 roadmap sync), and [#54](https://github.com/Th0rgal/lean-native/pull/54)
 (`beef7c70`, Tier-0 builds through turbo-lean against main's module cache).
 [#51](https://github.com/Th0rgal/lean-native/pull/51) (`2c948e42`) inlines `lean_native_rt`
-shims into the native cone as runtime bitcode (`-mlink-builtin-bitcode`), removing the
+shims into the native cone as runtime bitcode (`-mlink-builtin-bitcode`; since #413 through an empty C file, see `BuildExe.compileWithRuntime`), removing the
 post-#19 HotPoly out-of-line-shim pessimization. The Spec Card
 (`SPEC_CARDS/WAVE3_CERTIFIED_OPTIMIZATION.md`, base `2c948e42`) is the contract record:
 420 `pureKernelTheorems`, 16 `bvDecideTheorems`.
