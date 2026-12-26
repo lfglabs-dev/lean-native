@@ -9,31 +9,31 @@ open LeanNative.Transform LeanNative.Transform.ScalarJoinArgs
 open LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.ScalarSetter
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 
-variable {n j : Nat} {e o cap : VarEnv} {js outer : JPEnv} {h : Heap} {b k : Code}
+variable {n arity j : Nat} {e o cap : VarEnv} {js outer : JPEnv} {h : Heap} {b k : Code}
     {p : Param} {l : Layout} {Q : Val → Heap → Prop} {prog : ProgEnv}
     {ds : List Decl} {ts : FoldScalarInit.Facts} {ext : ExtOracle} {m : Module}
 
-def Agree (n : Nat) (e o : VarEnv) :=
-  ∀ x, x ≠ n → x ≠ n+1 → o.lookup? x = e.lookup? x
+def Agree (n arity : Nat) (e o : VarEnv) :=
+  ∀ x, (x < n ∨ n + arity ≤ x) → o.lookup? x = e.lookup? x
 
-theorem Agree.bind (a : Agree n e o) (d : VarId) (v : Val) :
-    Agree n (e.bind d v) (o.bind d v) := by
-  intro x hx hy; simp only [lookup_bind, a x hx hy]
+theorem Agree.bind (a : Agree n arity e o) (d : VarId) (v : Val) :
+    Agree n arity (e.bind d v) (o.bind d v) := by
+  intro x hx; simp only [lookup_bind, a x hx]
 
-theorem Agree.args (a : Agree n e o) {xs : List VarId} (hc : clean n xs) :
+theorem Agree.args (a : Agree n arity e o) {xs : List VarId} (hc : clean n arity xs) :
     xs.mapM o.lookup? = xs.mapM e.lookup? := by
-  simp [clean] at hc
-  exact UnboxSim.mapM_congr' fun x hx => a x (fun h => hc.1 (h ▸ hx)) (fun h => hc.2 (h ▸ hx))
+  simp only [clean, List.all_eq_true, decide_eq_true_eq] at hc
+  exact UnboxSim.mapM_congr' fun x hx => a x (hc x hx)
 
-theorem Agree.one (a : Agree n e o) {x : VarId} (hc : clean n [x]) :
+theorem Agree.one (a : Agree n arity e o) {x : VarId} (hc : clean n arity [x]) :
     o.lookup? x = e.lookup? x := by
-  simp [clean] at hc
-  exact a x (Ne.symm hc.1) (Ne.symm hc.2)
+  simp only [clean, List.all_cons, List.all_nil, Bool.and_true, decide_eq_true_eq] at hc
+  exact a x hc
 
 /-- The nonrecursive consumer cannot observe the extra bindings or jump
 back to the changed closure. Internal calls start with an empty stack. -/
-theorem linear_sim (he : OmniEval prog e js h b Q) (hc : linear n b) (a : Agree n e o)
-    (ks : JPEnv) : OmniEval prog o ks h b Q := by
+theorem linear_sim (he : OmniEval prog e js h b Q) (hc : linear n arity b)
+    (a : Agree n arity e o) (ks : JPEnv) : OmniEval prog o ks h b Q := by
   induction he generalizing o <;> simp only [linear, Bool.and_eq_true] at hc <;> try contradiction
   case ret hx hw hq => exact .ret ((a.one hc).trans hx) hw hq
   case letLit ih => exact .letLit (ih hc (a.bind _ _))
@@ -48,41 +48,88 @@ def push (j : Nat) (ps : List Param) (cap : VarEnv) (outer : JPEnv) (body : Code
   JPEntry.mk j ps cap outer body :: outer.filter (·.id != j)
 
 def target (j n : Nat) (p : Param) (l : Layout) (cap : VarEnv) (outer : JPEnv) (b : Code) :=
-  push j (l.params n) cap outer (.alloc p.id l.tag [] (l.slots n (n+1)) b)
+  push j (l.params n) cap outer (.alloc p.id l.tag [] (l.freshSlots n) b)
 
-/-- Allocation and jump commute: the scalar arguments are evaluated before
-leaving the arm; the allocation reads the same values in the captured scope. -/
-theorem jump_sim {x y d : VarId} (hc : linear n b)
-    (he : OmniEval prog e (push j [p] cap outer b) h
-      (.alloc d l.tag [] (l.slots x y) (.jmp j [d])) Q) :
-    OmniEval prog e (target j n p l cap outer b) h (.jmp j [x,y]) Q := by
+private theorem bindParams_lookup_lt :
+    ∀ (fs : List ScalarTy) (n : Nat) (avs : List Val) (c c' : VarEnv),
+      bindParamList (paramsFrom n fs) avs c = some c' → ∀ x, x < n → c'.lookup? x = c.lookup? x
+  | [], _, [], c, c', h, _, _ => by
+    simp only [paramsFrom, bindParamList, Option.some.injEq] at h; subst h; rfl
+  | [], _, _ :: _, _, _, h, _, _ => by simp [paramsFrom, bindParamList] at h
+  | _ :: _, _, [], _, _, h, _, _ => by simp [paramsFrom, bindParamList] at h
+  | _ :: fs, n, v :: avs, c, c', h, x, hx => by
+    simp only [paramsFrom, bindParamList] at h
+    rw [bindParams_lookup_lt fs (n + 1) avs (c.bind n v) c' h x (by omega),
+        lookup_bind, ite_eq_right (show x ≠ n by omega)]
+
+private theorem bind_slots_of_readSlot :
+    ∀ (vs : FoldScalarInit.Slots) (scPairs : List (ScalarTy × BitVec 64)),
+      vs.mapM (FoldScalarInitProofs.readSlot e) = some scPairs →
+      ∃ argVals, (vs.map Prod.fst).mapM e.lookup? = some argVals ∧
+        ∀ (n : Nat) (cap : VarEnv),
+          ∃ env', bindParamList (paramsFrom n (vs.map Prod.snd)) argVals cap = some env' ∧
+            (slotsFrom n (vs.map Prod.snd)).mapM (FoldScalarInitProofs.readSlot env') = some scPairs ∧
+            Agree n vs.length cap env'
+  | [], scPairs, hs => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hs; subst hs
+    exact ⟨[], rfl, fun n cap => ⟨cap, rfl, rfl, fun _ _ => rfl⟩⟩
+  | (x, s) :: rest, scPairs, hs => by
+    obtain ⟨w, post, rfl, hrest⟩ := FoldScalarInitProofs.slot_cons hs
+    have hxSome : ∃ vx, e.lookup? x = some vx ∧
+        FoldScalarInitProofs.readSlot e (x, s) = some (s, w) := by
+      rw [List.mapM_cons] at hs
+      cases hx : e.lookup? x with
+      | none => simp [FoldScalarInitProofs.readSlot, hx] at hs
+      | some vx =>
+        refine ⟨vx, rfl, ?_⟩
+        rw [hrest] at hs
+        cases hrx : FoldScalarInitProofs.readSlot e (x, s) with
+        | none => simp [hrx] at hs
+        | some pr => simp [hrx] at hs; obtain ⟨rfl, _⟩ := hs; rfl
+    obtain ⟨vx, hvx, hread⟩ := hxSome
+    obtain ⟨argRest, hargRest, hbindRest⟩ := bind_slots_of_readSlot rest post hrest
+    refine ⟨vx :: argRest, ?_, fun n cap => ?_⟩
+    · simp [List.mapM_cons, hvx, hargRest]
+    · obtain ⟨env', hbp, hslots, hag⟩ := hbindRest (n + 1) (cap.bind n vx)
+      refine ⟨env', hbp, ?_, ?_⟩
+      · have hln : env'.lookup? n = some vx := by
+          rw [bindParams_lookup_lt (rest.map Prod.snd) (n + 1) argRest (cap.bind n vx) env' hbp n (by omega)]
+          simp [lookup_bind]
+        have hrn : FoldScalarInitProofs.readSlot env' (n, s) = some (s, w) := by
+          simpa [FoldScalarInitProofs.readSlot, hln, hvx] using hread
+        simp [slotsFrom, List.mapM_cons, hrn, hslots]
+      · intro z hz
+        simp only [List.length_cons] at hz
+        have hz' : z < n + 1 ∨ (n + 1) + rest.length ≤ z := by omega
+        rw [hag z hz', lookup_bind, ite_eq_right (show z ≠ n by omega)]
+
+/-- Allocation and jump commute for any `k`-field scalar constructor: the `k` scalar arguments are
+evaluated before leaving the arm; the allocation reads the same values in the captured scope. -/
+theorem jump_sim {vs : FoldScalarInit.Slots} {d : VarId}
+    (hfs : vs.map Prod.snd = l.fields) (hc : linear n l.fields.length b)
+    (he : OmniEval prog e (push j [p] cap outer b) h (.alloc d l.tag [] vs (.jmp j [d])) Q) :
+    OmniEval prog e (target j n p l cap outer b) h (.jmp j (vs.map Prod.fst)) Q := by
   cases he with
   | alloc ha hs hh ev =>
     cases ha
     cases ev with
     | jmp args hj hp body =>
-      simp [push,  JPEntry.id] at hj
-      obtain ⟨rfl,rfl,rfl,rfl⟩ := hj
+      simp [push, JPEntry.id] at hj
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := hj
       simp [List.mapM_cons, lookup_bind] at args
       subst_vars
       simp [bindParamList] at hp
       subst_vars
-      change (l.slots x y).mapM (FoldScalarInitProofs.readSlot e) = _ at hs
-      cases hx : e.lookup? x with
-      | none => simp [Layout.slots, List.mapM_cons, FoldScalarInitProofs.readSlot,hx] at hs
-      | some vx =>
-        cases hy : e.lookup? y with
-        | none => simp [Layout.slots, List.mapM_cons, FoldScalarInitProofs.readSlot,hy] at hs
-        | some vy =>
-          refine .jmp (argVals := [vx,vy]) (params := l.params n) (capEnv := cap)
-            (capJps := outer) (body := .alloc p.id l.tag [] (l.slots n (n+1)) b)
-            (by simp [List.mapM_cons,hx,hy]) (by simp [target,push,JPEntry.id])
-            (env' := (cap.bind n vx).bind (n+1) vy) rfl ?_
-          refine .alloc (objVals := []) rfl ?_ hh (linear_sim body hc (Agree.bind ?_ _ _) _)
-          · change (l.slots n (n+1)).mapM (FoldScalarInitProofs.readSlot _) = _
-            simpa only [Layout.slots,List.mapM_cons,List.mapM_nil,FoldScalarInitProofs.readSlot,hx,hy,
-              lookup_bind,Nat.ne_add_one,↓reduceIte] using hs
-          · intro z hz hw; simp [lookup_bind,hz,hw]
+      change vs.mapM (FoldScalarInitProofs.readSlot e) = _ at hs
+      obtain ⟨argVals, hargs, hbind⟩ := bind_slots_of_readSlot vs _ hs
+      obtain ⟨env', hbp, hslots, hag⟩ := hbind n cap
+      have hlen : vs.length = l.fields.length := by rw [← hfs, List.length_map]
+      rw [hfs] at hbp hslots
+      rw [hlen] at hag
+      exact .jmp (argVals := argVals) (params := l.params n) (capEnv := cap) (capJps := outer)
+        (body := .alloc p.id l.tag [] (l.freshSlots n) b)
+        hargs (by simp [target, push, JPEntry.id]) hbp
+        (.alloc (objs := []) (objVals := []) rfl hslots hh (linear_sim body hc (Agree.bind hag _ _) _))
 
 theorem arms_sim {as bs : List (Alt Code)} {v : Val} {e' : VarEnv}
     (ha : arms ds l j ts as = some bs) (hm : matchCases v h e as none = some (e',b)) :
@@ -105,24 +152,23 @@ theorem arms_sim {as bs : List (Alt Code)} {v : Val} {e' : VarEnv}
 theorem edge_sim {d tag : Nat} {os : List VarId} {ss : FoldScalarInit.Slots} {out : Code}
     (law : SetterSpec ext)
     (hn : ∀ fn : String, ds.find? (·.name == fn) = none → m.decls.find? (·.name == fn) = none)
-    (hc : linear n b) (hf : edge ds l j ts d tag os ss k = some out)
+    (hc : linear n l.fields.length b) (hf : edge ds l j ts d tag os ss k = some out)
     (he : OmniEval (progOf ext m) e (push j [p] cap outer b) h (.alloc d tag os ss k) Q) :
     OmniEval (progOf ext m) e (target j n p l cap outer b) h out Q := by
   unfold edge at hf
   split at hf <;> try contradiction
   rename_i ok
-  obtain ⟨rfl,rfl,_⟩ := ok
+  obtain ⟨rfl, rfl, _⟩ := ok
   split at hf <;> try contradiction
-  rename_i x s y t hs
+  rename_i vs hs
   split at hf <;> try contradiction
   rename_i checked
-  obtain ⟨rfl,rfl,_⟩ := checked
   cases hf
-  exact jump_sim hc (JoinInitProofs.sources_sim law hn hs he)
+  exact jump_sim checked.1 hc (JoinInitProofs.sources_sim law hn hs he)
 
 theorem edges_sim {out : Code} (law : SetterSpec ext)
     (hn : ∀ fn : String, ds.find? (·.name == fn) = none → m.decls.find? (·.name == fn) = none)
-    (hc : linear n b) (hf : edges ds l j ts k = some out)
+    (hc : linear n l.fields.length b) (hf : edges ds l j ts k = some out)
     (he : OmniEval (progOf ext m) e (push j [p] cap outer b) h k Q) :
     OmniEval (progOf ext m) e (target j n p l cap outer b) h out Q := by
   generalize eq : push j [p] cap outer b = js at he
@@ -144,10 +190,10 @@ theorem edges_sim {out : Code} (law : SetterSpec ext)
     obtain ⟨_,hf',hm'⟩ := arms_sim hr hm
     exact .cases hx hm' (ih hf' rfl)
 
-theorem factor_sim {base : Nat} {ps : List Param} (law : SetterSpec ext)
+theorem factor_sim {base stride : Nat} {ps : List Param} (law : SetterSpec ext)
     (hn : ∀ fn : String, ds.find? (·.name == fn) = none → m.decls.find? (·.name == fn) = none)
     (he : OmniEval (progOf ext m) e js h (.jp j ps b k) Q) :
-    OmniEval (progOf ext m) e js h (factor ds base ts j ps b k) Q := by
+    OmniEval (progOf ext m) e js h (factor ds base stride ts j ps b k) Q := by
   unfold factor
   dsimp only
   split <;> try exact he
@@ -156,7 +202,7 @@ theorem factor_sim {base : Nat} {ps : List Param} (law : SetterSpec ext)
   split <;> try exact he
   rename_i _ hf
   cases he with
-  | jp ev => exact .jp (edges_sim law hn checked.2.2.2.2.2.1 hf ev)
+  | jp ev => exact .jp (edges_sim law hn checked.2.2.2.2.2.2.1 hf ev)
 
 theorem factor_passSound (law : SetterSpec ext) (Adm : DeclAdmitted) :
     PassSound ext Adm (fun _ => True) factorModule := by
