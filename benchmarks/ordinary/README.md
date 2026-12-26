@@ -44,9 +44,14 @@ with kernels also need `lake build LeanNativeProofs`.
 Rounds alternate the order of all binaries, the first round is discarded, and
 the result is the median with an order-statistic 95% interval. `one` pins one
 core. `all` leaves the process unpinned: the programs are sequential, so it is
-not a parallel-scaling measurement. `compare` reports a change only when the
-intervals are disjoint and the change is at least 2%, and it lists general and
-specialised changes separately.
+not a parallel-scaling measurement.
+
+`compare` lists general and specialised changes separately and ignores changes
+under 2%. Put both revisions in one `run`: their rounds are then paired and the
+interval is taken over per-round ratios, which removes most of the drift of a
+shared machine. Across two result files the median intervals must be disjoint,
+which only finds large changes on a noisy host. With 24 programs and 95%
+intervals, expect about one false report per configuration pair.
 
 ## Which route a program took
 
