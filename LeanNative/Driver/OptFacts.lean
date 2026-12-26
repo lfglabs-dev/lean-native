@@ -46,6 +46,17 @@ def recordJson (r : Record) : Json :=
     | some (code, _, numbers) => ("reason", .str code) ::
         if numbers.isEmpty then [] else [("numbers", .mkObj (numbers.map fun (k, n) => (k, toJson n)))]
 
+/-- Considered is applied, refused and not eligible together: no site is lost and none counts twice. -/
+theorem considered_eq (rs : List Record) :
+    rs.length = rs.countP (outcome · == "applied") + rs.countP (outcome · == "refused") +
+      rs.countP (outcome · == "not-eligible") := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih =>
+    have : outcome r = "applied" ∨ outcome r = "refused" ∨ outcome r = "not-eligible" := by
+      unfold outcome; split <;> simp
+    rcases this with h | h | h <;> simp [h, ih] <;> omega
+
 /-- One stage. `reasons` lists all there are, also those without a site. -/
 def stageJson (i : Nat) (s : Stage) : Json :=
   let count (o : String) := s.sites.countP (outcome · == o)
