@@ -18,6 +18,7 @@ NO_SIZE = (
      'the clang of the Lean toolchain (23.1.3 in Lean 4.37.1) if it is there, else `clang`, `clang-18` or `clang-19` of the host'),
     ('Linker: lld or the linker that clang calls', 'not fixed', 'LLD 23.1.3 in the toolchain of Lean 4.37.1, else that of the host'),
     ('C library with its loader and threads', 'not fixed', 'that of the host; glibc on Linux'),
+    ('`/usr/bin/sha256sum`, called by the replacement gate', 'not fixed', 'that of the host'),
     ('Operating system', 'not fixed', 'that of the host; CI uses the image `ubuntu-24.04`'),
     ('CPU and memory', 'not fixed', 'that of the host; the manifests of the CPU models name the processors that were tested'),
 )

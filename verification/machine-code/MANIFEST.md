@@ -43,7 +43,7 @@ It computes everything again and only then compares, so a manifest cannot vouch 
    of `TRUSTED.md` whose manifest does not say `complete`, or for a single file of a model.
    **CI can demand the changed digest, not the review.** `CODEOWNERS` names an owner for these files, but `main` has no branch protection on GitHub (26
    December 2026), so GitHub itself does not stop a merge without review or with a failed check. The review is a rule of this project until the
-   owner of the repository turns the protection on.
+   protection is turned on in the settings of the repository.
 
 ## When something changes
 - Model, patch or imports: `fetch.sh`, then `manifest.py --write`, review, digest in `report.py`, and last `trusted_size.py --write`, which
@@ -62,7 +62,7 @@ a run are errors, as for x86. So a change of the forms, or of another file that 
 pull request; `arm64/lower/HARDWARE.md` has the commands.
 
 ## CI
-One step of `roadmap-conformance.yml`, for every pull request and every push to `main`: fetch both trees, check, plant the faults, check the size and
+One step of `roadmap-conformance.yml`, for every pull request against `main` and every push to `main`: fetch both trees, check, plant the faults, check the size and
 print its change against `main`. No Lean build. So CI does not check `emit_forms` or the other machine code theorems again; a job that builds
 the x86 lowering with its model costs about 5 minutes on 8 cores (17 minutes of CPU time), one for ARM 1.2 minutes (1.5), measured without
 the installation of Lean; the x86 job needs the fetched model.
