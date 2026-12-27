@@ -36,33 +36,34 @@ theorem bound_ok {xs : List VarId} {k : Out Code} {c : Code} (h : bound M xs k =
   · exact ⟨‹_›, h⟩
   · cases h
 
-theorem wanted_ok {cfg : Cfg} {split : Bool} {ds : List VarId} {ts : List Test} (h : wanted cfg split Γ ds = ts)
-    (hne : ts ≠ []) : testsOk cfg.M Γ ts [] = true ∧ ∀ t ∈ ts, ∀ x ∈ testVar t, x ∈ ds := by
-  unfold wanted at h
-  dsimp only at h
-  split at h
+theorem wanted_ok {cfg : Cfg} {split : Bool} {ds : List VarId} {ts : List Test} (hw : wanted cfg split Γ ds = ts)
+    (hne : ts ≠ []) (hv : ∀ x ∈ ds, ∃ v, e.lookup? x = some v ∧ isObjVal v = true) :
+    testsOk cfg.M Γ ts [] = true ∧ ∀ t ∈ ts, Ready e h t := by
+  unfold wanted at hw
+  dsimp only at hw
+  split at hw
   · rename_i hc
-    subst h
-    refine ⟨(Bool.and_eq_true _ _ ▸ hc).2, fun t ht x hx => ?_⟩
+    subst hw
+    refine ⟨(Bool.and_eq_true _ _ ▸ hc).2, fun t ht => ?_⟩
     obtain ⟨d, hd, hd'⟩ := List.mem_filterMap.mp ht
     obtain ⟨hi, -, rfl⟩ := Option.map_eq_some_iff.mp hd'
-    split at hx
-    · simp [testVar] at hx
-    · simp only [testVar, List.mem_singleton] at hx; exact hx ▸ hd
-  · exact absurd h.symm hne
+    split
+    · trivial
+    · exact hv d hd
+  · exact absurd hw.symm hne
 
 theorem gate_ok (S : Shims t) {cfg : Cfg} {split : Bool} {ds : List VarId} {go : Bool → Facts → Out Code} {c : Code}
-    (hg : gate cfg split Γ ds go = .ok c) (i : Inv cfg.M Γ e o) (hv : ∀ x ∈ ds, ∃ v, e.lookup? x = some v ∧ isObjVal v = true)
-    (hgo : ∀ s Γ' c' o', go s Γ' = .ok c' → Inv cfg.M Γ' e o' → OmniEval t o' ks h c' Q) : OmniEval t o ks h c Q := by
+    (hg : gate cfg split Γ ds go = .ok c) (i : Inv cfg.M Γ e o h) (hv : ∀ x ∈ ds, ∃ v, e.lookup? x = some v ∧ isObjVal v = true)
+    (hgo : ∀ s Γ' c' o', go s Γ' = .ok c' → Inv cfg.M Γ' e o' h → OmniEval t o' ks h c' Q) : OmniEval t o ks h c Q := by
   unfold gate at hg
   split at hg
   · exact hgo _ _ _ _ hg i
   · rename_i t' ts hw
-    obtain ⟨hok, hd⟩ := wanted_ok hw (by simp)
+    obtain ⟨hok, hd⟩ := wanted_ok (h := h) hw (by simp) hv
     obtain ⟨f, hf, hg⟩ := ok_bind hg
     obtain ⟨g, hg', hg⟩ := ok_bind hg
     cases hg
-    exact branch_ok S i hok (fun t ht x hx => hv x (hd t ht x hx)) (fun o' j => hgo _ _ _ _ hf j)
+    exact branch_ok S i hok hd (fun o' j => hgo _ _ _ _ hf j)
       (fun o' j => hgo _ _ _ _ hg' j)
 
 /-! ## Join points in scope -/
@@ -74,12 +75,12 @@ def Base (cfg : Cfg) (J : Code) (ks : JPEnv) : Prop :=
   | some L => ∃ co, ks = [.mk L.id (L.params ++ wordParams cfg.M L.cert) co [] J]
 
 mutual
-/-- A join point and its translation. -/
+/-- A join point and its translation. It was bound under the heap `h₀`, perhaps not the present one. -/
 def Entry (cfg : Cfg) (J : Code) : JPEntry → JPEntry → Header → Prop
-  | .mk i ps ce cj body, k, H => ∃ co ck body' split Δc Γc,
+  | .mk i ps ce cj body, k, H => ∃ co ck body' split Δc Γc h₀,
       k = .mk i (ps ++ wordParams cfg.M H.cert) co ck body' ∧ H.id = i ∧ H.params = ps ∧
-      certOk cfg.M ps H.cert = true ∧ loopIs cfg i = false ∧ Inv cfg.M Γc ce co ∧ Stack cfg J cj ck Δc ∧
-      gate cfg split (H.cert ++ (ps.map (·.id)).foldl kill Γc) (objs ps)
+      certOk cfg.M ps H.cert = true ∧ loopIs cfg i = false ∧ Inv cfg.M Γc ce co h₀ ∧ Stack cfg J cj ck Δc ∧
+      gate cfg split (H.cert ++ (ps.map (·.id)).foldl kill (calm Γc)) (objs ps)
         (fun s Γ => tr cfg s (pushHeader H Δc) Γ body) = .ok body'
 def Stack (cfg : Cfg) (J : Code) : List JPEntry → List JPEntry → List Header → Prop
   | [], ks, Δ => Δ = [] ∧ Base cfg J ks
@@ -90,7 +91,7 @@ theorem Entry.ids {cfg : Cfg} {J : Code} : ∀ {j k : JPEntry} {H : Header}, Ent
     k.id = j.id ∧ H.id = j.id ∧ loopIs cfg j.id = false
   | .mk .., _, _, h => by
     unfold Entry at h
-    obtain ⟨_, _, _, _, _, _, rfl, h1, _, _, h2, _⟩ := h
+    obtain ⟨_, _, _, _, _, _, _, rfl, h1, _, _, h2, _⟩ := h
     exact ⟨rfl, h1, h2⟩
 
 theorem Base.filter {cfg : Cfg} {J : Code} {i : JoinPointId} (hb : Base cfg J ks) (hi : loopIs cfg i = false) :
@@ -160,7 +161,7 @@ def LoopOk (m : Module) (cfg : Cfg) (J : Code) : Prop :=
 
 /-! ## Agreement of the remaining reads -/
 
-theorem Inv.guard (i : Inv M Γ e o) : ∀ {c : GuardCond} {r : Bool}, c.readVars.all (· < M) = true →
+theorem Inv.guard (i : Inv M Γ e o h) : ∀ {c : GuardCond} {r : Bool}, c.readVars.all (· < M) = true →
     evalGuard c e h = some r → evalGuard c o h = some r := by
   have one : ∀ {x : VarId} {r : Bool} {f : Val → Option Bool}, x < M → (e.lookup? x >>= f) = some r →
       (o.lookup? x >>= f) = some r := by
@@ -199,15 +200,15 @@ theorem mapM_imp {α β : Type} {f g : α → Option β} : ∀ {xs : List α} {y
     obtain ⟨y, h1, ys, h2, h3⟩ := h
     exact ⟨y, hx x (List.mem_cons_self ..) y h1, ys, mapM_imp (fun z hz => hx z (List.mem_cons_of_mem _ hz)) h2, h3⟩
 
-theorem Inv.scalar (i : Inv M Γ e o) {β : Type} {f : Val → Option β} {r : β} (hx : x < M)
+theorem Inv.scalar (i : Inv M Γ e o h) {β : Type} {f : Val → Option β} {r : β} (hx : x < M)
     (hr : (e.lookup? x >>= f) = some r) : (o.lookup? x >>= f) = some r := by
   cases he : e.lookup? x with
   | none => rw [he] at hr; cases hr
   | some v => rw [i.agree x hx v he, ← he]; exact hr
 
-theorem Inv.binds : ∀ {xs : List VarId} {vs : List Val} {Γ : Facts} {e o : VarEnv}, Inv M Γ e o → xs.all (· < M) = true →
+theorem Inv.binds : ∀ {xs : List VarId} {vs : List Val} {Γ : Facts} {e o : VarEnv}, Inv M Γ e o h → xs.all (· < M) = true →
     xs.length = vs.length → Inv M (xs.foldl kill Γ) ((xs.zip vs).foldl (fun e (x, v) => e.bind x v) e)
-      ((xs.zip vs).foldl (fun e (x, v) => e.bind x v) o)
+      ((xs.zip vs).foldl (fun e (x, v) => e.bind x v) o) h
   | [], [], _, _, _, i, _, _ => i
   | x :: xs, v :: vs, _, _, _, i, h, hl => by
     simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -225,10 +226,10 @@ theorem lit_eq {l : Lit} (hl : (evalLit l.normalized == v) = true) (s : ScalarTy
   obtain ⟨rfl, rfl⟩ := this
   simp only [RangeFactsProofs.num, clamp_idem]
 
-theorem Inv.cases (i : Inv M Γ e o) {cfg : Cfg} (hM : cfg.M = M) {split : Bool} {Δ : List Header} {df df' : Option Code}
+theorem Inv.cases (i : Inv M Γ e o h) {cfg : Cfg} (hM : cfg.M = M) {split : Bool} {Δ : List Header} {df df' : Option Code}
     {e' : VarEnv} {br : Code} (he : e.lookup? x = some v) (hd : trOpt cfg split Δ Γ df = .ok df') :
     ∀ {as as' : List (Alt Code)}, trAlts cfg split Δ Γ x as = .ok as' → matchCases v h e as df = some (e', br) →
-      ∃ o' Γ' br', matchCases v h o as' df' = some (o', br') ∧ tr cfg split Δ Γ' br = .ok br' ∧ Inv M Γ' e' o'
+      ∃ o' Γ' br', matchCases v h o as' df' = some (o', br') ∧ tr cfg split Δ Γ' br = .ok br' ∧ Inv M Γ' e' o' h
   | [], _, ht, hm => by
     unfold trAlts at ht; cases ht
     cases df with
@@ -338,11 +339,45 @@ theorem run_params (d : Decl) : (runDecl plan d).params = d.params := by
   · split <;> rfl
   · rfl
 
+/-- The fields that `heads` lists can be read on entry, and hold objects. -/
+def HeadsOk (e : VarEnv) (h : Heap) (c : Code) : Prop :=
+  ∀ x i, (x, i) ∈ heads c → ∃ u v, e.lookup? x = some u ∧ evalPrimOp (.projObj i) [u] h = some v ∧ isObjVal v = true
+
+theorem HeadsOk.none {c : Code} (hc : heads c = []) : HeadsOk e h c := fun x i hx => by rw [hc] at hx; cases hx
+
+/-- Past a binding of `d`, as long as `x` is not `d`. -/
+theorem HeadsOk.skip (H : HeadsOk (e.bind d v) h k) {x : VarId} {i : Nat} (hx : (x, i) ∈ (heads k).filter (·.1 != d)) :
+    ∃ u v, e.lookup? x = some u ∧ evalPrimOp (.projObj i) [u] h = some v ∧ isObjVal v = true := by
+  obtain ⟨hx, hne⟩ := List.mem_filter.mp hx
+  have := H x i hx
+  rwa [lookup_bind, ite_eq_right (by simpa using hne)] at this
+
+theorem HeadsOk.letOp {op : PrimOp} {args : List VarId} {vs : List Val} (ha : args.mapM e.lookup? = some vs)
+    (hv : evalPrimOp op vs h = some v) (ho : (ty == .obj && !isFnAddr op) = true → isObjVal v = true) (H : HeadsOk (e.bind d v) h k) :
+    HeadsOk e h (.letOp d ty op args k) := by
+  intro x i hx
+  unfold heads at hx
+  split at hx
+  · rename_i eq; cases eq
+  · rename_i eq; cases eq
+    rcases List.mem_append.mp hx with hx | hx
+    · split at hx
+      · rename_i hty
+        cases List.mem_singleton.mp hx
+        obtain ⟨u, _, hu, h2, rfl⟩ := mapM_cons_some ha
+        cases h2
+        exact ⟨u, v, hu, hv, ho (by rw [hty]; rfl)⟩
+      · cases hx
+    · exact H.skip hx
+  · rename_i eq; cases eq; exact H.skip hx
+  · cases hx
+
 /-- What the induction carries: the same code still runs, and so does its translation. -/
-def Sim (ext : ExtOracle) (m m' : Module) (e : VarEnv) (js : JPEnv) (h : Heap) (c : Code) (Q : Val → Heap → Prop) : Prop :=
-  OmniEval (progOf ext m') e js h c Q ∧
-  ∀ (cfg : Cfg) (J : Code) (split : Bool) (Δ : List Header) (Γ : Facts) (c' : Code) (o : VarEnv) (ks : JPEnv),
-    LoopOk m cfg J → tr cfg split Δ Γ c = .ok c' → Inv cfg.M Γ e o → Stack cfg J js ks Δ →
+structure Sim (ext : ExtOracle) (m m' : Module) (e : VarEnv) (js : JPEnv) (h : Heap) (c : Code) (Q : Val → Heap → Prop) : Prop where
+  run : OmniEval (progOf ext m') e js h c Q
+  heads : HeadsOk e h c
+  sim : ∀ (cfg : Cfg) (J : Code) (split : Bool) (Δ : List Header) (Γ : Facts) (c' : Code) (o : VarEnv) (ks : JPEnv),
+    LoopOk m cfg J → tr cfg split Δ Γ c = .ok c' → Inv cfg.M Γ e o h → Stack cfg J js ks Δ →
     OmniEval (progOf ext m') o ks h c' Q
 
 theorem params_bound : ∀ {ps : List Param} {vs : List Val} {E E' : VarEnv}, bindParamList ps vs E = some E' →
@@ -382,7 +417,7 @@ theorem mapM_length : ∀ {xs : List VarId} {vs : List Val}, xs.mapM e.lookup? =
     obtain ⟨v, vs', _, h2, rfl⟩ := mapM_cons_some h
     simp [mapM_length h2]
 
-theorem Inv.empty : Inv M [] e e := ⟨fun _ _ _ h => h, all_nil⟩
+theorem Inv.empty : Inv M [] e e h := ⟨fun _ _ _ h => h, all_nil⟩
 
 /-- The empty certificate fits every loop. -/
 theorem certOk_nil {ps : List Param} {C : Facts} (h : certOk M ps C = true) : certOk M ps [] = true := by
@@ -394,7 +429,7 @@ theorem loopOf_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v)
     (H : Sim ext m (runModule plan m) e [] h d.body Q) {cfg : Cfg} {split : Bool} {L : Loop} {c : Code}
     (hfn : L.fn = d.name) (hps : L.params = d.params) (hC : certOk cfg.M d.params L.cert = true)
-    (hb : loopOf cfg split L Γ d = .ok c) (i : Inv cfg.M Γ e o) :
+    (hb : loopOf cfg split L Γ d = .ok c) (i : Inv cfg.M Γ e o h) :
     OmniEval (progOf ext (runModule plan m)) o [] h c Q := by
   unfold loopOf at hb
   obtain ⟨J, hJ, hb⟩ := ok_bind hb
@@ -409,7 +444,7 @@ theorem loopOf_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     · simp only [certOk, Bool.and_eq_true] at hC
       rw [(params_new hvs he' hC.1.1.1 hx).1, pick_self]
     · exact params_old he' hx
-  have i3 : Inv cfg.M L.cert e o2 := by
+  have i3 : Inv cfg.M L.cert e o2 h := by
     refine ⟨fun x hx v hv => i2.agree x hx v (by rw [hsame, hv]), fun f hf => ?_⟩
     have := i2.facts f (List.mem_append_left _ hf)
     cases f <;> simpa only [Holds, at?, hsame] using this
@@ -419,14 +454,14 @@ theorem loopOf_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
   have base : Stack { cfg with loop := some L } J [] [.mk L.id (L.params ++ wordParams cfg.M L.cert) o [] J] [] := by
     unfold Stack Base; exact ⟨rfl, o, rfl⟩
   rw [hps] at base
-  exact .jp (.jmp h1 (by simp [JPEntry.id]) h2 (H.2 { cfg with loop := some L } J _ _ _ _ _ _ ok hJ i3 base))
+  exact .jp (.jmp h1 (by simp [JPEntry.id]) h2 (H.sim { cfg with loop := some L } J _ _ _ _ _ _ ok hJ i3 base))
 
 /-- A rewritten declaration does what the original does, given the simulation for its body. -/
 theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
     (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v) (ho : Objs (objParams d.params) e)
     (H : Sim ext m (runModule plan m) e [] h d.body Q) :
     OmniEval (progOf ext (runModule plan m)) e [] h (runDecl plan d).body Q := by
-  obtain ⟨A, B⟩ := H
+  obtain ⟨A, C, B⟩ := H
   unfold runDecl
   split
   case h_2 => exact A
@@ -440,10 +475,12 @@ theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.
   split at hb <;> try contradiction
   rename_i hts
   simp only [Bool.not_eq_true, Bool.not_eq_false', Bool.and_eq_true, List.all_eq_true] at hts
-  have hvt : ∀ t ∈ p.tests, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v ∧ isObjVal v = true := fun t ht x hx => by
+  have hvt : ∀ t ∈ p.tests, Ready e h t := fun t ht => by
     have := hts.2 t ht
-    cases t <;> simp only [testVar, List.mem_singleton, List.not_mem_nil] at hx
-    subst hx; exact ho _ (by simpa using this)
+    cases t with
+    | small => exact ho _ (by simpa using this)
+    | field => exact C _ _ (List.contains_iff_mem.mp this)
+    | _ => trivial
   split at hb
   · rename_i hL
     have base : Stack p.cfg .unreachable [] [] [] := by unfold Stack Base; rw [hL]; exact ⟨rfl, rfl⟩
@@ -467,54 +504,54 @@ theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.
     obtain ⟨slow, hs, hb⟩ := ok_bind hb
     cases hb
     exact branch_ok S .empty hts.1 hvt
-      (fun o' i => loopOf_ok hd hv ⟨A, B⟩ hfn hps hC hf (by simpa using i))
-      (fun o' i => loopOf_ok (L := { L with cert := [] }) hd hv ⟨A, B⟩ hfn hps (certOk_nil hC) hs i)
+      (fun o' i => loopOf_ok hd hv ⟨A, C, B⟩ hfn hps hC hf (by simpa using i))
+      (fun o' i => loopOf_ok (L := { L with cert := [] }) hd hv ⟨A, C, B⟩ hfn hps (certOk_nil hC) hs i)
 
 theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m && typed m) = true) :
     Rules (progOf ext m) (Sim ext m (runModule plan m)) := by
   constructor
   case ret =>
     intros; rename_i hx hw hq
-    refine ⟨.ret hx hw hq, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.ret hx hw hq, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     cases ht
     exact .ret (i.look (by simpa using hb) hx) hw hq
   case letLit =>
     intros; rename_i ih
-    refine ⟨.letLit ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.letLit ih.1, fun _ _ hx => ih.heads.skip hx, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     obtain ⟨k', hk, ht⟩ := ok_bind ht
     cases ht
-    exact litRule_ok i (by simpa using hb) fun o' j => ih.2 cfg J _ _ _ _ _ _ hL hk j hS
+    exact litRule_ok i (by simpa using hb) fun o' j => ih.sim cfg J _ _ _ _ _ _ hL hk j hS
   case letOp =>
     intro e js h d ty op args vs v k Q ha hv ho ih
-    refine ⟨.letOp ha hv ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.letOp ha hv ih.1, .letOp ha hv ho ih.heads, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     rw [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at hb
     obtain ⟨k', hk, ht⟩ := ok_bind ht
     cases ht
-    refine opRule_ok i (Prod.eta _).symm hb.1 hb.2 ha hv fun o' j => gate_ok S hk j ?_ ?_
+    refine opRule_ok S i (Prod.eta _).symm hb.1 hb.2 ha hv fun o' j => gate_ok S hk j ?_ ?_
     · intro x hx
       split at hx
       · rename_i hty; rw [List.mem_singleton.mp hx]; exact ⟨v, hit, ho hty⟩
       · cases hx
-    · exact fun s Γ' c' o' ht j => ih.2 cfg J _ _ _ _ _ _ hL ht j hS
+    · exact fun s Γ' c' o' ht j => ih.sim cfg J _ _ _ _ _ _ hL ht j hS
   case alloc =>
     intros; rename_i ho hs hh ih
-    refine ⟨.alloc ho hs hh ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.alloc ho hs hh ih.1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     rw [List.cons_append, List.all_cons, List.all_append, Bool.and_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hb
     obtain ⟨k', hk, ht⟩ := ok_bind ht
     cases ht
-    refine .alloc (i.args hb.2.1 ho) (mapM_imp (fun x hx y => i.scalar ?_) hs) hh (ih.2 cfg J _ _ _ _ _ _ hL hk (i.both hb.1) hS)
+    refine .alloc (i.args hb.2.1 ho) (mapM_imp (fun x hx y => i.scalar ?_) hs) hh (ih.sim cfg J _ _ _ _ _ _ hL hk (i.calm.both hb.1) hS)
     exact of_decide_eq_true (List.all_eq_true.mp hb.2.2 _ (List.mem_map_of_mem hx))
   case reuse =>
     intros; rename_i hr ho hs hh ih
-    refine ⟨.reuse hr ho hs hh ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.reuse hr ho hs hh ih.1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     rw [List.cons_append, List.cons_append, List.all_cons, List.all_cons, List.all_append, Bool.and_eq_true, Bool.and_eq_true,
@@ -522,34 +559,36 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
     obtain ⟨k', hk, ht⟩ := ok_bind ht
     cases ht
     refine .reuse (i.look hb.2.1 hr) (i.args hb.2.2.1 ho) (mapM_imp (fun x hx y => i.scalar ?_) hs) hh
-      (ih.2 cfg J _ _ _ _ _ _ hL hk (i.both hb.1) hS)
+      (ih.sim cfg J _ _ _ _ _ _ hL hk (i.calm.both hb.1) hS)
     exact of_decide_eq_true (List.all_eq_true.mp hb.2.2.2 _ (List.mem_map_of_mem hx))
   case rcInc =>
     intros; rename_i hx hh ih
-    refine ⟨.rcInc hx hh ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.rcInc hx hh ih.1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
-    obtain ⟨k', hk, ht⟩ := ok_bind ht
-    split at ht <;> cases ht
+    split at ht
     · rename_i hn
       obtain ⟨-, n, -, h1, -, -⟩ := nat_get i.facts hn
       rw [h1] at hx; cases hx
       have hh := inc_imm hh; subst hh
-      exact ih.2 cfg J _ _ _ _ _ _ hL hk i hS
-    · exact .rcInc (i.look (by simpa using hb) hx) hh (ih.2 cfg J _ _ _ _ _ _ hL hk i hS)
+      exact ih.sim cfg J _ _ _ _ _ _ hL ht i hS
+    · obtain ⟨k', hk, ht⟩ := ok_bind ht
+      cases ht
+      exact .rcInc (i.look (by simpa using hb) hx) hh (ih.sim cfg J _ _ _ _ _ _ hL hk i.calm hS)
   case rcDec =>
     intros; rename_i hx hh ih
-    refine ⟨.rcDec hx hh ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.rcDec hx hh ih.1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
-    obtain ⟨k', hk, ht⟩ := ok_bind ht
-    split at ht <;> cases ht
+    split at ht
     · rename_i hn
       obtain ⟨-, n, -, h1, -, -⟩ := nat_get i.facts hn
       rw [h1] at hx; cases hx
       have hh := dec_imm hh; subst hh
-      exact ih.2 cfg J _ _ _ _ _ _ hL hk i hS
-    · exact .rcDec (i.look (by simpa using hb) hx) hh (ih.2 cfg J _ _ _ _ _ _ hL hk i hS)
+      exact ih.sim cfg J _ _ _ _ _ _ hL ht i hS
+    · obtain ⟨k', hk, ht⟩ := ok_bind ht
+      cases ht
+      exact .rcDec (i.look (by simpa using hb) hx) hh (ih.sim cfg J _ _ _ _ _ _ hL hk i.calm hS)
   case callInternal =>
     intro e js h d ty fn args vs D ce k Q Qmid ha hf hp hce ihb ho ihk
     have hname : (D.name == fn) = true := by have := List.find?_some hf; exact this
@@ -558,7 +597,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
     rw [show m.decls.find? (·.name == fn) = some D from hf, Option.map_some] at hfind
     have hbody' := enter_ok S hf' (params_bound hp) hce ihb
     have hp' : bindParamList (runDecl plan D).params vs [] = some ce := by rw [run_params]; exact hp
-    refine ⟨.callInternal ha hfind hp' hbody' fun v h' hq => (ihk v h' hq).1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.callInternal ha hfind hp' hbody' fun v h' hq => (ihk v h' hq).1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     rw [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at hb
@@ -569,17 +608,18 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
         have := S.free _ (callRule_shim hr)
         rw [show (progOf ext (runModule plan m)).decls = (runModule plan m).decls from rfl, hfind] at this
         cases this
-    simp only [hnone, Option.getD_none, List.nil_append] at ht
-    have plain : ∀ {k'}, gate cfg split (kill Γ d) (if ty == .obj then [d] else []) (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
+    have hafter : after cfg.M Γ d ty fn args = calm Γ := by simp [after, hnone]
+    simp only [hnone, hafter, Option.getD_none, List.nil_append] at ht
+    have plain : ∀ {k'}, gate cfg split (kill (calm Γ) d) (if ty == .obj then [d] else []) (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
         OmniEval (progOf ext (runModule plan m)) o ks h (.call d ty fn args k') Q := by
       intro k' hg
-      refine .callInternal (i.args hb.2 ha) hfind hp' hbody' fun v h' hq => gate_ok S hg (i.both hb.1) ?_ ?_
+      refine .callInternal (i.args hb.2 ha) hfind hp' hbody' fun v h' hq => gate_ok S hg (i.calm.both hb.1) ?_ ?_
       · intro x hx
         split at hx
         · rename_i hty; rw [List.mem_singleton.mp hx]; exact ⟨v, hit, ho v h' hq hty⟩
         · cases hx
-      · exact fun s Γ' c' o' ht j => (ihk v h' hq).2 cfg J _ _ _ _ _ _ hL ht j hS
-    have plain' : ∀ {c'}, (do return (Code.call d ty fn args) (← gate cfg split (kill Γ d) (if ty == .obj then [d] else []) fun s Γ => tr cfg s Δ Γ k) : Out Code)
+      · exact fun s Γ' c' o' ht j => (ihk v h' hq).sim cfg J _ _ _ _ _ _ hL ht j hS
+    have plain' : ∀ {c'}, (do return (Code.call d ty fn args) (← gate cfg split (kill (calm Γ) d) (if ty == .obj then [d] else []) fun s Γ => tr cfg s Δ Γ k) : Out Code)
         = .ok c' → OmniEval (progOf ext (runModule plan m)) o ks h c' Q := by
       intro c' hg
       obtain ⟨k', hk', hg⟩ := ok_bind hg
@@ -597,11 +637,11 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
       rw [← eq_of_beq hcond.1, show m.decls.find? (·.name == fn) = _ from hf] at hD'
       cases hD'
       rw [hpar] at hp
-      obtain ⟨args', ws, o', rfl, h1, h2, j⟩ := jump_ok (Γc := []) (co := (Stack.loop hLoop hS).choose) i
+      obtain ⟨args', ws, o', rfl, h1, h2, j⟩ := jump_ok (Γc := []) (h₀ := h) (co := (Stack.loop hLoop hS).choose) i
         ⟨(fun _ _ _ h => by cases h), all_nil⟩ hC (Option.some.inj hT) ha hp
       have hret : ∀ v h', Qmid v h' → Q v h' := by
         intro v h' hq
-        have := (ihk v h' hq).1
+        have := (ihk v h' hq).run
         have hr := hcond.2
         cases k <;> simp only [isRet, Bool.false_eq_true, beq_iff_eq] at hr
         cases this with
@@ -609,7 +649,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
       have base : Stack cfg J [] [.mk L.id (L.params ++ wordParams cfg.M L.cert) (Stack.loop hLoop hS).choose [] J] [] := by
         unfold Stack Base; rw [hLoop]; exact ⟨rfl, _, rfl⟩
       exact OmniEval.mono (.jmp h1 (Stack.loop hLoop hS).choose_spec h2
-        (ihb.2 cfg J _ _ _ _ _ _ hL hJ (j.weaken fun f hf => List.mem_append_left _ hf) base)) hret
+        (ihb.sim cfg J _ _ _ _ _ _ hL hJ (j.weaken fun f hf => List.mem_append_left _ hf) base)) hret
     · split at ht
       · cases ht
       · exact plain' ht
@@ -618,21 +658,21 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
     intro e js h d ty fn args vs k Q Qmid ha hf hx ho ihk
     have hfind := find_run (plan := plan) hc fn
     rw [show m.decls.find? (·.name == fn) = none from hf, Option.map_none] at hfind
-    refine ⟨.callExtern ha hfind hx fun v h' hq => (ihk v h' hq).1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.callExtern ha hfind hx fun v h' hq => (ihk v h' hq).1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     rw [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at hb
-    have go : ∀ {fs k'} v h', Qmid v h' → gate cfg split (fs ++ kill Γ d) (if ty == .obj then [d] else []) (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
-        ∀ o', Inv cfg.M (fs ++ kill Γ d) (e.bind d v) o' → OmniEval (progOf ext (runModule plan m)) o' ks h' k' Q := by
+    have go : ∀ {fs k'} v h', Qmid v h' → gate cfg split (fs ++ kill (after cfg.M Γ d ty fn args) d) (if ty == .obj then [d] else []) (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
+        ∀ o', Inv cfg.M (fs ++ kill (after cfg.M Γ d ty fn args) d) (e.bind d v) o' h' → OmniEval (progOf ext (runModule plan m)) o' ks h' k' Q := by
       intro fs k' v h' hq hg o' j
       refine gate_ok S hg j ?_ ?_
       · intro x hx
         split at hx
         · rename_i hty; rw [List.mem_singleton.mp hx]; exact ⟨v, hit, ho v h' hq hty⟩
         · cases hx
-      · exact fun s Γ' c' o' ht j => (ihk v h' hq).2 cfg J _ _ _ _ _ _ hL ht j hS
+      · exact fun s Γ' c' o' ht j => (ihk v h' hq).sim cfg J _ _ _ _ _ _ hL ht j hS
     have plain : ∀ {c'}, (do
-          return ((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).1 (← gate cfg split (((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).2 ++ kill Γ d) (if ty == .obj then [d] else [])
+          return ((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).1 (← gate cfg split (((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).2 ++ kill (after cfg.M Γ d ty fn args) d) (if ty == .obj then [d] else [])
             fun s Γ => tr cfg s Δ Γ k) : Out Code) = .ok c' → OmniEval (progOf ext (runModule plan m)) o ks h c' Q := by
       intro c' hg
       obtain ⟨k', hk', hg⟩ := ok_bind hg
@@ -640,7 +680,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
       cases hr : callRule cfg.M Γ d ty fn args with
       | none =>
         rw [hr] at hk'
-        exact .callExtern (i.args hb.2 ha) hfind hx fun v h' hq => go v h' hq hk' _ (i.both hb.1)
+        exact .callExtern (i.args hb.2 ha) hfind hx fun v h' hq => go v h' hq hk' _ (by simpa [after, hr] using i.calm.both hb.1)
       | some st =>
         rw [hr] at hk'
         exact callRule_ok S i (c := st.1) (fs := st.2) hr hb.1 hb.2 ha hx fun v h' hq => go v h' hq hk'
@@ -662,17 +702,17 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
     · exact plain ht
   case cases =>
     intro e js h x v as df e' br Q hx hm ih
-    refine ⟨.cases hx hm ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.cases hx hm ih.1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     obtain ⟨as', has, ht⟩ := ok_bind ht
     obtain ⟨df', hdf, ht⟩ := ok_bind ht
     cases ht
     obtain ⟨o', Γ', br', h1, h2, h3⟩ := i.cases rfl hx hdf has hm
-    exact .cases (i.look (by simpa using hb) hx) h1 (ih.2 cfg J _ _ _ _ _ _ hL h2 h3 hS)
+    exact .cases (i.look (by simpa using hb) hx) h1 (ih.sim cfg J _ _ _ _ _ _ hL h2 h3 hS)
   case jp =>
     intro e js h id ps body k Q ih
-    refine ⟨.jp ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.jp ih.1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     dsimp only at ht
     split at ht <;> try contradiction
@@ -681,43 +721,43 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m &&
     obtain ⟨body', hbody, ht⟩ := ok_bind ht
     obtain ⟨k', hk, ht⟩ := ok_bind ht
     cases ht
-    refine .jp (ih.2 cfg J _ _ _ _ _ _ hL hk i ?_)
+    refine .jp (ih.sim cfg J _ _ _ _ _ _ hL hk i ?_)
     unfold Stack pushHeader
     refine ⟨_, _, _, _, rfl, rfl, ?_, hS.filter hcond.2⟩
     unfold Entry
-    exact ⟨o, ks, body', split, Δ, Γ, rfl, rfl, rfl, hcond.1, hcond.2, i, hS, hbody⟩
+    exact ⟨o, ks, body', split, Δ, Γ, h, rfl, rfl, rfl, hcond.1, hcond.2, i, hS, hbody⟩
   case jmp =>
     intro e js h id args vs ps ce cj body e' Q ha hf hp ho ih
-    refine ⟨.jmp ha hf hp ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.jmp ha hf hp ih.1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨K, H, hK, hH, hE⟩ := hS.find hf
     rw [hH] at ht
     dsimp only at ht
     have hE' := hE
     unfold Entry at hE
-    obtain ⟨co, ck, body', s, Δc, Γc, rfl, hid, rfl, hC, hloop, ic, hSc, hbody⟩ := hE
+    obtain ⟨co, ck, body', s, Δc, Γc, h₀, rfl, hid, rfl, hC, hloop, ic, hSc, hbody⟩ := hE
     obtain ⟨args', ws, o', rfl, h1, h2, j⟩ := jump_ok i ic hC ht ha hp
-    refine .jmp h1 hK h2 (gate_ok S hbody j (fun x hx => ho x (List.contains_iff_mem.mp (List.mem_filter.mp hx).2)) fun s' Γ' c' o' ht j => ih.2 cfg J _ _ _ _ _ _ hL ht j ?_)
+    refine .jmp h1 hK h2 (gate_ok S hbody j (fun x hx => ho x (List.contains_iff_mem.mp (List.mem_filter.mp hx).2)) fun s' Γ' c' o' ht j => ih.sim cfg J _ _ _ _ _ _ hL ht j ?_)
     unfold Stack pushHeader
     exact ⟨_, _, _, _, rfl, rfl, hE', by rw [hid]; exact hSc.filter hloop⟩
   case guardTrue =>
     intros; rename_i hg ih
-    refine ⟨.guardTrue hg ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.guardTrue hg ih.1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     obtain ⟨a', ha, ht⟩ := ok_bind ht
     obtain ⟨b', hb', ht⟩ := ok_bind ht
     cases ht
-    exact .guardTrue (i.guard hb hg) (ih.2 cfg J _ _ _ _ _ _ hL ha i hS)
+    exact .guardTrue (i.guard hb hg) (ih.sim cfg J _ _ _ _ _ _ hL ha i hS)
   case guardFalse =>
     intros; rename_i hg ih
-    refine ⟨.guardFalse hg ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
+    refine ⟨.guardFalse hg ih.1, .none rfl, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     obtain ⟨a', ha, ht⟩ := ok_bind ht
     obtain ⟨b', hb', ht⟩ := ok_bind ht
     cases ht
-    exact .guardFalse (i.guard hb hg) (ih.2 cfg J _ _ _ _ _ _ hL hb' i hS)
+    exact .guardFalse (i.guard hb hg) (ih.sim cfg J _ _ _ _ _ _ hL hb' i hS)
 
 /-- On entry every parameter has a value, and those declared `.obj`, and the object fields of the heap, hold objects. -/
 def entryAdm : DeclAdmitted := fun fn ps roots e h =>

@@ -21,21 +21,13 @@ structure Scan where
   tails  : List (List VarId) := []
   jumps  : List (JoinPointId × List VarId) := []
   joins  : List (JoinPointId × List Param) := []
-  lits   : List VarId := []
-  /-- An operation that is no step of a countdown: neither `x - literal` nor a comparison with a literal. -/
-  real   : Bool := false
+  /-- `(d, x, i)`: `d` is field `i` of `x`. -/
+  projs  : List (VarId × VarId × Nat) := []
   deriving Inhabited
-
-def Scan.countdown (s : Scan) (f : String) (args : List VarId) : Bool :=
-  match arith? f, args with
-  | some .sub, [_, b] => s.lits.contains b
-  | some _, _ => false
-  | none, _ => args.any s.lits.contains
 
 def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List VarId) : Scan :=
   if (arith? f).isSome || (cmp? f).isSome then
     { s with
-      real := s.real || !s.countdown f args
       nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats
       subs := match arith? f, args with | some .sub, [a, b] => (b, a) :: s.subs | _, _ => s.subs
       cmps := if (cmp? f).isSome then args ++ s.cmps else s.cmps
@@ -47,10 +39,11 @@ def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List V
 
 mutual
 def scan (fn : String) (s : Scan) : Code → Scan
-  | .letLit d _ (.imm _) k => scan fn { s with lits := d :: s.lits } k
   | .letLit _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => scan fn s k
-  | .letOp d ty _ _ k =>
-    scan fn { s with opaq := if ty == .obj then d :: s.opaq else s.opaq } k
+  | .letOp d ty op args k =>
+    scan fn { s with
+      opaq := if ty == .obj then d :: s.opaq else s.opaq
+      projs := match op, args with | .projObj i, [x] => (d, x, i) :: s.projs | _, _ => s.projs } k
   | .call d ty f args k =>
     if f == fn && isRet d k then { s with tails := args :: s.tails } else scan fn (s.call d ty f args) k
   | .cases _ as df => scanOpt fn (scanAlts fn s as) df
@@ -103,6 +96,7 @@ def loopTests (C : Facts) : List Test :=
   (natsOf C).map (.small · small) ++ C.filterMap fun
     | .rng x 1 _ => if (natsOf C).contains x then some (.least x 1) else none
     | .le x y _ => if (natsOf C).contains x && (natsOf C).contains y then some (.le x y) else none
+    | .fld x i hi => some (.field x i hi)
     | _ => none
 
 /-- What decides whether a copy pays: instructions, operations on `Nat`, and whether some are done already. -/
@@ -222,20 +216,33 @@ def trim (before : Size) (d : Decl) (start : List (VarId × Nat) → Option Plan
 def groups (xs : List VarId) : List (List VarId) :=
   xs.map ([·]) ++ xs.flatMap fun x => xs.filterMap fun y => if x < y then some [x, y] else none
 
-/-- Plans for `d`, the one that removes most first. -/
+/-- `(y, x, i)`: `y` is field `i` of the parameter `x`, which every round reads at its start and passes on
+    unchanged. One test before the loop can stand for a test of `y` in each round. -/
+def fixed (s : Scan) (want : List VarId) (d : Decl) : List (VarId × VarId × Nat) :=
+  let hs := heads d.body
+  s.projs.filter fun (y, x, i) => want.contains y && hs.contains (x, i) &&
+    s.tails.all fun args => (d.params.zip args).all fun (p, a) => p.id != x || a == x
+
+/-- Plans for `d`: first those that test the `fixed` fields before the loop, if the heap does not change in it. In each
+    group the plan that removes most comes first. -/
 def plans (before : Size) (d : Decl) : List Plan :=
   let s := scan d.name {} d.body
   let M := d.maxVar + 1
   let want := flow s d.params s.nats
-  let hints := ((s.opaq.filter want.contains).take maxOps).map (·, small)
+  let opaq := s.opaq.filter want.contains
   let certs := s.joins.map fun (i, ps) => (i, guess s want ps)
   let own := d.params.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
   let cfg : Cfg := { M, certs, strict := true }
-  if s.tails.isEmpty || !s.real || (round d.name [] d.body).heavy then [] else
+  let held := (fixed s want d).take maxOps
+  if s.tails.isEmpty || (round d.name [] d.body).heavy then [] else
+  let group (held : List (VarId × VarId × Nat)) : List Plan :=
+    let flds := (held.map fun (_, x, i) => Fact.fld x i small).eraseDups
+    let hints := ((opaq.filter fun y => !held.any (·.1 == y)).take maxOps).map (·, small)
     let start (hints : List (VarId × Nat)) : Option Plan :=
-      let cert := guess s want d.params
+      let cert := flds ++ guess s want d.params
       let loop : Loop := { fn := d.name, id := d.body.maxJp + 1, params := d.params, cert }
-      settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert }
+      (settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert }).filter fun p =>
+        flds.all fun f => p.cfg.loop.any (·.cert.contains f)
     let carried (p : Plan) := match p.cfg.loop with
       | some L => s.tails.any fun args => (d.params.zip args).any fun (q, a) => q.id != a && (natsOf L.cert).contains q.id
       | none => false
@@ -262,10 +269,11 @@ def plans (before : Size) (d : Decl) : List Plan :=
       let q := trimmed p
       match narrow p with | some r => if score q < score r then r else q | none => q
     ((all.filterMap (·.map final)).filter carried).map best
+  if held.isEmpty then group [] else group held ++ group []
 
-/-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one and does more with it
-    than count down, no round allocates or calls a closure, the copy adds few instructions for each
-    operation it removes, and it removes more than the tests inside the loop and the calls of a round weigh. -/
+/-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one, no round allocates or
+    calls a closure, the copy adds few instructions for each operation it removes, and it removes more than the
+    tests inside the loop and the calls of a round weigh. -/
 def plan (d : Decl) : Option Plan :=
   let s := measure none {} d.body
   if s.done || s.ops == 0 || s.size > maxSize then none else
