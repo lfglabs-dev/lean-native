@@ -34,10 +34,14 @@ def check(work):
     search = os.environ.get('LEAN_PATH', '')
     tools(work)
     os.environ['LEAN_PATH'] = search  # load the driver, not the trial-only oleans
-    cases = scan(Path('benchmarks/fusion/CallCases.lean').read_text(), work, ['plain', 'traced', 'callback', 'subtotal'])
+    cases = scan(Path('benchmarks/fusion/CallCases.lean').read_text(), work, ['plain', 'traced', 'callback', 'subtotal', 'nestedSum', 'prefixSum'])
     for name, row in cases.items():
-        if row['stockMatched'] != (not name.startswith('subtotal')):
+        if name.startswith(('subtotal', 'nestedSum', 'prefixSum')) and row['stockMatched']:
             raise ValueError(f'revisit stock comparison: {row}')
+        if name.startswith(('plain', 'traced', 'callback')) and not row['stockMatched']:
+            raise ValueError(f'unexpected stock miss: {row}')
+        if row['recordReplayMatched'] != (row['stockMatched'] or name.startswith('subtotal')):
+            raise ValueError(f'revisit record comparison: {row}')
         if ('dbgTrace' in row['outsideQuiet']) != name.startswith('traced'):
             raise ValueError(row)
         if bool(row['localIndirectBodies']) != name.startswith('callback'):
@@ -54,6 +58,8 @@ def check(work):
     before, after = (root / 'programs/order_report.lean').read_text().split('def main ')
     src = 'module\nmeta import Generate\npublic section\n' + before + '\n#trial_fold off\ndef main ' + after
     report = scan(src, work, ['report'])
+    if any(row['stockMatched'] or row['recordReplayMatched'] for row in report.values()):
+        raise ValueError('revisit open report replay result')
     if not all(row['outsideQuiet'] for row in report.values()):
         raise ValueError('revisit open report quiet-list result')
     for rows in [cases, report]:

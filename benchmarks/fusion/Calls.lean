@@ -29,6 +29,30 @@ private def indirectSites (root : Name) : CoreM (Array Name) := do
     todo := edges ++ todo
   return sites.qsort Name.lt
 
+/-- Experimental fresh replay: add only flat monomorphic local records over Nat/Bool.
+Rebuild the inductive through addDecl, not by transplanting an environment extension.
+The ordinary production comparison remains separate. -/
+private def withRecords (user : Environment) (d : DefinitionVal) : CoreM Unit := do
+  let (seen, missing) := closureUntil (fun n => !user.constants.map₂.contains n) user.find? d.name
+  unless missing.isEmpty do throwError "incomplete dependencies"
+  for n in seen.keys.toArray.qsort Name.lt do
+    unless user.constants.map₂.contains n do continue
+    let some (.inductInfo v) := user.find? n | continue
+    let [ctor] := v.ctors | throwError "not a record: {n}"
+    let some (.ctorInfo c) := user.find? ctor | throwError "missing constructor: {ctor}"
+    unless isStructure user n && v.all == [n] && v.levelParams.isEmpty && v.type == mkSort .one &&
+        v.numParams == 0 && v.numIndices == 0 && v.numNested == 0 && !v.isUnsafe && !v.isRec &&
+        c.induct == n && !c.isUnsafe && c.numFields > 0 do throwError "unsupported record: {n}"
+    let mut ty := c.type
+    for _ in [:c.numFields] do
+      let .forallE _ field rest _ := ty | throwError "bad constructor: {ctor}"
+      unless field.isConstOf ``Nat || field.isConstOf ``Bool do throwError "unsupported field: {ctor}"
+      ty := rest
+    unless ty == mkConst n do throwError "bad constructor result: {ctor}"
+    addDecl (.inductDecl [] 0 [{name := n, type := v.type, ctors := [{name := ctor, type := c.type}]}] false)
+    Compiler.LCNF.main #[n] {}
+  ThreadRules.addFresh user d
+
 private def scan : CoreM Unit := do
   let env ← getEnv
   let mut roots := #[]
@@ -50,11 +74,13 @@ private def scan : CoreM Unit := do
       throwError "missing or ambiguous stock candidate: {n}"
   -- A miss can mean unavailable dependencies or a mismatch, not necessarily different code.
   let stock ← followsStock (roots.toList.map symbol)
+  let records ← stockCandidates "" (fun s _ => roots.any (fun n => symbol n == s)) (withRecords env)
   for root in roots do
       let calls := ((← reachedCalls root).toList.eraseDups.mergeSort Name.lt).toArray
       let unknown := calls.filter (!quiet ·)
       let sites ← indirectSites root
       IO.println (Json.mkObj [("localIndirectBodies", toJson sites),
+        ("recordReplayMatched", toJson (records.any (·.1 == symbol root))),
         ("stockMatched", toJson (stock.contains (symbol root))),
         ("root", toJson root), ("calls", toJson calls),
         ("outsideQuiet", toJson unknown), ("diagnosticOnly", toJson true)]).compress

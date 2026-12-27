@@ -18,4 +18,12 @@ structure Item where
 
 @[noinline] def subtotal (xs : List Item) := (xs.map (·.cost)).foldl Nat.add 0
 
+structure Nested where
+  item : Item
+
+@[noinline] def nestedSum (xs : List Nested) := (xs.map (·.item.cost)).foldl Nat.add 0
+
+-- Isolate the take lowering from the record replay question.
+@[noinline] def prefixSum (xs : List Nat) := ((xs.take 10).map Nat.succ).foldl Nat.add 0
+
 #trial_fold off
