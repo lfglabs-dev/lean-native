@@ -35,7 +35,7 @@ theorem cancel_usesVar {y : VarId} (x : VarId) :
     ∀ (n : Nat) (k : Code) {kb : Code}, cancelReadOnlyBorrow? x n k = some kb →
       k.usesVar y = false → kb.usesVar y = false
   | n, .rcDec src m kRest, kb, hc, hu => by
-    simp only [cancelReadOnlyBorrow?] at hc
+    simp only [cancel_eqs] at hc
     simp only [Code.usesVar, Bool.or_eq_false_iff] at hu
     split at hc
     · rename_i hs
@@ -48,7 +48,7 @@ theorem cancel_usesVar {y : VarId} (x : VarId) :
         · cases hc
     · cases hc
   | n, .letLit dst ty lit k, kb, hc, hu => by
-    simp only [cancelReadOnlyBorrow?] at hc
+    simp only [cancel_eqs] at hc
     split at hc
     · cases hc
     · cases hk : cancelReadOnlyBorrow? x n k with
@@ -61,7 +61,7 @@ theorem cancel_usesVar {y : VarId} (x : VarId) :
         · rename_i hd; simp only [hd, Bool.false_eq_true, ↓reduceIte] at hu
           exact cancel_usesVar x n k hk hu
   | n, .letOp dst ty op args k, kb, hc, hu => by
-    simp only [cancelReadOnlyBorrow?] at hc
+    simp only [cancel_eqs] at hc
     split at hc
     · cases hc
     · cases hk : cancelReadOnlyBorrow? x n k with
@@ -74,16 +74,16 @@ theorem cancel_usesVar {y : VarId} (x : VarId) :
         · rfl
         · rename_i hd; have h2 := hu.2; simp only [hd, Bool.false_eq_true, ↓reduceIte] at h2
           exact cancel_usesVar x n k hk h2
-  | _, .alloc .., _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | _, .reuse .., _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | _, .rcInc .., _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | _, .call .., _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | _, .cases .., _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | _, .jp .., _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | _, .jmp .., _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | _, .guard .., _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | _, .ret _, _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | _, .unreachable, _, hc, _ => by simp [cancelReadOnlyBorrow?] at hc
+  | _, .alloc .., _, hc, _ => by simp [cancel_eqs] at hc
+  | _, .reuse .., _, hc, _ => by simp [cancel_eqs] at hc
+  | _, .rcInc .., _, hc, _ => by simp [cancel_eqs] at hc
+  | _, .call .., _, hc, _ => by simp [cancel_eqs] at hc
+  | _, .cases .., _, hc, _ => by simp [cancel_eqs] at hc
+  | _, .jp .., _, hc, _ => by simp [cancel_eqs] at hc
+  | _, .jmp .., _, hc, _ => by simp [cancel_eqs] at hc
+  | _, .guard .., _, hc, _ => by simp [cancel_eqs] at hc
+  | _, .ret _, _, hc, _ => by simp [cancel_eqs] at hc
+  | _, .unreachable, _, hc, _ => by simp [cancel_eqs] at hc
 
 theorem cancelOr_usesVar {y src : VarId} (hs : src ≠ y) (n : Nat) {k : Code}
     (hu : k.usesVar y = false) : (cancelOr src n k).usesVar y = false := by

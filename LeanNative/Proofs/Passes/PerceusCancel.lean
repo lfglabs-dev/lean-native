@@ -166,7 +166,7 @@ theorem cancel_eval {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {x 
       EnvRel (idBelow h.nextAddr) [] env env → RJpsRel (idBelow h.nextAddr) jps jps →
       OmniEval prog env jps h1 k Q → OmniEval prog env jps h kb (OrLift n₀ h.nextAddr Q)
   | .rcDec src m kRest, kb, env, jps, h, h1, w, Q, hc, hx, hI, H0, hE, hJ, hEv => by
-    simp only [cancelReadOnlyBorrow?] at hc
+    simp only [cancel_eqs] at hc
     by_cases hs : src = x
     · subst hs
       simp only [beq_self_eq_true, ↓reduceIte] at hc
@@ -215,7 +215,7 @@ theorem cancel_eval {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {x 
     · have : (src == x) = false := by simpa using hs
       simp [this] at hc
   | .letLit dst ty lit k, kb, env, jps, h, h1, w, Q, hc, hx, hI, H0, hE, hJ, hEv => by
-    simp only [cancelReadOnlyBorrow?] at hc
+    simp only [cancel_eqs] at hc
     by_cases hd : dst = x
     · subst hd; simp at hc
     · have hd' : (dst == x) = false := by simpa using hd
@@ -231,7 +231,7 @@ theorem cancel_eval {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {x 
             (envRel_bind' dst (valRel_refl_nonptr (evalLit_ne_ptr lit)) hE) hJ hk')
           rw [lookup_bind]; simp only [Ne.symm hd, ↓reduceIte]; exact hx
   | .letOp dst ty op args k, kb, env, jps, h, h1, w, Q, hc, hx, hI, H0, hE, hJ, hEv => by
-    simp only [cancelReadOnlyBorrow?] at hc
+    simp only [cancel_eqs] at hc
     by_cases hd : (dst == x || op == .isShared) = true
     · simp [hd] at hc
     · simp only [hd, Bool.false_eq_true, ↓reduceIte] at hc
@@ -257,16 +257,16 @@ theorem cancel_eval {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {x 
           rw [hop'] at hv'; cases hv'
           refine .letOp hargs hop' (cancel_eval hX hN k hk ?_ hI H0 (envRel_bind' dst hvv hE) hJ hk')
           rw [lookup_bind]; simp only [Ne.symm hd.1, ↓reduceIte]; exact hx
-  | .ret _, _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | .alloc .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | .reuse .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | .rcInc .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | .call .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | .cases .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | .jp .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | .jmp .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | .guard .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
-  | .unreachable, _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancelReadOnlyBorrow?] at hc
+  | .ret _, _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
+  | .alloc .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
+  | .reuse .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
+  | .rcInc .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
+  | .call .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
+  | .cases .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
+  | .jp .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
+  | .jmp .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
+  | .guard .., _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
+  | .unreachable, _, _, _, _, _, _, _, hc, _, _, _, _, _, _ => by simp [cancel_eqs] at hc
 
 /-! ## The `rcInc` case of `perceusCode` -/
 

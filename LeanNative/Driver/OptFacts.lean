@@ -1,0 +1,128 @@
+import Lean.Data.Json
+import LeanNative.Transform.Decision.Pipeline
+import LeanNative.Driver.BackendMode
+
+/-!
+# `build-exe --opt-facts FILE` (`LeanNative.Driver.OptFacts`)
+
+Writes the decision records of the default passes as JSON, and which declarations fell back to stock. The file is new:
+a name that exists is refused, also when it holds earlier records. It is created last, so a build that fails before
+that leaves none.
+-/
+
+namespace LeanNative.Driver.OptFacts
+open Lean (Json toJson)
+open LeanNative.Transform.Decision
+
+def flag := "--opt-facts"
+
+/-- The file named by the flag, `""` without the flag. A flag without a file is an error. -/
+def outputOf (args : List String) : Except String String :=
+  let rec values : List String → List String
+    | [] => []
+    | tok :: rest =>
+      if tok.startsWith (flag ++ "=") then (tok.drop (flag.length + 1)).toString :: values rest
+      else if tok == flag then
+        match rest with
+        | file :: rest => (if file.startsWith "-" then "" else file) :: values rest
+        | [] => [""]
+      else values rest
+  match values args with
+  | [] => .ok ""
+  | [""] => .error s!"[lean-native] {flag} needs a file"
+  | [file] => .ok file
+  | _ => .error s!"[lean-native] {flag} given more than once"
+
+/-- How a site ended. -/
+def outcome (r : Record) : String := if r.why?.isNone then "applied" else "not-applied"
+
+/-- The instruction where the pass stopped. A join and a jump name a join point, the others a variable. -/
+def placeJson (p : Place) : Json :=
+  let key := if p.instruction == "join" || p.instruction == "jump" then "join" else "var"
+  .mkObj <| ("instruction", .str p.instruction) ::
+    ((p.target?.map fun n => (key, toJson n)).toList ++ (p.callee?.map fun f => ("callee", .str f)).toList)
+
+def recordJson (r : Record) : Json :=
+  .mkObj <| [("decl", .str r.decl), ("kind", .str r.kind.code), ("site", toJson r.site), ("outcome", .str (outcome r))] ++
+    match r.why? with
+    | none => []
+    | some (code, at?) => ("reason", .str code) :: (at?.map fun p => ("at", placeJson p)).toList
+
+/-- One stage. `reasons` lists all there are, also those without a site. -/
+def stageJson (i : Nat) (s : Stage) : Json :=
+  .mkObj [("stage", toJson i), ("pass", .str s.pass), ("considered", toJson s.sites.length),
+    ("applied", toJson (s.sites.countP (·.why?.isNone))), ("not_applied", toJson (s.sites.countP (·.why?.isSome))),
+    ("reasons", .arr <| s.reasons.toArray.map fun code =>
+      .mkObj [("reason", .str code), ("sites", toJson (s.sites.countP fun r => r.why?.any (·.1 == code)))]),
+    ("decisions", .arr (s.sites.toArray.map recordJson))]
+
+def fallbackJson (name reason : String) : Json := .mkObj [("decl", .str name), ("reason", .str reason)]
+
+/-- The callees of `d` that nothing provides: no runtime shim, no signature, no native declaration. They are the cause
+when `d` is dropped after the passes; without one it is an entry point or a constant. -/
+def unresolved (final : IR.LNIR0.Module) (native : List String) (d : String) : List String :=
+  match final.findDecl? d with
+  | none => []
+  | some d => (d.body.callees.filter fun c =>
+      !(c.startsWith "lean_native_rt_" && (Backend.RuntimeAbi.lookupRuntimeShim? c).isSome) &&
+      !native.contains c && !final.externSigs.any (·.1 == c)).eraseDups
+
+/-- `final` is the module after the passes. `unreached` never got to a pass; the other fallbacks of the receipt were
+optimized first. -/
+def render (source : String) (final : IR.LNIR0.Module) (stages : List Stage) (unreached : List (String × String))
+    (backend : List BackendDeclSummary) : Json :=
+  let native := backend.filterMap fun d => if d.fallbackReason?.isNone then some d.name else none
+  let later := backend.filterMap fun d => do
+    let why ← d.fallbackReason?
+    if unreached.any (·.1 == d.name) then none
+    else some ((fallbackJson d.name why).setObjVal! "unresolved" (toJson (unresolved final native d.name)))
+  .mkObj [("source", .str source),
+    ("stages", .arr (stages.zipIdx.map fun (s, i) => stageJson i s).toArray),
+    ("never_reached_a_pass", .arr (unreached.map fun (n, why) => fallbackJson n why).toArray),
+    ("fell_back_after_the_passes", .arr later.toArray)]
+
+/-- The text of the file. -/
+def text (json : Json) : String := (json.setObjVal! "schema" "lean-native-opt-facts/3").compress ++ "\n"
+
+/-- The file of the records. They are held in `text` until the build is over: a build that fails leaves no new file. -/
+structure Sink where
+  file : String
+  text : IO.Ref String
+
+/-- Refuses a name that is taken: by a file, a directory or a link, also one that leads nowhere. This is the early check,
+before the build starts; `publish` alone decides. -/
+def refuseTaken (file : System.FilePath) : IO Unit := do
+  let taken ← try let _ ← file.symlinkMetadata; pure true
+    catch
+      | .noFileOrDirectory .. => pure false
+      | e => throw e
+  if taken then throw <| IO.userError s!"[lean-native] {flag}: {file} exists; it stays as it is"
+
+def Sink.ofArgs (args : List String) : IO (Option Sink) := do
+  let file ← IO.ofExcept (outputOf args)
+  if file.isEmpty then return none
+  refuseTaken file
+  return some { file, text := ← IO.mkRef "" }
+
+/-- Creates `file` with all of `text`, or fails and leaves no file of that name. The text goes to a new file beside it, which
+gets the name only when it holds the text: a write error can come as late as the close, where Lean drops it, so the file is
+read again after that. The system refuses a name that is taken by now (`renameIfNew`), so no output of this build and no
+file of another program is replaced. A process that is killed can leave the file beside, never the name. -/
+def create (file : System.FilePath) (text : String) : IO Unit := do
+  let beside := (file.parent.getD ".") / s!".opt-facts-{← IO.Process.getPID}-{← IO.monoNanosNow}.tmp"
+  IO.FS.withFile beside .writeNew fun _ => pure ()
+  try
+    IO.FS.withFile beside .write fun handle => do handle.putStr text; handle.flush
+    unless (← IO.FS.readBinFile beside) == text.toUTF8 do throw <| IO.userError "the file does not hold what was written"
+    IO.FS.renameIfNew beside file
+  catch e =>
+    try IO.FS.removeFile beside catch _ => pure ()
+    throw e
+
+/-- Creates the file, after all other outputs. An error is an error of the build. -/
+def publish (sink? : Option Sink) : IO Unit := do
+  let some sink := sink? | return
+  try create sink.file (← sink.text.get)
+  catch e => throw <| IO.userError s!"[lean-native] {flag}: cannot create {sink.file}: {e}"
+
+end LeanNative.Driver.OptFacts

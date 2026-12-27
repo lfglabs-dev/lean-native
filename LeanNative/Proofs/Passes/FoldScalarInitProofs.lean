@@ -109,7 +109,7 @@ theorem collect_sim (law : SetterSpec ext) {d tag w : Nat} {ss vs : Slots}
       OmniEval (progOf ext (runModule m)) cur js (fresh h tag os out) body Q := by
   induction hz : sizeOf k using Nat.strongRecOn generalizing ss vs k body fs bound cur w with
   | ind n ih =>
-    unfold collect at hc
+    rw [collect_eq] at hc
     split at hc
     · rename_i wr bound ss i off r fn a b x k
       split at hc <;> try contradiction
@@ -152,7 +152,7 @@ theorem window_sim (law : SetterSpec ext) {d tag : Nat} {os : List VarId}
     {ss : Slots} {k : Code}
     (he : OmniEval (progOf ext (runModule m)) e js h (.alloc d tag os ss k) Q) :
     OmniEval (progOf ext (runModule m)) e js h (window (runtimeSetters m.decls) d tag os ss k) Q := by
-  unfold window
+  rw [window_eq]
   split
   case isFalse => exact he
   split

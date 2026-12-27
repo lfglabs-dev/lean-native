@@ -3,7 +3,7 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 15 files with 6,062 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 15 files with 6,074 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
 ## In use by the product
@@ -13,9 +13,9 @@ The entries of `TRUSTED.md`.
 |---|---:|---:|
 | `runtime/lean_native_rt.c` | 1 | 570 |
 | `LeanNative/IR/LCNFIngest.lean` | 1 | 883 |
-| `LeanNative/Driver/BuildExe.lean` | 1 | 1,248 |
+| `LeanNative/Driver/BuildExe.lean` | 1 | 1,259 |
 | `LeanNative/Driver/ReplaceGate.lean` | 1 | 1,020 |
-| **Total** | **4** | **3,721** |
+| **Total** | **4** | **3,732** |
 
 ## Experimental, not relied on yet
 Models of processors for the machine code backend. No claim about the product uses them, and `TRUSTED.md` does not
@@ -39,7 +39,7 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Backend/RuntimeAbi.lean` | 1 | 204 |
 | `LeanNative/Driver/KernelBase.lean` | 1 | 35 |
 | `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
-| `LeanNative/Driver/KernelRoute.lean` | 1 | 216 |
+| `LeanNative/Driver/KernelRoute.lean` | 1 | 217 |
 | `LeanNative/Driver/ParRecognise.lean` | 1 | 472 |
 | `LeanNative/IR/LNIR0.lean` | 1 | 407 |
 | `LeanNative/IR/ToolchainOrigin.lean` | 1 | 158 |
@@ -47,8 +47,8 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `LeanNative/Transform/Replace/Install.lean` | 1 | 40 |
 | `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` | 1 | 81 |
 | `scripts/check_runtime_abi_sync.py` | 1 | 180 |
-| **Total** | **11** | **2,341** |
-| **Entries and named files** | **15** | **6,062** |
+| **Total** | **11** | **2,342** |
+| **Entries and named files** | **15** | **6,074** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.

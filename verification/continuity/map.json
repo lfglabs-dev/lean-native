@@ -568,11 +568,20 @@
    ],
    "steps": [
     {
-     "file": "LeanNative/Transform/Pipeline.lean",
-     "symbol": "optimizeModuleCore",
+     "file": "LeanNative/Transform/Decision/Pipeline.lean",
+     "symbol": "optimizeWith",
      "called_from": {
       "file": "LeanNative/Driver/BuildExe.lean",
       "symbol": "classifyFromIngested"
+     },
+     "note": "the same function, with or without records of what each pass did"
+    },
+    {
+     "file": "LeanNative/Transform/Pipeline.lean",
+     "symbol": "optimizeModuleCore",
+     "called_from": {
+      "file": "LeanNative/Transform/Decision/Pipeline.lean",
+      "symbol": "optimizeWith"
      },
      "note": "twelve stages"
     }
@@ -622,9 +631,14 @@
      "note": "A function that returns its borrowed argument without a reference breaks the row that marks the argument as borrowed. So `array_get_borrowed` and its like have no row. The theorem speaks of this one row only."
     },
     {
+     "name": "LeanNative.Transform.Decision.optimizeWith_fst",
+     "role": "support",
+     "note": "The program is the same whether the driver records decisions or not."
+    },
+    {
      "name": "LeanNative.Transform.optimizeModuleCore_eq",
      "role": "support",
-     "note": "The driver's function is the proved one without its records."
+     "note": "`optimizeModuleCore` is the proved function without its statistics."
     },
     {
      "name": "LeanNative.Proofs.Passes.InlineForward.guard_eq",
@@ -4208,6 +4222,13 @@
    "premises": [],
    "gives": "¬LeanNative.Proofs.Passes.Own.RowLaw LeanNative.Proofs.Passes.Own.extGiveBorrowed (fn, [{ id := 0, ty := LeanNative.IR.LNIRType.obj, borrow := true }], false)",
    "statement": "c641cb3304f269f7c4db8834cf991102af4b129aca8942df11738e63db997c3b"
+  },
+  "LeanNative.Transform.Decision.optimizeWith_fst": {
+   "file": "LeanNative/Transform/Decision/Pipeline.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "(LeanNative.Transform.Decision.optimizeWith record m).fst = LeanNative.Transform.optimizeModuleCore m",
+   "statement": "b1390c47ad08d5e51a09498c20c4607bfe89619bcb2c9d89ffff5b12499b497f"
   },
   "LeanNative.Transform.optimizeModuleCore_eq": {
    "file": "LeanNative/Transform/Pipeline.lean",

@@ -1,4 +1,4 @@
-import LeanNative.IR.LNIR0
+import LeanNative.Transform.Stop
 
 /-! Fold fresh scalar record initialization before projection forwarding.
 Only accept straight-line byte setters as emitted by `sset`, in any order.
@@ -25,15 +25,15 @@ def runtimeSetters (ds : List Decl) : List String := shims.filter fun fn => !ds.
 
 /-- Require a local consumer: only projections may read the object before the unique drop.
 The walk ends at the next allocation or call, so all walks together are linear. -/
-def localUse (d : VarId) : Code → Bool
-  | .letOp y (.scalar t) (.projScalar _ s) [x] k =>
-    y != d && (x != d || t == s) && localUse d k
-  | .letOp y .obj (.projObj _) [_] k => y != d && localUse d k
-  | .letLit y _ _ k => y != d && localUse d k
-  | .letOp y _ _ args k => y != d && !args.contains d && localUse d k
-  | .rcInc x _ k => x != d && localUse d k
-  | .rcDec x 1 _ => x == d
-  | _ => false
+def localUse (d : VarId) : Code → Except Stop Unit
+  | here@(.letOp y (.scalar t) (.projScalar _ s) [x] k) =>
+    if y != d && (x != d || t == s) then localUse d k else .error here
+  | here@(.letOp y .obj (.projObj _) [_] k) => if y != d then localUse d k else .error here
+  | here@(.letLit y _ _ k) => if y != d then localUse d k else .error here
+  | here@(.letOp y _ _ args k) => if y != d && !args.contains d then localUse d k else .error here
+  | here@(.rcInc x _ k) => if x != d then localUse d k else .error here
+  | here@(.rcDec x 1 _) => if x == d then .ok () else .error here
+  | here => .error here
 
 /-- The field at a byte offset, with the fields before and after it. -/
 def field? : Nat → Slots → Option (Slots × (VarId × ScalarTy) × Slots)
@@ -54,32 +54,89 @@ def maxFields : Nat := 256
 offset of the first scalar field and `bound` holds the names bound since the allocation. The old
 value of the field does not matter. The base case checks that no other write or alias precedes the
 drop. -/
-def collect (free : List String) (d : VarId) (base : Nat) :
-    Nat → List VarId → Slots → Code → Option (Slots × Code)
-  | w+1, bound, ss, .letLit i (.scalar .i32) (.word .i32 off) (.call r .unit fn [a,b,x] k) =>
+def gather (free : List String) (d : VarId) (base : Nat) :
+    Nat → List VarId → Slots → Code → Except Stop (Slots × Code)
+  | w+1, bound, ss, .letLit i (.scalar .i32) (.word .i32 off) here@(.call r .unit fn [a,b,x] k) =>
     match field? (off.toNat - base) ss with
     | some (pre, (_,s), post) =>
       if a = d ∧ b = i ∧ i ≠ d ∧ r ≠ d ∧ x ≠ i ∧ x ∉ bound ∧ shim s = some fn ∧ fn ∈ free ∧
           (ScalarTy.i32.clamp off).toNat = off.toNat ∧ base ≤ off.toNat ∧ off.toNat % s.byteSize = 0 then
-        match collect free d base w (r::i::bound) (pre ++ (x,s)::post) k with
-        | some (vs, body) => some (vs,
+        match gather free d base w (r::i::bound) (pre ++ (x,s)::post) k with
+        | .ok (vs, body) => .ok (vs,
             .letLit i (.scalar .i32) (.word .i32 off) (.letLit r .unit .unit body))
-        | none => none
-      else none
-    | none => none
-  | _, _, ss, k => if localUse d k then some (ss, k) else none
+        | .error e => .error e
+      else .error here
+    | none => .error here
+  | _, _, ss, k =>
+    match localUse d k with
+    | .ok _ => .ok (ss, k)
+    | .error e => .error e
+
+def collect (free : List String) (d : VarId) (base w : Nat) (bound : List VarId) (ss : Slots) (k : Code) :
+    Option (Slots × Code) := (gather free d base w bound ss k).toOption
+
+theorem collect_eq (free : List String) (d : VarId) (base w : Nat) (bound : List VarId) (ss : Slots) (k : Code) :
+    collect free d base w bound ss k = match w, bound, ss, k with
+    | w+1, bound, ss, .letLit i (.scalar .i32) (.word .i32 off) (.call r .unit fn [a,b,x] k) =>
+      match field? (off.toNat - base) ss with
+      | some (pre, (_,s), post) =>
+        if a = d ∧ b = i ∧ i ≠ d ∧ r ≠ d ∧ x ≠ i ∧ x ∉ bound ∧ shim s = some fn ∧ fn ∈ free ∧
+            (ScalarTy.i32.clamp off).toNat = off.toNat ∧ base ≤ off.toNat ∧ off.toNat % s.byteSize = 0 then
+          match collect free d base w (r::i::bound) (pre ++ (x,s)::post) k with
+          | some (vs, body) => some (vs,
+              .letLit i (.scalar .i32) (.word .i32 off) (.letLit r .unit .unit body))
+          | none => none
+        else none
+      | none => none
+    | _, _, ss, k => if (localUse d k).toOption.isSome then some (ss, k) else none := by
+  unfold collect
+  rw [gather.eq_def]
+  split
+  · dsimp only
+    split
+    · split
+      · cases gather free d base _ _ _ _ <;> rfl
+      · rfl
+    · rfl
+  · cases hu : localUse d k <;> simp_all
 
 /-- The code starts like a write to a field. Without this there is nothing to fold. -/
 def startsWrite : Code → Bool
   | .letLit _ _ _ (.call ..) => true
   | _ => false
 
+/-- Why an allocation keeps its fields, in the order in which the pass tests. -/
+inductive Kept where
+  /-- The code after it does not start like a write. -/
+  | start
+  /-- It has no scalar field. -/
+  | scalar
+  /-- It has more than `maxFields` scalar fields. -/
+  | fields
+  /-- A write that does not fit, one write too many, or another use before the drop: the walk stopped here. -/
+  | step (at_ : Stop)
+
+def fill (free : List String) (d : VarId) (os : List VarId) (ss : Slots) (k : Code) : Except Kept (Slots × Code) :=
+  if !startsWrite k then .error .start
+  else if ss.isEmpty then .error .scalar
+  else if !(ss.drop maxFields).isEmpty then .error .fields
+  else (gather free d (8 * os.length) maxFields [d] ss k).mapError .step
+
 def window (free : List String) (d : VarId) (tag : Nat) (os : List VarId) (ss : Slots) (k : Code) : Code :=
+  match fill free d os ss k with
+  | .ok (vs, body) => .alloc d tag os vs body
+  | .error _ => .alloc d tag os ss k
+
+theorem window_eq (free : List String) (d : VarId) (tag : Nat) (os : List VarId) (ss : Slots) (k : Code) :
+    window free d tag os ss k =
   if startsWrite k ∧ !ss.isEmpty ∧ (ss.drop maxFields).isEmpty then
     match collect free d (8 * os.length) maxFields [d] ss k with
     | some (vs, body) => .alloc d tag os vs body
     | none => .alloc d tag os ss k
-  else .alloc d tag os ss k
+  else .alloc d tag os ss k := by
+  unfold window fill collect
+  cases startsWrite k <;> cases ss.isEmpty <;> cases (ss.drop maxFields).isEmpty <;> try rfl
+  cases gather free d (8 * os.length) maxFields [d] ss k <;> rfl
 
 /- Bottom-up traversal: each window sees already rewritten code. -/
 mutual
