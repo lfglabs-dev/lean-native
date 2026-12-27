@@ -44,4 +44,5 @@ import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.StockCodegenWorkerTests
 import LeanNative.Tests.ManyConstructorsTests
 import LeanNative.Tests.RuntimeLinkTests
+import LeanNative.Tests.ExpandDelTests
 import LeanNative.Tests.RoadmapAxiomTests

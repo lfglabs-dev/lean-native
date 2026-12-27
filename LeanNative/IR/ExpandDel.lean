@@ -158,13 +158,32 @@ def hasDel : Nat → Code .impure → Bool
     | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => hasDel fuel k
     | .jmp .. | .return .. | .unreach .. => false
 
+/-- Does the code call `n`? -/
+def callsFn (n : Name) : Nat → Code .impure → Bool
+  | 0, _ => true
+  | fuel + 1, code =>
+    match code with
+    | .let d k => (match d.value with | .fap f _ => f == n | _ => false) || callsFn n fuel k
+    | .jp (.mk _ _ _ _ body) k => callsFn n fuel body || callsFn n fuel k
+    | .cases (.mk _ _ _ alts) => alts.any fun
+      | .ctorAlt _ k _ => callsFn n fuel k
+      | .default k => callsFn n fuel k
+    | .oset _ _ _ k _ | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ | .setTag _ _ k _ | .del _ k _
+    | .inc _ _ _ _ k _ | .dec _ _ _ _ _ k _ => callsFn n fuel k
+    | .jmp .. | .return .. | .unreach .. => false
+
 /-- Expand the shallow deletions of a declaration. One without any is returned as it is. So is the
 entry: the driver always leaves `main` to stock C (`closeNativeCone`), and its adapter `main._boxed` can
-only call it there while `main` is not ingested. -/
-def expandDecl (d : Decl .impure) (fuel : Nat := 16384) : Decl .impure :=
+only call it there while `main` is not ingested.
+
+A function that calls itself keeps its deletions too, so it stays with stock C. There `del` is one call that frees the
+cell; the drop here goes through the general release, and a loop pays the difference in every step. `loops` lifts this
+in tests; it is a matter of speed only. -/
+def expandDecl (d : Decl .impure) (fuel : Nat := 16384) (loops : Bool := false) : Decl .impure :=
   match d.value with
   | .code c =>
-    if d.name != `main && hasDel fuel c then { d with value := .code ((expandCode fuel {} d.type c).run' 0) } else d
+    if d.name != `main && hasDel fuel c && (loops || !callsFn d.name fuel c) then
+      { d with value := .code ((expandCode fuel {} d.type c).run' 0) } else d
   | .extern _ => d
 
 end LeanNative.IR.ExpandDel
