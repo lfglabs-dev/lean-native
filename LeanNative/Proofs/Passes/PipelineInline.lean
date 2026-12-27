@@ -185,8 +185,11 @@ def unguarded (m : Module) : Module :=
 
 /-- **The check in the pipeline is needed**: without it no later stage repairs `typeModule`. -/
 theorem typeModule_unguarded (ext : ExtOracle) :
-    ¬ ModRefinesUp ext strongAdm InlineUpReject.typeModule (unguarded InlineUpReject.typeModule) :=
-  InlineUpReject.not_up rfl rfl
-    (InlineUpReject.free_call_run (g := InlineUpReject.gWordDecl) rfl rfl rfl) (by exact InlineUpReject.stuck_copy)
+    ¬ ModRefinesUp ext startAdm InlineUpReject.typeModule (unguarded InlineUpReject.typeModule) := by
+  intro hR
+  obtain ⟨d', hd', -, hr⟩ := hR "f" InlineDanglingReject.fDecl rfl
+  cases Option.some.inj ((rfl : _ = some _).symm.trans hd')
+  exact InlineUpReject.stuck_copy (hr [] _ _ _ start_heap0 (fun _ _ _ _ he hq => he.1 _ hq)
+    (InlineUpReject.free_call_run (g := InlineUpReject.gWordDecl) rfl rfl rfl))
 
 end LeanNative.Proofs.Passes.PipelineInline
