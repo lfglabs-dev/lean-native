@@ -74,7 +74,7 @@ structure CalleeInfo where
   packed   : Bool := false
   /-- Only stock C may call it or take its address: the declaration that does is not lowered. -/
   stockOnly : Bool := false
-  /-- `whileCopy?` accepts the declaration, so `refusedUnsafe` lets it through. -/
+  /-- `whileCopyRefusal?` accepts the declaration, so `refusedUnsafe` lets it through. -/
   whileCopy : Bool := false
   deriving Inhabited, Repr
 
@@ -704,7 +704,7 @@ def refusedCallee (callees : List (Lean.Name × CalleeInfo))
     | _ => false
 
 /-- The policy for `unsafe`, shared by ingest and validator: refused, but for the copies of the toolchain's `while` loop
-    that `whileCopy?` accepts. Their code is read and checked like that of any other declaration. -/
+    that `whileCopyRefusal?` accepts. Their code is read and checked like that of any other declaration. -/
 def refusedUnsafe (callees : List (Lean.Name × CalleeInfo)) (decl : Lean.Compiler.LCNF.Decl .impure) : Bool :=
   !decl.safe && !callees.any fun (n, info) => n == decl.name && info.whileCopy
 
@@ -861,48 +861,89 @@ def copiedFrom? : Lean.Expr → Option Lean.Name
   | .lam _ _ b _ | .letE _ _ _ b _ | .mdata _ b => copiedFrom? b
   | e => e.getAppFn.constName?
 
-/-- Whether calls of `fn` can run other code than its own. -/
-def redirected (env : Lean.Environment) (fn : Lean.Name) : Bool :=
-  (Lean.Compiler.getImplementedBy? env fn).isSome || Lean.isExtern env fn ||
-    (Lean.Compiler.CSimp.ext.getState env).map.contains fn
+/-- Why a call of `fn` can run other code than its own. -/
+def redirection? (env : Lean.Environment) (fn : Lean.Name) : Option String :=
+  if (Lean.Compiler.getImplementedBy? env fn).isSome then some "implemented_by"
+  else if Lean.isExtern env fn then some "extern"
+  else if (Lean.Compiler.CSimp.ext.getState env).map.contains fn then some "csimp"
+  else none
 
-/-- `whileName` is the toolchain's: its module is `Init.While`, that file lies in the toolchain, its code is
-    `expectedWhileCode`, and nothing redirects its calls. -/
-def whileIsToolchains : Lean.CoreM Bool := do
+/-- Why `whileName` is not the toolchain's loop as this compiler knows it. -/
+def whileRefusal? : Lean.CoreM (Option String) := do
   let env ← getEnv
-  let some idx := env.getModuleIdxFor? whileName | return false
+  let some idx := env.getModuleIdxFor? whileName | return some "loop: not imported"
   let modName := env.header.moduleNames[idx.toNat]!
-  return modName == `Init.While && (← isToolchainModule modName) &&
-    baseCode? env whileName == some expectedWhileCode && !redirected env whileName
+  if modName != `Init.While then return some "loop: another module"
+  if !(← isToolchainModule modName) then return some "loop: not in the toolchain"
+  if baseCode? env whileName != some expectedWhileCode then return some "loop: other code"
+  return (redirection? env whileName).map ("loop: " ++ ·)
 
-/-- `fn` is `copy` or a part that the compiler split off (`_redArg`, `_lam_N`), and no such name is declared by anybody. -/
-def isPartOf (env : Lean.Environment) (copy : Lean.Name) : Lean.Name → Bool
-  | fn@(.str p s) => !env.contains fn && !redirected env fn &&
-      (fn == copy || ((s == "_redArg" || s.startsWith "_lam_") && isPartOf env copy p))
-  | _ => false
+/-- A name that lambda lifting or argument reduction gives to a part: `_redArg`, or `_lam_` and a number. -/
+def isPartName (s : String) : Bool :=
+  s == "_redArg" || (s.startsWith "_lam_" && let n := (s.drop 5).toString; n.toNat?.any (toString · == n))
 
 /-- The copy that `fn` is a part of, by the name alone. -/
 def copyOfPart : Lean.Name → Lean.Name
-  | fn@(.str p s) => if s == "_redArg" || s.startsWith "_lam_" then copyOfPart p else fn
+  | fn@(.str p s) => if isPartName s then copyOfPart p else fn
   | fn => fn
 
-/-- By the compiler's own record `fn` belongs to a copy of `whileName` that was made for a safe function, or for another
-    such copy (a loop in a loop). The copy holds code of that function, and the compiler does not mark it when that code
-    is unsafe. -/
-def copyForSafe (env : Lean.Environment) (copies : List (Lean.Expr × Lean.Name)) : Nat → Lean.Name → Bool
-  | 0, _ => false
-  | fuel + 1, fn => copies.any fun (key, copy) =>
-      let user := copy.getPrefix.replacePrefix (whileName ++ `_at_) .anonymous
-      isPartOf env copy fn && copiedFrom? key == some whileName && (whileName ++ `_at_).isPrefixOf copy &&
-        ((Lean.Compiler.LCNF.getDeclCore? env Lean.Compiler.LCNF.baseExt user).any (·.safe) ||
-          copyForSafe env copies fuel user)
+/-- Why `fn` need not be what the compiler split off `copyOfPart fn`: somebody declared one of the names on the way, or
+    calls of it go elsewhere. The compiler declares neither its copies nor their parts in the environment. When the code of
+    two lifted functions agrees, it keeps only the first, under the name of the function that this one was lifted from. So
+    a name below a copy always belongs to code of that copy, and a part that an `unsafe` function had first has the name
+    of that function, which is no name of a part. -/
+def partRefusal? (env : Lean.Environment) : Lean.Name → Option String
+  | fn@(.str p s) =>
+      if env.contains fn then some "part: declared by the user"
+      else match redirection? env fn with
+        | some r => some ("part: " ++ r)
+        | none => if isPartName s then partRefusal? env p else none
+  | _ => some "part: no name of a copy"
 
-/-- `fn` is one of the compiler's copies of the toolchain's `while` loop, made for a safe function. This decides only
-    whether its code is read. Nothing is assumed about the code, and nothing about whether the loop ends. -/
-def whileCopy? (fn : Lean.Name) : Lean.CoreM Bool := do
-  if !(whileName ++ `_at_).isPrefixOf fn then return false
+/-- Why `fn`, whose code went into a copy, is not known to be safe. `copies` is the compiler's record. If `fn` is itself a
+    copy or was split off one, its own mark is that of the function that was copied: then the one it was made for counts too. -/
+def userRefusal? (env : Lean.Environment) (copies : List (Lean.Expr × Lean.Name)) : Nat → Lean.Name → Option String
+  | 0, _ => some "copy: too many copies in copies"
+  | fuel + 1, fn =>
+      match copyAbove fn with
+      | some (key, copy) =>
+        match copiedFrom? key with
+        | none => some "copy: of an unknown function"
+        | some orig =>
+          if !(orig ++ `_at_).isPrefixOf copy then some "copy: another name"
+          else if orig != whileName && !isSafe fn then some "copy: for an unsafe function"
+          else userRefusal? env copies fuel (copy.getPrefix.replacePrefix (orig ++ `_at_) .anonymous)
+      | none => if isSafe fn then none else some "copy: for an unsafe function"
+where
+  isSafe (fn : Lean.Name) : Bool := (Lean.Compiler.LCNF.getDeclCore? env Lean.Compiler.LCNF.baseExt fn).any (·.safe)
+  copyAbove : Lean.Name → Option (Lean.Expr × Lean.Name)
+    | fn@(.str p _) => copies.find? (·.2 == fn) <|> copyAbove p
+    | .num p _ => copyAbove p
+    | .anonymous => none
+
+/-- Why `fn` does not belong to a copy of `whileName` that was made for a safe function, by the compiler's own record. The
+    copy holds code of that function, and the compiler does not mark it when that code is unsafe. -/
+def copyRefusal? (env : Lean.Environment) (copies : List (Lean.Expr × Lean.Name)) (fn : Lean.Name) : Option String :=
+  match partRefusal? env fn with
+  | some r => some r
+  | none =>
+    match copies.filter (·.2 == copyOfPart fn) with
+    | [(key, copy)] => if copiedFrom? key == some whileName then userRefusal? env copies 64 copy else some "copy: of another function"
+    | [] => some "copy: not recorded"
+    | _ => some "copy: recorded twice"
+
+/-- Whether the local code was read from a compiled module, and not made from the source just now. Such code can hold a copy
+    of an older loop than the one that `whileRefusal?` looks at. -/
+def isHydrated (env : Lean.Environment) : Bool := (env.getModuleIdx? env.mainModule).isSome
+
+/-- Why `fn` stays refused as `unsafe`; `none` for the compiler's copies of the toolchain's `while` loop, made just now for a
+    safe function, and their parts. This decides only whether the code is read. Nothing is assumed about whether the loop ends. -/
+def whileCopyRefusal? (fn : Lean.Name) : Lean.CoreM (Option String) := do
   let env ← getEnv
-  return copyForSafe env ((copy_record).getState env).toList 64 fn && (← whileIsToolchains)
+  if !(whileName ++ `_at_).isPrefixOf fn then return some "copy: another name"
+  if isHydrated env then return some "copy: from a compiled module"
+  if let some r := copyRefusal? env ((copy_record).getState env).toList fn then return some r
+  whileRefusal?
 
 /-- C-ABI view of callee `fn` (`none` when it has no impure signature or uses `Float`). It is `stockOnly`
     when its symbol `clashesWithPool`: without a record, a call would use the mangled name of `fn`, which can be
@@ -931,7 +972,7 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
         | some (.str .anonymous s) => s
         | _ => Lean.getSymbolStem env fn
   let arity := sig.params.size
-  let whileCopy ← if localNames.contains fn then whileCopy? fn else pure false
+  let whileCopy ← if localNames.contains fn then (·.isNone) <$> whileCopyRefusal? fn else pure false
   if clashesWithPool sym params retTy then
     return some { sym, keep, params, retTy, arity, isExtern, stockOnly := true }
   let fromToolchain ← match env.getModuleIdxFor? fn with

@@ -203,7 +203,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 994 lines\
+`LeanNative/IR/LCNFIngest.lean`, 1035 lines\
 `LeanNative/Driver/BuildExe.lean`, 1248 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
@@ -213,10 +213,11 @@ the runtime.
   `.olean` lies under `<sysroot>/lib/lean`, decided by `LeanNative/IR/ToolchainOrigin.lean`; its name
   plays no part. The same test exempts toolchain modules from the library symbol collision check.
   An `unsafe` declaration is not lowered, with one exception: the copies that the compiler makes of the
-  toolchain's `while` loop, `repeatM.erased` of `Init/While.lean`, for a safe function. `whileCopy?` asks for that
-  module in the toolchain, for the code this compiler was built with, for no `implemented_by`, `extern` or
-  `csimp` on it, and for the compiler's own record of the copy. The code of the copy is then read and
-  checked like any other. The proofs speak about runs that end; for a loop that does not end they say nothing.
+  toolchain's `while` loop, `repeatM.erased` of `Init/While.lean`, for a safe function. `whileCopyRefusal?` asks
+  for that module in the toolchain, for the code this compiler was built with, for no `implemented_by`, `extern`
+  or `csimp` on it, and for the compiler's own record of the copy. It refuses every copy that comes from a compiled
+  module, also of the program itself, since such a copy may be of an older loop. The code of the copy is then
+  read and checked like any other. The proofs speak about runs that end; for a loop that does not end they say nothing.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
@@ -238,7 +239,10 @@ the runtime.
     source declares or imports is read as described above.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
-  - Meta code of the user has not changed the compiler's record of copies or its stored code.
+  - We trust the provenance and consistency of Lean's specialization records, base declarations and generated
+    helpers, including imported artifacts, and the correspondence of the ingested impure LCNF to the stock
+    implementation. The specialization records decide eligibility; validation checks the translation, not that
+    provenance.
   - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's
     directory under `ELAN_HOME`, `~/.elan` or two fixed directories of our machines), `Lean.findOLean`
     and `realPath` find the toolchain directory and the `.olean` that was imported, and nobody else
