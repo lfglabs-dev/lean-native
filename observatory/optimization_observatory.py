@@ -6,12 +6,12 @@ Modes:
   --write                  write observatory/evidence/optimization_observatory.json & OPTIMIZATION_REPORT.md
   --check                  verify committed JSON/Markdown match fresh deterministic collection
   --measure-live [FILE..]  run live 4-stage funnel (IR fire -> LLVM -O3 survival -> objdump code -> A/B time)
-  --collect-decisions      run `emit-llvm --opt-facts` over the corpus and write
+  --collect-decisions      build the compiler of this revision, run `emit-llvm --opt-facts` over the corpus and write
                            observatory/evidence/optimization_decisions.json (needs --ordinary, --native-benchmarks)
 """
 from __future__ import annotations
 
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest.mock
 from pathlib import Path
 
 OBS_DIR = Path(__file__).resolve().parent
@@ -20,8 +20,12 @@ OUT_JSON = OBS_DIR / "evidence" / "optimization_observatory.json"
 OUT_MD = OBS_DIR / "OPTIMIZATION_REPORT.md"
 SCHEMA = "lean-native.optimization_observatory.v1"
 DECISIONS_JSON = OBS_DIR / "evidence" / "optimization_decisions.json"
-DECISIONS_SCHEMA = "lean-native.optimization_decisions.v2"
+DECISIONS_SCHEMA = "lean-native.optimization_decisions.v4"
 FACTS_SCHEMA = "lean-native-opt-facts/3"
+CLANG_SCHEMA = "lean-native-clang-remarks/2"
+CLANG_PASSES = ("loop-vectorize", "slp-vectorizer")
+CLANG_LTO = ("off", "thin")
+CLANG_CALLS = ("CantVectorizeLibcall",)
 
 SEALED_HOLDOUT_IDS = (
     "calculator", "edit_distance", "hashmap_churn", "priority_queue",
@@ -263,6 +267,8 @@ def check_decisions(ev: dict, catalog: list[dict]) -> None:
     """Fails on an unknown reason, a missing pass, counts that do not add up, or a row naming a held-out program."""
     if ev.get("schema_version") != DECISIONS_SCHEMA:
         raise ValueError("decision evidence has another schema")
+    if {k: len(v) for k, v in ev["collected_from"].items() if re.fullmatch("[0-9a-f]+", v)} != ORIGIN:
+        raise ValueError("decision evidence does not say what it was collected from")
     if set(ev["groups"]) != set(CORPUS_GROUPS):
         raise ValueError("decision evidence misses a corpus group")
     for group, rows in ev["groups"].items():
@@ -272,6 +278,7 @@ def check_decisions(ev: dict, catalog: list[dict]) -> None:
                 raise ValueError("a held-out program has a row of its own")
             if [s["pass"] for s in row["stages"]] != [c["pass"] for c in catalog]:
                 raise ValueError(f"{row['id']}: stages differ from defaultPasses")
+            check_clang(row, group != "real_world")
             if sealed == ("hot" in row):
                 raise ValueError(f"{row['id']}: only an open program names its functions, and each one does")
             if set(row["stock_functions"]) != set(STOCK_KINDS):
@@ -374,6 +381,71 @@ def decision_row(name: str, facts: dict, profile: dict | None) -> dict:
     return {"id": name, "programs": 1, "profiled": int(bool(samples)), "stages": stages, **stock_functions(facts, profile)}
 
 
+def clang_row(name: str, remarks: dict, lto: str, profile: dict | None) -> dict:
+    """What clang's vectorizers did in one program. A function counts once per reason, and once in `call_functions`
+    whatever the reasons of its loops are. The profiles are of builds without LTO, where a function keeps its own loops, so only
+    those get a time."""
+    if remarks.get("schema") != CLANG_SCHEMA or remarks.get("lto") != lto:
+        raise ValueError(f"{name}: unexpected --clang-remarks schema or LTO mode")
+    if "note" in remarks:
+        raise ValueError(f"{name}: {remarks['note']}, which does not say that the program has no loops")
+    samples = (profile or {}).get("samples", 0) if lto == "off" else 0
+    out = {}
+    for s in remarks["stages"]:
+        by_reason: dict[str, list[str]] = {}
+        named: dict[str, int] = {}
+        sole = 0
+        untold = [x["decl"] for x in s["decisions"] if x.get("outcome") == "cannot-tell"]
+        if s["cannot_tell"] != len(untold):
+            raise ValueError(f"{name}: the sites that cannot be told do not add up")
+        for x in s["decisions"]:
+            if x.get("outcome") == "cannot-tell":
+                continue
+            by_reason.setdefault(x.get("reason", ""), []).append(x["decl"])
+            if "reason" in x:
+                sole += len(x["obstacles"]) == 1
+                for r in x["obstacles"]:
+                    named[r] = named.get(r, 0) + 1
+        applied = by_reason.pop("", [])
+
+        def cell(decls: list[str]) -> dict:
+            c = {"sites": len(decls), "functions": len(set(decls)), "programs": int(bool(decls))}
+            if samples:
+                c["time_permille"] = round(1000 * sum(profile["decls"].get(d, 0) for d in set(decls)) / samples)
+            return c
+        out[s["pass"]] = {"considered": s["considered"], "applied": cell(applied), "refused": cell(sum(by_reason.values(), [])),
+                          "cannot_tell": cell(untold),
+                          "call_functions": len({d for r in CLANG_CALLS for d in by_reason.get(r, [])}),
+                          "sole": sole, "named": dict(sorted(named.items())),
+                          "reasons": {r: cell(v) for r, v in sorted(by_reason.items())}}
+    return out
+
+
+def check_clang(row: dict, runs: bool) -> None:
+    """The reasons are clang's own names, so there is no closed list; the counts must still add up."""
+    if set(row.get("clang", ())) != (set(CLANG_LTO) if runs else set()):
+        raise ValueError(f"{row['id']}: clang's remarks are there for each LTO mode if and only if the program can be linked")
+    for lto, passes in row["clang"].items():
+        if set(passes) != set(CLANG_PASSES):
+            raise ValueError(f"{row['id']}, LTO {lto}: clang's remarks miss a pass")
+        for name, s in passes.items():
+            where, cells = f"{row['id']}, LTO {lto}, {name}", list(s["reasons"].values())
+            if any(not re.fullmatch(r"[A-Za-z0-9]+", r) for r in (*s["reasons"], *s["named"])):
+                raise ValueError(f"{where}: a reason that is no name of a remark")
+            if s["refused"]["sites"] != sum(c["sites"] for c in cells) or s["considered"] != s["applied"]["sites"] + s["refused"]["sites"]:
+                raise ValueError(f"{where}: clang's sites do not add up")
+            if any(not c["sites"] <= s["named"].get(r, 0) for r, c in s["reasons"].items()) or \
+                    not max(s["named"].values(), default=0) <= s["refused"]["sites"] or not 0 <= s["sole"] <= s["refused"]["sites"]:
+                raise ValueError(f"{where}: what clang names does not fit the refused sites")
+            if any(not (c["programs"] <= min(c["functions"], row["programs"]) and c["functions"] <= c["sites"]) for c in (s["applied"], s["refused"], s["cannot_tell"], *cells)):
+                raise ValueError(f"{where}: more programs than functions or more functions than sites")
+            if not max((c["functions"] for c in cells), default=0) <= s["refused"]["functions"] <= sum(c["functions"] for c in cells):
+                raise ValueError(f"{where}: the functions of clang's reasons do not fit")
+            calls = [s["reasons"][r]["functions"] for r in CLANG_CALLS if r in s["reasons"]]
+            if not max(calls, default=0) <= s["call_functions"] <= min(sum(calls), s["refused"]["functions"]):
+                raise ValueError(f"{where}: the functions with a call do not fit")
+
+
 def add_rows(name: str, rows: list[dict]) -> dict:
     """The sum of rows. Permilles are summed too; divide by `profiled` for the mean over programs."""
     def add(x, y):
@@ -389,28 +461,58 @@ def add_rows(name: str, rows: list[dict]) -> dict:
     return {**out, "id": name}
 
 
-def collect_decisions(ordinary: Path, native: Path, profiles: Path | None, bin_override: str | None) -> dict:
-    bin_ln = Path(bin_override).resolve() if bin_override else REPO_ROOT / ".lake/build/bin/lean-native"
-    prof = json.loads(profiles.read_text()) if profiles else {}
+# What the evidence says about its origin, and the length of each name. The tree is the same when a commit is signed again,
+# which gives the commit another name.
+ORIGIN = {"lean_native": 40, "lean_native_tree": 40, "lean_native_sha256": 64, "ordinary": 40, "native_benchmarks": 40}
+COMPILER = ".lake/build/bin/lean-native"
 
-    def revision(d: Path) -> str:
+
+def origin(ordinary: Path, native: Path, root: Path = REPO_ROOT) -> dict[str, str]:
+    """The revisions of all sources, none with a change or a new file, but for what this script writes; and the compiler's digest."""
+    def revision(d: Path, name: str = "HEAD") -> str:
         git = lambda *a: subprocess.check_output(["git", "-C", str(d), *a], text=True).strip()
-        if git("status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude)observatory"):
+        if git("status", "--porcelain", "--untracked-files=all", "--", ".", ":(exclude)observatory/evidence",
+               ":(exclude)observatory/OPTIMIZATION_REPORT.md"):
             raise SystemExit(f"{d} has uncommitted changes; the evidence names a revision")
-        return git("rev-parse", "HEAD")
+        return git("rev-parse", name)
+    digest = hashlib.sha256((root / COMPILER).read_bytes()).hexdigest()
+    return {"lean_native": revision(root), "lean_native_tree": revision(root, "HEAD^{tree}"), "lean_native_sha256": digest,
+            "ordinary": revision(ordinary), "native_benchmarks": revision(native)}
+
+
+def built_origin(ordinary: Path, native: Path, root: Path = REPO_ROOT) -> dict[str, str]:
+    """`origin` with a compiler that is built here from the sources it names. The binary that is there goes away first: Lake
+    calls it up to date without reading it."""
+    (root / COMPILER).unlink(missing_ok=True)
+    if subprocess.run(["lake", "build", "lean-native"], cwd=root, stdout=sys.stderr).returncode or not (root / COMPILER).exists():
+        raise SystemExit("lake build lean-native failed; no evidence without a compiler of this revision")
+    return origin(ordinary, native, root)
+
+
+def collect_decisions(ordinary: Path, native: Path, profiles: Path | None) -> dict:
+    bin_ln = REPO_ROOT / COMPILER
+    prof = json.loads(profiles.read_text()) if profiles else {}
+    collected_from = built_origin(ordinary, native)
 
     held = {r["name"] for r in json.loads((ordinary / "suite.json").read_text())["programs"] if r["held_out"]} | set(SEALED_HOLDOUT_IDS)
     head, tail = ((native / f"common/harness.lean.{p}").read_text() for p in ("head", "tail"))
     groups: dict[str, list[dict]] = {g: [] for g in CORPUS_GROUPS}
     with tempfile.TemporaryDirectory(prefix="ln-opt-dec-") as td:
-        def run(name: str, src: Path) -> dict:
+        def ask(name: str, command: str, src: Path, flag: str, *options: str) -> dict:
             out = Path(td) / "facts.json"
             out.unlink(missing_ok=True)
-            r = subprocess.run([str(bin_ln), "emit-llvm", str(src), "-o", str(Path(td) / "out.ll"), "--opt-facts", str(out)],
+            r = subprocess.run([str(bin_ln), command, str(src), "-o", str(Path(td) / "out"), flag, str(out), *options],
                                cwd=REPO_ROOT, env={**os.environ, "LEAN_NATIVE_TELEMETRY": "off"}, capture_output=True, text=True)
             if r.returncode:
-                raise SystemExit(f"emit-llvm failed on a corpus program: {'(held out)' if name in held else name + ': ' + r.stderr[-500:]}")
-            return decision_row(name, json.loads(out.read_text()), prof.get(name))
+                raise SystemExit(f"{command} failed on a corpus program: {'(held out)' if name in held else name + ': ' + r.stderr[-500:]}")
+            return json.loads(out.read_text())
+
+        def run(name: str, src: Path, links: bool = True) -> dict:
+            row = decision_row(name, ask(name, "emit-llvm", src, "--opt-facts"), prof.get(name))
+            # The Lean code itself is the subject, so no kernel replaces it.
+            row["clang"] = {lto: clang_row(name, ask(name, "build-exe", src, "--clang-remarks", "--backend=hybrid", "--no-kernel", f"--lto={lto}"),
+                                           lto, prof.get(name)) for lto in CLANG_LTO if links}
+            return row
         for src in sorted((ordinary / "programs").glob("*.lean")):
             groups["ordinary_held_out" if src.stem in held else "ordinary"].append(run(src.stem, src))
         for src in sorted((native / "programs").glob("*/naive.lean")):
@@ -418,11 +520,12 @@ def collect_decisions(ordinary: Path, native: Path, profiles: Path | None, bin_o
             wrapped.write_text(head + src.read_text() + tail)
             groups["native_benchmarks"].append(run(src.parent.name, wrapped))
         for rel in REAL_WORLD_MODULES:
-            groups["real_world"].append(run(rel, REPO_ROOT / rel))
+            groups["real_world"].append(run(rel, REPO_ROOT / rel, links=False))
     seen = [r for g, rows in groups.items() if g != "ordinary_held_out" for r in rows]
     groups["ordinary_held_out"] = [seal_stock(add_rows("aggregate", groups["ordinary_held_out"]), seen)]
-    return {"schema_version": DECISIONS_SCHEMA, "groups": groups, "collected_from": {
-        "lean_native": revision(REPO_ROOT), "ordinary": revision(ordinary), "native_benchmarks": revision(native)}}
+    if origin(ordinary, native) != collected_from:
+        raise SystemExit("the compiler or the sources changed during the collection")
+    return {"schema_version": DECISIONS_SCHEMA, "groups": groups, "collected_from": collected_from}
 
 
 def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
@@ -446,6 +549,7 @@ def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
                        "reasons": sorted(rows, key=lambda r: (-r["sites"], r["reason"]))})
     return {"collected_from": ev["collected_from"], "programs": {g: sums[g]["programs"] for g in CORPUS_GROUPS},
             "profiled": {g: sums[g]["profiled"] for g in CORPUS_GROUPS}, "stages": stages,
+            "clang": summarize_clang(ev),
             "stock_time": {"mean_permille": round(total["stock_time"]["permille"] / max(1, total["profiled"])),
                            "programs_over_half": total["stock_time"]["programs_over_half"]},
             "stock_reasons": [{"when": k, "reason": r, "functions": c["functions"], "programs": c["programs"], "mean_time_permille": mean(c)}
@@ -460,6 +564,59 @@ def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
             "hot_stock_functions": [{"program": r["id"], **h} for g in CORPUS_GROUPS for r in ev["groups"][g] for h in r.get("hot", [])]}
 
 
+def summarize_clang(ev: dict) -> list[dict]:
+    """One entry per LTO mode, pass and set of programs. The two suites stay apart: a claim made on one is tested on the other."""
+    sets = {"ordinary": ("ordinary", "ordinary_held_out"), "native_benchmarks": ("native_benchmarks",)}
+    out = []
+    for suite, groups in sets.items():
+        total = add_rows(suite, [r for g in groups for r in ev["groups"][g]])
+        mean = lambda c: round(c["time_permille"] / total["profiled"]) if "time_permille" in c else None
+        for lto in CLANG_LTO:
+            for name in CLANG_PASSES:
+                s = total["clang"][lto][name]
+                show = lambda c: {**{k: c[k] for k in ("sites", "functions", "programs")}, "mean_time_permille": mean(c)}
+                out.append({"suite": suite, "suite_programs": total["programs"], "lto": lto, "pass": name, "considered": s["considered"],
+                            "applied": show(s["applied"]), "refused": show(s["refused"]), "cannot_tell": show(s["cannot_tell"]),
+                            "call_functions": s["call_functions"], "sole": s["sole"],
+                            "named": [{"reason": r, "sites": n} for r, n in sorted(s["named"].items(), key=lambda x: (-x[1], x[0]))],
+                            "reasons": sorted(({"reason": r, "call": r in CLANG_CALLS, **show(c)} for r, c in s["reasons"].items()),
+                                              key=lambda r: (-r["sites"], r["reason"]))})
+    return out
+
+
+def render_clang(rows: list[dict]) -> list[str]:
+    time = lambda v: "not measured" if v is None else f"{v / 10:.1f} %"
+    label = {"ordinary": "ordinary", "native_benchmarks": "native-benchmarks"}
+    lines = ["", "### What clang's vectorizers did with this code", "",
+             "`build-exe --clang-remarks` (hybrid, `--no-kernel`), Lean functions only, those compiled by stock Lean included; the runtime "
+             "is left out. `loop-vectorize`: a site is a loop. `slp-vectorizer`: a site is a group of scalar operations. `thin` is the default "
+             "of a hybrid build; there the linker inlines first, so the loops are not the same ones as with `off`.", "",
+             "**These are counts of code sites, not speed.** The reasons are clang's names. A loop with several reasons has the call as its "
+             "reason if one is there, else the first that clang gives. **So a call as the reason does not mean "
+             "that the loop would be vectorized without it**: the second table counts every obstacle that clang names at a refused loop. The programs of "
+             "native-benchmarks share a harness, and its functions count in each.", "",
+             "clang writes remarks and not loops. Where the remarks of a function do not say which loop they belong to, the group is under "
+             "`Cannot tell` and in no other column. A loop about which clang writes nothing is not counted at all.", "",
+             "| Suite | LTO | Pass | Sites | Vectorized | Cannot tell | Functions with a refusal | Of these with a call | Refused sites with one obstacle only | Time in functions with a refusal |",
+             "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        calls = r["call_functions"]
+        with_call = f"{calls} ({100 * calls / max(1, r['refused']['functions']):.0f} %)" if r["pass"] == "loop-vectorize" else "does not apply"
+        lines.append(f"| {label[r['suite']]} ({r['suite_programs']}) | {r['lto']} | `{r['pass']}` | {r['considered']} | {r['applied']['sites']} | "
+                     f"{r['cannot_tell']['sites']} | {r['refused']['functions']} | {with_call} | {r['sole']} of {r['refused']['sites']} | {time(r['refused']['mean_time_permille'])} |")
+    lines += ["", "| Suite | LTO | Pass | Refused sites | Obstacles named, with the number of sites |", "| :--- | :--- | :--- | ---: | :--- |"]
+    for r in rows:
+        lines.append(f"| {label[r['suite']]} | {r['lto']} | `{r['pass']}` | {r['refused']['sites']} | "
+                     + ", ".join(f"`{x['reason']}` {x['sites']}" for x in r["named"]) + " |")
+    lines += ["", "By the one reason of each site:", "", "| Suite | LTO | Pass | Reason | Sites | Functions | Programs | Time in such functions |",
+              "| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: |"]
+    for r in rows:
+        for x in r["reasons"]:
+            lines.append(f"| {label[r['suite']]} | {r['lto']} | `{r['pass']}` | `{x['reason']}` | {x['sites']} | {x['functions']} | "
+                         f"{x['programs']} | {time(x['mean_time_permille'])} |")
+    return lines
+
+
 def render_decisions(d: dict) -> list[str]:
     pr, n, src, profiled = d["programs"], sum(d["programs"].values()), d["collected_from"], sum(d["profiled"].values())
     time = lambda v: "no profile" if v is None else f"{v / 10:.1f} %"
@@ -467,7 +624,8 @@ def render_decisions(d: dict) -> list[str]:
         "", "## 4. Sites with and without a Rewrite", "",
         f"`emit-llvm --opt-facts` over {n} programs: {pr['ordinary'] + pr['ordinary_held_out']} ordinary programs "
         f"({pr['ordinary_held_out']} held out, only in the sums), {pr['native_benchmarks']} of native-benchmarks (with its harness), "
-        f"{pr['real_world']} real modules. Compiler `{src['lean_native'][:12]}`, ordinary suite `{src['ordinary'][:12]}`, "
+        f"{pr['real_world']} real modules. Compiler built from `{src['lean_native'][:12]}` (tree `{src['lean_native_tree'][:12]}`, "
+        f"SHA-256 of the binary `{src['lean_native_sha256'][:12]}`), ordinary suite `{src['ordinary'][:12]}`, "
         f"native-benchmarks `{src['native_benchmarks'][:12]}`. Later compiler changes show only after a new `--collect-decisions`.", "",
         "**These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an "
         "interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.", "",
@@ -528,7 +686,7 @@ def render_decisions(d: dict) -> list[str]:
               "| Program | Function | When | Reason | Time |", "| :--- | :--- | :--- | :--- | ---: |"]
     for h in sorted(d["hot_stock_functions"], key=lambda h: (-h["time_permille"], h["program"], h["function"])):
         lines.append(f"| `{h['program']}` | `{h['function']}` | {label[h['when']]} | `{h['reason']}` | {time(h['time_permille'])} |")
-    return lines
+    return lines + render_clang(d["clang"])
 
 
 def build_snapshot(root: Path = REPO_ROOT) -> dict:
@@ -662,7 +820,8 @@ def run_self_test() -> None:
     assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 42 then y")
     assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- nqueens in comment\nif fn.name == "lean_native_rt_box" then x')
     decision_self_test()
-    print("optimization_observatory self-test: PASS (34 checks, including epistemic, firewall & decision-record mutants)")
+    origin_self_test()
+    print("optimization_observatory self-test: PASS (56 checks, including epistemic, firewall & decision-record mutants)")
 
 
 def decision_self_test() -> None:
@@ -692,6 +851,8 @@ def decision_self_test() -> None:
         reasons = next(s["reasons"] for s, c in zip(row["stages"], catalog) if s["reasons"] and not c["stops"])
         reasons["stopped-at-return"] = reasons.pop(next(iter(reasons)))
 
+    caught("what it was collected from", lambda ev, row: ev["collected_from"].pop("lean_native_sha256") and None)
+    caught("what it was collected from", lambda ev, row: ev["collected_from"].update(lean_native="HEAD"))
     caught("unknown reason free-text", rename)
     caught("unknown reason stopped-at-return", misplace)
     caught("stages differ from defaultPasses", lambda ev, row: row["stages"].pop() and None)
@@ -711,6 +872,42 @@ def decision_self_test() -> None:
     caught("row of its own", lambda ev, row: row.update(id=SEALED_HOLDOUT_IDS[0]))
     caught("row of its own", lambda ev, row: ev["groups"]["ordinary_held_out"][0].update(id=SEALED_HOLDOUT_IDS[0]))
     caught("misses a corpus group", lambda ev, row: ev["groups"].pop("real_world") and None)
+    loops = lambda row: row["clang"]["off"]["loop-vectorize"]
+    caught("if and only if the program can be linked", lambda ev, row: row["clang"].pop("thin") and None)
+    caught("if and only if the program can be linked", lambda ev, row: ev["groups"]["real_world"][0].update(clang=row["clang"]))
+    caught("clang's remarks miss a pass", lambda ev, row: row["clang"]["thin"].pop("slp-vectorizer") and None)
+    caught("clang's sites do not add up", lambda ev, row: loops(row).update(considered=loops(row)["considered"] + 1))
+    caught("clang's sites do not add up", lambda ev, row: loops(row)["reasons"].popitem() and None)
+    caught("no name of a remark", lambda ev, row: loops(row)["reasons"].update({"loop not vectorized": loops(row)["reasons"].popitem()[1]}))
+    caught("more functions than sites", lambda ev, row: loops(row)["refused"].update(functions=loops(row)["refused"]["sites"] + 1))
+    caught("what clang names does not fit", lambda ev, row: loops(row)["named"].popitem() and loops(row)["named"].clear())
+    caught("what clang names does not fit", lambda ev, row: loops(row).update(sole=loops(row)["refused"]["sites"] + 1))
+    caught("clang's reasons do not fit", lambda ev, row: loops(row)["refused"].update(functions=0, programs=0))
+    caught("the functions with a call do not fit", lambda ev, row: loops(row).update(call_functions=loops(row)["refused"]["functions"] + 1))
+    caught("more functions than sites", lambda ev, row: loops(row)["cannot_tell"].update(functions=loops(row)["cannot_tell"]["sites"] + 1))
+    # Two loops of one function are two sites and one function, also in the count of functions with a call when there are two
+    # names for one; what cannot be told is in no other count; an unknown format is refused.
+    call = CLANG_CALLS[0]
+    remark = {"schema": CLANG_SCHEMA, "lto": "off", "stages": [{"pass": "loop-vectorize", "considered": 3, "cannot_tell": 1, "decisions": [
+        {"decl": "l_f", "reason": call, "obstacles": {call: 2}}, {"decl": "l_g"},
+        {"decl": "l_h", "outcome": "cannot-tell", "remarks": {"UnsafeDep": 1}},
+        {"decl": "l_f", "reason": "OtherCall", "obstacles": {"OtherCall": 1, "UnsafeDep": 1}}]}]}
+    with unittest.mock.patch.dict(globals(), CLANG_CALLS=(call, "OtherCall")):
+        got = clang_row("x", remark, "off", {"samples": 10, "decls": {"l_f": 5}})["loop-vectorize"]
+    assert got["refused"] == {"sites": 2, "functions": 1, "programs": 1, "time_permille": 500} and got["applied"]["sites"] == 1
+    assert got["sole"] == 1 and got["named"] == {call: 1, "OtherCall": 1, "UnsafeDep": 1}
+    assert got["call_functions"] == 1 and got["cannot_tell"]["sites"] == 1
+    shown = {"suite": "ordinary", "suite_programs": 1, "lto": "off", "pass": "loop-vectorize", "considered": 3, "sole": 1, "named": [],
+             "applied": got["applied"], "refused": {**got["refused"], "mean_time_permille": 500}, "cannot_tell": got["cannot_tell"],
+             "call_functions": 1, "reasons": [{"reason": r, "call": True, "mean_time_permille": 500, **c} for r, c in got["reasons"].items()]}
+    assert "| 3 | 1 | 1 | 1 | 1 (100 %) | 1 of 2 | 50.0 % |" in "\n".join(render_clang([shown]))
+    for bad in ({**remark, "schema": "lean-native-clang-remarks/1"}, {**remark, "lto": "thin"}, {**remark, "note": "clang wrote no remarks"},
+                {**remark, "stages": [{**remark["stages"][0], "cannot_tell": 0}]}):
+        try:
+            clang_row("x", bad, "off", None)
+        except ValueError:
+            continue
+        raise AssertionError("another format of the remarks, or a file without any, was accepted")
     # Held-out names appear in the evidence nowhere, and the report calls the numbers counts.
     assert not any(f'"{h}"' in text for h in SEALED_HOLDOUT_IDS)
     summary = summarize_decisions(json.loads(text), catalog)
@@ -720,6 +917,53 @@ def decision_self_test() -> None:
     # Without a profile the report claims no share of the time.
     bare = "\n".join(render_decisions({**summary, "profiled": dict.fromkeys(CORPUS_GROUPS, 0)}))
     assert "no CPU samples were taken" in bare and "of the CPU samples" not in bare
+
+
+def origin_self_test() -> None:
+    """The evidence names the revision that its compiler was built from, whatever binary was there before."""
+    with tempfile.TemporaryDirectory(prefix="ln-opt-origin-") as td:
+        root, tools = Path(td) / "repo", Path(td) / "tools"
+        source, compiler = root / "source", root / COMPILER
+        compiler.parent.mkdir(parents=True)
+        tools.mkdir()
+        git = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=x", "-c", "user.email=x", "-c", "commit.gpgsign=false", *a],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+        # like Lake, it leaves a binary that is there as it is
+        (tools / "lake").write_text(f"#!/bin/sh\n[ -e {COMPILER} ] || cp source {COMPILER}\n")
+        (tools / "lake").chmod(0o755)
+        source.write_text("committed")
+        (root / ".gitignore").write_text(".lake\n")
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-q", "-m", "x")
+
+        def refused(message: str, action=lambda: built_origin(root, root, root)) -> None:
+            try:
+                action()
+            except SystemExit as e:
+                assert message in str(e), e
+            else:
+                raise AssertionError(f"not refused: {message}")
+        with unittest.mock.patch.dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}"):
+            compiler.write_text("of another revision")
+            got = built_origin(root, root, root)
+            assert compiler.read_text() == "committed" and got["lean_native_sha256"] == hashlib.sha256(b"committed").hexdigest()
+            assert got["lean_native"] == git("rev-parse", "HEAD") and got["lean_native_tree"] == git("rev-parse", "HEAD^{tree}")
+            assert {k: len(v) for k, v in got.items()} == ORIGIN
+            (root / "observatory/evidence").mkdir(parents=True)
+            (root / "observatory/evidence/x.json").write_text("generated")
+            assert origin(root, root, root) == got
+            compiler.write_text("changed")
+            assert origin(root, root, root) != got
+            for changed in (source, root / "new", root / "observatory/script.py"):
+                before = changed.read_text() if changed.exists() else None
+                changed.write_text("changed")
+                refused("uncommitted changes")
+                changed.unlink() if before is None else changed.write_text(before)
+            (tools / "lake").write_text("#!/bin/sh\nexit 1\n")
+            refused("lake build lean-native failed")
+            (tools / "lake").write_text("#!/bin/sh\n")
+            refused("lake build lean-native failed")
 
 
 def main() -> int:
@@ -744,7 +988,9 @@ def main() -> int:
     if args.collect_decisions:
         if not (args.ordinary and args.native_benchmarks):
             ap.error("--collect-decisions needs --ordinary and --native-benchmarks")
-        ev = collect_decisions(args.ordinary.resolve(), args.native_benchmarks.resolve(), args.profiles, args.lean_native_bin)
+        if args.lean_native_bin:
+            ap.error("--collect-decisions builds its own compiler: the evidence names the revision of it")
+        ev = collect_decisions(args.ordinary.resolve(), args.native_benchmarks.resolve(), args.profiles)
         check_decisions(ev, decision_catalog())
         DECISIONS_JSON.write_text(dump_compact_json(ev))
         print(f"wrote {DECISIONS_JSON.relative_to(REPO_ROOT)}; now run --write")

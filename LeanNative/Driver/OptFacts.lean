@@ -17,7 +17,7 @@ open LeanNative.Transform.Decision
 def flag := "--opt-facts"
 
 /-- The file named by the flag, `""` without the flag. A flag without a file is an error. -/
-def outputOf (args : List String) : Except String String :=
+def outputOf (args : List String) (flag : String := flag) : Except String String :=
   let rec values : List String → List String
     | [] => []
     | tok :: rest =>
@@ -88,21 +88,69 @@ def text (json : Json) : String := (json.setObjVal! "schema" "lean-native-opt-fa
 structure Sink where
   file : String
   text : IO.Ref String
+  flag : String := OptFacts.flag
 
 /-- Refuses a name that is taken: by a file, a directory or a link, also one that leads nowhere. This is the early check,
 before the build starts; `publish` alone decides. -/
-def refuseTaken (file : System.FilePath) : IO Unit := do
+def refuseTaken (file : System.FilePath) (flag : String := flag) : IO Unit := do
   let taken ← try let _ ← file.symlinkMetadata; pure true
     catch
       | .noFileOrDirectory .. => pure false
       | e => throw e
   if taken then throw <| IO.userError s!"[lean-native] {flag}: {file} exists; it stays as it is"
 
-def Sink.ofArgs (args : List String) : IO (Option Sink) := do
-  let file ← IO.ofExcept (outputOf args)
+/-- Follows `names` from `dir`, which has no link. `realPath` answers for all that exists. Only a link that leads to nothing,
+or in a circle, is read here (`readlink`; the library has no call for it), and `links` bounds how many: the system's limit is
+40 too. A name that is not there yet is kept as it is written. -/
+def follow (links : Nat) (dir : System.FilePath) (names : List String) : IO System.FilePath := do
+  match names with
+  | [] => return dir
+  | name :: rest =>
+    if name.isEmpty || name == "." then follow links dir rest
+    else if name == ".." then follow links (dir.parent.getD dir) rest
+    else
+      let here := dir / name
+      let some there ← (try some <$> IO.FS.realPath here catch _ => pure none) | do
+        let link ← try pure ((← here.symlinkMetadata).type matches .symlink) catch _ => pure false
+        unless link do return ← follow links here rest
+        match links with
+        | 0 => throw <| IO.userError s!"[lean-native] too many links: {here}"
+        | links + 1 =>
+          let target : System.FilePath := ((← IO.Process.run { cmd := "readlink", args := #[here.toString] }).dropEnd 1).toString
+          follow links (if target.isAbsolute then "/" else dir) (target.components ++ rest)
+      follow links there rest
+termination_by (links, names.length)
+
+/-- Where a write to `file` ends up: links are followed, also the last name and one to a file that is not there yet, and `.`,
+`..` and `//` go away. A circle of links is an error. -/
+def place (file : System.FilePath) : IO System.FilePath := do
+  follow 40 (← IO.FS.realPath (if file.isAbsolute then "/" else ".")) file.normalize.components
+
+/-- Two places are one file: the same path, or two names (hard links) of a file that is there. -/
+def sameFile (a b : System.FilePath) : IO Bool := do
+  if a == b then return true
+  let linked (file : System.FilePath) : IO Bool := do
+    try let m ← file.metadata; pure (m.type matches .file && m.numLinks > 1) catch _ => pure false
+  unless (← linked a) && (← linked b) do return false
+  return (← IO.Process.output { cmd := "test", args := #[a.toString, "-ef", b.toString] }).exitCode == 0
+
+/-- Refuses two outputs of one command that are the same file, however their paths are written. `outputs` has the option
+and the file; one without a file is skipped. -/
+def refuseShared (outputs : List (String × String)) : IO Unit := do
+  let mut seen : List (System.FilePath × String) := []
+  for (option, file) in outputs do
+    unless file.isEmpty do
+      let at_ ← place file
+      if let some (_, other) ← seen.findM? (sameFile ·.1 at_) then
+        throw <| IO.userError s!"[lean-native] {other} and {option} name the same file: {file}"
+      seen := (at_, option) :: seen
+
+/-- With `early` a name that is taken is refused at once. -/
+def Sink.ofArgs (args : List String) (flag : String := OptFacts.flag) (early : Bool := true) : IO (Option Sink) := do
+  let file ← IO.ofExcept (outputOf args flag)
   if file.isEmpty then return none
-  refuseTaken file
-  return some { file, text := ← IO.mkRef "" }
+  if early then refuseTaken file flag
+  return some { file, text := ← IO.mkRef "", flag }
 
 /-- Creates `file` with all of `text`, or fails and leaves no file of that name. The text goes to a new file beside it, which
 gets the name only when it holds the text: a write error can come as late as the close, where Lean drops it, so the file is
@@ -123,6 +171,6 @@ def create (file : System.FilePath) (text : String) : IO Unit := do
 def publish (sink? : Option Sink) : IO Unit := do
   let some sink := sink? | return
   try create sink.file (← sink.text.get)
-  catch e => throw <| IO.userError s!"[lean-native] {flag}: cannot create {sink.file}: {e}"
+  catch e => throw <| IO.userError s!"[lean-native] {sink.flag}: cannot create {sink.file}: {e}"
 
 end LeanNative.Driver.OptFacts
