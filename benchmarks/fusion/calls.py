@@ -4,8 +4,9 @@ The stdout JSONL describes fresh elaboration, not linked code or effect safety.
 toolchainMono describes saved mono declarations reached from outsideQuiet names,
 not the linked implementations. standardC is optional impure signature metadata,
 not a runtime contract. Missing bodies and indirect targets remain unknown.
-stockMatched is the
-production fresh-compilation comparison; false includes unavailable replay.
+stockMatched is the production fresh-compilation comparison; false includes
+unavailable replay. The original row also carries a two-sided shadowDecision;
+it never authorizes installation, even if all observed checks agree.
 moduleReplayMatched uses flat-record reconstruction and exported-level direct
 imports. It does not imply a stock match, quiet behavior, or linked equivalence.
 Only module fixtures are supported. visibility distinguishes default imports
@@ -91,6 +92,30 @@ def scan(src, work, expected):
     return rows
 
 
+def shadow_decision(original, trial):
+    """Explain retention of the original. Never treat missing evidence as permission."""
+    if (trial['root'] != original['root'] + '.trialFold'
+            or trial['equation'] != trial['root'] + '.equation'
+            or trial['equation'] != original['equation'] or trial['axioms'] != original['axioms']):
+        raise ValueError('inconsistent proof endpoints or dependencies')
+    reasons = []
+    for row in (original, trial):
+        for failed, reason in [(not row['stockMatched'], 'stock-unconfirmed'),
+                               (row['outsideQuiet'], 'outside-quiet'),
+                               (row['localIndirectBodies'], 'local-indirect'),
+                               (any(n['kind'] == 'missing' for n in row['toolchainMono']), 'missing-mono'),
+                               (any(n['indirect'] for n in row['toolchainMono']), 'mono-indirect')]:
+            if failed:
+                reasons.append({'root': row['root'], 'reason': reason})
+    a, b = original['impureSignature'], trial['impureSignature']
+    differences = [key for key in ('types', 'borrow', 'result') if a[key] != b[key]]
+    return {'original': original['root'], 'alternative': trial['root'], 'equation': trial['equation'],
+            'observedBlockers': reasons, 'impureSignatureDifferences': differences,
+            'unestablished': ['executable-equivalence', 'linked-identity', 'profitability'],
+            'baselineCost': None, 'alternativeCost': None, 'selected': original['root'],
+            'installed': False}
+
+
 def visibility_probe(src, work, baseline, targets):
     """Change only visibility in a separate diagnostic input, never in the benchmark."""
     if not src.startswith('module\n'):
@@ -161,7 +186,10 @@ def check(work):
         variant = visibility_probe(source, work, rows, targets)
         for mode, result in [('default', rows), ('import all Init.Data.List.Impl', variant)]:
             for name in sorted(result):
-                print(json.dumps({'visibility': mode, **result[name]}))
+                row = {'visibility': mode, **result[name]}
+                if not name.endswith('.trialFold'):
+                    row['shadowDecision'] = shadow_decision(row, result[name + '.trialFold'])
+                print(json.dumps(row))
 
 
 if __name__ == '__main__':
