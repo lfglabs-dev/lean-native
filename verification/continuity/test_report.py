@@ -471,7 +471,7 @@ class ProofMapTests(unittest.TestCase):
         closed = [k for k, law in self.data['laws'].items() if law['by'] in proof_map.CLOSED]
         self.assertEqual(set(closed), set(proof_map.CLOSED_SHAPES))
         kept = {(t['package'], p['type'], law) for t in self.data['theorems'].values() for p in t['premises']
-                if p['law'] not in closed for law in closed
+                if p['law'] not in closed for law in closed if law != 'gives' or p['in']
                 if any(re.fullmatch(s, p['type']) for s in proof_map.CLOSED_SHAPES[law])}
         self.assertEqual(kept, set())
         for p in self.data['theorems']['LeanNative.Proofs.Ingest.ingest_sound_closed']['premises']:

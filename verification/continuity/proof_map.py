@@ -62,8 +62,7 @@ CLOSED_SHAPES = {
         r'¬\(xs\.size < 2 \^ 59 ∧ z &&& 3#64 = 3#64\) → Q .*', r'∀ \(r : BitVec 64\), r ≠ 0#64 → Q .*'],  # what the caller wants of the result
     'step': [
         '(?:' + '|'.join(map(re.escape, _STEPS)) + r") (?!.* = .* = )[^→]* = (?:some|Except\.ok) .*",
-        r'l\.term\? = some \(o, e\)', r'Entry\.cpuWordBytes = some bytes',
-        r'(?:rep|r)\.view\.machine = Image\.Machine\.(?:aarch64|x86_64)', r'\(Entry\.receipt .*\)\.accepted = true'],
+        r'l\.term\? = some \(o, e\)', r'Entry\.cpuWordBytes = some bytes'],
     'fuel': [r'k₀ ≤ k', r'16384 ≤ k', r'4097 \* .*\.length(?: \+ 4096)? ≤ k'],
     'concrete': [r'p &&& 1#64 = [01]#64'],
     'arrays-mem': [r'ThreadRules\.Arrays'],

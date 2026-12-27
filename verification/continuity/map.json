@@ -2945,9 +2945,13 @@
    "by": "nobody",
    "states": "The checker accepts the linked file, as in `mc-image-check`, and the file is for arm64. No command runs it on arm64."
   },
+  "mc-arm-program-check": {
+   "by": "nobody",
+   "states": "Both checkers accept, the one of the entry and the one of the linked file, and the file is for arm64. No command runs them on arm64."
+  },
   "mc-entry-check-arm": {
    "by": "nobody",
-   "states": "The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two, from the two array objects to their elements. A plan that gives a word (`wordMoves`) has one. No command runs it on arm64."
+   "states": "The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two: to the elements of the first array object and to the size field of the second. A plan that gives a word (`wordMoves`) has one. No command runs it on arm64."
   },
   "mc-image-check": {
    "by": "checked per program",
@@ -2960,7 +2964,7 @@
   },
   "mc-program-check": {
    "by": "checked per program",
-   "states": "Both checkers accept, the one of the entry for `filterPlan` (`mc-entry-check`) and the one of the linked file (`mc-image-check`), and the file is for x86-64. `x86-entry check` runs them.",
+   "states": "Both checkers accept, the one of the entry (`mc-entry-check`) and the one of the linked file (`mc-image-check`), and the file is for x86-64. `x86-entry check` runs them for `filterPlan`.",
    "checker": {
     "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
     "symbol": "planChecked",
@@ -6836,7 +6840,7 @@
    "package": "arm64",
    "premises": [
     {
-     "law": "step",
+     "law": "mc-arm-program-check",
      "name": "h",
      "in": "",
      "type": "(Entry.receipt name accept file code callers).accepted = true"
@@ -6857,7 +6861,7 @@
      "type": "Entry.Rule"
     },
     {
-     "law": "step",
+     "law": "mc-arm-program-check",
      "name": "h",
      "in": "",
      "type": "(Entry.receipt name (Entry.check r.toPlan f g) file code callers).accepted = true"
@@ -7485,7 +7489,7 @@
    "package": "x86",
    "premises": [
     {
-     "law": "step",
+     "law": "mc-program-check",
      "name": "a",
      "in": "",
      "type": "(Entry.receipt p f g file code callers).accepted = true"
@@ -8876,6 +8880,7 @@
     "mc-arm-fits",
     "mc-arm-entry-check",
     "mc-arm-image-check",
+    "mc-arm-program-check",
     "mc-entry-check-arm",
     "mc-term"
    ]
