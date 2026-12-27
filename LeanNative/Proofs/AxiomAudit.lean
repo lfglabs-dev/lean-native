@@ -2817,6 +2817,12 @@ def pureKernelTheoremsRuntimeLaws : List Name :=
   , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_unalignedSGet
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_extConf
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_not_freeResults
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeOset
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeUset
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeSset
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeSetTag
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.freeSetTag_not_serialDet
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeSetters
   , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_extGrow
   , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_not_freeGrow
   , ``LeanNative.Proofs.Passes.InlOwn.inlineCases_modRefines_rcFreeModule

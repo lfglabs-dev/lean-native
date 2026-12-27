@@ -24,13 +24,19 @@ open LeanNative.Semantics.LCNFImpure
 
 /-! ## Checked interim fragment -/
 
+/-- The byte offset of an `sset` fits the `unsigned` argument of the C setter and is aligned for its type. -/
+def ssetOK (i off : Nat) (ty : Lean.Expr) : Bool :=
+  decide (8 * i + off < 2 ^ 32) &&
+    (scalarOfType? ty).all fun s => decide ((8 * i + off) % s.byteSize = 0)
+
 /-- Checked (`Bool`): every `let`/join-point binder is not a world token (`notVoidTy`), no `reset`/`reuse`,
     no `del`, every `cases` has at most one `default` (`CexDefault`), every `ctor` has layout-compatible
     `c.ssize ≤ 1` and every `sproj` reads a single-byte scalar (`scalarOfType? d.type == some .i8`,
     matching `LNIR0.Heap`'s single-slot `padTys` layout vs `LCNFEval`'s byte-granular scalar area), and
     every non-intrinsic call target is covered (`calleeCoveredB`) and, when untabled, not a runtime-shim
     name (`matchRuntimeShimFap?` maps such a call to the shim whatever the module declares; stream C2's
-    `shimName_local_covered`). -/
+    `shimName_local_covered`). Field writes stay inside the domain of the C setters (`ShimAgree`): indices
+    fit `unsigned`, scalar offsets are aligned (`ssetOK`), tags are constructor tags. -/
 def simFrag (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Lean.Name × CalleeInfo)) :
     Nat → Lean.Compiler.LCNF.Code .impure → Bool
   | 0, _ => false
@@ -53,7 +59,10 @@ def simFrag (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Le
       ps.toList.all (fun p => notVoidTy p.type) && simFrag decls callees fuel b && simFrag decls callees fuel k
     | .cases (.mk _ _ _ alts) =>
       decide (defCount alts.toList ≤ 1) && alts.toList.all fun alt => simFrag decls callees fuel alt.getCode
-    | .oset _ _ _ k | .uset _ _ _ k | .sset _ _ _ _ _ k | .setTag _ _ k | .inc _ _ _ _ k
+    | .oset _ i _ k | .uset _ i _ k => decide (i < 2 ^ 32) && simFrag decls callees fuel k
+    | .sset _ i off _ ty k => ssetOK i off ty && simFrag decls callees fuel k
+    | .setTag _ c k => decide (c < 244) && simFrag decls callees fuel k
+    | .inc _ _ _ _ k
     | .dec _ _ _ _ _ k => simFrag decls callees fuel k
     | .jmp _ _ | .return _ | .unreach _ => true
     | .del .. | .fun .. => false

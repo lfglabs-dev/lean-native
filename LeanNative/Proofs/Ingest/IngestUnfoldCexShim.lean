@@ -73,12 +73,7 @@ theorem extN_other {s : String} (hs : s ≠ "lean_native_rt_nat_add") (args : Li
     (Q : Val → Heap → Prop) : extN s args h Q := fun he _ => absurd he hs
 
 theorem s_oracle : OracleAgree [] lpS.extCall progNS.extCall := by
-  refine ⟨fun f info hf => by simp at hf, ?_, ?_, ?_, ?_⟩
-  · intro _ _ _ _ Q _; exact (fun he _ => absurd he (by decide))
-  · intro _ _ _ _ Q _; exact (fun he _ => absurd he (by decide))
-  · intro _ _ _ s _ hs Q _
-    rcases hs with rfl | rfl | rfl | rfl <;> exact (fun he _ => absurd he (by decide))
-  · intro _ _ _ Q _; exact (fun he _ => absurd he (by decide))
+  intro f info hf; simp at hf
 
 theorem sset_ne {ty : Lean.Expr} {shim : String} {sw : ScalarTy} (hsh : ssetShim? ty = .ok (shim, sw)) :
     shim ∈ CexWorld.shimNames := by
@@ -93,9 +88,9 @@ theorem sset_ne {ty : Lean.Expr} {shim : String} {sw : ScalarTy} (hsh : ssetShim
 theorem shimNames_ne : ∀ s ∈ CexWorld.shimNames, s ≠ "lean_native_rt_nat_add" := by decide
 
 theorem s_shim : ShimAgree progNS := by
-  refine ⟨?_, fun _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)),
-    fun _ _ _ _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)), ?_,
-    fun _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide))⟩
+  refine ⟨?_, fun _ _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)),
+    fun _ _ _ _ _ _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide)), ?_,
+    fun _ _ _ _ _ _ _ _ => (fun he _ => absurd he (by decide))⟩
   · intro s hs
     have hpre : s ∈ CexWorld.shimNames := by
       rcases hs with rfl | rfl | rfl | ⟨ty, sw, hsh⟩
@@ -109,7 +104,7 @@ theorem s_shim : ShimAgree progNS := by
       simp only [progNS, List.mem_cons, List.mem_nil_iff, or_false] at hd
       rcases hd with rfl | rfl <;> decide +kernel
     exact hn ((beq_iff_eq.1 he) ▸ hpre)
-  · intro ty shim sw _ _ _ _ _ _ _ _ _ hsh _ _ _ _
+  · intro ty shim sw _ _ _ _ _ _ _ _ _ hsh _ _ _ _ _ _
     exact fun he _ => absurd he (shimNames_ne _ (sset_ne hsh))
 
 theorem m_omni_wrong (env : VarEnv) (h : Heap) (henv : env.lookup? 0 = some (.imm 7)) :

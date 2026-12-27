@@ -54,8 +54,7 @@ def shimNames : List String :=
 
 theorem shimAgree_true (ds : List LNIR0.Decl) (hds : ∀ d ∈ ds, d.name ∉ shimNames) :
     ShimAgree { decls := ds, extCall := fun _ _ _ _ => True } := by
-  refine ⟨?_, fun _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial,
-    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial, fun _ _ _ _ _ _ _ => trivial⟩
+  refine ⟨?_, by intros; trivial, by intros; trivial, by intros; trivial, by intros; trivial⟩
   intro s hs
   have hpre : s ∈ shimNames := by
     rcases hs with rfl | rfl | rfl | ⟨ty, sw, hsh⟩
@@ -113,7 +112,7 @@ theorem refutesParam :
       OmniEval progNW envN [] {} dNW.body (fun v _ => v = .imm 0) := by
   refine ⟨w_progFrag, fun _ _ ht => by simp [tabled] at ht, ?_, shimAgree_true _ (by decide +kernel), w_ingest,
     by decide, List.mem_singleton_self _, w_lower, rfl, ⟨by decide, rfl⟩, by rfl, ?_, w_progSimFrag_rejected, ?_⟩
-  · refine ⟨fun f info hf => by simp at hf, ?_, ?_, ?_, ?_⟩ <;> (intros; intro Q _; trivial)
+  · intro f info hf; simp at hf
   · exact .erased rfl (.ret (by rfl) rfl rfl)
   · rintro ⟨envN, hb, -⟩
     simp [dNW, bindParamList] at hb
@@ -195,7 +194,7 @@ theorem refutesCall (h : Heap) :
       OmniEval progNC envN [] h dNG.body (fun v _ => v = .imm 7) := by
   refine ⟨c_progFrag_rejected, fun _ _ ht => by simp [tabled] at ht, ?_, shimAgree_true _ (by decide +kernel), c_ingest,
     by simp [lpC], g_lower, rfl, ⟨by decide, rfl⟩, by rfl, ?_, c_progSimFrag_rejected, ?_⟩
-  · refine ⟨fun f info hf => by simp at hf, ?_, ?_, ?_, ?_⟩ <;> (intros; intro Q _; trivial)
+  · intro f info hf; simp at hf
   · refine .fapLocal (dd := declF) (body := .return fx) (vs := [.imm 7, .imm 7])
       (ρ' := [(fx, .imm 7), (ft, .unit)]) (Qmid := fun v _ => v = .imm 7) rfl (by rfl) ?_ (by rfl) rfl (by rfl)
       (.ret (by rfl) rfl rfl) ?_
