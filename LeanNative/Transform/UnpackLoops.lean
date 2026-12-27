@@ -156,7 +156,7 @@ def hold : Nat → Nat → Cells → SV → Option (VarId × List Step × Nat ×
     | some (.virt rc tag objs scs) => do
       let (xs, a, n, s) ← holdAll f n s objs
       let (ys, b, n, s) ← holdAll f n s (scs.map (·.2))
-      if rc == 1 && xs.length < 256 && (s.get c).isSome then
+      if rc = 1 ∧ xs.length < 256 ∧ s.get c = some (.virt rc tag objs scs) then
         let (st, n') := fill (n + 1) (n + 2) 0 xs
         some (n + 1, a ++ b ++ (.lit n (.imm 0) :: .alloc (n + 1) tag (xs.map fun _ => n) (ys.zip (scs.map (·.1))) :: st),
           n', s.set c (.real (n + 1)))
@@ -413,6 +413,7 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
       let (k', n') ← emit P decls f (n + 1) s env jps K k
       return (wrap a k', n')
     | .call x ty fn args k => do
+      if P.workers.any (·.name == fn) then .error .stop else
       let vs ← lift (args.mapM env.get)
       match (if fn == setter && decls.all (·.name != setter) then store s (vs.map (norm s)) else none) with
       | some s => emit P decls f n s (env.set x (.lit .unit)) jps K k
@@ -550,6 +551,7 @@ def free (m : Module) (name : String) : Bool :=
 def build (P : Plan) (m : Module) : Option Module := do
   if !(P.workers.all fun w => free m w.name) then none else
   if !(P.workers.map (·.name)).Nodup then none else
+  if !((m.decls.map (·.name) ++ P.workers.map (·.name)).all (· != setter)) then none else
   let ws ← (P.workers.mapM (workerDecl P m)).toOption
   return { m with decls := m.decls.map (newDecl P m) ++ ws }
 
