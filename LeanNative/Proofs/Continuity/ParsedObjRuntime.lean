@@ -104,8 +104,8 @@ theorem parsed_obj_shims {m : LLVMModule} (hm : parseModule coreRuntimeShimsLL =
     ObjShims (moduleObjOracle m) modelAlloc := by
   rw [coreRuntimeShimsLL_parses] at hm
   cases hm
-  obtain ⟨a, b, c, d, e, f, g, i, j⟩ := rtOracleC_objShims
-  refine ⟨a, b, ?_, ?_, e, f, g, ?_, j⟩
+  obtain ⟨a, b, c, d, e, f, g, i⟩ := rtOracleC_objShims
+  refine ⟨a, b, ?_, ?_, e, f, g, ?_⟩
   · intro φ h σ addr o lv idx v H hv hl hi hi31
     obtain ⟨p, hp, rfl⟩ := hv
     exact c φ h σ addr o (.ptr p) idx v H ⟨p, hp, rfl⟩ hl hi hi31

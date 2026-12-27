@@ -11,7 +11,7 @@ import LeanNative.Proofs.Lowering.ObjAlloc
 `nextAlloc`, and leaves every byte outside that range unchanged. What `<lean/lean.h>` asks of the caller is a
 premise: `p` is an allocated constructor (`CtorBlock`), `off` is past the object fields and aligned to the width,
 and the field ends inside the block. `rtOracleSS` extends `rtOracleS` with
-the set branches and satisfies `ShimSSet`, `ShimSGet` and `ShimOwn`.
+the set branches and satisfies `ShimSSet` and `ShimSGet`.
 
 `setBytes_clamp` links the written bytes to the `ScalarsAt` layout of `HeapMemS`: the bytes written for
 `ValLL (.scalar s) (.word s bv) lv` are `encodeLE s.byteSize (s.clamp bv).toNat`.
@@ -108,8 +108,6 @@ theorem rtOracleSS_shimSSet : ShimSSet rtOracleSS modelAlloc := by
   · simp only [modelAlloc, writeBytesAt_nextAlloc]; exact hb.1
   · intro x n hd
     exact ByteMem.readBytesAt_writeBytesAt_disjoint _ _ _ _ _ (by rw [hlen]; exact hd)
-
-theorem rtOracleSS_shimOwn : ShimOwn rtOracleSS := rtOracle_shimOwn
 
 theorem rtOracleSS_shimSGet : ShimSGet rtOracleSS := by
   intro φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh

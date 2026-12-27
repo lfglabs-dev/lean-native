@@ -1,12 +1,12 @@
 import LeanNative.Proofs.Lowering.ObjRel
 
 /-!
-# Track B (object lowering 4/n): the freeing `dec` and full non-vacuity of `ShimOwn`
+# Track B (object lowering 4/n): the freeing `dec`
 
 `memDecAux` / `memDecList` (in `ObjRel.lean`) is a byte-level model of `lean_native_rt_dec`. On
 `rc = 1` it reads the cell's field words first and then decrements each one. Here it is shown to
 match `heapRcDecAux` / `heapRcDecList` fuel for fuel (`memDec_sim`). That gives the full `dec` clause
-(`rtOracle_dec`) and `rtOracle_shimOwn : ShimOwn rtOracle`.
+(`rtOracle_dec`) and its frame (`rtOracle_dec_frame`).
 -/
 
 namespace LeanNative.Proofs.Lowering.ObjRel
@@ -46,7 +46,7 @@ theorem rcBound_erase {h : Heap} (a : Addr) (H : RcBound h) : RcBound (h.eraseCe
   fun b o hb => H b o (lookup_erase_some hb).1
 
 theorem rcBound_setRc {h : Heap} {a : Addr} {o : HeapObj} (k : Nat) (H : RcBound h) (hk1 : 1 ≤ k)
-    (hk : k < 2 ^ 32) : RcBound (h.writeCell a { o with rc := k }) := by
+    (hk : k < 2 ^ 31) : RcBound (h.writeCell a { o with rc := k }) := by
   intro b ob hb
   rcases (lookup_writeCell_iff h a b { o with rc := k } ob hk1).1 hb with ⟨_, rfl⟩ | ⟨_, hb⟩
   · exact hk
@@ -167,7 +167,7 @@ theorem auxSim_of {φ : AddrMap} {f g : Nat} (hfg : f ≤ g)
       obtain ⟨ht, he, hlen, htag⟩ := toNat_ptr_bounds H hl
       obtain ⟨w, hwr, hrcw, how, htw⟩ := heapMem_hdr H hl
       have hrtw : hdrRc w = o.rc := by
-        rw [hrcw]; exact Nat.mod_eq_of_lt hrb
+        rw [hrcw]; exact Nat.mod_eq_of_lt (by omega)
       have hdec : decode8 (σ.readBytesAt (BitVec.ofNat 64 (φ a)).toNat 8) = some w := by
         rw [ht, hwr, decode8_bytes8]
       by_cases h1 : 1 < o.rc
@@ -234,7 +234,7 @@ theorem memDec_sim (φ : AddrMap) (f : Nat) : ∀ g, f ≤ g → AuxSim φ f g �
       exact (ih (g - 1) (by omega)).2)
     exact ⟨hA, listSim_of hA⟩
 
-/-- **`rtOracle` satisfies the full `dec` clause of `ShimOwn`**, including freeing a cell and the
+/-- **`rtOracle` implements the `dec` step**, including freeing a cell and the
 recursive child decrements. -/
 theorem rtOracle_dec : ∀ φ h σ v lv h', HeapMem φ h σ → RcBound h → h.cells.length ≤ decFuel →
     ValRel φ v lv → heapRcDec h v 1 = some h' →
@@ -281,23 +281,5 @@ theorem rtOracle_inc_frame : ∀ φ h σ v lv h' r, HeapMem φ h σ → ValRel �
     simp only [rtOracle, ht, he, hwr, decode8_bytes8] at hr
     simp at hr; subst hr
     exact read_write_rc_outside hl ho _
-
-/-- `rtOracle`'s `alloc_ctor` leaves every byte below `nextAlloc` unchanged. -/
-theorem rtOracle_alloc_frame : ∀ (φ : AddrMap) h σ (tag k sz : BitVec 32) r, HeapMem φ h σ →
-    rtOracle "lean_native_rt_alloc_ctor" [.bits .i32 tag, .bits .i32 k, .bits .i32 sz] σ = some r →
-    ∀ x n, x + n ≤ σ.nextAlloc → r.mem.readBytesAt x n = σ.readBytesAt x n := by
-  intro φ h σ tag k sz r _ hr x n hx
-  have hab : σ.nextAlloc < allocBase σ := by unfold allocBase; omega
-  simp [rtOracle] at hr; subst hr
-  show ((({ σ with nextAlloc := allocBase σ + 8 + 8 * k.toNat } : ByteMem).writeBytesAt
-      (allocBase σ) (bytes8 (freshHeader σ k.toNat tag.toNat))).readBytesAt x n) = σ.readBytesAt x n
-  rw [ByteMem.readBytesAt_writeBytesAt_disjoint _ _ _ _ _ (by
-        rw [bytes8_length]; unfold rangesDisjoint; simp; omega)]
-  exact readBytesAt_cells σ { σ with nextAlloc := allocBase σ + 8 + 8 * k.toNat } rfl x n
-
-/-- **`ShimOwn` is non-vacuous**: the concrete oracle `rtOracle` satisfies every clause. -/
-theorem rtOracle_shimOwn : ShimOwn rtOracle :=
-  ⟨rtOracle_inc, rtOracle_dec, rtOracle_alloc, rtOracle_box, rtOracle_unbox,
-    rtOracle_inc_frame, rtOracle_dec_frame, rtOracle_alloc_frame⟩
 
 end LeanNative.Proofs.Lowering.ObjRel

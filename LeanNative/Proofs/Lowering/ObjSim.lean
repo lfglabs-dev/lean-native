@@ -13,7 +13,7 @@ the result (`alloc`), then `ret`.
 Allocation room: the fragment checks syntactically that a path has at most one `alloc`, followed
 only by a pure tail (`pCodeO`: read-only object `letOp`s, then `ret`). The room premise is
 `R σ.mem (blocksOf φ h) (allocBudget c)`: the allocator state covers the allocation. It survives `rcDec`
-(`rcDec_env_inv`, from `ShimDecAlloc`), calls (`call_mem`, from `MemFrame`) and letOps (memory unchanged). The pure tail
+(`rcDec_env_inv`, from `ShimOwn`), calls (`call_mem`, from `MemFrame`) and letOps (memory unchanged). The pure tail
 after the allocation needs neither room nor `HInv` (`pure_sim`).
 -/
 
@@ -43,14 +43,14 @@ def sOpOK : PrimOp → List VarId → Bool
 
 /-- The oracle clauses the object fragment uses. `R` is the runtime's allocator state. -/
 def ObjShims (oracle : Oracle) (R : AllocState) : Prop :=
-  ShimOwn oracle ∧ ShimMono oracle ∧ ShimProj oracle ∧ ShimSGet oracle ∧ ShimBox32 oracle ∧
-    ShimAllocS oracle R ∧ ShimCSet oracle R ∧ ShimSSet oracle R ∧ ShimDecAlloc oracle R
+  ShimOwn oracle R ∧ ShimBox64 oracle ∧ ShimProj oracle ∧ ShimSGet oracle ∧ ShimBox32 oracle ∧
+    ShimAllocS oracle R ∧ ShimCSet oracle R ∧ ShimSSet oracle R
 
 theorem opO_step {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat)
     {st st1 : LowerState} {d : VarId} {ty : LNIRType} {op : PrimOp} {args : List VarId} {ins : List LLVMInstr}
     (hok : sOpOK op args = true) (hl : lowerPrimOp st d ty op args = some (ins, st1)) :
     OpStepO oracle mod_ k st st1 d op args ins := by
-  obtain ⟨hO, -, hP, hG, hB, -⟩ := hS
+  obtain ⟨-, hO, hP, hG, hB, -⟩ := hS
   rcases args with _ | ⟨a, _ | ⟨_, _⟩⟩ <;> cases op <;> simp [sOpOK] at hok
   case cons.nil.projObj => exact projObj_step hP hM k hl
   case cons.nil.projScalar => exact projScalar_step hG hM k hl
@@ -325,10 +325,10 @@ theorem obj_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShim
                 obtain ⟨i, st1⟩ := q
                 simp [lowerCodeCFG, hx, he] at hl
                 obtain ⟨σ1, hx1, H1, hI1, hE1, hP1, -, -, hR1⟩ :=
-                  rcDec_env_inv hS.1 hS.2.1 hS.2.2.2.2.2.2.2.2 hM k hE hP hx he H hI hsv hd
+                  rcDec_env_inv hS.1 hM k hE hP hx he H hI hR hsv hd
                 obtain ⟨rfl, rfl⟩ := emitRtCall_dec he
                 obtain ⟨more, op', ty', v', σ', h', φ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
-                  ih lbl _ _ c st' env _ Q σ1 φ hc hl hE1 hP1 H1 hI1 (hR1 _ hR)
+                  ih lbl _ _ c st' env _ Q σ1 φ hc hl hE1 hP1 H1 hI1 hR1
                     (by unfold LowerState.needExtern; split <;> exact hL)
                     (by unfold LowerState.needExtern; split <;> exact hX) hk
                 refine ⟨List.replicate (m + 1) (decCall sop .ccc) ++ more, op', ty', v', σ', h', φ', ?_, ?_, hQ, hv, H', ht,
@@ -389,7 +389,7 @@ theorem obj_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShim
           rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs +
             (8 * scs.length - scBytes scPairs) by simp only [allocBudget]; omega] at hR
           obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
-            alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2.1 hM k hE hP he H hI.1 hov hsv'
+            alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2 hM k hE hP he H hI.1 hov hsv'
               hc.1.1 hR (by omega) hc.2.1 hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
             pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2.2 hl hE1 H1 hk

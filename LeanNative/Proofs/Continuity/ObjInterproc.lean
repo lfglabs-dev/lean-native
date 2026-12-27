@@ -441,12 +441,12 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShi
                 obtain ⟨i, st1⟩ := q
                 simp [lowerCodeCFG, hx, he] at hl
                 obtain ⟨σ1, hx1, H1, hI1, hE1, hP1, -, -, hA1⟩ :=
-                  rcDec_env_inv hS.1 hS.2.1 hS.2.2.2.2.2.2.2.2 hM k hE hP hx he H hI hsv hd
+                  rcDec_env_inv hS.1 hM k hE hP hx he H hI hR hsv hd
                 obtain ⟨rfl, rfl⟩ := emitRtCall_dec he
                 obtain ⟨more, op', ty', v', σ', h', φ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
                   ih lbl _ _ c st' env _ Q σ1 φ hc (by simpa [noUsizeUnitCode] using hnc) hl hE1
                     (EnvNoUsize.needExtern st _ hN) hP1 H1 hI1
-                    (hA1 _ hR)
+                    hA1
                     (by unfold LowerState.needExtern; split <;> exact hL)
                     (by unfold LowerState.needExtern; split <;> exact hX) hk
                 refine ⟨List.replicate (m + 1) (decCall sop .ccc) ++ more, op', ty', v', σ', h', φ', ?_, ?_, hQ, hv, H', ht,
@@ -509,7 +509,7 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShi
           rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs +
             (8 * scs.length - scBytes scPairs) by simp only [allocBudget]; omega] at hR
           obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
-            alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2.1 hM k hE hP he H hI.1 hov hsv'
+            alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2 hM k hE hP he H hI.1 hov hsv'
               hc.1.1 hR (by omega) hc.2.1 hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
             pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2.2 hl hE1 H1 hk

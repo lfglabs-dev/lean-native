@@ -2,10 +2,10 @@ import LeanNative.Proofs.Lowering.RcDecSplit
 import LeanNative.Backend.LLVMAst.Eval
 
 /-!
-# Track B (object lowering 3/n): object value relation, heap ↔ `ByteMem`, and `ShimOwn`
+# Track B (object lowering 3/n): object value relation, heap ↔ `ByteMem`, and the model runtime
 
-Spec Brief #149, Change 2: Track B takes a hypothesis `ShimOwn oracle` on the external-call oracle,
-and never adds it to `TRUSTED.md`. Every object access in `LLVMLower` output goes through a
+Spec Brief #149, Change 2: Track B takes a hypothesis on the external-call oracle (one
+`Shim…` clause per runtime function) and never adds it to `TRUSTED.md`. Every object access in `LLVMLower` output goes through a
 `lean_native_rt_*` call (`inc`, `dec`, `alloc_ctor`, `ctor_get/set`, `obj_tag`, `box`, `unbox`, …), so
 the memory layout below only has to agree with the oracle. Checking it against `runtime/*.c` is out
 of scope, as the brief says.
@@ -15,7 +15,7 @@ of scope, as the brief says.
 * `HeapMem φ h σ`: live cells have pairwise disjoint regions `[φ a, φ a + 8 + 8·|objs|)`, holding the
   8-byte `<lean/lean.h>` `lean_object` header (`m_rc : i32` @+0, `m_cs_sz : u16` @+4, `m_other : u8` =
   `|objs|` @+6, `m_tag : u8` @+7) and the field words at `+8 + 8·i`.
-* `ShimOwn oracle`: clauses for `inc`, `dec`, `alloc_ctor`, `box` and `unbox`.
+* `ShimBox64 oracle`: the clauses for `box` and `unbox`. `inc` and `dec` are `ShimOwn` (`ObjMono.lean`).
 -/
 
 namespace LeanNative.Proofs.Lowering.ObjRel
@@ -105,7 +105,7 @@ def blockMid (σ : ByteMem) (a : Nat) : Nat :=
 /-- Heap ↔ memory correspondence (`<lean/lean.h>` 8-byte header layout). -/
 def HeapMem (φ : AddrMap) (h : Heap) (σ : ByteMem) : Prop :=
   (∀ a o, h.lookup? a = some o → φ a % 8 = 0 ∧ 0 < φ a ∧ φ a + objSize o < 2 ^ 63 ∧
-      o.objs.length < 2 ^ 8 ∧ o.tag < 2 ^ 8) ∧
+      o.objs.length < 2 ^ 8 ∧ o.tag < 244) ∧
   (∀ a b oa ob, h.lookup? a = some oa → h.lookup? b = some ob → a ≠ b →
       rangesDisjoint (φ a) (objSize oa) (φ b) (objSize ob) = true) ∧
   (∀ a o, h.lookup? a = some o →
@@ -131,8 +131,8 @@ theorem heapMem_hdr {φ : AddrMap} {h : Heap} {σ : ByteMem} {a : Addr} {o : Hea
 /-- Fuel of the `dec` model, which must be at least the heap fuel `h.cells.length`. -/
 def decFuel : Nat := 2 ^ 64
 
-/-- Every live reference count fits the 32-bit `m_rc` field. -/
-def RcBound (h : Heap) : Prop := ∀ a o, h.lookup? a = some o → o.rc < 2 ^ 32
+/-- Every live reference count is a positive `int`, the C type of `m_rc`. -/
+def RcBound (h : Heap) : Prop := ∀ a o, h.lookup? a = some o → o.rc < 2 ^ 31
 
 /-- `[x, x+n)` is disjoint from every live object region of `h`. -/
 def Outside (φ : AddrMap) (h : Heap) (x n : Nat) : Prop :=
@@ -140,43 +140,16 @@ def Outside (φ : AddrMap) (h : Heap) (x n : Nat) : Prop :=
 
 abbrev Oracle := GlobalSym → List LLVMVal → ByteMem → Option ExtResult
 
-/-- **`ShimOwn oracle`**: the external oracle implements the `OmniEval` heap step of each object shim
-`LLVMLower` emits, up to `HeapMem` and `ValRel`. It is a hypothesis of Track B theorems, never a
-trusted fact. -/
-def ShimOwn (oracle : Oracle) : Prop :=
-  -- `lean_native_rt_inc x` is `heapRcInc h v 1`
-  (∀ φ h σ v lv h', HeapMem φ h σ → ValRel φ v lv → heapRcInc h v 1 = some h' →
-      ∃ σ', oracle "lean_native_rt_inc" [lv] σ = some { dst := none, mem := σ' } ∧ HeapMem φ h' σ') ∧
-  -- `lean_native_rt_dec x` is `heapRcDec h v 1` (including erase + recursive child decrements)
-  -- side conditions: every live `rc` fits 64 bits, and `h.cells.length ≤ decFuel = 2^64`
-  (∀ φ h σ v lv h', HeapMem φ h σ → RcBound h → h.cells.length ≤ decFuel → ValRel φ v lv →
-      heapRcDec h v 1 = some h' →
-      ∃ σ', oracle "lean_native_rt_dec" [lv] σ = some { dst := none, mem := σ' } ∧ HeapMem φ h' σ') ∧
-  -- `lean_native_rt_alloc_ctor tag k sz` returns a fresh cell with `rc = 1` and `k` field slots
-  (∀ φ h σ tag k sz, HeapMem φ h σ →
-      ∃ σ' a, oracle "lean_native_rt_alloc_ctor" [.bits .i32 tag, .bits .i32 k, .bits .i32 sz] σ =
-          some { dst := some (.ptr (BitVec.ofNat 64 a)), mem := σ' } ∧
-        HeapMem φ h σ' ∧ a % 8 = 0 ∧ 0 < a ∧
-        (∀ b o, h.lookup? b = some o → rangesDisjoint (φ b) (objSize o) a (8 + 8 * k.toNat) = true) ∧
-        (∃ mid, σ'.readBytesAt a 8 = bytes8 (hdrWord 1 k.toNat tag.toNat mid))) ∧
+/-- **`ShimBox64 oracle`**: `box` and `unbox` on a `size_t`. Like every `Shim…` clause it is a hypothesis of
+Track B theorems, never a trusted fact. The clauses for `inc` and `dec` are `ShimOwn` (`ObjMono.lean`). -/
+def ShimBox64 (oracle : Oracle) : Prop :=
   -- `lean_native_rt_box n` is `imm n`, memory unchanged
   (∀ φ σ (n : BitVec 64), 2 * n.toNat + 1 < 2 ^ 64 →
       ∃ lv, oracle "lean_native_rt_box" [.bits .i64 n] σ = some { dst := some lv, mem := σ } ∧
         ValRel φ (.imm n.toNat) lv) ∧
   -- `lean_native_rt_unbox` inverts `box`
   (∀ φ σ n lv, ValRel φ (.imm n) lv →
-      oracle "lean_native_rt_unbox" [lv] σ = some { dst := some (.bits .i64 (BitVec.ofNat 64 n)), mem := σ }) ∧
-  -- memory frame: `inc` / `dec` leave bytes outside live object regions unchanged, `alloc_ctor`
-  -- leaves every byte below `nextAlloc` unchanged (box/unbox return `σ` itself, above)
-  (∀ φ h σ v lv h' r, HeapMem φ h σ → ValRel φ v lv → heapRcInc h v 1 = some h' →
-      oracle "lean_native_rt_inc" [lv] σ = some r →
-      ∀ x n, Outside φ h x n → r.mem.readBytesAt x n = σ.readBytesAt x n) ∧
-  (∀ φ h σ v lv h' r, HeapMem φ h σ → RcBound h → h.cells.length ≤ decFuel → ValRel φ v lv →
-      heapRcDec h v 1 = some h' → oracle "lean_native_rt_dec" [lv] σ = some r →
-      ∀ x n, Outside φ h x n → r.mem.readBytesAt x n = σ.readBytesAt x n) ∧
-  (∀ φ h σ (tag k sz : BitVec 32) r, HeapMem φ h σ →
-      oracle "lean_native_rt_alloc_ctor" [.bits .i32 tag, .bits .i32 k, .bits .i32 sz] σ = some r →
-      ∀ x n, x + n ≤ σ.nextAlloc → r.mem.readBytesAt x n = σ.readBytesAt x n)
+      oracle "lean_native_rt_unbox" [lv] σ = some { dst := some (.bits .i64 (BitVec.ofNat 64 n)), mem := σ })
 
 /-! ## A concrete oracle (non-vacuity witness) -/
 
@@ -401,7 +374,7 @@ theorem toNat_ptr_bounds {φ : AddrMap} {h : Heap} {σ : ByteMem} {a : Addr} {o 
     (BitVec.ofNat 64 (φ a)).toNat = φ a ∧ φ a % 2 = 0 ∧ o.objs.length < 2 ^ 8 ∧ o.tag < 2 ^ 8 := by
   obtain ⟨ht, he⟩ := toNat_ptr H hl
   obtain ⟨-, -, -, hlen, htag⟩ := H.1 a o hl
-  exact ⟨ht, he, hlen, htag⟩
+  exact ⟨ht, he, hlen, by omega⟩
 
 theorem heapRcInc_ptr_one {h h' : Heap} {a : Addr} (H : heapRcInc h (.ptr a) 1 = some h') :
     ∃ o, h.lookup? a = some o ∧ h' = h.writeCell a { o with rc := o.rc + 1 } := by
@@ -410,7 +383,7 @@ theorem heapRcInc_ptr_one {h h' : Heap} {a : Addr} (H : heapRcInc h (.ptr a) 1 =
   | none => simp [hl] at H
   | some o => simp [hl] at H; exact ⟨o, rfl, H.symm⟩
 
-/-- **`rtOracle` satisfies the `inc` clause of `ShimOwn`.** -/
+/-- **`rtOracle` implements the `inc` step.** -/
 theorem rtOracle_inc : ∀ φ h σ v lv h', HeapMem φ h σ → ValRel φ v lv → heapRcInc h v 1 = some h' →
     ∃ σ', rtOracle "lean_native_rt_inc" [lv] σ = some { dst := none, mem := σ' } ∧ HeapMem φ h' σ' := by
   intro φ h σ v lv h' H hv hi
@@ -464,32 +437,5 @@ theorem heapMem_frame {φ : AddrMap} {h : Heap} {σ σ' : ByteMem}
   have hi : i < o.objs.length := (List.getElem?_eq_some_iff.1 hv).1
   obtain ⟨p, hp, hr⟩ := R3 i v hv
   exact ⟨p, hp, by rw [hread _ _ (by omega)]; exact hr⟩
-
-/-- **`rtOracle` satisfies the `alloc_ctor` clause of `ShimOwn`.** -/
-theorem rtOracle_alloc : ∀ (φ : AddrMap) h σ (tag k sz : BitVec 32), HeapMem φ h σ →
-    ∃ σ' a, rtOracle "lean_native_rt_alloc_ctor" [.bits .i32 tag, .bits .i32 k, .bits .i32 sz] σ =
-        some { dst := some (.ptr (BitVec.ofNat 64 a)), mem := σ' } ∧
-      HeapMem φ h σ' ∧ a % 8 = 0 ∧ 0 < a ∧
-      (∀ b o, h.lookup? b = some o → rangesDisjoint (φ b) (objSize o) a (8 + 8 * k.toNat) = true) ∧
-      ∃ mid, σ'.readBytesAt a 8 = bytes8 (hdrWord 1 k.toNat tag.toNat mid) := by
-  intro φ h σ tag k sz H
-  have hab : σ.nextAlloc < allocBase σ := by unfold allocBase; omega
-  have hlen := bytes8_length (freshHeader σ k.toNat tag.toNat)
-  refine ⟨allocMem σ k.toNat tag.toNat, allocBase σ, by simp [rtOracle]; rfl, ?_, by unfold allocBase; omega,
-    by unfold allocBase; omega, ?_, ?_⟩
-  · apply heapMem_frame H
-    · simp only [allocMem, writeBytesAt_nextAlloc]; omega
-    · intro q n hq
-      simp only [allocMem]
-      rw [ByteMem.readBytesAt_writeBytesAt_disjoint _ _ _ _ _ (by
-            rw [hlen]; unfold rangesDisjoint; simp; omega)]
-      exact readBytesAt_cells σ { σ with nextAlloc := allocBase σ + 8 + 8 * k.toNat } rfl q n
-  · intro b o hb
-    have := H.2.2.2 b o hb
-    unfold rangesDisjoint; simp; omega
-  · refine ⟨blockMid σ (allocBase σ), ?_⟩
-    simp only [allocMem]
-    rw [← hlen, ByteMem.readBytesAt_writeBytesAt_same]
-    rfl
 
 end LeanNative.Proofs.Lowering.ObjRel

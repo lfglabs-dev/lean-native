@@ -211,7 +211,7 @@ theorem swz_hInv : HInv swzHeap := by
 
 theorem rtOracleC_objShims : ObjShims rtOracleC modelAlloc := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := rtOracleC_all
-  exact ⟨h1, h2, rtOracleC_shimProj, h5, h7, h3, h4, h6, rtOracleC_shimDecAlloc⟩
+  exact ⟨h1, h2, rtOracleC_shimProj, h5, h7, h3, h4, h6⟩
 
 /-- **Non-vacuity of `pipeline_lower_sim_fn_obj_mem` on a real computation.** For the boxed wrapper
     `swzB` of `swarZeroByte` from `JsonTape`, every hypothesis is discharged with the runtime-shim oracle

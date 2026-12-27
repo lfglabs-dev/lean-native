@@ -4,10 +4,10 @@ import LeanNative.Proofs.Lowering.ObjRcDec
 /-!
 # Track B (object lowering 17/n): `rcDec` against `HeapMemS` and `EnvLLO`
 
-`rcDecS_instrs_sim` is the `HeapMemS` version of `rcDec_instrs_sim`: `n` copies of
-`call void @lean_native_rt_dec(ptr x)` under an oracle with `ShimOwn` and `ShimMono` implement
-`decSteps v n`. They keep `HeapMemS φ` (with the same `φ`) and the `dec` side conditions, and leave
-registers and globals unchanged. Under `ShimDecAlloc` they also keep the allocator state `R`.
+`rcDecS_instrs_sim`: `n` copies of `call void @lean_native_rt_dec(ptr x)` under an oracle with `ShimOwn`
+implement `decSteps v n` (equal to `heapRcDec h v n` for `n ≥ 1` under `KeysNodup`). They keep `HeapMemS φ`
+(with the same `φ`), the allocator state `R` and the `dec` side conditions, and leave registers and globals
+unchanged. `rcInc_instrs_sim` is the same for `n` copies of `inc` and `incSteps v n`.
 
 `rcDec_env_step` is the code-level step for `rcDec src (n+1)` on an object variable. It takes the
 source's single `heapRcDec h v (n+1)` (equal to `decSteps` under `KeysNodup`) and the lowering's
@@ -20,41 +20,75 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Backend.T
 open LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower LeanNative.Proofs.Lowering.LowerSim
 open LeanNative.Backend.RuntimeAbi LeanNative.Proofs.Lowering.RcSplit LeanNative.Proofs.Passes.HeapRename
 
+/-- **`rcInc` simulation.** `n` inc calls under a `ShimOwn` oracle implement `incSteps v n` when the final counts
+fit an `int`. They keep `HeapMemS` and the allocator state, and leave registers and globals unchanged. -/
+theorem rcInc_instrs_sim {oracle : Oracle} {R : AllocState} (hS : ShimOwn oracle R) (mod_ : LLVMModule) (k : Nat)
+    (hnf : mod_.fns.find? (fun f => f.name == "lean_native_rt_inc") = none) (op : Operand) (cc : CallingConv)
+    (φ : AddrMap) (v : Val) (lv : LLVMVal) (hv : ValRel φ v lv) {b : Nat} :
+    ∀ n h st h', HeapMemS φ h st.mem → R st.mem (blocksOf φ h) b → RcBound h' →
+      (∀ s : ExecState, s.regs = st.regs → s.globals = st.globals → evalTypedOperand s (.ptr 0) op = lv) →
+      incSteps v n h = some h' →
+      ∃ st', execInstrsBy (RC oracle mod_ k) st (List.replicate n (incCall op cc)) = .inr st' ∧
+        HeapMemS φ h' st'.mem ∧ R st'.mem (blocksOf φ h') b ∧ st'.regs = st.regs ∧ st'.globals = st.globals := by
+  intro n
+  induction n with
+  | zero =>
+    intro h st h' H hR _ _ hs
+    simp only [incSteps, Option.some.injEq] at hs; subst hs
+    exact ⟨st, rfl, H, hR, rfl, rfl⟩
+  | succ n ih =>
+    intro h st h' H hR hb hev hs
+    simp only [incSteps] at hs
+    cases hi : heapRcInc h v 1 with
+    | none => simp [hi] at hs
+    | some h1 =>
+      simp only [hi, Option.bind_some] at hs
+      obtain ⟨σ1, horc, H1, hR1⟩ := hS.1 φ h st.mem v lv h1 b H hR (rcBound_of_incSteps n hs hb) hv hi
+      have hev0 := hev st rfl rfl
+      obtain ⟨st', hx, H', hR', hr, hg⟩ := ih h1 { st with mem := σ1 } h' H1 hR1 hb
+        (fun s hr hg => hev s hr hg) hs
+      refine ⟨st', ?_, H', hR', hr, hg⟩
+      rw [List.replicate_succ, execInstrsBy]
+      have hstep : stepInstrBy (RC oracle mod_ k) st (incCall op cc) = .inr { st with mem := σ1 } := by
+        simp only [stepInstrBy, List.map, hev0]
+        simp [runCallWith, intrinsicResult, hnf, horc]
+      rw [hstep]
+      exact hx
+
 /-- **`rcDec` keeps `HeapMemS`.** -/
-theorem rcDecS_instrs_sim {oracle : Oracle} {R : AllocState} (hS : ShimOwn oracle) (hMo : ShimMono oracle)
-    (hD : ShimDecAlloc oracle R) (mod_ : LLVMModule)
+theorem rcDecS_instrs_sim {oracle : Oracle} {R : AllocState} (hS : ShimOwn oracle R) (mod_ : LLVMModule)
     (k : Nat) (hnf : mod_.fns.find? (fun f => f.name == "lean_native_rt_dec") = none) (op : Operand)
-    (cc : CallingConv) (φ : AddrMap) (v : Val) (lv : LLVMVal) (hv : ValRel φ v lv) :
-    ∀ n h st h', HeapMemS φ h st.mem → RcBound h → KeysNodup h → h.cells.length ≤ decFuel →
+    (cc : CallingConv) (φ : AddrMap) (v : Val) (lv : LLVMVal) (hv : ValRel φ v lv) {b : Nat} :
+    ∀ n h st h', HeapMemS φ h st.mem → R st.mem (blocksOf φ h) b →
+      RcBound h → KeysNodup h → h.cells.length ≤ decFuel →
       (∀ s : ExecState, s.regs = st.regs → s.globals = st.globals → evalTypedOperand s (.ptr 0) op = lv) →
       decSteps v n h = some h' →
       ∃ st', execInstrsBy (RC oracle mod_ k) st (List.replicate n (decCall op cc)) = .inr st' ∧
-        HeapMemS φ h' st'.mem ∧ RcBound h' ∧ KeysNodup h' ∧ h'.cells.length ≤ decFuel ∧
-        st'.regs = st.regs ∧ st'.globals = st.globals ∧
-        ∀ b, R st.mem (blocksOf φ h) b → R st'.mem (blocksOf φ h') b := by
+        HeapMemS φ h' st'.mem ∧ R st'.mem (blocksOf φ h') b ∧
+        RcBound h' ∧ KeysNodup h' ∧ h'.cells.length ≤ decFuel ∧
+        st'.regs = st.regs ∧ st'.globals = st.globals := by
   have hvb : ValBits φ v (valWord φ v) := by
     obtain ⟨p, hp, -⟩ := hv; exact (valBits_eq hp).2
   intro n
   induction n with
   | zero =>
-    intro h st h' H hb hk hlen _ hs
+    intro h st h' H hR hb hk hlen _ hs
     simp only [decSteps, Option.some.injEq] at hs; subst hs
-    exact ⟨st, rfl, H, hb, hk, hlen, rfl, rfl, fun _ hR => hR⟩
+    exact ⟨st, rfl, H, hR, hb, hk, hlen, rfl, rfl⟩
   | succ n ih =>
-    intro h st h' H hb hk hlen hev hs
+    intro h st h' H hR hb hk hlen hev hs
     simp only [decSteps] at hs
     cases hd : heapRcDec h v 1 with
     | none => simp [hd] at hs
     | some h1 =>
       simp only [hd, Option.bind_some] at hs
-      obtain ⟨σ1, horc, H1⟩ := heapMemS_dec hS hMo H hb hlen hv hd
+      obtain ⟨σ1, horc, H1, hR1⟩ := hS.2 φ h st.mem v lv h1 b H hR hb hlen hv hd
       obtain ⟨-, -, -, hb1, -⟩ := (memDec_sim φ h.cells.length decFuel hlen).1 h st.mem v h1 H.1 hb hvb hd
       obtain ⟨hk1, hlen1⟩ := (heapRcDec_length_le decFuel _).1 h v 1 h1 hd ⟨hk, hlen⟩
       have hev0 := hev st rfl rfl
-      obtain ⟨st', hx, H', hb', hk', hlen', hr, hg, hR⟩ := ih h1 { st with mem := σ1 } h' H1 hb1 hk1 hlen1
+      obtain ⟨st', hx, H', hR', hb', hk', hlen', hr, hg⟩ := ih h1 { st with mem := σ1 } h' H1 hR1 hb1 hk1 hlen1
         (fun s hr hg => hev s hr hg) hs
-      refine ⟨st', ?_, H', hb', hk', hlen', hr, hg,
-        fun b hb0 => hR b (hD φ h st.mem v lv h1 _ b H hb hlen hv hd horc hb0)⟩
+      refine ⟨st', ?_, H', hR', hb', hk', hlen', hr, hg⟩
       rw [List.replicate_succ, execInstrsBy]
       have hstep : stepInstrBy (RC oracle mod_ k) st (decCall op cc) = .inr { st with mem := σ1 } := by
         simp only [stepInstrBy, List.map, hev0]
@@ -89,26 +123,25 @@ theorem needExtern_vars (st : LowerState) (s : String) :
   split <;> simp
 
 /-- **`rcDec src (n+1)` on an object variable, at the code level.** -/
-theorem rcDec_env_step {oracle : Oracle} {R : AllocState} (hS : ShimOwn oracle) (hMo : ShimMono oracle)
-    (hD : ShimDecAlloc oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat) {φ : AddrMap} {st st1 : LowerState} {env : VarEnv} {σ : ExecState}
+theorem rcDec_env_step {oracle : Oracle} {R : AllocState} (hS : ShimOwn oracle R) {mod_ : LLVMModule}
+    (hM : NoShimFns mod_) (k : Nat) {b : Nat} {φ : AddrMap} {st st1 : LowerState} {env : VarEnv} {σ : ExecState}
     {src : VarId} {op : Operand} {i : LLVMInstr} {n : Nat} {h h' : Heap} {v : Val}
     (hE : EnvLLO φ st env σ) (hl : st.lookupVar? src = some (.obj, op))
     (he : emitRtCall st none .void "lean_native_rt_dec" [(.ptr 0, op)] = some (i, st1))
-    (H : HeapMemS φ h σ.mem) (hb : RcBound h) (hk : KeysNodup h) (hlen : h.cells.length ≤ decFuel)
+    (H : HeapMemS φ h σ.mem) (hR : R σ.mem (blocksOf φ h) b) (hb : RcBound h) (hk : KeysNodup h) (hlen : h.cells.length ≤ decFuel)
     (hsv : env.lookup? src = some v) (hd : heapRcDec h v (n + 1) = some h') :
     ∃ σ', execInstrsBy (RC oracle mod_ k) σ (List.replicate (n + 1) i) = .inr σ' ∧
-      HeapMemS φ h' σ'.mem ∧ RcBound h' ∧ KeysNodup h' ∧ h'.cells.length ≤ decFuel ∧
-      EnvLLO φ st1 env σ' ∧ σ'.regs = σ.regs ∧ σ'.globals = σ.globals ∧
-      ∀ b, R σ.mem (blocksOf φ h) b → R σ'.mem (blocksOf φ h') b := by
+      HeapMemS φ h' σ'.mem ∧ R σ'.mem (blocksOf φ h') b ∧ RcBound h' ∧ KeysNodup h' ∧ h'.cells.length ≤ decFuel ∧
+      EnvLLO φ st1 env σ' ∧ σ'.regs = σ.regs ∧ σ'.globals = σ.globals := by
   obtain ⟨rfl, rfl⟩ := emitRtCall_dec he
   obtain ⟨v', hv', hrel, hold⟩ := hE.obj hl
   rw [hsv] at hv'
   cases hv'
   rw [heapRcDec_eq_decSteps v n h hk] at hd
-  obtain ⟨σ', hx, H', hb', hk', hlen', hr, hg, hR⟩ :=
-    rcDecS_instrs_sim hS hMo hD mod_ k (hM _ (by simp)) op .ccc φ v _ hrel (n + 1) h σ h' H hb hk hlen
+  obtain ⟨σ', hx, H', hR', hb', hk', hlen', hr, hg⟩ :=
+    rcDecS_instrs_sim hS mod_ k (hM _ (by simp)) op .ccc φ v _ hrel (n + 1) h σ h' H hR hb hk hlen
       (fun s hr _ => by rw [evalTyped_old s _ hold, evalOperand_regs hr hold]) hd
   obtain ⟨h1, h2, h3⟩ := needExtern_vars st "lean_native_rt_dec"
-  exact ⟨σ', hx, H', hb', hk', hlen', (hE.regs hr).congr h1 h2 (Nat.le_of_eq h3.symm), hr, hg, hR⟩
+  exact ⟨σ', hx, H', hR', hb', hk', hlen', (hE.regs hr).congr h1 h2 (Nat.le_of_eq h3.symm), hr, hg⟩
 
 end LeanNative.Proofs.Lowering.ObjRel

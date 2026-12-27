@@ -4,13 +4,10 @@ import LeanNative.Proofs.Lowering.ObjDec
 # Track B (object lowering 6/n): allocation with `φ` extension
 
 The call and alloc cases of the obj simulation have to extend the address map `φ` with the fresh
-cell. #182's `alloc_ctor` clause of `ShimOwn` is **too weak** for that:
-- it does not bound the new region (`a + objSize < 2^63`);
-- it does not place the region below `σ'.nextAlloc`.
-
-Both are `HeapMem` conjuncts. So `ShimAlloc` states the strengthened clause, under what `lean_alloc_ctor`
-asks of its caller (`<lean/lean.h>`: tag at most 243, at most 255 fields, at most 1023 scalar bytes) and under
-the **allocator state** `R`. `rtOracle` satisfies it with `R := modelAlloc`. `ShimOwn` is unchanged.
+cell. `ShimAlloc` is the `alloc_ctor` clause that allows it: the new region is bounded, lies below
+`σ'.nextAlloc` and meets no live cell. The clause holds under what `lean_alloc_ctor` asks
+of its caller (`<lean/lean.h>`: tag at most 243, at most 255 fields, at most 1023 scalar bytes) and under the
+**allocator state** `R`. `rtOracle` satisfies it with `R := modelAlloc`.
 
 `R σ B n` reads: the allocator's records in `σ` are sound, its live blocks include `B` (address, size), and
 requests that cost `n` bytes together succeed. The bytes and `nextAlloc` alone cannot say that: `malloc` may
@@ -115,7 +112,7 @@ theorem disj_comm {a s b t : Nat} (h : rangesDisjoint a s b t = true) : rangesDi
 theorem heapMem_alloc_nil {φ : AddrMap} {h h' : Heap} {σ' : ByteMem} {a tag : Nat}
     {scs : List (ScalarTy × BitVec 64)} {v : Val}
     (H : HeapMem φ h σ') (hP : PtrsBelow h) (h8 : a % 8 = 0) (hpos : 0 < a) (hlt : a + 8 < 2 ^ 63)
-    (htag : tag < 2 ^ 8) (hna : a + 8 ≤ σ'.nextAlloc)
+    (htag : tag < 244) (hna : a + 8 ≤ σ'.nextAlloc)
     (hdisj : ∀ b o, h.lookup? b = some o → rangesDisjoint (φ b) (objSize o) a 8 = true)
     (hrc : ∃ mid, σ'.readBytesAt a 8 = bytes8 (hdrWord 1 0 tag mid))
     (hal : heapAlloc h tag [] scs = some (v, h')) :

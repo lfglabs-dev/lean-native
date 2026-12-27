@@ -35,8 +35,8 @@ theorem unbox8_bridge (n : Nat) :
   simp [ScalarTy.clamp, ScalarTy.mask64, BitVec.toNat_and, h]
 
 /-- **`unbox .i8` as an object `letOp`**: `call i64 @lean_native_rt_unbox(ptr x)`, then `trunc` to `i8`.
-    It uses only the `unbox` clause of `ShimOwn`. -/
-theorem unbox8_step {oracle : Oracle} (hS : ShimOwn oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_)
+    It uses only the `unbox` clause of `ShimBox64`. -/
+theorem unbox8_step {oracle : Oracle} (hS : ShimBox64 oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_)
     (k : Nat) {st : LowerState} {d : VarId} {ty : LNIRType} {a : VarId} {ins : List LLVMInstr}
     {st1 : LowerState} (hl : lowerPrimOp st d ty (.unbox .i8) [a] = some (ins, st1)) :
     OpStepO oracle mod_ k st st1 d (.unbox .i8) [a] ins := by
@@ -52,7 +52,7 @@ theorem unbox8_step {oracle : Oracle} (hS : ShimOwn oracle) {mod_ : LLVMModule} 
   | imm n =>
     simp [evalPrimOp, ScalarTy.bits] at hev
     subst hev
-    have horc := hS.2.2.2.2.1 φ σ.mem n _ hva
+    have horc := hS.2 φ σ.mem n _ hva
     have hnf := hM "lean_native_rt_unbox" (by simp)
     have e1 := hE.frameTmp (m := st.nextTmp + 1) (lv := .bits .i64 (BitVec.ofNat 64 n)) (Nat.le_succ _)
     have e2 := e1.bindFresh (d := d) (ty := .scalar .i8) (v := .word .i8 (ScalarTy.i8.clamp (BitVec.ofNat 64 n)))

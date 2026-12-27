@@ -57,15 +57,6 @@ theorem rtOracleB_eq {f : String} (hf : f ≠ "lean_native_rt_ctor_set") (args :
     rtOracleB f args σ = rtOracleA f args σ := by
   simp only [rtOracleB, hf, ite_false]
 
-theorem rtOracleB_shimOwn : ShimOwn rtOracleB := by
-  obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8⟩ := rtOracleA_shimOwn
-  have e : ∀ f, f ≠ "lean_native_rt_ctor_set" → rtOracleB f = rtOracleA f := fun f hf =>
-    funext fun args => funext fun σ => rtOracleB_eq hf args σ
-  simp only [ShimOwn, e "lean_native_rt_inc" (by decide), e "lean_native_rt_dec" (by decide),
-    e "lean_native_rt_alloc_ctor" (by decide), e "lean_native_rt_box" (by decide),
-    e "lean_native_rt_unbox" (by decide)]
-  exact ⟨c1, c2, c3, c4, c5, c6, c7, c8⟩
-
 theorem rtOracleB_shimAllocS : ShimAllocS rtOracleB modelAlloc := by
   intro φ h σ tag k sz n H hroom
   rw [rtOracleB_eq (by decide)]; exact rtOracleA_shimAllocS φ h σ tag k sz n H hroom
@@ -95,7 +86,7 @@ theorem heapMemS_alloc {φ : AddrMap} {h h' : Heap} {σ : ByteMem} {a tag : Nat}
     (hna : a + (8 + 8 * objs.length + scBytes scs) ≤ σ.nextAlloc)
     (hdisj : ∀ b o, h.lookup? b = some o →
       rangesDisjoint (φ b) (objSizeS o) a (8 + 8 * objs.length + scBytes scs) = true)
-    (hlen : objs.length < 2 ^ 8) (htag : tag < 2 ^ 8)
+    (hlen : objs.length < 2 ^ 8) (htag : tag < 244)
     (hrc : ∃ mid, σ.readBytesAt a 8 = bytes8 (hdrWord 1 objs.length tag mid))
     (hfld : ∀ i w, objs[i]? = some w → ∃ p, ValBits φ w p ∧ σ.readBytesAt (a + 8 + 8 * i) 8 = bytes8 p)
     (hsc : ScalarsAt σ (a + 8 + 8 * objs.length) scs) (hal : heapAlloc h tag objs scs = some (v, h')) :

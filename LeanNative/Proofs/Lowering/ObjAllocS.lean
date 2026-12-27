@@ -115,30 +115,6 @@ theorem allocMemS_below (σ : ByteMem) (k tag sz q n : Nat) (hq : q + n ≤ σ.n
         rw [bytes8_length]; unfold rangesDisjoint; simp; omega)]
   exact readBytesAt_cells σ { σ with nextAlloc := allocBase σ + 8 + 8 * k } rfl q n
 
-/-- `rtOracleA` still satisfies every `ShimOwn` clause, so a single oracle witnesses
-`ShimOwn ∧ ShimAllocS ∧ ShimSGet ∧ ShimSSet`. -/
-theorem rtOracleA_shimOwn : ShimOwn rtOracleA := by
-  obtain ⟨c1, c2, -, c4, c5, c6, c7, -⟩ := rtOracle_shimOwn
-  refine ⟨c1, c2, ?_, c4, c5, c6, c7, ?_⟩
-  · intro φ h σ tag k sz H
-    have hab : σ.nextAlloc < allocBase σ := by unfold allocBase; omega
-    have hlen := bytes8_length (freshHeader σ k.toNat tag.toNat)
-    refine ⟨allocMemS σ k.toNat tag.toNat sz.toNat, allocBase σ, by simp [rtOracleA],
-      heapMem_frame H (by show σ.nextAlloc ≤ allocBase σ + 8 + 8 * k.toNat + sz.toNat; omega)
-        (allocMemS_below σ _ _ _), by unfold allocBase; omega, by unfold allocBase; omega, ?_, ?_⟩
-    · intro b o hb
-      have := H.2.2.2 b o hb
-      unfold rangesDisjoint; simp; omega
-    · refine ⟨blockMid σ (allocBase σ), ?_⟩
-      rw [readBytesAt_cells (allocMem σ k.toNat tag.toNat)
-        (allocMemS σ k.toNat tag.toNat sz.toNat) (by unfold allocMemS; exact rfl)]; simp only [allocMem]
-      rw [← hlen, ByteMem.readBytesAt_writeBytesAt_same]
-      rfl
-  · intro φ h σ tag k sz r _ ho x n hx
-    simp only [rtOracleA, ite_true, Option.some.injEq] at ho
-    subst ho
-    exact allocMemS_below σ _ _ _ x n hx
-
 /-- **Scalar-only allocation re-establishes `HeapMemS` under `φ[h.nextAddr ↦ a]`.** Take the memory after
 the alloc call and the scalar initialisers, with the fresh region `[a, a + 8 + scBytes scs)` bounded,
 below `nextAlloc`, disjoint from every live `objSizeS` region, carrying the header, and holding the
@@ -149,7 +125,7 @@ theorem heapMemS_alloc_nil {φ : AddrMap} {h h' : Heap} {σ : ByteMem} {a tag : 
     (HS : HeapMemS φ h σ) (hP : PtrsBelow h) (h8 : a % 8 = 0) (hpos : 0 < a)
     (hlt : a + (8 + scBytes scs) < 2 ^ 63) (hna : a + (8 + scBytes scs) ≤ σ.nextAlloc)
     (hdisj : ∀ b o, h.lookup? b = some o → rangesDisjoint (φ b) (objSizeS o) a (8 + scBytes scs) = true)
-    (htag : tag < 2 ^ 8)
+    (htag : tag < 244)
     (hrc : ∃ mid, σ.readBytesAt a 8 = bytes8 (hdrWord 1 0 tag mid))
     (hsc : ScalarsAt σ (a + 8) scs) (hal : heapAlloc h tag [] scs = some (v, h')) :
     v = .ptr h.nextAddr ∧ HeapMemS (extendφ φ h.nextAddr a) h' σ ∧ PtrsBelow h' ∧
