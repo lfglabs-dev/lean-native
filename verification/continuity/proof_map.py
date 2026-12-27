@@ -145,7 +145,8 @@ PROVED = {'print': ['LeanNative.Proofs.verifyModuleRoundtrip_parse_pp']}
 # open: the checkers of the machine code run on x86-64 only (`image` holds the checker's own theorems).
 CHECKED_IN = {
     'validated': {'main'}, 'roundtrip-ok': {'main'}, 'k-wf': {'main'}, 'calls-with-words': {'main'}, 'threads-ok': {'main'},
-    'gate-accept': {'main', 'x86'}, 'mc-entry-check': {'x86'}, 'mc-image-check': {'image', 'x86'},
+    'gate-accept': {'main'}, 'mc-gate-accept': {'x86'}, 'mc-entry-check': {'x86'}, 'mc-image-check': {'image', 'x86'},
+    'mc-program-check': {'x86'},
 }
 AXIOMS = ('propext', 'Classical.choice', 'Quot.sound')
 ROLES = ('general', 'instance', 'refutation', 'support')

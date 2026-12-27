@@ -506,6 +506,10 @@ class ProofMapTests(unittest.TestCase):
                 old, premise['law'] = premise['law'], law
                 self.expect(f'is called checked ({law}), but CHECKED_IN names no command for arm64')
                 premise['law'] = old
+        # the gate for `f = K.denote k` and the one for `f = s` are two checkers
+        premise = next(p for p in self.data['theorems']['x86:Entry.program_correct']['premises'] if p['law'] == 'mc-gate-accept')
+        premise['law'] = 'gate-accept'
+        self.expect('is called checked (gate-accept), but CHECKED_IN names no command for x86')
 
     def test_map_cannot_bring_its_own_package(self):
         self.data['packages'] = {'other': {'dir': '.', 'imports': ['LeanNativeProofs'], 'roots': []}}

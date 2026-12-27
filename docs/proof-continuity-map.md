@@ -101,7 +101,7 @@ Who gives a premise:
 | [mc-load](#mc-load) | linked file → memory of the process | **trusted** | - |
 | [mc-word](#mc-word) | instructions `cpuid` and `xgetbv` → the word that says which features the processor has | **conditionally proved** | 1 runtime law; 1 nobody |
 | [mc-call](#mc-call) | a call of the entry in the linked file → the result of the Lean function in registers and memory | **conditionally proved** | 2 runtime law; 2 checked per program; 7 nobody |
-| [mc-wrapper](#mc-wrapper) | LNIR0 wrapper around the entry → the array that the Lean function gives | **conditionally proved** | 1 runtime law; 3 nobody |
+| [mc-wrapper](#mc-wrapper) | LNIR0 wrapper around the entry → the array that the Lean function gives | **conditionally proved** | 1 runtime law; 4 nobody |
 | [mc-cpu](#mc-cpu) | step of the CPU model → step of the processor | **trusted** | - |
 
 ### front
@@ -833,7 +833,7 @@ Theorems:
 - general, `verification/machine-code/x86-64/entry/Entry/Call.lean`: `call_total`. With threads and the end of the run. RESULT.md: no state is shown that satisfies all premises. Open premises: [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller), [mc-total](#law-mc-total). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - general, `verification/machine-code/arm64/installed/Installed/Call.lean`: `call_correct`, `object_call_correct`. The same for a bare kernel without entry. Open premises: [mc-arm-image-check](#law-mc-arm-image-check), [mc-loaded](#law-mc-loaded), [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller), [mc-agree](#law-mc-agree). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
 - instance, `verification/machine-code/x86-64/entry/Entry/User.lean`: `multiplesOf3_correct`. Open premises: [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
-- instance, `verification/machine-code/x86-64/entry/Entry/User.lean`: `program_correct`. Open premises: [gate-accept](#law-gate-accept), [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/x86-64/entry/Entry/User.lean`: `program_correct`. Open premises: [mc-gate-accept](#law-mc-gate-accept), [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - instance, `verification/machine-code/arm64/entry/Entry/User.lean`: `multiplesOf3_correct`. Open premises: [mc-arm-fits](#law-mc-arm-fits), [mc-arm-image-check](#law-mc-arm-image-check), [mc-loaded](#law-mc-loaded), [mc-caller](#law-mc-caller), [mc-agree](#law-mc-agree). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
 
 Not covered:
@@ -852,9 +852,9 @@ Done by:
 
 Theorems:
 
-- general, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `arrayWrapper_ok`. For any function on arrays whose entry obeys `Contracts`. Open premises: [kernel-there](#law-kernel-there), [array-contracts](#law-array-contracts), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits).
-- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `wrapper_on_machine`. Open premises: [mc-image-check](#law-mc-image-check), [kernel-there](#law-kernel-there), [array-contracts](#law-array-contracts), [mc-wrapper-call](#law-mc-wrapper-call), [ordinary-code](#law-ordinary-code), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
-- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `machine_entry`. Open premises: [mc-image-check](#law-mc-image-check), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits), [mc-cpu-valid](#law-mc-cpu-valid). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- general, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `arrayWrapper_ok`. For any function on arrays whose entry obeys `Contracts`. Open premises: [kernel-there](#law-kernel-there), [array-contracts](#law-array-contracts), [ordinary-code](#law-ordinary-code), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits).
+- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `wrapper_on_machine`. Open premises: [mc-program-check](#law-mc-program-check), [kernel-there](#law-kernel-there), [array-contracts](#law-array-contracts), [mc-wrapper-call](#law-mc-wrapper-call), [ordinary-code](#law-ordinary-code), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `machine_entry`. Open premises: [mc-program-check](#law-mc-program-check), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits), [mc-word-true](#law-mc-word-true). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - support, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `contracts_met`. `Contracts` can be met. Open premises: [names-free](#law-names-free).
 
 Not covered:
@@ -910,7 +910,7 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-mc-loaded"></a>mc-loaded | The memory is what a loader makes from the file, as `Image.Loaded` says: segments at their addresses, only the relocations of the file applied, code not changed. | mc-link, mc-call |
 | <a id="law-mc-agree"></a>mc-agree | The memory of the CPU model has, at the entry and at the branch, the bytes that the loader put there, and they can be run. | mc-call |
 | <a id="law-mc-load-layout"></a>mc-load-layout | The loader uses pages of at least 4096 bytes and a base address that fits them. | mc-load |
-| <a id="law-mc-cpu-valid"></a>mc-cpu-valid | The machine is one that Linux has set up, as the CPU model describes it: `cpuid` and `xgetbv` answer rightly, on each core. | mc-word, mc-wrapper |
+| <a id="law-mc-cpu-valid"></a>mc-cpu-valid | The machine is one that Linux has set up, as the CPU model describes it: `cpuid` and `xgetbv` answer rightly, on each core. | mc-word |
 
 ### Given by: checked at run time
 
@@ -923,12 +923,14 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 |---|---|---|
 | <a id="law-validated"></a>validated | The production validator accepts the declaration that ingestion made from this LCNF body. Checker: `validatedByAny` in `LeanNative/IR/IngestValidate.lean`; proved: for uniqueness | ingest |
 | <a id="law-roundtrip-ok"></a>roundtrip-ok | `lowerModuleChecked` accepts the module: it lowers, and its text parses back to it. Checker: `lowerModuleChecked` in `LeanNative/Backend/LLVMLower.lean`; proved: yes, for the round trip | cone |
-| <a id="law-gate-accept"></a>gate-accept | The function equals the kernel term `k`. The gate lets the Lean kernel check a proof of it again. Checker: `accept` in `LeanNative/Driver/ReplaceGate.lean`; proved: no, the Lean kernel checks the theorem again | install, mc-call |
+| <a id="law-gate-accept"></a>gate-accept | The function equals the kernel term `k`. The gate lets the Lean kernel check a proof of `f = K.denote k` again. `kernel-install` runs it. Checker: `accept` in `LeanNative/Driver/ReplaceGate.lean`; proved: no, the Lean kernel checks the theorem again | install |
+| <a id="law-mc-gate-accept"></a>mc-gate-accept | The function equals the specification of the plan, here `multiplesOf3`. The gate lets the Lean kernel check a proof of `f = s` again, and `accept` asks that `s` is the specification of the plan. `x86-entry accept` runs it. Checker: `accept` in `verification/machine-code/x86-64/entry/Entry/Accept.lean`; proved: no, the Lean kernel checks the theorem again | mc-call |
 | <a id="law-k-wf"></a>k-wf | The kernel term is well formed and all its parameters are 64-bit words. Checker: `install` in `LeanNative/Transform/Replace/Install.lean`; proved: yes, `install_ok` | install |
 | <a id="law-calls-with-words"></a>calls-with-words | Each call of the replaced function passes one 64-bit word for each parameter. Checker: `closedRefusal` in `LeanNative/Driver/ReplaceGate.lean`; proved: yes, `every_call_words` | install |
 | <a id="law-threads-ok"></a>threads-ok | The checker accepts the LLVM module with the threaded loop. Checker: `threadsOk` in `LeanNative/Backend/ParLLVMCheck.lean`; proved: yes, `threads_ok_checked` and `threads_ok_fold` | par-plan, par-lower |
-| <a id="law-mc-entry-check"></a>mc-entry-check | The checker accepts the bytes of the entry for the plan. `x86-entry check` runs it. Checker: `planChecked` in `verification/machine-code/x86-64/entry/Entry/Files.lean`; proved: yes, `x86:Entry.check_correct` | mc-entry, mc-call |
-| <a id="law-mc-image-check"></a>mc-image-check | The checker accepts the linked file: it holds the bytes at the symbol, and each branch that it reports from the given objects goes there. It does not look for branches from other code. `x86-entry check` runs it. Checker: `check` in `verification/machine-code/image/Image/Check.lean`; proved: yes, `image:Image.check_sound` and `image:Image.callers_sound` | mc-link, mc-call, mc-wrapper |
+| <a id="law-mc-entry-check"></a>mc-entry-check | The checker accepts the bytes of the entry for the plan. `x86-entry check` runs it for the plans of its list; that is `filterPlan` alone. Checker: `planChecked` in `verification/machine-code/x86-64/entry/Entry/Files.lean`; proved: yes, `x86:Entry.check_correct` | mc-entry, mc-call |
+| <a id="law-mc-image-check"></a>mc-image-check | The checker accepts the linked file: it holds the bytes at the symbol, and each branch that it reports from the given objects goes there. It does not look for branches from other code. `x86-entry check` runs it for `filterPlan` and for the code that makes the feature word. In the theorems for x86-64 also that the file is for x86-64; the command asks this too. Checker: `check` in `verification/machine-code/image/Image/Check.lean`; proved: yes, `image:Image.check_sound` and `image:Image.callers_sound` | mc-link, mc-call |
+| <a id="law-mc-program-check"></a>mc-program-check | Both checkers accept, the one of the entry for `filterPlan` (`mc-entry-check`) and the one of the linked file (`mc-image-check`), and the file is for x86-64. `x86-entry check` runs them. Checker: `planChecked` in `verification/machine-code/x86-64/entry/Entry/Files.lean`; proved: yes, `x86:Entry.receipt_checked` | mc-wrapper |
 
 ### Given by: nobody
 
@@ -940,7 +942,7 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-part-closed"></a>part-closed | The function and all functions of the program that it reaches are in the fragment of the ingestion theorem, each is in the module as ingestion makes it, and their C names differ. `Measure.lean` evaluates this on request; no build does. | ingest |
 | <a id="law-part-checked"></a>part-checked | The chosen functions are in the fragment of the ingestion theorem, each is in the module as ingestion makes it, their C names differ, and they call only each other and what `out` allows. No tool evaluates it for a program. | ingest |
 | <a id="law-part-outside"></a>part-outside | What the chosen functions call outside themselves behaves the same in the source and in the module, and as its type says. This can be the runtime, or another function of the program. | ingest |
-| <a id="law-kernel-there"></a>kernel-there | The module has the lowered kernel, or the wrapper, under the name of the function. `install_ok` gives this for the module that `install` returns. That this is the module which is compiled is by reading the code. | install, mc-wrapper |
+| <a id="law-kernel-there"></a>kernel-there | The module has the lowered kernel, or the wrapper, under the name of the function. `install_ok` gives this for the module that `install` returns. For a kernel, `closedRefusal` compares it once more in the closed module; `Decl.exactEq_sound` says that the comparison is exact, but no theorem joins it with this premise. For a wrapper nothing compares it. | install, mc-wrapper |
 | <a id="law-names-free"></a>names-free | No declaration of the program has the name of a runtime function that the wrapper calls, of the processor test or of the entry. | mc-wrapper |
 | <a id="law-driver-list"></a>driver-list | Names the list of declarations or the lowered module that the statement is about. That it is the list the driver keeps is by reading the code. | ingest |
 | <a id="law-callee-shape"></a>callee-shape | The callee takes exactly two 64-bit words, numbered 0 and 1. The theorem is about this one shape. | heap |
@@ -976,19 +978,20 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-mc-arm-fits"></a>mc-arm-fits | The bytes are an entry for the task. `check_fits` gives this from the checker, but no command runs the checker on arm64. For one example the Lean kernel has run it (`entry_accepted`). | mc-entry, mc-call |
 | <a id="law-mc-term"></a>mc-term | The function of the program equals the filter, map, sum or fold that the terms say. `Entry.Gate.acceptAll` lets the Lean kernel check this; no command calls it. | mc-call |
 | <a id="law-mc-arm-entry-check"></a>mc-arm-entry-check | The checker accepts the bytes of the arm64 entry for the plan. No command runs it on arm64. | mc-entry |
-| <a id="law-mc-arm-image-check"></a>mc-arm-image-check | The checker accepts the linked file, as in `mc-image-check`. No command runs it on arm64. | mc-call |
-| <a id="law-mc-entry-check-arm"></a>mc-entry-check-arm | The checker accepts the bytes, with the two instructions before the entry that go from the array objects to their elements. No command runs it on arm64. | mc-call |
+| <a id="law-mc-arm-image-check"></a>mc-arm-image-check | The checker accepts the linked file, as in `mc-image-check`, and the file is for arm64. No command runs it on arm64. | mc-call |
+| <a id="law-mc-entry-check-arm"></a>mc-entry-check-arm | The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two, from the two array objects to their elements. A plan that gives a word (`wordMoves`) has one. No command runs it on arm64. | mc-call |
 | <a id="law-mc-caller"></a>mc-caller | The caller does what the C convention asks: arguments, buffer and return address in their places, memory readable and writable, no overlap. | mc-compile, mc-entry, mc-word, mc-call |
 | <a id="law-mc-heap"></a>mc-heap | The array and the empty array are in the heap of the model, and the second has room. | mc-wrapper |
 | <a id="law-mc-wrapper-call"></a>mc-wrapper-call | A call of the entry in LNIR0 is the call in the CPU model (`machineCall`): the compiled wrapper puts the arguments in the registers, and memory holds the heap of the model. | mc-wrapper |
 | <a id="law-ordinary-code"></a>ordinary-code | The ordinary compiled code of the function computes the function. The wrapper calls it when the machine code does not run. | mc-wrapper |
-| <a id="law-mc-total"></a>mc-total | Only one thread runs, no signal comes, and the code after the return ends. | mc-compile, mc-call |
+| <a id="law-mc-word-true"></a>mc-word-true | The feature word that the caller passes is true of the processor. For the word that `cpu_feature_word` makes, `x86:Entry.feature_word_true` gives this. That the caller passes that word is not proved. | mc-wrapper |
+| <a id="law-mc-total"></a>mc-total | Only one thread runs, no signal comes, and the code after the return ends. The start state is one of the model for ordinary user code (`Valid`, `Plain`). | mc-compile, mc-call |
 
 ### Given by: step
 
 | Name | Statement | Edges |
 |---|---|---|
-| <a id="law-step"></a>step | The production step itself gave this result. If it gives another, there is nothing to prove. | ingest, dataflow, install, par-plan, par-install, lower, heap, par-lower, attrs, print, mc-compile, mc-entry, mc-link, mc-load, mc-word, mc-call |
+| <a id="law-step"></a>step | The step itself gave this result. If it gives another, there is nothing to prove. For arm64 and `arm64-plans` no command runs these steps: there the premise only says what a run would have to give. | ingest, dataflow, install, par-plan, par-install, lower, heap, par-lower, attrs, print, mc-compile, mc-entry, mc-link, mc-load, mc-word, mc-call |
 | <a id="law-mc-rule"></a>mc-rule | The plan comes as a `Rule`: together with a proof that its guard is enough and what its result is. Lean makes no rule without these proofs. `filterPlan` is the one for both processors; the package `arm64/plans` makes plans from terms and proves the same for them. | mc-entry, mc-link, mc-call |
 
 ### Given by: run
