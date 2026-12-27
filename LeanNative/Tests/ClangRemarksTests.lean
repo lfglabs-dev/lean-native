@@ -3,8 +3,10 @@ import LeanNative.Driver.Main
 /-!
 # Tests of `--clang-remarks`
 
-The format on written entries, then clang itself on three loops: one it vectorizes, one with a call and one whose stores
-may overlap in a way it cannot test. The one with a call must be named with that reason.
+The format on written entries, then clang itself: a loop it vectorizes, one with a call, one whose stores may overlap in a
+way it cannot test, and two loops in one function. Then two whole builds with ThinLTO, one with a loop that is vectorized in
+the link and one without a remark, and a source that leaves the folder. That an error of the remarks run does not change the program with a kernel is in
+`verification/first-kernel/check.py`.
 -/
 
 namespace LeanNative.Tests.ClangRemarks
@@ -15,30 +17,106 @@ def entry (status pass name function : String) : String :=
 
 def loop (status name : String) (function := "l_f") : String := entry status "loop-vectorize" name function
 
-/-- What the records of the loops of `l_f` say: `none` for vectors, else the reason. -/
-def told (entries : List String) : Option (List (Option String)) :=
-  ((parse (String.join entries)).toOption.map fun rs => (stages ["l_f"] rs).headD ("", [])).map fun s =>
-    s.2.map fun r => r.1.why?.map (·.1)
+/-- What the groups of remarks of `l_f` say: `applied`, a reason or `cannot-tell`. -/
+def told (entries : List String) : Option (List String) :=
+  (parse (String.join entries)).toOption.map fun rs => ((stages ["l_f"] rs).headD ("", [])).2.map fun s =>
+    (s.record.why?.map (·.1)).getD "applied"
+
+def analysis := loop "Analysis"
+def missed := loop "Missed"
+def vectorized := loop "Passed" "Vectorized"
 
 #guard told [] == some []
-#guard told [loop "Analysis" "NoCFGForSelect", loop "Analysis" "CantVectorizeLibcall", loop "Missed" "MissedDetails"]
-  == some [some "CantVectorizeLibcall"]
+#guard told [analysis "NoCFGForSelect", analysis "CantVectorizeLibcall", missed "MissedDetails"] == some ["CantVectorizeLibcall"]
 -- two loops of one function stay apart, and a call in the second is not a reason of the first
-#guard told [loop "Analysis" "UnsafeDep", loop "Missed" "MissedDetails", loop "Analysis" "CantVectorizeLibcall",
-  loop "Missed" "MissedDetails"] == some [some "UnsafeDep", some "CantVectorizeLibcall"]
--- vectors do not pay: one loop, not two
-#guard told [loop "Missed" "VectorizationNotBeneficial", loop "Missed" "InterleavingNotBeneficial"]
-  == some [some "VectorizationNotBeneficial"]
-#guard told [loop "Missed" "VectorizationNotBeneficial", loop "Passed" "Interleaved"] == some [some "VectorizationNotBeneficial"]
-#guard told [loop "Analysis" "InterleavingNotBeneficial", loop "Passed" "Vectorized"] == some [none]
-#guard told [loop "Missed" "MissedDetails"] == some [some "MissedDetails"]
--- cut off after the reasons: still a site
-#guard told [loop "Analysis" "UnsafeDep"] == some [some "UnsafeDep"]
+#guard told [analysis "UnsafeDep", missed "MissedDetails", analysis "CantVectorizeLibcall", missed "MissedDetails"] ==
+  some ["UnsafeDep", "CantVectorizeLibcall"]
+-- a loop that is switched off closes with an `Analysis`
+#guard told [analysis "AllDisabled", vectorized] == some ["AllDisabled", "applied"]
+#guard closesAlone.all fun n => told [loop (if n.startsWith "Missed" then "Missed" else "Analysis") n, vectorized] == some [n, "applied"]
+-- vectors do not pay: one loop, not two; interleaving is said with the same status
+#guard interleaving.all fun n => told [missed "VectorizationNotBeneficial", missed n, vectorized] ==
+  some ["VectorizationNotBeneficial", "applied"]
+#guard told [analysis "VectorizationNotBeneficial", loop "Passed" "Interleaved"] == some ["VectorizationNotBeneficial"]
+#guard interleaving.all fun n => told [analysis n, vectorized] == some ["applied"]
+-- what follows `Passed` belongs to that loop, not to the next one
+#guard told [vectorized, analysis "VectorMixedPrecision", analysis "VectorMixedPrecision", analysis "UnsafeDep", missed "MissedDetails"] ==
+  some ["applied", "UnsafeDep"]
+#guard told [vectorized, vectorized] == some ["applied", "applied"]
+#guard told [analysis "TooManyMemoryRuntimeChecks", vectorized] == some ["applied"]
+#guard told [missed "MissedDetails"] == some ["MissedDetails"]
+/-! What no loop writes is not guessed at. -/
+-- an obstacle, then success: a loop before that ended without a closing remark, or a rule that is not known here
+#guard told [analysis "UnsafeDep", vectorized] == some ["cannot-tell"]
+-- cut off after the reasons
+#guard told [analysis "UnsafeDep"] == some ["cannot-tell"]
+#guard told [missed "VectorizationNotBeneficial"] == some ["cannot-tell"]
+#guard told [missed "VectorizationNotBeneficial", vectorized, vectorized] == some ["cannot-tell", "applied"]
+#guard told [missed "InterleavingNotBeneficial"] == some ["cannot-tell"]
+-- names that LLVM 23 does not have, and another kind of success
+#guard told [analysis "SomethingNew", missed "MissedDetails"] == some ["cannot-tell"]
+#guard told [missed "SomethingNew", vectorized] == some ["cannot-tell"]
+#guard told [loop "Passed" "SomethingNew"] == some ["cannot-tell"]
+-- clang itself says that these vectors never run
+#guard told [vectorized, analysis "VectorizationDead", vectorized] == some ["cannot-tell", "applied"]
+-- LLVM's warning that a loop got no vectors although the source asked for it. It is not lost, whatever its name and place
+#guard ["FailedRequestedVectorization", "VectorizationFactor", "InterleavingAvoided"].all fun n =>
+  told [loop "Failure" n, vectorized] == some ["cannot-tell"]
+#guard told [vectorized, loop "Failure" "VectorMixedPrecision", vectorized] == some ["cannot-tell", "applied"]
+#guard told [vectorized, loop "Failure" "FailedRequestedVectorization"] == some ["applied", "cannot-tell"]
+-- the lists do not overlap, so the order of the tests in `verdict` does not matter
+#guard (closesAlone ++ interleaving ++ afterwards ++ planning ++ obstacles ++ ["MissedDetails", "VectorizationNotBeneficial"]).Nodup
+
+/-! ## Names -/
+
 -- a copy made by LLVM counts for its function, and the runtime does not count
-#guard told [loop "Passed" "Vectorized" "l_f.llvm.12", loop "Passed" "Vectorized" "ln_pool_sumsq"] == some [none]
-#guard told [loop "Passed" "Vectorized" "'l_f'"] == some [none]
-#guard (parse "--- !Missed\nPass: loop-vectorize\nName: x\n...\n").toOption.isNone
-#guard (parse "{\"another\": \"format\"}").toOption.isNone
+#guard told [loop "Passed" "Vectorized" "l_f.llvm.12", loop "Passed" "Vectorized" "ln_pool_sumsq"] == some ["applied"]
+#guard ["f.llvm.12", "f.specialized.1", "f.cold.1", "f.3", "f.specialized.2.llvm.7", "f"].all (symbolOf · == "f")
+#guard ["f.part", "f.llvm", "f.llvm.x", "a.b.c", ".5", "f.", "f.llvm."].all fun n => symbolOf n == n
+#guard symbolOf "a.b.llvm.3" == "a.b"
+#guard told [loop "Passed" "Vectorized" "'l_f'"] == some ["applied"]
+#guard told [loop "Passed" "Vectorized" "'l_''f'"] == some []
+#guard (scalar "'l_''f'").toOption == some "l_'f"
+-- as clang writes them, see `odd` below; a backslash in single quotes is only a backslash
+#guard [("\"l_has\\nnewline\"", "l_has\nnewline"), ("\"l_'\\n\\\"\\\\\"", "l_'\n\"\\"), ("\"l_\\x01z\"", "l_\x01z"), ("\"l_\\Lu\"", "l_\u2028u"),
+    ("\"l_é\"", "l_é"), ("'l_\\n'", "l_\\n"), ("'l_\"q'", "l_\"q"), ("' lead'", " lead"), ("l has space", "l has space"),
+    ("l,x^y-z", "l,x^y-z"), ("\"\\u00e9\\U0001F600\\0\\e\\_\"", "é😀\x00\x1b\u00a0")].all fun (written, name) =>
+  (scalar written).toOption == some name
+#guard told [loop "Passed" "Vectorized" "\"l_\\x66\""] == some ["applied"]
+
+/-! ## What is not a remark of LLVM is an error that names the line -/
+
+def says (text : String) : String := match parse text with | .ok _ => "accepted" | .error e => e
+def good : String := vectorized
+def missingName : String := "--- !Missed\nPass:            loop-vectorize\nFunction:        l_f\n...\n"
+
+#guard says good == "accepted" && says "" == "accepted"
+#guard says (good ++ missingName) == "line 11 of clang's file: the remark that ends here has no Name"
+#guard says "{\"another\": \"format\"}" == "line 1 of clang's file: no remark begins here"
+#guard says (loop "Passed" "") == "line 3 of clang's file: an empty name"
+#guard says (loop "Passed" "''") == "line 3 of clang's file: an empty name"
+#guard says (loop "Passed" "Vectorized" "") == "line 4 of clang's file: an empty name"
+#guard says (loop "Unknown" "Vectorized") == "line 1 of clang's file: unknown kind of remark: Unknown"
+#guard says (good ++ good.replace " !Passed" "") == "line 8 of clang's file: no remark begins here"
+#guard says (good.replace "l_f\n" "l_f\n  more\n") == "line 5 of clang's file: a field over several lines"
+#guard says (good.replace "l_f" "'l_f") == "line 4 of clang's file: a quoted name without its end"
+#guard says (good.replace "l_f" "'l_'f'") == "line 4 of clang's file: a quoted name without its end"
+#guard ["\"l_f", "\"l_\"f\"", "\"l_f\\\"", "\"", "\"l_f\\"].all fun n =>
+  says (good.replace "l_f" n) == "line 4 of clang's file: a quoted name without its end"
+#guard [("\"l_\\qf\"", "q"), ("\"l_\\x6\"", "x"), ("\"\\uD800\"", "u"), ("\"\\U00110000\"", "U"), ("\"\\u+123\"", "u")].all fun (n, c) =>
+  says (good.replace "l_f" n) == s!"line 4 of clang's file: a name with an unknown escape: \\{c}"
+#guard says (good.replace "l_f" "\"\"") == "line 4 of clang's file: an empty name"
+#guard ["l:f", "[l_f]", "-l", "l_f'", "l #f", "lé"].all fun n =>
+  says (good.replace "l_f" n) == s!"line 4 of clang's file: a name in another form: {n}"
+#guard says (good ++ good.replace "loop-vectorize" "loop-unroll") == "line 9 of clang's file: a pass that was not asked for: loop-unroll"
+#guard says "--- !Missed\nPass: loop-vectorize\nName: x\n...\n" == "line 4 of clang's file: the remark that ends here has no Function"
+#guard says (good.replace "Args:" "Name: x\nArgs:") == "line 5 of clang's file: a second Name"
+#guard says (good.replace "Args:" "Extra: x\nArgs:") == "line 5 of clang's file: unknown field: Extra: x"
+#guard says (good.replace "...\n" "") == "line 6 of clang's file: the file ends inside a remark"
+-- a text of `Args` in several lines, one of them like the end of a remark, and a long location
+#guard told [good.replace "'Name: x'" "'it''s\n...\n--- !Missed'", analysis "UnsafeDep", missed "MissedDetails"] ==
+  some ["applied", "UnsafeDep"]
+#guard told [good.replace "Function" "DebugLoc: { File: 'a.c', Line: 1,\n   Column: 2 }\nFunction"] == some ["applied"]
 
 def names : List String := ["CantVectorizeLibcall", "UnsafeDep", "CantVectorizeLibcall"]
 #guard refusal names == ("CantVectorizeLibcall", [("CantVectorizeLibcall", 2), ("UnsafeDep", 1)])
@@ -49,14 +127,18 @@ def names : List String := ["CantVectorizeLibcall", "UnsafeDep", "CantVectorizeL
 #guard positionalInput? ["--clang-remarks", "r.json", "a.lean"] == some "a.lean"
 
 -- the file: all obstacles stand at their site, and the counts are those of `--opt-facts`
-def written : Lean.Json := render "M" "off" ["l_f"] ((parse (String.join [loop "Analysis" "UnsafeDep", loop "Analysis" "CantVectorizeCall",
-  loop "Missed" "MissedDetails", loop "Passed" "Vectorized", loop "Passed" "Vectorized" "main"])).toOption.getD [])
+def written : Lean.Json := render "M" "off" ["l_f"] ((parse (String.join [loop "Analysis" "UnsafeDep", loop "Analysis" "CantVectorizeLibcall",
+  loop "Missed" "MissedDetails", loop "Passed" "Vectorized", loop "Passed" "Vectorized" "main", analysis "SomethingNew"])).toOption.getD [])
 #guard (written.getObjVal? "stages" >>= (·.getArrVal? 0)).toOption == some (json% { stage: 0, pass: "loop-vectorize",
-  considered: 2, applied: 1, not_applied: 1, reasons: [{ reason: "CantVectorizeCall", sites: 1 }],
-  decisions: [{ decl: "l_f", kind: "loop", site: 0, outcome: "not-applied", reason: "CantVectorizeCall",
-      obstacles: { UnsafeDep: 1, CantVectorizeCall: 1 } },
-    { decl: "l_f", kind: "loop", site: 1, outcome: "applied" }] })
+  considered: 2, applied: 1, not_applied: 1, cannot_tell: 1, reasons: [{ reason: "CantVectorizeLibcall", sites: 1 }],
+  decisions: [{ decl: "l_f", kind: "loop", site: 0, outcome: "not-applied", reason: "CantVectorizeLibcall",
+      obstacles: { UnsafeDep: 1, CantVectorizeLibcall: 1 } },
+    { decl: "l_f", kind: "loop", site: 1, outcome: "applied" },
+    { decl: "l_f", kind: "loop", site: 2, outcome: "cannot-tell", remarks: { SomethingNew: 1 } }] })
 #guard (written.getObjVal? "others").toOption == some (json% ["main"])
+-- no remarks at all are not "no loops"
+#guard (written.getObjVal? "note").toOption.isNone
+#guard ((render "M" "thin" ["l_f"] []).getObjVal? "note").toOption == some "clang wrote no remarks"
 
 -- the rule of `--opt-facts` for its file
 run_cmd do
@@ -73,7 +155,29 @@ run_cmd do
       refused [flag, path name] s!"{flag}: {path name} exists; it stays as it is"
       let (said, code) ← IO.FS.withIsolatedStreams (runMain ["build-exe", path "input", "-o", path "o", flag, path name])
       unless code == 1 && (said.splitOn "exists; it stays as it is").length == 2 do throwError "{code} {said}"
-    refused [flag, path "new", OptFacts.flag, path "new"] "name the same file"
+    -- two outputs in one file are refused before anything is built, however the paths are written
+    IO.FS.createDir (dir / "sub")
+    let _ ← IO.Process.run { cmd := "ln", args := #["-s", "sub", path "link"] }
+    let same := [path "sub/new", path "sub/./new", path "sub//new", path "sub/../sub/new", path "link/new", path "missing/../sub/new"]
+    for file in same.drop 1 do
+      unless (← OptFacts.place same.head!) == (← OptFacts.place file) do throwError "{file} is another place"
+    for file in [path "sub/new2", path "new", path "sub"] do
+      if (← OptFacts.place same.head!) == (← OptFacts.place file) then throwError "{file} is the same place"
+    unless (← OptFacts.place "x") == (← IO.currentDir) / "x" do throwError "a name without a folder"
+    let options := ["-o", "--backend-receipt", "--receipt-out", OptFacts.flag, flag]
+    for (a, i) in options.zipIdx do
+      for b in options.drop (i + 1) do
+        if (a, b) == ("--backend-receipt", "--receipt-out") then continue  -- these two may
+        for other in same do
+          let o := if a == "-o" then [] else ["-o", path "o"]
+          let (said, code) ← IO.FS.withIsolatedStreams (runMain (["build-exe", path "input", a, path "sub/new", b, other] ++ o))
+          unless code == 1 && (said.splitOn s!"{a} and {b} name the same file").length == 2 do throwError "{a} {b} {other}: {code} {said}"
+    for args in [["build-exe", path "input", "-o", path "o", flag, path "./o.lnir.ll"],
+        ["emit-llvm", path "input", "-o", path "o", OptFacts.flag, path "sub/../o"]] do
+      let (said, code) ← IO.FS.withIsolatedStreams (runMain args)
+      unless code == 1 && (said.splitOn "name the same file").length == 2 do throwError "{args}: {code} {said}"
+    IO.FS.removeFile (dir / "link")
+    IO.FS.removeDirAll (dir / "sub")
     let (said, code) ← IO.FS.withIsolatedStreams
       (runMain ["build-exe", path "input", "-o", path "o", flag, path "new", "--dataflow-workers=2"])
     unless code == 1 && (said.splitOn "do not go together").length == 2 do throwError "{code} {said}"
@@ -89,26 +193,102 @@ def loops : String := "
 unsigned other(unsigned);
 unsigned l_sum(unsigned *a, int n) { unsigned s = 0; for (int i = 0; i < n; i++) s += a[i]; return s; }
 unsigned l_call(unsigned *a, int n) { unsigned s = 0; for (int i = 0; i < n; i++) s += other(a[i]); return s; }
+void l_two(unsigned *restrict a, unsigned *restrict b, int n) {
+#pragma clang loop vectorize(disable) interleave(disable)
+  for (int i = 0; i < n; i++) a[i] += 3;
+  for (int i = 0; i < n; i++) b[i] += 7;
+}
 void l_chain(unsigned *a, int n) { for (int i = 1; i < n; i++) a[i] = a[i - 1] * 3 + a[i]; }
 int main(void) { return 0; }
 "
+
+/-- Names for which clang needs each form of YAML's, as C writes them and as they are. -/
+def odd : List (String × String) := [("l_has\\nnewline", "l_has\nnewline"), ("l_'\\n\\\"\\\\", "l_'\n\"\\"), ("l_\\001z", "l_\x01z"),
+  ("l_é", "l_é"), ("l_'q", "l_'q"), ("l_\\\\n", "l_\\n"), ("l has space", "l has space"), ("l:x", "l:x"), ("-x", "-x")]
 
 run_cmd do
   let clang ← BuildExe.resolveClangBin (← BuildExe.resolveLeanSysroot)
   let dir ← IO.FS.createTempDir
   try
     let c := (dir / "loops.c").toString
-    IO.FS.writeFile c loops
+    IO.FS.writeFile c <| loops ++ String.join (odd.zipIdx.map fun ((written, _), i) => s!"void odd{i}(unsigned *a, int n) " ++
+      s!"__asm__(\"{written}\");\nvoid odd{i}(unsigned *a, int n) \{ for (int i = 0; i < n; i++) a[i] += {i + 3}; }\n")
     let run (args : Array String) : IO Unit := discard <| BuildExe.runCheckedCmd clang args
     let rs ← collect run #["-c", "-O3", c, "-o", (dir / "loops.o").toString] false
     if ← (dir / "loops.o").pathExists then throwError "the second run wrote the object of the build"
-    let some s := (stages ["l_sum", "l_call", "l_chain"] rs).head? | throwError "no stage"
-    let say (f : String) := (s.2.filter (·.1.decl == f)).map fun r => r.1.why?.map (·.1)
-    unless say "l_sum" == [none] do throwError "l_sum: {say "l_sum"}"
-    unless say "l_call" == [some "CantVectorizeLibcall"] do throwError "l_call: {say "l_call"}"
-    unless (say "l_chain").all Option.isSome && !(say "l_chain").isEmpty do throwError "l_chain: {say "l_chain"}"
+    let some s := (stages (["l_sum", "l_call", "l_two", "l_chain"] ++ odd.map (·.2)) rs).head? | throwError "no stage"
+    let say (f : String) := (s.2.filter (·.record.decl == f)).map fun r => (r.record.why?.map (·.1)).getD "applied"
+    unless say "l_sum" == ["applied"] do throwError "l_sum: {say "l_sum"}"
+    unless say "l_call" == ["CantVectorizeLibcall"] do throwError "l_call: {say "l_call"}"
+    unless say "l_two" == ["AllDisabled", "applied"] do throwError "l_two: {say "l_two"}"
+    unless say "l_chain" == ["UnsafeDep"] do throwError "l_chain: {say "l_chain"}"
+    for (_, name) in odd do unless say name == ["applied"] do throwError "{name}: {say name}"
     let failed ← ((collect run #["-c", "-O3", c ++ ".missing"] false).toBaseIO : IO _)
     if let .ok _ := failed then throwError "a failed command was dropped"
+  finally IO.FS.removeDirAll dir
+
+/-- A program as the driver links it: `body` is C text that stands for stock's. The function that is passed runs when the
+program is linked, before the remarks are asked for. -/
+def built (body ltoMode : String) (linked : System.FilePath → IO Unit := fun _ => pure ()) : IO Lean.Json := do
+  let dir ← IO.FS.createTempDir
+  try
+    let sink : OptFacts.Sink := { file := dir / "r.json" |>.toString, text := ← IO.mkRef "", flag }
+    let exe := dir / "p"
+    discard <| BuildExe.buildExecutableFromClassified { moduleName := "M", decls := [] }
+      { (default : BackendReceipt) with mode := .hybrid } body exe.toString (ltoMode := ltoMode) (remarksOut := some sink)
+      (linked := do unless ← exe.pathExists do throw <| IO.userError "not linked"
+                    linked exe)
+    IO.ofExcept (Lean.Json.parse (← sink.text.get))
+  finally IO.FS.removeDirAll dir
+
+def loopProgram : String := "#include <lean/lean.h>
+LEAN_EXPORT uint32_t l_sum(uint32_t *a, size_t n) {
+uint32_t s = 0; for (size_t i = 0; i < n; i++) s += a[i]; return s;
+}
+uint32_t (*volatile l_kept)(uint32_t *, size_t) = l_sum;
+int main(int argc, char **argv) { return l_kept((uint32_t *)argv, argc); }
+"
+
+-- the driver's own link with ThinLTO gives the loop that clang vectorizes there; so does a build without LTO. A program
+-- without a remark is not one "without loops"
+run_cmd do
+  for lto in ["thin", "off"] do
+    let said ← built loopProgram lto
+    let count (k : String) := (said.getObjVal? "stages" >>= (·.getArrVal? 0) >>= (·.getObjValAs? Nat k)).toOption
+    unless count "applied" == some 1 && count "considered" == some 1 && count "cannot_tell" == some 0 do throwError "{lto}: {said}"
+    unless (said.getObjVal? "note").toOption.isNone do throwError "{lto}: {said}"
+    let none ← built "int main(void) { return 0; }\n" lto
+    unless (none.getObjVal? "note").toOption == some "clang wrote no remarks" do throwError "{lto}: {none}"
+  -- a toolchain that cannot link the bitcode of stock's code: here no bitcode reaches the link, and the compile has all
+  let before ← BuildExe.bundledFatLto.get
+  BuildExe.bundledFatLto.set (some (Task.pure (.ok false)))
+  try
+    let said ← built loopProgram "thin"
+    unless (said.getObjVal? "stages" >>= (·.getArrVal? 0) >>= (·.getObjValAs? Nat "applied")).toOption == some 1 do throwError "{said}"
+  finally BuildExe.bundledFatLto.set before
+  -- an error after the link is an error of the build
+  match ← ((built loopProgram "off" fun _ => throw <| IO.userError "planted").toBaseIO : IO _) with
+  | .ok _ => throwError "an error was dropped"
+  | .error e => unless (toString e) == "planted" do throwError "{e}"
+
+-- a source that leaves the folder does not take the relative paths of the command line with it, also if it is refused
+run_cmd do
+  let here ← IO.currentDir
+  let dir ← IO.FS.createTempDir
+  try
+    let file := (dir / "leaves.lean").toString
+    for refused in [false, true] do
+      IO.FS.writeFile file (s!"#eval (IO.Process.setCurrentDir {dir.toString.quote} : IO Unit)\n" ++
+        s!"#eval (do IO.FS.writeFile \"left\" \"\" : IO Unit)\n" ++ if refused then "#eval (throw (IO.userError \"\") : IO Unit)\n" else "")
+      let done ← ((IO.FS.withIsolatedStreams <| BuildExe.withElaboratedFile file `Main (pure ())).toBaseIO : IO _)
+      let now ← IO.currentDir
+      IO.Process.setCurrentDir here
+      unless now == here && (done matches .error _) == refused && (← (dir / "left").pathExists) do throwError "{refused}: {now}"
+      IO.FS.removeFile (dir / "left")
+    let failed ← ((BuildExe.keepingFolder (do IO.Process.setCurrentDir dir; throw <| IO.userError "") : IO Unit).toBaseIO : IO _)
+    let now ← IO.currentDir
+    IO.Process.setCurrentDir here
+    unless now == here && failed matches .error _ do throwError "after an error: {now}"
   finally IO.FS.removeDirAll dir
 
 end LeanNative.Tests.ClangRemarks

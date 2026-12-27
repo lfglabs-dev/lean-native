@@ -366,6 +366,8 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let arch := TargetArch.hostDefault
   let exe := match stage with | some (dir, _) => (dir / "exe").toString | none => outBin
   let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode text? (remarksOut := remarks)
+    -- the remarks cannot refuse the kernel any more: an error there is an error of the build
+    (linked := match stage with | some (_, begin) => begin | none => pure ())
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch (← policyLtoMode mode ltoMode arch) optFlag
     (rest.contains "--enable-dataflow")
@@ -398,7 +400,7 @@ def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UIn
   let rest := if (findFlagVal rest "--lto" "").isEmpty then rest ++ ["--lto=off"] else rest
   try
     let ltoMode := findFlagVal rest "--lto" "off"
-    let (facts, remarks) ← ClangRemarks.sinks rest
+    let (facts, remarks) ← ClangRemarks.sinks rest (early := false)
     match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode facts).run with
     | .ok i =>
       finishBuild rest start i.module i.receipt i.stockC (some i.text) (some (.ok i.fields))
@@ -489,6 +491,7 @@ def runMain (args : List String) : IO UInt32 := do
       let outPath := findFlagVal rest "-o" ""
       let fromOlean? := parseFromOleanArg? rest
       let facts ← OptFacts.Sink.ofArgs rest
+      OptFacts.refuseShared [("-o", outPath), (OptFacts.flag, (facts.map (·.file)).getD "")]
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch (pure "off") fromOlean? (strict := true)
@@ -518,17 +521,21 @@ def runMain (args : List String) : IO UInt32 := do
         IO.eprintln "[lean-native] build-exe requires a <file.lean> input or --from-olean <Mod>"
         return 1
       let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
+      let outBin := findFlagVal rest "-o" "a.out"
+      let recPath := findFlagVal rest "--backend-receipt" ""
+      let stage4Out := findFlagVal rest "--receipt-out" ""
       let (facts, remarks) ← ClangRemarks.sinks rest
+      -- the two receipts may share a file, which ends as the backend receipt
+      for receipt in [("--backend-receipt", recPath), ("--receipt-out", stage4Out)] do
+        OptFacts.refuseShared [("-o", outBin), ("the LLVM text of -o", outBin ++ ".lnir.ll"), receipt,
+          (OptFacts.flag, (facts.map (·.file)).getD ""), (ClangRemarks.flag, (remarks.map (·.file)).getD "")]
       if remarks.isSome && rest.any (·.startsWith Par.flagName) then
         throw <| IO.userError s!"[lean-native] {ClangRemarks.flag} and {Par.flagName} do not go together"
       if needsFatLto rest mode && !TargetArch.hostDefault.isDarwin then
         -- runs beside the elaboration of the source file
         unless ← onOneCore do let _ ← startFatLto
-      let outBin := findFlagVal rest "-o" "a.out"
       let optFlag := findFlagVal rest "--opt" "-O3"
       let ltoMode := buildLtoMode rest mode
-      let recPath := findFlagVal rest "--backend-receipt" ""
-      let stage4Out := findFlagVal rest "--receipt-out" ""
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow

@@ -11,7 +11,7 @@ Modes:
 """
 from __future__ import annotations
 
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest.mock
 from pathlib import Path
 
 OBS_DIR = Path(__file__).resolve().parent
@@ -22,10 +22,10 @@ SCHEMA = "lean-native.optimization_observatory.v1"
 DECISIONS_JSON = OBS_DIR / "evidence" / "optimization_decisions.json"
 DECISIONS_SCHEMA = "lean-native.optimization_decisions.v4"
 FACTS_SCHEMA = "lean-native-opt-facts/4"
-CLANG_SCHEMA = "lean-native-clang-remarks/1"
+CLANG_SCHEMA = "lean-native-clang-remarks/2"
 CLANG_PASSES = ("loop-vectorize", "slp-vectorizer")
 CLANG_LTO = ("off", "thin")
-CLANG_CALLS = ("CantVectorizeLibcall", "CantVectorizeCall")
+CLANG_CALLS = ("CantVectorizeLibcall",)
 
 SEALED_HOLDOUT_IDS = (
     "calculator", "edit_distance", "hashmap_churn", "priority_queue",
@@ -386,17 +386,25 @@ def decision_row(name: str, facts: dict, profile: dict | None) -> dict:
 
 
 def clang_row(name: str, remarks: dict, lto: str, profile: dict | None) -> dict:
-    """What clang's vectorizers did in one program. A function counts once per reason. The profiles are of builds without LTO,
-    where a function keeps its own loops, so only those get a time."""
+    """What clang's vectorizers did in one program. A function counts once per reason, and once in `call_functions`
+    whatever the reasons of its loops are. The profiles are of builds without LTO, where a function keeps its own loops, so only
+    those get a time."""
     if remarks.get("schema") != CLANG_SCHEMA or remarks.get("lto") != lto:
         raise ValueError(f"{name}: unexpected --clang-remarks schema or LTO mode")
+    if "note" in remarks:
+        raise ValueError(f"{name}: {remarks['note']}, which does not say that the program has no loops")
     samples = (profile or {}).get("samples", 0) if lto == "off" else 0
     out = {}
     for s in remarks["stages"]:
         by_reason: dict[str, list[str]] = {}
         named: dict[str, int] = {}
         sole = 0
+        untold = [x["decl"] for x in s["decisions"] if x.get("outcome") == "cannot-tell"]
+        if s["cannot_tell"] != len(untold):
+            raise ValueError(f"{name}: the sites that cannot be told do not add up")
         for x in s["decisions"]:
+            if x.get("outcome") == "cannot-tell":
+                continue
             by_reason.setdefault(x.get("reason", ""), []).append(x["decl"])
             if "reason" in x:
                 sole += len(x["obstacles"]) == 1
@@ -410,6 +418,8 @@ def clang_row(name: str, remarks: dict, lto: str, profile: dict | None) -> dict:
                 c["time_permille"] = round(1000 * sum(profile["decls"].get(d, 0) for d in set(decls)) / samples)
             return c
         out[s["pass"]] = {"considered": s["considered"], "applied": cell(applied), "refused": cell(sum(by_reason.values(), [])),
+                          "cannot_tell": cell(untold),
+                          "call_functions": len({d for r in CLANG_CALLS for d in by_reason.get(r, [])}),
                           "sole": sole, "named": dict(sorted(named.items())),
                           "reasons": {r: cell(v) for r, v in sorted(by_reason.items())}}
     return out
@@ -431,10 +441,13 @@ def check_clang(row: dict, runs: bool) -> None:
             if any(not c["sites"] <= s["named"].get(r, 0) for r, c in s["reasons"].items()) or \
                     not max(s["named"].values(), default=0) <= s["refused"]["sites"] or not 0 <= s["sole"] <= s["refused"]["sites"]:
                 raise ValueError(f"{where}: what clang names does not fit the refused sites")
-            if any(not (c["programs"] <= min(c["functions"], row["programs"]) and c["functions"] <= c["sites"]) for c in (s["applied"], s["refused"], *cells)):
+            if any(not (c["programs"] <= min(c["functions"], row["programs"]) and c["functions"] <= c["sites"]) for c in (s["applied"], s["refused"], s["cannot_tell"], *cells)):
                 raise ValueError(f"{where}: more programs than functions or more functions than sites")
             if not max((c["functions"] for c in cells), default=0) <= s["refused"]["functions"] <= sum(c["functions"] for c in cells):
                 raise ValueError(f"{where}: the functions of clang's reasons do not fit")
+            calls = [s["reasons"][r]["functions"] for r in CLANG_CALLS if r in s["reasons"]]
+            if not max(calls, default=0) <= s["call_functions"] <= min(sum(calls), s["refused"]["functions"]):
+                raise ValueError(f"{where}: the functions with a call do not fit")
 
 
 def add_rows(name: str, rows: list[dict]) -> dict:
@@ -543,7 +556,8 @@ def summarize_clang(ev: dict) -> list[dict]:
                 s = total["clang"][lto][name]
                 show = lambda c: {**{k: c[k] for k in ("sites", "functions", "programs")}, "mean_time_permille": mean(c)}
                 out.append({"suite": suite, "suite_programs": total["programs"], "lto": lto, "pass": name, "considered": s["considered"],
-                            "applied": show(s["applied"]), "refused": show(s["refused"]), "sole": s["sole"],
+                            "applied": show(s["applied"]), "refused": show(s["refused"]), "cannot_tell": show(s["cannot_tell"]),
+                            "call_functions": s["call_functions"], "sole": s["sole"],
                             "named": [{"reason": r, "sites": n} for r, n in sorted(s["named"].items(), key=lambda x: (-x[1], x[0]))],
                             "reasons": sorted(({"reason": r, "call": r in CLANG_CALLS, **show(c)} for r, c in s["reasons"].items()),
                                               key=lambda r: (-r["sites"], r["reason"]))})
@@ -559,15 +573,17 @@ def render_clang(rows: list[dict]) -> list[str]:
              "of a hybrid build; there the linker inlines first, so the loops are not the same ones as with `off`.", "",
              "**These are counts of code sites, not speed.** The reasons are clang's names. A loop with several reasons has the call as its "
              "reason if one is there, else the first that clang gives. **So a call as the reason does not mean "
-             "that the loop would be vectorized without it**: the second table counts every obstacle that clang names. The programs of "
+             "that the loop would be vectorized without it**: the second table counts every obstacle that clang names at a refused loop. The programs of "
              "native-benchmarks share a harness, and its functions count in each.", "",
-             "| Suite | LTO | Pass | Sites | Vectorized | Functions with a refusal | Of these with a call | Refused sites with one obstacle only | Time in functions with a refusal |",
-             "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+             "clang writes remarks and not loops. Where the remarks of a function do not say which loop they belong to, the group is under "
+             "`Cannot tell` and in no other column. A loop about which clang writes nothing is not counted at all.", "",
+             "| Suite | LTO | Pass | Sites | Vectorized | Cannot tell | Functions with a refusal | Of these with a call | Refused sites with one obstacle only | Time in functions with a refusal |",
+             "| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for r in rows:
-        calls = sum(x["functions"] for x in r["reasons"] if x["call"])
+        calls = r["call_functions"]
         with_call = f"{calls} ({100 * calls / max(1, r['refused']['functions']):.0f} %)" if r["pass"] == "loop-vectorize" else "does not apply"
         lines.append(f"| {label[r['suite']]} ({r['suite_programs']}) | {r['lto']} | `{r['pass']}` | {r['considered']} | {r['applied']['sites']} | "
-                     f"{r['refused']['functions']} | {with_call} | {r['sole']} of {r['refused']['sites']} | {time(r['refused']['mean_time_permille'])} |")
+                     f"{r['cannot_tell']['sites']} | {r['refused']['functions']} | {with_call} | {r['sole']} of {r['refused']['sites']} | {time(r['refused']['mean_time_permille'])} |")
     lines += ["", "| Suite | LTO | Pass | Refused sites | Obstacles named, with the number of sites |", "| :--- | :--- | :--- | ---: | :--- |"]
     for r in rows:
         lines.append(f"| {label[r['suite']]} | {r['lto']} | `{r['pass']}` | {r['refused']['sites']} | "
@@ -783,7 +799,7 @@ def run_self_test() -> None:
     assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 42 then y")
     assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- nqueens in comment\nif fn.name == "lean_native_rt_box" then x')
     decision_self_test()
-    print("optimization_observatory self-test: PASS (48 checks, including epistemic, firewall & decision-record mutants)")
+    print("optimization_observatory self-test: PASS (54 checks, including epistemic, firewall & decision-record mutants)")
 
 
 def decision_self_test() -> None:
@@ -845,19 +861,31 @@ def decision_self_test() -> None:
     caught("what clang names does not fit", lambda ev, row: loops(row)["named"].popitem() and loops(row)["named"].clear())
     caught("what clang names does not fit", lambda ev, row: loops(row).update(sole=loops(row)["refused"]["sites"] + 1))
     caught("clang's reasons do not fit", lambda ev, row: loops(row)["refused"].update(functions=0, programs=0))
-    # Two loops of one function are two sites and one function; an unknown format is refused.
-    remark = {"schema": CLANG_SCHEMA, "lto": "off", "stages": [{"pass": "loop-vectorize", "considered": 3, "decisions": [
-        {"decl": "l_f", "reason": "CantVectorizeCall", "obstacles": {"CantVectorizeCall": 2}}, {"decl": "l_g"},
-        {"decl": "l_f", "reason": "CantVectorizeCall", "obstacles": {"CantVectorizeCall": 1, "UnsafeDep": 1}}]}]}
-    got = clang_row("x", remark, "off", {"samples": 10, "decls": {"l_f": 5}})["loop-vectorize"]
+    caught("the functions with a call do not fit", lambda ev, row: loops(row).update(call_functions=loops(row)["refused"]["functions"] + 1))
+    caught("more functions than sites", lambda ev, row: loops(row)["cannot_tell"].update(functions=loops(row)["cannot_tell"]["sites"] + 1))
+    # Two loops of one function are two sites and one function, also in the count of functions with a call when there are two
+    # names for one; what cannot be told is in no other count; an unknown format is refused.
+    call = CLANG_CALLS[0]
+    remark = {"schema": CLANG_SCHEMA, "lto": "off", "stages": [{"pass": "loop-vectorize", "considered": 3, "cannot_tell": 1, "decisions": [
+        {"decl": "l_f", "reason": call, "obstacles": {call: 2}}, {"decl": "l_g"},
+        {"decl": "l_h", "outcome": "cannot-tell", "remarks": {"UnsafeDep": 1}},
+        {"decl": "l_f", "reason": "OtherCall", "obstacles": {"OtherCall": 1, "UnsafeDep": 1}}]}]}
+    with unittest.mock.patch.dict(globals(), CLANG_CALLS=(call, "OtherCall")):
+        got = clang_row("x", remark, "off", {"samples": 10, "decls": {"l_f": 5}})["loop-vectorize"]
     assert got["refused"] == {"sites": 2, "functions": 1, "programs": 1, "time_permille": 500} and got["applied"]["sites"] == 1
-    assert got["sole"] == 1 and got["named"] == {"CantVectorizeCall": 2, "UnsafeDep": 1}
-    for bad in ({**remark, "schema": "lean-native-clang-remarks/2"}, {**remark, "lto": "thin"}):
+    assert got["sole"] == 1 and got["named"] == {call: 1, "OtherCall": 1, "UnsafeDep": 1}
+    assert got["call_functions"] == 1 and got["cannot_tell"]["sites"] == 1
+    shown = {"suite": "ordinary", "suite_programs": 1, "lto": "off", "pass": "loop-vectorize", "considered": 3, "sole": 1, "named": [],
+             "applied": got["applied"], "refused": {**got["refused"], "mean_time_permille": 500}, "cannot_tell": got["cannot_tell"],
+             "call_functions": 1, "reasons": [{"reason": r, "call": True, "mean_time_permille": 500, **c} for r, c in got["reasons"].items()]}
+    assert "| 3 | 1 | 1 | 1 | 1 (100 %) | 1 of 2 | 50.0 % |" in "\n".join(render_clang([shown]))
+    for bad in ({**remark, "schema": "lean-native-clang-remarks/1"}, {**remark, "lto": "thin"}, {**remark, "note": "clang wrote no remarks"},
+                {**remark, "stages": [{**remark["stages"][0], "cannot_tell": 0}]}):
         try:
             clang_row("x", bad, "off", None)
         except ValueError:
             continue
-        raise AssertionError("another format of the remarks was accepted")
+        raise AssertionError("another format of the remarks, or a file without any, was accepted")
     # Held-out names appear in the evidence nowhere, and the report calls the numbers counts.
     assert not any(f'"{h}"' in text for h in SEALED_HOLDOUT_IDS)
     assert "not speed" in "\n".join(render_decisions(summarize_decisions(json.loads(text), catalog)))

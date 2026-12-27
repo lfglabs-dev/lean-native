@@ -108,10 +108,35 @@ def refuseTaken (file : System.FilePath) (flag : String := flag) : IO Unit := do
       | e => throw e
   if taken then throw <| IO.userError s!"[lean-native] {flag}: {file} exists; it stays as it is"
 
-def Sink.ofArgs (args : List String) (flag : String := OptFacts.flag) : IO (Option Sink) := do
+/-- Where a write to `file` ends up, up to the name itself: links in the folders are followed, and `.`, `..` and `//` go
+away. A folder that is not there yet is kept as it is written. -/
+def place (file : System.FilePath) : IO System.FilePath := do
+  let mut dir ← IO.FS.realPath (if file.isAbsolute then "/" else ".")
+  let names := file.normalize.components.filter fun n => !n.isEmpty && n != "."
+  for name in names.dropLast do
+    dir ← if name == ".." then pure (dir.parent.getD dir)
+      else try IO.FS.realPath (dir / name) catch _ => pure (dir / name)
+  return match names.getLast? with
+    | some ".." => dir.parent.getD dir
+    | some name => dir / name
+    | none => dir
+
+/-- Refuses two outputs of one command that are the same file, however their paths are written. `outputs` has the option
+and the file; one without a file is skipped. -/
+def refuseShared (outputs : List (String × String)) : IO Unit := do
+  let mut seen : List (System.FilePath × String) := []
+  for (option, file) in outputs do
+    unless file.isEmpty do
+      let at_ ← place file
+      if let some (_, other) := seen.find? (·.1 == at_) then
+        throw <| IO.userError s!"[lean-native] {other} and {option} name the same file: {file}"
+      seen := (at_, option) :: seen
+
+/-- With `early` a name that is taken is refused at once. -/
+def Sink.ofArgs (args : List String) (flag : String := OptFacts.flag) (early : Bool := true) : IO (Option Sink) := do
   let file ← IO.ofExcept (outputOf args flag)
   if file.isEmpty then return none
-  refuseTaken file flag
+  if early then refuseTaken file flag
   return some { file, text := ← IO.mkRef "", flag }
 
 /-- Creates `file` with all of `text`, or fails and leaves no file of that name. The text goes to a new file beside it, which

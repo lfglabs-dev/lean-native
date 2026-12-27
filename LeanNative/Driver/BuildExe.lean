@@ -247,6 +247,12 @@ private def hydrateImpureFromMono (monoEntries : Array (Lean.Compiler.LCNF.Decl 
         let irDecls ← Lean.IR.toIR cur
         discard <| Lean.IR.compile irDecls
 
+/-- Runs `act`, which runs code of the source, and goes back to the folder of before: the source may call `setCurrentDir`, and
+    the relative paths of the command line are meant from where the build began. -/
+def keepingFolder {α : Type} (act : IO α) : IO α := do
+  let here ← (IO.currentDir : IO _).toBaseIO
+  try act finally if let .ok dir := here then IO.Process.setCurrentDir dir
+
 /-- Load pre-elaborated `<modName>.olean` via `Lean.importModules`, hydrate impure LCNF directly
     from persisted `monoExt` / `postponedCompileDeclsExt` without re-running `Lean.Elab.runFrontend`,
     and run `act` with `(pkgSymbolPrefix, modulePackage?, directImports)`. -/
@@ -259,7 +265,7 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
   Lean.initSearchPath sysroot extra
   unsafe Lean.enableInitializersExecution
   let opts : Lean.Options := {}
-  let env ← Lean.importModules #[{ module := modName, importAll := true }] opts
+  let env ← keepingFolder <| Lean.importModules #[{ module := modName, importAll := true }] opts
     (loadExts := true) (level := .private)
   let some modIdx := env.getModuleIdx? modName
     | throw <| IO.userError s!"[lean-native] imported module '{modName}' missing from environment index"
@@ -300,7 +306,7 @@ def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `
   unsafe Lean.enableInitializersExecution
   let src ← IO.FS.readFile filePath
   let opts : Lean.Options := {}
-  let some env ← Lean.Elab.runFrontend src opts filePath modName
+  let some env ← keepingFolder <| Lean.Elab.runFrontend src opts filePath modName
     | throw <| IO.userError s!"[lean-native] elaboration failed for {filePath}"
   let ctx : Lean.Core.Context := { fileName := filePath, fileMap := src.toFileMap, options := opts }
   Prod.fst <$> act.toIO ctx { env := env }
@@ -1058,13 +1064,14 @@ def compileWithRuntime (clangBin optFlag : String) (ltoFlags : Array String) (wo
   let _ ← runCheckedCmd clangBin args
   return args
 
-/-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. -/
+/-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`.
+    With `remarksOut` clang runs again for its remarks, after the program is linked and after `linked`. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
     (preEmittedLLVM? : Option String := none)
     (seeLinkInputs : Array String → IO Unit := fun _ => pure ())
-    (remarksOut : Option OptFacts.Sink := none) :
+    (remarksOut : Option OptFacts.Sink := none) (linked : IO Unit := pure ()) :
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
@@ -1085,13 +1092,6 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
   -- between stock C and native code. Otherwise only `lnir.o` is bitcode.
   let fatLto ← if ltoMode == "thin" then canFatLto arch else pure false
   let clang (args : Array String) (stdin? : Option String := none) : IO Unit := discard <| runCheckedCmd clangBin args stdin?
-  -- `--clang-remarks`: called where the machine code of the program is made, that is by the compiler or by the link. The two
-  -- compilers run at the same time, so each has its own list.
-  let stockRemarks ← IO.mkRef ([] : List ClangRemarks.Remark)
-  let nativeRemarks ← IO.mkRef ([] : List ClangRemarks.Remark)
-  let explain (into : IO.Ref (List ClangRemarks.Remark)) (run : Array String → IO Unit) (args : Array String)
-      (link : Bool := false) : IO Unit := do
-    if remarksOut.isSome then into.set (← ClangRemarks.collect run args link)
   let nonce ← IO.monoNanosNow
   let tmpBase := (← IO.getEnv "TMPDIR").getD "/tmp"
   let workDir := System.FilePath.mk s!"{tmpBase}/lean-native-build-{nonce}"
@@ -1107,6 +1107,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let mut stockHasMain := false
     -- compiles `linkInputs`
     let mut compileStock : IO Unit := pure ()
+    -- `--clang-remarks`: the commands that made the machine code of the program
+    let mut compiles : List (Array String) := []
     if receipt.mode == .lnir then
       -- Zero-EmitC `--backend=lnir`: neither `stock.c` nor `stock.o` is emitted or compiled. The
       -- stock entry `_lean_main` lowered natively (see `classifyFromIngested`), so `driver_main.c`
@@ -1169,7 +1171,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         let _ ← runCheckedCmd clangBin stockArgs stdin?
         if !hasMain then
           let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
-        unless fatLto do explain stockRemarks clang stockArgs
+      unless fatLto do compiles := [stockArgs]
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
 
     let ltoFlags : Array String := if fatLto then fatLtoFlags else if ltoMode == "thin" then #["-flto=thin"] else #[]
@@ -1200,14 +1202,13 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           let rtSrc ← resolveRuntimeCPath
           IO.FS.createDirAll llDir
           IO.FS.writeFile ll llText
-          let args ← compileLnir ll.toString rtSrc ltoFlags lnirObj
-          if ltoMode == "off" then explain nativeRemarks clang args
-          return rtSrc : IO _).toBaseIO
+          return (rtSrc, ← compileLnir ll.toString rtSrc ltoFlags lnirObj) : IO _).toBaseIO
         return (llText, compiled)
       -- Written only here: when `stock.o` fails, the text of an earlier build stays beside its program.
       let (llText, compiled) ← ofExcept native
       IO.FS.writeFile llOutPath llText
-      let rtSrc ← ofExcept compiled
+      let (rtSrc, lnirArgs) ← ofExcept compiled
+      if ltoMode == "off" then compiles := compiles ++ [lnirArgs]
       -- Symbols are read from machine code. An object that is only bitcode is checked through a second compile.
       let checkObj := if ltoMode == "thin" && !fatLto then (workDir / "lnir.check.o").toString else lnirObj
       if checkObj != lnirObj then
@@ -1247,11 +1248,14 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let link := linkWithLeanRuntime sysroot clangBin arch receipt.staticRuntime
     let linkArgs := #[optFlag] ++ ltoFlags ++ fatFlags ++ linkInputs ++ #["-o", outBin]
     link linkArgs
-    -- with ThinLTO the loops are vectorized in the link
-    if ltoMode == "thin" then explain nativeRemarks link linkArgs (link := true)
     remarksOut.forM fun sink => do
+      linked
+      let mut remarks ← compiles.flatMapM (ClangRemarks.collect (fun args => discard <| runCheckedCmd clangBin args) · false)
+      -- with ThinLTO the loops are vectorized in the link. Without `fatLto` only `lnir.o` is bitcode, and with no native
+      -- function there is none: then the link has nothing to say, and `compiles` has all
+      if ltoMode == "thin" && (fatLto || !nativeMod.decls.isEmpty) then remarks := remarks ++ (← ClangRemarks.collect link linkArgs true)
       let lean := overriddenNames ++ (stockC.splitOn "\n").filterMap extractExportedDefSym?
-      sink.text.set (ClangRemarks.text receipt.moduleName ltoMode lean ((← stockRemarks.get) ++ (← nativeRemarks.get)))
+      sink.text.set (ClangRemarks.text receipt.moduleName ltoMode lean remarks)
     return (nativeMod, llOutPath, receipt)
   finally
     match ← IO.getEnv "LEAN_NATIVE_KEEP_WORK_DIR" with | some d => try IO.FS.rename workDir d catch _ => pure () | none => try IO.FS.removeDirAll workDir catch _ => pure ()
