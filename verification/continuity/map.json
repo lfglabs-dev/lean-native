@@ -608,7 +608,7 @@
     {
      "name": "LeanNative.Proofs.Passes.Own.giveBorrowed_not_rowLaw",
      "role": "refutation",
-     "note": "A function that returns a borrowed reference breaks the law of a row. So `array_get_borrowed` and its like have none."
+     "note": "A function that returns its borrowed argument without a reference breaks the row that marks the argument as borrowed. So `array_get_borrowed` and its like have no row. The theorem speaks of this one row only."
     },
     {
      "name": "LeanNative.Transform.optimizeModuleCore_eq",
@@ -1901,7 +1901,7 @@
     {
      "file": "LeanNative/Driver/BuildExe.lean",
      "symbol": "machineSymbols",
-     "when": "for each build with native functions: the native object has a `T` symbol for each native function, and `stock.o` defines none of them and names no shim. With ThinLTO the first part looks at `lnir.check.o`, a second compile of the same text, not at the object that is linked",
+     "when": "for each build with native functions: the native object has a `T` symbol for each native function, and `stock.o` defines none of them and names no shim. With ThinLTO the first part looks at the machine code that clang put beside the bitcode in the same object. The link takes the bitcode and compiles it again, so the machine code that was looked at is not the one in the file. Only where ThinLTO is asked for and `canFatLto` fails is `lnir.check.o`, a second compile of the same text, looked at instead",
      "proved": "no"
     }
    ],
@@ -8775,7 +8775,7 @@
    "statement": "`emitC` is right, the bodies of native functions are cut out of its text exactly, and both sides agree on signature, ownership and constants.",
    "where": "All routes but `lnir`.",
    "if_false": "Wrong result, without a message, crash, or an error of clang.",
-   "today": "`nm`: `stock.o` defines no native symbol, and the native object has each one (with ThinLTO a second compile of the same text is looked at, not the linked object). One program has more checks in CI.",
+   "today": "`nm`: `stock.o` defines no native symbol, and the native object has each one (with ThinLTO that is seen in the machine code beside the bitcode, not in the code that the link makes from the bitcode). One program has more checks in CI.",
    "close": "Compare prototypes, see `entry-values`.",
    "effort": "S",
    "edges": [

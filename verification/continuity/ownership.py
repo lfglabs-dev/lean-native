@@ -94,7 +94,7 @@ REASONS = {
     "not-a-plain-forwarder": "The shim has code of its own, or is defined another way, so the declaration does not describe it.",
     "declarations-disagree": "Two declarations for the same C function have different marks.",
     "borrowed-result": "The result is borrowed: `lean.h` says so, or the name ends in `_borrowed`. For `lean_array_fget_borrowed` and "
-                       "`lean_array_get_borrowed` the type in `lean.h` says owned; the code takes no reference. A row cannot say this (`giveBorrowed_not_rowLaw`).",
+                       "`lean_array_get_borrowed` the type in `lean.h` says owned; the code takes no reference. Each row says that the result is owned, so the row with the real mark would be false (`giveBorrowed_not_rowLaw`).",
     "header-disagrees": "The mark in Lean and the type in `lean.h` say different things.",
 }
 

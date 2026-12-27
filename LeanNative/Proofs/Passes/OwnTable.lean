@@ -74,7 +74,8 @@ theorem rowLaw_const (r : OwnRow) : RowLaw extConst r := fun args h Q R hx hC =>
     field. -/
 def extGiveBorrowed : ExtOracle := fun _ args h Q => ∃ v, args = [v] ∧ Q v h
 
-/-- **Such a function has no row.** A row can say that a parameter is borrowed, but not that the result is. -/
+/-- **The row that marks this parameter as borrowed is false for such a function**, because each row says that the
+    result is owned. The row that marks it as owned would be true, but then the caller gives up its reference. -/
 theorem giveBorrowed_not_rowLaw (fn : String) :
     ¬ RowLaw extGiveBorrowed (fn, [{ id := 0, ty := .obj, borrow := true }], false) := fun H => by
   let h : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [] })], nextAddr := 1 }

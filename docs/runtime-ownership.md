@@ -162,6 +162,6 @@ Nothing is claimed for these.
 
 `string_utf8_set`
 
-**3: The result is borrowed: `lean.h` says so, or the name ends in `_borrowed`. For `lean_array_fget_borrowed` and `lean_array_get_borrowed` the type in `lean.h` says owned; the code takes no reference. A row cannot say this (`giveBorrowed_not_rowLaw`).**
+**3: The result is borrowed: `lean.h` says so, or the name ends in `_borrowed`. For `lean_array_fget_borrowed` and `lean_array_get_borrowed` the type in `lean.h` says owned; the code takes no reference. Each row says that the result is owned, so the row with the real mark would be false (`giveBorrowed_not_rowLaw`).**
 
 `array_uget_borrowed`, `array_fget_borrowed`, `array_get_borrowed`
