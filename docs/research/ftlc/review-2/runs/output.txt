@@ -1,0 +1,118 @@
+R12 tail recursion
+  sum            insts=  18 blocks=  4 Call=0 CondBr=2
+  prod           insts=  13 blocks=  3 Call=1 CondBr=1
+  bor            insts=  14 blocks=  3 Call=1 CondBr=1
+  from5          insts=  20 blocks=  4 Call=0 CondBr=2
+  gcc -O2, conditional jumps/calls/divisions:
+   sum=2/0/0 prod=2/0/0 bor=1/1/0 from5=2/0/0
+  clang-18 -O2, conditional jumps/calls/divisions:
+   sum=1/0/0 prod=6/0/0 bor=6/0/0 from5=1/0/0
+R13 dead stores
+  one_block      insts=   8 blocks=  1 Store=1 Load=0
+  two_blocks     insts=  17 blocks=  3 Store=3 Load=0
+  loc64          insts=  26 blocks=  1 Store=8 Load=1
+R14 constant loops, closed forms, unused loops
+  c256           insts=   4 blocks=  1 CondBr=0 Mul=0
+  c257           insts=  49 blocks=  7 CondBr=3 Mul=5
+  linear         insts=  10 blocks=  1 CondBr=0 Mul=1
+  triangle       insts=  48 blocks=  8 CondBr=5 Mul=0
+  squares        insts=  57 blocks=  8 CondBr=5 Mul=9
+  geometric      insts=  41 blocks=  8 CondBr=5 Mul=9
+  xorsame        insts=  34 blocks=  8 CondBr=5 Mul=0
+  orsame         insts=  42 blocks=  8 CondBr=5 Mul=0
+  unused         insts=  11 blocks=  3 CondBr=1 Mul=0
+  gcc -O2, conditional jumps/calls/divisions:
+   linear=0/0/0 triangle=4/0/0 squares=2/0/0 geometric=2/0/0 xorsame=4/0/0 orsame=0/0/0 unused=0/0/0
+  clang-18 -O2, conditional jumps/calls/divisions:
+   linear=0/0/0 triangle=1/0/0 squares=1/0/0 geometric=5/0/0 xorsame=5/0/0 orsame=0/0/0 unused=0/0/0
+  step2          insts=  15 blocks=  4 CondBr=2
+  step1          insts=  10 blocks=  3 CondBr=1
+  collatz        insts=  20 blocks=  4 CondBr=2
+  gcc -O2, conditional jumps/calls/divisions:
+   step1=0/0/0 step2=5/0/0 collatz=3/0/0
+  clang-18 -O2, conditional jumps/calls/divisions:
+   step1=0/0/0 step2=0/0/0 collatz=0/0/0
+R15 values of R14 against gcc -O0
+  same (4 lines)
+R16 equality chains
+  two            insts=  39 blocks=  8 CondBr=5 Eq=3 Ult=0 Ule=0 And=0 Shr=0
+  three          insts=  43 blocks=  7 CondBr=4 Eq=1 Ult=1 Ule=0 And=1 Shr=1
+  span64         insts=  43 blocks=  7 CondBr=4 Eq=1 Ult=1 Ule=0 And=2 Shr=1
+  span65         insts=  42 blocks=  9 CondBr=6 Eq=4 Ult=0 Ule=0 And=0 Shr=0
+  run3           insts=  39 blocks=  7 CondBr=4 Eq=1 Ult=1 Ule=0 And=0 Shr=0
+R17 classifier to table
+  cls            insts=  46 blocks= 16 CondBr=8 Load=0
+  inloop         insts=  83 blocks=  9 CondBr=0 Load=16 Select=0
+  straight       insts=  13 blocks=  2 CondBr=0 Load=2 Select=0
+  returns        insts=  12 blocks=  2 CondBr=0 Load=2 Select=0
+  few            insts=  12 blocks=  1 CondBr=0 Load=1 Select=2
+  gcc -O2, conditional jumps/calls/divisions:
+   inloop=6/0/0 straight=3/0/0 returns=3/0/0 few=1/0/0
+  clang-18 -O2, conditional jumps/calls/divisions:
+   inloop=10/0/0 straight=8/0/0 returns=8/0/0 few=0/0/0
+  exit FTLC 9, gcc -O0 9
+R18 arithmetic, byte loads, struct results, never-returning calls, searched tables
+  div7           insts=   7 blocks=  1 Load=0 Store=0 Mul=1 Div=0 Bswap=0 Unreachable=0 CondBr=0
+  div12s         insts=   9 blocks=  1 Load=0 Store=0 Mul=1 Div=0 Bswap=0 Unreachable=0 CondBr=0
+  le4            insts=   6 blocks=  1 Load=1 Store=0 Mul=0 Div=0 Bswap=0 Unreachable=0 CondBr=0
+  be4            insts=   7 blocks=  1 Load=1 Store=0 Mul=0 Div=0 Bswap=1 Unreachable=0 CondBr=0
+  bswap          insts=   6 blocks=  1 Load=0 Store=0 Mul=0 Div=0 Bswap=1 Unreachable=0 CondBr=0
+  use2           insts=   8 blocks=  1 Load=0 Store=0 Mul=0 Div=0 Bswap=0 Unreachable=0 CondBr=0
+  use3           insts=  14 blocks=  1 Load=3 Store=0 Mul=0 Div=0 Bswap=0 Unreachable=0 CondBr=0
+  afterdie       insts=  11 blocks=  3 Load=0 Store=0 Mul=0 Div=0 Bswap=0 Unreachable=1 CondBr=1
+  find7          insts=  29 blocks=  9 Load=0 Store=0 Mul=0 Div=0 Bswap=0 Unreachable=0 CondBr=7
+  find8          insts=  22 blocks=  3 Load=2 Store=0 Mul=0 Div=0 Bswap=0 Unreachable=0 CondBr=1
+  mk3            insts=  14 blocks=  1 Load=0 Store=3 Mul=1 Div=0 Bswap=0 Unreachable=0 CondBr=0
+  mk2            insts=   8 blocks=  1 Load=0 Store=0 Mul=1 Div=0 Bswap=0 Unreachable=0 CondBr=0
+R19 redundant tests (calls of trap left)
+  same           insts=  14 blocks=  3 Call=0 CondBr=1
+  mask           insts=  26 blocks=  6 Call=2 CondBr=3
+  fresh          insts=  15 blocks=  3 Call=0 CondBr=1
+  conj           insts=  27 blocks=  7 Call=2 CondBr=4
+  gcc -O2, conditional jumps/calls/divisions:
+   same=1/0/0 fresh=1/0/0 mask=3/1/0 conj=3/1/0
+  clang-18 -O2, conditional jumps/calls/divisions:
+   same=1/0/0 fresh=1/0/0 mask=1/0/0 conj=2/0/0
+R20 inlining limit
+  steps 28: inlined 2 refused []
+  steps 29: inlined 2 refused []
+  steps 30: inlined 0 refused ['callee too large (61 > 60 IR instructions)', 'callee too large (61 > 60 IR instructions)']
+  steps 31: inlined 0 refused ['callee too large (63 > 60 IR instructions)', 'callee too large (63 > 60 IR instructions)']
+R21 hoisting, aliasing, constant argument, uninitialised read
+  hoistload      insts=  45 blocks=  8 Load=1 Div=0 MulHU=0 CondBr=5 Select=0
+  hoistdiv       insts= 101 blocks=  9 Load=4 Div=1 MulHU=4 CondBr=4 Select=9
+  cse            insts=  10 blocks=  1 Load=2 Div=0 MulHU=0 CondBr=0 Select=0
+  cse2           insts=   9 blocks=  1 Load=1 Div=0 MulHU=0 CondBr=0 Select=0
+  constarg       insts=   7 blocks=  1 Load=0 Div=0 MulHU=0 CondBr=0 Select=0
+  uninit         insts=   8 blocks=  1 Load=0 Div=0 MulHU=0 CondBr=0 Select=1
+  with -fno-strict-aliasing
+  cse            insts=  10 blocks=  1 Load=2
+  cse2           insts=  10 blocks=  1 Load=2
+  gcc -O2, conditional jumps/calls/divisions:
+   hoistload=1/0/0 hoistdiv=3/0/1
+  clang-18 -O2, conditional jumps/calls/divisions:
+   hoistload=1/0/0 hoistdiv=14/0/9
+R22 profile
+  written: p.prof
+  use for prof1.c
+    ftlc: profile p.prof: used
+  use for prof2.c
+    ftlc: profile p.prof: ignored (not this program's)
+    ftlc: warning: -fprofile-use: p.prof: the profile does not match this program (its source or the compiler changed since it was recorded): ignored; record it again with -fprofile-generate
+R23 checked build and exit values
+  tail: checked compiler exit 0; program FTLC 9, gcc -O0 9, output same
+  store: checked compiler exit 0; program FTLC 0, gcc -O0 0, output same
+  loops: checked compiler exit 0; program FTLC 209, gcc -O0 209, output same
+  chain: checked compiler exit 0; program FTLC 0, gcc -O0 0, output same
+  misc: checked compiler exit 0; program FTLC 11, gcc -O0 11, output same
+  guard: checked compiler exit 0; program FTLC 2, gcc -O0 2, output same
+  more: checked compiler exit 0; program FTLC 22, gcc -O0 22, output same
+  table: checked compiler exit 0; program FTLC 9, gcc -O0 9, output same
+R24 --diff-opt (same program at -O0 and -O3)
+  diff-opt: -O0 and -O3 agree (0 bytes of output, exit 11)
+  misc: exit 0
+  diff-opt: -O0 and -O3 differ (usually undefined behavior in the program):
+    standard output differs at line 1 (2 vs 2 bytes):
+      -O0: 1
+      -O3: 2
+  differ: exit 1
