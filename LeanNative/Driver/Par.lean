@@ -242,8 +242,8 @@ def sequentialCandidates (env : Lean.Environment) (kept : List (String × Lean.E
 
 /-- Without LTO, also when `--lto=thin` is given: the checks read the machine code that is linked. `ltoMode` is for the
     sequential build after a refusal, which is the same as without `--dataflow-workers`. -/
-def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (ltoMode optFlag outBin : String)
-    (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (pick : Pick := pickRecognised)
+def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (ltoMode : IO String)
+    (optFlag outBin : String) (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (pick : Pick := pickRecognised)
     (facts : Option OptFacts.Sink := none) : IO (Except Refused Built) := do
   let (closed, recp, stockC, picked, startup, sequential) ← withElaboratedFile srcPath `Main do
     let cOut ← Lean.Compiler.LCNF.emitC `Main
@@ -262,7 +262,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
       (unmarked picked.toOption) facts
     let recp := { recp with staticRuntime }
     let sequential : Sequential := do
-      let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch ltoMode true
+      let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch (← ltoMode) true
         (← sequentialCandidates env all) (facts := facts)
       return (closed, { recp with staticRuntime }, cOut)
     return (closed, recp, cOut, picked, hasStartup env, sequential)

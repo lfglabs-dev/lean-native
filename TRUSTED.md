@@ -44,11 +44,10 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
   declares the prototypes of 11 `libleanshared` exports that `lean.h` does not declare
   (`lean_byte_array_copy_slice`, `lean_get_stdout`/`stderr`, `lean_io_getenv`, `lean_io_rename`,
   `lean_io_mono_ms_now`/`nanos_now`, `lean_st_ref_ptr_eq`, `lean_string_to_utf8`,
-  `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` resolves a
-  pre-compiled `lean_native_rt.bc` (for `--lto=thin`) or `lean_native_rt.o` (for `--lto=off`) when
-  installed in the runtime search path, falling back to compiling `runtime/lean_native_rt.c` to
-  bitcode. `BuildExe.compileWithRuntime` links the bitcode with the generated module into `lnir.o`
-  (clang's `-mlink-bitcode-file` for the module, `-mlink-builtin-bitcode` for the shims).
+  `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` compiles
+  `runtime/lean_native_rt.c` to bitcode. `BuildExe.compileWithRuntime` links the bitcode with the
+  generated module into `lnir.o` (clang's `-mlink-bitcode-file` for the module,
+  `-mlink-builtin-bitcode` for the shims).
 - **Trusted:**
   - Each `lean_native_rt_*` C function forwards its `<lean/lean.h>` primitive unchanged, so
     ownership is the primitive's own (the `b_lean_obj_arg` / `lean_obj_arg` / `lean_obj_res`
@@ -187,7 +186,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 883 lines\
-`LeanNative/Driver/BuildExe.lean`, 1272 lines
+`LeanNative/Driver/BuildExe.lean`, 1247 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -209,10 +208,11 @@ the runtime.
     constant it runs the LCNF body that Lean's compiler keeps. That stock's C reads the value of this body is
     a condition of the theorems and not proved. It rests on Lean's compiler, which is trusted above: `EmitC`
     computes a closed term that the compiler extracted from that body, by `_init_sym` at the first read.
-    `ConstFold.foldable` therefore admits only such closed terms, none with an `extern`, `init`, `export` or
-    `implemented_by` attribute, and in their bodies only others like them and the functions of `lean.h` that
-    `EmitC` calls for `Int*` and `ISize`: `ofNat`, `neg`, `add`, `sub` and `mul`. A constant that the source
-    declares or imports is read as described above.
+    Two tests together therefore choose what is computed. `ConstFold.foldable` admits such closed terms, none
+    with an `extern`, `init`, `export` or `implemented_by` attribute, and imported functions of `Int*` and
+    `ISize` for which `EmitC` calls the function of `lean.h` with the same name. Of these functions
+    `ConstFold.scalarFap` computes `ofNat`, `neg`, `add`, `sub` and `mul`, and no other. A constant that the
+    source declares or imports is read as described above.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
   - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's
