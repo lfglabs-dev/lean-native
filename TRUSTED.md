@@ -246,7 +246,14 @@ the runtime.
 
 ### Replacement gate
 
-`LeanNative/Driver/ReplaceGate.lean`, 1020 lines
+`LeanNative/Driver/DependencyClosure.lean`, 42 lines
+
+- **Does:** Walks the constants mentioned in types, bodies, proofs and inductive declarations.
+- **Trusted:** The replacement gate uses `closure`, which never stops at an import. Missing a dependency
+  could hide an override. The early-stop variant is used with import leaves only in the fold experiment.
+- **Not tested:** Completeness of this traversal for future Lean declaration forms.
+
+`LeanNative/Driver/ReplaceGate.lean`, 990 lines
 
 - **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
   `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
