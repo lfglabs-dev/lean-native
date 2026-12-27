@@ -1,4 +1,6 @@
-import LeanNative.Rewrite.OrderedOffers
+module
+public import LeanNative.Rewrite.OrderedOffers
+public section
 open Lean Meta LeanNative.Rewrite.OrderedOffers
 
 namespace FusionTrial

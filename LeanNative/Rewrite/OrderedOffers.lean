@@ -1,5 +1,7 @@
-import Lean
-import LeanNative.Rewrite.Stages
+module
+public import Lean
+public import LeanNative.Rewrite.Stages
+public section
 
 /-! Source-only proposals, not installation permissions. Each proposal includes an equation
 about the input expression, in the caller's local context. No global rewrite attributes. -/
