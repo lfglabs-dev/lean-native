@@ -9,7 +9,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | 1. Extracted examples | 14 |
 | 2. Distinct rules | 67 |
 | 3. Generalized theorem families | 14 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 2620 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 2622 |
 | 5. Integrated certified transformations | 14 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
@@ -45,7 +45,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 ## 4. Sites with and without a Rewrite
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `30c747418e5f`, ordinary suite `30c747418e5f`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `684b440687ad`, ordinary suite `684b440687ad`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
 
 **These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.
 
