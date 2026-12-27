@@ -12,7 +12,7 @@ admission of `InlineCases`. Two things replace them:
 
 What remains are laws of the runtime functions (`hX`, `hXD`, `hN`, `hSet`, `spec`, `range`, `objects`),
 the check `hCalls` that the module calls only functions with these laws, and `startAdm`.
-`startAdm_args` decides `startAdm` for a call without heap arguments, from the empty heap.
+`argsOK` is a sufficient check for `startAdm`, for a call without heap arguments from the empty heap.
 `inlModule_run` applies the theorem to a run that `InlineCases` alone breaks; `typeModule_not_up` shows
 that the pipeline theorem is false without the check on `copy`.
 -/
@@ -122,7 +122,7 @@ theorem mem_objParams : ∀ {ps : List Param} {G : List VarId} {x : VarId}, x �
         · exact .inl hG
     · exact .inr ⟨p, List.mem_cons_of_mem _ hp, h⟩
 
-/-- **The admission is decided for a call without heap arguments**: `argsOK` and the empty heap suffice. -/
+/-- **A sufficient check of the admission**, for a call without heap arguments from the empty heap. -/
 theorem startAdm_args {ps : List Param} {vs : List Val} (hA : argsOK ps vs = true) (fn : String) :
     startAdm fn ps [] (argsEnv ps vs) {} := by
   simp only [argsOK, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.all_eq_true] at hA

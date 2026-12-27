@@ -10,8 +10,8 @@ copies. To relate the two stages directly, the code between them is evaluated wi
 * `Step ev prog R` is one `OmniEval` rule per constructor, with primitives evaluated by `ev` and
   premises in `R`. `Closed ev prog R`: `R` is closed under these rules; `Closed.ret`, … are the rules.
 * `Eval ev prog` is the least closed relation, and `eval_iff`: `Eval evalPrimOp` is `OmniEval`.
-* `evalLax`: primitives, except that `copy` returns any value. `Eval evalLax` is only used between
-  two stages and occurs in no final statement.
+* `evalLax`: primitives, except that `copy` returns its argument unchecked. `Eval evalLax` is
+  only used between two stages and occurs in no final statement.
 -/
 
 namespace LeanNative.Proofs.Passes.Lax
