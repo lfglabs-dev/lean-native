@@ -95,8 +95,13 @@ theorem wide_op (h : k ≤ m) (h0 : 0 < k) (op : Op) (ha : Wide v a A) (hb : Wid
   | shr => exact fits_shr h ha (dist_den h h0 hb)
 
 theorem wide_x (x : α) : Wide ((bits x).setWidth m) x .x := rfl
+theorem wide_is {a : β} {v : BitVec j} {A : Term j .word} (h : Is v a A) : Wide v a A :=
+  (h.symm : A.den v = _).trans (BitVec.setWidth_eq _).symm
 theorem is_wide {a : β} {v : BitVec j} {A : Term j .word} (h : Wide v a A) : Is v a A :=
   ((h : A.den v = _).trans (BitVec.setWidth_eq _)).symm
+/-- What was read on words of the size of `a`. -/
+theorem wide_widen {n : Nat} {w : BitVec n} {A : Term k .word} (h : n ≤ k) (h' : k ≤ m) (h0 : 0 < k) (ha : Is (w.setWidth k) a A) :
+    Wide (w.setWidth m) a (A.widen m true) := (bits_widen h h' h0 ha).symm
 theorem wide_lit (n : Nat) (h : k ≤ m) (hn : n % 2 ^ k = n) (ha : bits a = BitVec.ofNat k n) : Wide v a (.lit n) := by
   have := fits_lit h n (e := true)
   unfold Wide

@@ -156,7 +156,7 @@ theorem fits_lit (h : n ≤ m) (v : Nat) {e : Bool} : Stands e (BitVec.ofNat m (
   | false => exact this.low h
 
 /-- What `widen` keeps. -/
-def Kept (e : Bool) : {k : Kind} → k.T m → k.T n → Prop
+def Keeps (e : Bool) : {k : Kind} → k.T m → k.T n → Prop
   | .word, a, b => Stands e a b
   | .cond, a, b => a = b
 
@@ -176,7 +176,7 @@ theorem far_den (h : n ≤ m) (h0 : 0 < n) {b : Term n .word} {b' : Term m .word
 
 /-- **A term on wider words has the same value**, or only the same low bits. -/
 theorem widen_kept (h : n ≤ m) (h0 : 0 < n) (x : BitVec n) {k : Kind} (t : Term n k) :
-    ∀ e, Kept e ((t.widen m e).den (x.setWidth m)) (t.den x) := by
+    ∀ e, Keeps e ((t.widen m e).den (x.setWidth m)) (t.den x) := by
   induction t with
   | x =>
     have : Stands true (x.setWidth m) x := rfl
@@ -345,6 +345,9 @@ theorem again (h : n ≤ k) : (w.setWidth k).setWidth m = w.setWidth m := by
   by_cases hi : i < k
   · simp [hi]
   · rw [BitVec.getLsbD_of_ge w i (by omega)]; simp
+theorem holds_widen {b : Bool} (h : n ≤ k) (h' : k ≤ m) (h0 : 0 < k) (hb : Holds (w.setWidth k) b C) :
+    Holds (w.setWidth m) b (C.widen m true) := by
+  unfold Holds at *; rw [← again h, widen_cond h' h0]; exact hb
 
 theorem says_widen {p : Prop} (h : n ≤ k) (h' : k ≤ m) (h0 : 0 < k) (hp : Says (w.setWidth k) p C) :
     Says (w.setWidth m) p (C.widen m true) := by
