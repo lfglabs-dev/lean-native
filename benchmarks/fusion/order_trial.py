@@ -3,6 +3,7 @@ with and without registering the proved equality before compiling the caller.
 Run from repo root: taskset -c 4 python3 -B benchmarks/fusion/order_trial.py
 """
 import json
+import os
 from pathlib import Path
 import random
 from statistics import median
@@ -18,6 +19,9 @@ def timed(cmd, cwd):
 
 
 def trial(work):
+    # The build runs in temporary directories, outside the repository toolchain pin.
+    os.environ['ELAN_TOOLCHAIN'] = Path('lean-toolchain').read_text().strip()
+    version = subprocess.check_output(['lean', '--version'], cwd=work, text=True).strip()
     root = Path('benchmarks/ordinary')
     spec = next(p for p in json.loads((root / 'suite.json').read_text())['programs']
                 if p['name'] == 'order_report')
@@ -51,7 +55,7 @@ def trial(work):
             raise ValueError(f'output mismatch: {n} {r}')
         rows.append({k: v[0] for k, v in runs.items()})
     rows = rows[-11:]  # exclude edge checks and one warmup block
-    return {'builds': builds, 'spec': spec, 'ns': rows, 'median_relative_time': {
+    return {'lean': version, 'builds': builds, 'spec': spec, 'ns': rows, 'median_relative_time': {
         k: median(row[k] / row['A'] for row in rows) for k in binaries}}
 
 
