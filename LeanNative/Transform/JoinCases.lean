@@ -14,6 +14,10 @@ jump to `j` passes a cell made on its own path, the constructor is known at the 
 
 No alternative is copied, since each belongs to one join. Now the body of the join starts with the reads of
 the cell, so `JoinSink` moves them to the jumps and `UnboxScalarTuple` removes the cell.
+
+A join that only jumps on hides the constructor from the test. Its jumps go to the end directly (`forward`):
+
+    jp i p := jmp j p;  ... jmp i y     ==>     ... jmp j y
 -/
 
 namespace LeanNative.Transform.JoinCases
@@ -123,6 +127,65 @@ def split? (j : JoinPointId) (ps : List Param) (b k : Code) (nv nj : Nat) : Opti
   let wrap ← joins ps as nv to true
   return wrap (redirect j i to [] k)
 
+mutual
+/-- `code` binds the join `i`. -/
+def binds (i : JoinPointId) : Code → Bool
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k
+  | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => binds i k
+  | .cases _ as df => bindsAlts i as || bindsOpt i df
+  | .jp j _ b k => j == i || binds i b || binds i k
+  | .guard _ f r => binds i f || binds i r
+  | .jmp .. | .ret _ | .unreachable => false
+def bindsAlts (i : JoinPointId) : List (Alt Code) → Bool
+  | [] => false
+  | .litAlt _ b :: as | .ctorAlt _ _ _ b :: as => binds i b || bindsAlts i as
+def bindsOpt (i : JoinPointId) : Option Code → Bool
+  | none => false
+  | some b => binds i b
+end
+
+/-- The arguments for `i` of a jump `jmp j xs`, where `jp j ps := jmp i ys` and `is` are the places of `ys` in `ps`. -/
+def pick (is : List Nat) (xs : List VarId) : Option (List VarId) := is.mapM (xs[·]?)
+
+mutual
+/-- Send the jumps to `j` on to `i`. -/
+def forward (j i : JoinPointId) (is : List Nat) : Code → Code
+  | .letLit d t l k => .letLit d t l (forward j i is k)
+  | .letOp d t op args k => .letOp d t op args (forward j i is k)
+  | .alloc d t os ss k => .alloc d t os ss (forward j i is k)
+  | .reuse d s t os ss k => .reuse d s t os ss (forward j i is k)
+  | .rcInc x n k => .rcInc x n (forward j i is k)
+  | .rcDec x n k => .rcDec x n (forward j i is k)
+  | .call d t f args k => .call d t f args (forward j i is k)
+  | .cases x as df => .cases x (forwardAlts j i is as) (forwardOpt j i is df)
+  | .jp j' ps b k => .jp j' ps (forward j i is b) (forward j i is k)
+  | .jmp j' args =>
+    if j' != j then .jmp j' args else
+      match pick is args with
+      | some args' => .jmp i args'
+      | none => .jmp j' args
+  | .guard c f r => .guard c (forward j i is f) (forward j i is r)
+  | .ret x => .ret x
+  | .unreachable => .unreachable
+def forwardAlts (j i : JoinPointId) (is : List Nat) : List (Alt Code) → List (Alt Code)
+  | [] => []
+  | .litAlt l b :: as => .litAlt l (forward j i is b) :: forwardAlts j i is as
+  | .ctorAlt t os ss b :: as => .ctorAlt t os ss (forward j i is b) :: forwardAlts j i is as
+def forwardOpt (j i : JoinPointId) (is : List Nat) : Option Code → Option Code
+  | none => none
+  | some b => some (forward j i is b)
+end
+
+/-- `forward`, if the body of `j` is a jump that passes parameters of `j`. The join goes away: its own jump
+    passes no known constructor and would keep `i` whole. `jumpTags` gives `some []` only without a jump to `j`. -/
+def forward? (j : JoinPointId) (ps : List Param) (b k : Code) : Option Code := do
+  let .jmp i ys := b | none
+  guard (i != j && !binds i k && !binds j k && ps.length == (ps.map (·.id)).eraseDups.length)
+  let is ← ys.mapM fun y => ps.findIdx? (·.id == y)
+  let k' := forward j i is k
+  guard (jumpTags j 0 [] [] k' == some [])
+  return k'
+
 /- `nv` and `nj` are the next unused names. -/
 mutual
 def code (nv nj : Nat) : Code → Code × Nat × Nat
@@ -142,7 +205,7 @@ def code (nv nj : Nat) : Code → Code × Nat × Nat
     let q := code r.2.1 r.2.2 k
     match split? j ps r.1 q.1 q.2.1 q.2.2 with
     | some c => (c, max q.2.1 (c.maxVar + 1), max q.2.2 (c.maxJp + 1))
-    | none => (.jp j ps r.1 q.1, q.2)
+    | none => ((forward? j ps r.1 q.1).getD (.jp j ps r.1 q.1), q.2)
   | .jmp j args => (.jmp j args, nv, nj)
   | .guard c f r =>
     let a := code nv nj f
