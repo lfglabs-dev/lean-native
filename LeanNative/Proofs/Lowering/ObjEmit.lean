@@ -282,8 +282,8 @@ theorem shim_w {s : ScalarTy} {sym : String} {w : IntWidth} (h : ctorSetScalarSh
 Under `ShimAllocS`, `ShimCSet` and `ShimSSet`, `ins` executes to a state that binds `d` to `lv`. The new
 memory relates `heapAlloc h tag objVals scs'` under an extension `φ'` of `φ`, with `HeapMemS` and
 `PtrsBelow` re-established and `ValRel φ' v lv`. -/
-theorem ctorInit_instrs_sim {oracle : Oracle} (hA : ShimAllocS oracle) (hC : ShimCSet oracle) (hS : ShimSSet oracle)
-    (mod_ : LLVMModule) (k : Nat)
+theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hC : ShimCSet oracle)
+    (hS : ShimSSet oracle) (mod_ : LLVMModule) (k : Nat)
     (hnfA : mod_.fns.find? (fun f => f.name == "lean_native_rt_alloc_ctor") = none)
     (hnfC : mod_.fns.find? (fun f => f.name == "lean_native_rt_ctor_set") = none)
     (hnfS : ∀ s sym w, ctorSetScalarShim? s = some (sym, w) → mod_.fns.find? (fun f => f.name == sym) = none)
@@ -299,22 +299,26 @@ theorem ctorInit_instrs_sim {oracle : Oracle} (hA : ShimAllocS oracle) (hC : Shi
       ∀ (s' : ExecState) (y : LLVMVal), s'.regs = (d, y) :: es.regs → s'.globals = es.globals →
         evalTypedOperand s' (.int (intWidthOfScalar s)) op =
           .bits (intWidthOfScalar s) (BitVec.ofNat (intWidthOfScalar s).bits bv.toNat))
-    (HS : HeapMemS φ h es.mem) (hP : PtrsBelow h)
-    (hroom : es.mem.nextAlloc + 16 + 8 * objs.length + scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) < 2 ^ 63)
-    (hsz : objs.length * 8 + scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) < 2 ^ 31)
+    {n : Nat} (HS : HeapMemS φ h es.mem) (hP : PtrsBelow h) (htag : tag < 244)
+    (hroom : R es.mem (blocksOf φ h)
+      (16 + 8 * objs.length + scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) + n))
+    (hsz : scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) < 1024)
     (hal : heapAlloc h tag objVals (List.zipWith (fun x bv => (x.2, bv)) scs bvs) = some (v, h')) :
     ∃ es' lv φ', execInstrsBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) es ins = .inr es' ∧
       es'.regs = (d, lv) :: es.regs ∧ es'.globals = es.globals ∧
       HeapMemS φ' h' es'.mem ∧ PtrsBelow h' ∧ ValRel φ' v lv ∧ (∀ b, b < h.nextAddr → φ' b = φ b) := by
-  obtain ⟨htag8, hlen, objOps, scR, ⟨hl1, ho1⟩, ⟨hl2, ho2⟩, rfl⟩ := emitCtorInitSeq_shape he
+  obtain ⟨-, hlen, objOps, scR, ⟨hl1, ho1⟩, ⟨hl2, ho2⟩, rfl⟩ := emitCtorInitSeq_shape he
   have htot := foldl_bytes scs bvs 0 hlb
   rw [Nat.zero_add] at htot
   have hkt : (BitVec.ofNat 32 objs.length).toNat = objs.length := by
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have hst : (BitVec.ofNat 32 (scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs))).toNat =
+      scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
   obtain ⟨σ1, a, ho, -⟩ := hA φ h es.mem (BitVec.ofNat 32 tag) (BitVec.ofNat 32 objs.length)
-    (BitVec.ofNat 32 (scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs))) HS (by
-      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega) (by
-      rw [hkt, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega)
+    (BitVec.ofNat 32 (scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs))) n HS
+    (by rw [hkt, hst]; exact hroom) (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; exact htag)
+    (by omega) (by omega)
   let es1 : ExecState := bindReg { es with mem := σ1 } d (.ptr (BitVec.ofNat 64 a))
   have hstep : stepInstrBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) es
       (allocInstr d tag objs.length (scs.foldl (fun acc x => acc + x.2.byteSize) 0)) = .inr es1 := by
@@ -356,8 +360,8 @@ theorem ctorInit_instrs_sim {oracle : Oracle} (hA : ShimAllocS oracle) (hC : Shi
     obtain ⟨op', sym', w', hy, -, -⟩ := ho2 i x' s0 h2
     rw [h1] at hy; cases hy; rfl)] at hr3
   obtain ⟨φ', HS', hP', hrel, hag⟩ := allocInit_sim (qs := qs) hA hC hS (BitVec.ofNat 32 tag) HS hP
-    (by omega) (by omega) (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)])
-    (by omega) (by omega)
+    (by omega) htag (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)])
+    (by rw [hlo]; exact hroom) hsz
     ⟨by omega, fun j w hw => by
       have hj : j < objs.length := by have := (List.getElem?_eq_some_iff.1 hw).1; omega
       obtain ⟨x, hx⟩ : ∃ x, objs[j]? = some x := ⟨objs[j], List.getElem?_eq_getElem hj⟩

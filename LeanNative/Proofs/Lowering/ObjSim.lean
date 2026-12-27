@@ -12,8 +12,8 @@ the result (`alloc`), then `ret`.
 
 Allocation room: the fragment checks syntactically that a path has at most one `alloc`, followed
 only by a pure tail (`pCodeO`: read-only object `letOp`s, then `ret`). The room premise is
-`σ.mem.nextAlloc + allocBudget c < 2^63`. It survives `rcDec` (`dec_nextAlloc`, from
-`ShimDecNA`), calls (`call_mem`, from `MemFrame`) and letOps (memory unchanged). The pure tail
+`R σ.mem (blocksOf φ h) (allocBudget c)`: the allocator state covers the allocation. It survives `rcDec`
+(`rcDec_env_inv`, from `ShimDecAlloc`), calls (`call_mem`, from `MemFrame`) and letOps (memory unchanged). The pure tail
 after the allocation needs neither room nor `HInv` (`pure_sim`).
 -/
 
@@ -33,25 +33,6 @@ theorem call_mem {R : RunCall} {ok : String → Bool} {σ σ' : ExecState} {r : 
     simp at hx
     subst hx; exact hMF _ _ _ _ _ _ hok hR
 
-theorem dec_nextAlloc {oracle : Oracle} (hD : ShimDecNA oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_)
-    (k : Nat) (op : Operand) (cc : CallingConv) :
-    ∀ n (σ σ' : ExecState), execInstrsBy (RC oracle mod_ k) σ (List.replicate n (decCall op cc)) = .inr σ' →
-      σ'.mem.nextAlloc ≤ σ.mem.nextAlloc := by
-  intro n
-  induction n with
-  | zero => intro σ σ' hx; simp [execInstrsBy] at hx; subst hx; exact Nat.le_refl _
-  | succ n ih =>
-    intro σ σ' hx
-    rw [List.replicate_succ, execInstrsBy] at hx
-    have hnf := hM "lean_native_rt_dec" (by simp)
-    simp only [decCall, stepInstrBy, List.map] at hx
-    simp [runCallWith, intrinsicResult, hnf] at hx
-    cases ho : oracle "lean_native_rt_dec" [evalTypedOperand σ (LLVMType.ptr 0) op] σ.mem with
-    | none => simp [ho] at hx
-    | some er =>
-      simp only [ho] at hx
-      exact Nat.le_trans (ih _ _ hx) (hD _ _ _ ho)
-
 /-- The read-only object `letOp`s the straight-line object fragment admits. -/
 def sOpOK : PrimOp → List VarId → Bool
   | .projObj _, [_] => true
@@ -60,12 +41,12 @@ def sOpOK : PrimOp → List VarId → Bool
   | .unbox s, [_] => decide (s = .i32) || decide (s = .i8)
   | _, _ => false
 
-/-- The oracle clauses the object fragment uses. -/
-def ObjShims (oracle : Oracle) : Prop :=
+/-- The oracle clauses the object fragment uses. `R` is the runtime's allocator state. -/
+def ObjShims (oracle : Oracle) (R : AllocState) : Prop :=
   ShimOwn oracle ∧ ShimMono oracle ∧ ShimProj oracle ∧ ShimSGet oracle ∧ ShimBox32 oracle ∧
-    ShimAllocS oracle ∧ ShimCSet oracle ∧ ShimSSet oracle ∧ ShimDecNA oracle
+    ShimAllocS oracle R ∧ ShimCSet oracle ∧ ShimSSet oracle ∧ ShimDecAlloc oracle R
 
-theorem opO_step {oracle : Oracle} (hS : ObjShims oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat)
+theorem opO_step {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat)
     {st st1 : LowerState} {d : VarId} {ty : LNIRType} {op : PrimOp} {args : List VarId} {ins : List LLVMInstr}
     (hok : sOpOK op args = true) (hl : lowerPrimOp st d ty op args = some (ins, st1)) :
     OpStepO oracle mod_ k st st1 d op args ins := by
@@ -102,7 +83,7 @@ theorem opO_ptrs {op : PrimOp} {args : List VarId} {vals : List Val} {h : Heap} 
 /-- Object and scalar `letOp`s of the straight-line object fragment. -/
 def oOK (op : PrimOp) (args : List VarId) : Bool := sOpOK op args || opL op args
 
-theorem oO_step {oracle : Oracle} (hS : ObjShims oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat)
+theorem oO_step {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat)
     {st st1 : LowerState} {d : VarId} {ty : LNIRType} {op : PrimOp} {args : List VarId} {ins : List LLVMInstr}
     (hok : oOK op args = true) (hl : lowerPrimOp st d ty op args = some (ins, st1)) :
     OpStepO oracle mod_ k st st1 d op args ins := by
@@ -179,7 +160,7 @@ theorem ret_simO {rt : LLVMType} {R : RunCall} {prog : ProgEnv} {J : JPEnv} {fue
 
 /-- **Pure object tails** lower to one `ret` block that computes a related value. Memory and heap
     are unchanged. -/
-theorem pure_sim (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ : LLVMModule}
+theorem pure_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule}
     (hM : NoShimFns mod_) (k : Nat) (prog : ProgEnv) (J : JPEnv) :
     ∀ fuel lbl acc st c st' env h Q σ φ, pCodeO c = true →
       lowerCodeCFG rt fuel lbl [] acc st c = some st' → EnvLLO φ st env σ → HeapMemS φ h σ.mem →
@@ -249,27 +230,29 @@ def allocBudget : Code → Nat
 
 /-- **The straight-line object fragment.** Read-only object `letOp`s, `rcDec`, calls to admitted
     non-shim callees with a non-unit result, and at most one `alloc`, which must be followed by a
-    pure tail (`pCodeO`). The restriction to a single allocation is checked here, syntactically. -/
+    pure tail (`pCodeO`). The restriction to a single allocation is checked here, syntactically. So are the
+    limits `<lean/lean.h>` puts on a constructor's tag (at most 243) and scalar bytes (at most 1023); the
+    emitter checks the field count. -/
 def sCodeO (ok : String → Bool) : Code → Bool
   | .ret _ => true
   | .letLit _ _ (.word _ _) k => sCodeO ok k
   | .letOp _ _ op args k => oOK op args && sCodeO ok k
   | .rcDec _ _ k => sCodeO ok k
   | .call _ ty f _ k => ok f && ty != .unit && !f.startsWith "lean_native_rt_" && sCodeO ok k
-  | .alloc _ _ objs scs k => decide (objs.length * 8 + 8 * scs.length < 2 ^ 31) && pCodeO k
+  | .alloc _ tag objs scs k => decide (tag < 244 ∧ objs.length < 256 ∧ 8 * scs.length < 1024) && pCodeO k
   | _ => false
 
 /-- **Straight-line object simulation.** Code in `sCodeO` lowers to one `ret` block. Run under the
     runtime-shim oracle, its body computes a value related (`VRel`) to every `LNIR0` result, with
     the final heap related to the final memory (`HeapMemS`). -/
-theorem obj_sim (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ : LLVMModule}
+theorem obj_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule}
     (hM : NoShimFns mod_) (k : Nat) (prog : ProgEnv) (J : JPEnv) (ok : String → Bool)
     (L E : List (String × List LNIRType × LNIRType))
     (HC : CallSimO (RC oracle mod_ k) prog ok L ∧ CallSimO (RC oracle mod_ k) prog ok E)
     (hMF : MemFrame (RC oracle mod_ k) ok) :
     ∀ fuel lbl acc st c st' env h Q σ φ, sCodeO ok c = true →
       lowerCodeCFG rt fuel lbl [] acc st c = some st' → EnvLLO φ st env σ → EnvPtrs env h.nextAddr →
-      HeapMemS φ h σ.mem → HInv h → σ.mem.nextAlloc + allocBudget c < 2 ^ 63 →
+      HeapMemS φ h σ.mem → HInv h → R σ.mem (blocksOf φ h) (allocBudget c) →
       st.localSigs = L → st.externSigs = E → OmniEval prog env J h c Q →
       ∃ more op ty v σ' h' φ', st'.blocks = st.blocks ++
           [{ label := lbl, phis := [], body := acc ++ more, term := .ret (some (rt, op)) }] ∧
@@ -340,12 +323,11 @@ theorem obj_sim (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ :
               | some q =>
                 obtain ⟨i, st1⟩ := q
                 simp [lowerCodeCFG, hx, he] at hl
-                obtain ⟨σ1, hx1, H1, hI1, hE1, hP1, -, -⟩ :=
-                  rcDec_env_inv hS.1 hS.2.1 hM k hE hP hx he H hI hsv hd
+                obtain ⟨σ1, hx1, H1, hI1, hE1, hP1, -, -, hR1⟩ :=
+                  rcDec_env_inv hS.1 hS.2.1 hS.2.2.2.2.2.2.2.2 hM k hE hP hx he H hI hsv hd
                 obtain ⟨rfl, rfl⟩ := emitRtCall_dec he
-                have hna := dec_nextAlloc hS.2.2.2.2.2.2.2.2 hM k sop .ccc _ σ σ1 hx1
                 obtain ⟨more, op', ty', v', σ', h', φ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
-                  ih lbl _ _ c st' env _ Q σ1 φ hc hl hE1 hP1 H1 hI1 (by simp only [allocBudget] at hR; omega)
+                  ih lbl _ _ c st' env _ Q σ1 φ hc hl hE1 hP1 H1 hI1 (hR1 _ hR)
                     (by unfold LowerState.needExtern; split <;> exact hL)
                     (by unfold LowerState.needExtern; split <;> exact hX) hk
                 refine ⟨List.replicate (m + 1) (decCall sop .ccc) ++ more, op', ty', v', σ', h', φ', ?_, ?_, hQ, hv, H', ht,
@@ -378,11 +360,11 @@ theorem obj_sim (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ :
           · rw [hL] at hs; exact ⟨L, HC.1, hs⟩
           · rw [hX] at hs; exact ⟨E, HC.2, hs⟩
         obtain ⟨L', HCx, hs⟩ := hC'
-        obtain ⟨σ1, v, h', φ', hx1, hQm, H1, hI1, hE1, hP1, -⟩ :=
+        obtain ⟨σ1, v, h', φ', hx1, hQm, H1, hI1, hE1, hP1, -, hB⟩ :=
           call_env_step (dst := dst) (ty := ty) HCx hE hP H hI hok hs hap hpt hrt h1 h6 h7 hargs hsem
         have hm := call_mem hMF hok hx1
         obtain ⟨more, op', ty', v', σ', h'', φ'', hb', hx', hQ, hv, H', ht, hj'⟩ :=
-          ih lbl _ _ c st' _ h' Q σ1 φ' hk hl' hE1 hP1 H1 hI1 (by rw [hm]; exact hR)
+          ih lbl _ _ c st' _ h' Q σ1 φ' hk hl' hE1 hP1 H1 hI1 (by rw [hm, hB]; exact hR)
             (h4.trans hL) (h5.trans hX) (hk' v h' hQm)
         refine ⟨[.call (some (varReg dst st.nextTmp)) (llvmTypeOfLNIR ty) f argPairs] ++ more, op', ty', v', σ', h'', φ'', ?_, ?_, hQ, hv, H', ht, ?_⟩
         · rw [hb']; simp [LowerState.bindVar, h2]
@@ -399,14 +381,15 @@ theorem obj_sim (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ :
         obtain ⟨ins, st1⟩ := q
         simp [lowerCodeCFG, LowerState.freshVarReg, he] at hl
         cases hO with
-        | alloc hov hsv hal hk =>
+        | @alloc _ _ _ _ _ _ _ _ _ scPairs _ _ _ hov hsv hal hk =>
           have hsv' : scs.mapM (scPair env) = some _ := hsv
           have hlen := (mapM_opt_spec _ _ _ hsv').1
-          have hsb := scBytes_le ‹List (ScalarTy × BitVec 64)›
-          simp only [allocBudget] at hR
+          have hsb := scBytes_le scPairs
+          rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs +
+            (8 * scs.length - scBytes scPairs) by simp only [allocBudget]; omega] at hR
           obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
             alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2.1 hM k hE hP he H hI.1 hov hsv'
-              (by omega) (by omega) hal
+              hc.1.1 hR (by omega) hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
             pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2 hl hE1 H1 hk
           have hsv := emitCtorInitSeq_st he

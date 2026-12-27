@@ -171,6 +171,12 @@ def ShimMono (oracle : Oracle) : Prop :=
   (∀ σ lv r, oracle "lean_native_rt_inc" [lv] σ = some r → σ.nextAlloc ≤ r.mem.nextAlloc) ∧
   (∀ σ lv r, oracle "lean_native_rt_dec" [lv] σ = some r → σ.nextAlloc ≤ r.mem.nextAlloc)
 
+/-- **Allocator clause of `dec`.** Freeing cells keeps the allocator state, for the blocks that stay live. -/
+def ShimDecAlloc (oracle : Oracle) (R : AllocState) : Prop :=
+  ∀ φ h σ v lv h' r n, HeapMemS φ h σ → RcBound h → h.cells.length ≤ decFuel → ValRel φ v lv →
+    heapRcDec h v 1 = some h' → oracle "lean_native_rt_dec" [lv] σ = some r →
+    R σ (blocksOf φ h) n → R r.mem (blocksOf φ h') n
+
 theorem rtOracle_shimMono : ShimMono rtOracle := by
   refine ⟨fun σ lv r H => ?_, fun σ lv r H => ?_⟩
   · cases lv with
@@ -196,6 +202,19 @@ theorem rtOracleA_shimMono : ShimMono rtOracleA :=
 
 theorem rtOracleB_shimMono : ShimMono rtOracleB :=
   ⟨fun σ lv r H => rtOracle_shimMono.1 σ lv r H, fun σ lv r H => rtOracle_shimMono.2 σ lv r H⟩
+
+theorem rtOracle_shimDecAlloc : ShimDecAlloc rtOracle modelAlloc := by
+  intro φ h σ v lv h' r n _ _ _ _ _ H hR
+  cases lv with
+  | ptr p =>
+    rw [rtOracle_dec_eq] at H
+    cases hm : memDecAux decFuel σ p with
+    | none => simp [hm] at H
+    | some σ' =>
+      simp only [hm, Option.map_some, Option.some.injEq] at H; subst H
+      simp only [modelAlloc, (memDec_nextAlloc decFuel).1 σ p σ' hm] at hR ⊢
+      exact hR
+  | _ => simp [rtOracle] at H
 
 /-- **`inc` keeps `HeapMemS`.** -/
 theorem heapMemS_inc {oracle : Oracle} (hO : ShimOwn oracle) (hM : ShimMono oracle) {φ : AddrMap}
@@ -257,8 +276,13 @@ theorem rtOracleC_eq {f : String} (h1 : f ≠ "lean_native_rt_box_uint32") (h2 :
 theorem rtOracleC_fun {f : String} (h1 : f ≠ "lean_native_rt_box_uint32") (h2 : f ≠ "lean_native_rt_unbox_uint32") :
     rtOracleC f = rtOracleB f := funext fun args => funext fun σ => rtOracleC_eq h1 h2 args σ
 
+theorem rtOracleC_shimDecAlloc : ShimDecAlloc rtOracleC modelAlloc := by
+  intro φ h σ v lv h' r n H hb hlen hv hd ho
+  rw [rtOracleC_eq (by decide) (by decide)] at ho
+  exact rtOracle_shimDecAlloc φ h σ v lv h' r n H hb hlen hv hd ho
+
 /-- One oracle satisfies every Track B clause. -/
-theorem rtOracleC_all : ShimOwn rtOracleC ∧ ShimMono rtOracleC ∧ ShimAllocS rtOracleC ∧ ShimCSet rtOracleC ∧
+theorem rtOracleC_all : ShimOwn rtOracleC ∧ ShimMono rtOracleC ∧ ShimAllocS rtOracleC modelAlloc ∧ ShimCSet rtOracleC ∧
     ShimSGet rtOracleC ∧ ShimSSet rtOracleC ∧ ShimBox32 rtOracleC := by
   have e1 := rtOracleC_fun (f := "lean_native_rt_inc") (by decide) (by decide)
   have e2 := rtOracleC_fun (f := "lean_native_rt_dec") (by decide) (by decide)

@@ -7,7 +7,8 @@ import LeanNative.Proofs.Lowering.ObjAlloc
 `emitCtorInitSeq` calls `alloc_ctor(tag, nObjs, totalScalarBytes)`. `rtOracle`'s alloc branch ignores
 the third argument and reserves only `8 + 8k` bytes. The `<lean/lean.h>` header has i32 RC at +0,
 unconstrained `m_cs_sz` at +4..+5, object count at +6 and tag at +7. Scalar sets could land above
-`nextAlloc`. `ShimAllocS` is the strengthened clause for cells with scalar fields. It states that the
+`nextAlloc`. `ShimAllocS` is the strengthened clause for cells with scalar fields, with the premises of
+`ShimAlloc` (a request `lean_alloc_ctor` accepts, an allocator state `R` that covers it). It states that the
 fresh region `[a, a + 8 + 8k + sz)` is bounded, lies below `σ'.nextAlloc`, is disjoint from every
 live `objSizeS` region, and that `HeapMemS` is kept. `rtOracleA` (a bump allocator that honours `sz`, on
 top of `rtOracleSS`) satisfies it, as well as `ShimSGet` and `ShimSSet`.
@@ -30,17 +31,22 @@ theorem heapMemS_frame_below {φ : AddrMap} {h : Heap} {σ σ' : ByteMem} (HS : 
   refine ⟨hlt, Nat.le_trans hle hna, scalarsAt_transfer _ _ hsc (fun x n hx hn => hread x n ?_)⟩
   unfold objSizeS objSize at hle; omega
 
+/-- The blocks of the live cells of `h`, scalar bytes included. -/
+abbrev blocksOf (φ : AddrMap) (h : Heap) : Blocks := blocksBy objSizeS φ h
+
 /-- **Alloc clause for cells with scalar fields.** -/
-def ShimAllocS (oracle : Oracle) : Prop :=
-  ∀ φ h σ (tag k sz : BitVec 32), HeapMemS φ h σ → tag.toNat < 2 ^ 8 →
-    σ.nextAlloc + 16 + 8 * k.toNat + sz.toNat < 2 ^ 63 →
+def ShimAllocS (oracle : Oracle) (R : AllocState) : Prop :=
+  ∀ φ h σ (tag k sz : BitVec 32) n, HeapMemS φ h σ →
+    R σ (blocksOf φ h) (16 + 8 * k.toNat + sz.toNat + n) →
+    tag.toNat < 244 → k.toNat < 256 → sz.toNat < 1024 →
     ∃ σ' a, oracle "lean_native_rt_alloc_ctor" [.bits .i32 tag, .bits .i32 k, .bits .i32 sz] σ =
         some { dst := some (.ptr (BitVec.ofNat 64 a)), mem := σ' } ∧
       HeapMemS φ h σ' ∧ a % 8 = 0 ∧ 0 < a ∧ a + (8 + 8 * k.toNat + sz.toNat) < 2 ^ 63 ∧
       a + (8 + 8 * k.toNat + sz.toNat) ≤ σ'.nextAlloc ∧
       (∀ b o, h.lookup? b = some o →
         rangesDisjoint (φ b) (objSizeS o) a (8 + 8 * k.toNat + sz.toNat) = true) ∧
-      ∃ mid, σ'.readBytesAt a 8 = bytes8 (hdrWord 1 k.toNat tag.toNat mid)
+      (∃ mid, σ'.readBytesAt a 8 = bytes8 (hdrWord 1 k.toNat tag.toNat mid)) ∧
+      R σ' (addBlock (blocksOf φ h) a (8 + 8 * k.toNat + sz.toNat)) n
 
 /-- `allocMem` with the scalar region reserved as well. -/
 def allocMemS (σ : ByteMem) (k tag sz : Nat) : ByteMem :=
@@ -55,8 +61,9 @@ def rtOracleA : Oracle := fun f args σ =>
     | _ => none
   else rtOracleSS f args σ
 
-theorem rtOracleA_shimAllocS : ShimAllocS rtOracleA := by
-  intro φ h σ tag k sz H _ hroom
+theorem rtOracleA_shimAllocS : ShimAllocS rtOracleA modelAlloc := by
+  intro φ h σ tag k sz n H hroom _ _ _
+  unfold modelAlloc at hroom ⊢
   have hab : σ.nextAlloc < allocBase σ := by unfold allocBase; omega
   have hab' : allocBase σ ≤ σ.nextAlloc + 8 := by unfold allocBase; omega
   have hlen := bytes8_length (freshHeader σ k.toNat tag.toNat)
@@ -71,7 +78,7 @@ theorem rtOracleA_shimAllocS : ShimAllocS rtOracleA := by
   have hlt : allocBase σ + 8 + 8 * k.toNat + sz.toNat < 2 ^ 63 := by omega
   refine ⟨allocMemS σ k.toNat tag.toNat sz.toNat, allocBase σ, by simp [rtOracleA]; rfl,
     ?_, by unfold allocBase; omega, by unfold allocBase; omega, by omega,
-    by rw [hnext]; omega, ?_, ?_⟩
+    by rw [hnext]; omega, ?_, ?_, by rw [hnext]; omega⟩
   · apply heapMemS_frame_below H (by rw [hnext]; omega)
     intro q n hq
     rw [hrd]; simp only [allocMem]
@@ -294,11 +301,11 @@ theorem heapMemS_frame_away {φ : AddrMap} {h : Heap} {σ σ' : ByteMem} {r m : 
 /-- **Alloc with scalar fields (oracle level).** Take the `alloc_ctor(tag, 0, scBytes scs)` call followed by
 the scalar initialiser run. Under `ShimAllocS` and `ShimSSet`, this relates `heapAlloc h tag [] scs` under
 an extension `φ'` of `φ`, and re-establishes `HeapMemS` and `PtrsBelow`. -/
-theorem allocScalars_sim {oracle : Oracle} (hA : ShimAllocS oracle) (hS : ShimSSet oracle)
+theorem allocScalars_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hS : ShimSSet oracle)
     {φ : AddrMap} {h h' : Heap} {σ σ1 σ2 : ByteMem} {tag : Nat} {scs : List (ScalarTy × BitVec 64)} {v : Val}
-    {lv : LLVMVal} (t : BitVec 32) (HS : HeapMemS φ h σ) (hP : PtrsBelow h)
-    (htag : tag < 2 ^ 8) (ht : tag = t.toNat)
-    (hroom : σ.nextAlloc + 16 + scBytes scs < 2 ^ 63) (hsz : scBytes scs < 2 ^ 31)
+    {lv : LLVMVal} (t : BitVec 32) {n : Nat} (HS : HeapMemS φ h σ) (hP : PtrsBelow h)
+    (htag : tag < 244) (ht : tag = t.toNat)
+    (hroom : R σ (blocksOf φ h) (16 + scBytes scs + n)) (hsz : scBytes scs < 1024)
     (ho : oracle "lean_native_rt_alloc_ctor" [.bits .i32 t, .bits .i32 0#32, .bits .i32 (BitVec.ofNat 32 (scBytes scs))] σ =
       some { dst := some lv, mem := σ1 })
     (hrun : ∀ p, lv = .ptr p → SetsRun oracle p 0 scs σ1 σ2)
@@ -306,8 +313,9 @@ theorem allocScalars_sim {oracle : Oracle} (hA : ShimAllocS oracle) (hS : ShimSS
     ∃ φ', HeapMemS φ' h' σ2 ∧ PtrsBelow h' ∧ ValRel φ' v lv ∧ (∀ b, b < h.nextAddr → φ' b = φ b) := by
   have hst : (BitVec.ofNat 32 (scBytes scs)).toNat = scBytes scs := by
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
-  have hA' := hA φ h σ t 0#32 (BitVec.ofNat 32 (scBytes scs)) HS (by omega) (by rw [BitVec.toNat_zero, Nat.mul_zero, Nat.add_zero, hst]; exact hroom)
-  obtain ⟨σ', a, ho', HS', h8, hpos, hlt, hna, hdisj, hrc⟩ := hA'
+  have hA' := hA φ h σ t 0#32 (BitVec.ofNat 32 (scBytes scs)) n HS
+    (by rw [BitVec.toNat_zero, Nat.mul_zero, Nat.add_zero, hst]; exact hroom) (by omega) (by decide) (by omega)
+  obtain ⟨σ', a, ho', HS', h8, hpos, hlt, hna, hdisj, hrc, -⟩ := hA'
   rw [ho] at ho'
   have hmem : σ1 = σ' := by
     have h := congrArg (fun o : Option ExtResult => o.map ExtResult.mem) ho'
@@ -324,7 +332,7 @@ theorem allocScalars_sim {oracle : Oracle} (hA : ShimAllocS oracle) (hS : ShimSS
   rw [hpa, Nat.add_zero] at hsc hfr
   have HS2 : HeapMemS φ h σ2 := heapMemS_frame_away HS' (by omega)
     (fun b o hb => disj_sub (hdisj b o hb) (Nat.le_refl _) (Nat.le_refl _) (by omega) (by omega)) hfr
-  obtain ⟨rfl, H'', hP', -, hag⟩ := heapMemS_alloc_nil HS2 hP h8 hpos (by omega) (by omega) hdisj htag
+  obtain ⟨rfl, H'', hP', -, hag⟩ := heapMemS_alloc_nil HS2 hP h8 hpos (by omega) (by omega) hdisj (by omega)
     (by rw [hfr _ _ (by unfold rangesDisjoint; simp)]; exact hrc) hsc hal
   refine ⟨extendφ φ h.nextAddr a, H'', hP', ⟨_, ?_, rfl⟩, hag⟩
   show BitVec.ofNat 64 a = BitVec.ofNat 64 (if h.nextAddr = h.nextAddr then a else φ h.nextAddr)

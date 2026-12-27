@@ -101,7 +101,7 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 2000000
 
 theorem parsed_obj_shims {m : LLVMModule} (hm : parseModule coreRuntimeShimsLL = some m) :
-    ObjShims (moduleObjOracle m) := by
+    ObjShims (moduleObjOracle m) modelAlloc := by
   rw [coreRuntimeShimsLL_parses] at hm
   cases hm
   obtain ⟨a, b, c, d, e, f, g, i, j⟩ := rtOracleC_objShims
@@ -136,6 +136,9 @@ theorem sipRoundBoxed_parsed_runtime :
             denote h' v' = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]) ∧
             VRel φ' .obj v' lv ∧ HeapMemS φ' h' mem' := by
   obtain ⟨text, ll, fn, he, hp, hf, run⟩ := sipRoundV1Boxed_emitted_llvm_bytemem_correct
-  exact ⟨_, text, ll, fn, coreRuntimeShimsLL_parses, he, hp, hf, run (parsed_obj_shims coreRuntimeShimsLL_parses)⟩
+  refine ⟨_, text, ll, fn, coreRuntimeShimsLL_parses, he, hp, hf, ?_⟩
+  intro v0 v1 φ mem globals p0 p1 h0 hp0 hp1 H hI hroom
+  exact run (parsed_obj_shims coreRuntimeShimsLL_parses) v0 v1 φ mem globals p0 p1 hp0 hp1 H hI
+    (fun n hn => Nat.lt_of_le_of_lt (Nat.add_le_add_left hn _) hroom)
 
 end LeanNative.Proofs.Continuity

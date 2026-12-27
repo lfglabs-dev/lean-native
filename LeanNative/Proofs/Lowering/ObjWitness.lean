@@ -209,9 +209,9 @@ theorem swz_hInv : HInv swzHeap := by
   · obtain ⟨rfl, rfl⟩ := swz_lookup ho; exact ⟨by decide, by simp [swzCell]⟩
   · obtain ⟨rfl, rfl⟩ := swz_lookup ho; decide
 
-theorem rtOracleC_objShims : ObjShims rtOracleC := by
+theorem rtOracleC_objShims : ObjShims rtOracleC modelAlloc := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := rtOracleC_all
-  exact ⟨h1, h2, rtOracleC_shimProj, h5, h7, h3, h4, h6, rtOracleC_shimDecNA⟩
+  exact ⟨h1, h2, rtOracleC_shimProj, h5, h7, h3, h4, h6, rtOracleC_shimDecAlloc⟩
 
 /-- **Non-vacuity of `pipeline_lower_sim_fn_obj_mem` on a real computation.** For the boxed wrapper
     `swzB` of `swarZeroByte` from `JsonTape`, every hypothesis is discharged with the runtime-shim oracle
@@ -237,8 +237,8 @@ theorem swz_end_to_end :
     have := swz_pipeLowerFnObjOK
     simp only [pipeLowerFnObjOK, Bool.and_eq_true] at this
     have h2 := this.2; rw [hd'] at h2; exact h2
-  have hR : swzMem.nextAlloc + allocBudget d'.body < 2 ^ 63 := by
-    have := allocBudget_lt _ hB; simp only [swzMem]; omega
+  have hR : modelAlloc swzMem (blocksOf swzφ swzHeap) (allocBudget d'.body) := by
+    have := allocBudget_lt _ hB; simp only [modelAlloc, swzMem]; omega
   refine ⟨ll, llfn, hl, hll, fun k => ?_⟩
   obtain ⟨entry, σ, lv, mem', v, ty, h', φ', he, hb, hx, hq, hv, hm, -⟩ := hk k swzMem [] swz_heapMemS swz_hInv hR
   refine ⟨entry, σ, lv, mem', v, h', φ', he, hb, hx, hq, ?_, hm⟩

@@ -30,6 +30,7 @@ import LeanNative.Proofs.VeIRValidatorProofs
 import LeanNative.Proofs.SimdCandidates
 import LeanNative.Proofs.SimdLoweringProofs
 import LeanNative.Proofs.Lowering.ObjPipe
+import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Lowering.LowerJPSubst
 import LeanNative.Proofs.Lowering.LowerJPBlocks
 import LeanNative.Proofs.Lowering.LowerJPDag

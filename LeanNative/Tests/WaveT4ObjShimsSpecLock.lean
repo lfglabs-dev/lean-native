@@ -42,7 +42,7 @@ private theorem lock_pipeline_lower_sim_fn_obj_calls_mem :
       ExtOwnSig extSig ext →
       (∀ m, ExternDet (progOf ext m)) →
       pipeLowerFnObjCallsOK extSig m S fn scNames arch = true →
-      ∀ {oracle : Oracle}, ObjShims oracle →
+      ∀ {oracle : Oracle} {R : AllocState}, ObjShims oracle R →
         ∃ ll, lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1))
             arch = some ll ∧
         ∀ d roots env h Q vals args (φ : AddrMap), m.decls.find? (·.name == fn) = some d →
@@ -53,7 +53,7 @@ private theorem lock_pipeline_lower_sim_fn_obj_calls_mem :
             ll.fns.find? (·.name == fn) = some llfn ∧
             ∀ (k : Nat) mem globals,
               4097 * (topoJ (scSubMod (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) scNames)).length ≤ k →
-              HeapMemS φ h mem → HInv h → mem.nextAlloc + allocBudget d'.body < 2 ^ 63 →
+              HeapMemS φ h mem → HInv h → R mem (blocksOf φ h) (allocBudget d'.body) →
               ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧
                 bindArgs { mem := mem, globals := globals } llfn.params args = some σ ∧
                 (∀ j, execBlockBy (RC oracle ll k) llfn (j + 1) σ entry = .returned (some lv) mem') ∧
@@ -61,7 +61,7 @@ private theorem lock_pipeline_lower_sim_fn_obj_calls_mem :
   @LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem
 
 private theorem lock_sipRoundV1Boxed_pipeline_bytemem_correct :
-    ∀ {oracle : Oracle}, ObjShims oracle →
+    ∀ {oracle : Oracle} {R : AllocState}, ObjShims oracle R →
       ∃ ll fnBoxed,
         lowerModuleChecked (subOf (optimizeModule m0Pipe').1
           (closeOver "l_sipRoundV1___boxed" (optimizeModule m0Pipe').1)) .x86_64 = some ll ∧
@@ -73,7 +73,7 @@ private theorem lock_sipRoundV1Boxed_pipeline_bytemem_correct :
           VRel φ .obj (.ptr 1) p1 →
           HeapMemS φ h0 mem →
           HInv h0 →
-          mem.nextAlloc + 4096 < 2 ^ 63 →
+          (∀ n, n ≤ 4096 → R mem (blocksOf φ h0) n) →
           ∀ (k : Nat), 16384 ≤ k →
             ∃ entry σ lv mem' v' h' φ',
               fnBoxed.blocks = [entry] ∧
@@ -90,7 +90,7 @@ private theorem lock_boxed_bytemem_l3 :
       emitModuleLLVMExtAttr? sipRoundRawModule .x86_64 = some llText ∧
       parseModule llText = some llEmit ∧
       llEmit.fns.find? (·.name == "l_sipRoundV1___boxed") = some fnBoxed ∧
-      ∀ {oracle : Oracle}, ObjShims oracle →
+      ∀ {oracle : Oracle} {R : AllocState}, ObjShims oracle R →
         ∀ (v0 v1 : UInt64) (φ : AddrMap) (mem : ByteMem)
           (globals : List (GlobalSym × BitVec 64)) (p0 p1 : LLVMVal),
           let h0 := twoBoxedHeap v0.toBitVec v1.toBitVec
@@ -98,7 +98,7 @@ private theorem lock_boxed_bytemem_l3 :
           VRel φ .obj (.ptr 1) p1 →
           HeapMemS φ h0 mem →
           HInv h0 →
-          mem.nextAlloc + 4096 < 2 ^ 63 →
+          (∀ n, n ≤ 4096 → R mem (blocksOf φ h0) n) →
           ∀ (k : Nat), 16384 ≤ k →
             ∃ entry σ lv mem' v' h' φ',
               fnBoxed.blocks = [entry] ∧

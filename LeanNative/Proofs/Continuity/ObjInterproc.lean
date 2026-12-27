@@ -126,7 +126,8 @@ def CallSimONoUsize (R : RunCall) (prog : ProgEnv) (ok : String → Bool)
     HeapMemS φ h σ.mem → HInv h → TysO φ tys vals lvs → CallSem prog f vals h Qmid →
     ∃ lv mem' v h' φ', R σ (some r) .ccc (llvmTypeOfLNIR ty) f lvs = .inr (bindReg { σ with mem := mem' } r lv) ∧
       Qmid v h' ∧ HeapMemS φ' h' mem' ∧ HInv h' ∧ h.nextAddr ≤ h'.nextAddr ∧
-      (∀ b, b < h.nextAddr → φ' b = φ b) ∧ VRel φ' ty v lv ∧ (∀ c, v = .ptr c → c < h'.nextAddr)
+      (∀ b, b < h.nextAddr → φ' b = φ b) ∧ VRel φ' ty v lv ∧ (∀ c, v = .ptr c → c < h'.nextAddr) ∧
+      blocksOf φ' h' = blocksOf φ h
 
 /-- Every variable type in `st` satisfies `noUsizeUnitTy`. -/
 def EnvNoUsize (st : LowerState) : Prop :=
@@ -191,7 +192,7 @@ theorem callSimONoUsize_of_callSim {R : RunCall} {prog : ProgEnv} {tp : LNIRType
   have hm : mem' = σ.mem := hMF σ r _ f lvs _ hok hR
   subst hm
   refine ⟨lv, σ.mem, v, h, φ, hR, hQ, H, hI, Nat.le_refl _, fun _ _ => rfl,
-    vrel_of_nonobj hneTy hvl hvn, ?_⟩
+    vrel_of_nonobj hneTy hvl hvn, ?_, rfl⟩
   intro c hc; subst hc; cases ty <;> simp [ValLL] at hvl
 
 theorem noUsizeUnitCode_types : ∀ {c : Code}, noUsizeUnitCode c = true →
@@ -264,12 +265,12 @@ theorem call_env_stepN {prog : ProgEnv} {ok : String → Bool} {L : List (String
       Qmid v h' ∧ HeapMemS φ' h' σ'.mem ∧ HInv h' ∧
       EnvLLO φ' (st1.bindVar dst ty (.reg (varReg dst st.nextTmp))) (env.bind dst v) σ' ∧
       EnvPtrs (env.bind dst v) h'.nextAddr ∧ σ'.globals = σ.globals ∧
-      EnvNoUsize (st1.bindVar dst ty (.reg (varReg dst st.nextTmp))) := by
+      EnvNoUsize (st1.bindVar dst ty (.reg (varReg dst st.nextTmp))) ∧ blocksOf φ' h' = blocksOf φ h := by
   obtain ⟨tys, htl, htys, hno⟩ := argsO_types hE hN args vals argPairs hav hap
-  obtain ⟨lv, mem', v, h', φ', hR, hQ, H', hI', hle, hag, hvr, hvp⟩ :=
+  obtain ⟨lv, mem', v, h', φ', hR, hQ, H', hI', hle, hag, hvr, hvp, hbl⟩ :=
     hC φ σ (varReg dst st.nextTmp) ty f f' pTys rTy tys vals h Qmid _ hok hL (hpt.trans htys) hrt hty hno H hI htl hcs
   refine ⟨bindReg { σ with mem := mem' } (varReg dst st.nextTmp) lv, v, h', φ',
-    by simp only [execInstrsBy, stepInstrBy]; rw [hR], hQ, H', hI', ?_, ?_, rfl, ?_⟩
+    by simp only [execInstrsBy, stepInstrBy]; rw [hR], hQ, H', hI', ?_, ?_, rfl, ?_, hbl⟩
   · have hE1 := ((hE.agree hag hP).mem mem').bindFresh (d := dst) (ty := ty) (v := v) (lv := lv) hvr
     exact hE1.congr (by simp [LowerState.bindVar, LowerState.freshVarReg, hT])
       (by simp [LowerState.bindVar, LowerState.freshVarReg, hO])
@@ -356,14 +357,14 @@ theorem lowerPrimOp_envNoUsize {st st1 : LowerState} {d : VarId} {ty : LNIRType}
     obtain ⟨o, h1, h2, h3⟩ := sOpOK_lowerPrimOp_vt hN hsr h hty
     exact h3
 
-theorem obj_simN (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ : LLVMModule}
+theorem obj_simN (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule}
     (hM : NoShimFns mod_) (k : Nat) (prog : ProgEnv) (J : JPEnv) (ok : String → Bool)
     (L E : List (String × List LNIRType × LNIRType))
     (HC : CallSimONoUsize (RC oracle mod_ k) prog ok L ∧ CallSimONoUsize (RC oracle mod_ k) prog ok E)
     (hMF : MemFrame (RC oracle mod_ k) ok) :
     ∀ fuel lbl acc st c st' env h Q σ φ, sCodeO ok c = true → noUsizeUnitCode c = true →
       lowerCodeCFG rt fuel lbl [] acc st c = some st' → EnvLLO φ st env σ → EnvNoUsize st → EnvPtrs env h.nextAddr →
-      HeapMemS φ h σ.mem → HInv h → σ.mem.nextAlloc + allocBudget c < 2 ^ 63 →
+      HeapMemS φ h σ.mem → HInv h → R σ.mem (blocksOf φ h) (allocBudget c) →
       st.localSigs = L → st.externSigs = E → OmniEval prog env J h c Q →
       ∃ more op ty v σ' h' φ', st'.blocks = st.blocks ++
           [{ label := lbl, phis := [], body := acc ++ more, term := .ret (some (rt, op)) }] ∧
@@ -439,14 +440,13 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ 
               | some q =>
                 obtain ⟨i, st1⟩ := q
                 simp [lowerCodeCFG, hx, he] at hl
-                obtain ⟨σ1, hx1, H1, hI1, hE1, hP1, -, -⟩ :=
-                  rcDec_env_inv hS.1 hS.2.1 hM k hE hP hx he H hI hsv hd
+                obtain ⟨σ1, hx1, H1, hI1, hE1, hP1, -, -, hA1⟩ :=
+                  rcDec_env_inv hS.1 hS.2.1 hS.2.2.2.2.2.2.2.2 hM k hE hP hx he H hI hsv hd
                 obtain ⟨rfl, rfl⟩ := emitRtCall_dec he
-                have hna := dec_nextAlloc hS.2.2.2.2.2.2.2.2 hM k sop .ccc _ σ σ1 hx1
                 obtain ⟨more, op', ty', v', σ', h', φ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
                   ih lbl _ _ c st' env _ Q σ1 φ hc (by simpa [noUsizeUnitCode] using hnc) hl hE1
                     (EnvNoUsize.needExtern st _ hN) hP1 H1 hI1
-                    (by have hr : allocBudget (.rcDec src (m+1) c) = allocBudget c := rfl; rw [hr] at hR; omega)
+                    (hA1 _ hR)
                     (by unfold LowerState.needExtern; split <;> exact hL)
                     (by unfold LowerState.needExtern; split <;> exact hX) hk
                 refine ⟨List.replicate (m + 1) (decCall sop .ccc) ++ more, op', ty', v', σ', h', φ', ?_, ?_, hQ, hv, H', ht,
@@ -481,11 +481,11 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ 
           · rw [hL] at hs; exact ⟨L, HC.1, hs⟩
           · rw [hX] at hs; exact ⟨E, HC.2, hs⟩
         obtain ⟨L', HCx, hs⟩ := hC'
-        obtain ⟨σ1, v, h', φ', hx1, hQm, H1, hI1, hE1, hP1, -, hN1⟩ :=
+        obtain ⟨σ1, v, h', φ', hx1, hQm, H1, hI1, hE1, hP1, -, hN1, hbl⟩ :=
           call_env_stepN (dst := dst) (ty := ty) HCx hE hN hP H hI hok hs hap hpt hrt htyN h1 h6 h7 hargs hsem
         have hm := call_mem hMF hok hx1
         obtain ⟨more, op', ty', v', σ', h'', φ'', hb', hx', hQ, hv, H', ht, hj'⟩ :=
-          ih lbl _ _ c st' _ h' Q σ1 φ' hk (by simp only [noUsizeUnitCode, Bool.and_eq_true] at hnc; exact hnc.2) hl' hE1 hN1 hP1 H1 hI1 (by rw [hm]; exact hR)
+          ih lbl _ _ c st' _ h' Q σ1 φ' hk (by simp only [noUsizeUnitCode, Bool.and_eq_true] at hnc; exact hnc.2) hl' hE1 hN1 hP1 H1 hI1 (by rw [hm, hbl]; exact hR)
             (h4.trans hL) (h5.trans hX) (hk' v h' hQm)
         refine ⟨[.call (some (varReg dst st.nextTmp)) (llvmTypeOfLNIR ty) f argPairs] ++ more, op', ty', v', σ', h'', φ'', ?_, ?_, hQ, hv, H', ht, ?_⟩
         · rw [hb']; simp [LowerState.bindVar, h2]
@@ -502,14 +502,15 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ 
         obtain ⟨ins, st1⟩ := q
         simp [lowerCodeCFG, LowerState.freshVarReg, he] at hl
         cases hO with
-        | alloc hov hsv hal hk =>
+        | @alloc _ _ _ _ _ _ _ _ _ scPairs _ _ _ hov hsv hal hk =>
           have hsv' : scs.mapM (scPair env) = some _ := hsv
           have hlen := (mapM_opt_spec _ _ _ hsv').1
-          have hsb := scBytes_le ‹List (ScalarTy × BitVec 64)›
-          simp only [allocBudget] at hR
+          have hsb := scBytes_le scPairs
+          rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs +
+            (8 * scs.length - scBytes scPairs) by simp only [allocBudget]; omega] at hR
           obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
             alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2.1 hM k hE hP he H hI.1 hov hsv'
-              (by omega) (by omega) hal
+              hc.1.1 hR (by omega) hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
             pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2 hl hE1 H1 hk
           have hsv := emitCtorInitSeq_st he
@@ -523,8 +524,8 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} (hS : ObjShims oracle) {mod_ 
 
 /-- **A declaration whose body is in the call-admitting straight-line object fragment with
     `noUsizeUnitTy` types.** -/
-theorem obj_decl_simN {localSigs ext fuel d fn exts vals args env prog h Q} {oracle : Oracle}
-    (hS : ObjShims oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat) (ok : String → Bool)
+theorem obj_decl_simN {localSigs ext fuel d fn exts vals args env prog h Q} {oracle : Oracle} {R : AllocState}
+    (hS : ObjShims oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat) (ok : String → Bool)
     (HC : CallSimONoUsize (RC oracle mod_ k) prog ok localSigs ∧
       CallSimONoUsize (RC oracle mod_ k) prog ok ext)
     (hMF : MemFrame (RC oracle mod_ k) ok) (φ : AddrMap) (mem : ByteMem)
@@ -532,7 +533,7 @@ theorem obj_decl_simN {localSigs ext fuel d fn exts vals args env prog h Q} {ora
     (hsc : sCodeO ok d.body = true) (hl : lowerDeclToFn localSigs d fuel ext = some (fn, exts))
     (hnu : noUsizeUnitDecl d = true)
     (hA : TysO φ (d.params.map (·.ty)) vals args) (hV : ValsBelow vals h.nextAddr)
-    (H : HeapMemS φ h mem) (hI : HInv h) (hR : mem.nextAlloc + allocBudget d.body < 2 ^ 63)
+    (H : HeapMemS φ h mem) (hI : HInv h) (hR : R mem (blocksOf φ h) (allocBudget d.body))
     (hb : bindParamList d.params vals [] = some env) (hO : OmniEval prog env [] h d.body Q) :
     ∃ entry σ lv mem' v ty h' φ', fn.blocks = List.cons entry [] ∧
       bindArgs { mem := mem, globals := globals } fn.params args = some σ ∧
@@ -1134,7 +1135,7 @@ theorem callSimONoUsize_sub {ext : ExtOracle} {m0 : Module} {scNames : List Stri
     `ObjShims` oracle, for `k` past the `topoJ` bound of the scalar sub-module. -/
 theorem lower_sim_fn_obj_calls_mem {m0 : Module} {arch : TargetArch} {fname : String}
     {scNames : List String} (hC : lowerFnObjCallsOK m0 arch fname scNames = true)
-    {ext : ExtOracle} {oracle : Oracle} (hS : ObjShims oracle) (k : Nat)
+    {ext : ExtOracle} {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) (k : Nat)
     (hk : 4097 * (topoJ (scSubMod m0 scNames)).length ≤ k)
     {d : Decl} (hfind : m0.decls.find? (·.name == fname) = some d)
     {ll : LLVMModule} (hl : lowerModuleChecked m0 arch = some ll)
@@ -1143,7 +1144,7 @@ theorem lower_sim_fn_obj_calls_mem {m0 : Module} {arch : TargetArch} {fname : St
     {Q : Val → Heap → Prop} {vals : List Val} {args : List LLVMVal} {env : VarEnv}
     {φ : AddrMap} {mem : ByteMem} {globals : List (GlobalSym × BitVec 64)} {h : Heap}
     (hA : TysO φ (d.params.map (·.ty)) vals args) (hV : ValsBelow vals h.nextAddr)
-    (H : HeapMemS φ h mem) (hI : HInv h) (hR : mem.nextAlloc + allocBudget d.body < 2 ^ 63)
+    (H : HeapMemS φ h mem) (hI : HInv h) (hR : R mem (blocksOf φ h) (allocBudget d.body))
     (hb : bindParamList d.params vals [] = some env)
     (hO : OmniEval (progOf ext m0) env [] h d.body Q) :
     ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧
@@ -1215,7 +1216,7 @@ theorem pipeline_lower_sim_fn_obj_calls_mem {ext : ExtOracle} {extSig : Sig} {m 
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeLowerFnObjCallsOK extSig m S fn scNames arch = true) {oracle : Oracle}
-    (hS : ObjShims oracle) :
+    {R : AllocState} (hS : ObjShims oracle R) :
     ∃ ll, lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1))
         arch = some ll ∧
     ∀ d roots env h Q vals args (φ : AddrMap), m.decls.find? (·.name == fn) = some d →
@@ -1226,7 +1227,7 @@ theorem pipeline_lower_sim_fn_obj_calls_mem {ext : ExtOracle} {extSig : Sig} {m 
         ll.fns.find? (·.name == fn) = some llfn ∧
         ∀ (k : Nat) mem globals,
           4097 * (topoJ (scSubMod (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) scNames)).length ≤ k →
-          HeapMemS φ h mem → HInv h → mem.nextAlloc + allocBudget d'.body < 2 ^ 63 →
+          HeapMemS φ h mem → HInv h → R mem (blocksOf φ h) (allocBudget d'.body) →
           ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧
             bindArgs { mem := mem, globals := globals } llfn.params args = some σ ∧
             (∀ j, execBlockBy (RC oracle ll k) llfn (j + 1) σ entry = .returned (some lv) mem') ∧
@@ -1449,7 +1450,7 @@ theorem sipRoundV1Boxed_emitted_llvm_bytemem_correct :
       emitModuleLLVMExtAttr? sipRoundRawModule .x86_64 = some llText ∧
       parseModule llText = some llEmit ∧
       llEmit.fns.find? (·.name == "l_sipRoundV1___boxed") = some fnBoxed ∧
-      ∀ {oracle : Oracle}, ObjShims oracle →
+      ∀ {oracle : Oracle} {R : AllocState}, ObjShims oracle R →
         ∀ (v0 v1 : UInt64) (φ : AddrMap) (mem : ByteMem)
           (globals : List (GlobalSym × BitVec 64)) (p0 p1 : LLVMVal),
           let h0 := twoBoxedHeap v0.toBitVec v1.toBitVec
@@ -1457,7 +1458,7 @@ theorem sipRoundV1Boxed_emitted_llvm_bytemem_correct :
           VRel φ .obj (.ptr 1) p1 →
           HeapMemS φ h0 mem →
           HInv h0 →
-          mem.nextAlloc + 4096 < 2 ^ 63 →
+          (∀ n, n ≤ 4096 → R mem (blocksOf φ h0) n) →
           ∀ (k : Nat), 16384 ≤ k →
             ∃ entry σ lv mem' v' h' φ',
               fnBoxed.blocks = [entry] ∧
@@ -1479,7 +1480,7 @@ theorem sipRoundV1Boxed_emitted_llvm_bytemem_correct :
     rw [lookup_annot, hfindRaw]; rfl
   refine ⟨PP.ppModule (annotateExtAttrs .x86_64 sipLL), annotateExtAttrs .x86_64 sipLL,
     annotated .x86_64 llfn, hemit, hparse, hfindAnn, ?_⟩
-  intro oracle hS v0 v1 φ mem globals p0 p1 _h0 hV0 hV1 hHM hInv hBud k hk
+  intro oracle R hS v0 v1 φ mem globals p0 p1 _h0 hV0 hV1 hHM hInv hBud k hk
   have hTopo : 4097 * (topoJ mSc').length ≤ k := by
     have hlen : (topoJ mSc').length = 2 := small_facts.2.2.2.1
     omega
@@ -1491,9 +1492,7 @@ theorem sipRoundV1Boxed_emitted_llvm_bytemem_correct :
     simp only [List.mem_cons, List.not_mem_nil, or_false, Val.ptr.injEq] at hc
     show c < 2
     rcases hc with rfl | rfl <;> decide
-  have hR' : mem.nextAlloc + allocBudget sipRoundV1BoxedDecl.body < 2 ^ 63 := by
-    have hb : allocBudget sipRoundV1BoxedDecl.body ≤ 4096 := small_facts.2.2.1
-    omega
+  have hR' := hBud (allocBudget sipRoundV1BoxedDecl.body) small_facts.2.2.1
   have hb' : bindParamList sipRoundV1BoxedDecl.params [.ptr 0, .ptr 1] [] = some twoBoxedDistinctEnv := rfl
   have hO : OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf (fun _ _ _ _ => False) m0')
       twoBoxedDistinctEnv [] (twoBoxedHeap v0.toBitVec v1.toBitVec) sipRoundV1BoxedDecl.body
@@ -1724,7 +1723,7 @@ private theorem m0Pipe_boxed_omni (v0 v1 : UInt64) :
     `lowerModuleChecked _ .x86_64` and proves universal `ByteMem` (`HeapMemS`) correctness for all
     `2^128` `(v0, v1 : UInt64)` pairs under any `ObjShims oracle`. -/
 theorem sipRoundV1Boxed_pipeline_bytemem_correct :
-    ∀ {oracle : Oracle}, ObjShims oracle →
+    ∀ {oracle : Oracle} {R : AllocState}, ObjShims oracle R →
       ∃ ll fnBoxed,
         lowerModuleChecked (subOf (optimizeModule m0Pipe').1
           (closeOver "l_sipRoundV1___boxed" (optimizeModule m0Pipe').1)) .x86_64 = some ll ∧
@@ -1736,7 +1735,7 @@ theorem sipRoundV1Boxed_pipeline_bytemem_correct :
           VRel φ .obj (.ptr 1) p1 →
           HeapMemS φ h0 mem →
           HInv h0 →
-          mem.nextAlloc + 4096 < 2 ^ 63 →
+          (∀ n, n ≤ 4096 → R mem (blocksOf φ h0) n) →
           ∀ (k : Nat), 16384 ≤ k →
             ∃ entry σ lv mem' v' h' φ',
               fnBoxed.blocks = [entry] ∧
@@ -1746,7 +1745,7 @@ theorem sipRoundV1Boxed_pipeline_bytemem_correct :
               denote h' v' = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]) ∧
               VRel φ' .obj v' lv ∧
               HeapMemS φ' h' mem' := by
-  intro oracle hS
+  intro oracle R hS
   obtain ⟨ll, hl, hSim⟩ :=
     pipeline_lower_sim_fn_obj_calls_mem
       (ext := fun _ _ _ _ => False) (extSig := emptyExtSig) (m := m0Pipe')
@@ -1801,8 +1800,7 @@ theorem sipRoundV1Boxed_pipeline_bytemem_correct :
     rw [hd'] at h2
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h2
     exact h2
-  have hBud' : mem.nextAlloc + allocBudget d'.body < 2 ^ 63 :=
-    Nat.lt_of_le_of_lt (Nat.add_le_add_left hBudRet.1 mem.nextAlloc) hBud
+  have hBud' := hBud (allocBudget d'.body) hBudRet.1
   obtain ⟨entry, σ, lv, mem', v', ty, h', φ', hbl, hbind, hexec, hQ, hVRel, hHM', hTy⟩ :=
     hRun k mem globals hTopo hHM hInv hBud'
   have hTyObj : ty = .obj := by

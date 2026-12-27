@@ -206,6 +206,7 @@ import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
+import LeanNative.Proofs.Lowering.ObjLawCex
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -2794,8 +2795,15 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
   ]
 
+/-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law
+as stated and refutes the earlier one. -/
+def pureKernelTheoremsRuntimeLaws : List Name :=
+  [ ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimAllocS
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeAlloc
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/

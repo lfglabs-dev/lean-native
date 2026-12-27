@@ -72,7 +72,8 @@ theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} 
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
-    (hC : pipeLowerFnObjOK extSig m S fn = true) {oracle : Oracle} (hS : ObjShims oracle) :
+    (hC : pipeLowerFnObjOK extSig m S fn = true) {oracle : Oracle}
+    {R : AllocState} (hS : ObjShims oracle R) :
     ∃ ll, lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) = some ll ∧
     ∀ d roots env h Q vals args (φ : AddrMap), m.decls.find? (·.name == fn) = some d →
       pipeOwnAdm fn d.params roots env h → ObsClosed roots Q →
@@ -81,7 +82,7 @@ theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} 
       ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
         ll.fns.find? (·.name == fn) = some llfn ∧
         ∀ mem0 globals, initGlobals ll = some (mem0, globals) → HeapMemS φ h mem0 → HInv h →
-          mem0.nextAlloc + allocBudget d'.body < 2 ^ 63 →
+          R mem0 (blocksOf φ h) (allocBudget d'.body) →
           ∀ k, ∃ lv v ty h' φ', execFn ll llfn args (k + 1) oracle = .returned (some lv) ∧ Q v h' ∧
             VRel φ' ty v lv ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
   simp only [pipeLowerFnObjOK, Bool.and_eq_true] at hC
@@ -120,7 +121,8 @@ theorem pipeline_lower_sim_fn_obj_mem {ext : ExtOracle} {extSig : Sig} {m : Modu
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
-    (hC : pipeLowerFnObjOK extSig m S fn = true) {oracle : Oracle} (hS : ObjShims oracle) :
+    (hC : pipeLowerFnObjOK extSig m S fn = true) {oracle : Oracle}
+    {R : AllocState} (hS : ObjShims oracle R) :
     ∃ ll, lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) = some ll ∧
     ∀ d roots env h Q vals args (φ : AddrMap), m.decls.find? (·.name == fn) = some d →
       pipeOwnAdm fn d.params roots env h → ObsClosed roots Q →
@@ -128,7 +130,7 @@ theorem pipeline_lower_sim_fn_obj_mem {ext : ExtOracle} {extSig : Sig} {m : Modu
       ValsBelow vals h.nextAddr → OmniEval (progOf ext m) env [] h d.body Q →
       ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
         ll.fns.find? (·.name == fn) = some llfn ∧
-        ∀ (k : Nat) mem globals, HeapMemS φ h mem → HInv h → mem.nextAlloc + allocBudget d'.body < 2 ^ 63 →
+        ∀ (k : Nat) mem globals, HeapMemS φ h mem → HInv h → R mem (blocksOf φ h) (allocBudget d'.body) →
           ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧
             bindArgs { mem := mem, globals := globals } llfn.params args = some σ ∧
             (∀ j, execBlockBy (RC oracle ll k) llfn (j + 1) σ entry = .returned (some lv) mem') ∧
