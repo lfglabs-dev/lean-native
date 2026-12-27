@@ -505,7 +505,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = 'db338b8a775ce38e08a00482f181c58a091c93b91713aa0273b55eceb5c5a415'
+TRUSTED_TEXT = 'ac9a8437fe10835b5bb99de42441ca129a5b9de55b6cfb15f1ebc9ca765193d6'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -777,7 +777,7 @@ def report(artifact_receipt: dict | None = None):
     pipeline = (ROOT / 'LeanNative/Transform/Pipeline.lean').read_text(encoding='utf-8')
     passes = re.findall(r'name := "([^"]+)", runModule := (\w+\.(?:runModule|factorModule))', pipeline)
     if passes != [
-        ('inline-cases', 'InlineCases.runModule'),
+        ('inline-cases', 'InlineGuard.runModule'),
         ('copy-forward', 'CopyForward.runModule'),
         ('fold-scalar-init', 'FoldScalarInit.runModule'),
         ('scalar-join-args', 'ScalarJoinArgs.factorModule'),

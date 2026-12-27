@@ -90,13 +90,17 @@ theorem selected_fields (filePath : String) (raw : LNIR0.Module) (fb : List (Str
     (selected filePath raw fb arch).moduleName = filePath ∧
     (selected filePath raw fb arch).externSigs = (optimizeModule raw).1.externSigs ∧
     (selected filePath raw fb arch).constReads = raw.constReads := by
-  simp only [selected, optimizeModuleCore_eq, and_self]
+  rw [selected_externSigs, optimizeModuleCore_eq]
+  unfold selected
+  generalize optimizeModuleCore raw = m
+  exact ⟨rfl, rfl, rfl⟩
 
 theorem selected_sublist (filePath : String) (raw : LNIR0.Module) (fb : List (String × String))
     (arch : TargetArch) :
     (selected filePath raw fb arch).decls.Sublist (optimizeModule raw).1.decls := by
   rw [← optimizeModuleCore_eq]
   unfold selected
+  generalize optimizeModuleCore raw = m
   exact cone_sublist _ _ _ _ _ _
 
 theorem find_unique_decl (ds : List LNIR0.Decl) (d : LNIR0.Decl)

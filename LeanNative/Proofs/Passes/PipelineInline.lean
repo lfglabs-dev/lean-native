@@ -2,19 +2,15 @@ import LeanNative.Proofs.Passes.InlineUpReject
 import LeanNative.Proofs.Passes.PipelineUp
 
 /-!
-# The default pipeline without a premise on inlining (`LeanNative.Proofs.Passes.PipelineInline`)
+# Runs that need the check in the pipeline (`LeanNative.Proofs.Passes.PipelineInline`)
 
-`optimizeModule_refinesUp_checked` is `optimizeModule_refinesUp` without `hInline` and without the
-admission of `InlineCases`. Two things replace them:
-
-* a check of the module, `inlineForwardOK m = true`;
-* in the admission, that on entry only parameters are bound.
-
-What remains are laws of the runtime functions (`hX`, `hXD`, `hN`, `hSet`, `spec`, `range`, `objects`),
-the check `hCalls` that the module calls only functions with these laws, and `startAdm`.
-`argsOK` is a sufficient check for `startAdm`, for a call without heap arguments from the empty heap.
-`inlModule_run` applies the theorem to a run that `InlineCases` alone breaks; `typeModule_not_up` shows
-that the pipeline theorem is false without the check on `copy`.
+* `argsOK` is a sufficient check for `startAdm`, the condition of `optimizeModule_refinesUp` on the state
+  at entry, for a call without heap arguments from the empty heap (`startAdm_args`).
+* `inlModule_run` applies the theorem to a run that `InlineCases` alone breaks.
+* The check fails on `dupModule`, `typeModule` and `InlOwn.reuseModule`. Each keeps its calls
+  (`dupModule_kept`, `typeModule_kept`, `reuseModule_kept`), and `typeModule_run` applies the theorem.
+* `typeModule_unguarded`: the same twelve stages with `InlineCases` in place of `InlineGuard` do not refine
+  `typeModule`.
 -/
 
 namespace LeanNative.Proofs.Passes.PipelineInline
@@ -36,43 +32,6 @@ open LeanNative.Proofs.Passes.NatCountdownSpecProofs (NatShimSpec admitted)
 open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
 open LeanNative.Proofs.Passes.PerceusReuseReject (strongAdm heap0 retZero strongAdm_heap0)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm)
-
-/-- **The entry states of the pipeline theorem.** The parameters are bound and nothing else, those
-    declared `.obj` hold objects, words are normalized, and the heap has no pointer to an address that
-    was never allocated. -/
-def startAdm : DeclAdmitted := fun fn ps roots env h =>
-  BoundIn ps env ∧ UnboxSim.unboxAdm fn ps roots env h ∧ entryAdm fn ps roots env h
-
-theorem startAdm_admitted {fn : String} {ps : List Param} {roots : List Addr} {env : VarEnv} {h : Heap}
-    (hA : startAdm fn ps roots env h) : admitted fn ps roots env h := by
-  refine ⟨?_, hA.2.2.2⟩
-  rintro n a rfl
-  obtain ⟨v, hv⟩ := hA.2.2.1 1 (by simp [NatCountdownSpec.params])
-  simp [hv]
-
-/-- The first nine stages, for a module that passes the check. -/
-theorem beforeCountdown_refinesUp_checked {ext : ExtOracle} {m : Module} {A : String → Bool}
-    (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hC : inlineForwardOK m = true)
-    (hCalls : extCallsIn A (inlineForward m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
-    (hSet : ScalarSetter.SetterSpec ext) : ModRefinesUp ext startAdm m (beforeCountdown m) :=
-  (ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨hA.1, hA.2.1.2.2.2⟩)
-    (ModRefines.up (inlineForward_modRefines hN hC))).trans
-    (ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => hA.2.1) (modRefinesUp_of_extOn hCalls
-      ((ModRefines.up (forwarded_refines (fun n₀ => extRename_extOn (hX n₀)) (extNorm_extOn A hN)
-        (InlineCases.runModule m) (initOK_extOn A (.inl hSet)))).trans
-        ((ModRefinesUp.mono_adm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
-          (perceusReuse_modRefinesUp (extRename_extOn (hX 0)) (extDead_extOn hXD) _)).trans
-          (ModRefines.up (wordPeephole_refinesOn A hN _))))))
-
-/-- **All twelve stages refine every module that passes the check.** -/
-theorem optimizeModule_refinesUp_checked {ext : ExtOracle} {m : Module} {A : String → Bool}
-    (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hC : inlineForwardOK m = true)
-    (hCalls : extCallsIn A (inlineForward m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
-    (hSet : ScalarSetter.SetterSpec ext) (spec : NatShimSpec ext) (range : RangeShimSpec ext)
-    (objects : ObjExt m.externSigs ext) : ModRefinesUp ext startAdm m (optimizeModule m).1 :=
-  (beforeCountdown_refinesUp_checked hX hXD hC hCalls hN hSet).trans
-    (ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨startAdm_admitted hA, hA.2.2⟩)
-      (ModRefines.up (afterCountdown_refines spec range objects)))
 
 /-! ## Entry states -/
 
@@ -165,33 +124,72 @@ theorem inlModule_body : (optimizeModule InlineDanglingReject.inlModule).1.decls
   rw [← optimizeModuleCore_eq]; rfl
 
 /-- **Non-vacuity**: all premises hold together on a module where `InlineCases` alone is refuted
-    (`inline_not_up_dangling`), so `optimizeModule_refinesUp` says nothing about it. -/
+    (`inline_not_up_dangling`). -/
 theorem inlModule_refinesUp :
     ModRefinesUp model' startAdm InlineDanglingReject.inlModule (optimizeModule InlineDanglingReject.inlModule).1 :=
-  optimizeModule_refinesUp_checked (extRenameOn_all model'_rename) (extDeadOn_all model'_dead)
-    InlineUpReject.inlineForwardOK_inl (extCallsIn_all _) model'_norm model'_setter model'_spec model'_range
+  optimizeModule_refinesUp (extRenameOn_all model'_rename) (extDeadOn_all model'_dead)
+    (extCallsIn_all _) model'_norm model'_setter model'_spec model'_range
     (model'_objExt _)
+
+/-- The entry state of the runs below: `x0` holds the only cell. -/
+theorem start_heap0 : startAdm "f" InlineDanglingReject.fDecl.params [] [(0, .ptr 0)] heap0 := by
+  have hB : ∀ x ∈ [0], ∃ v, VarEnv.lookup? [(0, .ptr 0)] x = some v ∧ LeanNative.Proofs.Ingest.isObjVal v = true := by
+    intro x hx
+    cases List.mem_singleton.mp hx; exact ⟨_, rfl, rfl⟩
+  refine ⟨fun x v hx => ?_, strongAdm_heap0, fun x hx => (hB x hx).imp fun _ => And.left, hB,
+    by unfold LeanNative.Proofs.Ingest.HeapConf; decide⟩
+  by_cases h : (0 == x) = true
+  · simp [InlineDanglingReject.fDecl, eq_of_beq h]
+  · simp [VarEnv.lookup?, h] at hx
 
 /-- **The theorem used on a run**: `f` frees its argument and passes it on, and the optimized code returns 0
     like the reference. -/
 theorem inlModule_run : ∃ d', (optimizeModule InlineDanglingReject.inlModule).1.decls.find? (·.name == "f") = some d' ∧
     OmniEval (progOf model' (optimizeModule InlineDanglingReject.inlModule).1) [(0, .ptr 0)] [] heap0 d'.body retZero := by
   obtain ⟨d', hd', -, hr⟩ := inlModule_refinesUp "f" InlineDanglingReject.fDecl rfl
-  have hB : ∀ x ∈ [0], ∃ v, VarEnv.lookup? [(0, .ptr 0)] x = some v ∧ LeanNative.Proofs.Ingest.isObjVal v = true := by
-    intro x hx
-    cases List.mem_singleton.mp hx; exact ⟨_, rfl, rfl⟩
-  refine ⟨d', hd', hr [] _ _ _ ⟨fun x v hx => ?_, strongAdm_heap0, fun x hx => (hB x hx).imp fun _ => And.left, hB,
-    by unfold LeanNative.Proofs.Ingest.HeapConf; decide⟩ (fun _ _ _ _ he hq => he.1 _ hq)
+  exact ⟨d', hd', hr [] _ _ _ start_heap0 (fun _ _ _ _ he hq => he.1 _ hq)
     (InlineUpReject.free_call_run (g := InlineDanglingReject.gDecl) rfl rfl rfl)⟩
-  by_cases h : (0 == x) = true
-  · simp [InlineDanglingReject.fDecl, eq_of_beq h]
-  · simp [VarEnv.lookup?, h] at hx
 
-/-- **The check on `copy` is needed for the whole pipeline**: no stage repairs `typeModule`. -/
-theorem typeModule_not_up (ext : ExtOracle) :
-    ¬ ModRefinesUp ext strongAdm InlineUpReject.typeModule (optimizeModule InlineUpReject.typeModule).1 := by
-  rw [← optimizeModuleCore_eq]
-  exact InlineUpReject.not_up rfl rfl
-    (InlineUpReject.free_call_run (g := InlineUpReject.gWordDecl) rfl rfl rfl) (by exact InlineUpReject.stuck_copy)
+/-! ## Modules outside the check
+
+Each fails one condition of `inlineForwardOK` (`dup_not_ok`, `type_not_ok`, `reuse_not_ok`), so the pipeline
+leaves its calls. -/
+
+/-- Two functions with one name. -/
+theorem dupModule_kept : (optimizeModule InlineDupReject.dupModule).1.decls.map (·.body) =
+    InlineDupReject.dupModule.decls.map (·.body) := by
+  rw [← optimizeModuleCore_eq]; rfl
+
+/-- A parameter whose type is not the one of the argument. -/
+theorem typeModule_kept : (optimizeModule InlineUpReject.typeModule).1.decls.map (·.body) =
+    InlineUpReject.typeModule.decls.map (·.body) := by
+  rw [← optimizeModuleCore_eq]; rfl
+
+/-- `reuse` before inlining. -/
+theorem reuseModule_kept : (optimizeModule InlOwn.reuseModule).1.decls.map (·.body) =
+    InlOwn.reuseModule.decls.map (·.body) := by
+  rw [← optimizeModuleCore_eq]; rfl
+
+/-- **The theorem used outside the check**: the call is not inlined, and the optimized code returns 0. -/
+theorem typeModule_run : ∃ d', (optimizeModule InlineUpReject.typeModule).1.decls.find? (·.name == "f") = some d' ∧
+    OmniEval (progOf model' (optimizeModule InlineUpReject.typeModule).1) [(0, .ptr 0)] [] heap0 d'.body retZero := by
+  obtain ⟨d', hd', -, hr⟩ := optimizeModule_refinesUp (m := InlineUpReject.typeModule)
+    (extRenameOn_all model'_rename) (extDeadOn_all model'_dead) (extCallsIn_all _) model'_norm model'_setter
+    model'_spec model'_range (model'_objExt _) "f" InlineDanglingReject.fDecl rfl
+  exact ⟨d', hd', hr [] _ _ _ start_heap0 (fun _ _ _ _ he hq => he.1 _ hq)
+    (InlineUpReject.free_call_run (g := InlineUpReject.gWordDecl) rfl rfl rfl)⟩
+
+/-- The default pipeline with `InlineCases` in place of `InlineGuard`. -/
+def unguarded (m : Module) : Module :=
+  defaultPasses.tail.foldl (fun cur p => p.runModule cur) (InlineCases.runModule m)
+
+/-- **The check in the pipeline is needed**: without it no later stage repairs `typeModule`. -/
+theorem typeModule_unguarded (ext : ExtOracle) :
+    ¬ ModRefinesUp ext startAdm InlineUpReject.typeModule (unguarded InlineUpReject.typeModule) := by
+  intro hR
+  obtain ⟨d', hd', -, hr⟩ := hR "f" InlineDanglingReject.fDecl rfl
+  cases Option.some.inj ((rfl : _ = some _).symm.trans hd')
+  exact InlineUpReject.stuck_copy (hr [] _ _ _ start_heap0 (fun _ _ _ _ he hq => he.1 _ hq)
+    (InlineUpReject.free_call_run (g := InlineUpReject.gWordDecl) rfl rfl rfl))
 
 end LeanNative.Proofs.Passes.PipelineInline

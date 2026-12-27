@@ -80,7 +80,7 @@ theorem ModRefines.foldl {ext : ExtOracle} {Adm : DeclAdmitted} {WF : Module →
     `PassSound` for a common `WF`, `ext`, `Adm`, then `(optimizeModule m).1` refines `m`. -/
 theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitted}
     {WF : Module → Prop}
-    (hInline : PassSound ext Adm WF InlineCases.runModule)
+    (hInline : PassSound ext Adm WF InlineGuard.runModule)
     (hCopy : PassSound ext Adm WF CopyForward.runModule)
     (hInit : PassSound ext Adm WF FoldScalarInit.runModule)
     (hJoin : PassSound ext Adm WF ScalarJoinArgs.factorModule)

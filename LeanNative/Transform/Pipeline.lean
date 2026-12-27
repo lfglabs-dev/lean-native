@@ -1,5 +1,5 @@
 import LeanNative.IR.LNIR0
-import LeanNative.Transform.InlineCases
+import LeanNative.Transform.InlineGuard
 import LeanNative.Transform.ScalarJoinArgs
 import LeanNative.Transform.UnboxScalarTuple
 import LeanNative.Transform.PerceusReuse
@@ -11,9 +11,9 @@ import LeanNative.Transform.SignedDivBranch
 /-!
 # Deterministic `LNIR0` Pass Pipeline (`LeanNative.Transform.Pipeline`)
 
-After inlining, forward copies before each unboxing round. The first round can
-expose another layer of tuple fields through copies of its own. The branches around signed
-divisions come last, because the stages before them match the straight-line form.
+The first stage keeps its inlining only if a check succeeds (`InlineGuard`). Then forward copies before each
+unboxing round. The first round can expose another layer of tuple fields through copies of its own. The
+branches around signed divisions come last, because the stages before them match the straight-line form.
 -/
 
 namespace LeanNative.Transform
@@ -50,7 +50,7 @@ def runPipeline (passes : List LNIRPass) (m : Module) : Module × List PassStepR
 
 /-- Twelve stages, each producing one receipt per declaration. -/
 def defaultPasses : List LNIRPass :=
-  [ { name := "inline-cases", runModule := InlineCases.runModule }
+  [ { name := "inline-cases", runModule := InlineGuard.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
   , { name := "fold-scalar-init", runModule := FoldScalarInit.runModule }
   , { name := "scalar-join-args", runModule := ScalarJoinArgs.factorModule }
