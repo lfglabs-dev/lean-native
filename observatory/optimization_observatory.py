@@ -245,7 +245,7 @@ def decision_catalog(root: Path = REPO_ROOT) -> list[dict]:
     recorded = {name: re.findall(r"Explains\.codes (?:Transform\.)?(\w+)\.", reasons) for name, reasons in re.findall(
         r'name := "([^"]+)"[^}]*\}\s*reasons := (.*?)\n  trace', strip("LeanNative/Transform/Decision/Pipeline.lean"), re.S)}
     stages = []
-    for name in re.findall(r'name := "([^"]+)"', default):
+    for name, runs in re.findall(r'name := "([^"]+)", runModule := ([^}]+?) *\}', default):
         if not recorded.get(name):
             raise ValueError(f"default pass {name} has no decision records")
         reasons, walks = [], False
@@ -255,7 +255,7 @@ def decision_catalog(root: Path = REPO_ROOT) -> list[dict]:
                 raise ValueError(f"no reason list found for {name}")
             reasons += re.findall(r'"([^"]+)"', listed.group(1))
             walks = walks or bool(listed.group(2))
-        stages.append({"pass": name, "reasons": list(dict.fromkeys(reasons)), "stops": [f"stopped-at-{x}" for x in stops] if walks else []})
+        stages.append({"pass": name, "runs": runs, "reasons": list(dict.fromkeys(reasons)), "stops": [f"stopped-at-{x}" for x in stops] if walks else []})
     return stages
 
 
@@ -441,7 +441,7 @@ def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
                          "programs_by_group": {g: sums[g]["stages"][i]["reasons"].get(reason, {"programs": 0})["programs"]
                                                for g in CORPUS_GROUPS},
                          "mean_time_permille": mean(cell)})
-        stages.append({"stage": i, "pass": c["pass"], **{k: s[k] for k in ("considered", "applied", "not_applied")},
+        stages.append({"stage": i, "pass": c["pass"], "runs": c["runs"], **{k: s[k] for k in ("considered", "applied", "not_applied")},
                        "programs_applied": s["applied_in"]["programs"], "mean_time_permille_applied": mean(s["applied_in"]),
                        "reasons": sorted(rows, key=lambda r: (-r["sites"], r["reason"]))})
     return {"collected_from": ev["collected_from"], "programs": {g: sums[g]["programs"] for g in CORPUS_GROUPS},
@@ -476,11 +476,11 @@ def render_decisions(d: dict) -> list[str]:
         f"{sum(d['profiled'].values())} profiled programs. It says where the code is hot, is no gain estimate, and does not add up. "
         f"No profile exists for {n - sum(d['profiled'].values())} programs"
         + (" (the real modules, which have no `main`)." if d["profiled"]["real_world"] == 0 and sum(d["profiled"].values()) == n - pr["real_world"] else "."), "",
-        "| Stage | Pass | Considered | Applied | Not applied | Programs with a rewrite | Time in rewritten declarations |",
-        "| ---: | :--- | ---: | ---: | ---: | ---: | ---: |",
+        "| Stage | Pass | Runs | Considered | Applied | Not applied | Programs with a rewrite | Time in rewritten declarations |",
+        "| ---: | :--- | :--- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for s in d["stages"]:
-        lines.append(f"| {s['stage']} | `{s['pass']}` | {s['considered']} | {s['applied']} | {s['not_applied']} | "
+        lines.append(f"| {s['stage']} | `{s['pass']}` | `{s['runs']}` | {s['considered']} | {s['applied']} | {s['not_applied']} | "
                      f"{s['programs_applied']} of {n} | {time(s['mean_time_permille_applied'])} |")
     lines += ["", "Programs: all (ordinary open / ordinary held out / native-benchmarks / real modules).", "",
               "| Stage | Pass | Reason | Sites | Share of the stage's sites | Programs | Time in such declarations |",
@@ -662,7 +662,7 @@ def run_self_test() -> None:
     assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 42 then y")
     assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- nqueens in comment\nif fn.name == "lean_native_rt_box" then x')
     decision_self_test()
-    print("optimization_observatory self-test: PASS (33 checks, including epistemic, firewall & decision-record mutants)")
+    print("optimization_observatory self-test: PASS (34 checks, including epistemic, firewall & decision-record mutants)")
 
 
 def decision_self_test() -> None:
@@ -715,6 +715,8 @@ def decision_self_test() -> None:
     assert not any(f'"{h}"' in text for h in SEALED_HOLDOUT_IDS)
     summary = summarize_decisions(json.loads(text), catalog)
     assert "not speed" in "\n".join(render_decisions(summary))
+    # The table names the function that the stage runs: the first one is `InlineCases` behind its check.
+    assert "| 0 | `inline-cases` | `InlineGuard.runModule` | " in "\n".join(render_decisions(summary))
     # Without a profile the report claims no share of the time.
     bare = "\n".join(render_decisions({**summary, "profiled": dict.fromkeys(CORPUS_GROUPS, 0)}))
     assert "no CPU samples were taken" in bare and "of the CPU samples" not in bare
