@@ -56,6 +56,17 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     in `LeanNative/Backend/RuntimeAbi.lean` (checked in CI by `scripts/check_runtime_abi_sync.py`).
     The Wave 1 shims' slot types were read from each `@[extern]` declaration's impure signature in
     the 4.37 toolchain, the same signature `LCNFIngest` lowers the call site from.
+  - Two proved loop passes state what they need from these primitives as hypotheses. `NatShimSpec`
+    (`NatCountdownSpec`): `unbox`, equality, subtraction and conversion to a word, on `Nat`s below 2^63.
+    `RangeShimSpec` (`RangeSpec`): `box`, `unbox`, `Nat` arithmetic
+    and comparison with arguments and result below 2^63, conversions between words and `Nat`s below 2^63
+    (nothing is assumed about a word of 2^63 or more, for which the C code allocates), and sizes: an array
+    has at most 2^61 - 1 elements, a byte array or string at most 2^63 - 1 bytes (the allocator gives no
+    larger object on the supported 64-bit systems). Both assume the scalar test for objects only (small and
+    big `Nat`s, pointers): it reads the lowest bit, so for a word or `box(0)` as unit nothing is assumed.
+    `ObjExt`: a C function outside the module that is called with objects where its signature has them
+    returns an object where the signature has one, and stores only objects in object fields. That the C
+    code meets them is trusted here, not proved.
   - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before
@@ -168,15 +179,15 @@ the runtime.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
-  `PerceusReuse`, `WordPeephole`, `NatCountdownSpec`, `LLVMLower`, `VeIRValidator`, `FastCheck`,
-  `Lint`) do not use `unsafe` or `partial`.
+  `PerceusReuse`, `WordPeephole`, `NatCountdownSpec`, `RangeSpec`, `LLVMLower`, `VeIRValidator`,
+  `FastCheck`, `Lint`) do not use `unsafe` or `partial`.
 - **Not tested:** Elaborating untrusted third-party metaprograms that execute arbitrary `IO` inside
   `initialize` blocks during compilation.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1231 lines
+`LeanNative/Driver/BuildExe.lean`, 1261 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`

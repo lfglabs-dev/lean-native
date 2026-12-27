@@ -26,8 +26,9 @@ namespace Entry.Gate
 open Lean Meta
 
 /-- What an accepted function computes, the statement that the kernel has checked, which `statement` makes from `spec`, and the axioms of
-its proof. -/
+its proof. The constructor is private: only `acceptAll` gives one, after the whole decision (`test/Public.lean`). -/
 structure Accepted where
+  private mk ::
   spec : Spec
   statement : String
   axioms : List Name
@@ -885,10 +886,22 @@ unsafe def replaced (module : ModuleData) : Except String (List (Name × String)
 
 The definition of `dbgTrace`, `dbgSleep` or `panicCore` is a value, and its code prints, waits or may end the program. The kernel sees only the
 value, so the calls in the compiled code are looked at, as `loudCall?` in `LeanNative/Driver/ReplaceGate.lean` does. A call that the compiler
-has removed has no effect. Memory that runs out and the stack are not looked at. -/
+has removed has no effect. Memory that runs out and the stack are not looked at.
+
+**Calls of closures.** Code calls a function by its name (`fap`), or it calls a closure in a variable (`ap`), and then the code does not say which
+function runs. `calls` needs no look at `ap`, because it looks at where closures are made. The code is what the compiler makes of definitions that
+the kernel has checked (`compiledAgain`), so the variable holds a closure, and it can come from:
+* a `pap` in code that is reached: `calls` records its function like a call, whether the closure is called or not. A closure that gets some of
+  its arguments, by `pap` or `ap`, is still one of the same function.
+* a constant of the program: its use is a `fap`, so the code that makes its value is reached too.
+* a parameter, a result, or a field of a structure: the caller, the function or the code that filled it is reached, and had the closure from one of
+  these sources. The parameter of `f` itself is an array of words (`types`), which has no closure in it.
+* a function or constant of the toolchain: it must be `quiet`. Those give numbers, `Array.push` and `Array.uset` the array that they get, and
+  `Array.uget` an element of it, which the program has put there. None makes a closure of its own.
+The cases `closure…` of `test/gate.py` have one program or more for each. -/
 
 /-- The functions of the toolchain that compiled code may call: those known to have no effect, whatever their arguments are. The code of loops over
-arrays of words needs no others, but for `Array.mkEmpty`, which `calls` looks at. -/
+arrays of words needs no others, but for `Array.mkEmpty`, which `calls` looks at. None may give back a closure that it did not get. -/
 def quiet (n : Name) : Bool :=
   -- code for the use as a value: it unboxes the arguments and calls the function
   let n := if let .str n "_boxed" := n then n else n
@@ -903,7 +916,7 @@ def quiet (n : Name) : Bool :=
 /-- The largest capacity that `Array.mkEmpty` is called with here. It ends the program for one that is no small number (`lean.h`). -/
 def capacity : Nat := 65536
 
-/-- The functions that a piece of code calls or makes a closure of. A call of `Array.mkEmpty` is left out if its capacity is a literal up to
+/-- The functions that a piece of code calls by name or makes a closure of. A call of a closure adds none, see above. A call of `Array.mkEmpty` is left out if its capacity is a literal up to
 `capacity`; `small` are the variables with such a value. A variable has one value in a piece of code: `compiledAgain` compares with what the
 compiler has made. -/
 partial def calls (small : List IR.VarId) : IR.FnBody → List Name
@@ -1044,9 +1057,12 @@ def compiledAgain (program : NameMap ConstantInfo) (marks : Marks) (code : NameM
   unless new.contains f && old.2.isEqv (reached new f).2 sameCode do
     throwError "{f} has other compiled code than its definition alone"
 
-/-- Decides about one function. An error is the reason for the receipt. `replaced`: functions whose compiled code may not be their definition.
-`code`: the compiled code of the program. -/
-def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (code : NameMap IR.Decl) (f : Name) : CoreM (Except String Accepted) := do
+/-- The first part of the decision about one function, and **no acceptance**: the kernel has checked the statement, and the code that the module
+stores calls nothing with an effect, but nothing here says that this code is that of the definition. `acceptAll` asks `compiledAgain` for that. An
+error is the reason for the receipt. `replaced`: functions whose compiled code may not be their definition. `code`: the compiled code of the
+program. -/
+private def proved (program : NameMap ConstantInfo) (replaced : List (Name × String)) (code : NameMap IR.Decl) (f : Name) :
+    CoreM (Except String (Spec × String × List Name)) := do
   let start ← getEnv
   try
     addAgain program.find? start f
@@ -1068,7 +1084,7 @@ def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (
     addAgain.add (.thmDecl { name, levelParams := [], type, value := proof })
     let axioms ← collectAxioms name
     unless axioms.all (allowed.contains ·) do return .error s!"the proof uses {axioms.toList}"
-    return .ok { spec, statement := text, axioms := axioms.toList }
+    return .ok (spec, text, axioms.toList)
   catch e => return .error (← e.toMessageData.toString)
   finally setEnv start
 
@@ -1081,7 +1097,8 @@ def inBase (lib : System.FilePath) (n : Name) : IO Bool := do
   unless ← file.pathExists do return false
   return (← IO.FS.realPath file).toString.startsWith ((← IO.FS.realPath lib).toString ++ "/")
 
-/-- Decides about functions of the module in the file `main`. `sysroot` is the toolchain, `terms` the folder with
+/-- Decides about functions of the module in the file `main`: the kernel has checked the statement about `f`, and the compiled code of `f` is that of
+its definition compiled alone and has no known effect. It is the only way to an `Accepted`. `sysroot` is the toolchain, `terms` the folder with
 the compiled `Rules.Term`, `Rules.Total`, `Rules.Wide` and `Rules.Join`. -/
 unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : IO (List (Except String Accepted)) := do
   searchPathRef.set [sysroot / "lib" / "lean"]
@@ -1109,8 +1126,8 @@ unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : I
     let act := tryCatchRuntimeEx act fun e => return .error (← if e.isMaxRecDepth then pure "nested too deep for the search" else e.toMessageData.toString)
     return (← act.toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }).1
   fs.mapM fun f => do
-    match ← limited env (accept program other code f) with
+    match ← limited env (proved program other code f) with
     | .error why => return .error why
-    | .ok a => limited alone do compiledAgain program marks code twice f; return .ok a
+    | .ok (spec, statement, axioms) => limited alone do compiledAgain program marks code twice f; return .ok { spec, statement, axioms }
 
 end Entry.Gate

@@ -27,7 +27,7 @@ inductive Form
   | vshift (L : Length) (op : ShiftOp) (k : Nat)
   | vcmp (L : Length) (p : IntPredicate) (k : Nat)
   | vfill (L : Length) (k : Nat) | vblend (L : Length) (k : Nat) | valign (L : Length) | vcompress (L : Length) (k : Nat)
-  | vlow (k : Nat)
+  | vlow (k : Nat) | kmov
   | vload (L : Length) (ix : Option Scale) | vstore (L : Length) (ix : Option Scale)
 
 /-- Operands; each form uses some of them. -/
@@ -74,6 +74,7 @@ def Form.insn (o : Ops) : Form → X86.Instr
   | .valign L => valignI L o.x o.y o.z o.n.toNat
   | .vcompress L k => vcompressI L k o.x o.y
   | .vlow k => vlowI k o.d o.y
+  | .kmov => kmovI o.d
   | .vload L ix => vloadI L o.x (o.addr ix)
   | .vstore L ix => vstoreI L (o.addr ix) o.x
 
@@ -84,7 +85,7 @@ def Form.need : Form → List Feature
   | .save | .restore => [.sse2]
   | .vfill L _ => needDQ L
   | .vbin L op k => needB L op k
-  | .vlow _ => [.avx512f]
+  | .vlow _ | .kmov => [.avx512f]
   | .vmov L | .vsplat L _ | .vshift L _ _ | .vcmp L _ _ | .vblend L _ | .valign L | .vcompress L _ | .vload L _ | .vstore L _ => needV L
   | _ => []
 
@@ -103,7 +104,7 @@ def high (x : VReg) : Bool := decide (16 ≤ x.toNat)
 
 def Form.ok (o : Ops) : Form → Bool
   | .movRR | .mov32 | .imul | .popcnt | .cmov _ => words.contains o.d && words.contains o.a
-  | .movI32 | .movI64 => words.contains o.d
+  | .movI32 | .movI64 | .kmov => words.contains o.d
   | .alu _ imm | .cmp imm => words.contains o.d && o.okSrc imm
   | .sh _ cl => words.contains o.d && (cl || decide (o.n.toNat < 64))
   | .div | .test | .jcc _ | .jmp | .ret => true
@@ -145,7 +146,7 @@ def vectorForms (L : Length) : List Form :=
 
 /-- **All forms that the compiler emits**: see `emit_forms`. -/
 def forms : List Form :=
-  wordForms ++ [.vlow 32, .vlow 64] ++ [Length.v128, .v256, .v512].flatMap vectorForms
+  wordForms ++ [.vlow 32, .vlow 64, .kmov] ++ [Length.v128, .v256, .v512].flatMap vectorForms
 
 /-- An instance of a listed form, with the bytes of the model's encoder. -/
 def Listed (i : Item) : Prop := ∃ f ∈ forms, ∃ o, f.ok o = true ∧ i = enc f.need (f.insn o)

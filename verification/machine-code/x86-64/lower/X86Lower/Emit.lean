@@ -156,6 +156,7 @@ def vset (L : Length) (d : Nat) : VRhs Nat → Items
   | .sel k op x y a b => [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vblendI L k (V d) (V b) (V a))]
   | .ext n a b => [vi L (valignI L (V d) (V a) (V b) (n / 4))]
   | .compress k c a => [vi L (vcmpI L .overlap k (V c) (V c)), vi L (vcompressI L k (V d) (V a))]
+  | .compressOp k op x y a => [vi L (vcmpI L (pred op) k (V x) (V y)), vi L (vcompressI L k (V d) (V a))]
   | .zip .. => []
   | .load b o => (address b o).1 ++ [vi L (vloadI L (V d) (address b o).2)]
 
@@ -163,6 +164,10 @@ def vset (L : Length) (d : Nat) : VRhs Nat → Items
 def lane (L : Length) (k i : Nat) (g : Gpr) (a : Nat) : Items :=
   if i = 0 then [vi .v512 (vlowI k g (V a))]
   else [vi L (valignI L T (V a) (V a) (i * k / 8 / 4)), vi .v512 (vlowI k g T)]
+
+/-- `d :=` the number of lanes where `a` and `b` compare as `p`. -/
+def maskCount (L : Length) (p : IntPredicate) (k d a b : Nat) : Items :=
+  [vi L (vcmpI L p k (V a) (V b)), vi .v512 (kmovI .rcx), enc [.popcnt] (popcnt (R d) .rcx)]
 
 /-- Bits of a vector; `none` for a program without vectors. -/
 def width : Option Length → Nat
@@ -180,6 +185,8 @@ def ins (L : Option Length) : Mach.Instr Nat → Items
     | .pop a => (reg .rcx a).1 ++ [enc [.popcnt] (popcnt (R d) (reg .rcx a).2)]
     | .load w b o => (address b o).1 ++ [plain (loadIns w (R d) (address b o).2)]
     | .lane k i a => match L with | some L => lane L k i (R d) a | none => []
+    | .count k a => match L with | some L => maskCount L .overlap k d a a | none => []
+    | .countOp k op a b => match L with | some L => maskCount L (pred op) k d a b | none => []
   | .store w b o a =>
     (reg .rax a).1 ++ ((address b o).1 ++ [plain (storeReg (szOf w) (address b o).2 (reg .rax a).2)])
   | .vset d r => match L with | some L => vset L d r | none => []
@@ -239,6 +246,8 @@ def okR (L : Option Length) : Rhs Nat → Bool
   | .pop a => okO a
   | .load w b o => okW w && decide (b < 12) && okF o
   | .lane k i a => match L with | some L => okK k && okV a && decide ((i + 1) * k ≤ L.bits) | none => false
+  | .count k a => match L with | some _ => okK k && okV a | none => false
+  | .countOp k _ a b => match L with | some _ => okK k && okV a && okV b | none => false
 
 def okVR (L : Length) : VRhs Nat → Bool
   | .mov a => okV a
@@ -250,6 +259,7 @@ def okVR (L : Length) : VRhs Nat → Bool
   | .sel k _ x y a b => okK k && okV x && okV y && okV a && okV b
   | .ext n a b => decide (n % 4 = 0) && decide (n < L.bits / 8) && okV a && okV b
   | .compress k c a => okK k && okV c && okV a
+  | .compressOp k _ x y a => okK k && okV x && okV y && okV a
   | .zip .. => false
   | .load b o => decide (b < 12) && okF o
 
