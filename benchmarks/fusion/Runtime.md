@@ -126,6 +126,31 @@ the timings. Changing input order need not change branch misses, or even
 produce a machine branch. No causal inference about branch prediction follows
 without inspecting the optimized code and collecting independent evidence.
 
+### Stock code generation check for the pattern screen
+
+From the repository root on x86-64 Linux, with GNU `nm` and `objdump`, run
+`python3 -B benchmarks/fusion/codegen.py /path/to/saved-patterns.json`.
+This rebuilds A and B via `regimes.build`, requires their executable hashes
+and the two fixture file hashes to match the supplied run, and inspects the
+linked boxed roots. It separately emits optimized **pre-link** LLVM from the
+same generated C. Both implementations can occur in pre-link IR, so follow
+local direct calls from the selected root, not a module-wide string search.
+
+For the #493 builds the original filter helper calls `lean_array_push` and
+another helper performs the rolling hash. Despite its `sparseHash` name the
+latter is called from the threshold implementation. The fused helper contains
+both the predicate and hash update. In the linked image both boxed entries
+contain a byte load, compare and conditional jump; only the original contains
+a direct push call. The original calls out to the hash helper, whereas the
+fused entry contains the shift and adds itself. Boxed symbol sizes therefore
+do **not** measure total implementation sizes.
+
+These are deliberately version-specific text checks, not a general LLVM
+parser or machine-code verification. An absent pattern is a diagnostic error
+rather than evidence of a compiler bug. The saved JSON is trusted input;
+hashes check reproducibility, not provenance or timing validity. No claim
+about dynamic call counts, branch misses, all allocations or causal speedup.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
