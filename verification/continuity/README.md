@@ -19,6 +19,21 @@ python3 -B verification/continuity/validate_artifact.py --require-l4 --out /tmp/
 python3 -B verification/continuity/report.py --artifact-receipt /tmp/sip_l4_receipt.json --require-certified
 ```
 
+## The map of all routes
+
+[`map.json`](map.json) is the source of [`docs/proof-continuity-map.md`](../../docs/proof-continuity-map.md): each step of
+`build-exe`, its class (proved, conditionally proved, validated, tested, trusted), the theorems with every premise and who
+gives it, and one row for each assumption. `report.py` takes `CONTRACTS` from it.
+
+```sh
+python3 -I verification/continuity/proof_map.py --check            # no compiler; also in test_report.py
+python3 -I verification/continuity/proof_map.py --check-premises   # needs `lake build LeanNativeProofs`
+python3 -I verification/continuity/proof_map.py --write            # after a change of map.json
+```
+
+When `--check-premises` says that the map forgets a premise, add it to the theorem in `map.json` with its law. Do not
+change the theorem to fit the map.
+
 ## Certified frontier (`continuity.v3`)
 
 `report.py` pins the reviewed Git tree across `INPUTS` (`TREE`) and verifies that every
