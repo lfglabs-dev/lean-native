@@ -23,10 +23,12 @@ open LeanNative.Proofs.Passes.InlineFold (inlineModule)
 abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
 
-/-- Known counterexamples to the law `ext-dead`: these functions look at addresses.
+/-- Known counterexamples to the law `ext-dead`: these functions look at addresses, or return the address of an object
+that the runtime holds (`get_stdout`, `get_stderr`).
 The names are from `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`. That the list is complete is not proved. -/
 def looksAtAddresses : List String :=
-  ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq"]
+  ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq",
+   "lean_native_rt_get_stdout", "lean_native_rt_get_stderr"]
 
 def allowed (fn : String) : Bool := !looksAtAddresses.contains fn
 

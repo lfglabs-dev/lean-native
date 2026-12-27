@@ -2565,11 +2565,11 @@
  "laws": {
   "ext-rename": {
    "by": "runtime law",
-   "states": "An outside function does the same when the addresses of the heap are renamed. Assumed only for the functions of the set `A` in `calls-in`. False for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer."
+   "states": "An outside function does the same when the addresses of the heap are renamed. Assumed only for the functions of the set `A` in `calls-in`. False for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer. Read literally, for every `n₀`, also false for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`: they return the address of an object that the Lean runtime holds."
   },
   "ext-dead": {
    "by": "runtime law",
-   "states": "An outside function does not depend on cells that nobody can reach. Assumed only for the functions of the set `A` in `calls-in`. False for functions that look at addresses."
+   "states": "An outside function does not depend on cells that nobody can reach. Assumed only for the functions of the set `A` in `calls-in`. False for functions that look at addresses. Read literally also false for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`: they return the address of an object that the Lean runtime holds."
   },
   "ext-norm": {
    "by": "runtime law",
@@ -8409,9 +8409,9 @@
    "id": "runtime-heap-blind",
    "statement": "Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`). In other theorems: they always give the same result, and act one after the other.",
    "where": "`opt`, `par-install`.",
-   "if_false": "For functions that look at addresses, `ExtDeadOn` is false; then the optimizer theorem says nothing about a program that still calls one after the first two stages. A wrong result needs code that uses the address.",
-   "today": "TRUSTED.md names the laws and says that they are false for some functions. The names (`unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card, and `Measure.lean` has the first four as a list. The compiler has no such list. The model never uses an address twice; C does.",
-   "close": "Put the list in the compiler and write in the receipt whether the module calls one of them. Then the law is needed for the other functions only.",
+   "if_false": "For functions that look at addresses, `ExtDeadOn` is false; then the optimizer theorem says nothing about a program that calls one both on entry and after the first two stages. This holds for `get_stdout`, so for every program that prints with `IO.println` and keeps that call. A wrong result needs code that uses the address; none is known.",
+   "today": "TRUSTED.md names the laws and says that they are false for some functions, among them `get_stdout` and `get_stderr`. The names (also `unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card, and `Measure.lean` has the first six as a list. The compiler has no such list. `RuntimeLawTests.lean` tests the laws on 493 compiled functions; it does not compare the results of the two stream functions. The model never uses an address twice; C does.",
+   "close": "Let the laws speak only of renamings that keep the objects from before the start, so that they can hold for `get_stdout`; the later stages use the law for every `n₀`, so their proofs have to change. Put the list in the compiler and write in the receipt whether the module calls one of them.",
    "effort": "S for the list, L for a proof",
    "laws": [
     "calls-in",
@@ -8426,7 +8426,7 @@
    "statement": "An outside function returns, and stores, values of the types in its signature, with the unused high bits zero.",
    "where": "`ingest`, `opt`, `install`.",
    "if_false": "Wrong result, without a message or crash.",
-   "today": "The signatures come from the `@[extern]` declarations. LCNFConform.lean and CallersProof.lean say that this is not proved.",
+   "today": "The signatures come from the `@[extern]` declarations. LCNFConform.lean and CallersProof.lean say that this is not proved. `RuntimeLawTests.lean` tests `ObjExt` on the compiled functions, and that the C type of each result has the width in the table.",
    "close": "For the shims of integers and booleans: read the range from the parsed bitcode, as `RuntimeShimLLVMProofs` does for some of them.",
    "effort": "M",
    "laws": [
@@ -8455,7 +8455,7 @@
    "statement": "The setters of scalar fields write exactly the field, and return unit.",
    "where": "`opt`: two stages move initializers.",
    "if_false": "Wrong result, without a message.",
-   "today": "The 64-bit setter is proved over a fixed LLVM text (`rt_llvm_ctor_set_get_uint64_roundtrip`).",
+   "today": "The 64-bit setter is proved over a fixed LLVM text (`rt_llvm_ctor_set_get_uint64_roundtrip`). `RuntimeLawTests.lean` tests all four on the compiled functions.",
    "close": "Do the same for 8, 16 and 32 bits.",
    "effort": "S",
    "laws": [
@@ -8468,7 +8468,7 @@
    "statement": "The shims on small `Nat`s and on sizes compute the numbers, below 2^63.",
    "where": "`opt`: `nat-countdown-spec` and `range-spec`.",
    "if_false": "Wrong result, without a message in counted loops.",
-   "today": "Tests. The code in `lean.h` is short.",
+   "today": "The code in `lean.h` is short. `RuntimeLawTests.lean` tests both laws on the compiled functions.",
    "close": "Parse the bitcode of these shims and prove the statement in `execFn`, as for `box` and `unbox`.",
    "effort": "M",
    "laws": [
@@ -8766,18 +8766,19 @@
   "| in the program | 801 | 9930 |",
   "| native | 671 | 5366 |",
   "| native, and `ingest` applies | 144 | 1269 |",
-  "| native, and `opt` and `lower` apply (words only) | 12 | 51 |",
+  "| native, and `lower` applies (words only) | 12 | 51 |",
+  "| native, and the condition of `opt` on the module (`callsLawful`) holds | 0 | 0 |",
   "| native, and the ownership check of `opt` accepts it, with an empty table | 26 | 114 |",
   "| the same, with the table in `ownership.json` (100 assumed rows) | 83 | 466 |",
   "| native, and `heap` applies, with the same table | 0 | 0 |",
-  "| **all of `ingest`, `opt`, `lower` apply** | **12** | **51** |",
+  "| the conditions of `ingest` and `lower` hold, that of `opt` left out | 12 | 51 |",
+  "| **all of `ingest`, `opt`, `lower` apply** | **0** | **0** |",
   "",
-  "`ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone the last line is 0: that theorem",
+  "`ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone the line before the last would be 0 too: that theorem",
   "asks its conditions of all functions of a file at once, and in all 24 programs some function has a world parameter (`main`,",
-  "`IO`), which is outside its fragment. The condition of `opt` is that the module calls none of the four functions that are known to look at addresses, at entry or after the first two stages (`callsLawful` in `optimizeModule_refinesUp`). It holds for all 24.",
+  "`IO`), which is outside its fragment. The condition of `opt` is that the module calls none of the six functions for which the laws on addresses are known to be false, at entry or after the first two stages (`callsLawful` in `optimizeModule_refinesUp`). **It fails for all 24:** each prints, and so calls `get_stdout`, which returns the address of an object that the Lean runtime holds. The theorem speaks of a whole module, so one such call takes away every function. No wrong output from this is known.",
   "",
-  "The numbers are the same as before the inliner moved behind its check (`InlineGuard`, `CommonSubexpr`), function by function: 12 functions of size 51 then",
-  "and now. The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the last line are",
+  "The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the line before the last are",
   "only two different ones: `isDigit`, and the helper `next` that 11 programs repeat. `lower` is now the narrow place: its theorem without objects",
   "covers no function with an array or a string.",
   "Of the native size, 2431 is in functions whose own body is in the fragment of `ingest`; the largest causes for the rest are",
@@ -8786,6 +8787,7 @@
   "",
   "What is still missing:",
   "",
+  "- Laws on addresses that hold for `get_stdout` and `get_stderr`. Without them the last line stays 0 for every program that prints.",
   "- The count of instructions in LNIR0 or in the LLVM tree. The command counts LCNF steps.",
   "- Calls of the runtime in the theorems of `heap`. They admit a call only to a native function that uses words alone. So the table",
   "  of ownership does not help there: a function that calls the runtime is refused whatever the table says.",
