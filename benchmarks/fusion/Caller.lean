@@ -15,7 +15,7 @@ private def checkCaller (m : LeanNative.IR.LNIR0.Module) (sym : String)
 
 private def emitChecked (m : LeanNative.IR.LNIR0.Module) (path : String) : CoreM Unit := do
   let optimized := LeanNative.Transform.optimizeModuleCore m
-  let some text := LeanNative.Backend.LLVMLower.emitModuleLLVM? optimized .x86_64
+  let some text := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? optimized .x86_64
     | throwError "checked lowering refused caller module"
   IO.FS.writeFile path text
 
@@ -67,9 +67,21 @@ private def scanPair (path : String) : CoreM Unit := do
     unless d.body.callees == calls && calls.all (m.findDecl? · |>.isSome) do
       throwError "unexpected pair calls: {sym} {d.body.callees}"
     IO.println s!"{sym} borrow={borrow} calls={d.body.callees}"
+  let original : LeanNative.IR.LNIR0.Code := .call 1 .obj "l_total" [0] (.ret 1)
+  let trial : LeanNative.IR.LNIR0.Code := .call 1 .obj "l_total_trialFold" [0] (.ret 1)
+  for sym in ["l_beforeTrial", "l_afterTrial"] do
+    checkCaller m sym [false] original
+  checkCaller m "l_duringTrial" [true] trial
+  checkCaller m "l_keptBefore" [true] (.rcInc 0 1 original)
+  checkCaller m "l_keptDuring" [true] trial
+  for sym in ["l_duringTrial", "l_keptBefore", "l_keptDuring"] do
+    checkCaller m (sym ++ "___boxed") [false] <|
+      .call 1 .obj sym [0] (.rcDec 0 1 (.ret 1))
   emitChecked m path
 
 private def linked (tools : Option String) (dir : System.FilePath) : IO Unit := do
+  unless (← IO.Process.run { cmd := "uname", args := #["-sm"] }).trimAscii == "Linux x86_64".toSlice do
+    throw (IO.userError "linked fixtures require x86-64 Linux")
   let sysroot ← resolveLeanSysroot
   let clang ← resolveClangBin sysroot
   let mut flags := #["-DNDEBUG", "-I", (sysroot / "include").toString]

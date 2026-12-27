@@ -5,6 +5,14 @@ void lean_initialize_runtime_module(void);
 extern lean_obj_res l_total(lean_obj_arg);
 extern lean_obj_res l_total_trialFold(b_lean_obj_arg);
 extern lean_obj_res l_total_trialFold___boxed(lean_obj_arg);
+extern lean_obj_res l_beforeTrial(lean_obj_arg);
+extern lean_obj_res l_afterTrial(lean_obj_arg);
+extern lean_obj_res l_duringTrial(b_lean_obj_arg);
+extern lean_obj_res l_keptBefore(b_lean_obj_arg);
+extern lean_obj_res l_keptDuring(b_lean_obj_arg);
+extern lean_obj_res l_duringTrial___boxed(lean_obj_arg);
+extern lean_obj_res l_keptBefore___boxed(lean_obj_arg);
+extern lean_obj_res l_keptDuring___boxed(lean_obj_arg);
 #define CHECK(x) do { if (!(x)) { puts("check failed: " #x); __builtin_trap(); } } while (0)
 
 static lean_obj_res input(size_t n, b_lean_obj_arg big) {
@@ -32,7 +40,16 @@ static void run(size_t n, const char *decimal) {
     CHECK(lean_is_exclusive(big));
     check_result(l_total_trialFold___boxed(input(n, big)), expected);
     CHECK(lean_is_exclusive(big));
+    check_result(l_beforeTrial(input(n, big)), expected);
+    check_result(l_afterTrial(input(n, big)), expected);
+    check_result(l_duringTrial___boxed(input(n, big)), expected);
+    check_result(l_keptBefore___boxed(input(n, big)), expected);
+    check_result(l_keptDuring___boxed(input(n, big)), expected);
+    CHECK(lean_is_exclusive(big));
     lean_object *xs = input(n, big);
+    check_result(l_keptBefore(xs), expected);
+    check_result(l_keptDuring(xs), expected);
+    check_result(l_duringTrial(xs), expected);
     lean_inc(xs);
     check_result(l_total(xs), expected);
     check_result(l_total_trialFold(xs), expected);

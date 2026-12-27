@@ -81,8 +81,8 @@ fold callers, later transformations, actual linked code, or shim behavior.
 ## Linked caller smoke test
 
 On x86-64 Linux, `lean --run benchmarks/fusion/Caller.lean --linked` also
-runs `optimizeModuleCore`, emits the module through `LLVMLower.emitModuleLLVM?`
-(including the LLVM print/parse check), and uses `BuildExe.compileGenerated`
+runs `optimizeModuleCore`, emits the module through `ExtAttrs.emitModuleLLVMExtAttr?`
+(including LLVM print/parse and extension attribute checks), and uses `BuildExe.compileGenerated`
 to combine it with `runtime/lean_native_rt.c` as bitcode. `leanc` links that
 object with `LinkedCaller.c`, without any stock C version of the Lean fixtures.
 Both `-O0` and `-O3 -flto=thin` must execute successfully.
@@ -100,7 +100,8 @@ On x86-64 Linux, with `LeanNative.Driver.BuildExe` and its dependencies built
 and their olean roots on `LEAN_PATH`, run `python3 -B benchmarks/fusion/pair.py`.
 It builds the trial tools in a temporary directory, then uses the same standalone
 link path with `PairCases.lean` and `LinkedPair.c`. `#trial_fold off` generates
-and proves the alternative without installing it. The fixture checks the named
+and proves the alternative without registering it. A later section activates
+only its equality via `[local csimp]` for two test callers. The fixture checks the named
 equation, distinct root call lists, ownership conventions and no ingestion
 fallback. Helper names pin a compiler regression test, not a selection rule.
 The original also uses the imported stock List reverse helper.
@@ -112,8 +113,21 @@ The harness explicitly honors each convention, checking independent expected
 sums for lengths 0, 1, 4 and 256, shared list contents and selected exclusivity
 observations. The input at index `i` before reversal is `2^64` when `3 ∣ i`,
 otherwise `i`; each term contributes one more than its input value.
-This does not test automatic replacement, prove a general adapter, establish
-stack safety on long lists, or measure profitability.
+
+### Recompiling callers instead of swapping symbols
+
+The same `total xs` expression is compiled before, inside and after the local
+rule. Only the middle caller targets the trial and changes its own inferred
+parameter from owned to borrowed. For callers with a fixed `@&` input, the
+control increments the input before calling `total`; the rewritten version
+needs no increment. The three generated boxed callers each decrement after
+the borrowed call. Initial LNIR checks pin all eight caller bodies. The C
+harness exercises all eight entry points after optimization and linking.
+
+This is scoped compiler rewriting during elaboration, not rewriting previously
+compiled code. Changing an inferred caller signature can move the obligation
+outward again. It does not prove a general adapter, establish stack safety on
+long lists, exercise the hybrid `unmark` step or measure profitability.
 
 ## Stock runtime smoke test
 
