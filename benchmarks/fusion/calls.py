@@ -2,7 +2,8 @@
 LeanNative.Driver.ReplaceGate and its dependencies on LEAN_PATH. No timings.
 The stdout JSONL describes fresh elaboration, not linked code or effect safety.
 toolchainMono describes saved mono declarations reached from outsideQuiet names,
-not the linked implementations. Missing bodies and indirect targets remain unknown.
+not the linked implementations. standardC is optional impure signature metadata,
+not a runtime contract. Missing bodies and indirect targets remain unknown.
 stockMatched is the
 production fresh-compilation comparison; false includes unavailable replay.
 moduleReplayMatched uses flat-record reconstruction and exported-level direct
@@ -56,6 +57,16 @@ def scan(src, work, expected):
             leaves = {n for n, x in graph.items() if x['kind'] == 'extern' and not x['gateQuiet']}
             if leaves != {'Nat.mul', 'Array.mkEmpty', 'Array.toList', 'Array.push'}:
                 raise ValueError(f'revisit external dependencies: {leaves}')
+            expected_slots = {
+                'Nat.mul': ('lean_nat_mul', [True, True], ['tobj', 'tobj'], 'tobj'),
+                'Array.mkEmpty': ('lean_mk_empty_array_with_capacity', [True], ['tobj'], 'obj'),
+                'Array.push': ('lean_array_push', [False, False], ['obj', 'tobj'], 'obj'),
+                'Array.toList': ('lean_array_to_list', [False], ['obj'], 'tobj'),
+            }
+            for n in leaves:
+                slots = graph[n]['standardC']
+                if not slots or (slots['symbol'], slots['borrow'], slots['types'], slots['result']) != expected_slots[n]:
+                    raise ValueError(f'revisit toolchain C signature: {n}: {slots}')
             if any(x['kind'] == 'missing' or x['indirect'] for x in graph.values()):
                 raise ValueError(row)
         if root in rows or not row['diagnosticOnly']:

@@ -1,0 +1,47 @@
+# What the fold diagnostic can establish about runtime calls
+
+`calls.py` inspects trusted fixtures and a fresh private view of Lean 4.37.1.
+`standardC` joins a saved mono external name to the toolchain's standard C
+extern entry and impure parameter signature. Like Lean's `LCNF/EmitC.lean`
+standard extern path, it skips erased and void slots. It records no signature
+when the entry or signature is unavailable. A missing signature is not a pass.
+Neither an empty `indirect` result nor an external signature rules out a
+callback inside native code. These are not observations of the linked program.
+
+## Open report, both bodies
+
+The four external leaves outside `Gate.quiet` have the following metadata.
+These names are test expectations, not an admission list. `tobj` can denote a
+tagged immediate or a pointer; a borrow bit alone does not establish lifetime.
+
+| C entry | Parameter types | Borrow bits | Result |
+|---|---|---|---|
+| `lean_nat_mul` | tobj, tobj | true, true | tobj |
+| `lean_mk_empty_array_with_capacity` | tobj | true | obj |
+| `lean_array_push` | obj, tobj | false, false | obj |
+| `lean_array_to_list` | obj | false | tobj |
+
+## Existing evidence and gaps
+
+- `LeanNative/Semantics/Wave1Specs.lean` defines `arrayCowPush` and proves
+  `arrayCowPushContract_posWitness`. `LeanNative/Proofs/Wave1SliceWorldLoweringProofs.lean`
+  connects the modeled push to `sliceExtCall`. This is a useful starting point
+  for shared versus exclusive arrays, not a proof of the linked C function.
+- `LeanNative/Proofs/Replace/ArrayWrapperProof.lean` assumes an `empty` contract
+  with size and fresh allocation conditions for a different wrapper. Its scope
+  excludes out-of-memory termination. The pinned `include/lean/lean.h` explicitly
+  panics for a non-scalar capacity. Do not silently drop size and resource assumptions.
+- Conversion to a list needs element order and an ownership account for each
+  retained element and the consumed array. Multiplication must cover both
+  immediate and large naturals, including allocation. Slot types prove neither.
+- `scripts/check_runtime_abi_sync.py` compares the project's shim declarations
+  against `LeanNative/Backend/RuntimeAbi.lean`. It normalizes both `lean_obj_arg`
+  and `b_lean_obj_arg` to pointer slots. In `runtime/lean_native_rt.c`, the
+  `lean_native_rt_nat_mul` and `lean_native_rt_nat_sub` forwarders spell both
+  inputs `lean_obj_arg`, whereas the corresponding stock header functions use
+  `b_lean_obj_arg`. The typedefs have the same C representation. This is an
+  annotation discrepancy, not evidence of an actual reference-count error.
+  The stock C fixture is not evidence that these project forwarders are used.
+
+No replay result here establishes heap refinement, primitive equivalence,
+termination, unchanged allocation failure behavior or a safe replacement.
