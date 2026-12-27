@@ -85,23 +85,30 @@ def both(names):
     return '\n'.join(map(accepted, names))
 
 
-def planless(names):
-    """The search accepts, and the planner refuses: the plan would be too large."""
-    return both(names), '\n'.join(refused(f'the plan is too large: {n}') for n in names)
+def planless(names, x86=lambda n: refused(f'the plan is too large: {n}')):
+    """The search accepts, and the planner refuses: the plan would be too large. `x86`: the answer for a name on that CPU, if it is another."""
+    return {'rules': both(names), 'arm64': '\n'.join(refused(f'the plan is too large: {n}') for n in names), 'x86-64': '\n'.join(map(x86, names))}
+
+
+def crowded(name):
+    """The kernels are below the limit, and each needs more registers than there are (`x86-64/plans/test/Wrong/Sizes.lean`)."""
+    return f'no plan: {name}'
 
 
 LARGE = 'is too large: its term has more than 400 parts'
 WHOLE = '\n'.join(refused(f'{what} that {LARGE}') for what in ['a map with a body', 'a filter with a test', 'a loop'])
 DEEP = '\n'.join([refused('nested too deep for the search')] * 3)
 # A rule for `/` or `%` uses its operand more than once, and so does a product with itself; the last one has the copies in the kernel only.
+# On x86-64 every element has a slot of 64 bits: a quotient by 3 is one product there and uses its operand once, and a rest by 1000 uses it
+# twice. So `div` grows by eight parts with every level, `mod` and `mix` double: four levels have 211 and 453 parts, far below the limit.
 DIV, MOD, MUL, MIX = 'A / 3 + 1', 'A % 1000 + 1', 'A * 3 + 1', '(A / 3 * 5 + 1) % 1000'
 TWICE, ELSE = 'let y := A; y * y + 1', 'if x > 7 && x != 77 then x ^^^ 5 else A + 1'
 NESTED = {
-    'div_4': (nested(DIV, 4), planless(named('ad', '3_1_', 4))),
-    'div_16': (nested(DIV, 16), planless(named('ad', '3_1_', 16))),
-    'div_64': (nested(DIV, 64), planless(named('ad', '3_1_', 64))),
+    'div_4': (nested(DIV, 4), planless(named('ad', '3_1_', 4), accepted)),
+    'div_16': (nested(DIV, 16), planless(named('ad', '3_1_', 16), accepted)),
+    'div_64': (nested(DIV, 64), planless(named('ad', '3_1_', 64), accepted)),
     'div_256': (nested(DIV, 256), DEEP),
-    'mod_4': (nested(MOD, 4), planless(named('ar', '1000_1_', 4))),
+    'mod_4': (nested(MOD, 4), planless(named('ar', '1000_1_', 4), accepted)),
     'mod_16': (nested(MOD, 16), planless(named('ar', '1000_1_', 16))),
     'mod_64': (nested(MOD, 64), planless(named('ar', '1000_1_', 64))),
     'mod_256': (nested(MOD, 256), DEEP),
@@ -109,13 +116,13 @@ NESTED = {
     'mul_16': (nested(MUL, 16), both(named('am', '3_1_', 16))),
     'mul_64': (nested(MUL, 64), both(named('am', '3_1_', 64))),
     'mul_256': (nested(MUL, 256), DEEP),
-    'mix_4': (nested(MIX, 4), planless(named('ramd', '3_5_1_1000_', 4))),
+    'mix_4': (nested(MIX, 4), planless(named('ramd', '3_5_1_1000_', 4), accepted)),
     'mix_16': (nested(MIX, 16), planless(named('ramd', '3_5_1_1000_', 16))),
     'mix_64': (nested(MIX, 64), WHOLE),
     'mix_256': (nested(MIX, 256), DEEP),
     'twice_16': (nested(TWICE, 16), WHOLE),
     'twice_64': (nested(TWICE, 64), WHOLE),
-    'else_16': (nested(ELSE, 16), planless(['total_u32_u32_0_a0_' + 'iAL7_vCEv77_xv5_a' * 16 + 'v' + '1_' * 16])),
+    'else_16': (nested(ELSE, 16), planless(['total_u32_u32_0_a0_' + 'iAL7_vCEv77_xv5_a' * 16 + 'v' + '1_' * 16], crowded)),
 }
 ASKED |= {name: ['f', 'h', 'k'] for name in NESTED}
 ASKED['else_16'] = ['k']
@@ -125,14 +132,14 @@ WIDE = ''.join(f'if {" && ".join(f"x > {i}" for i in range(n + 1, n + 7))} then 
 WIDE += '(' + ' + ('.join(f'(x ^^^ {i})' for i in range(1, 83)) + ')' * 82
 WIDE_NAME = 'total_u32_u32_0_a0_' + ''.join('i' + 'A' * 5 + ''.join(f'L{i}_v' for i in range(n + 1, n + 7)) + f'av{m}_' for n, m in [(0, 7), (100, 9)])
 WIDE_NAME += ''.join(f'axv{i}_' for i in range(1, 82)) + 'xv82_'
-NESTED['kernel'] = ('\n'.join(f'def {f} (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + ({WIDE})) 0' for f in 'fg'), planless([WIDE_NAME] * 2))
+NESTED['kernel'] = ('\n'.join(f'def {f} (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + ({WIDE})) 0' for f in 'fg'), planless([WIDE_NAME] * 2, crowded))
 ASKED['kernel'] = ['f', 'g']
 # The reason is the size, not that the loop is no sum.
 NESTED['twice_xor'] = (nested(TWICE, 9).replace('s + ', 's ^^^ '), WHOLE)
 ASKED['twice_xor'] = ['f', 'h', 'k']
 
 # The program, and the exact answer about its function `f`; if there is more: the imports that the compiled module gets, in place of its own, with
-# TMP for its folder. Two answers: that of the search, and that of the planner in `arm64/plans`. There are modules `Evil` and `E»vil` in that folder: they have a false theorem and an initializer.
+# TMP for its folder. If the planner has another answer than the search, one for each: `planless`. There are modules `Evil` and `E»vil` in that folder: they have a false theorem and an initializer.
 CASES = {
     'plain': (F + '(fun x => x % 3 == 0)',
         accepted('emit_u32_ATErv3_0_v')),
@@ -455,12 +462,14 @@ def main():
     gate, lean, sysroot, *names = sys.argv[1:]
     gate = os.path.abspath(gate)
     cases = {name: case for name, case in CASES.items() if not names or name in names}
-    planner = os.path.isdir(os.path.join(os.path.dirname(gate), '../../../Plans'))
+    # the package of this gate: `rules`, or `plans` in the folder of its CPU
+    package = os.path.normpath(os.path.join(os.path.dirname(gate), '../../..'))
+    which = os.path.basename(os.path.dirname(package) if os.path.isdir(package + '/Plans') else package)
     failed = 0
     for name, case in cases.items():
         got = run(gate, lean, sysroot, case, ASKED.get(name, ['f']))
         print(f'{name}: {got}')
-        want = case[1] if isinstance(case[1], str) else case[1][planner]
+        want = case[1] if isinstance(case[1], str) else case[1][which]
         if got != want:
             failed += 1
             print(f'FAIL {name}: expected {want}')
