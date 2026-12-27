@@ -28,6 +28,8 @@ structure Config where
   virtual : Bool := true
   /-- A known literal alone is a reason to copy a join. LLVM threads those jumps too. -/
   litJoins : Bool := true
+  /-- A known object alone is a reason to copy a join. -/
+  objJoins : Bool := true
   /-- Largest body that is copied to more than one jump. -/
   maxBody : Nat := 128
   /-- Steps that all copies in one declaration may add. -/
@@ -343,8 +345,8 @@ partial def go (e : Env) (f : Facts) : Code → M Code
       let s ← get
       let count := s.counts.getD j 0
       let known := fun (p, a) =>
-        let kn := if f.virt.contains a then some Known.virtual
-          else if f.uniq.contains a || f.tags.contains a then some .object
+        let kn := if cfg.objJoins && f.virt.contains a then some Known.virtual
+          else if cfg.objJoins && (f.uniq.contains a || f.tags.contains a) then some .object
           else if cfg.litJoins && f.lits.contains a then some .lit else none
         match kn with | some kn => decides 4 kn p [] e0 b | none => false
       let size := cfg.maxBody - left cfg.maxBody b

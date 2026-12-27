@@ -3,6 +3,7 @@ import LeanNative.Transform.InlineCases
 import LeanNative.Transform.ScalarJoinArgs
 import LeanNative.Transform.UnboxScalarTuple
 import LeanNative.Transform.KnownCases
+import LeanNative.Transform.ThreadSink
 import LeanNative.Transform.PerceusReuse
 import LeanNative.Transform.WordPeephole
 import LeanNative.Transform.NatCountdownSpec
@@ -68,10 +69,16 @@ def optimizeModule (m : Module) : Module × List PassStepReceipt :=
 def optimizeModuleCore (m : Module) : Module :=
   defaultPasses.foldl (fun cur p => p.runModule cur) m
 
-/-- EXPERIMENTAL: `optimizeModuleCore` with the unproved `KnownCases` after the first copy forwarding. -/
-def optimizeModuleKnown (cfg : KnownCases.Config) (m : Module) : Module :=
-  (defaultPasses.drop 2).foldl (fun cur p => p.runModule cur)
-    (KnownCases.runModule cfg ((defaultPasses.take 2).foldl (fun cur p => p.runModule cur) m))
+/-- EXPERIMENTAL: `optimizeModuleCore` with the unproved `KnownCases` after the first copy forwarding.
+`pre` runs F5's `ThreadCase` before it, `thread` runs it in the rounds of the join sinking as F5 does,
+and `known = false` leaves `KnownCases` out. -/
+def optimizeModuleKnown (cfg : KnownCases.Config) (pre thread known : Bool) (m : Module) : Module :=
+  let m := (defaultPasses.take 2).foldl (fun cur p => p.runModule cur) m
+  let m := if pre then { m with decls := m.decls.map (ThreadSink.threadRounds ThreadSink.rounds) } else m
+  let m := if known then KnownCases.runModule cfg m else m
+  (defaultPasses.drop 2).foldl (fun cur p =>
+    if thread && p.name == "scalar-join-args" then FoldScalarInit.runModule (ThreadSink.sinkRounds ThreadSink.rounds cur)
+    else p.runModule cur) m
 
 /-- EXPERIMENTAL: read the parts to run from `KNOWN_CASES`, for the measurements only. -/
 def optimizeModuleExp (m : Module) : BaseIO Module := do
@@ -84,8 +91,8 @@ def optimizeModuleExp (m : Module) : BaseIO Module := do
     return optimizeModuleKnown {
       shared := !ws.contains "noshared", cases := !ws.contains "nocases", joins := !ws.contains "nojoins"
       objSet := !ws.contains "noobjset", tested := !ws.contains "notested", virtual := !ws.contains "novirtual"
-      litJoins := !ws.contains "nolitjoins"
-      maxBody := num "body" 128, maxGrowth := num "growth" 1024, rounds := num "rounds" 3 } m
+      litJoins := !ws.contains "nolitjoins", objJoins := !ws.contains "noobjjoins"
+      maxBody := num "body" 128, maxGrowth := num "growth" 1024, rounds := num "rounds" 3 } (ws.contains "pre") (ws.contains "thread") (!ws.contains "noknown") m
 
 theorem runPipeline_fst (passes : List LNIRPass) (m : Module) (acc : List PassStepReceipt) :
     (passes.foldl (init := (m, acc)) fun (cur, acc) p =>
