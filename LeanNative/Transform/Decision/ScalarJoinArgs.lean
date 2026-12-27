@@ -18,7 +18,8 @@ inductive Reason where
   | bodyNotLinear
   | usedOtherwise
   | bodyReadsArmLocal
-  | armsDiffer
+  /-- Some path of the entry does not build the same two scalars and jump at once. -/
+  | pathNotDirect
   deriving Repr, DecidableEq
 
 instance : Explains Reason where
@@ -28,7 +29,7 @@ instance : Explains Reason where
     | .paramInScope => "parameter-already-in-scope" | .paramReadByEntry => "parameter-read-by-entry"
     | .fieldOrder .. => "field-size-order" | .bodyNotLinear => "body-not-linear"
     | .usedOtherwise => "object-used-otherwise" | .bodyReadsArmLocal => "body-reads-arm-local"
-    | .armsDiffer => "arms-differ"
+    | .pathNotDirect => "entry-path-not-direct"
   refusal | .paramCount _ | .noPairBuilt | .notOwnedObject => false | _ => true
   numbers
     | .paramCount n => [("parameters", n)] | .fieldOrder a b => [("first", a), ("second", b)] | _ => []
@@ -36,7 +37,7 @@ instance : Explains Reason where
     ("parameter-not-owned-object", false), ("duplicate-binders", true),
     ("parameter-already-in-scope", true), ("parameter-read-by-entry", true), ("field-size-order", true),
     ("body-not-linear", true), ("object-used-otherwise", true), ("body-reads-arm-local", true),
-    ("arms-differ", true)]
+    ("entry-path-not-direct", true)]
   code_mem r := by cases r <;> simp
 
 def needs (n : VarId) (ts : Facts) (p : Param) (l : Layout) (b k : Code) : List (Bool × Reason) :=
@@ -57,7 +58,7 @@ def explain (ds : List Decl) (base : Nat) (ts : Facts) (j : JoinPointId) (ps : L
     | none =>
       match edges ds l j ts k with
       | some k' => .ok (.jp j (l.params n) (.alloc p.id l.tag [] (l.slots n (n+1)) b) k')
-      | none => .error .armsDiffer
+      | none => .error .pathNotDirect
   | [_], none => .error .noPairBuilt
   | ps, _ => .error (.paramCount ps.length)
 

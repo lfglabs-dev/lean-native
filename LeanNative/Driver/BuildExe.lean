@@ -635,17 +635,17 @@ def wireCheckedDataflowModule (m : LNIR0.Module) (candidates : List (String × L
 
 /-- Classify an already-ingested `LNIR0.Module` under `mode`, returning `(closedModule, receipt)`.
 `enableDataflow` is off by default, so the stock path is untouched. Counters are printed
-before backend classification and are not `proved` / `compiled`. `factsOut` names the file for the decision
-records of the passes (`OptFacts`); a later classification of the same build replaces it. -/
+before backend classification and are not `proved` / `compiled`. `facts` takes the decision records of the
+passes (`OptFacts`); a later classification of the same build replaces them. -/
 def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     (initFallbacks : List (String × String)) (mode : BackendMode)
     (arch : TargetArch := .x86_64) (ltoMode : String := "off")
     (enableDataflow : Bool := false) (dataflowCands : List (String × Lean.Expr) := [])
-    (unmark : LNIR0.Module → LNIR0.Module := id) (factsOut : String := "") : IO (LNIR0.Module × BackendReceipt) := do
-  let optimize := Transform.Decision.optimizeWith (!factsOut.isEmpty)
+    (unmark : LNIR0.Module → LNIR0.Module := id) (facts : Option OptFacts.Sink := none) : IO (LNIR0.Module × BackendReceipt) := do
+  let optimize := Transform.Decision.optimizeWith facts.isSome
   let report (final : LNIR0.Module) (stages : List Transform.Decision.Stage) (unreached : List (String × String))
       (backend : List BackendDeclSummary) : IO Unit :=
-    unless factsOut.isEmpty do OptFacts.write factsOut filePath final stages unreached backend
+    facts.forM fun sink => sink.text.set ((OptFacts.render filePath final stages unreached backend).compress ++ "\n")
   let (rawMod, dfStats) :=
     if enableDataflow && mode != .lakeLlvm then wireCheckedDataflowModule rawMod dataflowCands
     else (rawMod, { rewritten := 0, fallback := 0 : DataflowWireStats })
@@ -795,7 +795,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
     (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ())
-    (factsOut : String := "") :
+    (facts : Option OptFacts.Sink := none) :
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
@@ -804,7 +804,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
       if mode == .lnir && directImportMods.any (· != `Init) then
         throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
       let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch ltoMode
-        enableDataflow cands (factsOut := factsOut)
+        enableDataflow cands (facts := facts)
       return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main do
@@ -818,7 +818,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         inspect rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
-          enableDataflow cands (factsOut := factsOut)
+          enableDataflow cands (facts := facts)
         let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
         return (closedMod, { recp with staticRuntime }, cOut)
 

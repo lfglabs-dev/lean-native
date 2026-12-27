@@ -244,7 +244,7 @@ def sequentialCandidates (env : Lean.Environment) (kept : List (String × Lean.E
     sequential build after a refusal, which is the same as without `--dataflow-workers`. -/
 def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (ltoMode optFlag outBin : String)
     (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (pick : Pick := pickRecognised)
-    (factsOut : String := "") : IO (Except Refused Built) := do
+    (facts : Option OptFacts.Sink := none) : IO (Except Refused Built) := do
   let (closed, recp, stockC, picked, startup, sequential) ← withElaboratedFile srcPath `Main do
     let cOut ← Lean.Compiler.LCNF.emitC `Main
     let (rawMod, fallbacks) ← ingestValidatedForMode srcPath mode true mutate
@@ -259,11 +259,11 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
     let cands := all.filter fun c => some c.1 != name?
     let staticRuntime ← IR.onlyInitAndStd env.header.moduleNames
     let (closed, recp) ← classifyFromIngested srcPath markedMod fallbacks mode arch "off" true cands
-      (unmarked picked.toOption) factsOut
+      (unmarked picked.toOption) facts
     let recp := { recp with staticRuntime }
     let sequential : Sequential := do
       let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch ltoMode true
-        (← sequentialCandidates env all) (factsOut := factsOut)
+        (← sequentialCandidates env all) (facts := facts)
       return (closed, { recp with staticRuntime }, cOut)
     return (closed, recp, cOut, picked, hasStartup env, sequential)
   let refuse (reason : String) : Except Refused Built := .error (reason, sequential)
@@ -317,15 +317,16 @@ def sequentialJson (json outBin : String) : Option String → IO String
     `(false, refused?)`: build sequentially. -/
 def tryBuild (args : List String) (srcPath : String) (mode : BackendMode) (arch : TargetArch)
     (ltoMode optFlag outBin recPath : String) (enableDataflow fromOlean : Bool) (start : Nat)
-    (targetDigest : IO String) (stage4Out : String) : IO (Bool × Option Refused) := do
+    (targetDigest : IO String) (stage4Out : String) (facts : Option OptFacts.Sink := none) : IO (Bool × Option Refused) := do
   let some W ← IO.ofExcept (workersOf args mode enableDataflow fromOlean (← glibcHost)) | return (false, none)
   match ← buildParallel srcPath mode arch ltoMode optFlag outBin W (← ingestMutantFromEnv)
-      (factsOut := ← IO.ofExcept (OptFacts.outputOf args)) with
+      (facts := facts) with
   | .ok (recp, stats, json) =>
     let policy := ArtifactCache.computePolicyBlake3 mode arch "off" optFlag enableDataflow
     let policyDigest := ArtifactCache.blake3Str (policy ++ cacheTag W)
     let _ ← ArtifactCache.emitStage4Receipt (← targetDigest) policyDigest recp stats stage4Out
     if !recPath.isEmpty then ArtifactCache.writeFileAtomic recPath (json ++ "\n")
+    OptFacts.publish facts
     IO.println json
     Telemetry.emit recp ((← IO.monoMsNow) - start)
     return (true, none)

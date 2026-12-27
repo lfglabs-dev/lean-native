@@ -25,16 +25,16 @@ def isWordOp : PrimOp → Bool
   | .copy | .box _ | .unbox _ | .projObj _ | .projScalar .. | .ctorTag | .isShared | .fnAddr _ => false
   | _ => true
 
-def hasRule : PrimOp → Bool
-  | .add _ | .sub _ | .mul _ | .udiv _ | .urem _ | .band _ | .bor _ | .bxor _ | .shl _ | .lshr _
-  | .not _ | .neg _ | .select _ => true
-  | _ => false
-
+/-- Why `rewriteOp` left the operation alone. Like it, this only sees constants of the operation's own size. A `select`
+is left alone only if its condition is unknown; constants to choose from play no part. -/
 def unchanged (wenv : WordEnv) (op : PrimOp) (args : List VarId) : Reason :=
-  if !hasRule op then .noRule
-  else match args.findSome? (lookupAnyConst? wenv) with
-    | some (_, c) => .noIdentity c.toNat
+  match op with
+  | .add s | .sub s | .mul s | .udiv s | .urem s | .band s | .bor s | .bxor s | .shl s | .lshr s | .not s | .neg s =>
+    match args.findSome? (lookupConst? wenv · s) with
+    | some c => .noIdentity c.toNat
     | none => .operandsUnknown
+  | .select _ => .operandsUnknown
+  | _ => .noRule
 
 def judge (wenv : WordEnv) (dst : VarId) (op : PrimOp) (args : List VarId) : Log Reason :=
   if isWordOp op then

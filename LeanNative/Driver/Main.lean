@@ -336,12 +336,19 @@ def optimizeValidated (srcPath : String) (outDir : System.FilePath) (runs : Nat)
 def buildLtoMode (rest : List String) (mode : BackendMode) : IO String := do
   return findFlagVal rest "--lto" (← defaultLtoMode mode TargetArch.hostDefault (parseFromOleanArg? rest).isSome)
 
+/-- The `--opt-facts` of a `build-exe` command line. -/
+def buildFacts (rest : List String) : IO (Option OptFacts.Sink) :=
+  let outBin := findFlagVal rest "-o" "a.out"
+  OptFacts.Sink.ofArgs rest [(positionalInput? rest).getD "", outBin, outBin ++ ".lnir.ll",
+    findFlagVal rest "--backend-receipt" "", findFlagVal rest "--receipt-out" ""]
+
 /-- Links a classified module and reports it: the stage-4 receipt, the backend receipt and telemetry. Only a build with a
     kernel has a `stage`: it links there and takes the digest of the executable, and then `begin` says that the kernel
     stays. Before that no output is touched. -/
 def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
     (compiled : Option (String × ArtifactCache.DeclCacheStats)) (kernel : Option KernelRoute.Outcome)
-    (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none) : IO Unit := do
+    (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none)
+    (facts : Option OptFacts.Sink := none) : IO Unit := do
   let fromOlean? := parseFromOleanArg? rest
   let srcPath := (positionalInput? rest).getD ""
   let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
@@ -371,6 +378,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
     | none => json
   if !recPath.isEmpty then
     ArtifactCache.writeFileAtomic recPath (json ++ "\n")
+  OptFacts.publish facts
   IO.println json
   Telemetry.emit recp ((← IO.monoMsNow) - start)
 
@@ -382,11 +390,11 @@ def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UIn
   let rest := if (findFlagVal rest "--lto" "").isEmpty then rest ++ ["--lto=off"] else rest
   try
     let ltoMode := findFlagVal rest "--lto" "off"
-    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode
-        (← IO.ofExcept (OptFacts.outputOf rest))).run with
+    let facts ← buildFacts rest
+    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode facts).run with
     | .ok i =>
       finishBuild rest start i.module i.receipt i.stockC (some (i.text, i.stats)) (some (.ok i.fields))
-        (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) ""))
+        (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) "")) (facts := facts)
       return 0
     | .error why => IO.FS.writeFile (dir / KernelRoute.refusalFile) why
   catch e =>
@@ -472,27 +480,28 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := (TargetArch.parse? archStr).getD TargetArch.hostDefault
       let outPath := findFlagVal rest "-o" ""
       let fromOlean? := parseFromOleanArg? rest
-      let factsOut ← IO.ofExcept (OptFacts.outputOf rest)
+      let facts ← OptFacts.Sink.ofArgs rest [(positionalInput? rest).getD "", outPath]
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch "off" fromOlean? (strict := true)
-            (mutate := ← ingestMutantFromEnv) (factsOut := factsOut)
+            (mutate := ← ingestMutantFromEnv) (facts := facts)
           let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod arch "off"
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, some oleanMod =>
           let (mod, _, _) ← classifyAndEmitSource "" .hybrid arch "off" (some oleanMod) (strict := true)
-            (mutate := ← ingestMutantFromEnv) (factsOut := factsOut)
+            (mutate := ← ingestMutantFromEnv) (facts := facts)
           let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod arch "off"
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, none =>
-          unless factsOut.isEmpty do
+          if facts.isSome then
             throw <| IO.userError "[lean-native] --opt-facts needs a program: give a <file.lean> or --from-olean <Mod>"
           let some txt := emitDeclLLVM? sampleScalarDecl arch
             | throw <| IO.userError "[lean-native] sample emitDeclLLVM? failed"
           pure txt
       if outPath.isEmpty then IO.println llText else IO.FS.writeFile outPath llText
+      OptFacts.publish facts
       return 0
     | "build-exe" :: rest =>
       let fromOlean? := parseFromOleanArg? rest
@@ -506,12 +515,12 @@ def runMain (args : List String) : IO UInt32 := do
       let ltoMode ← buildLtoMode rest mode
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
-      let factsOut ← IO.ofExcept (OptFacts.outputOf rest)
+      let facts ← buildFacts rest
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
       let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
-        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out
+        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out facts
       if built then return 0
       let mutate ← ingestMutantFromEnv
       -- on success the replacement has written everything, and this process is done
@@ -522,7 +531,7 @@ def runMain (args : List String) : IO UInt32 := do
         | some (_, sequential) => sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
-            (enableDataflow := enableDataflow) (factsOut := factsOut) (inspect := fun module fallbacks stockC => do
+            (enableDataflow := enableDataflow) (facts := facts) (inspect := fun module fallbacks stockC => do
               if tryKernel then
                 let state ← get
                 let staticRuntime ← IR.onlyInitAndStd (← Lean.getEnv).header.moduleNames
@@ -536,7 +545,7 @@ def runMain (args : List String) : IO UInt32 := do
           | some r => pure (some r)
           | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
       finishBuild rest start nativeMod recp stockC compiled ((← why.get).map .error)
-        (parRefused.map (·.1))
+        (parRefused.map (·.1)) (facts := facts)
       return 0
     | "optimize" :: rest =>
       let some srcPath := positionalInput? rest
