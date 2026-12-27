@@ -176,51 +176,53 @@ theorem table_cases {f ltys rty} (h : rtTable table f = some (ltys, rty)) :
     · rename_i e; cases h; exact .inr ⟨eq_of_beq e, rfl, rfl⟩
     · cases h
 
-theorem fits : ExtFits (rtTable table) meaning where
+theorem fits : ExtFits 2 (rtTable table) meaning where
   shims := by decide
   args f ltys rty h := by rcases table_cases h with ⟨-, rfl, -⟩ | ⟨-, rfl, -⟩ <;> decide
-  res f ltys rty h vs v h' hs H _ he := by
+  res f ltys rty r n h vs v h' hs H hx _ he := by
     rcases table_cases hs with ⟨rfl, -, rfl⟩ | ⟨rfl, -, rfl⟩
     · cases vs with
       | cons => simp [meaning] at he
       | nil =>
         obtain ⟨h1, hi, e⟩ := Option.map_eq_some_iff.1 (show (heapRcInc h (.ptr 0) 1).map (Val.ptr 0, ·) = _ from he)
         cases e
-        obtain ⟨hi', H', hn⟩ := inc_nh hi H
-        have hl : 0 < h.nextAddr := by
-          cases hl : h.lookup? 0 with
-          | none => simp [heapRcInc, hl] at hi
-          | some o => exact (H.look hl).1
-        exact ⟨congrArg (Option.map (Val.ptr 0, ·)) hi', H', Nat.le_of_eq hn.symm, trivial,
-          fun a ha => by cases ha; exact hn ▸ hl⟩
-    · obtain ⟨a, b, x, y, h1, rfl, hx, hy, tx, ty, hd, ha⟩ := append_inv (show append h vs = _ from he)
-      obtain ⟨hd', H1, hn⟩ := dec_nh hd H
-      obtain ⟨ha', H', hn'⟩ := alloc_nh ha H1 (by simp)
-      have e := (alloc_eq ha).2.1
-      refine ⟨?_, H', hn' ▸ hn ▸ Nat.le_succ _, e ▸ trivial, fun c hc => ?_⟩
-      · have := append_intro (h := nh h) (a := a) (b := b) (x := no x) (y := no y) (h1 := nh h1)
-          (by rw [nh_lookup, hx]; rfl) (by rw [nh_lookup, hy]; rfl) tx ty hd'
-        show append (nh h) [.ptr a, .ptr b] = _
-        have ev : nv v = v := by rw [e]; rfl
-        rw [this, ev]
-        simpa [no] using ha'
-      · cases e.symm.trans hc; exact hn' ▸ Nat.lt_succ_self _
+        obtain ⟨hi', S⟩ := inc_nh hi H
+        have hl : 0 < h'.nextAddr := by rw [S.next]; exact Nat.lt_of_lt_of_le (by decide) hx.1
+        have e0 : nv r (.ptr 0) = .ptr 0 := congrArg Val.ptr (hx.2 0 (by decide))
+        refine ⟨r, n, ?_, S.to, trivial, fun a ha => by cases ha; exact hl⟩
+        rw [e0] at hi' ⊢
+        exact congrArg (Option.map (Val.ptr 0, ·)) hi'
+    · obtain ⟨a, b, x, y, h1, rfl, ha, hb, ta, tb, hd, hc⟩ := append_inv (show append h vs = _ from he)
+      obtain ⟨hd', S⟩ := dec_nh hd H
+      obtain ⟨rfl, hn, H', e⟩ := alloc_nh hc S.inv (by simp) (Nat.lt_succ_self n) (Nat.le_succ n)
+        fun c hc => Nat.ne_of_lt (S.inv.blocks _ (S.inv.cells c hc).1)
+      have e0 : nv (put r h1.nextAddr n) (.ptr h1.nextAddr) = .ptr n := congrArg Val.ptr (put_self r _ n)
+      refine ⟨_, _, ?_, ⟨H', Nat.le_refl _, by rw [hn, S.next]; exact Nat.le_succ _, fun a ha => put_lt r (S.next ▸ ha)⟩,
+        trivial, by rintro _ ⟨⟩; rw [hn]; exact Nat.lt_succ_self _⟩
+      rw [e, e0]
+      refine (append_intro (H.read ha) (H.read hb) ta tb hd').trans ?_
+      simp [heapAlloc, no, nh, Heap.writeCell]
 
 /-- Only the meaning of the functions in the table matters. -/
-theorem laws_congr {oracle Stops Rel sig} {e e' : ExtOracle} (h : RtLaws oracle Stops Rel sig e)
-    (he : ∀ f s, sig f = some s → ∀ vs h Q, e' f vs h Q → e f vs h Q) : RtLaws oracle Stops Rel sig e' :=
+theorem laws_congr {oracle Stops Pre Rel sig} {e e' : ExtOracle} (h : RtLawsOn oracle Stops Pre Rel sig e)
+    (he : ∀ f s, sig f = some s → ∀ vs h Q, e' f vs h Q → e f vs h Q) : RtLawsOn oracle Stops Pre Rel sig e' :=
   { h with ext := fun f l r hf φ h' m tys vals lvs Q a b c d q => h.ext f l r hf φ h' m tys vals lvs Q a b c d (he f _ hf _ _ _ q) }
 
-/-- The oracle of the witness. -/
-def oracle : LeanNative.Proofs.Lowering.ObjRel.Oracle := model (rtTable table) meaning
-
-/-- **The laws of the calls hold** for `oracle` and `ext`. -/
-theorem say_laws : RtLaws oracle (Limits (rtTable table) meaning) Holds (rtTable table) ext := by
-  refine laws_congr (model_laws fits) fun f ⟨l, r⟩ hf vs h Q hq => ?_
+theorem ext_meaning : ∀ f s, rtTable table f = some s → ∀ vs h Q, ext f vs h Q → semOf meaning f vs h Q := by
+  intro f ⟨l, r⟩ hf vs h Q hq
   rcases table_cases hf with ⟨rfl, -, -⟩ | ⟨rfl, -, -⟩
   · obtain ⟨rfl, h', hi, hq⟩ := hq
     exact ⟨(.ptr 0, h'), congrArg (Option.map (Val.ptr 0, ·)) hi, hq⟩
   · exact hq
+
+/-- The oracle of the witness. -/
+def oracle : LeanNative.Proofs.Lowering.ObjRel.Oracle := model (rtTable table) meaning
+
+/-- The calls of the model that find no memory. -/
+abbrev NoMemory : StopsAt := Full (rtTable table) meaning
+
+/-- **The laws of the calls hold** for `oracle` and `ext`. A call stops only if there is no memory left. -/
+theorem say_laws : RtLaws oracle NoMemory (Holds 2) (rtTable table) ext := laws_congr (model_laws fits) ext_meaning
 
 /-! ## The function and its runs in LNIR0 -/
 
@@ -341,14 +343,27 @@ theorem obsUp_tree (t : ValTree) : ObsUp [] fun v h => denote h v = some t := fu
 /-! ## The emitted function -/
 
 /-- The memory of the model at the call. -/
-def mem (xs ys : List (BitVec 8)) : ByteMem := enc (nh (heap xs ys))
+def mem (xs ys : List (BitVec 8)) : ByteMem := enc (nh id 4 (heap xs ys))
 
 /-- The LLVM arguments of a call of `say`. -/
 def llArgs (c : BitVec 8) : List LLVMVal := [.ptr 24, .ptr 32, .bits .i8 c]
 
-theorem say_mem (xs ys : List (BitVec 8)) : Holds at8 (heap xs ys) (mem xs ys) :=
-  ⟨rfl, rfl, ⟨by unfold KeysNodup; show [0, 1, 2, 3].Nodup; decide,
-    fun c hc => ⟨(heap_cells hc).1, fun v hv => by rw [(heap_cells hc).2] at hv; cases hv⟩⟩, show 4 ≤ cap by decide⟩
+theorem say_at (xs ys : List (BitVec 8)) : At 2 id 4 at8 (heap xs ys) (mem xs ys) where
+  map := rfl
+  mem := rfl
+  inv := ⟨by unfold KeysNodup; show [0, 1, 2, 3].Nodup; decide,
+    fun c hc => ⟨(heap_cells hc).1, fun v hv => by rw [(heap_cells hc).2] at hv; cases hv⟩, fun _ _ _ _ e => e, fun _ h => h⟩
+  room := by decide
+  fixed := ⟨show 2 ≤ 4 by decide, fun _ _ => rfl⟩
+
+theorem say_mem (xs ys : List (BitVec 8)) : Holds 2 at8 (heap xs ys) (mem xs ys) := ⟨_, _, say_at xs ys⟩
+
+/-- **All laws hold together, and no call may stop.** One relation `Pre` and one oracle meet every law with
+`Stops := False`, and `Pre` holds for the heap with the streams `stdout` and `stderr` and two strings of any length. A
+law speaks here about each call that starts in `Pre`: a heap that leaves one block free (`Free`). -/
+theorem laws_together : RtLawsOn oracle (fun _ _ _ => False) (Free 2) (Holds 2) (rtTable table) ext ∧
+    ∀ xs ys, Free 2 at8 (heap xs ys) (mem xs ys) :=
+  ⟨laws_congr (model_laws_free fits) ext_meaning, fun xs ys => ⟨_, _, say_at xs ys, by decide⟩⟩
 
 /-- **The theorem, applied to `say`.** The compiler emits text for the module, the text parses, and its function `say`
     returns what the LNIR0 function returns before optimization: for all strings `xs` and `ys` and every `c`. The
@@ -356,8 +371,8 @@ theorem say_mem (xs ys : List (BitVec 8)) : Holds at8 (heap xs ys) (mem xs ys) :
 theorem say_emitted : ∃ llText llEmit fnEmit,
     emitModuleLLVMExtAttr? (selected "say" sayModule [] .x86_64) .x86_64 = some llText ∧
     parseModule llText = some llEmit ∧ llEmit.fns.find? (·.name == "say") = some fnEmit ∧
-    ∀ xs ys c, RunsTo llEmit oracle (Limits (rtTable table) meaning) fnEmit (llArgs c) (mem xs ys) []
-      (Good Holds .obj at8 (heap xs ys)
+    ∀ xs ys c, RunsTo llEmit oracle NoMemory fnEmit (llArgs c) (mem xs ys) []
+      (Good (Holds 2) .obj at8 (heap xs ys)
         fun v h => denote h v = some (result xs ys c)) := by
   obtain ⟨-, llText, llEmit, hEmit, hParse, -, H⟩ :=
     pipeline_emit_llvm_rt_from (ext_laws sayModule) "say" [] ["say"] table .x86_64 say_ok say_laws
@@ -400,7 +415,7 @@ def returns : Option CalleeRes → Bool
     all larger depths, and the result stands for the tree that the LNIR0 function returns. -/
 theorem say_returns {k xs ys c} (hk : returns (emittedRun k xs ys c) = true) :
     ∃ lv m v h φ, ∀ n, k ≤ n → emittedRun n xs ys c = some (.returned (some lv) m) ∧
-      denote h v = some (result xs ys c) ∧ Holds φ h m ∧ VRel φ .obj v lv := by
+      denote h v = some (result xs ys c) ∧ Holds 2 φ h m ∧ VRel φ .obj v lv := by
   obtain ⟨llText, ll, fn, h1, h2, h3, H⟩ := say_emitted
   obtain ⟨entry, rest, σ, h4, h5, hr⟩ := H xs ys c
   obtain ⟨out, K, hK, hG⟩ := hr.result
@@ -470,7 +485,7 @@ theorem rejects_twice : accepts { moduleName := "m", decls := (one (.ret 0)).dec
   decide +kernel
 
 /-- An oracle without answers obeys no law that allows no stop. -/
-theorem rejects_silent : ¬ RtLaws (fun _ _ _ => none) (fun _ _ _ => False) Holds (rtTable table) ext := fun C => by
+theorem rejects_silent : ¬ RtLaws (fun _ _ _ => none) (fun _ _ _ => False) (Holds 2) (rtTable table) ext := fun C => by
   rcases C.ext "lean_native_rt_get_stdout" [] .obj rfl at8 (heap [] []) (mem [] []) [] [] [] (fun _ _ => True) rfl
     (say_mem [] []) trivial (fun _ h => by cases h) ⟨rfl, _, rfl, trivial⟩ with ⟨_, h, -⟩ | ⟨-, h⟩
   · cases h
@@ -481,15 +496,15 @@ def swapped : LeanNative.Proofs.Lowering.ObjRel.Oracle := fun f lvs m =>
   if f = "lean_native_rt_get_stdout" then some ⟨some (.ptr 16), m⟩ else oracle f lvs m
 
 /-- C code that returns the wrong stream breaks the law of declared functions, whatever `Stops` allows. -/
-theorem rejects_swapped (Stops : StopsAt) : ¬ RtLaws swapped Stops Holds (rtTable table) ext := fun C => by
+theorem rejects_swapped (Stops : StopsAt) : ¬ RtLaws swapped Stops (Holds 2) (rtTable table) ext := fun C => by
   rcases C.ext "lean_native_rt_get_stdout" [] .obj rfl at8 (heap [] []) (mem [] []) [] [] [] (fun v _ => v = .ptr 0) rfl
     (say_mem [] []) trivial (fun _ h => by cases h) ⟨rfl, _, rfl, rfl⟩ with ⟨_, h, _, h', φ', rfl, a, -, r⟩ | ⟨h, -⟩
   · cases h
     rcases r with ⟨-, h⟩ | ⟨lv, h, p, hp, rfl⟩
     · cases h
     · cases h
-      rw [a.rel.1] at hp
-      exact absurd (show (16 : BitVec 64) = BitVec.ofNat 64 (at8 0) from hp) (by decide)
+      have e : φ' 0 = at8 0 := a.keep 0 (by decide)
+      exact absurd (hp.trans (congrArg (BitVec.ofNat 64) e)) (by decide)
   · cases h
 
 /-- A start heap without the two streams is not allowed. -/
