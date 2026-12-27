@@ -54,16 +54,16 @@ private def withRecords (user : Environment) (d : DefinitionVal) : CoreM Unit :=
     Compiler.LCNF.main #[n] {}
   ThreadRules.addFresh user d
 
-/-- Fresh, exported-level imports for trusted module fixtures only. Preserve the
+/-- Fresh direct imports for trusted module fixtures only. Preserve the
 original flags of direct toolchain imports, not the user extension state. Guard
 against non-toolchain transitive dependencies as well. This is not a loader for
 untrusted input; elaboration has already executed the fixture. -/
-private def cleanModule (user : Environment) : CoreM Environment := do
+private def cleanModule (user : Environment) (level : OLeanLevel) : CoreM Environment := do
   unless user.header.isModule do throwError "expected module fixture"
   let imports ← user.header.imports.filterM fun i => LeanNative.IR.isToolchainModule i.module
   unless imports.any (·.module == `Init) do throwError "missing Init"
   unsafe Lean.enableInitializersExecution
-  let fresh ← Lean.importModules imports {} (loadExts := true) (level := .exported)
+  let fresh ← Lean.importModules imports {} (loadExts := true) (level := level)
   unless ← fresh.header.moduleNames.allM (fun n => LeanNative.IR.isToolchainModule n) do
     throwError "unexpected non-toolchain dependency"
   return fresh
@@ -112,7 +112,11 @@ private def scan : CoreM Unit := do
   -- A miss can mean unavailable dependencies or a mismatch, not necessarily different code.
   let stock ← followsStock (roots.toList.map symbol)
   let records ← replayStatus roots (withRecords env)
-  let fresh ← cleanModule env
+  let directPrivate ← cleanModule env .private
+  let control ← replayStatus roots fun d => do
+    setEnv directPrivate
+    withRecords env d
+  let fresh ← cleanModule env .exported
   -- Only replace the clean starting environment inside the isolated replay.
   -- The original reachedCode and exact equality check remain in stockCandidates.
   let matched ← replayStatus roots fun d => do
@@ -123,6 +127,8 @@ private def scan : CoreM Unit := do
       let unknown := calls.filter (!quiet ·)
       let sites ← indirectSites root
       IO.println (Json.mkObj [("localIndirectBodies", toJson sites),
+        ("directPrivateMatched", toJson ((control root).1 == "matched")),
+        ("directPrivateStatus", toJson (control root).1), ("directPrivateError", toJson (control root).2),
         ("moduleReplayMatched", toJson ((matched root).1 == "matched")),
         ("moduleReplayStatus", toJson (matched root).1), ("moduleReplayError", toJson (matched root).2),
         ("recordReplayMatched", toJson ((records root).1 == "matched")),
