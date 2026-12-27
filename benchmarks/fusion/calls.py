@@ -34,10 +34,18 @@ def check(work):
     search = os.environ.get('LEAN_PATH', '')
     tools(work)
     os.environ['LEAN_PATH'] = search  # load the driver, not the trial-only oleans
-    cases = scan(Path('benchmarks/fusion/CallCases.lean').read_text(), work, ['plain', 'traced', 'callback', 'subtotal'])
+    cases = scan(Path('benchmarks/fusion/CallCases.lean').read_text(), work,
+                 ['plain', 'traced', 'callback', 'subtotal', 'nestedSum', 'prefixSum',
+                  'flaggedSum', 'labelSum', 'changed'])
+    if 'Nat.sub' not in cases['changed']['calls'] or 'Nat.sub' in cases['changed.trialFold']['calls']:
+        raise ValueError('revisit scoped csimp control')
     for name, row in cases.items():
-        if row['stockMatched'] != (not name.startswith('subtotal')):
+        base = name.split('.')[0]
+        if row['stockMatched'] != (base in {'plain', 'traced', 'callback'}):
             raise ValueError(f'revisit stock comparison: {row}')
+        added = base in {'subtotal', 'flaggedSum'} or name == 'changed.trialFold'
+        if row['recordReplayMatched'] != (row['stockMatched'] or added):
+            raise ValueError(f'revisit record comparison: {row}')
         if ('dbgTrace' in row['outsideQuiet']) != name.startswith('traced'):
             raise ValueError(row)
         if bool(row['localIndirectBodies']) != name.startswith('callback'):
@@ -54,6 +62,8 @@ def check(work):
     before, after = (root / 'programs/order_report.lean').read_text().split('def main ')
     src = 'module\nmeta import Generate\npublic section\n' + before + '\n#trial_fold off\ndef main ' + after
     report = scan(src, work, ['report'])
+    if any(row['stockMatched'] or row['recordReplayMatched'] for row in report.values()):
+        raise ValueError('revisit open report replay result')
     if not all(row['outsideQuiet'] for row in report.values()):
         raise ValueError('revisit open report quiet-list result')
     for rows in [cases, report]:
