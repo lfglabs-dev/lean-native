@@ -152,7 +152,7 @@
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 169,
       "Proofs.Lowering": 58,
-      "Proofs.Passes": 788,
+      "Proofs.Passes": 786,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -944,8 +944,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2546,
-    "pure_kernel_theorem_unique": 2546,
+    "pure_kernel_theorem_entries": 2544,
+    "pure_kernel_theorem_unique": 2544,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -965,7 +965,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "43fda588e96a68bcc84fc6896169c302d39608124b70f7db08496774020d1e21",
+  "continuity_tree_sha256": "e09bf73d9c4832335915bb6f910d8cdb1b613bd5071487ec077345777c0be217",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1933,7 +1933,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "44e56cbfa3b0655d6998cb96479441bf3ac6a4e7b91af259d3d534c5d291be1b",
+  "evidence_tree_sha256": "3b247ac03310f92e394180674ba93df827f7014d25c7eaa2ccf6eec670ab6e4b",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2142,7 +2142,7 @@
       }
     ]
   },
-  "git_revision": "92f53d4a495ececcf9bfd56d169a035775abfca5",
+  "git_revision": "e6d0afd682a20655428bf02c586169c165589729",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
