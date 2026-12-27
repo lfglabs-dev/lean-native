@@ -6,6 +6,7 @@ import LeanNative.Transform.PerceusReuse
 import LeanNative.Transform.WordPeephole
 import LeanNative.Transform.NatCountdownSpec
 import LeanNative.Analysis.RangePlan
+import LeanNative.Analysis.UnpackPlan
 
 /-!
 # Deterministic `LNIR0` Pass Pipeline (`LeanNative.Transform.Pipeline`)
@@ -80,5 +81,12 @@ theorem runPipeline_fst (passes : List LNIRPass) (m : Module) (acc : List PassSt
 
 theorem optimizeModuleCore_eq (m : Module) : optimizeModuleCore m = (optimizeModule m).1 :=
   (runPipeline_fst defaultPasses m []).symm
+
+/-- Loops keep their state in registers instead of objects. The plan is untrusted: `UnpackLoops.runModule` checks
+    it, and leaves the module as it is when it does not fit. -/
+def unpackLoops (m : Module) : Module := UnpackLoops.runModule Analysis.UnpackPlan.plan m
+
+/-- What a build runs: `unpackLoops`, then the eleven stages. -/
+def optimizeAll (m : Module) : Module := optimizeModuleCore (unpackLoops m)
 
 end LeanNative.Transform

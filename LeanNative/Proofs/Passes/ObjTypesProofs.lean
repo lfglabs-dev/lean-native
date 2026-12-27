@@ -39,6 +39,12 @@ def ObjExt (sigs : List (String × List LNIRType × LNIRType)) (ext : ExtOracle)
   ∀ f s, outside sigs f = some s → ∀ vs h Q, Fit s.1 vs → HeapConf h → ext f vs h Q →
     ext f vs h fun v h' => Q v h' ∧ (s.2 = true → isObjVal v = true) ∧ HeapConf h'
 
+/-- `ObjExt` for two oracles: on arguments that fit, `ext'` can do what `ext` does. It serves a proof that knows only
+    of `ext'` what a checked module can ask of it. -/
+def ObjExtTo (sigs : List (String × List LNIRType × LNIRType)) (ext ext' : ExtOracle) : Prop :=
+  ∀ f s, outside sigs f = some s → ∀ vs h Q, Fit s.1 vs → HeapConf h → ext f vs h Q →
+    ext' f vs h fun v h' => Q v h' ∧ (s.2 = true → isObjVal v = true) ∧ HeapConf h'
+
 /-- On entry the parameters declared `.obj` hold objects, and so do the object fields of the heap. -/
 def objAdm : DeclAdmitted := fun _ ps _ e h => Objs (objParams ps) e ∧ HeapConf h
 
@@ -323,8 +329,8 @@ theorem branch {h : Heap} (hh : HeapConf h) (hG : Objs G e) {d : Option Code} {e
 
 /-- **In a module that passes the check, variables declared `.obj` hold objects in every run**: a property that
     is closed under `Rules`, which hand out this fact, holds of the run. -/
-theorem typed_eval {m : Module} {ext : ExtOracle} {P : VarEnv → JPEnv → Heap → Code → (Val → Heap → Prop) → Prop}
-    (R : Rules (progOf ext m) P) (T : typed m = true) (X : ObjExt m.externSigs ext)
+theorem typed_eval {m : Module} {ext ext' : ExtOracle} {P : VarEnv → JPEnv → Heap → Code → (Val → Heap → Prop) → Prop}
+    (R : Rules (progOf ext' m) P) (T : typed m = true) (X : ObjExtTo m.externSigs ext ext')
     {jps : JPEnv} {h : Heap} {c : Code} {Q : Val → Heap → Prop} (H : OmniEval (progOf ext m) e jps h c Q) :
     ∀ {ret js G}, Objs G e → Scope (sigOf m) ret js jps → HeapConf h → check (sigOf m) ret js G c = true →
       P e jps h c fun v t => Q v t ∧ (ret = true → isObjVal v = true) ∧ HeapConf t := by
@@ -426,8 +432,8 @@ theorem typed_eval {m : Module} {ext : ExtOracle} {P : VarEnv → JPEnv → Heap
     exact R.guardFalse a (ih hG hS hh w.2)
 
 /-- The run of a declaration of a checked module, entered as `objAdm` says. -/
-theorem typed_run {m : Module} {ext : ExtOracle} {P : VarEnv → JPEnv → Heap → Code → (Val → Heap → Prop) → Prop}
-    (R : Rules (progOf ext m) P) (T : typed m = true) (X : ObjExt m.externSigs ext) {d : Decl}
+theorem typed_run {m : Module} {ext ext' : ExtOracle} {P : VarEnv → JPEnv → Heap → Code → (Val → Heap → Prop) → Prop}
+    (R : Rules (progOf ext' m) P) (T : typed m = true) (X : ObjExtTo m.externSigs ext ext') {d : Decl}
     (hd : d ∈ m.decls) {f : String} {roots : List Addr} {h : Heap} {Q : Val → Heap → Prop}
     (A : objAdm f d.params roots e h) (H : OmniEval (progOf ext m) e [] h d.body Q) :
     P e [] h d.body fun v t => Q v t ∧ ((d.retTy == .obj) = true → isObjVal v = true) ∧ HeapConf t :=
