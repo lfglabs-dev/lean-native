@@ -35,6 +35,7 @@ import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Lowering.LowerJPSubst
 import LeanNative.Proofs.Lowering.LowerJPBlocks
 import LeanNative.Proofs.Lowering.LowerJPDag
+import LeanNative.Proofs.Lowering.RtBlocks
 import LeanNative.Proofs.Lowering.PipeLowerJP
 import LeanNative.Proofs.Continuity.SelectionAndLookup
 import LeanNative.Proofs.Continuity.AttrContinuity
