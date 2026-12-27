@@ -12,3 +12,13 @@
 /runtime/*                                 @Th0rgal
 /c/*                                       @Th0rgal
 /scripts/*                                 @Th0rgal
+/verification/continuity/report.py         @Th0rgal
+/verification/continuity/test_report.py    @Th0rgal
+/verification/continuity/trusted_size.py   @Th0rgal
+/verification/continuity/TRUSTED_SIZE.md   @Th0rgal
+/verification/machine-code/*.py            @Th0rgal
+/verification/machine-code/*/manifest.json @Th0rgal
+/verification/machine-code/*/fetch.sh      @Th0rgal
+/verification/machine-code/x86-64/port.patch @Th0rgal
+/verification/machine-code/arm64/vendor/   @Th0rgal
+/verification/machine-code/*/lower/evidence/ @Th0rgal

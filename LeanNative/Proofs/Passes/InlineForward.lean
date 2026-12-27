@@ -37,26 +37,7 @@ open LeanNative.Proofs.Passes.Own (matchCases_ref)
 
 /-! ## Code without `copy` -/
 
-mutual
-/-- No `copy` occurs in the code. -/
-def noCopy : Code → Bool
-  | .letOp _ _ op _ k => op != .copy && noCopy k
-  | .letLit _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
-  | .call _ _ _ _ k => noCopy k
-  | .cases _ alts d => noCopyAlts alts && noCopyOpt d
-  | .jp _ _ b k => noCopy b && noCopy k
-  | .guard _ f r => noCopy f && noCopy r
-  | .jmp _ _ | .ret _ | .unreachable => true
-
-def noCopyAlts : List (Alt Code) → Bool
-  | [] => true
-  | .ctorAlt _ _ _ b :: rest => noCopy b && noCopyAlts rest
-  | .litAlt _ b :: rest => noCopy b && noCopyAlts rest
-
-def noCopyOpt : Option Code → Bool
-  | none => true
-  | some d => noCopy d
-end
+export LeanNative.Transform.InlineGuard (noCopy noCopyAlts noCopyOpt inlineForwardOK)
 
 mutual
 /-- `noCopy` for a join-point closure and the closures it captured. -/
@@ -174,16 +155,19 @@ theorem inline_lax {ext : ExtOracle} {m : Module} (hN : NamesNodup m) {d : Decl}
 /-- InlineCases, then CopyForward: the first two stages of the pipeline. -/
 def inlineForward (m : Module) : Module := CopyForward.runModule (InlineCases.runModule m)
 
-/-- **The check**: distinct names, no `reuse` after inlining, no `copy` after `CopyForward`. -/
-def inlineForwardOK (m : Module) : Bool :=
-  decide (NamesNodup m) && decide (ReuseFree (inlineModule m)) && (inlineForward m).decls.all (noCopy ·.body)
-
 /-- Normalized values, and only the parameters are bound. -/
 def inlineAdm : DeclAdmitted := fun fn ps roots env h => BoundIn ps env ∧ foldAdm fn ps roots env h
 
 theorem inlineForward_eq (m : Module) :
     inlineForward m = CopyForward.runModule (foldModule (inlineModule m)) := by
-  rw [inlineForward, runModule_eq_fold]; rfl
+  rw [inlineForward, runModule_eq_fold]
+
+/-- What the check says. -/
+theorem inlineForwardOK_iff {m : Module} : inlineForwardOK m = true ↔
+    NamesNodup m ∧ ReuseFree (inlineModule m) ∧ ∀ d ∈ (inlineForward m).decls, noCopy d.body = true := by
+  simp only [inlineForwardOK, InlineGuard.accepts, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+    and_assoc, inlineForward_eq]
+  rfl
 
 theorem find_inlineForward {m : Module} {fn : String} {d : Decl} (hd : m.decls.find? (·.name == fn) = some d) :
     (inlineForward m).decls.find? (·.name == fn) =
@@ -199,8 +183,7 @@ theorem find_inlineForward {m : Module} {fn : String} {d : Decl} (hd : m.decls.f
 /-- **InlineCases followed by CopyForward refines every module that passes the check.** -/
 theorem inlineForward_modRefines {ext : ExtOracle} (hN : ∀ m, ExtNorm (progOf ext m)) {m : Module}
     (hC : inlineForwardOK m = true) : ModRefines ext inlineAdm m (inlineForward m) := by
-  simp only [inlineForwardOK, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hC
-  obtain ⟨⟨hNd, hRF⟩, hNC⟩ := hC
+  obtain ⟨hNd, hRF, hNC⟩ := inlineForwardOK_iff.mp hC
   intro fn d hd
   have hd' := find_inlineForward hd
   rw [inlineForward_eq] at hNC hd' ⊢
@@ -215,5 +198,20 @@ theorem inlineForward_modRefines {ext : ExtOracle} (hN : ∀ m, ExtNorm (progOf 
   have h3 := h2 _ (CopyForwardProofs.forward_closed copyOnly_lax ext _) 
     (CopyForward.params [] d.params) id _ [] (fun _ => rfl) trivial (fun _ _ _ => Iff.rfl)
   exact (h3 _ (omni_of_lax hNC) (hNC _ (List.mem_of_find?_eq_some hd')) trivial).mono fun _ _ hq => hq.1
+
+/-- The first pipeline stage is `InlineCases` where the check succeeds, and does nothing elsewhere. -/
+theorem guard_eq (m : Module) :
+    InlineGuard.runModule m = if inlineForwardOK m then InlineCases.runModule m else m := by
+  rw [runModule_eq_fold]
+  show { m with decls := if inlineForwardOK m then _ else m.decls } = _
+  split <;> rfl
+
+/-- **The first two pipeline stages refine every module.** -/
+theorem guardForward_modRefines {ext : ExtOracle} (hN : ∀ m, ExtNorm (progOf ext m)) (m : Module) :
+    ModRefines ext inlineAdm m (CopyForward.runModule (InlineGuard.runModule m)) := by
+  rw [guard_eq]
+  split
+  · rename_i hC; exact inlineForward_modRefines hN hC
+  · exact fun fn d hd => (CopyForwardProofs.copyForward_passSound ext inlineAdm m trivial).2 fn d hd
 
 end LeanNative.Proofs.Passes.InlineForward

@@ -46,7 +46,7 @@ private def lock_lcnf_pipeline_emit :
       MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true →
       ∀ {A : String → Bool}, (∀ n₀, ExtRenameOn A ext n₀) → extCallsIn A raw = true →
       (∀ m, ExtNorm (progOf ext m)) →
-      LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineCases.runModule raw) →
+      LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule raw) →
       ExtOwnSig extSig ext →
       (∀ m, ExternDet (progOf ext m)) →
       pipeEmitFnOK extSig filePath raw fb S fn arch = true →

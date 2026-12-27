@@ -171,9 +171,7 @@ theorem fold_simR {progR progO : ProgEnv} (hX : progO.extCall = progR.extCall)
 
 /-! ## Module level -/
 
-def foldDecl (d : Decl) : Decl := { d with body := foldCasesCode [] d.body }
-
-def foldModule (m : Module) : Module := { m with decls := m.decls.map foldDecl }
+export LeanNative.Transform.InlineGuard (foldDecl foldModule)
 
 /-- Normalized entry environment and heap. -/
 def foldAdm : DeclAdmitted := fun _ _ _ env h => EnvNorm env ∧ HeapNorm h
