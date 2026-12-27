@@ -1561,6 +1561,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.count_modRefines
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.unchecked_not_modRefines
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.count_planned
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.feed_unplanned
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.fetched_planned
   , ``LeanNative.Proofs.Passes.PipelineRefines.model'_range
   , ``LeanNative.Proofs.Passes.PipelineRefines.model'_objExt
   , ``LeanNative.Proofs.Passes.PipelineRefines.beforeCountdown_externSigs
