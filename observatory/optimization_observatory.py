@@ -20,8 +20,8 @@ OUT_JSON = OBS_DIR / "evidence" / "optimization_observatory.json"
 OUT_MD = OBS_DIR / "OPTIMIZATION_REPORT.md"
 SCHEMA = "lean-native.optimization_observatory.v1"
 DECISIONS_JSON = OBS_DIR / "evidence" / "optimization_decisions.json"
-DECISIONS_SCHEMA = "lean-native.optimization_decisions.v3"
-FACTS_SCHEMA = "lean-native-opt-facts/3"
+DECISIONS_SCHEMA = "lean-native.optimization_decisions.v4"
+FACTS_SCHEMA = "lean-native-opt-facts/4"
 CLANG_SCHEMA = "lean-native-clang-remarks/1"
 CLANG_PASSES = ("loop-vectorize", "slp-vectorizer")
 CLANG_LTO = ("off", "thin")
@@ -276,6 +276,11 @@ def check_decisions(ev: dict, catalog: list[dict]) -> None:
                 raise ValueError("a held-out program has a row of its own")
             if [s["pass"] for s in row["stages"]] != [c["pass"] for c in catalog]:
                 raise ValueError(f"{row['id']}: stages differ from defaultPasses")
+            # `signed-div-branch` finds its own division again, so the compiler does not try it a second time.
+            if set(row["once_more"]) != {c["pass"] for c in catalog} - {"signed-div-branch"}:
+                raise ValueError(f"{row['id']}: the second look misses a pass")
+            if any(not 0 <= c["programs"] <= min(c["declarations"], row["programs"]) for c in row["once_more"].values()):
+                raise ValueError(f"{row['id']}: more programs than declarations or programs in the second look")
             check_clang(row, group != "real_world")
             if sealed == ("hot" in row):
                 raise ValueError(f"{row['id']}: only an open program names its functions, and each one does")
@@ -376,7 +381,8 @@ def decision_row(name: str, facts: dict, profile: dict | None) -> dict:
         stages.append({"pass": s["pass"], "considered": s["considered"], "applied": s["applied"],
                        "not_applied": s["not_applied"], "applied_in": applied,
                        "reasons": {r: cell(v) for r, v in sorted(by_reason.items())}})
-    return {"id": name, "programs": 1, "profiled": int(bool(samples)), "stages": stages, **stock_functions(facts, profile)}
+    again = {x["pass"]: {"declarations": len(x["declarations"]), "programs": int(bool(x["declarations"]))} for x in facts["once_more"]}
+    return {"id": name, "programs": 1, "profiled": int(bool(samples)), "stages": stages, "once_more": again, **stock_functions(facts, profile)}
 
 
 def clang_row(name: str, remarks: dict, lto: str, profile: dict | None) -> dict:
@@ -510,7 +516,7 @@ def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
                        "reasons": sorted(rows, key=lambda r: (-r["sites"], r["reason"]))})
     return {"collected_from": ev["collected_from"], "programs": {g: sums[g]["programs"] for g in CORPUS_GROUPS},
             "profiled": {g: sums[g]["profiled"] for g in CORPUS_GROUPS}, "stages": stages,
-            "clang": summarize_clang(ev),
+            "once_more": total["once_more"], "clang": summarize_clang(ev),
             "stock_time": {"mean_permille": round(total["stock_time"]["permille"] / max(1, total["profiled"])),
                            "programs_over_half": total["stock_time"]["programs_over_half"]},
             "stock_reasons": [{"when": k, "reason": r, "functions": c["functions"], "programs": c["programs"], "mean_time_permille": mean(c)}
@@ -615,6 +621,10 @@ def render_decisions(d: dict) -> list[str]:
         unseen.setdefault(s["pass"], {r["reason"] for r in s["reasons"]}).intersection_update(r["reason"] for r in s["reasons"] if not r["sites"])
     lines += ["", "Reasons on the closed lists that no site had: "
               + "; ".join(f"`{p}`: " + ", ".join(f"`{r}`" for r in sorted(rs)) for p, rs in unseen.items() if rs) + ".", "",
+              "Missed optimizations: every pass once more on the finished module. `signed-div-branch` is left out, because it finds its own "
+              "division again behind its branch.", "",
+              "| Pass | Declarations it still changes | Programs |", "| :--- | ---: | ---: |",
+              *(f"| `{p}` | {c['declarations']} | {c['programs']} of {n} |" for p, c in d["once_more"].items()), "",
               "### Functions left to stock Lean", "",
               f"No rewrite of any pass is in their machine code. They hold {d['stock_time']['mean_permille'] / 10:.1f} % of the CPU samples "
               f"(mean over the {sum(d['profiled'].values())} profiled programs) and more than half in {d['stock_time']['programs_over_half']} "
@@ -773,7 +783,7 @@ def run_self_test() -> None:
     assert scan_snippet_for_specialization("LeanNative/Transform/Baz.lean", "if d.structuralHash == 42 then y")
     assert not scan_snippet_for_specialization("LeanNative/Transform/Ok.lean", '-- nqueens in comment\nif fn.name == "lean_native_rt_box" then x')
     decision_self_test()
-    print("optimization_observatory self-test: PASS (46 checks, including epistemic, firewall & decision-record mutants)")
+    print("optimization_observatory self-test: PASS (48 checks, including epistemic, firewall & decision-record mutants)")
 
 
 def decision_self_test() -> None:
@@ -819,6 +829,8 @@ def decision_self_test() -> None:
                                                      for by in k.values() for c in by.values()).update(functions=0))
     assert template_of("l___private_Init_While_0__repeatM_erased___at___00f_spec__0___redArg") == "repeatM_erased"
     assert template_of("l_f") == "own code"
+    caught("misses a pass", lambda ev, row: row["once_more"].popitem() and None)
+    caught("more programs than", lambda ev, row: row["once_more"]["inline-cases"].update(declarations=0, programs=1))
     caught("row of its own", lambda ev, row: row.update(id=SEALED_HOLDOUT_IDS[0]))
     caught("row of its own", lambda ev, row: ev["groups"]["ordinary_held_out"][0].update(id=SEALED_HOLDOUT_IDS[0]))
     caught("misses a corpus group", lambda ev, row: ev["groups"].pop("real_world") and None)
