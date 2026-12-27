@@ -29,7 +29,7 @@ def positionalInput? (args : List String) : Option String :=
     | "-o" :: _ :: rest | "--backend" :: _ :: rest | "--backend-receipt" :: _ :: rest
     | "--arch" :: _ :: rest | "--lto" :: _ :: rest | "--opt" :: _ :: rest | "--program" :: _ :: rest
     | "--module" :: _ :: rest | "--out-dir" :: _ :: rest | "--runs" :: _ :: rest
-    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest =>
+    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest | "--cpu" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
     | tok :: rest =>
@@ -363,10 +363,13 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let recPath := findFlagVal rest "--backend-receipt" ""
   let arch := TargetArch.hostDefault
   let exe := match stage with | some (dir, _) => (dir / "exe").toString | none => outBin
-  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode text?
+  let cpu? ← (← IO.ofExcept (CpuLevel.ofArgs rest mode arch)).mapM fun level => do
+    let clang ← resolveClangBin (← resolveLeanSysroot)
+    CpuLevel.resolve (fun args input => runCheckedCmd clang args input) level arch
+  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode text? (cpu? := cpu?)
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch (← policyLtoMode mode ltoMode arch) optFlag
-    (rest.contains "--enable-dataflow")
+    (rest.contains "--enable-dataflow") (cpu?.elim "" (·.key))
   let installed : List (String × Lean.Json) ← match kernel with
     | some (.ok fields) => pure (fields ++ [("executable_sha256", .str (← Par.sha256Of exe))])
     | _ => pure []
@@ -375,8 +378,9 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
     IO.FS.rename (exe ++ ".lnir.ll") (outBin ++ ".lnir.ll")
     IO.FS.rename exe outBin
   let _ ← ArtifactCache.emitStage4Receipt targetDigest (KernelRoute.policyDigest policy kernel) recp
-    {} (findFlagVal rest "--receipt-out" "") (kernel := installed)
+    {} (findFlagVal rest "--receipt-out" "") (kernel := installed) (cpu? := cpu?.map (·.json))
   let json ← Par.sequentialJson recp.toJson outBin parRefused
+  let json := cpu?.elim json fun c => s!"{json.dropEnd 1},\"cpu\":{c.json.compress}}"
   let json := match kernel with
     | some (.ok _) => KernelRoute.receiptField json installed
     | some (.error why) => KernelRoute.receiptField json (KernelRoute.ordinary why)
@@ -411,8 +415,9 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--dataflow-workers=W] [--no-kernel]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--dataflow-workers=W] [--no-kernel] [--cpu=x86-64|x86-64-v2|x86-64-v3|x86-64-v4|native]"
   IO.println "    --dataflow-workers=W (1 to 16, 1 builds sequentially): one loop on W threads; needs --backend=hybrid --enable-dataflow. --lto=thin is accepted, but a build with threads compiles lnir.o as machine code and does no ThinLTO link."
+  IO.println "    --cpu (default: x86-64; on ARM64 only native, or no --cpu; needs --backend=hybrid; with --dataflow-workers only x86-64): machine code for this processor level and newer ones; native is the processor of this machine. Float results stay the same. The program does not choose at run time: on an older processor glibc 2.37 or newer refuses to start it (CPU ISA level is lower than required). glibc 2.33 to 2.36 does too, but may overlook missing BMI1 and BMI2. There, with older versions, on ARM64, on macOS, and for what native has beyond the greatest x86-64 level it includes, the program can end with an illegal instruction instead."
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
   IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
@@ -424,6 +429,8 @@ def printUsage : IO Unit := do
 
 def runMain (args : List String) : IO UInt32 := do
   try
+    if args.any CpuLevel.isFlag && args.head? != some "build-exe" then
+      throw <| IO.userError s!"[lean-native] {CpuLevel.flagName} is an option of build-exe only"
     match args with
     | "lint" :: rest =>
       LeanNative.Lint.Runner.runCLI rest
@@ -518,6 +525,7 @@ def runMain (args : List String) : IO UInt32 := do
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
       let arch := TargetArch.hostDefault
+      let _ ← IO.ofExcept (CpuLevel.ofArgs rest mode arch)
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
       let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow

@@ -26,6 +26,7 @@ import LeanNative.Driver.BackendMode
 import LeanNative.Backend.ExtAttrs
 import LeanNative.Driver.ArtifactCache
 import LeanNative.Driver.BuildExe
+import LeanNative.Driver.CpuLevel
 import LeanNative.Driver.Census
 import LeanNative.Driver.Optimize
 import LeanNative.Driver.Wave1Rows
