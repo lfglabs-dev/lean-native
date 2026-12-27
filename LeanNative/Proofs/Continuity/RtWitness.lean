@@ -16,6 +16,7 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Transform
 open LeanNative.Backend.TargetIR LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower LeanNative.Backend.ExtAttrs
 open LeanNative.Proofs.Lowering.RtSim LeanNative.Proofs.Continuity.RtModel
 open LeanNative.Proofs.Lowering.ObjRel (VRel TysO)
+open LeanNative.Proofs.Lowering.LowerSim (execBlockBy_mono runCallWith_mono_oracle)
 open LeanNative.Proofs.Passes LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.ExtOn
 open LeanNative.Proofs.Passes.ObsUp LeanNative.Proofs.Passes.OptStep LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.DeadRel
@@ -33,7 +34,7 @@ def append (h : Heap) : List Val → Option (Val × Heap)
   | [.ptr a, .ptr b] =>
     (h.lookup? a).bind fun x => (h.lookup? b).bind fun y =>
       if x.tag = strTag ∧ y.tag = strTag then
-        (heapRcDec h (.ptr a) 1).bind fun h1 => heapAlloc h1 strTag [] (x.scalars ++ y.scalars)
+        (dec1 h (.ptr a)).bind fun h1 => heapAlloc h1 strTag [] (x.scalars ++ y.scalars)
       else none
   | _ => none
 
@@ -42,7 +43,7 @@ theorem append_inv {h vs r} (he : append h vs = some r) : ∃ a b x y h1, vs = [
     heapRcDec h (.ptr a) 1 = some h1 ∧ heapAlloc h1 strTag [] (x.scalars ++ y.scalars) = some r := by
   unfold append at he
   split at he
-  · simp only [Option.bind_eq_some_iff] at he
+  · simp only [dec1_eq, Option.bind_eq_some_iff] at he
     obtain ⟨x, hx, y, hy, he⟩ := he
     split at he
     · rename_i ht
@@ -54,7 +55,7 @@ theorem append_inv {h vs r} (he : append h vs = some r) : ∃ a b x y h1, vs = [
 theorem append_intro {h a b x y h1} (hx : h.lookup? a = some x) (hy : h.lookup? b = some y) (tx : x.tag = strTag)
     (ty : y.tag = strTag) (hd : heapRcDec h (.ptr a) 1 = some h1) :
     append h [.ptr a, .ptr b] = heapAlloc h1 strTag [] (x.scalars ++ y.scalars) := by
-  simp [append, hx, hy, tx, ty, hd]
+  simp [append, dec1_eq, hx, hy, tx, ty, hd]
 
 /-- `model'`, and `append` for `string_append`. -/
 def strExt : ExtOracle := fun fn args h Q =>
@@ -220,5 +221,278 @@ theorem say_laws : RtLaws oracle (Limits (rtTable table) meaning) Holds (rtTable
   · obtain ⟨rfl, h', hi, hq⟩ := hq
     exact ⟨(.ptr 0, h'), congrArg (Option.map (Val.ptr 0, ·)) hi, hq⟩
   · exact hq
+
+/-! ## The function and its runs in LNIR0 -/
+
+/-- `say s t c`: for `c = 0` the triple of `stdout`, `s` and `s` again; otherwise `stdout` and `s ++ t`. -/
+def sayDecl : Decl :=
+  { name := "say", params := [{ id := 0, ty := .obj }, { id := 1, ty := .obj }, { id := 2, ty := .scalar .i8 }],
+    retTy := .obj, body :=
+      .call 3 .obj "lean_native_rt_get_stdout" [] <|
+      .cases 2 [.litAlt (.word .i8 0) <|
+        .rcInc 0 1 <| .rcDec 1 1 <| .alloc 4 1 [3, 0, 0] [] (.ret 4)] <| some <|
+        .call 5 .obj "lean_native_rt_string_append" [0, 1] <| .rcDec 1 1 <| .alloc 6 0 [3, 5] [] (.ret 6) }
+
+def sayModule : Module := { moduleName := "say", decls := [sayDecl] }
+
+/-- The bytes of a string, as scalar fields. -/
+def bytes (xs : List (BitVec 8)) : List (ScalarTy × BitVec 64) := xs.map fun b => (.i8, b.setWidth 64)
+
+/-- The two streams at 0 and 1, and the strings `xs` and `ys` at 2 and 3. -/
+def heap (xs ys : List (BitVec 8)) : Heap :=
+  { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 1)] }),
+      (1, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 2)] }),
+      (2, { rc := 1, tag := strTag, objs := [], scalars := bytes xs }),
+      (3, { rc := 1, tag := strTag, objs := [], scalars := bytes ys })], nextAddr := 4 }
+
+def out : ValTree := .node 0 [] [(.i64, 1)]
+def str (xs : List (BitVec 8)) : ValTree := .node strTag [] (bytes xs)
+
+/-- What `say` returns. -/
+def result (xs ys : List (BitVec 8)) (c : BitVec 8) : ValTree :=
+  if c = 0 then .node 1 [out, str xs, str xs] [] else .node 0 [out, str (xs ++ ys)] []
+
+/-- The arguments of a call of `say`. -/
+def args (c : BitVec 8) : List Val := [.ptr 2, .ptr 3, .word .i8 (c.setWidth 64)]
+def env (c : BitVec 8) : VarEnv := [(2, .word .i8 (c.setWidth 64)), (1, .ptr 3), (0, .ptr 2)]
+
+theorem say_ref (xs ys : List (BitVec 8)) (c : BitVec 8) :
+    OmniEval (progOf ext sayModule) (env c) [] (heap xs ys) sayDecl.body
+      fun v h => denote h v = some (result xs ys c) := by
+  refine .callExtern (argVals := []) rfl rfl ⟨rfl, _, rfl, rfl, rfl⟩
+    (Qmid := fun v h => v = .ptr 0 ∧ heapRcInc (heap xs ys) (.ptr 0) 1 = some h) ?_
+  rintro _ h ⟨rfl, hi⟩
+  cases hi
+  by_cases hc : c = 0
+  · subst hc
+    refine .cases rfl rfl (.rcInc rfl rfl (.rcDec rfl (by
+      simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell, heap]
+      rfl) ?_))
+    refine .alloc rfl rfl rfl (.ret rfl rfl ?_)
+    simp [result, out, str, denote, denoteAux, denoteListAux, Heap.lookup?, Heap.writeCell]
+  · refine .cases rfl (env' := (3, .ptr 0) :: env c) (branch := .call 5 .obj "lean_native_rt_string_append" [0, 1] <|
+      .rcDec 1 1 <| .alloc 6 0 [3, 5] [] (.ret 6)) ?_ ?_
+    · have e : (Val.word .i8 0#64 == Val.word .i8 (c.setWidth 64)) = false := by revert c; decide +kernel
+      exact ite_eq_right (by rw [show evalLit (Lit.word .i8 0).normalized = .word .i8 0#64 from rfl, e]; decide)
+    · refine .callExtern (argVals := [.ptr 2, .ptr 3]) rfl rfl (Qmid := fun v h => v = .ptr 4 ∧ h = _) ⟨(.ptr 4, _), by
+        simp [append, dec1_eq, heapAlloc, heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell, heap]
+        rfl, rfl, rfl⟩ ?_
+      rintro _ _ ⟨rfl, rfl⟩
+      refine .rcDec rfl (by
+        simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell]
+        rfl) ?_
+      refine .alloc rfl rfl rfl (.ret rfl rfl ?_)
+      simp [result, out, str, bytes, denote, denoteAux, denoteListAux, Heap.lookup?, Heap.writeCell]
+      exact hc
+
+/-- The decided conditions of the theorem. -/
+theorem say_ok : rtEmitOK "say" sayModule [] ["say"] table .x86_64 = true := by decide +kernel
+
+theorem heap_cells {xs ys p} (h : p ∈ (heap xs ys).cells) : p.1 < 4 ∧ p.2.objs = [] := by
+  simp only [heap, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl | rfl <;> exact ⟨by simp, rfl⟩
+
+theorem env_cases {c x v} (h : (env c).lookup? x = some v) :
+    (x = 2 ∧ v = .word .i8 (c.setWidth 64)) ∨ (x = 1 ∧ v = .ptr 3) ∨ (x = 0 ∧ v = .ptr 2) := by
+  obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp h
+  have he := List.find?_some hp
+  replace he := beq_iff_eq.mp he
+  have := List.mem_of_find?_eq_some hp
+  simp only [env, List.mem_cons, List.not_mem_nil, or_false] at this
+  rcases this with rfl | rfl | rfl
+  · exact .inl ⟨he.symm, rfl⟩
+  · exact .inr (.inl ⟨he.symm, rfl⟩)
+  · exact .inr (.inr ⟨he.symm, rfl⟩)
+
+theorem word_norm (c : BitVec 8) : ScalarTy.i8.clamp (c.setWidth 64) = c.setWidth 64 := by
+  revert c; decide +kernel
+
+/-- The start state is one that the optimizer theorem allows. -/
+theorem say_adm (xs ys : List (BitVec 8)) (c : BitVec 8) :
+    startsFrom 2 startAdm "say" sayDecl.params [] (env c) (heap xs ys) := by
+  have hc : ∀ c ∈ (heap xs ys).cells, c.2.objs = [] := fun c h => (heap_cells h).2
+  have hm : ∀ x ∈ sayDecl.params.map (·.id), x = 0 ∨ x = 1 ∨ x = 2 := by simp [sayDecl]
+  refine ⟨⟨fun x v hx => ?_, ⟨⟨by unfold CellsPos; intro c h; simp only [heap, List.mem_cons, List.not_mem_nil, or_false] at h; rcases h with rfl | rfl | rfl | rfl <;> exact Nat.le_refl 1,
+    by unfold KeysNodup; show [0, 1, 2, 3].Nodup; decide, fun a ha => ?_,
+    fun a o ho b hb => ?_⟩, fun x a hx => ?_, by simp, ?_, ?_⟩, fun x hx => ?_, fun x hx => ?_, fun c h v hv => ?_⟩,
+    show 2 ≤ 4 by decide⟩
+  · rcases env_cases hx with ⟨rfl, -⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp [sayDecl]
+  · obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp ha
+    exact (heap_cells (lookup_mem ho)).1
+  · rw [hc _ (lookup_mem ho)] at hb; cases hb
+  · rcases env_cases hx with ⟨-, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> cases h
+    · show 3 < 4; decide
+    · show 2 < 4; decide
+  · intro p hp
+    simp only [env, List.mem_cons, List.not_mem_nil, or_false] at hp
+    rcases hp with rfl | rfl | rfl
+    · exact word_norm c
+    · trivial
+    · trivial
+  · intro c h v hv; rw [hc c h] at hv; cases hv
+  · rcases hm x hx with rfl | rfl | rfl <;> exact ⟨_, rfl⟩
+  · replace hx : x ∈ [1, 0] := hx
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl <;> exact ⟨_, rfl, rfl⟩
+  · rw [hc c h] at hv; cases hv
+
+theorem obsUp_tree (t : ValTree) : ObsUp [] fun v h => denote h v = some t := fun _ _ _ _ h hq => h.1 t hq
+
+/-! ## The emitted function -/
+
+/-- The memory of the model at the call. -/
+def mem (xs ys : List (BitVec 8)) : ByteMem := enc (nh (heap xs ys))
+
+/-- The LLVM arguments of a call of `say`. -/
+def llArgs (c : BitVec 8) : List LLVMVal := [.ptr 24, .ptr 32, .bits .i8 c]
+
+theorem say_mem (xs ys : List (BitVec 8)) : Holds at8 (heap xs ys) (mem xs ys) :=
+  ⟨rfl, rfl, ⟨by unfold KeysNodup; show [0, 1, 2, 3].Nodup; decide,
+    fun c hc => ⟨(heap_cells hc).1, fun v hv => by rw [(heap_cells hc).2] at hv; cases hv⟩⟩, show 4 ≤ cap by decide⟩
+
+/-- **The theorem, applied to `say`.** The compiler emits text for the module, the text parses, and its function `say`
+    returns what the LNIR0 function returns before optimization: for all strings `xs` and `ys` and every `c`. The
+    run may also stop at a call for which the oracle has no answer; `say_returns` excludes that for given strings. -/
+theorem say_emitted : ∃ llText llEmit fnEmit,
+    emitModuleLLVMExtAttr? (selected "say" sayModule [] .x86_64) .x86_64 = some llText ∧
+    parseModule llText = some llEmit ∧ llEmit.fns.find? (·.name == "say") = some fnEmit ∧
+    ∀ xs ys c, RunsTo llEmit oracle fnEmit (llArgs c) (mem xs ys) []
+      (Good Holds (Stuck oracle (Limits (rtTable table) meaning)) .obj at8 (heap xs ys)
+        fun v h => denote h v = some (result xs ys c)) := by
+  obtain ⟨-, llText, llEmit, hEmit, hParse, -, H⟩ :=
+    pipeline_emit_llvm_rt_from (ext_laws sayModule) "say" [] ["say"] table .x86_64 say_ok say_laws
+  obtain ⟨d', fnEmit, -, h2, -, hf, run⟩ := H "say" sayDecl rfl (by simp)
+  have hr : d'.retTy = .obj := by
+    rw [← optimizeModuleCore_eq] at h2
+    have : ((optimizeModuleCore sayModule).findDecl? "say").map (·.retTy) = some .obj := by decide +kernel
+    rw [h2] at this
+    exact Option.some.inj this
+  refine ⟨llText, llEmit, fnEmit, hEmit, hParse, hf, fun xs ys c => hr ▸ ?_⟩
+  refine run [] (env c) (heap xs ys) _ (args c) (llArgs c) at8 (mem xs ys) [] (say_adm xs ys c) (obsUp_tree _) rfl
+    ⟨?_, ?_, ⟨?_, ?_⟩, trivial⟩ ?_ (say_mem xs ys) (say_ref xs ys c)
+  · exact ⟨_, rfl, rfl⟩
+  · exact ⟨_, rfl, rfl⟩
+  · refine ⟨rfl, ?_⟩
+    show LLVMVal.bits .i8 c = .bits .i8 (BitVec.ofNat 8 (c.setWidth 64).toNat)
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_setWidth_of_le _ (by decide), BitVec.setWidth_eq]
+  · exact word_norm c
+  · intro v hv a ha
+    simp only [args, List.mem_cons, List.not_mem_nil, or_false] at hv
+    subst ha
+    rcases hv with h | h | h <;> cases h
+    · show 2 < 4; decide
+    · show 3 < 4; decide
+
+/-- The run of the emitted text with call depth and block count `k`. -/
+def emittedRun (k : Nat) (xs ys : List (BitVec 8)) (c : BitVec 8) : Option CalleeRes := do
+  let ll ← parseModule (← emitModuleLLVMExtAttr? (selected "say" sayModule [] .x86_64) .x86_64)
+  let fn ← ll.fns.find? (·.name == "say")
+  let entry ← fn.blocks.head?
+  let σ ← bindArgs { mem := mem xs ys, globals := [] } fn.params (llArgs c)
+  return execBlockBy (Calls ll oracle k) fn k σ entry
+
+/-- The run returned a value. -/
+def returns : Option CalleeRes → Bool
+  | some (.returned (some _) _) => true
+  | _ => false
+
+/-- **The run does not stop.** If the kernel sees `say` return for some depth, then the emitted function returns for
+    all larger depths, and the result stands for the tree that the LNIR0 function returns. -/
+theorem say_returns {k xs ys c} (hk : returns (emittedRun k xs ys c) = true) :
+    ∃ lv m v h φ, ∀ n, k ≤ n → emittedRun n xs ys c = some (.returned (some lv) m) ∧
+      denote h v = some (result xs ys c) ∧ Holds φ h m ∧ VRel φ .obj v lv := by
+  obtain ⟨llText, ll, fn, h1, h2, h3, H⟩ := say_emitted
+  obtain ⟨entry, rest, σ, h4, h5, out, K, hG, hK⟩ := H xs ys c
+  have run (n) : emittedRun n xs ys c = some (execBlockBy (Calls ll oracle n) fn n σ entry) := by
+    simp [emittedRun, h1, h2, h3, h4, h5]
+  rw [run] at hk
+  have hne : execBlockBy (Calls ll oracle k) fn k σ entry ≠ .outOfFuel := by
+    intro h; rw [h] at hk; cases hk
+  have big (n) (hn : k ≤ n) : execBlockBy (Calls ll oracle n) fn n σ entry = out := by
+    have e (n) (hn : k ≤ n) := execBlockBy_mono (runCallWith_mono_oracle ll oracle k n hn) fn k n σ entry hn hne
+    rw [← hK (K + k) (Nat.le_add_right _ _) (K + k) (Nat.le_add_right _ _)]
+    exact (e n hn).trans (e (K + k) (Nat.le_add_left _ _)).symm
+  rw [big k (Nat.le_refl k)] at hk
+  rcases hG with ⟨lv, m, v, h', φ', rfl, hq, ha, hv, -⟩ | ⟨rfl, -⟩
+  · exact ⟨lv, m, v, h', φ', fun n hn => ⟨by rw [run, big n hn], hq, ha.rel, hv⟩⟩
+  · cases hk
+
+/-- Both branches of the emitted text return, for the strings `h` and `i`. -/
+theorem say_runs : returns (emittedRun 9 [104] [105] 0) = true ∧ returns (emittedRun 9 [104] [105] 1) = true := by
+  decide +kernel
+
+/-! ## Rejections: each premise, broken -/
+
+/-- A module with one function `f` of an object and a `u64`. -/
+def one (body : Code) (name := "f") : Module :=
+  { moduleName := "m", decls := [
+    { name := name, params := [{ id := 0, ty := .obj }, { id := 1, ty := .scalar .i64 }], retTy := .obj, body := body }] }
+
+/-- The check, for `f` alone. -/
+def accepts (m : Module) (T := ["f"]) (sig := table) (fb : List (String × String) := []) : Bool :=
+  rtEmitOK "m" m fb T sig .x86_64
+
+/-- The modules below differ from this one in one place. -/
+theorem accepts_append : accepts (one (.call 2 .obj "lean_native_rt_string_append" [0, 0] (.ret 2))) = true := by
+  decide +kernel
+
+/-- An argument has the wrong type. -/
+theorem rejects_argument : accepts (one (.call 2 .obj "lean_native_rt_string_append" [0, 1] (.ret 2))) = false := by
+  decide +kernel
+
+/-- The result has the wrong type. -/
+theorem rejects_result :
+    accepts (one (.call 2 (.scalar .i64) "lean_native_rt_string_append" [0, 0] (.ret 0))) = false := by decide +kernel
+
+/-- The table has no entry for the callee. -/
+theorem rejects_unknown : accepts (one (.call 2 .obj "lean_native_rt_string_append" [0, 0] (.ret 2))) ["f"] [] = false := by
+  decide +kernel
+
+/-- The evaluator takes a name that starts with `llvm.` for an intrinsic, not for a call of the oracle. -/
+theorem rejects_intrinsic :
+    accepts (one (.call 2 .obj "llvm.f" [0, 0] (.ret 2))) ["f"] [("llvm.f", [.ptr 0, .ptr 0], .obj)] = false := by
+  decide +kernel
+
+/-- An object `cases` with a default: `obj_tag` returns 32 bits, so `2 ^ 32 + 1` would take the branch of tag 1. -/
+theorem rejects_default : accepts (one (.cases 0 [.ctorAlt 1 [] [] (.ret 0)] (some (.ret 0)))) = false := by
+  decide +kernel
+
+/-- A function of the module has the name of a declared function: the call would run it instead of the C code. -/
+theorem rejects_name : accepts (one (.ret 0) "lean_native_rt_string_append") ["lean_native_rt_string_append"] = false ∧
+    accepts (one (.ret 0)) ["f"] [("f", [], .obj)] = false := by decide +kernel
+
+/-- `T` names a function that the module does not have. -/
+theorem rejects_absent : accepts (one (.ret 0)) ["g"] = false := by decide +kernel
+
+/-- Two functions have the same name: the emitted text cannot keep both. -/
+theorem rejects_twice : accepts { moduleName := "m", decls := (one (.ret 0)).decls ++ (one (.ret 0)).decls } = false := by
+  decide +kernel
+
+/-- An oracle without answers obeys no law that allows no stop. -/
+theorem rejects_silent : ¬ RtLaws (fun _ _ _ => none) (fun _ _ _ => False) Holds (rtTable table) ext := fun C => by
+  rcases C.ext "lean_native_rt_get_stdout" [] .obj rfl at8 (heap [] []) (mem [] []) [] [] [] (fun _ _ => True) rfl
+    (say_mem [] []) trivial (fun _ h => by cases h) ⟨rfl, _, rfl, trivial⟩ with ⟨_, h, -⟩ | ⟨-, h⟩
+  · cases h
+  · exact h
+
+/-- The oracle of the witness, but `get_stdout` returns the other stream. -/
+def swapped : LeanNative.Proofs.Lowering.ObjRel.Oracle := fun f lvs m =>
+  if f = "lean_native_rt_get_stdout" then some ⟨some (.ptr 16), m⟩ else oracle f lvs m
+
+/-- C code that returns the wrong stream breaks the law of declared functions, whatever `Stops` allows. -/
+theorem rejects_swapped (Stops : StopsAt) : ¬ RtLaws swapped Stops Holds (rtTable table) ext := fun C => by
+  rcases C.ext "lean_native_rt_get_stdout" [] .obj rfl at8 (heap [] []) (mem [] []) [] [] [] (fun v _ => v = .ptr 0) rfl
+    (say_mem [] []) trivial (fun _ h => by cases h) ⟨rfl, _, rfl, rfl⟩ with ⟨_, h, _, h', φ', rfl, a, -, r⟩ | ⟨h, -⟩
+  · cases h
+    rcases r with ⟨-, h⟩ | ⟨lv, h, p, hp, rfl⟩
+    · cases h
+    · cases h
+      rw [a.rel.1] at hp
+      exact absurd (show (16 : BitVec 64) = BitVec.ofNat 64 (at8 0) from hp) (by decide)
+  · cases h
+
+/-- A start heap without the two streams is not allowed. -/
+theorem rejects_start (roots env) : ¬ startsFrom 2 startAdm "say" sayDecl.params roots env {} := fun h =>
+  absurd h.2 (by decide)
 
 end LeanNative.Proofs.Continuity.RtWitness

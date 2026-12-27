@@ -254,7 +254,7 @@ def fresh (H : Heap) (tag n : Nat) : Result :=
 def shim (f : String) (vs : List Val) (H : Heap) : Result :=
   match f, vs with
   | "lean_native_rt_inc", [v] => (heapRcInc H v 1).map (none, ·)
-  | "lean_native_rt_dec", [v] => (heapRcDec H v 1).map (none, ·)
+  | "lean_native_rt_dec", [v] => (dec1 H v).map (none, ·)
   | "lean_native_rt_ctor_get", [o, .word _ i] => (evalPrimOp (.projObj i.toNat) [o] H).map (some <| el ·, H)
   | "lean_native_rt_ctor_get_uint8", [o, .word _ i] => (evalPrimOp (.projScalar i.toNat .i8) [o] H).map (some <| el ·, H)
   | "lean_native_rt_ctor_get_uint16", [o, .word _ i] => (evalPrimOp (.projScalar i.toNat .i16) [o] H).map (some <| el ·, H)
@@ -429,7 +429,7 @@ theorem law_dec : Obeys (model sig F) (Limits sig F) Holds "lean_native_rt_dec" 
   refine obeys _ (step_shim (E.shims _ (by decide))) (by decide) ?_
   rintro h _ Q H - - ⟨v, h', rfl, he, hq⟩
   obtain ⟨e, H', hn⟩ := dec_nh he H
-  exact ⟨.unit, h', hq, H', Nat.le_of_eq hn.symm, by simp, Or.inl ⟨by decide, rfl, none, by simp [shim, e]⟩⟩
+  exact ⟨.unit, h', hq, H', Nat.le_of_eq hn.symm, by simp, Or.inl ⟨by decide, rfl, none, by simp [shim, dec1_eq, e]⟩⟩
 
 theorem law_get : Obeys (model sig F) (Limits sig F) Holds "lean_native_rt_ctor_get" [.ptr 0, .int .i32] .obj
     fun vs h Q => ∃ o i v, vs = [o, .word .i32 i] ∧ evalPrimOp (.projObj i.toNat) [o] h = some v ∧ Q v h := by
