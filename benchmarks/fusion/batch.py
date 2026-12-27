@@ -8,6 +8,7 @@ from order_trial import tools, timed
 def check(work):
     os.environ['ELAN_TOOLCHAIN'] = Path('lean-toolchain').read_text().strip()
     tools(work)
+    timed(['lean', 'benchmarks/fusion/ProofBudget.lean'], Path.cwd())
     source = Path('benchmarks/fusion/Batch.lean').read_text()
     for enabled in (False, True):
         mode = 'on' if enabled else 'off'

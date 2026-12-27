@@ -3,7 +3,7 @@ meta import Generate
 public section
 
 @[noinline] def total (xs : List Nat) := (xs.map Nat.succ).foldl Nat.add 0
-#trial_fold off
+#trial_fold off no_choice
 example : total = total.trialFold := total.trialFold.equation
 
 @[noinline] def beforeTrial (xs : List Nat) := total xs
