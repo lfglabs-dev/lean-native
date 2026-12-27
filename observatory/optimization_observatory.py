@@ -461,7 +461,7 @@ def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
 
 
 def render_decisions(d: dict) -> list[str]:
-    pr, n, src = d["programs"], sum(d["programs"].values()), d["collected_from"]
+    pr, n, src, profiled = d["programs"], sum(d["programs"].values()), d["collected_from"], sum(d["profiled"].values())
     time = lambda v: "no profile" if v is None else f"{v / 10:.1f} %"
     lines = [
         "", "## 4. Sites with and without a Rewrite", "",
@@ -471,6 +471,7 @@ def render_decisions(d: dict) -> list[str]:
         f"native-benchmarks `{src['native_benchmarks'][:12]}`. Later compiler changes show only after a new `--collect-decisions`.", "",
         "**These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an "
         "interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.", "",
+        "The time columns say `no profile`: no CPU samples were taken for this collection." if not profiled else
         f"Time column: mean share of CPU samples in declarations that hold at least one such site, runtime calls included, over "
         f"{sum(d['profiled'].values())} profiled programs. It says where the code is hot, is no gain estimate, and does not add up. "
         f"No profile exists for {n - sum(d['profiled'].values())} programs"
@@ -501,9 +502,10 @@ def render_decisions(d: dict) -> list[str]:
     lines += ["", "Reasons on the closed lists that no site had: "
               + "; ".join(f"`{p}`: " + ", ".join(f"`{r}`" for r in sorted(rs)) for p, rs in unseen.items() if rs) + ".", "",
               "### Functions left to stock Lean", "",
-              f"No rewrite of any pass is in their machine code. They hold {d['stock_time']['mean_permille'] / 10:.1f} % of the CPU samples "
-              f"(mean over the {sum(d['profiled'].values())} profiled programs) and more than half in {d['stock_time']['programs_over_half']} "
-              "of them. Each function has one reason, so these shares add up. They bound where time is spent, not what a rewrite would gain.", "",
+              "No rewrite of any pass is in their machine code. Each function has one reason."
+              + (f" They hold {d['stock_time']['mean_permille'] / 10:.1f} % of the CPU samples "
+              f"(mean over the {profiled} profiled programs) and more than half in {d['stock_time']['programs_over_half']} "
+              "of them. These shares add up. They bound where time is spent, not what a rewrite would gain." if profiled else ""), "",
               "`never reached`: refused before the first pass. `fell back`: the passes ran, then the result was dropped.", "",
               "| When | Reason | Functions | Programs | Time in them |", "| :--- | :--- | ---: | ---: | ---: |"]
     label = {"never_reached_a_pass": "never reached", "fell_back_after_the_passes": "fell back"}
@@ -514,6 +516,8 @@ def render_decisions(d: dict) -> list[str]:
               "| Callee | Functions | Programs | Time in them |", "| :--- | ---: | ---: | ---: |"]
     for r in sorted(d["unresolved_callees"], key=lambda r: (-hottest(r["mean_time_permille"]), r["callee"])):
         lines.append(f"| `{r['callee']}` | {r['functions']} | {r['programs']} | {time(r['mean_time_permille'])} |")
+    if not profiled:  # the two tables below list functions by their time
+        return lines
     lines += ["", "By the library function they are copies of (0.1 % of the time or more; programs: all, then the four groups as above):", "",
               "| Copy of | When | Reason | Functions | Programs | Time in them |", "| :--- | :--- | :--- | ---: | :--- | ---: |"]
     for r in sorted(d["stock_functions"], key=lambda r: (-hottest(r["mean_time_permille"]), r["reason"], r["template"])):
@@ -709,7 +713,11 @@ def decision_self_test() -> None:
     caught("misses a corpus group", lambda ev, row: ev["groups"].pop("real_world") and None)
     # Held-out names appear in the evidence nowhere, and the report calls the numbers counts.
     assert not any(f'"{h}"' in text for h in SEALED_HOLDOUT_IDS)
-    assert "not speed" in "\n".join(render_decisions(summarize_decisions(json.loads(text), catalog)))
+    summary = summarize_decisions(json.loads(text), catalog)
+    assert "not speed" in "\n".join(render_decisions(summary))
+    # Without a profile the report claims no share of the time.
+    bare = "\n".join(render_decisions({**summary, "profiled": dict.fromkeys(CORPUS_GROUPS, 0)}))
+    assert "no CPU samples were taken" in bare and "of the CPU samples" not in bare
 
 
 def main() -> int:
