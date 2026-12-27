@@ -37,11 +37,27 @@ tagged immediate or a pointer; a borrow bit alone does not establish lifetime.
 - `scripts/check_runtime_abi_sync.py` compares the project's shim declarations
   against `LeanNative/Backend/RuntimeAbi.lean`. It normalizes both `lean_obj_arg`
   and `b_lean_obj_arg` to pointer slots. In `runtime/lean_native_rt.c`, the
-  `lean_native_rt_nat_mul` and `lean_native_rt_nat_sub` forwarders spell both
+  `lean_native_rt_nat_mul` and `lean_native_rt_nat_sub` forwarders, for example, spell both
   inputs `lean_obj_arg`, whereas the corresponding stock header functions use
   `b_lean_obj_arg`. The typedefs have the same C representation. This is an
   annotation discrepancy, not evidence of an actual reference-count error.
   The stock C fixture is not evidence that these project forwarders are used.
+
+## Source annotation inventory
+
+Run `python3 -B benchmarks/fusion/borrow.py` from the repository root with the
+pinned toolchain. This complements the ABI checker by comparing the literal
+parameter typedefs on the 18 `lean_native_rt_nat_*` direct forwarders against
+`include/lean/lean.h`. This is a naming group, not a Lean type classification:
+`lean_nat_abs`, for example, takes an integer. The script checks the expected
+one-line syntax and argument order and exercises three in-memory mutations.
+Differences are **reported**, not treated as tool failures.
+
+On 4.37.1, 14 forwarders (26 slots) spell standard arguments where the stock
+function spells borrowed: `abs`, `dec_lt`, `div`, `gcd`, `land`, `log2`, `lor`,
+`lxor`, `mod`, `mul`, `pow`, `shiftl`, `shiftr`, `sub`. The other four (`add`,
+`dec_eq`, `dec_le`, `to_int`) agree. This checks source text, not preprocessed
+C, actual caller RC operations or linked behavior. No annotation is changed.
 
 ## Stock runtime smoke test
 
