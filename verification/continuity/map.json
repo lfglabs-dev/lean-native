@@ -2247,7 +2247,7 @@
     "stock-object"
    ],
    "from": "bytes of the entry and the other objects",
-   "to": "linked file with these bytes and only known branches to them",
+   "to": "linked file with these bytes; each branch that the check reports from the given objects reaches them",
    "class": "validated",
    "routes": [
     "machine-code"
@@ -2275,7 +2275,7 @@
     {
      "file": "verification/machine-code/image/Image/Check.lean",
      "symbol": "check",
-     "when": "for each linked program",
+     "when": "for each linked program, on x86-64",
      "proved": "yes: `image:Image.check_sound` and `image:Image.callers_sound`"
     }
    ],
@@ -2313,7 +2313,8 @@
     }
    ],
    "not_covered": [
-    "The check is about the entry and the branches to it, not about the rest of the program.",
+    "The check is about the entry and the calls from the objects that it is given. Nothing says that no other code in the program goes to the entry, or into it.",
+    "No command runs the check on arm64. There the linked file is a premise, except for one example (`arm64:Entry.program_accepted`).",
     "image/BUILD-EXE.md: ThinLTO must be off, and the linker needs `-z separate-loadable-segments`."
    ],
    "tests": [
@@ -2927,13 +2928,21 @@
    "by": "nobody",
    "states": "The function of the program equals the filter, map, sum or fold that the terms say. `Entry.Gate.acceptAll` lets the Lean kernel check this; no command calls it."
   },
+  "mc-arm-entry-check": {
+   "by": "nobody",
+   "states": "The checker accepts the bytes of the arm64 entry for the plan. No command runs it on arm64."
+  },
+  "mc-arm-image-check": {
+   "by": "nobody",
+   "states": "The checker accepts the linked file, as in `mc-image-check`. No command runs it on arm64."
+  },
   "mc-entry-check-arm": {
    "by": "nobody",
    "states": "The checker accepts the bytes, with the two instructions before the entry that go from the array objects to their elements. No command runs it on arm64."
   },
   "mc-image-check": {
    "by": "checked per program",
-   "states": "The checker accepts the linked file: it holds the bytes at the symbol, and all branches to them come from the given objects.",
+   "states": "The checker accepts the linked file: it holds the bytes at the symbol, and each branch that it reports from the given objects goes there. It does not look for branches from other code. `x86-entry check` runs it.",
    "checker": {
     "file": "verification/machine-code/image/Image/Check.lean",
     "symbol": "check",
@@ -6738,7 +6747,7 @@
      "type": "Entry.Rule"
     },
     {
-     "law": "mc-entry-check",
+     "law": "mc-arm-entry-check",
      "name": "h",
      "in": "",
      "type": "Entry.check r.toPlan f g bytes = true"
@@ -6768,13 +6777,13 @@
    "package": "arm64",
    "premises": [
     {
-     "law": "mc-entry-check",
+     "law": "mc-arm-entry-check",
      "name": "h1",
      "in": "",
      "type": "Entry.check p f g b1 = true"
     },
     {
-     "law": "mc-entry-check",
+     "law": "mc-arm-entry-check",
      "name": "h2",
      "in": "",
      "type": "Entry.check p f g b2 = true"
@@ -6855,7 +6864,7 @@
      "type": "Entry.Fits T (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file name code callers = Except.ok rep"
@@ -6912,7 +6921,7 @@
      "type": "Entry.Fits T (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file name code callers = Except.ok rep"
@@ -7017,7 +7026,7 @@
      "type": "ArmLower.compile k = some (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check f name code callers = Except.ok r"
@@ -7092,7 +7101,7 @@
      "type": "ArmLower.compile k = some (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check f name code callers = Except.ok r"
@@ -7215,7 +7224,7 @@
      "type": "Entry.Fits Entry.filterPlan.task (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file name code callers = Except.ok rep"
@@ -7981,7 +7990,7 @@
      "type": "Entry.checkMoved Entry.objectMoves (Entry.check p f k) (Installed.bits code) = true"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file fn code callers = Except.ok rep"
@@ -8062,7 +8071,7 @@
      "type": "Entry.checkMoved Entry.wordMoves (Entry.check p f k) (Installed.bits code) = true"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file fn code callers = Except.ok rep"
@@ -8836,13 +8845,15 @@
   {
    "id": "mc-arm-check",
    "statement": "The entry for arm64 has passed its checker in the program at hand, and the function there is the one of the plan.",
-   "where": "`mc-entry`, `mc-call` on arm64.",
+   "where": "`mc-entry`, `mc-link`, `mc-call` on arm64.",
    "if_false": "Wrong result, without a message or crash, if other bytes were linked.",
    "today": "For the example, a theorem. For another program, nothing: there is no command.",
    "close": "A command like `x86-entry check` for arm64. Checker and theorem exist.",
    "effort": "S",
    "laws": [
     "mc-arm-fits",
+    "mc-arm-entry-check",
+    "mc-arm-image-check",
     "mc-entry-check-arm",
     "mc-term"
    ]

@@ -498,6 +498,15 @@ class ProofMapTests(unittest.TestCase):
         self.assertEqual(proof_map.open_premises(self.data, edge), [])
         self.expect('its general theorems are not those in PROVED')
 
+    def test_premise_is_checked_only_where_a_command_runs_the_checker(self):
+        for name, i, law in (('arm64:Entry.check_fits', 1, 'mc-entry-check'), ('arm64:Entry.call_correct', None, 'mc-image-check')):
+            with self.subTest(law):
+                premises = self.data['theorems'][name]['premises']
+                premise = premises[i] if i is not None else next(p for p in premises if p['law'] == 'mc-arm-image-check')
+                old, premise['law'] = premise['law'], law
+                self.expect(f'is called checked ({law}), but CHECKED_IN names no command for arm64')
+                premise['law'] = old
+
     def test_map_cannot_bring_its_own_package(self):
         self.data['packages'] = {'other': {'dir': '.', 'imports': ['LeanNativeProofs'], 'roots': []}}
         self.expect('the only one is PACKAGES')

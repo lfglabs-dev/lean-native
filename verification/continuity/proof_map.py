@@ -141,6 +141,12 @@ PACKAGES = {
 # The edges that may be called proved, each with its general theorems. The roles stand in `map.json`, and only the premises of a
 # general theorem count: with another role an open premise would no longer stop the word.
 PROVED = {'print': ['LeanNative.Proofs.verifyModuleRoundtrip_parse_pp']}
+# The laws that a checker or the running program gives, each with the packages where a command runs it. Elsewhere the same premise is
+# open: the checkers of the machine code run on x86-64 only (`image` holds the checker's own theorems).
+CHECKED_IN = {
+    'validated': {'main'}, 'roundtrip-ok': {'main'}, 'k-wf': {'main'}, 'calls-with-words': {'main'}, 'threads-ok': {'main'},
+    'gate-accept': {'main', 'x86'}, 'mc-entry-check': {'x86'}, 'mc-image-check': {'image', 'x86'},
+}
 AXIOMS = ('propext', 'Classical.choice', 'Quot.sound')
 ROLES = ('general', 'instance', 'refutation', 'support')
 
@@ -389,6 +395,8 @@ def check(root: Path, data: dict) -> list[str]:
                 errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} has no known law")
             elif data['laws'][p['law']]['by'] in CLOSED and not any(re.fullmatch(s, p['type']) for s in CLOSED_SHAPES.get(p['law'], ())):
                 errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is called closed ({p['law']}), but has none of its forms")
+            elif data['laws'][p['law']]['by'].startswith('checked') and package_of(name) not in CHECKED_IN.get(p['law'], ()):
+                errors.append(f"{name}: premise {p['name']} is called checked ({p['law']}), but CHECKED_IN names no command for {package_of(name)}")
             elif p['law'] == 'gives' and not p['in']:
                 errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is not part of a result")
     for name, law in data['laws'].items():
