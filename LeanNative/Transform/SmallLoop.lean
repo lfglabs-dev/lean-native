@@ -41,16 +41,25 @@ def nearTail (fn : String) : Nat → Code → Bool
   | n + 1, .rcDec _ _ k => nearTail fn n k
   | _, _ => false
 
-/-- Go to the loop `j` if every marked argument is an immediate, else to `no`. An argument in
-`ks` is known to be one, and its word is in slot `w + x`. -/
-def enter (w : Nat) (ks : List VarId) (j : JoinPointId) (no : Code) : Nat → List (Bool × VarId) → List VarId → Code
-  | _, [], acc => .jmp j acc.reverse
-  | n, (false, x) :: r, acc => enter w ks j no n r (x :: acc)
+/-- Go to the loop `j` if `x ≤ y` for all pairs of immediates in the list, else to `no`. -/
+def ordered (j : JoinPointId) (no : Code) (ids : List VarId) : Nat → List (VarId × VarId) → Code
+  | _, [] => .jmp j ids
+  | n, (x, y) :: r =>
+    .call n (.scalar .i64) "lean_native_rt_unbox" [x] <| .call (n + 1) (.scalar .i64) "lean_native_rt_unbox" [y] <|
+    .letOp (n + 2) (.scalar .i1) (.ult .i64) [n + 1, n] <|
+    .cases (n + 2) [.litAlt (.word .i1 1) no] (some (ordered j no ids (n + 3) r))
+
+/-- Go to the loop `j` if every marked argument is an immediate and the pairs `le` are in order, else
+to `no`. An argument in `ks` is known to be an immediate, and its word is in slot `w + x`. -/
+def enter (w : Nat) (ks : List VarId) (le : List (VarId × VarId)) (j : JoinPointId) (no : Code) :
+    Nat → List (Bool × VarId) → List VarId → Code
+  | n, [], acc => ordered j no acc.reverse n le
+  | n, (false, x) :: r, acc => enter w ks le j no n r (x :: acc)
   | n, (true, x) :: r, acc =>
-    if ks.contains x then enter w ks j no n r ((w + x) :: acc) else
+    if ks.contains x then enter w ks le j no n r ((w + x) :: acc) else
     .call n (.scalar .i8) "lean_native_rt_is_scalar" [x] <|
       .cases n [.litAlt (.word .i8 1) <|
-        .call (n + 1) (.scalar .i64) "lean_native_rt_unbox" [x] <| enter w ks j no (n + 2) r ((n + 1) :: acc)]
+        .call (n + 1) (.scalar .i64) "lean_native_rt_unbox" [x] <| enter w ks le j no (n + 2) r ((n + 1) :: acc)]
         (some no)
 
 structure Loop where
@@ -60,6 +69,10 @@ structure Loop where
   j : JoinPointId
   w : Nat
   mask : List Bool
+  /-- The parameters. -/
+  ps : List VarId
+  /-- `x ≤ y` holds for these parameters at the start of every turn. -/
+  le : List (VarId × VarId)
 def Loop.n (l : Loop) : Nat := l.w + l.w
 
 /-- What the loop copy knows about its variables. -/
@@ -72,6 +85,8 @@ structure Known where
   flag : List (VarId × VarId × VarId) := []
   /-- `x < y`. -/
   lt : List (VarId × VarId) := []
+  /-- `x ≤ y`. -/
+  le : List (VarId × VarId) := []
   /-- The parameters, while they and the heap are as at the start of the turn: it can still go
   back to the original body. -/
   back : Option (List VarId) := none
@@ -82,7 +97,8 @@ structure Known where
 def Known.kill (K : Known) (x : VarId) : Known :=
   { small := K.small.filter (· != x), one := K.one.filter (· != x),
     flag := K.flag.filter fun f => f.1 != x && f.2.1 != x && f.2.2 != x,
-    lt := K.lt.filter fun f => f.1 != x && f.2 != x, back := K.back.filter (!·.contains x), out := K.out }
+    lt := K.lt.filter fun f => f.1 != x && f.2 != x, le := K.le.filter fun f => f.1 != x && f.2 != x,
+    back := K.back.filter (!·.contains x), out := K.out }
 
 /-- Something may have happened. -/
 def Known.go (K : Known) : Known := { K with back := none }
@@ -94,6 +110,18 @@ def Known.on (K : Known) (x : VarId) : Known :=
 /-- `x` is a small natural, and 1 if `one` is set. -/
 def Known.learn (K : Known) (x : VarId) (one : Bool) : Known :=
   { K with small := x :: K.small, one := if one then x :: K.one else K.one }
+
+/-- `z` becomes `x - y`: a small natural up to `x`, and up to everything that `x` is up to. -/
+def Known.minus (K : Known) (z x : VarId) : Known :=
+  let K' := (K.kill z).learn z false
+  { K' with le := if z == x then K'.le else (z, x) :: (K'.le.filter (·.1 == x)).map (fun f => (z, f.2)) ++ K'.le }
+
+/-- The argument for the parameter `p`. -/
+def Loop.arg (l : Loop) (xs : List VarId) (p : VarId) : VarId := (((l.ps.zip xs).find? (·.1 == p)).map (·.2)).getD p
+
+/-- The pairs that a jump to the loop with the arguments `xs` has to test. -/
+def Loop.todo (l : Loop) (K : Known) (xs : List VarId) : List (VarId × VarId) :=
+  (l.le.map fun p => (l.arg xs p.1, l.arg xs p.2)).filter (!K.le.contains ·)
 
 /-- The flag `b` as the literal of an alternative. -/
 def isFlag (b : BitVec 64) : Lit → Bool
@@ -147,7 +175,10 @@ def natWord (l : Loop) (K : Known) (z : VarId) (ty : LNIRType) (f : String) : Li
         some (K.kill z, fun k =>
           .letOp l.n (.scalar .i1) (.eq .i64) [l.w + x, l.w + y] <| .letOp z ty (.zext .i1 .i8) [l.n] k)
       else if ty == .obj && f == "lean_native_rt_nat_sub" then
-        some ((K.kill z).learn z false, fun k =>
+        if K.le.contains (y, x) || K.lt.contains (y, x) then
+          some (K.minus z x, fun k => .letOp (l.w + z) (.scalar .i64) (.sub .i64) [l.w + x, l.w + y] <|
+            .call z .obj "lean_native_rt_box" [l.w + z] k)
+        else some (K.minus z x, fun k =>
           .letOp l.n (.scalar .i1) (.ult .i64) [l.w + x, l.w + y] <|
           .letOp (l.n + 1) (.scalar .i64) (.sub .i64) [l.w + x, l.w + y] <|
           .letLit (l.n + 2) (.scalar .i64) (.word .i64 0) <|
@@ -164,7 +195,8 @@ mutual
 def tails (l : Loop) (K : Known) : Code → Code
   | .call z t f xs (.ret z') =>
     let c := .call z t f xs (.ret z')
-    if !K.out && f == l.fn && z == z' && xs.length == l.mask.length then enter l.w K.small l.j c l.n (l.mask.zip xs) [] else c
+    if !K.out && f == l.fn && z == z' && xs.length == l.mask.length then
+      enter l.w K.small (l.todo K xs) l.j c l.n (l.mask.zip xs) [] else c
   | .call z t f xs k => match natWord l K z t f xs with
     | some (K', g) => g (tails l K' k)
     | none =>
@@ -243,8 +275,44 @@ def bound (d : Decl) : Nat := d.maxVar + 1
 /-- The join point holding the unchanged body. -/
 def orig (d : Decl) : JoinPointId := d.body.maxJp + 1
 
+mutual
+/-- The calls of a body. -/
+def calls : Code → List (VarId × String × List VarId)
+  | .call z _ f xs k => (z, f, xs) :: calls k
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k
+  | .rcInc _ _ k | .rcDec _ _ k => calls k
+  | .cases _ as df => callsAlts as ++ callsOpt df
+  | .jp _ _ b k => calls b ++ calls k
+  | .guard _ f r => calls f ++ calls r
+  | .jmp .. | .ret _ | .unreachable => []
+def callsAlts : List (Alt Code) → List (VarId × String × List VarId)
+  | [] => []
+  | .litAlt _ b :: as | .ctorAlt _ _ _ b :: as => calls b ++ callsAlts as
+def callsOpt : Option Code → List (VarId × String × List VarId)
+  | none => []
+  | some b => calls b
+end
+
+/-- The parameters that are words in the loop. -/
+def nats (d : Decl) : List VarId := ((marked d).filter (·.1)).map (·.2.id)
+
+/-- Counters `y` with a bound `x` where the body computes `x - y`, every tail call passes `x`
+unchanged, and it passes `y` or `y - _` for `y`. `Nat.fold` and `Nat.forM` count this way. With `y ≤ x`
+tested at the entry, no turn has to test it again. This only selects: `Loop.todo` checks each jump. -/
+def pairs (d : Decl) : List (VarId × VarId) :=
+  let cs := calls d.body
+  let ps := d.params.map (·.id)
+  let keeps (y x : VarId) := cs.all fun (_, f, xs) => f != d.name ||
+    (ps.zip xs).all fun (p, a) => if p == x then a == x else p != y || a == y ||
+      cs.any fun (z, g, us) => z == a && g == "lean_native_rt_nat_sub" && us.head? == some y
+  (cs.filterMap fun
+    | (_, f, [x, y]) => if f == "lean_native_rt_nat_sub" && (nats d).contains x && (nats d).contains y && keeps y x
+      && x != y then some (y, x) else none
+    | _ => none).eraseDups
+
 def loopOf (d : Decl) : Loop :=
-  { fn := d.name, o := orig d, j := orig d + 1, w := bound d, mask := (marked d).map (·.1) }
+  { fn := d.name, o := orig d, j := orig d + 1, w := bound d, mask := (marked d).map (·.1),
+    ps := d.params.map (·.id), le := pairs d }
 
 /-- Why the pass leaves a declaration as it is. -/
 inductive Refusal
@@ -271,13 +339,14 @@ def refusal? (d : Decl) : Option Refusal :=
 def fires (d : Decl) : Bool := (refusal? d).isNone
 
 /-- What the loop copy knows at its head. -/
-def known (d : Decl) : Known := { small := ((marked d).filter (·.1)).map (·.2.id), back := some (d.params.map (·.id)) }
+def known (d : Decl) : Known := { small := nats d, le := pairs d, back := some (d.params.map (·.id)) }
 
 def head (d : Decl) : Code := rebox (bound d) (tails (loopOf d) (known d) d.body) (marked d)
 
 def looped (d : Decl) : Code :=
   .jp (orig d) d.params d.body <| .jp (loopOf d).j (words (bound d) (marked d)) (head d) <|
-    enter (bound d) [] (loopOf d).j (.jmp (orig d) (d.params.map (·.id))) (loopOf d).n ((marked d).map fun q => (q.1, q.2.id)) []
+    let xs := d.params.map (·.id)
+    enter (bound d) [] ((loopOf d).todo {} xs) (loopOf d).j (.jmp (orig d) xs) (loopOf d).n ((marked d).map fun q => (q.1, q.2.id)) []
 
 def runDecl (d : Decl) : Decl := if fires d then { d with body := looped d } else d
 

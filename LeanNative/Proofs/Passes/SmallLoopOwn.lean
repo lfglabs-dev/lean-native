@@ -90,8 +90,8 @@ theorem callsInOpt_and (hP : ∀ f, A f = true → B f = true → P f = true) : 
 end
 
 /-- The loop entry calls the tag test. -/
-private theorem enter_test (hP : P "lean_native_rt_is_scalar" = false) {w : Nat} {j : JoinPointId} {c : Code} :
-    ∀ {ms : List (Bool × VarId)} {n : Nat} {acc : List VarId}, callsIn P (enter w [] j c n ms acc) = true →
+private theorem enter_test (hP : P "lean_native_rt_is_scalar" = false) {w : Nat} {le : List (VarId × VarId)} {j : JoinPointId} {c : Code} :
+    ∀ {ms : List (Bool × VarId)} {n : Nat} {acc : List VarId}, callsIn P (enter w [] le j c n ms acc) = true →
       ms.any (·.1) = false
   | [], _, _, _ => rfl
   | (false, _) :: r, _, _, hc => enter_test hP (ms := r) hc

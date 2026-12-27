@@ -70,6 +70,15 @@ private theorem eval_sub {n a : Nat} :
     evalPrimOp (.sub .i64) [word n, word a] h = some (.word .i64 (BitVec.ofNat 64 n - BitVec.ofNat 64 a)) := by
   simp [evalPrimOp, word, i64_clamp]
 
+private theorem ofNat_sub {n a : Nat} (le : a ≤ n) (hn : n < 2^63) :
+    BitVec.ofNat 64 n - BitVec.ofNat 64 a = BitVec.ofNat 64 (n - a) := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+
+private theorem eval_sub_le {n a : Nat} (le : a ≤ n) (hn : n < 2^63) :
+    evalPrimOp (.sub .i64) [word n, word a] h = some (word (n - a)) := by
+  rw [eval_sub, ofNat_sub le hn, word]
+
 private theorem eval_select {n a : Nat} (hn : n < 2^63) :
     evalPrimOp (.select .i64) [bit .i1 (n < a), word 0, .word .i64 (BitVec.ofNat 64 n - BitVec.ofNat 64 a)] h =
       some (word (n - a)) := by
@@ -77,9 +86,7 @@ private theorem eval_select {n a : Nat} (hn : n < 2^63) :
   by_cases lt : n < a
   · rw [show n - a = 0 by omega]
     simp only [bit, lt, ite_true]; rfl
-  · have : BitVec.ofNat 64 n - BitVec.ofNat 64 a = BitVec.ofNat 64 (n - a) := by
-      apply BitVec.eq_of_toNat_eq
-      simp only [BitVec.toNat_sub, BitVec.toNat_ofNat]; omega
+  · have := ofNat_sub (Nat.not_lt.mp lt) hn
     simp only [bit, lt, ite_false, this, word, evalPrimOp, keep]; rfl
 
 private theorem eval_add {n a : Nat} : evalPrimOp (.add .i64) [word n, word a] h = some (word (n + a)) := by
@@ -89,15 +96,17 @@ private theorem eval_add {n a : Nat} : evalPrimOp (.add .i64) [word n, word a] h
 
 /-- `K` says something about `x`. -/
 def Men (K : Known) (x : VarId) : Prop :=
-  x ∈ K.small ∨ x ∈ K.one ∨ (∃ f ∈ K.flag, x = f.1 ∨ x = f.2.1 ∨ x = f.2.2) ∨ ∃ f ∈ K.lt, x = f.1 ∨ x = f.2
+  x ∈ K.small ∨ x ∈ K.one ∨ (∃ f ∈ K.flag, x = f.1 ∨ x = f.2.1 ∨ x = f.2.2) ∨
+    (∃ f ∈ K.lt, x = f.1 ∨ x = f.2) ∨ ∃ f ∈ K.le, x = f.1 ∨ x = f.2
 
-/-- The facts of `K` hold in `o`. `Facts.lt` is the range fact for later passes. -/
+/-- The facts of `K` hold in `o`. `Facts.lt` and `Facts.le` are the range facts for later passes. -/
 structure Facts (w : Nat) (K : Known) (o : VarEnv) : Prop where
   below : ∀ x, Men K x → x < w
   small : ∀ x ∈ K.small, ∃ n, IsNat w o x n
   one : ∀ x ∈ K.one, o.lookup? x = some (.imm 1)
   flag : ∀ f ∈ K.flag, ∃ i n, IsNat w o f.2.1 i ∧ IsNat w o f.2.2 n ∧ o.lookup? f.1 = some (bit .i8 (i < n))
   lt : ∀ f ∈ K.lt, ∃ i n, IsNat w o f.1 i ∧ IsNat w o f.2 n ∧ i < n
+  le : ∀ f ∈ K.le, ∃ i n, IsNat w o f.1 i ∧ IsNat w o f.2 n ∧ i ≤ n
 
 variable {w : Nat} {K : Known}
 
@@ -108,37 +117,48 @@ theorem Facts.range (F : Facts w K o) {x y : VarId} (hm : (x, y) ∈ K.lt) :
   obtain ⟨i, n, hi, hn, lt⟩ := F.lt _ hm
   exact ⟨i, n, hi.2.1, hn.2.1, lt, hn.2.2⟩
 
+/-- The same for `i ≤ n`, such as a counter that goes down from its bound or the index `n - i`. -/
+theorem Facts.upTo (F : Facts w K o) {x y : VarId} (hm : (x, y) ∈ K.le) :
+    ∃ i n, o.lookup? (w + x) = some (word i) ∧ o.lookup? (w + y) = some (word n) ∧ i ≤ n ∧ n < 2^63 := by
+  obtain ⟨i, n, hi, hn, le⟩ := F.le _ hm
+  exact ⟨i, n, hi.2.1, hn.2.1, le, hn.2.2⟩
+
 private theorem Facts.frame {o' : VarEnv} (F : Facts w K o)
     (eq : ∀ x, Men K x → o'.lookup? x = o.lookup? x ∧ o'.lookup? (w + x) = o.lookup? (w + x)) : Facts w K o' := by
   have nat : ∀ x n, Men K x → IsNat w o x n → IsNat w o' x n := fun x n hx a =>
     ⟨(eq x hx).1.trans a.1, (eq x hx).2.trans a.2.1, a.2.2⟩
-  refine ⟨F.below, fun x hx => ?_, fun x hx => ?_, fun f hf => ?_, fun f hf => ?_⟩
+  refine ⟨F.below, fun x hx => ?_, fun x hx => ?_, fun f hf => ?_, fun f hf => ?_, fun f hf => ?_⟩
   · obtain ⟨n, a⟩ := F.small x hx; exact ⟨n, nat x n (.inl hx) a⟩
   · exact (eq x (.inr (.inl hx))).1.trans (F.one x hx)
   · have mn : ∀ x, (x = f.1 ∨ x = f.2.1 ∨ x = f.2.2) → Men K x := fun x hx => .inr (.inr (.inl ⟨f, hf, hx⟩))
     obtain ⟨i, n, a, b, c⟩ := F.flag f hf
     exact ⟨i, n, nat _ _ (mn _ (by simp)) a, nat _ _ (mn _ (by simp)) b, (eq _ (mn _ (by simp))).1.trans c⟩
-  · have mn : ∀ x, (x = f.1 ∨ x = f.2) → Men K x := fun x hx => .inr (.inr (.inr ⟨f, hf, hx⟩))
+  · have mn : ∀ x, (x = f.1 ∨ x = f.2) → Men K x := fun x hx => .inr (.inr (.inr (.inl ⟨f, hf, hx⟩)))
     obtain ⟨i, n, a, b, c⟩ := F.lt f hf
+    exact ⟨i, n, nat _ _ (mn _ (by simp)) a, nat _ _ (mn _ (by simp)) b, c⟩
+  · have mn : ∀ x, (x = f.1 ∨ x = f.2) → Men K x := fun x hx => .inr (.inr (.inr (.inr ⟨f, hf, hx⟩)))
+    obtain ⟨i, n, a, b, c⟩ := F.le f hf
     exact ⟨i, n, nat _ _ (mn _ (by simp)) a, nat _ _ (mn _ (by simp)) b, c⟩
 
 private theorem Men.kill {x z : VarId} (hx : Men (K.kill z) x) : Men K x ∧ x ≠ z := by
   simp only [Men, Known.kill, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at hx
-  rcases hx with ⟨h, ne⟩ | ⟨h, ne⟩ | ⟨f, ⟨h, ne⟩, eq⟩ | ⟨f, ⟨h, ne⟩, eq⟩
+  rcases hx with ⟨h, ne⟩ | ⟨h, ne⟩ | ⟨f, ⟨h, ne⟩, eq⟩ | ⟨f, ⟨h, ne⟩, eq⟩ | ⟨f, ⟨h, ne⟩, eq⟩
   · exact ⟨.inl h, ne⟩
   · exact ⟨.inr (.inl h), ne⟩
   · refine ⟨.inr (.inr (.inl ⟨f, h, eq⟩)), ?_⟩
     rcases eq with rfl | rfl | rfl <;> simp_all
-  · refine ⟨.inr (.inr (.inr ⟨f, h, eq⟩)), ?_⟩
+  · refine ⟨.inr (.inr (.inr (.inl ⟨f, h, eq⟩))), ?_⟩
+    rcases eq with rfl | rfl <;> simp_all
+  · refine ⟨.inr (.inr (.inr (.inr ⟨f, h, eq⟩))), ?_⟩
     rcases eq with rfl | rfl <;> simp_all
 
 private theorem Facts.kill (F : Facts w K o) (z : VarId) : Facts w (K.kill z) o :=
   ⟨fun x hx => F.below x hx.kill.1, fun x hx => F.small x (List.mem_filter.mp hx).1,
     fun x hx => F.one x (List.mem_filter.mp hx).1, fun x hx => F.flag x (List.mem_filter.mp hx).1,
-    fun x hx => F.lt x (List.mem_filter.mp hx).1⟩
+    fun x hx => F.lt x (List.mem_filter.mp hx).1, fun x hx => F.le x (List.mem_filter.mp hx).1⟩
 
 private theorem Facts.bind (F : Facts w K o) {z : VarId} (hz : z < w) (v : Val) : Facts w (K.kill z) (o.bind z v) :=
-  (F.kill z).frame fun x hx => ⟨lookup_ne hx.kill.2, lookup_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hz (Nat.le_add_right ..)))⟩
+  (F.kill z).frame fun _ hx => ⟨lookup_ne hx.kill.2, lookup_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hz (Nat.le_add_right ..)))⟩
 
 /-- A slot of `z` or a temporary. -/
 private theorem Facts.high (F : Facts w K o) {z : VarId} (v : Val) (hz : w ≤ z) (off : ∀ x, Men K x → w + x ≠ z) :
@@ -152,11 +172,11 @@ private theorem Facts.temp (F : Facts w K o) {z : VarId} (v : Val) (hz : w + w �
 private theorem Facts.slot {z : VarId} (F : Facts w (K.kill z) o) (v : Val) : Facts w (K.kill z) (o.bind (w + z) v) :=
   F.high v (Nat.le_add_right ..) fun _ hx eq => hx.kill.2 (Nat.add_left_cancel eq)
 
-private theorem Facts.go (F : Facts w K o) : Facts w K.go o := ⟨F.below, F.small, F.one, F.flag, F.lt⟩
+private theorem Facts.go (F : Facts w K o) : Facts w K.go o := ⟨F.below, F.small, F.one, F.flag, F.lt, F.le⟩
 
 private theorem Facts.learn (F : Facts w K o) {z : VarId} {n : Nat} {b : Bool} (hz : z < w) (a : IsNat w o z n)
     (h1 : b = true → n = 1) : Facts w (K.learn z b) o := by
-  refine ⟨fun x hx => ?_, fun x hx => ?_, fun x hx => ?_, F.flag, F.lt⟩
+  refine ⟨fun x hx => ?_, fun x hx => ?_, fun x hx => ?_, F.flag, F.lt, F.le⟩
   · rcases hx with h | h | h
     · rcases List.mem_cons.mp h with rfl | h
       · exact hz
@@ -187,20 +207,71 @@ private theorem Facts.on (F : Facts w K o) {x : VarId} (hx : ∀ p [Decidable p]
     obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hf
     have := List.mem_filter.mp hg
     exact ⟨g.1, this.1, by simpa using this.2⟩
-  refine ⟨fun y hy => ?_, F.small, F.one, F.flag, fun f hf => ?_⟩
-  · rcases hy with h | h | h | ⟨f, h, eq⟩
+  refine ⟨fun y hy => ?_, F.small, F.one, F.flag, fun f hf => ?_, F.le⟩
+  · rcases hy with h | h | h | ⟨f, h, eq⟩ | h
     · exact F.below y (.inl h)
     · exact F.below y (.inr (.inl h))
     · exact F.below y (.inr (.inr (.inl h)))
     · rcases List.mem_append.mp h with h | h
       · obtain ⟨z, hz, _⟩ := from_flag f h
         exact F.below y (.inr (.inr (.inl ⟨_, hz, .inr eq⟩)))
-      · exact F.below y (.inr (.inr (.inr ⟨f, h, eq⟩)))
+      · exact F.below y (.inr (.inr (.inr (.inl ⟨f, h, eq⟩))))
+    · exact F.below y (.inr (.inr (.inr (.inr h))))
   · rcases List.mem_append.mp hf with h | h
     · obtain ⟨z, hz, rfl⟩ := from_flag f h
       obtain ⟨i, n, a, b, c⟩ := F.flag _ hz
       exact ⟨i, n, a, b, hx _ c⟩
     · exact F.lt f h
+
+/-- After `z := x - y`. -/
+private theorem Facts.minus {z x : VarId} {n a : Nat} (F : Facts w ((K.kill z).learn z false) o) (hx : x ∈ K.small)
+    (hz : o.lookup? z = some (.imm (n - a))) (hn : z ≠ x → o.lookup? x = some (.imm n)) : Facts w (K.minus z x) o := by
+  have known : ∀ {u m}, u ∈ ((K.kill z).learn z false).small → o.lookup? u = some (.imm m) → IsNat w o u m := by
+    intro u m hu hm
+    obtain ⟨k, hk⟩ := F.small u hu
+    obtain rfl : k = m := by simpa using hk.1.symm.trans hm
+    exact hk
+  have all : ∀ f ∈ (K.minus z x).le, f ∈ ((K.kill z).learn z false).le ∨ (z ≠ x ∧ f.1 = z ∧
+      (f.2 = x ∨ (x, f.2) ∈ ((K.kill z).learn z false).le)) := by
+    intro f hf
+    simp only [Known.minus] at hf
+    by_cases eq : z = x
+    · rw [ite_eq_left (beq_iff_eq.mpr eq)] at hf; exact .inl hf
+    · rw [ite_eq_right (by simpa using eq), List.cons_append] at hf
+      rcases List.mem_cons.mp hf with rfl | hf
+      · exact .inr ⟨eq, rfl, .inl rfl⟩
+      rcases List.mem_append.mp hf with hf | hf
+      · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hf
+        obtain ⟨hg, ex⟩ := List.mem_filter.mp hg
+        exact .inr ⟨eq, rfl, .inr (beq_iff_eq.mp ex ▸ hg)⟩
+      · exact .inl hf
+  have hzs : z ∈ ((K.kill z).learn z false).small := List.mem_cons_self ..
+  have hxs : z ≠ x → x ∈ ((K.kill z).learn z false).small := fun ne =>
+    List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hx, by simpa using Ne.symm ne⟩)
+  have le : ∀ f ∈ (K.minus z x).le, ∃ i n, IsNat w o f.1 i ∧ IsNat w o f.2 n ∧ i ≤ n := by
+    intro f hf
+    rcases all f hf with h | ⟨ne, h1, h2⟩
+    · exact F.le f h
+    · rw [h1]
+      rcases h2 with h2 | h2
+      · rw [h2]; exact ⟨_, _, known hzs hz, known (hxs ne) (hn ne), Nat.sub_le ..⟩
+      · obtain ⟨i, m, hi, hm, le⟩ := F.le _ h2
+        obtain rfl : i = n := by simpa using hi.1.symm.trans (hn ne)
+        exact ⟨_, _, known hzs hz, hm, Nat.le_trans (Nat.sub_le ..) le⟩
+  refine ⟨fun u hu => ?_, F.small, F.one, F.flag, F.lt, le⟩
+  rcases hu with h | h | h | h | ⟨f, hf, eq⟩
+  · exact F.below u (.inl h)
+  · exact F.below u (.inr (.inl h))
+  · exact F.below u (.inr (.inr (.inl h)))
+  · exact F.below u (.inr (.inr (.inr (.inl h))))
+  · rcases all f hf with h | ⟨ne, h1, h2⟩
+    · exact F.below u (.inr (.inr (.inr (.inr ⟨f, h, eq⟩))))
+    · rcases eq with rfl | rfl
+      · rw [h1]; exact F.below z (.inl hzs)
+      · rcases h2 with h2 | h2
+        · rw [h2]; exact F.below x (.inl (hxs ne))
+        · exact F.below _ (.inr (.inr (.inr (.inr ⟨_, h2, .inr rfl⟩))))
+
 /-! ### Entering the loop -/
 
 def raw : Val → Val
@@ -229,33 +300,82 @@ structure Shims (ext : ExtOracle) (m : Module) (t : ProgEnv) : Prop where
     t.decls.find? (·.name == f) = none
   decls : ∀ f, t.decls.find? (·.name == f) = (m.decls.find? (·.name == f)).map runDecl
 
-private theorem enter_sim (S : Shims ext m t) {j : JoinPointId} {B : Nat} {kn : List VarId} :
+/-- The two values are in order. -/
+def Le (o : VarEnv) (p : VarId × VarId) : Prop :=
+  ∃ a b, o.lookup? p.1 = some (.imm a) ∧ o.lookup? p.2 = some (.imm b) ∧ a ≤ b
+/-- Both are small naturals. -/
+def Smalls (o : VarEnv) (p : VarId × VarId) : Prop :=
+  ∃ a b, o.lookup? p.1 = some (.imm a) ∧ o.lookup? p.2 = some (.imm b) ∧ a < 2^63 ∧ b < 2^63
+
+private theorem ordered_sim (S : Shims ext m t) {j : JoinPointId} {B : Nat} {ids : List VarId} {ws : List Val} :
+    ∀ {le : List (VarId × VarId)} {o : VarEnv} {n : Nat}, (∀ p ∈ le, p.1 < B ∧ p.2 < B) → B ≤ n → (∀ a ∈ ids, a < n) →
+    (∀ p ∈ le, Smalls o p) → ids.mapM o.lookup? = some ws →
+    (∀ o', (∀ x, x < B → o'.lookup? x = o.lookup? x) → OmniEval t o' ks h c R) →
+    ((∀ p ∈ le, Le o p) → ∀ o', ids.mapM o'.lookup? = some ws → OmniEval t o' ks h (.jmp j ids) R) →
+    OmniEval t o ks h (ordered j c ids n le) R
+  | [], o, _, _, _, _, _, hi, _, yes => yes nofun o hi
+  | (x, y) :: r, o, n, hB, hn, hids, hs, hi, no, yes => by
+    obtain ⟨a, b, hx, hy, ha, hb⟩ := hs _ (List.mem_cons_self ..)
+    obtain ⟨xB, yB⟩ := hB _ (List.mem_cons_self ..)
+    have ne : ∀ {u i}, u < n → u ≠ n + i := fun hu => Nat.ne_of_lt (Nat.lt_of_lt_of_le hu (Nat.le_add_right ..))
+    refine invoke (S.clear _ (by simp [shims])) hx (by rw [S.call]; exact S.nat.unbox a ha h) ?_
+    refine invoke (S.clear _ (by simp [shims])) ((lookup_ne (ne (i := 0) (Nat.lt_of_lt_of_le yB hn))).trans hy)
+      (by rw [S.call]; exact S.nat.unbox b hb h) ?_
+    refine .letOp (argVals := [word b, word a]) ?_ (eval_ult hb ha) ?_
+    · simp only [List.mapM_cons, List.mapM_nil, lookup_eq, lookup_ne (Nat.ne_of_lt (Nat.lt_succ_self n))]; rfl
+    have keep : ∀ u, u < n → ((((o.bind n (word a)).bind (n + 1) (word b)).bind (n + 2) (bit .i1 (b < a))).lookup? u) = o.lookup? u :=
+      fun u hu => ((lookup_ne (ne hu)).trans (lookup_ne (ne hu))).trans (lookup_ne (ne (i := 0) hu))
+    by_cases lt : b < a
+    · exact .cases (scrutVal := .word .i1 1) (by rw [lookup_eq, bit, ite_eq_left lt]) rfl
+        (no _ fun u hu => keep u (Nat.lt_of_lt_of_le hu hn))
+    · refine .cases (scrutVal := .word .i1 0) (by rw [lookup_eq, bit, ite_eq_right lt]) rfl ?_
+      have low := fun p hp => hB p (List.mem_cons_of_mem _ hp)
+      refine ordered_sim S (le := r) low (Nat.le_trans hn (Nat.le_add_right ..))
+        (fun a ha => Nat.lt_of_lt_of_le (hids a ha) (Nat.le_add_right ..)) (fun p hp => ?_)
+        ((WordPeepholeSim.mapM_congr fun u hu => keep u (hids u hu)).trans hi)
+        (fun o' ag => no o' fun u hu => (ag u hu).trans (keep u (Nat.lt_of_lt_of_le hu hn)))
+        fun all => yes fun p hp => ?_
+      · obtain ⟨a, b, h1, h2, h3⟩ := hs p (List.mem_cons_of_mem _ hp)
+        exact ⟨a, b, (keep _ (Nat.lt_of_lt_of_le (low p hp).1 hn)).trans h1,
+          (keep _ (Nat.lt_of_lt_of_le (low p hp).2 hn)).trans h2, h3⟩
+      · rcases List.mem_cons.mp hp with rfl | hp
+        · exact ⟨a, b, hx, hy, Nat.not_lt.mp lt⟩
+        · obtain ⟨a, b, h1, h2, h3⟩ := all p hp
+          exact ⟨a, b, (keep _ (Nat.lt_of_lt_of_le (low p hp).1 hn)).symm.trans h1,
+            (keep _ (Nat.lt_of_lt_of_le (low p hp).2 hn)).symm.trans h2, h3⟩
+
+private theorem enter_sim (S : Shims ext m t) {j : JoinPointId} {B : Nat} {kn : List VarId} {le : List (VarId × VarId)}
+    (hle : ∀ p ∈ le, p.1 < B ∧ p.2 < B) :
     ∀ {ms : List (Bool × VarId)} {vs avs : List Val} {o : VarEnv} {n : Nat} {acc : List VarId},
     (ms.map (·.2)).mapM o.lookup? = some vs → (∀ q ∈ ms, q.2 < B) → B + B ≤ n → (∀ a ∈ acc, a < n) →
     (∀ q ∈ ms, q.2 ∈ kn → ∃ m, IsNat B o q.2 m) →
     acc.reverse.mapM o.lookup? = some avs →
+    ((pass ((ms.map (·.1)).zip vs)).isSome → ∀ p ∈ le, Smalls o p) →
     (∀ o', (∀ x, x < B → o'.lookup? x = o.lookup? x) → OmniEval t o' ks h c R) →
-    (∀ ws, pass ((ms.map (·.1)).zip vs) = some ws → ∀ o' ids,
+    (∀ ws, pass ((ms.map (·.1)).zip vs) = some ws → (∀ p ∈ le, Le o p) → ∀ o' ids,
       ids.mapM o'.lookup? = some (avs ++ ws) → OmniEval t o' ks h (.jmp j ids) R) →
-    OmniEval t o ks h (enter B kn j c n ms acc) R
-  | [], vs, avs, o, n, acc, hv, _, _, _, _, ha, _, yes => by
+    OmniEval t o ks h (enter B kn le j c n ms acc) R
+  | [], vs, avs, o, n, acc, hv, _, hn, hacc, _, ha, sm, no, yes => by
     cases hv
-    exact yes [] rfl o _ (by simpa using ha)
-  | (false, x) :: r, vs, avs, o, n, acc, hv, hB, hn, hacc, hkn, ha, no, yes => by
+    exact ordered_sim S hle (Nat.le_trans (Nat.le_add_right ..) hn) (fun a h => hacc a (List.mem_reverse.mp h)) (sm rfl)
+      ha no fun all o' hi => yes [] rfl all o' _ (by simpa using hi)
+  | (false, x) :: r, vs, avs, o, n, acc, hv, hB, hn, hacc, hkn, ha, sm, no, yes => by
     have hn1 : B ≤ n := Nat.le_trans (Nat.le_add_right ..) hn
     obtain ⟨v, vs, hx, hr, rfl⟩ := mapM_cons_some hv
-    refine enter_sim S (ms := r) (avs := avs ++ [v]) hr (fun q hq => hB q (List.mem_cons_of_mem _ hq)) hn ?_
-      (fun q hq => hkn q (List.mem_cons_of_mem _ hq)) ?_ no ?_
+    refine enter_sim S hle (ms := r) (avs := avs ++ [v]) hr (fun q hq => hB q (List.mem_cons_of_mem _ hq)) hn ?_
+      (fun q hq => hkn q (List.mem_cons_of_mem _ hq)) ?_ (fun some => sm (by
+        obtain ⟨ws, hw⟩ := Option.isSome_iff_exists.mp some
+        show ((pass ((r.map (·.1)).zip vs)).map (v :: ·)).isSome; rw [hw]; rfl)) no ?_
     · intro a h
       rcases List.mem_cons.mp h with rfl | h
       · exact Nat.lt_of_lt_of_le (hB _ (List.mem_cons_self ..)) hn1
       · exact hacc a h
     · simp [List.mapM_append, ha, hx]
-    · intro ws hw o' ids hi
-      refine yes (v :: ws) ?_ o' ids (by simpa using hi)
+    · intro ws hw all o' ids hi
+      refine yes (v :: ws) ?_ all o' ids (by simpa using hi)
       show (pass ((r.map (·.1)).zip vs)).map (v :: ·) = _
       rw [hw]; rfl
-  | (true, x) :: r, vs, avs, o, n, acc, hv, hB, hn, hacc, hkn, ha, no, yes => by
+  | (true, x) :: r, vs, avs, o, n, acc, hv, hB, hn, hacc, hkn, ha, sm, no, yes => by
     have hn1 : B ≤ n := Nat.le_trans (Nat.le_add_right ..) hn
     obtain ⟨v, vs, hx, hr, rfl⟩ := mapM_cons_some hv
     have hxB : x < B := hB (true, x) (List.mem_cons_self ..)
@@ -263,15 +383,18 @@ private theorem enter_sim (S : Shims ext m t) {j : JoinPointId} {B : Nat} {kn : 
     · obtain ⟨m, h1, h2, h3⟩ := hkn _ (List.mem_cons_self ..) (List.contains_iff_mem.mp hc)
       obtain rfl : v = .imm m := Option.some.inj (hx.symm.trans h1)
       simp only [enter, hc, ite_true]
-      refine enter_sim S (ms := r) (avs := avs ++ [word m]) hr (fun q hq => hB q (List.mem_cons_of_mem _ hq)) hn ?_
-        (fun q hq => hkn q (List.mem_cons_of_mem _ hq)) ?_ no ?_
+      refine enter_sim S hle (ms := r) (avs := avs ++ [word m]) hr (fun q hq => hB q (List.mem_cons_of_mem _ hq)) hn ?_
+        (fun q hq => hkn q (List.mem_cons_of_mem _ hq)) ?_ (fun some => sm (by
+          obtain ⟨ws, hw⟩ := Option.isSome_iff_exists.mp some
+          show (if isSmall (.imm m) then (pass ((r.map (·.1)).zip vs)).map (raw (.imm m) :: ·) else none).isSome
+          rw [show isSmall (.imm m) = true from decide_eq_true h3, hw]; rfl)) no ?_
       · intro a h
         rcases List.mem_cons.mp h with rfl | h
         · exact Nat.lt_of_lt_of_le (Nat.add_lt_add_left hxB B) hn
         · exact hacc a h
       · simp [List.mapM_append, ha, h2]
-      · intro ws hw o' ids hi
-        refine yes (word m :: ws) ?_ o' ids (by simpa using hi)
+      · intro ws hw all o' ids hi
+        refine yes (word m :: ws) ?_ all o' ids (by simpa using hi)
         show (if isSmall (.imm m) then (pass ((r.map (·.1)).zip vs)).map (raw (.imm m) :: ·) else none) = _
         rw [show isSmall (.imm m) = true from decide_eq_true h3, hw]; rfl
     simp only [enter, hc]
@@ -293,8 +416,8 @@ private theorem enter_sim (S : Shims ext m t) {j : JoinPointId} {B : Nat} {kn : 
       have keep : ∀ y, y < n → (((o.bind n (.word .i8 1)).bind (n+1) (raw v)).lookup? y) = o.lookup? y := by
         intro y hy
         rw [lookup_ne (Nat.ne_of_lt (Nat.lt_succ_of_lt hy)), lookup_ne (Nat.ne_of_lt hy)]
-      refine enter_sim S (ms := r) (avs := avs ++ [raw v]) (vs := vs) ?_ (fun q hq => hB q (List.mem_cons_of_mem _ hq))
-        (Nat.le_succ_of_le (Nat.le_succ_of_le hn)) ?_ ?_ ?_ ?_ ?_
+      refine enter_sim S hle (ms := r) (avs := avs ++ [raw v]) (vs := vs) ?_ (fun q hq => hB q (List.mem_cons_of_mem _ hq))
+        (Nat.le_succ_of_le (Nat.le_succ_of_le hn)) ?_ ?_ ?_ ?_ ?_ ?_
       · rw [← hr]
         refine WordPeepholeSim.mapM_congr fun y hy => keep y ?_
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hy
@@ -311,12 +434,22 @@ private theorem enter_sim (S : Shims ext m t) {j : JoinPointId} {B : Nat} {kn : 
       · rw [List.reverse_cons, List.mapM_append,
           WordPeepholeSim.mapM_congr (fun y hy => keep y (hacc y (List.mem_reverse.mp hy))), ha]
         simp [lookup_eq]
+      · intro some p hp
+        obtain ⟨a, b, h1, h2, h3⟩ := sm (by
+          obtain ⟨ws, hw⟩ := Option.isSome_iff_exists.mp some
+          show (if isSmall v then (pass ((r.map (·.1)).zip vs)).map (raw v :: ·) else none).isSome
+          rw [hs, hw]; rfl) p hp
+        exact ⟨a, b, (keep _ (Nat.lt_of_lt_of_le (hle p hp).1 hn1)).trans h1,
+          (keep _ (Nat.lt_of_lt_of_le (hle p hp).2 hn1)).trans h2, h3⟩
       · intro o' ho
         exact no o' fun y hy => (ho y hy).trans (keep y (Nat.lt_of_lt_of_le hy hn1))
-      · intro ws hw o' ids hi
-        refine yes (raw v :: ws) ?_ o' ids (by simpa using hi)
+      · intro ws hw all o' ids hi
+        refine yes (raw v :: ws) ?_ (fun p hp => ?_) o' ids (by simpa using hi)
         show (if isSmall v then (pass ((r.map (·.1)).zip vs)).map (raw v :: ·) else none) = _
         rw [hs, hw]; rfl
+        obtain ⟨a, b, h1, h2, h3⟩ := all p hp
+        exact ⟨a, b, (keep _ (Nat.lt_of_lt_of_le (hle p hp).1 hn1)).symm.trans h1,
+          (keep _ (Nat.lt_of_lt_of_le (hle p hp).2 hn1)).symm.trans h2, h3⟩
 
 /-! ### Operations on words -/
 
@@ -375,8 +508,8 @@ private theorem natWord_spec {l : Loop} {K' : Known} {g : Code → Code} {z : Va
       · cases hw; rename_i c; simp only [Bool.and_eq_true, beq_iff_eq] at c
         exact ⟨rfl, by simp [shims, c.2]⟩
       split at hw
-      · cases hw; rename_i c; simp only [Bool.and_eq_true, beq_iff_eq] at c
-        exact ⟨rfl, by simp [shims, c.2]⟩
+      · rename_i c; simp only [Bool.and_eq_true, beq_iff_eq] at c
+        split at hw <;> cases hw <;> exact ⟨rfl, by simp [shims, c.2]⟩
       split at hw <;> cases hw
       rename_i c; simp only [Bool.and_eq_true, beq_iff_eq] at c
       exact ⟨rfl, by simp [shims, c.1.1.2]⟩
@@ -407,6 +540,7 @@ private theorem natWord_sim (S : Shims ext m t) {l : Loop} {K' : Known} {g : Cod
     split at hw
     case isFalse => cases hw
     rename_i c; simp only [Bool.and_eq_true] at c
+    have cx := c.1
     obtain ⟨n, hn⟩ := F.small _ (mem_of c.1)
     obtain ⟨a, hy⟩ := F.small _ (mem_of c.2)
     have args : [l.w + x, l.w + y].mapM o.lookup? = some [word n, word a] := by
@@ -430,7 +564,7 @@ private theorem natWord_sim (S : Shims ext m t) {l : Loop} {K' : Known} {g : Cod
           ⟨((lookup_ne (Ne.symm ne)).trans (tmp o 0 _ _ (up hw))).trans hu.1,
             ((lookup_ne (Nat.ne_of_gt (Nat.lt_of_lt_of_le hz (Nat.le_add_right ..)))).trans
               (tmp o 0 _ _ (Nat.add_lt_add_left hw _))).trans hu.2.1, hu.2.2⟩
-        refine ⟨fun u hu => ?_, F₁.small, F₁.one, fun f hf => ?_, F₁.lt⟩
+        refine ⟨fun u hu => ?_, F₁.small, F₁.one, fun f hf => ?_, F₁.lt, F₁.le⟩
         · rcases hu with hu | hu | ⟨f, hf, hu⟩ | hu
           · exact F₁.below u (.inl hu)
           · exact F₁.below u (.inr (.inl hu))
@@ -453,10 +587,33 @@ private theorem natWord_sim (S : Shims ext m t) {l : Loop} {K' : Known} {g : Cod
           ((F.temp (z := l.n) _ (Nat.le_refl _)).bind hz _) fun u hu => ?_))
       exact bind_same (tmp o 0 _ u (up hu))
     split at hw
-    · cases hw
-      rename_i c; simp only [Bool.and_eq_true, beq_iff_eq] at c
+    · rename_i c; simp only [Bool.and_eq_true, beq_iff_eq] at c
       obtain ⟨_, rfl⟩ := c
       rw [isNat_args hn hy ha] at hx
+      have run := (S.nat.sub n a hn.2.2 hy.2.2 h q).mp hx
+      have last : ∀ o₂, Facts l.w ((K.kill z).learn z false) o₂ →
+          (∀ x < l.w, o₂.lookup? x = (o.bind z (.imm (n - a))).lookup? x) → OmniEval t o₂ ks h k R ∨ K' ≠ K.minus z x :=
+        fun o₂ F₂ ag => Classical.or_iff_not_imp_right.mpr fun eq => hk _ _ run (Classical.not_not.mp eq ▸
+          F₂.minus (mem_of cx) ((ag z hz).trans lookup_eq) fun ne =>
+            ((ag x hxw).trans (lookup_ne (Ne.symm ne))).trans hn.1) ag
+      have small := Nat.lt_of_le_of_lt (Nat.sub_le n a) hn.2.2
+      split at hw
+      · rename_i known
+        cases hw
+        have le : a ≤ n := by
+          rcases Bool.or_eq_true _ _ ▸ known with hm | hm
+          · obtain ⟨i, m, hi, hm, le⟩ := F.le _ (List.contains_iff_mem.mp hm)
+            obtain rfl : i = a := by simpa using hi.1.symm.trans hy.1
+            obtain rfl : m = n := by simpa using hm.1.symm.trans hn.1
+            exact le
+          · obtain ⟨i, m, hi, hm, lt⟩ := F.lt _ (List.contains_iff_mem.mp hm)
+            obtain rfl : i = a := by simpa using hi.1.symm.trans hy.1
+            obtain rfl : m = n := by simpa using hm.1.symm.trans hn.1
+            exact Nat.le_of_lt lt
+        refine .letOp args (eval_sub_le le hn.2.2) (boxed S (o := o) (n := n - a) ((F.kill z).slot _) hz small lookup_eq
+          (fun u hu => lookup_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hu (Nat.le_add_right ..)))) fun o₂ F₂ ag =>
+            (last o₂ F₂ ag).resolve_right fun ne => ne rfl)
+      cases hw
       have l1 : l.n ≠ l.n + 1 := by omega
       have l2 : l.n ≠ l.n + 2 := by omega
       have l3 : l.n + 1 ≠ l.n + 2 := by omega
@@ -469,8 +626,7 @@ private theorem natWord_sim (S : Shims ext m t) {l : Loop} {K' : Known} {g : Cod
           · rw [List.mem_singleton.mp hu]; exact Nat.add_lt_add_left hyw _)
       · simp only [List.mapM_cons, List.mapM_nil, lookup_eq, lookup_ne l1, lookup_ne l2, lookup_ne l3]; rfl
       · refine boxed S (o := o) (n := n - a) (Facts.slot ((((F.kill z).temp _ (ge 0)).temp _ (ge 1)).temp _ (ge 2)) _) hz
-          (Nat.lt_of_le_of_lt (Nat.sub_le ..) hn.2.2) lookup_eq (fun u hu => ?_) fun o₂ F₂ ag =>
-            hk _ _ ((S.nat.sub n a hn.2.2 hy.2.2 h q).mp hx) F₂ ag
+          small lookup_eq (fun u hu => ?_) fun o₂ F₂ ag => (last o₂ F₂ ag).resolve_right fun ne => ne rfl
         rw [lookup_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hu (Nat.le_add_right ..)))]
         exact ((tmp _ 2 _ u (up hu)).trans (tmp _ 1 _ u (up hu))).trans (tmp _ 0 _ u (up hu))
     split at hw <;> cases hw
@@ -723,7 +879,7 @@ private theorem Inv.kills {C : Option Ctx} {Q : Post} {o' : VarEnv} {l : List Va
 
 private theorem Inv.bind {C : Option Ctx} {Q : Post} {z : VarId} (I : Inv t C K o h Q) (hz : In C z) (v : Val) :
     Inv t C (K.kill z) (o.bind z v) h Q :=
-  I.kills (l := [z]) (fun x hx => List.mem_singleton.mp hx ▸ hz) fun _ hy => lookup_ne fun eq => hy (eq ▸ List.mem_singleton_self _)
+  I.kills (l := [z]) (fun _ hx => List.mem_singleton.mp hx ▸ hz) fun _ hy => lookup_ne fun eq => hy (eq ▸ List.mem_singleton_self _)
 
 private theorem Inv.go {C : Option Ctx} {Q R : Post} {h' : Heap} (I : Inv t C K o h Q) : Inv t C K.go o h' R :=
   fun D eq => ⟨(I D eq).1.go, nofun⟩
@@ -738,8 +894,8 @@ private theorem Inv.move {D : Ctx} {Q : Post} {K' : Known} {o' : VarEnv} (I : In
   exact ⟨lt, fun o₂ ks ag hh => run o₂ ks (fun x hx => (ag x hx).trans (same x (lt x hx))) hh⟩
 
 private theorem Inv.empty {C : Option Ctx} {Q : Post} {b : Bool} : Inv t C { out := b } o h Q := by
-  refine fun _ _ => ⟨⟨fun _ hx => ?_, nofun, nofun, nofun, nofun⟩, nofun⟩
-  rcases hx with h | h | ⟨_, h, _⟩ | ⟨_, h, _⟩ <;> cases h
+  refine fun _ _ => ⟨⟨fun _ hx => ?_, nofun, nofun, nofun, nofun, nofun⟩, nofun⟩
+  rcases hx with h | h | ⟨_, h, _⟩ | ⟨_, h, _⟩ | ⟨_, h, _⟩ <;> cases h
 
 private theorem Inv.on {C : Option Ctx} {Q : Post} {x : VarId} (I : Inv t C K o h Q)
     (hx : ∀ p [Decidable p], o.lookup? x = some (bit .i8 p) → p) : Inv t C (K.on x) o h Q :=
@@ -1001,7 +1157,7 @@ private theorem cases_sim {v : Val} {df : Option Code} {e' : VarEnv} {x : VarId}
 private theorem tails_call (l : Loop) (K : Known) (z : VarId) (ty : LNIRType) (f : String) (xs : List VarId) (k : Code) :
     (∃ K₂, (K₂ = (K.kill z).go ∨ K₂ = {}) ∧ tails l K (.call z ty f xs k) = .call z ty f xs (tails l K₂ k)) ∨
     (k = .ret z ∧ f = l.fn ∧ xs.length = l.mask.length ∧
-      tails l K (.call z ty f xs k) = enter l.w K.small l.j (.call z ty f xs (.ret z)) l.n (l.mask.zip xs) []) ∨
+      tails l K (.call z ty f xs k) = enter l.w K.small (l.todo K xs) l.j (.call z ty f xs (.ret z)) l.n (l.mask.zip xs) []) ∨
     (∃ K' g, natWord l K z ty f xs = some (K', g) ∧ tails l K (.call z ty f xs k) = g (tails l K' k)) ∨
     ∃ x y, stepAt l K ty f xs k = some (x, y) ∧ tails l K (.call z ty f xs k) =
       testOne l y (addOne l z x y (tails l ((K.kill z).learn z false) k)) (addStep l z x y (tails l ((K.kill z).learn z false) k) (.call z ty f xs (tails l { out := true } k))) := by
@@ -1127,10 +1283,114 @@ private theorem mapM_zip {f : VarId → Option Val} : ∀ {xs : List VarId} {vs 
     simp [List.mapM_cons, a (x, v) (List.mem_cons_self ..),
       mapM_zip (Nat.succ.inj hl) fun q hq => a q (List.mem_cons_of_mem _ hq)]
 
+/-! ### Counters below their bounds -/
+
+/-- The pairs of the loop are in order in the source arguments. -/
+def Ordered (d : Decl) (vs : List Val) : Prop := ∀ p ∈ pairs d, ∃ a b,
+  (p.1, Val.imm a) ∈ (d.params.map (·.id)).zip vs ∧ (p.2, Val.imm b) ∈ (d.params.map (·.id)).zip vs ∧ a ≤ b
+
+private theorem pairs_nats {p : VarId × VarId} (hp : p ∈ pairs d) : p.1 ∈ nats d ∧ p.2 ∈ nats d := by
+  unfold pairs at hp
+  obtain ⟨c, _, hc⟩ := List.mem_filterMap.mp (List.mem_eraseDups.mp hp)
+  split at hc
+  · split at hc <;> cases hc
+    rename_i on
+    simp only [Bool.and_eq_true] at on
+    exact ⟨List.contains_iff_mem.mp on.1.1.2, List.contains_iff_mem.mp on.1.1.1.2⟩
+  · cases hc
+
+private theorem nats_lt {x : VarId} (hx : x ∈ nats d) : x < bound d := by
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+  exact params_lt q (List.mem_filter.mp hq).1
+
+private theorem pass_nat : ∀ {mp : List (Bool × Param)} {vs ws : List Val}, vs.length = mp.length →
+    pass ((mp.map (·.1)).zip vs) = some ws → ∀ q ∈ mp, q.1 = true →
+    ∃ n, (q.2.id, Val.imm n) ∈ (mp.map (·.2.id)).zip vs ∧ n < 2^63
+  | (m, p) :: r, v :: vs, ws, hl, hp, q, hq, on => by
+    have rest : ∃ us, pass ((r.map (·.1)).zip vs) = some us := by
+      cases m with
+      | false => exact ⟨_, (Option.map_eq_some_iff.mp (show (pass ((r.map (·.1)).zip vs)).map (v :: ·) = _ from hp)).choose_spec.1⟩
+      | true =>
+        change (if isSmall v then (pass ((r.map (·.1)).zip vs)).map (raw v :: ·) else none) = _ at hp
+        split at hp
+        · exact ⟨_, (Option.map_eq_some_iff.mp hp).choose_spec.1⟩
+        · cases hp
+    rcases List.mem_cons.mp hq with rfl | hq
+    · obtain rfl : m = true := on
+      change (if isSmall v then (pass ((r.map (·.1)).zip vs)).map (raw v :: ·) else none) = _ at hp
+      split at hp
+      · rename_i hs
+        cases v <;> simp only [NatCountdownSpecProofs.small, decide_eq_true_eq] at hs <;> try contradiction
+        exact ⟨_, List.mem_cons_self .., hs⟩
+      · cases hp
+    · obtain ⟨us, hu⟩ := rest
+      obtain ⟨n, a, b⟩ := pass_nat (Nat.succ.inj hl) hu q hq on
+      exact ⟨n, List.mem_cons_of_mem _ a, b⟩
+  | [], _, _, _, _, _, hq, _ => nomatch hq
+  | _ :: _, [], _, hl, _, _, _, _ => by simp at hl
+
+private theorem nats_val {vs ws : List Val} (hl : vs.length = d.params.length)
+    (hp : pass ((loopOf d).mask.zip vs) = some ws) {x : VarId} (hx : x ∈ nats d) :
+    ∃ n, (x, Val.imm n) ∈ (d.params.map (·.id)).zip vs ∧ n < 2^63 := by
+  obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+  obtain ⟨hq, on⟩ := List.mem_filter.mp hq
+  have := pass_nat (by simpa [marked] using hl) hp q hq on
+  rwa [marked_ids] at this
+
+private theorem arg_lt {l : Loop} {xs : List VarId} {p B : Nat} (hx : ∀ x ∈ xs, x < B) (hp : p < B) : l.arg xs p < B := by
+  unfold Loop.arg
+  cases hf : (l.ps.zip xs).find? (·.1 == p) with
+  | none => exact hp
+  | some q => exact hx _ (List.of_mem_zip (List.mem_of_find?_eq_some hf)).2
+
+private theorem arg_val {f : VarId → Option Val} {p : VarId} {v : Val} : ∀ {ps xs : List VarId} {vs : List Val}, ps.Nodup →
+    xs.mapM f = some vs → (p, v) ∈ ps.zip vs → f ((((ps.zip xs).find? (·.1 == p)).map (·.2)).getD p) = some v
+  | [], _, _, _, _, hv => by simp at hv
+  | _ :: _, [], _, _, hm, hv => by cases hm; simp at hv
+  | a :: ps, x :: xs, _, nd, hm, hv => by
+    obtain ⟨u, us, hu, hr, rfl⟩ := mapM_cons_some hm
+    rw [List.nodup_cons] at nd
+    rcases List.mem_cons.mp hv with eq | hv
+    · cases eq; simpa using hu
+    · have ne : a ≠ p := fun eq => nd.1 (eq ▸ (List.of_mem_zip hv).1)
+      simpa [List.find?_cons, beq_eq_false_iff_ne.mpr ne] using arg_val nd.2 hr hv
+
+/-- What the tests of a jump with the arguments `xs` need and give. -/
+private theorem todo_sim {vs ws : List Val} {xs : List VarId} (nd : (d.params.map (·.id)).Nodup)
+    (hl : vs.length = d.params.length) (hp : pass ((loopOf d).mask.zip vs) = some ws)
+    (hv : xs.mapM o.lookup? = some vs) (F : ∀ f ∈ K.le, Le o f) :
+    (∀ p ∈ (loopOf d).todo K xs, Smalls o p) ∧ ((∀ p ∈ (loopOf d).todo K xs, Le o p) → Ordered d vs) := by
+  have val : ∀ p ∈ pairs d, ∃ a b, (p.1, Val.imm a) ∈ (d.params.map (·.id)).zip vs ∧
+      (p.2, Val.imm b) ∈ (d.params.map (·.id)).zip vs ∧ o.lookup? ((loopOf d).arg xs p.1) = some (.imm a) ∧
+      o.lookup? ((loopOf d).arg xs p.2) = some (.imm b) ∧ a < 2^63 ∧ b < 2^63 := by
+    intro p hq
+    obtain ⟨a, h1, ha⟩ := nats_val hl hp (pairs_nats hq).1
+    obtain ⟨b, h2, hb⟩ := nats_val hl hp (pairs_nats hq).2
+    exact ⟨a, b, h1, h2, arg_val nd hv h1, arg_val nd hv h2, ha, hb⟩
+  refine ⟨fun p hq => ?_, fun all p hq => ?_⟩
+  · obtain ⟨p, mem, rfl⟩ := List.mem_map.mp (List.mem_filter.mp hq).1
+    obtain ⟨a, b, _, _, h⟩ := val p mem
+    exact ⟨a, b, h⟩
+  · obtain ⟨a, b, h1, h2, h3, h4, _⟩ := val p hq
+    have le : Le o ((loopOf d).arg xs p.1, (loopOf d).arg xs p.2) := by
+      by_cases known : ((loopOf d).arg xs p.1, (loopOf d).arg xs p.2) ∈ K.le
+      · exact F _ known
+      · exact all _ (List.mem_filter.mpr ⟨List.mem_map.mpr ⟨p, hq, rfl⟩, by simpa using known⟩)
+    obtain ⟨i, j, h5, h6, le⟩ := le
+    obtain rfl : i = a := by simpa using h5.symm.trans h3
+    obtain rfl : j = b := by simpa using h6.symm.trans h4
+    exact ⟨i, j, h1, h2, le⟩
+
+private theorem todo_lt {xs : List VarId} (hx : ∀ x ∈ xs, x < bound d) :
+    ∀ p ∈ (loopOf d).todo K xs, p.1 < bound d ∧ p.2 < bound d := by
+  intro p hq
+  obtain ⟨p, mem, rfl⟩ := List.mem_map.mp (List.mem_filter.mp hq).1
+  exact ⟨arg_lt hx (nats_lt (pairs_nats mem).1), arg_lt hx (nats_lt (pairs_nats mem).2)⟩
+
 /-- A jump to the loop runs its copy of the body on the source arguments. `old` is the original body. -/
 private theorem loop_sim (S : Shims ext m t) {ids : List VarId} {vs ws : List Val}
     (fd : fires d = true) (hk : get ks (loopOf d).j = some (loop d cap))
-    (hp : pass ((loopOf d).mask.zip vs) = some ws) (hl : vs.length = d.params.length)
+    (hp : pass ((loopOf d).mask.zip vs) = some ws) (hl : vs.length = d.params.length) (ord : Ordered d vs)
     (hi : ids.mapM o.lookup? = some ws)
     (src : ∀ x v, e.lookup? x = some v → (x, v) ∈ (d.params.map (·.id)).zip vs ∨
       (x ∉ d.params.map (·.id) ∧ cap.lookup? x = some v))
@@ -1158,17 +1418,29 @@ private theorem loop_sim (S : Shims ext m t) {ids : List VarId} {vs ws : List Va
       (get_push (js := [first d cap]) (loop d cap) (orig d)).trans ((ite_eq_right (Nat.succ_ne_self _)).trans
         (by simp [get, first, JPEntry.id]))⟩
   · rintro _ ⟨⟩
-    refine ⟨⟨fun x hx => ?_, fun x hx => ?_, nofun, nofun, nofun⟩, ?_⟩
-    · rcases hx with hx | hx | ⟨_, hx, _⟩ | ⟨_, hx, _⟩
-      · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
-        exact params_lt q (List.mem_filter.mp hq).1
-      all_goals cases hx
-    · obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
+    have small : ∀ x ∈ nats d, ∃ n, IsNat (bound d) o₂ x n := by
+      intro x hx
+      obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hx
       obtain ⟨hq, on⟩ := List.mem_filter.mp hq
       obtain ⟨n, a, b, c⟩ := holds_nat hh q hq on
       refine ⟨n, full _ a, (fr₂ _ fun hm => ?_).trans b, c⟩
       obtain ⟨p, hp, eq⟩ := List.mem_map.mp hm
       exact absurd (params_lt p hp) (by rw [eq]; exact Nat.not_lt.mpr (Nat.le_add_right ..))
+    have val : ∀ x ∈ nats d, ∀ n, (x, Val.imm n) ∈ (d.params.map (·.id)).zip vs → IsNat (bound d) o₂ x n := by
+      intro x hx n hn
+      obtain ⟨m, hm⟩ := small x hx
+      rw [← marked_ids] at hn
+      obtain rfl : m = n := by simpa using hm.1.symm.trans (full _ hn)
+      exact hm
+    refine ⟨⟨fun x hx => ?_, small, nofun, nofun, nofun, fun p hp => ?_⟩, ?_⟩
+    · rcases hx with hx | hx | ⟨_, hx, _⟩ | ⟨_, hx, _⟩ | ⟨p, hx, eq⟩
+      · exact nats_lt hx
+      iterate 3 cases hx
+      · rcases eq with rfl | rfl
+        · exact nats_lt (pairs_nats hx).1
+        · exact nats_lt (pairs_nats hx).2
+    · obtain ⟨a, b, h1, h2, le⟩ := ord p hp
+      exact ⟨a, b, val _ (pairs_nats hp).1 _ h1, val _ (pairs_nats hp).2 _ h2, le⟩
     · rintro _ ⟨⟩
       refine ⟨fun x hx => ?_, fun o₃ ks' ag hk' => old o₃ ks' ?_ hk'⟩
       · rw [← marked_ids] at hx
@@ -1231,10 +1503,19 @@ private theorem entry (S : Shims ext m t) (hd : m.decls.find? (·.name == d.name
   have ne : (loopOf d).j ≠ orig d := Nat.succ_ne_self _
   have hf : get [first d e] (orig d) = some (first d e) := by simp [get, first, JPEntry.id]
   refine .jp (.jp ?_)
-  refine enter_sim S (B := bound d) (avs := []) (hids ▸ hv) ?_ (Nat.le_refl _) nofun nofun rfl ?_ ?_
+  have low : ∀ x ∈ d.params.map (·.id), x < bound d := by
+    rw [← marked_ids]; intro x hx
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
+    exact params_lt p hp
+  have todo : ∀ {ws}, pass ((loopOf d).mask.zip vs) = some ws → _ := fun hw =>
+    todo_sim (K := {}) (fires_spec fd).2 (by simpa using hl) hw hv nofun
+  refine enter_sim S (B := bound d) (avs := []) (todo_lt low) (hids ▸ hv) ?_ (Nat.le_refl _) nofun nofun rfl
+    (fun some => ?_) ?_ ?_
   · intro q hq
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hq
     exact params_lt p hp
+  · obtain ⟨ws, hw⟩ := Option.isSome_iff_exists.mp some
+    exact (todo (hmask ▸ hw)).1
   · intro o' ag
     refine orig_run ih ?_ ((get_push (js := [first d e]) (loop d e) (orig d)).trans ((ite_eq_right ne).trans hf)) hb sub
     rw [← hv]
@@ -1242,10 +1523,10 @@ private theorem entry (S : Shims ext m t) (hd : m.decls.find? (·.name == d.name
     rw [← marked_ids] at hx
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
     exact params_lt p hp
-  · intro ws hw o' ids hi
+  · intro ws hw all o' ids hi
     rw [hmask] at hw
     refine loop_sim S (cap := e) (e := e) fd ((get_push (js := [first d e]) (loop d e) _).trans (ite_eq_left rfl))
-      hw (by simpa using hl) hi ?_ (fun o' ks' hi hk => orig_run ih hi hk.2 hb sub)
+      hw (by simpa using hl) ((todo hw).2 all) hi ?_ (fun o' ks' hi hk => orig_run ih hi hk.2 hb sub)
       fun o' ks' hs hk I => ih (some ⟨d, e⟩) _ o' ks' ⟨hd, fd⟩ hs (.nil hk) body_ok I
     intro x v hx
     by_cases hm : x ∈ d.params.map (·.id)
@@ -1414,18 +1695,25 @@ private theorem sim (S : Shims ext m t) (he : OmniEval (progOf ext m) e js h c Q
         have h1 : ((loopOf d).mask.zip xs).map (·.1) = (loopOf d).mask := List.map_fst_zip (Nat.le_of_eq hl.symm)
         have hv := s.args hxs ha
         obtain ⟨len, src⟩ := bind_source hp
-        refine enter_sim S (B := bound d) (avs := []) (h2.symm ▸ hv) ?_ (Nat.le_refl _) nofun
-          (fun q _ hq => (I _ rfl).1.small _ hq) rfl ?_ ?_
+        have F := (I _ rfl).1
+        have todo : ∀ {ws}, pass ((loopOf d).mask.zip vs) = some ws → _ := fun hw =>
+          todo_sim (fires_spec g.2).2 len hw hv fun f hf => by
+            obtain ⟨i, n, hi, hn, le⟩ := F.le f hf
+            exact ⟨i, n, hi.1, hn.1, le⟩
+        refine enter_sim S (B := bound d) (avs := []) (todo_lt hxs) (h2.symm ▸ hv) ?_ (Nat.le_refl _) nofun
+          (fun q _ hq => F.small _ hq) rfl (fun some => ?_) ?_ ?_
         · intro q hq; exact hxs _ (List.of_mem_zip hq).2
+        · obtain ⟨ws, hw⟩ := Option.isSome_iff_exists.mp some
+          exact (todo (h1 ▸ hw)).1
         · intro o' same
           exact plain o' {} (fun x hx v hv => (same x hx).trans (s x hx v hv)) fun _ _ => Inv.empty
-        · intro ws hw o' ids hi
+        · intro ws hw all o' ids hi
           rw [h1] at hw
           have back : ∀ v h', q v h' → r v h' := fun v h' hq => by
             cases hk v h' hq with
             | ret hx _ hr => rw [lookup_eq] at hx; cases hx; exact hr
           obtain ⟨r', hb, sub⟩ := Sub.params (C := none) (o := cap) (by intro _ _ _ hx; cases hx) hp
-          refine (loop_sim S (cap := cap) (e := ce) (R := q) g.2 a.has.1 hw len hi ?_
+          refine (loop_sim S (cap := cap) (e := ce) (R := q) g.2 a.has.1 hw len ((todo hw).2 all) hi ?_
             (fun o₂ ks₂ hi hk => orig_run ihc hi hk.2 hb sub) fun o₂ ks₂ hs hh I =>
               ihc (some ⟨d, cap⟩) _ o₂ ks₂ g hs (.nil hh) body_ok I).mono back
           · intro x v hx

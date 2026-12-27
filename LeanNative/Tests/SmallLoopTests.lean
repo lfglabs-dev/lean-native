@@ -262,4 +262,68 @@ def upEnd : Decl := up (match add1 (lit 3) (go 1) with
   | c => c)
 #guard agree upEnd (runDecl upEnd) && !agree upEnd (fault noTest upEnd)
 
+/-! ### Counters that count down below their bound
+
+`Nat.fold` and `Nat.forM` count `j` down and use `n - j` as the index. With `j ≤ n` tested once at
+the entry that difference is a plain subtraction. -/
+
+/-- `b` is what the turn passes for `n` and `j`, after the code `k`. -/
+def foldWith (k : Code → Code) (b : List VarId) : Decl :=
+  { name := "fold", retTy := .scalar .i64, recursive := true,
+    params := [{ id := 0, ty := .obj }, { id := 1, ty := .obj }, { id := 2, ty := .scalar .i64 }],
+    body := .letLit 3 .obj (.imm 0) <| .call 4 (.scalar .i8) "lean_native_rt_nat_dec_eq" [1, 3] <|
+      .cases 4 [.litAlt (.word .i8 1) (.rcDec 0 1 <| .rcDec 1 1 (.ret 2))] <| some <|
+      .call 5 .obj "lean_native_rt_nat_sub" [0, 1] <| .call 6 (.scalar .i64) "lean_native_rt_uint64_of_nat" [5] <|
+      .rcDec 5 1 <| .letOp 7 (.scalar .i64) (.add .i64) [2, 6] <| .letLit 8 .obj (.imm 1) <|
+      .call 9 .obj "lean_native_rt_nat_sub" [1, 8] <| k <|
+      .call 10 (.scalar .i64) "fold" (b ++ [7]) (.ret 10) }
+
+def fold : Decl := foldWith (.rcDec 1 1) [0, 9]
+
+/-- The operations of a body. -/
+def prims : Nat → Code → List PrimOp
+  | 0, _ => []
+  | n + 1, c => match c with
+  | .letOp _ _ o _ k => o :: prims n k
+  | .letLit _ _ _ k | .rcDec _ _ k | .call _ _ _ _ k => prims n k
+  | .cases _ as df => (as.flatMap fun | .litAlt _ b | .ctorAlt _ _ _ b => prims n b) ++ (df.map (prims n)).getD []
+  | .jp _ _ b k => prims n b ++ prims n k
+  | _ => []
+def selects (d : Decl) : Nat := ((prims 2000 (head d)).filter (· matches .select _)).length
+def unboxes (d : Decl) : Nat := ((runDecl d).body.callees.filter (· == "lean_native_rt_unbox")).length
+
+/-! The pair is found and stays known: `j - 1` keeps its test for 0, `n - j` has none. The entry unboxes
+both naturals for the loop and both for the order test, the tail call none. -/
+#guard fires fold && pairs fold == [(1, 0)] && selects fold == 1 && unboxes fold == 4
+#guard left fold == [("fold", [])] && natCalls fold == []
+
+/-! No pair if a turn changes the bound, or gives the counter a value that is no difference from it.
+The index then keeps the test for 0. -/
+def changed : List Decl :=
+  [foldWith (.rcDec 0 1) [1, 9], foldWith (fun k => .call 11 .obj "lean_native_rt_nat_sub" [0, 8] (.rcDec 0 1 (.rcDec 1 1 k))) [11, 9],
+   foldWith (fun k => .call 11 .obj "lean_native_rt_nat_shiftr" [1, 8] (.rcDec 1 1 (.rcDec 9 1 k))) [0, 11]]
+#guard changed.all fun d => fires d && pairs d == [] && selects d ≥ 2
+
+def foldResult (d : Decl) (n j : Nat) : Option (BitVec 64 × Nat) := do
+  let (vn, s) := mk n []
+  let (vj, s) := mk j s
+  match ← run (2^63) d 2000 [(0, vn), (1, vj), (2, .word 5)] [] s d.body with
+  | (.word b, s) => some (b, s.sum)
+  | _ => none
+
+def foldAgree (d d' : Decl) : Bool :=
+  [(0, 0), (1, 1), (9, 9), (9, 4), (3, 9), (0, 2), (2^63 - 1, 3), (2^63, 3), (2^64 + 1, 3)].all fun (n, j) =>
+    (foldResult d n j).isSome && foldResult d n j == foldResult d' n j
+
+#guard (fold :: changed).all fun d => foldAgree d (runDecl d)
+
+/-! Fault 5: no order test at the entry, or one the wrong way round. -/
+def noOrder : Code → Code
+  | .cases _ [.litAlt (.word .i1 1) (.jmp ..)] (some k) => k
+  | c => c
+def swapped : Code → Code
+  | .letOp x t (.ult w) [a, b] (.cases y [.litAlt v (.jmp i xs)] k) => .letOp x t (.ult w) [b, a] (.cases y [.litAlt v (.jmp i xs)] k)
+  | c => c
+#guard !foldAgree fold (fault noOrder fold) && !foldAgree fold (fault swapped fold)
+
 end LeanNative.Tests.SmallLoop

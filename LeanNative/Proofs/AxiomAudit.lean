@@ -1507,6 +1507,7 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.SmallLoopProofs.smallLoop_passSound
   , ``LeanNative.Proofs.Passes.SmallLoopProofs.model_word
   , ``LeanNative.Proofs.Passes.SmallLoopProofs.Facts.range
+  , ``LeanNative.Proofs.Passes.SmallLoopProofs.Facts.upTo
   , ``LeanNative.Proofs.Passes.SmallLoopProofs.fires_example
   , ``LeanNative.Proofs.Passes.SmallLoopProofs.example_refines
   , ``LeanNative.Proofs.Passes.SmallLoopProofs.untested_not_modRefines
