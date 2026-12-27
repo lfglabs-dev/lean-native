@@ -19,7 +19,7 @@ private meta def refusedLocal (env : Environment) (d : DefinitionVal) : Option N
         ((Compiler.CSimp.ext.getState env).map.find? n).isSome then return some n
   return none
 
-elab "#trial_fold " enable:ident : command => liftTermElabM do
+elab "#trial_fold " enable:ident strict:(" no_choice")? : command => liftTermElabM do
   let enabled := enable.getId == `on
   unless enabled || enable.getId == `off do throwError "expected on or off"
   let env ← getEnv
@@ -47,6 +47,12 @@ elab "#trial_fold " enable:ident : command => liftTermElabM do
     addAndCompile (.defnDecl { d with name := fast, value := r.expr, all := [fast] })
     let type ← mkEq (mkConst d.name levels) (mkConst fast levels)
     addDecl (.thmDecl { name := eqn, levelParams := d.levelParams, type, value := proof })
+    -- Match Gate.allowedAxioms without importing the production driver into fixtures.
+    let noChoice := strict.isSome
+    let deps ← Lean.collectAxioms eqn
+    for dep in deps do
+      unless [``propext, ``Quot.sound].contains dep || (!noChoice && dep == ``Classical.choice) do
+        throwError "trial equation {eqn} depends on unexpected axiom {dep}"
     equations := equations.push eqn
     logInfo m!"trial {d.name} = {fast}; rules {rules}; csimp {enabled}"
   if enabled then

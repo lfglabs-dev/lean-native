@@ -99,8 +99,15 @@ RC check, or evidence that the whole fold uses this route.
 On x86-64 Linux, with `LeanNative.Driver.BuildExe` and its dependencies built
 and their olean roots on `LEAN_PATH`, run `python3 -B benchmarks/fusion/pair.py`.
 It builds the trial tools in a temporary directory, then uses the same standalone
-link path with `PairCases.lean` and `LinkedPair.c`. `#trial_fold off` generates
-and proves the alternative without registering it. A later section activates
+link path with `PairCases.lean` and `LinkedPair.c`. `#trial_fold off no_choice`
+generates and proves the alternative without registering it. After adding each
+equation and before any trial registration, `Generate.lean` checks Lean's
+`collectAxioms` result against the three standard axioms used by
+`Gate.allowedAxioms`. The optional `no_choice` flag further restricts this to
+`propext` and `Quot.sound` for this pair. This narrower budget is not suitable
+for every fixture: `labelSum` in the diagnostic suite depends on `Classical.choice`.
+`batch.py` checks that `ProofBudget.lean` produces the expected rejection
+for a transitive choice dependency. Imported metadata remains trusted. A later section activates
 only its equality via `[local csimp]` for two test callers. The fixture checks the named
 equation, distinct root call lists, ownership conventions and no ingestion
 fallback. Helper names pin a compiler regression test, not a selection rule.
@@ -117,8 +124,8 @@ otherwise `i`; each term contributes one more than its input value.
 ### Recompiling callers instead of swapping symbols
 
 The same `total xs` expression is compiled before, inside and after the local
-rule. Only the middle caller targets the trial and changes its own inferred
-parameter from owned to borrowed. For callers with a fixed `@&` input, the
+rule. Both in-section callers target the trial; only `duringTrial` changes
+its inferred parameter from owned to borrowed. For callers with a fixed `@&` input, the
 control increments the input before calling `total`; the rewritten version
 needs no increment. The three generated boxed callers each decrement after
 the borrowed call. Initial LNIR checks pin all eight caller bodies. The C
