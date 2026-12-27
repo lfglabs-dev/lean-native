@@ -28,7 +28,17 @@ ABI compatibility. `observedBlockers` identifies the side of each failed
 screen. The test-only module replay never substitutes for production replay.
 Even an empty blocker list leaves executable equivalence, linked identity and
 profitability unestablished. Costs are null and the original always wins;
-this diagnostic neither invokes the source ranker nor authorizes installation.
+the diagnostic does not authorize installation. Experimental direct-private and
+module replay results are deliberately excluded from `observedBlockers`.
+
+`#trial_fold off rank_sites` invokes `OrderedOffers.rank` on all local offers
+at each site visited by the proof experiment. `sourceRanking.siteRanks` is in
+visitor order, paired with `proofPaths` by index. The latter records the longest
+ordinary chain used for proof exploration, **not** a cost winner. A null selection
+keeps the original expression. Site offers are not whole-definition alternatives,
+and their costs cannot be added to estimate whole-program cost. The uncalibrated
+model supplies no measurements; enabling registration together with `rank_sites`
+is rejected. `batch.py` checks an Array with two prefixes and a loop candidate.
 
 ## Open report, both bodies
 

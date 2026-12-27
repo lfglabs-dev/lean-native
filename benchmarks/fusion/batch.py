@@ -1,4 +1,5 @@
 """Run from repo root. Trusted standalone smoke test, not a timing experiment."""
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -10,6 +11,27 @@ def check(work):
     tools(work)
     timed(['lean', 'benchmarks/fusion/ProofBudget.lean'], Path.cwd())
     source = Path('benchmarks/fusion/Batch.lean').read_text()
+    # The proof experiment takes the ordinary Array chain, not loop lowering.
+    # The independent ranker must see both prefixes plus the optional loop.
+    probe = work / 'Rank.lean'
+    probe.write_text('''module
+meta import Generate
+public section
+def multi (xs : Array Nat) := ((xs.map Nat.succ).map Nat.succ).foldl Nat.add 0
+#trial_fold off rank_sites
+/-- error: rank_sites requires off -/
+#guard_msgs in
+#trial_fold on rank_sites
+''')
+    _, output, _ = timed(['lean', 'Rank.lean'], work)
+    rows = [json.loads(line) for line in output.splitlines() if line.startswith(b'{')]
+    path = ['Array.foldl_map'] * 2
+    alternatives = [[path[:1], None], [path, None],
+                    [path + ['LeanNative.Rewrite.OrderedOffers.lowerFold'], None]]
+    if rows != [{'rankEquation': 'multi.trialFold.equation', 'proofPaths': [path],
+                 'siteRanks': [{'target': 'uncalibrated', 'baseline': None,
+                                'alternatives': alternatives, 'selected': None}]}]:
+        raise ValueError(rows)
     for enabled in (False, True):
         mode = 'on' if enabled else 'off'
         d = work / mode
