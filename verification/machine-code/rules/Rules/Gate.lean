@@ -1,6 +1,7 @@
 import Lean
 import Rules.Name
 import Rules.Simp
+import Rules.Size
 import Rules.Wide
 
 /-!
@@ -57,14 +58,11 @@ where add (decl : Declaration) : CoreM Unit := do
 Each function reads one kind of expression and gives the term with a proof of the relation of `Term.lean`. An expression with an unknown head
 is unfolded by one definition and read again. -/
 
-/-- The largest term. A definition that uses its argument twice, again and again, would not end. -/
-def largest : Nat := 400
+/-- The reason for a term above the limit of `Size.lean`. A definition that uses its argument twice, again and again, would not end. -/
+def tooLarge : String := s!"is too large: its term has more than {largest} parts"
 
-def size {n : Nat} : {k : Kind} → Term n k → Nat
-  | _, .x | _, .lit _ | _, .bool _ => 1
-  | _, .bin _ a b | _, .cmp _ a b | _, .and a b | _, .or a b => size a + size b + 1
-  | _, .ite c a b => size c + size a + size b + 1
-  | _, .not a => size a + 1
+/-- Whether `x` has that reason. It is about the size only, so nothing takes its place. -/
+def isTooLarge (x : Exception) : MetaM Bool := return (← x.toMessageData.toString).endsWith tooLarge
 
 def quoteOp (op : Op) : Expr := mkConst (match op with
   | .add => ``Op.add | .sub => ``Op.sub | .mul => ``Op.mul | .div => ``Op.div | .mod => ``Op.mod
@@ -132,7 +130,7 @@ def prove (lemma : Name) (goal : Expr) (hs : Array Expr) (exact : Bool := true) 
 /-- The term `t` for `e`, by a lemma and proofs of its hypotheses. `shape`: `t` as the lemma has it, if that is a function that gives `t`. -/
 def by_ {n : Nat} {k : Kind} (el : Elem n) (r : Name) (e : Expr) (t : Term n k) (lemma : Name) (hs : Array Expr)
     (exact : Bool := true) (shape : Expr := quote t) : MetaM (Read n k) := do
-  if size t > largest then throwError "a term that is too large"
+  unless t.fits largest do throwError tooLarge
   let goal ← relation el r e t shape
   let proof ← prove lemma goal hs exact
   return (t, ← mkExpectedTypeHint (← mkExpectedTypeHint proof goal) (← relation el r e t))
@@ -156,7 +154,7 @@ def widened {n k : Nat} {j : Kind} (el : Elem n) (r : Name) (lemma : Name) (e : 
   let some low := widthOf el.elem | throwError "uses other elements"
   unless k ≤ n do throwError "uses words of {k} bits"
   let t := a.1.widen n true
-  if size t > largest then throwError "a term that is too large"
+  unless t.fits largest do throwError tooLarge
   let hs := #[← le low k, ← le k n, ← mkDecideProof (← mkAppM ``LT.lt #[mkRawNatLit 0, mkRawNatLit k]), a.2]
   let p ← if r == ``Is then mkAppM lemma #[hs[0]!, a.2] else mkAppM lemma hs
   return (t, ← mkExpectedTypeHint p (← relation el r e t))
@@ -215,7 +213,7 @@ partial def reading {n : Nat} {k : Kind} (el : Elem n) (r : Name) (known : Expr 
   let why := s!"uses {called e}"
   let e' ← try step e catch _ => throwError why
   let (t, p) ← try reading el r known e' catch x => 
-    if through && (← x.toMessageData.toString) != "uses an expression" then throw x else throwError why
+    if through && (← x.toMessageData.toString) != "uses an expression" || (← isTooLarge x) then throw x else throwError why
   return (t, ← mkExpectedTypeHint p (← relation el r e t))
 
 /-- The operations of a type of words. -/
@@ -518,7 +516,7 @@ partial def joins {n : Nat} (op : Join) (el : Elem n) (a : Expr) : Expr → Meta
       unless op == .min || op == .max do twice
       let (first, other) ← if x == a && none y then pure (true, y) else if y == a && none x then pure (false, x) else twice
       let (t, h) ← word el other
-      try by_ el ``Joins e t (lemma s!"{r}_{if first then "right" else "left"}") #[h] catch _ => twice
+      try by_ el ``Joins e t (lemma s!"{r}_{if first then "right" else "left"}") #[h] catch x => if ← isTooLarge x then throw x else twice
     | (``Not, #[q]) => through ``joins_not (← chosen type q t s)
     | (``And, #[q, q']) =>
       unless t == a do twice
@@ -569,7 +567,7 @@ partial def chain (n : Nat) (type : Name) (own : Name → Bool) (xs e : Expr) : 
   let e := (← instantiateMVars e).consumeMData.headBeta
   let goal (c : Term n .cond) (g : Term n .word) : MetaM Expr := do mkEq e (← mkAppM ``emit #[quote c, quote g, xs])
   let finish (c : Term n .cond) (g : Term n .word) (p : Expr) : MetaM (Chain n) := do
-    if size c + size g > largest then throwError "a term that is too large"
+    unless ((c.within largest).bind g.within).isSome do throwError "a chain that {tooLarge}"
     return (c, g, ← mkExpectedTypeHint p (← goal c g))
   let elem {α : Type} (read : Elem n → MetaM α) : MetaM α := withLocalDeclD `x (mkConst type) fun x => read { type, x, own }
   let named {α : Type} (what : String) (a : MetaM α) : MetaM α := try a catch x => throwError "{what} that {x.toMessageData}"
@@ -597,14 +595,14 @@ partial def chain (n : Nat) (type : Name) (own : Name → Bool) (xs e : Expr) : 
       | .const n _ => own n
       | _ => false
     let e' ← try step e catch _ => throwError why
-    let (c, g, p) ← try chain n type own xs e' catch x => if mine || !e.getAppFn.isConst then throw x else throwError why
+    let (c, g, p) ← try chain n type own xs e' catch x => if mine || !e.getAppFn.isConst || (← isTooLarge x) then throw x else throwError why
     finish c g p
 
 /-- Reads a chain of loops over `xs`, with words of several types: the condition, the body, and a proof of `Sends xs e c g`. -/
 partial def sending (own : Name → Bool) (xs e : Expr) : MetaM (Chain 32) := withIncRecDepth do
   let e := (← instantiateMVars e).consumeMData.headBeta
   let finish (c : Term 32 .cond) (g : Term 32 .word) (p : Expr) : MetaM (Chain 32) := do
-    if size c + size g > largest then throwError "a term that is too large"
+    unless ((c.within largest).bind g.within).isSome do throwError "a chain that {tooLarge}"
     return (c, g, ← mkExpectedTypeHint p (← mkAppM ``Sends #[xs, e, quote c, quote g]))
   let words (α : Expr) (what : String) : MetaM Name := do
     let .const t _ ← whnfD α | throwError what
@@ -639,7 +637,7 @@ partial def sending (own : Name → Bool) (xs e : Expr) : MetaM (Chain 32) := wi
       | .const n _ => own n
       | _ => false
     let e' ← try step e catch _ => throwError why
-    let (c, g, p) ← try sending own xs e' catch x => if mine || !e.getAppFn.isConst then throw x else throwError why
+    let (c, g, p) ← try sending own xs e' catch x => if mine || !e.getAppFn.isConst || (← isTooLarge x) then throw x else throwError why
     finish c g p
 
 /-- Reads a loop that adds, over a chain over `xs`: the body, the number at the start, and a proof of `e = total g i xs`; with `op`, a loop
@@ -658,7 +656,7 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (op : Op
     if ys == xs then return (g, i, p)
     let done {k : Nat} (c : Term k .cond) (h : Term k .word) (lemma : Name) (hs : Array Expr) : MetaM (Term m .word × Nat × Expr) := do
       let t : Term m .word := .ite (c.widen m true) (g.after (h.widen m true)) (.lit (op.elim 0 (·.unit m)))
-      if size t > largest then throwError "a term that is too large"
+      unless t.fits largest do throwError "a loop that {tooLarge}"
       return (t, i, ← mkExpectedTypeHint (← mkAppM lemma (hs.push p)) (← goal e xs t i))
     let same : MetaM (Term m .word × Nat × Expr) := do
       let (c, h, hy) ← chain n type own xs ys
@@ -746,7 +744,7 @@ partial def summing (n m : Nat) (type sum : Name) (own : Name → Bool) (op : Op
       | .const n _ => own n
       | _ => false
     let e' ← try step e catch _ => throwError why
-    let (g, i, p) ← try summing n m type sum own op xs e' catch x => if mine || !e.getAppFn.isConst then throw x else throwError why
+    let (g, i, p) ← try summing n m type sum own op xs e' catch x => if mine || !e.getAppFn.isConst || (← isTooLarge x) then throw x else throwError why
     return (g, i, ← mkExpectedTypeHint p (← goal e xs g i))
 
 /-- The type of the elements of the argument of `f`, and the type of its result, which must not depend on the array. -/
@@ -799,11 +797,15 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Spec × Bool × Expr) := 
     if let .const sum _ := result then
       let some m := widthOf sum | throwError "no sum of words"
       unless n ≤ m do throwError "a sum with fewer bits than the elements"
-      -- a loop is read as a sum first; the reason why it is not one is kept
+      -- a loop is read as a sum first; the reason why it is not one is kept, unless another reading found a term that is too large
       let (op, g, i, p) ← try pure (none, ← summing n m type sum own none xs fxs) catch x =>
-        let read ← [Join.xor, .and, .or, .min, .max].findSomeM? fun op => observing? do pure (some op, ← summing n m type sum own (some op) xs fxs)
-        let some a := read | throw x
-        pure a
+        let mut why := x
+        for op in [Join.xor, .and, .or, .min, .max] do
+          let read ← try Except.ok <$> summing n m type sum own (some op) xs fxs catch y => pure (.error y)
+          match read with
+          | .ok (g, i, p) => return (.joined n op g i, true, ← equal p)
+          | .error y => if ← isTooLarge y then why := y
+        throw why
       return (match op with | some op => .joined n op g i | none => .total n g i, true, ← equal p)
     let (``Array, #[to]) := result.getAppFnArgs | throwError "no words and no word"
     let numbers := do
@@ -1126,7 +1128,7 @@ unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : I
   let marks := marksOf module
   -- the limits of depth and time hold for each function, since `toIO` starts to count anew: one that reaches them does not take the others with it
   let limited {α : Type} (env : Environment) (act : CoreM (Except String α)) : IO (Except String α) := do
-    let act := tryCatchRuntimeEx act fun e => return .error (← e.toMessageData.toString)
+    let act := tryCatchRuntimeEx act fun e => return .error (← if e.isMaxRecDepth then pure "nested too deep for the search" else e.toMessageData.toString)
     return (← act.toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }).1
   fs.mapM fun f => do
     match ← limited env (proved program other code f) with
