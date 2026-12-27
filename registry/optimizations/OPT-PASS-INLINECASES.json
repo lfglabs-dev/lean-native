@@ -29,22 +29,25 @@
       "LeanNative/Proofs/Passes/InlComp.lean",
       "LeanNative/Proofs/Passes/InlineDanglingReject.lean",
       "LeanNative/Proofs/Passes/InlineDupReject.lean",
-      "LeanNative/Proofs/Passes/PipelineRefines.lean"
+      "LeanNative/Proofs/Passes/InlineForward.lean",
+      "LeanNative/Proofs/Passes/InlineUpReject.lean",
+      "LeanNative/Proofs/Passes/PipelineRefines.lean",
+      "LeanNative/Proofs/Passes/PipelineInline.lean"
     ],
     "main_theorem": "LeanNative.Proofs.Passes.InlOwn.inlineCases_modRefines_rcFree",
     "theorem_file": "LeanNative/Proofs/Passes/InlRcFree.lean",
-    "theorem_line": 125,
+    "theorem_line": 127,
     "axiom_basis": [
       "propext",
       "Classical.choice",
       "Quot.sound"
     ],
-    "notes": "Pass 1 of defaultPasses; conditional `passSound` with duplicate/dangling rejection witnesses. Module refinement is discharged in `optimizeModule_refines` under `ModRefines ext AdmI m (InlineCases.runModule m)`."
+    "notes": "Pass 1 of defaultPasses; conditional `passSound` with duplicate/dangling rejection witnesses. Module refinement is discharged in `optimizeModule_refines` under `ModRefines ext AdmI m (InlineCases.runModule m)`. `PipelineInline.optimizeModule_refinesUp_checked` replaces that premise by the decided check `inlineForwardOK m`. `InlineUpReject.inline_not_up_dangling` refutes the pass alone, for every oracle, even for `ObsUp` postconditions."
   },
   "verification_level": {
     "pass_soundness": "refines_on",
     "continuity_level": "not_applicable",
-    "scope": "Conditional module refinement (`inlineCases_modRefines_rcFree` on `RcFree` modules with unique declaration names that call no external function outside a set for which `ExtGrow` holds, `InlOwn.inline_modRefinesOn_own` in `InlOwnOwn5.lean:48`, and `InlOwn.optimizeModule_modRefinesOn_own` in `InlComp.lean:85` proving `ModRefinesOn (· ∈ S)` under explicit `ExtOracle` and ownership-admission hypotheses); `pipeModule_inlineId` witnesses identity on the benchmark module."
+    "scope": "Conditional module refinement (`inlineCases_modRefines_rcFree` on `RcFree` modules with unique declaration names that call no external function outside a set for which `ExtGrow` holds, `InlOwn.inline_modRefinesOn_own` in `InlOwnOwn5.lean:48`, and `InlOwn.optimizeModule_modRefinesOn_own` in `InlComp.lean:85` proving `ModRefinesOn (· ∈ S)` under explicit `ExtOracle` and ownership-admission hypotheses); `pipeModule_inlineId` witnesses identity on the benchmark module. `InlineForward.inlineForward_modRefines` covers InlineCases and the CopyForward pass after it as one step, for every module that passes `inlineForwardOK`."
   },
   "trusted_base_delta": {
     "kind": "zero",

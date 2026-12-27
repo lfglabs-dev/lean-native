@@ -12,7 +12,9 @@ admission of `InlineCases`. Two things replace them:
 
 What remains are laws of the runtime functions (`hX`, `hXD`, `hN`, `hSet`, `spec`, `range`, `objects`),
 the check `hCalls` that the module calls only functions with these laws, and `startAdm`.
-`startAdm_zero`: each function has an entry state in `startAdm`.
+`startAdm_args` decides `startAdm` for a call without heap arguments, from the empty heap.
+`inlModule_run` applies the theorem to a run that `InlineCases` alone breaks; `typeModule_not_up` shows
+that the pipeline theorem is false without the check on `copy`.
 -/
 
 namespace LeanNative.Proofs.Passes.PipelineInline
