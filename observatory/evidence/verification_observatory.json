@@ -923,7 +923,7 @@
       "Transform.NatCountdownSpec": 2,
       "Transform.PerceusReuse": 1,
       "Transform.SinkBoxDrop": 1,
-      "Transform.UnboxScalarTuple": 3,
+      "Transform.UnboxScalarTuple": 5,
       "Transform.optimizeModuleCore_eq": 1,
       "U.split_val": 1,
       "adler_eq": 1,
@@ -953,8 +953,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2585,
-    "pure_kernel_theorem_unique": 2585,
+    "pure_kernel_theorem_entries": 2587,
+    "pure_kernel_theorem_unique": 2587,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -974,7 +974,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "5db480413cf4536bca8e2e511a738e3f1ad467a05246f9c0bd1d65a4bffbe15e",
+  "continuity_tree_sha256": "9dd6854bb8531bbac2b15376b6f2e709419916a194ddceb1422c4cfced39ced7",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1942,7 +1942,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "1d05d26e5e326ed3866ea192c10335e9fd541471c98dcac0e490f3c9430d2179",
+  "evidence_tree_sha256": "38a9cb162fc5b17e4f5afbf3a84dd78bd0b47159b1448b7d0439e7dc694de64f",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2151,7 +2151,7 @@
       }
     ]
   },
-  "git_revision": "6d1bd63811e8fc6bb6438d8a32aa81c422e292cc",
+  "git_revision": "5dacc5911348f431d2aa15f62b5bec584509f096",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
