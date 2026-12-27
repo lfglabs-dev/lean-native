@@ -14,11 +14,14 @@
   "  agrees with the premises of its theorems; this page is what the data gives.",
   "- `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the",
   "  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.",
-  "- A premise that is called closed (given by `step` or `run`) must have one of the forms in `CLOSED_SHAPES` in `proof_map.py`.",
+  "- A premise that is called closed (given by `step` or `run`) must have, letter by letter, one of the texts in `CLOSED_FORMS` in `proof_map.py`.",
   "  So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.",
-  "- Two tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a",
-  "  result and are not entered, and `PACKAGES`, where Lean runs, what it imports and which modules count as ours. The name of a",
-  "  theorem gives its package. So a condition cannot be hidden in one of these ways by a change of this data alone.",
+  "- Tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a",
+  "  result and are not entered; `PACKAGES`, where Lean runs, what it imports, where the sources stand and which modules count as ours;",
+  "  `DATA_TYPES`, the types that an argument may have without being listed as a premise; `CARRIERS`, the types of data that hold a",
+  "  condition, so that an argument of such a type is a premise; `OUTSIDE`, the names in what a theorem gives that are not looked into. The name of a",
+  "  theorem gives its package, and its file must be a source of that package. So a condition cannot be hidden in one of these ways by a",
+  "  change of this data alone.",
   "- No check: whether the sentence for a premise is a good description of its Lean text, which of the open laws it belongs to,",
   "  whether a theorem speaks about the function that production runs, and which theorems of an edge are its general ones. Only the",
   "  premises of the general ones are listed as open. These were done by reading. `report.py` pins this data, so a change is seen.",
@@ -2352,7 +2355,7 @@
     {
      "name": "image:Image.loaded_exists",
      "role": "support",
-     "note": "For each file there is such a memory, so the assumption is not empty."
+     "note": "For each file that `Image.view` accepts, and each base address and page size that fit it, there is such a memory. So the assumption is not empty."
     }
    ],
    "tests": [
@@ -2955,7 +2958,7 @@
   },
   "mc-image-check": {
    "by": "checked per program",
-   "states": "The checker accepts the linked file: it holds the bytes at the symbol, and each branch that it reports from the given objects goes there. It does not look for branches from other code. `x86-entry check` runs it for `filterPlan` and for the code that makes the feature word. In the theorems for x86-64 also that the file is for x86-64; the command asks this too.",
+   "states": "The checker accepts the linked file: it holds the bytes at the symbol, and each branch that it reports from the given objects goes there. It does not look for branches from other code. Its first step, `Image.view`, reads the file and refuses one that is no program of the known form; `image:Image.loaded_exists` asks this step only. `x86-entry check` runs it for `filterPlan` and for the code that makes the feature word. In the theorems for x86-64 also that the file is for x86-64; the command asks this too.",
    "checker": {
     "file": "verification/machine-code/image/Image/Check.lean",
     "symbol": "check",
@@ -2989,7 +2992,7 @@
   },
   "mc-heap": {
    "by": "nobody",
-   "states": "The array and the empty array are in the heap of the model, and the second has room."
+   "states": "The array and the empty array are in the heap of the model, and the second has room. What stands for an object in memory depends on the bytes of that object only (`Entry.World`)."
   },
   "mc-wrapper-call": {
    "by": "nobody",
@@ -3009,7 +3012,7 @@
   },
   "mc-total": {
    "by": "nobody",
-   "states": "Only one thread runs, no signal comes, and the code after the return ends. The start state is one of the model for ordinary user code (`Valid`, `Plain`)."
+   "states": "Only one thread runs, no signal comes, and the code after the return ends. The start state is one of the model for ordinary user code (`Valid`, `Plain`). The numbers in the logic of the CPU model fit: the text that it speaks of is short (`X86.Demo.Setting.small`)."
   }
  },
  "theorems": {
@@ -6641,7 +6644,7 @@
    "package": "image",
    "premises": [
     {
-     "law": "step",
+     "law": "mc-image-check",
      "name": "h",
      "in": "",
      "type": "Image.view f = Except.ok v"
@@ -7340,6 +7343,12 @@
      "type": "k.inBounds xs = true"
     },
     {
+     "law": "mc-total",
+     "name": "X",
+     "in": "",
+     "type": "X86.Demo.Setting"
+    },
+    {
      "law": "mc-caller",
      "name": "hs",
      "in": "",
@@ -7695,6 +7704,12 @@
      "type": "site ∈ rep.sites"
     },
     {
+     "law": "mc-total",
+     "name": "X",
+     "in": "",
+     "type": "X86.Demo.Setting"
+    },
+    {
      "law": "mc-agree",
      "name": "hm",
      "in": "",
@@ -7878,6 +7893,12 @@
    "package": "x86",
    "premises": [
     {
+     "law": "mc-heap",
+     "name": "W",
+     "in": "",
+     "type": "Entry.World"
+    },
+    {
      "law": "mc-program-check",
      "name": "p",
      "in": "",
@@ -7940,6 +7961,12 @@
    "file": "verification/machine-code/x86-64/entry/Entry/Joined.lean",
    "package": "x86",
    "premises": [
+    {
+     "law": "mc-heap",
+     "name": "W",
+     "in": "",
+     "type": "Entry.World"
+    },
     {
      "law": "mc-program-check",
      "name": "p",

@@ -17,11 +17,14 @@ What the checks say:
   agrees with the premises of its theorems; this page is what the data gives.
 - `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the
   definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.
-- A premise that is called closed (given by `step` or `run`) must have one of the forms in `CLOSED_SHAPES` in `proof_map.py`.
+- A premise that is called closed (given by `step` or `run`) must have, letter by letter, one of the texts in `CLOSED_FORMS` in `proof_map.py`.
   So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.
-- Two tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a
-  result and are not entered, and `PACKAGES`, where Lean runs, what it imports and which modules count as ours. The name of a
-  theorem gives its package. So a condition cannot be hidden in one of these ways by a change of this data alone.
+- Tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a
+  result and are not entered; `PACKAGES`, where Lean runs, what it imports, where the sources stand and which modules count as ours;
+  `DATA_TYPES`, the types that an argument may have without being listed as a premise; `CARRIERS`, the types of data that hold a
+  condition, so that an argument of such a type is a premise; `OUTSIDE`, the names in what a theorem gives that are not looked into. The name of a
+  theorem gives its package, and its file must be a source of that package. So a condition cannot be hidden in one of these ways by a
+  change of this data alone.
 - No check: whether the sentence for a premise is a good description of its Lean text, which of the open laws it belongs to,
   whether a theorem speaks about the function that production runs, and which theorems of an edge are its general ones. Only the
   premises of the general ones are listed as open. These were done by reading. `report.py` pins this data, so a change is seen.
@@ -707,7 +710,7 @@ Theorems:
 
 - general, `verification/machine-code/x86-64/lower/X86Lower/Search.lean`: `compile_correct`. Open premises: [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - general, `verification/machine-code/arm64/lower/ArmLower/Search.lean`: `compile_correct`. Open premises: [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
-- general, `verification/machine-code/x86-64/lower/X86Lower/Search.lean`: `compile_total`. With threads and the end of the run. Open premises: [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller), [mc-total](#law-mc-total). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- general, `verification/machine-code/x86-64/lower/X86Lower/Search.lean`: `compile_total`. With threads and the end of the run. Open premises: [mc-bounds](#law-mc-bounds), [mc-total](#law-mc-total), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - instance, `verification/machine-code/arm64/lower/ArmLower/Instances.lean`: `sum_correct`. Open premises: [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
 
 Not covered:
@@ -792,7 +795,7 @@ Assumed: The loader of the system puts the file in memory as `Image.Loaded` says
 
 Theorems:
 
-- support, `verification/machine-code/image/Image/Proof.lean`: `loaded_exists`. For each file there is such a memory, so the assumption is not empty. Open premises: [mc-load-layout](#law-mc-load-layout). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.
+- support, `verification/machine-code/image/Image/Proof.lean`: `loaded_exists`. For each file that `Image.view` accepts, and each base address and page size that fit it, there is such a memory. So the assumption is not empty. Open premises: [mc-image-check](#law-mc-image-check), [mc-load-layout](#law-mc-load-layout). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.
 
 Tests: `verification/machine-code/image/test/link.sh` (not in CI).
 
@@ -830,7 +833,7 @@ Theorems:
 - general, `verification/machine-code/arm64/entry/Entry/Call.lean`: `call_correct`, `object_call_correct`. Open premises: [mc-arm-fits](#law-mc-arm-fits), [mc-arm-image-check](#law-mc-arm-image-check), [mc-loaded](#law-mc-loaded), [mc-caller](#law-mc-caller), [mc-agree](#law-mc-agree). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
 - general, `verification/machine-code/arm64/plans/Plans/EmitUser.lean`: `emit_correct`. For each plan made from terms: every filter with a body and every map, and every sum and fold that has a term. Open premises: [mc-term](#law-mc-term), [mc-entry-check-arm](#law-mc-entry-check-arm), [mc-arm-image-check](#law-mc-arm-image-check), [mc-loaded](#law-mc-loaded), [mc-caller](#law-mc-caller), [mc-agree](#law-mc-agree). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.
 - general, `verification/machine-code/arm64/plans/Plans/GatherUser.lean`: `mixed_correct`. For each plan made from terms: every filter with a body and every map, and every sum and fold that has a term. Open premises: [mc-term](#law-mc-term), [mc-entry-check-arm](#law-mc-entry-check-arm), [mc-arm-image-check](#law-mc-arm-image-check), [mc-loaded](#law-mc-loaded), [mc-caller](#law-mc-caller), [mc-agree](#law-mc-agree). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.
-- general, `verification/machine-code/x86-64/entry/Entry/Call.lean`: `call_total`. With threads and the end of the run. RESULT.md: no state is shown that satisfies all premises. Open premises: [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller), [mc-total](#law-mc-total). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- general, `verification/machine-code/x86-64/entry/Entry/Call.lean`: `call_total`. With threads and the end of the run. RESULT.md: no state is shown that satisfies all premises. Open premises: [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-total](#law-mc-total), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - general, `verification/machine-code/arm64/installed/Installed/Call.lean`: `call_correct`, `object_call_correct`. The same for a bare kernel without entry. Open premises: [mc-arm-image-check](#law-mc-arm-image-check), [mc-loaded](#law-mc-loaded), [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller), [mc-agree](#law-mc-agree). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
 - instance, `verification/machine-code/x86-64/entry/Entry/User.lean`: `multiplesOf3_correct`. Open premises: [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - instance, `verification/machine-code/x86-64/entry/Entry/User.lean`: `program_correct`. Open premises: [mc-gate-accept](#law-mc-gate-accept), [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
@@ -853,8 +856,8 @@ Done by:
 Theorems:
 
 - general, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `arrayWrapper_ok`. For any function on arrays whose entry obeys `Contracts`. Open premises: [kernel-there](#law-kernel-there), [array-contracts](#law-array-contracts), [ordinary-code](#law-ordinary-code), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits).
-- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `wrapper_on_machine`. Open premises: [mc-program-check](#law-mc-program-check), [kernel-there](#law-kernel-there), [array-contracts](#law-array-contracts), [mc-wrapper-call](#law-mc-wrapper-call), [ordinary-code](#law-ordinary-code), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
-- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `machine_entry`. Open premises: [mc-program-check](#law-mc-program-check), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits), [mc-word-true](#law-mc-word-true). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `wrapper_on_machine`. Open premises: [mc-heap](#law-mc-heap), [mc-program-check](#law-mc-program-check), [kernel-there](#law-kernel-there), [array-contracts](#law-array-contracts), [mc-wrapper-call](#law-mc-wrapper-call), [ordinary-code](#law-ordinary-code), [array-fits](#law-array-fits). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `machine_entry`. Open premises: [mc-heap](#law-mc-heap), [mc-program-check](#law-mc-program-check), [array-fits](#law-array-fits), [mc-word-true](#law-mc-word-true). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - support, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `contracts_met`. `Contracts` can be met. Open premises: [names-free](#law-names-free).
 
 Not covered:
@@ -929,7 +932,7 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-calls-with-words"></a>calls-with-words | Each call of the replaced function passes one 64-bit word for each parameter. Checker: `closedRefusal` in `LeanNative/Driver/ReplaceGate.lean`; proved: yes, `every_call_words` | install |
 | <a id="law-threads-ok"></a>threads-ok | The checker accepts the LLVM module with the threaded loop. Checker: `threadsOk` in `LeanNative/Backend/ParLLVMCheck.lean`; proved: yes, `threads_ok_checked` and `threads_ok_fold` | par-plan, par-lower |
 | <a id="law-mc-entry-check"></a>mc-entry-check | The checker accepts the bytes of the entry for the plan. `x86-entry check` runs it for the plans of its list; that is `filterPlan` alone. Checker: `planChecked` in `verification/machine-code/x86-64/entry/Entry/Files.lean`; proved: yes, `x86:Entry.check_correct` | mc-entry, mc-call |
-| <a id="law-mc-image-check"></a>mc-image-check | The checker accepts the linked file: it holds the bytes at the symbol, and each branch that it reports from the given objects goes there. It does not look for branches from other code. `x86-entry check` runs it for `filterPlan` and for the code that makes the feature word. In the theorems for x86-64 also that the file is for x86-64; the command asks this too. Checker: `check` in `verification/machine-code/image/Image/Check.lean`; proved: yes, `image:Image.check_sound` and `image:Image.callers_sound` | mc-link, mc-call |
+| <a id="law-mc-image-check"></a>mc-image-check | The checker accepts the linked file: it holds the bytes at the symbol, and each branch that it reports from the given objects goes there. It does not look for branches from other code. Its first step, `Image.view`, reads the file and refuses one that is no program of the known form; `image:Image.loaded_exists` asks this step only. `x86-entry check` runs it for `filterPlan` and for the code that makes the feature word. In the theorems for x86-64 also that the file is for x86-64; the command asks this too. Checker: `check` in `verification/machine-code/image/Image/Check.lean`; proved: yes, `image:Image.check_sound` and `image:Image.callers_sound` | mc-link, mc-load, mc-call |
 | <a id="law-mc-program-check"></a>mc-program-check | Both checkers accept, the one of the entry (`mc-entry-check`) and the one of the linked file (`mc-image-check`), and the file is for x86-64. `x86-entry check` runs them for `filterPlan`. Checker: `planChecked` in `verification/machine-code/x86-64/entry/Entry/Files.lean`; proved: yes, `x86:Entry.receipt_checked` | mc-link, mc-wrapper |
 
 ### Given by: nobody
@@ -982,17 +985,17 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-mc-arm-program-check"></a>mc-arm-program-check | Both checkers accept, the one of the entry and the one of the linked file, and the file is for arm64. No command runs them on arm64. | mc-link |
 | <a id="law-mc-entry-check-arm"></a>mc-entry-check-arm | The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two: to the elements of the first array object and to the size field of the second. A plan that gives a word (`wordMoves`) has one. No command runs it on arm64. | mc-call |
 | <a id="law-mc-caller"></a>mc-caller | The caller does what the C convention asks: arguments, buffer and return address in their places, memory readable and writable, no overlap. | mc-compile, mc-entry, mc-word, mc-call |
-| <a id="law-mc-heap"></a>mc-heap | The array and the empty array are in the heap of the model, and the second has room. | mc-wrapper |
+| <a id="law-mc-heap"></a>mc-heap | The array and the empty array are in the heap of the model, and the second has room. What stands for an object in memory depends on the bytes of that object only (`Entry.World`). | mc-wrapper |
 | <a id="law-mc-wrapper-call"></a>mc-wrapper-call | A call of the entry in LNIR0 is the call in the CPU model (`machineCall`): the compiled wrapper puts the arguments in the registers, and memory holds the heap of the model. | mc-wrapper |
 | <a id="law-ordinary-code"></a>ordinary-code | The ordinary compiled code of the function computes the function. The wrapper calls it when the machine code does not run. | mc-wrapper |
 | <a id="law-mc-word-true"></a>mc-word-true | The feature word that the caller passes is true of the processor. For the word that `cpu_feature_word` makes, `x86:Entry.feature_word_true` gives this. That the caller passes that word is not proved. | mc-wrapper |
-| <a id="law-mc-total"></a>mc-total | Only one thread runs, no signal comes, and the code after the return ends. The start state is one of the model for ordinary user code (`Valid`, `Plain`). | mc-compile, mc-call |
+| <a id="law-mc-total"></a>mc-total | Only one thread runs, no signal comes, and the code after the return ends. The start state is one of the model for ordinary user code (`Valid`, `Plain`). The numbers in the logic of the CPU model fit: the text that it speaks of is short (`X86.Demo.Setting.small`). | mc-compile, mc-call |
 
 ### Given by: step
 
 | Name | Statement | Edges |
 |---|---|---|
-| <a id="law-step"></a>step | The step itself gave this result. If it gives another, there is nothing to prove. For arm64 and `arm64-plans` no command runs these steps: there the premise only says what a run would have to give. | ingest, dataflow, install, par-plan, par-install, lower, heap, par-lower, attrs, print, mc-compile, mc-entry, mc-load, mc-word, mc-call |
+| <a id="law-step"></a>step | The step itself gave this result. If it gives another, there is nothing to prove. For arm64 and `arm64-plans` no command runs these steps: there the premise only says what a run would have to give. | ingest, dataflow, install, par-plan, par-install, lower, heap, par-lower, attrs, print, mc-compile, mc-entry, mc-word, mc-call |
 | <a id="law-mc-rule"></a>mc-rule | The plan comes as a `Rule`: together with a proof that its guard is enough and what its result is. Lean makes no rule without these proofs. `filterPlan` is the one for both processors; the package `arm64/plans` makes plans from terms and proves the same for them. | mc-entry, mc-link, mc-call |
 
 ### Given by: run
