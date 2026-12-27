@@ -1,4 +1,5 @@
 import LeanNative.Proofs.Passes.InlOwnEq
+import LeanNative.Proofs.Passes.LaxEval
 
 /-!
 # The inlining simulation relation (`LeanNative.Proofs.Passes.InlOwnRel`)
@@ -20,6 +21,7 @@ open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.InlineCases
 open LeanNative.Proofs.Passes.InlineShift (EnvSub shiftPs)
+open LeanNative.Proofs.Passes.Lax (Rel)
 
 /-- Shift, then inline. -/
 def ic (n : Nat) (decls : List Decl) (nv nj vo jo : Nat) (c : Code) : Code × Nat × Nat :=
@@ -35,20 +37,20 @@ def DomLt (vo nv : Nat) (env : VarEnv) : Prop := ∀ x v, env.lookup? x = some v
 /-- An optimized join point outside the frame's window. -/
 def Skip (jo JB : Nat) (e : JPEntry) : Prop := e.id < jo ∨ JB ≤ e.id
 
-/-- Jumping to `e` with `vs` reaches `Qo`. -/
-def JmpOK (progO : ProgEnv) (e : JPEntry) (vs : List Val) (h : Heap) (Qo : Val → Heap → Prop) : Prop :=
+/-- Jumping to `e` with `vs` reaches `Qo` (`R` evaluates the optimized program). -/
+def JmpOK (R : Rel) (e : JPEntry) (vs : List Val) (h : Heap) (Qo : Val → Heap → Prop) : Prop :=
   match e with
   | .mk i ps ce cj b => ∃ env', bindParamList ps vs ce = some env' ∧
-      OmniEval progO env' (.mk i ps ce cj b :: cj.filter (·.id != i)) h b Qo
+      R env' (.mk i ps ce cj b :: cj.filter (·.id != i)) h b Qo
 
 /-- How a returned value resumes the enclosing optimized frame `(envS, jpsS)`. -/
-def Resume (progO : ProgEnv) (M : Mode) (L : Nat) (envS : VarEnv) (jpsS : JPEnv)
+def Resume (R : Rel) (M : Mode) (L : Nat) (envS : VarEnv) (jpsS : JPEnv)
     (Q Qo : Val → Heap → Prop) : Prop :=
   match M with
   | none => ∀ v h, Q v h → Qo v h
-  | some (.inl j) => ∃ e, jpsS.find? (·.id == j) = some e ∧ ∀ v h, Q v h → JmpOK progO e [v] h Qo
+  | some (.inl j) => ∃ e, jpsS.find? (·.id == j) = some e ∧ ∀ v h, Q v h → JmpOK R e [v] h Qo
   | some (.inr (d, _, k)) => ∀ env' v h, (∀ x < L, VarEnv.lookup? env' x = envS.lookup? x) → Q v h →
-      OmniEval progO (VarEnv.bind env' d v) jpsS h k Qo
+      R (VarEnv.bind env' d v) jpsS h k Qo
 
 /-- The current optimized state still sees the enclosing frame. -/
 def ModeAt (M : Mode) (L : Nat) (envS : VarEnv) (jpsS : JPEnv) (envO : VarEnv) (jpsO : JPEnv) : Prop :=
