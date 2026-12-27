@@ -7,6 +7,7 @@ import LeanNative.Dataflow.TiledMatmul
 import LeanNative.Dataflow.GPUBridge
 import LeanNative.IR.LCNFIngest
 import LeanNative.Transform.CopyForward
+import LeanNative.Transform.SinkBoxDrop
 import LeanNative.Transform.Pipeline
 import LeanNative.Transform.ClosureUnbox
 import LeanNative.Backend.TargetIR

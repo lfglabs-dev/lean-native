@@ -165,7 +165,7 @@ def OFused (progO : ProgEnv) (sig : Sig) (rt : Bool) (envR : VarEnv) (jpsR : JPE
     OJpsRel sig rt ρ S0 envR S0 S0.2.2 jpsR jpsO →
     varU S0 slot = true → take S0 slot 1 = some S → envR.lookup? slot = some vs →
     heapRcDec hR0 vs 1 = some hR → slot ∉ objs → okCode sig rt S (.alloc dst tag objs scs k0) = true →
-    OmniEval progO envO jpsO hO (.reuse dst slot tag objs scs (perceusCode (setVarType ov dst .obj) k0))
+    OmniEval progO envO jpsO hO (.reuse dst slot tag objs scs (perceusCode (LeanNative.Transform.SinkBoxDrop.noteAlloc ov dst objs scs) k0))
       (LiftO ρ₀ ρr (fun v h => Q v h ∧ OPost rt R h₀ v h))
 
 end LeanNative.Proofs.Passes.Own
