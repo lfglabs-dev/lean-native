@@ -94,6 +94,27 @@ after dropping results. This is a manual standalone link, not the CLI build,
 its classification and fallback logic, an authenticated binary, a complete
 RC check, or evidence that the whole fold uses this route.
 
+## Generated List pair
+
+On x86-64 Linux, with `LeanNative.Driver.BuildExe` and its dependencies built
+and their olean roots on `LEAN_PATH`, run `python3 -B benchmarks/fusion/pair.py`.
+It builds the trial tools in a temporary directory, then uses the same standalone
+link path with `PairCases.lean` and `LinkedPair.c`. `#trial_fold off` generates
+and proves the alternative without installing it. The fixture checks the named
+equation, distinct root call lists, ownership conventions and no ingestion
+fallback. Helper names pin a compiler regression test, not a selection rule.
+The original also uses the imported stock List reverse helper.
+
+**The direct calling conventions differ.** `total` consumes the list, but
+`total.trialFold` borrows it. The boxed trial consumes it. A symbol swap based
+only on the Lean equation would overlook the caller's ownership obligations.
+The harness explicitly honors each convention, checking independent expected
+sums for lengths 0, 1, 4 and 256, shared list contents and selected exclusivity
+observations. The input at index `i` before reversal is `2^64` when `3 ∣ i`,
+otherwise `i`; each term contributes one more than its input value.
+This does not test automatic replacement, prove a general adapter, establish
+stack safety on long lists, or measure profitability.
+
 ## Stock runtime smoke test
 
 From the repository root, with the pinned `leanc` on Linux:

@@ -13,6 +13,12 @@ private def checkCaller (m : LeanNative.IR.LNIR0.Module) (sym : String)
     throwError "unexpected caller: {repr d}"
   IO.println s!"checked {sym}: {repr d.body}"
 
+private def emitChecked (m : LeanNative.IR.LNIR0.Module) (path : String) : CoreM Unit := do
+  let optimized := LeanNative.Transform.optimizeModuleCore m
+  let some text := LeanNative.Backend.LLVMLower.emitModuleLLVM? optimized .x86_64
+    | throwError "checked lowering refused caller module"
+  IO.FS.writeFile path text
+
 private def scan (output : Option String) : CoreM Unit := do
   let (m, failures) ← ingestLocalImpureModule
   unless failures.isEmpty && m.decls.length == 12 do
@@ -39,12 +45,31 @@ private def scan (output : Option String) : CoreM Unit := do
     checkCaller m (sym ++ "___boxed") [false] <| .call 1 .obj sym [0] (.rcDec 0 1 (.ret 1))
 
   if let some path := output then
-    let optimized := LeanNative.Transform.optimizeModuleCore m
-    let some text := LeanNative.Backend.LLVMLower.emitModuleLLVM? optimized .x86_64
-      | throwError "checked lowering refused caller module"
-    IO.FS.writeFile path text
+    emitChecked m path
 
-private def linked (dir : System.FilePath) : IO Unit := do
+private def scanPair (path : String) : CoreM Unit := do
+  let (m, failures) ← ingestLocalImpureModule
+  unless failures.isEmpty && m.constReads.isEmpty do
+    throwError "unexpected pair fallback or constant: {repr failures}, {repr m.constReads}"
+  let some (.thmInfo thm) := (← getEnv).find? `total.trialFold.equation
+    | throwError "missing generated equation"
+  let some (_, lhs, rhs) := thm.type.eq? | throwError "expected equation"
+  unless lhs == mkConst `total && rhs == mkConst `total.trialFold do
+    throwError "unexpected generated equation endpoints"
+  -- Fixture-only checks: the original materializes map, the trial has one fold.
+  for (sym, borrow, calls) in [
+      ("l_total", false, ["l_List_mapTR_loop___at___00total_spec__0", "l_List_foldl___at___00total_spec__1"]),
+      ("l_total_trialFold", true, ["l_List_foldl___at___00total_trialFold_spec__0"]),
+      ("l_total_trialFold___boxed", false, ["l_total_trialFold"])] do
+    let [d] := m.decls.filter (·.name == sym) | throwError "missing or duplicate: {sym}"
+    unless d.params.map (·.borrow) == [borrow] && d.params.all (·.ty == .obj) && d.retTy == .obj do
+      throwError "revisit C harness ownership: {sym}"
+    unless d.body.callees == calls && calls.all (m.findDecl? · |>.isSome) do
+      throwError "unexpected pair calls: {sym} {d.body.callees}"
+    IO.println s!"{sym} borrow={borrow} calls={d.body.callees}"
+  emitChecked m path
+
+private def linked (tools : Option String) (dir : System.FilePath) : IO Unit := do
   let sysroot ← resolveLeanSysroot
   let clang ← resolveClangBin sysroot
   let mut flags := #["-DNDEBUG", "-I", (sysroot / "include").toString]
@@ -54,16 +79,23 @@ private def linked (dir : System.FilePath) : IO Unit := do
   let ll := (dir / "caller.ll").toString
   let obj := (dir / "caller.o").toString
   let exe := (dir / "probe").toString
-  withElaboratedFile "benchmarks/fusion/CallerCases.lean" `Main (scan (some ll))
+  let harness ← match tools with
+    | none => do
+      withElaboratedFile "benchmarks/fusion/CallerCases.lean" `Main (scan (some ll))
+      pure "benchmarks/fusion/LinkedCaller.c"
+    | some toolDir => do
+      withElaboratedFile "benchmarks/fusion/PairCases.lean" `Main (scanPair ll) [toolDir]
+      pure "benchmarks/fusion/LinkedPair.c"
   for (opt, lto) in [("-O0", #[]), ("-O3", #["-flto=thin"])] do
     compileGenerated clang opt "runtime/lean_native_rt.c" lto flags #[] dir ll obj
     discard <| runCheckedCmd (sysroot / "bin" / "leanc").toString <|
-      #[opt, "-Wall", "-Wextra"] ++ lto ++ #["benchmarks/fusion/LinkedCaller.c", obj, "-o", exe]
+      #[opt, "-Wall", "-Wextra"] ++ lto ++ #[harness, obj, "-o", exe]
     let out ← IO.Process.run { cmd := exe }
     IO.println s!"{opt} {lto}: {out}"
 
 def main (args : List String) : IO Unit := do
   match args with
   | [] => withElaboratedFile "benchmarks/fusion/CallerCases.lean" `Main (scan none)
-  | ["--linked"] => IO.FS.withTempDir linked
-  | _ => throw (IO.userError "expected optional --linked")
+  | ["--linked"] => IO.FS.withTempDir (linked none)
+  | ["--pair", tools] => IO.FS.withTempDir (linked (some tools))
+  | _ => throw (IO.userError "expected optional --linked or --pair TOOL_DIR")
