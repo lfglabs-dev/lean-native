@@ -30,7 +30,7 @@ def positionalInput? (args : List String) : Option String :=
     | "--arch" :: _ :: rest | "--lto" :: _ :: rest | "--opt" :: _ :: rest | "--program" :: _ :: rest
     | "--module" :: _ :: rest | "--out-dir" :: _ :: rest | "--runs" :: _ :: rest
     | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest
-    | "--opt-facts" :: _ :: rest =>
+    | "--opt-facts" :: _ :: rest | "--clang-remarks" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
     | tok :: rest =>
@@ -342,7 +342,7 @@ def buildLtoMode (rest : List String) (mode : BackendMode) : IO String := do
 def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
     (text? : Option String) (kernel : Option KernelRoute.Outcome)
     (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none)
-    (facts : Option OptFacts.Sink := none) : IO Unit := do
+    (facts remarks : Option OptFacts.Sink := none) : IO Unit := do
   let fromOlean? := parseFromOleanArg? rest
   let srcPath := (positionalInput? rest).getD ""
   let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
@@ -352,7 +352,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let recPath := findFlagVal rest "--backend-receipt" ""
   let arch := TargetArch.hostDefault
   let exe := match stage with | some (dir, _) => (dir / "exe").toString | none => outBin
-  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode text?
+  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode text? (remarksOut := remarks)
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch (← policyLtoMode mode ltoMode arch) optFlag
     (rest.contains "--enable-dataflow")
@@ -373,6 +373,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   if !recPath.isEmpty then
     ArtifactCache.writeFileAtomic recPath (json ++ "\n")
   OptFacts.publish facts
+  OptFacts.publish remarks
   IO.println json
   Telemetry.emit recp ((← IO.monoMsNow) - start)
 
@@ -384,11 +385,11 @@ def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UIn
   let rest := if (findFlagVal rest "--lto" "").isEmpty then rest ++ ["--lto=off"] else rest
   try
     let ltoMode := findFlagVal rest "--lto" "off"
-    let facts ← OptFacts.Sink.ofArgs rest
+    let (facts, remarks) ← ClangRemarks.sinks rest
     match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode facts).run with
     | .ok i =>
       finishBuild rest start i.module i.receipt i.stockC (some i.text) (some (.ok i.fields))
-        (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) "")) (facts := facts)
+        (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) "")) (facts := facts) (remarks := remarks)
       return 0
     | .error why => IO.FS.writeFile (dir / KernelRoute.refusalFile) why
   catch e =>
@@ -402,7 +403,7 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--dataflow-workers=W] [--no-kernel] [--opt-facts <json>]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--dataflow-workers=W] [--no-kernel] [--opt-facts <json>] [--clang-remarks <json>]"
   IO.println "    --dataflow-workers=W (1 to 16, 1 builds sequentially): one loop on W threads; needs --backend=hybrid --enable-dataflow. --lto=thin is accepted, but a build with threads compiles lnir.o as machine code and does no ThinLTO link."
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
@@ -509,7 +510,9 @@ def runMain (args : List String) : IO UInt32 := do
       let ltoMode ← buildLtoMode rest mode
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
-      let facts ← OptFacts.Sink.ofArgs rest
+      let (facts, remarks) ← ClangRemarks.sinks rest
+      if remarks.isSome && rest.any (·.startsWith Par.flagName) then
+        throw <| IO.userError s!"[lean-native] {ClangRemarks.flag} and {Par.flagName} do not go together"
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
@@ -533,7 +536,7 @@ def runMain (args : List String) : IO UInt32 := do
                 | .ok code => IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
       finishBuild rest start nativeMod recp stockC none ((← why.get).map .error)
-        (parRefused.map (·.1)) (facts := facts)
+        (parRefused.map (·.1)) (facts := facts) (remarks := remarks)
       return 0
     | "optimize" :: rest =>
       let some srcPath := positionalInput? rest
