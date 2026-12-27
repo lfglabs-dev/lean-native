@@ -74,28 +74,23 @@ theorem strongAdm_alias : strongAdm "f" aliasDecl.params [] aliasEnv heap0 := by
       · simp [h0, h1] at hx
   · intro p hp; simp [aliasEnv] at hp; rcases hp with rfl | rfl <;> trivial
 
-/-- **Proven rejection of the requested fragment.** `aliasModule` satisfies `SlotUnread`, yet
-    `PerceusReuse.runModule` does not refine it under the address-insensitive, normalizing oracle
-    `liveExt` and the strong admission. -/
-theorem perceus_not_modRefines_slotUnread :
-    SlotUnread aliasModule ∧ ¬ ModRefines liveExt strongAdm aliasModule (runModule aliasModule) := by
-  refine ⟨aliasModule_slotUnread, fun hR => ?_⟩
-  obtain ⟨d', hd', -, hRef⟩ := hR "f" _ rfl
-  have hd'eq : d' = runDecl aliasDecl := by
-    have : (runModule aliasModule).decls.find? (·.name == "f") = some (runDecl aliasDecl) := rfl
-    rw [this] at hd'
-    exact (Option.some.inj hd').symm
-  subst hd'eq
-  have hE : OmniEval (progOf liveExt aliasModule) aliasEnv [] heap0 aliasCode retZero := by
-    refine .letOp rfl rfl ?_
-    refine .rcDec (h' := { cells := [], nextAddr := 1 }) rfl
-      (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, heap0]) ?_
-    refine .alloc rfl rfl rfl ?_
-    refine .callExtern (Qmid := fun v _ => v = .imm 0) rfl rfl ⟨0, rfl, by decide⟩ ?_
-    intro _ _ hv
-    subst hv
-    exact .ret rfl rfl (by simp [retZero, denote, denoteAux])
-  have hOpt := hRef [] _ heap0 retZero strongAdm_alias retZero_obsClosed hE
+/-- The reference run. -/
+theorem alias_ref :
+    OmniEval (progOf liveExt aliasModule) aliasEnv [] heap0 aliasCode retZero := by
+  refine .letOp rfl rfl ?_
+  refine .rcDec (h' := { cells := [], nextAddr := 1 }) rfl
+    (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, heap0]) ?_
+  refine .alloc rfl rfl rfl ?_
+  refine .callExtern (Qmid := fun v _ => v = .imm 0) rfl rfl ⟨0, rfl, by decide⟩ ?_
+  intro _ _ hv
+  subst hv
+  exact .ret rfl rfl (by simp [retZero, denote, denoteAux])
+
+/-- The optimized run does not end that way. -/
+theorem alias_opt :
+    ¬ OmniEval (progOf liveExt (runModule aliasModule)) aliasEnv [] heap0 (runDecl aliasDecl).body
+      retZero := by
+  intro hOpt
   rw [perceus_alias_reuse] at hOpt
   cases hOpt with
   | letOp hm he hOpt =>
@@ -116,6 +111,20 @@ theorem perceus_not_modRefines_slotUnread :
       | ret hl _ hQ =>
         cases hl
         simp [retZero, denote, denoteAux, Heap.isLive, Heap.lookup?] at hQ
+
+/-- **Proven rejection of the requested fragment.** `aliasModule` satisfies `SlotUnread`, yet
+    `PerceusReuse.runModule` does not refine it under the address-insensitive, normalizing oracle
+    `liveExt` and the strong admission. -/
+theorem perceus_not_modRefines_slotUnread :
+    SlotUnread aliasModule ∧ ¬ ModRefines liveExt strongAdm aliasModule (runModule aliasModule) := by
+  refine ⟨aliasModule_slotUnread, fun hR => ?_⟩
+  obtain ⟨d', hd', -, hRef⟩ := hR "f" _ rfl
+  have hd'eq : d' = runDecl aliasDecl := by
+    have : (runModule aliasModule).decls.find? (·.name == "f") = some (runDecl aliasDecl) := rfl
+    rw [this] at hd'
+    exact (Option.some.inj hd').symm
+  subst hd'eq
+  exact alias_opt (hRef [] _ heap0 retZero strongAdm_alias retZero_obsClosed alias_ref)
 
 /-- Hence `PerceusReuse.runModule` is not `PassSound` on `SlotUnread` modules. -/
 theorem perceus_not_passSound_slotUnread :
