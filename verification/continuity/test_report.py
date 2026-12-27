@@ -488,7 +488,7 @@ class ProofMapTests(unittest.TestCase):
         rows = {n: {'kind': 'theorem', 'axioms': ['propext'], 'premises': list(t['premises']), 'gives': t['gives']} for n, t in self.data['theorems'].items() if t['package'] == 'main'}
         rows |= {n: {'kind': 'shape', 'is': s['is']} for n, s in self.data['result_shapes'].items() if s['package'] == 'main'}
         self.assertEqual(proof_map.compare(self.data, 'main', rows), [])
-        name = next(n for n in rows if n.endswith('.optimizeModule_refinesUp_checked'))
+        name = next(n for n in rows if n.endswith('.optimizeModule_refinesUp'))
         gone = self.data['theorems'][name]['premises'].pop()
         self.assertTrue(any('the map forgets the premise' in e for e in proof_map.compare(self.data, 'main', rows)))
         self.data['theorems'][name]['premises'] += [gone, {**gone, 'name': 'made_up'}]
