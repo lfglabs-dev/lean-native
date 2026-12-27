@@ -184,7 +184,8 @@ def git(repo, *args):
 
 def require_committed_inputs(repo):
     """The compiler tree is checked separately by continuity.report.inventory."""
-    paths = [HARNESS, 'verification/continuity/report.py', 'verification/continuity/hot_cone_coverage.py']
+    paths = [HARNESS, 'verification/continuity/report.py', 'verification/continuity/hot_cone_coverage.py',
+             'verification/continuity/proof_map.py', 'verification/continuity/map.json']
     for spec in WORKLOADS:
         paths.extend([spec['workload_source'], spec['executable_record'],
                       f"registry/workloads/{spec['workload_id']}.json"])
