@@ -104,7 +104,7 @@ theorem twofold_den {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) {k : Kind}
     unfold twofold at e
     split at e
     · cases e
-      show s = (unslot : Term 64 .word).den s + (unslot : Term 64 .word).den s + 1
+      show s = unslot.den s + unslot.den s + 1
       rw [unslot_den]; exact odd
     · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq, Prod.exists, Prod.mk.injEq] at e
       obtain ⟨a', p, ea, b', q, eb, rfl, rfl⟩ := e

@@ -12,9 +12,9 @@ namespace Entry
 open LeanNative.Backend.TargetIR LeanNative.Loop X86Lower.Programs
 
 /-- The element, as a term of its slot. -/
-def unslot {n : Nat} : Term n .word := .bin .shr .x (.lit 1)
+def unslot : Term 64 .word := .bin .shr .x (.lit 1)
 
-theorem unslot_den (x : BitVec 64) : (unslot : Term 64 .word).den x = x >>> 1 := by
+theorem unslot_den (x : BitVec 64) : unslot.den x = x >>> 1 := by
   apply BitVec.eq_of_toNat_eq
   show (Op.den .shr x (BitVec.ofNat 64 1)).toNat = _
   rw [Term.shr_den _ (by decide), BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
@@ -78,7 +78,7 @@ theorem times_den (t : Term 64 .word) (a : Nat) (x : BitVec 64) : (t.times a).de
 theorem line_den (a d : Nat) {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) :
     (line a d).den s = s >>> 1 * BitVec.ofNat 64 a + BitVec.ofNat 64 d := by
   generalize hx : s >>> 1 = x at odd
-  have hu : (unslot : Term 64 .word).den s = x := (unslot_den s).trans hx
+  have hu : unslot.den s = x := (unslot_den s).trans hx
   unfold line
   split
   · rename_i h
@@ -97,7 +97,7 @@ theorem line_den (a d : Nat) {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) :
     grind
   · split
     · rename_i h h'
-      show (times .x (a / 2)).den s + (unslot : Term 64 .word).den s = _
+      show (times .x (a / 2)).den s + unslot.den s = _
       rw [times_den, hu]
       show s * _ + _ = _
       obtain ⟨h', _⟩ := h'
@@ -109,7 +109,7 @@ theorem line_den (a d : Nat) {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) :
       clear hx hu ea
       subst odd
       grind
-    · show (unslot : Term 64 .word).den s * _ + _ = _
+    · show unslot.den s * _ + _ = _
       rw [hu]; rfl
 
 theorem inSlot_den {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) {k : Kind} (g : Term 64 k) : g.inSlot.den s = g.den (s >>> 1) := by
