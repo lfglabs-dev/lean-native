@@ -2,7 +2,8 @@ import LeanNative.Rewrite.OrderedOffers
 
 /-! Offline shadow discovery for trusted open workloads. Import the already compiled
 module as data, not by inserting imports into the user's source. No installation.
-Only full applications of Array.foldl in definition bodies are visited. The replay
+Only full applications of Array.foldl in safe, non-internal definition bodies are visited.
+This deliberately misses folds visible only in recursion helpers. The replay
 checks local equations, not context replacement, effect safety or emitted code. -/
 open Lean Meta LeanNative.Rewrite.OrderedOffers
 
@@ -11,17 +12,21 @@ private def visit (decl : DefinitionVal) (xs : Array Expr) (path : String) (e : 
   let fuel + 1 := fuel | throwError "expression depth limit in {decl.name}"
   if e.isAppOfArity ``Array.foldl 7 then
     let (offers, beats) ← withHeartbeats (enumerate e)
+    let mut replayed := 0
     for o in offers do
       let equation ← mkForallFVars xs (← mkEq e o.result) (generalizeNondepLet := false)
       let proof ← mkLambdaFVars xs o.proof (generalizeNondepLet := false)
-      let thm := Declaration.thmDecl { name := `shadowReplay, levelParams := decl.levelParams,
+      let mut name ← mkFreshId
+      while (← getEnv).contains name do name ← mkFreshId
+      let thm := Declaration.thmDecl { name, levelParams := decl.levelParams,
                                        type := equation, value := proof }
       match (← getEnv).addDeclCore 10000000 defaultMaxRecDepth.toUSize thm none with
-      | .ok _ => pure ()
+      | .ok _ => replayed := replayed + 1
       | .error _ => throwError "kernel rejected {decl.name} at {path}: {o.rules}"
     let (_, decision) := rank ⟨"unmeasured", none, fun _ => none⟩ offers
     IO.println (Json.mkObj [("declaration", toJson decl.name), ("path", toJson path),
-      ("discoveryHeartbeats", toJson beats), ("localEquationsReplayed", toJson offers.size),
+      ("discoveryHeartbeats", toJson beats), ("localEquationsReplayed", toJson replayed),
+      ("status", toJson (if offers.isEmpty then "no_matching_producer_rule" else "unmeasured")),
       ("decision", toJson decision), ("installed", toJson false)]).compress
   match e with
   | .lam n t b bi =>
@@ -45,5 +50,10 @@ def main (args : List String) : IO Unit := do
   let scan : MetaM Unit := do
     for n in env.header.moduleData[idx.toNat]!.constNames do
       let some (.defnInfo d) := env.find? n | continue
-      if (d.value.find? (·.isAppOfArity ``Array.foldl 7)).isSome then visit d #[] "root" d.value 512
+      unless (d.value.find? (·.isAppOfArity ``Array.foldl 7)).isSome do continue
+      let reason := if d.safety != .safe then some "unsafe_or_partial"
+        else if (privateToUserName n).isInternal then some "internal_definition" else none
+      if let some why := reason then
+        IO.println (Json.mkObj [("skippedDefinition", toJson n), ("reason", toJson why)]).compress
+      else visit d #[] "root" d.value 512
   discard <| scan.toIO { fileName := mod, fileMap := default } { env }
