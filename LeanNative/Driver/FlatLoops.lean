@@ -143,7 +143,7 @@ private def specCacheExt : SimplePersistentEnvExtension Compiler.LCNF.Specialize
   specCacheExt%
 
 /-- Compiles `n`. Of the helpers made for this file, only those of `known` are used again: another can hold code from before an
-    attribute was set. A boxed literal is always the same.
+    attribute was set. A boxed literal is always the same. The tables that say so are as before afterwards, for the next function.
     Lean removes what is left over from a constant that it takes out of a function only if the constant is new. Here it is not, as
     `f` made it, so with `clean` Lean's own pass for that runs then. -/
 def compileFresh (n : Name) (known : Array Name := #[]) (clean := true) : CoreM Unit := do
@@ -160,7 +160,10 @@ def compileFresh (n : Name) (known : Array Name := #[]) (clean := true) : CoreM 
     monoPassesNoLambda := ps.monoPassesNoLambda.flatMap fun p =>
       if p.name == `extractClosed then #[p, .mkPerDeclaration `elimDeadVars .mono (·.elimDeadVars)] else #[p] }))
   Compiler.LCNF.main #[n] {}
-  modifyEnv (Compiler.LCNF.passManagerExt.setState · (Compiler.LCNF.passManagerExt.getState before))
+  modifyEnv fun env =>
+    let env := Compiler.LCNF.passManagerExt.setState env (Compiler.LCNF.passManagerExt.getState before)
+    let env := specCacheExt.toEnvExtension.setState env (specCacheExt.toEnvExtension.getState before)
+    Compiler.LCNF.auxDeclCacheExt.setState env (Compiler.LCNF.auxDeclCacheExt.getState before)
 
 def addChecked (d : Declaration) : CoreM Unit := do
   match (← getEnv).addDeclCore (Core.getMaxHeartbeats (← getOptions)).toUSize defaultMaxRecDepth.toUSize d none with

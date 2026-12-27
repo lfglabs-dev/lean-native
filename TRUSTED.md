@@ -216,7 +216,7 @@ the runtime.
 `LeanNative/Driver/ReplaceGate.lean`, 1019 lines\
 `LeanNative/Driver/KernelOffer.lean`, 263 lines\
 `LeanNative/Driver/KernelRoute.lean`, 217 lines\
-`LeanNative/Driver/FlatLoops.lean`, 326 lines\
+`LeanNative/Driver/FlatLoops.lean`, 329 lines\
 `LeanNative/Driver/PinnedModule.lean`, 141 lines\
 `LeanNative/Transform/FlatShapes.lean`, 324 lines
 

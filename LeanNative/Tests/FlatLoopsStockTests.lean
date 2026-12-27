@@ -167,8 +167,26 @@ partial def unproved (n : Nat) : Nat := Id.run do
   for _ in [0:n] do (a, b) := (b, a + b % 5)
   return a
 
+def folded (n : Nat) (xs : Array Nat) : Nat := Id.run do
+  let mut a := 0
+  let mut b := 1
+  for i in [0:n] do
+    let mut k := i
+    while k > 3 do k := k / 2
+    (a, b) := (b, a + xs.foldl (· * 3 + ·) k)
+  return a
+
+def folded2 (n : Nat) (xs : Array Nat) : Nat := Id.run do
+  let mut a := 0
+  let mut b := 1
+  for i in [0:n] do
+    let mut k := i
+    while k > 3 do k := k / 2
+    (a, b) := (b, a + xs.foldl (· * 4 + ·) k)
+  return a
+
 def main : IO Unit := do
-  for n in [0:7] do IO.println s!\"{two n} {collatz (n + 1)} {nested n} {rows n} {ten n} {shared n}\"
+  for n in [0:7] do IO.println s!\"{folded n #[n, 1, 2]} {folded2 n #[n, 1, 2]} {two n} {collatz (n + 1)} {nested n} {rows n} {ten n} {shared n}\"
   IO.println s!\"{three 0 100}|{three 7 8}|{three 9 9}|{three 9 2}|{collatz 27}\"
   IO.println s!\"{early \"hello world\".toUTF8 119} {early \"hello\".toUTF8 119} {inlined 30} {recursive 9} {unproved 40}\"
   IO.println s!\"{← effects 3} {repr ((checked 7).run.run 3)} {repr ((checked 20).run.run 3)}\"
@@ -270,7 +288,7 @@ def checkProgram (h : Harness) : IO Unit := do
     if out == "workers" && !r.stderr.contains "built sequentially" then h.fail s!"workers: {r.stderr.take 600}"
     let text ← IO.FS.readFile (h.path s!"{out}.lnir.ll")
     unless ((text.splitOn "_flat_").length > 1) == (out != "ordinary") do h.fail s!"{out}: the names in the LLVM text"
-    if out != "ordinary" then for f in ["two", "early", "collatz", "rows", "ten", "checked", "shared", "told", "stops"] do
+    if out != "ordinary" then for f in ["two", "early", "collatz", "rows", "ten", "checked", "shared", "told", "stops", "folded", "folded2"] do
       unless isFlat r.stdout f do h.fail s!"{out}, {f}: {flatField r.stdout}"
     -- the inner loop of `nested` would return a new pair each time, where stock's fills one pair again
     if out != "ordinary" then unless ((flatField r.stdout).splitOn "\"nested\":\"the new function allocates more").length > 1 do
