@@ -136,14 +136,29 @@ def measureOpt (g : Option VarId) (s : Size) : Option Code → Size
   | some c => measure g s c
 end
 
-/-- Does a path come back to the start of the loop, and does such a path allocate or call a closure? -/
+/-- Another function, which may well be a loop itself, or an operation on strings. The other shims are a few
+    instructions, and a constant is a load. -/
+def costly (f : String) : Bool :=
+  if f.startsWith "lean_native_rt_" then f.startsWith "lean_native_rt_string_" else !f.startsWith "__lnir_const_"
+
+/-- A shim that stores an element. -/
+def stores (f : String) : Bool :=
+  ["array_push", "array_set", "array_fset", "array_uset"].any fun s =>
+    f == "lean_native_rt_" ++ s || f == "lean_native_rt_byte_" ++ s || f == "lean_native_rt_float_" ++ s
+
+/-- Does a path come back to the start of the loop, does such a path allocate or call a closure, how many
+    costly calls does the longest one make, and does one store an element? -/
 structure Round where
   back  : Bool := false
   heavy : Bool := false
+  calls : Nat := 0
+  store : Bool := false
   deriving Repr, Inhabited
 
-def Round.or (a b : Round) : Round := ⟨a.back || b.back, a.heavy || b.heavy⟩
+def Round.or (a b : Round) : Round := ⟨a.back || b.back, a.heavy || b.heavy, max a.calls b.calls, a.store || b.store⟩
 def Round.pay (r : Round) : Round := { r with heavy := r.back }
+def Round.spend (r : Round) (f : String) : Round :=
+  if !r.back then r else { r with calls := if costly f then r.calls + 1 else r.calls, store := r.store || stores f }
 
 mutual
 def round (fn : String) (js : List (JoinPointId × Round)) : Code → Round
@@ -151,7 +166,7 @@ def round (fn : String) (js : List (JoinPointId × Round)) : Code → Round
   | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => (round fn js k).pay
   | .call d _ f _ k =>
     if f == fn && isRet d k then { back := true }
-    else if f.startsWith "lean_native_rt_apply" then (round fn js k).pay else round fn js k
+    else if f.startsWith "lean_native_rt_apply" then (round fn js k).pay else (round fn js k).spend f
   | .cases _ as df => (roundAlts fn js as).or (roundOpt fn js df)
   | .jp i _ b k => round fn ((i, round fn js b) :: js) k
   | .jmp i _ => (js.lookup i).getD {}
@@ -171,6 +186,11 @@ def maxOps : Nat := 6
 def maxSize : Nat := 256
 /-- Instructions a plan may add for each `Nat` operation it removes from the path where all tests hold. -/
 def maxGrowth : Nat := 40
+/-- Operations a copy must remove for each costly call of a round. A round that stores an element computes it with
+    the call, so its operations are the entry to the inner loop; any other round only passes the call on. -/
+def perCall (r : Round) : Nat := if r.store then 3 else 8
+/-- A test inside the loop goes if leaving it out saves at least this many instructions for each operation lost. -/
+def perOp : Nat := 60
 
 /-- Instructions the plan adds and operations it removes from the path where all tests hold. -/
 def effect (before : Size) (p : Plan) (d : Decl) : Nat × Nat :=
@@ -178,8 +198,19 @@ def effect (before : Size) (p : Plan) (d : Decl) : Nat × Nat :=
   | .ok c => ((measure none {} c).size - before.size, before.ops - (measure (some (2 * p.cfg.M)) {} c).ops)
   | .error _ => (0, 0)
 
+/-- Leave out the tests inside the loop, one by one, whose copies of the rest of the body cost more than they give. -/
+def trim (before : Size) (d : Decl) (start : List (VarId × Nat) → Option Plan) : List VarId → Plan → Plan
+  | [], p => p
+  | x :: xs, p =>
+    match start (p.cfg.hints.filter (·.1 != x)) with
+    | none => trim before d start xs p
+    | some q =>
+      let (add, gone) := effect before p d
+      let (add', gone') := effect before q d
+      trim before d start xs (if add' + perOp * (gone - gone') ≤ add then q else p)
+
 /-- Plans for `d`, the one that removes most first. -/
-def plans (d : Decl) : List Plan :=
+def plans (before : Size) (d : Decl) : List Plan :=
   let s := scan d.name {} d.body
   let M := d.maxVar + 1
   let want := flow s d.params s.nats
@@ -205,14 +236,19 @@ def plans (d : Decl) : List Plan :=
         | none => first
     let final (p : Plan) : Plan := match p.cfg.loop with | some L => { p with tests := loopTests L.cert } | none => p
     let all := if hints.isEmpty then [sums (start []) []] else [sums (start hints) hints, sums (start []) [], start []]
-    (all.filterMap (·.map final)).filter carried
+    let trimmed (p : Plan) := trim before d (fun hs => ((start hs).map final).filter carried) (p.cfg.hints.map (·.1)) p
+    ((all.filterMap (·.map final)).filter carried).map trimmed
 
 /-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one and does more with it
-    than count down, no round allocates or calls a closure, and the copy adds few instructions for each
-    operation it removes. -/
+    than count down, no round allocates or calls a closure, the copy adds few instructions for each
+    operation it removes, and it removes more than the tests inside the loop and the calls of a round weigh. -/
 def plan (d : Decl) : Option Plan :=
   let s := measure none {} d.body
   if s.done || s.ops == 0 || s.size > maxSize then none else
-  (plans d).find? fun p => let (add, gone) := effect s p d; 0 < gone && add ≤ maxGrowth * gone
+  let r := round d.name [] d.body
+  if s.ops < perCall r * r.calls then none else
+  (plans s d).find? fun p =>
+    let (add, gone) := effect s p d
+    0 < gone && add ≤ maxGrowth * gone && 2 * p.cfg.hints.length ≤ gone && perCall r * r.calls ≤ gone
 
 end LeanNative.Analysis.RangePlan

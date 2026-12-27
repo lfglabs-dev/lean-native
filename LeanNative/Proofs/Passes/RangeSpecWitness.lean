@@ -170,6 +170,14 @@ theorem count_planned :
     ((runModule LeanNative.Analysis.RangePlan.plan (alone count)).decls.map (·.body) == [count.body]) = false := by
   decide +kernel
 
+/-- The same loop, but each round hands its number to another function. -/
+def feed : Decl := loop (one 4 <| nat 5 .add 0 4 <| .call 7 obj "g" [0] <| nat 6 .add 2 7 <| again [5, 1, 6])
+
+/-- The default planner leaves it alone: a round does too little besides the call. -/
+theorem feed_unplanned :
+    (runModule LeanNative.Analysis.RangePlan.plan (alone feed)).decls.map (·.body) == [feed.body] := by
+  decide +kernel
+
 /-! ## The planted fault: word arithmetic without the range check -/
 
 def product : Decl :=
