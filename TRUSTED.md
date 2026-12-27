@@ -21,8 +21,8 @@ Each entry names its files with their exact line counts, which `lean-native lint
 The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (`lean.h`,
 `libleanshared` with `libLake_shared`, or the static link of the toolchain's `leanc`),
 `clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the host CPU hardware.
-A program built with `--cpu` runs correctly only on a CPU of that level: glibc 2.33 or newer refuses to
-start it on a lower x86-64 level, elsewhere it can end with an illegal instruction.
+A program built with `--cpu` runs correctly only on a CPU of that level: glibc 2.37 or newer refuses to
+start it on a lower x86-64 level (2.33 to 2.36 may overlook missing BMI1 and BMI2); elsewhere it can end with an illegal instruction.
 On the static link `leanc` chooses what is linked: the toolchain's start-up objects, `libleancpp`,
 `libLean`, `libStd`, `libInit`, `libleanrt` (with mimalloc), `libLake`, `libLeanExport`, `libcadical`,
 `libc++`, `libc++abi`, `libunwind`, `libgmp`, `libuv`, `libssl`, `libcrypto`, the clang builtins, and

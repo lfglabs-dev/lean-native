@@ -45,7 +45,7 @@ def ofArgs (args : List String) (mode : BackendMode) (arch : TargetArch) : Excep
   if mode != .hybrid then throw s!"[lean-native] {flagName} needs --backend=hybrid"
   if level == baseline then return none
   if args.any (·.startsWith "--dataflow-workers") then
-    throw s!"[lean-native] {flagName}={level} cannot be combined with --dataflow-workers, which checks machine code of the default level"
+    throw s!"[lean-native] {flagName}={level} cannot be combined with --dataflow-workers, which checks machine code of the default level (--cpu={baseline} is accepted)"
   return some level
 
 /-- A level as `clang` resolved it. -/
@@ -100,7 +100,8 @@ def resolve (run : Array String → String → IO String) (level : String) (arch
   return cpu
 
 /-- A module without code: the note `x86 ISA needed`. The dynamic loader of glibc 2.33 or newer reads it before anything of
-    the program runs, and on an older processor ends with `CPU ISA level is lower than required`. LLD does not know the
+    the program runs, and on an older processor ends with `CPU ISA level is lower than required`. Up to 2.36 the loader
+    does not ask for BMI1 and BMI2 when it decides about v3 and v4, unless the distribution has patched it. LLD does not know the
     option `-z x86-64-v3`, with which GNU `ld` writes the same note. Only for Linux: others do not read it. -/
 def Cpu.note? (c : Cpu) : Option String :=
   match c.arch, c.isa? with
