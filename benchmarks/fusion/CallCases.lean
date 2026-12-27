@@ -9,4 +9,7 @@ public section
 @[noinline] def traced (xs : List Nat) := (xs.map logElt).foldl logSum 0
 @[noinline] def plain (xs : List Nat) := (xs.map Nat.succ).foldl Nat.add 0
 
+-- Neither the type nor the direct callee list constrains the supplied callback.
+@[noinline] def callback (f : Nat → Nat) (xs : List Nat) := (xs.map f).foldl Nat.add 0
+
 #trial_fold off

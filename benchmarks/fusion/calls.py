@@ -32,10 +32,14 @@ def check(work):
     search = os.environ.get('LEAN_PATH', '')
     tools(work)
     os.environ['LEAN_PATH'] = search  # load the driver, not the trial-only oleans
-    cases = scan(Path('benchmarks/fusion/CallCases.lean').read_text(), work, ['plain', 'traced'])
+    cases = scan(Path('benchmarks/fusion/CallCases.lean').read_text(), work, ['plain', 'traced', 'callback'])
     for name, row in cases.items():
         if ('dbgTrace' in row['outsideQuiet']) != name.startswith('traced'):
             raise ValueError(row)
+        if bool(row['localIndirectBodies']) != name.startswith('callback'):
+            raise ValueError(row)
+    if cases['callback.trialFold']['calls'] != cases['plain.trialFold']['calls']:
+        raise ValueError('revisit named-call counterexample')
     if cases['plain.trialFold']['outsideQuiet'] or not cases['plain']['outsideQuiet']:
         raise ValueError('revisit two-sided quiet screen')
     root = Path('benchmarks/ordinary')
