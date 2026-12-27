@@ -48,6 +48,13 @@ def recordJson (r : Record) : Json :=
     | none => []
     | some (code, at?) => ("reason", .str code) :: (at?.map fun p => ("at", placeJson p)).toList
 
+/-- The two outcomes add up to the sites considered: no site is lost and none counts twice. -/
+theorem considered_eq (rs : List Record) :
+    rs.length = rs.countP (·.why?.isNone) + rs.countP (·.why?.isSome) := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih => cases h : r.why? <;> simp [h, ih] <;> omega
+
 /-- One stage. `reasons` lists all there are, also those without a site. -/
 def stageJson (i : Nat) (s : Stage) : Json :=
   .mkObj [("stage", toJson i), ("pass", .str s.pass), ("considered", toJson s.sites.length),
@@ -78,11 +85,13 @@ def render (source : String) (final : IR.LNIR0.Module) (stages : List Stage) (un
     else some ((fallbackJson d.name why).setObjVal! "unresolved" (toJson (unresolved final native d.name)))
   .mkObj [("source", .str source),
     ("stages", .arr (stages.zipIdx.map fun (s, i) => stageJson i s).toArray),
+    ("once_more", .arr ((onceMore final).map fun (pass, decls) =>
+      .mkObj [("pass", .str pass), ("declarations", toJson decls)]).toArray),
     ("never_reached_a_pass", .arr (unreached.map fun (n, why) => fallbackJson n why).toArray),
     ("fell_back_after_the_passes", .arr later.toArray)]
 
 /-- The text of the file. -/
-def text (json : Json) : String := (json.setObjVal! "schema" "lean-native-opt-facts/3").compress ++ "\n"
+def text (json : Json) : String := (json.setObjVal! "schema" "lean-native-opt-facts/4").compress ++ "\n"
 
 /-- The file of the records. They are held in `text` until the build is over: a build that fails leaves no new file. -/
 structure Sink where

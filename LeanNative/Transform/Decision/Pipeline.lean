@@ -177,4 +177,12 @@ theorem optimizeWith_fst (record : Bool) (m : Module) : (optimizeWith record m).
   · rfl
   · exact optimizeRecorded_fst m
 
+/-- Every default pass once more on an optimized module: the declarations it still changes are missed optimizations. A pass
+that runs twice in the pipeline is tried once. `signed-div-branch` is left out: it finds its own division again behind its
+branch, so a change by it means nothing. -/
+def onceMore (m : Module) : List (String × List String) :=
+  defaultPasses.zipIdx.filterMap fun (p, i) =>
+    if p.name == signedDivBranch.pass.name || (defaultPasses.take i).any (·.name == p.name) then none
+    else some (p.name, ((m.decls.zip (p.runModule m).decls).filter fun (d, d') => !d.exactEq d').map (·.1.name))
+
 end LeanNative.Transform.Decision

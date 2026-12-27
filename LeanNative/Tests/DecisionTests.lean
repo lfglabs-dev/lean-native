@@ -372,19 +372,19 @@ def peepholePrograms : List Program := [
 /-! ## nat-countdown-spec -/
 
 def countdown (k : Code) := [{ decl "f" [object 0, word 1] (NatCountdownSpec.source k) with recursive := true }]
-def step (fn := "f") : Code := .call 7 u64 fn [5, 6] (.ret 7)
+def recur (fn := "f") : Code := .call 7 u64 fn [5, 6] (.ret 7)
 
 /-- Another function of the module, which returns a word as an object. -/
 def mistyped := decl "g" [word 0] (.ret 0) .obj
 
 def countdownPrograms : List Program := [
-  rewrites natCountdownSpec (countdown step) ["declaration 0 applied"],
-  leaves natCountdownSpec ((countdown step).map ({ · with recursive := false })) ["declaration 0 other-shape"],
+  rewrites natCountdownSpec (countdown recur) ["declaration 0 applied"],
+  leaves natCountdownSpec ((countdown recur).map ({ · with recursive := false })) ["declaration 0 other-shape"],
   leaves natCountdownSpec (countdown (.ret 6)) ["declaration 0 stopped-at-return 6"],
-  leaves natCountdownSpec (countdown (step "h")) ["declaration 0 stopped-at-call 7 h"],
-  leaves natCountdownSpec (countdown step ++ [decl "lean_native_rt_nat_sub" [object 0, object 1] (.ret 0) .obj])
+  leaves natCountdownSpec (countdown (recur "h")) ["declaration 0 stopped-at-call 7 h"],
+  leaves natCountdownSpec (countdown recur ++ [decl "lean_native_rt_nat_sub" [object 0, object 1] (.ret 0) .obj])
     ["declaration 0 runtime-function-redefined"],
-  leaves natCountdownSpec (countdown step ++ [mistyped]) ["declaration 0 object-types-not-certain"]]
+  leaves natCountdownSpec (countdown recur ++ [mistyped]) ["declaration 0 object-types-not-certain"]]
 
 /-! ## range-spec -/
 
@@ -637,6 +637,18 @@ def blocked := module [callee, decl "f" [word 0] (.call 1 u64 "nowhere" [0] (.ca
 #guard OptFacts.unresolved blocked ["g"] "f" == ["nowhere"]
 #guard OptFacts.unresolved { blocked with externSigs := [("nowhere", [u64], u64)] } ["g"] "f" == []
 #guard OptFacts.unresolved blocked [] "f" == ["nowhere", "g"]
+
+/-- Calls below the third level stay; the pass takes them when it runs again. -/
+def chain := (List.range 5).map fun i => decl s!"f{i}" [word 0] (.call 1 u64 s!"f{i + 1}" [0] (.ret 1))
+#guard onceMore (optimizeModuleCore (module (chain ++ [decl "f5" [word 0] (.ret 0)]))) |>.any fun (p, ds) =>
+  p == "inline-cases" && ds.contains "f0"
+#guard onceMore (optimizeModuleCore everything) |>.all (·.2.isEmpty)
+/-- Loops of `range-spec` and `nat-countdown-spec`: the pass does not take its own copy again. -/
+def loops := [looped (next (nat "add") (again [5, 1, 5])), countdown recur]
+#guard loops.all fun ds => onceMore (optimizeModuleCore (module ds)) |>.all (·.2.isEmpty)
+#guard (onceMore everything).map (·.1) == (recordedPasses.map (·.pass.name)).eraseDups.filter (· != "signed-div-branch")
+-- why that one is left out: a second run changes every division that the first one changed
+#guard changes signedDivBranch (optimizeModuleCore (module (divided 7 (.sdiv .i32) [0, 1]))).decls
 
 /-! ## The flag -/
 

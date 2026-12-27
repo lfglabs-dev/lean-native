@@ -10,6 +10,7 @@ import LeanNative.Transform.CopyForward
 import LeanNative.Transform.SinkBoxDrop
 import LeanNative.Transform.Pipeline
 import LeanNative.Transform.Decision.Pipeline
+import LeanNative.Transform.Eligible.Pipeline
 import LeanNative.Transform.ClosureUnbox
 import LeanNative.Backend.TargetIR
 import LeanNative.Backend.LLVMAst
