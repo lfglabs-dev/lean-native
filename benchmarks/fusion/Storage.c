@@ -19,6 +19,7 @@ lean_obj_res __wrap_lean_array_push(lean_obj_arg xs, lean_obj_arg x) {
     uintptr_t before = (uintptr_t)xs;
     size_t size = lean_array_size(xs), capacity = lean_array_capacity(xs);
     CHECK(size == pushes && size <= capacity);
+    if (observe == 1) CHECK(lean_is_exclusive(xs) == (size != 0));
     nonexclusive += !lean_is_exclusive(xs);
     full += size == capacity;
     lean_object *ys = __real_lean_array_push(xs, x);

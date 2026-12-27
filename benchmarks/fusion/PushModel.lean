@@ -52,12 +52,13 @@ def prior (size : Nat) (step : Step) : Nat := if step.changed then size else 0
 -- A persistent empty destination, then exclusive results. Input sharing is
 -- not a statement about destination ownership. Zero pushes have no last cap.
 def advance (t : Totals) (i : Nat) : Totals :=
-  let step := push i t.capacity (i != 0)
+  let exclusive := i != 0
+  let step := push i t.capacity exclusive
   { capacity := step.capacity
     changed := t.changed + step.changed.toNat
     grew := t.grew + (decide (step.capacity > t.capacity)).toNat
     full := t.full + (i == t.capacity).toNat
-    nonexclusive := t.nonexclusive + (i == 0).toNat
+    nonexclusive := t.nonexclusive + (!exclusive).toNat
     priorSlots := t.priorSlots + prior i step }
 
 def filterTotals : Nat → Totals
