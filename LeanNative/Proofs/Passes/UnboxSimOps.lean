@@ -136,7 +136,7 @@ theorem sim_letOp {n₀ : Nat} {progO : ProgEnv} {envR : VarEnv} {jpsR : JPEnv} 
     rw [hr] at hU ⊢
     have hfv' : fv ∉ D := notDead_of_args hU fv (List.mem_singleton_self _)
     obtain ⟨w, hw, hvw⟩ := envRel_lookup hE hfv' hfv
-    refine letOp_step ih H hE hJ hNe hNh hNj hU (ufacts_bind dst _ hF) (mapM_single' hw) ?_ hvw
+    refine letOp_step ih H hE hJ hNe hNh hNj hU (ufacts_copied (ufacts_bind dst _ hF)) (mapM_single' hw) ?_ hvw
     simp [evalPrimOp, (valWellFormed_rel H hvw).trans hwf]
   · -- projScalar of a known tuple
     obtain ⟨vs, hvs, rfl⟩ := mapM_single hm
@@ -156,7 +156,7 @@ theorem sim_letOp {n₀ : Nat} {progO : ProgEnv} {envR : VarEnv} {jpsR : JPEnv} 
     obtain ⟨w, hw, hvw⟩ := envRel_lookup hE hfv' hfv
     rw [show w = .word s bv from hvw] at hw
     have hn : s.clamp bv = bv := lookup_norm hNe hw
-    refine letOp_step ih H hE hJ hNe hNh hNj hU (ufacts_bind dst _ hF) (mapM_single' hw)
+    refine letOp_step ih H hE hJ hNe hNh hNj hU (ufacts_copied (ufacts_bind dst _ hF)) (mapM_single' hw)
       (w := .word s bv) (by simp [evalPrimOp, valWellFormed]) ?_
     rw [hn]; exact valRel_refl_nonptr (fun _ h => by cases h)
   · rw [hr] at hU ⊢

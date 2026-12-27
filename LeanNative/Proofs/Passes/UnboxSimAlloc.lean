@@ -207,9 +207,10 @@ theorem sim_alloc {n₀ : Nat} {progO : ProgEnv} (hX : ExtRename n₀ progO) {en
       hNj⟩) (fun _ _ hq => lift_mono hext hq), H'⟩
   simp only [unboxCode] at hU ⊢
   split
-  · rename_i kE hElim
-    rw [hElim] at hU
+  · rename_i kE hD
+    rw [hD] at hU
     simp only at hU
+    have hElim := dropTuple_elim _ _ hD
     obtain ⟨ws, hm', hws⟩ := hobjsND fun y hy hD => by
       have := hU y hD; rw [elim_uses_obj hy _ hElim] at this; cases this
     obtain ⟨ρ', w, hO', ha', hext, hEv, H'⟩ := run ws hm' hws

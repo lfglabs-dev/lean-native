@@ -61,7 +61,7 @@ theorem older_trans {h1 h2 h3 : Heap} (a : Older h1 h2) (b : Older h2 h3) : Olde
   obtain ⟨o1, h1', e3, e4⟩ := a.2 x o2 hx h2'
   exact ⟨o1, h1', e1.trans e3, e2.trans e4⟩
 
-theorem ufacts_empty (env : VarEnv) (h : Heap) : UFacts {} env h :=
+theorem ufacts_empty (env : VarEnv) (h : Heap) (n : Nat) : UFacts { fuel := n } env h :=
   ⟨fun _ hf => by simp at hf, fun _ hf => by simp at hf, fun _ hf => by simp at hf⟩
 
 /-! ## Congruence -/
@@ -240,6 +240,13 @@ theorem ufacts_bind {u : UnboxEnv} {env : VarEnv} {h : Heap} (x : VarId) (v : Va
     (hF : UFacts u env h) : UFacts (u.erase x) (env.bind x v) h :=
   ufacts_erase x hF (fun y hy => by rw [lookup_bind]; simp [hy])
 
+theorem ufacts_copied {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h) :
+    UFacts u.copied env h := by
+  unfold UnboxEnv.copied
+  split
+  · exact ⟨hF.1, fun _ hf => by simp at hf, fun _ hf => by simp at hf⟩
+  · exact hF
+
 /-- Box facts do not depend on the heap. -/
 theorem ufacts_clear {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h) (h' : Heap) :
     UFacts u.clearTuples env h' :=
@@ -250,7 +257,7 @@ theorem ufacts_drop {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFacts u e
     (hlive : ∀ a, h.isLive a = true → a < h.nextAddr) (hk : Older h h') : UFacts u.drop env h' := by
   refine ⟨hF.1, fun _ hf => by simp [UnboxEnv.drop] at hf, fun f hf => heldFact_heap hk ?_⟩
   rcases List.mem_append.mp (List.mem_of_mem_take (List.mem_filter.mp hf).1) with hf | hf
-  · exact heldFact_of_tuple hlive (hF.2.1 f hf)
+  · exact heldFact_of_tuple hlive (hF.2.1 f (List.mem_of_mem_take hf))
   · exact hF.2.2 f hf
 
 theorem ufacts_heap {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFacts u env h)
@@ -344,14 +351,14 @@ theorem ufacts_bindTuple {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFact
     UFacts (u.bindTuple dst tag objs scs) (env.bind dst (.ptr a)) h' := by
   have h1 := ufacts_heap (ufacts_bind dst (.ptr a) hF) hkeep hold
   unfold UnboxEnv.bindTuple
-  by_cases e : (objs.contains dst || scs.any (·.1 == dst)) = true
+  by_cases e : (u.copies == 0 || objs.contains dst || scs.any (·.1 == dst)) = true
   · simp only [e, ↓reduceIte]; exact h1
   · simp only [e, Bool.false_eq_true, ↓reduceIte]
     simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at e
     refine ⟨h1.1, fun f hf => ?_, h1.2.2⟩
     rcases List.mem_cons.mp hf with rfl | hf
     · refine ⟨a, o, by rw [lookup_bind]; simp, hcell, htag, ?_, hov ▸ hwf, ?_⟩
-      · rw [mapM_bind_notin' e.1, hobjs, hov]
+      · rw [mapM_bind_notin' e.1.2, hobjs, hov]
       · rw [hos, ← hscs]
         apply mapM_congr'
         intro p hp

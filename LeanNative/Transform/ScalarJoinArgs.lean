@@ -1,3 +1,4 @@
+import LeanNative.Transform.CopyForward
 import LeanNative.Transform.FoldScalarInit
 import LeanNative.Transform.UnboxScalarTuple
 
@@ -88,6 +89,25 @@ def candidate (fresh : VarId → Bool) (ps : List Param) (b : Code) : Option (Li
     else none
   else none
 
+mutual
+/-- `CopyForward.binders k ++ acc`, in one step for each step of `k`: no list is copied twice. -/
+def bindersTo (acc : List VarId) : Code → List VarId
+  | .letLit d _ _ k | .letOp d _ _ _ k | .alloc d _ _ _ k | .reuse d _ _ _ _ k
+  | .call d _ _ _ k => d :: bindersTo acc k
+  | .rcInc _ _ k | .rcDec _ _ k => bindersTo acc k
+  | .cases _ as df => altBindersTo (optBindersTo acc df) as
+  | .jp _ ps b k => ids ps ++ bindersTo (bindersTo acc k) b
+  | .guard _ f r => bindersTo (bindersTo acc r) f
+  | .ret _ | .unreachable | .jmp .. => acc
+def altBindersTo (acc : List VarId) : List (Alt Code) → List VarId
+  | [] => acc
+  | .litAlt _ b :: as => bindersTo (altBindersTo acc as) b
+  | .ctorAlt _ os ss b :: as => os ++ (ss.map Prod.fst ++ bindersTo (altBindersTo acc as) b)
+def optBindersTo (acc : List VarId) : Option Code → List VarId
+  | none => acc
+  | some b => bindersTo acc b
+end
+
 /-- Split a join body when that removes a parameter which may be a fresh object.
 Neither the body nor the code `k` with the jumps may bind an outer name again: then
 each jump sees the value that the join captured. -/
@@ -95,7 +115,7 @@ def split (fresh : VarId → Bool) (ps : List Param) (b k : Code) : Option Split
   match candidate fresh ps b with
   | some (steps, rest) =>
     let scope := ids ps ++ (steps.flatMap Step.binds).map Param.id
-    let bound := ids ps ++ CopyForward.binders b ++ CopyForward.binders k
+    let bound := ids ps ++ bindersTo (bindersTo [] k) b
     let s : Split := {
       params := ps, steps, rest, kept := keep ps steps rest
       outer := (steps.flatMap Step.reads).filter (fun x => !scope.contains x) }
@@ -217,6 +237,14 @@ def Flow.reach (f : Flow) : Nat :=
   (List.range 8).foldl (fun s _ => f.links.foldl (fun s p => if s.testBit p.1 then add s p.2 else s) s)
     (f.fresh.foldl add 0)
 
+/-- The number of variables of a condition, and the steps that `readVars` takes to list them: it
+copies the list of the first part of each conjunction. -/
+def condCost : GuardCond → Nat × Nat
+  | .constBool _ => (0, 1)
+  | .varTrue _ | .nonZero .. | .hasTag .. | .isUniqueObj _ => (1, 1)
+  | .wordEq .. | .wordUlt .. | .ptrDisjoint .. => (2, 2)
+  | .conj a b => let (v, c) := condCost a; let (v', c') := condCost b; (v + v', c + c' + v + 1)
+
 mutual
 /-- The number of steps and operands, and for all joins together the number of names that a split
 looks for in the rest of the code: parameters, results and operands of the prefix. -/
@@ -229,7 +257,7 @@ def weigh (a : Nat × Nat) : Code → Nat × Nat
     let P := (take maxSteps b).1
     weigh (weigh (a.1 + 1 + ps.length, P.foldl (fun n s => n + 1 + s.reads.length) (a.2 + 2 + ps.length)) b) k
   | .jmp _ args => (a.1 + 1 + args.length, a.2)
-  | .guard _ f r => weigh (weigh (a.1 + 1, a.2) f) r
+  | .guard c f r => weigh (weigh (a.1 + 1 + (condCost c).2, a.2) f) r
   | .ret _ | .unreachable => (a.1 + 1, a.2)
 def weighAlts (a : Nat × Nat) : List (Alt Code) → Nat × Nat
   | [] => a
@@ -240,14 +268,15 @@ def weighOpt (a : Nat × Nat) : Option Code → Nat × Nat
   | some b => weigh a b
 end
 
-/-- An upper bound for the work of one round. A split walks the declaration twice for
-the binders and once for each name it looks for, and a step on the bit mask of `Flow.reach` touches one word for 64 names. -/
-def work (d : Decl) : Nat :=
-  let (size, joins) := weigh (0, 0) d.body
-  if joins = 0 then 0 else size * (joins + d.maxVar / 64)
-
 /-- Above this much work the pass leaves the declaration alone. -/
 def maxWork : Nat := 2 ^ 24
+
+/-- An upper bound for the work of one round. A split walks the declaration twice for
+the binders and once for each name it looks for, and a step on the bit mask of `Flow.reach` touches
+one word for 64 names. `maxVar` lists the variables of every condition, so it runs only below the limit. -/
+def work (d : Decl) : Nat :=
+  let (size, joins) := weigh (0, 0) d.body
+  if joins = 0 || maxWork < size * joins then size * joins else size * (joins + d.maxVar / 64)
 
 /-- The names that may hold a fresh object. Without a jump there is nothing to sink. -/
 def freshNames (d : Decl) : Nat :=

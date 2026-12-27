@@ -22,15 +22,6 @@ open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 
 /-! ## Variables in use -/
 
-theorem contains_of_take {x : VarId} {w : Nat} {l : List VarId} (h : (l.take w).contains x = true) :
-    l.contains x = true :=
-  List.contains_iff_mem.mpr (List.mem_of_mem_take (List.contains_iff_mem.mp h))
-
-theorem any_of_take {x : VarId} {w : Nat} {l : List (VarId × ScalarTy)}
-    (h : (l.take w).any (·.1 == x) = true) : l.any (·.1 == x) = true := by
-  obtain ⟨p, hp, e⟩ := List.any_eq_true.mp h
-  exact List.any_eq_true.mpr ⟨p, List.mem_of_mem_take hp, e⟩
-
 mutual
 /-- A use that the bounded search finds is a use. -/
 theorem seek_uses {x : VarId} : ∀ (c : Code) (w : Nat), (seek x w c).1 = true → c.usesVar x = true
@@ -60,7 +51,8 @@ theorem seek_uses {x : VarId} : ∀ (c : Code) (w : Nat), (seek x w c).1 = true 
     simp only [seek] at h; simp only [Code.usesVar]; grind
   | .jmp _ args, w, h => contains_of_take h
   | .guard c f r, w, h => by
-    have := @seek_uses x f (w - 1 - c.readVars.length)
+    have := @seekCond_uses x c (w - 1)
+    have := @seek_uses x f
     have := @seek_uses x r
     simp only [seek] at h; simp only [Code.usesVar]; grind
   | .ret _, w, h => by simp only [seek] at h; simp only [Code.usesVar]; grind

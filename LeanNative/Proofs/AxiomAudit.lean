@@ -1477,11 +1477,12 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findStack
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.fold_sim
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.foldScalarInit_passSound
-  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findApply
-  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.apply_refines
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.not_defined
   , ``LeanNative.Proofs.Passes.EnvCongr.congr
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_build
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.split_valid
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.bindersTo_eq
+  , ``LeanNative.Proofs.Passes.CopyForwardProofs.bindsVar_iff
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.hoist
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.uses_sink
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_sim
@@ -1835,6 +1836,8 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_id_eq
   , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_id_ptr
   , ``LeanNative.Proofs.Passes.UnboxElim.elim_sound
+  , ``LeanNative.Proofs.Passes.UnboxElim.seek_unused
+  , ``LeanNative.Proofs.Passes.UnboxElim.dropTuple_elim
   , ``LeanNative.Proofs.Passes.UnboxElim.filter_cons_ne
   , ``LeanNative.Proofs.Passes.UnboxElim.foldr_rcDec_eval
   , ``LeanNative.Proofs.Passes.UnboxElim.idBelow_bound

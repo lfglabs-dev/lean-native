@@ -12,9 +12,14 @@ variable {ext : ExtOracle} {m : Module} {e : VarEnv} {js : JPEnv} {h : Heap}
 
 theorem findDecl (m : Module) (fn : String) :
     (runModule m).decls.find? (·.name == fn) =
-      (m.decls.find? (·.name == fn)).map (runDecl m.decls) := by
-  unfold runModule applyModule
+      (m.decls.find? (·.name == fn)).map (runDecl (runtimeSetters m.decls)) := by
+  unfold runModule
   rw [List.find?_map]; rfl
+
+theorem not_defined {ds : List Decl} {fn : String} (h : fn ∈ runtimeSetters ds) :
+    ds.find? (·.name == fn) = none := by
+  have := (List.mem_filter.mp h).2
+  simpa [List.find?_eq_none] using this
 
 def readSlot (env : VarEnv) : VarId × ScalarTy → Option (ScalarTy × BitVec 64) :=
   fun (x, s) => do
@@ -93,25 +98,25 @@ theorem slots_join {pre post : Slots} {x : VarId} {s : ScalarTy} {w : BitVec 64}
 
 /-- The allocated cell holds the values of the current operands. All of them still
     resolve in the environment before the allocation. -/
-theorem collect_sim (law : SetterSpec ext) {ts : Facts} {d tag : Nat} {ss vs : Slots}
+theorem collect_sim (law : SetterSpec ext) {d tag w : Nat} {ss vs : Slots}
     {k body : Code} {os : List Val} {fs : Fields} {bound : List VarId} {cur : VarEnv}
-    (hc : collect m.decls ts d (8 * os.length) bound ss k = some (vs, body))
+    (hc : collect (runtimeSetters m.decls) d (8 * os.length) w bound ss k = some (vs, body))
     (hs : ss.mapM (readSlot e) = some fs)
     (hd : cur.lookup? d = some (.ptr h.nextAddr))
     (ha : ∀ x, x ∉ bound → cur.lookup? x = e.lookup? x)
     (he : OmniEval (progOf ext (runModule m)) cur js (fresh h tag os fs) k Q) :
     ∃ out, vs.mapM (readSlot e) = some out ∧
       OmniEval (progOf ext (runModule m)) cur js (fresh h tag os out) body Q := by
-  induction hz : sizeOf k using Nat.strongRecOn generalizing ss vs k body fs bound cur with
+  induction hz : sizeOf k using Nat.strongRecOn generalizing ss vs k body fs bound cur w with
   | ind n ih =>
     unfold collect at hc
     split at hc
-    · rename_i i off r fn a b x k
+    · rename_i wr bound ss i off r fn a b x k
       split at hc <;> try contradiction
       rename_i pre z s post hf
       split at hc <;> try contradiction
       rename_i ok
-      obtain ⟨rfl,rfl,hi,hr,hxi,hx,_,_,hfn,hn,hcl,hb,hal,_⟩ := ok
+      obtain ⟨rfl,rfl,hi,hr,hxi,hx,hfn,hn,hcl,hb,hal⟩ := ok
       split at hc <;> try contradiction
       rename_i vs' body' hc'
       cases hc
@@ -122,7 +127,7 @@ theorem collect_sim (law : SetterSpec ext) {ts : Facts} {d tag : Nat} {ss vs : S
       | letLit he =>
         cases he with
         | callInternal _ hint =>
-          simp [progOf, findDecl, hn] at hint
+          simp [progOf, findDecl, not_defined hn] at hint
         | callExtern args _ hxcall cont =>
           obtain ⟨_,_,hd',ht',rfl⟩ := mapM_cons_some args
           obtain ⟨_,_,hi',ht2,rfl⟩ := mapM_cons_some ht'
@@ -131,7 +136,7 @@ theorem collect_sim (law : SetterSpec ext) {ts : Facts} {d tag : Nat} {ss vs : S
           simp only [lookup_bind, ite_eq_right (Ne.symm hi), hd, Option.some.injEq] at hd'
           simp only [lookup_bind, ↓reduceIte, Option.some.injEq] at hi'
           rw [← hd', ← hi'] at hxcall
-          obtain ⟨w,rfl,post⟩ := law s fn h tag os fp fq old _ v _ hfn (by omega) (hcl.symm ▸ hal) hxcall
+          obtain ⟨v,rfl,post⟩ := law s fn h tag os fp fq old _ v _ hfn (by omega) (hcl.symm ▸ hal) hxcall
           simp only [lookup_bind, ite_eq_right hxi, ha x hx] at hv
           obtain ⟨out,hout,ev⟩ := ih (sizeOf k) (by subst hz; simp; omega) hc'
             (slots_join hp hv hq) (by simp [lookup_bind, Ne.symm hr, Ne.symm hi, hd])
@@ -143,16 +148,13 @@ theorem collect_sim (law : SetterSpec ext) {ts : Facts} {d tag : Nat} {ss vs : S
 
 /-- A matching allocation and all its setters refine to one allocation, with
     exactly the same postcondition, heap and lexical stack. -/
-theorem window_sim (law : SetterSpec ext) (ts : Facts) {d tag : Nat} {os : List VarId}
+theorem window_sim (law : SetterSpec ext) {d tag : Nat} {os : List VarId}
     {ss : Slots} {k : Code}
     (he : OmniEval (progOf ext (runModule m)) e js h (.alloc d tag os ss k) Q) :
-    OmniEval (progOf ext (runModule m)) e js h (window m.decls ts d tag os ss k) Q := by
+    OmniEval (progOf ext (runModule m)) e js h (window (runtimeSetters m.decls) d tag os ss k) Q := by
   unfold window
   split
   case isFalse => exact he
-  split
-  case isFalse => exact he
-  rename_i ok
   split
   case h_2 => exact he
   rename_i vs body hc
@@ -170,12 +172,11 @@ theorem window_sim (law : SetterSpec ext) (ts : Facts) {d tag : Nat} {os : List 
     exact .alloc ha hout (by unfold heapAlloc; rw [ite_eq_right live]; rfl) ev'
 
 theorem branchSim {v : Val} {as : List (Alt Code)} {df : Option Code}
-    {e' : VarEnv} {b : Code} (ds : Rule) (ts : Facts)
+    {e' : VarEnv} {b : Code} (ds : List String)
     (hm : matchCases v h e as df = some (e', b)) :
-    ∃ ts', matchCases v h e (foldAlts ds ts as) (foldOpt ds ts df) =
-      some (e', foldCode ds ts' b) := by
+    matchCases v h e (foldAlts ds as) (foldOpt ds df) = some (e', foldCode ds b) := by
   induction as with
-  | nil => cases df <;> cases hm; exact ⟨ts, rfl⟩
+  | nil => cases df <;> cases hm; rfl
   | cons alt as ih =>
     cases alt with
     | litAlt l body =>
@@ -184,21 +185,21 @@ theorem branchSim {v : Val} {as : List (Alt Code)} {df : Option Code}
       · rename_i hit
         rw [ite_eq_left hit]
         cases hm
-        exact ⟨ts,rfl⟩
+        rfl
       · rename_i miss; rw [ite_eq_right miss]; exact ih hm
     | ctorAlt t os ss body =>
       cases v <;> simp only [foldAlts, matchCases] at hm ⊢
       all_goals repeat' first | split at hm | contradiction
       all_goals simp_all only [↓reduceIte, reduceCtorEq, Option.some.injEq, Prod.mk.injEq]
       all_goals first | exact ih hm | skip
-      all_goals obtain ⟨rfl, rfl⟩ := hm; exact ⟨_, trivial, rfl⟩
+      all_goals obtain ⟨rfl, rfl⟩ := hm; exact ⟨trivial, rfl⟩
 
-variable {ds : Decl → Rule}
+variable {ds : List String}
 mutual
-def Entry (ds : Decl → Rule) : JPEntry → JPEntry → Prop
+def Entry (ds : List String) : JPEntry → JPEntry → Prop
   | .mk i ps e js b, .mk i' ps' o ks b' =>
-    i = i' ∧ ps = ps' ∧ e = o ∧ Stack ds js ks ∧ ∃ d ts, b' = foldCode (ds d) ts b
-def Stack (ds : Decl → Rule) : JPEnv → JPEnv → Prop
+    i = i' ∧ ps = ps' ∧ e = o ∧ Stack ds js ks ∧ b' = foldCode ds b
+def Stack (ds : List String) : JPEnv → JPEnv → Prop
   | [], [] => True
   | r :: rs, s :: ss => Entry ds r s ∧ Stack ds rs ss
   | _, _ => False
@@ -228,64 +229,42 @@ theorem findStack (i : JoinPointId) : ∀ {js ks : JPEnv} {r : JPEntry}, Stack d
     · exact findStack i a.2 h
   | _ :: _, [], _, a, _ => a.elim
 
-def RuleSound (prog : ProgEnv) (r : Rule) : Prop :=
-  (∀ ts d tag os ss k e js h Q, OmniEval prog e js h (.alloc d tag os ss k) Q →
-    OmniEval prog e js h (r.alloc ts d tag os ss k) Q) ∧
-  (∀ ts i ps b k e js h Q, OmniEval prog e js h (.jp i ps b k) Q →
-    OmniEval prog e js h (r.join ts i ps b k) Q)
-
-theorem findApply (ds : Decl → Rule) (m : Module) (fn : String) :
-    (applyModule ds m).decls.find? (·.name == fn) =
-      (m.decls.find? (·.name == fn)).map (applyDecl ds) := by
-  unfold applyModule
-  rw [List.find?_map]; rfl
-
-theorem fold_sim (sound : ∀ d, RuleSound (progOf ext (applyModule ds m)) (ds d)) {c : Code}
-    (he : OmniEval (progOf ext m) e js h c Q) :
-    ∀ d ts ks, Stack ds js ks →
-      OmniEval (progOf ext (applyModule ds m)) e ks h (foldCode (ds d) ts c) Q := by
-  induction he <;> intro dcl ts ks j <;> rw [foldCode]
+theorem fold_sim (law : SetterSpec ext) {c : Code} (he : OmniEval (progOf ext m) e js h c Q) :
+    ∀ ks, Stack (runtimeSetters m.decls) js ks →
+      OmniEval (progOf ext (runModule m)) e ks h (foldCode (runtimeSetters m.decls) c) Q := by
+  induction he <;> intro ks j <;> rw [foldCode]
   case ret hx hw hq => exact .ret hx hw hq
-  case letLit ih => exact .letLit (ih dcl _ _ j)
-  case letOp ha hv _ ih => exact .letOp ha hv (ih dcl _ _ j)
-  case alloc ha hs hh _ ih => exact (sound dcl).1 ts _ _ _ _ _ _ _ _ _ (.alloc ha hs hh (ih dcl _ _ j))
-  case reuse hx ha hs hh _ ih => exact .reuse hx ha hs hh (ih dcl _ _ j)
-  case rcInc hx hh _ ih => exact .rcInc hx hh (ih dcl _ _ j)
-  case rcDec hx hh _ ih => exact .rcDec hx hh (ih dcl _ _ j)
+  case letLit ih => exact .letLit (ih _ j)
+  case letOp ha hv _ ih => exact .letOp ha hv (ih _ j)
+  case alloc ha hs hh _ ih => exact window_sim law (.alloc ha hs hh (ih _ j))
+  case reuse hx ha hs hh _ ih => exact .reuse hx ha hs hh (ih _ j)
+  case rcInc hx hh _ ih => exact .rcInc hx hh (ih _ j)
+  case rcDec hx hh _ ih => exact .rcDec hx hh (ih _ j)
   case callInternal ha hd hp _ _ ib ik =>
-    refine .callInternal (d := applyDecl ds _) ha ((findApply ds m _).trans
-      (congrArg (Option.map (applyDecl ds)) hd)) hp (ib _ _ [] trivial) ?_
-    exact fun v h q => ik v h q dcl _ _ j
+    refine .callInternal (d := runDecl _ _) ha ((findDecl m _).trans
+      (congrArg (Option.map _) hd)) hp (ib [] trivial) ?_
+    exact fun v h q => ik v h q _ j
   case callExtern ha hd hx _ ik =>
-    refine .callExtern ha ((findApply ds m _).trans
-      (congrArg (Option.map (applyDecl ds)) hd)) hx ?_
-    exact fun v h q => ik v h q dcl _ _ j
+    refine .callExtern ha ((findDecl m _).trans
+      (congrArg (Option.map _) hd)) hx ?_
+    exact fun v h q => ik v h q _ j
   case cases hx hm _ ih =>
-    obtain ⟨_,hm'⟩ := branchSim (ds dcl) ts hm
-    exact .cases hx hm' (ih dcl _ _ j)
-  case jp ih => exact (sound dcl).2 ts _ _ _ _ _ _ _ _ (.jp (ih dcl _ _ ⟨⟨rfl,rfl,rfl,j,dcl,_,rfl⟩, filterStack _ j⟩))
+    exact .cases hx (branchSim _ hm) (ih _ j)
+  case jp ih => exact .jp (ih _ ⟨⟨rfl,rfl,rfl,j,rfl⟩, filterStack _ j⟩)
   case jmp ha hj hp _ ih =>
     obtain ⟨⟨i, ps, cap, cj, body⟩, hf, hr⟩ := findStack _ j hj
     have entry := hr
     simp only [Entry] at hr
-    obtain ⟨rfl,rfl,rfl,jc,decl,us,rfl⟩ := hr
-    exact .jmp ha hf hp (ih decl us _ ⟨entry, filterStack _ jc⟩)
-  case guardTrue hg _ ih => exact .guardTrue hg (ih dcl _ _ j)
-  case guardFalse hg _ ih => exact .guardFalse hg (ih dcl _ _ j)
-
-theorem apply_refines (sound : ∀ d, RuleSound (progOf ext (applyModule ds m)) (ds d))
-    (Adm : DeclAdmitted) : ModRefines ext Adm m (applyModule ds m) := by
-  intro fn d hd
-  refine ⟨applyDecl ds d, by rw [findApply, hd]; rfl, rfl, ?_⟩
-  intro roots env h Q _ _ he
-  exact fold_sim sound he d _ [] trivial
+    obtain ⟨rfl,rfl,rfl,jc,rfl⟩ := hr
+    exact .jmp ha hf hp (ih _ ⟨entry, filterStack _ jc⟩)
+  case guardTrue hg _ ih => exact .guardTrue hg (ih _ j)
+  case guardFalse hg _ ih => exact .guardFalse hg (ih _ j)
 
 theorem foldScalarInit_passSound (law : SetterSpec ext) (Adm : DeclAdmitted) :
     PassSound ext Adm (fun _ => True) runModule := by
   intro m _
-  refine ⟨trivial, apply_refines (ds := initRule m.decls) ?_ Adm⟩
-  intro d
-  exact ⟨fun ts _ _ _ _ _ _ _ _ _ he => window_sim (m := m) law ts he,
-    fun _ _ _ _ _ _ _ _ _ he => he⟩
+  refine ⟨trivial, fun fn d hd => ⟨runDecl (runtimeSetters m.decls) d, by rw [findDecl, hd]; rfl, rfl, ?_⟩⟩
+  intro roots env h Q _ _ he
+  exact fold_sim law he [] trivial
 
 end LeanNative.Proofs.Passes.FoldScalarInitProofs

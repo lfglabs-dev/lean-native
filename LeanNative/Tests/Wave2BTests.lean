@@ -286,8 +286,8 @@ private def bindings (k : Code) : Code :=
     (body (.alloc 4 1 [] [(3,.i16)] <| .letLit 5 (.scalar .i32) (.word .i32 0) <|
       .letLit 6 .unit .unit k))
 
-private def unchanged (k : Code) (v : BitVec 64 := 0) : Bool :=
-  let m := fixture k v
+private def unchanged (k : Code) : Bool :=
+  let m := fixture k
   (FoldScalarInit.runModule m).decls == m.decls
 
 /-- The fields of the object after the pass. A setter call that stays is an error. -/
@@ -304,16 +304,8 @@ private def folded : Code → Option (List (VarId × ScalarTy))
 #guard unchanged (first (second consume 0x100000008)) -- high bits outside i32
 #guard unchanged (first (second consume 8 "lean_native_rt_ctor_set_usize"))
 #guard unchanged (first (second consume 8 "lean_native_rt_ctor_set_uint16"))
-#guard unchanged (first (second consume)) 1
-#guard unchanged (first (second consume) (src := 1))  -- wrong source type
-#guard unchanged (first (second consume) (src := 12)) -- unbound source
-#guard unchanged (first (second consume (src := 0)))  -- wrong source type
-#guard unchanged (first (second consume (src := 12))) -- unbound source
-#guard unchanged (first (second consume (r := 0))) -- shadows a source
 #guard unchanged (first (second (.letOp 11 .obj .copy [4] consume)))
 #guard unchanged (first (second (.call 11 .unit "escape" [4] consume)))
-#guard unchanged (first (second (reads (.rcDec 4 1 (.call 11 .unit "use" [8] (.ret 10))))))
-#guard unchanged (first (second (reads (.rcDec 4 1 (.call 11 .unit "use" [4] (.ret 10))))))
 #guard unchanged (first (second (reads (.rcDec 4 2 (.ret 10)))))
 #guard unchanged (first (second (reads (.ret 10))))
 
@@ -330,7 +322,8 @@ end ScalarInit
 
 namespace ScalarJoin
 
-/-! Every fixture runs in the reference semantics before and after the pass. Results, the state of
+/-! The fixtures run in the reference semantics before and after the pass; the reads of a wrong width
+and the tests of limits and step counts only look at the code. Results, the state of
 the caller's object and the number of live cells must agree, and the pass must save exactly the
 stated allocations. A planted fault must fail for its own reason and for no other. -/
 open LeanNative.Semantics
@@ -597,19 +590,49 @@ private def kept : Code :=
 #guard heldCopy (unboxed kept)
 #guard faults (straight kept) (straight (unboxed kept)) 2 2 == []
 
+-- The fold needs no look at the code after the drop, at the old value of a field or at the type of a
+-- source. Below, `r` binds the result of the write and `src` is the written name.
+private def written (src r : VarId) (k : Code) : Code :=
+  .letLit 24 (.scalar .i64) (.word .i64 7) <| .alloc 7 0 [3] [(24,.i64)] <|
+    .letLit 18 (.scalar .i32) (.word .i32 8) <| .call r .unit "lean_native_rt_ctor_set_uint64" [7,18,src] <|
+    .letOp 12 (.scalar .i64) (.projScalar 8 .i64) [7] <| .rcInc 3 1 <| .rcDec 7 1 k
+private def result : Code := .alloc 14 1 [3] [(12,.i64)] (.ret 14)
+private def refold (c : Code) : Module := FoldScalarInit.runModule (straight c)
+private def folds (c : Code) : Bool := (refold c).decls.head!.body.callees.all (· == "peek") && refold c != straight c
+-- The old value is not zero; the result of the write is read later; it hides an older name; the
+-- source is bound again.
+#guard [written 1 19 result, written 1 19 (.call 20 .unit "peek" [19] result), written 1 2 result,
+    written 1 19 (.letLit 1 .unit .unit result)].all fun c => folds c && faults (straight c) (refold c) 0 0 == []
+-- A source of the wrong type, an unbound source and a read after the last drop: the reference has no
+-- such run, so nothing is claimed for the result.
+#guard [written 2 19 result, written 12 19 result, written 1 19 (.call 20 .unit "peek" [7] result)].all fun c =>
+  folds c && runs.all fun (sel, rc) => (observe (straight c) sel rc).isNone
+-- Planted: the fold keeps the old value.
+#guard faults (straight (written 1 19 result)) (refold (written 24 19 result)) 0 0 == ["values"]
+-- One object takes at most `maxFields` writes, and none when it has more fields.
+private def rewrites (n fields : Nat) : Code :=
+  .alloc 7 0 [3] (List.replicate fields (1,.i64)) <| (List.range n).foldr (fun i k =>
+    .letLit (30+2*i) (.scalar .i32) (.word .i32 8) <|
+      .call (31+2*i) .unit "lean_native_rt_ctor_set_uint64" [7,30+2*i,1] k) (.rcDec 7 1 (.ret 1))
+#guard [(256, 1), (1, 256), (257, 1), (1, 257)].map (fun (n, f) => folds (rewrites n f)) == [true, true, false, false]
+
 /-! ### Work of the pass
 The bounds count steps, so they do not depend on the machine. -/
 open UnboxScalarTuple in
 /-- The pass on straight code, with the steps that `incStep` counts. `again` is what follows each
 increment. -/
-private def counted (again : Code → Code × Nat) : Code → Code × Nat
+private def counted (again : Code → Code × Nat) (fuel : Nat) : Code → Code × Nat
+  | .alloc d tag os ss k =>
+    let r := counted again fuel k
+    let s := dropTuple? d os fuel r.1
+    (s.1.getD (.alloc d tag os ss r.1), r.2 + (fuel - s.2) + 1)
   | .rcInc x n k =>
-    let r := counted again k
+    let r := counted again fuel k
     let s := incStep x n r.1
     let t := again s.1
     (t.1, r.2 + s.2 + t.2 + 1)
-  | .rcDec x n k => let r := counted again k; (.rcDec x n r.1, r.2 + 1)
-  | .letLit d t l k => let r := counted again k; (.letLit d t l r.1, r.2 + 1)
+  | .rcDec x n k => let r := counted again fuel k; (.rcDec x n r.1, r.2 + 1)
+  | .letLit d t l k => let r := counted again fuel k; (.letLit d t l r.1, r.2 + 1)
   | k => (k, 1)
 private def many (n : Nat) (f : Nat → Code → Code) (k : Code) : Code := (List.range n).foldr f k
 private def owners (n : Nat) : List VarId := (List.range n).map (10 + ·)
@@ -619,16 +642,63 @@ private def longRuns (n : Nat) : List Code := [
   many n (fun i => .rcInc (10+i) 1) <| many n (fun i => .rcDec (10+i) 1) <| .alloc 5 0 (owners n) [] (.ret 5),
   many n (fun i k => .rcInc 3 1 <| .letLit (10+i) .unit .unit <| .rcDec 3 1 k) (.ret 3)]
 private def linear (again : Code → Code × Nat) (n : Nat) : List Bool :=
-  (longRuns n).map fun c => (counted again c).2 ≤ 40 * n
+  (longRuns n).map fun c => (counted again 0 c).2 ≤ 40 * n
 #guard [100, 200, 400, 800].all fun n => linear (·, 0) n == [true, true, true]
 -- The counted code is the code of the pass.
-#guard (longRuns 100).all fun c => (counted (·, 0) c).1.exactEq (unboxed c)
+#guard (longRuns 100).all fun c => (counted (·, 0) (UnboxScalarTuple.dropFuel c) c).1.exactEq (unboxed c)
 -- Planted: settling the unchanged suffix again after each increment is over the bound.
 #guard linear (UnboxScalarTuple.settle 400) 400 == [false, false, true]
+
+/-- `n` dead tuples, each with an increment before its drop: every search has the rest in front of it. -/
+private def deadTuples (n : Nat) : Code :=
+  many n (fun i k => .alloc (10+i) 0 [] [(1,.i64)] <| .rcInc 3 1 <| .rcDec (10+i) 1 k) (.rcDec 3 n (.ret 3))
+private def searches (n : Nat) (fuel : Nat := UnboxScalarTuple.dropFuel (deadTuples n)) : Nat :=
+  (counted (·, 0) fuel (deadTuples n)).2
+#guard [1000, 4000].all fun n => searches n ≤ 400 * n
+-- Planted: with no limit each search walks to the end, and the bound does not hold.
+#guard 400 * 4000 < searches 4000 (fuel := 100000)
+-- The counted code is the code of the pass. A small function loses all its tuples.
+#guard (counted (·, 0) (UnboxScalarTuple.dropFuel (deadTuples 200)) (deadTuples 200)).1.exactEq (unboxed (deadTuples 200)) &&
+  allocs (unboxed (deadTuples 200)) == 0
+-- A search that runs out of steps does not call a name unused; one that sees the end, or a new binding, does.
+#guard [(3, false), (4, true)].all fun (w, ok) =>
+  (UnboxScalarTuple.dropTuple? 5 [] w (.rcDec 5 1 (.rcInc 3 1 (.ret 3)))).1.isSome == ok
+#guard (UnboxScalarTuple.dropTuple? 5 [] 4 (.rcDec 5 1 (.letLit 5 .unit .unit (many 9 (fun _ => .rcInc 5 1) (.ret 5))))).1.isSome
+#guard (UnboxScalarTuple.dropTuple? 5 [] 4 (.rcDec 5 1 (.call 5 .unit "f" [1,2,5] (.ret 5)))).1.isNone
+-- A witness is one of the next `w` steps, the last one included.
+#guard [(2, false), (3, true)].all fun (w, ok) => [Code.ret 5, .alloc 6 0 [5] [] .unreachable].all fun k =>
+  UnboxScalarTuple.witnessed 5 w (many 2 (fun _ => .rcInc 3 1) k) == ok
+
+/-- A conjunction of `n + 1` conditions, nested to the left. -/
+private def leftNested (n : Nat) (last : VarId := 4) : GuardCond :=
+  (List.range n).foldl (fun g _ => .conj g (.varTrue 4)) (.varTrue last)
+-- The search takes one step for each node, and stops where its steps end.
+#guard [1600, 6400].all fun n =>
+  let steps := fun w => w - (UnboxScalarTuple.seekCond 3 w (leftNested n)).2
+  steps (10 * n) == 2 * n + 1 && steps UnboxScalarTuple.reach == UnboxScalarTuple.reach
+#guard (UnboxScalarTuple.seekCond 3 100 (leftNested 20 3)).1 && !(UnboxScalarTuple.seekCond 3 100 (leftNested 20)).1
+-- The list of all variables costs more than linear time: `work` counts its real cost.
+#guard [1600, 6400].all fun n => n * n / 2 < (ScalarJoinArgs.condCost (leftNested n)).2
+#guard (straight (.guard (leftNested 6400) (.jp 0 [{ id := 10, ty := .obj }] (.rcDec 10 1 (.ret 3)) (.jmp 0 [3])) (.ret 3))).decls.all fun d =>
+  ScalarJoinArgs.maxWork < ScalarJoinArgs.work d
 
 -- Later bindings look at a fixed number of held tuples.
 #guard ((List.range 200).foldl (fun u i => (u.bindTuple (10+i) 0 [3] []).drop)
   ({} : UnboxScalarTuple.UnboxEnv)).heldTuples.length == UnboxScalarTuple.reach
+/-- `n` reads of one tuple, held or not, that all become copies when nothing limits them. -/
+private def readsOf (held : Bool) (n : Nat) : Code :=
+  .alloc 9 0 [3] [(1,.i64)] <| (if held then .rcDec 2 1 else id) <|
+    many n (fun i => .letOp (10+i) (.scalar .i64) (.projScalar 8 .i64) [9]) (.call 8 .unit "f" [9] (.ret 3))
+private def copies : Code → Nat
+  | .letOp _ _ .copy _ k => copies k + 1
+  | .alloc _ _ _ _ k | .rcDec _ _ k | .letOp _ _ _ _ k | .call _ _ _ _ k => copies k
+  | _ => 0
+-- `CopyForward` walks through the rest of the code twice for each copy. The number of copies on one
+-- path has a limit, for new records too, so these walks stay linear together.
+#guard [1000, 4000].all fun n => [true, false].all fun held => copies (unboxed (readsOf held n)) == 128
+#guard [true, false].all fun held => copies (unboxed (readsOf held 100)) == 100
+#guard copies (unboxed (many 1000 (fun i k => .alloc (10+2*i) 0 [3] [(1,.i64)] <|
+  .letOp (11+2*i) (.scalar .i64) (.projScalar 8 .i64) [10+2*i] <| .call 8 .unit "f" [11+2*i] k) (.ret 3))) == 128
 -- Each join hands its object on to the next one. Above the limit the pass leaves the code alone.
 private def relay (n : Nat) : Code :=
   many n (fun i k => .jp i [{ id := 10+3*i, ty := .obj }]
