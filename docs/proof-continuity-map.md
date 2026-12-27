@@ -238,7 +238,8 @@ LNIR0 → optimized LNIR0. **conditionally proved**. Routes: `hybrid`, `hybrid-o
 
 Done by:
 
-- `optimizeModuleCore` in `LeanNative/Transform/Pipeline.lean`, called from `classifyFromIngested`: twelve stages
+- `optimizeWith` in `LeanNative/Transform/Decision/Pipeline.lean`, called from `classifyFromIngested`: the same function, with or without records of what each pass did
+- `optimizeModuleCore` in `LeanNative/Transform/Pipeline.lean`, called from `optimizeWith`: twelve stages
 
 Checked by:
 
@@ -253,7 +254,8 @@ Theorems:
 - instance, `LeanNative/Proofs/Passes/OwnTable.lean`: `extOwnSig_empty`. The empty table claims nothing. Open premises: [adm](#law-adm).
 - instance, `LeanNative/Proofs/Passes/OwnTable.lean`: `rowLaw_const`. A model of the runtime that obeys every row. It says nothing about the real one. Open premises: [adm](#law-adm).
 - refutation, `LeanNative/Proofs/Passes/OwnTable.lean`: `giveBorrowed_not_rowLaw`. A function that returns its borrowed argument without a reference breaks the row that marks the argument as borrowed. So `array_get_borrowed` and its like have no row. The theorem speaks of this one row only. No open premise.
-- support, `LeanNative/Transform/Pipeline.lean`: `optimizeModuleCore_eq`. The driver's function is the proved one without its records. No open premise.
+- support, `LeanNative/Transform/Decision/Pipeline.lean`: `optimizeWith_fst`. The program is the same whether the driver records decisions or not. No open premise.
+- support, `LeanNative/Transform/Pipeline.lean`: `optimizeModuleCore_eq`. `optimizeModuleCore` is the proved function without its statistics. No open premise.
 - support, `LeanNative/Proofs/Passes/InlineForward.lean`: `guard_eq`. The first stage is `InlineCases` where the check succeeds, and does nothing elsewhere. No open premise.
 - support, `LeanNative/Proofs/Passes/InlineForward.lean`: `guardForward_modRefines`. So the first two stages together refine every module. Open premises: [ext-norm](#law-ext-norm), [adm](#law-adm), [obs-closed](#law-obs-closed).
 - support, `LeanNative/Proofs/Passes/PipelineRefines.lean`: `optimizeModule_refines`. Older form; its user must show that the first stage is right and that no reused cell is shared. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [inline-premise](#law-inline-premise), [local-unique](#law-local-unique), [nat-shim](#law-nat-shim), [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [adm-start](#law-adm-start), [obs-closed](#law-obs-closed).

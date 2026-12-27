@@ -201,6 +201,7 @@ DATA_TYPES = {
     'BitVec 32',
     'BitVec 64',
     'BitVec 64 → Prop',
+    'Bool',
     'ByteArray',
     'Compiler.LCNF.Code Compiler.LCNF.Purity.impure',
     'Compiler.LCNF.Decl Compiler.LCNF.Purity.impure',
