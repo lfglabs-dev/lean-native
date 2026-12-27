@@ -111,19 +111,19 @@ theorem heapRcDec_noop {h h' : Heap} {v : Val} {n : Nat} (hd : heapRcDec h v n =
       | ptr a => exact absurd rfl (hv a)
 
 /-- **`rcDec src (n+1)` on an object variable, with the full heap invariant.** -/
-theorem rcDec_env_inv {oracle : Oracle} (hS : ShimOwn oracle) (hMo : ShimMono oracle) {mod_ : LLVMModule}
-    (hM : NoShimFns mod_) (k : Nat) {φ : AddrMap} {st st1 : LowerState} {env : VarEnv} {σ : ExecState}
+theorem rcDec_env_inv {oracle : Oracle} {R : AllocState} (hS : ShimOwn oracle R) {mod_ : LLVMModule}
+    (hM : NoShimFns mod_) (k : Nat) {b : Nat} {φ : AddrMap} {st st1 : LowerState} {env : VarEnv} {σ : ExecState}
     {src : VarId} {op : Operand} {i : LLVMInstr} {n : Nat} {h h' : Heap} {v : Val}
     (hE : EnvLLO φ st env σ) (hP : EnvPtrs env h.nextAddr) (hl : st.lookupVar? src = some (.obj, op))
     (he : emitRtCall st none .void "lean_native_rt_dec" [(.ptr 0, op)] = some (i, st1))
-    (H : HeapMemS φ h σ.mem) (hI : HInv h) (hsv : env.lookup? src = some v)
+    (H : HeapMemS φ h σ.mem) (hI : HInv h) (hR : R σ.mem (blocksOf φ h) b) (hsv : env.lookup? src = some v)
     (hd : heapRcDec h v (n + 1) = some h') :
     ∃ σ', execInstrsBy (RC oracle mod_ k) σ (List.replicate (n + 1) i) = .inr σ' ∧
       HeapMemS φ h' σ'.mem ∧ HInv h' ∧ EnvLLO φ st1 env σ' ∧ EnvPtrs env h'.nextAddr ∧
-      σ'.regs = σ.regs ∧ σ'.globals = σ.globals := by
+      σ'.regs = σ.regs ∧ σ'.globals = σ.globals ∧ R σ'.mem (blocksOf φ h') b := by
   obtain ⟨hPB, hb, hk, hlen⟩ := hI
   obtain ⟨hPB', hN⟩ := heapRcDec_ptrs hd hPB
-  obtain ⟨σ', hx, H', hb', hk', hlen', hE', hr, hg⟩ := rcDec_env_step hS hMo hM k hE hl he H hb hk hlen hsv hd
-  exact ⟨σ', hx, H', ⟨hPB', hb', hk', hlen'⟩, hE', by rw [hN]; exact hP, hr, hg⟩
+  obtain ⟨σ', hx, H', hR', hb', hk', hlen', hE', hr, hg⟩ := rcDec_env_step hS hM k hE hl he H hR hb hk hlen hsv hd
+  exact ⟨σ', hx, H', ⟨hPB', hb', hk', hlen'⟩, hE', by rw [hN]; exact hP, hr, hg, hR'⟩
 
 end LeanNative.Proofs.Lowering.ObjRel

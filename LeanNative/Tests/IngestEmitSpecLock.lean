@@ -29,6 +29,7 @@ open LeanNative.Backend.LLVMLower LeanNative.Backend.ExtAttrs LeanNative.Transfo
 open LeanNative.Proofs.Ingest LeanNative.Proofs.Continuity
 open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.ValNorm
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 open LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
 
 private def lock_lcnf_pipeline_emit :
@@ -43,7 +44,7 @@ private def lock_lcnf_pipeline_emit :
       ShimAgree (progOf ext raw) →
       ingestDecls pkgPfx callees lp.decls = .ok raw.decls →
       MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true →
-      (∀ n₀ m, ExtRename n₀ (progOf ext m)) →
+      ∀ {A : String → Bool}, (∀ n₀, ExtRenameOn A ext n₀) → extCallsIn A raw = true →
       (∀ m, ExtNorm (progOf ext m)) →
       LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineCases.runModule raw) →
       ExtOwnSig extSig ext →

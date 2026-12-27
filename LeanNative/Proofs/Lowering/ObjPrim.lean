@@ -19,15 +19,15 @@ namespace LeanNative.Proofs.Lowering.ObjRel
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Backend.TargetIR
 open LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower LeanNative.Proofs.Lowering.LowerSim
 
-theorem rtOracleC_shimProj : ShimProj rtOracleC := rtOracle_shimProj
+theorem rtOracleC_shimProj : ShimProj rtOracleC modelAlloc := rtOracle_shimProj
 
 /-- **`projScalar` against `evalPrimOp`.** -/
-theorem projScalar_prim_sim {oracle : Oracle} (hS : ShimSGet oracle) (mod_ : LLVMModule) (k : Nat)
+theorem projScalar_prim_sim {oracle : Oracle} {R : AllocState} (hS : ShimSGet oracle R) (mod_ : LLVMModule) (k : Nat)
     {φ : AddrMap} {h : Heap} {a : Addr} {lv : LLVMVal} {off : Nat} {s : ScalarTy} {rv : Val}
     {sym : String} {w : IntWidth} (r : RegName) (op : Operand) (cc : CallingConv) (st : ExecState)
     (hnf : mod_.fns.find? (fun f => f.name == sym) = none)
-    (H : HeapMemS φ h st.mem) (hv : ValRel φ (.ptr a) lv) (hop : evalTypedOperand st (.ptr 0) op = lv)
-    (hev : evalPrimOp (.projScalar off s) [.ptr a] h = some rv) (hoff31 : off < 2 ^ 31)
+    (H : HeapMemS φ h st.mem) {n : Nat} (hR : R st.mem (blocksOf φ h) n) (hv : ValRel φ (.ptr a) lv) (hop : evalTypedOperand st (.ptr 0) op = lv)
+    (hev : evalPrimOp (.projScalar off s) [.ptr a] h = some rv) (hal : off % s.byteSize = 0) (hoff31 : off < 2 ^ 31)
     (hsh : ctorGetScalarShim? s = some (sym, w)) :
     ∃ lv', stepInstrBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st
         (sgetCall r sym w op off cc) = .inr (bindReg st r lv') ∧ ValLL (.scalar s) rv lv' := by
@@ -39,24 +39,24 @@ theorem projScalar_prim_sim {oracle : Oracle} (hS : ShimSGet oracle) (mod_ : LLV
   simp only [Option.bind_eq_some_iff] at hev
   obtain ⟨bv, hbv, hr⟩ := hev
   cases hr
-  exact projScalar_instr_sim hS mod_ k r op cc st hnf H hv hop hl (by omega) hbv hoff31 hsh
+  exact projScalar_instr_sim hS mod_ k r op cc st hnf H hR hv hop hl (by omega) hal hbv hoff31 hsh
 
 /-- The lowered `projObj idx`: `r = call ptr @lean_native_rt_ctor_get(ptr x, i32 idx)`. -/
 abbrev getCall (r : RegName) (op : Operand) (idx : Nat) (cc : CallingConv) : LLVMInstr :=
   .call (some r) (.ptr 0) "lean_native_rt_ctor_get" [(.ptr 0, op), (.int .i32, .constInt .i32 (BitVec.ofNat 32 idx))] cc
 
 /-- **`projObj` against `evalPrimOp`.** -/
-theorem projObj_prim_sim {oracle : Oracle} (hP : ShimProj oracle) (mod_ : LLVMModule) (k : Nat)
+theorem projObj_prim_sim {oracle : Oracle} {R : AllocState} (hP : ShimProj oracle R) (mod_ : LLVMModule) (k : Nat)
     {φ : AddrMap} {h : Heap} {a : Addr} {lv : LLVMVal} {idx : Nat} {rv : Val}
     (r : RegName) (op : Operand) (cc : CallingConv) (st : ExecState)
     (hnf : mod_.fns.find? (fun f => f.name == "lean_native_rt_ctor_get") = none)
-    (H : HeapMem φ h st.mem) (hv : ValRel φ (.ptr a) lv) (hop : evalTypedOperand st (.ptr 0) op = lv)
+    (H : HeapMemS φ h st.mem) {n : Nat} (hR : R st.mem (blocksOf φ h) n) (hv : ValRel φ (.ptr a) lv) (hop : evalTypedOperand st (.ptr 0) op = lv)
     (hev : evalPrimOp (.projObj idx) [.ptr a] h = some rv) (hidx : idx < 2 ^ 31) :
     ∃ lv', stepInstrBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st
         (getCall r op idx cc) = .inr (bindReg st r lv') ∧ ValRel φ rv lv' := by
   simp only [evalPrimOp, Option.bind_eq_some_iff] at hev
   obtain ⟨o, hl, hi⟩ := hev
-  obtain ⟨lv', horc, hrel⟩ := hP φ h st.mem a o lv idx rv H hv hl hi hidx
+  obtain ⟨lv', horc, hrel⟩ := hP φ h st.mem n a o lv idx rv H hR hv hl hi hidx
   refine ⟨lv', ?_, hrel⟩
   have hc : evalTypedOperand st (.int .i32) (.constInt .i32 (BitVec.ofNat 32 idx)) =
       .bits .i32 (BitVec.ofNat 32 idx) := rfl

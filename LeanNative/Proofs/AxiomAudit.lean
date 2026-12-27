@@ -209,6 +209,8 @@ import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
+import LeanNative.Proofs.Lowering.ObjLawCex
+import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
 
 /-!
@@ -2824,8 +2826,48 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
   ]
 
+/-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law
+as stated and refutes the earlier one. -/
+def pureKernelTheoremsRuntimeLaws : List Name :=
+  [ ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimAllocS
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeAlloc
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimCSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimSSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeCSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeSSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimOwn
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_objShims
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeInc
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeDecFrame
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeAllocFrame
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimProj
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimSGet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeProj
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeSGet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_unalignedSGet
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_extConf
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_not_freeResults
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeOset
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeUset
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeSset
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeSetTag
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.freeSetTag_not_serialDet
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeSetters
+  , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_extGrow
+  , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_not_freeGrow
+  , ``LeanNative.Proofs.Passes.InlOwn.inlineCases_modRefines_rcFreeModule
+  , ``LeanNative.Proofs.Passes.ExtOn.omni_extOn
+  , ``LeanNative.Proofs.Passes.ExtOn.modRefinesOn_of_extOn
+  , ``LeanNative.Proofs.Passes.ExtOn.modRefines_of_extOn
+  , ``LeanNative.Proofs.Passes.ExtOn.addrTag_extRenameOn
+  , ``LeanNative.Proofs.Passes.ExtOn.addrTag_not_extRename
+  , ``LeanNative.Proofs.Passes.ExtOn.callOne_tag
+  , ``LeanNative.Proofs.Passes.ExtOn.callOne_addr
+  , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_tag
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/

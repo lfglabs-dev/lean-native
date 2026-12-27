@@ -194,7 +194,7 @@ theorem isWorldParam_eq_isVoid (p : Lean.Compiler.LCNF.Param .impure) : isWorldP
 /-! ## `fapExt`: tabled callees (call symbol and constant wrapper) -/
 
 /-- `fapExt` step. Ingest takes the `CalleeInfo` branch (coverage: no local body ⇒ tabled), and
-    `OracleAgree` (a) turns the LCNF oracle step into the `LNIR0` one at `calleeCallSym` on the kept
+    `OracleAgree` turns the LCNF oracle step into the `LNIR0` one at `calleeCallSym` on the kept
     arguments, or at `__lnir_const_<sym>` with no arguments for a nullary constant (the constant-wrapper
     path). Both symbols miss `progN.decls` (`MangleInjective`; a non-extern callee named like a nullary
     local declaration calls that declaration's mangled name, which `ingestDecls` never lowers), so
@@ -220,7 +220,7 @@ theorem sim_fapExt {lp : LProg} {progN : ProgEnv} {pkgPfx : String} {callees : L
   obtain ⟨info, htab⟩ := covered_ext hcov (by rw [← findLocal_eq]; exact hfl) hmp
   have hlc : ctx.lookupCallee? fn = some info := by rw [lookupCallee_eq, hcal]; exact htab
   obtain ⟨e, he, he1, rfl⟩ := tabled_key htab
-  have hO1 := hO.1 fn e.2 htab vs h Qmid hext
+  have hO1 := hO fn e.2 htab vs h Qmid hext
   rcases hcase with ⟨info', hc', hn, dstTy, argIds, ctx1, wrap, k', hty, hr, hk, rfl⟩ |
       ⟨info', hc', hn, dstTy, k', hty, hk, rfl⟩ | ⟨hc', -⟩
   · rw [hlc, Option.some.injEq] at hc'

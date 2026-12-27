@@ -67,7 +67,7 @@ theorem cexA_ingest : ingestDecls "" [] lpA.decls = .ok mA.decls := by
 theorem cexA_sym : MangleInjective "" (lpA.decls.map (·.name)) [] = true := by decide
 
 theorem cexA_oracle : OracleAgree [] lpA.extCall progNA.extCall := by
-  refine ⟨fun f info hf => by simp at hf, ?_, ?_, ?_, ?_⟩ <;> (intros; intro Q _; trivial)
+  intro f info hf; simp at hf
 
 theorem cexA_bind : bindL? declA.params.toList [.imm 0] [] = some [(fx, .imm 0)] := rfl
 

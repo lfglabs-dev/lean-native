@@ -146,15 +146,17 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(cone.audit_set(repo), set(every))
         self.assertEqual(sum(len(re.findall(evidence.ENTRY, line)) for line in listed(text)), len(every))
         # A part that is not appended would not be audited, so nobody may count it.
-        self.assertIn(' ++ pureKernelTheoremsPart2', text)
-        with tempfile.TemporaryDirectory() as tmp:
-            (Path(tmp) / rel).parent.mkdir(parents=True)
-            (Path(tmp) / rel).write_text(text.replace(' ++ pureKernelTheoremsPart2', ''), encoding='utf-8')
-            self.assertIsNone(listed((Path(tmp) / rel).read_text(encoding='utf-8')))
-            with patch.object(report, 'ROOT', Path(tmp)), patch.object(observatory, 'REPO_ROOT', Path(tmp)):
-                for read in (report.load_pure_kernel_audit_set, observatory.parse_pure_kernel_theorems, lambda: cone.audit_set(tmp)):
-                    with self.assertRaisesRegex(ValueError, 'not the sum of its parts'):
-                        read()
+        for part in ('Part2', 'RuntimeLaws'):
+            with self.subTest(part=part), tempfile.TemporaryDirectory() as tmp:
+                appended = f' ++ pureKernelTheorems{part}'
+                self.assertIn(appended, text)
+                (Path(tmp) / rel).parent.mkdir(parents=True)
+                (Path(tmp) / rel).write_text(text.replace(appended, ''), encoding='utf-8')
+                self.assertIsNone(listed((Path(tmp) / rel).read_text(encoding='utf-8')))
+                with patch.object(report, 'ROOT', Path(tmp)), patch.object(observatory, 'REPO_ROOT', Path(tmp)):
+                    for read in (report.load_pure_kernel_audit_set, observatory.parse_pure_kernel_theorems, lambda: cone.audit_set(tmp)):
+                        with self.assertRaisesRegex(ValueError, 'not the sum of its parts'):
+                            read()
 
     def test_authenticated_l4_receipt_preserves_frontend_tcb_boundary(self):
         rec = sample_valid_l4_receipt()

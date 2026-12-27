@@ -12,8 +12,8 @@ needs a live pointer. `inline_call_eval` (`InlineShift`) therefore assumes well-
 pass's real input: `InlineCases` runs first in the pipeline, before Perceus inserts RC
 instructions. The counterexample's caller is rejected (`rcFreeCode_rejects_dangling`).
 
-**What the fragment guarantees** (`rcFree_inv`): with an oracle that only grows the heap and keeps
-it closed (`ExtGrow`), every evaluation of RC-free code from a well-formed state (`EnvWF`, every
+**What the fragment guarantees** (`rcFree_inv`): with calls to external functions only
+from a set `S` of functions that free nothing (`ExtGrow S`), every evaluation of RC-free code from a well-formed state (`EnvWF`, every
 variable holds a live or non-pointer value; `HeapClosed`, every stored pointer is live; `JpsWF`)
 keeps that state well-formed along the run, and the heap only grows (`Grows`). In particular the
 arguments of every call are well-formed (`rcFree_args_wf`), which is the hypothesis `hwf` of
@@ -93,11 +93,17 @@ end
 def GInv (h : Heap) (Q : Val → Heap → Prop) : Val → Heap → Prop :=
   fun v h' => Q v h' ∧ Grows h h' ∧ HeapClosed h' ∧ valWellFormed h' v = true
 
-/-- **Oracle hypothesis**: external calls on well-formed inputs grow the heap, keep it closed and
-    return well-formed values. -/
-def ExtGrow (prog : ProgEnv) : Prop :=
-  ∀ fn args h Q, prog.extCall fn args h Q → (∀ v ∈ args, valWellFormed h v = true) → HeapClosed h →
+/-- **Oracle hypothesis**: the external functions named by `S`, called on well-formed inputs, grow the heap,
+    keep it closed and return well-formed values. It is false of a function that takes over the last reference
+    to an argument (`@[extern]` without `@&`), so it is asked of a chosen set only, and `callsIn` checks that
+    the code calls no other external function. For the empty set it is proved (`extGrow_none`). -/
+def ExtGrow (S : String → Bool) (prog : ProgEnv) : Prop :=
+  ∀ fn args h Q, S fn = true → prog.extCall fn args h Q → (∀ v ∈ args, valWellFormed h v = true) → HeapClosed h →
     prog.extCall fn args h (GInv h Q)
+
+/-- Code that calls no external function needs no assumption. -/
+theorem extGrow_none (prog : ProgEnv) : ExtGrow (fun _ => false) prog :=
+  fun _ _ _ _ hS => Bool.noConfusion hS
 
 theorem grows_refl (h : Heap) : Grows h h := fun _ hl => hl
 

@@ -1,4 +1,4 @@
-import LeanNative.Proofs.Lowering.ObjDec
+import LeanNative.Proofs.Lowering.ObjAlloc
 import LeanNative.Proofs.Lowering.LowerValue
 
 /-!
@@ -100,8 +100,8 @@ theorem scalarsAt_transfer {σ σ' : ByteMem} : ∀ (scs : List (ScalarTy × Bit
       scalarsAt_transfer rest _ hrest (fun x n hx hn => hf x n (by omega) (by simp only [scBytes] at *; omega))⟩
 
 /-- **Frame for `HeapMemS`.** Suppose a step keeps `HeapMem` for `h'`, keeps each surviving cell's
-field count and scalars, leaves bytes outside the live `objSize` regions of `h` unchanged (the
-`ShimOwn` frame clauses), and does not lower `nextAlloc`. Then it keeps `HeapMemS`. -/
+field count and scalars, leaves bytes outside the live `objSize` regions of `h`
+unchanged, and does not lower `nextAlloc`. Then it keeps `HeapMemS`. -/
 theorem heapMemS_frame {φ : AddrMap} {h h' : Heap} {σ σ' : ByteMem} (HS : HeapMemS φ h σ) (H' : HeapMem φ h' σ')
     (hsub : ∀ b o', h'.lookup? b = some o' →
       ∃ o, h.lookup? b = some o ∧ o'.objs.length = o.objs.length ∧ o'.scalars = o.scalars)
@@ -130,6 +130,9 @@ theorem heapMemS_frame {φ : AddrMap} {h h' : Heap} {σ σ' : ByteMem} (HS : Hea
     rw [hsz ob' ob eb1 eb2, hsz oc' oc ec1 ec2]
     exact HS3 b c ob oc hlb hlc hbc
 
+/-- The blocks of the live cells of `h`, scalar bytes included. -/
+abbrev blocksOf (φ : AddrMap) (h : Heap) : Blocks := blocksBy objSizeS φ h
+
 /-- The scalar get shims: name ↦ (result width, byte count). -/
 def scGet? : String → Option (IntWidth × Nat)
   | "lean_native_rt_ctor_get_uint8" => some (.i8, 1)
@@ -157,11 +160,14 @@ def rtOracleS : Oracle := fun f args σ =>
   | some (w, k) => getSc w k args σ
   | none => rtOracle f args σ
 
-/-- **`ShimSGet oracle`**: `lean_native_rt_ctor_get_uintN x off` returns the scalar field the heap's
-`projScalar off s` reads, related by `ValLL`, and leaves memory unchanged. -/
-def ShimSGet (oracle : Oracle) : Prop :=
-  ∀ φ h σ a o lv off s r sym w, HeapMemS φ h σ → ValRel φ (.ptr a) lv → h.lookup? a = some o →
-    o.objs.length * 8 ≤ off → lookupScalarAtByte? (off - o.objs.length * 8) s o.scalars = some r →
+/-- **`ShimSGet oracle R`**: `lean_native_rt_ctor_get_uintN x off` returns the scalar field the heap's
+`projScalar off s` reads, related by `ValLL`, and leaves memory unchanged. The cell is live for the allocator
+(`R`), and `off` is a multiple of the scalar's size: the C getter loads through a `uintN_t *`, objects are
+8-aligned and their fields start at byte 8, so this is the alignment that load needs. -/
+def ShimSGet (oracle : Oracle) (R : AllocState) : Prop :=
+  ∀ φ h σ n a o lv off s r sym w, HeapMemS φ h σ → R σ (blocksOf φ h) n → ValRel φ (.ptr a) lv →
+    h.lookup? a = some o → o.objs.length * 8 ≤ off → off % s.byteSize = 0 →
+    lookupScalarAtByte? (off - o.objs.length * 8) s o.scalars = some r →
     off < 2 ^ 31 → ctorGetScalarShim? s = some (sym, w) →
     ∃ lv', oracle sym [lv, .bits .i32 (BitVec.ofNat 32 off)] σ = some { dst := some lv', mem := σ } ∧
       ValLL (.scalar s) (.word s r) lv'
@@ -175,8 +181,8 @@ theorem ofNat_mod_pow (n y : Nat) : BitVec.ofNat n (y % 2 ^ n) = BitVec.ofNat n 
   apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_ofNat]
 
 /-- **`rtOracleS` satisfies `ShimSGet`.** -/
-theorem rtOracleS_shimSGet : ShimSGet rtOracleS := by
-  intro φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
+theorem rtOracleS_shimSGet : ShimSGet rtOracleS modelAlloc := by
+  intro φ h σ _ a o lv off s r sym w H _ hv hl hoff _ hr hoff31 hsh
   obtain ⟨p, rfl, rfl⟩ := hv
   obtain ⟨ht, -⟩ := toNat_ptr H.1 hl
   have hot : (BitVec.ofNat 32 off).toNat = off := by
@@ -192,9 +198,6 @@ theorem rtOracleS_shimSGet : ShimSGet rtOracleS := by
   simp only [hsg]
   rw [getSc_eq, ht, hot, haddr, hrd, decodeLE_encodeLE, Option.map_some, hpow, ofNat_mod_pow]
 
-/-- `rtOracleS` is `rtOracle` on every non-scalar-get symbol, so it still satisfies `ShimOwn`. -/
-theorem rtOracleS_shimOwn : ShimOwn rtOracleS := rtOracle_shimOwn
-
 theorem sget_sym {s : ScalarTy} {sym : String} {w : IntWidth} (h : ctorGetScalarShim? s = some (sym, w)) :
     sym ≠ "llvm.trap" ∧ ∀ args, intrinsicResult sym args = none := by
   cases s <;> simp [ctorGetScalarShim?] at h <;> obtain ⟨rfl, rfl⟩ := h <;>
@@ -205,20 +208,20 @@ abbrev sgetCall (r : RegName) (sym : String) (w : IntWidth) (op : Operand) (off 
     LLVMInstr :=
   .call (some r) (.int w) sym [(.ptr 0, op), (.int .i32, .constInt .i32 (BitVec.ofNat 32 off))] cc
 
-/-- **`projScalar` simulation.** Under `ShimSGet oracle`, the get call binds `r` to an LLVM value
+/-- **`projScalar` simulation.** Under `ShimSGet oracle R`, the get call binds `r` to an LLVM value
 related by `ValLL` to the heap's `projScalar` result, with memory unchanged. -/
-theorem projScalar_instr_sim {oracle : Oracle} (hS : ShimSGet oracle) (mod_ : LLVMModule) (k : Nat)
+theorem projScalar_instr_sim {oracle : Oracle} {R : AllocState} (hS : ShimSGet oracle R) (mod_ : LLVMModule) (k : Nat)
     {φ : AddrMap} {h : Heap} {a : Addr} {o : HeapObj} {lv : LLVMVal} {off : Nat} {s : ScalarTy}
     {rv : BitVec 64} {sym : String} {w : IntWidth} (r : RegName) (op : Operand) (cc : CallingConv) (st : ExecState)
     (hnf : mod_.fns.find? (fun f => f.name == sym) = none)
-    (H : HeapMemS φ h st.mem) (hv : ValRel φ (.ptr a) lv) (hop : evalTypedOperand st (.ptr 0) op = lv)
-    (hl : h.lookup? a = some o) (hoff : o.objs.length * 8 ≤ off)
+    (H : HeapMemS φ h st.mem) {n : Nat} (hR : R st.mem (blocksOf φ h) n) (hv : ValRel φ (.ptr a) lv) (hop : evalTypedOperand st (.ptr 0) op = lv)
+    (hl : h.lookup? a = some o) (hoff : o.objs.length * 8 ≤ off) (hal : off % s.byteSize = 0)
     (hr : lookupScalarAtByte? (off - o.objs.length * 8) s o.scalars = some rv) (hoff31 : off < 2 ^ 31)
     (hsh : ctorGetScalarShim? s = some (sym, w)) :
     ∃ lv', stepInstrBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st
         (sgetCall r sym w op off cc) = .inr (bindReg st r lv') ∧ ValLL (.scalar s) (.word s rv) lv' := by
   obtain ⟨hsym, hint⟩ := sget_sym hsh
-  obtain ⟨lv', horc, hrel⟩ := hS φ h st.mem a o lv off s rv sym w H hv hl hoff hr hoff31 hsh
+  obtain ⟨lv', horc, hrel⟩ := hS φ h st.mem n a o lv off s rv sym w H hR hv hl hoff hal hr hoff31 hsh
   refine ⟨lv', ?_, hrel⟩
   have hc : evalTypedOperand st (.int .i32) (.constInt .i32 (BitVec.ofNat 32 off)) =
       .bits .i32 (BitVec.ofNat 32 off) := rfl

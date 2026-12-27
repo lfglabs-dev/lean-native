@@ -33,7 +33,7 @@
     ],
     "main_theorem": "LeanNative.Proofs.Passes.InlOwn.inlineCases_modRefines_rcFree",
     "theorem_file": "LeanNative/Proofs/Passes/InlRcFree.lean",
-    "theorem_line": 105,
+    "theorem_line": 125,
     "axiom_basis": [
       "propext",
       "Classical.choice",
@@ -44,7 +44,7 @@
   "verification_level": {
     "pass_soundness": "refines_on",
     "continuity_level": "not_applicable",
-    "scope": "Conditional module refinement (`inlineCases_modRefines_rcFree` on `RcFree` modules with unique declaration names, `InlOwn.inline_modRefinesOn_own` in `InlOwnOwn5.lean:48`, and `InlOwn.optimizeModule_modRefinesOn_own` in `InlComp.lean:78` proving `ModRefinesOn (· ∈ S)` under explicit `ExtOracle` and ownership-admission hypotheses); `pipeModule_inlineId` witnesses identity on the benchmark module."
+    "scope": "Conditional module refinement (`inlineCases_modRefines_rcFree` on `RcFree` modules with unique declaration names that call no external function outside a set for which `ExtGrow` holds, `InlOwn.inline_modRefinesOn_own` in `InlOwnOwn5.lean:48`, and `InlOwn.optimizeModule_modRefinesOn_own` in `InlComp.lean:85` proving `ModRefinesOn (· ∈ S)` under explicit `ExtOracle` and ownership-admission hypotheses); `pipeModule_inlineId` witnesses identity on the benchmark module."
   },
   "trusted_base_delta": {
     "kind": "zero",

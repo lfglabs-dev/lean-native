@@ -54,6 +54,7 @@ open LeanNative.Driver.BuildExe
 open LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.AiPccJoinProofs (obsClosed_word)
 open LeanNative.Proofs.Lowering.LowerSim
@@ -1049,7 +1050,8 @@ theorem core_emit_fn (fn : String) (d : Decl) (x y : UInt32) (p q : Param)
   obtain ⟨_, llText, llSel, llEmit, hEmit, hlSel, hParse, _, H⟩ :=
     pipeline_emit_llvm_sim_fn (ext := fun _ _ _ _ => False)
       rv32KernelsPath rv32KernelsRawModule [] rv32KernelsScalarNames fn .riscv64
-      LeanNative.Proofs.Passes.UnboxSim.extRename_false
+      (LeanNative.Proofs.Passes.ExtOn.extRenameOn_all LeanNative.Proofs.Passes.UnboxSim.extRename_false)
+    (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _)
       LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
       (.inl LeanNative.Proofs.Passes.ScalarSetter.spec_none)
       (fun _ _ _ _ _ hF _ => hF.elim)

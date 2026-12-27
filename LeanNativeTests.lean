@@ -43,6 +43,7 @@ import LeanNative.Tests.ToolchainExportStockTests
 import LeanNative.Tests.ForeignPrimitiveTests
 import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.StockCodegenWorkerTests
+import LeanNative.Tests.ManyConstructorsTests
 import LeanNative.Tests.RuntimeLinkTests
 import LeanNative.Tests.RoadmapAxiomTests
 import LeanNative.Tests.SignedPrimTests
