@@ -9,6 +9,9 @@ public section
 @[noinline] def sparseHash (xs : Array UInt64) (s : UInt64) :=
   (xs.filter fun x => x &&& 255 == 0).foldl (fun h x => h * 33 + x) s
 
+@[noinline] def thresholdHash (limit : UInt64) (xs : Array UInt64) (s : UInt64) :=
+  (xs.filter fun x => x &&& 255 < limit).foldl (fun h x => h * 33 + x) s
+
 #trial_fold off
 
 @[noinline] def input (size : Nat) (seed : UInt64) : Array UInt64 := Id.run do
@@ -23,13 +26,14 @@ public section
   f (input n x) acc
 
 def main (args : List String) : IO Unit := do
-  let [mode, size, rounds, usage] := args | throw (IO.userError "mode size rounds usage")
+  let mode :: size :: rounds :: usage :: extra := args | throw (IO.userError "mode size rounds usage [limit]")
   let n := size.toNat!
   let count := rounds.toNat!
-  let f ← match mode with
-    | "map" => pure sumNext
-    | "filter" => pure sparseHash
-    | _ => throw (IO.userError "unknown mode")
+  let f ← match mode, extra with
+    | "map", [] => pure sumNext
+    | "filter", [] => pure sparseHash
+    | "threshold", [limit] => pure (thresholdHash limit.toNat!.toUInt64)
+    | _, _ => throw (IO.userError "unknown mode or arguments")
   let mut acc : UInt64 := 187
   if usage == "fresh" then
     for i in [:count] do acc := fresh f n (187 + i.toUInt64) acc

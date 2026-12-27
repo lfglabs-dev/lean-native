@@ -1,4 +1,5 @@
 """Manual stock EmitC process screen; run pinned to one CPU with Optimize on LEAN_PATH."""
+import argparse
 import hashlib
 import json
 import os
@@ -23,9 +24,11 @@ def build(work, key):
     (directory / 'Main.lean').write_text(source)
     elaboration, log, _ = timed(['lean', '-c', 'main.c', 'Main.lean'], directory)
     text = (directory / 'main.c').read_text()
-    for name, rule in [('sumNext', 'map'), ('sparseHash', 'filter')]:
+    for name, rule in [('sumNext', 'map'), ('sparseHash', 'filter'), ('thresholdHash', 'filter')]:
         expected = f'trial {name} = {name}.trialFold; rules [[Array.foldl_{rule}]]; csimp {str(enabled).lower()}'
-        edges = [text.count(f'.m_fun = (void*)l_{name}{suffix}___boxed,') for suffix in ['', '_trialFold']]
+        pattern = ('lean_alloc_closure((void*)(l_{}___boxed), 3, 1)' if name == 'thresholdHash'
+                   else '.m_fun = (void*)l_{}___boxed,')
+        edges = [text.count(pattern.format(name + suffix)) for suffix in ['', '_trialFold']]
         if expected not in log.decode() or edges != ([0, 1] if enabled else [1, 0]):
             raise ValueError((expected, edges, log))
     link, _, _ = timed(['leanc', '-O3', '-flto=thin', 'main.c', '-o', 'bench'], directory)
@@ -34,14 +37,15 @@ def build(work, key):
             'sha256': hashlib.sha256(binary.read_bytes()).hexdigest()}
 
 
-def case(work, mode, usage, n, rounds, rng, driver):
+def case(work, mode, usage, n, rounds, limit, rng, driver):
+    extra = [] if limit is None else [str(limit)]
     blocks = []
     for size, count in [(0, 1), (1, 2), (257, 3)] + [(n, rounds)] * 12:
         keys = ['A', 'A2', 'B']
         rng.shuffle(keys)
         block = {}
         for key in keys:
-            t, out, err = timed([work / key / 'bench', mode, str(size), str(count), usage], work)
+            t, out, err = timed([work / key / 'bench', mode, str(size), str(count), usage, *extra], work)
             if err or not out.strip().isdigit():
                 raise ValueError((key, out, err))
             block[{'A': 'a', 'A2': 'aa', 'B': 'b'}[key]] = dict(
@@ -52,7 +56,7 @@ def case(work, mode, usage, n, rounds, rng, driver):
     blocks = blocks[-11:]
     result = screen(blocks, driver)
     ratios = [r['b']['ns'] / r['a']['ns'] for r in blocks]
-    return dict(mode=mode, usage=usage, n=n, rounds=rounds, blocks=blocks, gate=result,
+    return dict(mode=mode, usage=usage, n=n, rounds=rounds, limit=limit, blocks=blocks, gate=result,
                 wins=sum(r < 1 for r in ratios), pairedRatio=median(ratios),
                 controlRatio=median(r['aa']['ns'] / r['a']['ns'] for r in blocks))
 
@@ -60,6 +64,7 @@ def case(work, mode, usage, n, rounds, rng, driver):
 def check_outputs(cases):
     # Independent UInt64 reference, outside all measured blocks.
     for c in cases:
+        limit = c['limit'] if c['mode'] == 'threshold' else 1
         h = 187
         hits = 0
         for j in range(c['rounds']):
@@ -69,16 +74,16 @@ def check_outputs(cases):
                 x = seed >> 16
                 if c['mode'] == 'map':
                     h = (h + x + 1) % (2**64)
-                elif x & 255 == 0:
+                elif (x & 255) < limit:
                     h = (h * 33 + x) % (2**64)
                     hits += 1
         if not all(int(s['output']) == h for row in c['blocks'] for s in row.values()):
             raise ValueError('independent reference mismatch')
-        if c['mode'] == 'filter':
+        if c['mode'] != 'map':
             c['filterHits'] = hits
 
 
-def run(work):
+def run(work, selectivity, seed):
     os.environ['ELAN_TOOLCHAIN'] = Path('lean-toolchain').read_text().strip()
     driver = os.environ.get('LEAN_PATH')
     if not driver or len(os.sched_getaffinity(0)) != 1:
@@ -89,17 +94,25 @@ def run(work):
     builds = {k: build(work, k) for k in ['A', 'A2', 'B']}
     if builds['A']['sha256'] != builds['A2']['sha256']:
         raise ValueError('control binaries differ')
-    rng = random.Random(187)
-    cases = [(mode, usage, n, count) for mode in ('map', 'filter') for usage in ('fresh', 'shared')
-             for n, count in [(16, 50000), (65536, 16)]]
+    rng = random.Random(seed)
+    if selectivity:
+        cases = [('threshold', usage, 65536, 16, limit) for usage in ('fresh', 'shared')
+                 for limit in (0, 1, 4, 16, 64, 128, 256)]
+    else:
+        cases = [(mode, usage, n, count, None) for mode in ('map', 'filter') for usage in ('fresh', 'shared')
+                 for n, count in [(16, 50000), (65536, 16)]]
     rng.shuffle(cases)
     results = [case(work, *args, rng, driver) for args in cases]
     check_outputs(results)
     return dict(lean=subprocess.check_output(['lean', '--version'], text=True).strip(),
                 arch=platform.machine(), affinity=sorted(os.sched_getaffinity(0)), setupNs=setup,
-                builds=builds, cases=results)
+                builds=builds, shuffleSeed=seed, cases=results)
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--selectivity', action='store_true')
+    parser.add_argument('--shuffle-seed', type=int, default=187)
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        print(json.dumps(run(Path(work)), separators=(',', ':')))
+        print(json.dumps(run(Path(work), args.selectivity, args.shuffle_seed), separators=(',', ':')))

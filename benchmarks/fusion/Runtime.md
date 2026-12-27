@@ -78,6 +78,33 @@ cache behavior or seed changes. For each case the harness shuffles A/A2/B,
 checks three edge sizes, discards one warmup block, then measures eleven blocks.
 A gate pass for a single regime is not a model or installation permission.
 
+### Runtime selectivity sweep
+
+Add `--selectivity --shuffle-seed 187` to the `regimes.py` invocation and
+repeat with `--shuffle-seed 3391`. This runs one parameterized filter/hash
+reduction, not additional programs. The shuffle seed changes case and block
+order only. Each process receives a runtime limit from 0, 1, 4, 16, 64, 128,
+256. It keeps values whose low byte is strictly below that limit. The limit
+is captured once in the closure; check the partial application target in
+EmitC for each build. Inputs remain 65536 elements for 16 rounds, with the
+same seed sequence at every threshold within each usage. `filterHits` counts
+actual retained elements over all rounds in one process, recomputed by the
+independent reference. The gate checks size and rounds; the Python harness
+supplies the same mode, usage and limit to every build in the block.
+
+Changing selectivity changes branch behavior and how often the rolling hash
+runs, not just intermediate allocation. This parameterized predicate also
+has a different closure from the fixed sparse predicate. Compare A and B
+**within** each threshold, not absolute times against the earlier fixture.
+In the two #492 shuffles, at limits 0/1/4 the shared-input paired medians
+were 2.4–6.4% slower; fresh inputs showed no clear effect. Rejection by the
+gate alone does not establish a slowdown: the loss is visible in the shared
+raw ratios. At the sampled limits from 16 through 256 both usages passed the
+gate, with small gains at 16. The two shuffles test repeatability on one
+host, not generalization to other
+inputs, architectures or compiler versions. No observed boundary is a rule
+for the optimizer.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
