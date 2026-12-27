@@ -509,7 +509,7 @@ def buildsObjectAltList : List (LNIR0.Alt LNIR0.Code) → Bool
   | [] => false
   | a :: rest => buildsObjectAlt a || buildsObjectAltList rest
 
-/-- Whether the code itself makes an object: a constructor or a box. Calls do not count. -/
+/-- Whether the code contains a direct allocation, reuse or box. A function that it calls can still build an object. -/
 def buildsObject : LNIR0.Code → Bool
   | .alloc .. | .reuse .. | .letOp _ _ (.box _) _ _ => true
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => buildsObject k
@@ -530,8 +530,8 @@ def partsOfStockLoops (callees : List (Name × CalleeInfo)) (refused : Name → 
 /-- `ingestLocalImpureModule`, then `validateDecl` on every ingested declaration. A declaration that
     no local LCNF source validates leaves the module and becomes an `ingest_validate_rejected`
     fallback; so do the callers `inlineExternCallers` names, as `calls_inline_extern`, those `foreignPrimCallers`
-    names, as `uses_foreign_primitive`, and last those of `partsOfStockLoops` that build no object, so that native code saves
-    none, as `part_of_stock_loop`. `mutate` corrupts the ingest output before validation (negative tests only).
+    names, as `uses_foreign_primitive`, and last those of `partsOfStockLoops` that contain no direct allocation, reuse
+    or box, so that native code saves none, as `part_of_stock_loop`. `mutate` corrupts the ingest output before validation (negative tests only).
     Returns `(module, fallbacks, rejected symbols)`. -/
 def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx : String := "")
     (mutate : LNIR0.Module → LNIR0.Module := id) (refuseCollisions : Bool := true) :
