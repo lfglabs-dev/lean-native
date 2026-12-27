@@ -298,15 +298,13 @@ theorem callSiteExtAttrSafe_of_checkConeWide {raw : Module} {fb : List (String √
       simp [lowerModuleChecked, ha, verifyModuleRoundtrip_of_checkWellFormed hCone.1.2]
     have hConeEq := closeNativeCone_eq_fastCone .x86_64 opt.externSigs
       (opt.decls.length + 1) opt.decls fb (by rw [hConeChecked]; rfl)
-    have hSelDecls : (selected filePath raw fb .x86_64).decls = coneMod.decls := by
-      show (closeNativeCone .x86_64 opt.externSigs
-        (fun c => (lowerModuleChecked c .x86_64).isSome)
-        (opt.decls.length + 1) opt.decls fb).1 = kept
-      rw [hConeEq]
-    have hAssmSel : assembleModule (selected filePath raw fb .x86_64) .x86_64 = some ll := by
-      unfold assembleModule at ha ‚ä¢
-      rw [hSelDecls]
-      exact ha
+    have hSelDecls : (selected filePath raw fb .x86_64).decls = coneMod.decls :=
+      selected_decls_of_cone _ hConeEq
+    have hSelExts : (selected filePath raw fb .x86_64).externSigs = coneMod.externSigs := by
+      unfold selected
+      rfl
+    have hAssmSel : assembleModule (selected filePath raw fb .x86_64) .x86_64 = some ll :=
+      (assembleModule_congr .x86_64 hSelDecls hSelExts).trans ha
     simp only [lowerModuleChecked, hAssmSel, Option.bind,
       verifyModuleRoundtrip_of_checkWellFormed hCone.1.2, Option.some.injEq] at hlSel
     subst hlSel
