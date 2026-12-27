@@ -1,5 +1,6 @@
 import LeanNative.Tests.KernelRouteTests
 import LeanNative.Tests.StageFusion
+import LeanNative.Tests.OrderedOffers
 import LeanNative.Tests.Wave1BTests
 import LeanNative.Tests.WaveNext1LachesisSpecLock
 import LeanNative.Tests.Wave2BTests
