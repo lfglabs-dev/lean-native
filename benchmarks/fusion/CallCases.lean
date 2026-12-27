@@ -18,6 +18,30 @@ structure Item where
 
 @[noinline] def subtotal (xs : List Item) := (xs.map (·.cost)).foldl Nat.add 0
 
+structure Flagged where
+  cost : Nat
+  active : Bool
+
+@[noinline] def flaggedSum (xs : List Flagged) :=
+  (xs.map fun x => if x.active then x.cost else 0).foldl Nat.add 0
+
+structure Label where
+  text : String
+
+@[noinline] def labelSum (xs : List Label) := (xs.map (·.text.length)).foldl Nat.add 0
+
+-- Only the original body is compiled under this scoped override. The attribute
+-- has expired by discovery, so a source attribute check alone cannot see it.
+@[expose, noinline] def readCost (x : Item) := x.cost
+@[expose, noinline] def alternateCost (x : Item) := (x.cost + 7) - 7
+theorem readCost_eq_alt : readCost = alternateCost := by
+  funext x
+  exact (Nat.add_sub_cancel x.cost 7).symm
+section
+attribute [local csimp] readCost_eq_alt
+@[noinline] def changed (xs : List Item) := (xs.map readCost).foldl Nat.add 0
+end
+
 structure Nested where
   item : Item
 

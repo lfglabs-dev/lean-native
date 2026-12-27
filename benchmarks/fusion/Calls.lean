@@ -31,7 +31,8 @@ private def indirectSites (root : Name) : CoreM (Array Name) := do
 
 /-- Experimental fresh replay: add only flat monomorphic local records over Nat/Bool.
 Rebuild the inductive through addDecl, not by transplanting an environment extension.
-The ordinary production comparison remains separate. -/
+No structure or projection extension entries or auxiliary definitions such as
+casesOn are restored here. The ordinary production comparison remains separate. -/
 private def withRecords (user : Environment) (d : DefinitionVal) : CoreM Unit := do
   let (seen, missing) := closureUntil (fun n => !user.constants.map₂.contains n) user.find? d.name
   unless missing.isEmpty do throwError "incomplete dependencies"

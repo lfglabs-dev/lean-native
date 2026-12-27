@@ -34,13 +34,17 @@ def check(work):
     search = os.environ.get('LEAN_PATH', '')
     tools(work)
     os.environ['LEAN_PATH'] = search  # load the driver, not the trial-only oleans
-    cases = scan(Path('benchmarks/fusion/CallCases.lean').read_text(), work, ['plain', 'traced', 'callback', 'subtotal', 'nestedSum', 'prefixSum'])
+    cases = scan(Path('benchmarks/fusion/CallCases.lean').read_text(), work,
+                 ['plain', 'traced', 'callback', 'subtotal', 'nestedSum', 'prefixSum',
+                  'flaggedSum', 'labelSum', 'changed'])
+    if 'Nat.sub' not in cases['changed']['calls'] or 'Nat.sub' in cases['changed.trialFold']['calls']:
+        raise ValueError('revisit scoped csimp control')
     for name, row in cases.items():
-        if name.startswith(('subtotal', 'nestedSum', 'prefixSum')) and row['stockMatched']:
+        base = name.split('.')[0]
+        if row['stockMatched'] != (base in {'plain', 'traced', 'callback'}):
             raise ValueError(f'revisit stock comparison: {row}')
-        if name.startswith(('plain', 'traced', 'callback')) and not row['stockMatched']:
-            raise ValueError(f'unexpected stock miss: {row}')
-        if row['recordReplayMatched'] != (row['stockMatched'] or name.startswith('subtotal')):
+        added = base in {'subtotal', 'flaggedSum'} or name == 'changed.trialFold'
+        if row['recordReplayMatched'] != (row['stockMatched'] or added):
             raise ValueError(f'revisit record comparison: {row}')
         if ('dbgTrace' in row['outsideQuiet']) != name.startswith('traced'):
             raise ValueError(row)
