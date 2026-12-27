@@ -24,7 +24,7 @@ Pull requests as GitHub showed them; none of the open ones is part of the matrix
 | P2 (a), objects that only cross a join | open, under review | [#426](https://github.com/lfglabs-dev/lean-native/pull/426); related: [#410](https://github.com/lfglabs-dev/lean-native/pull/410) |
 | P2 (c), loop variables | open | [#420](https://github.com/lfglabs-dev/lean-native/pull/420) |
 | P9 decision records | open | [#429](https://github.com/lfglabs-dev/lean-native/pull/429) |
-| P11 ranges | in work on `feat/ranges`; that branch was not on the public repository | no link yet |
+| P11 ranges | open, under review | [#433](https://github.com/lfglabs-dev/lean-native/pull/433) |
 | P12 scalar fields after a release | open, for releases; after a call the fields are still forgotten | [#430](https://github.com/lfglabs-dev/lean-native/pull/430) |
 | P17 two clang runs at once | open | [#431](https://github.com/lfglabs-dev/lean-native/pull/431) |
 | P1, P2 (b), P3 to P8, P10, P13 to P16, P18 | no pull request known to me | |
