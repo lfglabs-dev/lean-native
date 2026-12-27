@@ -86,7 +86,7 @@ def program():
     return data
 
 
-TREE = '1cf45324eefbce5f52bd1c3398c5b91ba96a7ab2c64441c16a23e39f49910d4a'
+TREE = '1cd277d4c5144dc131612af5cd1d38044a4b907faebc8e73f342ef21c7a3c6f8'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -489,7 +489,7 @@ TRUST_RATCHET = {
 TRUSTED_LINES = {
     'runtime/lean_native_rt.c': 570,
     'LeanNative/IR/LCNFIngest.lean': 880,
-    'LeanNative/Driver/BuildExe.lean': 1257,
+    'LeanNative/Driver/BuildExe.lean': 1289,
     'LeanNative/Driver/ReplaceGate.lean': 1022,
     'LeanNative/Driver/KernelOffer.lean': 263,
     'LeanNative/Driver/KernelRoute.lean': 217,
