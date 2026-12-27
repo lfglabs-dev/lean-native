@@ -1,7 +1,7 @@
 import LeanNative.Driver.BuildExe
 import LeanNative.IR.LCNFIngest
 
-/- Manual regression on trusted fixtures. Inspect production ingestion, not final LLVM or linked code. -/
+/- Manual regression on trusted fixtures. Optional linked smoke test on x86-64 Linux. -/
 open Lean LeanNative.Driver.BuildExe LeanNative.IR.LCNFIngest
 open LeanNative.IR.LNIR0
 
@@ -13,7 +13,7 @@ private def checkCaller (m : LeanNative.IR.LNIR0.Module) (sym : String)
     throwError "unexpected caller: {repr d}"
   IO.println s!"checked {sym}: {repr d.body}"
 
-private def scan : CoreM Unit := do
+private def scan (output : Option String) : CoreM Unit := do
   let (m, failures) ← ingestLocalImpureModule
   unless failures.isEmpty && m.decls.length == 12 do
     throwError "unexpected ingestion: {m.decls.length} accepted, fallbacks {repr failures}"
@@ -38,4 +38,32 @@ private def scan : CoreM Unit := do
   for sym in ["l_squared", "l_viewList", "l_reserve"] do
     checkCaller m (sym ++ "___boxed") [false] <| .call 1 .obj sym [0] (.rcDec 0 1 (.ret 1))
 
-def main : IO Unit := withElaboratedFile "benchmarks/fusion/CallerCases.lean" `Main scan
+  if let some path := output then
+    let optimized := LeanNative.Transform.optimizeModuleCore m
+    let some text := LeanNative.Backend.LLVMLower.emitModuleLLVM? optimized .x86_64
+      | throwError "checked lowering refused caller module"
+    IO.FS.writeFile path text
+
+private def linked (dir : System.FilePath) : IO Unit := do
+  let sysroot ← resolveLeanSysroot
+  let clang ← resolveClangBin sysroot
+  let mut flags := #["-DNDEBUG", "-I", (sysroot / "include").toString]
+  let builtin := sysroot / "include" / "clang"
+  if clang == (sysroot / "bin" / "clang").toString && (← builtin.pathExists) then
+    flags := flags ++ #["-isystem", builtin.toString]
+  let ll := (dir / "caller.ll").toString
+  let obj := (dir / "caller.o").toString
+  let exe := (dir / "probe").toString
+  withElaboratedFile "benchmarks/fusion/CallerCases.lean" `Main (scan (some ll))
+  for (opt, lto) in [("-O0", #[]), ("-O3", #["-flto=thin"])] do
+    compileGenerated clang opt "runtime/lean_native_rt.c" lto flags #[] dir ll obj
+    discard <| runCheckedCmd (sysroot / "bin" / "leanc").toString <|
+      #[opt, "-Wall", "-Wextra"] ++ lto ++ #["benchmarks/fusion/LinkedCaller.c", obj, "-o", exe]
+    let out ← IO.Process.run { cmd := exe }
+    IO.println s!"{opt} {lto}: {out}"
+
+def main (args : List String) : IO Unit := do
+  match args with
+  | [] => withElaboratedFile "benchmarks/fusion/CallerCases.lean" `Main (scan none)
+  | ["--linked"] => IO.FS.withTempDir linked
+  | _ => throw (IO.userError "expected optional --linked")

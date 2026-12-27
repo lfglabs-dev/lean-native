@@ -78,6 +78,22 @@ The checks intentionally pin the toolchain's inferred borrowing and RC order.
 This is evidence about compiler output on small functions, not a check of the
 fold callers, later transformations, actual linked code, or shim behavior.
 
+## Linked caller smoke test
+
+On x86-64 Linux, `lean --run benchmarks/fusion/Caller.lean --linked` also
+runs `optimizeModuleCore`, emits the module through `LLVMLower.emitModuleLLVM?`
+(including the LLVM print/parse check), and uses `BuildExe.compileGenerated`
+to combine it with `runtime/lean_native_rt.c` as bitcode. `leanc` links that
+object with `LinkedCaller.c`, without any stock C version of the Lean fixtures.
+Both `-O0` and `-O3 -flto=thin` must execute successfully.
+
+The C harness exercises all twelve entry points, including a large natural
+multiplied by a small one, a square, a scalar array element and a retained
+heap element. It checks values, aliases, and selected exclusivity observations
+after dropping results. This is a manual standalone link, not the CLI build,
+its classification and fallback logic, an authenticated binary, a complete
+RC check, or evidence that the whole fold uses this route.
+
 ## Stock runtime smoke test
 
 From the repository root, with the pinned `leanc` on Linux:
