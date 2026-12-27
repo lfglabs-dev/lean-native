@@ -53,14 +53,15 @@ Every independent governance review must audit:
 
 ### Landing a reviewed chain
 
-PRs that build on each other may land one after the other without a new CI run between them. Each PR is merged with a merge
-commit, because a squash would put its successors in conflict with `main` in the generated files. All of these must hold:
+PRs that build on each other may land one after the other without waiting for the CI run of `main` between them. Each PR is merged
+with a merge commit, because a squash would put its successors in conflict with `main` in the generated files. Below, *the commit before*
+is `main` for the first PR, and the head of the PR before it for each later one. All of these must hold:
 
-1. **Each PR stays a PR of its own**, with its own text, its own approvals at its exact head and, where required, its own `### Spec Brief`. A change of the trust boundary is never folded into another PR.
-2. **Each head contains `main` and the head of the PR before it.** So the tree that lands is the tree of the head.
-3. **Each head has all required checks green**, run on that head. The last head is the exact combined tree.
+1. **Each PR stays a PR of its own with base `main`**, with its own text, its own approvals at its exact head and, where required, its own `### Spec Brief`. What is reviewed, and what decides its class in the table above, is the difference from the commit before to its head. A change of the trust boundary is never folded into another PR.
+2. **Before the first merge, every head contains the present `main` and the head of the PR before it**, as that head is approved and will land. So the merge adds nothing, and the tree that lands is the tree of the head.
+3. **Each head has all checks green that its class requires**, both for the difference from the commit before and for the difference from `main`. They ran on this exact head with base `main`, and the tree they tested is the tree of the head: for a PR, CI tests the merge of the head with `main`, and these two are equal when the head contains `main`. A run that skipped the build as "docs only" does not count when either difference touches other files. No required check is bypassed.
 4. The CI run of `main` for its present commit is green before the first merge.
-5. The PRs are merged in order with `gh pr merge --merge --match-head-commit <head>`. After each merge the tree of `main` is compared with the tree of the head. If they differ, or if `main` got another commit, the landing stops, and the rest is joined with `main`, tested and checked again.
+5. **Nothing else is merged during the landing**, and automatic merging is off for every other open PR. Before each merge, check that `main` is the expected commit and that the merge of the head with it has the tree of the head. Then merge with `gh pr merge --merge --match-head-commit <head>`, in order. After it, compare the tree of `main` with the tree of the head. If a check before a merge fails, stop: the rest is joined with `main`, tested and checked again. If the check after a merge fails, revert that merge first.
 6. Nothing else is merged until the CI run of `main` after the last PR is green. If it is red, the repair or the revert comes first.
 
-A head that only joins the PR before it still needs a short recheck: the reviewers compare its change with the one they approved.
+A head that only joins `main` or the PR before it still needs a short recheck: the reviewers check that the difference from the commit before is the change they approved, apart from generated files and pins.
