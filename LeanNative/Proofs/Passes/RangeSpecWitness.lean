@@ -7,6 +7,7 @@ import LeanNative.Analysis.RangePlan
 * `model` meets `RangeShimSpec`, so `runModule_passSound` is not vacuous, and `count_fires` runs the
   rewritten loop.
 * `unchecked_not_modRefines` refutes the pass without its range check: a product that wraps at `2^64`.
+* `Not an object` shows that a variable which does not hold an object is never tested.
 * `Rejected` lists certificates and loops that the checker must refuse, next to the closest accepted one.
 -/
 
@@ -15,27 +16,36 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
 open LeanNative.Analysis.RangeFacts LeanNative.Transform.RangeSpec
 open LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.RangeSpecRules
 open LeanNative.Proofs.Passes.NatCountdownSpecProofs (small)
+open LeanNative.Analysis.ObjTypes (typed outside)
+open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
+open LeanNative.Proofs.Ingest (isObjVal)
 
 def tag : Val → Nat
   | .imm n => n
   | _ => 0
 
-/-- The `Nat` made from a word. From `2^63` on, `unit` stands for the big number that the C code
-    allocates: the contract promises nothing about it. -/
-def fromWord (n : Nat) : Val := if n < 2 ^ 63 then .imm n else .unit
-theorem fromWord_small {n : Nat} (hn : n < 2 ^ 63) : fromWord n = .imm n := ite_eq_left hn
+/-- What the C code of `is_scalar` answers: the lowest bit. `unit` is `box(0)`. -/
+def lowBit : Val → Bool
+  | .word _ w => w.getLsbD 0
+  | .unit => true
+  | v => small v
 
-/-- Immediate `Nat`s of any size; the shims on them are exact. -/
+/-- The law `test` is true of the C code for objects, and was false for the word `3` and for `unit`. -/
+theorem lowBit_small : (∀ v, isObjVal v = true → lowBit v = small v) ∧
+    lowBit (.word .i64 3) ≠ small (.word .i64 3) ∧ lowBit .unit ≠ small .unit :=
+  ⟨fun v hv => by cases v with | word | unit => cases hv | _ => rfl, by decide, by decide⟩
+
+/-- Immediate `Nat`s of any size; the shims on them are exact, and `is_scalar` looks at the lowest bit. -/
 def model : ExtOracle := fun f args h q =>
   match args with
   | [v] =>
-    if f = "lean_native_rt_is_scalar" then q (.word .i8 (if small v then 1 else 0)) h
+    if f = "lean_native_rt_is_scalar" then q (.word .i8 (if lowBit v then 1 else 0)) h
     else if f = "lean_native_rt_unbox" then q (.word .i64 (BitVec.ofNat 64 (tag v))) h
     else match v with
       | .word s w =>
         if f = "lean_native_rt_box" then q (.imm w.toNat) h
         else if toNat.any (fun p => p.1 == f && p.2 == s) then
-          q (fromWord (s.clamp w).toNat) h
+          q (.imm (s.clamp w).toNat) h
         else False
       | .imm n => match ofNat.lookup f with
         | some s => q (.word s (s.clamp (BitVec.ofNat 64 n))) h
@@ -49,7 +59,8 @@ def model : ExtOracle := fun f args h q =>
   | _ => False
 
 theorem model_spec : RangeShimSpec model where
-  test _ _ _ hq := hq
+  test v hv _ _ hq := by
+    show _; rw [← lowBit_small.1 v hv] at hq; exact hq
   unbox v _ := ⟨_, fun _ hv _ => by rw [hv]; rfl, fun _ hq => hq⟩
   box n hn h Q hq := by
     show Q (.imm (BitVec.ofNat 64 n).toNat) h
@@ -63,11 +74,62 @@ theorem model_spec : RangeShimSpec model where
     simp only [toNat, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
     rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       cases v with
-      | word s w => cases s <;> first | exact False.elim hc | exact ⟨w, rfl, fun hw => fromWord_small hw ▸ hc⟩
+      | word s w => cases s <;> first | exact False.elim hc | exact ⟨w, rfl, fun _ => hc⟩
       | _ => exact False.elim hc
   size f hi hf v h Q hc := by
     simp only [sizes, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
     rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> cases v <;> exact False.elim hc
+
+/-- The model keeps to the C signatures. -/
+theorem model_objExt (sigs) : ObjExt sigs model := by
+  intro f s hs vs h Q hv hh he
+  clear hv
+  have word : ∀ {g t}, f = g → outside sigs g = some t → t.2 = false → s.2 = true → ∀ r, isObjVal r = true := by
+    rintro g t rfl h1 h2 h3
+    rw [hs, Option.some.injEq] at h1; rw [h1, h2] at h3; cases h3
+  unfold model at he ⊢
+  split at he
+  · rename_i v
+    dsimp only at he ⊢
+    by_cases h1 : f = "lean_native_rt_is_scalar"
+    · rw [ite_eq_left h1] at he ⊢; exact ⟨he, fun hb => word h1 rfl rfl hb _, hh⟩
+    rw [ite_eq_right h1] at he ⊢
+    by_cases h2 : f = "lean_native_rt_unbox"
+    · rw [ite_eq_left h2] at he ⊢; exact ⟨he, fun hb => word h2 rfl rfl hb _, hh⟩
+    rw [ite_eq_right h2] at he ⊢
+    cases v with
+    | word =>
+      dsimp only at he ⊢
+      split at he
+      · rename_i h3; rw [ite_eq_left h3]; exact ⟨he, fun _ => rfl, hh⟩
+      · rename_i h3; rw [ite_eq_right h3]
+        split at he
+        · rename_i h4; rw [ite_eq_left h4]; exact ⟨he, fun _ => rfl, hh⟩
+        · exact he.elim
+    | imm =>
+      dsimp only at he ⊢
+      cases hl : ofNat.lookup f with
+      | none => rw [hl] at he; exact he.elim
+      | some =>
+        rw [hl] at he
+        have : f ∈ ofNat.map (·.1) := by
+          obtain ⟨l, r, hr, -⟩ := List.lookup_eq_some_iff.mp hl
+          rw [hr]; simp
+        simp only [ofNat, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at this
+        refine ⟨he, fun hb => ?_, hh⟩
+        rcases this with hf | hf | hf | hf <;> exact word hf rfl rfl hb _
+    | ptr | unit => exact he.elim
+  · dsimp only at he ⊢
+    cases ha : arith? f with
+    | some => rw [ha] at he; exact ⟨he, fun _ => rfl, hh⟩
+    | none =>
+      cases hc : cmp? f with
+      | none => rw [ha, hc] at he; exact he.elim
+      | some op =>
+        rw [ha, hc] at he
+        have hf : cmpSym op = f := eq_of_beq (List.find?_some (p := (cmpSym · == f)) hc)
+        exact ⟨he, fun hb => by cases op <;> exact word hf.symm rfl rfl hb _, hh⟩
+  · exact he.elim
 
 abbrev obj : LNIRType := .obj
 def nat (d : VarId) (op : Arith) (a b : VarId) (k : Code) : Code := .call d obj op.sym [a, b] k
@@ -101,7 +163,7 @@ theorem count_fires : ((runModule (some <| keep below ·) (alone count)).decls.m
   decide +kernel
 
 theorem count_modRefines : ModRefines model entryAdm (alone count) (runModule (some <| keep below ·) (alone count)) :=
-  (runModule_passSound model_spec _ _ trivial).2
+  (runModule_passSound model_spec _ _ (model_objExt _)).2
 
 /-- The default planner finds a plan for this loop too. -/
 theorem count_planned :
@@ -145,10 +207,14 @@ theorem unchecked_not_modRefines : ¬ ModRefines model entryAdm (alone product) 
     refine .callExtern (Qmid := fun v _ => v = .imm (2 ^ 64)) rfl rfl ?_ ?_
     · show Val.imm (2 ^ 32 * 2 ^ 32) = _; rfl
     · rintro _ _ rfl; exact .ret rfl rfl rfl
-  have bad := hr [] _ {} _ (by
+  have bad := hr [] _ {} _ ⟨by
       intro x hx
       simp only [product, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hx
-      rcases hx with rfl | rfl <;> exact ⟨_, rfl⟩) (obsClosed_imm _) he
+      rcases hx with rfl | rfl <;> exact ⟨_, rfl⟩, by
+      intro x hx
+      change x ∈ [1, 0] at hx
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+      rcases hx with rfl | rfl <;> exact ⟨_, rfl, rfl⟩, fun _ hp => nomatch hp⟩ (obsClosed_imm _) he
   cases bad with
   | callInternal _ hf => cases hf
   | callExtern ha _ hx hk =>
@@ -166,6 +232,48 @@ theorem unchecked_not_modRefines : ¬ ModRefines model entryAdm (alone product) 
   cases ha
   cases hk _ _ hx with
   | ret hx _ hq => cases hx; cases hq
+
+/-! ## Not an object: not tested -/
+
+/-- `f x w` with body `c`; `x` is an object and `w` is a word. -/
+def pair (c : Code) : Decl :=
+  { name := "f", params := [{ id := 0, ty := .obj }, { id := 1, ty := i64 }], retTy := .obj, body := c }
+
+/-- Does the checker insert the test that a planner asks for on `x`? -/
+def tests (x : VarId) (c : Code) : Bool :=
+  let out (hints : List (VarId × Nat)) := (trDecl { cfg := { M := 20, hints }, tests := [] } (pair c)).toOption
+  (out [(x, 2 ^ 31)]).isSome && out [(x, 2 ^ 31)] != out []
+
+/-- A parameter of a join point, by its declared type. -/
+theorem join_param : tests 10 (.jp 1 [{ id := 10, ty := .obj }] (.ret 0) (.jmp 1 [0])) = true ∧
+    tests 10 (.jp 1 [{ id := 10, ty := i64 }] (.ret 0) (.jmp 1 [1])) = false ∧
+    tests 10 (.jp 1 [{ id := 10, ty := .unit }] (.ret 0) (.jmp 1 [1])) = false := by decide +kernel
+/-- The result of a call. -/
+theorem call_result : tests 3 (.call 3 obj "g" [0] (.ret 0)) = true ∧
+    tests 3 (.call 3 i64 "g" [0] (.ret 0)) = false ∧ tests 3 (.call 3 .unit "g" [0] (.ret 0)) = false := by decide +kernel
+/-- The result of an operation. The address of a function has the type `.obj`, and it is not an object. -/
+theorem op_result : tests 3 (.letOp 3 obj (.projObj 0) [0] (.ret 0)) = true ∧
+    tests 3 (.letOp 3 i64 (.copy) [1] (.ret 0)) = false ∧
+    tests 3 (.letOp 3 obj (.fnAddr "g") [] (.ret 0)) = false := by decide +kernel
+/-- The parameters of the function. -/
+theorem entry_param :
+    (trDecl { cfg := { M := 20 }, tests := [.small 0 (2 ^ 31)] } (pair (.ret 0))).toOption.isSome = true ∧
+    (trDecl { cfg := { M := 20 }, tests := [.small 1 (2 ^ 31)] } (pair (.ret 0))).toOption.isSome = false := by
+  decide +kernel
+
+/-- `count`, and a function that calls it. -/
+def called (c : Code) : Module := { moduleName := "test", decls := [count, { pair c with name := "g" }] }
+def rewrites (m : Module) : Bool :=
+  !((runModule (some <| keep below ·) m).decls.map (·.body) == m.decls.map (·.body))
+theorem untyped_same (plan : Decl → Option Plan) (m : Module) (h : typed m = false) : runModule plan m = m := by
+  simp [runModule, h]
+/-- One word, or the address of a function, passed for an object, or one callee without a signature, and the
+    module stays as it was. -/
+theorem untyped_module : rewrites (called (.call 3 obj "f" [0, 0, 0] (.ret 3))) = true ∧
+    typed (called (.call 3 obj "f" [0, 1, 0] (.ret 3))) = false ∧
+    typed (called (.letOp 4 obj .copy [1] (.call 3 obj "f" [0, 4, 0] (.ret 3)))) = false ∧
+    typed (called (.letOp 4 obj (.fnAddr "f") [] (.call 3 obj "f" [0, 4, 0] (.ret 3)))) = false ∧
+    typed (called (.call 3 obj "unknown" [0] (.ret 3))) = false := by decide +kernel
 
 /-! ## The limit `2^63`, exactly -/
 

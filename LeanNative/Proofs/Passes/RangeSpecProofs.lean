@@ -1,4 +1,5 @@
 import LeanNative.Proofs.Passes.RangeSpecJumps
+import LeanNative.Proofs.Passes.ObjTypesProofs
 
 /-!
 # `Transform.RangeSpec` refines every module (`LeanNative.Proofs.Passes.RangeSpecProofs`)
@@ -13,6 +14,9 @@ body of the same function, so the induction hypothesis for the call covers the j
 
 namespace LeanNative.Proofs.Passes.RangeSpecRules
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
+open LeanNative.Analysis.ObjTypes (typed isFnAddr objParams)
+open LeanNative.Proofs.Passes.ObjTypes (Rules Objs ObjExt objAdm typed_run)
+open LeanNative.Proofs.Ingest (isObjVal)
 open LeanNative.Analysis.RangeFacts LeanNative.Transform.RangeSpec
 open LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.RangeFactsProofs
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some i64_clamp)
@@ -48,7 +52,7 @@ theorem wanted_ok {cfg : Cfg} {split : Bool} {ds : List VarId} {ts : List Test} 
   · exact absurd h.symm hne
 
 theorem gate_ok (S : Shims t) {cfg : Cfg} {split : Bool} {ds : List VarId} {go : Bool → Facts → Out Code} {c : Code}
-    (hg : gate cfg split Γ ds go = .ok c) (i : Inv cfg.M Γ e o) (hv : ∀ x ∈ ds, ∃ v, e.lookup? x = some v)
+    (hg : gate cfg split Γ ds go = .ok c) (i : Inv cfg.M Γ e o) (hv : ∀ x ∈ ds, ∃ v, e.lookup? x = some v ∧ isObjVal v = true)
     (hgo : ∀ s Γ' c' o', go s Γ' = .ok c' → Inv cfg.M Γ' e o' → OmniEval t o' ks h c' Q) : OmniEval t o ks h c Q := by
   unfold gate at hg
   split at hg
@@ -75,7 +79,7 @@ def Entry (cfg : Cfg) (J : Code) : JPEntry → JPEntry → Header → Prop
   | .mk i ps ce cj body, k, H => ∃ co ck body' split Δc Γc,
       k = .mk i (ps ++ wordParams cfg.M H.cert) co ck body' ∧ H.id = i ∧ H.params = ps ∧
       certOk cfg.M ps H.cert = true ∧ loopIs cfg i = false ∧ Inv cfg.M Γc ce co ∧ Stack cfg J cj ck Δc ∧
-      gate cfg split (H.cert ++ (ps.map (·.id)).foldl kill Γc) (ps.map (·.id))
+      gate cfg split (H.cert ++ (ps.map (·.id)).foldl kill Γc) (objs ps)
         (fun s Γ => tr cfg s (pushHeader H Δc) Γ body) = .ok body'
 def Stack (cfg : Cfg) (J : Code) : List JPEntry → List JPEntry → List Header → Prop
   | [], ks, Δ => Δ = [] ∧ Base cfg J ks
@@ -314,7 +318,7 @@ theorem dec_imm {a n : Nat} {h h' : Heap} (hh : heapRcDec h (.imm a) n = some h'
 
 variable {ext : ExtOracle} {m : Module} {plan : Decl → Option Plan}
 
-theorem find_run (hc : clear m = true) (fn : String) : (runModule plan m).decls.find? (·.name == fn) =
+theorem find_run (hc : (clear m && typed m) = true) (fn : String) : (runModule plan m).decls.find? (·.name == fn) =
     (m.decls.find? (·.name == fn)).map (runDecl plan) := by
   have hn : ∀ d, (runDecl plan d).name = d.name := fun d => by
     unfold runDecl; split
@@ -419,7 +423,7 @@ theorem loopOf_ok {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
 
 /-- A rewritten declaration does what the original does, given the simulation for its body. -/
 theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.decls.find? (·.name == d.name) = some d)
-    (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v)
+    (hv : ∀ x ∈ d.params.map (·.id), ∃ v, e.lookup? x = some v) (ho : Objs (objParams d.params) e)
     (H : Sim ext m (runModule plan m) e [] h d.body Q) :
     OmniEval (progOf ext (runModule plan m)) e [] h (runDecl plan d).body Q := by
   obtain ⟨A, B⟩ := H
@@ -436,10 +440,10 @@ theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.
   split at hb <;> try contradiction
   rename_i hts
   simp only [Bool.not_eq_true, Bool.not_eq_false', Bool.and_eq_true, List.all_eq_true] at hts
-  have hvt : ∀ t ∈ p.tests, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v := fun t ht x hx => by
+  have hvt : ∀ t ∈ p.tests, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v ∧ isObjVal v = true := fun t ht x hx => by
     have := hts.2 t ht
     cases t <;> simp only [testVar, List.mem_singleton, List.not_mem_nil] at hx
-    subst hx; exact hv _ (by simpa using this)
+    subst hx; exact ho _ (by simpa using this)
   split at hb
   · rename_i hL
     have base : Stack p.cfg .unreachable [] [] [] := by unfold Stack Base; rw [hL]; exact ⟨rfl, rfl⟩
@@ -466,23 +470,26 @@ theorem enter_ok (S : Shims (progOf ext (runModule plan m))) {d : Decl} (hd : m.
       (fun o' i => loopOf_ok hd hv ⟨A, B⟩ hfn hps hC hf (by simpa using i))
       (fun o' i => loopOf_ok (L := { L with cert := [] }) hd hv ⟨A, B⟩ hfn hps (certOk_nil hC) hs i)
 
-theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = true) {js : JPEnv} {c : Code}
-    (H : OmniEval (progOf ext m) e js h c Q) : Sim ext m (runModule plan m) e js h c Q := by
-  induction H with
-  | ret hx hw hq =>
+theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : (clear m && typed m) = true) :
+    Rules (progOf ext m) (Sim ext m (runModule plan m)) := by
+  constructor
+  case ret =>
+    intros; rename_i hx hw hq
     refine ⟨.ret hx hw hq, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     cases ht
     exact .ret (i.look (by simpa using hb) hx) hw hq
-  | letLit _ ih =>
+  case letLit =>
+    intros; rename_i ih
     refine ⟨.letLit ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     obtain ⟨k', hk, ht⟩ := ok_bind ht
     cases ht
     exact litRule_ok i (by simpa using hb) fun o' j => ih.2 cfg J _ _ _ _ _ _ hL hk j hS
-  | @letOp e js h d ty op args vs v k Q ha hv _ ih =>
+  case letOp =>
+    intro e js h d ty op args vs v k Q ha hv ho ih
     refine ⟨.letOp ha hv ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
@@ -490,9 +497,13 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
     obtain ⟨k', hk, ht⟩ := ok_bind ht
     cases ht
     refine opRule_ok i (Prod.eta _).symm hb.1 hb.2 ha hv fun o' j => gate_ok S hk j ?_ ?_
-    · intro x hx; rw [List.mem_singleton.mp hx]; exact ⟨v, hit⟩
+    · intro x hx
+      split at hx
+      · rename_i hty; rw [List.mem_singleton.mp hx]; exact ⟨v, hit, ho hty⟩
+      · cases hx
     · exact fun s Γ' c' o' ht j => ih.2 cfg J _ _ _ _ _ _ hL ht j hS
-  | alloc ho hs hh _ ih =>
+  case alloc =>
+    intros; rename_i ho hs hh ih
     refine ⟨.alloc ho hs hh ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
@@ -501,7 +512,8 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
     cases ht
     refine .alloc (i.args hb.2.1 ho) (mapM_imp (fun x hx y => i.scalar ?_) hs) hh (ih.2 cfg J _ _ _ _ _ _ hL hk (i.both hb.1) hS)
     exact of_decide_eq_true (List.all_eq_true.mp hb.2.2 _ (List.mem_map_of_mem hx))
-  | reuse hr ho hs hh _ ih =>
+  case reuse =>
+    intros; rename_i hr ho hs hh ih
     refine ⟨.reuse hr ho hs hh ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
@@ -512,7 +524,8 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
     refine .reuse (i.look hb.2.1 hr) (i.args hb.2.2.1 ho) (mapM_imp (fun x hx y => i.scalar ?_) hs) hh
       (ih.2 cfg J _ _ _ _ _ _ hL hk (i.both hb.1) hS)
     exact of_decide_eq_true (List.all_eq_true.mp hb.2.2.2 _ (List.mem_map_of_mem hx))
-  | rcInc hx hh _ ih =>
+  case rcInc =>
+    intros; rename_i hx hh ih
     refine ⟨.rcInc hx hh ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
@@ -524,7 +537,8 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
       have hh := inc_imm hh; subst hh
       exact ih.2 cfg J _ _ _ _ _ _ hL hk i hS
     · exact .rcInc (i.look (by simpa using hb) hx) hh (ih.2 cfg J _ _ _ _ _ _ hL hk i hS)
-  | rcDec hx hh _ ih =>
+  case rcDec =>
+    intros; rename_i hx hh ih
     refine ⟨.rcDec hx hh ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
@@ -536,12 +550,13 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
       have hh := dec_imm hh; subst hh
       exact ih.2 cfg J _ _ _ _ _ _ hL hk i hS
     · exact .rcDec (i.look (by simpa using hb) hx) hh (ih.2 cfg J _ _ _ _ _ _ hL hk i hS)
-  | @callInternal e js h d ty fn args vs D ce k Q Qmid ha hf hp hbody hk ihb ihk =>
+  case callInternal =>
+    intro e js h d ty fn args vs D ce k Q Qmid ha hf hp hce ihb ho ihk
     have hname : (D.name == fn) = true := by have := List.find?_some hf; exact this
     have hf' : m.decls.find? (·.name == D.name) = some D := by rw [eq_of_beq hname]; exact hf
     have hfind := find_run (plan := plan) hc fn
     rw [show m.decls.find? (·.name == fn) = some D from hf, Option.map_some] at hfind
-    have hbody' := enter_ok S hf' (params_bound hp) ihb
+    have hbody' := enter_ok S hf' (params_bound hp) hce ihb
     have hp' : bindParamList (runDecl plan D).params vs [] = some ce := by rw [run_params]; exact hp
     refine ⟨.callInternal ha hfind hp' hbody' fun v h' hq => (ihk v h' hq).1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
@@ -555,13 +570,16 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
         rw [show (progOf ext (runModule plan m)).decls = (runModule plan m).decls from rfl, hfind] at this
         cases this
     simp only [hnone, Option.getD_none, List.nil_append] at ht
-    have plain : ∀ {k'}, gate cfg split (kill Γ d) [d] (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
+    have plain : ∀ {k'}, gate cfg split (kill Γ d) (if ty == .obj then [d] else []) (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
         OmniEval (progOf ext (runModule plan m)) o ks h (.call d ty fn args k') Q := by
       intro k' hg
       refine .callInternal (i.args hb.2 ha) hfind hp' hbody' fun v h' hq => gate_ok S hg (i.both hb.1) ?_ ?_
-      · intro x hx; rw [List.mem_singleton.mp hx]; exact ⟨v, hit⟩
+      · intro x hx
+        split at hx
+        · rename_i hty; rw [List.mem_singleton.mp hx]; exact ⟨v, hit, ho v h' hq hty⟩
+        · cases hx
       · exact fun s Γ' c' o' ht j => (ihk v h' hq).2 cfg J _ _ _ _ _ _ hL ht j hS
-    have plain' : ∀ {c'}, (do return (Code.call d ty fn args) (← gate cfg split (kill Γ d) [d] fun s Γ => tr cfg s Δ Γ k) : Out Code)
+    have plain' : ∀ {c'}, (do return (Code.call d ty fn args) (← gate cfg split (kill Γ d) (if ty == .obj then [d] else []) fun s Γ => tr cfg s Δ Γ k) : Out Code)
         = .ok c' → OmniEval (progOf ext (runModule plan m)) o ks h c' Q := by
       intro c' hg
       obtain ⟨k', hk', hg⟩ := ok_bind hg
@@ -583,7 +601,7 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
         ⟨(fun _ _ _ h => by cases h), all_nil⟩ hC (Option.some.inj hT) ha hp
       have hret : ∀ v h', Qmid v h' → Q v h' := by
         intro v h' hq
-        have := hk v h' hq
+        have := (ihk v h' hq).1
         have hr := hcond.2
         cases k <;> simp only [isRet, Bool.false_eq_true, beq_iff_eq] at hr
         cases this with
@@ -596,21 +614,25 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
       · cases ht
       · exact plain' ht
     · exact plain' ht
-  | @callExtern e js h d ty fn args vs k Q Qmid ha hf hx hk ihk =>
+  case callExtern =>
+    intro e js h d ty fn args vs k Q Qmid ha hf hx ho ihk
     have hfind := find_run (plan := plan) hc fn
     rw [show m.decls.find? (·.name == fn) = none from hf, Option.map_none] at hfind
     refine ⟨.callExtern ha hfind hx fun v h' hq => (ihk v h' hq).1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
     rw [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at hb
-    have go : ∀ {fs k'} v h', Qmid v h' → gate cfg split (fs ++ kill Γ d) [d] (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
+    have go : ∀ {fs k'} v h', Qmid v h' → gate cfg split (fs ++ kill Γ d) (if ty == .obj then [d] else []) (fun s Γ => tr cfg s Δ Γ k) = .ok k' →
         ∀ o', Inv cfg.M (fs ++ kill Γ d) (e.bind d v) o' → OmniEval (progOf ext (runModule plan m)) o' ks h' k' Q := by
       intro fs k' v h' hq hg o' j
       refine gate_ok S hg j ?_ ?_
-      · intro x hx; rw [List.mem_singleton.mp hx]; exact ⟨v, hit⟩
+      · intro x hx
+        split at hx
+        · rename_i hty; rw [List.mem_singleton.mp hx]; exact ⟨v, hit, ho v h' hq hty⟩
+        · cases hx
       · exact fun s Γ' c' o' ht j => (ihk v h' hq).2 cfg J _ _ _ _ _ _ hL ht j hS
     have plain : ∀ {c'}, (do
-          return ((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).1 (← gate cfg split (((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).2 ++ kill Γ d) [d]
+          return ((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).1 (← gate cfg split (((callRule cfg.M Γ d ty fn args).getD (.call d ty fn args, [])).2 ++ kill Γ d) (if ty == .obj then [d] else [])
             fun s Γ => tr cfg s Δ Γ k) : Out Code) = .ok c' → OmniEval (progOf ext (runModule plan m)) o ks h c' Q := by
       intro c' hg
       obtain ⟨k', hk', hg⟩ := ok_bind hg
@@ -638,7 +660,8 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
       · cases ht
       · exact plain ht
     · exact plain ht
-  | @cases e js h x v as df e' br Q hx hm _ ih =>
+  case cases =>
+    intro e js h x v as df e' br Q hx hm ih
     refine ⟨.cases hx hm ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
@@ -647,7 +670,8 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
     cases ht
     obtain ⟨o', Γ', br', h1, h2, h3⟩ := i.cases rfl hx hdf has hm
     exact .cases (i.look (by simpa using hb) hx) h1 (ih.2 cfg J _ _ _ _ _ _ hL h2 h3 hS)
-  | @jp e js h id ps body k Q _ ih =>
+  case jp =>
+    intro e js h id ps body k Q ih
     refine ⟨.jp ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     dsimp only at ht
@@ -662,7 +686,8 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
     refine ⟨_, _, _, _, rfl, rfl, ?_, hS.filter hcond.2⟩
     unfold Entry
     exact ⟨o, ks, body', split, Δ, Γ, rfl, rfl, rfl, hcond.1, hcond.2, i, hS, hbody⟩
-  | @jmp e js h id args vs ps ce cj body e' Q ha hf hp _ ih =>
+  case jmp =>
+    intro e js h id args vs ps ce cj body e' Q ha hf hp ho ih
     refine ⟨.jmp ha hf hp ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨K, H, hK, hH, hE⟩ := hS.find hf
@@ -672,10 +697,11 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
     unfold Entry at hE
     obtain ⟨co, ck, body', s, Δc, Γc, rfl, hid, rfl, hC, hloop, ic, hSc, hbody⟩ := hE
     obtain ⟨args', ws, o', rfl, h1, h2, j⟩ := jump_ok i ic hC ht ha hp
-    refine .jmp h1 hK h2 (gate_ok S hbody j (params_bound hp) fun s' Γ' c' o' ht j => ih.2 cfg J _ _ _ _ _ _ hL ht j ?_)
+    refine .jmp h1 hK h2 (gate_ok S hbody j (fun x hx => ho x (List.contains_iff_mem.mp (List.mem_filter.mp hx).2)) fun s' Γ' c' o' ht j => ih.2 cfg J _ _ _ _ _ _ hL ht j ?_)
     unfold Stack pushHeader
     exact ⟨_, _, _, _, rfl, rfl, hE', by rw [hid]; exact hSc.filter hloop⟩
-  | guardTrue hg _ ih =>
+  case guardTrue =>
+    intros; rename_i hg ih
     refine ⟨.guardTrue hg ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
@@ -683,7 +709,8 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
     obtain ⟨b', hb', ht⟩ := ok_bind ht
     cases ht
     exact .guardTrue (i.guard hb hg) (ih.2 cfg J _ _ _ _ _ _ hL ha i hS)
-  | guardFalse hg _ ih =>
+  case guardFalse =>
+    intros; rename_i hg ih
     refine ⟨.guardFalse hg ih.1, fun cfg J split Δ Γ c' o ks hL ht i hS => ?_⟩
     unfold tr at ht
     obtain ⟨hb, ht⟩ := bound_ok ht
@@ -692,25 +719,32 @@ theorem simulation (S : Shims (progOf ext (runModule plan m))) (hc : clear m = t
     cases ht
     exact .guardFalse (i.guard hb hg) (ih.2 cfg J _ _ _ _ _ _ hL hb' i hS)
 
-/-- Every parameter has a value on entry. -/
-def entryAdm : DeclAdmitted := fun _ ps _ e _ => ∀ x ∈ ps.map (·.id), ∃ v, e.lookup? x = some v
+/-- On entry every parameter has a value, and those declared `.obj`, and the object fields of the heap, hold objects. -/
+def entryAdm : DeclAdmitted := fun fn ps roots e h =>
+  (∀ x ∈ ps.map (·.id), ∃ v, e.lookup? x = some v) ∧ objAdm fn ps roots e h
 
-/-- **The pass is sound for every planner.** -/
+/-- The rewriting changes no signature. -/
+theorem runModule_externSigs (plan : Decl → Option Plan) (m : Module) : (runModule plan m).externSigs = m.externSigs := by
+  unfold runModule; split <;> rfl
+
+/-- **The pass is sound for every planner.** `ObjExt`: the functions outside the module keep to their signatures. -/
 theorem runModule_passSound (spec : RangeShimSpec ext) (plan : Decl → Option Plan) :
-    PassSound ext entryAdm (fun _ => True) (runModule plan) := by
-  refine fun m _ => ⟨trivial, ?_⟩
-  by_cases hc : clear m = true
-  · have S : Shims (progOf ext (runModule plan m)) := ⟨spec, fun f hf => by
+    PassSound ext entryAdm (fun m => ObjExt m.externSigs ext) (runModule plan) := by
+  refine fun m X => ⟨by show ObjExt (runModule plan m).externSigs ext; rw [runModule_externSigs]; exact X, ?_⟩
+  by_cases hc : (clear m && typed m) = true
+  · have hc' := Bool.and_eq_true _ _ ▸ hc
+    have S : Shims (progOf ext (runModule plan m)) := ⟨spec, fun f hf => by
       change (runModule plan m).decls.find? _ = none
       rw [find_run hc, Option.map_eq_none_iff, List.find?_eq_none]
       intro d hd hn
-      have := List.all_eq_true.mp hc d hd
+      have := List.all_eq_true.mp hc'.1 d hd
       rw [eq_of_beq hn] at this
       simp [hf] at this⟩
     intro fn d hd
     refine ⟨runDecl plan d, by rw [find_run hc, hd]; rfl, run_params d, fun roots e h Q hA _ H => ?_⟩
     have hname : (d.name == fn) = true := by have := List.find?_some hd; exact this
-    exact enter_ok S (by rw [eq_of_beq hname]; exact hd) hA (simulation S hc H)
+    exact (enter_ok S (by rw [eq_of_beq hname]; exact hd) hA.1 hA.2.1
+      (typed_run (simulation S hc) hc'.2 X (List.mem_of_find?_eq_some hd) hA.2 H)).mono fun _ _ hq => hq.1
   · have : runModule plan m = m := by unfold runModule; rw [ite_eq_right hc]
     rw [this]; exact ModRefines.refl _ _ _
 

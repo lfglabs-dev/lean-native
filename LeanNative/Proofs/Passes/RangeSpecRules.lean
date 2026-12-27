@@ -16,15 +16,19 @@ open LeanNative.Analysis.RangeFacts LeanNative.Transform.RangeSpec
 open LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.RangeFactsProofs
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some i64_clamp)
 open LeanNative.Proofs.Passes.NatCountdownSpecProofs (small)
+open LeanNative.Proofs.Ingest (isObjVal)
 
-/-- Contract on the shims, stated for immediate `Nat`s below `2^63`. `unbox` may return any word on
+/-- Contract on the shims, stated for immediate `Nat`s below `2^63`. `test` speaks only of objects: the C code
+    looks at the lowest bit of its argument, so `1` is the answer for the word `3` too. `ObjTypes.typed_run`
+    shows the premise at each test that the pass inserts. A pointer need not be live, as the C code does not
+    read through it. `unbox` may return any word on
     other values, and a word of `2^63` or more may become any object, as the C code then allocates a big
     number. It constrains an oracle; it does not prove the C shims. That they do this is an assumption
     about runtime code which `TRUSTED.md` already lists: the Lean runtime with `lean.h`, and that each
     `lean_native_rt_*` function of `runtime/lean_native_rt.c` forwards its `lean.h` primitive unchanged.
     `size` also assumes that no allocation is larger than `2^63 - 1` bytes. -/
 structure RangeShimSpec (ext : ExtOracle) : Prop where
-  test : ∀ v h Q, Q (.word .i8 (if small v then 1 else 0)) h → ext "lean_native_rt_is_scalar" [v] h Q
+  test : ∀ v, isObjVal v = true → ∀ h Q, Q (.word .i8 (if small v then 1 else 0)) h → ext "lean_native_rt_is_scalar" [v] h Q
   unbox : ∀ v h, ∃ w, (∀ n, v = .imm n → n < 2 ^ 63 → w = BitVec.ofNat 64 n) ∧
     ∀ Q, Q (.word .i64 w) h → ext "lean_native_rt_unbox" [v] h Q
   box : ∀ n, n < 2 ^ 63 → ∀ h Q, Q (.imm n) h → ext "lean_native_rt_box" [word64 n] h Q

@@ -1,3 +1,4 @@
+import LeanNative.Analysis.ObjTypes
 import LeanNative.Analysis.RangeFacts
 import LeanNative.Transform.Guarded
 
@@ -16,6 +17,7 @@ lives in `M + x`.
 -/
 
 namespace LeanNative.Transform.RangeSpec
+open LeanNative.Analysis.ObjTypes (typed isFnAddr objParams)
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Analysis.RangeFacts LeanNative.Transform.Guarded
 
 abbrev i64 : LNIRType := .scalar .i64
@@ -289,6 +291,10 @@ def tail? (cfg : Cfg) (Γ : Facts) (d : VarId) (f : String) (args : List VarId) 
   | some L => if f == L.fn && isRet d k then some (jump cfg.M Γ none L.id L.params L.cert args) else none
   | none => none
 
+/-- The parameters that hold objects, in order. Only a variable that holds an object is tested: the C code of
+    `is_scalar` looks at the lowest bit of whatever it gets. `ObjTypes.typed` makes the declared types true. -/
+def objs (ps : List Param) : List VarId := (ps.map (·.id)).filter (objParams ps).contains
+
 def loopIs (cfg : Cfg) (id : JoinPointId) : Bool :=
   match cfg.loop with
   | some L => L.id == id
@@ -318,7 +324,7 @@ def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out
     return e (← tr cfg split Δ (fs ++ kill Γ d) k)
   | .letOp d ty op args k => bound cfg.M (d :: args) do
     let (e, fs) := opRule cfg.M Γ d ty op args
-    return e (← gate cfg split (fs ++ kill Γ d) [d] fun s Γ => tr cfg s Δ Γ k)
+    return e (← gate cfg split (fs ++ kill Γ d) (if ty == .obj && !isFnAddr op then [d] else []) fun s Γ => tr cfg s Δ Γ k)
   | .alloc d t os ss k => bound cfg.M (d :: os ++ ss.map (·.1)) do
     return .alloc d t os ss (← tr cfg split Δ (kill Γ d) k)
   | .reuse d x t os ss k => bound cfg.M (d :: x :: os ++ ss.map (·.1)) do
@@ -332,7 +338,7 @@ def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out
   | .call d ty f args k => bound cfg.M (d :: args) <|
     let (e, fs) := (callRule cfg.M Γ d ty f args).getD (.call d ty f args, [])
     let plain : Out Code := do
-      return e (← gate cfg split (fs ++ kill Γ d) [d] fun s Γ => tr cfg s Δ Γ k)
+      return e (← gate cfg split (fs ++ kill Γ d) (if ty == .obj then [d] else []) fun s Γ => tr cfg s Δ Γ k)
     match tail? cfg Γ d f args k with
     | some (.ok c) => .ok c
     | some (.error e) => if cfg.strict && split then .error e else plain
@@ -343,7 +349,7 @@ def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out
     let C := certOf cfg split i
     if certOk cfg.M ps C && !loopIs cfg i then do
       let Δ' := pushHeader ⟨i, ps, C⟩ Δ
-      let body' ← gate cfg split (C ++ (ps.map (·.id)).foldl kill Γ) (ps.map (·.id)) fun s Γ => tr cfg s Δ' Γ body
+      let body' ← gate cfg split (C ++ (ps.map (·.id)).foldl kill Γ) (objs ps) fun s Γ => tr cfg s Δ' Γ body
       return .jp i (ps ++ wordParams cfg.M C) body' (← tr cfg split Δ' Γ k)
     else .error (some i, [])
   | .jmp i args =>
@@ -387,7 +393,7 @@ def loopOf (cfg : Cfg) (split : Bool) (L : Loop) (Γ : Facts) (d : Decl) : Out C
     the same loop with an empty one, which runs the original code and never tests again. -/
 def trDecl (p : Plan) (d : Decl) : Out Code :=
   let M := p.cfg.M
-  let own (x : VarId) := (d.params.map (·.id)).contains x
+  let own (x : VarId) := (objParams d.params).contains x
   if !(testsOk M [] p.tests [] && p.tests.all fun | .small x _ => own x | _ => true) then .error (none, []) else
   match p.cfg.loop with
   | none => do
@@ -409,8 +415,9 @@ def runDecl (plan : Decl → Option Plan) (d : Decl) : Decl :=
 
 def clear (m : Module) : Bool := m.decls.all fun d => !shims.contains d.name
 
-/-- The pass. `plan` is untrusted: `trDecl` checks all it uses. -/
+/-- The pass. `plan` is untrusted: `trDecl` checks all it uses. `typed` makes sure that a variable declared `.obj`,
+    which `trDecl` may test, holds an object. -/
 def runModule (plan : Decl → Option Plan) (m : Module) : Module :=
-  if clear m then { m with decls := m.decls.map (runDecl plan) } else m
+  if clear m && typed m then { m with decls := m.decls.map (runDecl plan) } else m
 
 end LeanNative.Transform.RangeSpec

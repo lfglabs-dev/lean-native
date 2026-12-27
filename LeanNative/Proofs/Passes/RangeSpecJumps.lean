@@ -10,6 +10,7 @@ environment of the join point.
 -/
 
 namespace LeanNative.Proofs.Passes.RangeSpecRules
+open LeanNative.Proofs.Ingest (isObjVal)
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
 open LeanNative.Analysis.RangeFacts LeanNative.Transform.RangeSpec
 open LeanNative.Proofs.Passes.RangeFactsProofs
@@ -55,7 +56,7 @@ def testVar : Test → List VarId
 theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o : VarEnv} {b : Bool} {seen : Facts},
     Inv M Γ e o → o.lookup? (2 * M) = some (bit .i8 b) → (∀ x, .nat x ∈ seen → Shadow M o x) →
     (b = true → ∀ x, .nat x ∈ seen → Holds M e o (.nat x)) → testsOk M Γ ts seen = true →
-    (∀ t ∈ ts, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v) →
+    (∀ t ∈ ts, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v ∧ isObjVal v = true) →
     (∀ o' c, o'.lookup? (2 * M) = some (bit .i8 c) → Inv M Γ e o' → (c = true → b = true ∧
       (∀ x, .nat x ∈ seen → o'.lookup? (M + x) = o.lookup? (M + x)) ∧ All M e o' (testFacts ts)) → T o') →
     Runs t h T (ts.flatMap (testSteps M)) o
@@ -93,11 +94,11 @@ theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o :
     | small x hi =>
       simp only [testsOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', isNat, decide_eq_false_iff_not] at hok
       obtain ⟨⟨⟨⟨hxM, hhi⟩, hxΓ⟩, hxs⟩, hok⟩ := hok
-      obtain ⟨u, hu⟩ := hv _ (List.mem_cons_self ..) x (List.mem_cons_self ..)
+      obtain ⟨u, hu, hob⟩ := hv _ (List.mem_cons_self ..) x (List.mem_cons_self ..)
       obtain ⟨w, hw1, hun⟩ := S.spec.unbox u h
       simp only [List.flatMap_cons, testSteps, List.cons_append, List.nil_append]
       have hsc : ∀ q : Val → Heap → Prop, q (bit .i8 (small u)) h → t.extCall "lean_native_rt_is_scalar" [u] h q :=
-        fun q hq => S.spec.test u h q (by cases hsm : small u <;> simpa [bit, hsm] using hq)
+        fun q hq => S.spec.test u hob h q (by cases hsm : small u <;> simpa [bit, hsm] using hq)
       have i1 : Inv M Γ e (o.bind (M + x) (.word .i64 w)) := i.high (Nat.le_add_right _ _) fun y hy eq => by
         have : x = y := by tmp
         exact hxΓ (this ▸ hy)
@@ -176,7 +177,7 @@ theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o :
 
 /-- An instance of `guarded_ok`: `fast` may use the tested facts and the words that the tests computed. -/
 theorem branch_ok (S : Shims t) {fast slow : Code} {ts : List Test} (i : Inv M Γ e o) (hok : testsOk M Γ ts [] = true)
-    (hv : ∀ t ∈ ts, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v)
+    (hv : ∀ t ∈ ts, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v ∧ isObjVal v = true)
     (hf : ∀ o', Inv M (testFacts ts ++ Γ) e o' → OmniEval t o' ks h fast Q)
     (hw : ∀ o', Inv M Γ e o' → OmniEval t o' ks h slow Q) : OmniEval t o ks h (branch M ts fast slow) Q :=
   guarded_ok (g := 2 * M) <| tests_ok S (b := true) (seen := []) (i.temp (Nat.le_refl _)) hit (by simp) (by simp) hok hv
