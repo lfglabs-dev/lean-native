@@ -659,7 +659,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     | succ n =>
     simp only [typedAux, Bool.and_eq_true, beq_iff_eq] at hT
     simp only [callsAux] at hC
-    simp only [simFrag] at hF
+    simp only [simFrag, Bool.and_eq_true, decide_eq_true_eq] at hF
     have hvo : isObjVal v = true := (isObj_iff _).2 (argVal_conf hE hv hT.1.2)
     have hH' := hH.objSet hvo hs
     obtain ⟨xId, xTy, yIds, ctx1, wrap, k', hlx, hr, hk, rfl⟩ := lower_oset_inv hl
@@ -675,11 +675,11 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
         obtain ⟨rfl, rfl, rfl⟩ := hr
         simp only [argVal] at hv
         refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ hext
-          (hShim.oset _ _ _ _ _ _ hs ⟨rfl, rfl⟩) ?_)
+          (hShim.oset _ _ _ _ _ _ hF.1 hvo hs ⟨rfl, rfl⟩) ?_)
         · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hAx hw (List.not_mem_nil) hy hlx,
             lookup_belowV hAx hw (List.not_mem_nil) hv hlf]
         · rintro w hm ⟨rfl, rfl⟩
-          exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF hE hH' hk (allocTemp_wf (allocTemp_wf hw))
+          exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF.2 hE hH' hk (allocTemp_wf (allocTemp_wf hw))
             (hn.of_vars rfl) (hTy.of_vars rfl) hcal (varAgreeEx_nil.1 (hAx.temp2V hw _ _)) (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
       · simp at hr
     | erased =>
@@ -691,7 +691,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
       have hA1 : VarAgreeEx ctx.allocTemp.2 [] ρ (env.bind ctx.nextVar (.imm 0)) :=
         VarAgreeEx.of_vars rfl (hAx.tempV hw (Nat.le_refl _) _)
       refine .letLit (.letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ hext
-        (hShim.oset _ _ _ _ _ _ hs ⟨rfl, rfl⟩) ?_))
+        (hShim.oset _ _ _ _ _ _ hF.1 hvo hs ⟨rfl, rfl⟩) ?_))
       · have e1 := lookup_belowV hA1 hw1 (List.not_mem_nil) hy hlx (evalLit (.word .i32 (BitVec.ofNat 64 i)))
         simp only [IngestCtx.allocTemp, evalLit] at e1
         have e2 : ((env.bind ctx.nextVar (.imm 0)).bind (ctx.nextVar + 1)
@@ -699,7 +699,7 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
           rw [venv_lookup_bind_ne _ _ (Nat.ne_of_lt (Nat.lt_succ_self _)), venv_lookup_bind_self]
         simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, e1, e2]
       · rintro w hm ⟨rfl, rfl⟩
-        exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF hE hH' hk (allocTemp_wf (allocTemp_wf hw1))
+        exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF.2 hE hH' hk (allocTemp_wf (allocTemp_wf hw1))
           (hn.of_vars rfl) (hTy.of_vars rfl) hcal (varAgreeEx_nil.1 (hA1.temp2V hw1 _ _)) (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
   | @uset ρ jps h h' y i z a o b j k Q hy hz ha hj hs _ ih =>
     intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hn hTy hcal hA hJ
@@ -717,15 +717,15 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     | succ n =>
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
-    simp only [simFrag] at hF
+    simp only [simFrag, Bool.and_eq_true, decide_eq_true_eq] at hF
     have hAx := varAgreeEx_nil.2 hA
     obtain ⟨xId, xTy, yId, yTy, k', hlx, hly, hk, rfl⟩ := lower_uset_inv hl
     refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ (hShim.ext _ (by simp))
-      (hShim.uset _ _ _ _ _ _ _ _ ha hj hs ⟨rfl, rfl⟩) ?_)
+      (hShim.uset _ _ _ _ _ _ _ _ hF.1 ha hj hs ⟨rfl, rfl⟩) ?_)
     · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hAx hw (List.not_mem_nil) hy hlx,
         lookup_belowV hAx hw (List.not_mem_nil) hz hly]
     · rintro w hm ⟨rfl, rfl⟩
-      exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF hE (hH.scalarSet hs) hk
+      exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF.2 hE (hH.scalarSet hs) hk
         (allocTemp_wf (allocTemp_wf hw)) (hn.of_vars rfl) (hTy.of_vars rfl) hcal
         (varAgreeEx_nil.1 (hAx.temp2V hw _ _)) (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
   | @sset ρ jps h h' y i off z ty s a o b k Q hst hy hz ha hs _ ih =>
@@ -744,16 +744,16 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     | succ n =>
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
-    simp only [simFrag] at hF
+    simp only [simFrag, ssetOK, hst, Option.all_some, Bool.and_eq_true, decide_eq_true_eq] at hF
     have hAx := varAgreeEx_nil.2 hA
     obtain ⟨xId, xTy, yId, yTy, shim, sw, k', hlx, hly, hsh, hk, rfl⟩ := lower_sset_inv hl
     refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_
       (hShim.ext _ (Or.inr (Or.inr (Or.inr ⟨ty, sw, hsh⟩))))
-      (hShim.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst ha hs ⟨rfl, rfl⟩) ?_)
+      (hShim.sset _ _ _ _ _ _ _ _ _ _ _ _ hsh hst hF.1.1 hF.1.2 ha hs ⟨rfl, rfl⟩) ?_)
     · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hAx hw (List.not_mem_nil) hy hlx,
         lookup_belowV hAx hw (List.not_mem_nil) hz hly]
     · rintro w hm ⟨rfl, rfl⟩
-      exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF hE (hH.writeLcnfScalar hs) hk
+      exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF.2 hE (hH.writeLcnfScalar hs) hk
         (allocTemp_wf (allocTemp_wf hw)) (hn.of_vars rfl) (hTy.of_vars rfl) hcal
         (varAgreeEx_nil.1 (hAx.temp2V hw _ _)) (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
   | @setTag ρ jps h h' y cidx a k Q hy ht _ ih =>
@@ -772,14 +772,14 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     | succ n =>
     simp only [typedAux, Bool.and_eq_true] at hT
     simp only [callsAux] at hC
-    simp only [simFrag] at hF
+    simp only [simFrag, Bool.and_eq_true, decide_eq_true_eq] at hF
     have hAx := varAgreeEx_nil.2 hA
     obtain ⟨xId, xTy, k', hlx, hk, rfl⟩ := lower_setTag_inv hl
     refine .letLit (.callExtern (Qmid := fun v h'' => v = .unit ∧ h'' = h') ?_ (hShim.ext _ (by simp))
-      (hShim.setTag _ _ _ _ _ ht ⟨rfl, rfl⟩) ?_)
+      (hShim.setTag _ _ _ _ _ hF.1 ht ⟨rfl, rfl⟩) ?_)
     · simp [IngestCtx.allocTemp, evalLit, venv_lookup_bind_self, lookup_belowV hAx hw (List.not_mem_nil) hy hlx]
     · rintro w hm ⟨rfl, rfl⟩
-      exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF hE (hH.tagSet ht) hk
+      exact ih Γ J r nT mC fS n _ k' ctx' _ jpsN kk hT.2 hC hF.2 hE (hH.tagSet ht) hk
         (allocTemp_wf (allocTemp_wf hw)) (hn.of_vars rfl) (hTy.of_vars rfl) hcal
         (varAgreeEx_nil.1 (hAx.temp2V hw _ _)) (JPT_ctx _ _ _ _ (c1 := ctx) rfl hJ)
   | @cases ρ jps h tn rt x alts v t body Q hx ht hsel _ ih =>

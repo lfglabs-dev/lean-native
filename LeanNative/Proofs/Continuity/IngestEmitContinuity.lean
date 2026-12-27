@@ -354,7 +354,7 @@ private theorem inc64_topoJ_le (k : Nat) (hk : 8193 ≤ k) :
     `lcnf_pipeline_emit_llvm_sim_fn`. The conclusion of `inc64_lcnf_emitted_end_to_end` does not
     mention `ext`, and `inc64Lp` makes no `extCall` step on the LCNF side (`extCall := False`);
     every `extCall`-side hypothesis of `lcnf_pipeline_emit_llvm_sim_fn` (`ShimAgree`,
-    `OracleAgree` (b)-(e), `ExtRenameOn`, `ExtNorm`, `ExtOwnSig`, `ExternDet`) is universal over
+    `ExtRenameOn`, `ExtNorm`, `ExtOwnSig`, `ExternDet`) is universal over
     `extCall` outcomes and therefore holds for the `True` oracle. -/
 private def inc64OpenExt : ExtOracle := fun _ _ _ _ => True
 
@@ -371,21 +371,16 @@ private theorem inc64_openExt_shim :
       | (simp only [List.find?_cons, List.find?_nil]; decide)
       | (rcases IngestSoundWitness.sset_sym hsw with rfl | rfl | rfl | rfl <;>
          (simp only [List.find?_cons, List.find?_nil]; decide))
-  oset := by intro h h' a i v Qm _ _; unfold progOf inc64OpenExt; trivial
+  oset := by intros; unfold progOf inc64OpenExt; trivial
   uset := by intros; unfold progOf inc64OpenExt; trivial
   sset := by intros; unfold progOf inc64OpenExt; trivial
-  setTag := by intro h h' a c Qm _ _; unfold progOf inc64OpenExt; trivial
+  setTag := by intros; unfold progOf inc64OpenExt; trivial
 
 private theorem inc64_openExt_oracleAgree :
     OracleAgree IngestSoundWitness.callees inc64Lp.extCall
       (progOf inc64OpenExt inc64Module).extCall := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · intro f info hf args h Q hE
-    exact hE.elim
-  · intro h a i y Q _; trivial
-  · intro h a i bv Q _; trivial
-  · intro h a off s bv hs4 Q _; trivial
-  · intro h a tag Q _; trivial
+  intro f info hf args h Q hE
+  exact hE.elim
 
 set_option maxHeartbeats 8000000 in
 theorem inc64_lcnf_emitted_end_to_end :
