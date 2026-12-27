@@ -22,63 +22,151 @@ open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 
 /-! ## Variables in use -/
 
-theorem dropPair_uses {x : VarId} : ∀ (c : Code) {c' : Code}, dropPair? x c = some c' →
-    c'.usesVar x = true ∧ ∀ y, c'.usesVar y = c.usesVar y
-  | .rcDec z n k, c', e => by
+theorem contains_of_take {x : VarId} {w : Nat} {l : List VarId} (h : (l.take w).contains x = true) :
+    l.contains x = true :=
+  List.contains_iff_mem.mpr (List.mem_of_mem_take (List.contains_iff_mem.mp h))
+
+theorem any_of_take {x : VarId} {w : Nat} {l : List (VarId × ScalarTy)}
+    (h : (l.take w).any (·.1 == x) = true) : l.any (·.1 == x) = true := by
+  obtain ⟨p, hp, e⟩ := List.any_eq_true.mp h
+  exact List.any_eq_true.mpr ⟨p, List.mem_of_mem_take hp, e⟩
+
+mutual
+/-- A use that the bounded search finds is a use. -/
+theorem seek_uses {x : VarId} : ∀ (c : Code) (w : Nat), (seek x w c).1 = true → c.usesVar x = true
+  | .letLit d _ _ k, w, h => by
+    have := @seek_uses x k (w - 1)
+    simp only [seek] at h; simp only [Code.usesVar]; grind
+  | .letOp d _ _ args k, w, h | .call d _ _ args k, w, h => by
+    have := @seek_uses x k (w - 1 - (args.take w).length)
+    have := @contains_of_take x w args
+    simp only [seek] at h; simp only [Code.usesVar]; grind
+  | .alloc d _ os ss k, w, h | .reuse d _ _ os ss k, w, h => by
+    have := @seek_uses x k (w - 1 - (os.take w).length - (ss.take w).length)
+    have := @contains_of_take x w os
+    have := @any_of_take x w ss
+    simp only [seek] at h; simp only [Code.usesVar]; grind
+  | .rcInc _ _ k, w, h | .rcDec _ _ k, w, h => by
+    have := @seek_uses x k (w - 1)
+    simp only [seek] at h; simp only [Code.usesVar]; grind
+  | .cases _ as df, w, h => by
+    have h1 := @seekAlts_uses x as (w - 1)
+    have h2 := @seekOpt_uses x df (seekAlts x (w - 1) as).2
+    simp only [seek] at h
+    cases df <;> simp only [Code.usesVar] at h2 ⊢ <;> grind
+  | .jp _ ps b k, w, h => by
+    have := @seek_uses x b (w - 1 - ps.length)
+    have := @seek_uses x k
+    simp only [seek] at h; simp only [Code.usesVar]; grind
+  | .jmp _ args, w, h => contains_of_take h
+  | .guard c f r, w, h => by
+    have := @seek_uses x f (w - 1 - c.readVars.length)
+    have := @seek_uses x r
+    simp only [seek] at h; simp only [Code.usesVar]; grind
+  | .ret _, w, h => by simp only [seek] at h; simp only [Code.usesVar]; grind
+  | .unreachable, _, h => by simp [seek] at h
+theorem seekAlts_uses {x : VarId} : ∀ (as : List (Alt Code)) (w : Nat), (seekAlts x w as).1 = true →
+    Code.usesVarAltList x as = true
+  | [], _, h => by simp [seekAlts] at h
+  | .litAlt _ b :: as, w, h => by
+    have := @seek_uses x b (w - 1)
+    have := @seekAlts_uses x as
+    simp only [seekAlts] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+  | .ctorAlt _ os ss b :: as, w, h => by
+    have := @seek_uses x b (w - 1 - os.length - ss.length)
+    have := @seekAlts_uses x as
+    simp only [seekAlts] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+theorem seekOpt_uses {x : VarId} : ∀ (df : Option Code) (w : Nat), (seekOpt x w df).1 = true →
+    (match df with | some d => d.usesVar x | none => false) = true
+  | none, _, h => by simp [seekOpt] at h
+  | some b, w, h => seek_uses b w h
+end
+
+/-- What `dropPair?` deletes. The proofs below use only this relation, never the bounds of the search. -/
+inductive Pair (x : VarId) : Code → Code → Prop
+  | here {k} : k.usesVar x = true → Pair x (.rcDec x 1 k) k
+  | letLit {d t l k k'} : d ≠ x → Pair x k k' → Pair x (.letLit d t l k) (.letLit d t l k')
+  | letOp {d t op args k k'} : d ≠ x → (op == .isShared) = false → Pair x k k' →
+      Pair x (.letOp d t op args k) (.letOp d t op args k')
+  | rcInc {y n k k'} : Pair x k k' → Pair x (.rcInc y n k) (.rcInc y n k')
+
+theorem dropPair_pair {x : VarId} : ∀ (c : Code) (w : Nat) {c' : Code}, (dropPair? x w c).1 = some c' → Pair x c c'
+  | .rcDec z n k, w+1, c', e => by
     simp only [dropPair?] at e
     split at e
     · rename_i h
       simp only [Bool.and_eq_true, beq_iff_eq] at h
-      cases e
-      refine ⟨h.2, fun y => ?_⟩
-      by_cases hy : z = y
-      · subst hy; simp [Code.usesVar, h.1.1, h.2]
-      · simp [Code.usesVar, hy]
+      obtain ⟨rfl, rfl⟩ := h
+      dsimp only at e
+      split at e
+      · rename_i u; cases e; exact .here (seek_uses _ _ u)
+      · cases e
     · cases e
-  | .letLit d _ _ k, c', e => by
+  | .letLit d _ _ k, w+1, c', e => by
     simp only [dropPair?] at e
     split at e
     · cases e
     · rename_i h
       obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
-      obtain ⟨h1, h2⟩ := dropPair_uses k hk
-      simp only [beq_iff_eq] at h
-      exact ⟨by simp [Code.usesVar, h, h1], fun y => by simp only [Code.usesVar, h2]⟩
-  | .letOp d _ _ _ k, c', e => by
+      exact .letLit (by simpa using h) (dropPair_pair k w hk)
+  | .letOp d _ _ _ k, w+1, c', e => by
     simp only [dropPair?] at e
     split at e
     · cases e
     · rename_i h
       obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
-      obtain ⟨h1, h2⟩ := dropPair_uses k hk
-      simp only [Bool.or_eq_true, beq_iff_eq, not_or] at h
-      exact ⟨by simp [Code.usesVar, h.1, h1], fun y => by simp only [Code.usesVar, h2]⟩
-  | .rcInc z n k, c', e => by
+      simp only [Bool.or_eq_true, beq_iff_eq, not_or, Bool.not_eq_true] at h
+      exact .letOp h.1 h.2 (dropPair_pair k w hk)
+  | .rcInc z n k, w+1, c', e => by
     simp only [dropPair?] at e
     obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
-    obtain ⟨h1, h2⟩ := dropPair_uses k hk
-    exact ⟨by simp [Code.usesVar, h1], fun y => by simp only [Code.usesVar, h2]⟩
-  | .ret _, _, e | .unreachable, _, e | .jmp _ _, _, e | .alloc .., _, e | .reuse .., _, e
-  | .call .., _, e | .cases .., _, e | .jp .., _, e | .guard .., _, e => by simp [dropPair?] at e
+    exact .rcInc (dropPair_pair k w hk)
+  | .rcDec .., 0, _, e | .letLit .., 0, _, e | .letOp .., 0, _, e | .rcInc .., 0, _, e
+  | .ret _, _, _, e | .unreachable, _, _, e | .jmp _ _, _, _, e | .alloc .., _, _, e | .reuse .., _, _, e
+  | .call .., _, _, e | .cases .., _, _, e | .jp .., _, _, e | .guard .., _, _, e => by simp [dropPair?] at e
+
+theorem Pair.uses {x : VarId} {c c' : Code} (p : Pair x c c') :
+    c'.usesVar x = true ∧ ∀ y, c'.usesVar y = (Code.rcInc x 1 c).usesVar y := by
+  have : c'.usesVar x = true ∧ ∀ y, c'.usesVar y = c.usesVar y := by
+    induction p with
+    | here h =>
+      refine ⟨h, fun y => ?_⟩
+      by_cases hy : x = y
+      · subst hy; simp [Code.usesVar, h]
+      · simp [Code.usesVar, hy]
+    | letLit h _ ih => exact ⟨by simp [Code.usesVar, h, ih.1], fun y => by simp only [Code.usesVar, ih.2]⟩
+    | letOp h _ _ ih => exact ⟨by simp [Code.usesVar, h, ih.1], fun y => by simp only [Code.usesVar, ih.2]⟩
+    | rcInc _ ih => exact ⟨by simp [Code.usesVar, ih.1], fun y => by simp only [Code.usesVar, ih.2]⟩
+  refine ⟨this.1, fun y => ?_⟩
+  by_cases hy : x = y
+  · subst hy; simp [Code.usesVar, this.1]
+  · simp [Code.usesVar, hy, this.2]
+
+theorem settle_uses : ∀ (w : Nat) (c : Code) (y : VarId), (settle w c).1.usesVar y = c.usesVar y
+  | w+1, .rcInc x n k, y => by
+    have inner : (Code.rcInc x n (settle w k).1).usesVar y = (Code.rcInc x n k).usesVar y := by
+      simp only [Code.usesVar, settle_uses w k]
+    simp only [settle]
+    split
+    · split
+      · rename_i k' e
+        rw [settle_uses w k', (dropPair_pair _ _ e).uses.2, ← inner]; simp only [Code.usesVar]
+      · exact inner
+    · exact inner
+  | 0, _, _ => by simp [settle]
+  | _+1, .ret _, _ | _+1, .unreachable, _ | _+1, .jmp _ _, _ | _+1, .alloc .., _ | _+1, .reuse .., _
+  | _+1, .rcDec .., _ | _+1, .letLit .., _ | _+1, .letOp .., _ | _+1, .call .., _ | _+1, .cases .., _
+  | _+1, .jp .., _ | _+1, .guard .., _ => by simp only [settle]
 
 theorem incStep_uses (x : VarId) (n : Nat) (k : Code) (y : VarId) :
-    (incStep x n k).usesVar y = (Code.rcInc x n k).usesVar y := by
-  unfold incStep
+    (incStep x n k).1.usesVar y = (Code.rcInc x n k).usesVar y := by
+  simp only [incStep]
   split
-  · cases e : dropPair? x k with
-    | none => rfl
-    | some k' =>
-      obtain ⟨h1, h2⟩ := dropPair_uses k e
-      by_cases hy : x = y
-      · subst hy; simp [Code.usesVar, h1]
-      · simp [Code.usesVar, h2, hy]
+  · split
+    · rename_i k' e
+      rw [settle_uses, (dropPair_pair _ _ e).uses.2]; simp only [Code.usesVar]
+    · rfl
   · rfl
-
-theorem settle_uses : ∀ (c : Code) (y : VarId), (settle c).usesVar y = c.usesVar y
-  | .rcInc x n k, y => by
-    simp only [settle, incStep_uses, Code.usesVar, settle_uses k]
-  | .ret _, _ | .unreachable, _ | .jmp _ _, _ | .alloc .., _ | .reuse .., _ | .rcDec .., _
-  | .letLit .., _ | .letOp .., _ | .call .., _ | .cases .., _ | .jp .., _ | .guard .., _ => rfl
 
 /-! ## The heap in which the count was never raised -/
 
@@ -221,59 +309,43 @@ theorem owed_dec {n₀ : Nat} {ρ : AMap} {v : Val} {h1 h2 h' : Heap} (O : Owed 
 
 /-! ## Soundness -/
 
-theorem drop_pair {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {N : Nat} {x : VarId} {v : Val} :
-    ∀ (c : Code) {c' : Code} {env : VarEnv} {js : JPEnv} {h1 h2 : Heap} {Q : Val → Heap → Prop}
-      {D : List VarId}, dropPair? x c = some c' → OmniEval prog env js h1 c Q →
+theorem drop_pair {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {N : Nat} {x : VarId} {v : Val}
+    {c c' : Code} (p : Pair x c c') : ∀ {env : VarEnv} {js : JPEnv} {h1 h2 : Heap}
+      {Q : Val → Heap → Prop} {D : List VarId}, OmniEval prog env js h1 c Q →
       env.lookup? x = some v → Owed v h1 h2 → HeapRel n₀ (idBelow N) h2 h2 →
       EnvRel (idBelow N) D env env → (∀ y ∈ D, c.usesVar y = false) → RJpsRel (idBelow N) js js →
-      OmniEval prog env js h2 c' (Lift n₀ (idBelow N) Q)
-  | .rcDec z n k, c', env, js, h1, h2, Q, D, e, hE, hx, O, H, hEnv, hU, hJ => by
-    simp only [dropPair?] at e
-    split at e
-    · rename_i h
-      simp only [Bool.and_eq_true, beq_iff_eq] at h
-      cases e
-      obtain ⟨⟨rfl, rfl⟩, -⟩ := h
-      cases hE with
-      | rcDec hl hd hk =>
-        rw [hx] at hl; cases hl
-        exact omniEval_rename hX hk (owed_dec O H hd) hEnv (fun y hy => by
-          have := hU y hy; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2) hJ
-    · cases e
-  | .letLit d _ l k, c', env, js, h1, h2, Q, D, e, hE, hx, O, H, hEnv, hU, hJ => by
-    simp only [dropPair?] at e
-    split at e
-    · cases e
-    · rename_i h
-      obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
-      simp only [beq_iff_eq] at h
-      cases hE with
-      | letLit hk2 =>
-        refine .letLit (drop_pair hX k hk hk2 (by rw [lookup_bind]; simp [Ne.symm h, hx]) O H
-          (envRel_bind d (valRel_refl_nonptr (evalLit_ne_ptr l)) hEnv) ?_ hJ)
-        exact dst_filter (pre := fun _ => false) (fun y hy => by
-          have := hU y hy; simp only [Code.usesVar] at this; simpa using this)
-  | .letOp d _ op args k, c', env, js, h1, h2, Q, D, e, hE, hx, O, H, hEnv, hU, hJ => by
-    simp only [dropPair?] at e
-    split at e
-    · cases e
-    · rename_i h
-      obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
-      simp only [Bool.or_eq_true, beq_iff_eq, not_or, Bool.not_eq_true] at h
-      cases hE with
-      | letOp hm he hk2 =>
-        have he2 := owed_op O h.2 he
-        obtain ⟨ws, hm', hvs⟩ := mapM_rel hEnv (notDead_of_args hU) hm
-        rw [valsRel_id_eq hvs] at hvs
-        obtain ⟨w, hw, hvw⟩ := evalPrimOp_rel H hvs he2
-        rw [he2] at hw; cases hw
-        refine .letOp hm he2 (drop_pair hX k hk hk2 (by rw [lookup_bind]; simp [Ne.symm h.1, hx]) O H
-          (envRel_bind d hvw hEnv) ?_ hJ)
-        exact dst_filter (pre := fun y => args.contains y) (fun y hy => by
-          have := hU y hy; simpa only [Code.usesVar] using this)
-  | .rcInc z n k, c', env, js, h1, h2, Q, D, e, hE, hx, O, H, hEnv, hU, hJ => by
-    simp only [dropPair?] at e
-    obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
+      OmniEval prog env js h2 c' (Lift n₀ (idBelow N) Q) := by
+  induction p with
+  | here _ =>
+    intro env js h1 h2 Q D hE hx O H hEnv hU hJ
+    cases hE with
+    | rcDec hl hd hk =>
+      rw [hx] at hl; cases hl
+      exact omniEval_rename hX hk (owed_dec O H hd) hEnv (fun y hy => by
+        have := hU y hy; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2) hJ
+  | @letLit d _ l _ _ h _ ih =>
+    intro env js h1 h2 Q D hE hx O H hEnv hU hJ
+    cases hE with
+    | letLit hk2 =>
+      refine .letLit (ih hk2 (by rw [lookup_bind]; simp [Ne.symm h, hx]) O H
+        (envRel_bind d (valRel_refl_nonptr (evalLit_ne_ptr l)) hEnv) ?_ hJ)
+      exact dst_filter (pre := fun _ => false) (fun y hy => by
+        have := hU y hy; simp only [Code.usesVar] at this; simpa using this)
+  | @letOp d _ op args _ _ h hs _ ih =>
+    intro env js h1 h2 Q D hE hx O H hEnv hU hJ
+    cases hE with
+    | letOp hm he hk2 =>
+      have he2 := owed_op O hs he
+      obtain ⟨ws, hm', hvs⟩ := mapM_rel hEnv (notDead_of_args hU) hm
+      rw [valsRel_id_eq hvs] at hvs
+      obtain ⟨w, hw, hvw⟩ := evalPrimOp_rel H hvs he2
+      rw [he2] at hw; cases hw
+      refine .letOp hm he2 (ih hk2 (by rw [lookup_bind]; simp [Ne.symm h, hx]) O H
+        (envRel_bind d hvw hEnv) ?_ hJ)
+      exact dst_filter (pre := fun y => args.contains y) (fun y hy => by
+        have := hU y hy; simpa only [Code.usesVar] using this)
+  | @rcInc z _ _ _ _ ih =>
+    intro env js h1 h2 Q D hE hx O H hEnv hU hJ
     cases hE with
     | rcInc hl hi hk2 =>
       obtain ⟨h2', hi2, O'⟩ := owed_inc O hi
@@ -282,60 +354,80 @@ theorem drop_pair {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {N : 
       rw [valRel_id_eq hvw] at hvw
       obtain ⟨h2'', hi3, H'⟩ := heapRcInc_rel H hvw hi2
       rw [hi2] at hi3; cases hi3
-      exact .rcInc hl hi2 (drop_pair hX k hk hk2 hx O' H' hEnv (fun y hy => by
+      exact .rcInc hl hi2 (ih hk2 hx O' H' hEnv (fun y hy => by
         have := hU y hy; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2) hJ)
-  | .ret _, _, _, _, _, _, _, _, e, _, _, _, _, _, _, _ | .unreachable, _, _, _, _, _, _, _, e, _, _, _, _, _, _, _
-  | .jmp _ _, _, _, _, _, _, _, _, e, _, _, _, _, _, _, _ | .alloc .., _, _, _, _, _, _, _, e, _, _, _, _, _, _, _
-  | .reuse .., _, _, _, _, _, _, _, e, _, _, _, _, _, _, _ | .call .., _, _, _, _, _, _, _, e, _, _, _, _, _, _, _
-  | .cases .., _, _, _, _, _, _, _, e, _, _, _, _, _, _, _ | .jp .., _, _, _, _, _, _, _, e, _, _, _, _, _, _, _
-  | .guard .., _, _, _, _, _, _, _, e, _, _, _, _, _, _, _ => by simp [dropPair?] at e
 
-theorem incStep_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {N : Nat} {x : VarId}
-    {n : Nat} {k : Code} {env : VarEnv} {js : JPEnv} {h : Heap} {Q : Val → Heap → Prop} {D : List VarId}
-    (hE : OmniEval prog env js h (.rcInc x n k) Q) (H : HeapRel n₀ (idBelow N) h h)
-    (hEnv : EnvRel (idBelow N) D env env) (hU : ∀ y ∈ D, (Code.rcInc x n k).usesVar y = false)
-    (hJ : RJpsRel (idBelow N) js js) : OmniEval prog env js h (incStep x n k) (Lift n₀ (idBelow N) Q) := by
-  unfold incStep
-  split
-  · rename_i hn
-    simp only [beq_iff_eq] at hn
-    subst hn
-    cases e : dropPair? x k with
-    | none => exact omniEval_rename hX hE H hEnv hU hJ
-    | some k' =>
-      cases hE with
-      | rcInc hl hi hk =>
-        exact drop_pair hX k e hk hl (owed_of_inc H.posR H.nodupR hi) H hEnv (fun y hy => by
-          have := hU y hy; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2) hJ
-  · exact omniEval_rename hX hE H hEnv hU hJ
+/-- An increment and the code behind it, against that code without the balancing drop. -/
+theorem inc_pair {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {N : Nat} {x : VarId}
+    {k k' : Code} (p : Pair x k k') {env : VarEnv} {js : JPEnv} {h : Heap} {Q : Val → Heap → Prop}
+    {D : List VarId} (hE : OmniEval prog env js h (.rcInc x 1 k) Q) (H : HeapRel n₀ (idBelow N) h h)
+    (hEnv : EnvRel (idBelow N) D env env) (hU : ∀ y ∈ D, (Code.rcInc x 1 k).usesVar y = false)
+    (hJ : RJpsRel (idBelow N) js js) : OmniEval prog env js h k' (Lift n₀ (idBelow N) Q) := by
+  cases hE with
+  | rcInc hl hi hk =>
+    exact drop_pair hX p hk hl (owed_of_inc H.posR H.nodupR hi) H hEnv (fun y hy => by
+      have := hU y hy; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2) hJ
 
 theorem idBelow_idem {N : Nat} : ∀ a b, idBelow N a = some b → idBelow N b = some b := fun a b h => by
   obtain ⟨rfl, h2⟩ := idBelow_some h; exact idBelow_of_lt h2
 
 theorem settle_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {N : Nat} :
-    ∀ (c : Code) {env : VarEnv} {js : JPEnv} {h : Heap} {Q : Val → Heap → Prop} {D : List VarId},
+    ∀ (w : Nat) (c : Code) {env : VarEnv} {js : JPEnv} {h : Heap} {Q : Val → Heap → Prop} {D : List VarId},
       OmniEval prog env js h c Q → HeapRel n₀ (idBelow N) h h → EnvRel (idBelow N) D env env →
       (∀ y ∈ D, c.usesVar y = false) → RJpsRel (idBelow N) js js →
-      OmniEval prog env js h (settle c) (Lift n₀ (idBelow N) Q)
-  | .rcInc x n k, env, js, h, Q, D, hE, H, hEnv, hU, hJ => by
+      OmniEval prog env js h (settle w c).1 (Lift n₀ (idBelow N) Q)
+  | w+1, .rcInc x n k, env, js, h, Q, D, hE, H, hEnv, hU, hJ => by
     cases hE with
     | rcInc hl hi hk =>
       have hx : x ∉ D := fun hD => by have := hU x hD; simp [Code.usesVar] at this
-      obtain ⟨w, hlw, hvw⟩ := envRel_lookup hEnv hx hl
-      rw [valRel_id_eq hvw] at hvw
-      obtain ⟨h', hi', H'⟩ := heapRcInc_rel H hvw hi
+      obtain ⟨u, hlu, hvu⟩ := envRel_lookup hEnv hx hl
+      rw [valRel_id_eq hvu] at hvu
+      obtain ⟨h', hi', H'⟩ := heapRcInc_rel H hvu hi
       rw [hi] at hi'; cases hi'
-      have hk' := settle_sound hX k hk H' hEnv (fun y hy => by
-        have := hU y hy; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2) hJ
-      exact OmniEval.mono (incStep_sound hX (.rcInc hl hi hk') H hEnv (fun y hy => by
-        have := hU y hy; simpa only [Code.usesVar, settle_uses] using this) hJ)
-        (fun _ _ hq => lift_comp idBelow_idem hq)
-  | .ret _, _, _, _, _, _, hE, H, hEnv, hU, hJ | .unreachable, _, _, _, _, _, hE, H, hEnv, hU, hJ
-  | .jmp _ _, _, _, _, _, _, hE, H, hEnv, hU, hJ | .alloc .., _, _, _, _, _, hE, H, hEnv, hU, hJ
-  | .reuse .., _, _, _, _, _, hE, H, hEnv, hU, hJ | .call .., _, _, _, _, _, hE, H, hEnv, hU, hJ
-  | .cases .., _, _, _, _, _, hE, H, hEnv, hU, hJ | .jp .., _, _, _, _, _, hE, H, hEnv, hU, hJ
-  | .guard .., _, _, _, _, _, hE, H, hEnv, hU, hJ | .rcDec .., _, _, _, _, _, hE, H, hEnv, hU, hJ
-  | .letLit .., _, _, _, _, _, hE, H, hEnv, hU, hJ | .letOp .., _, _, _, _, _, hE, H, hEnv, hU, hJ =>
-    omniEval_rename hX hE H hEnv hU hJ
+      have inner := OmniEval.rcInc hl hi (settle_sound hX w k hk H' hEnv (fun y hy => by
+        have := hU y hy; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2) hJ)
+      have hU' : ∀ y ∈ D, (Code.rcInc x n (settle w k).1).usesVar y = false := fun y hy => by
+        have := hU y hy; simpa only [Code.usesVar, settle_uses] using this
+      simp only [settle]
+      split
+      · rename_i one
+        simp only [beq_iff_eq] at one
+        subst one
+        split
+        · rename_i k' e
+          have p := dropPair_pair _ _ e
+          exact OmniEval.mono (settle_sound hX w k' (inc_pair hX p inner H hEnv hU' hJ) H hEnv
+            (fun y hy => (p.uses.2 y).trans (hU' y hy)) hJ)
+            (fun _ _ hq => lift_comp idBelow_idem (lift_comp idBelow_idem hq))
+        · exact inner
+      · exact inner
+  | 0, c, _, _, _, _, _, hE, H, hEnv, hU, hJ => by
+    simp only [settle]; exact omniEval_rename hX hE H hEnv hU hJ
+  | _+1, .ret _, _, _, _, _, _, hE, H, hEnv, hU, hJ | _+1, .unreachable, _, _, _, _, _, hE, H, hEnv, hU, hJ
+  | _+1, .jmp _ _, _, _, _, _, _, hE, H, hEnv, hU, hJ | _+1, .alloc .., _, _, _, _, _, hE, H, hEnv, hU, hJ
+  | _+1, .reuse .., _, _, _, _, _, hE, H, hEnv, hU, hJ | _+1, .call .., _, _, _, _, _, hE, H, hEnv, hU, hJ
+  | _+1, .cases .., _, _, _, _, _, hE, H, hEnv, hU, hJ | _+1, .jp .., _, _, _, _, _, hE, H, hEnv, hU, hJ
+  | _+1, .guard .., _, _, _, _, _, hE, H, hEnv, hU, hJ | _+1, .rcDec .., _, _, _, _, _, hE, H, hEnv, hU, hJ
+  | _+1, .letLit .., _, _, _, _, _, hE, H, hEnv, hU, hJ | _+1, .letOp .., _, _, _, _, _, hE, H, hEnv, hU, hJ => by
+    simp only [settle]; exact omniEval_rename hX hE H hEnv hU hJ
+
+theorem incStep_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {N : Nat} {x : VarId}
+    {n : Nat} {k : Code} {env : VarEnv} {js : JPEnv} {h : Heap} {Q : Val → Heap → Prop} {D : List VarId}
+    (hE : OmniEval prog env js h (.rcInc x n k) Q) (H : HeapRel n₀ (idBelow N) h h)
+    (hEnv : EnvRel (idBelow N) D env env) (hU : ∀ y ∈ D, (Code.rcInc x n k).usesVar y = false)
+    (hJ : RJpsRel (idBelow N) js js) :
+    OmniEval prog env js h (incStep x n k).1 (Lift n₀ (idBelow N) Q) := by
+  simp only [incStep]
+  split
+  · rename_i one
+    simp only [beq_iff_eq] at one
+    subst one
+    split
+    · rename_i k' e
+      have p := dropPair_pair _ _ e
+      exact OmniEval.mono (settle_sound hX _ k' (inc_pair hX p hE H hEnv hU hJ) H hEnv
+        (fun y hy => (p.uses.2 y).trans (hU y hy)) hJ) (fun _ _ hq => lift_comp idBelow_idem hq)
+    · exact omniEval_rename hX hE H hEnv hU hJ
+  · exact omniEval_rename hX hE H hEnv hU hJ
 
 end LeanNative.Proofs.Passes.UnboxSim

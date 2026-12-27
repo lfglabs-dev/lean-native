@@ -39,9 +39,19 @@ def UnboxEnv.erase (u : UnboxEnv) (x : VarId) : UnboxEnv :=
 /-- Forget every tuple: a call or a reuse may write to its cell. -/
 def UnboxEnv.clearTuples (u : UnboxEnv) : UnboxEnv := { boxedScalars := u.boxedScalars }
 
-/-- A drop may free cells, and it never changes the fields of a cell that stays alive. -/
+/-- How many steps, tuples or fields one scan looks at. A fixed number keeps the pass linear in
+    the size of the code; what lies further away is only a missed gain. -/
+def reach : Nat := 32
+
+/-- `l` has at most `n` elements. Looks at `n` of them. -/
+def atMost {α : Type} (n : Nat) (l : List α) : Bool := (l.drop n).isEmpty
+
+/-- A drop may free cells, and it never changes the fields of a cell that stays alive.
+    Only the newest few tuples are kept, because every later binding looks at them. -/
 def UnboxEnv.drop (u : UnboxEnv) : UnboxEnv :=
-  { boxedScalars := u.boxedScalars, heldTuples := u.localTuples ++ u.heldTuples }
+  { boxedScalars := u.boxedScalars
+    heldTuples := ((u.localTuples ++ u.heldTuples).take reach).filter
+      (fun (_, _, objs, scs) => atMost reach objs && atMost reach scs) }
 
 def UnboxEnv.bindBox (u : UnboxEnv) (dst : VarId) (s : ScalarTy) (src : VarId) : UnboxEnv :=
   let u1 := u.erase dst
@@ -76,19 +86,19 @@ def UnboxEnv.lookupScalarField? (u : UnboxEnv) (t : VarId) (byteOff : Nat) (s : 
   if byteOff < objBytes then none
   else lookupScalarVarAtByte? (byteOff - objBytes) s scs
 
-/-- The next steps of `k` need `x` alive, so `x` is alive before `k`. -/
-def witnessed (x : VarId) : Code → Bool
-  | .rcInc y _ k | .rcDec y _ k => y == x || witnessed x k
-  | .letLit dst _ _ k | .letOp dst _ _ _ k => dst != x && witnessed x k
-  | .alloc _ _ objs _ _ => objs.contains x
-  | .ret y => y == x
-  | _ => false
+/-- One of the next `w` steps of `k` needs `x` alive, so `x` is alive before `k`. -/
+def witnessed (x : VarId) : Nat → Code → Bool
+  | w+1, .rcInc y _ k | w+1, .rcDec y _ k => y == x || witnessed x w k
+  | w+1, .letLit dst _ _ k | w+1, .letOp dst _ _ _ k => dst != x && witnessed x w k
+  | _, .alloc _ _ objs _ _ => (objs.take reach).contains x
+  | _, .ret y => y == x
+  | _, _ => false
 
 /-- The variable that holds object field `idx` of `t`; `dst` is its new name in `k`. -/
 def UnboxEnv.objField? (u : UnboxEnv) (t : VarId) (idx : Nat) (dst : VarId) (k : Code) : Option VarId :=
   match u.lookupObjField? t idx with
   | some x => some x
-  | none => if witnessed dst k then { u with localTuples := u.heldTuples }.lookupObjField? t idx else none
+  | none => if witnessed dst reach k then { u with localTuples := u.heldTuples }.lookupObjField? t idx else none
 
 /-- The variable that holds the scalar of type `s` at `byteOff` of `t`. -/
 def UnboxEnv.scalarField? (u : UnboxEnv) (t : VarId) (byteOff : Nat) (s : ScalarTy) : Option VarId :=
@@ -116,24 +126,108 @@ def eliminateDeadTupleDrop? (t : VarId) (objs : List VarId) : Code → Option Co
     if src == t then none else (eliminateDeadTupleDrop? t objs k).map (.rcInc src n)
   | _ => none
 
-/-- Delete the drop that balances an increment of `x`. Only pure steps and other increments
-    may stand between them, and `x` must stay in use, so its owner still holds it. -/
-def dropPair? (x : VarId) : Code → Option Code
-  | .rcDec y n k => if y == x && n == 1 && k.usesVar x then some k else none
-  | .letLit dst ty lit k => if dst == x then none else (dropPair? x k).map (.letLit dst ty lit)
-  | .letOp dst ty op args k =>
-    if dst == x || op == .isShared then none else (dropPair? x k).map (.letOp dst ty op args)
-  | .rcInc y n k => (dropPair? x k).map (.rcInc y n)
-  | _ => none
+mutual
 
-/-- An increment, unless a later drop balances it. -/
-def incStep (x : VarId) (n : Nat) (k : Code) : Code :=
-  if n == 1 then (dropPair? x k).getD (.rcInc x n k) else .rcInc x n k
+/-- Look for a use of `x` in the next `w` steps of all branches together, with the steps that
+    are left. `true` implies `Code.usesVar`; `false` only means that none was found. -/
+def seek (x : VarId) (w : Nat) : Code → Bool × Nat
+  | .letLit dst _ _ k => if w == 0 || dst == x then (false, w - 1) else seek x (w - 1) k
+  | .letOp dst _ _ args k | .call dst _ _ args k =>
+    if (args.take w).contains x then (true, w)
+    else if w == 0 || dst == x then (false, w - 1) else seek x (w - 1 - (args.take w).length) k
+  | .alloc dst _ objs scalars k =>
+    if (objs.take w).contains x || (scalars.take w).any (·.1 == x) then (true, w)
+    else if w == 0 || dst == x then (false, w - 1)
+    else seek x (w - 1 - (objs.take w).length - (scalars.take w).length) k
+  | .reuse dst slot _ objs scalars k =>
+    if w == 0 then (false, 0)
+    else if slot == x || (objs.take w).contains x || (scalars.take w).any (·.1 == x) then (true, w)
+    else if dst == x then (false, w - 1)
+    else seek x (w - 1 - (objs.take w).length - (scalars.take w).length) k
+  | .rcInc y _ k | .rcDec y _ k =>
+    if w == 0 then (false, 0) else if y == x then (true, w) else seek x (w - 1) k
+  | .cases scrut alts default? =>
+    if w == 0 then (false, 0) else if scrut == x then (true, w)
+    else
+      let r := seekAlts x (w - 1) alts
+      if r.1 then r else seekOpt x r.2 default?
+  | .jp _ params body k =>
+    if w == 0 || !atMost w params then (false, 0)
+    else
+      let w' := w - 1 - params.length
+      let r := if params.any (·.id == x) then (false, w') else seek x w' body
+      if r.1 then r else seek x r.2 k
+  | .jmp _ args => ((args.take w).contains x, w - 1 - (args.take w).length)
+  | .guard cond fast ref =>
+    if w == 0 || !atMost w cond.readVars then (false, 0)
+    else if cond.readVars.contains x then (true, w)
+    else
+      let r := seek x (w - 1 - cond.readVars.length) fast
+      if r.1 then r else seek x r.2 ref
+  | .ret src => (w != 0 && src == x, w - 1)
+  | .unreachable => (false, w - 1)
 
-/-- The deleted drop may have hidden the drop of a later increment: try those again. -/
-def settle : Code → Code
-  | .rcInc x n k => incStep x n (settle k)
-  | k => k
+def seekAlts (x : VarId) (w : Nat) : List (Alt Code) → Bool × Nat
+  | [] => (false, w)
+  | .litAlt _ body :: rest =>
+    if w == 0 then (false, 0)
+    else
+      let r := seek x (w - 1) body
+      if r.1 then r else seekAlts x r.2 rest
+  | .ctorAlt _ ob sb body :: rest =>
+    if w == 0 || !atMost w ob || !atMost w sb then (false, 0)
+    else
+      let w' := w - 1 - ob.length - sb.length
+      let r := if ob.contains x || sb.any (·.1 == x) then (false, w') else seek x w' body
+      if r.1 then r else seekAlts x r.2 rest
+
+def seekOpt (x : VarId) (w : Nat) : Option Code → Bool × Nat
+  | none => (false, w)
+  | some d => seek x w d
+
+end
+
+/-- Delete the drop that balances an increment of `x`, if it is one of the next `w` steps. Only
+    pure steps and other increments may stand between them, and `x` must stay in use, so its
+    owner still holds it. The second result counts the steps looked at. -/
+def dropPair? (x : VarId) : Nat → Code → Option Code × Nat
+  | _+1, .rcDec y n k =>
+    if y == x && n == 1 then
+      let r := seek x reach k
+      (if r.1 then some k else none, 1 + (reach - r.2))
+    else (none, 1)
+  | w+1, .letLit dst ty lit k =>
+    if dst == x then (none, 1)
+    else let r := dropPair? x w k; (r.1.map (.letLit dst ty lit), r.2 + 1)
+  | w+1, .letOp dst ty op args k =>
+    if dst == x || op == .isShared then (none, 1)
+    else let r := dropPair? x w k; (r.1.map (.letOp dst ty op args), r.2 + 1)
+  | w+1, .rcInc y n k => let r := dropPair? x w k; (r.1.map (.rcInc y n), r.2 + 1)
+  | _, _ => (none, 1)
+
+/-- A deleted drop may have hidden the drop of a later increment: try the next `w` increments
+    again, the last one first. Only a deletion causes another try, and each deletion removes an
+    increment, so the steps of all calls together stay linear in the size of the code. -/
+def settle : Nat → Code → Code × Nat
+  | w+1, .rcInc x n k =>
+    let a := settle w k
+    if n == 1 then
+      let r := dropPair? x reach a.1
+      match r.1 with
+      | some k' => let b := settle w k'; (b.1, a.2 + r.2 + b.2)
+      | none => (.rcInc x n a.1, a.2 + r.2)
+    else (.rcInc x n a.1, a.2 + 1)
+  | _, k => (k, 1)
+
+/-- An increment in front of settled code, unless a later drop balances it. When nothing is
+    deleted, `k` stays as it is and is not looked at again. -/
+def incStep (x : VarId) (n : Nat) (k : Code) : Code × Nat :=
+  if n == 1 then
+    let r := dropPair? x reach k
+    match r.1 with
+    | some k' => let b := settle reach k'; (b.1, r.2 + b.2)
+    | none => (.rcInc x n k, r.2)
+  else (.rcInc x n k, 1)
 
 mutual
 
@@ -198,7 +292,7 @@ def unboxCode (u : UnboxEnv) : Code → Code
     let uCleared := (u.erase slot).clearTuples
     .reuse dst slot tag objs scalars (unboxCode (uCleared.bindTuple dst tag objs scalars) k)
   | .rcInc src n k =>
-    settle (incStep src n (unboxCode u k))
+    (incStep src n (unboxCode u k)).1
   | .rcDec src n k =>
     if n == 0 then unboxCode u k
     else .rcDec src n (unboxCode u.drop k)

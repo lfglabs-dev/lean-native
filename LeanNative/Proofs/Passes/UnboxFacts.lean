@@ -249,7 +249,7 @@ theorem ufacts_clear {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env
 theorem ufacts_drop {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFacts u env h)
     (hlive : ∀ a, h.isLive a = true → a < h.nextAddr) (hk : Older h h') : UFacts u.drop env h' := by
   refine ⟨hF.1, fun _ hf => by simp [UnboxEnv.drop] at hf, fun f hf => heldFact_heap hk ?_⟩
-  rcases List.mem_append.mp hf with hf | hf
+  rcases List.mem_append.mp (List.mem_of_mem_take (List.mem_filter.mp hf).1) with hf | hf
   · exact heldFact_of_tuple hlive (hF.2.1 f hf)
   · exact hF.2.2 f hf
 

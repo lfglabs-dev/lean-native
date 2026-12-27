@@ -1492,6 +1492,8 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.UnboxSim.witnessed_alive
   , ``LeanNative.Proofs.Passes.UnboxSim.heldObjField_fact
   , ``LeanNative.Proofs.Passes.UnboxSim.heldScalarField_fact
+  , ``LeanNative.Proofs.Passes.UnboxSim.seek_uses
+  , ``LeanNative.Proofs.Passes.UnboxSim.dropPair_pair
   , ``LeanNative.Proofs.Passes.UnboxSim.settle_uses
   , ``LeanNative.Proofs.Passes.UnboxSim.drop_pair
   , ``LeanNative.Proofs.Passes.UnboxSim.incStep_sound
