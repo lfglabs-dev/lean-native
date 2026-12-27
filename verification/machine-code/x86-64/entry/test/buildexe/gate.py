@@ -5,6 +5,7 @@ import hashlib, json, os, shutil, subprocess, sys, tempfile
 
 F = 'def f (xs : Array UInt32) : Array UInt32 := xs.filter '
 PLAIN = F + '(fun x => x % 3 == 0)'
+MKF = 'def mkF (n : UInt32) : Array UInt32 → Array UInt32 := fun xs => xs.filter (fun x => x % n == 0)\ndef f := mkF 3'
 IMAGE = 'image'
 SKIP = ('open Lean Elab Tactic\nset_option debug.skipKernelTC true in\ntheorem %s := by\n'
         '  run_tac do (← getMainGoal).assign (mkConst ``True.intro)\n')
@@ -37,6 +38,16 @@ PROGRAMS = {
     'spec_name': ('def Entry.multiplesOf3 (xs : Array UInt32) : Array UInt32 := xs\ndef f := Entry.multiplesOf3',
                   'import Entry.Spec failed, environment already contains \'Entry.multiplesOf3\' from Main'),
     'opaque': ('opaque f : Array UInt32 → Array UInt32', 'f is not a definition'),
+    'helper': ('def test (x : UInt32) : Bool := x % 3 == 0\n' + F + 'test', IMAGE),
+    'inline_helper': ('@[inline] def test (x : UInt32) : Bool := x % 3 == 0\n' + F + 'test', IMAGE),
+    # what the definition does not say and the compiled code does
+    'trace': (F + '(fun x => dbgTrace "t" fun _ => x % 3 == 0)', 'code: reaches dbgTrace'),
+    'closure': (MKF, 'code: f is not written with one parameter'),
+    'constant': ('def f : Array UInt32 := #[3, 6]', 'not a function from one array of words to another'),
+    'two_arrays': ('def f (xs ys : Array UInt32) : Array UInt32 := (xs ++ ys).filter (fun x => x % 3 == 0)',
+                   'not a function from one array of words to another'),
+    'no_array': ('def f (x : UInt32) : Array UInt32 := #[x].filter (fun x => x % 3 == 0)',
+                 'not a function from one array of words to another'),
     'other_type': ('def f (xs : Array UInt64) : Array UInt64 := xs.filter (fun x => x % 3 == 0)', None),
     'absent': ('def g := 0', 'f is not in the program'),
     'import_lean': ('import Lean\n' + PLAIN, 'gate: '),
@@ -46,6 +57,21 @@ MOD5 = F + '(fun x => x % 5 == 0)'
 # name: (program, proof module after its imports, start of the reason); the statement of `EntryProof.equation` is false for MOD5
 PROOFS = {
     'good': (PLAIN, E + 'rfl', IMAGE),
+    # true equations; `accept` alone has to see the effects and the closure
+    'trace': (F + '(fun x => dbgTrace "t" fun _ => x % 3 == 0)', E + 'rfl', 'code: reaches dbgTrace'),
+    'panic': ('def test (x : UInt32) : Bool := if x % 3 == 0 then true else panic! "no"\n' + F + 'test',
+              'theorem t (x : UInt32) : test x = (x % 3 == 0) := by\n  show (if x % 3 == 0 then true else false) = _\n  cases x % 3 == 0 <;> rfl\n' +
+              E + 'funext fun xs => congrArg (fun p => xs.filter p) (funext t)', 'code: reaches '),
+    'capacity': (F + '(fun x => (Array.mkEmpty (2 ^ 70) : Array UInt32).size == 0 && x % 3 == 0)', E + 'rfl', 'code: reaches Array.mkEmpty'),
+    'csimp': ('def loud (α) (p : α → Bool) (xs : Array α) (i : Nat) (j : Nat) : Array α := dbgTrace "t" fun _ => xs.filter p i j\n'
+              '@[csimp] theorem same : @Array.filter = loud := rfl\n' + PLAIN, E + 'rfl', 'gate: ATTR'),
+    'implemented_by': ('def loud (x : UInt32) : Bool := dbgTrace "t" fun _ => x % 3 == 0\n@[implemented_by loud] def test (x : UInt32) : Bool := '
+                       'x % 3 == 0\n' + F + 'test', E + 'rfl', 'gate: ATTR'),
+    # the attribute changes the code of `f`, and the toolchain alone does not know it
+    'other_code': ('@[specialize] def keep (p : UInt32 → Bool) (xs : Array UInt32) : Array UInt32 := xs.filter p\n'
+                   'def f (xs : Array UInt32) : Array UInt32 := keep (fun x => x % 3 == 0) xs', E + 'rfl', 'code: not what the toolchain makes'),
+    'extern': ('@[extern "puts"] def test (x : UInt32) : Bool := x % 3 == 0\n' + F + 'test', E + 'rfl', 'gate: ATTR'),
+    'closure': (MKF, E + 'rfl', 'code: f is not written with one parameter'),
     'sorry': (MOD5, E + 'sorry', 'gate: '),
     'axiom': (MOD5, 'axiom a : f = Entry.PlanName.denote .filterMod3\n' + E + 'a', 'gate: '),
     'native': (PLAIN, 'theorem t : (3 : Nat) = 3 := by native_decide\n' + E + 'have := t; rfl', 'gate: '),

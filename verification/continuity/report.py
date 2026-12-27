@@ -490,13 +490,14 @@ TRUSTED_LINES = {
     'runtime/lean_native_rt.c': 570,
     'LeanNative/IR/LCNFIngest.lean': 880,
     'LeanNative/Driver/BuildExe.lean': 1289,
-    'LeanNative/Driver/ReplaceGate.lean': 1022,
+    'LeanNative/Driver/ReplaceGate.lean': 1023,
     'LeanNative/Driver/KernelOffer.lean': 263,
     'LeanNative/Driver/KernelRoute.lean': 217,
     'LeanNative/Driver/ImageRoute.lean': 273,
     'verification/machine-code/x86-64/entry/Main.lean': 99,
-    'verification/machine-code/x86-64/entry/Entry/Gate.lean': 147,
-    'verification/machine-code/x86-64/entry/Entry/Accept.lean': 65,
+    'verification/machine-code/x86-64/entry/Entry/Gate.lean': 149,
+    'verification/machine-code/x86-64/entry/Entry/Accept.lean': 71,
+    'verification/machine-code/x86-64/entry/Entry/Code.lean': 124,
     'verification/machine-code/x86-64/entry/Entry/Files.lean': 62,
     'verification/machine-code/x86-64/manifest.json': 883,
     'verification/machine-code/x86-64/entry/Entry/Feature.lean': 84,
@@ -515,7 +516,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = 'cd7355df737469bbd113e32e17f0cf78e12bec3a261a0c2c6a1ebc3661197c16'
+TRUSTED_TEXT = 'd81f7d337ce0cf351c30de6c109432e2730e5e3f1f9d49c9f602a75a1ba603bd'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.

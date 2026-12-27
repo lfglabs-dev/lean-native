@@ -22,8 +22,10 @@ def arrayCell (rc : Nat) (xs : Array UInt32) : HeapObj :=
 
 abbrev sizeWord (n : Nat) : Val := .word .usize (BitVec.ofNat 64 n)
 
-/-- The array fits in the address space. -/
-def ArrayFits (xs : Array UInt32) : Prop := 8 * xs.size + 24 < 2 ^ 64
+/-- An array object with `n` elements has 24 + 8n bytes. No object of 2^63 bytes or more exists: the allocator refuses it. -/
+def SizeFits (n : Nat) : Prop := 24 + 8 * n < 2 ^ 63
+
+def ArrayFits (xs : Array UInt32) : Prop := SizeFits xs.size
 
 /-- The argument after the call: a function that owns it gives up one reference. -/
 def left (owned : Bool) (rc : Nat) (xs : Array UInt32) : Option HeapObj :=
@@ -42,15 +44,20 @@ def Computes (P : ProgEnv) (fn : String) (owned : Bool) (f : Array UInt32 → Ar
     OmniEval P env jps h (.call dst .obj fn [x] rest) Q
 
 /-- What the wrapper needs from the code that it calls. `Room b n`: the array object at `b` has room for `n` elements; `Cpu z`: the
-bits of the word `z` are true of the CPU. The proof uses nothing else about these two. -/
+bits of the word `z` are true of the CPU. The proof uses nothing else about these two.
+
+`P.extCall fn args h Q` is read as: every result of the call satisfies `Q`. A call that runs out of memory has no result: the runtime
+ends the program with a message. So `empty`, and with it the theorem, says nothing about such a run. The laws hold for the sizes that
+they name and no others: `lean_mk_empty_array_with_capacity` ends the program for a capacity that is no small `Nat` and when
+24 + 8n overflows, and `lean_usize_to_nat` gives an object from 2^63 on. -/
 structure Contracts (P : ProgEnv) (w : ArrayWrapper) (f : Array UInt32 → Array UInt32) (Room : Addr → Nat → Prop)
     (Cpu : BitVec 64 → Prop) : Prop where
   outside : ∀ n ∈ [rtSize, rtToNat, rtEmpty, w.cpuWord, w.entry], P.decls.find? (·.name == n) = none
-  size : ∀ h a rc xs Q, h.lookup? a = some (arrayCell rc xs) → Q (sizeWord xs.size) h → P.extCall rtSize [.ptr a] h Q
+  size : ∀ h a rc xs Q, h.lookup? a = some (arrayCell rc xs) → ArrayFits xs → Q (sizeWord xs.size) h → P.extCall rtSize [.ptr a] h Q
   /-- A `Nat` below 2^63 is no object. -/
   toNat : ∀ h n Q, n < 2 ^ 63 → Q (.imm n) h → P.extCall rtToNat [sizeWord n] h Q
   /-- A new object, at an address where nothing lives. -/
-  empty : ∀ h n Q, (∀ b, h.lookup? b = none → Room b n → Q (.ptr b) (h.writeCell b (arrayCell 1 #[]))) →
+  empty : ∀ h n Q, SizeFits n → (∀ b, h.lookup? b = none → Room b n → Q (.ptr b) (h.writeCell b (arrayCell 1 #[]))) →
     P.extCall rtEmpty [.imm n] h Q
   cpuWord : ∀ h Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [] h Q
   /-- The machine code does nothing and answers 0, or it makes the second object the array `f xs`. -/
@@ -142,10 +149,10 @@ theorem arrayWrapper_ok {P : ProgEnv} {w : ArrayWrapper} {f : Array UInt32 → A
   have ext := fun n hn => c.outside n hn
   simp only [List.forall_mem_cons] at ext
   obtain ⟨e1, e2, e3, e4, e5, -⟩ := ext
-  have small : xs.size < 2 ^ 61 := by unfold ArrayFits at fits; omega
+  have small : xs.size < 2 ^ 60 := by unfold ArrayFits SizeFits at fits; omega
   refine .callInternal (argVals := [.ptr a]) (calleeEnv := [(0, .ptr a)]) (Qmid := Gives w.owned h a rc xs (f xs))
     (by simp [hx]) here rfl ?_ next
-  refine .callExtern (argVals := [.ptr a]) (Qmid := fun v h' => v = sizeWord xs.size ∧ h = h') rfl e1 (c.size _ _ _ _ _ ha ⟨rfl, rfl⟩) ?_
+  refine .callExtern (argVals := [.ptr a]) (Qmid := fun v h' => v = sizeWord xs.size ∧ h = h') rfl e1 (c.size _ _ _ _ _ ha fits ⟨rfl, rfl⟩) ?_
   rintro _ _ ⟨rfl, rfl⟩
   refine .letLit ?_
   cases few : (ScalarTy.clamp .usize (BitVec.ofNat 64 xs.size)).ult (ScalarTy.clamp .usize short) with
@@ -170,7 +177,7 @@ theorem arrayWrapper_ok {P : ProgEnv} {w : ArrayWrapper} {f : Array UInt32 → A
   rintro _ _ ⟨rfl, rfl⟩
   refine .callExtern (argVals := [.imm xs.size])
     (Qmid := fun v h' => ∃ b, h.lookup? b = none ∧ Room b xs.size ∧ v = .ptr b ∧ h' = h.writeCell b (arrayCell 1 #[])) rfl e3
-    (c.empty _ _ _ fun b hb r => ⟨b, hb, r, rfl, rfl⟩) ?_
+    (c.empty _ _ _ fits fun b hb r => ⟨b, hb, r, rfl, rfl⟩) ?_
   rintro _ _ ⟨b, hb, room, rfl, rfl⟩
   have ab : a ≠ b := fun e => by rw [e, hb] at ha; cases ha
   have hw : ∀ ys k, (h.writeCell b (arrayCell 1 ys)).lookup? k = if k = b then some (arrayCell 1 ys) else h.lookup? k :=
@@ -237,9 +244,9 @@ theorem unused_free (h : Heap) : h.lookup? (unused h) = none := by
 /-- Externs that do exactly what `Contracts` says and nothing else. -/
 def ideal (w : ArrayWrapper) (f : Array UInt32 → Array UInt32) (fn : String) (args : List Val) (h : Heap) (Q : Val → Heap → Prop) :
     Prop :=
-  (fn = rtSize ∧ ∃ a rc xs, args = [.ptr a] ∧ h.lookup? a = some (arrayCell rc xs) ∧ Q (sizeWord xs.size) h) ∨
+  (fn = rtSize ∧ ∃ a rc xs, args = [.ptr a] ∧ h.lookup? a = some (arrayCell rc xs) ∧ ArrayFits xs ∧ Q (sizeWord xs.size) h) ∨
   (fn = rtToNat ∧ ∃ n, args = [sizeWord n] ∧ n < 2 ^ 63 ∧ Q (.imm n) h) ∨
-  (fn = rtEmpty ∧ ∃ n, args = [.imm n] ∧ Q (.ptr (unused h)) (h.writeCell (unused h) (arrayCell 1 #[]))) ∨
+  (fn = rtEmpty ∧ ∃ n, args = [.imm n] ∧ SizeFits n ∧ Q (.ptr (unused h)) (h.writeCell (unused h) (arrayCell 1 #[]))) ∨
   (fn = w.cpuWord ∧ args = [] ∧ Q (.word .usize 1#64) h) ∨
   (fn = w.entry ∧ ∃ a rc xs b n z, args = [.ptr a, sizeWord (8 * xs.size), .ptr b, n, .word .usize z] ∧
     h.lookup? a = some (arrayCell rc xs) ∧ Q (.word .usize 1#64) (h.writeCell b (arrayCell 1 (f xs))))
@@ -248,9 +255,9 @@ theorem contracts_met (w : ArrayWrapper) (f : Array UInt32 → Array UInt32) (ds
     (free : ∀ n ∈ [rtSize, rtToNat, rtEmpty, w.cpuWord, w.entry], ds.find? (·.name == n) = none) :
     Contracts { decls := ds, extCall := ideal w f } w f (fun _ _ => True) (fun _ => True) where
   outside := free
-  size h a rc xs Q ha q := .inl ⟨rfl, a, rc, xs, rfl, ha, q⟩
+  size h a rc xs Q ha fits q := .inl ⟨rfl, a, rc, xs, rfl, ha, fits, q⟩
   toNat h n Q hn q := .inr (.inl ⟨rfl, n, rfl, hn, q⟩)
-  empty h n Q q := .inr (.inr (.inl ⟨rfl, n, rfl, q _ (unused_free h) trivial⟩))
+  empty h n Q fits q := .inr (.inr (.inl ⟨rfl, n, rfl, fits, q _ (unused_free h) trivial⟩))
   cpuWord h Q q := .inr (.inr (.inr (.inl ⟨rfl, rfl, q _ trivial⟩)))
   entry h a rc xs b z n Q ha _ _ _ _ _ q := .inr (.inr (.inr (.inr ⟨rfl, a, rc, xs, b, n, z, rfl, ha, q _ (by decide)⟩)))
 

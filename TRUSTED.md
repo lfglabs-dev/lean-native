@@ -217,13 +217,14 @@ the runtime.
 
 ### Replacement of functions: gate, authorization and installation
 
-`LeanNative/Driver/ReplaceGate.lean`, 1022 lines\
+`LeanNative/Driver/ReplaceGate.lean`, 1023 lines\
 `LeanNative/Driver/KernelOffer.lean`, 263 lines\
 `LeanNative/Driver/KernelRoute.lean`, 217 lines\
 `LeanNative/Driver/ImageRoute.lean`, 273 lines\
 `verification/machine-code/x86-64/entry/Main.lean`, 99 lines\
-`verification/machine-code/x86-64/entry/Entry/Gate.lean`, 147 lines\
-`verification/machine-code/x86-64/entry/Entry/Accept.lean`, 65 lines\
+`verification/machine-code/x86-64/entry/Entry/Gate.lean`, 149 lines\
+`verification/machine-code/x86-64/entry/Entry/Accept.lean`, 71 lines\
+`verification/machine-code/x86-64/entry/Entry/Code.lean`, 124 lines\
 `verification/machine-code/x86-64/entry/Entry/Files.lean`, 62 lines
 
 There are two routes, and one program uses at most one of them. *Kernel:* a function on words becomes `lower f k`. *Image:* a
@@ -244,7 +245,8 @@ function on `Array UInt32` gets a wrapper that calls proved machine code. Both g
     and the program `x86-entry` of `verification/machine-code/x86-64/entry` call it. `build-exe`
     runs that program.
   - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
-    code is what the toolchain alone makes of the definition. Both run in `build-exe`.
+    code is what the toolchain alone makes of the definition. Both run in `build-exe`. `x86-entry` calls them
+    too, and gives `loudCall?` a second list, for functions on arrays; `build-exe` gives none.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
     in stock's C text and a symbol that nothing else claims, and nothing takes its address.
   - `closedRefusal`, after the optimizer: the declaration `f` is `lower f k` (`exactEq`), its address is not
@@ -262,6 +264,9 @@ function on `Array UInt32` gets a wrapper that calls proved machine code. Both g
     reads the plan `p` from the theorem that the gate gives back, and from nothing else. The theorem names `f` and the plan. That the
     machine code of each plan computes `p.denote` is the theorem `plan_correct`: it goes from the bytes of the linked file to
     the result of `f`, for every `p`.
+  - `Entry/Code.lean`, in the same process: compiles the stored code of `f` to the last phase again, and refuses it if `loudCall?` or
+    `followsStock` does, if it makes an array with a capacity, or if `f` is not written with one parameter. `build-exe` looks at its own
+    last phase besides (`choose`).
   - `Entry/Files.lean`, in the process `x86-entry check`: reads the linked file and refuses it unless the proved bytes are there, in
     a segment that is not writable, with each reported `call` or `jmp` going to them, and unless exactly the functions that were
     replaced by a plan call its code. `Main.lean` is the command line of the three.
