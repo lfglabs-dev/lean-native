@@ -177,6 +177,7 @@ import LeanNative.Proofs.Ingest.IngestSoundness
 import LeanNative.Proofs.Ingest.IngestSimCallLocalSim
 import LeanNative.Proofs.Ingest.IngestSoundFinal
 import LeanNative.Proofs.Ingest.IngestPart
+import LeanNative.Proofs.Passes.OwnTable
 import LeanNative.Proofs.Ingest.IngestPartWitness
 import LeanNative.Proofs.Continuity.IngestPartEmit
 import LeanNative.Proofs.Ingest.IngestSoundWitness
@@ -2542,6 +2543,11 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.tabled_callee_rejected
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.wrong_module_rejected
   , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn
+  , ``LeanNative.Proofs.Passes.Own.extOwnSig_tableSig
+  , ``LeanNative.Proofs.Passes.Own.rowLaw_of_tableSig
+  , ``LeanNative.Proofs.Passes.Own.extOwnSig_empty
+  , ``LeanNative.Proofs.Passes.Own.rowLaw_const
+  , ``LeanNative.Proofs.Passes.Own.giveBorrowed_not_rowLaw
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.wit_inFrag
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.wit_simFrag
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.wit_mangle
