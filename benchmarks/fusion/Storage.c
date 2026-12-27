@@ -10,12 +10,16 @@ extern lean_obj_res __real_lean_array_push(lean_obj_arg, lean_obj_arg);
 
 static size_t pushes, changed, grew, full, nonexclusive, last_capacity;
 static int observe;
+#ifdef PUSH_MODEL
+static size_t prior_slots;
+#endif
 
 lean_obj_res __wrap_lean_array_push(lean_obj_arg xs, lean_obj_arg x) {
     if (!observe) return __real_lean_array_push(xs, x);
     uintptr_t before = (uintptr_t)xs;
     size_t size = lean_array_size(xs), capacity = lean_array_capacity(xs);
     CHECK(size == pushes && size <= capacity);
+    if (observe == 1) CHECK(lean_is_exclusive(xs) == (size != 0));
     nonexclusive += !lean_is_exclusive(xs);
     full += size == capacity;
     lean_object *ys = __real_lean_array_push(xs, x);
@@ -28,6 +32,9 @@ lean_obj_res __wrap_lean_array_push(lean_obj_arg xs, lean_obj_arg x) {
         CHECK(((uintptr_t)ys != before) == (size == capacity));
         CHECK((last_capacity > capacity) == (size == capacity));
     }
+#ifdef PUSH_MODEL
+    if (observe == 1 && (uintptr_t)ys != before) prior_slots += size;
+#endif
     changed += (uintptr_t)ys != before;
     grew += last_capacity > capacity;
     return ys;
@@ -46,6 +53,9 @@ static void run(size_t n, uint64_t limit, int shared, int trial) {
     if (shared) lean_inc(xs);
     CHECK(lean_is_exclusive(xs) == !shared);
     pushes = changed = grew = full = nonexclusive = last_capacity = 0;
+#ifdef PUSH_MODEL
+    prior_slots = 0;
+#endif
     observe = 1;
     lean_object *result = (trial ? l_thresholdHash_trialFold___boxed : l_thresholdHash___boxed)(
         lean_box_uint64(limit), xs, lean_box_uint64(187));
@@ -62,8 +72,12 @@ static void run(size_t n, uint64_t limit, int shared, int trial) {
         lean_dec(xs);
     }
     CHECK(pushes == (trial ? 0 : hits));
-    printf("%zu %zu %d %d %zu %zu %zu %zu %zu %zu %zu\n", n, (size_t)limit, shared, trial,
+    printf("%zu %zu %d %d %zu %zu %zu %zu %zu %zu %zu", n, (size_t)limit, shared, trial,
            hits, pushes, changed, grew, full, nonexclusive, last_capacity);
+#ifdef PUSH_MODEL
+    printf(" %zu", prior_slots);
+#endif
+    printf("\n");
 }
 
 // Same push with spare capacity. A retained alias prevents in-place update.

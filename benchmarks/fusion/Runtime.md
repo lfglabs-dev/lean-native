@@ -261,6 +261,25 @@ not prove the C implementation, connect addresses to `Wave1Specs` cells, or
 infer bytes allocated or elapsed time. The nonexclusive class includes the
 persistent empty array as well as arrays with a retained reference.
 
+### Cumulative occupied slots at address changes
+
+In `storage.py --model`, `prior_slots` sums the pre-push size whenever the
+filter destination address changes. Count each event once, even when both
+ownership and capacity require a new destination. Keep the newly appended
+elements (`pushes`) separate. Repeated changes may count a given element
+multiple times. These are **not** measured copies, bytes, allocator traffic,
+reference-count operations, unique elements or peak memory.
+
+For the modeled filter sequence only (initial capacity zero, first destination
+persistent, later ones exclusive), `PushModel.accounting` proves that final
+capacity covers the push count and equals `priorSlots + 2 * grew`. A full
+buffer of size `s` grows by `s + 2`, while an exclusive spare-capacity push
+adds neither prior slots nor capacity. `summary_eq` relates the tail-recursive
+reporting loop to this recurrence. The wrapper computes the slot sum from
+sizes and observed addresses, not from final capacity. Do not apply this
+identity to arbitrary producers: nonexclusive spare-capacity pushes in the
+separate controls can change address without growing at all.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.

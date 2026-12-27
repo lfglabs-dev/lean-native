@@ -11,10 +11,12 @@ import tempfile
 from order_trial import timed, tools
 
 
-def validate(data):
+def validate(data, model=False):
     rows = {}
     for line in data.splitlines():
-        n, limit, shared, trial, hits, pushes, changed, grew, full, nonexclusive, capacity = map(int, line.split())
+        n, limit, shared, trial, hits, pushes, changed, grew, full, nonexclusive, capacity, *extra = map(int, line.split())
+        if len(extra) != int(model):
+            raise ValueError(line)
         key = n, limit, shared, trial
         if (key in rows or not 0 <= hits <= n or pushes != (0 if trial else hits)
                 or not 0 <= changed == grew == full <= pushes or nonexclusive != int(pushes > 0)
@@ -49,10 +51,10 @@ def check_model(data):
             controls.append([n, [cap, not shared]])
             observed.append(dict(capacity=after, changed=bool(changed)))
         else:
-            _, _, _, trial, hits, _, changed, grew, full, nonexclusive, capacity = map(int, line.split())
+            _, _, _, trial, hits, _, changed, grew, full, nonexclusive, capacity, slots = map(int, line.split())
             pushes.append(0 if trial else hits)
             totals.append(dict(capacity=capacity, changed=changed, grew=grew, full=full,
-                               nonexclusive=nonexclusive))
+                               nonexclusive=nonexclusive, priorSlots=slots))
     expected = {(c, n, s) for c in range(17) for n in range(c+1) for s in range(2)}
     if seen != expected or len(totals) != 96:
         raise ValueError('incomplete model matrix')
@@ -83,14 +85,15 @@ def run(work, model=False):
         _, data, err = timed(['./storage'], work)
         if err:
             raise ValueError(err)
-        validate(b''.join(line for line in data.splitlines(True) if not model or not line.startswith(b'probe ')))
+        validate(b''.join(line for line in data.splitlines(True) if not model or not line.startswith(b'probe ')), model)
         outputs.append(data)
     if outputs[0] != outputs[1]:
         raise ValueError('storage observations differ between optimization levels')
     if model:
         check_model(outputs[0])
         print('probe requested size capacity shared changed after_capacity')
-    print('n limit shared trial hits pushes changed grew full nonexclusive last_capacity')
+    print('n limit shared trial hits pushes changed grew full nonexclusive last_capacity'
+          + (' prior_slots' if model else ''))
     print(outputs[0].decode(), end='')
 
 
