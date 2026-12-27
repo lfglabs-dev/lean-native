@@ -23,8 +23,8 @@ def reads (P : List Step) : List VarId := P.flatMap Step.reads
 
 /-! ### The prefix as a list of steps -/
 
-theorem build_take : ∀ c, build (take c).1 (take c).2 = c := by
-  intro c; induction c using take.induct <;> simp_all [take, build, Step.code]
+theorem build_take : ∀ w c, build (take w c).1 (take w c).2 = c := by
+  intro w c; induction w, c using take.induct <;> simp_all [take, build, Step.code]
 
 theorem build_split (P : List Step) (n : Nat) (r : Code) :
     build (P.take n) (build (P.drop n) r) = build P r := by
@@ -74,20 +74,26 @@ theorem split_valid {ps : List Param} {b k : Code} (hs : split fresh ps b k = so
       ∀ x ∈ s.outer, x ∉ ids ps ++ binders b ++ binders k := by
   unfold split at hs
   split at hs <;> try contradiction
+  rename_i steps rest hc
   dsimp only at hs
   split at hs <;> try contradiction
   rename_i ok
-  obtain ⟨_, nd, cl, out, _, _⟩ := ok
+  obtain ⟨nd, cl, out, _, _⟩ := ok
   cases hs
+  have hb : b = build steps rest := by
+    unfold candidate at hc
+    split at hc <;> try contradiction
+    dsimp only at hc
+    split at hc <;> try contradiction
+    cases hc
+    exact ((build_split _ _ _).trans (build_take _ b)).symm
   simp only [List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at out
-  have hb : ∀ n, b = build ((take b).1.take n) (build ((take b).1.drop n) (take b).2) :=
-    fun n => ((build_split _ n _).trans (build_take b)).symm
-  have sub : ∀ n, ∀ x ∈ results ((take b).1.take n), x ∈ binders b := by
-    intro n x hx
-    have := results_binders (r := build ((take b).1.drop n) (take b).2) hx
-    rwa [← hb n] at this
-  exact ⟨⟨nd, cl, fun x hx hp => out x hx (by simp [hp]), fun x hx hp => out x hx (by simp [sub _ x hp]),
-    fun x hx => (List.mem_filter.mp hx).1, rfl⟩, rfl, hb _, out⟩
+  have sub : ∀ x ∈ results steps, x ∈ binders b := by
+    intro x hx
+    have := results_binders (r := rest) hx
+    rwa [← hb] at this
+  exact ⟨⟨nd, cl, fun x hx hp => out x hx (by simp [hp]), fun x hx hp => out x hx (by simp [sub x hp]),
+    fun x hx => (List.mem_filter.mp hx).1, rfl⟩, rfl, hb, out⟩
 
 theorem mem_kept (v : Valid s) (hx : x ∈ ids s.params ∨ x ∈ results s.steps) (hu : s.rest.usesVar x = true) :
     x ∈ ids s.kept := by
@@ -744,7 +750,7 @@ theorem sink_idle : ∀ (c : Code) (n : Nat), sink (fun _ => false) (fun _ => no
   | .rcInc _ _ k, n | .rcDec _ _ k, n | .call _ _ _ _ k, n => by simp only [sink, sink_idle k]
   | .cases _ as df, n => by simp only [sink, sinkAlts_idle as, sinkOpt_idle df]
   | .jp j ps b k, n => by
-    have h : split (fun _ => false) ps b k = none := by simp [split]
+    have h : split (fun _ => false) ps b k = none := by simp [split, candidate]
     simp only [sink, h, set_none, sink_idle b, sink_idle k]
   | .guard _ f r, n => by simp only [sink, sink_idle f, sink_idle r]
   | .jmp .., _ | .ret _, _ | .unreachable, _ => by simp only [sink]

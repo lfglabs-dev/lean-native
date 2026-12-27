@@ -38,13 +38,13 @@ def Step.reads : Step → List VarId
 
 def build (P : List Step) (k : Code) : Code := P.foldr Step.code k
 
-/-- The longest prefix of steps that may move. -/
-def take : Code → List Step × Code
-  | .letLit d t l k => let (P, r) := take k; (.lit d t l :: P, r)
-  | .letOp d t o args k => let (P, r) := take k; (.op d t o args :: P, r)
-  | .rcInc x n k => let (P, r) := take k; (.inc x n :: P, r)
-  | .rcDec x n k => let (P, r) := take k; (.dec x n :: P, r)
-  | k => ([], k)
+/-- The first steps that may move, at most `w`. -/
+def take : Nat → Code → List Step × Code
+  | w+1, .letLit d t l k => let (P, r) := take w k; (.lit d t l :: P, r)
+  | w+1, .letOp d t o args k => let (P, r) := take w k; (.op d t o args :: P, r)
+  | w+1, .rcInc x n k => let (P, r) := take w k; (.inc x n :: P, r)
+  | w+1, .rcDec x n k => let (P, r) := take w k; (.dec x n :: P, r)
+  | _, k => ([], k)
 
 /-- Every step binds a new name and reads bound names, or names of the surrounding code. -/
 def closed (outer scope : List VarId) : List Step → Bool
@@ -74,27 +74,37 @@ def Step.drops (scope : List VarId) : Step → Bool
   | .dec x _ => scope.contains x
   | _ => false
 
-/-- Split a join body when that removes a parameter which may be a fresh object.
-The prefix ends at its last drop of a parameter or result; later steps gain nothing.
-Neither the body nor the code `k` with the jumps may bind an outer name again: then
-each jump sees the value that the join captured. -/
-def split (fresh : VarId → Bool) (ps : List Param) (b k : Code) : Option Split :=
+/-- The steps to move and the code after them, if the steps drop a parameter that may be a fresh
+object. They end at the last drop of a parameter or result; later steps gain nothing. Only the
+first `maxSteps` steps are looked at, so most joins are refused without a walk over the code. -/
+def candidate (fresh : VarId → Bool) (ps : List Param) (b : Code) : Option (List Step × Code) :=
   if ps.any (fun p => fresh p.id) then
-    let (P, r) := take b
+    let (P, r) := take maxSteps b
     let scope := ids ps ++ (P.flatMap Step.binds).map Param.id
     let n := P.length - P.reverse.findIdx (Step.drops scope)
     let steps := P.take n
-    let rest := build (P.drop n) r
+    if ps.any (fun p => fresh p.id && !p.borrow &&
+        steps.any (fun | .dec x 1 => x == p.id | _ => false)) then some (steps, build (P.drop n) r)
+    else none
+  else none
+
+/-- Split a join body when that removes a parameter which may be a fresh object.
+Neither the body nor the code `k` with the jumps may bind an outer name again: then
+each jump sees the value that the join captured. -/
+def split (fresh : VarId → Bool) (ps : List Param) (b k : Code) : Option Split :=
+  match candidate fresh ps b with
+  | some (steps, rest) =>
+    let scope := ids ps ++ (steps.flatMap Step.binds).map Param.id
     let bound := ids ps ++ CopyForward.binders b ++ CopyForward.binders k
     let s : Split := {
       params := ps, steps, rest, kept := keep ps steps rest
       outer := (steps.flatMap Step.reads).filter (fun x => !scope.contains x) }
-    if n ≤ maxSteps ∧ (ids ps).Nodup ∧ closed s.outer (ids ps) s.steps ∧
+    if (ids ps).Nodup ∧ closed s.outer (ids ps) s.steps ∧
         s.outer.all (fun x => !bound.contains x) ∧
         s.kept.all (fun p => p.ty != .unit) ∧
         ps.any (fun p => fresh p.id && !p.borrow && !s.rest.usesVar p.id &&
           s.steps.any (fun | .dec x 1 => x == p.id | _ => false)) then some s else none
-  else none
+  | none => none
 
 /-- The prefix at one jump, with new names from `n` upwards. -/
 def site (j : JoinPointId) (kept : List VarId) (σ : Rename) (n : Nat) : List Step → Code
@@ -208,13 +218,16 @@ def Flow.reach (f : Flow) : Nat :=
     (f.fresh.foldl add 0)
 
 mutual
-/-- The number of steps and operands, and the number of joins and their parameters. -/
+/-- The number of steps and operands, and for all joins together the number of names that a split
+looks for in the rest of the code: parameters, results and operands of the prefix. -/
 def weigh (a : Nat × Nat) : Code → Nat × Nat
   | .letLit _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => weigh (a.1 + 1, a.2) k
   | .letOp _ _ _ args k | .call _ _ _ args k => weigh (a.1 + 1 + args.length, a.2) k
   | .alloc _ _ os ss k | .reuse _ _ _ os ss k => weigh (a.1 + 1 + os.length + ss.length, a.2) k
   | .cases _ as df => weighOpt (weighAlts (a.1 + 1, a.2) as) df
-  | .jp _ ps b k => weigh (weigh (a.1 + 1 + ps.length, a.2 + 1 + ps.length) b) k
+  | .jp _ ps b k => 
+    let P := (take maxSteps b).1
+    weigh (weigh (a.1 + 1 + ps.length, P.foldl (fun n s => n + 1 + s.reads.length) (a.2 + 2 + ps.length)) b) k
   | .jmp _ args => (a.1 + 1 + args.length, a.2)
   | .guard _ f r => weigh (weigh (a.1 + 1, a.2) f) r
   | .ret _ | .unreachable => (a.1 + 1, a.2)
@@ -227,8 +240,8 @@ def weighOpt (a : Nat × Nat) : Option Code → Nat × Nat
   | some b => weigh a b
 end
 
-/-- An upper bound for the work of one round. A join may look at the whole declaration once
-for each parameter, and a step on the bit mask of `Flow.reach` touches one word for 64 names. -/
+/-- An upper bound for the work of one round. A split walks the declaration twice for
+the binders and once for each name it looks for, and a step on the bit mask of `Flow.reach` touches one word for 64 names. -/
 def work (d : Decl) : Nat :=
   let (size, joins) := weigh (0, 0) d.body
   if joins = 0 then 0 else size * (joins + d.maxVar / 64)
