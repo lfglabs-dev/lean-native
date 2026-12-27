@@ -292,6 +292,7 @@ b0:
 }
 == proofs in E.lean
 'guarded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'guarded63' depends on axioms: [propext, Classical.choice, Quot.sound]   (added and run on 2026-12-27)
 'fast_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
 == R35: places where P1, P2, P6 have their shape; 16 ordinary programs (the 8 held-out ones left out)
 program         functions  allocs  reads  read_of_own_alloc  read_of_joined_alloc  read_of_result_always_fresh  read_of_result_sometimes_fresh  same_outside_main_  functions_with_nat_counter_shape  same_outside_main  nat_mod_div  word_rem_div
