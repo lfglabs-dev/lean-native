@@ -35,31 +35,36 @@ end
 abbrev Joins := List (JoinPointId × List Bool)
 
 mutual
-/-- Whether an object `x` that was just built is taken apart again in code we see. -/
-def usefulAlts (good : String → Bool) (K : Bool) (J : Joins) : List (Alt Code) → VarId → Bool
-  | [], _ => false
-  | .ctorAlt _ _ _ b :: r, x | .litAlt _ b :: r, x => useful good K J b x || usefulAlts good K J r x
-def usefulOpt (good : String → Bool) (K : Bool) (J : Joins) : Option Code → VarId → Bool
-  | none, _ => false
-  | some d, x => useful good K J d x
-def useful (good : String → Bool) (K : Bool) (J : Joins) : Code → VarId → Bool
-  | .letLit _ _ _ k, x | .rcInc _ _ k, x | .rcDec _ _ k, x => useful good K J k x
-  | .letOp _ _ op as k, x =>
-    (as.contains x && (match op with | .projObj _ | .projScalar .. | .ctorTag | .isShared => true | _ => false)) || useful good K J k x
-  | .alloc d _ os _ k, x => (os.contains x && useful good K J k d) || useful good K J k x
-  | .reuse _ _ _ _ _ k, x => useful good K J k x
-  | .call _ _ f as k, x => (as.contains x && good f) || (as.head? == some x && f == setter) || useful good K J k x
-  | .cases y as d, x => x == y || usefulAlts good K J as x || usefulOpt good K J d x
-  | .jp i ps b k, x =>
-    let J' := (i, ps.map fun p => useful good K J b p.id) :: J
-    useful good K J b x || useful good K J' k x
-  | .guard _ a b, x => useful good K J a x || useful good K J b x
-  | .jmp i as, x => match J.lookup i with
-    | some fs => (as.zip fs).any fun (y, f) => y == x && f
-    | none => as.contains x
-  | .ret y, x => K && x == y
-  | .unreachable, _ => false
+def takenAlts (good : String → Bool) (K : Bool) (J : Joins) : List (Alt Code) → List VarId
+  | [] => []
+  | .ctorAlt _ _ _ b :: r | .litAlt _ b :: r => taken good K J b ++ takenAlts good K J r
+def takenOpt (good : String → Bool) (K : Bool) (J : Joins) : Option Code → List VarId
+  | none => []
+  | some d => taken good K J d
+/-- The objects that are taken apart again in code we see. -/
+def taken (good : String → Bool) (K : Bool) (J : Joins) : Code → List VarId
+  | .letLit _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .reuse _ _ _ _ _ k => taken good K J k
+  | .letOp _ _ op as k =>
+    let r := taken good K J k
+    match op with | .projObj _ | .projScalar .. | .ctorTag | .isShared => as ++ r | _ => r
+  | .alloc d _ os _ k => let r := taken good K J k; if r.contains d then os ++ r else r
+  | .call _ _ f as k =>
+    let r := taken good K J k
+    if good f then as ++ r else if f == setter then as.take 1 ++ r else r
+  | .cases y as d => y :: (takenAlts good K J as ++ takenOpt good K J d)
+  | .jp i ps b k =>
+    let r := taken good K J b
+    r ++ taken good K ((i, ps.map fun p => r.contains p.id) :: J) k
+  | .guard _ a b => taken good K J a ++ taken good K J b
+  | .jmp i as => match J.lookup i with
+    | some fs => ((as.zip fs).filter (·.2)).map (·.1)
+    | none => as
+  | .ret y => if K then [y] else []
+  | .unreachable => []
 end
+
+/-- Whether an object `x` that was just built is taken apart again. -/
+def useful (good : String → Bool) (K : Bool) (J : Joins) (k : Code) (x : VarId) : Bool := (taken good K J k).contains x
 
 mutual
 def plainAlts : List (Alt Code) → Bool
@@ -101,7 +106,8 @@ def fuse (x : VarId) (k : Code) (env : List VarId) : Option (List VarId) :=
 
 /-- A body worth more than a few operations, for which no parameter should stay in pieces. -/
 def share (good : String → Bool) (K : Bool) (J : Joins) (ps : List Param) (body : Code) : Bool :=
-  3 < size body && ps.all fun p => !useful good K J body p.id
+  3 < size body && let r := taken good K J body
+  ps.all fun p => !r.contains p.id
 
 def planOf (m : Module) (workers : List Worker) (wanted : List String) : Plan :=
   let calls (d : Decl) (fs : List String) := d.body.callees.any fs.contains
@@ -128,31 +134,44 @@ def insertWorker (w : Worker) : List Worker → List Worker
   | [] => [w]
   | x :: r => if cells x.pats < cells w.pats then w :: x :: r else x :: insertWorker w r
 
-def search (m : Module) : Nat → List Worker → List String → Plan
-  | 0, _, _ => { limit := 0 }
-  | rounds + 1, workers, wanted => Id.run do
+/-- Whether `k` calls `f`, directly or through a function that is copied into it. -/
+def calls (m : Module) (P : Plan) (f : String) (k : Code) : Bool :=
+  k.callees.any fun g => g == f || (P.inline.contains g && (m.findDecl? g).any (·.body.callees.contains f))
+
+/-- `done` are the workers and functions whose new code is known to fit, and whether that code calls a worker. What
+    changes for the loop `f` concerns only the code that calls `f`. -/
+def search (m : Module) : Nat → List Worker → List String → (done : List (String × Bool) := []) → Plan
+  | 0, _, _, _ => { limit := 0 }
+  | rounds + 1, workers, wanted, done => Id.run do
   let P := planOf m workers wanted
-  let miss (f : String) (ps : List Pat) (tail : Option Tail) : Plan := Id.run do
+  let without (f : String) (done : List (String × Bool)) := done.filter fun (x, _) =>
+    match workers.find? (·.name == x) with
+    | some w => !(m.findDecl? w.fn).any (calls m P f ·.body) && !w.tail.any (calls m P f ·.k)
+    | none => !(m.findDecl? x).any (calls m P f ·.body)
+  let miss (f : String) (ps : List Pat) (tail : Option Tail) (done : List (String × Bool)) : Plan := Id.run do
     let some d := m.findDecl? f | return default
     let ps := List.zipWith (fun p t => match p with | .any _ => .any t | p => p) ps (d.params.map (·.ty))
     let own := workers.filter (·.fn == f)
-    if own.length ≥ 4 then return search m rounds workers (wanted.filter (· != f))
+    if own.length ≥ 4 then return search m rounds workers (wanted.filter (· != f)) (without f done)
     let retTy := tail.map fun t => retTy .obj [] t.k
     let w : Worker := { name := s!"{f}._unpacked{own.length}", fn := f, pats := ps, tail, retTy }
-    search m rounds (insertWorker w workers) wanted
+    search m rounds (insertWorker w workers) wanted (without f done)
+  let mut done := done
   for w in workers do
+    if done.any (·.1 == w.name) then continue
     match workerDecl P m w with
-    | .ok _ => pure ()
-    | .error .stop => return search m rounds (workers.filter (·.fn != w.fn)) (wanted.filter (· != w.fn))
-    | .error (.shape f ps t) => return miss f ps t
-  let mut changed := []
+    | .ok _ => done := (w.name, true) :: done
+    | .error .stop => 
+      return search m rounds (workers.filter (·.fn != w.fn)) (wanted.filter (· != w.fn)) (without w.fn done)
+    | .error (.shape f ps t) => return miss f ps t done
   for d in m.decls do
-    if P.decls.contains d.name then
+    if P.decls.contains d.name && !done.any (·.1 == d.name) then
       match emit P m.decls fuel (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
-      | .error (.shape f ps t) => return miss f ps t
-      | .ok (body, _) => if body.callees.any fun f => P.workers.any (·.name == f) then changed := d.name :: changed
-      | _ => pure ()
+      | .error (.shape f ps t) => return miss f ps t done
+      | .ok (body, _) => done := (d.name, body.callees.any fun f => P.workers.any (·.name == f)) :: done
+      | _ => done := (d.name, false) :: done
   -- a function that calls no worker stays as it is: later stages know loops by the numbers of their variables
+  let changed := P.decls.filter fun f => done.lookup f == some true
   return { P with decls := changed, workers := if changed.isEmpty then [] else P.workers }
 
 /-! ## Whether a loop saves cells
@@ -254,16 +273,23 @@ def gain (old new m : Module) (P : Plan) (f : String) : Bool :=
   let again (w : Worker) : Bool := own.any fun v =>
     (m.findDecl? v.name).any (·.body.callees.contains w.name) && (reach own m own.length [w.name]).contains v.name
   let rounds := own.map fun w => (roundCost new (fun g => own.any (·.name == g)) w.name, again w)
+  -- the first round, if it runs in the old loop
+  let first (a b : Nat) : Bool := match roundCost new (fun g => g == f || own.any (·.name == g)) f with
+    | some (c, d) => c ≤ a && d ≤ b
+    | none => true
   match roundCost old (· == f) f with
   | none => false
-  | some (a, b) => rounds.any (·.2) && rounds.all fun
+  | some (a, b) => rounds.any (·.2) && first a b && rounds.all fun
     | (some (c, d), again) => c ≤ a && d ≤ b && (!again || c + d < a + b)
     | (none, again) => !again
 
-/-- The plan without the workers that nobody reaches. A loop that is entered only by its own old code stays as it is. -/
+/-- The plan without the workers that nobody reaches. The old code of a loop starts a worker only where no other function
+    does: its first round then runs in the old code. -/
 def prune (P : Plan) (m : Module) : Plan :=
-  let decls := P.decls.filter fun f => (m.findDecl? f).any fun d =>
-    P.workers.any fun w => w.fn != f && d.body.callees.contains w.name
+  let starts (f loop : String) : Bool := (m.findDecl? f).any fun d =>
+    P.workers.any fun w => w.fn == loop && d.body.callees.contains w.name
+  let decls := P.decls.filter fun f => P.workers.any fun w =>
+    starts f w.fn && (w.fn != f || P.decls.all fun g => g == f || !starts g f)
   let seen := reach P.workers m P.workers.length decls
   { P with decls, wanted := [], workers := P.workers.filter fun w => seen.contains w.name }
 
