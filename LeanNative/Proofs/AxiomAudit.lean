@@ -206,6 +206,7 @@ import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
+import LeanNative.Proofs.Replace.ArrayWrapperProof
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -2791,6 +2792,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Replace.sample_refused
   , ``LeanNative.Replace.decode_encode
   , ``LeanNative.Replace.encode_decode
+  , ``LeanNative.Replace.arrayWrapper_ok
+  , ``LeanNative.Replace.contracts_met
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
   ]
 

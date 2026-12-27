@@ -835,6 +835,8 @@
       "RV32Xor.xorTwo___redArg_placed": 1,
       "RV32Xor.xorTwo_placed": 1,
       "RV32Xor.xor_failure": 1,
+      "Replace.arrayWrapper_ok": 1,
+      "Replace.contracts_met": 1,
       "Replace.decode_encode": 1,
       "Replace.encode_decode": 1,
       "Replace.every_call_words": 1,
@@ -944,8 +946,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2544,
-    "pure_kernel_theorem_unique": 2544,
+    "pure_kernel_theorem_entries": 2546,
+    "pure_kernel_theorem_unique": 2546,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -965,7 +967,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "474f29696d6a7f9e925641ede59d77c4ff78dcda9ace49549ee8d85ba26a418f",
+  "continuity_tree_sha256": "6050c7fcf2633bed61a650b47199e193f588b6c15bb13437781b8eecbd3cf160",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1933,7 +1935,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "23d8506ff83de7fe08a173d895cf0fd9f933dee68479f73764c34e5fe31e81fa",
+  "evidence_tree_sha256": "da1af85ffe597ecd9bda7b3b4c562629a57e52d087237d582103f156bd047c97",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2142,7 +2144,7 @@
       }
     ]
   },
-  "git_revision": "84c2fd8bfdbbd02aec84ecf90d45fb77a285f7cb",
+  "git_revision": "689e54e2b380af1879c915a3194ba738f9e42223",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3141,11 +3143,11 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1236,
+        "lines": 1238,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
-        "lines": 1019,
+        "lines": 1020,
         "path": "LeanNative/Driver/ReplaceGate.lean"
       }
     ],

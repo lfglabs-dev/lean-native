@@ -860,10 +860,11 @@ def quiet (n : Name) : Bool :=
     ``UInt64.decEq, ``UInt64.decLt, ``UInt64.decLe, ``UInt64.shiftLeft, ``UInt64.shiftRight, ``UInt64.ofNat, ``UInt64.toNat,
     ``Nat.decEq, ``Nat.decLt, ``Nat.add, ``Nat.sub].contains n
 
-/-- A function that the code of `n` reaches and that is not known to be without effect. -/
-def loudCall? (n : Name) : CoreM (Option Name) := do
+/-- A function that the code of `n` reaches and that is not known to be without effect. `also` are further functions that the caller knows
+    to have none. -/
+def loudCall? (n : Name) (also : Name → Bool := fun _ => false) : CoreM (Option Name) := do
   let calls ← try Driver.BuildExe.reachedCalls n catch _ => pure #[.anonymous]
-  return calls.find? (!quiet ·)
+  return calls.find? fun c => !quiet c && !also c
 
 /-- Those of the symbols `fs` whose code in the program is what the toolchain alone makes of the definition. -/
 def followsStock (fs : List String) : CoreM (List String) := do

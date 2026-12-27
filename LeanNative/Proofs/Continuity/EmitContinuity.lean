@@ -1612,6 +1612,10 @@ def checkWellFormedInstr : LLVMInstr → Bool
   | .atomicrmw dst _ ptrOp ty valOp _ align as_ =>
     checkValidIdent dst && checkWellFormedRawOp (.ptr as_) ptrOp &&
       checkWellFormedOp ty valOp && checkValidAlign align
+  | .loadMonotonic dst w ptrOp align as_ =>
+    checkValidIdent dst && checkWellFormedRawOp (.ptr as_) ptrOp && atomicPlace align as_ && w != .i1
+  | .storeMonotonic w valOp ptrOp align as_ =>
+    checkWellFormedOp (.int w) valOp && !isGlobal valOp && checkWellFormedRawOp (.ptr as_) ptrOp && atomicPlace align as_ && w != .i1
   | .insertelement dst n et vecOp elemOp idxW idxOp =>
     checkValidIdent dst && checkWellFormedOp (.vec n et) vecOp &&
       checkWellFormedOp et elemOp && checkWellFormedRawOp (.int idxW) idxOp
@@ -1760,6 +1764,10 @@ private theorem wfInstr_of_check {ins : LLVMInstr}
       exact ⟨h.2.1.1.1, h.2.1.1.2, h.2.1.2, h.2.2⟩
   case atomicrmw =>
     exact ⟨validIdent_of_check h.1.1.1, wfRawOp_of_check h.1.1.2, wfOp_of_check h.1.2, validAlign_of_check h.2⟩
+  case loadMonotonic =>
+    exact ⟨validIdent_of_check h.1.1.1, wfRawOp_of_check h.1.1.2, h.1.2, by simpa using h.2⟩
+  case storeMonotonic =>
+    exact ⟨wfOp_of_check h.1.1.1.1, by simpa using h.1.1.1.2, wfRawOp_of_check h.1.1.2, h.1.2, by simpa using h.2⟩
   case insertelement =>
     exact ⟨validIdent_of_check h.1.1.1, wfOp_of_check h.1.1.2, wfOp_of_check h.1.2, wfRawOp_of_check h.2⟩
   case extractelement =>
