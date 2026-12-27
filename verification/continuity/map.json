@@ -2881,7 +2881,7 @@
   },
   "array-contracts": {
    "by": "runtime law",
-   "states": "The runtime functions that a wrapper on arrays calls (size, conversion, empty array) act as the model says, the function for the feature word returns a word that is true of the processor, and the module itself defines none of these names, nor that of the entry. In `LeanNative.Replace.arrayWrapper_ok` also: the entry in machine code gives the array of the function or answers 0. `x86:Entry.wrapper_on_machine` does not assume this part."
+   "states": "The runtime functions that a wrapper on arrays calls (size, conversion, empty array) act as the model says. The function for the feature word returns a word that satisfies the predicate `Cpu`; `x86:Entry.wrapper_on_machine` takes for it that the word is true of the processor. The module itself defines none of these names, nor that of the entry. `LeanNative.Replace.arrayWrapper_ok` also assumes that the entry answers 0 and changes nothing in the heap, or answers something else and has made the second object the array of the function. `x86:Entry.wrapper_on_machine` derives this part from its premise on the machine call."
   },
   "array-fits": {
    "by": "nobody",
@@ -2976,7 +2976,7 @@
   },
   "mc-loaded": {
    "by": "runtime law",
-   "states": "The memory is what a loader makes from the file, as `Image.Loaded` says. Page size and base address fit the file as in `mc-load-layout`. Bytes and rights are those of the file for each address in the file part of a read-only segment that no other segment, no relocation and no later change of rights touches; nothing is said of other addresses. A second address shows the same physical byte only if a segment maps it there."
+   "states": "The memory is what a loader makes from the file, as `Image.Loaded` says. Page size and base address fit the file as in `mc-load-layout`. Bytes and rights are those of the file for each byte that the file has for a read-only segment, if its page holds no part of another segment and nothing that the dynamic linker protects later (RELRO), and if no relocation writes the byte. Nothing is said of other bytes. If a second address shows the same physical byte as one of these, a segment maps that byte of the file there."
   },
   "mc-agree": {
    "by": "runtime law",
@@ -2988,7 +2988,7 @@
   },
   "mc-caller": {
    "by": "nobody",
-   "states": "The caller does what the C convention asks, and what the entry asks beyond it. Both processors: the program counter is at the code or at the branch; arguments, buffer and return address are in their places. If the kernel runs, the inputs are readable and hold their bytes, and the buffer is readable and writable and apart from the inputs. At an entry: the feature word that the caller passes is true of the processor. arm64 also: the machine is running and the buffer holds no code. x86-64 also: code, inputs, buffer and return address lie below 2^47; the stack pointer at the entry is below 2^47 and a multiple of 8; a `call` can write the return address, and this changes no input; the buffer has no byte twice and reaches neither the code nor the return address; nobody else writes inputs or buffer during the call. For a bare kernel on x86-64 also: each core has the features that the code needs, and for code with vectors the operating system has switched on the AVX-512 state. In a theorem without a linked file also: the bytes of the code are in memory and can be run, on arm64 at a multiple of 4."
+   "states": "The caller does what the C convention asks, and what the entry asks beyond it. Both processors: the program counter is at the code or at the branch; arguments and return address are in their places. If the kernel runs: the inputs are readable and hold their bytes, and the buffer is readable and writable and apart from the inputs. At an entry: the feature word that the caller passes is true of the processor. arm64 also: the machine is running; if the kernel runs, the buffer holds no code. x86-64 also: code and return address lie below 2^47; the stack pointer at the entry is below 2^47 and a multiple of 8; a `call` can write the return address. If the kernel runs there: inputs and buffer lie below 2^47 and nobody else writes them during the call; the buffer has no byte twice and reaches neither the code nor the return address; the push of a `call` changes no input. For a bare kernel on x86-64 also: each core has the features that the code needs, and for code with vectors the operating system has switched on the AVX-512 state. In a theorem without a linked file also: the bytes of the code are in memory and can be run, on arm64 at a multiple of 4."
   },
   "mc-heap": {
    "by": "nobody",
