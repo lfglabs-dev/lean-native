@@ -56,17 +56,22 @@ def word (w : Nat) : ExecOutcome := .returned (some (.bits .i64 (BitVec.ofNat 64
 #guard ((PP.ppModule (program [1])).splitOn " monotonic, align 8\n").length == 5
 -- the text that the driver prints reads back as the same module
 #guard parseModule (PP.ppModule (program [1, 2])) == some (program [1, 2])
--- clang refuses an atomic access without an alignment, or with one that is no power of two, and so does the reader of the text
+-- clang refuses an atomic access without an alignment, with one that is no power of two, or with one above 2^32, and so does the reader
 private def read (align : String) : Bool :=
   (Parse.parseInstr ("%x = load atomic i64, ptr %p monotonic" ++ align ++ "\n").toList).isSome &&
     (Parse.parseInstr ("store atomic i64 0, ptr %p monotonic" ++ align ++ "\n").toList).isSome
 private def refused (align : String) : Bool :=
   (Parse.parseInstr ("%x = load atomic i64, ptr %p monotonic" ++ align ++ "\n").toList).isNone &&
     (Parse.parseInstr ("store atomic i64 0, ptr %p monotonic" ++ align ++ "\n").toList).isNone
-#guard read ", align 8"
-#guard refused "" && refused ", align 0" && refused ", align 3"
--- nor is there an atomic access of one bit, and an integer is neither `null` nor `zeroinitializer`
-#guard ["%x = load atomic i1, ptr %p", "store atomic i1 0, ptr %p", "store atomic i64 null, ptr %p", "store atomic i64 zeroinitializer, ptr %p"].all
+#guard read ", align 8" && read ", align 4294967296"
+#guard refused "" && refused ", align 0" && refused ", align 3" && refused ", align 8589934592"
+-- clang's address spaces end below 2^24
+#guard (Parse.parseInstr "%x = load atomic i64, ptr addrspace(16777215) null monotonic, align 8\n".toList).isSome
+#guard ["%x = load atomic i64, ptr addrspace(16777216) null", "store atomic i64 0, ptr addrspace(16777216) null"].all
+  fun s => (Parse.parseInstr (s ++ " monotonic, align 8\n").toList).isNone
+-- there is no atomic access of one bit; `null` and the address of a variable are no integers; `zeroinitializer` is never printed for one
+#guard ["%x = load atomic i1, ptr %p", "store atomic i1 0, ptr %p", "store atomic i64 null, ptr %p", "store atomic i64 zeroinitializer, ptr %p",
+    "store atomic i64 @g, ptr %p"].all
   fun s => (Parse.parseInstr (s ++ " monotonic, align 8\n").toList).isNone
 
 end LeanNative.Replace.CpuReaderTest

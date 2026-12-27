@@ -116,6 +116,13 @@ unsafe def codeRefusalUnsafe (sysroot main : System.FilePath) (f : Name) (symbol
   if module.isModule || module.entries.any fun (n, es) => n == postponed && !es.isEmpty then return some "code: written with `module`"
   let arts := ({} : NameMap ImportArtifacts).insert `Main (.ofArrays #[#[main]])
   let program ← importModules (arts := arts) (loadExts := false) #[{ module := `Main }] {}
+  -- `getDeclCore?` searches the code by name, `build-exe` reads all of it in order: they agree if each name has one entry, sorted as the compiler does
+  let some at_ := program.getModuleIdx? `Main | return some "code: the program has no module"
+  let kept := LCNF.monoExt.getModuleEntries program at_
+  unless (List.range kept.size).all fun i => match kept[i]?, kept[i + 1]? with
+      | some a, some b => a.name.quickLt b.name
+      | _, _ => true do
+    return some "code: a function has two compiled codes, or they are not in the compiler's order"
   let names : NameSet := (module.constNames ++ module.extraConstNames).foldl (·.insert ·) {}
   enableInitializersExecution
   let env ← importModules (loadExts := true) module.imports {}
@@ -125,8 +132,9 @@ unsafe def codeRefusalUnsafe (sysroot main : System.FilePath) (f : Name) (symbol
     return why
   catch e => return some s!"code: {e}"
 
-/-- Looks at the code of `f` in the module of the program, the file `main`. An error is a refusal. A file that Lean's compiler did not
-write can also end the process while its code is read: then there is no answer, and nothing is accepted. -/
+/-- Looks at the code of `f` in the module of the program, the file `main`. An error is a refusal. The file must be one that Lean's compiler
+wrote. One made by other means can end the process while its code is read; then nothing is accepted. But it can also say about its code what
+`build-exe` reads in another way. The known case, two codes for one name, is refused; no claim is made for other cases. -/
 @[implemented_by codeRefusalUnsafe]
 opaque codeRefusal? (sysroot main : System.FilePath) (f : Name) (symbol : String) : IO (Option String)
 

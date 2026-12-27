@@ -44,6 +44,15 @@ def ValidHeaderStr (s : String) : Prop :=
 def ValidAlign (a : Nat) : Prop :=
   a = 0 ∨ isPow2 a = true
 
+/-- Alignment and address space that clang takes at an atomic load or store: a power of two of at most `2^32`, and a number below `2^24`. -/
+def atomicPlace (align as_ : Nat) : Bool :=
+  isPow2 align && decide (align ≤ 4294967296) && decide (as_ < 16777216)
+
+/-- The address of a variable is a pointer, so it is no integer that an atomic store can write. -/
+def isGlobal : Operand → Bool
+  | .global _ => true
+  | _ => false
+
 /-- Type is non-scalar (`structFields`, `array`, or `vec`), so `PP.ppBareVal ty .constZero` prints `"zeroinitializer"`. -/
 def IsAggregateOrVoid : LLVMType → Prop
   | .void | .structFields _ _ | .array _ _ | .vec _ _ => True
@@ -134,9 +143,9 @@ def WellFormedInstr : LLVMInstr → Prop
     ValidIdent dst ∧ WellFormedRawOp (.ptr as_) ptrOp ∧
       WellFormedOp ty valOp ∧ ValidAlign align
   | .loadMonotonic dst w ptrOp align as_ =>
-    ValidIdent dst ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ isPow2 align = true ∧ w ≠ .i1
+    ValidIdent dst ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ atomicPlace align as_ = true ∧ w ≠ .i1
   | .storeMonotonic w valOp ptrOp align as_ =>
-    WellFormedOp (.int w) valOp ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ isPow2 align = true ∧ w ≠ .i1
+    WellFormedOp (.int w) valOp ∧ isGlobal valOp = false ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ atomicPlace align as_ = true ∧ w ≠ .i1
   | .insertelement dst n et vecOp elemOp idxW idxOp =>
     ValidIdent dst ∧ WellFormedOp (.vec n et) vecOp ∧
       WellFormedOp et elemOp ∧ WellFormedRawOp (.int idxW) idxOp
@@ -717,7 +726,7 @@ def parseIntCast (mk : IntWidth → Operand → IntWidth → LLVMInstr)
   some (mk sw op dw, r6)
 
 /-- What follows the value of an atomic load or store: `, ptr <op> monotonic, align <n>`. LLVM demands the
-alignment here, and a power of two. -/
+alignment here. -/
 def parseMonotonicPtr (cs : List Char) : Option ((AddrSpace × Operand × Nat) × List Char) := do
   let r1 ← parseLit [',', ' '] cs
   let (as_, r2) ← parsePtrAddrSpace r1
@@ -725,7 +734,7 @@ def parseMonotonicPtr (cs : List Char) : Option ((AddrSpace × Operand × Nat) �
   let (ptrOp, r4) ← parseOp (.ptr as_) r3
   let r5 ← parseLit [' ', 'm', 'o', 'n', 'o', 't', 'o', 'n', 'i', 'c'] r4
   let (al, r6) := parseAlign r5
-  if isPow2 al then some ((as_, ptrOp, al), r6) else none
+  if atomicPlace al as_ then some ((as_, ptrOp, al), r6) else none
 
 /-- `load` is already read. LLVM has no atomic access of one bit. -/
 def parseLoadMonotonic (dst : RegName) (cs : List Char) : Option (LLVMInstr × List Char) := do
@@ -734,14 +743,15 @@ def parseLoadMonotonic (dst : RegName) (cs : List Char) : Option (LLVMInstr × L
   let ((as_, ptrOp, al), r3) ← parseMonotonicPtr r2
   if w = .i1 then none else some (.loadMonotonic dst w ptrOp al as_, r3)
 
-/-- `store` is already read. LLVM has no atomic access of one bit, and `null` and `zeroinitializer` are no integers. -/
+/-- `store` is already read. LLVM has no atomic access of one bit, and `null` and the address of a variable are no
+integers. `zeroinitializer` would be one for LLVM; the printer writes `0`, so the reader does not take it. -/
 def parseStoreMonotonic (cs : List Char) : Option (LLVMInstr × List Char) := do
   let r1 ← parseLit [' ', 'a', 't', 'o', 'm', 'i', 'c', ' '] cs
   let (w, r2) ← parseIntWidth r1
   let r3 ← parseLit [' '] r2
   let (valOp, r4) ← parseOp (.int w) r3
   let ((as_, ptrOp, al), r5) ← parseMonotonicPtr r4
-  if w = .i1 ∨ valOp = .constNull ∨ valOp = .constZero then none else some (.storeMonotonic w valOp ptrOp al as_, r5)
+  if w = .i1 ∨ valOp = .constNull ∨ valOp = .constZero ∨ isGlobal valOp = true then none else some (.storeMonotonic w valOp ptrOp al as_, r5)
 
 /-- `load` is already read. -/
 def parsePlainLoad (dst : RegName) (cs : List Char) : Option (LLVMInstr × List Char) := do
