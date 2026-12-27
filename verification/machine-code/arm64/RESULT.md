@@ -61,7 +61,7 @@ What `Before` and `After` do not promise:
 
 ## Later: no clearing of a buffer that is filled
 `compile` leaves the clearing out if `Mach.fills k` holds (`DESIGN.md`); `compile_correct` is as before, and of the examples only `scaleK`
-changes, from 172 to 80 bytes. Speed was not measured. On this code, under qemu 8.2.2: `test/run.sh 101 3000`, 20088 cases at each of 4 SVE lengths, 0 failures,
+changes, from 180 to 80 bytes. Speed was not measured. On this code, under qemu 8.2.2: `test/run.sh 101 3000`, 20088 cases at each of 4 SVE lengths, 0 failures,
 4 of 4 planted faults reported; of 3000 random loops that store, 2125 were not cleared, 763 were, 112 did not fit in the registers. `test/Tamper.lean`: 11
 programs, 699720 changes, 0 accepted.
 

@@ -86,7 +86,7 @@ def program():
     return data
 
 
-TREE = '9c44019463a7432754433f24cc201ec8b131a3ef65072a97a835f372fc7ef3f6'
+TREE = '1cf45324eefbce5f52bd1c3398c5b91ba96a7ab2c64441c16a23e39f49910d4a'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -489,10 +489,10 @@ TRUST_RATCHET = {
 TRUSTED_LINES = {
     'runtime/lean_native_rt.c': 570,
     'LeanNative/IR/LCNFIngest.lean': 880,
-    'LeanNative/Driver/BuildExe.lean': 1181,
+    'LeanNative/Driver/BuildExe.lean': 1257,
     'LeanNative/Driver/ReplaceGate.lean': 1022,
     'LeanNative/Driver/KernelOffer.lean': 263,
-    'LeanNative/Driver/KernelRoute.lean': 221,
+    'LeanNative/Driver/KernelRoute.lean': 217,
     'LeanNative/Driver/ImageRoute.lean': 273,
     'verification/machine-code/x86-64/entry/Main.lean': 99,
     'verification/machine-code/x86-64/entry/Entry/Gate.lean': 147,
@@ -509,12 +509,13 @@ NOT_TRUSTED_FILES = (
     'benchmarks/G10Pool.lean',
     'benchmarks/G10EqWork.lean',
     'benchmarks/g10_progressive.c',
+    'benchmarks/ordinary/programs.c',
     'runtime/lean_native_par_rt.c',
 )
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '035146f7f0a47c1d17e4e07497ac3ff7f68c81c599e32433497e2ebf7ef01e13'
+TRUSTED_TEXT = 'cd7355df737469bbd113e32e17f0cf78e12bec3a261a0c2c6a1ebc3661197c16'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -523,7 +524,7 @@ LAKEFILE_TEXT = '2403336a2dc2c0738bfaec5e01f6f27212965b6d96b22e149971cdb0bf26949
 # (verification/machine-code/MANIFEST.md), and only such a manifest may be one entry for many files. Reviewers read
 # what changed in it, then the new value is written here by hand. No script updates it.
 MANIFESTS = {
-    'verification/machine-code/arm64/manifest.json': 'c24cde76406504dc0dee2ff7872331fc0cca2dbfc77ce7226b63f7a19054af66',
+    'verification/machine-code/arm64/manifest.json': 'eea031e10755b600d21bc4eda8540296e4133937a71fac818d1c138f55a5c491',
     'verification/machine-code/x86-64/manifest.json': '6c560ab51379cffb2dbb6d1908e388954d6417103652c1eee26bc133b3cca573',
 }
 

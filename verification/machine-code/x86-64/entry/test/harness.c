@@ -76,8 +76,10 @@ static const u8 *bytes(u64 n) { const u8 *p = in; in += (n + 7) & ~7ul; return p
 int main(int argc, char **argv) {
   int fd = argc == 2 ? open(argv[1], O_RDONLY) : -1;
   if (fd < 0) { puts("usage: harness file"); return 2; }
-  struct stat st; fstat(fd, &st);
+  struct stat st;
+  if (fstat(fd, &st) || st.st_size == 0) { puts("no cases"); return 2; }
   in = mmap(0, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0); end = in + st.st_size;
+  if (in == MAP_FAILED) { puts("the file cannot be mapped"); return 2; }
   u64 word_here = feature_word();
   printf("feature word of this machine: %#lx\n", word_here);
   if ((word_here & 0x3f) != 0x3f) { puts("this test needs AVX-512"); return 2; }
@@ -129,5 +131,5 @@ int main(int argc, char **argv) {
     count++;
   }
   printf("%lu cases, %lu run (%lu with AVX-512) and %lu not run, %lu failures\n", count, ran, fast, count - ran, bad);
-  return bad != 0;
+  return bad != 0 || count == 0;
 }

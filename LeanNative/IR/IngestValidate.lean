@@ -360,6 +360,18 @@ def validateDecl (src : Decl .impure) (d : LNIR0.Decl) (pkgPfx : String := "") (
     (callees : List (Lean.Name × CalleeInfo) := []) : Bool :=
   decide (d.name = mangleDeclName pkgPfx src.name) && validateBody src d pkgPfx fuel callees
 
+/-- `validateDecl` against each source in turn, with the sources' symbols computed beforehand. -/
+def validatedByAny (srcs : List (String × Decl .impure)) (d : LNIR0.Decl) (pkgPfx : String)
+    (fuel : Nat) (callees : List (Lean.Name × CalleeInfo)) : Bool :=
+  srcs.any fun (sym, src) => decide (d.name = sym) && validateBody src d pkgPfx fuel callees
+
+/-- It is the same check: one source accepts `d` exactly when one accepts it through `validateDecl`. -/
+theorem validatedByAny_eq (srcs : List (Decl .impure)) (d : LNIR0.Decl) (pkgPfx : String)
+    (fuel : Nat) (callees : List (Lean.Name × CalleeInfo)) :
+    validatedByAny (srcs.map fun s => (mangleDeclName pkgPfx s.name, s)) d pkgPfx fuel callees =
+      srcs.any fun s => validateDecl s d pkgPfx fuel callees := by
+  simp only [validatedByAny, List.any_map, Function.comp_def, validateDecl]
+
 /-- The local impure declarations and their callee table, collected as `ingestLocalImpureModule` does. -/
 def localImpureSources (pkgPfx : String := "") :
     CoreM (List (Decl .impure) × List (Lean.Name × CalleeInfo)) := do
@@ -416,9 +428,10 @@ def shimSymbolCollision? (env : Environment) (decls : List (Decl .impure)) : Opt
     ((exportOf env n).toList ++ (getExternNameFor env `c n).toList).find? (·.startsWith "lean_native_rt_")
       |>.map fun sym => (sym, n)
 
-/-- `(sym, decl)` when the local `decl` exports a symbol that `libleanshared`, linked into every
-    binary, already defines. The dynamic link would let `decl` replace that function. A toolchain
-    module's own declarations are exempt: under `--from-olean` the symbol is theirs. -/
+/-- `(sym, decl)` when the local `decl` exports a symbol that the linked Lean runtime already defines:
+    `libleanshared`, `libLake_shared`, or a file of the static link (`staticLinkInputs`), the C library
+    included. The program would run `decl` in place of that function. A toolchain module's own declarations are exempt: under `--from-olean`
+    the symbol is theirs. -/
 def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     IO (Option (String × Name)) := do
   let exported ← names.filterMapM fun n => do
@@ -428,14 +441,26 @@ def toolchainSymbolCollision? (env : Environment) (names : List Name) :
     return some (sym, n)
   if exported.isEmpty then return none
   let osx := System.Platform.isOSX
-  let lib := (← findSysroot) / "lib" / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
-  let flags := if osx then #["-gU"] else #["-D", "--defined-only"]
-  let out ← IO.Process.output { cmd := "nm", args := flags.push lib.toString }
-  unless out.exitCode == 0 && !out.stdout.isEmpty do
-    throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {lib}: {out.stderr}"
+  let sysroot ← resolveLeanSysroot
+  let lib := sysroot / "lib" / "lean" / s!"libleanshared.{if osx then "dylib" else "so"}"
+  let lake := sysroot / "lib" / "lean" / "libLake_shared.so"
+  let shared := #[(lib, true)] ++ (if !osx && (← present lake) then #[(lake, true)] else #[])
+  let inputs ← match ← staticLeanc? sysroot with
+    | some leanc => staticLinkInputs leanc
+    | none => pure #[]
+  let tables ← (shared ++ inputs).mapM fun (a, dynamic) => do
+    let flags := if osx then #["-gU"] else #[if dynamic then "-D" else "-g", "--defined-only"]
+    let o ← IO.Process.output { cmd := "nm", args := flags.push a.toString }
+    -- Some members and start-up objects define nothing; any other complaint means a part was not read.
+    let complaints := (o.stderr.splitOn "\n").filter fun l => !l.isEmpty && !l.endsWith ": no symbols"
+    unless o.exitCode == 0 && complaints.isEmpty && ((!dynamic && a.extension != some "a") || !o.stdout.isEmpty) do
+      throw <| IO.userError s!"[lean-native] fail-closed: cannot list the symbols of {a}: {o.stderr}"
+    return o.stdout
   let wanted : Std.HashMap String (String × Name) :=
     exported.foldl (fun m (s, n) => m.insert (if osx then "_" ++ s else s) (s, n)) {}
-  return (out.stdout.splitOn "\n").findSome? fun line => wanted[(line.splitOn " ").getLast!]?
+  -- A shared library's table gives a version after the name: `read@@GLIBC_2.2.5`.
+  return tables.findSome? fun table =>
+    (table.splitOn "\n").findSome? fun line => wanted[((line.splitOn " ").getLast!.splitOn "@").head!]?
 
 /-- Declarations that call a local declaration which has compiled code and an `extern` entry that is C
     text: `EmitC` prints the text in place of the call, and native code would call the compiled code. -/
@@ -474,8 +499,8 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
   let raw := { raw with decls := raw.decls.filter (!stock.contains ·.name) }
   let m := mutate raw
   let (srcs, callees) ← localImpureSources pkgPfx
-  let (kept, rejected) := m.decls.partition fun d =>
-    srcs.any fun s => validateDecl s d pkgPfx 16384 callees
+  let named := srcs.map fun s => (mangleDeclName pkgPfx s.name, s)
+  let (kept, rejected) := m.decls.partition fun d => validatedByAny named d pkgPfx 16384 callees
   let rej := rejected.map (·.name)
   return ({ m with decls := kept }, fbs ++ rej.map (·, "ingest_validate_rejected"), rej)
 
