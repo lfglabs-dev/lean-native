@@ -43,6 +43,7 @@ import LeanNative.Proofs.Lowering.RtExec
 import LeanNative.Proofs.Lowering.RtJoin
 import LeanNative.Proofs.Lowering.RtInstr
 import LeanNative.Proofs.Lowering.RtScope
+import LeanNative.Proofs.Lowering.RtSim
 import LeanNative.Proofs.Lowering.PipeLowerJP
 import LeanNative.Proofs.Continuity.SelectionAndLookup
 import LeanNative.Proofs.Continuity.AttrContinuity
