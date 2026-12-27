@@ -104,11 +104,25 @@ def Sink.ofArgs (args : List String) : IO (Option Sink) := do
   refuseTaken file
   return some { file, text := ← IO.mkRef "" }
 
-/-- Creates the file, after all other outputs. The system refuses a name that is taken by now (`writeNew` is `O_EXCL`), so
-no output of this build and no file of another program is replaced. An error is an error of the build. -/
+/-- Creates `file` with all of `text`, or fails and leaves no file of that name. The text goes to a new file beside it, which
+gets the name only when it holds the text: a write error can come as late as the close, where Lean drops it, so the file is
+read again after that. The system refuses a name that is taken by now (`renameIfNew`), so no output of this build and no
+file of another program is replaced. A process that is killed can leave the file beside, never the name. -/
+def create (file : System.FilePath) (text : String) : IO Unit := do
+  let beside := (file.parent.getD ".") / s!".opt-facts-{← IO.Process.getPID}-{← IO.monoNanosNow}.tmp"
+  IO.FS.withFile beside .writeNew fun _ => pure ()
+  try
+    IO.FS.withFile beside .write fun handle => do handle.putStr text; handle.flush
+    unless (← IO.FS.readBinFile beside) == text.toUTF8 do throw <| IO.userError "the file does not hold what was written"
+    IO.FS.renameIfNew beside file
+  catch e =>
+    try IO.FS.removeFile beside catch _ => pure ()
+    throw e
+
+/-- Creates the file, after all other outputs. An error is an error of the build. -/
 def publish (sink? : Option Sink) : IO Unit := do
   let some sink := sink? | return
-  try IO.FS.withFile sink.file .writeNew (·.putStr (← sink.text.get))
+  try create sink.file (← sink.text.get)
   catch e => throw <| IO.userError s!"[lean-native] {flag}: cannot create {sink.file}: {e}"
 
 end LeanNative.Driver.OptFacts

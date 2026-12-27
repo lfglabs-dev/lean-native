@@ -27,50 +27,50 @@ mutual
 theorem seek_uses {x : VarId} : ∀ (c : Code) (w : Nat), (seek x w c).1 = true → c.usesVar x = true
   | .letLit d _ _ k, w, h => by
     have := @seek_uses x k (w - 1)
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .letOp d _ _ args k, w, h | .call d _ _ args k, w, h => by
     have := @seek_uses x k (w - 1 - (args.take w).length)
     have := @contains_of_take x w args
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .alloc d _ os ss k, w, h | .reuse d _ _ os ss k, w, h => by
     have := @seek_uses x k (w - 1 - (os.take w).length - (ss.take w).length)
     have := @contains_of_take x w os
     have := @any_of_take x w ss
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .rcInc _ _ k, w, h | .rcDec _ _ k, w, h => by
     have := @seek_uses x k (w - 1)
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .cases _ as df, w, h => by
     have h1 := @seekAlts_uses x as (w - 1)
     have h2 := @seekOpt_uses x df (seekAlts x (w - 1) as).2
-    simp only [seek] at h
+    simp only [seek_eqs] at h
     cases df <;> simp only [Code.usesVar] at h2 ⊢ <;> grind
   | .jp _ ps b k, w, h => by
     have := @seek_uses x b (w - 1 - ps.length)
     have := @seek_uses x k
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .jmp _ args, w, h => contains_of_take h
   | .guard c f r, w, h => by
     have := @seekCond_uses x c (w - 1)
     have := @seek_uses x f
     have := @seek_uses x r
-    simp only [seek] at h; simp only [Code.usesVar]; grind
-  | .ret _, w, h => by simp only [seek] at h; simp only [Code.usesVar]; grind
-  | .unreachable, _, h => by simp [seek] at h
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
+  | .ret _, w, h => by simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
+  | .unreachable, _, h => by simp [seek_eqs] at h
 theorem seekAlts_uses {x : VarId} : ∀ (as : List (Alt Code)) (w : Nat), (seekAlts x w as).1 = true →
     Code.usesVarAltList x as = true
-  | [], _, h => by simp [seekAlts] at h
+  | [], _, h => by simp [seekAlts_eqs] at h
   | .litAlt _ b :: as, w, h => by
     have := @seek_uses x b (w - 1)
     have := @seekAlts_uses x as
-    simp only [seekAlts] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+    simp only [seekAlts_eqs] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
   | .ctorAlt _ os ss b :: as, w, h => by
     have := @seek_uses x b (w - 1 - os.length - ss.length)
     have := @seekAlts_uses x as
-    simp only [seekAlts] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+    simp only [seekAlts_eqs] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
 theorem seekOpt_uses {x : VarId} : ∀ (df : Option Code) (w : Nat), (seekOpt x w df).1 = true →
     (match df with | some d => d.usesVar x | none => false) = true
-  | none, _, h => by simp [seekOpt] at h
+  | none, _, h => by simp [seekAlts_eqs] at h
   | some b, w, h => seek_uses b w h
 end
 
