@@ -330,21 +330,21 @@ theorem redir_stage (f : String) (b : Nat) {p : Plan} {W : Nat} {nO wO : Operand
 
 /-- The code before the guard: a fold reads the size of the array and the address of its first byte. -/
 def headI : Plan → List LLVMInstr
-  | .sum _ => []
+  | .sum .. => []
   | .fold _ => [.call (some (varReg 0 1)) (.int .i64) sizeOp [(.ptr 0, .reg (varReg 5 0))],
                 .call (some (varReg 6 2)) (.int .i64) viewOp [(.ptr 0, .reg (varReg 5 0))]]
 /-- The number of turns, the extra words, and the next free register behind `headI`. -/
 def nR : Plan → Operand
-  | .sum _ => .reg (varReg 0 0)
+  | .sum .. => .reg (varReg 0 0)
   | .fold _ => .reg (varReg 0 1)
 def xR : Plan → List Operand
-  | .sum _ => []
+  | .sum .. => []
   | .fold _ => [.reg (varReg 6 2)]
 def tR : Plan → Nat
-  | .sum _ => 1
+  | .sum .. => 1
   | .fold _ => 3
 def argR : Plan → LLVMParam
-  | .sum _ => { ty := .int .i64, name := varReg 0 0 }
+  | .sum .. => { ty := .int .i64, name := varReg 0 0 }
   | .fold _ => { ty := .ptr 0, name := varReg 5 0 }
 abbrev retT (p : Plan) : LLVMType := .int (intWidthOfScalar (scal p))
 abbrev wC (W : Nat) : Operand := .constInt .i64 (BitVec.ofNat 64 W)
@@ -439,7 +439,7 @@ theorem parent_code {f : String} {p : Plan} {W minN : Nat} {sigs exts : Sigs} {g
       drainDeferredJPs (retT p) B B s1 = some s2) ∧ attachJPPhis s2 = some bs ∧
       g = { retTy := retT p, name := f, params := [argR p], blocks := applyLatchMarks (latchPreds s2.allJps) bs } := by
     cases p with
-    | sum e =>
+    | sum e o =>
       obtain ⟨s1, s2, bs, h1, h2, h3, h4⟩ := lower_one (p := { id := 0, ty := i64 }) rfl rfl h
       exact ⟨s1, s2, bs, ⟨start sigs exts { id := 0, ty := i64 }, _, _, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, look_start _ _ _, .inl ⟨rfl, rfl⟩, h1, h2⟩, h3, h4⟩
     | fold Fo =>
