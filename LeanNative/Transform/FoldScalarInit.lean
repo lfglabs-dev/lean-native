@@ -71,12 +71,20 @@ def collect (ds : List Decl) (ts : Facts) (d : VarId) (base : Nat) (bound : List
     | none => none
   | k => if localUse d k then some (ss, k) else none
 
+/-- The code starts like a write to a field. Without this there is nothing to fold, and the
+scans of `window` are not needed. -/
+def startsWrite : Code → Bool
+  | .letLit _ _ _ (.call ..) => true
+  | _ => false
+
 def window (ds : List Decl) (ts : Facts) (d : VarId) (tag : Nat) (os : List VarId)
     (ss : Slots) (k : Code) : Code :=
-  if !ss.isEmpty ∧ !ts.any (·.1 == d) ∧ !CopyForward.bindsVar k d then
-    match collect ds ts d (8 * os.length) [d] ss k with
-    | some (vs, body) => .alloc d tag os vs body
-    | none => .alloc d tag os ss k
+  if startsWrite k then
+    if !ss.isEmpty ∧ !ts.any (·.1 == d) ∧ !CopyForward.bindsVar k d then
+      match collect ds ts d (8 * os.length) [d] ss k with
+      | some (vs, body) => .alloc d tag os vs body
+      | none => .alloc d tag os ss k
+    else .alloc d tag os ss k
   else .alloc d tag os ss k
 
 def isZero : LNIRType → Lit → Bool

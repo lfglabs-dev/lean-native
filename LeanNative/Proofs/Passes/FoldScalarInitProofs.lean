@@ -150,6 +150,8 @@ theorem window_sim (law : SetterSpec ext) (ts : Facts) {d tag : Nat} {os : List 
   unfold window
   split
   case isFalse => exact he
+  split
+  case isFalse => exact he
   rename_i ok
   split
   case h_2 => exact he
