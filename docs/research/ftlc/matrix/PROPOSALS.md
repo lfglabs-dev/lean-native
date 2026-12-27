@@ -16,7 +16,8 @@ F2's five programs, unless the record says otherwise. All our LNIR passes togeth
 
 ## State on 2026-12-27, 01:30 UTC
 
-Pull requests as GitHub showed them; none of the open ones is part of the matrix, which reads cabc1177.
+Pull requests as GitHub showed them. The matrix reads cabc1177. Four of its cells, marked **branch only**, name a file of an open pull request
+instead (#386 twice, #414, #420); no other open one is part of it.
 
 | | State | Where |
 |---|---|---|
