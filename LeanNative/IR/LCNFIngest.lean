@@ -881,6 +881,11 @@ def isPartOf (env : Lean.Environment) (copy : Lean.Name) : Lean.Name → Bool
       (fn == copy || ((s == "_redArg" || s.startsWith "_lam_") && isPartOf env copy p))
   | _ => false
 
+/-- The copy that `fn` is a part of, by the name alone. -/
+def copyOfPart : Lean.Name → Lean.Name
+  | fn@(.str p s) => if s == "_redArg" || s.startsWith "_lam_" then copyOfPart p else fn
+  | fn => fn
+
 /-- By the compiler's own record `fn` belongs to a copy of `whileName` that was made for a safe function, or for another
     such copy (a loop in a loop). The copy holds code of that function, and the compiler does not mark it when that code
     is unsafe. -/

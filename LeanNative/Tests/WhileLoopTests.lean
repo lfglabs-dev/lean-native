@@ -4,8 +4,10 @@ import LeanNative.Tests.StockCodegenPrograms
 # The toolchain's `while` loop on the native backend
 
 `LCNFIngest.whileCopy?` lets the compiler's copies of the toolchain's `while` loop through, though Lean marks them as
-unsafe. `cases` and `toolchains` are what it must not let through. `runs` compares loops with stock Lean: one with
-effects, and three that do not end. For those the proofs say nothing, because the semantics describes only runs that end.
+unsafe. `cases` and `toolchains` are what it must not let through. The rest compares loops with stock Lean: one with
+effects, two scans, and three that do not end. For those the proofs say nothing, because the semantics describes only runs
+that end. `copied` keeps the range stage from copying a loop where that does not pay, and `split` keeps the parts of a
+refused loop on stock C where they build no object.
 -/
 namespace LeanNative.Tests.WhileLoop
 open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
@@ -153,6 +155,52 @@ def main (args : List String) : IO Unit := do
 def main (args : List String) : IO Unit := do IO.println s!\"end {← f (args.length + 1)}\"
 ", 10) ]
 
+/-- Two scans over bytes. In `skip` the range stage saves more than it adds, in `blanks` its copy of the round costs more. -/
+def scans := "def skip (b : ByteArray) (i : Nat) : Nat := Id.run do
+  let mut i := i
+  while i < b.size && b[i]! == 32 do i := i + 1
+  return i
+def blanks (b : ByteArray) (i : Nat) : Nat := Id.run do
+  let mut i := i
+  while i < b.size && (b[i]! == 32 || b[i]! == 10) do i := i + 1
+  return i
+def main (args : List String) : IO Unit := do
+  let b := \"      \\n x\".toUTF8
+  IO.println s!\"{skip b args.length} {blanks b args.length}\"
+"
+
+open LeanNative.IR in
+/-- Code around an instruction in each place where code can stand. -/
+def places (c : LNIR0.Code) : List LNIR0.Code :=
+  [c, .rcInc 0 1 c, .jp 0 [] c (.ret 0), .jp 0 [] (.ret 0) c, .guard (.constBool true) c (.ret 0), .guard (.constBool true) (.ret 0) c,
+    .cases 0 [.litAlt (.imm 0) (.ret 0), .ctorAlt 1 [] [] c] none, .cases 0 [.litAlt (.imm 0) c] none, .cases 0 [] (some c)]
+
+open LeanNative.IR LeanNative.IR.IngestValidate in
+#guard [.alloc 1 0 [0] [] (.ret 1), .reuse 1 0 0 [] [] (.ret 1), .letOp 1 .obj (.box .i64) [0] (.ret 1)].all fun c => (places c).all buildsObject
+open LeanNative.IR LeanNative.IR.IngestValidate in
+#guard (places (.call 1 .obj "f" [0] (.letOp 2 (.scalar .i64) .ctorTag [1] (.ret 2)))).all (!buildsObject ·)
+
+/-- Ingest refuses the loop of `total`, and takes the two parts that the compiler split off. `_lam_0` compares two numbers, `_lam_1` builds the tuple. -/
+def split := "def total (b : ByteArray) : Nat × UInt64 := Id.run do
+  let mut i := 0
+  let mut sum : UInt64 := 0
+  while i < b.size do
+    let c := b[i]!
+    let mut v : UInt64 := 0
+    if c < 100 then
+      v := c.toUInt64
+      i := i + 1
+    else
+      v := c.toUInt64 + b[i+1]!.toUInt64
+      i := i + 2
+    sum := sum * 31 + v
+  return (i, sum)
+def main (args : List String) : IO Unit := do
+  let b := \"abcxyz~\".toUTF8
+  let (n, s) := total b
+  IO.println s!\"{n + args.length} {s}\"
+"
+
 /-- The first `n` lines of a program, and whether it still runs half a second later. -/
 def start (exe : String) (n : Nat) : IO (List String × Bool) := do
   let c ← IO.Process.spawn { cmd := exe, stdout := .piped }
@@ -189,11 +237,32 @@ def compare (h : Harness) (label out text sign : String) : IO Unit := do
     h.fail s!"{label}: {a.exitCode} {a.stdout}{a.stderr}\nstock: {b.exitCode} {b.stdout}{b.stderr}"
   unless ((b.stderr ++ b.stdout).splitOn sign).length > 1 do h.fail s!"{label}: the program does not show it: {b.stderr}{b.stdout}"
 
+open LeanNative.IR.IngestValidate LeanNative.IR.LCNFIngest in
+/-- What `partsOfStockLoops` gives for the loops of `f` and `g` and a loop that is no copy, when `refused` is refused. -/
+def partsFor (refused : List String) : List String :=
+  let info (whileCopy : Bool) : CalleeInfo := { (default : CalleeInfo) with whileCopy }
+  let names (f : Name) := [f, f ++ `_redArg, f ++ `_redArg._lam_0]
+  let table := (names `f ++ names `g).map (·, info true) ++ (names `other).map (·, info false)
+  (partsOfStockLoops table fun n => refused.contains n.toString).map (·.toString)
+
+-- the whole copy follows its loop, and only its own; a refused part alone, or a loop that is no copy, changes nothing
+#guard partsFor ["f._redArg"] == ["f", "f._redArg", "f._redArg._lam_0"]
+#guard partsFor ["g"] == ["g", "g._redArg", "g._redArg._lam_0"]
+#guard partsFor ["f._redArg._lam_0"] == []
+#guard partsFor ["other._redArg"] == []
+#guard partsFor [] == []
+
 /-- The native code of the program holds a loop of `f`. -/
 def native (h : Harness) (label out f : String) : IO Unit := do
   let ll ← IO.FS.readFile (h.path s!"{out}.lnir.ll")
   unless (ll.splitOn "\n").any fun l => l.startsWith "define" && (l.splitOn s!"repeatM_erased___at___00{f}_spec").length > 1 do
     h.fail s!"{label}: the loop of {f} is not native"
+
+/-- Whether the native loop of `f` has a copy for small numbers: only that one tests its argument. -/
+def copied (h : Harness) (out f : String) : IO Bool := do
+  let ll ← IO.FS.readFile (h.path s!"{out}.lnir.ll")
+  return (ll.splitOn "\ndefine ").any fun d => ((d.splitOn "\n").headD "" |>.splitOn s!"repeatM_erased___at___00{f}_spec").length > 1 &&
+    (d.splitOn "@lean_native_rt_is_scalar(").length > 1
 
 run_cmd withHarness fun h => do
   for (label, decls, takes, refuses) in cases do
@@ -232,6 +301,15 @@ run_cmd withHarness fun h => do
 run_cmd withHarness fun h => do
   compare h "effects" "effects" effects "stopped at 10"
   native h "effects" "effects" "told"
+  compare h "scans" "scans" scans "6 8"
+  for (f, pays) in [("skip", true), ("blanks", false)] do
+    native h "scans" "scans" f
+    unless (← copied h "scans" f) == pays do h.fail s!"scans: {f} should {if pays then "" else "not "}have a copy for small numbers"
+  compare h "split" "split" split "7 "
+  let ll ← IO.FS.readFile (h.path "split.lnir.ll")
+  for (part, isNative) in [("", false), ("___redArg", false), ("___redArg___lam__0", false), ("___redArg___lam__1", true)] do
+    unless (ll.splitOn "\n").any (fun l => l.startsWith "define" && (l.splitOn s!"___00total_spec__0{part}(").length > 1) == isNative do
+      h.fail s!"split: {part} should {if isNative then "" else "not "}be native"
   for (label, text, n) in endless, i in [0:9] do
     let out := s!"E{i}"
     let dir := h.path s!"{out}-src"

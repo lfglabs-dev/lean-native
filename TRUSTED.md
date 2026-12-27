@@ -203,7 +203,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 989 lines\
+`LeanNative/IR/LCNFIngest.lean`, 994 lines\
 `LeanNative/Driver/BuildExe.lean`, 1248 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
