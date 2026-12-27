@@ -151,11 +151,11 @@
       "LL.threads_ok_checked": 1,
       "LL.threads_ok_fold": 1,
       "LL.threads_ok_orc": 1,
-      "Proofs.Continuity": 272,
+      "Proofs.Continuity": 255,
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 198,
-      "Proofs.Lowering": 90,
-      "Proofs.Passes": 919,
+      "Proofs.Lowering": 77,
+      "Proofs.Passes": 879,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -958,8 +958,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2795,
-    "pure_kernel_theorem_unique": 2795,
+    "pure_kernel_theorem_entries": 2725,
+    "pure_kernel_theorem_unique": 2725,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -979,7 +979,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "58274eb147ca0a67e5f27d475635f267cc06626fd4020aff7f03dd76d18ae75a",
+  "continuity_tree_sha256": "1ca2eef31ec9994db8b7632988cb4db2408507f7fb4274598921dd29d4b123d3",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1411,7 +1411,7 @@
         },
         "heap": {
           "conditional": true,
-          "contract_theorem_count": 18,
+          "contract_theorem_count": 16,
           "contract_theorems": [
             {
               "module": "LeanNative/Proofs/Lowering/ObjPipe.lean",
@@ -1476,14 +1476,6 @@
             {
               "module": "LeanNative/Proofs/Continuity/TwoWordAdmission.lean",
               "theorem": "twoBoxedAliasedRc1_rejected"
-            },
-            {
-              "module": "LeanNative/Proofs/Lowering/ObjPipe.lean",
-              "theorem": "pipeline_lower_sim_fn_obj_mem_from"
-            },
-            {
-              "module": "LeanNative/Proofs/Continuity/ObjInterproc.lean",
-              "theorem": "pipeline_lower_sim_fn_obj_calls_mem_from"
             }
           ],
           "denominator": "boxed UInt64 slice cells (abstract ObjShims oracle; parsed lean.h core shims)",
@@ -1533,7 +1525,7 @@
         },
         "ingest": {
           "conditional": true,
-          "contract_theorem_count": 4,
+          "contract_theorem_count": 3,
           "contract_theorems": [
             {
               "module": "LeanNative/Proofs/Ingest/IngestCert.lean",
@@ -1546,10 +1538,6 @@
             {
               "module": "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
               "theorem": "lcnf_pipeline_emit_llvm_sim_fn"
-            },
-            {
-              "module": "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
-              "theorem": "lcnf_pipeline_emit_llvm_sim_fn_from"
             }
           ],
           "denominator": "all 8 SipRound & SipMain declarations (IngestCert.validateDecl) for the slice; conforming fragment only",
@@ -1644,7 +1632,7 @@
         },
         "lower": {
           "conditional": true,
-          "contract_theorem_count": 8,
+          "contract_theorem_count": 5,
           "contract_theorems": [
             {
               "module": "LeanNative/Proofs/Lowering/PipeLower.lean",
@@ -1665,18 +1653,6 @@
             {
               "module": "LeanNative/Proofs/Continuity/EmitContinuity.lean",
               "theorem": "superset_execFn_eq"
-            },
-            {
-              "module": "LeanNative/Proofs/Lowering/PipeLower.lean",
-              "theorem": "pipeline_lower_sim_from"
-            },
-            {
-              "module": "LeanNative/Proofs/Lowering/PipeLowerDecl.lean",
-              "theorem": "pipeline_lower_sim_fn_from"
-            },
-            {
-              "module": "LeanNative/Proofs/Lowering/PipeLowerJP.lean",
-              "theorem": "pipeline_lower_sim_fnJ_from"
             }
           ],
           "denominator": "selected SipRound slice cone (scalar call-closed DAG fragment)",
@@ -1784,7 +1760,7 @@
         },
         "opt": {
           "conditional": true,
-          "contract_theorem_count": 3,
+          "contract_theorem_count": 2,
           "contract_theorems": [
             {
               "module": "LeanNative/Transform/Pipeline.lean",
@@ -1793,10 +1769,6 @@
             {
               "module": "LeanNative/Proofs/Passes/InlComp.lean",
               "theorem": "optimizeModule_modRefinesOn_own"
-            },
-            {
-              "module": "LeanNative/Proofs/Passes/PipelineUp.lean",
-              "theorem": "optimizeModule_refinesUpFrom"
             }
           ],
           "denominator": "selected SipRound slice cone (arbitrary 64-bit UInt64 pairs for pipeOwnOK/pipeOwnAdm)",
@@ -1838,7 +1810,7 @@
         },
         "print": {
           "conditional": true,
-          "contract_theorem_count": 4,
+          "contract_theorem_count": 3,
           "contract_theorems": [
             {
               "module": "LeanNative/Proofs/IngestAndLoweringProofs.lean",
@@ -1851,10 +1823,6 @@
             {
               "module": "LeanNative/Proofs/Continuity/EmitContinuity.lean",
               "theorem": "pipeline_emit_llvm_sim_fn"
-            },
-            {
-              "module": "LeanNative/Proofs/Continuity/EmitContinuity.lean",
-              "theorem": "pipeline_emit_llvm_sim_fn_from"
             }
           ],
           "denominator": "selected SipRound slice cone (universal LLVMAst.execFn == spec for all 2^128 pairs)",
@@ -1979,7 +1947,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "7d47ec03bf242d02c509ab5a1da81b45af33e3a1b677ef5b7b0377ff712835dc",
+  "evidence_tree_sha256": "1ba78b4d8182bdd14bb24141e8e266c9f02c2492030a72cd8b7be68f1c90af19",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2188,7 +2156,7 @@
       }
     ]
   },
-  "git_revision": "bcee2e9036200e710902bf159374c39a5d879d94",
+  "git_revision": "73cf2c242a24b56d11c21bd9ffafef8edbfe03a6",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
