@@ -6,19 +6,6 @@ namespace LeanNative.Tests.FlatLoops
 open Lean Elab LeanNative.Driver LeanNative.Driver.BuildExe LeanNative.Driver.FlatLoops LeanNative.Transform.FlatLoops
 open LeanNative.Tests.StockCodegen
 
-/-- What the step says about `src`, with `digest` in the names, and whether the module is stock's. -/
-def report (src : String) (load : Option (IO (Except String ModuleData)) := none) (digest := "x") : IO (Report × Bool) :=
-  IO.FS.withTempFile fun _ path => do
-    IO.FS.writeFile path src
-    let file ← findOLean pinned.moduleName
-    let act : CoreM (Report × Bool) := do
-      let told ← IO.mkRef ({} : Report)
-      let (m, reasons) ← ingestValidatedForMode path.toString .hybrid
-      let classify (m : IR.LNIR0.Module) (_ : List (String × String)) := return (m, default)
-      let (r, _) ← withFlat digest told.set (load.getD (pinned.loadFrom file)) classify m reasons (← Compiler.LCNF.emitC `Main)
-      return (← told.get, r == m)
-    withElaboratedFile path.toString `Main act
-
 def g777 := "def g (n : Nat) : Nat := n + 777\n"
 /-- `attribute [implemented_by g] n`, also for a name that is not there yet. -/
 def plant (n : String) := "import Lean\nopen Lean Compiler\n" ++ g777 ++ loop "f" ++
@@ -52,10 +39,10 @@ def cases : List (String × String × List Name × List (Name × String)) :=
 
 @[noinline] def panicked {α : Type} (a : α) : α := @panic α ⟨a⟩ "planted"
 
-def checkCases : IO Unit := do
+def checkCases (h : Harness) : IO Unit := do
   let mut bad := #[]
   for (name, src, flat, kept) in cases do
-    let (r, same) ← report src
+    let (r, same) ← if src.startsWith "import Lean\n" then reportApart h src else report src
     unless r.flat.size == flat.length && flat.all r.flat.contains && r.kept.size == kept.length && same == flat.isEmpty &&
         kept.all fun (n, why) => r.kept.any fun (m, w) => m == n && (why.isEmpty || (w.splitOn why).length > 1) do
       bad := bad.push s!"{name}: flat {r.flat}, kept {r.kept}, the same module: {same}"
@@ -168,7 +155,7 @@ run_cmd do
   checkWrong { kind := .array, isMProd := false, vars := 2 } "a0 a1 0 else" "a0 a1 1 else" "#[3, 4, 5, 6]"
   checkWrong { kind := .list, isMProd := false, vars := 2 } "| .done s => pure s" "| .done _ => pure (a0, a1)" "[3, 4, 5, 6]"
   checkWhile
-#eval checkCases
+run_cmd withHarness fun h => checkCases h
 #eval checkOnce
 run_cmd withHarness fun h => do checkModule h (← IO.FS.readBinFile (← findOLean pinned.moduleName))
 

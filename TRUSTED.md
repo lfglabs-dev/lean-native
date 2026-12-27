@@ -346,7 +346,7 @@ the inductive's recursor; this does not isolate the `recInfo.all` edge, because 
 names the inductive. The axiom is not in `pureKernelTheorems`, and no shipped or registered declaration
 depends on it. Only `LeanNativeTests` imports the file; `LeanNative` and `LeanNativeProofs` do not.
 
-`LeanNative/Tests/FlatLoopsTests.lean`, 175 lines
+`LeanNative/Tests/FlatLoopsTests.lean`, 162 lines
 
 Test of the flat loops, run at elaboration time. It calls `panic` on purpose, in `panicked`, while the pinned module is loaded, and
 asserts that the build then keeps stock's module and that the receipt has the message. Only `LeanNativeTests` imports the file;
