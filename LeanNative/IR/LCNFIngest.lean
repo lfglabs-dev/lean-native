@@ -813,7 +813,7 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
     match ext? with
     | some c => c
     | none =>
-      if localNames.contains fn then mangleDeclName pkgPfx fn
+      if localNames.contains fn && ((Lean.getExportNameFor? env fn).isNone || sig.params.size != 0) then mangleDeclName pkgPfx fn
       else match Lean.getExportNameFor? env fn with
         | some (.str .anonymous s) => s
         | _ => Lean.getSymbolStem env fn
@@ -864,14 +864,14 @@ def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
       match lowerImpureDecl d pkgPfx (callees := callees) with
       | .ok lnDecl => accepted := accepted ++ [lnDecl]
       | .error reason => fallbacks := fallbacks ++ [(sym, reason)]
-  -- Nullary callees are data in `EmitC` output: they resolve to their `constReadSym` wrapper.
-  let externSigs := callees.filterMap fun (_, info) =>
+  -- Nullary callees are data in `EmitC` output (their `constReadSym` wrapper). An exported function has only its export name there.
+  let externSigs := callees.filterMap fun (n, info) =>
     if info.stockOnly then none
     else if info.isExtern then
       if info.directExtern then some (info.sym, info.params, info.retTy) else none
     else if info.arity == 0 then
       if info.constRead?.isSome then some (constReadSym info.sym, [], info.retTy) else none
-    else some (info.sym, info.params, info.retTy)
+    else if localNames.contains n && (Lean.getExportNameFor? env n).any (· != .mkSimple info.sym) then none else some (info.sym, info.params, info.retTy)
   let constReads := callees.filterMap fun (_, info) =>
     info.constRead?.map fun (cTy, cExpr) => (constReadSym info.sym, cTy, cExpr)
   return ({ moduleName := moduleName, decls := accepted, externSigs := externSigs,
