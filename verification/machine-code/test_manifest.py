@@ -490,10 +490,11 @@ class ManifestTests(unittest.TestCase):
         git = ['git', '-C', self.root, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=/dev/null',
                '-c', 'commit.gpgsign=false']
         subprocess.run([*git, 'init', '-q'], check=True)
-        # As on `main` before there were manifests, and then with them and with the entry for x86-64.
+        # Before there were manifests, but with the other files that TRUSTED.md names, and then with them and the entry for x86-64.
         path, text = self.root / 'TRUSTED.md', (self.root / 'TRUSTED.md').read_text(encoding='utf-8')
-        path.write_text(re.sub(rf'(?m)^`{re.escape(X86)}manifest\.json`, \d+ lines\n', '', text), encoding='utf-8')
-        subprocess.run([*git, 'add', 'TRUSTED.md', 'LeanNative', 'runtime', 'lean-toolchain', 'scripts'], check=True)
+        path.write_text(re.sub(rf'(?m)^`{re.escape(X86)}manifest\.json`, \d+ lines\\?\n', '', text), encoding='utf-8')
+        subprocess.run([*git, 'add', 'TRUSTED.md', 'LeanNative', 'runtime', 'lean-toolchain', 'scripts', MC + 'MANIFEST.md',
+                        MC + 'image/Image', X86 + 'entry/Main.lean', X86 + 'entry/Entry'], check=True)
         subprocess.run([*git, 'commit', '-q', '-m', 'base'], check=True)
         path.write_text(text, encoding='utf-8')
         self.assertIn('manifest.json  (new)', self.passes('--base', 'HEAD', script=script))
@@ -504,9 +505,9 @@ class ManifestTests(unittest.TestCase):
         out = self.passes('--write', '--base', 'HEAD', script=script)
         self.assertRegex(out, r'product +1 +\d+ +\+3  runtime/lean_native_rt\.c\n')
         self.assertRegex(out, r'named +1 +\d+ +\+2  LeanNative/IR/LNIR0\.lean\n')
-        self.assertRegex(out, r'product +539 +\d+ +\+3  TOTAL, \+0 files')
-        self.assertRegex(out, r'named +18 +\d+ +\+2  TOTAL, \+0 files')
-        self.assertRegex(out, r'product\+named +557 +\d+ +\+5  TOTAL, \+0 files')
+        self.assertRegex(out, r'product +547 +\d+ +\+3  TOTAL, \+0 files')
+        self.assertRegex(out, r'named +11 +\d+ +\+2  TOTAL, \+0 files')
+        self.assertRegex(out, r'product\+named +558 +\d+ +\+5  TOTAL, \+0 files')
         self.assertRegex(out, r'experimental +\d+ +\d+ +\+0  TOTAL, \+0 files')
         self.fails('git does not know the base nowhere', args=('--base', 'nowhere'), script=script, only=True)
 
