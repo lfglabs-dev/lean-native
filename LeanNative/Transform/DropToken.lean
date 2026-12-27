@@ -3,17 +3,17 @@ import LeanNative.IR.LNIR0
 /-!
 # Hand a freed cell to the next allocation (`LeanNative.Transform.DropToken`)
 
-`ExpandDel` turns `del t; k` into a join that drops either a cell with `n` object fields, all `box(0)`, or `box(0)`:
+`ExpandDel` turns `del t; k` into the drop of a cell with `n` object fields, all `box(0)`:
 
-    jp j p := (dec p; k);  if isShared = 0 then (t[0] := box(0); ...; jmp j t) else jmp j box(0)
+    jp j := k;  if isShared = 0 then (t[0] := box(0); ...; dec t; jmp j) else jmp j
 
-If a path of `k` allocates `n` object fields, a blank cell `c` waits for that allocation:
+If a path of `k` allocates `n` object fields, a blank cell waits for that allocation:
 
-    dec p; k   ==>   dec p; c := ctor_0 [box(0), ...]; k'      with  d := ctor_i os  ==>  d := reuse c ctor_i os  in k'
+    jp j c := k';  if isShared = 0 then (...; dec t; b := ctor_0 [box(0), ...]; jmp j b) else jmp j box(0)
+    with  d := ctor_i os  ==>  d := reuse c ctor_i os  in k'
 
-A path of `k` without such an allocation drops `c` at its start, so that no drop lands behind a tail call.
-`PerceusReuse` then makes `c` out of the cell of `p`. A join that allocates gets one more parameter for the cell;
-a jump that has none to give passes `box(0)`, with which `reuse` allocates.
+`PerceusReuse` then makes `b` out of the cell of `t`, and with `box(0)` `reuse` allocates. A path of `k` without such
+an allocation drops `c` at its start, so that no drop lands behind a tail call.
 
 The moves above are a plan that nothing is proved about. `check` compares the code before and after, and `runDecl` keeps
 the old code if it says no. That `check` suffices is `Proofs/Passes/DropTokenProofs.lean`.
@@ -95,17 +95,35 @@ def takeOpt (z c : VarId) (n : Nat) (js : List (JoinPointId × Nat)) : Option Co
     return (some (r.getD (.rcDec c 1 b)), r.isSome)
 end
 
-/-- `t[0] := box(0); …; jmp j t`, with `n` fields. -/
-def cleared? (j : JoinPointId) (n : Nat) : Code → Option Nat
+/-- `t[0] := box(0); …; dec t; jmp j`: the variable `t`, and the number of stores. -/
+def cleared? (j : JoinPointId) (n : Nat) : Code → Option (VarId × Nat)
   | .letLit _ _ _ k => cleared? j n k
   | .call _ _ "lean_native_rt_ctor_set" _ k => cleared? j (n + 1) k
-  | .jmp j' _ => if j' == j then some n else none
+  | .rcDec t 1 (.jmp j' _) => if j' == j then some (t, n) else none
   | _ => none
 
-/-- The jumps that `ExpandDel` makes, and the number of object fields. -/
-def token? (j : JoinPointId) : Code → Option Nat
+/-- The jumps that `ExpandDel` makes: the dropped cell and the number of its object fields. -/
+def token? (j : JoinPointId) : Code → Option (VarId × Nat)
   | .cases _ (.ctorAlt _ _ _ hot :: _) _ | .cases _ (.litAlt _ hot :: _) _ => cleared? j 0 hot
   | _ => none
+
+mutual
+/-- Some jump to `j` has `m` arguments. -/
+def jumps (j : JoinPointId) (m : Nat) : Code → Bool
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
+  | .call _ _ _ _ k => jumps j m k
+  | .cases _ as df => jumpsAlts j m as || jumpsOpt j m df
+  | .jp _ _ b k => jumps j m b || jumps j m k
+  | .jmp i args => i == j && args.length == m
+  | .guard _ f r => jumps j m f || jumps j m r
+  | .ret _ | .unreachable => false
+def jumpsAlts (j : JoinPointId) (m : Nat) : List (Alt Code) → Bool
+  | [] => false
+  | .litAlt _ b :: as | .ctorAlt _ _ _ b :: as => jumps j m b || jumpsAlts j m as
+def jumpsOpt (j : JoinPointId) (m : Nat) : Option Code → Bool
+  | none => false
+  | some b => jumps j m b
+end
 
 /-- Drops worth moving: the variable, the object fields of its cell, and whether it is a waiting cell already. -/
 abbrev Drops := List (VarId × Nat × Bool)
@@ -124,56 +142,47 @@ def give (z : VarId) (js : List (JoinPointId × Nat)) (x : VarId) (n : Nat) (wai
     if waiting then
       modify fun (_, ds) => (nv, ds)
       return some k'
-    modify fun (_, ds) => (nv, (c, n, true) :: ds)
+    modify fun (_, ds) => (nv, (c, n, true) :: ds.filter (·.1 != x))
     return some (.rcDec x 1 (.alloc c 0 (List.replicate n z) [] k'))
 
 mutual
-/-- Apply `give` at the drops of cells with `n` fields. The flag tells whether one moved. -/
-def pass (z : VarId) (n : Nat) (j : JoinPointId × Nat) : Code → PlanM (Code × Bool)
-  | .letLit d t l k => do let r ← pass z n j k; return (.letLit d t l r.1, r.2)
-  | .letOp d t op args k => do let r ← pass z n j k; return (.letOp d t op args r.1, r.2)
-  | .alloc d t os ss k => do let r ← pass z n j k; return (.alloc d t os ss r.1, r.2)
-  | .reuse d s t os ss k => do let r ← pass z n j k; return (.reuse d s t os ss r.1, r.2)
-  | .rcInc x m k => do let r ← pass z n j k; return (.rcInc x m r.1, r.2)
+/-- Apply `give` at the drops of cells with `n` fields, for the joins `js`. A join on the way from a drop to one of `js` gets a
+    parameter too. -/
+def pass (z : VarId) (n : Nat) (js : List (JoinPointId × Nat)) : Code → PlanM Code
+  | .letLit d t l k => return .letLit d t l (← pass z n js k)
+  | .letOp d t op args k => return .letOp d t op args (← pass z n js k)
+  | .alloc d t os ss k => return .alloc d t os ss (← pass z n js k)
+  | .reuse d s t os ss k => return .reuse d s t os ss (← pass z n js k)
+  | .rcInc x m k => return .rcInc x m (← pass z n js k)
   | .rcDec x m k => do
-    let r ← pass z n j k
+    let k ← pass z n js k
     match (← get).2.find? (·.1 == x) with
     | some (_, n', w) =>
-      if m == 1 && n' == n then
-        match ← give z [j] x n w r.1 with
-        | some k' => return (k', true)
-        | none => return (.rcDec x m r.1, r.2)
-      else return (.rcDec x m r.1, r.2)
-    | none => return (.rcDec x m r.1, r.2)
-  | .call d t f args k => do let r ← pass z n j k; return (.call d t f args r.1, r.2)
-  | .cases x as df => do
-    let r ← passAlts z n j as
-    let q ← passOpt z n j df
-    return (.cases x r.1 q.1, r.2 || q.2)
+      if m == 1 && n' == n then return (← give z js x n w k).getD (.rcDec x m k) else return .rcDec x m k
+    | none => return .rcDec x m k
+  | .call d t f args k => return .call d t f args (← pass z n js k)
+  | .cases x as df => return .cases x (← passAlts z n js as) (← passOpt z n js df)
   | .jp i ps b k => do
-    let r ← pass z n j b
-    let q ← pass z n j k
-    return (.jp i ps r.1 q.1, r.2 || q.2)
-  | .jmp i args => return (.jmp i args, false)
-  | .guard c f r => do
-    let a ← pass z n j f
-    let b ← pass z n j r
-    return (.guard c a.1 b.1, a.2 || b.2)
-  | .ret x => return (.ret x, false)
-  | .unreachable => return (.unreachable, false)
-def passAlts (z : VarId) (n : Nat) (j : JoinPointId × Nat) : List (Alt Code) → PlanM (List (Alt Code) × Bool)
-  | [] => return ([], false)
-  | .litAlt l b :: as => do
-    let r ← pass z n j b
-    let q ← passAlts z n j as
-    return (.litAlt l r.1 :: q.1, r.2 || q.2)
-  | .ctorAlt t os ss b :: as => do
-    let r ← pass z n j b
-    let q ← passAlts z n j as
-    return (.ctorAlt t os ss r.1 :: q.1, r.2 || q.2)
-def passOpt (z : VarId) (n : Nat) (j : JoinPointId × Nat) : Option Code → PlanM (Option Code × Bool)
-  | none => return (none, false)
-  | some b => do let r ← pass z n j b; return (some r.1, r.2)
+    let b ← pass z n js b
+    let q ← fresh
+    match (take z q n js b).run (← get).1 with
+    | (some b', nv) =>
+      modify fun (_, ds) => (nv, (q, n, true) :: ds)
+      let k ← pass z n ((i, ps.length) :: js) k
+      if jumps i (ps.length + 1) k then return .jp i (ps ++ [{ id := q, ty := .obj }]) b' (addArg i ps.length z k)
+      return .jp i ps b k
+    | (none, _) => return .jp i ps b (← pass z n js k)
+  | .jmp i args => return .jmp i args
+  | .guard c f r => return .guard c (← pass z n js f) (← pass z n js r)
+  | .ret x => return .ret x
+  | .unreachable => return .unreachable
+def passAlts (z : VarId) (n : Nat) (js : List (JoinPointId × Nat)) : List (Alt Code) → PlanM (List (Alt Code))
+  | [] => return []
+  | .litAlt l b :: as => return .litAlt l (← pass z n js b) :: (← passAlts z n js as)
+  | .ctorAlt t os ss b :: as => return .ctorAlt t os ss (← pass z n js b) :: (← passAlts z n js as)
+def passOpt (z : VarId) (n : Nat) (js : List (JoinPointId × Nat)) : Option Code → PlanM (Option Code)
+  | none => return none
+  | some b => return some (← pass z n js b)
 end
 
 /-- Up to `fuel` more parameters for the join `j`, for cells with `n` fields. -/
@@ -185,8 +194,8 @@ def feed (z : VarId) (j : JoinPointId) (n : Nat) : Nat → List Param → Code �
     match (take z q n [] b).run (← get).1 with
     | (some b', nv) =>
       modify fun (_, ds) => (nv, (q, n, true) :: ds)
-      let (k', moved) ← pass z n (j, ps.length) k
-      if moved then feed z j n fuel (ps ++ [{ id := q, ty := .obj }]) b' (addArg j ps.length z k')
+      let k' ← pass z n [(j, ps.length)] k
+      if jumps j (ps.length + 1) k' then feed z j n fuel (ps ++ [{ id := q, ty := .obj }]) b' (addArg j ps.length z k')
       else
         set old
         return .jp j ps b k
@@ -204,16 +213,8 @@ def plan (z : VarId) : Code → PlanM Code
   | .cases x as df => return .cases x (← planAlts z as) (← planOpt z df)
   | .jp j ps b k => do
     let b ← plan z b
-    let b ← match token? j k, ps, b with
-      | some n, [p], .rcDec x 1 r =>
-        if x == p.id && n != 0 then
-          match ← give z [] x n false r with
-          | some b' => pure b'
-          | none =>
-            modify fun (nv, ds) => (nv, (x, n, false) :: ds)
-            pure b
-        else pure b
-      | _, _, _ => pure b
+    if let some (x, n) := token? j k then
+      if n != 0 then modify fun (nv, ds) => (nv, (x, n, false) :: ds)
     let k ← plan z k
     let (nv, ds) ← get
     match (ds.map (·.2.1)).eraseDups.find? (fun n => ((take z 0 n [] b).run nv).1.isSome) with
@@ -239,8 +240,7 @@ abbrev Joins := List (JoinPointId × Nat)
 
 /-- The jump gives away the waiting cells `ws`, each once, and `box(0)` in the other new places. -/
 def gives (zs ws ts : List VarId) : Bool :=
-  let cs := ts.filter fun t => !zs.contains t
-  cs.length == ws.length && ws.all cs.contains && cs.all ws.contains && decide cs.Nodup
+  (ts.filter fun t => !zs.contains t).isPerm ws
 
 mutual
 /-- `new` does what `old` does. Variables from `nv` on are new: `zs` hold `box(0)`, and `ws` hold a cell without references
@@ -303,11 +303,12 @@ def check (nv : Nat) (zs ws : List VarId) (js : Joins) (old : Code) : Code → B
         decide qs.Nodup && check nv zs qs js b' b && check nv zs ws js k' k
     | _ => false
   | .jmp j args =>
-    match old, js.find? (·.1 == j) with
-    | .jmp j' args', some (_, m) =>
+    match old with
+    | .jmp j' args' =>
       let ts := args.drop args'.length
-      j == j' && args.take args'.length == args' && args'.all (· < nv) && ts.length == m && gives zs ws ts
-    | _, _ => false
+      j == j' && args.take args'.length == args' && args'.all (· < nv) &&
+        ts.length == ((js.find? (·.1 == j)).map (·.2)).getD 0 && gives zs ws ts
+    | _ => false
   | .guard c f r =>
     match old with
     | .guard c' f' r' => c == c' && c.readVars.all (· < nv) && check nv zs ws js f' f && check nv zs ws js r' r
@@ -340,14 +341,22 @@ def checkOpt (nv : Nat) (zs ws : List VarId) (js : Joins) (old : Option Code) : 
     | none => false
 end
 
+/-- `d'` does what `d` does, and its new variables are above those of `d`. -/
+def checkDecl (d d' : Decl) : Bool :=
+  let nv := d.maxVar + 1
+  d'.name == d.name && d'.params == d.params && d.params.all (·.id < nv) && check nv [] [] [] d.body d'.body
+
 /-- Plan, then check. `z` is the first new variable. A declaration without a drop to move stays as it is. -/
 def runDecl (d : Decl) : Decl :=
   let nv := d.maxVar + 1
   let (body, _, ds) := (plan nv d.body).run (nv + 1, [])
   if ds.isEmpty then d else
-    let body := .letLit nv .obj (.imm 0) body
-    if d.params.all (·.id < nv) && check nv [] [] [] d.body body then { d with body } else d
+    let d' := { d with body := .letLit nv .obj (.imm 0) body }
+    if checkDecl d d' then d' else d
 
-def runModule (m : Module) : Module := { m with decls := m.decls.map runDecl }
+/-- The check covers the unchanged declarations too, so that nothing has to be known about `Decl.maxVar`. -/
+def runModule (m : Module) : Module :=
+  let m' := { m with decls := m.decls.map runDecl }
+  if m.decls.all fun d => checkDecl d (runDecl d) then m' else m
 
 end LeanNative.Transform.DropToken
