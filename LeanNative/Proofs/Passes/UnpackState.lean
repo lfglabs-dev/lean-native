@@ -462,9 +462,17 @@ def ObjSetterSpec (ext : String → List Val → Heap → (Val → Heap → Prop
     h.lookup? a = some o → o.rc = 1 → w.toNat < o.objs.length →
     (ext setter [.ptr a, .word .i32 w, v] h Q ↔ Q .unit (h.writeCell a { o with objs := o.objs.set w.toNat v }))
 
-/-- The program calls the runtime's setter, and its contract holds. -/
+/-- What the pass has to know of `lean_native_rt_del_object`: it frees the cell of a live object with one reference and
+    nothing else, and does nothing to `box n`. -/
+def ObjDeleterSpec (ext : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
+  (∀ (a : Addr) (h : Heap) (o : HeapObj) (Q : Val → Heap → Prop), h.lookup? a = some o → o.rc = 1 →
+    (ext deleter [.ptr a] h Q ↔ Q .unit (h.eraseCell a))) ∧
+  ∀ t (h : Heap) (Q : Val → Heap → Prop), ext deleter [.imm t] h Q ↔ Q .unit h
+
+/-- The program calls the runtime's setter, and its contract and that of the deletion hold. -/
 structure SetterOK (prog : ProgEnv) : Prop where
   spec : ObjSetterSpec prog.extCall
+  del : ObjDeleterSpec prog.extCall
   free : prog.decls.find? (·.name == setter) = none
 
 section
@@ -1142,6 +1150,29 @@ theorem store_ok {s s' : Cells} {svs : List SV} {hR hO : Heap} {vs : List Val} {
         have := H.upd hg (o := { o with objs := o.objs.set (ScalarTy.i32.clamp i).toNat v })
           (by simp only [hrc, Nat.le_refl]) (hos.set hv _) hss
         simpa only [hrc] using this
+    · cases h
+  · cases h
+
+theorem drop_ok {s s' : Cells} {svs : List SV} {hR hO : Heap} {vs : List Val} {Q : Val → Heap → Prop}
+    (hs : ObjDeleterSpec prog.extCall) (h : drop s svs = some s') (H : St n₀ F W G s hR hO) (hvs : SVsRel W svs vs)
+    (hx : prog.extCall deleter vs hR Q) : ∃ hR', Q .unit hR' ∧ St n₀ F W G s' hR' hO := by
+  unfold drop at h
+  split at h
+  · rename_i t
+    cases h
+    match vs, hvs with
+    | [_], ⟨e, _⟩ =>
+      rw [show _ = Val.imm t from e] at hx
+      exact ⟨hR, (hs.2 _ _ _).mp hx, H⟩
+  · rename_i c
+    split at h
+    · rename_i tag os ss hg
+      cases h
+      match vs, hvs with
+      | [_], ⟨⟨_, e1⟩, _⟩ =>
+        subst e1
+        obtain ⟨-, o, hl, hrc, -⟩ := H.virt _ _ _ _ _ hg
+        exact ⟨_, (hs.1 _ hR o Q hl hrc).mp hx, H.del hg⟩
     · cases h
   · cases h
 end

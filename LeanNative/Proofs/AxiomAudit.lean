@@ -2316,10 +2316,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.inc64_lcnfEval
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.inc64_inFragment
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.inc64_sub_mutant_refuted
-  , ``LeanNative.Proofs.Ingest.lower_del_rejected
+  , ``LeanNative.Proofs.Ingest.lower_del_inv
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_keeps_field
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_as_rcDec_stuck
-  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_ingest_rejected
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_ingest
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.cex_untyped_not_inFragment
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.cex_bool_not_inFragment
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.resetDisciplined_eq

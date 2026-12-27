@@ -63,9 +63,17 @@ theorem lower_dec_inv {n : Nat} {ctx ctx' : IngestCtx} {fv : FVarId} {m : Nat} {
     exact ⟨vid, ty, k', hl, by rw [hk, h.2], h.1.symm⟩
   · simp at h
 
-theorem lower_del_rejected (n : Nat) (ctx : IngestCtx) (fv : FVarId) (k) (r) :
-    lowerImpureCode (n + 1) ctx (.del fv k) ≠ .ok r := by
-  simp [lowerImpureCode]
+theorem lower_del_inv {n : Nat} {ctx ctx' : IngestCtx} {fv : FVarId} {k} {c : LNIR0.Code}
+    (h : lowerImpureCode (n + 1) ctx (.del fv k) = .ok (c, ctx')) :
+    ∃ vid ty k', ctx.lookupVar? fv = some (vid, ty) ∧ lowerImpureCode n ctx.allocTemp.2 k = .ok (k', ctx') ∧
+      c = .call ctx.allocTemp.1 .unit "lean_native_rt_del_object" [vid] k' := by
+  simp only [lowerImpureCode] at h
+  split at h
+  · rename_i vid ty hl
+    obtain ⟨⟨k', c2⟩, hk, h⟩ := bind_ok.1 h
+    simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    exact ⟨vid, ty, k', hl, by rw [hk, h.2], h.1.symm⟩
+  · simp at h
 
 theorem lower_unreach_inv {n : Nat} {ctx ctx' : IngestCtx} {t} {c : LNIR0.Code}
     (h : lowerImpureCode (n + 1) ctx (.unreach t) = .ok (c, ctx')) : c = .unreachable ∧ ctx' = ctx := by
@@ -998,7 +1006,7 @@ theorem lower_grows : ∀ (n : Nat) (ctx : IngestCtx) (code : Lean.Compiler.LCNF
     | dec fv m ch pe ps k =>
       obtain ⟨_, _, _, _, hk, _⟩ := lower_dec_inv h; exact cont (Grows.refl hw) hk
     | del fv k =>
-      exact (lower_del_rejected _ _ _ _ _ h).elim
+      obtain ⟨_, _, _, _, hk, _⟩ := lower_del_inv h; exact cont ((BumpOf.allocTemp ctx).grows hw) hk
     | jp fd k =>
       obtain ⟨jpFv, bn, params, ty, body⟩ := fd
       obtain ⟨_, _, _, _, ctx2, _, hb, hbody, hk, _⟩ := lower_jp_inv h
@@ -1132,7 +1140,8 @@ theorem lower_succ : ∀ (n : Nat) (ctx : IngestCtx) (code : Lean.Compiler.LCNF.
       obtain ⟨vid, ty, k', hl, hk, rfl⟩ := lower_dec_inv h
       simp [lowerImpureCode, hl, S _ _ _ _ hk, bind, Except.bind]
     | del fv k =>
-      exact (lower_del_rejected _ _ _ _ _ h).elim
+      obtain ⟨vid, ty, k', hl, hk, rfl⟩ := lower_del_inv h
+      simp [lowerImpureCode, hl, S _ _ _ _ hk, bind, Except.bind]
     | jp fd k =>
       obtain ⟨jpFv, bn, params, ty, body⟩ := fd
       obtain ⟨lp, cb, wb, lb, ctx2, lk, hb, hbody, hk, rfl⟩ := lower_jp_inv h

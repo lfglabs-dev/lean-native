@@ -123,6 +123,8 @@ inductive Step where
   deriving Repr, Inhabited
 
 def setter : String := "lean_native_rt_ctor_set"
+/-- The runtime function that frees a cell and leaves its fields alone. -/
+def deleter : String := "lean_native_rt_del_object"
 
 def tyOf : Lit → LNIRType
   | .word s _ => .scalar s
@@ -282,6 +284,16 @@ def store (s : Cells) (vs : List SV) : Option Cells :=
     | _ => none
   | _ => none
 
+/-- `lean_native_rt_del_object` on a virtual object or on `box n`. -/
+def drop (s : Cells) (vs : List SV) : Option Cells :=
+  match vs with
+  | [.lit (.imm _)] => some s
+  | [.cell c] =>
+    match s.get c with
+    | some (.virt 1 _ _ _) => some (s.del c)
+    | _ => none
+  | _ => none
+
 /-- The branch for an object with this tag. Alternatives that bind fields are refused. -/
 def pick (tag : Nat) : List (Alt Code) → Option Code → Option Code
   | [], d => d
@@ -431,7 +443,8 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
     | .call x ty fn args k => do
       if P.workers.any (·.name == fn) then .error .stop else
       let vs ← lift (args.mapM env.get)
-      match (if fn == setter && decls.all (·.name != setter) then store s (vs.map (norm s)) else none) with
+      match (if fn == setter && decls.all (·.name != setter) then store s (vs.map (norm s))
+        else if fn == deleter && decls.all (·.name != deleter) then drop s (vs.map (norm s)) else none) with
       | some s => emit P decls f n s (env.set x (.lit .unit)) jps K k
       | none =>
       match (if P.inline.contains fn then decls.find? (·.name == fn) else none) with

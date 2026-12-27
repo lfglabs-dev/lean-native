@@ -32,9 +32,9 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
 
 ### `lean.h` ABI forwarding shim and Stage C1 scalar pool
 
-`runtime/lean_native_rt.c`, 570 lines
+`runtime/lean_native_rt.c`, 572 lines
 
-- **Does:** Exports 165 non-inline C symbols (`lean_native_rt_*`) in 1-to-1 bijection with
+- **Does:** Exports 166 non-inline C symbols (`lean_native_rt_*`) in 1-to-1 bijection with
   `LeanNative/Backend/RuntimeAbi.lean` forwarding `static inline` helpers from Lean 4's `<lean/lean.h>`
   (scalar boxing/unboxing, reference-count `lean_inc`/`lean_dec`, tagged-scalar-safe exclusivity probe
   `lean_native_rt_is_exclusive_obj`, constructor allocation, Perceus in-place conditional slot reuse
@@ -67,9 +67,10 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `ObjExt`: a C function outside the module that is called with objects where its signature has them
     returns an object where the signature has one, and stores only objects in object fields. That the C
     code meets them is trusted here, not proved.
-  - The stage `UnpackLoops` has two hypotheses more. `ObjSetterSpec`: on a live object with one reference
+  - The stage `UnpackLoops` has three hypotheses more. `ObjSetterSpec`: on a live object with one reference
     and an index in range, `lean_native_rt_ctor_set` stores its last argument in that field, without
-    counting a reference, and changes nothing else. `ExtLocal`: if objects that the arguments do not reach
+    counting a reference, and changes nothing else. `ObjDeleterSpec`: `lean_native_rt_del_object` frees the
+    cell of such an object and nothing else, and does nothing to `box n`. `ExtLocal`: if objects that the arguments do not reach
     are missing and addresses differ, a C function outside the module can still only return and do what it
     could before, up to addresses, and it leaves alone every object that the arguments do not reach. This is
     asked of every C function that a native declaration calls, those of the project's own `@[extern]`
@@ -90,7 +91,7 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
 
 **Scalar pool (same runtime file).**
 
-`ln_pool_sumsq` is a separate hybrid project entry, outside the 165 lean.h
+`ln_pool_sumsq` is a separate hybrid project entry, outside the 166 lean.h
 forwarders. Trust its 17 UInt64 arguments (n, W and 15 padded interior cuts),
 its unsigned square/add loop and ordered slot reduction at L1 only. Trust POSIX
 `pthread_create`/`pthread_join`, the OS online CPU count and scheduler, and C11
@@ -106,7 +107,7 @@ and parent `lean_dec_ref` only after all joins. No shared RC proof is assumed.
 
 **Equal-work pool (same runtime file).**
 
-`ln_pool_eqwork` is a second separate hybrid project entry, again outside the 165
+`ln_pool_eqwork` is a second separate hybrid project entry, again outside the 166
 lean.h forwarders. Trust its 17 `UInt64` arguments (n, W and 15 padded interior
 cuts), the `__attribute__((noinline, used))` SplitMix64 chunk kernel
 `ln_eqwork_chunk` with its `#pragma clang loop vectorize(disable)` loop, and the
@@ -193,7 +194,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 891 lines\
+`LeanNative/IR/LCNFIngest.lean`, 893 lines\
 `LeanNative/Driver/BuildExe.lean`, 1299 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and

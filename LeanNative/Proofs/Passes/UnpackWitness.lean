@@ -20,7 +20,7 @@ open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm)
 
 theorem optimizeAll_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
-    (hstore : ObjSetterSpec ext) (hloc : ∀ n₀, ExtLocal n₀ ext)
+    (hstore : ObjSetterSpec ext) (hdel : ObjDeleterSpec ext) (hloc : ∀ n₀, ExtLocal n₀ ext)
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI (unpackLoops m) (InlineCases.runModule (unpackLoops m)))
@@ -28,7 +28,7 @@ theorem optimizeAll_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     (spec : NatShimSpec ext) (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
       m (optimizeAll m) := by
-  have h1 := runModule_refines hstore hloc Analysis.UnpackPlan.plan m
+  have h1 := runModule_refines hstore hdel hloc Analysis.UnpackPlan.plan m
   have h2 := optimizeModule_refines hX hN hSet hInline hLU spec range
     (by rw [show (unpackLoops m).externSigs = m.externSigs from runModule_externSigs _ m]; exact objects)
   rw [← optimizeModuleCore_eq] at h2
@@ -36,14 +36,33 @@ theorem optimizeAll_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
 
 /-! ## One oracle for all premises -/
 
-/-- `lean_native_rt_ctor_set` on an object that nobody shares, and the shims of `model'`. -/
+/-- `lean_native_rt_ctor_set` and `lean_native_rt_del_object` on an object that nobody shares, and the shims of `model'`. -/
 def model2 : ExtOracle := fun fn args h Q =>
   if fn = setter then ∃ a w v o, args = [.ptr a, .word .i32 w, v] ∧ h.lookup? a = some o ∧ o.rc = 1 ∧
     w.toNat < o.objs.length ∧ Q .unit (h.writeCell a { o with objs := o.objs.set w.toNat v })
+  else if fn = deleter then (∃ a o, args = [.ptr a] ∧ h.lookup? a = some o ∧ o.rc = 1 ∧ Q .unit (h.eraseCell a)) ∨
+    ∃ t, args = [.imm t] ∧ Q .unit h
   else model' fn args h Q
 
-theorem model2_off {fn : String} (h : fn ≠ setter) : model2 fn = model' fn := by
-  funext args hp Q; simp only [model2, h, ↓reduceIte]
+theorem model2_off {fn : String} (h : fn ≠ setter ∧ fn ≠ deleter) : model2 fn = model' fn := by
+  funext args hp Q; simp only [model2, h.1, h.2, ↓reduceIte]
+
+theorem model2_del : ObjDeleterSpec model2 := by
+  constructor
+  · intro a h o Q hl hr
+    simp only [model2, show deleter ≠ setter by decide, ↓reduceIte]
+    constructor
+    · rintro (⟨a', o', he, -, -, hq⟩ | ⟨t, he, -⟩)
+      · cases he; exact hq
+      · cases he
+    · exact fun hq => .inl ⟨a, o, rfl, hl, hr, hq⟩
+  · intro t h Q
+    simp only [model2, show deleter ≠ setter by decide, ↓reduceIte]
+    constructor
+    · rintro (⟨a', o', he, -⟩ | ⟨t', he, hq⟩)
+      · cases he
+      · exact hq
+    · exact fun hq => .inr ⟨t, rfl, hq⟩
 
 theorem model2_store : ObjSetterSpec model2 := by
   intro a w v h o Q hl hr hi
@@ -65,21 +84,21 @@ theorem model2_range : RangeShimSpec model2 where
   arith op := by rw [model2_off (by cases op <;> decide)]; exact model'_range.arith op
   cmp op := by rw [model2_off (by cases op <;> decide)]; exact model'_range.cmp op
   ofNat f s hf := by
-    have : f ≠ setter := by rintro rfl; revert hf; cases s <;> decide
+    have : f ≠ setter ∧ f ≠ deleter := by constructor <;> (rintro rfl; revert hf; cases s <;> decide)
     rw [model2_off this]; exact model'_range.ofNat f s hf
   toNat f s hf := by
-    have : f ≠ setter := by rintro rfl; revert hf; cases s <;> decide
+    have : f ≠ setter ∧ f ≠ deleter := by constructor <;> (rintro rfl; revert hf; cases s <;> decide)
     rw [model2_off this]; exact model'_range.toNat f s hf
   size f hi hf := by
-    have : f ≠ setter := by
-      rintro rfl
-      simp only [RangeSpec.sizes, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
+    have : f ≠ setter ∧ f ≠ deleter := by
+      constructor <;> rintro rfl <;>
+      simp only [RangeSpec.sizes, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf <;>
       rcases hf with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> exact absurd h (by decide)
     rw [model2_off this]; exact model'_range.size f hi hf
 
 theorem model2_setter : ScalarSetter.SetterSpec model2 := by
   intro s fn h tag os pre post old off v Q hf
-  rw [model2_off (by rintro rfl; revert hf; cases s <;> decide)]
+  rw [model2_off (by constructor <;> (rintro rfl; revert hf; cases s <;> decide))]
   exact model'_setter s fn h tag os pre post old off v Q hf
 
 /-- What the arguments of the setter are after a renaming. -/
@@ -108,7 +127,18 @@ theorem model2_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model2 
     obtain ⟨o', hl', h1, h2, h3, h4⟩ := lookup_rel H hab hl
     refine ⟨b, w, v', o', rfl, hl', h1 ▸ hr, (valsRel_length h4) ▸ hi, ρ, aext_refl ρ, .unit, _, hq, rfl, ?_⟩
     exact heapRel_write H hab (by simp [hr]) ⟨h1, h2, h3, valsRel_set hv _ h4⟩
-  · simp only [progOf, model2_off hf] at hc ⊢
+  by_cases hd : fn = deleter
+  · subst hd
+    simp only [progOf, model2, hf, ↓reduceIte] at hc ⊢
+    rcases hc with ⟨a, o, rfl, hl, hr, hq⟩ | ⟨t, rfl, hq⟩
+    · match args', hV with
+      | [_], ⟨⟨b, hab, e⟩, _⟩ =>
+        subst e
+        obtain ⟨o', hl', h1, -⟩ := lookup_rel H hab hl
+        exact .inl ⟨b, o', rfl, hl', h1 ▸ hr, ρ, aext_refl ρ, .unit, _, hq, rfl, heapRel_erase H hab⟩
+    · match args', hV with
+      | [_], ⟨e, _⟩ => cases e; exact .inr ⟨t, rfl, ρ, aext_refl ρ, .unit, _, hq, rfl, H⟩
+  · simp only [progOf, model2_off ⟨hf, hd⟩] at hc ⊢
     exact model'_rename n₀ m fn args args' hR hO ρ Q hc H hV
 
 /-- `model'` reads no heap and changes none. -/
@@ -153,7 +183,19 @@ theorem model2_local (n₀ : Nat) : ExtLocal n₀ model2 := by
       (o' := { o' with objs := o'.objs.set w.toNat v' }) (by simp [hr]) ⟨h1, h2, h3, valsRel_set hv _ h4⟩
     exact ⟨b, w, v', o', rfl, hl', h1 ▸ hr, (valsRel_length h4) ▸ hi, ρ, .unit, _, aext_refl ρ, hq, rfl,
       hw.1, hw.2⟩
-  · rw [model2_off hf] at hc ⊢
+  by_cases hd : fn = deleter
+  · subst hd
+    simp only [model2, hf, ↓reduceIte] at hc ⊢
+    rcases hc with ⟨a, o, rfl, hl, hr, hq⟩ | ⟨t, rfl, hq⟩
+    · match args', hV with
+      | [_], ⟨⟨b, hab, e⟩, _⟩ =>
+        subst e
+        obtain ⟨o', hl', h1, -⟩ := H.lookup hab hl
+        have hw := H.erase hab
+        exact .inl ⟨b, o', rfl, hl', h1 ▸ hr, ρ, .unit, _, aext_refl ρ, hq, rfl, hw.1, hw.2⟩
+    · match args', hV with
+      | [_], ⟨e, _⟩ => cases e; exact .inr ⟨t, rfl, ρ, .unit, _, aext_refl ρ, hq, rfl, H, Same.refl _ _⟩
+  · rw [model2_off ⟨hf, hd⟩] at hc ⊢
     obtain ⟨v, hp, hq, k⟩ := model'_pure hc
     exact k hV ⟨ρ, v, hR, aext_refl ρ, hq, hp ρ, H, Same.refl _ _⟩
 
@@ -170,7 +212,13 @@ theorem model2_norm (m : Module) : ExtNorm (progOf model2 m) := by
       · exact lookup_objs_norm hh hl x h1
       · exact ha _ (by simp)
     · exact hh c (List.mem_filter.mp hm).1 x hx
-  · simp only [progOf, model2_off hf] at hc ⊢
+  by_cases hd : fn = deleter
+  · subst hd
+    simp only [progOf, model2, hf, ↓reduceIte] at hc ⊢
+    rcases hc with ⟨a, o, rfl, hl, hr, hq⟩ | ⟨t, rfl, hq⟩
+    · exact .inl ⟨a, o, rfl, hl, hr, hq, trivial, eraseCell_norm hh⟩
+    · exact .inr ⟨t, rfl, hq, trivial, hh⟩
+  · simp only [progOf, model2_off ⟨hf, hd⟩] at hc ⊢
     exact model'_norm m fn args h Q hc ha hh
 
 theorem model2_objExt (sigs) : ObjExt sigs model2 := by
@@ -185,7 +233,14 @@ theorem model2_objExt (sigs) : ObjExt sigs model2 := by
     rcases List.mem_or_eq_of_mem_set hx with h1 | rfl
     · exact (hh.lookup hl) x h1
     · exact hv.2.2.1 rfl
-  · rw [model2_off hf] at hc ⊢
+  by_cases hd : f = deleter
+  · subst hd
+    simp only [model2, hf, ↓reduceIte] at hc ⊢
+    cases hs
+    rcases hc with ⟨a, o, rfl, hl, hr, hq⟩ | ⟨t, rfl, hq⟩
+    · exact .inl ⟨a, o, rfl, hl, hr, hq, fun hb => absurd hb (by decide), hh.eraseCell a⟩
+    · exact .inr ⟨t, rfl, hq, fun hb => absurd hb (by decide), hh⟩
+  · rw [model2_off ⟨hf, hd⟩] at hc ⊢
     exact model'_objExt sigs f s hs vs h Q hv hh hc
 
 /-! ## A loop that the stage changes -/
@@ -218,7 +273,7 @@ theorem loop_firing :
     loopModule.decls.map (fun d => (d.name, allocs d.body)) = [("go", 1), ("run", 1)] ∧
     (UnpackLoops.runModule (fun _ => loopPlan) loopModule).decls.map (fun d => (d.name, allocs d.body)) =
       [("go", 0), ("run", 0), ("go.w", 0)] :=
-  ⟨runModule_refines model2_store model2_local _ _, by decide +kernel, by decide +kernel⟩
+  ⟨runModule_refines model2_store model2_del model2_local _ _, by decide +kernel, by decide +kernel⟩
 
 /-- Refused: a worker with the name of a function of the module, two workers with one name, and a module that
     defines the runtime's setter itself. -/

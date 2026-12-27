@@ -42,6 +42,7 @@ def allRuntimeShimAbis : List RuntimeShimAbi :=
   , { symbol := "lean_native_rt_ctor_num_objs", paramTys := [.ptr 0], retTy := .int .i32 }
   , { symbol := "lean_native_rt_ctor_get", paramTys := [.ptr 0, .int .i32], retTy := .ptr 0 }
   , { symbol := "lean_native_rt_ctor_set", paramTys := [.ptr 0, .int .i32, .ptr 0], retTy := .void }
+  , { symbol := "lean_native_rt_del_object", paramTys := [.ptr 0], retTy := .void }
   , { symbol := "lean_native_rt_ctor_set_tag", paramTys := [.ptr 0, .int .i8], retTy := .void }
   , { symbol := "lean_native_rt_ctor_get_uint8", paramTys := [.ptr 0, .int .i32], retTy := .int .i8 }
   , { symbol := "lean_native_rt_ctor_set_uint8", paramTys := [.ptr 0, .int .i32, .int .i8], retTy := .void }

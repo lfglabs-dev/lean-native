@@ -24,7 +24,7 @@ Deterministic, fuel-bounded (zero `partial`) 1-to-1 lowering from upstream
   (toolchain `@[extern]` callees through `lean_native_rt_*` shims, project FFI directly);
   a nullary non-extern callee is a C data global or once-cell, read through the
   `__lnir_const_<sym>` wrapper recorded in `Module.constReads`
-- `Code.{inc,dec}` → `LNIR0.Code.{rcInc,rcDec}`; `Code.del` requires stock C
+- `Code.{inc,dec}` → `LNIR0.Code.{rcInc,rcDec}`; `Code.del` → `lean_native_rt_del_object`, which frees the cell and leaves its fields alone
 - `Code.cases` → `LNIR0.Code.cases`; `Code.{jp,jmp}` → `LNIR0.Code.{jp,jmp}`
 - `Code.{return,unreach}` → `LNIR0.Code.{ret,unreachable}`
 - `LetValue.pap` → `PrimOp.fnAddr` + `lean_native_rt_alloc_closure` + `lean_native_rt_closure_set`
@@ -393,11 +393,13 @@ def lowerImpureCode : Nat → IngestCtx → Lean.Compiler.LCNF.Code .impure → 
         | .error s!"unbound dec variable {repr fv}"
       let (k', ctx') ← lowerImpureCode fuel ctx k
       .ok (.rcDec vid n k', ctx')
-    | .del .. =>
-      -- Reset has transferred ownership of the fields. Unlike `lean_del_object`,
-      -- `rcDec` can release those fields again. Keep the whole declaration in C.
-      -- Reject before inlining so callers cannot inherit an invalid decrement.
-      .error "unsupported LCNF del: requires shallow constructor deletion"
+    | .del fv k => do
+      -- The fields have other owners by now. `rcDec` would release them again, so this is the runtime's own function.
+      let some (vid, _) := ctx.lookupVar? fv
+        | .error s!"unbound del variable {repr fv}"
+      let (unitV, ctx1) := ctx.allocTemp
+      let (k', ctx2) ← lowerImpureCode fuel ctx1 k
+      .ok (.call unitV .unit "lean_native_rt_del_object" [vid] k', ctx2)
     | .jp funDecl k =>
       match funDecl with
       | .mk jpFv _ params _ jpBody => do

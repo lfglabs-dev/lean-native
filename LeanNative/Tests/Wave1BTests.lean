@@ -97,9 +97,13 @@ private def rcFixture (shallow : Bool) : Lean.Compiler.LCNF.Decl .impure :=
     recursive := false
     inlineAttr? := none }
 
-#guard match lowerImpureDecl (rcFixture true) with
-  | .error msg => msg == "unsupported LCNF del: requires shallow constructor deletion"
-  | .ok _ => false
+-- A shallow deletion is a call of the runtime's own function, and the validator accepts just that.
+#guard Id.run do
+  let src := rcFixture true
+  let .ok d := lowerImpureDecl src | return false
+  let .call 2 .unit "lean_native_rt_del_object" [0] (.ret 1) := d.body | return false
+  return LeanNative.Proofs.Ingest.validateDecl src d &&
+    !LeanNative.Proofs.Ingest.validateDecl (rcFixture false) d
 
 -- The real decrement image doubles as a forged translation of the shallow deletion.
 #guard Id.run do

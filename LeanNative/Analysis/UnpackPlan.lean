@@ -41,7 +41,7 @@ def useful (good : String → Bool) (K : Bool) (J : Joins) : Code → VarId → 
     (as.contains x && (match op with | .projObj _ | .projScalar .. | .ctorTag | .isShared => true | _ => false)) || useful good K J k x
   | .alloc d _ os _ k, x => (os.contains x && useful good K J k d) || useful good K J k x
   | .reuse _ _ _ _ _ k, x => useful good K J k x
-  | .call _ _ f as k, x => (as.contains x && good f) || (as.head? == some x && f == setter) || useful good K J k x
+  | .call _ _ f as k, x => (as.contains x && good f) || (as.head? == some x && (f == setter || f == deleter)) || useful good K J k x
   | .cases y as d, x => x == y || usefulAlts good K J as x || (match d with | some d => useful good K J d x | none => false)
   | .jp i ps b k, x =>
     let J' := (i, ps.map fun p => useful good K J b p.id) :: J

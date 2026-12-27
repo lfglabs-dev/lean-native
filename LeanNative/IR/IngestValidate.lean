@@ -164,7 +164,10 @@ def normCode (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) :
       let (x, _) ← nLook c fv; let (t, nx, nj) ← normCode pkgPfx callees n R J c r; some (tN 4 :: tN x :: tN k :: t, nx, nj)
     | .dec fv k _ _ _ r => do
       let (x, _) ← nLook c fv; let (t, nx, nj) ← normCode pkgPfx callees n R J c r; some (tN 5 :: tN x :: tN k :: t, nx, nj)
-    | .del .. => none -- Shallow deletion has no LNIR0 encoding.
+    | .del fv r => do
+      let (x, _) ← nLook c fv
+      let (t, nx, nj) ← normCode pkgPfx callees n R J (c.1, c.2 + 1) r
+      some (tN 6 :: tN c.2 :: tT .unit :: tS "lean_native_rt_del_object" :: tV [x] :: t, nx, nj)
     | .let ld r => do
       let dstTy ← (classifyImpureType? ld.type).toOption
       let simpleAt (c0 : NCtx) (pre : List Tok) (ty : LNIRType) (hd : Nat → List Tok) :

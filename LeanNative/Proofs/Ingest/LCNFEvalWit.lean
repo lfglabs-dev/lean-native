@@ -116,10 +116,10 @@ theorem del_as_rcDec_stuck (prog : ProgEnv) (Q : Val → Heap → Prop) :
         cases hx
         exact absurd hwf (by decide)
 
-/-- The projection succeeds but ingest rejects the following shallow deletion. -/
-theorem del_ingest_rejected :
-    lowerImpureCode 16384 { vars := [(fvX, 0, .obj)], nextVar := 1 } delBody =
-      .error "unsupported LCNF del: requires shallow constructor deletion" := by
+/-- Ingest calls the runtime's own function, which leaves the fields alone, and not `rcDec`. -/
+theorem del_ingest :
+    (lowerImpureCode 16384 { vars := [(fvX, 0, .obj)], nextVar := 1 } delBody).toOption.map (·.1) =
+      some (.letOp 1 .obj (.projObj 0) [0] (.call 2 .unit "lean_native_rt_del_object" [0] (.ret 1))) := by
   rfl
 
 /-! ## The two C4 counterexamples (`IngestUnfoldCex`) are outside `DeclInFragment`

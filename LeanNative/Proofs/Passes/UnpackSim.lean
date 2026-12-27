@@ -361,6 +361,12 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
           have hn := List.find?_some hf
           simp only [beq_iff_eq] at hn
           exact absurd (hn.trans hc.1) (hc.2 d (List.mem_of_find?_eq_some hf))
+        split at hst
+        · rename_i hc
+          simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, bne_iff_ne] at hc
+          have hn := List.find?_some hf
+          simp only [beq_iff_eq] at hn
+          exact absurd (hn.trans hc.1) (hc.2 d (List.mem_of_find?_eq_some hf))
         · cases hst
       split at h
       · rename_i d' hd'
@@ -414,11 +420,16 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       rw [hm] at h2; cases h2
       split at h
       · rename_i s1 hst
-        split at hst
-        case isFalse => cases hst
-        rename_i hc
-        simp only [Bool.and_eq_true, beq_iff_eq] at hc
-        obtain ⟨hR', q, H'⟩ := store_ok hs.spec hst H (norms_ok H hvs) (hc.1 ▸ hx)
+        obtain ⟨hR', q, H'⟩ : ∃ hR', Qmid .unit hR' ∧ St n₀ F W G s1 hR' hO' := by
+          split at hst
+          · rename_i hc
+            simp only [Bool.and_eq_true, beq_iff_eq] at hc
+            exact store_ok hs.spec hst H (norms_ok H hvs) (hc.1 ▸ hx)
+          split at hst
+          · rename_i hc
+            simp only [Bool.and_eq_true, beq_iff_eq] at hc
+            exact drop_ok hs.del hst H (norms_ok H hvs) (hc.1 ▸ hx)
+          · cases hst
         exact (ihk _ _ q).2 F W G s1 hO' _ jps' K R f c' n' H' (envOK_set (sv := .lit .unit) hE _ rfl) hj hK h
       split at h
       · rename_i d' hd'

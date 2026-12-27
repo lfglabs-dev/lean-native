@@ -9,8 +9,8 @@ call first appends one entry to the object at address 0, made from the name of t
 arguments. `runModule_logged` says that the pass is right for this oracle too. A caller that holds address 0 can read
 the log, so the new module makes the calls of the old one, with the same arguments, in the same order.
 
-The runtime's setter of object fields is not logged: the pass may drop a call of it. As everywhere, this is about runs
-that end.
+The runtime's setter of object fields and its deletion of an object are not logged: the pass may drop a call of them.
+As everywhere, this is about runs that end.
 -/
 
 namespace LeanNative.Proofs.Passes.UnpackLoopsPass
@@ -27,7 +27,7 @@ def note (e : Nat) (h : Heap) : Heap :=
 
 /-- `ext` with a log. `enc` turns the name of the function and the values of the arguments into a number. -/
 def logged (enc : String → List (Option ValTree) → Nat) (ext : ExtOracle) : ExtOracle := fun fn args h Q =>
-  if fn = setter then ext fn args h Q else ext fn args (note (enc fn (args.map (denote h))) h) Q
+  if fn = setter ∨ fn = deleter then ext fn args h Q else ext fn args (note (enc fn (args.map (denote h))) h) Q
 
 theorem denotes_eq {n₀ : Nat} {ρ : AMap} {G : Addr → Bool} {hR hO : Heap} (H : Rel n₀ ρ G hR hO) :
     ∀ {vs ws : List Val}, ValsRel ρ vs ws → ws.map (denote hO) = vs.map (denote hR)
@@ -76,7 +76,7 @@ theorem logged_local {enc : String → List (Option ValTree) → Nat} {ext : Ext
     (n₀ : Nat) (hn : 0 < n₀) : ExtLocal n₀ (logged enc ext) := by
   intro fn args args' hR hO ρ G Q hc H hV
   unfold logged at hc ⊢
-  by_cases hf : fn = setter
+  by_cases hf : fn = setter ∨ fn = deleter
   · simp only [hf, ↓reduceIte] at hc ⊢
     exact hloc n₀ _ args args' hR hO ρ G Q hc H hV
   · simp only [hf, ↓reduceIte] at hc ⊢
@@ -96,17 +96,24 @@ theorem logged_local {enc : String → List (Option ValTree) → Nat} {ext : Ext
     exact h
 
 /-- **The pass keeps the calls of functions outside the module, their arguments and their order**, for every plan. -/
-theorem runModule_logged {ext : ExtOracle} (hset : ObjSetterSpec ext) (hloc : ∀ n₀, ExtLocal n₀ ext)
+theorem runModule_logged {ext : ExtOracle} (hset : ObjSetterSpec ext) (hdel : ObjDeleterSpec ext) (hloc : ∀ n₀, ExtLocal n₀ ext)
     (enc : String → List (Option ValTree) → Nat) (plan : Module → Plan) (m : Module) :
     ModRefines (logged enc ext) (fun f ps r e h => unpackAdm f ps r e h ∧ 0 < h.nextAddr) m (runModule plan m) := by
   unfold runModule
   cases hb : build (plan m) m with
   | none => exact ModRefines.refl _ _ _
   | some m' =>
-    refine build_refines_at (N := (0 < ·)) ?_ (logged_local hloc) hb
-    intro a w v h o Q hl hr hi
-    simp only [logged, ↓reduceIte]
-    exact hset a w v h o Q hl hr hi
+    refine build_refines_at (N := (0 < ·)) ?_ ?_ (logged_local hloc) hb
+    · intro a w v h o Q hl hr hi
+      simp only [logged, true_or, ↓reduceIte]
+      exact hset a w v h o Q hl hr hi
+    · constructor
+      · intro a h o Q hl hr
+        simp only [logged, or_true, ↓reduceIte]
+        exact hdel.1 a h o Q hl hr
+      · intro t h Q
+        simp only [logged, or_true, ↓reduceIte]
+        exact hdel.2 t h Q
 
 /-! ## The log sees the order -/
 
