@@ -505,9 +505,9 @@ class ManifestTests(unittest.TestCase):
         out = self.passes('--write', '--base', 'HEAD', script=script)
         self.assertRegex(out, r'product +1 +\d+ +\+3  runtime/lean_native_rt\.c\n')
         self.assertRegex(out, r'named +1 +\d+ +\+2  LeanNative/IR/LNIR0\.lean\n')
-        self.assertRegex(out, r'product +547 +\d+ +\+3  TOTAL, \+0 files')
+        self.assertRegex(out, r'product +548 +\d+ +\+3  TOTAL, \+0 files')
         self.assertRegex(out, r'named +11 +\d+ +\+2  TOTAL, \+0 files')
-        self.assertRegex(out, r'product\+named +558 +\d+ +\+5  TOTAL, \+0 files')
+        self.assertRegex(out, r'product\+named +559 +\d+ +\+5  TOTAL, \+0 files')
         self.assertRegex(out, r'experimental +\d+ +\d+ +\+0  TOTAL, \+0 files')
         self.fails('git does not know the base nowhere', args=('--base', 'nowhere'), script=script, only=True)
 
