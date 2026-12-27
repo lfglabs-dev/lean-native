@@ -3019,6 +3019,8 @@ def pureKernelTheoremsRuntimeCalls : List Name :=
   , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_of
   , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from
   , ``LeanNative.Proofs.Lowering.RtSim.ptrEq_answer
+  , ``LeanNative.Proofs.Lowering.RtSim.keeps_true
+  , ``LeanNative.Proofs.Lowering.RtSim.keepsN_keeps
   , ``LeanNative.Proofs.Continuity.RtModel.model_laws
   , ``LeanNative.Proofs.Continuity.RtModel.model_laws_free
   , ``LeanNative.Proofs.Continuity.RtModel.no_laws_without_stop
@@ -3026,6 +3028,7 @@ def pureKernelTheoremsRuntimeCalls : List Name :=
   , ``LeanNative.Proofs.Continuity.RtWitness.ext_laws
   , ``LeanNative.Proofs.Continuity.RtWitness.say_laws
   , ``LeanNative.Proofs.Continuity.RtWitness.laws_together
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_keeps
   , ``LeanNative.Proofs.Continuity.RtWitness.say_ok
   , ``LeanNative.Proofs.Continuity.RtWitness.say_emitted
   , ``LeanNative.Proofs.Continuity.RtWitness.say_returns
@@ -3041,6 +3044,7 @@ def pureKernelTheoremsRuntimeCalls : List Name :=
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_twice
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_silent
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_swapped
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_count
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_start
   ]
 

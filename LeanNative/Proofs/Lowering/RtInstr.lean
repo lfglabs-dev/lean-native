@@ -14,10 +14,10 @@ open LeanNative.Semantics LeanNative.Backend.TargetIR LeanNative.Proofs.Lowering
 open LeanNative.Backend.RuntimeAbi LeanNative.Proofs.Lowering.ObjRel LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Lowering.RcSplit
 
-variable {mod_ : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {Rel : MemRel}
+variable {mod_ : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {Safe : SafeHeap} {Rel : MemRel}
   {sig : String → Option (List LLVMType × LNIRType)} {ext : String → List Val → Heap → (Val → Heap → Prop) → Prop}
 
-theorem letLit_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) {rt n lbl acc st d ty lit k st'}
+theorem letLit_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns mod_) {rt n lbl acc st d ty lit k st'}
     (h : lowerCodeCFG rt (n + 1) lbl [] acc st (.letLit d ty lit k) = some st') :
     ∃ ins st1 o, LineB st st1 d ty o ∧ lowerCodeCFG rt n lbl [] (acc ++ ins) st1 k = some st' ∧
       ∀ φ h σ, Rel φ h σ.mem → Step mod_ oracle Stops σ ins
@@ -37,9 +37,10 @@ theorem letLit_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) 
       (opOld_var _ (call_lt st _ (by omega)))
 
 /-- Reference counts, for a variable of any type. -/
-theorem rc_sim (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) (inc : Bool) {φ h h1 env σ nt nj Lk x v m ty op}
+theorem rc_sim (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns mod_) (inc : Bool) {φ h h1 env σ nt nj Lk x v m ty op}
     (hE : EnvR φ h.nextAddr nt nj Lk env σ) (hR : Rel φ h σ.mem) (hx : Lk x = some (ty, op)) (hv : env.lookup? x = some v)
-    (hh : (if inc then heapRcInc h v m else heapRcDec h v m) = some h1) :
+    (hh : (if inc then heapRcInc h v m else heapRcDec h v m) = some h1) (hS0 : Safe h)
+    (hS : ∀ j h', j ≤ m → (if inc then heapRcInc h v j else heapRcDec h v j) = some h' → Safe h') :
     Step mod_ oracle Stops σ (if ty = .obj then
         List.replicate m (rcInstr (if inc then "lean_native_rt_inc" else "lean_native_rt_dec") op) else [])
       fun σ' => ∃ φ', Moved Rel φ h nt nj σ φ' h1 σ' := by
@@ -50,7 +51,16 @@ theorem rc_sim (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) (inc 
   cases ty with
   | obj =>
     simp only [ite_true]
-    refine rc_step L hM inc e3 m hR e2 e4 ?_
+    refine rc_step L hM inc e3 m hR e2 e4 ?_ fun j h' hj he => ?_
+    rotate_left
+    · cases j with
+      | zero => have : h = h' := by cases inc <;> simpa [incSteps, decSteps] using he
+                exact this ▸ hS0
+      | succ j =>
+        refine hS (j + 1) h' hj ?_
+        cases inc
+        · simpa [heapRcDec_eq_decSteps _ _ _ (L.wf _ _ _ hR).2] using he
+        · simpa [heapRcInc_eq_incSteps] using he
     cases m with
     | zero => have := h0 v hh; subst this; cases inc <;> rfl
     | succ m =>
@@ -91,11 +101,12 @@ theorem voidShim_unit {f ty} (h : voidShim f ty = true) : ty = .unit := by
   simp only [voidShim, Bool.and_eq_true, beq_iff_eq] at h; exact h.1
 
 /-- A call of a declared function, from the one law for all of them. -/
-theorem extern_call {S : Sigs} (L : RtLaws oracle Stops Rel S.ext ext) {φ h env σ Q} {st : LowerState} {f ty} {args : List VarId} {vals ps}
+theorem extern_call {S : Sigs} (L : RtLaws oracle Stops Safe Rel S.ext ext) {φ h env σ Q} {st : LowerState} {f ty} {args : List VarId} {vals ps}
     (hE : EnvR φ h.nextAddr st.nextTmp st.nextJpUid st.lookupVar? env σ) (hR : Rel φ h σ.mem)
     (hc : callOK S f (args.map (tyOf st.varTys)) ty = true) (hloc : S.loc f = none)
     (hnf : mod_.fns.find? (fun g => g.name == f) = none)
-    (hv : args.mapM env.lookup? = some vals) (hp : args.mapM (argPairOf st) = some ps) (hq : ext f vals h Q) :
+    (hv : args.mapM env.lookup? = some vals) (hp : args.mapM (argPairOf st) = some ps) (hq : ext f vals h Q)
+    (hS : ∀ v h', Q v h' → Safe h') :
     CallSteps mod_ oracle Stops Rel f ps ty φ h σ Q := by
   obtain ⟨tys, lvs, h1, h2, h3, h4⟩ := callArgs hE hv hp
   simp only [callOK, hloc, Bool.and_eq_true, Bool.not_eq_true'] at hc
@@ -110,10 +121,10 @@ theorem extern_call {S : Sigs} (L : RtLaws oracle Stops Rel S.ext ext) {φ h env
       exact List.map_inj_right (fun _ _ e => Option.some.inj e) |>.1 this
     intro nt nj
     refine ⟨fun d n hn hvs => ?_, fun hvs => ?_⟩
-    · exact obeys_step (L.ext f ltys rty hs) hll hnf hR hT h2 h4 h3 hq hvs
+    · exact obeys_step (L.ext f ltys rty hs) hll hnf hR hT h2 h4 h3 ⟨hq, hS⟩ hvs
         (fun _ hr => varReg_freshJ (RegBelowJ.mono hr hn (Nat.le_refl _)) d) (opOld_var _ (Nat.lt_succ_self _))
     · have hu := voidShim_unit hvs
-      refine (obeys_stepV (nt := nt) (nj := nj) (L.ext f ltys rty hs) hll hnf hR hT h2 h4 h3 hq).mono ?_
+      refine (obeys_stepV (nt := nt) (nj := nj) (L.ext f ltys rty hs) hll hnf hR hT h2 h4 h3 ⟨hq, hS⟩).mono ?_
       rintro σ' ⟨φ', v, h', q, m, hv'⟩
       obtain rfl := hv' hu
       exact ⟨φ', _, h', q, m, ⟨rfl, trivial⟩, Or.inr ⟨_, _, rfl⟩, by simp⟩
@@ -143,7 +154,7 @@ theorem icmp_run (R : RunCall) (σ : ExecState) (c : RegName) (p : ICmpPred) (w 
   simp only [execInstrsBy, icmp_bits R σ c p w oa ob a b ha hb]
 
 /-- The instructions in front of the tag tests leave the tag in the last register. -/
-theorem objPre_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) {φ h σ nt nj o v t} (hR : Rel φ h σ.mem)
+theorem objPre_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns mod_) {φ h σ nt nj o v t} (hR : Rel φ h σ.mem)
     (ho : OpOldJ nt nj o) (hv : ValRel φ v (evalOperand σ o)) (hp : ∀ a, v = .ptr a → a < h.nextAddr) (ht : scrutTag h v = some t) :
     Step mod_ oracle Stops σ (objPre o nt) fun σ' =>
       ∃ φ', Moved Rel φ h nt nj σ φ' h σ' ∧ evalOperand σ' (.reg (tmpReg (nt + 3))) = .bits .i32 (BitVec.ofNat 32 t) := by

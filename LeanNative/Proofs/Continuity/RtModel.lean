@@ -9,6 +9,8 @@ import LeanNative.Proofs.Continuity.RtNorm
 The memory of this model is an encoding of the LNIR0 heap (`enc`), not the byte layout of the C runtime. So the model
 shows that the laws contradict neither each other nor the evaluator. It does not show that the C code meets them.
 
+It meets the laws for every `Safe`.
+
 The model has `cap` blocks. It has no answer only to a call that needs one more (`Full`), and this is the only stop.
 A heap that leaves one block free needs no stop at all (`model_laws_free`). For all heaps at once this is impossible,
 whatever the oracle is (`no_laws_without_stop`): there are only `2 ^ 64` pointers.
@@ -851,13 +853,19 @@ end Alloc
 abbrev semOf (F : Meaning) : String → List Val → Heap → (Val → Heap → Prop) → Prop :=
   fun f vs h Q => ∃ r, F f vs h = some r ∧ Q r.1 r.2
 
+/-- A function that obeys a meaning obeys every meaning that allows less. -/
+theorem ObeysOn.weaken {oracle Stops Pre Rel f ltys rty} {sem sem' : List Val → Heap → (Val → Heap → Prop) → Prop}
+    (H : ObeysOn oracle Stops Pre Rel f ltys rty sem) (hs : ∀ vs h Q, sem' vs h Q → sem vs h Q) :
+    ObeysOn oracle Stops Pre Rel f ltys rty sem' :=
+  fun φ h m tys vals lvs Q a b c d q => H φ h m tys vals lvs Q a b c d (hs _ _ _ q)
+
 theorem laws_on {K : Nat} {sig : Table} {F : Meaning} {Stops : StopsAt} {Pre : MemRel} (E : ExtFits K sig F)
-    (G : Allows K sig F Stops Pre) : RtLawsOn (model sig F) Stops Pre (Holds K) sig (semOf F) where
+    (G : Allows K sig F Stops Pre) (Safe : SafeHeap) : RtLawsOn (model sig F) Stops Safe Pre (Holds K) sig (semOf F) where
   wf φ h m hP := by obtain ⟨r, n, H, -⟩ := G φ h m hP; exact ⟨H.inv.ptrs, H.inv.keys⟩
   inj φ h m hP := by obtain ⟨r, n, H, -⟩ := G φ h m hP; exact live_inj H
-  ext := law_ext E G
-  inc := law_inc E G
-  dec := law_dec E G
+  ext f l r hf := ObeysOn.weaken (law_ext E G f l r hf) fun _ _ _ q => q.1
+  inc := ObeysOn.weaken (law_inc E G) fun _ _ _ ⟨v, h', a, b, _, q⟩ => ⟨v, h', a, b, q⟩
+  dec := ObeysOn.weaken (law_dec E G) fun _ _ _ ⟨v, h', a, b, _, q⟩ => ⟨v, h', a, b, q⟩
   get := law_get E G
   getScalar := law_getScalar E G
   tag := law_tag E G
@@ -867,17 +875,18 @@ theorem laws_on {K : Nat} {sig : Table} {F : Meaning} {Stops : StopsAt} {Pre : M
   unbox := law_unbox E G
   box32 := law_box32 E G
   unbox32 := law_unbox32 E G
-  ctor φ h m slot? tag objs lvs scs v h' hr ht hl hz hs _ ho hb hsl he :=
+  ctor φ h m slot? tag objs lvs scs v h' hr ht hl hz hs _ ho hb hsl he _ :=
     law_ctor E G h m φ slot? objs lvs scs v h' hr ht hl hz hs ho hb hsl he
 
 /-- **The laws hold together**: the model meets each of them, for every table and meaning with `ExtFits`. A call stops
 only if there is no memory left. -/
-theorem model_laws {K : Nat} {sig : Table} {F : Meaning} (E : ExtFits K sig F) :
-    RtLaws (model sig F) (Full sig F) (Holds K) sig (semOf F) := laws_on E (allows_full K sig F)
+theorem model_laws {K : Nat} {sig : Table} {F : Meaning} (E : ExtFits K sig F) (Safe : SafeHeap) :
+    RtLaws (model sig F) (Full sig F) Safe (Holds K) sig (semOf F) := laws_on E (allows_full K sig F) Safe
 
 /-- **No stop is needed**: a call that starts with one free block has an answer. -/
-theorem model_laws_free {K : Nat} {sig : Table} {F : Meaning} (E : ExtFits K sig F) :
-    RtLawsOn (model sig F) (fun _ _ _ => False) (Free K) (Holds K) sig (semOf F) := laws_on E (allows_free K sig F)
+theorem model_laws_free {K : Nat} {sig : Table} {F : Meaning} (E : ExtFits K sig F) (Safe : SafeHeap) :
+    RtLawsOn (model sig F) (fun _ _ _ => False) Safe (Free K) (Holds K) sig (semOf F) :=
+  laws_on E (allows_free K sig F) Safe
 
 /-! ## Why some stop is needed for all heaps -/
 
@@ -904,7 +913,7 @@ theorem length_le_of_inj {f : Addr → Nat} : ∀ (N : Nat) (l : List Addr), l.N
       omega
 
 /-- Without a stop, `k` allocations in a row succeed for every `k`. -/
-theorem grow {oracle Rel sig ext φ h m} (L : RtLaws oracle (fun _ _ _ => False) Rel sig ext) (h0 : Rel φ h m) :
+theorem grow {oracle Rel sig ext φ h m} (L : RtLaws oracle (fun _ _ _ => False) (fun _ => True) Rel sig ext) (h0 : Rel φ h m) :
     ∀ k : Nat, ∃ φ h m, Rel φ h m ∧ ∃ l : List Addr, l.Nodup ∧ l.length = k ∧ ∀ a ∈ l, h.isLive a = true
   | 0 => ⟨φ, h, m, h0, [], List.nodup_nil, rfl, by simp⟩
   | k + 1 => by
@@ -913,7 +922,7 @@ theorem grow {oracle Rel sig ext φ h m} (L : RtLaws oracle (fun _ _ _ => False)
       obtain ⟨o, ho⟩ := Option.isSome_iff_exists.1 (ha a hm)
       exact ((L.wf φ h m h1).1 _ _ ho).1
     have hc := L.ctor φ h m none 0 [] [] [] _ _ h1 (by decide) (by decide) (by decide) (by simp) rfl trivial
-      (fun _ h => by cases h) (by simp) rfl
+      (fun _ h => by cases h) (by simp) rfl trivial
     rcases hc with ⟨er, -, p, -, φ', A, -, -⟩ | ⟨-, h⟩
     · refine ⟨φ', _, _, A.rel, h.nextAddr :: l, List.nodup_cons.2 ⟨fun hm => Nat.lt_irrefl _ (lt _ hm), hd⟩,
         by simp [hl], fun a hm => ?_⟩
@@ -924,19 +933,20 @@ theorem grow {oracle Rel sig ext φ h m} (L : RtLaws oracle (fun _ _ _ => False)
         exact (congrArg Option.isSome (lookup_writeCell_ne h _ hne.symm)).trans (ha a hm)
     · exact h.elim
 
-/-- **No oracle meets the laws for all heaps without a stop**: memory is finite. A relation `Rel` that holds for no
+/-- **No oracle meets the laws for all heaps without a stop**, if every heap is `Safe`: memory is finite. A relation `Rel` that holds for no
 heap meets them, and no other does. -/
-theorem no_laws_without_stop {oracle Rel sig ext φ h m} (L : RtLaws oracle (fun _ _ _ => False) Rel sig ext) :
+theorem no_laws_without_stop {oracle Rel sig ext φ h m} (L : RtLaws oracle (fun _ _ _ => False) (fun _ => True) Rel sig ext) :
     ¬ Rel φ h m := fun h0 => by
   obtain ⟨φ, h, m, h1, l, hd, hl, ha⟩ := grow L h0 (2 ^ 64 + 1)
   have := length_le_of_inj (f := fun a => (BitVec.ofNat 64 (φ a)).toNat) (2 ^ 64) l hd (fun a _ => BitVec.isLt _)
     fun a hm b hm' e => L.inj φ h m h1 a b (ha a hm) (ha b hm') (BitVec.eq_of_toNat_eq e)
   omega
 
-/-- **No C code with a frozen count meets the laws.** `lean.h` never changes the count of a persistent object, and
+/-- **Why the laws have `Safe`: with `Safe := True`, no C code with a frozen count meets them.** `lean.h` never changes the count of a persistent object, and
 `is_exclusive_obj` answers 0 for it. LNIR0 has no such objects: `rcDec` takes the count of every cell down to 1, and then
-the cell is exclusive. So `Rel` relates no heap that has a live cell at the pointer of a persistent object. -/
-theorem no_laws_with_frozen_count {oracle Stops Rel sig ext} (L : RtLaws oracle Stops Rel sig ext) (p : BitVec 64)
+the cell is exclusive. So `Rel` relates no heap that has a live cell at the pointer of a persistent object. A `Safe` that keeps the count of such
+a cell at 2 or more takes the last step out of the laws, as `RtWitness.Counts` does for the streams. -/
+theorem no_laws_with_frozen_count {oracle Stops Rel sig ext} (L : RtLaws oracle Stops (fun _ => True) Rel sig ext) (p : BitVec 64)
     (hd : ∀ m, oracle "lean_native_rt_dec" [.ptr p] m ≠ none)
     (hx : ∀ m, ∃ m', oracle "lean_native_rt_is_exclusive_obj" [.ptr p] m = some ⟨some (.bits .i8 0#8), m'⟩) :
     ∀ (k : Nat) φ h m a o, Rel φ h m → h.lookup? a = some o → o.rc = k + 1 → BitVec.ofNat 64 (φ a) ≠ p
@@ -959,7 +969,7 @@ theorem no_laws_with_frozen_count {oracle Stops Rel sig ext} (L : RtLaws oracle 
       simp [heapRcDec, heapRcDecAux, ho, hk]
     rcases L.dec φ h m [.obj] [.ptr a] [.ptr (BitVec.ofNat 64 (φ a))] (fun _ h' => h' = h.writeCell a { o with rc := k + 1 }) rfl hR
       ⟨⟨_, rfl, rfl⟩, trivial⟩ (by rintro _ hv _ rfl; cases List.mem_singleton.1 hv; exact hb)
-      ⟨_, _, rfl, h1, rfl⟩ with ⟨er, -, _, _, φ', rfl, A, -, -⟩ | ⟨hn, -⟩
+      ⟨_, _, rfl, h1, trivial, rfl⟩ with ⟨er, -, _, _, φ', rfl, A, -, -⟩ | ⟨hn, -⟩
     · exact no_laws_with_frozen_count L _ hd hx k φ' _ _ a _ A.rel (lookup_writeCell_self h a _ (Nat.succ_le_succ (Nat.zero_le k)))
         rfl (by rw [A.keep a hb])
     · exact hd m hn

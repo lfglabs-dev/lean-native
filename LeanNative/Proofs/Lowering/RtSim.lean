@@ -1,4 +1,4 @@
-import LeanNative.Proofs.Lowering.RtScope
+import LeanNative.Proofs.Lowering.RtKeeps
 
 /-!
 # The emitted code of functions with runtime calls (`RtSim`)
@@ -14,7 +14,7 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Backend.LLVMAst LeanNative.Bac
 open LeanNative.Semantics LeanNative.Backend.TargetIR LeanNative.Proofs.Lowering.LowerSim
 open LeanNative.Backend.RuntimeAbi LeanNative.Proofs.Lowering.ObjRel LeanNative.Proofs.Passes.HeapRename
 
-variable {mod_ : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {Rel : MemRel} {S : Sigs}
+variable {mod_ : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {Safe : SafeHeap} {Rel : MemRel} {S : Sigs}
   {ext : String → List Val → Heap → (Val → Heap → Prop) → Prop}
 
 /-! ## A whole function -/
@@ -189,8 +189,9 @@ theorem call_sim {env jps h f dst ty args k Q Qm vals}
       exact Sim.bind hF hB hl2 hc.2 hT hD hA ((hC.2 hvs).mono fun _ b => b.weaken hB.nt) hk
     · exact Sim.bind hF hB hl hc.2 hT hD hA ((hC.1 dst _ (Nat.le_refl _) hvs).mono fun _ b => b.weaken hlt) hk
 
-theorem rc_code {env jps h h1 x v m k Q} (L : RtLaws oracle Stops Rel S.ext ext) (hM : NoShimFns mod_) (inc : Bool)
-    (hv : env.lookup? x = some v) (hh : (if inc then heapRcInc h v m else heapRcDec h v m) = some h1)
+theorem rc_code {env jps h h1 x v m k Q} (L : RtLaws oracle Stops Safe Rel S.ext ext) (hM : NoShimFns mod_) (inc : Bool)
+    (hv : env.lookup? x = some v) (hh : (if inc then heapRcInc h v m else heapRcDec h v m) = some h1) (hS0 : Safe h)
+    (hS : ∀ j h', j ≤ m → (if inc then heapRcInc h v j else heapRcDec h v j) = some h' → Safe h')
     (hk : Sim mod_ oracle Stops Rel S env jps h1 k Q) :
     Sim mod_ oracle Stops Rel S env jps h (if inc then .rcInc x m k else .rcDec x m k) Q := by
   intro ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
@@ -199,10 +200,10 @@ theorem rc_code {env jps h h1 x v m k Q} (L : RtLaws oracle Stops Rel S.ext ext)
   | succ n =>
     have hc : rtCode S ret st.varTys Δ k = true := by cases inc <;> simpa [rtCode] using hc
     obtain ⟨ty, op, st1, hx, hB, hl⟩ := lower_rc inc hl
-    exact Sim.next hF hB hl hc hT hD hA (rc_sim L hM inc hA.env hA.rel hx hv hh) hk
+    exact Sim.next hF hB hl hc hT hD hA (rc_sim L hM inc hA.env hA.rel hx hv hh hS0 hS) hk
 
-theorem ctor_code {env jps h h1 d tag objs scs k Q objVals scVals v} (L : RtLaws oracle Stops Rel S.ext ext) (hM : NoShimFns mod_)
-    (hobjs : objs.mapM env.lookup? = some objVals) (hscs : scs.mapM (scPair env) = some scVals)
+theorem ctor_code {env jps h h1 d tag objs scs k Q objVals scVals v} (L : RtLaws oracle Stops Safe Rel S.ext ext) (hM : NoShimFns mod_)
+    (hobjs : objs.mapM env.lookup? = some objVals) (hscs : scs.mapM (scPair env) = some scVals) (hS : Safe h1)
     (hk : Sim mod_ oracle Stops Rel S (env.bind d v) jps h1 k Q) :
     (heapAlloc h tag objVals scVals = some (v, h1) → Sim mod_ oracle Stops Rel S env jps h (.alloc d tag objs scs k) Q) ∧
     (∀ x sv, env.lookup? x = some sv → heapReuse h sv tag objVals scVals = some (v, h1) →
@@ -215,7 +216,7 @@ theorem ctor_code {env jps h h1 d tag objs scs k Q objVals scVals v} (L : RtLaws
       simp only [rtCode, Bool.and_eq_true, decide_eq_true_eq] at hc
       obtain ⟨ins, st1, he, hl⟩ := lower_alloc hl
       exact Sim.bind hF (ctorSeq_lineB he).1 hl hc.2 hT hD hA
-        (ctor_step (slot? := none) (sv? := none) L hM he hc.1.1 hc.1.2 hA.env hA.rel (by simp) rfl hobjs hscs hev)
+        (ctor_step (slot? := none) (sv? := none) L hM he hc.1.1 hc.1.2 hA.env hA.rel (by simp) rfl hobjs hscs hev hS)
         (by rintro _ _ ⟨rfl, rfl⟩; exact hk)
   · intro x sv hx hev ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
     cases fuel with
@@ -225,10 +226,10 @@ theorem ctor_code {env jps h h1 d tag objs scs k Q objVals scVals v} (L : RtLaws
       obtain ⟨op, ins, st1, hlx, he, hl⟩ := lower_reuse hl
       exact Sim.bind hF (ctorSeq_lineB he).1 hl hc.2 hT hD hA
         (ctor_step (slot? := some (x, op)) (sv? := some sv) L hM he hc.1.1 hc.1.2 hA.env hA.rel (by simpa using hlx) (by simp [hx])
-          hobjs hscs hev)
+          hobjs hscs hev hS)
         (by rintro _ _ ⟨rfl, rfl⟩; exact hk)
 
-theorem cases_code {env env' jps h x v alts d? b Q} (L : RtLaws oracle Stops Rel S.ext ext) (hM : NoShimFns mod_)
+theorem cases_code {env env' jps h x v alts d? b Q} (L : RtLaws oracle Stops Safe Rel S.ext ext) (hM : NoShimFns mod_)
     (hv : env.lookup? x = some v) (hm : matchCases v h env alts d? = some (env', b))
     (hk : Sim mod_ oracle Stops Rel S env' jps h b Q) : Sim mod_ oracle Stops Rel S env jps h (.cases x alts d?) Q := by
   intro ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
@@ -273,12 +274,13 @@ theorem cases_code {env env' jps h x v alts d? b Q} (L : RtLaws oracle Stops Rel
         refine (oAlts_sim hF hk hst ht alts n lbl _ st1 st' σ' ha hl hT1 hD hm (hA.moved m hB.nt (Nat.le_of_eq hB.nj.symm))
           (opOld_tmp (by omega)) hr).mono (fun _ g => g.after m.toAfter)
 
-/-- **Every LNIR0 run is a run of the lowered code.** -/
-theorem rt_code {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Stops Rel S.ext prog.extCall)
-    {env jps h c Q} (H : OmniEval prog env jps h c Q) : Sim mod_ oracle Stops Rel S env jps h c Q := by
+/-- **Every LNIR0 run that stays in `Safe` is a run of the lowered code.** `I` holds the configurations of the run. -/
+theorem rt_code {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Stops Safe Rel S.ext prog.extCall)
+    {I : Configs} (hI : Inv Safe prog I) {env jps h c Q} (H : OmniEval prog env jps h c Q) :
+    ∀ {P}, I env jps h c P → Sim mod_ oracle Stops Rel S env jps h c fun v h' => Q v h' ∧ P v h' := by
   induction H with
   | ret hx hw hq =>
-    intro ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
+    intro P i ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
     cases fuel with
     | zero => simp [lowerCodeCFG] at hl
     | succ n =>
@@ -292,10 +294,11 @@ theorem rt_code {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Sto
       simp only [bne_self_eq_false, Bool.false_eq_true, ite_false, Option.some.injEq] at hl
       subst hl
       refine ⟨_, List.mem_append_right _ (List.mem_singleton.2 rfl), rfl, rfl, [], (List.append_nil _).symm, Ends.ret ?_⟩
-      refine ⟨_, _, _, _, φ, rfl, hq, ⟨hA.rel, Nat.le_refl _, fun _ _ => rfl⟩, ?_, e4⟩
+      refine ⟨_, _, _, _, φ, rfl, ⟨hq, hI.ret i hx⟩, ⟨hA.rel, Nat.le_refl _, fun _ _ => rfl⟩, ?_, e4⟩
       rw [evalTypedOperand_of_opOldJ σ _ e3]; exact e2
   | @letLit env jps h dst ty lit k Q _ ih =>
-    intro ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
+    intro P i ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
+    have ih := ih (hI.letLit i)
     cases fuel with
     | zero => simp [lowerCodeCFG] at hl
     | succ n =>
@@ -303,7 +306,8 @@ theorem rt_code {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Sto
       obtain ⟨ins, st1, o, hB, hl, hs⟩ := letLit_step L hM.noShim hl
       exact Sim.bind hF hB hl hc hT hD hA (hs φ h σ hA.rel) (by rintro _ _ ⟨rfl, rfl⟩; exact ih)
   | @letOp env jps h dst ty op args vals v k Q ha hev _ ih =>
-    intro ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
+    intro P i ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
+    have ih := ih (hI.letOp i ha hev)
     cases fuel with
     | zero => simp [lowerCodeCFG] at hl
     | succ n =>
@@ -314,12 +318,26 @@ theorem rt_code {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Sto
         exact Sim.bind hF hB hl hc.2 hT hD hA hs (by rintro _ _ ⟨rfl, rfl⟩; exact ih)
       · obtain ⟨o, hB, hs⟩ := obj_op_step L hM.noShim hok hp hA.env hA.rel ha hev
         exact Sim.bind hF hB hl hc.2 hT hD hA hs (by rintro _ _ ⟨rfl, rfl⟩; exact ih)
-  | alloc ho hs hev _ ih => exact (ctor_code L hM.noShim ho hs ih).1 hev
-  | reuse hx ho hs hev _ ih => exact (ctor_code L hM.noShim ho hs ih).2 _ _ hx hev
-  | rcInc hx hh _ ih => exact rc_code L hM.noShim true hx hh ih
-  | rcDec hx hh _ ih => exact rc_code L hM.noShim false hx hh ih
+  | alloc ho hs hev _ ih =>
+    intro P i
+    have i' := hI.alloc i ho hs hev
+    exact (ctor_code L hM.noShim ho hs (hI.safe i') (ih i')).1 hev
+  | reuse hx ho hs hev _ ih =>
+    intro P i
+    have i' := hI.reuse i hx ho hs hev
+    exact (ctor_code L hM.noShim ho hs (hI.safe i') (ih i')).2 _ _ hx hev
+  | rcInc hx hh _ ih =>
+    intro P i
+    have i' := hI.rcInc i hx hh
+    exact rc_code L hM.noShim true hx hh (hI.safe i) i'.1 (ih i'.2)
+  | rcDec hx hh _ ih =>
+    intro P i
+    have i' := hI.rcDec i hx hh
+    exact rc_code L hM.noShim false hx hh (hI.safe i) i'.1 (ih i'.2)
   | @callInternal env jps h dst ty f args vals d cenv k Q Qm ha hd hb _ _ ihb ihk =>
-    refine call_sim ha (fun st φ σ ps hc hE hR hp => ?_) ihk
+    intro P i
+    have ihb := ihb (hI.callInternal i ha hd hb)
+    refine call_sim ha (fun st φ σ ps hc hE hR hp => ?_) fun v h' (q : _ ∧ _) => ihk v h' q.1 q.2
     obtain ⟨tys, lvs, h1, h2, h3, h4⟩ := callArgs hE ha hp
     simp only [callOK, Bool.and_eq_true, Bool.not_eq_true'] at hc
     obtain ⟨hll, hc⟩ := hc
@@ -342,7 +360,9 @@ theorem rt_code {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Sto
         rw [(hM.ext f _ hloc hs).1] at hd; cases hd
       · cases hc
   | @callExtern env jps h dst ty f args vals k Q Qm ha hd hq _ ihk =>
-    refine call_sim ha (fun st φ σ ps hc hE hR hp => ?_) ihk
+    intro P i
+    obtain ⟨Q', hq, hQ⟩ := hI.callExtern i ha hd hq
+    refine call_sim (Qm := Q') ha (fun st φ σ ps hc hE hR hp => ?_) fun v h' q => ihk v h' (hQ v h' q).1 (hQ v h' q).2
     have hloc : S.loc f = none := by
       cases hx : S.loc f with
       | none => rfl
@@ -355,36 +375,41 @@ theorem rt_code {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Sto
       | none => rw [hx] at hc; simp at hc
       | some s => exact ⟨s, rfl⟩
     obtain ⟨s, hs⟩ := hs
-    exact extern_call L hE hR hc hloc (hM.ext f s hloc hs).2 ha hp hq
-  | cases hx hm _ ih => exact cases_code L hM.noShim hx hm ih
+    exact extern_call L hE hR hc hloc (hM.ext f s hloc hs).2 ha hp hq fun v h' q => hI.safe (hQ v h' q).2
+  | cases hx hm _ ih => intro P i; exact cases_code L hM.noShim hx hm (ih (hI.cases i hx hm))
   | jp _ ih =>
-    intro ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
+    intro P i ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
     cases fuel with
     | zero => simp [lowerCodeCFG] at hl
-    | succ n => exact jp_sim ih hF hc hl hT hD hA
+    | succ n => exact jp_sim (ih (hI.jp i)) hF hc hl hT hD hA
   | jmp ha hj hb _ ih =>
-    intro ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
+    intro P i ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
     cases fuel with
     | zero => simp [lowerCodeCFG] at hl
-    | succ n => exact jmp_sim ha hj hb ih hF hc hl hD hA
-  | guardTrue => intro _ _ _ _ _ _ _ _ _ _ _ _ _ hc; simp [rtCode] at hc
-  | guardFalse => intro _ _ _ _ _ _ _ _ _ _ _ _ _ hc; simp [rtCode] at hc
+    | succ n => exact jmp_sim ha hj hb (ih (hI.jmp i ha hj hb)) hF hc hl hD hA
+  | guardTrue => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc; simp [rtCode] at hc
+  | guardFalse => intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hc; simp [rtCode] at hc
 
 /-- **A function with runtime calls.** The arguments are related at a memory `mem` that represents the heap `h`. Then the
 emitted function runs, from some fuel on, to one result. Either all its calls have answers and it returns a value and a
 memory that represent a result of LNIR0, or it stopped at the first call without an answer, from which the C function
-does not return (`Runs`). -/
-theorem rt_sim {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Stops Rel S.ext prog.extCall)
+does not return (`Runs`). The LNIR0 run has to stay in `Safe`. -/
+theorem rt_sim {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Stops Safe Rel S.ext prog.extCall)
     {f ptys rty d fn φ h vals lvs env Q mem globals} (hf : S.loc f = some (ptys, rty))
     (hd : prog.decls.find? (·.name == f) = some d) (hfn : mod_.fns.find? (fun g => g.name == f) = some fn)
     (hA : TysO φ ptys vals lvs) (hN : ValsBelow h.nextAddr vals) (hR : Rel φ h mem)
-    (hb : bindParamList d.params vals [] = some env) (H : OmniEval prog env [] h d.body Q) :
+    (hb : bindParamList d.params vals [] = some env) (H : OmniEval prog env [] h d.body Q)
+    (hK : Keeps Safe prog env h d.body) :
     ∃ entry rest σ, fn.blocks = entry :: rest ∧ bindArgs { mem := mem, globals := globals } fn.params lvs = some σ ∧
       Ends mod_ oracle Stops fn σ entry (Good Rel rty φ h Q) := by
   obtain ⟨d', fn', L', fuel, E, e, g1, g2, g3, g4, g5, g6⟩ := hM.loc f ptys rty hf
   rw [hd] at g1; cases g1
   rw [hfn] at g4; cases g4
   subst g3
-  exact decl_run globals g6 g5 hb (by rw [g2]; exact hA) hN hR (rt_code hM L H)
+  obtain ⟨I, hI, i⟩ := hK
+  obtain ⟨entry, rest, σ, r1, r2, r3⟩ := decl_run globals g6 g5 hb (by rw [g2]; exact hA) hN hR (rt_code hM L hI H i)
+  refine ⟨entry, rest, σ, r1, r2, Runs.mono r3 ?_⟩
+  rintro _ ⟨lv, m, v, h', φ', rfl, q, r⟩
+  exact ⟨lv, m, v, h', φ', rfl, q.1, r⟩
 
 end LeanNative.Proofs.Lowering.RtSim

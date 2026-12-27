@@ -27,7 +27,7 @@ theorem BindsTo.env {Rel φ h nt nj σ nt1 ty op Q σ' L env} (hB : BindsTo Rel 
   obtain ⟨φ', v, h', q, m, hv, ho, hp⟩ := hB
   exact ⟨φ', v, h', q, m, (hE.moved m hn (Nat.le_refl _)).bind hv ho hp⟩
 
-variable {mod_ : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {Rel : MemRel}
+variable {mod_ : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {Safe : SafeHeap} {Rel : MemRel}
 
 /-- A call with a result, from the law of its callee. -/
 theorem obeys_step {f ltys rty sem φ h σ tys vals lvs Q args dst cty nt nj nt1}
@@ -362,7 +362,7 @@ theorem zext_word {s : ScalarTy} (hs : s.bits ≤ 32) (a : BitVec 64) (ha : s.cl
 variable {sig : String → Option (List LLVMType × LNIRType)}
   {ext : String → List Val → Heap → (Val → Heap → Prop) → Prop}
 
-theorem obj_op_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_)
+theorem obj_op_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns mod_)
     {st : LowerState} {d ty op args ins st1 φ h env σ vals v} (hok : objOpOK op args = true)
     (hl : lowerPrimOp st d ty op args = some (ins, st1))
     (hE : EnvR φ h.nextAddr st.nextTmp st.nextJpUid st.lookupVar? env σ) (hR : Rel φ h σ.mem)
@@ -495,32 +495,35 @@ theorem obj_op_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_)
 /-! ## Reference counts -/
 
 /-- `m` calls of `inc` or `dec` do what one LNIR0 instruction with count `m` does. -/
-theorem rc_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) (inc : Bool) {nt nj : Nat} {op : Operand}
+theorem rc_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns mod_) (inc : Bool) {nt nj : Nat} {op : Operand}
     {v : Val} (ho : OpOldJ nt nj op) : ∀ (m : Nat) {φ : AddrMap} {h h1 : Heap} {σ : ExecState}, Rel φ h σ.mem →
     ValRel φ v (evalOperand σ op) → (∀ a, v = .ptr a → a < h.nextAddr) →
     (if inc then incSteps v m h else decSteps v m h) = some h1 →
+    (∀ j h', j ≤ m → (if inc then incSteps v j h else decSteps v j h) = some h' → Safe h') →
     Step mod_ oracle Stops σ
       (List.replicate m (rcInstr (if inc then "lean_native_rt_inc" else "lean_native_rt_dec") op))
       fun σ' => ∃ φ', Moved Rel φ h nt nj σ φ' h1 σ'
-  | 0, φ, h, h1, σ, hR, _, _, hs => by
+  | 0, φ, h, h1, σ, hR, _, _, hs, _ => by
     have : h = h1 := by cases inc <;> simpa [incSteps, decSteps] using hs
     subst this
     exact .pure σ (fun _ => rfl) ⟨φ, .refl hR⟩
-  | m + 1, φ, h, h1, σ, hR, hv, hp, hs => by
+  | m + 1, φ, h, h1, σ, hR, hv, hp, hs, hS => by
     obtain ⟨h2, e1, e2⟩ : ∃ h2, (if inc then heapRcInc h v 1 else heapRcDec h v 1) = some h2 ∧
         (if inc then incSteps v m h2 else decSteps v m h2) = some h1 := by
       cases inc <;> simp [incSteps, decSteps, Option.bind_eq_some_iff] at hs ⊢ <;> exact hs
+    have hS' : ∀ j h', j ≤ m → (if inc then incSteps v j h2 else decSteps v j h2) = some h' → Safe h' := fun j h' hj he =>
+      hS (j + 1) h' (Nat.succ_le_succ hj) (by cases inc <;> simp at e1 he <;> simp [incSteps, decSteps, e1, he])
     have hO : Obeys oracle Stops Rel (if inc then "lean_native_rt_inc" else "lean_native_rt_dec") [.ptr 0] .unit
-        fun vs h Q => ∃ v h', vs = [v] ∧ (if inc then heapRcInc h v 1 else heapRcDec h v 1) = some h' ∧ Q .unit h' := by
+        fun vs h Q => ∃ v h', vs = [v] ∧ (if inc then heapRcInc h v 1 else heapRcDec h v 1) = some h' ∧ Safe h' ∧ Q .unit h' := by
       cases inc
       · exact L.dec
       · exact L.inc
     rw [List.replicate_succ]
     refine Step.cons ((obeys_stepV (nt := nt) (nj := nj) (tys := [.obj]) (vals := [v]) (lvs := [_]) (Q := fun _ h' => h' = h2) hO
       (by cases inc <;> simp) (by cases inc <;> exact shim_name (by simp) hM) hR rfl ⟨hv, trivial⟩
-      (by simp [evalTypedOperand_of_opOldJ σ _ ho]) (below1 hp) ⟨v, h2, rfl, e1, rfl⟩).mono ?_)
+      (by simp [evalTypedOperand_of_opOldJ σ _ ho]) (below1 hp) ⟨v, h2, rfl, e1, hS' 0 h2 (Nat.zero_le _) (by cases inc <;> rfl), rfl⟩).mono ?_)
     rintro σ1 ⟨φ1, _, _, rfl, m1, -⟩
-    refine (rc_step L hM inc ho m m1.rel ?_ (fun a ha => Nat.lt_of_lt_of_le (hp a ha) m1.next) e2).mono ?_
+    refine (rc_step L hM inc ho m m1.rel ?_ (fun a ha => Nat.lt_of_lt_of_le (hp a ha) m1.next) e2 hS').mono ?_
     · rw [evalOperand_agreeBelow ho m1.agree]; exact vrel_agree (ty := .obj) m1.keep hp hv
     · rintro σ2 ⟨φ2, m2⟩; exact ⟨φ2, m1.trans m2 (Nat.le_refl _) (Nat.le_refl _)⟩
 
@@ -644,7 +647,7 @@ theorem csets_ins {nt nj : Nat} {σ : ExecState} (d : VarId) (p : BitVec 64) (m 
     simp [evalTypedOperand, evalOperand, lookupReg, bindReg]
 
 /-- The calls of one allocation, with or without a cell to reuse. -/
-theorem ctor_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) {st : LowerState} {slot? : Option (VarId × Operand)}
+theorem ctor_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns mod_) {st : LowerState} {slot? : Option (VarId × Operand)}
     {d : VarId} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)} {ins : List LLVMInstr} {st1 : LowerState}
     {φ h env σ objVals scVals sv? v h1}
     (hl : emitCtorInitSeq { st with nextTmp := st.nextTmp + 1 } (slot?.map (·.2)) (varReg d st.nextTmp) tag objs scs = some (ins, st1))
@@ -652,7 +655,7 @@ theorem ctor_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) {s
     (hE : EnvR φ h.nextAddr st.nextTmp st.nextJpUid st.lookupVar? env σ) (hR : Rel φ h σ.mem)
     (hslot : ∀ s ∈ slot?, st.lookupVar? s.1 = some (.obj, s.2)) (hsv : slot?.map (fun s => env.lookup? s.1) = sv?.map some)
     (hobjs : objs.mapM env.lookup? = some objVals) (hscs : scs.mapM (scPair env) = some scVals)
-    (hev : ctorSem h sv? tag objVals scVals = some (v, h1)) :
+    (hev : ctorSem h sv? tag objVals scVals = some (v, h1)) (hS : Safe h1) :
     Step mod_ oracle Stops σ ins
       (BindsTo Rel φ h st.nextTmp st.nextJpUid σ (st1.bindVar d .obj (.reg (varReg d st.nextTmp))).nextTmp .obj
         (.reg (varReg d st.nextTmp)) (Exactly v h1)) := by
@@ -690,7 +693,7 @@ theorem ctor_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) {s
   subst hslv
   rw [← hby, hcall]
   have hA := L.ctor φ h σ.mem slv? tag objVals (objOps.map (evalOperand σ)) scVals v h1 hR htag (by omega) (by omega)
-    (hw 0 σ.mem).2.1 (by rw [t3, (hw 0 σ.mem).2.2]; exact hal) t1 t2 hsl1 hev
+    (hw 0 σ.mem).2.1 (by rw [t3, (hw 0 σ.mem).2.2]; exact hal) t1 t2 hsl1 hev hS
   have hnm : (ctorFirst (slv?.map (·.2)) tag objVals.length (scBytes scVals)).1.startsWith "llvm." = false ∧
       (ctorFirst (slv?.map (·.2)) tag objVals.length (scBytes scVals)).1.startsWith "lean_native_rt_" = true := by
     cases slv? <;> simp [ctorFirst]

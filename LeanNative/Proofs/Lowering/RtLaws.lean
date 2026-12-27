@@ -16,6 +16,12 @@ answer to every call.
 Undefined behaviour is not a stop. If C leaves a call undefined, then the LNIR0 semantics must have no rule for it:
 `ext f vals h Q` is false for every `Q`, as it is for `unbox` of a pointer. LNIR0 then has no run that makes the call,
 and the theorems claim nothing. To put such a call into `Stops` would hide a wrong program behind the result "stopped".
+
+`Safe h` means that the reference counts of LNIR0 in `h` say the same as those of C. LNIR0 counts without a limit. C
+does not: `lean.h` never changes the count of a persistent object, and it stops to count above `2 ^ 31`. So C calls a
+persistent object shared for ever, and LNIR0 calls it exclusive after enough `rcDec`. The laws speak only about steps
+whose heap after the step is `Safe`, and the theorem wants a run that stays in `Safe` (`Keeps`). For `lean.h`, `Safe h`
+is: every count is below `2 ^ 31`, and a cell that stands for a persistent object has a count of at least 2.
 -/
 
 namespace LeanNative.Proofs.Lowering.RtSim
@@ -28,6 +34,8 @@ open LeanNative.Backend.RuntimeAbi LeanNative.Proofs.Lowering.ObjRel LeanNative.
 for such a call `ext` has no rule. -/
 abbrev StopsAt := GlobalSym → List LLVMVal → ByteMem → Prop
 abbrev MemRel := AddrMap → Heap → ByteMem → Prop
+/-- The heaps in which the reference counts of LNIR0 and C say the same. -/
+abbrev SafeHeap := Heap → Prop
 
 /-- The oracle answers the call with `P`, or it has no answer and the C function does not return from the call. -/
 def Answers (oracle : Oracle) (Stops : StopsAt) (f : GlobalSym) (lvs : List LLVMVal) (m : ByteMem)
@@ -95,17 +103,19 @@ def LiveInj (φ : AddrMap) (h : Heap) : Prop := ∀ a b, h.isLive a = true → h
 
 /-- The laws of the C runtime for the calls that start in `Pre`. `sig` lists the declared functions, `ext` is their
 LNIR0 semantics. -/
-structure RtLawsOn (oracle : Oracle) (Stops : StopsAt) (Pre Rel : MemRel) (sig : String → Option (List LLVMType × LNIRType))
+structure RtLawsOn (oracle : Oracle) (Stops : StopsAt) (Safe : SafeHeap) (Pre Rel : MemRel)
+    (sig : String → Option (List LLVMType × LNIRType))
     (ext : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop where
   wf : ∀ φ h m, Pre φ h m → PtrsBelow h ∧ KeysNodup h
   /-- A pointer names one live cell. `ptrEq_answer` uses this for `ptr_eq`. -/
   inj : ∀ φ h m, Pre φ h m → LiveInj φ h
   /-- One law for every declared function. -/
-  ext : ∀ f ltys rty, sig f = some (ltys, rty) → ObeysOn oracle Stops Pre Rel f ltys rty (ext f)
+  ext : ∀ f ltys rty, sig f = some (ltys, rty) → ObeysOn oracle Stops Pre Rel f ltys rty fun vs h Q =>
+    ext f vs h Q ∧ ∀ v h', Q v h' → Safe h'
   inc : ObeysOn oracle Stops Pre Rel "lean_native_rt_inc" [.ptr 0] .unit fun vs h Q =>
-    ∃ v h', vs = [v] ∧ heapRcInc h v 1 = some h' ∧ Q .unit h'
+    ∃ v h', vs = [v] ∧ heapRcInc h v 1 = some h' ∧ Safe h' ∧ Q .unit h'
   dec : ObeysOn oracle Stops Pre Rel "lean_native_rt_dec" [.ptr 0] .unit fun vs h Q =>
-    ∃ v h', vs = [v] ∧ heapRcDec h v 1 = some h' ∧ Q .unit h'
+    ∃ v h', vs = [v] ∧ heapRcDec h v 1 = some h' ∧ Safe h' ∧ Q .unit h'
   get : ObeysOn oracle Stops Pre Rel "lean_native_rt_ctor_get" [.ptr 0, .int .i32] .obj fun vs h Q =>
     ∃ o i v, vs = [o, .word .i32 i] ∧ evalPrimOp (.projObj i.toNat) [o] h = some v ∧ Q v h
   getScalar : ∀ s sym w, ctorGetScalarShim? s = some (sym, w) →
@@ -131,17 +141,17 @@ structure RtLawsOn (oracle : Oracle) (Stops : StopsAt) (Pre Rel : MemRel) (sig :
     scAligned (objs.length * 8) (scs.map (·.1)) = true →
     TysO φ (objs.map fun _ => .obj) objs lvs → ValsBelow h.nextAddr objs →
     (∀ s ∈ slot?, ValRel φ s.1 s.2 ∧ ValsBelow h.nextAddr [s.1]) →
-    ctorSem h (slot?.map (·.1)) tag objs scs = some (v, h') →
+    ctorSem h (slot?.map (·.1)) tag objs scs = some (v, h') → Safe h' →
     Answers oracle Stops (ctorFirst (slot?.map (·.2)) tag objs.length (scBytes scs)).1
         (ctorFirst (slot?.map (·.2)) tag objs.length (scBytes scs)).2 m fun er =>
       ∃ p, er.dst = some (.ptr p) ∧ CallsThen oracle Stops (ctorWrites p lvs scs) er.mem fun m' =>
         ∃ φ', After Rel φ h φ' h' m' ∧ (∀ a, v = .ptr a → a < h'.nextAddr) ∧ ValRel φ' v (.ptr p)
 
 /-- The laws of the C runtime, for all heaps and memories in `Rel`. -/
-abbrev RtLaws (oracle : Oracle) (Stops : StopsAt) (Rel : MemRel) := RtLawsOn oracle Stops Rel Rel
+abbrev RtLaws (oracle : Oracle) (Stops : StopsAt) (Safe : SafeHeap) (Rel : MemRel) := RtLawsOn oracle Stops Safe Rel Rel
 
 /-- What C compares in `ptr_eq` is what LNIR0 compares, if both arguments are live. -/
-theorem ptrEq_answer {oracle Stops Pre Rel sig ext φ h m a b} (L : RtLawsOn oracle Stops Pre Rel sig ext) (hR : Pre φ h m)
+theorem ptrEq_answer {oracle Stops Safe Pre Rel sig ext φ h m a b} (L : RtLawsOn oracle Stops Safe Pre Rel sig ext) (hR : Pre φ h m)
     (ha : h.isLive a = true) (hb : h.isLive b = true) :
     ((LLVMVal.ptr (BitVec.ofNat 64 (φ a)) = .ptr (BitVec.ofNat 64 (φ b))) ↔ a = b) :=
   ⟨fun e => L.inj φ h m hR a b ha hb (LLVMVal.ptr.inj e), fun e => by rw [e]⟩

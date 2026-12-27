@@ -1,5 +1,6 @@
 import LeanNative.Proofs.Continuity.RtEmit
 import LeanNative.Proofs.Continuity.RtModel
+import LeanNative.Proofs.Par.ParCheck
 import LeanNative.Proofs.Passes.PipelineHeld
 
 /-!
@@ -8,6 +9,7 @@ import LeanNative.Proofs.Passes.PipelineHeld
 `say s t c` calls `get_stdout` and, on one branch, `string_append`; it also counts references and allocates.
 `say_emitted` is `pipeline_emit_llvm_rt_from` for exactly this function, with every premise proved. The laws of
 `ext` hold (`ext_laws`), and so do the laws of the oracle (`say_laws`), so the premises do not contradict each other.
+The counts of the run agree with those of C (`Counts`, `say_keeps`).
 -/
 
 namespace LeanNative.Proofs.Continuity.RtWitness
@@ -204,9 +206,9 @@ theorem fits : ExtFits 2 (rtTable table) meaning where
       simp [heapAlloc, no, nh, Heap.writeCell]
 
 /-- Only the meaning of the functions in the table matters. -/
-theorem laws_congr {oracle Stops Pre Rel sig} {e e' : ExtOracle} (h : RtLawsOn oracle Stops Pre Rel sig e)
-    (he : ∀ f s, sig f = some s → ∀ vs h Q, e' f vs h Q → e f vs h Q) : RtLawsOn oracle Stops Pre Rel sig e' :=
-  { h with ext := fun f l r hf φ h' m tys vals lvs Q a b c d q => h.ext f l r hf φ h' m tys vals lvs Q a b c d (he f _ hf _ _ _ q) }
+theorem laws_congr {oracle Stops Safe Pre Rel sig} {e e' : ExtOracle} (h : RtLawsOn oracle Stops Safe Pre Rel sig e)
+    (he : ∀ f s, sig f = some s → ∀ vs h Q, e' f vs h Q → e f vs h Q) : RtLawsOn oracle Stops Safe Pre Rel sig e' :=
+  { h with ext := fun f l r hf => ObeysOn.weaken (h.ext f l r hf) fun vs h Q q => ⟨he f _ hf vs h Q q.1, q.2⟩ }
 
 theorem ext_meaning : ∀ f s, rtTable table f = some s → ∀ vs h Q, ext f vs h Q → semOf meaning f vs h Q := by
   intro f ⟨l, r⟩ hf vs h Q hq
@@ -221,8 +223,14 @@ def oracle : LeanNative.Proofs.Lowering.ObjRel.Oracle := model (rtTable table) m
 /-- The calls of the model that find no memory. -/
 abbrev NoMemory : StopsAt := Full (rtTable table) meaning
 
+/-- The heaps whose counts say the same as those of `lean.h`. The streams at 0 and 1 are persistent objects: C never
+changes their count and never calls them exclusive, so LNIR0 must keep their count at 2 or more. A count of `2 ^ 31` does
+not fit into the `int` of C. -/
+def Counts : SafeHeap := fun h => ∀ c ∈ h.cells, c.2.rc < 2 ^ 31 ∧ (c.1 < 2 → 2 ≤ c.2.rc)
+
 /-- **The laws of the calls hold** for `oracle` and `ext`. A call stops only if there is no memory left. -/
-theorem say_laws : RtLaws oracle NoMemory (Holds 2) (rtTable table) ext := laws_congr (model_laws fits) ext_meaning
+theorem say_laws : RtLaws oracle NoMemory Counts (Holds 2) (rtTable table) ext :=
+  laws_congr (model_laws fits Counts) ext_meaning
 
 /-! ## The function and its runs in LNIR0 -/
 
@@ -240,10 +248,10 @@ def sayModule : Module := { moduleName := "say", decls := [sayDecl] }
 /-- The bytes of a string, as scalar fields. -/
 def bytes (xs : List (BitVec 8)) : List (ScalarTy × BitVec 64) := xs.map fun b => (.i8, b.setWidth 64)
 
-/-- The two streams at 0 and 1, and the strings `xs` and `ys` at 2 and 3. -/
+/-- The two streams at 0 and 1, with a count that never gets down to 1, and the strings `xs` and `ys` at 2 and 3. -/
 def heap (xs ys : List (BitVec 8)) : Heap :=
-  { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 1)] }),
-      (1, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 2)] }),
+  { cells := [(0, { rc := 2, tag := 0, objs := [], scalars := [(.i64, 1)] }),
+      (1, { rc := 2, tag := 0, objs := [], scalars := [(.i64, 2)] }),
       (2, { rc := 1, tag := strTag, objs := [], scalars := bytes xs }),
       (3, { rc := 1, tag := strTag, objs := [], scalars := bytes ys })], nextAddr := 4 }
 
@@ -257,6 +265,9 @@ def result (xs ys : List (BitVec 8)) (c : BitVec 8) : ValTree :=
 /-- The arguments of a call of `say`. -/
 def args (c : BitVec 8) : List Val := [.ptr 2, .ptr 3, .word .i8 (c.setWidth 64)]
 def env (c : BitVec 8) : VarEnv := [(2, .word .i8 (c.setWidth 64)), (1, .ptr 3), (0, .ptr 2)]
+
+theorem word_ne {c : BitVec 8} : c ≠ 0 → (Val.word .i8 0#64 == Val.word .i8 (c.setWidth 64)) = false := by
+  revert c; decide +kernel
 
 theorem say_ref (xs ys : List (BitVec 8)) (c : BitVec 8) :
     OmniEval (progOf ext sayModule) (env c) [] (heap xs ys) sayDecl.body
@@ -274,8 +285,7 @@ theorem say_ref (xs ys : List (BitVec 8)) (c : BitVec 8) :
     simp [result, out, str, denote, denoteAux, denoteListAux, Heap.lookup?, Heap.writeCell]
   · refine .cases rfl (env' := (3, .ptr 0) :: env c) (branch := .call 5 .obj "lean_native_rt_string_append" [0, 1] <|
       .rcDec 1 1 <| .alloc 6 0 [3, 5] [] (.ret 6)) ?_ ?_
-    · have e : (Val.word .i8 0#64 == Val.word .i8 (c.setWidth 64)) = false := by revert c; decide +kernel
-      exact ite_eq_right (by rw [show evalLit (Lit.word .i8 0).normalized = .word .i8 0#64 from rfl, e]; decide)
+    · exact ite_eq_right (by rw [show evalLit (Lit.word .i8 0).normalized = .word .i8 0#64 from rfl, word_ne hc]; decide)
     · refine .callExtern (argVals := [.ptr 2, .ptr 3]) rfl rfl (Qmid := fun v h => v = .ptr 4 ∧ h = _) ⟨(.ptr 4, _), by
         simp [append, dec1_eq, heapAlloc, heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell, heap]
         rfl, rfl, rfl⟩ ?_
@@ -286,6 +296,60 @@ theorem say_ref (xs ys : List (BitVec 8)) (c : BitVec 8) :
       refine .alloc rfl rfl rfl (.ret rfl rfl ?_)
       simp [result, out, str, bytes, denote, denoteAux, denoteListAux, Heap.lookup?, Heap.writeCell]
       exact hc
+
+/-- **The run of `say` stays in `Counts`**, in every module `o` whose only function is `say`. -/
+theorem say_keeps {o : Module} (ho : o.decls.map (·.name) = ["say"]) (xs ys : List (BitVec 8)) (c : BitVec 8) :
+    Keeps Counts (progOf ext o) (env c) (heap xs ys) sayDecl.body := by
+  have no {f : String} (hf : "say" ≠ f) : (progOf ext o).decls.find? (·.name == f) = none := by
+    refine List.find?_eq_none.2 fun d hd => ?_
+    have h1 : d.name ∈ o.decls.map (·.name) := List.mem_map.2 ⟨d, hd, rfl⟩
+    rw [ho, List.mem_singleton] at h1
+    simp [h1, hf]
+  refine keepsN_keeps (n := 8) (.callExtern (by simp [Counts, heap]) (no (by decide)) fun vals Q hv hq => ?_)
+  refine ⟨fun v h => v = .ptr 0 ∧ heapRcInc (heap xs ys) (.ptr 0) 1 = some h, ⟨hq.1, _, rfl, rfl, rfl⟩, ?_⟩
+  rintro _ h ⟨rfl, hi⟩
+  obtain ⟨-, h2, hi', hq⟩ := hq
+  cases hi.symm.trans hi'
+  refine ⟨hq, ?_⟩
+  clear hq hi'
+  cases hi
+  refine .cases (by simp [Counts, Heap.writeCell, heap]) fun v env' b hv hm => ?_
+  cases hv
+  by_cases hc : c = 0
+  · subst hc
+    cases hm
+    refine .rcInc (by simp [Counts, Heap.writeCell, heap]) fun v h' hv hi => ?_
+    cases hv; cases hi
+    refine ⟨by simp [Counts, Heap.writeCell, heap], .rcDec (by simp [Counts, Heap.writeCell, heap]) fun v h' hv hi => ?_⟩
+    cases hv
+    simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell, heap] at hi
+    subst hi
+    refine ⟨by simp [Counts], .alloc (by simp [Counts]) fun vals ps v h' hv hp ha => ?_⟩
+    cases hv; cases hp
+    simp [heapAlloc, Heap.writeCell, valWellFormed] at ha
+    obtain ⟨-, rfl, rfl⟩ := ha
+    exact .ret (by simp [Counts]) fun _ _ => trivial
+  · have hm' := (ite_eq_right (c := (Val.word .i8 0#64 == Val.word .i8 (c.setWidth 64)) = true)
+      (by rw [word_ne hc]; decide)).symm.trans hm
+    cases hm'
+    refine .callExtern (by simp [Counts, Heap.writeCell, heap]) (no (by decide)) fun vals Q hv hq => ?_
+    cases hv
+    obtain ⟨⟨v, h1⟩, ha, hq⟩ := hq
+    refine ⟨fun w h => w = v ∧ h = h1, ⟨_, ha, rfl, rfl⟩, ?_⟩
+    rintro _ _ ⟨rfl, rfl⟩
+    refine ⟨hq, ?_⟩
+    clear hq
+    simp [append, dec1_eq, heapAlloc, heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell, heap] at ha
+    obtain ⟨rfl, rfl⟩ := ha
+    refine .rcDec (by simp [Counts]) fun v h' hv hi => ?_
+    cases hv
+    simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell] at hi
+    subst hi
+    refine ⟨by simp [Counts], .alloc (by simp [Counts]) fun vals ps v h' hv hp ha => ?_⟩
+    cases hv; cases hp
+    simp [heapAlloc, Heap.writeCell, valWellFormed] at ha
+    obtain ⟨-, rfl, rfl⟩ := ha
+    exact .ret (by simp [Counts]) fun _ _ => trivial
 
 /-- The decided conditions of the theorem. -/
 theorem say_ok : rtEmitOK "say" sayModule [] ["say"] table .x86_64 = true := by decide +kernel
@@ -314,7 +378,7 @@ theorem say_adm (xs ys : List (BitVec 8)) (c : BitVec 8) :
     startsFrom 2 startAdm "say" sayDecl.params [] (env c) (heap xs ys) := by
   have hc : ∀ c ∈ (heap xs ys).cells, c.2.objs = [] := fun c h => (heap_cells h).2
   have hm : ∀ x ∈ sayDecl.params.map (·.id), x = 0 ∨ x = 1 ∨ x = 2 := by simp [sayDecl]
-  refine ⟨⟨fun x v hx => ?_, ⟨⟨by unfold CellsPos; intro c h; simp only [heap, List.mem_cons, List.not_mem_nil, or_false] at h; rcases h with rfl | rfl | rfl | rfl <;> exact Nat.le_refl 1,
+  refine ⟨⟨fun x v hx => ?_, ⟨⟨by unfold CellsPos; intro c h; simp only [heap, List.mem_cons, List.not_mem_nil, or_false] at h; rcases h with rfl | rfl | rfl | rfl <;> exact Nat.succ_le_succ (Nat.zero_le _),
     by unfold KeysNodup; show [0, 1, 2, 3].Nodup; decide, fun a ha => ?_,
     fun a o ho b hb => ?_⟩, fun x a hx => ?_, by simp, ?_, ?_⟩, fun x hx => ?_, fun x hx => ?_, fun c h v hv => ?_⟩,
     show 2 ≤ 4 by decide⟩
@@ -360,10 +424,11 @@ theorem say_mem (xs ys : List (BitVec 8)) : Holds 2 at8 (heap xs ys) (mem xs ys)
 
 /-- **All laws hold together, and no call may stop.** One relation `Pre` and one oracle meet every law with
 `Stops := False`, and `Pre` holds for the heap with the streams `stdout` and `stderr` and two strings of any length. A
-law speaks here about each call that starts in `Pre`: a heap that leaves one block free (`Free`). -/
-theorem laws_together : RtLawsOn oracle (fun _ _ _ => False) (Free 2) (Holds 2) (rtTable table) ext ∧
+law speaks here about each call that starts in `Pre`: a heap that leaves one block free (`Free`). This holds for every
+`Safe`, also for `Safe := True`, where the laws ask the most. -/
+theorem laws_together : (∀ Safe, RtLawsOn oracle (fun _ _ _ => False) Safe (Free 2) (Holds 2) (rtTable table) ext) ∧
     ∀ xs ys, Free 2 at8 (heap xs ys) (mem xs ys) :=
-  ⟨laws_congr (model_laws_free fits) ext_meaning, fun xs ys => ⟨_, _, say_at xs ys, by decide⟩⟩
+  ⟨fun Safe => laws_congr (model_laws_free fits Safe) ext_meaning, fun xs ys => ⟨_, _, say_at xs ys, by decide⟩⟩
 
 /-- **The theorem, applied to `say`.** The compiler emits text for the module, the text parses, and its function `say`
     returns what the LNIR0 function returns before optimization: for all strings `xs` and `ys` and every `c`. The
@@ -384,7 +449,7 @@ theorem say_emitted : ∃ llText llEmit fnEmit,
     exact Option.some.inj this
   refine ⟨llText, llEmit, fnEmit, hEmit, hParse, hf, fun xs ys c => hr ▸ ?_⟩
   refine run [] (env c) (heap xs ys) _ (args c) (llArgs c) at8 (mem xs ys) [] (say_adm xs ys c) (obsUp_tree _) rfl
-    ⟨?_, ?_, ⟨?_, ?_⟩, trivial⟩ ?_ (say_mem xs ys) (say_ref xs ys c)
+    ⟨?_, ?_, ⟨?_, ?_⟩, trivial⟩ ?_ (say_mem xs ys) (say_ref xs ys c) ?_
   · exact ⟨_, rfl, rfl⟩
   · exact ⟨_, rfl, rfl⟩
   · refine ⟨rfl, ?_⟩
@@ -397,6 +462,12 @@ theorem say_emitted : ∃ llText llEmit fnEmit,
     rcases hv with h | h | h <;> cases h
     · show 2 < 4; decide
     · show 3 < 4; decide
+  · have hb : ((optimizeModuleCore sayModule).findDecl? "say").any (Code.exactEq ·.body sayDecl.body) = true := by
+      decide +kernel
+    rw [← optimizeModuleCore_eq] at h2 ⊢
+    rw [h2] at hb
+    rw [Code.exactEq_sound _ _ hb]
+    exact say_keeps (by decide +kernel) xs ys c
 
 /-- The run of the emitted text with call depth and block count `k`. -/
 def emittedRun (k : Nat) (xs ys : List (BitVec 8)) (c : BitVec 8) : Option CalleeRes := do
@@ -484,10 +555,14 @@ theorem rejects_absent : accepts (one (.ret 0)) ["g"] = false := by decide +kern
 theorem rejects_twice : accepts { moduleName := "m", decls := (one (.ret 0)).decls ++ (one (.ret 0)).decls } = false := by
   decide +kernel
 
+/-- The first call of `say` ends in a heap that the laws speak about. -/
+theorem counts_one : Counts ((heap [] []).writeCell 0 { rc := 3, tag := 0, objs := [], scalars := [(.i64, 1)] }) := by
+  simp [Counts, Heap.writeCell, heap]
+
 /-- An oracle without answers obeys no law that allows no stop. -/
-theorem rejects_silent : ¬ RtLaws (fun _ _ _ => none) (fun _ _ _ => False) (Holds 2) (rtTable table) ext := fun C => by
-  rcases C.ext "lean_native_rt_get_stdout" [] .obj rfl at8 (heap [] []) (mem [] []) [] [] [] (fun _ _ => True) rfl
-    (say_mem [] []) trivial (fun _ h => by cases h) ⟨rfl, _, rfl, trivial⟩ with ⟨_, h, -⟩ | ⟨-, h⟩
+theorem rejects_silent : ¬ RtLaws (fun _ _ _ => none) (fun _ _ _ => False) Counts (Holds 2) (rtTable table) ext := fun C => by
+  rcases C.ext "lean_native_rt_get_stdout" [] .obj rfl at8 (heap [] []) (mem [] []) [] [] [] (fun _ h => heapRcInc (heap [] []) (.ptr 0) 1 = some h) rfl
+    (say_mem [] []) trivial (fun _ h => by cases h) ⟨⟨rfl, _, rfl, rfl⟩, fun _ _ e => by cases e; exact counts_one⟩ with ⟨_, h, -⟩ | ⟨-, h⟩
   · cases h
   · exact h
 
@@ -496,9 +571,9 @@ def swapped : LeanNative.Proofs.Lowering.ObjRel.Oracle := fun f lvs m =>
   if f = "lean_native_rt_get_stdout" then some ⟨some (.ptr 16), m⟩ else oracle f lvs m
 
 /-- C code that returns the wrong stream breaks the law of declared functions, whatever `Stops` allows. -/
-theorem rejects_swapped (Stops : StopsAt) : ¬ RtLaws swapped Stops (Holds 2) (rtTable table) ext := fun C => by
-  rcases C.ext "lean_native_rt_get_stdout" [] .obj rfl at8 (heap [] []) (mem [] []) [] [] [] (fun v _ => v = .ptr 0) rfl
-    (say_mem [] []) trivial (fun _ h => by cases h) ⟨rfl, _, rfl, rfl⟩ with ⟨_, h, _, h', φ', rfl, a, -, r⟩ | ⟨h, -⟩
+theorem rejects_swapped (Stops : StopsAt) : ¬ RtLaws swapped Stops Counts (Holds 2) (rtTable table) ext := fun C => by
+  rcases C.ext "lean_native_rt_get_stdout" [] .obj rfl at8 (heap [] []) (mem [] []) [] [] [] (fun v h => v = .ptr 0 ∧ heapRcInc (heap [] []) (.ptr 0) 1 = some h) rfl
+    (say_mem [] []) trivial (fun _ h => by cases h) ⟨⟨rfl, _, rfl, rfl, rfl⟩, fun _ _ e => by cases e.2; exact counts_one⟩ with ⟨_, h, _, h', φ', ⟨rfl, -⟩, a, -, r⟩ | ⟨h, -⟩
   · cases h
     rcases r with ⟨-, h⟩ | ⟨lv, h, p, hp, rfl⟩
     · cases h
@@ -506,6 +581,14 @@ theorem rejects_swapped (Stops : StopsAt) : ¬ RtLaws swapped Stops (Holds 2) (r
       have e : φ' 0 = at8 0 := a.keep 0 (by decide)
       exact absurd (hp.trans (congrArg (BitVec.ofNat 64) e)) (by decide)
   · cases h
+
+/-- A run that lowers the count of a stream to 1 leaves `Counts`: C would still not call the stream exclusive. -/
+theorem rejects_count (prog : ProgEnv) : ¬ Keeps Counts prog [(0, .ptr 0)] (heap [] []) (.rcDec 0 1 (.ret 0)) := by
+  rintro ⟨I, hI, h⟩
+  have h1 : heapRcDec (heap [] []) (.ptr 0) 1 =
+      some ((heap [] []).writeCell 0 { rc := 1, tag := 0, objs := [], scalars := [(.i64, 1)] }) := by
+    simp [heapRcDec, heapRcDecAux, Heap.lookup?, Heap.writeCell, heap]
+  exact absurd ((hI.safe (hI.rcDec h rfl h1).2 _ (List.mem_cons_self ..)).2 (by decide)) (by decide)
 
 /-- A start heap without the two streams is not allowed. -/
 theorem rejects_start (roots env) : ¬ startsFrom 2 startAdm "say" sayDecl.params roots env {} := fun h =>
