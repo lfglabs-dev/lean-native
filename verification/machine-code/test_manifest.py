@@ -35,7 +35,7 @@ class ManifestTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name) / 'repo'
-        for name in ('LeanNative', 'verification/continuity', 'verification/machine-code'):
+        for name in ('LeanNative', 'SPEC_CARDS', 'verification/continuity', 'verification/machine-code'):
             shutil.copytree(ROOT / name, self.root / name, symlinks=True, ignore=shutil.ignore_patterns('.lake', '__pycache__'))
         for name in ('TRUSTED.md', 'lean-toolchain', 'runtime/lean_native_rt.c', 'scripts/check_runtime_abi_sync.py'):
             (self.root / name).parent.mkdir(exist_ok=True)
@@ -507,7 +507,7 @@ class ManifestTests(unittest.TestCase):
                '-c', 'commit.gpgsign=false']
         subprocess.run([*git, 'init', '-q'], check=True)
         # As on `main` before there were manifests, and then with them.
-        subprocess.run([*git, 'add', 'TRUSTED.md', 'LeanNative', 'runtime', 'lean-toolchain', 'scripts'], check=True)
+        subprocess.run([*git, 'add', 'TRUSTED.md', 'LeanNative', 'SPEC_CARDS', 'runtime', 'lean-toolchain', 'scripts'], check=True)
         subprocess.run([*git, 'commit', '-q', '-m', 'base'], check=True)
         self.assertIn('manifest.json  (new)', self.passes('--base', 'HEAD', script=script))
         subprocess.run([*git, 'add', X86 + 'manifest.json', ARM + 'manifest.json'], check=True)
@@ -518,8 +518,8 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(out, r'product +1 +\d+ +\+3  runtime/lean_native_rt\.c\n')
         self.assertRegex(out, r'named +1 +\d+ +\+2  LeanNative/IR/LNIR0\.lean\n')
         self.assertRegex(out, r'product +4 +\d+ +\+3  TOTAL, \+0 files')
-        self.assertRegex(out, r'named +10 +\d+ +\+2  TOTAL, \+0 files')
-        self.assertRegex(out, r'product\+named +14 +\d+ +\+5  TOTAL, \+0 files')
+        self.assertRegex(out, r'named +11 +\d+ +\+2  TOTAL, \+0 files')
+        self.assertRegex(out, r'product\+named +15 +\d+ +\+5  TOTAL, \+0 files')
         self.assertRegex(out, r'experimental +\d+ +\d+ +\+0  TOTAL, \+0 files')
         self.fails('git does not know the base nowhere', args=('--base', 'nowhere'), script=script, only=True)
 
