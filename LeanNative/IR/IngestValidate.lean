@@ -338,7 +338,7 @@ def normCode (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) :
 /-- Expected `(params, retTy, body tokens)` of the ingested declaration. -/
 def normDecl (src : Decl .impure) (pkgPfx : String) (fuel : Nat) (callees : List (Lean.Name × CalleeInfo)) :
     Option (List LNIR0.Param × LNIRType × List Tok) := do
-  if !src.safe || refusedCallee callees src then none
+  if refusedCallee callees src then none
   let .code code := src.value | none
   let (ps, pre, c) ← nParams (([] : List (FVarId × Nat × LNIRType)), 0) src.params.toList
   let retTy ← (returnTypeOfExpr? (src.params.size + 4) src.type).toOption
@@ -375,7 +375,7 @@ theorem validatedByAny_eq (srcs : List (Decl .impure)) (d : LNIR0.Decl) (pkgPfx 
 /-- The local impure declarations and their callee table, collected as `ingestLocalImpureModule` does. -/
 def localImpureSources (pkgPfx : String := "") :
     CoreM (List (Decl .impure) × List (Lean.Name × CalleeInfo)) := do
-  let impureDecls := (impureExt.getState (← getEnv)).toList.map Prod.snd
+  let impureDecls := (impureExt.getState (← getEnv)).toList.map (ExpandDel.expandDecl ·.2)
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do

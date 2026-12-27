@@ -18,6 +18,7 @@ import LeanNative.Proofs.Passes.PassProofsAndMutants
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
+import LeanNative.Proofs.Ingest.ExpandDelProofs
 import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.CongruenceDagProofs
 import LeanNative.Proofs.Passes.DagEmbedProofs

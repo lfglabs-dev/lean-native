@@ -10,6 +10,7 @@ import Lean.Compiler.LCNF.SimpleGroundExpr
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
 import LeanNative.IR.ToolchainOrigin
+import LeanNative.IR.ExpandDel
 
 /-!
 # Direct 1-to-1 `Lean.Compiler.LCNF → LNIR0` Ingest (`LeanNative.IR.LCNFIngest`)
@@ -698,8 +699,6 @@ def refusedCallee (callees : List (Lean.Name × CalleeInfo))
 def lowerImpureDecl (decl : Lean.Compiler.LCNF.Decl .impure)
     (pkgPfx : String := "") (fuel : Nat := 16384)
     (callees : List (Lean.Name × CalleeInfo) := []) : Except String LNIR0.Decl := do
-  if !decl.safe then
-    .error "unsafe declaration excluded by policy"
   if refusedCallee callees decl then
     .error "boxed wrapper with packed arguments, or a callee only stock C may call"
   match decl.value with
@@ -835,7 +834,7 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
 def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
     (pkgPfx : String := "") : Lean.CoreM (LNIR0.Module × List (String × String)) := do
   let env ← getEnv
-  let impureDecls := (Lean.Compiler.LCNF.impureExt.getState env).toList.map Prod.snd
+  let impureDecls := (Lean.Compiler.LCNF.impureExt.getState env).toList.map (ExpandDel.expandDecl ·.2)
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do
