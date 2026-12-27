@@ -402,7 +402,7 @@ theorem inc64_lcnf_emitted_end_to_end :
     rw [h2]
     exact h1
   have hX : ExtResultsConform IngestSoundWitness.callees inc64Lp.extCall := by
-    intro fn info ht args h Q hh hE
+    intro fn info ht args h Q _ hh hE
     exact hE.elim
   -- Instantiate the universal `.impure` LCNF -> emitted LLVM composition at the open oracle.
   obtain ⟨_, llText, _, llEmit, hEmit, _, hParse, _, H⟩ :=

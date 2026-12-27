@@ -5,8 +5,8 @@ import LeanNative.Backend.LLVMAst.Eval
 # Track B (object lowering 3/n): object value relation, heap ↔ `ByteMem`, and the model runtime
 
 Spec Brief #149, Change 2: Track B takes a hypothesis on the external-call oracle (one
-`Shim…` clause per runtime function) and never adds it to `TRUSTED.md`. Every object access in `LLVMLower` output goes through a
-`lean_native_rt_*` call (`inc`, `dec`, `alloc_ctor`, `ctor_get/set`, `obj_tag`, `box`, `unbox`, …), so
+`Shim…` clause per runtime function) and never adds it to `TRUSTED.md`. Every object access in
+`LLVMLower` output goes through a `lean_native_rt_*` call (`inc`, `dec`, `alloc_ctor`, `ctor_get/set`, `obj_tag`, `box`, `unbox`, …), so
 the memory layout below only has to agree with the oracle. Checking it against `runtime/*.c` is out
 of scope, as the brief says.
 

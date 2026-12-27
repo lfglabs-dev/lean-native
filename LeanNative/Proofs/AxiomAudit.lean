@@ -2809,6 +2809,8 @@ def pureKernelTheoremsRuntimeLaws : List Name :=
   , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeInc
   , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeDecFrame
   , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeAllocFrame
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_extConf
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_not_freeResults
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/

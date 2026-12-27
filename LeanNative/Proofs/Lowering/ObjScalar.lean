@@ -100,7 +100,8 @@ theorem scalarsAt_transfer {σ σ' : ByteMem} : ∀ (scs : List (ScalarTy × Bit
       scalarsAt_transfer rest _ hrest (fun x n hx hn => hf x n (by omega) (by simp only [scBytes] at *; omega))⟩
 
 /-- **Frame for `HeapMemS`.** Suppose a step keeps `HeapMem` for `h'`, keeps each surviving cell's
-field count and scalars, leaves bytes outside the live `objSize` regions of `h` unchanged, and does not lower `nextAlloc`. Then it keeps `HeapMemS`. -/
+field count and scalars, leaves bytes outside the live `objSize` regions of `h`
+unchanged, and does not lower `nextAlloc`. Then it keeps `HeapMemS`. -/
 theorem heapMemS_frame {φ : AddrMap} {h h' : Heap} {σ σ' : ByteMem} (HS : HeapMemS φ h σ) (H' : HeapMem φ h' σ')
     (hsub : ∀ b o', h'.lookup? b = some o' →
       ∃ o, h.lookup? b = some o ∧ o'.objs.length = o.objs.length ∧ o'.scalars = o.scalars)

@@ -586,13 +586,13 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     rw [hv] at hLC hR
     simp only [letCallsOK] at hLC
     have hf : findLocalIn lp.decls fn = none := hfl
-    obtain ⟨info, ht, rfl⟩ := callOK_ext hLC (noPrim_of_none hnp) hf
+    obtain ⟨info, ht, rfl, hAC⟩ := callOK_ext hLC (noPrim_of_none hnp) hf
     simp only [noPrim_of_none hnp, Option.isSome_none, Bool.false_or, Bool.and_eq_true] at hR
     cases n with
     | zero => exact absurd hl (lower_zero _ _ _)
     | succ n =>
     refine hExt hm hs hO jpsN ρ h d fn args vs k (QC Q r) (QC Qmid (lnirCls info.retTy)) hv hvs hnp hfl
-      (hX fn info ht _ _ _ hH hext) hR.1 (fun ty hty => ne_unit_of_notVoid hnv hty) n ctx c ctx' env ?_ hl hw hn
+      (hX fn info ht _ _ _ (hAC hE hvs) hH hext) hR.1 (fun ty hty => ne_unit_of_notVoid hnv hty) n ctx c ctx' env ?_ hl hw hn
       hA hcal
     intro v hMid hq n1 c1 ty kc ctx1' env1 hb hty hlk hA1
     exact (ihK v hMid hq.1).post hT' hC' hF' hE hq.2.1 hq.2.2 (classify_tcls hdc hty)

@@ -182,7 +182,7 @@ theorem clamp_i64 (x : BitVec 64) : ScalarTy.i64.clamp x = x := by
   exact BitVec.and_allOnes
 
 theorem wit_extConf : ExtResultsConform callees lp.extCall := by
-  intro fn info ht args h Q hh hE
+  intro fn info ht args h Q _ hh hE
   obtain ⟨rfl, w, rfl, hQ⟩ := hE
   have hi : info = extInfo := by
     have : tabled callees `extAdd2 = some extInfo := rfl
@@ -191,6 +191,39 @@ theorem wit_extConf : ExtResultsConform callees lp.extCall := by
   refine ⟨rfl, w, rfl, hQ, ?_, hh⟩
   show valClsB (.word .i64 (w + 2#64)) (.word .i64) = true
   simp [valClsB, clamp_i64]
+
+/-! ## The FFI boundary needs its premise on the arguments -/
+
+/-- The callee table of `lean_object *id(lean_object *x) { return x; }`. -/
+def idInfo : CalleeInfo :=
+  { sym := "wit_id", keep := [true], params := [.obj], retTy := .obj, arity := 1, isExtern := false }
+
+/-- What that C function does: it hands back its argument, whatever the caller put there. -/
+def idL : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop := fun fn args h Q =>
+  fn = `extId ∧ ∃ v, args = [v] ∧ Q v h
+
+/-- The law before the premise `ExtArgsConf`: the declared return class for arguments of any class. -/
+def FreeResultsLaw (callees : List (Lean.Name × CalleeInfo))
+    (extL : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
+  ∀ fn info, tabled callees fn = some info → ∀ args h Q, HeapConf h → extL fn args h Q →
+    extL fn args h (fun v h' => Q v h' ∧ ValConf (lnirCls info.retTy) v ∧ HeapConf h')
+
+theorem idL_extConf : ExtResultsConform [(`extId, idInfo)] idL := by
+  intro fn info ht args h Q hA hh hE
+  obtain ⟨rfl, v, rfl, hQ⟩ := hE
+  have hi : info = idInfo := by
+    have : tabled [(`extId, idInfo)] `extId = some idInfo := rfl
+    rw [this] at ht; exact (Option.some.inj ht).symm
+  subst hi
+  exact ⟨rfl, v, rfl, hQ, hA.2.1, hh⟩
+
+/-- Given the raw word 0, `id` returns that word, which is not an object. -/
+theorem idL_not_freeResults : ¬ FreeResultsLaw [(`extId, idInfo)] idL := by
+  intro hL
+  obtain ⟨-, v, hv, -, hc, -⟩ := hL `extId idInfo rfl [.word .i64 0#64] {} (fun _ _ => True)
+    (fun p hp => absurd hp List.not_mem_nil) ⟨rfl, _, rfl, trivial⟩
+  cases hv
+  exact absurd (show valClsB (.word .i64 0#64) .obj = true from hc) (by decide)
 
 theorem wit_oracle : OracleAgree callees lp.extCall progN.extCall := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
