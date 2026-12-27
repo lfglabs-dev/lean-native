@@ -2,7 +2,8 @@ import Lean.Meta.Basic
 import Plans.Name
 
 /-! A sum or another fold with fewer bits than its elements has a name, but no plan: `mixed_correct` would not hold for it. And no function that
-compiles a plan starts with a term that is too large: `nested 16` has 65 parts, and without the limit there was no answer in a minute. -/
+compiles a plan starts with a term that is too large: `nested 16` has 65 parts, and without the limit there was no answer in a minute. Last, a
+constant in a register adds parts to a kernel, so the choice of the constants must keep to the limit too: `nearLimit` is below it by 11. -/
 
 open Lean Entry
 
@@ -29,3 +30,16 @@ run_meta do
   unless (plans 1).all Option.isSome do throwError "one level has no plan"
   unless (plans 16).all Option.isNone do throwError "16 levels have a plan"
   logInfo "one level has a plan, 16 have none"
+
+/-- `x + 7` if x is above 100, 101 and 102; `x + 11` if it is above 200, 201 and 202; and otherwise the sum of 150 times `x`. -/
+def nearLimit : Term 32 .word :=
+  let above (n : Nat) : Term 32 .cond := .and (.cmp .lt (.lit n) .x) (.and (.cmp .lt (.lit (n + 1)) .x) (.cmp .lt (.lit (n + 2)) .x))
+  .ite (above 100) (.bin .add .x (.lit 7)) <| .ite (above 200) (.bin .add .x (.lit 11)) <| (List.range 149).foldl (fun a _ => .bin .add a .x) .x
+
+run_meta do
+  let kernels (cs : List Nat) := mixPlan "sum" 32 .add nearLimit 0 (some cs)
+  unless (kernels []).any Plan.fits do throwError "too large without constants in registers"
+  let eight := (kernels [1, 100, 101, 102, 7, 200, 201, 202]).filter fun p => (compile p).isSome
+  unless eight.any fun p => !p.fits do throwError "eight constants do not compile, or do not pass the limit"
+  unless (planOf (.total 32 nearLimit 0)).any Plan.fits do throwError "no plan below the limit"
+  logInfo "eight constants would pass the limit, and the plan has fewer"

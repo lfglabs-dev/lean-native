@@ -13,10 +13,14 @@ The name of a plan for `emit c g`, `total g i` or `joined op g i` holds the term
 
 namespace Entry
 
-/-- The plan with the largest number of constants in registers for which the kernels compile: the choice cannot be wrong, only slow. -/
-def mostConstants (lits : List Nat) (plan : List Nat → Option Plan) : Option Plan :=
+/-- Whether the kernels of a plan are small enough and compile. Constants in registers add parts, so each choice of them is asked. -/
+def Plan.ok (p : Plan) : Bool := p.fits && (compile p).isSome
+
+/-- The plan with the largest number of constants in registers whose kernels are `ok`: the choice cannot be wrong, only slow. It does not look
+at the terms, so it is only for `emitPlan?` and `mixPlan?`, which do. -/
+private def mostConstants (lits : List Nat) (plan : List Nat → Option Plan) : Option Plan :=
   let all := (1 :: lits).eraseDups
-  ((List.range (min 8 all.length + 1)).reverse.map all.take).findSome? fun cs => (plan cs).filter fun p => (compile p).isSome
+  ((List.range (min 8 all.length + 1)).reverse.map all.take).findSome? fun cs => (plan cs).filter Plan.ok
 
 /-- Whether the terms and the kernels for `emit c g` are below the limit of `Rules/Size.lean`, with vectors and without. Every step is one of
 those that `emitPlan` takes, and starts only if the one before it gave something small enough: `&&` and `passesFit` stop there. -/
@@ -33,13 +37,13 @@ def mixFits {m : Nat} (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) : Bool :
 /-- The plan for `emit c g`, if everything on the way to it is small enough and the kernels compile: with vectors, or else without. -/
 def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=
   let plan := emitPlan (emitName c g) c g
-  if emitFits c g then mostConstants (g.simp.lane.lits ++ c.simp.lane.lits) (plan ∘ some) <|> (plan none).filter fun p => (compile p).isSome
+  if emitFits c g then mostConstants (g.simp.lane.lits ++ c.simp.lane.lits) (plan ∘ some) <|> (plan none).filter Plan.ok
   else none
 
 /-- The plan for `total g i` or `joined op g i` on elements of `n` bits, under the same two conditions: with vectors, or else without. -/
 def mixPlan? {m : Nat} (name : String) (n : Nat) (op : Mix) (g : Term m .word) (i : Nat) : Option Plan :=
   let plan := mixPlan name n op g i
-  if mixFits n op g i then mostConstants (gatherTerm n op g true).lits (plan ∘ some) <|> (plan none).filter fun p => (compile p).isSome
+  if mixFits n op g i then mostConstants (gatherTerm n op g true).lits (plan ∘ some) <|> (plan none).filter Plan.ok
   else none
 
 /-! ## From what the search returns to the plan
@@ -62,29 +66,34 @@ def planOf : Spec → Option Plan
 /-- The plan with this name. -/
 def planOf? (name : String) : Option Plan := (Spec.read name).bind planOf
 
-theorem mostConstants_plan {lits : List Nat} {plan : List Nat → Option Plan} {p : Plan} (h : mostConstants lits plan = some p) :
-    ∃ cs, plan cs = some p := by
+private theorem mostConstants_plan {lits : List Nat} {plan : List Nat → Option Plan} {p : Plan} (h : mostConstants lits plan = some p) :
+    (∃ cs, plan cs = some p) ∧ p.ok = true := by
   obtain ⟨cs, -, h⟩ := List.exists_of_findSome?_eq_some h
-  exact ⟨cs, (Option.filter_eq_some_iff.1 h).1⟩
+  exact ⟨⟨cs, (Option.filter_eq_some_iff.1 h).1⟩, (Option.filter_eq_some_iff.1 h).2⟩
 
-theorem either_plan {lits : List Nat} {plan : Option (List Nat) → Option Plan} {ok : Plan → Bool} {p : Plan}
-    {small : Bool} (h : (if small then mostConstants lits (plan ∘ some) <|> (plan none).filter ok else none) = some p) :
-    ∃ cs, plan cs = some p := by
+private theorem either_plan {lits : List Nat} {plan : Option (List Nat) → Option Plan} {p : Plan}
+    {small : Bool} (h : (if small then mostConstants lits (plan ∘ some) <|> (plan none).filter Plan.ok else none) = some p) :
+    (∃ cs, plan cs = some p) ∧ p.ok = true := by
   replace h := (Option.ite_none_right_eq_some.1 h).2
   cases e : mostConstants lits (plan ∘ some) with
-  | some q => rw [e] at h; cases h; exact (mostConstants_plan e).elim fun cs h => ⟨some cs, h⟩
-  | none => rw [e] at h; exact ⟨none, (Option.filter_eq_some_iff.1 h).1⟩
+  | some q => rw [e] at h; cases h; exact (mostConstants_plan e).imp_left fun ⟨cs, h⟩ => ⟨some cs, h⟩
+  | none => rw [e] at h; exact ⟨⟨none, (Option.filter_eq_some_iff.1 h).1⟩, (Option.filter_eq_some_iff.1 h).2⟩
 
 /-- `emit_correct` and `sends_correct` hold for the plan of `emit c g`. -/
 theorem planOf_emit {c : Term 32 .cond} {g : Term 32 .word} {p : Plan} (h : planOf (.emit c g) = some p) :
-    ∃ cs, emitPlan (emitName c g) c g cs = some p := either_plan h
+    ∃ cs, emitPlan (emitName c g) c g cs = some p := (either_plan h).1
 
 /-- `mixed_correct` holds for the plan of `total g i`. -/
 theorem planOf_total {n m : Nat} {g : Term m .word} {i : Nat} {p : Plan} (h : planOf (.total n g i) = some p) :
-    ∃ cs, mixPlan (Spec.total n g i).text n .add g i cs = some p := either_plan h
+    ∃ cs, mixPlan (Spec.total n g i).text n .add g i cs = some p := (either_plan h).1
 
 /-- `mixed_correct` holds for the plan of `joined op g i`. -/
 theorem planOf_joined {n m : Nat} {op : Join} {g : Term m .word} {i : Nat} {p : Plan} (h : planOf (.joined n op g i) = some p) :
-    ∃ cs, mixPlan (Spec.joined n op g i).text n (.join op) g i cs = some p := either_plan h
+    ∃ cs, mixPlan (Spec.joined n op g i).text n (.join op) g i cs = some p := (either_plan h).1
+
+/-- The kernels of a plan that `planOf` gives are below the limit, with the constants that it chose. -/
+theorem planOf_fits {s : Spec} {p : Plan} (h : planOf s = some p) : p.fits = true := by
+  have : p.ok = true := by cases s <;> exact (either_plan h).2
+  exact (Bool.and_eq_true_iff.1 this).1
 
 end Entry

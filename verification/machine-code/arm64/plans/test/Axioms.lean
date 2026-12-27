@@ -19,3 +19,4 @@ open Entry
 #print axioms planOf_emit
 #print axioms planOf_total
 #print axioms planOf_joined
+#print axioms planOf_fits
