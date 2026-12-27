@@ -820,8 +820,9 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Spec × Bool × Expr) := 
 The theorem is about the definition. A module can tell the compiler to use other code for it, and then the entry would compute what the
 program says and not what the program does.
 
-This check is by form: it reads what the module stores and does not look at compiled code. Who installs an entry must in addition compile the
-definition again and compare, as `followsStock` in `LeanNative/Driver/ReplaceGate.lean` does. -/
+Two checks look for that, and a function must pass both. `replaced` is by form: it reads what the module stores and finds the ways that are known.
+`compiledAgain` does not need to know them: it compiles the definitions again without the module and compares the code, as `followsStock` in
+`LeanNative/Driver/ReplaceGate.lean` does. -/
 
 /-- What a module stores for these extensions is for the elaborator and the printer, or it is what the compiler itself writes down about
 definitions and their code. -/
@@ -855,16 +856,20 @@ too, so a module with one is refused. The rule for the attributes is that of `ch
 package does not import, because it brings the whole driver. The compiler also takes `n._unsafe_rec` for `n`, if there is one.
 
 `attribute [local csimp] h` leaves no entry in the file. So every constant of the module with an equation that `csimp` takes counts, used or not. A
-lemma of `Init` or `Std` can be made `csimp` like that too, and this is not seen: it is true, so the other code has the same value.
+lemma of `Init` or `Std` can be made `csimp` like that too, and this is not seen here: it is true, so the other code has the same value, and
+`compiledAgain` refuses it if the code of `f` differs.
 
 The entries are read with `unsafeCast`, as Lean itself does. A file that Lean did not write is outside of what this check is for: who forges one can
-as well leave the entry out. An exception or a crash here is no acceptance. -/
+as well leave the entry out. An exception or a crash here is no acceptance.
+
+Each constant can give more than one reason, and each is recorded for itself: a name is never a reason not to look at the type. -/
 unsafe def replaced (module : ModuleData) : Except String (List (Name × String)) := do
   let pairs : List (Name × String) := [
     (Compiler.implementedByAttr.ext.name, "implemented_by"), (externAttr.ext.name, "extern"),
     (regularInitAttr.ext.name, "init"), (builtinInitAttr.ext.name, "builtin_init")]
-  let mut out := module.constants.toList.filterMap fun c => (Compiler.isUnsafeRecName? c.name).map (·, s!"code of its own, {c.name}") <|>
-    (replacedBy? c.type).map (·, s!"an equation for csimp, {c.name}")
+  let mut out := module.constants.toList.flatMap fun c =>
+    ((Compiler.isUnsafeRecName? c.name).map (·, s!"code of its own, {c.name}")).toList ++
+      ((replacedBy? c.type).map (·, s!"an equation for csimp, {c.name}")).toList
   for (ext, es) in module.entries do
     if es.isEmpty then continue
     if let some what := pairs.lookup ext then
@@ -884,12 +889,12 @@ The definition of `dbgTrace`, `dbgSleep` or `panicCore` is a value, and its code
 value, so the calls in the compiled code are looked at, as `loudCall?` in `LeanNative/Driver/ReplaceGate.lean` does. A call that the compiler
 has removed has no effect. Memory that runs out and the stack are not looked at. -/
 
-/-- The functions of the toolchain that compiled code may call: those known to have no effect. The code of loops over arrays of words needs no
-others. -/
+/-- The functions of the toolchain that compiled code may call: those known to have no effect, whatever their arguments are. The code of loops over
+arrays of words needs no others, but for `Array.mkEmpty`, which `calls` looks at. -/
 def quiet (n : Name) : Bool :=
   -- code for the use as a value: it unboxes the arguments and calls the function
   let n := if let .str n "_boxed" := n then n else n
-  [``Array.size, ``Array.usize, ``Array.uget, ``Array.ugetBorrowed, ``Array.uset, ``Array.push, ``Array.mkEmpty,
+  [``Array.size, ``Array.usize, ``Array.uget, ``Array.ugetBorrowed, ``Array.uset, ``Array.push,
     ``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.div, ``Nat.mod, ``Nat.decEq, ``Nat.decLt, ``Nat.decLe].contains n ||
   match n with
   | .str type op => [``UInt8, ``UInt16, ``UInt32, ``UInt64, ``USize].contains type &&
@@ -897,19 +902,30 @@ def quiet (n : Name) : Bool :=
       "ofNat", "toNat", "toUInt8", "toUInt16", "toUInt32", "toUInt64", "toUSize"].contains op
   | _ => false
 
-/-- The functions that a piece of code calls or makes a closure of. -/
-partial def calls : IR.FnBody → List Name
-  | .vdecl _ _ (.fap g _) b | .vdecl _ _ (.pap g _) b => g :: calls b
-  | .jdecl _ _ a b => calls a ++ calls b
-  | .case _ _ _ alts => alts.toList.flatMap (calls ·.body)
-  | b => if b.isTerminal then [] else calls b.body
+/-- The largest capacity that `Array.mkEmpty` is called with here. It ends the program for one that is no small number (`lean.h`). -/
+def capacity : Nat := 65536
 
-/-- The compiled code that the module stores. -/
-unsafe def compiled (module : ModuleData) : NameMap IR.Decl :=
-  module.entries.foldl (init := {}) fun m (ext, es) =>
+/-- The functions that a piece of code calls or makes a closure of. A call of `Array.mkEmpty` is left out if its capacity is a literal up to
+`capacity`; `small` are the variables with such a value. A variable has one value in a piece of code: `compiledAgain` compares with what the
+compiler has made. -/
+partial def calls (small : List IR.VarId) : IR.FnBody → List Name
+  | .vdecl x _ (.lit (.num k)) b => calls (if k ≤ capacity then x :: small else small.filter (· != x)) b
+  | .vdecl _ _ (.fap g ys) b =>
+    let known := match g == ``Array.mkEmpty, ys.back? with
+      | true, some (.var y) => small.contains y
+      | _, _ => false
+    if known then calls small b else g :: calls small b
+  | .vdecl _ _ (.pap g _) b => g :: calls small b
+  | .jdecl _ _ a b => calls small a ++ calls small b
+  | .case _ _ _ alts => alts.toList.flatMap (calls small ·.body)
+  | b => if b.isTerminal then [] else calls small b.body
+
+/-- The compiled code that the module stores, and the names that have more than one. -/
+unsafe def compiled (module : ModuleData) : NameMap IR.Decl × NameSet :=
+  module.entries.foldl (init := ({}, {})) fun m (ext, es) =>
     if ext != IR.declMapExt.name then m else
     let es : Array IR.Decl := unsafeCast es
-    es.foldl (fun m d => m.insert d.name d) m
+    es.foldl (fun (m, twice) d => (m.insert d.name d, if m.contains d.name then twice.insert d.name else twice)) m
 
 /-- The functions that the code of `f` reaches and that are not known to be without effect. A function without code here is one of the
 toolchain, or the module has none for it. -/
@@ -921,9 +937,114 @@ where go : List Name → NameSet → List Name
     if seen.contains n then go rest seen else
     let seen := seen.insert n
     match code.find? n with
-    | some (.fdecl (body := b) ..) => go (calls b ++ rest) seen
+    | some (.fdecl (body := b) ..) => go (calls [] b ++ rest) seen
     | some (.extern ..) => n :: go rest seen
     | none => if quiet n then go rest seen else n :: go rest seen
+
+/-! ## The code of the definitions alone -/
+
+/-- `d` with every function that it uses renamed by `g`, and with its variables numbered in order. -/
+partial def renamed {σ : Type} (g : Name → StateM σ Name) (d : IR.Decl) : StateM σ IR.Decl := do
+  match d.normalizeIds with
+  | .fdecl f xs type b info => return .fdecl f xs type (← go b) info
+  | d => return d
+where go : IR.FnBody → StateM σ IR.FnBody
+  | .vdecl x t (.fap f ys) b => return .vdecl x t (.fap (← g f) ys) (← go b)
+  | .vdecl x t (.pap f ys) b => return .vdecl x t (.pap (← g f) ys) (← go b)
+  | .jdecl j xs v b => return .jdecl j xs (← go v) (← go b)
+  | .case n x t alts => return .case n x t (← alts.mapM fun
+    | .ctor i b => return .ctor i (← go b)
+    | .default b => return .default (← go b))
+  | b => if b.isTerminal then return b else return b.setBody (← go b.body)
+
+/-- The code that `f` reaches, in the order of its first use, `f` first. The functions with code in `code` have their number in this order as name,
+since the compiler makes up the names of helpers; those of the toolchain keep theirs. The names in this order come first. -/
+partial def reached (code : NameMap IR.Decl) (f : Name) : Array Name × Array IR.Decl :=
+  go 0 #[f] #[]
+where go (i : Nat) (names : Array Name) (out : Array IR.Decl) : Array Name × Array IR.Decl :=
+  match names[i]?.bind (code.find? ·) with
+  | none => (names, out)
+  | some d =>
+    let number (g : Name) : StateM (Array Name) Name := do
+      unless code.contains g do return g
+      unless (← get).contains g do modify (·.push g)
+      return .num .anonymous ((← get).idxOf g)
+    let (d, names) := (renamed number d).run names
+    go (i + 1) names (out.push d)
+
+/-- Whether two pieces of code are the same but for the names of their functions. An `extern` is not code. -/
+def sameCode : IR.Decl → IR.Decl → Bool
+  | .fdecl _ xs t b _, .fdecl _ ys u c _ => xs.isEqv ys (fun x y => x.borrow == y.borrow && x.ty == y.ty) && t == u && b == c
+  | _, _ => false
+
+/-- What a module says about its definitions that shapes their code and does not change what it computes: when to put a definition in place of its
+name. The compiler has the definition itself in each case. -/
+structure Marks where
+  inline : NameMap Compiler.InlineAttributeKind := {}
+  specialize : NameMap (Array Nat) := {}
+  reducible : NameMap ReducibilityStatus := {}
+  matchers : NameSet := {}
+
+/-- The marks of a module; `unsafeCast` as in `replaced`. -/
+unsafe def marksOf (module : ModuleData) : Marks :=
+  module.entries.foldl (init := {}) fun m (ext, es) =>
+    if ext == Compiler.inlineAttrs.ext.name then
+      let es : Array (Name × Compiler.InlineAttributeKind) := unsafeCast es
+      { m with inline := es.foldl (fun s (n, k) => s.insert n k) m.inline }
+    else if ext == Compiler.specializeAttr.ext.name then
+      let es : Array (Name × Array Nat) := unsafeCast es
+      { m with specialize := es.foldl (fun s (n, k) => s.insert n k) m.specialize }
+    else if ext == reducibilityCoreExt.name then
+      let es : Array (Name × ReducibilityStatus) := unsafeCast es
+      { m with reducible := es.foldl (fun s (n, k) => s.insert n k) m.reducible }
+    else if ext == Match.Extension.extension.name then
+      let es : Array Match.Extension.Entry := unsafeCast es
+      { m with matchers := es.foldl (fun s e => s.insert e.name) m.matchers }
+    else m
+
+/-- `e` with each `match` of the program replaced by its definition, as the compiler does it before anything else. -/
+def withoutMatchers (program : NameMap ConstantInfo) (matchers : NameSet) : (rounds : Nat) → Expr → Expr
+  | 0, e => e
+  | rounds + 1, e =>
+    let new := Expr.headBeta <| e.replace fun e => do
+      let .const n us := e.getAppFn | none
+      guard (matchers.contains n)
+      let .defnInfo d ← program.find? n | none
+      return (d.value.instantiateLevelParams d.levelParams us).beta e.getAppArgs
+    if new == e then e else withoutMatchers program matchers rounds new
+
+/-- Adds the definition `n` of the program with its marks and compiles it, after those that it uses. The kernel checks each. A definition without
+code, such as a type, is no error: `f` has no code then either if it needs it. -/
+def addCompiled (program : NameMap ConstantInfo) (marks : Marks) (n : Name) : (depth : Nat := 256) → CoreM Unit
+  | 0 => throwError "{n}: too many definitions deep"
+  | depth + 1 => do
+    if (← getEnv).contains n then return
+    -- the compiler would take it for the code of another function
+    if (Compiler.isUnsafeRecName? n).isSome then throwError "{n} is code of its own"
+    let some c := program.find? n | throwError "{n} is not in the program"
+    let before (e : Expr) := e.getUsedConstants.forM (addCompiled program marks · depth)
+    before c.type
+    match c with
+    | .thmInfo t => before t.value; addAgain.add (.thmDecl t)
+    | .defnInfo d =>
+      let value := withoutMatchers program marks.matchers 16 d.value
+      before value
+      addAgain.add (.defnDecl { d with value })
+      if let some k := marks.inline.find? n then setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n k))
+      if let some k := marks.specialize.find? n then setEnv (← ofExcept (Compiler.specializeAttr.setParam (← getEnv) n k))
+      if let some k := marks.reducible.find? n then setEnv (reducibilityCoreExt.addEntry (asyncDecl := n) (log := .decl n) (← getEnv) (n, k))
+      compileDecls #[n] (logErrors := false)
+    | _ => throwError "{n} is not a definition"
+
+/-- Compiles `f` in an environment that has nothing of the program but the definitions that `f` uses, and compares with `code`, which the module
+stores. So whatever the module has told the compiler, by a way that `replaced` knows or by another, the code is that of the definition. -/
+def compiledAgain (program : NameMap ConstantInfo) (marks : Marks) (code : NameMap IR.Decl) (twice : NameSet) (f : Name) : CoreM Unit := do
+  addCompiled program marks f
+  let new : NameMap IR.Decl := (IR.declMapExt.getEntries (← getEnv)).foldl (fun m d => m.insert d.name d) {}
+  let old := reached code f
+  if let some n := old.1.find? twice.contains then throwError "{n} has two codes"
+  unless new.contains f && old.2.isEqv (reached new f).2 sameCode do
+    throwError "{f} has other compiled code than its definition alone"
 
 /-- Decides about one function. An error is the reason for the receipt. `replaced`: functions whose compiled code may not be their definition.
 `code`: the compiled code of the program. -/
@@ -976,14 +1097,22 @@ unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : I
     | .ok other => pure other
     | .error why => return fs.map fun _ => .error why
   let program : NameMap ConstantInfo := module.constants.foldl (fun m c => m.insert c.name c) {}
-  let code := compiled module
+  let (code, twice) := compiled module
   let arts : NameMap ImportArtifacts := [`Term, `Total, `Wide, `Join].foldl (init := {}) fun m n =>
     m.insert (`Rules ++ n) (.ofArrays #[#[(terms / n.toString).addExtension "olean"]])
   enableInitializersExecution
   let env ← importModules (arts := arts) (loadExts := true) (module.imports.push { module := `Rules.Join }) {}
-  -- the limits of depth and time hold for each function: one that reaches them does not take the others with it
-  let decide (f : Name) := withCurrHeartbeats (tryCatchRuntimeEx (accept program other code f) fun e => return .error (← e.toMessageData.toString))
-  let (answers, _) ← (fs.mapM decide).toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }
-  return answers
+  -- for compiling: the imports of the program and nothing else
+  enableInitializersExecution
+  let alone ← importModules (loadExts := true) module.imports {}
+  let marks := marksOf module
+  -- the limits of depth and time hold for each function, since `toIO` starts to count anew: one that reaches them does not take the others with it
+  let limited {α : Type} (env : Environment) (act : CoreM (Except String α)) : IO (Except String α) := do
+    let act := tryCatchRuntimeEx act fun e => return .error (← e.toMessageData.toString)
+    return (← act.toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }).1
+  fs.mapM fun f => do
+    match ← limited env (accept program other code f) with
+    | .error why => return .error why
+    | .ok a => limited alone do compiledAgain program marks code twice f; return .ok a
 
 end Entry.Gate

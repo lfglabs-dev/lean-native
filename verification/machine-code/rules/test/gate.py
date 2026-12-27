@@ -24,6 +24,9 @@ theorem a : (3 : UInt32) = 5 := by
 GOOD = 'def good (x : UInt32) : Bool := x % (Eq.mp (congrArg (fun _ => UInt32) a) 3) == 0\n' + F + 'good'
 
 STEP = 'def step (x : UInt32) : Bool := x % 3 == 0\ndef alt (x : UInt32) : Bool := x % 5 == 0\n'
+# the same, with a name for the equation that looks like something else
+NAMED = 'def dummy : Nat := 0\naxiom dummy._unsafe_rec : '
+LOCAL_NAMED = 'attribute [local csimp] dummy._unsafe_rec\n'
 LOCAL = 'section\nattribute [local csimp] change\n'
 # a warning of a linter is an entry that the search does not know
 QUIET = 'set_option linter.all false\n'
@@ -32,11 +35,24 @@ MAYBE = 'compiled code that may not be the definition'
 MAP = 'def f (xs : Array UInt32) : Array UInt32 := xs.map fun x => '
 
 
+EMPTY = '(Array.mkEmpty (α := UInt32) '
+# after this line: another module, whose compiled code the program gets
+OTHER = '\n-- other code\n'
+
+
+# 48 times this one are more than the kernel's limit of time, and each has the whole limit
+def long(steps):
+    return 'def g0 (x : UInt32) : UInt32 := x\n' + ''.join(f'def g{i + 1} (x : UInt32) : UInt32 := ((g{i} x ^^^ {i}) * 3 + 1) ^^^ 5\n' for i in range(steps))
+
+
 def loud(*names):
     return refused(f'the compiled code calls {", ".join(names)}: a call that may have an effect')
 
 
 PANIC = loud('mkPanicMessageWithDecl', 'panicCore')
+
+# The functions of a case that asks about more than `f`, all in one call.
+ASKED = {'budget': ['f'] * 48 + ['g']}
 
 # The program, and the exact answer about its function `f`; if there is more: the imports that the compiled module gets, in place of its own, with
 # TMP for its folder. There are modules `Evil` and `E»vil` in that folder: they have a false theorem and an initializer.
@@ -135,6 +151,27 @@ CASES = {
         refused('step has an equation for csimp, change: ' + MAYBE)),
     'scoped_csimp': (STEP + 'namespace A\naxiom change : @step = @alt\nattribute [scoped csimp] change\nend A\nopen A in\n' + F + 'step',
         refused('step has csimp: ' + MAYBE)),
+    # a name is no reason to skip the check of the type
+    'local_csimp_named': (STEP + NAMED + '@step = @alt\n' + LOCAL_NAMED + F + 'step',
+        refused('step has an equation for csimp, dummy._unsafe_rec: ' + MAYBE)),
+    'local_csimp_named_toolchain': (QUIET + 'def other {α : Type u} (p : α → Bool) (xs : Array α) (a : Nat := 0) (b : Nat := xs.size) : Array α := xs\n'
+                                    + NAMED + '@Array.filter.{u} = @other.{u}\n' + LOCAL_NAMED + F + '(fun x => x % 3 == 0)',
+        refused('Array.filter has an equation for csimp, dummy._unsafe_rec: ' + MAYBE)),
+    # nothing in the module says why its code is another one
+    'code_other': (F + '(fun x => x % 3 == 0)' + OTHER + F + '(fun x => x % 5 == 0)',
+        refused('f has other compiled code than its definition alone'), 'Init', 'code:TMP/Other.olean'),
+    'code_other_constant': (MAP + 'x + #[1, 2].size.toUInt32' + OTHER + MAP + 'x + #[1, 2, 3].size.toUInt32',
+        refused('f has other compiled code than its definition alone'), 'Init', 'code:TMP/Other.olean'),
+    'code_same': (F + '(fun x => x % 3 == 0)' + OTHER + 'def z (xs : Array UInt32) : Array UInt32 := xs.filter (· > 1)\n' + F + '(fun y => y % 3 == 0)',
+        accepted('emit_u32_ATErv3_0_v'), 'Init', 'code:TMP/Other.olean'),
+    'code_twice': ('@[noinline] def step (x : UInt32) : UInt32 := x + 1\n@[noinline] def app (g : UInt32 → UInt32) (x : UInt32) : UInt32 := g x\n'
+                   'def step._boxed (x : UInt32) : UInt32 := x + 2\ndef f (xs : Array UInt32) : Array UInt32 := xs.map (app step)',
+        refused('step._boxed has two codes')),
+    # marks that shape the code and do not change what it computes
+    'code_marks': ('@[noinline] def a (x : UInt32) := x + 1\n@[macro_inline] def b (x y : UInt32) := if x > 3 then y else x\n@[specialize] def c (g : UInt32 → UInt32) (x : UInt32) := g (g x)\n'
+                   '@[reducible] def W := UInt32\ninstance : Inhabited W := ⟨(7 : UInt32)⟩\n@[irreducible] def d (x : UInt32) := x * 11\n'
+                   'def e : UInt32 → UInt32 | 3 => 1 | x => x\n' + MAP + 'e (b (a x) (c d x + (default : W)))',
+        accepted('emit_u32_TiEiL3_av1_ammv11_11_7_av1_3_1_iL3_av1_ammv11_11_7_av1_')),
     'local_csimp_other': (STEP + 'axiom change : @step = @alt\n' + LOCAL + F + '(fun x => x % 3 == 0)\nend',
         accepted('emit_u32_ATErv3_0_v')),
     'local_csimp_std': ('section\nattribute [local csimp] List.map_eq_mapTR\n' + F + '(fun x => x % 3 == 0)\nend',
@@ -220,6 +257,17 @@ CASES = {
         accepted('emit_u32_Tav1_')),
     'type_family': ('def T (_ : Array UInt32) : Type := UInt32\ndef f (xs : Array UInt32) : T xs := (xs.foldl (· + ·) 0 : UInt32)',
         accepted('total_u32_u32_0_a0_v')),
+    # `Array.mkEmpty` ends the program for a capacity that is no small number
+    'capacity_argument': (MAP + 'x + ' + EMPTY + '(9223372036854775808 + x.toNat)).size.toUInt32',
+        loud('Array.mkEmpty')),
+    'capacity_large': (MAP + 'x + ' + EMPTY + '9223372036854775808).size.toUInt32',
+        loud('Array.mkEmpty')),
+    'capacity_branch': (MAP + 'x + ' + EMPTY + '(if x > 3 then 4 else 9223372036854775808)).size.toUInt32',
+        loud('Array.mkEmpty')),
+    'capacity_closure': ('@[noinline] def app (g : Nat → Array UInt32) (n : Nat) : Nat := (g n).size\n' + MAP + 'x + (app Array.mkEmpty (9223372036854775808 + x.toNat)).toUInt32',
+        loud('Array.mkEmpty._boxed')),
+    'capacity_small': (MAP + 'x + ' + EMPTY + '8).size.toUInt32',
+        accepted('emit_u32_Tav0_')),
     # imports: a name with » is printed without quotes, and Lean makes a path from it as it is
     'import_std': ('import Std.Data.HashMap\n' + F + '(fun x => x % 3 == 0)',
         accepted('emit_u32_ATErv3_0_v')),
@@ -241,21 +289,25 @@ CASES = {
     'long_sum': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + x / 7 + x * 3) 0',
         accepted('total_u32_u32_0_aa0_dv7_mv3_')),
     # too deep for the search: a reason, not the end of the helper
-    'deep': ('def g0 (x : UInt32) : UInt32 := x\n' + ''.join(f'def g{i + 1} (x : UInt32) : UInt32 := ((g{i} x ^^^ {i}) * 3 + 1) ^^^ 5\n' for i in range(200))
-             + 'def f (xs : Array UInt32) : Array UInt32 := xs.map g200',
+    'deep': (long(200) + 'def f (xs : Array UInt32) : Array UInt32 := xs.map g200',
         refused('maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information')),
+    'budget': (long(40) + 'def f (xs : Array UInt32) : Array UInt32 := xs.map g40\ndef g (xs : Array UInt32) : Array UInt32 := xs.map (· + 1)',
+        '\n'.join([accepted('emit_u32_T' + 'xamx' * 40 + 'v' + ''.join(f'{i}_3_1_5_' for i in range(40)))] * 48 + [accepted('emit_u32_Tav1_')])),
     'absent': ('def g := 0',
         refused('f is not in the program')),
 }
 
 
-def run(gate, lean, sysroot, case):
+def run(gate, lean, sysroot, case, decls):
     """The answer of the search, or why there is none: a program that ends with an error has not refused anything."""
     source, _, *imports = case
     with tempfile.TemporaryDirectory() as tmp:
         def do(*command):
             return subprocess.run(command, cwd=tmp, env={**os.environ, 'LEAN_PATH': tmp}, capture_output=True, text=True)
         steps = []
+        source, *other = source.split(OTHER)
+        if other:
+            steps = [('Other', other[0])]
         if 'Evil' in source:
             steps = [('Evil', EVIL + FALSE)]
         for name, text in steps + [('Main', source)]:
@@ -264,13 +316,13 @@ def run(gate, lean, sysroot, case):
             made = do(lean, '-o', f'{tmp}/{name}.olean', f'{name}.lean')
             if made.returncode:
                 return f'the source is wrong: {made.stdout}{made.stderr}'
-        if steps:
+        if 'Evil' in source:
             shutil.copy(f'{tmp}/Evil.olean', f'{tmp}/E»vil.olean')
         if imports:
             made = do(lean, '--run', PLANT, f'{tmp}/Main.olean', *[i.replace('TMP', tmp) for i in imports])
             if made.returncode:
                 return f'the imports are not planted: {made.stdout}{made.stderr}'
-        out = do(gate, sysroot, f'{tmp}/Main.olean', 'f')
+        out = do(gate, sysroot, f'{tmp}/Main.olean', *decls)
         if out.returncode or out.stderr:
             return f'exit code {out.returncode}: {out.stdout}{out.stderr}'
         return out.stdout.removesuffix('\n').replace(tmp, 'TMP')
@@ -282,7 +334,7 @@ def main():
     cases = {name: case for name, case in CASES.items() if not names or name in names}
     failed = 0
     for name, case in cases.items():
-        got = run(gate, lean, sysroot, case)
+        got = run(gate, lean, sysroot, case, ASKED.get(name, ['f']))
         print(f'{name}: {got}')
         if got != case[1]:
             failed += 1
