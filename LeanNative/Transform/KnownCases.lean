@@ -250,6 +250,10 @@ partial def go (e : Env) (f : Facts) : Code → M Code
       return w (w' (.call d' t fn args (← go (e.bind d d') f k)))
     let setter := !own fn && fn.startsWith "lean_native_rt_ctor_set"
     match setter, args with
+    | true, [x, t] =>
+      match cfg.objSet && fn == "lean_native_rt_ctor_set_tag", f.virt[x]?, f.lits[t]? with
+      | true, some o, some (.word .i8 tag) => unitRes { f with virt := f.virt.insert x { o with tag := tag.toNat } }
+      | _, _, _ => emit
     | true, [x, i, v] =>
       match f.lits[i]? with
       | some (.word .i32 off) =>
