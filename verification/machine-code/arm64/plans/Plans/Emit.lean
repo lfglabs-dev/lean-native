@@ -1,5 +1,6 @@
 import Rules.Exp
 import Rules.Lanes
+import Rules.Size
 import Rules.Total
 import Entry.Rule
 
@@ -80,8 +81,11 @@ def Term.lowMul : (exact : Bool) → {k : Kind} → Term 64 k → Term 64 k
   | _, _, .not a => .not (a.lowMul true)
   | _, _, t => t
 
+/-- The passes for a term in a lane of 64 bits. -/
+def lanePasses {k : Kind} : List (Term 64 k → Term 64 k) := [Term.simp, Term.noShl, Term.lowMul true]
+
 /-- The term on a number of 32 bits in a lane of 64. -/
-def Term.lane {k : Kind} (t : Term 32 k) : Term 64 k := (t.widen 64 true).simp.noShl.lowMul true
+def Term.lane {k : Kind} (t : Term 32 k) : Term 64 k := Term.passes lanePasses (t.widen 64 true)
 
 def nums : Pair := .var 2
 

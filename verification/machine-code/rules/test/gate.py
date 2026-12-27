@@ -1,7 +1,7 @@
 """The search on programs that try to deceive it, and on some that it should read. After `lake build gate`:
 python3 test/gate.py .lake/build/bin/gate "$(lake env which lean)" "$(lake env lean --print-prefix)" [CASE...]
 """
-import os, shutil, subprocess, sys, tempfile
+import os, resource, shutil, subprocess, sys, tempfile
 
 PLANT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'Plant.lean')
 
@@ -54,8 +54,64 @@ PANIC = loud('mkPanicMessageWithDecl', 'panicCore')
 # The functions of a case that asks about more than `f`, all in one call.
 ASKED = {'budget': ['f'] * 48 + ['g']}
 
+def nested(body, depth):
+    """A map, a filter and a sum with `body` in the place of its own `A`, again and again."""
+    e = 'x'
+    for _ in range(depth):
+        e = '(' + body.replace('A', e) + ')'
+    return f'''set_option maxRecDepth 100000
+def f (xs : Array UInt32) : Array UInt32 := xs.map fun x => {e}
+def h (xs : Array UInt32) : Array UInt32 := xs.filter fun x => {e} == 0
+def k (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + {e}) 0'''
+
+
+def named(letters, numbers, depth):
+    """The names of these three, where `body` has these letters before its `A` and these numbers behind it."""
+    g = letters * depth + 'v' + numbers * depth
+    return [f'emit_u32_T{g}', f'emit_u32_ATE{g}0_v', f'total_u32_u32_0_a0_{g}']
+
+
+def both(names):
+    return '\n'.join(map(accepted, names))
+
+
+def planless(names):
+    """The search accepts, and the planner refuses: the plan would be too large."""
+    return both(names), '\n'.join(refused(f'the plan is too large: {n}') for n in names)
+
+
+LARGE = 'is too large: its term has more than 400 parts'
+WHOLE = '\n'.join(refused(f'{what} that {LARGE}') for what in ['a map with a body', 'a filter with a test', 'a loop'])
+DEEP = '\n'.join([refused('nested too deep for the search')] * 3)
+# A rule for `/` or `%` uses its operand more than once, and so does a product with itself; the last one has the copies in the kernel only.
+DIV, MOD, MUL, MIX = 'A / 3 + 1', 'A % 1000 + 1', 'A * 3 + 1', '(A / 3 * 5 + 1) % 1000'
+TWICE, ELSE = 'let y := A; y * y + 1', 'if x > 7 && x != 77 then x ^^^ 5 else A + 1'
+NESTED = {
+    'div_4': (nested(DIV, 4), planless(named('ad', '3_1_', 4))),
+    'div_16': (nested(DIV, 16), planless(named('ad', '3_1_', 16))),
+    'div_64': (nested(DIV, 64), planless(named('ad', '3_1_', 64))),
+    'div_256': (nested(DIV, 256), DEEP),
+    'mod_4': (nested(MOD, 4), planless(named('ar', '1000_1_', 4))),
+    'mod_16': (nested(MOD, 16), planless(named('ar', '1000_1_', 16))),
+    'mod_64': (nested(MOD, 64), planless(named('ar', '1000_1_', 64))),
+    'mod_256': (nested(MOD, 256), DEEP),
+    'mul_4': (nested(MUL, 4), both(named('am', '3_1_', 4))),
+    'mul_16': (nested(MUL, 16), both(named('am', '3_1_', 16))),
+    'mul_64': (nested(MUL, 64), both(named('am', '3_1_', 64))),
+    'mul_256': (nested(MUL, 256), DEEP),
+    'mix_4': (nested(MIX, 4), planless(named('ramd', '3_5_1_1000_', 4))),
+    'mix_16': (nested(MIX, 16), planless(named('ramd', '3_5_1_1000_', 16))),
+    'mix_64': (nested(MIX, 64), WHOLE),
+    'mix_256': (nested(MIX, 256), DEEP),
+    'twice_16': (nested(TWICE, 16), WHOLE),
+    'twice_64': (nested(TWICE, 64), WHOLE),
+    'else_16': (nested(ELSE, 16), planless(['total_u32_u32_0_a0_' + 'iAL7_vCEv77_xv5_a' * 16 + 'v' + '1_' * 16])),
+}
+ASKED |= {name: ['f', 'h', 'k'] for name in NESTED}
+ASKED['else_16'] = ['k']
+
 # The program, and the exact answer about its function `f`; if there is more: the imports that the compiled module gets, in place of its own, with
-# TMP for its folder. There are modules `Evil` and `E»vil` in that folder: they have a false theorem and an initializer.
+# TMP for its folder. Two answers: that of the search, and that of the planner in `arm64/plans`. There are modules `Evil` and `E»vil` in that folder: they have a false theorem and an initializer.
 CASES = {
     'plain': (F + '(fun x => x % 3 == 0)',
         accepted('emit_u32_ATErv3_0_v')),
@@ -290,12 +346,17 @@ CASES = {
         accepted('total_u32_u32_0_aa0_dv7_mv3_')),
     # too deep for the search: a reason, not the end of the helper
     'deep': (long(200) + 'def f (xs : Array UInt32) : Array UInt32 := xs.map g200',
-        refused('maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information')),
+        refused('nested too deep for the search')),
     'budget': (long(40) + 'def f (xs : Array UInt32) : Array UInt32 := xs.map g40\ndef g (xs : Array UInt32) : Array UInt32 := xs.map (· + 1)',
         '\n'.join([accepted('emit_u32_T' + 'xamx' * 40 + 'v' + ''.join(f'{i}_3_1_5_' for i in range(40)))] * 48 + [accepted('emit_u32_Tav1_')])),
     'absent': ('def g := 0',
         refused('f is not in the program')),
+    **NESTED,
 }
+
+
+# Any answer takes less than a second and less than a gigabyte. Without the limit of `Rules/Size.lean` nested functions have none.
+SECONDS, BYTES = 60, 12 << 30
 
 
 def run(gate, lean, sysroot, case, decls):
@@ -322,7 +383,11 @@ def run(gate, lean, sysroot, case, decls):
             made = do(lean, '--run', PLANT, f'{tmp}/Main.olean', *[i.replace('TMP', tmp) for i in imports])
             if made.returncode:
                 return f'the imports are not planted: {made.stdout}{made.stderr}'
-        out = do(gate, sysroot, f'{tmp}/Main.olean', *decls)
+        try:
+            out = subprocess.run([gate, sysroot, f'{tmp}/Main.olean', *decls], cwd=tmp, env={**os.environ, 'LEAN_PATH': tmp}, capture_output=True, text=True,
+                timeout=SECONDS, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (BYTES, BYTES)))
+        except subprocess.TimeoutExpired:
+            return f'no answer after {SECONDS} seconds'
         if out.returncode or out.stderr:
             return f'exit code {out.returncode}: {out.stdout}{out.stderr}'
         return out.stdout.removesuffix('\n').replace(tmp, 'TMP')
@@ -332,13 +397,15 @@ def main():
     gate, lean, sysroot, *names = sys.argv[1:]
     gate = os.path.abspath(gate)
     cases = {name: case for name, case in CASES.items() if not names or name in names}
+    planner = os.path.isdir(os.path.join(os.path.dirname(gate), '../../../Plans'))
     failed = 0
     for name, case in cases.items():
         got = run(gate, lean, sysroot, case, ASKED.get(name, ['f']))
         print(f'{name}: {got}')
-        if got != case[1]:
+        want = case[1] if isinstance(case[1], str) else case[1][planner]
+        if got != want:
             failed += 1
-            print(f'FAIL {name}: expected {case[1]}')
+            print(f'FAIL {name}: expected {want}')
     print(f'{len(cases)} modules, {failed} failures')
     sys.exit(1 if failed or not cases else 0)
 
