@@ -72,7 +72,7 @@ theorem lcnf_pipeline_emit_llvm_sim_fn
     {A : String → Bool} (hRen : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A raw = true)
     (hNorm : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.PipelineRefines.InitOK ext
-      (LeanNative.Transform.InlineCases.runModule raw))
+      (LeanNative.Transform.InlineGuard.runModule raw))
     (hOwn : ExtOwnSig extSig ext)
     (hDet : ∀ m, ExternDet (progOf ext m))
     (hOK : pipeEmitFnOK extSig filePath raw fb S fn arch = true) :

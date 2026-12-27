@@ -25,9 +25,9 @@ stage actually receives:
 * **`optimizeModule_refines`**: if
   1. the module `InlineCases` returns calls only external functions named by `A` (`extCallsIn`, decided), those are
      address-insensitive (`ExtRenameOn A`), and the oracle is normalizing (`ExtNorm`),
-  2. `InlineCases.runModule m` refines `m` under some admission `AdmI` (the single admitted stage,
+  2. `InlineGuard.runModule m` refines `m` under some admission `AdmI` (the single admitted stage,
      to be discharged by the InlineCases simulation), and
-  3. the module that is fused, `SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))`, is
+  3. the module that is fused, `SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))`, is
      `LocalUnique` (decidable, and implied by `FusionFree`), and
   4. the external oracle satisfies `ScalarSetter.SetterSpec`, `NatShimSpec` and `RangeShimSpec`, and
   5. the functions outside `m` keep to their C signatures (`ObjExt`): given objects they return an object
@@ -115,12 +115,12 @@ theorem twoRounds_refines {ext : ExtOracle}
   (CopyForwardProofs.copyForward_passSound ext _ m trivial).2.trans (forwarded_refines hX hN m hSet)
 
 def beforeCountdown (m : Module) := WordPeephole.runModule (PerceusReuse.runModule
-  (twoRounds (InlineCases.runModule m)))
+  (twoRounds (InlineGuard.runModule m)))
 
 /-- Identify the actual input of each stage, ignoring receipts. -/
 theorem optimizeModule_fst (m : Module) :
     (optimizeModule m).1 = RangeSpec.runModule RangePlan.plan (NatCountdownSpec.runModule (beforeCountdown m)) := by
-  rw [← optimizeModuleCore_eq]; rfl
+  rw [← optimizeModuleCore_eq]; simp only [optimizeModuleCore, defaultPasses, List.foldl]; rfl
 
 /-- No stage changes the signatures of the functions outside the module. -/
 theorem beforeCountdown_externSigs (m : Module) : (beforeCountdown m).externSigs = m.externSigs := rfl
@@ -139,10 +139,10 @@ theorem wordPeephole_refinesOn {ext : ExtOracle} (A : String → Bool)
 
 private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
-    (hCalls : extCallsIn A (InlineCases.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
+    (hCalls : extCallsIn A (InlineGuard.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
-    (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m)))) :
+    (hInline : ModRefines ext AdmI m (InlineGuard.runModule m))
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m)))) :
     ModRefines ext (pipelineAdm AdmI) m (beforeCountdown m) :=
   (ModRefines.mono_adm (fun _ _ _ _ _ hA => hA.1) hInline).trans
     (ModRefines.mono_adm (fun _ _ _ _ _ hA => hA.2) (modRefines_of_extOn hCalls
@@ -164,10 +164,10 @@ theorem afterCountdown_refines {ext : ExtOracle} (spec : NatShimSpec ext) (range
 /-- All eleven stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
 theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
-    (hCalls : extCallsIn A (InlineCases.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
+    (hCalls : extCallsIn A (InlineGuard.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
-    (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m)))) (spec : NatShimSpec ext)
+    (hInline : ModRefines ext AdmI m (InlineGuard.runModule m))
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m)))) (spec : NatShimSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
       m (optimizeModule m).1 :=
@@ -176,10 +176,10 @@ theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
 
 theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
-    (hCalls : extCallsIn A (InlineCases.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
+    (hCalls : extCallsIn A (InlineGuard.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
-    (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))))
+    (hInline : ModRefines ext AdmI m (InlineGuard.runModule m))
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))))
     (off : NatCountdownSpec.enabled (beforeCountdown m) = false)
     (keep : idle RangePlan.plan (beforeCountdown m) = true) :
     ModRefines ext (pipelineAdm AdmI) m (optimizeModule m).1 := by
@@ -190,9 +190,9 @@ theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitte
 /-- When InlineCases leaves `m` unchanged, no InlineCases admission is needed. -/
 theorem optimizeModule_refines_of_inlineId {ext : ExtOracle} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
-    (hCalls : extCallsIn A (InlineCases.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
+    (hCalls : extCallsIn A (InlineGuard.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
-    (hId : InlineCases.runModule m = m) (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds m)))
+    (hId : InlineGuard.runModule m = m) (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds m)))
     (off : NatCountdownSpec.enabled (beforeCountdown m) = false)
     (keep : idle RangePlan.plan (beforeCountdown m) = true) :
     ModRefines ext UnboxSim.unboxAdm m (optimizeModule m).1 := by
@@ -209,7 +209,7 @@ def pipeCode : Code :=
 def pipeModule : Module :=
   { moduleName := "pipe", decls := [{ name := "f", params := [], retTy := .obj, body := pipeCode }] }
 
-theorem pipeModule_inlineId : InlineCases.runModule pipeModule = pipeModule := rfl
+theorem pipeModule_inlineId : InlineGuard.runModule pipeModule = pipeModule := rfl
 
 theorem pipeModule_unbox_localUnique : LocalUnique (SinkBoxDrop.runModule (twoRounds pipeModule)) := by
   decide
@@ -364,7 +364,7 @@ theorem joint_firing :
   refine ⟨optimizeModule_refines (extRenameOn_all model'_rename) (extCallsIn_all _)
     model'_norm model'_setter ?_ ?_ model'_spec model'_range
     (model'_objExt _), ?_⟩
-  · have : InlineCases.runModule ref = ref := rfl
+  · have : InlineGuard.runModule ref = ref := rfl
     rw [this]; exact ModRefines.refl _ _ _
   · decide
   · rw [← optimizeModuleCore_eq]; rfl
@@ -383,7 +383,7 @@ theorem range_firing :
   refine ⟨optimizeModule_refines (extRenameOn_all model'_rename) (extCallsIn_all _)
     model'_norm model'_setter ?_ ?_ model'_spec model'_range
     (model'_objExt _), ?_, ?_⟩
-  · have : InlineCases.runModule counting = counting := by rfl
+  · have : InlineGuard.runModule counting = counting := by rfl
     rw [this]; exact ModRefines.refl _ _ _
   · decide
   · decide +kernel

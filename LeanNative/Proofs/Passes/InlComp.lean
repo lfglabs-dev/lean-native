@@ -77,7 +77,7 @@ def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots en
     module that stage receives. -/
 def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
-    ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))) S &&
+    ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineGuard.runModule m))) S &&
     !NatCountdownSpec.enabled (PipelineRefines.beforeCountdown m) &&
     RangeSpecRules.idle LeanNative.Analysis.RangePlan.plan (PipelineRefines.beforeCountdown m)
 
@@ -85,7 +85,7 @@ def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
 theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
     (hN : ∀ m, ExtNorm (progOf ext m))
-    (hSet : PipelineRefines.InitOK ext (InlineCases.runModule m))
+    (hSet : PipelineRefines.InitOK ext (InlineGuard.runModule m))
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeOwnOK extSig m S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule m).1 := by
@@ -100,27 +100,29 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
   simp only [Bool.not_eq_true'] at off
   rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
   simp only [Bool.false_eq_true, ↓reduceIte]
-  rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown, runModule_eq_fold]
+  rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown]
   have h1 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (inline_modRefinesOn_own (ext := extOn A ext) S hNd (extOwn_of_sig hE m) (extSelf_of (hX 0 m) (hD m)) hS1)
   have h2 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm (inlineModule m) (foldModule (inlineModule m)) :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => ⟨hA.2.2.2.2.1, hA.2.2.2.2.2⟩)
       (ModRefines.toOn (fold_modRefinesR hN _ hRF))
-  rw [runModule_eq_fold] at hS2 hSet
-  have h3 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm (foldModule (inlineModule m))
-      (twoRounds (foldModule (inlineModule m))) :=
+  have h2 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm m (InlineGuard.runModule m) := by
+    rcases InlineFold.guard_or m with e | e <;> rw [e]
+    · exact ModRefinesOn.trans h1 h2
+    · exact ModRefines.toOn (ModRefines.refl _ _ _)
+  have h3 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm (InlineGuard.runModule m)
+      (twoRounds (InlineGuard.runModule m)) :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
       (ModRefines.toOn (twoRounds_refines hX hN _ hSet))
   have hs : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ := ModRefines.toOn
-    (SinkBoxDropProofs.sinkBoxDrop_passSound (extOn A ext) _ (twoRounds (foldModule (inlineModule m))) trivial).2
+    (SinkBoxDropProofs.sinkBoxDrop_passSound (extOn A ext) _ (twoRounds (InlineGuard.runModule m)) trivial).2
   have h4 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (perceus_modRefinesOn_of_ownClosed (ext := extOn A ext) _ S (hX 0 _) (extOwn_of_sig hE _) hS2)
   have h5 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => unboxAdm_wpAdm hA.2)
       (ModRefines.toOn ((WordPeepholePass.wordPeephole_passSound hN
-        (PerceusReuse.runModule (twoRounds (foldModule (inlineModule m)))) trivial).2))
-  exact ModRefinesOn.trans (ModRefinesOn.trans h1 h2) (ModRefinesOn.trans h3
-    (ModRefinesOn.trans hs (ModRefinesOn.trans h4 h5)))
+        (PerceusReuse.runModule (twoRounds (InlineGuard.runModule m))) trivial).2))
+  exact ModRefinesOn.trans h2 (ModRefinesOn.trans h3 (ModRefinesOn.trans hs (ModRefinesOn.trans h4 h5)))
 
 /-! ## Non-vacuity -/
 

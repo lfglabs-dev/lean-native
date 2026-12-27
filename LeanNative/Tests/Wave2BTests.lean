@@ -1,5 +1,5 @@
 import LeanNative
-import LeanNative.Transform.InlineCases
+import LeanNative.Transform.InlineGuard
 import LeanNative.Transform.FoldScalarInit
 import LeanNative.Transform.ScalarJoinArgs
 import LeanNative.Transform.UnboxScalarTuple
@@ -74,6 +74,23 @@ def sampleMod : Module := {
   match m1.findDecl? "caller_box_cases" with
   | some d => d.body.isCallFree
   | none => false
+
+-- The pipeline checks the result of `InlineCases` and keeps a module that fails the check as it is.
+-- `keepsCall` is false if `InlineCases` runs without the check: alone it inlines the call in each module.
+def keepsCall (m : Module) : Bool :=
+  let calls (m' : Module) := (m'.findDecl? "caller_box_cases").any (!·.body.isCallFree)
+  calls m && !calls (InlineCases.runModule m) && calls (Transform.optimizeModuleCore m)
+
+#guard !keepsCall sampleMod && InlineGuard.inlineForwardOK sampleMod
+-- a double name
+#guard keepsCall { sampleMod with decls := sampleMod.decls ++ [leafIncDecl] }
+-- a parameter whose type is not the one of the argument
+#guard keepsCall { sampleMod with decls :=
+  [{ leafIncDecl with params := [{ id := 0, name := "x", ty := .scalar .i32 }] }, callerBoxCasesDecl] }
+-- `reuse` before inlining
+#guard keepsCall { sampleMod with decls := sampleMod.decls ++
+  [{ name := "reuser", params := [{ id := 0, name := "x", ty := .obj }], retTy := .obj,
+     body := .reuse 1 0 0 [] [] (.ret 1) }] }
 
 -- Regression pin (Grok P0): `alloc y; copy x := y; reuse z x ...; cases y` must NOT fold `cases y` to `y`'s pre-reuse payload!
 def aliasReuseCasesCode : Code :=

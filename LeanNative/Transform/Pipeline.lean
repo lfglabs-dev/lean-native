@@ -1,5 +1,5 @@
 import LeanNative.IR.LNIR0
-import LeanNative.Transform.InlineCases
+import LeanNative.Transform.InlineGuard
 import LeanNative.Transform.ScalarJoinArgs
 import LeanNative.Transform.UnboxScalarTuple
 import LeanNative.Transform.PerceusReuse
@@ -48,7 +48,7 @@ def runPipeline (passes : List LNIRPass) (m : Module) : Module × List PassStepR
 
 /-- Eleven stages, each producing one receipt per declaration. -/
 def defaultPasses : List LNIRPass :=
-  [ { name := "inline-cases", runModule := InlineCases.runModule }
+  [ { name := "inline-cases", runModule := InlineGuard.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
   , { name := "fold-scalar-init", runModule := FoldScalarInit.runModule }
   , { name := "scalar-join-args", runModule := ScalarJoinArgs.factorModule }

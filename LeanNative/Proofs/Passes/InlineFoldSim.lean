@@ -1,6 +1,7 @@
 import LeanNative.Proofs.Passes.InlineFoldJP
 import LeanNative.Proofs.Passes.InlineRcFree
 import LeanNative.Proofs.Passes.ModRefines
+import LeanNative.Transform.InlineGuard
 
 /-!
 # `cases` folding refines its input (`LeanNative.Proofs.Passes.InlineFoldSim`)
@@ -161,9 +162,7 @@ theorem fold_sim {progR progO : ProgEnv} (hX : progO.extCall = progR.extCall)
 
 /-! ## Module level -/
 
-def foldDecl (d : Decl) : Decl := { d with body := foldCasesCode [] d.body }
-
-def foldModule (m : Module) : Module := { m with decls := m.decls.map foldDecl }
+export LeanNative.Transform.InlineGuard (foldDecl foldModule inlineDecl inlineModule)
 
 /-- Normalized entry environment and heap. -/
 def foldAdm : DeclAdmitted := fun _ _ _ env h => EnvNorm env ∧ HeapNorm h
@@ -184,16 +183,19 @@ theorem fold_modRefines {ext : ExtOracle} (hN : ∀ m, ExtNorm (progOf ext m)) (
     (fun fn' h' => by simp only [progOf] at h' ⊢; rw [find_foldModule, h']; rfl)
     (hN _) hE [] [] (hm d (List.mem_of_find?_eq_some hd)) hEN trivial hHN (kvalid_nil _ _) trivial
 
-/-- The inlining half of `InlineCases.runDecl`. -/
-def inlineDecl (allDecls : List Decl) (d : Decl) : Decl :=
-  { d with body := (inlineCode 3 (allDecls.filter (fun c => c.name != d.name && !c.recursive))
-      (d.maxVar + 1) (d.body.maxJp + 1) d.body).1 }
-
-def inlineModule (m : Module) : Module := { m with decls := m.decls.map (inlineDecl m.decls) }
-
 theorem runModule_eq_fold (m : Module) : runModule m = foldModule (inlineModule m) := by
   simp only [runModule, foldModule, inlineModule, List.map_map]
   rfl
+
+/-- The first pipeline stage is `InlineCases` or does nothing. -/
+theorem guard_or (m : Module) :
+    LeanNative.Transform.InlineGuard.runModule m = foldModule (inlineModule m) ∨
+      LeanNative.Transform.InlineGuard.runModule m = m := by
+  unfold LeanNative.Transform.InlineGuard.runModule
+  dsimp only
+  split
+  · exact .inl rfl
+  · exact .inr rfl
 
 /-- **InlineCases reduces to its inlining half.** If inlining refines `m` and leaves an `RcFree`
     module, then `InlineCases.runModule m` refines `m` (normalized entry, normalizing oracle). -/

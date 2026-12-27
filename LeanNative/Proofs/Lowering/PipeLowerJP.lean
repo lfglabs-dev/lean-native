@@ -183,7 +183,7 @@ theorem pipeline_lower_sim_declJ {ext : ExtOracle} {extSig : Sig} {m : Module} (
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
     (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.PipelineRefines.InitOK ext
-      (LeanNative.Transform.InlineCases.runModule m))
+      (LeanNative.Transform.InlineGuard.runModule m))
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeLowerDeclJOK extSig m S T = true) :
     ∃ ll, lowerModuleFrag (subOf (optimizeModule m).1 T) = some ll ∧
@@ -232,7 +232,7 @@ theorem pipeline_lower_sim_fnJ {ext : ExtOracle} {extSig : Sig} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
     (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.PipelineRefines.InitOK ext
-      (LeanNative.Transform.InlineCases.runModule m))
+      (LeanNative.Transform.InlineGuard.runModule m))
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeLowerFnJOK extSig m S fn = true) :
     ∃ ll, lowerModuleFrag (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) = some ll ∧

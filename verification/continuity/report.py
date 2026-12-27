@@ -777,7 +777,7 @@ def report(artifact_receipt: dict | None = None):
     pipeline = (ROOT / 'LeanNative/Transform/Pipeline.lean').read_text(encoding='utf-8')
     passes = re.findall(r'name := "([^"]+)", runModule := (\w+\.(?:runModule|factorModule))', pipeline)
     if passes != [
-        ('inline-cases', 'InlineCases.runModule'),
+        ('inline-cases', 'InlineGuard.runModule'),
         ('copy-forward', 'CopyForward.runModule'),
         ('fold-scalar-init', 'FoldScalarInit.runModule'),
         ('scalar-join-args', 'ScalarJoinArgs.factorModule'),

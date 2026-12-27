@@ -1165,7 +1165,7 @@ theorem pipeline_emit_llvm_sim_decl {ext : ExtOracle} {extSig : Sig}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A raw = true)
     (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.PipelineRefines.InitOK ext
-      (LeanNative.Transform.InlineCases.runModule raw))
+      (LeanNative.Transform.InlineGuard.runModule raw))
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hOK : pipeEmitDeclOK extSig filePath raw fb S T arch = true) :
     arch ≠ .hostUnknown ∧
@@ -1229,7 +1229,7 @@ theorem pipeline_emit_llvm_sim_fn {ext : ExtOracle} {extSig : Sig}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A raw = true)
     (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.PipelineRefines.InitOK ext
-      (LeanNative.Transform.InlineCases.runModule raw))
+      (LeanNative.Transform.InlineGuard.runModule raw))
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hOK : pipeEmitFnOK extSig filePath raw fb S fn arch = true) :
     arch ≠ .hostUnknown ∧
