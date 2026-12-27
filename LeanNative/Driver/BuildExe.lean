@@ -1211,7 +1211,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       -- Symbols are read from machine code. An object that is only bitcode is checked through a second compile.
       let checkObj := if ltoMode == "thin" && !fatLto then (workDir / "lnir.check.o").toString else lnirObj
       if checkObj != lnirObj then
-        compileLnir ll.toString rtSrc #[] checkObj
+        discard <| compileLnir ll.toString rtSrc #[] checkObj
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions and neither
       -- defines nor calls a runtime shim (hybrid only), and `lnir.o` defines every native decl as `T` with 0
       -- init/closed symbols leaked.
