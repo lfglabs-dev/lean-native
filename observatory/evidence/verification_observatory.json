@@ -954,7 +954,7 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 5,
         "trusted_sections": 3,
         "trusted_subsections": 4
       },
@@ -967,7 +967,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "4e889bb7a9745109f56dd51944ee5f9a4f1dc91b3ea83a32db5eba6e6531659c",
+  "continuity_tree_sha256": "83b7a861ff412e44f0208bf4fe10869bcc03f31b2bef9a6fb54cecdc0d4f7cc3",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1935,7 +1935,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "7159464bf7d0ce540abea6dfe30bd1f9104f1dcdc453a205cd756831da0df461",
+  "evidence_tree_sha256": "f86a4b75e0c66a5b41fa26a3c61d200135553a42df9da999dff561235d0e0dea",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2144,7 +2144,7 @@
       }
     ]
   },
-  "git_revision": "2160dfd7ade0d5cdef114bc11a6e5bfabd3d0574",
+  "git_revision": "11b237ebd4c60cb111ee9a82d39076d54560e312",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3121,7 +3121,7 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 5,
         "trusted_sections": 3,
         "trusted_subsections": 4
       },
@@ -3147,7 +3147,11 @@
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
-        "lines": 1020,
+        "lines": 42,
+        "path": "LeanNative/Driver/DependencyClosure.lean"
+      },
+      {
+        "lines": 990,
         "path": "LeanNative/Driver/ReplaceGate.lean"
       }
     ],
