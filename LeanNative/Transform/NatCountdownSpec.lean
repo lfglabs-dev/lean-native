@@ -1,4 +1,5 @@
 import LeanNative.IR.LNIR0
+import LeanNative.Analysis.ObjTypes
 
 namespace LeanNative.Transform.NatCountdownSpec
 open LeanNative.IR LeanNative.IR.LNIR0
@@ -69,9 +70,11 @@ instance (m : Module) : Decidable (clear m) := by
   exact List.decidableBAll _ _
 
 /-- This checks module syntax only. Refinement also requires `admitted`: the entry
-environment must bind accumulator slot 1 for the initial jump. `NatShimSpec` is
+environment must bind accumulator slot 1 for the initial jump. `typed` makes sure that
+parameter 0, which the guard tests, holds an object at every call. `NatShimSpec` is
 an IR-level oracle contract for 64-bit tags, not a proof of C shim conformance. -/
-def enabled (m : Module) : Bool := m.decls.any (fun d => (candidate d).isSome) && decide (clear m)
+def enabled (m : Module) : Bool := m.decls.any (fun d => (candidate d).isSome) && decide (clear m) &&
+  Analysis.ObjTypes.typed m
 
 def runDecl (d : Decl) : Decl :=
   { d with body := match candidate d with

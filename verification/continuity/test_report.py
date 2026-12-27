@@ -1,6 +1,8 @@
 import copy
 import hashlib
+import importlib.util
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -125,6 +127,34 @@ class ContinuityTests(unittest.TestCase):
         with patch.object(report, 'load_pure_kernel_audit_set', return_value=incomplete):
             with self.assertRaisesRegex(ValueError, 'not registered in AxiomAudit.pureKernelTheorems'):
                 report.report()
+
+    def test_every_reader_of_the_audit_list_sees_all_parts(self):
+        repo = report.ROOT
+        def load(path):
+            spec = importlib.util.spec_from_file_location(Path(path).stem, repo / path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+        cone, observatory = load('verification/continuity/hot_cone_coverage.py'), load('observatory/collect_observatory.py')
+        evidence = load('verification/evidence_report.py')
+        rel = 'LeanNative/Proofs/AxiomAudit.lean'
+        text = (repo / rel).read_text(encoding='utf-8')
+        every = re.findall(r"^  [\[,] ``([A-Za-z0-9_.']+)", text.split('def pureKernelTheoremsPart1', 1)[1].split('def pureKernelTheorems :', 1)[0], re.M)
+        listed = lambda t: evidence.parse_theorems(t)[1]
+        self.assertEqual(observatory.parse_pure_kernel_theorems(), every)
+        self.assertEqual(report.load_pure_kernel_audit_set(), set(every))
+        self.assertEqual(cone.audit_set(repo), set(every))
+        self.assertEqual(sum(len(re.findall(evidence.ENTRY, line)) for line in listed(text)), len(every))
+        # A part that is not appended would not be audited, so nobody may count it.
+        self.assertIn(' ++ pureKernelTheoremsPart2', text)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / rel).parent.mkdir(parents=True)
+            (Path(tmp) / rel).write_text(text.replace(' ++ pureKernelTheoremsPart2', ''), encoding='utf-8')
+            self.assertIsNone(listed((Path(tmp) / rel).read_text(encoding='utf-8')))
+            with patch.object(report, 'ROOT', Path(tmp)), patch.object(observatory, 'REPO_ROOT', Path(tmp)):
+                for read in (report.load_pure_kernel_audit_set, observatory.parse_pure_kernel_theorems, lambda: cone.audit_set(tmp)):
+                    with self.assertRaisesRegex(ValueError, 'not the sum of its parts'):
+                        read()
 
     def test_authenticated_l4_receipt_preserves_frontend_tcb_boundary(self):
         rec = sample_valid_l4_receipt()
