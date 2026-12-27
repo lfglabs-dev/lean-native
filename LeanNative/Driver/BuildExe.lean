@@ -288,12 +288,12 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
     act pkgPfx pkg? modData.imports
   ).toIO ctx { env := env }
 
-/-- Elaborate `filePath` and execute `act` inside `CoreM`. -/
+/-- Elaborate `filePath`, which may also import modules from `dirs`, and execute `act` inside `CoreM`. -/
 def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `Main)
-    (act : Lean.CoreM α) : IO α := do
+    (act : Lean.CoreM α) (dirs : Lean.SearchPath := []) : IO α := do
   let sysroot ← resolveLeanSysroot
   let extra ← oleanSearchDirs
-  Lean.initSearchPath sysroot extra
+  Lean.initSearchPath sysroot (dirs ++ extra)
   -- Re-enable initializers in case a preceding `importModules` attempt cleared the runtime flag.
   unsafe Lean.enableInitializersExecution
   let src ← IO.FS.readFile filePath

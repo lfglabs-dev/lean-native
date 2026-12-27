@@ -96,6 +96,7 @@ import LeanNative.Proofs.Passes.GuardVectorProofs
 import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
+import LeanNative.Proofs.Passes.SignedDivBranchProofs
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
 import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
@@ -184,6 +185,8 @@ import LeanNative.Proofs.Ingest.IngestSimPrim
 import LeanNative.Proofs.Ingest.IngestSimPrimStep
 import LeanNative.Proofs.Ingest.IngestSimPrimWorld
 import LeanNative.Proofs.Ingest.PrimAgree
+import LeanNative.Proofs.Ingest.ConstFoldSound
+import LeanNative.Proofs.Lowering.LowerWideDiv
 import LeanNative.Proofs.Ingest.IngestRelLCNF
 import LeanNative.Proofs.Ingest.IngestRelParams
 import LeanNative.Proofs.Ingest.IngestUnfoldSim
@@ -1518,6 +1521,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.reject_rebound
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.reject_type_mismatch
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.forward_rebound_mutant_not_modRefines
+  , ``LeanNative.Proofs.Passes.SignedDivBranchProofs.go_sim
+  , ``LeanNative.Proofs.Passes.SignedDivBranchProofs.signedDivBranch_passSound
+  , ``LeanNative.Proofs.Passes.SignedDivBranchProofs.rem_fires
+  , ``LeanNative.Proofs.Passes.SignedDivBranchProofs.rem_zero_mutant_not_modRefines
   , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.code_sim
   , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.sinkBoxDrop_passSound
   , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.sink_over_isShared_not_modRefines
@@ -2319,6 +2326,22 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_agree_val
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_agree_cmp
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_none_of_match_none
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signedTables
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_lookup
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.scalarFap_sound
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.evalConst_sound
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.fold_sound
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded
+  , ``LeanNative.Proofs.Lowering.LowerSim.wide_exec
+  , ``LeanNative.Proofs.Lowering.LowerSim.sdiv_wide_step
+  , ``LeanNative.Proofs.Lowering.LowerSim.srem_wide_step
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_not_ult
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_not_lshr
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_not_zext
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_add_wraps
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_div_edges
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_shift_count
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_lt_signed
   , ``LeanNative.Proofs.Ingest.reset_reuse_lcnf
   , ``LeanNative.Proofs.Ingest.bindParams_varRel
   , ``LeanNative.Proofs.Ingest.ingest_sound_SL

@@ -185,7 +185,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 880 lines\
+`LeanNative/IR/LCNFIngest.lean`, 883 lines\
 `LeanNative/Driver/BuildExe.lean`, 1238 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
@@ -203,6 +203,16 @@ the runtime.
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
     closed term, and the global `sym` (set by the module initializer) otherwise.
+  - A folded constant is not read: `ConstFold.foldDecls` puts a literal in its place. The theorems
+    `fold_sound` and `ingest_sound_folded` are about a source program whose oracle is `srcExt`: for a folded
+    constant it runs the LCNF body that Lean's compiler keeps. That stock's C reads the value of this body is
+    a condition of the theorems and not proved. It rests on Lean's compiler, which is trusted above: `EmitC`
+    computes a closed term that the compiler extracted from that body, by `_init_sym` at the first read.
+    Two tests together therefore choose what is computed. `ConstFold.foldable` admits such closed terms, none
+    with an `extern`, `init`, `export` or `implemented_by` attribute, and imported functions of `Int*` and
+    `ISize` for which `EmitC` calls the function of `lean.h` with the same name. Of these functions
+    `ConstFold.scalarFap` computes `ofNat`, `neg`, `add`, `sub` and `mul`, and no other. A constant that the
+    source declares or imports is read as described above.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
   - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's

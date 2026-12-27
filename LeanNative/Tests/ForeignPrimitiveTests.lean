@@ -32,6 +32,12 @@ private def mainOf (word : String) : String :=
 private def scalar : String :=
   header ++ ownAdd ++ "@[noinline] def use (a b : UInt64) : UInt64 := UInt64.add a b\n" ++ mainOf "use 5 6"
 
+/-- A signed primitive of the program's own, on a type of its own. -/
+private def signed : String :=
+  header ++ "structure Int64 where\n  ofUInt64 ::\n  toUInt64 : UInt64\n" ++
+  "@[noinline] def Int64.add (_ b : Int64) : Int64 := b\n" ++
+  "@[noinline] def use (a b : UInt64) : UInt64 := (Int64.add ⟨a⟩ ⟨b⟩).toUInt64\n" ++ mainOf "use 5 6"
+
 /-- `use` stays in stock C, which knows it by its export name only: `main` must not call it by another name. -/
 private def exported : String := scalar.replace "@[noinline] def use" "@[noinline, export test_use] def use"
 
@@ -105,8 +111,8 @@ def check : IO Unit := do
       for f in inC do if native ll f then wrong.modify (·.push s!"{f} must stay in stock C")
       for f in inNative do unless native ll f do wrong.modify (·.push s!"{f} must be native")
 
-    for (name, code, program) in [("Scalar", 6, scalar), ("Exported", 6, exported), ("Inlined", 5, inlined),
-        ("Specialised", 6, specialised), ("Loop", 4, loop)] do
+    for (name, code, program) in [("Scalar", 6, scalar), ("Signed", 6, signed), ("Exported", 6, exported),
+        ("Inlined", 5, inlined), ("Specialised", 6, specialised), ("Loop", 4, loop)] do
       let src ← source name program
       for backend in ["lake-llvm", "hybrid"] do gives name #[src, s!"--backend={backend}"] code
     gives "Loop" #[p "Loop.lean", "--backend=hybrid", "--enable-dataflow"] 4
