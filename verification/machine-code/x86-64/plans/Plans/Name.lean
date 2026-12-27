@@ -59,8 +59,9 @@ def emitFits (c : Term 32 .cond) (g : Term 32 .word) : Bool :=
 def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=
   if emitFits c g then firstPlan (emitPlan (emitName c g) (c.widen 64 true) (g.widen 64 true)) (emitShapes c g) else none
 
-/-- The plan for the fold of `g'`, under the same two conditions. `s` gives the name. -/
-def wordPlan? (s : Spec) (n : Nat) (fit : Shape → Shape) (op : Mix) (g' : Term 64 .word) (i : Nat) : Option Plan :=
+/-- The plan for the fold of `g'`, under the same two conditions. `s` gives the name; it and the sizes are checked by `foldPlan?` and
+`joinPlan?`, the only callers. -/
+private def wordPlan? (s : Spec) (n : Nat) (fit : Shape → Shape) (op : Mix) (g' : Term 64 .word) (i : Nat) : Option Plan :=
   if Term.passesFit (wordPasses n) g' then firstPlan (fun w => foldPlan s.text n op g' i (fit w)) (wordShapes n fit op g') else none
 
 /-- The sizes for which `fold_correct` and `join_correct` hold. `Spec.read` takes the names of others too. -/

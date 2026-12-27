@@ -336,9 +336,9 @@ theorem gather_fits {name : String} {t : Term 64 .word} {cs : Option (List Nat)}
 /-! ## On the elements of a Lean array -/
 
 /-- The passes for a body on elements of `n` bits with a result of `m` bits. With vectors products have a mask if the upper bits do not matter: a
-lane has the lower half of a product only. -/
+lane has the lower half of a product only. The remainder of an `or` or a `xor` stays a remainder (`bits` is false). -/
 def gatherPasses (n m : Nat) (op : Mix) (vectors : Bool) : List (Term 64 .word → Term 64 .word) :=
-  [Term.simp, Term.thin (2 ^ n - 1)] ++ if vectors then [Term.noShl, Term.lowMul (op != .add || decide (32 < m))] else []
+  [Term.simp, Term.thin (2 ^ n - 1) false] ++ if vectors then [Term.noShl, Term.lowMul (op != .add || decide (32 < m))] else []
 
 /-- The body for elements of `n` bits and results of `m` bits. -/
 def gatherTerm {m : Nat} (n : Nat) (op : Mix) (g : Term m .word) (vectors : Bool) : Term 64 .word :=
@@ -357,37 +357,37 @@ section
 variable {α β : Type} {n m : Nat} [Word α n] [Word β m]
 
 theorem gatherTerm_eq (op : Mix) (g : Term m .word) (v : Bool) : gatherTerm n op g v =
-    let t := foldTerm n (g.simp.widen 64 (op != .add))
+    let t := foldTerm n (g.simp.widen 64 (op != .add)) false
     if v then t.noShl.lowMul (op != .add || decide (32 < m)) else t := by cases v <;> rfl
 
 theorem gatherTerm_low (hm : m ≤ 64) (g : Term m .word) (v : Bool) (x : BitVec 64) :
-    ((gatherTerm n .add g v).den x).setWidth m = ((foldTerm n (g.simp.widen 64 false)).den x).setWidth m := by
+    ((gatherTerm n .add g v).den x).setWidth m = ((foldTerm n (g.simp.widen 64 false) false).den x).setWidth m := by
   cases v with
   | false => rfl
   | true =>
     by_cases h : 32 < m
-    · have : gatherTerm n .add g true = (foldTerm n (g.simp.widen 64 false)).noShl.lowMul true := by simp [gatherTerm_eq, h]
+    · have : gatherTerm n .add g true = (foldTerm n (g.simp.widen 64 false) false).noShl.lowMul true := by simp [gatherTerm_eq, h]
       rw [this]
-      have l : _ = _ := Term.lowMul_den x true (foldTerm n (g.simp.widen 64 false)).noShl
+      have l : _ = _ := Term.lowMul_den x true (foldTerm n (g.simp.widen 64 false) false).noShl
       rw [l, Term.noShl_den]
-    · have : gatherTerm n .add g true = (foldTerm n (g.simp.widen 64 false)).noShl.lowMul false := by simp [gatherTerm_eq, h]
+    · have : gatherTerm n .add g true = (foldTerm n (g.simp.widen 64 false) false).noShl.lowMul false := by simp [gatherTerm_eq, h]
       rw [this]
-      have l : BitVec.setWidth 32 _ = BitVec.setWidth 32 _ := Term.lowMul_den x false (foldTerm n (g.simp.widen 64 false)).noShl
+      have l : BitVec.setWidth 32 _ = BitVec.setWidth 32 _ := Term.lowMul_den x false (foldTerm n (g.simp.widen 64 false) false).noShl
       rw [Term.noShl_den] at l
       have := congrArg (BitVec.setWidth m) l
       rwa [BitVec.setWidth_setWidth_of_le _ (by omega), BitVec.setWidth_setWidth_of_le _ (by omega)] at this
 
 theorem gatherTerm_exact (op : Join) (g : Term m .word) (v : Bool) :
-    (gatherTerm n (.join op) g v).den = (foldTerm n (g.simp.widen 64 true)).den := by
+    (gatherTerm n (.join op) g v).den = (foldTerm n (g.simp.widen 64 true) false).den := by
   funext x
   cases v with
   | false => rfl
   | true =>
-    have : gatherTerm n (.join op) g true = (foldTerm n (g.simp.widen 64 true)).noShl.lowMul true := by
+    have : gatherTerm n (.join op) g true = (foldTerm n (g.simp.widen 64 true) false).noShl.lowMul true := by
       have e : (Mix.join op != .add) = true := rfl
       simp only [gatherTerm_eq, e, Bool.true_or, ite_true]
     rw [this]
-    have l : _ = _ := Term.lowMul_den x true (foldTerm n (g.simp.widen 64 true)).noShl
+    have l : _ = _ := Term.lowMul_den x true (foldTerm n (g.simp.widen 64 true) false).noShl
     rw [l, Term.noShl_den]
 
 theorem gathered_low (hm : m ≤ 64) {f g : BitVec 64 → BitVec 64} (h : ∀ x, (f x).setWidth m = (g x).setWidth m) (i : Nat) (b : ByteArray)
@@ -410,7 +410,7 @@ theorem gathered_mixed (op : Mix) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64)
     simp only [total, Term.simp_den]
   | join op =>
     have e : gathered (.join op) (gatherTerm n (.join op) g v).den ((Mix.join op).start m i) (boxed xs) xs.size =
-        met op (foldTerm n (g.simp.widen 64 true)).den (i % 2 ^ m) (boxed xs) xs.size := by
+        met op (foldTerm n (g.simp.widen 64 true) false).den (i % 2 ^ m) (boxed xs) xs.size := by
       rw [gatherTerm_exact, show (Mix.join op).start m i = i % 2 ^ m from ite_eq_right nofun]; rfl
     rw [e, met_joined (β := β) op hn nm hm h0 g.simp i xs]
     refine ((again hm).trans (BitVec.setWidth_eq _)).trans ?_

@@ -26,7 +26,6 @@ run_meta do
   let plans (depth : Nat) : List (Option Plan) :=
     let word := nested (n := 32) depth
     [emitPlan? (.bool true) word, emitPlan? (.cmp .eq word (.lit 0)) .x, foldPlan? 32 word 0, joinPlan? 32 .max word 0,
-      wordPlan? (.total 32 word 0) 32 (·.fit 32) .add (nested depth) 0, wordPlan? (.joined 32 .max word 0) 32 id (.join .max) (nested depth) 0,
       planOf (.emit (.bool true) word), planOf (.total 32 word 0), planOf (.joined 32 .max word 0)]
   unless (plans 1).all Option.isSome do throwError "one level has no plan"
   unless (plans 16).all Option.isNone do throwError "16 levels have a plan"

@@ -18,25 +18,25 @@ namespace Term
 
 There is no vector division. A numerator below `2^32` has room for its product with a constant in 64 bits. -/
 
-/-- No value of the term is larger, if the element is not larger than `k`. -/
-def most (k : Nat) : {j : Kind} → Term 64 j → Nat
+/-- No value of the term is larger, if the element is not larger than `k`. Without `bits`, nothing is said about an `or` or a `xor`. -/
+def most (k : Nat) (bits : Bool) : {j : Kind} → Term 64 j → Nat
   | _, .x => k
   | _, .lit v => v % 2 ^ 64
-  | _, .bin op a b => match op, a.most k, b.most k with
+  | _, .bin op a b => match op, a.most k bits, b.most k bits with
     | .add, u, v => if u + v < 2 ^ 64 then u + v else 2 ^ 64 - 1
     | .mul, u, v => if u * v < 2 ^ 64 then u * v else 2 ^ 64 - 1
     | .and, u, v => min u v
-    | .or, u, v | .xor, u, v => 2 ^ (Nat.log2 (max u v) + 1) - 1
+    | .or, u, v | .xor, u, v => if bits then 2 ^ (Nat.log2 (max u v) + 1) - 1 else 2 ^ 64 - 1
     | .div, u, _ | .mod, u, _ | .shr, u, _ => u
     | _, _, _ => 2 ^ 64 - 1
-  | _, .ite _ a b => max (a.most k) (b.most k)
+  | _, .ite _ a b => max (a.most k bits) (b.most k bits)
   | _, _ => 0
 
 def Low (u : Nat) : {j : Kind} → j.T 64 → Prop
   | .word, v => v.toNat ≤ u
   | .cond, _ => True
 
-theorem most_low {k : Nat} {x : BitVec 64} (hx : x.toNat ≤ k) {j : Kind} (t : Term 64 j) : Low (t.most k) (t.den x) := by
+theorem most_low {k : Nat} {bits : Bool} {x : BitVec 64} (hx : x.toNat ≤ k) {j : Kind} (t : Term 64 j) : Low (t.most k bits) (t.den x) := by
   induction t with
   | x => exact hx
   | lit v => exact Nat.le_of_eq (BitVec.toNat_ofNat ..)
@@ -46,20 +46,23 @@ theorem most_low {k : Nat} {x : BitVec 64} (hx : x.toNat ≤ k) {j : Kind} (t : 
     · exact Nat.le_trans hb (Nat.le_max_right ..)
     · exact Nat.le_trans ha (Nat.le_max_left ..)
   | bin op a b ha hb =>
-    have ha : (a.den x).toNat ≤ a.most k := ha
-    have hb : (b.den x).toNat ≤ b.most k := hb
+    have ha : (a.den x).toNat ≤ a.most k bits := ha
+    have hb : (b.den x).toNat ≤ b.most k bits := hb
     have all := (op.den (a.den x) (b.den x)).isLt
     show (op.den (a.den x) (b.den x)).toNat ≤ _
     unfold most
     cases op with
     | sub | shl => simp only; omega
     | or | xor =>
-      have ha := Nat.lt_of_le_of_lt (Nat.le_trans ha (Nat.le_max_left _ (b.most k))) Nat.lt_log2_self
-      have hb := Nat.lt_of_le_of_lt (Nat.le_trans hb (Nat.le_max_right (a.most k) _)) Nat.lt_log2_self
-      simp only [Op.den, BitVec.toNat_or, BitVec.toNat_xor]
-      first
-      | exact Nat.le_sub_one_of_lt (Nat.or_lt_two_pow ha hb)
-      | exact Nat.le_sub_one_of_lt (Nat.xor_lt_two_pow ha hb)
+      cases bits with
+      | false => simp only [Bool.false_eq_true, ite_false]; omega
+      | true =>
+        have ha := Nat.lt_of_le_of_lt (Nat.le_trans ha (Nat.le_max_left _ (b.most k true))) Nat.lt_log2_self
+        have hb := Nat.lt_of_le_of_lt (Nat.le_trans hb (Nat.le_max_right (a.most k true) _)) Nat.lt_log2_self
+        simp only [Op.den, BitVec.toNat_or, BitVec.toNat_xor, ite_true]
+        first
+        | exact Nat.le_sub_one_of_lt (Nat.or_lt_two_pow ha hb)
+        | exact Nat.le_sub_one_of_lt (Nat.xor_lt_two_pow ha hb)
     | add =>
       simp only
       split
@@ -80,7 +83,7 @@ theorem most_low {k : Nat} {x : BitVec 64} (hx : x.toNat ≤ k) {j : Kind} (t : 
       exact Nat.le_trans (Nat.div_le_self ..) ha
   | _ => trivial
 
-theorem most_le {k : Nat} {x : BitVec 64} (hx : x.toNat ≤ k) (t : Term 64 .word) : (t.den x).toNat ≤ t.most k := most_low hx t
+theorem most_le {k : Nat} {bits : Bool} {x : BitVec 64} (hx : x.toNat ≤ k) (t : Term 64 .word) : (t.den x).toNat ≤ t.most k bits := most_low hx t
 
 /-- `a / d` for `a < 2^b`, by the factor `m`: if the product may be too long, the factor is `2^32 + m'`, and `a` is added after the shift. -/
 def quot (a : Term 64 .word) (b d s : Nat) : Option (Term 64 .word) :=
@@ -149,38 +152,39 @@ theorem quotBy_den {a e : Term 64 .word} {u d : Nat} (h : quotBy a u d = some e)
     · cases h
   · cases h
 
-/-- The term without the divisions that can be products. The element is not larger than `k`. -/
-def thin (k : Nat) : {j : Kind} → Term 64 j → Term 64 j
+/-- The term without the divisions that can be products. The element is not larger than `k`. A remainder as a product has its operand twice, so
+a better bound (`bits`) may also give a larger term. -/
+def thin (k : Nat) (bits : Bool := true) : {j : Kind} → Term 64 j → Term 64 j
   | _, .x => .x
   | _, .lit v => .lit v
   | _, .bin op a b =>
-    let a' := a.thin k
+    let a' := a.thin k bits
     match op, b with
-    | .div, .lit d => (quotBy a' (a.most k) d).getD (.bin .div a' (.lit d))
-    | .mod, .lit d => match quotBy a' (a.most k) d with
+    | .div, .lit d => (quotBy a' (a.most k bits) d).getD (.bin .div a' (.lit d))
+    | .mod, .lit d => match quotBy a' (a.most k bits) d with
       | some q => .bin .sub a' (.bin .mul q (.lit d))
       | none => .bin .mod a' (.lit d)
-    | op, b => .bin op a' (b.thin k)
-  | _, .ite c a b => .ite (c.thin k) (a.thin k) (b.thin k)
+    | op, b => .bin op a' (b.thin k bits)
+  | _, .ite c a b => .ite (c.thin k bits) (a.thin k bits) (b.thin k bits)
   | _, .bool b => .bool b
-  | _, .cmp op a b => .cmp op (a.thin k) (b.thin k)
-  | _, .and a b => .and (a.thin k) (b.thin k)
-  | _, .or a b => .or (a.thin k) (b.thin k)
-  | _, .not a => .not (a.thin k)
+  | _, .cmp op a b => .cmp op (a.thin k bits) (b.thin k bits)
+  | _, .and a b => .and (a.thin k bits) (b.thin k bits)
+  | _, .or a b => .or (a.thin k bits) (b.thin k bits)
+  | _, .not a => .not (a.thin k bits)
 
-theorem thin_den {k : Nat} {x : BitVec 64} (hx : x.toNat ≤ k) {j : Kind} (t : Term 64 j) : (t.thin k).den x = t.den x := by
+theorem thin_den {k : Nat} {bits : Bool} {x : BitVec 64} (hx : x.toNat ≤ k) {j : Kind} (t : Term 64 j) : (t.thin k bits).den x = t.den x := by
   induction t with
   | x | lit | bool => rfl
   | ite c a b hc ha hb => simp only [thin, den, hc, ha, hb]
   | cmp op a b ha hb | and a b ha hb | or a b ha hb => simp only [thin, den, ha, hb]
   | not a ha => simp only [thin, den, ha]
   | bin op a b ha hb =>
-    have le : ((a.thin k).den x).toNat ≤ a.most k := ha ▸ most_le hx a
+    have le : ((a.thin k bits).den x).toNat ≤ a.most k bits := ha ▸ most_le hx a
     unfold thin
     simp only
     split
     · rename_i d
-      cases h : quotBy (a.thin k) (a.most k) d with
+      cases h : quotBy (a.thin k bits) (a.most k bits) d with
       | none => simp only [Option.getD_none, den, ha]
       | some q => simp only [Option.getD_some]; rw [quotBy_den h le, ha]; rfl
     · rename_i d
@@ -272,6 +276,6 @@ def summed (g : BitVec 64 → BitVec 64) (b : ByteArray) (k : Nat) : BitVec 64 :
 /-! ## The body for a type of elements -/
 
 /-- The body as the kernel has it, for elements of `n` bits. -/
-def foldTerm (n : Nat) (g : Term 64 .word) : Term 64 .word := g.simp.thin (2 ^ n - 1)
+def foldTerm (n : Nat) (g : Term 64 .word) (bits : Bool := true) : Term 64 .word := g.simp.thin (2 ^ n - 1) bits
 
 end Entry
