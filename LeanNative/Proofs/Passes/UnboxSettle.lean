@@ -83,12 +83,37 @@ theorem seekOpt_uses {x : VarId} : ∀ (df : Option Code) (w : Nat), (seekOpt x 
 end
 
 /-- What `dropPair?` deletes. The proofs below use only this relation, never the bounds of the search. -/
-inductive Pair (x : VarId) : Code → Code → Prop
-  | here {k} : k.usesVar x = true → Pair x (.rcDec x 1 k) k
-  | letLit {d t l k k'} : d ≠ x → Pair x k k' → Pair x (.letLit d t l k) (.letLit d t l k')
-  | letOp {d t op args k k'} : d ≠ x → (op == .isShared) = false → Pair x k k' →
-      Pair x (.letOp d t op args k) (.letOp d t op args k')
-  | rcInc {y n k k'} : Pair x k k' → Pair x (.rcInc y n k) (.rcInc y n k')
+def Pair (x : VarId) : Code → Code → Prop
+  | .rcDec y n k, c' => y = x ∧ n = 1 ∧ k.usesVar x = true ∧ c' = k
+  | .letLit d t l k, c' => d ≠ x ∧ ∃ k', Pair x k k' ∧ c' = .letLit d t l k'
+  | .letOp d t op args k, c' => d ≠ x ∧ (op == .isShared) = false ∧ ∃ k', Pair x k k' ∧ c' = .letOp d t op args k'
+  | .rcInc y n k, c' => ∃ k', Pair x k k' ∧ c' = .rcInc y n k'
+  | _, _ => False
+
+/-- Induction along the steps that the search passes. -/
+@[elab_as_elim]
+theorem Pair.ind {x : VarId} {P : ∀ c c', Pair x c c' → Prop}
+    (here : ∀ {k} (h : k.usesVar x = true), P (.rcDec x 1 k) k (by simpa [Pair] using h))
+    (letLit : ∀ {d t l k k'} (h : d ≠ x) (p : Pair x k k'), P k k' p →
+      P (.letLit d t l k) (.letLit d t l k') (by simpa [Pair] using ⟨h, p⟩))
+    (letOp : ∀ {d t op args k k'} (h : d ≠ x) (hs : (op == .isShared) = false) (p : Pair x k k'), P k k' p →
+      P (.letOp d t op args k) (.letOp d t op args k') (by simpa [Pair] using ⟨h, by simpa using hs, p⟩))
+    (rcInc : ∀ {y n k k'} (p : Pair x k k'), P k k' p →
+      P (.rcInc y n k) (.rcInc y n k') (by simpa [Pair] using p)) :
+    ∀ {c c' : Code} (p : Pair x c c'), P c c' p
+  | .rcDec _ _ _, _, p => by
+    have q := p; simp only [Pair] at q; obtain ⟨rfl, rfl, h, rfl⟩ := q; exact here h
+  | .letLit _ _ _ _, _, p => by
+    have q := p; simp only [Pair] at q; obtain ⟨h, _, q, rfl⟩ := q
+    exact letLit h q (Pair.ind here letLit letOp rcInc q)
+  | .letOp _ _ _ _ _, _, p => by
+    have q := p; simp only [Pair] at q; obtain ⟨h, hs, _, q, rfl⟩ := q
+    exact letOp h hs q (Pair.ind here letLit letOp rcInc q)
+  | .rcInc _ _ _, _, p => by
+    have q := p; simp only [Pair] at q; obtain ⟨_, q, rfl⟩ := q
+    exact rcInc q (Pair.ind here letLit letOp rcInc q)
+  | .ret _, _, p | .unreachable, _, p | .jmp _ _, _, p | .alloc .., _, p | .reuse .., _, p | .call .., _, p
+  | .cases .., _, p | .jp .., _, p | .guard .., _, p => by simp [Pair] at p
 
 theorem dropPair_pair {x : VarId} : ∀ (c : Code) (w : Nat) {c' : Code}, (dropPair? x w c).1 = some c' → Pair x c c'
   | .rcDec z n k, w+1, c', e => by
@@ -99,7 +124,7 @@ theorem dropPair_pair {x : VarId} : ∀ (c : Code) (w : Nat) {c' : Code}, (dropP
       obtain ⟨rfl, rfl⟩ := h
       dsimp only at e
       split at e
-      · rename_i u; cases e; exact .here (seek_uses _ _ u)
+      · rename_i u; cases e; simpa only [Pair, true_and, and_true] using seek_uses _ _ u
       · cases e
     · cases e
   | .letLit d _ _ k, w+1, c', e => by
@@ -108,7 +133,7 @@ theorem dropPair_pair {x : VarId} : ∀ (c : Code) (w : Nat) {c' : Code}, (dropP
     · cases e
     · rename_i h
       obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
-      exact .letLit (by simpa using h) (dropPair_pair k w hk)
+      simp only [Pair]; exact ⟨by simpa using h, k', dropPair_pair k w hk, rfl⟩
   | .letOp d _ _ _ k, w+1, c', e => by
     simp only [dropPair?] at e
     split at e
@@ -116,11 +141,11 @@ theorem dropPair_pair {x : VarId} : ∀ (c : Code) (w : Nat) {c' : Code}, (dropP
     · rename_i h
       obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
       simp only [Bool.or_eq_true, beq_iff_eq, not_or, Bool.not_eq_true] at h
-      exact .letOp h.1 h.2 (dropPair_pair k w hk)
+      simp only [Pair]; exact ⟨h.1, h.2, k', dropPair_pair k w hk, rfl⟩
   | .rcInc z n k, w+1, c', e => by
     simp only [dropPair?] at e
     obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
-    exact .rcInc (dropPair_pair k w hk)
+    simp only [Pair]; exact ⟨k', dropPair_pair k w hk, rfl⟩
   | .rcDec .., 0, _, e | .letLit .., 0, _, e | .letOp .., 0, _, e | .rcInc .., 0, _, e
   | .ret _, _, _, e | .unreachable, _, _, e | .jmp _ _, _, _, e | .alloc .., _, _, e | .reuse .., _, _, e
   | .call .., _, _, e | .cases .., _, _, e | .jp .., _, _, e | .guard .., _, _, e => by simp [dropPair?] at e
@@ -128,7 +153,7 @@ theorem dropPair_pair {x : VarId} : ∀ (c : Code) (w : Nat) {c' : Code}, (dropP
 theorem Pair.uses {x : VarId} {c c' : Code} (p : Pair x c c') :
     c'.usesVar x = true ∧ ∀ y, c'.usesVar y = (Code.rcInc x 1 c).usesVar y := by
   have : c'.usesVar x = true ∧ ∀ y, c'.usesVar y = c.usesVar y := by
-    induction p with
+    induction p using Pair.ind with
     | here h =>
       refine ⟨h, fun y => ?_⟩
       by_cases hy : x = y
@@ -315,7 +340,7 @@ theorem drop_pair {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {N : 
       env.lookup? x = some v → Owed v h1 h2 → HeapRel n₀ (idBelow N) h2 h2 →
       EnvRel (idBelow N) D env env → (∀ y ∈ D, c.usesVar y = false) → RJpsRel (idBelow N) js js →
       OmniEval prog env js h2 c' (Lift n₀ (idBelow N) Q) := by
-  induction p with
+  induction p using Pair.ind with
   | here _ =>
     intro env js h1 h2 Q D hE hx O H hEnv hU hJ
     cases hE with
