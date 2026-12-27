@@ -20,6 +20,11 @@ def tag : Val → Nat
   | .imm n => n
   | _ => 0
 
+/-- The `Nat` made from a word. From `2^63` on, `unit` stands for the big number that the C code
+    allocates: the contract promises nothing about it. -/
+def fromWord (n : Nat) : Val := if n < 2 ^ 63 then .imm n else .unit
+theorem fromWord_small {n : Nat} (hn : n < 2 ^ 63) : fromWord n = .imm n := ite_eq_left hn
+
 /-- Immediate `Nat`s of any size; the shims on them are exact. -/
 def model : ExtOracle := fun f args h q =>
   match args with
@@ -29,7 +34,9 @@ def model : ExtOracle := fun f args h q =>
     else match v with
       | .word s w =>
         if f = "lean_native_rt_box" then q (.imm w.toNat) h
-        else if toNat.any (fun p => p.1 == f && p.2 == s) then q (.imm (s.clamp w).toNat) h else False
+        else if toNat.any (fun p => p.1 == f && p.2 == s) then
+          q (fromWord (s.clamp w).toNat) h
+        else False
       | .imm n => match ofNat.lookup f with
         | some s => q (.word s (s.clamp (BitVec.ofNat 64 n))) h
         | none => False
@@ -56,7 +63,7 @@ theorem model_spec : RangeShimSpec model where
     simp only [toNat, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
     rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
       cases v with
-      | word s w => cases s <;> first | exact False.elim hc | exact ⟨w, rfl, hc⟩
+      | word s w => cases s <;> first | exact False.elim hc | exact ⟨w, rfl, fun hw => fromWord_small hw ▸ hc⟩
       | _ => exact False.elim hc
   size f hi hf v h Q hc := by
     simp only [sizes, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
@@ -159,6 +166,26 @@ theorem unchecked_not_modRefines : ¬ ModRefines model entryAdm (alone product) 
   cases ha
   cases hk _ _ hx with
   | ret hx _ hq => cases hx; cases hq
+
+/-! ## The limit `2^63`, exactly -/
+
+/-- Is `d := f args` rewritten under the facts `Γ`? -/
+def takes (Γ : Facts) (f : String) (args : List VarId) : Bool := (callRule 20 Γ 9 obj f args).isSome
+def upTo (a b : Nat) : Facts := [.nat 0, .nat 1, .rng 0 0 a, .rng 1 0 b]
+
+theorem sum_limit : takes (upTo (2 ^ 62) (2 ^ 62 - 1)) Arith.add.sym [0, 1] = true ∧
+    takes (upTo (2 ^ 62) (2 ^ 62)) Arith.add.sym [0, 1] = false ∧
+    takes (upTo (2 ^ 63 - 1) (2 ^ 63 - 1)) Arith.add.sym [0, 1] = false := by decide +kernel
+/-- `7 * 1317624576693539401 = 2^63 - 1`. -/
+theorem product_limit : takes (upTo 7 1317624576693539401) Arith.mul.sym [0, 1] = true ∧
+    takes (upTo (2 ^ 31) (2 ^ 32)) Arith.mul.sym [0, 1] = false ∧
+    takes (upTo (2 ^ 32) (2 ^ 32)) Arith.mul.sym [0, 1] = false := by decide +kernel
+/-- A 64-bit word becomes a `Nat` without allocation only below `2^63`; narrower words always do. -/
+theorem word_limit : takes [.rng 0 0 (2 ^ 63 - 1)] "lean_native_rt_uint64_to_nat" [0] = true ∧
+    takes [.rng 0 0 (2 ^ 63)] "lean_native_rt_uint64_to_nat" [0] = false ∧
+    takes [] "lean_native_rt_uint64_to_nat" [0] = false ∧
+    takes [] "lean_native_rt_usize_to_nat" [0] = false ∧
+    takes [] "lean_native_rt_uint32_to_nat" [0] = true := by decide +kernel
 
 /-! ## Certificates the checker refuses -/
 

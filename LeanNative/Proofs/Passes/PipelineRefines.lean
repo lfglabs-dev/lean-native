@@ -5,6 +5,7 @@ import LeanNative.Proofs.Passes.WordPeepholePass
 import LeanNative.Proofs.Passes.PerceusUniqPass
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.RangeSpecProofs
+import LeanNative.Proofs.Passes.RangeSpecWitness
 
 /-!
 # End-to-end refinement of the eleven-stage default pipeline
@@ -202,6 +203,8 @@ def model' : ExtOracle
   | "lean_native_rt_box", [.word .i64 w], h, q => q (.imm w.toNat) h
   | "lean_native_rt_nat_dec_eq", [.imm n,.imm b], h, q => q (.word .i8 (if n = b then 1 else 0)) h
   | "lean_native_rt_nat_sub", [.imm n,.imm b], h, q => q (.imm (n-b)) h
+  | "lean_native_rt_nat_add", [.imm n,.imm b], h, q => q (.imm (n+b)) h
+  | "lean_native_rt_nat_dec_lt", [.imm n,.imm b], h, q => q (.word .i8 (if n < b then 1 else 0)) h
   | "lean_native_rt_uint64_of_nat", [.imm n], h, q => q (word n) h
   | _, _, _, _ => False
 
@@ -215,7 +218,10 @@ theorem model'_range : RangeShimSpec model' where
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; exact hq
   arith op n m _ _ _ h Q hc := by cases op <;> first | exact hc | exact False.elim hc
   cmp op n m _ _ h Q hc := by
-    cases op <;> first | exact False.elim hc | simpa [LeanNative.Analysis.RangeFacts.Cmp.eval] using (show Q (.word .i8 (if n = m then 1 else 0)) h from hc)
+    cases op
+    · simpa [LeanNative.Analysis.RangeFacts.Cmp.eval] using (show Q (.word .i8 (if n < m then 1 else 0)) h from hc)
+    · exact False.elim hc
+    · simpa [LeanNative.Analysis.RangeFacts.Cmp.eval] using (show Q (.word .i8 (if n = m then 1 else 0)) h from hc)
   ofNat f s hf n _ h Q hc := by
     simp only [ofNat, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
     rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
@@ -268,10 +274,11 @@ theorem model'_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model' 
     | [w1, w2], hV =>
       simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
       exact keep _ hc (fun _ => rfl)
-  · match args', hV with
-    | [w1, w2], hV =>
-      simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
-      exact keep _ hc (fun _ => rfl)
+  iterate 3
+    · match args', hV with
+      | [w1, w2], hV =>
+        simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
+        exact keep _ hc (fun _ => rfl)
   · match args', hV with
     | [w], hV =>
       simp only [ValsRel, ValRel, and_true] at hV; subst hV
@@ -292,6 +299,8 @@ theorem model'_norm (m : Module) : ExtNorm (progOf model' m) := by
   · exact ⟨hc, trivial, hh⟩
   · exact ⟨hc, i8bit _, hh⟩
   · exact ⟨hc, trivial, hh⟩
+  · exact ⟨hc, trivial, hh⟩
+  · exact ⟨hc, i8bit _, hh⟩
   · exact ⟨hc, AiPccJoinProofs.i64_clamp _, hh⟩
   · exact absurd hc id
 
@@ -310,6 +319,24 @@ theorem joint_firing :
     rw [this]; exact ModRefines.refl _ _ _
   · decide
   · rw [← optimizeModuleCore_eq]; rfl
+
+/-- `f i n acc := if i < n then f (i + 1) n (acc + 1) else acc`. -/
+def counting : Module := RangeSpecWitness.alone RangeSpecWitness.count
+
+/-- The same premises hold together on a loop that the range stage rewrites and the countdown stage does not. -/
+theorem range_firing :
+    ModRefines model'
+      (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
+      counting (optimizeModule counting).1 ∧
+    NatCountdownSpec.enabled (beforeCountdown counting) = false ∧
+    ((optimizeModule counting).1.decls.map (·.body) ==
+      (NatCountdownSpec.runModule (beforeCountdown counting)).decls.map (·.body)) = false := by
+  refine ⟨optimizeModule_refines model'_rename model'_norm model'_setter ?_ ?_ model'_spec model'_range, ?_, ?_⟩
+  · have : InlineCases.runModule counting = counting := by rfl
+    rw [this]; exact ModRefines.refl _ _ _
+  · decide
+  · decide +kernel
+  · rw [optimizeModule_fst]; decide +kernel
 
 /-- A real setter, projection and drop, with no countdown or inlining. -/
 def initModule : Module :=

@@ -1525,6 +1525,10 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.PipelineRefines.model'_range
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines_noCountdown
   , ``LeanNative.Proofs.Passes.PipelineRefines.joint_firing
+  , ``LeanNative.Proofs.Passes.PipelineRefines.range_firing
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.sum_limit
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.product_limit
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.word_limit
   , ``LeanNative.Proofs.Passes.PipelineRefines.twoRounds_refines
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_fst
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines

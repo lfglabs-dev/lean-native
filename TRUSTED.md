@@ -59,9 +59,10 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
   - Two proved loop passes state what they need from these primitives as hypotheses. `NatShimSpec`
     (`NatCountdownSpec`): the scalar test, `unbox`, equality, subtraction and conversion to a word, on
     `Nat`s below 2^63. `RangeShimSpec` (`RangeSpec`): the scalar test, `box`, `unbox`, `Nat` arithmetic
-    and comparison with arguments and result below 2^63, conversions between `Nat` and words, and sizes:
-    an array has at most 2^61 - 1 elements, a byte array or string at most 2^63 - 1 bytes (the 64-bit
-    address space admits no larger object). That the C code meets them is trusted here, not proved.
+    and comparison with arguments and result below 2^63, conversions between words and `Nat`s below 2^63
+    (nothing is assumed about a word of 2^63 or more, for which the C code allocates), and sizes: an array
+    has at most 2^61 - 1 elements, a byte array or string at most 2^63 - 1 bytes (the allocator gives no
+    larger object on the supported 64-bit systems). That the C code meets them is trusted here, not proved.
   - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before

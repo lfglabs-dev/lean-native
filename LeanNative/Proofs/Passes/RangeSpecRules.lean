@@ -18,10 +18,11 @@ open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some i64_cl
 open LeanNative.Proofs.Passes.NatCountdownSpecProofs (small)
 
 /-- Contract on the shims, stated for immediate `Nat`s below `2^63`. `unbox` may return any word on
-    other values. It constrains an oracle; it does not prove the C shims. That they do this is an assumption
+    other values, and a word of `2^63` or more may become any object, as the C code then allocates a big
+    number. It constrains an oracle; it does not prove the C shims. That they do this is an assumption
     about runtime code which `TRUSTED.md` already lists: the Lean runtime with `lean.h`, and that each
     `lean_native_rt_*` function of `runtime/lean_native_rt.c` forwards its `lean.h` primitive unchanged.
-    `size` also assumes that sizes stay below the limit of the address space. -/
+    `size` also assumes that no allocation is larger than `2^63 - 1` bytes. -/
 structure RangeShimSpec (ext : ExtOracle) : Prop where
   test : ∀ v h Q, Q (.word .i8 (if small v then 1 else 0)) h → ext "lean_native_rt_is_scalar" [v] h Q
   unbox : ∀ v h, ∃ w, (∀ n, v = .imm n → n < 2 ^ 63 → w = BitVec.ofNat 64 n) ∧
@@ -33,7 +34,8 @@ structure RangeShimSpec (ext : ExtOracle) : Prop where
     ext (cmpSym op) [.imm n, .imm m] h Q → Q (.word .i8 (if op.eval n m then 1 else 0)) h
   ofNat : ∀ f s, (f, s) ∈ ofNat → ∀ n, n < 2 ^ 63 → ∀ h Q,
     ext f [.imm n] h Q → Q (.word s (s.clamp (BitVec.ofNat 64 n))) h
-  toNat : ∀ f s, (f, s) ∈ toNat → ∀ v h Q, ext f [v] h Q → ∃ b, v = .word s b ∧ Q (.imm (s.clamp b).toNat) h
+  toNat : ∀ f s, (f, s) ∈ toNat → ∀ v h Q, ext f [v] h Q →
+    ∃ b, v = .word s b ∧ ((s.clamp b).toNat < 2 ^ 63 → Q (.imm (s.clamp b).toNat) h)
   size : ∀ f hi, (f, hi) ∈ sizes → ∀ v h Q, ext f [v] h Q →
     ext f [v] h fun r h' => Q r h' ∧ ∃ n, n ≤ hi ∧ r = .imm n
 
@@ -530,7 +532,7 @@ theorem callRule_ok (S : Shims t) (i : Inv M Γ e o) {f : String} {args : List V
         refine emit_op (v := word64 (s.clamp w).toNat) (one (i.look hb hu)) (eval_zext s w) (finish_ok (fs := [.rng d 0 (top Γ a s)]) S i.shadow hd hlt hit (fun o' => ?_) ?_)
         · exact all_cons.mpr ⟨⟨_, at?_new rfl, Nat.zero_le _, hle⟩, all_nil⟩
         · intro o' j
-          refine hk _ _ hq o' (j.weaken fun f hf => ?_)
+          refine hk _ _ (hq hlt) o' (j.weaken fun f hf => ?_)
           simp only [List.mem_append, List.mem_cons, mem_kill] at hf ⊢
           rcases hf with hf | hf
           · exact .inl hf
