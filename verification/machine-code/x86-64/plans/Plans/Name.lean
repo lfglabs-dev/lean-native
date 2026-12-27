@@ -1,6 +1,6 @@
 import Plans.FoldUser
 import Rules.Name
-import Entry.Files
+import Entry.Receipt
 
 /-!
 # The name of a plan says what it computes
