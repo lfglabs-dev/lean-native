@@ -3,6 +3,8 @@ with and without registering the proved equality before compiling the caller.
 Run from repo root: taskset -c 4 python3 -B benchmarks/fusion/order_trial.py
 """
 import json
+import os
+import sys
 from pathlib import Path
 import random
 from statistics import median
@@ -13,11 +15,31 @@ from time import perf_counter_ns
 
 def timed(cmd, cwd):
     start = perf_counter_ns()
-    result = subprocess.run(cmd, cwd=cwd, capture_output=True, check=True, timeout=120)
+    result = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=120)
+    if result.returncode:
+        raise RuntimeError(f'{cmd}: {result.stdout!r} {result.stderr!r}')
     return perf_counter_ns() - start, result.stdout, result.stderr
 
 
-def trial(work):
+def tools(work):
+    os.environ['LEAN_PATH'] = str(work)
+    (work / 'LeanNative/Rewrite').mkdir(parents=True)
+    objects = []
+    for mod in ['LeanNative/Rewrite/Stages', 'LeanNative/Rewrite/OrderedOffers', 'Proposal', 'Generate']:
+        base = Path('.') if '/' in mod else Path('benchmarks/fusion')
+        c = work / (mod + '.c')
+        obj = work / (mod + '.o')
+        subprocess.run(['lean', '--root=' + str(base), '-o', work / (mod + '.olean'), '-c', c,
+                        base / (mod + '.lean')], check=True)
+        subprocess.run(['leanc', '-O3', '-flto=thin', '-c', c, '-o', obj], check=True)
+        objects.append(obj)
+    return objects
+
+
+def trial(work, generated):
+    # The build runs in temporary directories, outside the repository toolchain pin.
+    os.environ['ELAN_TOOLCHAIN'] = Path('lean-toolchain').read_text().strip()
+    version = subprocess.check_output(['lean', '--version'], cwd=work, text=True).strip()
     root = Path('benchmarks/ordinary')
     spec = next(p for p in json.loads((root / 'suite.json').read_text())['programs']
                 if p['name'] == 'order_report')
@@ -25,20 +47,26 @@ def trial(work):
         raise ValueError('not an open fixture')
     src = (root / 'programs/order_report.lean').read_text()
     before, after = src.split('def main ')
-    fixture = Path('benchmarks/fusion/OrderTrial.lean').read_text()
+    objects = tools(work) if generated else []
+    fixture = '' if generated else Path('benchmarks/fusion/OrderTrial.lean').read_text()
+    if generated:
+        before = 'import Generate\n' + before
     binaries = {}
     builds = {}
     for key in ['A', 'A2', 'B']:
         directory = work / key
         directory.mkdir()
         attr = 'attribute [csimp] report_eq\n' if key == 'B' else ''
+        if generated:
+            attr = '#trial_fold on\n' if key == 'B' else '#trial_fold off\n'
         (directory / 'Main.lean').write_text(before + fixture + '\n' + attr + '\ndef main ' + after)
         elaboration, _, _ = timed(['lean', '-c', 'main.c', 'Main.lean'], directory)
         code = (directory / 'main.c').read_text()
-        calls = (code.count(' = l_report('), code.count(' = l_fusedReport('))
+        symbol = 'l_report_trialFold' if generated else 'l_fusedReport'
+        calls = (code.count(' = l_report('), code.count(f' = {symbol}('))
         if calls != ((0, 1) if key == 'B' else (1, 0)):
             raise ValueError(f'unexpected generated C call sites: {key} {calls}')
-        link, _, _ = timed(['leanc', '-O3', '-flto=thin', 'main.c', '-o', 'bench'], directory)
+        link, _, _ = timed(['leanc', '-O3', '-flto=thin', 'main.c', *objects, '-o', 'bench'], directory)
         binaries[key] = directory / 'bench'
         builds[key] = {'lean_ns': elaboration, 'leanc_ns': link, 'bytes': binaries[key].stat().st_size}
     rng = random.Random(187)
@@ -51,10 +79,12 @@ def trial(work):
             raise ValueError(f'output mismatch: {n} {r}')
         rows.append({k: v[0] for k, v in runs.items()})
     rows = rows[-11:]  # exclude edge checks and one warmup block
-    return {'builds': builds, 'spec': spec, 'ns': rows, 'median_relative_time': {
+    return {'lean': version, 'generated': generated, 'builds': builds, 'spec': spec, 'ns': rows, 'median_relative_time': {
         k: median(row[k] / row['A'] for row in rows) for k in binaries}}
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] not in ([], ['--generated']):
+        raise SystemExit('expected no arguments or --generated')
     with tempfile.TemporaryDirectory() as work:
-        print(json.dumps(trial(Path(work)), indent=2))
+        print(json.dumps(trial(Path(work), bool(sys.argv[1:])), indent=2))
