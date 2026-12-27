@@ -64,7 +64,7 @@ open LeanNative.Proofs.Lowering.LowerSim
 
 /-- True iff an instruction either is not `.call` or targets a callee satisfying `P`. -/
 def InstrCallsIn (P : String → Bool) : LLVMInstr → Bool
-  | .call _ _ callee _ _ _ _ => P callee
+  | .call _ _ callee _ _ _ _ _ => P callee
   | _ => true
 
 /-- True iff every instruction in `b.body` targets only callees satisfying `P`. -/
@@ -901,16 +901,15 @@ private theorem applyLatchMarks_callsIn {P : String → Bool} (preds : List Bloc
     · split <;> simpa [BlockCallsIn] using h.1
     · simpa [BlockCallsIn] using h.1
 
-/-- **Declaration-level signature-table swap invariance.** -/
-theorem lowerDeclToFn_sigSwap {cl : String → Bool} {tp : LNIRType → Bool} {P : String → Bool}
+private theorem lowerDeclToFnRaw_sigSwap {cl : String → Bool} {tp : LNIRType → Bool} {P : String → Bool}
     (L1 E1 L2 E2 : List (String × List LNIRType × LNIRType))
     (hSigs : ∀ f, P f = true →
       ∃ s1 s2, L1.find? (·.1 == f) = some s1 ∧ L2.find? (·.1 == f) = some s2 ∧ s1.2 = s2.2)
     (d : Decl) (fuel : Nat)
     (hjc : jCode cl tp [] d.body = true) (hrc : rcodeJ P d.body = true) :
-    lowerDeclToFn L2 d fuel E2 = lowerDeclToFn L1 d fuel E1 ∧
-    ∀ fn exts, lowerDeclToFn L1 d fuel E1 = some (fn, exts) → FnCallsIn P fn = true := by
-  simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl]
+    lowerDeclToFnRaw L2 d fuel E2 = lowerDeclToFnRaw L1 d fuel E1 ∧
+    ∀ fn exts, lowerDeclToFnRaw L1 d fuel E1 = some (fn, exts) → FnCallsIn P fn = true := by
+  simp only [lowerDeclToFnRaw, List.forIn_pure_yield_eq_foldl]
   split
   · simp
   · simp only [pure, bind, Option.bind]
@@ -982,6 +981,33 @@ theorem lowerDeclToFn_sigSwap {cl : String → Bool} {tp : LNIRType → Bool} {P
           cases h
           exact applyLatchMarks_callsIn _ _
             (attachJPPhis_callsIn (hPost2 st2 h2).2.1 ha)
+
+/-- The `musttail` mark keeps the callee. -/
+private theorem markLast_callsIn {P : String → Bool} (self : String) (t : Terminator) : ∀ is : List LLVMInstr,
+    is.all (InstrCallsIn P) = true → (markLast self t is).all (InstrCallsIn P) = true
+  | [], h => h
+  | [i], h => by cases i <;> exact h
+  | i :: j :: is, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    have ih := markLast_callsIn self t (j :: is) (by simpa using h.2)
+    have hi : InstrCallsIn P (setMust false i) = true := by cases i <;> exact h.1
+    simp [markLast, hi, ih]
+
+/-- **Declaration-level signature-table swap invariance.** -/
+theorem lowerDeclToFn_sigSwap {cl : String → Bool} {tp : LNIRType → Bool} {P : String → Bool}
+    (L1 E1 L2 E2 : List (String × List LNIRType × LNIRType))
+    (hSigs : ∀ f, P f = true →
+      ∃ s1 s2, L1.find? (·.1 == f) = some s1 ∧ L2.find? (·.1 == f) = some s2 ∧ s1.2 = s2.2)
+    (d : Decl) (fuel : Nat)
+    (hjc : jCode cl tp [] d.body = true) (hrc : rcodeJ P d.body = true) :
+    lowerDeclToFn L2 d fuel E2 = lowerDeclToFn L1 d fuel E1 ∧
+    ∀ fn exts, lowerDeclToFn L1 d fuel E1 = some (fn, exts) → FnCallsIn P fn = true := by
+  obtain ⟨h1, h2⟩ := lowerDeclToFnRaw_sigSwap (cl := cl) (tp := tp) L1 E1 L2 E2 hSigs d fuel hjc hrc
+  refine ⟨by rw [lowerDeclToFn, lowerDeclToFn, h1], fun fn exts h => ?_⟩
+  obtain ⟨g, hg, rfl⟩ := lowerDeclToFn_inv h
+  have hgP := h2 g exts hg
+  simp only [FnCallsIn, markFn, List.all_map, List.all_eq_true] at hgP ⊢
+  exact fun b hb => markLast_callsIn _ _ _ (hgP b hb)
 
 /-! ## 3. Superset lowering & execution equivalence (`subOf` ↔ `selected`) -/
 
@@ -1477,7 +1503,7 @@ theorem assembleModule_congr {m1 m2 : Module} (arch : TargetArch)
 /-- True iff `annotateCallInstr` leaves `ins` unchanged: a non-intrinsic call whose return and every
     argument type require no extension attribute and which carries no return or argument attribute. -/
 def wideCallInstr : LLVMInstr → Bool
-  | .call _ retTy callee args _ retExtAttr argExtAttrs =>
+  | .call _ retTy callee args _ retExtAttr argExtAttrs _ =>
     if isIntrinsicCallee callee then true
     else (PP.extAttrOfTy retTy).isNone && retExtAttr.isNone &&
       (args.all fun p => (PP.extAttrOfTy p.1).isNone) && argExtAttrs.isEmpty
@@ -1515,7 +1541,7 @@ private theorem mergeArgAttrs_nil_all_none :
 private theorem annotateCallInstr_eq_of_wide (ins : LLVMInstr) :
     wideCallInstr ins = true → annotateCallInstr ins = ins := by
   cases ins with
-  | call dst? retTy callee args cc retExtAttr argExtAttrs =>
+  | call dst? retTy callee args cc retExtAttr argExtAttrs must =>
     intro h
     simp only [wideCallInstr] at h
     by_cases hi : isIntrinsicCallee callee = true
@@ -1726,7 +1752,7 @@ def checkWellFormedInstr : LLVMInstr → Bool
   | .select dst condOp ty tOp eOp =>
     checkValidIdent dst && checkWellFormedRawOp (.int .i1) condOp &&
       checkWellFormedOp ty tOp && checkWellFormedOp ty eOp
-  | .call dst? _ callee args _ retExtAttr argExtAttrs =>
+  | .call dst? _ callee args _ retExtAttr argExtAttrs _ =>
     ((match dst? with | none => true | some d => checkValidIdent d) &&
       checkValidIdent callee && (args.all fun p => checkWellFormedOp p.1 p.2)) &&
       checkKnownCallExtAttrs args retExtAttr argExtAttrs

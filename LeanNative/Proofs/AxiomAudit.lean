@@ -2298,6 +2298,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Tests.RV32Anf.chiMutant_rejected
   , ``LeanNative.Proofs.Lowering.LowerSim.altsJ_sim
   , ``LeanNative.Proofs.Lowering.LowerSim.jCode_sim
+  , ``LeanNative.Proofs.Lowering.LowerSim.execBlockBy_markFn
+  , ``LeanNative.Proofs.Lowering.LowerSim.lowerDeclToFn_musttail
   , ``LeanNative.Proofs.Lowering.LowerSim.jCode_decl_sim
   , ``LeanNative.Proofs.Lowering.LowerSim.jCode_execFn
   , ``LeanNative.Proofs.Lowering.LowerSim.lower_sim_callJ_closed

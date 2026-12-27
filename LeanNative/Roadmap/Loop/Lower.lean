@@ -405,7 +405,7 @@ def lower (k : K) : LLVMFn :=
 /-- Is `g` called in `fn`? -/
 def calls (fn : LLVMFn) (g : GlobalSym) : Bool :=
   fn.blocks.any fun b => b.body.any fun
-    | .call _ _ callee _ _ _ _ => callee == g
+    | .call _ _ callee .. => callee == g
     | _ => false
 
 /-- A module with one lowered program and the declarations of the allocator and of the intrinsics that

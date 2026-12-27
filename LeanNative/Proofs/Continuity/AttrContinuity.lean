@@ -341,7 +341,7 @@ def argAttrsSafe : List (LLVMType × Operand) → List (Option ParamAttr) → Bo
 /-- Whether an instruction avoids unannotated narrow (`i1`/`i8`/`i16`) call-site arguments or
     return values on targets whose C ABI extends them. -/
 def instrCallExtAttrSafe : LLVMInstr → Bool
-  | .call _ retTy callee args _ retExtAttr argExtAttrs =>
+  | .call _ retTy callee args _ retExtAttr argExtAttrs _ =>
     if isIntrinsicCallee callee then true
     else extAttrOK retTy retExtAttr && argAttrsSafe args argExtAttrs
   | _ => true
@@ -429,11 +429,11 @@ private theorem argAttrsSafe_callArgExtAttrs (args : List (LLVMType × Operand))
 
 private theorem instrCallExtAttrSafe_call (dst? : Option RegName) (retTy : LLVMType)
     (callee : GlobalSym) (args : List (LLVMType × Operand)) (cc : CallingConv)
-    (retExtAttr : Option ParamAttr) (argExtAttrs : List (Option ParamAttr)) :
+    (retExtAttr : Option ParamAttr) (argExtAttrs : List (Option ParamAttr)) (must : Bool) :
     instrCallExtAttrSafe
       (.call dst? retTy callee args cc
         (if (PP.extAttrOfTy retTy).isSome then keepExtAttr retExtAttr <|> PP.extAttrOfTy retTy else none)
-        (callArgExtAttrs args argExtAttrs)) = true := by
+        (callArgExtAttrs args argExtAttrs) must) = true := by
   simp only [instrCallExtAttrSafe]
   split
   · rfl
@@ -442,9 +442,9 @@ private theorem instrCallExtAttrSafe_call (dst? : Option RegName) (retTy : LLVMT
 
 private theorem instrCallExtAttrSafe_call_intrinsic (dst? : Option RegName) (retTy : LLVMType)
     (callee : GlobalSym) (args : List (LLVMType × Operand)) (cc : CallingConv)
-    (retExtAttr : Option ParamAttr) (argExtAttrs : List (Option ParamAttr))
+    (retExtAttr : Option ParamAttr) (argExtAttrs : List (Option ParamAttr)) (must : Bool)
     (h : isIntrinsicCallee callee = true) :
-    instrCallExtAttrSafe (.call dst? retTy callee args cc retExtAttr argExtAttrs) = true := by
+    instrCallExtAttrSafe (.call dst? retTy callee args cc retExtAttr argExtAttrs must) = true := by
   simp only [instrCallExtAttrSafe, h, ↓reduceIte]
 
 private theorem instrCallExtAttrSafe_annotateCallInstr :
@@ -454,8 +454,8 @@ private theorem instrCallExtAttrSafe_annotateCallInstr :
   all_goals (try rfl)
   split
   · rename_i h
-    exact instrCallExtAttrSafe_call_intrinsic _ _ _ _ _ _ _ h
-  · exact instrCallExtAttrSafe_call _ _ _ _ _ _ _
+    exact instrCallExtAttrSafe_call_intrinsic _ _ _ _ _ _ _ _ h
+  · exact instrCallExtAttrSafe_call _ _ _ _ _ _ _ _
 
 private theorem all_map_iff {α β : Type} (p : β → Bool) (f : α → β) (l : List α) :
     (l.map f).all p = l.all (fun x => p (f x)) := by

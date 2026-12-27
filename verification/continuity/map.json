@@ -1863,6 +1863,11 @@
     {
      "file": "LeanNative/Tests/CpuLevelTests.lean",
      "ci": true
+    },
+    {
+     "file": "LeanNative/Tests/TailCallTests.lean",
+     "what": "a self call in tail position takes constant stack, at `-O0` and `-O3`",
+     "ci": true
     }
    ]
   },
@@ -9921,6 +9926,18 @@
    "today": "clang is used by many. Two functions of one program: the bytes are decoded and proved, with `--lto=off`.",
    "close": "For functions of one block on machine words: decode the bytes of `lnir.o` and compare, per build. `X86TranslationValidation` has a decoder for a few instructions.",
    "effort": "L",
+   "edges": [
+    "object"
+   ]
+  },
+  {
+   "id": "tail-stack",
+   "statement": "A self call marked `musttail` reuses the frame of its caller, at every optimization level, or LLVM refuses the module.",
+   "where": "Every native function that calls itself in tail position.",
+   "if_false": "A deep recursion overflows the stack where stock Lean runs in constant stack. The result is not wrong; the program ends.",
+   "today": "LLVM documents it so. Which calls carry the word is proved (`lowerDeclToFn_musttail`). The semantics (`LLVMAst.Eval`) has no stack and reads such a call as a plain one, so no theorem speaks about stack use. LLVM also requires that the callee uses no stack slot of its caller; the lowering emits no `alloca` (read, not proved). `TailCallTests.lean` runs five recursions of ten million steps on x86-64 with an 8 MB stack.",
+   "close": "Lower such a call to a jump to the entry block. This changes the number of steps in the theorems about emitted code.",
+   "effort": "M",
    "edges": [
     "object"
    ]

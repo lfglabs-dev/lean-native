@@ -217,7 +217,9 @@ theorem paramFold_pres : ∀ (ps : List Param) (b : LowerState × List LLVMParam
 /-- **`LabelsNodup` discharged** for every declaration with a tree-shaped body. -/
 theorem tree_decl_labels {cl tp localSigs ext fuel d fn exts} (htc : tCode cl tp d.body = true)
     (hl : lowerDeclToFn localSigs d fuel ext = some (fn, exts)) : LabelsNodup fn := by
-  simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at hl
+  obtain ⟨g, hg, rfl⟩ := lowerDeclToFn_inv hl; replace hl := hg
+  rw [labelsNodup_markFn]
+  simp only [lowerDeclToFnRaw, List.forIn_pure_yield_eq_foldl] at hl
   split at hl
   · simp at hl
   · have hfold : List.foldl (fun (b : LowerState × List LLVMParam) (a : Param) =>
