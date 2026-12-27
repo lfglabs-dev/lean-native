@@ -55,6 +55,9 @@ open LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
+open LeanNative.Proofs.Passes.OptStep
+open LeanNative.Proofs.Passes.ObsUp (ObsUp)
+open LeanNative.Proofs.Passes.PipelineUp (startAdm)
 open LeanNative.Proofs.Lowering.LowerSim
 
 /-! ## 1. Call-closure instruction invariant & module-restriction `execFn` congruence -/
@@ -1156,6 +1159,83 @@ def pipeEmitFnOK (extSig : Sig) (filePath : String) (raw : Module)
     (closeOver fn (optimizeModule raw).1).contains fn &&
     pipeEmitDeclOK extSig filePath raw fb S (closeOver fn (optimizeModule raw).1) arch
 
+/-- The part of `pipeEmitDeclOK` that is about lowering and emission. -/
+def optEmitDeclOK (filePath : String) (raw : Module)
+    (fb : List (String × String)) (T : List String) (arch : TargetArch := .x86_64) : Bool :=
+  optLowerDeclJOK raw T && reachableGuard filePath raw fb T arch &&
+    (emitModuleLLVMExtAttr? (selected filePath raw fb arch) arch).isSome
+
+/-- The part of `pipeEmitFnOK` that is about lowering and emission. -/
+def optEmitFnOK (filePath : String) (raw : Module) (fb : List (String × String)) (fn : String)
+    (arch : TargetArch := .x86_64) : Bool :=
+  (closeOver fn (optimizeModule raw).1).contains fn &&
+    optEmitDeclOK filePath raw fb (closeOver fn (optimizeModule raw).1) arch
+
+theorem pipeEmitFnOK_split {extSig : Sig} {filePath : String} {raw : Module} {fb : List (String × String)}
+    {S : List String} {fn : String} {arch : TargetArch} (h : pipeEmitFnOK extSig filePath raw fb S fn arch = true) :
+    S.contains fn = true ∧ pipeOwnOK extSig raw S = true ∧ optEmitFnOK filePath raw fb fn arch = true := by
+  simp only [pipeEmitFnOK, pipeEmitDeclOK, pipeLowerDeclJOK, Bool.and_eq_true] at h
+  obtain ⟨⟨hS, hT⟩, ⟨⟨⟨⟨hA, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  exact ⟨hS, hA, by simp only [optEmitFnOK, optEmitDeclOK, optLowerDeclJOK, hT, h1, h2, h3, h4, h5, Bool.and_self]⟩
+
+/-- `pipeline_emit_llvm_sim_decl`, from any optimizer result `hR`. -/
+theorem pipeline_emit_llvm_sim_decl_of {ext : ExtOracle} {raw : Module} {P : String → Prop} {Adm : DeclAdmitted}
+    {K : List Addr → (Val → Heap → Prop) → Prop} (hR : OptStep P ext Adm K raw (optimizeModule raw).1) (filePath : String) (fb : List (String × String))
+    (T : List String) (arch : TargetArch)
+    (hOK : optEmitDeclOK filePath raw fb T arch = true) :
+    arch ≠ .hostUnknown ∧
+    ∃ llText llSel llEmit,
+      emitModuleLLVMExtAttr? (selected filePath raw fb arch) arch = some llText ∧
+      lowerModuleChecked (selected filePath raw fb arch) arch = some llSel ∧
+      parseModule llText = some llEmit ∧
+      llEmit = annotateExtAttrs arch llSel ∧
+      ∀ fn d roots env h Q vals args,
+        raw.decls.find? (·.name == fn) = some d → P fn → fn ∈ T →
+        Adm fn d.params roots env h → K roots Q →
+        bindParamList d.params vals [] = some env → ArgsLL d.params vals args → ArgsNorm vals →
+        OmniEval (progOf ext raw) env [] h d.body Q →
+        ∃ d' fnEmit,
+          (selected filePath raw fb arch).findDecl? fn = some d' ∧
+          (optimizeModule raw).1.findDecl? fn = some d' ∧
+          d'.params = d.params ∧
+          llEmit.fns.find? (·.name == fn) = some fnEmit ∧
+          ∀ k, 4097 * (topoJ (subOf (optimizeModule raw).1 T)).length + 4096 ≤ k →
+            ∃ lv v ty,
+              execFn llEmit fnEmit args (k + 1) = .returned (some lv) ∧
+              Q v h ∧ ValLL ty v lv ∧
+              llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  simp only [optEmitDeclOK, Bool.and_eq_true] at hOK
+  obtain ⟨⟨hPipe, hReach⟩, hEmitSome⟩ := hOK
+  obtain ⟨llText, hEmit⟩ := Option.isSome_iff_exists.1 hEmitSome
+  obtain ⟨hArch, llSel, hlSel, hParse, _, hExecAttr⟩ :=
+    emitExtAttr_continuity (selected filePath raw fb arch) arch llText hEmit
+  obtain ⟨llSub, hlSub, hSim⟩ :=
+    pipeline_lower_sim_declJ_of hR T hPipe
+  have hPipeParts := hPipe
+  simp only [optLowerDeclJOK, Bool.and_eq_true] at hPipeParts
+  obtain ⟨⟨hClosed, hModJ⟩, _⟩ := hPipeParts
+  have hSup := superset_execFn_eq filePath raw fb T arch hReach hClosed hModJ hlSub hlSel
+  refine ⟨hArch, llText, llSel, annotateExtAttrs arch llSel, hEmit, hlSel, hParse, rfl, ?_⟩
+  intro fn d roots env h Q vals args hd hP hT hAdm hObs hb hAL hAN hO
+  obtain ⟨d', fnSub, hdOpt, hps, hfnSub, hRunSub⟩ :=
+    hSim fn d roots env h Q vals args hd hP hT hAdm hObs hb hAL hAN hO
+  obtain ⟨dSel, hdSelFind, hdOptFind⟩ := guarded_lookup filePath raw fb T arch hReach fn hT
+  unfold Module.findDecl? at hdOptFind
+  rw [hdOpt] at hdOptFind
+  cases hdOptFind
+  obtain ⟨hFindSelSub, hExecSelSub⟩ := hSup fn hT
+  have hfnSel : llSel.fns.find? (·.name == fn) = some fnSub := hFindSelSub.trans hfnSub
+  have hfnEmit : (annotateExtAttrs arch llSel).fns.find? (·.name == fn) =
+      some (annotated arch fnSub) := by
+    rw [lookup_annot, hfnSel]
+    rfl
+  refine ⟨d', annotated arch fnSub, hdSelFind, hdOpt, hps, hfnEmit, ?_⟩
+  intro k hk
+  obtain ⟨lv, v, ty, hxSub, hQv, hvl, hty⟩ := hRunSub k hk
+  refine ⟨lv, v, ty, ?_, hQv, hvl, hty⟩
+  rw [hExecAttr fnSub args (k + 1) extOracle, hExecSelSub fnSub hfnSub args (k + 1) extOracle]
+  exact hxSub
+
 /-- **Production-connected per-declaration continuity theorem across optimization, hybrid cone
     selection (`BuildExe.closeNativeCone`), target extension-attribute LLVM emission
     (`ExtAttrs.emitModuleLLVMExtAttr?`), and textual round-trip parsing (`LLVMAst.parseModule`).** -/
@@ -1189,37 +1269,10 @@ theorem pipeline_emit_llvm_sim_decl {ext : ExtOracle} {extSig : Sig}
               execFn llEmit fnEmit args (k + 1) = .returned (some lv) ∧
               Q v h ∧ ValLL ty v lv ∧
               llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
-  simp only [pipeEmitDeclOK, Bool.and_eq_true] at hOK
-  obtain ⟨⟨hPipe, hReach⟩, hEmitSome⟩ := hOK
-  obtain ⟨llText, hEmit⟩ := Option.isSome_iff_exists.1 hEmitSome
-  obtain ⟨hArch, llSel, hlSel, hParse, _, hExecAttr⟩ :=
-    emitExtAttr_continuity (selected filePath raw fb arch) arch llText hEmit
-  obtain ⟨llSub, hlSub, hSim⟩ :=
-    pipeline_lower_sim_declJ S T hX hCalls hN hSet hE hD hPipe
-  have hPipeParts := hPipe
-  simp only [pipeLowerDeclJOK, Bool.and_eq_true] at hPipeParts
-  obtain ⟨⟨⟨_, hClosed⟩, hModJ⟩, _⟩ := hPipeParts
-  have hSup := superset_execFn_eq filePath raw fb T arch hReach hClosed hModJ hlSub hlSel
-  refine ⟨hArch, llText, llSel, annotateExtAttrs arch llSel, hEmit, hlSel, hParse, rfl, ?_⟩
-  intro fn d roots env h Q vals args hd hS hT hAdm hObs hb hAL hAN hO
-  obtain ⟨d', fnSub, hdOpt, hps, hfnSub, hRunSub⟩ :=
-    hSim fn d roots env h Q vals args hd hS hT hAdm hObs hb hAL hAN hO
-  obtain ⟨dSel, hdSelFind, hdOptFind⟩ := guarded_lookup filePath raw fb T arch hReach fn hT
-  unfold Module.findDecl? at hdOptFind
-  rw [hdOpt] at hdOptFind
-  cases hdOptFind
-  obtain ⟨hFindSelSub, hExecSelSub⟩ := hSup fn hT
-  have hfnSel : llSel.fns.find? (·.name == fn) = some fnSub := hFindSelSub.trans hfnSub
-  have hfnEmit : (annotateExtAttrs arch llSel).fns.find? (·.name == fn) =
-      some (annotated arch fnSub) := by
-    rw [lookup_annot, hfnSel]
-    rfl
-  refine ⟨d', annotated arch fnSub, hdSelFind, hdOpt, hps, hfnEmit, ?_⟩
-  intro k hk
-  obtain ⟨lv, v, ty, hxSub, hQv, hvl, hty⟩ := hRunSub k hk
-  refine ⟨lv, v, ty, ?_, hQv, hvl, hty⟩
-  rw [hExecAttr fnSub args (k + 1) extOracle, hExecSelSub fnSub hfnSub args (k + 1) extOracle]
-  exact hxSub
+  simp only [pipeEmitDeclOK, pipeLowerDeclJOK, Bool.and_eq_true] at hOK
+  obtain ⟨⟨⟨⟨⟨hA, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩ := hOK
+  exact pipeline_emit_llvm_sim_decl_of (optStep_own hX hCalls hN hSet hE hD hA) filePath fb T arch
+    (by simp only [optEmitDeclOK, optLowerDeclJOK, h1, h2, h3, h4, h5, Bool.and_self])
 
 /-- **Single-function production emission continuity theorem** instantiated on
     `closeOver fn (optimizeModule raw).1`. -/
@@ -1262,6 +1315,40 @@ theorem pipeline_emit_llvm_sim_fn {ext : ExtOracle} {extSig : Sig}
     fun d roots env h Q vals args hd =>
       H fn d roots env h Q vals args hd
         (List.contains_iff_mem.1 hS) (List.contains_iff_mem.1 hT)⟩
+
+/-- `pipeline_emit_llvm_sim_fn` for modules that may call functions which return a held object: `RuntimeLawsFrom` in place of
+    `ExtRenameOn`, `ExtOwnSig` and `ExternDet`, and no ownership check. -/
+theorem pipeline_emit_llvm_sim_fn_from {A : String → Bool} {ext : ExtOracle} {N : Nat} {raw : Module}
+    (L : RuntimeLawsFrom A ext N raw) (filePath : String) (fb : List (String × String))
+    (fn : String) (arch : TargetArch) (hOK : optEmitFnOK filePath raw fb fn arch = true) :
+    arch ≠ .hostUnknown ∧
+    ∃ llText llSel llEmit,
+      emitModuleLLVMExtAttr? (selected filePath raw fb arch) arch = some llText ∧
+      lowerModuleChecked (selected filePath raw fb arch) arch = some llSel ∧
+      parseModule llText = some llEmit ∧
+      llEmit = annotateExtAttrs arch llSel ∧
+      ∀ d roots env h Q vals args,
+        raw.decls.find? (·.name == fn) = some d →
+        startsFrom N startAdm fn d.params roots env h → ObsUp roots Q →
+        bindParamList d.params vals [] = some env → ArgsLL d.params vals args → ArgsNorm vals →
+        OmniEval (progOf ext raw) env [] h d.body Q →
+        ∃ d' fnEmit,
+          (selected filePath raw fb arch).findDecl? fn = some d' ∧
+          (optimizeModule raw).1.findDecl? fn = some d' ∧
+          d'.params = d.params ∧
+          llEmit.fns.find? (·.name == fn) = some fnEmit ∧
+          ∀ k, 4097 * (topoJ (subOf (optimizeModule raw).1
+                (closeOver fn (optimizeModule raw).1))).length + 4096 ≤ k →
+            ∃ lv v ty,
+              execFn llEmit fnEmit args (k + 1) = .returned (some lv) ∧
+              Q v h ∧ ValLL ty v lv ∧
+              llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  simp only [optEmitFnOK, Bool.and_eq_true] at hOK
+  obtain ⟨hT, hDeclOK⟩ := hOK
+  obtain ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, H⟩ :=
+    pipeline_emit_llvm_sim_decl_of (optStep_from L) filePath fb _ arch hDeclOK
+  exact ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq,
+    fun d roots env h Q vals args hd => H fn d roots env h Q vals args hd trivial (List.contains_iff_mem.1 hT)⟩
 
 /-! ## 5. Single-roundtrip kernel-reduction accelerator (`fastCone`, `wideLLVMSigs`, `pipeEmitFnOK_of_fast`) -/
 
