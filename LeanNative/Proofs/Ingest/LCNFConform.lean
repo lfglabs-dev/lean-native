@@ -362,7 +362,16 @@ theorem lcnfScalarFap_class {f : Lean.Name} {vs : List Val} {v : Val}
   cls_step ``UInt64.toUInt16
   cls_step ``UInt64.toUInt8
   cls_step ``UInt32.toUInt8
-  cases h
+  cls_step ``UInt32.toUInt16
+  obtain ⟨p, hp⟩ := PrimAgree.signed_fap h
+  obtain ⟨-, hm, he⟩ := PrimAgree.signed_entry hp
+  obtain ⟨s, b, rfl, hb, hty⟩ := he.typed.result _ _ h
+  refine ⟨s, b, rfl, hb, ?_⟩
+  obtain ⟨op, ty⟩ := p
+  rw [primCls?, hm]
+  rcases hty with ⟨h1, rfl⟩ | ⟨h1, hs⟩ <;> cases h1
+  · rfl
+  · cases s <;> first | exact absurd rfl hs | rfl
 
 
 /-! ## Environments and arguments -/

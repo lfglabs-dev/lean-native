@@ -5,12 +5,14 @@ import LeanNative.Transform.UnboxScalarTuple
 import LeanNative.Transform.PerceusReuse
 import LeanNative.Transform.WordPeephole
 import LeanNative.Transform.NatCountdownSpec
+import LeanNative.Transform.SignedDivBranch
 
 /-!
 # Deterministic `LNIR0` Pass Pipeline (`LeanNative.Transform.Pipeline`)
 
 After inlining, forward copies before each unboxing round. The first round can
-expose another layer of tuple fields through copies of its own.
+expose another layer of tuple fields through copies of its own. The branches around signed
+divisions come last, because the stages before them match the straight-line form.
 -/
 
 namespace LeanNative.Transform
@@ -45,7 +47,7 @@ def runPipeline (passes : List LNIRPass) (m : Module) : Module × List PassStepR
     let (next, recs) := runPassWithReceipts p cur
     (next, acc ++ recs)
 
-/-- Ten stages, each producing one receipt per declaration. -/
+/-- Eleven stages, each producing one receipt per declaration. -/
 def defaultPasses : List LNIRPass :=
   [ { name := "inline-cases", runModule := InlineCases.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
@@ -57,6 +59,7 @@ def defaultPasses : List LNIRPass :=
   , { name := "perceus-reuse", runModule := PerceusReuse.runModule }
   , { name := "word-peephole", runModule := WordPeephole.runModule }
   , { name := "nat-countdown-spec", runModule := NatCountdownSpec.runModule }
+  , { name := "signed-div-branch", runModule := SignedDivBranch.runModule }
   ]
 
 def optimizeModule (m : Module) : Module × List PassStepReceipt :=

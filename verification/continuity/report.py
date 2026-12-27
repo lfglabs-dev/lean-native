@@ -786,6 +786,7 @@ def report(artifact_receipt: dict | None = None):
         ('perceus-reuse', 'PerceusReuse.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
         ('nat-countdown-spec', 'NatCountdownSpec.runModule'),
+        ('signed-div-branch', 'SignedDivBranch.runModule'),
     ]:
         raise ValueError('review default pass inventory')
 

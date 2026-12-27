@@ -6,7 +6,7 @@
 ## 1. Covered Files & Boundary
 
 - **Ten deterministic stages (`LeanNative/Transform/`)**:
-  - `Pipeline.lean` records a `PassStepReceipt` for each stage of `defaultPasses`, in order: `inline-cases`, `copy-forward`, `fold-scalar-init`, `scalar-join-args`, `unbox-scalar-tuple`, `copy-forward`, `unbox-scalar-tuple`, `perceus-reuse`, `word-peephole`, `nat-countdown-spec`.
+  - `Pipeline.lean` records a `PassStepReceipt` for each stage of `defaultPasses`, in order: `inline-cases`, `copy-forward`, `fold-scalar-init`, `scalar-join-args`, `unbox-scalar-tuple`, `copy-forward`, `unbox-scalar-tuple`, `perceus-reuse`, `word-peephole`, `nat-countdown-spec`, `signed-div-branch`.
   - `InlineCases.lean` (1): inline DAG call cones and simplify `cases` on constructors and literals.
   - `CopyForward.lean` (2, 6): forward same-type aliases when neither name is rebound. Mismatched copies remain visible to the typed lowerer.
   - `FoldScalarInit.lean` (3): replace consecutive aligned byte-offset setters of a fresh zero-filled, scalar-only record by its final operands. Require layout order, exact widths, pre-bound sources, no shim override and a non-escaping projection/drop tail. Preserve offset and unit bindings.
