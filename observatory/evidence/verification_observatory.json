@@ -954,7 +954,7 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 13,
+        "trusted_file_entries": 14,
         "trusted_sections": 3,
         "trusted_subsections": 5
       },
@@ -967,7 +967,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "1cd277d4c5144dc131612af5cd1d38044a4b907faebc8e73f342ef21c7a3c6f8",
+  "continuity_tree_sha256": "1e7618e7f4cb2a0791e3bc30f965a91f2d0c7885930a666175b1eb285310beed",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1935,7 +1935,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "88f9e86d50962b26ab77d519202b31bb43ce2f062478a4594fe27aa5fa3456da",
+  "evidence_tree_sha256": "b74bdbf20e31c93c2051fdea522fe3838cf40bb0461d168773607ea3ab2fad7d",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2144,7 +2144,7 @@
       }
     ]
   },
-  "git_revision": "83a25acfaee653c654bca2336b3b767e257b31c9",
+  "git_revision": "8071d8299d523bbcd7d828623c0c8679ef594450",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3121,7 +3121,7 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 13,
+        "trusted_file_entries": 14,
         "trusted_sections": 3,
         "trusted_subsections": 5
       },
@@ -3147,7 +3147,7 @@
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
-        "lines": 1022,
+        "lines": 1023,
         "path": "LeanNative/Driver/ReplaceGate.lean"
       },
       {
@@ -3167,12 +3167,16 @@
         "path": "verification/machine-code/x86-64/entry/Main.lean"
       },
       {
-        "lines": 147,
+        "lines": 149,
         "path": "verification/machine-code/x86-64/entry/Entry/Gate.lean"
       },
       {
-        "lines": 65,
+        "lines": 71,
         "path": "verification/machine-code/x86-64/entry/Entry/Accept.lean"
+      },
+      {
+        "lines": 124,
+        "path": "verification/machine-code/x86-64/entry/Entry/Code.lean"
       },
       {
         "lines": 62,
