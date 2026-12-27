@@ -1,3 +1,4 @@
+import LeanNative.Transform.CloseCases
 import LeanNative.Transform.JoinCases
 import LeanNative.Transform.DropToken
 import LeanNative.IR.LNIR0
@@ -48,7 +49,7 @@ def runPipeline (passes : List LNIRPass) (m : Module) : Module × List PassStepR
     let (next, recs) := runPassWithReceipts p cur
     (next, acc ++ recs)
 
-/-- Eleven stages, each producing one receipt per declaration. -/
+/-- Fourteen stages, each producing one receipt per declaration. -/
 def defaultPasses : List LNIRPass :=
   [ { name := "inline-cases", runModule := InlineCases.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
@@ -63,6 +64,7 @@ def defaultPasses : List LNIRPass :=
   , { name := "word-peephole", runModule := WordPeephole.runModule }
   , { name := "nat-countdown-spec", runModule := NatCountdownSpec.runModule }
   , { name := "range-spec", runModule := RangeSpec.runModule Analysis.RangePlan.plan }
+  , { name := "close-cases", runModule := CloseCases.runModule }
   ]
 
 def optimizeModule (m : Module) : Module × List PassStepReceipt :=
