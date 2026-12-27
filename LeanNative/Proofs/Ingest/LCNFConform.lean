@@ -362,7 +362,16 @@ theorem lcnfScalarFap_class {f : Lean.Name} {vs : List Val} {v : Val}
   cls_step ``UInt64.toUInt16
   cls_step ``UInt64.toUInt8
   cls_step ``UInt32.toUInt8
-  cases h
+  cls_step ``UInt32.toUInt16
+  obtain ⟨p, hp⟩ := PrimAgree.signed_fap h
+  obtain ⟨-, hm, he⟩ := PrimAgree.signed_entry hp
+  obtain ⟨s, b, rfl, hb, hty⟩ := he.typed.result _ _ h
+  refine ⟨s, b, rfl, hb, ?_⟩
+  obtain ⟨op, ty⟩ := p
+  rw [primCls?, hm]
+  rcases hty with ⟨h1, rfl⟩ | ⟨h1, hs⟩ <;> cases h1
+  · rfl
+  · cases s <;> first | exact absurd rfl hs | rfl
 
 
 /-! ## Environments and arguments -/
@@ -464,6 +473,39 @@ theorem argsFit_conf {ρ : LEnv} {Γ : TEnv} (hE : EnvConf ρ Γ) :
         rcases hc.1.2 with rfl | rfl
         · trivial
         · exact ArgConf.of_val (argVal_conf hE hw hac)
+
+theorem mapM_argVal_length {ρ : LEnv} : ∀ {as : List (Arg .impure)} {vs}, as.mapM (argVal ρ) = some vs →
+    vs.length = as.length
+  | [], vs, hv => by simp at hv; subst hv; rfl
+  | a :: as, vs, hv => by
+    simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.pure_def, Option.some.injEq] at hv
+    obtain ⟨w, -, ws, hws, rfl⟩ := hv
+    simp only [List.length_cons, mapM_argVal_length hws]
+
+/-- The kept arguments hold values of the classes the call-site check found for them. -/
+theorem keepL_conf {ρ : LEnv} {Γ : TEnv} (hE : EnvConf ρ Γ) :
+    ∀ (ks : List Bool) (as : List (Arg .impure)) {cs vs}, keepL ks (as.map (argCls Γ)) = cs.map some →
+      as.mapM (argVal ρ) = some vs → ValsConf cs (keepL ks vs)
+  | [], as, cs, vs, hc, hv => by
+    cases cs with
+    | nil => simp [keepL, ValsConf]
+    | cons c cs => simp [keepL] at hc
+  | k :: ks, [], cs, vs, hc, hv => by
+    simp at hv; subst hv
+    cases cs with
+    | nil => cases k <;> simp [keepL, ValsConf]
+    | cons c cs => cases k <;> simp [keepL] at hc
+  | k :: ks, a :: as, cs, vs, hc, hv => by
+    simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.pure_def, Option.some.injEq] at hv
+    obtain ⟨w, hw, ws, hws, rfl⟩ := hv
+    cases k with
+    | false => exact keepL_conf hE ks as (by simpa [keepL] using hc) hws
+    | true =>
+      cases cs with
+      | nil => simp [keepL] at hc
+      | cons c cs =>
+        simp only [List.map_cons, keepL, List.cons.injEq] at hc
+        exact ⟨ArgConf.of_val (argVal_conf hE hw hc.1), keepL_conf hE ks as hc.2 hws⟩
 
 /-! ## Classes of declared types, parameters, alternatives -/
 
@@ -583,15 +625,22 @@ theorem selectAlt_mem {t : Nat} {alts : List (Alt .impure)} {body : Code .impure
 
 /-! ## The FFI trust boundary -/
 
+/-- The arguments fit the declared signature of the callee: as many as it has parameters, and those that are
+    passed to C (`CalleeInfo.keep`) hold values of the classes of the declared parameter types. -/
+def ExtArgsConf (info : CalleeInfo) (args : List Val) : Prop :=
+  args.length = info.keep.length ∧ ValsConf (info.params.map lnirCls) (keepL info.keep args)
+
 /-- **FFI trust boundary (not proved, not in TRUSTED.md: the README section says FFI is trusted).**
     The `LCNF` extern oracle `extL` (the semantics of every non-local callee, i.e. the C code behind
-    `@[extern]`/`@[export]` symbols) returns values of the class of the *declared* return type in the callee
-    table, and leaves every object field of the heap `lean_box`-ed or a pointer. It is the analogue, on the
+    `@[extern]`/`@[export]` symbols), called with arguments of the declared parameter classes (`ExtArgsConf`),
+    returns values of the class of the *declared* return type in the callee table, and leaves every object field of the heap `lean_box`-ed or a pointer. It is the analogue, on the
     LCNF side, of `OracleAgree` (which relates the two oracles): an external function declared `: UInt64`
-    returns a `uint64_t`, one declared to return an object returns a `lean_object*`. -/
+    returns a `uint64_t`, one declared to return an object returns a `lean_object*`. Without the premise on the
+    arguments it is false of `lean_object *id(lean_object *x)`, which hands back whatever word it is given
+    (`IngestSoundWitness.idL_not_freeResults`). `ProgInFragment` checks the premise at every call (`extCallOK`). -/
 def ExtResultsConform (callees : List (Lean.Name × CalleeInfo))
     (extL : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
-  ∀ fn info, tabled callees fn = some info → ∀ args h Q, HeapConf h → extL fn args h Q →
+  ∀ fn info, tabled callees fn = some info → ∀ args h Q, ExtArgsConf info args → HeapConf h → extL fn args h Q →
     extL fn args h (fun v h' => Q v h' ∧ ValConf (lnirCls info.retTy) v ∧ HeapConf h')
 
 /-! ## Join points -/
@@ -740,13 +789,15 @@ theorem callOK_local {decls callees Γ dc fn args dd} (h : callOK decls callees 
 
 theorem callOK_ext {decls callees Γ dc fn args} (h : callOK decls callees Γ dc fn args = true)
     (hp : matchScalarPrimOp? fn = none) (hf : findLocalIn decls fn = none) :
-    ∃ info, tabled callees fn = some info ∧ dc = lnirCls info.retTy := by
+    ∃ info, tabled callees fn = some info ∧ dc = lnirCls info.retTy ∧
+      ∀ {ρ : LEnv} {vs : List Val}, EnvConf ρ Γ → args.toList.mapM (argVal ρ) = some vs → ExtArgsConf info vs := by
   simp only [callOK, hp, hf, Option.isSome_none, Bool.false_eq_true, ite_false] at h
   cases ht : tabled callees fn with
   | none => simp [ht] at h
   | some info =>
     simp only [ht, extCallOK, Bool.and_eq_true, beq_iff_eq] at h
-    exact ⟨info, rfl, h.2⟩
+    refine ⟨info, rfl, h.2, fun hE hv => ⟨?_, keepL_conf hE _ _ (by rw [h.1.2, List.map_map]; rfl) hv⟩⟩
+    rw [mapM_argVal_length hv, Array.length_toList]; exact h.1.1
 
 theorem decl_body {prog : LProg} {callees} (hP : ProgInFragment prog callees = true) {dd : Decl .impure}
     (hd : dd ∈ prog.decls) {body : Code .impure} (hv : dd.value = .code body) {cs r}
@@ -962,8 +1013,8 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     rw [h1] at hLC
     simp only [letCallsOK] at hLC
     have hf : findLocalIn prog.decls fn = none := h4
-    obtain ⟨info, ht, rfl⟩ := callOK_ext hLC (noPrim_of_none h3) hf
-    exact .fapExt h1 h2 h3 h4 (hX fn info ht _ _ _ hH h5)
+    obtain ⟨info, ht, rfl, hA⟩ := callOK_ext hLC (noPrim_of_none h3) hf
+    exact .fapExt h1 h2 h3 h4 (hX fn info ht _ _ _ (hA hEnv h2) hH h5)
       (fun v hMid hq => ihK v hMid hq.1 _ J r n' m' hT' hC' (hEnv.bind _ hq.2.1) hJ hq.2.2)
   | inc h1 h2 h3 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH

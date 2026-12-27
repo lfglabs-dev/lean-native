@@ -86,7 +86,7 @@ def program():
     return data
 
 
-TREE = '8dc21e6d4aee4388ba41cad946b882a0208360b75e67e352bd714920362f2ff1'
+TREE = 'd3361b0fd21cb420f30b8e038b11b787dfe01a9ed720a044cc0cd19180f9d03f'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -505,7 +505,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '0275f8e4d3a01a8d351604e0abb97b9ef15e907bd73ec18f2dd00ac4003d815c'
+TRUSTED_TEXT = '056a62866076950b80ca2659d67d26f22cf954819804029f28e545e9c71d6dd4'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -788,6 +788,7 @@ def report(artifact_receipt: dict | None = None):
         ('word-peephole', 'WordPeephole.runModule'),
         ('nat-countdown-spec', 'NatCountdownSpec.runModule'),
         ('range-spec', 'RangeSpec.runModule'),
+        ('signed-div-branch', 'SignedDivBranch.runModule'),
     ]:
         raise ValueError('review default pass inventory')
 

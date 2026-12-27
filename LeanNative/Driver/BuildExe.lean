@@ -289,12 +289,12 @@ def withImportedOlean {α : Type} (modName : Lean.Name)
     act pkgPfx pkg? modData.imports
   ).toIO ctx { env := env }
 
-/-- Elaborate `filePath` and execute `act` inside `CoreM`. -/
+/-- Elaborate `filePath`, which may also import modules from `dirs`, and execute `act` inside `CoreM`. -/
 def withElaboratedFile {α : Type} (filePath : String) (modName : Lean.Name := `Main)
-    (act : Lean.CoreM α) : IO α := do
+    (act : Lean.CoreM α) (dirs : Lean.SearchPath := []) : IO α := do
   let sysroot ← resolveLeanSysroot
   let extra ← oleanSearchDirs
-  Lean.initSearchPath sysroot extra
+  Lean.initSearchPath sysroot (dirs ++ extra)
   -- Re-enable initializers in case a preceding `importModules` attempt cleared the runtime flag.
   unsafe Lean.enableInitializersExecution
   let src ← IO.FS.readFile filePath
@@ -1045,6 +1045,14 @@ def compileWithRuntime (clangBin optFlag : String) (ltoFlags : Array String) (wo
   let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cpuFlags ++ #["-Xclang", "-mlink-bitcode-file", "-Xclang", bc,
     "-Xclang", "-mlink-builtin-bitcode", "-Xclang", rtBc, "-x", "c", empty, "-o", out] ++ ltoFlags)
 
+/-- Compile the generated module `ll` to `obj`. The runtime `rtSrc` is linked as bitcode into `obj`: shims are inlined, and `obj`
+defines the others, so no separate `lean_native_rt.o` is linked. -/
+def compileGenerated (clangBin optFlag : String) (rtSrc : System.FilePath) (ltoFlags cFlags cpuFlags : Array String)
+    (workDir : System.FilePath) (ll obj : String) : IO Unit := do
+  let rtBc := (workDir / "lean_native_rt.bc").toString
+  let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
+  compileWithRuntime clangBin optFlag ltoFlags workDir ll rtBc obj cpuFlags
+
 /-- Compile and link an already-classified `(nativeMod, receipt, stockC)` bundle to a native binary at `outBin`. With `cpu?`
     all of it, the runtime included, is compiled for that processor. -/
 def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendReceipt)
@@ -1162,12 +1170,6 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
             | throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
           pure txt
       let lnirObj := (workDir / "lnir.o").toString
-      -- compiles the LLVM text in the file `ll` to `obj`. The runtime is linked as bitcode into `obj`: shims are inlined, and
-      -- `obj` defines the others, so no separate `lean_native_rt.o` is linked.
-      let compileLnir (ll : String) (rtSrc : System.FilePath) (flags : Array String) (obj : String) : IO Unit := do
-        let rtBc := (workDir / "lean_native_rt.bc").toString
-        let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-        compileWithRuntime clangBin optFlag flags workDir ll rtBc obj cpuFlags
       -- clang reads the text here, not beside the program, where it is written only once `stock.o` is compiled. Its
       -- messages name the file, so that stays the same.
       let llDir := workDir / "text"
@@ -1178,7 +1180,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           let rtSrc ← resolveRuntimeCPath
           IO.FS.createDirAll llDir
           IO.FS.writeFile ll llText
-          compileLnir ll.toString rtSrc ltoFlags lnirObj
+          compileGenerated clangBin optFlag rtSrc ltoFlags cFlags cpuFlags workDir ll.toString lnirObj
           return rtSrc : IO _).toBaseIO
         return (llText, compiled)
       -- Written only here: when `stock.o` fails, the text of an earlier build stays beside its program.
@@ -1188,7 +1190,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       -- Symbols are read from machine code. An object that is only bitcode is checked through a second compile.
       let checkObj := if ltoMode == "thin" && !fatLto then (workDir / "lnir.check.o").toString else lnirObj
       if checkObj != lnirObj then
-        compileLnir ll.toString rtSrc #[] checkObj
+        compileGenerated clangBin optFlag rtSrc #[] cFlags cpuFlags workDir ll.toString checkObj
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions and neither
       -- defines nor calls a runtime shim (hybrid only), and `lnir.o` defines every native decl as `T` with 0
       -- init/closed symbols leaked.

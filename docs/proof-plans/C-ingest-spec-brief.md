@@ -106,6 +106,7 @@ correspondence is on variables, world tokens and pending resets:
 - `OracleAgree callees prog.extCall progN.extCall`: (a) each LCNF callee `f` with `CalleeInfo` agrees with
   `progN.extCall info.sym (keepArgs info.keep args)`, or with the `lean_native_rt_*` shim symbol. (b) The six
   `lean_native_rt_ctor_set*` shims implement `heapObjSet`/`heapScalarSet`/`heapTagSet` (`exclusive*Contract`).
+  (As built, (b) is the separate hypothesis `ShimAgree`, for the arguments the C setters are defined for.)
   (c) The `__lnir_const_*` wrappers return the constant's value.
 
 ```lean
@@ -153,7 +154,7 @@ plus explicit child `rcDec`s, in a separate mechanical PR.
 - **`CalleeInfo` produced in `CoreM` by `calleeInfo?`**: the table is a theorem parameter, and its agreement
   with the real C symbols stays under the existing "Constant reads, project FFI calls, toolchain modules and
   their second compile" entry.
-- **The runtime shims' C behaviour**: `OracleAgree` is a hypothesis, and its discharge against
+- **The runtime shims' C behaviour**: `ShimAgree` is a hypothesis, and its discharge against
   `runtime/lean_native_rt.c` stays trusted as it is today.
 
 ## 6. Fallback: per-run translation validation

@@ -74,7 +74,7 @@ theorem callSimO_of_callSim {R : RunCall} {prog : ProgEnv} {tp : LNIRType → Bo
     (fun t ht => (hT t ht).1) hty.1 (tysO_tysLL tys vals lvs (fun t ht => (hT t ht).2) htl) hcs
   have hm : mem' = σ.mem := hMF σ r _ f lvs _ hok hR
   subst hm
-  refine ⟨lv, σ.mem, v, h, φ, hR, hQ, H, hI, Nat.le_refl _, fun _ _ => rfl, vrel_of_nonobj hty.2 hvl hvn, ?_⟩
+  refine ⟨lv, σ.mem, v, h, φ, hR, hQ, H, hI, Nat.le_refl _, fun _ _ => rfl, vrel_of_nonobj hty.2 hvl hvn, ?_, rfl⟩
   intro c hc
   subst hc
   cases ty <;> simp [ValLL] at hvl

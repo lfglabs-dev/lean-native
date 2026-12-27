@@ -21,7 +21,8 @@ per-declaration ownership theorems instead, and leaves that theorem unchanged.
 The per-stage fragment conditions are bundled into one Boolean check on the input module,
 `pipeOwnOK extSig m S`. It evaluates the passes, so `ownClosed` after inlining and unboxing is a
 checked condition rather than a proved preservation lemma. The oracle hypotheses are those of
-`optimizeModule_refines` plus `ExtOwnSig` and `ExternDet` (for `ExtSelf`, via `extSelf_of`).
+`optimizeModule_refines` plus `ExtOwnSig` and `ExternDet` (for `ExtSelf`, via `extSelf_of`). The address law is asked
+only of the external functions `A` that `m` calls (`extCallsIn A m`).
 -/
 
 namespace LeanNative.Proofs.Passes.InlOwn
@@ -33,11 +34,13 @@ open LeanNative.Transform
 open LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.ExtOn
 open LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlineFold (inlineModule foldModule runModule_eq_fold foldAdm)
 open LeanNative.Proofs.Passes.InlFoldRc (ReuseFree fold_modRefinesR)
 open LeanNative.Proofs.Passes.InlineDupReject (NamesNodup)
-open LeanNative.Proofs.Passes.PipelineRefines (unboxAdm_wpAdm optimizeModule_fst twoRounds twoRounds_refines)
+open LeanNative.Proofs.Passes.PipelineRefines (unboxAdm_wpAdm optimizeModule_fst twoRounds twoRounds_refines
+  initOK_extOn)
 
 /-! ## `ModRefinesOn` algebra -/
 
@@ -80,11 +83,18 @@ def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
 
 /-- **End-to-end per-declaration refinement of the default pipeline on the ownership fragment.** -/
 theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : PipelineRefines.InitOK ext (InlineCases.runModule m))
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeOwnOK extSig m S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule m).1 := by
+  refine modRefinesOn_of_extOn hCalls ?_
+  replace hX := fun n₀ => extRename_extOn (hX n₀)
+  replace hN := extNorm_extOn A hN
+  replace hSet := initOK_extOn A hSet
+  replace hE := extOwnSig_extOn A hE
+  replace hD := externDet_extOn A hD
   simp only [pipeOwnOK, Bool.and_eq_true, decide_eq_true_eq] at hC
   obtain ⟨⟨⟨⟨⟨hNd, hS1⟩, hRF⟩, hS2⟩, off⟩, idle⟩ := hC
   simp only [Bool.not_eq_true'] at off
@@ -92,25 +102,28 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
   simp only [Bool.false_eq_true, ↓reduceIte]
   rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown, runModule_eq_fold]
   have h1 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
-    (inline_modRefinesOn_own (ext := ext) S hNd (extOwn_of_sig hE m) (extSelf_of (hX 0 m) (hD m)) hS1)
-  have h2 : ModRefinesOn (· ∈ S) ext pipeOwnAdm (inlineModule m) (foldModule (inlineModule m)) :=
+    (inline_modRefinesOn_own (ext := extOn A ext) S hNd (extOwn_of_sig hE m) (extSelf_of (hX 0 m) (hD m)) hS1)
+  have h2 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm (inlineModule m) (foldModule (inlineModule m)) :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => ⟨hA.2.2.2.2.1, hA.2.2.2.2.2⟩)
       (ModRefines.toOn (fold_modRefinesR hN _ hRF))
   rw [runModule_eq_fold] at hS2 hSet
-  have h3 : ModRefinesOn (· ∈ S) ext pipeOwnAdm (foldModule (inlineModule m))
+  have h3 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm (foldModule (inlineModule m))
       (twoRounds (foldModule (inlineModule m))) :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
       (ModRefines.toOn (twoRounds_refines hX hN _ hSet))
-  have hs : ModRefinesOn (· ∈ S) ext pipeOwnAdm _ _ := ModRefines.toOn
-    (SinkBoxDropProofs.sinkBoxDrop_passSound ext _ (twoRounds (foldModule (inlineModule m))) trivial).2
+  have hs : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ := ModRefines.toOn
+    (SinkBoxDropProofs.sinkBoxDrop_passSound (extOn A ext) _ (twoRounds (foldModule (inlineModule m))) trivial).2
   have h4 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
-    (perceus_modRefinesOn_of_ownClosed (ext := ext) _ S (hX 0 _) (extOwn_of_sig hE _) hS2)
-  have h5 : ModRefinesOn (· ∈ S) ext pipeOwnAdm _ _ :=
+    (perceus_modRefinesOn_of_ownClosed (ext := extOn A ext) _ S (hX 0 _) (extOwn_of_sig hE _) hS2)
+  have h5 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => unboxAdm_wpAdm hA.2)
       (ModRefines.toOn ((WordPeepholePass.wordPeephole_passSound hN
         (PerceusReuse.runModule (twoRounds (foldModule (inlineModule m)))) trivial).2))
-  exact ModRefinesOn.trans (ModRefinesOn.trans h1 h2) (ModRefinesOn.trans h3
-    (ModRefinesOn.trans hs (ModRefinesOn.trans h4 h5)))
+  have h6 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ :=
+    ModRefines.toOn (SignedDivBranchProofs.signedDivBranch_passSound (extOn A ext) _
+      (WordPeephole.runModule (PerceusReuse.runModule (twoRounds (foldModule (inlineModule m))))) trivial).2
+  exact ModRefinesOn.trans (ModRefinesOn.trans h1 h2)
+    (ModRefinesOn.trans h3 (ModRefinesOn.trans hs (ModRefinesOn.trans h4 (ModRefinesOn.trans h5 h6))))
 
 /-! ## Non-vacuity -/
 
@@ -131,8 +144,23 @@ theorem optimizeModule_wit_body : (optimizeModule inlWitModule).1.decls.map (·.
 theorem optimizeModule_modRefinesOn_wit (extSig : Sig) :
     ModRefinesOn (· ∈ ["main", "f"]) (fun _ _ _ _ => False) pipeOwnAdm inlWitModule
       (optimizeModule inlWitModule).1 :=
-  optimizeModule_modRefinesOn_own _ UnboxSim.extRename_false WordPeepholePass.extNorm_false
+  optimizeModule_modRefinesOn_own _ (extRenameOn_all UnboxSim.extRename_false) (extCallsIn_all _)
+    WordPeepholePass.extNorm_false
     (.inl ScalarSetter.spec_none)
     (fun _ _ _ _ _ hF _ => hF.elim) (fun _ _ _ _ _ _ hF _ => hF.elim) (pipeOwnOK_wit extSig)
+
+/-- The signature of `wit_tag`: a borrowed object, an object back. -/
+def tagSig : Sig := fun _ _ => ([{ id := 0, ty := .obj, borrow := true }], false)
+
+theorem callOne_pipeOwnOK : pipeOwnOK tagSig (callOne "wit_tag") ["main"] = true := rfl
+
+/-- **The premises hold together of an oracle that also has `wit_addr`**, a function that returns an address and so
+    refutes `ExtRename` (`addrTag_not_extRename`): the module calls only `wit_tag`. -/
+theorem optimizeModule_modRefinesOn_tag :
+    ModRefinesOn (· ∈ ["main"]) addrTagExt pipeOwnAdm (callOne "wit_tag") (optimizeModule (callOne "wit_tag")).1 :=
+  optimizeModule_modRefinesOn_own _ addrTag_extRenameOn callOne_tag addrTag_extNorm
+    (.inl fun s _ _ _ _ _ _ _ _ _ _ hf _ _ hx => by
+      rcases hx with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> cases s <;> exact absurd hf (by decide))
+    (addrTag_extOwnSig _) addrTag_externDet callOne_pipeOwnOK
 
 end LeanNative.Proofs.Passes.InlOwn

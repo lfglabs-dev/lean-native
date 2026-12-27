@@ -54,7 +54,7 @@ theorem cexD_ingest : ingestDecls "" [] lpD.decls = .ok mD.decls := by
 theorem cexD_sym : MangleInjective "" (lpD.decls.map (·.name)) [] = true := by decide
 
 theorem cexD_oracle : OracleAgree [] lpD.extCall progND.extCall := by
-  refine ⟨fun f info hf => by simp at hf, ?_, ?_, ?_, ?_⟩ <;> (intros; intro Q _; trivial)
+  intro f info hf; simp at hf
 
 theorem cexD_inputs : InputsConform declD [.imm 5] {} := ⟨by decide, rfl⟩
 

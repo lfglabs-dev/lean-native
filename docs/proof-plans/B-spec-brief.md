@@ -35,7 +35,8 @@ campaign).
   `ExtOwn`. For each `lean_native_rt_*` symbol `f` and each related heap/memory pair `R h σ`, the
   oracle result relates to the `OmniEval` heap step of the operation `f` implements
   (`heapAlloc`, `heapRcInc`, `heapRcDec`, `evalPrimOp .box`, …). The hypothesis is stated in the
-  theorem, never added to `TRUSTED.md`.
+  theorem, never added to `TRUSTED.md`. (As built: `ObjShims oracle R`, one clause per runtime function, where `R`
+  is the state of the runtime's allocator. `ShimOwn oracle R` is the clause for `inc` and `dec`.)
 - Validating `ShimOwn` against `runtime/*.c` is out of scope (C semantics). It stays an explicit
   premise of the final Track D theorem.
 

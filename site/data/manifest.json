@@ -53,7 +53,7 @@
     {
       "kind": "observatory",
       "path": "observatory/evidence/verification_observatory.json",
-      "sha256": "81d98ed45a957bdc0eec90cb135a159686ea8debea145400f85f6d4eb70a7c14"
+      "sha256": "2c2dae02ae4c6967c0af6788598f56f53f20a817745b85cd8beb8218388a1547"
     },
     {
       "kind": "registry",
@@ -143,12 +143,12 @@
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-LLVM-PP-FUSION.json",
-      "sha256": "4e460b1f4192fd51333b03fe6734e5dd7ab16087aac3e92cc7e233baa7318bd5"
+      "sha256": "3c3464102de7bc28e9f637a052699c90064fe8e64601779a1ff5c893109e4a10"
     },
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-PASS-INLINECASES.json",
-      "sha256": "fad6a5c033657eeeb05f6422fa41241fe020a14ec79fb72e7f6a81fd73b67985"
+      "sha256": "ab0cd158254925088926bb34d250851928c9059d9059566644228931a6e4dda8"
     },
     {
       "kind": "registry",
@@ -158,7 +158,7 @@
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-PASS-UNBOXTUPLE.json",
-      "sha256": "344aac9658e78d9e646c811b3b3e2663b55eec1f7ffbd1b90832d84257afc0d3"
+      "sha256": "953c1f897e6fde933827ec61c6051c36a847be983ed33b79a83f75e2a0e99baa"
     },
     {
       "kind": "registry",
@@ -299,9 +299,9 @@
     "benchmark_git_head": "15c3f5c5776bd371ad75efde5f1b5142aeaa504d",
     "benchmark_harness_sha256": "6a3e05c1df7f8ba442bcff0760678ee35ac5f6cb2d20f563d3402c22bc479c4b",
     "benchmark_workloads_file": "benchmarks/lab/workloads.json",
-    "continuity_tree_sha256": "8dc21e6d4aee4388ba41cad946b882a0208360b75e67e352bd714920362f2ff1",
-    "measured_revision": "e7ff08fef1bec196fd1ebcdd4929e0631d958ede",
-    "observatory_git_revision": "e7ff08fef1bec196fd1ebcdd4929e0631d958ede",
+    "continuity_tree_sha256": "d3361b0fd21cb420f30b8e038b11b787dfe01a9ed720a044cc0cd19180f9d03f",
+    "measured_revision": "35b4c504e4b399cd69ae306f23a2133a2219c28e",
+    "observatory_git_revision": "35b4c504e4b399cd69ae306f23a2133a2219c28e",
     "observatory_schema_version": "lean-native.verification_coverage.v1"
   },
   "schema": "lean-native.site_bundle.v1",

@@ -116,6 +116,11 @@ theorem allocBudget_lt {ok : String → Bool} : ∀ c, sCodeO ok c = true → al
   | .reuse .., h | .rcInc .., h | .cases .., h | .jp .., h | .jmp .., h | .guard .., h | .unreachable, h => by
     simp [sCodeO] at h
 
+/-- The limit is on the bytes: 128 `i8` fields are 128 bytes and pass, 128 `i64` fields are 1024 and do not. -/
+theorem sCodeO_scalar_bytes :
+    sCodeO (fun _ => false) (.alloc 1 0 [] (List.replicate 128 (0, .i8)) (.ret 1)) = true ∧
+    sCodeO (fun _ => false) (.alloc 1 0 [] (List.replicate 128 (0, .i64)) (.ret 1)) = false := by decide +kernel
+
 /-- The boxed input word. -/
 def swzW : BitVec 64 := 0x4142004344454600#64
 /-- `swarZeroByte swzW`: the high bit of every zero byte. -/
@@ -209,9 +214,9 @@ theorem swz_hInv : HInv swzHeap := by
   · obtain ⟨rfl, rfl⟩ := swz_lookup ho; exact ⟨by decide, by simp [swzCell]⟩
   · obtain ⟨rfl, rfl⟩ := swz_lookup ho; decide
 
-theorem rtOracleC_objShims : ObjShims rtOracleC := by
+theorem rtOracleC_objShims : ObjShims rtOracleC modelAlloc := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := rtOracleC_all
-  exact ⟨h1, h2, rtOracleC_shimProj, h5, h7, h3, h4, h6, rtOracleC_shimDecNA⟩
+  exact ⟨h1, h2, rtOracleC_shimProj, h5, h7, h3, h4, h6⟩
 
 /-- **Non-vacuity of `pipeline_lower_sim_fn_obj_mem` on a real computation.** For the boxed wrapper
     `swzB` of `swarZeroByte` from `JsonTape`, every hypothesis is discharged with the runtime-shim oracle
@@ -227,7 +232,8 @@ theorem swz_end_to_end :
         (∀ j, execBlockBy (RC rtOracleC ll k) llfn (j + 1) σ entry = .returned (some lv) mem') ∧
         swzQ v h' ∧ ValRel φ' v lv ∧ HeapMemS φ' h' mem' := by
   obtain ⟨ll, hl, H⟩ := pipeline_lower_sim_fn_obj_mem (ext := fun _ _ _ _ => False) [swzD.name, swzB.name] swzB.name
-    LeanNative.Proofs.Passes.UnboxSim.extRename_false LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
+    (LeanNative.Proofs.Passes.ExtOn.extRenameOn_all LeanNative.Proofs.Passes.UnboxSim.extRename_false)
+    (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _) LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
       LeanNative.Proofs.Passes.ScalarSetter.spec_none
     (fun _ _ _ _ _ hF _ => hF.elim) (fun _ _ _ _ _ _ hF _ => hF.elim) swz_pipeLowerFnObjOK rtOracleC_objShims
   obtain ⟨d', llfn, hd', -, hll, hk⟩ := H swzB [] swzEnv swzHeap swzQ [.ptr 0] [.ptr (BitVec.ofNat 64 4096)] swzφ rfl
@@ -237,8 +243,8 @@ theorem swz_end_to_end :
     have := swz_pipeLowerFnObjOK
     simp only [pipeLowerFnObjOK, Bool.and_eq_true] at this
     have h2 := this.2; rw [hd'] at h2; exact h2
-  have hR : swzMem.nextAlloc + allocBudget d'.body < 2 ^ 63 := by
-    have := allocBudget_lt _ hB; simp only [swzMem]; omega
+  have hR : modelAlloc swzMem (blocksOf swzφ swzHeap) (allocBudget d'.body) := by
+    have := allocBudget_lt _ hB; simp only [modelAlloc, swzMem]; omega
   refine ⟨ll, llfn, hl, hll, fun k => ?_⟩
   obtain ⟨entry, σ, lv, mem', v, ty, h', φ', he, hb, hx, hq, hv, hm, -⟩ := hk k swzMem [] swz_heapMemS swz_hInv hR
   refine ⟨entry, σ, lv, mem', v, h', φ', he, hb, hx, hq, ?_, hm⟩

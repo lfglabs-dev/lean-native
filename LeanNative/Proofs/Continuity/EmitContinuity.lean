@@ -54,6 +54,7 @@ open LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 open LeanNative.Proofs.Lowering.LowerSim
 
 /-! ## 1. Call-closure instruction invariant & module-restriction `execFn` congruence -/
@@ -1161,7 +1162,8 @@ def pipeEmitFnOK (extSig : Sig) (filePath : String) (raw : Module)
 theorem pipeline_emit_llvm_sim_decl {ext : ExtOracle} {extSig : Sig}
     (filePath : String) (raw : Module) (fb : List (String × String))
     (S T : List String) (arch : TargetArch)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A raw = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.PipelineRefines.InitOK ext
       (LeanNative.Transform.InlineCases.runModule raw))
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
@@ -1193,7 +1195,7 @@ theorem pipeline_emit_llvm_sim_decl {ext : ExtOracle} {extSig : Sig}
   obtain ⟨hArch, llSel, hlSel, hParse, _, hExecAttr⟩ :=
     emitExtAttr_continuity (selected filePath raw fb arch) arch llText hEmit
   obtain ⟨llSub, hlSub, hSim⟩ :=
-    pipeline_lower_sim_declJ S T hX hN hSet hE hD hPipe
+    pipeline_lower_sim_declJ S T hX hCalls hN hSet hE hD hPipe
   have hPipeParts := hPipe
   simp only [pipeLowerDeclJOK, Bool.and_eq_true] at hPipeParts
   obtain ⟨⟨⟨_, hClosed⟩, hModJ⟩, _⟩ := hPipeParts
@@ -1224,7 +1226,8 @@ theorem pipeline_emit_llvm_sim_decl {ext : ExtOracle} {extSig : Sig}
 theorem pipeline_emit_llvm_sim_fn {ext : ExtOracle} {extSig : Sig}
     (filePath : String) (raw : Module) (fb : List (String × String))
     (S : List String) (fn : String) (arch : TargetArch)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A raw = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.PipelineRefines.InitOK ext
       (LeanNative.Transform.InlineCases.runModule raw))
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
@@ -1254,7 +1257,7 @@ theorem pipeline_emit_llvm_sim_fn {ext : ExtOracle} {extSig : Sig}
   simp only [pipeEmitFnOK, Bool.and_eq_true] at hOK
   obtain ⟨⟨hS, hT⟩, hDeclOK⟩ := hOK
   obtain ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, H⟩ :=
-    pipeline_emit_llvm_sim_decl filePath raw fb S _ arch hX hN hSet hE hD hDeclOK
+    pipeline_emit_llvm_sim_decl filePath raw fb S _ arch hX hCalls hN hSet hE hD hDeclOK
   exact ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq,
     fun d roots env h Q vals args hd =>
       H fn d roots env h Q vals args hd
@@ -1612,6 +1615,10 @@ def checkWellFormedInstr : LLVMInstr → Bool
   | .atomicrmw dst _ ptrOp ty valOp _ align as_ =>
     checkValidIdent dst && checkWellFormedRawOp (.ptr as_) ptrOp &&
       checkWellFormedOp ty valOp && checkValidAlign align
+  | .loadMonotonic dst w ptrOp align as_ =>
+    checkValidIdent dst && checkWellFormedRawOp (.ptr as_) ptrOp && atomicPlace align as_ && w != .i1
+  | .storeMonotonic w valOp ptrOp align as_ =>
+    checkWellFormedOp (.int w) valOp && !isGlobal valOp && checkWellFormedRawOp (.ptr as_) ptrOp && atomicPlace align as_ && w != .i1
   | .insertelement dst n et vecOp elemOp idxW idxOp =>
     checkValidIdent dst && checkWellFormedOp (.vec n et) vecOp &&
       checkWellFormedOp et elemOp && checkWellFormedRawOp (.int idxW) idxOp
@@ -1760,6 +1767,10 @@ private theorem wfInstr_of_check {ins : LLVMInstr}
       exact ⟨h.2.1.1.1, h.2.1.1.2, h.2.1.2, h.2.2⟩
   case atomicrmw =>
     exact ⟨validIdent_of_check h.1.1.1, wfRawOp_of_check h.1.1.2, wfOp_of_check h.1.2, validAlign_of_check h.2⟩
+  case loadMonotonic =>
+    exact ⟨validIdent_of_check h.1.1.1, wfRawOp_of_check h.1.1.2, h.1.2, by simpa using h.2⟩
+  case storeMonotonic =>
+    exact ⟨wfOp_of_check h.1.1.1.1, by simpa using h.1.1.1.2, wfRawOp_of_check h.1.1.2, h.1.2, by simpa using h.2⟩
   case insertelement =>
     exact ⟨validIdent_of_check h.1.1.1, wfOp_of_check h.1.1.2, wfOp_of_check h.1.2, wfRawOp_of_check h.2⟩
   case extractelement =>
@@ -1906,8 +1917,9 @@ theorem pipeEmitFnOK_of_fast {extSig : Sig} {raw : Module}
       simp [lowerModuleChecked, ha, hv]
     have hConeEq := closeNativeCone_eq_fastCone arch opt.externSigs
       (opt.decls.length + 1) opt.decls fb (by rw [hConeChecked]; rfl)
-    have hSelDecls : (selected filePath raw fb arch).decls = coneMod.decls :=
-      selected_decls_of_cone filePath hConeEq
+    have hSelDecls : (selected filePath raw fb arch).decls = coneMod.decls := by
+      simp only [coneMod, kept, opt]
+      exact selected_decls_of_cone filePath hConeEq
     have hSelExts : (selected filePath raw fb arch).externSigs = coneMod.externSigs := by
       simp only [coneMod, opt]
       exact selected_externSigs filePath raw fb arch
@@ -2062,7 +2074,8 @@ theorem jpHybridWit_emitted_end_to_end :
   obtain ⟨_, llText, _, llEmit, hEmit, _, hParse, _, H⟩ :=
     pipeline_emit_llvm_sim_fn (ext := fun _ _ _ _ => False)
       "jp_hybrid_wit" jpHybridWitModule [] ["step", "twice"] "twice" .x86_64
-      LeanNative.Proofs.Passes.UnboxSim.extRename_false
+      (LeanNative.Proofs.Passes.ExtOn.extRenameOn_all LeanNative.Proofs.Passes.UnboxSim.extRename_false)
+    (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _)
       LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
       (.inl LeanNative.Proofs.Passes.ScalarSetter.spec_none)
       (fun _ _ _ _ _ hF _ => hF.elim)

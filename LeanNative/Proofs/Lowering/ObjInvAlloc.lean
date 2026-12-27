@@ -3,9 +3,7 @@ import LeanNative.Proofs.Lowering.ObjInv
 /-!
 # Track B (object lowering 22/n): invariant pieces for the straight-line object simulation
 
-Three facts the straight-line object simulation `sCodeO` needs:
-- `ShimDecNA`: the `dec` shim never raises `nextAlloc`, so the allocation budget
-  `nextAlloc + budget < 2^63` survives `rcDec`. `rtOracle` and `rtOracleC` both satisfy it.
+Two facts the straight-line object simulation `sCodeO` needs:
 - `heapAlloc_inv`: allocation keeps `RcBound` and `KeysNodup` and adds at most one cell.
 - `projObj_ptrs`: a projected child of a cell is below `nextAddr` under `PtrsBelow`,
   which gives `EnvPtrs` after `projObj`.
@@ -15,27 +13,6 @@ namespace LeanNative.Proofs.Lowering.ObjRel
 
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Backend.TargetIR
 open LeanNative.Backend.LLVMAst LeanNative.Proofs.Lowering.RcSplit LeanNative.Proofs.Passes.HeapRename
-
-/-- The `dec` shim never raises the allocation pointer. -/
-def ShimDecNA (oracle : Oracle) : Prop :=
-  ∀ σ lv r, oracle "lean_native_rt_dec" [lv] σ = some r → r.mem.nextAlloc ≤ σ.nextAlloc
-
-theorem rtOracle_shimDecNA : ShimDecNA rtOracle := by
-  intro σ lv r H
-  cases lv with
-  | ptr p =>
-    rw [rtOracle_dec_eq] at H
-    cases hm : memDecAux decFuel σ p with
-    | none => simp [hm] at H
-    | some σ' =>
-      simp only [hm, Option.map_some, Option.some.injEq] at H; subst H
-      exact Nat.le_of_eq ((memDec_nextAlloc decFuel).1 σ p σ' hm)
-  | _ => simp [rtOracle] at H
-
-theorem rtOracleC_shimDecNA : ShimDecNA rtOracleC := by
-  intro σ lv r H
-  rw [rtOracleC_eq (by decide) (by decide)] at H
-  exact rtOracle_shimDecNA σ lv r H
 
 /-- Allocation keeps `RcBound` and `KeysNodup`, and adds at most one cell. -/
 theorem heapAlloc_inv {h h' : Heap} {tag : Nat} {objs : List Val}
@@ -53,7 +30,7 @@ theorem heapAlloc_inv {h h' : Heap} {tag : Nat} {objs : List Val}
       have hb' : (h.writeCell h.nextAddr
           { rc := 1, tag := tag, objs := objs, scalars := scs }).lookup? b = some ob := hb
       rcases (lookup_writeCell_iff _ _ _ _ _ (Nat.le_refl 1)).1 hb' with ⟨-, rfl⟩ | ⟨-, hl⟩
-      · show (1 : Nat) < 2 ^ 32; decide
+      · show (1 : Nat) < 2 ^ 31; decide
       · exact hR b ob hl
     · unfold KeysNodup at hK ⊢
       simp only [Heap.writeCell, List.map_cons, List.nodup_cons]

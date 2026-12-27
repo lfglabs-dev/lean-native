@@ -54,6 +54,7 @@ open LeanNative.Driver.BuildExe
 open LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.AiPccJoinProofs (obsClosed_word)
 open LeanNative.Proofs.Lowering.LowerSim
@@ -364,11 +365,12 @@ theorem rv32_callSiteExtAttrSafe_of_checkConeWide {raw : Module} {fb : List (Str
       simp [lowerModuleChecked, ha, verifyModuleRoundtrip_of_checkWellFormed hCone.1.2]
     have hConeEq := closeNativeCone_eq_fastCone .riscv64 opt.externSigs
       (opt.decls.length + 1) opt.decls fb (by rw [hConeChecked]; rfl)
-    have hSelDecls : (selected filePath raw fb .riscv64).decls = coneMod.decls :=
-      selected_decls_of_cone _ hConeEq
+    have hSelDecls : (selected filePath raw fb .riscv64).decls = coneMod.decls := by
+      simp only [coneMod, kept, opt]
+      exact selected_decls_of_cone filePath hConeEq
     have hSelExts : (selected filePath raw fb .riscv64).externSigs = coneMod.externSigs := by
-      unfold selected
-      rfl
+      simp only [coneMod, opt]
+      exact selected_externSigs filePath raw fb .riscv64
     have hAssmSel : assembleModule (selected filePath raw fb .riscv64) .riscv64 = some ll :=
       (assembleModule_congr .riscv64 hSelDecls hSelExts).trans ha
     simp only [lowerModuleChecked, hAssmSel, Option.bind,
@@ -1048,7 +1050,8 @@ theorem core_emit_fn (fn : String) (d : Decl) (x y : UInt32) (p q : Param)
   obtain ⟨_, llText, llSel, llEmit, hEmit, hlSel, hParse, _, H⟩ :=
     pipeline_emit_llvm_sim_fn (ext := fun _ _ _ _ => False)
       rv32KernelsPath rv32KernelsRawModule [] rv32KernelsScalarNames fn .riscv64
-      LeanNative.Proofs.Passes.UnboxSim.extRename_false
+      (LeanNative.Proofs.Passes.ExtOn.extRenameOn_all LeanNative.Proofs.Passes.UnboxSim.extRename_false)
+    (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _)
       LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
       (.inl LeanNative.Proofs.Passes.ScalarSetter.spec_none)
       (fun _ _ _ _ _ hF _ => hF.elim)
