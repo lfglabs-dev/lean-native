@@ -89,6 +89,7 @@ import LeanNative.Proofs.Ingest.IngestRelParams
 import LeanNative.Proofs.Ingest.IngestUnfoldSim
 import LeanNative.Proofs.Continuity.IngestEmitContinuity
 import LeanNative.Proofs.Continuity.ObjInterproc
+import LeanNative.Proofs.Continuity.RtEmit
 import LeanNative.Proofs.Continuity.ParsedObjRuntime
 import LeanNative.Proofs.Lowering.LowerWideDiv
 import LeanNative.Proofs.Lowering.PerceusCertProofs
