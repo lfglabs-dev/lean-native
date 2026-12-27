@@ -11,7 +11,8 @@ computes `multiplesOf3`.
 
 **Still assumed:** the ordinary code computes `multiplesOf3`; the other four functions that the wrapper calls do what `Contracts`
 says; and what `machineCall` says of a call: the object code for the wrapper puts the arguments in the registers, and
-the program's memory is as `Holds` says, in particular the runtime stores an array as `IsArray` says.
+the program's memory is as `Holds` says, in particular the runtime stores an array as `IsArray` says. A run that ends because there
+is no memory for the new array has no result, and nothing is said of it (`Contracts`).
 -/
 
 namespace Entry
@@ -112,14 +113,19 @@ def World.Args (W : World) (args : List Val) (a : Vec.Registers) : Prop :=
   ∃ x1 x2 x3 x4 x5, args = [x1, x2, x3, x4, x5] ∧ W.Is x1 (a.int.gpr.get .rdi) ∧ W.Is x2 (a.int.gpr.get .rsi) ∧
     W.Is x3 (a.int.gpr.get .rdx) ∧ W.Is x4 (a.int.gpr.get .rcx) ∧ W.Is x5 (a.int.gpr.get .r8)
 
-/-- The CPU is back behind the call, with the registers that System V keeps, a value in RAX and a heap in memory that `Q` allows. -/
+/-- The CPU is back behind the call, with the registers that System V keeps, a value in RAX and a heap in memory that `Q` allows.
+**The frame**: `a` and `mem` are the registers and the memory before the call, `mem'` is the memory after it. The two differ only in
+bytes of objects among the arguments `args` that may be written, and in the 8 bytes of the return address that a `call` pushes. This
+is about all of the memory, also what is no object of the heap: the stack of the caller, the data of the program. -/
 structure Back (W : World) (Q : Val → Heap → Prop) (fp : Footprint) (v : View) (call : Bool) (site : Nat) (back : U64)
-    (a b : Vec.Registers) (mem : Contents) : Prop where
+    (args : List Val) (a : Vec.Registers) (mem : Contents) (b : Vec.Registers) (mem' : Contents) : Prop where
   rip : b.int.rip = returnsTo call site back
   rsp : b.int.gpr.get .rsp = if call then a.int.gpr.get .rsp else a.int.gpr.get .rsp + 8#64
   saved : ∀ g ∈ [Gpr.rbx, .rbp, .r12, .r13, .r14, .r15], b.int.gpr.get g = a.int.gpr.get g
   df : b.int.flags.df = a.int.flags.df
-  result : ∃ x h, Q x h ∧ W.Is x (b.int.gpr.get .rax) ∧ Holds W h fp v (slot call a) mem
+  frame : ∀ k, (∀ c q, .ptr c ∈ args → W.mayWrite c → W.In c q → v.kernel.space.lookup .write q ≠ some k) →
+    (call = true → ∀ i, i < 8 → v.kernel.space.lookup .write ((slot call a).toNat + i) ≠ some k) → mem'.get k = mem.get k
+  result : ∃ x h, Q x h ∧ W.Is x (b.int.gpr.get .rax) ∧ Holds W h fp v (slot call a) mem'
 
 /-- **The call of the entry, as the CPU model has it**: from every state at a call site with the arguments in the registers and the
 heap in memory, every execution gets back to the caller, with a result and a heap that `Q` allows. -/
@@ -127,7 +133,7 @@ def machineCall (cfg : UserConfig) (W : World) (file code : ByteArray) (rep : Im
     (Q : Val → Heap → Prop) : Prop :=
   ∀ n m site fp v back a mem, AtCall file code rep n m site fp v back a mem → W.Args args a →
     Holds W h fp v (slot (isCall m (n + site)) a) mem →
-    Vec.Reaches cfg fp v (Back W Q fp v (isCall m (n + site)) (n + site) back a) a mem
+    Vec.Reaches cfg fp v (Back W Q fp v (isCall m (n + site)) (n + site) back args a mem) a mem
 
 /-! ## Cells -/
 
@@ -219,7 +225,7 @@ theorem arrayCall_of (hold : Holds W h fp v (slot call a) mem) {cfg : UserConfig
   have inSlot : ∀ i, i < 8 → InSlot (slot call a) ((slot call a).toNat + i) := fun i hi => ⟨by omega, by omega⟩
   refine ⟨?_, feature, fun _ i hi => ?_, fun _ i hi => ?_, fun _ q hq => ?_, fun _ q q' c hq l hq' l' => ?_,
     fun _ i hi q c hq l l' => ?_, slotLow, slotAligned, push, tail⟩
-  · rw [rsi]; show BitVec.toNat (BitVec.ofNat 64 _) = _; rw [BitVec.toNat_ofNat]; unfold LeanNative.Replace.ArrayFits at fits; omega
+  · rw [rsi]; show BitVec.toNat (BitVec.ofNat 64 _) = _; rw [BitVec.toNat_ofNat]; unfold ArrayFits SizeFits at fits; omega
   · rw [rdi]; exact arr.slots i hi
   · have e : (a.int.gpr.get .rdi + BitVec.ofNat 64 (24 + i) : U64).toNat = (W.place src).toNat + (24 + i) := by
       rw [rdi]; exact at_offset low (by omega)
@@ -296,13 +302,15 @@ theorem holds_after {site : Nat} (hold : Holds W h fp v (slot call a) mem) (ho :
 
 end
 
-/-- **The part of `Contracts` about the machine code, proved.** -/
+/-- **The part of `Contracts` about the machine code, proved.** It answers 0 only for 2^59 elements or more, or without SSE2 and CMOV in
+the feature word. -/
 theorem machine_entry {cfg : UserConfig} {W : World} {file name code : ByteArray} {callers : List ByteArray} {rep : Image.Report}
-    (p : Program file name code callers rep) {h : Heap} {src out : Addr} {rc : Nat} {xs : Array UInt32} {z : BitVec 64} {n : Val}
+    (p : Program file name code callers rep) {h : Heap} {src out : Addr} {rc : Nat} {xs : Array UInt32} {z : BitVec 64} {n' : Val}
     {Q : Val → Heap → Prop} (hs : h.lookup? src = some (arrayCell rc xs)) (ho : h.lookup? out = some (arrayCell 1 #[]))
-    (fits : ArrayFits xs) (room : W.Room out xs.size) (feature : FeatureWordTrue cfg z) (not : Q (.word .usize 0#64) h)
+    (fits : ArrayFits xs) (room : W.Room out xs.size) (feature : FeatureWordTrue cfg z)
+    (not : ¬ (xs.size < 2 ^ 59 ∧ z &&& 3#64 = 3#64) → Q (.word .usize 0#64) h)
     (done : ∀ r, r ≠ 0#64 → Q (.word .usize r) (h.writeCell out (arrayCell 1 (multiplesOf3 xs)))) :
-    machineCall cfg W file code rep [.ptr src, sizeWord (8 * xs.size), .ptr out, n, .word .usize z] h Q := by
+    machineCall cfg W file code rep [.ptr src, sizeWord (8 * xs.size), .ptr out, n', .word .usize z] h Q := by
   obtain ⟨⟨f, g, hc⟩, hk, hv⟩ := p
   rintro n m site fp v back a mem ⟨⟨_, loaded⟩, hsite, agree, rip, slotLow, slotAligned, push, tail⟩ args hold
   obtain ⟨_, _, _, _, _, e, rdi, rsi, rdx, -, r8⟩ := args
@@ -310,17 +318,26 @@ theorem machine_entry {cfg : UserConfig} {W : World} {file name code : ByteArray
   have r8 : a.int.gpr.get .r8 = z := r8
   refine (multiplesOf3_correct hc hk hv loaded hsite agree rip
     (arrayCall_of hold hs ho fits room rdi rsi rdx (r8 ▸ feature) slotLow slotAligned push tail)).trans fun b mem' ans => .done ?_
-  refine ⟨ans.rip, ans.rsp, ans.saved, ans.df, ?_⟩
+  have frame : ∀ k, (∀ c q, Val.ptr c ∈ [.ptr src, sizeWord (8 * xs.size), .ptr out, n', .word .usize z] → W.mayWrite c → W.In c q →
+      v.kernel.space.lookup .write q ≠ some k) → (isCall m (n + site) = true → ∀ i, i < 8 →
+      v.kernel.space.lookup .write ((slot (isCall m (n + site)) a).toNat + i) ≠ some k) → mem'.get k = mem.get k := fun k others =>
+    ans.memory k fun _ q hq => others out q.toNat (by simp) room.1 (space_in hold.toPlaced ⟨_, ho⟩ room rdx hq).1
+  refine ⟨ans.rip, ans.rsp, ans.saved, ans.df, frame, ?_⟩
   rcases holds_after hold ho room rdx ans with ⟨r, hd⟩ | ⟨r, hd⟩
-  · exact ⟨_, _, not, r, hd⟩
+  · refine ⟨_, _, not fun run => ?_, r, hd⟩
+    have run : Runs xs a := ⟨run.1, r8 ▸ run.2⟩
+    refine (ans.ran fun e => ?_).2 run r
+    have e : (W.place out + BitVec.ofNat 64 8 : U64).toNat = 0 := rdx ▸ congrArg BitVec.toNat e
+    rw [at_offset (hold.low out ⟨_, ho⟩) (by have := room.2; omega)] at e
+    omega
   · exact ⟨.word .usize (b.int.gpr.get .rax), _, done _ r, rfl, hd⟩
 
 /-- What the wrapper needs from the functions other than the entry: `Contracts` without its part about the machine code. -/
 structure Others (P : ProgEnv) (w : ArrayWrapper) (Room : Addr → Nat → Prop) (Cpu : BitVec 64 → Prop) : Prop where
   outside : ∀ n ∈ [rtSize, rtToNat, rtEmpty, w.cpuWord, w.entry], P.decls.find? (·.name == n) = none
-  size : ∀ h a rc xs Q, h.lookup? a = some (arrayCell rc xs) → Q (sizeWord xs.size) h → P.extCall rtSize [.ptr a] h Q
+  size : ∀ h a rc xs Q, h.lookup? a = some (arrayCell rc xs) → ArrayFits xs → Q (sizeWord xs.size) h → P.extCall rtSize [.ptr a] h Q
   toNat : ∀ h n Q, n < 2 ^ 63 → Q (.imm n) h → P.extCall rtToNat [sizeWord n] h Q
-  empty : ∀ h n Q, (∀ b, h.lookup? b = none → Room b n → Q (.ptr b) (h.writeCell b (arrayCell 1 #[]))) →
+  empty : ∀ h n Q, SizeFits n → (∀ b, h.lookup? b = none → Room b n → Q (.ptr b) (h.writeCell b (arrayCell 1 #[]))) →
     P.extCall rtEmpty [.imm n] h Q
   cpuWord : ∀ h n Q, (∀ z, Cpu z → Q (.word .usize z) h) → P.extCall w.cpuWord [sizeWord n] h Q
 
@@ -332,6 +349,6 @@ theorem wrapper_on_machine {cfg : UserConfig} {W : World} {file name code : Byte
     (ordinary : Computes P w.ordinary w.owned multiplesOf3) : Computes P w.name w.owned multiplesOf3 :=
   arrayWrapper_ok here
     ⟨others.outside, others.size, others.toNat, others.empty, others.cpuWord, fun _ _ _ _ _ _ _ _ hs ho fits room feature not done =>
-      entry _ _ _ (machine_entry p hs ho fits room feature not done)⟩ ordinary
+      entry _ _ _ (machine_entry p hs ho fits room feature (fun _ => not) done)⟩ ordinary
 
 end Entry

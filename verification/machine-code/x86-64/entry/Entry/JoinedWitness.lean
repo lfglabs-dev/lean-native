@@ -4,8 +4,14 @@ import Entry.Witness
 /-!
 # The hypotheses of `Joined.lean` can be met
 
-`five_joined`: a concrete heap with two arrays, in the memory of a running program at its call site; every hypothesis about the state is
-proved, and the call leaves the array 3, 6, 9. `joined_met`: a program for which all hypotheses of `wrapper_on_machine` are proved.
+One world for all of it: the array 3, 5, 6, 7, 9 is in the memory of a loaded program, and there is room for a new array.
+* `one_free`: the wrapper gets a new object, with room for the result.
+* `call_met`: with this object, the machine is at the call instruction, the arguments are in its registers, the heap is in its memory,
+  and the feature word is true. So `machineCall` speaks about at least this state, and its objects have 64 bytes each.
+* `five_joined`: from there every execution gets back to the caller with a status other than 0 and the array 3, 6, 9 in memory.
+* `joined_met`, `joined_result`: all hypotheses of `wrapper_on_machine` are proved for a program in this world, and it computes 3, 6, 9.
+
+Only the state of the kernel is not written out: `v₀` is any one, with the page table and the memory of `Witness.lean` in it.
 -/
 
 namespace Entry
@@ -27,11 +33,17 @@ def plainLayout : Layout where
   other _ _ _ _ := False
   other_same _ h := h
 
-/-- Object 0 at 0x2000, every other one at 0x2040, 64 bytes each. -/
-def twoWorld : World := ⟨plainLayout, fun c => if c = 0 then 0x2000#64 else 0x2040#64, fun _ => 64, fun _ => True⟩
+/-- 64 objects in page 2, with 64 bytes each and no byte in common. -/
+def twoWorld : World := ⟨plainLayout, fun c => 0x2000#64 + BitVec.ofNat 64 (64 * c), fun _ => 64, fun c => c < 64⟩
 
-/-- The array 3, 5, 6, 7, 9, and a new array. -/
-def twoHeap : Heap := ⟨[(0, arrayCell 1 five), (1, arrayCell 1 #[])], 2⟩
+/-- The array 3, 5, 6, 7, 9. -/
+def oneHeap : Heap := ⟨[(0, arrayCell 1 five)], 1⟩
+
+/-- The new object that the wrapper can get: nothing lives there, and the array has room in it. -/
+theorem one_free : oneHeap.lookup? 1 = none ∧ twoWorld.Room 1 five.size := ⟨rfl, show 1 < 64 by decide, by decide⟩
+
+/-- The heap at the call: the wrapper has the new array. -/
+def twoHeap : Heap := oneHeap.writeCell 1 (arrayCell 1 #[])
 
 /-- The bytes of a number, least first. -/
 def word (n : Nat) : List Byte := (List.range 8).map fun i => BitVec.ofNat 8 (n / 256 ^ i)
@@ -46,7 +58,7 @@ theorem two_cells {c : Addr} {o : HeapObj} : twoHeap.lookup? c = some o →
   | 0 => exact .inl ⟨rfl, (Option.some.inj h).symm⟩
   | 1 => exact .inr ⟨rfl, (Option.some.inj h).symm⟩
   | c + 2 =>
-    have : twoHeap.lookup? (c + 2) = none := by simp [twoHeap, Heap.lookup?]
+    have : twoHeap.lookup? (c + 2) = none := by simp [twoHeap, oneHeap, Heap.writeCell, Heap.lookup?]
     rw [this] at h; cases h
 
 theorem two_live {c : Addr} : Live twoHeap c → c = 0 ∨ c = 1 := by
@@ -122,24 +134,35 @@ theorem at_call {w : U64} {data : List Byte} (gpr : a.int.gpr = regs 0x2000 40 0
     simp; omega
   tail e := by rw [is_call] at e; cases e
 
-/-- **The call on this heap**: every execution gets back to the caller, and the heap in memory is as before with status 0, or it has the
-array 3, 6, 9 in the place of the new one. -/
-theorem five_joined {cfg : UserConfig} {w : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 w) (rip : a.int.rip = 0x4000b8)
-    (feature : FeatureWordTrue cfg w) :
-    Vec.Reaches cfg footprint (view v₀)
-      (Back twoWorld (fun x h => (x = .word .usize 0#64 ∧ h = twoHeap) ∨
-          (x ≠ .word .usize 0#64 ∧ h.lookup? 1 = some (arrayCell 1 #[3, 6, 9]) ∧ h.lookup? 0 = some (arrayCell 1 five)))
-        footprint (view v₀) true 0x4000b8 back a) a (memory twoData stack) := by
-  have r := machine_entry (cfg := cfg) (W := twoWorld) program_ok (h := twoHeap) (src := 0) (out := 1) (rc := 1) (xs := five) (z := w)
-    (n := .word .usize 56#64)
-    (Q := fun x h => (x = .word .usize 0#64 ∧ h = twoHeap) ∨
-      (x ≠ .word .usize 0#64 ∧ h.lookup? 1 = some (arrayCell 1 #[3, 6, 9]) ∧ h.lookup? 0 = some (arrayCell 1 five)))
-    rfl rfl (by unfold LeanNative.Replace.ArrayFits; decide) ⟨trivial, by decide⟩ feature (.inl ⟨rfl, rfl⟩)
-    (fun r hr => .inr ⟨fun e => hr (Val.word.inj e).2, by rw [lookup_write _ _ _ _ (Nat.le_refl 1), kept_five]; rfl,
+/-- The registers at the call. -/
+def start : Vec.Registers :=
+  ⟨⟨regs 0x2000 40 0x2040 56 wideWord, 0x4000b8, ⟨false, false, false, false, false, false, false⟩⟩, .ofFn fun _ => 0, .ofFn fun _ => 0⟩
+
+/-- What the wrapper gives to the entry: the array, its bytes, the new array, the word that it got the feature word with, that word. -/
+def startArgs : List Val := [.ptr 0, sizeWord (8 * five.size), .ptr 1, .word .usize 56#64, .word .usize wideWord]
+
+/-- **`machineCall` is not empty**: what it asks of a state is true of this one. -/
+theorem call_met : AtCall program entryCode report 0 loaded 0x4000b8 footprint (view v₀) back start (memory twoData stack) ∧
+    twoWorld.Args startArgs start ∧
+    Holds twoWorld twoHeap footprint (view v₀) (slot (isCall loaded (0 + 0x4000b8)) start) (memory twoData stack) ∧
+    FeatureWordTrue host wideWord :=
+  ⟨at_call rfl rfl, ⟨_, _, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl⟩, slot_two (a := start) rfl ▸ two_holds,
+    feature_word_true (wide_valid (by decide)) 0 fun _ => rfl⟩
+
+/-- **The call on this heap**: every execution gets back to the caller, with a status other than 0 and the array 3, 6, 9 in the place of
+the new one. -/
+theorem five_joined : Vec.Reaches host footprint (view v₀)
+    (Back twoWorld (fun x h => (∃ r, r ≠ 0#64 ∧ x = .word .usize r) ∧ h.lookup? 1 = some (arrayCell 1 #[3, 6, 9]) ∧
+        h.lookup? 0 = some (arrayCell 1 five))
+      footprint (view v₀) true 0x4000b8 back startArgs start (memory twoData stack)) start (memory twoData stack) := by
+  obtain ⟨here, args, hold, feature⟩ := call_met (v₀ := v₀) (stack := stack) (back := back)
+  have r := machine_entry program_ok (h := twoHeap) (src := 0) (out := 1) (rc := 1) (xs := five) (n' := .word .usize 56#64)
+    (Q := fun x h => (∃ r, r ≠ 0#64 ∧ x = .word .usize r) ∧ h.lookup? 1 = some (arrayCell 1 #[3, 6, 9]) ∧
+      h.lookup? 0 = some (arrayCell 1 five))
+    rfl rfl (by unfold ArrayFits SizeFits; decide) one_free.2 feature (fun no => absurd ⟨by decide, by decide +kernel⟩ no)
+    (fun r hr => ⟨⟨r, hr, rfl⟩, by rw [lookup_write _ _ _ _ (Nat.le_refl 1), kept_five]; rfl,
       by rw [lookup_write _ _ _ _ (Nat.le_refl 1)]; rfl⟩)
-    0 loaded 0x4000b8 footprint (view v₀) back a (memory twoData stack) (at_call gpr rip)
-    ⟨_, _, _, _, _, rfl, by rw [gpr]; rfl, by rw [gpr]; rfl, by rw [gpr]; rfl, by rw [gpr]; rfl, by rw [gpr]; rfl⟩
-    (by rw [slot_two gpr]; exact two_holds)
+    0 loaded 0x4000b8 footprint (view v₀) back start (memory twoData stack) here args hold
   rw [is_call] at r
   exact r
 
@@ -152,9 +175,9 @@ for a new array gives one with enough room, or none if there is no room. -/
 def exampleProgram (cfg : UserConfig) (W : World) : ProgEnv where
   decls := [arrayWrapper exampleWrapper]
   extCall fn args h Q :=
-    if fn = rtSize then ∃ a rc xs, args = [.ptr a] ∧ h.lookup? a = some (arrayCell rc xs) ∧ Q (sizeWord xs.size) h
+    if fn = rtSize then ∃ a rc xs, args = [.ptr a] ∧ h.lookup? a = some (arrayCell rc xs) ∧ ArrayFits xs ∧ Q (sizeWord xs.size) h
     else if fn = rtToNat then ∃ n, args = [sizeWord n] ∧ n < 2 ^ 63 ∧ Q (.imm n) h
-    else if fn = rtEmpty then ∃ n, args = [.imm n] ∧
+    else if fn = rtEmpty then ∃ n, args = [.imm n] ∧ SizeFits n ∧
       ∀ b, h.lookup? b = none → W.Room b n → Q (.ptr b) (h.writeCell b (arrayCell 1 #[]))
     else if fn = "cpu" then ∀ z, FeatureWordTrue cfg z → Q (.word .usize z) h
     else if fn = "entry" then machineCall cfg W program entryCode report args h Q
@@ -162,18 +185,27 @@ def exampleProgram (cfg : UserConfig) (W : World) : ProgEnv where
       ∀ v h', Gives true h a rc xs (multiplesOf3 xs) v h' → Q v h'
     else False
 
-/-- The program computes `multiplesOf3`; no hypothesis is left. -/
+/-- The program computes `multiplesOf3`; no hypothesis is left. In a world without room for new arrays this would say little:
+`joined_result` is about `twoWorld`. -/
 theorem joined_met (cfg : UserConfig) (W : World) : Computes (exampleProgram cfg W) "prog" true multiplesOf3 := by
   refine wrapper_on_machine (w := exampleWrapper) (cfg := cfg) (W := W) program_ok rfl
     ⟨show ∀ n ∈ _, List.find? (·.name == n) [arrayWrapper exampleWrapper] = none by decide,
-      fun h a rc xs Q ha q => ?_, fun h n Q hn q => ?_, fun h n Q q => ?_, fun h n Q q => ?_⟩ (fun args h Q c => ?_) ?_
-  · exact ⟨a, rc, xs, rfl, ha, q⟩
+      fun h a rc xs Q ha fits q => ?_, fun h n Q hn q => ?_, fun h n Q fits q => ?_, fun h n Q q => ?_⟩ (fun args h Q c => ?_) ?_
+  · exact ⟨a, rc, xs, rfl, ha, fits, q⟩
   · exact ⟨n, rfl, hn, q⟩
-  · exact ⟨n, rfl, q⟩
+  · exact ⟨n, rfl, fits, q⟩
   · exact q
   · exact c
   · intro env jps h a rc xs x dst rest Q hx ha _ next
     exact .callExtern (argVals := [.ptr a]) (by simp [hx]) rfl
       (show ∃ a' rc' ys, _ from ⟨a, rc, xs, rfl, ha, fun _ _ g => g⟩) next
+
+/-- **In `twoWorld`, on the machine `host`**: the program, called with the array 3, 5, 6, 7, 9, returns an object with 3, 6, 9. -/
+theorem joined_result : OmniEval (exampleProgram host twoWorld) [(0, .ptr 0)] [] oneHeap (.call 1 .obj "prog" [0] (.ret 1))
+    fun v h => ∃ b rc, v = .ptr b ∧ h.lookup? b = some (arrayCell rc #[3, 6, 9]) := by
+  refine joined_met host twoWorld _ _ _ 0 1 five _ _ _ _ rfl rfl (by unfold ArrayFits SizeFits; decide) fun v h' g => ?_
+  obtain ⟨b, n, rfl, hb, -⟩ := g
+  rw [kept_five] at hb
+  exact .ret (v := .ptr b) rfl (by simp [valWellFormed, Heap.isLive, hb]) ⟨b, n, rfl, hb⟩
 
 end Entry
