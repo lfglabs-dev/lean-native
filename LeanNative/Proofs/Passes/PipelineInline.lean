@@ -64,7 +64,7 @@ theorem beforeCountdown_refinesUp_checked {ext : ExtOracle} {m : Module} {A : St
           (perceusReuse_modRefinesUp (extRename_extOn (hX 0)) (extDead_extOn hXD) _)).trans
           (ModRefines.up (wordPeephole_refinesOn A hN _))))))
 
-/-- **All eleven stages refine every module that passes the check.** -/
+/-- **All twelve stages refine every module that passes the check.** -/
 theorem optimizeModule_refinesUp_checked {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hC : inlineForwardOK m = true)
     (hCalls : extCallsIn A (inlineForward m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
