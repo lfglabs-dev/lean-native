@@ -2810,6 +2810,11 @@ def pureKernelTheoremsRuntimeLaws : List Name :=
   , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeInc
   , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeDecFrame
   , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeAllocFrame
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimProj
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimSGet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeProj
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeSGet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_unalignedSGet
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_extConf
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_not_freeResults
   , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_extGrow
