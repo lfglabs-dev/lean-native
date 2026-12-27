@@ -54,12 +54,6 @@ partial def useful (good : String → Bool) (K : Bool) (J : Joins) : Code → Va
   | .unreachable, _ => false
 end
 
-partial def joinPat : Pat → Pat → Pat
-  | .any a, .any b => .any (if a == b then a else .obj)
-  | .cell t ps ts, .cell t' ps' ts' =>
-    if t == t' && ts == ts' && ps.length == ps'.length then .cell t (List.zipWith joinPat ps ps') ts else .any .obj
-  | _, _ => .any .obj
-
 mutual
 def plainAlts : List (Alt Code) → Bool
   | [] => true

@@ -41,7 +41,7 @@ structure Result where
 /-- Census of the module elaborated or `.olean`-imported in the current `CoreM` environment. -/
 def censusCore (moduleName : String) (roundtrip : Bool) (pkgPfx : String := "") : CoreM Result := do
   let (rawMod, initFbs) ← ingestLocalImpureModule moduleName pkgPfx
-  let optMod := optimizeModuleCore rawMod
+  let optMod := optimizeAll rawMod
   let moduleOk (m : LNIR0.Module) : Bool :=
     if roundtrip then (LeanNative.Backend.LLVMLower.lowerModuleChecked m .x86_64).isSome
     else (LeanNative.Backend.LLVMLower.assembleModule m .x86_64).isSome

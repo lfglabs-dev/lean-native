@@ -49,8 +49,7 @@ def runPipeline (passes : List LNIRPass) (m : Module) : Module × List PassStepR
 
 /-- Eleven stages, each producing one receipt per declaration. -/
 def defaultPasses : List LNIRPass :=
-  [ { name := "unpack-loops", runModule := UnpackLoops.runModule Analysis.UnpackPlan.plan }
-  , { name := "inline-cases", runModule := InlineCases.runModule }
+  [ { name := "inline-cases", runModule := InlineCases.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
   , { name := "fold-scalar-init", runModule := FoldScalarInit.runModule }
   , { name := "scalar-join-args", runModule := ScalarJoinArgs.factorModule }
@@ -82,5 +81,12 @@ theorem runPipeline_fst (passes : List LNIRPass) (m : Module) (acc : List PassSt
 
 theorem optimizeModuleCore_eq (m : Module) : optimizeModuleCore m = (optimizeModule m).1 :=
   (runPipeline_fst defaultPasses m []).symm
+
+/-- Loops keep their state in registers instead of objects. The plan is untrusted: `UnpackLoops.runModule` checks
+    it, and leaves the module as it is when it does not fit. -/
+def unpackLoops (m : Module) : Module := UnpackLoops.runModule Analysis.UnpackPlan.plan m
+
+/-- What a build runs: `unpackLoops`, then the eleven stages. -/
+def optimizeAll (m : Module) : Module := optimizeModuleCore (unpackLoops m)
 
 end LeanNative.Transform
