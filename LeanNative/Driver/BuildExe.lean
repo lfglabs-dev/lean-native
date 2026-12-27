@@ -645,7 +645,7 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
   let optimize := Transform.Decision.optimizeWith facts.isSome
   let report (final : LNIR0.Module) (stages : List Transform.Decision.Stage) (unreached : List (String × String))
       (backend : List BackendDeclSummary) : IO Unit :=
-    facts.forM fun sink => sink.text.set ((OptFacts.render filePath final stages unreached backend).compress ++ "\n")
+    facts.forM fun sink => sink.text.set (OptFacts.text (OptFacts.render filePath final stages unreached backend))
   let (rawMod, dfStats) :=
     if enableDataflow && mode != .lakeLlvm then wireCheckedDataflowModule rawMod dataflowCands
     else (rawMod, { rewritten := 0, fallback := 0 : DataflowWireStats })

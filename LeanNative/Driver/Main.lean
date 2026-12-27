@@ -336,12 +336,6 @@ def optimizeValidated (srcPath : String) (outDir : System.FilePath) (runs : Nat)
 def buildLtoMode (rest : List String) (mode : BackendMode) : IO String := do
   return findFlagVal rest "--lto" (← defaultLtoMode mode TargetArch.hostDefault (parseFromOleanArg? rest).isSome)
 
-/-- The `--opt-facts` of a `build-exe` command line. -/
-def buildFacts (rest : List String) : IO (Option OptFacts.Sink) :=
-  let outBin := findFlagVal rest "-o" "a.out"
-  OptFacts.Sink.ofArgs rest [(positionalInput? rest).getD "", outBin, outBin ++ ".lnir.ll",
-    findFlagVal rest "--backend-receipt" "", findFlagVal rest "--receipt-out" ""]
-
 /-- Links a classified module and reports it: the stage-4 receipt, the backend receipt and telemetry. Only a build with a
     kernel has a `stage`: it links there and takes the digest of the executable, and then `begin` says that the kernel
     stays. Before that no output is touched. -/
@@ -390,7 +384,7 @@ def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UIn
   let rest := if (findFlagVal rest "--lto" "").isEmpty then rest ++ ["--lto=off"] else rest
   try
     let ltoMode := findFlagVal rest "--lto" "off"
-    let facts ← buildFacts rest
+    let facts ← OptFacts.Sink.ofArgs rest
     match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode facts).run with
     | .ok i =>
       finishBuild rest start i.module i.receipt i.stockC (some (i.text, i.stats)) (some (.ok i.fields))
@@ -480,7 +474,7 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := (TargetArch.parse? archStr).getD TargetArch.hostDefault
       let outPath := findFlagVal rest "-o" ""
       let fromOlean? := parseFromOleanArg? rest
-      let facts ← OptFacts.Sink.ofArgs rest [(positionalInput? rest).getD "", outPath]
+      let facts ← OptFacts.Sink.ofArgs rest
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch "off" fromOlean? (strict := true)
@@ -515,7 +509,7 @@ def runMain (args : List String) : IO UInt32 := do
       let ltoMode ← buildLtoMode rest mode
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
-      let facts ← buildFacts rest
+      let facts ← OptFacts.Sink.ofArgs rest
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow

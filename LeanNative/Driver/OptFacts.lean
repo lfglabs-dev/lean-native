@@ -7,7 +7,7 @@ import LeanNative.Driver.ArtifactCache
 # `build-exe --opt-facts FILE` (`LeanNative.Driver.OptFacts`)
 
 Writes the decision records of the default passes as JSON, and which declarations fell back to stock. The file comes last:
-a build that fails before that leaves it as it was.
+a build that fails before that leaves it as it was. It replaces only a file of such records.
 -/
 
 namespace LeanNative.Driver.OptFacts
@@ -78,40 +78,42 @@ def render (source : String) (final : IR.LNIR0.Module) (stages : List Stage) (un
     let why ← d.fallbackReason?
     if unreached.any (·.1 == d.name) then none
     else some ((fallbackJson d.name why).setObjVal! "unresolved" (toJson (unresolved final native d.name)))
-  .mkObj [("schema", .str "lean-native-opt-facts/1"), ("source", .str source),
+  .mkObj [("source", .str source),
     ("stages", .arr (stages.zipIdx.map fun (s, i) => stageJson i s).toArray),
     ("never_reached_a_pass", .arr (unreached.map fun (n, why) => fallbackJson n why).toArray),
     ("fell_back_after_the_passes", .arr later.toArray)]
+
+/-- How every file of records begins, and no other file. -/
+def head := "{\"schema\":\"lean-native-opt-facts/1\","
+
+/-- The text of the file: `json` with the schema in front. -/
+def text (json : Json) : String := head ++ (json.compress.drop 1).toString ++ "\n"
 
 /-- The file of the records. They are held in `text` until the build is over: a build that fails leaves no new file. -/
 structure Sink where
   file : String
   text : IO.Ref String
 
-/-- `path` without links and `..`, also if its last parts do not exist yet. -/
-def resolve (path : String) : IO System.FilePath := do
-  ((← IO.currentDir) / path).components.foldlM (init := "/") fun done part => do
-    if part.isEmpty || part == "." then return done
-    if part == ".." then return done.parent.getD done
-    let next := done / part
-    if ← next.pathExists then IO.FS.realPath next else return next
+/-- Refuses a file that exists and is not one of ours. So whatever way it is named, it is no source, no program and no entry
+of the cache. -/
+def writable (file : System.FilePath) : IO Unit := do
+  unless ← file.pathExists do return
+  let ours ← try
+      if (← file.metadata).type != .file then pure false
+      else pure ((← IO.FS.withFile file .read (·.read head.utf8ByteSize.toUSize)) == head.toUTF8)
+    catch _ => pure false
+  unless ours do throw <| IO.userError s!"[lean-native] {flag}: {file} exists and holds no decision records; it stays as it is"
 
-/-- The sink the flag asks for. `others` are the input and the other outputs, `""` for one that is not there. The file must
-be none of them, no directory and no Lean source or `.olean`, which may be an import. -/
-def Sink.ofArgs (args : List String) (others : List String) : IO (Option Sink) := do
+def Sink.ofArgs (args : List String) : IO (Option Sink) := do
   let file ← IO.ofExcept (outputOf args)
   if file.isEmpty then return none
-  let refuse (why : String) : IO Unit := throw <| IO.userError s!"[lean-native] {flag}: {file} {why}"
-  if file.endsWith ".lean" || file.endsWith ".olean" then refuse "is a Lean file"
-  let path ← resolve file
-  if ← path.isDir then refuse "is a directory"
-  for other in others do
-    if !other.isEmpty && (← resolve other) == path then refuse "is also the input or another output"
+  writable file
   return some { file, text := ← IO.mkRef "" }
 
-/-- Writes the file, after all other outputs. An error of the file system is an error of the build. -/
+/-- Writes the file, after all other outputs, and only if none of them has its name. An error is an error of the build. -/
 def publish (sink? : Option Sink) : IO Unit := do
   let some sink := sink? | return
+  writable sink.file
   try ArtifactCache.writeFileAtomic sink.file (← sink.text.get)
   catch e => throw <| IO.userError s!"[lean-native] {flag}: cannot write {sink.file}: {e}"
 
