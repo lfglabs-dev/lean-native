@@ -25,6 +25,7 @@ def isFreestandingModule (arch : EmbeddedArch) (m : LLVMModule) : Bool :=
         | .trunc .. | .zext .. | .sext ..
         | .bitcast .. | .ptrtoint .. | .inttoptr ..
         | .load .. | .store .. | .getelementptr .. | .atomicrmw ..
+        | .loadMonotonic .. | .storeMonotonic ..
         | .insertelement .. | .extractelement .. | .shufflevector ..
         | .insertvalue .. | .extractvalue .. | .vbin .. => true
 

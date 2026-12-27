@@ -5,7 +5,7 @@ import LeanNative.Proofs.Passes.ModRefines
 # Perceus soundness on the fusion-free fragment (`LeanNative.Proofs.Passes.PerceusPass`)
 
 `perceus_modRefines_of_fusionFree`: for every module in the decidable fragment `FusionFree`
-(no `rcDec slot 1; alloc` site fuses into `reuse`), `PerceusReuse.runModule m` refines `m` on
+(no `rcDec slot 1; alloc` site fuses into `reuse`), `PerceusReuse.fuseModule m` refines `m` on
 admitted configurations (`perceusAdm`: well-formed heap, environment and roots below
 `nextAddr`), for every address-insensitive oracle (`∀ n₀ m, ExtRename n₀ (progOf ext m)`).
 This covers zero-count elision, `rcInc` merging and borrow cancellation.
@@ -15,7 +15,7 @@ Why the theorem is stated for modules in the fragment, and not as `PassSound`:
 * fusion is unsound in general (`PerceusReuseReject.perceus_not_passSound_liveExt`), and even on
   the requested fragment "the code after a fused `rcDec` never reads `slot`"
   (`PerceusAliasReject.perceus_not_passSound_slotUnread`: a second variable can alias `slot`);
-* `PassSound _ _ FusionFree` would also need `FusionFree (runModule m)`, which is not proved.
+* `PassSound _ _ FusionFree` would also need `FusionFree (fuseModule m)`, which is not proved.
 -/
 
 namespace LeanNative.Proofs.Passes.PerceusSim
@@ -37,11 +37,11 @@ def perceusAdm : DeclAdmitted := fun _ _ roots env h =>
 /-- **Perceus soundness on `FusionFree` modules** for an address-insensitive oracle. -/
 theorem perceus_modRefines_of_fusionFree {ext : ExtOracle}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (m : Module) (hm : FusionFree m) :
-    ModRefines ext perceusAdm m (runModule m) := by
+    ModRefines ext perceusAdm m (fuseModule m) := by
   intro fn d hd
   refine ⟨runDecl d, find_runDecl hd, rfl, ?_⟩
   rintro roots env h Q ⟨hW, henv, hroots⟩ hQ hE
-  have hS := perceus_sim (progR := progOf ext m) (progO := progOf ext (runModule m)) rfl hm rfl
+  have hS := perceus_sim (progR := progOf ext m) (progO := progOf ext (fuseModule m)) rfl hm rfl
     (hX h.nextAddr _) hE (heapRel_init hW) (jpsO := []) (envRel_init henv) (by simp [PJpsRel])
     (hm d (List.mem_of_find?_eq_some hd))
   exact OmniEval.mono hS (fun _ _ hL => lift_obsClosed hQ hroots hL)
@@ -68,7 +68,7 @@ theorem perceus_cancels_borrow :
 /-- Non-vacuity: an instance of `perceus_modRefines_of_fusionFree` on a module where the pass
     changes the code. -/
 theorem perceus_modRefines_witness :
-    ModRefines (fun _ _ _ _ => False) perceusAdm borrowModule (runModule borrowModule) :=
+    ModRefines (fun _ _ _ _ => False) perceusAdm borrowModule (fuseModule borrowModule) :=
   perceus_modRefines_of_fusionFree perceus_extRename_false borrowModule borrowModule_fusionFree
 
 end LeanNative.Proofs.Passes.PerceusSim

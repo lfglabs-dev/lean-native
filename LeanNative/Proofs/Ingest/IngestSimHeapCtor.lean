@@ -89,9 +89,6 @@ theorem simH_resolveArgs {progN : ProgEnv} {jpsN : JPEnv} {ρ : LEnv} {h : Heap}
         · exact Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (resolveArgs_bump rest _ hr1).2
         · exact hb x hx
 
-theorem clamp_zero (s : ScalarTy) : s.clamp 0#64 = 0#64 := by
-  simp [ScalarTy.clamp]
-
 /-- The scalar-slot reader of `OmniEval.alloc`/`reuse`. -/
 def scalarRead (env : VarEnv) : VarId × ScalarTy → Option (ScalarTy × BitVec 64) := fun (x, s) => do
   match ← env.lookup? x with

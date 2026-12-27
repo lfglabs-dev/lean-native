@@ -80,7 +80,7 @@ theorem ModRefines.foldl {ext : ExtOracle} {Adm : DeclAdmitted} {WF : Module →
     `PassSound` for a common `WF`, `ext`, `Adm`, then `(optimizeModule m).1` refines `m`. -/
 theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitted}
     {WF : Module → Prop}
-    (hInline : PassSound ext Adm WF InlineCases.runModule)
+    (hInline : PassSound ext Adm WF InlineGuard.runModule)
     (hCopy : PassSound ext Adm WF CopyForward.runModule)
     (hInit : PassSound ext Adm WF FoldScalarInit.runModule)
     (hJoin : PassSound ext Adm WF ScalarJoinArgs.factorModule)
@@ -89,13 +89,14 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
     (hPeep : PassSound ext Adm WF WordPeephole.runModule)
     (hNat : PassSound ext Adm WF NatCountdownSpec.runModule)
     (hRange : PassSound ext Adm WF (RangeSpec.runModule Analysis.RangePlan.plan))
+    (hDiv : PassSound ext Adm WF SignedDivBranch.runModule)
     (m : Module) (hm : WF m) :
     ModRefines ext Adm m (optimizeModule m).1 := by
   rw [← optimizeModuleCore_eq]
   refine (ModRefines.foldl defaultPasses ?_ m hm).2
   intro p hp
   simp only [defaultPasses, List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact hInline
   · exact hCopy
   · exact hInit
@@ -107,6 +108,7 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
   · exact hPeep
   · exact hNat
   · exact hRange
+  · exact hDiv
 
 /-! ## Non-vacuity: a literal-changing mutant is rejected -/
 

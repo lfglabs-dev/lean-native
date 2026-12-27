@@ -42,22 +42,33 @@ def Cmp.rel : Cmp → Rel
 
 /-- `nat x`: an immediate `Nat` below `2^63` whose word is also held by the shadow variable of `x`.
     `rng x lo hi`: `lo ≤ x ≤ hi`. `le x y k`: `x + k ≤ y`. `cmp b r x y`: `b` is not 0 exactly when the
-    order of `x` and `y` is in `r`. -/
+    order of `x` and `y` is in `r`. `fld x i hi`: field `i` of the object `x` holds an immediate `Nat` of at most
+    `hi`, below `2^63`. It speaks about the heap, so `calm` drops it where the heap may change. -/
 inductive Fact where
   | nat (x : VarId)
   | rng (x : VarId) (lo hi : Nat)
   | le  (x y : VarId) (k : Nat)
   | cmp (b : VarId) (r : Rel) (x y : VarId)
+  | fld (x : VarId) (i hi : Nat)
   deriving Repr, DecidableEq, Inhabited
 
 def Fact.uses (z : VarId) : Fact → Bool
-  | .nat x | .rng x .. => x == z
+  | .nat x | .rng x .. | .fld x .. => x == z
   | .le x y _ => x == z || y == z
   | .cmp b _ x y => b == z || x == z || y == z
 
 abbrev Facts := List Fact
 
 def kill (Γ : Facts) (z : VarId) : Facts := Γ.filter fun f => !f.uses z
+
+/-- The facts that a change of the heap leaves true. -/
+def calm (Γ : Facts) : Facts := Γ.filter fun | .fld .. => false | _ => true
+
+/-- A bound on the immediate `Nat` in field `i` of `x`. -/
+def fieldOf : Facts → VarId → Nat → Option Nat
+  | [], _, _ => none
+  | .fld y j hi :: Γ, x, i => if y = x ∧ j = i then some hi else fieldOf Γ x i
+  | _ :: Γ, x, i => fieldOf Γ x i
 
 def isNat (Γ : Facts) (x : VarId) : Bool := decide (Fact.nat x ∈ Γ)
 
@@ -148,12 +159,14 @@ def entails1 (Γ : Facts) : Fact → Bool
   | .rng x lo hi => match rngOf Γ x with | some (l, h) => decide (lo ≤ l ∧ h ≤ hi) | none => false
   | .le x y k => atLeast k (gap Γ x y)
   | .cmp .. => false
+  | .fld x i hi => decide (Fact.fld x i hi ∈ Γ)
 
 def Fact.rename (ρ : VarId → VarId) : Fact → Fact
   | .nat x => .nat (ρ x)
   | .rng x lo hi => .rng (ρ x) lo hi
   | .le x y k => .le (ρ x) (ρ y) k
   | .cmp b op x y => .cmp (ρ b) op (ρ x) (ρ y)
+  | .fld x i hi => .fld (ρ x) i hi
 
 /-- The certificate facts that `Γ` does not give, after renaming parameters to arguments. -/
 def missing (Γ C : Facts) (ρ : VarId → VarId) : Facts := C.filter fun f => !entails1 Γ (f.rename ρ)

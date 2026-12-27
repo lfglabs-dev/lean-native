@@ -4,32 +4,47 @@
   "name": "PerceusReuse pass (zero-count RC elision, borrow cancellation, reuse)",
   "category": "transform_pass",
   "status": "landed",
-  "summary": "Elides zero-count RC operations, cancels read-only borrow pairs (`cancelReadOnlyBorrow?`), and rewrites `rcDec slot 1 (.alloc ...)` into `.reuse` when the object is unique.",
+  "summary": "Moves the drop of a boxed 64-bit number to the next allocation of one (`SinkBoxDrop`), elides zero-count RC operations, cancels read-only borrow pairs (`cancelReadOnlyBorrow?`), and rewrites `rcDec slot 1 (.alloc ...)` into `.reuse` when the slot is a known boxed 64-bit number and the new object is one.",
   "source": {
     "files": [
       "LeanNative/Transform/PerceusReuse.lean",
+      "LeanNative/Transform/SinkBoxDrop.lean",
       "LeanNative/Transform/Pipeline.lean"
     ],
     "entrypoints": [
       {
         "symbol": "PerceusReuse.runModule",
         "file": "LeanNative/Transform/PerceusReuse.lean",
-        "line": 125
+        "line": 126
+      },
+      {
+        "symbol": "SinkBoxDrop.runModule",
+        "file": "LeanNative/Transform/SinkBoxDrop.lean",
+        "line": 94
       },
       {
         "symbol": "cancelReadOnlyBorrow?",
         "file": "LeanNative/Transform/PerceusReuse.lean",
-        "line": 27
+        "line": 31
       },
       {
         "symbol": "defaultPasses",
         "file": "LeanNative/Transform/Pipeline.lean",
-        "line": 50
+        "line": 49
       }
     ]
   },
   "proofs": {
     "files": [
+      "LeanNative/Proofs/Passes/DeadPass.lean",
+      "LeanNative/Proofs/Passes/DeadSim.lean",
+      "LeanNative/Proofs/Passes/DeadRel.lean",
+      "LeanNative/Proofs/Passes/ObsUp.lean",
+      "LeanNative/Proofs/Passes/DeadReject.lean",
+      "LeanNative/Proofs/Passes/PipelineUp.lean",
+      "LeanNative/Proofs/Passes/PerceusUniqPass.lean",
+      "LeanNative/Proofs/Passes/SinkBoxDropProofs.lean",
+      "LeanNative/Proofs/Passes/PerceusUniq.lean",
       "LeanNative/Proofs/Passes/PerceusPass.lean",
       "LeanNative/Proofs/Passes/PerceusSim.lean",
       "LeanNative/Proofs/Passes/PerceusReuseReject.lean",
@@ -37,24 +52,24 @@
       "LeanNative/Proofs/Passes/PerceusHeapAliasReject.lean",
       "LeanNative/Proofs/Passes/PipelineRefines.lean"
     ],
-    "main_theorem": "LeanNative.Proofs.Passes.PerceusSim.perceus_modRefines_of_fusionFree",
-    "theorem_file": "LeanNative/Proofs/Passes/PerceusPass.lean",
-    "theorem_line": 38,
+    "main_theorem": "LeanNative.Proofs.Passes.PerceusUniq.perceusReuse_modRefines_of_localUnique",
+    "theorem_file": "LeanNative/Proofs/Passes/PerceusUniqPass.lean",
+    "theorem_line": 49,
     "axiom_basis": [
       "propext",
       "Classical.choice",
       "Quot.sound"
     ],
-    "notes": "Pass 3 of defaultPasses. `PerceusSim.perceus_modRefines_of_fusionFree` (PerceusPass.lean:38) proves module refinement on `fusionFree` modules (and composes in `InlComp.lean` under `pipeOwnAdm`); `PerceusReuseReject.perceus_reuse` (PerceusReuseReject.lean:85) is a concrete `.reuse` emission witness, while `perceus_not_passSound_liveExt`, `perceus_not_passSound_slotUnread`, and `perceus_not_passSound_anyOracle` show general `PassSound` for `.reuse` fusion does not hold without uniqueness/normality conditions."
+    "notes": "A second theorem, `DeadRel.perceusReuse_modRefinesUp` (`DeadPass.lean`), covers every module with a weaker conclusion than `refines_on`. It asks that external calls depend only on live cells (`ExtDead`) and transports postconditions about defined results (`ObsUp`); `DeadReject` shows that neither can be dropped. `perceusReuse_modRefines_of_localUnique` is about the whole pass, `PerceusReuse.runModule = fuseModule ∘ SinkBoxDrop.runModule`: it refines a module whose form after `SinkBoxDrop` is `LocalUnique`. It composes `sinkBoxDrop_passSound` (every module, oracle and admission) with `perceus_modRefines_of_localUnique` about `fuseModule`. `perceus_modRefines_of_fusionFree`, `perceus_modRefines_of_own` and `perceus_modRefinesOn_of_ownClosed` are about `fuseModule` alone. `PerceusReuseReject.perceus_reuse` is a concrete `.reuse` witness, while `perceus_not_passSound_liveExt`, `perceus_not_passSound_slotUnread` and `perceus_not_passSound_anyOracle` show that general `PassSound` for `.reuse` fusion does not hold without uniqueness/normality conditions. No check in the build shows `LocalUnique` for a compiled program."
   },
   "verification_level": {
     "pass_soundness": "refines_on",
     "continuity_level": "not_applicable",
-    "scope": "Conditional module refinement on `fusionFree` / `pipeOwnAdm`-admitted modules over the LNIR0 heap (`perceus_modRefines_of_fusionFree`), plus concrete `.reuse` rewrite witness (`PerceusReuseReject.perceus_reuse`) and negative refutations for aliasing or unnormalized oracles; general `PassSound` for arbitrary `.reuse` fusion is not claimed."
+    "scope": "Main theorem, for all `ObsClosed` postconditions: conditional module refinement of `PerceusReuse.runModule` on modules that are `LocalUnique` after `SinkBoxDrop.runModule` (`perceusReuse_modRefines_of_localUnique`), for address-insensitive oracles and `perceusAdm`; unconditional soundness of `SinkBoxDrop` (`sinkBoxDrop_passSound`); concrete `.reuse` witness and negative refutations for aliasing or unnormalized oracles; general `PassSound` for arbitrary `.reuse` fusion is not claimed. Second theorem: refinement of every module for `ObsUp` postconditions only (`perceusReuse_modRefinesUp`), for oracles that satisfy `ExtRename 0` and `ExtDead`, and `perceusAdm`."
   },
   "trusted_base_delta": {
     "kind": "bounded_assumption",
-    "description": "Correctness depends on the oracle-normality and uniqueness assumptions made explicit in the Perceus pass proofs; no new TCB entry."
+    "description": "The main theorem assumes an address-insensitive oracle and `LocalUnique`. The second one assumes `ExtDead` (external calls depend only on live cells; not proved for C) instead of `LocalUnique` and concludes only for `ObsUp` postconditions. No new TCB entry."
   },
   "expected_impact_hypothesis": {
     "statement": "Fusing `dec`+`alloc` into `reuse` and cancelling borrow/RC pairs reduces allocator traffic in allocation-heavy cones.",
@@ -80,14 +95,18 @@
     ],
     "prohibited": [
       "LeanNative/Transform/PerceusReuse.lean",
-      "LeanNative/Proofs/Passes/Perceus*.lean"
+      "LeanNative/Transform/SinkBoxDrop.lean",
+      "LeanNative/Proofs/Passes/Perceus*.lean",
+      "LeanNative/Proofs/Passes/SinkBoxDrop*.lean"
     ]
   },
-  "fallback": "No rewrite when uniqueness/borrow cancellation preconditions fail; entry falls back to the original RC sequence.",
+  "fallback": "No rewrite where the pass finds no fitting pair. A rewritten place tests at run time whether the object has a single owner; if not, it drops the reference and allocates as before.",
   "reproduction": {
     "commands": [
       "lake build LeanNative.Transform.PerceusReuse",
-      "lake env lean LeanNative/Proofs/Passes/PerceusPass.lean"
+      "lake build LeanNative.Transform.SinkBoxDrop",
+      "lake env lean LeanNative/Proofs/Passes/DeadPass.lean",
+      "lake env lean LeanNative/Proofs/Passes/PerceusUniqPass.lean"
     ]
   }
 }

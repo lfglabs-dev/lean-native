@@ -71,7 +71,7 @@ Such a loop is also refused if its compiled code calls anything but `ThreadRules
   the byte count for overflow and panics, as does an allocation that fails, and x86-64 Linux gives a process at most
   2^56 bytes of addresses. No theorem says so; it rests on the trusted runtime and system. A reduction over the numbers
   below a word reads no array and has no such premise.
-* Premises of `installPar_observes` on external functions: `Ordinary`, `ExternDet`, `ExternSerial`, `ExtRename`.
+* Premises of `installPar_observes` on external functions: `Ordinary`, `ExternDet`, `ExternSerial`, `ExtRenameOn A` with the check `extCallsIn A` (only the functions the module calls).
   No concrete runtime is proved to satisfy them.
 * That the compiled program follows the source definition: compared by a second compile, no theorem.
 * The link check (`nm`), the stack bound (`objdump`, 1024 bytes) and the equality of cached and fresh assembly:

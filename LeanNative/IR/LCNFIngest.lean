@@ -9,6 +9,8 @@ import Lean.Compiler.ClosedTermCache
 import Lean.Compiler.LCNF.SimpleGroundExpr
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
+import LeanNative.IR.SignedPrim
+import LeanNative.IR.ConstFold
 import LeanNative.IR.ToolchainOrigin
 
 /-!
@@ -230,7 +232,8 @@ def matchScalarPrimOp? (fn : Lean.Name) : Option (PrimOp × LNIRType) :=
   else if fn == ``UInt64.toUInt16 then some (.trunc .i64 .i16, .scalar .i16)
   else if fn == ``UInt64.toUInt8 then some (.trunc .i64 .i8, .scalar .i8)
   else if fn == ``UInt32.toUInt8 then some (.trunc .i32 .i8, .scalar .i8)
-  else none
+  else if fn == ``UInt32.toUInt16 then some (.trunc .i32 .i16, .scalar .i16)
+  else matchSignedPrimOp? fn
 
 /-- Map `Init` runtime functions (`p5_lane4_coverage_and_lto.json` graduated shims) to their exact
     `RuntimeAbi`-validated `lean_native_rt_*` C shim symbols and `LNIRType` return slots. -/
@@ -813,7 +816,7 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
     match ext? with
     | some c => c
     | none =>
-      if localNames.contains fn then mangleDeclName pkgPfx fn
+      if localNames.contains fn && ((Lean.getExportNameFor? env fn).isNone || sig.params.size != 0) then mangleDeclName pkgPfx fn
       else match Lean.getExportNameFor? env fn with
         | some (.str .anonymous s) => s
         | _ => Lean.getSymbolStem env fn
@@ -835,7 +838,7 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
 def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
     (pkgPfx : String := "") : Lean.CoreM (LNIR0.Module × List (String × String)) := do
   let env ← getEnv
-  let impureDecls := (Lean.Compiler.LCNF.impureExt.getState env).toList.map Prod.snd
+  let impureDecls := ConstFold.localImpureDecls env
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do
@@ -864,14 +867,14 @@ def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
       match lowerImpureDecl d pkgPfx (callees := callees) with
       | .ok lnDecl => accepted := accepted ++ [lnDecl]
       | .error reason => fallbacks := fallbacks ++ [(sym, reason)]
-  -- Nullary callees are data in `EmitC` output: they resolve to their `constReadSym` wrapper.
-  let externSigs := callees.filterMap fun (_, info) =>
+  -- Nullary callees are data in `EmitC` output (their `constReadSym` wrapper). An exported function has only its export name there.
+  let externSigs := callees.filterMap fun (n, info) =>
     if info.stockOnly then none
     else if info.isExtern then
       if info.directExtern then some (info.sym, info.params, info.retTy) else none
     else if info.arity == 0 then
       if info.constRead?.isSome then some (constReadSym info.sym, [], info.retTy) else none
-    else some (info.sym, info.params, info.retTy)
+    else if localNames.contains n && (Lean.getExportNameFor? env n).any (· != .mkSimple info.sym) then none else some (info.sym, info.params, info.retTy)
   let constReads := callees.filterMap fun (_, info) =>
     info.constRead?.map fun (cTy, cExpr) => (constReadSym info.sym, cTy, cExpr)
   return ({ moduleName := moduleName, decls := accepted, externSigs := externSigs,

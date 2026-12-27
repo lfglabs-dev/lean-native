@@ -4,12 +4,14 @@ import LeanNative.Proofs.LLVMAst.ModuleRoundtripProofs
 /-!
 # Track B (object lowering 28/n): non-vacuity of `pipeline_lower_sim_fn_obj_mem`
 
-The two real declarations `swarZeroByte` and its boxed wrapper `swarZeroByte___boxed`, as ingested from
-`benchmarks/Wave3Dogfood/JsonTape.lean`, form the module `swzMod`. `pipeLowerFnObjOK` holds for the
+The real declaration `swarZeroByte`, as ingested from `benchmarks/Wave3Dogfood/JsonTape.lean`, and a
+boxed wrapper `swzB` form the module `swzMod`. The wrapper returns the zero-byte mask together with the
+word. It is not the ingested `swarZeroByte___boxed`: `PerceusReuse` writes the single boxed word of that
+one into the cell it drops, and the fragment `sCodeO` has no `reuse`. `pipeLowerFnObjOK` holds for the
 wrapper by `decide`. With `rtOracleC`, the one-object heap `swzHeap` (a boxed `UInt64` holding `0`) and
 the concrete byte memory `swzMem` laying it out at address 4096, every hypothesis of
 `pipeline_lower_sim_fn_obj_mem` is discharged, so its conclusion is not vacuous: the lowered wrapper
-returns a pointer to a fresh boxed `0x8080808080808080`.
+returns a pointer to a fresh cell holding the mask and the word.
 -/
 
 namespace LeanNative.Proofs.Lowering.ObjRel
@@ -22,8 +24,8 @@ open LeanNative.Proofs.Passes.InlOwn LeanNative.Proofs.Passes.HeapRename LeanNat
 /-- `swarZeroByte (w : UInt64) : UInt64`, as ingested. -/
 def swzD : Decl := { name := "l___private_JsonTape_0__Wave3Dogfood_Json_swarZeroByte", params := [{ id := 0, name := "w", ty := (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)), borrow := false }], retTy := (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)), body := (.letLit 1 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) (LeanNative.IR.LNIR0.Lit.word (LeanNative.IR.ScalarTy.i64) 0x0101010101010101#64) (.letOp 2 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) (LeanNative.IR.LNIR0.PrimOp.sub (LeanNative.IR.ScalarTy.i64)) [0, 1] (.letOp 3 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) (LeanNative.IR.LNIR0.PrimOp.not (LeanNative.IR.ScalarTy.i64)) [0] (.letOp 4 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) (LeanNative.IR.LNIR0.PrimOp.band (LeanNative.IR.ScalarTy.i64)) [2, 3] (.letLit 5 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) (LeanNative.IR.LNIR0.Lit.word (LeanNative.IR.ScalarTy.i64) 0x8080808080808080#64) (.letOp 6 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) (LeanNative.IR.LNIR0.PrimOp.band (LeanNative.IR.ScalarTy.i64)) [4, 5] (.ret 6))))))), recursive := false }
 
-/-- `swarZeroByte___boxed (w : obj) : obj`, as ingested. -/
-def swzB : Decl := { name := "l___private_JsonTape_0__Wave3Dogfood_Json_swarZeroByte___boxed", params := [{ id := 0, name := "w", ty := (LeanNative.IR.LNIRType.obj), borrow := false }], retTy := (LeanNative.IR.LNIRType.obj), body := (.letOp 1 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) (LeanNative.IR.LNIR0.PrimOp.projScalar 0 (LeanNative.IR.ScalarTy.i64)) [0] (.rcDec 0 1 (.call 2 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) "l___private_JsonTape_0__Wave3Dogfood_Json_swarZeroByte" [1] (.alloc 3 0 [] [(2, LeanNative.IR.ScalarTy.i64)] (.ret 3))))), recursive := false }
+/-- A boxed wrapper of `swarZeroByte` that returns the pair of words `(swarZeroByte w, w)` in one cell. -/
+def swzB : Decl := { name := "l___private_JsonTape_0__Wave3Dogfood_Json_swarZeroByte___withWord", params := [{ id := 0, name := "w", ty := (LeanNative.IR.LNIRType.obj), borrow := false }], retTy := (LeanNative.IR.LNIRType.obj), body := (.letOp 1 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) (LeanNative.IR.LNIR0.PrimOp.projScalar 0 (LeanNative.IR.ScalarTy.i64)) [0] (.rcDec 0 1 (.call 2 (LeanNative.IR.LNIRType.scalar (LeanNative.IR.ScalarTy.i64)) "l___private_JsonTape_0__Wave3Dogfood_Json_swarZeroByte" [1] (.alloc 3 0 [] [(2, LeanNative.IR.ScalarTy.i64), (1, LeanNative.IR.ScalarTy.i64)] (.ret 3))))), recursive := false }
 
 def swzMod : Module := { moduleName := "JsonTape.swz", decls := [swzD, swzB] }
 
@@ -34,7 +36,7 @@ private def swzOptB : Decl := { swzB with body :=
   (.letOp 7 (.scalar .i64) (.sub .i64) [1, 6] (.letOp 8 (.scalar .i64) (.not .i64) [1]
   (.letOp 9 (.scalar .i64) (.band .i64) [7, 8]
   (.letLit 10 (.scalar .i64) (.word .i64 0x8080808080808080#64)
-  (.letOp 11 (.scalar .i64) (.band .i64) [9, 10] (.alloc 3 0 [] [(11, .i64)] (.ret 3)))))))))) }
+  (.letOp 11 (.scalar .i64) (.band .i64) [9, 10] (.alloc 3 0 [] [(11, .i64), (1, .i64)] (.ret 3)))))))))) }
 
 private def swzOpt : Module := { swzMod with decls := [swzD, swzOptB] }
 
@@ -59,9 +61,11 @@ private def swzLL : LLVMModule :=
           , .and_ "v9_4" .i64 (.reg "v7_2") (.reg "v8_3")
           , .and_ "v11_5" .i64 (.reg "v9_4") (.constInt .i64 0x8080808080808080#64)
           , .call (some "v3_6") (.ptr 0) "lean_native_rt_alloc_ctor"
-              [(.int .i32, .constInt .i32 0#32), (.int .i32, .constInt .i32 0#32), (.int .i32, .constInt .i32 8#32)]
+              [(.int .i32, .constInt .i32 0#32), (.int .i32, .constInt .i32 0#32), (.int .i32, .constInt .i32 16#32)]
           , .call none .void "lean_native_rt_ctor_set_uint64"
-              [(.ptr 0, .reg "v3_6"), (.int .i32, .constInt .i32 0#32), (.int .i64, .reg "v11_5")] ]
+              [(.ptr 0, .reg "v3_6"), (.int .i32, .constInt .i32 0#32), (.int .i64, .reg "v11_5")]
+          , .call none .void "lean_native_rt_ctor_set_uint64"
+              [(.ptr 0, .reg "v3_6"), (.int .i32, .constInt .i32 8#32), (.int .i64, .reg "v1_1")] ]
         term := .ret (some (.ptr 0, .reg "v3_6")) } ] } ] }
 
 private theorem swzLL_wellFormed : WellFormed swzLL := by
@@ -112,6 +116,11 @@ theorem allocBudget_lt {ok : String → Bool} : ∀ c, sCodeO ok c = true → al
   | .reuse .., h | .rcInc .., h | .cases .., h | .jp .., h | .jmp .., h | .guard .., h | .unreachable, h => by
     simp [sCodeO] at h
 
+/-- The limit is on the bytes: 128 `i8` fields are 128 bytes and pass, 128 `i64` fields are 1024 and do not. -/
+theorem sCodeO_scalar_bytes :
+    sCodeO (fun _ => false) (.alloc 1 0 [] (List.replicate 128 (0, .i8)) (.ret 1)) = true ∧
+    sCodeO (fun _ => false) (.alloc 1 0 [] (List.replicate 128 (0, .i64)) (.ret 1)) = false := by decide +kernel
+
 /-- The boxed input word. -/
 def swzW : BitVec 64 := 0x4142004344454600#64
 /-- `swarZeroByte swzW`: the high bit of every zero byte. -/
@@ -127,9 +136,9 @@ def swzφ : AddrMap := fun _ => 4096
 def swzMem : ByteMem :=
   { (ByteMem.empty.writeBytesAt 4096 (bytes8 1#64 ++ encodeLE 8 swzW.toNat)) with nextAlloc := 4112 }
 /-- The heap after the wrapper: the input cell is freed and the result cell is fresh. -/
-def swzHeapOut : Heap := { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := [(.i64, swzR)] })], nextAddr := 2 }
-/-- The observable result: a fresh boxed `swzR`. -/
-def swzQ : Val → Heap → Prop := fun v h => denote h v = some (.node 0 [] [(.i64, swzR)])
+def swzHeapOut : Heap := { cells := [(1, { rc := 1, tag := 0, objs := [], scalars := [(.i64, swzR), (.i64, swzW)] })], nextAddr := 2 }
+/-- The observable result: a fresh cell with `swzR` and `swzW`. -/
+def swzQ : Val → Heap → Prop := fun v h => denote h v = some (.node 0 [] [(.i64, swzR), (.i64, swzW)])
 
 theorem swz_obsClosed : ObsClosed [] swzQ := by
   intro v1 h1 v2 h2 hE hQ
@@ -205,14 +214,14 @@ theorem swz_hInv : HInv swzHeap := by
   · obtain ⟨rfl, rfl⟩ := swz_lookup ho; exact ⟨by decide, by simp [swzCell]⟩
   · obtain ⟨rfl, rfl⟩ := swz_lookup ho; decide
 
-theorem rtOracleC_objShims : ObjShims rtOracleC := by
+theorem rtOracleC_objShims : ObjShims rtOracleC modelAlloc := by
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := rtOracleC_all
-  exact ⟨h1, h2, rtOracleC_shimProj, h5, h7, h3, h4, h6, rtOracleC_shimDecNA⟩
+  exact ⟨h1, h2, rtOracleC_shimProj, h5, h7, h3, h4, h6⟩
 
-/-- **Non-vacuity of `pipeline_lower_sim_fn_obj_mem` on a real declaration.** For the boxed wrapper
-    `swarZeroByte___boxed` of `JsonTape`, every hypothesis is discharged with the runtime-shim oracle
+/-- **Non-vacuity of `pipeline_lower_sim_fn_obj_mem` on a real computation.** For the boxed wrapper
+    `swzB` of `swarZeroByte` from `JsonTape`, every hypothesis is discharged with the runtime-shim oracle
     `rtOracleC`, the one-object heap `swzHeap` and the byte memory `swzMem`. The lowered function, run
-    from `swzMem` on the pointer `4096`, returns a pointer to a fresh boxed `swzR` and leaves the memory
+    from `swzMem` on the pointer `4096`, returns a pointer to a fresh cell with `swzR` and `swzW` and leaves the memory
     related to the final heap. -/
 theorem swz_end_to_end :
     ∃ ll llfn, lowerModuleChecked (subOf (optimizeModule swzMod).1
@@ -223,7 +232,8 @@ theorem swz_end_to_end :
         (∀ j, execBlockBy (RC rtOracleC ll k) llfn (j + 1) σ entry = .returned (some lv) mem') ∧
         swzQ v h' ∧ ValRel φ' v lv ∧ HeapMemS φ' h' mem' := by
   obtain ⟨ll, hl, H⟩ := pipeline_lower_sim_fn_obj_mem (ext := fun _ _ _ _ => False) [swzD.name, swzB.name] swzB.name
-    LeanNative.Proofs.Passes.UnboxSim.extRename_false LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
+    (LeanNative.Proofs.Passes.ExtOn.extRenameOn_all LeanNative.Proofs.Passes.UnboxSim.extRename_false)
+    (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _) LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
       LeanNative.Proofs.Passes.ScalarSetter.spec_none
     (fun _ _ _ _ _ hF _ => hF.elim) (fun _ _ _ _ _ _ hF _ => hF.elim) swz_pipeLowerFnObjOK rtOracleC_objShims
   obtain ⟨d', llfn, hd', -, hll, hk⟩ := H swzB [] swzEnv swzHeap swzQ [.ptr 0] [.ptr (BitVec.ofNat 64 4096)] swzφ rfl
@@ -233,8 +243,8 @@ theorem swz_end_to_end :
     have := swz_pipeLowerFnObjOK
     simp only [pipeLowerFnObjOK, Bool.and_eq_true] at this
     have h2 := this.2; rw [hd'] at h2; exact h2
-  have hR : swzMem.nextAlloc + allocBudget d'.body < 2 ^ 63 := by
-    have := allocBudget_lt _ hB; simp only [swzMem]; omega
+  have hR : modelAlloc swzMem (blocksOf swzφ swzHeap) (allocBudget d'.body) := by
+    have := allocBudget_lt _ hB; simp only [modelAlloc, swzMem]; omega
   refine ⟨ll, llfn, hl, hll, fun k => ?_⟩
   obtain ⟨entry, σ, lv, mem', v, ty, h', φ', he, hb, hx, hq, hv, hm, -⟩ := hk k swzMem [] swz_heapMemS swz_hInv hR
   refine ⟨entry, σ, lv, mem', v, h', φ', he, hb, hx, hq, ?_, hm⟩

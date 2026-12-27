@@ -12,9 +12,9 @@ import LeanNative.Proofs.Passes.InlineDanglingReject
   checker for every external signature.
 * #100 (`aliasModule`, two parameters alias one cell with `rc = 1`) passes the checker: the
   aliasing is a property of the call configuration, and `OwnAdm.aliasCfg_not_ownAdm` rejects it.
-* New counterexample `wordSlotModule`: Perceus fuses on the static type, so a word in an `obj`
-  slot makes the optimized `reuse` stuck (`perceus_not_modRefines_wordSlot`, for every oracle and
-  every admission of the empty configuration). The checker rejects it (`own_rejects_wordSlot`).
+* `wordSlotModule`: a word in an `obj` slot. Fusion needs a proof in the code that the slot holds
+  a boxed number, so this module is left alone (`wordSlot_not_fused`). The checker rejects it too
+  (`own_rejects_wordSlot`).
 * Non-vacuity: `ownModule` fuses a dead owned parameter; it is in the fragment for every external
   signature and outside `LocalUnique`.
 -/
@@ -53,10 +53,12 @@ theorem aliasModule_ownOK : OwnOK borrowAllSig PerceusAliasReject.aliasModule :=
 
 /-! ## Non-vacuity -/
 
-/-- `f (x0 : obj) := dec x0; alloc x1 := ctor0; ret x1`: a dead owned parameter is reused. -/
+/-- `f (x0 : obj) := x2 := x0.scalar[0]; dec x0; alloc x1 := ctor0 [] [x2]; ret x1`: a dead owned
+    box is reused. -/
 def ownDecl : Decl :=
   { name := "f", params := [{ id := 0, ty := .obj }], retTy := .obj,
-    body := .rcDec 0 1 (.alloc 1 0 [] [] (.ret 1)) }
+    body := .letOp 2 (.scalar .i64) (.projScalar 0 .i64) [0]
+      (.rcDec 0 1 (.alloc 1 0 [] [(2, .i64)] (.ret 1))) }
 
 def ownModule : Module := { moduleName := "own", decls := [ownDecl] }
 
@@ -67,48 +69,26 @@ theorem ownModule_ownOK (extSig : Sig) : OwnOK extSig ownModule := by
 
 theorem ownModule_not_localUnique : ¬ PerceusUniq.LocalUnique ownModule := by decide
 
-theorem ownModule_fuses : (runDecl ownDecl).body = .reuse 1 0 0 [] [] (.ret 1) := rfl
+theorem ownModule_fuses : (runDecl ownDecl).body =
+    .letOp 2 (.scalar .i64) (.projScalar 0 .i64) [0]
+      (.reuse 1 0 0 [] [(2, .i64)] (.ret 1)) := rfl
 
-/-! ## A new counterexample: a word in an object slot
+/-! ## A word in an object slot
 
-Perceus fuses on the static type: `x0 : obj` holding a word literal is still a fusion slot. The
-reference decrements the word (a no-op) and allocates; the optimized `reuse` on a word is stuck.
-The first version of the checker spent kind-`1` classes for free, so it accepted this module; the
-checker now refuses to spend a kind-`1` class. -/
+`x0 : obj` holds a word. A `reuse` of it would be stuck, while the reference decrements the word (a
+no-op) and allocates. Object types therefore do not justify fusion; a 64-bit read of the slot does,
+because it is stuck on a word. -/
 
-/-- `f () := x0 : obj := word 0; dec x0; alloc x1 := ctor0; ret x1`. -/
+/-- `f () := x0 : obj := word 0; x2 := 0; dec x0; alloc x1 := ctor0 [] [x2]; ret x1`. -/
 def wordSlotDecl : Decl :=
   { name := "f", params := [], retTy := .obj,
-    body := .letLit 0 .obj (.word .i64 0) (.rcDec 0 1 (.alloc 1 0 [] [] (.ret 1))) }
+    body := .letLit 0 .obj (.word .i64 0) (.letLit 2 (.scalar .i64) (.word .i64 0)
+      (.rcDec 0 1 (.alloc 1 0 [] [(2, .i64)] (.ret 1)))) }
 
 def wordSlotModule : Module := { moduleName := "wordSlot", decls := [wordSlotDecl] }
 
-theorem wordSlot_fuses : (runDecl wordSlotDecl).body =
-    .letLit 0 .obj (.word .i64 0) (.reuse 1 0 0 [] [] (.ret 1)) := rfl
-
-/-- **Perceus is unsound on `wordSlotModule`** for every oracle and every admission that admits
-    the empty configuration. -/
-theorem perceus_not_modRefines_wordSlot {ext : ExtOracle} {Adm : DeclAdmitted}
-    (hA : Adm "f" [] [] [] {}) : ¬ ModRefines ext Adm wordSlotModule (runModule wordSlotModule) := by
-  intro hM
-  obtain ⟨d', hd', -, hRef⟩ := hM "f" wordSlotDecl rfl
-  have hd'eq : d' = runDecl wordSlotDecl := by
-    have : (runModule wordSlotModule).decls.find? (·.name == "f") = some (runDecl wordSlotDecl) := rfl
-    rw [this] at hd'
-    exact (Option.some.inj hd').symm
-  subst hd'eq
-  have hE : OmniEval (progOf ext wordSlotModule) [] [] {} wordSlotDecl.body (fun _ _ => True) := by
-    refine .letLit (.rcDec (h' := {}) rfl (by simp [heapRcDec, evalLit, heapRcDecAux]) (.alloc rfl rfl rfl ?_))
-    exact .ret rfl (by simp [valWellFormed, Heap.isLive, Heap.lookup?, Heap.writeCell]) trivial
-  have hOpt := hRef [] [] {} (fun _ _ => True) hA (fun _ _ _ _ _ _ => trivial) hE
-  rw [wordSlot_fuses] at hOpt
-  cases hOpt with
-  | letLit hk =>
-    cases hk with
-    | reuse hsl _ _ hR _ =>
-      simp [VarEnv.lookup?, VarEnv.bind, evalLit] at hsl
-      subst hsl
-      simp [heapReuse] at hR
+/-- The whole pass leaves the module alone. -/
+theorem wordSlot_not_fused : runModule wordSlotModule = wordSlotModule := rfl
 
 theorem own_rejects_wordSlot (sig : Sig) : okDecl sig wordSlotDecl = false := rfl
 

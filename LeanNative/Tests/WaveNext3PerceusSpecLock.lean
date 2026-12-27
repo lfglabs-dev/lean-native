@@ -12,7 +12,7 @@ example {ρ : LEnv} {h : Heap} {m : MonoDecl} {p : PerceusCode}
       LCNFEval prog ρ [] h p.impure (MonoImpureRel t) := perceusCert_sound hc prog
 
 example {m : LLVMModule} (hm : parseModule coreRuntimeShimsLL = some m) :
-    ObjShims (moduleObjOracle m) := parsed_obj_shims hm
+    ObjShims (moduleObjOracle m) modelAlloc := parsed_obj_shims hm
 
 example (st : LowerState) (d : RegName) (xs : List LeanNative.IR.VarId) (h : xs.length ≥ 256) :
     emitCtorInitSeq st none d 0 xs [] = none := by

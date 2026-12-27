@@ -258,7 +258,18 @@ theorem length_eq_of_beq {α : Type} [BEq α] :
 theorem evalLit_ne_ptr (l : Lit) (a : Addr) : evalLit l ≠ .ptr a := by
   cases l <;> simp [evalLit]
 
-theorem matchCases_rel {n₀ : Nat} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {D : List VarId}
+theorem foldl_bind_lookup_ne {x : VarId} :
+    ∀ {xs : List VarId} {vs : List Val} {env : VarEnv}, x ∉ xs →
+      ((xs.zip vs).foldl (fun e (x, v) => e.bind x v) env).lookup? x = env.lookup? x
+  | [], _, _, _ => rfl
+  | _ :: _, [], _, _ => rfl
+  | y :: xs, v :: vs, env, h => by
+    simp only [List.mem_cons, not_or] at h
+    simp only [List.zip_cons_cons, List.foldl_cons]
+    rw [foldl_bind_lookup_ne h.2, lookup_bind]
+    simp [h.1]
+
+theorem matchCases_look {hR hO : Heap} (H : LookRel ρ hR hO) {D : List VarId}
     {envR envO : VarEnv} (hE : EnvRel ρ D envR envO) {sR sO : Val} (hs : ValRel ρ sR sO)
     (P : Alt Code → Alt Code → Prop) (Qd : Code → Code → Prop) :
     ∀ {alts alts' : List (Alt Code)} {dR dO : Option Code} {envR' : VarEnv} {br : Code},
@@ -266,8 +277,9 @@ theorem matchCases_rel {n₀ : Nat} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {
       matchCases sR hR envR alts dR = some (envR', br) →
       ∃ envO' br', matchCases sO hO envO alts' dO = some (envO', br') ∧
         ((∃ a a', SamePat a a' ∧ P a a' ∧ br = altBody a ∧ br' = altBody a' ∧
-            EnvRel ρ (D.filter fun x => !(altBinders a).contains x) envR' envO') ∨
-          (Qd br br' ∧ EnvRel ρ D envR' envO'))
+            EnvRel ρ (D.filter fun x => !(altBinders a).contains x) envR' envO' ∧
+            ∀ x, x ∉ altBinders a → envR'.lookup? x = envR.lookup? x) ∨
+          (Qd br br' ∧ EnvRel ρ D envR' envO' ∧ envR' = envR))
   | [], [], dR, dO, envR', br, _, hd, hM => by
     cases dR with
     | none => simp [matchCases] at hM
@@ -275,7 +287,7 @@ theorem matchCases_rel {n₀ : Nat} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {
       simp only [matchCases, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hM
       obtain ⟨rfl, rfl⟩ := hM
       obtain ⟨c', rfl, hq⟩ := hd c rfl
-      exact ⟨envO, c', rfl, .inr ⟨hq, hE⟩⟩
+      exact ⟨envO, c', rfl, .inr ⟨hq, hE, rfl⟩⟩
   | .litAlt l body :: rest, .litAlt l' body' :: rest', dR, dO, envR', br, hA, hd, hM => by
     obtain ⟨rfl, hP, hR'⟩ := hA
     have heq : (evalLit l.normalized == sO) = (evalLit l.normalized == sR) := by
@@ -288,11 +300,11 @@ theorem matchCases_rel {n₀ : Nat} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {
     · rename_i hc
       simp only [hc, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hM
       obtain ⟨rfl, rfl⟩ := hM
-      refine ⟨envO, body', rfl, .inl ⟨.litAlt l body, .litAlt l body', rfl, hP, rfl, rfl, ?_⟩⟩
+      refine ⟨envO, body', rfl, .inl ⟨.litAlt l body, .litAlt l body', rfl, hP, rfl, rfl, ?_, fun _ _ => rfl⟩⟩
       simpa [altBinders, filter_nil_contains, filter_true'] using hE
     · rename_i hc
       simp only [hc] at hM
-      exact matchCases_rel H hE hs P Qd hR' hd hM
+      exact matchCases_look H hE hs P Qd hR' hd hM
   | .ctorAlt tag ob sb body :: rest, .ctorAlt tag' ob' sb' body' :: rest', dR, dO, envR', br, hA, hd,
       hM => by
     obtain ⟨⟨rfl, rfl, rfl⟩, hP, hR'⟩ := hA
@@ -308,7 +320,7 @@ theorem matchCases_rel {n₀ : Nat} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {
       | none => rw [hl] at hM; cases hM
       | some o =>
         rw [hl] at hM
-        obtain ⟨o', ho', hrc, htag, hsc, hobjs⟩ := lookup_rel H hab hl
+        obtain ⟨o', ho', hrc, htag, hsc, hobjs⟩ := H _ _ _ hab hl
         rw [ho']
         simp only [htag, hsc, valsRel_length hobjs]
         by_cases ht : (o.tag == tag) = true
@@ -317,12 +329,15 @@ theorem matchCases_rel {n₀ : Nat} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {
             obtain ⟨rfl, rfl⟩ := hM
             simp only [Bool.and_eq_true] at he
             exact ⟨envO, body', ⟨rfl, rfl⟩, .inl ⟨.ctorAlt tag ob sb body, .ctorAlt tag ob sb body',
-              ⟨rfl, rfl, rfl⟩, hP, rfl, rfl, hemp he.1 he.2⟩⟩
+              ⟨rfl, rfl, rfl⟩, hP, rfl, rfl, hemp he.1 he.2, fun _ _ => rfl⟩⟩
           · by_cases h2 : (ob.length == o.objs.length && sb.map Prod.snd == o.scalars.map Prod.fst) = true
             · simp only [ht, he, h2, ↓reduceIte] at hM ⊢
               obtain ⟨rfl, rfl⟩ := hM
               refine ⟨_, body', rfl, .inl ⟨.ctorAlt tag ob sb body, .ctorAlt tag ob sb body',
-                ⟨rfl, rfl, rfl⟩, hP, rfl, rfl, ?_⟩⟩
+                ⟨rfl, rfl, rfl⟩, hP, rfl, rfl, ?_, fun x hx => ?_⟩⟩
+              rotate_left
+              · simp only [altBinders, List.mem_append, not_or] at hx
+                rw [foldl_bind_lookup_ne hx.2, foldl_bind_lookup_ne hx.1]
               simp only [Bool.and_eq_true, beq_iff_eq] at h2
               have h2l := length_eq_of_beq h2.2
               have hrel := foldl_bind_rel (D := D.filter fun y => !ob.contains y)
@@ -336,7 +351,7 @@ theorem matchCases_rel {n₀ : Nat} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {
             · simp only [ht, he, h2, ↓reduceIte] at hM
               cases hM
         · simp only [ht] at hM ⊢
-          exact matchCases_rel H hE hs P Qd hR' hd hM
+          exact matchCases_look H hE hs P Qd hR' hd hM
     · rw [hso] at hs ⊢
       cases sR with
       | ptr a => exact absurd rfl (hnp a)
@@ -348,15 +363,30 @@ theorem matchCases_rel {n₀ : Nat} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {
           obtain ⟨rfl, rfl⟩ := hM
           simp only [Bool.and_eq_true] at h1
           exact ⟨envO, body', rfl, .inl ⟨.ctorAlt tag ob sb body, .ctorAlt tag ob sb body',
-            ⟨rfl, rfl, rfl⟩, hP, rfl, rfl, hemp h1.1.2 h1.2⟩⟩
+            ⟨rfl, rfl, rfl⟩, hP, rfl, rfl, hemp h1.1.2 h1.2, fun _ _ => rfl⟩⟩
         · rename_i h1
           simp only [h1, Bool.false_eq_true, ↓reduceIte] at hM
-          exact matchCases_rel H hE hs P Qd hR' hd hM
+          exact matchCases_look H hE hs P Qd hR' hd hM
       | word _ _ => simp [matchCases] at hM
       | unit => simp [matchCases] at hM
   | [], _ :: _, _, _, _, _, hA, _, _ => hA.elim
   | _ :: _, [], _, _, _, _, hA, _, _ => hA.elim
   | .litAlt _ _ :: _, .ctorAlt _ _ _ _ :: _, _, _, _, _, hA, _, _ => hA.1.elim
   | .ctorAlt _ _ _ _ :: _, .litAlt _ _ :: _, _, _, _, _, hA, _, _ => hA.1.elim
+
+theorem matchCases_rel {n₀ : Nat} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {D : List VarId}
+    {envR envO : VarEnv} (hE : EnvRel ρ D envR envO) {sR sO : Val} (hs : ValRel ρ sR sO)
+    (P : Alt Code → Alt Code → Prop) (Qd : Code → Code → Prop)
+    {alts alts' : List (Alt Code)} {dR dO : Option Code} {envR' : VarEnv} {br : Code}
+    (hA : AltsRel P alts alts') (hd : ∀ c, dR = some c → ∃ c', dO = some c' ∧ Qd c c')
+    (hM : matchCases sR hR envR alts dR = some (envR', br)) :
+    ∃ envO' br', matchCases sO hO envO alts' dO = some (envO', br') ∧
+      ((∃ a a', SamePat a a' ∧ P a a' ∧ br = altBody a ∧ br' = altBody a' ∧
+          EnvRel ρ (D.filter fun x => !(altBinders a).contains x) envR' envO') ∨
+        (Qd br br' ∧ EnvRel ρ D envR' envO')) := by
+  obtain ⟨e, b, h, h' | h'⟩ := matchCases_look H.look hE hs P Qd hA hd hM
+  · obtain ⟨a, a', h1, h2, h3, h4, h5, -⟩ := h'
+    exact ⟨e, b, h, .inl ⟨a, a', h1, h2, h3, h4, h5⟩⟩
+  · exact ⟨e, b, h, .inr ⟨h'.1, h'.2.1⟩⟩
 
 end LeanNative.Proofs.Passes.HeapRename
