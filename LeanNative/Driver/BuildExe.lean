@@ -780,9 +780,10 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
     falling back to `withElaboratedFile` when a candidate `.olean` is absent, stale, or fails before
     validation starts (`withIngestInput`). Both routes run `ingestValidatedForMode`; `strict` makes
-    every rejection throw (the CLI default). `inspect` sees what the source route ingested. -/
+    every rejection throw (the CLI default). `inspect` sees what the source route ingested. `ltoMode` is asked for only
+    after that: finding the default can take longer than `inspect` needs it. -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
-    (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
+    (ltoMode : IO String := pure "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
     (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
     IO (LNIR0.Module × BackendReceipt × String) :=
@@ -792,7 +793,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         ingestFromOleanRaw label targetMod mode strict mutate validationStarted enableDataflow
       if mode == .lnir && directImportMods.any (· != `Init) then
         throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
-      let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch ltoMode
+      let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch (← ltoMode)
         enableDataflow cands
       return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
@@ -806,7 +807,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
         inspect rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
-        let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
+        let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch (← ltoMode)
           enableDataflow cands
         let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
         return (closedMod, { recp with staticRuntime }, cOut)
@@ -889,17 +890,33 @@ def fatLtoLinks (clang : String) (extra : Array String := #[]) : IO Bool := do
     return syms.any (·.2 == "main") && !syms.any (·.2 == "lean_native_probe")
   catch _ => return false
 
-initialize bundledFatLto : IO.Ref (Option Bool) ← IO.mkRef none
+initialize bundledFatLto : IO.Ref (Option (Task (Except IO.Error Bool))) ← IO.mkRef none
+
+/-- The test of the toolchain's bundled `clang` for `canFatLto`, once in a process and in its own thread. -/
+def startFatLto : IO (Task (Except IO.Error Bool)) := do
+  if let some started ← bundledFatLto.get then return started
+  let test ← IO.asTask (prio := .dedicated) do
+    let bundled := (← resolveLeanSysroot) / "bin" / "clang"
+    if ← bundled.pathExists then fatLtoLinks bundled.toString else pure false
+  bundledFatLto.set (some test)
+  return test
+
+/-- Whether this process may run on one core only, on Linux. Work beside other work then only costs time. -/
+def onOneCore : IO Bool := do
+  try return (← IO.FS.lines "/proc/self/status").any fun line =>
+    line.startsWith "Cpus_allowed_list:" && !line.any fun c => c == '-' || c == ','
+  catch _ => return false
+
+/-- Waits for the test if it was started. The end of `main` does that too, but `IO.Process.exit` does not, and then the
+    test would leave its temporary folder behind. -/
+def waitFatLto : IO Unit := do
+  if let some started ← bundledFatLto.get then let _ ← IO.wait started
 
 /-- Whether this build can optimize `stock.o` together with `lnir.o`: with the toolchain's bundled `clang`, which
     `resolveClangBin` takes when it is there, outside macOS, if `fatLtoLinks`. Other compilers are not tested. -/
 def canFatLto (arch : TargetArch) : IO Bool := do
   if arch.isDarwin then return false
-  if let some known ← bundledFatLto.get then return known
-  let bundled := (← resolveLeanSysroot) / "bin" / "clang"
-  let works ← if ← bundled.pathExists then fatLtoLinks bundled.toString else pure false
-  bundledFatLto.set (some works)
-  return works
+  ofExcept (← IO.wait (← startFatLto))
 
 /-- `build-exe --lto` when none is given: `thin` for a hybrid build from source where `canFatLto`. `off` for
     `--backend=lnir` (`validate_artifact.py` compares its bytes), `--from-olean` and a replaced kernel
@@ -910,7 +927,8 @@ def defaultLtoMode (mode : BackendMode) (arch : TargetArch) (fromOlean : Bool) :
 
 /-- What the stage-4 policy digest records as the LTO mode: it also says whether `stock.o` took part. -/
 def policyLtoMode (mode : BackendMode) (ltoMode : String) (arch : TargetArch) : IO String := do
-  return if ltoMode == "thin" && mode != .lnir && (← canFatLto arch) then "thin+stock" else ltoMode
+  if ltoMode != "thin" || mode == .lnir then return ltoMode
+  return if ← canFatLto arch then "thin+stock" else ltoMode
 
 /-- The symbols that `nm args` reports for the machine code of `obj`. From a fat LTO object a relocatable link
     without `--fat-lto-objects` first drops the bitcode: GNU `nm` with LLVM's linker plugin installed reads the bitcode
@@ -1254,7 +1272,7 @@ def buildExecutable (filePath outBin : String) (mode : BackendMode)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (enableDataflow : Bool := false) :
     IO (LNIR0.Module × String × BackendReceipt) := do
-  let (nativeMod, receipt, stockC) ← classifyAndEmitSource filePath mode arch ltoMode fromOlean? strict
+  let (nativeMod, receipt, stockC) ← classifyAndEmitSource filePath mode arch (pure ltoMode) fromOlean? strict
     (enableDataflow := enableDataflow)
   buildExecutableFromClassified nativeMod receipt stockC outBin arch optFlag ltoMode
 

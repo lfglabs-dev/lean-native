@@ -208,4 +208,71 @@ run_cmd do
       let got ← build dir "off" stock "" (text? := nothing) (runtime? := runtime?)
       require s!"prebuilt object, symbols of {what}: {got}" ((got.splitOn part).length == 2)
 
+/-- Runs `build-exe` with a toolchain whose `clang` first does `onTest`, in `dir`, when it is started for `fatLtoLinks`.
+    The answer: exit code, output, how often that was, and what is left in the folder for temporary files. `oneCore`: the
+    build may use only the first core that is allowed here. -/
+private def cli (dir : System.FilePath) (source onTest : String) (flags : Array String) (oneCore : Bool := false) :
+    IO (UInt32 × String × Nat × Nat) := do
+  let real ← resolveLeanSysroot
+  let root := dir / "toolchain"
+  let tmp := dir / "tmp"
+  let _ ← runCheckedCmd "sh" #["-c", "rm -rf \"$2\" && mkdir -p \"$2/toolchain/bin\" \"$2/tmp\" && ln -s \"$1\"/* \"$2/toolchain\" 2> \"$2/ln\"; " ++
+    "rm -f \"$2/toolchain/bin/bin\"; ln -s \"$1\"/bin/* \"$2/toolchain/bin\" && rm \"$2/toolchain/bin/clang\"",
+    "sh", real.toString, dir.toString]
+  let clang := (root / "bin" / "clang").toString
+  IO.FS.writeFile clang (s!"#!/bin/sh\ncase \"$*\" in *callee.c*)\n  cd '{dir}' && echo test >> tests\n  {onTest}\n  cd - > /dev/null\nesac\n" ++
+    s!"exec '{real / "bin" / "clang"}' \"$@\"\n")
+  let _ ← runCheckedCmd "chmod" #["+x", clang]
+  IO.FS.writeFile (dir / "main.lean") source
+  let out ← IO.Process.output {
+    cmd := "sh"
+    args := #["-c", (if oneCore then "taskset -cp $(sed -n 's/^Cpus_allowed_list:[^0-9]*\\([0-9]*\\).*/\\1/p' /proc/self/status) $$ > /dev/null && " else "") ++
+      "exec .lake/build/bin/lean-native build-exe \"$@\"", "sh", (dir / "main.lean").toString, "-o", (dir / "exe").toString] ++ flags
+    env := #[("LEAN_SYSROOT", some root.toString), ("TMPDIR", some tmp.toString), ("LEAN_NATIVE_TELEMETRY", some "off"),
+      ("LEAN_NATIVE_CACHE_DIR", some (dir / "cache").toString)] }
+  let tests ← if ← (dir / "tests").pathExists then pure (← IO.FS.lines (dir / "tests")).size else pure 0
+  return (out.exitCode, out.stdout ++ out.stderr, tests, (← tmp.readDir).size)
+
+/-- A command that ends when the file `name` exists, or fails after 20 seconds. -/
+private def waitsFor (name : System.FilePath) : String :=
+  s!"for _ in [0:1000] do\n    if ← System.FilePath.pathExists {name.toString.quote} then return\n    IO.sleep 20\n" ++
+  s!"  throw <| IO.userError \"no file\""
+
+-- `build-exe` tests the toolchain while the file is elaborated, only if the answer is needed, and never ends before the test
+run_cmd do
+  unless linux && (← System.FilePath.pathExists ".lake/build/bin/lean-native") do return
+  IO.FS.withTempDir fun top => do
+    let dir := top / "work"
+    let hello := "def main : IO Unit := IO.println \"hello\"\n"
+    -- each of the two ends only after it has seen the other start; a test that fails means `off`
+    let meets := s!"#eval (do\n  IO.FS.writeFile {(dir / "elaborating").toString.quote} \"\"\n  {waitsFor (dir / "tests")} : IO Unit)\n"
+    let sees := "i=0; until [ -e elaborating ]; do i=$((i+1)); [ $i -lt 1000 ] || exit 1; sleep 0.02; done"
+    unless ← onOneCore do
+      let (code, out, tests, left) ← cli dir (meets ++ hello) sees #["--backend=hybrid"]
+      require s!"beside elaboration: {code} {tests} {left} {out}"
+        (code == 0 && tests == 1 && left == 0 && (out.splitOn "\"lto_mode\":\"thin\"").length == 2)
+      -- the source is refused while the test still runs
+      let refused := s!"#eval (do\n  {waitsFor (dir / "tests")} : IO Unit)\n#eval (throw (IO.userError \"refused\") : IO Unit)\n"
+      let (code, out, tests, left) ← cli dir (refused ++ hello) "sleep 2; echo > ended" #["--backend=hybrid"]
+      require s!"refused source: {code} {tests} {left} {out}"
+        (code == 1 && tests == 1 && left == 0 && (out.splitOn "refused").length > 1 && (← (dir / "ended").pathExists))
+    -- on one core the test comes after elaboration; earlier it would fail here
+    let slow := s!"#eval (do\n  IO.sleep 2000\n  IO.FS.writeFile {(dir / "elaborated").toString.quote} \"\" : IO Unit)\n"
+    let (code, out, tests, left) ← cli dir (slow ++ hello) "[ -e elaborated ] || exit 1" #["--backend=hybrid"] (oneCore := true)
+    require s!"one core: {code} {tests} {left} {out}"
+      (code == 0 && tests == 1 && left == 0 && (out.splitOn "\"lto_mode\":\"thin\"").length == 2)
+    -- the answer of the test decides
+    let (code, out, tests, left) ← cli dir hello "exit 1" #["--backend=hybrid"]
+    require s!"a toolchain that cannot: {code} {tests} {left} {out}"
+      (code == 0 && tests == 1 && left == 0 && (out.splitOn "\"lto_mode\":\"off\"").length == 2)
+    -- where the answer is not needed; the second is refused, by its import or its `main`, and the third is parallel
+    let sum := "def sum (n : UInt64) : UInt64 := (List.range n.toNat).foldl (fun acc i =>\n  let x := UInt64.ofNat i\n  acc + x * x) 0\n" ++
+      "def main (args : List String) : IO Unit := IO.println s!\"{sum args.length.toUInt64}\"\n"
+    for (source, flags, want) in [(hello, #["--backend=hybrid", "--lto=off"], 0), (hello, #["--backend=lnir"], 0),
+        (sum, #["--backend=hybrid", "--enable-dataflow", "--dataflow-workers=4"], 0),
+        (hello, #["--backend=hybrid", "--enable-dataflow", "--dataflow-workers=4"], 1),
+        (hello, #["--backend=hybrid", "--lto=thin"], 1)] do
+      let (_, out, tests, left) ← cli dir source "" flags
+      require s!"{flags}: {tests} {left} {out}" (tests == want && left == 0)
+
 end LeanNative.Tests.ThinLto

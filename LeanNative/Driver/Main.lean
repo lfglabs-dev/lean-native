@@ -73,7 +73,7 @@ def runWave1Rows (workDir : System.FilePath) : IO Bool := do
     let src := (workDir / s!"{row.name}.lean").toString
     let bin := (workDir / s!"{row.name}.bin").toString
     IO.FS.writeFile src row.source
-    let (mod, recp, stockC) ← classifyAndEmitSource src .hybrid TargetArch.hostDefault "off"
+    let (mod, recp, stockC) ← classifyAndEmitSource src .hybrid TargetArch.hostDefault (pure "off")
     let (_, llPath, _) ← buildExecutableFromClassified mod recp stockC bin TargetArch.hostDefault "-O2" "off"
     let ll ← IO.FS.readFile llPath
     let out ← IO.Process.output { cmd := bin, args := #[] }
@@ -96,7 +96,7 @@ private def runNatCountdown (workDir : System.FilePath) : IO Bool := do
      "  | n + 1, acc => count n (acc + n.toUInt64)\n" ++
      "def main (args : List String) : IO Unit := do\n" ++
      "  for arg in args do IO.println (count arg.toNat! 9)\n")
-  let (mod, recp, stockC) ← classifyAndEmitSource src .hybrid TargetArch.hostDefault "off"
+  let (mod, recp, stockC) ← classifyAndEmitSource src .hybrid TargetArch.hostDefault (pure "off")
   let guarded := mod.decls.any fun d => d.name == "l_count" && match d.body with
     | .call _ _ "lean_native_rt_is_scalar" _ _ => true
     | _ => false
@@ -158,7 +158,7 @@ def runSelfTest : IO UInt32 := do
       pure false
     else
       let hybBin := (workDir / "hello_hyb").toString
-      let (hybMod, hybRec, stockC) ← classifyAndEmitSource srcFile .hybrid TargetArch.hostDefault "off"
+      let (hybMod, hybRec, stockC) ← classifyAndEmitSource srcFile .hybrid TargetArch.hostDefault (pure "off")
       let _ ← buildExecutableFromClassified hybMod hybRec stockC hybBin TargetArch.hostDefault "-O2" "off"
       let runOut ← IO.Process.output { cmd := hybBin, args := #[] }
       -- Adversarial sentinel link test: override `l_callerPure` in `lnir.o` to return `777` and verify
@@ -182,10 +182,10 @@ def runSelfTest : IO UInt32 := do
       if !passed then
         IO.eprintln s!"[self-test] FAIL: hyb={runOut.stdout.quote} sentinel={sentinelOut.stdout.quote} rec={hybRec.toJson}"
       -- Fail-closed ingest validation on the duplicate-binder mutant of `l_callerNat`.
-      let (_, mutRec, _) ← classifyAndEmitSource srcFile .hybrid TargetArch.hostDefault "off"
+      let (_, mutRec, _) ← classifyAndEmitSource srcFile .hybrid TargetArch.hostDefault (pure "off")
         (mutate := dupBinderMutant "l_callerNat")
       let strictRejected ← try
-        let _ ← classifyAndEmitSource srcFile .hybrid TargetArch.hostDefault "off"
+        let _ ← classifyAndEmitSource srcFile .hybrid TargetArch.hostDefault (pure "off")
           (strict := true) (mutate := dupBinderMutant "l_callerNat")
         pure false
       catch e => pure ((toString e).startsWith "[lean-native] fail-closed: ingest validation rejected")
@@ -331,9 +331,19 @@ def optimizeValidated (srcPath : String) (outDir : System.FilePath) (runs : Nat)
         throw <| IO.userError s!"[lean-native] optimize: fail-closed: ingest validation rejected {rejected}")
     (withPrivateBenchDir bench)
 
-/-- The `--lto` of a `build-exe` command line, or its default. -/
+/-- The `--lto` of a `build-exe` command line, or its default, which is looked for only if it is needed. -/
 def buildLtoMode (rest : List String) (mode : BackendMode) : IO String := do
+  let given := findFlagVal rest "--lto" ""
+  if !given.isEmpty then return given
   return findFlagVal rest "--lto" (← defaultLtoMode mode TargetArch.hostDefault (parseFromOleanArg? rest).isSome)
+
+/-- Whether a `build-exe` command line surely needs `canFatLto`. Not with `--dataflow-workers`: only a refused parallel
+    build uses LTO, and then `canFatLto` does the test when it is asked. -/
+def needsFatLto (rest : List String) (mode : BackendMode) : Bool :=
+  !rest.any (·.startsWith Par.flagName) && match findFlagVal rest "--lto" "" with
+    | "thin" => mode != .lnir
+    | "" => mode == .hybrid && (parseFromOleanArg? rest).isNone
+    | _ => false
 
 /-- Links a classified module and reports it: the stage-4 receipt, the backend receipt and telemetry. Only a build with a
     kernel has its LLVM text already, `text?`, and a `stage`: it links there and takes the digest of the executable, and
@@ -472,13 +482,13 @@ def runMain (args : List String) : IO UInt32 := do
       let fromOlean? := parseFromOleanArg? rest
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
-          let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch "off" fromOlean? (strict := true)
+          let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch (pure "off") fromOlean? (strict := true)
             (mutate := ← ingestMutantFromEnv)
           let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, some oleanMod =>
-          let (mod, _, _) ← classifyAndEmitSource "" .hybrid arch "off" (some oleanMod) (strict := true)
+          let (mod, _, _) ← classifyAndEmitSource "" .hybrid arch (pure "off") (some oleanMod) (strict := true)
             (mutate := ← ingestMutantFromEnv)
           let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
@@ -496,9 +506,12 @@ def runMain (args : List String) : IO UInt32 := do
         IO.eprintln "[lean-native] build-exe requires a <file.lean> input or --from-olean <Mod>"
         return 1
       let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
+      if needsFatLto rest mode && !TargetArch.hostDefault.isDarwin then
+        -- runs beside the elaboration of the source file
+        unless ← onOneCore do let _ ← startFatLto
       let outBin := findFlagVal rest "-o" "a.out"
       let optFlag := findFlagVal rest "--opt" "-O3"
-      let ltoMode ← buildLtoMode rest mode
+      let ltoMode := buildLtoMode rest mode
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
       let arch := TargetArch.hostDefault
@@ -521,7 +534,7 @@ def runMain (args : List String) : IO UInt32 := do
                 let state ← get
                 let staticRuntime ← IR.onlyInitAndStd (← Lean.getEnv).header.moduleNames
                 match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime } with
-                | .ok code => IO.Process.exit code.toUInt8
+                | .ok code => waitFatLto; IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
       finishBuild rest start nativeMod recp stockC none ((← why.get).map .error)
         (parRefused.map (·.1))
