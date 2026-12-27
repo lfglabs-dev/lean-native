@@ -47,6 +47,21 @@ Every independent governance review must audit:
 | PR Class | Required Mechanical Gates | Governance & Auto-Merge Policy | Outcome |
 | :--- | :--- | :--- | :--- |
 | **`tier:docs-only`** | `Classify & Docs Fast-Pass`, link/schema consistency | Fast-track auto-merge enabled by `triage.yml` on minor prose; hold consequential roadmap/governance PRs as `--draft` until multi-family review completes | Merged to `main` |
-| **`tier:mechanical-only`** (proof-golf / non-signature edits) | `Tier-0 Blocking`, `audit-spec`, `lean-native lint` (`0` protected paths, `0` signature deltas) | Fast-track eligible in `triage.yml`; hold major vertical-slice PRs as `--draft` until `>= 2`–`3` independent model families approve | Squash-merged with `--match-head-commit` |
-| **`tier:spec-or-tcb-delta`** (protected paths or Lean signature deltas) | `Tier-0 Blocking`, `audit-spec`, `Roadmap Conformance`, bridge syncs, `report.py --require-l3` | **3-model governance quorum** + `### Spec Brief` (never auto-merged by `triage.yml`) | Squash-merged with `--match-head-commit` |
+| **`tier:mechanical-only`** (proof-golf / non-signature edits) | `Tier-0 Blocking`, `audit-spec`, `lean-native lint` (`0` protected paths, `0` signature deltas) | Fast-track eligible in `triage.yml`; hold major vertical-slice PRs as `--draft` until `>= 2`–`3` independent model families approve | Squash-merged with `--match-head-commit`, or landed as a reviewed chain (below) |
+| **`tier:spec-or-tcb-delta`** (protected paths or Lean signature deltas) | `Tier-0 Blocking`, `audit-spec`, `Roadmap Conformance`, bridge syncs, `report.py --require-l3` | **3-model governance quorum** + `### Spec Brief` (never auto-merged by `triage.yml`) | Squash-merged with `--match-head-commit`, or landed as a reviewed chain (below) |
 | **Production Optimization Promotion** | All semantic gates above **plus** `benchmarkGate` (`N >= 11`, `>= 2x A/A`, `error_count = 0`) | **3-model governance quorum** auditing both proof & ROI | Enabled in production (or retained in `registry/candidates/` as research result if low ROI) |
+
+### Landing a reviewed chain
+
+PRs that build on each other may land one after the other without waiting for the CI run of `main` between them. Each PR is merged
+with a merge commit, because a squash would put its successors in conflict with `main` in the generated files. Below, *the commit before*
+is `main` for the first PR, and the head of the PR before it for each later one. All of these must hold:
+
+1. **Each PR stays a PR of its own with base `main`**, with its own text, its own approvals at its exact head and, where required, its own `### Spec Brief`. What is reviewed, and what decides its class in the table above, is the difference from the commit before to its head. A change of the trust boundary is never folded into another PR.
+2. **Before the first merge, every head contains the present `main` and the head of the PR before it**, as that head is approved and will land. So the merge adds nothing, and the tree that lands is the tree of the head.
+3. **Each head has all checks green that its class requires**, both for the difference from the commit before and for the difference from `main`. They ran on this exact head with base `main`, and the tree they tested is the tree of the head: for a PR, CI tests the merge of the head with `main`, and these two are equal when the head contains `main`. A run that skipped the build as "docs only" does not count when either difference touches other files. No required check is bypassed.
+4. The CI run of `main` for its present commit is green before the first merge.
+5. **The landing has exclusive write access to `main`.** No other push, merge or automated update to `main` is permitted during the landing. Automatic merging is off for every other open PR. If exclusive access cannot be assured, do not use this lane. Before each merge, check that `main` is the expected commit and that the merge of the head with it has the tree of the head. Then merge with `gh pr merge --merge --match-head-commit <head>`, in order. After it, compare the tree of `main` with the tree of the head. If a check before a merge fails, stop: the rest is joined with `main`, tested and checked again. If the check after a merge fails, revert that merge first.
+6. No other update to `main` is permitted until the CI run of `main` after the last PR is green. If it is red, the repair or the revert comes first.
+
+A head that only joins `main` or the PR before it still needs a short recheck: the reviewers check that the difference from the commit before is the change they approved, apart from generated files and pins.
