@@ -76,7 +76,7 @@ program. Any other function keeps its ordinary code, and the field `image` of th
 computed inside `x86-entry`; the digests of the two modules and of `Init` and `Std` are inside the programs since they were compiled. A file that is
 missing or changed gives the ordinary build with the reason in the receipt; `test/buildexe/installed.py` tests this with the checkout hidden.
 Tests in `test/buildexe`, with NATIVE = `lean-native` and HELPER = `x86-entry`: `cases.py`, `gate.py`, `refuse.sh`, `tamper.py`, `attacks.py`, `behaviour.py`, `installed.py`, `time.py`.
-`refuse.sh` runs without and with `--lto=thin --enable-dataflow`; `tamper.py`, `behaviour.py` and `cases.py` take such flags from FLAGS.
+`refuse.sh` runs without and with `--lto=thin --enable-dataflow`; `tamper.py`, `behaviour.py`, `cases.py` and `attacks.py` take such flags from FLAGS.
 
 ## Later to be shared with `arm64/entry`
 Guard, `Regs`, `Words`, the proof of the filter and its array part, SHA-256 and the receipt, `load64_ok`, `sum_bounds`, `same_eq`, `test/example.py`.

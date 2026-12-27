@@ -93,6 +93,9 @@ WANT = {
                'panic_inside': 'recognition', 'panic_instead': 'recognition'}}
 for answers in WANT.values():
     answers.update(dict.fromkeys(NAMES[9:13], SYMBOL))
+# With `--enable-dataflow` the kernel route does not look at the program, and the receipt has no such field (see `cases.py`).
+if '--enable-dataflow' in FLAGS:
+    WANT['kernel'] = {name: 'no program' if name == 'init_before' else 'None' for name in NAMES}
 
 
 def output(exe):
