@@ -677,6 +677,19 @@ private def leftNested (n : Nat) (last : VarId := 4) : GuardCond :=
   let steps := fun w => w - (UnboxScalarTuple.seekCond 3 w (leftNested n)).2
   steps (10 * n) == 2 * n + 1 && steps UnboxScalarTuple.reach == UnboxScalarTuple.reach
 #guard (UnboxScalarTuple.seekCond 3 100 (leftNested 20 3)).1 && !(UnboxScalarTuple.seekCond 3 100 (leftNested 20)).1
+-- Without steps left a search does not look into any part of the code: these hold for unknown parts.
+section
+variable (x d n : Nat) (t : LNIRType) (as os : List VarId) (ss : List (VarId × ScalarTy)) (ps : List Param)
+  (c : GuardCond) (alts : List (Alt Code)) (df : Option Code) (f k : Code)
+example : UnboxScalarTuple.seek x 0 (.guard c f k) = (false, 0) := by simp [UnboxScalarTuple.seek]
+example : UnboxScalarTuple.seek x 0 (.jp d ps f k) = (false, 0) := by simp [UnboxScalarTuple.seek]
+example : UnboxScalarTuple.seek x 0 (.cases d alts df) = (false, 0) := by simp [UnboxScalarTuple.seek]
+example : UnboxScalarTuple.seek x 0 (.call d t "f" as k) = (false, 0) := by simp [UnboxScalarTuple.seek]
+example : UnboxScalarTuple.seek x 0 (.alloc d n os ss k) = (false, 0) := by simp [UnboxScalarTuple.seek]
+example : UnboxScalarTuple.seek x 0 (.reuse d n n os ss k) = (false, 0) := by simp [UnboxScalarTuple.seek]
+example : UnboxScalarTuple.seek x 0 (.rcInc d n k) = (false, 0) := by simp [UnboxScalarTuple.seek]
+example : UnboxScalarTuple.seek x 0 (.rcDec d n k) = (false, 0) := by simp [UnboxScalarTuple.seek]
+end
 -- The list of all variables costs more than linear time: `work` counts its real cost.
 #guard [1600, 6400].all fun n => n * n / 2 < (ScalarJoinArgs.condCost (leftNested n)).2
 #guard (straight (.guard (leftNested 6400) (.jp 0 [{ id := 10, ty := .obj }] (.rcDec 10 1 (.ret 3)) (.jmp 0 [3])) (.ret 3))).decls.all fun d =>

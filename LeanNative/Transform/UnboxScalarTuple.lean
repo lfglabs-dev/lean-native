@@ -167,11 +167,13 @@ def seek (x : VarId) (w : Nat) : Code → Bool × Nat
       if r.1 then r else seek x r.2 k
   | .jmp _ args => ((args.take w).contains x, w - 1 - (args.take w).length)
   | .guard cond fast ref =>
-    let r := seekCond x (w - 1) cond
-    if r.1 then r
+    if w == 0 then (false, 0)
     else
-      let r := seek x r.2 fast
-      if r.1 then r else seek x r.2 ref
+      let r := seekCond x (w - 1) cond
+      if r.1 then r
+      else
+        let r := seek x r.2 fast
+        if r.1 then r else seek x r.2 ref
   | .ret src => (w != 0 && src == x, w - 1)
   | .unreachable => (false, w - 1)
 
