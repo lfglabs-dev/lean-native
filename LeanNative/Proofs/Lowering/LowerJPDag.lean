@@ -1309,7 +1309,7 @@ theorem jCode_sim (rt : LLVMType) (R : RunCall) (prog : ProgEnv) (fn : LLVMFn)
 
 /-- **Declaration-level simulation for `jCode`** (`lowerDeclToFn` with `drainDeferredJPs` and
     `attachJPPhis`, with `LabelsNodup` discharged automatically). -/
-private theorem find?_mark (preds : List BlockLabel) (blocks : List LLVMBlock) (lbl : BlockLabel) :
+theorem find?_mark (preds : List BlockLabel) (blocks : List LLVMBlock) (lbl : BlockLabel) :
     (blocks.map (markOne preds)).find? (fun b => b.label == lbl) =
       (blocks.find? (fun b => b.label == lbl)).map (markOne preds) := by
   induction blocks with
@@ -1322,7 +1322,7 @@ private theorem find?_mark (preds : List BlockLabel) (blocks : List LLVMBlock) (
     · exact ih
 
 /-- `markOne` either keeps the terminator or rewrites one unconditional `br` into `brNoUnroll`. -/
-private theorem markOne_term_cases (preds : List BlockLabel) (b : LLVMBlock) :
+theorem markOne_term_cases (preds : List BlockLabel) (b : LLVMBlock) :
     (markOne preds b).term = b.term ∨
       ∃ lbl, b.term = .br lbl ∧ (markOne preds b).term = .brNoUnroll lbl := by
   unfold markOne
@@ -1349,7 +1349,7 @@ private theorem markOne_term_cases (preds : List BlockLabel) (b : LLVMBlock) :
   · exact Or.inl rfl
 
 /-- Execution ignores `br` versus `brNoUnroll`. Marking a latch does not change `execBlockBy`. -/
-private theorem execBlockBy_mark (R : RunCall) (preds : List BlockLabel) (fn : LLVMFn) :
+theorem execBlockBy_mark (R : RunCall) (preds : List BlockLabel) (fn : LLVMFn) :
     ∀ fuel st b,
       execBlockBy R { fn with blocks := fn.blocks.map (markOne preds) } fuel st (markOne preds b) =
         execBlockBy R fn fuel st b := by
