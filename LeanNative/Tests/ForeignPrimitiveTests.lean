@@ -32,6 +32,9 @@ private def mainOf (word : String) : String :=
 private def scalar : String :=
   header ++ ownAdd ++ "@[noinline] def use (a b : UInt64) : UInt64 := UInt64.add a b\n" ++ mainOf "use 5 6"
 
+/-- `use` stays in stock C, which knows it by its export name only: `main` must not call it by another name. -/
+private def exported : String := scalar.replace "@[noinline] def use" "@[noinline, export test_use] def use"
+
 /-- The code of `use` has the call only after the helper is inlined or specialised. -/
 private def inlined : String :=
   header ++ ownAdd ++ "@[inline] def via (a b : UInt64) : UInt64 := UInt64.add b a\n" ++
@@ -102,8 +105,8 @@ def check : IO Unit := do
       for f in inC do if native ll f then wrong.modify (·.push s!"{f} must stay in stock C")
       for f in inNative do unless native ll f do wrong.modify (·.push s!"{f} must be native")
 
-    for (name, code, program) in [("Scalar", 6, scalar), ("Inlined", 5, inlined), ("Specialised", 6, specialised),
-        ("Loop", 4, loop)] do
+    for (name, code, program) in [("Scalar", 6, scalar), ("Exported", 6, exported), ("Inlined", 5, inlined),
+        ("Specialised", 6, specialised), ("Loop", 4, loop)] do
       let src ← source name program
       for backend in ["lake-llvm", "hybrid"] do gives name #[src, s!"--backend={backend}"] code
     gives "Loop" #[p "Loop.lean", "--backend=hybrid", "--enable-dataflow"] 4
@@ -113,10 +116,11 @@ def check : IO Unit := do
     let compile (name program : String) (args : Array String := #[]) : IO Unit := do
       let o ← ran lean (args ++ #[s!"--root={dir}", "-o", p s!"{name}.olean", ← source name program])
       unless o.exitCode == 0 do throw <| IO.userError s!"{name}: {describe o}"
-    IO.FS.writeFile (p "setup.json") ("{\"name\":\"Packaged\",\"package\":\"pkg\",\"isModule\":false," ++
-      "\"importArts\":{},\"dynlibs\":[],\"plugins\":[],\"options\":{}}")
-    compile "Packaged" scalar #["--setup", p "setup.json"]
-    for backend in ["lake-llvm", "hybrid"] do gives "Packaged" #["--from-olean=Packaged", s!"--backend={backend}"] 6
+    for (name, program) in [("Packaged", scalar), ("PackagedExport", exported)] do
+      IO.FS.writeFile (p "setup.json") (s!"\{\"name\":\"{name}\",\"package\":\"pkg\",\"isModule\":false," ++
+        "\"importArts\":{},\"dynlibs\":[],\"plugins\":[],\"options\":{}}")
+      compile name program #["--setup", p "setup.json"]
+      for backend in ["lake-llvm", "hybrid"] do gives name #[s!"--from-olean={name}", s!"--backend={backend}"] 6
 
     compile "Library" library
     expect (← text #[← source "Imported" imported]) ["l_useAdd", "l_useInline", "l_useSize"] ["l_usePlain"]
