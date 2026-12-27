@@ -67,6 +67,13 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `ObjExt`: a C function outside the module that is called with objects where its signature has them
     returns an object where the signature has one, and stores only objects in object fields. That the C
     code meets them is trusted here, not proved.
+  - The stage `UnpackLoops` has two hypotheses more. `ObjSetterSpec`: on a live object with one reference
+    and an index in range, `lean_native_rt_ctor_set` stores its last argument in that field, without
+    counting a reference, and changes nothing else. `ExtLocal`: if objects that the arguments do not reach
+    are missing and addresses differ, a C function outside the module can still only return and do what it
+    could before, up to addresses, and it leaves alone every object that the arguments do not reach. This is
+    asked of every C function that a native declaration calls, those of the project's own `@[extern]`
+    declarations included. That the C code meets them is trusted here, not proved.
   - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before

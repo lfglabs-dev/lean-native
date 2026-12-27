@@ -1,4 +1,4 @@
-import LeanNative.Semantics.HeapAndPrim
+import LeanNative.IR.LNIR0
 
 /-!
 # Loops whose state travels in registers (`LeanNative.Transform.UnpackLoops`)
@@ -10,12 +10,13 @@ a call of a *worker* of `f`, a new function whose parameters are the fields. A v
 only where it leaves this fragment.
 
 The plan (which functions get workers, of what shape, and what is inlined) is untrusted. The theorem
-`UnpackLoopsPass.runModule_refines` holds for every plan.
+`UnpackLoopsPass.runModule_refines` holds for every plan. It speaks of values and not of types: the types that a
+plan gives to a worker are checked by `LLVMLower`, which refuses a call, jump or return that does not fit.
 -/
 
 namespace LeanNative.Transform.UnpackLoops
 
-open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
+open LeanNative.IR LeanNative.IR.LNIR0
 
 /-- A symbolic value: a variable of the new code, a literal, or a virtual object. -/
 inductive SV where
@@ -225,10 +226,25 @@ def scalarAt : Nat → ScalarTy → List (ScalarTy × SV) → Option SV
   | 0, s, (t, v) :: _ => if t == s && s.bits == 64 then some v else none
   | off, s, (t, _) :: rest => if off < t.byteSize then none else scalarAt (off - t.byteSize) s rest
 
-def litOf : Val → Option Lit
-  | .word s b => if s.clamp b == b then some (.word s b) else none
-  | .imm n => some (.imm n)
-  | _ => none
+/-- Operations on literals that decide which way the code goes. The rest is left to LLVM. -/
+def foldLit : PrimOp → List Lit → Option Lit
+  | .eq s, [.word s1 a, .word s2 b] =>
+    if s == s1 && s == s2 then some (.word .i1 (if s.clamp a == s.clamp b then 1#64 else 0#64)) else none
+  | .ne s, [.word s1 a, .word s2 b] =>
+    if s == s1 && s == s2 then some (.word .i1 (if s.clamp a != s.clamp b then 1#64 else 0#64)) else none
+  | .ctorTag, [.imm t] => some (.word .i32 (BitVec.ofNat 64 t))
+  | .box s, [.word s1 a] => if s == s1 && s.bits ≤ 32 then some (.imm (s.clamp a).toNat) else none
+  | .unbox s, [.imm n] => if s.bits ≤ 32 then some (.word s (BitVec.ofNat 64 n)) else none
+  | _, _ => none
+
+/-- The branch for a literal. -/
+def pickLit (l : Lit) : List (Alt Code) → Option Code → Option Code
+  | [], d => d
+  | .litAlt l' b :: r, d => if l'.normalized == l.normalized then some b else pickLit l r d
+  | .ctorAlt t os ss b :: r, d =>
+    match l with
+    | .imm n => if n == t && os.isEmpty && ss.isEmpty then some b else pickLit l r d
+    | _ => none
 
 def litsOf : List SV → Option (List Lit)
   | [] => some []
@@ -251,7 +267,7 @@ def fold (s : Cells) (op : PrimOp) (vs : List SV) : Option SV :=
     | _ => none
   | op, v :: vs =>
     match litsOf (v :: vs) with
-    | some ls => ((evalPrimOp op (ls.map evalLit) {}).bind litOf).map .lit
+    | some ls => (foldLit op ls).map .lit
     | none => none
   | _, _ => none
 
@@ -444,8 +460,8 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
       let v ← lift (env.get x)
       match norm s v with
       | .lit l =>
-        match matchCases (evalLit l) {} [] alts d? with
-        | some (_, b) => emit P decls f (n + 1) s env jps K b
+        match pickLit l alts d? with
+        | some b => emit P decls f (n + 1) s env jps K b
         | none => .error .stop
       | .cell c =>
         match s.get c with

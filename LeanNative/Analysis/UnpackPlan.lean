@@ -32,10 +32,10 @@ abbrev Joins := List (JoinPointId × List Bool)
 
 mutual
 /-- Whether an object `x` that was just built is taken apart again in code we see. -/
-partial def usefulAlts (good : String → Bool) (K : Bool) (J : Joins) : List (Alt Code) → VarId → Bool
+def usefulAlts (good : String → Bool) (K : Bool) (J : Joins) : List (Alt Code) → VarId → Bool
   | [], _ => false
   | .ctorAlt _ _ _ b :: r, x | .litAlt _ b :: r, x => useful good K J b x || usefulAlts good K J r x
-partial def useful (good : String → Bool) (K : Bool) (J : Joins) : Code → VarId → Bool
+def useful (good : String → Bool) (K : Bool) (J : Joins) : Code → VarId → Bool
   | .letLit _ _ _ k, x | .rcInc _ _ k, x | .rcDec _ _ k, x => useful good K J k x
   | .letOp _ _ op as k, x =>
     (as.contains x && (match op with | .projObj _ | .projScalar .. | .ctorTag | .isShared => true | _ => false)) || useful good K J k x
@@ -100,27 +100,32 @@ def planOf (m : Module) (workers : List Worker) (wanted : List String) : Plan :=
 
 instance : Inhabited Plan := ⟨{}⟩
 
-partial def cells : List Pat → Nat
+mutual
+def cellsOf : Pat → Nat
+  | .any _ => 0
+  | .cell _ ps _ => 1 + cells ps
+def cells : List Pat → Nat
   | [] => 0
-  | .any _ :: r => cells r
-  | .cell _ ps _ :: r => 1 + cells ps + cells r
+  | p :: r => cellsOf p + cells r
+end
 
-partial def search (m : Module) (rounds : Nat) (workers : List Worker) (wanted : List String) : Plan := Id.run do
+def search (m : Module) : Nat → List Worker → List String → Plan
+  | 0, _, _ => { limit := 0 }
+  | rounds + 1, workers, wanted => Id.run do
   let P := planOf m workers wanted
-  if rounds == 0 then return { limit := 0 }
   let miss (f : String) (ps : List Pat) (tail : Option Tail) : Plan := Id.run do
     let some d := m.findDecl? f | return default
     let ps := List.zipWith (fun p t => match p with | .any _ => .any t | p => p) ps (d.params.map (·.ty))
     let own := workers.filter (·.fn == f)
-    if own.length ≥ 4 then return search m (rounds - 1) workers (wanted.filter (· != f))
+    if own.length ≥ 4 then return search m rounds workers (wanted.filter (· != f))
     let retTy := tail.map fun t => retTy .obj [] t.k
     let w : Worker := { name := s!"{f}._unpacked{own.length}", fn := f, pats := ps, tail, retTy }
     let ws := (workers ++ [w]).mergeSort fun a b => cells a.pats ≥ cells b.pats
-    search m (rounds - 1) ws wanted
+    search m rounds ws wanted
   for w in workers do
     match workerDecl P m w with
     | .ok _ => pure ()
-    | .error .stop => return search m (rounds - 1) (workers.filter (·.fn != w.fn)) (wanted.filter (· != w.fn))
+    | .error .stop => return search m rounds (workers.filter (·.fn != w.fn)) (wanted.filter (· != w.fn))
     | .error (.shape f ps t) => return miss f ps t
   for d in m.decls do
     if P.decls.contains d.name then

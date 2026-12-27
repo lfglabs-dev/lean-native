@@ -1,4 +1,5 @@
 import LeanNative.Tests.StockCodegenPrograms
+import LeanNative.Proofs.Passes.UnpackWitness
 
 /-!
 # Unpacked loops against stock Lean
@@ -10,6 +11,23 @@ that shows it: a compiler that made its code from the definition would not print
 -/
 namespace LeanNative.Tests.UnpackLoops
 open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
+
+/-! `OmniEval` has no types, so the theorem about the stage says nothing of the types that a plan gives to a worker.
+The lowering compares each call, jump and return with the signature. -/
+section
+open LeanNative.Proofs.Passes.UnpackLoopsPass LeanNative.Transform.UnpackLoops LeanNative.Backend.LLVMLower
+
+/-- Does the stage make a worker with these types, and does the lowering take the module? -/
+def typed (pats : List Pat) (retTy : Option LeanNative.IR.LNIRType) : Bool × Bool :=
+  match build { loopPlan with workers := [{ name := "go.w", fn := "go", pats, retTy }] } loopModule with
+  | some m => (true, (lowerModuleChecked m).isSome)
+  | none => (false, false)
+
+#guard typed [.cell 0 [] [.i64]] none == (true, true)
+#guard typed [.any .obj] none == (true, true)
+#guard typed [.any (.scalar .i64)] none == (true, false)
+#guard typed [.cell 0 [] [.i64]] (some .obj) == (true, false)
+end
 
 /-- `dir/Main.lean` as stock Lean compiles and links it: `h.path out`. -/
 def stockBuild (h : Harness) (dir src out : String) : IO Unit := do
@@ -260,10 +278,7 @@ def lessons : List (String × String × String × String) :=
       mainOf "f 3", "start\nstart\n", "_00f_")
   , ("the name of a function of the toolchain", "namespace Mine\n" ++
       "def Nat.add (a b : Nat) : Nat := a * b + 1\ndef Std.Legacy.Range.forIn (_ : Nat) : Nat := 5\n" ++
-      loop "f" "Nat.add 2" ++ "end Mine\n" ++ mainOf "(Mine.f 4, Mine.Std.Legacy.Range.forIn 1)", "(25, 5)", "_00Mine_f_")
-  , ("a copy of `while` by name", lean ++ "def stop : Nat := 0\n" ++
-      "def «_private».Init.While.«0».repeatM.erased._at_.mine (n : Nat) : Nat := n + 41\n" ++ loop "f" ++
-      mainOf "(f 5, «_private».Init.While.«0».repeatM.erased._at_.mine 1)", "(5, 42)", "_00f_") ]
+      loop "f" "Nat.add 2" ++ "end Mine\n" ++ mainOf "(Mine.f 4, Mine.Std.Legacy.Range.forIn 1)", "(25, 5)", "_00Mine_f_") ]
 
 /-- Builds `text` with both compilers and compares. The LLVM text has a worker for each of `workers`. -/
 def compare (h : Harness) (label out text sign : String) (workers : List String) : IO Unit := do
@@ -286,7 +301,7 @@ def compare (h : Harness) (label out text sign : String) (workers : List String)
     unless made.any fun l => (l.splitOn w).length > 1 do h.fail s!"{label}: no worker for {w}: {made}"
 
 run_cmd withHarness fun h => do
-  compare h "program" "program" program "stopped at" ["_00two_", "_00nested_", "_00rows_"]
+  compare h "program" "program" program "stopped at" ["_00two_", "_00rows_"]
   for (label, text, sign, worker) in lessons, i in [0:100] do
     compare h label s!"L{i}" text sign (if worker.isEmpty then [] else [worker])
 

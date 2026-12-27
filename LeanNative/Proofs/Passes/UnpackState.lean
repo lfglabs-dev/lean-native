@@ -981,14 +981,71 @@ theorem scalarAt_ok : ∀ {ss : List (ScalarTy × SV)} {scs : List (ScalarTy × 
       rw [ite_eq_right hlt] at h'
       exact scalarAt_ok hrest h h'
 
-theorem litOf_ok {v : Val} {l : Lit} (h : litOf v = some l) : evalLit l = v := by
-  unfold litOf at h
+theorem clamp_twice (s : ScalarTy) (b : BitVec 64) : s.clamp (s.clamp b) = s.clamp b := by
+  unfold ScalarTy.clamp; rw [BitVec.and_assoc, BitVec.and_self]
+
+theorem scalarTy_eq {s t : ScalarTy} (h : (s == t) = true) : s = t := by
+  cases s <;> cases t <;> first | rfl | cases h
+
+theorem scalarTy_self (s : ScalarTy) : (s == s) = true := by cases s <;> rfl
+
+theorem foldLit_ok {op : PrimOp} {ls : List Lit} {l : Lit} (h : foldLit op ls = some l) :
+    evalPrimOp op (ls.map evalLit) {} = some (evalLit l) := by
+  unfold foldLit at h
   split at h
   · split at h
-    · rename_i e; cases h; simp only [evalLit]; rw [beq_iff_eq.mp e]
+    · rename_i s s1 a s2 b hc
+      rw [Bool.and_eq_true] at hc
+      obtain ⟨h1, h2⟩ := hc
+      cases scalarTy_eq h1; cases scalarTy_eq h2
+      cases h
+      simp only [List.map, evalLit, evalPrimOp, scalarTy_self, Bool.and_self, ↓reduceIte, clamp_twice]
+      split <;> rfl
+    · cases h
+  · split at h
+    · rename_i s s1 a s2 b hc
+      rw [Bool.and_eq_true] at hc
+      obtain ⟨h1, h2⟩ := hc
+      cases scalarTy_eq h1; cases scalarTy_eq h2
+      cases h
+      simp only [List.map, evalLit, evalPrimOp, scalarTy_self, Bool.and_self, ↓reduceIte, clamp_twice]
+      split <;> rfl
     · cases h
   · cases h; rfl
+  · split at h
+    · rename_i s s1 a hc
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨h1, hb⟩ := hc
+      cases scalarTy_eq h1
+      cases h
+      simp [evalLit, evalPrimOp, hb, clamp_twice, scalarTy_self]
+    · cases h
+  · split at h
+    · rename_i s n hb
+      cases h
+      simp [evalLit, evalPrimOp, hb]
+    · cases h
   · cases h
+
+theorem pickLit_ok {l : Lit} {b : Code} {d : Option Code} (h : Heap) (env : VarEnv) :
+    ∀ {alts}, pickLit l alts d = some b → matchCases (evalLit l) h env alts d = some (env, b)
+  | [], hp => by simp only [pickLit] at hp; subst hp; rfl
+  | .litAlt l' b' :: r, hp => by
+    have e : (evalLit l'.normalized == evalLit l) = (l'.normalized == l.normalized) := by
+      cases l' <;> cases l <;> simp only [evalLit, Lit.normalized, clamp_twice] <;> rfl
+    simp only [pickLit] at hp
+    simp only [matchCases, e]
+    split at hp
+    · rename_i hc; cases hp; rw [ite_eq_left hc]
+    · rename_i hc; rw [ite_eq_right hc]; exact pickLit_ok h env hp
+  | .ctorAlt t os ss b' :: r, hp => by
+    simp only [pickLit] at hp
+    split at hp
+    · simp only [matchCases, evalLit]
+      split at hp
+      · rename_i hc; cases hp; rw [ite_eq_left hc]
+      · rename_i hc; rw [ite_eq_right hc]; exact pickLit_ok h env hp
+    · cases hp
 
 theorem litsOf_ok : ∀ {svs : List SV} {ls : List Lit} {vs : List Val}, litsOf svs = some ls → SVsRel W svs vs →
     vs = ls.map evalLit
@@ -1052,11 +1109,11 @@ theorem fold_ok {s : Cells} {op : PrimOp} {svs : List SV} {sv : SV} {hR hO : Hea
   · rename_i op a r _ _
     split at h
     · rename_i ls hls
-      simp only [Option.map_eq_some_iff, Option.bind_eq_some_iff] at h
-      obtain ⟨l, ⟨w, h1, h2⟩, rfl⟩ := h
-      rw [litsOf_ok hls hvs, evalPrimOp_noPtr_indep _ _ _ {} (noPtr_lits ls), h1] at he
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨l, h1, rfl⟩ := h
+      rw [litsOf_ok hls hvs, evalPrimOp_noPtr_indep _ _ _ {} (noPtr_lits ls), foldLit_ok h1] at he
       cases he
-      exact (litOf_ok h2).symm
+      rfl
     · cases h
   · cases h
 

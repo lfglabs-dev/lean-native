@@ -484,9 +484,12 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
         rw [hn] at hv
         have hv : scrutVal = evalLit l := hv
         subst hv
-        obtain ⟨e1, e2⟩ := matchCases_const (evalLit_ne_ptr l) {} [] hmc
-        rw [e2] at h
-        exact go (Nat.le_succ _) h e1
+        split at h
+        · rename_i b hp
+          rw [pickLit_ok _ _ hp] at hmc
+          cases hmc
+          exact go (Nat.le_succ _) h rfl
+        · cases h
       · rename_i c hn
         rw [hn] at hv
         obtain ⟨_, rfl⟩ : _ ∧ scrutVal = .ptr (W.α c) := hv
