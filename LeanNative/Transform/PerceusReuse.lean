@@ -1,5 +1,6 @@
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
+import LeanNative.Transform.SinkBoxDrop
 
 /-!
 # Pass 3: Perceus RC Borrow Cancellation & `rc == 1` Reuse (`LeanNative.Transform.PerceusReuse`)
@@ -12,15 +13,18 @@ Deterministic verified default pass #3:
    nor mutating heap cells) followed immediately by `rcDec x n kRest` cancels both `rcInc` and `rcDec`
    (borrowing `x` across the read-only region!).
 3. **Perceus `rc == 1` Reuse Fusion**:
-   `rcDec slot 1 (.alloc dst tag objs scalars k)` (where `!objs.contains slot`, i.e., any retained
-   child fields were already incremented prior to dropping `slot`) fuses into
-   `.reuse dst slot tag objs scalars k`.
+   `rcDec slot 1 (.alloc dst tag [] [(w, .i64)] k)`, where the code has shown that the cell of
+   `slot` starts with a 64-bit word and has no object fields (`SinkBoxDrop.noteOp`, `noteAlloc`),
+   fuses into `.reuse dst slot tag [] [(w, .i64)] k`. `runModule` first moves such drops to the
+   allocation (`SinkBoxDrop`). The `reuse` still tests the count and the size at run time. An `.obj`
+   slot of unknown size is not fused, because the static type says nothing about the cell.
 -/
 
 namespace LeanNative.Transform.PerceusReuse
 
 open LeanNative.IR
 open LeanNative.IR.LNIR0
+open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
 
 /-- Strip a matching `rcDec x n` at the end of a pure read-only `letLit`/`letOp` prefix where `x`
     is never overwritten (`dst != x`) and zero heap mutations/calls occur. -/
@@ -39,42 +43,36 @@ def cancelReadOnlyBorrow? (x : VarId) (n : Nat) : Code → Option Code
     else (cancelReadOnlyBorrow? x n k).map (.letOp dst ty op args)
   | _ => none
 
-def setVarType (objVars : List VarId) (x : VarId) (ty : LNIRType) : List VarId :=
-  let base := objVars.filter (· != x)
-  match ty with
-  | .obj => x :: base
-  | .scalar _ | .unit => base
-
 mutual
 
-def perceusAlt (objVars : List VarId) : Alt Code → Alt Code
+def perceusAlt (boxes : List VarId) : Alt Code → Alt Code
   | .ctorAlt tag ob sb body =>
-    let ov1 := ob.foldl (fun acc v => setVarType acc v .obj) objVars
-    let ov2 := sb.foldl (fun acc (v, s) => setVarType acc v (.scalar s)) ov1
+    let ov1 := ob.foldl forget boxes
+    let ov2 := sb.foldl (fun acc p => forget acc p.1) ov1
     .ctorAlt tag ob sb (perceusCode ov2 body)
-  | .litAlt l body => .litAlt l (perceusCode objVars body)
+  | .litAlt l body => .litAlt l (perceusCode boxes body)
 
-def perceusAltList (objVars : List VarId) : List (Alt Code) → List (Alt Code)
+def perceusAltList (boxes : List VarId) : List (Alt Code) → List (Alt Code)
   | [] => []
-  | a :: rest => perceusAlt objVars a :: perceusAltList objVars rest
+  | a :: rest => perceusAlt boxes a :: perceusAltList boxes rest
 
-def perceusOpt (objVars : List VarId) : Option Code → Option Code
+def perceusOpt (boxes : List VarId) : Option Code → Option Code
   | none => none
-  | some d => some (perceusCode objVars d)
+  | some d => some (perceusCode boxes d)
 
-/-- Total type-aware Perceus RC borrow & `rc == 1` reuse pass over `LNIR0.Code`
-    (fuses `rcDec slot 1 + alloc` into `.reuse` strictly when `slot` is known to have `.obj` type). -/
-def perceusCode (objVars : List VarId) : Code → Code
+/-- Total Perceus RC borrow & `rc == 1` reuse pass over `LNIR0.Code`. It fuses `rcDec slot 1 + alloc`
+    into `.reuse` only when `slot` is among `boxes` and the allocation makes a boxed 64-bit number. -/
+def perceusCode (boxes : List VarId) : Code → Code
   | .letLit dst ty lit k =>
-    .letLit dst ty lit (perceusCode (setVarType objVars dst ty) k)
+    .letLit dst ty lit (perceusCode (forget boxes dst) k)
   | .letOp dst ty op args k =>
-    .letOp dst ty op args (perceusCode (setVarType objVars dst ty) k)
+    .letOp dst ty op args (perceusCode (noteOp boxes dst op args) k)
   | .alloc dst tag objs scalars k =>
-    .alloc dst tag objs scalars (perceusCode (setVarType objVars dst .obj) k)
+    .alloc dst tag objs scalars (perceusCode (noteAlloc boxes dst objs scalars) k)
   | .reuse dst slot tag objs scalars k =>
-    .reuse dst slot tag objs scalars (perceusCode (setVarType objVars dst .obj) k)
+    .reuse dst slot tag objs scalars (perceusCode (noteAlloc boxes dst objs scalars) k)
   | .rcInc src n k =>
-    let k' := perceusCode objVars k
+    let k' := perceusCode boxes k
     if n == 0 then k'
     else
       match k' with
@@ -92,37 +90,39 @@ def perceusCode (objVars : List VarId) : Code → Code
         | some kBorrowed => kBorrowed
         | none => .rcInc src n k'
   | .rcDec slot n k =>
-    let k' := perceusCode objVars k
+    let k' := perceusCode boxes k
     if n == 0 then k'
     else
       match k' with
       | .alloc dst tag objs scalars kRest =>
-        if n == 1 && objVars.contains slot && !objs.contains slot then
+        if n == 1 && boxes.contains slot && isBox objs scalars then
           .reuse dst slot tag objs scalars kRest
         else
           .rcDec slot n k'
       | _ => .rcDec slot n k'
   | .call dst ty fn args k =>
-    .call dst ty fn args (perceusCode (setVarType objVars dst ty) k)
+    .call dst ty fn args (perceusCode (forget boxes dst) k)
   | .cases scrut alts default? =>
-    .cases scrut (perceusAltList objVars alts) (perceusOpt objVars default?)
+    .cases scrut (perceusAltList boxes alts) (perceusOpt boxes default?)
   | .jp id params body k =>
-    let ovBody := params.foldl (fun acc p => setVarType acc p.id p.ty) objVars
-    .jp id params (perceusCode ovBody body) (perceusCode objVars k)
+    let ovBody := params.foldl (fun acc p => forget acc p.id) boxes
+    .jp id params (perceusCode ovBody body) (perceusCode boxes k)
   | .jmp id args =>
     .jmp id args
   | .guard cond fast ref =>
-    .guard cond (perceusCode objVars fast) (perceusCode objVars ref)
+    .guard cond (perceusCode boxes fast) (perceusCode boxes ref)
   | .ret src => .ret src
   | .unreachable => .unreachable
 
 end
 
-def runDecl (d : Decl) : Decl :=
-  let initObjs := (d.params.filter (·.ty == .obj)).map (·.id)
-  { d with body := perceusCode initObjs d.body }
+def runDecl (d : Decl) : Decl := { d with body := perceusCode [] d.body }
 
-def runModule (m : Module) : Module :=
+/-- Cancellation and fusion, without moving drops. -/
+def fuseModule (m : Module) : Module :=
   { m with decls := m.decls.map runDecl }
+
+/-- The pass: move the drops of boxed numbers to the next allocation, then cancel and fuse. -/
+def runModule (m : Module) : Module := fuseModule (SinkBoxDrop.runModule m)
 
 end LeanNative.Transform.PerceusReuse

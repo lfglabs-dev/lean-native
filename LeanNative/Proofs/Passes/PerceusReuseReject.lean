@@ -7,7 +7,7 @@ import LeanNative.Proofs.Passes.ValNormPost
 (`LeanNative.Proofs.Passes.PerceusReuseReject`)
 
 `PerceusReuse.perceusCode` rewrites `rcDec slot 1; alloc dst …` into `reuse dst slot …` when
-`slot` has object type and is not a field of the new cell. With `rc = 1` the reference frees
+`slot` is known to hold a boxed 64-bit number and the new cell is one. With `rc = 1` the reference frees
 the cell of `slot` and allocates a fresh one, while the optimized program writes the new cell in
 place, at the address `slot` still holds. A later read of `slot` therefore sees a dangling
 pointer in the reference and a live cell in the optimized program. Every primitive that reads a
@@ -23,9 +23,9 @@ fused `rcDec`.
 
 Smallest counterexample (`reuseModule`, one declaration `f (x0 : obj)`):
 
-    dec x0; alloc x1 := ctor0 [] []; x2 := live(x0); ret x2
+    x9 := x0.scalar[0]; dec x0; alloc x1 := ctor0 [] [x9]; x2 := live(x0); ret x2
 
-From `x0 ↦ ptr 0` and the one-cell heap `{0 ↦ ctor0, rc 1}`, the reference returns `imm 0`
+From `x0 ↦ ptr 0` and the one-cell heap `{0 ↦ ctor0 [0], rc 1}`, the reference returns `imm 0`
 (the cell was freed and the new one sits at address 1). The optimized code reuses address 0 and
 returns `imm 1`.
 -/
@@ -42,7 +42,8 @@ open LeanNative.Proofs.Passes.ModRefines
 
 /-- Body of the counterexample declaration. -/
 def reuseCode : Code :=
-  .rcDec 0 1 (.alloc 1 0 [] [] (.call 2 .obj "live" [0] (.ret 2)))
+  .letOp 9 (.scalar .i64) (.projScalar 0 .i64) [0]
+    (.rcDec 0 1 (.alloc 1 0 [] [(9, .i64)] (.call 2 .obj "live" [0] (.ret 2))))
 
 /-- The counterexample declaration `f (x0 : obj)`. -/
 def reuseDecl : Decl :=
@@ -83,11 +84,12 @@ def strongAdm : DeclAdmitted := fun _ _ roots env h =>
 
 /-- The pass fuses `dec x0; alloc x1` into `reuse x1 x0`. -/
 theorem perceus_reuse :
-    (runDecl reuseDecl).body = .reuse 1 0 0 [] [] (.call 2 .obj "live" [0] (.ret 2)) := by
+    (runDecl reuseDecl).body = .letOp 9 (.scalar .i64) (.projScalar 0 .i64) [0]
+      (.reuse 1 0 0 [] [(9, .i64)] (.call 2 .obj "live" [0] (.ret 2))) := by
   rfl
 
 /-- The one-cell input heap. -/
-def heap0 : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [] })], nextAddr := 1 }
+def heap0 : Heap := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [(.i64, 0)] })], nextAddr := 1 }
 
 /-- The postcondition "returns `imm 0`", which is `ObsClosed`. -/
 def retZero : Val → Heap → Prop := fun v h => denote h v = some (.imm 0)
@@ -135,6 +137,7 @@ theorem perceus_not_passSound_liveExt :
     exact (Option.some.inj hd').symm
   subst hd'eq
   have hE : OmniEval (progOf liveExt reuseModule) [(0, .ptr 0)] [] heap0 reuseCode retZero := by
+    refine .letOp rfl rfl ?_
     refine .rcDec (h' := { cells := [], nextAddr := 1 }) rfl
       (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, heap0]) ?_
     refine .alloc rfl rfl rfl ?_
@@ -144,6 +147,9 @@ theorem perceus_not_passSound_liveExt :
     exact .ret rfl rfl (by simp [retZero, denote, denoteAux])
   have hOpt := hRef [] _ heap0 retZero strongAdm_heap0 retZero_obsClosed hE
   rw [perceus_reuse] at hOpt
+  cases hOpt with
+  | letOp hm he hOpt =>
+  cases hm; cases he
   cases hOpt with
   | reuse hsl hO hS hA hk =>
     cases hsl; cases hO; cases hS

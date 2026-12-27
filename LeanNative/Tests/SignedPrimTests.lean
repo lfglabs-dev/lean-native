@@ -139,11 +139,12 @@ private def check : IO Unit := do
 
 run_cmd check
 
-/-- Constants as the source writes them, in every width: both ends, zero, a negated literal, a named constant and one
-    computed from literals. -/
+/-- Constants as the source writes them, in every width: both ends, zero, a negated literal, a named constant, one
+    computed from literals, and `-1` as the divisor. -/
 private def constExprs (t : String) (bits : Nat) : List (String × String) :=
   [("top", s!"a + {2 ^ (bits - 1) - 1}"), ("bottom", s!"a - (-{2 ^ (bits - 1)})"), ("zero", "if a < 0 then 0 else a"),
-   ("minus", "if a > -5 then -5 else a"), ("named", s!"a ^^^ {t}_name"), ("computed", s!"a + (3 * 5 - 20 : {t})")]
+   ("minus", "if a > -5 then -5 else a"), ("named", s!"a ^^^ {t}_name"), ("computed", s!"a + (3 * 5 - 20 : {t})"),
+   ("divMinus", "a / (-1)"), ("modMinus", "a % (-1)")]
 
 private def constNames : List String := signedTypes.flatMap fun (t, bits) => (constExprs t bits).map fun (n, _) => s!"{t}_{n}"
 
@@ -155,7 +156,7 @@ private def constProgram : String := Id.run do
     defs := defs ++ s!"def {t}_name : {t} := -77\n"
     for (n, e) in constExprs t bits do
       defs := defs ++ s!"@[noinline] def {t}_{n} (a : {t}) : {t} := {e}\n"
-      let calls := [-128, -6, -5, -1, 0, 1, 77, 127].map fun (x : Int) => "{" ++ s!"{t}_{n} ({x})" ++ "}"
+      let calls := [-2 ^ (bits - 1), -128, -6, -5, -1, 0, 1, 77, 127].map fun (x : Int) => "{" ++ s!"{t}_{n} ({x})" ++ "}"
       body := body ++ s!"  IO.println s!\"{t}_{n} {" ".intercalate calls}\"\n"
   return defs ++ "def main : IO Unit := do\n" ++ body
 
@@ -165,7 +166,7 @@ private def offByOne : Lit → Lit
   | l => l
 
 /-- Signed literals are immediates: the functions are native, stock Lean prints the same, and a wrong literal is noticed in every function.
-    Still read through a wrapper are a constant whose value needs a call and the 64 bit minimum, whose `2^63` is a big number. -/
+    Still read through a wrapper are the constants that the source names and the 64 bit minimum, whose `2^63` is a big number. -/
 private def checkConst : IO Unit := do
   IO.FS.withTempDir fun dir => do
     let file := (dir / "Const.lean").toString
@@ -179,7 +180,8 @@ private def checkConst : IO Unit := do
       unless raw.decls.any (·.name == sym n) do throw <| IO.userError s!"signed constants: {n} is refused: {fallbacks}"
     let mine := raw.decls.filter fun d => ("readsCalled" :: constNames).any (sym · == d.name)
     let read := (mine.flatMap (·.body.callees)).eraseDups
-    let expected := [sym "called", sym "Int64_bottom" ++ "___closed__2", sym "ISize_bottom" ++ "___closed__1"].map LCNFIngest.constReadSym
+    let named := signedTypes.map fun (t, _) => sym s!"{t}_name"
+    let expected := (named ++ [sym "called", sym "Int64_bottom" ++ "___closed__2", sym "ISize_bottom" ++ "___closed__1"]).map LCNFIngest.constReadSym
     unless read.all expected.contains && expected.all read.contains do
       throw <| IO.userError s!"signed constants: read through a wrapper: {read}"
     let build (exe : String) (mode : BackendMode) (passes : Module → Module) : IO String := do
@@ -191,7 +193,7 @@ private def checkConst : IO Unit := do
     let got ← build "hybrid" .hybrid id
     unless (want.splitOn "\n").length == constNames.length + 2 do throw <| IO.userError "signed constants: lines are missing"
     unless got == want do throw <| IO.userError s!"signed constants: stock Lean prints\n{want}\nnative code prints\n{got}"
-    let literal := constNames.filter fun n => n != "Int64_bottom" && n != "ISize_bottom"
+    let literal := constNames.filter fun n => !["Int64_bottom", "ISize_bottom"].contains n && !n.endsWith "_named"
     let bad ← build "mutant" .hybrid fun m =>
       { m with decls := m.decls.map fun d => if literal.any (sym · == d.name) then { d with body := change id offByOne d.body } else d }
     let same := (bad.splitOn "\n").filter fun l => (want.splitOn "\n").contains l && literal.any fun n => l.startsWith s!"{n} "

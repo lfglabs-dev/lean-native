@@ -65,19 +65,39 @@ def selected (filePath : String) (raw : LNIR0.Module) (fb : List (String × Stri
     externSigs := m.externSigs
     constReads := raw.constReads }
 
+theorem selected_externSigs (filePath : String) (raw : LNIR0.Module)
+    (fb : List (String × String)) (arch : TargetArch) :
+    (selected filePath raw fb arch).externSigs = (optimizeModuleCore raw).externSigs := by
+  unfold selected
+  generalize optimizeModuleCore raw = m
+  rfl
+
+theorem selected_decls_of_cone (filePath : String) {raw : LNIR0.Module}
+    {fb : List (String × String)} {arch : TargetArch}
+    {cone : List LNIR0.Decl × List (String × String)}
+    (h : closeNativeCone arch (optimizeModuleCore raw).externSigs
+      (fun c => (LeanNative.Backend.LLVMLower.lowerModuleChecked c arch).isSome)
+      ((optimizeModuleCore raw).decls.length + 1) (optimizeModuleCore raw).decls fb = cone) :
+    (selected filePath raw fb arch).decls = cone.1 := by
+  unfold selected
+  revert h
+  generalize optimizeModuleCore raw = m
+  intro h
+  exact congrArg Prod.fst h
+
 theorem selected_fields (filePath : String) (raw : LNIR0.Module) (fb : List (String × String))
     (arch : TargetArch) :
     (selected filePath raw fb arch).moduleName = filePath ∧
     (selected filePath raw fb arch).externSigs = (optimizeModule raw).1.externSigs ∧
     (selected filePath raw fb arch).constReads = raw.constReads := by
-  refine ⟨rfl, ?_, rfl⟩
-  show (optimizeModuleCore raw).externSigs = (optimizeModule raw).1.externSigs
-  exact congrArg LNIR0.Module.externSigs (optimizeModuleCore_eq raw)
+  simp only [selected, optimizeModuleCore_eq, and_self]
 
 theorem selected_sublist (filePath : String) (raw : LNIR0.Module) (fb : List (String × String))
     (arch : TargetArch) :
-    (selected filePath raw fb arch).decls.Sublist (optimizeModule raw).1.decls :=
-  hybrid_sublist arch raw fb
+    (selected filePath raw fb arch).decls.Sublist (optimizeModule raw).1.decls := by
+  rw [← optimizeModuleCore_eq]
+  unfold selected
+  exact cone_sublist _ _ _ _ _ _
 
 theorem find_unique_decl (ds : List LNIR0.Decl) (d : LNIR0.Decl)
     (unique : (ds.map LNIR0.Decl.name).Nodup) (mem : d ∈ ds) :

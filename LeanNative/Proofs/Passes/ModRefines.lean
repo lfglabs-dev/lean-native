@@ -88,6 +88,7 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
     (hPerceus : PassSound ext Adm WF PerceusReuse.runModule)
     (hPeep : PassSound ext Adm WF WordPeephole.runModule)
     (hNat : PassSound ext Adm WF NatCountdownSpec.runModule)
+    (hRange : PassSound ext Adm WF (RangeSpec.runModule Analysis.RangePlan.plan))
     (hDiv : PassSound ext Adm WF SignedDivBranch.runModule)
     (m : Module) (hm : WF m) :
     ModRefines ext Adm m (optimizeModule m).1 := by
@@ -95,7 +96,7 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
   refine (ModRefines.foldl defaultPasses ?_ m hm).2
   intro p hp
   simp only [defaultPasses, List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact hInline
   · exact hCopy
   · exact hInit
@@ -106,6 +107,7 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
   · exact hPerceus
   · exact hPeep
   · exact hNat
+  · exact hRange
   · exact hDiv
 
 /-! ## Non-vacuity: a literal-changing mutant is rejected -/

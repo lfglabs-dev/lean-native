@@ -5,6 +5,7 @@ import LeanNative.Transform.UnboxScalarTuple
 import LeanNative.Transform.PerceusReuse
 import LeanNative.Transform.WordPeephole
 import LeanNative.Transform.NatCountdownSpec
+import LeanNative.Analysis.RangePlan
 import LeanNative.Transform.SignedDivBranch
 
 /-!
@@ -47,7 +48,7 @@ def runPipeline (passes : List LNIRPass) (m : Module) : Module × List PassStepR
     let (next, recs) := runPassWithReceipts p cur
     (next, acc ++ recs)
 
-/-- Eleven stages, each producing one receipt per declaration. -/
+/-- Twelve stages, each producing one receipt per declaration. -/
 def defaultPasses : List LNIRPass :=
   [ { name := "inline-cases", runModule := InlineCases.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
@@ -59,6 +60,7 @@ def defaultPasses : List LNIRPass :=
   , { name := "perceus-reuse", runModule := PerceusReuse.runModule }
   , { name := "word-peephole", runModule := WordPeephole.runModule }
   , { name := "nat-countdown-spec", runModule := NatCountdownSpec.runModule }
+  , { name := "range-spec", runModule := RangeSpec.runModule Analysis.RangePlan.plan }
   , { name := "signed-div-branch", runModule := SignedDivBranch.runModule }
   ]
 

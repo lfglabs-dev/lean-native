@@ -12,7 +12,7 @@ signatures (`ExtOwn`, the external-call hypothesis, see `OwnCall3`).
 * `ExtOwnSig extSig ext` (`ExtOwn` for every name) implies `ExtOwn (sigOf extSig m) (progOf ext m)`.
 * Non-vacuity of the hypotheses: the oracle `extConst` (every call returns `imm 0`, heap
   unchanged) satisfies both (`extOwnSig_const`, `extRename_const`).
-* Non-vacuity of the theorem: `ownModule` (`dec x0; alloc`; the pass fuses into `reuse`, outside
+* Non-vacuity of the theorem: `ownModule` (a box read, then `dec x0; alloc`; the pass fuses into `reuse`, outside
   `LocalUnique`) is in the fragment (`perceus_modRefines_own_witness`).
 -/
 
@@ -23,7 +23,7 @@ open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.ModRefines
-open LeanNative.Transform.PerceusReuse (runDecl runModule)
+open LeanNative.Transform.PerceusReuse (runDecl fuseModule)
 
 /-- **The ownership fragment.** -/
 def OwnFrag (extSig : Sig) (m : Module) : Prop := OwnOK extSig m ∧ ∀ d ∈ m.decls, decOK d.body = true
@@ -33,8 +33,8 @@ instance (extSig : Sig) : DecidablePred (OwnFrag extSig) := fun m =>
 
 /-- **The ownership pass theorem.** -/
 theorem perceus_modRefines_of_own {ext : ExtOracle} {extSig : Sig} (m : Module)
-    (hX : ExtRename 0 (progOf ext (runModule m))) (hExt : ExtOwn (sigOf extSig m) (progOf ext m))
-    (hm : OwnFrag extSig m) : ModRefines ext callAdm m (runModule m) := by
+    (hX : ExtRename 0 (progOf ext (fuseModule m))) (hExt : ExtOwn (sigOf extSig m) (progOf ext m))
+    (hm : OwnFrag extSig m) : ModRefines ext callAdm m (fuseModule m) := by
   intro fn d hd
   refine ⟨runDecl d, find_run hd, rfl, ?_⟩
   rintro roots env h Q hA hQ hE
@@ -51,10 +51,10 @@ theorem perceus_modRefines_of_own {ext : ExtOracle} {extSig : Sig} (m : Module)
     have hsig : ∀ fn n d, (progOf ext m).decls.find? (·.name == fn) = some d →
         sigOf extSig m fn n = (d.params, d.retTy != .obj) := fun fn n d hf => by
       unfold sigOf; rw [show m.decls = (progOf ext m).decls from rfl, hf]
-    have hS := (perceus_osim (progR := progOf ext m) (progO := progOf ext (runModule m)) rfl rfl hX hsig
+    have hS := (perceus_osim (progR := progOf ext m) (progO := progOf ext (fuseModule m)) rfl rfl hX hsig
       (fun d hd => ⟨hm.1 d hd, hm.2 d hd⟩) hExt hE (d.retTy != .obj) (hm.2 d hmem)).1
       (S := Sc) (h₀ := h) (ρ₀ := restrictTo (idBelow h.nextAddr) (Reach R h)) (ρr := idBelow h.nextAddr)
-      (jpsO := []) (ov := (d.params.filter (·.ty == .obj)).map (·.id))
+      (jpsO := []) (ov := [])
       hF (pres_refl (rcInv_sub hF.2.2.2.2.1 (fun a => by simp only [pc_append]; omega)))
       (fun _ _ e => (restrictTo_some e).2) (rangeSub_refl _) (fun _ _ e => (restrictTo_some e).1)
       (heapRel_zero (heapRel_init hW)) (envRel_mono (aext_refl _) (fun _ hx => absurd hx List.not_mem_nil)
@@ -100,7 +100,7 @@ theorem ownModule_ownFrag (extSig : Sig) : OwnFrag extSig ownModule :=
 /-- **Non-vacuity**: an instance where the pass fuses `dec x0; alloc` into `reuse`
     (`ownModule_fuses`), under the `imm 0` oracle. -/
 theorem perceus_modRefines_own_witness (extSig : Sig) :
-    ModRefines extConst callAdm ownModule (runModule ownModule) :=
+    ModRefines extConst callAdm ownModule (fuseModule ownModule) :=
   perceus_modRefines_of_own ownModule (extRename_const _) (extOwn_of_sig (extOwnSig_const extSig) _)
     (ownModule_ownFrag extSig)
 
