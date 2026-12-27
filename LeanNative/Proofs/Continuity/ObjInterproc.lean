@@ -510,9 +510,9 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShi
             (8 * scs.length - scBytes scPairs) by simp only [allocBudget]; omega] at hR
           obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
             alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2.1 hM k hE hP he H hI.1 hov hsv'
-              hc.1.1 hR (by omega) hal
+              hc.1.1 hR (by omega) hc.2.1 hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
-            pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2 hl hE1 H1 hk
+            pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2.2 hl hE1 H1 hk
           have hsv := emitCtorInitSeq_st he
           refine ⟨ins ++ more, op', ty', v', σ', _, φ', ?_, ?_, hQ, hv, H', ht, ?_⟩
           · rw [hb']; simp [LowerState.bindVar, hsv.2.2.2.1]
@@ -873,7 +873,7 @@ theorem sCodeO_rcodeJ {P : String → Bool} {ok : String → Bool} (hok : ∀ f,
   | .alloc _ _ _ _ k, h => by
     simp only [sCodeO, Bool.and_eq_true] at h
     simp only [LeanNative.Proofs.Lowering.LowerSim.rcodeJ]
-    exact pCodeO_rcodeJ h.2
+    exact pCodeO_rcodeJ h.2.2
   | .letLit _ _ (.imm _) _, h => by simp [sCodeO] at h
   | .letLit _ _ .unit _, h => by simp [sCodeO] at h
   | .reuse .., h | .rcInc .., h | .cases .., h | .jp .., h | .jmp .., h | .guard .., h | .unreachable, h => by

@@ -44,7 +44,7 @@ def sOpOK : PrimOp → List VarId → Bool
 /-- The oracle clauses the object fragment uses. `R` is the runtime's allocator state. -/
 def ObjShims (oracle : Oracle) (R : AllocState) : Prop :=
   ShimOwn oracle ∧ ShimMono oracle ∧ ShimProj oracle ∧ ShimSGet oracle ∧ ShimBox32 oracle ∧
-    ShimAllocS oracle R ∧ ShimCSet oracle ∧ ShimSSet oracle ∧ ShimDecAlloc oracle R
+    ShimAllocS oracle R ∧ ShimCSet oracle R ∧ ShimSSet oracle R ∧ ShimDecAlloc oracle R
 
 theorem opO_step {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat)
     {st st1 : LowerState} {d : VarId} {ty : LNIRType} {op : PrimOp} {args : List VarId} {ins : List LLVMInstr}
@@ -231,15 +231,16 @@ def allocBudget : Code → Nat
 /-- **The straight-line object fragment.** Read-only object `letOp`s, `rcDec`, calls to admitted
     non-shim callees with a non-unit result, and at most one `alloc`, which must be followed by a
     pure tail (`pCodeO`). The restriction to a single allocation is checked here, syntactically. So are the
-    limits `<lean/lean.h>` puts on a constructor's tag (at most 243) and scalar bytes (at most 1023); the
-    emitter checks the field count. -/
+    limits `<lean/lean.h>` puts on a constructor's tag (at most 243) and scalar bytes (at most 1023), and the
+    natural alignment of the scalar fields. -/
 def sCodeO (ok : String → Bool) : Code → Bool
   | .ret _ => true
   | .letLit _ _ (.word _ _) k => sCodeO ok k
   | .letOp _ _ op args k => oOK op args && sCodeO ok k
   | .rcDec _ _ k => sCodeO ok k
   | .call _ ty f _ k => ok f && ty != .unit && !f.startsWith "lean_native_rt_" && sCodeO ok k
-  | .alloc _ tag objs scs k => decide (tag < 244 ∧ objs.length < 256 ∧ 8 * scs.length < 1024) && pCodeO k
+  | .alloc _ tag objs scs k => decide (tag < 244 ∧ objs.length < 256 ∧ 8 * scs.length < 1024) &&
+      (scAligned (objs.length * 8) (scs.map (·.2)) && pCodeO k)
   | _ => false
 
 /-- **Straight-line object simulation.** Code in `sCodeO` lowers to one `ret` block. Run under the
@@ -389,9 +390,9 @@ theorem obj_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShim
             (8 * scs.length - scBytes scPairs) by simp only [allocBudget]; omega] at hR
           obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
             alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2.1 hM k hE hP he H hI.1 hov hsv'
-              hc.1.1 hR (by omega) hal
+              hc.1.1 hR (by omega) hc.2.1 hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
-            pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2 hl hE1 H1 hk
+            pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2.2 hl hE1 H1 hk
           have hsv := emitCtorInitSeq_st he
           refine ⟨ins ++ more, op', ty', v', σ', _, φ', ?_, ?_, hQ, hv, H', ht, ?_⟩
           · rw [hb']; simp [LowerState.bindVar, hsv.2.2.2.1]

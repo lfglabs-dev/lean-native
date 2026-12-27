@@ -100,9 +100,9 @@ theorem rtOracleA_shimSGet : ShimSGet rtOracleA := by
     cases s <;> simp [ctorGetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> decide
   exact ⟨lv', by simp only [rtOracleA, e, ite_false]; exact horc, hrel⟩
 
-theorem rtOracleA_shimSSet : ShimSSet rtOracleA := by
-  intro σ p off s sym w v hsh hoff
-  obtain ⟨σ', horc, hrest⟩ := rtOracleSS_shimSSet σ p off s sym w v hsh hoff
+theorem rtOracleA_shimSSet : ShimSSet rtOracleA modelAlloc := by
+  intro σ B n k sz p off s sym w v hsh hb hoff hk hal hsz
+  obtain ⟨σ', horc, hrest⟩ := rtOracleSS_shimSSet σ B n k sz p off s sym w v hsh hb hoff hk hal hsz
   have e : sym ≠ "lean_native_rt_alloc_ctor" := by
     cases s <;> simp [ctorSetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> decide
   exact ⟨σ', by simp only [rtOracleA, e, ite_false]; exact horc, hrest⟩
@@ -203,22 +203,32 @@ def SetsRun (oracle : Oracle) (p : BitVec 64) : Nat → List (ScalarTy × BitVec
       oracle sym [.ptr p, .bits .i32 (BitVec.ofNat 32 off), .bits w (BitVec.ofNat w.bits bv.toNat)] σ =
         some { dst := none, mem := σ1 } ∧ SetsRun oracle p (off + s.byteSize) rest σ1 σ'
 
+/-- Every scalar of a run that starts at byte offset `off` has its natural alignment. -/
+def scAligned : Nat → List ScalarTy → Bool
+  | _, [] => true
+  | off, s :: rest => decide (off % s.byteSize = 0) && scAligned (off + s.byteSize) rest
+
 /-- **Scalar loop lays out `ScalarsAt`.** Under `ShimSSet oracle`, the run of scalar sets starting at
 byte offset `off` leaves the scalar payload in the `ScalarsAt` layout (clamped little-endian) at
 `p + 8 + off`, keeps `nextAlloc`, and frames every byte outside `[p + 8 + off, … + scBytes scs)`. -/
-theorem setsRun_scalarsAt {oracle : Oracle} (hS : ShimSSet oracle) (p : BitVec 64) :
+theorem setsRun_scalarsAt {oracle : Oracle} {R : AllocState} (hS : ShimSSet oracle R) (p : BitVec 64) {B : Blocks}
+    {n k sz : Nat} :
     ∀ (scs : List (ScalarTy × BitVec 64)) (off : Nat) (σ σ' : ByteMem), SetsRun oracle p off scs σ σ' →
-      off + scBytes scs ≤ 2 ^ 31 →
+      CtorBlock R B n p.toNat k sz σ → 8 * k ≤ off → scAligned off (scs.map (·.1)) = true →
+      8 + off + scBytes scs ≤ sz → off + scBytes scs ≤ 2 ^ 31 →
       ScalarsAt σ' (p.toNat + 8 + off) scs ∧ σ'.nextAlloc = σ.nextAlloc ∧
       ∀ x n, rangesDisjoint (p.toNat + 8 + off) (scBytes scs) x n = true → σ'.readBytesAt x n = σ.readBytesAt x n
-  | [], _, σ, σ', hr, _ => by
+  | [], _, σ, σ', hr, _, _, _, _, _ => by
     simp only [SetsRun] at hr; subst hr; exact ⟨trivial, rfl, fun _ _ _ => rfl⟩
-  | (s, bv) :: rest, off, σ, σ', ⟨sym, w, σ1, hsh, ho, hr⟩, hb => by
+  | (s, bv) :: rest, off, σ, σ', ⟨sym, w, σ1, hsh, ho, hr⟩, hB, hk, hal, hsz, hb => by
     have hbs : 0 < s.byteSize := by cases s <;> decide
-    simp only [scBytes] at hb
-    obtain ⟨σ2, ho2, hrd, hna, hfr⟩ := hS σ p off s sym w _ hsh (by omega)
+    simp only [scBytes] at hb hsz
+    simp only [List.map_cons, scAligned, Bool.and_eq_true, decide_eq_true_eq] at hal
+    obtain ⟨σ2, ho2, hrd, hna, hR, hfr⟩ := hS σ B n k sz p off s sym w _ hsh hB (by omega) hk hal.1 (by omega)
     rw [ho] at ho2; cases ho2
-    obtain ⟨hsc, hna', hfr'⟩ := setsRun_scalarsAt hS p rest _ σ1 σ' hr (by omega)
+    obtain ⟨hsc, hna', hfr'⟩ := setsRun_scalarsAt hS p rest _ σ1 σ' hr
+      (hB.step hR (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))) (by omega) hal.2
+      (by omega) (by omega)
     refine ⟨⟨?_, by rw [show p.toNat + 8 + off + s.byteSize = p.toNat + 8 + (off + s.byteSize) by omega]; exact hsc⟩,
       by rw [hna', hna], fun x n hd => ?_⟩
     · rw [hfr' _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega), hrd, setBytes_clamp_w hsh]
@@ -239,7 +249,7 @@ def ssetInstrs (dop : Operand) (cc : CallingConv) : Nat → List (Operand × Sca
 to `.ptr p`, and each value operand evaluating to its lowered scalar (`ValLL` form), in any state with
 the same registers and globals. Then the emitted scalar sets execute to `{ st with mem := σ' }`, where
 `SetsRun oracle p off scs st.mem σ'`, so `setsRun_scalarsAt` applies. -/
-theorem ssetInstrs_sim {oracle : Oracle} (hS : ShimSSet oracle) (mod_ : LLVMModule) (k : Nat) (dop : Operand)
+theorem ssetInstrs_sim {oracle : Oracle} {R : AllocState} (hS : ShimSSet oracle R) {B : Blocks} {n j sz : Nat} (mod_ : LLVMModule) (k : Nat) (dop : Operand)
     (cc : CallingConv) (p : BitVec 64)
     (hnf : ∀ s sym w, ctorSetScalarShim? s = some (sym, w) → mod_.fns.find? (fun f => f.name == sym) = none) :
     ∀ (items : List (Operand × ScalarTy × BitVec 64)) (off : Nat) (st : ExecState),
@@ -247,17 +257,20 @@ theorem ssetInstrs_sim {oracle : Oracle} (hS : ShimSSet oracle) (mod_ : LLVMModu
       (∀ op s bv, (op, s, bv) ∈ items → ∃ sym w, ctorSetScalarShim? s = some (sym, w) ∧
         ∀ s' : ExecState, s'.regs = st.regs → s'.globals = st.globals →
           evalTypedOperand s' (.int w) op = .bits w (BitVec.ofNat w.bits bv.toNat)) →
-      off + scBytes (items.map (·.2)) ≤ 2 ^ 31 →
+      CtorBlock R B n p.toNat j sz st.mem → 8 * j ≤ off → scAligned off (items.map (·.2.1)) = true →
+      8 + off + scBytes (items.map (·.2)) ≤ sz → off + scBytes (items.map (·.2)) ≤ 2 ^ 31 →
       ∃ σ', execInstrsBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st
           (ssetInstrs dop cc off items) = .inr { st with mem := σ' } ∧
         SetsRun oracle p off (items.map (·.2)) st.mem σ'
-  | [], _, st, _, _, _ => ⟨st.mem, rfl, rfl⟩
-  | (op, s, bv) :: rest, off, st, hd, hv, hb => by
+  | [], _, st, _, _, _, _, _, _, _ => ⟨st.mem, rfl, rfl⟩
+  | (op, s, bv) :: rest, off, st, hd, hv, hB, hj, hal, hsz, hb => by
     obtain ⟨sym, w, hsh, hev⟩ := hv op s bv (List.mem_cons_self ..)
     have hbs : 0 < s.byteSize := by cases s <;> decide
-    simp only [List.map_cons, scBytes] at hb
+    simp only [List.map_cons, scBytes] at hb hsz
+    simp only [List.map_cons, scAligned, Bool.and_eq_true, decide_eq_true_eq] at hal
     obtain ⟨-, -, hsym, hint⟩ := set_info hsh
-    obtain ⟨σ1, horc, -, -, -⟩ := hS st.mem p off s sym w (BitVec.ofNat w.bits bv.toNat) hsh (by omega)
+    obtain ⟨σ1, horc, -, -, hR, hfr⟩ :=
+      hS st.mem B n j sz p off s sym w (BitVec.ofNat w.bits bv.toNat) hsh hB (by omega) hj hal.1 (by omega)
     have hc : evalTypedOperand st (.int .i32) (.constInt .i32 (BitVec.ofNat 32 off)) =
         .bits .i32 (BitVec.ofNat 32 off) := rfl
     have hstep : stepInstrBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st
@@ -270,7 +283,8 @@ theorem ssetInstrs_sim {oracle : Oracle} (hS : ShimSSet oracle) (mod_ : LLVMModu
       (fun op' s'' bv' hm => by
         obtain ⟨sym', w', hsh', hev'⟩ := hv op' s'' bv' (List.mem_cons_of_mem _ hm)
         exact ⟨sym', w', hsh', fun s' hr hg => hev' s' hr hg⟩)
-      (by simpa using (show off + s.byteSize + scBytes (rest.map (·.2)) ≤ 2 ^ 31 by omega))
+      (hB.step hR (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))) (by omega) hal.2
+      (by omega) (by omega)
     refine ⟨σ', ?_, ⟨sym, w, σ1, hsh, horc, hr⟩⟩
     simp only [ssetInstrs, hsh, execInstrsBy, hstep]
     exact hx
@@ -301,11 +315,12 @@ theorem heapMemS_frame_away {φ : AddrMap} {h : Heap} {σ σ' : ByteMem} {r m : 
 /-- **Alloc with scalar fields (oracle level).** Take the `alloc_ctor(tag, 0, scBytes scs)` call followed by
 the scalar initialiser run. Under `ShimAllocS` and `ShimSSet`, this relates `heapAlloc h tag [] scs` under
 an extension `φ'` of `φ`, and re-establishes `HeapMemS` and `PtrsBelow`. -/
-theorem allocScalars_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hS : ShimSSet oracle)
+theorem allocScalars_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hS : ShimSSet oracle R)
     {φ : AddrMap} {h h' : Heap} {σ σ1 σ2 : ByteMem} {tag : Nat} {scs : List (ScalarTy × BitVec 64)} {v : Val}
     {lv : LLVMVal} (t : BitVec 32) {n : Nat} (HS : HeapMemS φ h σ) (hP : PtrsBelow h)
     (htag : tag < 244) (ht : tag = t.toNat)
     (hroom : R σ (blocksOf φ h) (16 + scBytes scs + n)) (hsz : scBytes scs < 1024)
+    (halg : scAligned 0 (scs.map (·.1)) = true)
     (ho : oracle "lean_native_rt_alloc_ctor" [.bits .i32 t, .bits .i32 0#32, .bits .i32 (BitVec.ofNat 32 (scBytes scs))] σ =
       some { dst := some lv, mem := σ1 })
     (hrun : ∀ p, lv = .ptr p → SetsRun oracle p 0 scs σ1 σ2)
@@ -315,7 +330,7 @@ theorem allocScalars_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS ora
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
   have hA' := hA φ h σ t 0#32 (BitVec.ofNat 32 (scBytes scs)) n HS
     (by rw [BitVec.toNat_zero, Nat.mul_zero, Nat.add_zero, hst]; exact hroom) (by omega) (by decide) (by omega)
-  obtain ⟨σ', a, ho', HS', h8, hpos, hlt, hna, hdisj, hrc, -⟩ := hA'
+  obtain ⟨σ', a, ho', HS', h8, hpos, hlt, hna, hdisj, hrc, hR⟩ := hA'
   rw [ho] at ho'
   have hmem : σ1 = σ' := by
     have h := congrArg (fun o : Option ExtResult => o.map ExtResult.mem) ho'
@@ -325,10 +340,14 @@ theorem allocScalars_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS ora
     simpa using h
   have hlv : lv = .ptr (BitVec.ofNat 64 a) := Option.some.inj hdst
   subst hmem hlv
-  simp only [BitVec.toNat_zero, Nat.mul_zero, Nat.add_zero, hst] at hlt hna hdisj hrc
+  simp only [BitVec.toNat_zero, Nat.mul_zero, Nat.add_zero, hst] at hlt hna hdisj hrc hR
   rw [← ht] at hrc
   have hpa : (BitVec.ofNat 64 a).toNat = a := by rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
-  obtain ⟨hsc, hna2, hfr⟩ := setsRun_scalarsAt hS _ scs 0 σ1 σ2 (hrun _ rfl) (by omega)
+  have hB : CtorBlock R (addBlock (blocksOf φ h) a (8 + scBytes scs)) n (BitVec.ofNat 64 a).toNat 0 (8 + scBytes scs) σ1 := by
+    obtain ⟨mid, hrc⟩ := hrc
+    rw [hpa]; exact ⟨hR, Or.inr ⟨rfl, rfl⟩, hpos, h8, hlt, 1, tag, mid, htag, by omega, hrc⟩
+  obtain ⟨hsc, hna2, hfr⟩ :=
+    setsRun_scalarsAt hS _ scs 0 σ1 σ2 (hrun _ rfl) hB (Nat.le_refl _) halg (by omega) (by omega)
   rw [hpa, Nat.add_zero] at hsc hfr
   have HS2 : HeapMemS φ h σ2 := heapMemS_frame_away HS' (by omega)
     (fun b o hb => disj_sub (hdisj b o hb) (Nat.le_refl _) (Nat.le_refl _) (by omega) (by omega)) hfr

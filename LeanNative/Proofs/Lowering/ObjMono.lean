@@ -282,8 +282,8 @@ theorem rtOracleC_shimDecAlloc : ShimDecAlloc rtOracleC modelAlloc := by
   exact rtOracle_shimDecAlloc φ h σ v lv h' r n H hb hlen hv hd ho
 
 /-- One oracle satisfies every Track B clause. -/
-theorem rtOracleC_all : ShimOwn rtOracleC ∧ ShimMono rtOracleC ∧ ShimAllocS rtOracleC modelAlloc ∧ ShimCSet rtOracleC ∧
-    ShimSGet rtOracleC ∧ ShimSSet rtOracleC ∧ ShimBox32 rtOracleC := by
+theorem rtOracleC_all : ShimOwn rtOracleC ∧ ShimMono rtOracleC ∧ ShimAllocS rtOracleC modelAlloc ∧
+    ShimCSet rtOracleC modelAlloc ∧ ShimSGet rtOracleC ∧ ShimSSet rtOracleC modelAlloc ∧ ShimBox32 rtOracleC := by
   have e1 := rtOracleC_fun (f := "lean_native_rt_inc") (by decide) (by decide)
   have e2 := rtOracleC_fun (f := "lean_native_rt_dec") (by decide) (by decide)
   have e3 := rtOracleC_fun (f := "lean_native_rt_alloc_ctor") (by decide) (by decide)
@@ -300,11 +300,11 @@ theorem rtOracleC_all : ShimOwn rtOracleC ∧ ShimMono rtOracleC ∧ ShimAllocS 
       apply rtOracleC_fun <;>
         cases s <;> simp [ctorGetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> decide
     rw [e]; exact rtOracleB_shimSGet φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
-  · intro σ p off s sym w v hsh hoff
+  · intro σ B n k sz p off s sym w v hsh
     have e : rtOracleC sym = rtOracleB sym := by
       apply rtOracleC_fun <;>
         cases s <;> simp [ctorSetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> decide
-    rw [e]; exact rtOracleB_shimSSet σ p off s sym w v hsh hoff
+    rw [e]; exact rtOracleB_shimSSet σ B n k sz p off s sym w v hsh
 
 /-- The source `box .i32` value of `ValLL (.scalar .i32) (.word .i32 a)`'s LLVM word: the `imm` payloads agree. -/
 theorem box32_bridge (a : BitVec 64) : (BitVec.ofNat 32 a.toNat).toNat = (ScalarTy.i32.clamp a).toNat := by

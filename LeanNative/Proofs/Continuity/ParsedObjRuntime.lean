@@ -113,10 +113,10 @@ theorem parsed_obj_shims {m : LLVMModule} (hm : parseModule coreRuntimeShimsLL =
     have eq : moduleObjOracle coreRuntimeShimsMod sym = rtOracleC sym := by
       cases s <;> simp [ctorGetScalarShim?] at hs <;> obtain ⟨rfl, rfl⟩ := hs <;> rfl
     rw [eq]; exact d φ h σ addr o lv off s r sym w H hv hl hoff hr h31 hs
-  · intro σ p off s sym w v hs hoff
+  · intro σ B n k sz p off s sym w v hs
     have eq : moduleObjOracle coreRuntimeShimsMod sym = rtOracleC sym := by
       cases s <;> simp [ctorSetScalarShim?] at hs <;> obtain ⟨rfl, rfl⟩ := hs <;> rfl
-    rw [eq]; exact i σ p off s sym w v hs hoff
+    rw [eq]; exact i σ B n k sz p off s sym w v hs
 
 theorem sipRoundBoxed_parsed_runtime :
     ∃ runtime llText llEmit fnBoxed,

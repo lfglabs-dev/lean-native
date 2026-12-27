@@ -2800,6 +2800,10 @@ as stated and refutes the earlier one. -/
 def pureKernelTheoremsRuntimeLaws : List Name :=
   [ ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimAllocS
   , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeAlloc
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimCSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimSSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeCSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeSSet
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/

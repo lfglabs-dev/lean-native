@@ -146,8 +146,8 @@ theorem EnvLLO.agree {φ φ' st env σ n} (hE : EnvLLO φ st env σ) (hag : ∀ 
 /-- **`alloc` at the code level.** The lowered `alloc dst tag objs scs` (fresh register, then
 `emitCtorInitSeq`) runs from `EnvLLO φ` and `HeapMemS φ` to `EnvLLO φ'` and `HeapMemS φ'` for the
 source heap after `heapAlloc`. `φ'` extends `φ` below `h.nextAddr`. -/
-theorem alloc_env_step {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hC : ShimCSet oracle)
-    (hS : ShimSSet oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat) {φ : AddrMap} {st st1 : LowerState} {env : VarEnv}
+theorem alloc_env_step {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hC : ShimCSet oracle R)
+    (hS : ShimSSet oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat) {φ : AddrMap} {st st1 : LowerState} {env : VarEnv}
     {σ : ExecState} {dst : VarId} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)}
     {ins : List LLVMInstr} {objVals : List Val} {scPairs : List (ScalarTy × BitVec 64)} {v : Val} {h h' : Heap}
     (hE : EnvLLO φ st env σ) (hP : EnvPtrs env h.nextAddr)
@@ -155,7 +155,7 @@ theorem alloc_env_step {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracl
     (HS : HeapMemS φ h σ.mem) (hPB : PtrsBelow h)
     (hov : objs.mapM env.lookup? = some objVals) (hsv : scs.mapM (scPair env) = some scPairs)
     {n : Nat} (htag : tag < 244) (hroom : R σ.mem (blocksOf φ h) (16 + 8 * objs.length + scBytes scPairs + n))
-    (hsz : scBytes scPairs < 1024)
+    (hsz : scBytes scPairs < 1024) (halg : scAligned (objs.length * 8) (scs.map (·.2)) = true)
     (hal : heapAlloc h tag objVals scPairs = some (v, h')) :
     ∃ σ' φ', execInstrsBy (RC oracle mod_ k) σ ins = .inr σ' ∧ HeapMemS φ' h' σ'.mem ∧ PtrsBelow h' ∧
       EnvLLO φ' (st1.bindVar dst .obj (.reg (varReg dst st.nextTmp))) (env.bind dst v) σ' ∧
@@ -207,7 +207,7 @@ theorem alloc_env_step {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracl
   obtain ⟨σ', lv, φ', hx, hregs, hglob, HS', hPB', hrel, hag⟩ :=
     ctorInit_instrs_sim hA hC hS mod_ k (hM _ (by simp)) (hM _ (by simp))
       (fun s sym w hs => hM _ (ctorSetScalarShim_prefix hs)) he σ objVals _ _ hlo hlq hlb hobj hsc HS hPB
-      htag hroom hsz hal
+      htag hroom hsz halg hal
   have hvn : v = .ptr h.nextAddr ∧ h'.nextAddr = h.nextAddr + 1 := by
     simp only [heapAlloc] at hal
     split at hal

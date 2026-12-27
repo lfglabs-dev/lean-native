@@ -168,42 +168,43 @@ theorem emitCtorInitSeq_shape {st : LowerState} {d : RegName} {tag : Nat} {objs 
     simp only [hins1, hai', hl1, List.cons_append]
 
 /-- **`ctor_set` loop at the instruction level.** -/
-theorem csetInstrs_sim {oracle : Oracle} (hC : ShimCSet oracle) (mod_ : LLVMModule) (k : Nat) (d : RegName)
-    (p : BitVec 64) (hnf : mod_.fns.find? (fun f => f.name == "lean_native_rt_ctor_set") = none) :
+theorem csetInstrs_sim {oracle : Oracle} {R : AllocState} (hC : ShimCSet oracle R) {B : Blocks} {n m sz : Nat}
+    (hsz : 8 + 8 * m ≤ sz) (mod_ : LLVMModule) (k : Nat) (d : RegName) (p : BitVec 64) (hnf : mod_.fns.find? (fun f => f.name == "lean_native_rt_ctor_set") = none) :
     ∀ (ops : List Operand) (qs : List (BitVec 64)) (i : Nat) (st : ExecState),
       (∀ s' : ExecState, s'.regs = st.regs → s'.globals = st.globals → evalTypedOperand s' (.ptr 0) (.reg d) = .ptr p) →
       qs.length = ops.length →
       (∀ (j : Nat) op q, ops[j]? = some op → qs[j]? = some q → ∀ s' : ExecState, s'.regs = st.regs →
         s'.globals = st.globals → evalTypedOperand s' (.ptr 0) op = .ptr q) →
-      i + ops.length ≤ 2 ^ 31 →
+      CtorBlock R B n p.toNat m sz st.mem → i + ops.length ≤ m →
       ∃ σ', execInstrsBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st
           ((ops.zipIdx i).map (csetInstr d)) = .inr { st with mem := σ' } ∧ CSetsRun oracle p i qs st.mem σ'
-  | [], qs, _, st, _, hl, _, _ => by
+  | [], qs, _, st, _, hl, _, _, _ => by
     cases qs with
     | nil => exact ⟨st.mem, rfl, rfl⟩
     | cons _ _ => simp at hl
-  | op :: ops, qs, i, st, hd, hl, hv, hb => by
+  | op :: ops, qs, i, st, hd, hl, hv, hB, hb => by
     cases qs with
     | nil => simp at hl
     | cons q qs =>
       simp only [List.length_cons, Nat.add_right_cancel_iff] at hl hb
-      obtain ⟨σ1, horc, -, -, -⟩ := hC st.mem p q i (by omega)
+      obtain ⟨σ1, horc, -, -, hR, hfr⟩ := hC st.mem B n m sz p q i hB (by omega) hsz
       have hc : evalTypedOperand st (.int .i32) (.constInt .i32 (BitVec.ofNat 32 i)) =
           .bits .i32 (BitVec.ofNat 32 i) := rfl
       have hstep : stepInstrBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st
           (csetInstr d (op, i)) = .inr { st with mem := σ1 } := by
         simp only [csetInstr, stepInstrBy, List.map, hd st rfl rfl, hv 0 op q rfl rfl st rfl rfl, hc]
         simp [runCallWith, intrinsicResult, hnf, horc]
-      obtain ⟨σ', hx, hr⟩ := csetInstrs_sim hC mod_ k d p hnf ops qs (i + 1) { st with mem := σ1 }
+      obtain ⟨σ', hx, hr⟩ := csetInstrs_sim hC hsz mod_ k d p hnf ops qs (i + 1) { st with mem := σ1 }
         (fun s' h1 h2 => hd s' h1 h2) hl
-        (fun j op' q' h1 h2 s' h3 h4 => hv (j + 1) op' q' h1 h2 s' h3 h4) (by omega)
+        (fun j op' q' h1 h2 s' h3 h4 => hv (j + 1) op' q' h1 h2 s' h3 h4)
+        (hB.step hR (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))) (by omega)
       refine ⟨σ', ?_, ⟨σ1, horc, hr⟩⟩
       simp only [List.zipIdx_cons, List.map_cons, execInstrsBy, hstep]
       exact hx
 
 /-- **Scalar-set loop at the instruction level** (the `scEmit` form `emitCtorInitSeq` produces). -/
-theorem scEmit_sim {oracle : Oracle} (hS : ShimSSet oracle) (mod_ : LLVMModule) (k : Nat) (d : RegName)
-    (p : BitVec 64)
+theorem scEmit_sim {oracle : Oracle} {R : AllocState} (hS : ShimSSet oracle R) {B : Blocks} {n m sz : Nat}
+    (mod_ : LLVMModule) (k : Nat) (d : RegName) (p : BitVec 64)
     (hnf : ∀ s sym w, ctorSetScalarShim? s = some (sym, w) → mod_.fns.find? (fun f => f.name == sym) = none) :
     ∀ (scR : List (Operand × ScalarTy × String × IntWidth)) (bvs : List (BitVec 64)) (c : Nat) (st : ExecState),
       (∀ s' : ExecState, s'.regs = st.regs → s'.globals = st.globals → evalTypedOperand s' (.ptr 0) (.reg d) = .ptr p) →
@@ -211,24 +212,28 @@ theorem scEmit_sim {oracle : Oracle} (hS : ShimSSet oracle) (mod_ : LLVMModule) 
       (∀ (j : Nat) op s sym w bv, scR[j]? = some (op, s, sym, w) → bvs[j]? = some bv →
         ctorSetScalarShim? s = some (sym, w) ∧ ∀ s' : ExecState, s'.regs = st.regs → s'.globals = st.globals →
           evalTypedOperand s' (.int w) op = .bits w (BitVec.ofNat w.bits bv.toNat)) →
+      CtorBlock R B n p.toNat m sz st.mem → 8 * m ≤ c → scAligned c (scR.map (·.2.1)) = true →
+      8 + c + scBytes (List.zipWith (fun x bv => (x.2.1, bv)) scR bvs) ≤ sz →
       c + scBytes (List.zipWith (fun x bv => (x.2.1, bv)) scR bvs) ≤ 2 ^ 31 →
       ∃ σ', execInstrsBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st
           (scEmit d c scR) = .inr { st with mem := σ' } ∧
         SetsRun oracle p c (List.zipWith (fun x bv => (x.2.1, bv)) scR bvs) st.mem σ'
-  | [], bvs, _, st, _, hl, _, _ => by
+  | [], bvs, _, st, _, hl, _, _, _, _, _, _ => by
     cases bvs with
     | nil => exact ⟨st.mem, rfl, rfl⟩
     | cons _ _ => simp at hl
-  | (op, s, sym, w) :: rest, bvs, c, st, hd, hl, hv, hb => by
+  | (op, s, sym, w) :: rest, bvs, c, st, hd, hl, hv, hB, hm, hal, hsz, hb => by
     cases bvs with
     | nil => simp at hl
     | cons bv bvs =>
       simp only [List.length_cons, Nat.add_right_cancel_iff] at hl
-      simp only [List.zipWith_cons_cons, scBytes] at hb
+      simp only [List.zipWith_cons_cons, scBytes] at hb hsz
+      simp only [List.map_cons, scAligned, Bool.and_eq_true, decide_eq_true_eq] at hal
       obtain ⟨hsh, hev⟩ := hv 0 op s sym w bv rfl rfl
       have hbs : 0 < s.byteSize := by cases s <;> decide
       obtain ⟨-, -, hsym, hint⟩ := set_info hsh
-      obtain ⟨σ1, horc, -, -, -⟩ := hS st.mem p c s sym w (BitVec.ofNat w.bits bv.toNat) hsh (by omega)
+      obtain ⟨σ1, horc, -, -, hR, hfr⟩ :=
+        hS st.mem B n m sz p c s sym w (BitVec.ofNat w.bits bv.toNat) hsh hB (by omega) hm hal.1 (by omega)
       have hc : evalTypedOperand st (.int .i32) (.constInt .i32 (BitVec.ofNat 32 c)) =
           .bits .i32 (BitVec.ofNat 32 c) := rfl
       have hstep : stepInstrBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st
@@ -241,7 +246,9 @@ theorem scEmit_sim {oracle : Oracle} (hS : ShimSSet oracle) (mod_ : LLVMModule) 
         (fun s' h1 h2 => hd s' h1 h2) hl
         (fun j op' s'' sym' w' bv' h1 h2 => by
           obtain ⟨a1, a2⟩ := hv (j + 1) op' s'' sym' w' bv' h1 h2
-          exact ⟨a1, fun s' h3 h4 => a2 s' h3 h4⟩) (by omega)
+          exact ⟨a1, fun s' h3 h4 => a2 s' h3 h4⟩)
+        (hB.step hR (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))) (by omega) hal.2
+        (by omega) (by omega)
       refine ⟨σ', ?_, ⟨sym, w, σ1, hsh, horc, hr⟩⟩
       simp only [scEmit, execInstrsBy, hstep]
       exact hx
@@ -269,6 +276,28 @@ theorem zip_sc_eq : ∀ (scR : List (Operand × ScalarTy × String × IntWidth))
     simp only [List.zipWith_cons_cons]
     rw [hi 0 x y rfl rfl, zip_sc_eq scR scs bvs h (fun i a b h1 h2 => hi (i + 1) a b h1 h2)]
 
+/-- The resolved scalar operands have the types of the source fields. -/
+theorem sc_types_eq : ∀ (scR : List (Operand × ScalarTy × String × IntWidth)) (scs : List (VarId × ScalarTy)),
+    scR.length = scs.length → (∀ (i : Nat) x y, scR[i]? = some x → scs[i]? = some y → x.2.1 = y.2) →
+    scR.map (·.2.1) = scs.map (·.2)
+  | [], [], _, _ => rfl
+  | [], _ :: _, h, _ => by simp at h
+  | _ :: _, [], h, _ => by simp at h
+  | x :: scR, y :: scs, h, hi => by
+    simp only [List.length_cons, Nat.add_right_cancel_iff] at h
+    simp only [List.map_cons]
+    rw [hi 0 x y rfl rfl, sc_types_eq scR scs h (fun i a b h1 h2 => hi (i + 1) a b h1 h2)]
+
+theorem zip_types_eq : ∀ (scs : List (VarId × ScalarTy)) (bvs : List (BitVec 64)), bvs.length = scs.length →
+    (List.zipWith (fun x bv => (x.2, bv)) scs bvs).map (·.1) = scs.map (·.2)
+  | [], [], _ => rfl
+  | [], _ :: _, h => by simp at h
+  | _ :: _, [], h => by simp at h
+  | x :: scs, bv :: bvs, h => by
+    simp only [List.length_cons, Nat.add_right_cancel_iff] at h
+    simp only [List.zipWith_cons_cons, List.map_cons]
+    rw [zip_types_eq scs bvs h]
+
 theorem shim_w {s : ScalarTy} {sym : String} {w : IntWidth} (h : ctorSetScalarShim? s = some (sym, w)) :
     w = intWidthOfScalar s := by
   cases s <;> simp [ctorSetScalarShim?] at h <;> rw [← h.2] <;> rfl
@@ -282,8 +311,8 @@ theorem shim_w {s : ScalarTy} {sym : String} {w : IntWidth} (h : ctorSetScalarSh
 Under `ShimAllocS`, `ShimCSet` and `ShimSSet`, `ins` executes to a state that binds `d` to `lv`. The new
 memory relates `heapAlloc h tag objVals scs'` under an extension `φ'` of `φ`, with `HeapMemS` and
 `PtrsBelow` re-established and `ValRel φ' v lv`. -/
-theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hC : ShimCSet oracle)
-    (hS : ShimSSet oracle) (mod_ : LLVMModule) (k : Nat)
+theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hC : ShimCSet oracle R)
+    (hS : ShimSSet oracle R) (mod_ : LLVMModule) (k : Nat)
     (hnfA : mod_.fns.find? (fun f => f.name == "lean_native_rt_alloc_ctor") = none)
     (hnfC : mod_.fns.find? (fun f => f.name == "lean_native_rt_ctor_set") = none)
     (hnfS : ∀ s sym w, ctorSetScalarShim? s = some (sym, w) → mod_.fns.find? (fun f => f.name == sym) = none)
@@ -303,6 +332,7 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
     (hroom : R es.mem (blocksOf φ h)
       (16 + 8 * objs.length + scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) + n))
     (hsz : scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) < 1024)
+    (halg : scAligned (objs.length * 8) (scs.map (·.2)) = true)
     (hal : heapAlloc h tag objVals (List.zipWith (fun x bv => (x.2, bv)) scs bvs) = some (v, h')) :
     ∃ es' lv φ', execInstrsBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) es ins = .inr es' ∧
       es'.regs = (d, lv) :: es.regs ∧ es'.globals = es.globals ∧
@@ -315,10 +345,22 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
   have hst : (BitVec.ofNat 32 (scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs))).toNat =
       scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs) := by
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
-  obtain ⟨σ1, a, ho, -⟩ := hA φ h es.mem (BitVec.ofNat 32 tag) (BitVec.ofNat 32 objs.length)
+  obtain ⟨σ1, a, ho, -, h8, hpos, hlt, -, -, ⟨mid, hrc⟩, hR⟩ := hA φ h es.mem (BitVec.ofNat 32 tag) (BitVec.ofNat 32 objs.length)
     (BitVec.ofNat 32 (scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs))) n HS
     (by rw [hkt, hst]; exact hroom) (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; exact htag)
     (by omega) (by omega)
+  rw [hkt, hst] at hlt hR
+  rw [hkt, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show tag < 2 ^ 32 by omega)] at hrc
+  have hpa : (BitVec.ofNat 64 a).toNat = a := by rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+  have hB : CtorBlock R (addBlock (blocksOf φ h) a
+      (8 + 8 * objs.length + scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs))) n
+      (BitVec.ofNat 64 a).toNat objs.length
+      (8 + 8 * objs.length + scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs)) σ1 := by
+    rw [hpa]; exact ⟨hR, Or.inr ⟨rfl, rfl⟩, hpos, h8, hlt, 1, tag, mid, htag, hlen, hrc⟩
+  have hty : ∀ (i : Nat) x y, scR[i]? = some x → scs[i]? = some y → x.2.1 = y.2 := fun i x y h1 h2 => by
+    obtain ⟨x', s0⟩ := y
+    obtain ⟨op', sym', w', hy, -, -⟩ := ho2 i x' s0 h2
+    rw [h1] at hy; cases hy; rfl
   let es1 : ExecState := bindReg { es with mem := σ1 } d (.ptr (BitVec.ofNat 64 a))
   have hstep : stepInstrBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) es
       (allocInstr d tag objs.length (scs.foldl (fun acc x => acc + x.2.byteSize) 0)) = .inr es1 := by
@@ -329,7 +371,7 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
       evalTypedOperand s' (.ptr 0) (.reg d) = .ptr (BitVec.ofNat 64 a) := by
     intro s' h1 _
     simp [evalTypedOperand, evalOperand, lookupReg, h1, es1, bindReg]
-  obtain ⟨σ2, hx2, hr2⟩ := csetInstrs_sim hC mod_ k d (BitVec.ofNat 64 a) hnfC objOps qs 0 es1 hd (by omega)
+  obtain ⟨σ2, hx2, hr2⟩ := csetInstrs_sim hC (Nat.le_add_right _ _) mod_ k d (BitVec.ofNat 64 a) hnfC objOps qs 0 es1 hd (by omega)
     (fun j op q h1 h2 s' h3 h4 => by
       have hj : j < objs.length := by
         have := (List.getElem?_eq_some_iff.1 h1).1; omega
@@ -337,7 +379,8 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
       obtain ⟨w, hw⟩ : ∃ w, objVals[j]? = some w := ⟨objVals[j], List.getElem?_eq_getElem (by omega)⟩
       obtain ⟨op', hop', hlv⟩ := ho1 j x hx
       rw [h1] at hop'; cases hop'
-      exact (hobj j x op q w hx hlv h2 hw).2 s' (.ptr (BitVec.ofNat 64 a)) h3 h4) (by omega)
+      exact (hobj j x op q w hx hlv h2 hw).2 s' (.ptr (BitVec.ofNat 64 a)) h3 h4) hB (by omega)
+  obtain ⟨-, -, hB2, -⟩ := csetsRun_fields hC _ (Nat.le_add_right _ _) qs 0 σ1 σ2 hr2 hB (by omega)
   obtain ⟨σ3, hx3, hr3⟩ := scEmit_sim hS mod_ k d (BitVec.ofNat 64 a) hnfS scR bvs (objs.length * 8)
     { es1 with mem := σ2 } (fun s' h1 h2 => hd s' h1 h2) (by omega)
     (fun j op s sym w bv h1 h2 => by
@@ -349,19 +392,12 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
       refine ⟨hsh, fun s' h3 h4 => ?_⟩
       have hw := shim_w hsh; subst hw
       exact hsc j x s op bv hx hlv h2 s' (.ptr (BitVec.ofNat 64 a)) h3 h4)
-    (by
-      rw [zip_sc_eq scR scs bvs hl2 (fun i x y h1 h2 => by
-        obtain ⟨x', s0⟩ := y
-        obtain ⟨op', sym', w', hy, -, -⟩ := ho2 i x' s0 h2
-        rw [h1] at hy; cases hy; rfl)]
-      omega)
-  rw [zip_sc_eq scR scs bvs hl2 (fun i x y h1 h2 => by
-    obtain ⟨x', s0⟩ := y
-    obtain ⟨op', sym', w', hy, -, -⟩ := ho2 i x' s0 h2
-    rw [h1] at hy; cases hy; rfl)] at hr3
+    hB2 (by omega) (by rw [sc_types_eq scR scs hl2 hty]; exact halg)
+    (by rw [zip_sc_eq scR scs bvs hl2 hty]; omega) (by rw [zip_sc_eq scR scs bvs hl2 hty]; omega)
+  rw [zip_sc_eq scR scs bvs hl2 hty] at hr3
   obtain ⟨φ', HS', hP', hrel, hag⟩ := allocInit_sim (qs := qs) hA hC hS (BitVec.ofNat 32 tag) HS hP
     (by omega) htag (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)])
-    (by rw [hlo]; exact hroom) hsz
+    (by rw [hlo]; exact hroom) hsz (by rw [hlo, zip_types_eq scs bvs hlb]; exact halg)
     ⟨by omega, fun j w hw => by
       have hj : j < objs.length := by have := (List.getElem?_eq_some_iff.1 hw).1; omega
       obtain ⟨x, hx⟩ : ∃ x, objs[j]? = some x := ⟨objs[j], List.getElem?_eq_getElem hj⟩
