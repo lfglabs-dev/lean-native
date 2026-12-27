@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 import proof_map
@@ -476,6 +477,28 @@ class ProofMapTests(unittest.TestCase):
         for p in self.data['theorems']['LeanNative.Proofs.Ingest.ingest_sound_closed']['premises']:
             p['law'] = 'run'
         self.expect('is called closed (run), but has none of its forms')
+
+    def test_condition_cannot_be_hidden_as_a_result(self):
+        name = next(n for n in self.data['theorems'] if n.startswith('ThreadRules.'))
+        inside = 'ThreadRules.ParCallOK'
+        for t in self.data['theorems'].values():
+            t['premises'] = [p for p in t['premises'] if p['in'] != inside]
+        self.data['result_shapes'][inside] = {'says': 'x', 'package': self.data['theorems'][name]['package'], 'is': 'x'}
+        self.expect(f'{inside}: a definition of a result in map.json, but not in RESULT_SHAPES')
+
+    def test_package_cannot_lose_a_root(self):
+        self.data['packages']['main']['roots'] = []
+        self.expect('package main: its roots in map.json are not those in ROOTS')
+
+    def test_machine_code_sources_are_pinned(self):
+        path = 'verification/machine-code/x86-64/entry/Entry/Spec.lean'
+        real = report.git
+        entry = next(e for e in real('ls-tree', '-r', '-z', 'HEAD', '--', report.MACHINE).split(b'\0') if e.endswith(path.encode()))
+        other = entry.replace(entry.split()[2], b'0' * 40)
+        self.assertEqual(report.machine_tree(), report.MACHINE_TREE)
+        with mock.patch.object(report, 'git', lambda *a: real(*a).replace(entry, other)):
+            with self.assertRaisesRegex(ValueError, 'before setting MACHINE_TREE'):
+                report.inventory()
 
     def test_assumption_beside_the_theorems_is_not_called_proved(self):
         self.edge('dataflow')['class'] = 'proved'

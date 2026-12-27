@@ -65,7 +65,8 @@ python3 -I verification/continuity/ownership.py --write          # after a chang
 
 ## Certified frontier (`continuity.v3`)
 
-`report.py` pins the reviewed Git tree across `INPUTS` (`TREE`) and verifies that every
+`report.py` pins the reviewed Git tree across `INPUTS` (`TREE`) and the sources in
+`verification/machine-code` (`MACHINE_TREE`), and verifies that every
 theorem cited in `CONTRACTS` or `SLICE_INSTANCES` exists at a unique source location and is
 registered in `LeanNative/Proofs/AxiomAudit.lean`'s `pureKernelTheorems`
 (`only [propext, Classical.choice, Quot.sound]`, `0 sorryAx`, `0 native_decide`,

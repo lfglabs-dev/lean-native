@@ -21,6 +21,11 @@ INPUTS = ['LeanNative', 'LeanNative.lean', 'LeanNativeAMDGPU.lean', 'LeanNativeC
           'lake-manifest.json', 'lakefile.lean', SIP,
           *(f'verification/continuity/{f}' for f in ('proof_map.py', 'map.json', 'ownership.py', 'ownership.json'))]
 
+# The packages beside the main one, whose theorems the map also names. `MACHINE_TREE` pins their sources, build files and the
+# list of the models that `fetch.sh` loads; results and pages are left out.
+MACHINE = 'verification/machine-code'
+MACHINE_SOURCES = ('.lean', '.toml', '.json', '.sh', '.patch', 'lean-toolchain')
+
 HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
 X86_ROTL64_SIP_HEX = '4889f14889f848d3c0f6c13f480f44c7c3'
 X86_SIP_ROUND_V1_HEX = '488d0c374889f048c1c00d4831c848c1c1204801c148c1c0114831c8c3'
@@ -50,6 +55,11 @@ def compute_working_tree_digest() -> str:
     return h.hexdigest()
 
 
+def machine_tree() -> str:
+    entries = [e for e in git('ls-tree', '-r', '-z', 'HEAD', '--', MACHINE).split(b'\0') if e.decode().endswith(MACHINE_SOURCES)]
+    return hashlib.sha256(b'\0'.join(entries)).hexdigest()
+
+
 def inventory():
     # Pin a tree rather than line numbers. No access to history is needed in shallow CI.
     tree = git('ls-tree', '-r', '-z', 'HEAD', '--', *INPUTS)
@@ -58,6 +68,11 @@ def inventory():
     if git('diff', '--name-only', 'HEAD', '--', *INPUTS) or git(
             'ls-files', '--others', '--', *INPUTS):
         raise ValueError('uncommitted coverage inputs')
+    if machine_tree() != MACHINE_TREE:
+        raise ValueError(f'review the changes in {MACHINE}, whose theorems map.json names, before setting MACHINE_TREE')
+    if git('diff', '--name-only', 'HEAD', '--', MACHINE) or git(
+            'ls-files', '--others', '--exclude-standard', '--', MACHINE):
+        raise ValueError(f'uncommitted files in {MACHINE}')
     files = {entry.split(b'\t', 1)[1].decode(): entry.split()[2].decode()
              for entry in tree.split(b'\0') if entry}
     for path, oid in files.items():
@@ -90,6 +105,7 @@ def program():
 
 
 TREE = '135ac2a0cc377be92c4522b9e6b741d5dd4e68a90d0ad4b399f17a378a6369ad'
+MACHINE_TREE = 'd9ee8bdae2732de73e9a4b81c5c72a90543db5f6d9c270198bd955eee618f2e9'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'

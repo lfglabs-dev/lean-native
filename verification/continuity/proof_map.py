@@ -72,6 +72,51 @@ CLOSED_SHAPES = {
     'gives': [r'st\.mem = μ', r'st\.globals = gl', r'F ≤ f', r'p ∈ ps', r'i < u\.size', r'm\.phys x = m\.phys \(b \+ a \+ i\)',
               r'∀ \(p : Image\.Patch\), p ∈ ps → i < p\.start ∨ p\.stop ≤ i', r'(?:rep|r)\.view\.machine = Image\.Machine\.x86_64'],
 }
+# The definitions that the walk through a theorem does not enter, and the modules whose definitions it does enter. Both decide
+# what `--check-premises` can see, so they are fixed here: a condition could otherwise be hidden by a change of `map.json` alone.
+RESULT_SHAPES = {
+    'LeanNative.Proofs.Lowering.ObjRel.HeapMem',
+    'LeanNative.Proofs.Lowering.ObjRel.HeapMemS',
+    'LeanNative.Proofs.Passes.HeapRename.HeapWF',
+    'LeanNative.Proofs.Passes.HeapRename.CellsPos',
+    'LeanNative.Proofs.Passes.Own.HeapShaped',
+    'LeanNative.Proofs.Passes.Own.ownAdm',
+    'LeanNative.Proofs.Passes.Own.callAdm',
+    'LeanNative.Proofs.Passes.UnboxSim.unboxAdm',
+    'LeanNative.Proofs.Passes.ValNorm.HeapNorm',
+    'LeanNative.Proofs.Passes.ValNorm.EnvNorm',
+    'LeanNative.Replace.Contracts',
+    'LeanNative.Replace.Installed',
+    'ThreadRules.LL.Keeps',
+    'ThreadRules.Fold.Ok',
+    'image:Image.Loaded',
+    'image:Image.Installed',
+    'image:Image.Reaches',
+    'image:Image.Copied',
+    'image:Image.From',
+    'arm64:ArmLower.After',
+    'arm64:Entry.Fits',
+    'arm64:Entry.Kernel',
+    'arm64:Entry.Ends',
+    'arm64:Entry.Returned',
+    'arm64:Entry.Answer',
+    'x86:X86Lower.After',
+    'x86:Entry.Returned',
+    'x86:Entry.Done',
+    'x86:Entry.Answer',
+    'x86:Entry.WordBack',
+    'x86:Entry.FeatureWordTrue',
+    'x86:Entry.machineCall',
+    'arm64-plans:Entry.ObjectAnswer',
+    'arm64-plans:Entry.WordAnswer',
+}
+ROOTS = {
+    'main': ('LeanNative',),
+    'image': ('Image',),
+    'arm64': ('Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
+    'x86': ('Entry', 'Installed', 'X86Lower', 'Image', 'LeanNative'),
+    'arm64-plans': ('Plans', 'Rules', 'Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
+}
 AXIOMS = ('propext', 'Classical.choice', 'Quot.sound')
 ROLES = ('general', 'instance', 'refutation', 'support')
 
@@ -286,6 +331,12 @@ def ownership_errors(root: Path) -> list[str]:
 def check(root: Path, data: dict) -> list[str]:
     errors: list[str] = []
     listed = audited(root)
+    for name in sorted(RESULT_SHAPES ^ data['result_shapes'].keys()):
+        errors.append(f'{name}: ' + ('a definition of a result in map.json, but not in RESULT_SHAPES of proof_map.py: the conditions inside '
+                                     'it would not be read' if name in data['result_shapes'] else 'in RESULT_SHAPES, but not in map.json'))
+    for name in sorted(ROOTS.keys() | data['packages'].keys()):
+        if set(ROOTS.get(name, ())) != set(data['packages'].get(name, {}).get('roots', ())):
+            errors.append(f'package {name}: its roots in map.json are not those in ROOTS of proof_map.py')
     for name, t in data['theorems'].items():
         try:
             found = Source.of(root / t['file']).decls.get(lean_name(name), [])
