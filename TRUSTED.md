@@ -209,10 +209,11 @@ the runtime.
     constant it runs the LCNF body that Lean's compiler keeps. That stock's C reads the value of this body is
     a condition of the theorems and not proved. It rests on Lean's compiler, which is trusted above: `EmitC`
     computes a closed term that the compiler extracted from that body, by `_init_sym` at the first read.
-    `ConstFold.foldable` therefore admits only such closed terms, none with an `extern`, `init`, `export` or
-    `implemented_by` attribute, and in their bodies only others like them and the functions of `lean.h` that
-    `EmitC` calls for `Int*` and `ISize`: `ofNat`, `neg`, `add`, `sub` and `mul`. A constant that the source
-    declares or imports is read as described above.
+    Two tests together therefore choose what is computed. `ConstFold.foldable` admits such closed terms, none
+    with an `extern`, `init`, `export` or `implemented_by` attribute, and imported functions of `Int*` and
+    `ISize` for which `EmitC` calls the function of `lean.h` with the same name. Of these functions
+    `ConstFold.scalarFap` computes `ofNat`, `neg`, `add`, `sub` and `mul`, and no other. A constant that the
+    source declares or imports is read as described above.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
   - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's
