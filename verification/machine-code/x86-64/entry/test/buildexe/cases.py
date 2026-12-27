@@ -21,8 +21,9 @@ SUM = '@[noinline] def sum (n : UInt64) : UInt64 :=\n  (List.range n.toNat).fold
 # the proved kernel that `Driver/KernelRoute.lean` puts in for it
 DIVISORS = ('def divisors (n : UInt64) : UInt64 :=\n  n.toNat.fold (fun i _ acc =>\n    let d := i.toUInt64 + 1\n'
             '    if n % d == 0 then acc + d else acc) 0\n')
-# the field `kernel` of the receipt, without FLAGS: an image goes first, and a program does not get both
-KERNEL = {'image_not_kernel': ('ordinary', 'image'), 'kernel_not_image': ('kernel', None)}
+# the field `kernel` of the receipt: an image goes first, and a program does not get both. The kernel route does not look at a
+# program that is built with `--enable-dataflow`, and then the receipt has no such field, unless there is an image
+KERNEL = {'image_not_kernel': ('ordinary', 'image'), 'kernel_not_image': (None, None) if '--enable-dataflow' in FLAGS else ('kernel', None)}
 DEEP = 'abbrev Deep : Nat → Type\n  | 0 => Array UInt32 → Array UInt32\n  | n + 1 => Deep n\n'
 IMAGE = 'image'
 TOO_DEEP = ('search: maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\n'
@@ -129,7 +130,7 @@ def run(native, lean, name, tmp):
         return f'not built: {built.stdout}{built.stderr}'
     receipt = json.loads(built.stdout.strip().splitlines()[-1])
     kernel = receipt.get('kernel') or {}
-    if name in KERNEL and not FLAGS and (kernel.get('path'), kernel.get('reason')) != KERNEL[name]:
+    if name in KERNEL and (kernel.get('path'), kernel.get('reason')) != KERNEL[name]:
         return f'kernel: {kernel}'
     image = {'path': 'ordinary'} if kernel.get('path') == 'kernel' else receipt['image']
     want = want if isinstance(want, dict) else {'f': want}

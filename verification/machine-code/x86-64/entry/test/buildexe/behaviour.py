@@ -46,16 +46,16 @@ def counted(mode, n, first, shown):
     return sum(k >= LIMIT for k in [first, *calls])
 
 
-PEAK = """import os, sys
-null = [(os.POSIX_SPAWN_OPEN, fd, '/dev/null', os.O_WRONLY, 0) for fd in (1, 2)]
-_, status, use = os.wait4(os.posix_spawn(sys.argv[1], sys.argv[1:], os.environ, file_actions=null), 0)
-print(status, use.ru_maxrss)"""
+def launcher(tmp):
+    exe = tmp + '/peak'
+    subprocess.run(['gcc', '-O1', '-Wall', '-Werror', '-o', exe, os.path.join(os.path.dirname(here), 'peak.c')], check=True)
+    return exe
 
 
-def peak(cmd):
-    """Peak resident memory in KiB. Started from a small process, because a child's number begins with its parent's size."""
-    status, kib = map(int, run([sys.executable, '-I', '-c', PEAK, *cmd]).stdout.split())
-    assert status == 0 and kib > 20000, (cmd, status, kib)
+def peak(tool, cmd):
+    """Peak resident memory in KiB."""
+    status, kib = map(int, run([tool, *cmd]).stdout.split())
+    assert status == 0, (cmd, status, kib)
     return kib
 
 
@@ -159,7 +159,10 @@ def main():
                     print('wrong code ran')
 
         # memory; the controls are a mode of the program that keeps every argument, and wrappers that lost their `dec`
-        bad = leaky(tmp, src)
+        bad, tool = leaky(tmp, src), launcher(tmp)
+        # a number is of use if it is that of the program: above what the launcher writes for a program that does nothing
+        least = peak(tool, ['/bin/true'])
+        print('peak memory in KiB of /bin/true, the least that can be seen:', least)
         print('peak memory in KiB for few and many calls: stock, image; what a leak of one array for each call would add')
         for n, few, many in (100003, 20, 2000), (2048, 100, 20000), (17, 1000, 2000000), (4, 1000, 2000000), (0, 1000, 2000000):
             for mode, name, leaks in [(m, c, False) for m in ('again', 'fresh', 'kept') for c in ('this', 'no cmov')] + [
@@ -171,7 +174,8 @@ def main():
                     args = [mode, str(n), '1', '0', str(k), '0']
                     cmd = [program, *args] if name == 'this' else word.command(exe, MACHINES[name], program, args)
                     assert run(cmd).stdout == run([stock, *args]).stdout
-                    row.append((peak([stock, *args]), peak(cmd)))
+                    row.append((peak(tool, [stock, *args]), peak(tool, cmd)))
+                    assert min(row[-1]) > 2 * least, (cmd, row, least)
                 leak = (many - few) * (8 * n + 32) // 1024
                 grown = row[1][1] - row[0][1]
                 ok = grown > leak // 2 if leaks or mode == 'kept' else grown < leak // 20
