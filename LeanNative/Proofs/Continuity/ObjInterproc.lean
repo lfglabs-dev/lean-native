@@ -504,13 +504,12 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShi
         cases hO with
         | @alloc _ _ _ _ _ _ _ _ _ scPairs _ _ _ hov hsv hal hk =>
           have hsv' : scs.mapM (scPair env) = some _ := hsv
-          have hlen := (mapM_opt_spec _ _ _ hsv').1
-          have hsb := scBytes_le scPairs
-          rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs +
-            (8 * scs.length - scBytes scPairs) by simp only [allocBudget]; omega] at hR
+          have hsb := scPairs_bytes hsv'
+          rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs + 0 by
+            rw [hsb]; rfl] at hR
           obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
             alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2 hM k hE hP he H hI.1 hov hsv'
-              hc.1.1 hR (by omega) hc.2.1 hal
+              hc.1.1 hR (by rw [hsb]; exact hc.1.2.2) hc.2.1 hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
             pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2.2 hl hE1 H1 hk
           have hsv := emitCtorInitSeq_st he

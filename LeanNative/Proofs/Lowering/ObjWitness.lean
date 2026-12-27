@@ -116,6 +116,11 @@ theorem allocBudget_lt {ok : String → Bool} : ∀ c, sCodeO ok c = true → al
   | .reuse .., h | .rcInc .., h | .cases .., h | .jp .., h | .jmp .., h | .guard .., h | .unreachable, h => by
     simp [sCodeO] at h
 
+/-- The limit is on the bytes: 128 `i8` fields are 128 bytes and pass, 128 `i64` fields are 1024 and do not. -/
+theorem sCodeO_scalar_bytes :
+    sCodeO (fun _ => false) (.alloc 1 0 [] (List.replicate 128 (0, .i8)) (.ret 1)) = true ∧
+    sCodeO (fun _ => false) (.alloc 1 0 [] (List.replicate 128 (0, .i64)) (.ret 1)) = false := by decide +kernel
+
 /-- The boxed input word. -/
 def swzW : BitVec 64 := 0x4142004344454600#64
 /-- `swarZeroByte swzW`: the high bit of every zero byte. -/

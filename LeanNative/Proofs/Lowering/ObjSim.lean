@@ -212,20 +212,13 @@ theorem pure_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShi
           · rw [execInstrsBy_append, hx1]; exact hx'
     all_goals simp [pCodeO] at hc
 
-theorem scBytes_le : ∀ ps : List (ScalarTy × BitVec 64), scBytes ps ≤ 8 * ps.length
-  | [] => Nat.le_refl 0
-  | (s, _) :: rest => by
-    have h1 : s.byteSize ≤ 8 := by cases s <;> decide
-    have h2 := scBytes_le rest
-    simp only [scBytes, List.length_cons]; omega
-
 /-- Bytes the (single) allocation on a straight-line object path needs. -/
 def allocBudget : Code → Nat
   | .letLit _ _ _ k => allocBudget k
   | .letOp _ _ _ _ k => allocBudget k
   | .rcDec _ _ k => allocBudget k
   | .call _ _ _ _ k => allocBudget k
-  | .alloc _ _ objs scs _ => 16 + 8 * objs.length + 8 * scs.length
+  | .alloc _ _ objs scs _ => 16 + 8 * objs.length + scs.foldl (fun acc x => acc + x.2.byteSize) 0
   | _ => 0
 
 /-- **The straight-line object fragment.** Read-only object `letOp`s, `rcDec`, calls to admitted
@@ -239,8 +232,9 @@ def sCodeO (ok : String → Bool) : Code → Bool
   | .letOp _ _ op args k => oOK op args && sCodeO ok k
   | .rcDec _ _ k => sCodeO ok k
   | .call _ ty f _ k => ok f && ty != .unit && !f.startsWith "lean_native_rt_" && sCodeO ok k
-  | .alloc _ tag objs scs k => decide (tag < 244 ∧ objs.length < 256 ∧ 8 * scs.length < 1024) &&
-      (scAligned (objs.length * 8) (scs.map (·.2)) && pCodeO k)
+  | .alloc _ tag objs scs k =>
+      decide (tag < 244 ∧ objs.length < 256 ∧ scs.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024) &&
+        (scAligned (objs.length * 8) (scs.map (·.2)) && pCodeO k)
   | _ => false
 
 /-- **Straight-line object simulation.** Code in `sCodeO` lowers to one `ret` block. Run under the
@@ -384,13 +378,12 @@ theorem obj_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShim
         cases hO with
         | @alloc _ _ _ _ _ _ _ _ _ scPairs _ _ _ hov hsv hal hk =>
           have hsv' : scs.mapM (scPair env) = some _ := hsv
-          have hlen := (mapM_opt_spec _ _ _ hsv').1
-          have hsb := scBytes_le scPairs
-          rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs +
-            (8 * scs.length - scBytes scPairs) by simp only [allocBudget]; omega] at hR
+          have hsb := scPairs_bytes hsv'
+          rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs + 0 by
+            rw [hsb]; rfl] at hR
           obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
             alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2 hM k hE hP he H hI.1 hov hsv'
-              hc.1.1 hR (by omega) hc.2.1 hal
+              hc.1.1 hR (by rw [hsb]; exact hc.1.2.2) hc.2.1 hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
             pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2.2 hl hE1 H1 hk
           have hsv := emitCtorInitSeq_st he

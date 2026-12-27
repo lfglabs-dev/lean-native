@@ -122,6 +122,12 @@ theorem scPairs_zip {env : VarEnv} : ∀ (scs : List (VarId × ScalarTy)) (ps : 
         simp only [List.map_cons, List.zipWith_cons_cons]
         rw [← scPairs_zip scs r hr]
 
+/-- The scalar bytes a cell gets are the ones the lowering asks for. -/
+theorem scPairs_bytes {env : VarEnv} {scs : List (VarId × ScalarTy)} {ps : List (ScalarTy × BitVec 64)}
+    (h : scs.mapM (scPair env) = some ps) : scBytes ps = scs.foldl (fun acc x => acc + x.2.byteSize) 0 := by
+  have hl : (ps.map Prod.snd).length = scs.length := by rw [List.length_map]; exact (mapM_opt_spec _ _ _ h).1
+  rw [foldl_bytes scs _ 0 hl, ← scPairs_zip scs ps h, Nat.zero_add]
+
 theorem ctorSetScalarShim_prefix {s : ScalarTy} {sym : String} {w : IntWidth}
     (h : ctorSetScalarShim? s = some (sym, w)) : sym.startsWith "lean_native_rt_" = true := by
   cases s <;> simp [ctorSetScalarShim?] at h <;> (obtain ⟨rfl, rfl⟩ := h; simp)
