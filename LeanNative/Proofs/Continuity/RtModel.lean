@@ -24,31 +24,45 @@ open LeanNative.Proofs.Passes.ValNorm
 
 /-! ## Heaps as memories -/
 
-/-- `f a` can be read back from the front of a list. -/
-def Pre {α : Type} (f : α → List Nat) : Prop := ∀ a b r s, f a ++ r = f b ++ s → a = b ∧ r = s
+/-- `g` reads back what `f` writes. -/
+def Reads {α : Type} (f : α → List Nat) (g : List Nat → Option (α × List Nat)) : Prop :=
+  ∀ x r, g (f x ++ r) = some (x, r)
 
 def listCode {α : Type} (f : α → List Nat) : List α → List Nat
   | [] => [0]
   | x :: xs => 1 :: (f x ++ listCode f xs)
 
-theorem listCode_pre {α : Type} {f : α → List Nat} (hf : Pre f) : Pre (listCode f) := by
-  intro a
-  induction a with
-  | nil => intro b r s h; cases b <;> simp_all [listCode]
-  | cons x xs ih =>
-    intro b r s h
-    cases b with
-    | nil => simp [listCode] at h
-    | cons y ys =>
-      simp only [listCode, List.cons_append, List.cons.injEq, true_and, List.append_assoc] at h
-      obtain ⟨rfl, h1⟩ := hf _ _ _ _ h
-      obtain ⟨rfl, h2⟩ := ih _ _ _ h1
-      exact ⟨rfl, h2⟩
+/-- Reads at most `n` elements. -/
+def listDec {α : Type} (g : List Nat → Option (α × List Nat)) : Nat → List Nat → Option (List α × List Nat)
+  | _, 0 :: r => some ([], r)
+  | n + 1, 1 :: r => (g r).bind fun x => (listDec g n x.2).map fun xs => (x.1 :: xs.1, xs.2)
+  | _, _ => none
+
+theorem listDec_code {α : Type} {f : α → List Nat} {g} (h : Reads f g) (r : List Nat) :
+    ∀ (xs : List α) n, xs.length ≤ n → listDec g n (listCode f xs ++ r) = some (xs, r)
+  | [], n, _ => by simp [listCode, listDec]
+  | x :: xs, n + 1, hn => by
+    simp only [listCode, List.cons_append, List.append_assoc, listDec, h x, Option.bind_some,
+      listDec_code h r xs n (Nat.le_of_succ_le_succ hn), Option.map_some]
+
+theorem listCode_length {α : Type} (f : α → List Nat) : ∀ xs : List α, xs.length ≤ (listCode f xs).length
+  | [] => Nat.zero_le _
+  | x :: xs => by have := listCode_length f xs; simp [listCode]; omega
+
+/-- `listDec` with as many steps as there are numbers. -/
+def listRead {α : Type} (g : List Nat → Option (α × List Nat)) (l : List Nat) : Option (List α × List Nat) :=
+  listDec g l.length l
+
+theorem listRead_code {α : Type} {f : α → List Nat} {g} (h : Reads f g) : Reads (listCode f) (listRead g) :=
+  fun xs r => listDec_code h r xs _ (by have := listCode_length f xs; simp; omega)
 
 def tyCode : ScalarTy → Nat
   | .i1 => 0 | .i8 => 1 | .i16 => 2 | .i32 => 3 | .i64 => 4 | .usize => 5
 
-theorem tyCode_inj {s t} (h : tyCode s = tyCode t) : s = t := by cases s <;> cases t <;> first | rfl | cases h
+def tyDec : Nat → ScalarTy
+  | 0 => .i1 | 1 => .i8 | 2 => .i16 | 3 => .i32 | 4 => .i64 | _ => .usize
+
+theorem tyDec_code (s : ScalarTy) : tyDec (tyCode s) = s := by cases s <;> rfl
 
 def valCode : Val → List Nat
   | .word s b => [0, tyCode s, b.toNat]
@@ -56,42 +70,53 @@ def valCode : Val → List Nat
   | .ptr a => [2, a]
   | .unit => [3]
 
-theorem valCode_pre : Pre valCode := by
-  intro a b r s h
-  cases a <;> cases b <;> simp [valCode] at h ⊢
-  · exact ⟨⟨tyCode_inj h.1, BitVec.eq_of_toNat_eq h.2.1⟩, h.2.2⟩
-  all_goals exact h
+def valDec : List Nat → Option (Val × List Nat)
+  | 0 :: s :: b :: r => some (.word (tyDec s) (BitVec.ofNat 64 b), r)
+  | 1 :: n :: r => some (.imm n, r)
+  | 2 :: a :: r => some (.ptr a, r)
+  | 3 :: r => some (.unit, r)
+  | _ => none
+
+theorem valDec_code : Reads valCode valDec := by
+  intro v r; cases v <;> simp [valCode, valDec, tyDec_code]
 
 def scCode (x : ScalarTy × BitVec 64) : List Nat := [tyCode x.1, x.2.toNat]
 
-theorem scCode_pre : Pre scCode := by
-  rintro ⟨s, a⟩ ⟨t, b⟩ r u h
-  simp [scCode] at h ⊢
-  exact ⟨⟨tyCode_inj h.1, BitVec.eq_of_toNat_eq h.2.1⟩, h.2.2⟩
+def scDec : List Nat → Option ((ScalarTy × BitVec 64) × List Nat)
+  | s :: b :: r => some ((tyDec s, BitVec.ofNat 64 b), r)
+  | _ => none
+
+theorem scDec_code : Reads scCode scDec := by
+  rintro ⟨s, b⟩ r; simp [scCode, scDec, tyDec_code]
 
 def cellCode (c : Addr × HeapObj) : List Nat :=
   c.1 :: c.2.rc :: c.2.tag :: (listCode valCode c.2.objs ++ listCode scCode c.2.scalars)
 
-theorem cellCode_pre : Pre cellCode := by
-  rintro ⟨a, rc, tag, os, ss⟩ ⟨a', rc', tag', os', ss'⟩ r s h
-  simp only [cellCode, List.cons_append, List.cons.injEq, List.append_assoc] at h
-  obtain ⟨rfl, rfl, rfl, h⟩ := h
-  obtain ⟨rfl, h1⟩ := listCode_pre valCode_pre _ _ _ _ h
-  obtain ⟨rfl, h2⟩ := listCode_pre scCode_pre _ _ _ _ h1
-  exact ⟨rfl, h2⟩
+def cellDec : List Nat → Option ((Addr × HeapObj) × List Nat)
+  | a :: rc :: tag :: r => (listRead valDec r).bind fun os => (listRead scDec os.2).map fun ss =>
+      ((a, ⟨rc, tag, os.1, ss.1⟩), ss.2)
+  | _ => none
+
+theorem cellDec_code : Reads cellCode cellDec := by
+  rintro ⟨a, rc, tag, os, ss⟩ r
+  simp only [cellCode, List.cons_append, List.append_assoc, cellDec, listRead_code valDec_code os,
+    listRead_code scDec_code ss, Option.bind_some, Option.map_some]
 
 /-- The memory that stands for the heap `H`. -/
 def enc (H : Heap) : ByteMem :=
   { cells := [], allocs := (listCode cellCode H.cells).map fun n => ⟨n, 0, 0, false⟩, nextAlloc := H.nextAddr }
 
-theorem enc_inj {H H' : Heap} (h : enc H = enc H') : H = H' := by
-  obtain ⟨c, n⟩ := H
-  obtain ⟨c', n'⟩ := H'
-  simp only [enc, ByteMem.mk.injEq, true_and] at h
-  obtain ⟨h, rfl⟩ := h
-  have h := (List.map_inj_right (fun a b h => by simpa using h)).1 h
-  obtain ⟨rfl, -⟩ := listCode_pre cellCode_pre c c' [] [] (by simpa using h)
-  rfl
+/-- The heap that a memory stands for. -/
+def dec (m : ByteMem) : Heap :=
+  { cells := match listRead cellDec (m.allocs.map (·.base)) with
+      | some r => r.1
+      | none => [],
+    nextAddr := m.nextAlloc }
+
+theorem dec_enc (H : Heap) : dec (enc H) = H := by
+  have h := listRead_code cellDec_code H.cells []
+  rw [List.append_nil] at h
+  simp only [dec, enc, List.map_map, Function.comp_def, List.map_id', h]
 
 /-! ## Values -/
 
@@ -276,13 +301,10 @@ def step (sig : Table) (F : Meaning) (f : String) (lvs : List LLVMVal) (H : Heap
   | none => shim f (lvs.map dl) H
 
 /-- The oracle of the model. -/
-noncomputable def model (sig : Table) (F : Meaning) : Oracle := fun f lvs m =>
-  open Classical in
-  if h : ∃ H, m = enc H then
-    match step sig F f lvs h.choose with
-    | some (d, H') => if H'.nextAddr ≤ cap then some ⟨d, enc H'⟩ else none
-    | none => none
-  else none
+def model (sig : Table) (F : Meaning) : Oracle := fun f lvs m =>
+  match step sig F f lvs (dec m) with
+  | some (d, H') => if H'.nextAddr ≤ cap then some ⟨d, enc H'⟩ else none
+  | none => none
 
 /-- The calls without an answer: the address space is full, or C and LNIR0 may differ about the reuse of a block. -/
 def Limits (sig : Table) (F : Meaning) : StopsAt := fun f lvs m => ∃ H, m = enc H ∧
@@ -293,9 +315,7 @@ def Limits (sig : Table) (F : Meaning) : StopsAt := fun f lvs m => ∃ H, m = en
 theorem model_enc (sig F f lvs H) : model sig F f lvs (enc H) = match step sig F f lvs H with
     | some (d, H') => if H'.nextAddr ≤ cap then some ⟨d, enc H'⟩ else none
     | none => none := by
-  have h : ∃ H', enc H = enc H' := ⟨H, rfl⟩
-  have e : h.choose = H := (enc_inj h.choose_spec).symm
-  simp only [model, h, ↓reduceDIte, e]
+  simp only [model, dec_enc]
 
 /-- Memory `m` holds the heap `h`. -/
 def Holds : MemRel := fun φ h m => φ = at8 ∧ m = enc (nh h) ∧ Inv h ∧ h.nextAddr ≤ cap
