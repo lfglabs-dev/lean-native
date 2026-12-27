@@ -49,6 +49,11 @@ def word (w : Nat) : ExecOutcome := .returned (some (.bits .i64 (BitVec.ofNat 64
 -- a kept word is given to small arrays too; the answer 0 is not kept, and the next large array asks again
 #guard last [512, 0] 27 == word 27
 #guard last [512, 0] 0 == word 0
+-- all four accesses are atomic, and the text says so
+#guard r.fn.blocks.all fun b => b.body.all fun | .load .. | .store .. => false | _ => true
+#guard ((PP.ppModule (program [1])).splitOn "load atomic i64, ptr @ask_").length == 3
+#guard ((PP.ppModule (program [1])).splitOn "store atomic i64 ").length == 3
+#guard ((PP.ppModule (program [1])).splitOn " monotonic, align 8\n").length == 5
 -- the text that the driver prints reads back as the same module
 #guard parseModule (PP.ppModule (program [1, 2])) == some (program [1, 2])
 
