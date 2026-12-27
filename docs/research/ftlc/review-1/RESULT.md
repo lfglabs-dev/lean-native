@@ -14,7 +14,7 @@ Read `REVIEW.md`: one section per topic, then ranked advice for F3, F4 and F5. F
 - **F5:** begin by keeping scalar fields known across calls and releases (`UnboxScalarTuple.lean:145-158` drops them; my reasoning, not proved). Then escape per path. The 32-bit limit concerns `box`/`unbox` only, not fields.
 
 ## Checked by a run
-`runs/run.sh FTLC CHECKED_FTLC` repeats all of them; output in `runs/output.txt`.
+`runs/run.sh FTLC CHECKED_FTLC` repeats all of them; output in `runs/output.txt`. It fetches the programs with `../programs.sh`.
 R1 two calls on one line; R3 linked file with and without facts identical (one program); R4 gate check at -O1, -O2, -O3, -Os; R5 checked build on three programs; R6 fourteen redundant tests against gcc and clang-18; R7 four objects; R8 the 128-block limit; R9 the endless bit loop stays endless; R10 closed form over 2^32 rounds.
 
 ## Tried without the expected effect
