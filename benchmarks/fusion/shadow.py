@@ -23,11 +23,14 @@ def scan(env, root, source):
         lean(local, '--root=' + str(source.parent), '-o', Path(work) / source.with_suffix('.olean').name, source)
         output = lean(local, '--run', 'benchmarks/fusion/Shadow.lean', source.stem)
         rows = [json.loads(line) for line in output.splitlines()]
-        sites = [s for s in rows if 'skippedDefinition' not in s]
+        sites = [s for s in rows if 'declaration' in s]
+        whole = [s for s in rows if 'wholeDefinition' in s]
+        if any(s['installed'] for s in whole):
+            raise ValueError('unexpected installation')
         if any(s['installed'] or s['decision']['selected'] is not None or
                s['localEquationsReplayed'] != len(s['decision']['alternatives']) for s in sites):
             raise ValueError(f'unexpected shadow decision for {source}')
-        return {'source': str(source), 'sites': sites,
+        return {'source': str(source), 'sites': sites, 'whole': whole,
                 'skipped': [s for s in rows if 'skippedDefinition' in s]}
 
 
@@ -45,9 +48,13 @@ if __name__ == '__main__':
             probe = scan(env, root, Path(__file__).with_name('ShadowCases.lean').resolve())
             counts = sorted((s['status'], s['localEquationsReplayed']) for s in probe['sites'])
             reasons = {s['reason'] for s in probe['skipped']}
-            if counts != [('no_matching_producer_rule', 0), ('unmeasured', 2)] or reasons != {
+            expected = [('no_matching_producer_rule', 0), ('unmeasured', 1), ('unmeasured', 1), ('unmeasured', 2)]
+            if counts != expected or reasons != {
                     'unsafe_or_partial', 'internal_definition'}:
                 raise ValueError(f'unexpected replay or coverage: {probe}')
+            paths = sorted(s['proposedPaths'] for s in probe['whole'])
+            if paths != [[['Array.foldl_map']], [['List.foldl_map'], ['List.foldl_map']]]:
+                raise ValueError(f'unexpected whole-definition replay: {probe}')
             print('shadow self-test passed')
             sys.exit(0)
         for path in dict.fromkeys(Path(p).resolve() for p in sys.argv[1:]):

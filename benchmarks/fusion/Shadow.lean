@@ -4,10 +4,40 @@ import LeanNative.Rewrite.OrderedOffers
 module as data, not by inserting imports into the user's source. No installation.
 Only full applications of Array.foldl and List.foldl in safe, non-internal definition bodies are visited.
 This deliberately misses folds visible only in recursion helpers. The replay
-checks local equations, not context replacement, effect safety or emitted code. -/
+checks local equations and a separate whole-definition proposal, not effect safety or emitted code. -/
 open Lean Meta LeanNative.Rewrite.OrderedOffers
 
 private def isFold (e : Expr) := e.isAppOfArity ``Array.foldl 7 || e.isAppOfArity ``List.foldl 5
+
+/-- Reuse int-16 RuleEngine's congruence-only visitor. Take the longest ordinary
+producer chain at each outermost site as a proof experiment, not a cost decision.
+Keep lets; do not follow a let-bound producer into multiple consumers. -/
+private def replayBody (d : DefinitionVal) : MetaM Unit := do
+  let paths ← IO.mkRef (#[] : Array (List Name))
+  let pre : Simp.Simproc := fun e => do
+    unless isFold e do return .continue
+    let offers ← withConfig (fun c => { c with zetaDelta := false }) (enumerate e)
+    let some hit := (offers.filter fun o => !o.rules.contains ``lowerFold).back? | return .continue
+    paths.modify (·.push hit.rules)
+    return .done { expr := hit.result, proof? := some hit.proof }
+  let ctx ← Simp.mkContext {
+    zeta := false, zetaUnused := false, zetaHave := false,
+    beta := false, eta := false, proj := false, iota := false, dsimp := false,
+    implicitDefEqProofs := false, letToHave := false }
+  let (r, _) ← Simp.main d.value ctx (methods := { pre })
+  let rules ← paths.get
+  if rules.isEmpty || r.expr == d.value then return
+  let original := mkConst d.name (d.levelParams.map Level.param)
+  let equation ← mkEq original r.expr
+  let proof ← r.getProof
+  let mut name ← mkFreshId
+  while (← getEnv).contains name do name ← mkFreshId
+  let thm := Declaration.thmDecl { name, levelParams := d.levelParams, type := equation, value := proof }
+  match (← getEnv).addDeclCore 10000000 defaultMaxRecDepth.toUSize thm none with
+  | .error _ => throwError "whole-definition replay failed: {d.name}"
+  | .ok _ => IO.println (Json.mkObj [("wholeDefinition", toJson d.name), ("proposedPaths", toJson rules),
+      ("equation", toJson (← ppExpr equation).pretty), ("installed", toJson false),
+      ("scope", toJson "logical equality only; imported environment trusted")]).compress
 
 private def visit (decl : DefinitionVal) (xs : Array Expr) (path : String) (e : Expr)
     (fuel : Nat) : MetaM Unit := do
@@ -58,5 +88,7 @@ def main (args : List String) : IO Unit := do
         else if (privateToUserName n).isInternal then some "internal_definition" else none
       if let some why := reason then
         IO.println (Json.mkObj [("skippedDefinition", toJson n), ("reason", toJson why)]).compress
-      else visit d #[] "root" d.value 512
+      else
+        visit d #[] "root" d.value 512
+        replayBody d
   discard <| scan.toIO { fileName := mod, fileMap := default } { env }
