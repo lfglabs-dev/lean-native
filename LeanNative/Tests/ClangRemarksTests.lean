@@ -113,10 +113,39 @@ def missingName : String := "--- !Missed\nPass:            loop-vectorize\nFunct
 #guard says (good.replace "Args:" "Name: x\nArgs:") == "line 5 of clang's file: a second Name"
 #guard says (good.replace "Args:" "Extra: x\nArgs:") == "line 5 of clang's file: unknown field: Extra: x"
 #guard says (good.replace "...\n" "") == "line 6 of clang's file: the file ends inside a remark"
--- a text of `Args` in several lines, one of them like the end of a remark, and a long location
-#guard told [good.replace "'Name: x'" "'it''s\n...\n--- !Missed'", analysis "UnsafeDep", missed "MissedDetails"] ==
-  some ["applied", "UnsafeDep"]
-#guard told [good.replace "Function" "DebugLoc: { File: 'a.c', Line: 1,\n   Column: 2 }\nFunction"] == some ["applied"]
+-- a remark ends at its `...`, whatever is open: a quote does not swallow the next one
+#guard says (good.replace "'Name: x'" "'it''s\n...\n--- !Missed'" ++ good) == "line 6 of clang's file: a quoted name without its end"
+#guard says (good.replace "'Name: x'\n...\n" "'bad\n...\n--- !Invalid\nPass: wrong\nName: 'x\n...\n") ==
+  "line 6 of clang's file: a quoted name without its end"
+#guard says (good.replace "...\n" "" ++ good) == "line 7 of clang's file: a remark begins inside another"
+#guard says (good.replace "...\n" "... \n") == "line 7 of clang's file: unknown field: ... "
+#guard says (good.dropEnd 1).toString == "line 7 of clang's file: the last line has no end"
+-- a key ends with `: `, or with `:` at the end of its line, and the keys have LLVM's order
+#guard says (good.replace "Pass:            " "Pass:") == "line 2 of clang's file: unknown field: Pass:loop-vectorize"
+#guard says (good.replace "  - String:          " "  - String:") == "line 6 of clang's file: unknown field:     String:'Name: x'"
+#guard says (good.replace "Function:        l_f\n" "" |>.replace "Name: " "Function: l_f\nName: ") ==
+  "line 4 of clang's file: Name is not in its place"
+#guard says (good.replace "Vectorized" "Vectorized ") == "line 3 of clang's file: a name in another form: Vectorized "
+/-- `good` with other text after its key `Args`. -/
+def args (text : String) : String := good.replace "Args:\n  - String:          'Name: x'\n" s!"Args:{text}\n"
+/-- As clang writes a call that it inlines, whose names have line breaks, in a file with a long name. -/
+def location (more : String) : String :=
+  "DebugLoc:        { File: 'a-long/name, Line: 7, of-a-file.c', \n" ++ more ++ "                   Line: 4, Column: 80 }"
+#guard ["", "\n  - String:          ''", "\n  - Cost:            '4'\n  - String:          \"a\\nb\"", "\n  - Callee:          foo\n    " ++ location "    ",
+    "\n  - Callee:           |\n      a\n      ...\n      \n    " ++ location "    " ++ "\n  - String:          x"].all fun text =>
+  says (args text) == "accepted"
+#guard says (good.replace "Function" (location "" ++ "\nFunction") |>.replace "Args" "Hotness:         30\nArgs") == "accepted"
+#guard [" [broken", " []", " x", "\n  String: x", "\n   - String: x", "\n - String: x"].all fun text =>
+  says (args text) ∈ [5, 6].map (s!"line {·} of clang's file: Args is no list")
+#guard ["\n  - ", "\n  - x", "\n  -  String: x", "\n  - String: x\n   DebugLoc: x", "\n  - String: x\n    String: x", "\n  - String: x\n\n",
+    "\n  - String: x\n    more", "\n  - String:", "\n  - String: x\n      more", "\n  - String: |", "\n  - String: |\n     x", "\n  - String: [x]",
+    "\n  - String: \"x", "\n  - String: 'x'y'", "\n  - Callee: x\n    DebugLoc: { File: a.c }"].all fun text =>
+  says (args text) != "accepted"
+#guard ["x", "", "{ File: a.c, Line: 1 }", "{ File: a.c, Line: 1, Column: 2", "{ File: a.c, Line: x, Column: 2 }", "{ File: 'a.c, Line: 1, Column: 2 }",
+    "{ Line: 1, File: a.c, Column: 2 }", "{ File: a.c, Line: 1, \nColumn: 2 }",
+    "{ File: a.c, Line: 1,\n  Column: 2 }", "{ File: a.c, Line: 1, Column: 2 } ", "{ File: a.c, Line: 1, Column: 2 }\r"].all fun text =>
+  says (good.replace "Function" s!"DebugLoc: {text}\nFunction") != "accepted"
+#guard says (good.replace "Args" "Hotness: '3'\nArgs") == "line 5 of clang's file: Hotness is no number"
 
 def names : List String := ["CantVectorizeLibcall", "UnsafeDep", "CantVectorizeLibcall"]
 #guard refusal names == ("CantVectorizeLibcall", [("CantVectorizeLibcall", 2), ("UnsafeDep", 1)])
@@ -176,6 +205,37 @@ run_cmd do
         ["emit-llvm", path "input", "-o", path "o", OptFacts.flag, path "sub/../o"]] do
       let (said, code) ← IO.FS.withIsolatedStreams (runMain args)
       unless code == 1 && (said.splitOn "name the same file").length == 2 do throwError "{args}: {code} {said}"
+    -- also when the last name is a link: to a file, over other links, to a file that is not there yet, or into a folder
+    let ln (args : List String) : IO Unit := discard <| IO.Process.run { cmd := "ln", args := args.toArray, cwd := some (dir / "sub") }
+    IO.FS.writeFile (dir / "sub/there") "earlier"
+    for (target, name) in [("there", "l1"), ("l1", "l2"), ("later", "n1"), ("n1", "n2"), (path "link/n2", "n3"), ("../sub/n1", "n4"),
+        ("round", "round"), ("b", "a"), ("a", "b"), ("folder", "f")] do ln ["-s", target, name]
+    ln ["there", "hard"]; ln ["-s", "hard", "l3"]
+    let before := (← (dir / "sub").readDir).size
+    let shared (args : List String) (why : String) : IO Unit := do
+      let (said, code) ← IO.FS.withIsolatedStreams (runMain args)
+      unless code == 1 && (said.splitOn why).length == 2 do throw <| IO.userError s!"{args}: {code} {said}"
+      unless (← (dir / "sub").readDir).size == before && (← IO.FS.readFile (dir / "sub/there")) == "earlier" &&
+          !(← (dir / "o").pathExists) do throw <| IO.userError s!"{args}: something was written"
+    for (a, b) in [("there", "l1"), ("l1", "l2"), ("l2", "there"), ("later", "n1"), ("n2", "later"), ("n3", "n2"), ("n4", "later"), ("f/x", "folder/x"),
+        ("there", "hard"), ("l3", "l2")] do
+      for (x, y) in [("-o", "--backend-receipt"), ("--receipt-out", "-o")] do
+        shared ["build-exe", path "input", x, path s!"sub/{a}", y, path s!"sub/{b}"] "name the same file"
+    for option in options do for name in ["round", "a"] do
+      -- the file of these two must not be there at all
+      let why := if [OptFacts.flag, flag].contains option then "exists; it stays as it is" else "too many links"
+      shared ["build-exe", path "input", option, path s!"sub/{name}"] why
+    -- the LLVM text of `-o` over a link to the file of the remarks
+    ln ["-s", "remarks", "p.lnir.ll"]
+    let before := before + 1
+    let (said, code) ← IO.FS.withIsolatedStreams
+      (runMain ["build-exe", path "input", "-o", path "sub/p", flag, path "sub/remarks", "--backend=hybrid", "--no-kernel", "--lto=off"])
+    unless code == 1 && (said.splitOn s!"the LLVM text of -o and {flag} name the same file").length == 2 do throwError "{code} {said}"
+    unless (← (dir / "sub").readDir).size == before do throwError "something was written"
+    -- two files with several names each are different, and so is one that is not there
+    IO.FS.writeFile (dir / "sub/other") "earlier"; ln ["other", "other2"]
+    for (a, b) in [("there", "other"), ("hard", "later"), ("n1", "other")] do
+      if ← OptFacts.sameFile (← OptFacts.place (path s!"sub/{a}")) (← OptFacts.place (path s!"sub/{b}")) then throwError "{a} is {b}"
     IO.FS.removeFile (dir / "link")
     IO.FS.removeDirAll (dir / "sub")
     let (said, code) ← IO.FS.withIsolatedStreams
