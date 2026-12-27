@@ -47,6 +47,20 @@ Every independent governance review must audit:
 | PR Class | Required Mechanical Gates | Governance & Auto-Merge Policy | Outcome |
 | :--- | :--- | :--- | :--- |
 | **`tier:docs-only`** | `Classify & Docs Fast-Pass`, link/schema consistency | Fast-track auto-merge enabled by `triage.yml` on minor prose; hold consequential roadmap/governance PRs as `--draft` until multi-family review completes | Merged to `main` |
-| **`tier:mechanical-only`** (proof-golf / non-signature edits) | `Tier-0 Blocking`, `audit-spec`, `lean-native lint` (`0` protected paths, `0` signature deltas) | Fast-track eligible in `triage.yml`; hold major vertical-slice PRs as `--draft` until `>= 2`–`3` independent model families approve | Squash-merged with `--match-head-commit` |
-| **`tier:spec-or-tcb-delta`** (protected paths or Lean signature deltas) | `Tier-0 Blocking`, `audit-spec`, `Roadmap Conformance`, bridge syncs, `report.py --require-l3` | **3-model governance quorum** + `### Spec Brief` (never auto-merged by `triage.yml`) | Squash-merged with `--match-head-commit` |
+| **`tier:mechanical-only`** (proof-golf / non-signature edits) | `Tier-0 Blocking`, `audit-spec`, `lean-native lint` (`0` protected paths, `0` signature deltas) | Fast-track eligible in `triage.yml`; hold major vertical-slice PRs as `--draft` until `>= 2`–`3` independent model families approve | Squash-merged with `--match-head-commit`, or landed as a reviewed chain (below) |
+| **`tier:spec-or-tcb-delta`** (protected paths or Lean signature deltas) | `Tier-0 Blocking`, `audit-spec`, `Roadmap Conformance`, bridge syncs, `report.py --require-l3` | **3-model governance quorum** + `### Spec Brief` (never auto-merged by `triage.yml`) | Squash-merged with `--match-head-commit`, or landed as a reviewed chain (below) |
 | **Production Optimization Promotion** | All semantic gates above **plus** `benchmarkGate` (`N >= 11`, `>= 2x A/A`, `error_count = 0`) | **3-model governance quorum** auditing both proof & ROI | Enabled in production (or retained in `registry/candidates/` as research result if low ROI) |
+
+### Landing a reviewed chain
+
+PRs that build on each other may land one after the other without a new CI run between them. Each PR is merged with a merge
+commit, because a squash would put its successors in conflict with `main` in the generated files. All of these must hold:
+
+1. **Each PR stays a PR of its own**, with its own text, its own approvals at its exact head and, where required, its own `### Spec Brief`. A change of the trust boundary is never folded into another PR.
+2. **Each head contains `main` and the head of the PR before it.** So the tree that lands is the tree of the head.
+3. **Each head has all required checks green**, run on that head. The last head is the exact combined tree.
+4. The CI run of `main` for its present commit is green before the first merge.
+5. The PRs are merged in order with `gh pr merge --merge --match-head-commit <head>`. After each merge the tree of `main` is compared with the tree of the head. If they differ, or if `main` got another commit, the landing stops, and the rest is joined with `main`, tested and checked again.
+6. Nothing else is merged until the CI run of `main` after the last PR is green. If it is red, the repair or the revert comes first.
+
+A head that only joins the PR before it still needs a short recheck: the reviewers compare its change with the one they approved.
