@@ -251,7 +251,7 @@ def weigh (a : Nat × Nat) : Code → Nat × Nat
   | .letOp _ _ _ args k | .call _ _ _ args k => weigh (a.1 + 1 + args.length, a.2) k
   | .alloc _ _ os ss k | .reuse _ _ _ os ss k => weigh (a.1 + 1 + os.length + ss.length, a.2) k
   | .cases _ as df => weighOpt (weighAlts (a.1 + 1, a.2) as) df
-  | .jp _ ps b k => 
+  | .jp _ ps b k =>
     let P := (take maxSteps b).1
     weigh (weigh (a.1 + 1 + ps.length, P.foldl (fun n s => n + 1 + s.reads.length) (a.2 + 2 + ps.length)) b) k
   | .jmp _ args => (a.1 + 1 + args.length, a.2)

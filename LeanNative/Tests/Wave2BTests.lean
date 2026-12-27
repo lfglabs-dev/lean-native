@@ -200,6 +200,7 @@ def unchanged (m : Module) : Bool :=
 #guard unchanged (unboxThen 0 .i64 (fun k => .letOp 5 (.scalar .i8) .isShared [9] (addOne k)) [] [(2, .i64)])
 #guard unchanged (unboxThen 0 .i64 (fun k => addOne (.call 5 .obj "g" [9] k)) [] [(2, .i64)])
 #guard unchanged (unboxThen 0 .i64 (fun k => .letLit 0 .obj (.word .i64 0) (addOne k)) [] [(2, .i64)])
+#guard unchanged (unboxThen 0 .i64 (fun k => .letOp 0 (.scalar .i64) (.add .i64) [1, 1] (addOne k)) [] [(2, .i64)])
 -- A new binding forgets the read: this `x0` is not the box that was read.
 #guard Code.exactEq
   (PerceusReuse.perceusCode [0] (.letLit 0 .obj (.word .i64 0) (.rcDec 0 1 (.alloc 3 0 [] [(1, .i64)] (.ret 3)))))
