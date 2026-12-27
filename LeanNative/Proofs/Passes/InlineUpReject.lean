@@ -1,3 +1,4 @@
+import LeanNative.Proofs.Passes.InlFoldReuseReject
 import LeanNative.Proofs.Passes.InlineDanglingReject
 import LeanNative.Proofs.Passes.InlineForward
 import LeanNative.Proofs.Passes.ObsUp
@@ -5,13 +6,15 @@ import LeanNative.Proofs.Passes.ObsUp
 /-!
 # Where inlining does not refine its input (`LeanNative.Proofs.Passes.InlineUpReject`)
 
-The witnesses hold for every oracle, under `strongAdm`, and already for `ModRefinesUp`.
+The witnesses hold already for `ModRefinesUp`. All but the last hold for every oracle, under `strongAdm`.
 
 * `inline_not_up_dangling`: `InlineCases` alone fails on `inlModule`, where a freed pointer is passed to
   a function that ignores it. `inlineForwardOK_inl`: with `CopyForward` the same module is covered.
 * `inlineForward_not_up_dup`: the condition on names is needed.
 * `inlineForward_not_up_type`: the condition on `copy` is needed. The callee declares its parameter with
   another type than the caller's variable, and `CopyForward` keeps a `copy` between different types.
+* `inlineForward_not_up_reuse`: the condition on `reuse` is needed. Its oracle `extSelfBad` is normalizing,
+  which is all that `inlineForward_modRefines` asks of an oracle.
 -/
 
 namespace LeanNative.Proofs.Passes.InlineUpReject
@@ -124,5 +127,19 @@ theorem type_not_ok : inlineForwardOK typeModule = false ∧ NamesNodup typeModu
 theorem inlineForward_not_up_type (ext : ExtOracle) :
     ¬ ModRefinesUp ext strongAdm typeModule (inlineForward typeModule) :=
   not_up rfl rfl (free_call_run (g := gWordDecl) rfl rfl rfl) (by exact stuck_copy)
+
+/-- Only the condition on `reuse` fails. -/
+theorem reuse_not_ok : inlineForwardOK InlOwn.reuseModule = false ∧ NamesNodup InlOwn.reuseModule ∧
+    (inlineForward InlOwn.reuseModule).decls.all (noCopy ·.body) = true := by decide +kernel
+
+/-- Folding trusts the tag that `reuse` wrote, and an allocation overwrites the cell. -/
+theorem inlineForward_not_up_reuse :
+    ¬ ModRefinesUp InlOwn.extSelfBad inlineAdm InlOwn.reuseModule (inlineForward InlOwn.reuseModule) := by
+  intro hR
+  obtain ⟨d', hd', -, hr⟩ := hR "main" InlOwn.reuseMainDecl rfl
+  cases (Option.some.inj hd' : _ = d')
+  exact InlOwn.reuseFold_not_zero (m := inlineForward InlOwn.reuseModule) rfl
+    (hr [] [] {} retZero ⟨fun _ _ h => by simp [VarEnv.lookup?] at h, fun _ h => by simp at h, fun _ h => by simp at h⟩
+      (fun _ _ _ _ he hq => he.1 _ hq) InlOwn.reuseMain_run)
 
 end LeanNative.Proofs.Passes.InlineUpReject
