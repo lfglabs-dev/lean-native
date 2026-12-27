@@ -164,18 +164,41 @@ For one full List/Array producer and fold, count one abstract unit for each
 element visited by each traversal. Evaluate `IR08.Work` separately at two
 cardinalities: `n` for the producer traversal and `m` for the fold. Use its
 map node only as the unit input traversal, not as a representation of filter
-semantics. The fused traversal visits `n`; its conditional hash updates still
-number `m`. `Work.lean` proves the difference `m` in this model and the
+semantics. The fused traversal visits `n`; in the Regimes filter fixtures its
+conditional hash updates still number `m`. `Work.lean` proves the difference `m` in this model and the
 conditional bounds, plus the filter count identity for List and Array.
 For map, `m = n`; for filter/filterMap without a supplied count the reported
 original interval is `[n, 2n]`. A supplied count is an assumption, not inferred
-from the source or a measured run. Unsupported paths, including multi-stage
-chains and specialized loop lowering, return null rather than zero.
+from the source or a measured run. Without region information, multi-stage paths return null rather than zero.
+Specialized loop lowering is not modeled in either mode.
 
 The counts assume a complete traversal. They do not model nested callback
 work, execution effects, allocation, sharing, bytes, vectorization or elapsed
 time. In particular #494's push call site is not a dynamic counter, and a
 smaller visit count cannot override the negative timing evidence in #492–493.
+
+### Partial fusion in a common source region
+
+`python3 -B benchmarks/fusion/work.py 10 --chains` runs `Chains.lean` in
+`off rank_sites` mode. Compare each alternative with the **same** longest
+ordinary proof path at that site. The region stops at that path's input,
+including when discovery stops at a shared binding or its fuel limit. The
+argument is the hypothetical cardinality **there**, not necessarily at the
+function input. In `shared` it describes `ys`; computing the shared filter
+is outside the model. Never sum these local counts as whole-function work.
+
+For source cardinalities `n → a → b → c`, output sizes in proof order are
+`[c,b,a]`. Original visits are `n+a+b+c`. Fusing just the outermost producer
+removes `c`, not `a`. `FoldWork.prefixDelta` proves the arithmetic identity
+for any vector and prefix, not a refinement theorem about traversals. The
+adapter accepts only nonempty prefixes of supported same-family paths.
+`stageOutputBounds` and optional complete `region.outputs` vectors are in
+source order. The latter are assumptions checked for length, nonincrease and
+map equality, not for feasibility under a particular predicate. The CLI uses
+bounds only. Map preserves both endpoints; a selective stage can drop all or
+keep all. The removed interval is computed from the same stage scenarios,
+not by subtracting unrelated extrema. These summaries neither estimate
+allocation and callback costs nor choose a prefix.
 
 ## Open report, both bodies
 
