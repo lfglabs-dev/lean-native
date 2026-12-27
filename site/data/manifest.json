@@ -53,7 +53,7 @@
     {
       "kind": "observatory",
       "path": "observatory/evidence/verification_observatory.json",
-      "sha256": "d4a5f7185ac11ae7032a13f8358513de24ece1e75d4df52d39e2554522b23e9c"
+      "sha256": "367518afc9e6d680176ad1be7883b173e02b4308e1795b9544d76e2b653f6697"
     },
     {
       "kind": "registry",
@@ -300,8 +300,8 @@
     "benchmark_harness_sha256": "6a3e05c1df7f8ba442bcff0760678ee35ac5f6cb2d20f563d3402c22bc479c4b",
     "benchmark_workloads_file": "benchmarks/lab/workloads.json",
     "continuity_tree_sha256": "1d1d7209ba082b0b9672d69bff8e2da4a4488c57031bb43c3847ced956bc71f3",
-    "measured_revision": "22d325aa86c6f249c1158459f00712973a3208c8",
-    "observatory_git_revision": "22d325aa86c6f249c1158459f00712973a3208c8",
+    "measured_revision": "b8dcffea7624165824702c1279caf296c79c58ff",
+    "observatory_git_revision": "b8dcffea7624165824702c1279caf296c79c58ff",
     "observatory_schema_version": "lean-native.verification_coverage.v1"
   },
   "schema": "lean-native.site_bundle.v1",
