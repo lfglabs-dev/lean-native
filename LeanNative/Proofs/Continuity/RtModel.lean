@@ -320,6 +320,20 @@ theorem model_enc (sig F f lvs H) : model sig F f lvs (enc H) = match step sig F
 /-- Memory `m` holds the heap `h`. -/
 def Holds : MemRel := fun φ h m => φ = at8 ∧ m = enc (nh h) ∧ Inv h ∧ h.nextAddr ≤ cap
 
+theorem at8_inj {a b : Nat} (ha : a < 2 ^ 60) (hb : b < 2 ^ 60) (e : BitVec.ofNat 64 (at8 a) = BitVec.ofNat 64 (at8 b)) :
+    a = b := by
+  have h := congrArg BitVec.toNat e
+  rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat] at h
+  have h1 : (8 * (a + 1)) % 2 ^ 64 = (8 * (b + 1)) % 2 ^ 64 := h
+  omega
+
+/-- Live cells have different pointers. -/
+theorem live_inj {h : Heap} (H : Inv h) (hn : h.nextAddr ≤ cap) : LiveInj at8 h := by
+  have lt : ∀ a, h.isLive a = true → Nat.lt a (2 ^ 60) := fun a ha => by
+    obtain ⟨o, ho⟩ := Option.isSome_iff_exists.1 ha
+    exact Nat.lt_of_lt_of_le (H.look ho).1 hn
+  exact fun a b ha hb e => at8_inj (lt a ha) (lt b hb) e
+
 /-- A step of the model is an answer, or it is one of the listed limits. -/
 theorem answers {sig F f lvs H d H'} (h : step sig F f lvs H = some (d, H')) {P : ExtResult → Prop}
     (hP : H'.nextAddr ≤ cap → P ⟨d, enc H'⟩) : Answers (model sig F) (Limits sig F) f lvs (enc H) P := by
@@ -785,6 +799,7 @@ end Alloc
 theorem model_laws {sig : Table} {F : Meaning} (E : ExtFits sig F) :
     RtLaws (model sig F) (Limits sig F) Holds sig fun f vs h Q => ∃ r, F f vs h = some r ∧ Q r.1 r.2 where
   wf := by rintro φ h m ⟨-, -, H, -⟩; exact ⟨H.ptrs, H.keys⟩
+  inj := by rintro φ h m ⟨rfl, -, H, hn⟩; exact live_inj H hn
   ext := law_ext E
   inc := law_inc E
   dec := law_dec E

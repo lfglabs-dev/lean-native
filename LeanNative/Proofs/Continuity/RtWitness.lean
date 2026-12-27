@@ -356,8 +356,8 @@ theorem say_mem (xs ys : List (BitVec 8)) : Holds at8 (heap xs ys) (mem xs ys) :
 theorem say_emitted : ∃ llText llEmit fnEmit,
     emitModuleLLVMExtAttr? (selected "say" sayModule [] .x86_64) .x86_64 = some llText ∧
     parseModule llText = some llEmit ∧ llEmit.fns.find? (·.name == "say") = some fnEmit ∧
-    ∀ xs ys c, RunsTo llEmit oracle fnEmit (llArgs c) (mem xs ys) []
-      (Good Holds (Stuck oracle (Limits (rtTable table) meaning)) .obj at8 (heap xs ys)
+    ∀ xs ys c, RunsTo llEmit oracle (Limits (rtTable table) meaning) fnEmit (llArgs c) (mem xs ys) []
+      (Good Holds .obj at8 (heap xs ys)
         fun v h => denote h v = some (result xs ys c)) := by
   obtain ⟨-, llText, llEmit, hEmit, hParse, -, H⟩ :=
     pipeline_emit_llvm_rt_from (ext_laws sayModule) "say" [] ["say"] table .x86_64 say_ok say_laws
@@ -402,7 +402,8 @@ theorem say_returns {k xs ys c} (hk : returns (emittedRun k xs ys c) = true) :
     ∃ lv m v h φ, ∀ n, k ≤ n → emittedRun n xs ys c = some (.returned (some lv) m) ∧
       denote h v = some (result xs ys c) ∧ Holds φ h m ∧ VRel φ .obj v lv := by
   obtain ⟨llText, ll, fn, h1, h2, h3, H⟩ := say_emitted
-  obtain ⟨entry, rest, σ, h4, h5, out, K, hG, hK⟩ := H xs ys c
+  obtain ⟨entry, rest, σ, h4, h5, hr⟩ := H xs ys c
+  obtain ⟨out, K, hK, hG⟩ := hr.result
   have run (n) : emittedRun n xs ys c = some (execBlockBy (Calls ll oracle n) fn n σ entry) := by
     simp [emittedRun, h1, h2, h3, h4, h5]
   rw [run] at hk
@@ -410,7 +411,7 @@ theorem say_returns {k xs ys c} (hk : returns (emittedRun k xs ys c) = true) :
     intro h; rw [h] at hk; cases hk
   have big (n) (hn : k ≤ n) : execBlockBy (Calls ll oracle n) fn n σ entry = out := by
     have e (n) (hn : k ≤ n) := execBlockBy_mono (runCallWith_mono_oracle ll oracle k n hn) fn k n σ entry hn hne
-    rw [← hK (K + k) (Nat.le_add_right _ _) (K + k) (Nat.le_add_right _ _)]
+    rw [← hK (K + k) (K + k) (Nat.le_add_right _ _) (Nat.le_add_right _ _)]
     exact (e n hn).trans (e (K + k) (Nat.le_add_left _ _)).symm
   rw [big k (Nat.le_refl k)] at hk
   rcases hG with ⟨lv, m, v, h', φ', rfl, hq, ha, hv, -⟩ | ⟨rfl, -⟩

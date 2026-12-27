@@ -36,7 +36,7 @@ theorem obeys_step {f ltys rty sem φ h σ tys vals lvs Q args dst cty nt nj nt1
     (hTy : TysO φ tys vals lvs) (hev : args.map (fun p => evalTypedOperand σ p.1 p.2) = lvs)
     (hb : ValsBelow h.nextAddr vals) (hs : sem vals h Q) (hv : voidShim f rty = false)
     (hfr : ∀ r, RegBelowJ nt nj r → dst ≠ r) (hold : OpOldJ nt1 nj (.reg dst)) :
-    Step (Calls mod_ oracle) (Stuck oracle Stops) σ [.call (some dst) cty f args]
+    Step mod_ oracle Stops σ [.call (some dst) cty f args]
       (BindsTo Rel φ h nt nj σ nt1 rty (.reg dst) Q) := by
   have hA := hO φ h σ.mem tys vals lvs Q hT hR hTy hb hs
   refine (call_step hf hnf hev hA ?_).mono ?_
@@ -55,7 +55,7 @@ theorem obeys_stepV {f ltys rty sem φ h σ tys vals lvs Q args cty nt nj}
     (hnf : mod_.fns.find? (fun g => g.name == f) = none) (hR : Rel φ h σ.mem) (hT : tys.map llvmTypeOfLNIR = ltys)
     (hTy : TysO φ tys vals lvs) (hev : args.map (fun p => evalTypedOperand σ p.1 p.2) = lvs)
     (hb : ValsBelow h.nextAddr vals) (hs : sem vals h Q) :
-    Step (Calls mod_ oracle) (Stuck oracle Stops) σ [.call none cty f args]
+    Step mod_ oracle Stops σ [.call none cty f args]
       fun σ' => ∃ φ' v h', Q v h' ∧ Moved Rel φ h nt nj σ φ' h' σ' ∧ (rty = .unit → v = .unit) := by
   have hA := hO φ h σ.mem tys vals lvs Q hT hR hTy hb hs
   refine (call_stepV hf hnf hev hA).mono ?_
@@ -220,7 +220,7 @@ theorem word_op_step {st : LowerState} {d ty op args ins st1 φ h env σ vals v}
     (hl : lowerPrimOp st d ty op args = some (ins, st1))
     (hE : EnvR φ h.nextAddr st.nextTmp st.nextJpUid st.lookupVar? env σ) (hR : Rel φ h σ.mem)
     (hargs : args.mapM env.lookup? = some vals) (hev : evalPrimOp op vals h = some v) :
-    ∃ o, LineB st st1 d ty o ∧ Step (Calls mod_ oracle) (Stuck oracle Stops) σ ins
+    ∃ o, LineB st st1 d ty o ∧ Step mod_ oracle Stops σ ins
       (BindsTo Rel φ h st.nextTmp st.nextJpUid σ st1.nextTmp ty o (Exactly v h)) := by
   by_cases hc : op = .copy
   · subst hc
@@ -367,7 +367,7 @@ theorem obj_op_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_)
     (hl : lowerPrimOp st d ty op args = some (ins, st1))
     (hE : EnvR φ h.nextAddr st.nextTmp st.nextJpUid st.lookupVar? env σ) (hR : Rel φ h σ.mem)
     (hargs : args.mapM env.lookup? = some vals) (hev : evalPrimOp op vals h = some v) :
-    ∃ o, LineB st st1 d ty o ∧ Step (Calls mod_ oracle) (Stuck oracle Stops) σ ins
+    ∃ o, LineB st st1 d ty o ∧ Step mod_ oracle Stops σ ins
       (BindsTo Rel φ h st.nextTmp st.nextJpUid σ st1.nextTmp ty o (Exactly v h)) := by
   have hvar : ∀ {nj : Nat} r, RegBelowJ st.nextTmp nj r → varReg d st.nextTmp ≠ r := fun _ hr => varReg_freshJ hr d
   rcases args with _ | ⟨a, _ | ⟨_, _⟩⟩ <;> cases op <;> simp [objOpOK] at hok
@@ -499,7 +499,7 @@ theorem rc_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) (inc
     {v : Val} (ho : OpOldJ nt nj op) : ∀ (m : Nat) {φ : AddrMap} {h h1 : Heap} {σ : ExecState}, Rel φ h σ.mem →
     ValRel φ v (evalOperand σ op) → (∀ a, v = .ptr a → a < h.nextAddr) →
     (if inc then incSteps v m h else decSteps v m h) = some h1 →
-    Step (Calls mod_ oracle) (Stuck oracle Stops) σ
+    Step mod_ oracle Stops σ
       (List.replicate m (rcInstr (if inc then "lean_native_rt_inc" else "lean_native_rt_dec") op))
       fun σ' => ∃ φ', Moved Rel φ h nt nj σ φ' h1 σ'
   | 0, φ, h, h1, σ, hR, _, _, hs => by
@@ -542,7 +542,7 @@ theorem writes_step (hM : NoShimFns mod_) : ∀ (ws : List (GlobalSym × List LL
     Pairs (fun w i => ∃ ty args, i = LLVMInstr.call none ty w.1 args ∧ w.1.startsWith "llvm." = false ∧
       w.1.startsWith "lean_native_rt_" = true ∧
       ∀ m, args.map (fun p => evalTypedOperand { σ with mem := m } p.1 p.2) = w.2) ws ins →
-    Step (Calls mod_ oracle) (Stuck oracle Stops) σ ins fun σ' => ∃ m, σ' = { σ with mem := m } ∧ P m
+    Step mod_ oracle Stops σ ins fun σ' => ∃ m, σ' = { σ with mem := m } ∧ P m
   | [], [], σ, P, h, _ =>
      .pure σ (fun _ => rfl) ⟨σ.mem, rfl, h⟩
   | [], _ :: _, _, _, _, h => h.elim
@@ -653,7 +653,7 @@ theorem ctor_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) {s
     (hslot : ∀ s ∈ slot?, st.lookupVar? s.1 = some (.obj, s.2)) (hsv : slot?.map (fun s => env.lookup? s.1) = sv?.map some)
     (hobjs : objs.mapM env.lookup? = some objVals) (hscs : scs.mapM (scPair env) = some scVals)
     (hev : ctorSem h sv? tag objVals scVals = some (v, h1)) :
-    Step (Calls mod_ oracle) (Stuck oracle Stops) σ ins
+    Step mod_ oracle Stops σ ins
       (BindsTo Rel φ h st.nextTmp st.nextJpUid σ (st1.bindVar d .obj (.reg (varReg d st.nextTmp))).nextTmp .obj
         (.reg (varReg d st.nextTmp)) (Exactly v h1)) := by
   obtain ⟨hN, htag, hlen, objOps, scR, ⟨ho1, ho2⟩, ⟨hs1, hs2⟩, rfl⟩ := ctorSeq_shape hl

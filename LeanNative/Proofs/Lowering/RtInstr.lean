@@ -20,7 +20,7 @@ variable {mod_ : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {Rel : MemRel}
 theorem letLit_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) {rt n lbl acc st d ty lit k st'}
     (h : lowerCodeCFG rt (n + 1) lbl [] acc st (.letLit d ty lit k) = some st') :
     ∃ ins st1 o, LineB st st1 d ty o ∧ lowerCodeCFG rt n lbl [] (acc ++ ins) st1 k = some st' ∧
-      ∀ φ h σ, Rel φ h σ.mem → Step (Calls mod_ oracle) (Stuck oracle Stops) σ ins
+      ∀ φ h σ, Rel φ h σ.mem → Step mod_ oracle Stops σ ins
         (BindsTo Rel φ h st.nextTmp st.nextJpUid σ st1.nextTmp ty o (Exactly (evalLit lit) h)) := by
   rcases lower_letLit h with ⟨s, bv, rfl, rfl, h⟩ | ⟨rfl, rfl, h⟩ | ⟨t, rfl, rfl, ht, h⟩
   · refine ⟨[], _, _, lineB_bind st d _ _, by simpa using h, fun φ h σ hR => ?_⟩
@@ -40,7 +40,7 @@ theorem letLit_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) 
 theorem rc_sim (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) (inc : Bool) {φ h h1 env σ nt nj Lk x v m ty op}
     (hE : EnvR φ h.nextAddr nt nj Lk env σ) (hR : Rel φ h σ.mem) (hx : Lk x = some (ty, op)) (hv : env.lookup? x = some v)
     (hh : (if inc then heapRcInc h v m else heapRcDec h v m) = some h1) :
-    Step (Calls mod_ oracle) (Stuck oracle Stops) σ (if ty = .obj then
+    Step mod_ oracle Stops σ (if ty = .obj then
         List.replicate m (rcInstr (if inc then "lean_native_rt_inc" else "lean_native_rt_dec") op) else [])
       fun σ' => ∃ φ', Moved Rel φ h nt nj σ φ' h1 σ' := by
   obtain ⟨v', e1, e2, e3, e4⟩ := hE x ty op hx
@@ -82,9 +82,9 @@ theorem callArgs {φ na env σ} {st : LowerState} {args : List VarId} {vals ps}
 /-- What a call has to do: run the instruction and leave the result. `void` functions leave `.unit`. -/
 def CallSteps (mod_ : LLVMModule) (oracle : Oracle) (Stops : StopsAt) (Rel : MemRel) (f : String) (ps : List (LLVMType × Operand))
     (ty : LNIRType) (φ : AddrMap) (h : Heap) (σ : ExecState) (Q : Val → Heap → Prop) : Prop :=
-  ∀ nt nj, (∀ d n, nt ≤ n → voidShim f ty = false → Step (Calls mod_ oracle) (Stuck oracle Stops) σ
+  ∀ nt nj, (∀ d n, nt ≤ n → voidShim f ty = false → Step mod_ oracle Stops σ
       [.call (some (varReg d n)) (llvmTypeOfLNIR ty) f ps] (BindsTo Rel φ h nt nj σ (n + 1) ty (.reg (varReg d n)) Q)) ∧
-    (voidShim f ty = true → Step (Calls mod_ oracle) (Stuck oracle Stops) σ [.call none .void f ps]
+    (voidShim f ty = true → Step mod_ oracle Stops σ [.call none .void f ps]
       (BindsTo Rel φ h nt nj σ nt .unit (.constInt .i8 0) Q))
 
 theorem voidShim_unit {f ty} (h : voidShim f ty = true) : ty = .unit := by
@@ -145,7 +145,7 @@ theorem icmp_run (R : RunCall) (σ : ExecState) (c : RegName) (p : ICmpPred) (w 
 /-- The instructions in front of the tag tests leave the tag in the last register. -/
 theorem objPre_step (L : RtLaws oracle Stops Rel sig ext) (hM : NoShimFns mod_) {φ h σ nt nj o v t} (hR : Rel φ h σ.mem)
     (ho : OpOldJ nt nj o) (hv : ValRel φ v (evalOperand σ o)) (hp : ∀ a, v = .ptr a → a < h.nextAddr) (ht : scrutTag h v = some t) :
-    Step (Calls mod_ oracle) (Stuck oracle Stops) σ (objPre o nt) fun σ' =>
+    Step mod_ oracle Stops σ (objPre o nt) fun σ' =>
       ∃ φ', Moved Rel φ h nt nj σ φ' h σ' ∧ evalOperand σ' (.reg (tmpReg (nt + 3))) = .bits .i32 (BitVec.ofNat 32 t) := by
   have h1 : ∃ b : BitVec 64, (b = 0#64 ∨ b = 1#64) ∧ ∀ Q : Val → Heap → Prop, Q (.word .i8 b) h →
       ((∃ n, [v] = [.imm n] ∧ Q (.word .i8 1#64) h) ∨ (∃ a, [v] = [.ptr a] ∧ h.isLive a = true ∧ Q (.word .i8 0#64) h)) := by

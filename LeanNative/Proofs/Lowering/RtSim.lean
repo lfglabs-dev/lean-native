@@ -53,7 +53,7 @@ theorem decl_run {d fuel L E fn e φ h vals lvs env Q mem} (globals : List (Glob
     (hb : bindParamList d.params vals [] = some env) (hA : TysO φ (d.params.map (·.ty)) vals lvs)
     (hN : ValsBelow h.nextAddr vals) (hR : Rel φ h mem) (hS : Sim mod_ oracle Stops Rel S env [] h d.body Q) :
     ∃ entry rest σ, fn.blocks = entry :: rest ∧ bindArgs { mem := mem, globals := globals } fn.params lvs = some σ ∧
-      Ends (Calls mod_ oracle) fn σ entry (Good Rel (Stuck oracle Stops) d.retTy φ h Q) := by
+      Ends mod_ oracle Stops fn σ entry (Good Rel d.retTy φ h Q) := by
   simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at hl
   split at hl
   · simp at hl
@@ -115,13 +115,12 @@ theorem decl_run {d fuel L E fn e φ h vals lvs env Q mem} (globals : List (Glob
             have e2 := hOK.plain b (hm b b1) (fun u => by rw [b2]; exact entry_ne_jpLabel u)
             rw [b2] at e2; rw [hhl, e2] at e1
             cases e1
-            obtain ⟨out, K, g, hrun⟩ := b5
-            refine ⟨markOne (latchPreds st2.allJps) b, restB.map (markOne (latchPreds st2.allJps)), σ, ?_, ?_, out, K, g, ?_⟩
+            refine ⟨markOne (latchPreds st2.allJps) b, restB.map (markOne (latchPreds st2.allJps)), σ, ?_, ?_, ?_⟩
             · simp [applyLatchMarks_eq_map, List.map_cons]
             · rw [h1]; simpa using h2
-            · intro N hN k hk
+            · refine Runs.map id b5 (fun K => ⟨K, fun N k hN hk => ⟨N, k, hN, hk, fun o => ?_⟩⟩) rfl fun _ g => g
               rw [applyLatchMarks_eq_map]
-              exact (execBlockBy_mark (Calls mod_ oracle N) (latchPreds st2.allJps) fnO k σ b).trans (hrun N hN k hk)
+              exact execBlockBy_mark (Calls mod_ o N) (latchPreds st2.allJps) fnO k σ b
 
 /-! ## Calls of functions of the module -/
 
@@ -140,27 +139,28 @@ theorem local_call {φ h σ Q f ps ty fn entry rest σc lvs}
     (hfn : mod_.fns.find? (fun g => g.name == f) = some fn) (hcc : fn.cc = .ccc)
     (hp : ps.map (fun p => evalTypedOperand σ p.1 p.2) = lvs) (hb : fn.blocks = entry :: rest)
     (ha : bindArgs { mem := σ.mem, globals := σ.globals } fn.params lvs = some σc)
-    (hE : Ends (Calls mod_ oracle) fn σc entry (Good Rel (Stuck oracle Stops) ty φ h Q)) :
+    (hE : Ends mod_ oracle Stops fn σc entry (Good Rel ty φ h Q)) :
     CallSteps mod_ oracle Stops Rel f ps ty φ h σ Q := by
   intro nt nj
   refine ⟨fun d n hn _ => ?_, fun hx => by rw [hv] at hx; cases hx⟩
   obtain ⟨hi1, hi2⟩ := intrinsic_none hll lvs
   subst hp
-  obtain ⟨out, K, g, hrun⟩ := hE
-  rcases g with ⟨lv, m, v, h', φ', rfl, q, a, hvr, hpb⟩ | ⟨rfl, hs⟩
-  · refine Or.inl ⟨bindReg { σ with mem := m } (varReg d n) lv, K + 1, fun N hN => ?_, φ', v, h', q, ⟨⟨a.rel, a.next, a.keep⟩, ?_⟩, ?_,
-      opOld_var _ (Nat.lt_succ_self _), hpb⟩
+  have h1 : Runs oracle Stops (fun o N _ => execBlockBy (Calls mod_ o (N - 1)) fn N σc entry) stopped (Good Rel ty φ h Q) :=
+    Runs.map id hE (fun K => ⟨K + 1, fun N _ hN _ => ⟨N - 1, N, by omega, by omega, fun _ => rfl⟩⟩) rfl fun _ g => g
+  refine Runs.bind h1 (fun o N _ hN _ e => ?_) ?_
+  · obtain ⟨N, rfl⟩ : ∃ n, N = n + 1 := ⟨N - 1, by omega⟩
+    simp only [Nat.add_sub_cancel] at e
+    unfold Calls at e
+    simp [execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hfn, hcc, hb, ha, e]
+  · rintro _ ⟨lv, m, v, h', φ', rfl, q, a, hvr, hpb⟩
+    refine ⟨fun _ _ _ => .inr (bindReg { σ with mem := m } (varReg d n) lv), fun o N _ hN _ e => ?_,
+      .done _ (fun _ _ _ _ => rfl) ⟨_, rfl, φ', v, h', q, ⟨⟨a.rel, a.next, a.keep⟩, ?_⟩, ?_, opOld_var _ (Nat.lt_succ_self _), hpb⟩⟩
     · obtain ⟨N, rfl⟩ : ∃ n, N = n + 1 := ⟨N - 1, by omega⟩
-      have := hrun N (by omega) (N + 1) (by omega)
-      unfold Calls at this
-      simp [execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hfn, hcc, hb, ha, this]
+      simp only [Nat.add_sub_cancel] at e
+      unfold Calls at e
+      simp [execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hfn, hcc, hb, ha, e]
     · exact agree_bind (σ := σ) (fun _ hr => varReg_freshJ (RegBelowJ.mono hr hn (Nat.le_refl _)) d) m
     · rw [eval_bindReg_self]; exact hvr
-  · refine Or.inr ⟨hs, K + 1, fun N hN => ?_⟩
-    obtain ⟨N, rfl⟩ : ∃ n, N = n + 1 := ⟨N - 1, by omega⟩
-    have := hrun N (by omega) (N + 1) (by omega)
-    unfold Calls at this
-    simp [execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hfn, hcc, hb, ha, this, stopped]
 
 /-! ## Straight-line code -/
 
@@ -268,7 +268,7 @@ theorem cases_code {env env' jps h x v alts d? b Q} (L : RtLaws oracle Stops Rel
         have hs := oAlts_cfg (N := n) (d? := none) (fun c hc => ⟨_, _, hc⟩)
           (fun rf _ lbl acc st c st' h1 h2 h3 => hF.cfg _ _ _ _ _ _ h1 h2 h3)
           (by simp) alts n _ _ _ _ (Nat.le_refl _) hT1 ha hl
-        refine Concl.step hs (objPre_step L hM hA.rel e3 e2 e4 hst) (fun h => Or.inr ⟨rfl, h⟩) ?_
+        refine Concl.step hs (objPre_step L hM hA.rel e3 e2 e4 hst) ?_
         rintro σ' ⟨φ', m, hr⟩
         refine (oAlts_sim hF hk hst ht alts n lbl _ st1 st' σ' ha hl hT1 hD hm (hA.moved m hB.nt (Nat.le_of_eq hB.nj.symm))
           (opOld_tmp (by omega)) hr).mono (fun _ g => g.after m.toAfter)
@@ -292,7 +292,7 @@ theorem rt_code {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Sto
       simp only [bne_self_eq_false, Bool.false_eq_true, ite_false, Option.some.injEq] at hl
       subst hl
       refine ⟨_, List.mem_append_right _ (List.mem_singleton.2 rfl), rfl, rfl, [], (List.append_nil _).symm, Ends.ret ?_⟩
-      refine Or.inl ⟨_, _, _, _, φ, rfl, hq, ⟨hA.rel, Nat.le_refl _, fun _ _ => rfl⟩, ?_, e4⟩
+      refine ⟨_, _, _, _, φ, rfl, hq, ⟨hA.rel, Nat.le_refl _, fun _ _ => rfl⟩, ?_, e4⟩
       rw [evalTypedOperand_of_opOldJ σ _ e3]; exact e2
   | @letLit env jps h dst ty lit k Q _ ih =>
     intro ret cf st2 fn hF Δ fuel lbl acc st st' φ σ hc hl hT hD hA
@@ -371,15 +371,16 @@ theorem rt_code {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Sto
   | guardFalse => intro _ _ _ _ _ _ _ _ _ _ _ _ _ hc; simp [rtCode] at hc
 
 /-- **A function with runtime calls.** The arguments are related at a memory `mem` that represents the heap `h`. Then the
-emitted function runs, from some fuel on, to one result. Either it returns a value and a memory that represent a result
-of LNIR0, or it stopped at a call that the C code does not survive (`Stuck`). -/
+emitted function runs, from some fuel on, to one result. Either all its calls have answers and it returns a value and a
+memory that represent a result of LNIR0, or it stopped at the first call without an answer, from which the C function
+does not return (`Runs`). -/
 theorem rt_sim {prog : ProgEnv} (hM : ModOK mod_ prog S) (L : RtLaws oracle Stops Rel S.ext prog.extCall)
     {f ptys rty d fn φ h vals lvs env Q mem globals} (hf : S.loc f = some (ptys, rty))
     (hd : prog.decls.find? (·.name == f) = some d) (hfn : mod_.fns.find? (fun g => g.name == f) = some fn)
     (hA : TysO φ ptys vals lvs) (hN : ValsBelow h.nextAddr vals) (hR : Rel φ h mem)
     (hb : bindParamList d.params vals [] = some env) (H : OmniEval prog env [] h d.body Q) :
     ∃ entry rest σ, fn.blocks = entry :: rest ∧ bindArgs { mem := mem, globals := globals } fn.params lvs = some σ ∧
-      Ends (Calls mod_ oracle) fn σ entry (Good Rel (Stuck oracle Stops) rty φ h Q) := by
+      Ends mod_ oracle Stops fn σ entry (Good Rel rty φ h Q) := by
   obtain ⟨d', fn', L', fuel, E, e, g1, g2, g3, g4, g5, g6⟩ := hM.loc f ptys rty hf
   rw [hd] at g1; cases g1
   rw [hfn] at g4; cases g4

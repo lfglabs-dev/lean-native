@@ -102,32 +102,36 @@ theorem modOK_of {o s : Module} {T : List String} {sig : RtTable} {arch : Target
     simp only [rtSigs] at hs
     rw [hdn, he, hs] at this; cases this
 
-/-- The run of function `fn` of `ll` from memory `mem` ends with one result for all large fuels, and `G` holds of it. -/
-def RunsTo (ll : LLVMModule) (oracle : Oracle) (fn : LLVMFn) (args : List LLVMVal) (mem : ByteMem)
+/-- The run of function `fn` of `ll` from memory `mem`, for all large fuels. Either all its calls have answers and it ends
+with a result in `G`, or it stops at its first call without an answer, and the C function does not return from that call.
+`Runs` names the calls that it makes, in order. -/
+def RunsTo (ll : LLVMModule) (oracle : Oracle) (Stops : StopsAt) (fn : LLVMFn) (args : List LLVMVal) (mem : ByteMem)
     (globals : List (GlobalSym × BitVec 64)) (G : CalleeRes → Prop) : Prop :=
   ∃ entry rest σ, fn.blocks = entry :: rest ∧
-    bindArgs { mem := mem, globals := globals } fn.params args = some σ ∧ Ends (Calls ll oracle) fn σ entry G
+    bindArgs { mem := mem, globals := globals } fn.params args = some σ ∧ Ends ll oracle Stops fn σ entry G
 
-theorem RunsTo.annotated {ll : LLVMModule} {oracle : Oracle} {fn : LLVMFn} {args : List LLVMVal} {mem : ByteMem}
+theorem RunsTo.annotated {ll : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {fn : LLVMFn} {args : List LLVMVal} {mem : ByteMem}
     {globals : List (GlobalSym × BitVec 64)} {G : CalleeRes → Prop} (arch : TargetArch)
-    (H : RunsTo ll oracle fn args mem globals G) :
-    RunsTo (annotateExtAttrs arch ll) oracle (annotated arch fn) args mem globals G := by
-  obtain ⟨entry, rest, σ, h1, h2, out, K, h3, h4⟩ := H
+    (H : RunsTo ll oracle Stops fn args mem globals G) :
+    RunsTo (annotateExtAttrs arch ll) oracle Stops (annotated arch fn) args mem globals G := by
+  obtain ⟨entry, rest, σ, h1, h2, h3⟩ := H
   refine ⟨annotBlockOf arch entry, rest.map (annotBlockOf arch), σ, by rw [annotated_blocks, h1]; rfl,
-    by rw [binding_eq]; exact h2, out, K, h3, fun N hN k hk => ?_⟩
-  rw [blocks_exec_eq, ← h4 N hN k hk]
+    by rw [binding_eq]; exact h2,
+    Runs.map id h3 (fun K => ⟨K, fun N k hN hk => ⟨N, k, hN, hk, fun o => ?_⟩⟩) rfl fun _ g => g⟩
+  rw [blocks_exec_eq]
+  dsimp only [id]
   congr 1
   funext s d c r g a
-  exact calls_exec_eq arch ll N oracle s d c r g a
+  exact calls_exec_eq arch ll N o s d c r g a
 
 /-- `RunsTo` from the start memory of the module, for `execFn`. -/
-theorem RunsTo.execFn {ll : LLVMModule} {oracle : Oracle} {fn : LLVMFn} {args : List LLVMVal}
-    {G : CalleeRes → Prop} (hg : ll.globals = []) (H : RunsTo ll oracle fn args {} [] G) :
-    ∃ out K, G out ∧ ∀ k, K ≤ k → execFn ll fn args k oracle = calleeResToOutcome out := by
-  obtain ⟨entry, rest, σ, h1, h2, out, K, h3, h4⟩ := H
-  refine ⟨out, K, h3, fun k hk => ?_⟩
+theorem RunsTo.execFn {ll : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {fn : LLVMFn} {args : List LLVMVal}
+    {G : CalleeRes → Prop} (hg : ll.globals = []) (H : RunsTo ll oracle Stops fn args {} [] G) :
+    Runs oracle Stops (fun o k _ => execFn ll fn args k o) (.ub "unmodeled external call")
+      fun r => ∃ out, G out ∧ r = calleeResToOutcome out := by
+  obtain ⟨entry, rest, σ, h1, h2, h3⟩ := H
+  refine Runs.map calleeResToOutcome h3 (fun K => ⟨K, fun N _ hN _ => ⟨N, N, hN, hN, fun o => ?_⟩⟩) rfl fun out g => ⟨out, g, rfl⟩
   simp only [LeanNative.Backend.LLVMAst.execFn, initGlobals, hg, initGlobalsAux, List.reverse_nil, h1, h2, execBlock]
-  rw [← h4 k hk k hk]
 
 theorem annot_globals {arch : TargetArch} {ll : LLVMModule} (h : ll.globals = []) :
     (annotateExtAttrs arch ll).globals = [] := by
@@ -142,7 +146,7 @@ theorem emitted_rt {o : Module} {T : List String} {sig : RtTable} {arch : Target
       ∀ env h Q vals args φ mem globals, bindParamList d.params vals [] = some env →
         TysO φ (d.params.map (·.ty)) vals args → ValsBelow h.nextAddr vals → Rel φ h mem →
         OmniEval (progOf ext o) env [] h d.body Q →
-        RunsTo (annotateExtAttrs arch ll) oracle fnEmit args mem globals (Good Rel (Stuck oracle Stops) d.retTy φ h Q) := by
+        RunsTo (annotateExtAttrs arch ll) oracle Stops fnEmit args mem globals (Good Rel d.retTy φ h Q) := by
   have hloc : (rtSigs o T sig).loc fn = some (d.params.map (·.ty), d.retTy) := by
     simp only [rtSigs, h2, Option.map_some, List.contains_iff_mem.2 hT, ↓reduceIte]
   obtain ⟨_, fnS, _, _, _, _, -, -, -, h4, -, -⟩ := hM.loc fn _ _ hloc
@@ -166,7 +170,7 @@ theorem pipeline_emit_llvm_rt_of {ext : ExtOracle} {raw : Module} {P : String �
           ∀ roots env h Q vals args φ mem globals, Adm fn d.params roots env h → K roots Q →
             bindParamList d.params vals [] = some env → TysO φ (d.params.map (·.ty)) vals args →
             ValsBelow h.nextAddr vals → Rel φ h mem → OmniEval (progOf ext raw) env [] h d.body Q →
-            RunsTo llEmit oracle fnEmit args mem globals (Good Rel (Stuck oracle Stops) d'.retTy φ h Q) := by
+            RunsTo llEmit oracle Stops fnEmit args mem globals (Good Rel d'.retTy φ h Q) := by
   simp only [rtEmitOK, optimizeModuleCore_eq, Bool.and_eq_true] at hOK
   obtain ⟨⟨hMod, hReach⟩, hEmitSome⟩ := hOK
   obtain ⟨llText, hEmit⟩ := Option.isSome_iff_exists.1 hEmitSome
@@ -200,7 +204,7 @@ theorem pipeline_emit_llvm_rt_from {A : String → Bool} {ext : ExtOracle} {N : 
           ∀ roots env h Q vals args φ mem globals, startsFrom N startAdm fn d.params roots env h → ObsUp roots Q →
             bindParamList d.params vals [] = some env → TysO φ (d.params.map (·.ty)) vals args →
             ValsBelow h.nextAddr vals → Rel φ h mem → OmniEval (progOf ext raw) env [] h d.body Q →
-            RunsTo llEmit oracle fnEmit args mem globals (Good Rel (Stuck oracle Stops) d'.retTy φ h Q) := by
+            RunsTo llEmit oracle Stops fnEmit args mem globals (Good Rel d'.retTy φ h Q) := by
   obtain ⟨h1, t, l, h2, h3, h4, H⟩ := pipeline_emit_llvm_rt_of (optStep_from L) filePath fb T sig arch hOK C
   exact ⟨h1, t, l, h2, h3, h4, fun fn d hd hT => H fn d hd trivial hT⟩
 

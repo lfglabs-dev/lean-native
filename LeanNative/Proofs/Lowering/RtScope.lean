@@ -13,20 +13,19 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Backend.LLVMAst LeanNative.Bac
 open LeanNative.Semantics LeanNative.Backend.TargetIR LeanNative.Proofs.Lowering.LowerSim
 open LeanNative.Backend.RuntimeAbi LeanNative.Proofs.Lowering.ObjRel LeanNative.Proofs.Passes.HeapRename
 
-/-- How a function may end: it returns a value that LNIR0 allows, or it stopped at a call. -/
-def Good (Rel : MemRel) (Stop : Prop) (ret : LNIRType) (φ : AddrMap) (h : Heap) (Q : Val → Heap → Prop) (out : CalleeRes) : Prop :=
-  (∃ lv m v h' φ', out = .returned (some lv) m ∧ Q v h' ∧ After Rel φ h φ' h' m ∧ VRel φ' ret v lv ∧
-    ∀ a, v = .ptr a → a < h'.nextAddr) ∨ (out = stopped ∧ Stop)
+/-- What a function returns: a value that LNIR0 allows, and the memory of its heap. -/
+def Good (Rel : MemRel) (ret : LNIRType) (φ : AddrMap) (h : Heap) (Q : Val → Heap → Prop) (out : CalleeRes) : Prop :=
+  ∃ lv m v h' φ', out = .returned (some lv) m ∧ Q v h' ∧ After Rel φ h φ' h' m ∧ VRel φ' ret v lv ∧
+    ∀ a, v = .ptr a → a < h'.nextAddr
 
 theorem After.trans {Rel φ h φ1 h1 m1 φ2 h2 m2} (a : After Rel φ h φ1 h1 m1) (b : After Rel φ1 h1 φ2 h2 m2) :
     After Rel φ h φ2 h2 m2 :=
   ⟨b.rel, Nat.le_trans a.next b.next, fun x hx => (b.keep x (Nat.lt_of_lt_of_le hx a.next)).trans (a.keep x hx)⟩
 
-theorem Good.after {Rel Stop ret φ h φ1 h1 m1 Q out} (a : After Rel φ h φ1 h1 m1) (g : Good Rel Stop ret φ1 h1 Q out) :
-    Good Rel Stop ret φ h Q out := by
-  rcases g with ⟨lv, m, v, h', φ', e, q, b, r⟩ | g
-  · exact Or.inl ⟨lv, m, v, h', φ', e, q, a.trans b, r⟩
-  · exact Or.inr g
+theorem Good.after {Rel ret φ h φ1 h1 m1 Q out} (a : After Rel φ h φ1 h1 m1) (g : Good Rel ret φ1 h1 Q out) :
+    Good Rel ret φ h Q out := by
+  obtain ⟨lv, m, v, h', φ', e, q, b, r⟩ := g
+  exact ⟨lv, m, v, h', φ', e, q, a.trans b, r⟩
 
 def lookOf (sv : TyEnv) (so : List (VarId × Operand)) : Look := ({ varTys := sv, varOps := so } : LowerState).lookupVar?
 
@@ -71,7 +70,7 @@ def Sim (mod_ : LLVMModule) (oracle : Oracle) (Stops : StopsAt) (Rel : MemRel) (
     rtCode S ret st.varTys Δ c = true → lowerCodeCFG (llvmTypeOfLNIR ret) fuel lbl [] acc st c = some st' →
     JPTblG (RtF S ret) st → DrainsTo (RtF S ret) (llvmTypeOfLNIR ret) cf st' st2 →
     At S ret cf st2 Rel φ h env jps Δ st.varTys st.varOps st.activeJps st.nextTmp st.nextJpUid σ →
-    Concl (Calls mod_ oracle) fn st' lbl acc σ (Good Rel (Stuck oracle Stops) ret φ h Q)
+    Concl mod_ oracle Stops fn st' lbl acc σ (Good Rel ret φ h Q)
 
 /-- Straight-line code that binds a variable, then the rest. -/
 theorem Sim.bind {fn Δ n lbl acc st st1 st' φ h env jps σ d ty o ins k Q} {Qm : Val → Heap → Prop}
@@ -80,11 +79,11 @@ theorem Sim.bind {fn Δ n lbl acc st st1 st' φ h env jps σ d ty o ins k Q} {Qm
     (hc : rtCode S ret ((d, ty) :: st.varTys) Δ k = true) (hT : JPTblG (RtF S ret) st)
     (hD : DrainsTo (RtF S ret) (llvmTypeOfLNIR ret) cf st' st2)
     (hA : At S ret cf st2 Rel φ h env jps Δ st.varTys st.varOps st.activeJps st.nextTmp st.nextJpUid σ)
-    (hs : Step (Calls mod_ oracle) (Stuck oracle Stops) σ ins
+    (hs : Step mod_ oracle Stops σ ins
       (BindsTo Rel φ h st.nextTmp st.nextJpUid σ st1.nextTmp ty o Qm))
     (hk : ∀ v h', Qm v h' → Sim mod_ oracle Stops Rel S (env.bind d v) jps h' k Q) :
-    Concl (Calls mod_ oracle) fn st' lbl acc σ (Good Rel (Stuck oracle Stops) ret φ h Q) := by
-  refine Concl.step (hF.cfg _ _ _ _ _ _ (hB.toLine.tbl hT) ⟨_, _, hc⟩ hl) hs (fun h => Or.inr ⟨rfl, h⟩) ?_
+    Concl mod_ oracle Stops fn st' lbl acc σ (Good Rel ret φ h Q) := by
+  refine Concl.step (hF.cfg _ _ _ _ _ _ (hB.toLine.tbl hT) ⟨_, _, hc⟩ hl) hs ?_
   intro σ' hb
   obtain ⟨φ', v, h', q, m, he⟩ := hb.env hA.env hB.nt d
   refine (hk v h' q ret cf st2 fn hF Δ n lbl (acc ++ ins) st1 st' φ' σ' (by rw [hB.tys]; exact hc) hl
@@ -101,11 +100,11 @@ theorem Sim.next {fn Δ n lbl acc st st1 st' φ h h' env jps σ ins k Q}
     (hc : rtCode S ret st.varTys Δ k = true) (hT : JPTblG (RtF S ret) st)
     (hD : DrainsTo (RtF S ret) (llvmTypeOfLNIR ret) cf st' st2)
     (hA : At S ret cf st2 Rel φ h env jps Δ st.varTys st.varOps st.activeJps st.nextTmp st.nextJpUid σ)
-    (hs : Step (Calls mod_ oracle) (Stuck oracle Stops) σ ins
+    (hs : Step mod_ oracle Stops σ ins
       fun σ' => ∃ φ', Moved Rel φ h st.nextTmp st.nextJpUid σ φ' h' σ')
     (hk : Sim mod_ oracle Stops Rel S env jps h' k Q) :
-    Concl (Calls mod_ oracle) fn st' lbl acc σ (Good Rel (Stuck oracle Stops) ret φ h Q) := by
-  refine Concl.step (hF.cfg _ _ _ _ _ _ (hB.toLine.tbl hT) ⟨_, _, hc⟩ hl) hs (fun h => Or.inr ⟨rfl, h⟩) ?_
+    Concl mod_ oracle Stops fn st' lbl acc σ (Good Rel ret φ h Q) := by
+  refine Concl.step (hF.cfg _ _ _ _ _ _ (hB.toLine.tbl hT) ⟨_, _, hc⟩ hl) hs ?_
   rintro σ' ⟨φ', m⟩
   refine (hk ret cf st2 fn hF Δ n lbl (acc ++ ins) st1 st' φ' σ' (by rw [hB.tys]; exact hc) hl
     (hB.toLine.tbl hT) hD ?_).mono (fun _ g => g.after m.toAfter)
@@ -133,7 +132,7 @@ theorem wAlts_sim {fn Δ sv so sj s o φ h env env' jps branch Q bv} {d? : Optio
       matchCases (.word s bv) h env alts d? = some (env', branch) →
       At S ret cf st2 Rel φ h env jps Δ sv so sj cur.nextTmp cur.nextJpUid σ → OpOldJ cur.nextTmp cur.nextJpUid o →
       ValLL (.scalar s) (.word s bv) (evalOperand σ o) →
-      Concl (Calls mod_ oracle) fn st' lbl ins σ (Good Rel (Stuck oracle Stops) ret φ h Q)
+      Concl mod_ oracle Stops fn st' lbl ins σ (Good Rel ret φ h Q)
   | [], rem, lbl, ins, cur, st', σ, _, hl, hT, hD, hm, hA, _, _ => by
     cases rem with
     | zero => simp [lowerCodeCFG.emitScalarAlts] at hl
@@ -158,8 +157,8 @@ theorem wAlts_sim {fn Δ sv so sj s o φ h env env' jps branch Q bv} {d? : Optio
       have g5 := hF.cfg _ _ _ _ _ _ hT0 ⟨_, _, ha.1⟩ h5
       have g6 := wAlts_cfg (N := rf) (fun c hc => ⟨_, _, hc⟩) (fun rf _ lbl acc st c st' h1 h2 h3 => hF.cfg _ _ _ _ _ _ h1 h2 h3)
         (fun c hc => ⟨_, _, hd c hc⟩) more rf _ _ _ _ (Nat.le_refl _) g5.tbl ha.2 h6
-      refine Concl.cmp (b := evalLit (Lit.word s lb).normalized == Val.word s bv) (Stop := Stuck oracle Stops) hF hD g5 g6
-        (fun R => cases_cmp R σ _ lb bv o hn (hv.2.trans (by rw [BitVec.ofNat_toNat]; rfl))) (fun h => Or.inr ⟨rfl, h⟩) ?_
+      refine Concl.cmp (b := evalLit (Lit.word s lb).normalized == Val.word s bv) hF hD g5 g6
+        (fun R => cases_cmp R σ _ lb bv o hn (hv.2.trans (by rw [BitVec.ofNat_toNat]; rfl))) ?_
       simp only [matchCases] at hm
       dsimp only
       split
@@ -205,7 +204,7 @@ theorem oAlts_sim {fn Δ sv so sj o r1 r2 r3 φ h env env' jps branch Q v t}
       matchCases v h env alts none = some (env', branch) →
       At S ret cf st2 Rel φ h env jps Δ sv so sj cur.nextTmp cur.nextJpUid σ → OpOldJ cur.nextTmp cur.nextJpUid (.reg r3) →
       evalOperand σ (.reg r3) = .bits .i32 (BitVec.ofNat 32 t) →
-      Concl (Calls mod_ oracle) fn st' lbl ins σ (Good Rel (Stuck oracle Stops) ret φ h Q)
+      Concl mod_ oracle Stops fn st' lbl ins σ (Good Rel ret φ h Q)
   | [], _, _, _, _, _, _, _, _, _, _, hm, _, _, _ => by simp [matchCases] at hm
   | .litAlt .. :: _, _, _, _, _, _, _, ha, _, _, _, _, _, _, _ => by simp [oAlts] at ha
   | .ctorAlt _ (_ :: _) _ _ :: _, _, _, _, _, _, _, ha, _, _, _, _, _, _, _ => by simp [oAlts] at ha
@@ -224,8 +223,8 @@ theorem oAlts_sim {fn Δ sv so sj o r1 r2 r3 φ h env env' jps branch Q v t}
         (by simp) more rf _ _ _ _ (Nat.le_refl _) g5.tbl ha.2 h6
       obtain ⟨t', e, hc⟩ := matchCases_ctor hm
       rw [ht] at e; cases e
-      refine Concl.cmp (b := t == tg) (Stop := Stuck oracle Stops) hF hD g5 g6
-        (fun R => tag_cmp R hv ht' hg) (fun h => Or.inr ⟨rfl, h⟩) ?_
+      refine Concl.cmp (b := t == tg) hF hD g5 g6
+        (fun R => tag_cmp R hv ht' hg) ?_
       dsimp only
       split
       · rename_i hb
@@ -302,7 +301,7 @@ theorem jp_sim {fn Δ n lbl acc st st' φ h env jps σ id ps body k Q}
     (hl : lowerCodeCFG (llvmTypeOfLNIR ret) (n + 1) lbl [] acc st (.jp id ps body k) = some st')
     (hT : JPTblG (RtF S ret) st) (hD : DrainsTo (RtF S ret) (llvmTypeOfLNIR ret) cf st' st2)
     (hA : At S ret cf st2 Rel φ h env jps Δ st.varTys st.varOps st.activeJps st.nextTmp st.nextJpUid σ) :
-    Concl (Calls mod_ oracle) fn st' lbl acc σ (Good Rel (Stuck oracle Stops) ret φ h Q) := by
+    Concl mod_ oracle Stops fn st' lbl acc σ (Good Rel ret φ h Q) := by
   simp only [rtCode, Bool.and_eq_true] at hc
   simp only [lowerCodeCFG, bind, Option.bind_eq_some_iff] at hl
   obtain ⟨st1, hr, hl⟩ := hl
@@ -384,7 +383,7 @@ theorem jmp_sim {fn Δ n lbl acc st st' φ h env env' jps σ id args vals ps cap
     (hl : lowerCodeCFG (llvmTypeOfLNIR ret) (n + 1) lbl [] acc st (.jmp id args) = some st')
     (hD : DrainsTo (RtF S ret) (llvmTypeOfLNIR ret) cf st' st2)
     (hA : At S ret cf st2 Rel φ h env jps Δ st.varTys st.varOps st.activeJps st.nextTmp st.nextJpUid σ) :
-    Concl (Calls mod_ oracle) fn st' lbl acc σ (Good Rel (Stuck oracle Stops) ret φ h Q) := by
+    Concl mod_ oracle Stops fn st' lbl acc σ (Good Rel ret φ h Q) := by
   simp only [rtCode] at hc
   split at hc
   · rename_i id' ptys hf
