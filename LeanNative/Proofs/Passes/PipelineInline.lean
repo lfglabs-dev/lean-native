@@ -128,7 +128,7 @@ theorem inlModule_body : (optimizeModule InlineDanglingReject.inlModule).1.decls
 theorem inlModule_refinesUp :
     ModRefinesUp model' startAdm InlineDanglingReject.inlModule (optimizeModule InlineDanglingReject.inlModule).1 :=
   optimizeModule_refinesUp (extRenameOn_all model'_rename) (extDeadOn_all model'_dead)
-    (extCallsIn_all _) model'_norm model'_setter model'_spec model'_range
+    (.inl (extCallsIn_all _)) model'_norm model'_setter model'_spec model'_range
     (model'_objExt _)
 
 /-- The entry state of the runs below: `x0` holds the only cell. -/
@@ -174,7 +174,7 @@ theorem reuseModule_kept : (optimizeModule InlOwn.reuseModule).1.decls.map (·.b
 theorem typeModule_run : ∃ d', (optimizeModule InlineUpReject.typeModule).1.decls.find? (·.name == "f") = some d' ∧
     OmniEval (progOf model' (optimizeModule InlineUpReject.typeModule).1) [(0, .ptr 0)] [] heap0 d'.body retZero := by
   obtain ⟨d', hd', -, hr⟩ := optimizeModule_refinesUp (m := InlineUpReject.typeModule)
-    (extRenameOn_all model'_rename) (extDeadOn_all model'_dead) (extCallsIn_all _) model'_norm model'_setter
+    (extRenameOn_all model'_rename) (extDeadOn_all model'_dead) (.inl (extCallsIn_all _)) model'_norm model'_setter
     model'_spec model'_range (model'_objExt _) "f" InlineDanglingReject.fDecl rfl
   exact ⟨d', hd', hr [] _ _ _ start_heap0 (fun _ _ _ _ he hq => he.1 _ hq)
     (InlineUpReject.free_call_run (g := InlineUpReject.gWordDecl) rfl rfl rfl)⟩

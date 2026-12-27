@@ -1631,6 +1631,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.PipelineUp.projModule_not_localUnique
   , ``LeanNative.Proofs.Passes.PipelineUp.projModule_refinesUp
   , ``LeanNative.Proofs.Passes.PipelineUp.projModule_run
+  , ``LeanNative.Proofs.Passes.PipelineUp.foldModule_calls
   , ``LeanNative.Proofs.Passes.Lax.omniEval_closed
   , ``LeanNative.Proofs.Passes.Lax.eval_closed
   , ``LeanNative.Proofs.Passes.Lax.omni_closed

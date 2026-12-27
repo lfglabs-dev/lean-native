@@ -18,8 +18,9 @@ import LeanNative.Proofs.Passes.PipelineRefines
   that show the caller no dangling pointer.
 
 What remains are laws of the runtime functions (`hX`, `hXD`, `hN`, `hSet`, `spec`, `range`, `objects`),
-the decided check `hCalls` that the input calls only functions with these laws, and `startAdm`, the
-condition on the state at entry.
+the decided check `hCalls` that the module calls only functions with these laws, and `startAdm`, the
+condition on the state at entry. `hCalls` may look at the input or at the module after the first two
+stages (`callsLawful`): these may delete a call, as in `foldModule`.
 -/
 
 namespace LeanNative.Proofs.Passes.PipelineUp
@@ -53,24 +54,33 @@ theorem startAdm_admitted {fn : String} {ps : List Param} {roots : List Addr} {e
   obtain ⟨v, hv⟩ := hA.2.2.1 1 (by simp [NatCountdownSpec.params])
   simp [hv]
 
+/-- **Checked**: the module calls only external functions named by `A`, on entry or after the first two stages. -/
+def callsLawful (A : String → Bool) (m : Module) : Prop :=
+  extCallsIn A m = true ∨ extCallsIn A (CopyForward.runModule (InlineGuard.runModule m)) = true
+
 /-- The first nine stages. -/
 theorem beforeCountdown_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
-    (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : extCallsIn A m = true)
+    (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) :
-    ModRefinesUp ext startAdm m (beforeCountdown m) :=
-  modRefinesUp_of_extOn hCalls
-    ((ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨hA.1, hA.2.1.2.2.2⟩)
-      (ModRefines.up (guardForward_modRefines (extNorm_extOn A hN) m))).trans
-    (ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => hA.2.1)
+    ModRefinesUp ext startAdm m (beforeCountdown m) := by
+  have first {e : ExtOracle} (h : ∀ m, ExtNorm (progOf e m)) :
+      ModRefinesUp e startAdm m (CopyForward.runModule (InlineGuard.runModule m)) :=
+    ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => ⟨hA.1, hA.2.1.2.2.2⟩) (ModRefines.up (guardForward_modRefines h m))
+  have rest : ModRefinesUp (extOn A ext) startAdm (CopyForward.runModule (InlineGuard.runModule m))
+      (beforeCountdown m) :=
+    ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => hA.2.1)
       ((ModRefines.up (forwarded_refines (fun n₀ => extRename_extOn (hX n₀)) (extNorm_extOn A hN)
         (InlineGuard.runModule m) (initOK_extOn A (.inl hSet)))).trans
         ((ModRefinesUp.mono_adm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
           (perceusReuse_modRefinesUp (extRename_extOn (hX 0)) (extDead_extOn hXD) _)).trans
-          (ModRefines.up (wordPeephole_refinesOn A hN _))))))
+          (ModRefines.up (wordPeephole_refinesOn A hN _))))
+  rcases hCalls with h | h
+  · exact modRefinesUp_of_extOn h ((first (extNorm_extOn A hN)).trans rest)
+  · exact (first hN).trans (modRefinesUp_of_extOn h rest)
 
 /-- **All twelve stages refine every module.** -/
 theorem optimizeModule_refinesUp {ext : ExtOracle} {m : Module} {A : String → Bool}
-    (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : extCallsIn A m = true)
+    (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hCalls : callsLawful A m)
     (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) (spec : NatShimSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefinesUp ext startAdm m (optimizeModule m).1 :=
@@ -131,7 +141,7 @@ theorem projModule_not_localUnique :
 /-- **Non-vacuity**: all premises hold together on a module that reuses cells from outside. -/
 theorem projModule_refinesUp :
     ModRefinesUp model' startAdm projModule (optimizeModule projModule).1 :=
-  optimizeModule_refinesUp (extRenameOn_all model'_rename) (extDeadOn_all model'_dead) (extCallsIn_all _)
+  optimizeModule_refinesUp (extRenameOn_all model'_rename) (extDeadOn_all model'_dead) (.inl (extCallsIn_all _))
     model'_norm model'_setter model'_spec model'_range (model'_objExt _)
 
 /-- `x0` is a cell whose field is the box of 5; `x1` is the box of 6. All counts are 1. -/
@@ -205,5 +215,18 @@ theorem projModule_run : ∃ d', (optimizeModule projModule).1.decls.find? (·.n
     rcases this with rfl | rfl <;> simp_all
   · simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl <;> exact ⟨_, rfl⟩
+
+/-- `f := let x := 0; case x of 0 => x | _ => bad()`. -/
+def foldModule : Module :=
+  { moduleName := "fold", decls := [{
+    name := "f", params := [], retTy := .obj,
+    body := .letLit 0 .obj (.imm 0)
+      (.cases 0 [.litAlt (.imm 0) (.ret 0)] (some (.call 1 .obj "bad" [] (.ret 1)))) }] }
+
+/-- **A call that the first stages delete needs no law**: `foldModule` calls `bad` for which nothing is assumed, and
+    `callsLawful` holds because the first stage folds the `cases`. -/
+theorem foldModule_calls : extCallsIn (fun _ => false) foldModule = false ∧
+    callsLawful (fun _ => false) foldModule := by
+  exact ⟨by decide +kernel, .inr (by decide +kernel)⟩
 
 end LeanNative.Proofs.Passes.PipelineUp
