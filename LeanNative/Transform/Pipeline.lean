@@ -1,3 +1,5 @@
+import LeanNative.Transform.JoinCases
+import LeanNative.Transform.DropToken
 import LeanNative.IR.LNIR0
 import LeanNative.Transform.InlineCases
 import LeanNative.Transform.ScalarJoinArgs
@@ -51,10 +53,12 @@ def defaultPasses : List LNIRPass :=
   [ { name := "inline-cases", runModule := InlineCases.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
   , { name := "fold-scalar-init", runModule := FoldScalarInit.runModule }
+  , { name := "join-cases", runModule := JoinCases.runModule }
   , { name := "scalar-join-args", runModule := ScalarJoinArgs.factorModule }
   , { name := "unbox-scalar-tuple", runModule := UnboxScalarTuple.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
   , { name := "unbox-scalar-tuple", runModule := UnboxScalarTuple.runModule }
+  , { name := "drop-token", runModule := DropToken.runModule }
   , { name := "perceus-reuse", runModule := PerceusReuse.runModule }
   , { name := "word-peephole", runModule := WordPeephole.runModule }
   , { name := "nat-countdown-spec", runModule := NatCountdownSpec.runModule }

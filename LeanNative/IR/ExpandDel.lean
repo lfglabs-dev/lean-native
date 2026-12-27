@@ -9,7 +9,7 @@ would release the fields a second time. If the fields are overwritten with `box(
 has nothing to release:
 
 ```
-del t; k   ==>   jp j := k;  if isShared = 0 then (t[0] := box(0); ...; dec t; jmp j) else jmp j
+del t; k   ==>   jp j p := (dec p; k);  if isShared = 0 then (t[0] := box(0); ...; jmp j t) else jmp j box(0)
 ```
 
 Lean's pass `expandResetReuse` makes `del` only inside a join point with the parameters
@@ -78,11 +78,15 @@ def clearFields (t : FVarId) : Nat → Code .impure → Code .impure
 def boolInfo (b : Bool) : CtorInfo :=
   { name := if b then ``Bool.true else ``Bool.false, cidx := b.toNat, size := 0, usize := 0, ssize := 0 }
 
-/-- What `del t; k` becomes. `flag` is `0` exactly when `t` is a cell, with `n` object fields. -/
-def expanded (j t flag : FVarId) (n : Nat) (ty : Expr) (k : Code .impure) : Code .impure :=
-  .jp (.mk j .anonymous #[] ty k) (.cases (.mk ``UInt8 ty flag #[
-    .ctorAlt (boolInfo false) (clearFields t n (.dec t 1 true false none (.jmp j #[]))),
-    .ctorAlt (boolInfo true) (.jmp j #[])]))
+/-- What `del t; k` becomes. `flag` is `0` exactly when `t` is a cell, with `n` object fields. The join
+    point takes either the cleared cell or `box(0)`, so what its `dec` meets can be read off its jumps. -/
+def expanded (i : Nat) (t flag : FVarId) (n : Nat) (ty : Expr) (k : Code .impure) : Code .impure :=
+  let j : FVarId := ⟨.num `_ln_del i⟩
+  let p : FVarId := ⟨.num `_ln_token i⟩
+  .jp (.mk j .anonymous #[{ fvarId := p, binderName := .anonymous, type := ImpureType.tobject, borrow := false }]
+      ty (.dec p 1 true false none k)) (.cases (.mk ``UInt8 ty flag #[
+    .ctorAlt (boolInfo false) (clearFields t n (.jmp j #[.fvar t])),
+    .ctorAlt (boolInfo true) (.jmp j #[.erased])]))
 
 /-- One walk over the code. The state numbers the new join points. -/
 def expandCode : Nat → Facts → Expr → Code .impure → StateM Nat (Code .impure)
@@ -111,7 +115,7 @@ def expandCode : Nat → Facts → Expr → Code .impure → StateM Nat (Code .i
       match f.tokens[t]? with
       | some (flag, n) =>
         let i ← getModify (· + 1)
-        return expanded ⟨.num `_ln_del i⟩ t flag n ty k
+        return expanded i t flag n ty k
       | none => return .del t k
     | .oset x i y k _ => return .oset x i y (← expandCode fuel f ty k)
     | .uset x i y k _ => return .uset x i y (← expandCode fuel f ty k)
