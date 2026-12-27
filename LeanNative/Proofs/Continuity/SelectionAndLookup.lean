@@ -90,9 +90,7 @@ theorem selected_fields (filePath : String) (raw : LNIR0.Module) (fb : List (Str
     (selected filePath raw fb arch).moduleName = filePath ∧
     (selected filePath raw fb arch).externSigs = (optimizeModule raw).1.externSigs ∧
     (selected filePath raw fb arch).constReads = raw.constReads := by
-  refine ⟨rfl, ?_, rfl⟩
-  show (optimizeModuleCore raw).externSigs = (optimizeModule raw).1.externSigs
-  exact congrArg LNIR0.Module.externSigs (optimizeModuleCore_eq raw)
+  simp only [selected, optimizeModuleCore_eq, and_self]
 
 theorem selected_sublist (filePath : String) (raw : LNIR0.Module) (fb : List (String × String))
     (arch : TargetArch) :

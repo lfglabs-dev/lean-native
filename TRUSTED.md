@@ -44,11 +44,10 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
   declares the prototypes of 11 `libleanshared` exports that `lean.h` does not declare
   (`lean_byte_array_copy_slice`, `lean_get_stdout`/`stderr`, `lean_io_getenv`, `lean_io_rename`,
   `lean_io_mono_ms_now`/`nanos_now`, `lean_st_ref_ptr_eq`, `lean_string_to_utf8`,
-  `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` resolves a
-  pre-compiled `lean_native_rt.bc` (for `--lto=thin`) or `lean_native_rt.o` (for `--lto=off`) when
-  installed in the runtime search path, falling back to compiling `runtime/lean_native_rt.c` to
-  bitcode. `BuildExe.compileWithRuntime` links the bitcode with the generated module into `lnir.o`
-  (clang's `-mlink-bitcode-file` for the module, `-mlink-builtin-bitcode` for the shims).
+  `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` compiles
+  `runtime/lean_native_rt.c` to bitcode. `BuildExe.compileWithRuntime` links the bitcode with the
+  generated module into `lnir.o` (clang's `-mlink-bitcode-file` for the module,
+  `-mlink-builtin-bitcode` for the shims).
 - **Trusted:**
   - Each `lean_native_rt_*` C function forwards its `<lean/lean.h>` primitive unchanged, so
     ownership is the primitive's own (the `b_lean_obj_arg` / `lean_obj_arg` / `lean_obj_res`
@@ -186,8 +185,8 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1261 lines
+`LeanNative/IR/LCNFIngest.lean`, 883 lines\
+`LeanNative/Driver/BuildExe.lean`, 1238 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -204,6 +203,16 @@ the runtime.
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
     closed term, and the global `sym` (set by the module initializer) otherwise.
+  - A folded constant is not read: `ConstFold.foldDecls` puts a literal in its place. The theorems
+    `fold_sound` and `ingest_sound_folded` are about a source program whose oracle is `srcExt`: for a folded
+    constant it runs the LCNF body that Lean's compiler keeps. That stock's C reads the value of this body is
+    a condition of the theorems and not proved. It rests on Lean's compiler, which is trusted above: `EmitC`
+    computes a closed term that the compiler extracted from that body, by `_init_sym` at the first read.
+    Two tests together therefore choose what is computed. `ConstFold.foldable` admits such closed terms, none
+    with an `extern`, `init`, `export` or `implemented_by` attribute, and imported functions of `Int*` and
+    `ISize` for which `EmitC` calls the function of `lean.h` with the same name. Of these functions
+    `ConstFold.scalarFap` computes `ofNat`, `neg`, `add`, `sub` and `mul`, and no other. A constant that the
+    source declares or imports is read as described above.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
   - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's
@@ -224,7 +233,7 @@ the runtime.
 
 ### Replacement gate
 
-`LeanNative/Driver/ReplaceGate.lean`, 1019 lines
+`LeanNative/Driver/ReplaceGate.lean`, 1020 lines
 
 - **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
   `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
@@ -237,10 +246,12 @@ the runtime.
     returns the `k` it decoded and the C names that the modules claim.
   - `acceptEquation homes`: the same checks for a theorem `f = s`. `s` must be a definition of a module in
     `homes`, and everything it depends on must be in `homes` or in the gate's base: `Init`, `Std` and
-    `LeanNative.Transform.Replace.Kernel`. It returns the name `s`. Only the check `verification/gate-equation`
-    calls it so far, no command of the compiler.
+    `LeanNative.Transform.Replace.Kernel`. It returns the name `s`. The check `verification/gate-equation`
+    and the program `x86-entry` of `verification/machine-code/x86-64/entry` call it; no command of the compiler
+    does.
   - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
-    code is what the toolchain alone makes of the definition. Both run in `build-exe`.
+    code is what the toolchain alone makes of the definition. Both run in `build-exe`. `x86-entry` calls them
+    too, and gives `loudCall?` a second list, for functions on arrays; `build-exe` gives none.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
     in stock's C text and a symbol that nothing else claims, and nothing takes its address.
   - `closedRefusal`, after the optimizer: the declaration `f` is `lower f k` (`exactEq`), its address is not

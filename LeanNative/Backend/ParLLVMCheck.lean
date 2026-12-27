@@ -21,8 +21,8 @@ def opSyms : Operand → List String
 def operands : LLVMInstr → List Operand
   | .alloca .. => []
   | .load _ _ _ a _ _ | .bitcast _ _ a _ | .zext _ _ a _ | .sext _ _ a _ | .trunc _ _ a _
-  | .inttoptr _ _ a _ | .ptrtoint _ _ a _ | .extractvalue _ _ a _ => [a]
-  | .store _ _ a b _ _ | .add _ _ _ a b | .sub _ _ _ a b | .mul _ _ _ a b | .udiv _ _ _ a b | .sdiv _ _ _ a b
+  | .loadMonotonic _ _ a _ _ | .inttoptr _ _ a _ | .ptrtoint _ _ a _ | .extractvalue _ _ a _ => [a]
+  | .store _ _ a b _ _ | .storeMonotonic _ a b _ _ | .add _ _ _ a b | .sub _ _ _ a b | .mul _ _ _ a b | .udiv _ _ _ a b | .sdiv _ _ _ a b
   | .urem _ _ a b | .srem _ _ a b | .and_ _ _ a b | .or_ _ _ a b | .xor _ _ a b | .shl _ _ _ a b
   | .lshr _ _ _ a b | .ashr _ _ _ a b | .icmp _ _ _ a b | .fadd _ _ a b | .fsub _ _ a b | .fmul _ _ a b
   | .fdiv _ _ a b | .fcmp _ _ _ a b | .atomicrmw _ _ a _ b _ _ _ | .extractelement _ _ _ a _ b

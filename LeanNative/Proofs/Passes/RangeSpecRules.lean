@@ -46,46 +46,49 @@ structure RangeShimSpec (ext : ExtOracle) : Prop where
 variable {M : Nat} {e o : VarEnv} {Γ Δ fs : Facts} {x y z d a b : VarId} {v : Val} {h : Heap}
   {Q : Val → Heap → Prop} {ks : JPEnv} {t : ProgEnv} {ty : LNIRType} {k : Code}
 
-structure Inv (M : Nat) (Γ : Facts) (e o : VarEnv) : Prop where
+structure Inv (M : Nat) (Γ : Facts) (e o : VarEnv) (h : Heap) : Prop where
   agree : ∀ x, x < M → ∀ v, e.lookup? x = some v → o.lookup? x = some v
-  facts : All M e o Γ
+  facts : All M e o h Γ
 
-theorem Inv.weaken (i : Inv M Γ e o) (h : ∀ f ∈ Δ, f ∈ Γ) : Inv M Δ e o := ⟨i.agree, fun f hf => i.facts f (h f hf)⟩
+theorem Inv.weaken (i : Inv M Γ e o h) (hs : ∀ f ∈ Δ, f ∈ Γ) : Inv M Δ e o h := ⟨i.agree, fun f hf => i.facts f (hs f hf)⟩
 
-theorem Inv.add (i : Inv M Γ e o) (h : All M e o Δ) : Inv M (Δ ++ Γ) e o := ⟨i.agree, all_append.mpr ⟨h, i.facts⟩⟩
+theorem Inv.add (i : Inv M Γ e o h) (ha : All M e o h Δ) : Inv M (Δ ++ Γ) e o h := ⟨i.agree, all_append.mpr ⟨ha, i.facts⟩⟩
+
+/-- The heap may change once the facts about it are gone. -/
+theorem Inv.calm {h' : Heap} (i : Inv M Γ e o h) : Inv M (calm Γ) e o h' := ⟨i.agree, calm_sound i.facts⟩
 
 theorem at?_bind : at? (e.bind d v) x = if x = d then num v else at? e x := by
   simp only [at?, lookup_bind]; split <;> rfl
 
 /-- Binding a variable that is no live shadow. -/
-theorem Holds.high {f : Fact} (hf : Holds M e o f) (hn : ∀ y, f = .nat y → z ≠ M + y) :
-    Holds M e (o.bind z v) f := by
+theorem Holds.high {f : Fact} (hf : Holds M e o h f) (hn : ∀ y, f = .nat y → z ≠ M + y) :
+    Holds M e (o.bind z v) h f := by
   cases f with
   | nat y =>
     obtain ⟨h1, n, h2, h3, h4⟩ := hf
     exact ⟨h1, n, h2, h3, by rw [lookup_bind, ite_eq_right (Ne.symm (hn y rfl)), h4]⟩
   | _ => exact hf
 
-theorem Inv.high (i : Inv M Γ e o) (hz : M ≤ z) (hn : ∀ y, .nat y ∈ Γ → z ≠ M + y) :
-    Inv M Γ e (o.bind z v) := by
+theorem Inv.high (i : Inv M Γ e o h) (hz : M ≤ z) (hn : ∀ y, .nat y ∈ Γ → z ≠ M + y) :
+    Inv M Γ e (o.bind z v) h := by
   refine ⟨fun x hx w hw => ?_, fun f hf => Holds.high (i.facts f hf) (fun y hy => hn y (hy ▸ hf))⟩
   rw [lookup_bind, ite_eq_right (Nat.ne_of_lt (Nat.lt_of_lt_of_le hx hz)), i.agree x hx w hw]
 
-theorem Inv.nat_lt (i : Inv M Γ e o) (hy : .nat y ∈ Γ) : y < M := (i.facts _ hy).1
+theorem Inv.nat_lt (i : Inv M Γ e o h) (hy : .nat y ∈ Γ) : y < M := (i.facts _ hy).1
 
-theorem Inv.temp (i : Inv M Γ e o) (hz : 2 * M ≤ z) : Inv M Γ e (o.bind z v) :=
+theorem Inv.temp (i : Inv M Γ e o h) (hz : 2 * M ≤ z) : Inv M Γ e (o.bind z v) h :=
   i.high (by change (_ : Nat) ≤ z; omega) fun y hy eq => by have := i.nat_lt hy; simp only [VarId] at *; omega
 
-theorem Inv.drop (i : Inv M Γ e o) : Inv M (kill Γ d) e o := i.weaken fun _ hf => (mem_kill.mp hf).1
+theorem Inv.drop (i : Inv M Γ e o h) : Inv M (kill Γ d) e o h := i.weaken fun _ hf => (mem_kill.mp hf).1
 
-theorem Inv.shadow (i : Inv M Γ e o) : Inv M (kill Γ d) e (o.bind (M + d) v) := by
+theorem Inv.shadow (i : Inv M Γ e o h) : Inv M (kill Γ d) e (o.bind (M + d) v) h := by
   refine i.drop.high (Nat.le_add_right _ _) fun y hy eq => ?_
   have hu := (mem_kill.mp hy).2
   have : y = d := by simp only [VarId] at *; omega
   simp [Fact.uses, this] at hu
 
 /-- Binding the same value on both sides. -/
-theorem Inv.both (i : Inv M Γ e o) (hd : d < M) : Inv M (kill Γ d) (e.bind d v) (o.bind d v) := by
+theorem Inv.both (i : Inv M Γ e o h) (hd : d < M) : Inv M (kill Γ d) (e.bind d v) (o.bind d v) h := by
   refine ⟨fun x hx w hw => ?_, fun f hf => ?_⟩
   · rw [lookup_bind] at hw ⊢
     split
@@ -100,16 +103,17 @@ theorem Inv.both (i : Inv M Γ e o) (hd : d < M) : Inv M (kill Γ d) (e.bind d v
     · exact H
     · exact H
     · exact H
+    · exact H
 
 /-- The pair of bindings a rewritten `Nat` leaves. -/
-theorem Inv.num (i : Inv M Γ e o) (hd : d < M) {r : Nat} (hr : r < 2 ^ 63)
+theorem Inv.num (i : Inv M Γ e o h) (hd : d < M) {r : Nat} (hr : r < 2 ^ 63)
     (hs : o.lookup? (M + d) = some (word64 r)) :
-    Inv M (.nat d :: kill Γ d) (e.bind d (.imm r)) (o.bind d (.imm r)) := by
+    Inv M (.nat d :: kill Γ d) (e.bind d (.imm r)) (o.bind d (.imm r)) h := by
   have j := i.both (v := .imm r) hd
   refine ⟨j.agree, all_cons.mpr ⟨⟨hd, r, hr, by rw [lookup_bind, ite_eq_left rfl], ?_⟩, j.facts⟩⟩
   rw [lookup_bind, ite_eq_right (fun eq => by simp only [VarId] at *; omega), hs]
 
-theorem nat_get (H : All M e o Γ) (hx : isNat Γ x = true) :
+theorem nat_get (H : All M e o h Γ) (hx : isNat Γ x = true) :
     x < M ∧ ∃ n, n < 2 ^ 63 ∧ e.lookup? x = some (.imm n) ∧ o.lookup? (M + x) = some (word64 n) ∧ at? e x = some n := by
   obtain ⟨h1, n, h2, h3, h4⟩ := isNat_sound H hx
   exact ⟨h1, n, h2, h3, h4, by simp [at?, h3, RangeFactsProofs.num]⟩
@@ -241,24 +245,24 @@ structure Shims (t : ProgEnv) : Prop where
   spec : RangeShimSpec t.extCall
   free : ∀ f ∈ shims, t.decls.find? (·.name == f) = none
 
-theorem finish_ok (S : Shims t) (i : Inv M Γ e o) (hd : d < M) {r : Nat} (hr : r < 2 ^ 63)
-    (hs : o.lookup? (M + d) = some (word64 r)) (hf : ∀ o', All M (e.bind d (.imm r)) o' fs)
-    (hk : ∀ o', Inv M (.nat d :: fs ++ kill Γ d) (e.bind d (.imm r)) o' → OmniEval t o' ks h k Q) :
+theorem finish_ok (S : Shims t) (i : Inv M Γ e o h) (hd : d < M) {r : Nat} (hr : r < 2 ^ 63)
+    (hs : o.lookup? (M + d) = some (word64 r)) (hf : ∀ o', All M (e.bind d (.imm r)) o' h fs)
+    (hk : ∀ o', Inv M (.nat d :: fs ++ kill Γ d) (e.bind d (.imm r)) o' h → OmniEval t o' ks h k Q) :
     OmniEval t o ks h (finish M d ty k) Q := by
   refine emit_call (one hs) (S.free _ (by decide)) (fun q => S.spec.box r hr h q) (hk _ ?_)
   have j := i.num hd hr hs
   obtain ⟨j1, j2⟩ := all_cons.mp j.facts
   exact ⟨j.agree, all_cons.mpr ⟨j1, all_append.mpr ⟨hf _, j2⟩⟩⟩
 
-theorem Inv.fresh (i : Inv M Γ e o) (hd : d < M) {n : Nat} (hn : n < 2 ^ 63) :
-    Inv M (.nat d :: kill Γ d) (e.bind d (.imm n)) ((o.bind d (.imm n)).bind (M + d) (word64 n)) := by
+theorem Inv.fresh (i : Inv M Γ e o h) (hd : d < M) {n : Nat} (hn : n < 2 ^ 63) :
+    Inv M (.nat d :: kill Γ d) (e.bind d (.imm n)) ((o.bind d (.imm n)).bind (M + d) (word64 n)) h := by
   have j := ((i.both (v := .imm n) hd).shadow (d := d) (v := word64 n)).weaken (Δ := kill Γ d)
     fun f hf => mem_kill.mpr ⟨hf, (mem_kill.mp hf).2⟩
   exact ⟨j.agree, all_cons.mpr ⟨⟨hd, n, hn, by rw [lookup_bind, ite_eq_left rfl], by rw [lookup_bind, ite_eq_left rfl]⟩, j.facts⟩⟩
 
-theorem Inv.look (i : Inv M Γ e o) (hx : x < M) (he : e.lookup? x = some v) : o.lookup? x = some v := i.agree x hx v he
+theorem Inv.look (i : Inv M Γ e o h) (hx : x < M) (he : e.lookup? x = some v) : o.lookup? x = some v := i.agree x hx v he
 
-theorem Inv.args (i : Inv M Γ e o) : ∀ {xs : List VarId} {vs : List Val}, xs.all (· < M) = true →
+theorem Inv.args (i : Inv M Γ e o h) : ∀ {xs : List VarId} {vs : List Val}, xs.all (· < M) = true →
     xs.mapM e.lookup? = some vs → xs.mapM o.lookup? = some vs
   | [], _, _, h => h
   | x :: xs, vs, hx, h => by
@@ -267,15 +271,15 @@ theorem Inv.args (i : Inv M Γ e o) : ∀ {xs : List VarId} {vs : List Val}, xs.
     simp [i.look hx.1 h1, i.args hx.2 h2]
 
 /-- A value kept as it is, with facts that do not name a shadow. -/
-theorem Inv.same (i : Inv M Γ e o) (hd : d < M) (hf : ∀ o', All M (e.bind d v) o' fs) :
-    Inv M (fs ++ kill Γ d) (e.bind d v) (o.bind d v) := (i.both hd).add (hf _)
+theorem Inv.same (i : Inv M Γ e o h) (hd : d < M) (hf : ∀ o', All M (e.bind d v) o' h fs) :
+    Inv M (fs ++ kill Γ d) (e.bind d v) (o.bind d v) h := (i.both hd).add (hf _)
 
 theorem at?_new (hv : num v = some x) : at? (e.bind d v) d = some x := by rw [at?_bind, ite_eq_left rfl, hv]
 theorem at?_old {n : Nat} (hne : a ≠ d) (ha : at? e a = some n) : at? (e.bind d v) a = some n := by
   rw [at?_bind, ite_eq_right hne, ha]
 
-theorem litRule_ok {l : Lit} (i : Inv M Γ e o) (hd : d < M)
-    (hk : ∀ o', Inv M ((litRule M d ty l).2 ++ kill Γ d) (e.bind d (evalLit l)) o' → OmniEval t o' ks h k Q) :
+theorem litRule_ok {l : Lit} (i : Inv M Γ e o h) (hd : d < M)
+    (hk : ∀ o', Inv M ((litRule M d ty l).2 ++ kill Γ d) (e.bind d (evalLit l)) o' h → OmniEval t o' ks h k Q) :
     OmniEval t o ks h ((litRule M d ty l).1 k) Q := by
   cases l with
   | unit => exact .letLit (hk _ (i.same hd fun _ => all_nil))
@@ -299,10 +303,10 @@ theorem litRule_ok {l : Lit} (i : Inv M Γ e o) (hd : d < M)
       exact .letLit (hk _ (i.same hd fun _ => all_nil))
 
 /-- One word operation, then `finish`. -/
-theorem word_ok (S : Shims t) (i : Inv M Γ e o) (hd : d < M) {op : PrimOp} {n m r : Nat} (hr : r < 2 ^ 63)
+theorem word_ok (S : Shims t) (i : Inv M Γ e o h) (hd : d < M) {op : PrimOp} {n m r : Nat} (hr : r < 2 ^ 63)
     (ha : o.lookup? (M + a) = some (word64 n)) (hb : o.lookup? (M + b) = some (word64 m))
-    (hv : evalPrimOp op [word64 n, word64 m] h = some (word64 r)) (hf : ∀ o', All M (e.bind d (.imm r)) o' fs)
-    (hk : ∀ o', Inv M (.nat d :: fs ++ kill Γ d) (e.bind d (.imm r)) o' → OmniEval t o' ks h k Q) :
+    (hv : evalPrimOp op [word64 n, word64 m] h = some (word64 r)) (hf : ∀ o', All M (e.bind d (.imm r)) o' h fs)
+    (hk : ∀ o', Inv M (.nat d :: fs ++ kill Γ d) (e.bind d (.imm r)) o' h → OmniEval t o' ks h k Q) :
     OmniEval t o ks h (.letOp (M + d) i64 op [M + a, M + b] (finish M d ty k)) Q := by
   refine emit_op (two ha hb rfl) hv (finish_ok S i.shadow hd hr (by rw [lookup_bind, ite_eq_left rfl]) hf ?_)
   intro o' j
@@ -325,7 +329,7 @@ theorem eval_choose {n m : Nat} (hn : n < 2 ^ 63) :
     simp only [Cmp.eval, hlt, decide_false, evalPrimOp, bit, beq64, Bool.and_self, ↓reduceIte, i64_clamp]; rfl
 
 theorem stepped_ok {n m r hi : Nat} (ea : at? e a = some n) (hm : m ≤ hi) (hr : r = n + m) (o' : VarEnv) :
-    ∀ {Γ : Facts}, All M e o Γ → All M (e.bind d (.imm r)) o' (stepped a hi d Γ)
+    ∀ {Γ : Facts}, All M e o h Γ → All M (e.bind d (.imm r)) o' h (stepped a hi d Γ)
   | [], _ => all_nil
   | f :: Γ, H => by
     obtain ⟨hf, Ht⟩ := all_cons.mp H
@@ -342,11 +346,11 @@ theorem stepped_ok {n m r hi : Nat} (ea : at? e a = some n) (hm : m ≤ hi) (hr 
       · exact ih
     | _ => simpa only [stepped] using ih
 
-theorem arith_ok (S : Shims t) (i : Inv M Γ e o) (hd : d < M) {op : Arith} {c : Code → Code} {n m : Nat}
+theorem arith_ok (S : Shims t) (i : Inv M Γ e o h) (hd : d < M) {op : Arith} {c : Code → Code} {n m : Nat}
     (hr : arith M Γ op d a b ty = some (c, fs)) (had : a ≠ d) (hbd : b ≠ d) (hn : n < 2 ^ 63) (hm : m < 2 ^ 63)
     (haM : a < M) (hbM : b < M) (ea : at? e a = some n) (eb : at? e b = some m)
     (oa : o.lookup? (M + a) = some (word64 n)) (ob : o.lookup? (M + b) = some (word64 m)) :
-    op.eval n m < 2 ^ 63 ∧ ∀ k, (∀ o', Inv M (.nat d :: fs ++ kill Γ d) (e.bind d (.imm (op.eval n m))) o' →
+    op.eval n m < 2 ^ 63 ∧ ∀ k, (∀ o', Inv M (.nat d :: fs ++ kill Γ d) (e.bind d (.imm (op.eval n m))) o' h →
       OmniEval t o' ks h k Q) → OmniEval t o ks h (c k) Q := by
   unfold arith at hr
   split at hr <;> try contradiction
@@ -459,7 +463,7 @@ theorem callRule_shim {f : String} {args : List VarId} {st : Step} (hr : callRul
 
 theorem cmp_fact {op : Cmp} {n m : Nat} {s : ScalarTy} (had : a ≠ d) (hbd : b ≠ d) (ea : at? e a = some n)
     (eb : at? e b = some m) (o' : VarEnv) :
-    All M (e.bind d (bit s (op.eval n m))) o' [.cmp d op.rel a b] := by
+    All M (e.bind d (bit s (op.eval n m))) o' h [.cmp d op.rel a b] := by
   refine all_cons.mpr ⟨⟨_, _, _, at?_new (num_bit s _), at?_old had ea, at?_old hbd eb, ?_⟩, all_nil⟩
   rw [rel_eval]
   cases op.eval n m <;> rfl
@@ -467,13 +471,24 @@ theorem cmp_fact {op : Cmp} {n m : Nat} {s : ScalarTy} (had : a ≠ d) (hbd : b 
 theorem bit_lit (s : ScalarTy) (c : Bool) : evalLit (.word s (if c then 1 else 0)) = bit s c := by
   cases s <;> cases c <;> rfl
 
-theorem callRule_ok (S : Shims t) (i : Inv M Γ e o) {f : String} {args : List VarId} {c : Code → Code}
+/-- Only the shims in `sizes` may change the heap. -/
+theorem sizes_none : ∀ f ∈ [Arith.add, .sub, .mul, .div, .mod].map Arith.sym ++ [Cmp.lt, .le, .eq].map cmpSym ++
+    ofNat.map (·.1) ++ toNat.map (·.1), sizes.lookup f = none := by decide
+
+theorem callRule_ok (S : Shims t) (i : Inv M Γ e o h) {f : String} {args : List VarId} {c : Code → Code}
     {vs : List Val} {Qmid : Val → Heap → Prop} (hr : callRule M Γ d ty f args = some (c, fs)) (hd : d < M)
     (hb : args.all (· < M) = true) (ha : args.mapM e.lookup? = some vs) (hx : t.extCall f vs h Qmid)
-    (hk : ∀ v h', Qmid v h' → ∀ o', Inv M (fs ++ kill Γ d) (e.bind d v) o' → OmniEval t o' ks h' k Q) :
+    (hk : ∀ v h', Qmid v h' → ∀ o', Inv M (fs ++ kill (after M Γ d ty f args) d) (e.bind d v) o' h' →
+      OmniEval t o' ks h' k Q) :
     OmniEval t o ks h (c k) Q := by
   have oargs := i.args hb ha
   have hfree := S.free _ (callRule_shim hr)
+  have keep : f ∈ [Arith.add, .sub, .mul, .div, .mod].map Arith.sym ++ [Cmp.lt, .le, .eq].map cmpSym ++
+      ofNat.map (·.1) ++ toNat.map (·.1) → after M Γ d ty f args = Γ := fun hf => by
+    simp [after, hr, sizes_none f hf]
+  have lose : ∀ hi, sizes.lookup f = some hi → after M Γ d ty f args = calm Γ := fun hi hl => by
+    simp [after, hl]
+  simp only [List.mem_append] at keep
   unfold callRule at hr
   split at hr
   · rename_i a b
@@ -488,10 +503,12 @@ theorem callRule_ok (S : Shims t) (i : Inv M Γ e o) {f : String} {args : List V
     · rename_i op hop
       obtain ⟨⟨c', fs'⟩, hr', heq⟩ := Option.map_eq_some_iff.mp hr
       cases heq
+      rw [keep (.inl (.inl (.inl (arith?_sym hop ▸ List.mem_map_of_mem (by cases op <;> decide)))))] at hk
       obtain ⟨hlt, H⟩ := arith_ok (h := h) (Q := Q) (ks := ks) S i hd hr' had hbd hn hm la lb ea eb l2 l4
       rw [← arith?_sym hop] at hx
       exact H k (hk _ _ (S.spec.arith op n m hn hm hlt h _ hx))
     · obtain ⟨op, hop, hr'⟩ := Option.map_eq_some_iff.mp hr
+      rw [keep (.inl (.inl (.inr (cmp?_sym hop ▸ List.mem_map_of_mem (by cases op <;> simp)))))] at hk
       rw [← cmp?_sym hop] at hx
       have hq : Qmid (bit .i8 (op.eval n m)) h := S.spec.cmp op n m hn hm h _ hx
       split at hr' <;> cases hr'
@@ -515,6 +532,7 @@ theorem callRule_ok (S : Shims t) (i : Inv M Γ e o) {f : String} {args : List V
       rename_i na
       obtain ⟨la, n, hn, l1, l2, ea⟩ := nat_get i.facts na
       rw [l1] at hu; cases hu
+      rw [keep (.inl (.inr (List.mem_map_of_mem (f := (·.1)) (mem_lookup hs))))] at hk
       refine emit_op (v := .word s (s.clamp (BitVec.ofNat 64 n))) (one l2) ?_ (hk _ _ (S.spec.ofNat f s (mem_lookup hs) n hn h _ hx) _ (i.same hd fun _ => all_nil))
       simp only [evalPrimOp, word64, beq64, Bool.true_and]
       rw [ite_eq_left (fits s)]
@@ -533,6 +551,7 @@ theorem callRule_ok (S : Shims t) (i : Inv M Γ e o) {f : String} {args : List V
         split at hr <;> cases hr
         rename_i hhi
         have hlt := Nat.lt_of_le_of_lt hle hhi
+        rw [keep (.inr (List.mem_map_of_mem (f := (·.1)) (mem_lookup hs)))] at hk
         refine emit_op (v := word64 (s.clamp w).toNat) (one (i.look hb hu)) (eval_zext s w) (finish_ok (fs := [.rng d 0 (top Γ a s)]) S i.shadow hd hlt hit (fun o' => ?_) ?_)
         · exact all_cons.mpr ⟨⟨_, at?_new rfl, Nat.zero_le _, hle⟩, all_nil⟩
         · intro o' j
@@ -543,6 +562,7 @@ theorem callRule_ok (S : Shims t) (i : Inv M Γ e o) {f : String} {args : List V
           · exact .inr ⟨hf, hf.2⟩
       · obtain ⟨hi, hl, heq⟩ := Option.map_eq_some_iff.mp hr
         cases heq
+        rw [lose hi hl] at hk
         refine .callExtern oargs hfree (S.spec.size f hi (mem_lookup hl) u h _ hx) ?_
         rintro r h' ⟨hq, n, hn, rfl⟩
         have hhi : hi < 2 ^ 63 := by
@@ -553,7 +573,7 @@ theorem callRule_ok (S : Shims t) (i : Inv M Γ e o) {f : String} {args : List V
         obtain ⟨w, hw, hun⟩ := S.spec.unbox (.imm n) h'
         rw [hw n rfl hlt] at hun
         refine emit_call (one hit) (S.free _ (by decide)) hun (hk _ _ hq _ ?_)
-        have j := i.fresh hd hlt
+        have j := (i.calm (h' := h')).fresh hd hlt
         obtain ⟨j1, j2⟩ := all_cons.mp j.facts
         exact ⟨j.agree, all_cons.mpr ⟨j1, all_cons.mpr ⟨⟨n, at?_new rfl, Nat.zero_le _, hn⟩, j2⟩⟩⟩
   · contradiction
@@ -575,8 +595,8 @@ theorem cmp_word {op : Cmp} {s : ScalarTy} {p : PrimOp} (hp : p = cmpOp op s) {u
     simp only [Cmp.eval, decide_eq_true_eq]
     exact BitVec.toNat_inj.symm
 
-theorem carry_ok (i : Inv M Γ e o) (hd : d < M) (hne : a ≠ d) (hv : at? (e.bind d v) d = at? e a) (o' : VarEnv) :
-    All M (e.bind d v) o' (carry a d (kill Γ d)) := by
+theorem carry_ok (i : Inv M Γ e o h) (hd : d < M) (hne : a ≠ d) (hv : at? (e.bind d v) d = at? e a) (o' : VarEnv) :
+    All M (e.bind d v) o' h (carry a d (kill Γ d)) := by
   have H := carry_sound (a := a) (d := d) (by rw [hv, at?_bind, ite_eq_right hne]) (i.both (v := v) hd).facts
   intro f hf
   have := H f hf
@@ -589,13 +609,13 @@ theorem carry_ok (i : Inv M Γ e o) (hd : d < M) (hne : a ≠ d) (hv : at? (e.bi
   | nat x => exact absurd hf (hn _ x)
   | _ => exact this
 
-theorem opRule_ok (i : Inv M Γ e o) {op : PrimOp} {args : List VarId} {vs : List Val} {c : Code → Code}
+theorem opRule_ok (S : Shims t) (i : Inv M Γ e o h) {op : PrimOp} {args : List VarId} {vs : List Val} {c : Code → Code}
     (hr : opRule M Γ d ty op args = (c, fs)) (hd : d < M)
     (hb : args.all (· < M) = true) (ha : args.mapM e.lookup? = some vs) (hv : evalPrimOp op vs h = some v)
-    (hk : ∀ o', Inv M (fs ++ kill Γ d) (e.bind d v) o' → OmniEval t o' ks h k Q) :
+    (hk : ∀ o', Inv M (fs ++ kill Γ d) (e.bind d v) o' h → OmniEval t o' ks h k Q) :
     OmniEval t o ks h (c k) Q := by
   have oargs := i.args hb ha
-  have same : ∀ {fs' : Facts}, (Code.letOp d ty op args, fs') = (c, fs) → (∀ o', All M (e.bind d v) o' fs') →
+  have same : ∀ {fs' : Facts}, (Code.letOp d ty op args, fs') = (c, fs) → (∀ o', All M (e.bind d v) o' h fs') →
       OmniEval t o ks h (c k) Q := by
     intro fs' heq hf
     cases heq
@@ -754,6 +774,24 @@ theorem opRule_ok (i : Inv M Γ e o) {op : PrimOp} {args : List VarId} {vs : Lis
           simp only [all_cons, all_nil, and_true]
           exact ⟨⟨_, ed, Nat.zero_le _, by omega⟩, ⟨_, _, ed, at?_old hne.2 e2, by omega⟩⟩
         · exact same hr fun _ => all_nil
+      · exact same hr fun _ => all_nil
+  · rename_i j a
+    split at hr
+    · exact same hr fun _ => all_nil
+    · rename_i hne
+      split at hr
+      · rename_i hi hf
+        cases hr
+        obtain ⟨u, rfl, hu, -⟩ := unary rfl
+        obtain ⟨u', n, hu', hp, hlt, hn⟩ := fieldOf_sound i.facts hf
+        rw [hu] at hu'; cases hu'
+        rw [hv] at hp; cases hp
+        obtain ⟨w, hw, hun⟩ := S.spec.unbox (.imm n) h
+        rw [hw n rfl hlt] at hun
+        refine emit_op oargs hv (emit_call (one hit) (S.free _ (by decide)) hun (hk _ ?_))
+        have j := i.fresh hd hlt
+        obtain ⟨j1, j2⟩ := all_cons.mp j.facts
+        exact ⟨j.agree, all_cons.mpr ⟨j1, all_cons.mpr ⟨⟨n, at?_new rfl, Nat.zero_le _, hn⟩, j2⟩⟩⟩
       · exact same hr fun _ => all_nil
   · exact same hr fun _ => all_nil
 

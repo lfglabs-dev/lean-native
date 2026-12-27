@@ -8,15 +8,16 @@ import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.RangeSpecProofs
 import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Passes.ExtOn
+import LeanNative.Proofs.Passes.SignedDivBranchProofs
 
 /-!
-# End-to-end refinement of the eleven-stage default pipeline
+# End-to-end refinement of the twelve-stage default pipeline
 
 `optimizeModule` runs `InlineCases`, two copy/unbox rounds with fresh initialization folding
 and scalar join factoring in the first, `PerceusReuse`, `WordPeephole`
-guarded countdown specialization and range specialization. The last two require the runtime contracts,
-bound parameters, and objects in the parameters declared `.obj`, when they rewrite. The no-match
-corollary needs none of these.
+guarded countdown specialization, range specialization and the branches around signed divisions. The
+countdown and range stages require the runtime contracts, bound parameters, and objects in the parameters
+declared `.obj`, when they rewrite. The no-match corollary needs none of these.
 `ModRefines.optimizeModuleCore_refines_of_passes` needs all passes to be `PassSound` for one
 common `WF`. That is false for `PerceusReuse` with `WF := True` (`perceus_not_passSound_anyOracle`).
 So this file chains the stages directly, and every side condition is stated on the module that
@@ -117,7 +118,8 @@ def beforeCountdown (m : Module) := WordPeephole.runModule (PerceusReuse.runModu
 
 /-- Identify the actual input of each stage, ignoring receipts. -/
 theorem optimizeModule_fst (m : Module) :
-    (optimizeModule m).1 = RangeSpec.runModule RangePlan.plan (NatCountdownSpec.runModule (beforeCountdown m)) := by
+    (optimizeModule m).1 =
+      SignedDivBranch.runModule (RangeSpec.runModule RangePlan.plan (NatCountdownSpec.runModule (beforeCountdown m))) := by
   rw [← optimizeModuleCore_eq]; rfl
 
 /-- No stage changes the signatures of the functions outside the module. -/
@@ -143,7 +145,7 @@ private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
       (PerceusReuse.runModule (twoRounds (InlineCases.runModule m))) trivial).2)
   exact h1.trans (modRefines_of_extOn hCalls (h2.trans (h3.trans h4)))
 
-/-- All eleven stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
+/-- All twelve stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
 theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
     (hCalls : extCallsIn A (InlineCases.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
@@ -155,9 +157,10 @@ theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
       m (optimizeModule m).1 := by
   rw [optimizeModule_fst]
   have count := natCountdownSpec_passSound spec (beforeCountdown m) objects
-  exact ((ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) (before_refines hX hCalls hN hSet hInline hLU)).trans
+  exact (((ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) (before_refines hX hCalls hN hSet hInline hLU)).trans
     (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2.1) count.2)).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2.2) (runModule_passSound range _ _ count.1).2)
+    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2.2) (runModule_passSound range _ _ count.1).2)).trans
+    (ModRefines.mono_adm (fun _ _ _ _ _ _ => trivial) (SignedDivBranchProofs.signedDivBranch_passSound ext (fun _ _ _ _ _ => True) _ trivial).2)
 
 theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
@@ -170,7 +173,8 @@ theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitte
     ModRefines ext (pipelineAdm AdmI) m (optimizeModule m).1 := by
   rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
   simp only [Bool.false_eq_true, ↓reduceIte, runModule_idle keep]
-  exact before_refines hX hCalls hN hSet hInline hLU
+  exact (before_refines hX hCalls hN hSet hInline hLU).trans
+    (SignedDivBranchProofs.signedDivBranch_passSound ext _ _ trivial).2
 
 /-- When InlineCases leaves `m` unchanged, no InlineCases admission is needed. -/
 theorem optimizeModule_refines_of_inlineId {ext : ExtOracle} {m : Module}

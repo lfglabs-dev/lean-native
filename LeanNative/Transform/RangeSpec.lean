@@ -10,7 +10,7 @@ the facts show that the exact result fits. It is translator and checker in one: 
 certificate (`Cfg.certs`, `Loop.cert`) from the untrusted planner, and `tr` fails unless every jump
 establishes it. A self tail call becomes a jump to a loop header that keeps the word of each small `Nat`
 in a parameter of its own. Where a fact is missing, a run-time test chooses between the improved and the
-original code.
+original code. A bound on a field of an object holds only as long as the heap does not change (`calm`).
 
 Every reference variable keeps its value; only variables numbered `M` and above are new. The word of `x`
 lives in `M + x`.
@@ -130,6 +130,7 @@ inductive Test where
   | upto (x : VarId) (hi : Nat)
   | least (x : VarId) (lo : Nat)
   | le (x y : VarId)
+  | field (x : VarId) (i hi : Nat)
   deriving Repr, DecidableEq, Inhabited
 
 def testFacts : List Test → Facts
@@ -138,9 +139,10 @@ def testFacts : List Test → Facts
   | .upto x hi :: ts => .rng x 0 hi :: testFacts ts
   | .least x lo :: ts => .rng x lo (2 ^ 63 - 1) :: testFacts ts
   | .le x y :: ts => .le x y 0 :: testFacts ts
+  | .field x i hi :: ts => .fld x i hi :: testFacts ts
 
 /-- Tests leave a pending bit in `2 * M`: is `x` immediate and at most `hi`,
-    is the word of `x` at most `hi` or at least `lo`, is `x ≤ y`. -/
+    is the word of `x` at most `hi` or at least `lo`, is `x ≤ y`, is field `i` of `x` immediate and at most `hi`. -/
 def testSteps (M : Nat) (t : Test) : List Instr :=
   let i8 : LNIRType := .scalar .i8
   let conj (a b : VarId) : List Instr :=
@@ -154,6 +156,11 @@ def testSteps (M : Nat) (t : Test) : List Instr :=
   | .upto x hi => .lit (2 * M + 3) i64 (.word .i64 (BitVec.ofNat 64 hi)) :: conj (M + x) (2 * M + 3)
   | .least x lo => .lit (2 * M + 3) i64 (.word .i64 (BitVec.ofNat 64 lo)) :: conj (2 * M + 3) (M + x)
   | .le x y => conj (M + x) (M + y)
+  | .field x i hi =>
+    .op (2 * M + 4) .obj (.projObj i) [x] :: .read (2 * M + 5) i64 "lean_native_rt_unbox" [2 * M + 4] ::
+    .read (2 * M + 1) i8 "lean_native_rt_is_scalar" [2 * M + 4] ::
+    .op (2 * M) i8 (.band .i8) [2 * M, 2 * M + 1] :: .lit (2 * M + 3) i64 (.word .i64 (BitVec.ofNat 64 hi)) ::
+    conj (2 * M + 5) (2 * M + 3)
 
 /-- `if every test holds then fast else slow`. -/
 def branch (M : Nat) (ts : List Test) (fast slow : Code) : Code :=
@@ -167,6 +174,7 @@ def testsOk (M : Nat) (Γ : Facts) : List Test → Facts → Bool
   | .upto x n :: ts, seen | .least x n :: ts, seen =>
     decide (n < 2 ^ 63) && (isNat Γ x || isNat seen x) && testsOk M Γ ts seen
   | .le x y :: ts, seen => isNat seen x && isNat seen y && testsOk M Γ ts seen
+  | .field x _ hi :: ts, seen => decide (x < M) && decide (hi < 2 ^ 63) && testsOk M Γ ts seen
 
 def natsOf : Facts → List VarId
   | [] => []
@@ -189,7 +197,7 @@ def noDup : List VarId → Bool
 def certOk (M : Nat) (ps : List Param) (C : Facts) : Bool :=
   let ids := ps.map (·.id)
   noDup ids && ids.all (· < M) && noDup (natsOf C) && C.all fun
-    | .nat x | .rng x .. => ids.contains x
+    | .nat x | .rng x .. | .fld x .. => ids.contains x
     | .le x y _ => ids.contains x && ids.contains y
     | .cmp .. => false
 
@@ -239,6 +247,11 @@ def callRule (M : Nat) (Γ : Facts) (d : VarId) (ty : LNIRType) (f : String) (ar
         (fun k => .call d ty f [a] (.call (M + d) i64 "lean_native_rt_unbox" [d] k), [.nat d, .rng d 0 hi])
   | _ => none
 
+/-- The facts after the call of `f`, before those about its result. A call that `callRule` replaces leaves the heap
+    alone, except one that returns a size: it is still made. -/
+def after (M : Nat) (Γ : Facts) (d : VarId) (ty : LNIRType) (f : String) (args : List VarId) : Facts :=
+  if (callRule M Γ d ty f args).isSome && (sizes.lookup f).isNone then Γ else calm Γ
+
 /-- The rewrite of a primitive `d := op args`, with the facts it adds. -/
 def opRule (M : Nat) (Γ : Facts) (d : VarId) (ty : LNIRType) (op : PrimOp) (args : List VarId) :
     Step :=
@@ -268,6 +281,11 @@ def opRule (M : Nat) (Γ : Facts) (d : VarId) (ty : LNIRType) (op : PrimOp) (arg
     match rngOf Γ a, rngOf Γ b with
     | some (_, ha), some (lb, hb) => if 0 < lb then same [.rng d 0 (min ha (hb - 1)), .le d b 1] else same []
     | _, _ => same []
+  | .projObj i, [x] =>
+    if x == d then same [] else
+    match fieldOf Γ x i with
+    | some hi => (fun k => .letOp d ty op args (.call (M + d) i64 "lean_native_rt_unbox" [d] k), [.nat d, .rng d 0 hi])
+    | none => same []
   | _, _ => same []
 
 def litRule (M : Nat) (d : VarId) (ty : LNIRType) (l : Lit) : Step :=
@@ -326,19 +344,17 @@ def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out
     let (e, fs) := opRule cfg.M Γ d ty op args
     return e (← gate cfg split (fs ++ kill Γ d) (if ty == .obj && !isFnAddr op then [d] else []) fun s Γ => tr cfg s Δ Γ k)
   | .alloc d t os ss k => bound cfg.M (d :: os ++ ss.map (·.1)) do
-    return .alloc d t os ss (← tr cfg split Δ (kill Γ d) k)
+    return .alloc d t os ss (← tr cfg split Δ (kill (calm Γ) d) k)
   | .reuse d x t os ss k => bound cfg.M (d :: x :: os ++ ss.map (·.1)) do
-    return .reuse d x t os ss (← tr cfg split Δ (kill Γ d) k)
+    return .reuse d x t os ss (← tr cfg split Δ (kill (calm Γ) d) k)
   | .rcInc x n k => bound cfg.M [x] do
-    let k' ← tr cfg split Δ Γ k
-    return if isNat Γ x then k' else .rcInc x n k'
+    if isNat Γ x then tr cfg split Δ Γ k else return .rcInc x n (← tr cfg split Δ (calm Γ) k)
   | .rcDec x n k => bound cfg.M [x] do
-    let k' ← tr cfg split Δ Γ k
-    return if isNat Γ x then k' else .rcDec x n k'
+    if isNat Γ x then tr cfg split Δ Γ k else return .rcDec x n (← tr cfg split Δ (calm Γ) k)
   | .call d ty f args k => bound cfg.M (d :: args) <|
     let (e, fs) := (callRule cfg.M Γ d ty f args).getD (.call d ty f args, [])
     let plain : Out Code := do
-      return e (← gate cfg split (fs ++ kill Γ d) (if ty == .obj then [d] else []) fun s Γ => tr cfg s Δ Γ k)
+      return e (← gate cfg split (fs ++ kill (after cfg.M Γ d ty f args) d) (if ty == .obj then [d] else []) fun s Γ => tr cfg s Δ Γ k)
     match tail? cfg Γ d f args k with
     | some (.ok c) => .ok c
     | some (.error e) => if cfg.strict && split then .error e else plain
@@ -349,7 +365,7 @@ def tr (cfg : Cfg) (split : Bool) (Δ : List Header) (Γ : Facts) : Code → Out
     let C := certOf cfg split i
     if certOk cfg.M ps C && !loopIs cfg i then do
       let Δ' := pushHeader ⟨i, ps, C⟩ Δ
-      let body' ← gate cfg split (C ++ (ps.map (·.id)).foldl kill Γ) (objs ps) fun s Γ => tr cfg s Δ' Γ body
+      let body' ← gate cfg split (C ++ (ps.map (·.id)).foldl kill (calm Γ)) (objs ps) fun s Γ => tr cfg s Δ' Γ body
       return .jp i (ps ++ wordParams cfg.M C) body' (← tr cfg split Δ' Γ k)
     else .error (some i, [])
   | .jmp i args =>
@@ -389,12 +405,20 @@ def loopOf (cfg : Cfg) (split : Bool) (L : Loop) (Γ : Facts) (d : Decl) : Out C
   let enter ← jump cfg.M Γ none L.id d.params L.cert (d.params.map (·.id))
   return .jp L.id (d.params ++ wordParams cfg.M L.cert) body enter
 
+/-- The object fields that a body reads before it does anything else, of objects it does not bind there. A test
+    on entry may read them too. -/
+def heads : Code → List (VarId × Nat)
+  | .letLit d _ _ k => (heads k).filter (·.1 != d)
+  | .letOp d ty (.projObj i) [x] k => (if ty == .obj then [(x, i)] else []) ++ (heads k).filter (·.1 != d)
+  | .letOp d _ _ _ k => (heads k).filter (·.1 != d)
+  | _ => []
+
 /-- Rewrite a declaration by a plan: test the parameters once, then enter the loop with the certificate or
     the same loop with an empty one, which runs the original code and never tests again. -/
 def trDecl (p : Plan) (d : Decl) : Out Code :=
   let M := p.cfg.M
   let own (x : VarId) := (objParams d.params).contains x
-  if !(testsOk M [] p.tests [] && p.tests.all fun | .small x _ => own x | _ => true) then .error (none, []) else
+  if !(testsOk M [] p.tests [] && p.tests.all fun | .small x _ => own x | .field x i _ => (heads d.body).contains (x, i) | _ => true) then .error (none, []) else
   match p.cfg.loop with
   | none => do
     let fast ← tr p.cfg true [] (testFacts p.tests) d.body
