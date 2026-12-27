@@ -52,24 +52,24 @@
       "LeanNative/Proofs/Passes/PerceusHeapAliasReject.lean",
       "LeanNative/Proofs/Passes/PipelineRefines.lean"
     ],
-    "main_theorem": "LeanNative.Proofs.Passes.DeadRel.perceusReuse_modRefinesUp",
-    "theorem_file": "LeanNative/Proofs/Passes/DeadPass.lean",
-    "theorem_line": 82,
+    "main_theorem": "LeanNative.Proofs.Passes.PerceusUniq.perceusReuse_modRefines_of_localUnique",
+    "theorem_file": "LeanNative/Proofs/Passes/PerceusUniqPass.lean",
+    "theorem_line": 49,
     "axiom_basis": [
       "propext",
       "Classical.choice",
       "Quot.sound"
     ],
-    "notes": "`perceusReuse_modRefinesUp` covers every module. It asks that external calls depend only on live cells (`ExtDead`) and transports postconditions about defined results (`ObsUp`); `DeadReject` shows that neither can be dropped. `perceusReuse_modRefines_of_localUnique` is about the whole pass, `PerceusReuse.runModule = fuseModule ∘ SinkBoxDrop.runModule`: it refines a module whose form after `SinkBoxDrop` is `LocalUnique`. It composes `sinkBoxDrop_passSound` (every module, oracle and admission) with `perceus_modRefines_of_localUnique` about `fuseModule`. `perceus_modRefines_of_fusionFree`, `perceus_modRefines_of_own` and `perceus_modRefinesOn_of_ownClosed` are about `fuseModule` alone. `PerceusReuseReject.perceus_reuse` is a concrete `.reuse` witness, while `perceus_not_passSound_liveExt`, `perceus_not_passSound_slotUnread` and `perceus_not_passSound_anyOracle` show that general `PassSound` for `.reuse` fusion does not hold without uniqueness/normality conditions. No check in the build shows `LocalUnique` for a compiled program."
+    "notes": "A second theorem, `DeadRel.perceusReuse_modRefinesUp` (`DeadPass.lean`), covers every module with a weaker conclusion than `refines_on`. It asks that external calls depend only on live cells (`ExtDead`) and transports postconditions about defined results (`ObsUp`); `DeadReject` shows that neither can be dropped. `perceusReuse_modRefines_of_localUnique` is about the whole pass, `PerceusReuse.runModule = fuseModule ∘ SinkBoxDrop.runModule`: it refines a module whose form after `SinkBoxDrop` is `LocalUnique`. It composes `sinkBoxDrop_passSound` (every module, oracle and admission) with `perceus_modRefines_of_localUnique` about `fuseModule`. `perceus_modRefines_of_fusionFree`, `perceus_modRefines_of_own` and `perceus_modRefinesOn_of_ownClosed` are about `fuseModule` alone. `PerceusReuseReject.perceus_reuse` is a concrete `.reuse` witness, while `perceus_not_passSound_liveExt`, `perceus_not_passSound_slotUnread` and `perceus_not_passSound_anyOracle` show that general `PassSound` for `.reuse` fusion does not hold without uniqueness/normality conditions. No check in the build shows `LocalUnique` for a compiled program."
   },
   "verification_level": {
     "pass_soundness": "refines_on",
     "continuity_level": "not_applicable",
-    "scope": "Refinement of every module for `ObsUp` postconditions (`perceusReuse_modRefinesUp`), for oracles that satisfy `ExtRename 0` and `ExtDead`, and `perceusAdm`. For all `ObsClosed` postconditions: conditional module refinement of `PerceusReuse.runModule` on modules that are `LocalUnique` after `SinkBoxDrop.runModule` (`perceusReuse_modRefines_of_localUnique`), for address-insensitive oracles and `perceusAdm`; unconditional soundness of `SinkBoxDrop` (`sinkBoxDrop_passSound`); concrete `.reuse` witness and negative refutations for aliasing or unnormalized oracles; general `PassSound` for arbitrary `.reuse` fusion is not claimed."
+    "scope": "Main theorem, for all `ObsClosed` postconditions: conditional module refinement of `PerceusReuse.runModule` on modules that are `LocalUnique` after `SinkBoxDrop.runModule` (`perceusReuse_modRefines_of_localUnique`), for address-insensitive oracles and `perceusAdm`; unconditional soundness of `SinkBoxDrop` (`sinkBoxDrop_passSound`); concrete `.reuse` witness and negative refutations for aliasing or unnormalized oracles; general `PassSound` for arbitrary `.reuse` fusion is not claimed. Second theorem: refinement of every module for `ObsUp` postconditions only (`perceusReuse_modRefinesUp`), for oracles that satisfy `ExtRename 0` and `ExtDead`, and `perceusAdm`."
   },
   "trusted_base_delta": {
     "kind": "bounded_assumption",
-    "description": "Correctness depends on the oracle-normality and uniqueness assumptions made explicit in the Perceus pass proofs; no new TCB entry."
+    "description": "The main theorem assumes an address-insensitive, normalizing oracle and `LocalUnique`. The second one assumes `ExtDead` (external calls depend only on live cells; not proved for C) instead of `LocalUnique` and concludes only for `ObsUp` postconditions. No new TCB entry."
   },
   "expected_impact_hypothesis": {
     "statement": "Fusing `dec`+`alloc` into `reuse` and cancelling borrow/RC pairs reduces allocator traffic in allocation-heavy cones.",

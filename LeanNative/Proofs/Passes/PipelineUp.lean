@@ -13,7 +13,7 @@ another variable. In exchange
 
 Both are needed: `PerceusReuseReject` and `PerceusAliasReject` break the first one, and
 `PerceusHeapAliasReject` the second. `ModRefinesUp.defined` is the form for any
-postcondition that respects `ObsEquiv`, on runs that show the caller no dangling pointer.
+postcondition that respects `ObsEquiv`, on runs whose result and roots have value trees.
 
 The other premises are the ones of `optimizeModule_refines`.
 -/
@@ -144,7 +144,7 @@ theorem projModule_ref : OmniEval (progOf model' projModule) projEnv [] projHeap
   iterate 2
     refine .letOp rfl rfl ?_
     refine .rcDec rfl (by
-        simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell, heapAlloc]
+        simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell]
         rfl) ?_
     refine .alloc rfl rfl rfl ?_
   refine .alloc rfl rfl rfl ?_

@@ -16,8 +16,8 @@ postconditions are closed under it, and `ModRefinesUp` is `ModRefines` for them.
 
 * `ModRefines.up`, `ModRefinesUp.trans`: it composes with the refinements of the other passes;
 * `obsUp_defined`: a postcondition `Q` that respects `ObsEquiv`, together with "the result and the
-  roots have value trees", is `ObsUp`. So nothing is lost for a run that leaves no dangling pointer
-  in what the caller can see (`ModRefinesUp.defined`).
+  roots have value trees", is `ObsUp`. So nothing is lost for a run after which the result
+  and all roots have value trees (`ModRefinesUp.defined`). A freed root, a dangling pointer or a cycle has none.
 -/
 
 namespace LeanNative.Proofs.Passes.ObsUp
@@ -52,7 +52,7 @@ theorem ObsUp.closed {roots : List Addr} {Q : Val → Heap → Prop} (hQ : ObsUp
   exact hQ v1 h1 v2 h2 ⟨fun t ht => hv ▸ ht, fun r hm =>
     ⟨fun hl => (hr r hm).1 ▸ hl, fun t ht => (hr r hm).2 ▸ ht⟩⟩
 
-/-- The result and all roots have value trees: the caller sees no dangling pointer. -/
+/-- The result and all roots have value trees: the caller sees no freed root, dangling pointer or cycle. -/
 def Defined (roots : List Addr) (v : Val) (h : Heap) : Prop :=
   (denote h v).isSome = true ∧ ∀ r ∈ roots, (denote h (.ptr r)).isSome = true
 
