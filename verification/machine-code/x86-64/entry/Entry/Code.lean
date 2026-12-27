@@ -18,7 +18,8 @@ namespace Entry.Gate
 open Lean LeanNative.Replace LeanNative.Driver Compiler
 
 /-- What the code of `xs.filter p` may call besides `Gate.quiet`: arithmetic, comparisons and the array accesses of the loop. None prints
-or reports a panic. `Array.mkEmpty` ends the program for a capacity that the runtime cannot allocate; see `emptyArrays`. -/
+or reports a panic. Two things can still end the program: a capacity of `Array.mkEmpty` that is no small number, for which see `emptyArrays`,
+and a lack of memory, at which nobody looks. -/
 def quietHere (n : Name) : Bool :=
   [``UInt32.add, ``UInt32.sub, ``UInt32.mul, ``UInt32.div, ``UInt32.mod, ``UInt32.land, ``UInt32.lor, ``UInt32.xor,
     ``UInt32.decEq, ``UInt32.decLt, ``UInt32.decLe, ``UInt32.toNat, ``Nat.mod, ``USize.ofNat, ``USize.add, ``USize.decEq,
@@ -99,15 +100,29 @@ def refusal? (f : Name) (symbol : String) (stored : Array (LCNF.Decl .pure)) : C
   unless (← Gate.followsStock [symbol]).contains symbol do return some "code: not what the toolchain makes of the definition"
   return none
 
+/-- Where the compiler notes the functions that it has not compiled yet. -/
+def postponed : Name := `Lean.Compiler.LCNF.postponedCompileDeclsExt
+
 unsafe def codeRefusalUnsafe (sysroot main : System.FilePath) (f : Name) (symbol : String) : IO (Option String) := do
   let lib ← IO.FS.realPath (sysroot / "lib" / "lean")
   searchPathRef.set [lib]
   LeanNative.IR.toolchainLibCache.set (some lib)
   let (module, _) ← readModuleData main
   for i in module.imports do
-    unless ← LeanNative.IR.isToolchainModule i.module do return some s!"code: {i.module} is not a module of the toolchain"
+    -- their initializers run below
+    unless [`Init, `Std].contains i.module.getRoot && (← LeanNative.IR.isToolchainModule i.module) do
+      return some s!"code: {i.module} is not a module of Init or Std"
+  -- a file with `module` is spread over several files, and the compiler can leave its functions for later (`compiler.postponeCompile`)
+  if module.isModule || module.entries.any fun (n, es) => n == postponed && !es.isEmpty then return some "code: written with `module`"
   let arts := ({} : NameMap ImportArtifacts).insert `Main (.ofArrays #[#[main]])
   let program ← importModules (arts := arts) (loadExts := false) #[{ module := `Main }] {}
+  -- `getDeclCore?` searches the code by name, `build-exe` reads all of it in order: they agree if each name has one entry, sorted as the compiler does
+  let some at_ := program.getModuleIdx? `Main | return some "code: the program has no module"
+  let kept := LCNF.monoExt.getModuleEntries program at_
+  unless (List.range kept.size).all fun i => match kept[i]?, kept[i + 1]? with
+      | some a, some b => a.name.quickLt b.name
+      | _, _ => true do
+    return some "code: a function has two compiled codes, or they are not in the compiler's order"
   let names : NameSet := (module.constNames ++ module.extraConstNames).foldl (·.insert ·) {}
   enableInitializersExecution
   let env ← importModules (loadExts := true) module.imports {}
@@ -117,7 +132,9 @@ unsafe def codeRefusalUnsafe (sysroot main : System.FilePath) (f : Name) (symbol
     return why
   catch e => return some s!"code: {e}"
 
-/-- Looks at the code of `f` in the module of the program, the file `main`. An error is a refusal. -/
+/-- Looks at the code of `f` in the module of the program, the file `main`. An error is a refusal. The file must be one that Lean's compiler
+wrote. One made by other means can end the process while its code is read; then nothing is accepted. But it can also say about its code what
+`build-exe` reads in another way. The known case, two codes for one name, is refused; no claim is made for other cases. -/
 @[implemented_by codeRefusalUnsafe]
 opaque codeRefusal? (sysroot main : System.FilePath) (f : Name) (symbol : String) : IO (Option String)
 

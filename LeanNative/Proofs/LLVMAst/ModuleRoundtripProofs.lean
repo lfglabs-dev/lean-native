@@ -1524,7 +1524,7 @@ private theorem not_atomic (vol : Bool) (ty : LLVMType) (tail : List Char) :
     | vec _ _ => simp [PP.ppType, PP.typeChars, Parse.parseLit]
 
 private theorem parseMonotonicPtr_append (as_ : AddrSpace) (ptrOp : Operand) (align : Nat) (rest : List Char)
-    (hptr : WellFormedRawOp (.ptr as_) ptrOp) (hal : ValidAlign align) (hnd : NotDigitHead ('\n' :: rest)) (hnc : NotCommaHead ('\n' :: rest)) :
+    (hptr : WellFormedRawOp (.ptr as_) ptrOp) (hal : atomicPlace align as_ = true) (hnd : NotDigitHead ('\n' :: rest)) (hnc : NotCommaHead ('\n' :: rest)) :
     Parse.parseMonotonicPtr (',' :: ' ' :: ((PP.ppPtr as_).toList ++ ' ' :: ((PP.ppVal ptrOp).toList ++
       ' ' :: 'm' :: 'o' :: 'n' :: 'o' :: 't' :: 'o' :: 'n' :: 'i' :: 'c' :: ((PP.ppAlign align).toList ++ '\n' :: rest)))) =
       some ((as_, ptrOp, align), '\n' :: rest) := by
@@ -1537,7 +1537,9 @@ private theorem parseMonotonicPtr_append (as_ : AddrSpace) (ptrOp : Operand) (al
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
   rw [parseOp_raw_append (.ptr as_) ptrOp _ hptr (by simp [NotIdentHead, isIdentChar]) (by simp [NotDigitHead, isDigitChar])]
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
-  rw [parseAlign_append align ('\n' :: rest) hal hnd hnc]
+  have hp : isPow2 align = true := by simp only [atomicPlace, Bool.and_eq_true] at hal; exact hal.1.1
+  rw [parseAlign_append align ('\n' :: rest) (.inr hp) hnd hnc]
+  simp only [hal, ↓reduceIte]
 
 private theorem parseDst_alloca (dst : RegName) (cs : List Char) :
     Parse.parseDstInstrRhs dst ('a' :: 'l' :: 'l' :: 'o' :: 'c' :: 'a' :: ' ' :: cs) =
@@ -2233,7 +2235,7 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
     simp only [Bind.bind, Option.bind]
     rw [parseAlign_append align ('\n' :: rest) hal hndNL hncNL]
   | loadMonotonic dst w ptrOp align as_ =>
-    rcases hwf with ⟨hdst, hptr, hal⟩
+    rcases hwf with ⟨hdst, hptr, hal, hw⟩
     have h1 : PP.ppInstr (.loadMonotonic dst w ptrOp align as_) =
         "%" ++ dst ++ " = " ++ ("load atomic " ++ w.pp ++ ", " ++ PP.ppPtr as_ ++ " " ++ PP.ppVal ptrOp ++ " monotonic" ++ PP.ppAlign align) := by
       simp only [PP.ppInstr, String.append_assoc]; rw [← @String.append_assoc " = "]; rfl
@@ -2244,17 +2246,23 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
     rw [parseIntWidth_append w _ (fun c _ h => by injection h with hc; subst hc; decide)]
     simp only [Bind.bind, Option.bind]
     rw [parseMonotonicPtr_append as_ ptrOp align rest hptr hal hndNL hncNL]
-    rfl
+    simp only [hw, ↓reduceIte, Option.or]
   | storeMonotonic w valOp ptrOp align as_ =>
-    rcases hwf with ⟨hval, hptr, hal⟩
+    rcases hwf with ⟨hval, hglob, hptr, hal, hw⟩
     simp only [PP.ppInstr, str_append_toList, List.append_assoc, tl_storeAtomic, tl_monotonic, tl_sp, tl_comma, List.cons_append, List.nil_append]
     simp only [Parse.parseInstr, Parse.parseStoreMonotonic, Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
     rw [parseIntWidth_append w _ (fun c _ h => by injection h with hc; subst hc; decide)]
     simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
-    rw [parseOp_raw_append (.int w) valOp _ hval (by simp [NotIdentHead, isIdentChar]) (by simp [NotDigitHead, isDigitChar])]
+    rw [parseOp_raw_append (.int w) valOp _ (wellFormedOp_toRaw _ _ hval) (by simp [NotIdentHead, isIdentChar]) (by simp [NotDigitHead, isDigitChar])]
     simp only [Bind.bind, Option.bind]
     rw [parseMonotonicPtr_append as_ ptrOp align rest hptr hal hndNL hncNL]
-    rfl
+    have hn : ¬ (w = .i1 ∨ valOp = .constNull ∨ valOp = .constZero ∨ isGlobal valOp = true) := by
+      rintro (h | h | h | h)
+      · exact hw h
+      · subst h; obtain ⟨_, h⟩ := hval; exact LLVMType.noConfusion h
+      · subst h; exact hval
+      · rw [hglob] at h; exact Bool.noConfusion h
+    simp only [hn, ↓reduceIte, Option.or]
   | insertelement dst n et vecOp elemOp idxW idxOp =>
     rcases hwf with ⟨hdst, hvec, helem, hidx⟩
     have h1 : PP.ppInstr (.insertelement dst n et vecOp elemOp idxW idxOp) =

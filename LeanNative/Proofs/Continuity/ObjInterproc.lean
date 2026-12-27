@@ -1677,7 +1677,7 @@ private theorem sipBoxed_pipe_once :
       (scSubMod (subOf sipBoxedOptCore (closeOver "l_sipRoundV1___boxed" sipBoxedOptCore))
         ["l_sipRoundV1"])
       (closeOver "l_sipRoundV1___boxed" sipBoxedOptCore) = true := sipBoxed_pipe_core
-  unfold sipBoxedSubMod sipBoxedScMod sipBoxedT
+  unfold sipBoxedScMod sipBoxedSubMod sipBoxedT
   rw [← sipBoxedOptCore_eq]
   exact h
 

@@ -1,0 +1,218 @@
+import LeanNative.Transform.RangeSpec
+
+/-!
+# Untrusted planner for `Transform.RangeSpec` (`LeanNative.Analysis.RangePlan`)
+
+Guesses facts for the loop and for every join point, asks `trDecl` which of them a jump fails to
+establish, removes those and asks again until none fails. Nothing here is trusted: a wrong guess costs
+an optimization, not a result.
+-/
+
+namespace LeanNative.Analysis.RangePlan
+open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Analysis.RangeFacts LeanNative.Transform.RangeSpec
+
+/-- Operands of `Nat` shims, results that need a test before use, tail-call and jump arguments. -/
+structure Scan where
+  nats   : List VarId := []
+  opaq   : List VarId := []
+  subs   : List (VarId × VarId) := []
+  divs   : List VarId := []
+  tails  : List (List VarId) := []
+  jumps  : List (JoinPointId × List VarId) := []
+  joins  : List (JoinPointId × List Param) := []
+  lits   : List VarId := []
+  /-- An operation that is no step of a countdown: neither `x - literal` nor a comparison with a literal. -/
+  real   : Bool := false
+  deriving Inhabited
+
+def Scan.countdown (s : Scan) (f : String) (args : List VarId) : Bool :=
+  match arith? f, args with
+  | some .sub, [_, b] => s.lits.contains b
+  | some _, _ => false
+  | none, _ => args.any s.lits.contains
+
+def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List VarId) : Scan :=
+  if (arith? f).isSome || (cmp? f).isSome then
+    { s with
+      real := s.real || !s.countdown f args
+      nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats
+      subs := match arith? f, args with | some .sub, [a, b] => (b, a) :: s.subs | _, _ => s.subs
+      divs := match arith? f, args with | some .mod, [_, b] | some .div, [_, b] => b :: s.divs | _, _ => s.divs }
+  else if (ofNat.lookup f).isSome then
+    { s with nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats }
+  else if (toNat.lookup f).isSome || (sizes.lookup f).isSome then s
+  else if ty == .obj then { s with opaq := d :: s.opaq } else s
+
+mutual
+def scan (fn : String) (s : Scan) : Code → Scan
+  | .letLit d _ (.imm _) k => scan fn { s with lits := d :: s.lits } k
+  | .letLit _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => scan fn s k
+  | .letOp d ty _ _ k =>
+    scan fn { s with opaq := if ty == .obj then d :: s.opaq else s.opaq } k
+  | .call d ty f args k =>
+    if f == fn && isRet d k then { s with tails := args :: s.tails } else scan fn (s.call d ty f args) k
+  | .cases _ as df => scanOpt fn (scanAlts fn s as) df
+  | .jp i ps b k => scan fn (scan fn { s with joins := (i, ps) :: s.joins } b) k
+  | .jmp i args => { s with jumps := (i, args) :: s.jumps }
+  | .guard _ a b => scan fn (scan fn s a) b
+  | .ret _ | .unreachable => s
+
+def scanAlts (fn : String) (s : Scan) : List (Alt Code) → Scan
+  | [] => s
+  | .ctorAlt _ _ _ b :: as | .litAlt _ b :: as => scanAlts fn (scan fn s b) as
+
+def scanOpt (fn : String) (s : Scan) : Option Code → Scan
+  | none => s
+  | some c => scan fn s c
+end
+
+/-- Values that flow into a wanted parameter are wanted too. -/
+def flow (s : Scan) (ps : List Param) (want : List VarId) : List VarId :=
+  let add (ps : List Param) (args : List VarId) (w : List VarId) :=
+    (ps.zip args).foldl (fun w (p, a) => if w.contains p.id && !w.contains a then a :: w else w) w
+  let once (w : List VarId) :=
+    s.jumps.foldl (fun w (i, args) => match s.joins.lookup i with | some ps => add ps args w | none => w)
+      (s.tails.foldl (fun w args => add ps args w) w)
+  once (once (once want))
+
+/-- A size small enough that a product of two and a sum still fit. -/
+def small : Nat := 2 ^ 31 - 1
+def wide : Nat := 2 ^ 62
+
+def guess (s : Scan) (want : List VarId) (ps : List Param) : Facts :=
+  let xs := ps.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
+  xs.flatMap (fun x => .nat x :: [small, 2 ^ 32, 2 ^ 40, wide].map (.rng x 0 ·) ++
+      if s.divs.contains x then [.rng x 1 (2 ^ 63 - 1)] else []) ++
+    s.subs.eraseDups.filterMap fun (a, b) => if a != b && xs.contains a && xs.contains b then some (.le a b 0) else none
+
+/-- Drop what a jump fails to establish, until the plan is accepted. -/
+def settle (d : Decl) : Nat → Plan → Option Plan
+  | 0, _ => none
+  | n + 1, p =>
+    match trDecl p d with
+    | .ok _ => some p
+    | .error (_, []) => none
+    | .error (none, fs) => settle d n { p with cfg := { p.cfg with
+        loop := p.cfg.loop.map fun L => { L with cert := L.cert.filter (!fs.contains ·) } } }
+    | .error (some i, fs) => settle d n { p with cfg := { p.cfg with
+        certs := p.cfg.certs.map fun (j, C) => (j, if j == i then C.filter (!fs.contains ·) else C) } }
+
+def loopTests (C : Facts) : List Test :=
+  (natsOf C).map (.small · small) ++ C.filterMap fun
+    | .rng x 1 _ => if (natsOf C).contains x then some (.least x 1) else none
+    | .le x y _ => if (natsOf C).contains x && (natsOf C).contains y then some (.le x y) else none
+    | _ => none
+
+/-- What decides whether a copy pays: instructions, operations on `Nat`, and whether some are done already. -/
+structure Size where
+  size : Nat := 0
+  ops  : Nat := 0
+  done : Bool := false
+  deriving Repr, Inhabited
+
+def isOp (f : String) : Bool := (arith? f).isSome || (cmp? f).isSome || (ofNat.lookup f).isSome
+
+mutual
+/-- Counts a body once, without the arms that a failed test on the byte `g` takes. -/
+def measure (g : Option VarId) (s : Size) : Code → Size
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k =>
+    measure g { s with size := s.size + 1 } k
+  | .call _ _ f _ k =>
+    measure g { size := s.size + 1, ops := if isOp f then s.ops + 1 else s.ops,
+                done := s.done || f == "lean_native_rt_is_scalar" || f == "lean_native_rt_unbox" } k
+  | .cases x as df =>
+    let s := measureAlts g { s with size := s.size + 1 } as
+    if g == some x then s else measureOpt g s df
+  | .jp _ _ b k => measure g (measure g { s with size := s.size + 1 } b) k
+  | .guard _ a b => measure g (measure g s a) b
+  | .jmp .. | .ret _ | .unreachable => { s with size := s.size + 1 }
+
+def measureAlts (g : Option VarId) (s : Size) : List (Alt Code) → Size
+  | [] => s
+  | .ctorAlt _ _ _ b :: as | .litAlt _ b :: as => measureAlts g (measure g s b) as
+
+def measureOpt (g : Option VarId) (s : Size) : Option Code → Size
+  | none => s
+  | some c => measure g s c
+end
+
+/-- Does a path come back to the start of the loop, and does such a path allocate or call a closure? -/
+structure Round where
+  back  : Bool := false
+  heavy : Bool := false
+  deriving Repr, Inhabited
+
+def Round.or (a b : Round) : Round := ⟨a.back || b.back, a.heavy || b.heavy⟩
+def Round.pay (r : Round) : Round := { r with heavy := r.back }
+
+mutual
+def round (fn : String) (js : List (JoinPointId × Round)) : Code → Round
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => round fn js k
+  | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => (round fn js k).pay
+  | .call d _ f _ k =>
+    if f == fn && isRet d k then { back := true }
+    else if f.startsWith "lean_native_rt_apply" then (round fn js k).pay else round fn js k
+  | .cases _ as df => (roundAlts fn js as).or (roundOpt fn js df)
+  | .jp i _ b k => round fn ((i, round fn js b) :: js) k
+  | .jmp i _ => (js.lookup i).getD {}
+  | .guard _ a b => (round fn js a).or (round fn js b)
+  | .ret _ | .unreachable => {}
+
+def roundAlts (fn : String) (js : List (JoinPointId × Round)) : List (Alt Code) → Round
+  | [] => {}
+  | .ctorAlt _ _ _ b :: as | .litAlt _ b :: as => (round fn js b).or (roundAlts fn js as)
+
+def roundOpt (fn : String) (js : List (JoinPointId × Round)) : Option Code → Round
+  | none => {}
+  | some c => round fn js c
+end
+
+def maxOps : Nat := 6
+def maxSize : Nat := 256
+/-- Instructions a plan may add for each `Nat` operation it removes from the path where all tests hold. -/
+def maxGrowth : Nat := 40
+
+/-- Instructions the plan adds and operations it removes from the path where all tests hold. -/
+def effect (before : Size) (p : Plan) (d : Decl) : Nat × Nat :=
+  match trDecl p d with
+  | .ok c => ((measure none {} c).size - before.size, before.ops - (measure (some (2 * p.cfg.M)) {} c).ops)
+  | .error _ => (0, 0)
+
+/-- Plans for `d`, the one that removes most first. -/
+def plans (d : Decl) : List Plan :=
+  let s := scan d.name {} d.body
+  let M := d.maxVar + 1
+  let want := flow s d.params s.nats
+  let hints := ((s.opaq.filter want.contains).take maxOps).map (·, small)
+  let certs := s.joins.map fun (i, ps) => (i, guess s want ps)
+  let own := d.params.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
+  let cfg : Cfg := { M, certs, strict := true }
+  if s.tails.isEmpty || !s.real || (round d.name [] d.body).heavy then [] else
+    let start (hints : List (VarId × Nat)) : Option Plan :=
+      let cert := guess s want d.params
+      let loop : Loop := { fn := d.name, id := d.body.maxJp + 1, params := d.params, cert }
+      settle d 64 { cfg := { cfg with loop, hints }, tests := loopTests cert }
+    let carried (p : Plan) := match p.cfg.loop with
+      | some L => s.tails.any fun args => (d.params.zip args).any fun (q, a) => q.id != a && (natsOf L.cert).contains q.id
+      | none => false
+    let certified (p : Plan) := match p.cfg.loop with | some L => natsOf L.cert | none => []
+    let sums (first : Option Plan) (hints : List (VarId × Nat)) : Option Plan :=
+      let lost := match first with | some p => own.filter (!(certified p).contains ·) | none => own
+      let sums := s.tails.flatMap fun args => (d.params.zip args).filterMap fun (p, a) =>
+        if lost.contains p.id && !(d.params.any (·.id == a)) && !(hints.lookup a).isSome then some (a, wide) else none
+      if sums.isEmpty then first else match start (sums.eraseDups ++ hints) with
+        | some p => if (certified p).length > ((first.map certified).getD []).length then some p else first
+        | none => first
+    let final (p : Plan) : Plan := match p.cfg.loop with | some L => { p with tests := loopTests L.cert } | none => p
+    let all := if hints.isEmpty then [sums (start []) []] else [sums (start hints) hints, sums (start []) [], start []]
+    (all.filterMap (·.map final)).filter carried
+
+/-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one and does more with it
+    than count down, no round allocates or calls a closure, and the copy adds few instructions for each
+    operation it removes. -/
+def plan (d : Decl) : Option Plan :=
+  let s := measure none {} d.body
+  if s.done || s.ops == 0 || s.size > maxSize then none else
+  (plans d).find? fun p => let (add, gone) := effect s p d; 0 < gone && add ≤ maxGrowth * gone
+
+end LeanNative.Analysis.RangePlan

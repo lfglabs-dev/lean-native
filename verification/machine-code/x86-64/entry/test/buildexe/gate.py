@@ -51,6 +51,7 @@ PROGRAMS = {
     'other_type': ('def f (xs : Array UInt64) : Array UInt64 := xs.filter (fun x => x % 3 == 0)', None),
     'absent': ('def g := 0', 'f is not in the program'),
     'import_lean': ('import Lean\n' + PLAIN, 'gate: '),
+    'module': ('module\n@[expose] public section\n' + PLAIN, 'missing data file for module Main'),
 }
 E = 'theorem EntryProof.equation : f = Entry.PlanName.denote .filterMod3 := '
 MOD5 = F + '(fun x => x % 5 == 0)'
@@ -94,6 +95,17 @@ PROOFS = {
     'own_plan': (MOD5, 'def d (_ : Entry.PlanName) := f\ntheorem EntryProof.equation : f = d .filterMod3 := rfl', 'gate: SHAPE'),
     'own_name': (PLAIN, 'def p : Entry.PlanName := .filterMod3\ntheorem EntryProof.equation : f = Entry.PlanName.denote p := rfl', 'gate: SHAPE'),
 }
+
+
+# Writes the compiled code of each function of Main.olean twice.
+TWICE = '''import Lean
+open Lean
+def main (args : List String) : IO Unit := do
+  let (d, _) ← readModuleData args[0]!
+  let twice := d.entries.map fun (n, es) => (n, if n == `Lean.Compiler.LCNF.monoExt then es ++ es else es)
+  if twice.all (fun (n, es) => n != `Lean.Compiler.LCNF.monoExt || es.isEmpty) then throw (IO.userError "no code in the file")
+  saveModuleData args[1]! `Main { d with entries := twice }
+'''
 
 
 def sha256(path):
@@ -150,6 +162,16 @@ def main():
             compile_(lean, tmp, 'Main', source, '')
             request(tmp)
             say(name, answer(helper, tmp, 'offer') or answer(helper, tmp, 'accept') or verdict(tmp), want)
+    with tempfile.TemporaryDirectory() as tmp:
+        compile_(lean, tmp, 'Main', PLAIN, '')
+        with open(f'{tmp}/Twice.lean', 'w') as f:
+            f.write(TWICE)
+        p = subprocess.run([lean, '--run', f'{tmp}/Twice.lean', f'{tmp}/Main.olean', f'{tmp}/Twice.olean'], capture_output=True, text=True)
+        if p.returncode:
+            sys.exit(f'NOT passed: Twice.lean: {p.stdout}{p.stderr}')
+        os.replace(f'{tmp}/Twice.olean', f'{tmp}/Main.olean')
+        request(tmp)
+        say('code_twice', answer(helper, tmp, 'offer') or answer(helper, tmp, 'accept') or verdict(tmp), 'code: a function has two compiled codes')
     for name, (source, proof, want) in PROOFS.items():
         with tempfile.TemporaryDirectory() as tmp:
             use = helper
@@ -176,7 +198,7 @@ def main():
                     {'fn': 'f', 'file': f'{tmp}/EntryProof.olean',
                      'sha256': digests['proof'], 'thm': 'EntryProof.equation'}]}, f)
             say('proof ' + name, answer(use, tmp, 'accept') or verdict(tmp), want)
-    print(f'{len(PROGRAMS)} programs, {len(PROOFS)} proofs, {failed} failures')
+    print(f'{len(PROGRAMS) + 1} programs, {len(PROOFS)} proofs, {failed} failures')
     sys.exit(1 if failed else 0)
 
 

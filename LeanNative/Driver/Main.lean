@@ -338,10 +338,10 @@ def buildLtoMode (rest : List String) (mode : BackendMode) : IO String := do
   return findFlagVal rest "--lto" (← defaultLtoMode mode TargetArch.hostDefault (parseFromOleanArg? rest).isSome)
 
 /-- Links a classified module and reports it: the stage-4 receipt, the backend receipt and telemetry. Only a build with a
-    kernel has a `stage`: it links there and takes the digest of the executable, and then `begin` says that the kernel
-    stays. Before that no output is touched. -/
+    kernel has its LLVM text already, `text?`, and a `stage`: it links there and takes the digest of the executable, and
+    then `begin` says that the kernel stays. Before that no output is touched. -/
 def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
-    (compiled : Option (String × ArtifactCache.DeclCacheStats)) (kernel : Option KernelRoute.Outcome)
+    (text? : Option String) (kernel : Option KernelRoute.Outcome)
     (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none)
     (image : Option (IO.Ref ImageRoute.Outcome) := none) : IO Unit := do
   let fromOlean? := parseFromOleanArg? rest
@@ -356,7 +356,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
   let image? ← match image with
     | some r => pure (← r.get).image?
     | none => pure none
-  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode (compiled.map (·.1)) (image? := image?)
+  let _ ← buildExecutableFromClassified nativeMod recp stockC exe arch optFlag ltoMode text? (image? := image?)
   let targetDigest ← computeTargetDigest srcPath fromOlean?
   let policy := ArtifactCache.computePolicyBlake3 mode arch (← policyLtoMode mode ltoMode arch) optFlag
     (rest.contains "--enable-dataflow")
@@ -368,7 +368,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
     IO.FS.rename (exe ++ ".lnir.ll") (outBin ++ ".lnir.ll")
     IO.FS.rename exe outBin
   let _ ← ArtifactCache.emitStage4Receipt targetDigest (KernelRoute.policyDigest policy kernel) recp
-    ((compiled.map (·.2)).getD {}) (findFlagVal rest "--receipt-out" "") (kernel := installed)
+    {} (findFlagVal rest "--receipt-out" "") (kernel := installed)
   -- the check of the linked program has added its fields
   let withImage ← match image with
     | some r => pure (ImageRoute.withField recp.toJson (← r.get))
@@ -393,7 +393,7 @@ def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UIn
     let ltoMode := findFlagVal rest "--lto" "off"
     match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode).run with
     | .ok i =>
-      finishBuild rest start i.module i.receipt i.stockC (some (i.text, i.stats)) (some (.ok i.fields))
+      finishBuild rest start i.module i.receipt i.stockC (some i.text) (some (.ok i.fields))
         (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) ""))
       return 0
     | .error why => IO.FS.writeFile (dir / KernelRoute.refusalFile) why
@@ -484,13 +484,13 @@ def runMain (args : List String) : IO UInt32 := do
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch "off" fromOlean? (strict := true)
             (mutate := ← ingestMutantFromEnv)
-          let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod arch "off"
+          let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, some oleanMod =>
           let (mod, _, _) ← classifyAndEmitSource "" .hybrid arch "off" (some oleanMod) (strict := true)
             (mutate := ← ingestMutantFromEnv)
-          let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod arch "off"
+          let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, none =>
@@ -541,13 +541,7 @@ def runMain (args : List String) : IO UInt32 := do
                 match ← KernelRoute.attempt rest outBin { module, fallbacks, stockC, staticRuntime } with
                 | .ok code => IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
-      let compiled ←
-        if nativeMod.decls.isEmpty then pure none
-        else
-          match ← ArtifactCache.emitCachedModuleLLVMExtAttr? nativeMod arch ltoMode with
-          | some r => pure (some r)
-          | none => throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
-      finishBuild rest start nativeMod recp stockC compiled ((← why.get).map .error)
+      finishBuild rest start nativeMod recp stockC none ((← why.get).map .error)
         (parRefused.map (·.1)) (image := if mode == .hybrid then some image else none)
       return 0
     | "optimize" :: rest =>

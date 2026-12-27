@@ -13,7 +13,8 @@ per-declaration ownership theorems instead, and leaves that theorem unchanged.
 1. inlining: `inline_modRefinesOn_own` (`NamesNodup m`, `ownClosed extSig m S`);
 2. `cases` folding: `fold_modRefinesR` (`ReuseFree (inlineModule m)`);
 3. forwarding and unboxing: `twoRounds_refines` (whole module);
-4. Perceus: `perceus_modRefinesOn_of_ownClosed` (`ownClosed` of the module Perceus receives);
+4. Perceus: `sinkBoxDrop_passSound` (whole module), then `perceus_modRefinesOn_of_ownClosed`
+   (`ownClosed` of the module that is fused);
 5. word peephole: `wordPeephole_passSound` (whole module);
 6. arbitrary external oracles: check that no countdown specialization fires.
 
@@ -73,8 +74,9 @@ def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots en
     module that stage receives. -/
 def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
-    ownClosed extSig (twoRounds (InlineCases.runModule m)) S &&
-    !NatCountdownSpec.enabled (PipelineRefines.beforeCountdown m)
+    ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))) S &&
+    !NatCountdownSpec.enabled (PipelineRefines.beforeCountdown m) &&
+    RangeSpecRules.idle LeanNative.Analysis.RangePlan.plan (PipelineRefines.beforeCountdown m)
 
 /-- **End-to-end per-declaration refinement of the default pipeline on the ownership fragment.** -/
 theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
@@ -84,9 +86,11 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
     (hC : pipeOwnOK extSig m S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule m).1 := by
   simp only [pipeOwnOK, Bool.and_eq_true, decide_eq_true_eq] at hC
-  obtain ⟨⟨⟨⟨hNd, hS1⟩, hRF⟩, hS2⟩, off⟩ := hC
+  obtain ⟨⟨⟨⟨⟨hNd, hS1⟩, hRF⟩, hS2⟩, off⟩, idle⟩ := hC
   simp only [Bool.not_eq_true'] at off
-  rw [optimizeModule_fst, NatCountdownSpec.runModule, off, PipelineRefines.beforeCountdown, runModule_eq_fold]
+  rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown, runModule_eq_fold]
   have h1 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (inline_modRefinesOn_own (ext := ext) S hNd (extOwn_of_sig hE m) (extSelf_of (hX 0 m) (hD m)) hS1)
   have h2 : ModRefinesOn (· ∈ S) ext pipeOwnAdm (inlineModule m) (foldModule (inlineModule m)) :=
@@ -97,24 +101,29 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
       (twoRounds (foldModule (inlineModule m))) :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
       (ModRefines.toOn (twoRounds_refines hX hN _ hSet))
+  have hs : ModRefinesOn (· ∈ S) ext pipeOwnAdm _ _ := ModRefines.toOn
+    (SinkBoxDropProofs.sinkBoxDrop_passSound ext _ (twoRounds (foldModule (inlineModule m))) trivial).2
   have h4 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (perceus_modRefinesOn_of_ownClosed (ext := ext) _ S (hX 0 _) (extOwn_of_sig hE _) hS2)
   have h5 : ModRefinesOn (· ∈ S) ext pipeOwnAdm _ _ :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => unboxAdm_wpAdm hA.2)
       (ModRefines.toOn ((WordPeepholePass.wordPeephole_passSound hN
         (PerceusReuse.runModule (twoRounds (foldModule (inlineModule m)))) trivial).2))
-  exact ModRefinesOn.trans (ModRefinesOn.trans h1 h2) (ModRefinesOn.trans h3 (ModRefinesOn.trans h4 h5))
+  exact ModRefinesOn.trans (ModRefinesOn.trans h1 h2) (ModRefinesOn.trans h3
+    (ModRefinesOn.trans hs (ModRefinesOn.trans h4 h5)))
 
 /-! ## Non-vacuity -/
 
-/-- `inlWitModule` (`main x := f x`, `f x := dec x; ctor0`) is in the checked fragment. -/
+/-- `inlWitModule` (`main x := f x`, `f x := box (unbox x)`) is in the checked fragment. -/
 theorem pipeOwnOK_wit (extSig : Sig) : pipeOwnOK extSig inlWitModule ["main", "f"] = true := rfl
 
 /-- On `inlWitModule` the pipeline inlines `f` into `main`, and Perceus then fuses `dec; alloc`
     into `reuse` in both declarations. -/
 theorem optimizeModule_wit_body : (optimizeModule inlWitModule).1.decls.map (·.body) =
-    [.reuse 1 0 0 [] [] (.ret 1),
-     .reuse 4 0 0 [] [] (.ret 4)] := by
+    [.letOp 2 (.scalar .i64) (.projScalar 0 .i64) [0]
+      (.reuse 1 0 0 [] [(2, .i64)] (.ret 1)),
+     .letOp 5 (.scalar .i64) (.projScalar 0 .i64) [0]
+      (.reuse 4 0 0 [] [(5, .i64)] (.ret 4))] := by
   rw [← optimizeModuleCore_eq]; rfl
 
 /-- **Non-vacuity of `optimizeModule_modRefinesOn_own`**: both declarations of `inlWitModule`

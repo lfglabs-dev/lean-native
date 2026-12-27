@@ -1343,7 +1343,7 @@ theorem closeNativeCone_eq_fastCone (arch : TargetArch)
         rw [hOk]
         rfl
 
-private theorem assembleModule_congr {m1 m2 : Module} (arch : TargetArch)
+theorem assembleModule_congr {m1 m2 : Module} (arch : TargetArch)
     (hD : m1.decls = m2.decls) (hE : m1.externSigs = m2.externSigs) :
     assembleModule m1 arch = assembleModule m2 arch := by
   cases m1
@@ -1612,10 +1612,10 @@ def checkWellFormedInstr : LLVMInstr → Bool
   | .atomicrmw dst _ ptrOp ty valOp _ align as_ =>
     checkValidIdent dst && checkWellFormedRawOp (.ptr as_) ptrOp &&
       checkWellFormedOp ty valOp && checkValidAlign align
-  | .loadMonotonic dst _ ptrOp align as_ =>
-    checkValidIdent dst && checkWellFormedRawOp (.ptr as_) ptrOp && checkValidAlign align
+  | .loadMonotonic dst w ptrOp align as_ =>
+    checkValidIdent dst && checkWellFormedRawOp (.ptr as_) ptrOp && atomicPlace align as_ && w != .i1
   | .storeMonotonic w valOp ptrOp align as_ =>
-    checkWellFormedRawOp (.int w) valOp && checkWellFormedRawOp (.ptr as_) ptrOp && checkValidAlign align
+    checkWellFormedOp (.int w) valOp && !isGlobal valOp && checkWellFormedRawOp (.ptr as_) ptrOp && atomicPlace align as_ && w != .i1
   | .insertelement dst n et vecOp elemOp idxW idxOp =>
     checkValidIdent dst && checkWellFormedOp (.vec n et) vecOp &&
       checkWellFormedOp et elemOp && checkWellFormedRawOp (.int idxW) idxOp
@@ -1765,9 +1765,9 @@ private theorem wfInstr_of_check {ins : LLVMInstr}
   case atomicrmw =>
     exact ⟨validIdent_of_check h.1.1.1, wfRawOp_of_check h.1.1.2, wfOp_of_check h.1.2, validAlign_of_check h.2⟩
   case loadMonotonic =>
-    exact ⟨validIdent_of_check h.1.1, wfRawOp_of_check h.1.2, validAlign_of_check h.2⟩
+    exact ⟨validIdent_of_check h.1.1.1, wfRawOp_of_check h.1.1.2, h.1.2, by simpa using h.2⟩
   case storeMonotonic =>
-    exact ⟨wfRawOp_of_check h.1.1, wfRawOp_of_check h.1.2, validAlign_of_check h.2⟩
+    exact ⟨wfOp_of_check h.1.1.1.1, by simpa using h.1.1.1.2, wfRawOp_of_check h.1.1.2, h.1.2, by simpa using h.2⟩
   case insertelement =>
     exact ⟨validIdent_of_check h.1.1.1, wfOp_of_check h.1.1.2, wfOp_of_check h.1.2, wfRawOp_of_check h.2⟩
   case extractelement =>
@@ -1914,12 +1914,11 @@ theorem pipeEmitFnOK_of_fast {extSig : Sig} {raw : Module}
       simp [lowerModuleChecked, ha, hv]
     have hConeEq := closeNativeCone_eq_fastCone arch opt.externSigs
       (opt.decls.length + 1) opt.decls fb (by rw [hConeChecked]; rfl)
-    have hSelDecls : (selected filePath raw fb arch).decls = coneMod.decls := by
-      show (closeNativeCone arch opt.externSigs
-        (fun c => (lowerModuleChecked c arch).isSome)
-        (opt.decls.length + 1) opt.decls fb).1 = kept
-      rw [hConeEq]
-    have hSelExts : (selected filePath raw fb arch).externSigs = coneMod.externSigs := rfl
+    have hSelDecls : (selected filePath raw fb arch).decls = coneMod.decls :=
+      selected_decls_of_cone filePath hConeEq
+    have hSelExts : (selected filePath raw fb arch).externSigs = coneMod.externSigs := by
+      simp only [coneMod, opt]
+      exact selected_externSigs filePath raw fb arch
     have hSelChecked : lowerModuleChecked (selected filePath raw fb arch) arch = some ll := by
       simp only [lowerModuleChecked]
       rw [assembleModule_congr arch hSelDecls hSelExts]

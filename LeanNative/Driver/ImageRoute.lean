@@ -88,9 +88,8 @@ def wrapperModule (ws : List ArrayWrapper) : LNIR0.Module :=
   { moduleName := "wrappers", decls := ws.map arrayWrapper, externSigs := (ws.flatMap (·.sigs)).eraseDups }
 
 /-- The LLVM text of the wrappers. With `--lto=thin` too it becomes an ELF object, which `check` can read. -/
-def callersText (ws : List ArrayWrapper) : IO (Option String) := do
-  let some (m, _) ← ArtifactCache.assembleCachedModule? (wrapperModule ws) .x86_64 "off" | return none
-  return ArtifactCache.moduleText? m .x86_64
+def callersText (ws : List ArrayWrapper) : Option String :=
+  LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (wrapperModule ws) .x86_64
 
 /-- Gives each `w.name` to the wrapper. Calls inside the module become calls of an extern function, so nothing is inlined. -/
 def install (ws : List ArrayWrapper) (o : Offer) (m : LNIR0.Module) (fallbacks : List (String × String)) (stockC : String) :
@@ -229,7 +228,7 @@ def attempt (helperPath : String) (result : IO.Ref Outcome) (m : LNIR0.Module) (
     unless ← sameProgram (dir / "Main.olean") o do return ← refuse "the gate read another program" refused
     let ws := wrappers rs o
     if ws.isEmpty then return ← refuse "every function refused" refused
-    let some callers ← callersText ws
+    let some callers := callersText ws
       | return ← refuse "the wrapper is not lowered" refused
     let changed ← match install ws o m fallbacks stockC with
       | .ok changed => pure changed

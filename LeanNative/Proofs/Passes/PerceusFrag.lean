@@ -4,8 +4,8 @@ import LeanNative.Transform.PerceusReuse
 # Decidable fragments for Perceus reuse fusion (`LeanNative.Proofs.Passes.PerceusFrag`)
 
 `PerceusReuse.perceusCode` fuses `rcDec slot 1 (alloc dst tag objs scalars k)` into
-`reuse dst slot tag objs scalars k` when `fuses objVars slot n k'` holds for the transformed
-continuation `k'`. Two decidable module predicates follow the pass's own `objVars` threading:
+`reuse dst slot tag objs scalars k` when `fuses boxes slot n k'` holds for the transformed
+continuation `k'`. Two decidable module predicates follow the pass's own `boxes` threading:
 
 * `SlotUnread m`: at every fused site the code after the fused `rcDec` (the `alloc` and its
   continuation) never mentions `slot` (`Code.usesVar slot k' = false`).
@@ -20,71 +20,75 @@ namespace LeanNative.Proofs.Passes.PerceusFrag
 open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Transform.PerceusReuse
+open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
+
+theorem isBox_objs {objs : List VarId} {scs : List (VarId × ScalarTy)} (h : isBox objs scs = true) :
+    objs = [] := by
+  unfold isBox at h; split at h
+  · rfl
+  · cases h
 
 /-- Does the site `rcDec slot n` before the transformed continuation `k'` fuse? -/
-def fuses (objVars : List VarId) (slot : VarId) (n : Nat) : Code → Bool
-  | .alloc _ _ objs _ _ => n == 1 && objVars.contains slot && !objs.contains slot
+def fuses (boxes : List VarId) (slot : VarId) (n : Nat) : Code → Bool
+  | .alloc _ _ objs scs _ => n == 1 && boxes.contains slot && isBox objs scs
   | _ => false
 
 mutual
 
 /-- Every fused site satisfies `site` (alternatives). -/
-def siteAlt (site : List VarId → VarId → Nat → Code → Bool) (objVars : List VarId) :
+def siteAlt (site : List VarId → VarId → Nat → Code → Bool) (boxes : List VarId) :
     Alt Code → Bool
   | .ctorAlt _ ob sb body =>
-    let ov1 := ob.foldl (fun acc v => setVarType acc v .obj) objVars
-    let ov2 := sb.foldl (fun acc (v, s) => setVarType acc v (.scalar s)) ov1
+    let ov1 := ob.foldl forget boxes
+    let ov2 := sb.foldl (fun acc p => forget acc p.1) ov1
     siteCode site ov2 body
-  | .litAlt _ body => siteCode site objVars body
+  | .litAlt _ body => siteCode site boxes body
 
-def siteAltList (site : List VarId → VarId → Nat → Code → Bool) (objVars : List VarId) :
+def siteAltList (site : List VarId → VarId → Nat → Code → Bool) (boxes : List VarId) :
     List (Alt Code) → Bool
   | [] => true
-  | a :: rest => siteAlt site objVars a && siteAltList site objVars rest
+  | a :: rest => siteAlt site boxes a && siteAltList site boxes rest
 
-def siteOpt (site : List VarId → VarId → Nat → Code → Bool) (objVars : List VarId) :
+def siteOpt (site : List VarId → VarId → Nat → Code → Bool) (boxes : List VarId) :
     Option Code → Bool
   | none => true
-  | some d => siteCode site objVars d
+  | some d => siteCode site boxes d
 
-/-- Every `rcDec` site satisfies `site objVars slot n (perceusCode objVars k)`, with the
-    pass's own `objVars` threading. -/
-def siteCode (site : List VarId → VarId → Nat → Code → Bool) (objVars : List VarId) :
+/-- Every `rcDec` site satisfies `site boxes slot n (perceusCode boxes k)`, with the
+    pass's own `boxes` threading. -/
+def siteCode (site : List VarId → VarId → Nat → Code → Bool) (boxes : List VarId) :
     Code → Bool
-  | .letLit dst ty _ k => siteCode site (setVarType objVars dst ty) k
-  | .letOp dst ty _ _ k => siteCode site (setVarType objVars dst ty) k
-  | .alloc dst _ _ _ k => siteCode site (setVarType objVars dst .obj) k
-  | .reuse dst _ _ _ _ k => siteCode site (setVarType objVars dst .obj) k
-  | .rcInc _ _ k => siteCode site objVars k
-  | .rcDec slot n k => siteCode site objVars k && site objVars slot n (perceusCode objVars k)
-  | .call dst ty _ _ k => siteCode site (setVarType objVars dst ty) k
-  | .cases _ alts default? => siteAltList site objVars alts && siteOpt site objVars default?
+  | .letLit dst _ _ k => siteCode site (forget boxes dst) k
+  | .letOp dst _ op args k => siteCode site (noteOp boxes dst op args) k
+  | .alloc dst _ objs scs k => siteCode site (noteAlloc boxes dst objs scs) k
+  | .reuse dst _ _ objs scs k => siteCode site (noteAlloc boxes dst objs scs) k
+  | .rcInc _ _ k => siteCode site boxes k
+  | .rcDec slot n k => siteCode site boxes k && site boxes slot n (perceusCode boxes k)
+  | .call dst _ _ _ k => siteCode site (forget boxes dst) k
+  | .cases _ alts default? => siteAltList site boxes alts && siteOpt site boxes default?
   | .jp _ params body k =>
-    siteCode site (params.foldl (fun acc p => setVarType acc p.id p.ty) objVars) body &&
-      siteCode site objVars k
+    siteCode site (params.foldl (fun acc p => forget acc p.id) boxes) body &&
+      siteCode site boxes k
   | .jmp _ _ => true
-  | .guard _ fast ref => siteCode site objVars fast && siteCode site objVars ref
+  | .guard _ fast ref => siteCode site boxes fast && siteCode site boxes ref
   | .ret _ => true
   | .unreachable => true
 
 end
 
 /-- Site check of `SlotUnread`: a fused site's code after the `rcDec` never mentions `slot`. -/
-def unreadSite (objVars : List VarId) (slot : VarId) (n : Nat) (k' : Code) : Bool :=
-  n == 0 || !fuses objVars slot n k' || !k'.usesVar slot
+def unreadSite (boxes : List VarId) (slot : VarId) (n : Nat) (k' : Code) : Bool :=
+  n == 0 || !fuses boxes slot n k' || !k'.usesVar slot
 
 /-- Site check of `FusionFree`: the site does not fuse. -/
-def noFuseSite (objVars : List VarId) (slot : VarId) (n : Nat) (k' : Code) : Bool :=
-  n == 0 || !fuses objVars slot n k'
-
-/-- The `objVars` the pass starts a declaration with. -/
-def initObjs (d : Decl) : List VarId := (d.params.filter (·.ty == .obj)).map (·.id)
+def noFuseSite (boxes : List VarId) (slot : VarId) (n : Nat) (k' : Code) : Bool :=
+  n == 0 || !fuses boxes slot n k'
 
 /-- **The requested fragment**: after every fused `rcDec`, the code never mentions `slot`. -/
-def SlotUnread (m : Module) : Prop := ∀ d ∈ m.decls, siteCode unreadSite (initObjs d) d.body = true
+def SlotUnread (m : Module) : Prop := ∀ d ∈ m.decls, siteCode unreadSite [] d.body = true
 
 /-- **The sound fragment**: no `rcDec`+`alloc` site fuses. -/
-def FusionFree (m : Module) : Prop := ∀ d ∈ m.decls, siteCode noFuseSite (initObjs d) d.body = true
+def FusionFree (m : Module) : Prop := ∀ d ∈ m.decls, siteCode noFuseSite [] d.body = true
 
 instance : DecidablePred SlotUnread := fun m =>
   inferInstanceAs (Decidable (∀ d ∈ m.decls, _ = true))
@@ -100,7 +104,7 @@ theorem noFuse_unread : ∀ ov slot n k', noFuseSite ov slot n k' = true → unr
   · exact Or.inl (Or.inl h)
   · exact Or.inl (Or.inr h)
 
-theorem runDecl_body (d : Decl) : (runDecl d).body = perceusCode (initObjs d) d.body := rfl
+theorem runDecl_body (d : Decl) : (runDecl d).body = perceusCode [] d.body := rfl
 
 /-- On a non-fusing site, the pass keeps the `rcDec` (or drops it when `n = 0`). -/
 theorem perceusCode_rcDec_noFuse {ov : List VarId} {slot : VarId} {n : Nat} {k : Code}

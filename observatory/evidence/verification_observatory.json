@@ -152,7 +152,7 @@
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 169,
       "Proofs.Lowering": 58,
-      "Proofs.Passes": 727,
+      "Proofs.Passes": 786,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -946,17 +946,17 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2487,
-    "pure_kernel_theorem_unique": 2487,
+    "pure_kernel_theorem_entries": 2546,
+    "pure_kernel_theorem_unique": 2546,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 14,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 5
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -967,7 +967,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "81935a7262c1c819b4bfe4bf7b25f4a54adfdefe6cff5c469c84db3f6a15b698",
+  "continuity_tree_sha256": "a4b27ed227cdb2a6a01cf4b07d015ddff7744c86e4500ac2c9e549113b511d6d",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1935,7 +1935,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "246f58776dd8b6d7ce492fea486948e1376d26fcc381b509ee8d3ae3f71ca40a",
+  "evidence_tree_sha256": "43b783440f93c330ce62a95913473b22374783db9f049016b1fd6913ac19fbd4",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2144,7 +2144,7 @@
       }
     ]
   },
-  "git_revision": "e312b1425ec0b0eb1b198b1ddeb19826effe12a8",
+  "git_revision": "5bdf5d317164b4424e9fd847e527c90533b6c1f1",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3121,9 +3121,9 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 14,
+        "trusted_file_entries": 4,
         "trusted_sections": 3,
-        "trusted_subsections": 5
+        "trusted_subsections": 4
       },
       "limits": {
         "max_bv_decide_theorems": 0,
@@ -3143,52 +3143,12 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1289,
+        "lines": 1254,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
-        "lines": 1023,
+        "lines": 1020,
         "path": "LeanNative/Driver/ReplaceGate.lean"
-      },
-      {
-        "lines": 263,
-        "path": "LeanNative/Driver/KernelOffer.lean"
-      },
-      {
-        "lines": 217,
-        "path": "LeanNative/Driver/KernelRoute.lean"
-      },
-      {
-        "lines": 273,
-        "path": "LeanNative/Driver/ImageRoute.lean"
-      },
-      {
-        "lines": 99,
-        "path": "verification/machine-code/x86-64/entry/Main.lean"
-      },
-      {
-        "lines": 149,
-        "path": "verification/machine-code/x86-64/entry/Entry/Gate.lean"
-      },
-      {
-        "lines": 71,
-        "path": "verification/machine-code/x86-64/entry/Entry/Accept.lean"
-      },
-      {
-        "lines": 124,
-        "path": "verification/machine-code/x86-64/entry/Entry/Code.lean"
-      },
-      {
-        "lines": 62,
-        "path": "verification/machine-code/x86-64/entry/Entry/Files.lean"
-      },
-      {
-        "lines": 883,
-        "path": "verification/machine-code/x86-64/manifest.json"
-      },
-      {
-        "lines": 84,
-        "path": "verification/machine-code/x86-64/entry/Entry/Feature.lean"
       }
     ],
     "trusted_sections": [
@@ -3200,8 +3160,7 @@
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
       "Constant reads, project FFI calls, toolchain modules and their second compile",
-      "Replacement of functions: gate, authorization and installation",
-      "CPU model for x86-64 machine code"
+      "Replacement gate"
     ]
   }
 }
