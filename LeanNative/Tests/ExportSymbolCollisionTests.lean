@@ -77,6 +77,40 @@ private def shimExport : String :=
   "@[export lean_native_rt_nat_mul, noinline] def mine (a b : Nat) : Nat := a + b * 2\n" ++
   "def main (args : List String) : IO Unit := IO.println s!\"mine={mine args.length 21}\"\n"
 
+/-- An exported function that native code does not support (`Float`) stays in the C code, under its export name only. -/
+private def exportFloat : String :=
+  "@[export my_g, noinline] def g (n : UInt64) : UInt64 := (Float.ofNat n.toNat * 2.5).toUInt64\n"
+
+private def exportCalled : String := exportFloat ++
+  "@[noinline] def f (n : UInt64) : UInt64 := g n * 2\n" ++
+  "def main : IO Unit := IO.println s!\"{f 4}\"\n"
+
+/-- As `exportCalled`, but the export name is the mangled name, which the C code then defines: `f` can stay native. -/
+private def exportOwnName : String := exportCalled.replace "my_g" "l_g"
+
+/-- `f` allocates a closure of the exported function (`app` is not specialized). -/
+private def exportPartial : String :=
+  "@[export my_g, noinline] def g (a b : Nat) : Nat := (Float.ofNat a * 2.5).toUInt64.toNat + b\n" ++
+  "@[noinline, nospecialize] def app (h : Nat → Nat) (n : Nat) : Nat := h n\n" ++
+  "@[noinline] def f (n : Nat) : Nat := app (g n) 5\n" ++
+  "def main : IO Unit := IO.println s!\"{f 4}\"\n"
+
+private def exportClosure : String := exportFloat ++
+  "@[noinline] def f (ns : List UInt64) : List UInt64 := ns.map g\n" ++
+  "def main : IO Unit := IO.println s!\"{f [4]}\"\n"
+
+private def exportUnsafe : String :=
+  "@[export my_g, noinline] unsafe def g (n : UInt64) : UInt64 := n + 1\n" ++
+  "@[implemented_by g] def h (n : UInt64) : UInt64 := n + 1\n" ++
+  "@[noinline] def f (n : UInt64) : UInt64 := h n * 2\n" ++
+  "def main : IO Unit := IO.println s!\"{f 4}\"\n"
+
+private def exportConstant : String :=
+  "@[noinline] def mk (n : Nat) : UInt64 := (n * 7).toUInt64\n" ++
+  "@[export my_c] def c : UInt64 := mk 6\n" ++
+  "@[noinline] def f (n : UInt64) : UInt64 := c + n * 2\n" ++
+  "def main : IO Unit := IO.println s!\"{f 4}\"\n"
+
 /-- The only call of the imported `start` stands in the module's initializer. -/
 private def initCall : String :=
   "@[init start] opaque g : Nat\n" ++
@@ -151,6 +185,17 @@ def check (toolchain? : Option String := none) : IO Unit := do
     runs "OwnMangledName" (fG "l_f") "hybrid" "f=500 g=6\n"
     runs "ExternExported" (externOf "@[export zz_g] " "zz_g") "hybrid" "e=6 g=6\n"
     runs "ExternUnexported" (externOf "" "l_g") "hybrid" "e=6 g=6\n"
+    -- Exported declarations that stay in the C code: callers use the export name or stay there too.
+    runs "ExportCalled" exportCalled "hybrid" "20\n"
+    runs "ExportClosure" exportClosure "hybrid" "[10]\n"
+    runs "ExportPartial" exportPartial "hybrid" "15\n"
+    runs "ExportOwnName" exportOwnName "hybrid" "20\n"
+    for (name, text, native) in [("ExportOwnName", exportOwnName, true), ("ExportCalled", exportCalled, false)] do
+      let o ← cli #["emit-llvm", ← source name text]
+      unless o.exitCode == 0 && ((o.stdout.splitOn "@l_f(").length > 1) == native do
+        throw <| IO.userError s!"{name}: expected native f = {native}: {describe o}"
+    runs "ExportUnsafe" exportUnsafe "hybrid" "10\n"
+    runs "ExportConstant" exportConstant "hybrid" "50\n"
 
     -- Names of the runtime shims are refused, however the runtime is linked; stock Lean may use them.
     refusedBuild "ShimBoth" "lean_native_rt_nat_mul" shimBoth
