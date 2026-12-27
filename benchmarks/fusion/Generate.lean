@@ -1,11 +1,23 @@
 module
 public meta import Proposal
+public meta import LeanNative.Driver.DependencyClosure
 public section
 
-/-! Test instrumentation for a trusted pure fixture only. This command does NOT
-check effects, overrides or provenance. Use only in the isolated benchmark, never
-as a compiler pass. Root exclusions below do not inspect dependencies. -/
+/-! Trusted fixture only. Reject known overrides in the local source dependency
+closure of both bodies. Imports are trusted leaves, not checked dependencies.
+No effect, stock compilation or provenance guarantee; not a compiler pass. -/
 open Lean Meta Elab Command
+
+private meta def refusedLocal (env : Environment) (d : DefinitionVal) : Option Name := Id.run do
+  let find (n : Name) := if n == d.name then some (.defnInfo d : ConstantInfo) else env.find? n
+  let (seen, missing) := LeanNative.Replace.Gate.closureUntil
+    (fun n => !env.constants.map₂.contains n) find d.name
+  if let some (n, _) := missing[0]? then return some n
+  for n in seen.keys.toArray.qsort Name.lt do
+    unless env.constants.map₂.contains n do continue
+    if (Compiler.getImplementedBy? env n).isSome || isExtern env n || isNoncomputable env n ||
+        ((Compiler.CSimp.ext.getState env).map.find? n).isSome then return some n
+  return none
 
 elab "#trial_fold " enable:ident : command => liftTermElabM do
   let enabled := enable.getId == `on
@@ -24,9 +36,8 @@ elab "#trial_fold " enable:ident : command => liftTermElabM do
   for (d, r, rules) in matchesFound.qsort (fun x y => x.1.name.lt y.1.name) do
     let fast := d.name ++ `trialFold
     let eqn := fast ++ `equation
-    if (Compiler.getImplementedBy? env d.name).isSome || isExtern env d.name ||
-        isNoncomputable env d.name || ((Compiler.CSimp.ext.getState env).map.find? d.name).isSome then
-      logInfo m!"skip {d.name}: root override or noncomputable"
+    if let some bad := refusedLocal env d <|> refusedLocal env { d with value := r.expr } then
+      logInfo m!"skip {d.name}: rejected dependency {bad}"
       continue
     if (← getEnv).contains fast || (← getEnv).contains eqn then
       logInfo m!"skip {d.name}: trial name collision"

@@ -27,7 +27,9 @@ def timed(cmd, cwd):
 def tools(work):
     os.environ['LEAN_PATH'] = str(work)
     (work / 'LeanNative/Rewrite').mkdir(parents=True)
-    for mod in ['LeanNative/Rewrite/Stages', 'LeanNative/Rewrite/OrderedOffers', 'Proposal', 'Generate']:
+    (work / 'LeanNative/Driver').mkdir(parents=True)
+    for mod in ['LeanNative/Driver/DependencyClosure', 'LeanNative/Rewrite/Stages',
+                'LeanNative/Rewrite/OrderedOffers', 'Proposal', 'Generate']:
         base = Path('.') if '/' in mod else Path('benchmarks/fusion')
         subprocess.run(['lean', '--root=' + str(base), '-o', work / (mod + '.olean'),
                         base / (mod + '.lean')], check=True, timeout=120)

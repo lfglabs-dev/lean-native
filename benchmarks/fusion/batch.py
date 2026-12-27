@@ -15,20 +15,22 @@ def check(work):
         d.mkdir()
         (d / 'Main.lean').write_text(source.replace('#trial_fold on', '#trial_fold ' + mode))
         _, out, _ = timed(['lean', '-c', 'main.c', 'Main.lean'], d)
-        for msg in (b'skip blocked: trial name collision', b'skip old: root override',
-                    b'trial first = first.trialFold', b'trial second = second.trialFold'):
+        for msg in (b'skip blocked: trial name collision', b'skip old: rejected dependency old',
+                    b'skip denied: rejected dependency hop',
+                    b'trial first = first.trialFold; rules [[List.foldl_map]]',
+                    b'trial second = second.trialFold; rules [[Array.foldl_map]]'):
             if out.count(msg) != 1:
                 raise ValueError(out)
         _, _, body = (d / 'main.c').read_text().split('LEAN_EXPORT lean_object* _lean_main(')
         code = body.split('\n}', 1)[0]
-        for name in ('first', 'second', 'blocked'):
-            target = name + ('_trialFold' if enabled and name != 'blocked' else '')
+        for name in ('first', 'second', 'blocked', 'denied'):
+            target = name + ('_trialFold' if enabled and name in ('first', 'second') else '')
             other = name if target != name else name + '_trialFold'
             if f' = l_{target}(' not in code or f' = l_{other}(' in code:
                 raise ValueError(f'{mode}: unexpected caller edge for {target}')
         timed(['leanc', '-O3', '-flto=thin', 'main.c', '-o', 'bench'], d)
         _, out, err = timed(['./bench', 'ab', 'c'], d)
-        if out != b'(5, (5, (1, 5)))\n' or err:
+        if out != b'(5, (5, (1, (5, 5))))\n' or err:
             raise ValueError((out, err))
 
 
