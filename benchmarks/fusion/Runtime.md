@@ -43,5 +43,24 @@ tagged immediate or a pointer; a borrow bit alone does not establish lifetime.
   annotation discrepancy, not evidence of an actual reference-count error.
   The stock C fixture is not evidence that these project forwarders are used.
 
+## Stock runtime smoke test
+
+From the repository root, with the pinned `leanc` on Linux:
+
+```sh
+mkdir -p .lake
+leanc -O0 benchmarks/fusion/Ownership.c -o .lake/ownership-o0 && .lake/ownership-o0
+leanc -O3 -flto=thin benchmarks/fusion/Ownership.c -o .lake/ownership-lto && .lake/ownership-lto
+```
+
+This standalone test links the stock runtime, **not** the project shims or
+`order_report`. Three initial capacities × two push sharing states × three
+conversion cases (exclusive, shared with either release order) exercise retained
+aliases and heap elements. It also checks empty and duplicate-element conversions
+and small, overflowing-small and large natural products. `lean_is_exclusive`
+checks selected single-threaded lifetime observations, not exact reference
+counts, absence of leaks, or multi-threaded behavior. Only successful allocations
+are exercised. A pass cannot authorize a replacement.
+
 No replay result here establishes heap refinement, primitive equivalence,
 termination, unchanged allocation failure behavior or a safe replacement.
