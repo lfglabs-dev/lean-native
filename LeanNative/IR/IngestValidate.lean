@@ -500,10 +500,38 @@ def foreignPrimCallers (env : Environment) (decls : List (Decl .impure)) : IO (L
         break
   return callers
 
+mutual
+
+def buildsObjectAlt : LNIR0.Alt LNIR0.Code → Bool
+  | .ctorAlt _ _ _ body | .litAlt _ body => buildsObject body
+
+def buildsObjectAltList : List (LNIR0.Alt LNIR0.Code) → Bool
+  | [] => false
+  | a :: rest => buildsObjectAlt a || buildsObjectAltList rest
+
+/-- Whether the code itself makes an object: a constructor or a box. Calls do not count. -/
+def buildsObject : LNIR0.Code → Bool
+  | .alloc .. | .reuse .. | .letOp _ _ (.box _) _ _ => true
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => buildsObject k
+  | .cases _ alts default? => buildsObjectAltList alts || (match default? with | some d => buildsObject d | none => false)
+  | .jp _ _ body k => buildsObject body || buildsObject k
+  | .guard _ fast refFallback => buildsObject fast || buildsObject refFallback
+  | .jmp .. | .ret _ | .unreachable => false
+
+end
+
+/-- The parts of `while` copies whose loop is in `refused`. The loop is stock C then, and so is every call of its parts in
+    a round. Native parts lie in another object file, where the C compiler cannot inline them without LTO. -/
+def partsOfStockLoops (callees : List (Name × CalleeInfo)) (refused : Name → Bool) : List Name :=
+  let parts := (callees.filter (·.2.whileCopy)).map (·.1)
+  let stock := parts.filter fun n => refused n && (n == copyOfPart n || n == copyOfPart n ++ `_redArg)
+  parts.filter fun n => stock.any (copyOfPart · == copyOfPart n)
+
 /-- `ingestLocalImpureModule`, then `validateDecl` on every ingested declaration. A declaration that
     no local LCNF source validates leaves the module and becomes an `ingest_validate_rejected`
-    fallback; so do the callers `inlineExternCallers` names, as `calls_inline_extern`, and those `foreignPrimCallers`
-    names, as `uses_foreign_primitive`. `mutate` corrupts the ingest output before validation (negative tests only).
+    fallback; so do the callers `inlineExternCallers` names, as `calls_inline_extern`, those `foreignPrimCallers`
+    names, as `uses_foreign_primitive`, and last those of `partsOfStockLoops` that build no object, so that native code saves
+    none, as `part_of_stock_loop`. `mutate` corrupts the ingest output before validation (negative tests only).
     Returns `(module, fallbacks, rejected symbols)`. -/
 def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx : String := "")
     (mutate : LNIR0.Module → LNIR0.Module := id) (refuseCollisions : Bool := true) :
@@ -533,6 +561,11 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
   let named := srcs.map fun s => (mangleDeclName pkgPfx s.name, s)
   let (kept, rejected) := m.decls.partition fun d => validatedByAny named d pkgPfx 16384 callees
   let rej := rejected.map (·.name)
-  return ({ m with decls := kept }, fbs ++ rej.map (·, "ingest_validate_rejected"), rej)
+  let fbs := fbs ++ rej.map (·, "ingest_validate_rejected")
+  let parts := partsOfStockLoops callees fun n => fbs.any (·.1 == mangleDeclName pkgPfx n)
+  let light := (kept.filter (!buildsObject ·.body)).map (·.name)
+  let parts := parts.filter (light.contains <| mangleDeclName pkgPfx ·)
+  let (m, fbs) := toStock { m with decls := kept } fbs parts "part_of_stock_loop"
+  return (m, fbs, rej)
 
 end LeanNative.IR.IngestValidate
