@@ -405,7 +405,7 @@ def flatLoops (args : List String) (srcPath : String) (mode : BackendMode) (tell
     IO BuildExe.Rework := do
   let mutant := (← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD ""
   if srcPath.isEmpty || mode != .hybrid || !mutant.isEmpty || (parseFromOleanArg? args).isSome ||
-      args.contains "--enable-dataflow" || args.contains FlatLoops.offFlag then
+      args.contains FlatLoops.offFlag then
     return fun classify m fallbacks _ => classify m fallbacks
   return FlatLoops.withFlat (ArtifactCache.blake3Str (← IO.FS.readFile srcPath)) tell
 
@@ -519,16 +519,16 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := TargetArch.hostDefault
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
+      let flat ← IO.mkRef (none : Option FlatLoops.Report)
+      let rework ← flatLoops rest srcPath mode (fun r => flat.set (some r))
       let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
-        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out
+        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out rework
       if built then return 0
       let mutate ← ingestMutantFromEnv
       -- on success the replacement has written everything, and this process is done
       let tryKernel := mode == .hybrid && fromOlean?.isNone && parRefused.isNone && !enableDataflow &&
         !rest.contains KernelRoute.offFlag && ((← IO.getEnv "LEAN_NATIVE_INGEST_MUTANT").getD "").isEmpty
       let why ← IO.mkRef (none : Option String)
-      let flat ← IO.mkRef (none : Option FlatLoops.Report)
-      let rework ← flatLoops rest srcPath mode (fun r => flat.set (some r))
       let (nativeMod, recp, stockC) ← match parRefused with
         | some (_, sequential) => sequential
         | none =>

@@ -669,8 +669,8 @@ def wireCheckedDataflowModule (m : LNIR0.Module) (candidates : List (String × L
   ({ m with decls := decls }, st)
 
 /-- Classify an already-ingested `LNIR0.Module` under `mode`, returning `(closedModule, receipt)`.
-`enableDataflow` is off by default, so the stock path is untouched. Counters are printed
-before backend classification and are not `proved` / `compiled`. -/
+`enableDataflow` is off by default, so the stock path is untouched. The receipt has the counters
+(`sayDataflow` prints them); they are not `proved` / `compiled`. It prints nothing. -/
 def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     (initFallbacks : List (String × String)) (mode : BackendMode)
     (arch : TargetArch := .x86_64) (ltoMode : String := "off")
@@ -679,8 +679,6 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
   let (rawMod, dfStats) :=
     if enableDataflow && mode != .lakeLlvm then wireCheckedDataflowModule rawMod dataflowCands
     else (rawMod, { rewritten := 0, fallback := 0 : DataflowWireStats })
-  if enableDataflow && mode != .lakeLlvm then
-    IO.eprintln s!"[lean-native] dataflow dataflow_rewritten={dfStats.rewritten} dataflow_fallback={dfStats.fallback}"
   match mode with
   | .lakeLlvm =>
     let allNames := rawMod.decls.map (·.name) ++ initFallbacks.map (·.1)
@@ -738,6 +736,11 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     let recp0 ← IO.ofExcept (planBackendDispatch .hybrid filePath (nativeSummaries ++ fbSummaries) ltoMode)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (closedMod, recp)
+
+/-- Prints the counters of a build with `--enable-dataflow`. -/
+def sayDataflow (r : BackendReceipt) : IO Unit := do
+  if r.enableDataflow && r.mode != .lakeLlvm then
+    IO.eprintln s!"[lean-native] dataflow dataflow_rewritten={r.dataflowRewritten} dataflow_fallback={r.dataflowFallback}"
 
 /-- Ingest the module in the current environment and run `IngestValidate.validateDecl` on every
     declaration. A rejected declaration leaves the module as an `ingest_validate_rejected` fallback,
@@ -836,6 +839,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
       let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch ltoMode
         enableDataflow cands
+      sayDataflow recp
       return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main do
@@ -850,6 +854,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← rework (classifyFromIngested effectiveSrcPath · · mode arch ltoMode enableDataflow cands)
           rawMod initFallbacks cOut
+        sayDataflow recp
         let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
         return (closedMod, { recp with staticRuntime }, cOut)
 

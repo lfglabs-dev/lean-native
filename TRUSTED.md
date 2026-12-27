@@ -176,7 +176,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1273 lines
+`LeanNative/Driver/BuildExe.lean`, 1278 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -247,7 +247,8 @@ call an equal function whose loops pass them as arguments. Where the kernel rout
     (`outsideSig?`) is refused. A scalar read from an object counts with the type that the read names; the
     check does not compare it with the type that was stored.
   - `textRefusal`: the LLVM text is the one made of that module, and only calls `f` (`onlyCalled`).
-- **Does, flat loops:** `build-exe` and `emit-llvm`, hybrid and from source; `--no-flat-loops` turns it off. All of it runs in the process that
+- **Does, flat loops:** `build-exe` and `emit-llvm`, hybrid and from source; `--no-flat-loops` turns it off. With `--enable-dataflow`,
+  or when threads are refused, the dataflow rewrite then runs on the module with the calls. All of it runs in the process that
   has run the program's elaboration code. Stock's C text and all functions but `f` stay as they are.
   - `Transform/FlatShapes.lean`: the loops, as text, each with the theorem that the library's loop is equal to it. They are proved
     when the compiler is built, and the axiom audit covers them.

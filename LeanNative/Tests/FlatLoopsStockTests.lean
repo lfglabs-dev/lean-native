@@ -251,23 +251,30 @@ def tellTales : List (String × String × String) :=
   , ("a file of the module system", "module\npublic " ++ loop "f" ++ "public def main : IO Unit := IO.println s!\"{f 10}\"\n", "a file of the module system")
   , ("no loop", "def f (n : Nat) := n + 1\n" ++ main "f 10", "") ]
 
-/-- Exit code, output and errors of the build, with and without flat loops, are those of stock's program. -/
+/-- Exit code, output and errors of the build, with and without flat loops, are those of stock's program. `--enable-dataflow` rewrites
+    `sumSquares` too, and threads that are refused leave the same loops flat. -/
 def checkProgram (h : Harness) : IO Unit := do
-  let src := h.path "Loops.lean"
-  IO.FS.writeFile src program
-  let stock ← stockBuild h src "loops-stock"
-  unless stock.exitCode == 0 do throw <| IO.userError s!"stock: {stock.stdout}{stock.stderr}"
-  for (out, args) in [("flat", []), ("ordinary", [offFlag])] do
+  let summed := program.replace "def main : IO Unit := do\n" (fn ++ "\ndef main : IO Unit := do\n  IO.println s!\"{sumSquares 1000}\"\n")
+  let workers := if System.Platform.target.startsWith "aarch64" then [] else
+    [("workers", program, ["--enable-dataflow", "--dataflow-workers=4"], some 0)]
+  for (out, text, args, rewritten) in [("flat", program, [], none), ("ordinary", program, [offFlag], none),
+      ("dataflow", summed, ["--enable-dataflow"], some 1)] ++ workers do
+    let src := h.path s!"{out}.lean"
+    IO.FS.writeFile src text
+    let stock ← stockBuild h src s!"{out}-stock"
+    unless stock.exitCode == 0 do throw <| IO.userError s!"stock: {stock.stdout}{stock.stderr}"
     let r ← h.build ([src] ++ args) out (dataflow := false)
     unless r.exitCode == 0 do h.fail s!"{out}: {r.stderr}"; continue
-    sameRun h out out "loops-stock"
+    sameRun h out out s!"{out}-stock"
+    if let some n := rewritten then h.counted out r n
+    if out == "workers" && !r.stderr.contains "built sequentially" then h.fail s!"workers: {r.stderr.take 600}"
     let text ← IO.FS.readFile (h.path s!"{out}.lnir.ll")
-    unless ((text.splitOn "_flat_").length > 1) == (out == "flat") do h.fail s!"{out}: the names in the LLVM text"
-    if out == "flat" then for f in ["two", "early", "collatz", "rows", "ten", "checked", "shared", "told", "stops"] do
-      unless isFlat r.stdout f do h.fail s!"{f}: {flatField r.stdout}"
+    unless ((text.splitOn "_flat_").length > 1) == (out != "ordinary") do h.fail s!"{out}: the names in the LLVM text"
+    if out != "ordinary" then for f in ["two", "early", "collatz", "rows", "ten", "checked", "shared", "told", "stops"] do
+      unless isFlat r.stdout f do h.fail s!"{out}, {f}: {flatField r.stdout}"
     -- the inner loop of `nested` would return a new pair each time, where stock's fills one pair again
-    if out == "flat" then unless ((flatField r.stdout).splitOn "\"nested\":\"the new function allocates more").length > 1 do
-      h.fail s!"nested: {flatField r.stdout}"
+    if out != "ordinary" then unless ((flatField r.stdout).splitOn "\"nested\":\"the new function allocates more").length > 1 do
+      h.fail s!"{out}, nested: {flatField r.stdout}"
 
 /-- Each program is accepted or refused with the messages of `lean`, has its effects once, and prints what stock's does. -/
 def checkAgainstStock (h : Harness) (tag : String) (programs : List (String × String × String)) : IO Unit := do
