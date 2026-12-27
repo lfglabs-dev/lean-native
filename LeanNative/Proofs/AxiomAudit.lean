@@ -1535,6 +1535,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.RangeFactsProofs.learn_sound
   , ``LeanNative.Proofs.Passes.RangeFactsProofs.refine_sound
   , ``LeanNative.Proofs.Passes.RangeFactsProofs.missing_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.fieldOf_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.calm_sound
   , ``LeanNative.Proofs.Passes.RangeSpecRules.litRule_ok
   , ``LeanNative.Proofs.Passes.RangeSpecRules.opRule_ok
   , ``LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok
