@@ -304,6 +304,32 @@ backend will materialize these stages, use this stock policy, or leave other
 storage untouched. A removed stage is not a prediction of total allocation
 savings; in particular `[]` does not mean an allocation-free program.
 
+### Screening before source ranking
+
+Run `python3 -B benchmarks/fusion/admission.py` at the repository root.
+`AdmissionCases.lean` re-enumerates the four offers for the trusted `pipeline`
+fixture. It requires unique matching rule paths in enumeration order before
+associating scenario data with those offers. This checks local correspondence
+in a fixed fixture; a path is not a portable identifier for a proof or binary.
+Only the ordinary full chain is the subject of the named trial equation.
+
+The hypothetical ceiling of ten slots applies **per retained producer
+destination**, not to peak memory, the input, or allocation elsewhere. With
+unknown stage outputs, the two partial prefixes have unknown capacity status.
+Assuming all three stage sizes are ten, the stock filter scenario predicts
+capacity 14, exceeding ten even if the remaining map capacity is unknown.
+The ordinary full chain retains no producer inside the region, so that one
+check passes vacuously. Loop lowering has an unknown layout. In both scenarios
+all executable statuses and costs are unknown. No offer is selected. Keeping
+the original is a fallback, not a certificate that it meets the ceiling.
+
+`FusionAdmission` masks a raw price before `OrderedOffers.rank` unless both
+checks pass. The two lemmas cover the capacity predicate and price mask only;
+they do not establish that status inputs are trustworthy. Synthetic controls
+exercise blocked but cheap alternatives, exact-limit acceptance, unknown
+baseline and prices, and ties. No fabricated prices enter the reported rows,
+no theorem is registered for rewriting, and the adapter returns no code.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
