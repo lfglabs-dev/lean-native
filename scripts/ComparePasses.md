@@ -1,6 +1,6 @@
 # The planted faults and which of them the comparison notices
 
-Made at `e234179d`, for each program of `benchmarks/ordinary/programs`:
+Made at `4e616c81`, for each program of `benchmarks/ordinary/programs`:
 
     lake env lean --run scripts/ComparePasses.lean PROGRAM.lean WORKDIR --faults --args "" --args "0 1" --args "10 2" --args "300 3"
 
