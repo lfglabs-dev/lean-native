@@ -1,5 +1,5 @@
 import LeanNative.Proofs.Lowering.LowerCallWit
-import LeanNative.Proofs.Passes.InlComp
+import LeanNative.Proofs.Passes.OptStep
 
 /-!
 # Track D, step 1: optimizer + lowering, end to end (`PipeLower`)
@@ -27,11 +27,49 @@ open LeanNative.Semantics LeanNative.Transform LeanNative.Proofs.Passes.ModRefin
 open LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.ValNorm LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
+open LeanNative.Proofs.Passes.OptStep
+open LeanNative.Proofs.Passes.ObsUp (ObsUp)
+open LeanNative.Proofs.Passes.PipelineUp (startAdm)
 
 /-- **The checked fragment of the composed pipeline**: Track A's `pipeOwnOK` on the source module,
     and Track B's `callModOK` plus successful lowering on the *optimized* module. -/
 def pipeLowerOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   pipeOwnOK extSig m S && callModOK (optimizeModule m).1 && (lowerModuleFrag (optimizeModule m).1).isSome
+
+/-- The part of `pipeLowerOK` that is about lowering. -/
+def optLowerOK (m : Module) : Bool :=
+  callModOK (optimizeModule m).1 && (lowerModuleFrag (optimizeModule m).1).isSome
+
+/-- `pipeline_lower_sim`, from any optimizer result `hR`. -/
+theorem pipeline_lower_sim_of {ext : ExtOracle} {m : Module} {P : String → Prop} {Adm : DeclAdmitted}
+    {K : List Addr → (Val → Heap → Prop) → Prop} (hR : OptStep P ext Adm K m (optimizeModule m).1)
+    (hC : optLowerOK m = true) :
+    ∃ ll, lowerModuleFrag (optimizeModule m).1 = some ll ∧
+    ∀ fn d roots env h Q vals args, m.decls.find? (·.name == fn) = some d → P fn →
+      Adm fn d.params roots env h → K roots Q →
+      bindParamList d.params vals [] = some env → ArgsLL d.params vals args → ArgsNorm vals →
+      OmniEval (progOf ext m) env [] h d.body Q →
+      ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
+        ll.fns.find? (·.name == fn) = some llfn ∧
+        ∀ k, 4097 * (topo (optimizeModule m).1).length + 4096 ≤ k → ∃ lv v ty,
+          execFn ll llfn args (k + 1) = .returned (some lv) ∧ Q v h ∧ ValLL ty v lv ∧
+          llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  simp only [optLowerOK, Bool.and_eq_true] at hC
+  obtain ⟨hM, hL⟩ := hC
+  obtain ⟨ll, hl⟩ := Option.isSome_iff_exists.mp hL
+  refine ⟨ll, hl, ?_⟩
+  intro fn d roots env h Q vals args hd hP hAd hQ hb hAL hAN hO
+  obtain ⟨d', hd', hps, hR⟩ := hR fn d hd hP
+  have hO' := hR roots env h Q hAd hQ hO
+  have hname : d'.name = fn := by simpa using List.find?_some hd'
+  subst hname
+  have hlf : lfModule (optimizeModule m).1 = true := by
+    have hc := hM
+    simp only [callModOK, Bool.and_eq_true] at hc
+    exact hc.1.1
+  obtain ⟨llfn, -, hll, -⟩ := fn_of_decl hl hlf (List.mem_of_find?_eq_some hd')
+  refine ⟨d', llfn, hd', hps, hll, fun k hk => ?_⟩
+  exact lower_sim_call_closed ext hM hl d' llfn vals args env h Q hd' hll (hps ▸ hAL) hAN (hps ▸ hb) hO' k hk
 
 /-- **End-to-end: source `LNIR0` → `optimizeModule` → `lowerModuleFrag` → LLVM.**
     If `fn ∈ S` runs under `OmniEval` in the *source* module with postcondition `Q`, then the
@@ -56,20 +94,25 @@ theorem pipeline_lower_sim {ext : ExtOracle} {extSig : Sig} {m : Module} (S : Li
           llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
   simp only [pipeLowerOK, Bool.and_eq_true] at hC
   obtain ⟨⟨hA, hM⟩, hL⟩ := hC
-  obtain ⟨ll, hl⟩ := Option.isSome_iff_exists.mp hL
-  refine ⟨ll, hl, ?_⟩
-  intro fn d roots env h Q vals args hd hS hAd hQ hb hAL hAN hO
-  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hCalls hN (.inl hSet) hE hD hA fn d hd hS
-  have hO' := hR roots env h Q hAd hQ hO
-  have hname : d'.name = fn := by simpa using List.find?_some hd'
-  subst hname
-  have hlf : lfModule (optimizeModule m).1 = true := by
-    have hc := hM
-    simp only [callModOK, Bool.and_eq_true] at hc
-    exact hc.1.1
-  obtain ⟨llfn, -, hll, -⟩ := fn_of_decl hl hlf (List.mem_of_find?_eq_some hd')
-  refine ⟨d', llfn, hd', hps, hll, fun k hk => ?_⟩
-  exact lower_sim_call_closed ext hM hl d' llfn vals args env h Q hd' hll (hps ▸ hAL) hAN (hps ▸ hb) hO' k hk
+  exact pipeline_lower_sim_of (optStep_own hX hCalls hN (.inl hSet) hE hD hA) (by simp [optLowerOK, hM, hL])
+
+/-- `pipeline_lower_sim` for modules that may call functions which return a held object: the laws about addresses speak
+    only of renamings that keep the addresses below `N`. There is no ownership check. -/
+theorem pipeline_lower_sim_from {A : String → Bool} {ext : ExtOracle} {N : Nat} {m : Module}
+    (L : RuntimeLawsFrom A ext N m)
+    (hC : optLowerOK m = true) :
+    ∃ ll, lowerModuleFrag (optimizeModule m).1 = some ll ∧
+    ∀ fn d roots env h Q vals args, m.decls.find? (·.name == fn) = some d →
+      startsFrom N startAdm fn d.params roots env h → ObsUp roots Q →
+      bindParamList d.params vals [] = some env → ArgsLL d.params vals args → ArgsNorm vals →
+      OmniEval (progOf ext m) env [] h d.body Q →
+      ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
+        ll.fns.find? (·.name == fn) = some llfn ∧
+        ∀ k, 4097 * (topo (optimizeModule m).1).length + 4096 ≤ k → ∃ lv v ty,
+          execFn ll llfn args (k + 1) = .returned (some lv) ∧ Q v h ∧ ValLL ty v lv ∧
+          llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy :=
+  have ⟨ll, hl, H⟩ := pipeline_lower_sim_of (optStep_from L) hC
+  ⟨ll, hl, fun fn d roots env h Q vals args hd => H fn d roots env h Q vals args hd trivial⟩
 
 /-! ## Non-vacuity: optimization changes the code, and the result still lowers -/
 
