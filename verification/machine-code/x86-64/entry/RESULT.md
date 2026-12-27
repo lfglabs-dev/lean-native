@@ -2,7 +2,7 @@
 
 Package `entry`: `../installed` and `../../image` (both unchanged) joined with a stub that the machine runs before the kernel.
 An image is: the comparisons of the guard, a test of the feature word, the code of a version with AVX-512, the code of a version
-without it, and a refusal. Status in RDX: 1 is run, 0 is not run, and then nothing was written and RAX is 0.
+without it, and a refusal. Status in RDX: 1 is run, 0 is not run; then the buffer is not written and RAX is 0.
 
 ## Theorems
 - `call_correct` (`Entry/Call.lean`): from a branch that `Image.check` reports in the linked file, through the loader's memory (`Image.Loaded`,
