@@ -402,18 +402,21 @@ def function (decls : Std.HashMap String (Array Name)) (f : String) : MetaM Fn :
 
 inductive Law where
   | rename | dead | norm | objExt | setter | natShim | rangeShim
+  /-- No law: the memory of the test's allocator is as it left it. -/
+  | memory
   /-- No law: the runtime said why it ended the process. -/
   | stops
   deriving BEq, Repr, Inhabited
 
 def laws : List (Law × String) := [(.rename, "Rename"), (.dead, "Dead"), (.norm, "Norm"), (.objExt, "ObjExt"),
-  (.setter, "Setter"), (.natShim, "NatShim"), (.rangeShim, "RangeShim"), (.stops, "stops")]
+  (.setter, "Setter"), (.natShim, "NatShim"), (.rangeShim, "RangeShim"), (.memory, "memory"), (.stops, "stops")]
 
-/-- What a law says of a call: the result, and with `word` and `any` that the heap is as before. -/
+/-- What a law says of a call: the result, and that the heap is as before. -/
 inductive Want where
   | word (w : String)
   /-- Some word: `RangeShimSpec` lets `unbox` return any for a pointer. -/
   | any
+  /-- Here the law leaves the heap open; that it is as before is asked by the test alone. -/
   | size (hi : Nat)
 
 private def small : V → Option Nat
@@ -577,16 +580,18 @@ def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict :
   let done := runs.filterMap (·.done?)
   let all (l : List (Bool × Why)) : List Why := l.filterMap fun (ok, w) => if ok then none else some w
   let each (g : Done → List Why) : Verdict := if done.isEmpty then none else some (done.flatMap g).eraseDups
+  -- The heap of the model is the same only if the next free address is, so a temporary object counts.
+  let unchanged (d : Done) := all [(d.same && d.changes.isEmpty, .heap), (d.made == "0", .allocation), (d.intact, .memory)]
   -- One of the two has a result: then the other must have it too, and the same.
   let alike (a b : Outcome) : Verdict := match a.done?, b.done? with
     | none, none => none
     | some x, some y =>
+      -- What is accepted by `known` is no comparison, so each of the two runs must also leave the heap as it was.
       let known := ofAddress f.law x == some x.result && ofAddress f.law y == some y.result
-      some <| all [(x.result == y.result, if known then .address else .result), (x.heap == y.heap, .heap),
-        (x.live == y.live && x.lost == y.lost, .allocation), (x.intact == y.intact, .memory)]
+      let ways := all [(x.result == y.result, if known then .address else .result), (x.heap == y.heap, .heap),
+        (x.live == y.live && x.lost == y.lost, .allocation)]
+      some (ways ++ if known then unchanged x ++ unchanged y else []).eraseDups
     | _, _ => some [.stop]
-  -- The heap of the model is the same only if the next free address is, so a temporary object counts.
-  let unchanged (d : Done) := all [(d.same && d.changes.isEmpty, .heap), (d.made == "0", .allocation), (d.intact, .memory)]
   let wanted : Option Want → Verdict
     | none => none
     | some w =>
@@ -594,17 +599,18 @@ def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict :
       else each fun d => match w, d.result with
         | .word w, r => all [(r == [w], .result)] ++ unchanged d
         | .any, r => all [(r matches [_] && r.all (·.startsWith "w"), .result)] ++ unchanged d
-        | .size hi, r => all [(r matches [_] && r.all (fun r => r.startsWith "i" && (r.drop 1).toNat?.any (· ≤ hi)), .result)]
+        | .size hi, r => all [(r matches [_] && r.all (fun r => r.startsWith "i" && (r.drop 1).toNat?.any (· ≤ hi)), .result)] ++ unchanged d
   return match law with
   | .rename => alike a b
   | .dead => alike a c
   | .norm => none
-  | .objExt => each fun d => all [(!(d.result ++ d.heap).contains "!", .object), (d.intact, .memory)]
+  | .objExt => each fun d => all [(!(d.result ++ d.heap).contains "!", .object)]
   | .setter => (setter f.law args).bind fun (heap, changes) => each fun d =>
       all [(d.result == ["v"], .result), (d.heap == heap && d.changes == changes, .heap), (d.made == "0", .allocation),
         (d.intact, .memory)]
   | .natShim => wanted (natShim f.law args)
   | .rangeShim => wanted (rangeShim f.law args)
+  | .memory => each fun d => all [(d.intact, .memory)]
   | .stops => if done.length == runs.length then none else some <| all [(runs.all fun
     | .stop said => tooLarge.contains said
     | _ => true, .message)]
@@ -624,16 +630,18 @@ two equal ones comes back; each one is compared after the call, also if it was d
 Norm: no run can break it. The compiler checks that the C type of the result has the width of the table (`type`).
 What the law says of words in the heap is not checked.
 How many objects the call made and freed again is not compared: these two laws leave it open.
-ObjExt: tested is more than the law says: each object is a number or a cell in use, and the memory of the test's
-allocator is as it left it. That is: the size and the mark in front of each cell, the filling behind it, all bytes of
-freed cells, and up to 4096 bytes of free memory on each side. See below for what is not looked at.
+They say nothing of what is right: a function that does the same wrong thing in all runs breaks neither.
+ObjExt: each object is a small number or a cell in use.
 Setter: exactly that word at that place, all other bytes as before, no object made. The result is `void`.
-NatShim, RangeShim: the result, and the heap as before (not for the sizes, where the law leaves it open). A call without
+NatShim, RangeShim: the result, and the heap as before (also for the sizes, where the law leaves it open). A call without
 a result breaks NatShim, and RangeShim for `is_scalar`, `unbox` and `box`. For the other functions RangeShim says
 something only of a call with a result, so there a stop does not count.
 The heap as before: each byte of each cell of the input, header, padding and unused capacity included, no field left
 out; and the call asked for no cell, not even one that is free again at its end. The digits of a big number are not in
 its cell but in memory that GMP takes with `malloc`. They are compared too, except space behind the last digit in use.
+memory: no law. For every function, in each run that has a result, the memory of the test's allocator is as it left it:
+the size and the mark in front of each cell, the filling behind it, all bytes of freed cells, and up to 4096 bytes of
+free memory on each side; and no cell was freed twice. See below for what is not looked at.
 stops: no law. Cases in which the runtime ended the process, each time with its message for a size that is too large,
 written by that very call. Another end of the process fails the test. One that is not in all runs breaks Rename or Dead.
 Not testable by a run:
@@ -675,30 +683,33 @@ def faults : List (String × String × List (Law × List Why)) := [
   -- With the tag 0 an array counts as a constructor, and the addresses in it as bytes.
   ("unbox_tag", "unbox",
     [(.rename, [.address, .heap]), (.dead, [.address, .heap]), (.objExt, [.object]), (.rangeShim, [.heap])]),
-  ("unbox_rc", "unbox", [(.rename, [.address]), (.dead, [.address]), (.rangeShim, [.heap])]),
+  ("unbox_rc", "unbox", [(.rename, [.address, .heap]), (.dead, [.address, .heap]), (.rangeShim, [.heap])]),
   ("is_scalar_tag", "is_scalar",
     [(.rename, [.heap]), (.dead, [.heap]), (.objExt, [.object]), (.natShim, [.heap]), (.rangeShim, [.heap])]),
   ("is_scalar_rc", "is_scalar", [(.natShim, [.heap]), (.rangeShim, [.heap])]),
   ("is_scalar_other", "is_scalar", [(.natShim, [.heap]), (.rangeShim, [.heap])]),
-  ("obj_tag", "obj_tag", [(.objExt, [.memory])]),
+  ("obj_tag", "obj_tag", [(.memory, [.memory])]),
+  ("array_get_size", "array_get_size", [(.rangeShim, [.heap])]),
   ("ctor_set_uint16", "ctor_set_uint16", [(.setter, [.heap])]),
   ("ctor_set_uint16_wide", "ctor_set_uint16", [(.setter, [.heap])]),
   ("ctor_set_uint16_temp", "ctor_set_uint16", [(.setter, [.allocation])]),
   ("ctor_set_uint8", "ctor_set_uint8", [(.setter, [.heap])]),
   ("ctor_set_uint32", "ctor_set_uint32", [(.setter, [.heap])]),
-  ("ctor_set_uint64", "ctor_set_uint64", [(.objExt, [.memory]), (.setter, [.memory])]),
+  ("ctor_set_uint64", "ctor_set_uint64", [(.setter, [.memory]), (.memory, [.memory])]),
   ("string_hash", "string_hash", [(.rename, [.result]), (.dead, [.result])]),
   ("apply_2", "apply_2", [(.rename, [.result, .heap])]),
   ("array_pop", "array_pop", [(.rename, [.heap]), (.dead, [.heap])]),
   ("mk_array", "mk_array", [(.dead, [.result]), (.objExt, [.object])]),
   ("string_length", "string_length", [(.dead, [.stop])]),
   ("uint32_complement", "uint32_complement", [(.stops, [.message])]),
+  ("uint32_complement_free", "uint32_complement", [(.memory, [.memory])]),
   ("unbox_uint32", "unbox_uint32", [(.rename, [.address]), (.dead, [.stop])]),
+  ("unbox_uint32_rc", "unbox_uint32", [(.rename, [.address, .heap]), (.dead, [.address, .heap])]),
   ("nat_log2", "nat_log2", [(.objExt, [.object])])]
 
 /-- `unbox` and `unbox_uint32` of a pointer return half its address, or the lower half of that. `ExtRenameOn A` and
     `ExtDeadOn A` are false for an `A` that holds one of them. `RangeShimSpec` lets `unbox` return any word there.
-    Accepted are exactly so many cases in which nothing but that result differs. -/
+    Accepted are exactly so many cases in which nothing but that result differs and each run leaves the heap as it was. -/
 def known : List (String × Law × List Why × Nat) :=
   [("lean_native_rt_unbox", 21), ("lean_native_rt_unbox_uint32", 20)].flatMap fun (f, n) =>
     [(f, .rename, [.address], n), (f, .dead, [.address], n)]

@@ -512,6 +512,8 @@ uint8_t bad_is_scalar_other(lean_object *a) {
 }
 /* the right result, and another size in front of the cell, which rounds to the same */
 uint32_t bad_obj_tag(lean_object *a) { if (!lean_is_scalar(a)) ((uint64_t *)a)[-2] ^= 1; return lean_obj_tag(a); }
+/* the right size, and a write to the header of the array */
+lean_object *bad_array_get_size(lean_object *a) { if (!lean_is_scalar(a)) a->m_rc += 1; return lean_array_get_size(a); }
 /* a store that is too narrow, and one that is too wide */
 void bad_ctor_set_uint16(lean_object *o, unsigned off, uint16_t v) { lean_ctor_set_uint8(o, off, (uint8_t)v); }
 void bad_ctor_set_uint16_wide(lean_object *o, unsigned off, uint16_t v) {
@@ -568,6 +570,12 @@ uint32_t bad_uint32_complement(uint32_t a) {
   fputs("INTERNAL PANIC: out of memory\n", stderr);
   return ~a;
 }
+/* the right word without an object in the signature, and a cell that is freed twice */
+uint32_t bad_uint32_complement_free(uint32_t a) {
+  lean_object *t = lean_alloc_object(64); lean_free_object(t); lean_free_object(t); return ~a;
+}
+/* the known result, and the same write to the header in every run */
+uint32_t bad_unbox_uint32_rc(lean_object *a) { if (!lean_is_scalar(a)) a->m_rc += 1; return lean_unbox_uint32(a); }
 /* ends the process for a pointer in the state 2 only, where the known result differs too */
 uint32_t bad_unbox_uint32(lean_object *a) {
   if (!lean_is_scalar(a) && ((size_t)a & 0xfffff) >= 0x7a5c0) lean_internal_panic_out_of_memory();
