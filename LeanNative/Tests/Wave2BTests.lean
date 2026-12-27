@@ -290,8 +290,15 @@ private def unchanged (k : Code) (v : BitVec 64 := 0) : Bool :=
   let m := fixture k v
   (FoldScalarInit.runModule m).decls == m.decls
 
+/-- The fields of the object after the pass. A setter call that stays is an error. -/
+private def folded : Code → Option (List (VarId × ScalarTy))
+  | .letLit _ _ _ k | .letOp _ _ _ _ k => folded k
+  | .alloc 4 7 [] ss k => if k.callees.isEmpty then some ss else none
+  | _ => none
 -- Writes may come in any order and may leave a field at zero.
-#guard [first consume, second consume, second (first consume)].all fun k => !unchanged k
+#guard [(first consume, [(0,.i64), (3,.i8)]), (second consume, [(2,.i64), (1,.i8)]),
+    (second (first consume), [(0,.i64), (1,.i8)])].all fun (k, fields) =>
+  folded (FoldScalarInit.runModule (fixture k)).decls.head!.body == some fields
 -- A malformed second write must not permit even a partial fold of the first.
 #guard unchanged (first (second consume 7))
 #guard unchanged (first (second consume 0x100000008)) -- high bits outside i32
@@ -608,6 +615,32 @@ private def relay (n : Nat) : Code :=
 private def joins (n : Nat) : Module := straight (relay n)
 #guard (joins 20).decls.all fun d => ScalarJoinArgs.work d ≤ ScalarJoinArgs.maxWork && ScalarJoinArgs.sinkDecl d != d
 #guard (joins 1500).decls.all fun d => ScalarJoinArgs.maxWork < ScalarJoinArgs.work d && ScalarJoinArgs.freshNames d == 0
+open ScalarJoinArgs in
+/-- Candidate joins, and the steps of their splits: two walks for the binders and one walk for each
+name that is looked for. `candidate` itself reads at most `maxSteps` steps of each join. -/
+private def splitSteps (fresh : VarId → Bool) : Code → Nat × Nat
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => splitSteps fresh k
+  | .jp _ ps b k =>
+    let size := fun c => (weigh (0, 0) c).1
+    let r := splitSteps fresh b
+    let q := splitSteps fresh k
+    match candidate fresh ps b with
+    | none => (r.1 + q.1, r.2 + q.2 + maxSteps)
+    | some (steps, rest) =>
+      let names := ps.length + (steps.flatMap Step.binds).length + (steps.flatMap Step.reads).length
+      (r.1 + q.1 + 1, r.2 + q.2 + maxSteps + size b + size k + names * (size rest + size b + size k))
+  | _ => (0, 0)
+private def splits (m : Module) : Nat × Nat :=
+  let d := m.decls.head!
+  splitSteps (ScalarJoinArgs.freshNames d).testBit d.body
+-- With many joins the splits cost candidates times size. `work` bounds that, and `maxWork` bounds `work`.
+#guard [100, 200, 400].all fun n =>
+  let s := splits (joins n)
+  s.1 == n && s.2 ≤ 3 * ScalarJoinArgs.work (joins n).decls.head! && ScalarJoinArgs.work (joins n).decls.head! ≤ ScalarJoinArgs.maxWork
+-- So a bound that is linear in the number of joins does not hold: the limit is needed.
+#guard (splits (joins 400)).2 > 3 * (splits (joins 200)).2
+-- Above the limit no join is a candidate, and only the look at each prefix remains.
+#guard splits (joins 1500) == (0, 1500 * ScalarJoinArgs.maxSteps)
 
 end ScalarJoin
 
