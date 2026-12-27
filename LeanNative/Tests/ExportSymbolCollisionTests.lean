@@ -221,20 +221,8 @@ def check (toolchain? : Option String := none) : IO Unit := do
     refused "imported shim name, Float" "lean_native_rt_nat_mul"
       #["build-exe", user, "--backend=hybrid", "-o", p "FloatUser.bin"] #[("LEAN_PATH", some leanPath)]
 
-    -- The walk over the environment misses the call in an initializer. `stock.o` has it, and a prebuilt
-    -- `lean_native_rt.o` would supply the shim. (The same check finds a call below the walk's depth bound;
-    -- clang needs minutes for such a function, so there is no case for it.)
-    let rtDir := dir / "rt"
-    IO.FS.createDirAll rtDir
-    let sysroot ← resolveLeanSysroot
-    let clangBin ← resolveClangBin sysroot
-    let clangInc := sysroot / "include" / "clang"
-    let bundled : Array String :=
-      if clangBin == (sysroot / "bin" / "clang").toString && (← clangInc.pathExists) then
-        #["-isystem", clangInc.toString]
-      else #[]
-    let _ ← runCheckedCmd clangBin (#["-c", "-O2", "-DNDEBUG", "-I", (sysroot / "include").toString] ++ bundled ++
-      #[(← resolveRuntimeCPath).toString, "-o", (rtDir / "lean_native_rt.o").toString])
+    -- The walk over the environment misses the call in an initializer, but `stock.o` has it. (The same check finds a
+    -- call below the walk's depth bound; clang needs minutes for such a function, so there is no case for it.)
     IO.FS.writeFile (p "ShimInit.lean")
       "@[export lean_native_rt_io_mono_ms_now] def start : IO Nat := pure 999\n"
     let lib ← IO.Process.output
@@ -242,17 +230,16 @@ def check (toolchain? : Option String := none) : IO Unit := do
     unless lib.exitCode == 0 do throw <| IO.userError s!"lean -o failed: {describe lib}"
     let user ← source "InitUser" ("import ShimInit\n" ++ initCall)
     let o ← cli #["build-exe", user, "--backend=hybrid", "--lto=off", "-o", p "InitUser.bin"]
-      #[("LEAN_PATH", some leanPath), ("LEAN_NATIVE_RUNTIME_DIR", some rtDir.toString)]
+      #[("LEAN_PATH", some leanPath)]
     unless o.exitCode != 0 && (o.stderr.splitOn (diag "lean_native_rt_io_mono_ms_now")).length > 1 &&
         (o.stderr.splitOn "the program's C code names it").length > 1 && !(← (dir / "InitUser.bin").pathExists) do
       throw <| IO.userError s!"InitUser: expected refusal by the check of stock.o: {describe o}"
-    -- Control: the same runtime object serves a program without such a name.
+    -- Control: the same build of a program without such a name.
     let user ← source "ShimPlain" (fH "zz_unrelated_h")
     let o ← cli #["build-exe", user, "--backend=hybrid", "--lto=off", "-o", p "ShimPlain.bin"]
-      #[("LEAN_NATIVE_RUNTIME_DIR", some rtDir.toString)]
-    unless o.exitCode == 0 do throw <| IO.userError s!"prebuilt runtime object: {describe o}"
+    unless o.exitCode == 0 do throw <| IO.userError s!"ShimPlain: {describe o}"
     let r ← IO.Process.output { cmd := p "ShimPlain.bin" }
-    unless r.stdout == "f=500 h=12\n" do throw <| IO.userError s!"prebuilt runtime object: {describe r}"
+    unless r.stdout == "f=500 h=12\n" do throw <| IO.userError s!"ShimPlain: {describe r}"
 
     -- The other ingesting routes refuse as well, on source and on `--from-olean`.
     let src ← source "Routes" (fH "l_f")

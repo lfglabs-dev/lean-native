@@ -7,9 +7,7 @@ import LeanNative.Driver.Main
 Verifies:
 1. `LNIR0.Code` retains exact 13 constructors.
 2. Pure-Lean BLAKE3 single-chunk & multi-chunk test vectors and RFC 8032 Ed25519 signature verification.
-3. Pre-compiled runtime `.o` (`--lto=off`) and `.bc` (`--lto=thin`) discovery (`resolveRuntimeArtifact`,
-   `resolveParRuntimeArtifact`, `findRuntimeArtifact`) + end-to-end native executable linking with zero
-   `lean_native_rt.c` fallback compilation, plus clean `.c` fallback when prebuilt artifacts are absent.
+3. The runtime comes from its C text: a wrong `lean_native_rt.bc` and `lean_native_rt.o` beside it change nothing.
 4. Pre-elaborated `.olean` fast ingestion (`--from-olean` & `findFreshOlean?`), plus clean fallback to
    `withElaboratedFile` when `.olean` is absent, stale (older mtime than `.lean`), or corrupt.
 5. Per-declaration `LNIR0 → LLVMAst` content-addressed cache hits & zero-TCB fail-closed fallback via
@@ -171,7 +169,7 @@ run_cmd liftCoreM do
   unless users.contains ``LeanNative.Driver.Par.buildParallel && outside.isEmpty do
     throwError "the function cache is not used by the parallel build only: {users}"
 
--- 6. End-to-end IO tests: prebuilt `.o`/`.bc` discovery & linking, `--from-olean` hit + stale/absent/corrupt
+-- 6. End-to-end IO tests: runtime folders, `--from-olean` hit + stale/absent/corrupt
 --    fallback, per-decl LLVM cache hit + tampered fail-closed fallback, G10 Schedule cert CAS, Stage-4 receipt CAS
 open Lean Elab Command in
 run_cmd liftTermElabM do
@@ -180,45 +178,51 @@ run_cmd liftTermElabM do
   let workDir := System.FilePath.mk s!"{tmpBase}/ln-fastpath-cas-test-{nonce}"
   IO.FS.createDirAll workDir
   try
-    -- A. Pre-compiled runtime `.o` (`lto=off`) and `.bc` (`lto=thin`) discovery & isolated link test
-    let rtDirOnlyPrebuilt := workDir / "rt_prebuilt_only"
-    let rtDirOnlyC := workDir / "rt_c_only"
-    IO.FS.createDirAll rtDirOnlyPrebuilt
-    IO.FS.createDirAll rtDirOnlyC
-    let realRtC ← resolveRuntimeCPath
-    let rtCContent ← IO.FS.readFile realRtC
-    IO.FS.writeFile (rtDirOnlyC / "lean_native_rt.c") rtCContent
-    IO.FS.writeFile (rtDirOnlyC / "lean_native_par_rt.c") "int ln_par_stub(void) { return 0; }\n"
-
-    -- Fallback to `.c` when `.o`/`.bc` are absent
-    let fbOff ← findRuntimeArtifact [rtDirOnlyPrebuilt, rtDirOnlyC] "off" "lean_native_rt"
-    let fbThin ← findRuntimeArtifact [rtDirOnlyPrebuilt, rtDirOnlyC] "thin" "lean_native_rt"
-    let fbPar ← findRuntimeArtifact [rtDirOnlyPrebuilt, rtDirOnlyC] "off" "lean_native_par_rt"
-    unless fbOff == .cSource (rtDirOnlyC / "lean_native_rt.c") &&
-           fbThin == .cSource (rtDirOnlyC / "lean_native_rt.c") &&
-           fbPar == .cSource (rtDirOnlyC / "lean_native_par_rt.c") do
-      throwError s!"expected .cSource fallback when prebuilt artifacts are absent, got {repr fbOff} / {repr fbThin}"
-
-    -- Pre-compile `lean_native_rt.o` and `lean_native_rt.bc` into `rtDirOnlyPrebuilt` (which has NO `.c` file!)
+    -- A. The runtime comes from its C text. `rtBoth` also holds a `.bc` and an `.o` whose addition of `Nat` multiplies
+    let rtWrong := workDir / "rt_wrong"
+    let rtOnlyC := workDir / "rt_c_only"
+    let rtBoth := workDir / "rt_both"
+    for dir in [rtWrong, rtOnlyC, rtBoth] do IO.FS.createDirAll dir
+    let rtText ← IO.FS.readFile (← resolveRuntimeCPath)
+    for dir in [rtOnlyC, rtBoth] do IO.FS.writeFile (dir / "lean_native_rt.c") rtText
+    let wrongText := rtText.replace "return lean_nat_add(a0, a1);" "return lean_nat_mul(a0, a1);"
+    unless wrongText != rtText do throwError "the runtime has no `lean_nat_add` to change"
+    let wrongC := workDir / "wrong.c"
+    IO.FS.writeFile wrongC wrongText
     let sysroot ← resolveLeanSysroot
     let clangBin ← resolveClangBin sysroot
-    let includeDir := (sysroot / "include").toString
-    let clangBuiltinInc := sysroot / "include" / "clang"
-    let bundledIncFlags : Array String :=
-      if clangBin == (sysroot / "bin" / "clang").toString && (← clangBuiltinInc.pathExists) then
-        #["-isystem", clangBuiltinInc.toString]
-      else #[]
-    let preObj := rtDirOnlyPrebuilt / "lean_native_rt.o"
-    let preBc := rtDirOnlyPrebuilt / "lean_native_rt.bc"
-    let _ ← runCheckedCmd clangBin (#["-c", "-O2", "-DNDEBUG", "-I", includeDir] ++ bundledIncFlags ++
-      #[realRtC.toString, "-o", preObj.toString])
-    let _ ← runCheckedCmd clangBin (#["-c", "-emit-llvm", "-O2", "-DNDEBUG", "-I", includeDir] ++ bundledIncFlags ++
-      #[realRtC.toString, "-o", preBc.toString])
-
-    let hitOff ← findRuntimeArtifact [rtDirOnlyPrebuilt, rtDirOnlyC] "off" "lean_native_rt"
-    let hitThin ← findRuntimeArtifact [rtDirOnlyPrebuilt, rtDirOnlyC] "thin" "lean_native_rt"
-    unless hitOff == .prebuiltObject preObj && hitThin == .prebuiltBitcode preBc do
-      throwError s!"prebuilt runtime discovery mismatch: off={repr hitOff}, thin={repr hitThin}"
+    let clangInc := sysroot / "include" / "clang"
+    let cFlags := #["-c", "-O2", "-DNDEBUG", "-I", (sysroot / "include").toString] ++
+      if clangBin == (sysroot / "bin" / "clang").toString && (← clangInc.pathExists) then #["-isystem", clangInc.toString] else #[]
+    for dir in [rtWrong, rtBoth] do
+      let _ ← runCheckedCmd clangBin (cFlags ++ #[wrongC.toString, "-o", (dir / "lean_native_rt.o").toString])
+      let _ ← runCheckedCmd clangBin (cFlags ++ #["-emit-llvm", wrongC.toString, "-o", (dir / "lean_native_rt.bc").toString])
+    -- a folder without the C text is passed over
+    let found ← findRuntimeC [rtWrong, rtBoth, rtOnlyC]
+    unless found == rtBoth / "lean_native_rt.c" do throwError s!"runtime found at {found}"
+    let missing ← try discard <| findRuntimeC [rtWrong]; pure false catch _ => pure true
+    unless missing do throwError "a compiled runtime without its C text was accepted"
+    -- the program is the same, byte for byte, with and without the two files. The compiler runs from its modules, so
+    -- this never uses an older `lean-native`
+    let stub := workDir / "Cli.lean"
+    IO.FS.writeFile stub "import LeanNative.Driver.Main\n"
+    let probe := workDir / "RuntimeProbe.lean"
+    IO.FS.writeFile probe
+      ("@[noinline] def add (x y : Nat) : Nat := x + y\n" ++
+       "def main (args : List String) : IO Unit := IO.println s!\"{add (args.length + 3) 5}\"\n")
+    let exe := workDir / "runtime_probe"
+    for lto in ["off", "thin"] do
+      let mut programs : Array ByteArray := #[]
+      for dir in [rtOnlyC, rtBoth, rtWrong] do
+        let o ← IO.Process.output {
+          cmd := (sysroot / "bin" / "lean").toString
+          args := #["--run", stub.toString, "build-exe", probe.toString, "--backend=hybrid", s!"--lto={lto}", "-o", exe.toString]
+          env := #[("LEAN_NATIVE_RUNTIME_DIR", some dir.toString), ("LEAN_NATIVE_TELEMETRY", some "off")] }
+        unless o.exitCode == 0 do throwError s!"--lto={lto}, runtime in {dir}: {o.stderr}"
+        let r ← IO.Process.output { cmd := exe.toString }
+        unless r.stdout == "8\n" do throwError s!"--lto={lto}, runtime in {dir}: 3 + 5 = {r.stdout}"
+        programs := programs.push (← IO.FS.readBinFile exe)
+      unless programs.all (· == programs[0]!) do throwError s!"--lto={lto}: the files beside the C text changed the program"
 
     -- B. `--from-olean` pre-elaborated ingestion (without `.lean` source!) + absent/stale/corrupt fallback
     let oleanDir := workDir / "oleans"
@@ -237,13 +241,13 @@ run_cmd liftTermElabM do
     let casDir := workDir / "cas"
     let childEnv : Array (String × Option String) := #[
       ("LEAN_PATH", some oleanDir.toString),
-      ("LEAN_NATIVE_RUNTIME_DIR", some rtDirOnlyPrebuilt.toString),
+      ("LEAN_NATIVE_RUNTIME_DIR", some rtBoth.toString),
       ("LEAN_NATIVE_CACHE_DIR", some casDir.toString),
       ("LEAN_NATIVE_TELEMETRY", some "off")
     ]
     let cliBin := System.FilePath.mk ".lake/build/bin/lean-native"
     if ← cliBin.pathExists then
-      -- 1) Build with `--from-olean FastPrebuiltProbe --lto=off` (exercises `.prebuiltObject` + `.olean` + Stage-4 receipt!)
+      -- 1) Build with `--from-olean FastPrebuiltProbe --lto=off` (exercises `.olean` + Stage-4 receipt!)
       let outBinOff := workDir / "fast_prebuilt_off"
       let recOutOff := workDir / "stage4_off.json"
       let buildOff ← IO.Process.output {
@@ -256,7 +260,7 @@ run_cmd liftTermElabM do
         throwError s!"build-exe --from-olean --lto=off failed: {buildOff.stderr}"
       let runOff ← IO.Process.output { cmd := outBinOff.toString, args := #[] }
       unless runOff.exitCode == 0 && runOff.stdout == "42 42\n" do
-        throwError s!"prebuilt .o + --from-olean binary bad output: {runOff.stdout.quote}"
+        throwError s!"--from-olean binary bad output: {runOff.stdout.quote}"
       unless ← recOutOff.pathExists do
         throwError "Stage-4 --receipt-out file was not emitted"
       let some stage4Parsed := parseStage4Receipt? (← IO.FS.readFile recOutOff)
@@ -268,7 +272,7 @@ run_cmd liftTermElabM do
         unless (stage4Parsed.summaryJson.splitOn s!"\"{field}\":0").length == 2 do
           throwError s!"the build did not use the function cache, but its receipt says: {stage4Parsed.summaryJson}"
 
-      -- 2) Build with `--from-olean FastPrebuiltProbe --lto=thin` (exercises `.prebuiltBitcode`!)
+      -- 2) Build with `--from-olean FastPrebuiltProbe --lto=thin`
       let outBinThin := workDir / "fast_prebuilt_thin"
       let buildThin ← IO.Process.output {
         cmd := cliBin.toString
@@ -280,7 +284,7 @@ run_cmd liftTermElabM do
         throwError s!"build-exe --from-olean --lto=thin failed: {buildThin.stderr}"
       let runThin ← IO.Process.output { cmd := outBinThin.toString, args := #[] }
       unless runThin.exitCode == 0 && runThin.stdout == "42 42\n" do
-        throwError s!"prebuilt .bc + --from-olean ThinLTO binary bad output: {runThin.stdout.quote}"
+        throwError s!"--from-olean ThinLTO binary bad output: {runThin.stdout.quote}"
 
       -- 3) Absent `.olean` clean fallback to `withElaboratedFile`
       let absentSrc := workDir / "AbsentOleanFallback.lean"
