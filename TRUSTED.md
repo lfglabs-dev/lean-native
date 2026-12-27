@@ -176,7 +176,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1224 lines
+`LeanNative/Driver/BuildExe.lean`, 1254 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -213,7 +213,7 @@ the runtime.
 
 ### Replacement gate
 
-`LeanNative/Driver/ReplaceGate.lean`, 1019 lines
+`LeanNative/Driver/ReplaceGate.lean`, 1020 lines
 
 - **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
   `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
@@ -230,7 +230,8 @@ the runtime.
     and the program `x86-entry` of `verification/machine-code/x86-64/entry` call it; no command of the compiler
     does.
   - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
-    code is what the toolchain alone makes of the definition. Both run in `build-exe`.
+    code is what the toolchain alone makes of the definition. Both run in `build-exe`. `x86-entry` calls them
+    too, and gives `loudCall?` a second list, for functions on arrays; `build-exe` gives none.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
     in stock's C text and a symbol that nothing else claims, and nothing takes its address.
   - `closedRefusal`, after the optimizer: the declaration `f` is `lower f k` (`exactEq`), its address is not

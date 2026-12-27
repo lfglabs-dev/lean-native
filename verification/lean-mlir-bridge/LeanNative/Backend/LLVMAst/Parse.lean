@@ -133,6 +133,10 @@ def WellFormedInstr : LLVMInstr → Prop
   | .atomicrmw dst _ ptrOp ty valOp _ align as_ =>
     ValidIdent dst ∧ WellFormedRawOp (.ptr as_) ptrOp ∧
       WellFormedOp ty valOp ∧ ValidAlign align
+  | .loadMonotonic dst _ ptrOp align as_ =>
+    ValidIdent dst ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ ValidAlign align
+  | .storeMonotonic w valOp ptrOp align as_ =>
+    WellFormedRawOp (.int w) valOp ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ ValidAlign align
   | .insertelement dst n et vecOp elemOp idxW idxOp =>
     ValidIdent dst ∧ WellFormedOp (.vec n et) vecOp ∧
       WellFormedOp et elemOp ∧ WellFormedRawOp (.int idxW) idxOp
@@ -712,22 +716,63 @@ def parseIntCast (mk : IntWidth → Operand → IntWidth → LLVMInstr)
   let (dw, r6) ← parseIntWidth r5
   some (mk sw op dw, r6)
 
+/-- What follows the value of an atomic load or store: `, ptr <op> monotonic, align <n>`. -/
+def parseMonotonicPtr (cs : List Char) : Option ((AddrSpace × Operand × Nat) × List Char) := do
+  let r1 ← parseLit [',', ' '] cs
+  let (as_, r2) ← parsePtrAddrSpace r1
+  let r3 ← parseLit [' '] r2
+  let (ptrOp, r4) ← parseOp (.ptr as_) r3
+  let r5 ← parseLit [' ', 'm', 'o', 'n', 'o', 't', 'o', 'n', 'i', 'c'] r4
+  let (al, r6) := parseAlign r5
+  some ((as_, ptrOp, al), r6)
+
+/-- `load` is already read. -/
+def parseLoadMonotonic (dst : RegName) (cs : List Char) : Option (LLVMInstr × List Char) := do
+  let r1 ← parseLit [' ', 'a', 't', 'o', 'm', 'i', 'c', ' '] cs
+  let (w, r2) ← parseIntWidth r1
+  let ((as_, ptrOp, al), r3) ← parseMonotonicPtr r2
+  some (.loadMonotonic dst w ptrOp al as_, r3)
+
+/-- `store` is already read. -/
+def parseStoreMonotonic (cs : List Char) : Option (LLVMInstr × List Char) := do
+  let r1 ← parseLit [' ', 'a', 't', 'o', 'm', 'i', 'c', ' '] cs
+  let (w, r2) ← parseIntWidth r1
+  let r3 ← parseLit [' '] r2
+  let (valOp, r4) ← parseOp (.int w) r3
+  let ((as_, ptrOp, al), r5) ← parseMonotonicPtr r4
+  some (.storeMonotonic w valOp ptrOp al as_, r5)
+
+/-- `load` is already read. -/
+def parsePlainLoad (dst : RegName) (cs : List Char) : Option (LLVMInstr × List Char) := do
+  let (vol, r1) := parseVolatile cs
+  let r2 ← parseLit [' '] r1
+  let (ty, r3) ← parseTypeFull r2
+  let r4 ← parseLit [',', ' '] r3
+  let (as_, r5) ← parsePtrAddrSpace r4
+  let r6 ← parseLit [' '] r5
+  let (ptrOp, r7) ← parseOp (.ptr as_) r6
+  let (al, r8) := parseAlign r7
+  some (.load dst vol ty ptrOp al as_, r8)
+
+/-- `store` is already read. -/
+def parsePlainStore (cs : List Char) : Option (LLVMInstr × List Char) := do
+  let (vol, r1) := parseVolatile cs
+  let r2 ← parseLit [' '] r1
+  let ((ty, valOp), r3) ← parseTypedOp r2
+  let r4 ← parseLit [',', ' '] r3
+  let (as_, r5) ← parsePtrAddrSpace r4
+  let r6 ← parseLit [' '] r5
+  let (ptrOp, r7) ← parseOp (.ptr as_) r6
+  let (al, r8) := parseAlign r7
+  some (.store vol ty valOp ptrOp al as_, r8)
+
 def parseDstInstrRhs (dst : RegName) (cs : List Char) : Option (LLVMInstr × List Char) :=
   match cs with
   | 'a' :: 'l' :: 'l' :: 'o' :: 'c' :: 'a' :: ' ' :: rest => do
     let (ty, r1) ← parseTypeFull rest
     let (al, r2) := parseAlign r1
     some (.alloca dst ty al, r2)
-  | 'l' :: 'o' :: 'a' :: 'd' :: rest => do
-    let (vol, r1) := parseVolatile rest
-    let r2 ← parseLit [' '] r1
-    let (ty, r3) ← parseTypeFull r2
-    let r4 ← parseLit [',', ' '] r3
-    let (as_, r5) ← parsePtrAddrSpace r4
-    let r6 ← parseLit [' '] r5
-    let (ptrOp, r7) ← parseOp (.ptr as_) r6
-    let (al, r8) := parseAlign r7
-    some (.load dst vol ty ptrOp al as_, r8)
+  | 'l' :: 'o' :: 'a' :: 'd' :: rest => (parseLoadMonotonic dst rest).or (parsePlainLoad dst rest)
   | 'a' :: 'd' :: 'd' :: rest => parseVecBinInt .add dst (parseBinInt (.add dst) rest) rest
   | 's' :: 'u' :: 'b' :: rest => parseVecBinInt .sub dst (parseBinInt (.sub dst) rest) rest
   | 'm' :: 'u' :: 'l' :: rest => parseVecBinInt .mul dst (parseBinInt (.mul dst) rest) rest
@@ -871,16 +916,7 @@ def parseDstInstrRhs (dst : RegName) (cs : List Char) : Option (LLVMInstr × Lis
 
 def parseInstr (cs : List Char) : Option (LLVMInstr × List Char) :=
   match cs with
-  | 's' :: 't' :: 'o' :: 'r' :: 'e' :: rest => do
-    let (vol, r1) := parseVolatile rest
-    let r2 ← parseLit [' '] r1
-    let ((ty, valOp), r3) ← parseTypedOp r2
-    let r4 ← parseLit [',', ' '] r3
-    let (as_, r5) ← parsePtrAddrSpace r4
-    let r6 ← parseLit [' '] r5
-    let (ptrOp, r7) ← parseOp (.ptr as_) r6
-    let (al, r8) := parseAlign r7
-    some (.store vol ty valOp ptrOp al as_, r8)
+  | 's' :: 't' :: 'o' :: 'r' :: 'e' :: rest => (parseStoreMonotonic rest).or (parsePlainStore rest)
   | 'c' :: 'a' :: 'l' :: 'l' :: ' ' :: rest => parseCallRest none rest
   | '%' :: rest => do
     let (dst, r1) ← parseIdent rest
