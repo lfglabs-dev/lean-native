@@ -310,11 +310,11 @@ DATA_TYPES = {
     'α',
 }
 # What a theorem gives may use these names, into which the walk does not look: no module of `roots` declares them, or, for the
-# three that say what a run reaches, they are inductive.
+# four that say what a run reaches, they are inductive.
 OUTSIDE = {
-    'Arm64.StepReaches', 'ArmLower.Reaches', 'Eq', 'Kernels.Vec.Reaches', 'LE.le',
-    'LeanNative.Semantics.OmniEval', 'List.Nodup', 'Membership.mem', 'Ne', 'Not',
-    'X86.User.Total',
+    'Arm64.StepReaches', 'ArmLower.Reaches', 'Eq', 'Kernels.Vec.Reaches',
+    'LE.le', 'LeanNative.Semantics.LCNFImpure.LCNFEval', 'LeanNative.Semantics.OmniEval', 'List.Nodup',
+    'Membership.mem', 'Ne', 'Not', 'X86.User.Total',
 }
 # What decides what `--check-premises` can see is fixed here, not in `map.json`: a condition could otherwise be hidden by a change
 # of the data alone. RESULT_SHAPES: the definitions that the walk through a theorem does not enter. PACKAGES: where Lean runs, what
