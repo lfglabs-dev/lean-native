@@ -2234,7 +2234,7 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
     simp only [Bind.bind, Option.bind]
     rw [parseAlign_append align ('\n' :: rest) hal hndNL hncNL]
   | loadMonotonic dst w ptrOp align as_ =>
-    rcases hwf with ⟨hdst, hptr, hal⟩
+    rcases hwf with ⟨hdst, hptr, hal, hw⟩
     have h1 : PP.ppInstr (.loadMonotonic dst w ptrOp align as_) =
         "%" ++ dst ++ " = " ++ ("load atomic " ++ w.pp ++ ", " ++ PP.ppPtr as_ ++ " " ++ PP.ppVal ptrOp ++ " monotonic" ++ PP.ppAlign align) := by
       simp only [PP.ppInstr, String.append_assoc]; rw [← @String.append_assoc " = "]; rfl
@@ -2245,17 +2245,22 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
     rw [parseIntWidth_append w _ (fun c _ h => by injection h with hc; subst hc; decide)]
     simp only [Bind.bind, Option.bind]
     rw [parseMonotonicPtr_append as_ ptrOp align rest hptr hal hndNL hncNL]
-    rfl
+    simp only [hw, ↓reduceIte, Option.or]
   | storeMonotonic w valOp ptrOp align as_ =>
-    rcases hwf with ⟨hval, hptr, hal⟩
+    rcases hwf with ⟨hval, hptr, hal, hw⟩
     simp only [PP.ppInstr, str_append_toList, List.append_assoc, tl_storeAtomic, tl_monotonic, tl_sp, tl_comma, List.cons_append, List.nil_append]
     simp only [Parse.parseInstr, Parse.parseStoreMonotonic, Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
     rw [parseIntWidth_append w _ (fun c _ h => by injection h with hc; subst hc; decide)]
     simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
-    rw [parseOp_raw_append (.int w) valOp _ hval (by simp [NotIdentHead, isIdentChar]) (by simp [NotDigitHead, isDigitChar])]
+    rw [parseOp_raw_append (.int w) valOp _ (wellFormedOp_toRaw _ _ hval) (by simp [NotIdentHead, isIdentChar]) (by simp [NotDigitHead, isDigitChar])]
     simp only [Bind.bind, Option.bind]
     rw [parseMonotonicPtr_append as_ ptrOp align rest hptr hal hndNL hncNL]
-    rfl
+    have hn : ¬ (w = .i1 ∨ valOp = .constNull ∨ valOp = .constZero) := by
+      rintro (h | h | h)
+      · exact hw h
+      · subst h; obtain ⟨_, h⟩ := hval; exact LLVMType.noConfusion h
+      · subst h; exact hval
+    simp only [hn, ↓reduceIte, Option.or]
   | insertelement dst n et vecOp elemOp idxW idxOp =>
     rcases hwf with ⟨hdst, hvec, helem, hidx⟩
     have h1 : PP.ppInstr (.insertelement dst n et vecOp elemOp idxW idxOp) =

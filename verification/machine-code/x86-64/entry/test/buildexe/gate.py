@@ -50,6 +50,7 @@ PROGRAMS = {
     'other_type': ('def f (xs : Array UInt64) : Array UInt64 := xs.filter (fun x => x % 3 == 0)', None),
     'absent': ('def g := 0', 'f is not in the program'),
     'import_lean': ('import Lean\n' + PLAIN, 'gate: '),
+    'module': ('module\n@[expose] public section\n' + PLAIN, 'missing data file for module Main'),
 }
 E = 'theorem EntryProof.equation : f = Entry.multiplesOf3 := '
 MOD5 = F + '(fun x => x % 5 == 0)'

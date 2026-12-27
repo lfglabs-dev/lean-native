@@ -65,5 +65,8 @@ private def refused (align : String) : Bool :=
     (Parse.parseInstr ("store atomic i64 0, ptr %p monotonic" ++ align ++ "\n").toList).isNone
 #guard read ", align 8"
 #guard refused "" && refused ", align 0" && refused ", align 3"
+-- nor is there an atomic access of one bit, and an integer is neither `null` nor `zeroinitializer`
+#guard ["%x = load atomic i1, ptr %p", "store atomic i1 0, ptr %p", "store atomic i64 null, ptr %p", "store atomic i64 zeroinitializer, ptr %p"].all
+  fun s => (Parse.parseInstr (s ++ " monotonic, align 8\n").toList).isNone
 
 end LeanNative.Replace.CpuReaderTest
