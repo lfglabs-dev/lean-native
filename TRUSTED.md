@@ -67,6 +67,11 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `ObjExt`: a C function outside the module that is called with objects where its signature has them
     returns an object where the signature has one, and stores only objects in object fields. That the C
     code meets them is trusted here, not proved.
+    The theorem about the whole pipeline (`PipelineUp.optimizeModule_refinesUp`) assumes three more laws, also
+    not proved for the C code: of the C functions that the module calls, that the result does not depend on
+    the addresses of the objects (`ExtRenameOn`) and that a scalar they return or store is within the width of
+    its type (`ExtNorm`); of the setters `lean_native_rt_ctor_set_uint8`, `_uint16`, `_uint32` and `_uint64`,
+    that a store at an aligned offset of a fresh object changes that one field only (`SetterSpec`).
   - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before
