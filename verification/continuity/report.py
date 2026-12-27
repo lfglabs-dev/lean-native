@@ -21,10 +21,9 @@ INPUTS = ['LeanNative', 'LeanNative.lean', 'LeanNativeAMDGPU.lean', 'LeanNativeC
           'lake-manifest.json', 'lakefile.lean', SIP,
           *(f'verification/continuity/{f}' for f in ('proof_map.py', 'map.json', 'ownership.py', 'ownership.json'))]
 
-# The packages beside the main one, whose theorems the map also names. `MACHINE_TREE` pins their sources, build files and the
-# list of the models that `fetch.sh` loads; results and pages are left out.
+# The packages beside the main one, whose theorems the map also names. `MACHINE_TREE` pins every file there, also those that a
+# Lean file reads during the build and the lists of the models that `fetch.sh` loads.
 MACHINE = 'verification/machine-code'
-MACHINE_SOURCES = ('.lean', '.toml', '.json', '.sh', '.patch', 'lean-toolchain')
 
 HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
 X86_ROTL64_SIP_HEX = '4889f14889f848d3c0f6c13f480f44c7c3'
@@ -56,8 +55,7 @@ def compute_working_tree_digest() -> str:
 
 
 def machine_tree() -> str:
-    entries = [e for e in git('ls-tree', '-r', '-z', 'HEAD', '--', MACHINE).split(b'\0') if e.decode().endswith(MACHINE_SOURCES)]
-    return hashlib.sha256(b'\0'.join(entries)).hexdigest()
+    return hashlib.sha256(git('ls-tree', '-r', '-z', 'HEAD', '--', MACHINE)).hexdigest()
 
 
 def inventory():
@@ -104,8 +102,8 @@ def program():
     return data
 
 
-TREE = 'd6d740e9a7f6b0bd0957158607cf27b9f235c7767a5339cc5a74469c00488997'
-MACHINE_TREE = '18c06b8d6ef650ace5a9be067400a6313652acff640b3218dcb1252f865d69d2'
+TREE = 'af56aacb6a9d51b3d9833a71d77327674fa1383f272ee2bd88922eef4d78380c'
+MACHINE_TREE = 'df8bd5d2c36cd82a67df931b1ba753d6f3250834609c455caef314d329cda067'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'

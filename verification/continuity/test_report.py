@@ -486,19 +486,44 @@ class ProofMapTests(unittest.TestCase):
         self.data['result_shapes'][inside] = {'says': 'x', 'package': self.data['theorems'][name]['package'], 'is': 'x'}
         self.expect(f'{inside}: a definition of a result in map.json, but not in RESULT_SHAPES')
 
-    def test_package_cannot_lose_a_root(self):
-        self.data['packages']['main']['roots'] = []
-        self.expect('package main: its roots in map.json are not those in ROOTS')
+    def test_open_premise_cannot_be_hidden_by_a_role(self):
+        edge = self.edge('cone')
+        for ref in edge['theorems']:
+            ref['role'] = 'support'
+        free = next(r for r in edge['theorems'] if not any(self.data['laws'][p['law']]['by'] not in proof_map.CLOSED
+                                                           for p in self.data['theorems'][r['name']]['premises']))
+        free['role'] = 'general'
+        edge['class'] = 'proved'
+        edge.pop('assumes', None)
+        self.assertEqual(proof_map.open_premises(self.data, edge), [])
+        self.expect('its general theorems are not those in PROVED')
+
+    def test_map_cannot_bring_its_own_package(self):
+        self.data['packages'] = {'other': {'dir': '.', 'imports': ['LeanNativeProofs'], 'roots': []}}
+        self.expect('the only one is PACKAGES')
+
+    def test_theorem_cannot_be_moved_to_another_package(self):
+        name = 'ThreadRules.installPar_ok'
+        self.data['theorems'][name] |= {'package': 'other', 'not_audited': 'x'}
+        self.expect(f'{name}: the name says package main, not other')
+        self.assertIn(name, proof_map.of_package(self.data, 'main')[0])
+
+    def test_result_shape_cannot_be_moved_to_another_package(self):
+        name = 'ThreadRules.Fold.Ok'
+        self.data['result_shapes'][name]['package'] = 'image'
+        self.expect(f'{name}: the name says package main, not image')
+        self.assertIn(name, proof_map.of_package(self.data, 'main')[1])
 
     def test_machine_code_sources_are_pinned(self):
-        path = 'verification/machine-code/x86-64/entry/Entry/Spec.lean'
         real = report.git
-        entry = next(e for e in real('ls-tree', '-r', '-z', 'HEAD', '--', report.MACHINE).split(b'\0') if e.endswith(path.encode()))
-        other = entry.replace(entry.split()[2], b'0' * 40)
+        entries = real('ls-tree', '-r', '-z', 'HEAD', '--', report.MACHINE).split(b'\0')
         self.assertEqual(report.machine_tree(), report.MACHINE_TREE)
-        with mock.patch.object(report, 'git', lambda *a: real(*a).replace(entry, other)):
-            with self.assertRaisesRegex(ValueError, 'before setting MACHINE_TREE'):
-                report.inventory()
+        for path in ('x86-64/entry/Entry/Spec.lean', 'arm64/lower/test/forms-spark.tsv'):
+            entry = next(e for e in entries if e.endswith(f'{report.MACHINE}/{path}'.encode()))
+            other = entry.replace(entry.split()[2], b'0' * 40)
+            with mock.patch.object(report, 'git', lambda *a: real(*a).replace(entry, other)):
+                with self.assertRaisesRegex(ValueError, 'before setting MACHINE_TREE'):
+                    report.inventory()
 
     def test_assumption_beside_the_theorems_is_not_called_proved(self):
         self.edge('dataflow')['class'] = 'proved'
