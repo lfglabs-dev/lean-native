@@ -71,11 +71,16 @@ theorem heapReuse_res {h h' : Heap} {s v : Val} {tag : Nat} {objs : List Val}
       exact hal hU
   · cases hU
 
-theorem orLift_liftD {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : DRel ρ hR hO) {Q : Val → Heap → Prop} {v : Val}
+theorem orLift_liftDFrom {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : DRel ρ hR hO) {Q : Val → Heap → Prop} {v : Val}
     {h : Heap} (hq : OrLift n₀ hO.nextAddr (LiftD ρ Q) v h) : LiftD ρ Q v h := by
   rcases hq with hq | hq
   · exact hq
   · exact liftD_comp (fun a b hab => (H.bound a b hab).2) hq
+
+/-- `orLift_liftDFrom` without a kept address. -/
+theorem orLift_liftD {ρ : AMap} {hR hO : Heap} (H : DRel ρ hR hO) {Q : Val → Heap → Prop} {v : Val} {h : Heap}
+    (hq : OrLift 0 hO.nextAddr (LiftD ρ Q) v h) : LiftD ρ Q v h :=
+  orLift_liftDFrom H hq
 
 /-- The same code from heaps related by `DRel`, under a renaming that keeps the addresses below `n₀`. -/
 theorem omniEval_deadFrom {n₀ : Nat} {prog : ProgEnv} (hXD : ExtDeadFrom n₀ prog)
@@ -268,7 +273,7 @@ theorem perceus_dsimFrom {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.de
       obtain ⟨hO', hi', H'⟩ := heapRcInc_of drel_rcStable H hv hi
       have hb : ∀ a b, ρ a = some b → b < hO.nextAddr := fun a b e => (H.bound a b e).2
       exact OmniEval.mono (incOut_eval hX hn hl' hi' (drel_selfFrom H (hK.le_next H)) (envRel_bound_self hb hE)
-        (djpsRel_self hb hJ) (ih H' hK hE hJ hB)) (fun _ _ hq => orLift_liftD H hq)
+        (djpsRel_self hb hJ) (ih H' hK hE hJ hB)) (fun _ _ hq => orLift_liftDFrom H hq)
   | @rcDec env jps h h' src v n k Q hl hi _ ih =>
     intro ρ hO envO jpsO ov H hK hE hJ hB
     obtain ⟨w, hl', hv⟩ := envRel_lookup hE (hnil src) hl

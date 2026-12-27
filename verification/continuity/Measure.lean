@@ -23,7 +23,7 @@ open LeanNative.Proofs.Passes.InlineFold (inlineModule)
 abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
 
-/-- Known counterexamples to the laws `ext-dead` and `ext-dead-from`: these functions look at addresses.
+/-- Known counterexamples to `ext-rename-from` or `ext-dead-from` in the table `RuntimeAbi`: these functions look at addresses.
 The names are from `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`. That the list is complete is not proved. -/
 def looksAtAddresses : List String :=
   ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq"]
@@ -32,11 +32,37 @@ def looksAtAddresses : List String :=
 `ext-dead-from`, whose renamings keep that address. -/
 def returnsHeldObject : List String := ["lean_native_rt_get_stdout", "lean_native_rt_get_stderr"]
 
-/-- The functions for which `ext-rename-from` and `ext-dead-from` are assumed. `lean_native_rt_apply_*` is among them. -/
-def allowedFrom (fn : String) : Bool := !looksAtAddresses.contains fn
+/-- `lean_native_rt_apply_*`: they run the function in a closure. -/
+def runsClosure : List String := (List.range 16).map fun i => s!"lean_native_rt_apply_{i + 1}"
+
+/-- The functions of the table `RuntimeAbi` outside of the three lists. A function that is not in the table is refused, for
+example `lean_native_rt_get_set_stdout`, which keeps its argument in the runtime, and `lean_native_rt_ptr_addr`. -/
+def plainRuntime (fn : String) : Bool :=
+  (Backend.RuntimeAbi.lookupRuntimeShim? fn).isSome && !(looksAtAddresses ++ returnsHeldObject ++ runsClosure).contains fn
+
+/-- The constants of `m` whose object exists before the run: a global that the initializer sets, or static data (the first and the
+last form of `LCNFIngest.constReadOf?`). The form in between, `lean_obj_once`, builds the object at the first read, after the
+start, and keeps it in a C global. Then `ext-rename-from` and `ext-dead-from` fail for every `N`. -/
+def constantsBeforeStart (m : Module) : List String :=
+  m.constReads.filterMap fun (wrapper, _, expr) =>
+    let sym := (wrapper.drop (constReadSym "").length).toString
+    if wrapper == constReadSym sym && (expr == sym || expr == s!"((lean_object*)({sym}))") then some wrapper else none
+
+/-- Compiled Lean functions outside of the module: of the library, or left to stock C. Nobody looks at their code here. One that
+returns an object built by `lean_obj_once` breaks the laws like the constant does. -/
+def compiledElsewhere (m : Module) (callees : Callees) : List String :=
+  (m.externSigs.map (·.1)).filter fun fn => !(m.constReads.any (·.1 == fn)) && !(callees.any fun (_, i) => i.sym == fn && i.isExtern)
 
 /-- The functions for which `ext-rename` and `ext-dead` are assumed. -/
-def allowed (fn : String) : Bool := allowedFrom fn && !returnsHeldObject.contains fn
+def allowed (fn : String) : Bool := plainRuntime fn
+
+/-- Functions for which `ext-rename-from` and `ext-dead-from` are assumed: no closure call, no compiled function. -/
+def allowedFromStrict (m : Module) (fn : String) : Bool :=
+  plainRuntime fn || returnsHeldObject.contains fn || (constantsBeforeStart m).contains fn
+
+/-- The same, and also `lean_native_rt_apply_*` and `compiledElsewhere`. For these the laws are assumed without a look at the code. -/
+def allowedFrom (m : Module) (callees : Callees) (fn : String) : Bool :=
+  allowedFromStrict m fn || runsClosure.contains fn || (compiledElsewhere m callees).contains fn
 
 /-- The condition of `optimizeModule_refinesUp` and of the theorems with `_from` about the module: at entry or after the
 first two stages it calls only functions of the set `A`. -/
@@ -103,8 +129,12 @@ def Row.has (r : Row) (name : String) : Bool := !r.missing.contains name
 structure Answer where
   file : String
   opt : List String
-  /-- The same condition with the weaker laws, which `get_stdout` can meet. -/
+  /-- The same condition with the weaker laws, which `get_stdout` can meet (`allowedFrom`). -/
   optFrom : List String
+  /-- The same without `apply_*` and compiled functions (`allowedFromStrict`). -/
+  optFromStrict : List String
+  /-- The functions outside `allowedFrom` that the module calls at entry. For the reader; `optFrom` does not use it. -/
+  refused : List String
   /-- Whether the first stage may inline (`InlineGuard.inlineForwardOK`). No condition: if not, the stage does nothing. -/
   inlines : Bool
   /-- The conditions of the ownership check that are about the whole module and fail. -/
@@ -174,7 +204,9 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
     file, functions
     own := ownFailuresOfModule raw
     opt := failing [("callsLawful", optOK allowed raw)]
-    optFrom := failing [("callsLawful", optOK allowedFrom raw)]
+    optFrom := failing [("callsLawful", optOK (allowedFrom raw callees) raw)]
+    optFromStrict := failing [("callsLawful", optOK (allowedFromStrict raw) raw)]
+    refused := ((raw.decls.flatMap (calleesC ·.body)).eraseDups).filter fun fn => !declOr (allowedFrom raw callees) raw fn
     inlines := InlineGuard.inlineForwardOK raw }
 
 def share (rows : List Row) (p : Row → Bool) : Json :=
@@ -187,7 +219,8 @@ def Answer.json (a : Answer) : Json :=
   let native := fun r : Row => r.has "native"
   let emission := fun r : Row => a.optFrom.isEmpty && native r && r.has "emission"
   Json.mkObj [("schema", "continuity.measure.v1"), ("file", a.file),
-    ("fails_for_module", Json.mkObj [("opt", toJson a.opt), ("opt_from", toJson a.optFrom), ("ownership", toJson a.own)]), ("inlines", a.inlines),
+    ("fails_for_module", Json.mkObj [("opt", toJson a.opt), ("opt_from", toJson a.optFrom),
+      ("opt_from_strict", toJson a.optFromStrict), ("ownership", toJson a.own)]), ("inlines", a.inlines), ("refused_calls", toJson a.refused),
     ("total", share fun _ => true), ("native", share native),
     ("ingest", share fun r => native r && r.has "ingest"), ("words", share fun r => native r && r.has "words"),
     ("objects", share fun r => native r && r.has "objects"),

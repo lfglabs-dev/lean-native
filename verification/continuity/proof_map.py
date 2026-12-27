@@ -187,6 +187,8 @@ CLOSED_FORMS = {
         '∀ (p : Image.Patch), p ∈ ps → i < p.start ∨ p.stop ≤ i',
     },
 }
+# Bounds on the steps of the evaluator that do not follow the size of a module. They are enough for one given run only.
+FUEL_OF_ONE_RUN = {'8193 ≤ k', '16384 ≤ k', 'k₀ ≤ k'}
 # The types of all arguments that are no assumptions. An argument of another type is an error until its type is read and stands
 # here: it may hold an assumption, as `{ x // P x }`, `PLift P` or a structure with a proof do. A type that holds one belongs into
 # CARRIERS, and its arguments are premises. The walk itself finds a structure of the project with a proof among its own fields.
@@ -634,6 +636,7 @@ def check(root: Path, data: dict) -> list[str]:
             errors.append(f"{name}: the name says package {package_of(name)}, not {entry['package']}")
         if package_of(name) not in PACKAGES:
             errors.append(f'{name}: unknown package {package_of(name)}')
+    general = {ref['name'] for e in data['edges'] for ref in e.get('theorems', []) if ref['role'] == 'general'}
     for name, t in data['theorems'].items():
         try:
             found = Source.of(root / t['file']).decls.get(lean_name(name), [])
@@ -658,6 +661,10 @@ def check(root: Path, data: dict) -> list[str]:
                 errors.append(f"{name}: premise {p['name']} is called checked ({p['law']}), but CHECKED_IN names no command for {package_of(name)}")
             elif p['law'] == 'gives' and not p['in']:
                 errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is not part of a result")
+            elif p['in'] in BUNDLES and data['laws'][p['law']]['by'] in CLOSED:
+                errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is a field of {p['in']}, which the theorem assumes; it cannot be closed")
+            if p.get('law') == 'fuel' and p['type'] in FUEL_OF_ONE_RUN and (name in general or not re.search(r'\bexec(Fn|BlockBy)\b', t['gives'])):
+                errors.append(f"{name}: the bound {p['type']} is one for a single run: not for a general theorem, nor for one that gives no run")
     for name, law in data['laws'].items():
         if law['by'] not in GIVERS:
             errors.append(f"law {name}: unknown giver {law['by']}")

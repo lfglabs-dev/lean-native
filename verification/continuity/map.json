@@ -694,7 +694,7 @@
     }
    ],
    "not_covered": [
-    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it holds for all 24, but only because `lean_native_rt_apply_*` is in the list of functions whose laws are assumed; without it, it holds for none. The ownership check, with the table in `ownership.json`, accepts 83 of their 671 native functions.",
+    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it fails for the 7 programs that read a constant built by `lean_obj_once` and for `kmeans`, which calls runtime functions outside the table, and holds for the other 16 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed. The ownership check, with the table in `ownership.json`, accepts 83 of their 671 native functions.",
     "There is no form of the ownership theorem `optimizeModule_modRefinesOn_own` with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.",
     "When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told."
    ],
@@ -2668,11 +2668,11 @@
   },
   "ext-rename-from": {
    "by": "runtime law",
-   "states": "`ExtRenameFrom A ext N`: the law `ext-rename`, but only for renamings that keep every address below `N`. `N` is above the address of each object that the runtime holds before the start. In a model, functions that return such an object meet it (`withHeld_laws`); that the C code of `get_stdout` and `get_stderr` meets it is assumed. False for every `N` for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer. **For `lean_native_rt_apply_*` it is only assumed**: they run the function in a closure, so the law must hold for that function too, and nothing checks which function it is."
+   "states": "`ExtRenameFrom A ext N`: the law `ext-rename`, but only for renamings that keep every address below `N`. `N` is above the address of each object that the runtime holds before the start. In a model, functions that return such an object meet it (`withHeld_laws`); that the C code of `get_stdout` and `get_stderr` meets it is assumed. False for every `N` for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer, and for `lean_native_rt_ptr_addr`. False for every `N` also for a function that builds an object after the start and keeps it in the runtime, as `lean_obj_once` does for some constants. **For `lean_native_rt_apply_*` and for compiled functions outside the module it is only assumed**: they run other code, for example the function in a closure, so the law must hold for that code too, and nothing checks it. A closure of `ptrAddrUnsafe` breaks it."
   },
   "ext-dead-from": {
    "by": "runtime law",
-   "states": "`ExtDeadOnFrom A ext N`: the law `ext-dead`, but only for renamings that keep every address below `N`. What `ext-rename-from` says about `get_stdout`, `get_stderr` and `apply_*` holds here too. False for every `N` for functions that compare addresses, when one pointer dangles: `lean_native_rt_ptr_eq` and `lean_native_rt_st_ref_ptr_eq`."
+   "states": "`ExtDeadOnFrom A ext N`: the law `ext-dead`, but only for renamings that keep every address below `N`. What `ext-rename-from` says about `get_stdout`, `get_stderr` and `apply_*` holds here too. False for every `N` for functions that compare addresses, when one pointer dangles (`lean_native_rt_ptr_eq` and `lean_native_rt_st_ref_ptr_eq`), for `lean_native_rt_ptr_addr`, which returns the address, and for `lean_native_rt_get_set_stdout`, `_get_set_stderr` and `_get_set_stdin`, which keep their argument in the runtime and return the object kept before. `lean_native_rt_string_dec_eq` and `_sarray_dec_eq` compare the two pointers first; for them the law needs an `ext` that gives no result for a freed argument."
   },
   "ext-norm": {
    "by": "runtime law",
@@ -2862,7 +2862,7 @@
   },
   "calls-in": {
    "by": "nobody",
-   "states": "The program calls outside only functions of a set `A`, for which the laws on addresses are assumed. `optimizeModule_refinesUp` and the theorems with `_from` accept this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the laws are false. With `ext-rename` and `ext-dead`, `A` must leave out `get_stdout`, so no program that prints passes. With the two `_from` laws `A` can contain it. It looks at names of calls, not at what a closure holds."
+   "states": "The program calls outside only functions of a set `A`, for which the laws on addresses are assumed. `optimizeModule_refinesUp` and the theorems with `_from` accept this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the laws are false. With `ext-rename` and `ext-dead`, `A` must leave out `get_stdout`, so a module that calls an excluded stream getter both at entry and after the first two stages does not pass. With the two `_from` laws `A` can contain it. It looks at names of calls, not at what a closure holds."
   },
   "pipe-own-ok": {
    "by": "nobody",
@@ -2914,7 +2914,7 @@
   },
   "adm-start-from": {
    "by": "nobody",
-   "states": "The entry state of `adm-start`, and in addition all addresses below `N` are already allocated (`N ≤ h.nextAddr`). So the objects that the runtime holds are older than the run."
+   "states": "The entry state of `adm-start`, and in addition the entry allocation frontier is at least `N` (`N ≤ h.nextAddr`). So the objects that the runtime holds are older than the run."
   },
   "obs-closed": {
    "by": "nobody",
@@ -9697,7 +9697,7 @@
    "statement": "Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`), under every renaming. In other theorems: they always give the same result, and act one after the other.",
    "where": "`opt`, `par-install`.",
    "if_false": "For `get_stdout` and `get_stderr` the two laws are false, and for functions that look at addresses. Then the older theorems (`optimizeModule_refinesUp`, `optimizeModule_modRefinesOn_own` and those built on them) say nothing about a program that calls one, so nothing about any program that prints with `IO.println` and keeps that call. A wrong result needs code that uses the address; none is known.",
-   "today": "TRUSTED.md names the laws and says that they are false for some functions, among them `get_stdout` and `get_stderr`. The names (also `unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card, and `Measure.lean` has the first six as a list. The compiler has no such list. `RuntimeLawTests.lean` tests the laws on 493 compiled functions; it does not compare the results of the two stream functions. The model never uses an address twice; C does.",
+   "today": "TRUSTED.md names the laws and says that they are false for some functions, among them `get_stdout` and `get_stderr`. The names (also `unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card. `Measure.lean` has the first six as lists, and admits otherwise only functions of the table `RuntimeAbi`. The compiler has no such list. `RuntimeLawTests.lean` tests the laws on 493 compiled functions; it does not compare the results of the two stream functions. The model never uses an address twice; C does.",
    "close": "Use the theorems with `_from` (row `runtime-keeps-held`); the ownership theorem has no such form. Put the list in the compiler and write in the receipt whether the module calls one of the functions.",
    "effort": "S for the list, L for a proof",
    "laws": [
@@ -9712,8 +9712,8 @@
    "statement": "The same two laws, only for renamings that keep all addresses below a number `N` (`ExtRenameFrom`, `ExtDeadOnFrom`). `N` is above each object that the runtime holds before the start. The module calls only functions of a set `A` for which this is assumed.",
    "where": "`opt`, `lower`, `heap`, `print`, `ingest`: the theorems with `_from` (`optimizeModule_refinesUpFrom` in `opt`).",
    "if_false": "These theorems say nothing about the module. No wrong output from this is known.",
-   "today": "**Assumed for the C code of every function in `A`.** Proved only for models: `withHeld_laws` for functions that return an object of the runtime. For `get_stdout` and `get_stderr` the laws can hold; that their C code meets them is assumed. For `lean_native_rt_apply_*` they are only assumed: the closure can run any function, and each of the 24 programs of the measure calls `apply_*`. For `unbox` and `unbox_uint32` on a pointer, and for `ptr_eq` and `st_ref_ptr_eq` with a dangling pointer, one of the two is false for every `N`. `Measure.lean` has these four as a list; the compiler has none, and that the list is complete is not proved.",
-   "close": "For `apply_*`: show that the closures of a program hold only functions of the module or of `A`. Then report `callsLawful` in `build-exe`.",
+   "today": "**Assumed for the C code of every function in `A`.** Proved only for models: `withHeld_laws` for functions that return an object of the runtime. For `get_stdout` and `get_stderr` the laws can hold; that their C code meets them is assumed. For `lean_native_rt_apply_*` they are only assumed: the closure can run any function, and each of the 24 programs of the measure calls `apply_*`. For `unbox` and `unbox_uint32` on a pointer, and for `ptr_eq` and `st_ref_ptr_eq` with a dangling pointer, one of the two is false for every `N`. So it is for `lean_native_rt_ptr_addr`, for `lean_native_rt_get_set_stdout`, `_get_set_stderr` and `_get_set_stdin`, which keep an object in the runtime, and for a constant that `lean_obj_once` builds after the start. `Measure.lean` admits only functions of the table `RuntimeAbi` without the first four, constants that exist before the start, and compiled functions. In hybrid mode `allowedFrom` also admits calls to linked Lean library and stock-C fallback functions (`l_*`), whose C code is likewise assumed rather than checked to satisfy the laws. The compiler has no such list, and that the table holds no further counterexample is not proved.",
+   "close": "For `apply_*`, establish that every reachable closure satisfies the required address laws, including its transitive callees and captured state. Checking the names of direct calls or membership of closure targets in the module is insufficient: a closure of `ptrAddrUnsafe` returns an address. The same for the compiled functions `l_*`. Build constants of `lean_obj_once` before the start, or give the laws a state. Then report `callsLawful` in `build-exe`.",
    "effort": "L",
    "laws": [
     "ext-rename-from",
@@ -10077,36 +10077,39 @@
   "| native, and `ingest` applies | 144 | 1269 |",
   "| native, and `lower` applies (words only) | 12 | 51 |",
   "| native, and the condition of `opt` on the module (`callsLawful`) holds, with the old laws | 0 | 0 |",
-  "| the same, with the laws of `optimizeModule_refinesUpFrom` (only assumed, also for `apply_*`) | 671 | 5366 |",
+  "| the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 416 | 3531 |",
+  "| the same, if `apply_*` and those compiled functions are left out | 0 | 0 |",
   "| native, and the ownership check of `opt` accepts it, with an empty table | 26 | 114 |",
   "| the same, with the table in `ownership.json` (100 assumed rows) | 83 | 466 |",
   "| native, and `heap` applies, with the same table | 0 | 0 |",
   "| the conditions of `ingest` and `lower` hold, that of `opt` left out | 12 | 51 |",
   "| **all of `ingest`, `opt`, `lower` apply, with the old laws** | **0** | **0** |",
-  "| **`pipeline_emit_llvm_sim_fn_from` applies, from LNIR0 to the text, with the new laws** | **12** | **51** |",
-  "| of these, the conditions of `ingest_sound_closed` hold too | 12 | 51 |",
-  "| **of these, in the optimized code that `main` reaches** | **0** | **0** |",
+  "| **the program meets the conditions of `pipeline_emit_llvm_sim_fn_from`, from LNIR0 to the text, with the new laws** | **8** | **35** |",
+  "| of these, the conditions of `ingest_sound_closed` hold too | 8 | 35 |",
+  "| **of these, in the syntactic direct-call closure of `main` in the optimized module** | **0** | **0** |",
   "",
-  "`ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone the line before the last would be 0 too: that theorem",
+  "`ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone that line would be 0 too: that theorem",
   "asks its conditions of all functions of a file at once, and in all 24 programs some function has a world parameter (`main`,",
   "`IO`), which is outside its fragment. The condition of `opt` is that the module calls, at entry or after the first two stages, only functions whose laws on addresses are assumed (`callsLawful`). **With the old laws it fails for all 24:** each prints, and so calls `get_stdout`, which returns the address of an object that the Lean runtime holds. The theorem speaks of a whole module, so one such call takes away every function. No wrong output from this is known.",
   "",
-  "**The new emission theorem** `pipeline_emit_llvm_sim_fn_from` applies to 12 functions, one in each of 12 programs. A program decides these conditions, and `Measure.lean` evaluates exactly them (it proves in an `example` that they are the premises):",
+  "With the laws of `optimizeModule_refinesUpFrom`, `Measure.lean` rejects the 7 programs whose `__lnir_const_*` wrappers call `lean_obj_once`: an object allocated after entry and kept in a C global breaks the laws for every `N`. It also rejects `kmeans`, because two functions on arrays of `Float` are not in the table `RuntimeAbi`; no counterexample is known for them. For the other 16 programs `callsLawful` holds only because `lean_native_rt_apply_*` and the linked Lean library and fallback functions `l_*` are in the list of functions whose laws are assumed. Their C code is not looked at; one that itself returns an object built by `lean_obj_once` breaks the laws too.",
   "",
-  "- `callsLawful`: at entry or after the first two stages the module calls none of `unbox`, `unbox_uint32`, `ptr_eq`, `st_ref_ptr_eq`;",
+  "**The new emission theorem** is `pipeline_emit_llvm_sim_fn_from`. 8 functions, one in each of 8 programs, meet the conditions that a program decides. `Measure.lean` evaluates exactly these (it proves in an `example` that they are the premises):",
+  "",
+  "- `callsLawful`: at entry or after the first two stages the module calls outside only functions of a fixed set. In it are: the functions of the table `RuntimeAbi` except `unbox`, `unbox_uint32`, `ptr_eq` and `st_ref_ptr_eq`; the constants whose object exists before the start; and compiled Lean functions outside the module. Every other name is refused.",
   "- `optEmitFnOK`: the module is emitted; the optimized functions that the function reaches are closed under calls, native, with distinct names, and in the fragment of words (`callModJOK`, `lowerModuleFrag`).",
   "",
-  "Its other premises stay open: the laws of the runtime and the conditions at entry. No theorem of its own joins the 12 to their LCNF source; only the conditions on both sides hold (see `ingest`, not covered).",
-  "None of the 12 is in the optimized code that `main` reaches. **So for none of the 24 programs does this theorem say anything about the text of a function that a run from `main` calls.**",
+  "For these 8 functions `optEmitFnOK` and `callsLawful` hold, while the runtime laws and the entry conditions remain open assumptions. That a program passes these checks of names does not show that the theorem applies to the real runtime. No theorem of its own joins the 8 to their LCNF source; only the conditions on both sides hold (see `ingest`, not covered).",
+  "None of the 8 occurs in the syntactic direct-call closure of `main` in the optimized module. This measurement does not determine reachability through closures, external calls or stock-C code.",
   "",
-  "The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the line before the last are",
+  "The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the line for `lower` are",
   "only two different ones: `isDigit`, and the helper `next` that 11 programs repeat. `lower` is now the narrow place: its theorem without objects",
   "covers no function with an array or a string.",
   "Of the native size, 2431 is in functions whose own body is in the fragment of `ingest`; the largest causes for the rest are",
   "`declInFragB` (a construct outside the fragment, 1759), `declCallsOK` (a call that it refuses, 1300) and world parameters (1126).",
   "A function can have more than one cause.",
   "",
-  "What blocks the 24 programs, counted over the functions that `main` reaches: 473 in the source, 98 in the optimized modules. The conditions overlap, and no single repair frees a program.",
+  "What blocks the 24 programs, counted over the functions in the direct-call closure of `main`: 473 in the source, 98 in the optimized modules. The conditions overlap, and no single repair frees a program.",
   "",
   "| programs | what blocks | functions |",
   "|---|---|---|",
@@ -10115,6 +10118,8 @@
   "| 24 | `lower`: object literal / `rcInc` / branch in a function that uses the heap | 94 / 80 / 80 |",
   "| 24 | `lower`: call of a function of Lean's library or one that is not native / constant of the module | 57 / 47 |",
   "| 24 | `opt`: the laws for `apply_*` are only assumed; without them `callsLawful` holds for no program | |",
+  "| 7 | `opt`: a constant that `lean_obj_once` builds after the start | |",
+  "| 3 | `opt`: a runtime function that is not in the table `RuntimeAbi` | |",
   "| 24 | `ingest`: outside the fragment (string literal 111, world parameter 106, `inc` of a persistent object 80, `dec` with known fields 79, closure call 24) | 327 of 473 |",
   "| 23 | `lower`: call of a function of the module that uses the heap / join point in a function that uses the heap | 96 / 52 |",
   "| 21 | `lower`: another operation outside the fragment | 44 |",
