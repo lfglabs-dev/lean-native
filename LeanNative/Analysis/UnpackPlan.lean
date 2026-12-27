@@ -127,12 +127,15 @@ def search (m : Module) : Nat → List Worker → List String → Plan
     | .ok _ => pure ()
     | .error .stop => return search m rounds (workers.filter (·.fn != w.fn)) (wanted.filter (· != w.fn))
     | .error (.shape f ps t) => return miss f ps t
+  let mut changed := []
   for d in m.decls do
     if P.decls.contains d.name then
       match emit P m.decls fuel (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
       | .error (.shape f ps t) => return miss f ps t
+      | .ok (body, _) => if body.callees.any fun f => P.workers.any (·.name == f) then changed := d.name :: changed
       | _ => pure ()
-  return P
+  -- a function that calls no worker stays as it is: later stages know loops by the numbers of their variables
+  return { P with decls := changed, workers := if changed.isEmpty then [] else P.workers }
 
 def plan (m : Module) : Plan :=
   search m 200 [] ((m.decls.filter fun d => d.body.callees.contains d.name).map (·.name))

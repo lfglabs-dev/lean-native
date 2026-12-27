@@ -95,6 +95,7 @@ import LeanNative.Proofs.Passes.DagStrategy
 import LeanNative.Proofs.Passes.GuardVectorProofs
 import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.UnpackWitness
+import LeanNative.Proofs.Passes.UnpackOrder
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
@@ -1573,6 +1574,9 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.UnpackSim.sim
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.build_refines
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.build_refines_at
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_logged
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.swap_seen
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_externSigs
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refines
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_store

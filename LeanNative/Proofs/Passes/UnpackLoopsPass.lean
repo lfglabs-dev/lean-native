@@ -26,14 +26,16 @@ def unpackAdm : DeclAdmitted := fun _ ps roots env h =>
   HeapWF h ∧ (∀ x a, env.lookup? x = some (.ptr a) → a < h.nextAddr) ∧ (∀ r ∈ roots, r < h.nextAddr) ∧
     ∀ x ∈ ps.map (·.id), ∃ v, env.lookup? x = some v
 
-theorem build_refines {ext : ExtOracle} (hset : ObjSetterSpec ext) (hloc : ∀ n₀, ExtLocal n₀ ext) {P : Plan}
-    {m m' : Module} (hb : build P m = some m') : ModRefines ext unpackAdm m m' := by
+/-- `N` says which addresses a caller may hold; `ExtLocal` is only needed for these. -/
+theorem build_refines_at {ext : ExtOracle} {N : Nat → Prop} (hset : ObjSetterSpec ext)
+    (hloc : ∀ n₀, N n₀ → ExtLocal n₀ ext) {P : Plan} {m m' : Module} (hb : build P m = some m') :
+    ModRefines ext (fun f ps r e h => unpackAdm f ps r e h ∧ N h.nextAddr) m m' := by
   have B := build_ok hb
   intro fn d hd
   refine ⟨newDecl P m d, B.old fn d hd, newDecl_params .., ?_⟩
-  rintro roots env h Q ⟨hW, henv, hroots, hps⟩ hQ hE
+  rintro roots env h Q ⟨⟨hW, henv, hroots, hps⟩, hN₀⟩ hQ hE
   have hs : SetterOK (progOf ext m') := ⟨hset, B.setter⟩
-  obtain ⟨hA, hB⟩ := sim (n₀ := h.nextAddr) (progR := progOf ext m) (progO := progOf ext m') B hs (hloc _) rfl rfl rfl hE
+  obtain ⟨hA, hB⟩ := sim (n₀ := h.nextAddr) (progR := progOf ext m) (progO := progOf ext m') B hs (hloc _ hN₀) rfl rfl rfl hE
   have H := Rel.init hW
   have hEv := envRel_init henv
   have hF : Frozen (fun _ => none) (fun _ => false) h := by intro a o h; cases h
@@ -58,6 +60,12 @@ theorem build_refines {ext : ExtOracle} (hset : ObjSetterSpec ext) (hloc : ∀ n
   refine OmniEval.mono hN ?_
   rintro w hO ⟨ρ', G, v, hR, -, hq, -, hv, H', -⟩
   exact hQ v hR w hO (H'.obs hv hroots) hq
+
+theorem build_refines {ext : ExtOracle} (hset : ObjSetterSpec ext) (hloc : ∀ n₀, ExtLocal n₀ ext) {P : Plan}
+    {m m' : Module} (hb : build P m = some m') : ModRefines ext unpackAdm m m' :=
+  fun fn d hd =>
+    have ⟨d', h1, h2, h3⟩ := build_refines_at (N := fun _ => True) hset (fun n _ => hloc n) hb fn d hd
+    ⟨d', h1, h2, fun roots env h Q ha => h3 roots env h Q ⟨ha, trivial⟩⟩
 
 /-- **The pass is right for every plan.** -/
 theorem runModule_refines {ext : ExtOracle} (hset : ObjSetterSpec ext) (hloc : ∀ n₀, ExtLocal n₀ ext)
