@@ -25,8 +25,9 @@ namespace Entry.Gate
 open Lean Meta
 
 /-- What an accepted function computes, the statement that the kernel has checked, which `statement` makes from `spec`, and the axioms of
-its proof. -/
+its proof. The constructor is private: only `acceptAll` gives one, after the whole decision (`test/Public.lean`). -/
 structure Accepted where
+  private mk ::
   spec : Spec
   statement : String
   axioms : List Name
@@ -1046,9 +1047,12 @@ def compiledAgain (program : NameMap ConstantInfo) (marks : Marks) (code : NameM
   unless new.contains f && old.2.isEqv (reached new f).2 sameCode do
     throwError "{f} has other compiled code than its definition alone"
 
-/-- Decides about one function. An error is the reason for the receipt. `replaced`: functions whose compiled code may not be their definition.
-`code`: the compiled code of the program. -/
-def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (code : NameMap IR.Decl) (f : Name) : CoreM (Except String Accepted) := do
+/-- The first part of the decision about one function, and **no acceptance**: the kernel has checked the statement, and the code that the module
+stores calls nothing with an effect, but nothing here says that this code is that of the definition. `acceptAll` asks `compiledAgain` for that. An
+error is the reason for the receipt. `replaced`: functions whose compiled code may not be their definition. `code`: the compiled code of the
+program. -/
+private def proved (program : NameMap ConstantInfo) (replaced : List (Name × String)) (code : NameMap IR.Decl) (f : Name) :
+    CoreM (Except String (Spec × String × List Name)) := do
   let start ← getEnv
   try
     addAgain program.find? start f
@@ -1070,7 +1074,7 @@ def accept (program : NameMap ConstantInfo) (replaced : List (Name × String)) (
     addAgain.add (.thmDecl { name, levelParams := [], type, value := proof })
     let axioms ← collectAxioms name
     unless axioms.all (allowed.contains ·) do return .error s!"the proof uses {axioms.toList}"
-    return .ok { spec, statement := text, axioms := axioms.toList }
+    return .ok (spec, text, axioms.toList)
   catch e => return .error (← e.toMessageData.toString)
   finally setEnv start
 
@@ -1083,7 +1087,8 @@ def inBase (lib : System.FilePath) (n : Name) : IO Bool := do
   unless ← file.pathExists do return false
   return (← IO.FS.realPath file).toString.startsWith ((← IO.FS.realPath lib).toString ++ "/")
 
-/-- Decides about functions of the module in the file `main`. `sysroot` is the toolchain, `terms` the folder with
+/-- Decides about functions of the module in the file `main`: the kernel has checked the statement about `f`, and the compiled code of `f` is that of
+its definition compiled alone and has no known effect. It is the only way to an `Accepted`. `sysroot` is the toolchain, `terms` the folder with
 the compiled `Rules.Term`, `Rules.Total`, `Rules.Wide` and `Rules.Join`. -/
 unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : IO (List (Except String Accepted)) := do
   searchPathRef.set [sysroot / "lib" / "lean"]
@@ -1111,8 +1116,8 @@ unsafe def acceptAll (sysroot terms main : System.FilePath) (fs : List Name) : I
     let act := tryCatchRuntimeEx act fun e => return .error (← e.toMessageData.toString)
     return (← act.toIO { fileName := "", fileMap := "".toFileMap, maxHeartbeats := Core.getMaxHeartbeats {} } { env }).1
   fs.mapM fun f => do
-    match ← limited env (accept program other code f) with
+    match ← limited env (proved program other code f) with
     | .error why => return .error why
-    | .ok a => limited alone do compiledAgain program marks code twice f; return .ok a
+    | .ok (spec, statement, axioms) => limited alone do compiledAgain program marks code twice f; return .ok { spec, statement, axioms }
 
 end Entry.Gate

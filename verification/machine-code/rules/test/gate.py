@@ -1,4 +1,5 @@
-"""The search on programs that try to deceive it, and on some that it should read. After `lake build gate`:
+"""The search on programs that try to deceive it, and on some that it should read; `Public.lean` has the test that there is no other way to an
+acceptance. After `lake build gate`:
 python3 test/gate.py .lake/build/bin/gate "$(lake env which lean)" "$(lake env lean --print-prefix)" [CASE...]
 """
 import os, shutil, subprocess, sys, tempfile
