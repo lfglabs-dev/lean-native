@@ -391,14 +391,33 @@ theorem liftD_comp {n₀ N : Nat} {ρ : AMap} {Q : Val → Heap → Prop} (hb : 
   obtain ⟨σ', hσ, v', h', hq, hv', H2⟩ := hL
   exact liftD_trans hb ⟨σ', hσ, v', h', hq, hv', drel_of_heapRel H2⟩
 
-/-- The optimized heap is related to itself by the identity. -/
-theorem drel_self {ρ : AMap} {hR hO : Heap} (H : DRel ρ hR hO) :
-    HeapRel 0 (idBelow hO.nextAddr) hO hO := by
+/-- `ρ` is the identity below `n₀`: it moves none of the objects that exist before the run starts. -/
+def Keeps (n₀ : Nat) (ρ : AMap) : Prop := ∀ a, a < n₀ → ρ a = some a
+
+theorem keeps_zero (ρ : AMap) : Keeps 0 ρ := fun _ h => absurd h (Nat.not_lt_zero _)
+
+theorem Keeps.mono {n₀ : Nat} {ρ ρ' : AMap} (hK : Keeps n₀ ρ) (he : AExt ρ ρ') : Keeps n₀ ρ' :=
+  fun a h => he a a (hK a h)
+
+theorem Keeps.anti {n₀ n₁ : Nat} {ρ : AMap} (hK : Keeps n₁ ρ) (h : n₀ ≤ n₁) : Keeps n₀ ρ :=
+  fun a ha => hK a (Nat.lt_of_lt_of_le ha h)
+
+theorem keeps_idBelow {n₀ N : Nat} (h : n₀ ≤ N) : Keeps n₀ (idBelow N) :=
+  fun _ ha => idBelow_of_lt (Nat.lt_of_lt_of_le ha h)
+
+/-- Kept addresses are allocated in the optimized heap too. -/
+theorem Keeps.le_next {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (hK : Keeps n₀ ρ) (H : DRel ρ hR hO) :
+    n₀ ≤ hO.nextAddr :=
+  Nat.le_of_not_lt fun h => absurd (H.bound _ _ (hK _ h)).2 (Nat.lt_irrefl _)
+
+/-- The optimized heap is related to itself by the identity, which fixes every address below `n₀`. -/
+theorem drel_selfFrom {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : DRel ρ hR hO)
+    (hn : n₀ ≤ hO.nextAddr) : HeapRel n₀ (idBelow hO.nextAddr) hO hO := by
   have hb : ∀ a b, ρ a = some b → b < hO.nextAddr := fun a b h => (H.bound a b h).2
   have hlive : ∀ b, hO.isLive b = true → b < hO.nextAddr := fun b hl => by
     obtain ⟨a, -, ha⟩ := H.liveO b hl; exact hb a b ha
   refine ⟨fun a1 a2 b h1 h2 => (idBelow_some h1).1.symm.trans (idBelow_some h2).1,
-    fun a b h _ => (idBelow_some h).1.symm, Nat.zero_le _, Nat.zero_le _, fun a b h => ?_,
+    fun a b h _ => (idBelow_some h).1.symm, hn, hn, fun a b h => ?_,
     fun a hl => ⟨a, idBelow_of_lt (hlive a hl)⟩, fun b hl => ⟨b, idBelow_of_lt (hlive b hl)⟩,
     fun a b h => ?_, H.posO, H.posO, H.nodupO, H.nodupO⟩
   · obtain ⟨rfl, ha⟩ := idBelow_some h; exact ⟨ha, ha⟩
@@ -411,6 +430,9 @@ theorem drel_self {ρ : AMap} {hR hO : Heap} (H : DRel ρ hR hO) :
       obtain ⟨o'', ho'', hrel⟩ := H.look a0 a o ha0 hl0
       obtain rfl := Option.some.inj (hl.symm.trans ho'')
       exact ⟨rfl, rfl, rfl, valsRel_self hb hrel.2.2.2⟩
+
+theorem drel_self {ρ : AMap} {hR hO : Heap} (H : DRel ρ hR hO) :
+    HeapRel 0 (idBelow hO.nextAddr) hO hO := drel_selfFrom H (Nat.zero_le _)
 
 /-! ## Guards -/
 
