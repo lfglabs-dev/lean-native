@@ -51,7 +51,8 @@ structure Table where
 
 def tableFile := "table.json"
 def refusalFile := "refusal"
-/-- The mark: everything that can refuse the kernel is behind, and publishing begins. -/
+/-- The mark: everything that can refuse the kernel is behind, and publishing begins. The remarks run of `--clang-remarks`
+    comes after it, so its error is the error of the build and not a refusal. -/
 def doneFile := "installed"
 /-- Where 2 leaves the working directory if `LEAN_NATIVE_KEEP_WORK_DIR` asks for it. -/
 def keepVar := "LEAN_NATIVE_KEEP_WORK_DIR"
