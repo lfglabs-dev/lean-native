@@ -1634,6 +1634,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_dup
   , ``LeanNative.Proofs.Passes.InlineUpReject.type_not_ok
   , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_type
+  , ``LeanNative.Proofs.Passes.InlineUpReject.reuse_not_ok
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_reuse
   , ``LeanNative.Proofs.Passes.PipelineRefines.forwarded_refines
   , ``LeanNative.Proofs.Passes.PipelineInline.beforeCountdown_refinesUp_checked
   , ``LeanNative.Proofs.Passes.PipelineInline.optimizeModule_refinesUp_checked
