@@ -112,9 +112,9 @@ theorem rtOracleSS_shimSSet : ShimSSet rtOracleSS modelAlloc := by
   · intro x n hd
     exact ByteMem.readBytesAt_writeBytesAt_disjoint _ _ _ _ _ (by rw [hlen]; exact hd)
 
-theorem rtOracleSS_shimSGet : ShimSGet rtOracleSS := by
-  intro φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
-  obtain ⟨lv', horc, hrel⟩ := rtOracleS_shimSGet φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
+theorem rtOracleSS_shimSGet : ShimSGet rtOracleSS modelAlloc := by
+  intro φ h σ n a o lv off s r sym w H hR hv hl hoff hal hr hoff31 hsh
+  obtain ⟨lv', horc, hrel⟩ := rtOracleS_shimSGet φ h σ n a o lv off s r sym w H hR hv hl hoff hal hr hoff31 hsh
   have e : scSet? sym = none := by
     cases s <;> simp [ctorGetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> rfl
   refine ⟨lv', ?_, hrel⟩

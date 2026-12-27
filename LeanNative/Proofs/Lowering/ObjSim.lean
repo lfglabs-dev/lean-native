@@ -14,7 +14,8 @@ Allocation room: the fragment checks syntactically that a path has at most one `
 only by a pure tail (`pCodeO`: read-only object `letOp`s, then `ret`). The room premise is
 `R σ.mem (blocksOf φ h) (allocBudget c)`: the allocator state covers the allocation. It survives `rcDec`
 (`rcDec_env_inv`, from `ShimOwn`), calls (`call_mem`, from `MemFrame`) and letOps (memory unchanged). The pure tail
-after the allocation needs neither room nor `HInv` (`pure_sim`).
+after the allocation needs neither room nor `HInv`, only the allocator state for some room, since its
+projections read live cells (`pure_sim`).
 -/
 
 namespace LeanNative.Proofs.Lowering.ObjRel
@@ -33,27 +34,28 @@ theorem call_mem {R : RunCall} {ok : String → Bool} {σ σ' : ExecState} {r : 
     simp at hx
     subst hx; exact hMF _ _ _ _ _ _ hok hR
 
-/-- The read-only object `letOp`s the straight-line object fragment admits. -/
+/-- The read-only object `letOp`s the straight-line object fragment admits. A scalar projection must be
+naturally aligned, because the C getter loads through a typed pointer. -/
 def sOpOK : PrimOp → List VarId → Bool
   | .projObj _, [_] => true
-  | .projScalar _ _, [_] => true
+  | .projScalar off s, [_] => decide (off % s.byteSize = 0)
   | .box s, [_] => decide (s = .i32)
   | .unbox s, [_] => decide (s = .i32) || decide (s = .i8)
   | _, _ => false
 
 /-- The oracle clauses the object fragment uses. `R` is the runtime's allocator state. -/
 def ObjShims (oracle : Oracle) (R : AllocState) : Prop :=
-  ShimOwn oracle R ∧ ShimBox64 oracle ∧ ShimProj oracle ∧ ShimSGet oracle ∧ ShimBox32 oracle ∧
+  ShimOwn oracle R ∧ ShimBox64 oracle ∧ ShimProj oracle R ∧ ShimSGet oracle R ∧ ShimBox32 oracle ∧
     ShimAllocS oracle R ∧ ShimCSet oracle R ∧ ShimSSet oracle R
 
 theorem opO_step {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat)
     {st st1 : LowerState} {d : VarId} {ty : LNIRType} {op : PrimOp} {args : List VarId} {ins : List LLVMInstr}
     (hok : sOpOK op args = true) (hl : lowerPrimOp st d ty op args = some (ins, st1)) :
-    OpStepO oracle mod_ k st st1 d op args ins := by
+    OpStepO oracle R mod_ k st st1 d op args ins := by
   obtain ⟨-, hO, hP, hG, hB, -⟩ := hS
   rcases args with _ | ⟨a, _ | ⟨_, _⟩⟩ <;> cases op <;> simp [sOpOK] at hok
   case cons.nil.projObj => exact projObj_step hP hM k hl
-  case cons.nil.projScalar => exact projScalar_step hG hM k hl
+  case cons.nil.projScalar => exact projScalar_step hG hM k hok hl
   case cons.nil.box => subst hok; exact box32_step hB hM k hl
   case cons.nil.unbox =>
     rcases hok with rfl | rfl
@@ -86,12 +88,12 @@ def oOK (op : PrimOp) (args : List VarId) : Bool := sOpOK op args || opL op args
 theorem oO_step {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat)
     {st st1 : LowerState} {d : VarId} {ty : LNIRType} {op : PrimOp} {args : List VarId} {ins : List LLVMInstr}
     (hok : oOK op args = true) (hl : lowerPrimOp st d ty op args = some (ins, st1)) :
-    OpStepO oracle mod_ k st st1 d op args ins := by
+    OpStepO oracle R mod_ k st st1 d op args ins := by
   simp only [oOK, Bool.or_eq_true] at hok
   rcases hok with hok | hok
   · exact opO_step hS hM k hok hl
   · obtain ⟨a1, a2, a3, a4, a5, a6⟩ := op_stepL hok hl
-    exact ⟨a1, a2, a3, a4, a5, fun φ h env σ vals v hE _ hargs hev => a6 _ φ env σ h vals v hE hargs hev⟩
+    exact ⟨a1, a2, a3, a4, a5, fun φ h env σ _ vals v hE _ _ hargs hev => a6 _ φ env σ h vals v hE hargs hev⟩
 
 theorem mapM_ptrs {env : VarEnv} {n : Nat} (hP : EnvPtrs env n) :
     ∀ (args : List VarId) vals, args.mapM env.lookup? = some vals → ∀ c, Val.ptr c ∈ vals → c < n
@@ -162,18 +164,18 @@ theorem ret_simO {rt : LLVMType} {R : RunCall} {prog : ProgEnv} {J : JPEnv} {fue
     are unchanged. -/
 theorem pure_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShims oracle R) {mod_ : LLVMModule}
     (hM : NoShimFns mod_) (k : Nat) (prog : ProgEnv) (J : JPEnv) :
-    ∀ fuel lbl acc st c st' env h Q σ φ, pCodeO c = true →
+    ∀ fuel lbl acc st c st' env h Q σ φ m, pCodeO c = true →
       lowerCodeCFG rt fuel lbl [] acc st c = some st' → EnvLLO φ st env σ → HeapMemS φ h σ.mem →
-      OmniEval prog env J h c Q →
+      R σ.mem (blocksOf φ h) m → OmniEval prog env J h c Q →
       ∃ more op ty v σ', st'.blocks = st.blocks ++
           [{ label := lbl, phis := [], body := acc ++ more, term := .ret (some (rt, op)) }] ∧
         execInstrsBy (RC oracle mod_ k) σ more = .inr σ' ∧ Q v h ∧ VRel φ ty v (evalTypedOperand σ' rt op) ∧
         HeapMemS φ h σ'.mem ∧ llvmTypeOfLNIR ty = rt ∧ st'.allJps = st.allJps := by
   intro fuel
   induction fuel with
-  | zero => intro lbl acc st c st' env h Q σ φ _ hl; simp [lowerCodeCFG] at hl
+  | zero => intro lbl acc st c st' env h Q σ φ m _ hl; simp [lowerCodeCFG] at hl
   | succ n ih =>
-    intro lbl acc st c st' env h Q σ φ hc hl hE H hO
+    intro lbl acc st c st' env h Q σ φ m hc hl hE H hR hO
     cases c
     case ret x =>
       obtain ⟨op, ty, v, hb, hx, hQ, hv, ht, hj⟩ := ret_simO (R := RC oracle mod_ k) hl hE hO
@@ -191,7 +193,7 @@ theorem pure_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShi
               (v := evalLit (.word s bv)) hE
               ⟨by simp [evalLit, ValLL, evalOperand, constWordOp, BitVec.ofNat_toNat],
                 by simp [evalLit, ValNorm, clamp_idem]⟩ ⟨_, _, rfl⟩
-            exact ih lbl acc (st.bindVar _ _ _) c st' _ h Q σ φ hc hl hE' H hk
+            exact ih lbl acc (st.bindVar _ _ _) c st' _ h Q σ φ m hc hl hE' H hR hk
         · simp [lowerCodeCFG, hty] at hl
       | _ => simp [pCodeO] at hc
     case letOp dst ty op args c =>
@@ -204,9 +206,9 @@ theorem pure_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShi
         obtain ⟨-, hb, hj, -, -, hstep⟩ := oO_step hS hM k hc.1 hp
         cases hO with
         | letOp hargs hprim hk =>
-          obtain ⟨σ1, hx1, hE1, hm, -⟩ := hstep φ h env σ _ _ hE H hargs hprim
+          obtain ⟨σ1, hx1, hE1, hm, -⟩ := hstep φ h env σ _ _ _ hE H hR hargs hprim
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
-            ih lbl (acc ++ ins) st1 c st' _ h Q σ1 φ hc.2 hl hE1 (by rw [hm]; exact H) hk
+            ih lbl (acc ++ ins) st1 c st' _ h Q σ1 φ m hc.2 hl hE1 (by rw [hm]; exact H) (by rw [hm]; exact hR) hk
           refine ⟨ins ++ more, op', ty', v', σ', ?_, ?_, hQ, hv, H', ht, hj'.trans hj⟩
           · rw [hb', hb]; simp
           · rw [execInstrsBy_append, hx1]; exact hx'
@@ -290,7 +292,7 @@ theorem obj_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShim
         obtain ⟨-, hb, hj, hls, hxs, hstep⟩ := oO_step hS hM k hc.1 hp
         cases hO with
         | letOp hargs hprim hk =>
-          obtain ⟨σ1, hx1, hE1, hm, -⟩ := hstep φ h env σ _ _ hE H hargs hprim
+          obtain ⟨σ1, hx1, hE1, hm, -⟩ := hstep φ h env σ _ _ _ hE H hR hargs hprim
           obtain ⟨more, op', ty', v', σ', h', φ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
             ih lbl (acc ++ ins) st1 c st' _ h Q σ1 φ hc.2 hl hE1 (hP.bind (oO_ptrs hc.1 hI.1 (mapM_ptrs hP _ _ hargs) hprim))
               (by rw [hm]; exact H) hI (by rw [hm]; exact hR) (hls.trans hL) (hxs.trans hX) hk
@@ -381,11 +383,11 @@ theorem obj_sim (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShim
           have hsb := scPairs_bytes hsv'
           rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs + 0 by
             rw [hsb]; rfl] at hR
-          obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
+          obtain ⟨σ1, φ', hx1, H1, hR1, -, hE1, -, -, -⟩ :=
             alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2 hM k hE hP he H hI.1 hov hsv'
               hc.1.1 hR (by rw [hsb]; exact hc.1.2.2) hc.2.1 hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
-            pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2.2 hl hE1 H1 hk
+            pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' _ hc.2.2 hl hE1 H1 hR1 hk
           have hsv := emitCtorInitSeq_st he
           refine ⟨ins ++ more, op', ty', v', σ', _, φ', ?_, ?_, hQ, hv, H', ht, ?_⟩
           · rw [hb']; simp [LowerState.bindVar, hsv.2.2.2.1]

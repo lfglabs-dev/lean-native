@@ -284,7 +284,7 @@ theorem rtOracleC_fun {f : String} (h1 : f ≠ "lean_native_rt_box_uint32") (h2 
 
 /-- One oracle satisfies every Track B clause. -/
 theorem rtOracleC_all : ShimOwn rtOracleC modelAlloc ∧ ShimBox64 rtOracleC ∧ ShimAllocS rtOracleC modelAlloc ∧
-    ShimCSet rtOracleC modelAlloc ∧ ShimSGet rtOracleC ∧ ShimSSet rtOracleC modelAlloc ∧ ShimBox32 rtOracleC := by
+    ShimCSet rtOracleC modelAlloc ∧ ShimSGet rtOracleC modelAlloc ∧ ShimSSet rtOracleC modelAlloc ∧ ShimBox32 rtOracleC := by
   have e1 := rtOracleC_fun (f := "lean_native_rt_inc") (by decide) (by decide)
   have e2 := rtOracleC_fun (f := "lean_native_rt_dec") (by decide) (by decide)
   have e3 := rtOracleC_fun (f := "lean_native_rt_alloc_ctor") (by decide) (by decide)
@@ -296,11 +296,11 @@ theorem rtOracleC_all : ShimOwn rtOracleC modelAlloc ∧ ShimBox64 rtOracleC ∧
   · simp only [ShimBox64, e4, e5]; exact ⟨rtOracle_box, rtOracle_unbox⟩
   · simp only [ShimAllocS, e3]; exact rtOracleB_shimAllocS
   · simp only [ShimCSet, e6]; exact rtOracleB_shimCSet
-  · intro φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
+  · intro φ h σ n a o lv off s r sym w H hR hv hl hoff hal hr hoff31 hsh
     have e : rtOracleC sym = rtOracleB sym := by
       apply rtOracleC_fun <;>
         cases s <;> simp [ctorGetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> decide
-    rw [e]; exact rtOracleB_shimSGet φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
+    rw [e]; exact rtOracleB_shimSGet φ h σ n a o lv off s r sym w H hR hv hl hoff hal hr hoff31 hsh
   · intro σ B n k sz p off s sym w v hsh
     have e : rtOracleC sym = rtOracleB sym := by
       apply rtOracleC_fun <;>

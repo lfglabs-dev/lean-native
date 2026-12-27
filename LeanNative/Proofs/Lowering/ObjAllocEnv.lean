@@ -163,7 +163,8 @@ theorem alloc_env_step {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracl
     {n : Nat} (htag : tag < 244) (hroom : R σ.mem (blocksOf φ h) (16 + 8 * objs.length + scBytes scPairs + n))
     (hsz : scBytes scPairs < 1024) (halg : scAligned (objs.length * 8) (scs.map (·.2)) = true)
     (hal : heapAlloc h tag objVals scPairs = some (v, h')) :
-    ∃ σ' φ', execInstrsBy (RC oracle mod_ k) σ ins = .inr σ' ∧ HeapMemS φ' h' σ'.mem ∧ PtrsBelow h' ∧
+    ∃ σ' φ', execInstrsBy (RC oracle mod_ k) σ ins = .inr σ' ∧ HeapMemS φ' h' σ'.mem ∧ R σ'.mem (blocksOf φ' h') n ∧
+      PtrsBelow h' ∧
       EnvLLO φ' (st1.bindVar dst .obj (.reg (varReg dst st.nextTmp))) (env.bind dst v) σ' ∧
       EnvPtrs (env.bind dst v) h'.nextAddr ∧ σ'.globals = σ.globals ∧ (∀ b, b < h.nextAddr → φ' b = φ b) := by
   have hzip := scPairs_zip scs scPairs hsv
@@ -210,7 +211,7 @@ theorem alloc_env_step {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracl
   have hlb : (scPairs.map Prod.snd).length = scs.length := by rw [List.length_map]; exact hlp
   have hlq : (objVals.map (valWord φ)).length = objs.length := by rw [List.length_map]; exact hlo
   rw [hzip] at hroom hsz hal
-  obtain ⟨σ', lv, φ', hx, hregs, hglob, HS', hPB', hrel, hag⟩ :=
+  obtain ⟨σ', lv, φ', hx, hregs, hglob, HS', hR', hPB', hrel, hag⟩ :=
     ctorInit_instrs_sim hA hC hS mod_ k (hM _ (by simp)) (hM _ (by simp))
       (fun s sym w hs => hM _ (ctorSetScalarShim_prefix hs)) he σ objVals _ _ hlo hlq hlb hobj hsc HS hPB
       htag hroom hsz halg hal
@@ -228,7 +229,7 @@ theorem alloc_env_step {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracl
       have hlv : evalOperand σ' (.reg (varReg dst st.nextTmp)) = lv := by
         simp [evalOperand, lookupReg, hregs]
       rw [hlv]; exact hrel)
-  refine ⟨σ', φ', hx, HS', hPB', hE1.congr (by simp [LowerState.bindVar, s1, LowerState.freshVarReg])
+  refine ⟨σ', φ', hx, HS', hR', hPB', hE1.congr (by simp [LowerState.bindVar, s1, LowerState.freshVarReg])
     (by simp [LowerState.bindVar, s2, LowerState.freshVarReg])
     (by simp [LowerState.bindVar, s3, LowerState.freshVarReg]), ?_, hglob, hag⟩
   have hn2 := hvn.2

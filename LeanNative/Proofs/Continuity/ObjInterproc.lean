@@ -411,7 +411,7 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShi
         have hN1 : EnvNoUsize st1 := lowerPrimOp_envNoUsize hN hc.1 hp (by simp only [noUsizeUnitCode, Bool.and_eq_true] at hnc; exact hnc.1)
         cases hO with
         | letOp hargs hprim hk =>
-          obtain ⟨σ1, hx1, hE1, hm, -⟩ := hstep φ h env σ _ _ hE H hargs hprim
+          obtain ⟨σ1, hx1, hE1, hm, -⟩ := hstep φ h env σ _ _ _ hE H hR hargs hprim
           obtain ⟨more, op', ty', v', σ', h', φ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
             ih lbl (acc ++ ins) st1 c st' _ h Q σ1 φ hc.2 (by simp only [noUsizeUnitCode, Bool.and_eq_true] at hnc; exact hnc.2) hl hE1 hN1 (hP.bind (oO_ptrs hc.1 hI.1 (mapM_ptrs hP _ _ hargs) hprim))
               (by rw [hm]; exact H) hI (by rw [hm]; exact hR) (hls.trans hL) (hxs.trans hX) hk
@@ -507,11 +507,11 @@ theorem obj_simN (rt : LLVMType) {oracle : Oracle} {R : AllocState} (hS : ObjShi
           have hsb := scPairs_bytes hsv'
           rw [show allocBudget (.alloc dst tag objs scs c) = 16 + 8 * objs.length + scBytes scPairs + 0 by
             rw [hsb]; rfl] at hR
-          obtain ⟨σ1, φ', hx1, H1, -, hE1, -, -, -⟩ :=
+          obtain ⟨σ1, φ', hx1, H1, hR1, -, hE1, -, -, -⟩ :=
             alloc_env_step hS.2.2.2.2.2.1 hS.2.2.2.2.2.2.1 hS.2.2.2.2.2.2.2 hM k hE hP he H hI.1 hov hsv'
               hc.1.1 hR (by rw [hsb]; exact hc.1.2.2) hc.2.1 hal
           obtain ⟨more, op', ty', v', σ', hb', hx', hQ, hv, H', ht, hj'⟩ :=
-            pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' hc.2.2 hl hE1 H1 hk
+            pure_sim rt hS hM k prog J _ _ _ _ c st' _ _ Q σ1 φ' _ hc.2.2 hl hE1 H1 hR1 hk
           have hsv := emitCtorInitSeq_st he
           refine ⟨ins ++ more, op', ty', v', σ', _, φ', ?_, ?_, hQ, hv, H', ht, ?_⟩
           · rw [hb']; simp [LowerState.bindVar, hsv.2.2.2.1]

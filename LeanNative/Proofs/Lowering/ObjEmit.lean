@@ -309,8 +309,8 @@ theorem shim_w {s : ScalarTy} {sym : String} {w : IntWidth} (h : ctorSetScalarSh
 - `HeapMemS` and `PtrsBelow`.
 
 Under `ShimAllocS`, `ShimCSet` and `ShimSSet`, `ins` executes to a state that binds `d` to `lv`. The new
-memory relates `heapAlloc h tag objVals scs'` under an extension `φ'` of `φ`, with `HeapMemS` and
-`PtrsBelow` re-established and `ValRel φ' v lv`. -/
+memory relates `heapAlloc h tag objVals scs'` under an extension `φ'` of `φ`, with `HeapMemS`, the
+allocator state and `PtrsBelow` re-established and `ValRel φ' v lv`. -/
 theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hC : ShimCSet oracle R)
     (hS : ShimSSet oracle R) (mod_ : LLVMModule) (k : Nat)
     (hnfA : mod_.fns.find? (fun f => f.name == "lean_native_rt_alloc_ctor") = none)
@@ -336,7 +336,7 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
     (hal : heapAlloc h tag objVals (List.zipWith (fun x bv => (x.2, bv)) scs bvs) = some (v, h')) :
     ∃ es' lv φ', execInstrsBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) es ins = .inr es' ∧
       es'.regs = (d, lv) :: es.regs ∧ es'.globals = es.globals ∧
-      HeapMemS φ' h' es'.mem ∧ PtrsBelow h' ∧ ValRel φ' v lv ∧ (∀ b, b < h.nextAddr → φ' b = φ b) := by
+      HeapMemS φ' h' es'.mem ∧ R es'.mem (blocksOf φ' h') n ∧ PtrsBelow h' ∧ ValRel φ' v lv ∧ (∀ b, b < h.nextAddr → φ' b = φ b) := by
   obtain ⟨-, hlen, objOps, scR, ⟨hl1, ho1⟩, ⟨hl2, ho2⟩, rfl⟩ := emitCtorInitSeq_shape he
   have htot := foldl_bytes scs bvs 0 hlb
   rw [Nat.zero_add] at htot
@@ -395,7 +395,7 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
     hB2 (by omega) (by rw [sc_types_eq scR scs hl2 hty]; exact halg)
     (by rw [zip_sc_eq scR scs bvs hl2 hty]; omega) (by rw [zip_sc_eq scR scs bvs hl2 hty]; omega)
   rw [zip_sc_eq scR scs bvs hl2 hty] at hr3
-  obtain ⟨φ', HS', hP', hrel, hag⟩ := allocInit_sim (qs := qs) hA hC hS (BitVec.ofNat 32 tag) HS hP
+  obtain ⟨φ', HS', hR', hP', hrel, hag⟩ := allocInit_sim (qs := qs) hA hC hS (BitVec.ofNat 32 tag) HS hP
     (by omega) htag (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)])
     (by rw [hlo]; exact hroom) hsz (by rw [hlo, zip_types_eq scs bvs hlb]; exact halg)
     ⟨by omega, fun j w hw => by
@@ -406,7 +406,7 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
       exact ⟨q, hq, (hobj j x op q w hx hlv hq hw).1⟩⟩
     (by rw [hlo]; exact ho) (fun p hp => by cases hp; exact hr2)
     (fun p hp => by cases hp; rw [hlo]; exact hr3) hal
-  refine ⟨{ es1 with mem := σ3 }, _, φ', ?_, rfl, rfl, HS', hP', hrel, hag⟩
+  refine ⟨{ es1 with mem := σ3 }, _, φ', ?_, rfl, rfl, HS', hR', hP', hrel, hag⟩
   simp only [execInstrsBy, hstep]
   rw [execInstrsBy_append, hx2]
   simp only
