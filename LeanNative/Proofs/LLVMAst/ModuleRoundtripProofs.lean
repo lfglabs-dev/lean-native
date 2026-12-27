@@ -67,6 +67,9 @@ private theorem tl_0x : "0x".toList = ['0', 'x'] := rfl
 private theorem tl_alloca : "alloca ".toList = ['a', 'l', 'l', 'o', 'c', 'a', ' '] := rfl
 private theorem tl_load : "load".toList = ['l', 'o', 'a', 'd'] := rfl
 private theorem tl_store : "store".toList = ['s', 't', 'o', 'r', 'e'] := rfl
+private theorem tl_loadAtomic : "load atomic ".toList = ['l', 'o', 'a', 'd', ' ', 'a', 't', 'o', 'm', 'i', 'c', ' '] := rfl
+private theorem tl_storeAtomic : "store atomic ".toList = ['s', 't', 'o', 'r', 'e', ' ', 'a', 't', 'o', 'm', 'i', 'c', ' '] := rfl
+private theorem tl_monotonic : " monotonic".toList = [' ', 'm', 'o', 'n', 'o', 't', 'o', 'n', 'i', 'c'] := rfl
 private theorem tl_icmp : "icmp ".toList = ['i', 'c', 'm', 'p', ' '] := rfl
 private theorem tl_fcmp : "fcmp ".toList = ['f', 'c', 'm', 'p', ' '] := rfl
 private theorem tl_bitcast : "bitcast ".toList = ['b', 'i', 't', 'c', 'a', 's', 't', ' '] := rfl
@@ -1503,11 +1506,44 @@ private theorem parseVolatile_before_type (vol : Bool) (ty : LLVMType) (tail : L
     | vec _ _ => simp [PP.ppType, PP.typeChars, Parse.parseVolatile]
 
 
+/-- No type starts like `atomic`. -/
+private theorem not_atomic (vol : Bool) (ty : LLVMType) (tail : List Char) :
+    Parse.parseLit [' ', 'a', 't', 'o', 'm', 'i', 'c', ' ']
+      ((PP.ppVolatile vol).toList ++ ' ' :: ((PP.ppType ty).toList ++ tail)) = none := by
+  cases vol with
+  | true => rfl
+  | false =>
+    simp only [PP.ppVolatile, Bool.false_eq_true, ↓reduceIte, tl_empty, List.nil_append]
+    cases ty with
+    | void => rfl
+    | int w => cases w <;> rfl
+    | float fw => cases fw <;> rfl
+    | ptr a => by_cases hz : a == 0 <;> simp [PP.ppType, PP.typeChars, hz] <;> rfl
+    | structFields pk fs => cases pk <;> cases fs <;> simp [PP.ppType, PP.typeChars, Parse.parseLit]
+    | array _ _ => simp [PP.ppType, PP.typeChars, Parse.parseLit]
+    | vec _ _ => simp [PP.ppType, PP.typeChars, Parse.parseLit]
+
+private theorem parseMonotonicPtr_append (as_ : AddrSpace) (ptrOp : Operand) (align : Nat) (rest : List Char)
+    (hptr : WellFormedRawOp (.ptr as_) ptrOp) (hal : ValidAlign align) (hnd : NotDigitHead ('\n' :: rest)) (hnc : NotCommaHead ('\n' :: rest)) :
+    Parse.parseMonotonicPtr (',' :: ' ' :: ((PP.ppPtr as_).toList ++ ' ' :: ((PP.ppVal ptrOp).toList ++
+      ' ' :: 'm' :: 'o' :: 'n' :: 'o' :: 't' :: 'o' :: 'n' :: 'i' :: 'c' :: ((PP.ppAlign align).toList ++ '\n' :: rest)))) =
+      some ((as_, ptrOp, align), '\n' :: rest) := by
+  simp only [Parse.parseMonotonicPtr, Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
+  rcases op_head_ne_a (.ptr as_) ptrOp hptr with ⟨c, cs, hca, hop⟩
+  have hpsuf : PP.ValidTypeSuffix (' ' :: ((PP.ppVal ptrOp).toList ++
+      ' ' :: 'm' :: 'o' :: 'n' :: 'o' :: 't' :: 'o' :: 'n' :: 'i' :: 'c' :: ((PP.ppAlign align).toList ++ '\n' :: rest))) := by
+    rw [hop, List.cons_append]; exact .spaceNeA c _ hca
+  rw [parsePtrAddrSpace_append as_ _ hpsuf]
+  simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
+  rw [parseOp_raw_append (.ptr as_) ptrOp _ hptr (by simp [NotIdentHead, isIdentChar]) (by simp [NotDigitHead, isDigitChar])]
+  simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
+  rw [parseAlign_append align ('\n' :: rest) hal hnd hnc]
+
 private theorem parseDst_alloca (dst : RegName) (cs : List Char) :
     Parse.parseDstInstrRhs dst ('a' :: 'l' :: 'l' :: 'o' :: 'c' :: 'a' :: ' ' :: cs) =
       (do let (ty, r1) ← Parse.parseTypeFull cs; let (al, r2) := Parse.parseAlign r1; some (.alloca dst ty al, r2)) := rfl
 private theorem parseDst_load (dst : RegName) (cs : List Char) :
-    Parse.parseDstInstrRhs dst ('l' :: 'o' :: 'a' :: 'd' :: cs) =
+    Parse.parseDstInstrRhs dst ('l' :: 'o' :: 'a' :: 'd' :: cs) = (Parse.parseLoadMonotonic dst cs).or
       (do let (vol, r1) := Parse.parseVolatile cs; let r2 ← Parse.parseLit [' '] r1
           let (ty, r3) ← Parse.parseTypeFull r2; let r4 ← Parse.parseLit [',', ' '] r3
           let (as_, r5) ← Parse.parsePtrAddrSpace r4; let r6 ← Parse.parseLit [' '] r5
@@ -1793,7 +1829,8 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
         'l' :: 'o' :: 'a' :: 'd' :: ((PP.ppVolatile vol).toList ++ ' ' :: ((PP.ppType ty).toList ++ ',' :: ' ' :: ((PP.ppPtr as_).toList ++ ' ' :: ((PP.ppVal ptrOp).toList ++ ((PP.ppAlign align).toList ++ '\n' :: rest))))) := by
       simp only [str_append_toList, List.append_assoc, tl_load, tl_icmp, tl_fcmp, tl_atomicrmw, tl_insElem, tl_extElem, tl_sp, tl_comma, List.cons_append, List.nil_append]
     rw [h2]
-    rw [parseDst_load]
+    rw [parseDst_load, Parse.parseLoadMonotonic, not_atomic vol ty _]
+    simp only [Bind.bind, Option.bind, Option.none_or]
     rw [parseVolatile_before_type vol ty _]
     simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
     rw [parseTypeFull_append ty _ (.comma _)]
@@ -1817,7 +1854,9 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
         's' :: 't' :: 'o' :: 'r' :: 'e' :: ((PP.ppVolatile vol).toList ++ ' ' :: ((PP.ppType ty).toList ++ ' ' :: ((PP.ppBareVal ty valOp).toList ++ ',' :: ' ' :: ((PP.ppPtr as_).toList ++ ' ' :: ((PP.ppVal ptrOp).toList ++ ((PP.ppAlign align).toList ++ '\n' :: rest)))))) := by
       simp only [PP.ppInstr, PP.ppTypedOperand, str_append_toList, List.append_assoc, tl_store, tl_sp, tl_comma, List.cons_append, List.nil_append]
     rw [h2]
-    simp only [Parse.parseInstr]
+    simp only [Parse.parseInstr, Parse.parseStoreMonotonic, Parse.parsePlainStore]
+    rw [not_atomic vol ty _]
+    simp only [Bind.bind, Option.bind, Option.none_or]
     rw [parseVolatile_before_type vol ty _]
     simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
     have hreT : (PP.ppType ty).toList ++ ' ' :: ((PP.ppBareVal ty valOp).toList ++ ',' :: ' ' :: ((PP.ppPtr as_).toList ++ ' ' :: ((PP.ppVal ptrOp).toList ++ ((PP.ppAlign align).toList ++ '\n' :: rest)))) =
@@ -2193,6 +2232,29 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
     rw [parseOrdering_append ord _]
     simp only [Bind.bind, Option.bind]
     rw [parseAlign_append align ('\n' :: rest) hal hndNL hncNL]
+  | loadMonotonic dst w ptrOp align as_ =>
+    rcases hwf with ⟨hdst, hptr, hal⟩
+    have h1 : PP.ppInstr (.loadMonotonic dst w ptrOp align as_) =
+        "%" ++ dst ++ " = " ++ ("load atomic " ++ w.pp ++ ", " ++ PP.ppPtr as_ ++ " " ++ PP.ppVal ptrOp ++ " monotonic" ++ PP.ppAlign align) := by
+      simp only [PP.ppInstr, String.append_assoc]; rw [← @String.append_assoc " = "]; rfl
+    rw [h1, parseInstr_dst_prefix dst _ _ hdst]
+    simp only [str_append_toList, List.append_assoc, tl_loadAtomic, tl_monotonic, tl_sp, tl_comma, List.cons_append, List.nil_append]
+    rw [parseDst_load, Parse.parseLoadMonotonic]
+    simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
+    rw [parseIntWidth_append w _ (fun c _ h => by injection h with hc; subst hc; decide)]
+    simp only [Bind.bind, Option.bind]
+    rw [parseMonotonicPtr_append as_ ptrOp align rest hptr hal hndNL hncNL]
+    rfl
+  | storeMonotonic w valOp ptrOp align as_ =>
+    rcases hwf with ⟨hval, hptr, hal⟩
+    simp only [PP.ppInstr, str_append_toList, List.append_assoc, tl_storeAtomic, tl_monotonic, tl_sp, tl_comma, List.cons_append, List.nil_append]
+    simp only [Parse.parseInstr, Parse.parseStoreMonotonic, Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
+    rw [parseIntWidth_append w _ (fun c _ h => by injection h with hc; subst hc; decide)]
+    simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
+    rw [parseOp_raw_append (.int w) valOp _ hval (by simp [NotIdentHead, isIdentChar]) (by simp [NotDigitHead, isDigitChar])]
+    simp only [Bind.bind, Option.bind]
+    rw [parseMonotonicPtr_append as_ ptrOp align rest hptr hal hndNL hncNL]
+    rfl
   | insertelement dst n et vecOp elemOp idxW idxOp =>
     rcases hwf with ⟨hdst, hvec, helem, hidx⟩
     have h1 : PP.ppInstr (.insertelement dst n et vecOp elemOp idxW idxOp) =
@@ -2616,6 +2678,8 @@ private theorem parsePhi_on_instr_none (ins : LLVMInstr) (rest : List Char)
   cases ins with
   | store _ _ _ _ _ _ =>
     simp [PP.ppInstr, str_append_toList, tl_store, Parse.parsePhi, Parse.parseLit]
+  | storeMonotonic _ _ _ _ _ =>
+    simp [PP.ppInstr, str_append_toList, tl_storeAtomic, Parse.parsePhi, Parse.parseLit]
   | call dst? retTy callee args cc retExtAttr argExtAttrs =>
     let ccStr := if cc == .ccc then "" else PP.ppCC cc ++ " "
     let argStr := PP.ppCallArgs args argExtAttrs
@@ -2731,6 +2795,9 @@ private theorem parsePhi_on_instr_none (ins : LLVMInstr) (rest : List Char)
   | atomicrmw dst _ _ _ _ _ _ _ =>
     simp only [PP.ppInstr, String.append_assoc]
     exact hdst_ne_phi_r dst "atomicrmw " _ 'a' _ hwf.1 rfl (by decide)
+  | loadMonotonic dst _ _ _ _ =>
+    simp only [PP.ppInstr, String.append_assoc]
+    exact hdst_ne_phi_r dst "load atomic " _ 'l' _ hwf.1 rfl (by decide)
   | insertelement dst _ _ _ _ _ _ =>
     simp only [PP.ppInstr, String.append_assoc]
     exact hdst_ne_phi_r dst "insertelement " _ 'i' _ hwf.1 rfl (by decide)

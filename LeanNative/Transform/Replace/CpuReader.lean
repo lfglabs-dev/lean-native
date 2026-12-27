@@ -9,9 +9,10 @@ function is in our LLVM syntax, and is printed with the module of the wrappers.
 `reader n` gives the word of an earlier call. Without one it adds `n` to the elements so far and gives 0, or, when they are `askAfter`,
 it asks the CPU and keeps the answer. `Proofs/Replace/CpuReaderTest` runs it in the evaluator.
 
-Two threads may both ask, or lose a count: each word that is stored is an answer of `ask`. The accesses are volatile, aligned and of 8
-bytes. Our syntax has no atomic load; LLVM makes one `mov` of such an access on x86-64, and gives a race on it no undefined value (LLVM
-language reference, memory model). This is assumed, not proved.
+Two threads may run it at the same time. So every access to the two variables is atomic, with the ordering `monotonic`: a race has no
+undefined behaviour, and a load gives 0 or what one of the stores wrote. Both threads may ask, or a count may be lost; each word that is
+stored is an answer of `ask`, and nothing else is read through it, so no stronger ordering is needed. The evaluator runs one thread: that
+two threads get only such words is what the LLVM language reference says of these accesses, and is not proved here.
 -/
 
 namespace LeanNative.Replace
@@ -40,16 +41,16 @@ def CpuReader.fn (r : CpuReader) : LLVMFn where
   params := [{ name := "n", ty := i64 }]
   blocks := [
     { label := "entry"
-      body := [.load "w" true i64 (.global r.value) 8, .icmp "known" .ne i64 (.reg "w") zero]
+      body := [.loadMonotonic "w" .i64 (.global r.value) 8, .icmp "known" .ne i64 (.reg "w") zero]
       term := .condBr (.reg "known") "kept" "count" },
     { label := "kept", term := .ret (some (i64, .reg "w")) },
     { label := "count"
-      body := [.load "before" true i64 (.global r.seen) 8, .add "all" .none .i64 (.reg "before") (.reg "n"),
+      body := [.loadMonotonic "before" .i64 (.global r.seen) 8, .add "all" .none .i64 (.reg "before") (.reg "n"),
         .icmp "few" .ult i64 (.reg "all") (.constInt .i64 (BitVec.ofNat 64 askAfter))]
       term := .condBr (.reg "few") "wait" "ask" },
-    { label := "wait", body := [.store true i64 (.reg "all") (.global r.seen) 8], term := .ret (some (i64, zero)) },
+    { label := "wait", body := [.storeMonotonic .i64 (.reg "all") (.global r.seen) 8], term := .ret (some (i64, zero)) },
     { label := "ask"
-      body := [.call (some "made") i64 r.ask [], .store true i64 (.reg "made") (.global r.value) 8]
+      body := [.call (some "made") i64 r.ask [], .storeMonotonic .i64 (.reg "made") (.global r.value) 8]
       term := .ret (some (i64, .reg "made")) }]
 
 /-- `m` with the reader, its two variables, and `ask` as an extern function; before, the reader was one. -/
