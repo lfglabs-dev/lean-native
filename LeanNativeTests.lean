@@ -42,5 +42,6 @@ import LeanNative.Tests.ToolchainExportHybridTests
 import LeanNative.Tests.ToolchainExportStockTests
 import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.StockCodegenWorkerTests
+import LeanNative.Tests.CpuLevelTests
 import LeanNative.Tests.RuntimeLinkTests
 import LeanNative.Tests.RoadmapAxiomTests
