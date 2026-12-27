@@ -84,9 +84,9 @@ theorem optimizeModuleCore_eq (m : Module) : optimizeModuleCore m = (optimizeMod
 
 /-- Loops keep their state in registers instead of objects. The plan is untrusted: `UnpackLoops.runModule` checks
     it, and leaves the module as it is when it does not fit. -/
-def unpackLoops (m : Module) : Module := UnpackLoops.runModule Analysis.UnpackPlan.plan m
+def unpackLoops (m : Module) : Module := UnpackLoops.runModule (Analysis.UnpackPlan.plan optimizeModuleCore) m
 
-/-- What a build runs: `unpackLoops`, then the eleven stages. -/
+/-- What a build runs: `unpackLoops`, then the stages of `defaultPasses`. -/
 def optimizeAll (m : Module) : Module := optimizeModuleCore (unpackLoops m)
 
 end LeanNative.Transform

@@ -38,7 +38,7 @@ theorem optimizeAll_refinesUp_checked {ext : ExtOracle} {m : Module} {A : String
     (hCalls : extCallsIn A (inlineForward (unpackLoops m)) = true) :
     ModRefinesUp ext startAdm m (optimizeAll m) := by
   have h1 : ModRefines ext (fun f ps r e h => unpackAdm f ps r e h ∧ objAdm f ps r e h) m (unpackLoops m) :=
-    runModule_refines hstore hA hX hF Analysis.UnpackPlan.plan hCalls₀ objects
+    runModule_refines hstore hA hX hF (Analysis.UnpackPlan.plan optimizeModuleCore) hCalls₀ objects
   have h2 := optimizeModule_refinesUp_checked (m := unpackLoops m) hX hXD hC hCalls hN hSet spec range
     (by rw [show (unpackLoops m).externSigs = m.externSigs from runModule_externSigs _ m]; exact objects)
   rw [← optimizeModuleCore_eq] at h2

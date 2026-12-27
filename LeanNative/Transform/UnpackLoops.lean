@@ -369,6 +369,19 @@ def push (x : VarId) (env : SEnv) (jps : List SJP) (k : Code) (K : List Frame) :
   | .ret y => if x == y then K else ⟨x, env, jps, k⟩ :: K
   | _ => ⟨x, env, jps, k⟩ :: K
 
+/-- Whether `v` is still used after a call that returns to `K`, when `tail` moves into the worker. -/
+def usedAfter (K : List Frame) (tail : Option Tail) (v : SV) : Bool :=
+  match K, tail with
+  | [], _ => false
+  | _, none => true
+  | fr :: _, some t => t.caps.any fun (x, _) => fr.env.get x == some v
+
+/-- For every parameter: whether it is borrowed and its object is used after the call. Such an object stays whole. -/
+def heldArgs (d : Option Decl) (used : SV → Bool) (vs : List SV) : List Bool :=
+  match d with
+  | some d => List.zipWith (fun (q : Param) v => q.borrow && used v) d.params vs
+  | none => vs.map fun _ => false
+
 /-- A call of `fn` as a call of `w`: the arguments, and where the worker returns to. -/
 def enter (w : Worker) (fn : String) (s : Cells) (vs : List SV) (K : List Frame) : Option (List SV × Cells × List Frame) :=
   if w.fn != fn then none else
@@ -434,14 +447,18 @@ def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → Lis
         emit P decls f (n + 1) s e [] (push x env jps k K) d.body
       | none =>
       let K' := push x env jps k K
-      let ps := vs.map (shapeOf 6 s)
       let tail := match K' with
         | [] => none
         | fr :: _ => (P.fuse fr.dst fr.k (fr.env.map (·.1))).map fun xs =>
-          { dst := fr.dst, k := fr.k, caps := xs.map fun x => (x, (shapeOf 6 s <$> fr.env.get x).getD (.any .obj)) : Tail }
+          { dst := fr.dst, k := fr.k, caps := xs.map fun x => (x, match fr.env.get x with
+              | some v => if vs.contains v then .any .obj else shapeOf 6 s v
+              | none => .any .obj) : Tail }
+      let callee := decls.find? (·.name == fn)
+      let ps := List.zipWith (fun h v => if h then .any .obj else shapeOf 6 s v) (heldArgs callee (usedAfter K' tail) vs) vs
       if P.wanted.contains fn && (ps.any Pat.isCell || tail.isSome) && !(P.workers.any fun w =>
           w.fn == fn && coversAll w.pats ps && w.tail.isSome == tail.isSome) then .error (.shape fn ps tail) else
-      match P.workers.findSome? fun w => (enter w fn s vs K').map (w, ·) with
+      let fits := P.workers.filter fun w => (List.zipWith (· && Pat.isCell ·) (heldArgs callee (usedAfter K' w.tail) vs) w.pats).all not
+      match fits.findSome? fun w => (enter w fn s vs K').map (w, ·) with
       | some (w, vs, s, K') => do
         let (ys, a, n, s) ← lift (holdAll 100 n s vs)
         let (k', n') ← back P decls f (n + 1) s (.var n) K'

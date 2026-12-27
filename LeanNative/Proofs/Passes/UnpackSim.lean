@@ -375,6 +375,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       split at h
       · rename_i w svs' s1 K1 hw
         obtain ⟨w', hw1, hw2⟩ := List.exists_of_findSome?_eq_some hw
+        replace hw1 := (List.mem_filter.mp hw1).1
         obtain ⟨⟨_, _, _⟩, hw3, hw4⟩ := Option.map_eq_some_iff.mp hw2
         cases hw4
         obtain ⟨⟨ys, a, n1, s2⟩, h3, h⟩ := bind_ok h
@@ -429,6 +430,7 @@ theorem sim (B : Built P m m') (hs : SetterOK progO) (hloc : ExtLocal n₀ progO
       split at h
       · rename_i w svs' s1 K1 hw
         obtain ⟨w', hw1, hw2⟩ := List.exists_of_findSome?_eq_some hw
+        replace hw1 := (List.mem_filter.mp hw1).1
         obtain ⟨⟨_, _, _⟩, hw3, hw4⟩ := Option.map_eq_some_iff.mp hw2
         cases hw4
         obtain ⟨d', q1, _⟩ := B.worker w hw1
