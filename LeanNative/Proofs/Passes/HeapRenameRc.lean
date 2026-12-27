@@ -13,42 +13,15 @@ namespace LeanNative.Proofs.Passes.HeapRename
 open LeanNative.IR
 open LeanNative.Semantics
 
-section Rel
-variable {n₀ : Nat} {ρ : AMap}
+section Of
+variable {ρ : AMap} {R : Heap → Heap → Prop}
 
-theorem heapRcInc_rel {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {v w : Val} (hv : ValRel ρ v w)
-    {n : Nat} {hR' : Heap} (hI : heapRcInc hR v n = some hR') :
-    ∃ hO', heapRcInc hO w n = some hO' ∧ HeapRel n₀ ρ hR' hO' := by
-  unfold heapRcInc at hI ⊢
-  by_cases hn : (n == 0) = true
-  · simp only [hn, ↓reduceIte] at hI ⊢
-    rw [valWellFormed_rel H hv]
-    by_cases hw : valWellFormed hR v = true
-    · simp only [hw, ↓reduceIte, Option.some.injEq] at hI ⊢
-      exact ⟨hO, rfl, hI ▸ H⟩
-    · simp [hw] at hI
-  · simp only [hn, Bool.false_eq_true, ↓reduceIte] at hI ⊢
-    cases v with
-    | ptr a =>
-      obtain ⟨b, hab, rfl⟩ := hv
-      cases hl : hR.lookup? a with
-      | none => simp [hl] at hI
-      | some o =>
-        obtain ⟨o', ho', hrel⟩ := lookup_rel H hab hl
-        simp only [hl, ho', Option.some.injEq] at hI ⊢
-        subst hI
-        have hpos : 1 ≤ o.rc := by
-          unfold Heap.lookup? at hl
-          split at hl
-          · split at hl
-            · cases hl; assumption
-            · cases hl
-          · cases hl
-        refine ⟨_, rfl, heapRel_write H hab (by simp only; omega) ⟨?_, hrel.2.1, hrel.2.2.1, hrel.2.2.2⟩⟩
-        simp only [hrel.1]
-    | word s x => rw [show w = _ from hv]; simp only [Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ H⟩
-    | imm k => rw [show w = _ from hv]; simp only [Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ H⟩
-    | unit => rw [show w = _ from hv]; simp only [Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ H⟩
+/-- A heap relation that reference counting preserves: live cells correspond, and it is closed under
+    writing related cells to, or erasing, corresponding live addresses. -/
+def RcStable (ρ : AMap) (R : Heap → Heap → Prop) : Prop :=
+  ∀ hR hO, R hR hO → LookRel ρ hR hO ∧ ∀ a b o, ρ a = some b → hR.lookup? a = some o →
+    (∀ c c', 1 ≤ c.rc → ObjRel ρ c c' → R (hR.writeCell a c) (hO.writeCell b c')) ∧
+      R (hR.eraseCell a) (hO.eraseCell b)
 
 theorem lookup_rc_pos {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = some o) : 1 ≤ o.rc := by
   unfold Heap.lookup? at hl
@@ -58,13 +31,40 @@ theorem lookup_rc_pos {h : Heap} {a : Addr} {o : HeapObj} (hl : h.lookup? a = so
     · cases hl
   · cases hl
 
+theorem heapRcInc_of (hS : RcStable ρ R) {hR hO : Heap} (H : R hR hO) {v w : Val} (hv : ValRel ρ v w)
+    {n : Nat} {hR' : Heap} (hI : heapRcInc hR v n = some hR') :
+    ∃ hO', heapRcInc hO w n = some hO' ∧ R hR' hO' := by
+  unfold heapRcInc at hI ⊢
+  by_cases hn : (n == 0) = true
+  · simp only [hn, ↓reduceIte] at hI ⊢
+    by_cases hw : valWellFormed hR v = true
+    · simp only [hw, wf_look (hS _ _ H).1 hv hw, ↓reduceIte, Option.some.injEq] at hI ⊢
+      exact ⟨hO, rfl, hI ▸ H⟩
+    · simp [hw] at hI
+  · simp only [hn, Bool.false_eq_true, ↓reduceIte] at hI ⊢
+    cases v with
+    | ptr a =>
+      obtain ⟨b, hab, rfl⟩ := hv
+      cases hl : hR.lookup? a with
+      | none => simp [hl] at hI
+      | some o =>
+        obtain ⟨o', ho', hrel⟩ := (hS _ _ H).1 _ _ _ hab hl
+        simp only [hl, ho', Option.some.injEq] at hI ⊢
+        subst hI
+        have hpos : 1 ≤ o.rc := lookup_rc_pos hl
+        refine ⟨_, rfl, ((hS _ _ H).2 a b o hab hl).1 _ _ (by simp only; omega) ⟨?_, hrel.2.1, hrel.2.2.1, hrel.2.2.2⟩⟩
+        simp only [hrel.1]
+    | word s x => rw [show w = _ from hv]; simp only [Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ H⟩
+    | imm k => rw [show w = _ from hv]; simp only [Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ H⟩
+    | unit => rw [show w = _ from hv]; simp only [Option.some.injEq] at hI ⊢; exact ⟨hO, rfl, hI ▸ H⟩
+
 theorem heapRcDecList_rel_of (f : Nat)
-    (hA : ∀ {hR hO : Heap} {v w : Val} {n : Nat} {hR' : Heap}, HeapRel n₀ ρ hR hO → ValRel ρ v w →
+    (hA : ∀ {hR hO : Heap} {v w : Val} {n : Nat} {hR' : Heap}, R hR hO → ValRel ρ v w →
       heapRcDecAux f hR v n = some hR' →
-      ∃ hO', heapRcDecAux f hO w n = some hO' ∧ HeapRel n₀ ρ hR' hO') :
-    ∀ {vs ws : List Val} {hR hO hR' : Heap}, HeapRel n₀ ρ hR hO → ValsRel ρ vs ws →
+      ∃ hO', heapRcDecAux f hO w n = some hO' ∧ R hR' hO') :
+    ∀ {vs ws : List Val} {hR hO hR' : Heap}, R hR hO → ValsRel ρ vs ws →
       heapRcDecList f hR vs = some hR' →
-      ∃ hO', heapRcDecList f hO ws = some hO' ∧ HeapRel n₀ ρ hR' hO'
+      ∃ hO', heapRcDecList f hO ws = some hO' ∧ R hR' hO'
   | [], [], hR, hO, hR', H, _, hL => by
     simp only [heapRcDecList, Option.some.injEq] at hL
     exact ⟨hO, by simp [heapRcDecList], hL ▸ H⟩
@@ -79,19 +79,18 @@ theorem heapRcDecList_rel_of (f : Nat)
   | [], _ :: _, _, _, _, _, h, _ => h.elim
   | _ :: _, [], _, _, _, _, h, _ => h.elim
 
-theorem heapRcDecAux_rel_of (f : Nat)
-    (hL : ∀ f', f = f' + 1 → ∀ {vs ws : List Val} {hR hO hR' : Heap}, HeapRel n₀ ρ hR hO →
+theorem heapRcDecAux_rel_of (hS : RcStable ρ R) (f : Nat)
+    (hL : ∀ f', f = f' + 1 → ∀ {vs ws : List Val} {hR hO hR' : Heap}, R hR hO →
       ValsRel ρ vs ws → heapRcDecList f' hR vs = some hR' →
-      ∃ hO', heapRcDecList f' hO ws = some hO' ∧ HeapRel n₀ ρ hR' hO')
-    {hR hO : Heap} {v w : Val} {n : Nat} {hR' : Heap} (H : HeapRel n₀ ρ hR hO) (hv : ValRel ρ v w)
+      ∃ hO', heapRcDecList f' hO ws = some hO' ∧ R hR' hO')
+    {hR hO : Heap} {v w : Val} {n : Nat} {hR' : Heap} (H : R hR hO) (hv : ValRel ρ v w)
     (hD : heapRcDecAux f hR v n = some hR') :
-    ∃ hO', heapRcDecAux f hO w n = some hO' ∧ HeapRel n₀ ρ hR' hO' := by
+    ∃ hO', heapRcDecAux f hO w n = some hO' ∧ R hR' hO' := by
   cases n with
   | zero =>
     simp only [heapRcDecAux] at hD ⊢
-    rw [valWellFormed_rel H hv]
     by_cases hw : valWellFormed hR v = true
-    · simp only [hw, ↓reduceIte, Option.some.injEq] at hD ⊢
+    · simp only [hw, wf_look (hS _ _ H).1 hv hw, ↓reduceIte, Option.some.injEq] at hD ⊢
       exact ⟨hO, rfl, hD ▸ H⟩
     · simp [hw] at hD
   | succ k =>
@@ -102,21 +101,21 @@ theorem heapRcDecAux_rel_of (f : Nat)
       cases hl : hR.lookup? a with
       | none => simp [hl] at hD
       | some o =>
-        obtain ⟨o', ho', hrel⟩ := lookup_rel H hab hl
+        obtain ⟨o', ho', hrel⟩ := (hS _ _ H).1 _ _ _ hab hl
         simp only [hl, ho', Option.bind_eq_bind, Option.bind_some, hrel.1] at hD ⊢
         by_cases h1 : o.rc < k + 1
         · simp [h1] at hD
         · by_cases h2 : k + 1 < o.rc
           · simp only [h1, h2, ↓reduceIte, Option.some.injEq] at hD ⊢
             subst hD
-            exact ⟨_, rfl, heapRel_write H hab (by simp only; omega)
+            exact ⟨_, rfl, ((hS _ _ H).2 a b o hab hl).1 _ _ (by simp only; omega)
               ⟨rfl, hrel.2.1, hrel.2.2.1, hrel.2.2.2⟩⟩
           · simp only [h1, h2, ↓reduceIte] at hD ⊢
             cases f with
             | zero => simp at hD
             | succ f' =>
               simp only at hD ⊢
-              exact hL f' rfl (heapRel_erase H hab) hrel.2.2.2 hD
+              exact hL f' rfl ((hS _ _ H).2 a b o hab hl).2 hrel.2.2.2 hD
     | word s x =>
       rw [show w = _ from hv]
       simp only [heapRcDecAux, Option.some.injEq] at hD ⊢
@@ -131,19 +130,39 @@ theorem heapRcDecAux_rel_of (f : Nat)
       exact ⟨hO, rfl, hD ▸ H⟩
 
 /-- `heapRcDecAux` with the same fuel on related heaps. -/
-theorem heapRcDecAux_rel : ∀ (f : Nat) {hR hO : Heap} {v w : Val} {n : Nat} {hR' : Heap},
-    HeapRel n₀ ρ hR hO → ValRel ρ v w → heapRcDecAux f hR v n = some hR' →
-    ∃ hO', heapRcDecAux f hO w n = some hO' ∧ HeapRel n₀ ρ hR' hO'
-  | 0, _, _, _, _, _, _, H, hv, hD => heapRcDecAux_rel_of 0 (fun _ h => absurd h (by omega)) H hv hD
+theorem heapRcDecAux_of (hS : RcStable ρ R) :
+    ∀ (f : Nat) {hR hO : Heap} {v w : Val} {n : Nat} {hR' : Heap},
+      R hR hO → ValRel ρ v w → heapRcDecAux f hR v n = some hR' →
+      ∃ hO', heapRcDecAux f hO w n = some hO' ∧ R hR' hO'
+  | 0, _, _, _, _, _, _, H, hv, hD =>
+    heapRcDecAux_rel_of hS 0 (fun _ h => absurd h (by omega)) H hv hD
   | f + 1, _, _, _, _, _, _, H, hv, hD =>
-    heapRcDecAux_rel_of (f + 1) (fun f' h => by
+    heapRcDecAux_rel_of hS (f + 1) (fun f' h => by
       obtain rfl : f = f' := by omega
-      exact heapRcDecList_rel_of f (heapRcDecAux_rel f)) H hv hD
+      exact heapRcDecList_rel_of f (heapRcDecAux_of hS f)) H hv hD
+
+end Of
+
+section Rel
+variable {n₀ : Nat} {ρ : AMap}
+
+theorem heapRel_rcStable : RcStable ρ (HeapRel n₀ ρ) := fun _ _ H =>
+  ⟨H.look, fun _ _ _ hab _ => ⟨fun _ _ hc hrel => heapRel_write H hab hc hrel, heapRel_erase H hab⟩⟩
+
+theorem heapRcInc_rel {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {v w : Val} (hv : ValRel ρ v w)
+    {n : Nat} {hR' : Heap} (hI : heapRcInc hR v n = some hR') :
+    ∃ hO', heapRcInc hO w n = some hO' ∧ HeapRel n₀ ρ hR' hO' :=
+  heapRcInc_of heapRel_rcStable H hv hI
+
+theorem heapRcDecAux_rel (f : Nat) {hR hO : Heap} {v w : Val} {n : Nat} {hR' : Heap}
+    (H : HeapRel n₀ ρ hR hO) (hv : ValRel ρ v w) (hD : heapRcDecAux f hR v n = some hR') :
+    ∃ hO', heapRcDecAux f hO w n = some hO' ∧ HeapRel n₀ ρ hR' hO' :=
+  heapRcDecAux_of heapRel_rcStable f H hv hD
 
 theorem heapRcDecList_rel (f : Nat) {vs ws : List Val} {hR hO hR' : Heap} (H : HeapRel n₀ ρ hR hO)
     (hvs : ValsRel ρ vs ws) (hL : heapRcDecList f hR vs = some hR') :
     ∃ hO', heapRcDecList f hO ws = some hO' ∧ HeapRel n₀ ρ hR' hO' :=
-  heapRcDecList_rel_of f (heapRcDecAux_rel f) H hvs hL
+  heapRcDecList_rel_of f (heapRcDecAux_of heapRel_rcStable f) H hvs hL
 
 theorem heapRcDec_rel {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) {v w : Val} (hv : ValRel ρ v w)
     {n : Nat} {hR' : Heap} (hD : heapRcDec hR v n = some hR') :
