@@ -231,59 +231,20 @@ def keepVals : List Bool → List Val → List Val
   | false :: ks, _ :: vs => keepVals ks vs
   | _, _ => []
 
-/-- Slot index of the scalar stored at byte `off` of a cell's scalar area. -/
-def scalarSlotAtByte? : Nat → List (ScalarTy × BitVec 64) → Option Nat
-  | _, [] => none
-  | 0, _ :: _ => some 0
-  | off, (s, _) :: rest =>
-    if off < s.byteSize then none else (scalarSlotAtByte? (off - s.byteSize) rest).map (· + 1)
-
-/-- `lean_ctor_set_*` at byte offset `byteOff` from the first object field (`EmitC` offsets). -/
-def heapScalarSetAtByte (h : Heap) (a : Addr) (byteOff : Nat) (ty : ScalarTy) (bv : BitVec 64) :
-    Option Heap := do
-  let o ← h.lookup? a
-  let objBytes := o.objs.length * 8
-  if byteOff < objBytes then none
-  else
-    let slot ← scalarSlotAtByte? (byteOff - objBytes) o.scalars
-    Wave1Specs.heapScalarSet h a slot ty bv
-
 /-- The symbol ingest calls for a non-nullary callee. -/
 def calleeCallSym (info : CalleeInfo) : String :=
   if info.isExtern && !info.directExtern then externShimSym info.sym else info.sym
 
-/-- Successful Lean-side step `(v, h')` is accepted by the `LNIR0` oracle with the same outcome. -/
-def ExtAccepts (extN : String → List Val → Heap → (Val → Heap → Prop) → Prop) (sym : String)
-    (args : List Val) (h : Heap) (out : Option (Val × Heap)) : Prop :=
-  ∀ Q, (∃ v h', out = some (v, h') ∧ Q v h') → extN sym args h Q
-
-/-- `OracleAgree callees extL extN` (brief §3):
-    (a) every tabled non-nullary callee `f` behaves on the `LNIR0` side, at `calleeCallSym`, on the
-        kept arguments, as `extL f` on the LCNF side; nullary non-extern constants are read through
-        `__lnir_const_<sym>` with no arguments;
-    (b) the `lean_native_rt_ctor_set*` shims implement the exclusive writes of `Wave1Specs`
-        (`heapObjSet`, `heapScalarSet` at the `EmitC` byte offset, `heapTagSet`), returning `.unit`;
-    (c) is the nullary case of (a). -/
+/-- `OracleAgree callees extL extN` (brief §3): every tabled non-nullary callee `f` behaves on the `LNIR0`
+    side, at `calleeCallSym`, on the kept arguments, as `extL f` on the LCNF side; nullary non-extern
+    constants are read through `__lnir_const_<sym>` with no arguments. The `lean_native_rt_ctor_set*`
+    shims are the subject of `ShimAgree` alone. -/
 def OracleAgree (callees : List (Lean.Name × CalleeInfo))
     (extL : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop)
     (extN : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
-  (∀ f info, (callees.find? (·.1 == f)).map (·.2) = some info →
+  ∀ f info, (callees.find? (·.1 == f)).map (·.2) = some info →
     ∀ args h Q, extL f args h Q →
       (if info.arity == 0 && !info.isExtern then extN (constReadSym info.sym) [] h Q
-       else extN (calleeCallSym info) (keepVals info.keep args) h Q)) ∧
-  (∀ h a (i : Nat) y, ExtAccepts extN "lean_native_rt_ctor_set"
-      [.ptr a, .word .i32 (BitVec.ofNat 64 i), y] h
-      ((Wave1Specs.heapObjSet h a i y).map (Val.unit, ·))) ∧
-  (∀ h a (i : Nat) bv, ExtAccepts extN "lean_native_rt_ctor_set_usize"
-      [.ptr a, .word .i32 (BitVec.ofNat 64 i), .word .usize bv] h
-      ((heapScalarSetAtByte h a (8 * i) .usize bv).map (Val.unit, ·))) ∧
-  (∀ h a (off : Nat) (s : ScalarTy) bv,
-      (s = .i8 ∨ s = .i16 ∨ s = .i32 ∨ s = .i64) →
-      ExtAccepts extN ("lean_native_rt_ctor_set_uint" ++ toString (s.byteSize * 8))
-        [.ptr a, .word .i32 (BitVec.ofNat 64 off), .word s bv] h
-        ((heapScalarSetAtByte h a off s bv).map (Val.unit, ·))) ∧
-  (∀ h a (tag : Nat), ExtAccepts extN "lean_native_rt_ctor_set_tag"
-      [.ptr a, .word .i8 (BitVec.ofNat 64 tag)] h
-      ((Wave1Specs.heapTagSet h a tag).map (Val.unit, ·)))
+       else extN (calleeCallSym info) (keepVals info.keep args) h Q)
 
 end LeanNative.Proofs.Ingest

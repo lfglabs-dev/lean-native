@@ -51,13 +51,13 @@ theorem paramLoopO_inv (φ : AddrMap) (n : Nat) : ∀ (ps : List Param) vals arg
     is one `ret` block. Run under the runtime-shim oracle from any memory related to the entry
     heap, it returns a value `VRel`-related to every `LNIR0` result, with the final heap related to
     the final memory. -/
-theorem obj_decl_sim {localSigs ext fuel d fn exts vals args env prog h Q} {oracle : Oracle}
-    (hS : ObjShims oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat) (ok : String → Bool)
+theorem obj_decl_sim {localSigs ext fuel d fn exts vals args env prog h Q} {oracle : Oracle} {R : AllocState}
+    (hS : ObjShims oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat) (ok : String → Bool)
     (HC : CallSimO (RC oracle mod_ k) prog ok localSigs ∧ CallSimO (RC oracle mod_ k) prog ok ext)
     (hMF : MemFrame (RC oracle mod_ k) ok) (φ : AddrMap) (mem : ByteMem) (globals : List (GlobalSym × BitVec 64))
     (hsc : sCodeO ok d.body = true) (hl : lowerDeclToFn localSigs d fuel ext = some (fn, exts))
     (hA : TysO φ (d.params.map (·.ty)) vals args) (hV : ValsBelow vals h.nextAddr)
-    (H : HeapMemS φ h mem) (hI : HInv h) (hR : mem.nextAlloc + allocBudget d.body < 2 ^ 63)
+    (H : HeapMemS φ h mem) (hI : HInv h) (hR : R mem (blocksOf φ h) (allocBudget d.body))
     (hb : bindParamList d.params vals [] = some env) (hO : OmniEval prog env [] h d.body Q) :
     ∃ entry σ lv mem' v ty h' φ', fn.blocks = [entry] ∧
       bindArgs { mem := mem, globals := globals } fn.params args = some σ ∧
@@ -101,14 +101,14 @@ theorem obj_decl_sim {localSigs ext fuel d fn exts vals args env prog h Q} {orac
         · exact hv
 
 /-- `obj_decl_sim` through `execFn` with the runtime-shim oracle. -/
-theorem obj_execFn {localSigs ext fuel d fn exts vals args env prog h Q} {oracle : Oracle}
-    (hS : ObjShims oracle) {ll : LLVMModule} (hM : NoShimFns ll) (k : Nat) (ok : String → Bool)
+theorem obj_execFn {localSigs ext fuel d fn exts vals args env prog h Q} {oracle : Oracle} {R : AllocState}
+    (hS : ObjShims oracle R) {ll : LLVMModule} (hM : NoShimFns ll) (k : Nat) (ok : String → Bool)
     (HC : CallSimO (RC oracle ll k) prog ok localSigs ∧ CallSimO (RC oracle ll k) prog ok ext)
     (hMF : MemFrame (RC oracle ll k) ok) (φ : AddrMap) (mem0 : ByteMem) (globals : List (GlobalSym × BitVec 64))
     (hg : initGlobals ll = some (mem0, globals))
     (hsc : sCodeO ok d.body = true) (hl : lowerDeclToFn localSigs d fuel ext = some (fn, exts))
     (hA : TysO φ (d.params.map (·.ty)) vals args) (hV : ValsBelow vals h.nextAddr)
-    (H : HeapMemS φ h mem0) (hI : HInv h) (hR : mem0.nextAlloc + allocBudget d.body < 2 ^ 63)
+    (H : HeapMemS φ h mem0) (hI : HInv h) (hR : R mem0 (blocksOf φ h) (allocBudget d.body))
     (hb : bindParamList d.params vals [] = some env) (hO : OmniEval prog env [] h d.body Q) :
     ∃ lv v ty h' φ', execFn ll fn args (k + 1) oracle = .returned (some lv) ∧ Q v h' ∧ VRel φ' ty v lv ∧
       llvmTypeOfLNIR ty = llvmTypeOfLNIR d.retTy := by

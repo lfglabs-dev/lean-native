@@ -375,7 +375,7 @@ theorem validatedByAny_eq (srcs : List (Decl .impure)) (d : LNIR0.Decl) (pkgPfx 
 /-- The local impure declarations and their callee table, collected as `ingestLocalImpureModule` does. -/
 def localImpureSources (pkgPfx : String := "") :
     CoreM (List (Decl .impure) × List (Lean.Name × CalleeInfo)) := do
-  let impureDecls := (impureExt.getState (← getEnv)).toList.map Prod.snd
+  let impureDecls := ConstFold.localImpureDecls (← getEnv)
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do
@@ -473,9 +473,37 @@ def inlineExternCallers (env : Environment) (decls : List (Decl .impure)) : List
       | .code code => if (collectCalleeNames 16384 code).any inlined.contains then some d.name else none
       | .extern _ => none
 
+/-- Whether the ingest gives an application of `fn` to `args` arguments a meaning by the name alone. It asks the tables
+    that the lowering asks, so a new line there counts here. Erased arguments are not passed to a shim. -/
+def meaningByName (fn : Name) (args : Nat) : Bool :=
+  (matchScalarPrimOp? fn).isSome || (List.range (args + 1)).any fun n => (matchRuntimeShimFap? fn n).isSome
+
+/-- Declarations that apply a function which has a `meaningByName` and is not the toolchain's. A program may declare
+    `UInt64.add` itself when it does not import the toolchain's: stock C calls that declaration, and native code would
+    add. Under `--from-olean` the target's own declarations are the toolchain's when the target is. -/
+def foreignPrimCallers (env : Environment) (decls : List (Decl .impure)) : IO (List Name) := do
+  let mut foreign : NameMap Bool := {}
+  let mut callers := []
+  for d in decls do
+    let .code code := d.value | continue
+    let collect : StateM (Array Name) Unit := code.forM fun
+      | .let { value := .fap fn args _, .. } _ => do if meaningByName fn args.size then modify (·.push fn)
+      | _ => pure ()
+    for fn in (collect.run #[]).2 do
+      unless foreign.contains fn do
+        let known ← match env.getModuleIdxFor? fn with
+          | some i => isToolchainModule env.header.moduleNames[i.toNat]!
+          | none => pure false
+        foreign := foreign.insert fn !known
+      if foreign.find? fn == some true then
+        callers := d.name :: callers
+        break
+  return callers
+
 /-- `ingestLocalImpureModule`, then `validateDecl` on every ingested declaration. A declaration that
     no local LCNF source validates leaves the module and becomes an `ingest_validate_rejected`
-    fallback; so do the callers `inlineExternCallers` names, as `calls_inline_extern`. `mutate` corrupts the ingest output before validation (negative tests only).
+    fallback; so do the callers `inlineExternCallers` names, as `calls_inline_extern`, and those `foreignPrimCallers`
+    names, as `uses_foreign_primitive`. `mutate` corrupts the ingest output before validation (negative tests only).
     Returns `(module, fallbacks, rejected symbols)`. -/
 def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx : String := "")
     (mutate : LNIR0.Module → LNIR0.Module := id) (refuseCollisions : Bool := true) :
@@ -494,9 +522,12 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
       throwError "[lean-native] fail-closed: export symbol collision on '{sym}': '{decl}' names it \
         and names with the prefix lean_native_rt_ belong to the lean-native runtime; rename the symbol"
   let (raw, fbs) ← ingestLocalImpureModule moduleName pkgPfx
-  let stock := (inlineExternCallers env impureDecls).map (mangleDeclName pkgPfx)
-  let fbs := fbs ++ (raw.decls.filter (stock.contains ·.name)).map (·.name, "calls_inline_extern")
-  let raw := { raw with decls := raw.decls.filter (!stock.contains ·.name) }
+  let toStock (raw : LNIR0.Module) (fbs : List (String × String)) (callers : List Name) (reason : String) :=
+    let stock := callers.map (mangleDeclName pkgPfx)
+    ({ raw with decls := raw.decls.filter (!stock.contains ·.name) },
+      fbs ++ (raw.decls.filter (stock.contains ·.name)).map (·.name, reason))
+  let (raw, fbs) := toStock raw fbs (inlineExternCallers env impureDecls) "calls_inline_extern"
+  let (raw, fbs) := toStock raw fbs (← foreignPrimCallers env impureDecls) "uses_foreign_primitive"
   let m := mutate raw
   let (srcs, callees) ← localImpureSources pkgPfx
   let named := srcs.map fun s => (mangleDeclName pkgPfx s.name, s)

@@ -6,7 +6,7 @@ import LeanNative.Proofs.Passes.PerceusFrag
 
 `PJPRel ρ e1 e2`: the optimized join point has the same id and parameters, a captured
 environment related by `ρ`, related captured join points, and body `perceusCode ov b` for the
-reference body `b` and some `objVars` `ov` on which `b` is `FusionFree` (`siteCode noFuseSite`).
+reference body `b` and some `boxes` `ov` on which `b` is `FusionFree` (`siteCode noFuseSite`).
 `pjpsRel_self` turns it into the self-relation `RJpsRel (idBelow N)` that `omniEval_rename`
 needs for borrow cancellation. The alternative lemmas describe `perceusAltList`.
 -/
@@ -99,11 +99,11 @@ end
 
 /-! ## Alternatives -/
 
-/-- The `objVars` with which `perceusAlt` transforms an alternative's body. -/
+/-- The `boxes` with which `perceusAlt` transforms an alternative's body. -/
 def altOv (ov : List VarId) : Alt Code → List VarId
   | .ctorAlt _ ob sb _ =>
-    sb.foldl (fun acc (v, s) => setVarType acc v (.scalar s))
-      (ob.foldl (fun acc v => setVarType acc v .obj) ov)
+    sb.foldl (fun acc p => LeanNative.Transform.SinkBoxDrop.forget acc p.1)
+      (ob.foldl LeanNative.Transform.SinkBoxDrop.forget ov)
   | .litAlt _ _ => ov
 
 theorem samePat_perceusAlt (ov : List VarId) : ∀ a : Alt Code, SamePat a (perceusAlt ov a)

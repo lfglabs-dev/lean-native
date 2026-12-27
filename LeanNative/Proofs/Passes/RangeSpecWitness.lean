@@ -154,6 +154,7 @@ def keep (cert : Facts) (d : Decl) : Plan where
   tests := (natsOf cert).map (.small · (2 ^ 31)) ++ cert.filterMap fun
     | .rng x lo _ => if lo = 0 then none else some (.least x lo)
     | .le x y 0 => some (.le x y)
+    | .fld x i hi => some (.field x i hi)
     | _ => none
 
 /-- `i` and `n` immediate, `i ≤ n`. -/
@@ -169,6 +170,71 @@ theorem count_modRefines : ModRefines model entryAdm (alone count) (runModule (s
 theorem count_planned :
     ((runModule LeanNative.Analysis.RangePlan.plan (alone count)).decls.map (·.body) == [count.body]) = false := by
   decide +kernel
+
+/-- The same loop, but each round hands its number to another function. -/
+def feed : Decl := loop (one 4 <| nat 5 .add 0 4 <| .call 7 obj "g" [0] <| nat 6 .add 2 7 <| again [5, 1, 6])
+
+/-- `feed`, with the signature of `g`, without which no plan is asked for. -/
+def fed : Module := { alone feed with externSigs := [("g", [.obj], .obj)] }
+
+/-- The default planner leaves it alone, because a round does too little besides the call. The checker would take a plan. -/
+theorem feed_unplanned :
+    ((runModule LeanNative.Analysis.RangePlan.plan fed).decls.map (·.body) == [feed.body]) = true ∧
+    ((runModule (some <| keep below ·) fed).decls.map (·.body) == [feed.body]) = false := by
+  decide +kernel
+
+/-- `f x w := if x = 0 then w else f (x - 1) (w >>> 1)`: the `Nat` only counts the rounds of a loop on words.
+    `more` may add to a round. -/
+def countdown (more : Code → Code := id) : Decl :=
+  let step := one 4 <| more <| nat 5 .sub 0 4 <| .letLit 6 i64 (.word .i64 1) <| .letOp 7 i64 (.lshr .i64) [1, 6] <|
+    .call 9 i64 "f" [5, 7] (.ret 9)
+  { name := "f", params := [{ id := 0, ty := .obj }, { id := 1, ty := i64 }], retTy := i64, recursive := true, body :=
+      .letLit 2 obj (.imm 0) <| .call 3 (.scalar .i8) (cmpSym .eq) [0, 2] <|
+      .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) step] none }
+
+/-- To count down is reason enough for a plan. It is not if a round also calls another function or allocates, which
+    takes far longer than the two operations on the counter. -/
+theorem countdown_planned :
+    (LeanNative.Analysis.RangePlan.plan countdown).isSome = true ∧
+    (LeanNative.Analysis.RangePlan.plan (countdown (.call 8 i64 "g" [1] ·))).isSome = false ∧
+    (LeanNative.Analysis.RangePlan.plan (countdown (.alloc 8 1 [0] [] ·))).isSome = false := by
+  decide +kernel
+
+/-- `f i r acc := if i < r.1 then f (i + 1) r (acc + i * i % 7) else acc`: each round reads its bound again. The
+    `n` literals stand for the rest of a longer body. The round changes the heap if `touch`, and passes on `r`. -/
+def fetched (n : Nat) (touch : Bool := true) (r : VarId := 1) : Decl :=
+  let rest := nat 6 .mul 0 0 <| nat 7 .mod 6 5 <| nat 8 .add 2 7 <| nat 11 .add 0 4 <| again [11, r, 8]
+  let rest := if touch then .rcInc 1 1 <| .rcDec 1 1 rest else rest
+  let step := one 4 <| (List.range n).foldr (fun _ => .letLit 5 obj (.imm 7)) (.letLit 5 obj (.imm 7) rest)
+  let round := .cases 10 [.litAlt (.word .i8 0) (.ret 2), .litAlt (.word .i8 1) step] none
+  { loop .unreachable with
+    body := .letOp 3 obj (.projObj 0) [1] <| .call 10 (.scalar .i8) (cmpSym .lt) [0, 3] round }
+
+/-- If the heap stays as it is and every round gets the same `r`, one test of its field before the loop is enough;
+    what remains is a test of the sum, variable 8.
+    If the round changes the heap, or passes on another object, the field may be another one each time. -/
+theorem fetched_once :
+    [(false, 1), (true, 1), (false, 2)].map (fun (touch, r) =>
+      (LeanNative.Analysis.RangePlan.plan (fetched 0 touch r)).map fun p =>
+        (p.tests.contains (.field 1 0 (2 ^ 31 - 1)), p.cfg.hints.map (·.1))) =
+      [some (true, [8]), some (false, [3]), some (false, [3])] := by
+  decide +kernel
+
+/-- In a short body the default planner tests the bound, variable 3, at the start of a round. If the body is long, it
+    tests the next `i`, variable 11, at the end, so that only the tail call is there twice. -/
+theorem fetched_planned :
+    [0, 25].map (fun n => (LeanNative.Analysis.RangePlan.plan (fetched n)).map (·.cfg.hints.map (·.1))) =
+      [some [3], some [11]] := by
+  decide +kernel
+
+/-- The checker decides this, not the planner: does it take the bound on field 0 of `r` as an invariant? The sum,
+    variable 8, is tested in each round, because an addition that may need a big number also changes the heap. -/
+def holds (d : Decl) (hints : List (VarId × Nat) := [(8, 2 ^ 40)]) : Bool :=
+  let p := keep [.nat 0, .rng 0 0 (2 ^ 31), .nat 2, .rng 2 0 (2 ^ 40), .fld 1 0 (2 ^ 31)] d
+  (trDecl { p with cfg := { p.cfg with hints } } d).toOption.isSome
+
+theorem field_kept : holds (fetched 0 false) = true ∧ holds (fetched 0 true) = false ∧
+    holds (fetched 0 false 2) = false ∧ holds (fetched 0 false) [] = false := by decide +kernel
 
 /-! ## The planted fault: word arithmetic without the range check -/
 
@@ -260,6 +326,15 @@ theorem entry_param :
     (trDecl { cfg := { M := 20 }, tests := [.small 0 (2 ^ 31)] } (pair (.ret 0))).toOption.isSome = true ∧
     (trDecl { cfg := { M := 20 }, tests := [.small 1 (2 ^ 31)] } (pair (.ret 0))).toOption.isSome = false := by
   decide +kernel
+
+/-- A field, only if the body itself reads it on entry, so that the object has it, and as an object: not behind a
+    call or a branch, not another field, not of a variable the body binds, and not a word. -/
+theorem entry_field :
+    let ok (c : Code) := (trDecl { cfg := { M := 20 }, tests := [.field 0 1 (2 ^ 31)] } (pair c)).toOption.isSome
+    let read : Code := .letOp 3 obj (.projObj 1) [0] (.ret 0)
+    ok read = true ∧ ok (.ret 0) = false ∧ ok (.call 4 i64 "g" [0] read) = false ∧ ok (.cases 1 [] read) = false ∧
+    ok (.letOp 3 obj (.projObj 0) [0] (.ret 0)) = false ∧ ok (.letOp 0 obj (.projObj 0) [0] read) = false ∧
+    ok (.letOp 3 i64 (.projObj 1) [0] (.ret 0)) = false := by decide +kernel
 
 /-- `count`, and a function that calls it. -/
 def called (c : Code) : Module := { moduleName := "test", decls := [count, { pair c with name := "g" }] }

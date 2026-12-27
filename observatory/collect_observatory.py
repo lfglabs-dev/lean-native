@@ -336,10 +336,11 @@ def load_continuity():
 
 def parse_pure_kernel_theorems() -> list[str]:
     text = (REPO_ROOT / "LeanNative" / "Proofs" / "AxiomAudit.lean").read_text(encoding="utf-8")
-    match = re.search(r"def pureKernelTheorems\s*:\s*List Name\s*:=\s*\[(.*?)\n  \]", text, re.S)
-    if match is None:
-        raise ValueError("could not parse pureKernelTheorems in LeanNative/Proofs/AxiomAudit.lean")
-    return re.findall(r"``([A-Za-z0-9_.']+)", match.group(1))
+    parts = re.findall(r"def (pureKernelTheorems\w+)\s*:\s*List Name\s*:=(.*?)\n  \]", text, re.S)
+    whole = re.search(r"def pureKernelTheorems\s*:\s*List Name\s*:=([^\n]*)", text)
+    if not parts or whole is None or whole.group(1).strip().split(" ++ ") != [n for n, _ in parts]:
+        raise ValueError("pureKernelTheorems in LeanNative/Proofs/AxiomAudit.lean is not the sum of its parts")
+    return [n for _, body in parts for n in re.findall(r"``([A-Za-z0-9_.']+)", body)]
 
 
 def theorem_family(name: str) -> str:

@@ -5,7 +5,8 @@ import LeanNative.Proofs.Lowering.ObjAllocEnv
 
 `CallSimO` is the object analogue of `CallSim`, the call hypothesis of the tree simulation.
 Arguments relate through `VRel φ` (`TysO`), and the caller's heap satisfies `HeapMemS φ h` and the
-side conditions `HInv h`. The callee may change the heap. It returns a result `v` in `Qmid v h'`
+side conditions `HInv h`. The callee may change cells but keeps the blocks (`blocksOf`), so the caller's
+allocator state still holds. It returns a result `v` in `Qmid v h'`
 with `HeapMemS φ' h'` over the returned memory, `HInv h'`, a non-shrinking `nextAddr`, a `φ'` that
 agrees with `φ` on old addresses, and `VRel φ' ty v lv`. `CallSimO.none` is the call-free case.
 
@@ -37,7 +38,8 @@ def CallSimO (R : RunCall) (prog : ProgEnv) (ok : String → Bool)
     HeapMemS φ h σ.mem → HInv h → TysO φ tys vals lvs → CallSem prog f vals h Qmid →
     ∃ lv mem' v h' φ', R σ (some r) .ccc (llvmTypeOfLNIR ty) f lvs = .inr (bindReg { σ with mem := mem' } r lv) ∧
       Qmid v h' ∧ HeapMemS φ' h' mem' ∧ HInv h' ∧ h.nextAddr ≤ h'.nextAddr ∧
-      (∀ b, b < h.nextAddr → φ' b = φ b) ∧ VRel φ' ty v lv ∧ (∀ c, v = .ptr c → c < h'.nextAddr)
+      (∀ b, b < h.nextAddr → φ' b = φ b) ∧ VRel φ' ty v lv ∧ (∀ c, v = .ptr c → c < h'.nextAddr) ∧
+      blocksOf φ' h' = blocksOf φ h
 
 theorem CallSimO.none (R : RunCall) (prog : ProgEnv) (L : List (String × List LNIRType × LNIRType)) :
     CallSimO R prog (fun _ => false) L := by
@@ -93,12 +95,12 @@ theorem call_env_step {R : RunCall} {prog : ProgEnv} {ok : String → Bool} {L :
     ∃ σ' v h' φ', execInstrsBy R σ [.call (some (varReg dst st.nextTmp)) (llvmTypeOfLNIR ty) f argPairs] = .inr σ' ∧
       Qmid v h' ∧ HeapMemS φ' h' σ'.mem ∧ HInv h' ∧
       EnvLLO φ' (st1.bindVar dst ty (.reg (varReg dst st.nextTmp))) (env.bind dst v) σ' ∧
-      EnvPtrs (env.bind dst v) h'.nextAddr ∧ σ'.globals = σ.globals := by
+      EnvPtrs (env.bind dst v) h'.nextAddr ∧ σ'.globals = σ.globals ∧ blocksOf φ' h' = blocksOf φ h := by
   obtain ⟨tys, htl, htys⟩ := argsO_rel hE args vals argPairs hav hap
-  obtain ⟨lv, mem', v, h', φ', hR, hQ, H', hI', hle, hag, hvr, hvp⟩ :=
+  obtain ⟨lv, mem', v, h', φ', hR, hQ, H', hI', hle, hag, hvr, hvp, hB⟩ :=
     hC φ σ (varReg dst st.nextTmp) ty f f' pTys rTy tys vals h Qmid _ hok hL (hpt.trans htys) hrt H hI htl hcs
   refine ⟨bindReg { σ with mem := mem' } (varReg dst st.nextTmp) lv, v, h', φ',
-    by simp only [execInstrsBy, stepInstrBy]; rw [hR], hQ, H', hI', ?_, ?_, rfl⟩
+    by simp only [execInstrsBy, stepInstrBy]; rw [hR], hQ, H', hI', ?_, ?_, rfl, hB⟩
   · have hE1 := ((hE.agree hag hP).mem mem').bindFresh (d := dst) (ty := ty) (v := v) (lv := lv) hvr
     exact hE1.congr (by simp [LowerState.bindVar, LowerState.freshVarReg, hT])
       (by simp [LowerState.bindVar, LowerState.freshVarReg, hO])

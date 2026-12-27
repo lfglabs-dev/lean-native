@@ -19,36 +19,9 @@ open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.InlineFrag
 open LeanNative.Proofs.Passes.InlineFold
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some)
+open LeanNative.Proofs.Passes.Lax (Rel OpEval CopyOnly Closed)
 
-mutual
-def reuseFreeAlt : Alt Code → Bool
-  | .ctorAlt _ _ _ b => reuseFreeCode b
-  | .litAlt _ b => reuseFreeCode b
-
-def reuseFreeAltList : List (Alt Code) → Bool
-  | [] => true
-  | a :: r => reuseFreeAlt a && reuseFreeAltList r
-
-def reuseFreeOpt : Option Code → Bool
-  | none => true
-  | some c => reuseFreeCode c
-
-/-- No `reuse` anywhere in the code (`rcDec` and `rcInc` are allowed). -/
-def reuseFreeCode : Code → Bool
-  | .letLit _ _ _ k => reuseFreeCode k
-  | .letOp _ _ _ _ k => reuseFreeCode k
-  | .alloc _ _ _ _ k => reuseFreeCode k
-  | .reuse .. => false
-  | .rcInc _ _ k => reuseFreeCode k
-  | .rcDec _ _ k => reuseFreeCode k
-  | .call _ _ _ _ k => reuseFreeCode k
-  | .cases _ alts d => reuseFreeAltList alts && reuseFreeOpt d
-  | .jp _ _ b k => reuseFreeCode b && reuseFreeCode k
-  | .jmp _ _ => true
-  | .guard _ f r => reuseFreeCode f && reuseFreeCode r
-  | .ret _ => true
-  | .unreachable => true
-end
+export LeanNative.Transform.InlineGuard (reuseFreeAlt reuseFreeAltList reuseFreeOpt reuseFreeCode)
 
 /-- **The reuse-free fragment** (checked). -/
 def ReuseFree (m : Module) : Prop := ∀ d ∈ m.decls, reuseFreeCode d.body = true
@@ -127,7 +100,7 @@ theorem matchCases_foldR {s : Val} {h : Heap} {env : VarEnv} {kenv : KnownEnv} (
 
 
 /-- **Static resolution of `cases` on a known constructor.** -/
-theorem resolveCtor_simR {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} {kenv : KnownEnv}
+theorem resolveCtor_simR {ev : OpEval} (hev : CopyOnly ev) {prog : ProgEnv} {R : Rel} (hC : Closed ev prog R) {J : JPEnv} {h : Heap} {env : VarEnv} {kenv : KnownEnv}
     {a : Addr} {o : HeapObj} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)}
     (hK : KValid kenv env h) (hl : h.lookup? a = some o) (ht : o.tag = tag)
     (hob : objs.mapM env.lookup? = some o.objs) (hsc1 : scs.map Prod.snd = o.scalars.map Prod.fst)
@@ -138,7 +111,7 @@ theorem resolveCtor_simR {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} 
       matchCases (.ptr a) h env alts d = some (env', b) → reuseFreeAltList alts = true → reuseFreeOpt d = true →
       resolveCtorCases tag objs scs (foldCasesAltList kenv alts) (foldCasesOpt kenv d) = some f →
       ∃ K', KValid K' env' h ∧ reuseFreeCode b = true ∧
-        ∀ Q, OmniEval prog env' J h (foldCasesCode K' b) Q → OmniEval prog env J h f Q
+        ∀ Q, R env' J h (foldCasesCode K' b) Q → R env J h f Q
   | [], d, env', b, f, hM, _, hd, hR => by
     cases d with
     | none => simp [matchCases] at hM
@@ -152,7 +125,7 @@ theorem resolveCtor_simR {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} 
     simp only [reuseFreeAltList, reuseFreeAlt, Bool.and_eq_true] at ha
     simp only [matchCases, evalLit_ne_ptr, Bool.false_eq_true, ↓reduceIte] at hM
     simp only [foldCasesAltList, foldCasesAlt, resolveCtorCases] at hR
-    exact resolveCtor_simR hK hl ht hob hsc1 hsc2 hwf hM ha.2 hd hR
+    exact resolveCtor_simR hev hC hK hl ht hob hsc1 hsc2 hwf hM ha.2 hd hR
   | .ctorAlt aTag ob sb body :: rest, d, env', b, f, hM, ha, hd, hR => by
     simp only [reuseFreeAltList, reuseFreeAlt, Bool.and_eq_true] at ha
     simp only [matchCases, hl, ht] at hM
@@ -189,7 +162,7 @@ theorem resolveCtor_simR {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} 
             refine ⟨_, kvalid_foldl_erase hK (fun y hy => bind_pairs_agree env ob o.objs _ _ y hy),
               ha.1, fun Q hQ => ?_⟩
             simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, List.contains_iff_mem] at hchk
-            refine bindCopies_eval _ (o.objs ++ o.scalars.map fun p => Val.word p.1 (p.1.clamp p.2)) env
+            refine bindCopies_eval hev hC _ (o.objs ++ o.scalars.map fun p => Val.word p.1 (p.1.clamp p.2)) env
               ?_ ?_ ?_ ?_
             · rw [List.map_append, o1, s1]; exact mapM_append hob hsc2
             · intro v hv
@@ -211,7 +184,7 @@ theorem resolveCtor_simR {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} 
     · have h1 : (tag == aTag) = false := by simpa using Ne.symm hT
       have h2 : (aTag == tag) = false := by simpa using hT
       simp only [h1, h2, Bool.false_eq_true, ↓reduceIte] at hM hR
-      exact resolveCtor_simR hK hl ht hob hsc1 hsc2 hwf hM ha.2 hd hR
+      exact resolveCtor_simR hev hC hK hl ht hob hsc1 hsc2 hwf hM ha.2 hd hR
 
 /-- **Static resolution of `cases` on a known literal.** -/
 theorem resolveLit_simR {h : Heap} {env : VarEnv} {kenv : KnownEnv} {l : Lit} (hK : KValid kenv env h) :

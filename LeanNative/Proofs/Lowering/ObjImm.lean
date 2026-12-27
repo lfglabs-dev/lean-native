@@ -1,10 +1,10 @@
 import LeanNative.Proofs.Lowering.ObjRel
 
 /-!
-# Track B (object lowering 8/n): `imm` literal instruction simulation under `ShimOwn`
+# Track B (object lowering 8/n): `imm` literal instruction simulation under `ShimBox64`
 
 `letLit x obj (imm tag)` (with `tag < 2^31`) lowers to `x = call ptr @lean_native_rt_box(i64 tag)`.
-Under any oracle satisfying `ShimOwn`, this call binds `x` to an LLVM value related by `ValRel` to
+Under any oracle satisfying `ShimBox64`, this call binds `x` to an LLVM value related by `ValRel` to
 the heap value `.imm tag`. Memory is unchanged, so `HeapMem` carries over as is.
 -/
 
@@ -19,14 +19,14 @@ abbrev immCall (r : RegName) (tag : Nat) (cc : CallingConv) : LLVMInstr :=
 
 /-- **`imm` literal simulation.** The box call binds `r` to some `lv` with `ValRel φ (.imm tag) lv`
 and leaves memory unchanged. -/
-theorem immLit_instr_sim {oracle : Oracle} (hS : ShimOwn oracle) (mod_ : LLVMModule) (k : Nat)
+theorem immLit_instr_sim {oracle : Oracle} (hS : ShimBox64 oracle) (mod_ : LLVMModule) (k : Nat)
     (hnf : mod_.fns.find? (fun f => f.name == "lean_native_rt_box") = none) (r : RegName) (cc : CallingConv)
     (φ : AddrMap) (st : ExecState) (tag : Nat) (ht : tag < 2 ^ 31) :
     ∃ lv, stepInstrBy (fun s d c rt g a => runCallWith mod_ (k + 1) s d c rt g a oracle) st (immCall r tag cc) =
         .inr (bindReg st r lv) ∧ ValRel φ (.imm tag) lv := by
   have htn : (BitVec.ofNat 64 tag).toNat = tag := by
     rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt; omega
-  obtain ⟨lv, horc, hrel⟩ := (hS.2.2.2.1) φ st.mem (BitVec.ofNat 64 tag) (by rw [htn]; omega)
+  obtain ⟨lv, horc, hrel⟩ := hS.1 φ st.mem (BitVec.ofNat 64 tag) (by rw [htn]; omega)
   rw [htn] at hrel
   refine ⟨lv, ?_, hrel⟩
   simp only [immCall, stepInstrBy, List.map]

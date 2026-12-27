@@ -42,6 +42,7 @@ open LeanNative.Proofs.Lowering.LowerSim
 open LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.InlOwn
 
@@ -68,10 +69,10 @@ theorem lcnf_pipeline_emit_llvm_sim_fn
     (hShim : ShimAgree (progOf ext raw))
     (hm : ingestDecls pkgPfx callees lp.decls = .ok raw.decls)
     (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
-    (hRen : ∀ n₀ m, ExtRename n₀ (progOf ext m))
+    {A : String → Bool} (hRen : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A raw = true)
     (hNorm : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.PipelineRefines.InitOK ext
-      (LeanNative.Transform.InlineCases.runModule raw))
+      (LeanNative.Transform.InlineGuard.runModule raw))
     (hOwn : ExtOwnSig extSig ext)
     (hDet : ∀ m, ExternDet (progOf ext m))
     (hOK : pipeEmitFnOK extSig filePath raw fb S fn arch = true) :
@@ -108,7 +109,7 @@ theorem lcnf_pipeline_emit_llvm_sim_fn
               Q v h ∧ ValLL ty v lv ∧
               llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
   obtain ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, H⟩ :=
-    pipeline_emit_llvm_sim_fn (ext := ext) filePath raw fb S fn arch hRen hNorm hSet hOwn hDet hOK
+    pipeline_emit_llvm_sim_fn (ext := ext) filePath raw fb S fn arch hRen hCalls hNorm hSet hOwn hDet hOK
   refine ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, ?_⟩
   intro dL d code roots ρ h Q vals args hd hlow hdRaw hcode hI hbind hAdm hObs hArgsLL hArgsN hEv
   obtain ⟨envN, hbindN, hOmni, _⟩ :=
@@ -353,7 +354,7 @@ private theorem inc64_topoJ_le (k : Nat) (hk : 8193 ≤ k) :
     `lcnf_pipeline_emit_llvm_sim_fn`. The conclusion of `inc64_lcnf_emitted_end_to_end` does not
     mention `ext`, and `inc64Lp` makes no `extCall` step on the LCNF side (`extCall := False`);
     every `extCall`-side hypothesis of `lcnf_pipeline_emit_llvm_sim_fn` (`ShimAgree`,
-    `OracleAgree` (b)-(e), `ExtRename`, `ExtNorm`, `ExtOwnSig`, `ExternDet`) is universal over
+    `ExtRenameOn`, `ExtNorm`, `ExtOwnSig`, `ExternDet`) is universal over
     `extCall` outcomes and therefore holds for the `True` oracle. -/
 private def inc64OpenExt : ExtOracle := fun _ _ _ _ => True
 
@@ -370,21 +371,16 @@ private theorem inc64_openExt_shim :
       | (simp only [List.find?_cons, List.find?_nil]; decide)
       | (rcases IngestSoundWitness.sset_sym hsw with rfl | rfl | rfl | rfl <;>
          (simp only [List.find?_cons, List.find?_nil]; decide))
-  oset := by intro h h' a i v Qm _ _; unfold progOf inc64OpenExt; trivial
+  oset := by intros; unfold progOf inc64OpenExt; trivial
   uset := by intros; unfold progOf inc64OpenExt; trivial
   sset := by intros; unfold progOf inc64OpenExt; trivial
-  setTag := by intro h h' a c Qm _ _; unfold progOf inc64OpenExt; trivial
+  setTag := by intros; unfold progOf inc64OpenExt; trivial
 
 private theorem inc64_openExt_oracleAgree :
     OracleAgree IngestSoundWitness.callees inc64Lp.extCall
       (progOf inc64OpenExt inc64Module).extCall := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · intro f info hf args h Q hE
-    exact hE.elim
-  · intro h a i y Q _; trivial
-  · intro h a i bv Q _; trivial
-  · intro h a off s bv hs4 Q _; trivial
-  · intro h a tag Q _; trivial
+  intro f info hf args h Q hE
+  exact hE.elim
 
 set_option maxHeartbeats 8000000 in
 theorem inc64_lcnf_emitted_end_to_end :
@@ -402,7 +398,7 @@ theorem inc64_lcnf_emitted_end_to_end :
     rw [h2]
     exact h1
   have hX : ExtResultsConform IngestSoundWitness.callees inc64Lp.extCall := by
-    intro fn info ht args h Q hh hE
+    intro fn info ht args h Q _ hh hE
     exact hE.elim
   -- Instantiate the universal `.impure` LCNF -> emitted LLVM composition at the open oracle.
   obtain ⟨_, llText, _, llEmit, hEmit, _, hParse, _, H⟩ :=
@@ -410,7 +406,7 @@ theorem inc64_lcnf_emitted_end_to_end :
       "" "inc64_wit" inc64Module IngestSoundWitness.callees [] ["l_inc64"] "l_inc64" .x86_64
       inc64_progInFrag inc64_progSimFrag hX inc64_openExt_oracleAgree inc64_openExt_shim
       hIngest inc64_mangle
-      (by intro n₀ m; show ExtRename n₀ (progOf (fun _ _ _ _ => True) m); intro fn args args' hR hO ρ Q hE _ _; exact trivial)
+      (A := fun _ => true) (fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial) (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _)
       (by intro m; show ExtNorm (progOf (fun _ _ _ _ => True) m); intro fn args h Q hE _ _; exact trivial)
       (.inr rfl) -- No initializer window in inc64; the open oracle has no setter law.
       (by intro fn args h Q R hE hC; exact trivial)

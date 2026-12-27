@@ -264,6 +264,36 @@ theorem lookup_none_rel {a b : Addr} (hab : ρ a = some b) (hl : hR.lookup? a = 
 
 end Proj
 
+/-- Live reference cells at mapped addresses have related optimized cells. This is all that
+    primitive operations, matching and guards read from a heap relation. -/
+def LookRel (ρ : AMap) (hR hO : Heap) : Prop :=
+  ∀ a b o, ρ a = some b → hR.lookup? a = some o → ∃ o', hO.lookup? b = some o' ∧ ObjRel ρ o o'
+
+theorem HeapRel.look {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO) :
+    LookRel ρ hR hO := fun _ _ _ => lookup_rel H
+
+theorem wf_look {ρ : AMap} {hR hO : Heap} (H : LookRel ρ hR hO) {v w : Val} (hv : ValRel ρ v w)
+    (hw : valWellFormed hR v = true) : valWellFormed hO w = true := by
+  cases v with
+  | ptr a =>
+    obtain ⟨b, hab, rfl⟩ := hv
+    obtain ⟨o, hl⟩ := Option.isSome_iff_exists.mp (show (hR.lookup? a).isSome = true from hw)
+    obtain ⟨o', ho', -⟩ := H a b o hab hl
+    simp [valWellFormed, Heap.isLive, ho']
+  | word _ _ => rw [show w = _ from hv]; rfl
+  | imm _ => rw [show w = _ from hv]; rfl
+  | unit => rw [show w = _ from hv]; rfl
+
+theorem all_wf_look {ρ : AMap} {hR hO : Heap} (H : LookRel ρ hR hO) :
+    ∀ {vs ws : List Val}, ValsRel ρ vs ws → vs.all (valWellFormed hR) = true →
+      ws.all (valWellFormed hO) = true
+  | [], [], _, _ => rfl
+  | _ :: _, _ :: _, h, hw => by
+    simp only [List.all_cons, Bool.and_eq_true] at hw ⊢
+    exact ⟨wf_look H h.1 hw.1, all_wf_look H h.2 hw.2⟩
+  | [], _ :: _, h, _ => h.elim
+  | _ :: _, [], h, _ => h.elim
+
 /-! ## Primitive operations -/
 
 theorem evalPrimOp_noPtr_indep (op : PrimOp) (args : List Val) (h h' : Heap) (hp : NoPtr args) :
@@ -291,25 +321,25 @@ theorem evalPrimOp_long_noPtr {op : PrimOp} {args : List Val} {h : Heap} {v : Va
   unfold evalPrimOp at he
   split at he <;> simp_all
 
-theorem evalPrimOp_ptr_rel {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO)
+theorem evalPrimOp_ptr_rel {ρ : AMap} {hR hO : Heap} (H : LookRel ρ hR hO)
     {op : PrimOp} {a b : Addr} {v : Val} (hab : ρ a = some b)
     (he : evalPrimOp op [.ptr a] hR = some v) :
     ∃ w, evalPrimOp op [.ptr b] hO = some w ∧ ValRel ρ v w := by
   cases op <;> simp only [evalPrimOp] at he ⊢ <;> try cases he
   case copy =>
-    have hl : valWellFormed hO (.ptr b) = valWellFormed hR (.ptr a) :=
-      valWellFormed_rel H (v := .ptr a) ⟨b, hab, rfl⟩
-    rw [hl]
-    by_cases hv : valWellFormed hR (.ptr a) = true
-    · simp only [hv, ↓reduceIte, Option.some.injEq] at he ⊢
+    cases hl : hR.lookup? a with
+    | none => simp [valWellFormed, Heap.isLive, hl] at he
+    | some o =>
+      obtain ⟨o', ho', -⟩ := H a b o hab hl
+      simp only [valWellFormed, Heap.isLive, hl, ho', Option.isSome_some, ↓reduceIte,
+        Option.some.injEq] at he ⊢
       subst he; exact ⟨_, rfl, b, hab, rfl⟩
-    · simp [hv] at he
   case projObj idx =>
     cases hl : hR.lookup? a with
     | none => rw [hl] at he; cases he
     | some o =>
       rw [hl] at he
-      obtain ⟨o', ho', hrel⟩ := lookup_rel H hab hl
+      obtain ⟨o', ho', hrel⟩ := H _ _ _ hab hl
       rw [ho']
       simp only [Option.bind_some] at he ⊢
       exact valsRel_getElem? hrel.2.2.2 he
@@ -318,7 +348,7 @@ theorem evalPrimOp_ptr_rel {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel 
     | none => rw [hl] at he; cases he
     | some o =>
       rw [hl] at he
-      obtain ⟨o', ho', -, -, hsc, hobjs⟩ := lookup_rel H hab hl
+      obtain ⟨o', ho', -, -, hsc, hobjs⟩ := H _ _ _ hab hl
       rw [ho']
       simp only [Option.bind_eq_bind, Option.bind_some] at he ⊢
       rw [hsc, valsRel_length hobjs]
@@ -334,18 +364,18 @@ theorem evalPrimOp_ptr_rel {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel 
     | none => rw [hl] at he; cases he
     | some o =>
       rw [hl] at he
-      obtain ⟨o', ho', -, htag, -, -⟩ := lookup_rel H hab hl
+      obtain ⟨o', ho', -, htag, -, -⟩ := H _ _ _ hab hl
       rw [ho']; cases he; simp [htag]; rfl
   case isShared =>
     cases hl : hR.lookup? a with
     | none => rw [hl] at he; cases he
     | some o =>
       rw [hl] at he
-      obtain ⟨o', ho', hrc, -, -, -⟩ := lookup_rel H hab hl
+      obtain ⟨o', ho', hrc, -, -, -⟩ := H _ _ _ hab hl
       rw [ho']; cases he; simp [hrc]; rfl
 
 /-- `evalPrimOp` respects `ρ`. -/
-theorem evalPrimOp_rel {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO)
+theorem evalPrimOp_look {ρ : AMap} {hR hO : Heap} (H : LookRel ρ hR hO)
     {op : PrimOp} {args args' : List Val} {v : Val} (hA : ValsRel ρ args args')
     (he : evalPrimOp op args hR = some v) :
     ∃ w, evalPrimOp op args' hO = some w ∧ ValRel ρ v w := by
@@ -365,5 +395,10 @@ theorem evalPrimOp_rel {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n₀
     | _ :: _, [], h => exact h.elim
     | [_], _ :: _ :: _, h => exact h.2.elim
     | _ :: _ :: _, [_], h => exact h.2.elim
+
+theorem evalPrimOp_rel {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n₀ ρ hR hO)
+    {op : PrimOp} {args args' : List Val} {v : Val} (hA : ValsRel ρ args args')
+    (he : evalPrimOp op args hR = some v) :
+    ∃ w, evalPrimOp op args' hO = some w ∧ ValRel ρ v w := evalPrimOp_look H.look hA he
 
 end LeanNative.Proofs.Passes.HeapRename

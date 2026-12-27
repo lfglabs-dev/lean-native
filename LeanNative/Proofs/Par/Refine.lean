@@ -1,6 +1,7 @@
 import LeanNative.Proofs.Par.ParCheck
 import LeanNative.Proofs.Par.Rename2
 import LeanNative.Proofs.Passes.HeapRenameObs
+import LeanNative.Proofs.Passes.ExtOn
 /-! # P1: the module with threads refines the module without
 
 From every run of the module before `installPar`, with ordinary external functions `E`, follows a run
@@ -10,6 +11,8 @@ namespace ThreadRules
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
 open LeanNative.Replace (lower lower_ok K Exp word)
 open LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.ExtOn
+open LeanNative.Proofs.Passes.Own (callsIn)
 
 abbrev Oracle := String → List LeanNative.Semantics.Val → Heap → (LeanNative.Semantics.Val → Heap → Prop) → Prop
 
@@ -405,11 +408,13 @@ theorem seq_computes {f : String} {e : Exp} {o : Red} (he : ownE e = true) :
       | guardFalse hg _ => obtain ⟨n, rfl⟩ := key _ _ _ h0 hg; exact ⟨n, rfl⟩
 
 /-- The same for a whole run from a proper heap: whatever can be observed of the original (result and
-    the objects at `roots`, not addresses) also holds of the program with threads. -/
+    the objects at `roots`, not addresses) also holds of the program with threads. The address law is asked only of
+    the external functions `A` that the module and `c` call. -/
 theorem installPar_observes {m m' : Module} {f} {e : Exp} {o : Red} {W minN} (hi : installPar m f (.sum e o) W minN = some m')
     {E : Oracle} (hE : Ordinary E f) (hdet : ExternDet { decls := m.decls, extCall := E })
     (hser : ExternSerial { decls := m.decls, extCall := E })
-    {env h c Q roots} (hren : ExtRename h.nextAddr { decls := m.decls, extCall := E })
+    {env h c Q roots} {A : String → Bool} (hren : ExtRenameOn A E h.nextAddr) (hcalls : extCallsIn A m = true)
+    (hcode : callsIn (declOr A m) c = true)
     (hw : HeapWF h) (he : ∀ x a, env.lookup? x = some (.ptr a) → a < h.nextAddr)
     (hr : ∀ r ∈ roots, r < h.nextAddr) (hQ : ObsClosed roots Q)
     (hrun : OmniEval { decls := m.decls, extCall := E } env [] h c Q) :
@@ -425,7 +430,11 @@ theorem installPar_observes {m m' : Module} {f} {e : Exp} {o : Red} {W minN} (hi
       rw [List.find?_eq_none]; intro x hx hf
       exact hu.1.2.2 x.name (List.mem_map_of_mem hx) f (by simp [parDecl]) (by simpa using hf)
     rw [hm, List.find?_append, hpre]; simp [lower, seqDecl]
-  exact (installPar_refines hi hE hdet hser hren hd (seq_computes hown) hrun (heapRel_init hw)
+  refine omni_ext_mono (E := withThreads (extOn A E) m'.decls) (fun _ _ _ _ hx => hx.imp (·.2) id) ?_
+  exact (installPar_refines hi (fun fn args h Q hx => hE fn args h Q hx.2)
+    (fun fn args h Q1 Q2 h1 h2 => ⟨h1.1, hdet fn args h Q1 Q2 h1.2 h2.2⟩)
+    (fun fn args h Q hx => hser fn args h Q hx.2) (extRename_extOn hren m) hd (seq_computes hown)
+    (omni_extOn hcalls hrun hcode trivial) (heapRel_init hw)
     (envRel_init he) nofun (by simp [RJpsRel])).mono fun _ _ q => lift_obsClosed hQ hr q
 
 end ThreadRules

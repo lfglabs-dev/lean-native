@@ -924,6 +924,31 @@ def stepInstrBy
           | _ => .inl (.ub "atomicrmw non-integer value")
       | _ => .inl (.ub "atomicrmw on non-pointer")
     | _ => .inl (.ub "atomicrmw on non-integer type")
+  -- One thread runs here: it sees its own last store.
+  | .loadMonotonic dst w ptrOp align _as =>
+    let effAlign := effectiveAlign (.int w) align
+    match evalOperand st ptrOp with
+    | .poison => .inl (.ub "load from poison pointer")
+    | .ptr addr =>
+      match accessCheck st.mem addr (LLVMType.int w).byteSize effAlign false with
+      | some "null pointer" => .inl (.ub "load from null pointer")
+      | some "invalid alignment" => .inl (.ub "invalid alignment")
+      | some "misaligned access" => .inl (.ub "misaligned load")
+      | some _ => .inl (.ub "load out of bounds")
+      | none => .inr (bindReg st dst (loadVal st.mem addr (.int w)))
+    | _ => .inl (.ub "load from non-pointer")
+  | .storeMonotonic w valOp ptrOp align _as =>
+    let effAlign := effectiveAlign (.int w) align
+    match evalOperand st ptrOp with
+    | .poison => .inl (.ub "store to poison pointer")
+    | .ptr addr =>
+      match accessCheck st.mem addr (LLVMType.int w).byteSize effAlign true with
+      | some "null pointer" => .inl (.ub "store to null pointer")
+      | some "invalid alignment" => .inl (.ub "invalid alignment")
+      | some "misaligned access" => .inl (.ub "misaligned store")
+      | some _ => .inl (.ub "store out of bounds")
+      | none => .inr { st with mem := storeTypedVal st.mem addr (.int w) (evalTypedOperand st (.int w) valOp) }
+    | _ => .inl (.ub "store to non-pointer")
   | .insertelement dst n et vecOp elemOp idxW idxOp =>
     match evalOperand st idxOp with
     | .poison => .inr (bindReg st dst .poison)
@@ -1291,6 +1316,7 @@ def wgStepInstr (cfg : WgConfig) (laneId : Nat) (l : WgLane) : LLVMInstr → WgS
   | .call _ _ "llvm.amdgcn.s.barrier" _ _ _ _ => .ok l true
   | ins@(.atomicrmw _ _ _ _ _ _ _ as_) =>
     if as_ != 0 && as_ != 1 then .ub "unsupported atomicrmw address space" else delegate ins
+  | .loadMonotonic .. | .storeMonotonic .. => .ub "unsupported atomic load or store"
   | ins => delegate ins
 where
   delegate (ins : LLVMInstr) : WgStep :=
