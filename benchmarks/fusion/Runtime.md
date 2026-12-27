@@ -359,6 +359,28 @@ neither certifies adaptation nor proves incompatibility. `noDiagnosticPrice`
 shows this status mapping always masks a price, even given a passing resource
 check and a hypothetical known price. No evidence is sent to installation.
 
+### Decoding one imported list helper
+
+Run `lean benchmarks/fusion/ReverseMono.lean` at the repository root on the
+pinned toolchain. This independent probe reads saved monomorphic LCNF for
+`List.reverse._redArg` and `List.reverseAux._redArg` from its Lean import.
+It checks the entry, both branches, erased slots, argument flow, fresh binder
+IDs and returns. The decoder admits a small family of recursive calls; only
+`takeTail = true, takePush = true` is the expected step. Two in-memory mutants
+keep every direct callee but recur on the original input or discard the new
+accumulator. On `[1,2]` the first exhausts the model budget, the second returns
+`[]`, and the stock decoding yields `[2,1]`.
+
+`ReverseMono.exactBudget` proves the expected recurrence succeeds with
+`length + 1` helper invocations including the empty case, and fails with
+`length`. `ReverseMono.result` proves the decoder's pure list evaluator
+returns `List.reverse` conditional on the two shape checks. It is not a
+correctness theorem for LCNF semantics. The checks on actual declarations
+run in `run_meta`, not as kernel proofs of those premises. This does not
+check type annotations, link the probe to a particular compilation, or cover
+borrow inference, RC, allocation, stack, effects, or the linked implementation.
+The original `outsideQuiet` blockers and all admission decisions stand.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
