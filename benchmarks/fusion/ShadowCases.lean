@@ -5,6 +5,12 @@ private def positive (xs : Array Nat) := (xs.map Nat.succ).foldl Nat.add shadowR
 
 def negative (xs : Array Nat) := (xs.map Nat.succ).foldl Nat.add 0 1
 
+def shared (xs : List Nat) (seed : Nat) :=
+  let kept := xs.filter (· > seed)
+  let a := (kept.map Nat.succ).foldl Nat.sub seed
+  let b := (kept.map Nat.pred).foldl Nat.add seed
+  (a, b, kept.length)
+
 inductive Tree where
   | leaf
   | node (xs : Array Tree)
