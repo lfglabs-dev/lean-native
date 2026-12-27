@@ -185,8 +185,8 @@ def roundOpt (fn : String) (js : List (JoinPointId × Round)) : Option Code → 
   | some c => round fn js c
 end
 
-/-- Each list of tests inside the loop that is tried has at most this many. Without a limit the time to plan grows with
-    the cube of their number. -/
+/-- Each list of tests inside the loop that is tried has at most this many: `plans` cuts it in `start`, through which
+    every list goes. Without a limit the time to plan grows with the cube of their number. -/
 def maxOps : Nat := 6
 def maxSize : Nat := 256
 /-- Instructions a plan may add for each `Nat` operation it removes from the path where all tests hold. -/
@@ -235,7 +235,7 @@ def plans (before : Size) (d : Decl) : List Plan :=
     let start (hints : List (VarId × Nat)) : Option Plan :=
       let cert := guess s want d.params
       let loop : Loop := { fn := d.name, id := d.body.maxJp + 1, params := d.params, cert }
-      settle d 64 { cfg := { cfg with loop, hints }, tests := loopTests cert }
+      settle d 64 { cfg := { cfg with loop, hints := hints.take maxOps }, tests := loopTests cert }
     let carried (p : Plan) := match p.cfg.loop with
       | some L => s.tails.any fun args => (d.params.zip args).any fun (q, a) => q.id != a && (natsOf L.cert).contains q.id
       | none => false
@@ -244,16 +244,16 @@ def plans (before : Size) (d : Decl) : List Plan :=
       let lost := match first with | some p => own.filter (!(certified p).contains ·) | none => own
       let sums := s.tails.flatMap fun args => (d.params.zip args).filterMap fun (p, a) =>
         if lost.contains p.id && !(d.params.any (·.id == a)) && !(hints.lookup a).isSome then some (a, wide) else none
-      if sums.isEmpty then first else match start (sums.eraseDups.take maxOps ++ hints) with
+      if sums.isEmpty then first else match start (sums.eraseDups ++ hints) with
         | some p => if (certified p).length > ((first.map certified).getD []).length then some p else first
         | none => first
     let final (p : Plan) : Plan := match p.cfg.loop with | some L => { p with tests := loopTests L.cert } | none => p
     let all := if hints.isEmpty then [sums (start []) []] else [sums (start hints) hints, sums (start []) [], start []]
     let again (hints : List (VarId × Nat)) := ((start hints).map final).filter carried
-    let trimmed (p : Plan) := trim before d again (groups ((p.cfg.hints.map (·.1)).take maxOps)) p
+    let trimmed (p : Plan) := trim before d again (groups (p.cfg.hints.map (·.1))) p
     -- A counter that stays small needs no test on the bound it is compared with.
     let counters := (s.tails.flatMap fun args => (d.params.zip args).filterMap fun (p, a) =>
-      if s.cmps.contains p.id && !d.params.any (·.id == a) then some a else none).eraseDups.take maxOps
+      if s.cmps.contains p.id && !d.params.any (·.id == a) then some a else none).eraseDups
     let narrow (p : Plan) : Option Plan :=
       if counters.isEmpty || p.cfg.hints.isEmpty then none else
         (again (counters.map (·, small) ++ p.cfg.hints.filter (!counters.contains ·.1))).map trimmed
