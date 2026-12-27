@@ -54,7 +54,7 @@
       "Classical.choice",
       "Quot.sound"
     ],
-    "notes": "`perceusReuse_modRefines_of_localUnique` is about the whole pass, `PerceusReuse.runModule = fuseModule ∘ SinkBoxDrop.runModule`: it refines a module whose form after `SinkBoxDrop` is `LocalUnique`. It composes `sinkBoxDrop_passSound` (every module, oracle and admission) with `perceus_modRefines_of_localUnique` about `fuseModule`. `perceus_modRefines_of_fusionFree`, `perceus_modRefines_of_own` and `perceus_modRefines_of_ownClosed` are about `fuseModule` alone. `PerceusReuseReject.perceus_reuse` is a concrete `.reuse` witness, while `perceus_not_passSound_liveExt`, `perceus_not_passSound_slotUnread` and `perceus_not_passSound_anyOracle` show that general `PassSound` for `.reuse` fusion does not hold without uniqueness/normality conditions. No check in the build shows `LocalUnique` for a compiled program."
+    "notes": "`perceusReuse_modRefines_of_localUnique` is about the whole pass, `PerceusReuse.runModule = fuseModule ∘ SinkBoxDrop.runModule`: it refines a module whose form after `SinkBoxDrop` is `LocalUnique`. It composes `sinkBoxDrop_passSound` (every module, oracle and admission) with `perceus_modRefines_of_localUnique` about `fuseModule`. `perceus_modRefines_of_fusionFree`, `perceus_modRefines_of_own` and `perceus_modRefinesOn_of_ownClosed` are about `fuseModule` alone. `PerceusReuseReject.perceus_reuse` is a concrete `.reuse` witness, while `perceus_not_passSound_liveExt`, `perceus_not_passSound_slotUnread` and `perceus_not_passSound_anyOracle` show that general `PassSound` for `.reuse` fusion does not hold without uniqueness/normality conditions. No check in the build shows `LocalUnique` for a compiled program."
   },
   "verification_level": {
     "pass_soundness": "refines_on",
@@ -94,7 +94,7 @@
       "LeanNative/Proofs/Passes/SinkBoxDrop*.lean"
     ]
   },
-  "fallback": "No rewrite when uniqueness/borrow cancellation preconditions fail; entry falls back to the original RC sequence.",
+  "fallback": "No rewrite where the pass finds no fitting pair. A rewritten place tests at run time whether the object has a single owner; if not, it drops the reference and allocates as before.",
   "reproduction": {
     "commands": [
       "lake build LeanNative.Transform.PerceusReuse",
