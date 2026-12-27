@@ -1524,7 +1524,7 @@ private theorem not_atomic (vol : Bool) (ty : LLVMType) (tail : List Char) :
     | vec _ _ => simp [PP.ppType, PP.typeChars, Parse.parseLit]
 
 private theorem parseMonotonicPtr_append (as_ : AddrSpace) (ptrOp : Operand) (align : Nat) (rest : List Char)
-    (hptr : WellFormedRawOp (.ptr as_) ptrOp) (hal : ValidAlign align) (hnd : NotDigitHead ('\n' :: rest)) (hnc : NotCommaHead ('\n' :: rest)) :
+    (hptr : WellFormedRawOp (.ptr as_) ptrOp) (hal : isPow2 align = true) (hnd : NotDigitHead ('\n' :: rest)) (hnc : NotCommaHead ('\n' :: rest)) :
     Parse.parseMonotonicPtr (',' :: ' ' :: ((PP.ppPtr as_).toList ++ ' ' :: ((PP.ppVal ptrOp).toList ++
       ' ' :: 'm' :: 'o' :: 'n' :: 'o' :: 't' :: 'o' :: 'n' :: 'i' :: 'c' :: ((PP.ppAlign align).toList ++ '\n' :: rest)))) =
       some ((as_, ptrOp, align), '\n' :: rest) := by
@@ -1537,7 +1537,8 @@ private theorem parseMonotonicPtr_append (as_ : AddrSpace) (ptrOp : Operand) (al
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
   rw [parseOp_raw_append (.ptr as_) ptrOp _ hptr (by simp [NotIdentHead, isIdentChar]) (by simp [NotDigitHead, isDigitChar])]
   simp only [Parse.parseLit, beq_self_eq_true, ↓reduceIte, Bind.bind, Option.bind]
-  rw [parseAlign_append align ('\n' :: rest) hal hnd hnc]
+  rw [parseAlign_append align ('\n' :: rest) (.inr hal) hnd hnc]
+  simp only [hal, ↓reduceIte]
 
 private theorem parseDst_alloca (dst : RegName) (cs : List Char) :
     Parse.parseDstInstrRhs dst ('a' :: 'l' :: 'l' :: 'o' :: 'c' :: 'a' :: ' ' :: cs) =

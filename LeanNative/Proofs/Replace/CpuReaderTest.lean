@@ -56,5 +56,14 @@ def word (w : Nat) : ExecOutcome := .returned (some (.bits .i64 (BitVec.ofNat 64
 #guard ((PP.ppModule (program [1])).splitOn " monotonic, align 8\n").length == 5
 -- the text that the driver prints reads back as the same module
 #guard parseModule (PP.ppModule (program [1, 2])) == some (program [1, 2])
+-- clang refuses an atomic access without an alignment, or with one that is no power of two, and so does the reader of the text
+private def read (align : String) : Bool :=
+  (Parse.parseInstr ("%x = load atomic i64, ptr %p monotonic" ++ align ++ "\n").toList).isSome &&
+    (Parse.parseInstr ("store atomic i64 0, ptr %p monotonic" ++ align ++ "\n").toList).isSome
+private def refused (align : String) : Bool :=
+  (Parse.parseInstr ("%x = load atomic i64, ptr %p monotonic" ++ align ++ "\n").toList).isNone &&
+    (Parse.parseInstr ("store atomic i64 0, ptr %p monotonic" ++ align ++ "\n").toList).isNone
+#guard read ", align 8"
+#guard refused "" && refused ", align 0" && refused ", align 3"
 
 end LeanNative.Replace.CpuReaderTest

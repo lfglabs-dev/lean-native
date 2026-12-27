@@ -158,7 +158,7 @@ theorem kept_five : multiplesOf3 five = #[3, 6, 9] := by decide +kernel
 /-- An array object at 0x2000 with its slots from 0x2018 on; behind it other bytes. The second object is at 0x2040. -/
 def fiveData : List Byte := List.replicate 24 0xcc#8 ++ (flat five).data.toList.map (·.toBitVec) ++ List.replicate 100 0xcc#8
 
-theorem space_five {word : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 word) {q : U64} (hq : Space five a q) :
+theorem space_five {word : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 40 word) {q : U64} (hq : Space five a q) :
     ∃ i, i < 56 ∧ BitVec.toNat q = 0x2048 + i := by
   obtain ⟨i, hi, e⟩ := hq
   have hi : i < 56 := hi
@@ -179,7 +179,7 @@ theorem rdN_eq {m m' : LeanNative.Loop.Mach.FlatMem} (n : Nat) : ∀ p : U64,
       have := h (i + 1) (by omega)
       rwa [Nat.add_comm i 1, ← LeanNative.Loop.Mach.add_ofNat] at this]
 
-theorem five_before {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 word)
+theorem five_before {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 40 word)
     (feature : FeatureWordTrue h word) :
     ArrayCall h footprint (view v₀) true back five a (memory fiveData stack) := by
   have at_ : ∀ i, i < 64 → (0x2000#64 + BitVec.ofNat 64 i).toNat = 0x2000 + i := fun i hi => by simp; omega
@@ -236,7 +236,7 @@ def FiveBack (v : View) (b : Vec.Registers) (mem : Contents) : Prop :=
   b.int.rip = 0x4000bd ∧ b.int.gpr.get .rdx = 1 ∧ b.int.gpr.get .rax = 0x2048 ∧
     ArrayAt (X86Lower.flat v mem) 0x2040 5 #[3, 6, 9]
 
-theorem five_good {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 word)
+theorem five_good {h : UserConfig} {word : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 40 word)
     (rip : a.int.rip = 0x4000b8) (feature : FeatureWordTrue h word) (needs : word &&& 3#64 = 3#64) :
     Vec.Reaches h footprint (view v₀) (FiveBack (view v₀)) a (memory fiveData stack) := by
   refine (from_call (back := 0) rip (five_before gpr feature)).trans fun b mem s => .done ?_
@@ -257,12 +257,12 @@ theorem words_differ : covers wideWord [.sse2, .cmov, .popcnt, .avx512f, .avx512
     covers plainWord [.sse2, .cmov, .popcnt, .avx512f, .avx512dq] = false := by decide +kernel
 
 /-- With AVX-512 in the machine and in the feature word: the AVX-512 version. -/
-theorem five_wide (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 wideWord) (rip : a.int.rip = 0x4000b8) :
+theorem five_wide (gpr : a.int.gpr = regs 0x2000 40 0x2040 40 wideWord) (rip : a.int.rip = 0x4000b8) :
     Vec.Reaches host footprint (view v₀) (FiveBack (view v₀)) a (memory fiveData stack) :=
   five_good gpr rip (feature_word_true (wide_valid (by decide)) 0 fun _ => rfl) (by decide +kernel)
 
 /-- On a machine without AVX-512: the base version. -/
-theorem five_base (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 plainWord) (rip : a.int.rip = 0x4000b8) :
+theorem five_base (gpr : a.int.gpr = regs 0x2000 40 0x2040 40 plainWord) (rip : a.int.rip = 0x4000b8) :
     Vec.Reaches (plainHost 0 .manual).config footprint (view v₀) (FiveBack (view v₀)) a (memory fiveData stack) :=
   five_good gpr rip (feature_word_true (plain_config (by decide)) 0 fun _ => rfl) (by decide +kernel)
 

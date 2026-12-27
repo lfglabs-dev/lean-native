@@ -134,9 +134,9 @@ def WellFormedInstr : LLVMInstr → Prop
     ValidIdent dst ∧ WellFormedRawOp (.ptr as_) ptrOp ∧
       WellFormedOp ty valOp ∧ ValidAlign align
   | .loadMonotonic dst _ ptrOp align as_ =>
-    ValidIdent dst ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ ValidAlign align
+    ValidIdent dst ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ isPow2 align = true
   | .storeMonotonic w valOp ptrOp align as_ =>
-    WellFormedRawOp (.int w) valOp ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ ValidAlign align
+    WellFormedRawOp (.int w) valOp ∧ WellFormedRawOp (.ptr as_) ptrOp ∧ isPow2 align = true
   | .insertelement dst n et vecOp elemOp idxW idxOp =>
     ValidIdent dst ∧ WellFormedOp (.vec n et) vecOp ∧
       WellFormedOp et elemOp ∧ WellFormedRawOp (.int idxW) idxOp
@@ -716,7 +716,8 @@ def parseIntCast (mk : IntWidth → Operand → IntWidth → LLVMInstr)
   let (dw, r6) ← parseIntWidth r5
   some (mk sw op dw, r6)
 
-/-- What follows the value of an atomic load or store: `, ptr <op> monotonic, align <n>`. -/
+/-- What follows the value of an atomic load or store: `, ptr <op> monotonic, align <n>`. LLVM demands the
+alignment here, and a power of two. -/
 def parseMonotonicPtr (cs : List Char) : Option ((AddrSpace × Operand × Nat) × List Char) := do
   let r1 ← parseLit [',', ' '] cs
   let (as_, r2) ← parsePtrAddrSpace r1
@@ -724,7 +725,7 @@ def parseMonotonicPtr (cs : List Char) : Option ((AddrSpace × Operand × Nat) �
   let (ptrOp, r4) ← parseOp (.ptr as_) r3
   let r5 ← parseLit [' ', 'm', 'o', 'n', 'o', 't', 'o', 'n', 'i', 'c'] r4
   let (al, r6) := parseAlign r5
-  some ((as_, ptrOp, al), r6)
+  if isPow2 al then some ((as_, ptrOp, al), r6) else none
 
 /-- `load` is already read. -/
 def parseLoadMonotonic (dst : RegName) (cs : List Char) : Option (LLVMInstr × List Char) := do

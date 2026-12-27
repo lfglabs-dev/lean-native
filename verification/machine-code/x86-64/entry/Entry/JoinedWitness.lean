@@ -116,10 +116,10 @@ theorem two_holds : Holds twoWorld twoHeap footprint (view v₀) 0x3000#64 (memo
 
 theorem program_ok : Program program entryName entryCode [callerObject] report := ⟨⟨_, _, entry_accepted⟩, program_accepted, rfl⟩
 
-theorem slot_two {w : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 w) : slot (isCall loaded (0 + 0x4000b8)) a = 0x3000#64 := by
+theorem slot_two {w : U64} (gpr : a.int.gpr = regs 0x2000 40 0x2040 40 w) : slot (isCall loaded (0 + 0x4000b8)) a = 0x3000#64 := by
   rw [is_call, slot, gpr]; show 0x3008#64 - 8#64 = 0x3000#64; decide
 
-theorem at_call {w : U64} {data : List Byte} (gpr : a.int.gpr = regs 0x2000 40 0x2040 56 w) (rip : a.int.rip = 0x4000b8) :
+theorem at_call {w : U64} {data : List Byte} (gpr : a.int.gpr = regs 0x2000 40 0x2040 40 w) (rip : a.int.rip = 0x4000b8) :
     AtCall program entryCode report 0 loaded 0x4000b8 footprint (view v₀) back a (memory data stack) where
   loaded := ⟨_, is_loaded⟩
   listed := .head _
@@ -136,10 +136,11 @@ theorem at_call {w : U64} {data : List Byte} (gpr : a.int.gpr = regs 0x2000 40 0
 
 /-- The registers at the call. -/
 def start : Vec.Registers :=
-  ⟨⟨regs 0x2000 40 0x2040 56 wideWord, 0x4000b8, ⟨false, false, false, false, false, false, false⟩⟩, .ofFn fun _ => 0, .ofFn fun _ => 0⟩
+  ⟨⟨regs 0x2000 40 0x2040 40 wideWord, 0x4000b8, ⟨false, false, false, false, false, false, false⟩⟩, .ofFn fun _ => 0, .ofFn fun _ => 0⟩
 
-/-- What the wrapper gives to the entry: the array, its bytes, the new array, the word that it got the feature word with, that word. -/
-def startArgs : List Val := [.ptr 0, sizeWord (8 * five.size), .ptr 1, .word .usize 56#64, .word .usize wideWord]
+/-- What the wrapper gives to the entry: the array, the bytes of its slots, the new array, these bytes again, the feature word. The entry
+does not read the fourth. -/
+def startArgs : List Val := [.ptr 0, sizeWord (8 * five.size), .ptr 1, sizeWord (8 * five.size), .word .usize wideWord]
 
 /-- **`machineCall` is not empty**: what it asks of a state is true of this one. -/
 theorem call_met : AtCall program entryCode report 0 loaded 0x4000b8 footprint (view v₀) back start (memory twoData stack) ∧
@@ -156,7 +157,7 @@ theorem five_joined : Vec.Reaches host footprint (view v₀)
         h.lookup? 0 = some (arrayCell 1 five))
       footprint (view v₀) true 0x4000b8 back startArgs start (memory twoData stack)) start (memory twoData stack) := by
   obtain ⟨here, args, hold, feature⟩ := call_met (v₀ := v₀) (stack := stack) (back := back)
-  have r := machine_entry program_ok (h := twoHeap) (src := 0) (out := 1) (rc := 1) (xs := five) (n' := .word .usize 56#64)
+  have r := machine_entry program_ok (h := twoHeap) (src := 0) (out := 1) (rc := 1) (xs := five) (n' := sizeWord (8 * five.size))
     (Q := fun x h => (∃ r, r ≠ 0#64 ∧ x = .word .usize r) ∧ h.lookup? 1 = some (arrayCell 1 #[3, 6, 9]) ∧
       h.lookup? 0 = some (arrayCell 1 five))
     rfl rfl (by unfold ArrayFits SizeFits; decide) one_free.2 feature (fun no => absurd ⟨by decide, by decide +kernel⟩ no)
