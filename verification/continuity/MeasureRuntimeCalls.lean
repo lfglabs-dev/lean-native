@@ -1,0 +1,168 @@
+import LeanNativeProofs
+
+/-!
+# Which functions of a program the theorem of runtime calls covers
+
+  lake env lean --run verification/continuity/MeasureRuntimeCalls.lean FILE.lean ...
+
+For every function that `main` reaches this evaluates `rtEmitOK`, the decided premise of `pipeline_emit_llvm_rt_from`, for the
+function and all functions of the module that it reaches, on the module that the hybrid route of `build-exe` makes. It prints
+one line of JSON for each function and a summary at the end. It proves nothing, and the laws of the runtime stay open.
+
+A function that `main` reaches is counted in one or more of three ways:
+- `optimized`: reached by calls in the optimized module, and emitted. This is the code that runs.
+- `raw`: reached by calls in the module before optimization, and emitted.
+- `source`: reached by calls in Lean's LCNF, with at least one parameter, and emitted. `Measure.lean` counts so.
+-/
+
+open Lean (CoreM Json ToJson toJson)
+open LeanNative LeanNative.IR LeanNative.IR.LNIR0 LeanNative.IR.LCNFIngest
+open LeanNative.Transform LeanNative.Proofs.Ingest LeanNative.Proofs.Continuity
+open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Lowering.ObjRel LeanNative.Proofs.Lowering.RtSim
+open LeanNative.Proofs.Passes LeanNative.Proofs.Passes.InlOwn LeanNative.Proofs.Passes.ExtOn
+open LeanNative.Backend.TargetIR LeanNative.Backend.LLVMLower
+
+abbrev Source := Lean.Compiler.LCNF.Decl .impure
+
+/-- The calls of functions outside the module, with the types at the call. `rtEmitOK` checks each call against the table, so
+a function that is called at two signatures makes the check fail. -/
+partial def outside (m : Module) (Γ : TyEnv) : Code → RtTable
+  | .letLit d ty _ k | .letOp d ty _ _ k => outside m ((d, ty) :: Γ) k
+  | .alloc d _ _ _ k | .reuse d _ _ _ _ k => outside m ((d, .obj) :: Γ) k
+  | .rcInc _ _ k | .rcDec _ _ k => outside m Γ k
+  | .call d ty f args k =>
+    (if (m.findDecl? f).isSome then [] else
+      [(f, args.map fun a => ((tyOf Γ a).map llvmTypeOfLNIR).getD (.ptr 0), ty)]) ++ outside m ((d, ty) :: Γ) k
+  | .cases _ alts d => (alts.flatMap fun | .litAlt _ b | .ctorAlt _ _ _ b => outside m Γ b) ++
+      (match d with | some c => outside m Γ c | none => [])
+  | .jp _ ps b k => outside m (ps.foldl (fun g p => (p.id, p.ty) :: g) Γ) b ++ outside m Γ k
+  | .guard _ f r => outside m Γ f ++ outside m Γ r
+  | .ret _ | .jmp _ _ | .unreachable => []
+
+/-- Why `rtCode` refuses a body. Empty exactly when it accepts; `main` stops if the two disagree. -/
+partial def reasons (S : Sigs) (ret : LNIRType) (Γ : TyEnv) (Δ : JPTys) : Code → List String
+  | .ret x => if tyOf Γ x = some ret then [] else ["type at return"]
+  | .unreachable => []
+  | .letLit d ty _ k => reasons S ret ((d, ty) :: Γ) Δ k
+  | .letOp d ty op args k => (if opOK op args || objOpOK op args then [] else [s!"operation {repr op}"]) ++
+      reasons S ret ((d, ty) :: Γ) Δ k
+  | .alloc d _ os ss k | .reuse d _ _ os ss k =>
+      (if ss.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024 && scAligned (os.length * 8) (ss.map (·.2)) then []
+        else ["scalar fields: padding or size"]) ++ reasons S ret ((d, .obj) :: Γ) Δ k
+  | .rcInc _ _ k | .rcDec _ _ k => reasons S ret Γ Δ k
+  | .call d ty f args k => (if callOK S f (args.map (tyOf Γ)) ty then [] else [s!"call {f}"]) ++
+      reasons S ret ((d, ty) :: Γ) Δ k
+  | .cases x alts d =>
+      let bodies := alts.flatMap (fun | .litAlt _ b | .ctorAlt _ _ _ b => reasons S ret Γ Δ b) ++
+        (match d with | some c => reasons S ret Γ Δ c | none => [])
+      let word := alts.all fun | .litAlt (.word ..) _ => true | _ => false
+      let tag := alts.all fun | .ctorAlt _ [] [] _ => true | _ => false
+      (match tyOf Γ x with
+        | some (.scalar _) => if word then [] else ["cases on a word: other alternative"]
+        | some .obj => (if tag then [] else ["cases on an object: literal or binders"]) ++
+            (if d.isSome then ["cases on an object: default"] else []) ++ (if alts.isEmpty then ["cases without branch"] else [])
+        | _ => ["cases on another type"]) ++ bodies
+  | .jp id ps b k =>
+      let Δ' := (id, ps.map (·.ty)) :: Δ.filter (·.1 != id)
+      reasons S ret (ps.foldl (fun g p => (p.id, p.ty) :: g) Γ) Δ' b ++ reasons S ret Γ Δ' k
+  | .jmp id args => match Δ.find? (·.1 == id) with
+      | some (_, ptys) => if args.map (tyOf Γ) = ptys.map some then [] else ["type at jump"]
+      | none => ["jump without target"]
+  | .guard .. => ["guard"]
+
+/-- The source declarations that `todo` reaches. -/
+def reached (ds : List Source) : Nat → List Lean.Name → (seen : List Lean.Name := []) → List Lean.Name
+  | 0, _, seen | _, [], seen => seen
+  | steps + 1, n :: rest, seen =>
+    if seen.contains n then reached ds steps rest seen else
+      match ds.find? (·.name == n) with
+      | some { value := .code c, .. } => reached ds steps (collectCalleeNames 16384 c ++ rest) (n :: seen)
+      | some _ => reached ds steps rest (n :: seen)
+      | none => reached ds steps rest seen
+
+/-- Functions for which the law about addresses (`ExtRenameFrom`) or about dead cells (`ExtDeadOnFrom`) is false: they look at
+addresses. `get_stdout` and `get_stderr` are not here, since these laws let the start heap hold the streams. The names are
+from `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`; that the list is complete is not proved. -/
+def looksAtAddresses : List String :=
+  ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq"]
+
+structure Row where
+  file : String
+  name : String
+  /-- The ways of counting that contain the function. -/
+  counted : List String
+  /-- `rtEmitOK` for the function and what it reaches. -/
+  ok : Bool
+  /-- Why the body of the function itself is refused. -/
+  body : List String
+  /-- Functions of the module that it reaches and whose bodies are refused. -/
+  callees : List String
+  /-- Functions of the module that it reaches and that are not emitted. -/
+  notEmitted : List String
+  /-- Functions outside the module that it reaches. The law `RtLaws.ext` is assumed for each. -/
+  declared : List String
+  /-- `callsLawful` for the whole module and all functions but `looksAtAddresses`. -/
+  addresses : Bool
+  deriving ToJson
+
+def ofFile (file : String) : CoreM (List Row) := do
+  let (raw, fallbacks) ← Driver.BuildExe.ingestValidatedForMode file .hybrid
+  let (ds, _) ← IngestValidate.localImpureSources ""
+  let arch := TargetArch.x86_64
+  let opt := optimizeModuleCore raw
+  let sel := selected file raw fallbacks arch
+  let some mainD := ds.find? (·.name == `main) | throwError "no main in {file}"
+  let main := mangleDeclName "" mainD.name
+  let source := (reached ds 1000000 [`main]).filterMap fun n =>
+    (ds.find? (·.name == n)).bind fun d => if d.params.isEmpty then none else some (mangleDeclName "" d.name)
+  let inOpt := closeOver main opt
+  let inRaw := closeOver main raw
+  let allowed := fun f => !looksAtAddresses.contains f
+  let addresses := extCallsIn allowed raw || extCallsIn allowed (CopyForward.runModule (InlineGuard.runModule raw))
+  let names := (inOpt ++ inRaw ++ source).eraseDups.filter fun f => (sel.findDecl? f).isSome
+  let why := fun (sig : RtTable) (T : List String) (f : String) => match opt.findDecl? f with
+    | some d => (reasons (rtSigs opt T sig) d.retTy (paramTys d) [] d.body).eraseDups
+    | none => ["absent"]
+  names.mapM fun f => do
+    let T := (closeOver f opt).filter fun g => (opt.findDecl? g).isSome
+    let sig := (T.flatMap fun g => ((opt.findDecl? g).map fun d => outside opt (paramTys d) d.body).getD []).eraseDups
+    for g in T do
+      if let some d := opt.findDecl? g then
+        if rtCode (rtSigs opt T sig) d.retTy (paramTys d) [] d.body != (why sig T g).isEmpty then
+          throwError "reasons and rtCode disagree on {g}"
+    return {
+      file, name := f, addresses
+      counted := (if inOpt.contains f then ["optimized"] else []) ++ (if inRaw.contains f then ["raw"] else []) ++
+        (if source.contains f then ["source"] else [])
+      ok := rtEmitOK file raw fallbacks T sig arch
+      body := why sig T f
+      callees := T.filter fun g => g != f && !(why sig T g).isEmpty
+      notEmitted := T.filter fun g => (sel.findDecl? g).isNone
+      declared := (sig.map (·.1)).eraseDups }
+
+/-- The entries of `xs`, most frequent first. -/
+def ranked (xs : List String) : Json :=
+  let counts := xs.eraseDups.map fun x => (x, xs.count x)
+  toJson ((counts.toArray.qsort fun a b => a.2 > b.2).toList.map fun (x, n) => s!"{n} {x}")
+
+def summary (rows : List Row) (way : String) : Json :=
+  let rows := rows.filter (·.counted.contains way)
+  let count := fun (p : Row → Bool) => toJson (rows.countP p)
+  Json.mkObj [("counted", way), ("functions", toJson rows.length), ("rtEmitOK", count (·.ok)),
+    ("body in the fragment", count (·.body.isEmpty)),
+    ("rtEmitOK and callsLawful", count fun r => r.ok && r.addresses),
+    ("rtEmitOK, and calls a declared function", count fun r => r.ok && !r.declared.isEmpty),
+    ("refused only for what it reaches", count fun r => !r.ok && r.body.isEmpty),
+    ("reaches a function that is not emitted", count fun r => !r.notEmitted.isEmpty),
+    ("reasons in the body", ranked (rows.flatMap (·.body))),
+    ("functions reached and not emitted", ranked (rows.flatMap (·.notEmitted))),
+    ("declared functions of accepted functions", ranked ((rows.filter (·.ok)).flatMap (·.declared)))]
+
+def main (args : List String) : IO UInt32 := do
+  if args.isEmpty then IO.eprintln "MeasureRuntimeCalls.lean FILE.lean ..."; return 2
+  let mut rows := []
+  for file in args do
+    rows := rows ++ (← Driver.BuildExe.withElaboratedFile file `Main (ofFile file))
+  for r in rows do IO.println (toJson r).compress
+  for way in ["optimized", "raw", "source"] do IO.println (summary rows way).pretty
+  return 0
