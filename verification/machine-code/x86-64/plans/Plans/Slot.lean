@@ -134,7 +134,7 @@ def slotTerm (n : Nat) (g : Term 64 .word) : Term 64 .word := (foldTerm n g).inS
 theorem slotTerm_slot (n : Nat) (g : Term 64 .word) {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) :
     (slotTerm n g).den s = (foldTerm n g).den (s >>> 1) := Term.inSlot_den odd _
 
-/-- Whether a fold may be worth it one word at a time. Measured (`test/buildexe/kinds.py`): the ordinary code of a long body shares divisions
+/-- Whether a fold may be worth it one word at a time. Measured (`test/time/time.py`): the ordinary code of a long body shares divisions
 and jumps over what is not needed. -/
 def shortBody (n : Nat) (g : Term 64 .word) : Bool := (foldTerm n g).ops ≤ 8
 
