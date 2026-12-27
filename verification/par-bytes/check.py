@@ -117,6 +117,32 @@ for name, (src, fn, oracle) in VARIANTS.items():
         if rec["dataflow_parallel"] and f"starts={rec['dataflow_parallel'][0]['workers']} " not in err: bad(f"{name}: {err}")
     print(f"variant {name}: {len(small)} files at W=2,3,7,16", flush=True)
 
+# 2b. sums, xor and or over all 64 bits: joined by the operation itself, threads from 4 MiB
+M64 = 2 ** 64
+for n in [(1 << 22) - 1, 1 << 22, (1 << 22) + 13]: add(f"red{n}", rnd.randbytes(n))
+reds = [n for n in data if len(data[n]) in (0, 1, 2, 3, 17, 65536) or n.startswith("red")]
+REDS = {
+ "sum64": ("s + x.toUInt64", 7, lambda s, x: (s + x) % M64),
+ "xor64": ("s ^^^ (x.toUInt64 * 0x9E3779B97F4A7C15)", 3, lambda s, x: s ^ (x * 0x9E3779B97F4A7C15 % M64)),
+ "or64": ("s ||| (x.toUInt64 <<< 9)", 1, lambda s, x: s | (x << 9)),
+}
+for name, (step, seed, oracle) in REDS.items():
+    text = f"@[noinline] def f (d : ByteArray) : UInt64 := d.foldl (fun s x => {step}) {seed}\n" + MAIN % "f"
+    want = [fold(oracle, seed, lambda s: s)(data[n]) for n in reds]
+    for W in (2, 3, 8):
+        exe, rec = build(name, W, text)
+        if len(rec["dataflow_parallel"]) != 1: bad(f"{name}: not parallel ({rec.get('dataflow_parallel_refused')})")
+        got, _ = out(exe, reds)
+        if got != want: bad(f"{name} W={W}: value")
+        for n, starts in ((f"red{(1 << 22) - 1}", 0), (f"red{1 << 22}", W)):
+            _, err = out(exe, [n], LD_PRELOAD=PRE)
+            if f"starts={starts} " not in err: bad(f"{name} W={W} {n}: {err}")
+        got, _ = out(exe, [f"red{(1 << 22) + 13}"], LD_PRELOAD=PRE, REFUSE="1")
+        if got != want[-1:]: bad(f"{name} W={W}: refused start")
+    got, _ = out(stock(name), reds)
+    if got != want: bad(f"{name}: stock and the oracle differ")
+    print(f"reduction {name}: {len(reds)} files at W=2,3,8", flush=True)
+
 # 3. near misses: sequential, with the reason named, and stock's value
 def two(step, init="(1, 0)", ty="UInt32 × UInt32", use="d.foldl", fin="(b <<< 16) ||| a", attr=""):
     return f"@[noinline] {attr}def f (d : ByteArray) : UInt32 :=\n  let (a, b) := {use} (fun ((a, b) : {ty}) x => {step}) {init}\n  {fin}"
