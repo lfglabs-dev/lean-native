@@ -107,7 +107,9 @@ equation and before any trial registration, `Generate.lean` checks Lean's
 `propext` and `Quot.sound` for this pair. This narrower budget is not suitable
 for every fixture: `labelSum` in the diagnostic suite depends on `Classical.choice`.
 `batch.py` checks that `ProofBudget.lean` produces the expected rejection
-for a transitive choice dependency. Imported metadata remains trusted. A later section activates
+for a transitive choice dependency. Imported metadata remains trusted. This
+axiom check does not implement the production gate's separate checks for
+unsafe, partial or opaque dependencies. A later section activates
 only its equality via `[local csimp]` for three test callers. The fixture checks the named
 equation, distinct root call lists, ownership conventions and no ingestion
 fallback. Helper names pin a compiler regression test, not a selection rule.
@@ -139,9 +141,17 @@ in separate stock EmitC and LNIR binaries, each at `-O0` and `-O3 -flto=thin`.
 The self-contained fixture calls need no module data initialization; the stock
 link relies on discarding unused initializer sections.
 
+`pair.py` checks the straight-line stock C definitions before linking, including
+which target receives the input and the release in `fusion_during`. This is a
+pinned EmitC format check, not a C parser. The pair now uses the driver's
+strict `ingestValidatedForMode` in LNIR mode. On a second ingestion we remove
+just the post-call decrement from `l_ownedDuring` and require the production
+validator to reject exactly this declaration. The mutant is never lowered.
+This tests agreement with impure LCNF, not correctness of that LCNF itself.
+
 The two links do **not** expose identical symbols. The harness must use the
 requested `fusion_before` and `fusion_during` names for stock C but the local
-`l_ownedBefore` and `l_ownedDuring` symbols for raw LNIR ingestion. This tests
+`l_ownedBefore` and `l_ownedDuring` symbols for validated LNIR ingestion. This tests
 ownership adaptation, not export-name preservation or drop-in ABI compatibility.
 
 This is scoped compiler rewriting during elaboration, not rewriting previously
