@@ -1,4 +1,5 @@
 import LeanNative.IR.IngestValidate
+import LeanNative.Proofs.Ingest.LCNFProgFrag
 import Lean.Elab.Command
 
 /-!
@@ -6,11 +7,15 @@ import Lean.Elab.Command
 
 `ExpandDel` runs before the ingest, so a mistake in it reaches the ingest and the validator alike. `checkedExpansion`
 compares its result with the source. Each mistake below is accepted by the rest of the validator and refused by this check.
+
+`del_lcnf_rejected_both` still holds: a declaration with `del` is outside the fragment of the ingest theorem. Its expansion
+is inside if the rest of the declaration is, so that theorem can speak about the expansion, never about the source.
 -/
 
 namespace LeanNative.Tests.ExpandDelTests
 
 open Lean Lean.Compiler.LCNF LeanNative.IR LeanNative.IR.LCNFIngest LeanNative.IR.IngestValidate
+open LeanNative.Proofs.Ingest LeanNative.Semantics.LCNFImpure
 
 /-- Lean turns the rebuilt cells of these into `del` and field moves. -/
 @[noinline] def keepSmall (n : Nat) : List Nat → List Nat
@@ -89,6 +94,10 @@ run_cmd Elab.Command.liftCoreM do
     if deletes e || deletes (checkedExpansion d e) then throwError "{d.name}: `del` is still there"
     let some l := lowered e | throwError "{d.name}: not lowered"
     unless srcs.any (validateDecl · l "" 16384 callees) do throwError "{d.name}: refused"
+    if (lowered d).isSome || declInFragB d then throwError "{d.name}: `del` itself is accepted"
+    if [``keepSmall, ``dropZeros].contains d.name then
+      unless declInFragB e && CalleesCovered srcs callees e && declCallsOK srcs callees e do
+        throwError "{d.name}: the expansion is outside the fragment"
   -- A mistake does not pass, although the validator would accept the code if it read it as its source.
   let mut hidden : Nat := 0
   for (what, f) in ("`del` read as `dec`", asDec) :: mistakes do

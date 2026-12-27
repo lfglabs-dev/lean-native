@@ -99,13 +99,13 @@ WEAKENED = (
 )
 
 
-def run(prefix: Path, runtime: Path, out: Path) -> tuple[int, str]:
+def run(prefix: Path, runtime: Path, out: Path, test: str = TEST, *flags: str) -> tuple[int, str]:
     """Exit code and output of the test with this runtime source; a failed compilation raises."""
     include = prefix / "include"
     system = [Path("/usr/include"), *Path("/usr/include").glob("*-linux-gnu")]
     subprocess.run([str(prefix / "bin" / "clang"), "-c", "-O2", "-fPIC", f"-I{include}", "-isystem", str(include / "clang"),
                     *(a for d in system for a in ("-isystem", str(d))), f'-DRT="{runtime}"', "-o", f"{out}.o",
-                    "-x", "c", "-"], input=TEST, text=True, check=True)
+                    *flags, "-x", "c", "-"], input=test, text=True, check=True)
     subprocess.run([str(prefix / "bin" / "leanc"), "-o", str(out), f"{out}.o"], check=True)
     r = subprocess.run([str(out)], capture_output=True, text=True, timeout=120)
     return r.returncode, r.stdout.strip()
