@@ -41,7 +41,7 @@ def emitShapes (c : Term 32 .cond) (g : Term 32 .word) : List Shape :=
 
 /-- The shapes for the fold of `g'` with `op` on elements of `n` bits, for a term that is small enough. First with the shift behind the loop, if
 that makes the step shorter and `fit` allows it. The minimum and the maximum of two words name each of them twice. -/
-def wordShapes (n : Nat) (fit : Shape → Shape) (op : Acc) (g' : Term 64 .word) : List Shape :=
+def wordShapes (n : Nat) (fit : Shape → Shape) (op : Mix) (g' : Term 64 .word) : List Shape :=
   let t := slotTerm n g'
   let again (t : Term 64 .word) := (if op matches .join .min | .join .max then t.twice (t.twice ([], [])) else t.twice ([], [])).2
   let lates := match late op t with
@@ -60,7 +60,7 @@ def emitPlan? (c : Term 32 .cond) (g : Term 32 .word) : Option Plan :=
   if emitFits c g then firstPlan (emitPlan (emitName c g) (c.widen 64 true) (g.widen 64 true)) (emitShapes c g) else none
 
 /-- The plan for the fold of `g'`, under the same two conditions. `s` gives the name. -/
-def wordPlan? (s : Spec) (n : Nat) (fit : Shape → Shape) (op : Acc) (g' : Term 64 .word) (i : Nat) : Option Plan :=
+def wordPlan? (s : Spec) (n : Nat) (fit : Shape → Shape) (op : Mix) (g' : Term 64 .word) (i : Nat) : Option Plan :=
   if Term.passesFit (wordPasses n) g' then firstPlan (fun w => foldPlan s.text n op g' i (fit w)) (wordShapes n fit op g') else none
 
 /-- The sizes for which `fold_correct` and `join_correct` hold. `Spec.read` takes the names of others too. -/
@@ -81,7 +81,7 @@ A plan is chosen by programs that nobody has to trust: the theorems below say th
 `emit_correct`, `sends_correct`, `fold_correct` and `join_correct` hold for it. -/
 
 /-- Whether everything on the way to the plan for the fold of `g'` is small enough: the terms, and then the kernels for one of the shapes. -/
-def wordFits (n : Nat) (fit : Shape → Shape) (op : Acc) (g' : Term 64 .word) (i : Nat) : Bool :=
+def wordFits (n : Nat) (fit : Shape → Shape) (op : Mix) (g' : Term 64 .word) (i : Nat) : Bool :=
   Term.passesFit (wordPasses n) g' && ((wordShapes n fit op g').map fun w => foldPlan "" n op g' i (fit w)).any Plan.fits
 
 /-- The same for `s`. If not, this is the reason that `planOf` gives none. -/

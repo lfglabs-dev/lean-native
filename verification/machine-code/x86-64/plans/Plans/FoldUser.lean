@@ -39,7 +39,7 @@ theorem holds_boxed (h : n ≤ 32) {f : LeanNative.Loop.Mach.FlatMem} {p : BitVe
 
 /-! ## The result -/
 
-theorem folded_list (op : Acc) (g : BitVec 64 → BitVec 64) (i : Nat) (hn : n ≤ 32) (xs : Array α) :
+theorem folded_list (op : Mix) (g : BitVec 64 → BitVec 64) (i : Nat) (hn : n ≤ 32) (xs : Array α) :
     folded op g i (boxed xs) xs.size = xs.toList.foldl (fun a x => op.den a (g (BitVec.ofNat 64 (tagged x)))) (BitVec.ofNat 64 i) := by
   have : xs.toList.map (fun x => BitVec.ofNat 64 (tagged x)) = (List.range xs.size).map fun i => slotAt (boxed xs) i := by
     apply List.ext_getElem
@@ -84,12 +84,12 @@ theorem folded_total (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m)
   induction xs.toList generalizing t with
   | nil => rfl
   | cons x l ih =>
-    rw [List.foldl, List.foldl, ih, slotTerm_den hn, show ∀ a b, Acc.den .add a b = a + b from fun _ _ => rfl, BitVec.setWidth_add _ _ hm,
+    rw [List.foldl, List.foldl, ih, slotTerm_den hn, show ∀ a b, Mix.den .add a b = a + b from fun _ _ => rfl, BitVec.setWidth_add _ _ hm,
       foldTerm_den hn nm hm h0]
 
 /-! ## The call -/
 
-variable {name : String} {op : Acc} {g : Term 64 .word} {i : Nat} {w : Shape}
+variable {name : String} {op : Mix} {g : Term 64 .word} {i : Nat} {w : Shape}
 variable {h : UserConfig} {fp : Footprint} {v : View} {call : Bool} {back : U64} {a b : Vec.Registers} {mem mem' : Contents}
 
 /-- Whether the entry runs: the features that the plan needs are in the feature word. There is no other condition. -/
@@ -188,8 +188,8 @@ theorem word_correct {prog : Array α → β} (hr : ∀ xs, (folded op (slotTerm
     Vec.Reaches h fp v (Folded (folding n g a) (prog xs) v (isCall l (k + site)) (k + site) back a mem) a mem :=
   (call_correct (r := foldRule name n op g i w) hc hk hv hl hs ha rip (s.ready hn)).trans fun _ _ d => .done (folded_of hn hw (hr xs) d)
 
-theorem fit_width (hm : m ≤ 64) : m ≤ Acc.add.width (w.fit m).late := by
-  unfold Acc.width Shape.fit
+theorem fit_width (hm : m ≤ 64) : m ≤ Mix.add.width (w.fit m).late := by
+  unfold Mix.width Shape.fit
   split
   · rename_i h
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h

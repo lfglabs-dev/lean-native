@@ -33,6 +33,6 @@ theorem join_correct {prog : Array α → β} (e : prog = joined op g i) (hn : n
     (rip : a.int.rip = Bits.ofNat 64 (k + site)) (s : FoldCall h fp v (isCall l (k + site)) back xs a mem) :
     Vec.Reaches h fp v (Folded (folding n (g.widen 64 true) a) (prog xs) v (isCall l (k + site)) (k + site) back a mem) a mem :=
   word_correct (fun xs => by rw [e, folded_joined (β := β) op hn nm hm h0 g i xs]; exact (again hm).trans (BitVec.setWidth_eq _))
-    hn (by simpa [Acc.width] using hm) hc hk hv hl hs ha rip s
+    hn (by simpa [Mix.width] using hm) hc hk hv hl hs ha rip s
 
 end Entry

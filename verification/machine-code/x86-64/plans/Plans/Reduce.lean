@@ -1,6 +1,5 @@
 import Rules.Reduce
 import Plans.Slot
-import Rules.Join
 import Plans.Rounds
 
 /-!
@@ -15,58 +14,10 @@ namespace Entry
 
 open LeanNative.Backend.TargetIR LeanNative.Loop X86Lower.Programs
 
-/-! ## The operations -/
-
-inductive Acc where
-  | add | join (op : Join)
-  deriving Repr, DecidableEq
-
-def Acc.den : Acc → BitVec 64 → BitVec 64 → BitVec 64
-  | .add, a, b => a + b
-  | .join op, a, b => op.den a b
-
-/-- The word that changes nothing. -/
-def Acc.unit : Acc → Nat
-  | .add => 0
-  | .join op => op.unit 64
-
-section
-variable (op : Acc)
-
-theorem Acc.comm (a b : BitVec 64) : op.den a b = op.den b a := by
-  cases op with
-  | add => exact BitVec.add_comm _ _
-  | join op => exact op.comm _ _
-theorem Acc.assoc (a b c : BitVec 64) : op.den (op.den a b) c = op.den a (op.den b c) := by
-  cases op with
-  | add => exact BitVec.add_assoc _ _ _
-  | join op => exact op.assoc _ _ _
-theorem Acc.unit_right (a : BitVec 64) : op.den a (BitVec.ofNat 64 op.unit) = a := by
-  cases op with
-  | add => exact BitVec.add_zero _
-  | join op => exact op.unit_right _
-
-instance : Std.Commutative op.den := ⟨op.comm⟩
-instance : Std.Associative op.den := ⟨op.assoc⟩
-end
-
-def Acc.exp : Acc → Exp .i64 → Exp .i64 → Exp .i64
-  | .add, a, b => .bin .add a b
-  | .join .xor, a, b => .bin .xor a b
-  | .join .and, a, b => .bin .and_ a b
-  | .join .or, a, b => .bin .or_ a b
-  | .join .min, a, b => .sel (.cmp .ult a b) a b
-  | .join .max, a, b => .sel (.cmp .ult a b) b a
-
-theorem Acc.exp_eval (op : Acc) (a b : Exp .i64) (env : Env) : (op.exp a b).eval env = op.den (a.eval env) (b.eval env) := by
-  cases op with
-  | add => rfl
-  | join op => cases op with
-    | xor | and | or => rfl
-    | min | max => exact sel_eval rfl
+/-! ## The operations of `Mix` on vectors -/
 
 /-- Lane by lane. The minimum and the maximum are a comparison and a choice; the lowering has one instruction for that. -/
-def Acc.vexp : Acc → VExp 8 .i64 → VExp 8 .i64 → VExp 8 .i64
+def Mix.vexp : Mix → VExp 8 .i64 → VExp 8 .i64 → VExp 8 .i64
   | .add, a, b => .bin .add a b
   | .join .xor, a, b => .bin .xor a b
   | .join .and, a, b => .bin .and_ a b
@@ -78,7 +29,7 @@ theorem lanewise (f : Join) (p : BitVec 64 → BitVec 64 → BitVec 64) (h : ∀
     (Vector.ofFn fun i : Fin 8 => p x[i] y[i]) = Vector.zipWith f.den x y := by
   apply Vector.ext; intro j hj; rw [Vector.getElem_ofFn, Vector.getElem_zipWith, h]; rfl
 
-theorem Acc.vexp_eval (op : Acc) (a b : VExp 8 .i64) (env : Env) :
+theorem Mix.vexp_eval (op : Mix) (a b : VExp 8 .i64) (env : Env) :
     (op.vexp a b).eval env = Vector.zipWith op.den (a.eval env) (b.eval env) := by
   cases op with
   | add => rfl
@@ -101,34 +52,34 @@ structure Shape where
   deriving Repr, DecidableEq
 
 /-- 64-bit variables, with those of `Rounds.lean`: 3 the result so far, 4 a slot, 5 the result of the blocks, from 20 on the terms of the shape. -/
-def foldSlot (op : Acc) (g : Term 64 .word) (ws : List (Term 64 .word)) : Stmt :=
+def foldSlot (op : Mix) (g : Term 64 .word) (ws : List (Term 64 .word)) : Stmt :=
   let r := lets .i64 4 20 [] ws
   .seq (.load .i64 4 (.inp 0) (.bin .shl (v64 1) (c64 3))) (.seq r.1 (set 3 (op.exp (v64 3) (g.expIn r.2 (v64 4)))))
 
-def foldK (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (ws : List (Term 64 .word)) : K where
+def foldK (name : String) (op : Mix) (g : Term 64 .word) (i : Nat) (ws : List (Term 64 .word)) : K where
   name := name
   params := [.bytes]
   body := block [ends 0, set 3 (c64 i), slotsLoop (c64 0) (foldSlot op g ws)]
   out := .word .i64 (v64 3)
 
 /-- Vectors of 8 words: 0 slots, from 1 on the results so far, 9 lanes that have moved, from 16 on the constants and then the terms of the shape. -/
-def foldStep (op : Acc) (terms : Stmt) (r : VExp 8 .i64) (j : Nat) : Stmt :=
+def foldStep (op : Mix) (terms : Stmt) (r : VExp 8 .i64) (j : Nat) : Stmt :=
   .seq (.vload 8 .i64 0 (.inp 0) (spot j)) (.seq terms (.vset 8 .i64 (1 + j) (op.vexp (.var (1 + j)) r)))
 
 /-- Of `n + n` results the last `n` go into the first `n`, side by side. -/
-def halve (op : Acc) (n : Nat) : Stmt := rounds (fun j => .vset 8 .i64 (1 + j) (op.vexp (.var (1 + j)) (.var (1 + (n + j))))) n
+def halve (op : Mix) (n : Nat) : Stmt := rounds (fun j => .vset 8 .i64 (1 + j) (op.vexp (.var (1 + j)) (.var (1 + (n + j))))) n
 
 /-- The `2 ^ e` results become one, in `e` steps of which each waits only for the one before. -/
-def merge (op : Acc) : Nat → Stmt
+def merge (op : Mix) : Nat → Stmt
   | 0 => .skip
   | e + 1 => .seq (halve op (2 ^ e)) (merge op e)
 
 /-- Every lane of vector 1 joined with the lane `d` further on, around the end. -/
-def swirl (op : Acc) (d : Nat) : Stmt :=
+def swirl (op : Mix) (d : Nat) : Stmt :=
   .seq (.vset 8 .i64 9 (.shuffle ((List.range 8).map fun i => (i + d) % 8) (.var (n := 8) 1) (.var 1))) (.vset 8 .i64 1 (op.vexp (.var 1) (.var 9)))
 
 /-- The kernel for eight slots at a time. None: the body has no vector form. -/
-def foldFast (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Option K :=
+def foldFast (name : String) (op : Mix) (g : Term 64 .word) (i : Nat) (h : Shape) : Option K :=
   if 2 ^ h.e ≤ 8 then do
     let t ← vlets 8 .i64 0 (16 + h.consts.length) (hoisted 64 16 h.consts) h.lanes
     let r ← g.vexpIn 8 (w := .i64) t.2 (.var 0)
@@ -147,10 +98,10 @@ def foldFast (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape
 /-! ## What they compute -/
 
 /-- The result after `k` elements. -/
-def folded (op : Acc) (g : BitVec 64 → BitVec 64) (i : Nat) (b : ByteArray) (k : Nat) : BitVec 64 :=
+def folded (op : Mix) (g : BitVec 64 → BitVec 64) (i : Nat) (b : ByteArray) (k : Nat) : BitVec 64 :=
   (List.range k).foldl (fun a j => op.den a (g (slotAt b j))) (BitVec.ofNat 64 i)
 
-variable {op : Acc} {g : BitVec 64 → BitVec 64} {i : Nat} {b : ByteArray} {inp : Nat → ByteArray} {s : St} {t : Term 64 .word}
+variable {op : Mix} {g : BitVec 64 → BitVec 64} {i : Nat} {b : ByteArray} {inp : Nat → ByteArray} {s : St} {t : Term 64 .word}
 
 theorem folded_succ (k : Nat) : folded op g i b (k + 1) = op.den (folded op g i b k) (g (slotAt b k)) := by
   rw [folded, List.range_succ, List.foldl_append]; rfl
@@ -199,7 +150,7 @@ theorem fold_base {name : String} (ws : List (Term 64 .word)) (hb : b.size < 2 ^
 /-! ## Eight at a time -/
 
 /-- All lanes joined, in the order of the shuffles. -/
-def across (op : Acc) (v : Vector (BitVec 64) 8) : BitVec 64 :=
+def across (op : Mix) (v : Vector (BitVec 64) 8) : BitVec 64 :=
   op.den (op.den (op.den v[0] v[4]) (op.den v[2] v[6])) (op.den (op.den v[1] v[5]) (op.den v[3] v[7]))
 
 theorem across_zip (v w : Vector (BitVec 64) 8) : across op (Vector.zipWith op.den v w) = op.den (across op v) (across op w) := by
@@ -228,7 +179,7 @@ theorem folded_block (k : Nat) : folded op g i b (8 * (k + 1)) =
   exact den8 a fun j => g (slotAt b (8 * k + j))
 
 /-- `a` joined with the first `u` results. -/
-def every (op : Acc) (u : Nat) (F : Nat → BitVec 64) (a : BitVec 64) : BitVec 64 := (List.range u).foldl (fun a j => op.den a (F j)) a
+def every (op : Mix) (u : Nat) (F : Nat → BitVec 64) (a : BitVec 64) : BitVec 64 := (List.range u).foldl (fun a j => op.den a (F j)) a
 
 theorem every_succ (u : Nat) (F : Nat → BitVec 64) (a : BitVec 64) : every op (u + 1) F a = op.den (every op u F a) (F u) := by
   rw [every, List.range_succ, List.foldl_append]; rfl
@@ -253,10 +204,10 @@ theorem every_change {F G : Nat → BitVec 64} {a x : BitVec 64} {m : Nat} (hm :
       ac_rfl
 
 /-- Result `j` so far. -/
-abbrev part (op : Acc) (s : St) (j : Nat) : BitVec 64 := across op (s.vars.get (.vec 8 .i64, 1 + j))
+abbrev part (op : Mix) (s : St) (j : Nat) : BitVec 64 := across op (s.vars.get (.vec 8 .i64, 1 + j))
 
 /-- After `k` blocks. -/
-structure Blocks (op : Acc) (g : BitVec 64 → BitVec 64) (i : Nat) (cs : List Nat) (b : ByteArray) (u k : Nat) (s : St) : Prop where
+structure Blocks (op : Mix) (g : BitVec 64 → BitVec 64) (i : Nat) (cs : List Nat) (b : ByteArray) (u k : Nat) (s : St) : Prop where
   v3 : s.vars.get (.i64, 3) = BitVec.ofNat 64 i
   consts : ∀ f : Fin 8 → BitVec 64, VKnown (w := .i64) (hoisted 64 16 cs) f s.vars
   sofar : every op u (part op s) (BitVec.ofNat 64 i) = folded op g i b (8 * k)
@@ -301,7 +252,7 @@ theorem foldStep_exec {cs : List Nat} {ts : List (Term 64 .word)} {l : Stmt × T
 
 /-! ### All results in one -/
 
-def swirled (op : Acc) (d : Nat) (c : Vector (BitVec 64) 8) : Vector (BitVec 64) 8 :=
+def swirled (op : Mix) (d : Nat) (c : Vector (BitVec 64) 8) : Vector (BitVec 64) 8 :=
   Vector.zipWith op.den c
     (Vector.ofFn fun i => (c ++ c).toArray.getD (maskAt ((List.range 8).map fun i => (i + d) % 8) 8 i) 0)
 

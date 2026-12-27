@@ -132,18 +132,18 @@ theorem twofold_den {s : BitVec 64} (odd : s = s >>> 1 + s >>> 1 + 1) {k : Kind}
 end Term
 
 /-- The body for the lanes, and what it has too much in each. -/
-def late : Acc → Term 64 .word → Option (Term 64 .word × BitVec 64)
+def late : Mix → Term 64 .word → Option (Term 64 .word × BitVec 64)
   | .add, g => g.twofold
   | .join _, g => g.doubled.map (·, 0)
 
 /-- The result of the blocks, from the joined lanes in variable 3 and the number of their slots in variable 10. -/
-def settle (op : Acc) (p : BitVec 64) : Exp .i64 :=
+def settle (op : Mix) (p : BitVec 64) : Exp .i64 :=
   match op with
   | .add => lshr (.bin .sub (v64 3) (if p = 1 then v64 10 else .bin .mul (v64 10) (.lit p))) 1
   | .join _ => lshr (v64 3) 1
 
 /-- `foldFast` with `late op g` for the blocks. None also if the start of a result, shifted, would count: a minimum from `2 ^ 63` on. -/
-def lateFast (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Option K :=
+def lateFast (name : String) (op : Mix) (g : Term 64 .word) (i : Nat) (h : Shape) : Option K :=
   if 2 ^ h.e ≤ 8 ∧ op.den (BitVec.ofNat 64 i) (BitVec.ofNat 64 op.unit >>> 1) = BitVec.ofNat 64 i then do
     let g' ← late op g
     let t ← vlets 8 .i64 0 (16 + h.consts.length) (hoisted 64 16 h.consts) h.lanes
@@ -167,10 +167,10 @@ def lateFast (name : String) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape
 def Odds (b : ByteArray) : Prop := ∀ j, j < b.size / 8 → slotAt b j = slotAt b j >>> 1 + slotAt b j >>> 1 + 1
 
 /-- How many low bits of the result are right. -/
-def Acc.width (op : Acc) (late : Bool) : Nat := if op = .add ∧ late = true then 63 else 64
+def Mix.width (op : Mix) (late : Bool) : Nat := if op = .add ∧ late = true then 63 else 64
 
 /-- The starts `i` and `i'` differ at most in bits that are not in the result. -/
-def Close (op : Acc) (late : Bool) (i i' : Nat) : Prop := (BitVec.ofNat 64 i').setWidth (op.width late) = (BitVec.ofNat 64 i).setWidth (op.width late)
+def Close (op : Mix) (late : Bool) (i i' : Nat) : Prop := (BitVec.ofNat 64 i').setWidth (op.width late) = (BitVec.ofNat 64 i).setWidth (op.width late)
 
 theorem folded_from (g : BitVec 64 → BitVec 64) (i : Nat) (b : ByteArray) (k : Nat) : folded .add g i b k = BitVec.ofNat 64 i + folded .add g 0 b k := by
   induction k with
@@ -211,8 +211,8 @@ theorem folded_two {g h : BitVec 64 → BitVec 64} {p : BitVec 64} {b : ByteArra
     ∀ k, k ≤ b.size / 8 → folded .add h 0 b k = folded .add g 0 b k + folded .add g 0 b k + BitVec.ofNat 64 k * p
   | 0, _ => by show 0#64 = 0#64 + 0#64 + 0#64 * p; rw [BitVec.zero_mul]; rfl
   | k + 1, hk => by
-    rw [folded_succ, folded_succ, folded_two e k (by omega), show ∀ a b, Acc.den .add a b = a + b from fun _ _ => rfl,
-      show ∀ a b, Acc.den .add a b = a + b from fun _ _ => rfl, e k (by omega), BitVec.ofNat_add, BitVec.add_mul]
+    rw [folded_succ, folded_succ, folded_two e k (by omega), show ∀ a b, Mix.den .add a b = a + b from fun _ _ => rfl,
+      show ∀ a b, Mix.den .add a b = a + b from fun _ _ => rfl, e k (by omega), BitVec.ofNat_add, BitVec.add_mul]
     rw [show BitVec.ofNat 64 1 * p = p from BitVec.one_mul p]
     ac_rfl
 
@@ -223,7 +223,7 @@ theorem double_half (x : BitVec 64) : ((x + x) >>> 1).setWidth 63 = x.setWidth 6
   omega
 
 /-- The word after the shift is the fold of the slots so far, from a start that is near `i`. -/
-theorem late_start {op : Acc} {t h : Term 64 .word} {p : BitVec 64} (hl : late op t = some (h, p)) {i : Nat}
+theorem late_start {op : Mix} {t h : Term 64 .word} {p : BitVec 64} (hl : late op t = some (h, p)) {i : Nat}
     (unit : op.den (BitVec.ofNat 64 i) (BitVec.ofNat 64 op.unit >>> 1) = BitVec.ofNat 64 i) {b : ByteArray} {k : Nat} (hk : k ≤ b.size / 8) {env : Env}
     (h3 : env.get (.i64, 3) = folded op h.den op.unit b k) (h10 : env.get (.i64, 10) = BitVec.ofNat 64 k) :
     ∃ i', op.den (BitVec.ofNat 64 i) ((settle op p).eval env) = folded op t.den i' b k ∧ (Odds b → Close op true i i') := by
@@ -263,7 +263,7 @@ theorem late_start {op : Acc} {t h : Term 64 .word} {p : BitVec 64} (hl : late o
         BitVec.add_neg_eq_sub, BitVec.sub_self]
       exact BitVec.add_zero _
 
-variable {op : Acc} {i : Nat} {b : ByteArray} {t : Term 64 .word}
+variable {op : Mix} {i : Nat} {b : ByteArray} {t : Term 64 .word}
 
 theorem late_fast {name : String} {h : Shape} {k : K} (hk : lateFast name op t i h = some k) (hb : b.size < 2 ^ 64) :
     k.params = [.bytes] ∧ k.out = .word .i64 (v64 3) ∧ k.inBounds [.bytes b] = true ∧
@@ -320,7 +320,7 @@ def Shape.fit (m : Nat) (h : Shape) : Shape := { h with late := h.late && decide
 
 /-- The plan for the fold with `op`, the body `g` and the start `i`, over elements of `n` bits, with the choices of `h`. The
 caller passes the address of the array object; the slots begin 24 bytes behind it. -/
-def foldPlan (name : String) (n : Nat) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Plan where
+def foldPlan (name : String) (n : Nat) (op : Mix) (g : Term 64 .word) (i : Nat) (h : Shape) : Plan where
   name := name
   guard := []
   base := foldK name op (slotTerm n g) i h.words
@@ -330,7 +330,7 @@ def foldPlan (name : String) (n : Nat) (op : Acc) (g : Term 64 .word) (i : Nat) 
   moves := [(0, 24)]
 
 /-- The word is the fold from `i`. With the late shift it is the fold from an `i'` with the same low bits, if every slot is `2 v + 1`. -/
-def foldRule (name : String) (n : Nat) (op : Acc) (g : Term 64 .word) (i : Nat) (h : Shape) : Rule where
+def foldRule (name : String) (n : Nat) (op : Mix) (g : Term 64 .word) (i : Nat) (h : Shape) : Rule where
   toPlan := foldPlan name n op g i h
   post xs r := ∃ b, xs = [.bytes b] ∧ ∃ i', r = .word .i64 (folded op (slotTerm n g).den i' b (b.size / 8)) ∧ (Odds b → Close op h.late i i')
   meets ht _ := by

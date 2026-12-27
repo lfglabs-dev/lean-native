@@ -15,30 +15,10 @@ namespace Entry
 
 open LeanNative.Backend.TargetIR LeanNative.Loop Loops
 
-/-! ## The operations -/
-
-inductive Mix where
-  | add
-  | join (op : Join)
-  deriving Repr, DecidableEq
-
-namespace Mix
-
-def den {n : Nat} : Mix → BitVec n → BitVec n → BitVec n
-  | .add, a, b => a + b
-  | .join op, a, b => op.den a b
-
-/-- The word that changes nothing. -/
-def unit : Mix → Nat
-  | .add => 0
-  | .join op => op.unit 64
-
-def exp : Mix → Exp .i64 → Exp .i64 → Exp .i64
-  | .add, a, b => .bin .add a b
-  | .join op, a, b => op.exp a b
+/-! ## The operations of `Mix` on vectors -/
 
 /-- Lane by lane. The minimum and the maximum are a comparison and a choice: there is no operation for them on lanes of 64 bits. -/
-def vexp : Mix → Pair → Pair → Pair
+def Mix.vexp : Mix → Pair → Pair → Pair
   | .add, a, b => .bin .add a b
   | .join .xor, a, b => .bin .xor a b
   | .join .and, a, b => .bin .and_ a b
@@ -46,32 +26,7 @@ def vexp : Mix → Pair → Pair → Pair
   | .join .min, a, b => .sel .ult a b a b
   | .join .max, a, b => .sel .ult a b b a
 
-variable {n : Nat} (op : Mix)
-
-theorem comm (a b : BitVec n) : op.den a b = op.den b a := by
-  cases op with
-  | add => exact BitVec.add_comm _ _
-  | join op => exact op.comm _ _
-
-theorem assoc (a b c : BitVec n) : op.den (op.den a b) c = op.den a (op.den b c) := by
-  cases op with
-  | add => exact BitVec.add_assoc _ _ _
-  | join op => exact op.assoc _ _ _
-
-instance : Std.Commutative (op.den (n := n)) := ⟨op.comm⟩
-instance : Std.Associative (op.den (n := n)) := ⟨op.assoc⟩
-
-theorem unit_right (a : BitVec 64) : op.den a (BitVec.ofNat 64 op.unit) = a := by
-  cases op with
-  | add => exact BitVec.add_zero _
-  | join op => exact op.unit_right _
-
-theorem exp_eval (a b : Exp .i64) (env : Env) : (op.exp a b).eval env = op.den (a.eval env) (b.eval env) := by
-  cases op with
-  | add => rfl
-  | join op => exact op.exp_eval _ _ _
-
-theorem vexp_eval (a b : Pair) (env : Env) : (op.vexp a b).eval env = Vector.zipWith op.den (a.eval env) (b.eval env) := by
+theorem Mix.vexp_eval (op : Mix) (a b : Pair) (env : Env) : (op.vexp a b).eval env = Vector.zipWith op.den (a.eval env) (b.eval env) := by
   cases op with
   | add => rfl
   | join op =>
@@ -82,8 +37,6 @@ theorem vexp_eval (a b : Pair) (env : Env) : (op.vexp a b).eval env = Vector.zip
       intro j hj
       rw [Vector.getElem_zipWith]
       exact Vector.getElem_ofFn _
-
-end Mix
 
 /-! ## The kernels
 
