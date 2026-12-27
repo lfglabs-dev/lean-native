@@ -115,6 +115,8 @@ CASES = {
         accepted('total_u32_u32_0_a0_1_')),
     'no_bits': ('def f (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + (x ^^^ x)) 0',
         accepted('total_u32_u32_0_a0_xvv')),
+    'nat_land': (MAP + '(x.toNat &&& 1000).toUInt32',
+        accepted('emit_u32_Tnv1000_')),
     'least': ('def f (xs : Array UInt32) : UInt32 := xs.foldl min 0',
         accepted('join_min_u32_u32_0_v')),
     'two_values': ('def f (xs : Array UInt8) : UInt32 := xs.foldl (fun s x => if 9 < s && x.toUInt32 % 34 == 3 then 9 else s) 4294967295',

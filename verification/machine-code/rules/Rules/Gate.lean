@@ -909,7 +909,9 @@ def quiet (n : Name) : Bool :=
   -- code for the use as a value: it unboxes the arguments and calls the function
   let n := if let .str n "_boxed" := n then n else n
   [``Array.size, ``Array.usize, ``Array.uget, ``Array.ugetBorrowed, ``Array.uset, ``Array.push,
-    ``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.div, ``Nat.mod, ``Nat.decEq, ``Nat.decLt, ``Nat.decLe].contains n ||
+    ``Nat.add, ``Nat.sub, ``Nat.mul, ``Nat.div, ``Nat.mod, ``Nat.decEq, ``Nat.decLt, ``Nat.decLe,
+    -- total, and its runtime function, like that of `Nat.add`, only reads the two numbers and allocates the result
+    ``Nat.land].contains n ||
   match n with
   | .str type op => [``UInt8, ``UInt16, ``UInt32, ``UInt64, ``USize].contains type &&
     ["add", "sub", "mul", "div", "mod", "land", "lor", "xor", "shiftLeft", "shiftRight", "complement", "neg", "decEq", "decLt", "decLe",
