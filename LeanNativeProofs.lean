@@ -61,6 +61,8 @@ import LeanNative.Proofs.Ingest.IngestSoundness
 import LeanNative.Proofs.Ingest.IngestSimCallLocalSim
 import LeanNative.Proofs.Ingest.IngestSoundFinal
 import LeanNative.Proofs.Ingest.IngestSoundWitness
+import LeanNative.Proofs.Ingest.IngestPart
+import LeanNative.Proofs.Ingest.IngestPartWitness
 import LeanNative.Proofs.Ingest.IngestSimTyped
 import LeanNative.Proofs.Ingest.IngestUnfoldCexDefault
 import LeanNative.Proofs.Ingest.IngestUnfoldCases
@@ -79,6 +81,7 @@ import LeanNative.Proofs.Ingest.IngestRelLCNF
 import LeanNative.Proofs.Ingest.IngestRelParams
 import LeanNative.Proofs.Ingest.IngestUnfoldSim
 import LeanNative.Proofs.Continuity.IngestEmitContinuity
+import LeanNative.Proofs.Continuity.IngestPartEmit
 import LeanNative.Proofs.Continuity.ObjInterproc
 import LeanNative.Proofs.Continuity.ParsedObjRuntime
 import LeanNative.Proofs.Lowering.LowerWideDiv
