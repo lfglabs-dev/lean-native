@@ -1,0 +1,64 @@
+import LeanNative.Proofs.Ingest.IngestPart
+import LeanNative.Proofs.Continuity.EmitContinuity
+
+/-!
+# From a part of the source to the parsed LLVM text (`LeanNative.Proofs.Continuity.IngestPartEmit`)
+
+`ingest_sound_closed` followed by `pipeline_emit_llvm_sim_fn`. `lcnf_pipeline_emit_llvm_sim_fn` says the same for a
+module whose every declaration is in the ingestion fragment; here only `keep` has to be.
+-/
+
+namespace LeanNative.Proofs.Continuity
+
+open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.IR.LCNFIngest
+open LeanNative.Semantics LeanNative.Semantics.LCNFImpure
+open LeanNative.Backend.TargetIR LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower LeanNative.Backend.ExtAttrs
+open LeanNative.Transform LeanNative.Proofs.Ingest
+open LeanNative.Proofs.Lowering.LowerSim
+open LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.Own
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
+open LeanNative.Proofs.Passes.ValNorm LeanNative.Proofs.Passes.InlOwn
+
+/-- **One function, from its `.impure` LCNF to the parsed LLVM text.** `keep` holds the function and passes
+`closedPartOK`. The conclusion is at the entry heap: `pipeEmitFnOK` admits no function that changes it. -/
+theorem lcnf_part_emit_llvm_sim_fn {lp : LProg} {ext : ExtOracle} {extSig : Sig}
+    (pkgPfx filePath : String) (raw : Module) (callees : List (Lean.Name × CalleeInfo)) (keep : List Lean.Name)
+    (fb : List (String × String)) (S : List String) (dL : Lean.Compiler.LCNF.Decl .impure) (arch : TargetArch)
+    (hC : closedPartOK pkgPfx callees lp.decls keep raw.decls = true) (hd : dL ∈ part keep lp.decls)
+    (hXc : ExtResultsConform callees lp.extCall)
+    (hO : OracleAgree callees lp.extCall (progOf ext raw).extCall) (hShim : ShimAgree (progOf ext raw))
+    {A : String → Bool} (hRen : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A raw = true)
+    (hNorm : ∀ m, ExtNorm (progOf ext m))
+    (hSet : LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule raw))
+    (hOwn : ExtOwnSig extSig ext) (hDet : ∀ m, ExternDet (progOf ext m))
+    (hOK : pipeEmitFnOK extSig filePath raw fb S (mangleDeclName pkgPfx dL.name) arch = true) :
+    ∃ llText llEmit d,
+      emitModuleLLVMExtAttr? (selected filePath raw fb arch) arch = some llText ∧ parseModule llText = some llEmit ∧
+      raw.decls.find? (·.name == mangleDeclName pkgPfx dL.name) = some d ∧
+      ∀ (code : Lean.Compiler.LCNF.Code .impure) (roots : List VarId) (ρ : LEnv) (h : Heap) (Q : Val → Heap → Prop)
+        (vals : List Val) (args : List LLVMVal),
+        dL.value = .code code → InputsConform dL vals h → bindL? dL.params.toList vals [] = some ρ →
+        (∀ env, bindParamList d.params vals [] = some env →
+          pipeOwnAdm (mangleDeclName pkgPfx dL.name) d.params roots env h) →
+        ObsClosed roots Q → ArgsLL d.params vals args → ArgsNorm vals → LCNFEval lp ρ [] h code Q →
+        ∃ d' fnEmit,
+          (selected filePath raw fb arch).findDecl? (mangleDeclName pkgPfx dL.name) = some d' ∧
+          llEmit.fns.find? (·.name == mangleDeclName pkgPfx dL.name) = some fnEmit ∧
+          ∀ k, 4097 * (topoJ (subOf (optimizeModule raw).1
+              (closeOver (mangleDeclName pkgPfx dL.name) (optimizeModule raw).1))).length + 4096 ≤ k →
+            ∃ lv v ty, execFn llEmit fnEmit args (k + 1) = .returned (some lv) ∧ Q v h ∧ ValLL ty v lv ∧
+              llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  obtain ⟨-, llText, llSel, llEmit, hEmit, -, hParse, -, H⟩ :=
+    pipeline_emit_llvm_sim_fn (ext := ext) filePath raw fb S _ arch hRen hCalls hNorm hSet hOwn hDet hOK
+  have hL := hC
+  simp only [closedPartOK, partOK, Bool.and_eq_true] at hL
+  obtain ⟨d, -, hdRaw⟩ := loweredIn_find hL.2 hd
+  refine ⟨llText, llEmit, d, hEmit, hParse, hdRaw, ?_⟩
+  intro code roots ρ h Q vals args hcode hI hbind hAdm hObs hLL hN hEv
+  obtain ⟨d2, env, hd2, hb, hOmni, -⟩ :=
+    ingest_sound_closed (p := progOf ext raw) hC hXc hO hShim hd hcode hI hbind hEv
+  cases hdRaw.symm.trans hd2
+  obtain ⟨d', fnEmit, h1, -, -, h4, h5⟩ := H d roots env h Q vals args hdRaw (hAdm env hb) hObs hb hLL hN hOmni
+  exact ⟨d', fnEmit, h1, h4, h5⟩
+
+end LeanNative.Proofs.Continuity

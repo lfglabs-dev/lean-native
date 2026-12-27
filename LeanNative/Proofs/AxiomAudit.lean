@@ -176,6 +176,10 @@ import LeanNative.Proofs.Ingest.IngestUnfoldCexWorld
 import LeanNative.Proofs.Ingest.IngestSoundness
 import LeanNative.Proofs.Ingest.IngestSimCallLocalSim
 import LeanNative.Proofs.Ingest.IngestSoundFinal
+import LeanNative.Proofs.Ingest.IngestPart
+import LeanNative.Proofs.Passes.OwnTable
+import LeanNative.Proofs.Ingest.IngestPartWitness
+import LeanNative.Proofs.Continuity.IngestPartEmit
 import LeanNative.Proofs.Ingest.IngestSoundWitness
 import LeanNative.Proofs.Ingest.IngestSimTyped
 import LeanNative.Proofs.Ingest.IngestUnfoldCexDefault
@@ -2526,6 +2530,24 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.fapExtSim_holds
   , ``LeanNative.Proofs.Ingest.fapLocalSim_holds
   , ``LeanNative.Proofs.Ingest.ingest_sound_final
+  , ``LeanNative.Proofs.Ingest.lcnf_to_part
+  , ``LeanNative.Proofs.Ingest.omni_of_part
+  , ``LeanNative.Proofs.Ingest.shimAgree_part
+  , ``LeanNative.Proofs.Ingest.loweredIn_ingest
+  , ``LeanNative.Proofs.Ingest.ingest_sound_part
+  , ``LeanNative.Proofs.Ingest.ingest_sound_closed
+  , ``LeanNative.Proofs.Ingest.IngestPartWitness.whole_rejected
+  , ``LeanNative.Proofs.Ingest.IngestPartWitness.part_ok
+  , ``LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc
+  , ``LeanNative.Proofs.Ingest.IngestPartWitness.open_part_rejected
+  , ``LeanNative.Proofs.Ingest.IngestPartWitness.tabled_callee_rejected
+  , ``LeanNative.Proofs.Ingest.IngestPartWitness.wrong_module_rejected
+  , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn
+  , ``LeanNative.Proofs.Passes.Own.extOwnSig_tableSig
+  , ``LeanNative.Proofs.Passes.Own.rowLaw_of_tableSig
+  , ``LeanNative.Proofs.Passes.Own.extOwnSig_empty
+  , ``LeanNative.Proofs.Passes.Own.rowLaw_const
+  , ``LeanNative.Proofs.Passes.Own.giveBorrowed_not_rowLaw
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.wit_inFrag
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.wit_simFrag
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.wit_mangle

@@ -2,13 +2,16 @@ import copy
 import hashlib
 import importlib.util
 from pathlib import Path
+import json
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
+import proof_map
 import report
 
 
@@ -434,6 +437,156 @@ class ContinuityTests(unittest.TestCase):
                             report.validate(data)
                 finally:
                     (tmp_root / rel).write_text(orig, encoding='utf-8')
+
+
+class ProofMapTests(unittest.TestCase):
+    """`map.json`, its page, and the rules of `proof_map.py`. No compiler: `--check-premises` needs Lean."""
+
+    def setUp(self):
+        self.data = proof_map.load()
+
+    def errors(self, data):
+        return proof_map.check(report.ROOT, data)
+
+    def edge(self, key):
+        return next(e for e in self.data['edges'] if e['id'] == key)
+
+    def expect(self, text):
+        found = self.errors(self.data)
+        self.assertTrue(any(text in e for e in found), found)
+
+    def test_map_and_page_agree_with_the_tree(self):
+        self.assertEqual(self.errors(self.data), [])
+
+    def test_report_and_map_have_the_same_boundaries(self):
+        ids = {e['id'] for e in self.data['edges']}
+        self.assertLessEqual({e[0] for e in report.EDGES}, ids)
+        self.assertEqual(report.CONTRACTS, proof_map.report_contracts(self.data))
+
+    def test_open_premise_is_not_called_proved(self):
+        self.edge('opt')['class'] = 'proved'
+        self.expect('these premises are open')
+
+    def test_open_premise_cannot_be_called_closed(self):
+        closed = [k for k, law in self.data['laws'].items() if law['by'] in proof_map.CLOSED]
+        self.assertEqual(set(closed), set(proof_map.CLOSED_SHAPES))
+        kept = {(t['package'], p['type'], law) for t in self.data['theorems'].values() for p in t['premises']
+                if p['law'] not in closed for law in closed
+                if any(re.fullmatch(s, p['type']) for s in proof_map.CLOSED_SHAPES[law])}
+        self.assertEqual(kept, set())
+        for p in self.data['theorems']['LeanNative.Proofs.Ingest.ingest_sound_closed']['premises']:
+            p['law'] = 'run'
+        self.expect('is called closed (run), but has none of its forms')
+
+    def test_condition_cannot_be_hidden_as_a_result(self):
+        name = next(n for n in self.data['theorems'] if n.startswith('ThreadRules.'))
+        inside = 'ThreadRules.ParCallOK'
+        for t in self.data['theorems'].values():
+            t['premises'] = [p for p in t['premises'] if p['in'] != inside]
+        self.data['result_shapes'][inside] = {'says': 'x', 'package': self.data['theorems'][name]['package'], 'is': 'x'}
+        self.expect(f'{inside}: a definition of a result in map.json, but not in RESULT_SHAPES')
+
+    def test_package_cannot_lose_a_root(self):
+        self.data['packages']['main']['roots'] = []
+        self.expect('package main: its roots in map.json are not those in ROOTS')
+
+    def test_machine_code_sources_are_pinned(self):
+        path = 'verification/machine-code/x86-64/entry/Entry/Spec.lean'
+        real = report.git
+        entry = next(e for e in real('ls-tree', '-r', '-z', 'HEAD', '--', report.MACHINE).split(b'\0') if e.endswith(path.encode()))
+        other = entry.replace(entry.split()[2], b'0' * 40)
+        self.assertEqual(report.machine_tree(), report.MACHINE_TREE)
+        with mock.patch.object(report, 'git', lambda *a: real(*a).replace(entry, other)):
+            with self.assertRaisesRegex(ValueError, 'before setting MACHINE_TREE'):
+                report.inventory()
+
+    def test_assumption_beside_the_theorems_is_not_called_proved(self):
+        self.edge('dataflow')['class'] = 'proved'
+        self.expect('it names an assumption')
+
+    def test_page_must_follow_the_data(self):
+        self.edge('lcnf')['assumes'] += ' Changed.'
+        self.expect('is not what map.json gives')
+
+    def test_call_path_is_the_one_in_the_code(self):
+        self.edge('opt')['steps'][0]['called_from'] = {'file': 'LeanNative/Driver/BuildExe.lean', 'symbol': 'closeNativeCone'}
+        self.expect('closeNativeCone does not mention optimizeModuleCore')
+
+    def test_unknown_theorem_and_audit_gap_are_refused(self):
+        name = next(n for n, t in self.data['theorems'].items() if t.get('not_audited'))
+        del self.data['theorems'][name]['not_audited']
+        self.expect('not listed in AxiomAudit, and the map gives no reason')
+        self.data['theorems'][name]['file'] = 'LeanNative/Driver/BuildExe.lean'
+        self.expect('not exactly one theorem of this name')
+
+    def test_open_law_needs_a_row_in_the_trust_table(self):
+        self.data['trust'] = [r for r in self.data['trust'] if 'ext-dead' not in r.get('laws', [])]
+        self.expect('trust table: no row for law ext-dead')
+
+    def rows(self):
+        """What Lean would answer for the main package. The whole statement of a theorem is its name here."""
+        rows = {}
+        for n, t in self.data['theorems'].items():
+            if t['package'] == 'main':
+                t['statement'] = proof_map.digest(n)
+                rows[n] = {'kind': 'theorem', 'axioms': ['propext'], 'premises': list(t['premises']), 'gives': t['gives'], 'whole': n}
+        return rows | {n: {'kind': 'shape', 'is': s['is']} for n, s in self.data['result_shapes'].items() if s['package'] == 'main'}
+
+    def test_new_argument_that_is_no_premise_is_found(self):
+        rows = self.rows()
+        name = next(n for n in rows if n.endswith('.extOwnSig_empty'))
+        rows[name]['whole'] = '(impossible : Empty) → ' + rows[name]['whole']
+        self.assertEqual([e for e in proof_map.compare(self.data, 'main', rows) if not e.startswith(f'{name}: the statement is not')], [])
+        self.assertEqual(len(proof_map.compare(self.data, 'main', rows)), 1)
+
+    def test_contract_cannot_leave_or_enter_the_map_alone(self):
+        named = self.data['report_contracts']
+        report.check_required(named)
+        for change in (lambda c: c['opt'].pop(), lambda c: c['opt'].append('LeanNative.x'), lambda c: c.pop('cone'), lambda c: c.update(new=[])):
+            other = copy.deepcopy(named)
+            change(other)
+            with self.assertRaisesRegex(ValueError, 'contracts of'):
+                report.check_required(other)
+
+    def test_forgotten_or_invented_premise_is_found(self):
+        rows = self.rows()
+        self.assertEqual(proof_map.compare(self.data, 'main', rows), [])
+        name = next(n for n in rows if n.endswith('.optimizeModule_refinesUp'))
+        gone = self.data['theorems'][name]['premises'].pop()
+        self.assertTrue(any('the map forgets the premise' in e for e in proof_map.compare(self.data, 'main', rows)))
+        self.data['theorems'][name]['premises'] += [gone, {**gone, 'name': 'made_up'}]
+        self.assertTrue(any('does not have the premise' in e for e in proof_map.compare(self.data, 'main', rows)))
+        rows[name]['axioms'].append('sorryAx')
+        self.assertIn(f'{name}: depends on the axiom sorryAx', proof_map.compare(self.data, 'main', rows))
+
+    def test_ownership_table_must_fit_the_runtime(self):
+        ownership = proof_map.ownership_module()
+        table = json.loads(ownership.TABLE.read_text(encoding='utf-8'))
+        self.assertEqual(ownership.check(table, report.ROOT), [])
+        row = next(r for r in table['rows'] if r['symbol'] == 'lean_native_rt_array_push')
+        row['calls'] = 'lean_array_pop'
+        self.assertTrue(any('the C text no longer only calls' in e for e in ownership.check(table, report.ROOT)))
+        row['params'][1]['object'] = False
+        self.assertTrue(any('objects differ from RuntimeAbi.lean' in e for e in ownership.check(table, report.ROOT)))
+        table['rows'].remove(row)
+        self.assertTrue(any('not each function once' in e for e in ownership.check(table, report.ROOT)))
+
+    def test_ownership_mark_against_the_header_gives_no_row(self):
+        ownership = proof_map.ownership_module()
+        mark = lambda borrow: {'lean': 'Array', 'object': True, 'borrow': borrow, 'void': False, 'erased': False}
+        decl = lambda *marks: {'name': 'f', 'params': [mark(b) for b in marks], 'result_object': True}
+        header = ownership.header_marks('static inline lean_obj_res lean_f(b_lean_obj_arg a) {')
+        judge = lambda *decls: ownership.judge('lean_native_rt_f', list(decls), 'lean_f', header)[1]
+        self.assertIsNone(judge(decl(True)))
+        self.assertEqual(judge(decl(False)), 'header-disagrees')
+        self.assertEqual(judge(decl(True), decl(False)), 'declarations-disagree')
+        self.assertEqual(judge(), 'no-declaration')
+
+    def test_qualified_name_must_have_its_package(self):
+        name = next(n for n, t in self.data['theorems'].items() if t['package'] == 'x86')
+        self.assertEqual(proof_map.lean_name(name), name.split(':', 1)[1])
+        self.data['theorems'][name]['package'] = 'image'
+        self.expect(name)
 
 
 if __name__ == '__main__':

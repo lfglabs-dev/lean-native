@@ -3,11 +3,13 @@
 import argparse
 import functools
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = 'b0d32bc8754f4982c6f6bda44d9a2096a4869e87'
@@ -16,7 +18,13 @@ PROGRAM = '06158393b527f70bbbd00bc8e4f2a92d0294a541332b0c9795b89f76e4814891'
 INPUTS = ['LeanNative', 'LeanNative.lean', 'LeanNativeAMDGPU.lean', 'LeanNativeCUDA.lean', 'LeanNativeEmbedded.lean',
           'LeanNativeMetal.lean', 'LeanNativeProofs.lean', 'LeanNativeTPU.lean', 'LeanNativeTests.lean',
           'runtime', 'TRUSTED.md', 'lean-toolchain',
-          'lake-manifest.json', 'lakefile.lean', SIP]
+          'lake-manifest.json', 'lakefile.lean', SIP,
+          *(f'verification/continuity/{f}' for f in ('proof_map.py', 'map.json', 'ownership.py', 'ownership.json'))]
+
+# The packages beside the main one, whose theorems the map also names. `MACHINE_TREE` pins their sources, build files and the
+# list of the models that `fetch.sh` loads; results and pages are left out.
+MACHINE = 'verification/machine-code'
+MACHINE_SOURCES = ('.lean', '.toml', '.json', '.sh', '.patch', 'lean-toolchain')
 
 HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
 X86_ROTL64_SIP_HEX = '4889f14889f848d3c0f6c13f480f44c7c3'
@@ -47,6 +55,11 @@ def compute_working_tree_digest() -> str:
     return h.hexdigest()
 
 
+def machine_tree() -> str:
+    entries = [e for e in git('ls-tree', '-r', '-z', 'HEAD', '--', MACHINE).split(b'\0') if e.decode().endswith(MACHINE_SOURCES)]
+    return hashlib.sha256(b'\0'.join(entries)).hexdigest()
+
+
 def inventory():
     # Pin a tree rather than line numbers. No access to history is needed in shallow CI.
     tree = git('ls-tree', '-r', '-z', 'HEAD', '--', *INPUTS)
@@ -55,6 +68,11 @@ def inventory():
     if git('diff', '--name-only', 'HEAD', '--', *INPUTS) or git(
             'ls-files', '--others', '--', *INPUTS):
         raise ValueError('uncommitted coverage inputs')
+    if machine_tree() != MACHINE_TREE:
+        raise ValueError(f'review the changes in {MACHINE}, whose theorems map.json names, before setting MACHINE_TREE')
+    if git('diff', '--name-only', 'HEAD', '--', MACHINE) or git(
+            'ls-files', '--others', '--exclude-standard', '--', MACHINE):
+        raise ValueError(f'uncommitted files in {MACHINE}')
     files = {entry.split(b'\t', 1)[1].decode(): entry.split()[2].decode()
              for entry in tree.split(b'\0') if entry}
     for path, oid in files.items():
@@ -86,7 +104,8 @@ def program():
     return data
 
 
-TREE = 'f14a86860445785d20de48ec6a1f86ba25cc70018304a965e19befdc896f7eea'
+TREE = 'd6d740e9a7f6b0bd0957158607cf27b9f235c7767a5339cc5a74469c00488997'
+MACHINE_TREE = 'd9ee8bdae2732de73e9a4b81c5c72a90543db5f6d9c270198bd955eee618f2e9'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -96,74 +115,106 @@ PROOF = 'Proofs/Lowering/'
 ROUND = 'Proofs/IngestAndLoweringProofs'
 CONT = 'Proofs/Continuity/'
 
+def _proof_map():
+    """`proof_map.py` beside this file. By path: some callers load this file without its directory on `sys.path`."""
+    spec = importlib.util.spec_from_file_location('lean_native_proof_map', Path(__file__).resolve().with_name('proof_map.py'))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 # General conditional / compositional contracts (must all be registered in AxiomAudit.pureKernelTheorems).
-CONTRACTS = {
-    'ingest': [('Proofs/Ingest/IngestCert', 'ingest_validated_unique'),
-               ('Proofs/Ingest/IngestSoundFinal', 'ingest_sound_final'),
-               (CONT + 'IngestEmitContinuity', 'lcnf_pipeline_emit_llvm_sim_fn')],
-    'opt': [(PIPE, 'optimizeModuleCore_eq'),
-            ('Proofs/Passes/InlComp', 'optimizeModule_modRefinesOn_own')],
-    'cone': [(CONT + 'SelectionAndLookup', 'retained_lookup'),
-             (CONT + 'SelectionAndLookup', 'guarded_lookup'),
-             (CONT + 'SelectionAndLookup', 'reachable_refused'),
-             (CONT + 'EmitContinuity', 'closeNativeCone_eq_fastCone')],
-    'lower': [(PROOF + 'PipeLower', 'pipeline_lower_sim'),
-              (PROOF + 'PipeLowerDecl', 'pipeline_lower_sim_fn'),
-              (PROOF + 'LowerJPDag', 'lower_sim_callJ_closed'),
-              (PROOF + 'PipeLowerJP', 'pipeline_lower_sim_fnJ'),
-              (CONT + 'EmitContinuity', 'superset_execFn_eq')],
-    'heap': [(PROOF + 'ObjPipe', 'pipeline_lower_sim_fn_obj_mem'),
-             (CONT + 'ObjInterproc', 'pipeline_lower_sim_fn_obj_calls_mem'),
-             (CONT + 'ObjInterproc', 'sipRoundV1Boxed_pipeline_bytemem_correct'),
-             (CONT + 'ObjInterproc', 'sipRoundV1Boxed_emitted_llvm_bytemem_correct'),
-             (CONT + 'RuntimeShimLLVMProofs', 'coreRuntimeShimsLL_parses'),
-             (CONT + 'RuntimeShimLLVMProofs', 'unmaskedExclusiveMutantLL_parses'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_box_unbox_uint32_roundtrip'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_box_unbox_uint64_roundtrip'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_is_exclusive_obj_tagged_scalar_safe'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_is_exclusive_obj_heap_rc'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_ctor_set_get_uint64_roundtrip'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_ctor_set_get_uint64_offset_roundtrip'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_is_exclusive_unmasked_mutant_refuted'),
-             (CONT + 'TwoWordAdmission', 'twoBoxedWordAdmission'),
-             (CONT + 'TwoWordAdmission', 'boxedTwoI64Body_omni_distinct'),
-             (CONT + 'TwoWordAdmission', 'twoBoxedAliasedRc1_rejected')],
-    'attrs': [(CONT + 'AttrContinuity', 'execution_eq'),
-              (CONT + 'AttrContinuity', 'emitExtAttr_continuity'),
-              (CONT + 'AttrContinuity', 'callSiteExtAttrSafe_annotateExtAttrs'),
-              (CONT + 'EmitContinuity', 'annotateExtAttrs_eq_of_wide')],
-    'print': [(ROUND, 'verifyModuleRoundtrip_parse_pp'),
-              ('Proofs/LLVMAst/ModuleRoundtripProofs', 'ppModule_roundtrip'),
-              (CONT + 'EmitContinuity', 'pipeline_emit_llvm_sim_fn')],
-    'object': [(CONT + 'SipRoundSlice', 'x86Rotl64SipBytes_decoded_correct'),
-               (CONT + 'SipRoundSlice', 'x86SipRoundV1Bytes_decoded_correct'),
-               (CONT + 'SipRoundSlice', 'x86SipRoundV1ByteMutant18_refuted'),
-               (CONT + 'X86TranslationValidation', 'x86_rotl64Sip_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_sipRoundV0_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_sipRoundV1_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_rotl32Chacha_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_sipRoundV1_llvm_to_elf_bytes_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_linked_call_and_branch_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_bad_reloc_mutant_refuted'),
-               (CONT + 'X86TranslationValidation', 'x86_flip_cmov_mutant_refuted')],
-    # First-order kernel Lean.Expr evaluation (ExprDenote) + elaboration-time SipRound.lean ->
-    # LCNFIngest -> sipRoundRawModule lock (ExprLCNFSpecLock). Not a general Expr -> LCNF compiler
-    # soundness proof; 'front' and 'lcnf' remain L0 globally.
-    'front': [(CONT + 'ExprToLCNFContinuity', 'rotl64Sip_kernel_expr_correct'),
-              (CONT + 'ExprToLCNFContinuity', 'sipRoundV0_kernel_expr_correct'),
-              (CONT + 'ExprToLCNFContinuity', 'sipRoundV1_kernel_expr_correct'),
-              (CONT + 'ExprToLCNFContinuity', 'rotl32Chacha_kernel_expr_correct'),
-              (CONT + 'ExprToLCNFContinuity', 'sipRoundV1_kernel_expr_to_x86_bytes_end_to_end'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_swapped_bvar_mutant_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_wrong_const_mutant_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_overapplied_hadd_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_wrong_instance_hadd_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_bare_prop_eq_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_mismatched_binder_type_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_dec_eq_bool_on_u64_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_overapplied_beq_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_wrong_instance_beq_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_wrong_instance_ofnat_refuted')],
+# They are in `map.json`, with the premises of each theorem. The theorems of 'front' are first-order kernel
+# Lean.Expr evaluation (ExprDenote) and the SipRound.lean -> LCNFIngest -> sipRoundRawModule lock
+# (ExprLCNFSpecLock), not a general Expr -> LCNF compiler soundness proof; 'front' and 'lcnf' remain L0 globally.
+PROOF_MAP = _proof_map()
+CONTRACTS = PROOF_MAP.report_contracts(PROOF_MAP.load())
+
+# The theorems each edge must name in `map.json`. It is a second list on purpose: a theorem cannot leave (or enter)
+# the map alone.
+REQUIRED = {
+    'ingest': {
+        'Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn',
+        'Proofs.Ingest.ingest_sound_final',
+        'Proofs.Ingest.ingest_validated_unique',
+    },
+    'opt': {
+        'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
+        'Transform.optimizeModuleCore_eq',
+    },
+    'cone': {
+        'Proofs.Continuity.closeNativeCone_eq_fastCone',
+        'Proofs.Continuity.guarded_lookup',
+        'Proofs.Continuity.reachable_refused',
+        'Proofs.Continuity.retained_lookup',
+    },
+    'lower': {
+        'Proofs.Continuity.superset_execFn_eq',
+        'Proofs.Lowering.LowerSim.lower_sim_callJ_closed',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_fn',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ',
+    },
+    'heap': {
+        'Proofs.Continuity.boxedTwoI64Body_omni_distinct',
+        'Proofs.Continuity.coreRuntimeShimsLL_parses',
+        'Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem',
+        'Proofs.Continuity.rt_llvm_box_unbox_uint32_roundtrip',
+        'Proofs.Continuity.rt_llvm_box_unbox_uint64_roundtrip',
+        'Proofs.Continuity.rt_llvm_ctor_set_get_uint64_offset_roundtrip',
+        'Proofs.Continuity.rt_llvm_ctor_set_get_uint64_roundtrip',
+        'Proofs.Continuity.rt_llvm_is_exclusive_obj_heap_rc',
+        'Proofs.Continuity.rt_llvm_is_exclusive_obj_tagged_scalar_safe',
+        'Proofs.Continuity.rt_llvm_is_exclusive_unmasked_mutant_refuted',
+        'Proofs.Continuity.sipRoundV1Boxed_emitted_llvm_bytemem_correct',
+        'Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct',
+        'Proofs.Continuity.twoBoxedAliasedRc1_rejected',
+        'Proofs.Continuity.twoBoxedWordAdmission',
+        'Proofs.Continuity.unmaskedExclusiveMutantLL_parses',
+        'Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem',
+    },
+    'attrs': {
+        'Proofs.Continuity.annotateExtAttrs_eq_of_wide',
+        'Proofs.Continuity.callSiteExtAttrSafe_annotateExtAttrs',
+        'Proofs.Continuity.emitExtAttr_continuity',
+        'Proofs.Continuity.execution_eq',
+    },
+    'print': {
+        'Backend.LLVMAst.ppModule_roundtrip',
+        'Proofs.Continuity.pipeline_emit_llvm_sim_fn',
+        'Proofs.verifyModuleRoundtrip_parse_pp',
+    },
+    'object': {
+        'Proofs.Continuity.x86Rotl64SipBytes_decoded_correct',
+        'Proofs.Continuity.x86SipRoundV1ByteMutant18_refuted',
+        'Proofs.Continuity.x86SipRoundV1Bytes_decoded_correct',
+        'Proofs.Continuity.x86_bad_reloc_mutant_refuted',
+        'Proofs.Continuity.x86_flip_cmov_mutant_refuted',
+        'Proofs.Continuity.x86_linked_call_and_branch_tv_correct',
+        'Proofs.Continuity.x86_rotl32Chacha_tv_correct',
+        'Proofs.Continuity.x86_rotl64Sip_tv_correct',
+        'Proofs.Continuity.x86_sipRoundV0_tv_correct',
+        'Proofs.Continuity.x86_sipRoundV1_llvm_to_elf_bytes_correct',
+        'Proofs.Continuity.x86_sipRoundV1_tv_correct',
+    },
+    'front': {
+        'Proofs.Continuity.expr_bare_prop_eq_refuted',
+        'Proofs.Continuity.expr_dec_eq_bool_on_u64_refuted',
+        'Proofs.Continuity.expr_mismatched_binder_type_refuted',
+        'Proofs.Continuity.expr_overapplied_beq_refuted',
+        'Proofs.Continuity.expr_overapplied_hadd_refuted',
+        'Proofs.Continuity.expr_swapped_bvar_mutant_refuted',
+        'Proofs.Continuity.expr_wrong_const_mutant_refuted',
+        'Proofs.Continuity.expr_wrong_instance_beq_refuted',
+        'Proofs.Continuity.expr_wrong_instance_hadd_refuted',
+        'Proofs.Continuity.expr_wrong_instance_ofnat_refuted',
+        'Proofs.Continuity.rotl32Chacha_kernel_expr_correct',
+        'Proofs.Continuity.rotl64Sip_kernel_expr_correct',
+        'Proofs.Continuity.sipRoundV0_kernel_expr_correct',
+        'Proofs.Continuity.sipRoundV1_kernel_expr_correct',
+        'Proofs.Continuity.sipRoundV1_kernel_expr_to_x86_bytes_end_to_end',
+    },
 }
 
 # Concrete discharged instance theorems & elaboration checks for the SipRound vertical slice.
@@ -505,7 +556,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '3d29efa954fd08f4faa9df9820939745e7ea9df6e779eb5fdc07415ebcd7d219'
+TRUSTED_TEXT = '80d9a28db4914b971a307bd3ca97da4c8679eaf7974671ef999ff8fa0923b67e'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -765,6 +816,16 @@ def validate(data):
             raise ValueError('certified path cannot include unproved Lean source/LCNF frontend')
 
 
+def check_required(named: dict[str, list[str]]):
+    """The map names exactly the theorems of `REQUIRED`."""
+    want = {key: {'LeanNative.' + n for n in names} for key, names in REQUIRED.items()}
+    have = {key: set(names) for key, names in named.items()}
+    for key in sorted(want.keys() | have.keys()):
+        gone, new = want.get(key, set()) - have.get(key, set()), have.get(key, set()) - want.get(key, set())
+        if gone or new or (key in want) != (key in have):
+            raise ValueError(f'contracts of {key}: map.json lacks {sorted(gone)}, and REQUIRED lacks {sorted(new)}')
+
+
 def report(artifact_receipt: dict | None = None):
     files = inventory()
     program()
@@ -773,6 +834,7 @@ def report(artifact_receipt: dict | None = None):
         verify_artifact_receipt(artifact_receipt, expected_tree=TREE)
 
     nodes = {}
+    check_required(PROOF_MAP.load()['report_contracts'])
     for key, parents, module, name, src, dst, needs, check, trust, risk, close in EDGES:
         if key in nodes or any(p not in nodes for p in parents) or trust not in TRUST:
             raise ValueError(f'invalid edge {key}')

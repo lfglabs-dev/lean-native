@@ -25,9 +25,48 @@ python3 -B verification/continuity/validate_artifact.py --require-l4 --out /tmp/
 python3 -B verification/continuity/report.py --artifact-receipt /tmp/sip_l4_receipt.json --require-certified
 ```
 
+## The map of all routes
+
+[`map.json`](map.json) is the source of [`docs/proof-continuity-map.md`](../../docs/proof-continuity-map.md): each step of
+`build-exe`, its class (proved, conditionally proved, validated, tested, trusted), the theorems with every premise and who
+gives it, and one row for each assumption. `report.py` takes `CONTRACTS` from it
+and refuses a map whose list is not the one in `REQUIRED`.
+
+```sh
+python3 -I verification/continuity/proof_map.py --check            # no compiler; also in test_report.py
+python3 -I verification/continuity/proof_map.py --check-premises   # needs `lake build LeanNativeProofs`; also reads the axioms
+python3 -I verification/continuity/proof_map.py --check-premises --package x86   # also `arm64`, `arm64-plans`, `image`: build that package first
+python3 -I verification/continuity/proof_map.py --write            # after a change of map.json
+```
+
+When `--check-premises` says that the map forgets a premise, add it to the theorem in `map.json` with its law. Do not
+change the theorem to fit the map. A premise can be called closed only when it has one of the forms in `CLOSED_SHAPES`
+(`proof_map.py`); add a form only for something that every run fulfils. `statement` is the SHA-256 of the whole statement as Lean prints it with all types, so
+that an argument which is no assumption, such as `(x : Empty)`, cannot come in unseen. After a change read the new
+statement, then copy the value from the message.
+
+[`Measure.lean`](Measure.lean) says for one program which functions fulfil the conditions of the theorems on the edges
+`ingest`, `opt`, `lower` and `heap`. The page explains the numbers.
+
+```sh
+lake env lean --run verification/continuity/Measure.lean FILE.lean   # needs `lake build LeanNativeProofs`; prints JSON
+```
+
+[`ownership.json`](ownership.json) says for 100 runtime functions which arguments they take and which they borrow. The page is
+[`docs/runtime-ownership.md`](../../docs/runtime-ownership.md). **Each row is an assumption**, read from the `@&` marks of the
+toolchain; no theorem proves one.
+
+```sh
+python3 -I verification/continuity/ownership.py --check          # no compiler; also in proof_map.py --check
+python3 -I verification/continuity/ownership.py --check-source   # makes the table again from its sources; needs `lake build lean-native`
+python3 -I verification/continuity/ownership.py --test           # runs the functions and looks at reference counts; needs clang
+python3 -I verification/continuity/ownership.py --write          # after a change of the toolchain or of the shims
+```
+
 ## Certified frontier (`continuity.v3`)
 
-`report.py` pins the reviewed Git tree across `INPUTS` (`TREE`) and verifies that every
+`report.py` pins the reviewed Git tree across `INPUTS` (`TREE`) and the sources in
+`verification/machine-code` (`MACHINE_TREE`), and verifies that every
 theorem cited in `CONTRACTS` or `SLICE_INSTANCES` exists at a unique source location and is
 registered in `LeanNative/Proofs/AxiomAudit.lean`'s `pureKernelTheorems`
 (`only [propext, Classical.choice, Quot.sound]`, `0 sorryAx`, `0 native_decide`,

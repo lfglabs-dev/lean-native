@@ -1,0 +1,2793 @@
+{
+ "schema": "continuity.ownership.v1",
+ "status": "assumption",
+ "toolchain": "leanprover/lean4:v4.37.1",
+ "reasons": {
+  "no-declaration": "No `@[extern]` declaration of the toolchain names this function, so there is no mark to read.",
+  "acts-on-the-world": "The declaration takes the world (`IO`, `ST`). The law of a row says that no cell changes that the caller can still reach. A mark does not say that, and `ST.Ref` functions that write break it.",
+  "not-a-plain-forwarder": "The shim has code of its own, or is defined another way, so the declaration does not describe it.",
+  "declarations-disagree": "Two declarations for the same C function have different marks.",
+  "borrowed-result": "The result is borrowed: `lean.h` says so, or the name ends in `_borrowed`. For `lean_array_fget_borrowed` and `lean_array_get_borrowed` the type in `lean.h` says owned; the code takes no reference. Each row says that the result is owned, so the row with the real mark would be false (`giveBorrowed_not_rowLaw`).",
+  "header-disagrees": "The mark in Lean and the type in `lean.h` say different things."
+ },
+ "rows": [
+  {
+   "symbol": "lean_native_rt_nat_add",
+   "calls": "lean_nat_add",
+   "declarations": [
+    "Nat.add"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_dec_eq",
+   "calls": "lean_nat_dec_eq",
+   "declarations": [
+    "Nat.beq",
+    "Nat.decEq"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_dec_le",
+   "calls": "lean_nat_dec_le",
+   "declarations": [
+    "Nat.ble",
+    "Nat.decLe"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_get_size",
+   "calls": "lean_array_get_size",
+   "declarations": [
+    "Array.size"
+   ],
+   "lean_types": [
+    "Array α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_size",
+   "calls": "lean_array_size",
+   "declarations": [
+    "Array.usize"
+   ],
+   "lean_types": [
+    "Array α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_uget",
+   "calls": "lean_array_uget",
+   "declarations": [
+    "Array.uget"
+   ],
+   "lean_types": [
+    "Array α",
+    "USize"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_to_list",
+   "calls": "lean_array_to_list",
+   "declarations": [
+    "Array.toList"
+   ],
+   "lean_types": [
+    "Array α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_mk_empty_array_with_capacity",
+   "calls": "lean_mk_empty_array_with_capacity",
+   "declarations": [
+    "Array.emptyWithCapacity",
+    "Array.mkEmpty"
+   ],
+   "lean_types": [
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_mk_empty_byte_array",
+   "calls": "lean_mk_empty_byte_array",
+   "declarations": [
+    "ByteArray.emptyWithCapacity"
+   ],
+   "lean_types": [
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_push",
+   "calls": "lean_byte_array_push",
+   "declarations": [
+    "ByteArray.push"
+   ],
+   "lean_types": [
+    "ByteArray",
+    "UInt8"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_size",
+   "calls": "lean_byte_array_size",
+   "declarations": [
+    "ByteArray.size"
+   ],
+   "lean_types": [
+    "ByteArray"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_sarray_size",
+   "calls": "lean_sarray_size",
+   "declarations": [
+    "ByteArray.usize",
+    "FloatArray.usize"
+   ],
+   "lean_types": [
+    "ByteArray"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_uget",
+   "calls": "lean_byte_array_uget",
+   "declarations": [
+    "ByteArray.uget"
+   ],
+   "lean_types": [
+    "ByteArray",
+    "USize"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_get",
+   "calls": "lean_byte_array_get",
+   "declarations": [
+    "ByteArray.get!"
+   ],
+   "lean_types": [
+    "ByteArray",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_fget",
+   "calls": "lean_byte_array_fget",
+   "declarations": [
+    "ByteArray.get"
+   ],
+   "lean_types": [
+    "ByteArray",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_uset",
+   "calls": "lean_byte_array_uset",
+   "declarations": [
+    "ByteArray.uset"
+   ],
+   "lean_types": [
+    "ByteArray",
+    "USize",
+    "UInt8"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_set",
+   "calls": "lean_byte_array_set",
+   "declarations": [
+    "ByteArray.set!"
+   ],
+   "lean_types": [
+    "ByteArray",
+    "Nat",
+    "UInt8"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_fset",
+   "calls": "lean_byte_array_fset",
+   "declarations": [
+    "ByteArray.set"
+   ],
+   "lean_types": [
+    "ByteArray",
+    "Nat",
+    "UInt8"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_push",
+   "calls": "lean_array_push",
+   "declarations": [
+    "Array.push"
+   ],
+   "lean_types": [
+    "Array α",
+    "α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_fget",
+   "calls": "lean_array_fget",
+   "declarations": [
+    "Array.getInternal"
+   ],
+   "lean_types": [
+    "Array α",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_get",
+   "calls": "lean_array_get",
+   "declarations": [
+    "Array.get!Internal"
+   ],
+   "lean_types": [
+    "Inhabited α",
+    "Array α",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_fset",
+   "calls": "lean_array_fset",
+   "declarations": [
+    "Array.set"
+   ],
+   "lean_types": [
+    "Array α",
+    "Nat",
+    "α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    2
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_set",
+   "calls": "lean_array_set",
+   "declarations": [
+    "Array.set!"
+   ],
+   "lean_types": [
+    "Array α",
+    "Nat",
+    "α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_uset",
+   "calls": "lean_array_uset",
+   "declarations": [
+    "Array.uset"
+   ],
+   "lean_types": [
+    "Array α",
+    "USize",
+    "α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    2
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_pop",
+   "calls": "lean_array_pop",
+   "declarations": [
+    "Array.pop"
+   ],
+   "lean_types": [
+    "Array α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_fswap",
+   "calls": "lean_array_fswap",
+   "declarations": [
+    "Array.swap"
+   ],
+   "lean_types": [
+    "Array α",
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_swap",
+   "calls": "lean_array_swap",
+   "declarations": [
+    "Array.swapIfInBounds"
+   ],
+   "lean_types": [
+    "Array α",
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1,
+    2
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_mk_array",
+   "calls": "lean_mk_array",
+   "declarations": [
+    "Array.replicate"
+   ],
+   "lean_types": [
+    "Nat",
+    "α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_sub",
+   "calls": "lean_nat_sub",
+   "declarations": [
+    "Nat.sub"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_mul",
+   "calls": "lean_nat_mul",
+   "declarations": [
+    "Nat.mul"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_div",
+   "calls": "lean_nat_div",
+   "declarations": [
+    "Nat.div"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_mod",
+   "calls": "lean_nat_mod",
+   "declarations": [
+    "Nat.mod"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_dec_lt",
+   "calls": "lean_nat_dec_lt",
+   "declarations": [
+    "Nat.decLt"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_land",
+   "calls": "lean_nat_land",
+   "declarations": [
+    "Nat.land"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_lor",
+   "calls": "lean_nat_lor",
+   "declarations": [
+    "Nat.lor"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_lxor",
+   "calls": "lean_nat_lxor",
+   "declarations": [
+    "Nat.xor"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_shiftl",
+   "calls": "lean_nat_shiftl",
+   "declarations": [
+    "Nat.shiftLeft"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_shiftr",
+   "calls": "lean_nat_shiftr",
+   "declarations": [
+    "Nat.shiftRight"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_usize_of_nat",
+   "calls": "lean_usize_of_nat",
+   "declarations": [
+    "USize.ofNat",
+    "USize.ofNat32",
+    "USize.ofNatLT"
+   ],
+   "lean_types": [
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_uint64_to_nat",
+   "calls": "lean_uint64_to_nat",
+   "declarations": [
+    "UInt64.toBitVec",
+    "UInt64.toNat"
+   ],
+   "lean_types": [
+    "UInt64"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint32_to_nat",
+   "calls": "lean_uint32_to_nat",
+   "declarations": [
+    "UInt32.toBitVec",
+    "UInt32.toNat"
+   ],
+   "lean_types": [
+    "UInt32"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint8_to_nat",
+   "calls": "lean_uint8_to_nat",
+   "declarations": [
+    "UInt8.toBitVec",
+    "UInt8.toNat"
+   ],
+   "lean_types": [
+    "UInt8"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_usize_to_nat",
+   "calls": "lean_usize_to_nat",
+   "declarations": [
+    "USize.toBitVec",
+    "USize.toNat"
+   ],
+   "lean_types": [
+    "USize"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint64_of_nat",
+   "calls": "lean_uint64_of_nat",
+   "declarations": [
+    "UInt64.ofNat",
+    "UInt64.ofNatLT"
+   ],
+   "lean_types": [
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_uint32_of_nat",
+   "calls": "lean_uint32_of_nat",
+   "declarations": [
+    "Char.ofNatAux",
+    "UInt32.ofNat",
+    "UInt32.ofNatLT"
+   ],
+   "lean_types": [
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_uint8_of_nat",
+   "calls": "lean_uint8_of_nat",
+   "declarations": [
+    "UInt8.ofNat",
+    "UInt8.ofNatLT"
+   ],
+   "lean_types": [
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_array_mk",
+   "calls": "lean_array_mk",
+   "declarations": [
+    "Array.mk"
+   ],
+   "lean_types": [
+    "List α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_copy_slice",
+   "calls": "lean_byte_array_copy_slice",
+   "declarations": [
+    "ByteArray.copySlice"
+   ],
+   "lean_types": [
+    "ByteArray",
+    "Nat",
+    "ByteArray",
+    "Nat",
+    "Nat",
+    "optParam Bool true"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [
+    0,
+    1,
+    2,
+    3,
+    4
+   ],
+   "seen_in_runs": [
+    0,
+    2
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_byte_array_mk",
+   "calls": "lean_byte_array_mk",
+   "declarations": [
+    "ByteArray.mk"
+   ],
+   "lean_types": [
+    "Array UInt8"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int32_dec_eq",
+   "calls": "lean_int32_dec_eq",
+   "declarations": [
+    "Int32.decEq"
+   ],
+   "lean_types": [
+    "Int32",
+    "Int32"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_int32_of_int",
+   "calls": "lean_int32_of_int",
+   "declarations": [
+    "Int32.ofInt"
+   ],
+   "lean_types": [
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int32_to_int",
+   "calls": "lean_int32_to_int",
+   "declarations": [
+    "Int32.toInt"
+   ],
+   "lean_types": [
+    "Int32"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_int64_of_int",
+   "calls": "lean_int64_of_int",
+   "declarations": [
+    "Int64.ofInt"
+   ],
+   "lean_types": [
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_add",
+   "calls": "lean_int_add",
+   "declarations": [
+    "Int.add"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_dec_eq",
+   "calls": "lean_int_dec_eq",
+   "declarations": [
+    "Int.decEq"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_dec_le",
+   "calls": "lean_int_dec_le",
+   "declarations": [
+    "Int.decLe"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_dec_lt",
+   "calls": "lean_int_dec_lt",
+   "declarations": [
+    "Int.decLt"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_dec_nonneg",
+   "calls": "lean_int_dec_nonneg",
+   "declarations": [
+    "Int.decNonneg"
+   ],
+   "lean_types": [
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_div",
+   "calls": "lean_int_div",
+   "declarations": [
+    "Int.tdiv"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_ediv",
+   "calls": "lean_int_ediv",
+   "declarations": [
+    "Int.ediv"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_emod",
+   "calls": "lean_int_emod",
+   "declarations": [
+    "Int.emod"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_mod",
+   "calls": "lean_int_mod",
+   "declarations": [
+    "Int.tmod"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_mul",
+   "calls": "lean_int_mul",
+   "declarations": [
+    "Int.mul"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_neg",
+   "calls": "lean_int_neg",
+   "declarations": [
+    "Int.neg"
+   ],
+   "lean_types": [
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_int_sub",
+   "calls": "lean_int_sub",
+   "declarations": [
+    "Int.sub"
+   ],
+   "lean_types": [
+    "Int",
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_abs",
+   "calls": "lean_nat_abs",
+   "declarations": [
+    "Int.natAbs"
+   ],
+   "lean_types": [
+    "Int"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_gcd",
+   "calls": "lean_nat_gcd",
+   "declarations": [
+    "Nat.gcd"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_log2",
+   "calls": "lean_nat_log2",
+   "declarations": [
+    "Nat.log2"
+   ],
+   "lean_types": [
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_pow",
+   "calls": "lean_nat_pow",
+   "declarations": [
+    "Nat.pow"
+   ],
+   "lean_types": [
+    "Nat",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_nat_to_int",
+   "calls": "lean_nat_to_int",
+   "declarations": [
+    "Int.ofNat"
+   ],
+   "lean_types": [
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_obj_tag_nat",
+   "calls": "lean_obj_tag_nat",
+   "declarations": [
+    "getObjTagNat"
+   ],
+   "lean_types": [
+    "α"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_sarray_dec_eq",
+   "calls": "lean_sarray_dec_eq",
+   "declarations": [
+    "ByteArray.beq",
+    "ByteArray.decEq"
+   ],
+   "lean_types": [
+    "ByteArray",
+    "ByteArray"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_append",
+   "calls": "lean_string_append",
+   "declarations": [
+    "String.Internal.append",
+    "String.append"
+   ],
+   "lean_types": [
+    "String",
+    "String"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_dec_eq",
+   "calls": "lean_string_dec_eq",
+   "declarations": [
+    "String.decEq"
+   ],
+   "lean_types": [
+    "String",
+    "String"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_dec_lt",
+   "calls": "lean_string_dec_lt",
+   "declarations": [
+    "String.decidableLT"
+   ],
+   "lean_types": [
+    "String",
+    "String"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_from_utf8_unchecked",
+   "calls": "lean_string_from_utf8_unchecked",
+   "declarations": [
+    "String.ofByteArray"
+   ],
+   "lean_types": [
+    "ByteArray"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [
+    0
+   ],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_hash",
+   "calls": "lean_string_hash",
+   "declarations": [
+    "String.hash"
+   ],
+   "lean_types": [
+    "String"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_length",
+   "calls": "lean_string_length",
+   "declarations": [
+    "String.Internal.length",
+    "String.length"
+   ],
+   "lean_types": [
+    "String"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_memcmp",
+   "calls": "lean_string_memcmp",
+   "declarations": [
+    "String.Slice.Pattern.Internal.memcmpStr"
+   ],
+   "lean_types": [
+    "String",
+    "String",
+    "String.Pos.Raw",
+    "String.Pos.Raw",
+    "Nat"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_mk",
+   "calls": "lean_string_mk",
+   "declarations": [
+    "String.mk",
+    "String.ofList"
+   ],
+   "lean_types": [
+    "List Char"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_push",
+   "calls": "lean_string_push",
+   "declarations": [
+    "String.push"
+   ],
+   "lean_types": [
+    "String",
+    "Char"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_to_utf8",
+   "calls": "lean_string_to_utf8",
+   "declarations": [
+    "String.toByteArray"
+   ],
+   "lean_types": [
+    "String"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [
+    0
+   ],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_utf8_byte_size",
+   "calls": "lean_string_utf8_byte_size",
+   "declarations": [
+    "String.utf8ByteSize"
+   ],
+   "lean_types": [
+    "String"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_utf8_get",
+   "calls": "lean_string_utf8_get",
+   "declarations": [
+    "String.Internal.get",
+    "String.Pos.Raw.get",
+    "String.get"
+   ],
+   "lean_types": [
+    "String",
+    "String.Pos.Raw"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_utf8_get_fast",
+   "calls": "lean_string_utf8_get_fast",
+   "declarations": [
+    "String.Pos.Raw.get'",
+    "String.decodeChar",
+    "String.get'"
+   ],
+   "lean_types": [
+    "String",
+    "String.Pos.Raw"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_utf8_next",
+   "calls": "lean_string_utf8_next",
+   "declarations": [
+    "String.Internal.next",
+    "String.Pos.Raw.next",
+    "String.next"
+   ],
+   "lean_types": [
+    "String",
+    "String.Pos.Raw"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0,
+    1
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_utf8_next_fast",
+   "calls": "lean_string_utf8_next_fast",
+   "declarations": [
+    "String.Pos.Raw.next'",
+    "String.Pos.next",
+    "String.next'"
+   ],
+   "lean_types": [
+    "String",
+    "String.Pos.Raw"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    },
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_string_validate_utf8",
+   "calls": "lean_string_validate_utf8",
+   "declarations": [
+    "ByteArray.validateUTF8"
+   ],
+   "lean_types": [
+    "ByteArray"
+   ],
+   "params": [
+    {
+     "object": true,
+     "borrowed": true
+    }
+   ],
+   "result_object": false,
+   "header_silent": [
+    0
+   ],
+   "seen_in_runs": [
+    0
+   ]
+  },
+  {
+   "symbol": "lean_native_rt_uint16_shift_left",
+   "calls": "lean_uint16_shift_left",
+   "declarations": [
+    "UInt16.shiftLeft"
+   ],
+   "lean_types": [
+    "UInt16",
+    "UInt16"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint16_shift_right",
+   "calls": "lean_uint16_shift_right",
+   "declarations": [
+    "UInt16.shiftRight"
+   ],
+   "lean_types": [
+    "UInt16",
+    "UInt16"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint16_to_nat",
+   "calls": "lean_uint16_to_nat",
+   "declarations": [
+    "UInt16.toBitVec",
+    "UInt16.toNat"
+   ],
+   "lean_types": [
+    "UInt16"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": true,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint16_to_uint32",
+   "calls": "lean_uint16_to_uint32",
+   "declarations": [
+    "UInt16.toUInt32"
+   ],
+   "lean_types": [
+    "UInt16"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint16_to_uint8",
+   "calls": "lean_uint16_to_uint8",
+   "declarations": [
+    "UInt16.toUInt8"
+   ],
+   "lean_types": [
+    "UInt16"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint32_complement",
+   "calls": "lean_uint32_complement",
+   "declarations": [
+    "UInt32.complement"
+   ],
+   "lean_types": [
+    "UInt32"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint32_to_usize",
+   "calls": "lean_uint32_to_usize",
+   "declarations": [
+    "UInt32.toUSize"
+   ],
+   "lean_types": [
+    "UInt32"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint64_mix_hash",
+   "calls": "lean_uint64_mix_hash",
+   "declarations": [
+    "mixHash"
+   ],
+   "lean_types": [
+    "UInt64",
+    "UInt64"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint8_shift_left",
+   "calls": "lean_uint8_shift_left",
+   "declarations": [
+    "UInt8.shiftLeft"
+   ],
+   "lean_types": [
+    "UInt8",
+    "UInt8"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint8_shift_right",
+   "calls": "lean_uint8_shift_right",
+   "declarations": [
+    "UInt8.shiftRight"
+   ],
+   "lean_types": [
+    "UInt8",
+    "UInt8"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    },
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint8_to_uint16",
+   "calls": "lean_uint8_to_uint16",
+   "declarations": [
+    "UInt8.toUInt16"
+   ],
+   "lean_types": [
+    "UInt8"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  },
+  {
+   "symbol": "lean_native_rt_uint8_to_uint32",
+   "calls": "lean_uint8_to_uint32",
+   "declarations": [
+    "UInt8.toUInt32"
+   ],
+   "lean_types": [
+    "UInt8"
+   ],
+   "params": [
+    {
+     "object": false,
+     "borrowed": false
+    }
+   ],
+   "result_object": false,
+   "header_silent": [],
+   "seen_in_runs": []
+  }
+ ],
+ "without_row": [
+  {
+   "symbol": "lean_native_rt_box",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_unbox",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_is_scalar",
+   "why": "not-a-plain-forwarder"
+  },
+  {
+   "symbol": "lean_native_rt_box_uint32",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_unbox_uint32",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_box_uint64",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_unbox_uint64",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_box_usize",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_unbox_usize",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_inc",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_dec",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_inc_ref",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_dec_ref",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_is_exclusive_obj",
+   "why": "not-a-plain-forwarder"
+  },
+  {
+   "symbol": "lean_native_rt_obj_tag",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_alloc_ctor",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_reuse_or_alloc_ctor",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_num_objs",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_get",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_set",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_set_tag",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_get_uint8",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_set_uint8",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_get_uint16",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_set_uint16",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_get_uint32",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_set_uint32",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_get_uint64",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_set_uint64",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_ptr_eq",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_array_uget_borrowed",
+   "why": "borrowed-result"
+  },
+  {
+   "symbol": "lean_native_rt_st_mk_ref",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_st_ref_get",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_st_ref_swap",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_st_ref_take",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_ctor_set_usize",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_array_fget_borrowed",
+   "why": "borrowed-result"
+  },
+  {
+   "symbol": "lean_native_rt_array_get_borrowed",
+   "why": "borrowed-result"
+  },
+  {
+   "symbol": "lean_native_rt_get_stderr",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_get_stdout",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_io_getenv",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_io_mono_ms_now",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_io_mono_nanos_now",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_io_rename",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_st_ref_ptr_eq",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_st_ref_put",
+   "why": "acts-on-the-world"
+  },
+  {
+   "symbol": "lean_native_rt_string_utf8_set",
+   "why": "declarations-disagree"
+  },
+  {
+   "symbol": "lean_native_rt_alloc_closure",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_closure_set",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_1",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_2",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_3",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_4",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_5",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_6",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_7",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_8",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_9",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_10",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_11",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_12",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_13",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_14",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_15",
+   "why": "no-declaration"
+  },
+  {
+   "symbol": "lean_native_rt_apply_16",
+   "why": "no-declaration"
+  }
+ ]
+}
