@@ -27,14 +27,6 @@ def looksAtAddresses : List String :=
 
 def allowed (fn : String) : Bool := !looksAtAddresses.contains fn
 
-/-- The conditions of `ingest_sound_final` about the program `ds` and the module `out`. -/
-def ingestOK (pkgPfx : String) (callees : Callees) (ds : List Source) (out : List LNIR0.Decl) : Bool :=
-  let lp := { decls := ds, extCall := fun _ _ _ _ => False }
-  ProgInFragment lp callees && progSimFrag lp callees && MangleInjective pkgPfx (ds.map (·.name)) callees &&
-    match ingestDecls pkgPfx callees ds with
-    | .ok made => made == out
-    | .error _ => false
-
 /-- The conditions of `optimizeModule_refinesUp_checked` about the module. -/
 def optOK (m : Module) : Bool := inlineForwardOK m && extCallsIn allowed (inlineForward m)
 
@@ -52,7 +44,8 @@ example {file : String} {raw : Module} {fb : List (String × String)} {arch : Ta
   obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
   exact ⟨by simp only [reachableGuard, optimizeModuleCore_eq, h1, h2, Bool.and_self], h3, h4, Option.isSome_iff_exists.1 h5⟩
 
-/-- The source declarations that `todo` reaches. If the steps end too early, a callee is missing and `CalleesCovered` fails. -/
+/-- The source declarations that `todo` reaches. If the steps end too early, a callee is missing and
+`closedPartOK` fails. -/
 def reached (ds : List Source) : Nat → List Lean.Name → (seen : List Lean.Name := []) → List Lean.Name
   | 0, _, seen | _, [], seen => seen
   | steps + 1, n :: rest, seen =>
@@ -66,7 +59,7 @@ structure Row where
   name : String
   /-- Size of the source body in LCNF: the unit in which functions are weighed. -/
   size : Nat
-  /-- Conditions that fail. `ingest`: for the functions that this one reaches, taken as a program of their own. -/
+  /-- Conditions that fail. `ingest`: `closedPartOK` of `ingest_sound_closed`, for the functions that this one reaches. -/
   missing : List String
   /-- Why the ingestion theorem does not apply: conditions that this body alone fails. Empty when only a callee fails. -/
   body : List String
@@ -74,10 +67,9 @@ structure Row where
 
 def Row.has (r : Row) (name : String) : Bool := !r.missing.contains name
 
-/-- `ingestAll` and `opt` speak about the whole module: the theorems do. -/
+/-- `opt` speaks about the whole module: the theorem does. -/
 structure Answer where
   file : String
-  ingestAll : List String
   opt : List String
   functions : List Row
 
@@ -106,9 +98,6 @@ def ofFile (file pkgPfx : String) : CoreM Answer := do
       if d.params.isEmpty then none else
       let sym := mangleDeclName pkgPfx d.name
       let names := reached ds 1000000 [d.name]
-      let cone := ds.filter fun d => names.contains d.name
-      let symbols := cone.map (mangleDeclName pkgPfx ·.name)
-      let made := raw.decls.filter (symbols.contains ·.name)
       let S := closeOver sym raw
       let T := closeOver sym opt
       let words := wordsOK opt sel T
@@ -117,15 +106,11 @@ def ofFile (file pkgPfx : String) : CoreM Answer := do
         size := c.size
         body := ownFailures callees ds d
         missing := failing [
-          ("native", (sel.findDecl? sym).isSome), ("ingest", ingestOK pkgPfx callees cone made), ("words", words),
+          ("native", (sel.findDecl? sym).isSome), ("ingest", closedPartOK pkgPfx callees ds names raw.decls), ("words", words),
           ("objects", !words && (pipeLowerFnObjOK noTable raw S sym ||
             pipeLowerFnObjCallsOK noTable raw S sym (T.filter (· != sym)) arch))] }
-  let program : Semantics.LCNFImpure.LProg := { decls := ds, extCall := fun _ _ _ _ => False }
   return {
     file, functions
-    ingestAll := failing [
-      ("ProgInFragment", ProgInFragment program callees), ("progSimFrag", progSimFrag program callees),
-      ("MangleInjective", MangleInjective pkgPfx (ds.map (·.name)) callees), ("all", ingestOK pkgPfx callees ds raw.decls)]
     opt := failing [("inlineForwardOK", inlineForwardOK raw), ("addresses", extCallsIn allowed (inlineForward raw))] }
 
 def share (rows : List Row) (p : Row → Bool) : Json :=
@@ -137,12 +122,11 @@ def Answer.json (a : Answer) : Json :=
   let share := share a.functions
   let native := fun r : Row => r.has "native"
   Json.mkObj [("schema", "continuity.measure.v1"), ("file", a.file),
-    ("fails_for_module", Json.mkObj [("ingest", toJson a.ingestAll), ("opt", toJson a.opt)]),
+    ("fails_for_module", Json.mkObj [("opt", toJson a.opt)]),
     ("total", share fun _ => true), ("native", share native),
-    ("ingest_alone", share fun r => native r && r.has "ingest"), ("words", share fun r => native r && r.has "words"),
-    ("objects_alone", share fun r => native r && r.has "objects"),
-    ("covered", share fun r => a.ingestAll.isEmpty && a.opt.isEmpty && native r && r.has "words"),
-    ("covered_if_alone", share fun r => a.opt.isEmpty && native r && r.has "ingest" && r.has "words"),
+    ("ingest", share fun r => native r && r.has "ingest"), ("words", share fun r => native r && r.has "words"),
+    ("objects", share fun r => native r && r.has "objects"),
+    ("covered", share fun r => a.opt.isEmpty && native r && r.has "ingest" && r.has "words"),
     ("functions", toJson a.functions)]
 
 def main (args : List String) : IO UInt32 := do
