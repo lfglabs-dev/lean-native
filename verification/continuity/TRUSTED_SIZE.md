@@ -3,7 +3,7 @@
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
 (6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
-**The product trusts 559 files with 87,780 lines of this repository:** its entries and the files that `TRUSTED.md` names
+**The product trusts 559 files with 87,795 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.
 
 ## In use by the product
@@ -16,16 +16,16 @@ The entries of `TRUSTED.md`.
 | `LeanNative/Driver/BuildExe.lean` | 1 | 1,289 |
 | `LeanNative/Driver/ReplaceGate.lean` | 1 | 1,023 |
 | `LeanNative/Driver/KernelOffer.lean` | 1 | 263 |
-| `LeanNative/Driver/KernelRoute.lean` | 1 | 217 |
-| `LeanNative/Driver/ImageRoute.lean` | 1 | 273 |
+| `LeanNative/Driver/KernelRoute.lean` | 1 | 216 |
+| `LeanNative/Driver/ImageRoute.lean` | 1 | 272 |
 | `verification/machine-code/x86-64/entry/Main.lean` | 1 | 99 |
 | `verification/machine-code/x86-64/entry/Entry/Gate.lean` | 1 | 149 |
 | `verification/machine-code/x86-64/entry/Entry/Accept.lean` | 1 | 71 |
-| `verification/machine-code/x86-64/entry/Entry/Code.lean` | 1 | 124 |
+| `verification/machine-code/x86-64/entry/Entry/Code.lean` | 1 | 141 |
 | `verification/machine-code/x86-64/entry/Entry/Files.lean` | 1 | 62 |
 | `verification/machine-code/x86-64/manifest.json` | 535 | 80,677 |
 | `verification/machine-code/x86-64/entry/Entry/Feature.lean` | 1 | 84 |
-| **Total** | **548** | **85,781** |
+| **Total** | **548** | **85,796** |
 
 ## Experimental, not relied on yet
 Models of processors for the machine code backend. No claim about the product uses them, and `TRUSTED.md` does not
@@ -57,7 +57,7 @@ Its text relies on these files, but they do not count for the limit of entries. 
 | `verification/machine-code/MANIFEST.md` | 1 | 74 |
 | `verification/machine-code/image/Image/Loader.lean` | 1 | 76 |
 | **Total** | **11** | **1,999** |
-| **Entries and named files** | **559** | **87,780** |
+| **Entries and named files** | **559** | **87,795** |
 
 ## Trusted without a size here
 These are not in this repository. They are far larger than everything above.
