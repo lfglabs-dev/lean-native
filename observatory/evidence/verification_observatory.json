@@ -149,11 +149,11 @@
       "LL.threads_ok_checked": 1,
       "LL.threads_ok_fold": 1,
       "LL.threads_ok_orc": 1,
-      "Proofs.Continuity": 254,
+      "Proofs.Continuity": 255,
       "Proofs.Equivalence": 6,
-      "Proofs.Ingest": 186,
+      "Proofs.Ingest": 198,
       "Proofs.Lowering": 77,
-      "Proofs.Passes": 874,
+      "Proofs.Passes": 879,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -955,8 +955,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2697,
-    "pure_kernel_theorem_unique": 2697,
+    "pure_kernel_theorem_entries": 2715,
+    "pure_kernel_theorem_unique": 2715,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -976,7 +976,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "b37955716981504ae89dcf8ede95996ea1b20b78c15ed80b8044f7f1d394ae55",
+  "continuity_tree_sha256": "795d71baa30e2d237210673e42127ba9cb28c91a85fcc325d60fb5aa7d760f2d",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1944,7 +1944,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "caae924161c0dc786c90fbb7bf5af881b42dd530bd567d0bcdecfcf650b031f7",
+  "evidence_tree_sha256": "b4790e9a54f528183d659438c356107a3bd9d4d53bcf73ff0937c272d3eb90b9",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2153,7 +2153,7 @@
       }
     ]
   },
-  "git_revision": "cb9a18fe464213a0253790d08b5fbc880208173d",
+  "git_revision": "daab2047926941e5e61672fb43e774c6fbf0a8c1",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3152,7 +3152,7 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1283,
+        "lines": 1259,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
