@@ -90,7 +90,7 @@ private def build (dir : System.FilePath) (lto stock leak : String) (mode : Back
   let mod : LNIR0.Module := { moduleName := "Main", decls := [decl mode] }
   let summary : BackendDeclSummary := { name := (decl mode).name, proved := true, compiledNative := true }
   let recp ← IO.ofExcept (planBackendDispatch mode "Main" [summary] lto)
-  let some (ll, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? mod TargetArch.hostDefault lto
+  let some ll := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod TargetArch.hostDefault
     | throw <| IO.userError "ThinLTO: not lowered"
   try
     let _ ← buildExecutableFromClassified mod recp stock (dir / "exe").toString
