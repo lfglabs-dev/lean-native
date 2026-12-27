@@ -54,6 +54,20 @@ private def withRecords (user : Environment) (d : DefinitionVal) : CoreM Unit :=
     Compiler.LCNF.main #[n] {}
   ThreadRules.addFresh user d
 
+/-- Fresh, exported-level imports for trusted module fixtures only. Preserve the
+original flags of direct toolchain imports, not the user extension state. Guard
+against non-toolchain transitive dependencies as well. This is not a loader for
+untrusted input; elaboration has already executed the fixture. -/
+private def cleanModule (user : Environment) : CoreM Environment := do
+  unless user.header.isModule do throwError "expected module fixture"
+  let imports ← user.header.imports.filterM fun i => LeanNative.IR.isToolchainModule i.module
+  unless imports.any (·.module == `Init) do throwError "missing Init"
+  unsafe Lean.enableInitializersExecution
+  let fresh ← Lean.importModules imports {} (loadExts := true) (level := .exported)
+  unless ← fresh.header.moduleNames.allM (fun n => LeanNative.IR.isToolchainModule n) do
+    throwError "unexpected non-toolchain dependency"
+  return fresh
+
 private def scan : CoreM Unit := do
   let env ← getEnv
   let mut roots := #[]
@@ -76,11 +90,18 @@ private def scan : CoreM Unit := do
   -- A miss can mean unavailable dependencies or a mismatch, not necessarily different code.
   let stock ← followsStock (roots.toList.map symbol)
   let records ← stockCandidates "" (fun s _ => roots.any (fun n => symbol n == s)) (withRecords env)
+  let fresh ← cleanModule env
+  -- Only replace the clean starting environment inside the isolated replay.
+  -- The original reachedCode and exact equality check remain in stockCandidates.
+  let matched ← stockCandidates "" (fun s _ => roots.any (fun n => symbol n == s)) fun d => do
+    setEnv fresh
+    withRecords env d
   for root in roots do
       let calls := ((← reachedCalls root).toList.eraseDups.mergeSort Name.lt).toArray
       let unknown := calls.filter (!quiet ·)
       let sites ← indirectSites root
       IO.println (Json.mkObj [("localIndirectBodies", toJson sites),
+        ("moduleReplayMatched", toJson (matched.any (·.1 == symbol root))),
         ("recordReplayMatched", toJson (records.any (·.1 == symbol root))),
         ("stockMatched", toJson (stock.contains (symbol root))),
         ("root", toJson root), ("calls", toJson calls),

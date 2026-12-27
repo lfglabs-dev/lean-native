@@ -3,6 +3,8 @@ LeanNative.Driver.ReplaceGate and its dependencies on LEAN_PATH. No timings.
 The stdout JSONL describes fresh elaboration, not linked code or effect safety.
 Indirect applications inside imports are not inspected. stockMatched is the
 production fresh-compilation comparison; false includes unavailable replay.
+moduleReplayMatched uses flat-record reconstruction and exported-level direct
+imports. It does not imply a stock match, quiet behavior, or linked equivalence.
 """
 import json
 import os
@@ -38,6 +40,8 @@ def visibility_probe(src, work, baseline, targets):
     rows = scan(variant, work, expected)
     for key, row in rows.items():
         prev = baseline[key]
+        if row['moduleReplayMatched'] != prev['moduleReplayMatched']:
+            raise ValueError(f'module comparison changed across visibility controls: {row}')
         if key.split('.')[0] not in targets:
             if row != prev:
                 raise ValueError(f'unexpected control change: {row}')
@@ -69,6 +73,8 @@ def check(work):
         added = base in {'subtotal', 'flaggedSum'} or name == 'changed.trialFold'
         if row['recordReplayMatched'] != (row['stockMatched'] or added):
             raise ValueError(f'revisit record comparison: {row}')
+        if row['moduleReplayMatched'] != (row['recordReplayMatched'] or base == 'prefixSum'):
+            raise ValueError(f'revisit module comparison: {row}')
         if ('dbgTrace' in row['outsideQuiet']) != name.startswith('traced'):
             raise ValueError(row)
         if bool(row['localIndirectBodies']) != name.startswith('callback'):
@@ -87,6 +93,8 @@ def check(work):
     report = scan(src, work, ['report'])
     if any(row['stockMatched'] or row['recordReplayMatched'] for row in report.values()):
         raise ValueError('revisit open report replay result')
+    if not all(row['moduleReplayMatched'] for row in report.values()):
+        raise ValueError('open report module replay failed')
     if not all(row['outsideQuiet'] for row in report.values()):
         raise ValueError('revisit open report quiet-list result')
     for rows, source, targets in [(cases, fixture, {'prefixSum'}), (report, src, {'report'})]:
