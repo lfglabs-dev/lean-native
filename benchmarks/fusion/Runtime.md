@@ -59,6 +59,25 @@ The spread of control medians is not a confidence interval. Build times and
 sizes are separate observations. A pass cannot price either of the two sites
 individually, transfer to another regime or authorize production installation.
 
+## Manual Array regime screen
+
+With the same `Optimize` build and CPU pin as above, run
+`taskset -c 4 python3 -B benchmarks/fusion/regimes.py`. One synthetic program
+has two reductions: increment then sum, and a sparse filter followed by a
+rolling hash. This is not a two-program sample. Runtime dispatch explicitly
+chooses the fixture; the compiler's rule selection does not use fixture names.
+`A` and `A2` must be byte-identical; `B` registers both generated equations.
+The script checks the emitted closure targets, not post-LTO instruction traces.
+
+Each mode uses sizes 16 and 65536, with 50000 and 16 rounds respectively.
+`fresh` constructs an array from a changing seed each round; `shared` reuses a
+single input. Whole-process times include construction, destruction, runtime
+startup and dispatch. The small shared filter input has no hits. Compare only
+within each case: ownership is not isolated from construction, selectivity,
+cache behavior or seed changes. For each case the harness shuffles A/A2/B,
+checks three edge sizes, discards one warmup block, then measures eleven blocks.
+A gate pass for a single regime is not a model or installation permission.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
