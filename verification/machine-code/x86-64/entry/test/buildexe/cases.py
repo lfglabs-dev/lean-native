@@ -123,9 +123,6 @@ def run(native, lean, name, tmp):
         return f'the source is wrong: {plain.stdout}{plain.stderr}'
     flags = ['--enable-dataflow', '--dataflow-workers=4'] if name.startswith('workers') else []
     built = subprocess.run([native, 'build-exe', '--backend=hybrid', *FLAGS, *flags, path, '-o', exe], capture_output=True, text=True)
-    if name.startswith('workers') and '--lto=thin' in FLAGS:  # a rule of the driver, with or without an image
-        print(f'{name}: not built, --dataflow-workers requires --lto=off', flush=True)
-        return None if built.returncode != 0 and 'requires --lto=off' in built.stderr else 'built with --lto=thin'
     if built.returncode != 0:
         return f'not built: {built.stdout}{built.stderr}'
     receipt = json.loads(built.stdout.strip().splitlines()[-1])
