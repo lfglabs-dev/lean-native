@@ -172,6 +172,7 @@ import LeanNative.Proofs.Ingest.IngestUnfoldHeapP
 import LeanNative.Proofs.Ingest.IngestUnfoldCexConf
 import LeanNative.Proofs.Ingest.IngestUnfoldInputs
 import LeanNative.Proofs.Ingest.IngestUnfoldCexShim
+import LeanNative.Proofs.Ingest.IngestUnfoldCexScalar
 import LeanNative.Proofs.Ingest.IngestUnfoldCexWorld
 import LeanNative.Proofs.Ingest.IngestSoundness
 import LeanNative.Proofs.Ingest.IngestSimCallLocalSim
@@ -2602,6 +2603,11 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.CexWorld.c_progFrag_rejected
   , ``LeanNative.Proofs.Ingest.CexWorld.argsFit_eq_argsFitW
   , ``LeanNative.Proofs.Ingest.CexWorld.callWorldMatch_of_localCall
+  , ``LeanNative.Proofs.Ingest.CexScalar.p_stuck
+  , ``LeanNative.Proofs.Ingest.CexScalar.refutesProj
+  , ``LeanNative.Proofs.Ingest.CexScalar.c_target
+  , ``LeanNative.Proofs.Ingest.CexScalar.refutesCtor
+  , ``LeanNative.Proofs.Ingest.CexScalar.refutesWide
   , ``LeanNative.Proofs.Ingest.callWorldMatch_of_mapM
   , ``LeanNative.Proofs.xorSwapFirstCode_correct
   , ``LeanNative.Proofs.safeSDiv1_eq_evalPrimOp

@@ -501,6 +501,7 @@
    ],
    "not_covered": [
     "A function that is outside the fragment, or that reaches one outside it. In the 24 programs of `benchmarks/ordinary/programs` that is 523 of 671 native functions: see the measure. Only 92 fail by their own body, by a construct outside `declInFragB` or `simFragW`; the others reach such a function, most often `IO.print`, which calls a closure. No build says which functions these are.",
+    "A constructor with two or more bytes of scalar fields, and a read of a scalar field wider than one byte. This is not a missing proof: the source model gives the cell one slot for each byte, the target model wider slots, and the theorem compares the heaps by equality, so it is false there (`refutesProj`, `refutesCtor` and `refutesWide` in `LeanNative/Proofs/Ingest/IngestUnfoldCexScalar.lean`). No wrong output is known.",
     "A function that reaches one that the driver gave to stock C. `ingest_sound_closed_world` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part_world` allows them there, with the premise that the C code of the callee does what its LCNF body says.",
     "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both."
    ],
