@@ -50,12 +50,14 @@ def retItem : Item := plain Kernels.ret
 /-! ## The checker -/
 
 /-- What the search found: registers to clear at entry, the register of each virtual register, and the
-live registers at the loop heads; the length of the vectors, `none` for a program without. -/
+live registers at the loop heads; the length of the vectors, `none` for a program without; `keep` if the caller's buffer is not
+cleared, see `Full.lean`. -/
 structure Found where
   len : Option Length := none
   zero : Live VR
   place : List (VR × Nat)
   heads : Hint VR
+  keep : Bool := false
   deriving Inhabited
 
 /-- 99 is no register, so `fit` rejects code with a virtual register that has no place. -/
@@ -72,11 +74,11 @@ def entryOk (n : Nat) (ρ : VR → Nat) (L : Live VR) : Bool :=
     | _ => false
 
 /-- The program with virtual registers. -/
-def virtual (W : Nat) (zero : Live VR) (k : K) : Code VR := tidy (fuse (index (comp W zero k) []).1)
+def virtual (W : Nat) (zero : Live VR) (k : K) (keep : Bool) : Code VR := tidy (fuse (index (comp W zero k keep) []).1)
 
 /-- The instructions for the choices `f`. -/
 def items (k : K) (f : Found) : Items :=
-  match assign f.at (virtual (width f.len) f.zero k) f.heads [(false, .res)] with
+  match assign f.at (virtual (width f.len) f.zero k f.keep) f.heads [(false, .res)] with
   | some (c, _) => body f.len (abiArgs k) c ++ [retItem]
   | none => []
 
@@ -86,7 +88,7 @@ def needs (k : K) (f : Found) : List Feature :=
 
 def check (k : K) (f : Found) (bytes : List Byte) : Bool :=
   sup (width f.len) k && decide (abiArgs k ≤ 6) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
-    match assign f.at (virtual (width f.len) f.zero k) f.heads [(false, .res)] with
+    match assign f.at (virtual (width f.len) f.zero k f.keep) f.heads [(false, .res)] with
     | some (c, L) =>
       fit f.len (written c) c && entryOk (abiArgs k) f.at L && decide ((kept c).length ≤ 6) &&
         (kept c).all (· < 12) && (items k f).all (fun i => !i.bytes.isEmpty) &&
@@ -419,7 +421,8 @@ from a call of `bytes` with arguments `xs` in the contract of `k` returns to the
 `K.denote k xs`. `Vec.Reaches` is about each instruction decoded from memory, all answers to the model's
 nondeterministic questions, and restarts after page faults; `total` below is about whole machines. -/
 theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f bytes = true)
-    {xs : List Arg} (hb : k.inBounds xs = true) {h : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64}
+    {xs : List Arg} (hb : k.inBounds xs = true) (full : f.keep = true → AnyStart k xs)
+    {h : UserConfig} {fp : Footprint} {v : View} {base : Nat} {ret : U64}
     {a : Vec.Registers} {m : Contents} (hs : Before k (needs k f) xs bytes h fp v base ret a m) :
     Vec.Reaches h fp v (After k xs v ret a m) a m := by
   simp only [check, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Bool.not_eq_true'] at hc
@@ -442,7 +445,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List Byte} (hc : check k f by
       write := fun p hp => (hs.buffer p hp).2 }
     have hbuf : Span (Buffer k xs a.int.gpr) (argOf a.int.gpr (argCount k.params)) (k.outSize xs).toNat :=
       fun i hi => ⟨i, hi, rfl⟩
-    obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fun r hr p e => by
+    obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero full (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb (args_imp hs.args (m' := C.flat m) (fun _ h _ => h) fun p hp => C.flat_in (.inl hp)) hbuf
     have hr := tidy_runs (fuse_runs (index_runs (E := []) hr nofun).1)

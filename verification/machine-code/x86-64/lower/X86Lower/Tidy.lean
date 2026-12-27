@@ -23,10 +23,17 @@ def aside (m a b : VR) : Instr VR → Bool
   | .vset d r => decide ((true, m) ∉ r.uses ∧ d ≠ m ∧ d ≠ a ∧ d ≠ b)
   | _ => false
 
-/-- `m := a op b; c` with the comparison moved to the first blend with `m`, and made one operation with it. -/
+/-- `m := a op b; c` with the comparison moved to the first use of `m`, if that is a blend, a compress or a count, and
+made one operation with it. After a count `m` is still set; `assign` drops that if nothing reads it. -/
 def sink (k : Nat) (op : LeanNative.Loop.CmpOp) (m a b : VR) : Code VR → Option (Code VR)
   | .seq (.ins i) c =>
     match i with
+    | .vset d (.compress l q e) =>
+      if l = k ∧ q = m ∧ d = m ∧ e ≠ m then some (.seq (.ins (.vset m (.compressOp k op a b e))) c)
+      else if aside m a b i then (sink k op m a b c).map (.seq (.ins i)) else none
+    | .set d (.count l q) =>
+      if l = k ∧ q = m then some (.seq (.ins (.set d (.countOp k op a b))) (.seq (.ins (.vset m (.cmp k op a b))) c))
+      else if aside m a b i then (sink k op m a b c).map (.seq (.ins i)) else none
     | .vset d (.blend q t e) =>
       if q = m ∧ d = m ∧ t ≠ m ∧ e ≠ m then some (.seq (.ins (.vset m (.sel k op a b t e))) c)
       else if aside m a b i then (sink k op m a b c).map (.seq (.ins i)) else none
@@ -133,6 +140,13 @@ theorem rhs_other {r : Rhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v :=
   | lane k i a =>
     have : a ≠ x := fun e => h (by simp [Rhs.uses, e])
     simp [Rhs.eval, upd, this]
+  | count k a =>
+    have : a ≠ x := fun e => h (by simp [Rhs.uses, e])
+    simp [Rhs.eval, upd, this]
+  | countOp k op a b =>
+    have ha : a ≠ x := fun e => h (by simp [Rhs.uses, e])
+    have hb : b ≠ x := fun e => h (by simp [Rhs.uses, e])
+    simp [Rhs.eval, upd, ha, hb]
   | _ => rfl
 
 theorem vrhs_other {r : VRhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v := upd s.v x y } = r.eval s := by
@@ -147,6 +161,8 @@ theorem vrhs_other {r : VRhs VR} (h : (true, x) ∉ r.uses) : r.eval { s with v 
   | sel k op c d a b =>
     simp only [VRhs.eval, o a (by simp [VRhs.uses]), o b (by simp [VRhs.uses]), o c (by simp [VRhs.uses]),
       o d (by simp [VRhs.uses])]
+  | compressOp k op c d a =>
+    simp only [VRhs.eval, o a (by simp [VRhs.uses]), o c (by simp [VRhs.uses]), o d (by simp [VRhs.uses])]
 
 /-- The state after `m := a op b`. -/
 def compared (k : Nat) (op : LeanNative.Loop.CmpOp) (m a b : VR) (s : MSt W VR) : MSt W VR :=
@@ -189,6 +205,34 @@ theorem sink_runs {k : Nat} {op : LeanNative.Loop.CmpOp} {m a b : VR} : ∀ {c c
       · cases h
     unfold sink at h
     split at h
+    · split at h
+      · rename_i d l q e hq
+        obtain ⟨rfl, rfl, rfl, he⟩ := hq
+        cases h
+        cases hr with | seq hi hc =>
+        cases hi with | ins hi =>
+        refine .seq (.ins trivial) ?_
+        have e : (Instr.vset d (.compressOp l op a b e)).exec s =
+            (Instr.vset d (.compress l d e)).exec (compared l op d a b s) := by
+          simp only [compared, Instr.exec, VRhs.eval, upd, he, ite_true, ite_false]
+          refine congrArg (MSt.mk s.x · s.m) ?_
+          funext z
+          simp only [upd]
+          split <;> rfl
+        exact e ▸ hc
+      · exact go h
+    · split at h
+      · rename_i d l q hq
+        obtain ⟨rfl, rfl⟩ := hq
+        cases h
+        cases hr with | seq hi hc =>
+        cases hi with | ins hi =>
+        refine .seq (.ins trivial) (.seq (.ins trivial) ?_)
+        have e : compared l op q a b ((Instr.set d (.countOp l op a b)).exec s) =
+            (Instr.set d (.count l q)).exec (compared l op q a b s) := by
+          simp only [compared, Instr.exec, Rhs.eval, VRhs.eval, upd, ite_true]
+        exact (congrArg (Runs rd wr c · t) e).mpr hc
+      · exact go h
     · split at h
       · rename_i d q u e hq
         obtain ⟨rfl, rfl, hu, he⟩ := hq

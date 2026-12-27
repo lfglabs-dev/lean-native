@@ -275,6 +275,9 @@ def compStmt (W : Nat) : Lv → Nat → Stmt → Code VR
   | lv, _, .lane n w x e i =>
     let (is, r) := compVExp W lv e 0
     block (is ++ [.set (nm lv w x) (.lane (W / n) i r)])
+  | lv, _, .count n x m =>
+    let (is, r) := compVExp W lv m 0
+    block (is ++ [.set (nm lv .i64 x) (.count (W / n) r)])
   | _, _, .alloc _ _ _ => .skip
 
 /-! ## The supported subset -/
@@ -321,6 +324,7 @@ def stmtSup (W : Nat) : Stmt → Bool
   | .vload n w _ src off => wide W n w && srcSup src && expSup off
   | .vstore n w b off e => wide W n w && b == 0 && expSup off && vexpSup W e
   | .lane n w _ e i => wide W n w && decide (i < n) && vexpSup W e
+  | .count _ _ m => vexpSup W m
   | .alloc _ _ _ => false
 
 /-! ## Programs -/
@@ -357,8 +361,9 @@ def clean : Bool × VR → VInstr
   | (true, r) => .vset r (.splat 64 (.imm 0))
 
 /-- Clear `zs`, take the arguments, run the statement and set the result. The pointer of the
-caller's buffer is also the result. -/
-def comp (W : Nat) (zs : Live VR) (k : K) : Code VR :=
+caller's buffer is also the result. With `keep` the buffer is not cleared before the statement: right if the
+program writes all of it, see `Full.lean`. -/
+def comp (W : Nat) (zs : Live VR) (k : K) (keep : Bool := false) : Code VR :=
   let lv : Lv := fun _ => 0
   let start := entry 0 0 k.params
   let zero := zs.map clean
@@ -368,7 +373,7 @@ def comp (W : Nat) (zs : Live VR) (k : K) : Code VR :=
     .seq (block (zero ++ start)) (.seq (compStmt W lv 0 k.body) (block (is ++ [.set .res v.rhs])))
   | .into size =>
     .seq (block (zero ++ (start ++ [.set .out (.opd (.reg (.arg (argCount k.params))))])))
-      (.seq (compStmt W lv 0 (.seq (clear 0 size) k.body)) (.ins (.set .res (.opd (.reg .out)))))
+      (.seq (compStmt W lv 0 (if keep then k.body else .seq (clear 0 size) k.body)) (.ins (.set .res (.opd (.reg .out)))))
   | .buf _ => .skip
 
 def sup (W : Nat) (k : K) : Bool :=
