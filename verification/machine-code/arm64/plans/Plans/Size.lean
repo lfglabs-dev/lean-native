@@ -37,7 +37,7 @@ def stmtWithin : Stmt → (left : Nat) → Option Nat
   | .for_ _ a b c d, i + 1 => (((expWithin a i).bind (expWithin b)).bind (expWithin c)).bind (stmtWithin d)
   | .alloc _ a b, i + 1 => (expWithin a i).bind (stmtWithin b)
   | .while_ a b c, i + 1 => ((expWithin a i).bind (expWithin b)).bind (stmtWithin c)
-  | .vset _ _ _ e, i + 1 | .lane _ _ _ e _, i + 1 => vexpWithin e i
+  | .vset _ _ _ e, i + 1 | .lane _ _ _ e _, i + 1 | .count _ _ e, i + 1 => vexpWithin e i
   | .vstore _ _ _ a b, i + 1 => (expWithin a i).bind (vexpWithin b)
 
 /-- Whether the kernels of a plan are small enough. One has the term for one element and for two, and a new slot has it twice. -/
