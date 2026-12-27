@@ -21,12 +21,12 @@ def start (sigs exts : Sigs) (p : LNIR0.Param) : LowerState :=
   { ({ localSigs := sigs, externSigs := exts } : LowerState) with nextTmp := 1 }.bindVar p.id p.ty (.reg (varReg p.id 0))
 
 theorem lower_one {sigs exts : Sigs} {d : LNIR0.Decl} {fuel : Nat} {g : LLVMFn} {xs : List String} {p : LNIR0.Param}
-    (hp : d.params = [p]) (hg : guardedCountdown d.body = false) (h : lowerDeclToFn sigs d fuel exts = some (g, xs)) :
+    (hp : d.params = [p]) (hg : guardedCountdown d.body = false) (h : lowerDeclToFnRaw sigs d fuel exts = some (g, xs)) :
     ∃ s1 s2 bs, lowerCodeCFG (llvmTypeOfLNIR d.retTy) fuel "entry" [] [] (start sigs exts p) d.body = some s1 ∧
       drainDeferredJPs (llvmTypeOfLNIR d.retTy) fuel fuel s1 = some s2 ∧ attachJPPhis s2 = some bs ∧
       g = { retTy := llvmTypeOfLNIR d.retTy, name := d.name, params := [{ ty := llvmTypeOfLNIR p.ty, name := varReg p.id 0 }],
             blocks := applyLatchMarks (latchPreds s2.allJps) bs } := by
-  simp [lowerDeclToFn, hp, hg, hasNoDupNat, Option.bind_eq_some_iff] at h
+  simp [lowerDeclToFnRaw, hp, hg, hasNoDupNat, Option.bind_eq_some_iff] at h
   obtain ⟨s1, h1, s2, h2, bs, h3, e, -⟩ := h
   exact ⟨s1, s2, bs, h1, h2, h3, e.symm⟩
 
@@ -60,7 +60,7 @@ theorem chunk_ps_ok (p : Plan) : ∀ x ∈ three ++ p.extra, x = .u64 ∨ x = .b
 
 /-- The parameters of the sequential loop are the registers `varReg q q`. -/
 theorem lower_seq {sigs exts : Sigs} {p : Plan} {name : String} {g : LLVMFn} {xs : List String}
-    (h : lowerDeclToFn sigs (lower name (seqK p)) (externSigs := exts) = some (g, xs)) :
+    (h : lowerDeclToFnRaw sigs (lower name (seqK p)) (externSigs := exts) = some (g, xs)) :
     ∃ t0 s1 s2 bs, Fresh t0 ∧ (SigsOk sigs exts → Sig t0) ∧ (∀ q, q < (seqK p).params.length → Look t0 i64 q (.reg (varReg q q))) ∧
       lowerCodeCFG (.int .i64) 4096 "entry" [] [] t0 (seqK p).body = some s1 ∧
       drainDeferredJPs (.int .i64) 4096 4096 s1 = some s2 ∧ attachJPPhis s2 = some bs ∧
@@ -79,7 +79,7 @@ theorem lower_seq {sigs exts : Sigs} {p : Plan} {name : String} {g : LLVMFn} {xs
     have hp : (lower name (seqK (.fold F))).params = [p, q] := rfl
     have hg : guardedCountdown (lower name (seqK (.fold F))).body = false := gc_body _
     have hn : hasNoDupNat [p.id, q.id] = true := rfl
-    simp [lowerDeclToFn, hp, hg, hn, Option.bind_eq_some_iff] at h
+    simp [lowerDeclToFnRaw, hp, hg, hn, Option.bind_eq_some_iff] at h
     obtain ⟨s1, h1, s2, h2, bs, h3, e, -⟩ := h
     refine ⟨_, s1, s2, bs, ?_, ?_, ?_, h1, h2, h3, e.symm⟩
     · constructor <;> rfl
@@ -112,7 +112,7 @@ theorem onBlocks_id {fn : LLVMFn} (h : ∀ b ∈ fn.blocks, b.body.flatMap readO
 /-- The sequential function returns the value of the loop, whatever memory it is called in, if the arrays it reads are
 there. It does not change the memory. -/
 theorem seq_gives {ll : LLVMModule} {f : String} {p : Plan} {sigs exts : Sigs} {g0 g : LLVMFn} {xs : List String} (hp : p.ok = true)
-    (hf : ll.fns.find? (·.name == seqName f) = some g) (h : lowerDeclToFn sigs (lower (seqName f) (seqK p)) (externSigs := exts) = some (g0, xs)) (ho : onBlocks readOp g0 = g)
+    (hf : ll.fns.find? (·.name == seqName f) = some g) (h : lowerDeclToFnRaw sigs (lower (seqName f) (seqK p)) (externSigs := exts) = some (g0, xs)) (ho : onBlocks readOp g0 = g)
     (hs : .bytes ∈ p.extra → SigsOk sigs exts)
     (O : Oracle) (gl : List (GlobalSym × BitVec 64)) {as : List (BitVec 64)} (hl : as.length = (seqK p).params.length) {vs : List LVal} {μ : ByteMem}
     (hm : Fits (seqK p).params vs (wordsOf as) μ) (hr : (seqK p).Runs vs) :

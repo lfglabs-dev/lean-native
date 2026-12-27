@@ -105,7 +105,12 @@ def firstIn (n : String) (i : LLVMInstr) := onFn n fun x => { x with blocks := m
 #guard [sqE, modE, .bin .div (.param 0) .idx].all fun e => try_ e id == some true
 #guard try_ sqE (firstIn "g" (.call (some "q") w64 "f" [(w64, .constInt .i64 1)])) == some true
 #guard
-  [ try_ sqE (firstIn "g" (.call none .void "abort" [])),
+  [ -- a `musttail` call is checked too, and is never a call of `f`, which does not call itself
+    try_ sqE (firstIn "g" (.call (some "q") w64 "f" [(w64, .constInt .i64 1)] (must := true))),
+    try_ sqE (firstIn "g" (.call (some "q") w64 "f__seq" [(w64, .constInt .i64 1)] (must := true))),
+    try_ sqE (firstIn "g" (.call none .void "puts" [(ptrTy, .global "f__par_start")] (must := true))),
+    try_ sqE (onBody "f" (·.map fun | .call r t g a c x y _ => .call r t g a c x y true | i => i)),
+    try_ sqE (firstIn "g" (.call none .void "abort" [])),
     try_ sqE (firstIn "g" (.call (some "q") w64 "f__seq" [(w64, .constInt .i64 1)])),
     try_ sqE (firstIn "g" (.call none .void "puts" [(ptrTy, .global "f__par_start")])),
     try_ sqE (firstIn "g" (.ptrtoint "q" 0 (.global "pthread_join") .i64)),

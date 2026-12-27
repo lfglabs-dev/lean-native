@@ -49,14 +49,14 @@ def threadExterns : List LLVMExtern :=
    { name := "abort", retTy := .void, paramTys := [] }]
 
 def redirect (f : String) : LLVMInstr → LLVMInstr
-  | .call r ty g args cc x y =>
-    .call r ty (if g = "thread_start:" ++ workerName f then spawnName f else if g = "thread_join" then joinName f else g) args cc x y
+  | .call r ty g args cc x y must =>
+    .call r ty (if g = "thread_start:" ++ workerName f then spawnName f else if g = "thread_join" then joinName f else g) args cc x y must
   | i => i
 
 /-- A read of an argument word in the worker: an aligned load instead of a call of the runtime's reader.
     `args` has no pointer fields, so its scalar byte `n` is byte `8 + n` of the object. -/
 def loadArg : LLVMInstr → List LLVMInstr
-  | .call (some r) (.int .i64) "lean_native_rt_ctor_get_uint64" [(.ptr 0, .reg x), (.int .i32, .constInt .i32 n)] _ _ _ =>
+  | .call (some r) (.int .i64) "lean_native_rt_ctor_get_uint64" [(.ptr 0, .reg x), (.int .i32, .constInt .i32 n)] _ _ _ _ =>
     if n.toNat % 8 = 0 ∧ n.toNat < 32 then
       [at_ (r ++ "_p") x (8 + n.toNat), .load r false w64 (.reg (r ++ "_p")) 8]
     else []
@@ -65,7 +65,7 @@ def loadArg : LLVMInstr → List LLVMInstr
 /-- The operations on a byte array (`lean_sarray_object`: the size at byte 8, the elements from byte 24 on):
     the size, the address of the first byte as a word, and the byte at an index. -/
 def readOp : LLVMInstr → List LLVMInstr
-  | i@(.call (some r) (.int .i64) g args _ _ _) =>
+  | i@(.call (some r) (.int .i64) g args _ _ _ _) =>
     match args with
     | [(.ptr 0, .reg x)] =>
       if g = sizeOp then [at_ (r ++ "_p") x 8, .load r false w64 (.reg (r ++ "_p")) 8]

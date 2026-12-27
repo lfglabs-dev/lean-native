@@ -895,7 +895,7 @@ def stepInstrBy
       if c == 1#1 then .inr (bindReg st dst (evalTypedOperand st ty tOp))
       else .inr (bindReg st dst (evalTypedOperand st ty eOp))
     | _ => .inl (.ub "select condition is not i1")
-  | .call dst? retTy callee args cc _ _ =>
+  | .call dst? retTy callee args cc _ _ _ =>
     let argVals := args.map fun pair => evalTypedOperand st pair.fst pair.snd
     runCall st dst? cc retTy callee argVals
   | .atomicrmw dst op ptrOp ty valOp _ord align _ =>
@@ -1313,7 +1313,7 @@ def wgStepInstr (cfg : WgConfig) (laneId : Nat) (l : WgLane) : LLVMInstr → WgS
       | some _ => .ub "store out of bounds"
       | none => .ok { l with lds := storeTypedVal l.lds (ldsAddr l.lds addr) ty val } false
     | _ => .ub "store to non-pointer"
-  | .call _ _ "llvm.amdgcn.s.barrier" _ _ _ _ => .ok l true
+  | .call _ _ "llvm.amdgcn.s.barrier" _ _ _ _ _ => .ok l true
   | ins@(.atomicrmw _ _ _ _ _ _ _ as_) =>
     if as_ != 0 && as_ != 1 then .ub "unsupported atomicrmw address space" else delegate ins
   | .loadMonotonic .. | .storeMonotonic .. => .ub "unsupported atomic load or store"

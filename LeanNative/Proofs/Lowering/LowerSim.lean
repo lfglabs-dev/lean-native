@@ -1,4 +1,4 @@
-import LeanNative.Backend.LLVMLower
+import LeanNative.Proofs.Lowering.LowerTail
 
 /-!
 # Track B: block shape of `lowerCodeCFG` on the scalar fragment

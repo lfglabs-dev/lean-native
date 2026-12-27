@@ -78,6 +78,8 @@ private theorem tl_ptrtoint : "ptrtoint ".toList = ['p', 't', 'r', 't', 'o', 'i'
 private theorem tl_gep : "getelementptr".toList = ['g', 'e', 't', 'e', 'l', 'e', 'm', 'e', 'n', 't', 'p', 't', 'r'] := rfl
 private theorem tl_select : "select i1 ".toList = ['s', 'e', 'l', 'e', 'c', 't', ' ', 'i', '1', ' '] := rfl
 private theorem tl_call : "call ".toList = ['c', 'a', 'l', 'l', ' '] := rfl
+private theorem tl_mustCall : "musttail call ".toList =
+    ['m', 'u', 's', 't', 't', 'a', 'i', 'l', ' ', 'c', 'a', 'l', 'l', ' '] := rfl
 private theorem tl_atomicrmw : "atomicrmw ".toList = ['a', 't', 'o', 'm', 'i', 'c', 'r', 'm', 'w', ' '] := rfl
 private theorem tl_insElem : "insertelement ".toList = ['i', 'n', 's', 'e', 'r', 't', 'e', 'l', 'e', 'm', 'e', 'n', 't', ' '] := rfl
 private theorem tl_extElem : "extractelement ".toList = ['e', 'x', 't', 'r', 'a', 'c', 't', 'e', 'l', 'e', 'm', 'e', 'n', 't', ' '] := rfl
@@ -1280,7 +1282,7 @@ private theorem retExtAttr_parse (r : Option ParamAttr) (ty : LLVMType) (rest : 
 
 private theorem parseCallRest_append (dst? : Option RegName) (retTy : LLVMType) (callee : GlobalSym)
     (args : List (LLVMType × Operand)) (cc : CallingConv) (retExtAttr : Option ParamAttr)
-    (argExtAttrs : List (Option ParamAttr)) (rest : List Char)
+    (argExtAttrs : List (Option ParamAttr)) (must : Bool) (rest : List Char)
     (hcallee : ValidIdent callee) (hargs : ∀ p ∈ args, WellFormedOp p.1 p.2)
     (hret : retExtAttr = none ∨ retExtAttr = some .zeroext ∨ retExtAttr = some .signext)
     (hes : ∀ a ∈ argExtAttrs, a = none ∨ a = some .zeroext ∨ a = some .signext)
@@ -1289,8 +1291,8 @@ private theorem parseCallRest_append (dst? : Option RegName) (retTy : LLVMType) 
     let ccStr := if cc == .ccc then "" else PP.ppCC cc ++ " "
     let argStr := PP.ppCallArgs args argExtAttrs
     Parse.parseCallRest dst?
-      ((ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ rest) =
-      some (.call dst? retTy callee args cc retExtAttr argExtAttrs, rest) := by
+      ((ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ rest) must =
+      some (.call dst? retTy callee args cc retExtAttr argExtAttrs must, rest) := by
   intro ccStr argStr
   have h1 : (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ rest =
       ccStr.toList ++ ((PP.ppRetExtAttr retExtAttr).toList ++ ((PP.ppType retTy).toList ++ ' ' :: '@' ::
@@ -2175,7 +2177,7 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
     simp only [Bind.bind, Option.bind, Parse.parseLit, beq_self_eq_true, ↓reduceIte]
     rw [parseTypedOp_append ty eOp ('\n' :: rest) he hniNL hndNL]
     simp
-  | call dst? retTy callee args cc retExtAttr argExtAttrs =>
+  | call dst? retTy callee args cc retExtAttr argExtAttrs must =>
     rcases hwf with ⟨hdst, hcallee, hargs, hknown⟩
     rcases hknown with ⟨hretD, hesD, hallD, hlenD⟩
     have hret : retExtAttr = none ∨ retExtAttr = some .zeroext ∨ retExtAttr = some .signext :=
@@ -2186,29 +2188,55 @@ private theorem parseInstr_append (ins : LLVMInstr) (rest : List Char)
     have hlen : argExtAttrs = [] ∨ argExtAttrs.length = args.length := of_decide_eq_true hlenD
     let ccStr := if cc == .ccc then "" else PP.ppCC cc ++ " "
     let argStr := PP.ppCallArgs args argExtAttrs
-    cases dst? with
-    | none =>
-      have h2 : (PP.ppInstr (.call none retTy callee args cc retExtAttr argExtAttrs)).toList ++ '\n' :: rest =
-          'c' :: 'a' :: 'l' :: 'l' :: ' ' ::
-            ((ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ '\n' :: rest) := by
-        change ("" ++ "call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ '\n' :: rest = _
-        simp only [String.empty_append, str_append_toList, List.append_assoc, tl_call, List.cons_append, List.nil_append]
-      rw [h2]
-      exact parseCallRest_append none retTy callee args cc retExtAttr argExtAttrs ('\n' :: rest)
-        hcallee hargs hret hes hall hlen
-    | some dst =>
-      have h1 : PP.ppInstr (.call (some dst) retTy callee args cc retExtAttr argExtAttrs) =
-          "%" ++ dst ++ " = " ++ ("call " ++ (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")")) := by
-        change ("%" ++ dst ++ " = ") ++ "call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")" = _
-        simp only [String.append_assoc]
-      rw [h1, parseInstr_dst_prefix dst _ _ (hdst dst rfl)]
-      have h2 : ("call " ++ (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")")).toList ++ '\n' :: rest =
-          'c' :: 'a' :: 'l' :: 'l' :: ' ' ::
-            ((ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ '\n' :: rest) := by
-        simp only [str_append_toList, List.append_assoc, tl_alloca, tl_extVal, tl_call, List.cons_append, List.nil_append]
-      rw [h2]
-      exact parseCallRest_append (some dst) retTy callee args cc retExtAttr argExtAttrs ('\n' :: rest)
-        hcallee hargs hret hes hall hlen
+    cases must with
+    | false =>
+      cases dst? with
+      | none =>
+        have h2 : (PP.ppInstr (.call none retTy callee args cc retExtAttr argExtAttrs false)).toList ++ '\n' :: rest =
+            'c' :: 'a' :: 'l' :: 'l' :: ' ' ::
+              ((ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ '\n' :: rest) := by
+          change ("" ++ "call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ '\n' :: rest = _
+          simp only [String.empty_append, str_append_toList, List.append_assoc, tl_call, List.cons_append, List.nil_append]
+        rw [h2]
+        exact parseCallRest_append none retTy callee args cc retExtAttr argExtAttrs false ('\n' :: rest)
+          hcallee hargs hret hes hall hlen
+      | some dst =>
+        have h1 : PP.ppInstr (.call (some dst) retTy callee args cc retExtAttr argExtAttrs false) =
+            "%" ++ dst ++ " = " ++ ("call " ++ (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")")) := by
+          change ("%" ++ dst ++ " = ") ++ "call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")" = _
+          simp only [String.append_assoc]
+        rw [h1, parseInstr_dst_prefix dst _ _ (hdst dst rfl)]
+        have h2 : ("call " ++ (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")")).toList ++ '\n' :: rest =
+            'c' :: 'a' :: 'l' :: 'l' :: ' ' ::
+              ((ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ '\n' :: rest) := by
+          simp only [str_append_toList, List.append_assoc, tl_alloca, tl_extVal, tl_call, List.cons_append, List.nil_append]
+        rw [h2]
+        exact parseCallRest_append (some dst) retTy callee args cc retExtAttr argExtAttrs false ('\n' :: rest)
+          hcallee hargs hret hes hall hlen
+    | true =>
+      cases dst? with
+      | none =>
+        have h2 : (PP.ppInstr (.call none retTy callee args cc retExtAttr argExtAttrs true)).toList ++ '\n' :: rest =
+            'm' :: 'u' :: 's' :: 't' :: 't' :: 'a' :: 'i' :: 'l' :: ' ' :: 'c' :: 'a' :: 'l' :: 'l' :: ' ' ::
+              ((ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ '\n' :: rest) := by
+          change ("" ++ "musttail call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ '\n' :: rest = _
+          simp only [String.empty_append, str_append_toList, List.append_assoc, tl_mustCall, List.cons_append, List.nil_append]
+        rw [h2]
+        exact parseCallRest_append none retTy callee args cc retExtAttr argExtAttrs true ('\n' :: rest)
+          hcallee hargs hret hes hall hlen
+      | some dst =>
+        have h1 : PP.ppInstr (.call (some dst) retTy callee args cc retExtAttr argExtAttrs true) =
+            "%" ++ dst ++ " = " ++ ("musttail call " ++ (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")")) := by
+          change ("%" ++ dst ++ " = ") ++ "musttail call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")" = _
+          simp only [String.append_assoc]
+        rw [h1, parseInstr_dst_prefix dst _ _ (hdst dst rfl)]
+        have h2 : ("musttail call " ++ (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")")).toList ++ '\n' :: rest =
+            'm' :: 'u' :: 's' :: 't' :: 't' :: 'a' :: 'i' :: 'l' :: ' ' :: 'c' :: 'a' :: 'l' :: 'l' :: ' ' ::
+              ((ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ '\n' :: rest) := by
+          simp only [str_append_toList, List.append_assoc, tl_alloca, tl_extVal, tl_mustCall, List.cons_append, List.nil_append]
+        rw [h2]
+        exact parseCallRest_append (some dst) retTy callee args cc retExtAttr argExtAttrs true ('\n' :: rest)
+          hcallee hargs hret hes hall hlen
   | atomicrmw dst op ptrOp ty valOp ord align as_ =>
     rcases hwf with ⟨hdst, hptr, hval, hal⟩
     have h1 : PP.ppInstr (.atomicrmw dst op ptrOp ty valOp ord align as_) =
@@ -2688,21 +2716,36 @@ private theorem parsePhi_on_instr_none (ins : LLVMInstr) (rest : List Char)
     simp [PP.ppInstr, str_append_toList, tl_store, Parse.parsePhi, Parse.parseLit]
   | storeMonotonic _ _ _ _ _ =>
     simp [PP.ppInstr, str_append_toList, tl_storeAtomic, Parse.parsePhi, Parse.parseLit]
-  | call dst? retTy callee args cc retExtAttr argExtAttrs =>
+  | call dst? retTy callee args cc retExtAttr argExtAttrs must =>
     let ccStr := if cc == .ccc then "" else PP.ppCC cc ++ " "
     let argStr := PP.ppCallArgs args argExtAttrs
-    cases dst? with
-    | none =>
-      change Parse.parsePhi (("" ++ "call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ rest) = none
-      simp only [String.empty_append, str_append_toList, List.append_assoc, tl_call, List.cons_append, List.nil_append]
-      rfl
-    | some dst =>
-      have h1 : PP.ppInstr (.call (some dst) retTy callee args cc retExtAttr argExtAttrs) =
-          "%" ++ dst ++ " = " ++ ("call " ++ (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")")) := by
-        change ("%" ++ dst ++ " = ") ++ "call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")" = _
-        simp only [String.append_assoc]
-      rw [h1]
-      exact hdst_ne_phi dst _ 'c' _ (hwf.1 dst rfl) (by simp only [str_append_toList, tl_call, List.cons_append]; rfl) (by decide)
+    cases must with
+    | false =>
+      cases dst? with
+      | none =>
+        change Parse.parsePhi (("" ++ "call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ rest) = none
+        simp only [String.empty_append, str_append_toList, List.append_assoc, tl_call, List.cons_append, List.nil_append]
+        rfl
+      | some dst =>
+        have h1 : PP.ppInstr (.call (some dst) retTy callee args cc retExtAttr argExtAttrs false) =
+            "%" ++ dst ++ " = " ++ ("call " ++ (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")")) := by
+          change ("%" ++ dst ++ " = ") ++ "call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")" = _
+          simp only [String.append_assoc]
+        rw [h1]
+        exact hdst_ne_phi dst _ 'c' _ (hwf.1 dst rfl) (by simp only [str_append_toList, tl_call, List.cons_append]; rfl) (by decide)
+    | true =>
+      cases dst? with
+      | none =>
+        change Parse.parsePhi (("" ++ "musttail call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")").toList ++ rest) = none
+        simp only [String.empty_append, str_append_toList, List.append_assoc, tl_mustCall, List.cons_append, List.nil_append]
+        rfl
+      | some dst =>
+        have h1 : PP.ppInstr (.call (some dst) retTy callee args cc retExtAttr argExtAttrs true) =
+            "%" ++ dst ++ " = " ++ ("musttail call " ++ (ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")")) := by
+          change ("%" ++ dst ++ " = ") ++ "musttail call " ++ ccStr ++ PP.ppRetExtAttr retExtAttr ++ PP.ppType retTy ++ " @" ++ callee ++ "(" ++ argStr ++ ")" = _
+          simp only [String.append_assoc]
+        rw [h1]
+        exact hdst_ne_phi dst _ 'm' _ (hwf.1 dst rfl) (by simp only [str_append_toList, tl_mustCall, List.cons_append]; rfl) (by decide)
   | ptrtoint dst as_ op dw =>
     rcases hwf with ⟨hdst, _⟩
     have h1 : (PP.ppInstr (.ptrtoint dst as_ op dw)).toList ++ rest =

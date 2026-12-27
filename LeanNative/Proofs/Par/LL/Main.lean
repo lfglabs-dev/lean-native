@@ -157,9 +157,9 @@ structure Accepted (ll : LLVMModule) (f : String) (p : Plan) (W minN : Nat) : Pr
   only : onlyJoins ll = true
   loads : ∃ g, ll.fns.find? (·.name == workerName f) = some g ∧ workerFnOk (!p.extra.isEmpty) g = true
   worker : ∃ sigs exts g0 g xs, ll.fns.find? (·.name == workerName f) = some g ∧ (.bytes ∈ p.extra → SigsOk sigs exts) ∧
-    lowerDeclToFn sigs (loopWorker (workerName f) (chunkK p)) (externSigs := exts) = some (g0, xs) ∧ pureWorker (onBlocks readOp g0) = some g
+    lowerDeclToFnRaw sigs (loopWorker (workerName f) (chunkK p)) (externSigs := exts) = some (g0, xs) ∧ pureWorker (onBlocks readOp g0) = some g
   seq : ∃ sigs exts g0 g xs, ll.fns.find? (·.name == seqName f) = some g ∧ (.bytes ∈ p.extra → SigsOk sigs exts) ∧
-    lowerDeclToFn sigs (LeanNative.Replace.lower (seqName f) (seqK p)) (externSigs := exts) = some (g0, xs) ∧ onBlocks readOp g0 = g
+    lowerDeclToFnRaw sigs (LeanNative.Replace.lower (seqName f) (seqK p)) (externSigs := exts) = some (g0, xs) ∧ onBlocks readOp g0 = g
   parent : ∃ b E0 Ls E, tR p + 2 ≤ b ∧ LastOk p (.reg (varReg 4 (tR p + 1))) E0 ∧ Ls.length = W ∧ Links p W (nR p) (wC W) E Ls 0 (b + 3 * W) (wC p.seed) ∧
     ll.fns.find? (·.name == f) = some { retTy := retT p, name := f, params := [argR p], blocks := parentBlocks f p W minN b E0 E (Ls.map Link.low) }
 

@@ -130,7 +130,9 @@ end
 
 theorem lowerDeclToFn_cc {L E d fuel fn e} (h : lowerDeclToFn L d fuel E = some (fn, e)) :
     fn.cc = .ccc := by
-  simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at h
+  obtain ⟨g, hg, rfl⟩ := lowerDeclToFn_inv h; replace h := hg
+  change g.cc = _
+  simp only [lowerDeclToFnRaw, List.forIn_pure_yield_eq_foldl] at h
   split at h
   · simp at h
   · simp only [bind, Option.bind, pure] at h

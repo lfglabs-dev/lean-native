@@ -69,11 +69,11 @@ def callArgExtAttrs (args : List (LLVMType × Operand)) (argExtAttrs : List (Opt
     extension attribute required by narrow return and argument types. -/
 def annotateCallInstr (ins : LLVMInstr) : LLVMInstr :=
   match ins with
-  | .call dst? retTy callee args cc retExtAttr argExtAttrs =>
+  | .call dst? retTy callee args cc retExtAttr argExtAttrs must =>
     if isIntrinsicCallee callee then ins
     else .call dst? retTy callee args cc
            (if (PP.extAttrOfTy retTy).isSome then keepExtAttr retExtAttr <|> PP.extAttrOfTy retTy else none)
-           (callArgExtAttrs args argExtAttrs)
+           (callArgExtAttrs args argExtAttrs) must
   | _ => ins
 
 /-- Block annotation: only the instruction list changes. -/
