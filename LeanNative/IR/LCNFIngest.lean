@@ -694,11 +694,22 @@ def refusedCallee (callees : List (Lean.Name × CalleeInfo))
     | .code code => usesRefusedCallee callees 16384 code
     | _ => false
 
+/-- A copy that `@[specialize]` made of the toolchain's `repeatM.erased`: a `while` loop of the user. -/
+def isWhileCopy (name : Lean.Name) : Bool :=
+  (Lean.mkPrivateNameCore `Init.While `repeatM.erased ++ `_at_).isPrefixOf name
+
+/-- The policy for `unsafe`, shared by ingest and validator. The compiler marks `repeatM.erased` as unsafe because it
+    is `partial`, so without the exception the loop itself always stays on the stock backend. The name decides only
+    whether the code of this declaration is read. Nothing is assumed about what the code does, so a user's own
+    declaration under such a name is compiled from its own code as well. -/
+def refusedUnsafe (decl : Lean.Compiler.LCNF.Decl .impure) : Bool :=
+  !decl.safe && !isWhileCopy decl.name
+
 /-- Pure 1-to-1 lowering of one `Lean.Compiler.LCNF.Decl .impure` into `LNIR0.Decl`. -/
 def lowerImpureDecl (decl : Lean.Compiler.LCNF.Decl .impure)
     (pkgPfx : String := "") (fuel : Nat := 16384)
     (callees : List (Lean.Name × CalleeInfo) := []) : Except String LNIR0.Decl := do
-  if !decl.safe then
+  if refusedUnsafe decl then
     .error "unsafe declaration excluded by policy"
   if refusedCallee callees decl then
     .error "boxed wrapper with packed arguments, or a callee only stock C may call"

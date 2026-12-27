@@ -278,7 +278,10 @@ def lessons : List (String × String × String × String) :=
       mainOf "f 3", "start\nstart\n", "_00f_")
   , ("the name of a function of the toolchain", "namespace Mine\n" ++
       "def Nat.add (a b : Nat) : Nat := a * b + 1\ndef Std.Legacy.Range.forIn (_ : Nat) : Nat := 5\n" ++
-      loop "f" "Nat.add 2" ++ "end Mine\n" ++ mainOf "(Mine.f 4, Mine.Std.Legacy.Range.forIn 1)", "(25, 5)", "_00Mine_f_") ]
+      loop "f" "Nat.add 2" ++ "end Mine\n" ++ mainOf "(Mine.f 4, Mine.Std.Legacy.Range.forIn 1)", "(25, 5)", "_00Mine_f_")
+  , ("a copy of `while` by name", lean ++ "def stop : Nat := 0\n" ++
+      "def «_private».Init.While.«0».repeatM.erased._at_.mine (n : Nat) : Nat := n + 41\n" ++ loop "f" ++
+      mainOf "(f 5, «_private».Init.While.«0».repeatM.erased._at_.mine 1)", "(5, 42)", "_00f_") ]
 
 /-- Builds `text` with both compilers and compares. The LLVM text has a worker for each of `workers`. -/
 def compare (h : Harness) (label out text sign : String) (workers : List String) : IO Unit := do
@@ -301,7 +304,7 @@ def compare (h : Harness) (label out text sign : String) (workers : List String)
     unless made.any fun l => (l.splitOn w).length > 1 do h.fail s!"{label}: no worker for {w}: {made}"
 
 run_cmd withHarness fun h => do
-  compare h "program" "program" program "stopped at" ["_00two_", "_00rows_"]
+  compare h "program" "program" program "stopped at" ["_00two_", "_00rows_", "_00nested_"]
   for (label, text, sign, worker) in lessons, i in [0:100] do
     compare h label s!"L{i}" text sign (if worker.isEmpty then [] else [worker])
 

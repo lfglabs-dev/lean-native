@@ -113,7 +113,9 @@ Census pre-filter (first rejection per declaration, upper bound):
 | `lean-ui` @ `948bd6f3` | 881 | 446 (50.6%) | 796 (90.4%) | string lits, large `Nat` |
 | **Both** | **1493** | **707 (47.4%)** | **1375 (92.1%)** | |
 
-`Float`/`Float32`, `unsafe`, and `@[extern]` stay on the stock backend.
+`Float`/`Float32`, `unsafe`, and `@[extern]` stay on the stock backend. One exception to `unsafe`: the copies
+that `@[specialize]` makes of the toolchain's `while` loop (`Init/While.lean`, `repeatM.erased`, a `partial def`)
+are compiled natively. `LCNFIngest.isWhileCopy` knows them by name.
 
 ### Wave 1b — Reduced-Product Abstract-Interpretation PCC (`AiPcc`) (merged)
 
