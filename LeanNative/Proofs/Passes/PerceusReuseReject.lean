@@ -124,28 +124,23 @@ theorem strongAdm_heap0 : strongAdm "f" reuseDecl.params [] [(0, .ptr 0)] heap0 
   · intro p hp; simp at hp; subst hp; trivial
   · intro c hc; simp [heap0] at hc; subst hc; simp
 
-/-- **Proven rejection.** Under the address-insensitive, normalizing oracle `liveExt`, Perceus reuse
-    fusion makes `PerceusReuse.runModule` fail `PassSound`, even with the strong admission. -/
-theorem perceus_not_passSound_liveExt :
-    ¬ PassSound liveExt strongAdm (fun _ => True) LeanNative.Transform.PerceusReuse.runModule := by
-  intro hP
-  obtain ⟨-, hR⟩ := hP reuseModule trivial
-  obtain ⟨d', hd', -, hRef⟩ := hR "f" _ rfl
-  have hd'eq : d' = runDecl reuseDecl := by
-    have : (runModule reuseModule).decls.find? (·.name == "f") = some (runDecl reuseDecl) := rfl
-    rw [this] at hd'
-    exact (Option.some.inj hd').symm
-  subst hd'eq
-  have hE : OmniEval (progOf liveExt reuseModule) [(0, .ptr 0)] [] heap0 reuseCode retZero := by
-    refine .letOp rfl rfl ?_
-    refine .rcDec (h' := { cells := [], nextAddr := 1 }) rfl
-      (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, heap0]) ?_
-    refine .alloc rfl rfl rfl ?_
-    refine .callExtern (Qmid := fun v _ => v = .imm 0) rfl rfl ⟨0, rfl, by decide⟩ ?_
-    intro _ _ hv
-    subst hv
-    exact .ret rfl rfl (by simp [retZero, denote, denoteAux])
-  have hOpt := hRef [] _ heap0 retZero strongAdm_heap0 retZero_obsClosed hE
+/-- The reference run. -/
+theorem reuse_ref :
+    OmniEval (progOf liveExt reuseModule) [(0, .ptr 0)] [] heap0 reuseCode retZero := by
+  refine .letOp rfl rfl ?_
+  refine .rcDec (h' := { cells := [], nextAddr := 1 }) rfl
+    (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, heap0]) ?_
+  refine .alloc rfl rfl rfl ?_
+  refine .callExtern (Qmid := fun v _ => v = .imm 0) rfl rfl ⟨0, rfl, by decide⟩ ?_
+  intro _ _ hv
+  subst hv
+  exact .ret rfl rfl (by simp [retZero, denote, denoteAux])
+
+/-- The optimized run does not end that way. -/
+theorem reuse_opt :
+    ¬ OmniEval (progOf liveExt (runModule reuseModule)) [(0, .ptr 0)] [] heap0 (runDecl reuseDecl).body
+      retZero := by
+  intro hOpt
   rw [perceus_reuse] at hOpt
   cases hOpt with
   | letOp hm he hOpt =>
@@ -166,3 +161,17 @@ theorem perceus_not_passSound_liveExt :
       | ret hl _ hQ =>
         cases hl
         simp [retZero, denote, denoteAux, Heap.isLive, Heap.lookup?] at hQ
+
+/-- **Proven rejection.** Under the address-insensitive, normalizing oracle `liveExt`, Perceus reuse
+    fusion makes `PerceusReuse.runModule` fail `PassSound`, even with the strong admission. -/
+theorem perceus_not_passSound_liveExt :
+    ¬ PassSound liveExt strongAdm (fun _ => True) LeanNative.Transform.PerceusReuse.runModule := by
+  intro hP
+  obtain ⟨-, hR⟩ := hP reuseModule trivial
+  obtain ⟨d', hd', -, hRef⟩ := hR "f" _ rfl
+  have hd'eq : d' = runDecl reuseDecl := by
+    have : (runModule reuseModule).decls.find? (·.name == "f") = some (runDecl reuseDecl) := rfl
+    rw [this] at hd'
+    exact (Option.some.inj hd').symm
+  subst hd'eq
+  exact reuse_opt (hRef [] _ heap0 retZero strongAdm_heap0 retZero_obsClosed reuse_ref)
