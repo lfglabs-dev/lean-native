@@ -5,14 +5,16 @@ import LeanNativeProofs
 
   lake env lean --run verification/continuity/MeasureRuntimeCalls.lean FILE.lean ...
 
-For every function that `main` reaches this evaluates `rtEmitOK`, the decided premise of `pipeline_emit_llvm_rt_from`, for the
+For every native function of the program this evaluates `rtEmitOK`, the decided premise of `pipeline_emit_llvm_rt_from`, for the
 function and all functions of the module that it reaches, on the module that the hybrid route of `build-exe` makes. It prints
 one line of JSON for each function and a summary at the end. It proves nothing, and the laws of the runtime stay open.
 
-A function that `main` reaches is counted in one or more of three ways:
-- `optimized`: reached by calls in the optimized module, and emitted. This is the code that runs.
-- `raw`: reached by calls in the module before optimization, and emitted.
-- `source`: reached by calls in Lean's LCNF, with at least one parameter, and emitted. `Measure.lean` counts so.
+The functions are those that `Measure.lean` calls native: each declaration of the program with an LCNF body and at least one
+parameter that is in the selected module, so it is emitted. The count `native` has all of them. Three counts have a part of them:
+- `source`: `main` reaches the function by calls in Lean's LCNF.
+- `raw`: `main` reaches it by calls in the module before optimization.
+- `optimized`: `main` reaches it by calls in the optimized module.
+A function that two programs contain counts twice.
 -/
 
 open Lean (CoreM Json ToJson toJson)
@@ -97,6 +99,8 @@ structure Row where
   body : List String
   /-- Functions of the module that it reaches and whose bodies are refused. -/
   callees : List String
+  /-- The function or one that it reaches has a `cases` on an object with a default branch. -/
+  defaults : Bool
   /-- Functions of the module that it reaches and that are not emitted. -/
   notEmitted : List String
   /-- Functions outside the module that it reaches. The law `RtLaws.ext` is assumed for each. -/
@@ -113,17 +117,20 @@ def ofFile (file : String) : CoreM (List Row) := do
   let sel := selected file raw fallbacks arch
   let some mainD := ds.find? (·.name == `main) | throwError "no main in {file}"
   let main := mangleDeclName "" mainD.name
-  let source := (reached ds 1000000 [`main]).filterMap fun n =>
-    (ds.find? (·.name == n)).bind fun d => if d.params.isEmpty then none else some (mangleDeclName "" d.name)
+  let native := (ds.filterMap fun d => match d.value with
+    | .extern _ => none
+    | .code _ => if d.params.isEmpty then none else some (mangleDeclName "" d.name)).filter fun f => (sel.findDecl? f).isSome
+  let source := (reached ds 1000000 [`main]).map (mangleDeclName "")
   let inOpt := closeOver main opt
   let inRaw := closeOver main raw
   let allowed := fun f => !looksAtAddresses.contains f
   let addresses := extCallsIn allowed raw || extCallsIn allowed (CopyForward.runModule (InlineGuard.runModule raw))
-  let names := (inOpt ++ inRaw ++ source).eraseDups.filter fun f => (sel.findDecl? f).isSome
+  for f in inOpt ++ inRaw do
+    if (sel.findDecl? f).isSome && !native.contains f then throwError "{f} is emitted and reached, but not counted"
   let why := fun (sig : RtTable) (T : List String) (f : String) => match opt.findDecl? f with
     | some d => (reasons (rtSigs opt T sig) d.retTy (paramTys d) [] d.body).eraseDups
     | none => ["absent"]
-  names.mapM fun f => do
+  native.mapM fun f => do
     let T := (closeOver f opt).filter fun g => (opt.findDecl? g).isSome
     let sig := (T.flatMap fun g => ((opt.findDecl? g).map fun d => outside opt (paramTys d) d.body).getD []).eraseDups
     for g in T do
@@ -132,11 +139,12 @@ def ofFile (file : String) : CoreM (List Row) := do
           throwError "reasons and rtCode disagree on {g}"
     return {
       file, name := f, addresses
-      counted := (if inOpt.contains f then ["optimized"] else []) ++ (if inRaw.contains f then ["raw"] else []) ++
+      counted := "native" :: (if inOpt.contains f then ["optimized"] else []) ++ (if inRaw.contains f then ["raw"] else []) ++
         (if source.contains f then ["source"] else [])
       ok := rtEmitOK file raw fallbacks T sig arch
       body := why sig T f
       callees := T.filter fun g => g != f && !(why sig T g).isEmpty
+      defaults := T.any fun g => (why sig T g).contains "cases on an object: default"
       notEmitted := T.filter fun g => (sel.findDecl? g).isNone
       declared := (sig.map (·.1)).eraseDups }
 
@@ -153,6 +161,7 @@ def summary (rows : List Row) (way : String) : Json :=
     ("rtEmitOK and callsLawful", count fun r => r.ok && r.addresses),
     ("rtEmitOK, and calls a declared function", count fun r => r.ok && !r.declared.isEmpty),
     ("refused only for what it reaches", count fun r => !r.ok && r.body.isEmpty),
+    ("has or reaches an object cases with a default", count (·.defaults)),
     ("reaches a function that is not emitted", count fun r => !r.notEmitted.isEmpty),
     ("reasons in the body", ranked (rows.flatMap (·.body))),
     ("functions reached and not emitted", ranked (rows.flatMap (·.notEmitted))),
@@ -164,5 +173,5 @@ def main (args : List String) : IO UInt32 := do
   for file in args do
     rows := rows ++ (← Driver.BuildExe.withElaboratedFile file `Main (ofFile file))
   for r in rows do IO.println (toJson r).compress
-  for way in ["optimized", "raw", "source"] do IO.println (summary rows way).pretty
+  for way in ["native", "source", "raw", "optimized"] do IO.println (summary rows way).pretty
   return 0

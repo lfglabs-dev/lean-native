@@ -3018,9 +3018,14 @@ def pureKernelTheoremsRuntimeCalls : List Name :=
   , ``LeanNative.Proofs.Continuity.RunsTo.execFn
   , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_of
   , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from
+  , ``LeanNative.Proofs.Lowering.RtSim.ptrEq_answer
   , ``LeanNative.Proofs.Continuity.RtModel.model_laws
+  , ``LeanNative.Proofs.Continuity.RtModel.model_laws_free
+  , ``LeanNative.Proofs.Continuity.RtModel.no_laws_without_stop
+  , ``LeanNative.Proofs.Continuity.RtModel.no_laws_with_frozen_count
   , ``LeanNative.Proofs.Continuity.RtWitness.ext_laws
   , ``LeanNative.Proofs.Continuity.RtWitness.say_laws
+  , ``LeanNative.Proofs.Continuity.RtWitness.laws_together
   , ``LeanNative.Proofs.Continuity.RtWitness.say_ok
   , ``LeanNative.Proofs.Continuity.RtWitness.say_emitted
   , ``LeanNative.Proofs.Continuity.RtWitness.say_returns

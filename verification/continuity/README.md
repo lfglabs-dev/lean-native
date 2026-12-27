@@ -16,8 +16,9 @@ Size of the trusted code in files and lines ([TRUSTED_SIZE.md](TRUSTED_SIZE.md))
 python3 -B verification/continuity/trusted_size.py --base origin/main
 ```
 
-How many functions that `main` reaches meet the decided premise of `pipeline_emit_llvm_rt_from`, the theorem about emitted
-code that calls the runtime, and what blocks the others (requires a build of `LeanNativeProofs`):
+How many native functions meet the decided premise of `pipeline_emit_llvm_rt_from`, the theorem about emitted code that calls
+the runtime, and what blocks the others (requires a build of `LeanNativeProofs`). The set is the one that `Measure.lean` calls
+native; the counts of functions that `main` reaches are parts of it:
 
 ```sh
 lake env lean --run verification/continuity/MeasureRuntimeCalls.lean benchmarks/ordinary/programs/*.lean

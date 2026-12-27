@@ -933,4 +933,35 @@ theorem no_laws_without_stop {oracle Rel sig ext φ h m} (L : RtLaws oracle (fun
     fun a hm b hm' e => L.inj φ h m h1 a b (ha a hm) (ha b hm') (BitVec.eq_of_toNat_eq e)
   omega
 
+/-- **No C code with a frozen count meets the laws.** `lean.h` never changes the count of a persistent object, and
+`is_exclusive_obj` answers 0 for it. LNIR0 has no such objects: `rcDec` takes the count of every cell down to 1, and then
+the cell is exclusive. So `Rel` relates no heap that has a live cell at the pointer of a persistent object. -/
+theorem no_laws_with_frozen_count {oracle Stops Rel sig ext} (L : RtLaws oracle Stops Rel sig ext) (p : BitVec 64)
+    (hd : ∀ m, oracle "lean_native_rt_dec" [.ptr p] m ≠ none)
+    (hx : ∀ m, ∃ m', oracle "lean_native_rt_is_exclusive_obj" [.ptr p] m = some ⟨some (.bits .i8 0#8), m'⟩) :
+    ∀ (k : Nat) φ h m a o, Rel φ h m → h.lookup? a = some o → o.rc = k + 1 → BitVec.ofNat 64 (φ a) ≠ p
+  | 0, φ, h, m, a, o, hR, ho, hk, e => by
+    subst e
+    have hb := ((L.wf φ h m hR).1 _ _ ho).1
+    obtain ⟨m', hx⟩ := hx m
+    rcases L.exclusive φ h m [.obj] [.ptr a] [.ptr (BitVec.ofNat 64 (φ a))] (fun v _ => v = .word .i8 1#64) rfl hR ⟨⟨_, rfl, rfl⟩, trivial⟩
+      (by rintro _ hv _ rfl; cases List.mem_singleton.1 hv; exact hb)
+      ⟨_, 0#64, rfl, by simp [evalPrimOp, ho, hk], rfl⟩ with ⟨er, he, v, _, _, rfl, -, -, hv⟩ | ⟨hn, -⟩
+    · cases hx.symm.trans he
+      rcases hv with ⟨-, h⟩ | ⟨lv, h1, h2, -⟩
+      · cases h
+      · cases h1; simp only [ValLL] at h2; revert h2; decide
+    · rw [hx] at hn; cases hn
+  | k + 1, φ, h, m, a, o, hR, ho, hk, e => by
+    subst e
+    have hb := ((L.wf φ h m hR).1 _ _ ho).1
+    have h1 : heapRcDec h (.ptr a) 1 = some (h.writeCell a { o with rc := k + 1 }) := by
+      simp [heapRcDec, heapRcDecAux, ho, hk]
+    rcases L.dec φ h m [.obj] [.ptr a] [.ptr (BitVec.ofNat 64 (φ a))] (fun _ h' => h' = h.writeCell a { o with rc := k + 1 }) rfl hR
+      ⟨⟨_, rfl, rfl⟩, trivial⟩ (by rintro _ hv _ rfl; cases List.mem_singleton.1 hv; exact hb)
+      ⟨_, _, rfl, h1, rfl⟩ with ⟨er, -, _, _, φ', rfl, A, -, -⟩ | ⟨hn, -⟩
+    · exact no_laws_with_frozen_count L _ hd hx k φ' _ _ a _ A.rel (lookup_writeCell_self h a _ (Nat.succ_le_succ (Nat.zero_le k)))
+        rfl (by rw [A.keep a hb])
+    · exact hd m hn
+
 end LeanNative.Proofs.Continuity.RtModel
