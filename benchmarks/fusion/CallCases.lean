@@ -1,0 +1,12 @@
+module
+meta import Generate
+public section
+
+-- Trusted diagnostic inputs only. Never register the equations: the order of
+-- observable calls can differ even with a kernel-checked fold equation.
+@[noinline] def logElt (x : Nat) := dbgTrace "producer" fun _ => x + 1
+@[noinline] def logSum (acc x : Nat) := dbgTrace "consumer" fun _ => acc + x
+@[noinline] def traced (xs : List Nat) := (xs.map logElt).foldl logSum 0
+@[noinline] def plain (xs : List Nat) := (xs.map Nat.succ).foldl Nat.add 0
+
+#trial_fold off
