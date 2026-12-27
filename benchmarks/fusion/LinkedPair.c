@@ -5,6 +5,18 @@ void lean_initialize_runtime_module(void);
 extern lean_obj_res l_total(lean_obj_arg);
 extern lean_obj_res l_total_trialFold(b_lean_obj_arg);
 extern lean_obj_res l_total_trialFold___boxed(lean_obj_arg);
+/* Stock EmitC honors export names. Raw LNIR ingestion uses local mangling. */
+#ifdef STOCK_PAIR
+extern lean_obj_res fusion_before(lean_obj_arg);
+extern lean_obj_res fusion_during(lean_obj_arg);
+#define OWNED_BEFORE fusion_before
+#define OWNED_DURING fusion_during
+#else
+extern lean_obj_res l_ownedBefore(lean_obj_arg);
+extern lean_obj_res l_ownedDuring(lean_obj_arg);
+#define OWNED_BEFORE l_ownedBefore
+#define OWNED_DURING l_ownedDuring
+#endif
 extern lean_obj_res l_beforeTrial(lean_obj_arg);
 extern lean_obj_res l_afterTrial(lean_obj_arg);
 extern lean_obj_res l_duringTrial(b_lean_obj_arg);
@@ -40,6 +52,10 @@ static void run(size_t n, const char *decimal) {
     CHECK(lean_is_exclusive(big));
     check_result(l_total_trialFold___boxed(input(n, big)), expected);
     CHECK(lean_is_exclusive(big));
+    check_result(OWNED_BEFORE(input(n, big)), expected);
+    CHECK(lean_is_exclusive(big));
+    check_result(OWNED_DURING(input(n, big)), expected);
+    CHECK(lean_is_exclusive(big));
     check_result(l_beforeTrial(input(n, big)), expected);
     check_result(l_afterTrial(input(n, big)), expected);
     check_result(l_duringTrial___boxed(input(n, big)), expected);
@@ -47,6 +63,10 @@ static void run(size_t n, const char *decimal) {
     check_result(l_keptDuring___boxed(input(n, big)), expected);
     CHECK(lean_is_exclusive(big));
     lean_object *xs = input(n, big);
+    lean_inc(xs);
+    check_result(OWNED_BEFORE(xs), expected);
+    lean_inc(xs);
+    check_result(OWNED_DURING(xs), expected);
     check_result(l_keptBefore(xs), expected);
     check_result(l_keptDuring(xs), expected);
     check_result(l_duringTrial(xs), expected);
@@ -75,6 +95,10 @@ int main(void) {
     run(1, "18446744073709551617");
     run(4, "36893488147419103239");
     run(256, "1586419990339021460907");
+#ifdef STOCK_PAIR
+    puts("stock C: original and generated fold passed");
+#else
     puts("linked LNIR: original and generated fold passed");
+#endif
     return 0;
 }
