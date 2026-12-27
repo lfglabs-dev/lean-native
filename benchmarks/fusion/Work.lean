@@ -45,13 +45,65 @@ example (xs : List α) (f : α → Option β) :
     visits xs.length (xs.filterMap f).length ≤ visits xs.length xs.length :=
   bounds (List.length_filterMap_le f xs)
 
+/-- Output sizes in proof order, nearest the fold first. The site's input
+size is charged once; each unfused producer adds one downstream traversal. -/
+def remaining (n : Nat) (sizes : List Nat) (steps : Nat) : Nat :=
+  fusedVisits n + (sizes.drop steps).sum
+
+theorem prefixDelta (n : Nat) (sizes : List Nat) (steps : Nat) :
+    remaining n sizes 0 = remaining n sizes steps + (sizes.take steps).sum := by
+  have h := congrArg List.sum (List.take_append_drop steps sizes)
+  rw [List.sum_append] at h
+  simp only [remaining, List.drop_zero, Nat.add_assoc]
+  rw [Nat.add_comm (sizes.drop steps).sum, h]
+
+theorem single (n m : Nat) : remaining n [m] 0 = visits n m := by
+  simp [remaining, extra]
+
+structure Region where
+  rules : List String
+  outputs : Option (List Nat)
+  deriving FromJson
+
 structure Request where
   path : List String
   elements : Nat
   filterOutput : Option Nat
+  region : Option Region := none
   deriving FromJson
 
+-- A complete size vector is in source order. Without one, propagate the
+-- two extremal scenarios: every selective stage drops all or keeps all.
+def describeRegion (r : Request) (region : Region) : Except String Json := do
+  if r.filterOutput.isSome then throw "use stage outputs for chains"
+  if r.path.isEmpty || !r.path.isPrefixOf region.rules then return .null
+  let family := if region.rules.head? |>.any (·.startsWith "Array.") then "Array" else "List"
+  let mut lo := r.elements
+  let mut hi := r.elements
+  let mut lows := []
+  let mut highs := []
+  if let some sizes := region.outputs then
+    if sizes.length != region.rules.length then throw "wrong number of stage outputs"
+  for rule in region.rules.reverse, i in [:region.rules.length] do
+    let map := rule == family ++ ".foldl_map"
+    unless map || rule == family ++ ".foldl_filter" || rule == family ++ ".foldl_filterMap" do
+      return .null
+    if let some sizes := region.outputs then
+      let some m := sizes[i]? | throw "missing stage output"
+      if m > hi || (map && m != hi) then throw "inconsistent stage output"
+      lo := m
+      hi := m
+    else if !map then lo := 0
+    lows := lo :: lows
+    highs := hi :: highs
+  let k := r.path.length
+  let interval := fun steps => [remaining r.elements lows steps, remaining r.elements highs steps]
+  return Json.mkObj [("originalVisits", toJson (interval 0)), ("candidateVisits", toJson (interval k)),
+    ("removedVisits", toJson [(lows.take k).sum, (highs.take k).sum]),
+    ("stageOutputBounds", toJson (lows.reverse.zip highs.reverse))]
+
 def describe (r : Request) : Except String Json := do
+  if let some region := r.region then return ← describeRegion r region
   let [rule] := r.path | return .null
   let map := ["List.foldl_map", "Array.foldl_map"].contains rule
   unless map || ["List.foldl_filter", "Array.foldl_filter", "List.foldl_filterMap",

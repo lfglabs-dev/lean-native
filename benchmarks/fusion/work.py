@@ -21,14 +21,14 @@ def describe(root, requests):
     return result
 
 
-def run(root, elements, retained):
+def run(root, elements, retained, chains=False):
     os.environ['ELAN_TOOLCHAIN'] = Path('lean-toolchain').read_text().strip()
     tools(root)
     mod = 'LeanNative/Roadmap/IR08CostSemantics'
     target = root / (mod + '.olean')
     target.parent.mkdir(parents=True)
     subprocess.run(['lean', '-o', target, mod + '.lean'], check=True, timeout=120)
-    source = Path('benchmarks/fusion/Regimes.lean').read_text()
+    source = (Path('benchmarks/fusion') / ('Chains.lean' if chains else 'Regimes.lean')).read_text()
     if source.count('#trial_fold off') != 1:
         raise ValueError('expected one diagnostic command')
     (root / 'Offers.lean').write_text(source.replace('#trial_fold off', '#trial_fold off rank_sites'))
@@ -43,8 +43,13 @@ def run(root, elements, retained):
             if (not path or path not in [p for p, _ in offers] or rank['baseline'] is not None
                     or rank['selected'] is not None or any(cost is not None for _, cost in offers)):
                 raise ValueError(row)
+            region = None
+            if chains:
+                if retained is not None:
+                    raise ValueError('single filter assumption not valid for chains')
+                region = dict(rules=path, outputs=None)
             for rules, _ in offers:
-                requests.append(dict(path=rules, elements=elements, filterOutput=retained))
+                requests.append(dict(path=rules, elements=elements, filterOutput=retained, region=region))
     counts = iter(describe(root, requests))
     for row in rows:
         for rank in row['siteRanks']:
@@ -55,9 +60,11 @@ def run(root, elements, retained):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('elements', type=int)
-    parser.add_argument('--retained', type=int)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--retained', type=int)
+    mode.add_argument('--chains', action='store_true')
     args = parser.parse_args()
     if args.elements < 0 or (args.retained is not None and not 0 <= args.retained <= args.elements):
         parser.error('expected 0 <= retained <= elements')
     with tempfile.TemporaryDirectory() as work:
-        print(json.dumps(run(Path(work), args.elements, args.retained)))
+        print(json.dumps(run(Path(work), args.elements, args.retained, args.chains)))
