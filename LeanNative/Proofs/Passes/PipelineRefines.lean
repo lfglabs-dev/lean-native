@@ -125,25 +125,43 @@ theorem optimizeModule_fst (m : Module) :
 /-- No stage changes the signatures of the functions outside the module. -/
 theorem beforeCountdown_externSigs (m : Module) : (beforeCountdown m).externSigs = m.externSigs := rfl
 
+/-- The two rounds, for an oracle restricted to the functions named by `A`. -/
+theorem twoRounds_refinesOn {ext : ExtOracle} {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
+    (hN : ∀ m, ExtNorm (progOf ext m)) (hSet : ScalarSetter.SetterSpec ext) (m : Module) :
+    ModRefines (extOn A ext) UnboxSim.unboxAdm m (twoRounds m) :=
+  twoRounds_refines (fun n₀ => extRename_extOn (hX n₀)) (extNorm_extOn A hN) m (initOK_extOn A (.inl hSet))
+
+theorem wordPeephole_refinesOn {ext : ExtOracle} (A : String → Bool)
+    (hN : ∀ m, ExtNorm (progOf ext m)) (m : Module) :
+    ModRefines (extOn A ext) UnboxSim.unboxAdm m (WordPeephole.runModule m) :=
+  ModRefines.mono_adm (fun _ _ _ _ _ => unboxAdm_wpAdm)
+    (WordPeepholePass.wordPeephole_passSound (extNorm_extOn A hN) m trivial).2
+
 private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
     (hCalls : extCallsIn A (InlineCases.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
     (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m)))) :
-    ModRefines ext (pipelineAdm AdmI) m (beforeCountdown m) := by
-  have h1 := ModRefines.mono_adm (A' := pipelineAdm AdmI) (fun _ _ _ _ _ hA => hA.1) hInline
-  have hXA := fun n₀ => extRename_extOn (hX n₀)
-  have hNA := extNorm_extOn A hN
-  have h2 := ModRefines.mono_adm (A' := pipelineAdm AdmI) (fun _ _ _ _ _ hA => hA.2)
-    (twoRounds_refines hXA hNA (InlineCases.runModule m) (initOK_extOn A (.inl hSet)))
-  have h3 := ModRefines.mono_adm (A' := pipelineAdm AdmI)
-    (fun _ _ _ _ _ hA => unboxAdm_perceusAdm hA.2) (perceusReuse_modRefines_of_localUnique hXA _ hLU)
-  have h4 := ModRefines.mono_adm (A' := pipelineAdm AdmI)
-    (fun _ _ _ _ _ hA => unboxAdm_wpAdm hA.2)
-    ((WordPeepholePass.wordPeephole_passSound hNA
-      (PerceusReuse.runModule (twoRounds (InlineCases.runModule m))) trivial).2)
-  exact h1.trans (modRefines_of_extOn hCalls (h2.trans (h3.trans h4)))
+    ModRefines ext (pipelineAdm AdmI) m (beforeCountdown m) :=
+  (ModRefines.mono_adm (fun _ _ _ _ _ hA => hA.1) hInline).trans
+    (ModRefines.mono_adm (fun _ _ _ _ _ hA => hA.2) (modRefines_of_extOn hCalls
+      ((twoRounds_refinesOn hX hN hSet _).trans
+        ((ModRefines.mono_adm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
+          (perceusReuse_modRefines_of_localUnique (fun n₀ => extRename_extOn (hX n₀)) _ hLU)).trans
+          (wordPeephole_refinesOn A hN _)))))
+
+/-- The last three stages refine what the first nine return. -/
+theorem afterCountdown_refines {ext : ExtOracle} (spec : NatShimSpec ext) (range : RangeShimSpec ext)
+    {m : Module} (objects : ObjExt m.externSigs ext) :
+    ModRefines ext (fun f ps r e h => admitted f ps r e h ∧ entryAdm f ps r e h)
+      (beforeCountdown m) (optimizeModule m).1 := by
+  rw [optimizeModule_fst]
+  have count := natCountdownSpec_passSound spec (beforeCountdown m) objects
+  exact ((ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) count.2).trans
+    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2) (runModule_passSound range _ _ count.1).2)).trans
+    (ModRefines.mono_adm (fun _ _ _ _ _ _ => trivial)
+      (SignedDivBranchProofs.signedDivBranch_passSound ext (fun _ _ _ _ _ => True) _ trivial).2)
 
 /-- All twelve stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
 theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
@@ -154,13 +172,9 @@ theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
     (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m)))) (spec : NatShimSpec ext)
     (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
-      m (optimizeModule m).1 := by
-  rw [optimizeModule_fst]
-  have count := natCountdownSpec_passSound spec (beforeCountdown m) objects
-  exact (((ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) (before_refines hX hCalls hN hSet hInline hLU)).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2.1) count.2)).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2.2) (runModule_passSound range _ _ count.1).2)).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ _ => trivial) (SignedDivBranchProofs.signedDivBranch_passSound ext (fun _ _ _ _ _ => True) _ trivial).2)
+      m (optimizeModule m).1 :=
+  (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) (before_refines hX hCalls hN hSet hInline hLU)).trans
+    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2) (afterCountdown_refines spec range objects))
 
 theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
@@ -283,43 +297,43 @@ private theorem tag_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : tag w = t
   · obtain ⟨b, _, rfl⟩ := hr; rfl
   · subst hr; rfl
 
-theorem model'_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model' m) := by
-  intro fn args args' hR hO ρ Q hc hH hV
-  have keep : ∀ r, Q r hR → (∀ ρ', ValRel ρ' r r) → Lift n₀ ρ Q r hO :=
-    fun r hq hv => ⟨ρ, aext_refl ρ, r, hR, hq, hv ρ, hH⟩
-  simp only [progOf] at hc ⊢
+/-- The model's result depends on the arguments only up to `ValRel`, and it does not look at the heap. -/
+theorem model'_rel {ρ : AMap} {fn : String} {args args' : List Val} {h : Heap} {Q : Val → Heap → Prop}
+    (hc : model' fn args h Q) (hV : ValsRel ρ args args') :
+    ∃ r, Q r h ∧ (∀ ρ', ValRel ρ' r r) ∧ ∀ h' Q', Q' r h' → model' fn args' h' Q' := by
   unfold model' at hc
   split at hc
   · match args', hV with
     | [w], hV =>
       simp only [ValsRel, and_true] at hV
-      show Lift n₀ ρ Q (.word .i8 (if small w then 1 else 0)) hO
-      rw [small_rel hV]
-      exact keep _ hc (fun _ => rfl)
+      refine ⟨_, hc, fun _ => rfl, fun h' Q' hq => ?_⟩
+      show Q' (.word .i8 (if small w then 1 else 0)) h'
+      rw [small_rel hV]; exact hq
   · match args', hV with
     | [w], hV =>
       simp only [ValsRel, and_true] at hV
-      show Lift n₀ ρ Q (word (tag w)) hO
-      rw [tag_rel hV]
-      exact keep _ hc (fun _ => rfl)
+      refine ⟨_, hc, fun _ => rfl, fun h' Q' hq => ?_⟩
+      show Q' (word (tag w)) h'
+      rw [tag_rel hV]; exact hq
   · match args', hV with
     | [w], hV =>
       simp only [ValsRel, ValRel, and_true] at hV; subst hV
-      exact keep _ hc (fun _ => rfl)
-  · match args', hV with
-    | [w1, w2], hV =>
-      simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
-      exact keep _ hc (fun _ => rfl)
-  iterate 3
+      exact ⟨_, hc, fun _ => rfl, fun _ _ hq => hq⟩
+  iterate 4
     · match args', hV with
       | [w1, w2], hV =>
         simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
-        exact keep _ hc (fun _ => rfl)
+        exact ⟨_, hc, fun _ => rfl, fun _ _ hq => hq⟩
   · match args', hV with
     | [w], hV =>
       simp only [ValsRel, ValRel, and_true] at hV; subst hV
-      exact keep _ hc (fun _ => rfl)
+      exact ⟨_, hc, fun _ => rfl, fun _ _ hq => hq⟩
   · exact absurd hc id
+
+theorem model'_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model' m) := by
+  intro fn args args' hR hO ρ Q hc hH hV
+  obtain ⟨r, hq, hr, hk⟩ := model'_rel hc hV
+  exact hk hO _ ⟨ρ, aext_refl ρ, r, hR, hq, hr ρ, hH⟩
 
 private theorem i8bit (c : Prop) [Decidable c] : ValNorm (.word .i8 (if c then 1 else 0)) := by
   show ScalarTy.i8.clamp (if c then 1 else 0) = (if c then 1 else 0)

@@ -81,26 +81,22 @@ theorem retNone_obsClosed : ObsClosed [] retNone := by
   simp only [retNone] at hq ⊢
   rw [← hobs, hq]
 
-/-- **No oracle hypothesis rescues fusion.** For every oracle, `PerceusReuse.runModule` does not
-    refine `heapAliasModule` under the strong admission, with no caller roots. -/
-theorem perceus_not_modRefines_heapAlias (ext : ExtOracle) :
-    ¬ ModRefines ext strongAdm heapAliasModule (runModule heapAliasModule) := by
-  intro hR
-  obtain ⟨d', hd', -, hRef⟩ := hR "f" _ rfl
-  have hd'eq : d' = runDecl heapAliasDecl := by
-    have : (runModule heapAliasModule).decls.find? (·.name == "f") = some (runDecl heapAliasDecl) := rfl
-    rw [this] at hd'
-    exact (Option.some.inj hd').symm
-  subst hd'eq
-  have hE : OmniEval (progOf ext heapAliasModule) [] [] heapE heapAliasCode retNone := by
-    refine .letLit (.alloc rfl rfl rfl ?_)
-    refine .alloc rfl rfl rfl ?_
-    refine .rcDec rfl (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell,
-      heapE, Heap.writeCell]; rfl) ?_
-    refine .alloc rfl rfl rfl ?_
-    exact .ret rfl rfl (by simp [retNone, denote, denoteAux, denoteListAux, Heap.lookup?,
-      Heap.writeCell, heapE])
-  have hOpt := hRef [] _ heapE retNone strongAdm_empty retNone_obsClosed hE
+/-- The reference run. -/
+theorem heapAlias_ref (ext : ExtOracle) :
+    OmniEval (progOf ext heapAliasModule) [] [] heapE heapAliasCode retNone := by
+  refine .letLit (.alloc rfl rfl rfl ?_)
+  refine .alloc rfl rfl rfl ?_
+  refine .rcDec rfl (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell,
+    heapE, Heap.writeCell]; rfl) ?_
+  refine .alloc rfl rfl rfl ?_
+  exact .ret rfl rfl (by simp [retNone, denote, denoteAux, denoteListAux, Heap.lookup?,
+    Heap.writeCell, heapE])
+
+/-- The optimized run does not end that way. -/
+theorem heapAlias_opt (ext : ExtOracle) :
+    ¬ OmniEval (progOf ext (runModule heapAliasModule)) [] [] heapE (runDecl heapAliasDecl).body
+      retNone := by
+  intro hOpt
   rw [perceus_heapAlias_reuse] at hOpt
   cases hOpt with
   | letLit hOpt =>
@@ -123,6 +119,19 @@ theorem perceus_not_modRefines_heapAlias (ext : ExtOracle) :
       | ret hl _ hQ =>
         cases hl
         simp [retNone, denote, denoteAux, denoteListAux, Heap.lookup?] at hQ
+
+/-- **No oracle hypothesis rescues fusion.** For every oracle, `PerceusReuse.runModule` does not
+    refine `heapAliasModule` under the strong admission, with no caller roots. -/
+theorem perceus_not_modRefines_heapAlias (ext : ExtOracle) :
+    ¬ ModRefines ext strongAdm heapAliasModule (runModule heapAliasModule) := by
+  intro hR
+  obtain ⟨d', hd', -, hRef⟩ := hR "f" _ rfl
+  have hd'eq : d' = runDecl heapAliasDecl := by
+    have : (runModule heapAliasModule).decls.find? (·.name == "f") = some (runDecl heapAliasDecl) := rfl
+    rw [this] at hd'
+    exact (Option.some.inj hd').symm
+  subst hd'eq
+  exact heapAlias_opt ext (hRef [] _ heapE retNone strongAdm_empty retNone_obsClosed (heapAlias_ref ext))
 
 /-- Hence `PerceusReuse.runModule` is not `PassSound` for any oracle and any module predicate
     that admits `heapAliasModule` (for instance `SlotUnread`, or `fun _ => True`). -/

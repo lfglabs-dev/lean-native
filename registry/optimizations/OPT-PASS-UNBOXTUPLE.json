@@ -44,7 +44,7 @@
   "verification_level": {
     "pass_soundness": "pass_sound",
     "continuity_level": "not_applicable",
-    "scope": "Whole-module refinement (`unbox_passSound` in `UnboxPass.lean:37-38`) requiring `ExtRename` and `ExtNorm` oracle hypotheses; `pipeModule_unbox_localUnique` (`PipelineRefines.lean:199`) establishes `LocalUnique` of the unboxed output consumed downstream by Perceus (`PipelineRefines.lean:131,139`)."
+    "scope": "Whole-module refinement (`unbox_passSound` in `UnboxPass.lean:37-38`) requiring `ExtRename` and `ExtNorm` oracle hypotheses; `pipeModule_unbox_localUnique` (`PipelineRefines.lean:212`) establishes `LocalUnique` of the unboxed output for `optimizeModule_refines` (`PipelineRefines.lean:168`). `PipelineUp.optimizeModule_refinesUp` needs no such condition."
   },
   "trusted_base_delta": {
     "kind": "zero",
@@ -77,7 +77,7 @@
       "LeanNative/Proofs/Passes/Unbox*.lean"
     ]
   },
-  "fallback": "Total function on `Module`; the pipeline refinement theorem requires `LocalUnique` of the unboxed module, otherwise no soundness claim is made outside the default pipeline.",
+  "fallback": "Total function on `Module`; `optimizeModule_refines` requires `LocalUnique` of the unboxed module. `optimizeModule_refinesUp` does not; it covers postconditions about defined results. No soundness claim is made outside the default pipeline.",
   "reproduction": {
     "commands": [
       "lake build LeanNative.Transform.UnboxScalarTuple",

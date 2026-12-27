@@ -99,6 +99,8 @@ import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.SignedDivBranchProofs
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
 import LeanNative.Proofs.Passes.OwnReject2
+import LeanNative.Proofs.Passes.DeadReject
+import LeanNative.Proofs.Passes.PipelineUp
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Passes.ValNormPost
@@ -1588,6 +1590,46 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines_of_inlineId
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines_witness
+  , ``LeanNative.Proofs.Passes.DeadRel.drel_of_heapRel
+  , ``LeanNative.Proofs.Passes.DeadRel.heapRcDec_drel
+  , ``LeanNative.Proofs.Passes.DeadRel.heapAlloc_drel
+  , ``LeanNative.Proofs.Passes.DeadRel.drel_fuse
+  , ``LeanNative.Proofs.Passes.DeadRel.heapReuse_drel
+  , ``LeanNative.Proofs.Passes.DeadRel.liftD_trans
+  , ``LeanNative.Proofs.Passes.DeadRel.liftD_comp
+  , ``LeanNative.Proofs.Passes.DeadRel.omniEval_dead
+  , ``LeanNative.Proofs.Passes.DeadRel.fuse_eval
+  , ``LeanNative.Proofs.Passes.DeadRel.perceus_dsim
+  , ``LeanNative.Proofs.Passes.DeadRel.liftD_obsUp
+  , ``LeanNative.Proofs.Passes.DeadRel.fuse_modRefinesUp
+  , ``LeanNative.Proofs.Passes.DeadRel.perceusReuse_modRefinesUp
+  , ``LeanNative.Proofs.Passes.DeadRel.extDead_extOn
+  , ``LeanNative.Proofs.Passes.DeadRel.extDeadOn_all
+  , ``LeanNative.Proofs.Passes.DeadRel.extDead_false
+  , ``LeanNative.Proofs.Passes.ObsUp.ObsUp.closed
+  , ``LeanNative.Proofs.Passes.ObsUp.obsUp_defined
+  , ``LeanNative.Proofs.Passes.ObsUp.ModRefines.up
+  , ``LeanNative.Proofs.Passes.ObsUp.ModRefinesUp.trans
+  , ``LeanNative.Proofs.Passes.ObsUp.ModRefinesUp.mono_adm
+  , ``LeanNative.Proofs.Passes.ObsUp.modRefinesUp_of_extOn
+  , ``LeanNative.Proofs.Passes.ObsUp.ModRefinesUp.defined
+  , ``LeanNative.Proofs.Passes.DeadReject.reuse_not_refinesUp
+  , ``LeanNative.Proofs.Passes.DeadReject.alias_not_refinesUp
+  , ``LeanNative.Proofs.Passes.DeadReject.liveExt_not_dead
+  , ``LeanNative.Proofs.Passes.DeadReject.heapAlias_refinesUp
+  , ``LeanNative.Proofs.Passes.DeadReject.retNone_not_obsUp
+  , ``LeanNative.Proofs.Passes.DeadReject.borrow_not_modRefines
+  , ``LeanNative.Proofs.Passes.DeadReject.borrow_refinesUp
+  , ``LeanNative.Proofs.Passes.DeadReject.rootDead_not_obsUp
+  , ``LeanNative.Proofs.Passes.DeadReject.path_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineUp.beforeCountdown_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineUp.model'_dead
+  , ``LeanNative.Proofs.Passes.PipelineUp.setter_dead
+  , ``LeanNative.Proofs.Passes.PipelineUp.projModule_reuses
+  , ``LeanNative.Proofs.Passes.PipelineUp.projModule_not_localUnique
+  , ``LeanNative.Proofs.Passes.PipelineUp.projModule_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineUp.projModule_run
   , ``LeanNative.Proofs.Passes.ModRefines.retLitMutant_not_modRefines
   , ``LeanNative.Proofs.Passes.ValNorm.clamp_clamp
   , ``LeanNative.Proofs.Passes.ValNorm.valNorm_word_clamp
