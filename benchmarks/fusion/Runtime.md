@@ -32,13 +32,32 @@ the diagnostic does not authorize installation. Experimental direct-private and
 module replay results are deliberately excluded from `observedBlockers`.
 
 `#trial_fold off rank_sites` invokes `OrderedOffers.rank` on all local offers
-at each site visited by the proof experiment. `sourceRanking.siteRanks` is in
+at each site rewritten by the proof experiment. `sourceRanking.siteRanks` is in
 visitor order, paired with `proofPaths` by index. The latter records the longest
 ordinary chain used for proof exploration, **not** a cost winner. A null selection
 keeps the original expression. Site offers are not whole-definition alternatives,
 and their costs cannot be added to estimate whole-program cost. The uncalibrated
 model supplies no measurements; enabling registration together with `rank_sites`
 is rejected. `batch.py` checks an Array with two prefixes and a loop candidate.
+
+## Optional whole-process cost screen
+
+With `LeanNative.Driver.Optimize` built and on `LEAN_PATH`, run
+`taskset -c 4 python3 -B benchmarks/fusion/order_trial.py --generated --screen`
+(choose an available CPU). Run `python3 -B benchmarks/fusion/test_cost_screen.py`
+for the synthetic controls without timing. This is separate from `check.sh`.
+
+The open `order_report` experiment explicitly registers the trial only in B.
+All builds include generation and use stock EmitC, not the standalone LNIR
+link below. The screen passes the 11 shuffled A/A2/B blocks (one shared A
+per block) to `Optimize.benchmarkGate` after validating exits and equality of
+outputs. Work checks compare input arguments, not instrumented work counts.
+`CostScreen.lean` uses the driver's integer median and permille conventions;
+the gate compares medians, **not** the median of paired ratios. Slowdowns
+clamp to zero gain; inspect the signed direction in `median_relative_time`.
+The spread of control medians is not a confidence interval. Build times and
+sizes are separate observations. A pass cannot price either of the two sites
+individually, transfer to another regime or authorize production installation.
 
 ## Open report, both bodies
 
