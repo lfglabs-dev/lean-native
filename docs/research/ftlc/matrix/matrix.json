@@ -60,8 +60,8 @@
     "lean-native": {
      "status": "default",
      "file": "LeanNative/Transform/WordPeephole.lean",
-     "line": 43,
-     "pattern": "^def |^private def ",
+     "line": 90,
+     "pattern": "^def rewriteOp",
      "note": "",
      "llvm_after_lowering": "yes, for words; it cannot simplify through box, unbox and `Nat` calls"
     }
@@ -96,8 +96,8 @@
     "Cranelift": {
      "status": "yes",
      "file": "codegen/src/egraph/mod.rs",
-     "line": 159,
-     "pattern": "gvn_map",
+     "line": 318,
+     "pattern": "gvn_map\\.insert_with_depth",
      "note": ""
     },
     "Go": {
@@ -109,11 +109,23 @@
     },
     "lean-native": {
      "status": "unwired",
-     "file": "LeanNative/Transform/CongruenceDag.lean",
-     "line": 26,
-     "pattern": "^def ",
-     "note": "only by `lean-native optimize`",
-     "llvm_after_lowering": "yes for words and loads; not across an opaque runtime call that may write (range bounds are reloaded every turn [run R25])"
+     "file": "LeanNative/Transform/DagLand.lean",
+     "line": 318,
+     "pattern": "^def produce",
+     "note": "proposes the shorter graph, `CongruenceDag.lean` checks each step; only by `lean-native optimize`",
+     "llvm_after_lowering": "yes for words and loads; not across an opaque runtime call that may write (range bounds are reloaded every turn [run R25])",
+     "more_places": [
+      {
+       "file": "LeanNative/Transform/DagLand.lean",
+       "line": 260,
+       "word": "def step"
+      },
+      {
+       "file": "LeanNative/Transform/CongruenceDag.lean",
+       "line": 245,
+       "word": "checkDagStep"
+      }
+     ]
     }
    }
   },
@@ -134,8 +146,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/GVN.cpp",
-     "line": 452,
-     "pattern": "performScalarPRE",
+     "line": 4132,
+     "pattern": "GVNPassImpl::performScalarPRE\\(",
      "note": ""
     },
     "GCC": {
@@ -293,8 +305,8 @@
     "lean-native": {
      "status": "default",
      "file": "LeanNative/Transform/WordPeephole.lean",
-     "line": 11,
-     "pattern": "c1|addConst|assoc",
+     "line": 98,
+     "pattern": "\\| some \\(\\.addConst t x c\\)",
      "note": "`(x+c1)+c2` and masks only",
      "llvm_after_lowering": "yes for words",
      "more_places": [
@@ -326,8 +338,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/InstCombine/InstCombineSimplifyDemanded.cpp",
-     "line": 124,
-     "pattern": "SimplifyDemandedUseBits",
+     "line": 230,
+     "pattern": "^Value \\*InstCombinerImpl::SimplifyDemandedUseBits",
      "note": ""
     },
     "GCC": {
@@ -360,9 +372,9 @@
     "lean-native": {
      "status": "unwired",
      "file": "LeanNative/Analysis/AiPcc.lean",
-     "line": 6,
-     "pattern": "[Tt]num",
-     "note": "no pass uses the result",
+     "line": 118,
+     "pattern": "^def tnumAnd",
+     "note": "analysis only (rules for and, or, xor, shifts, sum); no pass uses the result",
      "llvm_after_lowering": "yes for words, not for `Nat` values behind a tag"
     }
    }
@@ -382,8 +394,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/CorrelatedValuePropagation.cpp",
-     "line": 125,
-     "pattern": "processICmp",
+     "line": 361,
+     "pattern": "^bool CVPImpl::processICmp",
      "note": ""
     },
     "GCC": {
@@ -415,10 +427,17 @@
     "lean-native": {
      "status": "unwired",
      "file": "LeanNative/Analysis/AiPccJoin.lean",
-     "line": 42,
-     "pattern": "^def ",
-     "note": "not imported by the driver",
-     "llvm_after_lowering": "yes for words; the test `i < a.size` stays when the bound was read before an opaque call [run R25]"
+     "line": 86,
+     "pattern": "^def gdA",
+     "note": "decides a guard from known bits, `ana` then drops the guard; not imported by the driver",
+     "llvm_after_lowering": "yes for words; the test `i < a.size` stays when the bound was read before an opaque call [run R25]",
+     "more_places": [
+      {
+       "file": "LeanNative/Analysis/AiPccJoin.lean",
+       "line": 110,
+       "word": "def ana"
+      }
+     ]
     }
    }
   },
@@ -493,8 +512,8 @@
     "FTLC": {
      "status": "yes",
      "file": "simplify.cpp",
-     "line": 12,
-     "pattern": "magic",
+     "line": 2675,
+     "pattern": "signed_magic\\(c, 64",
      "note": ""
     },
     "LLVM": {
@@ -529,7 +548,7 @@
      "status": "default",
      "file": "LeanNative/Transform/WordPeephole.lean",
      "line": 131,
-     "pattern": "[uU]div|shr",
+     "pattern": "^  \\| \\.udiv s, \\[a, b\\]",
      "note": "powers of two only",
      "llvm_after_lowering": "yes"
     }
@@ -650,8 +669,8 @@
     "Go": {
      "status": "yes",
      "file": "ssa/_gen/divisible.rules",
-     "line": 5,
-     "pattern": "Divis|divisible",
+     "line": 30,
+     "pattern": "^\\(Eq8 x \\(Mul8",
      "note": ""
     },
     "lean-native": {
@@ -688,8 +707,8 @@
     "GCC": {
      "status": "yes",
      "file": "match.pd",
-     "line": 3296,
-     "pattern": "^/\\* Narrow integer multiplication",
+     "line": 11142,
+     "pattern": "^   \\(convert \\(op:s@0 \\(convert1\\?@3 @1\\)",
      "note": ""
     },
     "Cranelift": {
@@ -702,8 +721,8 @@
     "Go": {
      "status": "partial",
      "file": "ssa/_gen/generic.rules",
-     "line": 46,
-     "pattern": "Trunc64to32 \\(",
+     "line": 790,
+     "pattern": "^\\(Trunc64to32 \\(And64",
      "note": "rules"
     },
     "lean-native": {
@@ -744,15 +763,15 @@
     "GCC": {
      "status": "yes",
      "file": "gimple-ssa-store-merging.cc",
-     "line": 1193,
-     "pattern": "bswap_replace",
+     "line": 1244,
+     "pattern": "^bswap_replace",
      "note": ""
     },
     "Cranelift": {
      "status": "partial",
      "file": "codegen/src/opts/bitops.isle",
-     "line": 142,
-     "pattern": "bswap",
+     "line": 170,
+     "pattern": "simplify \\(bswap",
      "note": "rules"
     },
     "Go": {
@@ -837,8 +856,8 @@
     "FTLC": {
      "status": "yes",
      "file": "narrow.cpp",
-     "line": 11,
-     "pattern": "exact_in_double",
+     "line": 275,
+     "pattern": "^        if \\(x->op == Op::SIToF && exact_in_double",
      "note": ""
     },
     "LLVM": {
@@ -851,8 +870,8 @@
     "GCC": {
      "status": "yes",
      "file": "match.pd",
-     "line": 231,
-     "pattern": "&& ?!HONOR_SNANS",
+     "line": 229,
+     "pattern": "^ \\(convert \\(abs \\(convert@1 @0\\)\\)\\)",
      "note": ""
     },
     "Cranelift": {
@@ -927,8 +946,8 @@
     "GCC": {
      "status": "yes",
      "file": "match.pd",
-     "line": 11137,
-     "pattern": "^/\\* Convert \\(outertype\\)\\(\\(innertype0\\)a\\+\\(innertype1\\)b\\)",
+     "line": 11142,
+     "pattern": "^   \\(convert \\(op:s@0 \\(convert1\\?@3 @1\\)",
      "note": "",
      "more_places": [
       {
@@ -1013,8 +1032,8 @@
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-threadbackward.cc",
-     "line": 191,
-     "pattern": "back_threader::",
+     "line": 584,
+     "pattern": "^back_threader::maybe_thread_block",
      "note": ""
     },
     "Cranelift": {
@@ -1038,8 +1057,8 @@
     "lean-native": {
      "status": "default",
      "file": "LeanNative/Transform/InlineCases.lean",
-     "line": 5,
-     "pattern": "[Kk]nown|case",
+     "line": 121,
+     "pattern": "^def foldCasesCode",
      "note": "case of a known constructor or literal",
      "llvm_after_lowering": "yes for words; not for a tag of an object after a call"
     }
@@ -1067,16 +1086,18 @@
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-dom.cc",
-     "line": 116,
-     "pattern": "record_equivalences_from",
+     "line": 2136,
+     "pattern": "^dom_opt_dom_walker::optimize_stmt",
      "note": ""
     },
     "Cranelift": {
-     "status": "partial",
-     "file": "codegen/src/egraph/mod.rs",
-     "line": 43,
-     "pattern": "domtree",
-     "note": "values only, not conditions"
+     "status": "none",
+     "search": "implied.?cond|redundant.?(test|branch|compar)|dominating.?(cond|branch|test)",
+     "where": [
+      "codegen/src"
+     ],
+     "hits": [],
+     "note": "equal values are shared along the dominator tree (row V2), tests are not removed"
     },
     "Go": {
      "status": "yes",
@@ -1143,8 +1164,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Utils/SimplifyCFG.cpp",
-     "line": 307,
-     "pattern": "foldTwoEntryPHINode|FoldTwoEntryPHINode|speculativelyExecuteBB",
+     "line": 3807,
+     "pattern": "^static bool foldTwoEntryPHINode",
      "note": "",
      "more_places": [
       {
@@ -1248,15 +1269,15 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Utils/SimplifyCFG.cpp",
-     "line": 311,
-     "pattern": "simplifyBranchOnICmpChain|ConstantComparesGatherer",
+     "line": 5372,
+     "pattern": "^bool SimplifyCFGOpt::simplifyBranchOnICmpChain",
      "note": ""
     },
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-reassoc.cc",
-     "line": 2501,
-     "pattern": "optimize_range_tests",
+     "line": 4065,
+     "pattern": "^optimize_range_tests \\(",
      "note": ""
     },
     "Cranelift": {
@@ -1320,8 +1341,8 @@
     "Cranelift": {
      "status": "yes",
      "file": "codegen/src/isa/x64/lower.isle",
-     "line": 4221,
-     "pattern": "br_table",
+     "line": 4223,
+     "pattern": "^\\(rule \\(lower_branch \\(br_table",
      "note": ""
     },
     "Go": {
@@ -1363,8 +1384,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Utils/SimplifyCFG.cpp",
-     "line": 228,
-     "pattern": "hoistCommonCodeFromSuccessors|sinkCommonCode|SinkCommonCode",
+     "line": 2378,
+     "pattern": "^static bool sinkCommonCodeFromPredecessors",
      "note": ""
     },
     "GCC": {
@@ -1472,15 +1493,15 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/IPO/FunctionAttrs.cpp",
-     "line": 1983,
-     "pattern": "inferAttrsFromFunctionBodies|NoReturn",
+     "line": 2105,
+     "pattern": "^static void addNoReturnAttrs",
      "note": ""
     },
     "GCC": {
      "status": "yes",
      "file": "ipa-pure-const.cc",
-     "line": 277,
-     "pattern": "warn_function_noreturn|set_noreturn",
+     "line": 2206,
+     "pattern": "set_noreturn_flag \\(true\\)",
      "note": ""
     },
     "Cranelift": {
@@ -1590,8 +1611,8 @@
     "Cranelift": {
      "status": "partial",
      "file": "codegen/src/isa/x64/lower.isle",
-     "line": 4119,
-     "pattern": "return_call",
+     "line": 4122,
+     "pattern": "^\\(rule 1 \\(lower \\(return_call",
      "note": "explicit tail calls"
     },
     "Go": {
@@ -1675,15 +1696,15 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/TailRecursionElimination.cpp",
-     "line": 518,
-     "pattern": "AccumulatorRecursionInstr",
+     "line": 776,
+     "pattern": "^void TailRecursionEliminator::insertAccumulator",
      "note": ""
     },
     "GCC": {
      "status": "yes",
      "file": "tree-tailcall.cc",
-     "line": 86,
-     "pattern": "m_acc|a_acc",
+     "line": 1711,
+     "pattern": "^adjust_accumulator_values",
      "note": ""
     },
     "Cranelift": {
@@ -1792,8 +1813,8 @@
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-loop-im.cc",
-     "line": 3702,
-     "pattern": "^loop_invariant_motion_in_fun|^tree_ssa_lim",
+     "line": 3792,
+     "pattern": "^loop_invariant_motion_in_fun",
      "note": "",
      "more_places": [
       {
@@ -1821,8 +1842,8 @@
     "Cranelift": {
      "status": "yes",
      "file": "codegen/src/egraph/elaborate.rs",
-     "line": 55,
-     "pattern": "LICM|licm|hoist",
+     "line": 695,
+     "pattern": "elaborate_licm_hoist \\+=",
      "note": "",
      "more_places": [
       {
@@ -1922,9 +1943,9 @@
     "lean-native": {
      "status": "unwired",
      "file": "LeanNative/Dataflow/Recurrence.lean",
-     "line": 23,
-     "pattern": "^(theorem|def|structure)",
-     "note": "theory of linear recurrences only",
+     "line": 143,
+     "pattern": "^def solveRec",
+     "note": "theory of linear recurrences, used by proofs and tests only; it changes no loop",
      "llvm_after_lowering": "only if the counter is a word: `acc + k` 20 ns, `acc + 3` 5.9 ms for 20 million turns [run R30]"
     }
    }
@@ -1944,8 +1965,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Analysis/ScalarEvolution.cpp",
-     "line": 9176,
-     "pattern": "computeExitCountExhaustively",
+     "line": 9935,
+     "pattern": "ScalarEvolution::computeExitCountExhaustively",
      "note": ""
     },
     "GCC": {
@@ -2014,8 +2035,8 @@
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-dce.cc",
-     "line": 565,
-     "pattern": "finite_loop_p|mark_control_dependent",
+     "line": 1574,
+     "pattern": "^eliminate_unnecessary_stmts",
      "note": ""
     },
     "Cranelift": {
@@ -2066,8 +2087,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/LoopIdiomRecognize.cpp",
-     "line": 212,
-     "pattern": "recognizePopcount",
+     "line": 2888,
+     "pattern": "^bool LoopIdiomRecognize::recognizePopcount",
      "note": ""
     },
     "GCC": {
@@ -2127,15 +2148,15 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/LoopIdiomRecognize.cpp",
-     "line": 202,
-     "pattern": "optimizeCRCLoop",
+     "line": 1605,
+     "pattern": "^bool LoopIdiomRecognize::optimizeCRCLoop",
      "note": ""
     },
     "GCC": {
      "status": "yes",
      "file": "gimple-crc-optimization.cc",
-     "line": 40,
-     "pattern": "crc_optimization",
+     "line": 1227,
+     "pattern": "^crc_optimization::optimize_crc_loop",
      "note": ""
     },
     "Cranelift": {
@@ -2161,10 +2182,10 @@
     },
     "lean-native": {
      "status": "branch",
-     "file": "refs/pr/386:LeanNative/Rewrite/CrcFold.lean",
-     "line": 12,
-     "pattern": "^(theorem|def|structure|namespace)",
-     "note": "with `Rewrite/Crc.lean`",
+     "file": "c8f75ec9:LeanNative/Rewrite/CrcFold.lean",
+     "line": 1696,
+     "pattern": "^@\\[inline\\] def fast",
+     "note": "#386; `rule` in the same file puts it in place of the loop",
      "llvm_after_lowering": "word loops only"
     }
    }
@@ -2338,8 +2359,8 @@
     "GCC": {
      "status": "yes",
      "file": "gimple-loop-interchange.cc",
-     "line": 1748,
-     "pattern": "pass_linterchange",
+     "line": 1653,
+     "pattern": "^tree_loop_interchange::interchange \\(",
      "note": ""
     },
     "Cranelift": {
@@ -2365,10 +2386,10 @@
     },
     "lean-native": {
      "status": "flag",
-     "file": "LeanNative/Dataflow/StreamFuse.lean",
-     "line": 10,
-     "pattern": "^(def|theorem)",
-     "note": "`--enable-dataflow`; matching of plain programs not measured",
+     "file": "LeanNative/Dataflow/Extract.lean",
+     "line": 44,
+     "pattern": "\\| \\.map f => \\.fusedMapReduce",
+     "note": "`--enable-dataflow`: a fold over a map becomes one loop; `StreamFuse.lean` (map after map) is used by proofs and tests only",
      "llvm_after_lowering": "no in most cases: array reads with panic branches and boxed counters"
     }
    }
@@ -2517,18 +2538,18 @@
      "note": "hits are one compare rule and label distances"
     },
     "Go": {
-     "status": "yes",
+     "status": "partial",
      "file": "ssacompile/loopbce.go",
      "line": 122,
      "pattern": "^func findIndVar",
-     "note": ""
+     "note": "finds the range of the counter for `prove`, which removes the test; no split"
     },
     "lean-native": {
      "status": "branch",
-     "file": "refs/pr/414:LeanNative/Transform/SafeLoops.lean",
-     "line": 18,
-     "pattern": "^(theorem|def|structure|namespace)",
-     "note": "",
+     "file": "7db10c10:LeanNative/Transform/SafeLoops.lean",
+     "line": 200,
+     "pattern": "^@\\[csimp\\] theorem range_eq",
+     "note": "#414; replaces the library loop by one with a word counter that carries `i < n`; it splits no loop",
      "llvm_after_lowering": "no while the counter is a tagged `Nat` [run R25]"
     }
    }
@@ -2555,8 +2576,8 @@
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-loop-ivopts.cc",
-     "line": 1088,
-     "pattern": "^tree_ssa_iv_optimize",
+     "line": 8350,
+     "pattern": "^tree_ssa_iv_optimize_loop",
      "note": ""
     },
     "Cranelift": {
@@ -2632,8 +2653,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Utils/SimplifyIndVar.cpp",
-     "line": 1092,
-     "pattern": "WidenIV",
+     "line": 2083,
+     "pattern": "WidenIV::createWideIV",
      "note": "",
      "more_places": [
       {
@@ -2652,8 +2673,8 @@
      "status": "yes",
      "file": "tree-ssa-loop-ivopts.cc",
      "line": 3348,
-     "pattern": "add_iv_candidate",
-     "note": "",
+     "pattern": "^add_iv_candidate_for_biv ",
+     "note": "adds candidates for the counter; `tree_ssa_iv_optimize_loop` chooses by cost",
      "more_places": [
       {
        "file": "passes.def",
@@ -2684,8 +2705,8 @@
     "lean-native": {
      "status": "default",
      "file": "LeanNative/Transform/NatCountdownSpec.lean",
-     "line": 57,
-     "pattern": "^def candidate",
+     "line": 43,
+     "pattern": "^def guarded",
      "note": "one shape: `Nat` counting down, one `UInt64`, predecessor converted",
      "llvm_after_lowering": "no: the big-number path joins the counter again each turn [run R25, R30]",
      "more_places": [
@@ -2693,6 +2714,16 @@
        "file": "LeanNative/Backend/ExtAttrs.lean",
        "line": 88,
        "word": "widenFn"
+      },
+      {
+       "file": "LeanNative/Transform/NatCountdownSpec.lean",
+       "line": 39,
+       "word": "def loop"
+      },
+      {
+       "file": "LeanNative/Transform/NatCountdownSpec.lean",
+       "line": 57,
+       "word": "def candidate"
       }
      ]
     }
@@ -2831,8 +2862,8 @@
     "GCC": {
      "status": "yes",
      "file": "tree-vect-loop.cc",
-     "line": 1612,
-     "pattern": "^vect_analyze_loop",
+     "line": 13128,
+     "pattern": "^vect_transform_loop \\(",
      "note": "",
      "more_places": [
       {
@@ -3066,10 +3097,17 @@
     "lean-native": {
      "status": "flag",
      "file": "LeanNative/Driver/Par.lean",
-     "line": 16,
-     "pattern": "flagName :=",
+     "line": 238,
+     "pattern": "^def buildParallel",
      "note": "`--dataflow-workers=W` with `--enable-dataflow`",
-     "llvm_after_lowering": "no"
+     "llvm_after_lowering": "no",
+     "more_places": [
+      {
+       "file": "LeanNative/Driver/Par.lean",
+       "line": 308,
+       "word": "def tryBuild"
+      }
+     ]
     }
    }
   },
@@ -3207,24 +3245,41 @@
     "Cranelift": {
      "status": "partial",
      "file": "frontend/src/ssa.rs",
-     "line": 50,
-     "pattern": "use_var",
+     "line": 378,
+     "pattern": "pub fn use_var\\(",
      "note": "in the front end only"
     },
     "Go": {
      "status": "yes",
      "file": "ssacompile/decompose.go",
-     "line": 21,
-     "pattern": "^func decomposeUser|^func decompose",
+     "line": 241,
+     "pattern": "^func decomposeUser\\(",
      "note": ""
     },
     "lean-native": {
      "status": "default",
-     "file": "LeanNative/Transform/UnboxScalarTuple.lean",
-     "line": 29,
-     "pattern": "^def |^private def ",
-     "note": "tuples of scalars passed to a join point",
-     "llvm_after_lowering": "no: the pair lives in an allocated object; three allocations stay although the pair is taken apart at once [run R26]"
+     "file": "LeanNative/Transform/ScalarJoinArgs.lean",
+     "line": 91,
+     "pattern": "^def factor",
+     "note": "a pair of scalars passed to a join point becomes two arguments (`edge` rewrites the jumps); `UnboxScalarTuple.lean` removes objects built and released in one function",
+     "llvm_after_lowering": "no: the pair lives in an allocated object; three allocations stay although the pair is taken apart at once [run R26]",
+     "more_places": [
+      {
+       "file": "LeanNative/Transform/ScalarJoinArgs.lean",
+       "line": 57,
+       "word": "def edge"
+      },
+      {
+       "file": "LeanNative/Transform/ScalarJoinArgs.lean",
+       "line": 64,
+       "word": ".jmp j [x,y]"
+      },
+      {
+       "file": "LeanNative/Transform/UnboxScalarTuple.lean",
+       "line": 139,
+       "word": ".alloc dst tag objs scalars k"
+      }
+     ]
     }
    }
   },
@@ -3250,8 +3305,8 @@
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-dse.cc",
-     "line": 980,
-     "pattern": "dse_optimize_stmt",
+     "line": 1487,
+     "pattern": "^dse_optimize_stmt",
      "note": ""
     },
     "Cranelift": {
@@ -3275,7 +3330,7 @@
       "LeanNative/Transform"
      ],
      "hits": [],
-     "note": "",
+     "note": "the first stores of an object go only when the whole object goes, row M7",
      "llvm_after_lowering": "yes for plain stores into fresh objects"
     }
    }
@@ -3295,22 +3350,22 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/EarlyCSE.cpp",
-     "line": 564,
-     "pattern": "AvailableLoads",
+     "line": 1497,
+     "pattern": "AvailableLoads\\.lookup",
      "note": ""
     },
     "GCC": {
      "status": "yes",
      "file": "tree-ssa-sccvn.cc",
-     "line": 1902,
-     "pattern": "^vn_reference_lookup",
+     "line": 4372,
+     "pattern": "^vn_reference_lookup \\(",
      "note": ""
     },
     "Cranelift": {
      "status": "yes",
      "file": "codegen/src/alias_analysis.rs",
-     "line": 64,
-     "pattern": "store-to-load|store to load",
+     "line": 1306,
+     "pattern": "pub fn process_inst\\(",
      "note": ""
     },
     "Go": {
@@ -3322,11 +3377,23 @@
     },
     "lean-native": {
      "status": "default",
-     "file": "LeanNative/Transform/CopyForward.lean",
-     "line": 9,
-     "pattern": "^def |^private def ",
-     "note": "copies of variables; projections of a known constructor in InlineCases",
-     "llvm_after_lowering": "yes until a call that may write"
+     "file": "LeanNative/Transform/UnboxScalarTuple.lean",
+     "line": 123,
+     "pattern": "match u\\.lookupObjField\\?",
+     "note": "fields of an object built in the same function; copies of variables in `CopyForward.lean`",
+     "llvm_after_lowering": "yes until a call that may write",
+     "more_places": [
+      {
+       "file": "LeanNative/Transform/UnboxScalarTuple.lean",
+       "line": 130,
+       "word": "lookupScalarField?"
+      },
+      {
+       "file": "LeanNative/Transform/CopyForward.lean",
+       "line": 44,
+       "word": "def forward"
+      }
+     ]
     }
    }
   },
@@ -3352,8 +3419,8 @@
     "GCC": {
      "status": "yes",
      "file": "gimple-ssa-store-merging.cc",
-     "line": 2545,
-     "pattern": "imm_store_chain_info",
+     "line": 4964,
+     "pattern": "^imm_store_chain_info::output_merged_stores",
      "note": ""
     },
     "Cranelift": {
@@ -3403,8 +3470,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/Scalar/LoopIdiomRecognize.cpp",
-     "line": 186,
-     "pattern": "processLoopStridedStore",
+     "line": 1090,
+     "pattern": "^bool LoopIdiomRecognize::processLoopStridedStore",
      "note": ""
     },
     "GCC": {
@@ -3426,16 +3493,16 @@
     "Go": {
      "status": "yes",
      "file": "walk/range.go",
-     "line": 487,
-     "pattern": "^func arrayClear|^func arrayRangeClear",
+     "line": 534,
+     "pattern": "^func .*\\) arrayRangeClear\\(",
      "note": ""
     },
     "lean-native": {
      "status": "branch",
-     "file": "refs/pr/386:LeanNative/Roadmap/Loop/WrapFill.lean",
-     "line": 8,
-     "pattern": "^(theorem|def|structure|namespace)",
-     "note": "",
+     "file": "c8f75ec9:LeanNative/Roadmap/Loop/Lower.lean",
+     "line": 351,
+     "pattern": "^def clearItems",
+     "note": "#386; clears a buffer byte by byte and leaves `memset` to LLVM; it recognises no loop",
      "llvm_after_lowering": "only for word loops over bytes"
     }
    }
@@ -3469,8 +3536,8 @@
     "Cranelift": {
      "status": "yes",
      "file": "codegen/src/alias_analysis.rs",
-     "line": 97,
-     "pattern": "LastStores",
+     "line": 499,
+     "pattern": "fn get_last_store\\(",
      "note": ""
     },
     "Go": {
@@ -3610,17 +3677,11 @@
      ]
     },
     "lean-native": {
-     "status": "none",
-     "search": "escapeAnalysis|stackAlloc",
-     "where": [
-      "LeanNative/Transform",
-      "LeanNative/Backend",
-      "LeanNative/Driver",
-      "LeanNative/Analysis",
-      "LeanNative/Dataflow"
-     ],
-     "hits": [],
-     "note": "",
+     "status": "partial",
+     "file": "LeanNative/Transform/UnboxScalarTuple.lean",
+     "line": 69,
+     "pattern": "^def eliminateDeadTupleDrop",
+     "note": "an object that is built, read and released in straight-line code is removed; no escape analysis, nothing goes on the stack; default",
      "llvm_after_lowering": "no: `lean_alloc_small_object_core` and `lean_dec_ref_cold` are opaque to it"
     }
    },
@@ -3646,8 +3707,8 @@
     "LLVM": {
      "status": "yes",
      "file": "Transforms/ObjCARC/ObjCARCOpts.cpp",
-     "line": 561,
-     "pattern": "PerformCodePlacement",
+     "line": 2112,
+     "pattern": "^bool ObjCARCOpt::PerformCodePlacement",
      "note": "Objective-C counts only"
     },
     "GCC": {
@@ -3685,10 +3746,22 @@
     "lean-native": {
      "status": "default",
      "file": "LeanNative/Transform/PerceusReuse.lean",
-     "line": 27,
-     "pattern": "^def |^private def ",
-     "note": "",
-     "llvm_after_lowering": "no: after inlining it sees loads, tests and stores of the count and keeps them"
+     "line": 67,
+     "pattern": "^def perceusCode",
+     "note": "count pairs through `cancelReadOnlyBorrow?`",
+     "llvm_after_lowering": "no: after inlining it sees loads, tests and stores of the count and keeps them",
+     "more_places": [
+      {
+       "file": "LeanNative/Transform/PerceusReuse.lean",
+       "line": 27,
+       "word": "cancelReadOnlyBorrow?"
+      },
+      {
+       "file": "LeanNative/Transform/PerceusReuse.lean",
+       "line": 101,
+       "word": ".reuse dst slot"
+      }
+     ]
     }
    }
   },
@@ -3737,17 +3810,29 @@
     "Go": {
      "status": "partial",
      "file": "walk/convert.go",
-     "line": 434,
-     "pattern": "^func dataWord",
+     "line": 129,
+     "pattern": "^func .*\\) dataWord\\(",
      "note": "small values without allocation"
     },
     "lean-native": {
      "status": "default",
-     "file": "LeanNative/Transform/ScalarJoinArgs.lean",
-     "line": 16,
-     "pattern": "^def |^private def ",
-     "note": "join points; whole functions only by ClosureUnbox, not wired",
-     "llvm_after_lowering": "no"
+     "file": "LeanNative/Transform/UnboxScalarTuple.lean",
+     "line": 113,
+     "pattern": "\\(\\.unbox s\\'\\) \\[src\\] k",
+     "note": "unboxing of a value boxed in the same function; join points by `ScalarJoinArgs.lean`; whole functions only by `ClosureUnbox.lean`, not wired",
+     "llvm_after_lowering": "no",
+     "more_places": [
+      {
+       "file": "LeanNative/Transform/UnboxScalarTuple.lean",
+       "line": 106,
+       "word": ".box s"
+      },
+      {
+       "file": "LeanNative/Transform/ScalarJoinArgs.lean",
+       "line": 91,
+       "word": "def factor"
+      }
+     ]
     }
    }
   },
@@ -3794,8 +3879,8 @@
     "lean-native": {
      "status": "default",
      "file": "LeanNative/Transform/InlineCases.lean",
-     "line": 5,
-     "pattern": "[iI]nline",
+     "line": 299,
+     "pattern": "^def inlineCodeRound",
      "note": "internal, not recursive",
      "llvm_after_lowering": "yes for our own functions with internal linkage and for the shims"
     }
@@ -3962,10 +4047,10 @@
     },
     "lean-native": {
      "status": "branch",
-     "file": "refs/pr/420:LeanNative/Transform/FlatLoops.lean",
-     "line": 7,
-     "pattern": "^flat_loops",
-     "note": "loop variables; results: none",
+     "file": "21c48ede:LeanNative/Driver/FlatLoopsCompile.lean",
+     "line": 80,
+     "pattern": "^def flatten",
+     "note": "#420; loop variables, 2 to 8 of them; results: none",
      "llvm_after_lowering": "no: the tuple is an object [run R32: 116 ms against 11 ms]"
     }
    }
@@ -3994,9 +4079,9 @@
     "GCC": {
      "status": "yes",
      "file": "ipa-sra.cc",
-     "line": 187,
-     "pattern": "locally_unused",
-     "note": ""
+     "line": 4269,
+     "pattern": "^process_isra_node_results",
+     "note": "with the marks set at `desc->locally_unused = true`"
     },
     "Cranelift": {
      "status": "none",
@@ -4034,8 +4119,8 @@
     "FTLC": {
      "status": "yes",
      "file": "pipeline.cpp",
-     "line": 845,
-     "pattern": "same_body",
+     "line": 891,
+     "pattern": "&& same_body\\(",
      "note": ""
     },
     "LLVM": {
@@ -4048,8 +4133,8 @@
     "GCC": {
      "status": "yes",
      "file": "ipa-icf.cc",
-     "line": 529,
-     "pattern": "sem_function::equals",
+     "line": 1037,
+     "pattern": "^sem_function::merge",
      "note": ""
     },
     "Cranelift": {
@@ -4095,8 +4180,8 @@
     "FTLC": {
      "status": "yes",
      "file": "alias.cpp",
-     "line": 474,
-     "pattern": "compute_write_summaries",
+     "line": 477,
+     "pattern": "^void compute_write_summaries",
      "note": ""
     },
     "LLVM": {
@@ -4116,8 +4201,8 @@
     "Cranelift": {
      "status": "partial",
      "file": "codegen/src/inst_predicates.rs",
-     "line": 58,
-     "pattern": "^pub fn",
+     "line": 93,
+     "pattern": "^pub fn is_pure_for_egraph",
      "note": "per instruction"
     },
     "Go": {
@@ -4150,14 +4235,14 @@
    "cells": {
     "FTLC": {
      "status": "run",
-     "test": "runs/callargs.c",
-     "note": "a function pointer known inside one function becomes a direct, inlined call [run R33]; the line that does it was not located"
+     "test": "callargs.c",
+     "note": "a function pointer known inside one function becomes a direct, inlined call [run R33]; the line that does it was not located: neither a line nor a search stands behind this cell"
     },
     "LLVM": {
      "status": "yes",
      "file": "Transforms/IPO/WholeProgramDevirt.cpp",
-     "line": 715,
-     "pattern": "DevirtModule::run",
+     "line": 2448,
+     "pattern": "^bool DevirtModule::run\\(",
      "note": ""
     },
     "GCC": {
@@ -4180,16 +4265,23 @@
      "status": "yes",
      "file": "devirtualize/devirtualize.go",
      "line": 25,
-     "pattern": "^func StaticCall|^func",
+     "pattern": "^func StaticCall",
      "note": ""
     },
     "lean-native": {
      "status": "unwired",
      "file": "LeanNative/Transform/ClosureUnbox.lean",
-     "line": 14,
-     "pattern": "^def ",
+     "line": 74,
+     "pattern": "^def rewrite\\?",
      "note": "closure arguments unboxed",
-     "llvm_after_lowering": "no: closures are applied by `lean_apply_n`"
+     "llvm_after_lowering": "no: closures are applied by `lean_apply_n`",
+     "more_places": [
+      {
+       "file": "LeanNative/Transform/ClosureUnbox.lean",
+       "line": 56,
+       "word": "def specialize?"
+      }
+     ]
     }
    }
   },
@@ -4289,12 +4381,31 @@
      "note": ""
     },
     "lean-native": {
-     "status": "default",
-     "file": "LeanNative/Transform/Pipeline.lean",
-     "line": 62,
-     "pattern": "theorem optimizeModuleCore_eq|optimizeModule",
-     "note": "each pass has a preservation theorem in `Proofs/Passes`",
-     "llvm_after_lowering": "not covered by our proof; trusted"
+     "status": "none",
+     "search": "verify|checkModule|wellFormed",
+     "where": [
+      "LeanNative/Transform"
+     ],
+     "hits": [],
+     "note": "`runPipeline` applies the passes one after the other and tests nothing between them. Each pass has a preservation theorem, checked by Lean when lean-native itself is built; that is no test at run time. The lowered LLVM module is checked once, after all passes (`moduleOk`)",
+     "llvm_after_lowering": "not covered by our proof; trusted",
+     "more_places": [
+      {
+       "file": "LeanNative/Transform/Pipeline.lean",
+       "line": 43,
+       "word": "def runPipeline"
+      },
+      {
+       "file": "LeanNative/Transform/Pipeline.lean",
+       "line": 67,
+       "word": "def optimizeModuleCore"
+      },
+      {
+       "file": "LeanNative/Transform/Pipeline.lean",
+       "line": 79,
+       "word": "theorem optimizeModuleCore_eq"
+      }
+     ]
     }
    }
   },
@@ -4305,8 +4416,8 @@
    "cells": {
     "FTLC": {
      "status": "partial",
-     "file": "facts.h",
-     "line": 12,
+     "file": "../driver/facts.cpp",
+     "line": 119,
      "pattern": "^void not_inlined",
      "note": "facts and decisions as JSON, see out/1"
     },
@@ -4406,10 +4517,10 @@
     },
     "lean-native": {
      "status": "unwired",
-     "file": "LeanNative/Transform/DagEmbed.lean",
-     "line": 28,
-     "pattern": "^def |^structure ",
-     "note": "CongruenceDag/DagLand run by `lean-native optimize` only",
+     "file": "LeanNative/Transform/DagLand.lean",
+     "line": 318,
+     "pattern": "^def produce",
+     "note": "a graph of shared terms with checked rewrites, not a full equality graph; run by `lean-native optimize` only",
      "llvm_after_lowering": "no"
     }
    }

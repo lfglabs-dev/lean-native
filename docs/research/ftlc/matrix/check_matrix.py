@@ -2,8 +2,10 @@
 """Checks every cell of the matrix against the pinned sources and writes matrix.json and MATRIX.md.
 usage: python3 -I check_matrix.py WORK   (WORK holds src/ftlc, src/lean-native, scratch/up/{llvm,gcc,go,wasmtime})
 A "found" cell needs a line that matches its pattern. A "none" cell reruns its search: zero hits, or every hit is
-listed and explained by the cell's note. A reference of the second review needs its file, its line and its word
-within 3 lines. A "run" cell rests on a test in runs/ and is not checked here. The script fails if one cell does not hold."""
+listed and explained by the cell's note. Every further place (`refs` of the second review, `extra` of the lean-native
+cells) needs its file, its line and its word within 3 lines. A "run" cell rests on a test program (fetched by
+../programs.sh); it has no line and no search, so nothing is checked here. A match shows that the line is there; that
+the line is the transformation was checked by reading. The script fails if one cell does not hold."""
 import sys,re,os,json,subprocess
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 W=sys.argv[1]
@@ -11,7 +13,7 @@ ROOT={'FTLC':W+'/src/ftlc/src/ir','LLVM':W+'/scratch/up/llvm/llvm/lib','GCC':W+'
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'rows.py')).read())
 bad=0;out=[]
 def find(col,f,pat):
-    if f.startswith('refs/'):   # a file on a pull request ref
+    if re.match(r'[0-9a-f]{8,40}:',f):   # a file of an open pull request, commit:path
         r=subprocess.run(['git','-C',ROOT[col],'show',f],capture_output=True,text=True)
         return next((n for n,l in enumerate(r.stdout.split('\n'),1) if re.search(pat,l)),None)
     p=os.path.join(ROOT[col],f)
@@ -48,7 +50,7 @@ for row in ROWS:
             o.update(search=pat,where=sub,hits=h,note=expl)
             if h and not expl: bad+=1; print('NONE-BUT-HITS',row['id'],col,pat,h[:6])
             if not h and expl.startswith('hits'): bad+=1; print('NOTE-WITHOUT-HITS',row['id'],col)
-        elif c[0]=='run': o.update(test='runs/'+c[1],note=c[3])   # seen in a run, place in the source not located
+        elif c[0]=='run': o.update(test=c[1],note=c[3])   # seen in a run, place in the source not located
         else:
             _,f,pat,note=c
             n=find(col,f,pat)
@@ -58,16 +60,16 @@ for row in ROWS:
         rec['cells'][col]=o
     if 'merge' in row:
         rec['second_review']=row['merge']
-        for col,f,line,word in row['refs']:
-            nref+=1; e=ref(col,f,line,word)
-            if e: bad+=1; print(e,row['id'],col,f,line,word)
-            rec['cells'][col].setdefault('more_places',[]).append(dict(file=f,line=int(line),word=word))
+    for col,f,line,word in row.get('refs',[])+row.get('extra',[]):
+        nref+=1; e=ref(col,f,line,word)
+        if e: bad+=1; print(e,row['id'],col,f,line,word)
+        rec['cells'][col].setdefault('more_places',[]).append(dict(file=f,line=int(line),word=word))
     out.append(rec)
 F2F=[r['second_review']['family'] for r in out if 'second_review' in r]; src=[r['family'] for r in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'../loops/rows.json')))['rows']]
 if sorted(F2F)!=sorted(src): bad+=1; print('FAMILIES',set(F2F)^set(src))
 for k in ('id','family'):
     if len({r[k] for r in out})!=len(out): bad+=1; print('DUPLICATE',k)
-print(len(out),'rows',len(out)*len(COLS),'cells',nref,'more places of the second review',bad,'failures')
+print(len(out),'rows',len(out)*len(COLS),'cells',nref,'more places',bad,'failures')
 def show(col,o):
     if o['status']=='none':
         s='none found' if col!='lean-native' else '**none**'
