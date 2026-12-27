@@ -136,6 +136,16 @@ want = ["off" if LTO == "off" else "thin+stock", "true false", "true true"] + ["
 if r.stdout.splitlines() != want or len(files) < 10: bad(f"stage 4: signatures {r.stdout.split()}{r.stderr}")
 print(f"stage 4: {len(files) - 2} changed receipts refused", flush=True)
 
+# 2b'. `--cpu`: the kernel is LLVM text like the rest, so it stays, with the same text; both receipts name the level too
+ordinary = stage4["replaced"]["policy_blake3"]
+exe, rec, native = build("divisor_sum", "--cpu=native", f"--receipt-out={WORK / 'cpu.stage4.json'}")
+level = json.loads((WORK / "cpu.stage4.json").read_text())
+if path(rec) != "kernel" or native != ll: bad(f"--cpu: {rec.get('kernel')}, or another text")
+if out(exe, ns) != out(ref, ns): bad("--cpu: another result")
+if rec.get("cpu", {}).get("level") != "native" or level["summary"].get("cpu") != rec["cpu"] or level["policy_blake3"] == ordinary: bad("--cpu: receipts")
+if "cpu" in stage4["replaced"]["summary"]: bad("--cpu: a level in the receipt of a default build")
+print("--cpu=native with the kernel:", rec.get("cpu", {}).get("resolved"), flush=True)
+
 # 2c. no `sha256sum` on PATH: a replacement is refused before anything is linked, and every build is the ordinary one
 TOOLS = WORK / "tools"; TOOLS.mkdir()
 for d in ENV["PATH"].split(":"):

@@ -1,5 +1,5 @@
 import LeanNative
-import LeanNative.Transform.InlineCases
+import LeanNative.Transform.InlineGuard
 import LeanNative.Transform.FoldScalarInit
 import LeanNative.Transform.ScalarJoinArgs
 import LeanNative.Transform.UnboxScalarTuple
@@ -75,6 +75,23 @@ def sampleMod : Module := {
   | some d => d.body.isCallFree
   | none => false
 
+-- The pipeline checks the result of `InlineCases` and keeps a module that fails the check as it is.
+-- `keepsCall` is false if `InlineCases` runs without the check: alone it inlines the call in each module.
+def keepsCall (m : Module) : Bool :=
+  let calls (m' : Module) := (m'.findDecl? "caller_box_cases").any (!·.body.isCallFree)
+  calls m && !calls (InlineCases.runModule m) && calls (Transform.optimizeModuleCore m)
+
+#guard !keepsCall sampleMod && InlineGuard.inlineForwardOK sampleMod
+-- a double name
+#guard keepsCall { sampleMod with decls := sampleMod.decls ++ [leafIncDecl] }
+-- a parameter whose type is not the one of the argument
+#guard keepsCall { sampleMod with decls :=
+  [{ leafIncDecl with params := [{ id := 0, name := "x", ty := .scalar .i32 }] }, callerBoxCasesDecl] }
+-- `reuse` before inlining
+#guard keepsCall { sampleMod with decls := sampleMod.decls ++
+  [{ name := "reuser", params := [{ id := 0, name := "x", ty := .obj }], retTy := .obj,
+     body := .reuse 1 0 0 [] [] (.ret 1) }] }
+
 -- Regression pin (Grok P0): `alloc y; copy x := y; reuse z x ...; cases y` must NOT fold `cases y` to `y`'s pre-reuse payload!
 def aliasReuseCasesCode : Code :=
   .letLit 0 (.scalar .i64) (.word .i64 42#64)
@@ -135,7 +152,7 @@ def mixedTupleProjDecl : Decl := {
   Code.exactEq d'.body (.letOp 4 (.scalar .i64) .copy [2] (.rcDec 0 1 (.ret 4)))
 
 -- 3. Pass 3 (`PerceusReuse`): cancels read-only RC borrow pair, blocks borrow cancel across `.isShared`,
---    fuses `rcDec 1 + alloc` on `.obj` slots, and refuses `.reuse` on scalar slots!
+--    fuses `rcDec 1 + alloc` on slots known to hold a boxed 64-bit number, and on no others.
 def borrowAcrossIsSharedCode : Code :=
   .rcInc 0 1
     (.letOp 1 (.scalar .i8) .isShared [0]
@@ -159,7 +176,7 @@ def borrowAndReuseCode : Code :=
       (.reuse 3 2 0 [] [(1, .i64)]
         (.ret 3)))
 
--- Scalar slot `2` (not in `objVars = [0]`) must NOT fuse into `.reuse`!
+-- Slot `2` is not known to be a box (`boxes = [0]`), so it must NOT fuse into `.reuse`.
 #guard
   let cScalar := PerceusReuse.perceusCode [0] borrowAndReuseCode
   Code.exactEq cScalar
@@ -167,6 +184,49 @@ def borrowAndReuseCode : Code :=
       (.rcDec 2 1
         (.alloc 3 0 [] [(1, .i64)]
           (.ret 3))))
+
+-- Moving the drop of a box to the next box allocation (`SinkBoxDrop`), then fusing.
+/-- `mid` stands between the drop of `x0` and an allocation of shape `objs`, `scs`. -/
+def unboxThen (off : Nat) (ty : ScalarTy) (mid : Code → Code) (objs : List VarId)
+    (scs : List (VarId × ScalarTy)) : Module :=
+  { moduleName := "box", decls := [{
+      name := "f", params := [{ id := 0, ty := .obj }, { id := 9, ty := .obj }], retTy := .obj
+      body := .letOp 1 (.scalar ty) (.projScalar off ty) [0] <| .rcDec 0 1 <|
+        mid (.alloc 3 0 objs scs (.ret 3)) }] }
+
+def addOne (k : Code) : Code :=
+  .letLit 4 (.scalar .i64) (.word .i64 1) (.letOp 2 (.scalar .i64) (.add .i64) [1, 4] k)
+
+def bodyIs (m : Module) (c : Code) : Bool := m.decls.all fun d => Code.exactEq d.body c
+
+def unchanged (m : Module) : Bool :=
+  (PerceusReuse.runModule m).decls.zip m.decls |>.all fun (a, b) => Code.exactEq a.body b.body
+
+-- `box (unbox x + 1)` writes into the cell of `x`.
+#guard bodyIs (PerceusReuse.runModule (unboxThen 0 .i64 addOne [] [(2, .i64)]))
+  (.letOp 1 (.scalar .i64) (.projScalar 0 .i64) [0]
+    (addOne (.reuse 3 0 0 [] [(2, .i64)] (.ret 3))))
+-- Not after a read elsewhere in the cell, or of another width: the cell's size is not known.
+#guard unchanged (unboxThen 8 .i64 addOne [] [(2, .i64)])
+#guard unchanged (unboxThen 0 .i32 addOne [] [(2, .i64)])
+-- Not for an allocation of another size.
+#guard unchanged (unboxThen 0 .i64 addOne [] [(2, .i32)])
+#guard unchanged (unboxThen 0 .i64 addOne [] [(2, .i64), (4, .i64)])
+#guard unchanged (unboxThen 0 .i64 addOne [9] [(2, .i64)])
+-- Not over a reference-count test, a call, or a new binding of the slot.
+#guard unchanged (unboxThen 0 .i64 (fun k => .letOp 5 (.scalar .i8) .isShared [9] (addOne k)) [] [(2, .i64)])
+#guard unchanged (unboxThen 0 .i64 (fun k => addOne (.call 5 .obj "g" [9] k)) [] [(2, .i64)])
+#guard unchanged (unboxThen 0 .i64 (fun k => .letLit 0 .obj (.word .i64 0) (addOne k)) [] [(2, .i64)])
+#guard unchanged (unboxThen 0 .i64 (fun k => .letOp 0 (.scalar .i64) (.add .i64) [1, 1] (addOne k)) [] [(2, .i64)])
+-- A new binding forgets the read: this `x0` is not the box that was read.
+#guard Code.exactEq
+  (PerceusReuse.perceusCode [0] (.letLit 0 .obj (.word .i64 0) (.rcDec 0 1 (.alloc 3 0 [] [(1, .i64)] (.ret 3)))))
+  (.letLit 0 .obj (.word .i64 0) (.rcDec 0 1 (.alloc 3 0 [] [(1, .i64)] (.ret 3))))
+
+-- The list of known boxes stays short, also when one box is read again and again.
+#guard (List.range 100).foldl (fun bs i => SinkBoxDrop.noteOp bs (10 + i) (.projScalar 0 .i64) [0]) [] == [0]
+#guard ((List.range 100).foldl (fun bs i => SinkBoxDrop.noteAlloc bs i [] [(200, .i64)]) []).length == SinkBoxDrop.maxBoxes
+#guard ((List.range 100).foldl (fun bs i => SinkBoxDrop.noteOp bs (100 + i) (.projScalar 0 .i64) [i]) []).length == SinkBoxDrop.maxBoxes
 
 -- 4. Pass 4 (`WordPeephole`): folds `x * 8 -> x <<< 3`, and NEVER folds self-shadowed `v0 := bxor v0 v1; v2 := bxor v0 v1`!
 def mul8PeepholeDecl : Decl := {
@@ -775,7 +835,7 @@ private def nestedPair : Decl := {
   let (mOpt, receipts) := Transform.optimizeModule sampleMod
   receipts.map (·.passName) == (["inline-cases", "copy-forward", "fold-scalar-init",
     "scalar-join-args", "unbox-scalar-tuple", "copy-forward", "unbox-scalar-tuple", "perceus-reuse", "word-peephole",
-    "nat-countdown-spec", "range-spec"].flatMap fun n => [n,n]) &&
+     "nat-countdown-spec", "range-spec", "signed-div-branch"].flatMap fun n => [n,n]) &&
   match mOpt.findDecl? "caller_box_cases" with
   | some d =>
     d.body.isCallFree &&

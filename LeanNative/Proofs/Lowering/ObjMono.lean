@@ -1,17 +1,17 @@
 import LeanNative.Proofs.Lowering.ObjInit
 
 /-!
-# Track B (object lowering 12/n): `HeapMemS` across `inc` / `dec`
+# Track B (object lowering 12/n): the `inc` / `dec` clauses
 
-`heapMemS_frame` (#198) needs three things beyond the `ShimOwn` frame clauses:
-1. surviving cells keep their field count and scalars;
-2. bytes outside live regions are unchanged;
-3. `nextAlloc` does not decrease.
+`ShimOwn oracle R` says that the two calls implement `heapRcInc` / `heapRcDec` up to `HeapMemS`, and keep the
+allocator state `R` for the blocks that stay live. Nothing is said about other bytes: `free` writes its own
+records, and the allocator hands a freed block out again.
 
-(1) is a property of the source semantics: `heapRcInc` and `heapRcDec` only rewrite `rc` or erase cells
-(`heapRcInc_subS`, `heapRcDec_subS`). (2) is the `ShimOwn` frame clause. (3) is the new clause
-`ShimMono`, which `rtOracleA` and `rtOracleB` satisfy (`memDec_nextAlloc`). Together they give
-`heapMemS_inc` and `heapMemS_dec`.
+`rtOracle` satisfies it (`rtOracle_shimOwn`). `heapMemS_frame` (#198) needs three things for that:
+1. surviving cells keep their field count and scalars, a property of the source semantics: `heapRcInc` and
+   `heapRcDec` only rewrite `rc` or erase cells (`heapRcInc_subS`, `heapRcDec_subS`);
+2. the model leaves bytes outside live regions unchanged (`rtOracle_inc_frame`, `rtOracle_dec_frame`);
+3. the model does not lower `nextAlloc` (`rtOracle_rc_nextAlloc`).
 -/
 
 namespace LeanNative.Proofs.Lowering.ObjRel
@@ -166,17 +166,53 @@ theorem memDec_nextAlloc : ∀ f : Nat,
                   exact ih.2 _ _ _ H
     exact ⟨hA, hL (f + 1) hA⟩
 
-/-- **`nextAlloc` monotonicity clause.** `inc` and `dec` never lower the allocation frontier. -/
-def ShimMono (oracle : Oracle) : Prop :=
-  (∀ σ lv r, oracle "lean_native_rt_inc" [lv] σ = some r → σ.nextAlloc ≤ r.mem.nextAlloc) ∧
-  (∀ σ lv r, oracle "lean_native_rt_dec" [lv] σ = some r → σ.nextAlloc ≤ r.mem.nextAlloc)
+/-- **`ShimOwn oracle R`**: `inc` and `dec` implement the heap steps of the source, for counts that fit the C
+`int`, and keep the allocator state for the blocks that stay live. -/
+def ShimOwn (oracle : Oracle) (R : AllocState) : Prop :=
+  -- `lean_native_rt_inc x` is `heapRcInc h v 1`
+  (∀ φ h σ v lv h' n, HeapMemS φ h σ → R σ (blocksOf φ h) n → RcBound h' → ValRel φ v lv →
+      heapRcInc h v 1 = some h' →
+      ∃ σ', oracle "lean_native_rt_inc" [lv] σ = some { dst := none, mem := σ' } ∧ HeapMemS φ h' σ' ∧
+        R σ' (blocksOf φ h') n) ∧
+  -- `lean_native_rt_dec x` is `heapRcDec h v 1` (including erase + recursive child decrements)
+  (∀ φ h σ v lv h' n, HeapMemS φ h σ → R σ (blocksOf φ h) n → RcBound h → h.cells.length ≤ decFuel →
+      ValRel φ v lv → heapRcDec h v 1 = some h' →
+      ∃ σ', oracle "lean_native_rt_dec" [lv] σ = some { dst := none, mem := σ' } ∧ HeapMemS φ h' σ' ∧
+        R σ' (blocksOf φ h') n)
 
-theorem rtOracle_shimMono : ShimMono rtOracle := by
+/-- `inc` only raises counts, so a bound after it held before. -/
+theorem rcBound_of_inc {h h' : Heap} {v : Val} (hi : heapRcInc h v 1 = some h') (hb : RcBound h') : RcBound h := by
+  cases v with
+  | ptr a =>
+    obtain ⟨o, hl, rfl⟩ := heapRcInc_ptr_one hi
+    have hw := fun b ob => lookup_writeCell_iff h a b { o with rc := o.rc + 1 } ob (Nat.le_add_left 1 o.rc)
+    intro b ob hlb
+    by_cases hba : b = a
+    · subst hba
+      rw [hl] at hlb; cases hlb
+      have : o.rc + 1 < 2 ^ 31 := hb b _ ((hw b _).2 (.inl ⟨rfl, rfl⟩))
+      omega
+    · exact hb b ob ((hw b ob).2 (.inr ⟨hba, hlb⟩))
+  | _ => simp [heapRcInc] at hi; subst hi; exact hb
+
+theorem rcBound_of_incSteps {v : Val} : ∀ (n : Nat) {h h' : Heap}, incSteps v n h = some h' → RcBound h' → RcBound h
+  | 0, h, h', hi, hb => by simp only [incSteps, Option.some.injEq] at hi; subst hi; exact hb
+  | n + 1, h, h', hi, hb => by
+    simp only [incSteps] at hi
+    cases h1 : heapRcInc h v 1 with
+    | none => simp [h1] at hi
+    | some hm =>
+      simp only [h1, Option.bind_some] at hi
+      exact rcBound_of_inc h1 (rcBound_of_incSteps n hi hb)
+
+theorem rtOracle_rc_nextAlloc :
+    (∀ σ lv r, rtOracle "lean_native_rt_inc" [lv] σ = some r → r.mem.nextAlloc = σ.nextAlloc) ∧
+    (∀ σ lv r, rtOracle "lean_native_rt_dec" [lv] σ = some r → r.mem.nextAlloc = σ.nextAlloc) := by
   refine ⟨fun σ lv r H => ?_, fun σ lv r H => ?_⟩
   · cases lv with
     | ptr p =>
       by_cases hp : p.toNat % 2 = 1
-      · simp [rtOracle, hp] at H; subst H; exact Nat.le_refl _
+      · simp [rtOracle, hp] at H; subst H; rfl
       · cases hd : decode8 (σ.readBytesAt p.toNat 8) with
         | none => simp [rtOracle, hp, hd] at H
         | some w => simp [rtOracle, hp, hd] at H; subst H; simp [writeBytesAt_nextAlloc]
@@ -188,32 +224,21 @@ theorem rtOracle_shimMono : ShimMono rtOracle := by
       | none => simp [hm] at H
       | some σ' =>
         simp only [hm, Option.map_some, Option.some.injEq] at H; subst H
-        exact Nat.le_of_eq ((memDec_nextAlloc decFuel).1 σ p σ' hm).symm
+        exact (memDec_nextAlloc decFuel).1 σ p σ' hm
     | _ => simp [rtOracle] at H
 
-theorem rtOracleA_shimMono : ShimMono rtOracleA :=
-  ⟨fun σ lv r H => rtOracle_shimMono.1 σ lv r H, fun σ lv r H => rtOracle_shimMono.2 σ lv r H⟩
-
-theorem rtOracleB_shimMono : ShimMono rtOracleB :=
-  ⟨fun σ lv r H => rtOracle_shimMono.1 σ lv r H, fun σ lv r H => rtOracle_shimMono.2 σ lv r H⟩
-
-/-- **`inc` keeps `HeapMemS`.** -/
-theorem heapMemS_inc {oracle : Oracle} (hO : ShimOwn oracle) (hM : ShimMono oracle) {φ : AddrMap}
-    {h h' : Heap} {σ : ByteMem} {v : Val} {lv : LLVMVal} (HS : HeapMemS φ h σ) (hv : ValRel φ v lv)
-    (hi : heapRcInc h v 1 = some h') :
-    ∃ σ', oracle "lean_native_rt_inc" [lv] σ = some { dst := none, mem := σ' } ∧ HeapMemS φ h' σ' := by
-  obtain ⟨σ', ho, H'⟩ := hO.1 φ h σ v lv h' HS.1 hv hi
-  refine ⟨σ', ho, heapMemS_frame HS H' (heapRcInc_subS hi) (fun x n hx => ?_) (hM.1 σ lv _ ho)⟩
-  exact hO.2.2.2.2.2.1 φ h σ v lv h' _ HS.1 hv hi ho x n hx
-
-/-- **`dec` keeps `HeapMemS`.** -/
-theorem heapMemS_dec {oracle : Oracle} (hO : ShimOwn oracle) (hM : ShimMono oracle) {φ : AddrMap}
-    {h h' : Heap} {σ : ByteMem} {v : Val} {lv : LLVMVal} (HS : HeapMemS φ h σ) (hb : RcBound h)
-    (hlen : h.cells.length ≤ decFuel) (hv : ValRel φ v lv) (hd : heapRcDec h v 1 = some h') :
-    ∃ σ', oracle "lean_native_rt_dec" [lv] σ = some { dst := none, mem := σ' } ∧ HeapMemS φ h' σ' := by
-  obtain ⟨σ', ho, H'⟩ := hO.2.1 φ h σ v lv h' HS.1 hb hlen hv hd
-  refine ⟨σ', ho, heapMemS_frame HS H' ((heapRcDec_subS _).1 h v 1 h' hd) (fun x n hx => ?_) (hM.2 σ lv _ ho)⟩
-  exact hO.2.2.2.2.2.2.1 φ h σ v lv h' _ HS.1 hb hlen hv hd ho x n hx
+/-- **`ShimOwn` is non-vacuous**: the concrete oracle `rtOracle` satisfies both clauses. -/
+theorem rtOracle_shimOwn : ShimOwn rtOracle modelAlloc := by
+  refine ⟨fun φ h σ v lv h' n HS hR _ hv hi => ?_, fun φ h σ v lv h' n HS hR hb hlen hv hd => ?_⟩
+  · obtain ⟨σ', ho, H'⟩ := rtOracle_inc φ h σ v lv h' HS.1 hv hi
+    have hna : σ'.nextAlloc = σ.nextAlloc := rtOracle_rc_nextAlloc.1 σ lv _ ho
+    exact ⟨σ', ho, heapMemS_frame HS H' (heapRcInc_subS hi) (rtOracle_inc_frame φ h σ v lv h' _ HS.1 hv hi ho)
+      (Nat.le_of_eq hna.symm), by unfold modelAlloc at hR ⊢; rw [hna]; exact hR⟩
+  · obtain ⟨σ', ho, H'⟩ := rtOracle_dec φ h σ v lv h' HS.1 hb hlen hv hd
+    have hna : σ'.nextAlloc = σ.nextAlloc := rtOracle_rc_nextAlloc.2 σ lv _ ho
+    exact ⟨σ', ho, heapMemS_frame HS H' ((heapRcDec_subS _).1 h v 1 h' hd)
+      (rtOracle_dec_frame φ h σ v lv h' _ HS.1 hb hlen hv hd ho) (Nat.le_of_eq hna.symm),
+      by unfold modelAlloc at hR ⊢; rw [hna]; exact hR⟩
 
 /-! ## 32-bit box shims
 
@@ -258,8 +283,8 @@ theorem rtOracleC_fun {f : String} (h1 : f ≠ "lean_native_rt_box_uint32") (h2 
     rtOracleC f = rtOracleB f := funext fun args => funext fun σ => rtOracleC_eq h1 h2 args σ
 
 /-- One oracle satisfies every Track B clause. -/
-theorem rtOracleC_all : ShimOwn rtOracleC ∧ ShimMono rtOracleC ∧ ShimAllocS rtOracleC ∧ ShimCSet rtOracleC ∧
-    ShimSGet rtOracleC ∧ ShimSSet rtOracleC ∧ ShimBox32 rtOracleC := by
+theorem rtOracleC_all : ShimOwn rtOracleC modelAlloc ∧ ShimBox64 rtOracleC ∧ ShimAllocS rtOracleC modelAlloc ∧
+    ShimCSet rtOracleC modelAlloc ∧ ShimSGet rtOracleC modelAlloc ∧ ShimSSet rtOracleC modelAlloc ∧ ShimBox32 rtOracleC := by
   have e1 := rtOracleC_fun (f := "lean_native_rt_inc") (by decide) (by decide)
   have e2 := rtOracleC_fun (f := "lean_native_rt_dec") (by decide) (by decide)
   have e3 := rtOracleC_fun (f := "lean_native_rt_alloc_ctor") (by decide) (by decide)
@@ -267,20 +292,20 @@ theorem rtOracleC_all : ShimOwn rtOracleC ∧ ShimMono rtOracleC ∧ ShimAllocS 
   have e5 := rtOracleC_fun (f := "lean_native_rt_unbox") (by decide) (by decide)
   have e6 := rtOracleC_fun (f := "lean_native_rt_ctor_set") (by decide) (by decide)
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, rtOracleC_shimBox32⟩
-  · simp only [ShimOwn, e1, e2, e3, e4, e5]; exact rtOracleB_shimOwn
-  · simp only [ShimMono, e1, e2]; exact rtOracleB_shimMono
+  · simp only [ShimOwn, e1, e2]; exact rtOracle_shimOwn
+  · simp only [ShimBox64, e4, e5]; exact ⟨rtOracle_box, rtOracle_unbox⟩
   · simp only [ShimAllocS, e3]; exact rtOracleB_shimAllocS
   · simp only [ShimCSet, e6]; exact rtOracleB_shimCSet
-  · intro φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
+  · intro φ h σ n a o lv off s r sym w H hR hv hl hoff hal hr hoff31 hsh
     have e : rtOracleC sym = rtOracleB sym := by
       apply rtOracleC_fun <;>
         cases s <;> simp [ctorGetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> decide
-    rw [e]; exact rtOracleB_shimSGet φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
-  · intro σ p off s sym w v hsh hoff
+    rw [e]; exact rtOracleB_shimSGet φ h σ n a o lv off s r sym w H hR hv hl hoff hal hr hoff31 hsh
+  · intro σ B n k sz p off s sym w v hsh
     have e : rtOracleC sym = rtOracleB sym := by
       apply rtOracleC_fun <;>
         cases s <;> simp [ctorSetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> decide
-    rw [e]; exact rtOracleB_shimSSet σ p off s sym w v hsh hoff
+    rw [e]; exact rtOracleB_shimSSet σ B n k sz p off s sym w v hsh
 
 /-- The source `box .i32` value of `ValLL (.scalar .i32) (.word .i32 a)`'s LLVM word: the `imm` payloads agree. -/
 theorem box32_bridge (a : BitVec 64) : (BitVec.ofNat 32 a.toNat).toNat = (ScalarTy.i32.clamp a).toNat := by

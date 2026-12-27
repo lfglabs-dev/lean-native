@@ -13,7 +13,7 @@ Following the mission rule, the fix is a *checked* fragment restriction, never a
 * `CalleesCovered decls callees d` (Bool): every `fap`/`pap` target in `d`'s body is a scalar
   intrinsic (`matchScalarPrimOp?`), an *untabled* local declaration with parameters (LCNF `fapLocal`,
   ingest's mangled call), or a *tabled* non-local name (LCNF `fapExt`, ingest's `CalleeInfo` call,
-  related by `OracleAgree` (a)/(c)). Runtime-shim names (`matchRuntimeShimFap?`) are deliberately not
+  related by `OracleAgree`). Runtime-shim names (`matchRuntimeShimFap?`) are deliberately not
   covered: `OracleAgree` says nothing about `lean_native_rt_nat_add` & co., so allowing them would
   re-open gap (a).
 * `ingestDecls pkgPfx callees lp.decls = .ok m.decls`: `m` is ingest's own output, the pure core of

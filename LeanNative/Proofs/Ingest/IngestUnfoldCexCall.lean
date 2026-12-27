@@ -83,8 +83,7 @@ theorem ne_symG_of {s : String} (hs : s.toList.take 2 = ['l', 'e']) : s ≠ symG
   simp [String.toList_append] at this
 
 theorem cexCall_oracle : OracleAgree [] lpC.extCall progNC.extCall := by
-  refine ⟨fun f info hf => by simp at hf, ?_, ?_, ?_, ?_⟩ <;>
-    (intros; intro Q _; simp only [progNC, extNC]; apply ne_symG_of; first | decide | simp [String.toList_append])
+  intro f info hf; simp at hf
 
 /-- The source declaration runs under `LCNFEval`. -/
 theorem cexCall_lcnf (h : Heap) : LCNFEval lpC [] [] h callCode (fun _ _ => True) := by
@@ -188,7 +187,7 @@ theorem cexB_hmod : ∀ d ∈ lpB.decls, ∃ dN ∈ mB.decls, lowerImpureDecl d 
   · exact ⟨dNH, by simp [mB], cexB_lowerH⟩
 
 theorem cexB_oracle : OracleAgree [] lpB.extCall progNB.extCall := by
-  refine ⟨fun f info hf => by simp at hf, ?_, ?_, ?_, ?_⟩ <;> (intros; intro Q _; trivial)
+  intro f info hf; simp at hf
 
 theorem cexB_lcnf (h : Heap) :
     LCNFEval lpB [(⟨`p⟩, .imm 0)] [] h codeM (fun _ _ => True) := by

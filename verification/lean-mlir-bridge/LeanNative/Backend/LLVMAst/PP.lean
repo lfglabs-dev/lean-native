@@ -364,6 +364,10 @@ def ppInstr : LLVMInstr → String
   | .atomicrmw dst op ptrOp ty valOp ord align as_ =>
     "%" ++ dst ++ " = atomicrmw " ++ ppRMW op ++ " " ++ ppPtr as_ ++ " " ++ ppVal ptrOp ++ ", " ++ ppTypedOperand ty valOp ++
       " " ++ ppOrdering ord ++ ppAlign align
+  | .loadMonotonic dst w ptrOp align as_ =>
+    "%" ++ dst ++ " = load atomic " ++ w.pp ++ ", " ++ ppPtr as_ ++ " " ++ ppVal ptrOp ++ " monotonic" ++ ppAlign align
+  | .storeMonotonic w valOp ptrOp align as_ =>
+    "store atomic " ++ w.pp ++ " " ++ ppVal valOp ++ ", " ++ ppPtr as_ ++ " " ++ ppVal ptrOp ++ " monotonic" ++ ppAlign align
   | .insertelement dst n et vecOp elemOp idxW idxOp =>
     "%" ++ dst ++ " = insertelement " ++ ppTypedOperand (.vec n et) vecOp ++ ", " ++
       ppTypedOperand et elemOp ++ ", " ++ idxW.pp ++ " " ++ ppVal idxOp

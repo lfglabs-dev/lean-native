@@ -201,16 +201,10 @@ def runtime_search_dirs(driver, env_dir):
     return dirs
 
 
-def resolve_runtime_artifact(driver, env_dir, lto_mode="off", stem="lean_native_rt"):
-    """Mirror of `BuildExe.findRuntimeArtifact`: prebuilt first, then C source."""
-    pre_ext = "bc" if lto_mode == "thin" else "o"
-    dirs = runtime_search_dirs(driver, env_dir)
-    for directory in dirs:
-        cand = directory / ("%s.%s" % (stem, pre_ext))
-        if cand.is_file() and cand.stat().st_size > 0:
-            return ("prebuilt_%s" % pre_ext, cand)
-    for directory in dirs:
-        cand = directory / ("%s.c" % stem)
+def resolve_runtime_artifact(driver, env_dir):
+    """Mirror of `BuildExe.findRuntimeC`: the first C source."""
+    for directory in runtime_search_dirs(driver, env_dir):
+        cand = directory / "lean_native_rt.c"
         if cand.is_file() and cand.stat().st_size > 0:
             return ("c_source", cand)
     return (None, None)
@@ -236,11 +230,10 @@ def compile_fixture(driver, src, out_bin):
     env["LEAN_NATIVE_TELEMETRY"] = "off"
     runtime_dir = str(repo_root() / "runtime")
     env["LEAN_NATIVE_RUNTIME_DIR"] = runtime_dir
-    kind, path = resolve_runtime_artifact(driver, runtime_dir, "off")
+    kind, path = resolve_runtime_artifact(driver, runtime_dir)
     if kind != "c_source":
         raise SystemExit(
-            "runtime artifact is %s (%s); the receipt must measure the reviewed "
-            "runtime/lean_native_rt.c" % (kind, path)
+            "runtime/lean_native_rt.c not found; the receipt must measure the reviewed file"
         )
     t0 = time.perf_counter()
     proc = subprocess.run(

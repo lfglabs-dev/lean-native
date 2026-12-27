@@ -101,22 +101,22 @@ set_option maxRecDepth 8192
 set_option maxHeartbeats 2000000
 
 theorem parsed_obj_shims {m : LLVMModule} (hm : parseModule coreRuntimeShimsLL = some m) :
-    ObjShims (moduleObjOracle m) := by
+    ObjShims (moduleObjOracle m) modelAlloc := by
   rw [coreRuntimeShimsLL_parses] at hm
   cases hm
-  obtain ⟨a, b, c, d, e, f, g, i, j⟩ := rtOracleC_objShims
-  refine ⟨a, b, ?_, ?_, e, f, g, ?_, j⟩
-  · intro φ h σ addr o lv idx v H hv hl hi hi31
+  obtain ⟨a, b, c, d, e, f, g, i⟩ := rtOracleC_objShims
+  refine ⟨a, b, ?_, ?_, e, f, g, ?_⟩
+  · intro φ h σ n addr o lv idx v H hR hv hl hi hi31
     obtain ⟨p, hp, rfl⟩ := hv
-    exact c φ h σ addr o (.ptr p) idx v H ⟨p, hp, rfl⟩ hl hi hi31
-  · intro φ h σ addr o lv off s r sym w H hv hl hoff hr h31 hs
+    exact c φ h σ n addr o (.ptr p) idx v H hR ⟨p, hp, rfl⟩ hl hi hi31
+  · intro φ h σ n addr o lv off s r sym w H hR hv hl hoff hal hr h31 hs
     have eq : moduleObjOracle coreRuntimeShimsMod sym = rtOracleC sym := by
       cases s <;> simp [ctorGetScalarShim?] at hs <;> obtain ⟨rfl, rfl⟩ := hs <;> rfl
-    rw [eq]; exact d φ h σ addr o lv off s r sym w H hv hl hoff hr h31 hs
-  · intro σ p off s sym w v hs hoff
+    rw [eq]; exact d φ h σ n addr o lv off s r sym w H hR hv hl hoff hal hr h31 hs
+  · intro σ B n k sz p off s sym w v hs
     have eq : moduleObjOracle coreRuntimeShimsMod sym = rtOracleC sym := by
       cases s <;> simp [ctorSetScalarShim?] at hs <;> obtain ⟨rfl, rfl⟩ := hs <;> rfl
-    rw [eq]; exact i σ p off s sym w v hs hoff
+    rw [eq]; exact i σ B n k sz p off s sym w v hs
 
 theorem sipRoundBoxed_parsed_runtime :
     ∃ runtime llText llEmit fnBoxed,
@@ -136,6 +136,9 @@ theorem sipRoundBoxed_parsed_runtime :
             denote h' v' = some (.node 0 [] [(.i64, (sipRoundV1Spec v0 v1).toBitVec)]) ∧
             VRel φ' .obj v' lv ∧ HeapMemS φ' h' mem' := by
   obtain ⟨text, ll, fn, he, hp, hf, run⟩ := sipRoundV1Boxed_emitted_llvm_bytemem_correct
-  exact ⟨_, text, ll, fn, coreRuntimeShimsLL_parses, he, hp, hf, run (parsed_obj_shims coreRuntimeShimsLL_parses)⟩
+  refine ⟨_, text, ll, fn, coreRuntimeShimsLL_parses, he, hp, hf, ?_⟩
+  intro v0 v1 φ mem globals p0 p1 h0 hp0 hp1 H hI hroom
+  exact run (parsed_obj_shims coreRuntimeShimsLL_parses) v0 v1 φ mem globals p0 p1 hp0 hp1 H hI
+    (fun n hn => Nat.lt_of_le_of_lt (Nat.add_le_add_left hn _) hroom)
 
 end LeanNative.Proofs.Continuity

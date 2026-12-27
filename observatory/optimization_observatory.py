@@ -102,7 +102,7 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
     ai = (root / "LeanNative/Analysis/AiPcc.lean").read_text()
     pipe_ref = (root / "LeanNative/Proofs/Passes/PipelineRefines.lean").read_text()
     unbox = (root / "LeanNative/Transform/UnboxScalarTuple.lean").read_text()
-    join_args = (root / "LeanNative/Transform/ScalarJoinArgs.lean").read_text()
+    join_args = "".join((root / f"LeanNative/Transform/{n}.lean").read_text() for n in ("ScalarJoinArgs", "JoinSink"))
     countdown = (root / "LeanNative/Transform/NatCountdownSpec.lean").read_text()
 
     rewrite_op_block = wp.split("def rewriteOp", 1)[1].split("def opFacts", 1)[0]
