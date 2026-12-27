@@ -261,7 +261,7 @@ theorem perceus_usim {n₀ : Nat} {progR progO : ProgEnv}
       cases k with
       | alloc dst tag objs scs k0 =>
         have hn : n = 1 := by
-          simp only [perceusCode, fuses, Bool.and_eq_true, beq_iff_eq] at hfu; exact hfu.1.1
+          simp only [perceusCode, fuses, Bool.and_eq_true, beq_iff_eq] at hfu; exact hfu.1
         subst hn
         rw [perceusCode_fused hfu]
         have hsU : src ∈ U := by
