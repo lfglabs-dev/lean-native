@@ -324,9 +324,24 @@ end ScalarInit
 namespace ScalarJoin
 
 /-! Every fixture runs in the reference semantics before and after the pass. Results, the state of
-the caller's object and the number of live cells must agree; the count of allocations shows
-whether the pass fired. -/
+the caller's object and the number of live cells must agree, and the pass must save exactly the
+stated allocations. A planted fault must fail for its own reason and for no other. -/
 open LeanNative.Semantics
+
+/-- A setter writes as `ScalarSetter.SetterSpec` says: one field of an object with one reference,
+at an offset that counts 8 bytes for each object field. Anything else is stuck. -/
+private def store (fn : String) (h : Heap) : List Val → Option Heap
+  | [.ptr a, .word .i32 off, .word s w] => do
+    let o ← h.lookup? a
+    let rec put : Nat → List (ScalarTy × BitVec 64) → Option (List (ScalarTy × BitVec 64))
+      | _, [] => none
+      | at_, (t, old) :: fs =>
+        if at_ == off.toNat then if t == s then some ((s, s.clamp w) :: fs) else none
+        else (put (at_ + t.byteSize) fs).map ((t, old) :: ·)
+    if o.rc == 1 && FoldScalarInit.shim s == some fn && off.toNat % s.byteSize == 0 then
+      some (h.writeCell a { o with scalars := ← put (8 * o.objs.length) o.scalars })
+    else none
+  | _ => none
 
 /-- Result, heap and number of allocations; `none` when the program is stuck. `peek` borrows its
 argument, `keep` takes one reference and never gives it back. -/
@@ -344,9 +359,10 @@ private def exec : Nat → VarEnv → JPEnv → Heap → Nat → Code → Option
     exec n (e.bind d v) js h (c+1) k
   | n+1, e, js, h, c, .rcInc x m k => do exec n e js (← heapRcInc h (← e.lookup? x) m) c k
   | n+1, e, js, h, c, .rcDec x m k => do exec n e js (← heapRcDec h (← e.lookup? x) m) c k
-  | n+1, e, js, h, c, .call d _ _ args k => do
+  | n+1, e, js, h, c, .call d _ fn args k => do
     let vs ← args.mapM e.lookup?
-    if vs.all (valWellFormed h) then exec n (e.bind d .unit) js h c k else none
+    if fn.startsWith "lean_native_rt_ctor_set_" then exec n (e.bind d .unit) js (← store fn h vs) c k
+    else if vs.all (valWellFormed h) then exec n (e.bind d .unit) js h c k else none
   | n+1, e, js, h, c, .cases x as df => do
     let (e, b) ← matchCases (← e.lookup? x) h e as df
     exec n e js h c b
@@ -386,18 +402,19 @@ private def fixture (body k : Code) (borrow : Bool := false) : Module :=
                  { id := 2, ty := .scalar .i32 }, { id := 3, ty := .obj }]
       body := .jp 9 [{ id := 10, ty := .obj, borrow }] body k }] }
 
-/-- `out` behaves like `m`, which is never stuck, and never allocates more. -/
-private def agrees (m out : Module) : Bool :=
-  runs.all fun (sel, rc) => match observe m sel rc, observe out sel rc with
-    | some (v, live, c), some (v', live', c') => v == v' && live == live' && c' ≤ c
-    | _, _ => false
+/-- Every way in which `out` differs from `m`, when it should save `left` and `right` allocations. -/
+private def faults (m out : Module) (left right : Nat) : List String :=
+  List.eraseDups <| runs.flatMap fun (sel, rc) =>
+    match observe m sel rc, observe out sel rc with
+    | none, _ => ["reference is stuck"]
+    | _, none => ["output is stuck"]
+    | some (v, live, c), some (v', live', c') =>
+      (if v == v' then [] else ["values"]) ++ (if live == live' then [] else ["live cells"]) ++
+        if c' + (if sel == 0 then left else right) == c then [] else ["allocations"]
 
-/-- The pass agrees, and saves exactly these allocations in the two arms. -/
+/-- The pass keeps the behaviour, and saves exactly these allocations in the two arms. -/
 private def saves (m : Module) (left right : Nat) : Bool :=
-  let out := ScalarJoinArgs.runModule m
-  agrees m out && runs.all fun (sel, rc) => match observe m sel rc, observe out sel rc with
-    | some (_, _, c), some (_, _, c') => c - c' == if sel == 0 then left else right
-    | _, _ => false
+  faults m (ScalarJoinArgs.runModule m) left right == []
 
 private def arms (left right : Code) : Code :=
   .cases 0 [.litAlt (.word .i8 0) left,
@@ -432,16 +449,40 @@ private def setters (reordered : Bool) (off : BitVec 64 := 16) : Code :=
   .letLit 16 (.scalar .i64) (.word .i64 0) <| .letLit 17 (.scalar .i32) (.word .i32 0) <|
     .alloc 7 0 [3] [(16,.i64),(17,.i32)] <|
       if reordered then low (high (.jmp 9 [7])) else high (low (.jmp 9 [7]))
-private def cells : Code → Nat
-  | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => cells k
-  | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => cells k + 1
-  | .jp _ _ b k => cells b + cells k
-  | .cases _ [.litAlt _ a, .litAlt _ b] none => cells a + cells b
+-- The reference itself: the writes give the same object as an allocation with these fields.
+#guard [false, true].all fun r =>
+  faults (fixture (reads answer) (arms left (setters r))) (fixture (reads answer) (arms left (.alloc 7 0 [3] slots (.jmp 9 [7])))) 0 0 == []
+#guard [false, true].all fun r => saves (fixture (reads answer) (arms left (setters r))) 1 1
+-- Not a field offset, and the wrong width for the slot: the law allows no such run, and the object stays.
+private def allocs : Code → Nat
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => allocs k
+  | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k => allocs k + 1
+  | .jp _ _ b k => allocs b + allocs k
+  | .cases _ [.litAlt _ a, .litAlt _ b] none => allocs a + allocs b
   | _ => 0
-private def sites (m : Module) : Nat := cells (ScalarJoinArgs.runModule m).decls.head!.body
-#guard [false, true].all fun r => sites (fixture (reads answer) (arms left (setters r))) == 1
-#guard sites (fixture (reads answer) (arms left (setters false 12))) == 2 -- not a field offset
-#guard sites (fixture (reads answer) (arms left (setters false 8))) == 2 -- wrong width for the slot
+#guard [12, 8].all fun off =>
+  let m := fixture (reads answer) (arms left (setters false off))
+  observe m 1 1 == none && allocs (ScalarJoinArgs.runModule m).decls.head!.body == 2
+
+-- Two fields of one type, so that a write to the wrong one is still a possible run.
+private def words (off off' : BitVec 64) (x y : VarId) : Code :=
+  .letLit 16 (.scalar .i64) (.word .i64 0) <| .alloc 7 0 [3] [(16,.i64),(16,.i64)] <|
+    .letLit 18 (.scalar .i32) (.word .i32 off) <| .call 19 .unit "lean_native_rt_ctor_set_uint64" [7,18,x] <|
+    .letLit 20 (.scalar .i32) (.word .i32 off') <| .call 21 .unit "lean_native_rt_ctor_set_uint64" [7,20,y] <| .jmp 9 [7]
+private def twoWords (k : Code) : Module :=
+  fixture (.letOp 12 (.scalar .i64) (.projScalar 8 .i64) [10] <| .letOp 13 (.scalar .i64) (.projScalar 16 .i64) [10] <|
+    .rcDec 10 1 <| .alloc 14 1 [] [(12,.i64),(13,.i64)] (.ret 14)) (arms (.alloc 6 0 [3] [(1,.i64),(1,.i64)] (.jmp 9 [6])) k)
+#guard saves (twoWords (words 8 16 1 5)) 1 1
+#guard saves (twoWords (words 16 8 5 1)) 1 1
+-- Planted: a pass that swaps the two values.
+#guard [words 8 16 5 1, words 16 8 1 5].all fun wrong =>
+  faults (twoWords (words 8 16 1 5)) (ScalarJoinArgs.runModule (twoWords wrong)) 1 1 == ["values"]
+-- Planted: a pass that folds the only write into the wrong field.
+private def oneWord (off : BitVec 64) : Code :=
+  .letLit 16 (.scalar .i64) (.word .i64 0) <| .alloc 7 0 [3] [(16,.i64),(16,.i64)] <|
+    .letLit 18 (.scalar .i32) (.word .i32 off) <| .call 19 .unit "lean_native_rt_ctor_set_uint64" [7,18,1] (.jmp 9 [7])
+#guard [8, 16].all fun off => saves (twoWords (oneWord off)) 1 1
+#guard faults (twoWords (oneWord 8)) (ScalarJoinArgs.runModule (twoWords (oneWord 16))) 1 1 == ["values"]
 
 -- The object escapes on one path only: that path keeps it, the other one loses it.
 #guard saves (fixture (reads answer) (arms left
@@ -455,8 +496,7 @@ private def sites (m : Module) : Nat := cells (ScalarJoinArgs.runModule m).decls
   (arms left right)) 0 0
 -- Read again after a drop that leaves it alive, and with a count above one at the end.
 #guard saves (fixture (.rcInc 10 1 <| .rcDec 10 1 <| reads answer) (arms left right)) 1 1
-#guard agrees (fixture (.rcInc 10 1 <| reads answer) (arms left right))
-  (ScalarJoinArgs.runModule (fixture (.rcInc 10 1 <| reads answer) (arms left right)))
+#guard saves (fixture (.rcInc 10 1 <| reads answer) (arms left right)) 0 0
 -- The body looks at the tag: both arms keep their object.
 #guard saves (fixture (.cases 10 [.ctorAlt 0 [11] [(12,.i64),(13,.i32)] (.rcInc 11 1 <| .rcDec 10 1 answer),
   .ctorAlt 5 [11] [(12,.i64),(13,.i32)] (.rcInc 11 1 <| .rcDec 10 1 <| .ret 11)] none) (arms left (right 5))) 0 0
@@ -472,7 +512,7 @@ private def keepsRead (off : Nat) (s : ScalarTy) (m : Module) : Bool :=
 #guard [(16, ScalarTy.i64), (12, .i32), (8, .i32)].all fun (off, s) => keepsRead off s <|
   fixture (.letOp 12 (.scalar s) (.projScalar off s) [10] <| .rcDec 10 1 (.ret 12)) (arms left right)
 
--- Planted faults: the comparison must see each of them.
+-- Planted faults: the comparison must see each of them, for the stated reasons only.
 private def mutate (f : Code → Code) : Code → Code
   | .letLit d t l k => f (.letLit d t l (mutate f k))
   | .letOp d t o as k => f (.letOp d t o as (mutate f k))
@@ -482,18 +522,26 @@ private def mutate (f : Code → Code) : Code → Code
   | .jp i ps b k => .jp i ps (mutate f b) (mutate f k)
   | .cases x [.litAlt l a, .litAlt l' b] none => .cases x [.litAlt l (mutate f a), .litAlt l' (mutate f b)] none
   | c => f c
-private def caught (body k : Code) (f : Code → Code) : Bool :=
-  let m := fixture body k
+private def planted (m : Module) (f : Code → Code) : List String :=
   let out := ScalarJoinArgs.runModule m
-  agrees m out && !agrees m { out with decls := out.decls.map fun d => { d with body := mutate f d.body } }
+  if faults m out 1 1 == [] then
+    faults m { out with decls := out.decls.map fun d => { d with body := mutate f d.body } } 1 1
+  else ["the pass itself"]
 private def twice : Code := .letOp 11 .obj (.projObj 0) [10] <| .rcInc 11 1 <| .letOp 15 .obj (.projObj 0) [10] <|
   .rcInc 15 1 <| .rcDec 10 1 <| .alloc 14 1 [11,15] [] (.ret 14)
-#guard caught twice (arms left right) fun | .rcInc _ _ k => k | c => c -- lost increment
-#guard caught (.letOp 12 (.scalar .i64) (.projScalar 8 .i64) [10] <| .rcDec 10 1 <| .alloc 14 1 [] [(12,.i64)] (.ret 14))
-  (arms (.rcInc 3 1 left) (.rcInc 3 1 right)) fun | .rcDec _ _ k => k | c => c -- leaked field
-#guard caught (reads answer) (arms left right) fun
-  | .letOp d t .copy [1] k => .letOp d t .copy [5] k | .jmp 9 as => .jmp 9 as.reverse | c => c -- swapped fields
-#guard caught (reads answer) (arms left right) fun | .ret x => .alloc 30 0 [] [] (.ret x) | c => c -- one more cell
+private def word : Code := .letOp 12 (.scalar .i64) (.projScalar 8 .i64) [10] <| .rcDec 10 1 <|
+  .alloc 14 1 [] [(12,.i64)] (.ret 14)
+private def plain : Module := fixture (reads answer) (arms left right)
+-- One lost increment of two: the count of the field is one too low.
+#guard planted (fixture twice (arms left right))
+  (fun | .rcInc _ _ (.rcDec 3 1 k) => .rcDec 3 1 k | c => c) == ["values"]
+-- A lost drop.
+#guard planted (fixture word (arms (.rcInc 3 1 left) (.rcInc 3 1 right))) (fun | .rcDec _ _ k => k | c => c) == ["values"]
+-- The two words of a jump change places, and nothing else.
+#guard planted (twoWords (words 8 16 1 5)) (fun | .jmp 9 [a, b] => .jmp 9 [b, a] | c => c) == ["values"]
+-- One more allocation, freed again: only the count shows it. Without the drop it is also a leak.
+#guard planted plain (fun | .ret x => .alloc 30 0 [] [] (.rcDec 30 1 (.ret x)) | c => c) == ["allocations"]
+#guard planted plain (fun | .ret x => .alloc 30 0 [] [] (.ret x) | c => c) == ["live cells", "allocations"]
 
 /-- A drop frees a field while its tuple is held; the read may only become a copy of that
 field when a later step needs the field alive. -/
@@ -506,14 +554,60 @@ private def heldCopy : Code → Bool
   | _ => false
 private def straight (k : Code) : Module :=
   { fixture .unreachable .unreachable with decls := (fixture .unreachable .unreachable).decls.map ({ · with body := k }) }
-#guard !heldCopy (UnboxScalarTuple.runModule (straight (held (.ret 1)))).decls.head!.body
-#guard agrees (straight (held (.ret 1))) (UnboxScalarTuple.runModule (straight (held (.ret 1))))
--- The fault that the witness prevents: the copy reads a dead object and is stuck.
-#guard !agrees (straight (held (.ret 1))) (straight (.letLit 24 (.scalar .i64) (.word .i64 1) <|
-  .alloc 6 0 [] [(24,.i64)] <| .alloc 7 0 [6] [] <| .rcDec 6 1 <| .letOp 11 .obj .copy [6] (.ret 1)))
-#guard heldCopy (UnboxScalarTuple.runModule (straight
-  (.letLit 24 (.scalar .i64) (.word .i64 1) <| .alloc 7 0 [3] [] <| .rcDec 6 1 <|
-    .letOp 11 .obj (.projObj 0) [7] <| .rcInc 11 1 <| .rcDec 7 1 (.ret 11)))).decls.head!.body
+private def unboxed (k : Code) : Code := (UnboxScalarTuple.runModule (straight k)).decls.head!.body
+#guard !heldCopy (unboxed (held (.ret 1)))
+#guard faults (straight (held (.ret 1))) (straight (unboxed (held (.ret 1)))) 0 0 == []
+-- The fault that the witness prevents: the copy reads a dead object.
+#guard faults (straight (held (.ret 1))) (straight (.letLit 24 (.scalar .i64) (.word .i64 1) <|
+  .alloc 6 0 [] [(24,.i64)] <| .alloc 7 0 [6] [] <| .rcDec 6 1 <| .letOp 11 .obj .copy [6] (.ret 1))) 0 0 == ["output is stuck"]
+-- With a witness the read becomes a copy: the drop of 6 leaves the field 3 of the held tuple alive.
+private def kept : Code :=
+  .letLit 24 (.scalar .i64) (.word .i64 1) <| .alloc 6 0 [] [(24,.i64)] <| .alloc 7 0 [3] [] <|
+    .rcDec 6 1 <| .letOp 11 .obj (.projObj 0) [7] <| .rcInc 11 1 <| .rcDec 7 1 (.ret 11)
+#guard heldCopy (unboxed kept)
+#guard faults (straight kept) (straight (unboxed kept)) 2 2 == []
+
+/-! ### Work of the pass
+The bounds count steps, so they do not depend on the machine. -/
+open UnboxScalarTuple in
+/-- The pass on straight code, with the steps that `incStep` counts. `again` is what follows each
+increment. -/
+private def counted (again : Code → Code × Nat) : Code → Code × Nat
+  | .rcInc x n k =>
+    let r := counted again k
+    let s := incStep x n r.1
+    let t := again s.1
+    (t.1, r.2 + s.2 + t.2 + 1)
+  | .rcDec x n k => let r := counted again k; (.rcDec x n r.1, r.2 + 1)
+  | .letLit d t l k => let r := counted again k; (.letLit d t l r.1, r.2 + 1)
+  | k => (k, 1)
+private def many (n : Nat) (f : Nat → Code → Code) (k : Code) : Code := (List.range n).foldr f k
+private def owners (n : Nat) : List VarId := (List.range n).map (10 + ·)
+/-- `n` increments before one drop; `n` pairs in the least favourable order; `n` pairs with a far use. -/
+private def longRuns (n : Nat) : List Code := [
+  many n (fun _ => .rcInc 3 1) (.rcDec 3 n (.ret 3)),
+  many n (fun i => .rcInc (10+i) 1) <| many n (fun i => .rcDec (10+i) 1) <| .alloc 5 0 (owners n) [] (.ret 5),
+  many n (fun i k => .rcInc 3 1 <| .letLit (10+i) .unit .unit <| .rcDec 3 1 k) (.ret 3)]
+private def linear (again : Code → Code × Nat) (n : Nat) : List Bool :=
+  (longRuns n).map fun c => (counted again c).2 ≤ 40 * n
+#guard [100, 200, 400, 800].all fun n => linear (·, 0) n == [true, true, true]
+-- The counted code is the code of the pass.
+#guard (longRuns 100).all fun c => (counted (·, 0) c).1.exactEq (unboxed c)
+-- Planted: settling the unchanged suffix again after each increment is over the bound.
+#guard linear (UnboxScalarTuple.settle 400) 400 == [false, false, true]
+
+-- Later bindings look at a fixed number of held tuples.
+#guard ((List.range 200).foldl (fun u i => (u.bindTuple (10+i) 0 [3] []).drop)
+  ({} : UnboxScalarTuple.UnboxEnv)).heldTuples.length == UnboxScalarTuple.reach
+-- Each join hands its object on to the next one. Above the limit the pass leaves the code alone.
+private def relay (n : Nat) : Code :=
+  many n (fun i k => .jp i [{ id := 10+3*i, ty := .obj }]
+    (.letOp (11+3*i) (.scalar .i64) (.projScalar 0 .i64) [10+3*i] <| .rcDec (10+3*i) 1 <|
+      if i = 0 then .ret 3 else .alloc (12+3*i) 0 [] [(11+3*i,.i64)] (.jmp (i-1) [12+3*i])) k)
+    (.alloc 5 0 [] [(1,.i64)] (.jmp (n-1) [5]))
+private def joins (n : Nat) : Module := straight (relay n)
+#guard (joins 20).decls.all fun d => ScalarJoinArgs.work d ≤ ScalarJoinArgs.maxWork && ScalarJoinArgs.sinkDecl d != d
+#guard (joins 1500).decls.all fun d => ScalarJoinArgs.maxWork < ScalarJoinArgs.work d && ScalarJoinArgs.freshNames d == 0
 
 end ScalarJoin
 
