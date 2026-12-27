@@ -797,11 +797,15 @@ def equation (own : Name → Bool) (f : Name) : MetaM (Spec × Bool × Expr) := 
     if let .const sum _ := result then
       let some m := widthOf sum | throwError "no sum of words"
       unless n ≤ m do throwError "a sum with fewer bits than the elements"
-      -- a loop is read as a sum first; the reason why it is not one is kept
+      -- a loop is read as a sum first; the reason why it is not one is kept, unless another reading found a term that is too large
       let (op, g, i, p) ← try pure (none, ← summing n m type sum own none xs fxs) catch x =>
-        let read ← [Join.xor, .and, .or, .min, .max].findSomeM? fun op => observing? do pure (some op, ← summing n m type sum own (some op) xs fxs)
-        let some a := read | throw x
-        pure a
+        let mut why := x
+        for op in [Join.xor, .and, .or, .min, .max] do
+          let read ← try Except.ok <$> summing n m type sum own (some op) xs fxs catch y => pure (.error y)
+          match read with
+          | .ok (g, i, p) => return (.joined n op g i, true, ← equal p)
+          | .error y => if ← isTooLarge y then why := y
+        throw why
       return (match op with | some op => .joined n op g i | none => .total n g i, true, ← equal p)
     let (``Array, #[to]) := result.getAppFnArgs | throwError "no words and no word"
     let numbers := do

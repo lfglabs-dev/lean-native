@@ -41,8 +41,8 @@ def stmtWithin : Stmt → (left : Nat) → Option Nat
   | .vstore _ _ _ a b, i + 1 => (expWithin a i).bind (vexpWithin b)
 
 /-- Whether the kernels of a plan are small enough. One has the term for one element and for two, and a new slot has it twice. -/
-def Plan.fits (p : Plan) : Bool := ((stmtWithin p.base.body (4 * grown)).bind fun _ => match p.sve with
-  | some k => stmtWithin k.body (4 * grown)
+def Plan.fits (p : Plan) : Bool := ((stmtWithin p.base.body grown).bind fun _ => match p.sve with
+  | some k => stmtWithin k.body grown
   | none => some 0).isSome
 
 end Entry

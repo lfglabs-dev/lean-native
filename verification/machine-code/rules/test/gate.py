@@ -120,6 +120,17 @@ NESTED = {
 ASKED |= {name: ['f', 'h', 'k'] for name in NESTED}
 ASKED['else_16'] = ['k']
 
+# The term is below the limit of the search, and its kernel is not: with 12,200 parts the choice of registers took a minute for these two.
+WIDE = ''.join(f'if {" && ".join(f"x > {i}" for i in range(n + 1, n + 7))} then x + {m} else ' for n, m in [(0, 7), (100, 9)])
+WIDE += '(' + ' + ('.join(f'(x ^^^ {i})' for i in range(1, 83)) + ')' * 82
+WIDE_NAME = 'total_u32_u32_0_a0_' + ''.join('i' + 'A' * 5 + ''.join(f'L{i}_v' for i in range(n + 1, n + 7)) + f'av{m}_' for n, m in [(0, 7), (100, 9)])
+WIDE_NAME += ''.join(f'axv{i}_' for i in range(1, 82)) + 'xv82_'
+NESTED['kernel'] = ('\n'.join(f'def {f} (xs : Array UInt32) : UInt32 := xs.foldl (fun s x => s + ({WIDE})) 0' for f in 'fg'), planless([WIDE_NAME] * 2))
+ASKED['kernel'] = ['f', 'g']
+# The reason is the size, not that the loop is no sum.
+NESTED['twice_xor'] = (nested(TWICE, 9).replace('s + ', 's ^^^ '), WHOLE)
+ASKED['twice_xor'] = ['f', 'h', 'k']
+
 # The program, and the exact answer about its function `f`; if there is more: the imports that the compiled module gets, in place of its own, with
 # TMP for its folder. Two answers: that of the search, and that of the planner in `arm64/plans`. There are modules `Evil` and `E»vil` in that folder: they have a false theorem and an initializer.
 CASES = {
@@ -400,7 +411,7 @@ CASES = {
 }
 
 
-# Any answer takes less than a second and less than a gigabyte. Without the limit of `Rules/Size.lean` nested functions have none.
+# Without the limit of `Rules/Size.lean` nested functions have no answer in this time. With it a call took less than 3 seconds here, and 43 for `budget`, which asks 49 times.
 SECONDS, BYTES = 60, 12 << 30
 
 
