@@ -24,9 +24,11 @@ abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
 
 /-- Known counterexamples to `ext-rename-from` or `ext-dead-from` in the table `RuntimeAbi`: these functions look at addresses.
+The last two compare the pointers before they read the objects (`lean.h`), so with a dangling pointer they do it too.
 The names are from `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`. That the list is complete is not proved. -/
 def looksAtAddresses : List String :=
-  ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq"]
+  ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq",
+    "lean_native_rt_string_dec_eq", "lean_native_rt_sarray_dec_eq"]
 
 /-- These return the address of an object that the runtime holds. That is a counterexample to `ext-dead`, not to
 `ext-dead-from`, whose renamings keep that address. -/
@@ -48,10 +50,12 @@ def constantsBeforeStart (m : Module) : List String :=
     let sym := (wrapper.drop (constReadSym "").length).toString
     if wrapper == constReadSym sym && (expr == sym || expr == s!"((lean_object*)({sym}))") then some wrapper else none
 
-/-- Compiled Lean functions outside of the module: of the library, or left to stock C. Nobody looks at their code here. One that
+/-- Compiled Lean functions outside of the module: of the library, or left to stock C. Only a name that starts with `l_` counts,
+so no function of the runtime gets in here, whatever the module says about it. Nobody looks at their code here. One that
 returns an object built by `lean_obj_once` breaks the laws like the constant does. -/
 def compiledElsewhere (m : Module) (callees : Callees) : List String :=
-  (m.externSigs.map (·.1)).filter fun fn => !(m.constReads.any (·.1 == fn)) && !(callees.any fun (_, i) => i.sym == fn && i.isExtern)
+  (m.externSigs.map (·.1)).filter fun fn =>
+    fn.startsWith "l_" && !(m.constReads.any (·.1 == fn)) && !(callees.any fun (_, i) => i.sym == fn && i.isExtern)
 
 /-- The functions for which `ext-rename` and `ext-dead` are assumed. -/
 def allowed (fn : String) : Bool := plainRuntime fn
@@ -63,6 +67,12 @@ def allowedFromStrict (m : Module) (fn : String) : Bool :=
 /-- The same, and also `lean_native_rt_apply_*` and `compiledElsewhere`. For these the laws are assumed without a look at the code. -/
 def allowedFrom (m : Module) (callees : Callees) (fn : String) : Bool :=
   allowedFromStrict m fn || runsClosure.contains fn || (compiledElsewhere m callees).contains fn
+
+-- A name of the runtime stays refused if the module only has its signature and `callees` says nothing.
+#guard
+  let bad := looksAtAddresses ++ ["ptr_addr", "get_set_stdout", "get_set_stderr", "get_set_stdin"].map ("lean_native_rt_" ++ ·)
+  let m : Module := { (default : Module) with externSigs := ("l_f", default) :: bad.map (·, default) }
+  allowedFrom m [] "l_f" && !bad.any (allowedFrom m [])
 
 /-- The condition of `optimizeModule_refinesUp` and of the theorems with `_from` about the module: at entry or after the
 first two stages it calls only functions of the set `A`. -/
