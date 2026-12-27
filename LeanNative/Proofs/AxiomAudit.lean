@@ -102,6 +102,7 @@ import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.DeadReject
 import LeanNative.Proofs.Passes.PipelineUp
 import LeanNative.Proofs.Passes.PipelineInline
+import LeanNative.Proofs.Passes.PipelineHeld
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Passes.ValNormPost
@@ -198,6 +199,8 @@ import LeanNative.Proofs.Ingest.IngestRelLCNF
 import LeanNative.Proofs.Ingest.IngestRelParams
 import LeanNative.Proofs.Ingest.IngestUnfoldSim
 import LeanNative.Proofs.Continuity.ObjInterproc
+import LeanNative.Proofs.Continuity.PrintContinuity
+import LeanNative.Proofs.Passes.OwnHeldReject
 import LeanNative.Proofs.Continuity.ParsedObjRuntime
 import LeanNative.Proofs.Lowering.PerceusCertProofs
 import LeanNative.Proofs.Continuity.RuntimeShimLLVMProofs
@@ -1605,11 +1608,21 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.DeadRel.omniEval_dead
   , ``LeanNative.Proofs.Passes.DeadRel.fuse_eval
   , ``LeanNative.Proofs.Passes.DeadRel.perceus_dsim
+  , ``LeanNative.Proofs.Passes.DeadRel.Keeps.mono
+  , ``LeanNative.Proofs.Passes.DeadRel.omniEval_deadFrom
+  , ``LeanNative.Proofs.Passes.DeadRel.fuse_evalFrom
+  , ``LeanNative.Proofs.Passes.DeadRel.perceus_dsimFrom
   , ``LeanNative.Proofs.Passes.DeadRel.liftD_obsUp
   , ``LeanNative.Proofs.Passes.DeadRel.fuse_modRefinesUp
   , ``LeanNative.Proofs.Passes.DeadRel.perceusReuse_modRefinesUp
+  , ``LeanNative.Proofs.Passes.DeadRel.fuse_modRefinesUpFrom
+  , ``LeanNative.Proofs.Passes.DeadRel.perceusReuse_modRefinesUpFrom
   , ``LeanNative.Proofs.Passes.DeadRel.extDead_extOn
   , ``LeanNative.Proofs.Passes.DeadRel.extDeadOn_all
+  , ``LeanNative.Proofs.Passes.DeadRel.extDeadFrom_extOn
+  , ``LeanNative.Proofs.Passes.DeadRel.laws_from
+  , ``LeanNative.Proofs.Passes.DeadRel.laws_from_zero
+  , ``LeanNative.Proofs.Passes.DeadRel.laws_from_mono
   , ``LeanNative.Proofs.Passes.DeadRel.extDead_false
   , ``LeanNative.Proofs.Passes.ObsUp.ObsUp.closed
   , ``LeanNative.Proofs.Passes.ObsUp.obsUp_defined
@@ -1629,6 +1642,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.DeadReject.path_refinesUp
   , ``LeanNative.Proofs.Passes.PipelineUp.beforeCountdown_refinesUp
   , ``LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineUp.beforeCountdown_refinesUpFrom
+  , ``LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom
   , ``LeanNative.Proofs.Passes.PipelineUp.model'_dead
   , ``LeanNative.Proofs.Passes.PipelineUp.setter_dead
   , ``LeanNative.Proofs.Passes.PipelineUp.projModule_reuses
@@ -1656,7 +1671,64 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.InlineUpReject.reuse_not_ok
   , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_reuse
   , ``LeanNative.Proofs.Passes.PipelineRefines.forwarded_refines
+  , ``LeanNative.Proofs.Passes.PipelineRefines.forwarded_refinesFrom
   , ``LeanNative.Proofs.Passes.PipelineInline.startAdm_args
+  , ``LeanNative.Proofs.Passes.PipelineHeld.withHeld_laws
+  , ``LeanNative.Proofs.Passes.PipelineHeld.withHeld_not_laws
+  , ``LeanNative.Proofs.Passes.PipelineHeld.addrWord_not_laws
+  , ``LeanNative.Proofs.Passes.PipelineHeld.addrEq_not_laws
+  , ``LeanNative.Proofs.Passes.PipelineHeld.withHeld_norm
+  , ``LeanNative.Proofs.Passes.PipelineHeld.withHeld_setter
+  , ``LeanNative.Proofs.Passes.PipelineHeld.withHeld_range
+  , ``LeanNative.Proofs.Passes.PipelineHeld.withHeld_objExt
+  , ``LeanNative.Proofs.Passes.PipelineHeld.printModule_reuses
+  , ``LeanNative.Proofs.Passes.PipelineHeld.printModule_forward
+  , ``LeanNative.Proofs.Passes.PipelineHeld.printModule_calls
+  , ``LeanNative.Proofs.Passes.PipelineHeld.printModule_old_premises
+  , ``LeanNative.Proofs.Passes.PipelineHeld.printExt_laws
+  , ``LeanNative.Proofs.Passes.PipelineHeld.printModule_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineHeld.printHeap_adm
+  , ``LeanNative.Proofs.Passes.PipelineHeld.printModule_run
+  , ``LeanNative.Proofs.Passes.OptStep.optStep_from
+  , ``LeanNative.Proofs.Passes.OptStep.optStep_own
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_of
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_decl_of
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_decl_from
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_declJ_of
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_declJ_from
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeLowerFnObjOK_split
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_of
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_from
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_of
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from
+  , ``LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_of
+  , ``LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from
+  , ``LeanNative.Proofs.Continuity.pipeEmitFnOK_split
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl_of
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl_from
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from
+  , ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.isZero_rename
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.isZero_own
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.zero_ownClosed
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.zero_reuses
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.zero_adm
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.zero_ref
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.perceus_own_needs_more
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.isZero_not_dead
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_oldOK
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_forward
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_calls
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_old_premises
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_laws
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.obsUp_word
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.lookup_one
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_adm
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_ref
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_emitted
   , ``LeanNative.Proofs.Passes.PipelineInline.inlModule_refinesUp
   , ``LeanNative.Proofs.Passes.PipelineInline.inlModule_run
   , ``LeanNative.Proofs.Passes.PipelineInline.dupModule_kept
@@ -2054,6 +2126,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.UnboxSim.unbox_sim
   , ``LeanNative.Proofs.Passes.UnboxSim.extRename_false
   , ``LeanNative.Proofs.Passes.UnboxSim.unbox_passSound
+  , ``LeanNative.Proofs.Passes.UnboxSim.unbox_passSoundFrom
   , ``LeanNative.Proofs.Passes.UnboxSim.unbox_passSound_witness
   , ``LeanNative.Proofs.Passes.PerceusReuseReject.liveExt_extNorm
   , ``LeanNative.Proofs.Passes.PerceusReuseReject.liveExt_extRename

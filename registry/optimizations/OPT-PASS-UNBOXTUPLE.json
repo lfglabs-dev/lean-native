@@ -33,7 +33,7 @@
     ],
     "main_theorem": "LeanNative.Proofs.Passes.UnboxSim.unbox_passSound",
     "theorem_file": "LeanNative/Proofs/Passes/UnboxPass.lean",
-    "theorem_line": 37,
+    "theorem_line": 53,
     "axiom_basis": [
       "propext",
       "Classical.choice",
@@ -44,7 +44,7 @@
   "verification_level": {
     "pass_soundness": "pass_sound",
     "continuity_level": "not_applicable",
-    "scope": "Whole-module refinement (`unbox_passSound` in `UnboxPass.lean:37-38`) requiring `ExtRename` and `ExtNorm` oracle hypotheses; `pipeModule_unbox_localUnique` (`PipelineRefines.lean:214`) establishes `LocalUnique` of the unboxed output for `optimizeModule_refines` (`PipelineRefines.lean:165`). `PipelineUp.optimizeModule_refinesUp` needs no such condition."
+    "scope": "Whole-module refinement (`unbox_passSound` in `UnboxPass.lean:53-54`) requiring `ExtRename` and `ExtNorm` oracle hypotheses; `pipeModule_unbox_localUnique` (`PipelineRefines.lean:228`) establishes `LocalUnique` of the unboxed output for `optimizeModule_refines` (`PipelineRefines.lean:165`). `PipelineUp.optimizeModule_refinesUp` needs no such condition."
   },
   "trusted_base_delta": {
     "kind": "zero",
