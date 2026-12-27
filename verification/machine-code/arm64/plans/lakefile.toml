@@ -1,4 +1,5 @@
-# Plans for every filter, map, sum, minimum, maximum and fold of bits that has a term, on top of `../entry`; proved for all terms and all inputs.
+# Plans for the filters, maps, sums, minima, maxima and folds of bits that have a term, on top of `../entry`. The theorems hold for every term;
+# a term whose plan would be too large, or would want more registers than there are, has no plan.
 name = "arm64-plans"
 defaultTargets = ["Plans"]
 
