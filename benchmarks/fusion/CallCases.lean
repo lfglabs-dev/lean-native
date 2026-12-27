@@ -50,4 +50,4 @@ structure Nested where
 -- Isolate the take lowering from the record replay question.
 @[noinline] def prefixSum (xs : List Nat) := ((xs.take 10).map Nat.succ).foldl Nat.add 0
 
-#trial_fold off
+#trial_fold off rank_sites

@@ -29,6 +29,10 @@ for mode in expected:
     changed = {d['original'] for d in decisions if d['impureSignatureDifferences'] == ['borrow']}
     if changed != {'changed', 'flaggedSum', 'labelSum', 'nestedSum', 'plain', 'subtotal'}:
         raise SystemExit(f'revisit borrow differences: {changed}')
+    for d in decisions:
+        count = 2 if d['original'] == 'report' else 1
+        if d['sourceRanking']['proofPaths'] != [['List.foldl_map']] * count:
+            raise SystemExit(f'unexpected ranked proof paths: {d}')
     by_name = {d['original']: d['observedBlockers'] for d in decisions}
     if by_name['plain'] != [{'root': 'plain', 'reason': 'outside-quiet'}]:
         raise SystemExit('expected original-only quiet blocker')

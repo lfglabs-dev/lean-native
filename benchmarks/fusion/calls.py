@@ -27,11 +27,26 @@ def scan(src, work, expected):
     path.write_text(src)
     _, out, _ = timed(['lean', '--run', 'benchmarks/fusion/Calls.lean', path, work], Path.cwd())
     rows = {}
+    rankings = {}
     control = False
     for line in out.decode().splitlines():
         if line.startswith('trial ') and line.endswith('csimp false'):
             continue
         row = json.loads(line)
+        if 'rankEquation' in row:
+            equation = row['rankEquation']
+            paths, ranks = row['proofPaths'], row['siteRanks']
+            if equation in rankings or not paths or len(paths) != len(ranks):
+                raise ValueError(row)
+            for path, rank in zip(paths, ranks):
+                offers = rank['alternatives']
+                if (rank['baseline'] is not None or rank['selected'] is not None
+                        or rank['target'] != 'uncalibrated' or not path
+                        or path not in [rules for rules, _ in offers]
+                        or any(cost is not None for _, cost in offers)):
+                    raise ValueError(row)
+            rankings[equation] = {'proofPaths': paths, 'siteRanks': ranks}
+            continue
         if 'monoControl' in row:
             probe = {x['name']: x for x in row['monoControl']}
             if (control or not row['diagnosticOnly'] or probe['MissingDiagnosticNode']['kind'] != 'missing'
@@ -89,6 +104,10 @@ def scan(src, work, expected):
         rows[root] = row
     if not control or set(rows) != {n + suffix for n in expected for suffix in ['', '.trialFold']}:
         raise ValueError(rows)
+    if set(rankings) != {rows[name]['equation'] for name in expected}:
+        raise ValueError('unpaired site rankings')
+    for name in expected:
+        rows[name]['sourceRanking'] = rankings[rows[name]['equation']]
     return rows
 
 
@@ -110,6 +129,7 @@ def shadow_decision(original, trial):
     a, b = original['impureSignature'], trial['impureSignature']
     differences = [key for key in ('types', 'borrow', 'result') if a[key] != b[key]]
     return {'original': original['root'], 'alternative': trial['root'], 'equation': trial['equation'],
+            'sourceRanking': original['sourceRanking'],
             'observedBlockers': reasons, 'impureSignatureDifferences': differences,
             'unestablished': ['executable-equivalence', 'linked-identity', 'profitability'],
             'baselineCost': None, 'alternativeCost': None, 'selected': original['root'],
@@ -174,7 +194,7 @@ def check(work):
     if spec['held_out'] is not False:
         raise ValueError('not an open fixture')
     before, after = (root / 'programs/order_report.lean').read_text().split('def main ')
-    src = 'module\nmeta import Generate\npublic section\n' + before + '\n#trial_fold off\ndef main ' + after
+    src = 'module\nmeta import Generate\npublic section\n' + before + '\n#trial_fold off rank_sites\ndef main ' + after
     report = scan(src, work, ['report'])
     if any(row['stockMatched'] or row['recordReplayMatched'] for row in report.values()):
         raise ValueError('revisit open report replay result')
@@ -189,6 +209,7 @@ def check(work):
                 row = {'visibility': mode, **result[name]}
                 if not name.endswith('.trialFold'):
                     row['shadowDecision'] = shadow_decision(row, result[name + '.trialFold'])
+                    del row['sourceRanking']
                 print(json.dumps(row))
 
 
