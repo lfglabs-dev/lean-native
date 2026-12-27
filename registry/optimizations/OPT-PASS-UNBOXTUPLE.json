@@ -44,7 +44,7 @@
   "verification_level": {
     "pass_soundness": "pass_sound",
     "continuity_level": "not_applicable",
-    "scope": "Whole-module refinement (`unbox_passSound` in `UnboxPass.lean:37-38`) requiring `ExtRename` and `ExtNorm` oracle hypotheses; `pipeModule_unbox_localUnique` (`PipelineRefines.lean:105`) establishes `LocalUnique` of the unboxed output consumed downstream by Perceus (`PipelineRefines.lean:71,78`)."
+    "scope": "Whole-module refinement (`unbox_passSound` in `UnboxPass.lean:37-38`) requiring `ExtRename` and `ExtNorm` oracle hypotheses; `pipeModule_unbox_localUnique` (`PipelineRefines.lean:199`) establishes `LocalUnique` of the unboxed output consumed downstream by Perceus (`PipelineRefines.lean:131,139`)."
   },
   "trusted_base_delta": {
     "kind": "zero",
