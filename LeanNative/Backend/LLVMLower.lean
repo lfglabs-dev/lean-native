@@ -14,8 +14,8 @@ printed exclusively through `LLVMAst.PP.ppModule` (`ppModule_roundtrip`).
 Unverified string-interpolation LLVM emitters do not exist.
 
 Key lowering invariants:
-- Division / remainder (`udiv`, `urem`, `sdiv`, `srem`) emit explicit zero/INT_MIN guards (and algebraic
-  1-bit signed lowering on `.i1`) so LLVM undefined behavior is impossible across `.i1 .. .i64`.
+- Division / remainder (`udiv`, `urem`, `sdiv`, `srem`) emit an explicit zero guard, and signed ones either divide
+  in a wider type (8 to 32 bits) or guard `INT_MIN / -1` too (64 bits; `.i1` is lowered algebraically), so LLVM undefined behavior is impossible across `.i1 .. .i64`.
 - Shifts (`shl`, `lshr`, `ashr`) mask the shift count to `width - 1` so LLVM overshift poison is impossible.
 - Every SSA definition allocates a monotonically fresh register (`%v<id>_<uid>`), preventing duplicate SSA defs.
 - Every `.jp` allocates a fresh `jpUid`, restores lexical `activeJps` across `.guard`/`.cases` branches,
@@ -293,6 +293,34 @@ def emitRtCall (st : LowerState) (dst? : Option RegName) (retTy : LLVMType)
     some (.call dst? retTy sym args, st.needExtern sym)
   else none
 
+/-- Width in which `minimum / -1` cannot overflow: C computes 8 and 16 bit division in `int`, and `lean.h`
+    computes 32 bit division in `int64_t`. A 64 bit division has none. -/
+def divWideOf? : IntWidth → Option IntWidth
+  | .i8 | .i16 => some .i32
+  | .i32 => some .i64
+  | _ => none
+
+/-- Signed division or remainder in the wider type `ww`, with the zero test as its only guard. -/
+def emitWideDivRem (st : LowerState) (isRem : Bool) (w ww : IntWidth)
+    (lhs rhs : Operand) : Operand × List LLVMInstr × LowerState :=
+  let zero := Operand.constInt w 0
+  let (zBit, st1) := st.freshTmp
+  let (safeDiv, st2) := st1.freshTmp
+  let (wl, st3) := st2.freshTmp
+  let (wr, st4) := st3.freshTmp
+  let (rawRes, st5) := st4.freshTmp
+  let (narrow, st6) := st5.freshTmp
+  let (finRes, st7) := st6.freshTmp
+  (.reg finRes,
+    [ .icmp zBit .eq (.int w) rhs zero
+    , .select safeDiv (.reg zBit) (.int w) (.constInt w 1) rhs
+    , .sext wl w lhs ww
+    , .sext wr w (.reg safeDiv) ww
+    , if isRem then .srem rawRes ww (.reg wl) (.reg wr) else .sdiv rawRes false ww (.reg wl) (.reg wr)
+    , .trunc narrow ww (.reg rawRes) w
+    , .select finRes (.reg zBit) (.int w) (if isRem then lhs else zero) (.reg narrow) ],
+    st7)
+
 /-- Safe unsigned/signed division or remainder sequence eliminating LLVM div-by-zero / INT_MIN UB across `.i1 .. .i64`. -/
 def emitSafeDivRem (st : LowerState) (isSigned isRem : Bool) (s : ScalarTy)
     (lhs rhs : Operand) : Operand × List LLVMInstr × LowerState :=
@@ -328,6 +356,7 @@ def emitSafeDivRem (st : LowerState) (isSigned isRem : Bool) (s : ScalarTy)
         , divInstr
         , .select finRes (.reg zBit) (.int w) fallback (.reg rawRes) ],
         st4)
+    else if let some ww := divWideOf? w then emitWideDivRem st isRem w ww lhs rhs
     else
       let intMin := Operand.constInt w (BitVec.intMin w.bits)
       let negOne := Operand.constInt w (BitVec.allOnes w.bits)

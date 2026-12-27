@@ -4,14 +4,15 @@ import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.WordPeepholePass
 import LeanNative.Proofs.Passes.PerceusUniqPass
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
+import LeanNative.Proofs.Passes.SignedDivBranchProofs
 
 /-!
-# End-to-end refinement of the ten-stage default pipeline
+# End-to-end refinement of the eleven-stage default pipeline
 
 `optimizeModule` runs `InlineCases`, two copy/unbox rounds with fresh initialization folding
 and scalar join factoring in the first, `PerceusReuse`, `WordPeephole`
-and guarded countdown specialization. The last stage requires the runtime contract and
-a bound accumulator when enabled. The no-match corollary needs neither.
+guarded countdown specialization and the branches around signed divisions. The countdown
+stage requires the runtime contract and a bound accumulator when enabled. The no-match corollary needs neither.
 `ModRefines.optimizeModuleCore_refines_of_passes` needs all passes to be `PassSound` for one
 common `WF`. That is false for `PerceusReuse` with `WF := True` (`perceus_not_passSound_anyOracle`).
 So this file chains the stages directly, and every side condition is stated on the module that
@@ -100,7 +101,8 @@ def beforeCountdown (m : Module) := WordPeephole.runModule (PerceusReuse.runModu
 
 /-- Identify the actual input of each stage, ignoring receipts. -/
 theorem optimizeModule_fst (m : Module) :
-    (optimizeModule m).1 = NatCountdownSpec.runModule (beforeCountdown m) := by
+    (optimizeModule m).1 =
+      SignedDivBranch.runModule (NatCountdownSpec.runModule (beforeCountdown m)) := by
   rw [← optimizeModuleCore_eq]; rfl
 
 private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
@@ -120,7 +122,7 @@ private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
       (PerceusReuse.runModule (twoRounds (InlineCases.runModule m))) trivial).2)
   exact (h1.trans h2).trans (h3.trans h4)
 
-/-- All ten stages refine the input under the shim laws and both entry admissions. -/
+/-- All eleven stages refine the input under the shim laws and both entry admissions. -/
 theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
@@ -130,7 +132,8 @@ theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
       m (optimizeModule m).1 := by
   rw [optimizeModule_fst]
   exact (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) (before_refines hX hN hSet hInline hLU)).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2) (natCountdownSpec_passSound spec _ trivial).2)
+    ((ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2) (natCountdownSpec_passSound spec _ trivial).2).trans
+      (SignedDivBranchProofs.signedDivBranch_passSound ext _ _ trivial).2)
 
 theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
@@ -140,7 +143,8 @@ theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitte
     (off : NatCountdownSpec.enabled (beforeCountdown m) = false) :
     ModRefines ext (pipelineAdm AdmI) m (optimizeModule m).1 := by
   rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
-  exact before_refines hX hN hSet hInline hLU
+  exact (before_refines hX hN hSet hInline hLU).trans
+    (SignedDivBranchProofs.signedDivBranch_passSound ext _ _ trivial).2
 
 /-- When InlineCases leaves `m` unchanged, no InlineCases admission is needed. -/
 theorem optimizeModule_refines_of_inlineId {ext : ExtOracle} {m : Module}

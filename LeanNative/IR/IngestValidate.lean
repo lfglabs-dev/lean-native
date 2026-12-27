@@ -375,7 +375,7 @@ theorem validatedByAny_eq (srcs : List (Decl .impure)) (d : LNIR0.Decl) (pkgPfx 
 /-- The local impure declarations and their callee table, collected as `ingestLocalImpureModule` does. -/
 def localImpureSources (pkgPfx : String := "") :
     CoreM (List (Decl .impure) × List (Lean.Name × CalleeInfo)) := do
-  let impureDecls := (impureExt.getState (← getEnv)).toList.map Prod.snd
+  let impureDecls := ConstFold.localImpureDecls (← getEnv)
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do

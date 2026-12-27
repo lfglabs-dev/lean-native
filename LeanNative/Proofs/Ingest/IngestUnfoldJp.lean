@@ -306,10 +306,14 @@ theorem ite_eq_or {α : Type} {P : Prop} [Decidable P] {a b c : α} :
 /-- Scalar intrinsics never produce a world token. -/
 theorem matchScalarPrimOp?_ty {fn : Lean.Name} {op : LNIR0.PrimOp} {ty : LNIRType}
     (h : matchScalarPrimOp? fn = some (op, ty)) : ty ≠ .unit := by
-  unfold matchScalarPrimOp? at h
   intro hty; subst hty
+  have hs : matchSignedPrimOp? fn ≠ some (op, .unit) := fun hm => by
+    obtain ⟨ws, hw⟩ := (signed_entry hm).2.2.typed.defined
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hw
+    obtain ⟨_, _, _, _, ⟨h, _⟩ | ⟨h, _⟩⟩ := (signed_entry hm).2.2.typed.result _ _ hv <;> cases h
+  unfold matchScalarPrimOp? at h
   simp (config := {maxSteps := 5000000}) only [ite_eq_or, Option.some.injEq, Prod.mk.injEq, reduceCtorEq,
-    and_false, or_false] at h
+    and_false, or_false, hs] at h
 
 theorem obj_ne_unit : LNIRType.obj ≠ .unit := fun h => by cases h
 theorem scalar_ne_unit (s : ScalarTy) : LNIRType.scalar s ≠ .unit := fun h => by cases h
