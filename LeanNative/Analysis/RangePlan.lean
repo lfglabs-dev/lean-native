@@ -17,6 +17,7 @@ structure Scan where
   opaq   : List VarId := []
   subs   : List (VarId × VarId) := []
   divs   : List VarId := []
+  cmps   : List VarId := []
   tails  : List (List VarId) := []
   jumps  : List (JoinPointId × List VarId) := []
   joins  : List (JoinPointId × List Param) := []
@@ -37,6 +38,7 @@ def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List V
       real := s.real || !s.countdown f args
       nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats
       subs := match arith? f, args with | some .sub, [a, b] => (b, a) :: s.subs | _, _ => s.subs
+      cmps := if (cmp? f).isSome then args ++ s.cmps else s.cmps
       divs := match arith? f, args with | some .mod, [_, b] | some .div, [_, b] => b :: s.divs | _, _ => s.divs }
   else if (ofNat.lookup f).isSome then
     { s with nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats }
@@ -198,16 +200,24 @@ def effect (before : Size) (p : Plan) (d : Decl) : Nat × Nat :=
   | .ok c => ((measure none {} c).size - before.size, before.ops - (measure (some (2 * p.cfg.M)) {} c).ops)
   | .error _ => (0, 0)
 
-/-- Leave out the tests inside the loop, one by one, whose copies of the rest of the body cost more than they give. -/
-def trim (before : Size) (d : Decl) (start : List (VarId × Nat) → Option Plan) : List VarId → Plan → Plan
+/-- Leave out groups of tests inside the loop, one group after the other. A group goes if it costs more code than it
+    gives, or if it removes no more operations than it has tests: a test takes about as long as the check that an
+    operation on `Nat` makes itself. -/
+def trim (before : Size) (d : Decl) (start : List (VarId × Nat) → Option Plan) : List (List VarId) → Plan → Plan
   | [], p => p
-  | x :: xs, p =>
-    match start (p.cfg.hints.filter (·.1 != x)) with
-    | none => trim before d start xs p
+  | g :: gs, p =>
+    if !g.all fun x => (p.cfg.hints.lookup x).isSome then trim before d start gs p else
+    match start (p.cfg.hints.filter fun h => !g.contains h.1) with
+    | none => trim before d start gs p
     | some q =>
       let (add, gone) := effect before p d
       let (add', gone') := effect before q d
-      trim before d start xs (if add' + perOp * (gone - gone') ≤ add then q else p)
+      let lost := gone - gone'
+      trim before d start gs (if add' < add && (lost ≤ g.length || add' + perOp * lost ≤ add) then q else p)
+
+/-- Each test alone, then each pair: two operands of one operation are of use only together. -/
+def groups (xs : List VarId) : List (List VarId) :=
+  xs.map ([·]) ++ xs.flatMap fun x => xs.filterMap fun y => if x < y then some [x, y] else none
 
 /-- Plans for `d`, the one that removes most first. -/
 def plans (before : Size) (d : Decl) : List Plan :=
@@ -236,8 +246,19 @@ def plans (before : Size) (d : Decl) : List Plan :=
         | none => first
     let final (p : Plan) : Plan := match p.cfg.loop with | some L => { p with tests := loopTests L.cert } | none => p
     let all := if hints.isEmpty then [sums (start []) []] else [sums (start hints) hints, sums (start []) [], start []]
-    let trimmed (p : Plan) := trim before d (fun hs => ((start hs).map final).filter carried) (p.cfg.hints.map (·.1)) p
-    ((all.filterMap (·.map final)).filter carried).map trimmed
+    let again (hints : List (VarId × Nat)) := ((start hints).map final).filter carried
+    let trimmed (p : Plan) := trim before d again (groups (p.cfg.hints.map (·.1))) p
+    -- A counter that stays small needs no test on the bound it is compared with.
+    let counters := s.tails.flatMap fun args => (d.params.zip args).filterMap fun (p, a) =>
+      if s.cmps.contains p.id && !d.params.any (·.id == a) then some a else none
+    let narrow (p : Plan) : Option Plan :=
+      if counters.isEmpty || p.cfg.hints.isEmpty then none else
+        (again (counters.eraseDups.map (·, small) ++ p.cfg.hints.filter (!counters.contains ·.1))).map trimmed
+    let score (p : Plan) : Int := let (add, gone) := effect before p d; perOp * (gone - p.cfg.hints.length : Int) - add
+    let best (p : Plan) : Plan :=
+      let q := trimmed p
+      match narrow p with | some r => if score q < score r then r else q | none => q
+    ((all.filterMap (·.map final)).filter carried).map best
 
 /-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one and does more with it
     than count down, no round allocates or calls a closure, the copy adds few instructions for each
