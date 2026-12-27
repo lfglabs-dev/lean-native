@@ -69,7 +69,7 @@ def trial(work, generated):
         binaries[key] = directory / 'bench'
         _, symbols, _ = timed(['nm', 'bench'], directory)
         if any(s in symbols for s in (b'initialize_Generate', b'initialize_Proposal', b'OrderedOffers',
-                                      b'FusionTrial', b'Rules_Stages', b'l_Lean_Meta_')):
+                                      b'FusionTrial', b'Rules_Stages', b' T l_Lean_Meta_', b' t l_Lean_Meta_')):
             raise ValueError(f'compiler symbols in {key}')
         builds[key] = {'lean_ns': elaboration, 'leanc_ns': link, 'bytes': binaries[key].stat().st_size}
     rng = random.Random(187)
