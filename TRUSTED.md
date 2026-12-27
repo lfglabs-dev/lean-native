@@ -216,7 +216,7 @@ the runtime.
 `LeanNative/Driver/ReplaceGate.lean`, 1019 lines\
 `LeanNative/Driver/KernelOffer.lean`, 263 lines\
 `LeanNative/Driver/KernelRoute.lean`, 217 lines\
-`LeanNative/Driver/FlatLoops.lean`, 310 lines\
+`LeanNative/Driver/FlatLoops.lean`, 326 lines\
 `LeanNative/Driver/PinnedModule.lean`, 141 lines\
 `LeanNative/Transform/FlatShapes.lean`, 324 lines
 
@@ -258,6 +258,8 @@ call an equal function whose loops pass them as arguments. Where the kernel rout
     compiles it alone, and makes the body of `f` in the native module a call of it (`install`). It refuses if `f`, compiled again at the
     end of the file, has other code than stock's (`followsHere`), if an attribute replaces `f`, a helper of `f`, the new function, one
     of its helpers or a constant that the loops consist of, or if parameters or borrow marks differ.
+    It also keeps `f` if `Driver/LoopCells.lean` counts more cells in the loops of the new function. That file is under "Not trusted": a
+    wrong count can only choose the slower of two functions that the other checks accept.
 - **Trusted:** One assumption: the replacement is right. If it is not, the program can give wrong results
   without any error, and no later check compares the kernel with `f`. No theorem is about these checks,
   except that `Replace.every_call_words` and `Replace.installed_program` show what `callsWithWords` gives in
@@ -318,6 +320,12 @@ call an equal function whose loops pass them as arguments. Where the kernel rout
 
 ## Not trusted
 
+`LeanNative/Driver/LoopCells.lean`, 126 lines
+
+Counts on compiled code how many cells a function allocates in its loops. `Driver/FlatLoops.lean` keeps Lean's own
+function if the new one has more. Both functions have passed all other checks by then, so a wrong count costs
+time or memory, and never changes a result. Its `partial` functions walk over code and are not in any proof.
+
 `benchmarks/ordinary/programs.c`, 1235 lines
 
 C counterparts of the programs in `benchmarks/ordinary/programs`, compiled only
@@ -346,7 +354,7 @@ the inductive's recursor; this does not isolate the `recInfo.all` edge, because 
 names the inductive. The axiom is not in `pureKernelTheorems`, and no shipped or registered declaration
 depends on it. Only `LeanNativeTests` imports the file; `LeanNative` and `LeanNativeProofs` do not.
 
-`LeanNative/Tests/FlatLoopsTests.lean`, 162 lines
+`LeanNative/Tests/FlatLoopsTests.lean`, 181 lines
 
 Test of the flat loops, run at elaboration time. It calls `panic` on purpose, in `panicked`, while the pinned module is loaded, and
 asserts that the build then keeps stock's module and that the receipt has the message. Only `LeanNativeTests` imports the file;

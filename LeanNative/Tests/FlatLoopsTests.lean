@@ -13,10 +13,25 @@ def plant (n : String) := "import Lean\nopen Lean Compiler\n" ++ g777 ++ loop "f
 def plantExtern (n : String) := "import Lean\nopen Lean Compiler\n" ++ loop "f" ++ "@[noinline] def other (r a b i : Nat) := r + a + b + i\n" ++
   s!"run_cmd modifyEnv fun env => externAttr.ext.addEntry env ({n}, \{ entries := [.standard `all \"l_other\"] })\n"
 
+/-- A loop in a loop. Lean's code for the inner one returns the tuple it got, filled again, and with `boxed` it also allocates a
+    `UInt64` in every round. The new code returns a new tuple. -/
+def inner (f : String) (boxed : Bool) : String := s!"def {f} (g : Array (Array Nat)) : Nat := Id.run do
+  let mut found := #[0]
+  let mut last{if boxed then " : UInt64" else ""} := 0
+  let mut i := 0
+  while i < found.size do
+    for v in g[found[i]!]! do
+      last := last * 3 + {if boxed then "v.toUInt64" else "v"}
+      if v > i then found := found.push v
+    i := i + 1
+  return found.size + {if boxed then "last.toNat" else "last"}
+"
+
 /-- `(name, program, the definitions with flat loops, those without and a part of the reason)`. -/
 def cases : List (String × String × List Name × List (Name × String)) :=
   let late := "stock's code is not what the definition gives"
   [ ("plain", loop "f" ++ loop "k", [`f, `k], [])
+  , ("cells", inner "f" false ++ inner "k" true, [`k], [(`f, "the new function allocates more in its loops")])
   , ("no loop", "def f (n : Nat) : Nat := n\n", [], [])
   , ("attributes", "@[specialize] " ++ loop "f" ++ "@[never_extract] " ++ loop "h" ++ "@[noinline] " ++ loop "i" ++
       "@[reducible] " ++ loop "j", [`h, `i, `j], [(`f, late)])
@@ -36,6 +51,10 @@ def cases : List (String × String × List Name × List (Name × String)) :=
       (loop "f").replace "a + b" "step a + b" ++ loop "k" ++ "attribute [implemented_by two] step\n", [`f, `k], [])
   , ("called, then replaced", "@[noinline] def one (n : Nat) := n + 1\ndef two (n : Nat) := n + 2\n" ++
       (loop "f").replace "a + b" "one a + b" ++ loop "k" ++ "attribute [implemented_by two] one\n", [`k], [(`f, late)]) ]
+
+-- the deepest loop decides, then the next one
+#guard LoopCells.Cells.more [3, 1, 1] [4, 0, 1] && !LoopCells.Cells.more [4, 0, 1] [3, 1, 1]
+#guard !LoopCells.Cells.more [9, 9] [0, 0, 1] && !LoopCells.Cells.more [2, 1] [2, 1, 0] && LoopCells.Cells.more [1] []
 
 @[noinline] def panicked {α : Type} (a : α) : α := @panic α ⟨a⟩ "planted"
 

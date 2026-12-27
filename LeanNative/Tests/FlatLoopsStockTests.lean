@@ -64,6 +64,15 @@ def nested (n : Nat) : Array Nat × Nat := Id.run do
     i := i + 1
   return (out, total)
 
+def rows (n : Nat) : Nat × Nat := Id.run do
+  let mut total := 1
+  let mut last := 0
+  for i in [0:n] do
+    last := 0
+    for j in [0:i] do last := last * 2 + total % (j + 2)
+    total := total + last
+  return (total, last)
+
 def ten (n : Nat) : List Nat := Id.run do
   let mut a := 0; let mut b := 1; let mut c := 2; let mut d := 3; let mut e := 4
   let mut f := 5; let mut g := 6; let mut h := 7; let mut i := 8; let mut j := 9
@@ -159,7 +168,7 @@ partial def unproved (n : Nat) : Nat := Id.run do
   return a
 
 def main : IO Unit := do
-  for n in [0:7] do IO.println s!\"{two n} {collatz (n + 1)} {nested n} {ten n} {shared n}\"
+  for n in [0:7] do IO.println s!\"{two n} {collatz (n + 1)} {nested n} {rows n} {ten n} {shared n}\"
   IO.println s!\"{three 0 100}|{three 7 8}|{three 9 9}|{three 9 2}|{collatz 27}\"
   IO.println s!\"{early \"hello world\".toUTF8 119} {early \"hello\".toUTF8 119} {inlined 30} {recursive 9} {unproved 40}\"
   IO.println s!\"{← effects 3} {repr ((checked 7).run.run 3)} {repr ((checked 20).run.run 3)}\"
@@ -254,8 +263,11 @@ def checkProgram (h : Harness) : IO Unit := do
     sameRun h out out "loops-stock"
     let text ← IO.FS.readFile (h.path s!"{out}.lnir.ll")
     unless ((text.splitOn "_flat_").length > 1) == (out == "flat") do h.fail s!"{out}: the names in the LLVM text"
-    if out == "flat" then for f in ["two", "early", "collatz", "nested", "ten", "checked", "shared", "told", "stops"] do
+    if out == "flat" then for f in ["two", "early", "collatz", "rows", "ten", "checked", "shared", "told", "stops"] do
       unless isFlat r.stdout f do h.fail s!"{f}: {flatField r.stdout}"
+    -- the inner loop of `nested` would return a new pair each time, where stock's fills one pair again
+    if out == "flat" then unless ((flatField r.stdout).splitOn "\"nested\":\"the new function allocates more").length > 1 do
+      h.fail s!"nested: {flatField r.stdout}"
 
 /-- Each program is accepted or refused with the messages of `lean`, has its effects once, and prints what stock's does. -/
 def checkAgainstStock (h : Harness) (tag : String) (programs : List (String × String × String)) : IO Unit := do

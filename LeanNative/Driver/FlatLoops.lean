@@ -1,3 +1,4 @@
+import LeanNative.Driver.LoopCells
 import LeanNative.Driver.PinnedModule
 import LeanNative.Driver.ReplaceGate
 import LeanNative.Transform.FlatLoops
@@ -16,7 +17,8 @@ The theorem is about values. That the compiled code does the same rests on the c
   constant that the replaced loop or the new one consists of. The body of the loop may have effects; it is passed on as it is.
 * The loop is the library's, written with the library's own instances: the left side of the theorem is the term itself, not one
   that unfolds to it.
-A step that fails, or that panics, leaves `f` as it was, and the receipt says why.
+A step that fails, or that panics, leaves `f` as it was, and the receipt says why. So does a new function that would allocate more
+in its loops than `f` (`Driver/LoopCells.lean`).
 
 Not covered: that two results are the same object in memory (`ptrEq`); loops in `partial` and structurally recursive
 definitions, over other collections, and `while` in other monads than `Id`. -/
@@ -141,9 +143,12 @@ private def specCacheExt : SimplePersistentEnvExtension Compiler.LCNF.Specialize
   specCacheExt%
 
 /-- Compiles `n`. Of the helpers made for this file, only those of `known` are used again: another can hold code from before an
-    attribute was set. A boxed literal is always the same. -/
-def compileFresh (n : Name) (known : Array Name := #[]) : CoreM Unit := do
+    attribute was set. A boxed literal is always the same.
+    Lean removes what is left over from a constant that it takes out of a function only if the constant is new. Here it is not, as
+    `f` made it, so with `clean` Lean's own pass for that runs then. -/
+def compileFresh (n : Name) (known : Array Name := #[]) (clean := true) : CoreM Unit := do
   let mine (helper : Name) := known.any helper.isPrefixOf
+  let before ← getEnv
   modifyEnv fun env =>
     let env := specCacheExt.toEnvExtension.modifyState env fun s =>
       let kept := s.state.2.map₂.foldl (fun m k h => if mine h then m.insert k h else m) {}
@@ -151,7 +156,11 @@ def compileFresh (n : Name) (known : Array Name := #[]) : CoreM Unit := do
     Compiler.LCNF.auxDeclCacheExt.modifyState env fun (keys, all) =>
       let literal (k : Compiler.LCNF.AuxDeclCacheKey) := k.pu == .impure && k.decl.params.isEmpty
       (keys, all.foldl (fun m k h => if literal k || mine h then m else m.erase k) all)
+  if clean then modifyEnv (Compiler.LCNF.passManagerExt.modifyState · fun (names, ps) => (names, { ps with
+    monoPassesNoLambda := ps.monoPassesNoLambda.flatMap fun p =>
+      if p.name == `extractClosed then #[p, .mkPerDeclaration `elimDeadVars .mono (·.elimDeadVars)] else #[p] }))
   Compiler.LCNF.main #[n] {}
+  modifyEnv (Compiler.LCNF.passManagerExt.setState · (Compiler.LCNF.passManagerExt.getState before))
 
 def addChecked (d : Declaration) : CoreM Unit := do
   match (← getEnv).addDeclCore (Core.getMaxHeartbeats (← getOptions)).toUSize defaultMaxRecDepth.toUSize d none with
@@ -168,8 +177,12 @@ def followsHere (info : DefinitionVal) (name : Name) (attrs : Array (Name × Str
   let reached ← BuildExe.reachedHere info.name
   refuseReplaced attrs (reached.filter helper).contains
   addChecked <| .defnDecl { info with name, all := [name] }
-  compileFresh name
-  unless ← BuildExe.sameCode info.name name do throwError "stock's code is not what the definition gives at the end of the file"
+  let start ← getEnv
+  let same (clean : Bool) : CoreM Bool := do
+    setEnv start
+    compileFresh name (clean := clean)
+    BuildExe.sameCode info.name name
+  unless ← same true <||> same false do throwError "stock's code is not what the definition gives at the end of the file"
   return reached
 
 /-- Adds the equal definition `name` and the theorem, compiles it, and returns the functions made for it. Of the program's own
@@ -190,6 +203,9 @@ def addFlat (info : DefinitionVal) (name : Name) (attrs : Array (Name × String)
   let (others, made) := (← BuildExe.reachedHere name).partition old.contains
   if let some n := others.find? (!known.contains ·) then throwError "the new function calls {n}, and the old one does not"
   refuseReplaced attrs made.contains
+  let was := LoopCells.ofRoot before info.name (!before.contains ·)
+  let now := LoopCells.ofRoot (← getEnv) name made.contains
+  if now.more was then throwError "the new function allocates more in its loops: cells by depth {now}, before {was}"
   return made
 
 /-! ## The program -/
