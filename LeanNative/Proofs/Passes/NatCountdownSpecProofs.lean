@@ -1,8 +1,11 @@
-import LeanNative.Proofs.Passes.ModRefines
+import LeanNative.Proofs.Passes.ObjTypesProofs
 
 namespace LeanNative.Proofs.Passes.NatCountdownSpecProofs
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
 open LeanNative.Transform.NatCountdownSpec LeanNative.Proofs.Passes.ModRefines
+open LeanNative.Analysis.ObjTypes (typed objParams outside)
+open LeanNative.Proofs.Passes.ObjTypes (Rules Objs ObjExt objAdm typed_run)
+open LeanNative.Proofs.Ingest (isObjVal HeapConf)
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some i64_clamp obsClosed_word)
 
 abbrev Post := Val → Heap → Prop
@@ -11,10 +14,11 @@ def small : Val → Bool
   | .imm n => decide (n < 2^63)
   | _ => false
 
-/-- Only representable tags enter the fast path. The semantics also allows
-    abstract non-runtime values; the guard sends those to the original code. -/
+/-- Only representable tags enter the fast path. `test` speaks only of objects: the C code of `is_scalar`
+    looks at the lowest bit of its argument, so it answers `1` for the word `3` too. `ObjTypes.typed_run`
+    shows the premise for the parameter that the guard tests. -/
 structure NatShimSpec (ext : ExtOracle) : Prop where
-  test : ∀ v h Q, ext "lean_native_rt_is_scalar" [v] h Q ↔
+  test : ∀ v, isObjVal v = true → ∀ h Q, ext "lean_native_rt_is_scalar" [v] h Q ↔
     Q (.word .i8 (if small v then 1 else 0)) h
   unbox : ∀ n, n < 2^63 → ∀ h Q, ext "lean_native_rt_unbox" [.imm n] h Q ↔ Q (word n) h
   eq : ∀ n m, n < 2^63 → m < 2^63 → ∀ h Q, ext "lean_native_rt_nat_dec_eq" [.imm n,.imm m] h Q ↔
@@ -23,8 +27,9 @@ structure NatShimSpec (ext : ExtOracle) : Prop where
     ext "lean_native_rt_nat_sub" [.imm n,.imm m] h Q ↔ Q (.imm (n-m)) h
   cast : ∀ n, n < 2^63 → ∀ h Q, ext "lean_native_rt_uint64_of_nat" [.imm n] h Q ↔ Q (word n) h
 
-def admitted : DeclAdmitted := fun _ ps _ e _ =>
-  ∀ n a, ps = params n a → e.lookup? 1 ≠ none
+/-- On entry the accumulator has a value, and what is declared `.obj` holds an object. -/
+def admitted : DeclAdmitted := fun fn ps roots e h =>
+  (∀ n a, ps = params n a → e.lookup? 1 ≠ none) ∧ objAdm fn ps roots e h
 
 variable {p t : ProgEnv} {e o cap : VarEnv} {h : Heap} {Q R : Post} {k j : Code}
   {fn : String} {m : Module} {ext : ExtOracle} {n : Nat}
@@ -134,7 +139,6 @@ private theorem predWord (n : Nat) (h : Heap) :
     evalPrimOp (.sub .i64) [word (n+1), evalLit (.word .i64 1)] h = some (word n) := by
   have add : BitVec.ofNat 64 (n+1) = BitVec.ofNat 64 n + 1 := by rw [BitVec.ofNat_add]; rfl
   simp [evalPrimOp, word, evalLit, i64_clamp, add, BitVec.add_sub_cancel]
-  rfl
 
 private theorem nonzero (bound : n + 1 < 2^63) :
     (evalLit (Lit.word .i64 0).normalized == word (n+1)) = false := by
@@ -244,6 +248,7 @@ private theorem invoke {x : VarId} {s : ScalarTy} {f : String} {v r : Val}
 
 private theorem entry {d : Decl} (spec : NatShimSpec ext) (cl : clear m)
     (hd : m.decls.find? (·.name == fn) = some d) (ad : ∀ a b, d.params = params a b → e.lookup? 1 ≠ none)
+    (ho : Objs (objParams d.params) e)
     (he : OmniEval (progOf ext m) e [] h d.body Q)
     (same : OmniEval (progOf ext (mapped m)) e [] h d.body Q) :
     OmniEval (progOf ext (mapped m)) e [] h (runDecl d).body Q := by
@@ -258,14 +263,8 @@ private theorem entry {d : Decl} (spec : NatShimSpec ext) (cl : clear m)
   subst fn
   obtain ⟨v,hv⟩ := Option.ne_none_iff_exists'.mp (ad a b hp)
   rw [src] at same he ⊢
-  have h0 : e.lookup? 0 ≠ none := by
-    intro bad
-    cases he with
-    | letLit hc =>
-      cases hc with
-      | callInternal ha | callExtern ha => simp [List.mapM_cons,lookup_bind,bad] at ha
-  obtain ⟨u,hu⟩ := Option.ne_none_iff_exists'.mp h0
-  refine invoke (cl _ (by simp)) hu (spec.test u h) ?_
+  obtain ⟨u,hu,hob⟩ := ho 0 (by rw [hp]; exact List.mem_cons_self ..)
+  refine invoke (cl _ (by simp)) hu (spec.test u hob h) ?_
   cases hs : small u with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -290,19 +289,18 @@ private theorem entry {d : Decl} (spec : NatShimSpec ext) (cl : clear m)
     have h3 : x ≠ 3 := fun h => by subst x; exact absurd gt (by decide)
     simp [lookup_bind,h2,h3,hw]
 
-private theorem sim {js : JPEnv} (spec : NatShimSpec ext) (cl : clear m)
-    (he : OmniEval (progOf ext m) e js h k Q) : OmniEval (progOf ext (mapped m)) e js h k Q := by
-  induction he with
-  | ret a b c => exact .ret a b c
-  | letLit _ i => exact .letLit i
-  | letOp a b _ i => exact .letOp a b i
-  | alloc a b c _ i => exact .alloc a b c i
-  | reuse a b c d _ i => exact .reuse a b c d i
-  | rcInc a b _ i => exact .rcInc a b i
-  | rcDec a b _ i => exact .rcDec a b i
-  | @callInternal env js heap dst ty fn xs vs d ce k q r ha hd hp hc _ ib ik =>
-    refine .callInternal (d := runDecl _) ha ((findDecl m _).trans
-      (congrArg (Option.map runDecl) hd)) hp (entry spec cl hd ?_ hc ib) ik
+private theorem sim (spec : NatShimSpec ext) (cl : clear m) : Rules (progOf ext m) fun e js h k Q =>
+    OmniEval (progOf ext m) e js h k Q ∧ OmniEval (progOf ext (mapped m)) e js h k Q where
+  ret a b c := ⟨.ret a b c, .ret a b c⟩
+  letLit i := ⟨.letLit i.1, .letLit i.2⟩
+  letOp a b _ i := ⟨.letOp a b i.1, .letOp a b i.2⟩
+  alloc a b c i := ⟨.alloc a b c i.1, .alloc a b c i.2⟩
+  reuse a b c d i := ⟨.reuse a b c d i.1, .reuse a b c d i.2⟩
+  rcInc a b i := ⟨.rcInc a b i.1, .rcInc a b i.2⟩
+  rcDec a b i := ⟨.rcDec a b i.1, .rcDec a b i.2⟩
+  callInternal {env js heap dst ty fn xs vs d ce k q r} ha hd hp ho ib _ ik := by
+    refine ⟨.callInternal ha hd hp ib.1 fun v t q => (ik v t q).1, .callInternal (d := runDecl _) ha ((findDecl m _).trans
+      (congrArg (Option.map runDecl) hd)) hp (entry spec cl hd ?_ ho ib.1 ib.2) fun v t q => (ik v t q).2⟩
     intro a b eq
     rw [eq] at hp
     cases vs with
@@ -311,27 +309,29 @@ private theorem sim {js : JPEnv} (spec : NatShimSpec ext) (cl : clear m)
       cases vs with
       | nil => cases hp
       | cons w vs => cases vs <;> cases hp; simp [lookup_bind]
-  | callExtern ha hd hx _ ik => exact .callExtern ha ((findDecl m _).trans
-      (congrArg (Option.map runDecl) hd)) hx ik
-  | cases a b _ i => exact .cases a b i
-  | jp _ i => exact .jp i
-  | jmp a b c _ i => exact .jmp a b c i
-  | guardTrue a _ i => exact .guardTrue a i
-  | guardFalse a _ i => exact .guardFalse a i
+  callExtern ha hd hx _ ik := ⟨.callExtern ha hd hx fun v t q => (ik v t q).1, .callExtern ha ((findDecl m _).trans
+    (congrArg (Option.map runDecl) hd)) hx fun v t q => (ik v t q).2⟩
+  cases a b i := ⟨.cases a b i.1, .cases a b i.2⟩
+  jp i := ⟨.jp i.1, .jp i.2⟩
+  jmp a b c _ i := ⟨.jmp a b c i.1, .jmp a b c i.2⟩
+  guardTrue a i := ⟨.guardTrue a i.1, .guardTrue a i.2⟩
+  guardFalse a i := ⟨.guardFalse a i.1, .guardFalse a i.2⟩
 
 theorem natCountdownSpec_passSound (spec : NatShimSpec ext) :
-    PassSound ext admitted (fun _ => True) runModule := by
-  intro m _
-  refine ⟨trivial, ?_⟩
+    PassSound ext admitted (fun m => ObjExt m.externSigs ext) runModule := by
+  intro m X
+  refine ⟨by unfold runModule; split <;> exact X, ?_⟩
   unfold runModule
   split
   case isFalse => exact ModRefines.refl _ _ _
   rename_i on
+  obtain ⟨on,ty⟩ := Bool.and_eq_true_iff.mp on
   have cl := of_decide_eq_true (Bool.and_eq_true_iff.mp on).2
   intro fn d hd
   refine ⟨runDecl d, by rw [findDecl,hd]; rfl, rfl, ?_⟩
   intro roots e h Q ad _ he
-  exact entry spec cl hd ad he (sim spec cl he)
+  have run := typed_run (sim spec cl) ty X (List.mem_of_find?_eq_some hd) ad.2 he
+  exact (entry spec cl hd ad.1 ad.2.1 run.1 run.2).mono fun _ _ q => q.1
 
 /- A total model of the five required equations. The pointer case is an
    abstract boxed zero. Unboxing a pointer has no derivation. -/
@@ -347,6 +347,14 @@ def model : ExtOracle
 theorem model_spec : NatShimSpec model := by
   constructor <;> intros <;> rfl
 
+/-- The model keeps to the C signatures. -/
+theorem model_objExt (sigs) : ObjExt sigs model := by
+  intro f s hs vs h Q _ hh he
+  unfold model at he
+  split at he <;> first
+    | exact he.elim
+    | (cases hs; exact ⟨he, fun hb => (by first | rfl | exact absurd hb (by decide)), hh⟩)
+
 def exampleTail : Code := .call 7 (.scalar .i64) "count" [5,6] (.ret 7)
 def sample (c : Code) : Decl :=
   { name := "count", params := params "n" "a", retTy := .scalar .i64, recursive := true, body := c }
@@ -358,6 +366,17 @@ def unguarded : Code := .call 3 (.scalar .i64) "lean_native_rt_unbox" [0]
 
 theorem countdown_fires : runModule ref = singleton (guarded (source exampleTail) inner) := rfl
 
+/-- A function `main x w` that calls `count` with the argument `x`. -/
+def caller (x : VarId) : Decl where
+  name := "main"
+  params := LeanNative.Transform.NatCountdownSpec.params "x" "w"
+  retTy := .scalar .i64
+  body := .call 2 (.scalar .i64) "count" [x, 1] (.ret 2)
+
+/-- With the word `w` as argument the guard would test a word, so nothing is rewritten. -/
+theorem word_argument_silent : enabled { ref with decls := caller 0 :: ref.decls } = true ∧
+    enabled { ref with decls := caller 1 :: ref.decls } = false := by decide +kernel
+
 private theorem base {u : Val} {h' : Heap} {v : Val}
     (eq : ∀ q, model "lean_native_rt_nat_dec_eq" [u,.imm 0] h q ↔ q (.word .i8 1) h)
     (dec : heapRcDec h u 1 = some h') (wf : valWellFormed h' v = true) (q : Q v h') :
@@ -366,6 +385,10 @@ private theorem base {u : Val} {h' : Heap} {v : Val}
     rfl rfl ((eq _).mpr ⟨rfl,rfl⟩) ?_)
   rintro _ _ ⟨rfl,rfl⟩
   exact .cases rfl rfl (.rcDec rfl dec (.ret rfl wf q))
+
+private theorem objs_entry {u v : Val} (hu : isObjVal u = true) :
+    Objs (objParams (params "n" "a")) [(1,v),(0,u)] := by
+  intro x hx; rw [List.mem_singleton.mp hx]; exact ⟨u, rfl, hu⟩
 
 theorem countdown_positive :
     OmniEval (progOf model (runModule ref)) [(1,word 9),(0,.imm 1)] [] {}
@@ -386,12 +409,13 @@ theorem countdown_positive :
       rfl rfl rfl (base (u := .imm 0) (v := word 0) (h' := {}) (fun _ => Iff.rfl)
         (by simp [heapRcDec,heapRcDecAux]) rfl rfl) ?_
     rintro _ _ rfl; exact .ret rfl rfl rfl
-  obtain ⟨d,hd,_,hr⟩ := (natCountdownSpec_passSound model_spec ref trivial).2
+  obtain ⟨d,hd,_,hr⟩ := (natCountdownSpec_passSound model_spec ref (model_objExt _)).2
     "count" (sample (source exampleTail)) rfl
   rw [countdown_fires] at hd
   change some (sample (guarded (source exampleTail) inner)) = some d at hd
   cases hd
-  exact hr [] _ _ _ (fun _ _ _ => Option.some_ne_none (word 9)) (obsClosed_word 0) he
+  exact hr [] _ _ _ ⟨fun _ _ _ => Option.some_ne_none (word 9), objs_entry rfl, fun _ hp => nomatch hp⟩
+    (obsClosed_word 0) he
 
 theorem unguarded_not_modRefines : ¬ ModRefines model admitted ref (singleton unguarded) := by
   intro r
@@ -399,11 +423,15 @@ theorem unguarded_not_modRefines : ¬ ModRefines model admitted ref (singleton u
   change some (sample unguarded) = some d at hd
   cases hd
   let heap : Heap := { nextAddr := 1, cells := [(0,⟨2,0,[],[]⟩)] }
+  have heapConf : HeapConf heap := by
+    intro p hp v hv
+    cases List.mem_singleton.mp hp
+    cases hv
   have he : OmniEval (progOf model ref) [(1,word 9),(0,.ptr 0)] [] heap
       (source exampleTail) (fun v _ => v = word 9) :=
     base (u := .ptr 0) (v := word 9) (fun _ => Iff.rfl) (by rw [heapRcDec,heapRcDecAux] <;> first | rfl | decide) rfl rfl
-  have bad := hr [] [(1,word 9),(0,.ptr 0)] heap _ (fun _ _ _ => Option.some_ne_none (word 9))
-    (obsClosed_word 9) he
+  have bad := hr [] [(1,word 9),(0,.ptr 0)] heap _
+    ⟨fun _ _ _ => Option.some_ne_none (word 9), objs_entry rfl, heapConf⟩ (obsClosed_word 9) he
   cases bad with
   | callInternal _ hf => cases hf
   | callExtern ha _ hx =>

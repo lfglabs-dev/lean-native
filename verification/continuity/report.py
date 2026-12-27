@@ -86,7 +86,7 @@ def program():
     return data
 
 
-TREE = 'af4a9c2a4c8970db155f8cdde6f32760489bcf600a73022aefa984554a0fe0d6'
+TREE = '7278c380794136858eb64f6c4e5ca5c1a985499947c9c862f4f82a33e3f0cd2f'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -504,7 +504,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '8ecf9b08757eb978070ac6491b58b45c6e430241616251b26c4f2452efa30652'
+TRUSTED_TEXT = '0de141467510d5a6b55752154391182279cd2caac39abace4fb31816de0f659d'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -786,6 +786,7 @@ def report(artifact_receipt: dict | None = None):
         ('perceus-reuse', 'PerceusReuse.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
         ('nat-countdown-spec', 'NatCountdownSpec.runModule'),
+        ('range-spec', 'RangeSpec.runModule'),
     ]:
         raise ValueError('review default pass inventory')
 
