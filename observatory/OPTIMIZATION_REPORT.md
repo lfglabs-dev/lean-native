@@ -9,7 +9,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | 1. Extracted examples | 14 |
 | 2. Distinct rules | 67 |
 | 3. Generalized theorem families | 13 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 2529 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 2531 |
 | 5. Integrated certified transformations | 12 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
@@ -23,7 +23,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | `Driver/Optimize.lean` raw string-emitted helper theorems | 12 |
 | `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 7 |
 | Trusted entries (`TRUSTED.md`, hard cap `<= 6`) | 4 |
-| Trusted files / total trusted LOC | 4 files / 3623 LOC |
+| Trusted files / total trusted LOC | 4 files / 3700 LOC |
 
 ## 3. Partitioned Corpus & 4-Stage Survival Funnel
 
