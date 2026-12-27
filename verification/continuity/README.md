@@ -27,12 +27,20 @@ gives it, and one row for each assumption. `report.py` takes `CONTRACTS` from it
 
 ```sh
 python3 -I verification/continuity/proof_map.py --check            # no compiler; also in test_report.py
-python3 -I verification/continuity/proof_map.py --check-premises   # needs `lake build LeanNativeProofs`
+python3 -I verification/continuity/proof_map.py --check-premises   # needs `lake build LeanNativeProofs`; also reads the axioms
+python3 -I verification/continuity/proof_map.py --check-premises --package x86   # also `arm64`, `image`: build that package first
 python3 -I verification/continuity/proof_map.py --write            # after a change of map.json
 ```
 
 When `--check-premises` says that the map forgets a premise, add it to the theorem in `map.json` with its law. Do not
 change the theorem to fit the map.
+
+[`Measure.lean`](Measure.lean) says for one program which functions fulfil the conditions of the theorems on the edges
+`ingest`, `opt`, `lower` and `heap`. The page explains the numbers.
+
+```sh
+lake env lean --run verification/continuity/Measure.lean FILE.lean   # needs `lake build LeanNativeProofs`; prints JSON
+```
 
 ## Certified frontier (`continuity.v3`)
 

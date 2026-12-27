@@ -12,7 +12,7 @@
   "- `--check` (Python only): each function of the call path exists and its caller names it; each theorem exists once and is in",
   "  `AxiomAudit`; the class of an edge agrees with the premises of its theorems; this page is what the data gives.",
   "- `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the",
-  "  definitions of its conclusion, and compares name, place and text with the data, in both directions.",
+  "  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.",
   "- No check: whether the sentence for a premise is a good description of its Lean text, and whether a theorem speaks about the",
   "  function that production runs. Both were done by reading."
  ],
@@ -56,6 +56,11 @@
    "title": "everything native, no stock C",
    "how": "`--backend=lnir`, and `build-exe` without `--backend`; refuses a program that does not lower whole",
    "ci": "yes"
+  },
+  "machine-code": {
+   "title": "machine code from Lean, by hand",
+   "how": "no command of `lean-native` goes this way. The packages in `verification/machine-code/` have own commands: `x86-entry offer`, `accept`, `check` and `image object`, `check`. A person must link the program",
+   "ci": "no; CI does not build these packages"
   }
  },
  "edges": [
@@ -395,7 +400,7 @@
     }
    ],
    "not_covered": [
-    "No command evaluates `ProgInFragment`, `progSimFrag` or `MangleInjective` for a program, so no build says whether the theorem applies to it.",
+    "The theorem asks `ProgInFragment` and `progSimFrag` of all functions of a file at once. They fail for each of the 24 programs in `benchmarks/ordinary/programs`: see the measure. No build says so.",
     "The theorem speaks about a list of declarations that all lower. The driver skips declarations that do not lower and sends more of them to stock C. That the theorem holds for the kept ones is by reading, not by a theorem.",
     "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both."
    ],
@@ -544,7 +549,7 @@
     }
    ],
    "not_covered": [
-    "No command evaluates `inlineForwardOK`, or the ownership check in `pipeOwnOK`, for a program."
+    "No build evaluates `inlineForwardOK` or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates the first; it holds for the 24 programs."
    ],
    "tests": [
     {
@@ -1073,7 +1078,7 @@
    ],
    "not_covered": [
     "Scalar functions with calls and join points only. No recursion, no closures. Objects: see `heap`.",
-    "No command says for a program which functions are in the fragment.",
+    "No build says which functions are in the fragment. `Measure.lean` does: few are.",
     "The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others."
    ],
    "tests": [
@@ -1899,6 +1904,557 @@
      "ci": true
     }
    ]
+  },
+  {
+   "id": "mc-gate",
+   "after": [
+    "front"
+   ],
+   "from": "elaborated environment and a theorem `f = spec`",
+   "to": "plan for `f`",
+   "class": "validated",
+   "routes": [
+    "machine-code"
+   ],
+   "steps": [
+    {
+     "file": "verification/machine-code/x86-64/entry/Main.lean",
+     "symbol": "offer",
+     "called_from": {
+      "file": "verification/machine-code/x86-64/entry/Main.lean",
+      "symbol": "main"
+     },
+     "note": "searches the proof; not trusted"
+    },
+    {
+     "file": "verification/machine-code/x86-64/entry/Main.lean",
+     "symbol": "accept",
+     "called_from": {
+      "file": "verification/machine-code/x86-64/entry/Main.lean",
+      "symbol": "main"
+     }
+    },
+    {
+     "file": "verification/machine-code/x86-64/entry/Entry/Accept.lean",
+     "symbol": "accept",
+     "called_from": {
+      "file": "verification/machine-code/x86-64/entry/Main.lean",
+      "symbol": "accept"
+     }
+    }
+   ],
+   "checkers": [
+    {
+     "file": "LeanNative/Driver/ReplaceGate.lean",
+     "symbol": "acceptEquation",
+     "when": "for each function",
+     "proved": "no, the Lean kernel checks the theorem again"
+    },
+    {
+     "file": "verification/machine-code/x86-64/entry/Entry/Code.lean",
+     "symbol": "codeRefusalUnsafe",
+     "when": "for each function: which compiled code Lean would run for it",
+     "proved": "no"
+    }
+   ],
+   "not_covered": [
+    "Only for x86-64. The arm64 package has no such command."
+   ],
+   "tests": [
+    {
+     "file": "verification/machine-code/x86-64/entry/test/run.sh",
+     "ci": false
+    }
+   ]
+  },
+  {
+   "id": "mc-compile",
+   "after": [
+    "mc-gate"
+   ],
+   "from": "kernel term `K` of the plan",
+   "to": "machine code of the kernel",
+   "class": "conditionally proved",
+   "routes": [
+    "machine-code"
+   ],
+   "steps": [
+    {
+     "file": "verification/machine-code/x86-64/lower/X86Lower/Search.lean",
+     "symbol": "compile",
+     "called_from": {
+      "file": "verification/machine-code/x86-64/entry/Entry/Stub.lean",
+      "symbol": "compile"
+     },
+     "note": "x86-64"
+    },
+    {
+     "file": "verification/machine-code/arm64/lower/ArmLower/Search.lean",
+     "symbol": "compile",
+     "entry": true,
+     "note": "arm64; no command calls it"
+    }
+   ],
+   "theorems": [
+    {
+     "name": "x86:X86Lower.compile_correct",
+     "role": "general"
+    },
+    {
+     "name": "arm64:ArmLower.compile_correct",
+     "role": "general"
+    },
+    {
+     "name": "x86:X86Lower.compile_total",
+     "role": "general",
+     "note": "With threads and the end of the run."
+    },
+    {
+     "name": "arm64:ArmLower.sum_correct",
+     "role": "instance"
+    }
+   ],
+   "not_covered": [
+    "The kernel language `K` only: loops over words and byte arrays that a person has written as a `K` term. No Lean function is compiled to it.",
+    "`compile` gives nothing for a term that it cannot do. That is not an error, and no theorem says for which terms it answers."
+   ],
+   "tests": [
+    {
+     "file": "verification/machine-code/x86-64/lower/test/run.sh",
+     "ci": false
+    },
+    {
+     "file": "verification/machine-code/arm64/lower/test/run.sh",
+     "ci": false
+    }
+   ]
+  },
+  {
+   "id": "mc-entry",
+   "after": [
+    "mc-compile"
+   ],
+   "from": "kernels for several processors",
+   "to": "one entry: guard, choice of the kernel, return",
+   "class": "conditionally proved",
+   "routes": [
+    "machine-code"
+   ],
+   "steps": [
+    {
+     "file": "verification/machine-code/x86-64/entry/Entry/Stub.lean",
+     "symbol": "compile",
+     "called_from": {
+      "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
+      "symbol": "object"
+     },
+     "note": "x86-64"
+    },
+    {
+     "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
+     "symbol": "compile",
+     "entry": true,
+     "note": "arm64; no command calls it"
+    }
+   ],
+   "checkers": [
+    {
+     "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
+     "symbol": "planChecked",
+     "when": "for each linked program, on x86-64",
+     "proved": "yes: `x86:Entry.check_correct`"
+    }
+   ],
+   "theorems": [
+    {
+     "name": "x86:Entry.check_correct",
+     "role": "general"
+    },
+    {
+     "name": "arm64:Entry.fits_correct",
+     "role": "general"
+    },
+    {
+     "name": "arm64:Entry.check_fits",
+     "role": "support",
+     "note": "What `compile` gives is accepted, and accepted bytes are right."
+    },
+    {
+     "name": "arm64:Entry.compile_check",
+     "role": "support",
+     "note": "What `compile` gives is accepted, and accepted bytes are right."
+    },
+    {
+     "name": "x86:Entry.compile_check",
+     "role": "support",
+     "note": "What `compile` gives is accepted, and accepted bytes are right."
+    },
+    {
+     "name": "arm64:Entry.check_unique",
+     "role": "support",
+     "note": "The checker accepts one string of bytes only."
+    },
+    {
+     "name": "x86:Entry.check_unique",
+     "role": "support",
+     "note": "The checker accepts one string of bytes only."
+    },
+    {
+     "name": "x86:Entry.entry_forms",
+     "role": "support",
+     "note": "All instructions are in the list that was compared with a processor."
+    },
+    {
+     "name": "arm64:Entry.entry_accepted",
+     "role": "instance"
+    },
+    {
+     "name": "arm64:Entry.entry_fits",
+     "role": "instance"
+    },
+    {
+     "name": "x86:Entry.entry_accepted",
+     "role": "instance"
+    }
+   ],
+   "not_covered": [
+    "One plan, `filterPlan`, for one function: `multiplesOf3`."
+   ],
+   "tests": [
+    {
+     "file": "verification/machine-code/x86-64/entry/test/run.sh",
+     "ci": false
+    },
+    {
+     "file": "verification/machine-code/arm64/entry/test/run.sh",
+     "ci": false
+    }
+   ]
+  },
+  {
+   "id": "mc-link",
+   "after": [
+    "mc-entry",
+    "object",
+    "stock-object"
+   ],
+   "from": "bytes of the entry and the other objects",
+   "to": "linked file with these bytes and only known branches to them",
+   "class": "validated",
+   "routes": [
+    "machine-code"
+   ],
+   "steps": [
+    {
+     "file": "verification/machine-code/image/Image/Object.lean",
+     "symbol": "object",
+     "called_from": {
+      "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
+      "symbol": "object"
+     },
+     "note": "makes the object file; not trusted"
+    },
+    {
+     "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
+     "symbol": "checked",
+     "called_from": {
+      "file": "verification/machine-code/x86-64/entry/Main.lean",
+      "symbol": "check"
+     }
+    }
+   ],
+   "checkers": [
+    {
+     "file": "verification/machine-code/image/Image/Check.lean",
+     "symbol": "check",
+     "when": "for each linked program",
+     "proved": "yes: `image:Image.check_sound` and `image:Image.callers_sound`"
+    }
+   ],
+   "theorems": [
+    {
+     "name": "image:Image.check_sound",
+     "role": "general"
+    },
+    {
+     "name": "image:Image.callers_sound",
+     "role": "general"
+    },
+    {
+     "name": "x86:Entry.receipt_checked",
+     "role": "support",
+     "note": "An accepted receipt means that the checks have passed."
+    },
+    {
+     "name": "arm64:Entry.receipt_checked",
+     "role": "support",
+     "note": "An accepted receipt means that the checks have passed."
+    },
+    {
+     "name": "arm64:Entry.receipt_fits",
+     "role": "support",
+     "note": "An accepted receipt means that the checks have passed."
+    },
+    {
+     "name": "x86:Entry.program_accepted",
+     "role": "instance"
+    },
+    {
+     "name": "arm64:Entry.program_accepted",
+     "role": "instance"
+    }
+   ],
+   "not_covered": [
+    "The check is about the entry and the branches to it, not about the rest of the program.",
+    "image/BUILD-EXE.md: ThinLTO must be off, and the linker needs `-z separate-loadable-segments`."
+   ],
+   "tests": [
+    {
+     "file": "verification/machine-code/image/test/link.sh",
+     "ci": false
+    },
+    {
+     "file": "verification/machine-code/image/test/tamper.py",
+     "ci": false
+    }
+   ]
+  },
+  {
+   "id": "mc-load",
+   "after": [
+    "mc-link"
+   ],
+   "from": "linked file",
+   "to": "memory of the process",
+   "class": "trusted",
+   "routes": [
+    "machine-code"
+   ],
+   "steps": [
+    {
+     "file": "verification/machine-code/image/Image/Loader.lean",
+     "symbol": "Loaded",
+     "entry": true,
+     "note": "a definition: the loader is outside"
+    }
+   ],
+   "assumes": "The loader of the system puts the file in memory as `Image.Loaded` says, and nothing changes the code afterwards.",
+   "theorems": [
+    {
+     "name": "image:Image.loaded_exists",
+     "role": "support",
+     "note": "For each file there is such a memory, so the assumption is not empty."
+    }
+   ],
+   "tests": [
+    {
+     "file": "verification/machine-code/image/test/link.sh",
+     "ci": false
+    }
+   ]
+  },
+  {
+   "id": "mc-word",
+   "after": [
+    "mc-load"
+   ],
+   "from": "instructions `cpuid` and `xgetbv`",
+   "to": "the word that says which features the processor has",
+   "class": "conditionally proved",
+   "routes": [
+    "machine-code"
+   ],
+   "steps": [
+    {
+     "file": "verification/machine-code/x86-64/entry/Entry/CpuWord.lean",
+     "symbol": "cpuWordBytes",
+     "called_from": {
+      "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
+      "symbol": "object"
+     }
+    }
+   ],
+   "theorems": [
+    {
+     "name": "x86:Entry.cpuWord_true",
+     "role": "general"
+    },
+    {
+     "name": "x86:Entry.feature_word_true",
+     "role": "general"
+    }
+   ],
+   "not_covered": [
+    "The program computes the word once and keeps it. That it keeps it, and that two threads read it whole, is not proved (x86-64/entry/RESULT.md).",
+    "On arm64 the caller gives the word. Nothing is proved about how it is made."
+   ],
+   "tests": [
+    {
+     "file": "verification/machine-code/x86-64/entry/test/word.py",
+     "ci": false
+    }
+   ]
+  },
+  {
+   "id": "mc-call",
+   "after": [
+    "mc-load",
+    "mc-word"
+   ],
+   "from": "a call of the entry in the linked file",
+   "to": "the result of the Lean function in registers and memory",
+   "class": "conditionally proved",
+   "routes": [
+    "machine-code"
+   ],
+   "steps": [
+    {
+     "file": "verification/machine-code/x86-64/entry/Main.lean",
+     "symbol": "check",
+     "called_from": {
+      "file": "verification/machine-code/x86-64/entry/Main.lean",
+      "symbol": "main"
+     },
+     "note": "gives the two checks that the theorems ask for"
+    }
+   ],
+   "theorems": [
+    {
+     "name": "x86:Entry.call_correct",
+     "role": "general"
+    },
+    {
+     "name": "arm64:Entry.call_correct",
+     "role": "general"
+    },
+    {
+     "name": "arm64:Entry.object_call_correct",
+     "role": "general"
+    },
+    {
+     "name": "x86:Entry.call_total",
+     "role": "general",
+     "note": "With threads and the end of the run. RESULT.md: no state is shown that satisfies all premises."
+    },
+    {
+     "name": "arm64:Installed.call_correct",
+     "role": "general",
+     "note": "The same for a bare kernel without entry."
+    },
+    {
+     "name": "arm64:Installed.object_call_correct",
+     "role": "general",
+     "note": "The same for a bare kernel without entry."
+    },
+    {
+     "name": "x86:Entry.multiplesOf3_correct",
+     "role": "instance"
+    },
+    {
+     "name": "x86:Entry.program_correct",
+     "role": "instance"
+    },
+    {
+     "name": "arm64:Entry.multiplesOf3_correct",
+     "role": "instance"
+    }
+   ],
+   "not_covered": [
+    "The premise on the caller is about compiled code of this project or of clang. No theorem gives it."
+   ],
+   "tests": [
+    {
+     "file": "verification/machine-code/x86-64/entry/test/example.sh",
+     "ci": false
+    },
+    {
+     "file": "verification/machine-code/arm64/entry/test/example.sh",
+     "ci": false
+    }
+   ]
+  },
+  {
+   "id": "mc-wrapper",
+   "after": [
+    "mc-call",
+    "ingest"
+   ],
+   "from": "LNIR0 wrapper around the entry",
+   "to": "the array that the Lean function gives",
+   "class": "conditionally proved",
+   "routes": [
+    "machine-code"
+   ],
+   "steps": [
+    {
+     "file": "LeanNative/Transform/Replace/ArrayWrapper.lean",
+     "symbol": "arrayWrapper",
+     "entry": true,
+     "note": "nothing in the driver or in `x86-entry` calls it"
+    }
+   ],
+   "theorems": [
+    {
+     "name": "LeanNative.Replace.arrayWrapper_ok",
+     "role": "general",
+     "note": "For any function on arrays whose entry obeys `Contracts`."
+    },
+    {
+     "name": "x86:Entry.wrapper_on_machine",
+     "role": "instance"
+    },
+    {
+     "name": "x86:Entry.machine_entry",
+     "role": "instance"
+    },
+    {
+     "name": "LeanNative.Replace.contracts_met",
+     "role": "support",
+     "note": "`Contracts` can be met."
+    }
+   ],
+   "not_covered": [
+    "`Entry` calls the entry in the CPU model, the wrapper is LNIR0. Between them stands clang; that is the premise `mc-wrapper-call`."
+   ],
+   "tests": [
+    {
+     "file": "verification/machine-code/x86-64/entry/test/example.sh",
+     "ci": false
+    }
+   ]
+  },
+  {
+   "id": "mc-cpu",
+   "after": [
+    "mc-call"
+   ],
+   "from": "step of the CPU model",
+   "to": "step of the processor",
+   "class": "trusted",
+   "routes": [
+    "machine-code"
+   ],
+   "steps": [
+    {
+     "file": "verification/machine-code/x86-64/entry/Main.lean",
+     "symbol": "main",
+     "entry": true,
+     "note": "the user starts the program"
+    }
+   ],
+   "assumes": "The processor does for each instruction what the model says (for x86-64 a fetched model with own changes, `port.patch`; for arm64 the package `vendor`).",
+   "tests": [
+    {
+     "file": "verification/machine-code/x86-64/coverage/compare.py",
+     "what": "each listed form against a processor",
+     "ci": false
+    },
+    {
+     "file": "verification/machine-code/arm64/difftest/compare.py",
+     "what": "random cases against a processor",
+     "ci": false
+    }
+   ]
   }
  ],
  "laws": {
@@ -2148,6 +2704,14 @@
    "by": "nobody",
    "states": "The word is below 2^63."
   },
+  "array-contracts": {
+   "by": "runtime law",
+   "states": "The runtime functions that a wrapper on arrays calls (size, conversion, empty array) and the kernel in machine code act as the model says."
+  },
+  "array-fits": {
+   "by": "nobody",
+   "states": "The array fits in memory."
+  },
   "step": {
    "by": "step",
    "states": "The production step itself gave this result. If it gives another, there is nothing to prove."
@@ -2179,6 +2743,72 @@
   "well-formed": {
    "by": "nobody",
    "states": "The LLVM module has only names and constants that the printer can write. Production does not test this. It tests that the text parses back, which is what is needed."
+  },
+  "mc-rule": {
+   "by": "step",
+   "states": "The plan comes as a `Rule`: together with a proof that its guard is enough and what its result is. Lean makes no rule without these proofs. One plan is in the tree, `filterPlan`."
+  },
+  "mc-bounds": {
+   "by": "nobody",
+   "states": "The kernel is in bounds for these arguments. The entry around the kernel has a guard that gives this; a call of the bare kernel has none."
+  },
+  "mc-entry-check": {
+   "by": "checked per program",
+   "states": "The checker accepts the bytes of the entry for the plan. `x86-entry check` runs it.",
+   "checker": {
+    "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
+    "symbol": "planChecked",
+    "proved": "yes, `x86:Entry.check_correct`"
+   }
+  },
+  "mc-arm-fits": {
+   "by": "nobody",
+   "states": "The bytes are an entry for the task. `check_fits` gives this from the checker, but no command runs the checker on arm64. For one example the Lean kernel has run it (`entry_accepted`)."
+  },
+  "mc-image-check": {
+   "by": "checked per program",
+   "states": "The checker accepts the linked file: it holds the bytes at the symbol, and all branches to them come from the given objects.",
+   "checker": {
+    "file": "verification/machine-code/image/Image/Check.lean",
+    "symbol": "check",
+    "proved": "yes, `image:Image.check_sound` and `image:Image.callers_sound`"
+   }
+  },
+  "mc-loaded": {
+   "by": "runtime law",
+   "states": "The memory is what a loader makes from the file, as `Image.Loaded` says: segments at their addresses, only the relocations of the file applied, code not changed."
+  },
+  "mc-agree": {
+   "by": "runtime law",
+   "states": "The memory of the CPU model has, at the entry and at the branch, the bytes that the loader put there, and they can be run."
+  },
+  "mc-load-layout": {
+   "by": "runtime law",
+   "states": "The loader uses pages of at least 4096 bytes and a base address that fits them."
+  },
+  "mc-caller": {
+   "by": "nobody",
+   "states": "The caller does what the C convention asks: arguments, buffer and return address in their places, memory readable and writable, no overlap."
+  },
+  "mc-heap": {
+   "by": "nobody",
+   "states": "The array and the empty array are in the heap of the model, and the second has room."
+  },
+  "mc-wrapper-call": {
+   "by": "nobody",
+   "states": "A call of the entry in LNIR0 is the call in the CPU model (`machineCall`): the compiled wrapper puts the arguments in the registers, and memory holds the heap of the model."
+  },
+  "ordinary-code": {
+   "by": "nobody",
+   "states": "The ordinary compiled code of the function computes the function. The wrapper calls it when the machine code does not run."
+  },
+  "mc-cpu-valid": {
+   "by": "runtime law",
+   "states": "The machine is one that Linux has set up, as the CPU model describes it: `cpuid` and `xgetbv` answer rightly, on each core."
+  },
+  "mc-total": {
+   "by": "nobody",
+   "states": "Only one thread runs, no signal comes, and the code after the return ends."
   }
  },
  "packages": {
@@ -2191,6 +2821,56 @@
     "LeanNative"
    ],
    "build": "lake build LeanNativeProofs"
+  },
+  "image": {
+   "dir": "verification/machine-code/image",
+   "imports": [
+    "Image.Proof"
+   ],
+   "roots": [
+    "Image"
+   ],
+   "build": "lake build"
+  },
+  "arm64": {
+   "dir": "verification/machine-code/arm64/entry",
+   "imports": [
+    "Entry.Example",
+    "Entry.User",
+    "Entry.Receipt",
+    "Image.Proof",
+    "ArmLower.Instances",
+    "Installed.Call"
+   ],
+   "roots": [
+    "Entry",
+    "Installed",
+    "ArmLower",
+    "Image",
+    "LeanNative",
+    "Feas"
+   ],
+   "build": "lake build"
+  },
+  "x86": {
+   "dir": "verification/machine-code/x86-64/entry",
+   "imports": [
+    "Entry.Joined",
+    "Entry.User",
+    "Entry.Receipt",
+    "Entry.Example",
+    "Entry.Forms",
+    "Entry.CpuWordProof",
+    "Entry.Feature"
+   ],
+   "roots": [
+    "Entry",
+    "Installed",
+    "X86Lower",
+    "Image",
+    "LeanNative"
+   ],
+   "build": "verification/machine-code/x86-64/fetch.sh, then lake build"
   }
  },
  "theorems": {
@@ -5191,6 +5871,1443 @@
    "package": "main",
    "premises": [],
    "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg32 (LeanNative.Proofs.Continuity.x86Rotl32ChachaBytes.set 10 69) 16 0 (UInt32.toBitVec 1) (UInt32.toBitVec 1) ≠ some (LeanNative.Proofs.Continuity.rotl32ChachaSpec 1 1).toBitVec"
+  },
+  "LeanNative.Replace.arrayWrapper_ok": {
+   "file": "LeanNative/Proofs/Replace/ArrayWrapperProof.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "run",
+     "name": "here",
+     "in": "",
+     "type": "List.find? (fun x => x.name == w.name) P.decls = some (LeanNative.Replace.arrayWrapper w)"
+    },
+    {
+     "law": "array-contracts",
+     "name": "c",
+     "in": "",
+     "type": "LeanNative.Replace.Contracts P w f Room Cpu"
+    },
+    {
+     "law": "array-contracts",
+     "name": "ordinary",
+     "in": "",
+     "type": "LeanNative.Replace.Computes P w.ordinary w.owned f"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Replace.Computes",
+     "type": "env.lookup? x = some (LeanNative.Semantics.Val.ptr a)"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Replace.Computes",
+     "type": "h.lookup? a = some (LeanNative.Replace.arrayCell rc xs)"
+    },
+    {
+     "law": "array-fits",
+     "name": "a",
+     "in": "LeanNative.Replace.Computes",
+     "type": "LeanNative.Replace.ArrayFits xs"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Replace.Computes",
+     "type": "∀ (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), LeanNative.Replace.Gives w.owned h a rc xs (f xs) v h' → LeanNative.Semantics.OmniEval P (env.bind dst v) jps h' rest Q"
+    }
+   ],
+   "gives": "LeanNative.Replace.Computes P w.name w.owned f"
+  },
+  "LeanNative.Replace.contracts_met": {
+   "file": "LeanNative/Proofs/Replace/ArrayWrapperProof.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "step-model",
+     "name": "free",
+     "in": "",
+     "type": "∀ (n : String), n ∈ [LeanNative.Replace.rtSize, LeanNative.Replace.rtToNat, LeanNative.Replace.rtEmpty, w.cpuWord, w.entry] → List.find? (fun x => x.name == n) ds = none"
+    }
+   ],
+   "gives": "LeanNative.Replace.Contracts { decls := ds, extCall := LeanNative.Replace.ideal w f } w f (fun x x_1 => True) fun x => True"
+  },
+  "image:Image.check_sound": {
+   "file": "verification/machine-code/image/Image/Proof.lean",
+   "package": "image",
+   "premises": [
+    {
+     "law": "mc-image-check",
+     "name": "h",
+     "in": "",
+     "type": "Image.check f name code callers = Except.ok r"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "a",
+     "in": "",
+     "type": "Image.Loaded P f r.view b m"
+    }
+   ],
+   "gives": "Image.view f = Except.ok r.view ∧ r.sites ≠ [] ∧ ∀ {P b : Nat} {m : Image.Memory}, Image.Loaded P f r.view b m → Image.Installed r.view.machine code m (b + r.addr) (List.map (fun x => b + x) r.sites)",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms."
+  },
+  "image:Image.callers_sound": {
+   "file": "verification/machine-code/image/Image/Proof.lean",
+   "package": "image",
+   "premises": [
+    {
+     "law": "mc-image-check",
+     "name": "h",
+     "in": "",
+     "type": "Image.check f name code callers = Except.ok r"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "",
+     "type": "c ∈ callers"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "",
+     "type": "u ∈ us"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "",
+     "type": "site ∈ r.sites"
+    }
+   ],
+   "gives": "(∀ (c : ByteArray), c ∈ callers → ∃ us, Image.uses r.view.machine name c = Except.ok us ∧ ∀ (u : Image.Caller), u ∈ us → ∃ site, site ∈ r.sites ∧ Image.From f name r.view c u site) ∧ ∀ (site : Nat), site ∈ r.sites → ∃ c, c ∈ callers ∧ ∃ u, Image.From f name r.view c u site",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms."
+  },
+  "image:Image.loaded_exists": {
+   "file": "verification/machine-code/image/Image/Proof.lean",
+   "package": "image",
+   "premises": [
+    {
+     "law": "step",
+     "name": "h",
+     "in": "",
+     "type": "Image.view f = Except.ok v"
+    },
+    {
+     "law": "mc-load-layout",
+     "name": "page",
+     "in": "",
+     "type": "∃ k, 12 ≤ k ∧ P = 2 ^ k"
+    },
+    {
+     "law": "mc-load-layout",
+     "name": "aligned",
+     "in": "",
+     "type": "∀ (s : Image.Seg), s ∈ v.loads → P ∣ s.align"
+    },
+    {
+     "law": "mc-load-layout",
+     "name": "base",
+     "in": "",
+     "type": "P ∣ b"
+    },
+    {
+     "law": "mc-load-layout",
+     "name": "fixed",
+     "in": "",
+     "type": "v.fixed = true → b = 0"
+    },
+    {
+     "law": "mc-load-layout",
+     "name": "fits",
+     "in": "",
+     "type": "∀ (s : Image.Seg), s ∈ v.loads → b + s.vaddr + s.memsz ≤ 2 ^ 64"
+    }
+   ],
+   "gives": "∃ m, Image.Loaded P f v b m",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms."
+  },
+  "arm64:ArmLower.compile_correct": {
+   "file": "verification/machine-code/arm64/lower/ArmLower/Search.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "step",
+     "name": "h",
+     "in": "",
+     "type": "ArmLower.compile k = some bytes"
+    },
+    {
+     "law": "mc-bounds",
+     "name": "hb",
+     "in": "",
+     "type": "k.inBounds xs = true"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "ArmLower.Before k xs bytes s"
+    }
+   ],
+   "gives": "Arm64.StepReaches prog (ArmLower.After k xs s) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:ArmLower.sum_correct": {
+   "file": "verification/machine-code/arm64/lower/ArmLower/Instances.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "mc-bounds",
+     "name": "hb",
+     "in": "",
+     "type": "ArmLower.Programs.sumK.inBounds xs = true"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "ArmLower.Before ArmLower.Programs.sumK xs ArmLower.sumCode s"
+    }
+   ],
+   "gives": "Arm64.StepReaches prog (ArmLower.After ArmLower.Programs.sumK xs s) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.fits_correct": {
+   "file": "verification/machine-code/arm64/entry/Entry/Correct.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "mc-arm-fits",
+     "name": "h",
+     "in": "",
+     "type": "Entry.Fits T bytes"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "Entry.Called cpu T xs s"
+    },
+    {
+     "law": "mc-caller",
+     "name": "h4",
+     "in": "",
+     "type": "(s.pc Unit Unit).toNat % 4 = 0"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hm",
+     "in": "",
+     "type": "ArmLower.Mapped (s.mem Unit Unit) (s.pc Unit Unit) bytes"
+    }
+   ],
+   "gives": "ArmLower.Reaches cpu prog (Entry.Returned T xs s ((s.regs Unit Unit).regs 30#5)) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.check_fits": {
+   "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "mc-rule",
+     "name": "r",
+     "in": "",
+     "type": "Entry.Rule"
+    },
+    {
+     "law": "mc-entry-check",
+     "name": "h",
+     "in": "",
+     "type": "Entry.check r.toPlan f g bytes = true"
+    }
+   ],
+   "gives": "Entry.Fits r.task bytes",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.compile_check": {
+   "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "step",
+     "name": "h",
+     "in": "",
+     "type": "Entry.compile p = some b"
+    }
+   ],
+   "gives": "Entry.check p b.base b.sve b.bytes = true",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.check_unique": {
+   "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "run",
+     "name": "h1",
+     "in": "",
+     "type": "Entry.check p f g b1 = true"
+    },
+    {
+     "law": "run",
+     "name": "h2",
+     "in": "",
+     "type": "Entry.check p f g b2 = true"
+    }
+   ],
+   "gives": "b1 = b2",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.entry_accepted": {
+   "file": "verification/machine-code/arm64/entry/Entry/Example.lean",
+   "package": "arm64",
+   "premises": [],
+   "gives": "Entry.check Entry.filterPlan (ArmLower.search Entry.filterPlan.base) (ArmLower.search Entry.filterSve) (Installed.bits Entry.entryCode) = true",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.entry_fits": {
+   "file": "verification/machine-code/arm64/entry/Entry/Example.lean",
+   "package": "arm64",
+   "premises": [],
+   "gives": "Entry.Fits Entry.filterPlan.task (Installed.bits Entry.entryCode)",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.receipt_checked": {
+   "file": "verification/machine-code/arm64/entry/Entry/Receipt.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "step",
+     "name": "h",
+     "in": "",
+     "type": "(Entry.receipt name accept file code callers).accepted = true"
+    }
+   ],
+   "gives": "accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name accept file code callers).image = Except.ok (rep.addr, rep.sites)",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.receipt_fits": {
+   "file": "verification/machine-code/arm64/entry/Entry/Receipt.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "mc-rule",
+     "name": "r",
+     "in": "",
+     "type": "Entry.Rule"
+    },
+    {
+     "law": "step",
+     "name": "h",
+     "in": "",
+     "type": "(Entry.receipt name (Entry.check r.toPlan f g) file code callers).accepted = true"
+    }
+   ],
+   "gives": "Entry.Fits r.task (Installed.bits code) ∧ ∃ rep, Image.check file name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name (Entry.check r.toPlan f g) file code callers).image = Except.ok (rep.addr, rep.sites)",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.program_accepted": {
+   "file": "verification/machine-code/arm64/entry/Entry/Example.lean",
+   "package": "arm64",
+   "premises": [],
+   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerObject] = Except.ok Entry.report",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.call_correct": {
+   "file": "verification/machine-code/arm64/entry/Entry/Call.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "mc-arm-fits",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.Fits T (Installed.bits code)"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name code callers = Except.ok rep"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "rep.view.machine = Image.Machine.aarch64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "run",
+     "name": "hsite",
+     "in": "",
+     "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hpc",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree m (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "Entry.Called cpu T xs s"
+    }
+   ],
+   "gives": "∃ call, ArmLower.Reaches cpu prog (Entry.Returned T xs s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.object_call_correct": {
+   "file": "verification/machine-code/arm64/entry/Entry/Call.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "mc-arm-fits",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.Fits T (Installed.bits code)"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name code callers = Except.ok rep"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "rep.view.machine = Image.Machine.aarch64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "run",
+     "name": "hsite",
+     "in": "",
+     "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "a",
+     "in": "Image.From",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "p ∈ ps"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "i < u.size"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "∀ (p : Image.Patch), p ∈ ps → i < p.start ∨ p.stop ≤ i"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "i < u.size"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "i < u.size"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "m.phys x = m.phys (b + a + i)"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "rep.view.machine = Image.Machine.x86_64"
+    },
+    {
+     "law": "mc-caller",
+     "name": "a",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "a",
+     "in": "",
+     "type": "Installed.Agree m (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "a",
+     "in": "",
+     "type": "Entry.Called cpu T xs s"
+    }
+   ],
+   "gives": "∃ c, c ∈ callers ∧ ∃ u, Image.From file name rep.view c u site ∧ ∀ {cpu : ArmLower.Cpu} {xs : List LeanNative.Loop.Arg} {s : Feas.St}, s.pc Unit Unit = BitVec.ofNat 64 (b + site) → Installed.Agree m (s.mem Unit Unit) → Entry.Called cpu T xs s → ArmLower.Reaches cpu prog (Entry.Returned T xs s (if (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Installed.call_correct": {
+   "file": "verification/machine-code/arm64/installed/Installed/Call.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "step",
+     "name": "hc",
+     "in": "",
+     "type": "ArmLower.compile k = some (Installed.bits code)"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check f name code callers = Except.ok r"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "r.view.machine = Image.Machine.aarch64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P f r.view b m"
+    },
+    {
+     "law": "mc-bounds",
+     "name": "hi",
+     "in": "",
+     "type": "k.inBounds xs = true"
+    },
+    {
+     "law": "run",
+     "name": "hs",
+     "in": "",
+     "type": "site ∈ r.sites"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hr",
+     "in": "",
+     "type": "s.status Unit Unit = AsmCore.ExecStatus.Running"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hpc",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree m (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "a",
+     "in": "",
+     "type": "LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs"
+    },
+    {
+     "law": "mc-caller",
+     "name": "a",
+     "in": "",
+     "type": "∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false"
+    }
+   ],
+   "gives": "∃ call, have s' := Installed.arrive call (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Installed.object_call_correct": {
+   "file": "verification/machine-code/arm64/installed/Installed/Call.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "step",
+     "name": "hc",
+     "in": "",
+     "type": "ArmLower.compile k = some (Installed.bits code)"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check f name code callers = Except.ok r"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "r.view.machine = Image.Machine.aarch64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P f r.view b m"
+    },
+    {
+     "law": "mc-bounds",
+     "name": "hi",
+     "in": "",
+     "type": "k.inBounds xs = true"
+    },
+    {
+     "law": "run",
+     "name": "hs",
+     "in": "",
+     "type": "site ∈ r.sites"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hr",
+     "in": "",
+     "type": "s.status Unit Unit = AsmCore.ExecStatus.Running"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hpc",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree m (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "a",
+     "in": "Image.From",
+     "type": "Image.Loaded P f r.view b m"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "p ∈ ps"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "i < u.size"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "∀ (p : Image.Patch), p ∈ ps → i < p.start ∨ p.stop ≤ i"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "i < u.size"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "i < u.size"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "m.phys x = m.phys (b + a + i)"
+    },
+    {
+     "law": "gives",
+     "name": "a",
+     "in": "Image.Copied",
+     "type": "r.view.machine = Image.Machine.x86_64"
+    },
+    {
+     "law": "mc-caller",
+     "name": "a",
+     "in": "",
+     "type": "LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs"
+    },
+    {
+     "law": "mc-caller",
+     "name": "a",
+     "in": "",
+     "type": "∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false"
+    }
+   ],
+   "gives": "∃ c, c ∈ callers ∧ ∃ u, Image.From f name r.view c u site ∧ have s' := Installed.arrive (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "arm64:Entry.multiplesOf3_correct": {
+   "file": "verification/machine-code/arm64/entry/Entry/User.lean",
+   "package": "arm64",
+   "premises": [
+    {
+     "law": "mc-arm-fits",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.Fits Entry.filterPlan.task (Installed.bits code)"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name code callers = Except.ok rep"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "rep.view.machine = Image.Machine.aarch64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "run",
+     "name": "hsite",
+     "in": "",
+     "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hpc",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree m (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "Entry.ArrayCall cpu xs s"
+    }
+   ],
+   "gives": "∃ call, ArmLower.Reaches cpu prog (fun u => Entry.Answer xs s u ∧ Entry.Returned Entry.filterPlan.task [LeanNative.Loop.Arg.bytes (Entry.flat xs)] s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5) u) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+  },
+  "x86:X86Lower.compile_correct": {
+   "file": "verification/machine-code/x86-64/lower/X86Lower/Search.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "step",
+     "name": "h",
+     "in": "",
+     "type": "X86Lower.compile k = some bytes"
+    },
+    {
+     "law": "mc-bounds",
+     "name": "hb",
+     "in": "",
+     "type": "k.inBounds xs = true"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "X86Lower.Before k (X86Lower.features k) xs bytes cfg fp v base ret a m"
+    }
+   ],
+   "gives": "Kernels.Vec.Reaches cfg fp v (X86Lower.After k xs v ret a m) a m",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:X86Lower.compile_total": {
+   "file": "verification/machine-code/x86-64/lower/X86Lower/Search.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "step",
+     "name": "h",
+     "in": "",
+     "type": "X86Lower.compile k = some bytes"
+    },
+    {
+     "law": "mc-bounds",
+     "name": "hb",
+     "in": "",
+     "type": "k.inBounds xs = true"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "X86Lower.Before k (X86Lower.features k) xs bytes X.config X.footprint v base ret (Kernels.Vec.registers u) v.mem"
+    },
+    {
+     "law": "mc-total",
+     "name": "caller",
+     "in": "",
+     "type": "∀ (b : Kernels.Vec.Registers) (m' : X86.Contents), X86Lower.After k xs v ret (Kernels.Vec.registers u) v.mem b m' → Kernels.Vec.Halts X b { kernel := v.kernel, mem := m', trace := v.trace }"
+    },
+    {
+     "law": "mc-total",
+     "name": "valid",
+     "in": "",
+     "type": "X.footprint.Valid"
+    },
+    {
+     "law": "mc-total",
+     "name": "alone",
+     "in": "",
+     "type": "X86.User.Alone X.footprint { machine := s, world := (), trace := [] } 0 v"
+    },
+    {
+     "law": "mc-total",
+     "name": "ready",
+     "in": "",
+     "type": "s.threads.get 0 = X86.User.Thread.ready u"
+    },
+    {
+     "law": "mc-total",
+     "name": "plain",
+     "in": "",
+     "type": "X86.User.Plain u"
+    },
+    {
+     "law": "mc-total",
+     "name": "idle",
+     "in": "",
+     "type": "v.kernel.Plain 0"
+    }
+   ],
+   "gives": "X86.User.Total X86.x86Isa X.config X.scope.linux (X86.User.World.reliableOutput 1#64) { machine := s, world := (), trace := [] } fun x => (X86.Demo.goal X.text).post",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.check_correct": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Correct.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "mc-rule",
+     "name": "r",
+     "in": "",
+     "type": "Entry.Rule"
+    },
+    {
+     "law": "mc-entry-check",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.check r.toPlan f g bytes = true"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "Entry.Called r.toPlan xs bytes h fp v base ret (r.moved a) m"
+    }
+   ],
+   "gives": "Kernels.Vec.Reaches h fp v (Entry.Returned r.toPlan (r.post xs) xs v ret (r.moved a) m) a m",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.compile_check": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Stub.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "step",
+     "name": "h",
+     "in": "",
+     "type": "Entry.compile p = some b"
+    }
+   ],
+   "gives": "Entry.check p b.base b.fast b.bytes = true",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.check_unique": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Stub.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "run",
+     "name": "h1",
+     "in": "",
+     "type": "Entry.check p f g b1 = true"
+    },
+    {
+     "law": "run",
+     "name": "h2",
+     "in": "",
+     "type": "Entry.check p f g b2 = true"
+    }
+   ],
+   "gives": "b1 = b2",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.entry_forms": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Forms.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "mc-entry-check",
+     "name": "h",
+     "in": "",
+     "type": "Entry.check p f g bytes = true"
+    },
+    {
+     "law": "run",
+     "name": "i",
+     "in": "",
+     "type": "X86Lower.Item"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "",
+     "type": "i ∈ is"
+    }
+   ],
+   "gives": "∃ is, bytes = List.flatMap (fun x => x.bytes) is ∧ ∀ (i : X86Lower.Item), i ∈ is → i.bytes ≠ [] ∧ X86Lower.Listed i",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.entry_accepted": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Example.lean",
+   "package": "x86",
+   "premises": [],
+   "gives": "Entry.check Entry.filterPlan (X86Lower.search Entry.filterBase true) (X86Lower.search Entry.filterFast true) (Installed.bits Entry.entryCode) = true",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.receipt_checked": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Receipt.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "step",
+     "name": "a",
+     "in": "",
+     "type": "(Entry.receipt p f g file code callers).accepted = true"
+    }
+   ],
+   "gives": "Entry.check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.x86_64 ∧ (Entry.receipt p f g file code callers).image = Except.ok (rep.addr, rep.sites)",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.program_accepted": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Example.lean",
+   "package": "x86",
+   "premises": [],
+   "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerObject] = Except.ok Entry.report",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.cpuWord_true": {
+   "file": "verification/machine-code/x86-64/entry/Entry/CpuWordProof.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "step",
+     "name": "made",
+     "in": "",
+     "type": "Entry.cpuWordBytes = some bytes"
+    },
+    {
+     "law": "mc-cpu-valid",
+     "name": "valid",
+     "in": "",
+     "type": "h.Valid e"
+    },
+    {
+     "law": "mc-caller",
+     "name": "text",
+     "in": "",
+     "type": "X86.User.PointsTo v.kernel.space fp m X86.AccessKind.execute base bytes"
+    },
+    {
+     "law": "mc-caller",
+     "name": "textLow",
+     "in": "",
+     "type": "base + bytes.length < 2 ^ 47"
+    },
+    {
+     "law": "mc-caller",
+     "name": "rip",
+     "in": "",
+     "type": "a.int.rip = X86.Bits.ofNat 64 base"
+    },
+    {
+     "law": "mc-caller",
+     "name": "slot",
+     "in": "",
+     "type": "X86.User.PointsTo v.kernel.space fp m X86.AccessKind.read (X86.Bits.toNat (a.int.gpr.get X86.Gpr.rsp)) (X86.Bits.toBytes ret)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "slotLow",
+     "in": "",
+     "type": "X86.Bits.toNat (a.int.gpr.get X86.Gpr.rsp) < 2 ^ 47"
+    },
+    {
+     "law": "mc-caller",
+     "name": "slotAligned",
+     "in": "",
+     "type": "X86.Bits.toNat (a.int.gpr.get X86.Gpr.rsp) % 8 = 0"
+    },
+    {
+     "law": "mc-caller",
+     "name": "retLow",
+     "in": "",
+     "type": "X86.Bits.toNat ret < 2 ^ 47"
+    }
+   ],
+   "gives": "Kernels.Vec.Reaches h fp v (Entry.WordBack h ret a m) a m",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.feature_word_true": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Feature.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "mc-cpu-valid",
+     "name": "valid",
+     "in": "",
+     "type": "h.Valid e"
+    },
+    {
+     "law": "mc-cpu-valid",
+     "name": "read",
+     "in": "",
+     "type": "h.osxsave = true → xcr0 = h.xcr0.toBits"
+    }
+   ],
+   "gives": "Entry.FeatureWordTrue h (Entry.wordOf (h.cfg.cpu j).reports h.osxsave xcr0)",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.call_correct": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Call.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "mc-rule",
+     "name": "r",
+     "in": "",
+     "type": "Entry.Rule"
+    },
+    {
+     "law": "mc-entry-check",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.check r.toPlan f g (Installed.bits code) = true"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name code callers = Except.ok rep"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "rep.view.machine = Image.Machine.x86_64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "run",
+     "name": "hs",
+     "in": "",
+     "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree (Installed.Used (b + rep.addr) code.size (b + site)) m fp v mem"
+    },
+    {
+     "law": "mc-caller",
+     "name": "rip",
+     "in": "",
+     "type": "a.int.rip = X86.Bits.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "ready",
+     "in": "",
+     "type": "Entry.Ready r.toPlan xs cfg fp v (Installed.isCall m (b + site)) back (r.moved a) mem"
+    }
+   ],
+   "gives": "Kernels.Vec.Reaches cfg fp v (Entry.Done r.toPlan (r.post xs) xs v (Installed.isCall m (b + site)) (b + site) back (r.moved a) mem) a mem",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.call_total": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Call.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "mc-rule",
+     "name": "r",
+     "in": "",
+     "type": "Entry.Rule"
+    },
+    {
+     "law": "mc-entry-check",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.check r.toPlan f g (Installed.bits code) = true"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name code callers = Except.ok rep"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "rep.view.machine = Image.Machine.x86_64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "run",
+     "name": "hs",
+     "in": "",
+     "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree (Installed.Used (b + rep.addr) code.size (b + site)) m X.footprint v v.mem"
+    },
+    {
+     "law": "mc-caller",
+     "name": "rip",
+     "in": "",
+     "type": "u.rip = X86.Bits.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "args",
+     "in": "",
+     "type": "Entry.Ready r.toPlan xs X.config X.footprint v (Installed.isCall m (b + site)) back (r.moved (Kernels.Vec.registers u)) v.mem"
+    },
+    {
+     "law": "mc-total",
+     "name": "caller",
+     "in": "",
+     "type": "∀ (c : Kernels.Vec.Registers) (mem' : X86.Contents), Entry.Done r.toPlan (r.post xs) xs v (Installed.isCall m (b + site)) (b + site) back (r.moved (Kernels.Vec.registers u)) v.mem c mem' → Kernels.Vec.Halts X c { kernel := v.kernel, mem := mem', trace := v.trace }"
+    },
+    {
+     "law": "mc-total",
+     "name": "valid",
+     "in": "",
+     "type": "X.footprint.Valid"
+    },
+    {
+     "law": "mc-total",
+     "name": "alone",
+     "in": "",
+     "type": "X86.User.Alone X.footprint { machine := s, world := (), trace := [] } 0 v"
+    },
+    {
+     "law": "mc-total",
+     "name": "ready",
+     "in": "",
+     "type": "s.threads.get 0 = X86.User.Thread.ready u"
+    },
+    {
+     "law": "mc-total",
+     "name": "plain",
+     "in": "",
+     "type": "X86.User.Plain u"
+    },
+    {
+     "law": "mc-total",
+     "name": "idle",
+     "in": "",
+     "type": "v.kernel.Plain 0"
+    }
+   ],
+   "gives": "X86.User.Total X86.x86Isa X.config X.scope.linux (X86.User.World.reliableOutput 1#64) { machine := s, world := (), trace := [] } fun x => (X86.Demo.goal X.text).post",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.multiplesOf3_correct": {
+   "file": "verification/machine-code/x86-64/entry/Entry/User.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "mc-entry-check",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.check Entry.filterPlan f g (Installed.bits code) = true"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name code callers = Except.ok rep"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "rep.view.machine = Image.Machine.x86_64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view n m"
+    },
+    {
+     "law": "run",
+     "name": "hs",
+     "in": "",
+     "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree (Installed.Used (n + rep.addr) code.size (n + site)) m fp v mem"
+    },
+    {
+     "law": "mc-caller",
+     "name": "rip",
+     "in": "",
+     "type": "a.int.rip = X86.Bits.ofNat 64 (n + site)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "s",
+     "in": "",
+     "type": "Entry.ArrayCall h fp v (Installed.isCall m (n + site)) back xs a mem"
+    }
+   ],
+   "gives": "Kernels.Vec.Reaches h fp v (Entry.Answer v (Installed.isCall m (n + site)) (n + site) back xs (Entry.multiplesOf3 xs) a mem) a mem",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.program_correct": {
+   "file": "verification/machine-code/x86-64/entry/Entry/User.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "gate-accept",
+     "name": "e",
+     "in": "",
+     "type": "prog = Entry.multiplesOf3"
+    },
+    {
+     "law": "mc-entry-check",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.check Entry.filterPlan f g (Installed.bits code) = true"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file name code callers = Except.ok rep"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "rep.view.machine = Image.Machine.x86_64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view n m"
+    },
+    {
+     "law": "run",
+     "name": "hs",
+     "in": "",
+     "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree (Installed.Used (n + rep.addr) code.size (n + site)) m fp v mem"
+    },
+    {
+     "law": "mc-caller",
+     "name": "rip",
+     "in": "",
+     "type": "a.int.rip = X86.Bits.ofNat 64 (n + site)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "s",
+     "in": "",
+     "type": "Entry.ArrayCall h fp v (Installed.isCall m (n + site)) back xs a mem"
+    }
+   ],
+   "gives": "Kernels.Vec.Reaches h fp v (Entry.Answer v (Installed.isCall m (n + site)) (n + site) back xs (prog xs) a mem) a mem",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.wrapper_on_machine": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Joined.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "mc-image-check",
+     "name": "p",
+     "in": "",
+     "type": "Entry.Program file name code callers rep"
+    },
+    {
+     "law": "step",
+     "name": "here",
+     "in": "",
+     "type": "List.find? (fun x => x.name == w.name) P.decls = some (LeanNative.Replace.arrayWrapper w)"
+    },
+    {
+     "law": "array-contracts",
+     "name": "others",
+     "in": "",
+     "type": "Entry.Others P w W.Room (Entry.FeatureWordTrue cfg)"
+    },
+    {
+     "law": "mc-wrapper-call",
+     "name": "entry",
+     "in": "",
+     "type": "∀ (args : List LeanNative.Semantics.Val) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop), Entry.machineCall cfg W file code rep args h Q → P.extCall w.entry args h Q"
+    },
+    {
+     "law": "ordinary-code",
+     "name": "ordinary",
+     "in": "",
+     "type": "LeanNative.Replace.Computes P w.ordinary w.owned Entry.multiplesOf3"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Replace.Computes",
+     "type": "env.lookup? x = some (LeanNative.Semantics.Val.ptr a)"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Replace.Computes",
+     "type": "h.lookup? a = some (LeanNative.Replace.arrayCell rc xs)"
+    },
+    {
+     "law": "array-fits",
+     "name": "a",
+     "in": "LeanNative.Replace.Computes",
+     "type": "LeanNative.Replace.ArrayFits xs"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Replace.Computes",
+     "type": "∀ (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), LeanNative.Replace.Gives w.owned h a rc xs (Entry.multiplesOf3 xs) v h' → LeanNative.Semantics.OmniEval P (env.bind dst v) jps h' rest Q"
+    }
+   ],
+   "gives": "LeanNative.Replace.Computes P w.name w.owned Entry.multiplesOf3",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "x86:Entry.machine_entry": {
+   "file": "verification/machine-code/x86-64/entry/Entry/Joined.lean",
+   "package": "x86",
+   "premises": [
+    {
+     "law": "mc-image-check",
+     "name": "p",
+     "in": "",
+     "type": "Entry.Program file name code callers rep"
+    },
+    {
+     "law": "mc-heap",
+     "name": "hs",
+     "in": "",
+     "type": "h.lookup? src = some (LeanNative.Replace.arrayCell rc xs)"
+    },
+    {
+     "law": "mc-heap",
+     "name": "ho",
+     "in": "",
+     "type": "h.lookup? out = some (LeanNative.Replace.arrayCell 1 #[])"
+    },
+    {
+     "law": "array-fits",
+     "name": "fits",
+     "in": "",
+     "type": "LeanNative.Replace.ArrayFits xs"
+    },
+    {
+     "law": "mc-heap",
+     "name": "room",
+     "in": "",
+     "type": "W.Room out xs.size"
+    },
+    {
+     "law": "mc-cpu-valid",
+     "name": "feature",
+     "in": "",
+     "type": "Entry.FeatureWordTrue cfg z"
+    },
+    {
+     "law": "run",
+     "name": "not",
+     "in": "",
+     "type": "¬(xs.size < 2 ^ 59 ∧ z &&& 3#64 = 3#64) → Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.usize 0#64) h"
+    },
+    {
+     "law": "run",
+     "name": "done",
+     "in": "",
+     "type": "∀ (r : BitVec 64), r ≠ 0#64 → Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.usize r) (h.writeCell out (LeanNative.Replace.arrayCell 1 (Entry.multiplesOf3 xs)))"
+    }
+   ],
+   "gives": "Entry.machineCall cfg W file code rep [LeanNative.Semantics.Val.ptr src, LeanNative.Replace.sizeWord (8 * xs.size), LeanNative.Semantics.Val.ptr out, n', LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.usize z] h Q",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
   }
  },
  "result_shapes": {
@@ -5263,6 +7380,96 @@
    "says": "The plan of a fold is well formed.",
    "package": "main",
    "is": "∀ {F : ThreadRules.Fold}, 1 ≤ F.dim → F.dim ≤ 3 → F.seeds.length = F.dim → F.widths.length = F.dim → 2 ≤ F.m → F.m ≤ 2 ^ F.radix → (∀ (s : Nat), s ∈ F.seeds → s < F.m) → (∀ (e : ThreadRules.S), e ∈ F.steps → ThreadRules.S.typed F.widths true e = true) → ThreadRules.S.typed F.widths false F.finish = true → (∀ (e : ThreadRules.S), e ∈ F.steps → ThreadRules.S.bound F.top e < F.m) → (F.red? = none → F.Mat) → (∀ (i : Nat), i < F.dim → ThreadRules.S.width F.widths (F.steps.getD i ThreadRules.S.byte) = F.widths.getD i ThreadRules.W.w8) → (∀ (w : ThreadRules.W), w ∈ F.widths → F.m ≤ w.card) → F.Ok"
+  },
+  "image:Image.Loaded": {
+   "says": "The memory is what the loader makes from the file.",
+   "package": "image",
+   "is": "∀ {P : Nat} {f : ByteArray} {v : Image.View} {b : Nat} {m : Image.Memory}, (∃ k, 12 ≤ k ∧ P = 2 ^ k) → (∀ (s : Image.Seg), s ∈ v.loads → P ∣ s.align) → P ∣ b → (v.fixed = true → b = 0) → (∀ (s : Image.Seg), s ∈ v.loads → b + s.vaddr + s.memsz ≤ 2 ^ 64) → (∀ (i : Nat) (s : Image.Seg) (a : Nat), Image.Quiet P v i s a → Image.byteAt f (s.off + (a - s.vaddr)) = some (m.byte (b + a))) → (∀ (i : Nat) (s : Image.Seg) (a : Nat), Image.Quiet P v i s a → m.r (b + a) = s.r ∧ m.w (b + a) = s.w ∧ m.x (b + a) = s.x) → (∀ (i : Nat) (s : Image.Seg) (a c : Nat), Image.Quiet P v i s a → m.phys c = m.phys (b + a) → c = b + a ∨ ∃ t, t ∈ v.loads ∧ ∃ c', c = b + c' ∧ Image.Shows P t (s.off + (a - s.vaddr)) c') → Image.Loaded P f v b m"
+  },
+  "image:Image.Installed": {
+   "says": "The bytes of the code are in memory, nobody can write them, and each listed branch goes to them.",
+   "package": "image",
+   "is": "∀ {k : Image.Machine} {code : ByteArray} {m : Image.Memory} {a : Nat} {sites : List Nat}, a % 16 = 0 → a + code.size ≤ 2 ^ 64 → (∀ (i : Nat) (h : i < code.size), m.byte (a + i) = code[i]) → (∀ (i : Nat), i < code.size → m.r (a + i) = true ∧ m.w (a + i) = false ∧ m.x (a + i) = true) → (∀ (i : Nat), i < code.size → ∀ (c : Nat), m.phys c = m.phys (a + i) → c = a + i) → (∀ (s : Nat), s ∈ sites → Image.Reaches k m s a) → Image.Installed k code m a sites"
+  },
+  "image:Image.Reaches": {
+   "says": "The branch at this address goes to the code.",
+   "package": "image",
+   "is": "∀ {k : Image.Machine} {m : Image.Memory} {site target : Nat}, site % k.branchAlign = 0 → site + k.branchSize ≤ 2 ^ 64 → (Image.branch k fun i => m.byte (site + i)) = some (↑target - ↑site) → (∀ (i : Nat), i < k.branchSize → m.r (site + i) = true ∧ m.w (site + i) = false ∧ m.x (site + i) = true) → Image.Reaches k m site target"
+  },
+  "image:Image.Copied": {
+   "says": "The function of the object file stands in memory, but for the places that the linker fills.",
+   "package": "image",
+   "is": "∀ {k : Image.Machine} {u : Image.Caller} {c : ByteArray} {m : Image.Memory} {a : Nat}, a + u.size ≤ 2 ^ 64 → u.call + k.branchSize ≤ u.size → (∃ ps, (∀ (p : Image.Patch), p ∈ ps → p.stop ≤ u.size ∧ (p.fits fun i => m.byte (a + i)) = true ∧ ∃ r, r ∈ u.rels ∧ ∃ next form, form ∈ Image.rewrites k (u.byte c) r next ∧ form.patch = p) ∧ ∀ (i : Nat), i < u.size → (∀ (p : Image.Patch), p ∈ ps → i < p.start ∨ p.stop ≤ i) → m.byte (a + i) = u.byte c i) → (∀ (i : Nat), i < u.size → m.r (a + i) = true ∧ m.w (a + i) = false ∧ m.x (a + i) = true) → (∀ (i : Nat), i < u.size → ∀ (x : Nat), m.phys x = m.phys (a + i) → x = a + i) → ((Image.isCall k fun i => m.byte (a + (u.call + i))) = Image.isCall k fun i => u.byte c (u.call + i)) → (k = Image.Machine.x86_64 → Image.shortened (fun i => m.byte (a + i)) u.call = false) → Image.Copied k u c m a"
+  },
+  "image:Image.From": {
+   "says": "The branch comes from this function of this object file.",
+   "package": "image",
+   "is": "∀ {f name : ByteArray} {v : Image.View} {c : ByteArray} {u : Image.Caller} {site : Nat}, (∃ us, Image.uses v.machine name c = Except.ok us ∧ u ∈ us) → (∃ a, site = a + u.call ∧ ∀ {P b : Nat} {m : Image.Memory}, Image.Loaded P f v b m → Image.Copied v.machine u c m (b + a)) → Image.From f name v c u site"
+  },
+  "arm64:ArmLower.After": {
+   "says": "State after the kernel: result, unchanged memory, saved registers.",
+   "package": "arm64",
+   "is": "∀ {k : LeanNative.Loop.K} {xs : List LeanNative.Loop.Arg} {s u : Feas.St}, u.status Unit Unit = AsmCore.ExecStatus.Running → u.pc Unit Unit = (s.regs Unit Unit).regs 30#5 → LeanNative.Loop.Mach.Result (ArmLower.outPtr k s) ((u.regs Unit Unit).regs 0#5) (u.mem Unit Unit).read8 (k.denote xs) → (∀ (a : BitVec 64), (u.mem Unit Unit).perm a = (s.mem Unit Unit).perm a ∧ (¬ArmLower.Buffer k xs s a → (u.mem Unit Unit).cells Unit a = (s.mem Unit Unit).cells Unit a)) → u.sp Unit Unit = s.sp Unit Unit → (∀ (r : BitVec 5), 18 ≤ r.toNat → r.toNat ≤ 30 → (u.regs Unit Unit).regs r = (s.regs Unit Unit).regs r) → (∀ (r : BitVec 5), 8 ≤ r.toNat → r.toNat ≤ 15 → BitVec.setWidth 64 ((u.vregs Unit Unit).regs r) = BitVec.setWidth 64 ((s.vregs Unit Unit).regs r)) → ArmLower.After k xs s u"
+  },
+  "arm64:Entry.Fits": {
+   "says": "The bytes are an entry whose guard and kernels do the task.",
+   "package": "arm64",
+   "is": "fun T bytes => ∃ base sve, Entry.Kernel T base ∧ (∀ (is : ArmLower.Arm), sve = some is → Entry.Kernel T is) ∧ Entry.accepts T base sve bytes = true"
+  },
+  "arm64:Entry.Kernel": {
+   "says": "The instructions do the task when the guard holds.",
+   "package": "arm64",
+   "is": "fun T is => ∀ {rd wr : BitVec 64 → Prop} {cpu : ArmLower.Cpu} {prog : Arm64.CpuProgram} {done : Feas.St → Prop} {xs : List LeanNative.Loop.Arg} {t : LeanNative.Loop.Mach.MSt 128 Nat}, Entry.Typed T.params xs → T.guard.holds xs = true → ArmLower.Allowed cpu is → LeanNative.Loop.Mach.Args rd wr t.x t.m 0 T.params xs → LeanNative.Loop.Mach.Span wr (t.x (LeanNative.Loop.Mach.argCount T.params)) (T.size xs) → Entry.Ends rd wr cpu prog done is t fun t' => T.post xs (t.x (LeanNative.Loop.Mach.argCount T.params)) (t'.x 0) t'.m"
+  },
+  "arm64:Entry.Ends": {
+   "says": "The instructions end behind their last one, in a state with the result.",
+   "package": "arm64",
+   "is": "fun rd wr cpu prog done is t Q => ∀ (s : Feas.St), ArmLower.Sim t s → s.status Unit Unit = AsmCore.ExecStatus.Running → ArmLower.Perms rd wr (s.mem Unit Unit) → ArmLower.At wr (s.mem Unit Unit) (s.pc Unit Unit) is → (∀ (u : Feas.St) (t' : LeanNative.Loop.Mach.MSt 128 Nat), Q t' → ArmLower.Sim t' u → ArmLower.Stay wr s u → u.pc Unit Unit = s.pc Unit Unit + ArmLower.ahead (List.length is) → ArmLower.Reaches cpu prog done u) → ArmLower.Reaches cpu prog done s"
+  },
+  "arm64:Entry.Returned": {
+   "says": "State after the return to the caller.",
+   "package": "arm64",
+   "is": "∀ {T : Entry.Task} {xs : List LeanNative.Loop.Arg} {s : Feas.St} {ret : BitVec 64} {u : Feas.St}, u.status Unit Unit = AsmCore.ExecStatus.Running → u.pc Unit Unit = ret → ((u.regs Unit Unit).regs 1#5 = if T.guard.holds xs = true then 1 else 0) → (T.guard.holds xs = true → T.post xs (T.buffer s) ((u.regs Unit Unit).regs 0#5) (u.mem Unit Unit).read8) → (T.guard.holds xs = false → (u.regs Unit Unit).regs 0#5 = 0) → (∀ (a : BitVec 64), (u.mem Unit Unit).perm a = (s.mem Unit Unit).perm a ∧ (¬(T.guard.holds xs = true ∧ Entry.Buffer T xs s a) → (u.mem Unit Unit).cells Unit a = (s.mem Unit Unit).cells Unit a)) → u.sp Unit Unit = s.sp Unit Unit → (∀ (r : BitVec 5), 18 ≤ r.toNat → r.toNat ≤ 29 → (u.regs Unit Unit).regs r = (s.regs Unit Unit).regs r) → (∀ (r : BitVec 5), 8 ≤ r.toNat → r.toNat ≤ 15 → BitVec.setWidth 64 ((u.vregs Unit Unit).regs r) = BitVec.setWidth 64 ((s.vregs Unit Unit).regs r)) → Entry.Returned T xs s ret u"
+  },
+  "arm64:Entry.Answer": {
+   "says": "State after the call for `multiplesOf3`.",
+   "package": "arm64",
+   "is": "fun xs s u => if xs.size < 2 ^ 60 then (u.regs Unit Unit).regs 1#5 = 1 ∧ (u.regs Unit Unit).regs 0#5 = (s.regs Unit Unit).regs 2#5 ∧ LeanNative.Loop.Mach.rdN (u.mem Unit Unit).read8 ((s.regs Unit Unit).regs 2#5 + BitVec.ofNat 64 (4 * xs.size)) 8 = (Entry.multiplesOf3 xs).size ∧ (∀ (i : Nat) (h : i < (Entry.multiplesOf3 xs).size), LeanNative.Loop.Mach.rdN (u.mem Unit Unit).read8 ((s.regs Unit Unit).regs 2#5 + BitVec.ofNat 64 (4 * i)) 4 = (Entry.multiplesOf3 xs)[i].toNat) ∧ ∀ (a : BitVec 64), ¬Entry.Space xs s a → (u.mem Unit Unit).cells Unit a = (s.mem Unit Unit).cells Unit a else (u.regs Unit Unit).regs 1#5 = 0 ∧ (u.regs Unit Unit).regs 0#5 = 0 ∧ ∀ (a : BitVec 64), (u.mem Unit Unit).cells Unit a = (s.mem Unit Unit).cells Unit a"
+  },
+  "x86:X86Lower.After": {
+   "says": "State after the kernel: result, unchanged memory, saved registers.",
+   "package": "x86",
+   "is": "∀ {k : LeanNative.Loop.K} {xs : List LeanNative.Loop.Arg} {v : X86Lower.View} {ret : X86.User.U64} {a : Kernels.Vec.Registers} {m : X86.Contents} {b : Kernels.Vec.Registers} {m' : X86.Contents}, b.int.rip = ret → b.int.gpr.get X86.Gpr.rsp = a.int.gpr.get X86.Gpr.rsp + 8#64 → LeanNative.Loop.Mach.Result (X86Lower.outPtr k a.int.gpr) (b.int.gpr.get X86.Gpr.rax) (X86Lower.flat v m') (k.denote xs) → (∀ (x : X86.PAddr), (∀ (p : BitVec 64), X86Lower.Buffer k xs a.int.gpr p → v.kernel.space.lookup X86.AccessKind.write p.toNat ≠ some x) → X86.Table.get m' x = X86.Table.get m x) → (∀ (g : X86.Gpr), g ∈ [X86.Gpr.rbx, X86.Gpr.rbp, X86.Gpr.r12, X86.Gpr.r13, X86.Gpr.r14, X86.Gpr.r15] → b.int.gpr.get g = a.int.gpr.get g) → b.int.flags.df = a.int.flags.df → (∀ (r : X86.VReg), X86.Bits.toNat r < 16 → BitVec.extractLsb' 128 384 (b.vec.get r) = BitVec.extractLsb' 128 384 (a.vec.get r) ∨ BitVec.extractLsb' 128 384 (b.vec.get r) = 0) → X86Lower.After k xs v ret a m b m'"
+  },
+  "x86:Entry.Returned": {
+   "says": "State after the return to the caller.",
+   "package": "x86",
+   "is": "∀ {p : Entry.Plan} {post : LeanNative.Loop.Res → Prop} {xs : List LeanNative.Loop.Arg} {v : X86Lower.View} {ret : X86.User.U64} {a : Kernels.Vec.Registers} {m : X86.Contents} {b : Kernels.Vec.Registers} {m' : X86.Contents}, b.int.rip = ret → b.int.gpr.get X86.Gpr.rsp = a.int.gpr.get X86.Gpr.rsp + 8#64 → (b.int.gpr.get X86.Gpr.rdx = if p.runs xs a.int.gpr = true then 1 else 0) → (p.runs xs a.int.gpr = true → ∃ r, post r ∧ LeanNative.Loop.Mach.Result (X86Lower.outPtr p.base a.int.gpr) (b.int.gpr.get X86.Gpr.rax) (X86Lower.flat v m') r) → (p.runs xs a.int.gpr = false → b.int.gpr.get X86.Gpr.rax = 0) → (∀ (x : X86.PAddr), (p.runs xs a.int.gpr = true → ∀ (q : BitVec 64), X86Lower.Buffer p.base xs a.int.gpr q → v.kernel.space.lookup X86.AccessKind.write q.toNat ≠ some x) → X86.Table.get m' x = X86.Table.get m x) → (∀ (g : X86.Gpr), g ∈ [X86.Gpr.rbx, X86.Gpr.rbp, X86.Gpr.r12, X86.Gpr.r13, X86.Gpr.r14, X86.Gpr.r15] → b.int.gpr.get g = a.int.gpr.get g) → b.int.flags.df = a.int.flags.df → (∀ (r : X86.VReg), X86.Bits.toNat r < 16 → BitVec.extractLsb' 128 384 (b.vec.get r) = BitVec.extractLsb' 128 384 (a.vec.get r) ∨ BitVec.extractLsb' 128 384 (b.vec.get r) = 0) → Entry.Returned p post xs v ret a m b m'"
+  },
+  "x86:Entry.Done": {
+   "says": "State after the call at the branch.",
+   "package": "x86",
+   "is": "∀ {p : Entry.Plan} {post : LeanNative.Loop.Res → Prop} {xs : List LeanNative.Loop.Arg} {v : X86Lower.View} {call : Bool} {site : Nat} {back : X86.User.U64} {a : Kernels.Vec.Registers} {mem : X86.Contents} {b : Kernels.Vec.Registers} {mem' : X86.Contents}, b.int.rip = Installed.returnsTo call site back → (b.int.gpr.get X86.Gpr.rsp = if call = true then a.int.gpr.get X86.Gpr.rsp else a.int.gpr.get X86.Gpr.rsp + 8#64) → (b.int.gpr.get X86.Gpr.rdx = if p.runs xs a.int.gpr = true then 1 else 0) → (p.runs xs a.int.gpr = true → ∃ r, post r ∧ LeanNative.Loop.Mach.Result (X86Lower.outPtr p.base a.int.gpr) (b.int.gpr.get X86.Gpr.rax) (X86Lower.flat v mem') r) → (p.runs xs a.int.gpr = false → b.int.gpr.get X86.Gpr.rax = 0) → (∀ (c : X86.PAddr), (p.runs xs a.int.gpr = true → ∀ (q : BitVec 64), X86Lower.Buffer p.base xs a.int.gpr q → v.kernel.space.lookup X86.AccessKind.write q.toNat ≠ some c) → (call = true → ∀ (i : Nat), i < 8 → v.kernel.space.lookup X86.AccessKind.write (X86.Bits.toNat (Installed.slot call a) + i) ≠ some c) → X86.Table.get mem' c = X86.Table.get mem c) → (∀ (g : X86.Gpr), g ∈ [X86.Gpr.rbx, X86.Gpr.rbp, X86.Gpr.r12, X86.Gpr.r13, X86.Gpr.r14, X86.Gpr.r15] → b.int.gpr.get g = a.int.gpr.get g) → b.int.flags.df = a.int.flags.df → (∀ (r : X86.VReg), X86.Bits.toNat r < 16 → BitVec.extractLsb' 128 384 (b.vec.get r) = BitVec.extractLsb' 128 384 (a.vec.get r) ∨ BitVec.extractLsb' 128 384 (b.vec.get r) = 0) → Entry.Done p post xs v call site back a mem b mem'"
+  },
+  "x86:Entry.Answer": {
+   "says": "State after the call for `multiplesOf3`.",
+   "package": "x86",
+   "is": "∀ {v : X86Lower.View} {call : Bool} {site : Nat} {back : X86.User.U64} {xs ys : Array UInt32} {a : Kernels.Vec.Registers} {mem : X86.Contents} {b : Kernels.Vec.Registers} {mem' : X86.Contents}, b.int.rip = Installed.returnsTo call site back → (b.int.gpr.get X86.Gpr.rsp = if call = true then a.int.gpr.get X86.Gpr.rsp else a.int.gpr.get X86.Gpr.rsp + 8#64) → (b.int.gpr.get X86.Gpr.rdx = if Entry.Runs xs a then 1 else 0) → (b.int.gpr.get X86.Gpr.rax = if Entry.Runs xs a then a.int.gpr.get X86.Gpr.rdx + 8#64 else 0) → (Entry.Runs xs a → Entry.ArrayAt (X86Lower.flat v mem') (a.int.gpr.get X86.Gpr.rdx) xs.size ys) → (∀ (c : X86.PAddr), (Entry.Runs xs a → ∀ (q : X86.User.U64), Entry.Space xs a q → v.kernel.space.lookup X86.AccessKind.write (X86.Bits.toNat q) ≠ some c) → (call = true → ∀ (i : Nat), i < 8 → v.kernel.space.lookup X86.AccessKind.write (X86.Bits.toNat (Installed.slot call a) + i) ≠ some c) → X86.Table.get mem' c = X86.Table.get mem c) → (∀ (g : X86.Gpr), g ∈ [X86.Gpr.rbx, X86.Gpr.rbp, X86.Gpr.r12, X86.Gpr.r13, X86.Gpr.r14, X86.Gpr.r15] → b.int.gpr.get g = a.int.gpr.get g) → b.int.flags.df = a.int.flags.df → (∀ (r : X86.VReg), X86.Bits.toNat r < 16 → BitVec.extractLsb' 128 384 (b.vec.get r) = BitVec.extractLsb' 128 384 (a.vec.get r) ∨ BitVec.extractLsb' 128 384 (b.vec.get r) = 0) → Entry.Answer v call site back xs ys a mem b mem'"
+  },
+  "x86:Entry.WordBack": {
+   "says": "State after the feature word is made.",
+   "package": "x86",
+   "is": "∀ {h : X86.User.UserConfig} {ret : X86.User.U64} {a : Kernels.Vec.Registers} {m : X86.Contents} {b : Kernels.Vec.Registers} {m' : X86.Contents}, b.int.rip = ret → Entry.FeatureWordTrue h (b.int.gpr.get X86.Gpr.rax) → b.int.gpr.get X86.Gpr.rsp = a.int.gpr.get X86.Gpr.rsp + 8#64 → (∀ (g : X86.Gpr), g ∈ [X86.Gpr.rbx, X86.Gpr.rbp, X86.Gpr.r12, X86.Gpr.r13, X86.Gpr.r14, X86.Gpr.r15] → b.int.gpr.get g = a.int.gpr.get g) → b.int.flags.df = a.int.flags.df → (∀ (r : X86.VReg), b.vec.get r = a.vec.get r) → (∀ (x : X86.PAddr), X86.Table.get m' x = X86.Table.get m x) → Entry.WordBack h ret a m b m'"
+  },
+  "x86:Entry.FeatureWordTrue": {
+   "says": "A set bit of the word means that the processor has the feature.",
+   "package": "x86",
+   "is": "∀ {h : X86.User.UserConfig} {w : X86.User.U64}, (∀ (f : X86.Feature), w &&& Entry.bit f ≠ 0 → ∀ (j : Fin (h.lastCore + 1)), (h.cfg.cpu j).has f = true) → (w &&& Entry.bit X86.Feature.avx512f ≠ 0 → Kernels.Avx512 h) → Entry.FeatureWordTrue h w"
+  },
+  "x86:Entry.machineCall": {
+   "says": "The call of the entry in the CPU model, for a heap of LNIR0.",
+   "package": "x86",
+   "is": "fun cfg W file code rep args h Q => ∀ (n : Nat) (m : Image.Memory) (site : Nat) (fp : X86.User.Footprint) (v : X86Lower.View) (back : X86.User.U64) (a : Kernels.Vec.Registers) (mem : X86.Contents), Entry.AtCall file code rep n m site fp v back a mem → W.Args args a → Entry.Holds W h fp v (Installed.slot (Installed.isCall m (n + site)) a) mem → Kernels.Vec.Reaches cfg fp v (Entry.Back W Q fp v (Installed.isCall m (n + site)) (n + site) back args a mem) a mem"
   }
  },
  "report_contracts": {
@@ -5399,12 +7606,12 @@
   },
   {
    "id": "program-conditions",
-   "statement": "The program is in the part of the language for which the theorems hold. All these conditions are computable (`Bool`), and no command computes them.",
+   "statement": "The program is in the part of the language for which the theorems hold. All these conditions are computable (`Bool`). `Measure.lean` computes most of them; `build-exe` does not.",
    "where": "`ingest`, `opt`, `cone`, `lower`, `heap`, `attrs`.",
    "if_false": "Nothing goes wrong by itself. The theorem does not apply, and the user is not told.",
-   "today": "Evaluated in the kernel for `SipRound` and `inc64` only.",
-   "close": "Evaluate them for each program and report the result for each function. The definitions exist; they are in `Proofs/`, which the compiler may not import, so a separate command does it, or the definitions move.",
-   "effort": "S as a separate command, M inside `build-exe`",
+   "today": "Evaluated in the kernel for `SipRound` and `inc64`. For other programs `Measure.lean` evaluates them, by compiled code and on request. Result for 24 programs: see the measure below.",
+   "close": "Make the theorem of `ingest` apply to one function and what it calls, not only to a whole file. Then report the measure in `build-exe`; for this the definitions must move out of `Proofs/`.",
+   "effort": "M for the theorem, M for `build-exe`",
    "laws": [
     "prog-in-fragment",
     "prog-sim-frag",
@@ -5637,6 +7844,7 @@
    "effort": "M",
    "laws": [
     "array-size",
+    "array-fits",
     "word-high"
    ]
   },
@@ -5752,18 +7960,118 @@
     "lower",
     "object"
    ]
+  },
+  {
+   "id": "mc-unused",
+   "statement": "The machine-code route is part of a program that `lean-native` builds.",
+   "where": "Route `machine-code`.",
+   "if_false": "Nothing goes wrong. The theorems are true and are about no program that `build-exe` makes.",
+   "today": "False today: no command of `lean-native` calls `x86-entry` or `image`, and CI does not build the packages.",
+   "close": "image/BUILD-EXE.md lists what is missing. The first step is a CI job that builds the packages and runs `--check-premises` on them; the owner must add it.",
+   "effort": "S for the job, L for the route",
+   "edges": [
+    "mc-wrapper"
+   ]
+  },
+  {
+   "id": "mc-loader",
+   "statement": "The loader makes the memory that `Image.Loaded` describes, and the CPU model sees these bytes.",
+   "where": "`mc-load`, `mc-call`.",
+   "if_false": "Wrong result, without a message or crash.",
+   "today": "`image/test/link.sh` compares a few running programs with their file.",
+   "close": "No cheap step: the loader is outside. A check at the start of the program could compare the bytes in memory with a digest.",
+   "effort": "M",
+   "laws": [
+    "mc-loaded",
+    "mc-agree",
+    "mc-load-layout"
+   ],
+   "edges": [
+    "mc-load"
+   ]
+  },
+  {
+   "id": "mc-callers",
+   "statement": "Who calls the entry keeps the C convention, and the compiled wrapper makes the call that the CPU model describes. The runtime functions that the wrapper calls do what the model says.",
+   "where": "`mc-call`, `mc-wrapper`.",
+   "if_false": "Wrong result, without a message or crash.",
+   "today": "The wrapper is LNIR0, so clang and the edges `lower` to `object` stand between. Tests with C callers.",
+   "close": "Decode the bytes of the wrapper in the linked file and check them, as is done for the entry.",
+   "effort": "L",
+   "laws": [
+    "mc-caller",
+    "mc-heap",
+    "mc-wrapper-call",
+    "mc-total",
+    "mc-bounds",
+    "ordinary-code",
+    "array-contracts"
+   ]
+  },
+  {
+   "id": "mc-arm-check",
+   "statement": "The entry for arm64 has passed its checker in the program at hand.",
+   "where": "`mc-entry`, `mc-call` on arm64.",
+   "if_false": "Wrong result, without a message or crash, if other bytes were linked.",
+   "today": "For the example, a theorem. For another program, nothing: there is no command.",
+   "close": "A command like `x86-entry check` for arm64. Checker and theorem exist.",
+   "effort": "S",
+   "laws": [
+    "mc-arm-fits"
+   ]
+  },
+  {
+   "id": "mc-processor",
+   "statement": "The processor does what the CPU models say, and tells the truth about its features.",
+   "where": "`mc-cpu`, `mc-word`.",
+   "if_false": "Wrong result, without a message or crash.",
+   "today": "Each form of instruction was compared with a processor (`coverage/`, `difftest/`), by hand. RESULT.md: no x86-64 processor without AVX-512 was tested.",
+   "close": "Run the comparisons in CI on both kinds of processor.",
+   "effort": "M",
+   "laws": [
+    "mc-cpu-valid"
+   ],
+   "edges": [
+    "mc-cpu"
+   ]
   }
  ],
  "measure": [
-  "Wanted: for one program, how many functions and instructions pass over proved or conditionally proved edges only, between",
-  "LCNF and LLVM text. The trusted edges before and after are the same for every program and are not counted.",
+  "For one program: how many functions, and how much code, pass over proved or conditionally proved edges only, between LCNF",
+  "and LLVM text. The trusted edges before and after are the same for every program and are not counted.",
   "",
-  "`build-exe` does not report enough for this. Its receipt has lists of names: native, stock, and why. It lacks, for each function:",
+  "```sh",
+  "lake build LeanNativeProofs && lake env lean --run verification/continuity/Measure.lean FILE.lean",
+  "```",
   "",
-  "- whether `ProgInFragment` and `progSimFrag` hold for what the function reaches (`ingest`);",
-  "- whether `inlineForwardOK` or `pipeOwnOK` holds (`opt`);",
-  "- whether the function is in the fragment of the lowering theorem (`callModJOK` for words, `ObjPipe` for objects) (`lower`, `heap`);",
-  "- the number of instructions, in LNIR0 or in the LLVM tree.",
+  "The command makes the module as `build-exe --backend=hybrid` does, and evaluates the conditions of the theorems on it. It prints",
+  "JSON. Code is counted in LCNF steps (`Code.size` of the source body), so that a function keeps its weight through all edges.",
+  "It covers the conditions on the program. Laws of the runtime and conditions at entry stay open for every function.",
+  "",
+  "Sum over the 24 programs in `benchmarks/ordinary/programs`, 2026-12-27:",
+  "",
+  "| | functions | size |",
+  "|---|---|---|",
+  "| in the program | 801 | 9930 |",
+  "| native | 671 | 5366 |",
+  "| native, and `ingest` would apply if the function and what it calls were the whole program | 132 | 1142 |",
+  "| native, and `opt` and `lower` apply (words only) | 12 | 51 |",
+  "| native, and `heap` applies, with an empty table of ownership | 0 | 0 |",
+  "| **all of `ingest`, `opt`, `lower` apply** | **0** | **0** |",
+  "| the same, if the function and what it calls were the whole program | 12 | 51 |",
+  "",
+  "Why the result is 0: the theorem of `ingest` asks its conditions of all functions of a file at once. In all 24 programs some",
+  "function has a world parameter (`main`, `IO`), which is outside its fragment. The condition of `opt` holds for all 24.",
+  "Of the native size, 2431 is in functions whose own body is in the fragment of `ingest`; the largest causes for the rest are",
+  "`declInFragB` (a construct outside the fragment) and world parameters.",
+  "",
+  "What is still missing:",
+  "",
+  "- The count of instructions in LNIR0 or in the LLVM tree. The command counts LCNF steps.",
+  "- A table of ownership for the runtime functions. Without it the conditions of `heap` fail for every function with objects.",
+  "- `build-exe` does not report the measure: the conditions are defined in `Proofs/`, which the compiler may not import.",
+  "- The validated edges are not in the measure. The validator of `ingest` accepts every native function, which says that the",
+  "  module is the one that the rules give, not that the rules keep the meaning.",
   "",
   "The field `proved_decls` of the receipt is not this measure: in `hybrid` it lists every native function."
  ],
@@ -5832,6 +8140,16 @@
    "where": "`emit-llvm --arch=<name>`",
    "says": "Emits for the named processor.",
    "gives": "An unknown name is taken as the processor of this machine, without a message."
+  },
+  {
+   "where": "verification/machine-code/x86-64/entry/lakefile.toml",
+   "says": "\"The program that `lean-native build-exe` calls: `offer` before the link, `check` after it\".",
+   "gives": "No command of `lean-native` calls it."
+  },
+  {
+   "where": "verification/machine-code/x86-64/entry/Main.lean",
+   "says": "\"the part of `lean-native build-exe` that needs the CPU model\".",
+   "gives": "The same."
   }
  ]
 }
