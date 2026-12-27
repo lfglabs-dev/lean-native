@@ -87,21 +87,28 @@ def vectorized := loop "Passed" "Vectorized"
 #guard ["f.llvm.12", "f.specialized.1", "f.cold.1", "f.3", "f.specialized.2.llvm.7", "f"].all (symbolOf · == "f")
 #guard ["f.part", "f.llvm", "f.llvm.x", "a.b.c", ".5", "f.", "f.llvm."].all fun n => symbolOf n == n
 #guard symbolOf "a.b.llvm.3" == "a.b"
-#guard told [loop "Passed" "Vectorized" "'l_f'"] == some ["applied"]
+#guard told [loop "Passed" "Vectorized" "'l_f'"] == none
 #guard told [loop "Passed" "Vectorized" "'l_''f'"] == some []
 #guard (scalar "'l_''f'").toOption == some "l_'f"
 -- as clang writes them, see `odd` below; a backslash in single quotes is only a backslash
 #guard [("\"l_has\\nnewline\"", "l_has\nnewline"), ("\"l_'\\n\\\"\\\\\"", "l_'\n\"\\"), ("\"l_\\x01z\"", "l_\x01z"), ("\"l_\\Lu\"", "l_\u2028u"),
     ("\"l_é\"", "l_é"), ("'l_\\n'", "l_\\n"), ("'l_\"q'", "l_\"q"), ("' lead'", " lead"), ("l has space", "l has space"),
-    ("l,x^y-z", "l,x^y-z"), ("\"\\u00e9\\U0001F600\\0\\e\\_\"", "é😀\x00\x1b\u00a0")].all fun (written, name) =>
-  (scalar written).toOption == some name
-#guard told [loop "Passed" "Vectorized" "\"l_\\x66\""] == some ["applied"]
+    ("l,x^y-z", "l,x^y-z"), ("\"é😀\\0\\e\\_\\uE000\\x81\"", "é😀\x00\x1b\u00a0\ue000\u0081"), ("l\tx", "l\tx"),
+    ("'0x1F'", "0x1F"), ("'-1.5e+3'", "-1.5e+3"), ("'.5'", ".5"), ("0x", "0x"), ("1e", "1e"), ("0o8", "0o8"), ("'~'", "~"), ("'null'", "null"),
+    ("nullx", "nullx"), ("''", ""), ("'a/b'", "a/b")].all fun (text, name) =>
+  (scalar text).toOption == some name && written name == text
+#guard written (Char.ofNat 0xE0001).toString == "\"\\U000E0001\""
 
-/-! ## What is not a remark of LLVM is an error that names the line -/
+/-! ## What is not a remark of LLVM is an error that names the line
+
+A remark is taken only if `Document.written` gives back the same bytes. So these are examples, and not a list of what is checked. -/
 
 def says (text : String) : String := match parse text with | .ok _ => "accepted" | .error e => e
 def good : String := vectorized
 def missingName : String := "--- !Missed\nPass:            loop-vectorize\nFunction:        l_f\n...\n"
+
+/-- The answer when the bytes are not those of LLVM. -/
+def not (line : Nat) (text : String) : String := s!"line {line} of clang's file: LLVM does not write this so: {text}"
 
 /-- `good` with other text after its key `Args`. -/
 def args (text : String) : String := good.replace "Args:\n  - String:          'Name: x'\n" s!"Args:{text}\n"
@@ -114,20 +121,22 @@ def args (text : String) : String := good.replace "Args:\n  - String:          '
 #guard says (loop "Passed" "Vectorized" "") == "line 4 of clang's file: an empty name"
 #guard says (loop "Unknown" "Vectorized") == "line 1 of clang's file: unknown kind of remark: Unknown"
 #guard says (good ++ good.replace " !Passed" "") == "line 8 of clang's file: no remark begins here"
-#guard says (good.replace "l_f\n" "l_f\n  more\n") == "line 5 of clang's file: a field over several lines"
+#guard says (good.replace "l_f\n" "l_f\n  more\n") == not 5 "  more"
 #guard says (good.replace "l_f" "'l_f") == "line 4 of clang's file: a quoted name without its end"
 #guard says (good.replace "l_f" "'l_'f'") == "line 4 of clang's file: a quoted name without its end"
 #guard ["\"l_f", "\"l_\"f\"", "\"l_f\\\"", "\"", "\"l_f\\"].all fun n =>
   says (good.replace "l_f" n) == "line 4 of clang's file: a quoted name without its end"
-#guard [("\"l_\\qf\"", "q"), ("\"l_\\x6\"", "x"), ("\"\\uD800\"", "u"), ("\"\\U00110000\"", "U"), ("\"\\u+123\"", "u")].all fun (n, c) =>
+#guard [("\"l_\\qf\"", "q"), ("\"l\\/\\n\"", "/"), ("\"l_\\u00e9\"", "u"), ("\"l_\\x6\"", "x"), ("\"\\uD800\"", "u"), ("\"\\U00110000\"", "U"), ("\"\\u+123\"", "u")].all fun (n, c) =>
   says (good.replace "l_f" n) == s!"line 4 of clang's file: a name with an unknown escape: \\{c}"
 #guard says (good.replace "l_f" "\"\"") == "line 4 of clang's file: an empty name"
 #guard ["l:f", "[l_f]", "-l", "l_f'", "l #f", "lé"].all fun n =>
-  says (good.replace "l_f" n) == s!"line 4 of clang's file: a name in another form: {n}"
+  says (good.replace "l_f" n) == not 4 s!"Function:        {n}"
+-- quotes without need, the other kind of quotes, an escape for a character that stands for itself, and one that needs an escape
+#guard ["'l_f'", "\"l_f\"", "\"l:f\"", "'l_é'", "\"l_\\u00E9\"", "\"l_\\xE9\"", "\"l_\\nf\\x66\"", "\"\\x01\\n\\x0A\"", "\"l_\x01f\"",
+    "\"l_\ue000\"", "\"l_\u2028\"", "1", "null", " l_f", "l_f "].all fun n => says (good.replace "l_f" n) == not 4 s!"Function:        {n}"
 #guard says (good ++ good.replace "loop-vectorize" "loop-unroll") == "line 9 of clang's file: a pass that was not asked for: loop-unroll"
 #guard says "--- !Missed\nPass: loop-vectorize\nName: x\n...\n" == "line 4 of clang's file: the remark that ends here has no Function"
-#guard says (good.replace "Args:" "Name: x\nArgs:") == "line 5 of clang's file: a second Name"
-#guard says (good.replace "Args:" "Extra: x\nArgs:") == "line 5 of clang's file: unknown field: Extra: x"
+#guard ["Name:            x", "Extra: x"].all fun l => says (good.replace "Args:" s!"{l}\nArgs:") == not 5 l
 #guard says (good.replace "...\n" "") == "line 6 of clang's file: the file ends inside a remark"
 -- a remark ends at its `...`, whatever is open: a quote does not swallow the next one
 #guard says (good.replace "'Name: x'" "'it''s\n...\n--- !Missed'" ++ good) == "line 6 of clang's file: a quoted name without its end"
@@ -137,34 +146,49 @@ def args (text : String) : String := good.replace "Args:\n  - String:          '
   "line 6 of clang's file: a quoted name without its end"
 #guard says (args "\n  - String:          'unclosed\n--- !BogusKind\nPass:            wrong\nName:            'x'") ==
   "line 7 of clang's file: a remark begins inside another"
-#guard ["more'", "  more'"].all fun l => says (args s!"\n  - String:          'unclosed\n{l}") == s!"line 7 of clang's file: unknown field: {l}"
+#guard ["more'", "  more'"].all fun l => says (args s!"\n  - String:          'closed '\n{l}") == not 7 l
 #guard says (good.replace "...\n" "" ++ good) == "line 7 of clang's file: a remark begins inside another"
-#guard says (good.replace "...\n" "... \n") == "line 7 of clang's file: unknown field: ... "
+#guard says (good.replace "...\n" "... \n") == not 7 "... "
 #guard says (good.dropEnd 1).toString == "line 7 of clang's file: the last line has no end"
 -- a key ends with `: `, or with `:` at the end of its line, and the keys have LLVM's order
-#guard says (good.replace "Pass:            " "Pass:") == "line 2 of clang's file: unknown field: Pass:loop-vectorize"
-#guard says (good.replace "  - String:          " "  - String:") == "line 6 of clang's file: unknown field:     String:'Name: x'"
-#guard says (good.replace "Function:        l_f\n" "" |>.replace "Name: " "Function: l_f\nName: ") ==
-  "line 4 of clang's file: Name is not in its place"
-#guard says (good.replace "Vectorized" "Vectorized ") == "line 3 of clang's file: a name in another form: Vectorized "
+#guard says (good.replace "Pass:            " "Pass:") == not 2 "Pass:loop-vectorize"
+#guard says (good.replace "  - String:          " "  - String:") == not 6 "  - String:'Name: x'"
+#guard says (good.replace "Function:        l_f\n" "" |>.replace "Name:   " "Function:        l_f\nName:   ") ==
+  not 3 "Function:        l_f"
+#guard says (good.replace "Vectorized" "Vectorized ") == not 3 "Name:            Vectorized "
 /-- As clang writes a call that it inlines, whose names have line breaks, in a file with a long name. -/
 def location (more : String) : String :=
-  "DebugLoc:        { File: 'a-long/name, Line: 7, of-a-file.c', \n" ++ more ++ "                   Line: 4, Column: 80 }"
-#guard ["", "\n  - String:          ''", "\n  - Cost:            '4'\n  - String:          \"a\\nb\"", "\n  - Callee:          foo\n    " ++ location "    ",
-    "\n  - Callee:           |\n      a\n      ...\n      \n    " ++ location "    " ++ "\n  - String:          x"].all fun text =>
+  "DebugLoc:        { File: 'a-long/name, Line: 7, of-a-file-in-folders.c', \n" ++ more ++ "                   Line: 4, Column: 80 }"
+#guard ["\n  - String:          ''", "\n  - Cost:            '4'\n  - String:          \"a\\nb\"", "\n  - Callee:          foo\n    " ++ location "    ",
+    "\n  - Callee:           |\n      a\n      ...\n      \n    " ++ location "    " ++ "\n  - String:          x",
+    "\n  - Callee:           |\n      a\r\n      b\n  - AKeyOfSixteenChr: x\n  - AKeyThatIsVeryLong: x"].all fun text =>
   says (args text) == "accepted"
 #guard says (good.replace "Function" (location "" ++ "\nFunction") |>.replace "Args" "Hotness:         30\nArgs") == "accepted"
-#guard [" [broken", " []", " x", "\n  String: x", "\n   - String: x", "\n - String: x"].all fun text =>
-  says (args text) ∈ [5, 6].map (s!"line {·} of clang's file: Args is no list")
-#guard ["\n  - ", "\n  - x", "\n  -  String: x", "\n  - String: x\n   DebugLoc: x", "\n  - String: x\n    String: x", "\n  - String: x\n\n",
+#guard ["", " [broken", " []", " x", "\n  String: x", "\n   - String: x", "\n - String: x",
+    "\n  - ", "\n  - x", "\n  -  String: x", "\n  - String: x\n   DebugLoc: x", "\n  - String: x\n    String: x", "\n  - String: x\n\n",
     "\n  - String: x\n    more", "\n  - String:", "\n  - String: x\n      more", "\n  - String: |", "\n  - String: |\n     x", "\n  - String: [x]",
-    "\n  - String: \"x", "\n  - String: 'x'y'", "\n  - Callee: x\n    DebugLoc: { File: a.c }"].all fun text =>
-  says (args text) != "accepted"
+    "\n  - String: \"x", "\n  - String: 'x'y'", "\n  - Callee: x\n    DebugLoc: { File: a.c }", "\n  - :                x",
+    "\n  - a b:             x"].all fun text => says (args text) != "accepted" && says (args (text.replace ": " ":          ")) != "accepted"
+-- a block has two lines or more, without a NUL
+#guard ["", "\n      a", "\n      a\n      b\x00", "\n      a\n     b"].all fun text => says (args s!"\n  - Callee:           |{text}") != "accepted"
+def atLoc (text : String) : String := says (good.replace "Function" s!"DebugLoc:        {text}\nFunction")
+#guard atLoc "{ File: a.c, Line: 1, Column: 2 }" == "accepted"
 #guard ["x", "", "{ File: a.c, Line: 1 }", "{ File: a.c, Line: 1, Column: 2", "{ File: a.c, Line: x, Column: 2 }", "{ File: 'a.c, Line: 1, Column: 2 }",
-    "{ Line: 1, File: a.c, Column: 2 }", "{ File: a.c, Line: 1, \nColumn: 2 }",
-    "{ File: a.c, Line: 1,\n  Column: 2 }", "{ File: a.c, Line: 1, Column: 2 } ", "{ File: a.c, Line: 1, Column: 2 }\r"].all fun text =>
-  says (good.replace "Function" s!"DebugLoc: {text}\nFunction") != "accepted"
-#guard says (good.replace "Args" "Hotness: '3'\nArgs") == "line 5 of clang's file: Hotness is no number"
+    "{ Line: 1, File: a.c, Column: 2 }", "{ File: a.c, Line: 1, \nColumn: 2 }", "{ File: a.c, Line: 1, \n                   Column: 2 }",
+    "{ File: a.c, Line: 1,\n  Column: 2 }", "{ File: a.c, Line: 1, Column: 2 } ", "{ File: a.c, Line: 1, Column: 2 }\r",
+    "{ File: a.c, Li\n  ne: 1, Column: 2 }", "{ File: a.c, Line: 1, Column: 1\n  2 }", "{ File: a.c, Line: 01, Column: 2 }",
+    "{ File: a.c, Line: 1_0, Column: 2 }", "{ File: a.c, Line: 4294967296, Column: 2 }"].all fun text => atLoc text != "accepted"
+#guard says (good.replace "Function" "DebugLoc: { File: a.c, Line: 1, Column: 2 }\nFunction") != "accepted"
+-- a long line goes on behind the first `, ` that ends after column 70, and only there
+def longLine (letters : Nat) (first second : String) : String :=
+  atLoc s!"\{ File: {"".pushn 'a' letters}, {first}Line: 1234, {second}Column: 2 }"
+def goesOn := "\n                   "
+#guard (List.range 60).all fun n => [("", ""), (goesOn, ""), ("", goesOn), (goesOn, goesOn)].all fun (first, second) =>
+  (longLine n first second == "accepted") ==
+    (n > 0 && (first, second) == if 17 + 8 + n + 2 > 70 then (goesOn, "") else if 17 + 8 + n + 14 > 70 then ("", goesOn) else ("", ""))
+#guard says (good.replace "Args" "Hotness:         '3'\nArgs") == "line 5 of clang's file: Hotness is no number"
+#guard says (good.replace "Args" "Hotness:         18446744073709551615\nArgs") == "accepted"
+#guard says (good.replace "Args" "Hotness:         18446744073709551616\nArgs") == "line 5 of clang's file: Hotness is no number"
 
 def names : List String := ["CantVectorizeLibcall", "UnsafeDep", "CantVectorizeLibcall"]
 #guard refusal names == ("CantVectorizeLibcall", [("CantVectorizeLibcall", 2), ("UnsafeDep", 1)])
@@ -212,12 +236,14 @@ run_cmd do
     for file in [path "sub/new2", path "new", path "sub"] do
       if (← OptFacts.place same.head!) == (← OptFacts.place file) then throwError "{file} is the same place"
     unless (← OptFacts.place "x") == (← IO.currentDir) / "x" do throwError "a name without a folder"
+    -- the check is made only for a report, so each command here asks for one
+    let report := [flag, path "report"]
     let options := ["-o", "--backend-receipt", "--receipt-out", OptFacts.flag, flag]
     for (a, i) in options.zipIdx do
       for b in options.drop (i + 1) do
         if (a, b) == ("--backend-receipt", "--receipt-out") then continue  -- these two may
         for other in same do
-          let o := if a == "-o" then [] else ["-o", path "o"]
+          let o := (if a == "-o" then [] else ["-o", path "o"]) ++ if b == flag then [] else report
           let (said, code) ← IO.FS.withIsolatedStreams (runMain (["build-exe", path "input", a, path "sub/new", b, other] ++ o))
           unless code == 1 && (said.splitOn s!"{a} and {b} name the same file").length == 2 do throwError "{a} {b} {other}: {code} {said}"
     for args in [["build-exe", path "input", "-o", path "o", flag, path "./o.lnir.ll"],
@@ -239,11 +265,16 @@ run_cmd do
     for (a, b) in [("there", "l1"), ("l1", "l2"), ("l2", "there"), ("later", "n1"), ("n2", "later"), ("n3", "n2"), ("n4", "later"), ("f/x", "folder/x"),
         ("there", "hard"), ("l3", "l2")] do
       for (x, y) in [("-o", "--backend-receipt"), ("--receipt-out", "-o")] do
-        shared ["build-exe", path "input", x, path s!"sub/{a}", y, path s!"sub/{b}"] "name the same file"
+        shared (["build-exe", path "input", x, path s!"sub/{a}", y, path s!"sub/{b}"] ++ report) "name the same file"
     for option in options do for name in ["round", "a"] do
       -- the file of these two must not be there at all
       let why := if [OptFacts.flag, flag].contains option then "exists; it stays as it is" else "too many links"
-      shared ["build-exe", path "input", option, path s!"sub/{name}"] why
+      shared (["build-exe", path "input", option, path s!"sub/{name}"] ++ if option == flag then [] else report) why
+    -- without a report nobody looks: the build goes on, to its input, which is not there. The whole build with a `readlink` and a
+    -- `test` that fail is in `verification/first-kernel/check.py`
+    for args in [["build-exe", path "input", "-o", path "sub/there", "--receipt-out", path "sub/hard"],
+        ["build-exe", path "input", "-o", path "sub/round"], ["emit-llvm", path "input", "-o", path "sub/round"]] do
+      shared args "no such file or directory"
     -- the LLVM text of `-o` over a link to the file of the remarks
     ln ["-s", "remarks", "p.lnir.ll"]
     let before := before + 1
@@ -300,8 +331,14 @@ void l_silent(unsigned *restrict a, unsigned *restrict b, int n) {
 int main(void) { return 0; }
 "
 
+/-- The first and the last character of each run of printable characters, and those beside them: clang shows whether
+`printableRuns` is the table of the toolchain. -/
+def edges : String :=
+  let ends := (printableRuns.splitOn " ").foldl (init := [0xA0]) fun l run => (l.headD 0 + run.toNat!) :: l
+  String.ofList <| ends.flatMap fun n => ([n - 1, n].filter fun n => n.isValidChar && n ≥ 0x80).map Char.ofNat
+
 /-- Names for which clang needs each form of YAML's, as C writes them and as they are. -/
-def odd : List (String × String) := [("l_has\\nnewline", "l_has\nnewline"), ("l_'\\n\\\"\\\\", "l_'\n\"\\"), ("l_\\001z", "l_\x01z"),
+def odd : List (String × String) := [("l_" ++ edges, "l_" ++ edges), ("l_has\\nnewline", "l_has\nnewline"), ("l_'\\n\\\"\\\\", "l_'\n\"\\"), ("l_\\001z", "l_\x01z"),
   ("l_é", "l_é"), ("l_'q", "l_'q"), ("l_\\\\n", "l_\\n"), ("l has space", "l has space"), ("l:x", "l:x"), ("-x", "-x")]
 
 run_cmd do
@@ -325,6 +362,12 @@ run_cmd do
     -- the checks of the first loop surely fail, and clang says only that it does not take the width
     unless say "l_silent" == ["cannot-tell"] do throwError "l_silent: {say "l_silent"}"
     for (_, name) in odd do unless say name == ["applied"] do throwError "{name}: {say name}"
+    -- with locations, in files whose names get longer: LLVM breaks the line at both places
+    let named := String.join <| (List.range 60).map fun n =>
+      s!"#line 1234 \"/{"".pushn 'a' n}\"\nvoid at{n}(unsigned *a, int n) \{ for (int i = 0; i < n; i++) a[i] += 3; }\n"
+    IO.FS.writeFile c named
+    let rs ← collect run #["-c", "-O3", "-gline-tables-only", c, "-o", (dir / "loops.o").toString] false
+    unless (List.range 60).all fun n => rs.any fun r => r.function == s!"at{n}" && r.name == "Vectorized" do throwError "locations: {repr rs}"
     let failed ← ((collect run #["-c", "-O3", c ++ ".missing"] false).toBaseIO : IO _)
     if let .ok _ := failed then throwError "a failed command was dropped"
   finally IO.FS.removeDirAll dir

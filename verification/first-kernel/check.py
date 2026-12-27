@@ -260,6 +260,26 @@ for mode, native in [("hybrid", 1), ("lake-llvm", 0)]:
         loops.append([(d["decl"], d.get("reason")) for d in json.loads(said4.read_text())["stages"][0]["decisions"]])
     if len(loops) != 2 or loops[0] != loops[1] or len(loops[0]) != 2 + native: bad(f"remarks: no fat LTO, {mode}: {loops}")
 del ENV["LEAN_SYSROOT"]
+# without a report no other process runs than before: `readlink` and `test`, which find outputs that are one file, fail here,
+# and only the build with a report runs them. The LLVM text goes over two links, and two outputs have two names each
+PLANTED = WORK / "planted"; PLANTED.mkdir()
+for tool in ["readlink", "test"]:
+    (PLANTED / tool).write_text(f"#!/bin/sh\necho {tool} >> '{PLANTED}/ran'\nexit 1\n"); (PLANTED / tool).chmod(0o755)
+(WORK / "plain.lean").write_text('def main : IO Unit := IO.println "plain"\n')
+def plain(name, *flags):
+    exe, rec = PLANTED / name, PLANTED / f"{name}.json"
+    for p in [exe, rec]: p.write_text("earlier"); Path(f"{p}.2").hardlink_to(p)
+    (PLANTED / f"{name}.chain").symlink_to(f"./{name}.text"); Path(f"{exe}.lnir.ll").symlink_to(f"{name}.chain")
+    old, ENV["PATH"] = ENV["PATH"], f"{PLANTED}{os.pathsep}{ENV['PATH']}"
+    r = run([CC, "build-exe", "plain.lean", "--backend=hybrid", "--no-kernel", "--lto=off", f"--backend-receipt={rec}", "-o", exe, *flags])
+    ENV["PATH"] = old
+    return r, exe
+r5, exe5 = plain("without")
+if r5.returncode or (PLANTED / "ran").exists() or out(exe5, [])[0] != "plain\n": bad(f"remarks: a plain build runs other programs: {r5}")
+for flag in ["--clang-remarks", "--opt-facts"]:
+    r6, _ = plain(flag[2:], f"{flag}={PLANTED / flag}.json")
+    if r6.returncode != 1 or not (PLANTED / "ran").exists(): bad(f"remarks: {flag} does not look at the outputs: {r6}")
+    (PLANTED / "ran").unlink(missing_ok=True)
 print(f"error of the remarks run: {r1.stderr.strip()[-200:]}", flush=True)
 
 # 3. renamed, refactored and independent programs

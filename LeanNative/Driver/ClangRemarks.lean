@@ -47,14 +47,167 @@ def symbolOf (function : String) : String :=
 
 /-! ## The file
 
-LLVM writes a small part of YAML (`YAMLRemarkSerializer.cpp`): `--- !Kind`, fields in a fixed order, `...`. Only `Args` and a
-long `DebugLoc` go over several lines. The file is cut into remarks first, at the lines that begin with `...`, and then each
-remark into fields by the indentation, so nothing that is open reaches the next one. All of it is checked, also what nobody
-reads here. Any other form is an error with its line: another version of clang may write another format. -/
+LLVM writes a small part of YAML (`YAMLRemarkSerializer.cpp`): `--- !Kind`, fields in a fixed order, `...`. The file is cut
+into remarks first, at the lines that begin with `...`, so nothing that is open reaches the next one. Each remark is read
+into a `Document`, and **the document is written again as LLVM writes it: the remark is taken only if the two are equal, byte
+for byte**. So the reader need not look for wrong forms, and may read more than LLVM writes. What it says about a form is
+only a help; the comparison decides. Another version of clang may write another format, and then this is an error with its
+line.
 
-/-- The one-letter escapes of YAML. -/
+The writer follows `YAMLTraits.cpp`, `YAMLTraits.h` (`needsQuotes`), `YAMLParser.cpp` (`escape`) and `Unicode.cpp`
+(`isPrintable`) of the LLVM of the toolchain (23.1.3, `0d261d1c`). -/
+
+/-- Where a remark stands. LLVM holds both numbers in 32 bits. -/
+structure Location where
+  file : String
+  line : Nat
+  column : Nat
+
+/-- An entry of `Args`: one text under a key of its own, which is a word in LLVM's sources, and perhaps a location. -/
+structure Entry where
+  key : String
+  text : String
+  location : Option Location
+
+/-- All that LLVM writes about one remark. -/
+structure Document where
+  status : String
+  pass : String
+  name : String
+  location : Option Location
+  function : String
+  hotness : Option Nat
+  args : List Entry
+
+/-! ### Writing -/
+
+/-- From U+00A0 on: how many characters are printable, how many after them are not, and so on in turn. This is the table of
+`sys::unicode::isPrintable`; after its end nothing is printable. -/
+def printableRuns : String := "\
+  728 2 6 4 7 1 1 1 20 1 397 1 38 1 56 1 57 6 27 4 6 17 22 1 192 1 48 2 59 2 101 14 59 2 49 2 15 1 28 2 1 1 11 5 32 7 \
+  75 1 161 1 8 2 2 2 22 1 7 1 1 3 4 2 9 2 2 2 4 8 1 4 2 1 5 2 25 2 3 1 6 4 2 2 22 1 7 1 2 1 2 1 2 2 1 1 5 4 2 2 3 3 1 \
+  7 4 1 1 7 17 10 3 1 9 1 3 1 22 1 7 1 2 1 5 2 10 1 3 1 3 2 1 15 4 2 12 7 7 1 3 1 8 2 2 2 22 1 7 1 2 1 5 2 9 2 2 2 3 5 \
+  5 4 2 1 5 2 18 10 2 1 6 3 3 1 4 3 2 1 1 1 2 3 2 3 3 3 12 4 5 3 3 1 4 2 1 6 1 14 21 5 13 1 3 1 23 1 16 2 9 1 3 1 4 7 \
+  2 1 3 1 2 2 4 2 10 7 22 1 3 1 23 1 10 1 5 2 9 1 3 1 4 7 2 5 3 1 4 2 10 1 3 12 13 1 3 1 51 1 3 1 6 4 16 2 26 1 3 1 18 \
+  3 24 1 9 1 1 2 7 3 1 4 6 1 1 1 8 6 10 2 3 12 58 4 29 37 2 1 1 1 5 1 24 1 1 1 23 2 5 1 1 1 7 1 10 2 4 32 72 1 36 4 39 \
+  1 36 1 15 1 13 37 198 1 1 5 1 2 377 1 4 2 7 1 1 1 4 2 41 1 4 2 33 1 4 2 7 1 1 1 4 2 15 1 57 1 4 2 67 2 32 3 26 6 86 \
+  2 6 2 669 3 89 7 22 9 24 9 20 12 13 1 3 1 2 12 94 2 10 6 10 6 14 1 11 6 89 7 43 5 70 10 31 1 12 4 12 4 1 3 42 2 5 11 \
+  44 4 26 6 11 3 62 2 65 1 29 2 11 6 10 6 14 2 65 15 77 1 166 8 60 3 15 3 62 5 43 2 11 8 43 5 534 2 6 2 38 2 6 2 8 1 1 \
+  1 1 1 1 1 31 2 53 1 15 1 14 2 6 1 19 2 3 1 9 1 11 5 24 7 49 16 2 2 81 11 33 15 140 4 666 22 11 21 1812 2 382 5 45 1 \
+  1 5 1 2 56 7 2 14 24 9 7 1 7 1 7 1 7 1 7 1 7 1 7 1 7 1 126 2 4 28 26 1 89 12 214 26 80 1 86 2 103 5 43 1 94 1 86 9 \
+  48 1 29293 3 55 9 348 20 184 8 222 4 1 14 60 3 10 6 56 8 70 8 12 6 116 11 30 3 78 1 11 4 33 1 55 9 14 2 10 2 103 24 \
+  28 10 6 2 6 2 6 9 7 1 7 1 62 2 126 2 10 6 11172 12 23 4 49 8452 366 2 106 38 7 12 5 5 26 1 5 1 1 1 2 1 2 1 650 32 42 \
+  6 51 1 19 1 4 4 5 1 135 4 190 3 6 2 6 2 6 2 3 3 7 1 7 13 2 2 12 1 26 1 19 1 2 1 15 2 14 34 123 5 3 4 45 3 88 1 13 3 \
+  1 47 46 130 29 3 49 15 28 4 36 9 30 5 43 5 30 1 37 4 14 42 158 2 10 6 36 4 36 4 40 8 52 11 12 1 15 1 7 1 2 1 11 1 15 \
+  1 7 1 2 3 52 12 311 9 22 10 8 24 6 1 42 1 14 64 6 2 1 1 44 1 2 3 1 2 23 1 72 8 9 48 19 1 2 5 33 3 27 5 27 38 56 4 20 \
+  2 50 1 2 5 8 1 3 1 29 2 3 4 10 7 9 7 64 32 39 4 12 9 54 3 29 2 27 5 26 7 4 12 7 80 73 55 51 13 51 7 46 8 10 6 38 3 \
+  29 8 2 208 31 1 42 1 3 2 2 16 6 1 38 1 56 8 42 22 26 38 28 20 23 9 78 4 36 9 62 1 5 13 25 7 10 6 53 1 18 8 39 9 96 1 \
+  20 11 18 1 47 62 7 1 1 1 4 1 15 1 11 6 59 5 10 6 4 1 8 2 2 2 22 1 7 1 2 1 5 1 10 2 2 2 3 2 1 6 1 5 7 2 7 3 5 11 10 1 \
+  1 2 1 1 38 1 10 1 1 2 1 1 4 1 10 1 2 8 2 29 92 1 5 30 72 8 10 166 54 2 38 34 69 11 10 6 13 19 58 6 10 6 20 28 27 2 \
+  15 4 23 185 60 100 83 12 8 2 1 2 8 1 2 1 30 1 2 2 12 9 10 70 8 2 46 2 11 27 72 8 83 13 73 7 11 85 8 88 34 14 10 6 9 \
+  1 45 1 14 10 29 3 32 2 22 1 14 73 7 1 2 1 44 3 1 1 2 1 9 8 10 6 6 1 2 1 37 1 2 1 6 7 10 6 44 4 10 6 2 238 25 7 17 1 \
+  41 3 29 85 1 15 50 13 923 102 324 12 311 2313 99 13 1072 16 22 10 3995 5 583 6841 58 1734 569 7 31 1 10 4 81 1 10 6 \
+  30 2 6 10 70 10 10 1 7 1 21 5 19 432 58 6 30 2 10 150 91 5 25 2 25 44 75 4 57 7 17 64 5 11 7 9 7387 36 34 95 115 13 \
+  914 14 51 7709 4 1 7 1 2 1 297 9 1 29 3 2 1 14 5 7 396 2308 107 5 13 3 9 7 10 2 4 3936 253 3 436 6 23 1 3 8 33 2 46 \
+  2 23 9 116 60 246 10 115 8 203 10 50 62 20 12 20 12 87 9 25 135 85 1 71 1 2 2 1 2 2 2 4 1 12 1 1 1 7 1 65 1 4 2 8 1 \
+  7 1 28 1 4 1 5 1 1 3 7 1 341 1 292 2 702 15 5 1 15 80 29 995 130 14 7 54 58 1 17 2 7 1 2 1 5 5 62 33 1 112 45 3 14 2 \
+  10 4 2 320 31 17 58 5 1 464 42 214 43 4 1 192 31 1 22 8 2 224 7 1 4 1 2 1 15 1 197 2 16 41 76 4 10 4 2 785 68 76 61 \
+  194 4 1 27 1 2 1 1 2 1 1 10 1 4 1 1 1 1 6 1 4 1 1 1 1 1 1 3 1 2 1 1 2 1 1 1 1 1 1 1 1 1 1 2 1 1 2 4 1 7 1 4 1 4 1 1 \
+  1 10 1 17 5 3 1 5 1 17 52 2 270 44 4 100 12 15 2 15 1 15 1 37 10 175 55 29 13 44 4 9 7 2 14 6 154 986 2 17 3 13 3 \
+  220 4 12 4 28 4 56 8 10 6 40 8 30 2 12 4 2 14 9 39 344 8 14 2 13 3 71 1 1 3 18 1 13 3 12 5 147 1 103 1029 42720 32 \
+  4383 1 5774 2 7473 15 622 2466 542 1506 4939 5 8490 39814 11328 656576 240"
+
+/-- Whether LLVM leaves a character from U+0080 on as it is. -/
+def isPrintable (code : Nat) : Bool :=
+  let rec go (start : Nat) (printable : Bool) : List String → Bool
+    | [] => false
+    | run :: runs =>
+      let next := start + run.toNat!
+      if code < next then printable else go next (!printable) runs
+  code ≥ 0xA0 && go 0xA0 true (printableRuns.splitOn " ")
+
+/-- The escapes with a letter that LLVM writes. -/
 def escapes : List (Char × Nat) := [('0', 0), ('a', 7), ('b', 8), ('t', 9), ('n', 10), ('v', 11), ('f', 12), ('r', 13), ('e', 27),
-  (' ', 32), ('"', 34), ('/', 47), ('\\', 92), ('N', 0x85), ('_', 0xA0), ('L', 0x2028), ('P', 0x2029)]
+  ('"', 34), ('\\', 92), ('N', 0x85), ('_', 0xA0), ('L', 0x2028), ('P', 0x2029)]
+
+/-- A character between double quotes. -/
+def escape (c : Char) : String :=
+  let code := c.toNat
+  match escapes.find? (·.2 == code) with
+  | some (letter, _) => String.ofList ['\\', letter]
+  | none =>
+    if (0x20 ≤ code && code < 0x80) || isPrintable code then c.toString
+    else
+      let hex := (Nat.toDigits 16 code).map (·.toUpper)
+      let (letter, digits) := if hex.length ≤ 2 then ('x', 2) else if hex.length ≤ 4 then ('u', 4) else ('U', 8)
+      String.ofList ('\\' :: letter :: List.replicate (digits - hex.length) '0' ++ hex)
+
+/-- What YAML would read as a number (`isNumeric`). -/
+def isNumeric (text : String) : Bool :=
+  let digits (l : List Char) := l.dropWhile (·.isDigit)
+  let exponent : List Char → Bool
+    | [] => true
+    | e :: rest =>
+      let rest := match rest with | '+' :: l | '-' :: l => l | l => l
+      (e == 'e' || e == 'E') && !rest.isEmpty && (digits rest).isEmpty
+  let whole := text.toList
+  let unsigned := match whole with | '+' :: l | '-' :: l => l | l => l
+  if [".nan", ".NaN", ".NAN"].contains text || [".inf", ".Inf", ".INF"].contains (String.ofList unsigned) then true
+  else match whole with
+  | '0' :: 'o' :: l => !l.isEmpty && l.all fun c => '0' ≤ c && c ≤ '7'
+  | '0' :: 'x' :: l => !l.isEmpty && l.all fun c => "0123456789abcdefABCDEF".contains c
+  | _ => match unsigned with
+    | [] => false
+    | '.' :: l => (l.headD ' ').isDigit && exponent (digits l)
+    | c :: _ => c.isDigit && match digits unsigned with
+      | '.' :: l => exponent (digits l)
+      | l => exponent l
+
+/-- A text as LLVM writes it (`needsQuotes`): in double quotes with escapes if it has a control character or one outside
+ASCII, else in single quotes if YAML could take it for something else, else plain. -/
+def written (text : String) : String :=
+  let l := text.toList
+  let blank (c : Char) := c == ' ' || c == '\t'
+  if l.any fun c => (c.toNat < 0x20 && c != '\t') || c.toNat ≥ 0x7F then s!"\"{String.join (l.map escape)}\""
+  else if l.isEmpty || blank (l.headD ' ') || blank (l.getLastD ' ') || "-?:\\,[]{}#&*!|>'\"%@`".contains (l.headD ' ') ||
+      ["null", "Null", "NULL", "~", "true", "True", "TRUE", "false", "False", "FALSE"].contains text || isNumeric text ||
+      !l.all (fun c => c.isAlphanum || "_-^., \t".contains c) then s!"'{text.replace "'" "''"}'"
+  else text
+
+def blanks (n : Nat) : String := "".pushn ' ' n
+
+/-- `key: value`. The value stands in column 17, or after one space if the key is longer. -/
+def Document.field (key value : String) : String := s!"{key}:{blanks (max 1 (16 - key.length))}{value}"
+
+/-- `{ File: a.c, Line: 1, Column: 2 }`, which begins in the column `start`. After a `, ` that ends behind column 70 LLVM goes
+to a new line. It counts bytes. -/
+def Location.written (start : Nat) (l : Location) : String :=
+  let file := "{ File: " ++ ClangRemarks.written l.file
+  let (text, _) := [s!"Line: {l.line}", s!"Column: {l.column}"].foldl (init := (file, start + file.utf8ByteSize))
+    fun (text, column) next =>
+      let (gap, column) := if column + 2 > 70 then (", \n" ++ blanks (start + 2), start + 2) else (", ", column + 2)
+      (text ++ gap ++ next, column + next.utf8ByteSize)
+  text ++ " }"
+
+/-- The text of an entry. With several line breaks it is a block of lines, without quotes: a NUL ends it, a last line break
+adds no line, and a `\r` before a line break is part of that (`line_iterator`). -/
+def Entry.value (text : String) : String :=
+  if text.toList.count '\n' ≤ 1 then written text
+  else
+    let lines := (String.ofList (text.toList.takeWhile (· != '\x00')) |>.replace "\r\n" "\n").splitOn "\n"
+    let lines := if lines.getLast? == some "" then lines.dropLast else lines
+    " |" ++ String.join (lines.map ("\n      " ++ ·))
+
+/-- A remark as LLVM writes it. -/
+def Document.written (d : Document) : String :=
+  let location (indent : String) (start : Nat) (l : Option Location) :=
+    (l.map fun l => indent ++ field "DebugLoc" (l.written start)).toList
+  "\n".intercalate <| [s!"--- !{d.status}", field "Pass" (ClangRemarks.written d.pass), field "Name" (ClangRemarks.written d.name)] ++
+    location "" 17 d.location ++ [field "Function" (ClangRemarks.written d.function)] ++
+    (d.hotness.map fun n => field "Hotness" (toString n)).toList ++ (if d.args.isEmpty then [] else ["Args:"]) ++
+    (d.args.flatMap fun a => ("  - " ++ field a.key (Entry.value a.text)) :: location "    " 21 a.location) ++ ["..."]
+
+/-! ### Reading -/
 
 /-- The text after an opening `"`, up to the closing one, which has to be the last character. -/
 def unescape : List Char → Except String (List Char)
@@ -64,8 +217,8 @@ def unescape : List Char → Except String (List Char)
     let digits := if c == 'x' then 2 else if c == 'u' then 4 else if c == 'U' then 8 else 0
     let hex := rest.take digits
     let some code := if digits == 0 then escapes.lookup c else
-        if hex.length == digits && hex.all (fun d => "0123456789abcdefABCDEF".contains d) then
-          some (hex.foldl (fun n d => 16 * n + (if d.isDigit then d.toNat - 48 else d.toLower.toNat - 87)) 0) else none
+        if hex.length == digits && hex.all (fun d => "0123456789ABCDEF".contains d) then
+          some (hex.foldl (fun n d => 16 * n + (if d.isDigit then d.toNat - 48 else d.toNat - 55)) 0) else none
       | throw s!"a name with an unknown escape: \\{c}"
     unless code.isValidChar do throw s!"a name with an unknown escape: \\{c}"
     return Char.ofNat code :: (← unescape (rest.drop digits))
@@ -73,18 +226,13 @@ def unescape : List Char → Except String (List Char)
 termination_by l => l.length
 decreasing_by all_goals simp <;> omega
 
-/-- A text as LLVM writes it (`needsQuotes` in `YAMLTraits.h`): plain if it has only letters, digits and `_-^., ` or a tab; in
-single quotes, where `''` stands for one quote; or in double quotes with escapes, for control characters and all outside
-ASCII. -/
+/-- The text that stands for itself, in single quotes, where `''` is one quote, or in double quotes with escapes. -/
 def scalar (text : String) : Except String String := do
   if text.startsWith "'" then
     let inner := ((text.drop 1).dropEnd 1).toString
     if text.length < 2 || !text.endsWith "'" || (inner.replace "''" "").contains '\'' then throw "a quoted name without its end"
     return inner.replace "''" "'"
   if text.startsWith "\"" then return String.ofList (← unescape (text.toList.drop 1))
-  if text.isEmpty then throw "an empty name"
-  if text.startsWith "-" || text.trimAscii.toString != text || !text.toList.all (fun c => c.isAlphanum || "_-^., \t".contains c) then
-    throw s!"a name in another form: {text}"
   return text
 
 /-- A line of the file with its number. -/
@@ -94,7 +242,7 @@ def fail {α : Type} (n : Nat) (why : String) : Except String α := throw s!"lin
 
 def spaces (l : String) : Nat := (l.toList.takeWhile (· == ' ')).length
 
-/-- `key: value`, where only the lines of `more` are deeper than the key. -/
+/-- `key: value`, and the lines after it that are deeper than the key. -/
 structure Field where
   line : Nat
   key : String
@@ -102,61 +250,39 @@ structure Field where
   more : List Line
 
 /-- The fields whose keys stand after `indent` spaces. -/
-def fields (indent : Nat) (lines : List Line) : Except String (List Field) :=
-  (lines.splitBy fun _ (_, l) => spaces l > indent).mapM fun
-    | [] => throw "no line"
-    | (n, l) :: more => do
+def fields (indent : Nat) (lines : List Line) : List Field :=
+  (lines.splitBy fun _ (_, l) => spaces l > indent).filterMap fun
+    | [] => none
+    | (line, l) :: more =>
       let text := l.toList.drop indent
-      let key := text.takeWhile fun c => c.isAlphanum || c == '_'
-      let value := text.drop (key.length + 1)
-      unless spaces l == indent && !key.isEmpty && text[key.length]? == some ':' && (value.isEmpty || value.head? == some ' ') do
-        fail n s!"unknown field: {l}"
-      return { line := n, key := String.ofList key, value := String.ofList (value.dropWhile (· == ' ')), more }
+      let key := text.takeWhile (· != ':')
+      some { line, key := String.ofList key, value := String.ofList ((text.drop (key.length + 1)).dropWhile (· == ' ')), more }
 
 def Field.fail {α : Type} (f : Field) (why : String) : Except String α := ClangRemarks.fail f.line why
 
-/-- A text on one line. -/
-def Field.text (f : Field) : Except String String := do
-  if let (n, _) :: _ := f.more then ClangRemarks.fail n "a field over several lines"
+def Field.text (f : Field) : Except String String :=
   match scalar f.value with
   | .ok text => return text
   | .error why => f.fail why
 
-def isNumber (text : String) : Bool := !text.isEmpty && text.toList.all (·.isDigit)
+/-- A number below `2 ^ bits`. -/
+def number? (bits : Nat) (text : String) : Option Nat := text.toNat?.filter (· < 2 ^ bits)
 
-def Field.number (f : Field) : Except String Unit := do
-  unless isNumber f.value && f.more.isEmpty do f.fail s!"{f.key} is no number"
-
-/-- `{ File: a.c, Line: 1, Column: 2 }`. In a long line LLVM goes to a new line after a `, `. -/
-def Field.location (f : Field) : Except String Unit := do
+def Field.location (f : Field) : Except String Location := do
   let whole := String.join (f.value :: f.more.map fun (_, l) => (l.drop (spaces l)).toString)
-  let ok := match (whole.splitOn ", ").reverse with
-    | column :: line :: file =>
-      let file := ", ".intercalate file.reverse
-      column.startsWith "Column: " && column.endsWith " }" && isNumber ((column.drop 8).dropEnd 2).toString &&
-        line.startsWith "Line: " && isNumber (line.drop 6).toString &&
-        file.startsWith "{ File: " && ((scalar (file.drop 8).toString) matches .ok _)
-    | _ => false
-  unless ok do f.fail s!"{f.key} is no location"
+  let column :: line :: file := (whole.splitOn ", ").reverse | f.fail "DebugLoc is no location"
+  let .ok file := scalar ((", ".intercalate file.reverse).drop "{ File: ".length).toString | f.fail "DebugLoc is no location"
+  let some line := number? 32 (line.drop "Line: ".length).toString | f.fail "DebugLoc is no location"
+  let some column := number? 32 ((column.drop "Column: ".length).dropEnd " }".length).toString | f.fail "DebugLoc is no location"
+  return { file, line, column }
 
-/-- The value of `Args`: a list, each entry with one text under a key of its own and perhaps a location. A text with several
-line breaks stands below its key, after `|`. -/
-def Field.args (f : Field) : Except String Unit := do
-  unless f.value.isEmpty do f.fail "Args is no list"
-  for entry in f.more.splitBy fun _ (_, l) => !l.startsWith "  - " do
-    let (n, first) :: rest := entry | continue
-    unless first.startsWith "  - " do ClangRemarks.fail n "Args is no list"
-    let text :: location ← fields 4 ((n, "    " ++ (first.drop 4).toString) :: rest) | continue
-    if text.value == "|" then
-      unless !text.more.isEmpty && text.more.all (spaces ·.2 ≥ 6) do text.fail "a text without its lines"
-    else discard text.text
-    match location with
-    | [] => pure ()
-    | [l] => if l.key == "DebugLoc" then l.location else l.fail s!"unknown field: {l.key}"
-    | _ :: l :: _ => l.fail s!"unknown field: {l.key}"
-
-/-- The fields of a remark in LLVM's order. -/
-def keys : List String := ["Pass", "Name", "DebugLoc", "Function", "Hotness", "Args"]
+/-- The entries of `Args`. The lines of a block get the longer line break, so that a `\r` at their end is not lost. -/
+def Field.args (f : Field) : Except String (List Entry) :=
+  (f.more.splitBy fun _ (_, l) => !l.startsWith "  - ").mapM fun entry => do
+    let text :: more := fields 4 (entry.modifyHead fun (n, l) => (n, "    " ++ (l.drop 4).toString)) | f.fail "Args is no list"
+    unless !text.key.isEmpty && text.key.toList.all (fun c => c.isAlphanum || c == '_') do text.fail "an entry of Args without a key"
+    let value ← if text.value == "|" then pure <| String.join (text.more.map fun (_, l) => (l.drop 6).toString ++ "\r\n") else text.text
+    return { key := text.key, text := value, location := ← (more.find? (·.key == "DebugLoc")).mapM (·.location) }
 
 /-- One remark: the lines up to the first that begins with `...`. -/
 def remark (lines : List Line) : Except String Remark := do
@@ -167,27 +293,27 @@ def remark (lines : List Line) : Except String Remark := do
   let (stop, last) := rest.getLastD (n, first)
   if let some (n, _) := rest.find? (·.2.startsWith "---") then fail n "a remark begins inside another"
   unless last.startsWith "..." do fail stop "the file ends inside a remark"
-  unless last == "..." do fail stop s!"unknown field: {last}"
-  let mut seen : List (String × String) := []
-  for f in ← fields 0 rest.dropLast do
-    unless keys.contains f.key do f.fail s!"unknown field: {f.key}: {f.value}"
-    if (seen.lookup f.key).isSome then f.fail s!"a second {f.key}"
-    if seen.any fun (key, _) => keys.idxOf f.key < keys.idxOf key then f.fail s!"{f.key} is not in its place"
-    let mut value := ""
-    match f.key with
-    | "DebugLoc" => f.location
-    | "Hotness" => f.number
-    | "Args" => f.args
-    | _ =>
-      value ← f.text
-      if value.isEmpty then f.fail "an empty name"
-    if f.key == "Pass" && (passes.lookup value).isNone then f.fail s!"a pass that was not asked for: {value}"
-    seen := (f.key, value) :: seen
-  let field (key : String) : Except String String :=
-    match seen.lookup key with
-    | some value => .ok value
-    | none => fail stop s!"the remark that ends here has no {key}"
-  return { status, pass := ← field "Pass", name := ← field "Name", function := symbolOf (← field "Function") }
+  let all := fields 0 rest.dropLast
+  let field? (key : String) := all.find? (·.key == key)
+  let name (key : String) : Except String String := do
+    let some f := field? key | fail stop s!"the remark that ends here has no {key}"
+    let text ← f.text
+    if text.isEmpty then f.fail "an empty name" else return text
+  let hotness ← (field? "Hotness").mapM fun f => do
+    let some n := number? 64 f.value | f.fail "Hotness is no number"
+    return n
+  let location ← (field? "DebugLoc").mapM (·.location)
+  let args ← (field? "Args").mapM (·.args)
+  let d : Document :=
+    { status, location, hotness, pass := ← name "Pass", name := ← name "Name", function := ← name "Function", args := args.getD [] }
+  -- this decides
+  let again := d.written.splitOn "\n"
+  unless lines.map (·.2) == again do
+    let same := ((lines.zip again).takeWhile fun ((_, l), l') => l == l').length
+    let (n, l) := lines[same]?.getD (stop, last)
+    fail n s!"LLVM does not write this so: {l}"
+  if (passes.lookup d.pass).isNone then fail (n + 1) s!"a pass that was not asked for: {d.pass}"
+  return { status, pass := d.pass, name := d.name, function := symbolOf d.function }
 
 /-- The remarks of one file. -/
 def parse (text : String) : Except String (List Remark) := do

@@ -499,7 +499,7 @@ def runMain (args : List String) : IO UInt32 := do
       let outPath := findFlagVal rest "-o" ""
       let fromOlean? := parseFromOleanArg? rest
       let facts ← OptFacts.Sink.ofArgs rest
-      OptFacts.refuseShared [("-o", outPath), (OptFacts.flag, (facts.map (·.file)).getD "")]
+      if let some facts := facts then OptFacts.refuseShared [("-o", outPath), (OptFacts.flag, facts.file)]
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch (pure "off") fromOlean? (strict := true)
@@ -533,10 +533,12 @@ def runMain (args : List String) : IO UInt32 := do
       let recPath := findFlagVal rest "--backend-receipt" ""
       let stage4Out := findFlagVal rest "--receipt-out" ""
       let (facts, remarks) ← ClangRemarks.sinks rest
-      -- the two receipts may share a file, which ends as the backend receipt
-      for receipt in [("--backend-receipt", recPath), ("--receipt-out", stage4Out)] do
-        OptFacts.refuseShared [("-o", outBin), ("the LLVM text of -o", outBin ++ ".lnir.ll"), receipt,
-          (OptFacts.flag, (facts.map (·.file)).getD ""), (ClangRemarks.flag, (remarks.map (·.file)).getD "")]
+      -- only with a report: this can run `readlink` and `test`. The two receipts may share a file, which ends as the
+      -- backend receipt
+      if facts.isSome || remarks.isSome then
+        for receipt in [("--backend-receipt", recPath), ("--receipt-out", stage4Out)] do
+          OptFacts.refuseShared [("-o", outBin), ("the LLVM text of -o", outBin ++ ".lnir.ll"), receipt,
+            (OptFacts.flag, (facts.map (·.file)).getD ""), (ClangRemarks.flag, (remarks.map (·.file)).getD "")]
       if remarks.isSome && rest.any (·.startsWith Par.flagName) then
         throw <| IO.userError s!"[lean-native] {ClangRemarks.flag} and {Par.flagName} do not go together"
       if needsFatLto rest mode && !TargetArch.hostDefault.isDarwin then
