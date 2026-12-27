@@ -1274,6 +1274,37 @@ theorem pipeline_emit_llvm_sim_decl {ext : ExtOracle} {extSig : Sig}
   exact pipeline_emit_llvm_sim_decl_of (optStep_own hX hCalls hN hSet hE hD hA) filePath fb T arch
     (by simp only [optEmitDeclOK, optLowerDeclJOK, h1, h2, h3, h4, h5, Bool.and_self])
 
+/-- `pipeline_emit_llvm_sim_decl` for modules that may call functions which return a held object: `RuntimeLawsFrom` in place of
+    `ExtRenameOn`, `ExtOwnSig` and `ExternDet`, and no ownership check. -/
+theorem pipeline_emit_llvm_sim_decl_from {A : String → Bool} {ext : ExtOracle} {N : Nat} {raw : Module}
+    (L : RuntimeLawsFrom A ext N raw) (filePath : String) (fb : List (String × String))
+    (T : List String) (arch : TargetArch) (hOK : optEmitDeclOK filePath raw fb T arch = true) :
+    arch ≠ .hostUnknown ∧
+    ∃ llText llSel llEmit,
+      emitModuleLLVMExtAttr? (selected filePath raw fb arch) arch = some llText ∧
+      lowerModuleChecked (selected filePath raw fb arch) arch = some llSel ∧
+      parseModule llText = some llEmit ∧
+      llEmit = annotateExtAttrs arch llSel ∧
+      ∀ fn d roots env h Q vals args,
+        raw.decls.find? (·.name == fn) = some d → fn ∈ T →
+        startsFrom N startAdm fn d.params roots env h → ObsUp roots Q →
+        bindParamList d.params vals [] = some env → ArgsLL d.params vals args → ArgsNorm vals →
+        OmniEval (progOf ext raw) env [] h d.body Q →
+        ∃ d' fnEmit,
+          (selected filePath raw fb arch).findDecl? fn = some d' ∧
+          (optimizeModule raw).1.findDecl? fn = some d' ∧
+          d'.params = d.params ∧
+          llEmit.fns.find? (·.name == fn) = some fnEmit ∧
+          ∀ k, 4097 * (topoJ (subOf (optimizeModule raw).1 T)).length + 4096 ≤ k →
+            ∃ lv v ty,
+              execFn llEmit fnEmit args (k + 1) = .returned (some lv) ∧
+              Q v h ∧ ValLL ty v lv ∧
+              llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  obtain ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, H⟩ :=
+    pipeline_emit_llvm_sim_decl_of (optStep_from L) filePath fb T arch hOK
+  exact ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq,
+    fun fn d roots env h Q vals args hd => H fn d roots env h Q vals args hd trivial⟩
+
 /-- **Single-function production emission continuity theorem** instantiated on
     `closeOver fn (optimizeModule raw).1`. -/
 theorem pipeline_emit_llvm_sim_fn {ext : ExtOracle} {extSig : Sig}
