@@ -787,22 +787,4 @@ end
 theorem idle_decl {d : Decl} (h : freshNames d = 0) : sinkDecl d = d := by
   simp only [sinkDecl, h, show Nat.testBit 0 = fun _ => false from funext Nat.zero_testBit, sink_idle]
 
-theorem idle_decls {d : Decl} (h : freshNames d = 0) : ∀ n, sinkDecls n d = d
-  | 0 => rfl
-  | _+1 => ite_eq_left h
-
-theorem rounds_step (n : Nat) (d : Decl) : sinkDecls (n+1) d = sinkDecls n (sinkDecl d) := by
-  by_cases h : freshNames d = 0
-  · rw [idle_decl h, idle_decls h, idle_decls h]
-  · exact ite_eq_right h
-
-theorem rounds_refine (Adm : DeclAdmitted) : ∀ n m, ModRefines ext Adm m (sinkRounds n m)
-  | 0, m => by
-    rw [show sinkRounds 0 m = m by simp [sinkRounds, show sinkDecls 0 = id from rfl]]
-    exact .refl ext Adm m
-  | n+1, m => by
-    rw [show sinkRounds (n+1) m = sinkRounds n (sinkModule m) by
-      simp [sinkRounds, sinkModule, Function.comp_def, rounds_step]]
-    exact (sink_refines Adm m).trans (rounds_refine Adm n _)
-
 end LeanNative.Proofs.Passes.JoinSinkProofs

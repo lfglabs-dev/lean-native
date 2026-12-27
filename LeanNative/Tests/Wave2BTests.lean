@@ -776,6 +776,21 @@ private def splits (m : Module) : Nat × Nat :=
 #guard (splits (joins 400)).2 > 3 * (splits (joins 200)).2
 -- Above the limit no join is a candidate, and only the look at each prefix remains.
 #guard splits (joins 1500) == (0, 1500 * ScalarJoinArgs.maxSteps)
+-- A join that tests a fresh object with `n` alternatives, `m` such joins in a row. Each alternative gets a
+-- join of its own and the jump goes to the known one, but a longer test stays whole, and so does a
+-- declaration that the new joins would push over the limit.
+private def tests (m n : Nat) : Decl := (straight <| .alloc 5 0 [] [(1,.i64)] <| many m (fun i k => .jp i [{ id := 10+2*i, ty := .obj }]
+    (.cases (10+2*i) ((List.range n).map fun t => .ctorAlt t [] [] (.letLit 7 (.scalar .i64) (.word .i64 7) (.ret 3))) none) <|
+      .guard (.varTrue 0) (.jmp i [5]) k)
+    (.jmp 0 [5])).decls.head!
+private def lastJump : Code → Option Nat
+  | .jp _ _ _ k | .alloc _ _ _ _ k | .guard _ _ k => lastJump k
+  | .jmp j _ => some j
+  | _ => none
+#guard (ScalarJoinArgs.outlineDecl (tests 1 32)).body.maxJp == 32
+#guard lastJump (ScalarJoinArgs.threadDecl (ScalarJoinArgs.outlineDecl (tests 1 32))).body == some 1
+#guard ScalarJoinArgs.outlineDecl (tests 1 33) == tests 1 33
+#guard ScalarJoinArgs.work (tests 60 30) ≤ ScalarJoinArgs.maxWork && ScalarJoinArgs.outlineDecl (tests 60 30) == tests 60 30
 
 end ScalarJoin
 

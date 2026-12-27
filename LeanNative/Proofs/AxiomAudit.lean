@@ -1490,8 +1490,23 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_sim
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_refines
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_idle
-  , ``LeanNative.Proofs.Passes.JoinSinkProofs.rounds_step
-  , ``LeanNative.Proofs.Passes.JoinSinkProofs.rounds_refine
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.Holds.bind
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.Holds.kept
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.Holds.alloc
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.follow_run
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.thread_sim
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.thread_refines
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.thread_idle
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.altJumps_match
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.altJoins_run
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.outline_sim
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.outline_refines
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.rounds_step
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.rounds_refine
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.tagged_threaded
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.wrong_exit_not_modRefines
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.looping_refused
+  , ``LeanNative.Proofs.Passes.ThreadCaseProofs.outline_loop_not_modRefines
   , ``LeanNative.Proofs.Passes.UnboxSim.witnessed_alive
   , ``LeanNative.Proofs.Passes.UnboxSim.heldObjField_fact
   , ``LeanNative.Proofs.Passes.UnboxSim.heldScalarField_fact

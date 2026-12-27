@@ -1,4 +1,5 @@
 import LeanNative.Transform.CopyForward
+import LeanNative.Transform.ThreadCase
 
 /-! Take an object apart before the join that receives it.
 When a join body starts by reading and dropping its parameters, that prefix moves to
@@ -212,6 +213,7 @@ abbrev Scope := List (JoinPointId × List VarId)
 mutual
 def flow (js : Scope) (f : Flow) : Code → Flow
   | .letOp d _ .copy [x] k => flow js { f with links := (x, d) :: f.links } k
+  | .letOp d _ (.projObj _) [x] k => flow js { f with links := (x, d) :: f.links } k
   | .letLit _ _ _ k | .letOp _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k
   | .call _ _ _ _ k => flow js f k
   | .alloc d _ _ _ k => flow js { f with fresh := d :: f.fresh } k
@@ -283,6 +285,19 @@ def freshNames (d : Decl) : Nat :=
     let f := flow [] {} d.body
     if f.jumps then f.reach else 0
 
+/-- Alternatives get joins of their own where the tested parameter may hold a fresh object. The new joins
+count as work too; if they are too much, the declaration stays as it is. -/
+def outlineDecl (d : Decl) : Decl :=
+  let n := d.body.maxJp + 1
+  let f := freshNames d
+  if f = 0 || !ThreadCase.inScope n 0 d.body then d
+  else
+    let o := { d with body := (ThreadCase.outline f.testBit n d.body).1 }
+    if maxWork < work o then d else o
+
+def threadDecl (d : Decl) : Decl :=
+  { d with body := ThreadCase.thread (if freshNames d = 0 then 0 else 8) [] [] d.body }
+
 def sinkDecl (d : Decl) : Decl :=
   { d with body := (sink (freshNames d).testBit (fun _ => none) (d.maxVar + 1) d.body).1 }
 
@@ -293,7 +308,7 @@ round and loses it in the following one. -/
 def rounds : Nat := 4
 def sinkDecls : Nat → Decl → Decl
   | 0, d => d
-  | n+1, d => if freshNames d = 0 then d else sinkDecls n (sinkDecl d)
+  | n+1, d => if freshNames d = 0 then d else sinkDecls n (sinkDecl (threadDecl (outlineDecl d)))
 def sinkRounds (n : Nat) (m : Module) : Module := { m with decls := m.decls.map (sinkDecls n) }
 
 end LeanNative.Transform.ScalarJoinArgs

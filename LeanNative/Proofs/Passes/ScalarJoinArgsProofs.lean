@@ -1,11 +1,11 @@
 import LeanNative.Proofs.Passes.FoldScalarInitProofs
-import LeanNative.Proofs.Passes.JoinSinkProofs
+import LeanNative.Proofs.Passes.ThreadCaseProofs
 import LeanNative.Proofs.Passes.UnboxPass
 
 /-!
 # Join arguments become fields (`LeanNative.Proofs.Passes.ScalarJoinArgsProofs`)
 
-`factorModule` sinks the constructor of every arm into the join body (`JoinSinkProofs`) and
+`factorModule` sinks the constructor of every arm into the join body (`ThreadCaseProofs`, `JoinSinkProofs`) and
 folds the initializers that this exposes (`FoldScalarInitProofs`). `runModule` adds the pass that
 deletes the constructor.
 -/
@@ -18,7 +18,7 @@ variable {ext : ExtOracle}
 
 theorem factor_passSound (law : SetterSpec ext) (Adm : DeclAdmitted) :
     PassSound ext Adm (fun _ => True) factorModule := fun m _ =>
-  ⟨trivial, (JoinSinkProofs.rounds_refine Adm rounds m).trans
+  ⟨trivial, (ThreadCaseProofs.rounds_refine Adm rounds m).trans
     (FoldScalarInitProofs.foldScalarInit_passSound law Adm _ trivial).2⟩
 
 /-- The factorization preserves the exact heap. Only the subsequent verified
