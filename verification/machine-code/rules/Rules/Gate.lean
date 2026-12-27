@@ -888,10 +888,22 @@ unsafe def replaced (module : ModuleData) : Except String (List (Name × String)
 
 The definition of `dbgTrace`, `dbgSleep` or `panicCore` is a value, and its code prints, waits or may end the program. The kernel sees only the
 value, so the calls in the compiled code are looked at, as `loudCall?` in `LeanNative/Driver/ReplaceGate.lean` does. A call that the compiler
-has removed has no effect. Memory that runs out and the stack are not looked at. -/
+has removed has no effect. Memory that runs out and the stack are not looked at.
+
+**Calls of closures.** Code calls a function by its name (`fap`), or it calls a closure in a variable (`ap`), and then the code does not say which
+function runs. `calls` needs no look at `ap`, because it looks at where closures are made. The code is what the compiler makes of definitions that
+the kernel has checked (`compiledAgain`), so the variable holds a closure, and it can come from:
+* a `pap` in code that is reached: `calls` records its function like a call, whether the closure is called or not. A closure that gets some of
+  its arguments, by `pap` or `ap`, is still one of the same function.
+* a constant of the program: its use is a `fap`, so the code that makes its value is reached too.
+* a parameter, a result, or a field of a structure: the caller, the function or the code that filled it is reached, and had the closure from one of
+  these sources. The parameter of `f` itself is an array of words (`types`), which has no closure in it.
+* a function or constant of the toolchain: it must be `quiet`. Those give numbers, `Array.push` and `Array.uset` the array that they get, and
+  `Array.uget` an element of it, which the program has put there. None makes a closure of its own.
+The cases `closure…` of `test/gate.py` have one program or more for each. -/
 
 /-- The functions of the toolchain that compiled code may call: those known to have no effect, whatever their arguments are. The code of loops over
-arrays of words needs no others, but for `Array.mkEmpty`, which `calls` looks at. -/
+arrays of words needs no others, but for `Array.mkEmpty`, which `calls` looks at. None may give back a closure that it did not get. -/
 def quiet (n : Name) : Bool :=
   -- code for the use as a value: it unboxes the arguments and calls the function
   let n := if let .str n "_boxed" := n then n else n
@@ -906,7 +918,7 @@ def quiet (n : Name) : Bool :=
 /-- The largest capacity that `Array.mkEmpty` is called with here. It ends the program for one that is no small number (`lean.h`). -/
 def capacity : Nat := 65536
 
-/-- The functions that a piece of code calls or makes a closure of. A call of `Array.mkEmpty` is left out if its capacity is a literal up to
+/-- The functions that a piece of code calls by name or makes a closure of. A call of a closure adds none, see above. A call of `Array.mkEmpty` is left out if its capacity is a literal up to
 `capacity`; `small` are the variables with such a value. A variable has one value in a piece of code: `compiledAgain` compares with what the
 compiler has made. -/
 partial def calls (small : List IR.VarId) : IR.FnBody → List Name

@@ -52,6 +52,15 @@ def loud(*names):
 
 PANIC = loud('mkPanicMessageWithDecl', 'panicCore')
 
+JOIN = '@[noinline] def h (x : UInt32) : UInt32 := let y := if x > 3 then x + 1 else x * 2; (y ^^^ 5) + y\n'
+# a call of a closure that the compiler does not see through, and a function with an effect to make one of
+APP = '@[noinline] def app (g : UInt32 → UInt32) (x : UInt32) : UInt32 := g x\n'
+TRACE = '@[noinline] def h (x : UInt32) : UInt32 := dbgTrace "x" fun _ => x + 1\n'
+STILL = '@[noinline] def h (x : UInt32) : UInt32 := x + 1\n'
+IN_PAIR = '@[noinline] def c : (UInt32 → UInt32) × UInt32 := (h, 5)\n' + MAP + 'c.1 x'
+IN_ARRAY = '@[noinline] def fs : Array (UInt32 → UInt32) := #[h]\ntheorem one : (0 : USize).toNat < fs.size := by simp [fs]\n' + MAP + '(fs.uget 0 one) x'
+IN_RESULT = '@[noinline] def pick (n : UInt32) : (UInt32 → UInt32) × UInt32 := (h, n + 1)\n' + MAP + '(pick x).1 x'
+
 # The functions of a case that asks about more than `f`, all in one call.
 ASKED = {'budget': ['f'] * 48 + ['g']}
 
@@ -168,6 +177,13 @@ CASES = {
     'code_twice': ('@[noinline] def step (x : UInt32) : UInt32 := x + 1\n@[noinline] def app (g : UInt32 → UInt32) (x : UInt32) : UInt32 := g x\n'
                    'def step._boxed (x : UInt32) : UInt32 := x + 2\ndef f (xs : Array UInt32) : Array UInt32 := xs.map (app step)',
         refused('step._boxed has two codes')),
+    # only who frees a parameter differs: of a function, and of a join point in it
+    'code_borrow': (JOIN + MAP + 'h x',
+        refused('f has other compiled code than its definition alone'), 'Init', 'borrow:h'),
+    'code_borrow_join': (JOIN + MAP + 'h x',
+        refused('f has other compiled code than its definition alone'), 'Init', 'borrow_join:h'),
+    'code_borrow_same': (JOIN + MAP + 'h x',
+        accepted('emit_u32_TaxiL3_vav1_mv2_5_iL3_vav1_mv2_')),
     # marks that shape the code and do not change what it computes
     'code_marks': ('@[noinline] def a (x : UInt32) := x + 1\n@[macro_inline] def b (x y : UInt32) := if x > 3 then y else x\n@[specialize] def c (g : UInt32 → UInt32) (x : UInt32) := g (g x)\n'
                    '@[reducible] def W := UInt32\ninstance : Inhabited W := ⟨(7 : UInt32)⟩\n@[irreducible] def d (x : UInt32) := x * 11\n'
@@ -238,6 +254,34 @@ CASES = {
         refused('f is unsafe or partial')),
     'no_code': ('noncomputable ' + MAP + 'x + 1',
         refused('f has no compiled code')),
+    # a call of a closure: what it runs is known from where the closure is made
+    'closure': (APP + TRACE + MAP + 'app h x',
+        loud('dbgTrace')),
+    'closure_still': (APP + STILL + MAP + 'app h x',
+        accepted('emit_u32_Tav1_')),
+    'closure_partial': (APP + '@[noinline] def h (a x : UInt32) : UInt32 := dbgTrace "x" fun _ => a + x\n' + MAP + 'app (h x) x',
+        loud('dbgTrace')),
+    'closure_more_arguments': ('@[noinline] def app (g : UInt32 → UInt32 → UInt32) (x : UInt32) : UInt32 → UInt32 := g x\n@[noinline] def app2 (g : UInt32 → UInt32) (x : UInt32) : UInt32 := g x\n'
+                               '@[noinline] def h (a x : UInt32) : UInt32 := dbgTrace "x" fun _ => a + x\n' + MAP + 'app2 (app h x) x',
+        loud('dbgTrace')),
+    'closure_toolchain': ('@[noinline] def app (g : (Unit → UInt32) → UInt32) (x : UInt32) : UInt32 := g fun _ => x + 1\n' + MAP + 'app (dbgTrace "x") x',
+        loud('dbgTrace._boxed')),
+    'closure_constant': (TRACE + IN_PAIR,
+        loud('dbgTrace')),
+    'closure_constant_still': (STILL + IN_PAIR,
+        accepted('emit_u32_Tav1_')),
+    'closure_array': (TRACE + IN_ARRAY,
+        loud('dbgTrace')),
+    'closure_array_still': (STILL + IN_ARRAY,
+        accepted('emit_u32_Tav1_')),
+    'closure_result': (TRACE + IN_RESULT,
+        loud('dbgTrace')),
+    'closure_result_still': (STILL + IN_RESULT,
+        accepted('emit_u32_Tav1_')),
+    'closure_parameter': ('def f (g : UInt32 → UInt32) (xs : Array UInt32) : Array UInt32 := xs.map g',
+        refused('not a function on an array of words')),
+    'closure_parameter_array': ('def f (xs : Array (UInt32 → UInt32)) : UInt32 := xs.foldl (fun s g => s + g 1) 0',
+        refused('not a function on an array of words')),
     # here the effect is not in the code: the compiler removes a value that is not used, and `h` is not reached
     'trace_unused': (QUIET + MAP + 'let _y := dbgTrace "x" fun _ => x + 1; x + 2',
         accepted('emit_u32_Tav2_')),
