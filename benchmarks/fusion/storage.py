@@ -1,5 +1,8 @@
 """Manual Linux x86-64 stock runtime observation, not a timing run."""
+import argparse
 from itertools import product
+import json
+import subprocess
 import os
 from pathlib import Path
 import platform
@@ -33,7 +36,34 @@ def validate(data):
                 raise ValueError((n, limit, trial))
 
 
-def run(work):
+def check_model(data):
+    controls, pushes, totals, seen = [], [], [], set()
+    observed = []
+    for line in data.splitlines():
+        if line.startswith(b'probe '):
+            requested, n, cap, shared, changed, after = map(int, line.split()[1:])
+            key = requested, n, shared
+            if key in seen or cap < requested or changed not in (0, 1):
+                raise ValueError(line)
+            seen.add(key)
+            controls.append([n, [cap, not shared]])
+            observed.append(dict(capacity=after, changed=bool(changed)))
+        else:
+            _, _, _, trial, hits, _, changed, grew, full, nonexclusive, capacity = map(int, line.split())
+            pushes.append(0 if trial else hits)
+            totals.append(dict(capacity=capacity, changed=changed, grew=grew, full=full,
+                               nonexclusive=nonexclusive))
+    expected = {(c, n, s) for c in range(17) for n in range(c+1) for s in range(2)}
+    if seen != expected or len(totals) != 96:
+        raise ValueError('incomplete model matrix')
+    result = subprocess.run(['lean', '--run', 'benchmarks/fusion/PushModel.lean'],
+                            input=json.dumps(dict(probes=controls, counts=pushes)) + '\n',
+                            text=True, capture_output=True, check=True, timeout=120)
+    if json.loads(result.stdout) != dict(probes=observed, totals=totals):
+        raise ValueError('push model disagrees with runtime')
+
+
+def run(work, model=False):
     if (platform.system(), platform.machine()) != ('Linux', 'x86_64'):
         raise SystemExit('Linux x86_64 only')
     os.environ['ELAN_TOOLCHAIN'] = Path('lean-toolchain').read_text().strip()
@@ -47,18 +77,26 @@ def run(work):
     harness = Path('benchmarks/fusion/Storage.c').resolve()
     outputs = []
     for flags in [['-O0'], ['-O3', '-flto=thin']]:
+        if model:
+            flags.append('-DPUSH_MODEL')
         timed(['leanc', *flags, '-Wl,--wrap=lean_array_push', 'main.c', harness, '-o', 'storage'], work)
         _, data, err = timed(['./storage'], work)
         if err:
             raise ValueError(err)
-        validate(data)
+        validate(b''.join(line for line in data.splitlines(True) if not model or not line.startswith(b'probe ')))
         outputs.append(data)
     if outputs[0] != outputs[1]:
         raise ValueError('storage observations differ between optimization levels')
+    if model:
+        check_model(outputs[0])
+        print('probe requested size capacity shared changed after_capacity')
     print('n limit shared trial hits pushes changed grew full nonexclusive last_capacity')
     print(outputs[0].decode(), end='')
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--model', action='store_true')
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        run(Path(work))
+        run(Path(work), args.model)

@@ -83,10 +83,38 @@ static void control(int shared) {
     lean_dec(ys);
 }
 
+#ifdef PUSH_MODEL
+// Use the measured initial capacity rather than assuming exact reservation.
+static void probe(size_t requested, size_t size, int shared) {
+    lean_object *xs = lean_mk_empty_array_with_capacity(lean_box(requested));
+    for (size_t i = 0; i < size; ++i) xs = lean_array_push(xs, lean_box(i));
+    size_t capacity = lean_array_capacity(xs);
+    if (shared) lean_inc(xs);
+    CHECK(lean_is_exclusive(xs) == !shared);
+    uintptr_t before = (uintptr_t)xs;
+    lean_object *ys = lean_array_push(xs, lean_box(size));
+    CHECK(lean_array_size(ys) == size + 1);
+    for (size_t i = 0; i <= size; ++i) CHECK(lean_array_get_core(ys, i) == lean_box(i));
+    printf("probe %zu %zu %zu %d %d %zu\n", requested, size, capacity, shared,
+           before != (uintptr_t)ys, lean_array_capacity(ys));
+    if (shared) {
+        CHECK(lean_array_size(xs) == size);
+        for (size_t i = 0; i < size; ++i) CHECK(lean_array_get_core(xs, i) == lean_box(i));
+        lean_dec(xs);
+    }
+    lean_dec(ys);
+}
+#endif
+
 int main(void) {
     lean_initialize_runtime_module();
     control(0);
     control(1);
+#ifdef PUSH_MODEL
+    for (size_t cap = 0; cap <= 16; ++cap)
+        for (size_t n = 0; n <= cap; ++n)
+            for (int shared = 0; shared <= 1; ++shared) probe(cap, n, shared);
+#endif
     const size_t sizes[] = {0, 1, 257, 65536};
     const uint64_t limits[] = {0, 1, 16, 64, 128, 256};
     for (int i = 0; i < 4; ++i) for (int j = 0; j < 6; ++j)

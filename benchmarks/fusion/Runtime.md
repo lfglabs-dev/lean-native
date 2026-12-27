@@ -229,6 +229,38 @@ memory. The wrapper does not count boxing, other allocation paths, or any
 calls inlined away before linking. Successful fixture calls only; no claims
 about resource failure, concurrency or real-world profitability.
 
+### Conditional destination capacity model
+
+`python3 -B benchmarks/fusion/storage.py --model` compares the two linked
+optimization levels byte for byte, then checks the common rows against
+`PushModel.lean`. It adds 306 single pushes: requested capacity 0 through
+16, initial size 0 through the request, exclusive and shared. The probes
+use immediate elements and check the returned contents and retained alias.
+The model uses the measured starting capacity `c` and size `s`, not the
+reservation request. For this pinned stock runtime the hypothesis is:
+
+| Destination | Address changes | Capacity grows to `2c+2` |
+| --- | --- | --- |
+| Exclusive | `s = c` | `s = c` |
+| Nonexclusive | always | `2s ≥ c` |
+
+Otherwise capacity is unchanged. For example, with capacity 8 a shared
+push at size 3 changes the address but keeps capacity 8; at size 4 it
+changes the address and grows to 18. An exclusive push at either size reuses
+capacity 8. This describes the two expansion paths seen in `lean_array_push`
+and `lean_copy_expand_array` in the linked x86-64 disassembly. It is not
+a portable ABI guarantee. In particular **full is not necessary for growth**
+when a destination is shared.
+
+For the 96 filter rows, replay one step per original hit (zero for the trial),
+assuming a persistent empty destination and exclusive results thereafter.
+Compare aggregate events and last capacity, not a per-event trace. `fits`,
+`reuse` and `sharedGrowth` are theorems about this natural-number model with
+valid inputs, successful allocation and no machine overflow assumed. They do
+not prove the C implementation, connect addresses to `Wave1Specs` cells, or
+infer bytes allocated or elapsed time. The nonexclusive class includes the
+persistent empty array as well as arrays with a retained reference.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
