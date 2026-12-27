@@ -11,7 +11,7 @@ Read `REVIEW.md` (seven topics, then ranked advice). FTLC 2233c557. Delivery 3 (
 7. **Not usable for Lean:** facts from types on memory, `nsw`, `inbounds`, progress of loops.
 
 ## Checked by a run
-`runs/run.sh FTLC CHECKED_FTLC` repeats all; output in `runs/output.txt`.
+`runs/run.sh FTLC CHECKED_FTLC` repeats all; output in `runs/output.txt`. It fetches the programs with `../programs.sh`.
 R12 tail recursion; R13 dead stores; R14 constant loops, closed forms, unused loops; R15 their values against gcc -O0; R16 equality chains; R17 classifier to table; R18 division tests, byte loads, struct results, calls that never return, searched tables; R19 redundant tests; R20 inlining limit; R21 hoisting, division, aliasing, constant argument, uninitialised read; R22 profile match and mismatch; R23 checked build on eight programs, exit values as with gcc -O0; R24 comparison of two levels, with a planted difference.
 The gcc and clang columns count jumps, calls and divisions in the assembly of the installed versions. They are not timings.
 
