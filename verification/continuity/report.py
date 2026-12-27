@@ -3,11 +3,13 @@
 import argparse
 import functools
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = 'b0d32bc8754f4982c6f6bda44d9a2096a4869e87'
@@ -96,75 +98,21 @@ PROOF = 'Proofs/Lowering/'
 ROUND = 'Proofs/IngestAndLoweringProofs'
 CONT = 'Proofs/Continuity/'
 
+def _proof_map():
+    """`proof_map.py` beside this file. By path: some callers load this file without its directory on `sys.path`."""
+    spec = importlib.util.spec_from_file_location('lean_native_proof_map', Path(__file__).resolve().with_name('proof_map.py'))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 # General conditional / compositional contracts (must all be registered in AxiomAudit.pureKernelTheorems).
-CONTRACTS = {
-    'ingest': [('Proofs/Ingest/IngestCert', 'ingest_validated_unique'),
-               ('Proofs/Ingest/IngestSoundFinal', 'ingest_sound_final'),
-               (CONT + 'IngestEmitContinuity', 'lcnf_pipeline_emit_llvm_sim_fn')],
-    'opt': [(PIPE, 'optimizeModuleCore_eq'),
-            ('Proofs/Passes/InlComp', 'optimizeModule_modRefinesOn_own')],
-    'cone': [(CONT + 'SelectionAndLookup', 'retained_lookup'),
-             (CONT + 'SelectionAndLookup', 'guarded_lookup'),
-             (CONT + 'SelectionAndLookup', 'reachable_refused'),
-             (CONT + 'EmitContinuity', 'closeNativeCone_eq_fastCone')],
-    'lower': [(PROOF + 'PipeLower', 'pipeline_lower_sim'),
-              (PROOF + 'PipeLowerDecl', 'pipeline_lower_sim_fn'),
-              (PROOF + 'LowerJPDag', 'lower_sim_callJ_closed'),
-              (PROOF + 'PipeLowerJP', 'pipeline_lower_sim_fnJ'),
-              (CONT + 'EmitContinuity', 'superset_execFn_eq')],
-    'heap': [(PROOF + 'ObjPipe', 'pipeline_lower_sim_fn_obj_mem'),
-             (CONT + 'ObjInterproc', 'pipeline_lower_sim_fn_obj_calls_mem'),
-             (CONT + 'ObjInterproc', 'sipRoundV1Boxed_pipeline_bytemem_correct'),
-             (CONT + 'ObjInterproc', 'sipRoundV1Boxed_emitted_llvm_bytemem_correct'),
-             (CONT + 'RuntimeShimLLVMProofs', 'coreRuntimeShimsLL_parses'),
-             (CONT + 'RuntimeShimLLVMProofs', 'unmaskedExclusiveMutantLL_parses'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_box_unbox_uint32_roundtrip'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_box_unbox_uint64_roundtrip'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_is_exclusive_obj_tagged_scalar_safe'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_is_exclusive_obj_heap_rc'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_ctor_set_get_uint64_roundtrip'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_ctor_set_get_uint64_offset_roundtrip'),
-             (CONT + 'RuntimeShimLLVMProofs', 'rt_llvm_is_exclusive_unmasked_mutant_refuted'),
-             (CONT + 'TwoWordAdmission', 'twoBoxedWordAdmission'),
-             (CONT + 'TwoWordAdmission', 'boxedTwoI64Body_omni_distinct'),
-             (CONT + 'TwoWordAdmission', 'twoBoxedAliasedRc1_rejected')],
-    'attrs': [(CONT + 'AttrContinuity', 'execution_eq'),
-              (CONT + 'AttrContinuity', 'emitExtAttr_continuity'),
-              (CONT + 'AttrContinuity', 'callSiteExtAttrSafe_annotateExtAttrs'),
-              (CONT + 'EmitContinuity', 'annotateExtAttrs_eq_of_wide')],
-    'print': [(ROUND, 'verifyModuleRoundtrip_parse_pp'),
-              ('Proofs/LLVMAst/ModuleRoundtripProofs', 'ppModule_roundtrip'),
-              (CONT + 'EmitContinuity', 'pipeline_emit_llvm_sim_fn')],
-    'object': [(CONT + 'SipRoundSlice', 'x86Rotl64SipBytes_decoded_correct'),
-               (CONT + 'SipRoundSlice', 'x86SipRoundV1Bytes_decoded_correct'),
-               (CONT + 'SipRoundSlice', 'x86SipRoundV1ByteMutant18_refuted'),
-               (CONT + 'X86TranslationValidation', 'x86_rotl64Sip_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_sipRoundV0_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_sipRoundV1_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_rotl32Chacha_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_sipRoundV1_llvm_to_elf_bytes_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_linked_call_and_branch_tv_correct'),
-               (CONT + 'X86TranslationValidation', 'x86_bad_reloc_mutant_refuted'),
-               (CONT + 'X86TranslationValidation', 'x86_flip_cmov_mutant_refuted')],
-    # First-order kernel Lean.Expr evaluation (ExprDenote) + elaboration-time SipRound.lean ->
-    # LCNFIngest -> sipRoundRawModule lock (ExprLCNFSpecLock). Not a general Expr -> LCNF compiler
-    # soundness proof; 'front' and 'lcnf' remain L0 globally.
-    'front': [(CONT + 'ExprToLCNFContinuity', 'rotl64Sip_kernel_expr_correct'),
-              (CONT + 'ExprToLCNFContinuity', 'sipRoundV0_kernel_expr_correct'),
-              (CONT + 'ExprToLCNFContinuity', 'sipRoundV1_kernel_expr_correct'),
-              (CONT + 'ExprToLCNFContinuity', 'rotl32Chacha_kernel_expr_correct'),
-              (CONT + 'ExprToLCNFContinuity', 'sipRoundV1_kernel_expr_to_x86_bytes_end_to_end'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_swapped_bvar_mutant_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_wrong_const_mutant_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_overapplied_hadd_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_wrong_instance_hadd_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_bare_prop_eq_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_mismatched_binder_type_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_dec_eq_bool_on_u64_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_overapplied_beq_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_wrong_instance_beq_refuted'),
-              (CONT + 'ExprToLCNFContinuity', 'expr_wrong_instance_ofnat_refuted')],
-}
+# They are in `map.json`, with the premises of each theorem. The theorems of 'front' are first-order kernel
+# Lean.Expr evaluation (ExprDenote) and the SipRound.lean -> LCNFIngest -> sipRoundRawModule lock
+# (ExprLCNFSpecLock), not a general Expr -> LCNF compiler soundness proof; 'front' and 'lcnf' remain L0 globally.
+PROOF_MAP = _proof_map()
+CONTRACTS = PROOF_MAP.report_contracts(PROOF_MAP.load())
 
 # Concrete discharged instance theorems & elaboration checks for the SipRound vertical slice.
 # Front and LCNF remain L0 (explicit frontend TCB); ingest is L1 (syntactic translation validation);

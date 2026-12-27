@@ -1,0 +1,811 @@
+# Map of proof continuity
+
+<!-- Made by verification/continuity/proof_map.py --write from verification/continuity/map.json. -->
+
+From a Lean declaration to the bytes that run. This page is generated: change `verification/continuity/map.json`, then run `python3 -I verification/continuity/proof_map.py --write`.
+
+It extends the inventory in `report.py`, which takes its theorem lists from the same file. The theorems for the one program
+`SipRound` (all premises shown for that program) stay in `report.py`, `SLICE_INSTANCES`.
+
+How to read it: a chain is as strong as its weakest edge. No route has a chain of proved edges from the source to the file.
+For each program the edges `lcnf`, `object`, `stock` and `link` are trusted.
+
+What the checks say:
+
+- `--check` (Python only): each function of the call path exists and its caller names it; each theorem exists once and is in
+  `AxiomAudit`; the class of an edge agrees with the premises of its theorems; this page is what the data gives.
+- `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the
+  definitions of its conclusion, and compares name, place and text with the data, in both directions.
+- No check: whether the sentence for a premise is a good description of its Lean text, and whether a theorem speaks about the
+  function that production runs. Both were done by reading.
+
+## Classes
+
+- **proved**: a theorem for all inputs; no premise is open.
+- **conditionally proved**: a theorem, and premises that are open. Each is named below, with who gives it.
+- **validated**: a checker looks at each program or build.
+- **tested**: only tests.
+- **trusted**: assumed.
+
+Who gives a premise:
+
+- **runtime law**: a statement about the runtime or other outside code; nothing proves it of the linked code.
+- **checked at run time**: the compiled program tests it.
+- **checked per program**: the compiler tests it for each program and refuses when it fails.
+- **nobody**: nothing in the production route tests or proves it.
+- **step**: the production step itself returned this result; without it there is nothing to prove.
+- **run**: only says which function, arguments and evaluation the statement is about.
+
+## Routes
+
+| Route | How to get it | CI | Edges in order |
+|---|---|---|---|
+| `hybrid`: hybrid, with ThinLTO | `build-exe X.lean --backend=hybrid`, where `canFatLto` holds (the clang of the toolchain, not macOS, the probe `fatLtoLinks` links) and no kernel is replaced. `--backend=hybrid` must be written: without it the command uses `lnir` | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [lto](#lto), [link](#link), [run](#run) |
+| `hybrid-off`: hybrid, without LTO | `--backend=hybrid --lto=off`; also what the default is where `canFatLto` fails | yes; the only route with a check of the linked bytes (one program) | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
+| `olean`: hybrid from a compiled module | `--from-olean M`, or `LEAN_NATIVE_USE_PREBUILT_OLEAN=1` with a fresh `.olean`; without LTO unless asked | yes | [olean](#olean), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
+| `kernel`: hybrid with a replaced loop kernel | the hybrid route when `KernelRoute.attempt` finds a theorem that the gate accepts; always without LTO; not with `--enable-dataflow` or `--no-kernel` | `KernelRouteTests` when the test library is built | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [offer](#offer), [handover](#handover), [install](#install), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
+| `threads`: hybrid with a threaded loop | `--backend=hybrid --enable-dataflow --dataflow-workers=W`, W from 2 to 16, x86-64 Linux with glibc; any refusal builds one of the other routes | the checks on modules; no threaded program is built and run there | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [dataflow](#dataflow), [opt](#opt), [cone](#cone), [par-plan](#par-plan), [par-install](#par-install), [lower](#lower), [heap](#heap), [par-lower](#par-lower), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [par-link](#par-link), [run](#run) |
+| `dataflow`: hybrid with loops rewritten for vectorizing | `--backend=hybrid --enable-dataflow` | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [dataflow](#dataflow), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
+| `emit-llvm`: only the LLVM text | `emit-llvm X.lean`; ends at the edge `print`. Without an input it prints a fixed sample | only the fixed sample | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print) |
+| `lnir`: everything native, no stock C | `--backend=lnir`, and `build-exe` without `--backend`; refuses a program that does not lower whole | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [whole](#whole), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [lnir-main](#lnir-main), [shims](#shims), [object](#object), [link](#link), [run](#run) |
+
+## Edges
+
+| Edge | From → to | Class | Open premises of its general theorems |
+|---|---|---|---|
+| [front](#front) | Lean source file → elaborated environment | **trusted** | - |
+| [olean](#olean) | compiled module (.olean) → environment and impure LCNF | **trusted** | - |
+| [lcnf](#lcnf) | declaration in the environment → impure LCNF body | **trusted** | - |
+| [fold](#fold) | impure LCNF → impure LCNF with constants of known value replaced | **proved** | - |
+| [ingest](#ingest) | impure LCNF → LNIR0 | **conditionally proved** | 8 runtime law; 10 nobody |
+| [dataflow](#dataflow) | LNIR0 → LNIR0 with rewritten loops | **proved** | - |
+| [opt](#opt) | LNIR0 → optimized LNIR0 | **conditionally proved** | 10 runtime law; 6 nobody |
+| [offer](#offer) | a theorem `f = k.denote` in the program → accepted kernel term k | **validated** | - |
+| [handover](#handover) | module, stock C and proof in `build-exe` → the same in the process `kernel-install` | **trusted** | - |
+| [install](#install) | optimized LNIR0 → LNIR0 with the body of f replaced by `lower f k` | **conditionally proved** | 1 runtime law; 3 checked per program; 1 nobody |
+| [cone](#cone) | optimized LNIR0 → the declarations that become native | **conditionally proved** | 1 checked per program; 1 nobody |
+| [whole](#whole) | optimized LNIR0 → the same module without outside signatures | **tested** | - |
+| [par-plan](#par-plan) | LNIR0 function and its Lean source → plan of a loop (sum or fold) | **conditionally proved** | 1 runtime law |
+| [par-install](#par-install) | closed LNIR0 with the marked loop → LNIR0 with a parallel start and its workers | **conditionally proved** | 4 runtime law; 6 nobody |
+| [lower](#lower) | selected LNIR0 → LLVM syntax tree | **conditionally proved** | 5 runtime law; 8 nobody |
+| [heap](#heap) | heap of LNIR0 (objects) → bytes in memory and calls of the runtime | **conditionally proved** | 6 runtime law; 5 nobody |
+| [par-lower](#par-lower) | LNIR0 with the threaded loop → LLVM syntax tree with calls of pthreads | **conditionally proved** | 3 runtime law; 1 checked per program; 2 nobody |
+| [attrs](#attrs) | LLVM syntax tree → the same with extension attributes | **conditionally proved** | 1 nobody |
+| [print](#print) | LLVM syntax tree → LLVM text | **proved** | - |
+| [stock](#stock) | environment and list of native declarations → stock C without the native functions | **trusted** | - |
+| [lnir-main](#lnir-main) | nothing → driver_main.c | **trusted** | - |
+| [shims](#shims) | runtime/lean_native_rt.c and lean.h → runtime bitcode | **trusted** | - |
+| [object](#object) | LLVM text and runtime bitcode → lnir.o | **trusted** | - |
+| [stock-object](#stock-object) | stock C → stock.o | **trusted** | - |
+| [lto](#lto) | lnir.o and stock.o, each with machine code and bitcode → one optimized program | **trusted** | - |
+| [link](#link) | objects and Lean's runtime → executable file | **trusted** | - |
+| [par-link](#par-link) | executable file with a threaded loop → the same file, accepted | **validated** | - |
+| [run](#run) | executable file → result, output, end | **trusted** | - |
+
+### front
+
+Lean source file → elaborated environment. **trusted**. Routes: `hybrid`, `hybrid-off`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+
+Done by:
+
+- `withElaboratedFile` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`: runs `Lean.Elab.runFrontend`; the threaded route calls it from `buildParallel`
+
+Assumed: Lean's parser, macros, elaborator and the elaborators and initializers of the imports give the declarations that the reader of the source file means.
+
+Theorems:
+
+- instance, `LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean`: `rotl64Sip_kernel_expr_correct`, `sipRoundV0_kernel_expr_correct`, `sipRoundV1_kernel_expr_correct`, `rotl32Chacha_kernel_expr_correct`, `sipRoundV1_kernel_expr_to_x86_bytes_end_to_end`. No open premise.
+- refutation, `LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean`: `expr_swapped_bvar_mutant_refuted`, `expr_wrong_const_mutant_refuted`, `expr_overapplied_hadd_refuted`, `expr_wrong_instance_hadd_refuted`, `expr_bare_prop_eq_refuted`, `expr_mismatched_binder_type_refuted`, `expr_dec_eq_bool_on_u64_refuted`, `expr_overapplied_beq_refuted`, `expr_wrong_instance_beq_refuted`, `expr_wrong_instance_ofnat_refuted`. No open premise.
+
+Tests: `LeanNative/Tests/ExprLCNFSpecLock.lean` (in CI) one source file, compared with its kernel terms and its LNIR0.
+
+### olean
+
+compiled module (.olean) → environment and impure LCNF. **trusted**. Routes: `olean`.
+
+Done by:
+
+- `ingestFromOleanRaw` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`
+- `withImportedOlean` in `LeanNative/Driver/BuildExe.lean`, called from `ingestFromOleanRaw`
+- `hydrateImpureFromMono` in `LeanNative/Driver/BuildExe.lean`, called from `withImportedOlean`: runs the last LCNF passes again on the stored mono phase
+- `rewriteSelfInitInEmitC` in `LeanNative/Driver/BuildExe.lean`, called from `ingestFromOleanRaw`: edits the stock C text
+
+Assumed: The `.olean` file was made from the source that the user means (only its time and its header are looked at), and the LCNF passes that are run again on its mono phase give what the compiler would have given.
+
+Tests: `LeanNative/Tests/ToolchainExportHybridTests.lean` (in CI); `LeanNative/Tests/IngestCliGateTests.lean` (in CI).
+
+### lcnf
+
+declaration in the environment → impure LCNF body. **trusted**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+
+Done by:
+
+- `ingestValidatedModule` in `LeanNative/IR/IngestValidate.lean`, called from `ingestValidatedForMode`
+- `ingestLocalImpureModule` in `LeanNative/IR/LCNFIngest.lean`, called from `ingestValidatedModule`: reads what Lean's compiler stored in `impureExt`
+
+Assumed: The impure LCNF body that Lean's compiler stores for a declaration computes what the kernel term of the declaration says. This contains all `csimp`, `implemented_by` and `extern` attributes in reach, `unsafe` and `partial` code, and every LCNF pass.
+
+Tests: `LeanNative/Tests/ContinuitySliceTests.lean` (in CI) fixes the LCNF of one program.
+
+### fold
+
+impure LCNF → impure LCNF with constants of known value replaced. **proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+
+Done by:
+
+- `localImpureDecls` in `LeanNative/IR/ConstFold.lean`, called from `ingestLocalImpureModule`
+
+Theorems:
+
+- general, `LeanNative/Proofs/Ingest/ConstFoldSound.lean`: `fold_sound`. No open premise.
+
+Not covered:
+
+- The theorem is inside the LCNF semantics (`LCNFEval`). There a constant has the value of its LCNF body. The rest of the program reads the constant that stock C computes when the module starts; that both are equal is assumed.
+
+Tests: `LeanNative/Tests/ConstFoldTests.lean` (in CI).
+
+### ingest
+
+impure LCNF → LNIR0. **conditionally proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+
+Done by:
+
+- `lowerImpureDecl` in `LeanNative/IR/LCNFIngest.lean`, called from `ingestLocalImpureModule`
+- `ingestValidatedModule` in `LeanNative/IR/IngestValidate.lean`, called from `ingestValidatedForMode`: drops declarations to stock C: collisions of names, callers of inline C, rejected ones
+- `ingestValidatedForMode` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`
+
+Checked by:
+
+- `validatedByAny` in `LeanNative/IR/IngestValidate.lean`, for each declaration of each program. Checker proved: for uniqueness only: `ingest_validated_unique_core` says that it accepts at most one LNIR0 declaration for an LCNF body. It does not say that this one has the same meaning
+
+Theorems:
+
+- general, `LeanNative/Proofs/Ingest/IngestSoundFinal.lean`: `ingest_sound_final`. The meaning is kept. Open premises: [prog-in-fragment](#law-prog-in-fragment), [prog-sim-frag](#law-prog-sim-frag), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [mangle-inj](#law-mangle-inj), [inputs-conform](#law-inputs-conform).
+- general, `LeanNative/Proofs/Ingest/ConstFoldSound.lean`: `ingest_sound_folded`. The same with the constant folding in front. Open premises: [prog-in-fragment](#law-prog-in-fragment), [prog-sim-frag](#law-prog-sim-frag), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [mangle-inj](#law-mangle-inj), [inputs-conform](#law-inputs-conform).
+- general, `LeanNative/Proofs/Continuity/IngestEmitContinuity.lean`: `lcnf_pipeline_emit_llvm_sim_fn`. From LCNF to the emitted LLVM text; scalar functions. Open premises: [prog-in-fragment](#law-prog-in-fragment), [prog-sim-frag](#law-prog-sim-frag), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [mangle-inj](#law-mangle-inj), [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-emit-ok](#law-pipe-emit-ok), [inputs-conform](#law-inputs-conform), [adm](#law-adm), [obs-closed](#law-obs-closed), [args-ll](#law-args-ll), [args-norm](#law-args-norm).
+- support, `LeanNative/Proofs/Ingest/IngestCert.lean`: `ingest_validated_unique`, `ingest_validated_unique_core`. Open premises: [validated](#law-validated).
+- support, `LeanNative/IR/IngestValidate.lean`: `validatedByAny_eq`. No open premise.
+- support, `LeanNative/Proofs/Ingest/IngestCert.lean`: `validateDecl_eq_core`. No open premise.
+- support, `LeanNative/Proofs/Ingest/IngestCert.lean`: `validateDecl_unique`. Open premises: [validated](#law-validated). Not in AxiomAudit: a step of `ingest_validated_unique`, which is listed.
+
+Not covered:
+
+- No command evaluates `ProgInFragment`, `progSimFrag` or `MangleInjective` for a program, so no build says whether the theorem applies to it.
+- The theorem speaks about a list of declarations that all lower. The driver skips declarations that do not lower and sends more of them to stock C. That the theorem holds for the kept ones is by reading, not by a theorem.
+- The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.
+
+Tests: `LeanNative/Tests/IngestCliGateTests.lean` (in CI); `LeanNative/Tests/IngestEmitSpecLock.lean` (in CI) two programs, all premises about the program shown; `LeanNative/Tests/ForeignPrimitiveTests.lean` (in CI); `LeanNative/Tests/ExportSymbolCollisionTests.lean` (in CI).
+
+### dataflow
+
+LNIR0 → LNIR0 with rewritten loops. **proved**. Routes: `threads`, `dataflow`.
+
+Done by:
+
+- `stockCandidates` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`
+- `wireCheckedDataflowModule` in `LeanNative/Driver/BuildExe.lean`, called from `classifyFromIngested`
+- `tryCheckedDataflow` in `LeanNative/Driver/BuildExe.lean`, called from `wireCheckedDataflowModule`
+
+Theorems:
+
+- general, `LeanNative/Proofs/Dataflow/WireSoundness.lean`: `wireCheckedDataflowModule_decl_sound`, `dataflowCandidates_lookup_sound`. No open premise.
+- general, `LeanNative/Proofs/Dataflow/CheckedSoundness.lean`: `tryCheckedDataflow_sound`. No open premise.
+
+Not covered:
+
+- The new body is proved equal to the kernel term of the source, in the empty program and the empty heap. That the old body, made by Lean's compiler, equals the same term is the assumption of the edge `lcnf`.
+- Which candidates are left out so that stock C and native code agree (`reachedCalls`, `exactEq`) is by reading.
+
+Tests: `LeanNative/Tests/DataflowLowerTests.lean` (not in CI); `LeanNative/Tests/DataflowRecurrenceTests.lean` (not in CI).
+
+### opt
+
+LNIR0 → optimized LNIR0. **conditionally proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+
+Done by:
+
+- `optimizeModuleCore` in `LeanNative/Transform/Pipeline.lean`, called from `classifyFromIngested`: twelve stages
+
+Theorems:
+
+- general, `LeanNative/Proofs/Passes/PipelineInline.lean`: `optimizeModule_refinesUp_checked`. The only one that covers modules in which `nat-countdown-spec` or `range-spec` rewrites a loop. Open premises: [ext-rename](#law-ext-rename), [ext-dead](#law-ext-dead), [inline-forward-ok](#law-inline-forward-ok), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [nat-shim](#law-nat-shim), [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [adm-start](#law-adm-start), [obs-closed](#law-obs-closed).
+- general, `LeanNative/Proofs/Passes/InlComp.lean`: `optimizeModule_modRefinesOn_own`. For modules in which these two passes change nothing. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-own-ok](#law-pipe-own-ok), [adm](#law-adm), [obs-closed](#law-obs-closed).
+- support, `LeanNative/Transform/Pipeline.lean`: `optimizeModuleCore_eq`. The driver's function is the proved one without its records. No open premise.
+- support, `LeanNative/Proofs/Passes/PipelineRefines.lean`: `optimizeModule_refines`. Older form; its user must show that the first stage is right. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [inline-premise](#law-inline-premise), [local-unique](#law-local-unique), [nat-shim](#law-nat-shim), [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [adm-start](#law-adm-start), [obs-closed](#law-obs-closed).
+- support, `LeanNative/Proofs/Passes/PipelineUp.lean`: `optimizeModule_refinesUp`. Older form; its user must show that the first stage is right. Open premises: [ext-rename](#law-ext-rename), [ext-dead](#law-ext-dead), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [inline-premise](#law-inline-premise), [nat-shim](#law-nat-shim), [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [adm-start](#law-adm-start), [obs-closed](#law-obs-closed).
+
+Not covered:
+
+- No command evaluates `inlineForwardOK`, or the ownership check in `pipeOwnOK`, for a program.
+
+Tests: `LeanNative/Tests/CountdownNoUnrollTests.lean` (in CI); `LeanNative/Tests/WordPeepholeExtTests.lean` (in CI); `LeanNative/Tests/WaveNext3PerceusSpecLock.lean` (in CI).
+
+### offer
+
+a theorem `f = k.denote` in the program → accepted kernel term k. **validated**. Routes: `kernel`.
+
+Done by:
+
+- `attempt` in `LeanNative/Driver/KernelRoute.lean`, called from `runMain`
+- `find` in `LeanNative/Driver/KernelOffer.lean`, called from `attempt`
+- `kernelOf?` in `LeanNative/Driver/KernelOffer.lean`, called from `find`
+- `accept` in `LeanNative/Driver/ReplaceGate.lean`, called from `install`
+- `programRefusal` in `LeanNative/Driver/ReplaceGate.lean`, called from `install`
+
+Checked by:
+
+- `accept` in `LeanNative/Driver/ReplaceGate.lean`, for each replacement, in the process `kernel-install`. Checker proved: no. It lets the Lean kernel check the theorem again and looks at its axioms; the code around the kernel is trusted
+- `programRefusal` in `LeanNative/Driver/ReplaceGate.lean`, for each replacement. Checker proved: no
+- `callsOnly` in `LeanNative/Transform/Replace/Install.lean`, for each replacement. Checker proved: no
+
+Not covered:
+
+- The gate proves that the kernel term `k` equals the Lean function. That the LCNF body of the function computes the same is the edge `lcnf`: a caller that inlined the body before keeps the old code.
+
+Tests: `LeanNative/Tests/KernelRouteTests.lean` (in CI); `verification/first-kernel/check.py` (in CI); `verification/gate-equation/check.py` (in CI).
+
+### handover
+
+module, stock C and proof in `build-exe` → the same in the process `kernel-install`. **trusted**. Routes: `kernel`.
+
+Done by:
+
+- `attempt` in `LeanNative/Driver/KernelRoute.lean`, called from `runMain`: writes a table and two .olean files
+- `runKernelInstall` in `LeanNative/Driver/Main.lean`, called from `main`
+- `install` in `LeanNative/Driver/KernelRoute.lean`, called from `runKernelInstall`: reads them
+
+Assumed: `kernel-install` reads the program that `build-exe` wrote. The receipt says so itself: `program_authenticated: false`.
+
+Tests: `LeanNative/Tests/KernelRouteTests.lean` (in CI).
+
+### install
+
+optimized LNIR0 → LNIR0 with the body of f replaced by `lower f k`. **conditionally proved**. Routes: `kernel`.
+
+Done by:
+
+- `install` in `LeanNative/Transform/Replace/Install.lean`, called from `install`: the call is `Replace.install`; when it refuses, `getD` keeps the module and `closedRefusal` must see it
+
+Checked by:
+
+- `closedRefusal` in `LeanNative/Driver/ReplaceGate.lean`, for each replacement, on the closed module. Checker proved: the part `callsWithWords` is used by `every_call_words`; the rest no
+- `textRefusal` in `LeanNative/Driver/ReplaceGate.lean`, for each replacement, on the LLVM text. Checker proved: no
+
+Theorems:
+
+- general, `LeanNative/Proofs/Replace/InstallProof.lean`: `install_ok`. No open premise.
+- general, `LeanNative/Proofs/Replace/InstallProof.lean`: `install_source`. Open premises: [gate-accept](#law-gate-accept), [k-wf](#law-k-wf).
+- general, `LeanNative/Proofs/Replace/CallersProof.lean`: `every_call_words`, `installed_program`. Open premises: [k-wf](#law-k-wf), [gate-accept](#law-gate-accept), [calls-with-words](#law-calls-with-words), [outside-ok](#law-outside-ok), [args-words](#law-args-words).
+- support, `LeanNative/Proofs/Replace/LowerProof.lean`: `lower_ok`. Open premises: [k-wf](#law-k-wf).
+
+Not covered:
+
+- Between installation and lowering `closeNativeCone` runs again. The theorems about the program are for any module in which `f` is `lower f k`; `closedRefusal` tests that.
+
+Tests: `LeanNative/Tests/KernelRouteTests.lean` (in CI).
+
+### cone
+
+optimized LNIR0 → the declarations that become native. **conditionally proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`.
+
+Done by:
+
+- `classifyFromIngested` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`
+- `closeNativeCone` in `LeanNative/Driver/BuildExe.lean`, called from `classifyFromIngested`
+
+Theorems:
+
+- general, `LeanNative/Proofs/Continuity/SelectionAndLookup.lean`: `retained_lookup`. Open premises: [names-nodup](#law-names-nodup).
+- general, `LeanNative/Proofs/Continuity/SelectionAndLookup.lean`: `reachable_refused`. No open premise.
+- general, `LeanNative/Proofs/Continuity/EmitContinuity.lean`: `closeNativeCone_eq_fastCone`. Open premises: [roundtrip-ok](#law-roundtrip-ok).
+- support, `LeanNative/Proofs/Continuity/SelectionAndLookup.lean`: `guarded_lookup`. Open premises: [reachable-guard](#law-reachable-guard).
+
+Not covered:
+
+- The theorems are about `selected`, a copy of the hybrid branch of `classifyFromIngested` without `--enable-dataflow` and without a replaced kernel. That the copy agrees is by reading.
+- That stock C and native code may be mixed at each call is the assumption of the edge `stock`.
+
+Tests: `LeanNative/Tests/ContinuitySliceTests.lean` (in CI).
+
+### whole
+
+optimized LNIR0 → the same module without outside signatures. **tested**. Routes: `lnir`.
+
+Done by:
+
+- `classifyFromIngested` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`: the branch `.lnir`: all or nothing
+
+Tests: `LeanNative/Tests/BackendPlanPolicyTests.lean` (not in CI); `.github/workflows/ci.yml` (in CI) `backend-plan --backend=lnir` on the sample.
+
+### par-plan
+
+LNIR0 function and its Lean source → plan of a loop (sum or fold). **conditionally proved**. Routes: `threads`.
+
+Done by:
+
+- `pickRecognised` in `LeanNative/Driver/Par.lean`, called from `buildParallel`
+- `markPar` in `LeanNative/Driver/ParRecognise.lean`, called from `planOf`
+- `markSum` in `LeanNative/Driver/ParRecognise.lean`, called from `planOf`
+- `markFold` in `LeanNative/Driver/ParRecognise.lean`, called from `planOf`
+
+Theorems:
+
+- general, `LeanNative/Proofs/Par/Recognise.lean`: `markPar_sound`. No open premise.
+- general, `LeanNative/Proofs/Par/Sum.lean`: `markSum_sound`. No open premise.
+- general, `LeanNative/Proofs/Par/MarkFold.lean`: `markFold_sound`. Open premises: [array-size](#law-array-size).
+- support, `LeanNative/Proofs/Par/Sum.lean`: `sum_module_source`. Joins the plan with the LLVM module; its premises count at `par-lower`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- support, `LeanNative/Proofs/Par/MarkFold.lean`: `fold_module_source`. Joins the plan with the LLVM module; its premises count at `par-lower`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+
+Not covered:
+
+- The marked body computes the plan, in the model. That the old body, made by Lean's compiler, computes the same is the assumption of the edge `lcnf`.
+
+Tests: `LeanNative/Tests/ParCheckTests.lean` (in CI).
+
+### par-install
+
+closed LNIR0 with the marked loop → LNIR0 with a parallel start and its workers. **conditionally proved**. Routes: `threads`.
+
+Done by:
+
+- `installPar` in `LeanNative/Transform/ParCheck.lean`, called from `buildParallel`
+- `madeNamesFree` in `LeanNative/Transform/ParCheck.lean`, called from `buildParallel`
+
+Theorems:
+
+- general, `LeanNative/Proofs/Par/ParCheck.lean`: `installPar_ok`. Open premises: [mem-rel](#law-mem-rel), [par-given](#law-par-given).
+- general, `LeanNative/Proofs/Par/Refine.lean`: `installPar_refines`. Open premises: [ordinary](#law-ordinary), [extern-det](#law-extern-det), [extern-serial](#law-extern-serial), [ext-rename](#law-ext-rename), [code-computes](#law-code-computes), [state-rel](#law-state-rel).
+- general, `LeanNative/Proofs/Par/Refine.lean`: `installPar_observes`. Open premises: [ordinary](#law-ordinary), [extern-det](#law-extern-det), [extern-serial](#law-extern-serial), [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [state-rel](#law-state-rel), [obs-closed](#law-obs-closed).
+
+Not covered:
+
+- `installPar_refines` and `installPar_observes` are for sums (`Plan.sum`). For folds there is only `installPar_ok`, about the installed functions, not about the whole module.
+
+Tests: `LeanNative/Tests/ParCheckTests.lean` (in CI).
+
+### lower
+
+selected LNIR0 → LLVM syntax tree. **conditionally proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+
+Done by:
+
+- `lowerModuleChecked` in `LeanNative/Backend/LLVMLower.lean`, called from `emitModuleLLVMExtAttr?`
+- `assembleModule` in `LeanNative/Backend/LLVMLower.lean`, called from `lowerModuleChecked`
+- `emitModuleLLVMExtAttr?` in `LeanNative/Backend/ExtAttrs.lean`, called from `buildExecutableFromClassified`
+
+Theorems:
+
+- general, `LeanNative/Proofs/Lowering/LowerJPDag.lean`: `lower_sim_callJ_closed`. Open premises: [lower-frag](#law-lower-frag), [args-ll](#law-args-ll), [args-norm](#law-args-norm).
+- general, `LeanNative/Proofs/Lowering/PipeLowerJP.lean`: `pipeline_lower_sim_fnJ`. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-lower-ok](#law-pipe-lower-ok), [adm](#law-adm), [obs-closed](#law-obs-closed), [args-ll](#law-args-ll), [args-norm](#law-args-norm).
+- general, `LeanNative/Proofs/Continuity/EmitContinuity.lean`: `superset_execFn_eq`. Open premises: [reachable-guard](#law-reachable-guard), [lower-frag](#law-lower-frag).
+- support, `LeanNative/Proofs/Lowering/PipeLower.lean`: `pipeline_lower_sim`. Smaller fragments. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-lower-ok](#law-pipe-lower-ok), [adm](#law-adm), [obs-closed](#law-obs-closed), [args-ll](#law-args-ll), [args-norm](#law-args-norm).
+- support, `LeanNative/Proofs/Lowering/PipeLowerDecl.lean`: `pipeline_lower_sim_fn`. Smaller fragments. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-lower-ok](#law-pipe-lower-ok), [adm](#law-adm), [obs-closed](#law-obs-closed), [args-ll](#law-args-ll), [args-norm](#law-args-norm).
+
+Not covered:
+
+- Scalar functions with calls and join points only. No recursion, no closures. Objects: see `heap`.
+- No command says for a program which functions are in the fragment.
+- The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others.
+
+Tests: `LeanNative/Tests/WaveT4ObjShimsSpecLock.lean` (in CI); `LeanNative/Tests/Wave1CoverageTests.lean` (in CI).
+
+### heap
+
+heap of LNIR0 (objects) → bytes in memory and calls of the runtime. **conditionally proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+
+Done by:
+
+- `lowerModuleChecked` in `LeanNative/Backend/LLVMLower.lean`, called from `emitModuleLLVMExtAttr?`
+- `lookupRuntimeShim?` in `LeanNative/Backend/RuntimeAbi.lean`, called from `assembleModule`
+
+Theorems:
+
+- general, `LeanNative/Proofs/Lowering/ObjPipe.lean`: `pipeline_lower_sim_fn_obj_mem`. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-lower-ok](#law-pipe-lower-ok), [obj-shims](#law-obj-shims), [adm](#law-adm), [obs-closed](#law-obs-closed), [mem-rel](#law-mem-rel).
+- general, `LeanNative/Proofs/Continuity/ObjInterproc.lean`: `pipeline_lower_sim_fn_obj_calls_mem`. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-lower-ok](#law-pipe-lower-ok), [obj-shims](#law-obj-shims), [adm](#law-adm), [obs-closed](#law-obs-closed), [mem-rel](#law-mem-rel).
+- instance, `LeanNative/Proofs/Continuity/ObjInterproc.lean`: `sipRoundV1Boxed_pipeline_bytemem_correct`, `sipRoundV1Boxed_emitted_llvm_bytemem_correct`. Open premises: [obj-shims](#law-obj-shims), [mem-rel](#law-mem-rel).
+- instance, `LeanNative/Proofs/Continuity/TwoWordAdmission.lean`: `twoBoxedWordAdmission`, `boxedTwoI64Body_omni_distinct`. No open premise.
+- instance, `LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean`: `coreRuntimeShimsLL_parses`, `rt_llvm_box_unbox_uint32_roundtrip`, `rt_llvm_is_exclusive_obj_tagged_scalar_safe`, `rt_llvm_is_exclusive_obj_heap_rc`, `rt_llvm_ctor_set_get_uint64_roundtrip`, `rt_llvm_ctor_set_get_uint64_offset_roundtrip`. About a fixed text, not about the bitcode that a build makes. No open premise.
+- instance, `LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean`: `rt_llvm_box_unbox_uint64_roundtrip`. About a fixed text, not about the bitcode that a build makes. Open premises: [word-high](#law-word-high).
+- refutation, `LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean`: `unmaskedExclusiveMutantLL_parses`, `rt_llvm_is_exclusive_unmasked_mutant_refuted`. No open premise.
+- refutation, `LeanNative/Proofs/Continuity/TwoWordAdmission.lean`: `twoBoxedAliasedRc1_rejected`. No open premise.
+
+Not covered:
+
+- Constructor objects with 8-byte fields. Arrays, strings, closures, big `Nat`s and tasks have no theorem about their bytes.
+- The modelled runtime (`ParsedObjRuntime`) is a fixed text. It is not compared with the runtime bitcode of a build.
+
+Tests: `LeanNative/Tests/WaveT4ObjShimsSpecLock.lean` (in CI); `scripts/check_runtime_abi_sync.py` (in CI) names and signatures of the shims.
+
+### par-lower
+
+LNIR0 with the threaded loop → LLVM syntax tree with calls of pthreads. **conditionally proved**. Routes: `threads`.
+
+Done by:
+
+- `assembleCachedModule?` in `LeanNative/Driver/ArtifactCache.lean`, called from `buildParallel`: the only place of `build-exe` where text from the cache is used; the result must equal a fresh `assembleModule`
+- `lowerParFrom` in `LeanNative/Backend/ParLower.lean`, called from `buildParallel`
+- `threadsOk` in `LeanNative/Backend/ParLLVMCheck.lean`, called from `buildParallel`
+
+Checked by:
+
+- `threadsOk` in `LeanNative/Backend/ParLLVMCheck.lean`, for each threaded build. Checker proved: yes: `threads_ok_checked` for sums, `threads_ok_fold` for folds, under the premises below
+
+Theorems:
+
+- general, `LeanNative/Proofs/Par/Sum.lean`: `sum_module_source`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- general, `LeanNative/Proofs/Par/MarkFold.lean`: `fold_module_source`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- general, `LeanNative/Proofs/Par/LL/Check.lean`: `threads_ok_checked`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- general, `LeanNative/Proofs/Par/LL/Check.lean`: `threads_ok_fold`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- support, `LeanNative/Proofs/Par/LL/Main.lean`: `threads_ok`. Open premises: [threads-ok](#law-threads-ok), [par-names](#law-par-names), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+
+Not covered:
+
+- The rest of the module has the premises of `lower`.
+
+Tests: `LeanNative/Tests/ParCheckTests.lean` (in CI).
+
+### attrs
+
+LLVM syntax tree → the same with extension attributes. **conditionally proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+
+Done by:
+
+- `annotateExtAttrs` in `LeanNative/Backend/ExtAttrs.lean`, called from `verifyAnnotatedExtAttrs?`
+- `verifyAnnotatedExtAttrs?` in `LeanNative/Backend/ExtAttrs.lean`, called from `emitModuleLLVMExtAttr?`
+
+Theorems:
+
+- general, `LeanNative/Proofs/Continuity/AttrContinuity.lean`: `emitExtAttr_continuity`. The attributes change nothing in `execFn`. No open premise.
+- general, `LeanNative/Proofs/Continuity/EmitContinuity.lean`: `annotateExtAttrs_eq_of_wide`. Open premises: [wide-sigs](#law-wide-sigs).
+- support, `LeanNative/Proofs/Continuity/AttrContinuity.lean`: `execution_eq`, `callSiteExtAttrSafe_annotateExtAttrs`. No open premise.
+
+Not covered:
+
+- `execFn` gives the attributes no meaning. That they say what the C convention of the target wants is trusted; tests look at x86-64.
+
+Tests: `LeanNative/Tests/CallSiteExtAttrSpecLock.lean` (in CI).
+
+### print
+
+LLVM syntax tree → LLVM text. **proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+
+Done by:
+
+- `ppModule` in `LeanNative/Backend/LLVMAst/PP.lean`, called from `emitModuleLLVMExtAttr?`
+- `verifyModuleRoundtrip` in `LeanNative/Backend/LLVMLower.lean`, called from `verifyAnnotatedExtAttrs?`
+
+Checked by:
+
+- `verifyModuleRoundtrip` in `LeanNative/Backend/LLVMLower.lean`, for each module, on the final tree. Checker proved: yes: `verifyModuleRoundtrip_parse_pp`
+
+Theorems:
+
+- general, `LeanNative/Proofs/IngestAndLoweringProofs.lean`: `verifyModuleRoundtrip_parse_pp`. The text of an accepted module parses back to it, with the parser of this project. No open premise.
+- support, `LeanNative/Proofs/LLVMAst/ModuleRoundtripProofs.lean`: `ppModule_roundtrip`. Without the check, for well-formed modules. Open premises: [well-formed](#law-well-formed).
+- support, `LeanNative/Proofs/Continuity/EmitContinuity.lean`: `pipeline_emit_llvm_sim_fn`. From LNIR0 to the text; its premises count at `opt` and `lower`. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-emit-ok](#law-pipe-emit-ok), [adm](#law-adm), [obs-closed](#law-obs-closed), [args-ll](#law-args-ll), [args-norm](#law-args-norm).
+
+Not covered:
+
+- That clang reads the text as the parser of this project does is the assumption of the edge `object`.
+
+Tests: `LeanNative/Tests/PPFusionTests.lean` (in CI).
+
+### stock
+
+environment and list of native declarations → stock C without the native functions. **trusted**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`.
+
+Done by:
+
+- `classifyAndEmitSource` in `LeanNative/Driver/BuildExe.lean`, called from `runMain`: calls `Lean.Compiler.LCNF.emitC`
+- `stripOverriddenCDefs` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`: edits C text line by line
+- `constReadWrappers` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`
+- `extractModuleInitSym` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`
+
+Assumed: Lean's `emitC` is right; removing the bodies of the native functions from its text removes nothing else; stock code and native code agree on the C signature, on who owns a reference and on the value of each constant; and stock code calls a native function with words of the declared types.
+
+Tests: `LeanNative/Tests/StockCodegenTests.lean` (in CI); `LeanNative/Tests/ToolchainExportStockTests.lean` (in CI); `verification/continuity/validate_artifact.py` (in CI) prototype and call in one program.
+
+### lnir-main
+
+nothing → driver_main.c. **trusted**. Routes: `lnir`.
+
+Done by:
+
+- `lnirDriverMainC` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`
+
+Assumed: The fixed C text starts the runtime as Lean does, without the initializers of the program's module.
+
+Tests: `LeanNative/Tests/BackendPlanPolicyTests.lean` (not in CI).
+
+### shims
+
+runtime/lean_native_rt.c and lean.h → runtime bitcode. **trusted**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `lnir`.
+
+Done by:
+
+- `compileWithRuntime` in `LeanNative/Driver/BuildExe.lean`, called from `compileGenerated`: compiles the C file with `runtimeBitcodeArgs`
+- `resolveRuntimeCPath` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`: takes the first file it finds; nothing compares it with the reviewed one
+
+Assumed: Each shim does what the laws of the runtime below say, and clang compiles it so.
+
+Tests: `scripts/check_runtime_abi_sync.py` (in CI) names and signatures.
+
+### object
+
+LLVM text and runtime bitcode → lnir.o. **trusted**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `lnir`.
+
+Done by:
+
+- `compileGenerated` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`
+- `compileWithRuntime` in `LeanNative/Driver/BuildExe.lean`, called from `compileGenerated`
+
+Assumed: clang reads the text as this project's parser does, gives it the meaning of `execFn` (undefined behaviour included), and keeps that meaning in the machine code.
+
+Theorems:
+
+- instance, `LeanNative/Proofs/Continuity/SipRoundSlice.lean`: `x86Rotl64SipBytes_decoded_correct`, `x86SipRoundV1Bytes_decoded_correct`. No open premise.
+- instance, `LeanNative/Proofs/Continuity/X86TranslationValidation.lean`: `x86_rotl64Sip_tv_correct`, `x86_sipRoundV0_tv_correct`, `x86_sipRoundV1_tv_correct`, `x86_rotl32Chacha_tv_correct`, `x86_sipRoundV1_llvm_to_elf_bytes_correct`, `x86_linked_call_and_branch_tv_correct`. No open premise.
+- refutation, `LeanNative/Proofs/Continuity/SipRoundSlice.lean`: `x86SipRoundV1ByteMutant18_refuted`. No open premise.
+- refutation, `LeanNative/Proofs/Continuity/X86TranslationValidation.lean`: `x86_bad_reloc_mutant_refuted`, `x86_flip_cmov_mutant_refuted`. No open premise.
+
+Tests: `verification/continuity/validate_artifact.py` (in CI) one program, `--lto=off`: the bytes in the object are the ones of the theorems; `LeanNative/Tests/WaveT5aX86TVSpecLock.lean` (in CI); `LeanNative/Tests/CpuLevelTests.lean` (in CI).
+
+### stock-object
+
+stock C → stock.o. **trusted**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`.
+
+Done by:
+
+- `buildExecutableFromClassified` in `LeanNative/Driver/BuildExe.lean`, called from `finishBuild`
+
+Assumed: clang compiles the stock C and `lean.h` rightly. Every Lean program trusts this.
+
+Tests: `LeanNative/Tests/StockCodegenTests.lean` (in CI).
+
+### lto
+
+lnir.o and stock.o, each with machine code and bitcode → one optimized program. **trusted**. Routes: `hybrid`.
+
+Done by:
+
+- `canFatLto` in `LeanNative/Driver/BuildExe.lean`, called from `defaultLtoMode`
+- `defaultLtoMode` in `LeanNative/Driver/BuildExe.lean`, called from `buildLtoMode`
+- `linkWithLeanRuntime` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`: with `-flto=thin -Wl,--fat-lto-objects`
+
+Assumed: The bitcode half and the machine-code half of an object name the same symbols, and LLD's optimizer across the two objects keeps the meaning. The checks with `nm` read the machine-code half; the linker uses the other.
+
+Tests: `LeanNative/Tests/ThinLtoTests.lean` (not in CI).
+
+### link
+
+objects and Lean's runtime → executable file. **trusted**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `lnir`.
+
+Done by:
+
+- `machineSymbols` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`
+- `linkWithLeanRuntime` in `LeanNative/Driver/BuildExe.lean`, called from `buildExecutableFromClassified`
+
+Assumed: The linker joins each call to the function of that name and changes nothing else, and the runtime it adds is the one the laws speak about.
+
+Checked by:
+
+- `machineSymbols` in `LeanNative/Driver/BuildExe.lean`, for each build with native functions: each native function is defined once, in `lnir.o`, and stock code names no shim. Checker proved: no
+
+Not covered:
+
+- No check looks at the finished file. Only `validate_artifact.py` does, in CI, for one program with `--lto=off`.
+
+Tests: `verification/continuity/validate_artifact.py` (in CI); `LeanNative/Tests/RuntimeLinkTests.lean` (in CI).
+
+### par-link
+
+executable file with a threaded loop → the same file, accepted. **validated**. Routes: `threads`.
+
+Done by:
+
+- `parLinkOk` in `LeanNative/Driver/Par.lean`, called from `buildParallel`
+- `stackOk` in `LeanNative/Driver/ParStack.lean`, called from `buildParallel`
+
+Checked by:
+
+- `parLinkOk` in `LeanNative/Driver/Par.lean`, for each threaded build: where the thread functions come from. Checker proved: no
+- `tryBuild` in `LeanNative/Driver/Par.lean`, for each threaded build; a refusal builds the sequential program. Checker proved: no
+
+Tests: `LeanNative/Tests/ParCheckTests.lean` (in CI).
+
+### run
+
+executable file → result, output, end. **trusted**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `lnir`.
+
+Done by:
+
+- `runMain` in `LeanNative/Driver/Main.lean`: writes the file; the user starts it
+
+Assumed: The loader, the dynamic libraries it finds, the operating system and the processor do what the file says. Memory does not run out and the stack is large enough.
+
+Tests: `verification/continuity/validate_artifact.py` (in CI) one program, fixed and random inputs.
+
+## Premises
+
+Every hypothesis of every theorem above belongs to one of these. The exact Lean text of each is in `map.json`; `--check-premises` compares it with the compiled theorem.
+
+### Given by: runtime law
+
+| Name | Statement | Edges |
+|---|---|---|
+| <a id="law-ext-rename"></a>ext-rename | An outside function (runtime or stock code) does the same when the addresses of the heap are renamed. | ingest, opt, par-install, lower, heap, print |
+| <a id="law-ext-dead"></a>ext-dead | An outside function does not depend on cells that nobody can reach. TRUSTED.md says that this is false for functions that look at addresses. | opt |
+| <a id="law-ext-norm"></a>ext-norm | An outside function that gets normalized values gives normalized values: the unused high bits of a word are zero. | ingest, opt, lower, heap, print |
+| <a id="law-setter"></a>setter | The runtime setters of scalar fields write the field that the model writes, and nothing else. | opt, lower, heap |
+| <a id="law-init-ok"></a>init-ok | The setter law holds, or the two stages that move scalar initializers leave this module unchanged. Nobody evaluates the second half for a program. | ingest, opt, lower, print |
+| <a id="law-nat-shim"></a>nat-shim | The runtime shims for the scalar test, unbox, equality, subtraction and conversion to a word compute that on `Nat`s below 2^63. | opt |
+| <a id="law-range-shim"></a>range-shim | The runtime shims for box, unbox, `Nat` arithmetic, comparison, conversion and size compute that, with arguments and results below 2^63. | opt |
+| <a id="law-obj-ext"></a>obj-ext | An outside function returns an object, and stores objects, where its signature says object. | opt |
+| <a id="law-ext-own-sig"></a>ext-own-sig | An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. No such table for the runtime is in the tree. | ingest, opt, lower, heap, print |
+| <a id="law-extern-det"></a>extern-det | An outside function has one result for the same arguments and heap. | ingest, opt, par-install, lower, heap, print |
+| <a id="law-extern-serial"></a>extern-serial | Outside functions called one after the other act one after the other. | par-install |
+| <a id="law-ordinary"></a>ordinary | No outside function has one of the names that the threaded loop reserves. | par-install |
+| <a id="law-shim-agree"></a>shim-agree | The runtime shims do what the LCNF semantics says for the primitive they stand for. | ingest |
+| <a id="law-oracle-agree"></a>oracle-agree | Outside functions behave the same in the LCNF semantics and in the LNIR0 semantics. | ingest |
+| <a id="law-ext-results"></a>ext-results | An outside function returns values, and leaves a heap, of the declared types. LCNFConform.lean says that this is not proved and not in TRUSTED.md. | ingest |
+| <a id="law-obj-shims"></a>obj-shims | The runtime shims, as calls on bytes, do to memory what the heap model does to objects; the memory has room for the allocations. | heap |
+| <a id="law-outside-ok"></a>outside-ok | A function outside the module, called with words of the types of its signature, returns a word of the type there. CallersProof.lean says: not checked. | install |
+| <a id="law-par-runtime"></a>par-runtime | The runtime functions that the threaded loop calls (allocate, write and read a word field, free, size of an array) act on memory as the model says. | par-plan, par-lower |
+| <a id="law-par-threads"></a>par-threads | `pthread_create` and `pthread_join` run the worker once, in the model where each worker is evaluated on its own. | par-plan, par-lower |
+| <a id="law-par-room"></a>par-room | The allocator has room for the cells of all workers. | par-plan, par-lower |
+| <a id="law-array-size"></a>array-size | The byte array is smaller than 2^64 bytes. True for every array that fits in memory. | par-plan |
+
+### Given by: checked at run time
+
+| Name | Statement | Edges |
+|---|---|---|
+
+### Given by: checked per program
+
+| Name | Statement | Edges |
+|---|---|---|
+| <a id="law-validated"></a>validated | The production validator accepts the declaration that ingestion made from this LCNF body. Checker: `validatedByAny` in `LeanNative/IR/IngestValidate.lean`; proved: for uniqueness | ingest |
+| <a id="law-roundtrip-ok"></a>roundtrip-ok | `lowerModuleChecked` accepts the module: it lowers, and its text parses back to it. Checker: `lowerModuleChecked` in `LeanNative/Backend/LLVMLower.lean`; proved: yes, for the round trip | cone |
+| <a id="law-gate-accept"></a>gate-accept | The function equals the kernel term `k`. The gate lets the Lean kernel check a proof of it again. Checker: `accept` in `LeanNative/Driver/ReplaceGate.lean`; proved: no, the Lean kernel checks the theorem again | install |
+| <a id="law-k-wf"></a>k-wf | The kernel term is well formed and all its parameters are 64-bit words. Checker: `install` in `LeanNative/Transform/Replace/Install.lean`; proved: yes, `install_ok` | install |
+| <a id="law-calls-with-words"></a>calls-with-words | Each call of the replaced function passes one 64-bit word for each parameter. Checker: `closedRefusal` in `LeanNative/Driver/ReplaceGate.lean`; proved: yes, `every_call_words` | install |
+| <a id="law-threads-ok"></a>threads-ok | The checker accepts the LLVM module with the threaded loop. Checker: `threadsOk` in `LeanNative/Backend/ParLLVMCheck.lean`; proved: yes, `threads_ok_checked` and `threads_ok_fold` | par-plan, par-lower |
+
+### Given by: nobody
+
+| Name | Statement | Edges |
+|---|---|---|
+| <a id="law-prog-in-fragment"></a>prog-in-fragment | All declarations use only the LCNF forms that the ingestion theorem covers. | ingest |
+| <a id="law-prog-sim-frag"></a>prog-sim-frag | All declarations are in the part of LCNF for which the simulation is proved. | ingest |
+| <a id="law-mangle-inj"></a>mangle-inj | No two names of the program or of what it calls have the same C name. The collision checks of the driver look at some of these pairs, not at this statement. | ingest |
+| <a id="law-inputs-conform"></a>inputs-conform | The function is entered with values and a heap of the declared types. | ingest |
+| <a id="law-names-nodup"></a>names-nodup | No two declarations of the module have the same name. | cone |
+| <a id="law-calls-in"></a>calls-in | The program calls outside only functions of a set `A`, for which the laws are assumed. This is a real condition: with all functions in `A` the law `ext-dead` is false. | ingest, opt, par-install, lower, heap, print |
+| <a id="law-inline-forward-ok"></a>inline-forward-ok | Names are distinct, inlining leaves no reuse of a cell, and copy forwarding leaves no copy. | opt |
+| <a id="law-pipe-own-ok"></a>pipe-own-ok | The ownership check accepts the module before and in the middle of the pipeline, and the two loop passes (`nat-countdown-spec`, `range-spec`) change nothing. | opt |
+| <a id="law-pipe-lower-ok"></a>pipe-lower-ok | The module passes the ownership check, and the part that the function reaches is in the fragment of the lowering theorem. | lower, heap |
+| <a id="law-pipe-emit-ok"></a>pipe-emit-ok | All conditions of the emission theorem at once: ownership check, closed part, lowering fragment, wide signatures. | ingest, print |
+| <a id="law-lower-frag"></a>lower-frag | The module is in the fragment of the lowering theorem. | lower |
+| <a id="law-reachable-guard"></a>reachable-guard | The functions that the root reaches are all in the selected module, under distinct names. | cone, lower |
+| <a id="law-wide-sigs"></a>wide-sigs | No signature or call has an integer narrower than 32 bits. | attrs |
+| <a id="law-inline-premise"></a>inline-premise | The first stage (inline-cases) refines the module. `optimizeModule_refinesUp_checked` removes this premise for modules that pass a check. | opt |
+| <a id="law-local-unique"></a>local-unique | After the unbox stages every reused cell has one owner. | opt |
+| <a id="law-adm"></a>adm | The function is entered with a state that the ownership rules allow: owned cells are live with a positive count, borrowed ones have an owner. | ingest, opt, lower, heap, print |
+| <a id="law-adm-start"></a>adm-start | The function is entered with its parameters bound, owned cells live, and small `Nat`s where the loop passes read them. | opt |
+| <a id="law-obs-closed"></a>obs-closed | What the caller observes does not depend on addresses or on garbage. | ingest, opt, par-install, lower, heap, print |
+| <a id="law-args-ll"></a>args-ll | The caller passes each scalar argument as the LLVM value of that word. | ingest, lower, print |
+| <a id="law-args-norm"></a>args-norm | The caller passes words whose unused high bits are zero. | ingest, lower, print |
+| <a id="law-mem-rel"></a>mem-rel | The bytes of memory at entry represent the heap of the model. | par-plan, par-install, heap, par-lower |
+| <a id="law-args-words"></a>args-words | Code outside the module that enters a function passes words of the types of its parameters. TRUSTED.md, "The entry into the module": no check compares it. | install |
+| <a id="law-state-rel"></a>state-rel | The two runs start in heaps and environments that agree up to renaming, below the next free address. | par-install |
+| <a id="law-code-computes"></a>code-computes | The marked declaration computes the plan. `markSum_sound` gives it for the declaration that `markSum` returns; no theorem joins the two for the module after the optimizer. | par-install |
+| <a id="law-par-names"></a>par-names | The LLVM module has the made functions under their names. `threads_ok_checked` and `threads_ok_fold` get this from the check. | par-lower |
+| <a id="law-par-given"></a>par-given | The threaded function is entered with its arguments and memory as the plan needs them. | par-plan, par-install, par-lower |
+| <a id="law-word-high"></a>word-high | The word is below 2^63. | heap |
+| <a id="law-well-formed"></a>well-formed | The LLVM module has only names and constants that the printer can write. Production does not test this. It tests that the text parses back, which is what is needed. | print |
+
+### Given by: step
+
+| Name | Statement | Edges |
+|---|---|---|
+| <a id="law-step"></a>step | The production step itself gave this result. If it gives another, there is nothing to prove. | ingest, dataflow, install, par-plan, par-install, lower, heap, par-lower, attrs, print |
+| <a id="law-step-model"></a>step-model | Names the list of declarations or the lowered module that the statement is about. That it is the list the driver keeps is by reading the code. | ingest |
+
+### Given by: run
+
+| Name | Statement | Edges |
+|---|---|---|
+| <a id="law-run"></a>run | Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not. | fold, ingest, dataflow, opt, install, cone, par-plan, par-install, lower, heap, par-lower, print |
+| <a id="law-fuel"></a>fuel | The evaluator gets enough steps. A fixed bound; it says nothing about the machine. | front, ingest, lower, heap, print, object |
+| <a id="law-concrete"></a>concrete | Fixes the word, address or memory cell that the statement is about. | heap |
+| <a id="law-arrays-mem"></a>arrays-mem | Fixes where the bytes of each array lie in memory. The theorem holds for every such choice. | par-install |
+| <a id="law-gives"></a>gives | Bound inside what the theorem gives: for all of these the result holds. | par-plan, par-lower |
+
+## Definitions that describe a result
+
+The premise check does not count what stands inside these definitions as an assumption, because they say what a theorem gives. The text of each definition is in `map.json` and is compared. A definition that this text uses is not followed.
+
+- `LeanNative.Proofs.Lowering.ObjRel.HeapMem`: The bytes in memory represent the cells of the heap.
+- `LeanNative.Proofs.Lowering.ObjRel.HeapMemS`: The same, with room around each cell and the 8-byte header.
+- `LeanNative.Proofs.Passes.HeapRename.HeapWF`: Every cell lies below the next free address.
+- `LeanNative.Proofs.Passes.HeapRename.CellsPos`: Every cell has a positive reference count.
+- `LeanNative.Proofs.Passes.Own.HeapShaped`: Every cell has the shape of its constructor.
+- `LeanNative.Proofs.Passes.Own.ownAdm`: The state is one that the ownership rules allow.
+- `LeanNative.Proofs.Passes.Own.callAdm`: A call state is one that the ownership rules allow.
+- `LeanNative.Proofs.Passes.UnboxSim.unboxAdm`: The state is one that the unboxing stages allow.
+- `LeanNative.Proofs.Passes.ValNorm.HeapNorm`: All words in the heap have zero high bits.
+- `LeanNative.Proofs.Passes.ValNorm.EnvNorm`: All words in the environment have zero high bits.
+- `LeanNative.Replace.Contracts`: The laws of the array functions; conclusion of `contracts_met`, which shows that they can be met.
+- `LeanNative.Replace.Installed`: The function is the installed kernel.
+- `ThreadRules.LL.Keeps`: What a run leaves unchanged in memory.
+- `ThreadRules.Fold.Ok`: The plan of a fold is well formed.
+
+## Assumptions, and what would remove them
+
+If false: what can go wrong for a user. Effort: S is a change in one place with the theorem at hand, M needs a new theorem or checker over existing definitions, L needs a new semantics or a new proof of outside code. These are sizes, not times.
+
+| Assumption | Where used | If false | Support today | Cheapest next step | Effort |
+|---|---|---|---|---|---|
+| **frontend**: The elaborator, with all macros and imported extensions, gives the declarations that the reader means. | Every route from a `.lean` file. | Wrong result, without a message. The kernel still checks the types, so a theorem about the declaration stays true of what was elaborated. | Lean itself. One program is compared with its kernel terms. | None that is cheap. State the property as a theorem about the declaration in the same file: then only the statement must be read. | L |
+| **lcnf-means-source**: The impure LCNF of a declaration computes what its kernel term says. | Every native function on every route. The replacement gate and the dataflow rewriting go around it for the body that they replace. | Wrong result, without a message. | Trust in Lean's compiler, as in every Lean program. One program has its LCNF fixed in a test. | For functions on machine words: decode the LCNF body to a kernel term, as `ParRecognise` and `KernelOffer` do for theirs, and let the kernel compare it with the source by `rfl`. Per program, no theorem about the LCNF compiler is needed. | M for straight-line words, L in general |
+| **code-attributes**: `csimp` lemmas are used as they are stated (they are proved). An `implemented_by`, `extern` or `export` function equals the definition whose place it takes: no proof exists. | Inside `lcnf`. Most functions of `Nat`, `Array`, `String`, `ByteArray` in the core library. | Wrong result, without a message or crash: `implemented_by` can point to `unsafe` code. | Nothing in this project looks at it, except that the replacement gate refuses such attributes in the function that it replaces, and in what this one reaches. | Let `build-exe` list in the receipt the `implemented_by` and `extern` names that the program reaches. This proves nothing, but makes the assumption finite and visible for each program. | S |
+| **olean-source**: The `.olean` file belongs to the source, and running the last LCNF passes again gives the compiler's result. | Route `olean`. | Wrong result, without a message, for an old or foreign file. | Time and header of the file. | Compare the LCNF from the `.olean` with the LCNF from the source in CI for the sample programs. | S |
+| **program-conditions**: The program is in the part of the language for which the theorems hold. All these conditions are computable (`Bool`), and no command computes them. | `ingest`, `opt`, `cone`, `lower`, `heap`, `attrs`. | Nothing goes wrong by itself. The theorem does not apply, and the user is not told. | Evaluated in the kernel for `SipRound` and `inc64` only. | Evaluate them for each program and report the result for each function. The definitions exist; they are in `Proofs/`, which the compiler may not import, so a separate command does it, or the definitions move. | S as a separate command, M inside `build-exe` |
+| **skipped-declarations**: A theorem about the list of all declarations also holds when the driver drops some of them and gives them to stock C. | `ingest`, `cone`. | Wrong result, without a message is possible only if a dropped function is treated as something else than an outside call. | Reading. For the cone: `retained_lookup`, `reachable_refused`. | Prove that `ingestLocalImpureModule`, with the dropped ones as externs, gives the module of `ingestDecls` on the kept ones. | M |
+| **ingest-tables**: The rows of the shared tables are right: type to machine type, primitive to operation, padding, names, signatures of callees and shims. | `ingest`. The validator reads the same tables, so it cannot find an error there. | Wrong result, without a message or crash (wrong layout). | `ingest_sound_final` covers the rows that its fragment reaches, against `LCNFEval` and `ShimAgree`. The others: tests. | Derive the signature rows from the `@[extern]` declarations of the toolchain in a test, as `check_runtime_abi_sync.py` does for the C side. | S |
+| **stage-one**: The first optimizer stage keeps the meaning, and no reused cell is shared after the unbox stages. | Two older theorems (`optimizeModule_refines`, `optimizeModule_refinesUp`). | Nothing: `optimizeModule_refinesUp_checked` does not need it when its check passes. | The newer theorem. | Nothing to do; use the newer theorem. | S |
+| **entry-values**: Who calls a native function from outside gives values of the declared types, normalized words, live objects with positive counts, and memory that represents them. | The entry of every native function: from stock C, from a closure (`_boxed`), from the runtime. | Wrong result, without a message or crash. | C prototypes and the same calling convention on both sides. TRUSTED.md, "The entry into the module". | Compare for each function the C prototype in the stock text with the LLVM signature (word sizes) in `build-exe`; `validate_artifact.py` does it for one program. Ownership stays. | S for the types, L for ownership |
+| **observation**: What the caller looks at depends neither on addresses nor on dead cells. | `opt`, `par-install`. | A program that prints or compares addresses (`ptrAddrUnsafe`, `ptrEq`) can give another result. | Nothing for each program. | The list of the row `runtime-heap-blind`. | S |
+| **runtime-heap-blind**: Outside functions do not depend on addresses (`ExtRename`) or on unreachable cells (`ExtDeadOn`), always give the same result, and act one after the other. | `opt`, `par-install`. | For functions that look at addresses, `ExtDeadOn` is false; then the optimizer theorem says nothing about the program. A wrong result needs code that uses the address. | TRUSTED.md says it is false for some functions. The names (`unbox` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in a spec card, not in the code. | Put the names in a list in the code and test that the program does not reach one. Then the law is needed for the other functions only. | S for the list, L for a proof |
+| **runtime-types**: An outside function returns, and stores, values of the types in its signature, with the unused high bits zero. | `ingest`, `opt`, `install`. | Wrong result, without a message or crash. | The signatures come from the `@[extern]` declarations. LCNFConform.lean and CallersProof.lean say that this is not proved. | For the shims of integers and booleans: read the range from the parsed bitcode, as `RuntimeShimLLVMProofs` does for eight of them. | M |
+| **runtime-ownership**: An outside function takes and leaves references as a table says, which gives for each argument: borrowed or owned. | `opt` (reuse of cells), `lower`, `heap`. | Crash, use after free, or a leak. | The theorems leave the table open, and the tree has none for the runtime: only empty ones and small ones in examples. So for a function that calls the runtime with objects, the ownership theorems have not been applied to anything. `check_runtime_abi_sync.py` compares names and types, not ownership. | Write the table: take it from the `@&` marks of the `@[extern]` declarations, by a program, and evaluate `pipeOwnOK` with it. | M for the table, L for the C code |
+| **runtime-setters**: The setters of scalar fields write exactly the field. | `opt`: two stages move initializers. | Wrong result, without a message. | The 64-bit setter is proved over a fixed LLVM text (`rt_llvm_ctor_set_get_uint64_roundtrip`). | Do the same for 8, 16 and 32 bits. | S |
+| **runtime-nat**: The shims on small `Nat`s and on sizes compute the numbers, below 2^63. | `opt`: `nat-countdown-spec` and `range-spec`. | Wrong result, without a message in counted loops. | Tests. The code in `lean.h` is short. | Parse the bitcode of these shims and prove the statement in `execFn`, as for `box` and `unbox`. | M |
+| **constant-value**: Outside code means the same in the two semantics; in particular the constant that stock C computes at the start is the value of its LCNF body. | `fold`, `ingest`. | Wrong result, without a message. | TRUSTED.md, "Constant reads". | Evaluate nothing new: list in the receipt the constants that were folded, and compare them once with a program that prints them (a test). | S |
+| **runtime-bytes**: The runtime functions do to the bytes what the heap model does to the cells, and the allocator has room. | `heap`. | Crash, or a wrong result. | `parsed_obj_shims`: proved for a fixed LLVM text with a simple allocator, 8-byte fields, one thread. | Compare the fixed text with the bitcode that the build makes, function by function, for the six shims of the model. | S for the comparison, L for the allocator |
+| **reference-counts-threads**: No object that native code counts is shared between threads in a way that the model does not have (`m_rc < 0`). | `heap`: programs with tasks. | Crash or wrong result. | TRUSTED.md says: not tested. | A test that sends an object through `Task` and native code that reuses cells. | S for the test, L for the model |
+| **threads**: `pthread_create` and `pthread_join` run each worker once; workers that overlap in time act as if they ran alone; there is memory for their cells. | Route `threads`. | Wrong result, without a message, or the end of the process. | TRUSTED.md lists six conditions. `threadsOk` tests what the generated code must do. | No cheap step. A model with interleaving, and a proof that workers without shared writes commute. | L |
+| **threads-same-function**: The marked function that the threaded module holds is still the function that computes the plan, after the optimizer. | `par-install`. | Wrong result, without a message. | `markSum_sound` before the optimizer, `threadsOk` after it. No theorem joins them for the whole module. | Join `markSum_sound` with `optimizeModule_refinesUp_checked`. | M |
+| **small-sizes**: Arrays are smaller than 2^64 bytes, and the words in the proof about boxing are below 2^63. | `par-plan`, `heap`. | Nothing on 64-bit machines: no such array exists. Larger words take the path that allocates, which is not in this theorem. | The address space. | A theorem for the path that allocates. | M |
+| **replacement-handover**: `kernel-install` gets the module of the same program whose theorem it checks. | Route `kernel`. | Wrong result, without a message: a proof about one program allows a change in another. | The receipt says `program_authenticated: false`. TRUSTED.md describes it under "Outside this file". The files `Driver/KernelRoute.lean` and `Driver/KernelOffer.lean` have no entry of their own there and no line count: the rule asks for an entry only when a file has certain words, such as `unsafe`. So a change of these files changes no gate. | In `kernel-install`, make the LNIR0 of the replaced function again from the hashed `.olean` and compare it with the one handed over. For the entry in TRUSTED.md: the owner must decide, it is text for reviewers. | M |
+| **replacement-gate**: The checks around the Lean kernel in `ReplaceGate.accept` are right: which constants are read, which axioms are allowed, which attributes are looked at. | Route `kernel`. | Wrong result, without a message. | The Lean kernel checks the proof again. Tests; the suite of attacks is not in CI. | Put the suite of attacks in CI; the owner must do it, since it changes `.github`. A second kernel for the constants that `accept` rebuilds would be a larger step. | M |
+| **stock-c**: `emitC` is right, the bodies of native functions are cut out of its text exactly, and both sides agree on signature, ownership and constants. | All routes but `lnir`. | Wrong result, without a message, crash, or an error of clang. | `nm`: each native symbol is defined once, in `lnir.o`. One program has more checks in CI. | Compare prototypes, see `entry-values`. | S |
+| **lnir-start**: A program that lowers whole needs no initializer of its module. | Route `lnir`. | Constant not set: crash or wrong result. | The route refuses programs with outside signatures or constants that it must read. | A theorem that a module accepted by the branch `.lnir` reads no `__lnir_const_` symbol. | S |
+| **clang**: clang gives the LLVM text the meaning of `execFn`, and keeps it in machine code. | All routes that make a file. | Wrong result, without a message. | clang is used by many. Two functions of one program: the bytes are decoded and proved, with `--lto=off`. | For functions of one block on machine words: decode the bytes of `lnir.o` and compare, per build. `X86TranslationValidation` has a decoder for a few instructions. | L |
+| **lto**: The bitcode half that LLD links is the same program as the machine-code half that the checks read. | Route `hybrid` where ThinLTO is on. | Wrong result, without a message, and the checks with `nm` would not see it. | Both halves come from one run of clang. A test looks at sizes and symbols of the result. | Read the bitcode symbols with `llvm-nm` too, and look for the native functions in the finished file. | S |
+| **linker**: In the finished file each call reaches the function of the emitted object. | All routes that make a file. | Wrong result, without a message. | No build looks at the finished file. In CI, `validate_artifact.py` does it for one program with `--lto=off`, and `first-kernel/check.py` for some replaced loops. | After the link, compare the bytes of each native function in the file with those in `lnir.o`, relocations masked. Possible without ThinLTO. | M |
+| **machine**: The loader, the dynamic libraries, the system and the processor work; memory and stack are enough. | Every run. | Any. | As for every program. `--cpu` makes some files that need a newer processor. | None. | L |
+| **models**: The models themselves mean what they are read as: `LCNFEval` is how LCNF runs, `execFn` is how LLVM runs. | All theorems. | The theorems are true and say nothing about the program. | `execFn`: a bridge to a second LLVM semantics (`verification/lean-mlir-bridge`) for a part. `LCNFEval`: nothing outside this project. | Run `LCNFEval` and the compiled program on the same inputs, for generated programs. | M |
+
+## A measure per program
+
+Wanted: for one program, how many functions and instructions pass over proved or conditionally proved edges only, between
+LCNF and LLVM text. The trusted edges before and after are the same for every program and are not counted.
+
+`build-exe` does not report enough for this. Its receipt has lists of names: native, stock, and why. It lacks, for each function:
+
+- whether `ProgInFragment` and `progSimFrag` hold for what the function reaches (`ingest`);
+- whether `inlineForwardOK` or `pipeOwnOK` holds (`opt`);
+- whether the function is in the fragment of the lowering theorem (`callModJOK` for words, `ObjPipe` for objects) (`lower`, `heap`);
+- the number of instructions, in LNIR0 or in the LLVM tree.
+
+The field `proved_decls` of the receipt is not this measure: in `hybrid` it lists every native function.
+
+## Where a document says something else than the code
+
+| Document | It says | The code or theorem gives |
+|---|---|---|
+| `docs/ARCHITECTURE.md, section 2.1` | The hybrid backend delegates "via `objcopy --weaken-symbols`". | No `objcopy` is called. `stripOverriddenCDefs` cuts the C text, and `machineSymbols` looks at the result with `nm`. |
+| `docs/ARCHITECTURE.md, section 2.1` | "Verified `LCNF → LNIR0 → LLVMAst` native pipeline". | Conditional theorems. No build tests their conditions. |
+| `LeanNative/Driver/Main.lean, usage text` | "Formally Verified Lean 4 Compiler". | See the classes above. |
+| `receipt of `build-exe`, `proved_decls` and `fully_proved_closure`` | Functions are "proved". | In `hybrid`, each native function gets `proved := true`. It means that the module lowered and its text parses back. The README of this directory says so too. |
+| `README.md, "What is proven"` | The ingestion and the default passes preserve "evaluation outputs on terminating runs". | `ingest_sound_final` and the `optimizeModule` theorems have premises: laws of the runtime, conditions on the program, conditions at entry. The sentence names none, except "supported". |
+| `README.md, "What is proven"` | "Splitting a recognized `UInt64` sum-of-squares loop" returns the sequential sum. | Older than the code, which also accepts other sums and folds. The theorems have the premises of `par-install` and `par-lower`. |
+| `docs/rv32-refinement-graph.md, "Source to LLVM"` | "The semantic ingest theorem is on a separate PR"; PR 228 is "open, draft, unmerged". | `ingest_sound_final` is in the tree, in `Proofs/Ingest/IngestSoundFinal.lean`. |
+| `verification/continuity/README.md, "Remaining discontinuities"` | "`ingest` is `L1` syntactic uniqueness only". | `report.py` cites the semantic theorems for it. For the program `SipRound` the statement is right. |
+| `verification/continuity/README.md, L3` | "Compositionally verified production path with discharged preconditions". | True for `SipRound`. The theorem that `opt` cites, `optimizeModule_modRefinesOn_own`, leaves out every module in which a loop pass changes something. |
+| `verification/continuity/README.md, L4` | "Validated final executable artifact". | For one program with `--lto=off`. Where ThinLTO is on, which is the default for `hybrid`, no such check exists. |
+| `TRUSTED.md, "Replacement gate"` | "One assumption: the replacement is right." | The same entry then lists more: the handover, the entry into the module, `find`, outside functions, the list `quiet`. |
+| `LeanNative/Driver/ArtifactCache.lean, comments` | "Zero-TCB" cache. | The threaded route compares cached text with a fresh result, which needs no trust in the cache; but it trusts the comparison and the file system in between. No theorem is about it. |
+| ``emit-llvm --arch=<name>`` | Emits for the named processor. | An unknown name is taken as the processor of this machine, without a message. |

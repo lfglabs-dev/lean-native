@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import proof_map
 import report
 
 
@@ -421,6 +422,64 @@ class ContinuityTests(unittest.TestCase):
                             report.validate(data)
                 finally:
                     (tmp_root / rel).write_text(orig, encoding='utf-8')
+
+
+class ProofMapTests(unittest.TestCase):
+    """`map.json`, its page, and the rules of `proof_map.py`. No compiler: `--check-premises` needs Lean."""
+
+    def setUp(self):
+        self.data = proof_map.load()
+
+    def errors(self, data):
+        return proof_map.check(report.ROOT, data)
+
+    def edge(self, key):
+        return next(e for e in self.data['edges'] if e['id'] == key)
+
+    def expect(self, text):
+        found = self.errors(self.data)
+        self.assertTrue(any(text in e for e in found), found)
+
+    def test_map_and_page_agree_with_the_tree(self):
+        self.assertEqual(self.errors(self.data), [])
+
+    def test_report_and_map_have_the_same_boundaries(self):
+        ids = {e['id'] for e in self.data['edges']}
+        self.assertLessEqual({e[0] for e in report.EDGES}, ids)
+        self.assertEqual(report.CONTRACTS, proof_map.report_contracts(self.data))
+
+    def test_open_premise_is_not_called_proved(self):
+        self.edge('opt')['class'] = 'proved'
+        self.expect('these premises are open')
+
+    def test_page_must_follow_the_data(self):
+        self.edge('lcnf')['assumes'] += ' Changed.'
+        self.expect('is not what map.json gives')
+
+    def test_call_path_is_the_one_in_the_code(self):
+        self.edge('opt')['steps'][0]['called_from'] = {'file': 'LeanNative/Driver/BuildExe.lean', 'symbol': 'closeNativeCone'}
+        self.expect('closeNativeCone does not mention optimizeModuleCore')
+
+    def test_unknown_theorem_and_audit_gap_are_refused(self):
+        name = next(n for n, t in self.data['theorems'].items() if t.get('not_audited'))
+        del self.data['theorems'][name]['not_audited']
+        self.expect('not listed in AxiomAudit, and the map gives no reason')
+        self.data['theorems'][name]['file'] = 'LeanNative/Driver/BuildExe.lean'
+        self.expect('not exactly one theorem of this name')
+
+    def test_open_law_needs_a_row_in_the_trust_table(self):
+        self.data['trust'] = [r for r in self.data['trust'] if 'ext-dead' not in r.get('laws', [])]
+        self.expect('trust table: no row for law ext-dead')
+
+    def test_forgotten_or_invented_premise_is_found(self):
+        rows = {n: {'kind': 'theorem', 'premises': list(t['premises']), 'gives': t['gives']} for n, t in self.data['theorems'].items()}
+        rows |= {n: {'kind': 'shape', 'is': s['is']} for n, s in self.data['result_shapes'].items()}
+        self.assertEqual(proof_map.compare(self.data, 'main', rows), [])
+        name = next(n for n in rows if n.endswith('.optimizeModule_refinesUp_checked'))
+        gone = self.data['theorems'][name]['premises'].pop()
+        self.assertTrue(any('the map forgets the premise' in e for e in proof_map.compare(self.data, 'main', rows)))
+        self.data['theorems'][name]['premises'] += [gone, {**gone, 'name': 'made_up'}]
+        self.assertTrue(any('does not have the premise' in e for e in proof_map.compare(self.data, 'main', rows)))
 
 
 if __name__ == '__main__':
