@@ -1091,7 +1091,6 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
   -- With `--lto=thin` and `fatLto`, `stock.o` is optimized together with `lnir.o`, so small functions are inlined
   -- between stock C and native code. Otherwise only `lnir.o` is bitcode.
   let fatLto ← if ltoMode == "thin" then canFatLto arch else pure false
-  let clang (args : Array String) (stdin? : Option String := none) : IO Unit := discard <| runCheckedCmd clangBin args stdin?
   let nonce ← IO.monoNanosNow
   let tmpBase := (← IO.getEnv "TMPDIR").getD "/tmp"
   let workDir := System.FilePath.mk s!"{tmpBase}/lean-native-build-{nonce}"

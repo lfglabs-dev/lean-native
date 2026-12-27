@@ -47,8 +47,10 @@ def symbolOf (function : String) : String :=
 
 /-! ## The file
 
-LLVM writes a small part of YAML: `--- !Kind`, one field per line, `...`. Only `Args`, which nobody reads here, and a long
-`DebugLoc` go over several lines. All else is an error with its line: another version of clang may write another format. -/
+LLVM writes a small part of YAML (`YAMLRemarkSerializer.cpp`): `--- !Kind`, fields in a fixed order, `...`. Only `Args` and a
+long `DebugLoc` go over several lines. The file is cut into remarks first, at the lines that begin with `...`, and then each
+remark into fields by the indentation, so nothing that is open reaches the next one. All of it is checked, also what nobody
+reads here. Any other form is an error with its line: another version of clang may write another format. -/
 
 /-- The one-letter escapes of YAML. -/
 def escapes : List (Char × Nat) := [('0', 0), ('a', 7), ('b', 8), ('t', 9), ('n', 10), ('v', 11), ('f', 12), ('r', 13), ('e', 27),
@@ -71,69 +73,130 @@ def unescape : List Char → Except String (List Char)
 termination_by l => l.length
 decreasing_by all_goals simp <;> omega
 
-/-- A name as LLVM writes it (`needsQuotes` in `YAMLTraits.h`): plain if it has only letters, digits and `_-^., ` or a tab; in
+/-- A text as LLVM writes it (`needsQuotes` in `YAMLTraits.h`): plain if it has only letters, digits and `_-^., ` or a tab; in
 single quotes, where `''` stands for one quote; or in double quotes with escapes, for control characters and all outside
 ASCII. -/
 def scalar (text : String) : Except String String := do
-  let text := text.trimAscii.toString
-  let name ←
-    if text.startsWith "'" then
-      let inner := ((text.drop 1).dropEnd 1).toString
-      if text.length < 2 || !text.endsWith "'" || (inner.replace "''" "").contains '\'' then throw "a quoted name without its end"
-      pure (inner.replace "''" "'")
-    else if text.startsWith "\"" then String.ofList <$> unescape (text.toList.drop 1)
-    else if text.startsWith "-" || !text.toList.all (fun c => c.isAlphanum || "_-^., \t".contains c) then
-      throw s!"a name in another form: {text}"
-    else pure text
-  if name.isEmpty then throw "an empty name"
-  return name
+  if text.startsWith "'" then
+    let inner := ((text.drop 1).dropEnd 1).toString
+    if text.length < 2 || !text.endsWith "'" || (inner.replace "''" "").contains '\'' then throw "a quoted name without its end"
+    return inner.replace "''" "'"
+  if text.startsWith "\"" then return String.ofList (← unescape (text.toList.drop 1))
+  if text.isEmpty then throw "an empty name"
+  if text.startsWith "-" || text.trimAscii.toString != text || !text.toList.all (fun c => c.isAlphanum || "_-^., \t".contains c) then
+    throw s!"a name in another form: {text}"
+  return text
 
-/-- What is read so far. `entry?` is the open entry with its fields, the last one first; `quote`: a text in `Args` goes on. -/
-structure Reader where
-  done : List Remark := []
-  entry? : Option (String × List (String × String)) := none
-  quote : Bool := false
+/-- A line of the file with its number. -/
+abbrev Line := Nat × String
 
-def Reader.line (r : Reader) (l : String) : Except String Reader := do
-  let some (status, fields) := r.entry? | do
-    unless l.startsWith "--- !" do throw "no remark begins here"
-    let status := (l.drop 5).toString
-    unless statuses.contains status do throw s!"unknown kind of remark: {status}"
-    return { r with entry? := some (status, []) }
-  let odd := l.toList.count '\'' % 2 == 1
-  let last := (fields.head?.map (·.1)).getD ""
-  if r.quote then return { r with quote := !odd }
-  if l == "..." then
-    let field (key : String) : Except String String :=
-      match fields.lookup key with
-      | some name => .ok name
-      | none => .error s!"the remark that ends here has no {key}"
-    let remark := { status, pass := ← field "Pass", name := ← field "Name", function := symbolOf (← field "Function") }
-    return { done := remark :: r.done }
-  if l.startsWith " " || l.isEmpty then
-    unless last == "Args" || (last == "DebugLoc" && !l.isEmpty) do throw "a field over several lines"
-    let value := (":".intercalate ((l.splitOn ":").drop 1)).trimAscii.toString
-    return { r with quote := last == "Args" && l.startsWith "  - " && value.startsWith "'" && odd }
-  let key := ((l.splitOn ":").headD "")
-  unless l.contains ':' && ["Pass", "Name", "DebugLoc", "Function", "Hotness", "Args"].contains key do
-    throw s!"unknown field: {l}"
-  if (fields.lookup key).isSome then throw s!"a second {key}"
-  let value := (l.drop (key.length + 1)).toString
-  let value ← if ["Pass", "Name", "Function"].contains key then scalar value else pure value
-  if key == "Pass" && (passes.lookup value).isNone then throw s!"a pass that was not asked for: {value}"
-  return { r with entry? := some (status, (key, value) :: fields) }
+def fail {α : Type} (n : Nat) (why : String) : Except String α := throw s!"line {n} of clang's file: {why}"
+
+def spaces (l : String) : Nat := (l.toList.takeWhile (· == ' ')).length
+
+/-- `key: value`, where only the lines of `more` are deeper than the key. -/
+structure Field where
+  line : Nat
+  key : String
+  value : String
+  more : List Line
+
+/-- The fields whose keys stand after `indent` spaces. -/
+def fields (indent : Nat) (lines : List Line) : Except String (List Field) :=
+  (lines.splitBy fun _ (_, l) => spaces l > indent).mapM fun
+    | [] => throw "no line"
+    | (n, l) :: more => do
+      let text := l.toList.drop indent
+      let key := text.takeWhile fun c => c.isAlphanum || c == '_'
+      let value := text.drop (key.length + 1)
+      unless spaces l == indent && !key.isEmpty && text[key.length]? == some ':' && (value.isEmpty || value.head? == some ' ') do
+        fail n s!"unknown field: {l}"
+      return { line := n, key := String.ofList key, value := String.ofList (value.dropWhile (· == ' ')), more }
+
+def Field.fail {α : Type} (f : Field) (why : String) : Except String α := ClangRemarks.fail f.line why
+
+/-- A text on one line. -/
+def Field.text (f : Field) : Except String String := do
+  if let (n, _) :: _ := f.more then ClangRemarks.fail n "a field over several lines"
+  match scalar f.value with
+  | .ok text => return text
+  | .error why => f.fail why
+
+def isNumber (text : String) : Bool := !text.isEmpty && text.toList.all (·.isDigit)
+
+def Field.number (f : Field) : Except String Unit := do
+  unless isNumber f.value && f.more.isEmpty do f.fail s!"{f.key} is no number"
+
+/-- `{ File: a.c, Line: 1, Column: 2 }`. In a long line LLVM goes to a new line after a `, `. -/
+def Field.location (f : Field) : Except String Unit := do
+  let whole := String.join (f.value :: f.more.map fun (_, l) => (l.drop (spaces l)).toString)
+  let ok := match (whole.splitOn ", ").reverse with
+    | column :: line :: file =>
+      let file := ", ".intercalate file.reverse
+      column.startsWith "Column: " && column.endsWith " }" && isNumber ((column.drop 8).dropEnd 2).toString &&
+        line.startsWith "Line: " && isNumber (line.drop 6).toString &&
+        file.startsWith "{ File: " && ((scalar (file.drop 8).toString) matches .ok _)
+    | _ => false
+  unless ok do f.fail s!"{f.key} is no location"
+
+/-- The value of `Args`: a list, each entry with one text under a key of its own and perhaps a location. A text with several
+line breaks stands below its key, after `|`. -/
+def Field.args (f : Field) : Except String Unit := do
+  unless f.value.isEmpty do f.fail "Args is no list"
+  for entry in f.more.splitBy fun _ (_, l) => !l.startsWith "  - " do
+    let (n, first) :: rest := entry | continue
+    unless first.startsWith "  - " do ClangRemarks.fail n "Args is no list"
+    let text :: location ← fields 4 ((n, "    " ++ (first.drop 4).toString) :: rest) | continue
+    if text.value == "|" then
+      unless !text.more.isEmpty && text.more.all (spaces ·.2 ≥ 6) do text.fail "a text without its lines"
+    else discard text.text
+    match location with
+    | [] => pure ()
+    | [l] => if l.key == "DebugLoc" then l.location else l.fail s!"unknown field: {l.key}"
+    | _ :: l :: _ => l.fail s!"unknown field: {l.key}"
+
+/-- The fields of a remark in LLVM's order. -/
+def keys : List String := ["Pass", "Name", "DebugLoc", "Function", "Hotness", "Args"]
+
+/-- One remark: the lines up to the first that begins with `...`. -/
+def remark (lines : List Line) : Except String Remark := do
+  let (n, first) :: rest := lines | throw "no line"
+  unless first.startsWith "--- !" do fail n "no remark begins here"
+  let status := (first.drop 5).toString
+  unless statuses.contains status do fail n s!"unknown kind of remark: {status}"
+  let (stop, last) := rest.getLastD (n, first)
+  if let some (n, _) := rest.find? (·.2.startsWith "---") then fail n "a remark begins inside another"
+  unless last.startsWith "..." do fail stop "the file ends inside a remark"
+  unless last == "..." do fail stop s!"unknown field: {last}"
+  let mut seen : List (String × String) := []
+  for f in ← fields 0 rest.dropLast do
+    unless keys.contains f.key do f.fail s!"unknown field: {f.key}: {f.value}"
+    if (seen.lookup f.key).isSome then f.fail s!"a second {f.key}"
+    if seen.any fun (key, _) => keys.idxOf f.key < keys.idxOf key then f.fail s!"{f.key} is not in its place"
+    let mut value := ""
+    match f.key with
+    | "DebugLoc" => f.location
+    | "Hotness" => f.number
+    | "Args" => f.args
+    | _ =>
+      value ← f.text
+      if value.isEmpty then f.fail "an empty name"
+    if f.key == "Pass" && (passes.lookup value).isNone then f.fail s!"a pass that was not asked for: {value}"
+    seen := (f.key, value) :: seen
+  let field (key : String) : Except String String :=
+    match seen.lookup key with
+    | some value => .ok value
+    | none => fail stop s!"the remark that ends here has no {key}"
+  return { status, pass := ← field "Pass", name := ← field "Name", function := symbolOf (← field "Function") }
 
 /-- The remarks of one file. -/
 def parse (text : String) : Except String (List Remark) := do
   if text.isEmpty then return []
-  let mut r : Reader := {}
-  let lines := (if text.endsWith "\n" then (text.dropEnd 1).toString else text).splitOn "\n"
-  for (l, i) in lines.zipIdx 1 do
-    match r.line l with
-    | .ok next => r := next
-    | .error e => throw s!"line {i} of clang's file: {e}"
-  if r.entry?.isSome then throw s!"line {lines.length} of clang's file: the file ends inside a remark"
-  return r.done.reverse
+  let lines := (text.splitOn "\n").zipIdx 1 |>.map fun (l, n) => (n, l)
+  let whole := text.endsWith "\n"
+  let rs ← ((if whole then lines.dropLast else lines).splitBy fun (_, l) _ => !l.startsWith "...").mapM remark
+  unless whole do fail lines.length "the last line has no end"
+  return rs
 
 /-! ## Which remarks belong to one loop
 
