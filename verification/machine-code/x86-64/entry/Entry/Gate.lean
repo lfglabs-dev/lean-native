@@ -103,6 +103,8 @@ def find (program : NameMap ConstantInfo) (fresh : Environment) (dir : System.Fi
   let start ← getEnv
   try
     addAgain program.find? start f
+    let words := mkApp (mkConst ``Array [0]) (mkConst ``UInt32)
+    unless ← (isDefEq (← getConstInfo f).type (← mkArrow words words)).run' do return .error "not a function from one array of words to another"
     let mut why := "no entry"
     for k in known do
       match ← (equation? (fun n => program.contains n && !start.contains n) f k).run' with

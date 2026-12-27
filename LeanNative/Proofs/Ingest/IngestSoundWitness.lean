@@ -16,9 +16,12 @@ call of `inc64`) and `callExt` (call of the tabled extern `extAdd2`, C symbol `w
   `checkDisambiguation`) that neither `decide` nor the kernel reduces, so `mangle_decl` unfolds their
   equation lemmas character by character (`mangling_priv%` names the private constants).
 - Environment hypotheses, satisfied by a concrete oracle pair: `extL` (`extAdd2 w = w + 2`), `extN`
-  (`wit_ext_add2 w = w + 2`, plus `shimN`: the field writes `OracleAgree` (b)–(e) and `ShimAgree` require).
+  (`wit_ext_add2 w = w + 2`, plus `shimN`: the field writes of `strictShim`, which decodes its arguments and is
+  stuck wherever the C setter is undefined).
   `ExtResultsConform`, `OracleAgree`, `ShimAgree` hold; `InputsConform` holds for every `x : UInt64` on `{}`.
   `extN_not_vacuous`: the oracle does not accept `False` as postcondition of the extern.
+- The former setter laws are false for this oracle: `extN_not_freeOset`, `extN_not_freeUset`, `extN_not_freeSset`,
+  `extN_not_freeSetTag` (`ShimAgree`) and `extN_not_freeSetters` (`OracleAgree`).
 - `wit_sound_inc64` / `wit_sound_callInc` / `wit_sound_callExt`: `ingest_sound_final` instantiated, giving
   `OmniEval progN envN [] {} body (· = x + 1 / x + 2 ∧ heap unchanged)` on the ingested module.
 -/
@@ -142,34 +145,28 @@ theorem wit_lower_callExt : lowerImpureDecl callExtDecl "" 16384 callees = .ok (
 
 /-! ## Environment hypotheses: a concrete LNIR0 oracle satisfying them -/
 
-/-- Outcomes of the `lean_native_rt_ctor_set*` shims: exactly the field writes that `OracleAgree` (b)–(e)
-    and `ShimAgree` require (their union; the two contracts agree on in-range indices). -/
+/-- The `lean_native_rt_ctor_set*` functions of the C runtime as functions of the words they receive. They are
+    stuck where the C is undefined: an unaligned scalar offset, a tag above `LeanMaxCtorTag` (243), a field value
+    that is no `lean_object *`. -/
+def strictShim (sym : String) (args : List Val) (h : Heap) : Option Heap :=
+  match args with
+  | [.ptr a, .word .i8 c] =>
+    if sym = "lean_native_rt_ctor_set_tag" ∧ c.toNat < 244 then heapTagSet h a c.toNat else none
+  | [.ptr a, .word .i32 i, .word s b] =>
+    if sym = "lean_native_rt_ctor_set_usize" ∧ s = .usize then do
+      let o ← h.lookup? a
+      let j ← fieldSlot? o (i.toNat * 8) .usize
+      heapScalarSet h a j .usize b
+    else if sym = "lean_native_rt_ctor_set_uint" ++ toString (s.byteSize * 8) ∧ i.toNat % s.byteSize = 0 then
+      writeLcnfScalar? h a i.toNat s b
+    else none
+  | [.ptr a, .word .i32 i, v] =>
+    if sym = "lean_native_rt_ctor_set" ∧ isObjVal v = true then heapObjSet h a i.toNat v else none
+  | _ => none
+
+/-- Outcomes of the shims: the heap `strictShim` computes, and `.unit`. -/
 def shimN (sym : String) (args : List Val) (h : Heap) (Q : Val → Heap → Prop) : Prop :=
-  (∃ (a : Addr) (i : Nat) (y : Val) (h' : Heap), sym = "lean_native_rt_ctor_set" ∧ args = [.ptr a, .word .i32 (BitVec.ofNat 64 i), y] ∧
-      heapObjSet h a i y = some h' ∧ Q .unit h') ∨
-  (∃ (a : Addr) (i : Nat) (bv : BitVec 64) (h' : Heap), sym = "lean_native_rt_ctor_set_usize" ∧
-      args = [.ptr a, .word .i32 (BitVec.ofNat 64 i), .word .usize bv] ∧
-      heapScalarSetAtByte h a (8 * i) .usize bv = some h' ∧ Q .unit h') ∨
-  (∃ (a : Addr) (off : Nat) (s : ScalarTy) (bv : BitVec 64) (h' : Heap), (s = .i8 ∨ s = .i16 ∨ s = .i32 ∨ s = .i64) ∧
-      sym = "lean_native_rt_ctor_set_uint" ++ toString (s.byteSize * 8) ∧
-      args = [.ptr a, .word .i32 (BitVec.ofNat 64 off), .word s bv] ∧
-      heapScalarSetAtByte h a off s bv = some h' ∧ Q .unit h') ∨
-  (∃ (a : Addr) (tag : Nat) (h' : Heap), sym = "lean_native_rt_ctor_set_tag" ∧ args = [.ptr a, .word .i8 (BitVec.ofNat 64 tag)] ∧
-      heapTagSet h a tag = some h' ∧ Q .unit h') ∨
-  (∃ (a : Addr) (i : Nat) (v : Val) (h' : Heap), sym = "lean_native_rt_ctor_set" ∧
-      args = [.ptr a, .word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 i)), v] ∧
-      heapObjSet h a i v = some h' ∧ Q .unit h') ∨
-  (∃ (a : Addr) (o : HeapObj) (i j : Nat) (b : BitVec 64) (h' : Heap), sym = "lean_native_rt_ctor_set_usize" ∧
-      args = [.ptr a, .word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 i)), .word .usize b] ∧
-      h.lookup? a = some o ∧ fieldSlot? o (i * 8) .usize = some j ∧ heapScalarSet h a j .usize b = some h' ∧
-      Q .unit h') ∨
-  (∃ (ty : Lean.Expr) (sw s : ScalarTy) (a : Addr) (o : HeapObj) (i off : Nat) (b : BitVec 64) (h' : Heap), ssetShim? ty = .ok (sym, sw) ∧ scalarOfType? ty = some s ∧
-      args = [.ptr a, .word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 (8 * i + off))), .word s b] ∧
-      h.lookup? a = some o ∧ writeLcnfScalar? h a (i * 8 + off) s b = some h' ∧
-      Q .unit h') ∨
-  (∃ (a : Addr) (c : Nat) (h' : Heap), sym = "lean_native_rt_ctor_set_tag" ∧
-      args = [.ptr a, .word .i8 (ScalarTy.i8.clamp (BitVec.ofNat 64 c))] ∧ heapTagSet h a c = some h' ∧
-      Q .unit h')
+  ∃ h', strictShim sym args h = some h' ∧ Q .unit h'
 
 /-- LNIR0-side oracle: `wit_ext_add2 w = w + 2` (heap unchanged), plus the runtime shims. -/
 def extN (sym : String) (args : List Val) (h : Heap) (Q : Val → Heap → Prop) : Prop :=
@@ -182,7 +179,7 @@ theorem clamp_i64 (x : BitVec 64) : ScalarTy.i64.clamp x = x := by
   exact BitVec.and_allOnes
 
 theorem wit_extConf : ExtResultsConform callees lp.extCall := by
-  intro fn info ht args h Q hh hE
+  intro fn info ht args h Q _ hh hE
   obtain ⟨rfl, w, rfl, hQ⟩ := hE
   have hi : info = extInfo := by
     have : tabled callees `extAdd2 = some extInfo := rfl
@@ -192,31 +189,47 @@ theorem wit_extConf : ExtResultsConform callees lp.extCall := by
   show valClsB (.word .i64 (w + 2#64)) (.word .i64) = true
   simp [valClsB, clamp_i64]
 
+/-! ## The FFI boundary needs its premise on the arguments -/
+
+/-- The callee table of `lean_object *id(lean_object *x) { return x; }`. -/
+def idInfo : CalleeInfo :=
+  { sym := "wit_id", keep := [true], params := [.obj], retTy := .obj, arity := 1, isExtern := false }
+
+/-- What that C function does: it hands back its argument, whatever the caller put there. -/
+def idL : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop := fun fn args h Q =>
+  fn = `extId ∧ ∃ v, args = [v] ∧ Q v h
+
+/-- The law before the premise `ExtArgsConf`: the declared return class for arguments of any class. -/
+def FreeResultsLaw (callees : List (Lean.Name × CalleeInfo))
+    (extL : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
+  ∀ fn info, tabled callees fn = some info → ∀ args h Q, HeapConf h → extL fn args h Q →
+    extL fn args h (fun v h' => Q v h' ∧ ValConf (lnirCls info.retTy) v ∧ HeapConf h')
+
+theorem idL_extConf : ExtResultsConform [(`extId, idInfo)] idL := by
+  intro fn info ht args h Q hA hh hE
+  obtain ⟨rfl, v, rfl, hQ⟩ := hE
+  have hi : info = idInfo := by
+    have : tabled [(`extId, idInfo)] `extId = some idInfo := rfl
+    rw [this] at ht; exact (Option.some.inj ht).symm
+  subst hi
+  exact ⟨rfl, v, rfl, hQ, hA.2.1, hh⟩
+
+/-- Given the raw word 0, `id` returns that word, which is not an object. -/
+theorem idL_not_freeResults : ¬ FreeResultsLaw [(`extId, idInfo)] idL := by
+  intro hL
+  obtain ⟨-, v, hv, -, hc, -⟩ := hL `extId idInfo rfl [.word .i64 0#64] {} (fun _ _ => True)
+    (fun p hp => absurd hp List.not_mem_nil) ⟨rfl, _, rfl, trivial⟩
+  cases hv
+  exact absurd (show valClsB (.word .i64 0#64) .obj = true from hc) (by decide)
+
 theorem wit_oracle : OracleAgree callees lp.extCall progN.extCall := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · intro f info hf args h Q hE
-    obtain ⟨rfl, w, rfl, hQ⟩ := hE
-    have hi : info = extInfo := by
-      have : (callees.find? (·.1 == `extAdd2)).map (·.2) = some extInfo := rfl
-      rw [this] at hf; exact (Option.some.inj hf).symm
-    subst hi
-    exact Or.inl ⟨rfl, w, rfl, hQ⟩
-  · intro h a i y Q ⟨v, h', ho, hQ⟩
-    cases hs : heapObjSet h a i y <;> simp [hs] at ho
-    obtain ⟨rfl, rfl⟩ := ho
-    exact Or.inr (Or.inl ⟨a, i, y, _, rfl, rfl, hs, hQ⟩)
-  · intro h a i bv Q ⟨v, h', ho, hQ⟩
-    cases hs : heapScalarSetAtByte h a (8 * i) .usize bv <;> simp [hs] at ho
-    obtain ⟨rfl, rfl⟩ := ho
-    exact Or.inr (Or.inr (Or.inl ⟨a, i, bv, _, rfl, rfl, hs, hQ⟩))
-  · intro h a off s bv hs4 Q ⟨v, h', ho, hQ⟩
-    cases hs : heapScalarSetAtByte h a off s bv <;> simp [hs] at ho
-    obtain ⟨rfl, rfl⟩ := ho
-    exact Or.inr (Or.inr (Or.inr (Or.inl ⟨a, off, s, bv, _, hs4, rfl, rfl, hs, hQ⟩)))
-  · intro h a tag Q ⟨v, h', ho, hQ⟩
-    cases hs : heapTagSet h a tag <;> simp [hs] at ho
-    obtain ⟨rfl, rfl⟩ := ho
-    exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨a, tag, _, rfl, rfl, hs, hQ⟩))))
+  intro f info hf args h Q hE
+  obtain ⟨rfl, w, rfl, hQ⟩ := hE
+  have hi : info = extInfo := by
+    have : (callees.find? (·.1 == `extAdd2)).map (·.2) = some extInfo := rfl
+    rw [this] at hf; exact (Option.some.inj hf).symm
+  subst hi
+  exact Or.inl ⟨rfl, w, rfl, hQ⟩
 
 theorem witDecls_names : witDecls.map (·.name) = ["l_inc64", "l_callInc", "l_callExt"] := by
   rw [← wit_names]; rfl
@@ -230,6 +243,21 @@ theorem sset_sym {ty : Lean.Expr} {s : String} {sw : ScalarTy} (h : ssetShim? ty
   | ok t =>
     simp only [hc, bind, Except.bind] at h
     split at h <;> simp_all
+
+theorem sset_sym_of {ty : Lean.Expr} {shim : String} {sw s : ScalarTy} (h : ssetShim? ty = .ok (shim, sw))
+    (hs : scalarOfType? ty = some s) :
+    shim = "lean_native_rt_ctor_set_uint" ++ toString (s.byteSize * 8) ∧ s ≠ .usize := by
+  simp only [ssetShim?, classify_of_scalarOfType hs, bind, Except.bind] at h
+  cases s <;> simp at h <;> (rw [← h.1]; decide)
+
+/-- An ingest index literal below `2 ^ 32` reaches the C function unchanged. -/
+theorem clampLit {i : Nat} (hi : i < 2 ^ 32) : (ScalarTy.i32.clamp (BitVec.ofNat 64 i)).toNat = i := by
+  have hn : (BitVec.ofNat 64 i).toNat = i := by rw [BitVec.toNat_ofNat]; omega
+  rw [clamp_of_lt _ _ (by rw [hn]; exact hi), hn]
+
+theorem clampTag {c : Nat} (hc : c < 244) : (ScalarTy.i8.clamp (BitVec.ofNat 64 c)).toNat = c := by
+  have hn : (BitVec.ofNat 64 c).toNat = c := by rw [BitVec.toNat_ofNat]; omega
+  rw [clamp_of_lt _ _ (by rw [hn]; show c < 2 ^ 8; omega), hn]
 
 theorem wit_shim : ShimAgree progN where
   ext := by
@@ -247,15 +275,133 @@ theorem wit_shim : ShimAgree progN where
            simp only [List.mem_cons, List.not_mem_nil, or_false] at hn <;>
            rcases hn with h | h | h <;> rw [h] <;> decide)
     intro hb; exact this (beq_iff_eq.1 hb).symm
-  oset := fun _ h' a i v _ hs hQ =>
-    Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨a, i, v, h', rfl, rfl, hs, hQ⟩)))))
-  uset := fun _ h' a o i j b _ hl hf hs hQ =>
-    Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨a, o, i, j, b, h', rfl, rfl, hl, hf, hs, hQ⟩))))))
-  sset := fun ty _ sw s _ h' a o i off b _ hsh hsc hl hs hQ =>
-    Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
-      (Or.inl ⟨ty, sw, s, a, o, i, off, b, h', hsh, hsc, rfl, hl, hs, hQ⟩)))))))
-  setTag := fun _ h' a c _ hs hQ =>
-    Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨a, c, h', rfl, rfl, hs, hQ⟩)))))))
+  oset := fun h h' a i v _ hi hv hs hQ => Or.inr ⟨h', by
+    cases v <;> simp [isObjVal] at hv <;> simp [strictShim, isObjVal, clampLit hi, hs], hQ⟩
+  uset := fun h h' a o i j b _ hi hl hf hs hQ => Or.inr ⟨h', by
+    simp [strictShim, clampLit hi, hl, hf, hs], hQ⟩
+  sset := fun ty shim sw s h h' a o i off b _ hsh hsc hi hal hl hs hQ => Or.inr ⟨h', by
+    obtain ⟨he, hu⟩ := sset_sym_of hsh hsc
+    rw [Nat.mul_comm] at hs
+    simp only [strictShim, clampLit hi]
+    rw [ite_eq_right fun h => hu h.2, ite_eq_left ⟨he, hal⟩, hs], hQ⟩
+  setTag := fun h h' a c _ hc hs hQ => Or.inr ⟨h', by simp [strictShim, clampTag hc, hc, hs], hQ⟩
+
+/-! ## The former setter laws -/
+
+/-- `ShimAgree.oset` for any stored value. -/
+def FreeOset (progN : ProgEnv) : Prop :=
+  ∀ (h h' : Heap) (a : Addr) (i : Nat) (v : Val) (Qm : Val → Heap → Prop),
+    heapObjSet h a i v = some h' → Qm .unit h' →
+    progN.extCall "lean_native_rt_ctor_set" [.ptr a, .word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 i)), v] h Qm
+
+/-- `ShimAgree.uset` for any index. -/
+def FreeUset (progN : ProgEnv) : Prop :=
+  ∀ (h h' : Heap) (a : Addr) (o : HeapObj) (i j : Nat) (b : BitVec 64) (Qm : Val → Heap → Prop),
+    h.lookup? a = some o → fieldSlot? o (i * 8) .usize = some j → heapScalarSet h a j .usize b = some h' →
+    Qm .unit h' →
+    progN.extCall "lean_native_rt_ctor_set_usize"
+      [.ptr a, .word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 i)), .word .usize b] h Qm
+
+/-- `ShimAgree.sset` for any offset. -/
+def FreeSset (progN : ProgEnv) : Prop :=
+  ∀ (ty : Lean.Expr) (shim : String) (sw s : ScalarTy) (h h' : Heap) (a : Addr) (o : HeapObj)
+    (i off : Nat) (b : BitVec 64) (Qm : Val → Heap → Prop),
+    ssetShim? ty = .ok (shim, sw) → scalarOfType? ty = some s →
+    h.lookup? a = some o → writeLcnfScalar? h a (i * 8 + off) s b = some h' →
+    Qm .unit h' →
+    progN.extCall shim [.ptr a, .word .i32 (ScalarTy.i32.clamp (BitVec.ofNat 64 (8 * i + off))), .word s b] h Qm
+
+/-- `ShimAgree.setTag` for any tag. -/
+def FreeSetTag (progN : ProgEnv) : Prop :=
+  ∀ (h h' : Heap) (a : Addr) (c : Nat) (Qm : Val → Heap → Prop),
+    heapTagSet h a c = some h' → Qm .unit h' →
+    progN.extCall "lean_native_rt_ctor_set_tag" [.ptr a, .word .i8 (ScalarTy.i8.clamp (BitVec.ofNat 64 c))] h Qm
+
+/-- A heap with one exclusive cell. -/
+def oneCell (objs : List Val) (scalars : List (ScalarTy × BitVec 64)) : Heap :=
+  { cells := [(0, ⟨1, 0, objs, scalars⟩)], nextAddr := 1 }
+
+theorem shim_stuck {sym : String} {args : List Val} {h : Heap} (hsym : sym ≠ "wit_ext_add2")
+    (hs : strictShim sym args h = none) {Q : Val → Heap → Prop} : ¬ progN.extCall sym args h Q := by
+  rintro (⟨h1, -⟩ | ⟨h', h1, -⟩)
+  · exact hsym h1
+  · rw [hs] at h1; cases h1
+
+/-- A `uint64_t` is stored as an object field. -/
+theorem extN_not_freeOset : ¬ FreeOset progN := fun hL =>
+  shim_stuck (by decide) (by decide)
+    (hL (oneCell [.imm 0] []) _ 0 0 (.word .i64 0#64) (fun _ _ => True) rfl trivial)
+
+/-- Index `2 ^ 32` reaches the C function as index 0, which is an object field. -/
+theorem extN_not_freeUset : ¬ FreeUset progN := by
+  intro hL
+  obtain ⟨objs, hlen⟩ : ∃ objs : List Val, objs.length = 2 ^ 32 := ⟨.replicate _ (.imm 0), List.length_replicate⟩
+  have h0 : (ScalarTy.i32.clamp (BitVec.ofNat 64 (2 ^ 32))).toNat = 0 := by decide
+  refine shim_stuck (by decide) ?_
+    (hL (oneCell objs [(.usize, 0#64)]) _ 0 _ (2 ^ 32) 0 0#64 (fun _ _ => True) rfl ?_ rfl trivial)
+  · simp only [strictShim, h0]
+    simp [oneCell, Heap.lookup?, fieldSlot?, hlen]
+  · simp [fieldSlot?, slotAt?, hlen]
+
+/-- A `uint16_t` is stored at byte offset 1. -/
+theorem extN_not_freeSset : ¬ FreeSset progN := fun hL =>
+  shim_stuck (by decide) (by decide)
+    (hL (Lean.mkConst ``UInt16) _ _ .i16 (oneCell [] (List.replicate 3 (.i8, 0#64))) _ 0 _ 0 1 0#64
+      (fun _ _ => True) rfl rfl rfl rfl trivial)
+
+/-- 244 is the tag of closures. -/
+theorem extN_not_freeSetTag : ¬ FreeSetTag progN := fun hL =>
+  shim_stuck (by decide) (by decide) (hL (oneCell [] []) _ 0 244 (fun _ _ => True) rfl trivial)
+
+/-- No serial and deterministic oracle fulfils the former tag law: tags 0 and 256 are the same call. -/
+theorem freeSetTag_not_serialDet {prog : ProgEnv} (hS : ExternSerial prog) (hD : ExternDet prog) :
+    ¬ FreeSetTag prog := by
+  intro hL
+  obtain ⟨_, _, h1, h2⟩ := hS _ _ _ _ (hD _ _ _ _ _
+    (hL (oneCell [] []) _ 0 0 (fun _ h' => h' = _) rfl rfl)
+    (hL (oneCell [] []) _ 0 256 (fun _ h' => h' = _) rfl rfl))
+  exact absurd (h1.symm.trans h2) (by decide)
+
+/-- Slot index of the scalar stored at byte `off` of a cell's scalar area. -/
+def scalarSlotAtByte? : Nat → List (ScalarTy × BitVec 64) → Option Nat
+  | _, [] => none
+  | 0, _ :: _ => some 0
+  | off, (s, _) :: rest =>
+    if off < s.byteSize then none else (scalarSlotAtByte? (off - s.byteSize) rest).map (· + 1)
+
+/-- `lean_ctor_set_*` at byte offset `byteOff` from the first object field (`EmitC` offsets). -/
+def heapScalarSetAtByte (h : Heap) (a : Addr) (byteOff : Nat) (ty : ScalarTy) (bv : BitVec 64) :
+    Option Heap := do
+  let o ← h.lookup? a
+  let objBytes := o.objs.length * 8
+  if byteOff < objBytes then none
+  else
+    let slot ← scalarSlotAtByte? (byteOff - objBytes) o.scalars
+    heapScalarSet h a slot ty bv
+
+/-- Successful Lean-side step `(v, h')` is accepted by the `LNIR0` oracle with the same outcome. -/
+def ExtAccepts (extN : String → List Val → Heap → (Val → Heap → Prop) → Prop) (sym : String)
+    (args : List Val) (h : Heap) (out : Option (Val × Heap)) : Prop :=
+  ∀ Q, (∃ v h', out = some (v, h') ∧ Q v h') → extN sym args h Q
+
+/-- The setter clauses that `OracleAgree` had: any index, value, offset and tag. -/
+def FreeSetters (extN : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
+  (∀ h a (i : Nat) y, ExtAccepts extN "lean_native_rt_ctor_set"
+      [.ptr a, .word .i32 (BitVec.ofNat 64 i), y] h ((heapObjSet h a i y).map (Val.unit, ·))) ∧
+  (∀ h a (i : Nat) bv, ExtAccepts extN "lean_native_rt_ctor_set_usize"
+      [.ptr a, .word .i32 (BitVec.ofNat 64 i), .word .usize bv] h
+      ((heapScalarSetAtByte h a (8 * i) .usize bv).map (Val.unit, ·))) ∧
+  (∀ h a (off : Nat) (s : ScalarTy) bv, (s = .i8 ∨ s = .i16 ∨ s = .i32 ∨ s = .i64) →
+      ExtAccepts extN ("lean_native_rt_ctor_set_uint" ++ toString (s.byteSize * 8))
+        [.ptr a, .word .i32 (BitVec.ofNat 64 off), .word s bv] h
+        ((heapScalarSetAtByte h a off s bv).map (Val.unit, ·))) ∧
+  (∀ h a (tag : Nat), ExtAccepts extN "lean_native_rt_ctor_set_tag"
+      [.ptr a, .word .i8 (BitVec.ofNat 64 tag)] h ((heapTagSet h a tag).map (Val.unit, ·)))
+
+/-- The scalar clause already fails: a `uint16_t` behind one byte. -/
+theorem extN_not_freeSetters : ¬ FreeSetters progN.extCall := fun ⟨_, _, hL, _⟩ =>
+  shim_stuck (by decide) (by decide)
+    (hL (oneCell [] [(.i8, 0#64), (.i16, 0#64)]) 0 1 .i16 0#64 (by decide) (fun _ _ => True) ⟨_, _, rfl, trivial⟩)
 
 /-! ## Inputs and LCNF runs -/
 
@@ -329,15 +475,6 @@ theorem wit_sound_callExt (x : BitVec 64) :
 theorem extN_not_vacuous (w : BitVec 64) (h : Heap) : ¬ extN "wit_ext_add2" [.word .i64 w] h (fun _ _ => False) := by
   rintro (⟨_, _, _, hQ⟩ | hS)
   · exact hQ
-  · rcases hS with ⟨_, _, _, _, h1, _⟩ | ⟨_, _, _, _, h1, _⟩ | ⟨_, _, _, _, _, hs4, h1, _⟩ | ⟨_, _, _, h1, _⟩ |
-      ⟨_, _, _, _, h1, _⟩ | ⟨_, _, _, _, _, _, h1, _⟩ | ⟨_, _, _, _, _, _, _, _, _, h1, _⟩ | ⟨_, _, _, h1, _⟩
-    · exact absurd h1 (by decide)
-    · exact absurd h1 (by decide)
-    · rcases hs4 with rfl | rfl | rfl | rfl <;> exact absurd h1 (by decide)
-    · exact absurd h1 (by decide)
-    · exact absurd h1 (by decide)
-    · exact absurd h1 (by decide)
-    · rcases sset_sym h1 with h | h | h | h <;> exact absurd h (by decide)
-    · exact absurd h1 (by decide)
+  · exact hS.elim fun _ h => h.2
 
 end LeanNative.Proofs.Ingest.IngestSoundWitness

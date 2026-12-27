@@ -23,7 +23,25 @@ def optBinders : Option Code → List VarId
   | some b => binders b
 end
 
-def bindsVar (k : Code) (x : VarId) : Bool := (binders k).contains x
+mutual
+/-- `x` is one of `binders k`. Looks at every step once and builds no list. -/
+def bindsVar (x : VarId) : Code → Bool
+  | .letLit d _ _ k | .letOp d _ _ _ k | .alloc d _ _ _ k | .reuse d _ _ _ _ k
+  | .call d _ _ _ k => d == x || bindsVar x k
+  | .rcInc _ _ k | .rcDec _ _ k => bindsVar x k
+  | .cases _ as df => altBindsVar x as || optBindsVar x df
+  | .jp _ ps b k => ps.any (·.id == x) || bindsVar x b || bindsVar x k
+  | .guard _ f r => bindsVar x f || bindsVar x r
+  | .ret _ | .unreachable | .jmp .. => false
+def altBindsVar (x : VarId) : List (Alt Code) → Bool
+  | [] => false
+  | .litAlt _ b :: as => bindsVar x b || altBindsVar x as
+  | .ctorAlt _ os ss b :: as => os.contains x || ss.any (·.1 == x) || bindsVar x b || altBindsVar x as
+def optBindsVar (x : VarId) : Option Code → Bool
+  | none => false
+  | some b => bindsVar x b
+end
+
 abbrev Types := List (VarId × LNIRType)
 abbrev Rename := VarId → VarId
 
@@ -35,7 +53,7 @@ def fields (ts : Types) (os : List VarId) (ss : List (VarId × ScalarTy)) : Type
 
 def candidate (ts : Types) (d : VarId) (ty : LNIRType) (k : Code) : PrimOp → List VarId → Option VarId
   | .copy, [s] =>
-    if ts.lookup s = some ty ∧ bindsVar k d = false ∧ bindsVar k s = false then some s else none
+    if ts.lookup s = some ty ∧ bindsVar d k = false ∧ bindsVar s k = false then some s else none
   | _, _ => none
 
 /- Accumulate substitutions in one traversal. Types are keyed by original names;

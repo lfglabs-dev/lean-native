@@ -18,6 +18,7 @@ open LeanNative.Semantics
 open LeanNative.Transform.UnboxScalarTuple
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.ValNorm
+open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 
 theorem mapM_single {f : VarId → Option Val} {x : VarId} {vs : List Val}
     (h : [x].mapM f = some vs) : ∃ v, f x = some v ∧ vs = [v] := by
@@ -61,7 +62,8 @@ theorem clamp_ofNat_toNat (s : ScalarTy) (a : BitVec 64) :
 theorem sim_letOp {n₀ : Nat} {progO : ProgEnv} {envR : VarEnv} {jpsR : JPEnv} {hR : Heap}
     {dst : VarId} {ty : LNIRType} {op : PrimOp} {args : List VarId} {argVals : List Val} {v : Val}
     {k : Code} {Q : Val → Heap → Prop} (hm : args.mapM envR.lookup? = some argVals)
-    (hop : evalPrimOp op argVals hR = some v) (ih : SimGoal n₀ progO (envR.bind dst v) jpsR hR k Q) :
+    (hop : evalPrimOp op argVals hR = some v)
+    {progR : ProgEnv} (hEv : OmniEval progR (envR.bind dst v) jpsR hR k Q) (ih : SimGoal n₀ progO (envR.bind dst v) jpsR hR k Q) :
     SimGoal n₀ progO envR jpsR hR (.letOp dst ty op args k) Q := by
   intro u ρ D envO jpsO hO hI
   obtain ⟨H, hE, hU, hF, hJ, hNe, hNh, hNj⟩ := hI
@@ -117,28 +119,44 @@ theorem sim_letOp {n₀ : Nat} {progO : ProgEnv} {envR : VarEnv} {jpsR : JPEnv} 
     rw [hn]; exact valRel_refl_nonptr (fun _ h => by cases h)
   · -- projObj of a known tuple
     obtain ⟨vs, hvs, rfl⟩ := mapM_single hm
-    obtain ⟨a, o, v0, hsrc, ho, hidx, hfv, hwf⟩ := lookupObjField_fact hF hl
-    rw [hsrc] at hvs; cases hvs
-    simp only [evalPrimOp, ho, Option.bind_some, hidx, Option.some.injEq] at hop
-    subst hop
+    obtain ⟨hfv, hwf⟩ : envR.lookup? fv = some v ∧ valWellFormed hR v = true := by
+      unfold UnboxEnv.objField? at hl
+      split at hl
+      · rename_i hl'
+        cases hl
+        obtain ⟨a, o, v0, hsrc, ho, hidx, hfv, hwf⟩ := lookupObjField_fact hF hl'
+        rw [hsrc] at hvs; cases hvs
+        simp only [evalPrimOp, ho, Option.bind_some, hidx, Option.some.injEq] at hop
+        subst hop; exact ⟨hfv, hwf⟩
+      · split at hl
+        · rename_i hw
+          exact ⟨heldObjField_fact hF hl hvs hop,
+            witnessed_alive k hw (by rw [lookup_bind]; simp) hEv⟩
+        · cases hl
     rw [hr] at hU ⊢
     have hfv' : fv ∉ D := notDead_of_args hU fv (List.mem_singleton_self _)
     obtain ⟨w, hw, hvw⟩ := envRel_lookup hE hfv' hfv
-    refine letOp_step ih H hE hJ hNe hNh hNj hU (ufacts_bind dst _ hF) (mapM_single' hw) ?_ hvw
+    refine letOp_step ih H hE hJ hNe hNh hNj hU (ufacts_copied (ufacts_bind dst _ hF)) (mapM_single' hw) ?_ hvw
     simp [evalPrimOp, (valWellFormed_rel H hvw).trans hwf]
   · -- projScalar of a known tuple
     obtain ⟨vs, hvs, rfl⟩ := mapM_single hm
-    obtain ⟨a, o, bv, hsrc, ho, hoff, hsc, hfv⟩ := lookupScalarField_fact hF hl
-    rw [hsrc] at hvs; cases hvs
-    simp only [evalPrimOp, ho, hoff, hsc, Option.bind_eq_bind, Option.bind_some, ↓reduceIte,
-      Option.some.injEq] at hop
-    subst hop
+    obtain ⟨bv, hfv, rfl⟩ : ∃ bv, envR.lookup? fv = some (.word s bv) ∧ v = .word s (s.clamp bv) := by
+      unfold UnboxEnv.scalarField? at hl
+      split at hl
+      · rename_i hl'
+        cases hl
+        obtain ⟨a, o, bv, hsrc, ho, hoff, hsc, hfv⟩ := lookupScalarField_fact hF hl'
+        rw [hsrc] at hvs; cases hvs
+        simp only [evalPrimOp, ho, hoff, hsc, Option.bind_eq_bind, Option.bind_some, ↓reduceIte,
+          Option.some.injEq] at hop
+        exact ⟨bv, hfv, hop.symm⟩
+      · exact heldScalarField_fact hF hl hvs hop
     rw [hr] at hU ⊢
     have hfv' : fv ∉ D := notDead_of_args hU fv (List.mem_singleton_self _)
     obtain ⟨w, hw, hvw⟩ := envRel_lookup hE hfv' hfv
     rw [show w = .word s bv from hvw] at hw
     have hn : s.clamp bv = bv := lookup_norm hNe hw
-    refine letOp_step ih H hE hJ hNe hNh hNj hU (ufacts_bind dst _ hF) (mapM_single' hw)
+    refine letOp_step ih H hE hJ hNe hNh hNj hU (ufacts_copied (ufacts_bind dst _ hF)) (mapM_single' hw)
       (w := .word s bv) (by simp [evalPrimOp, valWellFormed]) ?_
     rw [hn]; exact valRel_refl_nonptr (fun _ h => by cases h)
   · rw [hr] at hU ⊢

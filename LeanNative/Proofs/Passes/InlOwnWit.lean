@@ -3,7 +3,7 @@ import LeanNative.Proofs.Passes.InlOwnOwn5
 /-!
 # Non-vacuity of `inline_modRefinesOn_own` (`InlOwnWit`)
 
-`inlWitModule`: `main` calls `f`, whose body frees its owned argument and allocates
+`inlWitModule`: `main` calls `f`, whose body reads its owned box, frees it and allocates
 (`rcDec`, so the module is not `RcFree`). `inlineModule` splices `f` into `main`, and the
 ownership theorem covers both declarations under the constant oracle.
 -/
@@ -31,8 +31,8 @@ theorem inlWit_not_rcFree : ¬ RcFree inlWitModule := fun h => by
 
 /-- Inlining fires: `f`'s body (renamed) replaces the call. -/
 theorem inlWit_inlines : (inlineModule inlWitModule).decls.find? (·.name == "main") =
-    some { inlMainDecl with body := .letOp 3 .obj .copy [0] (.rcDec 3 1 (.alloc 4 0 [] []
-      (.letOp 1 .obj .copy [4] (.ret 1)))) } := rfl
+    some { inlMainDecl with body := .letOp 3 .obj .copy [0] (.letOp 5 (.scalar .i64) (.projScalar 0 .i64) [3]
+      (.rcDec 3 1 (.alloc 4 0 [] [(5, .i64)] (.letOp 1 .obj .copy [4] (.ret 1))))) } := rfl
 
 theorem inlWit_ownClosed (extSig : Sig) : ownClosed extSig inlWitModule ["main", "f"] = true := rfl
 

@@ -21,6 +21,8 @@ Each entry names its files with their exact line counts, which `lean-native lint
 The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (`lean.h`,
 `libleanshared` with `libLake_shared`, or the static link of the toolchain's `leanc`),
 `clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the host CPU hardware.
+A program built with `--cpu` runs correctly only on a CPU of that level: glibc 2.37 or newer refuses to
+start it on a lower x86-64 level (2.33 to 2.36 may overlook missing BMI1 and BMI2); elsewhere it can end with an illegal instruction.
 On the static link `leanc` chooses what is linked: the toolchain's start-up objects, `libleancpp`,
 `libLean`, `libStd`, `libInit`, `libleanrt` (with mimalloc), `libLake`, `libLeanExport`, `libcadical`,
 `libc++`, `libc++abi`, `libunwind`, `libgmp`, `libuv`, `libssl`, `libcrypto`, the clang builtins, and
@@ -44,11 +46,10 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
   declares the prototypes of 11 `libleanshared` exports that `lean.h` does not declare
   (`lean_byte_array_copy_slice`, `lean_get_stdout`/`stderr`, `lean_io_getenv`, `lean_io_rename`,
   `lean_io_mono_ms_now`/`nanos_now`, `lean_st_ref_ptr_eq`, `lean_string_to_utf8`,
-  `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` resolves a
-  pre-compiled `lean_native_rt.bc` (for `--lto=thin`) or `lean_native_rt.o` (for `--lto=off`) when
-  installed in the runtime search path, falling back to compiling `runtime/lean_native_rt.c` to
-  bitcode. `BuildExe.compileWithRuntime` links the bitcode with the generated module into `lnir.o`
-  (clang's `-mlink-bitcode-file` for the module, `-mlink-builtin-bitcode` for the shims).
+  `lean_string_validate_utf8`, `lean_string_from_utf8_unchecked`). `BuildExe` compiles
+  `runtime/lean_native_rt.c` to bitcode. `BuildExe.compileWithRuntime` links the bitcode with the
+  generated module into `lnir.o` (clang's `-mlink-bitcode-file` for the module,
+  `-mlink-builtin-bitcode` for the shims).
 - **Trusted:**
   - Each `lean_native_rt_*` C function forwards its `<lean/lean.h>` primitive unchanged, so
     ownership is the primitive's own (the `b_lean_obj_arg` / `lean_obj_arg` / `lean_obj_res`
@@ -56,6 +57,28 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     in `LeanNative/Backend/RuntimeAbi.lean` (checked in CI by `scripts/check_runtime_abi_sync.py`).
     The Wave 1 shims' slot types were read from each `@[extern]` declaration's impure signature in
     the 4.37 toolchain, the same signature `LCNFIngest` lowers the call site from.
+  - Two proved loop passes state what they need from these primitives as hypotheses. `NatShimSpec`
+    (`NatCountdownSpec`): `unbox`, equality, subtraction and conversion to a word, on `Nat`s below 2^63.
+    `RangeShimSpec` (`RangeSpec`): `box`, `unbox`, `Nat` arithmetic
+    and comparison with arguments and result below 2^63, conversions between words and `Nat`s below 2^63
+    (nothing is assumed about a word of 2^63 or more, for which the C code allocates), and sizes: an array
+    has at most 2^61 - 1 elements, a byte array or string at most 2^63 - 1 bytes (the allocator gives no
+    larger object on the supported 64-bit systems). Both assume the scalar test for objects only (small and
+    big `Nat`s, pointers): it reads the lowest bit, so for a word or `box(0)` as unit nothing is assumed.
+    `ObjExt`: a C function outside the module that is called with objects where its signature has them
+    returns an object where the signature has one, and stores only objects in object fields. That the C
+    code meets them is trusted here, not proved.
+    The theorem about the whole pipeline (`PipelineUp.optimizeModule_refinesUp`) assumes four more laws, also
+    not proved for the C code. Two are about the C functions that the module calls, on entry or after the first
+    two stages: a call depends only on live cells (`ExtDeadOn`), and the result does not depend on the addresses
+    of the objects (`ExtRenameOn`). The third is about every C function: if each word among the arguments and in
+    the object fields of the heap is within the width of its type, so is each word that the call returns or
+    leaves in an object field (`ExtNorm`; it says nothing about scalar fields). `ExtDeadOn` is false for functions
+    that look at addresses, and `ExtRenameOn` for `lean_native_rt_unbox` and `_unbox_uint32` on a pointer;
+    `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` names these functions. The fourth is about the setters
+    `lean_native_rt_ctor_set_uint8`, `_uint16`, `_uint32` and `_uint64`: a store at an aligned offset of a
+    fresh object takes a word of exactly the type of the field, changes that one field only and returns unit
+    (`SetterSpec`).
   - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before
@@ -168,15 +191,15 @@ the runtime.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
-  `PerceusReuse`, `WordPeephole`, `NatCountdownSpec`, `LLVMLower`, `VeIRValidator`, `FastCheck`,
-  `Lint`) do not use `unsafe` or `partial`.
+  `PerceusReuse`, `WordPeephole`, `NatCountdownSpec`, `RangeSpec`, `LLVMLower`, `VeIRValidator`,
+  `FastCheck`, `Lint`) do not use `unsafe` or `partial`.
 - **Not tested:** Elaborating untrusted third-party metaprograms that execute arbitrary `IO` inside
   `initialize` blocks during compilation.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1224 lines
+`LeanNative/IR/LCNFIngest.lean`, 883 lines\
+`LeanNative/Driver/BuildExe.lean`, 1248 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -193,6 +216,16 @@ the runtime.
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
     closed term, and the global `sym` (set by the module initializer) otherwise.
+  - A folded constant is not read: `ConstFold.foldDecls` puts a literal in its place. The theorems
+    `fold_sound` and `ingest_sound_folded` are about a source program whose oracle is `srcExt`: for a folded
+    constant it runs the LCNF body that Lean's compiler keeps. That stock's C reads the value of this body is
+    a condition of the theorems and not proved. It rests on Lean's compiler, which is trusted above: `EmitC`
+    computes a closed term that the compiler extracted from that body, by `_init_sym` at the first read.
+    Two tests together therefore choose what is computed. `ConstFold.foldable` admits such closed terms, none
+    with an `extern`, `init`, `export` or `implemented_by` attribute, and imported functions of `Int*` and
+    `ISize` for which `EmitC` calls the function of `lean.h` with the same name. Of these functions
+    `ConstFold.scalarFap` computes `ofNat`, `neg`, `add`, `sub` and `mul`, and no other. A constant that the
+    source declares or imports is read as described above.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
   - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's
@@ -213,7 +246,7 @@ the runtime.
 
 ### Replacement gate
 
-`LeanNative/Driver/ReplaceGate.lean`, 1019 lines
+`LeanNative/Driver/ReplaceGate.lean`, 1020 lines
 
 - **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
   `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
@@ -230,7 +263,8 @@ the runtime.
     and the program `x86-entry` of `verification/machine-code/x86-64/entry` call it; no command of the compiler
     does.
   - `loudCall?`: the compiled code of `f` reaches only functions in the list `quiet`. `followsStock`: that
-    code is what the toolchain alone makes of the definition. Both run in `build-exe`.
+    code is what the toolchain alone makes of the definition. Both run in `build-exe`. `x86-entry` calls them
+    too, and gives `loudCall?` a second list, for functions on arrays; `build-exe` gives none.
   - `programRefusal`, with `nameRefusal`: `f` has parameters, one declaration in the module, one definition
     in stock's C text and a symbol that nothing else claims, and nothing takes its address.
   - `closedRefusal`, after the optimizer: the declaration `f` is `lower f k` (`exactEq`), its address is not

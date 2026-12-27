@@ -221,7 +221,7 @@ run_cmd do
     let rowMut ← planRowValidated "R1" .hybrid "off" (dupBinderMutant "l_mix3")
     let strictThrows (mode : BackendMode) : IO Bool := do
       try
-        discard <| classifyAndEmitSource sipRoundPath mode .x86_64 "off" (strict := true) (mutate := mutant)
+        discard <| classifyAndEmitSource sipRoundPath mode .x86_64 (pure "off") (strict := true) (mutate := mutant)
         pure false
       catch e => pure ((toString e).startsWith "[lean-native] fail-closed: ingest validation rejected")
     return (okNames, okRej, mutRej, census, plan, isRej censusMut "l_sipRoundV1",
@@ -611,7 +611,7 @@ run_cmd do
       IO.FS.writeFile src ("@[noinline] def fin0 (n : Fin 0) : UInt64 := n.elim0\n" ++
         "def main : IO Unit := IO.println \"ok\"\n")
       let (names, rejected) ← ingestValidateInput src none `Main
-      let (_, recp, _) ← classifyAndEmitSource src .hybrid .x86_64 "off" (strict := true)
+      let (_, recp, _) ← classifyAndEmitSource src .hybrid .x86_64 (pure "off") (strict := true)
       -- The fixture really exercises `unreach`: the LCNF body is `unreach` and the ingest is
       -- `unreachable` after the unit binding of the erased `Fin 0` argument.
       let exercised ← withElaboratedFile src `Main do

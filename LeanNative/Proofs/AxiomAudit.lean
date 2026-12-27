@@ -96,7 +96,14 @@ import LeanNative.Proofs.Passes.GuardVectorProofs
 import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
+import LeanNative.Proofs.Passes.SignedDivBranchProofs
+import LeanNative.Proofs.Passes.SinkBoxDropProofs
+import LeanNative.Proofs.Passes.OwnReject2
+import LeanNative.Proofs.Passes.DeadReject
+import LeanNative.Proofs.Passes.PipelineUp
+import LeanNative.Proofs.Passes.PipelineInline
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
+import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Passes.ValNormPost
 import LeanNative.Proofs.Passes.WordPeepholeRules2
 import LeanNative.Proofs.Passes.WordPeepholeFacts
@@ -181,6 +188,8 @@ import LeanNative.Proofs.Ingest.IngestSimPrim
 import LeanNative.Proofs.Ingest.IngestSimPrimStep
 import LeanNative.Proofs.Ingest.IngestSimPrimWorld
 import LeanNative.Proofs.Ingest.PrimAgree
+import LeanNative.Proofs.Ingest.ConstFoldSound
+import LeanNative.Proofs.Lowering.LowerWideDiv
 import LeanNative.Proofs.Ingest.IngestRelLCNF
 import LeanNative.Proofs.Ingest.IngestRelParams
 import LeanNative.Proofs.Ingest.IngestUnfoldSim
@@ -203,6 +212,8 @@ import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
+import LeanNative.Proofs.Lowering.ObjLawCex
+import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
 
 /-!
@@ -236,8 +247,8 @@ namespace LeanNative.Proofs
 
 open Lean Elab Command
 
-/-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name :=
+/-- The first part of `pureKernelTheorems`. One list literal with all entries exceeds Lean's recursion depth. -/
+def pureKernelTheoremsPart1 : List Name :=
   [ ``LeanNative.AMDGPU.HsacoTV.parsed_source
   , ``LeanNative.Dataflow.ConstructiveBitwise.wXor_impl
   , ``LeanNative.Dataflow.ConstructiveBitwise.wAnd_impl
@@ -1407,8 +1418,12 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.DagLandProofs.landDagModule_sound
   , ``LeanNative.Proofs.Passes.DagLandProofs.landDagModule_refinesOn
   , ``LeanNative.Proofs.Passes.DagLandProofs.landDagModule_not_admitted
+  ]
+
+/-- The second part of `pureKernelTheorems`; new theorems go here. A further part must be appended below. -/
+def pureKernelTheoremsPart2 : List Name :=
   -- Certified finite DAG strategies composed with ownership optimization (#260)
-  , ``LeanNative.Proofs.Passes.DagStrategy.runDagStrategy_append
+  [ ``LeanNative.Proofs.Passes.DagStrategy.runDagStrategy_append
   , ``LeanNative.Proofs.Passes.DagStrategy.landDagModule_modRefines
   , ``LeanNative.Proofs.Passes.DagStrategy.runDagStrategy_modRefines
   , ``LeanNative.Proofs.Passes.DagStrategy.runDagStrategy_modRefinesOn
@@ -1466,6 +1481,10 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.ScalarSetter.model_extRename
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findDecl
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.slot_cons
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.slots_bytes
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.field_split
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.slots_split
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.slots_join
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.collect_sim
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.window_sim
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.branchSim
@@ -1474,20 +1493,28 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findStack
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.fold_sim
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.foldScalarInit_passSound
-  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findApply
-  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.apply_refines
-  , ``LeanNative.Proofs.Passes.JoinInitProofs.isJump_eq
-  , ``LeanNative.Proofs.Passes.JoinInitProofs.step_sim
-  , ``LeanNative.Proofs.Passes.JoinInitProofs.sources_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.Agree.bind
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.Agree.args
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.Agree.one
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.linear_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.jump_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.arms_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.edge_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.edges_sim
-  , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.factor_sim
+  , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.not_defined
+  , ``LeanNative.Proofs.Passes.EnvCongr.congr
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_build
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.split_valid
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.bindersTo_eq
+  , ``LeanNative.Proofs.Passes.CopyForwardProofs.bindsVar_iff
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.hoist
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.uses_sink
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_sim
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_refines
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_idle
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.rounds_step
+  , ``LeanNative.Proofs.Passes.JoinSinkProofs.rounds_refine
+  , ``LeanNative.Proofs.Passes.UnboxSim.witnessed_alive
+  , ``LeanNative.Proofs.Passes.UnboxSim.heldObjField_fact
+  , ``LeanNative.Proofs.Passes.UnboxSim.heldScalarField_fact
+  , ``LeanNative.Proofs.Passes.UnboxSim.seek_uses
+  , ``LeanNative.Proofs.Passes.UnboxSim.dropPair_pair
+  , ``LeanNative.Proofs.Passes.UnboxSim.settle_uses
+  , ``LeanNative.Proofs.Passes.UnboxSim.drop_pair
+  , ``LeanNative.Proofs.Passes.UnboxSim.incStep_sound
+  , ``LeanNative.Proofs.Passes.UnboxSim.settle_sound
   , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.factor_passSound
   , ``LeanNative.Proofs.Passes.ScalarJoinArgsProofs.scalarJoinArgs_passSound
   , ``LeanNative.Proofs.Passes.PipelineRefines.model'_setter
@@ -1499,18 +1526,140 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.reject_rebound
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.reject_type_mismatch
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.forward_rebound_mutant_not_modRefines
+  , ``LeanNative.Proofs.Passes.SignedDivBranchProofs.go_sim
+  , ``LeanNative.Proofs.Passes.SignedDivBranchProofs.signedDivBranch_passSound
+  , ``LeanNative.Proofs.Passes.SignedDivBranchProofs.rem_fires
+  , ``LeanNative.Proofs.Passes.SignedDivBranchProofs.rem_zero_mutant_not_modRefines
+  , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.code_sim
+  , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.sinkBoxDrop_passSound
+  , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.sink_over_isShared_not_modRefines
+  , ``LeanNative.Proofs.Passes.PerceusUniq.perceusReuse_modRefines_of_localUnique
+  , ``LeanNative.Proofs.Passes.Own.wordSlot_not_fused
+  , ``LeanNative.Proofs.Passes.Own.fw_not_fused
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.natCountdownSpec_passSound
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.model_spec
+  , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.model_objExt
+  , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.word_argument_silent
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.countdown_fires
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.countdown_positive
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.unguarded_not_modRefines
+  , ``LeanNative.Proofs.Passes.Guarded.guarded_ok
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.decided_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.learn_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.refine_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.missing_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.fieldOf_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.calm_sound
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.litRule_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.opRule_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.branch_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.jump_ok
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.simulation
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.runModule_passSound
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.runModule_externSigs
+  , ``LeanNative.Proofs.Passes.ObjTypes.typed_eval
+  , ``LeanNative.Proofs.Passes.ObjTypes.typed_run
+  , ``LeanNative.Proofs.Passes.ObjTypes.Scope.find
+  , ``LeanNative.Proofs.Passes.RangeSpecRules.runModule_idle
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.model_spec
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.model_objExt
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.lowBit_small
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.join_param
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.call_result
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.op_result
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.entry_param
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.untyped_same
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.untyped_module
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.count_fires
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.count_modRefines
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.unchecked_not_modRefines
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.count_planned
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.feed_unplanned
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.fetched_planned
+  , ``LeanNative.Proofs.Passes.PipelineRefines.model'_range
+  , ``LeanNative.Proofs.Passes.PipelineRefines.model'_objExt
+  , ``LeanNative.Proofs.Passes.PipelineRefines.beforeCountdown_externSigs
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines_noCountdown
   , ``LeanNative.Proofs.Passes.PipelineRefines.joint_firing
+  , ``LeanNative.Proofs.Passes.PipelineRefines.range_firing
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.sum_limit
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.product_limit
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.word_limit
   , ``LeanNative.Proofs.Passes.PipelineRefines.twoRounds_refines
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_fst
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines_of_inlineId
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines_witness
+  , ``LeanNative.Proofs.Passes.DeadRel.drel_of_heapRel
+  , ``LeanNative.Proofs.Passes.DeadRel.heapRcDec_drel
+  , ``LeanNative.Proofs.Passes.DeadRel.heapAlloc_drel
+  , ``LeanNative.Proofs.Passes.DeadRel.drel_fuse
+  , ``LeanNative.Proofs.Passes.DeadRel.heapReuse_drel
+  , ``LeanNative.Proofs.Passes.DeadRel.liftD_trans
+  , ``LeanNative.Proofs.Passes.DeadRel.liftD_comp
+  , ``LeanNative.Proofs.Passes.DeadRel.omniEval_dead
+  , ``LeanNative.Proofs.Passes.DeadRel.fuse_eval
+  , ``LeanNative.Proofs.Passes.DeadRel.perceus_dsim
+  , ``LeanNative.Proofs.Passes.DeadRel.liftD_obsUp
+  , ``LeanNative.Proofs.Passes.DeadRel.fuse_modRefinesUp
+  , ``LeanNative.Proofs.Passes.DeadRel.perceusReuse_modRefinesUp
+  , ``LeanNative.Proofs.Passes.DeadRel.extDead_extOn
+  , ``LeanNative.Proofs.Passes.DeadRel.extDeadOn_all
+  , ``LeanNative.Proofs.Passes.DeadRel.extDead_false
+  , ``LeanNative.Proofs.Passes.ObsUp.ObsUp.closed
+  , ``LeanNative.Proofs.Passes.ObsUp.obsUp_defined
+  , ``LeanNative.Proofs.Passes.ObsUp.ModRefines.up
+  , ``LeanNative.Proofs.Passes.ObsUp.ModRefinesUp.trans
+  , ``LeanNative.Proofs.Passes.ObsUp.ModRefinesUp.mono_adm
+  , ``LeanNative.Proofs.Passes.ObsUp.modRefinesUp_of_extOn
+  , ``LeanNative.Proofs.Passes.ObsUp.ModRefinesUp.defined
+  , ``LeanNative.Proofs.Passes.DeadReject.reuse_not_refinesUp
+  , ``LeanNative.Proofs.Passes.DeadReject.alias_not_refinesUp
+  , ``LeanNative.Proofs.Passes.DeadReject.liveExt_not_dead
+  , ``LeanNative.Proofs.Passes.DeadReject.heapAlias_refinesUp
+  , ``LeanNative.Proofs.Passes.DeadReject.retNone_not_obsUp
+  , ``LeanNative.Proofs.Passes.DeadReject.borrow_not_modRefines
+  , ``LeanNative.Proofs.Passes.DeadReject.borrow_refinesUp
+  , ``LeanNative.Proofs.Passes.DeadReject.rootDead_not_obsUp
+  , ``LeanNative.Proofs.Passes.DeadReject.path_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineUp.beforeCountdown_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineUp.model'_dead
+  , ``LeanNative.Proofs.Passes.PipelineUp.setter_dead
+  , ``LeanNative.Proofs.Passes.PipelineUp.projModule_reuses
+  , ``LeanNative.Proofs.Passes.PipelineUp.projModule_not_localUnique
+  , ``LeanNative.Proofs.Passes.PipelineUp.projModule_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineUp.projModule_run
+  , ``LeanNative.Proofs.Passes.PipelineUp.foldModule_calls
+  , ``LeanNative.Proofs.Passes.Lax.omniEval_closed
+  , ``LeanNative.Proofs.Passes.Lax.eval_closed
+  , ``LeanNative.Proofs.Passes.Lax.omni_closed
+  , ``LeanNative.Proofs.Passes.Lax.eval_iff
+  , ``LeanNative.Proofs.Passes.Lax.copyOnly_lax
+  , ``LeanNative.Proofs.Passes.InlineForward.omni_of_lax
+  , ``LeanNative.Proofs.Passes.InlineForward.inline_lax
+  , ``LeanNative.Proofs.Passes.InlineForward.inlineForward_modRefines
+  , ``LeanNative.Proofs.Passes.InlineForward.guard_eq
+  , ``LeanNative.Proofs.Passes.InlineForward.guardForward_modRefines
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inline_not_up_dangling
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForwardOK_inl
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_inl_run
+  , ``LeanNative.Proofs.Passes.InlineUpReject.dup_not_ok
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_dup
+  , ``LeanNative.Proofs.Passes.InlineUpReject.type_not_ok
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_type
+  , ``LeanNative.Proofs.Passes.InlineUpReject.reuse_not_ok
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_reuse
+  , ``LeanNative.Proofs.Passes.PipelineRefines.forwarded_refines
+  , ``LeanNative.Proofs.Passes.PipelineInline.startAdm_args
+  , ``LeanNative.Proofs.Passes.PipelineInline.inlModule_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineInline.inlModule_run
+  , ``LeanNative.Proofs.Passes.PipelineInline.dupModule_kept
+  , ``LeanNative.Proofs.Passes.PipelineInline.typeModule_kept
+  , ``LeanNative.Proofs.Passes.PipelineInline.reuseModule_kept
+  , ``LeanNative.Proofs.Passes.PipelineInline.typeModule_run
+  , ``LeanNative.Proofs.Passes.PipelineInline.typeModule_unguarded
   , ``LeanNative.Proofs.Passes.ModRefines.retLitMutant_not_modRefines
   , ``LeanNative.Proofs.Passes.ValNorm.clamp_clamp
   , ``LeanNative.Proofs.Passes.ValNorm.valNorm_word_clamp
@@ -1825,6 +1974,8 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_id_eq
   , ``LeanNative.Proofs.Passes.UnboxElim.valsRel_id_ptr
   , ``LeanNative.Proofs.Passes.UnboxElim.elim_sound
+  , ``LeanNative.Proofs.Passes.UnboxElim.seek_unused
+  , ``LeanNative.Proofs.Passes.UnboxElim.dropTuple_elim
   , ``LeanNative.Proofs.Passes.UnboxElim.filter_cons_ne
   , ``LeanNative.Proofs.Passes.UnboxElim.foldr_rcDec_eval
   , ``LeanNative.Proofs.Passes.UnboxElim.idBelow_bound
@@ -2249,6 +2400,22 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_agree_val
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_agree_cmp
   , ``LeanNative.Proofs.Ingest.PrimAgree.lcnfScalarFap_none_of_match_none
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signedTables
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_lookup
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.scalarFap_sound
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.evalConst_sound
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.fold_sound
+  , ``LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded
+  , ``LeanNative.Proofs.Lowering.LowerSim.wide_exec
+  , ``LeanNative.Proofs.Lowering.LowerSim.sdiv_wide_step
+  , ``LeanNative.Proofs.Lowering.LowerSim.srem_wide_step
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_not_ult
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_not_lshr
+  , ``LeanNative.Proofs.Ingest.PrimAgree.signed_not_zext
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_add_wraps
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_div_edges
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_shift_count
+  , ``LeanNative.Semantics.LCNFImpure.lcnfSignedFap_lt_signed
   , ``LeanNative.Proofs.Ingest.reset_reuse_lcnf
   , ``LeanNative.Proofs.Ingest.bindParams_varRel
   , ``LeanNative.Proofs.Ingest.ingest_sound_SL
@@ -2730,6 +2897,49 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.contracts_met
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
   ]
+
+/-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law
+as stated and refutes the earlier one. -/
+def pureKernelTheoremsRuntimeLaws : List Name :=
+  [ ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimAllocS
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeAlloc
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimCSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimSSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeCSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeSSet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimOwn
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_objShims
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeInc
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeDecFrame
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeAllocFrame
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimProj
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_shimSGet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeProj
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeSGet
+  , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_unalignedSGet
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_extConf
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_not_freeResults
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeOset
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeUset
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeSset
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeSetTag
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.freeSetTag_not_serialDet
+  , ``LeanNative.Proofs.Ingest.IngestSoundWitness.extN_not_freeSetters
+  , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_extGrow
+  , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_not_freeGrow
+  , ``LeanNative.Proofs.Passes.InlOwn.inlineCases_modRefines_rcFreeModule
+  , ``LeanNative.Proofs.Passes.ExtOn.omni_extOn
+  , ``LeanNative.Proofs.Passes.ExtOn.modRefinesOn_of_extOn
+  , ``LeanNative.Proofs.Passes.ExtOn.modRefines_of_extOn
+  , ``LeanNative.Proofs.Passes.ExtOn.addrTag_extRenameOn
+  , ``LeanNative.Proofs.Passes.ExtOn.addrTag_not_extRename
+  , ``LeanNative.Proofs.Passes.ExtOn.callOne_tag
+  , ``LeanNative.Proofs.Passes.ExtOn.callOne_addr
+  , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_tag
+  ]
+
+/-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/

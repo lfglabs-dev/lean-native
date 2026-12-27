@@ -33,3 +33,5 @@ open Entry
 #print axioms two_holds
 #print axioms five_joined
 #print axioms joined_met
+#print axioms joined_result
+#print axioms call_met

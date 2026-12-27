@@ -1,5 +1,6 @@
 import LeanNative.Semantics.LCNFPrim
 import LeanNative.IR.LCNFIngest
+import LeanNative.Proofs.Ingest.SignedAgree
 
 /-!
 # Scalar `fap` agreement: `lcnfScalarFap` vs. the ingest image (`LeanNative.Proofs.Ingest.PrimAgree`)
@@ -24,161 +25,6 @@ open LeanNative.IR.LNIR0
 open LeanNative.IR.LCNFIngest
 open LeanNative.Semantics
 open LeanNative.Semantics.LCNFImpure
-
-/-- Shape of a binary `evalPrimOp` case: two words of type `s`, result of type `r`. -/
-def wBin (s r : ScalarTy) (g : BitVec 64 → BitVec 64 → BitVec 64) : List Val → Option Val
-  | [.word s1 a, .word s2 b] => if s == s1 && s == s2 then some (.word r (g a b)) else none
-  | _ => none
-
-/-- Shape of a unary `evalPrimOp` case: one word of type `s`, result of type `r`. -/
-def wUn (s r : ScalarTy) (g : BitVec 64 → BitVec 64) : List Val → Option Val
-  | [.word s1 a] => if s == s1 then some (.word r (g a)) else none
-  | _ => none
-
-theorem clamp_toNat (s : ScalarTy) (x : BitVec 64) : (s.clamp x).toNat = x.toNat % 2 ^ s.bits := by
-  cases s <;> simp only [ScalarTy.clamp, ScalarTy.mask64, ScalarTy.bits, BitVec.toNat_and]
-  · exact Nat.and_two_pow_sub_one_eq_mod x.toNat 1
-  · exact Nat.and_two_pow_sub_one_eq_mod x.toNat 8
-  · exact Nat.and_two_pow_sub_one_eq_mod x.toNat 16
-  · exact Nat.and_two_pow_sub_one_eq_mod x.toNat 32
-  · exact Nat.and_two_pow_sub_one_eq_mod x.toNat 64
-  · exact Nat.and_two_pow_sub_one_eq_mod x.toNat 64
-
-theorem shiftMask_toNat (s : ScalarTy) (b : BitVec 64) :
-    (b &&& s.shiftMask64).toNat = b.toNat % s.bits := by
-  cases s <;> simp only [ScalarTy.shiftMask64, ScalarTy.bits, BitVec.toNat_and]
-  · simp [Nat.mod_one]
-  · exact Nat.and_two_pow_sub_one_eq_mod b.toNat 3
-  · exact Nat.and_two_pow_sub_one_eq_mod b.toNat 4
-  · exact Nat.and_two_pow_sub_one_eq_mod b.toNat 5
-  · exact Nat.and_two_pow_sub_one_eq_mod b.toNat 6
-  · exact Nat.and_two_pow_sub_one_eq_mod b.toNat 6
-
-theorem toUInt8_toBitVec (c : Bool) :
-    (Bool.toUInt8 c).toBitVec.setWidth 64 = (if c = true then 1#64 else 0#64) := by
-  cases c <;> rfl
-
-/-- `zext i1 i8` of a comparison bit is the same `0`/`1` byte. -/
-theorem zext_cmpBit (c : Bool) (h : Heap) :
-    evalPrimOp (.zext .i1 .i8) [.word .i1 (if c = true then 1#64 else 0#64)] h
-      = some (.word .i8 (if c = true then 1#64 else 0#64)) := by
-  cases c <;> rfl
-
-/-! ## Shapes of the `evalPrimOp` cases used by ingest -/
-
-theorem shape_add (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.add s) args h = wBin s s (fun a b => s.clamp (a + b)) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_sub (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.sub s) args h = wBin s s (fun a b => s.clamp (a - b)) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_mul (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.mul s) args h = wBin s s (fun a b => s.clamp (a * b)) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_band (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.band s) args h = wBin s s (fun a b => s.clamp (a &&& b)) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_bor (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.bor s) args h = wBin s s (fun a b => s.clamp (a ||| b)) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_bxor (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.bxor s) args h = wBin s s (fun a b => s.clamp (a ^^^ b)) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_udiv (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.udiv s) args h = wBin s s (fun a b => if s.clamp b == 0#64 then 0#64 else s.clamp (s.clamp a / s.clamp b)) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_urem (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.urem s) args h = wBin s s (fun a b => if s.clamp b == 0#64 then s.clamp a else s.clamp (s.clamp a % s.clamp b)) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_shl (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.shl s) args h = wBin s s (fun a b => s.clamp ((s.clamp a) <<< (b &&& s.shiftMask64))) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_lshr (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.lshr s) args h = wBin s s (fun a b => s.clamp ((s.clamp a) >>> (b &&& s.shiftMask64))) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-
-theorem shape_not (s : ScalarTy) (args : List Val) (h : Heap) :
-    evalPrimOp (.not s) args h = wUn s s (fun a => s.clamp (~~~a)) args := by
-  rcases args with _ | ⟨v1, _ | ⟨v2, rest⟩⟩ <;> (try cases v1) <;> rfl
-
-theorem wBin_zext (s : ScalarTy) (c : BitVec 64 → BitVec 64 → Bool) (args : List Val) (h : Heap) :
-    (wBin s .i1 (fun a b => if c a b = true then 1#64 else 0#64) args).bind
-        (fun v => evalPrimOp (.zext .i1 .i8) [v] h)
-      = wBin s .i8 (fun a b => if c a b = true then 1#64 else 0#64) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨⟨s2, b⟩ | n2 | p2 | _, _ | ⟨v3, rest⟩⟩⟩ <;> try rfl
-  simp only [wBin]
-  split
-  · exact zext_cmpBit (c a b) h
-  · rfl
-
-theorem shape_eq (s : ScalarTy) (args : List Val) (h : Heap) :
-    (evalPrimOp (.eq s) args h).bind (fun c => evalPrimOp (.zext .i1 .i8) [c] h)
-      = wBin s .i8 (fun a b => if (s.clamp a == s.clamp b) = true then 1#64 else 0#64) args := by
-  have hraw : evalPrimOp (.eq s) args h = wBin s .i1 (fun a b => if (s.clamp a == s.clamp b) = true then 1#64 else 0#64) args := by
-    rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-  rw [hraw]
-  exact wBin_zext s _ args h
-
-theorem shape_ult (s : ScalarTy) (args : List Val) (h : Heap) :
-    (evalPrimOp (.ult s) args h).bind (fun c => evalPrimOp (.zext .i1 .i8) [c] h)
-      = wBin s .i8 (fun a b => if (s.clamp a).ult (s.clamp b) = true then 1#64 else 0#64) args := by
-  have hraw : evalPrimOp (.ult s) args h = wBin s .i1 (fun a b => if (s.clamp a).ult (s.clamp b) = true then 1#64 else 0#64) args := by
-    rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-  rw [hraw]
-  exact wBin_zext s _ args h
-
-theorem shape_ule (s : ScalarTy) (args : List Val) (h : Heap) :
-    (evalPrimOp (.ule s) args h).bind (fun c => evalPrimOp (.zext .i1 .i8) [c] h)
-      = wBin s .i8 (fun a b => if (s.clamp a).ule (s.clamp b) = true then 1#64 else 0#64) args := by
-  have hraw : evalPrimOp (.ule s) args h = wBin s .i1 (fun a b => if (s.clamp a).ule (s.clamp b) = true then 1#64 else 0#64) args := by
-    rcases args with _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, rest⟩⟩⟩ <;> (try cases v1) <;> (try cases v2) <;> rfl
-  rw [hraw]
-  exact wBin_zext s _ args h
-
-theorem shape_trunc_i32_i8 (args : List Val) (h : Heap) :
-    evalPrimOp (.trunc .i32 .i8) args h = wUn .i32 .i8 (fun a => ScalarTy.i8.clamp a) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨v2, rest⟩⟩ <;> (try cases s1) <;> rfl
-
-theorem shape_trunc_i64_i16 (args : List Val) (h : Heap) :
-    evalPrimOp (.trunc .i64 .i16) args h = wUn .i64 .i16 (fun a => ScalarTy.i16.clamp a) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨v2, rest⟩⟩ <;> (try cases s1) <;> rfl
-
-theorem shape_trunc_i64_i32 (args : List Val) (h : Heap) :
-    evalPrimOp (.trunc .i64 .i32) args h = wUn .i64 .i32 (fun a => ScalarTy.i32.clamp a) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨v2, rest⟩⟩ <;> (try cases s1) <;> rfl
-
-theorem shape_trunc_i64_i8 (args : List Val) (h : Heap) :
-    evalPrimOp (.trunc .i64 .i8) args h = wUn .i64 .i8 (fun a => ScalarTy.i8.clamp a) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨v2, rest⟩⟩ <;> (try cases s1) <;> rfl
-
-theorem shape_zext_i16_i64 (args : List Val) (h : Heap) :
-    evalPrimOp (.zext .i16 .i64) args h = wUn .i16 .i64 (fun a => ScalarTy.i64.clamp (ScalarTy.i16.clamp a)) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨v2, rest⟩⟩ <;> (try cases s1) <;> rfl
-
-theorem shape_zext_i32_i64 (args : List Val) (h : Heap) :
-    evalPrimOp (.zext .i32 .i64) args h = wUn .i32 .i64 (fun a => ScalarTy.i64.clamp (ScalarTy.i32.clamp a)) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨v2, rest⟩⟩ <;> (try cases s1) <;> rfl
-
-theorem shape_zext_i64_usize (args : List Val) (h : Heap) :
-    evalPrimOp (.zext .i64 .usize) args h = wUn .i64 .usize (fun a => ScalarTy.usize.clamp (ScalarTy.i64.clamp a)) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨v2, rest⟩⟩ <;> (try cases s1) <;> rfl
-
-theorem shape_zext_i8_i64 (args : List Val) (h : Heap) :
-    evalPrimOp (.zext .i8 .i64) args h = wUn .i8 .i64 (fun a => ScalarTy.i64.clamp (ScalarTy.i8.clamp a)) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨v2, rest⟩⟩ <;> (try cases s1) <;> rfl
-
-theorem shape_zext_usize_i64 (args : List Val) (h : Heap) :
-    evalPrimOp (.zext .usize .i64) args h = wUn .usize .i64 (fun a => ScalarTy.i64.clamp (ScalarTy.usize.clamp a)) args := by
-  rcases args with _ | ⟨⟨s1, a⟩ | n1 | p1 | _, _ | ⟨v2, rest⟩⟩ <;> (try cases s1) <;> rfl
 
 /-! ## Reading `UIntN` arguments out of `Val` words -/
 
@@ -271,11 +117,6 @@ theorem mask_i64 (b : BitVec 64) : b &&& ScalarTy.i64.shiftMask64 = b % 64#64 :=
   apply BitVec.eq_of_toNat_eq; rw [shiftMask_toNat, BitVec.toNat_umod]; rfl
 theorem mask_usize (b : BitVec 64) : b &&& ScalarTy.usize.shiftMask64 = b % 64#64 := by
   apply BitVec.eq_of_toNat_eq; rw [shiftMask_toNat, BitVec.toNat_umod]; rfl
-theorem clamp_sw (s : ScalarTy) (x : BitVec 64) : s.clamp x = (x.setWidth s.bits).setWidth 64 := by
-  apply BitVec.eq_of_toNat_eq
-  rw [clamp_toNat, BitVec.toNat_setWidth, BitVec.toNat_setWidth]
-  exact (Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos _))
-    (Nat.pow_le_pow_right (by decide) (ScalarTy.bits_le_64 s)))).symm
 theorem sw_udiv32 (x y : BitVec 32) : (x.setWidth 64 / y.setWidth 64).setWidth 32 = x / y := by
   apply BitVec.eq_of_toNat_eq
   have hx := x.isLt; have hy := y.isLt
@@ -689,7 +530,46 @@ theorem agree_UInt32_toUInt8 (args : List Val) (h : Heap) :
   rw [shape_trunc_i32_i8, show lcnfScalarFap ``UInt32.toUInt8 args = lcUn rdU32 wrU8 UInt32.toUInt8 args from rfl]
   exact width_un_i32 _ _ _ _ (fun a => by simp only [wrU8, Val.word.injEq, true_and]; prim_bv) args
 
+theorem agree_UInt32_toUInt16 (args : List Val) (h : Heap) :
+    evalPrimOp (.trunc .i32 .i16) args h = lcnfScalarFap ``UInt32.toUInt16 args := by
+  rw [shape_trunc_i32_i16, show lcnfScalarFap ``UInt32.toUInt16 args = lcUn rdU32 wrU16 UInt32.toUInt16 args from rfl]
+  exact width_un_i32 _ _ _ _ (fun a => by simp only [wrU16, Val.word.injEq, true_and]; prim_bv) args
+
 /-! ## Agreement for every intrinsic accepted by `matchScalarPrimOp?` -/
+
+/-! ## Signed names: both chains end in the signed tables -/
+
+theorem lookup_mem {β : Type} {l : List (Lean.Name × β)} {f : Lean.Name} {p : β} (h : l.lookup f = some p) :
+    (f, p) ∈ l := by
+  induction l with
+  | nil => cases h
+  | cons e l ih =>
+    obtain ⟨n, q⟩ := e
+    rw [List.lookup_cons] at h
+    cases hc : f == n with
+    | true => rw [hc] at h; cases h; rw [eq_of_beq hc]; exact List.mem_cons_self
+    | false => rw [hc] at h; exact List.mem_cons_of_mem _ (ih h)
+
+/-- No signed name is one of the unsigned chains' names. -/
+theorem signed_chains : ∀ e ∈ signedPrims,
+    lcnfScalarFap e.1 = lcnfSignedFap e.1 ∧ matchScalarPrimOp? e.1 = matchSignedPrimOp? e.1 := by
+  simp only [signedPrims, signedOps, signedConvs, List.cons_append, List.nil_append, List.forall_mem_cons]
+  repeat' apply And.intro
+  all_goals first | rfl | (intro _ h; cases h)
+
+theorem signed_entry {f : Lean.Name} {p : PrimOp × LNIRType} (hm : matchSignedPrimOp? f = some p) :
+    lcnfScalarFap f = lcnfSignedFap f ∧ matchScalarPrimOp? f = some p ∧ EntryOK p (lcnfSignedFap f) := by
+  obtain ⟨h1, h2⟩ := signed_chains _ (lookup_mem hm)
+  refine ⟨h1, h2.trans hm, ?_⟩
+  rcases signed_lookup f with ⟨hn, -⟩ | ⟨q, hq, h⟩
+  · rw [hn] at hm; cases hm
+  · rw [hq] at hm; cases hm; exact h
+
+theorem signed_fap {f : Lean.Name} {args : List Val} {v : Val} (h : lcnfSignedFap f args = some v) :
+    ∃ p, matchSignedPrimOp? f = some p := by
+  rcases signed_lookup f with ⟨-, hn⟩ | ⟨p, hp, -⟩
+  · rw [hn] at h; cases h
+  · exact ⟨p, hp⟩
 
 set_option hygiene false in
 /-- One branch of the `matchScalarPrimOp?` if-chain: either `f` is this intrinsic (close with `t`), or
@@ -776,7 +656,9 @@ theorem lcnfScalarFap_agree_val {f : Lean.Name} {op : PrimOp} {opTy : LNIRType}
   prim_step ``UInt64.toUInt16 => exact agree_UInt64_toUInt16 args h
   prim_step ``UInt64.toUInt8 => exact agree_UInt64_toUInt8 args h
   prim_step ``UInt32.toUInt8 => exact agree_UInt32_toUInt8 args h
-  cases hm
+  prim_step ``UInt32.toUInt16 => exact agree_UInt32_toUInt16 args h
+  obtain ⟨h1, -, he⟩ := signed_entry hm
+  rw [h1, ← he.image args h, ite_eq_right hty]
 
 /-- **Agreement, comparison intrinsics.** If ingest maps `f` to a comparison (`opTy = .scalar .i1`, lowered as
     `letOp cmp i1 op args; letOp dst i8 (zext i1 i8) [cmp]`), then that two-step image computes exactly
@@ -853,7 +735,9 @@ theorem lcnfScalarFap_agree_cmp {f : Lean.Name} {op : PrimOp} {opTy : LNIRType}
   prim_step ``UInt64.toUInt16 => cases hty
   prim_step ``UInt64.toUInt8 => cases hty
   prim_step ``UInt32.toUInt8 => cases hty
-  cases hm
+  prim_step ``UInt32.toUInt16 => cases hty
+  obtain ⟨h1, -, he⟩ := signed_entry hm
+  rw [h1, ← he.image args h, ite_eq_left hty]
 
 /-! ## Non-intrinsics: the two name tables coincide -/
 
@@ -939,6 +823,10 @@ theorem lcnfScalarFap_none_of_match_none {f : Lean.Name} (hm : matchScalarPrimOp
   prim_none_step ``UInt64.toUInt16
   prim_none_step ``UInt64.toUInt8
   prim_none_step ``UInt32.toUInt8
+  prim_none_step ``UInt32.toUInt16
+  rcases signed_lookup f with ⟨-, h⟩ | ⟨p, hp, -⟩
+  · exact h args
+  · rw [hp] at hm; cases hm
 
 /-! ## Positive witness and refuted mutants -/
 

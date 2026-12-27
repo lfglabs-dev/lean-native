@@ -43,6 +43,7 @@ open LeanNative.Transform.DagEmbed
 open LeanNative.Transform.DagLand
 open LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn extRenameOn_all extCallsIn_all)
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn
@@ -97,14 +98,15 @@ theorem runDagStrategy_modRefinesOn (P : String → Prop) (ext : ExtOracle) (Adm
     `optimizeModule` receives. -/
 theorem dagStrategy_optimize_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module}
     (S : List String) (pre post : List DagStage)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A (runDagStrategy pre m) = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeOwnOK extSig (runDagStrategy pre m) S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m
       (runDagStrategy post (optimizeModule (runDagStrategy pre m)).1) := by
   have hPre := runDagStrategy_modRefinesOn (· ∈ S) ext pipeOwnAdm pre m
-  have hOpt := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hC
+  have hOpt := optimizeModule_modRefinesOn_own S hX hCalls hN (.inl hSet) hE hD hC
   have hPost := runDagStrategy_modRefinesOn (· ∈ S) ext pipeOwnAdm post
     (optimizeModule (runDagStrategy pre m)).1
   exact ModRefinesOn.trans (ModRefinesOn.trans hPre hOpt) hPost
@@ -113,24 +115,26 @@ theorem dagStrategy_optimize_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {
     `Driver/Optimize.lean`), with scoped names `S` and `pipeOwnAdm` intact. -/
 theorem dagStrategy_then_optimize_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module}
     (S : List String) (pre : List DagStage)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A (runDagStrategy pre m) = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeOwnOK extSig (runDagStrategy pre m) S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule (runDagStrategy pre m)).1 :=
-  dagStrategy_optimize_modRefinesOn_own S pre [] hX hN hSet hE hD hC
+  dagStrategy_optimize_modRefinesOn_own S pre [] hX hCalls hN hSet hE hD hC
 
 /-- Post-pipeline composition (`optimizeModule` followed by `runDagStrategy`), keeping the exact
     `pipeOwnOK extSig m S = true` precondition on the original module `m`, with `S` and
     `pipeOwnAdm` intact. -/
 theorem optimize_then_dagStrategy_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Module}
     (S : List String) (post : List DagStage)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeOwnOK extSig m S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (runDagStrategy post (optimizeModule m).1) :=
-  dagStrategy_optimize_modRefinesOn_own S [] post hX hN hSet hE hD hC
+  dagStrategy_optimize_modRefinesOn_own S [] post hX hCalls hN hSet hE hD hC
 
 /-! ## Witnesses: nontrivial multi-step accepted change and rejected invalid candidate -/
 
@@ -196,7 +200,7 @@ theorem stratWit_optimize_then_strategy_refines (extSig : Sig) :
     ModRefinesOn (· ∈ stratWitScope) (fun _ _ _ _ => False) pipeOwnAdm stratWitModule
       (runDagStrategy witStrategy (optimizeModule stratWitModule).1) :=
   optimize_then_dagStrategy_modRefinesOn_own stratWitScope witStrategy
-    UnboxSim.extRename_false WordPeepholePass.extNorm_false
+    (extRenameOn_all UnboxSim.extRename_false) (extCallsIn_all _) WordPeepholePass.extNorm_false
       LeanNative.Proofs.Passes.ScalarSetter.spec_none
     (fun _ _ _ _ _ hF _ => hF.elim) (fun _ _ _ _ _ _ hF _ => hF.elim)
     (stratWit_pipeOwnOK extSig)
@@ -207,7 +211,7 @@ theorem stratWit_strategy_then_optimize_refines (extSig : Sig) :
     ModRefinesOn (· ∈ stratWitScope) (fun _ _ _ _ => False) pipeOwnAdm stratWitModule
       (optimizeModule (runDagStrategy witStrategy stratWitModule)).1 :=
   dagStrategy_then_optimize_modRefinesOn_own stratWitScope witStrategy
-    UnboxSim.extRename_false WordPeepholePass.extNorm_false
+    (extRenameOn_all UnboxSim.extRename_false) (extCallsIn_all _) WordPeepholePass.extNorm_false
       LeanNative.Proofs.Passes.ScalarSetter.spec_none
     (fun _ _ _ _ _ hF _ => hF.elim) (fun _ _ _ _ _ _ hF _ => hF.elim)
     (stratWit_pre_pipeOwnOK extSig)
@@ -257,9 +261,9 @@ set_option maxHeartbeats 600000 in
     `nestedMask` lands at `x &&& 15` (Stage 3 rejected). -/
 theorem stratWit_composed_bodies :
     ((runDagStrategy witStrategy (optimizeModule stratWitModule).1).decls.find? (·.name == "f")).map (·.body) =
-      some (.reuse 1 0 0 [] [] (.ret 1)) ∧
+      some (.letOp 2 (.scalar .i64) (.projScalar 0 .i64) [0] (.reuse 1 0 0 [] [(2, .i64)] (.ret 1))) ∧
     ((runDagStrategy witStrategy (optimizeModule stratWitModule).1).decls.find? (·.name == "main")).map (·.body) =
-      some (.reuse 4 0 0 [] [] (.ret 4)) ∧
+      some (.letOp 5 (.scalar .i64) (.projScalar 0 .i64) [0] (.reuse 4 0 0 [] [(5, .i64)] (.ret 4))) ∧
     ((runDagStrategy witStrategy (optimizeModule stratWitModule).1).decls.find? (·.name == "nestedMask")).map (·.body) =
       some nestedMaskStage2Code := by
   rw [← optimizeModuleCore_eq]
@@ -288,11 +292,13 @@ def stratWitStage2 : Module :=
 private def stratWitStage2Val : Module :=
   { moduleName := "stratWit"
     decls :=
-      [{ ownDecl with body := .reuse 1 0 0 [] [] (.ret 1) },
+      [{ ownDecl with body := .letOp 2 (.scalar .i64) (.projScalar 0 .i64) [0] (.reuse 1 0 0 [] [(2, .i64)] (.ret 1)) },
        { inlMainDecl with
-         body := .reuse 4 0 0 [] [] (.ret 4) },
+         body := .letOp 5 (.scalar .i64) (.projScalar 0 .i64) [0] (.reuse 4 0 0 [] [(5, .i64)] (.ret 4)) },
        { nestedMaskDecl with body := nestedMaskStage2Code },
-       { gDecl with body := .letLit 0 .obj (.word .i64 0) (.reuse 1 0 0 [] [] (.ret 1)) }] }
+       { gDecl with
+         body := .letLit 9 (.scalar .i64) (.word .i64 7) (.alloc 0 0 [] [(9, .i64)]
+           (.alloc 1 1 [0] [] (.reuse 2 0 0 [] [(9, .i64)] (.ret 1)))) }] }
 
 private theorem stratWitStage2_eq : stratWitStage2 = stratWitStage2Val := rfl
 

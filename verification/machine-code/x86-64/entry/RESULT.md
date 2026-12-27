@@ -56,14 +56,22 @@ A CPU without AVX-512 was not at hand: that version ran on this machine, chosen 
 ## The program `x86-entry`
 `lake build x86-entry` makes it. For a function `f : Array UInt32 → Array UInt32` of a compiled module, `Entry/Gate.lean` looks for a proof of
 `f = multiplesOf3`, and `Entry/Accept.lean` gives the proof to the replacement gate of the root package (`acceptEquation`), which decides.
+Then `Entry/Code.lean` looks at the compiled code in the module's file. It refuses a definition that is not written with one parameter (a constant,
+`def f := mkF 3`), code that reaches a function which may print or report a panic (`dbgTrace`, `panic!`), and code that is not what the
+toolchain alone makes of the definition. The last two are `loudCall?` and `followsStock` of the root package. The file does not have the last
+phase of the compiler, which is run again; `build-exe` still has to compare it with stock's C text.
 `Entry/Files.lean` writes the object with the machine code, and looks at the bytes, the calls and the segments of the linked program.
 `program_correct` joins the equation to `multiplesOf3_correct`.
 The wrapper is the LNIR0 declaration `arrayWrapper` of the root package; `arrayWrapper_ok` says that it returns `f xs`, if the calls it makes do what `Contracts` says.
 `wrapper_on_machine` (`Entry/Joined.lean`) joins the two: the part of `Contracts` about the machine code follows from `multiplesOf3_correct`, if
 each live object of the heap lies in memory as `Holds` says (objects apart, in user memory, no byte mapped twice, an array as the size, the
 capacity and the slots) and calling the entry is running its bytes in the CPU model (`machineCall`). The object's header may be anything that depends on its 8 bytes only.
-`Entry/JoinedWitness.lean`: such a state exists (3, 5, 6, 7, 9 gives 3, 6, 9), and so does a program for which every hypothesis is proved.
-Not proved: what `Contracts` says of the runtime's functions, that the compiled wrapper makes the call as `machineCall` says with
+`Contracts` says that a call gives an array only for sizes with 24 + 8n < 2^63. A run that ends because memory is used up is not described.
+After the call only the slots of the writable arrays and the 8 bytes of the return address have changed (`Back.frame`).
+`Entry/JoinedWitness.lean`: a state with 64 objects of 64 bytes, in which the entry runs (3, 5, 6, 7, 9 gives 3, 6, 9), and a program for which
+every hypothesis is proved in it. The kernel's part of the CPU state may be anything.
+Not proved: what `Contracts` says of the runtime's functions, that two threads in `cpuReader` see only words that were stored (LLVM's rule for
+atomic accesses), that the compiled wrapper makes the call as `machineCall` says with
 the heap in memory as `Holds` says, and that the program keeps the feature word and hands it on.
 Test: `test/buildexe/gate.py HELPER LEAN SYSROOT LIB`, programs and forged proofs that must be refused.
 

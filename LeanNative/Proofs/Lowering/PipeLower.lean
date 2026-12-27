@@ -26,6 +26,7 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Backend.LLVMAst LeanNative.Bac
 open LeanNative.Semantics LeanNative.Transform LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.ValNorm LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 
 /-- **The checked fragment of the composed pipeline**: Track A's `pipeOwnOK` on the source module,
     and Track B's `callModOK` plus successful lowering on the *optimized* module. -/
@@ -35,10 +36,11 @@ def pipeLowerOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
 /-- **End-to-end: source `LNIR0` → `optimizeModule` → `lowerModuleFrag` → LLVM.**
     If `fn ∈ S` runs under `OmniEval` in the *source* module with postcondition `Q`, then the
     lowered *optimized* function returns a value `lv` related by `ValLL` to some `v` with `Q v h`.
-    The hypotheses are the oracle assumptions of #145 (`hX hN hSet hE hD`), the checked Boolean, and
+    The hypotheses are the oracle assumptions of #145 (`hX hCalls hN hSet hE hD`), the checked Boolean, and
     the run's own preconditions: admission, `ObsClosed`, parameter binding and argument relations. -/
 theorem pipeline_lower_sim {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeLowerOK extSig m S = true) :
@@ -57,7 +59,7 @@ theorem pipeline_lower_sim {ext : ExtOracle} {extSig : Sig} {m : Module} (S : Li
   obtain ⟨ll, hl⟩ := Option.isSome_iff_exists.mp hL
   refine ⟨ll, hl, ?_⟩
   intro fn d roots env h Q vals args hd hS hAd hQ hb hAL hAN hO
-  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hA fn d hd hS
+  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hCalls hN (.inl hSet) hE hD hA fn d hd hS
   have hO' := hR roots env h Q hAd hQ hO
   have hname : d'.name = fn := by simpa using List.find?_some hd'
   subst hname
@@ -98,7 +100,9 @@ theorem callWit_pipeline_lower_sim :
         ∀ k, 4097 * (topo (optimizeModule callWitModule).1).length + 4096 ≤ k → ∃ lv v ty,
           execFn ll llfn args (k + 1) = .returned (some lv) ∧ Q v h ∧ ValLL ty v lv ∧
           llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy :=
-  pipeline_lower_sim (ext := fun _ _ _ _ => False) ["g", "f"] LeanNative.Proofs.Passes.UnboxSim.extRename_false
+  pipeline_lower_sim (ext := fun _ _ _ _ => False) ["g", "f"]
+    (LeanNative.Proofs.Passes.ExtOn.extRenameOn_all LeanNative.Proofs.Passes.UnboxSim.extRename_false)
+    (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _)
     LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
       LeanNative.Proofs.Passes.ScalarSetter.spec_none (fun _ _ _ _ _ hF _ => hF.elim) (fun _ _ _ _ _ _ hF _ => hF.elim)
     callWit_pipeLowerOK

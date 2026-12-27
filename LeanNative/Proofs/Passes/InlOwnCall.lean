@@ -6,7 +6,7 @@ import LeanNative.Proofs.Passes.InlOwnCases
 * `sim_callExt`: an external call stays a call (same oracle, `ProgInl`).
 * `sim_callInt`: an internal call is either kept (the callee's optimized body is its inlined copy,
   simulated at depth 3 from fresh counters), or inlined: the arguments are copied into the
-  renamed parameters (`copies_eval2`, using the invariant's well-formed arguments) and the callee
+  renamed parameters (`copies_eval2`, using the invariant's copyable arguments) and the callee
   body is simulated as a nested frame, closed by splicing its single return into the
   continuation, or by redirecting its returns to the fresh join point `retJp`.
 -/
@@ -15,6 +15,7 @@ namespace LeanNative.Proofs.Passes.InlOwn
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Transform.InlineCases
 open LeanNative.Proofs.Passes.InlineShift (argCopies EnvSub envSub_bind mapM_sub)
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some)
+open LeanNative.Proofs.Passes.Lax (Rel OpEval CopyOnly Closed)
 
 theorem ic_call_inl {n : Nat} {decls : List Decl} {nv nj vo jo : Nat} {dst : VarId} {ty : LNIRType} {fn : String}
     {as : List VarId} {k : Code} {callee : Decl}
@@ -50,15 +51,15 @@ theorem ic_call_noinl {n : Nat} {decls : List Decl} {nv nj vo jo : Nat} {dst : V
       simp only [List.length_map, h]
 
 /-- `copies_eval`, also keeping the caller's variables below `vOff`. -/
-theorem copies_eval2 {vOff : Nat} {prog : ProgEnv} {env : VarEnv} {J : JPEnv} {h : Heap} {body : Code}
+theorem copies_eval2 {vOff : Nat} {ev : OpEval} {prog : ProgEnv} {R : Rel} (hR : Closed ev prog R) {env : VarEnv} {J : JPEnv} {h : Heap} {body : Code}
     {Q : Val → Heap → Prop} :
     ∀ {ps : List Param} {args : List VarId} {vs : List Val} {envP envP' envA : VarEnv},
       bindParamList ps vs envP = some envP' → args.mapM env.lookup? = some vs →
-      (∀ v ∈ vs, valWellFormed h v = true) → (∀ a ∈ args, a < vOff) → EnvSub vOff envP envA →
+      (∀ v ∈ vs, ev .copy [v] h = some v) → (∀ a ∈ args, a < vOff) → EnvSub vOff envP envA →
       (∀ x, x < vOff → envA.lookup? x = env.lookup? x) →
       (∀ envA', EnvSub vOff envP' envA' → (∀ x, x < vOff → envA'.lookup? x = env.lookup? x) →
-        OmniEval prog envA' J h body Q) →
-      OmniEval prog envA J h (bindCopies (argCopies vOff ps args) body) Q
+        R envA' J h body Q) →
+      R envA J h (bindCopies (argCopies vOff ps args) body) Q
   | [], [], [], envP, envP', envA, hb, _, _, _, hE, hAg, hK => by
     simp only [bindParamList, Option.some.injEq] at hb
     subst hb
@@ -70,14 +71,13 @@ theorem copies_eval2 {vOff : Nat} {prog : ProgEnv} {env : VarEnv} {J : JPEnv} {h
     simp only [argCopies, List.zip_cons_cons, List.map_cons, bindCopies]
     have hav : envA.lookup? a = some v := by
       rw [hAg a (ha a List.mem_cons_self)]; exact hv'
-    refine .letOp (argVals := [v]) (v := v) (by simp [List.mapM_cons, hav]) ?_ ?_
-    · simp [evalPrimOp, hw v List.mem_cons_self]
-    · refine copies_eval2 hb hr (fun w hw' => hw w (List.mem_cons_of_mem _ hw'))
-        (fun b hb' => ha b (List.mem_cons_of_mem _ hb')) (envSub_bind hE p.id v) (fun x hx => ?_) hK
-      rw [lookup_bind]
-      have : x ≠ p.id + vOff := by omega
-      simp only [this, ↓reduceIte]
-      exact hAg x hx
+    refine hR.letOp (vs := [v]) (v := v) (by simp [List.mapM_cons, hav]) (hw v List.mem_cons_self) ?_
+    refine copies_eval2 hR hb hr (fun w hw' => hw w (List.mem_cons_of_mem _ hw'))
+      (fun b hb' => ha b (List.mem_cons_of_mem _ hb')) (envSub_bind hE p.id v) (fun x hx => ?_) hK
+    rw [lookup_bind]
+    have : x ≠ p.id + vOff := by omega
+    simp only [this, ↓reduceIte]
+    exact hAg x hx
   | [], _ :: _, _, _, _, _, hb, hm, _, _, _, _, _ => by
     obtain ⟨_, _, _, _, rfl⟩ := mapM_cons_some hm
     simp [bindParamList] at hb
@@ -113,15 +113,15 @@ theorem call_maxVar {dst : VarId} {ty : LNIRType} {fn : String} {as : List VarId
     fun a ha => Nat.le_trans (le_foldl_max' 0 ha) (Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _))⟩
 
 section
-variable {Fr : Type} {progR progO : ProgEnv} {I : Fr → VarEnv → JPEnv → Heap → Code → Prop}
+variable {Fr : Type} {progR progO : ProgEnv} {ev : OpEval} {R : Rel} {I : Fr → VarEnv → JPEnv → Heap → Code → Prop}
   {Po : Fr → Val → Heap → Prop}
 
-theorem sim_callExt (hI : InvOK progR I Po) (hP : ProgInl progR progO) {envR : VarEnv} {jpsR : JPEnv}
+theorem sim_callExt (hR : Closed ev progO R) (hI : InvOK progR I Po ev) (hP : ProgInl progR progO) {envR : VarEnv} {jpsR : JPEnv}
     {h : Heap} {dst : VarId} {ty : LNIRType} {fn : String} {as : List VarId} {vs : List Val} {k : Code}
     {Q Qmid : Val → Heap → Prop} (hm : as.mapM envR.lookup? = some vs)
     (hf : progR.decls.find? (·.name == fn) = none) (hx : progR.extCall fn vs h Qmid)
-    (ihk : ∀ v h', Qmid v h' → IMotive progR progO I Po (envR.bind dst v) jpsR h' k Q) :
-    IMotive progR progO I Po envR jpsR h (.call dst ty fn as k) Q := by
+    (ihk : ∀ v h', Qmid v h' → IMotive progR R I Po (envR.bind dst v) jpsR h' k Q) :
+    IMotive progR R I Po envR jpsR h (.call dst ty fn as k) Q := by
   intro F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo c' hInv hC hE hD hmv hmj hJB hL1 hL2 hF5 hJs
     hMA hJF hRes hc
   have hno : n = 0 ∨ decls.find? (fun d => d.name == fn && !d.recursive && d.params.length == as.length &&
@@ -137,18 +137,18 @@ theorem sim_callExt (hI : InvOK progR I Po) (hP : ProgInl progR progO) {envR : V
   obtain ⟨hdv, hkv, -⟩ := call_maxVar (dst := dst) (ty := ty) (fn := fn) (as := as) (k := k)
   simp only [Code.maxJp] at hmj
   obtain ⟨Qy, hy, himp⟩ := (hI.2.2.2.2.2.2.2.2.2.1) _ _ _ _ _ _ _ _ _ _ _ hInv hm hf hx
-  refine .callExtern (mapM_sub hE hm) (hP.2.1 fn hf) (hP.1 ▸ hy) fun v h' hqy => ?_
+  refine hR.callExtern (mapM_sub hE hm) (hP.2.1 fn hf) (hP.1 ▸ hy) fun v h' hqy => ?_
   obtain ⟨hq, hIk⟩ := himp v h' hqy
   exact ihk v h' hq F n decls nv nj vo jo JB L M _ jpsO envS jpsS Qo c'' hIk hC (envSub_bind hE dst v)
     (domLt_bind hD (by jomega) _) (by jomega) hmj hJB hL1 hL2 hF5 hJs (modeAt_change hMA (agree_bind _ (by jomega) _) (fun _ _ => rfl) (fun _ _ => rfl)) hJF hRes hc''
 
-theorem sim_callInt (hI : InvOK progR I Po) (hP : ProgInl progR progO) {envR : VarEnv} {jpsR : JPEnv}
+theorem sim_callInt (hR : Closed ev progO R) (hI : InvOK progR I Po ev) (hP : ProgInl progR progO) {envR : VarEnv} {jpsR : JPEnv}
     {h : Heap} {dst : VarId} {ty : LNIRType} {fn : String} {as : List VarId} {vs : List Val} {d : Decl}
     {ce : VarEnv} {k : Code} {Q Qmid : Val → Heap → Prop} (hm : as.mapM envR.lookup? = some vs)
     (hf : progR.decls.find? (·.name == fn) = some d) (hb : bindParamList d.params vs [] = some ce)
-    (ihb : IMotive progR progO I Po ce [] h d.body Qmid)
-    (ihk : ∀ v h', Qmid v h' → IMotive progR progO I Po (envR.bind dst v) jpsR h' k Q) :
-    IMotive progR progO I Po envR jpsR h (.call dst ty fn as k) Q := by
+    (ihb : IMotive progR R I Po ce [] h d.body Qmid)
+    (ihk : ∀ v h', Qmid v h' → IMotive progR R I Po (envR.bind dst v) jpsR h' k Q) :
+    IMotive progR R I Po envR jpsR h (.call dst ty fn as k) Q := by
   intro F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo c' hInv hC hE hD hmv hmj hJB hL1 hL2 hF5 hJs
     hMA hJF hRes hc
   obtain ⟨F', hIb, hIk⟩ := (hI.2.2.2.2.2.2.2.2.1) _ _ _ _ _ _ _ _ _ _ _ _ hInv hm hf hb
@@ -187,7 +187,7 @@ theorem sim_callInt (hI : InvOK progR I Po) (hP : ProgInl progR progO) {envR : V
       rw [modeCode_splice M _ hs] at hc
       obtain ⟨k'', hk'', hc2⟩ := Option.bind_eq_some_iff.mp hc
       obtain ⟨Y, hY, rfl⟩ := Option.map_eq_some_iff.mp hc2
-      refine copies_eval2 hb hmO hwf hargs (LeanNative.Proofs.Passes.InlineShift.envSub_nil _ _)
+      refine copies_eval2 hR hb hmO hwf hargs (LeanNative.Proofs.Passes.InlineShift.envSub_nil _ _)
         (fun _ _ => rfl) fun envA hEA hAg => ?_
       refine ihb F' n' (decls.filter (·.name != fn)) (K.2.1 + 1 + d.maxVar + 1) (K.2.2 + 1 + d.body.maxJp + 1)
         (K.2.1 + 1) (K.2.2 + 1) (K.2.2 + 1 + d.body.maxJp + 1) (K.2.1 + 1) (some (.inr (dst + vo, ty, k''))) envA
@@ -208,7 +208,7 @@ theorem sim_callInt (hI : InvOK progR I Po) (hP : ProgInl progR progO) {envR : V
     | none =>
       simp only [hs] at hF5 hJF hc
       obtain ⟨hM, k'', hk'', rfl⟩ := modeCode_jp hc
-      refine .jp (copies_eval2 hb hmO hwf hargs (LeanNative.Proofs.Passes.InlineShift.envSub_nil _ _)
+      refine hR.jp (copies_eval2 hR hb hmO hwf hargs (LeanNative.Proofs.Passes.InlineShift.envSub_nil _ _)
         (fun _ _ => rfl) fun envA hEA hAg => ?_)
       have hfilt : jpsO.filter (·.id != B.2.2 + 1) = jpsO := List.filter_eq_self.mpr fun e he => by
         have := hF5 e he; simp only [bne_iff_ne, ne_eq]; jomega
@@ -248,7 +248,7 @@ theorem sim_callInt (hI : InvOK progR I Po) (hP : ProgInl progR progO) {envR : V
     obtain ⟨c'', hc'', rfl⟩ := Option.map_eq_some_iff.mp hc
     obtain ⟨d', hfd', hpar, hbody⟩ := hP.2.2.1 fn d hf
     have hdm : d.body.maxVar ≤ d.maxVar := Nat.le_max_right _ _
-    refine .callInternal (Qmid := fun v h' => Qmid v h' ∧ Po F' v h') hmO hfd' (by rw [hpar]; exact hb) ?_
+    refine hR.callInternal (Qmid := fun v h' => Qmid v h' ∧ Po F' v h') hmO hfd' (by rw [hpar]; exact hb) ?_
       fun v h' ⟨hq, hpo⟩ => ihk v h' hq F n decls nv nj vo jo JB L M _ jpsO envS jpsS Qo c'' (hIk v h' hpo) hC
         (envSub_bind hE dst v) (domLt_bind hD (by jomega) _) (by jomega) hmj hJB hL1 hL2 hF5 hJs
         (modeAt_change hMA (agree_bind _ (by jomega) _) (fun _ _ => rfl) (fun _ _ => rfl)) hJF hRes hc''

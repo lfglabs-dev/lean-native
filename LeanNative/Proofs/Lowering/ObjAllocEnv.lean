@@ -122,6 +122,12 @@ theorem scPairs_zip {env : VarEnv} : ∀ (scs : List (VarId × ScalarTy)) (ps : 
         simp only [List.map_cons, List.zipWith_cons_cons]
         rw [← scPairs_zip scs r hr]
 
+/-- The scalar bytes a cell gets are the ones the lowering asks for. -/
+theorem scPairs_bytes {env : VarEnv} {scs : List (VarId × ScalarTy)} {ps : List (ScalarTy × BitVec 64)}
+    (h : scs.mapM (scPair env) = some ps) : scBytes ps = scs.foldl (fun acc x => acc + x.2.byteSize) 0 := by
+  have hl : (ps.map Prod.snd).length = scs.length := by rw [List.length_map]; exact (mapM_opt_spec _ _ _ h).1
+  rw [foldl_bytes scs _ 0 hl, ← scPairs_zip scs ps h, Nat.zero_add]
+
 theorem ctorSetScalarShim_prefix {s : ScalarTy} {sym : String} {w : IntWidth}
     (h : ctorSetScalarShim? s = some (sym, w)) : sym.startsWith "lean_native_rt_" = true := by
   cases s <;> simp [ctorSetScalarShim?] at h <;> (obtain ⟨rfl, rfl⟩ := h; simp)
@@ -146,18 +152,19 @@ theorem EnvLLO.agree {φ φ' st env σ n} (hE : EnvLLO φ st env σ) (hag : ∀ 
 /-- **`alloc` at the code level.** The lowered `alloc dst tag objs scs` (fresh register, then
 `emitCtorInitSeq`) runs from `EnvLLO φ` and `HeapMemS φ` to `EnvLLO φ'` and `HeapMemS φ'` for the
 source heap after `heapAlloc`. `φ'` extends `φ` below `h.nextAddr`. -/
-theorem alloc_env_step {oracle : Oracle} (hA : ShimAllocS oracle) (hC : ShimCSet oracle) (hS : ShimSSet oracle)
-    {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat) {φ : AddrMap} {st st1 : LowerState} {env : VarEnv}
+theorem alloc_env_step {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hC : ShimCSet oracle R)
+    (hS : ShimSSet oracle R) {mod_ : LLVMModule} (hM : NoShimFns mod_) (k : Nat) {φ : AddrMap} {st st1 : LowerState} {env : VarEnv}
     {σ : ExecState} {dst : VarId} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)}
     {ins : List LLVMInstr} {objVals : List Val} {scPairs : List (ScalarTy × BitVec 64)} {v : Val} {h h' : Heap}
     (hE : EnvLLO φ st env σ) (hP : EnvPtrs env h.nextAddr)
     (he : emitCtorInitSeq (st.freshVarReg dst).2 none (varReg dst st.nextTmp) tag objs scs = some (ins, st1))
     (HS : HeapMemS φ h σ.mem) (hPB : PtrsBelow h)
     (hov : objs.mapM env.lookup? = some objVals) (hsv : scs.mapM (scPair env) = some scPairs)
-    (hroom : σ.mem.nextAlloc + 16 + 8 * objs.length + scBytes scPairs < 2 ^ 63)
-    (hsz : objs.length * 8 + scBytes scPairs < 2 ^ 31)
+    {n : Nat} (htag : tag < 244) (hroom : R σ.mem (blocksOf φ h) (16 + 8 * objs.length + scBytes scPairs + n))
+    (hsz : scBytes scPairs < 1024) (halg : scAligned (objs.length * 8) (scs.map (·.2)) = true)
     (hal : heapAlloc h tag objVals scPairs = some (v, h')) :
-    ∃ σ' φ', execInstrsBy (RC oracle mod_ k) σ ins = .inr σ' ∧ HeapMemS φ' h' σ'.mem ∧ PtrsBelow h' ∧
+    ∃ σ' φ', execInstrsBy (RC oracle mod_ k) σ ins = .inr σ' ∧ HeapMemS φ' h' σ'.mem ∧ R σ'.mem (blocksOf φ' h') n ∧
+      PtrsBelow h' ∧
       EnvLLO φ' (st1.bindVar dst .obj (.reg (varReg dst st.nextTmp))) (env.bind dst v) σ' ∧
       EnvPtrs (env.bind dst v) h'.nextAddr ∧ σ'.globals = σ.globals ∧ (∀ b, b < h.nextAddr → φ' b = φ b) := by
   have hzip := scPairs_zip scs scPairs hsv
@@ -204,10 +211,10 @@ theorem alloc_env_step {oracle : Oracle} (hA : ShimAllocS oracle) (hC : ShimCSet
   have hlb : (scPairs.map Prod.snd).length = scs.length := by rw [List.length_map]; exact hlp
   have hlq : (objVals.map (valWord φ)).length = objs.length := by rw [List.length_map]; exact hlo
   rw [hzip] at hroom hsz hal
-  obtain ⟨σ', lv, φ', hx, hregs, hglob, HS', hPB', hrel, hag⟩ :=
+  obtain ⟨σ', lv, φ', hx, hregs, hglob, HS', hR', hPB', hrel, hag⟩ :=
     ctorInit_instrs_sim hA hC hS mod_ k (hM _ (by simp)) (hM _ (by simp))
       (fun s sym w hs => hM _ (ctorSetScalarShim_prefix hs)) he σ objVals _ _ hlo hlq hlb hobj hsc HS hPB
-      hroom hsz hal
+      htag hroom hsz halg hal
   have hvn : v = .ptr h.nextAddr ∧ h'.nextAddr = h.nextAddr + 1 := by
     simp only [heapAlloc] at hal
     split at hal
@@ -222,7 +229,7 @@ theorem alloc_env_step {oracle : Oracle} (hA : ShimAllocS oracle) (hC : ShimCSet
       have hlv : evalOperand σ' (.reg (varReg dst st.nextTmp)) = lv := by
         simp [evalOperand, lookupReg, hregs]
       rw [hlv]; exact hrel)
-  refine ⟨σ', φ', hx, HS', hPB', hE1.congr (by simp [LowerState.bindVar, s1, LowerState.freshVarReg])
+  refine ⟨σ', φ', hx, HS', hR', hPB', hE1.congr (by simp [LowerState.bindVar, s1, LowerState.freshVarReg])
     (by simp [LowerState.bindVar, s2, LowerState.freshVarReg])
     (by simp [LowerState.bindVar, s3, LowerState.freshVarReg]), ?_, hglob, hag⟩
   have hn2 := hvn.2

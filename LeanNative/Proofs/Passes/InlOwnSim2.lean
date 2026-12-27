@@ -12,6 +12,7 @@ open LeanNative.Semantics
 open LeanNative.Transform.InlineCases
 open LeanNative.Proofs.Passes.InlineShift (EnvSub shiftPs envSub_bind mapM_sub bindParamList_sub evalGuard_sub)
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
+open LeanNative.Proofs.Passes.Lax (Rel OpEval CopyOnly Closed)
 
 /-! ## Closing modes on control constructors -/
 
@@ -60,9 +61,9 @@ theorem modeAt_push {M : Mode} {L : Nat} {envS : VarEnv} {jpsS : JPEnv} {envO en
     simp only [find_filter_ne hne]; exact h
   | some (.inr x), _ => exact absurd rfl (hM x)
 
-theorem resume_mono {progO : ProgEnv} {M : Mode} {L : Nat} {envS : VarEnv} {jpsS : JPEnv}
-    {Q Q' Qo : Val → Heap → Prop} (hQ : ∀ v h, Q' v h → Q v h) (h : Resume progO M L envS jpsS Q Qo) :
-    Resume progO M L envS jpsS Q' Qo := by
+theorem resume_mono {R : Rel} {M : Mode} {L : Nat} {envS : VarEnv} {jpsS : JPEnv}
+    {Q Q' Qo : Val → Heap → Prop} (hQ : ∀ v h, Q' v h → Q v h) (h : Resume R M L envS jpsS Q Qo) :
+    Resume R M L envS jpsS Q' Qo := by
   match M, h with
   | none, h => exact fun v hp hq => h v hp (hQ v hp hq)
   | some (.inl _), ⟨e, he, h⟩ => exact ⟨e, he, fun v hp hq => h v hp (hQ v hp hq)⟩
@@ -95,7 +96,7 @@ theorem jp_params_le {i : JoinPointId} {ps : List Param} {b k : Code} :
   exact Nat.le_trans (foldl_param_le 0 hp) (Nat.le_max_left _ _)
 
 section
-variable {Fr : Type} {progR progO : ProgEnv} {I : Fr → VarEnv → JPEnv → Heap → Code → Prop}
+variable {Fr : Type} {progR progO : ProgEnv} {ev : OpEval} {R : Rel} {I : Fr → VarEnv → JPEnv → Heap → Code → Prop}
   {Po : Fr → Val → Heap → Prop}
 
 theorem ic_guard (n : Nat) (decls : List Decl) (nv nj vo jo : Nat) (g : GuardCond) (f r : Code) :
@@ -105,10 +106,10 @@ theorem ic_guard (n : Nat) (decls : List Decl) (nv nj vo jo : Nat) (g : GuardCon
         (ic n decls (ic n decls nv nj vo jo f).2.1 (ic n decls nv nj vo jo f).2.2 vo jo r).2) := by
   simp only [ic, shiftCode, il_guard]
 
-theorem sim_guard (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {g : GuardCond}
+theorem sim_guard (hR : Closed ev progO R) (hI : InvOK progR I Po ev) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {g : GuardCond}
     {f r : Code} {Q : Val → Heap → Prop} (b : Bool) (hg : evalGuard g envR h = some b)
-    (ih : IMotive progR progO I Po envR jpsR h (if b then f else r) Q) :
-    IMotive progR progO I Po envR jpsR h (.guard g f r) Q := by
+    (ih : IMotive progR R I Po envR jpsR h (if b then f else r) Q) :
+    IMotive progR R I Po envR jpsR h (.guard g f r) Q := by
   intro F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo c' hInv hC hE hD hmv hmj hJB hL1 hL2 hF5 hJs
     hMA hJF hRes hc
   rw [ic_guard] at hF5 hJF hc
@@ -122,7 +123,7 @@ theorem sim_guard (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : He
   cases b with
   | true =>
     simp only [↓reduceIte] at ih
-    refine .guardTrue hgO (ih F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo f' ((hI.2.2.2.2.2.2.2.2.2.2.2.2.2 _ _ _ _ _ _ _ hInv).1 hg)
+    refine hR.guardTrue hgO (ih F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo f' ((hI.2.2.2.2.2.2.2.2.2.2.2.2.2 _ _ _ _ _ _ _ hInv).1 hg)
       hC hE hD (by jomega) (by jomega) hJB hL1 hL2 (fun e he => ?_) hJs hMA (fun j hj => ?_) hRes hf)
     · rcases hF5 e he with h1 | h1
       · exact Or.inl h1
@@ -130,7 +131,7 @@ theorem sim_guard (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : He
     · have := hJF j hj; simp only [ic]; jomega
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at ih
-    refine .guardFalse hgO (ih F n decls _ _ vo jo JB L M envO jpsO envS jpsS Qo r'
+    refine hR.guardFalse hgO (ih F n decls _ _ vo jo JB L M envO jpsO envS jpsS Qo r'
       ((hI.2.2.2.2.2.2.2.2.2.2.2.2.2 _ _ _ _ _ _ _ hInv).2 hg)
       hC hE (domLt_mono hD hgf.1) (by jomega) (by jomega) (by jomega) hL1 (by jomega) (fun e he => ?_) hJs hMA
       hJF hRes hr)
@@ -145,10 +146,10 @@ theorem ic_jp (n : Nat) (decls : List Decl) (nv nj vo jo : Nat) (i : JoinPointId
         (ic n decls (ic n decls nv nj vo jo b).2.1 (ic n decls nv nj vo jo b).2.2 vo jo k).2) := by
   simp only [ic, shiftCode, il_jp, shiftPs]
 
-theorem sim_jp (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {i : JoinPointId}
+theorem sim_jp (hR : Closed ev progO R) (hI : InvOK progR I Po ev) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {i : JoinPointId}
     {ps : List Param} {b k : Code} {Q : Val → Heap → Prop}
-    (ih : IMotive progR progO I Po envR (.mk i ps envR jpsR b :: jpsR.filter (·.id != i)) h k Q) :
-    IMotive progR progO I Po envR jpsR h (.jp i ps b k) Q := by
+    (ih : IMotive progR R I Po envR (.mk i ps envR jpsR b :: jpsR.filter (·.id != i)) h k Q) :
+    IMotive progR R I Po envR jpsR h (.jp i ps b k) Q := by
   intro F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo c' hInv hC hE hD hmv hmj hJB hL1 hL2 hF5 hJs
     hMA hJF hRes hc
   rw [ic_jp] at hF5 hJF hc
@@ -164,7 +165,7 @@ theorem sim_jp (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap}
     ⟨rfl, rfl, by jomega, hE, n, decls, nv, nj, hC, hb, by jomega, fun p hp => by have := hpl p hp; jomega, hD,
       by jomega, hJB, hL2, fun e he => (hF5 e he).imp id (fun h1 => by simp only [ic]; jomega),
       fun j hj => by have := hJF j hj; simp only [ic]; jomega, hMA, hJs⟩
-  refine .jp (ih F n decls _ _ vo jo JB L M envO _ envS jpsS Qo k' ((hI.2.2.2.2.2.2.2.2.2.2.2.1) _ _ _ _ _ _ _ _ hInv)
+  refine hR.jp (ih F n decls _ _ vo jo JB L M envO _ envS jpsS Qo k' ((hI.2.2.2.2.2.2.2.2.2.2.2.1) _ _ _ _ _ _ _ _ hInv)
     hC hE (domLt_mono hD hgb.1) (by jomega) (by jomega) (by jomega) hL1 (by jomega) ?_
     (Or.inr ⟨hrel, jsR_filter hJs⟩) (modeAt_push hMA hM fun j hj => ?_) hJF hRes hk)
   · intro e he
@@ -173,12 +174,12 @@ theorem sim_jp (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap}
     · exact (hF5 e (List.mem_filter.mp he).1).imp (fun h1 => by jomega) id
   · have := hJF j hj; show i + jo ≠ j; jomega
 
-theorem sim_jmp (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {i : JoinPointId}
+theorem sim_jmp (hR : Closed ev progO R) (hI : InvOK progR I Po ev) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {i : JoinPointId}
     {as : List VarId} {vs : List Val} {ps : List Param} {ce : VarEnv} {cj : JPEnv} {b : Code} {env' : VarEnv}
     {Q : Val → Heap → Prop} (hm : as.mapM envR.lookup? = some vs)
     (hf : jpsR.find? (·.id == i) = some (.mk i ps ce cj b)) (hb : bindParamList ps vs ce = some env')
-    (ih : IMotive progR progO I Po env' (.mk i ps ce cj b :: cj.filter (·.id != i)) h b Q) :
-    IMotive progR progO I Po envR jpsR h (.jmp i as) Q := by
+    (ih : IMotive progR R I Po env' (.mk i ps ce cj b :: cj.filter (·.id != i)) h b Q) :
+    IMotive progR R I Po envR jpsR h (.jmp i as) Q := by
   intro F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo c' hInv hC hE hD hmv hmj hJB hL1 hL2 hF5 hJs
     hMA hJF hRes hc
   have heq : ic n decls nv nj vo jo (.jmp i as) = (.jmp (i + jo) (as.map (· + vo)), nv, nj) := by
@@ -195,7 +196,7 @@ theorem sim_jmp (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap
   obtain ⟨F', hInv', hPo⟩ := (hI.2.2.2.2.2.2.2.2.2.2.2.2.1) _ _ _ _ _ _ _ _ _ _ _ _ hInv hm hf hb
   have hg' := grows n' decls' nv' nj' (shiftCode vo jo b)
   simp only [ic] at hg' hF5' hJF'
-  refine .jmp (mapM_sub hE hm) hfO hbO' (ih F' n' decls' nv' nj' vo jo JB L M env'O _ envS jpsS Qo bO hInv' hC'
+  refine hR.jmp (mapM_sub hE hm) hfO hbO' (ih F' n' decls' nv' nj' vo jo JB L M env'O _ envS jpsS Qo bO hInv' hC'
     hE' (bindParamList_domLt hpv' hDc hb) hmv' hmj' hJB' hL1 hL' ?_ (Or.inr ⟨hrel0, jsR_filter hJs'⟩)
     (modeAt_push hMA' hM fun j hj => ?_) hJF' (resume_mono (fun v h hq => ⟨hq.1, hPo v h hq.2⟩) hRes) hbO)
   · intro e he
@@ -204,9 +205,9 @@ theorem sim_jmp (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap
     · exact hF5' e (List.mem_filter.mp he).1
   · have := hJF' j hj; show i + jo ≠ j; jomega
 
-theorem sim_ret (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {x : VarId} {v : Val}
+theorem sim_ret (hev : CopyOnly ev) (hR : Closed ev progO R) (hI : InvOK progR I Po ev) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {x : VarId} {v : Val}
     {Q : Val → Heap → Prop} (hl : envR.lookup? x = some v) (hw : valWellFormed h v = true) (hq : Q v h) :
-    IMotive progR progO I Po envR jpsR h (.ret x) Q := by
+    IMotive progR R I Po envR jpsR h (.ret x) Q := by
   intro F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo c' hInv hC hE hD hmv hmj hJB hL1 hL2 hF5 hJs
     hMA hJF hRes hc
   have heq : ic n decls nv nj vo jo (.ret x) = (.ret (x + vo), nv, nj) := by simp only [ic, shiftCode, il_ret]
@@ -215,7 +216,7 @@ theorem sim_ret (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap
   have hxO := hE x v hl
   have hm : [x + vo].mapM envO.lookup? = some [v] := by simp [hxO]
   rcases M with _ | j | ⟨d, t, k⟩
-  · simp only [modeCode, Option.some.injEq] at hc; subst hc; exact .ret hxO hw (hRes v h ⟨hq, hPo⟩)
+  · simp only [modeCode, Option.some.injEq] at hc; subst hc; exact hR.ret hxO hw (hRes v h ⟨hq, hPo⟩)
   · simp only [modeCode, replaceRetWithJmp, Option.some.injEq] at hc; subst hc
     obtain ⟨e, hfe, hok⟩ := hRes
     have hfO : jpsO.find? (·.id == j) = some e := hMA.trans hfe
@@ -225,10 +226,10 @@ theorem sim_ret (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap
       exact beq_iff_eq.mp h1
     subst hi
     obtain ⟨env', hb, hev⟩ := hok v h ⟨hq, hPo⟩
-    exact .jmp hm hfO hb hev
+    exact hR.jmp hm hfO hb hev
   · simp only [modeCode, spliceSingleRet?, Option.some.injEq] at hc; subst hc
     obtain ⟨hag, rfl⟩ := hMA
-    exact .letOp hm (by simp [evalPrimOp, hw]) (hRes envO v h hag ⟨hq, hPo⟩)
+    exact hR.letOp hm (hev.1 (by simp [evalPrimOp, hw])) (hRes envO v h hag ⟨hq, hPo⟩)
 
 end
 

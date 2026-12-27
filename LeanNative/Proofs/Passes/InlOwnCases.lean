@@ -16,6 +16,7 @@ open LeanNative.Semantics
 open LeanNative.Transform.InlineCases
 open LeanNative.Proofs.Passes.InlineShift (EnvSub foldl_bind_sub map_snd_shift map_fst_shift)
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
+open LeanNative.Proofs.Passes.Lax (Rel OpEval CopyOnly Closed)
 
 /-- Apply `g` to every alternative body. -/
 def mapAlts (g : Code → Code) : List (Alt Code) → List (Alt Code)
@@ -278,14 +279,14 @@ theorem modeCode_G {M : Mode} (hM : ∀ x, M ≠ some (.inr x)) (c : Code) : mod
   | some (.inr x) => exact absurd rfl (hM x)
 
 section
-variable {Fr : Type} {progR progO : ProgEnv} {I : Fr → VarEnv → JPEnv → Heap → Code → Prop}
+variable {Fr : Type} {progR progO : ProgEnv} {ev : OpEval} {R : Rel} {I : Fr → VarEnv → JPEnv → Heap → Code → Prop}
   {Po : Fr → Val → Heap → Prop}
 
-theorem sim_cases (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {s : VarId}
+theorem sim_cases (hR : Closed ev progO R) (hI : InvOK progR I Po ev) {envR : VarEnv} {jpsR : JPEnv} {h : Heap} {s : VarId}
     {alts : List (Alt Code)} {df : Option Code} {sv : Val} {env' : VarEnv} {br : Code} {Q : Val → Heap → Prop}
     (hl : envR.lookup? s = some sv) (hm : matchCases sv h envR alts df = some (env', br))
-    (ih : IMotive progR progO I Po env' jpsR h br Q) :
-    IMotive progR progO I Po envR jpsR h (.cases s alts df) Q := by
+    (ih : IMotive progR R I Po env' jpsR h br Q) :
+    IMotive progR R I Po envR jpsR h (.cases s alts df) Q := by
   intro F n decls nv nj vo jo JB L M envO jpsO envS jpsS Qo c' hInv hC hE hD hmv hmj hJB hL1 hL2 hF5 hJs
     hMA hJF hRes hc
   have heq : ic n decls nv nj vo jo (.cases s alts df) =
@@ -304,7 +305,7 @@ theorem sim_cases (hI : InvOK progR I Po) {envR : VarEnv} {jpsR : JPEnv} {h : He
   have hmj' : max (Code.maxJpAltList alts) (LeanNative.Proofs.Passes.InlineShift.optMaxJp df) =
       (Code.cases s alts df).maxJp := by
     cases df <;> simp [Code.maxJp, LeanNative.Proofs.Passes.InlineShift.optMaxJp]
-  refine .cases (hE s sv hl) h6 (ih F n decls nv' nj' vo jo JB L M envO' jpsO envS jpsS Qo _
+  refine hR.cases (hE s sv hl) h6 (ih F n decls nv' nj' vo jo JB L M envO' jpsO envS jpsS Qo _
     ((hI.2.2.2.2.2.2.2.2.2.2.1) _ _ _ _ _ _ _ _ _ _ hInv hl hm) hC h5 (fun x v hx => ?_) (by omega) (by omega)
     (by omega) hL1 (by omega) (fun e he => (hF5 e he).imp (fun h => by jomega) (fun h => by jomega)) hJs
     (match M, hMA, hM with
