@@ -207,6 +207,7 @@ import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
 import LeanNative.Proofs.Lowering.ObjLawCex
+import LeanNative.Proofs.Passes.InlRcFree
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -2811,6 +2812,9 @@ def pureKernelTheoremsRuntimeLaws : List Name :=
   , ``LeanNative.Proofs.Lowering.ObjRel.strictRt_not_freeAllocFrame
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_extConf
   , ``LeanNative.Proofs.Ingest.IngestSoundWitness.idL_not_freeResults
+  , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_extGrow
+  , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_not_freeGrow
+  , ``LeanNative.Proofs.Passes.InlOwn.inlineCases_modRefines_rcFreeModule
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
