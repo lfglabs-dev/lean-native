@@ -432,7 +432,7 @@ theorem vset_goes {rd : BitVec 64 → Prop} {t : MSt 128 Nat} {d : Nat} {r : VRh
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine (wide (vbin_goes hd (okK_iff.1 hr.1.1.2) hr.1.1.1)).imp fun u hu => ?_
     rw [hu, hs.v a hr.1.2, hs.v b hr.2]; rfl
-  | sel k op x y a b => cases hr
+  | sel | compressOp => cases hr
   | cmp k op a b =>
     simp only [okVR, Bool.and_eq_true, okV, decide_eq_true_eq] at hr
     refine (wide (vcmp_goes hd hr.1.1 op)).imp fun u hu => ?_

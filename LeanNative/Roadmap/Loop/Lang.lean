@@ -84,6 +84,9 @@ inductive Stmt where
   | vstore (n : Nat) (w : IntWidth) (b : Nat) (off : Exp .i64) (e : VExp n w)
   /-- Word variable `x :=` lane `i` of `e`; 0 for `n ≤ i`. -/
   | lane (n : Nat) (w : IntWidth) (x : Nat) (e : VExp n w) (i : Nat)
+  /-- Word variable `x` of 64 bits := the number of bits set in `m`. `check` refuses it: only the
+  machine-code compilers know it. -/
+  | count (n x : Nat) (m : VExp n .i1)
   deriving Repr
 
 /-- A parameter. A word at position `j` is variable `j` of its width. A borrowed byte array at
@@ -285,6 +288,16 @@ def maskAt (mask : List Nat) (m i : Nat) : Nat := mask.getD i 0 % (2 * m)
 def keptLanes {n k : Nat} (m : Vector (BitVec 1) n) (v : Vector (BitVec k) n) : List (BitVec k) :=
   (List.finRange n).filterMap fun i => if m[i] == 1#1 then some v[i] else none
 
+/-- The number of bits set. -/
+def lanesSet {n : Nat} (m : Vector (BitVec 1) n) : Nat := (List.finRange n).countP fun i => m[i] == 1#1
+
+theorem keptLanes_length {n k : Nat} (m : Vector (BitVec 1) n) (v : Vector (BitVec k) n) :
+    (keptLanes m v).length = lanesSet m := by
+  unfold keptLanes lanesSet
+  induction List.finRange n with
+  | nil => rfl
+  | cons i l ih => rw [List.filterMap_cons, List.countP_cons]; split <;> simp_all
+
 /-- The kept words from lane 0 on, then zeros. -/
 def pack {n k : Nat} (m : Vector (BitVec 1) n) (v : Vector (BitVec k) n) : Vector (BitVec k) n :=
   let l := keptLanes m v
@@ -392,6 +405,7 @@ def Stmt.exec (inp : Nat → ByteArray) : Stmt → St → St
       { s with bufs := s.bufs.modify b fun a => writeWords a o w.byteSize v }
     else s.need false
   | .lane _ w x e i, s => s.setVar (.int w, x) ((e.eval s.vars).toArray.getD i 0)
+  | .count _ x m, s => s.setVar (.i64, x) (BitVec.ofNat 64 (lanesSet (m.eval s.vars)))
 
 /-! ## Programs -/
 
@@ -461,6 +475,7 @@ def Stmt.check : Stmt → Bool
   | .lane n _ _ e i => e.check && decide (i < n)
   | .seq a b | .ite _ a b => a.check && b.check
   | .for_ _ _ _ _ body | .alloc _ _ body | .while_ _ _ body => body.check
+  | .count .. => false
   | _ => true
 
 example : (Stmt.vload (2 ^ 32) .i8 0 (.inp 0) (.lit 0)).check = false := by decide
