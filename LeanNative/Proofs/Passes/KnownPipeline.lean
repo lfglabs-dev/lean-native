@@ -19,17 +19,17 @@ open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm)
 open LeanNative.Proofs.Passes.KnownCallsProofs
 
-/-- All fourteen stages refine a module that passes the check, if the functions **with a known signature** keep the laws. -/
+/-- All fifteen stages refine a module that passes the check, if the functions **with a known signature** keep the laws. -/
 theorem optimizeModule_refines_known {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module} (T : ObjTypes.typed m = true)
     (hX : ∀ n₀ m', ExtRename n₀ (progOf (narrow (known m) ext) m')) (hN : ∀ m', ExtNorm (progOf (narrow (known m) ext) m'))
     (hSet : ScalarSetter.SetterSpec (narrow (known m) ext))
     (hInline : ModRefines (narrow (known m) ext) AdmI m (InlineCases.runModule m))
     (hT : TokenOK (narrow (known m) ext) m) (hLU : LocalUnique (SinkBoxDrop.runModule (tokens m)))
     (spec : NatShimSpec (narrow (known m) ext)) (range : RangeShimSpec (narrow (known m) ext))
-    (objects : ObjExt m.externSigs ext) :
+    (objects : ObjExt m.externSigs ext) (hD : StoreOK (narrow (known m) ext) m) :
     ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
       m (optimizeModule m).1 :=
-  refines_of_narrow T (optimizeModule_refines hX hN hSet hInline hT hLU spec range (objExt_narrow objects))
+  refines_of_narrow T (optimizeModule_refines hX hN hSet hInline hT hLU spec range (objExt_narrow objects) hD)
 
 /-! ## With an address reader outside the module -/
 
@@ -66,7 +66,7 @@ theorem mixed_firing : ¬ ExtRename 0 (progOf mixed ref) ∧ ObjTypes.typed ref 
       (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
       ref (optimizeModule ref).1 := by
   have T : ObjTypes.typed ref = true := by decide +kernel
-  refine ⟨mixed_not_rename _, T, optimizeModule_refines_known T ?_ ?_ ?_ ?_ ?_ (by decide) ?_ ?_ mixed_objExt⟩ <;>
+  refine ⟨mixed_not_rename _, T, optimizeModule_refines_known T ?_ ?_ ?_ ?_ ?_ (by decide) ?_ ?_ mixed_objExt ?_⟩ <;>
     rw [mixed_narrow]
   · exact model'_rename
   · exact model'_norm
@@ -75,5 +75,6 @@ theorem mixed_firing : ¬ ExtRename 0 (progOf mixed ref) ∧ ObjTypes.typed ref 
   · exact .inl model'_frame
   · exact model'_spec
   · exact model'_range
+  · exact .inl model'_store
 
 end LeanNative.Proofs.Passes.KnownPipeline

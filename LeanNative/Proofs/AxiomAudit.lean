@@ -1494,6 +1494,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.DropTokenSim.dropToken_modRefines
   , ``LeanNative.Proofs.Passes.CloseCasesProofs.closeCases_modRefines
   , ``LeanNative.Proofs.Passes.CloseCasesProofs.close_defines
+  , ``LeanNative.Proofs.Passes.StoreDropProofs.storeDrop_modRefines
+  , ``LeanNative.Proofs.Passes.StoreDropProofs.model_spec
+  , ``LeanNative.Proofs.Passes.StoreDropProofs.storeDrop_firing
+  , ``LeanNative.Proofs.Passes.StoreDropProofs.forgotten_drop_refused
   , ``LeanNative.Proofs.Passes.TokenFiring.clearing_rename
   , ``LeanNative.Proofs.Passes.TokenFiring.clearing_norm
   , ``LeanNative.Proofs.Passes.TokenFiring.clearing_frame

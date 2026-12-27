@@ -16,7 +16,7 @@ per-declaration ownership theorems instead, and leaves that theorem unchanged.
 4. Perceus: `sinkBoxDrop_passSound` (whole module), then `perceus_modRefinesOn_of_ownClosed`
    (`ownClosed` of the module that is fused);
 5. word peephole: `wordPeephole_passSound` (whole module);
-6. arbitrary external oracles: check that no specialization fires and that `DropToken` has nothing to move;
+6. arbitrary external oracles: check that no specialization fires and that `DropToken` and `StoreDrop` have nothing to do;
 7. `closeCases_modRefines` (whole module).
 
 The per-stage fragment conditions are bundled into one Boolean check on the input module,
@@ -74,7 +74,7 @@ def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots en
 /-- **The checked fragment of the composed theorem**, one condition per stage, each on the
     module that stage receives. -/
 def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
-  DropToken.idle (twoRounds (InlineCases.runModule m)) &&
+  StoreDrop.idle (PipelineRefines.closed m) && DropToken.idle (twoRounds (InlineCases.runModule m)) &&
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
     ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))) S &&
     !NatCountdownSpec.enabled (PipelineRefines.beforeCountdown m) &&
@@ -88,9 +88,9 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
     (hC : pipeOwnOK extSig m S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule m).1 := by
   simp only [pipeOwnOK, Bool.and_eq_true, decide_eq_true_eq] at hC
-  obtain ⟨⟨⟨⟨⟨⟨tok, hNd⟩, hS1⟩, hRF⟩, hS2⟩, off⟩, idle⟩ := hC
+  obtain ⟨⟨⟨⟨⟨⟨⟨still, tok⟩, hNd⟩, hS1⟩, hRF⟩, hS2⟩, off⟩, idle⟩ := hC
   simp only [Bool.not_eq_true'] at off
-  rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
+  rw [optimizeModule_fst, StoreDrop.runModule_idle still, PipelineRefines.closed, NatCountdownSpec.runModule, off]
   simp only [Bool.false_eq_true, ↓reduceIte]
   rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown, PipelineRefines.tokens,
     DropToken.runModule_idle tok, runModule_eq_fold]

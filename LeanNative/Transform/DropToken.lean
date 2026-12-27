@@ -233,6 +233,57 @@ def planOpt (z : VarId) : Option Code → PlanM (Option Code)
   | some b => return some (← plan z b)
 end
 
+/-! A jump that already carries `box(0)` for a cell may get a waiting cell that would be dropped just before it. -/
+
+/-- The object fields that the cell in each parameter of a join has; `none` for a parameter of the old code. -/
+abbrev Slots := List (JoinPointId × List (Option Nat))
+
+/-- The jump at the end of `code` passes the cell `c` with `n` object fields in a place that holds `z`. -/
+def handOver (z c : VarId) (n : Nat) (js : Slots) : Code → Option Code
+  | .letLit d t l k => (handOver z c n js k).map (.letLit d t l)
+  | .letOp d t op args k => (handOver z c n js k).map (.letOp d t op args)
+  | .alloc d t os ss k => (handOver z c n js k).map (.alloc d t os ss)
+  | .reuse d s t os ss k => (handOver z c n js k).map (.reuse d s t os ss)
+  | .rcInc x m k => (handOver z c n js k).map (.rcInc x m)
+  | .rcDec x m k => (handOver z c n js k).map (.rcDec x m)
+  | .call d t f args k => (handOver z c n js k).map (.call d t f args)
+  | .jmp j args => do
+    let slots ← js.lookup j
+    let i ← (args.zip slots).findIdx? (· == (z, some n))
+    return .jmp j (args.set i c)
+  | _ => none
+
+mutual
+/-- `handOver` at every drop of a waiting cell. -/
+def handOn (z : VarId) (ds : Drops) (js : Slots) : Code → Code
+  | .letLit d t l k => .letLit d t l (handOn z ds js k)
+  | .letOp d t op args k => .letOp d t op args (handOn z ds js k)
+  | .alloc d t os ss k => .alloc d t os ss (handOn z ds js k)
+  | .reuse d s t os ss k => .reuse d s t os ss (handOn z ds js k)
+  | .rcInc x m k => .rcInc x m (handOn z ds js k)
+  | .rcDec x m k =>
+    let k := handOn z ds js k
+    match ds.lookup x with
+    | some (n, true) => (handOver z x n js k).getD (.rcDec x m k)
+    | _ => .rcDec x m k
+  | .call d t f args k => .call d t f args (handOn z ds js k)
+  | .cases x as df => .cases x (handOnAlts z ds js as) (handOnOpt z ds js df)
+  | .jp j ps b k =>
+    let js := (j, ps.map fun p => (ds.lookup p.id).map (·.1)) :: js
+    .jp j ps (handOn z ds js b) (handOn z ds js k)
+  | .jmp j args => .jmp j args
+  | .guard c f r => .guard c (handOn z ds js f) (handOn z ds js r)
+  | .ret x => .ret x
+  | .unreachable => .unreachable
+def handOnAlts (z : VarId) (ds : Drops) (js : Slots) : List (Alt Code) → List (Alt Code)
+  | [] => []
+  | .litAlt l b :: as => .litAlt l (handOn z ds js b) :: handOnAlts z ds js as
+  | .ctorAlt t os ss b :: as => .ctorAlt t os ss (handOn z ds js b) :: handOnAlts z ds js as
+def handOnOpt (z : VarId) (ds : Drops) (js : Slots) : Option Code → Option Code
+  | none => none
+  | some b => some (handOn z ds js b)
+end
+
 /-! ## The check -/
 
 /-- Joins in scope, with the number of parameters added. -/
@@ -354,7 +405,7 @@ def runDecl (d : Decl) : Decl :=
   let nv := d.maxVar + 1
   let (body, _, ds) := (plan nv d.body).run (nv + 1, [])
   if ds.isEmpty then d else
-    let d' := { d with body := .letLit nv .obj (.imm 0) body }
+    let d' := { d with body := .letLit nv .obj (.imm 0) (handOn nv ds [] body) }
     if checkDecl d d' then d' else d
 
 /-- The check covers the unchanged declarations too, so that nothing has to be known about `Decl.maxVar`. -/

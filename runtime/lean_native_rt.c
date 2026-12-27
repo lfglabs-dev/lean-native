@@ -42,6 +42,7 @@ LEAN_EXPORT lean_obj_res lean_native_rt_reuse_or_alloc_ctor(lean_obj_arg a0, uns
 LEAN_EXPORT unsigned lean_native_rt_ctor_num_objs(b_lean_obj_arg a0);
 LEAN_EXPORT b_lean_obj_res lean_native_rt_ctor_get(b_lean_obj_arg a0, unsigned a1);
 LEAN_EXPORT void lean_native_rt_ctor_set(b_lean_obj_arg a0, unsigned a1, lean_obj_arg a2);
+LEAN_EXPORT void lean_native_rt_ctor_set_dec(lean_obj_arg a0, unsigned a1, lean_obj_arg a2);
 LEAN_EXPORT void lean_native_rt_ctor_set_tag(b_lean_obj_arg a0, uint8_t a1);
 LEAN_EXPORT uint8_t lean_native_rt_ctor_get_uint8(b_lean_obj_arg a0, unsigned a1);
 LEAN_EXPORT void lean_native_rt_ctor_set_uint8(b_lean_obj_arg a0, unsigned a1, uint8_t a2);
@@ -207,7 +208,14 @@ LEAN_EXPORT LEAN_ALWAYS_INLINE void lean_native_rt_dec_ref(lean_obj_arg a0) { le
 LEAN_EXPORT uint8_t lean_native_rt_is_exclusive_obj(b_lean_obj_arg a0) { return (!lean_is_scalar(a0) && lean_is_exclusive(a0)) ? 1 : 0; }
 LEAN_EXPORT unsigned lean_native_rt_obj_tag(b_lean_obj_arg a0) { return lean_obj_tag(a0); }
 LEAN_EXPORT lean_obj_res lean_native_rt_alloc_ctor(unsigned a0, unsigned a1, unsigned a2) { return lean_alloc_ctor(a0, a1, a2); }
-LEAN_EXPORT lean_obj_res lean_native_rt_reuse_or_alloc_ctor(lean_obj_arg slot, unsigned tag, unsigned num_objs, unsigned scalar_sz) {
+/* An exclusive constructor cell with exactly these object fields, and nothing in them to release. */
+static LEAN_ALWAYS_INLINE int blank_ctor(lean_object * o, unsigned num_objs) {
+    if (o->m_rc != 1 || lean_ptr_tag(o) > LeanMaxCtorTag || lean_ptr_other(o) != num_objs) return 0;
+    unsigned i = 0;
+    while (i < num_objs && lean_is_scalar(lean_ctor_obj_cptr(o)[i])) i++;
+    return i == num_objs;
+}
+static __attribute__((noinline)) lean_obj_res reuse_or_alloc_ctor_any(lean_obj_arg slot, unsigned tag, unsigned num_objs, unsigned scalar_sz) {
     if (!lean_is_scalar(slot) && lean_is_exclusive(slot) && lean_ptr_tag(slot) <= LeanMaxCtorTag &&
         lean_ctor_num_objs(slot) == num_objs && tag <= LeanMaxCtorTag) {
         size_t needed = lean_usize_add_checked(
@@ -232,9 +240,24 @@ LEAN_EXPORT lean_obj_res lean_native_rt_reuse_or_alloc_ctor(lean_obj_arg slot, u
     lean_dec(slot);
     return lean_alloc_ctor(tag, num_objs, scalar_sz);
 }
+/* The common case inline: a blank cell whose recorded size is the wanted one needs only its new tag. */
+LEAN_EXPORT LEAN_ALWAYS_INLINE lean_obj_res lean_native_rt_reuse_or_alloc_ctor(lean_obj_arg slot, unsigned tag, unsigned num_objs, unsigned scalar_sz) {
+    size_t size = sizeof(lean_ctor_object) + sizeof(void *) * num_objs + scalar_sz;
+    if (LEAN_LIKELY(!lean_is_scalar(slot) && size % LEAN_OBJECT_SIZE_DELTA == 0 && tag <= LeanMaxCtorTag &&
+                    slot->m_cs_sz == size && blank_ctor(slot, num_objs))) {
+        lean_ctor_set_tag(slot, (uint8_t)tag);
+        return slot;
+    }
+    return reuse_or_alloc_ctor_any(slot, tag, num_objs, scalar_sz);
+}
 LEAN_EXPORT unsigned lean_native_rt_ctor_num_objs(b_lean_obj_arg a0) { return lean_ctor_num_objs(a0); }
 LEAN_EXPORT b_lean_obj_res lean_native_rt_ctor_get(b_lean_obj_arg a0, unsigned a1) { return lean_ctor_get(a0, a1); }
 LEAN_EXPORT void lean_native_rt_ctor_set(b_lean_obj_arg a0, unsigned a1, lean_obj_arg a2) { lean_ctor_set(a0, a1, a2); }
+/* Store, then `lean_dec`. If that empties a cell of `a1 + 1` fields, it is freed without the walk over its fields. */
+LEAN_EXPORT LEAN_ALWAYS_INLINE void lean_native_rt_ctor_set_dec(lean_obj_arg a0, unsigned a1, lean_obj_arg a2) {
+    lean_ctor_set(a0, a1, a2);
+    if (LEAN_LIKELY(blank_ctor(a0, a1 + 1))) lean_free_object(a0); else lean_dec(a0);
+}
 LEAN_EXPORT void lean_native_rt_ctor_set_tag(b_lean_obj_arg a0, uint8_t a1) { lean_ctor_set_tag(a0, a1); }
 LEAN_EXPORT uint8_t lean_native_rt_ctor_get_uint8(b_lean_obj_arg a0, unsigned a1) { return lean_ctor_get_uint8(a0, a1); }
 LEAN_EXPORT void lean_native_rt_ctor_set_uint8(b_lean_obj_arg a0, unsigned a1, uint8_t a2) { lean_ctor_set_uint8(a0, a1, a2); }
