@@ -9,7 +9,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | 1. Extracted examples | 14 |
 | 2. Distinct rules | 67 |
 | 3. Generalized theorem families | 14 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 2622 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 2630 |
 | 5. Integrated certified transformations | 14 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
@@ -23,7 +23,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | `Driver/Optimize.lean` raw string-emitted helper theorems | 12 |
 | `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 9 |
 | Trusted entries (`TRUSTED.md`, hard cap `<= 6`) | 4 |
-| Trusted files / total trusted LOC | 4 files / 3738 LOC |
+| Trusted files / total trusted LOC | 4 files / 3745 LOC |
 
 ## 3. Partitioned Corpus & 4-Stage Survival Funnel
 
@@ -45,7 +45,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 ## 4. Sites with and without a Rewrite
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `390fb9cd40f8`, ordinary suite `390fb9cd40f8`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `02cd86c0d1bd`, ordinary suite `02cd86c0d1bd`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
 
 **These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.
 
@@ -134,6 +134,20 @@ Programs: all (ordinary open / ordinary held out / native-benchmarks / real modu
 
 Reasons on the closed lists that no site had: `inline-cases`: `arm-fields`, `arm-names`, `no-matching-arm`; `copy-forward`: `name-bound-again`, `not-one-source`, `source-bound-again`, `source-type`; `fold-scalar-init`: `too-many-fields`; `scalar-join-args`: `declaration-too-large`, `names-clash`, `parameter-not-owned`, `search-limit`, `still-used`, `too-many-fields`, `unit-parameter`; `unbox-scalar-tuple`: `other-type`, `search-limit`, `too-wide`; `perceus-reuse`: `count-not-one`; `nat-countdown-spec`: `object-types-not-certain`, `runtime-function-redefined`; `range-spec`: `object-types-not-certain`, `runtime-function-redefined`, `tag-already-read`; `signed-div-branch`: `divisor-is-a-nonzero-literal`.
 
+Missed optimizations: every pass once more on the finished module. `signed-div-branch` is left out, because it finds its own division again behind its branch.
+
+| Pass | Declarations it still changes | Programs |
+| :--- | ---: | ---: |
+| `copy-forward` | 3 | 1 of 44 |
+| `fold-scalar-init` | 0 | 0 of 44 |
+| `inline-cases` | 25 | 4 of 44 |
+| `nat-countdown-spec` | 0 | 0 of 44 |
+| `perceus-reuse` | 0 | 0 of 44 |
+| `range-spec` | 0 | 0 of 44 |
+| `scalar-join-args` | 0 | 0 of 44 |
+| `unbox-scalar-tuple` | 0 | 0 of 44 |
+| `word-peephole` | 3 | 3 of 44 |
+
 ### Functions left to stock Lean
 
 No rewrite of any pass is in their machine code. They hold 32.5 % of the CPU samples (mean over the 37 profiled programs) and more than half in 11 of them. Each function has one reason, so these shares add up. They bound where time is spent, not what a rewrite would gain.
@@ -209,7 +223,7 @@ Each such function with 1 % or more of its program's samples (open programs only
 
 `build-exe --clang-remarks` (hybrid, `--no-kernel`), Lean functions only, those compiled by stock Lean included; the runtime is left out. `loop-vectorize`: a site is a loop. `slp-vectorizer`: a site is a group of scalar operations. `thin` is the default of a hybrid build; there the linker inlines first, so the loops are not the same ones as with `off`.
 
-**These are counts of code sites, not speed.** The reasons are clang's names. A loop with several reasons has the call as its reason if one is there, else the first that clang gives. **So a call as the reason does not mean that the loop would be vectorized without it**: the second table counts every obstacle that clang names. The programs of native-benchmarks share a harness, and its functions count in each.
+**These are counts of code sites, not speed.** The reasons are clang's names. A loop with several reasons has the call as its reason if one is there, else the first that clang gives. **So a call as the reason does not mean that the loop would be vectorized without it**: the second table counts every obstacle that clang names at a refused loop. The programs of native-benchmarks share a harness, and its functions count in each.
 
 clang writes remarks and not loops. Where the remarks of a function do not say which loop they belong to, the group is under `Cannot tell` and in no other column. A loop about which clang writes nothing is not counted at all.
 
