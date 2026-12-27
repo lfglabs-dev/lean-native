@@ -183,13 +183,13 @@ theorem exec_vars (inp : Nat → ByteArray) (c : Stmt) {v : Var} (hv : v ∉ c.a
   | while_ n c body ih =>
     exact while_ind (R := fun t => t.vars.get v = s.vars.get v)
       (fun t ht => (ih hv _).trans ht) (fun _ _ h => h) _ _ rfl
-  | vset | vload | lane => exact Env.get_set_ne _ _ (fun e => hv (by simp [Stmt.assigned, e]))
+  | vset | vload | lane | count => exact Env.get_set_ne _ _ (fun e => hv (by simp [Stmt.assigned, e]))
   | vstore => simp only [Stmt.exec]; split <;> rfl
 
 theorem exec_bufs (inp : Nat → ByteArray) (c : Stmt) {b : Nat} (hb : b ∉ writes c) (s : St) :
     (c.exec inp s).bufs.get b = s.bufs.get b := by
   induction c generalizing s with
-  | skip | set | load | vset | vload | lane => rfl
+  | skip | set | load | vset | vload | lane | count => rfl
   | seq _ _ iha ihb =>
     simp only [writes, List.mem_append, not_or] at hb
     exact (ihb hb.2 _).trans (iha hb.1 _)
