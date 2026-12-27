@@ -75,7 +75,11 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     the object fields of the heap is within the width of its type, so is each word that the call returns or
     leaves in an object field (`ExtNorm`; it says nothing about scalar fields). `ExtDeadOn` is false for functions
     that look at addresses, and `ExtRenameOn` for `lean_native_rt_unbox` and `_unbox_uint32` on a pointer;
-    `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` names these functions. The fourth is about the setters
+    `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` names these functions. Read literally, both laws are also false
+    for `lean_native_rt_get_stdout` and `_get_stderr`: they return the address of an object that the Lean
+    runtime holds, and the laws also speak of heaps in which that object has another address. So the theorem
+    does not apply as stated to a module that calls one of the two, as programs that print do. No wrong output
+    from this is known; that such a module is compiled correctly is trusted here. The fourth is about the setters
     `lean_native_rt_ctor_set_uint8`, `_uint16`, `_uint32` and `_uint64`: a store at an aligned offset of a
     fresh object takes a word of exactly the type of the field, changes that one field only and returns unit
     (`SetterSpec`).
