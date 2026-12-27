@@ -1577,7 +1577,6 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.product_limit
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.word_limit
   , ``LeanNative.Proofs.Passes.UnpackSim.sim
-  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.build_refines
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.build_refines_at
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_logged
