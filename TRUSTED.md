@@ -80,7 +80,9 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     runtime holds, and the laws also speak of heaps in which that object has another address. So the theorem
     does not apply as stated to a module that calls one of the two both on entry and after the first two
     stages, as a program with `IO.println` in it normally does. No wrong output from this is known; that such a
-    module is compiled correctly is trusted here. The fourth is about the setters
+    module is compiled correctly is trusted here. `optimizeModule_refinesUpFrom` covers such a module if the two
+    laws hold for all renamings that keep the objects held before the start; that the C code meets these laws is
+    trusted here. The fourth is about the setters
     `lean_native_rt_ctor_set_uint8`, `_uint16`, `_uint32` and `_uint64`: a store at an aligned offset of a
     fresh object takes a word of exactly the type of the field, changes that one field only and returns unit
     (`SetterSpec`).
