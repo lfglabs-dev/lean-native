@@ -43,4 +43,6 @@ import LeanNative.Tests.ToolchainExportStockTests
 import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.StockCodegenWorkerTests
 import LeanNative.Tests.RuntimeLinkTests
+import LeanNative.Tests.FlatLoopsTests
+import LeanNative.Tests.FlatLoopsStockTests
 import LeanNative.Tests.RoadmapAxiomTests

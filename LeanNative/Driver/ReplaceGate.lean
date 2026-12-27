@@ -11,7 +11,7 @@ import LeanNative.Transform.Replace.Install
 
 /-! # The replacement gate
 
-The checks that the replacement of a function `f` by a kernel relies on. TRUSTED.md, "Replacement gate", states them.
+The checks that the replacement of a function `f` by a kernel relies on. TRUSTED.md, "Replacement of functions: gate, authorization and installation", states them.
 1. `accept`: the theorem `f = K.denote k` holds for the function in a hashed `.olean`. Contract: `CONTRACT.md` of the gate
    with its amendments A1 to A8. The order of the checks is the order of the sections; the first defect in that order is
    reported. Trusted with it: `Decode.lean`, the Lean kernel and runtime, `/usr/bin/sha256sum`, the manifest

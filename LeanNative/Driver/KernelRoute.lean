@@ -208,9 +208,9 @@ def policyDigest (policy : String) : Option Outcome → String
   | some (.ok fields) => ArtifactCache.blake3Str s!"{policy}\nkernel={policyVersion}\n{(Json.mkObj fields).compress}"
   | _ => policy
 
-/-- The field `kernel` of a receipt: the installed kernel, or why there is none. -/
-def receiptField (json : String) (fields : List (String × Json)) : String :=
-  (json.dropEnd 1).toString ++ s!",\"kernel\":{(Json.mkObj fields).compress}}"
+/-- The field `kernel` of a receipt: the installed kernel, or why there is none. `flat_loops` has the same form. -/
+def receiptField (json : String) (fields : List (String × Json)) (field := "kernel") : String :=
+  (json.dropEnd 1).toString ++ s!",\"{field}\":{(Json.mkObj fields).compress}}"
 
 def ordinary (why : String) : List (String × Json) := [("path", "ordinary"), ("reason", why)]
 

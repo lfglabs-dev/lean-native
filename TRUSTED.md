@@ -176,7 +176,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1231 lines
+`LeanNative/Driver/BuildExe.lean`, 1273 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -188,7 +188,7 @@ the runtime.
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
   `BuildExe.stockCandidates` does so before it imports the toolchain's modules alone, to compile a
-  candidate again with the toolchain's own passes: for dataflow, and for the replacement gate below.
+  candidate again with the toolchain's own passes: for dataflow, and for the replacement of functions below.
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
@@ -211,13 +211,21 @@ the runtime.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
   project C libraries, so those calls are exercised only by the coverage census.
 
-### Replacement gate
+### Replacement of functions: gate, authorization and installation
 
-`LeanNative/Driver/ReplaceGate.lean`, 1019 lines
+`LeanNative/Driver/ReplaceGate.lean`, 1019 lines\
+`LeanNative/Driver/KernelOffer.lean`, 263 lines\
+`LeanNative/Driver/KernelRoute.lean`, 217 lines\
+`LeanNative/Driver/FlatLoops.lean`, 310 lines\
+`LeanNative/Driver/PinnedModule.lean`, 141 lines\
+`LeanNative/Transform/FlatShapes.lean`, 324 lines
 
-- **Does:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
+There are two routes. *Kernel:* one function becomes `lower f k`. *Flat loops:* functions with a `for` or `while` over several variables
+call an equal function whose loops pass them as arguments. Where the kernel route replaces a function, the module has no flat loops.
+
+- **Does, the gate and the kernel route:** `build-exe --backend=hybrid` may replace a user's function `f` by a proved kernel `lower f k`;
   `--no-kernel` turns this off. `build-exe` looks for `k` and a proof, and `kernel-install`, a second
-  process, decides. The file holds the checks:
+  process, decides. `ReplaceGate.lean` holds the checks:
   - `accept`: the theorem `f = K.denote k`. It copies the `.olean` files that a table names into a private
     directory, compares their digests with the table's, and reads only those copies. It reads compacted
     `.olean` regions and their extension entries with `unsafe` casts, rebuilds the constants and has Lean's
@@ -239,6 +247,17 @@ the runtime.
     (`outsideSig?`) is refused. A scalar read from an object counts with the type that the read names; the
     check does not compare it with the type that was stored.
   - `textRefusal`: the LLVM text is the one made of that module, and only calls `f` (`onlyCalled`).
+- **Does, flat loops:** `build-exe` and `emit-llvm`, hybrid and from source; `--no-flat-loops` turns it off. All of it runs in the process that
+  has run the program's elaboration code. Stock's C text and all functions but `f` stay as they are.
+  - `Transform/FlatShapes.lean`: the loops, as text, each with the theorem that the library's loop is equal to it. They are proved
+    when the compiler is built, and the axiom audit covers them.
+  - `Driver/PinnedModule.lean`: takes these definitions from the compiler's own `.olean`, only if it has the digest recorded at the
+    build. It reads the file with `unsafe` casts, has Lean's kernel check each declaration again in the finished program, gives them the
+    inline and specialization marks recorded at the build, and has Lean compile them there.
+  - `Driver/FlatLoops.lean`: writes the equal definition `f._flat.<digest of the source>`, has Lean's kernel check it and the theorem `f = f._flat.<..>`,
+    compiles it alone, and makes the body of `f` in the native module a call of it (`install`). It refuses if `f`, compiled again at the
+    end of the file, has other code than stock's (`followsHere`), if an attribute replaces `f`, a helper of `f`, the new function, one
+    of its helpers or a constant that the loops consist of, or if parameters or borrow marks differ.
 - **Trusted:** One assumption: the replacement is right. If it is not, the program can give wrong results
   without any error, and no later check compares the kernel with `f`. No theorem is about these checks,
   except that `Replace.every_call_words` and `Replace.installed_program` show what `callsWithWords` gives in
@@ -259,8 +278,8 @@ the runtime.
   - Lean's kernel and runtime and `/usr/bin/sha256sum` are right, and nobody else writes in the gate's
     private directory.
 
-  Outside this file, each with its reason:
-  - The handover (`LeanNative/Driver/KernelRoute.lean`, `attempt` and `install`, which also call the checks):
+  In the other files of the kernel route, and outside, each with its reason:
+  - The handover (`attempt` and `install` in `KernelRoute.lean`, which also call the checks):
     `build-exe` gives `kernel-install` the module it ingested, its fallbacks and stock's C text, and they are
     those of the program in the hashed `.olean`. `kernel-install` does not authenticate them and nothing
     compares them, so a valid proof about one artifact (the hashed `.olean`) authorizes a replacement in
@@ -270,7 +289,7 @@ the runtime.
     parameter of a function a word of its declared type. A closure enters by the boxed form (`_boxed`), which
     must unbox each argument at that type before it calls the function. To reach the right symbol is not
     enough. The theorems take this as a premise (`args`), and no check compares it with the code that enters.
-  - `find` (`LeanNative/Driver/KernelOffer.lean`) offers only what `loudCall?` and `followsStock` let pass:
+  - `find` in `KernelOffer.lean` offers only what `loudCall?` and `followsStock` let pass:
     they need the environment of the elaboration, which `kernel-install` does not have.
   - `K.decode` (`LeanNative/Transform/Replace/Decode.lean`), compiled, computes the function its theorem is
     about. `install` and `callsOnly` (`LeanNative/Transform/Replace/Install.lean`), compiled, are those of
@@ -283,6 +302,16 @@ the runtime.
     `LeanNative/IR/LCNFIngest.lean` and `exactEq` in `LeanNative/IR/LNIR0.lean` do what their names say:
     code that the ordinary or the parallel build uses as well.
   - The passes after `install`, `assembleModule` and LLVM keep the meaning of the program, as in every build.
+
+  Only for flat loops. The theorem is about values; that the program does the same as before rests on this list:
+  - *Same code.* Lean's compiler gives the new definition code that computes it, with the effects of the old code in the old order: each part of the loop is in
+    the new term once, and its body is passed on unchanged. The attributes that `replaced` reads (the gate's list, for the file and
+    for modules outside the toolchain) are all that can give a function other code; a program with an own compiler pass is refused.
+  - *Progress.* The theorem about `while` says that a result is the library's, not that there is one: a loop that repeats a finished round
+    for ever has a proof too. That `while` in `FlatShapes.lean` ends when the library's does is read off its text.
+  - *Not covered.* Which results are the same object in memory (`ptrEq`), how much memory and stack the program uses.
+  - `reachedHere`, `sameCode` and `sortJoins` in `BuildExe.lean` compare the code without the names of variables and helpers, and
+    without the order of the parameters of join points, which Lean chooses by hash.
 - **Not tested:** CI does not run the attack suite of `accept`, which takes longer than ten minutes. A change
   of the gate needs a run by hand. An elaborator of the user's that attacks the process it runs in, and with
   it the handover.
@@ -316,6 +345,12 @@ inductive reaching it through its constructor list. A smoke test also checks tha
 the inductive's recursor; this does not isolate the `recInfo.all` edge, because the recursor's type already
 names the inductive. The axiom is not in `pureKernelTheorems`, and no shipped or registered declaration
 depends on it. Only `LeanNativeTests` imports the file; `LeanNative` and `LeanNativeProofs` do not.
+
+`LeanNative/Tests/FlatLoopsTests.lean`, 175 lines
+
+Test of the flat loops, run at elaboration time. It calls `panic` on purpose, in `panicked`, while the pinned module is loaded, and
+asserts that the build then keeps stock's module and that the receipt has the message. Only `LeanNativeTests` imports the file;
+neither the compiler nor any kernel proof does.
 
 `benchmarks/G10Pool.lean`, 114 lines
 
