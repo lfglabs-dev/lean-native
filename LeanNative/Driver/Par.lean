@@ -46,7 +46,8 @@ def workersOf (args : List String) (mode : BackendMode) (enableDataflow fromOlea
         throw s!"[lean-native] {flagName}: {opt} given twice"
     if !["-O0", "-O1", "-O2", "-O3"].contains (findFlagValue args "--opt" "-O3") then
       throw s!"[lean-native] {flagName} supports --opt=-O0..-O3"
-    if findFlagValue args "--lto" "off" != "off" then throw s!"[lean-native] {flagName} requires --lto=off"
+    if !["off", "thin"].contains (findFlagValue args "--lto" "off") then
+      throw s!"[lean-native] {flagName} supports --lto=off and --lto=thin"
     return if W > 1 then some W else none
   | _ => throw s!"[lean-native] {flagName} given more than once"
 where
@@ -59,18 +60,22 @@ where
       else findFlagValue rest flag dflt
 
 /-- Contract rule 13. -/
-def minItems (W : Nat) : Nat := if W ≤ 4 then 65536 else 1048576
+def minItems (W : Nat) : Nat := if W ≤ 4 then 131072 else 1048576
 
 /-- The smallest number of bytes that a fold gives to threads: the least power of two at which every threaded round of
     Adler-32 was faster than every sequential one (`verification/par-bytes/bench.py --small`). -/
 def minBytes (W : Nat) : Nat := if W ≤ 4 then 65536 else if W ≤ 8 then 131072 else 262144
 
+/-- The same for a reduction of words over bytes. The loops measured were vectorised and took about 0.1 ns a byte, a
+    twentieth of Adler-32. LLVM does not vectorise every accepted step; for a slower one the bound is only cautious. -/
+def minRedBytes : Nat := 4194304
+
 def minOf (p : ThreadRules.Plan) (W : Nat) : Nat :=
-  match p with | .sum _ => minItems W | .fold _ => minBytes W
+  match p with | .sum .. => minItems W | .fold F => if F.red?.isSome then minRedBytes else minBytes W
 
 /-- What a parallel build adds to its cache keys: declaration entries and the stage-4 receipt. -/
 def cacheTag (W : Nat) : String :=
-  s!"\npar={ThreadRules.interfaceVersion}\nworkers={W}\nmin_n={minItems W}\nmin_bytes={minBytes W}"
+  s!"\npar={ThreadRules.interfaceVersion}\nworkers={W}\nmin_n={minItems W}\nmin_bytes={minBytes W}\nmin_red_bytes={minRedBytes}"
 
 /-- `--zero` keeps coreutils from marking a path that contains a backslash or a newline. -/
 def sha256Of (path : String) : IO String := do
@@ -235,6 +240,8 @@ def sequentialCandidates (env : Lean.Environment) (kept : List (String × Lean.E
     (LeanNative.Dataflow.extractNormalized c.2 0).isNone ||
       (kept.any (·.1 == c.1) && ThreadRules.addedAlone env known c.2)
 
+/-- Without LTO, also when `--lto=thin` is given: the checks read the machine code that is linked. `ltoMode` is for the
+    sequential build after a refusal, which is the same as without `--dataflow-workers`. -/
 def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (ltoMode optFlag outBin : String)
     (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (pick : Pick := pickRecognised) :
     IO (Except Refused Built) := do
@@ -250,11 +257,13 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
       | .error _ => rawMod
     -- the marked function is not offered to the sequential rewrite, which would replace the loop
     let cands := all.filter fun c => some c.1 != name?
-    let (closed, recp) ← classifyFromIngested srcPath markedMod fallbacks mode arch ltoMode true cands (unmarked picked.toOption)
+    let staticRuntime ← IR.onlyInitAndStd env.header.moduleNames
+    let (closed, recp) ← classifyFromIngested srcPath markedMod fallbacks mode arch "off" true cands (unmarked picked.toOption)
+    let recp := { recp with staticRuntime }
     let sequential : Sequential := do
       let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch ltoMode true
         (← sequentialCandidates env all)
-      return (closed, recp, cOut)
+      return (closed, { recp with staticRuntime }, cOut)
     return (closed, recp, cOut, picked, hasStartup env, sequential)
   let refuse (reason : String) : Except Refused Built := .error (reason, sequential)
   let (f, e, _) ← match picked with | .ok c => pure c | .error why => return refuse why
@@ -267,7 +276,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
   -- A caller of a thread operation has no entry: its LLVM text does not parse before the calls are redirected.
   let withOps := ThreadRules.withThreadOps m f e
   let pending ← IO.mkRef (#[] : Array (System.FilePath × String))
-  let some (base, stats) ← ArtifactCache.assembleCachedModule? withOps arch ltoMode none (cacheTag W)
+  let some (base, stats) ← ArtifactCache.assembleCachedModule? withOps arch "off" none (cacheTag W)
     (fun p t => pending.modify (·.push (p, t))) (·.body.callees.any ThreadRules.reserved) | return refuse "lowerPar"
   if LeanNative.Backend.LLVMLower.assembleModule withOps arch != some base then return refuse "lowerPar"
   let some ll := ThreadRules.lowerParFrom base m f e W minN | return refuse "lowerPar"
@@ -283,7 +292,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
   try
     let staged := (stage / name).toString
     try
-      let _ ← buildExecutableFromClassified m recp stockC staged arch optFlag ltoMode (some text)
+      let _ ← buildExecutableFromClassified m recp stockC staged arch optFlag "off" (some text)
         fun paths => do inputs.set (← inputSymbols paths)
     catch ex =>
       IO.eprintln s!"{ex}"
@@ -311,7 +320,7 @@ def tryBuild (args : List String) (srcPath : String) (mode : BackendMode) (arch 
   let some W ← IO.ofExcept (workersOf args mode enableDataflow fromOlean (← glibcHost)) | return (false, none)
   match ← buildParallel srcPath mode arch ltoMode optFlag outBin W (← ingestMutantFromEnv) with
   | .ok (recp, stats, json) =>
-    let policy := ArtifactCache.computePolicyBlake3 mode arch ltoMode optFlag enableDataflow
+    let policy := ArtifactCache.computePolicyBlake3 mode arch "off" optFlag enableDataflow
     let policyDigest := ArtifactCache.blake3Str (policy ++ cacheTag W)
     let _ ← ArtifactCache.emitStage4Receipt (← targetDigest) policyDigest recp stats stage4Out
     if !recPath.isEmpty then ArtifactCache.writeFileAtomic recPath (json ++ "\n")

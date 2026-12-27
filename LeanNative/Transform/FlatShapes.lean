@@ -8,10 +8,15 @@ every such loop of 2 to `maxVars` variables `Transform/FlatLoops.lean` defines o
 that the loop of the library is equal to it, for every monad (`while`: for `Id`) and without a monad law.
 The index into an array is a machine word if the length fits in one, as in every array that memory can hold, else a `Nat`.
 
+The function that stands for the loop takes what the loop takes, in the same order and each once, so an effect in computing one
+of them (`dbgTrace`) happens as before. The proof about `while` is part of the function, a `partial_fixpoint`. It says that a result is the
+library's, not that there is one: a version that repeats a finished round for ever would be accepted too
+(`Tests/FlatLoopsTests.lean` shows it). That this one stops when the library's does is read off its text.
+
 The definitions and proofs are written once, as text over the number of variables (`shapeText`), and `flat_loops`
 elaborates them there when the compiler is built. `build-exe` takes them from the `.olean` of that file that has the digest
-recorded then (`Driver/PinnedModule.lean`), and puts them into a program after Lean has elaborated it
-(`Driver/FlatLoopsCompile.lean`). -/
+recorded then (`Driver/PinnedModule.lean`), and adds them to a program after Lean has compiled it
+(`Driver/FlatLoops.lean`). -/
 
 namespace LeanNative.Transform.FlatLoops
 open Lean Elab
@@ -59,6 +64,19 @@ theorem while_step {β : Type u} (f : Unit → β → Id (ForInStep β)) (b : β
       | .done s => s
       | .yield s => forIn (m := Id) Lean.Loop.mk s f :=
   Lean.Loop.forIn_eq_of_monadTail (m := Id)
+
+section
+open Lean.Order
+
+/-- There is one such value, so any order on them will do, and a recursion that gives them is monotone. -/
+@[reducible] def oneValue {α : Sort u} (x : α) : CCPO { s : α // s = x } where
+  rel _ _ := True
+  rel_refl := trivial
+  rel_trans _ _ := trivial
+  rel_antisymm {a b} _ _ := Subtype.ext (a.2.trans b.2.symm)
+  has_csup _ := ⟨⟨x, rfl⟩, fun _ => ⟨fun _ _ _ => trivial, fun _ => trivial⟩⟩
+
+end
 
 end LeanNative.Flat
 "
@@ -117,30 +135,31 @@ universe u v w
   let body := match s.kind with
     | .while => s!"
 section
-local instance \{α : Sort u} (x : α) : Nonempty \{ s : α // s = x } := ⟨⟨x, rfl⟩⟩
+attribute [local instance] oneValue
 
-@[specialize] partial def {n}Core \{{args "α"} : Type u} (f : Unit → {S} → Id (ForInStep {S})) {binders} :
+@[specialize] def {n}Core \{{args "α"} : Type u} (f : Unit → {S} → Id (ForInStep {S})) {binders} :
     \{ s : {S} // s = forIn (m := Id) Lean.Loop.mk ({tuple "a"} : {S}) f } :=
   match h : f () {tuple "a"} with
   | .done s => ⟨s, by rw [while_step, h]⟩
   | .yield {tuple "b"} => ⟨({n}Core f {args "b"}).val,
       ({n}Core f {args "b"}).property.trans (by rw [while_step f {tuple "a"}, h])⟩
+partial_fixpoint monotonicity (show Lean.Order.monotone _ from fun _ _ _ {blanks} => trivial)
 end
 
-@[inline] def {n} \{{args "α"} : Type u} (f : Unit → {S} → Id (ForInStep {S})) {binders} : Id {S} :=
+@[inline] def {n} \{{args "α"} : Type u} {binders} (f : Unit → {S} → Id (ForInStep {S})) : Id {S} :=
   ({n}Core f {args "a"}).val
 
-theorem {n}_eq \{{args "α"} : Type u} {binders} (l : Lean.Loop) (f : Unit → {S} → Id (ForInStep {S})) :
-    forIn (m := Id) l ({tuple "a"} : {S}) f = {n} f {args "a"} :=
+theorem {n}_eq \{{args "α"} : Type u} {binders} (f : Unit → {S} → Id (ForInStep {S})) :
+    forIn (m := Id) Lean.Loop.mk ({tuple "a"} : {S}) f = {n} {args "a"} f :=
   ({n}Core f {args "a"}).property.symm
 "
     | .range => s!"
-@[specialize] def {n} {monadic} (r : Std.Legacy.Range)
+@[specialize] def {n}N {monadic} (r : Std.Legacy.Range)
     (f : Nat → {S} → m (ForInStep {S})) {binders} (i : Nat) : m {S} := do
   if i < r.stop then
     match ← f i {tuple "a"} with
     | .done s => pure s
-    | .yield {tuple "b"} => {n} r f {args "b"} (i + r.step)
+    | .yield {tuple "b"} => {n}N r f {args "b"} (i + r.step)
   else pure {tuple "a"}
 termination_by r.stop - i
 decreasing_by exact Nat.sub_lt_sub_left (by assumption) (Nat.lt_add_of_pos_right r.step_pos)
@@ -148,26 +167,29 @@ decreasing_by exact Nat.sub_lt_sub_left (by assumption) (Nat.lt_add_of_pos_right
 theorem {n}_loop {monadic} (r : Std.Legacy.Range)
     (f : Nat → {S} → m (ForInStep {S})) (k : Nat) : ∀ {binders} (i : Nat),
     (r.stop - i + r.step - 1) / r.step = k →
-    forIn (List.range' i k r.step) ({tuple "a"} : {S}) f = {n} r f {args "a"} i := by
+    forIn (List.range' i k r.step) ({tuple "a"} : {S}) f = {n}N r f {args "a"} i := by
   induction k with
   | zero =>
     intro {args "a"} i hk
-    unfold {n}
+    unfold {n}N
     rw [ite_eq_right (steps_zero r hk)]
     rfl
   | succ k ih =>
     intro {args "a"} i hk
     have hs := steps_succ r hk
-    unfold {n}
+    unfold {n}N
     rw [ite_eq_left hs.1, List.range'_succ, List.forIn_cons]
     congr 1; funext s
     cases s with
     | done s => rfl
     | yield s => exact ih {blanks} _ hs.2
 
+@[inline] def {n} {monadic} (r : Std.Legacy.Range) {binders}
+    (f : Nat → {S} → m (ForInStep {S})) : m {S} := {n}N r f {args "a"} r.start
+
 theorem {n}_eq {monadic} (r : Std.Legacy.Range) {binders}
     (f : Nat → {S} → m (ForInStep {S})) :
-    forIn r ({tuple "a"} : {S}) f = {n} r f {args "a"} r.start := by
+    forIn r ({tuple "a"} : {S}) f = {n} r {args "a"} f := by
   rw [Std.Legacy.Range.forIn_eq_forIn_range']
   exact {n}_loop r f _ {args "a"} r.start rfl
 "
@@ -233,12 +255,12 @@ theorem {n}W_eq {monadic} \{γ : Type w} (r : Array γ)
       exact (ih {blanks} (i + 1) (by rw [hs, Nat.sub_add_eq, hk]; rfl)).trans (by rw [hs])
 
 @[inline] def {n} {monadic} \{γ : Type w} (r : Array γ)
-    (f : γ → {S} → m (ForInStep {S})) {binders} : m {S} :=
+    {binders} (f : γ → {S} → m (ForInStep {S})) : m {S} :=
   if h : r.usize.toNat = r.size then {n}W r f r.usize h {args "a"} 0 else {n}N r f {args "a"} 0
 
 theorem {n}_eq {monadic} \{γ : Type w} (r : Array γ) {binders}
     (f : γ → {S} → m (ForInStep {S})) :
-    forIn r ({tuple "a"} : {S}) f = {n} r f {args "a"} := by
+    forIn r ({tuple "a"} : {S}) f = {n} r {args "a"} f := by
   rw [← Array.forIn_toList]
   refine ({n}_loop r f _ {args "a"} 0 rfl).trans ?_
   unfold {n}
@@ -247,22 +269,26 @@ theorem {n}_eq {monadic} \{γ : Type w} (r : Array γ) {binders}
   · rw [dite_eq_right h]
 "
     | .list => s!"
-@[specialize] def {n} {monadic} \{γ : Type w} (f : γ → {S} → m (ForInStep {S}))
+@[specialize] def {n}N {monadic} \{γ : Type w} (f : γ → {S} → m (ForInStep {S}))
     (r : List γ) {binders} : m {S} := do
   match r with
   | [] => pure {tuple "a"}
   | x :: r =>
     match ← f x {tuple "a"} with
     | .done s => pure s
-    | .yield {tuple "b"} => {n} f r {args "b"}
+    | .yield {tuple "b"} => {n}N f r {args "b"}
+
+@[inline] def {n} {monadic} \{γ : Type w} (r : List γ) {binders}
+    (f : γ → {S} → m (ForInStep {S})) : m {S} := {n}N f r {args "a"}
 
 theorem {n}_eq {monadic} \{γ : Type w} (r : List γ) {binders}
     (f : γ → {S} → m (ForInStep {S})) :
-    forIn r ({tuple "a"} : {S}) f = {n} f r {args "a"} := by
+    forIn r ({tuple "a"} : {S}) f = {n} r {args "a"} f := by
+  unfold {n}
   induction r generalizing {args "a"} with
   | nil => rfl
   | cons x r ih =>
-    unfold {n}
+    unfold {n}N
     rw [List.forIn_cons]
     congr 1; funext s
     cases s with

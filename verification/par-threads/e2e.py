@@ -19,7 +19,7 @@ def main (args : List String) : IO UInt32 := do
   IO.println s!"{sumSquares (UInt64.ofNat n)}"
   return 0
 """
-SIZES = (0, 1, 65535, 65536, 65537, 2000003)
+SIZES = (0, 1, 65536, 131071, 131072, 131073, 2000003)
 FN = "l_sumSquares"
 RT = "lean_native_rt_ctor_get_uint64"
 

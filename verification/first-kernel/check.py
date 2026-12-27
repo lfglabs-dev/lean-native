@@ -105,12 +105,17 @@ for k in ["receipt_key", "policy_blake3"]:
 if stage4["replaced"]["target_blake3"] != stage4["unreplaced"]["target_blake3"]: bad("stage 4: two targets")
 if not fields["replaced"] or stage4["replaced"]["summary"].get("kernel") != fields["replaced"]: bad("stage 4: not the fields of the kernel")
 if "kernel" in stage4["unreplaced"]["summary"]: bad("stage 4: a kernel in the receipt of a build without one")
-# the key of a build without a kernel is made of what it always was
+# the key of a build without a kernel is made of the LTO mode that such a build uses
 (WORK / "stage4.lean").write_text("""import LeanNative.Driver.ArtifactCache
+import LeanNative.Driver.BuildExe
 open Lean LeanNative LeanNative.Driver LeanNative.Driver.ArtifactCache
 def main (args : List String) : IO Unit := do
-  let policy := computePolicyBlake3 .hybrid IR.TargetArch.hostDefault "off" "-O3" (flatLoops := true)
-  for a in args.drop 1 do
+  let host := IR.TargetArch.hostDefault
+  let lto ← if args[1]! == "default" then LeanNative.Driver.BuildExe.defaultLtoMode .hybrid host false else pure args[1]!
+  let recorded ← LeanNative.Driver.BuildExe.policyLtoMode .hybrid lto host
+  IO.println recorded
+  let policy := computePolicyBlake3 .hybrid host recorded "-O3"
+  for a in args.drop 2 do
     let some r := parseStage4Receipt? (← IO.FS.readFile a) | throw (.userError a)
     let ok := verifyStage4Receipt r.receiptKey r.targetBlake3 r.policyBlake3 args[0]! r
     IO.println s!"{ok} {r.policyBlake3 == policy}"
@@ -123,9 +128,11 @@ for field in stage4["replaced"]["summary"].get("kernel", {}):
         else: del r["summary"]["kernel"][field]
         files.append(WORK / f"changed.{len(files)}.json"); files[-1].write_text(json.dumps(r))
 LIBS = ":".join(str(p) for p in [CC.parent.parent / "lib/lean", *ROOT.glob(".lake/packages/*/.lake/build/lib/lean")])
-r = subprocess.run(["lean", "--run", "stage4.lean", SIGNER, *map(str, files)], cwd=WORK, capture_output=True, text=True,
+LTO = next((a.split("=", 1)[1] for a in EXTRA if a.startswith("--lto=")), "default")
+r = subprocess.run(["lean", "--run", "stage4.lean", SIGNER, LTO, *map(str, files)], cwd=WORK, capture_output=True, text=True,
                    env=dict(ENV, LEAN_PATH=LIBS))
-want = ["true false", "true true"] + ["false false"] * (len(files) - 2)
+# this check runs with the toolchain of `lean-toolchain` on Linux, whose `clang` can link both objects with ThinLTO
+want = ["off" if LTO == "off" else "thin+stock", "true false", "true true"] + ["false false"] * (len(files) - 2)
 if r.stdout.splitlines() != want or len(files) < 10: bad(f"stage 4: signatures {r.stdout.split()}{r.stderr}")
 print(f"stage 4: {len(files) - 2} changed receipts refused", flush=True)
 
@@ -325,8 +332,8 @@ ALONE = WORK / "alone" / "bin" / "lean-native"; ALONE.parent.mkdir(parents=True)
 for where in ["in the project", "on LEAN_PATH"]:
     if where == "on LEAN_PATH": ENV["LEAN_PATH"] = str(WORK)
     flat("planted", {"path": "flat", "definitions": ["pair"]})
-    flat("planted", {"path": "ordinary", "reason": "the compiler's own module is missing"}, cc=ALONE)
-del ENV["LEAN_PATH"]
+    flat("planted", {"path": "ordinary", "definitions": [], "kept": {"pair": "the compiler's own module is missing"}}, cc=ALONE)
+ENV.pop("LEAN_PATH")
 if GIVEN_PATH is not None: ENV["LEAN_PATH"] = GIVEN_PATH
 shutil.rmtree(WORK / "LeanNative"); shutil.rmtree(WORK / "alone")
 print("flat loops: the compiler's own", flush=True)

@@ -42,31 +42,6 @@ theorem Is.xor {a b x y} (ha : Is vs i acc a x) (hb : Is vs i acc b y) : Is vs i
 
 /-! ## Source expressions -/
 
-/-- Values stay inside their word. -/
-theorem S.val_lt {ws : List W} {bo : Bool} {s : List Nat} {x : Nat} (hx : x ≤ 255) (hw : ∀ i < ws.length, s.getD i 0 < (ws.getD i .w8).card) :
-    ∀ e : S, e.typed ws bo = true → e.val s x < (e.width ws).card := by
-  intro e
-  induction e with
-  | comp i => intro h; exact hw i (by simpa [S.typed] using h)
-  | byte => intro _; simp only [S.val, S.width, W.card, W.bits]; omega
-  | lit w n => intro _; exact Nat.mod_lt _ w.card_pos
-  | cast w a _ => intro _; exact Nat.mod_lt _ w.card_pos
-  | bin w op a b iha ihb =>
-    intro h
-    simp only [S.typed, Bool.and_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨⟨⟨wa, wb⟩, ta⟩, tb⟩, _⟩ := h
-    have ha := iha ta; have hb := ihb tb
-    rw [wa] at ha; rw [wb] at hb
-    simp only [S.val, S.width]
-    cases op <;> simp only [WOp.val]
-    case add | sub | mul | shl => exact Nat.mod_lt _ w.card_pos
-    case div => exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha
-    case mod => exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) ha
-    case and => exact Nat.lt_of_le_of_lt Nat.and_le_left ha
-    case or => exact Nat.or_lt_two_pow ha hb
-    case xor => exact Nat.xor_lt_two_pow ha hb
-    case shr => rw [Nat.shiftRight_eq_div_pow]; exact Nat.lt_of_le_of_lt (Nat.div_le_self _ _) ha
-
 /-- `wrapE` gives `y % 2 ^ w` from an expression that holds `y % 2 ^ 64`. -/
 theorem is_wrap {w : W} {raw y : Nat} {e : Exp} (h : Is vs i acc e (y % 2 ^ 64)) (hy : y ≤ raw) :
     Is vs i acc (wrapE w raw e) (y % w.card) := by
@@ -222,7 +197,7 @@ theorem pack_eval : ∀ {es : List Exp} {l : List Nat}, es.length = l.length →
 /-! ## Step, join, result -/
 
 /-- `rowE` has the value of the row modulo `m`, and is small. -/
-theorem rowE_eval (h : F.Ok) {s : List Nat} (hs : Below F.dim F.m s) {e : Exp} (he : Is vs i acc e (F.packN s)) :
+theorem rowE_eval (h : F.Ok) (hn : F.red? = none) {s : List Nat} (hs : Below F.dim F.m s) {e : Exp} (he : Is vs i acc e (F.packN s)) :
     ∀ (row : List Nat) (k : Nat), k + row.length ≤ F.dim → (∀ a ∈ row, a < F.m) →
     match (((row.zipIdx k).filterMap fun (n, j) =>
       if n = 0 then none
@@ -240,7 +215,7 @@ theorem rowE_eval (h : F.Ok) {s : List Nat} (hs : Below F.dim F.m s) {e : Exp} (
     apply List.map_congr_left; intro j _
     simp only [Function.comp, List.getD_cons_succ]; congr 2; omega
   have m2 := h.m2
-  have m32 := h.m32
+  have m32 := (h.mat hn).m32
   have d3 := h.dim3
   induction row with
   | nil => intro k _ _; simp [sg]
@@ -341,35 +316,60 @@ theorem mapM_row {A : List (List Nat)} (hA : F.rows = some A) (hm : 0 < F.m) (i 
   · rw [show A.getD i [] = [] by simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (show A.length ≤ i by omega)]]
     simp
 
-theorem rowE_is (h : F.Ok) {s : List Nat} (hs : Below F.dim F.m s) {e : Exp} (he : Is vs i acc e (F.packN s)) {row : List Nat}
+theorem rowE_is (h : F.Ok) (hn : F.red? = none) {s : List Nat} (hs : Below F.dim F.m s) {e : Exp} (he : Is vs i acc e (F.packN s)) {row : List Nat}
     (hl : row.length = F.dim) (ha : ∀ a ∈ row, a < F.m) :
     match F.rowE e row with
     | none => sg F.dim (fun j => row.getD j 0 * s.getD j 0) % F.m = 0
     | some r => ∃ v, Is vs i acc r v ∧ v < 2 ^ 34 ∧ v % F.m = sg F.dim (fun j => row.getD j 0 * s.getD j 0) % F.m := by
-  have k := rowE_eval h hs he row 0 (by omega) ha
+  have k := rowE_eval h hn hs he row 0 (by omega) ha
   simp only [hl, Nat.zero_add] at k
   change (match F.rowE e row with
     | none => sg F.dim (fun j => row.getD j 0 * s.getD j 0) % F.m = 0
     | some r => ∃ v, Is vs i acc r v ∧ v < F.dim * F.m ∧ v % F.m = sg F.dim (fun j => row.getD j 0 * s.getD j 0) % F.m) at k
   have : F.dim * F.m ≤ 3 * F.m := Nat.mul_le_mul_right _ h.dim3
-  have := h.m32
+  have := (h.mat hn).m32
   revert k
   cases F.rowE e row with
   | none => exact id
   | some r => exact fun ⟨v, h1, h2, h3⟩ => ⟨v, h1, by omega, h3⟩
 
-theorem lit_m (h : F.Ok) : Is vs i acc (.lit F.m) F.m := is_lit (by have := h.m32; omega)
+theorem lit_m (h : F.Mat) : Is vs i acc (.lit F.m) F.m := is_lit (by have := h.m32; omega)
+
+/-- The operation of a reduction on words that hold the states. -/
+theorem red_join {o : Red} {e : S} (hr : F.red? = some (o, e)) {s r : List Nat} (hs : Below F.dim F.m s) (h' : Below F.dim F.m r)
+    {es er : Exp} (h1 : Is vs i acc es (F.packN s)) (h2 : Is vs i acc er (F.packN r)) :
+    Is vs i acc (o.exp es er) (F.packN [(o.eval (UInt64.ofNat (s.getD 0 0)) (UInt64.ofNat (r.getD 0 0))).toNat]) := by
+  rw [red_state hr hs] at h1; rw [red_state hr h'] at h2
+  show ((o.exp es er).eval vs i acc).toNat = _
+  rw [Red.exp_eval, UInt64.toNat_inj.mp h1, UInt64.toNat_inj.mp h2]; rfl
 
 /-- One turn of the loop is the source's step. -/
 theorem step_eval (h : F.Ok) {s : List Nat} {x : Nat} (hs : Below F.dim F.m s) (hx : x ≤ 255)
     (ha : acc.toNat = F.packN s) (hr : Is vs i acc (.read 1 .idx) x) :
     Is vs i acc F.step (F.packN (F.stepV s x)) := by
-  obtain ⟨A, hA, rows⟩ := h.rows_eq
-  have b := h.affine.below hs hx
+  cases hn : F.red? with
+  | some r =>
+    obtain ⟨o, e⟩ := r
+    obtain ⟨_, hm, _, op, _, hs'⟩ := red_some hn
+    have t := h.typed _ (by rw [hs']; exact List.mem_singleton.mpr rfl)
+    simp only [S.typed, Bool.and_eq_true] at t
+    have c : Is vs i acc (e.exp F.top (fun _ => .lit 0) (.read 1 .idx)) (e.val [0] x) := by
+      have z : ∀ i, ([0] : List Nat).getD i 0 = 0 := fun i => by cases i <;> simp
+      refine S.exp_eval ⟨fun i => by rw [z]; exact Nat.zero_le _, hx⟩ ?_ ?_ (fun _ => hr) _ t.1.2
+      · intro i _; rw [z]; exact W.card_pos _
+      · intro j _; rw [z]; exact is_lit (by decide)
+    rw [red_state hn hs] at ha ⊢
+    rw [red_step h hn _ hx]
+    simp only [step, hn]
+    show ((o.exp _ _).eval vs i acc).toNat = _
+    rw [Red.exp_eval, ← c, UInt64.ofNat_toNat, ← UInt64.toNat_inj.mp ha]; rfl
+  | none =>
+  obtain ⟨A, hA, rows⟩ := h.rows_eq hn
+  have b := h.below_step hs hx
   have m2 := h.m2
-  have m32 := h.m32
+  have m32 := (h.mat hn).m32
   unfold step
-  simp only [hA, Option.getD_some]
+  simp only [hn, hA, Option.getD_some]
   refine pack_eval (by simp [stepV]) (Below.radix h b) (by rw [b.len]; exact radix_dim h) ?_
   intro j hj
   have hj' : j < F.steps.length := by simpa using hj
@@ -387,46 +387,50 @@ theorem step_eval (h : F.Ok) {s : List Nat} {x : Nat} (hs : Below F.dim F.m s) (
   obtain ⟨al, av⟩ := rows j hj
   have av := av hs hx
   rw [lin_eq_sg al hs.len] at av
-  have row := rowE_is (vs := vs) (i := i) (acc := acc) h hs (e := .acc) ha al (mapM_row hA (by omega) j)
+  have row := rowE_is (vs := vs) (i := i) (acc := acc) h hn hs (e := .acc) ha al (mapM_row hA (by omega) j)
   simp only [List.getElem_map, List.getElem_zipIdx, Nat.zero_add]
   rw [e1, ← Nat.mod_eq_of_lt e2]
   refine Eq.trans ?_ av.symm
   split at row
   · next e => 
     simp only [e]
-    refine Eq.trans (c.mod (lit_m h)) ?_
+    refine Eq.trans (c.mod (lit_m (h.mat hn))) ?_
     conv => lhs; rw [← Nat.zero_add (S.val _ _ _)]
     exact mod_add_congr (by rw [row, Nat.zero_mod]) rfl
   · next r e =>
     simp only [e]
     obtain ⟨v, h1, h2, h3⟩ := row
-    exact Eq.trans ((h1.add c (by omega)).mod (lit_m h)) (mod_add_congr h3 rfl)
+    exact Eq.trans ((h1.add c (by omega)).mod (lit_m (h.mat hn))) (mod_add_congr h3 rfl)
 
 /-- The generated join. -/
 theorem join_eval (h : F.Ok) {s r : List Nat} {L : Nat} (hs : Below F.dim F.m s) (hr : Below F.dim F.m r) {es er eL : Exp}
     (h1 : Is vs i acc es (F.packN s)) (h2 : Is vs i acc er (F.packN r)) (h3 : Is vs i acc eL L) :
     Is vs i acc (F.join es er eL) (F.packN (F.joinV s r L)) := by
+  cases hn : F.red? with
+  | some q => simp only [join, joinV, hn]; exact red_join hn hs hr h1 h2
+  | none =>
   have m2 := h.m2
-  have m32 := h.m32
-  have b := below_joinV (F := F) (by omega) s r L
+  have m32 := (h.mat hn).m32
+  have b := below_joinV hn (by omega) s r L
   unfold join
-  refine pack_eval (by simp [joinV]) (Below.radix h b) (by rw [b.len]; exact radix_dim h) ?_
+  simp only [hn]
+  refine pack_eval (by simp [joinV, hn]) (Below.radix h b) (by rw [b.len]; exact radix_dim h) ?_
   intro j hj
   have hj : j < F.dim := by simpa using hj
   simp only [List.getElem_map, List.getElem_range]
-  rw [joinV, getD_map_range _ _ hj]
+  simp only [joinV, hn, getD_map_range _ _ hj]
   have sj := hs.lt j
   have rj := hr.lt j
   have sum := (unpack_eval h hs h1 hj).add (unpack_eval h hr h2 hj) (by omega)
-  have hn : F.nil.getD j [] = (List.range F.dim).map fun k =>
+  have he : F.nil.getD j [] = (List.range F.dim).map fun k =>
       if j = k then (entry (F.rows.getD []) j k + (F.m - 1)) % F.m else entry (F.rows.getD []) j k := by
     rw [nil, getD_map_range _ _ hj]
-  have row := rowE_is h hs h1 (row := F.nil.getD j []) (by rw [hn]; simp) (by
-    rw [hn]; intro a ha
+  have row := rowE_is h hn hs h1 (row := F.nil.getD j []) (by rw [he]; simp) (by
+    rw [he]; intro a ha
     obtain ⟨k, _, rfl⟩ := List.mem_map.mp ha
     split
     · exact Nat.mod_lt _ (by omega)
-    · obtain ⟨A, hA⟩ := Option.isSome_iff_exists.mp h.rows
+    · obtain ⟨A, hA⟩ := Option.isSome_iff_exists.mp (h.mat hn).rows
       simp only [hA, Option.getD_some, entry]
       by_cases hk : k < (A.getD j []).length
       · rw [show (A.getD j []).getD k 0 = (A.getD j [])[k] by
@@ -438,7 +442,7 @@ theorem join_eval (h : F.Ok) {s r : List Nat} {L : Nat} (hs : Below F.dim F.m s)
   split at row
   · next q =>
     simp only [q]
-    refine Eq.trans (sum.mod (lit_m h)) ?_
+    refine Eq.trans (sum.mod (lit_m (h.mat hn))) ?_
     conv => lhs; rw [← Nat.add_zero (_ + _)]
     exact mod_add_congr rfl (by rw [Nat.mul_mod, row, Nat.mul_zero])
   · next q =>
@@ -447,7 +451,7 @@ theorem join_eval (h : F.Ok) {s r : List Nat} {L : Nat} (hs : Below F.dim F.m s)
     have l1 : L % F.m < F.m := Nat.mod_lt _ (by omega)
     have l2 : v % F.m < F.m := Nat.mod_lt _ (by omega)
     have p : L % F.m * (v % F.m) ≤ (2 ^ 32 - 1) * (2 ^ 32 - 1) := Nat.mul_le_mul (by omega) (by omega)
-    refine Eq.trans ((sum.add ((h3.mod (lit_m h)).mul (h4.mod (lit_m h)) (by omega)) (by omega)).mod (lit_m h)) ?_
+    refine Eq.trans ((sum.add ((h3.mod (lit_m (h.mat hn))).mul (h4.mod (lit_m (h.mat hn))) (by omega)) (by omega)).mod (lit_m (h.mat hn))) ?_
     exact mod_add_congr rfl (mod_mul_congr (Nat.mod_mod _ _) ((Nat.mod_mod _ _).trans h6))
 
 /-- The generated result is the source's last expression. -/

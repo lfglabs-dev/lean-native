@@ -38,7 +38,11 @@ import LeanNative.Tests.ArtifactCacheAndFastpathTests
 import LeanNative.Tests.CountdownNoUnrollTests
 import LeanNative.Tests.ParCheckTests
 import LeanNative.Tests.ExportSymbolCollisionTests
+import LeanNative.Tests.ToolchainExportHybridTests
+import LeanNative.Tests.ToolchainExportStockTests
 import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.StockCodegenWorkerTests
+import LeanNative.Tests.RuntimeLinkTests
 import LeanNative.Tests.FlatLoopsTests
+import LeanNative.Tests.FlatLoopsStockTests
 import LeanNative.Tests.RoadmapAxiomTests
