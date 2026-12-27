@@ -11,7 +11,7 @@ namespace Entry
 
 open LeanNative.Backend.TargetIR LeanNative.Loop Loops
 
-variable {α β : Type} {n m : Nat} [Word α n] [Word β m]
+variable {α β : Type} {n m : Nat} [Word α n] [Word β m] {bits : Bool}
 
 /-! ## The elements as Lean has them -/
 
@@ -56,7 +56,7 @@ theorem summed_list (g : BitVec 64 → BitVec 64) (hn : n ≤ 32) (xs : Array α
   exact this.symm
 
 theorem foldTerm_den (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (g : Term m .word) (x : BitVec n) :
-    ((foldTerm n (g.widen 64 false)).den (x.setWidth 64)).setWidth m = g.den (x.setWidth m) := by
+    ((foldTerm n (g.widen 64 false) bits).den (x.setWidth 64)).setWidth m = g.den (x.setWidth m) := by
   have := x.isLt
   have := Nat.pow_le_pow_right (n := 2) (by omega) hn
   rw [foldTerm, Term.thin_den (by rw [BitVec.toNat_setWidth]; exact Nat.le_trans (Nat.mod_le ..) (by omega)), Term.simp_den,
@@ -65,10 +65,10 @@ theorem foldTerm_den (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m)
 
 /-- **The low bits of the kernel's word are the sum.** -/
 theorem summed_total (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (g : Term m .word) (i : Nat) (xs : Array α) :
-    (summed (foldTerm n (g.widen 64 false)).den (boxed xs) xs.size + BitVec.ofNat 64 i).setWidth m = Word.bits (total g i xs : β) := by
+    (summed (foldTerm n (g.widen 64 false) bits).den (boxed xs) xs.size + BitVec.ofNat 64 i).setWidth m = Word.bits (total g i xs : β) := by
   rw [summed_list _ hn, total, Word.bits_word, ← Array.foldl_toList]
   have main : ∀ (l : List α) (s : BitVec 64) (t : BitVec m), (s + BitVec.ofNat 64 i).setWidth m = t →
-      (l.foldl (fun a x => a + (foldTerm n (g.widen 64 false)).den ((Word.bits x).setWidth 64)) s + BitVec.ofNat 64 i).setWidth m =
+      (l.foldl (fun a x => a + (foldTerm n (g.widen 64 false) bits).den ((Word.bits x).setWidth 64)) s + BitVec.ofNat 64 i).setWidth m =
         l.foldl (fun a x => a + g.den ((Word.bits x).setWidth m)) t := by
     intro l
     induction l with
@@ -100,7 +100,7 @@ theorem met_list (op : Join) (g : BitVec 64 → BitVec 64) (i : Nat) (hn : n ≤
   exact this.symm
 
 theorem joinTerm_den (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (g : Term m .word) (x : BitVec n) :
-    (foldTerm n (g.widen 64 true)).den (x.setWidth 64) = (g.den (x.setWidth m)).setWidth 64 := by
+    (foldTerm n (g.widen 64 true) bits).den (x.setWidth 64) = (g.den (x.setWidth m)).setWidth 64 := by
   have := x.isLt
   have := Nat.pow_le_pow_right (n := 2) (by omega) hn
   rw [foldTerm, Term.thin_den (by rw [BitVec.toNat_setWidth]; exact Nat.le_trans (Nat.mod_le ..) (by omega)), Term.simp_den,
@@ -109,7 +109,7 @@ theorem joinTerm_den (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m)
 
 /-- **The kernel's word is the result, with zeros above.** -/
 theorem met_joined (op : Join) (hn : n ≤ 32) (nm : n ≤ m) (hm : m ≤ 64) (h0 : 0 < m) (g : Term m .word) (i : Nat) (xs : Array α) :
-    met op (foldTerm n (g.widen 64 true)).den (i % 2 ^ m) (boxed xs) xs.size = (Word.bits (joined op g i xs : β)).setWidth 64 := by
+    met op (foldTerm n (g.widen 64 true) bits).den (i % 2 ^ m) (boxed xs) xs.size = (Word.bits (joined op g i xs : β)).setWidth 64 := by
   rw [met_list op _ _ hn, joined, Word.bits_word, ← Array.foldl_toList]
   have start : BitVec.ofNat 64 (i % 2 ^ m) = (BitVec.ofNat m i).setWidth 64 := by
     apply BitVec.eq_of_toNat_eq

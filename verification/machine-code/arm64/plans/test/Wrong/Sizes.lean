@@ -43,3 +43,13 @@ run_meta do
   unless eight.any fun p => !p.fits do throwError "eight constants do not compile, or do not pass the limit"
   unless (planOf (.total 32 nearLimit 0)).any Plan.fits do throwError "no plan below the limit"
   logInfo "eight constants would pass the limit, and the plan has fewer"
+
+/-- The remainder of a `xor` by 1000, in itself, `depth` times. As products these would be too large from 9 on. -/
+def remainders (depth : Nat) : Term 64 .word :=
+  (List.range depth).foldl (fun a _ => .bin .mod (.bin .xor a (.lit 1)) (.lit 1000)) .x
+
+run_meta do
+  for depth in [1, 8, 9, 12, 16] do
+    unless (planOf (.total 32 (remainders depth) 0)).isSome do throwError "{depth} remainders have no plan"
+  if ((remainders 9).thin (2 ^ 32 - 1)).fits then throwError "9 remainders would fit as products"
+  logInfo "remainders of a xor have a plan"
