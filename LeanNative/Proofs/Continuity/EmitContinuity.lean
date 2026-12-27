@@ -1343,7 +1343,7 @@ theorem closeNativeCone_eq_fastCone (arch : TargetArch)
         rw [hOk]
         rfl
 
-private theorem assembleModule_congr {m1 m2 : Module} (arch : TargetArch)
+theorem assembleModule_congr {m1 m2 : Module} (arch : TargetArch)
     (hD : m1.decls = m2.decls) (hE : m1.externSigs = m2.externSigs) :
     assembleModule m1 arch = assembleModule m2 arch := by
   cases m1
@@ -1914,12 +1914,11 @@ theorem pipeEmitFnOK_of_fast {extSig : Sig} {raw : Module}
       simp [lowerModuleChecked, ha, hv]
     have hConeEq := closeNativeCone_eq_fastCone arch opt.externSigs
       (opt.decls.length + 1) opt.decls fb (by rw [hConeChecked]; rfl)
-    have hSelDecls : (selected filePath raw fb arch).decls = coneMod.decls := by
-      show (closeNativeCone arch opt.externSigs
-        (fun c => (lowerModuleChecked c arch).isSome)
-        (opt.decls.length + 1) opt.decls fb).1 = kept
-      rw [hConeEq]
-    have hSelExts : (selected filePath raw fb arch).externSigs = coneMod.externSigs := rfl
+    have hSelDecls : (selected filePath raw fb arch).decls = coneMod.decls :=
+      selected_decls_of_cone filePath hConeEq
+    have hSelExts : (selected filePath raw fb arch).externSigs = coneMod.externSigs := by
+      simp only [coneMod, opt]
+      exact selected_externSigs filePath raw fb arch
     have hSelChecked : lowerModuleChecked (selected filePath raw fb arch) arch = some ll := by
       simp only [lowerModuleChecked]
       rw [assembleModule_congr arch hSelDecls hSelExts]

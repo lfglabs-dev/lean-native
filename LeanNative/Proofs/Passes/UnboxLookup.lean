@@ -17,6 +17,7 @@ open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.UnboxScalarTuple
 open LeanNative.Proofs.Passes.HeapRename
+open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 
 theorem lookupBox_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h)
     {b raw : VarId} {s : ScalarTy} (hl : u.lookupBox? b s = some raw) :
@@ -58,7 +59,7 @@ theorem find_tuple {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h
   have hp := List.find?_some hf
   obtain ⟨t', tag, objs, scs⟩ := f
   simp only [beq_iff_eq] at hp
-  exact ⟨hp, hF.2 _ hmem⟩
+  exact ⟨hp, hF.2.1 _ hmem⟩
 
 theorem lookupObjField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h)
     {t fv : VarId} {idx : Nat} (hl : u.lookupObjField? t idx = some fv) :
@@ -73,6 +74,31 @@ theorem lookupObjField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFact
     obtain ⟨rfl, a, o, ht, ho, -, hobjs, hwf, -⟩ := find_tuple hF hf
     obtain ⟨v, hv, hov⟩ := mapM_getElem? hobjs hl
     exact ⟨a, o, v, ht, ho, hov, hv, hwf v (List.mem_of_getElem? hov)⟩
+
+/-- A hit on a held tuple: the projection of the live cell reads exactly that variable. -/
+theorem heldObjField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h)
+    {t fv : VarId} {idx : Nat} (hl : { u with localTuples := u.heldTuples }.lookupObjField? t idx = some fv)
+    {vs : Val} (ht' : env.lookup? t = some vs) {v : Val} (he : evalPrimOp (.projObj idx) [vs] h = some v) :
+    env.lookup? fv = some v := by
+  unfold UnboxEnv.lookupObjField? at hl
+  cases hf : u.heldTuples.find? (fun (id, _, _, _) => id == t) with
+  | none => simp [hf] at hl
+  | some f =>
+    have hp := List.find?_some hf
+    have hh := hF.2.2 _ (List.mem_of_find?_eq_some hf)
+    obtain ⟨t', tag, objs, scs⟩ := f
+    simp only [beq_iff_eq] at hp
+    subst hp
+    simp only [hf] at hl
+    obtain ⟨a, ovs, svs, ht, -, hobjs, -, hc⟩ := hh
+    rw [ht] at ht'; cases ht'
+    obtain ⟨w, hw, hov⟩ := mapM_getElem? hobjs hl
+    simp only [evalPrimOp] at he
+    cases ho : h.lookup? a with
+    | none => simp [ho] at he
+    | some o =>
+      rw [ho, Option.bind_some, (hc o ho).1, hov] at he
+      cases he; exact hw
 
 theorem scRead_some {env : VarEnv} {v : VarId} {sS : ScalarTy} {p : ScalarTy × BitVec 64}
     (h0 : scRead env (v, sS) = some p) : ∃ bv, env.lookup? v = some (.word sS bv) ∧ p = (sS, sS.clamp bv) := by
@@ -164,7 +190,222 @@ theorem lookupScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UF
       obtain ⟨bv, hv, hb⟩ := lookupScalarVar_mirror hl hscs
       exact ⟨a, o, bv, ht, ho, e, hb, hv⟩
 
+theorem heldScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h)
+    {t fv : VarId} {off : Nat} {s : ScalarTy}
+    (hl : { u with localTuples := u.heldTuples }.lookupScalarField? t off s = some fv)
+    {vs : Val} (ht' : env.lookup? t = some vs) {v : Val}
+    (he : evalPrimOp (.projScalar off s) [vs] h = some v) :
+    ∃ bv, env.lookup? fv = some (.word s bv) ∧ v = .word s (s.clamp bv) := by
+  unfold UnboxEnv.lookupScalarField? at hl
+  cases hf : u.heldTuples.find? (fun (id, _, _, _) => id == t) with
+  | none => simp [hf] at hl
+  | some f =>
+    have hp := List.find?_some hf
+    have hh := hF.2.2 _ (List.mem_of_find?_eq_some hf)
+    obtain ⟨t', tag, objs, scs⟩ := f
+    simp only [beq_iff_eq] at hp
+    subst hp
+    simp only [hf] at hl
+    obtain ⟨a, ovs, svs, ht, -, hobjs, hscs, hc⟩ := hh
+    rw [ht] at ht'; cases ht'
+    simp only [evalPrimOp] at he
+    cases ho : h.lookup? a with
+    | none => simp [ho] at he
+    | some o =>
+      have hlen : objs.length = o.objs.length := (hc o ho).1 ▸ mapM_length' hobjs
+      simp only [Option.bind_eq_bind, Option.bind_some, hlen] at hl
+      simp only [ho, Option.bind_eq_bind, Option.bind_some] at he
+      by_cases e : off < o.objs.length * 8
+      · simp [e] at hl
+      · simp only [e, ↓reduceIte] at hl he
+        obtain ⟨bv, hv, hb⟩ := lookupScalarVar_mirror hl hscs
+        rw [(hc o ho).2, hb] at he
+        exact ⟨bv, hv, by simpa using he.symm⟩
+
 /-! ## Heap cells -/
+
+/-- Same addresses at most, with the same fields: what an increment or a drop leaves. -/
+def Fewer (h h' : Heap) : Prop :=
+  h'.nextAddr = h.nextAddr ∧ ∀ a o', h'.lookup? a = some o' →
+    ∃ o, h.lookup? a = some o ∧ o'.objs = o.objs ∧ o'.scalars = o.scalars
+
+theorem Fewer.older {h h' : Heap} (a : Fewer h h') : Older h h' :=
+  ⟨Nat.le_of_eq a.1.symm, fun x o _ ho => a.2 x o ho⟩
+
+theorem Fewer.trans {h1 h2 h3 : Heap} (a : Fewer h1 h2) (b : Fewer h2 h3) : Fewer h1 h3 := by
+  refine ⟨b.1.trans a.1, fun x o ho => ?_⟩
+  obtain ⟨o2, h2', e1, e2⟩ := b.2 x o ho
+  obtain ⟨o1, h1', e3, e4⟩ := a.2 x o2 h2'
+  exact ⟨o1, h1', e1.trans e3, e2.trans e4⟩
+
+theorem fewer_refl (h : Heap) : Fewer h h := ⟨rfl, fun _ o ho => ⟨o, ho, rfl, rfl⟩⟩
+
+theorem fewer_rc {h : Heap} {a : Addr} {o : HeapObj} (ho : h.lookup? a = some o) {n : Nat} (hn : 1 ≤ n) :
+    Fewer h (h.writeCell a { o with rc := n }) := by
+  refine ⟨rfl, fun b o' ho' => ?_⟩
+  by_cases e : a = b
+  · subst e
+    rw [lookup_writeCell_self _ _ _ hn] at ho'; cases ho'
+    exact ⟨o, ho, rfl, rfl⟩
+  · rw [lookup_writeCell_ne _ _ e] at ho'; exact ⟨o', ho', rfl, rfl⟩
+
+theorem fewer_erase (h : Heap) (a : Addr) : Fewer h (h.eraseCell a) := by
+  refine ⟨rfl, fun b o' ho' => ?_⟩
+  by_cases e : a = b
+  · subst e; rw [lookup_eraseCell_self] at ho'; cases ho'
+  · rw [lookup_eraseCell_ne _ e] at ho'; exact ⟨o', ho', rfl, rfl⟩
+
+theorem fewer_decList {f : Nat}
+    (hA : ∀ {h h' : Heap} {v : Val} {n : Nat}, heapRcDecAux f h v n = some h' → Fewer h h') :
+    ∀ {vs : List Val} {h h' : Heap}, heapRcDecList f h vs = some h' → Fewer h h'
+  | [], h, h', e => by simp only [heapRcDecList] at e; cases e; exact fewer_refl h
+  | v :: vs, h, h', e => by
+    simp only [heapRcDecList] at e
+    obtain ⟨h1, e1, e2⟩ := Option.bind_eq_some_iff.mp e
+    exact (hA e1).trans (fewer_decList hA e2)
+
+theorem fewer_decAux : ∀ (f : Nat) {h h' : Heap} {v : Val} {n : Nat},
+    heapRcDecAux f h v n = some h' → Fewer h h' := by
+  intro f
+  induction f with
+  | zero =>
+    intro h h' v n e
+    cases n with
+    | zero => simp only [heapRcDecAux] at e; split at e <;> cases e; exact fewer_refl h
+    | succ n =>
+      cases v <;> simp only [heapRcDecAux] at e
+      case ptr a =>
+        obtain ⟨o, ho, e⟩ := Option.bind_eq_some_iff.mp e
+        repeat' split at e
+        all_goals first | contradiction | cases e
+        exact fewer_rc ho (by omega)
+      all_goals cases e; exact fewer_refl h
+  | succ f ih =>
+    intro h h' v n e
+    cases n with
+    | zero => simp only [heapRcDecAux] at e; split at e <;> cases e; exact fewer_refl h
+    | succ n =>
+      cases v <;> simp only [heapRcDecAux] at e
+      case ptr a =>
+        obtain ⟨o, ho, e⟩ := Option.bind_eq_some_iff.mp e
+        split at e
+        · contradiction
+        split at e
+        · cases e; exact fewer_rc ho (by omega)
+        · exact (fewer_erase h a).trans (fewer_decList ih e)
+      all_goals cases e; exact fewer_refl h
+
+theorem fewer_dec {h h' : Heap} {v : Val} {n : Nat} (e : heapRcDec h v n = some h') : Fewer h h' :=
+  fewer_decAux _ e
+
+theorem fewer_inc {h h' : Heap} {v : Val} {n : Nat} (e : heapRcInc h v n = some h') : Fewer h h' := by
+  unfold heapRcInc at e
+  split at e
+  · split at e <;> cases e; exact fewer_refl h
+  · rename_i hn
+    have hn' : n ≠ 0 := fun e => hn (by simp [e])
+    split at e
+    · cases e; exact fewer_refl h
+    · cases e; exact fewer_refl h
+    · cases e; exact fewer_refl h
+    · split at e
+      · cases e
+      · rename_i ho; cases e; exact fewer_rc ho (by omega)
+
+theorem Fewer.alive {h h' : Heap} (a : Fewer h h') {v : Val} (hv : valWellFormed h' v = true) :
+    valWellFormed h v = true := by
+  cases v with
+  | ptr b =>
+    simp only [valWellFormed, Heap.isLive] at hv ⊢
+    cases hb : h'.lookup? b with
+    | none => simp [hb] at hv
+    | some o => obtain ⟨o', ho', -⟩ := a.2 b o hb; simp [ho']
+  | word _ _ => rfl
+  | imm _ => rfl
+  | unit => rfl
+
+theorem dec_alive {h h' : Heap} {v : Val} {n : Nat} (e : heapRcDec h v n = some h') :
+    valWellFormed h v = true := by
+  cases v with
+  | ptr a =>
+    unfold heapRcDec at e
+    cases n with
+    | zero => simp only [heapRcDecAux] at e; split at e <;> first | assumption | cases e
+    | succ n =>
+      simp only [heapRcDecAux] at e
+      obtain ⟨o, ho, -⟩ := Option.bind_eq_some_iff.mp e
+      simp [valWellFormed, Heap.isLive, ho]
+  | word _ _ => rfl
+  | imm _ => rfl
+  | unit => rfl
+
+theorem inc_alive {h h' : Heap} {v : Val} {n : Nat} (e : heapRcInc h v n = some h') :
+    valWellFormed h v = true := by
+  unfold heapRcInc at e
+  split at e
+  · split at e <;> first | assumption | cases e
+  · cases v with
+    | ptr a =>
+      dsimp only at e
+      split at e
+      · cases e
+      · rename_i ho; simp [valWellFormed, Heap.isLive, ho]
+    | word _ _ => rfl
+    | imm _ => rfl
+    | unit => rfl
+
+/-- `witnessed x w k`: a run of `k` shows that the value of `x` is alive. -/
+theorem witnessed_alive {prog : ProgEnv} {x : VarId} {v : Val} : ∀ (k : Code) {w : Nat}
+    {env : VarEnv} {js : JPEnv} {h : Heap} {Q : Val → Heap → Prop}, witnessed x w k = true → env.lookup? x = some v →
+    OmniEval prog env js h k Q → valWellFormed h v = true
+  | .rcInc y n k, 0, _, _, _, _, hw, _, _ | .rcDec y n k, 0, _, _, _, _, hw, _, _
+  | .letLit _ _ _ k, 0, _, _, _, _, hw, _, _ | .letOp _ _ _ _ k, 0, _, _, _, _, hw, _, _
+  | .alloc .., 0, _, _, _, _, hw, _, _ | .ret _, 0, _, _, _, _, hw, _, _ => by simp [witnessed] at hw
+  | .rcInc y n k, w+1, _, _, _, _, hw, hx, hE => by
+    cases hE with
+    | rcInc hl hi hk =>
+      simp only [witnessed, Bool.or_eq_true, beq_iff_eq] at hw
+      rcases hw with rfl | hw
+      · rw [hx] at hl; cases hl; exact inc_alive hi
+      · exact (fewer_inc hi).alive (witnessed_alive k hw hx hk)
+  | .rcDec y n k, w+1, _, _, _, _, hw, hx, hE => by
+    cases hE with
+    | rcDec hl hi hk =>
+      simp only [witnessed, Bool.or_eq_true, beq_iff_eq] at hw
+      rcases hw with rfl | hw
+      · rw [hx] at hl; cases hl; exact dec_alive hi
+      · exact (fewer_dec hi).alive (witnessed_alive k hw hx hk)
+  | .letLit dst _ _ k, w+1, _, _, _, _, hw, hx, hE => by
+    cases hE with
+    | letLit hk =>
+      simp only [witnessed, Bool.and_eq_true, bne_iff_ne, ne_eq] at hw
+      exact witnessed_alive k hw.2 (by rw [lookup_bind]; simp [Ne.symm hw.1, hx]) hk
+  | .letOp dst _ _ _ k, w+1, _, _, _, _, hw, hx, hE => by
+    cases hE with
+    | letOp _ _ hk =>
+      simp only [witnessed, Bool.and_eq_true, bne_iff_ne, ne_eq] at hw
+      exact witnessed_alive k hw.2 (by rw [lookup_bind]; simp [Ne.symm hw.1, hx]) hk
+  | .alloc _ _ objs _ _, _+1, _, _, h, _, hw, hx, hE => by
+    cases hE with
+    | alloc hm _ ha _ =>
+      simp only [witnessed, List.contains_iff_mem] at hw
+      obtain ⟨i, hi⟩ := List.getElem?_of_mem (List.mem_of_mem_take hw)
+      obtain ⟨w, hw', hv⟩ := mapM_getElem? hm hi
+      rw [hx] at hw'; cases hw'
+      unfold heapAlloc at ha
+      split at ha
+      · cases ha
+      · rename_i hall
+        simp only [Bool.not_eq_true', Bool.not_eq_false, List.all_eq_true] at hall
+        exact hall _ (List.mem_of_getElem? hv)
+  | .ret _, _+1, _, _, _, _, hw, hx, hE => by
+    cases hE with
+    | ret hl hv _ =>
+      simp only [witnessed, beq_iff_eq] at hw
+      subst hw; rw [hx] at hl; cases hl; exact hv
+  | .reuse .., _, _, _, _, _, hw, _, _ | .call .., _, _, _, _, _, hw, _, _ | .cases .., _, _, _, _, _, hw, _, _
+  | .jp .., _, _, _, _, _, hw, _, _ | .jmp .., _, _, _, _, _, hw, _, _ | .guard .., _, _, _, _, _, hw, _, _
+  | .unreachable, _, _, _, _, _, hw, _, _ => by simp [witnessed] at hw
 
 theorem heapRcInc_keep {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n = some h') :
     ∀ a o, h.lookup? a = some o → ∃ o', h'.lookup? a = some o' ∧ o'.tag = o.tag ∧

@@ -86,7 +86,7 @@ def program():
     return data
 
 
-TREE = '7d241c0838f25887fbb29d63a366b4e3d2befcc8932d12c8d48a9e04eb150309'
+TREE = 'e09bf73d9c4832335915bb6f910d8cdb1b613bd5071487ec077345777c0be217'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
 INGEST = 'IR/LCNFIngest'
@@ -357,11 +357,12 @@ PROOF_GAP_LEDGER = [
 def load_pure_kernel_audit_set() -> set[str]:
     """Extract all theorem constant names registered in `AxiomAudit.pureKernelTheorems`."""
     audit_text = (ROOT / 'LeanNative/Proofs/AxiomAudit.lean').read_text(encoding='utf-8')
-    m = re.search(r'def pureKernelTheorems\s*:\s*List Name\s*:=\s*\[(.*?)\n  \]', audit_text, re.S)
-    if not m:
-        raise ValueError('could not parse pureKernelTheorems in LeanNative/Proofs/AxiomAudit.lean')
+    parts = re.findall(r'def (pureKernelTheorems\w+)\s*:\s*List Name\s*:=(.*?)\n  \]', audit_text, re.S)
+    whole = re.search(r'def pureKernelTheorems\s*:\s*List Name\s*:=([^\n]*)', audit_text)
+    if not parts or not whole or whole.group(1).strip().split(' ++ ') != [n for n, _ in parts]:
+        raise ValueError('pureKernelTheorems in LeanNative/Proofs/AxiomAudit.lean is not the sum of its parts')
     # A trailing prime distinguishes Lean names such as envRel_bind and envRel_bind'.
-    return set(re.findall(r"``([A-Za-z0-9_.']+)", m.group(1)))
+    return {n for _, body in parts for n in re.findall(r"``([A-Za-z0-9_.']+)", body)}
 
 
 def locate(files, module, name, kind='def', audited_pure: set[str] | None = None):
@@ -504,7 +505,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '0fde955944fc4508c5e456b6b1be831490b3ef19bd0351551ffd4c7e1b748f27'
+TRUSTED_TEXT = '0de141467510d5a6b55752154391182279cd2caac39abace4fb31816de0f659d'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.
@@ -786,6 +787,7 @@ def report(artifact_receipt: dict | None = None):
         ('perceus-reuse', 'PerceusReuse.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
         ('nat-countdown-spec', 'NatCountdownSpec.runModule'),
+        ('range-spec', 'RangeSpec.runModule'),
     ]:
         raise ValueError('review default pass inventory')
 

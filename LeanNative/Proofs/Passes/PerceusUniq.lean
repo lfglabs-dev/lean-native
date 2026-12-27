@@ -31,6 +31,7 @@ namespace LeanNative.Proofs.Passes.PerceusUniq
 open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Transform.PerceusReuse
+open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
 open LeanNative.Proofs.Passes.PerceusFrag
 
 /-- Remove the variables an instruction mentions from the unique set. -/
@@ -47,8 +48,8 @@ mutual
 
 def luAlt (ov : List VarId) : Alt Code → Bool
   | .ctorAlt _ ob sb body =>
-    let ov1 := ob.foldl (fun acc v => setVarType acc v .obj) ov
-    let ov2 := sb.foldl (fun acc (v, s) => setVarType acc v (.scalar s)) ov1
+    let ov1 := ob.foldl forget ov
+    let ov2 := sb.foldl (fun acc p => forget acc p.1) ov1
     luCode ov2 [] body
   | .litAlt _ body => luCode ov [] body
 
@@ -60,24 +61,24 @@ def luOpt (ov : List VarId) : Option Code → Bool
   | none => true
   | some d => luCode ov [] d
 
-/-- The unique-slot check, with the pass's own `objVars` threading `ov` and the set `U` of
+/-- The unique-slot check, with the pass's own `boxes` threading `ov` and the set `U` of
     variables that hold a cell referenced by nothing else. -/
 def luCode (ov U : List VarId) : Code → Bool
-  | .letLit dst ty _ k => luCode (setVarType ov dst ty) (drop U (· == dst)) k
-  | .letOp dst ty op args k =>
-    luCode (setVarType ov dst ty) (drop U (fun x => (op == .copy && args.contains x) || x == dst)) k
+  | .letLit dst _ _ k => luCode (forget ov dst) (drop U (· == dst)) k
+  | .letOp dst _ op args k =>
+    luCode (noteOp ov dst op args) (drop U (fun x => (op == .copy && args.contains x) || x == dst)) k
   | .alloc dst _ objs scs k =>
-    luCode (setVarType ov dst .obj)
+    luCode (noteAlloc ov dst objs scs)
       (dst :: drop U (fun x => objs.contains x || scs.any (·.1 == x) || x == dst)) k
-  | .reuse dst _ _ _ _ k => luCode (setVarType ov dst .obj) [] k
+  | .reuse dst _ _ objs scs k => luCode (noteAlloc ov dst objs scs) [] k
   | .rcInc src _ k => luCode ov (drop U (· == src)) k
   | .rcDec slot n k =>
     if fuses ov slot n (perceusCode ov k) then fusedOK U slot k && luCode ov [] k
     else luCode ov (drop U (· == slot)) k
-  | .call dst ty _ _ k => luCode (setVarType ov dst ty) [] k
+  | .call dst _ _ _ k => luCode (forget ov dst) [] k
   | .cases _ alts default? => luAltList ov alts && luOpt ov default?
   | .jp _ params body k =>
-    luCode (params.foldl (fun acc p => setVarType acc p.id p.ty) ov) [] body && luCode ov [] k
+    luCode (params.foldl (fun acc p => forget acc p.id) ov) [] body && luCode ov [] k
   | .jmp _ _ => true
   | .guard _ fast ref => luCode ov [] fast && luCode ov [] ref
   | .ret _ => true
@@ -86,38 +87,41 @@ def luCode (ov U : List VarId) : Code → Bool
 end
 
 /-- **The unique-slot fragment.** -/
-def LocalUnique (m : Module) : Prop := ∀ d ∈ m.decls, luCode (initObjs d) [] d.body = true
+def LocalUnique (m : Module) : Prop := ∀ d ∈ m.decls, luCode [] [] d.body = true
 
 instance : DecidablePred LocalUnique := fun m =>
   inferInstanceAs (Decidable (∀ d ∈ m.decls, _ = true))
 
 /-! ## The three counterexamples are outside the fragment
 
-The bodies below are, verbatim, `PerceusReuseReject.reuseCode` (#99, `objVars = [x0]`),
-`PerceusAliasReject.aliasCode` (#100, `objVars = [x0, x1]`) and
+The bodies below are, verbatim, `PerceusReuseReject.reuseCode` (#99),
+`PerceusAliasReject.aliasCode` (#100) and
 `PerceusHeapAliasReject.heapAliasCode` (no parameters). `PerceusUniqReject` restates these for
 the modules once both stacks are on `main`. -/
 
 theorem luCode_rejects_liveRead :
-    luCode [0] [] (.rcDec 0 1 (.alloc 1 0 [] [] (.call 2 .obj "live" [0] (.ret 2)))) = false := by
+    luCode [] [] (.letOp 9 (.scalar .i64) (.projScalar 0 .i64) [0]
+      (.rcDec 0 1 (.alloc 1 0 [] [(9, .i64)] (.call 2 .obj "live" [0] (.ret 2))))) = false := by
   decide
 
 theorem luCode_rejects_paramAlias :
-    luCode [0, 1] [] (.rcDec 0 1 (.alloc 2 0 [] [] (.call 3 .obj "live" [1] (.ret 3)))) = false := by
+    luCode [] [] (.letOp 9 (.scalar .i64) (.projScalar 0 .i64) [0]
+      (.rcDec 0 1 (.alloc 2 0 [] [(9, .i64)] (.call 3 .obj "live" [1] (.ret 3))))) = false := by
   decide
 
 theorem luCode_rejects_heapAlias :
-    luCode [] [] (.alloc 0 0 [] [] (.alloc 1 1 [0] [] (.rcDec 0 1 (.alloc 2 0 [] [] (.ret 1))))) =
+    luCode [] [] (.letLit 9 (.scalar .i64) (.word .i64 7) (.alloc 0 0 [] [(9, .i64)]
+      (.alloc 1 1 [0] [] (.rcDec 0 1 (.alloc 2 0 [] [(9, .i64)] (.ret 1)))))) =
       false := by
   decide
 
 /-! ## The fragment is not vacuous -/
 
-/-- `f () := alloc x0 := ctor0; x1 := 7; dec x0; alloc x2 := ctor1 [] []; ret x2`. -/
+/-- `f () := x1 := 7; alloc x0 := ctor0 [] [x1]; dec x0; alloc x2 := ctor1 [] [x1]; ret x2`. -/
 def uniqDecl : Decl :=
   { name := "f", params := [], retTy := .obj,
-    body := .alloc 0 0 [] [] (.letLit 1 (.scalar .i64) (.word .i64 7)
-      (.rcDec 0 1 (.alloc 2 1 [] [] (.ret 2)))) }
+    body := .letLit 1 (.scalar .i64) (.word .i64 7) (.alloc 0 0 [] [(1, .i64)]
+      (.rcDec 0 1 (.alloc 2 1 [] [(1, .i64)] (.ret 2)))) }
 
 def uniqModule : Module := { moduleName := "uniq", decls := [uniqDecl] }
 
@@ -127,7 +131,8 @@ theorem uniqModule_not_fusionFree : ¬ FusionFree uniqModule := by decide
 
 /-- The pass does fuse the site. -/
 theorem uniqModule_fuses : (runDecl uniqDecl).body =
-    .alloc 0 0 [] [] (.letLit 1 (.scalar .i64) (.word .i64 7) (.reuse 2 0 1 [] [] (.ret 2))) := rfl
+    .letLit 1 (.scalar .i64) (.word .i64 7)
+      (.alloc 0 0 [] [(1, .i64)] (.reuse 2 0 1 [] [(1, .i64)] (.ret 2))) := rfl
 
 /-! ## `FusionFree` code is in the fragment -/
 

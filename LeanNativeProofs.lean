@@ -17,12 +17,15 @@ import LeanNative.Proofs.Equivalence.DisposableSpec
 import LeanNative.Proofs.Passes.PassProofsAndMutants
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
+import LeanNative.Proofs.Passes.SinkBoxDropProofs
+import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.CongruenceDagProofs
 import LeanNative.Proofs.Passes.DagEmbedProofs
 import LeanNative.Proofs.Passes.DagLandProofs
 import LeanNative.Proofs.Passes.FirewallProofs
 import LeanNative.Proofs.Passes.AiPccProofs
 import LeanNative.Proofs.Passes.AiPccJoinProofs
+import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.VeIRValidatorProofs
 import LeanNative.Proofs.SimdCandidates
 import LeanNative.Proofs.SimdLoweringProofs

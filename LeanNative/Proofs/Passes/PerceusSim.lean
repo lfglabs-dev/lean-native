@@ -34,7 +34,7 @@ theorem orLift_lift {n₀ : Nat} {ρ : AMap} {hR hO : Heap} (H : HeapRel n₀ ρ
 /-- **The Perceus simulation** on `FusionFree` code, for an address-insensitive oracle. -/
 theorem perceus_sim {n₀ : Nat} {progR progO : ProgEnv}
     (hDecls : progO.decls = progR.decls.map runDecl)
-    (hFF : ∀ d ∈ progR.decls, siteCode noFuseSite (initObjs d) d.body = true)
+    (hFF : ∀ d ∈ progR.decls, siteCode noFuseSite [] d.body = true)
     (hExtEq : progO.extCall = progR.extCall) (hX : ExtRename n₀ progO)
     {envR : VarEnv} {jpsR : JPEnv} {hR : Heap} {c : Code} {Q : Val → Heap → Prop}
     (hEv : OmniEval progR envR jpsR hR c Q) :
