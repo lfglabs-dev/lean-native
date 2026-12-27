@@ -96,6 +96,8 @@ import LeanNative.Proofs.Passes.GuardVectorProofs
 import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
+import LeanNative.Proofs.Passes.SinkBoxDropProofs
+import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.ValNormPost
 import LeanNative.Proofs.Passes.WordPeepholeRules2
@@ -1510,6 +1512,12 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.reject_rebound
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.reject_type_mismatch
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.forward_rebound_mutant_not_modRefines
+  , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.code_sim
+  , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.sinkBoxDrop_passSound
+  , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.sink_over_isShared_not_modRefines
+  , ``LeanNative.Proofs.Passes.PerceusUniq.perceusReuse_modRefines_of_localUnique
+  , ``LeanNative.Proofs.Passes.Own.wordSlot_not_fused
+  , ``LeanNative.Proofs.Passes.Own.fw_not_fused
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.natCountdownSpec_passSound
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.model_spec
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.countdown_fires

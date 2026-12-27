@@ -22,7 +22,7 @@ stage actually receives:
   1. the oracle is address-insensitive (`ExtRename`) and normalizing (`ExtNorm`),
   2. `InlineCases.runModule m` refines `m` under some admission `AdmI` (the single admitted stage,
      to be discharged by the InlineCases simulation), and
-  3. the module Perceus receives, `twoRounds (InlineCases.runModule m)`, is
+  3. the module that is fused, `SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))`, is
      `LocalUnique` (decidable, and implied by `FusionFree`), and
   4. the external oracle satisfies `ScalarSetter.SetterSpec` and `NatShimSpec`,
 
@@ -108,13 +108,13 @@ private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (twoRounds (InlineCases.runModule m))) :
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m)))) :
     ModRefines ext (pipelineAdm AdmI) m (beforeCountdown m) := by
   have h1 := ModRefines.mono_adm (A' := pipelineAdm AdmI) (fun _ _ _ _ _ hA => hA.1) hInline
   have h2 := ModRefines.mono_adm (A' := pipelineAdm AdmI) (fun _ _ _ _ _ hA => hA.2)
     (twoRounds_refines hX hN (InlineCases.runModule m) (.inl hSet))
   have h3 := ModRefines.mono_adm (A' := pipelineAdm AdmI)
-    (fun _ _ _ _ _ hA => unboxAdm_perceusAdm hA.2) (perceus_modRefines_of_localUnique hX _ hLU)
+    (fun _ _ _ _ _ hA => unboxAdm_perceusAdm hA.2) (perceusReuse_modRefines_of_localUnique hX _ hLU)
   have h4 := ModRefines.mono_adm (A' := pipelineAdm AdmI)
     (fun _ _ _ _ _ hA => unboxAdm_wpAdm hA.2)
     ((WordPeepholePass.wordPeephole_passSound hN
@@ -126,7 +126,7 @@ theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (twoRounds (InlineCases.runModule m))) (spec : NatShimSpec ext) :
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m)))) (spec : NatShimSpec ext) :
     ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h)
       m (optimizeModule m).1 := by
   rw [optimizeModule_fst]
@@ -137,7 +137,7 @@ theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitte
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (twoRounds (InlineCases.runModule m)))
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))))
     (off : NatCountdownSpec.enabled (beforeCountdown m) = false) :
     ModRefines ext (pipelineAdm AdmI) m (optimizeModule m).1 := by
   rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
@@ -147,7 +147,7 @@ theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitte
 theorem optimizeModule_refines_of_inlineId {ext : ExtOracle} {m : Module}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
-    (hId : InlineCases.runModule m = m) (hLU : LocalUnique (twoRounds m))
+    (hId : InlineCases.runModule m = m) (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds m)))
     (off : NatCountdownSpec.enabled (beforeCountdown m) = false) :
     ModRefines ext UnboxSim.unboxAdm m (optimizeModule m).1 := by
   have hR := optimizeModule_refines_noCountdown (AdmI := fun _ _ _ _ _ => True) hX hN hSet
@@ -165,7 +165,7 @@ def pipeModule : Module :=
 
 theorem pipeModule_inlineId : InlineCases.runModule pipeModule = pipeModule := rfl
 
-theorem pipeModule_unbox_localUnique : LocalUnique (twoRounds pipeModule) := by
+theorem pipeModule_unbox_localUnique : LocalUnique (SinkBoxDrop.runModule (twoRounds pipeModule)) := by
   decide
 
 /-- The pipeline output on `pipeModule` really contains the fused `reuse`. -/
