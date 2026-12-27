@@ -43,6 +43,9 @@ open LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
+open LeanNative.Proofs.Passes.OptStep
+open LeanNative.Proofs.Passes.ObsUp (ObsUp)
+open LeanNative.Proofs.Passes.PipelineUp (startAdm)
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.InlOwn
 
@@ -110,6 +113,62 @@ theorem lcnf_pipeline_emit_llvm_sim_fn
               llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
   obtain ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, H⟩ :=
     pipeline_emit_llvm_sim_fn (ext := ext) filePath raw fb S fn arch hRen hCalls hNorm hSet hOwn hDet hOK
+  refine ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, ?_⟩
+  intro dL d code roots ρ h Q vals args hd hlow hdRaw hcode hI hbind hAdm hObs hArgsLL hArgsN hEv
+  obtain ⟨envN, hbindN, hOmni, _⟩ :=
+    ingest_sound_final hP hPF hX hO hShim hm hs hd hlow hcode hI hbind hEv
+  exact H d roots envN h Q vals args hdRaw (hAdm envN hbindN) hObs hbindN hArgsLL hArgsN hOmni
+
+/-- **The same with the laws of `RuntimeLawsFrom`**, so for programs that may call functions which return a held object.
+    There is no ownership check. As above, the emitted function `fn` itself calls no external function. -/
+theorem lcnf_pipeline_emit_llvm_sim_fn_from
+    {lp : LProg} {ext : ExtOracle}
+    (pkgPfx filePath : String) (raw : Module)
+    (callees : List (Lean.Name × CalleeInfo))
+    (fb : List (String × String)) (fn : String) (arch : TargetArch)
+    (hP : ProgInFragment lp callees = true)
+    (hPF : progSimFrag lp callees = true)
+    (hX : ExtResultsConform callees lp.extCall)
+    (hO : OracleAgree callees lp.extCall (progOf ext raw).extCall)
+    (hShim : ShimAgree (progOf ext raw))
+    (hm : ingestDecls pkgPfx callees lp.decls = .ok raw.decls)
+    (hs : MangleInjective pkgPfx (lp.decls.map (·.name)) callees = true)
+    {A : String → Bool} {N : Nat} (L : RuntimeLawsFrom A ext N raw)
+    (hOK : optEmitFnOK filePath raw fb fn arch = true) :
+    arch ≠ .hostUnknown ∧
+    ∃ llText llSel llEmit,
+      emitModuleLLVMExtAttr? (selected filePath raw fb arch) arch = some llText ∧
+      lowerModuleChecked (selected filePath raw fb arch) arch = some llSel ∧
+      parseModule llText = some llEmit ∧
+      llEmit = annotateExtAttrs arch llSel ∧
+      ∀ (dL : Lean.Compiler.LCNF.Decl .impure) (d : LNIR0.Decl)
+        (code : Lean.Compiler.LCNF.Code .impure)
+        (roots : List VarId) (ρ : LEnv) (h : Heap) (Q : Val → Heap → Prop)
+        (vals : List Val) (args : List LLVMVal),
+        dL ∈ lp.decls →
+        lowerImpureDecl dL pkgPfx 16384 callees = .ok d →
+        raw.decls.find? (·.name == fn) = some d →
+        dL.value = .code code →
+        InputsConform dL vals h →
+        bindL? dL.params.toList vals [] = some ρ →
+        (∀ env, bindParamList d.params vals [] = some env → startsFrom N startAdm fn d.params roots env h) →
+        ObsUp roots Q →
+        ArgsLL d.params vals args →
+        ArgsNorm vals →
+        LCNFEval lp ρ [] h code Q →
+        ∃ d' fnEmit,
+          (selected filePath raw fb arch).findDecl? fn = some d' ∧
+          (optimizeModule raw).1.findDecl? fn = some d' ∧
+          d'.params = d.params ∧
+          llEmit.fns.find? (·.name == fn) = some fnEmit ∧
+          ∀ k, 4097 * (topoJ (subOf (optimizeModule raw).1
+              (closeOver fn (optimizeModule raw).1))).length + 4096 ≤ k →
+            ∃ lv v ty,
+              execFn llEmit fnEmit args (k + 1) = .returned (some lv) ∧
+              Q v h ∧ ValLL ty v lv ∧
+              llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  obtain ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, H⟩ :=
+    pipeline_emit_llvm_sim_fn_from L filePath fb fn arch hOK
   refine ⟨hArch, llText, llSel, llEmit, hEmit, hlSel, hParse, hEq, ?_⟩
   intro dL d code roots ρ h Q vals args hd hlow hdRaw hcode hI hbind hAdm hObs hArgsLL hArgsN hEv
   obtain ⟨envN, hbindN, hOmni, _⟩ :=
