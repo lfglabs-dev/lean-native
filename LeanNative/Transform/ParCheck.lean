@@ -1,11 +1,12 @@
 import LeanNative.IR.LNIR0
 import LeanNative.Transform.Replace.Lower
 import LeanNative.Transform.ParFold
+import LeanNative.Transform.ParSum
 import LeanNative.Backend.RuntimeAbi
 
 /-! # P1 and P2: the parallel declarations, their check and their installation
 
-A `Plan` says what is folded: `sum` is the sum over `i < n` of a word expression (P1), `fold` a fold over a
+A `Plan` says what is folded: `sum` joins a word expression over `i < n` with `+`, `|||`, `^^^` or `max` (P1), `fold` a fold over a
 borrowed byte array (P2). Everything after it is common: the sequential loop, the worker, start, join, the
 schedule, installation and the checks. A plan supplies only the words below.
 
@@ -42,42 +43,42 @@ abbrev i32 : LNIRType := .scalar .i32
 
 /-! ## Plans -/
 
-/-- The sum of `e` over the indices below the parameter, or a fold over a byte array. -/
+/-- `e` over the indices below the parameter, joined by `o`, or a fold over a byte array. -/
 inductive Plan where
-  | sum (e : Exp)
+  | sum (e : Exp) (o : Red := .add)
   | fold (F : Fold)
 
-instance : Coe Exp Plan := ⟨.sum⟩
+instance : Coe Exp Plan := ⟨(.sum ·)⟩
 
 namespace Plan
 
 /-- Parameters of the loop besides the number of turns. They follow n, w and k in the arguments of a worker. -/
 def extra : Plan → List Ty
-  | .sum _ => []
+  | .sum .. => []
   | .fold _ => [.bytes]
 /-- One turn, with the number of turns as parameter 0 and `extra` behind it. -/
 def step : Plan → Exp
-  | .sum e => .bin .add .acc e
+  | .sum e o => o.exp .acc e
   | .fold F => F.step
 /-- The accumulator before the first element. A chunk starts from 0. -/
 def seed : Plan → Nat
-  | .sum _ => 0
+  | .sum .. => 0
   | .fold F => F.seed
 /-- The accumulator after a chunk, from the one before it (`acc`), the result of the chunk (`idx`) and its length. -/
 def join : Plan → Exp → Exp
-  | .sum _, _ => .bin .add .acc .idx
+  | .sum _ o, _ => o.exp .acc .idx
   | .fold F, L => F.join .acc .idx L
 /-- The result of the function from the last accumulator (`acc`). -/
 def finish : Plan → Exp
-  | .sum _ => .acc
+  | .sum .. => .acc
   | .fold F => F.result .acc
 /-- Type of the result. -/
 def ret : Plan → LNIRType
-  | .sum _ => .scalar .i64
+  | .sum .. => .scalar .i64
   | .fold F => match F.finish.width F.widths with | .w64 => .scalar .i64 | .w32 => .scalar .i32 | .w8 => .scalar .i8
 /-- Types of the parameters of the function. -/
 def params : Plan → List LNIRType
-  | .sum _ => [.scalar .i64]
+  | .sum .. => [.scalar .i64]
   | .fold _ => [.obj]
 
 /-- Returns the word `r` as the type of the result. -/
@@ -105,7 +106,7 @@ def V (k i : Nat) : Nat := 256 * (k + 1) + i
 
 /-- Words in the arguments of a worker behind n, w and k. -/
 def extraVars : Plan → List VarId
-  | .sum _ => []
+  | .sum .. => []
   | .fold _ => [6]
 
 /-- Allocate and start every chunk in `ks`, then `r`. -/
@@ -189,7 +190,7 @@ def roomOk (p : Plan) : Bool :=
 
 /-- The condition on a plan. For a fold it holds the derivation of the joining law. -/
 def Plan.ok (p : Plan) : Bool :=
-  (match p with | .sum e => ownE e | .fold F => F.ok && (seqK p).wf && readsAtIdx p.step) && roomOk p
+  (match p with | .sum e _ => ownE e | .fold F => F.ok && (seqK p).wf && readsAtIdx p.step) && roomOk p
 
 /-- The code of every join and of the result uses only the variables it is given, and stays in its range. -/
 def codeOk (p : Plan) (W : Nat) : Bool :=
@@ -226,7 +227,7 @@ def parBody (f : String) (p : Plan) (W minN : Nat) : Code :=
 
 def parDecl (f : String) (p : Plan) (W minN : Nat) : Decl :=
   match p with
-  | .sum _ => { name := f, params := [{ id := 0, ty := i64 }], retTy := i64, body := parBody f p W minN }
+  | .sum .. => { name := f, params := [{ id := 0, ty := i64 }], retTy := i64, body := parBody f p W minN }
   | .fold _ => { name := f, params := [{ id := 5, ty := .obj, borrow := true }], retTy := p.ret,
                  body := .call 0 i64 sizeOp [5] <| .call 6 i64 viewOp [5] <| parBody f p W minN }
 
@@ -236,7 +237,7 @@ def parallelParts (f : String) (p : Plan) (W minN : Nat) : List Decl :=
 /-- The sequential form of the whole function, which stands for it until the parallel parts are installed. -/
 def seqDecl (f : String) (p : Plan) : Decl :=
   match p with
-  | .sum _ => lower f (seqK p)
+  | .sum .. => lower f (seqK p)
   | .fold _ =>
     let body := (seqK p).body fun r c => p.finish.code 0 r c p.fin
     let a := 2 + (LeanNative.Replace.binders body).1.length
@@ -303,7 +304,7 @@ def without (f : String) (s : List (String × List LNIRType × LNIRType)) :=
 /-- `m` with the array operations declared, as `seqDecl` needs it. -/
 def withReadOps (p : Plan) (m : Module) : Module :=
   match p with
-  | .sum _ => m
+  | .sum .. => m
   | .fold _ => { m with externSigs := readOps ++ m.externSigs }
 
 /-- Replaces the declaration `f` by the parent and adds the two helpers. The replaced declaration must be,

@@ -32,11 +32,11 @@ structure Arr (μ : ByteMem) (a : Nat) (d : ByteArray) : Prop where
 the loop behind `n`, `xs` their words; the bytes `q, .., q + l - 1` are what the threads read of the caller's memory. -/
 def Given (μ : ByteMem) (p : Plan) (v : LLVMVal) (n : BitVec 64) (ex : List LVal) (xs : List (BitVec 64)) (q l : Nat) : Prop :=
   match p with
-  | .sum _ => v = .bits .i64 n ∧ ex = [] ∧ xs = [] ∧ q = 0 ∧ l = 0
+  | .sum .. => v = .bits .i64 n ∧ ex = [] ∧ xs = [] ∧ q = 0 ∧ l = 0
   | .fold _ => ∃ (a : Nat) (d : ByteArray), Arr μ a d ∧ v = .ptr (BitVec.ofNat 64 a) ∧ n = BitVec.ofNat 64 d.size ∧
       ex = [.bytes d] ∧ xs = [BitVec.ofNat 64 (a + 24)] ∧ q = a + 8 ∧ l = 16 + d.size
 
-theorem Given.sum {μ : ByteMem} (e : Exp) (n : BitVec 64) : Given μ (.sum e) (.bits .i64 n) n [] [] 0 0 :=
+theorem Given.sum {μ : ByteMem} (e : Exp) (n : BitVec 64) {o : Red} : Given μ (.sum e o) (.bits .i64 n) n [] [] 0 0 :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 theorem Given.fold {μ : ByteMem} (F : Fold) {a : Nat} {d : ByteArray} (h : Arr μ a d) :
     Given μ (.fold F) (.ptr (BitVec.ofNat 64 a)) (BitVec.ofNat 64 d.size) [.bytes d] [BitVec.ofNat 64 (a + 24)] (a + 8) (16 + d.size) :=
@@ -47,7 +47,7 @@ variable {μ : ByteMem} {p : Plan} {v : LLVMVal} {n w : BitVec 64} {ex : List LV
 
 theorem Given.input (G : Given μ p v n ex xs q l) : ∃ A ws, Input A p (UInt64.ofBitVec n) ex ws := by
   cases p with
-  | sum e => obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G; exact ⟨.none, [], .sum e _⟩
+  | sum e o => obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G; exact ⟨.none, [], .sum e _⟩
   | fold F =>
     obtain ⟨a, d, h, rfl, rfl, rfl, rfl, rfl, rfl⟩ := G
     let A : Arrays := ⟨fun x => if x = 0 then some d else none, fun _ => 0, fun _ i => some (d.data.getD i 0), fun x d' i h _ => by
@@ -73,7 +73,7 @@ theorem Given.bytes {F : Fold} (G : Given μ (.fold F) v n ex xs q l) {m : ByteM
 theorem Given.seq (G : Given μ p v n ex xs q l) {m : ByteMem} (hm : Heap m) (hi : Inp.In ⟨n, w, xs, q, l⟩ μ m) :
     (n :: xs).length = (seqK p).params.length ∧ Fits (seqK p).params (.u64 (.ofBitVec n) :: ex) (wordsOf (n :: xs)) m := by
   cases p with
-  | sum e =>
+  | sum e o =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G
     exact ⟨rfl, fun q hq => by match q, hq with | 0, _ => rfl, fun q hq => by match q, hq with | 0, hq => simp [seqK] at hq⟩
   | fold F =>
@@ -86,7 +86,7 @@ theorem Given.chunk (G : Given μ p v n ex xs q l) {m : ByteMem} (hm : Heap m) (
     (n :: w :: j :: xs).length = (chunkK p).params.length ∧
       Fits (chunkK p).params (.u64 (.ofBitVec n) :: .u64 (.ofBitVec w) :: .u64 (.ofBitVec j) :: ex) (wordsOf (n :: w :: j :: xs)) m := by
   cases p with
-  | sum e =>
+  | sum e o =>
     obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G
     exact ⟨rfl, fun q hq => by match q, hq with | 0, _ | 1, _ | 2, _ => rfl,
       fun q hq => by match q, hq with | 0, hq | 1, hq | 2, hq => simp [chunkK, three] at hq⟩
@@ -98,7 +98,7 @@ theorem Given.chunk (G : Given μ p v n ex xs q l) {m : ByteMem} (hm : Heap m) (
 theorem Given.rng (G : Given μ p v n ex xs q l) : Inp.In ⟨n, w, xs, q, l⟩ μ μ := by
   refine ⟨?_, fun _ _ _ => rfl⟩
   cases p with
-  | sum e => obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G; exact .inl rfl
+  | sum e o => obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G; exact .inl rfl
   | fold F =>
     obtain ⟨a, d, h, rfl, rfl, rfl, rfl, rfl, rfl⟩ := G
     obtain ⟨k, hk, k1, k2⟩ := h.block
@@ -110,7 +110,7 @@ theorem Given.head (G : Given μ p v n ex xs q l) (hm : Heap μ) {ll : LLVMModul
     ∃ s', Steps ll O s (low (headI p)) s' ∧ s'.mem = μ ∧ s'.globals = s.globals ∧ evalOperand s' (nR p) = .bits .i64 n ∧
       (xR p).map (evalOperand s') = xs.map (.bits .i64) := by
   cases p with
-  | sum e => obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G; exact ⟨s, .nil _, hs, rfl, hv, rfl⟩
+  | sum e o => obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := G; exact ⟨s, .nil _, hs, rfl, hv, rfl⟩
   | fold F =>
     obtain ⟨a, d, h, rfl, rfl, rfl, rfl, rfl, rfl⟩ := G
     obtain ⟨k, hk, k1, k2⟩ := h.block
@@ -167,7 +167,7 @@ structure Accepted (ll : LLVMModule) (f : String) (p : Plan) (W minN : Nat) : Pr
 theorem sigs_ok {m : Module} {f : String} {p : Plan} (h : namesOk m = true) (hb : .bytes ∈ p.extra) :
     SigsOk (m.decls.map fun d => (d.name, d.params.map (·.ty), d.retTy)) (opSigs f p) := by
   cases p with
-  | sum e => simp [Plan.extra] at hb
+  | sum e o => simp [Plan.extra] at hb
   | fold F =>
     refine ⟨?_, ?_⟩
     · rw [List.find?_eq_none]
