@@ -745,6 +745,7 @@ jobs:
           { echo "TURBO_LEAN_HOME=$TURBO_LEAN_HOME"; echo "TURBO_LEAN_NO_AUTO_PULL=1"; echo "TL_TRUST_DOMAIN=$TRUST_DOMAIN"; echo "TL_BIN=$CLIENT"; } >> "$GITHUB_ENV"
 
       - name: Build lean-native
+        id: sweep-build
         run: |
           set -euo pipefail
           # Unset, Lake sizes from host CPU count inside the 4-vCPU microVM (see tier0).
@@ -787,6 +788,11 @@ jobs:
           set -euo pipefail
           export LEAN_NUM_THREADS=2
           scripts/check_optimize_sweep.sh follow-gain benchmarks/HotPolyBenchmark.lean /tmp/opt_ci hotStep:dag hotCone
+
+      - name: Check generated folds, proof rejection and linked ownership (no timing)
+        if: ${{ !cancelled() && steps.sweep-build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: bash benchmarks/fusion/check.sh
 
   publish-cache:
     name: Push Rolling turbo-lean-cache Pre-Release (main push only)

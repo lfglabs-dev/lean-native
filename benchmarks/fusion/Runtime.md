@@ -1,5 +1,13 @@
 # What the fold diagnostic can establish about runtime calls
 
+Run `bash benchmarks/fusion/check.sh` from the repository root on x86-64
+Linux after building `LeanNative` and `lean-native`. It defaults to the project
+and lean-sys olean roots; set `LEAN_PATH` for an isolated build. This is the
+non-timing regression step in the non-blocking Tier-1 benchmark job. It runs
+the shadow self-test, batch (including proof rejection), linked pair, primitive
+caller and replay diagnostics. It does not run the separate stock-only C smoke
+test, annotation inventory or any performance measurements.
+
 `calls.py` inspects trusted fixtures and a fresh private view of Lean 4.37.1.
 `standardC` joins a saved mono external name to the toolchain's standard C
 extern entry and impure parameter signature. Like Lean's `LCNF/EmitC.lean`
