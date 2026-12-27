@@ -64,6 +64,32 @@ theorem foldr_rcDec_eval {prog : ProgEnv} {env : VarEnv} {jps : JPEnv} {kRest : 
       simp only [e1, Option.bind_eq_bind, Option.bind_some] at hL
       exact .rcDec hv (heapRcDec_of_aux e1) (foldr_rcDec_eval os f hvs hL hk)
 
+/-- An increment of a value that is not the ghost runs the same way without the ghost. -/
+theorem ghost_inc {g : Addr} {cell : HeapObj} {h1 h h1' : Heap} (G : GhostRel g cell h1 h) {v : Val}
+    {n : Nat} (hv : ValRel (idBelow g) v v) (hi : heapRcInc h1 v n = some h1') :
+    ∃ h', heapRcInc h v n = some h' ∧ GhostRel g cell h1' h' := by
+  cases v with
+  | ptr a =>
+    obtain ⟨b, hb, -⟩ := hv
+    have hl := G.1 a (Nat.ne_of_lt (idBelow_some hb).2)
+    unfold heapRcInc at hi ⊢
+    by_cases hn : (n == 0) = true
+    · simp only [hn, ↓reduceIte, valWellFormed, Heap.isLive, hl] at hi ⊢
+      split at hi
+      · rename_i hw; cases hi; exact ⟨h, by simp [hw], G⟩
+      · cases hi
+    · simp only [hn, Bool.false_eq_true, ↓reduceIte, hl] at hi ⊢
+      have hn' : n ≠ 0 := fun e => hn (by simp [e])
+      split at hi
+      · cases hi
+      · cases hi
+        exact ⟨_, rfl, ghost_write G (Nat.ne_of_lt (idBelow_some hb).2) (by dsimp only; omega)⟩
+  | word _ _ | imm _ | unit =>
+    unfold heapRcInc at hi ⊢
+    refine ⟨h, by simp [valWellFormed], ?_⟩
+    simp only [valWellFormed, ↓reduceIte, ite_self, Option.some.injEq] at hi
+    exact hi ▸ G
+
 /-- **Lemma E.** Dead-tuple elimination is sound under `ExtRename`. -/
 theorem elim_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t : VarId)
     (objs : List VarId) {g : Addr} {cell : HeapObj} (hrc : cell.rc = 1) :
@@ -193,13 +219,36 @@ theorem elim_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) (t :
             exact this.2 (fun e => h2x e.symm)
           · rw [lookup_bind]; simp [Ne.symm c.1.1.1, ht]
           · rw [mapM_bind_notin c.1.1.2]; exact hobjs
+  | .rcInc src n k, kE, env1, envO, jps1, jpsO, h1, h, P, D₀, hE, hEv, G, S, hEnv, hU, ht,
+      hobjs, hvals, hJ => by
+    simp only [eliminateDeadTupleDrop?] at hE
+    by_cases c : (src == t) = true
+    · simp only [c, ↓reduceIte] at hE; cases hE
+    · simp only [c, Bool.false_eq_true, ↓reduceIte] at hE
+      obtain ⟨kE', hk, rfl⟩ := Option.map_eq_some_iff.mp hE
+      cases hEv with
+      | rcInc hl hi hkr =>
+        have hsrc : src ∉ t :: D₀ := by
+          intro hm
+          rcases List.mem_cons.mp hm with e | hm
+          · exact c (by simp [e])
+          · have := hU src hm; simp [Code.usesVar] at this
+        obtain ⟨w, hlw, hvw⟩ := envRel_lookup hEnv hsrc hl
+        have hvv := valRel_self (idBelow_bound g) hvw
+        rw [valRel_id_eq hvw] at hlw hvv
+        obtain ⟨h', hi', G'⟩ := ghost_inc G hvv hi
+        obtain ⟨h'', hi'', S'⟩ := heapRcInc_rel S hvv hi'
+        rw [hi'] at hi''
+        cases hi''
+        exact .rcInc hlw hi' (elim_sound hX t objs hrc k hk hkr G' S' hEnv (fun x hx => by
+          have := hU x hx
+          simp only [Code.usesVar, Bool.or_eq_false_iff] at this
+          exact this.2) ht hobjs hvals hJ)
   | .ret _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
   | .alloc _ _ _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
   | .reuse _ _ _ _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
-    simp [eliminateDeadTupleDrop?] at hE
-  | .rcInc _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE
   | .call _ _ _ _ _, _, _, _, _, _, _, _, _, _, hE, _, _, _, _, _, _, _, _, _ => by
     simp [eliminateDeadTupleDrop?] at hE

@@ -365,14 +365,13 @@ theorem rv32_callSiteExtAttrSafe_of_checkConeWide {raw : Module} {fb : List (Str
     have hConeEq := closeNativeCone_eq_fastCone .riscv64 opt.externSigs
       (opt.decls.length + 1) opt.decls fb (by rw [hConeChecked]; rfl)
     have hSelDecls : (selected filePath raw fb .riscv64).decls = coneMod.decls := by
-      show (closeNativeCone .riscv64 opt.externSigs
-        (fun c => (lowerModuleChecked c .riscv64).isSome)
-        (opt.decls.length + 1) opt.decls fb).1 = kept
-      rw [hConeEq]
-    have hAssmSel : assembleModule (selected filePath raw fb .riscv64) .riscv64 = some ll := by
-      unfold assembleModule at ha ⊢
-      rw [hSelDecls]
-      exact ha
+      unfold selected
+      exact congrArg Prod.fst hConeEq
+    have hSelExts : (selected filePath raw fb .riscv64).externSigs = coneMod.externSigs := by
+      unfold selected
+      rfl
+    have hAssmSel : assembleModule (selected filePath raw fb .riscv64) .riscv64 = some ll :=
+      (assembleModule_congr .riscv64 hSelDecls hSelExts).trans ha
     simp only [lowerModuleChecked, hAssmSel, Option.bind,
       verifyModuleRoundtrip_of_checkWellFormed hCone.1.2, Option.some.injEq] at hlSel
     subst hlSel
