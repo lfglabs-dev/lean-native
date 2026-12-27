@@ -20,8 +20,8 @@
   "complete_by": "ArmLower.emit_forms"
  },
  "evidence": {
-  "lower/evidence/cortex-a725-seed1.txt": {"sha256": "61845d16b683e7fd774bd62cf9bc3642f8758b4789300cfa717e2f7a7802113d", "cpu": "MIDR 0x410fd871, part 0xd87 Cortex-A725, implementer 0x41", "date": "2026-12-26T13:35Z", "system": "Linux 6.14.0-1015-nvidia", "seed": 1, "cases_per_form": [42, 5274], "forms": 188, "cases": 126620, "differences": 0},
-  "lower/evidence/cortex-x925-seed1.txt": {"sha256": "db1946cdd23669532c66d4a605656fc01081319276b1092aeb3f73078003f81b", "cpu": "MIDR 0x410fd851, part 0xd85 Cortex-X925, implementer 0x41", "date": "2026-12-26T13:30Z", "system": "Linux 6.14.0-1015-nvidia", "seed": 1, "cases_per_form": [42, 5274], "forms": 188, "cases": 126620, "differences": 0}
+  "lower/evidence/cortex-a725-seed1.txt": {"sha256": "86cdb61866fafe1373802d99e67398ae9a3a6fb4250457fbe9ca286547f082c4", "cpu": "MIDR 0x410fd871, part 0xd87 Cortex-A725, implementer 0x41", "date": "2026-12-26T22:48Z", "system": "Linux 6.14.0-1015-nvidia", "seed": 1, "cases_per_form": [42, 5274], "forms": 188, "cases": 126620, "differences": 0},
+  "lower/evidence/cortex-x925-seed1.txt": {"sha256": "4360b929127e5fd9a02daf134a4134a000842f8c949e935dc52f7364d37b23ab", "cpu": "MIDR 0x410fd851, part 0xd85 Cortex-X925, implementer 0x41", "date": "2026-12-26T22:43Z", "system": "Linux 6.14.0-1015-nvidia", "seed": 1, "cases_per_form": [42, 5274], "forms": 188, "cases": 126620, "differences": 0}
  },
  "evidence_not_by_form": {
   "results/difftest-spark-hardware.md": ["1c662c3c4c11a97e57cae52390996919b26e5e69e5c6ebecef123a274365ed1e", "Snippets, not forms: Cortex-X925 and Cortex-A725, 25 December 2026, 100 seeds; 71 of 74 snippets agree"],

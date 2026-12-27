@@ -52,22 +52,25 @@ For a log that the manifest accepts (`../../MANIFEST.md`), run instead of `emitt
 Under qemu: `sh test/run.sh` with `QEMU=path`, and `python3 -I ../difftest/emitted.py path WORKDIR`.
 
 ## Results on hardware
-Run by the native-benchmarks team on a DGX Spark (Linux 6.14.0-1015-nvidia) on 26 December 2026 at commit
-`1ad922c39aa82b2452357721c2672491d280c83c` ([report with logs](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8094711510)). The logs are in
-`evidence/`:
+Run on a DGX Spark (Linux 6.14.0-1015-nvidia) on 26 December 2026 at commit `e47f3e37`, with `test/evidence.sh` and `manifest.py` of `2cac4c25`; 126620 cases
+on each core. The logs are in `evidence/`, and with the output of the run in `refs/raw/dec27/x1-spark` (`86c4034b`):
 
 | Core | MIDR | Forms that agree | Cases of the forms | Differences |
 |---|---|---|---|---|
-| 19, Cortex-X925 | 0x410fd851 | 188 of 188 | 126620 | 0 |
+| 9, Cortex-X925 | 0x410fd851 | 188 of 188 | 126620 | 0 |
 | 4, Cortex-A725 | 0x410fd871 | 188 of 188 | 126620 | 0 |
 
 The planted faults were found on both. The table was the same on both cores: `test/forms-spark.tsv`. No other ARM64 processor was tested.
 
-The run before it, at `11d35e7c` ([report](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8085345393)), gave the same table
+The run before it, on the same day at `1ad922c39aa82b2452357721c2672491d280c83c`
+([report with logs](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8094711510)), on core 19 and core 4, had as many cases, no difference
+and the same table. `Lang.lean`, `Code.lean`, `Emit.lean` and `Snippets.lean` changed after it.
+
+An earlier one, at `11d35e7c` ([report](https://github.com/Th0rgal/native-benchmarks/pull/7#issuecomment-8085345393)), gave the same table
 on both cores, and `run.sh 1 300` ran whole programs there: 1536 cases on each core, no difference. `Forms.lean` changed after it: `form` had given
 one form to some instructions that do different things, none of them a word that `emit` gives.
 
-An earlier run, at `c8f75ec9` with 126471 cases on each core, had no difference either, but the snippets made for seven forms
+A still earlier run, at `c8f75ec9` with 126471 cases on each core, had no difference either, but the snippets made for seven forms
 lacked 94 pairs of edge values; whether other snippets of the run had them was not counted.
 
 ## Not covered
