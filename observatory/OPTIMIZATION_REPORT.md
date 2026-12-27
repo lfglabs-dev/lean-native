@@ -23,7 +23,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | `Driver/Optimize.lean` raw string-emitted helper theorems | 12 |
 | `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 9 |
 | Trusted entries (`TRUSTED.md`, hard cap `<= 6`) | 4 |
-| Trusted files / total trusted LOC | 4 files / 3745 LOC |
+| Trusted files / total trusted LOC | 4 files / 3744 LOC |
 
 ## 3. Partitioned Corpus & 4-Stage Survival Funnel
 
@@ -45,7 +45,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 ## 4. Sites with and without a Rewrite
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `d17a06f2ac26`, ordinary suite `d17a06f2ac26`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler built from `47a2759a4e35` (tree `809bff9f2187`, SHA-256 of the binary `b206694e0562`), ordinary suite `47a2759a4e35`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
 
 **These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.
 
