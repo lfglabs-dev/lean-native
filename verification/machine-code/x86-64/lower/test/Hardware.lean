@@ -350,7 +350,7 @@ def name : Form → String
   | .vshift L op k => s!"{match op with | .shl => "VPSLL" | .shr => "VPSRL" | _ => "VPSRA"}{k} {L.bits}, imm8"
   | .vblend L k => s!"VPBLENDM{k} {L.bits}"
   | .vfill L k => s!"VPMOVM2{k} {L.bits}" | .valign L => s!"VALIGND {L.bits}"
-  | .vcompress L k => s!"VPCOMPRESS{k} {L.bits}" | .vlow k => s!"VMOV{k} r, xmm"
+  | .vcompress L k => s!"VPCOMPRESS{k} {L.bits}" | .vlow k => s!"VMOV{k} r, xmm" | .kmov => "KMOVW r32, K1"
   | .vload L ix => s!"VMOVDQU32 {L.bits}, [{place ix}]"
   | .vstore L ix => s!"VMOVDQU32 [{place ix}], {L.bits}"
 

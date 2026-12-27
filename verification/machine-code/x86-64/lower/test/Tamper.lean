@@ -16,8 +16,8 @@ def mapK : K where
       (.store .i64 0 (.bin .shl (v64 2) (c64 3)) (c64 3 * v64 3 + v64 1)))
   out := .into (.bin .shl (lshr (v64 0) 3) (c64 3))
 
-def sweep (changes : List Nat) (k : K) (code : List (BitVec 8)) : IO Nat := do
-  let f := search k
+def sweep (changes : List Nat) (k : K) (keep : Bool) (code : List (BitVec 8)) : IO Nat := do
+  let f := search k keep
   unless check k f code do throw (.userError s!"{k.name}: the right code is refused")
   let row (i : Nat) : List (Nat × Nat) :=
     changes.filterMap fun d =>
@@ -31,11 +31,12 @@ def sweep (changes : List Nat) (k : K) (code : List (BitVec 8)) : IO Nat := do
 
 def main (args : List String) : IO UInt32 := do
   let bits := args = ["bits"]
-  let some map := compile (widenStore 2 15 mapK) | throw (.userError "map_u64")
+  let some map := compile (widenStore 2 15 mapK) (Mach.fills mapK) | throw (.userError "map_u64")
   let mut n := 0
-  for (k, c) in [(sumK, sumCode), (trialK, trialCode), (divisorK, divisorCode), (gcdK, gcdCode),
+  let plain := [(sumK, sumCode), (trialK, trialCode), (divisorK, divisorCode), (gcdK, gcdCode),
       (scaleK, scaleCode), (filterK, filterCode), (popK, popCode), (compact32K, compact32Code),
-      (compact64K, compact64Code), (compactWideK, compactWideCode)] ++
-      if bits then [(widen 2 15 sumK, sumFast), (widen 1 15 divisorK, divisorFast), (widenStore 2 15 mapK, map)] else [] do
-    n := n + (← sweep (if bits then (List.range 8).map (2 ^ ·) else (List.range 255).map (· + 1)) k c)
+      (compact64K, compact64Code), (compactWideK, compactWideCode)]
+  let fast := [(widen 2 15 sumK, false, sumFast), (widen 1 15 divisorK, false, divisorFast), (widenStore 2 15 mapK, true, map)]
+  for (k, keep, c) in plain.map (fun (k, c) => (k, Mach.fills k, c)) ++ if bits then fast else [] do
+    n := n + (← sweep (if bits then (List.range 8).map (2 ^ ·) else (List.range 255).map (· + 1)) k keep c)
   return if n = 0 then 0 else 1
