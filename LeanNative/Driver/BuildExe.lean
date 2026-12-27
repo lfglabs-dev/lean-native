@@ -1179,7 +1179,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
       let emitText : IO String := match preEmittedLLVM? with
         | some txt => pure txt
         | none => do
-          let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? nativeMod arch ltoMode
+          let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? nativeMod arch
             | throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
           pure txt
       let lnirObj := (workDir / "lnir.o").toString
