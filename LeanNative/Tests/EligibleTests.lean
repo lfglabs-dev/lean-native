@@ -19,7 +19,8 @@ def lost (pass : LNIRPass) (test : Module → Decl → Bool) (decls : List Decl)
   (decls.zip (pass.runModule m).decls).filterMap fun (d, d') =>
     if !test m d && !d.exactEq d' then some d.name else none
 
-/-- `narrow` loses the rewrite of `f` in `good`, the real test does not, and `f` is skipped in `idle`. -/
+/-- `narrow` loses the rewrite of `f` in `good`, the real test does not, and `f` is skipped in `idle`. The default
+refuses everything; each pass also has a planted test of its own. -/
 def guards (g : GatedPass) (good idle : List Decl) (narrow : Module → Decl → Bool := fun _ _ => false) : Bool :=
   lost g.pass narrow good == ["f"] && (lost g.pass g.eligible good).isEmpty &&
   idle.all fun d => d.name != "f" || !g.eligible (module idle) d
@@ -31,6 +32,8 @@ def atHead (p : Code → Bool) (_ : Module) (d : Decl) : Bool := p d.body
 def scaled := [decl "f" [word 0] (.letLit 1 u64 (.word .i64 8) (.letOp 2 u64 (.mul .i64) [0, 1] (.ret 2)))]
 def idle := [decl "f" [word 0] (.ret 0)]
 def isCall : Code → Bool | .call .. => true | _ => false
+def isAlloc : Code → Bool | .alloc .. => true | _ => false
+def isJoin : Code → Bool | .jp .. => true | _ => false
 def isCopy : Code → Bool | .letOp _ _ .copy _ _ => true | _ => false
 
 #guard guards Eligible.inlineCases [callee, caller [0]] [caller [0]]
@@ -40,8 +43,8 @@ def isCopy : Code → Bool | .letOp _ _ .copy _ _ => true | _ => false
 #guard guards Eligible.copyForward (copied (.ret 1)) idle
 #guard guards Eligible.copyForward
   [decl "f" [word 0] (.letLit 2 u64 (.word .i64 1) (.letOp 1 u64 .copy [0] (.ret 1)))] idle (atHead isCopy)
-#guard guards Eligible.foldScalarInit (zeroed [.i64] written) idle
-#guard guards Eligible.scalarJoinArgs (joined reads) idle
+#guard guards Eligible.foldScalarInit (zeroed [.i64] written) idle (atHead isAlloc)
+#guard guards Eligible.scalarJoinArgs ((joined reads).map fun d => { d with body := .letLit 9 u64 (.word .i64 1) d.body }) idle (atHead isJoin)
 #guard guards Eligible.unboxScalarTuple (tuple (.rcDec 1 1 (.ret 0))) (tuple (.ret 1))
 -- The pass also deletes a release of no references. A test that takes it for a real one loses that.
 #guard guards Eligible.unboxScalarTuple [decl "f" [object 0, word 1] (.rcDec 0 0 (.ret 1))] idle fun _ d =>
@@ -50,8 +53,12 @@ def isCopy : Code → Bool | .letOp _ _ .copy _ _ => true | _ => false
   | _ => Eligible.UnboxScalarTuple.eligible d
 #guard guards Eligible.perceusReuse
   (borrowed (.letOp 1 u64 (.projScalar 0 .i64) [0] (.rcDec 0 1 (.ret 1)))) idle
-#guard guards Eligible.wordPeephole scaled idle
-#guard guards Eligible.natCountdownSpec (countdown recur) ((countdown recur).map ({ · with recursive := false }))
+-- a list of operations without the multiplication
+#guard guards Eligible.wordPeephole scaled idle fun _ d =>
+  hit (fun | .letOp _ _ (.mul _) _ _ => false | c => Eligible.WordPeephole.shape c) d.body
+-- the second parameter is a word, not an object
+#guard guards Eligible.natCountdownSpec (countdown recur) ((countdown recur).map ({ · with recursive := false })) fun _ d =>
+  Eligible.NatCountdownSpec.eligible d && d.params.all (·.ty == .obj)
 -- `sink-box-drop` runs in the same stage: the drop moves to the allocation, without a pair of counts to cancel
 #guard guards Eligible.perceusReuse [decl "f" [object 5] (known <| .rcDec 5 1 <| .letOp 7 u64 (.add .i64) [6, 6] <|
   .alloc 1 0 [] [(7, .i64)] (.ret 1))] idle fun _ d => hit (fun | .rcInc .. => true | _ => false) d.body

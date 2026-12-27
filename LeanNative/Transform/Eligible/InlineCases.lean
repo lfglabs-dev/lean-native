@@ -4,8 +4,9 @@ import LeanNative.Transform.Eligible.Scan
 /-!
 # `inline-cases`
 
-Whether a call is inlined depends on the other declarations, so a test of the declaration alone cannot be both
-complete and useful: `needs_module`. The test here also gets the declarations of the module.
+Whether a call is inlined depends on the other declarations. A complete test that sees the declaration alone cannot refuse
+`user` below, although nothing is inlined there if the module has no `leaf` (`needs_module`). It can refuse others, such as
+those that only return. The test here also gets the declarations of the module.
 -/
 
 namespace LeanNative.Transform.Eligible.InlineCases
@@ -220,7 +221,7 @@ def calls : Code → Bool
   | _ => false
 
 /-- The pass leaves `user` alone in a module without `leaf`, but every complete test of the declaration alone
-must accept it. -/
+must accept it. This is about `user` only: it does not say that no such test is useful (`alone`). -/
 theorem needs_module : runDecl [user] 3 user = user ∧
     ∀ test : Decl → Bool, (∀ ds d, test d = false → runDecl ds 3 d = d) → test user = true := by
   refine ⟨complete _ _ (by decide), fun test h => ?_⟩
@@ -229,5 +230,15 @@ theorem needs_module : runDecl [user] 3 user = user ∧
   | false =>
     have same := congrArg (calls ·.body) (h [leaf, user] user ht)
     exact absurd same (by decide)
+
+/-- A complete test of the declaration alone that refuses something: a body that only returns. -/
+def alone (d : Decl) : Bool := !(d.body matches .ret _)
+
+theorem alone_complete (ds : List Decl) (d : Decl) (h : alone d = false) : runDecl ds 3 d = d := by
+  obtain ⟨x, hx⟩ : ∃ x, d.body = .ret x := by
+    unfold alone at h; split at h <;> simp_all
+  cases d; subst hx; rfl
+
+example : alone { user with body := .ret 0 } = false ∧ alone user = true := by decide
 
 end LeanNative.Transform.Eligible.InlineCases
