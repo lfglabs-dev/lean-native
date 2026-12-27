@@ -9,16 +9,22 @@ private def optional (a : Array Nat) := (a.filterMap fun x => if x < 7 then some
 private def partialRange (a : Array Nat) := (a.map Nat.succ).foldl Nat.add 0 1
 private def plain (a : Array Nat) := a.foldl Nat.add 0
 
-private def expect (n : Name) (count : Nat) : MetaM Unit := do
+private def linked (a : List Nat) (seed : Nat) :=
+  (((a.map Nat.succ).filter (· < 7)).map Nat.pred).foldl Nat.sub seed
+private def selective (a : List Nat) := (a.filterMap fun x => if x < 7 then some x else none).foldl Nat.add 2
+private def fromRight (a : List Nat) := (a.map Nat.succ).foldr Nat.sub 1
+
+private def expect (n : Name) (count : Nat) (last : List Name := []) : MetaM Unit := do
   let some body := (← getConstInfo n).value? | throwError "no body"
   lambdaTelescope body fun xs src => do
     let offers ← enumerate src
     unless offers.size == count do throwError "{n}: {offers.size} offers instead of {count}"
     unless (← enumerate src 0).isEmpty do throwError "zero budget produced an offer"
-    if count == 2 then
+    unless last.isEmpty || offers.back?.map (·.rules) == some last do throwError "wrong rule path: {n}"
+    if n == ``optional then
       unless offers.map (·.rules) == #[[``Array.foldl_filterMap], [``Array.foldl_filterMap, ``lowerFold]] do
         throwError "expected optional producer and loop"
-    if count == 4 then
+    if n == ``nested then
       let model : Estimate := ⟨"fixture", some 10, fun o => if o.rules.length == 3 then some 5 else some 10⟩
       let (best, receipt) := rank model offers
       let path := [``Array.foldl_map, ``Array.foldl_filter, ``Array.foldl_map]
@@ -42,5 +48,8 @@ run_meta do
   expect ``optional 2
   expect ``partialRange 0
   expect ``plain 0
+  expect ``linked 3 [``List.foldl_map, ``List.foldl_filter, ``List.foldl_map]
+  expect ``selective 1 [``List.foldl_filterMap]
+  expect ``fromRight 0
 
 end LeanNative.Tests.OrderedOffers

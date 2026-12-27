@@ -36,12 +36,17 @@ prefix so that stopping before an expensive-to-inline producer remains possible.
 Fuel bounds producer steps; zero disables search, including loop lowering. -/
 def enumerate (src : Expr) (fuel : Nat := 8) : MetaM (Array Offer) := do
   if src.hasMVar || src.hasLooseBVars then return #[]
+  -- Pick a theorem family from the library operation, never from a user declaration.
+  -- Do not convert a List to an Array merely to run the indexed implementation.
+  let isList := src.isAppOfArity ``List.foldl 5
+  let rules := if isList then [``List.foldl_map, ``List.foldl_filter, ``List.foldl_filterMap]
+    else [``Array.foldl_map, ``Array.foldl_filter, ``Array.foldl_filterMap]
   let mut offers := #[]
   let mut cur := src
   let mut chain : Option Offer := none
   for _ in [:fuel] do
     let mut next := none
-    for rule in [``Array.foldl_map, ``Array.foldl_filter, ``Array.foldl_filterMap] do
+    for rule in rules do
       if let some hit ← applyRule cur rule then
         next := some hit
         break
@@ -53,6 +58,7 @@ def enumerate (src : Expr) (fuel : Nat := 8) : MetaM (Array Offer) := do
     offers := offers.push hit
     cur := hit.result
     chain := some hit
+  if isList then return offers
   if let some prev := chain then
     if let some hit ← applyRule cur ``lowerFold then
       offers := offers.push { hit with proof := ← mkEqTrans prev.proof hit.proof,

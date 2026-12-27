@@ -2,15 +2,17 @@ import LeanNative.Rewrite.OrderedOffers
 
 /-! Offline shadow discovery for trusted open workloads. Import the already compiled
 module as data, not by inserting imports into the user's source. No installation.
-Only full applications of Array.foldl in safe, non-internal definition bodies are visited.
+Only full applications of Array.foldl and List.foldl in safe, non-internal definition bodies are visited.
 This deliberately misses folds visible only in recursion helpers. The replay
 checks local equations, not context replacement, effect safety or emitted code. -/
 open Lean Meta LeanNative.Rewrite.OrderedOffers
 
+private def isFold (e : Expr) := e.isAppOfArity ``Array.foldl 7 || e.isAppOfArity ``List.foldl 5
+
 private def visit (decl : DefinitionVal) (xs : Array Expr) (path : String) (e : Expr)
     (fuel : Nat) : MetaM Unit := do
   let fuel + 1 := fuel | throwError "expression depth limit in {decl.name}"
-  if e.isAppOfArity ``Array.foldl 7 then
+  if isFold e then
     let (offers, beats) ← withHeartbeats (enumerate e)
     let mut replayed := 0
     for o in offers do
@@ -25,6 +27,7 @@ private def visit (decl : DefinitionVal) (xs : Array Expr) (path : String) (e : 
       | .error _ => throwError "kernel rejected {decl.name} at {path}: {o.rules}"
     let (_, decision) := rank ⟨"unmeasured", none, fun _ => none⟩ offers
     IO.println (Json.mkObj [("declaration", toJson decl.name), ("path", toJson path),
+      ("operation", toJson e.getAppFn.constName?),
       ("discoveryHeartbeats", toJson beats), ("localEquationsReplayed", toJson replayed),
       ("status", toJson (if offers.isEmpty then "no_matching_producer_rule" else "unmeasured")),
       ("decision", toJson decision), ("installed", toJson false)]).compress
@@ -50,7 +53,7 @@ def main (args : List String) : IO Unit := do
   let scan : MetaM Unit := do
     for n in env.header.moduleData[idx.toNat]!.constNames do
       let some (.defnInfo d) := env.find? n | continue
-      unless (d.value.find? (·.isAppOfArity ``Array.foldl 7)).isSome do continue
+      unless (d.value.find? isFold).isSome do continue
       let reason := if d.safety != .safe then some "unsafe_or_partial"
         else if (privateToUserName n).isInternal then some "internal_definition" else none
       if let some why := reason then
