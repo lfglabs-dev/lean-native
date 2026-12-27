@@ -252,7 +252,7 @@ private def waitsFor (name : System.FilePath) : String :=
 run_cmd do
   unless linux do return
   IO.FS.withTempDir fun top => do
-    let dir := top / "work"
+    let dir := (← IO.FS.realPath top) / "work"
     let hello := "def main : IO Unit := IO.println \"hello\"\n"
     -- each of the two ends only after it has seen the other start; a test that fails means `off`
     let meets := s!"#eval (do\n  IO.FS.writeFile {(dir / "elaborating").toString.quote} \"\"\n  {waitsFor (dir / "tests")} : IO Unit)\n"

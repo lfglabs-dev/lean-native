@@ -879,7 +879,8 @@ initialize startDir : System.FilePath ← try IO.currentDir catch _ => pure "."
     `lean_native_probe`, which another file defines. In machine code that call keeps the function in the program, whatever
     the linker drops; only a link of the bitcode can inline it and then drop the function. So this also sees what the
     environment changes (`CCC_OVERRIDE_OPTIONS`), and GNU `ld` refuses the option. All paths and both commands start from
-    `startDir`, so another thread may change the process's folder meanwhile. -/
+    `startDir`, so another thread may change the process's folder meanwhile. If it removes or renames `startDir` itself, the
+    answer can be `false`. -/
 def fatLtoLinks (clang : String) (extra : Array String := #[]) : IO Bool := do
   try
     -- not `IO.FS.createTempDir`, which takes a relative `TMPDIR` from the folder the process is in now
@@ -887,6 +888,7 @@ def fatLtoLinks (clang : String) (extra : Array String := #[]) : IO Bool := do
     let dir := startDir / tmp / s!"lean-native-probe-{← IO.Process.getPID}-{← IO.monoNanosNow}"
     IO.FS.createDir dir
     try
+      IO.setAccessRights dir { user := { read := true, write := true, execution := true } }
       let callee := (dir / "callee.c").toString
       let caller := (dir / "caller.c").toString
       IO.FS.writeFile callee "int lean_native_probe(void) { return 0; }\n"
