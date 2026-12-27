@@ -209,6 +209,7 @@ import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Decision.Pipeline
+import LeanNative.Transform.Eligible.Pipeline
 import LeanNative.Transform.Replace.Decode
 
 /-!
@@ -1255,6 +1256,10 @@ def pureKernelTheoremsPart1 : List Name :=
   , ``LeanNative.Transform.Decision.runRecorded_listed
   , ``LeanNative.Transform.Decision.optimizeRecorded_fst
   , ``LeanNative.Transform.Decision.optimizeWith_fst
+  , ``LeanNative.Transform.Eligible.gatedPasses_eq
+  , ``LeanNative.Transform.Eligible.optimizeSkipping_eq
+  , ``LeanNative.Transform.Eligible.NatCountdownSpec.complete
+  , ``LeanNative.Transform.Eligible.RangeSpec.complete
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.externShimSym_byteArray_array_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteArrayData_not_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteUget_extCall_iff
