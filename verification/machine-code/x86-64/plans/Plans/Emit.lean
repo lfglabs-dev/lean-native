@@ -29,11 +29,22 @@ def emitK (name : String) (c : Term 64 .cond) (g : Term 64 .word) (ws : List (Te
   body := block [ends 0, set 13 (c64 16), slotsLoop (c64 0) (emitSlot c g ws), finish]
   out := .into (bytesOfSlots + c64 16)
 
+/-- Whether the condition is more than one comparison. Then the step computes its mask once and keeps it; a comparison is one operation with
+the count, and another one with the compression. -/
+def composed : Term 64 .cond → Bool
+  | .bool _ | .cmp .. => false
+  | .not c => composed c
+  | .and .. | .or .. => true
+
+/-- The mask `m` in variable 0, if `keep`. -/
+def keepMask (keep : Bool) (m : VExp 8 .i1) : Stmt := if keep then .vset 8 .i1 0 m else .skip
+def theMask (keep : Bool) (m : VExp 8 .i1) : VExp 8 .i1 := if keep then .var 0 else m
+
 /-- Eight slots. Vectors: 0 slots, from 16 on the constants and then the terms of the shape. -/
-def filterStep (terms : Stmt) (m : VExp 8 .i1) (r : VExp 8 .i64) (j : Nat) : Stmt := block [
-  .vload 8 .i64 0 (.inp 0) (spot j), terms,
-  .vstore 8 .i64 0 (v64 13) (.compress m r),
-  .count 8 4 m,
+def filterStep (keep : Bool) (terms : Stmt) (m : VExp 8 .i1) (r : VExp 8 .i64) (j : Nat) : Stmt := block [
+  .vload 8 .i64 0 (.inp 0) (spot j), terms, keepMask keep m,
+  .vstore 8 .i64 0 (v64 13) (.compress (theMask keep m) r),
+  .count 8 4 (theMask keep m),
   set 13 (v64 13 + .bin .shl (v64 4) (c64 3))]
 
 /-- The same if all slots are kept. -/
@@ -49,7 +60,7 @@ def emitStep (c : Term 64 .cond) (g : Term 64 .word) (h : Shape) : Option (Nat �
   if c = .bool true then return mapStep t.1 r
   else
     let m ← c.vexpIn 8 (w := .i64) t.2 (.var 0)
-    return filterStep t.1 m r
+    return filterStep (composed c) t.1 m r
 
 def emitFast (name : String) (c : Term 64 .cond) (g : Term 64 .word) (h : Shape) : Option K :=
   if 2 ^ h.e ≤ 8 then (emitStep c g h).map fun step => {

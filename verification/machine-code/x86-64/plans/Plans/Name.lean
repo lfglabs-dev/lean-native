@@ -88,7 +88,7 @@ theorem planOf_joined {n m : Nat} {op : Join} {g : Term m .word} {i : Nat} {p : 
   obtain ⟨hs, h⟩ := Option.ite_none_right_eq_some.mp h
   exact ⟨hs, firstPlan_plan h⟩
 
-/-- From how many elements on the plan of a function with a word as its result is called. Measured (`test/buildexe/kinds.py`), and only a choice.
+/-- From how many elements on the plan of a function with a word as its result is called. Measured (`test/time/time.py`), and only a choice.
 A function with an array as its result has the limit of `arrayWrapper`. -/
 def least (p : Plan) : Nat := if p.needs.contains .avx512f then 24 else 8
 
