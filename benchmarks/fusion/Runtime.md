@@ -96,7 +96,12 @@ Changing selectivity changes branch behavior and how often the rolling hash
 runs, not just intermediate allocation. This parameterized predicate also
 has a different closure from the fixed sparse predicate. Compare A and B
 **within** each threshold, not absolute times against the earlier fixture.
-The two shuffles test repeatability on one host, not generalization to other
+In the two #492 shuffles, at limits 0/1/4 the shared-input paired medians
+were 2.4–6.4% slower; fresh inputs showed no clear effect. Rejection by the
+gate alone does not establish a slowdown: the loss is visible in the shared
+raw ratios. At the sampled limits from 16 through 256 both usages passed the
+gate, with small gains at 16. The two shuffles test repeatability on one
+host, not generalization to other
 inputs, architectures or compiler versions. No observed boundary is a rule
 for the optimizer.
 
