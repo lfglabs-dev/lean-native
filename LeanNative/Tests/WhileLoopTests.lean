@@ -1,0 +1,225 @@
+import LeanNative.Tests.UnpackLoopsTests
+
+/-!
+# The toolchain's `while` loop on the native backend
+
+`LCNFIngest.whileCopy?` lets the compiler's copies of the toolchain's `while` loop through, though Lean marks them as
+unsafe. `cases` and `toolchains` are what it must not let through. `runs` compares loops with stock Lean: one with
+effects, and three that do not end. For those the proofs say nothing, because the semantics describes only runs that end.
+-/
+namespace LeanNative.Tests.WhileLoop
+open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
+
+/-- Prints for each declaration that Lean marks as unsafe what `whileCopy?` says, and whether ingest takes it or why not.
+Lean's syntax does not allow the exact names of the loop and its copies: `rename` declares `old` again as `new`. -/
+def probe (decls : String) : String := "import Lean\nimport LeanNative.IR.LCNFIngest\n" ++
+  "open Lean LeanNative.IR LeanNative.IR.LCNFIngest\n" ++ "
+def rename (old new : Name) (specialize := false) : CoreM Unit := do
+  let .defnInfo v ← getConstInfo old | throwError \"no definition\"
+  let value := v.value.replace fun e => if e.isConstOf old then some (.const new e.constLevels!) else none
+  addDecl (.mutualDefnDecl [{ v with name := new, value }])
+  if specialize then Attribute.add new `specialize (← `(attr| specialize))
+  compileDecls #[new]
+  modifyEnv fun env => (Compiler.implementedByAttr.setParam env (.str .anonymous \"front\") new).toOption.getD env
+" ++ decls ++ "
+run_cmd Elab.Command.liftCoreM do
+  let env ← getEnv
+  let (_, refused) ← ingestLocalImpureModule
+  IO.println s!\"origin={← isToolchainModule `Init.While} code={baseCode? env whileName == some expectedWhileCode} redirected={redirected env whileName}\"
+  for (_, d) in (Compiler.LCNF.impureExt.getState env).toList do
+    if !d.safe then IO.println s!\"{d.name}: {← whileCopy? d.name} {(refused.lookup (mangleDeclName \"\" d.name)).getD \"native\"}\"
+"
+
+def policy := "unsafe declaration excluded by policy"
+
+/-- The text of `repeatM.erased`, and a check that `whileCopy?` expects the code of this text, up to the name. -/
+def sameText := "
+section
+variable {α : Type u} {m : Type u → Type v} [Monad m]
+@[specialize] partial def again [Nonempty β] (f : α → m (α ⊕ β)) (a : α) : m β :=
+  repeatM.body f (again f ·) a
+end
+run_cmd do
+  let env ← getEnv
+  let code := (baseCode? env `again).map (·.replace fun e => if e.isConstOf `again then some (.const whileName e.constLevels!) else none)
+  unless code == some expectedWhileCode do throwError \"{code}\\n{expectedWhileCode}\"
+"
+
+/-- A function with a `while` loop. -/
+def halves (head : String) (step := "x / 2") := s!"{head} (n : Nat) : Nat := Id.run do
+  let mut x := n
+  let mut c := 0
+  while x != 0 do
+    x := {step}
+    c := c + 1
+  return c
+"
+
+def at' := "_private.Init.While.0.repeatM.erased._at_."
+def copyOf (f : String) := s!"_private.Init.While.0.repeatM.erased._at_.{f}.spec_0._redArg"
+
+/-- A user's unsafe function, and a safe one in front of it that `rename` turns to the new name. -/
+def own := "unsafe def mine (f : Nat → Nat) (n : Nat) : Nat := if n == 0 then unsafeCast n else f (mine f (n / 2))
+@[noinline] def front (_ : Nat → Nat) (n : Nat) : Nat := n
+"
+
+/-- `(what is tried, declarations, unsafe declarations that ingest takes, unsafe declarations that it must refuse)` -/
+def cases : List (String × String × List String × List String) :=
+  [ ("the text of the loop", sameText, [], ["again"])
+  , ("a loop of a safe function", halves "def f", [copyOf "f"], [])
+  , ("an unsafe function", halves "unsafe def f" "unsafeCast (x / 2)", [], [copyOf "f", "f"])
+  , ("a function without a proof that it ends", halves "partial def f" "if x > 9 then f (x / 2) else x / 2", [], [copyOf "f", "f"])
+  , ("a function of the same name", own ++ "run_cmd Elab.Command.liftCoreM <| rename `mine (whileName ++ `_at_.mine)\n" ++
+      "def g (n : Nat) : Nat := front (· + 3) n\n", [], [s!"{at'}mine", "mine"])
+  , ("a function under the name of a copy", own ++ halves "def f" ++
+      "run_cmd Elab.Command.liftCoreM <| rename `mine (whileName ++ `_at_.f.spec_0._lam_7)\n" ++
+      "def g (n : Nat) : Nat := front (· + 3) n\n", [copyOf "f"], [s!"{at'}f.spec_0._lam_7", "mine"])
+  , ("a copy of a function of the same name", own ++ "run_cmd Elab.Command.liftCoreM <| rename `mine (whileName ++ `_at_.mine) true\n" ++
+      "def g (n : Nat) : Nat := front (· + 3) n\n", [], [s!"{at'}mine", s!"{at'}mine._at_.g.spec_0", "mine"])
+  , ("a function with `_unsafe_rec` of its own", "partial def f (n : Nat) : Nat := if n == 0 then 0 else f (n / 2)\n", [], ["f"])
+  , ("another unsafe loop of the toolchain", "def f (xs : Array Nat) : Nat := Id.run do\n  let mut s := 0\n  for x in xs do s := s + x\n  return s\n",
+      [], ["_private.Init.Data.Array.Basic.0.Array.forIn'Unsafe.loop._at_.f.spec_0"])
+  , ("a theorem for the compiler",
+      s!"run_cmd modifyEnv fun env => Compiler.CSimp.ext.addEntry env \{ fromDeclName := whileName, toDeclName := `other, thmName := `t }\n" ++
+      "run_cmd modifyEnv fun env => env\n" ++ halves "def f", [], [])
+  , ("a theorem for the compiler that comes late", halves "def f" ++
+      "run_cmd modifyEnv fun env => Compiler.CSimp.ext.addEntry env { fromDeclName := whileName, toDeclName := `other, thmName := `t }\n",
+      [], [copyOf "f"]) ]
+
+/-- `(what is tried, change of the source of Init/While.lean, in the toolchain's directory, what the probe must print first)`.
+The module is always one that we compiled ourselves. -/
+def toolchains : List (String × (String × String) × Bool × String) :=
+  let line := "  repeatM.body f (repeatM.erased f ·) a\n"
+  let head := "@[specialize] partial def repeatM.erased"
+  let other := "partial def repeatM.other [Nonempty β] (f : α → m (α ⊕ β)) (a : α) : m β := repeatM.body f (repeatM.other f ·) a\n"
+  [ ("the same text in the toolchain", ("", ""), true, "origin=true code=true redirected=false")
+  , ("the same text elsewhere", ("", ""), false, "origin=false code=true redirected=false")
+  , ("another body", (line, "  repeatM.body f (fun a => repeatM.body f (repeatM.erased f ·) a) a\n"), true,
+      "origin=true code=false redirected=false")
+  , ("another implementation", (head, other ++ "@[specialize, implemented_by repeatM.other] partial def repeatM.erased"), true,
+      "origin=true code=false redirected=true")
+  , ("a C function", (head, "@[specialize, extern \"mine\"] partial def repeatM.erased"), true,
+      "origin=true code=false redirected=true") ]
+
+/-- Loops in functions other than `main`, which always stays on stock C: `(what it is, program, function with the loop)`. -/
+def effects := "def told (n : Nat) (sum : IO.Ref Nat) : IO Nat := do
+  let mut a := 0
+  let mut i := 0
+  while i < n do
+    IO.println s!\"round {i} {a}\"
+    IO.eprintln s!\"seen {← sum.get}\"
+    sum.modify (· * 3 + i)
+    if i == 5 then throw <| IO.userError s!\"stopped at {a}\"
+    a := a + i
+    i := i + 1
+  return a
+def main : IO Unit := do
+  let sum ← IO.mkRef 1
+  IO.println s!\"{← told 4 sum} {← sum.get}\"
+  try discard <| told 9 sum catch e => IO.println s!\"{e} {← sum.get}\"
+  discard <| told 7 sum
+"
+
+/-- `(what it is, program, lines to read)`: programs that never end. -/
+def endless : List (String × String × Nat) :=
+  [ ("prints in each round", "def f (step : Nat) : IO Nat := do
+  let mut a := 0
+  let mut b := 1
+  while true do
+    IO.println s!\"{a}\"
+    (a, b) := (b, (a + b) % 1000 + step)
+  return a
+def main : IO Unit := do IO.println s!\"end {← f 2}\"
+", 300)
+  , ("prints before the loop only", "def f (n : Nat) : Nat := Id.run do
+  let mut a := n
+  while a != 0 do a := a % 1000 + 1
+  return a
+def main (args : List String) : IO Unit := do
+  IO.println \"start\"
+  (← IO.getStdout).flush
+  IO.println s!\"end {f (args.length + 1)}\"
+", 1)
+  , ("many rounds between two lines", "def f (n : Nat) : IO Nat := do
+  let mut a := n
+  let mut c := 0
+  while a != 0 do
+    a := a % 1000 + 1
+    c := c + 1
+    if c % 4000000 == 0 then
+      IO.println s!\"{c} {a}\"
+      (← IO.getStdout).flush
+  return c
+def main (args : List String) : IO Unit := do IO.println s!\"end {← f (args.length + 1)}\"
+", 10) ]
+
+/-- The first `n` lines of a program, and whether it still runs half a second later. -/
+def start (exe : String) (n : Nat) : IO (List String × Bool) := do
+  let c ← IO.Process.spawn { cmd := exe, stdout := .piped }
+  let mut out := []
+  for _ in [0:n] do out := out ++ [← c.stdout.getLine]
+  IO.sleep 500
+  -- a program that prints fills the pipe and waits: it runs still
+  let runs := (← c.tryWait).isNone
+  if runs then c.kill
+  discard c.wait
+  return (out, runs)
+
+/-- The native code of the program holds a loop of `f`. -/
+def native (h : Harness) (label out f : String) : IO Unit := do
+  let ll ← IO.FS.readFile (h.path s!"{out}.lnir.ll")
+  unless (ll.splitOn "\n").any fun l => l.startsWith "define" && (l.splitOn s!"repeatM_erased___at___00{f}_spec").length > 1 do
+    h.fail s!"{label}: the loop of {f} is not native"
+
+run_cmd withHarness fun h => do
+  for (label, decls, takes, refuses) in cases do
+    IO.FS.writeFile (h.path "Probe.lean") (probe decls)
+    let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #[h.path "Probe.lean"] }
+    let lines := r.stdout.splitOn "\n"
+    let native := lines.filter (·.endsWith " native")
+    unless r.exitCode == 0 && native == takes.map (s!"{·}: true native") &&
+        refuses.all fun f => lines.contains s!"{f}: false {policy}" do h.fail s!"{label}: {r.stdout}{r.stderr}"
+
+run_cmd withHarness fun h => do
+  let root ← resolveLeanSysroot
+  let lib := h.path "lib/lean"
+  IO.FS.createDirAll lib
+  let run (cmd : String) (args : Array String) (env := h.env) := do
+    let r ← IO.Process.output { cmd, args, env, cwd := some h.dir }
+    unless r.exitCode == 0 do throw <| IO.userError s!"{cmd} {args}: {r.stdout}{r.stderr}"
+    return r.stdout
+  let roots := (← (root / "lib/lean").readDir).filter fun e => e.fileName.startsWith "Init"
+  discard <| run "cp" (#["-rs"] ++ roots.map (·.path.toString) ++ #[lib])
+  for f in ["olean", "olean.server", "olean.private", "ir", "ir.sig", "ilean"] do
+    if ← (System.FilePath.mk s!"{lib}/Init/While.{f}").pathExists then IO.FS.removeFile s!"{lib}/Init/While.{f}"
+  IO.FS.createDirAll (h.path "Init")
+  let text ← IO.FS.readFile (root / "src/lean/Init/While.lean")
+  IO.FS.writeFile (h.path "Probe.lean") (probe (halves "def f"))
+  for (label, (old, new), inside, first) in toolchains do
+    unless old.isEmpty || (text.splitOn old).length == 2 do throw <| IO.userError s!"{label}: the source has changed"
+    IO.FS.writeFile (h.path "Init/While.lean") (if old.isEmpty then text else text.replace old new)
+    discard <| run h.lean #["-R", h.path "", "-o", s!"{lib}/Init/While.olean", h.path "Init/While.lean"] #[]
+    let env := #[("LEAN_PATH", some s!"{lib}:{root}/lib/lean:{(← IO.getEnv "LEAN_PATH").getD ""}")] ++
+      (if inside then #[("LEAN_SYSROOT", some h.dir.toString)] else #[])
+    let out ← run h.lean #[h.path "Probe.lean"] env
+    let taken := (out.splitOn "\n").filter (·.endsWith " native")
+    unless out.startsWith first && taken.isEmpty == (first != "origin=true code=true redirected=false") do h.fail s!"{label}: {out}"
+
+run_cmd withHarness fun h => do
+  UnpackLoops.compare h "effects" "effects" effects "stopped at 10" []
+  native h "effects" "effects" "told"
+  for (label, text, n) in endless, i in [0:9] do
+    let out := s!"E{i}"
+    let dir := h.path s!"{out}-src"
+    IO.FS.createDirAll dir
+    let src := s!"{dir}/Main.lean"
+    IO.FS.writeFile src text
+    UnpackLoops.stockBuild h dir src s!"{out}-stock"
+    let r ← h.build [src] out (dataflow := false)
+    unless r.exitCode == 0 do throw <| IO.userError s!"{label}: {r.stderr.take 2000}"
+    native h label out "f"
+    let (a, runs) ← start (h.path out) n
+    let (b, runsStock) ← start (h.path s!"{out}-stock") n
+    unless a == b && runs && runsStock && a.all (·.endsWith "\n") do h.fail s!"{label}: {a} {runs}, stock: {b} {runsStock}"
+
+end LeanNative.Tests.WhileLoop
