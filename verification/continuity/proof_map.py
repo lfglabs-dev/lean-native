@@ -5,7 +5,8 @@
   python3 -I verification/continuity/proof_map.py --check-premises   with Lean, after `lake build`: hypotheses
   python3 -I verification/continuity/proof_map.py --write            write the page again
 
-`--check-premises` reads the hypotheses out of the compiled theorems and compares them with the map, both ways.
+`--check-premises` reads the hypotheses out of the compiled theorems and compares them with the map, both ways. It also
+looks at the axioms of each theorem: `AxiomAudit` cannot see the packages outside the main one.
 `report.py` takes its theorem lists from the same file."""
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ GIVERS = {
     'run': 'only says which function, arguments and evaluation the statement is about',
 }
 CLOSED = ('step', 'run')
+AXIOMS = ('propext', 'Classical.choice', 'Quot.sound')
 ROLES = ('general', 'instance', 'refutation', 'support')
 
 DECL = re.compile(
@@ -111,6 +113,11 @@ class Source:
         """By full name, or by its last components."""
         return [d for full, ds in self.decls.items() if full == name or full.endswith('.' + name)
                 for d in ds if kinds is None or d[0] in kinds]
+
+
+def lean_name(key: str) -> str:
+    """Two packages may use the same full name. The map then writes `package:Full.name`."""
+    return key.split(':', 1)[-1]
 
 
 def load(path: Path = MAP) -> dict:
@@ -225,12 +232,14 @@ def check(root: Path, data: dict) -> list[str]:
     listed = audited(root)
     for name, t in data['theorems'].items():
         try:
-            found = Source.of(root / t['file']).decls.get(name, [])
+            found = Source.of(root / t['file']).decls.get(lean_name(name), [])
         except MapError as e:
             errors.append(f'{name}: {e}')
             continue
         if [d[0] for d in found] not in (['theorem'], ['lemma']):
             errors.append(f"{name}: not exactly one theorem of this name in {t['file']}")
+        if ':' in name and name.split(':')[0] != t['package']:
+            errors.append(f"{name}: the name says another package than {t['package']}")
         if t['package'] not in data['packages']:
             errors.append(f"{name}: unknown package {t['package']}")
         if t['package'] == 'main' and (name in listed) == bool(t.get('not_audited')):
@@ -479,6 +488,7 @@ def row (kind : String) (s : String) : MetaM Unit := do
     let out ← IO.mkRef #[]
     walk "" [] c.type out
     IO.println (Json.mkObj [("name", s), ("kind", if c.isTheorem then "theorem" else "other"),
+      ("axioms", toJson ((← collectAxioms s.toName).map toString)),
       ("premises", .arr (← out.get)), ("gives", ← forallTelescope c.type fun _ b => text b)]).compress
 
 run_meta do
@@ -524,17 +534,18 @@ def compare(data: dict, package: str, rows: dict[str, dict]) -> list[str]:
     for name, t in data['theorems'].items():
         if t['package'] != package:
             continue
-        row = rows.get(name)
+        row = rows.get(lean_name(name))
         if row is None or row['kind'] != 'theorem':
             errors.append(f"{name}: Lean finds no theorem of this name ({row['kind'] if row else 'no answer'})")
             continue
         same(name, t['premises'], row['premises'])
+        errors.extend(f'{name}: depends on the axiom {a}' for a in row['axioms'] if a not in AXIOMS)
         if t['gives'] != row['gives']:
             errors.append(f'{name}: the theorem gives something else than the map says:\n  {row["gives"]}')
     for name, s in data['result_shapes'].items():
         if s['package'] != package:
             continue
-        row = rows.get(name)
+        row = rows.get(lean_name(name))
         if row is None or row['kind'] != 'shape':
             errors.append(f'{name}: Lean finds no definition of this name')
         elif s['is'] != row['is']:
@@ -543,8 +554,8 @@ def compare(data: dict, package: str, rows: dict[str, dict]) -> list[str]:
 
 
 def of_package(data: dict, package: str) -> tuple[list[str], list[str]]:
-    return ([n for n, t in data['theorems'].items() if t['package'] == package],
-            [n for n, s in data['result_shapes'].items() if s['package'] == package])
+    return ([lean_name(n) for n, t in data['theorems'].items() if t['package'] == package],
+            [lean_name(n) for n, s in data['result_shapes'].items() if s['package'] == package])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -571,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise MapError(f'unknown package {package}')
                 theorems, shapes = of_package(data, package)
                 errors += compare(data, package, read_premises(ROOT, data['packages'][package], theorems, shapes))
-                count += sum(len(data['theorems'][t]['premises']) for t in theorems)
+                count += sum(len(t['premises']) for t in data['theorems'].values() if t['package'] == package)
             done = f"{count} premises, packages {', '.join(args.package or ['main'])}"
     except MapError as e:
         errors, done = [str(e)], ''

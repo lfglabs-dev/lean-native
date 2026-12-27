@@ -472,14 +472,22 @@ class ProofMapTests(unittest.TestCase):
         self.expect('trust table: no row for law ext-dead')
 
     def test_forgotten_or_invented_premise_is_found(self):
-        rows = {n: {'kind': 'theorem', 'premises': list(t['premises']), 'gives': t['gives']} for n, t in self.data['theorems'].items()}
-        rows |= {n: {'kind': 'shape', 'is': s['is']} for n, s in self.data['result_shapes'].items()}
+        rows = {n: {'kind': 'theorem', 'axioms': ['propext'], 'premises': list(t['premises']), 'gives': t['gives']} for n, t in self.data['theorems'].items() if t['package'] == 'main'}
+        rows |= {n: {'kind': 'shape', 'is': s['is']} for n, s in self.data['result_shapes'].items() if s['package'] == 'main'}
         self.assertEqual(proof_map.compare(self.data, 'main', rows), [])
         name = next(n for n in rows if n.endswith('.optimizeModule_refinesUp_checked'))
         gone = self.data['theorems'][name]['premises'].pop()
         self.assertTrue(any('the map forgets the premise' in e for e in proof_map.compare(self.data, 'main', rows)))
         self.data['theorems'][name]['premises'] += [gone, {**gone, 'name': 'made_up'}]
         self.assertTrue(any('does not have the premise' in e for e in proof_map.compare(self.data, 'main', rows)))
+        rows[name]['axioms'].append('sorryAx')
+        self.assertIn(f'{name}: depends on the axiom sorryAx', proof_map.compare(self.data, 'main', rows))
+
+    def test_qualified_name_must_have_its_package(self):
+        name = next(n for n, t in self.data['theorems'].items() if t['package'] == 'x86')
+        self.assertEqual(proof_map.lean_name(name), name.split(':', 1)[1])
+        self.data['theorems'][name]['package'] = 'image'
+        self.expect(name)
 
 
 if __name__ == '__main__':

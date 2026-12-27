@@ -15,7 +15,7 @@ What the checks say:
 - `--check` (Python only): each function of the call path exists and its caller names it; each theorem exists once and is in
   `AxiomAudit`; the class of an edge agrees with the premises of its theorems; this page is what the data gives.
 - `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the
-  definitions of its conclusion, and compares name, place and text with the data, in both directions.
+  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.
 - No check: whether the sentence for a premise is a good description of its Lean text, and whether a theorem speaks about the
   function that production runs. Both were done by reading.
 
@@ -48,6 +48,7 @@ Who gives a premise:
 | `dataflow`: hybrid with loops rewritten for vectorizing | `--backend=hybrid --enable-dataflow` | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [dataflow](#dataflow), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [stock](#stock), [shims](#shims), [object](#object), [stock-object](#stock-object), [link](#link), [run](#run) |
 | `emit-llvm`: only the LLVM text | `emit-llvm X.lean`; ends at the edge `print`. Without an input it prints a fixed sample | only the fixed sample | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [cone](#cone), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print) |
 | `lnir`: everything native, no stock C | `--backend=lnir`, and `build-exe` without `--backend`; refuses a program that does not lower whole | yes | [front](#front), [lcnf](#lcnf), [fold](#fold), [ingest](#ingest), [opt](#opt), [whole](#whole), [lower](#lower), [heap](#heap), [attrs](#attrs), [print](#print), [lnir-main](#lnir-main), [shims](#shims), [object](#object), [link](#link), [run](#run) |
+| `machine-code`: machine code from Lean, by hand | no command of `lean-native` goes this way. The packages in `verification/machine-code/` have own commands: `x86-entry offer`, `accept`, `check` and `image object`, `check`. A person must link the program | no; CI does not build these packages | [mc-gate](#mc-gate), [mc-compile](#mc-compile), [mc-entry](#mc-entry), [mc-link](#mc-link), [mc-load](#mc-load), [mc-word](#mc-word), [mc-call](#mc-call), [mc-wrapper](#mc-wrapper), [mc-cpu](#mc-cpu) |
 
 ## Edges
 
@@ -81,6 +82,15 @@ Who gives a premise:
 | [link](#link) | objects and Lean's runtime → executable file | **trusted** | - |
 | [par-link](#par-link) | executable file with a threaded loop → the same file, accepted | **validated** | - |
 | [run](#run) | executable file → result, output, end | **trusted** | - |
+| [mc-gate](#mc-gate) | elaborated environment and a theorem `f = spec` → plan for `f` | **validated** | - |
+| [mc-compile](#mc-compile) | kernel term `K` of the plan → machine code of the kernel | **conditionally proved** | 3 nobody |
+| [mc-entry](#mc-entry) | kernels for several processors → one entry: guard, choice of the kernel, return | **conditionally proved** | 1 checked per program; 2 nobody |
+| [mc-link](#mc-link) | bytes of the entry and the other objects → linked file with these bytes and only known branches to them | **validated** | 1 runtime law; 1 checked per program |
+| [mc-load](#mc-load) | linked file → memory of the process | **trusted** | - |
+| [mc-word](#mc-word) | instructions `cpuid` and `xgetbv` → the word that says which features the processor has | **conditionally proved** | 1 runtime law; 1 nobody |
+| [mc-call](#mc-call) | a call of the entry in the linked file → the result of the Lean function in registers and memory | **conditionally proved** | 2 runtime law; 2 checked per program; 4 nobody |
+| [mc-wrapper](#mc-wrapper) | LNIR0 wrapper around the entry → the array that the Lean function gives | **conditionally proved** | 1 runtime law; 1 nobody |
+| [mc-cpu](#mc-cpu) | step of the CPU model → step of the processor | **trusted** | - |
 
 ### front
 
@@ -171,7 +181,7 @@ Theorems:
 
 Not covered:
 
-- No command evaluates `ProgInFragment`, `progSimFrag` or `MangleInjective` for a program, so no build says whether the theorem applies to it.
+- The theorem asks `ProgInFragment` and `progSimFrag` of all functions of a file at once. They fail for each of the 24 programs in `benchmarks/ordinary/programs`: see the measure. No build says so.
 - The theorem speaks about a list of declarations that all lower. The driver skips declarations that do not lower and sends more of them to stock C. That the theorem holds for the kept ones is by reading, not by a theorem.
 - The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.
 
@@ -217,7 +227,7 @@ Theorems:
 
 Not covered:
 
-- No command evaluates `inlineForwardOK`, or the ownership check in `pipeOwnOK`, for a program.
+- No build evaluates `inlineForwardOK` or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates the first; it holds for the 24 programs.
 
 Tests: `LeanNative/Tests/CountdownNoUnrollTests.lean` (in CI); `LeanNative/Tests/WordPeepholeExtTests.lean` (in CI); `LeanNative/Tests/WaveNext3PerceusSpecLock.lean` (in CI).
 
@@ -385,7 +395,7 @@ Theorems:
 Not covered:
 
 - Scalar functions with calls and join points only. No recursion, no closures. Objects: see `heap`.
-- No command says for a program which functions are in the fragment.
+- No build says which functions are in the fragment. `Measure.lean` does: few are.
 - The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others.
 
 Tests: `LeanNative/Tests/WaveT4ObjShimsSpecLock.lean` (in CI); `LeanNative/Tests/Wave1CoverageTests.lean` (in CI).
@@ -626,6 +636,204 @@ Assumed: The loader, the dynamic libraries it finds, the operating system and th
 
 Tests: `verification/continuity/validate_artifact.py` (in CI) one program, fixed and random inputs.
 
+### mc-gate
+
+elaborated environment and a theorem `f = spec` → plan for `f`. **validated**. Routes: `machine-code`.
+
+Done by:
+
+- `offer` in `verification/machine-code/x86-64/entry/Main.lean`, called from `main`: searches the proof; not trusted
+- `accept` in `verification/machine-code/x86-64/entry/Main.lean`, called from `main`
+- `accept` in `verification/machine-code/x86-64/entry/Entry/Accept.lean`, called from `accept`
+
+Checked by:
+
+- `acceptEquation` in `LeanNative/Driver/ReplaceGate.lean`, for each function. Checker proved: no, the Lean kernel checks the theorem again
+- `codeRefusalUnsafe` in `verification/machine-code/x86-64/entry/Entry/Code.lean`, for each function: which compiled code Lean would run for it. Checker proved: no
+
+Not covered:
+
+- Only for x86-64. The arm64 package has no such command.
+
+Tests: `verification/machine-code/x86-64/entry/test/run.sh` (not in CI).
+
+### mc-compile
+
+kernel term `K` of the plan → machine code of the kernel. **conditionally proved**. Routes: `machine-code`.
+
+Done by:
+
+- `compile` in `verification/machine-code/x86-64/lower/X86Lower/Search.lean`, called from `compile`: x86-64
+- `compile` in `verification/machine-code/arm64/lower/ArmLower/Search.lean`: arm64; no command calls it
+
+Theorems:
+
+- general, `verification/machine-code/x86-64/lower/X86Lower/Search.lean`: `compile_correct`. Open premises: [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- general, `verification/machine-code/arm64/lower/ArmLower/Search.lean`: `compile_correct`. Open premises: [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- general, `verification/machine-code/x86-64/lower/X86Lower/Search.lean`: `compile_total`. With threads and the end of the run. Open premises: [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller), [mc-total](#law-mc-total). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/arm64/lower/ArmLower/Instances.lean`: `sum_correct`. Open premises: [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+
+Not covered:
+
+- The kernel language `K` only: loops over words and byte arrays that a person has written as a `K` term. No Lean function is compiled to it.
+- `compile` gives nothing for a term that it cannot do. That is not an error, and no theorem says for which terms it answers.
+
+Tests: `verification/machine-code/x86-64/lower/test/run.sh` (not in CI); `verification/machine-code/arm64/lower/test/run.sh` (not in CI).
+
+### mc-entry
+
+kernels for several processors → one entry: guard, choice of the kernel, return. **conditionally proved**. Routes: `machine-code`.
+
+Done by:
+
+- `compile` in `verification/machine-code/x86-64/entry/Entry/Stub.lean`, called from `object`: x86-64
+- `compile` in `verification/machine-code/arm64/entry/Entry/Rule.lean`: arm64; no command calls it
+
+Checked by:
+
+- `planChecked` in `verification/machine-code/x86-64/entry/Entry/Files.lean`, for each linked program, on x86-64. Checker proved: yes: `x86:Entry.check_correct`
+
+Theorems:
+
+- general, `verification/machine-code/x86-64/entry/Entry/Correct.lean`: `check_correct`. Open premises: [mc-entry-check](#law-mc-entry-check), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- general, `verification/machine-code/arm64/entry/Entry/Correct.lean`: `fits_correct`. Open premises: [mc-arm-fits](#law-mc-arm-fits), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- support, `verification/machine-code/arm64/entry/Entry/Rule.lean`: `check_fits`. What `compile` gives is accepted, and accepted bytes are right. Open premises: [mc-entry-check](#law-mc-entry-check). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- support, `verification/machine-code/arm64/entry/Entry/Rule.lean`: `compile_check`. What `compile` gives is accepted, and accepted bytes are right. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- support, `verification/machine-code/x86-64/entry/Entry/Stub.lean`: `compile_check`. What `compile` gives is accepted, and accepted bytes are right. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- support, `verification/machine-code/arm64/entry/Entry/Rule.lean`: `check_unique`. The checker accepts one string of bytes only. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- support, `verification/machine-code/x86-64/entry/Entry/Stub.lean`: `check_unique`. The checker accepts one string of bytes only. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- support, `verification/machine-code/x86-64/entry/Entry/Forms.lean`: `entry_forms`. All instructions are in the list that was compared with a processor. Open premises: [mc-entry-check](#law-mc-entry-check). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/arm64/entry/Entry/Example.lean`: `entry_accepted`, `entry_fits`. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- instance, `verification/machine-code/x86-64/entry/Entry/Example.lean`: `entry_accepted`. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+
+Not covered:
+
+- One plan, `filterPlan`, for one function: `multiplesOf3`.
+
+Tests: `verification/machine-code/x86-64/entry/test/run.sh` (not in CI); `verification/machine-code/arm64/entry/test/run.sh` (not in CI).
+
+### mc-link
+
+bytes of the entry and the other objects → linked file with these bytes and only known branches to them. **validated**. Routes: `machine-code`.
+
+Done by:
+
+- `object` in `verification/machine-code/image/Image/Object.lean`, called from `object`: makes the object file; not trusted
+- `checked` in `verification/machine-code/x86-64/entry/Entry/Files.lean`, called from `check`
+
+Checked by:
+
+- `check` in `verification/machine-code/image/Image/Check.lean`, for each linked program. Checker proved: yes: `image:Image.check_sound` and `image:Image.callers_sound`
+
+Theorems:
+
+- general, `verification/machine-code/image/Image/Proof.lean`: `check_sound`. Open premises: [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.
+- general, `verification/machine-code/image/Image/Proof.lean`: `callers_sound`. Open premises: [mc-image-check](#law-mc-image-check). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.
+- support, `verification/machine-code/x86-64/entry/Entry/Receipt.lean`: `receipt_checked`. An accepted receipt means that the checks have passed. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- support, `verification/machine-code/arm64/entry/Entry/Receipt.lean`: `receipt_checked`, `receipt_fits`. An accepted receipt means that the checks have passed. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- instance, `verification/machine-code/x86-64/entry/Entry/Example.lean`: `program_accepted`. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/arm64/entry/Entry/Example.lean`: `program_accepted`. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+
+Not covered:
+
+- The check is about the entry and the branches to it, not about the rest of the program.
+- image/BUILD-EXE.md: ThinLTO must be off, and the linker needs `-z separate-loadable-segments`.
+
+Tests: `verification/machine-code/image/test/link.sh` (not in CI); `verification/machine-code/image/test/tamper.py` (not in CI).
+
+### mc-load
+
+linked file → memory of the process. **trusted**. Routes: `machine-code`.
+
+Done by:
+
+- `Loaded` in `verification/machine-code/image/Image/Loader.lean`: a definition: the loader is outside
+
+Assumed: The loader of the system puts the file in memory as `Image.Loaded` says, and nothing changes the code afterwards.
+
+Theorems:
+
+- support, `verification/machine-code/image/Image/Proof.lean`: `loaded_exists`. For each file there is such a memory, so the assumption is not empty. Open premises: [mc-load-layout](#law-mc-load-layout). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.
+
+Tests: `verification/machine-code/image/test/link.sh` (not in CI).
+
+### mc-word
+
+instructions `cpuid` and `xgetbv` → the word that says which features the processor has. **conditionally proved**. Routes: `machine-code`.
+
+Done by:
+
+- `cpuWordBytes` in `verification/machine-code/x86-64/entry/Entry/CpuWord.lean`, called from `object`
+
+Theorems:
+
+- general, `verification/machine-code/x86-64/entry/Entry/CpuWordProof.lean`: `cpuWord_true`. Open premises: [mc-cpu-valid](#law-mc-cpu-valid), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- general, `verification/machine-code/x86-64/entry/Entry/Feature.lean`: `feature_word_true`. Open premises: [mc-cpu-valid](#law-mc-cpu-valid). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+
+Not covered:
+
+- The program computes the word once and keeps it. That it keeps it, and that two threads read it whole, is not proved (x86-64/entry/RESULT.md).
+- On arm64 the caller gives the word. Nothing is proved about how it is made.
+
+Tests: `verification/machine-code/x86-64/entry/test/word.py` (not in CI).
+
+### mc-call
+
+a call of the entry in the linked file → the result of the Lean function in registers and memory. **conditionally proved**. Routes: `machine-code`.
+
+Done by:
+
+- `check` in `verification/machine-code/x86-64/entry/Main.lean`, called from `main`: gives the two checks that the theorems ask for
+
+Theorems:
+
+- general, `verification/machine-code/x86-64/entry/Entry/Call.lean`: `call_correct`. Open premises: [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- general, `verification/machine-code/arm64/entry/Entry/Call.lean`: `call_correct`, `object_call_correct`. Open premises: [mc-arm-fits](#law-mc-arm-fits), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-caller](#law-mc-caller), [mc-agree](#law-mc-agree). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- general, `verification/machine-code/x86-64/entry/Entry/Call.lean`: `call_total`. With threads and the end of the run. RESULT.md: no state is shown that satisfies all premises. Open premises: [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller), [mc-total](#law-mc-total). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- general, `verification/machine-code/arm64/installed/Installed/Call.lean`: `call_correct`, `object_call_correct`. The same for a bare kernel without entry. Open premises: [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-bounds](#law-mc-bounds), [mc-caller](#law-mc-caller), [mc-agree](#law-mc-agree). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- instance, `verification/machine-code/x86-64/entry/Entry/User.lean`: `multiplesOf3_correct`. Open premises: [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/x86-64/entry/Entry/User.lean`: `program_correct`. Open premises: [gate-accept](#law-gate-accept), [mc-entry-check](#law-mc-entry-check), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-agree](#law-mc-agree), [mc-caller](#law-mc-caller). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/arm64/entry/Entry/User.lean`: `multiplesOf3_correct`. Open premises: [mc-arm-fits](#law-mc-arm-fits), [mc-image-check](#law-mc-image-check), [mc-loaded](#law-mc-loaded), [mc-caller](#law-mc-caller), [mc-agree](#law-mc-agree). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+
+Not covered:
+
+- The premise on the caller is about compiled code of this project or of clang. No theorem gives it.
+
+Tests: `verification/machine-code/x86-64/entry/test/example.sh` (not in CI); `verification/machine-code/arm64/entry/test/example.sh` (not in CI).
+
+### mc-wrapper
+
+LNIR0 wrapper around the entry → the array that the Lean function gives. **conditionally proved**. Routes: `machine-code`.
+
+Done by:
+
+- `arrayWrapper` in `LeanNative/Transform/Replace/ArrayWrapper.lean`: nothing in the driver or in `x86-entry` calls it
+
+Theorems:
+
+- general, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `arrayWrapper_ok`. For any function on arrays whose entry obeys `Contracts`. Open premises: [array-contracts](#law-array-contracts), [array-fits](#law-array-fits).
+- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `wrapper_on_machine`. Open premises: [mc-image-check](#law-mc-image-check), [array-contracts](#law-array-contracts), [mc-wrapper-call](#law-mc-wrapper-call), [ordinary-code](#law-ordinary-code), [array-fits](#law-array-fits). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `machine_entry`. Open premises: [mc-image-check](#law-mc-image-check), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits), [mc-cpu-valid](#law-mc-cpu-valid). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- support, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `contracts_met`. `Contracts` can be met. No open premise.
+
+Not covered:
+
+- `Entry` calls the entry in the CPU model, the wrapper is LNIR0. Between them stands clang; that is the premise `mc-wrapper-call`.
+
+Tests: `verification/machine-code/x86-64/entry/test/example.sh` (not in CI).
+
+### mc-cpu
+
+step of the CPU model → step of the processor. **trusted**. Routes: `machine-code`.
+
+Done by:
+
+- `main` in `verification/machine-code/x86-64/entry/Main.lean`: the user starts the program
+
+Assumed: The processor does for each instruction what the model says (for x86-64 a fetched model with own changes, `port.patch`; for arm64 the package `vendor`).
+
+Tests: `verification/machine-code/x86-64/coverage/compare.py` (not in CI) each listed form against a processor; `verification/machine-code/arm64/difftest/compare.py` (not in CI) random cases against a processor.
+
 ## Premises
 
 Every hypothesis of every theorem above belongs to one of these. The exact Lean text of each is in `map.json`; `--check-premises` compares it with the compiled theorem.
@@ -655,6 +863,11 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-par-threads"></a>par-threads | `pthread_create` and `pthread_join` run the worker once, in the model where each worker is evaluated on its own. | par-plan, par-lower |
 | <a id="law-par-room"></a>par-room | The allocator has room for the cells of all workers. | par-plan, par-lower |
 | <a id="law-array-size"></a>array-size | The byte array is smaller than 2^64 bytes. True for every array that fits in memory. | par-plan |
+| <a id="law-array-contracts"></a>array-contracts | The runtime functions that a wrapper on arrays calls (size, conversion, empty array) and the kernel in machine code act as the model says. | mc-wrapper |
+| <a id="law-mc-loaded"></a>mc-loaded | The memory is what a loader makes from the file, as `Image.Loaded` says: segments at their addresses, only the relocations of the file applied, code not changed. | mc-link, mc-call |
+| <a id="law-mc-agree"></a>mc-agree | The memory of the CPU model has, at the entry and at the branch, the bytes that the loader put there, and they can be run. | mc-call |
+| <a id="law-mc-load-layout"></a>mc-load-layout | The loader uses pages of at least 4096 bytes and a base address that fits them. | mc-load |
+| <a id="law-mc-cpu-valid"></a>mc-cpu-valid | The machine is one that Linux has set up, as the CPU model describes it: `cpuid` and `xgetbv` answer rightly, on each core. | mc-word, mc-wrapper |
 
 ### Given by: checked at run time
 
@@ -667,10 +880,12 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 |---|---|---|
 | <a id="law-validated"></a>validated | The production validator accepts the declaration that ingestion made from this LCNF body. Checker: `validatedByAny` in `LeanNative/IR/IngestValidate.lean`; proved: for uniqueness | ingest |
 | <a id="law-roundtrip-ok"></a>roundtrip-ok | `lowerModuleChecked` accepts the module: it lowers, and its text parses back to it. Checker: `lowerModuleChecked` in `LeanNative/Backend/LLVMLower.lean`; proved: yes, for the round trip | cone |
-| <a id="law-gate-accept"></a>gate-accept | The function equals the kernel term `k`. The gate lets the Lean kernel check a proof of it again. Checker: `accept` in `LeanNative/Driver/ReplaceGate.lean`; proved: no, the Lean kernel checks the theorem again | install |
+| <a id="law-gate-accept"></a>gate-accept | The function equals the kernel term `k`. The gate lets the Lean kernel check a proof of it again. Checker: `accept` in `LeanNative/Driver/ReplaceGate.lean`; proved: no, the Lean kernel checks the theorem again | install, mc-call |
 | <a id="law-k-wf"></a>k-wf | The kernel term is well formed and all its parameters are 64-bit words. Checker: `install` in `LeanNative/Transform/Replace/Install.lean`; proved: yes, `install_ok` | install |
 | <a id="law-calls-with-words"></a>calls-with-words | Each call of the replaced function passes one 64-bit word for each parameter. Checker: `closedRefusal` in `LeanNative/Driver/ReplaceGate.lean`; proved: yes, `every_call_words` | install |
 | <a id="law-threads-ok"></a>threads-ok | The checker accepts the LLVM module with the threaded loop. Checker: `threadsOk` in `LeanNative/Backend/ParLLVMCheck.lean`; proved: yes, `threads_ok_checked` and `threads_ok_fold` | par-plan, par-lower |
+| <a id="law-mc-entry-check"></a>mc-entry-check | The checker accepts the bytes of the entry for the plan. `x86-entry check` runs it. Checker: `planChecked` in `verification/machine-code/x86-64/entry/Entry/Files.lean`; proved: yes, `x86:Entry.check_correct` | mc-entry, mc-call |
+| <a id="law-mc-image-check"></a>mc-image-check | The checker accepts the linked file: it holds the bytes at the symbol, and all branches to them come from the given objects. Checker: `check` in `verification/machine-code/image/Image/Check.lean`; proved: yes, `image:Image.check_sound` and `image:Image.callers_sound` | mc-link, mc-call, mc-wrapper |
 
 ### Given by: nobody
 
@@ -703,24 +918,33 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-par-names"></a>par-names | The LLVM module has the made functions under their names. `threads_ok_checked` and `threads_ok_fold` get this from the check. | par-lower |
 | <a id="law-par-given"></a>par-given | The threaded function is entered with its arguments and memory as the plan needs them. | par-plan, par-install, par-lower |
 | <a id="law-word-high"></a>word-high | The word is below 2^63. | heap |
+| <a id="law-array-fits"></a>array-fits | The array fits in memory. | mc-wrapper |
 | <a id="law-well-formed"></a>well-formed | The LLVM module has only names and constants that the printer can write. Production does not test this. It tests that the text parses back, which is what is needed. | print |
+| <a id="law-mc-bounds"></a>mc-bounds | The kernel is in bounds for these arguments. The entry around the kernel has a guard that gives this; a call of the bare kernel has none. | mc-compile, mc-call |
+| <a id="law-mc-arm-fits"></a>mc-arm-fits | The bytes are an entry for the task. `check_fits` gives this from the checker, but no command runs the checker on arm64. For one example the Lean kernel has run it (`entry_accepted`). | mc-entry, mc-call |
+| <a id="law-mc-caller"></a>mc-caller | The caller does what the C convention asks: arguments, buffer and return address in their places, memory readable and writable, no overlap. | mc-compile, mc-entry, mc-word, mc-call |
+| <a id="law-mc-heap"></a>mc-heap | The array and the empty array are in the heap of the model, and the second has room. | mc-wrapper |
+| <a id="law-mc-wrapper-call"></a>mc-wrapper-call | A call of the entry in LNIR0 is the call in the CPU model (`machineCall`): the compiled wrapper puts the arguments in the registers, and memory holds the heap of the model. | mc-wrapper |
+| <a id="law-ordinary-code"></a>ordinary-code | The ordinary compiled code of the function computes the function. The wrapper calls it when the machine code does not run. | mc-wrapper |
+| <a id="law-mc-total"></a>mc-total | Only one thread runs, no signal comes, and the code after the return ends. | mc-compile, mc-call |
 
 ### Given by: step
 
 | Name | Statement | Edges |
 |---|---|---|
-| <a id="law-step"></a>step | The production step itself gave this result. If it gives another, there is nothing to prove. | ingest, dataflow, install, par-plan, par-install, lower, heap, par-lower, attrs, print |
-| <a id="law-step-model"></a>step-model | Names the list of declarations or the lowered module that the statement is about. That it is the list the driver keeps is by reading the code. | ingest |
+| <a id="law-step"></a>step | The production step itself gave this result. If it gives another, there is nothing to prove. | ingest, dataflow, install, par-plan, par-install, lower, heap, par-lower, attrs, print, mc-compile, mc-entry, mc-link, mc-load, mc-word, mc-call, mc-wrapper |
+| <a id="law-step-model"></a>step-model | Names the list of declarations or the lowered module that the statement is about. That it is the list the driver keeps is by reading the code. | ingest, mc-wrapper |
+| <a id="law-mc-rule"></a>mc-rule | The plan comes as a `Rule`: together with a proof that its guard is enough and what its result is. Lean makes no rule without these proofs. One plan is in the tree, `filterPlan`. | mc-entry, mc-link, mc-call |
 
 ### Given by: run
 
 | Name | Statement | Edges |
 |---|---|---|
-| <a id="law-run"></a>run | Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not. | fold, ingest, dataflow, opt, install, cone, par-plan, par-install, lower, heap, par-lower, print |
+| <a id="law-run"></a>run | Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not. | fold, ingest, dataflow, opt, install, cone, par-plan, par-install, lower, heap, par-lower, print, mc-entry, mc-link, mc-call, mc-wrapper |
 | <a id="law-fuel"></a>fuel | The evaluator gets enough steps. A fixed bound; it says nothing about the machine. | front, ingest, lower, heap, print, object |
 | <a id="law-concrete"></a>concrete | Fixes the word, address or memory cell that the statement is about. | heap |
 | <a id="law-arrays-mem"></a>arrays-mem | Fixes where the bytes of each array lie in memory. The theorem holds for every such choice. | par-install |
-| <a id="law-gives"></a>gives | Bound inside what the theorem gives: for all of these the result holds. | par-plan, par-lower |
+| <a id="law-gives"></a>gives | Bound inside what the theorem gives: for all of these the result holds. | par-plan, par-lower, mc-call |
 
 ## Definitions that describe a result
 
@@ -740,6 +964,24 @@ The premise check does not count what stands inside these definitions as an assu
 - `LeanNative.Replace.Installed`: The function is the installed kernel.
 - `ThreadRules.LL.Keeps`: What a run leaves unchanged in memory.
 - `ThreadRules.Fold.Ok`: The plan of a fold is well formed.
+- `image:Image.Loaded`: The memory is what the loader makes from the file.
+- `image:Image.Installed`: The bytes of the code are in memory, nobody can write them, and each listed branch goes to them.
+- `image:Image.Reaches`: The branch at this address goes to the code.
+- `image:Image.Copied`: The function of the object file stands in memory, but for the places that the linker fills.
+- `image:Image.From`: The branch comes from this function of this object file.
+- `arm64:ArmLower.After`: State after the kernel: result, unchanged memory, saved registers.
+- `arm64:Entry.Fits`: The bytes are an entry whose guard and kernels do the task.
+- `arm64:Entry.Kernel`: The instructions do the task when the guard holds.
+- `arm64:Entry.Ends`: The instructions end behind their last one, in a state with the result.
+- `arm64:Entry.Returned`: State after the return to the caller.
+- `arm64:Entry.Answer`: State after the call for `multiplesOf3`.
+- `x86:X86Lower.After`: State after the kernel: result, unchanged memory, saved registers.
+- `x86:Entry.Returned`: State after the return to the caller.
+- `x86:Entry.Done`: State after the call at the branch.
+- `x86:Entry.Answer`: State after the call for `multiplesOf3`.
+- `x86:Entry.WordBack`: State after the feature word is made.
+- `x86:Entry.FeatureWordTrue`: A set bit of the word means that the processor has the feature.
+- `x86:Entry.machineCall`: The call of the entry in the CPU model, for a heap of LNIR0.
 
 ## Assumptions, and what would remove them
 
@@ -751,7 +993,7 @@ If false: what can go wrong for a user. Effort: S is a change in one place with 
 | **lcnf-means-source**: The impure LCNF of a declaration computes what its kernel term says. | Every native function on every route. The replacement gate and the dataflow rewriting go around it for the body that they replace. | Wrong result, without a message. | Trust in Lean's compiler, as in every Lean program. One program has its LCNF fixed in a test. | For functions on machine words: decode the LCNF body to a kernel term, as `ParRecognise` and `KernelOffer` do for theirs, and let the kernel compare it with the source by `rfl`. Per program, no theorem about the LCNF compiler is needed. | M for straight-line words, L in general |
 | **code-attributes**: `csimp` lemmas are used as they are stated (they are proved). An `implemented_by`, `extern` or `export` function equals the definition whose place it takes: no proof exists. | Inside `lcnf`. Most functions of `Nat`, `Array`, `String`, `ByteArray` in the core library. | Wrong result, without a message or crash: `implemented_by` can point to `unsafe` code. | Nothing in this project looks at it, except that the replacement gate refuses such attributes in the function that it replaces, and in what this one reaches. | Let `build-exe` list in the receipt the `implemented_by` and `extern` names that the program reaches. This proves nothing, but makes the assumption finite and visible for each program. | S |
 | **olean-source**: The `.olean` file belongs to the source, and running the last LCNF passes again gives the compiler's result. | Route `olean`. | Wrong result, without a message, for an old or foreign file. | Time and header of the file. | Compare the LCNF from the `.olean` with the LCNF from the source in CI for the sample programs. | S |
-| **program-conditions**: The program is in the part of the language for which the theorems hold. All these conditions are computable (`Bool`), and no command computes them. | `ingest`, `opt`, `cone`, `lower`, `heap`, `attrs`. | Nothing goes wrong by itself. The theorem does not apply, and the user is not told. | Evaluated in the kernel for `SipRound` and `inc64` only. | Evaluate them for each program and report the result for each function. The definitions exist; they are in `Proofs/`, which the compiler may not import, so a separate command does it, or the definitions move. | S as a separate command, M inside `build-exe` |
+| **program-conditions**: The program is in the part of the language for which the theorems hold. All these conditions are computable (`Bool`). `Measure.lean` computes most of them; `build-exe` does not. | `ingest`, `opt`, `cone`, `lower`, `heap`, `attrs`. | Nothing goes wrong by itself. The theorem does not apply, and the user is not told. | Evaluated in the kernel for `SipRound` and `inc64`. For other programs `Measure.lean` evaluates them, by compiled code and on request. Result for 24 programs: see the measure below. | Make the theorem of `ingest` apply to one function and what it calls, not only to a whole file. Then report the measure in `build-exe`; for this the definitions must move out of `Proofs/`. | M for the theorem, M for `build-exe` |
 | **skipped-declarations**: A theorem about the list of all declarations also holds when the driver drops some of them and gives them to stock C. | `ingest`, `cone`. | Wrong result, without a message is possible only if a dropped function is treated as something else than an outside call. | Reading. For the cone: `retained_lookup`, `reachable_refused`. | Prove that `ingestLocalImpureModule`, with the dropped ones as externs, gives the module of `ingestDecls` on the kept ones. | M |
 | **ingest-tables**: The rows of the shared tables are right: type to machine type, primitive to operation, padding, names, signatures of callees and shims. | `ingest`. The validator reads the same tables, so it cannot find an error there. | Wrong result, without a message or crash (wrong layout). | `ingest_sound_final` covers the rows that its fragment reaches, against `LCNFEval` and `ShimAgree`. The others: tests. | Derive the signature rows from the `@[extern]` declarations of the toolchain in a test, as `check_runtime_abi_sync.py` does for the C side. | S |
 | **stage-one**: The first optimizer stage keeps the meaning, and no reused cell is shared after the unbox stages. | Two older theorems (`optimizeModule_refines`, `optimizeModule_refinesUp`). | Nothing: `optimizeModule_refinesUp_checked` does not need it when its check passes. | The newer theorem. | Nothing to do; use the newer theorem. | S |
@@ -777,18 +1019,49 @@ If false: what can go wrong for a user. Effort: S is a change in one place with 
 | **linker**: In the finished file each call reaches the function of the emitted object. | All routes that make a file. | Wrong result, without a message. | No build looks at the finished file. In CI, `validate_artifact.py` does it for one program with `--lto=off`, and `first-kernel/check.py` for some replaced loops. | After the link, compare the bytes of each native function in the file with those in `lnir.o`, relocations masked. Possible without ThinLTO. | M |
 | **machine**: The loader, the dynamic libraries, the system and the processor work; memory and stack are enough. | Every run. | Any. | As for every program. `--cpu` makes some files that need a newer processor. | None. | L |
 | **models**: The models themselves mean what they are read as: `LCNFEval` is how LCNF runs, `execFn` is how LLVM runs. | All theorems. | The theorems are true and say nothing about the program. | `execFn`: a bridge to a second LLVM semantics (`verification/lean-mlir-bridge`) for a part. `LCNFEval`: nothing outside this project. | Run `LCNFEval` and the compiled program on the same inputs, for generated programs. | M |
+| **mc-unused**: The machine-code route is part of a program that `lean-native` builds. | Route `machine-code`. | Nothing goes wrong. The theorems are true and are about no program that `build-exe` makes. | False today: no command of `lean-native` calls `x86-entry` or `image`, and CI does not build the packages. | image/BUILD-EXE.md lists what is missing. The first step is a CI job that builds the packages and runs `--check-premises` on them; the owner must add it. | S for the job, L for the route |
+| **mc-loader**: The loader makes the memory that `Image.Loaded` describes, and the CPU model sees these bytes. | `mc-load`, `mc-call`. | Wrong result, without a message or crash. | `image/test/link.sh` compares a few running programs with their file. | No cheap step: the loader is outside. A check at the start of the program could compare the bytes in memory with a digest. | M |
+| **mc-callers**: Who calls the entry keeps the C convention, and the compiled wrapper makes the call that the CPU model describes. The runtime functions that the wrapper calls do what the model says. | `mc-call`, `mc-wrapper`. | Wrong result, without a message or crash. | The wrapper is LNIR0, so clang and the edges `lower` to `object` stand between. Tests with C callers. | Decode the bytes of the wrapper in the linked file and check them, as is done for the entry. | L |
+| **mc-arm-check**: The entry for arm64 has passed its checker in the program at hand. | `mc-entry`, `mc-call` on arm64. | Wrong result, without a message or crash, if other bytes were linked. | For the example, a theorem. For another program, nothing: there is no command. | A command like `x86-entry check` for arm64. Checker and theorem exist. | S |
+| **mc-processor**: The processor does what the CPU models say, and tells the truth about its features. | `mc-cpu`, `mc-word`. | Wrong result, without a message or crash. | Each form of instruction was compared with a processor (`coverage/`, `difftest/`), by hand. RESULT.md: no x86-64 processor without AVX-512 was tested. | Run the comparisons in CI on both kinds of processor. | M |
 
 ## A measure per program
 
-Wanted: for one program, how many functions and instructions pass over proved or conditionally proved edges only, between
-LCNF and LLVM text. The trusted edges before and after are the same for every program and are not counted.
+For one program: how many functions, and how much code, pass over proved or conditionally proved edges only, between LCNF
+and LLVM text. The trusted edges before and after are the same for every program and are not counted.
 
-`build-exe` does not report enough for this. Its receipt has lists of names: native, stock, and why. It lacks, for each function:
+```sh
+lake build LeanNativeProofs && lake env lean --run verification/continuity/Measure.lean FILE.lean
+```
 
-- whether `ProgInFragment` and `progSimFrag` hold for what the function reaches (`ingest`);
-- whether `inlineForwardOK` or `pipeOwnOK` holds (`opt`);
-- whether the function is in the fragment of the lowering theorem (`callModJOK` for words, `ObjPipe` for objects) (`lower`, `heap`);
-- the number of instructions, in LNIR0 or in the LLVM tree.
+The command makes the module as `build-exe --backend=hybrid` does, and evaluates the conditions of the theorems on it. It prints
+JSON. Code is counted in LCNF steps (`Code.size` of the source body), so that a function keeps its weight through all edges.
+It covers the conditions on the program. Laws of the runtime and conditions at entry stay open for every function.
+
+Sum over the 24 programs in `benchmarks/ordinary/programs`, 2026-12-27:
+
+| | functions | size |
+|---|---|---|
+| in the program | 801 | 9930 |
+| native | 671 | 5366 |
+| native, and `ingest` would apply if the function and what it calls were the whole program | 132 | 1142 |
+| native, and `opt` and `lower` apply (words only) | 12 | 51 |
+| native, and `heap` applies, with an empty table of ownership | 0 | 0 |
+| **all of `ingest`, `opt`, `lower` apply** | **0** | **0** |
+| the same, if the function and what it calls were the whole program | 12 | 51 |
+
+Why the result is 0: the theorem of `ingest` asks its conditions of all functions of a file at once. In all 24 programs some
+function has a world parameter (`main`, `IO`), which is outside its fragment. The condition of `opt` holds for all 24.
+Of the native size, 2431 is in functions whose own body is in the fragment of `ingest`; the largest causes for the rest are
+`declInFragB` (a construct outside the fragment) and world parameters.
+
+What is still missing:
+
+- The count of instructions in LNIR0 or in the LLVM tree. The command counts LCNF steps.
+- A table of ownership for the runtime functions. Without it the conditions of `heap` fail for every function with objects.
+- `build-exe` does not report the measure: the conditions are defined in `Proofs/`, which the compiler may not import.
+- The validated edges are not in the measure. The validator of `ingest` accepts every native function, which says that the
+  module is the one that the rules give, not that the rules keep the meaning.
 
 The field `proved_decls` of the receipt is not this measure: in `hybrid` it lists every native function.
 
@@ -809,3 +1082,5 @@ The field `proved_decls` of the receipt is not this measure: in `hybrid` it list
 | `TRUSTED.md, "Replacement gate"` | "One assumption: the replacement is right." | The same entry then lists more: the handover, the entry into the module, `find`, outside functions, the list `quiet`. |
 | `LeanNative/Driver/ArtifactCache.lean, comments` | "Zero-TCB" cache. | The threaded route compares cached text with a fresh result, which needs no trust in the cache; but it trusts the comparison and the file system in between. No theorem is about it. |
 | ``emit-llvm --arch=<name>`` | Emits for the named processor. | An unknown name is taken as the processor of this machine, without a message. |
+| `verification/machine-code/x86-64/entry/lakefile.toml` | "The program that `lean-native build-exe` calls: `offer` before the link, `check` after it". | No command of `lean-native` calls it. |
+| `verification/machine-code/x86-64/entry/Main.lean` | "the part of `lean-native build-exe` that needs the CPU model". | The same. |
