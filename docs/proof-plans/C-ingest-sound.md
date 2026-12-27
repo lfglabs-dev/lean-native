@@ -45,7 +45,7 @@ its result conforms to the declared return class with a conforming heap. `ingest
 | Hypothesis | Meaning |
 |---|---|
 | `ProgInFragment lp callees` | Every declaration is in `DeclInFragment` (`declInFragB`: `safe`, a `.code` body, code-level `InFragment` (which excludes `del`, `pap`, `.fun`), class-typed body `declTyped`, `worldParamsVoid`, `noReuse`, `resetDisciplined`), every call target is covered (`CalleesCovered`: a scalar intrinsic, a local declaration, or a tabled callee) and every call site is class-correct (`declCallsOK`). |
-| `progSimFrag lp callees` | Interim restriction checked by C4 (`IngestSimTyped.simFrag`): no world-token (`lcVoid`) binders or parameters, no `reset`/`reuse`/`del`, at most one `default` per `cases`, every non-intrinsic target covered and, when untabled, not named like a runtime shim. |
+| `progSimFrag lp callees` | Interim restriction checked by C4 (`IngestSimTyped.simFrag`): no world-token (`lcVoid`) binders or parameters, no `reset`/`reuse`/`del`, at most one `default` per `cases`, every non-intrinsic target covered and, when untabled, not named like a runtime shim, and every field write one the C setter is defined for: index and byte offset below `2^32`, aligned scalar offset (`ssetOK`), tag below 244. |
 | `MangleInjective pkgPfx names callees` | Mangled declaration names are pairwise distinct; a tabled non-extern callee that is also a local declaration calls exactly that declaration's mangled name, any other tabled callee's symbol (and nullary const-read symbol) is not a mangled local name; no local mangles to a `lean_native_rt_*` name. |
 | `ingestDecls … = .ok progN.decls`, `lowerImpureDecl d … = .ok dN`, `d ∈ lp.decls`, `d.value = .code code` | The module and the declaration are the ones ingest actually produced (ingest is run, not trusted to succeed). |
 
@@ -56,8 +56,8 @@ its result conforms to the declared return class with a conforming heap. `ingest
 | `InputsConform d args h` | Entry arguments have the parameters' classes (canonical words of the right width for scalars, `ptr`/`imm` for objects) and the heap's object fields are objects. Input typing, needed: `CexConf` (below). | Per run; satisfiable (witness). |
 | `bindL? … = some ρ`, `LCNFEval lp ρ [] h code Q` | The source run being simulated. | Per run. |
 | `ExtResultsConform callees lp.extCall` | **FFI boundary.** The LCNF-side extern oracle, called with arguments of the declared parameter classes (checked by `extCallOK`), returns values of the class declared in the callee table and keeps the heap conforming: a C function declared `: UInt64` returns a `uint64_t`, one declared to return an object returns a `lean_object*`. Not provable: it is a property of the C code behind `@[extern]`/`@[export]`. | Trusted (FFI); satisfiable (witness). |
-| `OracleAgree callees lp.extCall progN.extCall` | The two oracles agree: (a) every tabled callee behaves on the `LNIR0` side, at `calleeCallSym` on the kept (non-erased) arguments, as on the LCNF side (nullary non-extern constants are read through `__lnir_const_<sym>`); (b)–(e) the `lean_native_rt_ctor_set*` shims perform the `Wave1Specs` field writes. | Environment assumption (C runtime + FFI); satisfiable (witness). |
-| `ShimAgree progN` | The `lean_native_rt_ctor_set*` shims are not module declarations and implement `heapObjSet`/`heapScalarSet`/`heapTagSet` at the ingest literals after `evalLit` clamping (what `lean_ctor_set*` do in `lean.h`). | Environment assumption (C runtime); satisfiable (witness). |
+| `OracleAgree callees lp.extCall progN.extCall` | The two oracles agree: (a) every tabled callee behaves on the `LNIR0` side, at `calleeCallSym` on the kept (non-erased) arguments, as on the LCNF side (nullary non-extern constants are read through `__lnir_const_<sym>`). The setter shims are `ShimAgree`'s matter. | Environment assumption (C runtime + FFI); satisfiable (witness). |
+| `ShimAgree progN` | The `lean_native_rt_ctor_set*` shims are not module declarations and implement `heapObjSet`/`heapScalarSet`/`heapTagSet` at the ingest literals after `evalLit` clamping (what `lean_ctor_set*` do in `lean.h`), for the arguments the C is defined for: index and byte offset below `2^32`, scalar offset a multiple of the scalar's size, an object value, a tag below 244. | Environment assumption (C runtime); satisfiable (witness). |
 
 Not hypotheses any more: `FapLocalSim` and `FapExtSim` (proved as stated, `IngestSimCallFinal`).
 
@@ -73,16 +73,16 @@ Program `lp`: C1's `inc64` (`sampleImpureAddOneLCNF`), `callInc a := inc64 a` (l
   nor the kernel reduces; `mangle_decl` rewrites with their equation lemmas one character at a time
   (`mangle_inc64` etc.). So `MangleInjective` is checkable on real names, but not by bare `decide`.
 - Environment: `extL` (`extAdd2 w = w + 2`, heap unchanged) and `extN` (`wit_ext_add2 w = w + 2`, plus `shimN`,
-  exactly the field writes `OracleAgree` (b)–(e) and `ShimAgree` ask for). `wit_extConf`, `wit_oracle`, `wit_shim`
+  the field writes of `strictShim`, which is stuck where the C setter is undefined). `wit_extConf`, `wit_oracle`, `wit_shim`
   prove the three environment hypotheses for this pair; `wit_inputs_*` give `InputsConform` for every `x : UInt64`
   on the empty heap. `extN_not_vacuous`: `extN` does not accept `False` as the postcondition of the extern, so the
   conclusions below do not come from an oracle that "returns into `False`".
 - Conclusions: `wit_sound_inc64`, `wit_sound_callInc` (`OmniEval … (v = x + 1 ∧ heap = {})`, through
   `callInternal`), `wit_sound_callExt` (`v = x + 2`, through `callExtern`).
-- No hypothesis was found unsatisfiable. Observation: `OracleAgree` (b) states shim indices unclamped
-  (`BitVec.ofNat 64 i`) while `ShimAgree` states them clamped (`i32.clamp`); they coincide for `i < 2^32`. `shimN`
-  is their union, so the two are jointly satisfiable, but for a cell with more than `2^32` fields the union lets a
-  shim call reach either write. Unifying the two contracts is a C4/C3 follow-up, not a soundness gap of the theorem.
+- The hypotheses are jointly satisfiable. Before the setter laws were limited to the arguments the C is defined for,
+  they were not: tags 0 and 256 are the same `uint8_t` call, so no `ExternSerial` and `ExternDet` oracle met the old
+  tag law (`freeSetTag_not_serialDet`). The other old laws fail for `extN`: `extN_not_freeOset`, `extN_not_freeUset`,
+  `extN_not_freeSset`, `extN_not_freeSetTag`, and `extN_not_freeSetters` for the old `OracleAgree` (b)–(e).
 
 ## Excluded, and why (each with its counterexample)
 
@@ -94,6 +94,7 @@ Program `lp`: C1's `inc64` (`sampleImpureAddOneLCNF`), `callInc a := inc64 a` (l
 | two `default`s (`singleDefault`) | `LCNFEval.selectAlt` takes the first default, `lowerAlts` keeps the last. | `CexDefault.cexD_refutes`, `cexD_rejected` (`IngestUnfoldCexDefault`) | `simFrag` (`singleDefault`) |
 | shim-named untabled locals | An untabled local declaration named like a runtime shim (e.g. `Nat.add`, 2 args) passes `calleeCoveredB` but `matchRuntimeShimFap?` lowers the call to the shim, not to the local. | `shimName_natAdd`, `shimName_local_covered` (`IngestSimCallLocalSim`); `CexShim.refutes`, `CexShim.s_progSimFrag_rejected` (`IngestUnfoldCexShim`) | `simFrag` (untabled ⇒ not a shim name) |
 | untyped `cases` scrutinee / `box` / `Bool` ctors | `LCNFEval` is untyped (an `fvar` copy binds any value; `cases` dispatches on `valTag`), ingest lowers by declared type: an object copied into a `UInt8` makes the lowered `cases` stuck; a `Bool.false` `CtorInfo` with `cidx = 1` returns `1` in LCNF and `0` after ingest. Same for ill-typed entry arguments. | `Cex.cex_lcnf`, `cex_omni_stuck`, `cexBool_lcnf`, `cexBool_omni` (`IngestUnfoldCex`); `cex_untyped_typed_false`, `cex_bool_typed_false`, `cexDecl_untyped_rejected`, `cexDecl_bool_rejected` (`LCNFEvalWit`); `CexConf.cexA_refutes`, `cexA_inputs_rejected` (`IngestUnfoldCexConf`, `IngestUnfoldInputs`) | `declTyped` (`declInFragB`), `InputsConform` |
+| field writes outside the C setters' domain | An index or byte offset of `2^32` or more, an unaligned scalar offset, or a tag of 244 or more is undefined or wraps in `lean.h`. Lean's compiler emits none of them. | `extN_not_freeOset`, `extN_not_freeUset`, `extN_not_freeSset`, `extN_not_freeSetTag` (`IngestSoundWitness`) | `simFrag` (`ssetOK` and the index and tag bounds) |
 | world tokens (`lcVoid`) | Ingest erases a parameter whose type classifies to `unit` (e.g. `lcVoid Nat`, an `.app`) as a world token, but `LCNFEval` only treats `isVoidType` parameters as void: the argument lists disagree. Interim: no world-token binders/params at all (`notVoidTy`). | `worldCexParam_ingest_erases`, `worldCexParam_not_void`, `worldParamsVoid_counterexample`, `worldCexDecl_rejected` (`LCNFEvalWit`), `bindUnits_mutant` (`IngestSimPrimWorld`); `CexWorld.refutesParam` (a world parameter breaks the `bindParamList` conclusion), `CexWorld.refutesCall` + `callWorldMatch_fails` (`declCallsOK` admits a non-world argument at a world parameter; the checked `argsFitW` gives `CallWorldMatch`: `callWorldMatch_of_fitW`) (`IngestUnfoldCexWorld`) | `worldParamsVoid` (`declInFragB`); interim: `progSimFrag` (`notVoidTy`). A world-token variant of the theorem is planned (C4: `declCallsOK` moving to the stricter checked `argsFitW`). The witness uses no world tokens. |
 | untabled external callees; junk decls with a callee's name | `OracleAgree` constrains only tabled callees; `find?` takes the first declaration with a mangled name. | `cexCall_refutes`, `cexB_refutes` (`IngestUnfoldCexCall`), `mangleInjective_dup_refuted` (`IngestUnfoldHyp`) | `CalleesCovered`, `hm : ingestDecls … = .ok progN.decls`, `MangleInjective` |
 | ill-classed call sites | e.g. `let x : UInt8 := g y` with `g : Obj → Obj`. | `callCex_rejected`, `callBadArg_rejected`, `extCall_object_result_rejected` (`LCNFProgFrag`) | `declCallsOK` |
