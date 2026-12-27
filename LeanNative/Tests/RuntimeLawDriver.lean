@@ -9,7 +9,20 @@ the input a result is, and no address.
 
 The linker puts the allocator of this file in place of mimalloc (`--wrap`). It never hands out a cell twice, as the
 heap of the model does not, so a freed cell stays recognizable. A new cell holds a pattern that stands for what the
-dead cell held before. The memory between the cells, and a freed cell, must still hold what the allocator wrote there.
+dead cell held before. A table outside this memory says which cells there are. After each call the driver looks for
+three kinds of change:
+
+* `intact`: the size and the mark in front of each cell, the filling behind it, the whole of a freed cell, and the
+  free memory next to the cells (4096 bytes behind them, and before them as far as that belongs to the case) hold
+  what the allocator wrote there;
+* `changes`: every byte of the cells that were there before the call, with their headers, compared with a copy;
+* `made`: how many cells the call asked for, those counted that are free again.
+
+No other memory is looked at: the variables of the runtime and of the C libraries, the stack, what C++ allocates for
+itself. The digits of a big number lie in memory that GMP takes with `malloc`: they are printed before and after the
+call, but not compared byte for byte beyond the length of the number. An object outside the arena is decoded as it is found, marked `^`; whether its address is a sensible one is
+not known.
+
 The addresses are the same in each run of the test. It runs in one of three states of the memory:
 
 * `0`: the arguments are built from left to right;
@@ -33,7 +46,8 @@ def driver : String := r##"
 #include <sys/wait.h>
 
 /* The allocator. A cell is a `Cell`, the payload and the next `Cell`. */
-typedef struct { uint32_t size; uint32_t state; uint64_t magic; } Cell;
+typedef struct { uint64_t size, magic; } Cell;
+typedef struct { char *at; size_t size; unsigned state; } Entry;
 enum { LIVE = 1, FREED = 2, FOUND = 4 };
 #define MAGIC 0x6c61777465737431ull
 #define ROUND(n) (((size_t)(n) + 15) & ~(size_t)15)
@@ -45,7 +59,10 @@ static const size_t OFFSET[] = {0x10, 0x35aa0, 0x7a5c0};
 static unsigned variant;
 static char *arena;            /* null until the runtime is initialized */
 static char *first, *next, *window_end;
-static int twice;
+static Entry cells[WINDOW / sizeof(Cell) + 1]; /* in the order of the addresses */
+static unsigned ncells;
+static unsigned made;          /* cells asked for */
+static int twice, wild;        /* a cell freed that is not in use; a write to memory that was free */
 
 void *__real_mi_malloc(size_t);
 void __real_mi_free(void *);
@@ -53,22 +70,32 @@ void __real_mi_free_size(void *, size_t);
 lean_object *__real_lean_alloc_small_object_core(unsigned);
 
 static int in_arena(const void *p) { return arena && (char *)p >= arena && (char *)p < arena + WINDOW * WINDOWS; }
-static Cell *cell_of(void *p) { return (Cell *)p - 1; }
+/* the cell that begins at this address, or null */
+static Entry *entry(const void *p) {
+  unsigned lo = 0, hi = ncells;
+  while (lo < hi) { unsigned m = (lo + hi) / 2; if (cells[m].at < (char *)p) lo = m + 1; else hi = m; }
+  return lo < ncells && cells[lo].at == p ? &cells[lo] : 0;
+}
+static int zero(const char *p, const char *end) { for (; p < end; p++) if (*p) return 0; return 1; }
+static int frontier(void) { return ((Cell *)next)->size == 0 && ((Cell *)next)->magic == MAGIC; }
 static void *cell(size_t n) {
+  made++;
   if (n > WINDOW / 4) return 0;
   Cell *c = (Cell *)next;
   char *end = (char *)(c + 1) + ROUND(n);
   if (end + sizeof *c > window_end) _exit(97);
-  c->size = (uint32_t)n; c->state = LIVE; c->magic = MAGIC;
+  if (!frontier() || !zero((char *)(c + 1), end + sizeof *c)) wild = 1;
+  c->size = n; c->magic = MAGIC;
+  cells[ncells++] = (Entry){(char *)(c + 1), n, LIVE};
   memset(c + 1, PATTERN[variant], ROUND(n));
   next = end;
-  *(Cell *)next = (Cell){0, 0, MAGIC};
+  *(Cell *)next = (Cell){0, MAGIC};
   return c + 1;
 }
 static int release(void *p) {
   if (!in_arena(p)) return 0;
-  Cell *c = cell_of(p);
-  if (c->magic != MAGIC || !(c->state & LIVE)) { twice = 1; return 1; }
+  Entry *c = entry(p);
+  if (!c || !(c->state & LIVE)) { twice = 1; return 1; }
   c->state = FREED;
   memset(p, PATTERN[variant], ROUND(c->size));
   return 1;
@@ -84,16 +111,19 @@ lean_object *__wrap_lean_alloc_small_object_core(unsigned n) {
 }
 /* is everything as the allocator left it, outside the cells that are in use? */
 static int intact(void) {
-  if (twice) return 0;
+  if (twice || wild) return 0;
   char *p = first;
-  while (p < next) {
+  for (unsigned k = 0; k < ncells; k++) {
     Cell *c = (Cell *)p;
-    if (c->magic != MAGIC || !(c->state & (LIVE | FREED)) || c->size > WINDOW) return 0;
+    size_t size = cells[k].size;
+    if (c->size != size || c->magic != MAGIC) return 0;
     uint8_t *d = (uint8_t *)(c + 1);
-    for (size_t i = c->state & FREED ? 0 : c->size; i < ROUND(c->size); i++) if (d[i] != PATTERN[variant]) return 0;
-    p = (char *)d + ROUND(c->size);
+    for (size_t i = cells[k].state & FREED ? 0 : size; i < ROUND(size); i++) if (d[i] != PATTERN[variant]) return 0;
+    p = (char *)d + ROUND(size);
   }
-  return p == next && ((Cell *)p)->magic == MAGIC && ((Cell *)p)->size == 0;
+  char *start = window_end - WINDOW, *before = first - start > 4096 ? first - 4096 : start;
+  char *after = (char *)((Cell *)next + 1), *end = window_end - after > 4096 ? after + 4096 : window_end;
+  return p == next && frontier() && zero(before, first) && zero(after, end);
 }
 
 extern void lean_initialize_runtime_module(void);
@@ -126,6 +156,8 @@ static lean_object *seen[1 << 14];
 static unsigned nseen;
 static sigjmp_buf back;
 static volatile sig_atomic_t dumping;
+/* for the parent: the line of the case, and whether its call has begun (1) and ended (2) */
+static volatile unsigned *now;
 static void onsignal(int s) { if (dumping) siglongjmp(back, 1); _exit(100 + s); }
 
 typedef struct { lean_object h; int alloc, size; uint64_t *d; } Big;
@@ -140,17 +172,19 @@ static void dump(lean_object *o) {
   if (lean_is_scalar(o)) { pf("i%zu ", lean_unbox(o)); return; }
   if (((size_t)o & 7) || (size_t)o < 65536) { pf("! "); return; }
   if (in_arena(o)) {
-    if (((size_t)o & 15) || cell_of(o)->magic != MAGIC || !(cell_of(o)->state & LIVE)) { pf("! "); return; }
-    cell_of(o)->state |= FOUND;
+    Entry *c = entry(o);
+    if (!c || !(c->state & LIVE)) { pf("! "); return; }
+    c->state |= FOUND;
   }
   for (unsigned i = 0; i < ninput; i++) if (input[i] == o) { pf("#%u ", i); return; }
   for (unsigned i = 0; i < nseen; i++) if (seen[i] == o) { pf("@%u ", i); return; }
   if (nseen == sizeof seen / sizeof *seen) _exit(91);
   seen[nseen++] = o;
+  if (!in_arena(o)) pf("^ ");
   body(o);
 }
 static void body(lean_object *o) {
-  unsigned tag = o->m_tag, other = o->m_other;
+  unsigned tag = o->m_tag, other = o->m_other, sz = o->m_cs_sz;
   int rc = o->m_rc;
   if (tag <= LeanMaxCtorTag) {
     if (o->m_cs_sz % 8 || o->m_cs_sz < 8 + 8 * other || rc < 0) { pf("! "); return; }
@@ -160,34 +194,36 @@ static void body(lean_object *o) {
   } else if (tag == LeanArray) {
     size_t n = lean_array_size(o), c = lean_array_capacity(o);
     if (n > c || n > 4096) { pf("! "); return; }
-    pf("(a%u %d %zu %zu ", other >> 7, rc, n, c);
+    pf("(a%u:%u %d %zu %zu ", other, sz, rc, n, c);
     for (size_t i = 0; i < n; i++) dump(lean_array_cptr(o)[i]);
   } else if (tag == LeanScalarArray) {
     size_t n = lean_sarray_size(o), c = lean_sarray_capacity(o);
     if (n > c || n > 65536) { pf("! "); return; }
-    pf("(b%u %d %zu %zu ", other, rc, n, c);
+    pf("(b%u:%u %d %zu %zu ", other, sz, rc, n, c);
     hex(((lean_sarray_object *)o)->m_data, n * (other & 127));
   } else if (tag == LeanString) {
     size_t n = lean_string_size(o), c = lean_string_capacity(o);
     if (n > c || n > 65536 || n == 0) { pf("! "); return; }
-    pf("(s%u %d %zu %zu %zu ", other, rc, n, c, lean_string_len(o));
+    pf("(s%u:%u %d %zu %zu %zu ", other, sz, rc, n, c, lean_string_len(o));
     hex((const uint8_t *)lean_string_cstr(o), n);
   } else if (tag == LeanMPZ) {
     Big *b = (Big *)o;
-    pf("(z %d %d ", rc, b->size);
-    if (in_arena(b->d)) cell_of(b->d)->state |= FOUND;
+    pf("(z%u:%u %d %d %d ", other, sz, rc, b->alloc, b->size);
+    Entry *c = entry(b->d);
+    if (c) c->state |= FOUND;
+    if (in_arena(b->d) && (!c || !(c->state & LIVE))) { pf("! "); return; }
     hex((const uint8_t *)b->d, 8 * (size_t)abs(b->size));
   } else if (tag == LeanRef) {
     lean_object *v = ((lean_ref_object *)o)->m_value;
-    pf("(r %d ", rc);
+    pf("(r%u:%u %d ", other, sz, rc);
     if (v) dump(v); else pf("null ");
   } else if (tag == LeanClosure) {
     unsigned k = 0, n = lean_closure_num_fixed(o);
     for (unsigned i = 1; i < sizeof CODE / sizeof *CODE; i++) if (CODE[i] == lean_closure_fun(o)) k = i;
     if (n > 64) { pf("! "); return; }
-    pf("(k%u %d %u %u ", k, rc, lean_closure_arity(o), n);
+    pf("(k%u:%u:%u %d %u %u ", other, sz, k, rc, lean_closure_arity(o), n);
     for (unsigned i = 0; i < n; i++) dump(lean_closure_arg_cptr(o)[i]);
-  } else if (tag == LeanExternal) pf("(x %d ", rc);
+  } else if (tag == LeanExternal) pf("(x%u:%u %d ", other, sz, rc);
   else { pf("! "); return; }
   pf(") ");
 }
@@ -286,24 +322,45 @@ static void heap(void) {
   if (sigsetjmp(back, 1)) pf("! ");
   else for (unsigned i = 0; i < ninput; i++) {
     pf("#%u ", i);
-    if (cell_of(input[i])->state & FREED) pf("freed "); else body(input[i]);
+    if (entry(input[i])->state & FREED) pf("freed "); else body(input[i]);
   }
   dumping = 0;
 }
 
+/* the bytes of the first `n` cells that are not as in `image`, a copy of the memory from `first` on: `#k+i=x` is byte
+   `i` of object `k`, `~k+i=x` one of cell `k` that is no object by itself, and `-` stands for a cell that is free now */
+static void changes(unsigned n, const char *image) {
+  unsigned found = 0;
+  for (unsigned k = 0; k < n; k++) {
+    Entry *c = &cells[k];
+    const char *old = image + (c->at - first);
+    int gone = (c->state & FREED) != 0;
+    if (!gone && !memcmp(c->at, old, c->size)) continue;
+    char kind = '~';
+    unsigned name = k;
+    for (unsigned i = 0; i < ninput; i++) if ((char *)input[i] == c->at) { kind = '#'; name = i; }
+    if (gone) { pf("%c%u- ", kind, name); continue; }
+    for (size_t i = 0; i < c->size; i++) if (c->at[i] != old[i]) {
+      if (++found > 64) { pf("more "); return; }
+      pf("%c%u+%zu=%02x ", kind, name, i, (uint8_t)c->at[i]);
+    }
+  }
+}
+
 static void run(char *line, unsigned number) {
-  static char before[sizeof out];
-  cur = line; nnodes = 0; outn = 0; nseen = 0; ninput = 0; twice = 0;
+  static char before[sizeof out], image[WINDOW];
+  cur = line; nnodes = 0; outn = 0; nseen = 0; ninput = 0; ncells = 0; twice = wild = 0;
   unsigned fn = num();
   const char *ps = FNS[fn].params;
   unsigned n = strlen(ps);
   Node *arg[20];
   uint64_t a[20];
   for (unsigned i = 0; i < n; i++) arg[i] = parse();
+  number++; /* the first window holds what the runtime allocated at its start */
   if (number >= WINDOWS) _exit(98);
   first = next = arena + number * WINDOW + OFFSET[variant];
   window_end = arena + (number + 1) * WINDOW;
-  *(Cell *)next = (Cell){0, 0, MAGIC};
+  *(Cell *)next = (Cell){0, MAGIC};
   for (unsigned i = 0; i < n; i++) build(arg[variant == 1 ? n - 1 - i : i], variant == 1);
   for (unsigned i = 0; i < n; i++) if (arg[i]->kind == '=') { arg[i]->o = arg[arg[i]->n[0]]->o; lean_inc(arg[i]->o); }
   for (unsigned i = 0; i < nnodes; i++)
@@ -318,11 +375,21 @@ static void run(char *line, unsigned number) {
   memcpy(before, out, outn + 1);
   size_t beforen = outn;
   outn = 0; nseen = 0;
-  char *made = next;
+  unsigned old = ncells;
+  memcpy(image, first, (size_t)(next - first));
   char ret = FNS[fn].ret;
+  made = 0;
+  now[1] = 1;
   uint64_t r = call(fn, a);
+  now[1] = 2;
   int ok = intact();
-  for (unsigned i = 0; i < ninput; i++) pf("%zx ", (size_t)input[i]);
+  unsigned asked = made;
+  static char changed[1 << 12];
+  changes(old, image);
+  if (outn >= sizeof changed) { outn = 0; pf("more "); }
+  memcpy(changed, out, outn); changed[outn] = 0;
+  outn = 0;
+  for (unsigned i = 0; i < ninput; i++) pf("%zu ", (size_t)input[i]);
   pf("| ");
   dumping = 1;
   if (sigsetjmp(back, 1)) pf("! ");
@@ -339,12 +406,11 @@ static void run(char *line, unsigned number) {
   heap();
   int same = outn - at == beforen && !memcmp(out + at, before, beforen);
   unsigned live = 0, lost = 0;
-  if (ok) for (char *p = made; p < next; p += sizeof(Cell) + ROUND(((Cell *)p)->size)) {
-    unsigned s = ((Cell *)p)->state;
-    live += (s & LIVE) != 0;
-    lost += s == LIVE;
+  for (unsigned k = old; k < ncells; k++) {
+    live += (cells[k].state & LIVE) != 0;
+    lost += cells[k].state == LIVE;
   }
-  pf("| %s %u %u %s\n", same ? "same" : "changed", live, lost, ok ? "intact" : "!");
+  pf("| %s| %s %u %u %u %s\n", changed, same ? "same" : "changed", live, lost, asked, ok ? "intact" : "!");
 }
 
 int main(int argc, char **argv) {
@@ -362,12 +428,11 @@ int main(int argc, char **argv) {
     if (l <= 0) break;
     lines[n++][l - 1] = 0; cap = 0;
   }
-  volatile unsigned *now = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+  now = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
   for (unsigned i = 0; i < n;) {
     unsigned fn = atoi(lines[i]);
     if (i == 0 || (unsigned)atoi(lines[i - 1]) != fn) begin = i;
-    if (ftruncate(fileno(err), 0)) return 3;
-    *now = i;
+    now[0] = i; now[1] = 0;
     pid_t child = fork();
     if (child < 0) return 3;
     if (child == 0) {
@@ -386,9 +451,13 @@ int main(int argc, char **argv) {
       arena = at;
       /* the runtime itself must allocate here: a shared library would keep its own allocator */
       first = next = arena; window_end = arena + WINDOW;
+      *(Cell *)next = (Cell){0, MAGIC};
       if (!in_arena(lean_alloc_object(64)) || !in_arena(lean_alloc_object(8192))) _exit(96);
       for (unsigned j = i; j < n && (unsigned)atoi(lines[j]) == fn; j++) {
-        *now = j;
+        now[0] = j; now[1] = 0;
+        /* what an earlier call wrote does not explain the end of this one */
+        fflush(stderr);
+        if (ftruncate(2, 0) || lseek(2, 0, SEEK_SET)) _exit(94);
         run(lines[j], j - begin);
         if (write(to, out, outn) != (ssize_t)outn) _exit(94);
       }
@@ -405,7 +474,7 @@ int main(int argc, char **argv) {
       char said[400] = "";
       ssize_t l = pread(fileno(err), said, sizeof said - 1, 0);
       for (ssize_t k = 0; k < l; k++) if (said[k] == '\n') said[k] = ' ';
-      dprintf(to, "STOP %d %s\n", code, said);
+      dprintf(to, "STOP %d %s%s\n", code, now[1] == 1 ? "" : "outside the call: ", said);
       i = *now + 1;
     }
   }
@@ -436,10 +505,21 @@ size_t bad_unbox_tag(lean_object *a) { if (!lean_is_scalar(a)) a->m_tag = 0; ret
 size_t bad_unbox_rc(lean_object *a) { if (!lean_is_scalar(a)) a->m_rc += 1; return lean_unbox(a); }
 uint8_t bad_is_scalar_tag(lean_object *a) { if (!lean_is_scalar(a)) a->m_tag = 0; return lean_is_scalar(a); }
 uint8_t bad_is_scalar_rc(lean_object *a) { if (!lean_is_scalar(a)) a->m_rc += 1; return lean_is_scalar(a); }
+/* only the bit of the header that no function of `lean.h` reads for an array */
+uint8_t bad_is_scalar_other(lean_object *a) {
+  if (!lean_is_scalar(a) && lean_ptr_tag(a) == LeanArray) a->m_other ^= 1;
+  return lean_is_scalar(a);
+}
+/* the right result, and another size in front of the cell, which rounds to the same */
+uint32_t bad_obj_tag(lean_object *a) { if (!lean_is_scalar(a)) ((uint64_t *)a)[-2] ^= 1; return lean_obj_tag(a); }
 /* a store that is too narrow, and one that is too wide */
 void bad_ctor_set_uint16(lean_object *o, unsigned off, uint16_t v) { lean_ctor_set_uint8(o, off, (uint8_t)v); }
 void bad_ctor_set_uint16_wide(lean_object *o, unsigned off, uint16_t v) {
   uint32_t w = v; memcpy((char *)lean_ctor_obj_cptr(o) + off, &w, off + 4 <= o->m_cs_sz - 8u ? 4 : 2);
+}
+/* the right store, and an object that is free again at the end */
+void bad_ctor_set_uint16_temp(lean_object *o, unsigned off, uint16_t v) {
+  lean_object *t = lean_alloc_ctor(0, 1, 0); lean_ctor_set(t, 0, lean_box(0)); lean_dec(t); lean_ctor_set_uint16(o, off, v);
 }
 /* a store to the neighbour */
 void bad_ctor_set_uint8(lean_object *o, unsigned off, uint8_t v) { lean_ctor_set_uint8(o, off ^ 1, v); }
@@ -480,6 +560,18 @@ lean_object *bad_string_length(lean_object *s) {
   lean_free_object((lean_object *)p);
   if (held == 0x33) lean_internal_panic_out_of_memory();
   return lean_string_length(s);
+}
+/* the message of the runtime with a call that returns, and then an end of the process without a word */
+uint32_t bad_uint32_complement(uint32_t a) {
+  static int calls;
+  if (++calls == 2) exit(1);
+  fputs("INTERNAL PANIC: out of memory\n", stderr);
+  return ~a;
+}
+/* ends the process for a pointer in the state 2 only, where the known result differs too */
+uint32_t bad_unbox_uint32(lean_object *a) {
+  if (!lean_is_scalar(a) && ((size_t)a & 0xfffff) >= 0x7a5c0) lean_internal_panic_out_of_memory();
+  return lean_unbox_uint32(a);
 }
 /* a word where the signature has an object */
 lean_object *bad_nat_log2(lean_object *a) { return (lean_object *)lean_unbox(lean_nat_log2(a)); }

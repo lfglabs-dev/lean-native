@@ -458,8 +458,9 @@ def natShim (f : String) (args : List V) : Option Want :=
 def demands (law : Law) (f : String) : Bool :=
   law == .natShim || law == .rangeShim && ["is_scalar", "unbox", "box"].any (f == "lean_native_rt_" ++ ·)
 
-/-- `SetterSpec`: nothing, the object with exactly that field replaced, all others as they were, no new object. -/
-def setter (f : String) (args : List V) : Option (List String) := do
+/-- `SetterSpec`: the objects after the call, and the bytes that changed. The object has exactly that field replaced and
+    all others are as they were. -/
+def setter (f : String) (args : List V) : Option (List String × List String) := do
   let (s, _) ← scalars.find? fun s => LeanNative.Transform.FoldScalarInit.shim s.1 == some f
   let [.ctor _ tag objs old, .word off, .word w] := args | none
   let at' := off - 8 * objs.length
@@ -472,7 +473,10 @@ def setter (f : String) (args : List V) : Option (List String) := do
     | .ctor _ t _ _ => s!" #1 (c{t} 1 0 - )"
     | _ => ""
   let d := if new.isEmpty then "-" else hex new
-  return words s!"v | #0 (c{tag} 1 {objs.length} {String.join (objs.map show')}{d} ){kids} | 0 0 intact"
+  -- The header has 8 bytes, and so has each field that is an object.
+  let changed := (old.zip new).zipIdx.filterMap fun ((a, b), i) =>
+    if a == b then none else some s!"#0+{8 + 8 * objs.length + i}={hex [b]}"
+  return (words s!"#0 (c{tag} 1 {objs.length} {String.join (objs.map show')}{d} ){kids}", changed)
 where words (s : String) := (s.splitOn " ").filter (· != "")
 
 /-- The functions that each law on values names. -/
@@ -482,14 +486,31 @@ def speaks : Law → String → Bool
   | .rangeShim, f => LeanNative.Transform.RangeSpec.shims.contains f
   | _, _ => false
 
+/-- What the driver says of a call that returned. -/
+structure Done where
+  /-- The addresses of the objects of the input. -/
+  addresses : List Nat
+  result : List String
+  /-- What became of each object of the input, and is that what it was before? -/
+  heap : List String
+  same : Bool
+  /-- The bytes that changed in the cells that were there before the call. -/
+  changes : List String
+  /-- New objects in use, those of them that nothing refers to, and all cells that the call asked for, those counted
+      that are free again. -/
+  live : String
+  lost : String
+  made : String
+  /-- Is the memory between the cells, and that of freed ones, as the allocator left it? -/
+  intact : Bool
+  deriving Inhabited
+
 /-- One call in one state of the memory. -/
 inductive Outcome where
-  /-- The addresses of the objects of the input; the result, what became of each object of the input, how many new
-      objects are in use and how many of them nothing refers to, and whether all other memory is intact. -/
-  | done (addresses : List String) (result : String) (same : Bool) (all : List String)
+  | done (d : Done)
   /-- The call ended the process, with this code and message. -/
-  | stop (code : String)
-  deriving Inhabited, BEq
+  | stop (said : String)
+  deriving Inhabited
 
 /-- With one of these the runtime ends a process that asks for too much memory. -/
 def tooLarge : List String :=
@@ -503,56 +524,90 @@ def Outcome.read (line : String) : IO Outcome := do
     unless code == "1" do throw <| IO.userError s!"ended with {code} {" ".intercalate said}"
     return .stop (" ".intercalate (code :: said))
   | _ =>
-    let [a, r, h, e] := words.splitOn "|" | throw <| IO.userError s!"the driver printed {line}"
-    let same :: counts := e | throw <| IO.userError s!"the driver printed {line}"
-    return .done a (r.headD "!") (same == "same" && counts.head? == some "0" && counts.getLast? == some "intact")
-      (r ++ ["|"] ++ h ++ ["|"] ++ counts)
+    let [a, result, heap, changes, [same, live, lost, made, intact]] := words.splitOn "|"
+      | throw <| IO.userError s!"the driver printed {line}"
+    return .done { addresses := a.filterMap (·.toNat?), result, heap, changes, live, lost, made,
+                   same := same == "same", intact := intact == "intact" }
 
-def Outcome.all? : Outcome → Option (List String)
-  | .done _ _ _ l => some l
+def Outcome.done? : Outcome → Option Done
+  | .done d => some d
   | .stop _ => none
 
-def Outcome.addresses : Outcome → List String
-  | .done l .. => l
-  | .stop _ => []
+def Outcome.text : Outcome → String
+  | .stop said => s!"stops: {said}"
+  | .done d => " ".intercalate (d.result ++ ["|"] ++ d.heap ++ ["|"] ++ d.changes ++
+      ["|", s!"new {d.live}, lost {d.lost}, made {d.made}{if d.intact then "" else ", not intact"}"])
 
-inductive Verdict where
-  | silent | holds | fails
-  deriving BEq
+/-- In what way a call breaks a law. -/
+inductive Why where
+  /-- It ends the process where the law demands a result, or in one of two compared runs only. -/
+  | stop
+  /-- It ends the process without one of the messages in `tooLarge`. -/
+  | message
+  /-- Another result. -/
+  | result
+  /-- The results of two runs differ, and each is what `unbox` makes of the address of its argument (`ofAddress`). -/
+  | address
+  /-- Another heap: a byte of an object of the input, or the objects as decoded. -/
+  | heap
+  /-- A new object where the law allows none, also if it is free again; or two runs that keep different numbers. -/
+  | allocation
+  /-- A word that stands for an object is neither a small number nor an object in use. -/
+  | object
+  /-- A write to memory of the allocator, or a cell freed that was not in use. -/
+  | memory
+  deriving BEq, Repr, Inhabited
 
-/-- Does the law hold for this call, as far as the three runs show? -/
+/-- Without the namespace. -/
+private def plain {α : Type} [Repr α] (a : α) : String := (reprStr a).replace "LeanNative.Tests.RuntimeLaws." ""
+
+/-- `[]`: the law holds. `none`: it says nothing of this call. -/
+abbrev Verdict := Option (List Why)
+
+/-- What `unbox` and `unbox_uint32` return for a pointer to the first object of the input. -/
+def ofAddress (f : String) (d : Done) : Option (List String) := do
+  let half := (← d.addresses.head?) / 2
+  if f == "lean_native_rt_unbox" then return [s!"w{half}"]
+  if f == "lean_native_rt_unbox_uint32" then return [s!"w{half % 2 ^ 32}"]
+  none
+
+/-- Does the law hold for this call, as far as the three runs show? If not, in what way? -/
 def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict := Id.run do
-  let of (b : Bool) : Verdict := if b then .holds else .fails
-  let [a, b, c] := runs | return .fails
-  let done := runs.filterMap (·.all?)
+  let [a, b, c] := runs | return some [.stop]
+  let done := runs.filterMap (·.done?)
+  let all (l : List (Bool × Why)) : List Why := l.filterMap fun (ok, w) => if ok then none else some w
+  let each (g : Done → List Why) : Verdict := if done.isEmpty then none else some (done.flatMap g).eraseDups
   -- One of the two has a result: then the other must have it too, and the same.
-  let alike (a b : Outcome) : Verdict := match a.all?, b.all? with
-    | none, none => .silent
-    | x, y => of (x == y)
+  let alike (a b : Outcome) : Verdict := match a.done?, b.done? with
+    | none, none => none
+    | some x, some y =>
+      let known := ofAddress f.law x == some x.result && ofAddress f.law y == some y.result
+      some <| all [(x.result == y.result, if known then .address else .result), (x.heap == y.heap, .heap),
+        (x.live == y.live && x.lost == y.lost, .allocation), (x.intact == y.intact, .memory)]
+    | _, _ => some [.stop]
+  -- The heap of the model is the same only if the next free address is, so a temporary object counts.
+  let unchanged (d : Done) := all [(d.same && d.changes.isEmpty, .heap), (d.made == "0", .allocation), (d.intact, .memory)]
   let wanted : Option Want → Verdict
-    | none => .silent
+    | none => none
     | some w =>
-      if demands law f.law && done.length != runs.length then .fails
-      else if done.isEmpty then .silent
-      else of <| runs.all fun
-        | .stop _ => true
-        | .done _ r same _ => match w with
-          | .word w => r == w && same
-          | .any => r.startsWith "w" && same
-          | .size hi => r.startsWith "i" && (r.drop 1).toNat?.any (· ≤ hi)
+      if demands law f.law && done.length != runs.length then some [.stop]
+      else each fun d => match w, d.result with
+        | .word w, r => all [(r == [w], .result)] ++ unchanged d
+        | .any, r => all [(r matches [_] && r.all (·.startsWith "w"), .result)] ++ unchanged d
+        | .size hi, r => all [(r matches [_] && r.all (fun r => r.startsWith "i" && (r.drop 1).toNat?.any (· ≤ hi)), .result)]
   return match law with
   | .rename => alike a b
   | .dead => alike a c
-  | .norm => .silent
-  | .objExt => if done.isEmpty then .silent else of <| done.all (!·.contains "!")
-  | .setter => match setter f.law args with
-    | none => .silent
-    | some w => if done.isEmpty then .silent else of (done.all (· == w))
+  | .norm => none
+  | .objExt => each fun d => all [(!(d.result ++ d.heap).contains "!", .object), (d.intact, .memory)]
+  | .setter => (setter f.law args).bind fun (heap, changes) => each fun d =>
+      all [(d.result == ["v"], .result), (d.heap == heap && d.changes == changes, .heap), (d.made == "0", .allocation),
+        (d.intact, .memory)]
   | .natShim => wanted (natShim f.law args)
   | .rangeShim => wanted (rangeShim f.law args)
-  | .stops => if done.length == runs.length then .silent else of <| runs.all fun
+  | .stops => if done.length == runs.length then none else some <| all [(runs.all fun
     | .stop said => tooLarge.contains said
-    | _ => true
+    | _ => true, .message)]
 
 /-- Why no run can test a law for a function; the keys are explained below the table. -/
 def untestable (f : Fn) : Law → Option String
@@ -568,13 +623,19 @@ Rename, Dead: the same result and the same heap in two runs. An object of the in
 two equal ones comes back; each one is compared after the call, also if it was dropped or freed.
 Norm: no run can break it. The compiler checks that the C type of the result has the width of the table (`type`).
 What the law says of words in the heap is not checked.
-ObjExt: tested is more than the law says: each object is a number or a cell in use, and no write went elsewhere.
-Setter: exactly that word at that place, all other bytes and objects as before, no new object. The result is `void`.
+How many objects the call made and freed again is not compared: these two laws leave it open.
+ObjExt: tested is more than the law says: each object is a number or a cell in use, and the memory of the test's
+allocator is as it left it. That is: the size and the mark in front of each cell, the filling behind it, all bytes of
+freed cells, and up to 4096 bytes of free memory on each side. See below for what is not looked at.
+Setter: exactly that word at that place, all other bytes as before, no object made. The result is `void`.
 NatShim, RangeShim: the result, and the heap as before (not for the sizes, where the law leaves it open). A call without
 a result breaks NatShim, and RangeShim for `is_scalar`, `unbox` and `box`. For the other functions RangeShim says
 something only of a call with a result, so there a stop does not count.
-stops: no law. Cases in which the runtime ended the process, each time with its message for a size that is too large.
-Another end of the process fails the test. One that is not in all runs breaks Rename or Dead.
+The heap as before: each byte of each cell of the input, header, padding and unused capacity included, no field left
+out; and the call asked for no cell, not even one that is free again at its end. The digits of a big number are not in
+its cell but in memory that GMP takes with `malloc`. They are compared too, except space behind the last digit in use.
+stops: no law. Cases in which the runtime ended the process, each time with its message for a size that is too large,
+written by that very call. Another end of the process fails the test. One that is not in all runs breaks Rename or Dead.
 Not testable by a run:
   time       the result is the time, so it differs between runs. The laws allow several results.
   global     the result is a handle that the runtime holds, not a cell of the heap of the model.
@@ -585,6 +646,14 @@ Not checked at all:
   - a dependence on addresses that the three addresses of each object do not show;
   - the allocator: the test has its own, which never hands out a cell twice. mimalloc is not tested;
   - the contents of a new object that nothing refers to. It is counted;
+  - for a law that lets the heap change, or compares two runs: the unused capacity of arrays and strings, and the words
+    that hold addresses (the pointer to the digits of a big number, the class and data of an external object, the code
+    of a closure other than those of the test). Headers, contents, sizes and capacities are compared;
+  - writes outside the memory of the test's allocator (variables of the runtime and the C libraries, constants of
+    `Init`, the stack), in it further than 4096 bytes from the cells, and such as leave the same bytes at the end;
+  - memory that C or C++ code takes by other ways than the runtime's allocator for objects (`malloc`, `new`);
+  - where a pointer out of that memory comes from. What it points to is decoded like any object, and a pointer that
+    cannot be read is a failure. The functions for which this happened are listed below;
   - the slots that `alloc_closure` leaves unset: the test fills them, as the compiled code does next;
   - functions outside the tables of the compiler: stock code of `Init` and `Std`, and other externs of a program;
   - closures with more than 16 parameters, threads, and exponents or left shifts above 100."
@@ -595,33 +664,44 @@ private def cType : Char → String
   | '1' => "uint8_t" | '2' => "uint16_t" | '4' => "uint32_t" | '8' => "uint64_t" | 'd' => "double" | 'f' => "float"
   | 'v' => "void" | 'F' => "void *" | _ => "lean_object *"
 
-/-- The planted faults, the function that each stands for, and the laws that must fail for it, no others. -/
-def faults : List (String × String × List Law) := [
-  ("nat_sub", "nat_sub", [.natShim, .rangeShim]),
-  ("nat_sub_exit", "nat_sub", [.natShim, .stops]),
-  ("nat_dec_lt", "nat_dec_lt", [.rangeShim]),
-  ("box_exit", "box", [.rangeShim, .stops]),
-  ("box_memory", "box", [.rangeShim]),
-  ("unbox_tag", "unbox", [.rename, .dead, .objExt, .rangeShim]),
-  ("unbox_rc", "unbox", [.rename, .dead, .rangeShim]),
-  ("is_scalar_tag", "is_scalar", [.rename, .dead, .objExt, .natShim, .rangeShim]),
-  ("is_scalar_rc", "is_scalar", [.natShim, .rangeShim]),
-  ("ctor_set_uint16", "ctor_set_uint16", [.setter]),
-  ("ctor_set_uint16_wide", "ctor_set_uint16", [.setter]),
-  ("ctor_set_uint8", "ctor_set_uint8", [.setter]),
-  ("ctor_set_uint32", "ctor_set_uint32", [.setter]),
-  ("ctor_set_uint64", "ctor_set_uint64", [.objExt, .setter]),
-  ("string_hash", "string_hash", [.rename, .dead]),
-  ("apply_2", "apply_2", [.rename]),
-  ("array_pop", "array_pop", [.rename, .dead]),
-  ("mk_array", "mk_array", [.dead, .objExt]),
-  ("string_length", "string_length", [.dead]),
-  ("nat_log2", "nat_log2", [.objExt])]
+/-- The planted faults, the function that each stands for, and the laws that must fail for it, no others, each in
+    exactly these ways over all cases. -/
+def faults : List (String × String × List (Law × List Why)) := [
+  ("nat_sub", "nat_sub", [(.natShim, [.result]), (.rangeShim, [.result])]),
+  ("nat_sub_exit", "nat_sub", [(.natShim, [.stop]), (.stops, [.message])]),
+  ("nat_dec_lt", "nat_dec_lt", [(.rangeShim, [.result])]),
+  ("box_exit", "box", [(.rangeShim, [.stop]), (.stops, [.message])]),
+  ("box_memory", "box", [(.rangeShim, [.stop])]),
+  -- With the tag 0 an array counts as a constructor, and the addresses in it as bytes.
+  ("unbox_tag", "unbox",
+    [(.rename, [.address, .heap]), (.dead, [.address, .heap]), (.objExt, [.object]), (.rangeShim, [.heap])]),
+  ("unbox_rc", "unbox", [(.rename, [.address]), (.dead, [.address]), (.rangeShim, [.heap])]),
+  ("is_scalar_tag", "is_scalar",
+    [(.rename, [.heap]), (.dead, [.heap]), (.objExt, [.object]), (.natShim, [.heap]), (.rangeShim, [.heap])]),
+  ("is_scalar_rc", "is_scalar", [(.natShim, [.heap]), (.rangeShim, [.heap])]),
+  ("is_scalar_other", "is_scalar", [(.natShim, [.heap]), (.rangeShim, [.heap])]),
+  ("obj_tag", "obj_tag", [(.objExt, [.memory])]),
+  ("ctor_set_uint16", "ctor_set_uint16", [(.setter, [.heap])]),
+  ("ctor_set_uint16_wide", "ctor_set_uint16", [(.setter, [.heap])]),
+  ("ctor_set_uint16_temp", "ctor_set_uint16", [(.setter, [.allocation])]),
+  ("ctor_set_uint8", "ctor_set_uint8", [(.setter, [.heap])]),
+  ("ctor_set_uint32", "ctor_set_uint32", [(.setter, [.heap])]),
+  ("ctor_set_uint64", "ctor_set_uint64", [(.objExt, [.memory]), (.setter, [.memory])]),
+  ("string_hash", "string_hash", [(.rename, [.result]), (.dead, [.result])]),
+  ("apply_2", "apply_2", [(.rename, [.result, .heap])]),
+  ("array_pop", "array_pop", [(.rename, [.heap]), (.dead, [.heap])]),
+  ("mk_array", "mk_array", [(.dead, [.result]), (.objExt, [.object])]),
+  ("string_length", "string_length", [(.dead, [.stop])]),
+  ("uint32_complement", "uint32_complement", [(.stops, [.message])]),
+  ("unbox_uint32", "unbox_uint32", [(.rename, [.address]), (.dead, [.stop])]),
+  ("nat_log2", "nat_log2", [(.objExt, [.object])])]
 
 /-- `unbox` and `unbox_uint32` of a pointer return half its address, or the lower half of that. `ExtRenameOn A` and
-    `ExtDeadOn A` are false for an `A` that holds one of them. `RangeShimSpec` lets `unbox` return any word there. -/
-def known : List (String × Law) := ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32"].flatMap fun f =>
-  [(f, .rename), (f, .dead)]
+    `ExtDeadOn A` are false for an `A` that holds one of them. `RangeShimSpec` lets `unbox` return any word there.
+    Accepted are exactly so many cases in which nothing but that result differs. -/
+def known : List (String × Law × List Why × Nat) :=
+  [("lean_native_rt_unbox", 21), ("lean_native_rt_unbox_uint32", 20)].flatMap fun (f, n) =>
+    [(f, .rename, [.address], n), (f, .dead, [.address], n)]
 
 /-- Has the runtime a function of its own for this one, or does the emitter call that of `lean.h`? -/
 private def cName (symbol : String) : String :=
@@ -630,7 +710,7 @@ private def cName (symbol : String) : String :=
 /-- The prototypes: those that `lean_native_rt.c` writes for its functions, and for each planted fault the type of the
     function that it stands for. `lean.h` has the others. -/
 def prototypes (runtime : String) : String :=
-  "#include <lean/lean.h>\n#include <stdlib.h>\n#include <string.h>\n" ++
+  "#include <lean/lean.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n" ++
   String.join ((runtime.splitOn "\n").filter (fun l => l.startsWith "LEAN_EXPORT " && l.trimAscii.toString.endsWith ");") |>.map (· ++ "\n")) ++
   String.join (faults.map fun (bad, f, _) => s!"__typeof__({cName ("lean_native_rt_" ++ f)}) bad_{bad};\n")
 
@@ -743,6 +823,7 @@ run_cmd Elab.Command.liftTermElabM do
     let mut failures : List String := []
     let mut at' := 0
     let mut total := 0
+    let mut outside : List String := []
     for f in fs do
       let mine := (f.cases.zip (outcomes.extract at' (at' + f.cases.size)))
       at' := at' + f.cases.size
@@ -750,34 +831,40 @@ run_cmd Elab.Command.liftTermElabM do
       if isReal then total := total + f.cases.size
       -- Without other addresses the comparison would say nothing.
       for (_, r) in mine do
-        if let [a, b, c] := r.map (·.addresses) then
-          if (a.zip b ++ a.zip c).any fun (x, y) => x == y then h.fail s!"{f.symbol}: an object has the same address in two runs"
-      if mine.all fun (_, r) => r.all (·.all?.isNone) then h.fail s!"{f.symbol}: every call ended the process"
+        if let [a, b, c] := r.map (·.done?.elim [] (·.addresses)) then
+          if (a.zip b ++ a.zip c ++ b.zip c).any fun (x, y) => x == y then h.fail s!"{f.symbol}: an object has the same address in two runs"
+      if mine.all fun (_, r) => r.all (·.done?.isNone) then h.fail s!"{f.symbol}: every call ended the process"
       let mut row := ""
-      let mut failing : List Law := []
+      -- For each law that fails: the ways in which a case fails, and how many cases fail in just these.
+      let mut failing : List (Law × List Why × Nat) := []
+      if isReal && mine.any (fun (_, r) => r.any (·.done?.any fun d => (d.result ++ d.heap).contains "^")) then
+        outside := outside ++ [(f.symbol.drop 15).toString]
       for (law, title) in laws do
         if let some why := untestable f law then row := row ++ pad 11 why; continue
         let verdicts := mine.map fun (c, r) => (c, r, judge f c r law)
-        let wrong := verdicts.filter (·.2.2 == .fails)
-        let ran := (verdicts.filter (·.2.2 != .silent)).size
+        let wrong := verdicts.filter (·.2.2.any (!·.isEmpty))
+        let ran := (verdicts.filter (·.2.2.isSome)).size
         if ran == 0 && speaks law f.law then h.fail s!"{f.symbol}, {title}: no case is one that the law speaks of"
         let text (c : List V) := " ".intercalate (c.map V.text)
-        if let some (c, r, _) := wrong.toList.mergeSort (fun a b => (text a.1).length ≤ (text b.1).length) |>.head? then
-          failing := failing ++ [law]
+        if let some (c, r, whys) := wrong.toList.mergeSort (fun a b => (text a.1).length ≤ (text b.1).length) |>.head? then
+          let ways := (wrong.toList.filterMap (·.2.2)).eraseDups.map fun w => (w, (wrong.filter (·.2.2 == some w)).size)
+          failing := failing ++ ways.map (law, ·)
           row := row ++ pad 11 "FAILS"
-          let runs := r.map fun
-            | .stop said => s!"\n    stops: {said}"
-            | .done _ _ same l => s!"\n    {" ".intercalate l}{if same then "" else " (changed)"}"
-          failures := failures ++ [s!"{f.symbol}, {title}: {wrong.size} of {ran} cases, the shortest: {text c}{String.join runs}\n"]
+          let runs := r.map fun o => s!"\n    {o.text}"
+          failures := failures ++ [s!"{f.symbol}, {title}: {wrong.size} of {ran} cases, {plain ways}\n  the shortest, {plain (whys.getD [])}: {text c}{String.join runs}\n"]
         else row := row ++ pad 11 (if ran == 0 then "." else toString ran)
       if isReal then
         table := table ++ pad 30 (f.symbol.drop 15).toString ++ row ++ "\n"
         let expected := (known.filter (·.1 == f.symbol)).map (·.2)
-        unless failing == expected do h.fail s!"{f.symbol}: laws that fail: {repr failing}, known: {repr expected}"
+        -- Nothing but what is known, in no other way and in no other number of cases.
+        unless failing == expected do h.fail s!"{f.symbol}: laws that fail: {plain failing}, known: {plain expected}"
       else
         let expected := (faults.find? fun x => "bad_" ++ x.1 == f.symbol).get!.2.2
-        unless failing == expected do h.fail s!"{f.symbol}: laws that fail: {repr failing}, planted: {repr expected}"
+        let ways := (failing.map (·.1)).eraseDups.map fun l =>
+          (l, ((failing.filter (·.1 == l)).flatMap (·.2.1)).eraseDups)
+        unless ways == expected do h.fail s!"{f.symbol}: laws that fail: {plain failing}, planted: {plain expected}"
     IO.println s!"The laws about C functions, tested (no proof): {names.length} functions, {total} cases, seed 20261227\n\n{table}\n{notes}\n
+A pointer out of the memory of the test's allocator was decoded for {outside.length} functions: {" ".intercalate outside}
 Not called: {excluded.length} functions\n{String.join (excluded.map fun (f, why) => s!"  {pad 28 f}{why}\n")}
 Failures, those of the planted faults (`bad_`) included:\n{String.join failures}"
 
