@@ -21,6 +21,11 @@ def flatField (stdout : String) : String :=
   | [_, rest] => rest
   | _ => ""
 
+/-- Whether the receipt has `f` among the functions that are flat, not among those that kept their loops. -/
+def isFlat (stdout f : String) : Bool :=
+  let made := ((flatField stdout).splitOn "\"definitions\":[").getD 1 ""
+  (((made.splitOn "]").headD "").splitOn s!"\"{f}\"").length == 2
+
 /-- A compiler that was copied to `h.dir / name`, with `module` as its own module of the loops. `IO.appPath` is Lean's
     program there, which runs the driver from `Cli.lean`; `LEAN_PATH` still holds the module of this build. -/
 def compiler (h : Harness) (name : String) (module : Option ByteArray) : IO Harness := do

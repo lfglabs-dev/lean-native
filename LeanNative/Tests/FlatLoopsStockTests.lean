@@ -80,6 +80,24 @@ def effects (n : Nat) : IO Nat := do
     (a, b) := (b, a + b)
   return a
 
+def told (n : Nat) (sum : IO.Ref Nat) : IO Nat := do
+  let mut a := 0
+  let mut b := 1
+  for i in [0:n] do
+    IO.println s!\"told {i} {a}\"
+    sum.modify (· * 3 + a)
+    (a, b) := (b, a + b)
+  return a
+
+def stops (n : Nat) (sum : IO.Ref Nat) : IO Nat := do
+  let mut a := 0
+  let mut b := 1
+  for i in [0:n] do
+    if i == 5 then throw (IO.userError \"stops\")
+    sum.modify (· * 3 + a)
+    (a, b) := (b, a + b)
+  return a
+
 def checked (n : Nat) : ExceptT String (StateM Nat) Nat := do
   let mut a := 0
   let mut b := 1
@@ -147,6 +165,9 @@ def main : IO Unit := do
   IO.println s!\"{← effects 3} {repr ((checked 7).run.run 3)} {repr ((checked 20).run.run 3)}\"
   IO.println s!\"{← overArray #[1, 2, 3.5, 4] 4} {← overArray #[] 1} {← overArray #[5, 6] 7}\"
   IO.println s!\"{overList [\"a\", \"skip\", \"bcd\"]} {overList [\"a\", \"skip\", \"a\", \"b\"]} {overList []}\"
+  let sum ← IO.mkRef 1
+  IO.println s!\"{← told 4 sum} {← sum.get}\"
+  try discard <| stops 9 sum catch e => IO.println s!\"{e} {← sum.get}\"
   discard <| effects 9
 "
 
@@ -171,12 +192,12 @@ def attributes : List (String × String × String) :=
       "run_cmd do\n  for (n, _) in (LCNF.impureExt.getState (← getEnv)).toList do\n    if (n.toString.splitOn \"_at_\").length > 1 then\n" ++
       "      modifyEnv fun env => (implementedByAttr.setParam env n `other).toOption.getD env\n" ++ mainOf "f 10", ordinary)
   , ("startup", "def startup : IO Unit := do\n  let mut a := 0\n  let mut b := 1\n  for i in [0:3] do\n    IO.println s!\"start {i} {a}\"\n" ++
-      "    (a, b) := (b, a + b)\nattribute [init] startup\n" ++ loop "k" ++ mainOf "k 10", "\"k\"")
+      "    (a, b) := (b, a + b)\nattribute [init] startup\n" ++ loop "k" ++ mainOf "k 10", "\"definitions\":[\"k\"]")
   , ("a value made at the start", "def mkVal : IO Nat := do\n  let mut a := 0\n  let mut b := 1\n  for i in [0:3] do\n    IO.println s!\"make {i}\"\n" ++
       "    (a, b) := (b, a + b)\n  return a\n@[init mkVal] opaque g : Nat\n" ++ (loop "f").replace "let mut b := 1" "let mut b := g" ++
-      mainOf "(g, f 10)", "\"f\"")
-  , ("the symbol, imported", loop "f" ++ "@[extern \"l_f\"] opaque h (n : Nat) : Nat\n" ++ mainOf "(f 10, h 11)", "\"f\"")
-  , ("an exported function", "@[export f_in_c] " ++ loop "f" ++ "@[extern \"f_in_c\"] opaque h (n : Nat) : Nat\n" ++ mainOf "(f 10, h 11)", "\"path\"")
+      mainOf "(g, f 10)", "\"definitions\":[\"f\",\"mkVal\"]")
+  , ("the symbol, imported", loop "f" ++ "@[extern \"l_f\"] opaque h (n : Nat) : Nat\n" ++ mainOf "(f 10, h 11)", "\"definitions\":[\"f\"]")
+  , ("an exported function", "@[export f_in_c] " ++ loop "f" ++ "@[extern \"f_in_c\"] opaque h (n : Nat) : Nat\n" ++ mainOf "(f 10, h 11)", "\"definitions\":[\"f\"]")
   , ("another instance", "def noisy (r : Std.Legacy.Range) (b : Nat × Nat) (f : Nat → Nat × Nat → Id (ForInStep (Nat × Nat))) : Id (Nat × Nat) :=\n" ++
       "  dbgTrace \"mine\" fun _ => forIn r b f\n@[reducible, implemented_by noisy] def quietly (r : Std.Legacy.Range) (b : Nat × Nat)\n" ++
       "  (f : Nat → Nat × Nat → Id (ForInStep (Nat × Nat))) : Id (Nat × Nat) := forIn r b f\n" ++
@@ -233,8 +254,8 @@ def checkProgram (h : Harness) : IO Unit := do
     sameRun h out out "loops-stock"
     let text ← IO.FS.readFile (h.path s!"{out}.lnir.ll")
     unless ((text.splitOn "_flat_").length > 1) == (out == "flat") do h.fail s!"{out}: the names in the LLVM text"
-    if out == "flat" then for f in ["two", "early", "collatz", "nested", "ten", "effects", "shared"] do
-      unless ((flatField r.stdout).splitOn s!"\"{f}\"").length == 2 do h.fail s!"{f}: {flatField r.stdout}"
+    if out == "flat" then for f in ["two", "early", "collatz", "nested", "ten", "checked", "shared", "told", "stops"] do
+      unless isFlat r.stdout f do h.fail s!"{f}: {flatField r.stdout}"
 
 /-- Each program is accepted or refused with the messages of `lean`, has its effects once, and prints what stock's does. -/
 def checkAgainstStock (h : Harness) (tag : String) (programs : List (String × String × String)) : IO Unit := do
