@@ -121,7 +121,7 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     obtain ⟨cO, hb', hEc⟩ := bindParamList_rel hvs (envRel_nil ρ) hb
     have hcN : EnvNorm cO := bindParamList_norm (mapM_norm hNe hm')
       (fun _ h => absurd h List.not_mem_nil) hb'
-    have hbody := ihb {} ρ _ cO [] hO ⟨H, hEc, fun x hx => by simp at hx, ufacts_empty _ _, trivial,
+    have hbody := ihb { fuel := dropFuel d.body } ρ _ cO [] hO ⟨H, hEc, fun x hx => by simp at hx, ufacts_empty _ _ _, trivial,
       hcN, hNh, by simp [JpsNorm]⟩
     have hpost := OmniEval.norm_post hXN hbody hcN (by simp [JpsNorm]) hNh
     refine .callInternal (d := runDecl d) hm' (by rw [hDecls]; exact find_runDecl hf) hb' hpost ?_

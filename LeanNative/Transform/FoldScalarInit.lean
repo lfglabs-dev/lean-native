@@ -1,4 +1,4 @@
-import LeanNative.Transform.CopyForward
+import LeanNative.IR.LNIR0
 
 /-! Fold fresh scalar record initialization before projection forwarding.
 Only accept straight-line byte setters as emitted by `sset`, in any order.
@@ -15,18 +15,16 @@ def shim : ScalarTy → Option String
   | .i64 => some "lean_native_rt_ctor_set_uint64"
   | _ => none
 
-abbrev Facts := List (VarId × LNIRType × Bool)
 abbrev Slots := List (VarId × ScalarTy)
 
-def extend (ts : Facts) (ps : CopyForward.Types) : Facts :=
-  ps.map (fun p => (p.1, p.2, false)) ++ ts
+def shims : List String := [ScalarTy.i8, .i16, .i32, .i64].filterMap shim
 
-def known (ts : Facts) (x : VarId) (s : ScalarTy) (zero : Bool) : Bool :=
-  match ts.filter (·.1 == x) with
-  | [(_, t, z)] => t == .scalar s && (!zero || z)
-  | _ => false
+/-- The setters that the module does not define itself. Computed once, so that a write looks at
+four names and not at every declaration. -/
+def runtimeSetters (ds : List Decl) : List String := shims.filter fun fn => !ds.any (·.name == fn)
 
-/-- Require a local consumer: only projections may read the object before the unique drop. -/
+/-- Require a local consumer: only projections may read the object before the unique drop.
+The walk ends at the next allocation or call, so all walks together are linear. -/
 def localUse (d : VarId) : Code → Bool
   | .letOp y (.scalar t) (.projScalar _ s) [x] k =>
     y != d && (x != d || t == s) && localUse d k
@@ -34,13 +32,8 @@ def localUse (d : VarId) : Code → Bool
   | .letLit y _ _ k => y != d && localUse d k
   | .letOp y _ _ args k => y != d && !args.contains d && localUse d k
   | .rcInc x _ k => x != d && localUse d k
-  | .rcDec x 1 k => x == d && !k.usesVar d
+  | .rcDec x 1 _ => x == d
   | _ => false
-
-def safeStep (ts : Facts) (z i r x : VarId) (s : ScalarTy) (k : Code) : Bool :=
-  known ts z s true && known ts x s false && i != r &&
-  !ts.any (fun p => p.1 == i || p.1 == r) && !k.usesVar r && !k.usesVar i &&
-  !CopyForward.bindsVar k r && !CopyForward.bindsVar k i && !CopyForward.bindsVar k x
 
 /-- The field at a byte offset, with the fields before and after it. -/
 def field? : Nat → Slots → Option (Slots × (VarId × ScalarTy) × Slots)
@@ -53,84 +46,69 @@ def field? : Nat → Slots → Option (Slots × (VarId × ScalarTy) × Slots)
       | none => none
     else none
 
-/-- Each write replaces the operand of one field, in any order; `base` is the offset of
-the first scalar field. The base case checks that no other write or alias precedes the drop. -/
-def collect (ds : List Decl) (ts : Facts) (d : VarId) (base : Nat) (bound : List VarId)
-    (ss : Slots) : Code → Option (Slots × Code)
-  | .letLit i (.scalar .i32) (.word .i32 off) (.call r .unit fn [a,b,x] k) =>
+/-- At most this many fields, and this many writes to one object. Each write looks at the fields
+and at the names bound by the writes before it. -/
+def maxFields : Nat := 256
+
+/-- Each of the next `w` writes replaces the operand of one field, in any order; `base` is the
+offset of the first scalar field and `bound` holds the names bound since the allocation. The old
+value of the field does not matter. The base case checks that no other write or alias precedes the
+drop. -/
+def collect (free : List String) (d : VarId) (base : Nat) :
+    Nat → List VarId → Slots → Code → Option (Slots × Code)
+  | w+1, bound, ss, .letLit i (.scalar .i32) (.word .i32 off) (.call r .unit fn [a,b,x] k) =>
     match field? (off.toNat - base) ss with
-    | some (pre, (z,s), post) =>
-      if a = d ∧ b = i ∧ i ≠ d ∧ r ≠ d ∧ x ≠ i ∧ x ∉ bound ∧ i ∉ bound ∧ r ∉ bound ∧ shim s = some fn ∧
-          ds.find? (·.name == fn) = none ∧ (ScalarTy.i32.clamp off).toNat = off.toNat ∧
-          base ≤ off.toNat ∧ off.toNat % s.byteSize = 0 ∧ safeStep ts z i r x s k then
-        match collect ds ts d base (r::i::bound) (pre ++ (x,s)::post) k with
+    | some (pre, (_,s), post) =>
+      if a = d ∧ b = i ∧ i ≠ d ∧ r ≠ d ∧ x ≠ i ∧ x ∉ bound ∧ shim s = some fn ∧ fn ∈ free ∧
+          (ScalarTy.i32.clamp off).toNat = off.toNat ∧ base ≤ off.toNat ∧ off.toNat % s.byteSize = 0 then
+        match collect free d base w (r::i::bound) (pre ++ (x,s)::post) k with
         | some (vs, body) => some (vs,
             .letLit i (.scalar .i32) (.word .i32 off) (.letLit r .unit .unit body))
         | none => none
       else none
     | none => none
-  | k => if localUse d k then some (ss, k) else none
+  | _, _, ss, k => if localUse d k then some (ss, k) else none
 
-/-- The code starts like a write to a field. Without this there is nothing to fold, and the
-scans of `window` are not needed. -/
+/-- The code starts like a write to a field. Without this there is nothing to fold. -/
 def startsWrite : Code → Bool
   | .letLit _ _ _ (.call ..) => true
   | _ => false
 
-def window (ds : List Decl) (ts : Facts) (d : VarId) (tag : Nat) (os : List VarId)
-    (ss : Slots) (k : Code) : Code :=
-  if startsWrite k then
-    if !ss.isEmpty ∧ !ts.any (·.1 == d) ∧ !CopyForward.bindsVar k d then
-      match collect ds ts d (8 * os.length) [d] ss k with
-      | some (vs, body) => .alloc d tag os vs body
-      | none => .alloc d tag os ss k
-    else .alloc d tag os ss k
+def window (free : List String) (d : VarId) (tag : Nat) (os : List VarId) (ss : Slots) (k : Code) : Code :=
+  if startsWrite k ∧ !ss.isEmpty ∧ (ss.drop maxFields).isEmpty then
+    match collect free d (8 * os.length) maxFields [d] ss k with
+    | some (vs, body) => .alloc d tag os vs body
+    | none => .alloc d tag os ss k
   else .alloc d tag os ss k
 
-def isZero : LNIRType → Lit → Bool
-  | .scalar t, .word s w => t == s && w == 0
-  | _, _ => false
-
-/-- Shared bottom-up traversal. Each rule sees already rewritten children and
-only the facts in lexical scope outside its window. -/
-structure Rule where
-  alloc : Facts → VarId → Nat → List VarId → Slots → Code → Code := fun _ => Code.alloc
-  join : Facts → JoinPointId → List Param → Code → Code → Code := fun _ => Code.jp
-
+/- Bottom-up traversal: each window sees already rewritten code. -/
 mutual
-def foldCode (ds : Rule) (ts : Facts) : Code → Code
-  | .letLit d t l k => .letLit d t l (foldCode ds ((d,t,isZero t l)::ts) k)
-  | .letOp d t op args k => .letOp d t op args (foldCode ds ((d,t,false)::ts) k)
-  | .alloc d tag os ss k => ds.alloc ts d tag os ss (foldCode ds ((d,.obj,false)::ts) k)
-  | .reuse d slot tag os ss k => .reuse d slot tag os ss (foldCode ds ((d,.obj,false)::ts) k)
-  | .rcInc x n k => .rcInc x n (foldCode ds ts k)
-  | .rcDec x n k => .rcDec x n (foldCode ds ts k)
-  | .call d t f args k => .call d t f args (foldCode ds ((d,t,false)::ts) k)
-  | .cases x as df => .cases x (foldAlts ds ts as) (foldOpt ds ts df)
-  | .jp i ps b k => ds.join ts i ps (foldCode ds (extend ts (CopyForward.params [] ps)) b) (foldCode ds ts k)
-  | .guard c f r => .guard c (foldCode ds ts f) (foldCode ds ts r)
+def foldCode (free : List String) : Code → Code
+  | .letLit d t l k => .letLit d t l (foldCode free k)
+  | .letOp d t op args k => .letOp d t op args (foldCode free k)
+  | .alloc d tag os ss k => window free d tag os ss (foldCode free k)
+  | .reuse d slot tag os ss k => .reuse d slot tag os ss (foldCode free k)
+  | .rcInc x n k => .rcInc x n (foldCode free k)
+  | .rcDec x n k => .rcDec x n (foldCode free k)
+  | .call d t f args k => .call d t f args (foldCode free k)
+  | .cases x as df => .cases x (foldAlts free as) (foldOpt free df)
+  | .jp i ps b k => .jp i ps (foldCode free b) (foldCode free k)
+  | .guard c f r => .guard c (foldCode free f) (foldCode free r)
   | .ret x => .ret x
   | .jmp i args => .jmp i args
   | .unreachable => .unreachable
-def foldAlts (ds : Rule) (ts : Facts) : List (Alt Code) → List (Alt Code)
+def foldAlts (free : List String) : List (Alt Code) → List (Alt Code)
   | [] => []
-  | .litAlt l b :: as => .litAlt l (foldCode ds ts b) :: foldAlts ds ts as
-  | .ctorAlt t os ss b :: as =>
-    .ctorAlt t os ss (foldCode ds (extend ts (CopyForward.fields [] os ss)) b) :: foldAlts ds ts as
-def foldOpt (ds : Rule) (ts : Facts) : Option Code → Option Code
+  | .litAlt l b :: as => .litAlt l (foldCode free b) :: foldAlts free as
+  | .ctorAlt t os ss b :: as => .ctorAlt t os ss (foldCode free b) :: foldAlts free as
+def foldOpt (free : List String) : Option Code → Option Code
   | none => none
-  | some b => some (foldCode ds ts b)
+  | some b => some (foldCode free b)
 end
 
-def applyDecl (rules : Decl → Rule) (d : Decl) : Decl :=
-  { d with body := foldCode (rules d) (extend [] (CopyForward.params [] d.params)) d.body }
-
-def applyModule (rules : Decl → Rule) (m : Module) : Module :=
-  { m with decls := m.decls.map (applyDecl rules) }
-
-def initRule (ds : List Decl) : Decl → Rule := fun _ => { alloc := window ds }
-
-def runDecl (ds : List Decl) := applyDecl (initRule ds)
-def runModule (m : Module) := applyModule (initRule m.decls) m
+def runDecl (free : List String) (d : Decl) : Decl := { d with body := foldCode free d.body }
+def runModule (m : Module) : Module :=
+  let free := runtimeSetters m.decls
+  { m with decls := m.decls.map (runDecl free) }
 
 end LeanNative.Transform.FoldScalarInit

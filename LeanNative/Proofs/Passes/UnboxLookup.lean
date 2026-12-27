@@ -359,7 +359,8 @@ theorem witnessed_alive {prog : ProgEnv} {x : VarId} {v : Val} : ∀ (k : Code) 
     {env : VarEnv} {js : JPEnv} {h : Heap} {Q : Val → Heap → Prop}, witnessed x w k = true → env.lookup? x = some v →
     OmniEval prog env js h k Q → valWellFormed h v = true
   | .rcInc y n k, 0, _, _, _, _, hw, _, _ | .rcDec y n k, 0, _, _, _, _, hw, _, _
-  | .letLit _ _ _ k, 0, _, _, _, _, hw, _, _ | .letOp _ _ _ _ k, 0, _, _, _, _, hw, _, _ => by simp [witnessed] at hw
+  | .letLit _ _ _ k, 0, _, _, _, _, hw, _, _ | .letOp _ _ _ _ k, 0, _, _, _, _, hw, _, _
+  | .alloc .., 0, _, _, _, _, hw, _, _ | .ret _, 0, _, _, _, _, hw, _, _ => by simp [witnessed] at hw
   | .rcInc y n k, w+1, _, _, _, _, hw, hx, hE => by
     cases hE with
     | rcInc hl hi hk =>
@@ -384,7 +385,7 @@ theorem witnessed_alive {prog : ProgEnv} {x : VarId} {v : Val} : ∀ (k : Code) 
     | letOp _ _ hk =>
       simp only [witnessed, Bool.and_eq_true, bne_iff_ne, ne_eq] at hw
       exact witnessed_alive k hw.2 (by rw [lookup_bind]; simp [Ne.symm hw.1, hx]) hk
-  | .alloc _ _ objs _ _, _, _, _, h, _, hw, hx, hE => by
+  | .alloc _ _ objs _ _, _+1, _, _, h, _, hw, hx, hE => by
     cases hE with
     | alloc hm _ ha _ =>
       simp only [witnessed, List.contains_iff_mem] at hw
@@ -397,7 +398,7 @@ theorem witnessed_alive {prog : ProgEnv} {x : VarId} {v : Val} : ∀ (k : Code) 
       · rename_i hall
         simp only [Bool.not_eq_true', Bool.not_eq_false, List.all_eq_true] at hall
         exact hall _ (List.mem_of_getElem? hv)
-  | .ret _, _, _, _, _, _, hw, hx, hE => by
+  | .ret _, _+1, _, _, _, _, hw, hx, hE => by
     cases hE with
     | ret hl hv _ =>
       simp only [witnessed, beq_iff_eq] at hw

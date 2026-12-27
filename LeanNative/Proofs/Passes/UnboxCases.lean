@@ -27,10 +27,10 @@ def LetOpCase (u : UnboxEnv) (dst : VarId) (ty : LNIRType) (op : PrimOp) (args :
   (∃ s src raw, ty = .scalar s ∧ op = .unbox s ∧ args = [src] ∧ s.bits ≤ 32 ∧
     u.lookupBox? src s = some raw ∧ r = .letOp dst (.scalar s) .copy [raw] (unboxCode (u.erase dst) k)) ∨
   (∃ idx src fv, ty = .obj ∧ op = .projObj idx ∧ args = [src] ∧ u.objField? src idx dst k = some fv ∧
-    r = .letOp dst .obj .copy [fv] (unboxCode (u.erase dst) k)) ∨
+    r = .letOp dst .obj .copy [fv] (unboxCode (u.erase dst).copied k)) ∨
   (∃ s off src fv, ty = .scalar s ∧ op = .projScalar off s ∧ args = [src] ∧
     u.scalarField? src off s = some fv ∧
-    r = .letOp dst (.scalar s) .copy [fv] (unboxCode (u.erase dst) k)) ∨
+    r = .letOp dst (.scalar s) .copy [fv] (unboxCode (u.erase dst).copied k)) ∨
   r = .letOp dst ty op args (unboxCode (u.erase dst) k)
 
 theorem unboxCode_letOp (u : UnboxEnv) (dst : VarId) (ty : LNIRType) (op : PrimOp) (args : List VarId)

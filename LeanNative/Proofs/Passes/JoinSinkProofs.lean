@@ -69,6 +69,24 @@ structure Valid (s : Split) : Prop where
   reads : ∀ x ∈ s.outer, x ∈ reads s.steps
   kept : s.kept = keep s.params s.steps s.rest
 
+mutual
+theorem bindersTo_eq : ∀ (c : Code) (acc : List VarId), bindersTo acc c = binders c ++ acc
+  | .letLit _ _ _ k, acc | .letOp _ _ _ _ k, acc | .alloc _ _ _ _ k, acc | .reuse _ _ _ _ _ k, acc
+  | .call _ _ _ _ k, acc | .rcInc _ _ k, acc | .rcDec _ _ k, acc => by
+    simp [bindersTo, binders, bindersTo_eq k]
+  | .cases _ as df, acc => by simp [bindersTo, binders, altBindersTo_eq as, optBindersTo_eq df]
+  | .jp _ _ b k, acc => by simp [bindersTo, binders, ids, bindersTo_eq b, bindersTo_eq k]
+  | .guard _ f r, acc => by simp [bindersTo, binders, bindersTo_eq f, bindersTo_eq r]
+  | .ret _, _ | .unreachable, _ | .jmp .., _ => by simp [bindersTo, binders]
+theorem altBindersTo_eq : ∀ (as : List (Alt Code)) (acc : List VarId), altBindersTo acc as = altBinders as ++ acc
+  | [], _ => by simp [altBindersTo, altBinders]
+  | .litAlt _ b :: as, acc => by simp [altBindersTo, altBinders, bindersTo_eq b, altBindersTo_eq as]
+  | .ctorAlt _ _ _ b :: as, acc => by simp [altBindersTo, altBinders, bindersTo_eq b, altBindersTo_eq as]
+theorem optBindersTo_eq : ∀ (df : Option Code) (acc : List VarId), optBindersTo acc df = optBinders df ++ acc
+  | none, _ => by simp [optBindersTo, optBinders]
+  | some b, acc => by simp [optBindersTo, optBinders, bindersTo_eq b]
+end
+
 theorem split_valid {ps : List Param} {b k : Code} (hs : split fresh ps b k = some s) :
     Valid s ∧ s.params = ps ∧ b = build s.steps s.rest ∧
       ∀ x ∈ s.outer, x ∉ ids ps ++ binders b ++ binders k := by
@@ -87,7 +105,8 @@ theorem split_valid {ps : List Param} {b k : Code} (hs : split fresh ps b k = so
     split at hc <;> try contradiction
     cases hc
     exact ((build_split _ _ _).trans (build_take _ b)).symm
-  simp only [List.all_eq_true, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at out
+  simp only [bindersTo_eq, List.append_nil, ← List.append_assoc, List.all_eq_true, Bool.not_eq_true',
+    List.contains_eq_mem, decide_eq_false_iff_not] at out
   have sub : ∀ x ∈ results steps, x ∈ binders b := by
     intro x hx
     have := results_binders (r := rest) hx

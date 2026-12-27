@@ -27,17 +27,25 @@ structure UnboxEnv where
   /-- Tuples built before some later drop. That drop may have freed a field, so forwarding an
       object field from here needs a witness that the field is still alive. -/
   heldTuples   : List (VarId × Nat × List VarId × List (VarId × ScalarTy)) := []
+  /-- Steps that the search for the drop of one tuple may take. `runDecl` sets it. -/
+  fuel         : Nat := 256
+  /-- Field reads that may still become copies on this path. `CopyForward` looks through the rest
+      of the code for each copy, so a fixed number keeps it linear. -/
+  copies       : Nat := 128
   deriving Repr, Inhabited
 
 def UnboxEnv.erase (u : UnboxEnv) (x : VarId) : UnboxEnv :=
-  { boxedScalars := u.boxedScalars.filter (fun (b, _, src) => b != x && src != x)
+  { fuel         := u.fuel
+    copies       := u.copies
+    boxedScalars := u.boxedScalars.filter (fun (b, _, src) => b != x && src != x)
     localTuples  := u.localTuples.filter (fun (t, _, objs, scs) =>
       t != x && !objs.contains x && !scs.any (·.1 == x))
     heldTuples   := u.heldTuples.filter (fun (t, _, objs, scs) =>
       t != x && !objs.contains x && !scs.any (·.1 == x)) }
 
 /-- Forget every tuple: a call or a reuse may write to its cell. -/
-def UnboxEnv.clearTuples (u : UnboxEnv) : UnboxEnv := { boxedScalars := u.boxedScalars }
+def UnboxEnv.clearTuples (u : UnboxEnv) : UnboxEnv :=
+  { fuel := u.fuel, copies := u.copies, boxedScalars := u.boxedScalars }
 
 /-- How many steps, tuples or fields one scan looks at. A fixed number keeps the pass linear in
     the size of the code; what lies further away is only a missed gain. -/
@@ -49,9 +57,16 @@ def atMost {α : Type} (n : Nat) (l : List α) : Bool := (l.drop n).isEmpty
 /-- A drop may free cells, and it never changes the fields of a cell that stays alive.
     Only the newest few tuples are kept, because every later binding looks at them. -/
 def UnboxEnv.drop (u : UnboxEnv) : UnboxEnv :=
-  { boxedScalars := u.boxedScalars
-    heldTuples := ((u.localTuples ++ u.heldTuples).take reach).filter
+  { fuel := u.fuel
+    copies := u.copies
+    boxedScalars := u.boxedScalars
+    heldTuples := ((u.localTuples.take reach ++ u.heldTuples).take reach).filter
       (fun (_, _, objs, scs) => atMost reach objs && atMost reach scs) }
+
+/-- One more field read became a copy. After the last one no tuple is known any more. -/
+def UnboxEnv.copied (u : UnboxEnv) : UnboxEnv :=
+  if u.copies ≤ 1 then { fuel := u.fuel, copies := 0, boxedScalars := u.boxedScalars }
+  else { u with copies := u.copies - 1 }
 
 def UnboxEnv.bindBox (u : UnboxEnv) (dst : VarId) (s : ScalarTy) (src : VarId) : UnboxEnv :=
   let u1 := u.erase dst
@@ -61,7 +76,7 @@ def UnboxEnv.bindBox (u : UnboxEnv) (dst : VarId) (s : ScalarTy) (src : VarId) :
 def UnboxEnv.bindTuple (u : UnboxEnv) (dst : VarId) (tag : Nat)
     (objs : List VarId) (scalars : List (VarId × ScalarTy)) : UnboxEnv :=
   let u1 := u.erase dst
-  if objs.contains dst || scalars.any (·.1 == dst) then u1
+  if u.copies == 0 || objs.contains dst || scalars.any (·.1 == dst) then u1
   else { u1 with localTuples := (dst, tag, objs, scalars) :: u1.localTuples }
 
 def UnboxEnv.lookupBox? (u : UnboxEnv) (b : VarId) (s : ScalarTy) : Option VarId :=
@@ -86,12 +101,12 @@ def UnboxEnv.lookupScalarField? (u : UnboxEnv) (t : VarId) (byteOff : Nat) (s : 
   if byteOff < objBytes then none
   else lookupScalarVarAtByte? (byteOff - objBytes) s scs
 
-/-- One of the next `w` steps of `k` needs `x` alive, so `x` is alive before `k`. -/
+/-- One of the next `w` steps of `k`, the last of them included, needs `x` alive, so `x` is alive before `k`. -/
 def witnessed (x : VarId) : Nat → Code → Bool
   | w+1, .rcInc y _ k | w+1, .rcDec y _ k => y == x || witnessed x w k
   | w+1, .letLit dst _ _ k | w+1, .letOp dst _ _ _ k => dst != x && witnessed x w k
-  | _, .alloc _ _ objs _ _ => (objs.take reach).contains x
-  | _, .ret y => y == x
+  | _+1, .alloc _ _ objs _ _ => (objs.take reach).contains x
+  | _+1, .ret y => y == x
   | _, _ => false
 
 /-- The variable that holds object field `idx` of `t`; `dst` is its new name in `k`. -/
@@ -106,43 +121,36 @@ def UnboxEnv.scalarField? (u : UnboxEnv) (t : VarId) (byteOff : Nat) (s : Scalar
   | some x => some x
   | none => { u with localTuples := u.heldTuples }.lookupScalarField? t byteOff s
 
-/-- Check if `k` consumes `t` solely via a single `.rcDec t 1 kRest` after pure `letLit`/`letOp` steps
-    that no longer reference `t`, replacing `.rcDec t 1 kRest` with `objs` drops + `kRest`. -/
-def eliminateDeadTupleDrop? (t : VarId) (objs : List VarId) : Code → Option Code
-  | .rcDec src n kRest =>
-    if src == t && n == 1 && !kRest.usesVar t then
-      some (objs.foldr (fun oi acc => .rcDec oi 1 acc) kRest)
-    else if src != t && !objs.contains src then
-      (eliminateDeadTupleDrop? t objs kRest).map (.rcDec src n)
+/-- Look for `x` among the variables of a condition, in at most `w` steps. -/
+def seekCond (x : VarId) (w : Nat) : GuardCond → Bool × Nat
+  | .constBool _ => (false, w - 1)
+  | .varTrue v | .nonZero _ v | .hasTag v _ | .isUniqueObj v => (w != 0 && v == x, w - 1)
+  | .wordEq _ a b | .wordUlt _ a b | .ptrDisjoint a b => (w != 0 && (a == x || b == x), w - 1)
+  | .conj g1 g2 =>
+    if w == 0 then (false, 0)
     else
-      none
-  | .letLit dst ty lit k =>
-    if dst == t || objs.contains dst then none
-    else (eliminateDeadTupleDrop? t objs k).map (.letLit dst ty lit)
-  | .letOp dst ty op args k =>
-    if dst == t || objs.contains dst || args.contains t || op == .isShared then none
-    else (eliminateDeadTupleDrop? t objs k).map (.letOp dst ty op args)
-  | .rcInc src n k =>
-    if src == t then none else (eliminateDeadTupleDrop? t objs k).map (.rcInc src n)
-  | _ => none
+      let r := seekCond x (w - 1) g1
+      if r.1 then r else seekCond x r.2 g2
 
 mutual
 
 /-- Look for a use of `x` in the next `w` steps of all branches together, with the steps that
-    are left. `true` implies `Code.usesVar`; `false` only means that none was found. -/
+        are left. `true` implies `Code.usesVar`. `false` with steps left means that there is no use:
+    the search saw everything up to the end or to a new binding of `x`. -/
 def seek (x : VarId) (w : Nat) : Code → Bool × Nat
   | .letLit dst _ _ k => if w == 0 || dst == x then (false, w - 1) else seek x (w - 1) k
   | .letOp dst _ _ args k | .call dst _ _ args k =>
     if (args.take w).contains x then (true, w)
-    else if w == 0 || dst == x then (false, w - 1) else seek x (w - 1 - (args.take w).length) k
+    else if w == 0 || dst == x then (false, w - 1 - (args.take w).length)
+    else seek x (w - 1 - (args.take w).length) k
   | .alloc dst _ objs scalars k =>
     if (objs.take w).contains x || (scalars.take w).any (·.1 == x) then (true, w)
-    else if w == 0 || dst == x then (false, w - 1)
+    else if w == 0 || dst == x then (false, w - 1 - (objs.take w).length - (scalars.take w).length)
     else seek x (w - 1 - (objs.take w).length - (scalars.take w).length) k
   | .reuse dst slot _ objs scalars k =>
     if w == 0 then (false, 0)
     else if slot == x || (objs.take w).contains x || (scalars.take w).any (·.1 == x) then (true, w)
-    else if dst == x then (false, w - 1)
+    else if dst == x then (false, w - 1 - (objs.take w).length - (scalars.take w).length)
     else seek x (w - 1 - (objs.take w).length - (scalars.take w).length) k
   | .rcInc y _ k | .rcDec y _ k =>
     if w == 0 then (false, 0) else if y == x then (true, w) else seek x (w - 1) k
@@ -159,10 +167,10 @@ def seek (x : VarId) (w : Nat) : Code → Bool × Nat
       if r.1 then r else seek x r.2 k
   | .jmp _ args => ((args.take w).contains x, w - 1 - (args.take w).length)
   | .guard cond fast ref =>
-    if w == 0 || !atMost w cond.readVars then (false, 0)
-    else if cond.readVars.contains x then (true, w)
+    let r := seekCond x (w - 1) cond
+    if r.1 then r
     else
-      let r := seek x (w - 1 - cond.readVars.length) fast
+      let r := seek x r.2 fast
       if r.1 then r else seek x r.2 ref
   | .ret src => (w != 0 && src == x, w - 1)
   | .unreachable => (false, w - 1)
@@ -186,6 +194,37 @@ def seekOpt (x : VarId) (w : Nat) : Option Code → Bool × Nat
   | some d => seek x w d
 
 end
+
+/-- Find the one drop of `t`, a new tuple with the fields `objs`, and put drops of the fields in its
+place. Only pure steps, increments and other drops may come before it, none of them may touch `t` or
+a field, and nothing may use `t` after it. The search takes at most `w` steps and refuses when they
+run out. The second result is what is left of them. -/
+def dropTuple? (t : VarId) (objs : List VarId) (w : Nat) : Code → Option Code × Nat
+  | .rcDec src n k =>
+    let w' := w - 1 - objs.length
+    if w' == 0 then (none, 0)
+    else if src == t then
+      if n == 1 then
+        let r := seek t w' k
+        (if !r.1 && r.2 != 0 then some (objs.foldr (fun oi acc => .rcDec oi 1 acc) k) else none, r.2)
+      else (none, w')
+    else if objs.contains src then (none, w')
+    else let r := dropTuple? t objs w' k; (r.1.map (.rcDec src n), r.2)
+  | .letLit dst ty lit k =>
+    let w' := w - 1 - objs.length
+    if w' == 0 then (none, 0)
+    else if dst == t || objs.contains dst then (none, w')
+    else let r := dropTuple? t objs w' k; (r.1.map (.letLit dst ty lit), r.2)
+  | .letOp dst ty op args k =>
+    let w' := w - 1 - objs.length - (args.take w).length
+    if w' == 0 then (none, 0)
+    else if dst == t || objs.contains dst || args.contains t || op == .isShared then (none, w')
+    else let r := dropTuple? t objs w' k; (r.1.map (.letOp dst ty op args), r.2)
+  | .rcInc src n k =>
+    if w - 1 == 0 then (none, 0)
+    else if src == t then (none, w - 1)
+    else let r := dropTuple? t objs (w - 1) k; (r.1.map (.rcInc src n), r.2)
+  | _ => (none, w - 1)
 
 /-- Delete the drop that balances an increment of `x`, if it is one of the next `w` steps. Only
     pure steps and other increments may stand between them, and `x` must stay in use, so its
@@ -269,14 +308,14 @@ def unboxCode (u : UnboxEnv) : Code → Code
   | .letOp dst .obj (.projObj idx) [src] k =>
     match u.objField? src idx dst k with
     | some fieldVar =>
-      .letOp dst .obj .copy [fieldVar] (unboxCode (u.erase dst) k)
+      .letOp dst .obj .copy [fieldVar] (unboxCode (u.erase dst).copied k)
     | none =>
       .letOp dst .obj (.projObj idx) [src] (unboxCode (u.erase dst) k)
   | .letOp dst (.scalar s) (.projScalar byteOff s') [src] k =>
     if s == s' then
       match u.scalarField? src byteOff s with
       | some fieldVar =>
-        .letOp dst (.scalar s) .copy [fieldVar] (unboxCode (u.erase dst) k)
+        .letOp dst (.scalar s) .copy [fieldVar] (unboxCode (u.erase dst).copied k)
       | none =>
         .letOp dst (.scalar s) (.projScalar byteOff s') [src] (unboxCode (u.erase dst) k)
     else
@@ -285,7 +324,7 @@ def unboxCode (u : UnboxEnv) : Code → Code
     .letOp dst ty op args (unboxCode (u.erase dst) k)
   | .alloc dst tag objs scalars k =>
     let k' := unboxCode (u.bindTuple dst tag objs scalars) k
-    match eliminateDeadTupleDrop? dst objs k' with
+    match (dropTuple? dst objs u.fuel k').1 with
     | some kElim => kElim
     | none => .alloc dst tag objs scalars k'
   | .reuse dst slot tag objs scalars k =>
@@ -313,8 +352,36 @@ def unboxCode (u : UnboxEnv) : Code → Code
 
 end
 
+mutual
+/-- The number of steps and operands of `k`, and the number of its allocations. -/
+def tally (a : Nat × Nat) : Code → Nat × Nat
+  | .letLit _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => tally (a.1 + 1, a.2) k
+  | .letOp _ _ _ args k | .call _ _ _ args k => tally (a.1 + 1 + args.length, a.2) k
+  | .alloc _ _ os ss k => tally (a.1 + 1 + os.length + ss.length, a.2 + 1) k
+  | .reuse _ _ _ os ss k => tally (a.1 + 1 + os.length + ss.length, a.2) k
+  | .cases _ as df => tallyOpt (tallyAlts (a.1 + 1, a.2) as) df
+  | .jp _ ps b k => tally (tally (a.1 + 1 + ps.length, a.2) b) k
+  | .guard _ f r => tally (tally (a.1 + 1, a.2) f) r
+  | .jmp _ args => (a.1 + 1 + args.length, a.2)
+  | .ret _ | .unreachable => (a.1 + 1, a.2)
+def tallyAlts (a : Nat × Nat) : List (Alt Code) → Nat × Nat
+  | [] => a
+  | .litAlt _ b :: as => tallyAlts (tally (a.1 + 1, a.2) b) as
+  | .ctorAlt _ os ss b :: as => tallyAlts (tally (a.1 + 1 + os.length + ss.length, a.2) b) as
+def tallyOpt (a : Nat × Nat) : Option Code → Nat × Nat
+  | none => a
+  | some b => tally a b
+end
+
+/-- The searches for drops share a budget of 32 steps for each step of the code, in equal parts
+for the allocations. So they are linear together, however far each one looks. With up to 32
+allocations each search has at least as many steps as the code. -/
+def dropFuel (k : Code) : Nat :=
+  let (size, allocs) := tally (0, 0) k
+  32 * size / allocs + 256
+
 def runDecl (d : Decl) : Decl :=
-  { d with body := unboxCode {} d.body }
+  { d with body := unboxCode { fuel := dropFuel d.body } d.body }
 
 def runModule (m : Module) : Module :=
   { m with decls := m.decls.map runDecl }
