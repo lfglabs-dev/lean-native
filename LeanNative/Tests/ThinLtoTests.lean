@@ -174,14 +174,16 @@ run_cmd do
         require s!"{lto}, {what} fails: LLVM text {now}"
           (if textKept then now == "earlier" else (now.splitOn "define void @broken(").length == 2)
 
--- the symbols of both objects are read at the same time, but what is wrong with `stock.o` is reported first
+-- the symbols of both objects are read at the same time, but what is wrong with `stock.o` is reported first.
+-- The runtime is compiled from its C text also where a prebuilt object is found: with that one `lnir.o` has no symbol (next test).
 run_cmd do
+  let runtime? := some (RuntimeArtifact.cSource (← resolveRuntimeCPath))
   IO.FS.withTempDir fun dir => do
     for lto in ["off", "thin"] do
       let nothing := some "declare void @nothing()\n"
       for (what, stock, part) in [("lnir.o", stockC, s!"expected exact T symbol {sampleScalarDecl.name}"),
           ("both", stockC ++ duplicate, s!"stock.o still defines overridden symbol {sampleScalarDecl.name}")] do
-        let got ← build dir lto stock "" (text? := nothing)
+        let got ← build dir lto stock "" (text? := nothing) (runtime? := runtime?)
         require s!"{lto}, symbols of {what}: {got}" ((got.splitOn part).length == 2)
 
 -- With a prebuilt `lean_native_rt.o`, `lnir.o` holds only the program. So a module that defines nothing leaves no symbol in it;
