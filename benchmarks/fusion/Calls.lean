@@ -68,6 +68,28 @@ private def cleanModule (user : Environment) : CoreM Environment := do
     throwError "unexpected non-toolchain dependency"
   return fresh
 
+/-- Record failures *inside* the reconstruction callback before stockCandidates
+turns them into misses. A later miss is not necessarily a code difference. -/
+private def replayStatus (roots : Array Name) (add : DefinitionVal → CoreM Unit) :
+    CoreM (Name → String × Option String) := do
+  let symbol := LeanNative.IR.LCNFIngest.mangleDeclName ""
+  let attempts ← IO.mkRef ({} : NameMap (Option String))
+  let matchesFound ← stockCandidates "" (fun s _ => roots.any (fun n => symbol n == s)) fun d => do
+    try
+      add d
+      attempts.modify (·.insert d.name none)
+    catch e =>
+      let msg ← e.toMessageData.toString
+      attempts.modify (·.insert d.name (some msg))
+      throw e
+  let log ← attempts.get
+  for n in roots do
+    unless log.contains n do throwError "no replay attempt for {n}"
+  return fun n =>
+    if matchesFound.any (·.1 == symbol n) then ("matched", none)
+    else if let some (some msg) := log.find? n then ("reconstruction-failed", some msg)
+    else ("unconfirmed-after-reconstruction", none)
+
 private def scan : CoreM Unit := do
   let env ← getEnv
   let mut roots := #[]
@@ -89,11 +111,11 @@ private def scan : CoreM Unit := do
       throwError "missing or ambiguous stock candidate: {n}"
   -- A miss can mean unavailable dependencies or a mismatch, not necessarily different code.
   let stock ← followsStock (roots.toList.map symbol)
-  let records ← stockCandidates "" (fun s _ => roots.any (fun n => symbol n == s)) (withRecords env)
+  let records ← replayStatus roots (withRecords env)
   let fresh ← cleanModule env
   -- Only replace the clean starting environment inside the isolated replay.
   -- The original reachedCode and exact equality check remain in stockCandidates.
-  let matched ← stockCandidates "" (fun s _ => roots.any (fun n => symbol n == s)) fun d => do
+  let matched ← replayStatus roots fun d => do
     setEnv fresh
     withRecords env d
   for root in roots do
@@ -101,8 +123,10 @@ private def scan : CoreM Unit := do
       let unknown := calls.filter (!quiet ·)
       let sites ← indirectSites root
       IO.println (Json.mkObj [("localIndirectBodies", toJson sites),
-        ("moduleReplayMatched", toJson (matched.any (·.1 == symbol root))),
-        ("recordReplayMatched", toJson (records.any (·.1 == symbol root))),
+        ("moduleReplayMatched", toJson ((matched root).1 == "matched")),
+        ("moduleReplayStatus", toJson (matched root).1), ("moduleReplayError", toJson (matched root).2),
+        ("recordReplayMatched", toJson ((records root).1 == "matched")),
+        ("recordReplayStatus", toJson (records root).1), ("recordReplayError", toJson (records root).2),
         ("stockMatched", toJson (stock.contains (symbol root))),
         ("root", toJson root), ("calls", toJson calls),
         ("outsideQuiet", toJson unknown), ("diagnosticOnly", toJson true)]).compress

@@ -5,6 +5,9 @@ Indirect applications inside imports are not inspected. stockMatched is the
 production fresh-compilation comparison; false includes unavailable replay.
 moduleReplayMatched uses flat-record reconstruction and exported-level direct
 imports. It does not imply a stock match, quiet behavior, or linked equivalence.
+visibility distinguishes default imports from a separate import-all control.
+Only reconstruction callback failures have an error; subsequent misses include
+compiler failures as well as comparison failures.
 """
 import json
 import os
@@ -25,6 +28,18 @@ def scan(src, work, expected):
         root = row['root']
         if root in rows or not row['diagnosticOnly']:
             raise ValueError(row)
+        base = root.removesuffix('.trialFold')
+        ctor = {'labelSum': 'Label.mk', 'nestedSum': 'Nested.mk'}.get(base)
+        for mode in ('recordReplay', 'moduleReplay'):
+            status, error = row[mode + 'Status'], row[mode + 'Error']
+            if ctor:
+                expected_result = ('reconstruction-failed', f'unsupported field: {ctor}')
+            elif row[mode + 'Matched']:
+                expected_result = ('matched', None)
+            else:
+                expected_result = ('unconfirmed-after-reconstruction', None)
+            if (status, error) != expected_result:
+                raise ValueError(f'unexpected replay reason: {row}')
         rows[root] = row
     if set(rows) != {n + suffix for n in expected for suffix in ['', '.trialFold']}:
         raise ValueError(rows)
@@ -42,7 +57,7 @@ def visibility_probe(src, work, baseline, targets):
         prev = baseline[key]
         if row['moduleReplayMatched'] != prev['moduleReplayMatched']:
             raise ValueError(f'module comparison changed across visibility controls: {row}')
-        if key.split('.')[0] not in targets:
+        if key.removesuffix('.trialFold') not in targets:
             if row != prev:
                 raise ValueError(f'unexpected control change: {row}')
             continue
@@ -67,7 +82,7 @@ def check(work):
     if 'Nat.sub' not in cases['changed']['calls'] or 'Nat.sub' in cases['changed.trialFold']['calls']:
         raise ValueError('revisit scoped csimp control')
     for name, row in cases.items():
-        base = name.split('.')[0]
+        base = name.removesuffix('.trialFold')
         if row['stockMatched'] != (base in {'plain', 'traced', 'callback'}):
             raise ValueError(f'revisit stock comparison: {row}')
         added = base in {'subtotal', 'flaggedSum'} or name == 'changed.trialFold'
