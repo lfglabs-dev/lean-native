@@ -684,8 +684,9 @@ def render_decisions(d: dict) -> list[str]:
               "| Callee | Functions | Programs | Time in them |", "| :--- | ---: | ---: | ---: |"]
     for r in sorted(d["unresolved_callees"], key=lambda r: (-hottest(r["mean_time_permille"]), r["callee"])):
         lines.append(f"| `{r['callee']}` | {r['functions']} | {r['programs']} | {time(r['mean_time_permille'])} |")
+    clang = render_clang(d["clang"])
     if not profiled:  # the two tables below list functions by their time
-        return lines
+        return lines + clang
     lines += ["", "By the library function they are copies of (0.1 % of the time or more; programs: all, then the four groups as above):", "",
               "| Copy of | When | Reason | Functions | Programs | Time in them |", "| :--- | :--- | :--- | ---: | :--- | ---: |"]
     for r in sorted(d["stock_functions"], key=lambda r: (-hottest(r["mean_time_permille"]), r["reason"], r["template"])):
@@ -696,7 +697,7 @@ def render_decisions(d: dict) -> list[str]:
               "| Program | Function | When | Reason | Time |", "| :--- | :--- | :--- | :--- | ---: |"]
     for h in sorted(d["hot_stock_functions"], key=lambda h: (-h["time_permille"], h["program"], h["function"])):
         lines.append(f"| `{h['program']}` | `{h['function']}` | {label[h['when']]} | `{h['reason']}` | {time(h['time_permille'])} |")
-    return lines + render_clang(d["clang"])
+    return lines + clang
 
 
 def build_snapshot(root: Path = REPO_ROOT) -> dict:
@@ -929,6 +930,8 @@ def decision_self_test() -> None:
     # Without a profile the report claims no share of the time.
     bare = "\n".join(render_decisions({**summary, "profiled": dict.fromkeys(CORPUS_GROUPS, 0)}))
     assert "no CPU samples were taken" in bare and "of the CPU samples" not in bare
+    # What clang said is counted, not timed, so it is there without a profile too.
+    assert "\n".join(render_clang(summary["clang"])) in bare
 
 
 def origin_self_test() -> None:
