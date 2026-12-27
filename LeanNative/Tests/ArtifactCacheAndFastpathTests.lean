@@ -1,5 +1,5 @@
 import Lean
-import LeanNative
+import LeanNative.Driver.Main
 
 /-!
 # Runtime Fastpath, `--from-olean`, Per-Decl LLVM Cache & Zero-Trust CAS Tests
@@ -158,6 +158,19 @@ private def sampleShiftDecl : LNIR0.Decl := {
     dirs.contains (System.FilePath.mk "/usr/local/bin/../share/lean-native/runtime") &&
     dirs.contains (System.FilePath.mk "runtime")
 
+-- Only the parallel build can reach the function cache, also without writing to it: nothing else in the compiler names it
+open Lean Elab Command in
+run_cmd liftCoreM do
+  let cache := [``assembleCachedModule?, ``declCacheKey, ``declCachePath, ``verifyCachedDeclLLVM?]
+  let env ← getEnv
+  let users := env.constants.fold (init := #[]) fun found name info =>
+    if (`LeanNative.Driver).isPrefixOf name && (info.value? (allowOpaque := true)).any fun v => v.getUsedConstants.any cache.contains
+    then found.push name else found
+  let outside := users.filter fun name =>
+    !(`LeanNative.Driver.Par).isPrefixOf name && !cache.any (·.isPrefixOf name)
+  unless users.contains ``LeanNative.Driver.Par.buildParallel && outside.isEmpty do
+    throwError "the function cache is not used by the parallel build only: {users}"
+
 -- 6. End-to-end IO tests: prebuilt `.o`/`.bc` discovery & linking, `--from-olean` hit + stale/absent/corrupt
 --    fallback, per-decl LLVM cache hit + tampered fail-closed fallback, G10 Schedule cert CAS, Stage-4 receipt CAS
 open Lean Elab Command in
@@ -251,8 +264,11 @@ run_cmd liftTermElabM do
       unless stage4Parsed.status == "pass" && isValidCasKey stage4Parsed.receiptKey &&
              (← (receiptCachePath casDir stage4Parsed.receiptKey).pathExists) do
         throwError "Stage-4 receipt missing from LEAN_NATIVE_CACHE_DIR/receipts/<key>.json"
+      for field in ["decl_cache_hits", "decl_cache_misses", "tampered_cache_fallbacks"] do
+        unless (stage4Parsed.summaryJson.splitOn s!"\"{field}\":0").length == 2 do
+          throwError s!"the build did not use the function cache, but its receipt says: {stage4Parsed.summaryJson}"
 
-      -- 2) Build with `--from-olean FastPrebuiltProbe --lto=thin` (exercises `.prebuiltBitcode` + warm decl cache!)
+      -- 2) Build with `--from-olean FastPrebuiltProbe --lto=thin` (exercises `.prebuiltBitcode`!)
       let outBinThin := workDir / "fast_prebuilt_thin"
       let buildThin ← IO.Process.output {
         cmd := cliBin.toString
@@ -321,6 +337,14 @@ run_cmd liftTermElabM do
       unless runCorrupt.exitCode == 0 && runCorrupt.stdout == "corrupt_recovered\n" do
         throwError s!"corrupt .olean fallback wrong output: {runCorrupt.stdout.quote}"
 
+      -- 6) No build above and no `emit-llvm` uses the function cache; the first ones wrote their receipts to its folder
+      let emitted ← IO.Process.output {
+        cmd := cliBin.toString, args := #["emit-llvm", staleSrc.toString, "-o", (workDir / "emitted.ll").toString], env := childEnv }
+      unless emitted.exitCode == 0 do throwError s!"emit-llvm failed: {emitted.stderr}"
+      let inCache := (← casDir.readDir).map (·.fileName)
+      unless inCache == #["receipts"] do
+        throwError s!"an ordinary build touched the function cache: {inCache}"
+
     -- C. Direct per-declaration `LNIR0 → LLVMAst` cache hit + tampered-cache fail-closed fallback
     let declAdd : LNIR0.Decl := {
       name := "l_cachedAdd"
@@ -332,15 +356,17 @@ run_cmd liftTermElabM do
     let unitCas := workDir / "unit_cas"
 
     -- Run 1 (cold): 2 misses, 0 hits, 0 tampered fallbacks
-    let some (llCold, stCold) ← emitCachedModuleLLVMExtAttr? testMod .x86_64 "off" (some unitCas)
-      | throwError "cold emitCachedModuleLLVMExtAttr? returned none"
+    let some (modCold, stCold) ← assembleCachedModule? testMod .x86_64 "off" (some unitCas)
+      | throwError "cold assembleCachedModule? returned none"
     unless stCold.declMisses == 2 && stCold.declHits == 0 && stCold.tamperedFallbacks == 0 do
       throwError s!"unexpected cold cache stats: {repr stCold}"
+    unless LeanNative.Backend.LLVMLower.assembleModule testMod .x86_64 == some modCold do
+      throwError "the module of the cache differs from the one without it"
 
-    -- Run 2 (warm): 0 misses, 2 hits, 0 tampered fallbacks, byte-identical LLVM IR
-    let some (llWarm, stWarm) ← emitCachedModuleLLVMExtAttr? testMod .x86_64 "off" (some unitCas)
-      | throwError "warm emitCachedModuleLLVMExtAttr? returned none"
-    unless stWarm.declHits == 2 && stWarm.declMisses == 0 && stWarm.tamperedFallbacks == 0 && llWarm == llCold do
+    -- Run 2 (warm): 0 misses, 2 hits, 0 tampered fallbacks, the same module
+    let some (modWarm, stWarm) ← assembleCachedModule? testMod .x86_64 "off" (some unitCas)
+      | throwError "warm assembleCachedModule? returned none"
+    unless stWarm.declHits == 2 && stWarm.declMisses == 0 && stWarm.tamperedFallbacks == 0 && modWarm == modCold do
       throwError s!"unexpected warm cache stats or LLVM drift: {repr stWarm}"
 
     -- Run 3 (tampered syntax in `l_cachedAdd` cache entry): MUST reject & fall back fail-closed to fresh `lowerDeclToFn`!
@@ -348,9 +374,9 @@ run_cmd liftTermElabM do
     let addKey := declCacheKey compilerCacheVersion .x86_64 "off" localSigs [] declAdd
     let addPath := declCachePath unitCas addKey
     IO.FS.writeFile addPath "TAMPERED_INVALID_LLVM_IR"
-    let some (llHealed1, stTamper1) ← emitCachedModuleLLVMExtAttr? testMod .x86_64 "off" (some unitCas)
-      | throwError "tampered-syntax emitCachedModuleLLVMExtAttr? failed instead of falling back"
-    unless stTamper1.declHits == 1 && stTamper1.tamperedFallbacks == 1 && llHealed1 == llCold do
+    let some (modHealed1, stTamper1) ← assembleCachedModule? testMod .x86_64 "off" (some unitCas)
+      | throwError "tampered-syntax assembleCachedModule? failed instead of falling back"
+    unless stTamper1.declHits == 1 && stTamper1.tamperedFallbacks == 1 && modHealed1 == modCold do
       throwError s!"expected 1 hit + 1 tamperedFallback + exact healed LLVM IR, got {repr stTamper1}"
 
     -- Run 4 (tampered valid-syntax wrong-value LLVM IR `sub` instead of `add`): MUST reject & fall back fail-closed!
@@ -360,9 +386,9 @@ run_cmd liftTermElabM do
     let some (_, _, subMutantMod) := renderSingleDeclLLVMModule? .x86_64 localSigs [] subMutantDecl
       | throwError "failed to render subMutantMod"
     IO.FS.writeFile addPath (PP.ppModule subMutantMod)
-    let some (llHealed2, stTamper2) ← emitCachedModuleLLVMExtAttr? testMod .x86_64 "off" (some unitCas)
-      | throwError "tampered-semantics emitCachedModuleLLVMExtAttr? failed instead of falling back"
-    unless stTamper2.declHits == 1 && stTamper2.tamperedFallbacks == 1 && llHealed2 == llCold do
+    let some (modHealed2, stTamper2) ← assembleCachedModule? testMod .x86_64 "off" (some unitCas)
+      | throwError "tampered-semantics assembleCachedModule? failed instead of falling back"
+    unless stTamper2.declHits == 1 && stTamper2.tamperedFallbacks == 1 && modHealed2 == modCold do
       throwError s!"VeIRValidator/exact check failed to reject semantic mutant in cache: {repr stTamper2}"
 
     -- D. Zero-Trust G10 `Schedule` Certificate CAS (`checkScheduleLegal` fail-closed fallback to `.seq`)
