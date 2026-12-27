@@ -1,4 +1,4 @@
-import LeanNative.Roadmap.Loop.Mach.StmtProof
+import LeanNative.Roadmap.Loop.Mach.FullProof
 import LeanNative.Roadmap.Loop.Main
 
 /-! # The virtual code of a program computes `K.denote` -/
@@ -313,11 +313,11 @@ theorem rep_zero (n : Nat) (w : IntWidth) : (rep (Vector.replicate n 0#w.bits) :
   simp only [rep, h]
   exact vec_zero _
 
-theorem comp_runs {k : K} (hk : sup W k = true) {xs : List Arg} (zs : Live VR)
+theorem comp_runs {k : K} (hk : sup W k = true) {xs : List Arg} (zs : Live VR) {keep : Bool} (full : keep = true → AnyStart k xs)
     (hz : ∀ r ∈ zs, ∀ p, r ≠ (false, .arg p)) (hb : k.inBounds xs = true)
     (ha : Args rd wr A m 0 k.params xs)
     (ho : Span wr (A (argCount k.params)) (k.outSize xs).toNat) :
-    ∃ t' : VSt W, Runs rd wr (comp W zs k) ⟨initX A, fun _ => 0, m⟩ t' ∧
+    ∃ t' : VSt W, Runs rd wr (comp W zs k keep) ⟨initX A, fun _ => 0, m⟩ t' ∧
       Result (A (argCount k.params)) (t'.x .res) t'.m (k.denote xs) := by
   simp only [sup, Bool.and_eq_true] at hk
   obtain ⟨⟨hp, hs⟩, hout⟩ := hk
@@ -372,12 +372,31 @@ theorem comp_runs {k : K} (hk : sup W k = true) {xs : List Arg} (zs : Live VR)
     have hmem : (Instr.exec t (.set .out (.opd (.reg (.arg (argCount k.params)))))).m = t.m := rfl
     have hvec : (Instr.exec t (.set .out (.opd (.reg (.arg (argCount k.params)))))).v = t.v := rfl
     generalize Instr.exec t (.set .out (.opd (.reg (.arg (argCount k.params))))) = t1 at *
-    -- clearing it
+    have hz0 : (k.start xs).bufs.get 0 = zeros n := by rw [hst]; exact Bufs.get_put_same _ _ _
     let s0 : St :=
       { vars := (initVars 0 k.params xs []).1
         bufs := Bufs.put #[] 0 (bytesAt t.m (A (argCount k.params)) n) }
     have hg0 : s0.bufs.get 0 = bytesAt t.m (A (argCount k.params)) n := Bufs.get_put_same _ _ _
     have hs0 : (s0.bufs.get 0).size = n := by rw [hg0]; exact size_bytesAt _ _ _
+    -- not clearing it
+    cases keep with
+    | true =>
+      obtain ⟨o, e⟩ := full rfl (bytesAt t.m (A (argCount k.params)) n) (by rw [hz0, size_zeros, size_bytesAt])
+      have hs1 : ({ k.start xs with bufs := Bufs.put #[] 0 (bytesAt t.m (A (argCount k.params)) n) } : St).bufs.get 0 =
+          bytesAt t.m (A (argCount k.params)) n := Bufs.get_put_same _ _ _
+      obtain ⟨w, r3, _, hm3, k3⟩ := compStmt_sound k.body hs (fun _ => 0) 0 hl _ t1
+        ⟨fun w i hw => ((hfr _ (by simp [nm])).trans (hr.x w i hw)).trans (by rw [hst]; rfl),
+          fun n w i => ((congrFun hvec _).trans (hr.v n w i)).trans (by rw [hst]; rfl)⟩
+        (inputs_sim (fun i b h => by rw [hmem, hfr _ (by simp)]; exact hi i b h)
+          (by rw [hmem, hout', hs1]; exact holds_bytesAt _ _ _) (by rw [hout', hs1, size_bytesAt]; exact ho)
+          (by rw [hs1, size_bytesAt]; omega)) o
+      have hw : w.x .out = A (argCount k.params) := (k3 _ (not_own_out _ _)).trans hout'
+      simp only [comp, ho', K.denote, ite_true]
+      refine ⟨_, .seq (Runs.block _ _ _ _ _ r0 r1') (.seq r3 (.ins trivial)), ?_⟩
+      simp only [Result, Instr.exec, upd_same, Rhs.eval, Opd.eval_reg]
+      exact ⟨hw, hw ▸ e ▸ hm3.out⟩
+    | false =>
+    -- clearing it
     obtain ⟨c1, c2, c3, c4⟩ := clear_exec (inp := inputBuf xs) (size := size) (s := s0)
       (by rw [← hn, hsz]; rfl) hn' rfl hs0 0
     have hsup : stmtSup W (clear 0 size) = true := by
@@ -389,7 +408,6 @@ theorem comp_runs {k : K} (hk : sup W k = true) {xs : List Arg} (zs : Live VR)
         (by rw [hmem, hout', hg0]; exact holds_bytesAt _ _ _) (by rw [hout', hs0]; exact ho)
         (by rw [hs0]; omega)) c1
     -- the body
-    have hz0 : (k.start xs).bufs.get 0 = zeros n := by rw [hst]; exact Bufs.get_put_same _ _ _
     obtain ⟨w, r3, _, hm3, k3⟩ := compStmt_sound k.body hs (fun _ => 0) 0 hl (k.start xs) u
       ⟨fun w i hw => (hr2.x w i hw).trans (congrArg (BitVec.setWidth 64) (by rw [c3, hst]; rfl)),
         fun n w i => (hr2.v n w i).trans (congrArg rep (by rw [c3, hst]; rfl))⟩
@@ -400,7 +418,7 @@ theorem comp_runs {k : K} (hk : sup W k = true) {xs : List Arg} (zs : Live VR)
         rw [hz0, size_zeros, ← c2]; exact hm2.outWr, by rw [hz0, size_zeros]; omega⟩ hb
     have hw : w.x .out = A (argCount k.params) :=
       ((k3 _ (not_own_out _ _)).trans (k2 _ (not_own_out _ _))).trans hout'
-    simp only [comp, ho', K.denote]
+    simp only [comp, ho', K.denote, ite_false, Bool.false_eq_true]
     refine ⟨_, .seq (Runs.block _ _ _ _ _ r0 r1') (.seq (.seq r2 r3) (.ins trivial)), ?_⟩
     simp only [Result, Instr.exec, upd_same, Rhs.eval, Opd.eval_reg]
     exact ⟨hw, hw ▸ hm3.out⟩
