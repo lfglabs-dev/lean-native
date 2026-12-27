@@ -1,7 +1,9 @@
 """Trusted diagnostic only. Run from repo root with the project's built
 LeanNative.Driver.ReplaceGate and its dependencies on LEAN_PATH. No timings.
 The stdout JSONL describes fresh elaboration, not linked code or effect safety.
-Indirect applications inside imports are not inspected. stockMatched is the
+toolchainMono describes saved mono declarations reached from outsideQuiet names,
+not the linked implementations. Missing bodies and indirect targets remain unknown.
+stockMatched is the
 production fresh-compilation comparison; false includes unavailable replay.
 moduleReplayMatched uses flat-record reconstruction and exported-level direct
 imports. It does not imply a stock match, quiet behavior, or linked equivalence.
@@ -23,11 +25,39 @@ def scan(src, work, expected):
     path.write_text(src)
     _, out, _ = timed(['lean', '--run', 'benchmarks/fusion/Calls.lean', path, work], Path.cwd())
     rows = {}
+    control = False
     for line in out.decode().splitlines():
         if line.startswith('trial ') and line.endswith('csimp false'):
             continue
         row = json.loads(line)
+        if 'monoControl' in row:
+            probe = {x['name']: x for x in row['monoControl']}
+            if (control or not row['diagnosticOnly'] or probe['MissingDiagnosticNode']['kind'] != 'missing'
+                    or not probe['List.foldl._redArg']['indirect']):
+                raise ValueError(row)
+            control = True
+            continue
+        graph = {x['name']: x for x in row['toolchainMono']}
+        pending = set(row['outsideQuiet'])
+        visited = set()
+        while pending:
+            name = pending.pop()
+            visited.add(name)
+            node = graph[name]
+            if node['kind'] not in {'missing', 'constructor', 'extern', 'body'}:
+                raise ValueError(node)
+            pending.update(set(node['named']) - visited)
+        if set(graph) != visited or len(graph) != len(row['toolchainMono']):
+            raise ValueError(row)
         root = row['root']
+        if root.startswith('traced') and graph['dbgTrace']['kind'] != 'extern':
+            raise ValueError(row)
+        if root in ('report', 'report.trialFold'):
+            leaves = {n for n, x in graph.items() if x['kind'] == 'extern' and not x['gateQuiet']}
+            if leaves != {'Nat.mul', 'Array.mkEmpty', 'Array.toList', 'Array.push'}:
+                raise ValueError(f'revisit external dependencies: {leaves}')
+            if any(x['kind'] == 'missing' or x['indirect'] for x in graph.values()):
+                raise ValueError(row)
         if root in rows or not row['diagnosticOnly']:
             raise ValueError(row)
         base = root.removesuffix('.trialFold')
@@ -45,7 +75,7 @@ def scan(src, work, expected):
         if row['directPrivateMatched'] != row['recordReplayMatched']:
             raise ValueError(f'revisit direct vs flattened private imports: {row}')
         rows[root] = row
-    if set(rows) != {n + suffix for n in expected for suffix in ['', '.trialFold']}:
+    if not control or set(rows) != {n + suffix for n in expected for suffix in ['', '.trialFold']}:
         raise ValueError(rows)
     return rows
 
