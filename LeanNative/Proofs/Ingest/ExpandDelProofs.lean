@@ -86,4 +86,16 @@ theorem one_too_many_stuck : heapObjSet parent 1 1 (.imm 0) = none := by decide
 /-- On a shared cell the stores are stuck too, so the premise on the count is needed. -/
 theorem shared_stuck : heapObjSet { parent with cells := [(1, ⟨2, 0, [.ptr 0], []⟩)] } 1 0 (.imm 0) = none := by decide
 
+/-- A drop of a shared cell takes one count and leaves the cell and its field to the other owner. -/
+theorem shared_drop_keeps : ((heapRcDec { parent with cells := [(1, ⟨2, 0, [.ptr 0], []⟩), (0, ⟨1, 0, [], []⟩)] } (.ptr 1) 1).map
+    fun h => (h.lookup? 1, h.lookup? 0)) = some (some ⟨1, 0, [.ptr 0], []⟩, some ⟨1, 0, [], []⟩) := by
+  simp [parent, heapRcDec, heapRcDecAux, Heap.lookup?, Heap.writeCell]
+
+/-- After `del` the cell is gone: a store into it and a second drop are both stuck. -/
+theorem used_after_stuck : heapObjSet (parent.eraseCell 1) 1 0 (.imm 0) = none ∧
+    heapRcDec (parent.eraseCell 1) (.ptr 1) 1 = none := by
+  constructor
+  · decide
+  · simp [parent, heapRcDec, heapRcDecAux, Heap.lookup?, Heap.eraseCell]
+
 end LeanNative.Proofs.Ingest.ExpandDelProofs

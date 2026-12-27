@@ -5,8 +5,8 @@ import LeanNative.Proofs.Passes.PipelineRefines
 /-!
 # The default pipeline on the ownership fragment (`InlComp`)
 
-`optimizeModule` runs `InlineCases` (= `foldModule ∘ inlineModule`), two copy/unbox rounds,
-`PerceusReuse` and `WordPeephole`, in that order. `PipelineRefines.optimizeModule_refines` needs
+`optimizeModule` runs `InlineCases` (= `foldModule ∘ inlineModule`), two copy/unbox rounds, `DropToken`,
+`PerceusReuse`, `WordPeephole`, the specializations and `CloseCases`, in that order. `PipelineRefines.optimizeModule_refines` needs
 an InlineCases admission and `LocalUnique` for the module Perceus receives. This file composes the
 per-declaration ownership theorems instead, and leaves that theorem unchanged.
 
@@ -16,7 +16,8 @@ per-declaration ownership theorems instead, and leaves that theorem unchanged.
 4. Perceus: `sinkBoxDrop_passSound` (whole module), then `perceus_modRefinesOn_of_ownClosed`
    (`ownClosed` of the module that is fused);
 5. word peephole: `wordPeephole_passSound` (whole module);
-6. arbitrary external oracles: check that no countdown specialization fires.
+6. arbitrary external oracles: check that no specialization fires and that `DropToken` has nothing to move;
+7. `closeCases_modRefines` (whole module).
 
 The per-stage fragment conditions are bundled into one Boolean check on the input module,
 `pipeOwnOK extSig m S`. It evaluates the passes, so `ownClosed` after inlining and unboxing is a
@@ -73,6 +74,7 @@ def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots en
 /-- **The checked fragment of the composed theorem**, one condition per stage, each on the
     module that stage receives. -/
 def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
+  DropToken.idle (twoRounds (InlineCases.runModule m)) &&
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
     ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))) S &&
     !NatCountdownSpec.enabled (PipelineRefines.beforeCountdown m) &&
@@ -86,11 +88,12 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
     (hC : pipeOwnOK extSig m S = true) :
     ModRefinesOn (· ∈ S) ext pipeOwnAdm m (optimizeModule m).1 := by
   simp only [pipeOwnOK, Bool.and_eq_true, decide_eq_true_eq] at hC
-  obtain ⟨⟨⟨⟨⟨hNd, hS1⟩, hRF⟩, hS2⟩, off⟩, idle⟩ := hC
+  obtain ⟨⟨⟨⟨⟨⟨tok, hNd⟩, hS1⟩, hRF⟩, hS2⟩, off⟩, idle⟩ := hC
   simp only [Bool.not_eq_true'] at off
   rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
   simp only [Bool.false_eq_true, ↓reduceIte]
-  rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown, runModule_eq_fold]
+  rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown, PipelineRefines.tokens,
+    DropToken.runModule_idle tok, runModule_eq_fold]
   have h1 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (inline_modRefinesOn_own (ext := ext) S hNd (extOwn_of_sig hE m) (extSelf_of (hX 0 m) (hD m)) hS1)
   have h2 : ModRefinesOn (· ∈ S) ext pipeOwnAdm (inlineModule m) (foldModule (inlineModule m)) :=
@@ -110,7 +113,8 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
       (ModRefines.toOn ((WordPeepholePass.wordPeephole_passSound hN
         (PerceusReuse.runModule (twoRounds (foldModule (inlineModule m)))) trivial).2))
   exact ModRefinesOn.trans (ModRefinesOn.trans h1 h2) (ModRefinesOn.trans h3
-    (ModRefinesOn.trans hs (ModRefinesOn.trans h4 h5)))
+    (ModRefinesOn.trans hs (ModRefinesOn.trans h4 (ModRefinesOn.trans h5
+      (ModRefines.toOn (CloseCasesProofs.closeCases_modRefines ext _ _))))))
 
 /-! ## Non-vacuity -/
 

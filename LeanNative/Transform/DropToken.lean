@@ -346,6 +346,9 @@ def checkDecl (d d' : Decl) : Bool :=
   let nv := d.maxVar + 1
   d'.name == d.name && d'.params == d.params && d.params.all (·.id < nv) && check nv [] [] [] d.body d'.body
 
+/-- No drop to move. -/
+def idleDecl (d : Decl) : Bool := ((plan (d.maxVar + 1) d.body).run (d.maxVar + 2, [])).2.2.isEmpty
+
 /-- Plan, then check. `z` is the first new variable. A declaration without a drop to move stays as it is. -/
 def runDecl (d : Decl) : Decl :=
   let nv := d.maxVar + 1
@@ -358,5 +361,15 @@ def runDecl (d : Decl) : Decl :=
 def runModule (m : Module) : Module :=
   let m' := { m with decls := m.decls.map runDecl }
   if m.decls.all fun d => checkDecl d (runDecl d) then m' else m
+
+def idle (m : Module) : Bool := m.decls.all idleDecl
+
+theorem runModule_idle {m : Module} (h : idle m = true) : runModule m = m := by
+  have hd : ∀ d ∈ m.decls, runDecl d = d := fun d hm => ite_eq_left (List.all_eq_true.mp h d hm)
+  have : m.decls.map runDecl = m.decls := by
+    conv => rhs; rw [← List.map_id m.decls]
+    exact List.map_congr_left hd
+  unfold runModule
+  simp only [this, ite_self]
 
 end LeanNative.Transform.DropToken

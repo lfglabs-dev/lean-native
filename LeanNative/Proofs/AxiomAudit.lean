@@ -206,6 +206,9 @@ import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
+import LeanNative.Proofs.Ingest.ExpandDelProofs
+import LeanNative.Proofs.Passes.TokenFiring
+import LeanNative.Proofs.Passes.KnownPipeline
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -1484,6 +1487,34 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findStack
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.fold_sim
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.foldScalarInit_passSound
+  -- `del`, the passes for its loops, and the check that decides what is compiled
+  , ``LeanNative.Proofs.Passes.PipelineRefines.tokens_refines
+  , ``LeanNative.Proofs.Passes.PipelineRefines.model'_frame
+  , ``LeanNative.Proofs.Passes.JoinCasesSim.joinCases_modRefines
+  , ``LeanNative.Proofs.Passes.DropTokenSim.dropToken_modRefines
+  , ``LeanNative.Proofs.Passes.CloseCasesProofs.closeCases_modRefines
+  , ``LeanNative.Proofs.Passes.CloseCasesProofs.close_defines
+  , ``LeanNative.Proofs.Passes.TokenFiring.clearing_rename
+  , ``LeanNative.Proofs.Passes.TokenFiring.clearing_norm
+  , ``LeanNative.Proofs.Passes.TokenFiring.clearing_frame
+  , ``LeanNative.Proofs.Passes.TokenFiring.token_firing
+  , ``LeanNative.Proofs.Passes.KnownCallsProofs.eval_narrow
+  , ``LeanNative.Proofs.Passes.KnownCallsProofs.eval_widen
+  , ``LeanNative.Proofs.Passes.KnownCallsProofs.refines_of_narrow
+  , ``LeanNative.Proofs.Passes.KnownCallsProofs.keep_typed
+  , ``LeanNative.Proofs.Passes.KnownCallsProofs.address_not_rename
+  , ``LeanNative.Proofs.Passes.KnownCallsProofs.address_refused
+  , ``LeanNative.Proofs.Passes.KnownPipeline.optimizeModule_refines_known
+  , ``LeanNative.Proofs.Passes.KnownPipeline.mixed_firing
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.drop_cleared
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.clearFields_run
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.expanded_cell
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.del_keeps
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.plain_drop_frees_field
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.one_too_many_stuck
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.shared_stuck
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.shared_drop_keeps
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.used_after_stuck
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.not_defined
   , ``LeanNative.Proofs.Passes.EnvCongr.congr
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_build
