@@ -9,7 +9,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | 1. Extracted examples | 14 |
 | 2. Distinct rules | 67 |
 | 3. Generalized theorem families | 14 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 2622 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 2626 |
 | 5. Integrated certified transformations | 14 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
@@ -45,7 +45,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 
 ## 4. Sites with and without a Rewrite
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `73a38a189bf1`, ordinary suite `73a38a189bf1`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `66db76410d88`, ordinary suite `66db76410d88`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
 
 **These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.
 
@@ -133,6 +133,20 @@ Programs: all (ordinary open / ordinary held out / native-benchmarks / real modu
 | 10 | `range-spec` | `only-counts-down` | 8 | 0.4 % | 7 (1 / 2 / 2 / 2) | 0.1 % |
 
 Reasons on the closed lists that no site had: `inline-cases`: `arm-fields`, `arm-names`, `no-matching-arm`; `copy-forward`: `name-bound-again`, `not-one-source`, `source-bound-again`, `source-type`; `fold-scalar-init`: `too-many-fields`; `scalar-join-args`: `declaration-too-large`, `names-clash`, `parameter-not-owned`, `search-limit`, `still-used`, `too-many-fields`, `unit-parameter`; `unbox-scalar-tuple`: `other-type`, `search-limit`, `too-wide`; `perceus-reuse`: `count-not-one`; `nat-countdown-spec`: `object-types-not-certain`, `runtime-function-redefined`; `range-spec`: `object-types-not-certain`, `runtime-function-redefined`, `tag-already-read`; `signed-div-branch`: `divisor-is-a-nonzero-literal`.
+
+Missed optimizations: every pass once more on the finished module. `signed-div-branch` is left out, because it finds its own division again behind its branch.
+
+| Pass | Declarations it still changes | Programs |
+| :--- | ---: | ---: |
+| `copy-forward` | 3 | 1 of 44 |
+| `fold-scalar-init` | 0 | 0 of 44 |
+| `inline-cases` | 25 | 4 of 44 |
+| `nat-countdown-spec` | 0 | 0 of 44 |
+| `perceus-reuse` | 0 | 0 of 44 |
+| `range-spec` | 0 | 0 of 44 |
+| `scalar-join-args` | 0 | 0 of 44 |
+| `unbox-scalar-tuple` | 0 | 0 of 44 |
+| `word-peephole` | 3 | 3 of 44 |
 
 ### Functions left to stock Lean
 
