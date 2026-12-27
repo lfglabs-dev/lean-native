@@ -26,7 +26,8 @@ namespace Entry.Gate
 open Lean Meta
 
 /-- What an accepted function computes, the statement that the kernel has checked, which `statement` makes from `spec`, and the axioms of
-its proof. The constructor is private: only `acceptAll` gives one, after the whole decision (`test/Public.lean`). -/
+its proof. The constructor is private: only `acceptAll` gives one, after the whole decision (`test/Public.lean`). That guards against mistakes;
+tactics and `open private` can still reach a private constructor, so code that uses an `Accepted` has to be read. -/
 structure Accepted where
   private mk ::
   spec : Spec
