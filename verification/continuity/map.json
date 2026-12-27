@@ -2187,17 +2187,17 @@
     {
      "name": "arm64:Entry.check_fits",
      "role": "support",
-     "note": "What `compile` gives is accepted, and accepted bytes are right."
+     "note": "Accepted bytes fit the task of the plan."
     },
     {
      "name": "arm64:Entry.compile_check",
      "role": "support",
-     "note": "What `compile` gives is accepted, and accepted bytes are right."
+     "note": "What `compile` gives is accepted."
     },
     {
      "name": "x86:Entry.compile_check",
      "role": "support",
-     "note": "What `compile` gives is accepted, and accepted bytes are right."
+     "note": "What `compile` gives is accepted."
     },
     {
      "name": "arm64:Entry.check_unique",
@@ -2294,17 +2294,17 @@
     {
      "name": "x86:Entry.receipt_checked",
      "role": "support",
-     "note": "An accepted receipt means that the checks have passed."
+     "note": "An accepted receipt means that `Entry.check` and `Image.check` have accepted, and that the file is for x86-64."
     },
     {
      "name": "arm64:Entry.receipt_checked",
      "role": "support",
-     "note": "An accepted receipt means that the checks have passed."
+     "note": "An accepted receipt means that `Image.check` has accepted, that the file is for arm64, and that the function handed over as checker of the entry has accepted. It does not say which function that was."
     },
     {
      "name": "arm64:Entry.receipt_fits",
      "role": "support",
-     "note": "An accepted receipt means that the checks have passed."
+     "note": "The same with `Entry.check` as the checker of the entry. So the bytes fit the task."
     },
     {
      "name": "x86:Entry.program_accepted",
@@ -2446,12 +2446,12 @@
     {
      "name": "arm64-plans:Entry.emit_correct",
      "role": "general",
-     "note": "For each plan made from terms: every filter with a body and every map, and every sum and fold that has a term."
+     "note": "For each filter with a body and each map that is made from terms."
     },
     {
      "name": "arm64-plans:Entry.mixed_correct",
      "role": "general",
-     "note": "For each plan made from terms: every filter with a body and every map, and every sum and fold that has a term."
+     "note": "For each sum, minimum, maximum and fold of bits that is made from terms."
     },
     {
      "name": "x86:Entry.call_total",
@@ -2881,7 +2881,7 @@
   },
   "array-contracts": {
    "by": "runtime law",
-   "states": "The runtime functions that a wrapper on arrays calls (size, conversion, empty array) and the kernel in machine code act as the model says."
+   "states": "The runtime functions that a wrapper on arrays calls (size, conversion, empty array) act as the model says, the function for the feature word returns a word that is true of the processor, and the module itself defines none of these names, nor that of the entry. In `LeanNative.Replace.arrayWrapper_ok` also: the entry in machine code gives the array of the function or answers 0. `x86:Entry.wrapper_on_machine` does not assume this part."
   },
   "array-fits": {
    "by": "nobody",
@@ -2950,7 +2950,7 @@
   },
   "mc-arm-program-check": {
    "by": "nobody",
-   "states": "Both checkers accept, the one of the entry and the one of the linked file, and the file is for arm64. No command runs them on arm64."
+   "states": "The checker of the linked file accepts, the file is for arm64, and a checker of the entry accepts. In `arm64:Entry.receipt_checked` the second one is any function that is handed over, and may accept everything; only `arm64:Entry.receipt_fits` takes `Entry.check` for it. No command runs them on arm64."
   },
   "mc-entry-check-arm": {
    "by": "nobody",
@@ -2976,19 +2976,19 @@
   },
   "mc-loaded": {
    "by": "runtime law",
-   "states": "The memory is what a loader makes from the file, as `Image.Loaded` says: segments at their addresses, only the relocations of the file applied, code not changed."
+   "states": "The memory is what a loader makes from the file, as `Image.Loaded` says. Page size and base address fit the file as in `mc-load-layout`. Bytes and rights are those of the file for each address in the file part of a read-only segment that no other segment, no relocation and no later change of rights touches; nothing is said of other addresses. A second address shows the same physical byte only if a segment maps it there."
   },
   "mc-agree": {
    "by": "runtime law",
-   "states": "The memory of the CPU model has, at the entry and at the branch, the bytes that the loader put there, and they can be run."
+   "states": "The memory of the CPU model agrees with the memory that the loader made. arm64: every byte, and the right to read and to run it. x86-64: the bytes of the code and of the branch are there, can be run, and lie below 2^47 - 4096; nobody writes or remaps them during the call; what the CPU model can write is writable in the loaded memory too, and shows a byte of code only where the loaded memory does."
   },
   "mc-load-layout": {
    "by": "runtime law",
-   "states": "The loader uses pages of at least 4096 bytes and a base address that fits them."
+   "states": "The page size is a power of two and at least 4096, and divides the alignment of each segment and the base address. The base address is 0 for a file with fixed addresses. No segment reaches beyond 2^64."
   },
   "mc-caller": {
    "by": "nobody",
-   "states": "The caller does what the C convention asks: arguments, buffer and return address in their places, memory readable and writable, no overlap."
+   "states": "The caller does what the C convention asks, and what the entry asks beyond it. Both processors: the program counter is at the code or at the branch; arguments, buffer and return address are in their places. If the kernel runs, the inputs are readable and hold their bytes, and the buffer is readable and writable and apart from the inputs. At an entry: the feature word that the caller passes is true of the processor. arm64 also: the machine is running and the buffer holds no code. x86-64 also: the code and the return address lie below 2^47; the stack pointer at the entry is below 2^47 and a multiple of 8; a `call` can write the return address, and this changes no input; the buffer has no byte twice and reaches neither the code nor the return address; nobody else writes inputs or buffer during the call. For a bare kernel on x86-64 also: each core has the features that the code needs, and for code with vectors the operating system has switched on the AVX-512 state. In a theorem without a linked file also: the bytes of the code are in memory and can be run, on arm64 at a multiple of 4."
   },
   "mc-heap": {
    "by": "nobody",
@@ -3008,7 +3008,7 @@
   },
   "mc-word-true": {
    "by": "nobody",
-   "states": "The feature word that the caller passes is true of the processor. For the word that `cpu_feature_word` makes, `x86:Entry.feature_word_true` gives this. That the caller passes that word is not proved."
+   "states": "The feature word that the caller passes is true of the processor. For the word that the bytes of `cpu_feature_word` return, `x86:Entry.cpuWord_true` gives this; it needs `mc-cpu-valid` and `mc-caller` itself. `x86:Entry.feature_word_true` is only about the rule `wordOf` that makes the word. That the caller passes the word that was returned is not proved."
   },
   "mc-total": {
    "by": "nobody",
@@ -8879,7 +8879,7 @@
   },
   {
    "id": "mc-callers",
-   "statement": "Who calls the entry keeps the C convention, and the compiled wrapper makes the call that the CPU model describes. The runtime functions that the wrapper calls do what the model says.",
+   "statement": "Who calls the entry keeps the C convention and passes a feature word that is true of the processor, and the compiled wrapper makes the call that the CPU model describes. The runtime functions that the wrapper calls do what the model says.",
    "where": "`mc-call`, `mc-wrapper`.",
    "if_false": "Wrong result, without a message or crash.",
    "today": "The wrapper is LNIR0, so clang and the edges `lower` to `object` stand between. Tests with C callers.",

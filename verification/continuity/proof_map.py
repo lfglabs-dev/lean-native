@@ -624,6 +624,8 @@ def check(root: Path, data: dict) -> list[str]:
     if 'packages' in data:
         errors.append('map.json has a table of packages; the only one is PACKAGES in proof_map.py')
     for name, entry in [*data['theorems'].items(), *data['result_shapes'].items()]:
+        if name.startswith('main:'):
+            errors.append(f'{name}: a name of the main package is written without a package, so that it stands here once')
         if entry['package'] != package_of(name):
             errors.append(f"{name}: the name says package {package_of(name)}, not {entry['package']}")
         if package_of(name) not in PACKAGES:

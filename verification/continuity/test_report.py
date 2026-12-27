@@ -540,6 +540,15 @@ class ProofMapTests(unittest.TestCase):
                 t['name'] = moved if t['name'] == name else t['name']
         self.expect(f'{moved}: LeanNative/Proofs/Replace/InstallProof.lean is no source of the package x86')
 
+    def test_theorem_cannot_stand_twice(self):
+        # `main:X` would be a second entry for `X`, with its own reason why AxiomAudit does not list it.
+        name = 'LeanNative.Replace.install_ok'
+        again = f'main:{name}'
+        self.data['theorems'][again] = self.data['theorems'][name] | {'not_audited': 'x'}
+        for e in self.data['edges']:
+            e['theorems'] = e.get('theorems', []) + [t | {'name': again} for t in e.get('theorems', []) if t['name'] == name]
+        self.expect(f'{again}: a name of the main package is written without a package')
+
     def test_result_shape_cannot_be_moved_to_another_package(self):
         name = 'ThreadRules.Fold.Ok'
         self.data['result_shapes'][name]['package'] = 'image'
