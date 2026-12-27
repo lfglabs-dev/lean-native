@@ -1,7 +1,9 @@
 """Open fixture only, NOT automated installation. Compare identical Lean sources
 with and without registering the proved equality before compiling the caller.
 Run from repo root: taskset -c 4 python3 -B benchmarks/fusion/order_trial.py [--generated]
-Generated mode uses a meta-only import. No generator objects are linked.
+Generated mode tests ordinary List fusion in a standalone executable. No generator
+objects are linked: leanc's dead-section removal discards unused initializers that
+still refer to Generate in main.c. Not a claim about libraries or lowerFold.
 """
 import json
 import os
@@ -66,7 +68,8 @@ def trial(work, generated):
         link, _, _ = timed(['leanc', '-O3', '-flto=thin', 'main.c', '-o', 'bench'], directory)
         binaries[key] = directory / 'bench'
         _, symbols, _ = timed(['nm', 'bench'], directory)
-        if any(s in symbols for s in (b'initialize_Generate', b'initialize_Proposal', b'OrderedOffers')):
+        if any(s in symbols for s in (b'initialize_Generate', b'initialize_Proposal', b'OrderedOffers',
+                                      b'FusionTrial', b'Rules_Stages', b'l_Lean_Meta_')):
             raise ValueError(f'compiler symbols in {key}')
         builds[key] = {'lean_ns': elaboration, 'leanc_ns': link, 'bytes': binaries[key].stat().st_size}
     rng = random.Random(187)
