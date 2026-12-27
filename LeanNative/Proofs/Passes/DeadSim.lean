@@ -121,14 +121,16 @@ theorem omniEval_dead {prog : ProgEnv} (hXD : ExtDead prog)
     refine .callInternal hm' hf hb' (ihb H hEc trivial) ?_
     intro w hMid ⟨ρ', hext, v, hR', hq, hv, H'⟩
     exact OmniEval.mono (ihk v hR' hq H'
-      (envRel_bind' dst hv (envRel_mono hext (fun _ hm => hm) hE)) (djpsRel_mono hext hJ)) (fun _ _ hq => liftD_mono hext hq)
+      (envRel_bind' dst hv (envRel_mono hext (fun _ hm => hm) hE)) (djpsRel_mono hext hJ))
+      (fun _ _ hq => liftD_mono hext hq)
   | @callExtern env jps h dst ty fn args argVals k Q Qmid hm hf hx _ ihk =>
     intro ρ hO envO jpsO H hE hJ
     obtain ⟨ws, hm', hvs⟩ := mapM_rel hE (fun y _ => hnil y) hm
     refine .callExtern hm' hf (hXD fn argVals ws h hO ρ Qmid hx H hvs) ?_
     intro w hMid ⟨ρ', hext, v, hR', hq, hv, H'⟩
     exact OmniEval.mono (ihk v hR' hq H'
-      (envRel_bind' dst hv (envRel_mono hext (fun _ hm => hm) hE)) (djpsRel_mono hext hJ)) (fun _ _ hq => liftD_mono hext hq)
+      (envRel_bind' dst hv (envRel_mono hext (fun _ hm => hm) hE)) (djpsRel_mono hext hJ))
+      (fun _ _ hq => liftD_mono hext hq)
   | @cases env jps h scrut scrutVal alts default? env' branch Q hl hmc _ ih =>
     intro ρ hO envO jpsO H hE hJ
     obtain ⟨sw, hl', hsv⟩ := envRel_lookup hE (hnil scrut) hl
