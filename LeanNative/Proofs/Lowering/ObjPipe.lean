@@ -21,6 +21,9 @@ open LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower LeanNative.Proofs.L
 open LeanNative.Transform LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
+open LeanNative.Proofs.Passes.OptStep
+open LeanNative.Proofs.Passes.ObsUp (ObsUp)
+open LeanNative.Proofs.Passes.PipelineUp (startAdm)
 
 /-- `fn_of_decl` for the default lowering `lowerModuleChecked`. -/
 theorem fn_of_declC {m ll d} (hl : lowerModuleChecked m = some ll) (hd : d ∈ m.decls) :
@@ -68,6 +71,69 @@ def pipeLowerFnObjOK (extSig : Sig) (m : Module) (S : List String) (fn : String)
       | some d => sCodeO (fun _ => false) d.body
       | none => false)
 
+/-- The part of `pipeLowerFnObjOK` that is about lowering. -/
+def optLowerFnObjOK (m : Module) (fn : String) : Bool :=
+  let T := closeOver fn (optimizeModule m).1
+  T.contains fn && closedB T (optimizeModule m).1 &&
+    (match lowerModuleChecked (subOf (optimizeModule m).1 T) with
+      | some ll => noShimNames ll
+      | none => false) &&
+    (match (optimizeModule m).1.decls.find? (·.name == fn) with
+      | some d => sCodeO (fun _ => false) d.body
+      | none => false)
+
+theorem pipeLowerFnObjOK_split {extSig : Sig} {m : Module} {S : List String} {fn : String}
+    (hC : pipeLowerFnObjOK extSig m S fn = true) :
+    fn ∈ S ∧ pipeOwnOK extSig m S = true ∧ optLowerFnObjOK m fn = true := by
+  simp only [pipeLowerFnObjOK, Bool.and_eq_true] at hC
+  obtain ⟨⟨⟨⟨⟨hSf, hT⟩, hA⟩, hcl⟩, hL⟩, hB⟩ := hC
+  exact ⟨by simpa using hSf, hA, by simp only [optLowerFnObjOK, Bool.and_eq_true]; exact ⟨⟨⟨hT, hcl⟩, hL⟩, hB⟩⟩
+
+/-- `pipeline_lower_sim_fn_obj`, from any optimizer result `hR`. -/
+theorem pipeline_lower_sim_fn_obj_of {ext : ExtOracle} {m : Module} {P : String → Prop} {Adm : DeclAdmitted}
+    {K : List Addr → (Val → Heap → Prop) → Prop} (hR : OptStep P ext Adm K m (optimizeModule m).1) (fn : String) (hP : P fn)
+    (hC : optLowerFnObjOK m fn = true) {oracle : Oracle}
+    {R : AllocState} (hS : ObjShims oracle R) :
+    ∃ ll, lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) = some ll ∧
+    ∀ d roots env h Q vals args (φ : AddrMap), m.decls.find? (·.name == fn) = some d →
+      Adm fn d.params roots env h → K roots Q →
+      bindParamList d.params vals [] = some env → TysO φ (d.params.map (·.ty)) vals args →
+      ValsBelow vals h.nextAddr → OmniEval (progOf ext m) env [] h d.body Q →
+      ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
+        ll.fns.find? (·.name == fn) = some llfn ∧
+        ∀ mem0 globals, initGlobals ll = some (mem0, globals) → HeapMemS φ h mem0 → HInv h →
+          R mem0 (blocksOf φ h) (allocBudget d'.body) →
+          ∀ k, ∃ lv v ty h' φ', execFn ll llfn args (k + 1) oracle = .returned (some lv) ∧ Q v h' ∧
+            VRel φ' ty v lv ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  simp only [optLowerFnObjOK, Bool.and_eq_true] at hC
+  obtain ⟨⟨⟨hT, hcl⟩, hL⟩, hB⟩ := hC
+  cases hl : lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) with
+  | none => simp [hl] at hL
+  | some ll =>
+    simp only [hl] at hL
+    refine ⟨ll, rfl, ?_⟩
+    intro d roots env h Q vals args φ hd hAd hQ hb hTy hV hO
+    obtain ⟨d', hd', hps, hR⟩ :=
+      hR fn d hd hP
+    have hO' := hR roots env h Q hAd hQ hO
+    have hname : d'.name = fn := by simpa using List.find?_some hd'
+    subst hname
+    have hr : rcode ((closeOver d'.name (optimizeModule m).1).contains ·) d'.body = true := by
+      have := List.all_eq_true.mp hcl d'.name (by simpa using hT)
+      rw [hd'] at this; exact this
+    have hO2 := omni_restrict hcl hO' hr
+    have hds : (subOf (optimizeModule m).1 (closeOver d'.name (optimizeModule m).1)).decls.find?
+        (·.name == d'.name) = some d' := by
+      rw [find_sub hT]; exact hd'
+    obtain ⟨llfn, e, hll, hlow⟩ := fn_of_declC hl (List.mem_of_find?_eq_some hds)
+    rw [hd'] at hB
+    refine ⟨d', llfn, hd', hps, hll, fun mem0 globals hg H hI hRm k => ?_⟩
+    have hM := noShimFns_of hL
+    obtain ⟨lv, v, ty, h', φ', hx, hQ', hv, ht⟩ :=
+      obj_execFn hS hM k (fun _ => false) ⟨CallSimO.none _ _ _, CallSimO.none _ _ _⟩
+        (fun _ _ _ _ _ _ h => by cases h) φ mem0 globals hg hB hlow (hps ▸ hTy) hV H hI hRm (hps ▸ hb) hO2
+    exact ⟨lv, v, ty, h', φ', hx, hQ', hv, ht⟩
+
 /-- **End to end for one call-free object declaration `fn`.** -/
 theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String) (fn : String)
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
@@ -87,8 +153,46 @@ theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} 
           R mem0 (blocksOf φ h) (allocBudget d'.body) →
           ∀ k, ∃ lv v ty h' φ', execFn ll llfn args (k + 1) oracle = .returned (some lv) ∧ Q v h' ∧
             VRel φ' ty v lv ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
-  simp only [pipeLowerFnObjOK, Bool.and_eq_true] at hC
-  obtain ⟨⟨⟨⟨⟨hSf, hT⟩, hA⟩, hcl⟩, hL⟩, hB⟩ := hC
+  obtain ⟨hSf, hA, hC⟩ := pipeLowerFnObjOK_split hC
+  exact pipeline_lower_sim_fn_obj_of (optStep_own hX hCalls hN (.inl hSet) hE hD hA) fn hSf hC hS
+
+/-- `pipeline_lower_sim_fn_obj` with the laws of `RuntimeLawsFrom` and without the ownership check. -/
+theorem pipeline_lower_sim_fn_obj_from {A : String → Bool} {ext : ExtOracle} {N : Nat} {m : Module}
+    (L : RuntimeLawsFrom A ext N m) (fn : String)
+    (hC : optLowerFnObjOK m fn = true) {oracle : Oracle}
+    {R : AllocState} (hS : ObjShims oracle R) :
+    ∃ ll, lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) = some ll ∧
+    ∀ d roots env h Q vals args (φ : AddrMap), m.decls.find? (·.name == fn) = some d →
+      startsFrom N startAdm fn d.params roots env h → ObsUp roots Q →
+      bindParamList d.params vals [] = some env → TysO φ (d.params.map (·.ty)) vals args →
+      ValsBelow vals h.nextAddr → OmniEval (progOf ext m) env [] h d.body Q →
+      ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
+        ll.fns.find? (·.name == fn) = some llfn ∧
+        ∀ mem0 globals, initGlobals ll = some (mem0, globals) → HeapMemS φ h mem0 → HInv h →
+          R mem0 (blocksOf φ h) (allocBudget d'.body) →
+          ∀ k, ∃ lv v ty h' φ', execFn ll llfn args (k + 1) oracle = .returned (some lv) ∧ Q v h' ∧
+            VRel φ' ty v lv ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy :=
+  pipeline_lower_sim_fn_obj_of (optStep_from L) fn trivial hC hS
+
+/-- `pipeline_lower_sim_fn_obj_mem`, from any optimizer result `hR`. -/
+theorem pipeline_lower_sim_fn_obj_mem_of {ext : ExtOracle} {m : Module} {P : String → Prop} {Adm : DeclAdmitted}
+    {K : List Addr → (Val → Heap → Prop) → Prop} (hR : OptStep P ext Adm K m (optimizeModule m).1) (fn : String) (hP : P fn)
+    (hC : optLowerFnObjOK m fn = true) {oracle : Oracle}
+    {R : AllocState} (hS : ObjShims oracle R) :
+    ∃ ll, lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) = some ll ∧
+    ∀ d roots env h Q vals args (φ : AddrMap), m.decls.find? (·.name == fn) = some d →
+      Adm fn d.params roots env h → K roots Q →
+      bindParamList d.params vals [] = some env → TysO φ (d.params.map (·.ty)) vals args →
+      ValsBelow vals h.nextAddr → OmniEval (progOf ext m) env [] h d.body Q →
+      ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
+        ll.fns.find? (·.name == fn) = some llfn ∧
+        ∀ (k : Nat) mem globals, HeapMemS φ h mem → HInv h → R mem (blocksOf φ h) (allocBudget d'.body) →
+          ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧
+            bindArgs { mem := mem, globals := globals } llfn.params args = some σ ∧
+            (∀ j, execBlockBy (RC oracle ll k) llfn (j + 1) σ entry = .returned (some lv) mem') ∧
+            Q v h' ∧ VRel φ' ty v lv ∧ HeapMemS φ' h' mem' ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  simp only [optLowerFnObjOK, Bool.and_eq_true] at hC
+  obtain ⟨⟨⟨hT, hcl⟩, hL⟩, hB⟩ := hC
   cases hl : lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) with
   | none => simp [hl] at hL
   | some ll =>
@@ -96,7 +200,7 @@ theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} 
     refine ⟨ll, rfl, ?_⟩
     intro d roots env h Q vals args φ hd hAd hQ hb hTy hV hO
     obtain ⟨d', hd', hps, hR⟩ :=
-      optimizeModule_modRefinesOn_own S hX hCalls hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
+      hR fn d hd hP
     have hO' := hR roots env h Q hAd hQ hO
     have hname : d'.name = fn := by simpa using List.find?_some hd'
     subst hname
@@ -109,12 +213,9 @@ theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} 
       rw [find_sub hT]; exact hd'
     obtain ⟨llfn, e, hll, hlow⟩ := fn_of_declC hl (List.mem_of_find?_eq_some hds)
     rw [hd'] at hB
-    refine ⟨d', llfn, hd', hps, hll, fun mem0 globals hg H hI hRm k => ?_⟩
-    have hM := noShimFns_of hL
-    obtain ⟨lv, v, ty, h', φ', hx, hQ', hv, ht⟩ :=
-      obj_execFn hS hM k (fun _ => false) ⟨CallSimO.none _ _ _, CallSimO.none _ _ _⟩
-        (fun _ _ _ _ _ _ h => by cases h) φ mem0 globals hg hB hlow (hps ▸ hTy) hV H hI hRm (hps ▸ hb) hO2
-    exact ⟨lv, v, ty, h', φ', hx, hQ', hv, ht⟩
+    refine ⟨d', llfn, hd', hps, hll, fun k mem globals H hI hRm => ?_⟩
+    exact obj_decl_sim hS (noShimFns_of hL) k (fun _ => false) ⟨CallSimO.none _ _ _, CallSimO.none _ _ _⟩
+      (fun _ _ _ _ _ _ h => by cases h) φ mem globals hB hlow (hps ▸ hTy) hV H hI hRm (hps ▸ hb) hO2
 
 /-- **The same, from any memory related to the entry heap.** The lowered function, run as a block
     under the runtime-shim oracle from any `mem` with `HeapMemS φ h mem` (for instance, the
@@ -139,30 +240,26 @@ theorem pipeline_lower_sim_fn_obj_mem {ext : ExtOracle} {extSig : Sig} {m : Modu
             bindArgs { mem := mem, globals := globals } llfn.params args = some σ ∧
             (∀ j, execBlockBy (RC oracle ll k) llfn (j + 1) σ entry = .returned (some lv) mem') ∧
             Q v h' ∧ VRel φ' ty v lv ∧ HeapMemS φ' h' mem' ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
-  simp only [pipeLowerFnObjOK, Bool.and_eq_true] at hC
-  obtain ⟨⟨⟨⟨⟨hSf, hT⟩, hA⟩, hcl⟩, hL⟩, hB⟩ := hC
-  cases hl : lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) with
-  | none => simp [hl] at hL
-  | some ll =>
-    simp only [hl] at hL
-    refine ⟨ll, rfl, ?_⟩
-    intro d roots env h Q vals args φ hd hAd hQ hb hTy hV hO
-    obtain ⟨d', hd', hps, hR⟩ :=
-      optimizeModule_modRefinesOn_own S hX hCalls hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
-    have hO' := hR roots env h Q hAd hQ hO
-    have hname : d'.name = fn := by simpa using List.find?_some hd'
-    subst hname
-    have hr : rcode ((closeOver d'.name (optimizeModule m).1).contains ·) d'.body = true := by
-      have := List.all_eq_true.mp hcl d'.name (by simpa using hT)
-      rw [hd'] at this; exact this
-    have hO2 := omni_restrict hcl hO' hr
-    have hds : (subOf (optimizeModule m).1 (closeOver d'.name (optimizeModule m).1)).decls.find?
-        (·.name == d'.name) = some d' := by
-      rw [find_sub hT]; exact hd'
-    obtain ⟨llfn, e, hll, hlow⟩ := fn_of_declC hl (List.mem_of_find?_eq_some hds)
-    rw [hd'] at hB
-    refine ⟨d', llfn, hd', hps, hll, fun k mem globals H hI hRm => ?_⟩
-    exact obj_decl_sim hS (noShimFns_of hL) k (fun _ => false) ⟨CallSimO.none _ _ _, CallSimO.none _ _ _⟩
-      (fun _ _ _ _ _ _ h => by cases h) φ mem globals hB hlow (hps ▸ hTy) hV H hI hRm (hps ▸ hb) hO2
+  obtain ⟨hSf, hA, hC⟩ := pipeLowerFnObjOK_split hC
+  exact pipeline_lower_sim_fn_obj_mem_of (optStep_own hX hCalls hN (.inl hSet) hE hD hA) fn hSf hC hS
+
+/-- `pipeline_lower_sim_fn_obj_mem` with the laws of `RuntimeLawsFrom` and without the ownership check. -/
+theorem pipeline_lower_sim_fn_obj_mem_from {A : String → Bool} {ext : ExtOracle} {N : Nat} {m : Module}
+    (L : RuntimeLawsFrom A ext N m) (fn : String)
+    (hC : optLowerFnObjOK m fn = true) {oracle : Oracle}
+    {R : AllocState} (hS : ObjShims oracle R) :
+    ∃ ll, lowerModuleChecked (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) = some ll ∧
+    ∀ d roots env h Q vals args (φ : AddrMap), m.decls.find? (·.name == fn) = some d →
+      startsFrom N startAdm fn d.params roots env h → ObsUp roots Q →
+      bindParamList d.params vals [] = some env → TysO φ (d.params.map (·.ty)) vals args →
+      ValsBelow vals h.nextAddr → OmniEval (progOf ext m) env [] h d.body Q →
+      ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
+        ll.fns.find? (·.name == fn) = some llfn ∧
+        ∀ (k : Nat) mem globals, HeapMemS φ h mem → HInv h → R mem (blocksOf φ h) (allocBudget d'.body) →
+          ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧
+            bindArgs { mem := mem, globals := globals } llfn.params args = some σ ∧
+            (∀ j, execBlockBy (RC oracle ll k) llfn (j + 1) σ entry = .returned (some lv) mem') ∧
+            Q v h' ∧ VRel φ' ty v lv ∧ HeapMemS φ' h' mem' ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy :=
+  pipeline_lower_sim_fn_obj_mem_of (optStep_from L) fn trivial hC hS
 
 end LeanNative.Proofs.Lowering.ObjRel
