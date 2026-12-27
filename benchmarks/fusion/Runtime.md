@@ -200,6 +200,35 @@ keep all. The removed interval is computed from the same stage scenarios,
 not by subtracting unrelated extrema. These summaries neither estimate
 allocation and callback costs nor choose a prefix.
 
+### Stock push observations, not allocation counts
+
+Run `python3 -B benchmarks/fusion/storage.py` on Linux x86-64. This is a
+separate diagnostic link, **not** the timed binary. The harness compiles the
+producer definitions from `Regimes.lean` through `#trial_fold off`, then calls
+both boxed entries directly. The linker wraps `lean_array_push` only for
+observation; calls outside the observation window go straight to the runtime.
+The wrapper saves scalar metadata and an integer address, not a reference
+that would change exclusivity. The C harness checks hash values and the
+surviving input alias, and Python checks all hit counts and the 96-case matrix
+at `-O0` and `-O3 -flto=thin`. The two levels must agree.
+
+`shared` describes the **input** at the boxed call. The `full`, `nonexclusive`,
+`changed` (address), `grew` (capacity) and `last_capacity` fields describe the
+**filter output** at wrapped pushes. Zero last capacity means no observed push
+when `pushes` is zero. In the pinned runs every original hit caused one push;
+the first push used a nonexclusive empty array. Only full-buffer pushes changed
+addresses and grew capacity in this filter. A separate spare-capacity control
+shows why that is not universal: a shared destination changes address even
+when not full; its exclusive counterpart does not. No trial pushes were seen.
+
+`Wave1Specs.arrayCowPush` models an exclusive update to the same abstract
+cell and a shared copy path, not physical capacity or the persistent empty
+array. These observations do not connect that model to linked C. Neither an
+address change nor growth measures allocator calls, copied bytes or peak live
+memory. The wrapper does not count boxing, other allocation paths, or any
+calls inlined away before linking. Successful fixture calls only; no claims
+about resource failure, concurrency or real-world profitability.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
