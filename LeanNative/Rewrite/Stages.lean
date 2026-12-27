@@ -1,4 +1,6 @@
-import Init
+module
+public import Init
+@[expose] public section
 /-!
 # Map, filter, map and fold in one loop
 

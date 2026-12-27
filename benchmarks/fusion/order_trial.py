@@ -1,6 +1,7 @@
 """Open fixture only, NOT automated installation. Compare identical Lean sources
 with and without registering the proved equality before compiling the caller.
-Run from repo root: taskset -c 4 python3 -B benchmarks/fusion/order_trial.py
+Run from repo root: taskset -c 4 python3 -B benchmarks/fusion/order_trial.py [--generated]
+Generated mode uses a meta-only import. No generator objects are linked.
 """
 import json
 import os
@@ -24,16 +25,10 @@ def timed(cmd, cwd):
 def tools(work):
     os.environ['LEAN_PATH'] = str(work)
     (work / 'LeanNative/Rewrite').mkdir(parents=True)
-    objects = []
     for mod in ['LeanNative/Rewrite/Stages', 'LeanNative/Rewrite/OrderedOffers', 'Proposal', 'Generate']:
         base = Path('.') if '/' in mod else Path('benchmarks/fusion')
-        c = work / (mod + '.c')
-        obj = work / (mod + '.o')
-        subprocess.run(['lean', '--root=' + str(base), '-o', work / (mod + '.olean'), '-c', c,
-                        base / (mod + '.lean')], check=True)
-        subprocess.run(['leanc', '-O3', '-flto=thin', '-c', c, '-o', obj], check=True)
-        objects.append(obj)
-    return objects
+        subprocess.run(['lean', '--root=' + str(base), '-o', work / (mod + '.olean'),
+                        base / (mod + '.lean')], check=True, timeout=120)
 
 
 def trial(work, generated):
@@ -47,10 +42,12 @@ def trial(work, generated):
         raise ValueError('not an open fixture')
     src = (root / 'programs/order_report.lean').read_text()
     before, after = src.split('def main ')
-    objects = tools(work) if generated else []
-    fixture = '' if generated else Path('benchmarks/fusion/OrderTrial.lean').read_text()
+    setup = perf_counter_ns()
     if generated:
-        before = 'import Generate\n' + before
+        tools(work)
+    setup_ns = perf_counter_ns() - setup
+    fixture = '' if generated else Path('benchmarks/fusion/OrderTrial.lean').read_text()
+    before = 'module\n' + ('meta import Generate\n' if generated else '') + 'public section\n' + before
     binaries = {}
     builds = {}
     for key in ['A', 'A2', 'B']:
@@ -66,8 +63,11 @@ def trial(work, generated):
         calls = (code.count(' = l_report('), code.count(f' = {symbol}('))
         if calls != ((0, 1) if key == 'B' else (1, 0)):
             raise ValueError(f'unexpected generated C call sites: {key} {calls}')
-        link, _, _ = timed(['leanc', '-O3', '-flto=thin', 'main.c', *objects, '-o', 'bench'], directory)
+        link, _, _ = timed(['leanc', '-O3', '-flto=thin', 'main.c', '-o', 'bench'], directory)
         binaries[key] = directory / 'bench'
+        _, symbols, _ = timed(['nm', 'bench'], directory)
+        if any(s in symbols for s in (b'initialize_Generate', b'initialize_Proposal', b'OrderedOffers')):
+            raise ValueError(f'compiler symbols in {key}')
         builds[key] = {'lean_ns': elaboration, 'leanc_ns': link, 'bytes': binaries[key].stat().st_size}
     rng = random.Random(187)
     rows = []
@@ -79,7 +79,8 @@ def trial(work, generated):
             raise ValueError(f'output mismatch: {n} {r}')
         rows.append({k: v[0] for k, v in runs.items()})
     rows = rows[-11:]  # exclude edge checks and one warmup block
-    return {'lean': version, 'generated': generated, 'builds': builds, 'spec': spec, 'ns': rows, 'median_relative_time': {
+    return {'lean': version, 'generated': generated, 'tool_setup_ns': setup_ns,
+            'builds': builds, 'spec': spec, 'ns': rows, 'median_relative_time': {
         k: median(row[k] / row['A'] for row in rows) for k in binaries}}
 
 

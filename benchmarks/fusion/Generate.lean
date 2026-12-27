@@ -1,4 +1,6 @@
-import Proposal
+module
+public meta import Proposal
+public section
 
 /-! Test instrumentation for a trusted pure fixture only. This command does NOT
 check effects, overrides or provenance. Use only in the isolated benchmark, never
