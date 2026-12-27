@@ -14,11 +14,14 @@
   "  agrees with the premises of its theorems; this page is what the data gives.",
   "- `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the",
   "  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.",
-  "- A premise that is called closed (given by `step` or `run`) must have one of the forms in `CLOSED_SHAPES` in `proof_map.py`.",
+  "- A premise that is called closed (given by `step` or `run`) must have, letter by letter, one of the texts in `CLOSED_FORMS` in `proof_map.py`.",
   "  So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.",
-  "- Two tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a",
-  "  result and are not entered, and `PACKAGES`, where Lean runs, what it imports and which modules count as ours. The name of a",
-  "  theorem gives its package. So a condition cannot be hidden in one of these ways by a change of this data alone.",
+  "- Tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a",
+  "  result and are not entered; `PACKAGES`, where Lean runs, what it imports, where the sources stand and which modules count as ours;",
+  "  `DATA_TYPES`, the types that an argument may have without being listed as a premise; `CARRIERS`, the types of data that hold a",
+  "  condition, so that an argument of such a type is a premise; `OUTSIDE`, the names in what a theorem gives that are not looked into. The name of a",
+  "  theorem gives its package, and its file must be a source of that package. So a condition cannot be hidden in one of these ways by a",
+  "  change of this data alone.",
   "- No check: whether the sentence for a premise is a good description of its Lean text, which of the open laws it belongs to,",
   "  whether a theorem speaks about the function that production runs, and which theorems of an edge are its general ones. Only the",
   "  premises of the general ones are listed as open. These were done by reading. `report.py` pins this data, so a change is seen.",
@@ -2184,17 +2187,17 @@
     {
      "name": "arm64:Entry.check_fits",
      "role": "support",
-     "note": "What `compile` gives is accepted, and accepted bytes are right."
+     "note": "Accepted bytes fit the task of the plan."
     },
     {
      "name": "arm64:Entry.compile_check",
      "role": "support",
-     "note": "What `compile` gives is accepted, and accepted bytes are right."
+     "note": "What `compile` gives is accepted."
     },
     {
      "name": "x86:Entry.compile_check",
      "role": "support",
-     "note": "What `compile` gives is accepted, and accepted bytes are right."
+     "note": "What `compile` gives is accepted."
     },
     {
      "name": "arm64:Entry.check_unique",
@@ -2247,7 +2250,7 @@
     "stock-object"
    ],
    "from": "bytes of the entry and the other objects",
-   "to": "linked file with these bytes and only known branches to them",
+   "to": "linked file with these bytes; each branch that the check reports from the given objects reaches them",
    "class": "validated",
    "routes": [
     "machine-code"
@@ -2275,7 +2278,7 @@
     {
      "file": "verification/machine-code/image/Image/Check.lean",
      "symbol": "check",
-     "when": "for each linked program",
+     "when": "for each linked program, on x86-64",
      "proved": "yes: `image:Image.check_sound` and `image:Image.callers_sound`"
     }
    ],
@@ -2291,17 +2294,17 @@
     {
      "name": "x86:Entry.receipt_checked",
      "role": "support",
-     "note": "An accepted receipt means that the checks have passed."
+     "note": "An accepted receipt means that `Entry.check` and `Image.check` have accepted, and that the file is for x86-64."
     },
     {
      "name": "arm64:Entry.receipt_checked",
      "role": "support",
-     "note": "An accepted receipt means that the checks have passed."
+     "note": "An accepted receipt means that `Image.check` has accepted, that the file is for arm64, and that the function handed over as checker of the entry has accepted. It does not say which function that was."
     },
     {
      "name": "arm64:Entry.receipt_fits",
      "role": "support",
-     "note": "An accepted receipt means that the checks have passed."
+     "note": "The same with `Entry.check` as the checker of the entry. So the bytes fit the task."
     },
     {
      "name": "x86:Entry.program_accepted",
@@ -2313,7 +2316,8 @@
     }
    ],
    "not_covered": [
-    "The check is about the entry and the branches to it, not about the rest of the program.",
+    "The check is about the entry and the calls from the objects that it is given. Nothing says that no other code in the program goes to the entry, or into it.",
+    "No command runs the check on arm64. There the linked file is a premise, except for one example (`arm64:Entry.program_accepted`).",
     "image/BUILD-EXE.md: ThinLTO must be off, and the linker needs `-z separate-loadable-segments`."
    ],
    "tests": [
@@ -2351,7 +2355,7 @@
     {
      "name": "image:Image.loaded_exists",
      "role": "support",
-     "note": "For each file there is such a memory, so the assumption is not empty."
+     "note": "For each file that `Image.view` accepts, and each base address and page size that fit it, there is such a memory. So the assumption is not empty."
     }
    ],
    "tests": [
@@ -2442,12 +2446,12 @@
     {
      "name": "arm64-plans:Entry.emit_correct",
      "role": "general",
-     "note": "For each plan made from terms: every filter with a body and every map, and every sum and fold that has a term."
+     "note": "For each filter with a body and each map that is made from terms."
     },
     {
      "name": "arm64-plans:Entry.mixed_correct",
      "role": "general",
-     "note": "For each plan made from terms: every filter with a body and every map, and every sum and fold that has a term."
+     "note": "For each sum, minimum, maximum and fold of bits that is made from terms."
     },
     {
      "name": "x86:Entry.call_total",
@@ -2688,9 +2692,18 @@
   },
   "gate-accept": {
    "by": "checked per program",
-   "states": "The function equals the kernel term `k`. The gate lets the Lean kernel check a proof of it again.",
+   "states": "The function equals the kernel term `k`. The gate lets the Lean kernel check a proof of `f = K.denote k` again. `kernel-install` runs it.",
    "checker": {
     "file": "LeanNative/Driver/ReplaceGate.lean",
+    "symbol": "accept",
+    "proved": "no, the Lean kernel checks the theorem again"
+   }
+  },
+  "mc-gate-accept": {
+   "by": "checked per program",
+   "states": "The function equals the specification of the plan, here `multiplesOf3`. The gate lets the Lean kernel check a proof of `f = s` again, and `accept` asks that `s` is the specification of the plan. `x86-entry accept` runs it.",
+   "checker": {
+    "file": "verification/machine-code/x86-64/entry/Entry/Accept.lean",
     "symbol": "accept",
     "proved": "no, the Lean kernel checks the theorem again"
    }
@@ -2744,7 +2757,7 @@
   },
   "kernel-there": {
    "by": "nobody",
-   "states": "The module has the lowered kernel, or the wrapper, under the name of the function. `install_ok` gives this for the module that `install` returns. That this is the module which is compiled is by reading the code."
+   "states": "The module has the lowered kernel, or the wrapper, under the name of the function. `install_ok` gives this for the module that `install` returns. For a kernel, `closedRefusal` compares it once more in the closed module; `Decl.exactEq_sound` says that the comparison is exact, but no theorem joins it with this premise. For a wrapper nothing compares it."
   },
   "names-free": {
    "by": "nobody",
@@ -2868,7 +2881,7 @@
   },
   "array-contracts": {
    "by": "runtime law",
-   "states": "The runtime functions that a wrapper on arrays calls (size, conversion, empty array) and the kernel in machine code act as the model says."
+   "states": "The runtime functions that a wrapper on arrays calls (size, conversion, empty array) act as the model says, the function for the feature word returns a word that is true of the processor, and the module itself defines none of these names, nor that of the entry. In `LeanNative.Replace.arrayWrapper_ok` also: the entry in machine code gives the array of the function or answers 0. `x86:Entry.wrapper_on_machine` does not assume this part."
   },
   "array-fits": {
    "by": "nobody",
@@ -2876,7 +2889,7 @@
   },
   "step": {
    "by": "step",
-   "states": "The production step itself gave this result. If it gives another, there is nothing to prove."
+   "states": "The step itself gave this result. If it gives another, there is nothing to prove. For arm64 and `arm64-plans` no command runs these steps: there the premise only says what a run would have to give."
   },
   "run": {
    "by": "run",
@@ -2912,7 +2925,7 @@
   },
   "mc-entry-check": {
    "by": "checked per program",
-   "states": "The checker accepts the bytes of the entry for the plan. `x86-entry check` runs it.",
+   "states": "The checker accepts the bytes of the entry for the plan. `x86-entry check` runs it for the plans of its list; that is `filterPlan` alone.",
    "checker": {
     "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
     "symbol": "planChecked",
@@ -2927,38 +2940,59 @@
    "by": "nobody",
    "states": "The function of the program equals the filter, map, sum or fold that the terms say. `Entry.Gate.acceptAll` lets the Lean kernel check this; no command calls it."
   },
+  "mc-arm-entry-check": {
+   "by": "nobody",
+   "states": "The checker accepts the bytes of the arm64 entry for the plan. No command runs it on arm64."
+  },
+  "mc-arm-image-check": {
+   "by": "nobody",
+   "states": "The checker accepts the linked file, as in `mc-image-check`, and the file is for arm64. No command runs it on arm64."
+  },
+  "mc-arm-program-check": {
+   "by": "nobody",
+   "states": "The checker of the linked file accepts, the file is for arm64, and a checker of the entry accepts. In `arm64:Entry.receipt_checked` the second one is any function that is handed over, and may accept everything; only `arm64:Entry.receipt_fits` takes `Entry.check` for it. No command runs them on arm64."
+  },
   "mc-entry-check-arm": {
    "by": "nobody",
-   "states": "The checker accepts the bytes, with the two instructions before the entry that go from the array objects to their elements. No command runs it on arm64."
+   "states": "The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two: to the elements of the first array object and to the size field of the second. A plan that gives a word (`wordMoves`) has one. No command runs it on arm64."
   },
   "mc-image-check": {
    "by": "checked per program",
-   "states": "The checker accepts the linked file: it holds the bytes at the symbol, and all branches to them come from the given objects.",
+   "states": "The checker accepts the linked file: it holds the bytes at the symbol, and each branch that it reports from the given objects goes there. It does not look for branches from other code. Its first step, `Image.view`, reads the file and refuses one that is no program of the known form; `image:Image.loaded_exists` asks this step only. `x86-entry check` runs it for `filterPlan` and for the code that makes the feature word. In the theorems for x86-64 also that the file is for x86-64; the command asks this too.",
    "checker": {
     "file": "verification/machine-code/image/Image/Check.lean",
     "symbol": "check",
     "proved": "yes, `image:Image.check_sound` and `image:Image.callers_sound`"
    }
   },
+  "mc-program-check": {
+   "by": "checked per program",
+   "states": "Both checkers accept, the one of the entry (`mc-entry-check`) and the one of the linked file (`mc-image-check`), and the file is for x86-64. `x86-entry check` runs them for `filterPlan`.",
+   "checker": {
+    "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
+    "symbol": "planChecked",
+    "proved": "yes, `x86:Entry.receipt_checked`"
+   }
+  },
   "mc-loaded": {
    "by": "runtime law",
-   "states": "The memory is what a loader makes from the file, as `Image.Loaded` says: segments at their addresses, only the relocations of the file applied, code not changed."
+   "states": "The memory is what a loader makes from the file, as `Image.Loaded` says. Page size and base address fit the file as in `mc-load-layout`. Bytes and rights are those of the file for each address in the file part of a read-only segment that no other segment, no relocation and no later change of rights touches; nothing is said of other addresses. A second address shows the same physical byte only if a segment maps it there."
   },
   "mc-agree": {
    "by": "runtime law",
-   "states": "The memory of the CPU model has, at the entry and at the branch, the bytes that the loader put there, and they can be run."
+   "states": "The memory of the CPU model agrees with the memory that the loader made. arm64: every byte, and the right to read and to run it. x86-64: the bytes of the code and of the branch are there, can be run, and lie below 2^47 - 4096; nobody writes or remaps them during the call; what the CPU model can write is writable in the loaded memory too, and shows a byte of code only where the loaded memory does."
   },
   "mc-load-layout": {
    "by": "runtime law",
-   "states": "The loader uses pages of at least 4096 bytes and a base address that fits them."
+   "states": "The page size is a power of two and at least 4096, and divides the alignment of each segment and the base address. The base address is 0 for a file with fixed addresses. No segment reaches beyond 2^64."
   },
   "mc-caller": {
    "by": "nobody",
-   "states": "The caller does what the C convention asks: arguments, buffer and return address in their places, memory readable and writable, no overlap."
+   "states": "The caller does what the C convention asks, and what the entry asks beyond it. Both processors: the program counter is at the code or at the branch; arguments, buffer and return address are in their places. If the kernel runs, the inputs are readable and hold their bytes, and the buffer is readable and writable and apart from the inputs. At an entry: the feature word that the caller passes is true of the processor. arm64 also: the machine is running and the buffer holds no code. x86-64 also: code, inputs, buffer and return address lie below 2^47; the stack pointer at the entry is below 2^47 and a multiple of 8; a `call` can write the return address, and this changes no input; the buffer has no byte twice and reaches neither the code nor the return address; nobody else writes inputs or buffer during the call. For a bare kernel on x86-64 also: each core has the features that the code needs, and for code with vectors the operating system has switched on the AVX-512 state. In a theorem without a linked file also: the bytes of the code are in memory and can be run, on arm64 at a multiple of 4."
   },
   "mc-heap": {
    "by": "nobody",
-   "states": "The array and the empty array are in the heap of the model, and the second has room."
+   "states": "The array and the empty array are in the heap of the model, and the second has room. What stands for an object in memory depends on the bytes of that object only (`Entry.World`)."
   },
   "mc-wrapper-call": {
    "by": "nobody",
@@ -2972,9 +3006,13 @@
    "by": "runtime law",
    "states": "The machine is one that Linux has set up, as the CPU model describes it: `cpuid` and `xgetbv` answer rightly, on each core."
   },
+  "mc-word-true": {
+   "by": "nobody",
+   "states": "The feature word that the caller passes is true of the processor. For the word that the bytes of `cpu_feature_word` return, `x86:Entry.cpuWord_true` gives this; it needs `mc-cpu-valid` and `mc-caller` itself. `x86:Entry.feature_word_true` is only about the rule `wordOf` that makes the word. That the caller passes the word that was returned is not proved."
+  },
   "mc-total": {
    "by": "nobody",
-   "states": "Only one thread runs, no signal comes, and the code after the return ends."
+   "states": "Only one thread runs, no signal comes, and the code after the return ends. The start state is one of the model for ordinary user code (`Valid`, `Plain`). The numbers in the logic of the CPU model fit: the text that it speaks of is short (`X86.Demo.Setting.small`)."
   }
  },
  "theorems": {
@@ -6500,7 +6538,7 @@
      "type": "LeanNative.Replace.Contracts P w f Room Cpu"
     },
     {
-     "law": "array-contracts",
+     "law": "ordinary-code",
      "name": "ordinary",
      "in": "",
      "type": "LeanNative.Replace.Computes P w.ordinary w.owned f"
@@ -6606,7 +6644,7 @@
    "package": "image",
    "premises": [
     {
-     "law": "step",
+     "law": "mc-image-check",
      "name": "h",
      "in": "",
      "type": "Image.view f = Except.ok v"
@@ -6738,7 +6776,7 @@
      "type": "Entry.Rule"
     },
     {
-     "law": "mc-entry-check",
+     "law": "mc-arm-entry-check",
      "name": "h",
      "in": "",
      "type": "Entry.check r.toPlan f g bytes = true"
@@ -6768,13 +6806,13 @@
    "package": "arm64",
    "premises": [
     {
-     "law": "mc-entry-check",
+     "law": "mc-arm-entry-check",
      "name": "h1",
      "in": "",
      "type": "Entry.check p f g b1 = true"
     },
     {
-     "law": "mc-entry-check",
+     "law": "mc-arm-entry-check",
      "name": "h2",
      "in": "",
      "type": "Entry.check p f g b2 = true"
@@ -6805,7 +6843,7 @@
    "package": "arm64",
    "premises": [
     {
-     "law": "step",
+     "law": "mc-arm-program-check",
      "name": "h",
      "in": "",
      "type": "(Entry.receipt name accept file code callers).accepted = true"
@@ -6826,7 +6864,7 @@
      "type": "Entry.Rule"
     },
     {
-     "law": "step",
+     "law": "mc-arm-program-check",
      "name": "h",
      "in": "",
      "type": "(Entry.receipt name (Entry.check r.toPlan f g) file code callers).accepted = true"
@@ -6855,13 +6893,13 @@
      "type": "Entry.Fits T (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file name code callers = Except.ok rep"
     },
     {
-     "law": "step",
+     "law": "mc-arm-image-check",
      "name": "hv",
      "in": "",
      "type": "rep.view.machine = Image.Machine.aarch64"
@@ -6912,13 +6950,13 @@
      "type": "Entry.Fits T (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file name code callers = Except.ok rep"
     },
     {
-     "law": "step",
+     "law": "mc-arm-image-check",
      "name": "hv",
      "in": "",
      "type": "rep.view.machine = Image.Machine.aarch64"
@@ -7017,13 +7055,13 @@
      "type": "ArmLower.compile k = some (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check f name code callers = Except.ok r"
     },
     {
-     "law": "step",
+     "law": "mc-arm-image-check",
      "name": "hv",
      "in": "",
      "type": "r.view.machine = Image.Machine.aarch64"
@@ -7092,13 +7130,13 @@
      "type": "ArmLower.compile k = some (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check f name code callers = Except.ok r"
     },
     {
-     "law": "step",
+     "law": "mc-arm-image-check",
      "name": "hv",
      "in": "",
      "type": "r.view.machine = Image.Machine.aarch64"
@@ -7215,13 +7253,13 @@
      "type": "Entry.Fits Entry.filterPlan.task (Installed.bits code)"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file name code callers = Except.ok rep"
     },
     {
-     "law": "step",
+     "law": "mc-arm-image-check",
      "name": "hv",
      "in": "",
      "type": "rep.view.machine = Image.Machine.aarch64"
@@ -7303,6 +7341,12 @@
      "name": "hb",
      "in": "",
      "type": "k.inBounds xs = true"
+    },
+    {
+     "law": "mc-total",
+     "name": "X",
+     "in": "",
+     "type": "X86.Demo.Setting"
     },
     {
      "law": "mc-caller",
@@ -7454,7 +7498,7 @@
    "package": "x86",
    "premises": [
     {
-     "law": "step",
+     "law": "mc-program-check",
      "name": "a",
      "in": "",
      "type": "(Entry.receipt p f g file code callers).accepted = true"
@@ -7579,7 +7623,7 @@
      "type": "Image.check file name code callers = Except.ok rep"
     },
     {
-     "law": "step",
+     "law": "mc-image-check",
      "name": "hv",
      "in": "",
      "type": "rep.view.machine = Image.Machine.x86_64"
@@ -7642,7 +7686,7 @@
      "type": "Image.check file name code callers = Except.ok rep"
     },
     {
-     "law": "step",
+     "law": "mc-image-check",
      "name": "hv",
      "in": "",
      "type": "rep.view.machine = Image.Machine.x86_64"
@@ -7658,6 +7702,12 @@
      "name": "hs",
      "in": "",
      "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-total",
+     "name": "X",
+     "in": "",
+     "type": "X86.Demo.Setting"
     },
     {
      "law": "mc-agree",
@@ -7735,7 +7785,7 @@
      "type": "Image.check file name code callers = Except.ok rep"
     },
     {
-     "law": "step",
+     "law": "mc-image-check",
      "name": "hv",
      "in": "",
      "type": "rep.view.machine = Image.Machine.x86_64"
@@ -7780,7 +7830,7 @@
    "package": "x86",
    "premises": [
     {
-     "law": "gate-accept",
+     "law": "mc-gate-accept",
      "name": "e",
      "in": "",
      "type": "prog = Entry.multiplesOf3"
@@ -7798,7 +7848,7 @@
      "type": "Image.check file name code callers = Except.ok rep"
     },
     {
-     "law": "step",
+     "law": "mc-image-check",
      "name": "hv",
      "in": "",
      "type": "rep.view.machine = Image.Machine.x86_64"
@@ -7843,7 +7893,13 @@
    "package": "x86",
    "premises": [
     {
-     "law": "mc-image-check",
+     "law": "mc-heap",
+     "name": "W",
+     "in": "",
+     "type": "Entry.World"
+    },
+    {
+     "law": "mc-program-check",
      "name": "p",
      "in": "",
      "type": "Entry.Program file name code callers rep"
@@ -7906,7 +7962,13 @@
    "package": "x86",
    "premises": [
     {
-     "law": "mc-image-check",
+     "law": "mc-heap",
+     "name": "W",
+     "in": "",
+     "type": "Entry.World"
+    },
+    {
+     "law": "mc-program-check",
      "name": "p",
      "in": "",
      "type": "Entry.Program file name code callers rep"
@@ -7936,7 +7998,7 @@
      "type": "W.Room out xs.size"
     },
     {
-     "law": "mc-cpu-valid",
+     "law": "mc-word-true",
      "name": "feature",
      "in": "",
      "type": "Entry.FeatureWordTrue cfg z"
@@ -7981,13 +8043,13 @@
      "type": "Entry.checkMoved Entry.objectMoves (Entry.check p f k) (Installed.bits code) = true"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file fn code callers = Except.ok rep"
     },
     {
-     "law": "step",
+     "law": "mc-arm-image-check",
      "name": "hv",
      "in": "",
      "type": "rep.view.machine = Image.Machine.aarch64"
@@ -8062,13 +8124,13 @@
      "type": "Entry.checkMoved Entry.wordMoves (Entry.check p f k) (Installed.bits code) = true"
     },
     {
-     "law": "mc-image-check",
+     "law": "mc-arm-image-check",
      "name": "hk",
      "in": "",
      "type": "Image.check file fn code callers = Except.ok rep"
     },
     {
-     "law": "step",
+     "law": "mc-arm-image-check",
      "name": "hv",
      "in": "",
      "type": "rep.view.machine = Image.Machine.aarch64"
@@ -8817,7 +8879,7 @@
   },
   {
    "id": "mc-callers",
-   "statement": "Who calls the entry keeps the C convention, and the compiled wrapper makes the call that the CPU model describes. The runtime functions that the wrapper calls do what the model says.",
+   "statement": "Who calls the entry keeps the C convention and passes a feature word that is true of the processor, and the compiled wrapper makes the call that the CPU model describes. The runtime functions that the wrapper calls do what the model says.",
    "where": "`mc-call`, `mc-wrapper`.",
    "if_false": "Wrong result, without a message or crash.",
    "today": "The wrapper is LNIR0, so clang and the edges `lower` to `object` stand between. Tests with C callers.",
@@ -8836,13 +8898,16 @@
   {
    "id": "mc-arm-check",
    "statement": "The entry for arm64 has passed its checker in the program at hand, and the function there is the one of the plan.",
-   "where": "`mc-entry`, `mc-call` on arm64.",
+   "where": "`mc-entry`, `mc-link`, `mc-call` on arm64.",
    "if_false": "Wrong result, without a message or crash, if other bytes were linked.",
    "today": "For the example, a theorem. For another program, nothing: there is no command.",
    "close": "A command like `x86-entry check` for arm64. Checker and theorem exist.",
    "effort": "S",
    "laws": [
     "mc-arm-fits",
+    "mc-arm-entry-check",
+    "mc-arm-image-check",
+    "mc-arm-program-check",
     "mc-entry-check-arm",
     "mc-term"
    ]
@@ -8856,7 +8921,8 @@
    "close": "Run the same comparison on an Intel processor and on an older AMD one.",
    "effort": "M",
    "laws": [
-    "mc-cpu-valid"
+    "mc-cpu-valid",
+    "mc-word-true"
    ],
    "edges": [
     "mc-cpu"
