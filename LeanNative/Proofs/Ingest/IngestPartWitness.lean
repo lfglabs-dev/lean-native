@@ -105,8 +105,8 @@ theorem part_sound_callInc (x : BitVec 64) :
 
 /-! ## Refused -/
 
-theorem open_part_rejected (made : List LNIR0.Decl) :
-    closedPartOK "" callees whole.decls [`callInc] made = false := by
+theorem open_part_rejected (produced : List LNIR0.Decl) :
+    closedPartOK "" callees whole.decls [`callInc] produced = false := by
   have h : ProgInFragment { decls := part [`callInc] whole.decls } callees = false := by decide
   simp only [closedPartOK, partOK, h, Bool.false_and]
 
@@ -115,8 +115,8 @@ def tabledCallees : List (Lean.Name × CalleeInfo) :=
   (`inc64, { IngestSoundWitness.extInfo with sym := "l_inc64" }) :: callees
 
 /-- `inc64` in the callee table, as production has it: the call is covered, and `closedOut` alone refuses it. -/
-theorem tabled_callee_rejected (made : List LNIR0.Decl) :
-    closedPartOK "" tabledCallees whole.decls [`callInc] made = false := by
+theorem tabled_callee_rejected (produced : List LNIR0.Decl) :
+    closedPartOK "" tabledCallees whole.decls [`callInc] produced = false := by
   have h : ∀ C, tabled C `inc64 = none →
       (part [`callInc] whole.decls).all (declCallsOK (part [`callInc] whole.decls) C) = false := by
     intro C hC
@@ -128,7 +128,7 @@ theorem tabled_callee_rejected (made : List LNIR0.Decl) :
     simp [hl, hm, hC]
     split <;> rfl
   have ht : tabled (tabledCallees.filter
-      (closedOut tabledCallees whole.decls made ·.1)) `inc64 = none := by
+      (closedOut tabledCallees whole.decls produced ·.1)) `inc64 = none := by
     cases ht : tabled _ `inc64 with
     | none => rfl
     | some info =>

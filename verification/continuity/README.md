@@ -29,7 +29,8 @@ python3 -B verification/continuity/report.py --artifact-receipt /tmp/sip_l4_rece
 
 [`map.json`](map.json) is the source of [`docs/proof-continuity-map.md`](../../docs/proof-continuity-map.md): each step of
 `build-exe`, its class (proved, conditionally proved, validated, tested, trusted), the theorems with every premise and who
-gives it, and one row for each assumption. `report.py` takes `CONTRACTS` from it.
+gives it, and one row for each assumption. `report.py` takes `CONTRACTS` from it
+and refuses a map whose list is not the one in `REQUIRED`.
 
 ```sh
 python3 -I verification/continuity/proof_map.py --check            # no compiler; also in test_report.py
@@ -39,7 +40,9 @@ python3 -I verification/continuity/proof_map.py --write            # after a cha
 ```
 
 When `--check-premises` says that the map forgets a premise, add it to the theorem in `map.json` with its law. Do not
-change the theorem to fit the map.
+change the theorem to fit the map. `statement` is the SHA-256 of the whole statement as Lean prints it with all types, so
+that an argument which is no assumption, such as `(x : Empty)`, cannot come in unseen. After a change read the new
+statement, then copy the value from the message.
 
 [`Measure.lean`](Measure.lean) says for one program which functions fulfil the conditions of the theorems on the edges
 `ingest`, `opt`, `lower` and `heap`. The page explains the numbers.

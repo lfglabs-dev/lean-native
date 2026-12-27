@@ -642,7 +642,7 @@
     }
    ],
    "not_covered": [
-    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both: the first, for a list of names, holds for the 24 programs; the second, with the table in `ownership.json`, for 83 of their 671 native functions.",
+    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both: the first, for a list of names, fails for all 24 programs, because each calls `get_stdout`; the second, with the table in `ownership.json`, for 83 of their 671 native functions.",
     "When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told."
    ],
    "tests": [
@@ -1896,7 +1896,7 @@
     {
      "file": "LeanNative/Driver/BuildExe.lean",
      "symbol": "machineSymbols",
-     "when": "for each build with native functions: each native function is defined once, in `lnir.o`, and stock code names no shim",
+     "when": "for each build with native functions: the native object has a `T` symbol for each native function, and `stock.o` defines none of them and names no shim. With ThinLTO the first part looks at `lnir.check.o`, a second compile of the same text, not at the object that is linked",
      "proved": "no"
     }
    ],
@@ -3025,25 +3025,29 @@
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 16 LeanNative.Proofs.Continuity.rotl64SipKernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u64 x) (LeanNative.Semantics.ExprDenote.ExprVal.u64 r) = some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (LeanNative.Proofs.Continuity.rotl64SipSpec x r))"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 16 LeanNative.Proofs.Continuity.rotl64SipKernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u64 x) (LeanNative.Semantics.ExprDenote.ExprVal.u64 r) = some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (LeanNative.Proofs.Continuity.rotl64SipSpec x r))",
+   "statement": "cdb18bc89b08c374c6396bda56eac5e15221a9ade7cf23545bd97d488d9164b0"
   },
   "LeanNative.Proofs.Continuity.sipRoundV0_kernel_expr_correct": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 32 LeanNative.Proofs.Continuity.sipRoundV0KernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u64 v0) (LeanNative.Semantics.ExprDenote.ExprVal.u64 v1) = some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (LeanNative.Proofs.Continuity.sipRoundV0Spec v0 v1))"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 32 LeanNative.Proofs.Continuity.sipRoundV0KernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u64 v0) (LeanNative.Semantics.ExprDenote.ExprVal.u64 v1) = some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (LeanNative.Proofs.Continuity.sipRoundV0Spec v0 v1))",
+   "statement": "6366c23c54b505530755719132c76a470023311cb831b35974e1439f0afe3c36"
   },
   "LeanNative.Proofs.Continuity.sipRoundV1_kernel_expr_correct": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 32 LeanNative.Proofs.Continuity.sipRoundV1KernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u64 v0) (LeanNative.Semantics.ExprDenote.ExprVal.u64 v1) = some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1))"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 32 LeanNative.Proofs.Continuity.sipRoundV1KernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u64 v0) (LeanNative.Semantics.ExprDenote.ExprVal.u64 v1) = some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1))",
+   "statement": "9a5decb488011d39559df0d107b84974de45185287950fa7ff0114f392f0b4e5"
   },
   "LeanNative.Proofs.Continuity.rotl32Chacha_kernel_expr_correct": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 16 LeanNative.Proofs.Continuity.rotl32ChachaKernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u32 x) (LeanNative.Semantics.ExprDenote.ExprVal.u32 r) = some (LeanNative.Semantics.ExprDenote.ExprVal.u32 (LeanNative.Proofs.Continuity.rotl32ChachaSpec x r))"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 16 LeanNative.Proofs.Continuity.rotl32ChachaKernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u32 x) (LeanNative.Semantics.ExprDenote.ExprVal.u32 r) = some (LeanNative.Semantics.ExprDenote.ExprVal.u32 (LeanNative.Proofs.Continuity.rotl32ChachaSpec x r))",
+   "statement": "d8aebaf1acda4f46f44c76cac9935cbdae30ea53174a4200fc96a35db99a8b8f"
   },
   "LeanNative.Proofs.Continuity.sipRoundV1_kernel_expr_to_x86_bytes_end_to_end": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
@@ -3056,67 +3060,78 @@
      "type": "k₀ ≤ k"
     }
    ],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 32 LeanNative.Proofs.Continuity.sipRoundV1KernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u64 v0) (LeanNative.Semantics.ExprDenote.ExprVal.u64 v1) = some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1)) ∧ (LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf (fun x x_1 x_2 x_3 => False) LeanNative.Proofs.Continuity.sipRoundRawModule) (LeanNative.Proofs.Continuity.twoWordEnv 0 1 v0.toBitVec v1.toBitVec) [] { } LeanNative.Proofs.Continuity.sipRoundV1Decl.body fun v x => v = LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec) ∧ (∃ llText llEmit fnEmit k₀, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected LeanNative.Proofs.Continuity.sipRoundPath LeanNative.Proofs.Continuity.sipRoundRawModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"l_sipRoundV1\") llEmit.fns = some fnEmit ∧ ∀ (k : Nat), k₀ ≤ k → LeanNative.Backend.LLVMAst.execFn llEmit fnEmit [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 v0.toBitVec, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 v1.toBitVec] (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec))) ∧ LeanNative.Proofs.Continuity.decodeX86SipRoundV1? LeanNative.Proofs.Continuity.x86SipRoundV1Bytes = some LeanNative.Proofs.Continuity.x86SipRoundV1 ∧ LeanNative.Proofs.Continuity.x86SipRoundV1 v0.toBitVec v1.toBitVec = (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 LeanNative.Proofs.Continuity.sipRoundKernelExprEnv 32 LeanNative.Proofs.Continuity.sipRoundV1KernelExpr (LeanNative.Semantics.ExprDenote.ExprVal.u64 v0) (LeanNative.Semantics.ExprDenote.ExprVal.u64 v1) = some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1)) ∧ (LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf (fun x x_1 x_2 x_3 => False) LeanNative.Proofs.Continuity.sipRoundRawModule) (LeanNative.Proofs.Continuity.twoWordEnv 0 1 v0.toBitVec v1.toBitVec) [] { } LeanNative.Proofs.Continuity.sipRoundV1Decl.body fun v x => v = LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec) ∧ (∃ llText llEmit fnEmit k₀, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected LeanNative.Proofs.Continuity.sipRoundPath LeanNative.Proofs.Continuity.sipRoundRawModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"l_sipRoundV1\") llEmit.fns = some fnEmit ∧ ∀ (k : Nat), k₀ ≤ k → LeanNative.Backend.LLVMAst.execFn llEmit fnEmit [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 v0.toBitVec, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 v1.toBitVec] (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec))) ∧ LeanNative.Proofs.Continuity.decodeX86SipRoundV1? LeanNative.Proofs.Continuity.x86SipRoundV1Bytes = some LeanNative.Proofs.Continuity.x86SipRoundV1 ∧ LeanNative.Proofs.Continuity.x86SipRoundV1 v0.toBitVec v1.toBitVec = (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec",
+   "statement": "5e0da7492c467a38c87baae7059150d86d6081a07db1f9a815be8cebf7021d11"
   },
   "LeanNative.Proofs.Continuity.expr_swapped_bvar_mutant_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((Expr.const `UInt64.sub []).app (Expr.bvar 0)).app (Expr.bvar 1)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) ≠ some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (1 - 2))"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((Expr.const `UInt64.sub []).app (Expr.bvar 0)).app (Expr.bvar 1)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) ≠ some (LeanNative.Semantics.ExprDenote.ExprVal.u64 (1 - 2))",
+   "statement": "00f2ec4a0030ea24a92c3b868d6a70eb7689a895a7d85bf414d9bc48a38b2c35"
   },
   "LeanNative.Proofs.Continuity.expr_wrong_const_mutant_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((Expr.const `NonExistentKernelFn []).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((Expr.const `NonExistentKernelFn []).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none",
+   "statement": "61eb93d9048bc65b5b4f72e62a0be429c18d1be299211606e1bf9e7e97861602"
   },
   "LeanNative.Proofs.Continuity.expr_overapplied_hadd_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) ((((((((Expr.const `HAdd.hAdd [Level.zero, Level.zero, Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `UInt64 [])).app (Expr.const `UInt64 [])).app (((Expr.const `instHAdd [Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `instAddUInt64 []))).app (Expr.bvar 1)).app (Expr.bvar 0)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) ((((((((Expr.const `HAdd.hAdd [Level.zero, Level.zero, Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `UInt64 [])).app (Expr.const `UInt64 [])).app (((Expr.const `instHAdd [Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `instAddUInt64 []))).app (Expr.bvar 1)).app (Expr.bvar 0)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none",
+   "statement": "ff4fc1800b1f8079c06f28679ecbdf69bd27b71580ab7e9b9ac5220ef8aeaa4e"
   },
   "LeanNative.Proofs.Continuity.expr_wrong_instance_hadd_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((((((Expr.const `HAdd.hAdd [Level.zero, Level.zero, Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `UInt64 [])).app (Expr.const `UInt64 [])).app (Expr.const `customBadHAddInst [])).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((((((Expr.const `HAdd.hAdd [Level.zero, Level.zero, Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `UInt64 [])).app (Expr.const `UInt64 [])).app (Expr.const `customBadHAddInst [])).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none",
+   "statement": "a5b6d0643b9466e4f8f6de8456edc6ca6b8be00e028536739aed201fcf919493"
   },
   "LeanNative.Proofs.Continuity.expr_bare_prop_eq_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) ((((Expr.const `Eq [Level.zero.succ]).app (Expr.const `UInt64 [])).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) = none"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) ((((Expr.const `Eq [Level.zero.succ]).app (Expr.const `UInt64 [])).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) = none",
+   "statement": "28dd67b2ac8c3821e124a322736ed20f1bae83325fccb0284e9bde217dda865b"
   },
   "LeanNative.Proofs.Continuity.expr_mismatched_binder_type_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt32 []) (Expr.lam `y (Expr.const `UInt64 []) (Expr.bvar 1) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt32 []) (Expr.lam `y (Expr.const `UInt64 []) (Expr.bvar 1) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none",
+   "statement": "c561fd3ebaa09e11f4f2b67da53b7b4d166deee079e4f1c76bb5b54deab56054"
   },
   "LeanNative.Proofs.Continuity.expr_dec_eq_bool_on_u64_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((Expr.const `instDecidableEqBool []).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) = none"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((Expr.const `instDecidableEqBool []).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) = none",
+   "statement": "678eef80bc18d465dee36f2b7a61bd1522e143b6612026a86f96e22ec35ec454"
   },
   "LeanNative.Proofs.Continuity.expr_overapplied_beq_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) ((((((Expr.const `BEq.beq [Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `instBEqUInt64 [])).app (Expr.bvar 1)).app (Expr.bvar 0)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) = none"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) ((((((Expr.const `BEq.beq [Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `instBEqUInt64 [])).app (Expr.bvar 1)).app (Expr.bvar 0)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) = none",
+   "statement": "f068badc04860f774fc36dd78bb0ac50a70ec24f908950dacadf189c5dc49e7c"
   },
   "LeanNative.Proofs.Continuity.expr_wrong_instance_beq_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((((Expr.const `BEq.beq [Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `customBadBEqInst [])).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) = none"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) (((((Expr.const `BEq.beq [Level.zero]).app (Expr.const `UInt64 [])).app (Expr.const `customBadBEqInst [])).app (Expr.bvar 1)).app (Expr.bvar 0)) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) = none",
+   "statement": "5246460e3b41c3e62bfbf7c151dd00801c87b4b82005e26ad5258d39684c4aa7"
   },
   "LeanNative.Proofs.Continuity.expr_wrong_instance_ofnat_refuted": {
    "file": "LeanNative/Proofs/Continuity/ExprToLCNFContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) ((((Expr.const `OfNat.ofNat [Level.zero]).app (Expr.const `UInt64 [])).app (Expr.lit (Literal.natVal 7))).app (Expr.const `customBadOfNatInst [])) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none"
+   "gives": "LeanNative.Semantics.ExprDenote.evalPureExpr2 [] 8 (Expr.lam `x (Expr.const `UInt64 []) (Expr.lam `y (Expr.const `UInt64 []) ((((Expr.const `OfNat.ofNat [Level.zero]).app (Expr.const `UInt64 [])).app (Expr.lit (Literal.natVal 7))).app (Expr.const `customBadOfNatInst [])) BinderInfo.default) BinderInfo.default) (LeanNative.Semantics.ExprDenote.ExprVal.u64 1) (LeanNative.Semantics.ExprDenote.ExprVal.u64 2) = none",
+   "statement": "a20f1d0e0cb47d51f0ca0406426272d17d29b767cf110794e1627576f76ec22c"
   },
   "LeanNative.Proofs.Ingest.ConstFoldSound.fold_sound": {
    "file": "LeanNative/Proofs/Ingest/ConstFoldSound.lean",
@@ -3129,7 +3144,8 @@
      "type": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext } ρ jps h c Q"
     }
    ],
-   "gives": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := LeanNative.IR.ConstFold.foldDecls ok decls, extCall := ext } ρ (LeanNative.Proofs.Ingest.ConstFoldSound.foldJps (LeanNative.IR.ConstFold.table ok decls) jps) h (LeanNative.IR.ConstFold.foldCode (LeanNative.IR.ConstFold.table ok decls) c) Q"
+   "gives": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := LeanNative.IR.ConstFold.foldDecls ok decls, extCall := ext } ρ (LeanNative.Proofs.Ingest.ConstFoldSound.foldJps (LeanNative.IR.ConstFold.table ok decls) jps) h (LeanNative.IR.ConstFold.foldCode (LeanNative.IR.ConstFold.table ok decls) c) Q",
+   "statement": "d2ed6db28f7e26dbd8a6dbb729bc015f592a3ef470c64569eb5baa730c872ded"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_closed": {
    "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
@@ -3190,7 +3206,8 @@
      "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
     }
    ],
-   "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'"
+   "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
+   "statement": "ccd05f67c0a7d89e707a75c25d34a03dbe5e50274736bd19632b77f49112b933"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_part": {
    "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
@@ -3251,7 +3268,8 @@
      "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
     }
    ],
-   "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'"
+   "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
+   "statement": "f96b1b7363647b39dc09e883f2071591a124e378612da57348ad3401a56c381a"
   },
   "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn": {
    "file": "LeanNative/Proofs/Continuity/IngestPartEmit.lean",
@@ -3384,7 +3402,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy"
+   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "fef0653ffcbc96a7e18643f0bf207c27769b7e5ae5dfbb85cb8c14126c71dc06"
   },
   "LeanNative.Proofs.Ingest.ingest_sound_final": {
    "file": "LeanNative/Proofs/Ingest/IngestSoundFinal.lean",
@@ -3469,7 +3488,8 @@
      "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
     }
    ],
-   "gives": "∃ envN, LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'"
+   "gives": "∃ envN, LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
+   "statement": "62776ff56e963e125c4a25b07a799046b5c49205f4f62df273946a78b957165e"
   },
   "LeanNative.Proofs.Ingest.ConstFoldSound.ingest_sound_folded": {
    "file": "LeanNative/Proofs/Ingest/ConstFoldSound.lean",
@@ -3554,7 +3574,8 @@
      "type": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext } ρ [] h code Q"
     }
    ],
-   "gives": "∃ envN, LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'"
+   "gives": "∃ envN, LeanNative.Semantics.bindParamList dN.params args [] = some envN ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval progN envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
+   "statement": "d75dc8ef93b61f19720d5773365cd7784055bd8579498e076e5715bf87a75880"
   },
   "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn": {
    "file": "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
@@ -3717,37 +3738,43 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy"
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "b6b04aa07e07db6341efbe739b7bbae9909813df9c9d1bfe2a67c92a1d354932"
   },
   "LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWitness.lean",
    "package": "main",
    "premises": [],
-   "gives": "∃ dN envN, List.find? (fun x => x.name == \"l_callInc\") LeanNative.Proofs.Ingest.IngestPartWitness.made.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params [LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 x] [] = some envN ∧ LeanNative.Semantics.OmniEval LeanNative.Proofs.Ingest.IngestPartWitness.made envN [] { } dN.body fun v h' => v = LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 (x + 1#64) ∧ h' = { }"
+   "gives": "∃ dN envN, List.find? (fun x => x.name == \"l_callInc\") LeanNative.Proofs.Ingest.IngestPartWitness.made.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params [LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 x] [] = some envN ∧ LeanNative.Semantics.OmniEval LeanNative.Proofs.Ingest.IngestPartWitness.made envN [] { } dN.body fun v h' => v = LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 (x + 1#64) ∧ h' = { }",
+   "statement": "1cd0baad3084e24d882c5a2441ab998bbb18dad749e558f5bde3710723184ca8"
   },
   "LeanNative.Proofs.Ingest.IngestPartWitness.whole_rejected": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWitness.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Ingest.progSimFrag LeanNative.Proofs.Ingest.IngestPartWitness.whole LeanNative.Proofs.Ingest.IngestSoundWitness.callees = false"
+   "gives": "LeanNative.Proofs.Ingest.progSimFrag LeanNative.Proofs.Ingest.IngestPartWitness.whole LeanNative.Proofs.Ingest.IngestSoundWitness.callees = false",
+   "statement": "f646e89f05fac109d11614469cc0b8934533e1f48c1f6e900813b727f51219b4"
   },
   "LeanNative.Proofs.Ingest.IngestPartWitness.open_part_rejected": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWitness.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Ingest.closedPartOK \"\" LeanNative.Proofs.Ingest.IngestSoundWitness.callees LeanNative.Proofs.Ingest.IngestPartWitness.whole.decls [`callInc] made = false"
+   "gives": "LeanNative.Proofs.Ingest.closedPartOK \"\" LeanNative.Proofs.Ingest.IngestSoundWitness.callees LeanNative.Proofs.Ingest.IngestPartWitness.whole.decls [`callInc] produced = false",
+   "statement": "64bdc4c5e8a7ae387529fe10a0fd6d4acc32d8dac1d3d2992d6d527a49264063"
   },
   "LeanNative.Proofs.Ingest.IngestPartWitness.tabled_callee_rejected": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWitness.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Ingest.closedPartOK \"\" LeanNative.Proofs.Ingest.IngestPartWitness.tabledCallees LeanNative.Proofs.Ingest.IngestPartWitness.whole.decls [`callInc] made = false"
+   "gives": "LeanNative.Proofs.Ingest.closedPartOK \"\" LeanNative.Proofs.Ingest.IngestPartWitness.tabledCallees LeanNative.Proofs.Ingest.IngestPartWitness.whole.decls [`callInc] produced = false",
+   "statement": "939ff6b17aca3987cd0c119cb3dc7a83909c14149c75814889531e1f915e7974"
   },
   "LeanNative.Proofs.Ingest.IngestPartWitness.wrong_module_rejected": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWitness.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Ingest.closedPartOK \"\" LeanNative.Proofs.Ingest.IngestSoundWitness.callees LeanNative.Proofs.Ingest.IngestPartWitness.whole.decls LeanNative.Proofs.Ingest.IngestPartWitness.keep [LeanNative.Proofs.Ingest.IngestSoundWitness.lowered LeanNative.Proofs.sampleImpureAddOneLCNF, LeanNative.Proofs.Ingest.IngestPartWitness.wrongDecl] = false"
+   "gives": "LeanNative.Proofs.Ingest.closedPartOK \"\" LeanNative.Proofs.Ingest.IngestSoundWitness.callees LeanNative.Proofs.Ingest.IngestPartWitness.whole.decls LeanNative.Proofs.Ingest.IngestPartWitness.keep [LeanNative.Proofs.Ingest.IngestSoundWitness.lowered LeanNative.Proofs.sampleImpureAddOneLCNF, LeanNative.Proofs.Ingest.IngestPartWitness.wrongDecl] = false",
+   "statement": "1eb32d2652dcb32655371655a59a95e19f6c3459c17fbabec6816c143c734f29"
   },
   "LeanNative.Proofs.Ingest.loweredIn_ingest": {
    "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
@@ -3766,7 +3793,8 @@
      "type": "d ∈ ds"
     }
    ],
-   "gives": "∃ ds, LeanNative.Proofs.Ingest.ingestDecls pkgPfx callees S = Except.ok ds ∧ ∀ (d : LeanNative.IR.LNIR0.Decl), d ∈ ds → List.find? (fun x => x.name == d.name) made = some d"
+   "gives": "∃ ds, LeanNative.Proofs.Ingest.ingestDecls pkgPfx callees S = Except.ok ds ∧ ∀ (d : LeanNative.IR.LNIR0.Decl), d ∈ ds → List.find? (fun x => x.name == d.name) made = some d",
+   "statement": "eceb77777e00ef77585ccc8e38a665c04880f6b64eba7212a48e1dc37ee7b3f1"
   },
   "LeanNative.Proofs.Ingest.ingest_validated_unique": {
    "file": "LeanNative/Proofs/Ingest/IngestCert.lean",
@@ -3791,7 +3819,8 @@
      "type": "LeanNative.Proofs.Ingest.validateDecl src d' pkgPfx 16384 callees = true"
     }
    ],
-   "gives": "d' = d"
+   "gives": "d' = d",
+   "statement": "bfeb9a4be62385cd00bb135bd944c77a42d6ceec81fe7fad2608bf42f00878bb"
   },
   "LeanNative.Proofs.Ingest.ingest_validated_unique_core": {
    "file": "LeanNative/Proofs/Ingest/IngestCert.lean",
@@ -3816,19 +3845,22 @@
      "type": "LeanNative.IR.IngestValidate.validateDecl src d' pkgPfx 16384 callees = true"
     }
    ],
-   "gives": "d' = d"
+   "gives": "d' = d",
+   "statement": "841033ce6fffe507ba31fc7ccc6bb03556678a6d5507d2b8625d5b51946e63bd"
   },
   "LeanNative.IR.IngestValidate.validatedByAny_eq": {
    "file": "LeanNative/IR/IngestValidate.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.IR.IngestValidate.validatedByAny (List.map (fun s => (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx s.name, s)) srcs) d pkgPfx fuel callees = srcs.any fun s => LeanNative.IR.IngestValidate.validateDecl s d pkgPfx fuel callees"
+   "gives": "LeanNative.IR.IngestValidate.validatedByAny (List.map (fun s => (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx s.name, s)) srcs) d pkgPfx fuel callees = srcs.any fun s => LeanNative.IR.IngestValidate.validateDecl s d pkgPfx fuel callees",
+   "statement": "156264041635a2ed773325dcb8a838365966a7be80fe79bcfd3166cc398a5285"
   },
   "LeanNative.Proofs.Ingest.validateDecl_eq_core": {
    "file": "LeanNative/Proofs/Ingest/IngestCert.lean",
    "package": "main",
    "premises": [],
-   "gives": "@LeanNative.Proofs.Ingest.validateDecl = @LeanNative.IR.IngestValidate.validateDecl"
+   "gives": "@LeanNative.Proofs.Ingest.validateDecl = @LeanNative.IR.IngestValidate.validateDecl",
+   "statement": "a493539a7597ee42c99086b88a88fc4f436fc181fea8eab94cef6b39ee1961ec"
   },
   "LeanNative.Proofs.Ingest.validateDecl_unique": {
    "file": "LeanNative/Proofs/Ingest/IngestCert.lean",
@@ -3848,7 +3880,8 @@
     }
    ],
    "gives": "d₁ = d₂",
-   "not_audited": "a step of `ingest_validated_unique`, which is listed."
+   "not_audited": "a step of `ingest_validated_unique`, which is listed.",
+   "statement": "61ee7bac33c44e064e39f67b5bfc72d4dcb2e33f998567238d9147a85d748926"
   },
   "LeanNative.Dataflow.wireCheckedDataflowModule_decl_sound": {
    "file": "LeanNative/Proofs/Dataflow/WireSoundness.lean",
@@ -3861,7 +3894,8 @@
      "type": "(d, d') ∈ m.decls.zip ds"
     }
    ],
-   "gives": "have ds := (LeanNative.Driver.BuildExe.wireCheckedDataflowModule m cs).fst.decls; ds.length = m.decls.length ∧ ∀ (d d' : LeanNative.IR.LNIR0.Decl), (d, d') ∈ m.decls.zip ds → d' = d ∨ ∃ src, List.find? (fun c => c.fst == d.name) cs = some (d.name, src) ∧ d' = LeanNative.Driver.BuildExe.tryCheckedDataflow d src ∧ d' ≠ d ∧ ∃ b norm z, LeanNative.Dataflow.checkedCandidate d src = some (b, d'.body) ∧ LeanNative.Dataflow.Extract.zetaNorm 64 src = some norm ∧ ∀ (n : UInt64), have sum := List.foldl LeanNative.Dataflow.squareStep z (List.range n.toNat); LeanNative.Dataflow.Extract.evalRecognizedExpr norm (LeanNative.Dataflow.Extract.exprEnv n) = some (LeanNative.Dataflow.Extract.Value.scalar sum) ∧ ∃ env, LeanNative.Semantics.bindParamList d.params [LeanNative.Dataflow.word n] [] = some env ∧ LeanNative.Semantics.OmniEval { } env [] { } d'.body (LeanNative.Dataflow.returns sum)"
+   "gives": "have ds := (LeanNative.Driver.BuildExe.wireCheckedDataflowModule m cs).fst.decls; ds.length = m.decls.length ∧ ∀ (d d' : LeanNative.IR.LNIR0.Decl), (d, d') ∈ m.decls.zip ds → d' = d ∨ ∃ src, List.find? (fun c => c.fst == d.name) cs = some (d.name, src) ∧ d' = LeanNative.Driver.BuildExe.tryCheckedDataflow d src ∧ d' ≠ d ∧ ∃ b norm z, LeanNative.Dataflow.checkedCandidate d src = some (b, d'.body) ∧ LeanNative.Dataflow.Extract.zetaNorm 64 src = some norm ∧ ∀ (n : UInt64), have sum := List.foldl LeanNative.Dataflow.squareStep z (List.range n.toNat); LeanNative.Dataflow.Extract.evalRecognizedExpr norm (LeanNative.Dataflow.Extract.exprEnv n) = some (LeanNative.Dataflow.Extract.Value.scalar sum) ∧ ∃ env, LeanNative.Semantics.bindParamList d.params [LeanNative.Dataflow.word n] [] = some env ∧ LeanNative.Semantics.OmniEval { } env [] { } d'.body (LeanNative.Dataflow.returns sum)",
+   "statement": "3776f0a678f7f40689c28650f5327cabbf472bbd50894ef2ae2cd4e40811dea4"
   },
   "LeanNative.Dataflow.dataflowCandidates_lookup_sound": {
    "file": "LeanNative/Proofs/Dataflow/WireSoundness.lean",
@@ -3874,7 +3908,8 @@
      "type": "List.find? (fun c => c.fst == d.name) (LeanNative.Driver.BuildExe.dataflowCandidates env pkg) = some (sym, src)"
     }
    ],
-   "gives": "sym = d.name ∧ ∃ n, n ∈ List.map (fun x => x.snd.name) (PersistentHashMap.toList (Compiler.LCNF.impureExt.getState env)) ∧ ∃ ci, env.find? n = some (ConstantInfo.defnInfo ci) ∧ LeanNative.IR.LCNFIngest.mangleDeclName pkg n = d.name ∧ ci.value = src"
+   "gives": "sym = d.name ∧ ∃ n, n ∈ List.map (fun x => x.snd.name) (PersistentHashMap.toList (Compiler.LCNF.impureExt.getState env)) ∧ ∃ ci, env.find? n = some (ConstantInfo.defnInfo ci) ∧ LeanNative.IR.LCNFIngest.mangleDeclName pkg n = d.name ∧ ci.value = src",
+   "statement": "b999fe05c0941e981cc707755352a8904a7f621210260504a79b5ad01c406c20"
   },
   "LeanNative.Dataflow.tryCheckedDataflow_sound": {
    "file": "LeanNative/Proofs/Dataflow/CheckedSoundness.lean",
@@ -3887,7 +3922,8 @@
      "type": "LeanNative.Dataflow.checkedCandidate d src = some (b, body)"
     }
    ],
-   "gives": "LeanNative.Driver.BuildExe.dataflowSig? d = some b ∧ LeanNative.Driver.BuildExe.tryCheckedDataflow d src = { name := d.name, params := d.params, retTy := d.retTy, body := body, recursive := d.recursive } ∧ ∃ norm z, LeanNative.Dataflow.Extract.zetaNorm 64 src = some norm ∧ ∀ (n : UInt64), have sum := List.foldl LeanNative.Dataflow.squareStep z (List.range n.toNat); LeanNative.Dataflow.Extract.evalRecognizedExpr norm (LeanNative.Dataflow.Extract.exprEnv n) = some (LeanNative.Dataflow.Extract.Value.scalar sum) ∧ ∃ env, LeanNative.Semantics.bindParamList d.params [LeanNative.Dataflow.word n] [] = some env ∧ LeanNative.Semantics.OmniEval { } env [] { } (LeanNative.Driver.BuildExe.tryCheckedDataflow d src).body (LeanNative.Dataflow.returns sum)"
+   "gives": "LeanNative.Driver.BuildExe.dataflowSig? d = some b ∧ LeanNative.Driver.BuildExe.tryCheckedDataflow d src = { name := d.name, params := d.params, retTy := d.retTy, body := body, recursive := d.recursive } ∧ ∃ norm z, LeanNative.Dataflow.Extract.zetaNorm 64 src = some norm ∧ ∀ (n : UInt64), have sum := List.foldl LeanNative.Dataflow.squareStep z (List.range n.toNat); LeanNative.Dataflow.Extract.evalRecognizedExpr norm (LeanNative.Dataflow.Extract.exprEnv n) = some (LeanNative.Dataflow.Extract.Value.scalar sum) ∧ ∃ env, LeanNative.Semantics.bindParamList d.params [LeanNative.Dataflow.word n] [] = some env ∧ LeanNative.Semantics.OmniEval { } env [] { } (LeanNative.Driver.BuildExe.tryCheckedDataflow d src).body (LeanNative.Dataflow.returns sum)",
+   "statement": "60fc132283fd8e37db54005e257c9b78ee4add84c5f22063e9d07a4102a090c4"
   },
   "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp": {
    "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
@@ -3966,7 +4002,8 @@
      "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineUp.startAdm m (LeanNative.Transform.optimizeModule m).fst"
+   "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineUp.startAdm m (LeanNative.Transform.optimizeModule m).fst",
+   "statement": "6f041161727ad50909e1a20b18b4866d485f82ad41feb08ce578d3d9c9c78656"
   },
   "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own": {
    "file": "LeanNative/Proofs/Passes/InlComp.lean",
@@ -4045,7 +4082,8 @@
      "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.Own.ModRefinesOn (fun x => x ∈ S) ext LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm m (LeanNative.Transform.optimizeModule m).fst"
+   "gives": "LeanNative.Proofs.Passes.Own.ModRefinesOn (fun x => x ∈ S) ext LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm m (LeanNative.Transform.optimizeModule m).fst",
+   "statement": "0a7447bed094cb5c712583eaa6cc1ea32a68315934242dbf7af6de7417d30042"
   },
   "LeanNative.Proofs.Passes.Own.extOwnSig_tableSig": {
    "file": "LeanNative/Proofs/Passes/OwnTable.lean",
@@ -4070,7 +4108,8 @@
      "type": "LeanNative.Proofs.Passes.Own.CallPre (LeanNative.Proofs.Passes.Own.tableSig t fn args.length).fst args h R"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.Own.ExtOwnSig (LeanNative.Proofs.Passes.Own.tableSig t) ext"
+   "gives": "LeanNative.Proofs.Passes.Own.ExtOwnSig (LeanNative.Proofs.Passes.Own.tableSig t) ext",
+   "statement": "ba8cbd64da75c6f2463a44e064fd94c956474a16f2d012f701b62f5718be58b8"
   },
   "LeanNative.Proofs.Passes.Own.rowLaw_of_tableSig": {
    "file": "LeanNative/Proofs/Passes/OwnTable.lean",
@@ -4107,7 +4146,8 @@
      "type": "LeanNative.Proofs.Passes.Own.CallPre r.snd.fst args h R"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.Own.RowLaw ext r"
+   "gives": "LeanNative.Proofs.Passes.Own.RowLaw ext r",
+   "statement": "2120f383ef85747279bb25bf0aa3c92d2aee9971cefa1c32c5339d028bfd076f"
   },
   "LeanNative.Proofs.Passes.Own.extOwnSig_empty": {
    "file": "LeanNative/Proofs/Passes/OwnTable.lean",
@@ -4126,7 +4166,8 @@
      "type": "LeanNative.Proofs.Passes.Own.CallPre (LeanNative.Proofs.Passes.Own.tableSig [] fn args.length).fst args h R"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.Own.ExtOwnSig (LeanNative.Proofs.Passes.Own.tableSig []) ext"
+   "gives": "LeanNative.Proofs.Passes.Own.ExtOwnSig (LeanNative.Proofs.Passes.Own.tableSig []) ext",
+   "statement": "f96699b2153864d88abf5d033b99e6bacbdf148031babbebd91932077d50e819"
   },
   "LeanNative.Proofs.Passes.Own.rowLaw_const": {
    "file": "LeanNative/Proofs/Passes/OwnTable.lean",
@@ -4163,25 +4204,29 @@
      "type": "r.snd.snd = false"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.Own.RowLaw LeanNative.Proofs.Passes.Own.extConst r"
+   "gives": "LeanNative.Proofs.Passes.Own.RowLaw LeanNative.Proofs.Passes.Own.extConst r",
+   "statement": "bc67b30b790fdf6f203c6e7da1f7a32f329e3979b0de44693b29bf91d39e6491"
   },
   "LeanNative.Proofs.Passes.Own.giveBorrowed_not_rowLaw": {
    "file": "LeanNative/Proofs/Passes/OwnTable.lean",
    "package": "main",
    "premises": [],
-   "gives": "¬LeanNative.Proofs.Passes.Own.RowLaw LeanNative.Proofs.Passes.Own.extGiveBorrowed (fn, [{ id := 0, ty := LeanNative.IR.LNIRType.obj, borrow := true }], false)"
+   "gives": "¬LeanNative.Proofs.Passes.Own.RowLaw LeanNative.Proofs.Passes.Own.extGiveBorrowed (fn, [{ id := 0, ty := LeanNative.IR.LNIRType.obj, borrow := true }], false)",
+   "statement": "c641cb3304f269f7c4db8834cf991102af4b129aca8942df11738e63db997c3b"
   },
   "LeanNative.Transform.optimizeModuleCore_eq": {
    "file": "LeanNative/Transform/Pipeline.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Transform.optimizeModuleCore m = (LeanNative.Transform.optimizeModule m).fst"
+   "gives": "LeanNative.Transform.optimizeModuleCore m = (LeanNative.Transform.optimizeModule m).fst",
+   "statement": "8ccd414fdc6d3e26068d5d8edb827e63c8c68d066d4525995a709e0e3e91fe30"
   },
   "LeanNative.Proofs.Passes.InlineForward.guard_eq": {
    "file": "LeanNative/Proofs/Passes/InlineForward.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Transform.InlineGuard.runModule m = if LeanNative.Transform.InlineGuard.inlineForwardOK m = true then LeanNative.Transform.InlineCases.runModule m else m"
+   "gives": "LeanNative.Transform.InlineGuard.runModule m = if LeanNative.Transform.InlineGuard.inlineForwardOK m = true then LeanNative.Transform.InlineCases.runModule m else m",
+   "statement": "480985978d29ffd7a7a95bba8421d8262759d76f57adb5a88f061275c3cd7ac7"
   },
   "LeanNative.Proofs.Passes.InlineForward.guardForward_modRefines": {
    "file": "LeanNative/Proofs/Passes/InlineForward.lean",
@@ -4218,7 +4263,8 @@
      "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext LeanNative.Proofs.Passes.InlineForward.inlineAdm m (LeanNative.Transform.CopyForward.runModule (LeanNative.Transform.InlineGuard.runModule m))"
+   "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext LeanNative.Proofs.Passes.InlineForward.inlineAdm m (LeanNative.Transform.CopyForward.runModule (LeanNative.Transform.InlineGuard.runModule m))",
+   "statement": "5ae5d0d9a4eb3198a7130b9b0407dd833b0938ce5142ed898220bbadf976d3b1"
   },
   "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines": {
    "file": "LeanNative/Proofs/Passes/PipelineRefines.lean",
@@ -4303,25 +4349,29 @@
      "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext (fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) m (LeanNative.Transform.optimizeModule m).fst"
+   "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext (fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) m (LeanNative.Transform.optimizeModule m).fst",
+   "statement": "8017ab8cf76843808cb8ec348a6257227eb1ada4933a10251745623995473101"
   },
   "LeanNative.Proofs.Passes.PipelineUp.projModule_run": {
    "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
    "package": "main",
    "premises": [],
-   "gives": "∃ d', List.find? (fun x => x.name == \"f\") (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.PipelineUp.projModule).fst.decls = some d' ∧ LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf LeanNative.Proofs.Passes.PipelineRefines.model' (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.PipelineUp.projModule).fst) LeanNative.Proofs.Passes.PipelineUp.projEnv [] LeanNative.Proofs.Passes.PipelineUp.projHeap d'.body LeanNative.Proofs.Passes.PipelineUp.projPost"
+   "gives": "∃ d', List.find? (fun x => x.name == \"f\") (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.PipelineUp.projModule).fst.decls = some d' ∧ LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf LeanNative.Proofs.Passes.PipelineRefines.model' (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.PipelineUp.projModule).fst) LeanNative.Proofs.Passes.PipelineUp.projEnv [] LeanNative.Proofs.Passes.PipelineUp.projHeap d'.body LeanNative.Proofs.Passes.PipelineUp.projPost",
+   "statement": "88b421c88846120fd878a0644a713810ef12627de965afc9b221a666a2911573"
   },
   "LeanNative.Proofs.Passes.PipelineInline.typeModule_run": {
    "file": "LeanNative/Proofs/Passes/PipelineInline.lean",
    "package": "main",
    "premises": [],
-   "gives": "∃ d', List.find? (fun x => x.name == \"f\") (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.InlineUpReject.typeModule).fst.decls = some d' ∧ LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf LeanNative.Proofs.Passes.PipelineRefines.model' (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.InlineUpReject.typeModule).fst) [(0, LeanNative.Semantics.Val.ptr 0)] [] LeanNative.Proofs.Passes.PerceusReuseReject.heap0 d'.body LeanNative.Proofs.Passes.PerceusReuseReject.retZero"
+   "gives": "∃ d', List.find? (fun x => x.name == \"f\") (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.InlineUpReject.typeModule).fst.decls = some d' ∧ LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf LeanNative.Proofs.Passes.PipelineRefines.model' (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.InlineUpReject.typeModule).fst) [(0, LeanNative.Semantics.Val.ptr 0)] [] LeanNative.Proofs.Passes.PerceusReuseReject.heap0 d'.body LeanNative.Proofs.Passes.PerceusReuseReject.retZero",
+   "statement": "443699f9f4f4ebfdf0b976a2b9f61076255c47e629e1b757c0f7229e9341df6a"
   },
   "LeanNative.Proofs.Passes.PipelineInline.typeModule_unguarded": {
    "file": "LeanNative/Proofs/Passes/PipelineInline.lean",
    "package": "main",
    "premises": [],
-   "gives": "¬LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineUp.startAdm LeanNative.Proofs.Passes.InlineUpReject.typeModule (LeanNative.Proofs.Passes.PipelineInline.unguarded LeanNative.Proofs.Passes.InlineUpReject.typeModule)"
+   "gives": "¬LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineUp.startAdm LeanNative.Proofs.Passes.InlineUpReject.typeModule (LeanNative.Proofs.Passes.PipelineInline.unguarded LeanNative.Proofs.Passes.InlineUpReject.typeModule)",
+   "statement": "5ec30fe68cc0241cefb3739edd522e5f8eb1cbe8e19bc943eb6de0c64e8cbc1c"
   },
   "LeanNative.Replace.install_ok": {
    "file": "LeanNative/Proofs/Replace/InstallProof.lean",
@@ -4358,7 +4408,8 @@
      "type": "LeanNative.Semantics.OmniEval P (env.bind dst (LeanNative.Replace.word (k.value xs))) jps h rest Q"
     }
    ],
-   "gives": "LeanNative.Replace.Installed m f k m' ∧ ∀ (P : LeanNative.Semantics.ProgEnv), P.decls = m'.decls → LeanNative.Replace.CallOK P f k"
+   "gives": "LeanNative.Replace.Installed m f k m' ∧ ∀ (P : LeanNative.Semantics.ProgEnv), P.decls = m'.decls → LeanNative.Replace.CallOK P f k",
+   "statement": "2dbe68b76a79ef6f6d916e48ed9ccb29073d947069f4d9c10c220b365b6e89f3"
   },
   "LeanNative.Replace.install_source": {
    "file": "LeanNative/Proofs/Replace/InstallProof.lean",
@@ -4407,7 +4458,8 @@
      "type": "LeanNative.Semantics.OmniEval P (env.bind dst (LeanNative.Replace.word (LeanNative.Replace.apply k.params g xs))) jps heap rest Q"
     }
    ],
-   "gives": "LeanNative.Semantics.OmniEval P env jps heap (LeanNative.IR.LNIR0.Code.call dst (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i64) f vars rest) Q"
+   "gives": "LeanNative.Semantics.OmniEval P env jps heap (LeanNative.IR.LNIR0.Code.call dst (LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i64) f vars rest) Q",
+   "statement": "af491ed3016879f17fa32c9486ab4df878e4b7e0b3c06c37922612ba4c1e587d"
   },
   "LeanNative.Replace.every_call_words": {
    "file": "LeanNative/Proofs/Replace/CallersProof.lean",
@@ -4468,7 +4520,8 @@
      "type": "LeanNative.Semantics.OmniEval (LeanNative.Replace.sourceProg P f k g) env [] heap d.body Q"
     }
    ],
-   "gives": "LeanNative.Semantics.OmniEval (LeanNative.Replace.wordsProg P f k g) env [] heap d.body fun v t => Q v t ∧ LeanNative.Replace.HasTy v d.retTy"
+   "gives": "LeanNative.Semantics.OmniEval (LeanNative.Replace.wordsProg P f k g) env [] heap d.body fun v t => Q v t ∧ LeanNative.Replace.HasTy v d.retTy",
+   "statement": "98b5afdee4b2ae0eb93e6f9e16980fe216f1616ce18e413adfc6ca463742f384"
   },
   "LeanNative.Replace.installed_program": {
    "file": "LeanNative/Proofs/Replace/CallersProof.lean",
@@ -4541,7 +4594,8 @@
      "type": "LeanNative.Semantics.OmniEval (LeanNative.Replace.sourceProg P f k g) env [] heap d.body Q"
     }
    ],
-   "gives": "LeanNative.Semantics.OmniEval P env [] heap d.body fun v t => Q v t ∧ LeanNative.Replace.HasTy v d.retTy"
+   "gives": "LeanNative.Semantics.OmniEval P env [] heap d.body fun v t => Q v t ∧ LeanNative.Replace.HasTy v d.retTy",
+   "statement": "f17dc0ca5e4dcc68513ba139f4109f42a50e642665031ef5e800eee2f52204bf"
   },
   "LeanNative.Replace.lower_ok": {
    "file": "LeanNative/Proofs/Replace/LowerProof.lean",
@@ -4584,7 +4638,8 @@
      "type": "LeanNative.Semantics.OmniEval P (env.bind dst (LeanNative.Replace.word (k.value xs))) jps h rest Q"
     }
    ],
-   "gives": "LeanNative.Replace.LowerSpec LeanNative.Replace.lower"
+   "gives": "LeanNative.Replace.LowerSpec LeanNative.Replace.lower",
+   "statement": "82ebd904a1a42bbe45796d17250716d1988aef0b521b6496f82e127a7ff02d42"
   },
   "LeanNative.Proofs.Continuity.retained_lookup": {
    "file": "LeanNative/Proofs/Continuity/SelectionAndLookup.lean",
@@ -4603,7 +4658,8 @@
      "type": "d ∈ (LeanNative.Proofs.Continuity.selected filePath raw fb arch).decls"
     }
    ],
-   "gives": "(LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? d.name = some d ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? d.name = some d"
+   "gives": "(LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? d.name = some d ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? d.name = some d",
+   "statement": "ae80cbda5c314e2538cc69fcefcca82530a38331a71a4d5c4593f79ef86fc379"
   },
   "LeanNative.Proofs.Continuity.reachable_refused": {
    "file": "LeanNative/Proofs/Continuity/SelectionAndLookup.lean",
@@ -4622,7 +4678,8 @@
      "type": "(LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? name = none"
     }
    ],
-   "gives": "LeanNative.Proofs.Continuity.reachableGuard filePath raw fb names arch = false"
+   "gives": "LeanNative.Proofs.Continuity.reachableGuard filePath raw fb names arch = false",
+   "statement": "372ec84ad7fd1ebc4fae5fae30490803c1db847f693c13b038d98be4b7cdabce"
   },
   "LeanNative.Proofs.Continuity.closeNativeCone_eq_fastCone": {
    "file": "LeanNative/Proofs/Continuity/EmitContinuity.lean",
@@ -4635,7 +4692,8 @@
      "type": "(LeanNative.Backend.LLVMLower.lowerModuleChecked { moduleName := \"cone\", decls := (LeanNative.Proofs.Continuity.fastCone externSigs fuel decls fbs).fst, externSigs := externSigs } arch).isSome = true"
     }
    ],
-   "gives": "LeanNative.Driver.BuildExe.closeNativeCone arch externSigs (fun c => (LeanNative.Backend.LLVMLower.lowerModuleChecked c arch).isSome) fuel decls fbs = LeanNative.Proofs.Continuity.fastCone externSigs fuel decls fbs"
+   "gives": "LeanNative.Driver.BuildExe.closeNativeCone arch externSigs (fun c => (LeanNative.Backend.LLVMLower.lowerModuleChecked c arch).isSome) fuel decls fbs = LeanNative.Proofs.Continuity.fastCone externSigs fuel decls fbs",
+   "statement": "2d81f4bbefc1501ef3e67268d665193a5c05d44faaa27328b0ceedec5c03f3ef"
   },
   "LeanNative.Proofs.Continuity.guarded_lookup": {
    "file": "LeanNative/Proofs/Continuity/SelectionAndLookup.lean",
@@ -4654,7 +4712,8 @@
      "type": "name ∈ names"
     }
    ],
-   "gives": "∃ d, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? name = some d ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? name = some d"
+   "gives": "∃ d, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? name = some d ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? name = some d",
+   "statement": "da4d9d15db095d8bc2d34985f5a6b0b3652877d91ea341b72f2dbb52e90f7915"
   },
   "ThreadRules.markPar_sound": {
    "file": "LeanNative/Proofs/Par/Recognise.lean",
@@ -4667,7 +4726,8 @@
      "type": "ThreadRules.markPar d src = some (e, d')"
     }
    ],
-   "gives": "(d' = have __src := LeanNative.Replace.lower d.name (ThreadRules.seqK (ThreadRules.Plan.sum e)); { name := __src.name, params := __src.params, retTy := __src.retTy, body := __src.body, recursive := true }) ∧ ∃ norm, LeanNative.Dataflow.Extract.zetaNorm 64 src = some norm ∧ ∀ (P : LeanNative.Semantics.ProgEnv) (heap : LeanNative.Semantics.Heap) (n : UInt64), ∃ s env, LeanNative.Dataflow.Extract.evalRecognizedExpr norm (LeanNative.Dataflow.Extract.exprEnv n) = some (LeanNative.Dataflow.Extract.Value.scalar s) ∧ LeanNative.Semantics.bindParamList d'.params [LeanNative.Dataflow.word n] [] = some env ∧ LeanNative.Semantics.OmniEval P env [] heap d'.body fun v heap' => v = LeanNative.Dataflow.word s ∧ heap' = heap"
+   "gives": "(d' = have __src := LeanNative.Replace.lower d.name (ThreadRules.seqK (ThreadRules.Plan.sum e)); { name := __src.name, params := __src.params, retTy := __src.retTy, body := __src.body, recursive := true }) ∧ ∃ norm, LeanNative.Dataflow.Extract.zetaNorm 64 src = some norm ∧ ∀ (P : LeanNative.Semantics.ProgEnv) (heap : LeanNative.Semantics.Heap) (n : UInt64), ∃ s env, LeanNative.Dataflow.Extract.evalRecognizedExpr norm (LeanNative.Dataflow.Extract.exprEnv n) = some (LeanNative.Dataflow.Extract.Value.scalar s) ∧ LeanNative.Semantics.bindParamList d'.params [LeanNative.Dataflow.word n] [] = some env ∧ LeanNative.Semantics.OmniEval P env [] heap d'.body fun v heap' => v = LeanNative.Dataflow.word s ∧ heap' = heap",
+   "statement": "3a9ce1be5c64652228618f06b1ca2c74d6419d98e1ffbdb13264dd6496d20cd1"
   },
   "ThreadRules.markSum_sound": {
    "file": "LeanNative/Proofs/Par/Sum.lean",
@@ -4680,7 +4740,8 @@
      "type": "ThreadRules.markSum d l = some (p, d')"
     }
    ],
-   "gives": "∃ o e, p = ThreadRules.Plan.sum e o ∧ l.term? = some (o, e) ∧ ThreadRules.ownE e = true ∧ (d' = have __src := LeanNative.Replace.lower d.name (ThreadRules.seqK (ThreadRules.Plan.sum e o)); { name := __src.name, params := __src.params, retTy := __src.retTy, body := __src.body, recursive := true }) ∧ ∃ g, ThreadRules.Den [] l.source (UInt64 → UInt64) g ∧ ∀ (n : UInt64), (ThreadRules.seqK (ThreadRules.Plan.sum e o)).run [LeanNative.Replace.Val.u64 n] = g n"
+   "gives": "∃ o e, p = ThreadRules.Plan.sum e o ∧ l.term? = some (o, e) ∧ ThreadRules.ownE e = true ∧ (d' = have __src := LeanNative.Replace.lower d.name (ThreadRules.seqK (ThreadRules.Plan.sum e o)); { name := __src.name, params := __src.params, retTy := __src.retTy, body := __src.body, recursive := true }) ∧ ∃ g, ThreadRules.Den [] l.source (UInt64 → UInt64) g ∧ ∀ (n : UInt64), (ThreadRules.seqK (ThreadRules.Plan.sum e o)).run [LeanNative.Replace.Val.u64 n] = g n",
+   "statement": "076151e141a1326aba00088053a4f74ca0d776f284d55200620230862480fa11"
   },
   "ThreadRules.markFold_sound": {
    "file": "LeanNative/Proofs/Par/MarkFold.lean",
@@ -4699,7 +4760,8 @@
      "type": "b.size < 2 ^ 64"
     }
    ],
-   "gives": "p = ThreadRules.Plan.fold F ∧ (d' = have __src := ThreadRules.seqDecl d.name (ThreadRules.Plan.fold F); { name := __src.name, params := __src.params, retTy := __src.retTy, body := __src.body, recursive := true }) ∧ F.Ok ∧ ∃ g, ThreadRules.Den [] F.source (ByteArray → (ThreadRules.S.width F.widths F.finish).T) g ∧ ∀ (b : ByteArray), b.size < 2 ^ 64 → (LeanNative.Replace.Exp.eval [] 0 ((ThreadRules.seqK (ThreadRules.Plan.fold F)).run [LeanNative.Replace.Val.u64 (UInt64.ofNat b.size), LeanNative.Replace.Val.bytes b]) (ThreadRules.Plan.fold F).finish).toNat = (ThreadRules.S.width F.widths F.finish).num (g b)"
+   "gives": "p = ThreadRules.Plan.fold F ∧ (d' = have __src := ThreadRules.seqDecl d.name (ThreadRules.Plan.fold F); { name := __src.name, params := __src.params, retTy := __src.retTy, body := __src.body, recursive := true }) ∧ F.Ok ∧ ∃ g, ThreadRules.Den [] F.source (ByteArray → (ThreadRules.S.width F.widths F.finish).T) g ∧ ∀ (b : ByteArray), b.size < 2 ^ 64 → (LeanNative.Replace.Exp.eval [] 0 ((ThreadRules.seqK (ThreadRules.Plan.fold F)).run [LeanNative.Replace.Val.u64 (UInt64.ofNat b.size), LeanNative.Replace.Val.bytes b]) (ThreadRules.Plan.fold F).finish).toNat = (ThreadRules.S.width F.widths F.finish).num (g b)",
+   "statement": "b44102a56f8b15bb96c5ea5ee9ec1444aeca5e4981109d2de6efc8a9e89867c0"
   },
   "ThreadRules.sum_module_source": {
    "file": "LeanNative/Proofs/Par/Sum.lean",
@@ -4766,7 +4828,8 @@
      "type": "F ≤ f"
     }
    ],
-   "gives": "∃ g, ThreadRules.Den [] l.source (UInt64 → UInt64) g ∧ ∀ {O : ThreadRules.LL.Oracle} (R : ThreadRules.LL.Runtime O) {gl : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)} {a : BitVec 64}, List.lookup (ThreadRules.startName f) gl = some a → ∀ (T : ThreadRules.LL.Threads O R.Room ThreadRules.LL.rtNames ll gl (ThreadRules.startName f) a) (n : UInt64) {μ : LeanNative.Backend.TargetIR.ByteMem}, ThreadRules.LL.Heap μ → R.Room ((2 + T.cost) * W) μ → ∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl ThreadRules.w64 f [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 n.toBitVec] μ (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 (g n).toBitVec) μ'"
+   "gives": "∃ g, ThreadRules.Den [] l.source (UInt64 → UInt64) g ∧ ∀ {O : ThreadRules.LL.Oracle} (R : ThreadRules.LL.Runtime O) {gl : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)} {a : BitVec 64}, List.lookup (ThreadRules.startName f) gl = some a → ∀ (T : ThreadRules.LL.Threads O R.Room ThreadRules.LL.rtNames ll gl (ThreadRules.startName f) a) (n : UInt64) {μ : LeanNative.Backend.TargetIR.ByteMem}, ThreadRules.LL.Heap μ → R.Room ((2 + T.cost) * W) μ → ∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl ThreadRules.w64 f [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 n.toBitVec] μ (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 (g n).toBitVec) μ'",
+   "statement": "40721d9b4343b76a47dd70c6bb7b1270f2b69b142018e470c42c4e5da97db184"
   },
   "ThreadRules.fold_module_source": {
    "file": "LeanNative/Proofs/Par/MarkFold.lean",
@@ -4833,7 +4896,8 @@
      "type": "F ≤ f"
     }
    ],
-   "gives": "∃ g, ThreadRules.Den [] F.source (ByteArray → (ThreadRules.S.width F.widths F.finish).T) g ∧ ∀ {O : ThreadRules.LL.Oracle} (R : ThreadRules.LL.Runtime O) {gl : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)} {a : BitVec 64}, List.lookup (ThreadRules.startName f) gl = some a → ∀ (T : ThreadRules.LL.Threads O R.Room ThreadRules.LL.rtNames ll gl (ThreadRules.startName f) a) {μ : LeanNative.Backend.TargetIR.ByteMem} {a' : Nat} {d : ByteArray}, ThreadRules.LL.Arr μ a' d → ThreadRules.LL.Heap μ → R.Room ((2 + T.cost) * W) μ → ∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl (ThreadRules.LL.retT (ThreadRules.Plan.fold F)) f [LeanNative.Backend.LLVMAst.LLVMVal.ptr (BitVec.ofNat 64 a')] μ (LeanNative.Backend.LLVMAst.LLVMVal.bits (LeanNative.Backend.LLVMLower.intWidthOfScalar (ThreadRules.LL.scal (ThreadRules.Plan.fold F))) (BitVec.ofNat (LeanNative.Backend.LLVMLower.intWidthOfScalar (ThreadRules.LL.scal (ThreadRules.Plan.fold F))).bits ((ThreadRules.S.width F.widths F.finish).num (g d)))) μ'"
+   "gives": "∃ g, ThreadRules.Den [] F.source (ByteArray → (ThreadRules.S.width F.widths F.finish).T) g ∧ ∀ {O : ThreadRules.LL.Oracle} (R : ThreadRules.LL.Runtime O) {gl : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)} {a : BitVec 64}, List.lookup (ThreadRules.startName f) gl = some a → ∀ (T : ThreadRules.LL.Threads O R.Room ThreadRules.LL.rtNames ll gl (ThreadRules.startName f) a) {μ : LeanNative.Backend.TargetIR.ByteMem} {a' : Nat} {d : ByteArray}, ThreadRules.LL.Arr μ a' d → ThreadRules.LL.Heap μ → R.Room ((2 + T.cost) * W) μ → ∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl (ThreadRules.LL.retT (ThreadRules.Plan.fold F)) f [LeanNative.Backend.LLVMAst.LLVMVal.ptr (BitVec.ofNat 64 a')] μ (LeanNative.Backend.LLVMAst.LLVMVal.bits (LeanNative.Backend.LLVMLower.intWidthOfScalar (ThreadRules.LL.scal (ThreadRules.Plan.fold F))) (BitVec.ofNat (LeanNative.Backend.LLVMLower.intWidthOfScalar (ThreadRules.LL.scal (ThreadRules.Plan.fold F))).bits ((ThreadRules.S.width F.widths F.finish).num (g d)))) μ'",
+   "statement": "32bc29388b6680535adcb6b24897dd25cd763c15cb65911f666687f5de9d176c"
   },
   "ThreadRules.installPar_ok": {
    "file": "LeanNative/Proofs/Par/ParCheck.lean",
@@ -4888,7 +4952,8 @@
      "type": "s.fst = f"
     }
    ],
-   "gives": "(∀ (A : ThreadRules.Arrays), ThreadRules.ParCallOK A (ThreadRules.progOf A m') f e) ∧ ∃ pre post, m.decls = pre ++ ThreadRules.seqDecl f e :: post ∧ ThreadRules.parOk m' f e W minN = true ∧ (∀ (s : String × List LeanNative.IR.LNIRType × LeanNative.IR.LNIRType), s ∈ m.externSigs → (s.fst = f → s.snd = (e.params, e.ret)) ∧ ¬s.fst ∈ [ThreadRules.seqName f, ThreadRules.workerName f]) ∧ m' = { moduleName := m.moduleName, decls := pre ++ ThreadRules.parallelParts f e W minN ++ post, externSigs := ThreadRules.without f m.externSigs, constReads := m.constReads }"
+   "gives": "(∀ (A : ThreadRules.Arrays), ThreadRules.ParCallOK A (ThreadRules.progOf A m') f e) ∧ ∃ pre post, m.decls = pre ++ ThreadRules.seqDecl f e :: post ∧ ThreadRules.parOk m' f e W minN = true ∧ (∀ (s : String × List LeanNative.IR.LNIRType × LeanNative.IR.LNIRType), s ∈ m.externSigs → (s.fst = f → s.snd = (e.params, e.ret)) ∧ ¬s.fst ∈ [ThreadRules.seqName f, ThreadRules.workerName f]) ∧ m' = { moduleName := m.moduleName, decls := pre ++ ThreadRules.parallelParts f e W minN ++ post, externSigs := ThreadRules.without f m.externSigs, constReads := m.constReads }",
+   "statement": "8d7e06a7d407087b84fb5bbf957f2a243bddc798662a75c50550d8cfce27139e"
   },
   "ThreadRules.installPar_refines": {
    "file": "LeanNative/Proofs/Par/Refine.lean",
@@ -4967,7 +5032,8 @@
      "type": "LeanNative.Proofs.Passes.HeapRename.RJpsRel ρ jpsR jpsO"
     }
    ],
-   "gives": "LeanNative.Semantics.OmniEval { decls := m'.decls, extCall := ThreadRules.withThreads E m'.decls } envO jpsO hO c (LeanNative.Proofs.Passes.HeapRename.Lift n₀ ρ Q)"
+   "gives": "LeanNative.Semantics.OmniEval { decls := m'.decls, extCall := ThreadRules.withThreads E m'.decls } envO jpsO hO c (LeanNative.Proofs.Passes.HeapRename.Lift n₀ ρ Q)",
+   "statement": "001c18de014d8911380305f37ffdf6c723f53fc6f3a6dc5e24e4760ed8b09758"
   },
   "ThreadRules.installPar_observes": {
    "file": "LeanNative/Proofs/Par/Refine.lean",
@@ -5046,7 +5112,8 @@
      "type": "LeanNative.Semantics.OmniEval { decls := m.decls, extCall := E } env [] h c Q"
     }
    ],
-   "gives": "LeanNative.Semantics.OmniEval { decls := m'.decls, extCall := ThreadRules.withThreads E m'.decls } env [] h c Q"
+   "gives": "LeanNative.Semantics.OmniEval { decls := m'.decls, extCall := ThreadRules.withThreads E m'.decls } env [] h c Q",
+   "statement": "d5636179ebedf2c9626504756d75f8c0f08e080f6900799c6817c39f605168dc"
   },
   "LeanNative.Proofs.Lowering.LowerSim.lower_sim_callJ_closed": {
    "file": "LeanNative/Proofs/Lowering/LowerJPDag.lean",
@@ -5107,7 +5174,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ m).length + 4096 ≤ k"
     }
    ],
-   "gives": "∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll fn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d.retTy"
+   "gives": "∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll fn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d.retTy",
+   "statement": "6241458abb21cefa8325db60ee0777e90b739eba61442f07c50c845ac81f0280"
   },
   "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ": {
    "file": "LeanNative/Proofs/Lowering/PipeLowerJP.lean",
@@ -5204,7 +5272,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "∃ ll, LeanNative.Proofs.Lowering.LowerSim.lowerModuleFrag (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll llfn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy"
+   "gives": "∃ ll, LeanNative.Proofs.Lowering.LowerSim.lowerModuleFrag (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll llfn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "ca9e8db952ae6fce51af19a62af30c3ce5d6d7866c57010d26d886deed0d8a44"
   },
   "LeanNative.Proofs.Continuity.superset_execFn_eq": {
    "file": "LeanNative/Proofs/Continuity/EmitContinuity.lean",
@@ -5253,7 +5322,8 @@
      "type": "List.find? (fun x => x.name == sym) llSub.fns = some fn"
     }
    ],
-   "gives": "List.find? (fun x => x.name == sym) llSel.fns = List.find? (fun x => x.name == sym) llSub.fns ∧ ∀ (fn : LeanNative.Backend.LLVMAst.LLVMFn), List.find? (fun x => x.name == sym) llSub.fns = some fn → ∀ (args : List LeanNative.Backend.LLVMAst.LLVMVal) (fuel : Nat) (oracle : LeanNative.Backend.TargetIR.GlobalSym → List LeanNative.Backend.LLVMAst.LLVMVal → LeanNative.Backend.TargetIR.ByteMem → Option LeanNative.Backend.LLVMAst.ExtResult), LeanNative.Backend.LLVMAst.execFn llSel fn args fuel oracle = LeanNative.Backend.LLVMAst.execFn llSub fn args fuel oracle"
+   "gives": "List.find? (fun x => x.name == sym) llSel.fns = List.find? (fun x => x.name == sym) llSub.fns ∧ ∀ (fn : LeanNative.Backend.LLVMAst.LLVMFn), List.find? (fun x => x.name == sym) llSub.fns = some fn → ∀ (args : List LeanNative.Backend.LLVMAst.LLVMVal) (fuel : Nat) (oracle : LeanNative.Backend.TargetIR.GlobalSym → List LeanNative.Backend.LLVMAst.LLVMVal → LeanNative.Backend.TargetIR.ByteMem → Option LeanNative.Backend.LLVMAst.ExtResult), LeanNative.Backend.LLVMAst.execFn llSel fn args fuel oracle = LeanNative.Backend.LLVMAst.execFn llSub fn args fuel oracle",
+   "statement": "a1483e330fe3c8e4fc79291f94c5540ebfa2d07c7c780404b3e5acea9fb66fad"
   },
   "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim": {
    "file": "LeanNative/Proofs/Lowering/PipeLower.lean",
@@ -5356,7 +5426,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Transform.optimizeModule m).fst).length + 4096 ≤ k"
     }
    ],
-   "gives": "∃ ll, LeanNative.Proofs.Lowering.LowerSim.lowerModuleFrag (LeanNative.Transform.optimizeModule m).fst = some ll ∧ ∀ (fn : String) (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) m.decls = some d → fn ∈ S → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Transform.optimizeModule m).fst).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll llfn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy"
+   "gives": "∃ ll, LeanNative.Proofs.Lowering.LowerSim.lowerModuleFrag (LeanNative.Transform.optimizeModule m).fst = some ll ∧ ∀ (fn : String) (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) m.decls = some d → fn ∈ S → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Transform.optimizeModule m).fst).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll llfn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "4f74268c613e4eb76abcde8ab80f828571e966f5b5c3e31ef13c0d5f136b3cb2"
   },
   "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn": {
    "file": "LeanNative/Proofs/Lowering/PipeLowerDecl.lean",
@@ -5453,7 +5524,8 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "∃ ll, LeanNative.Proofs.Lowering.LowerSim.lowerModuleFrag (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll llfn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy"
+   "gives": "∃ ll, LeanNative.Proofs.Lowering.LowerSim.lowerModuleFrag (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll llfn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "0ed85699d73d9991d71b343e2e2beee2a0ecd49b75a26d67e7c0e21846bf8896"
   },
   "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem": {
    "file": "LeanNative/Proofs/Lowering/ObjPipe.lean",
@@ -5568,7 +5640,8 @@
      "type": "R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body)"
     }
    ],
-   "gives": "∃ ll, LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args → LeanNative.Proofs.Lowering.ObjRel.ValsBelow vals h.nextAddr → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h mem → LeanNative.Proofs.Lowering.ObjRel.HInv h → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body) → ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } llfn.params args = some σ ∧ (∀ (j : Nat), LeanNative.Backend.LLVMAst.execBlockBy (LeanNative.Proofs.Lowering.ObjRel.RC oracle ll k) llfn (j + 1) σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some lv) mem') ∧ Q v h' ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' ty v lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem' ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy"
+   "gives": "∃ ll, LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args → LeanNative.Proofs.Lowering.ObjRel.ValsBelow vals h.nextAddr → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h mem → LeanNative.Proofs.Lowering.ObjRel.HInv h → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body) → ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } llfn.params args = some σ ∧ (∀ (j : Nat), LeanNative.Backend.LLVMAst.execBlockBy (LeanNative.Proofs.Lowering.ObjRel.RC oracle ll k) llfn (j + 1) σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some lv) mem') ∧ Q v h' ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' ty v lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem' ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "50a37fa172774ddf819ee6442588d58856f75c22b0906871ef8d07ab18566c2a"
   },
   "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem": {
    "file": "LeanNative/Proofs/Continuity/ObjInterproc.lean",
@@ -5689,7 +5762,8 @@
      "type": "R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body)"
     }
    ],
-   "gives": "∃ ll, LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) arch = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args → LeanNative.Proofs.Lowering.ObjRel.ValsBelow vals h.nextAddr → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Continuity.scSubMod (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) scNames)).length ≤ k → LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h mem → LeanNative.Proofs.Lowering.ObjRel.HInv h → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body) → ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } llfn.params args = some σ ∧ ⋯ ∧ Q v h' ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' ty v lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem' ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy"
+   "gives": "∃ ll, LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) arch = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args → LeanNative.Proofs.Lowering.ObjRel.ValsBelow vals h.nextAddr → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Continuity.scSubMod (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) scNames)).length ≤ k → LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h mem → LeanNative.Proofs.Lowering.ObjRel.HInv h → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body) → ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } llfn.params args = some σ ∧ ⋯ ∧ Q v h' ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' ty v lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem' ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "0d21f4c0b6fe047df77ce7149c81678328e97dd3873b7abcadc319ea694c3b0b"
   },
   "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct": {
    "file": "LeanNative/Proofs/Continuity/ObjInterproc.lean",
@@ -5738,7 +5812,8 @@
      "type": "16384 ≤ k"
     }
    ],
-   "gives": "∃ ll fnBoxed, LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule LeanNative.Proofs.Continuity.m0Pipe').fst (LeanNative.Proofs.Lowering.LowerSim.closeOver \"l_sipRoundV1___boxed\" (LeanNative.Transform.optimizeModule LeanNative.Proofs.Continuity.m0Pipe').fst)) = some ll ∧ List.find? (fun x => x.name == \"l_sipRoundV1___boxed\") ll.fns = some fnBoxed ∧ ∀ (v0 v1 : UInt64) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)) (p0 p1 : LeanNative.Backend.LLVMAst.LLVMVal), have h0 := LeanNative.Proofs.Continuity.twoBoxedHeap v0.toBitVec v1.toBitVec; LeanNative.Proofs.Lowering.ObjRel.VRel φ LeanNative.IR.LNIRType.obj (LeanNative.Semantics.Val.ptr 0) p0 → LeanNative.Proofs.Lowering.ObjRel.VRel φ LeanNative.IR.LNIRType.obj (LeanNative.Semantics.Val.ptr 1) p1 → LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h0 mem → LeanNative.Proofs.Lowering.ObjRel.HInv h0 → (∀ (n : Nat), n ≤ 4096 → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h0) n) → ∀ (k : Nat), 16384 ≤ k → ∃ entry σ lv mem' v' h' φ', fnBoxed.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } fnBoxed.params [p0, p1] = some σ ∧ (∀ (j : Nat), LeanNative.Backend.LLVMAst.execBlockBy (LeanNative.Proofs.Lowering.ObjRel.RC oracle ll k) fnBoxed (j + 1) σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some lv) mem') ∧ LeanNative.Semantics.denote h' v' = some (LeanNative.Semantics.ValTree.node 0 [] [(LeanNative.IR.ScalarTy.i64, (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec)]) ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' LeanNative.IR.LNIRType.obj v' lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem'"
+   "gives": "∃ ll fnBoxed, LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule LeanNative.Proofs.Continuity.m0Pipe').fst (LeanNative.Proofs.Lowering.LowerSim.closeOver \"l_sipRoundV1___boxed\" (LeanNative.Transform.optimizeModule LeanNative.Proofs.Continuity.m0Pipe').fst)) = some ll ∧ List.find? (fun x => x.name == \"l_sipRoundV1___boxed\") ll.fns = some fnBoxed ∧ ∀ (v0 v1 : UInt64) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)) (p0 p1 : LeanNative.Backend.LLVMAst.LLVMVal), have h0 := LeanNative.Proofs.Continuity.twoBoxedHeap v0.toBitVec v1.toBitVec; LeanNative.Proofs.Lowering.ObjRel.VRel φ LeanNative.IR.LNIRType.obj (LeanNative.Semantics.Val.ptr 0) p0 → LeanNative.Proofs.Lowering.ObjRel.VRel φ LeanNative.IR.LNIRType.obj (LeanNative.Semantics.Val.ptr 1) p1 → LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h0 mem → LeanNative.Proofs.Lowering.ObjRel.HInv h0 → (∀ (n : Nat), n ≤ 4096 → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h0) n) → ∀ (k : Nat), 16384 ≤ k → ∃ entry σ lv mem' v' h' φ', fnBoxed.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } fnBoxed.params [p0, p1] = some σ ∧ (∀ (j : Nat), LeanNative.Backend.LLVMAst.execBlockBy (LeanNative.Proofs.Lowering.ObjRel.RC oracle ll k) fnBoxed (j + 1) σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some lv) mem') ∧ LeanNative.Semantics.denote h' v' = some (LeanNative.Semantics.ValTree.node 0 [] [(LeanNative.IR.ScalarTy.i64, (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec)]) ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' LeanNative.IR.LNIRType.obj v' lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem'",
+   "statement": "af5dfee6dda1d89a7e52fc2424bd5501f1496db4e58ff894e4a3dda2b8a022b5"
   },
   "LeanNative.Proofs.Continuity.sipRoundV1Boxed_emitted_llvm_bytemem_correct": {
    "file": "LeanNative/Proofs/Continuity/ObjInterproc.lean",
@@ -5787,13 +5862,15 @@
      "type": "16384 ≤ k"
     }
    ],
-   "gives": "∃ llText llEmit fnBoxed, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? LeanNative.Proofs.Continuity.sipRoundRawModule LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"l_sipRoundV1___boxed\") llEmit.fns = some fnBoxed ∧ ∀ {oracle : LeanNative.Proofs.Lowering.ObjRel.Oracle} {R : LeanNative.Proofs.Lowering.ObjRel.AllocState}, LeanNative.Proofs.Lowering.ObjRel.ObjShims oracle R → ∀ (v0 v1 : UInt64) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)) (p0 p1 : LeanNative.Backend.LLVMAst.LLVMVal), have h0 := LeanNative.Proofs.Continuity.twoBoxedHeap v0.toBitVec v1.toBitVec; LeanNative.Proofs.Lowering.ObjRel.VRel φ LeanNative.IR.LNIRType.obj (LeanNative.Semantics.Val.ptr 0) p0 → LeanNative.Proofs.Lowering.ObjRel.VRel φ LeanNative.IR.LNIRType.obj (LeanNative.Semantics.Val.ptr 1) p1 → LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h0 mem → LeanNative.Proofs.Lowering.ObjRel.HInv h0 → (∀ (n : Nat), n ≤ 4096 → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h0) n) → ∀ (k : Nat), 16384 ≤ k → ∃ entry σ lv mem' v' h' φ', fnBoxed.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } fnBoxed.params [p0, p1] = some σ ∧ (∀ (j : Nat), LeanNative.Backend.LLVMAst.execBlockBy (LeanNative.Proofs.Lowering.ObjRel.RC oracle llEmit k) fnBoxed (j + 1) σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some lv) mem') ∧ LeanNative.Semantics.denote h' v' = some (LeanNative.Semantics.ValTree.node 0 [] [(LeanNative.IR.ScalarTy.i64, (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec)]) ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' LeanNative.IR.LNIRType.obj v' lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem'"
+   "gives": "∃ llText llEmit fnBoxed, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? LeanNative.Proofs.Continuity.sipRoundRawModule LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"l_sipRoundV1___boxed\") llEmit.fns = some fnBoxed ∧ ∀ {oracle : LeanNative.Proofs.Lowering.ObjRel.Oracle} {R : LeanNative.Proofs.Lowering.ObjRel.AllocState}, LeanNative.Proofs.Lowering.ObjRel.ObjShims oracle R → ∀ (v0 v1 : UInt64) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)) (p0 p1 : LeanNative.Backend.LLVMAst.LLVMVal), have h0 := LeanNative.Proofs.Continuity.twoBoxedHeap v0.toBitVec v1.toBitVec; LeanNative.Proofs.Lowering.ObjRel.VRel φ LeanNative.IR.LNIRType.obj (LeanNative.Semantics.Val.ptr 0) p0 → LeanNative.Proofs.Lowering.ObjRel.VRel φ LeanNative.IR.LNIRType.obj (LeanNative.Semantics.Val.ptr 1) p1 → LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h0 mem → LeanNative.Proofs.Lowering.ObjRel.HInv h0 → (∀ (n : Nat), n ≤ 4096 → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h0) n) → ∀ (k : Nat), 16384 ≤ k → ∃ entry σ lv mem' v' h' φ', fnBoxed.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } fnBoxed.params [p0, p1] = some σ ∧ (∀ (j : Nat), LeanNative.Backend.LLVMAst.execBlockBy (LeanNative.Proofs.Lowering.ObjRel.RC oracle llEmit k) fnBoxed (j + 1) σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some lv) mem') ∧ LeanNative.Semantics.denote h' v' = some (LeanNative.Semantics.ValTree.node 0 [] [(LeanNative.IR.ScalarTy.i64, (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec)]) ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' LeanNative.IR.LNIRType.obj v' lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem'",
+   "statement": "3b1b74bd059e827a215e428a901b5d4654662cc203657243bf4a060077acf33e"
   },
   "LeanNative.Proofs.Continuity.twoBoxedWordAdmission": {
    "file": "LeanNative/Proofs/Continuity/TwoWordAdmission.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn LeanNative.Proofs.Continuity.boxedTwoObjParams [] LeanNative.Proofs.Continuity.twoBoxedDistinctEnv (LeanNative.Proofs.Continuity.twoBoxedHeap w0 w1)"
+   "gives": "LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn LeanNative.Proofs.Continuity.boxedTwoObjParams [] LeanNative.Proofs.Continuity.twoBoxedDistinctEnv (LeanNative.Proofs.Continuity.twoBoxedHeap w0 w1)",
+   "statement": "32fba5ee62c5eb3d813a3ef99300290ca28856586f3774cc2469033dc32657cf"
   },
   "LeanNative.Proofs.Continuity.boxedTwoI64Body_omni_distinct": {
    "file": "LeanNative/Proofs/Continuity/TwoWordAdmission.lean",
@@ -5818,13 +5895,15 @@
      "type": "LeanNative.Semantics.OmniEval prog (LeanNative.Proofs.Continuity.twoWordEnv 0 1 w0 w1) [] { nextAddr := 2 } d.body fun v h => v = LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 res ∧ h = { nextAddr := 2 }"
     }
    ],
-   "gives": "LeanNative.Semantics.OmniEval prog LeanNative.Proofs.Continuity.twoBoxedDistinctEnv [] (LeanNative.Proofs.Continuity.twoBoxedHeap w0 w1) (LeanNative.Proofs.Continuity.boxedTwoI64Body callee) fun v h => v = LeanNative.Semantics.Val.ptr 2 ∧ h = { cells := [(2, LeanNative.Proofs.Continuity.boxedU64Cell res)], nextAddr := 3 } ∧ LeanNative.Semantics.denote h v = some (LeanNative.Semantics.ValTree.node 0 [] [(LeanNative.IR.ScalarTy.i64, res)])"
+   "gives": "LeanNative.Semantics.OmniEval prog LeanNative.Proofs.Continuity.twoBoxedDistinctEnv [] (LeanNative.Proofs.Continuity.twoBoxedHeap w0 w1) (LeanNative.Proofs.Continuity.boxedTwoI64Body callee) fun v h => v = LeanNative.Semantics.Val.ptr 2 ∧ h = { cells := [(2, LeanNative.Proofs.Continuity.boxedU64Cell res)], nextAddr := 3 } ∧ LeanNative.Semantics.denote h v = some (LeanNative.Semantics.ValTree.node 0 [] [(LeanNative.IR.ScalarTy.i64, res)])",
+   "statement": "8e7144beb3cdbd832a6003ff956170aeb60a74ca4f13f3dd56759b65bb124f2d"
   },
   "LeanNative.Proofs.Continuity.coreRuntimeShimsLL_parses": {
    "file": "LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Backend.LLVMAst.parseModule LeanNative.Proofs.Continuity.coreRuntimeShimsLL = some LeanNative.Proofs.Continuity.coreRuntimeShimsMod"
+   "gives": "LeanNative.Backend.LLVMAst.parseModule LeanNative.Proofs.Continuity.coreRuntimeShimsLL = some LeanNative.Proofs.Continuity.coreRuntimeShimsMod",
+   "statement": "dc64458f46d1608a84988a65af5d51aedd808e9533cb5514d47f9c64a3e1dee2"
   },
   "LeanNative.Proofs.Continuity.rt_llvm_box_unbox_uint32_roundtrip": {
    "file": "LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean",
@@ -5837,7 +5916,8 @@
      "type": "LeanNative.Backend.LLVMAst.parseModule LeanNative.Proofs.Continuity.coreRuntimeShimsLL = some m"
     }
    ],
-   "gives": "∃ fnBox fnUnbox fnIsScalar, List.find? (fun x => x.name == \"lean_native_rt_box_uint32\") m.fns = some fnBox ∧ List.find? (fun x => x.name == \"lean_native_rt_unbox_uint32\") m.fns = some fnUnbox ∧ List.find? (fun x => x.name == \"lean_native_rt_is_scalar\") m.fns = some fnIsScalar ∧ ∀ (w : BitVec 32), have tagged := BitVec.zeroExtend 64 w <<< 1 ||| 1#64; LeanNative.Backend.LLVMAst.execFn m fnBox [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 w] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged)) ∧ LeanNative.Backend.LLVMAst.execFn m fnUnbox [LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 w)) ∧ LeanNative.Backend.LLVMAst.execFn m fnIsScalar [LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 1#8))"
+   "gives": "∃ fnBox fnUnbox fnIsScalar, List.find? (fun x => x.name == \"lean_native_rt_box_uint32\") m.fns = some fnBox ∧ List.find? (fun x => x.name == \"lean_native_rt_unbox_uint32\") m.fns = some fnUnbox ∧ List.find? (fun x => x.name == \"lean_native_rt_is_scalar\") m.fns = some fnIsScalar ∧ ∀ (w : BitVec 32), have tagged := BitVec.zeroExtend 64 w <<< 1 ||| 1#64; LeanNative.Backend.LLVMAst.execFn m fnBox [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 w] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged)) ∧ LeanNative.Backend.LLVMAst.execFn m fnUnbox [LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 w)) ∧ LeanNative.Backend.LLVMAst.execFn m fnIsScalar [LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 1#8))",
+   "statement": "ea3189ef85bd6f4e0e7cc379731c73bdfa9686b3e35bee294cfe64ceb3f0c239"
   },
   "LeanNative.Proofs.Continuity.rt_llvm_box_unbox_uint64_roundtrip": {
    "file": "LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean",
@@ -5856,7 +5936,8 @@
      "type": "w >>> 63 = 0#64"
     }
    ],
-   "gives": "∃ fnBox fnUnbox fnIsScalar, List.find? (fun x => x.name == \"lean_native_rt_box\") m.fns = some fnBox ∧ List.find? (fun x => x.name == \"lean_native_rt_unbox\") m.fns = some fnUnbox ∧ List.find? (fun x => x.name == \"lean_native_rt_is_scalar\") m.fns = some fnIsScalar ∧ ∀ (w : BitVec 64), w >>> 63 = 0#64 → have tagged := w <<< 1 ||| 1#64; LeanNative.Backend.LLVMAst.execFn m fnBox [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 w] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged)) ∧ LeanNative.Backend.LLVMAst.execFn m fnUnbox [LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 w)) ∧ LeanNative.Backend.LLVMAst.execFn m fnIsScalar [LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 1#8))"
+   "gives": "∃ fnBox fnUnbox fnIsScalar, List.find? (fun x => x.name == \"lean_native_rt_box\") m.fns = some fnBox ∧ List.find? (fun x => x.name == \"lean_native_rt_unbox\") m.fns = some fnUnbox ∧ List.find? (fun x => x.name == \"lean_native_rt_is_scalar\") m.fns = some fnIsScalar ∧ ∀ (w : BitVec 64), w >>> 63 = 0#64 → have tagged := w <<< 1 ||| 1#64; LeanNative.Backend.LLVMAst.execFn m fnBox [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 w] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged)) ∧ LeanNative.Backend.LLVMAst.execFn m fnUnbox [LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 w)) ∧ LeanNative.Backend.LLVMAst.execFn m fnIsScalar [LeanNative.Backend.LLVMAst.LLVMVal.ptr tagged] 4 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 1#8))",
+   "statement": "f0abe2c5b6000d4d2d23049522c1f937e7cfc3bf452d0773e06a0a7b860bb8e7"
   },
   "LeanNative.Proofs.Continuity.rt_llvm_is_exclusive_obj_tagged_scalar_safe": {
    "file": "LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean",
@@ -5875,7 +5956,8 @@
      "type": "p &&& 1#64 = 1#64"
     }
    ],
-   "gives": "∃ fnExcl, List.find? (fun x => x.name == \"lean_native_rt_is_exclusive_obj\") m.fns = some fnExcl ∧ ∀ (p : BitVec 64) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), p &&& 1#64 = 1#64 → ∃ entry σ mem', fnExcl.blocks.head? = some entry ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } fnExcl.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr p] = some σ ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 8 st dst? callCc retTy callee argVals) fnExcl 8 σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 0#8)) mem' ∧ mem' = mem"
+   "gives": "∃ fnExcl, List.find? (fun x => x.name == \"lean_native_rt_is_exclusive_obj\") m.fns = some fnExcl ∧ ∀ (p : BitVec 64) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), p &&& 1#64 = 1#64 → ∃ entry σ mem', fnExcl.blocks.head? = some entry ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } fnExcl.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr p] = some σ ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 8 st dst? callCc retTy callee argVals) fnExcl 8 σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 0#8)) mem' ∧ mem' = mem",
+   "statement": "ef14c585ad67a0e8c5f7578dce712fc42a8844ab140260d8f6d1d650893c0ef5"
   },
   "LeanNative.Proofs.Continuity.rt_llvm_is_exclusive_obj_heap_rc": {
    "file": "LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean",
@@ -5918,7 +6000,8 @@
      "type": "LeanNative.Backend.LLVMAst.loadVal mem p (LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32) = LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 m_rc"
     }
    ],
-   "gives": "∃ fnExcl, List.find? (fun x => x.name == \"lean_native_rt_is_exclusive_obj\") m.fns = some fnExcl ∧ ∀ (p : BitVec 64) (m_rc : BitVec 32) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), p &&& 1#64 = 0#64 → p ≠ 0#64 → LeanNative.Backend.TargetIR.isAligned p 4 = true → mem.accessInAlloc p.toNat 4 false = true → LeanNative.Backend.LLVMAst.loadVal mem p (LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32) = LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 m_rc → ∃ entry σ mem', fnExcl.blocks.head? = some entry ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } fnExcl.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr p] = some σ ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 8 st dst? callCc retTy callee argVals) fnExcl 8 σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 (if (m_rc == 1#32) = true then 1#8 else 0#8))) mem' ∧ mem' = mem"
+   "gives": "∃ fnExcl, List.find? (fun x => x.name == \"lean_native_rt_is_exclusive_obj\") m.fns = some fnExcl ∧ ∀ (p : BitVec 64) (m_rc : BitVec 32) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), p &&& 1#64 = 0#64 → p ≠ 0#64 → LeanNative.Backend.TargetIR.isAligned p 4 = true → mem.accessInAlloc p.toNat 4 false = true → LeanNative.Backend.LLVMAst.loadVal mem p (LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32) = LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 m_rc → ∃ entry σ mem', fnExcl.blocks.head? = some entry ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } fnExcl.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr p] = some σ ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 8 st dst? callCc retTy callee argVals) fnExcl 8 σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 (if (m_rc == 1#32) = true then 1#8 else 0#8))) mem' ∧ mem' = mem",
+   "statement": "2eda0d2363c5e26d4f0b8b8004d2591505b791b4c27f0b9da50d6c44eb8c1035"
   },
   "LeanNative.Proofs.Continuity.rt_llvm_ctor_set_get_uint64_roundtrip": {
    "file": "LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean",
@@ -5931,7 +6014,8 @@
      "type": "LeanNative.Backend.LLVMAst.parseModule LeanNative.Proofs.Continuity.coreRuntimeShimsLL = some m"
     }
    ],
-   "gives": "∃ fnSet fnGet entrySet entryGet base mem1, List.find? (fun x => x.name == \"lean_native_rt_ctor_set_uint64\") m.fns = some fnSet ∧ List.find? (fun x => x.name == \"lean_native_rt_ctor_get_uint64\") m.fns = some fnGet ∧ fnSet.blocks.head? = some entrySet ∧ fnGet.blocks.head? = some entryGet ∧ { }.allocAligned 16 8 = some (base, mem1) ∧ ∀ (val : BitVec 64), ∃ σSet σGet mem2, LeanNative.Backend.LLVMAst.bindArgs { mem := mem1 } fnSet.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr base, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 0#32, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 val] = some σSet ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 4 st dst? callCc retTy callee argVals) fnSet 4 σSet entrySet = LeanNative.Backend.LLVMAst.CalleeRes.returned none mem2 ∧ LeanNative.Backend.LLVMAst.bindArgs { mem := mem2 } fnGet.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr base, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 0#32] = some σGet ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 4 st dst? callCc retTy callee argVals) fnGet 4 σGet entryGet = LeanNative.Backend.LLVMAst.CalleeRes.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 val)) mem2"
+   "gives": "∃ fnSet fnGet entrySet entryGet base mem1, List.find? (fun x => x.name == \"lean_native_rt_ctor_set_uint64\") m.fns = some fnSet ∧ List.find? (fun x => x.name == \"lean_native_rt_ctor_get_uint64\") m.fns = some fnGet ∧ fnSet.blocks.head? = some entrySet ∧ fnGet.blocks.head? = some entryGet ∧ { }.allocAligned 16 8 = some (base, mem1) ∧ ∀ (val : BitVec 64), ∃ σSet σGet mem2, LeanNative.Backend.LLVMAst.bindArgs { mem := mem1 } fnSet.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr base, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 0#32, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 val] = some σSet ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 4 st dst? callCc retTy callee argVals) fnSet 4 σSet entrySet = LeanNative.Backend.LLVMAst.CalleeRes.returned none mem2 ∧ LeanNative.Backend.LLVMAst.bindArgs { mem := mem2 } fnGet.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr base, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 0#32] = some σGet ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 4 st dst? callCc retTy callee argVals) fnGet 4 σGet entryGet = LeanNative.Backend.LLVMAst.CalleeRes.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 val)) mem2",
+   "statement": "bcf74dc81ac2ce24e8e99eeac697f2a176d504fe262596c8cf3228c82219fbc0"
   },
   "LeanNative.Proofs.Continuity.rt_llvm_ctor_set_get_uint64_offset_roundtrip": {
    "file": "LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean",
@@ -5962,25 +6046,29 @@
      "type": "8 + off.toNat + 8 ≤ sz"
     }
    ],
-   "gives": "∃ fnSet fnGet entrySet entryGet, List.find? (fun x => x.name == \"lean_native_rt_ctor_set_uint64\") m.fns = some fnSet ∧ List.find? (fun x => x.name == \"lean_native_rt_ctor_get_uint64\") m.fns = some fnGet ∧ fnSet.blocks.head? = some entrySet ∧ fnGet.blocks.head? = some entryGet ∧ ∀ (mem0 mem1 : LeanNative.Backend.TargetIR.ByteMem) (sz : Nat) (base : BitVec 64) (off : BitVec 32) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)) (val : BitVec 64), mem0.allocAligned sz 8 = some (base, mem1) → off.toNat % 8 = 0 → 8 + off.toNat + 8 ≤ sz → ∃ σSet σGet mem2, LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem1 } fnSet.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr base, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 off, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 val] = some σSet ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 4 st dst? callCc retTy callee argVals) fnSet 4 σSet entrySet = LeanNative.Backend.LLVMAst.CalleeRes.returned none mem2 ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem2 } fnGet.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr base, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 off] = some σGet ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 4 st dst? callCc retTy callee argVals) fnGet 4 σGet entryGet = LeanNative.Backend.LLVMAst.CalleeRes.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 val)) mem2"
+   "gives": "∃ fnSet fnGet entrySet entryGet, List.find? (fun x => x.name == \"lean_native_rt_ctor_set_uint64\") m.fns = some fnSet ∧ List.find? (fun x => x.name == \"lean_native_rt_ctor_get_uint64\") m.fns = some fnGet ∧ fnSet.blocks.head? = some entrySet ∧ fnGet.blocks.head? = some entryGet ∧ ∀ (mem0 mem1 : LeanNative.Backend.TargetIR.ByteMem) (sz : Nat) (base : BitVec 64) (off : BitVec 32) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)) (val : BitVec 64), mem0.allocAligned sz 8 = some (base, mem1) → off.toNat % 8 = 0 → 8 + off.toNat + 8 ≤ sz → ∃ σSet σGet mem2, LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem1 } fnSet.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr base, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 off, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 val] = some σSet ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 4 st dst? callCc retTy callee argVals) fnSet 4 σSet entrySet = LeanNative.Backend.LLVMAst.CalleeRes.returned none mem2 ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem2 } fnGet.params [LeanNative.Backend.LLVMAst.LLVMVal.ptr base, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 off] = some σGet ∧ LeanNative.Backend.LLVMAst.execBlockBy (fun st dst? callCc retTy callee argVals => LeanNative.Backend.LLVMAst.runCallWith m 4 st dst? callCc retTy callee argVals) fnGet 4 σGet entryGet = LeanNative.Backend.LLVMAst.CalleeRes.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 val)) mem2",
+   "statement": "5eb6b5ac02024eb17992cb74b96d88b04a1ec3c0ae5ca410a9324c92c73fc006"
   },
   "LeanNative.Proofs.Continuity.unmaskedExclusiveMutantLL_parses": {
    "file": "LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Backend.LLVMAst.parseModule LeanNative.Proofs.Continuity.unmaskedExclusiveMutantLL = some LeanNative.Proofs.Continuity.unmaskedExclusiveMutantMod"
+   "gives": "LeanNative.Backend.LLVMAst.parseModule LeanNative.Proofs.Continuity.unmaskedExclusiveMutantLL = some LeanNative.Proofs.Continuity.unmaskedExclusiveMutantMod",
+   "statement": "a3f9f3ed7e676f392d5bedd2bccd682d9754d5601274be57e56bf8e1c1f968f3"
   },
   "LeanNative.Proofs.Continuity.rt_llvm_is_exclusive_unmasked_mutant_refuted": {
    "file": "LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean",
    "package": "main",
    "premises": [],
-   "gives": "¬∀ (p : BitVec 64), p &&& 1#64 = 1#64 → LeanNative.Backend.LLVMAst.execFn LeanNative.Proofs.Continuity.unmaskedExclusiveMutantMod LeanNative.Proofs.Continuity.unmaskedExclusiveMutantFn [LeanNative.Backend.LLVMAst.LLVMVal.ptr p] 8 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 0#8))"
+   "gives": "¬∀ (p : BitVec 64), p &&& 1#64 = 1#64 → LeanNative.Backend.LLVMAst.execFn LeanNative.Proofs.Continuity.unmaskedExclusiveMutantMod LeanNative.Proofs.Continuity.unmaskedExclusiveMutantFn [LeanNative.Backend.LLVMAst.LLVMVal.ptr p] 8 = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i8 0#8))",
+   "statement": "67f06c0b73358b6735b5da5f11c9f54af6b75dab0dc92d6cd6fbad3aba18fb78"
   },
   "LeanNative.Proofs.Continuity.twoBoxedAliasedRc1_rejected": {
    "file": "LeanNative/Proofs/Continuity/TwoWordAdmission.lean",
    "package": "main",
    "premises": [],
-   "gives": "¬LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn LeanNative.Proofs.Continuity.boxedTwoObjParams [] LeanNative.Proofs.Continuity.twoBoxedAliasedEnv (LeanNative.Proofs.Continuity.oneBoxedHeap w) ∧ ¬LeanNative.Semantics.OmniEval prog LeanNative.Proofs.Continuity.twoBoxedAliasedEnv [] (LeanNative.Proofs.Continuity.oneBoxedHeap w) (LeanNative.Proofs.Continuity.boxedTwoI64Body callee) Q"
+   "gives": "¬LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn LeanNative.Proofs.Continuity.boxedTwoObjParams [] LeanNative.Proofs.Continuity.twoBoxedAliasedEnv (LeanNative.Proofs.Continuity.oneBoxedHeap w) ∧ ¬LeanNative.Semantics.OmniEval prog LeanNative.Proofs.Continuity.twoBoxedAliasedEnv [] (LeanNative.Proofs.Continuity.oneBoxedHeap w) (LeanNative.Proofs.Continuity.boxedTwoI64Body callee) Q",
+   "statement": "00955408c1efb77ea94b6b67b4ec106c5b13df7f04856e0908d9582555cbfed5"
   },
   "ThreadRules.LL.threads_ok_checked": {
    "file": "LeanNative/Proofs/Par/LL/Check.lean",
@@ -6041,7 +6129,8 @@
      "type": "F ≤ f"
     }
    ],
-   "gives": "∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl ThreadRules.w64 f [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 n] μ (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 (ThreadRules.LL.value e n o)) μ'"
+   "gives": "∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl ThreadRules.w64 f [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 n] μ (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 (ThreadRules.LL.value e n o)) μ'",
+   "statement": "da54fcce2d68b108ebf65e7a8f6c72d6491b8a77b98bc7d1a5cfff60a82f5058"
   },
   "ThreadRules.LL.threads_ok_fold": {
    "file": "LeanNative/Proofs/Par/LL/Check.lean",
@@ -6108,7 +6197,8 @@
      "type": "F ≤ f"
     }
    ],
-   "gives": "∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl (ThreadRules.LL.retT (ThreadRules.Plan.fold F)) f [LeanNative.Backend.LLVMAst.LLVMVal.ptr (BitVec.ofNat 64 a')] μ (LeanNative.Backend.LLVMAst.LLVMVal.bits (LeanNative.Backend.LLVMLower.intWidthOfScalar (ThreadRules.LL.scal (ThreadRules.Plan.fold F))) (BitVec.ofNat (LeanNative.Backend.LLVMLower.intWidthOfScalar (ThreadRules.LL.scal (ThreadRules.Plan.fold F))).bits (ThreadRules.S.val (List.foldl F.stepV F.seeds (List.map (fun x => x.toNat) d.data.toList)) 0 F.finish))) μ'"
+   "gives": "∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl (ThreadRules.LL.retT (ThreadRules.Plan.fold F)) f [LeanNative.Backend.LLVMAst.LLVMVal.ptr (BitVec.ofNat 64 a')] μ (LeanNative.Backend.LLVMAst.LLVMVal.bits (LeanNative.Backend.LLVMLower.intWidthOfScalar (ThreadRules.LL.scal (ThreadRules.Plan.fold F))) (BitVec.ofNat (LeanNative.Backend.LLVMLower.intWidthOfScalar (ThreadRules.LL.scal (ThreadRules.Plan.fold F))).bits (ThreadRules.S.val (List.foldl F.stepV F.seeds (List.map (fun x => x.toNat) d.data.toList)) 0 F.finish))) μ'",
+   "statement": "656bea839fc9cd1cac096af3a2383a90dfe37af8fa6046d30069e1900d594149"
   },
   "ThreadRules.LL.threads_ok": {
    "file": "LeanNative/Proofs/Par/LL/Main.lean",
@@ -6181,7 +6271,8 @@
      "type": "F ≤ f"
     }
    ],
-   "gives": "∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl (ThreadRules.LL.retT p) f [v] μ (ThreadRules.LL.outV p { toBitVec := ThreadRules.LL.seqVal p n ex }) μ'"
+   "gives": "∃ μ', μ'.allocs = μ.allocs ∧ ThreadRules.LL.Keeps (fun x => True) μ μ' ∧ ThreadRules.LL.Gives ll O gl (ThreadRules.LL.retT p) f [v] μ (ThreadRules.LL.outV p { toBitVec := ThreadRules.LL.seqVal p n ex }) μ'",
+   "statement": "752047285b05f5b49c7ac6430938b04a28c7465514e5673a0c86cb34f285fb40"
   },
   "LeanNative.Proofs.Continuity.emitExtAttr_continuity": {
    "file": "LeanNative/Proofs/Continuity/AttrContinuity.lean",
@@ -6194,7 +6285,8 @@
      "type": "LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? src arch = some text"
     }
    ],
-   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ checked, LeanNative.Backend.LLVMLower.lowerModuleChecked src arch = some checked ∧ LeanNative.Backend.LLVMAst.parseModule text = some (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch checked) ∧ (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch checked).fns = List.map (LeanNative.Proofs.Continuity.annotated arch) checked.fns ∧ ∀ (f : LeanNative.Backend.LLVMAst.LLVMFn) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (fuel : Nat) (oracle : LeanNative.Backend.TargetIR.GlobalSym → List LeanNative.Backend.LLVMAst.LLVMVal → LeanNative.Backend.TargetIR.ByteMem → Option LeanNative.Backend.LLVMAst.ExtResult), LeanNative.Backend.LLVMAst.execFn (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch checked) (LeanNative.Proofs.Continuity.annotated arch f) args fuel oracle = LeanNative.Backend.LLVMAst.execFn checked f args fuel oracle"
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ checked, LeanNative.Backend.LLVMLower.lowerModuleChecked src arch = some checked ∧ LeanNative.Backend.LLVMAst.parseModule text = some (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch checked) ∧ (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch checked).fns = List.map (LeanNative.Proofs.Continuity.annotated arch) checked.fns ∧ ∀ (f : LeanNative.Backend.LLVMAst.LLVMFn) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (fuel : Nat) (oracle : LeanNative.Backend.TargetIR.GlobalSym → List LeanNative.Backend.LLVMAst.LLVMVal → LeanNative.Backend.TargetIR.ByteMem → Option LeanNative.Backend.LLVMAst.ExtResult), LeanNative.Backend.LLVMAst.execFn (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch checked) (LeanNative.Proofs.Continuity.annotated arch f) args fuel oracle = LeanNative.Backend.LLVMAst.execFn checked f args fuel oracle",
+   "statement": "0d304eeb55d982390a67a99deb1a4940b36f612ea0ab3b7c9dcb76e67922e815"
   },
   "LeanNative.Proofs.Continuity.annotateExtAttrs_eq_of_wide": {
    "file": "LeanNative/Proofs/Continuity/EmitContinuity.lean",
@@ -6207,19 +6299,22 @@
      "type": "LeanNative.Proofs.Continuity.wideLLVMSigs ll = true"
     }
    ],
-   "gives": "LeanNative.Backend.ExtAttrs.annotateExtAttrs arch ll = ll"
+   "gives": "LeanNative.Backend.ExtAttrs.annotateExtAttrs arch ll = ll",
+   "statement": "2903c5a1e0cc23774214c7b3007e57385da7d13c4cbe150a70fb4ba73687d5bc"
   },
   "LeanNative.Proofs.Continuity.execution_eq": {
    "file": "LeanNative/Proofs/Continuity/AttrContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Backend.LLVMAst.execFn (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch m) (LeanNative.Proofs.Continuity.annotated arch f) args fuel oracle = LeanNative.Backend.LLVMAst.execFn m f args fuel oracle"
+   "gives": "LeanNative.Backend.LLVMAst.execFn (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch m) (LeanNative.Proofs.Continuity.annotated arch f) args fuel oracle = LeanNative.Backend.LLVMAst.execFn m f args fuel oracle",
+   "statement": "f7d9129294f61f6d1f9e6a9feec8cc65196057d2feb11e34f610020fb5c5025a"
   },
   "LeanNative.Proofs.Continuity.callSiteExtAttrSafe_annotateExtAttrs": {
    "file": "LeanNative/Proofs/Continuity/AttrContinuity.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Continuity.callSiteExtAttrSafe arch (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch m) = true"
+   "gives": "LeanNative.Proofs.Continuity.callSiteExtAttrSafe arch (LeanNative.Backend.ExtAttrs.annotateExtAttrs arch m) = true",
+   "statement": "8e608e5e9207a28c789029aaccc4e5c69f012cf8ac24c5ecb25748819fefff08"
   },
   "LeanNative.Proofs.verifyModuleRoundtrip_parse_pp": {
    "file": "LeanNative/Proofs/IngestAndLoweringProofs.lean",
@@ -6232,7 +6327,8 @@
      "type": "LeanNative.Backend.LLVMLower.verifyModuleRoundtrip cand = some llMod"
     }
    ],
-   "gives": "LeanNative.Backend.LLVMAst.parseModule (LeanNative.Backend.LLVMAst.PP.ppModule llMod) = some llMod"
+   "gives": "LeanNative.Backend.LLVMAst.parseModule (LeanNative.Backend.LLVMAst.PP.ppModule llMod) = some llMod",
+   "statement": "6c30048b8250f32246ccd0d0b9a23799c18c45970a9341b05e1bdaf80c681fac"
   },
   "LeanNative.Backend.LLVMAst.ppModule_roundtrip": {
    "file": "LeanNative/Proofs/LLVMAst/ModuleRoundtripProofs.lean",
@@ -6245,7 +6341,8 @@
      "type": "LeanNative.Backend.LLVMAst.WellFormed m"
     }
    ],
-   "gives": "LeanNative.Backend.LLVMAst.parseModule (LeanNative.Backend.LLVMAst.PP.ppModule m) = some m"
+   "gives": "LeanNative.Backend.LLVMAst.parseModule (LeanNative.Backend.LLVMAst.PP.ppModule m) = some m",
+   "statement": "536eb9e2e403c581b154f7872db6c7937ad1a53352aa78d9883060c7ae5fb548"
   },
   "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn": {
    "file": "LeanNative/Proofs/Continuity/EmitContinuity.lean",
@@ -6342,43 +6439,50 @@
      "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
     }
    ],
-   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) raw.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext raw) env [] h d.body Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy"
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) raw.decls = some d → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm fn d.params roots env h → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext raw) env [] h d.body Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "3f4901d55b4b24344c8218e12b9d99b3203c4ccf96e2f4f188292ccea1a81090"
   },
   "LeanNative.Proofs.Continuity.x86Rotl64SipBytes_decoded_correct": {
    "file": "LeanNative/Proofs/Continuity/SipRoundSlice.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Continuity.decodeX86Rotl64Sip? LeanNative.Proofs.Continuity.x86Rotl64SipBytes = some LeanNative.Proofs.Continuity.x86Rotl64Sip ∧ ∀ (x r : UInt64), LeanNative.Proofs.Continuity.x86Rotl64Sip x.toBitVec r.toBitVec = (LeanNative.Proofs.Continuity.rotl64SipSpec x r).toBitVec"
+   "gives": "LeanNative.Proofs.Continuity.decodeX86Rotl64Sip? LeanNative.Proofs.Continuity.x86Rotl64SipBytes = some LeanNative.Proofs.Continuity.x86Rotl64Sip ∧ ∀ (x r : UInt64), LeanNative.Proofs.Continuity.x86Rotl64Sip x.toBitVec r.toBitVec = (LeanNative.Proofs.Continuity.rotl64SipSpec x r).toBitVec",
+   "statement": "d1d1a9dedb635bd37b139a6624dd2d121e833fdde2fe685f607f303dbe85c272"
   },
   "LeanNative.Proofs.Continuity.x86SipRoundV1Bytes_decoded_correct": {
    "file": "LeanNative/Proofs/Continuity/SipRoundSlice.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Continuity.decodeX86SipRoundV1? LeanNative.Proofs.Continuity.x86SipRoundV1Bytes = some LeanNative.Proofs.Continuity.x86SipRoundV1 ∧ ∀ (v0 v1 : UInt64), LeanNative.Proofs.Continuity.x86SipRoundV1 v0.toBitVec v1.toBitVec = (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec"
+   "gives": "LeanNative.Proofs.Continuity.decodeX86SipRoundV1? LeanNative.Proofs.Continuity.x86SipRoundV1Bytes = some LeanNative.Proofs.Continuity.x86SipRoundV1 ∧ ∀ (v0 v1 : UInt64), LeanNative.Proofs.Continuity.x86SipRoundV1 v0.toBitVec v1.toBitVec = (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec",
+   "statement": "cef4aaa91dd41444b4d44671e5fc9b51348c0c05b2a6e9ede7bd6ede5ee0a598"
   },
   "LeanNative.Proofs.Continuity.x86_rotl64Sip_tv_correct": {
    "file": "LeanNative/Proofs/Continuity/X86TranslationValidation.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86Rotl64SipBytes 16 0 x.toBitVec r.toBitVec = some (LeanNative.Proofs.Continuity.rotl64SipSpec x r).toBitVec"
+   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86Rotl64SipBytes 16 0 x.toBitVec r.toBitVec = some (LeanNative.Proofs.Continuity.rotl64SipSpec x r).toBitVec",
+   "statement": "127bef88c2d247bebda8bb4777430b9c72f20554c974899d732611f042d4ed39"
   },
   "LeanNative.Proofs.Continuity.x86_sipRoundV0_tv_correct": {
    "file": "LeanNative/Proofs/Continuity/X86TranslationValidation.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86SipRoundV0Bytes 16 0 v0.toBitVec v1.toBitVec = some (LeanNative.Proofs.Continuity.sipRoundV0Spec v0 v1).toBitVec"
+   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86SipRoundV0Bytes 16 0 v0.toBitVec v1.toBitVec = some (LeanNative.Proofs.Continuity.sipRoundV0Spec v0 v1).toBitVec",
+   "statement": "0a688810c01b36f0c39bc7bdb2deac7707526699677f5894b28319a6b4f89875"
   },
   "LeanNative.Proofs.Continuity.x86_sipRoundV1_tv_correct": {
    "file": "LeanNative/Proofs/Continuity/X86TranslationValidation.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86SipRoundV1Bytes 16 0 v0.toBitVec v1.toBitVec = some (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec"
+   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86SipRoundV1Bytes 16 0 v0.toBitVec v1.toBitVec = some (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec",
+   "statement": "6339b5375b50c49a79db09d7002e74db53aa927587f5719f151f04c9c5b514b3"
   },
   "LeanNative.Proofs.Continuity.x86_rotl32Chacha_tv_correct": {
    "file": "LeanNative/Proofs/Continuity/X86TranslationValidation.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg32 LeanNative.Proofs.Continuity.x86Rotl32ChachaBytes 16 0 x.toBitVec r.toBitVec = some (LeanNative.Proofs.Continuity.rotl32ChachaSpec x r).toBitVec"
+   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg32 LeanNative.Proofs.Continuity.x86Rotl32ChachaBytes 16 0 x.toBitVec r.toBitVec = some (LeanNative.Proofs.Continuity.rotl32ChachaSpec x r).toBitVec",
+   "statement": "31cacb76e58ee32d997a428217c0c8731236d8f1c0ea659c8047002cdd32d1f7"
   },
   "LeanNative.Proofs.Continuity.x86_sipRoundV1_llvm_to_elf_bytes_correct": {
    "file": "LeanNative/Proofs/Continuity/X86TranslationValidation.lean",
@@ -6391,31 +6495,36 @@
      "type": "k₀ ≤ k"
     }
    ],
-   "gives": "∃ llText llEmit fnEmit k₀, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected LeanNative.Proofs.Continuity.sipRoundPath LeanNative.Proofs.Continuity.sipRoundRawModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"l_sipRoundV1\") llEmit.fns = some fnEmit ∧ (∀ (k : Nat), k₀ ≤ k → LeanNative.Backend.LLVMAst.execFn llEmit fnEmit [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 v0.toBitVec, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 v1.toBitVec] (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec))) ∧ LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86SipRoundV1Bytes 16 0 v0.toBitVec v1.toBitVec = some (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec"
+   "gives": "∃ llText llEmit fnEmit k₀, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected LeanNative.Proofs.Continuity.sipRoundPath LeanNative.Proofs.Continuity.sipRoundRawModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"l_sipRoundV1\") llEmit.fns = some fnEmit ∧ (∀ (k : Nat), k₀ ≤ k → LeanNative.Backend.LLVMAst.execFn llEmit fnEmit [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 v0.toBitVec, LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 v1.toBitVec] (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec))) ∧ LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86SipRoundV1Bytes 16 0 v0.toBitVec v1.toBitVec = some (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec",
+   "statement": "e2feaae724f274d4481a47758f242f53febcd60c1500edc52a38d5d66980c62c"
   },
   "LeanNative.Proofs.Continuity.x86_linked_call_and_branch_tv_correct": {
    "file": "LeanNative/Proofs/Continuity/X86TranslationValidation.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86LinkedCallerAndSipRoundV1Bytes 32 0 v0.toBitVec v1.toBitVec = some (if (v0 == v1) = true then v0.toBitVec else (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec)"
+   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 LeanNative.Proofs.Continuity.x86LinkedCallerAndSipRoundV1Bytes 32 0 v0.toBitVec v1.toBitVec = some (if (v0 == v1) = true then v0.toBitVec else (LeanNative.Proofs.Continuity.sipRoundV1Spec v0 v1).toBitVec)",
+   "statement": "90e6f9c5b49599252ac94ce4870159698c9c10f8e0c5bead3d4021f9c64a8f59"
   },
   "LeanNative.Proofs.Continuity.x86SipRoundV1ByteMutant18_refuted": {
    "file": "LeanNative/Proofs/Continuity/SipRoundSlice.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Continuity.decodeX86SipRoundV1? LeanNative.Proofs.Continuity.x86SipRoundV1Mutant18Bytes = some (LeanNative.Proofs.Continuity.x86SipRoundV1WithImms 13 32 18) ∧ LeanNative.Proofs.Continuity.x86SipRoundV1WithImms 13 32 18 (UInt64.toBitVec 1) (UInt64.toBitVec 2) ≠ (LeanNative.Proofs.Continuity.sipRoundV1Spec 1 2).toBitVec"
+   "gives": "LeanNative.Proofs.Continuity.decodeX86SipRoundV1? LeanNative.Proofs.Continuity.x86SipRoundV1Mutant18Bytes = some (LeanNative.Proofs.Continuity.x86SipRoundV1WithImms 13 32 18) ∧ LeanNative.Proofs.Continuity.x86SipRoundV1WithImms 13 32 18 (UInt64.toBitVec 1) (UInt64.toBitVec 2) ≠ (LeanNative.Proofs.Continuity.sipRoundV1Spec 1 2).toBitVec",
+   "statement": "049a223f53aea4b96eb9696b5dbdf0709dc9b8e3ee7804ab494c3071b2e28689"
   },
   "LeanNative.Proofs.Continuity.x86_bad_reloc_mutant_refuted": {
    "file": "LeanNative/Proofs/Continuity/X86TranslationValidation.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 (LeanNative.Proofs.Continuity.x86LinkedCallerAndSipRoundV1Bytes.set 6 9) 32 0 (UInt64.toBitVec 1) (UInt64.toBitVec 2) ≠ some (LeanNative.Proofs.Continuity.sipRoundV1Spec 1 2).toBitVec"
+   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg64 (LeanNative.Proofs.Continuity.x86LinkedCallerAndSipRoundV1Bytes.set 6 9) 32 0 (UInt64.toBitVec 1) (UInt64.toBitVec 2) ≠ some (LeanNative.Proofs.Continuity.sipRoundV1Spec 1 2).toBitVec",
+   "statement": "ee71d39ae4fb689cb7b630632327db2b13f9f12153606113c85faae0a570eaa9"
   },
   "LeanNative.Proofs.Continuity.x86_flip_cmov_mutant_refuted": {
    "file": "LeanNative/Proofs/Continuity/X86TranslationValidation.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg32 (LeanNative.Proofs.Continuity.x86Rotl32ChachaBytes.set 10 69) 16 0 (UInt32.toBitVec 1) (UInt32.toBitVec 1) ≠ some (LeanNative.Proofs.Continuity.rotl32ChachaSpec 1 1).toBitVec"
+   "gives": "LeanNative.Semantics.X86Machine.execX86TwoArg32 (LeanNative.Proofs.Continuity.x86Rotl32ChachaBytes.set 10 69) 16 0 (UInt32.toBitVec 1) (UInt32.toBitVec 1) ≠ some (LeanNative.Proofs.Continuity.rotl32ChachaSpec 1 1).toBitVec",
+   "statement": "f181a43791e50771d8fd8937230eb574bfae1eb2a67696158cadbc9ade8f8df5"
   },
   "LeanNative.Replace.arrayWrapper_ok": {
    "file": "LeanNative/Proofs/Replace/ArrayWrapperProof.lean",
@@ -6464,7 +6573,8 @@
      "type": "∀ (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), LeanNative.Replace.Gives w.owned h a rc xs (f xs) v h' → LeanNative.Semantics.OmniEval P (env.bind dst v) jps h' rest Q"
     }
    ],
-   "gives": "LeanNative.Replace.Computes P w.name w.owned f"
+   "gives": "LeanNative.Replace.Computes P w.name w.owned f",
+   "statement": "049f68db1137e8f38882bef650ecb579f3ed06dee7ffff969c4035b7cf6659d6"
   },
   "LeanNative.Replace.contracts_met": {
    "file": "LeanNative/Proofs/Replace/ArrayWrapperProof.lean",
@@ -6477,7 +6587,8 @@
      "type": "∀ (n : String), n ∈ [LeanNative.Replace.rtSize, LeanNative.Replace.rtToNat, LeanNative.Replace.rtEmpty, w.cpuWord, w.entry] → List.find? (fun x => x.name == n) ds = none"
     }
    ],
-   "gives": "LeanNative.Replace.Contracts { decls := ds, extCall := LeanNative.Replace.ideal w f } w f (fun x x_1 => True) fun x => True"
+   "gives": "LeanNative.Replace.Contracts { decls := ds, extCall := LeanNative.Replace.ideal w f } w f (fun x x_1 => True) fun x => True",
+   "statement": "e52b730c1a7c29d39f10c65c5fbb7f51999390712ae08df53d02d9dcb3343d61"
   },
   "image:Image.check_sound": {
    "file": "verification/machine-code/image/Image/Proof.lean",
@@ -6497,7 +6608,8 @@
     }
    ],
    "gives": "Image.view f = Except.ok r.view ∧ r.sites ≠ [] ∧ ∀ {P b : Nat} {m : Image.Memory}, Image.Loaded P f r.view b m → Image.Installed r.view.machine code m (b + r.addr) (List.map (fun x => b + x) r.sites)",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.",
+   "statement": "2487a896aa1dd66cf9cb051782fd3b66eb8a9268b65e7bad4b9515a848739f55"
   },
   "image:Image.callers_sound": {
    "file": "verification/machine-code/image/Image/Proof.lean",
@@ -6529,7 +6641,8 @@
     }
    ],
    "gives": "(∀ (c : ByteArray), c ∈ callers → ∃ us, Image.uses r.view.machine name c = Except.ok us ∧ ∀ (u : Image.Caller), u ∈ us → ∃ site, site ∈ r.sites ∧ Image.From f name r.view c u site) ∧ ∀ (site : Nat), site ∈ r.sites → ∃ c, c ∈ callers ∧ ∃ u, Image.From f name r.view c u site",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.",
+   "statement": "a45c2ee8ec6a9559f97bd300040688c34cd5fc10d996fd6520b590cebeba7442"
   },
   "image:Image.loaded_exists": {
    "file": "verification/machine-code/image/Image/Proof.lean",
@@ -6573,7 +6686,8 @@
     }
    ],
    "gives": "∃ m, Image.Loaded P f v b m",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package image` looks at its axioms.",
+   "statement": "9339a0d96d847ab4db0c7a7e9a04807fa7b4d91712458ed726a0a7a6a27b91c6"
   },
   "arm64:ArmLower.compile_correct": {
    "file": "verification/machine-code/arm64/lower/ArmLower/Search.lean",
@@ -6599,7 +6713,8 @@
     }
    ],
    "gives": "Arm64.StepReaches prog (ArmLower.After k xs s) s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "35e8aeb1806e4ca3d932659bc466ab0206017322d9b54bf806d6c2e391144c47"
   },
   "arm64:ArmLower.sum_correct": {
    "file": "verification/machine-code/arm64/lower/ArmLower/Instances.lean",
@@ -6619,7 +6734,8 @@
     }
    ],
    "gives": "Arm64.StepReaches prog (ArmLower.After ArmLower.Programs.sumK xs s) s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "b8bb87c14fc5c9bfff7f9db74db3a41eecf944adee745606de83cb445f448fcc"
   },
   "arm64:Entry.fits_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/Correct.lean",
@@ -6651,7 +6767,8 @@
     }
    ],
    "gives": "ArmLower.Reaches cpu prog (Entry.Returned T xs s ((s.regs Unit Unit).regs 30#5)) s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "640f4c149378c674f9aea1790aac68e37da92e2edf3667161fa459d063b26717"
   },
   "arm64:Entry.check_fits": {
    "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
@@ -6671,7 +6788,8 @@
     }
    ],
    "gives": "Entry.Fits r.task bytes",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "9ca8cf6a7ad3e06fc24daf4576d7b52315ad5b2e6ea56f823c43eff787f45206"
   },
   "arm64:Entry.compile_check": {
    "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
@@ -6685,7 +6803,8 @@
     }
    ],
    "gives": "Entry.check p b.base b.sve b.bytes = true",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "6a6d4d7f1a0645815617a25e74e2b8e285cfe5343f903f882730c930f8490616"
   },
   "arm64:Entry.check_unique": {
    "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
@@ -6705,21 +6824,24 @@
     }
    ],
    "gives": "b1 = b2",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "733b544eeb68aa599249a1d7a050611a460f78c2766ff36db6db6805473e6777"
   },
   "arm64:Entry.entry_accepted": {
    "file": "verification/machine-code/arm64/entry/Entry/Example.lean",
    "package": "arm64",
    "premises": [],
    "gives": "Entry.check Entry.filterPlan (ArmLower.search Entry.filterPlan.base) (ArmLower.search Entry.filterSve) (Installed.bits Entry.entryCode) = true",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "d7ac92b58a2b8a2087a7794bf227d1cef15a3c3b21732251872f499607794657"
   },
   "arm64:Entry.entry_fits": {
    "file": "verification/machine-code/arm64/entry/Entry/Example.lean",
    "package": "arm64",
    "premises": [],
    "gives": "Entry.Fits Entry.filterPlan.task (Installed.bits Entry.entryCode)",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "0d443ee0d25a04a26f579b47849c61745dcdc93b613540f840837f296de4a136"
   },
   "arm64:Entry.receipt_checked": {
    "file": "verification/machine-code/arm64/entry/Entry/Receipt.lean",
@@ -6733,7 +6855,8 @@
     }
    ],
    "gives": "accept (Installed.bits code) = true ∧ ∃ rep, Image.check file name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name accept file code callers).image = Except.ok (rep.addr, rep.sites)",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "2a310b3282b56d554ea10224dc62f622a02ccd5e55908f6b4a56067a7c890d9b"
   },
   "arm64:Entry.receipt_fits": {
    "file": "verification/machine-code/arm64/entry/Entry/Receipt.lean",
@@ -6753,14 +6876,16 @@
     }
    ],
    "gives": "Entry.Fits r.task (Installed.bits code) ∧ ∃ rep, Image.check file name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.aarch64 ∧ (Entry.receipt name (Entry.check r.toPlan f g) file code callers).image = Except.ok (rep.addr, rep.sites)",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "73fcbcafc34d596bed896e6081011c877e49cf4defbc0d6c4e9e381ccbb2e30e"
   },
   "arm64:Entry.program_accepted": {
    "file": "verification/machine-code/arm64/entry/Entry/Example.lean",
    "package": "arm64",
    "premises": [],
    "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerObject] = Except.ok Entry.report",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "e33148699e6bfa21e5d85052051e7072ed5a757d4f31f2546b56a329c94f01e5"
   },
   "arm64:Entry.call_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/Call.lean",
@@ -6816,7 +6941,8 @@
     }
    ],
    "gives": "∃ call, ArmLower.Reaches cpu prog (Entry.Returned T xs s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "b3366811031b808b1117924a511b1725fb91cf35e26590f06c247a2588d1d507"
   },
   "arm64:Entry.object_call_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/Call.lean",
@@ -6920,7 +7046,8 @@
     }
    ],
    "gives": "∃ c, c ∈ callers ∧ ∃ u, Image.From file name rep.view c u site ∧ ∀ {cpu : ArmLower.Cpu} {xs : List LeanNative.Loop.Arg} {s : Feas.St}, s.pc Unit Unit = BitVec.ofNat 64 (b + site) → Installed.Agree m (s.mem Unit Unit) → Entry.Called cpu T xs s → ArmLower.Reaches cpu prog (Entry.Returned T xs s (if (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "7936d322029ac6a1f7803241886497ee14241b3b8636dbdd674d353b2a38725c"
   },
   "arm64:Installed.call_correct": {
    "file": "verification/machine-code/arm64/installed/Installed/Call.lean",
@@ -6994,7 +7121,8 @@
     }
    ],
    "gives": "∃ call, have s' := Installed.arrive call (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "3940115d91ba40a4f105f393a588f20bae82efe64c8438fafc305828af1b73aa"
   },
   "arm64:Installed.object_call_correct": {
    "file": "verification/machine-code/arm64/installed/Installed/Call.lean",
@@ -7116,7 +7244,8 @@
     }
    ],
    "gives": "∃ c, c ∈ callers ∧ ∃ u, Image.From f name r.view c u site ∧ have s' := Installed.arrive (Image.isCall Image.Machine.aarch64 fun i => u.byte c (u.call + i)) (BitVec.ofNat 64 (b + r.addr)) s; LeanNative.Loop.Mach.Args (fun a => ((s'.mem Unit Unit).perm a).r = true) (ArmLower.Buffer k xs s') (ArmLower.rg s') (s'.mem Unit Unit).read8 0 k.params xs → (∀ (a : BitVec 64), ArmLower.Buffer k xs s' a → ((s'.mem Unit Unit).perm a).r = true ∧ ((s'.mem Unit Unit).perm a).w = true ∧ ((s'.mem Unit Unit).perm a).x = false) → Arm64.StepReaches prog (ArmLower.After k xs s') s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "59b7d70f1428767fcd207c4a334c753c500814c52d17b0c3f6c161cb5dfd1b83"
   },
   "arm64:Entry.multiplesOf3_correct": {
    "file": "verification/machine-code/arm64/entry/Entry/User.lean",
@@ -7172,7 +7301,8 @@
     }
    ],
    "gives": "∃ call, ArmLower.Reaches cpu prog (fun u => Entry.Answer xs s u ∧ Entry.Returned Entry.filterPlan.task [LeanNative.Loop.Arg.bytes (Entry.flat xs)] s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5) u) s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.",
+   "statement": "e058c83cf0bafa613eadaee8d93abe6606b3f5cb2ee89975e833a0cbdfc65569"
   },
   "x86:X86Lower.compile_correct": {
    "file": "verification/machine-code/x86-64/lower/X86Lower/Search.lean",
@@ -7198,7 +7328,8 @@
     }
    ],
    "gives": "Kernels.Vec.Reaches cfg fp v (X86Lower.After k xs v ret a m) a m",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "c3f85807d2d71e35fd5a07ab9001a0242acdf90c6023daac6c519aaa0fc0543d"
   },
   "x86:X86Lower.compile_total": {
    "file": "verification/machine-code/x86-64/lower/X86Lower/Search.lean",
@@ -7260,7 +7391,8 @@
     }
    ],
    "gives": "X86.User.Total X86.x86Isa X.config X.scope.linux (X86.User.World.reliableOutput 1#64) { machine := s, world := (), trace := [] } fun x => (X86.Demo.goal X.text).post",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "775b63ae35fc7ee1b1890292ed671551535eef43cb329c1b8022ffa43143ad29"
   },
   "x86:Entry.check_correct": {
    "file": "verification/machine-code/x86-64/entry/Entry/Correct.lean",
@@ -7286,7 +7418,8 @@
     }
    ],
    "gives": "Kernels.Vec.Reaches h fp v (Entry.Returned r.toPlan (r.post xs) xs v ret (r.moved a) m) a m",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "56354b86f2ee5d70b352a023795c7901eca70683fef128a950a9372911917757"
   },
   "x86:Entry.compile_check": {
    "file": "verification/machine-code/x86-64/entry/Entry/Stub.lean",
@@ -7300,7 +7433,8 @@
     }
    ],
    "gives": "Entry.check p b.base b.fast b.bytes = true",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "01b3d5cc035954aff7f333ffac1979052da190613f5e2b2160fb3651b7e836c7"
   },
   "x86:Entry.check_unique": {
    "file": "verification/machine-code/x86-64/entry/Entry/Stub.lean",
@@ -7320,7 +7454,8 @@
     }
    ],
    "gives": "b1 = b2",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "670b09e0f84a2670220ca4afe8b345cb57e666cfba50b57afb23a70797bc69d9"
   },
   "x86:Entry.entry_forms": {
    "file": "verification/machine-code/x86-64/entry/Entry/Forms.lean",
@@ -7346,14 +7481,16 @@
     }
    ],
    "gives": "∃ is, bytes = List.flatMap (fun x => x.bytes) is ∧ ∀ (i : X86Lower.Item), i ∈ is → i.bytes ≠ [] ∧ X86Lower.Listed i",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "dc71b22fffd3b3c66c8c590b0d23d5e4700c1878504317f17cfb282b74c0de39"
   },
   "x86:Entry.entry_accepted": {
    "file": "verification/machine-code/x86-64/entry/Entry/Example.lean",
    "package": "x86",
    "premises": [],
    "gives": "Entry.check Entry.filterPlan (X86Lower.search Entry.filterBase true) (X86Lower.search Entry.filterFast true) (Installed.bits Entry.entryCode) = true",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "b1083c3b59785ee221e5de39f11d66570217232a26765c573229c24b50dabbe6"
   },
   "x86:Entry.receipt_checked": {
    "file": "verification/machine-code/x86-64/entry/Entry/Receipt.lean",
@@ -7367,14 +7504,16 @@
     }
    ],
    "gives": "Entry.check p f g (Installed.bits code) = true ∧ ∃ rep, Image.check file p.name.toUTF8 code callers = Except.ok rep ∧ rep.view.machine = Image.Machine.x86_64 ∧ (Entry.receipt p f g file code callers).image = Except.ok (rep.addr, rep.sites)",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "5e8da9a95c3f6239fb795e1718e6b94f0549ed33d3d604687b21ed5eac13161b"
   },
   "x86:Entry.program_accepted": {
    "file": "verification/machine-code/x86-64/entry/Entry/Example.lean",
    "package": "x86",
    "premises": [],
    "gives": "Image.check Entry.program Entry.entryName Entry.entryCode [Entry.callerObject] = Except.ok Entry.report",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "e33148699e6bfa21e5d85052051e7072ed5a757d4f31f2546b56a329c94f01e5"
   },
   "x86:Entry.cpuWord_true": {
    "file": "verification/machine-code/x86-64/entry/Entry/CpuWordProof.lean",
@@ -7436,7 +7575,8 @@
     }
    ],
    "gives": "Kernels.Vec.Reaches h fp v (Entry.WordBack h ret a m) a m",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "9567537e632a8a76fd753d8bf4aa2db58c898082b8d5058f755e8158253c955a"
   },
   "x86:Entry.feature_word_true": {
    "file": "verification/machine-code/x86-64/entry/Entry/Feature.lean",
@@ -7456,7 +7596,8 @@
     }
    ],
    "gives": "Entry.FeatureWordTrue h (Entry.wordOf (h.cfg.cpu j).reports h.osxsave xcr0)",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "23ea246bd0a6ba776a0565c8cbdc0aa453c4349d3dafb0994b3dbe95df781f71"
   },
   "x86:Entry.call_correct": {
    "file": "verification/machine-code/x86-64/entry/Entry/Call.lean",
@@ -7518,7 +7659,8 @@
     }
    ],
    "gives": "Kernels.Vec.Reaches cfg fp v (Entry.Done r.toPlan (r.post xs) xs v (Installed.isCall m (b + site)) (b + site) back (r.moved a) mem) a mem",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "f8352d8ff419a5a696893ee7ed03f0cec4d5dea0d2e7b791c0201251f016c2ff"
   },
   "x86:Entry.call_total": {
    "file": "verification/machine-code/x86-64/entry/Entry/Call.lean",
@@ -7616,7 +7758,8 @@
     }
    ],
    "gives": "X86.User.Total X86.x86Isa X.config X.scope.linux (X86.User.World.reliableOutput 1#64) { machine := s, world := (), trace := [] } fun x => (X86.Demo.goal X.text).post",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "a0854d7bc01522beb3430c968fec01aebac6f4359e1d90b89faa494065f40020"
   },
   "x86:Entry.multiplesOf3_correct": {
    "file": "verification/machine-code/x86-64/entry/Entry/User.lean",
@@ -7672,7 +7815,8 @@
     }
    ],
    "gives": "Kernels.Vec.Reaches h fp v (Entry.Answer v (Installed.isCall m (n + site)) (n + site) back xs (Entry.multiplesOf3 xs) a mem) a mem",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "7330ccda558df6d77c2578a07c512052e0359da8de9a1910dbbdeb3c7848969f"
   },
   "x86:Entry.program_correct": {
    "file": "verification/machine-code/x86-64/entry/Entry/User.lean",
@@ -7734,7 +7878,8 @@
     }
    ],
    "gives": "Kernels.Vec.Reaches h fp v (Entry.Answer v (Installed.isCall m (n + site)) (n + site) back xs (prog xs) a mem) a mem",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "0ce59da62576a0dccc08dd42f01e65a64776efeaaf2c6b6b4206df6af7af4065"
   },
   "x86:Entry.wrapper_on_machine": {
    "file": "verification/machine-code/x86-64/entry/Entry/Joined.lean",
@@ -7796,7 +7941,8 @@
     }
    ],
    "gives": "LeanNative.Replace.Computes P w.name w.owned Entry.multiplesOf3",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "bed624378e4f53a1ea33273adb264f14bf92b56a9c7e8cc6b95917f8e6375831"
   },
   "x86:Entry.machine_entry": {
    "file": "verification/machine-code/x86-64/entry/Entry/Joined.lean",
@@ -7852,7 +7998,8 @@
     }
    ],
    "gives": "Entry.machineCall cfg W file code rep [LeanNative.Semantics.Val.ptr src, LeanNative.Replace.sizeWord (8 * xs.size), LeanNative.Semantics.Val.ptr out, n', LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.usize z] h Q",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.",
+   "statement": "6791e935d7fff195ffb731bff8135aab457b022506b434bd86f66d7c9e13f4c2"
   },
   "arm64-plans:Entry.emit_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/EmitUser.lean",
@@ -7920,7 +8067,8 @@
     }
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.ObjectAnswer xs (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
+   "statement": "c8e222372b15fcdaac0c8e656c3549dd88e61c53feb76954ab741e6eb70ab62d"
   },
   "arm64-plans:Entry.mixed_correct": {
    "file": "verification/machine-code/arm64/plans/Plans/GatherUser.lean",
@@ -8000,7 +8148,8 @@
     }
    ],
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
-   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms."
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
+   "statement": "fa086402606c10e3d2e304956a3747617e3336729687216e5a953b813c0ce90f"
   }
  },
  "result_shapes": {
@@ -8587,7 +8736,7 @@
    "statement": "`emitC` is right, the bodies of native functions are cut out of its text exactly, and both sides agree on signature, ownership and constants.",
    "where": "All routes but `lnir`.",
    "if_false": "Wrong result, without a message, crash, or an error of clang.",
-   "today": "`nm`: each native symbol is defined once, in `lnir.o`. One program has more checks in CI.",
+   "today": "`nm`: `stock.o` defines no native symbol, and the native object has each one (with ThinLTO a second compile of the same text is looked at, not the linked object). One program has more checks in CI.",
    "close": "Compare prototypes, see `entry-values`.",
    "effort": "S",
    "edges": [

@@ -11,6 +11,7 @@ looks at the axioms of each theorem: `AxiomAudit` cannot see the packages outsid
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -453,6 +454,13 @@ def text (e : Expr) : MetaM String := do
   let s := (← ppExpr e).pretty (width := 1000000)
   return " ".intercalate ((s.splitOn "\n").map (fun l => l.trimAscii.toString))
 
+/-- The whole statement with every type written out, also of the arguments that are not assumptions: a theorem with
+one more argument `(x : Empty)` has the same premises and gives the same. Nothing is cut (`⋯`). -/
+def whole (e : Expr) : MetaM String :=
+  withOptions (fun o => ((o.set `pp.all true).set `pp.deepTerms true).set `pp.maxSteps (100000000 : Nat)) do
+    let s ← text e
+    if s.contains '⋯' then throwError "a statement is cut in print" else return s
+
 /-- Every assumption on the way to what the statement gives: in front of it, inside it, and inside each
 definition of the project that it uses for what it gives. A name in `shapes` is not entered. -/
 partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
@@ -508,7 +516,8 @@ def row (kind : String) (s : String) : MetaM Unit := do
     walk "" [] c.type out
     IO.println (Json.mkObj [("name", s), ("kind", if c.isTheorem then "theorem" else "other"),
       ("axioms", toJson ((← collectAxioms s.toName).map toString)),
-      ("premises", .arr (← out.get)), ("gives", ← forallTelescope c.type fun _ b => text b)]).compress
+      ("premises", .arr (← out.get)), ("gives", ← forallTelescope c.type fun _ b => text b),
+      ("whole", s!"{c.levelParams} {← whole c.type}")]).compress
 
 run_meta do
   for s in [THEOREMS] do row "theorem" s
@@ -537,6 +546,10 @@ def bare(premises: list[dict]) -> list[tuple[str, str, str]]:
     return [(p['name'], p['in'], p['type']) for p in premises]
 
 
+def digest(statement: str) -> str:
+    return hashlib.sha256(statement.encode()).hexdigest()
+
+
 def compare(data: dict, package: str, rows: dict[str, dict]) -> list[str]:
     errors = []
 
@@ -561,6 +574,8 @@ def compare(data: dict, package: str, rows: dict[str, dict]) -> list[str]:
         errors.extend(f'{name}: depends on the axiom {a}' for a in row['axioms'] if a not in AXIOMS)
         if t['gives'] != row['gives']:
             errors.append(f'{name}: the theorem gives something else than the map says:\n  {row["gives"]}')
+        if t['statement'] != digest(row['whole']):
+            errors.append(f"{name}: the statement is not the one in the map; read it again, then set `statement` to {digest(row['whole'])}")
     for name, s in data['result_shapes'].items():
         if s['package'] != package:
             continue

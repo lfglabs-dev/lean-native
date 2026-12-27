@@ -114,6 +114,92 @@ def _proof_map():
 PROOF_MAP = _proof_map()
 CONTRACTS = PROOF_MAP.report_contracts(PROOF_MAP.load())
 
+# The theorems each edge must name in `map.json`. It is a second list on purpose: a theorem cannot leave (or enter)
+# the map alone.
+REQUIRED = {
+    'ingest': {
+        'Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn',
+        'Proofs.Ingest.ingest_sound_final',
+        'Proofs.Ingest.ingest_validated_unique',
+    },
+    'opt': {
+        'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
+        'Transform.optimizeModuleCore_eq',
+    },
+    'cone': {
+        'Proofs.Continuity.closeNativeCone_eq_fastCone',
+        'Proofs.Continuity.guarded_lookup',
+        'Proofs.Continuity.reachable_refused',
+        'Proofs.Continuity.retained_lookup',
+    },
+    'lower': {
+        'Proofs.Continuity.superset_execFn_eq',
+        'Proofs.Lowering.LowerSim.lower_sim_callJ_closed',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_fn',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ',
+    },
+    'heap': {
+        'Proofs.Continuity.boxedTwoI64Body_omni_distinct',
+        'Proofs.Continuity.coreRuntimeShimsLL_parses',
+        'Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem',
+        'Proofs.Continuity.rt_llvm_box_unbox_uint32_roundtrip',
+        'Proofs.Continuity.rt_llvm_box_unbox_uint64_roundtrip',
+        'Proofs.Continuity.rt_llvm_ctor_set_get_uint64_offset_roundtrip',
+        'Proofs.Continuity.rt_llvm_ctor_set_get_uint64_roundtrip',
+        'Proofs.Continuity.rt_llvm_is_exclusive_obj_heap_rc',
+        'Proofs.Continuity.rt_llvm_is_exclusive_obj_tagged_scalar_safe',
+        'Proofs.Continuity.rt_llvm_is_exclusive_unmasked_mutant_refuted',
+        'Proofs.Continuity.sipRoundV1Boxed_emitted_llvm_bytemem_correct',
+        'Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct',
+        'Proofs.Continuity.twoBoxedAliasedRc1_rejected',
+        'Proofs.Continuity.twoBoxedWordAdmission',
+        'Proofs.Continuity.unmaskedExclusiveMutantLL_parses',
+        'Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem',
+    },
+    'attrs': {
+        'Proofs.Continuity.annotateExtAttrs_eq_of_wide',
+        'Proofs.Continuity.callSiteExtAttrSafe_annotateExtAttrs',
+        'Proofs.Continuity.emitExtAttr_continuity',
+        'Proofs.Continuity.execution_eq',
+    },
+    'print': {
+        'Backend.LLVMAst.ppModule_roundtrip',
+        'Proofs.Continuity.pipeline_emit_llvm_sim_fn',
+        'Proofs.verifyModuleRoundtrip_parse_pp',
+    },
+    'object': {
+        'Proofs.Continuity.x86Rotl64SipBytes_decoded_correct',
+        'Proofs.Continuity.x86SipRoundV1ByteMutant18_refuted',
+        'Proofs.Continuity.x86SipRoundV1Bytes_decoded_correct',
+        'Proofs.Continuity.x86_bad_reloc_mutant_refuted',
+        'Proofs.Continuity.x86_flip_cmov_mutant_refuted',
+        'Proofs.Continuity.x86_linked_call_and_branch_tv_correct',
+        'Proofs.Continuity.x86_rotl32Chacha_tv_correct',
+        'Proofs.Continuity.x86_rotl64Sip_tv_correct',
+        'Proofs.Continuity.x86_sipRoundV0_tv_correct',
+        'Proofs.Continuity.x86_sipRoundV1_llvm_to_elf_bytes_correct',
+        'Proofs.Continuity.x86_sipRoundV1_tv_correct',
+    },
+    'front': {
+        'Proofs.Continuity.expr_bare_prop_eq_refuted',
+        'Proofs.Continuity.expr_dec_eq_bool_on_u64_refuted',
+        'Proofs.Continuity.expr_mismatched_binder_type_refuted',
+        'Proofs.Continuity.expr_overapplied_beq_refuted',
+        'Proofs.Continuity.expr_overapplied_hadd_refuted',
+        'Proofs.Continuity.expr_swapped_bvar_mutant_refuted',
+        'Proofs.Continuity.expr_wrong_const_mutant_refuted',
+        'Proofs.Continuity.expr_wrong_instance_beq_refuted',
+        'Proofs.Continuity.expr_wrong_instance_hadd_refuted',
+        'Proofs.Continuity.expr_wrong_instance_ofnat_refuted',
+        'Proofs.Continuity.rotl32Chacha_kernel_expr_correct',
+        'Proofs.Continuity.rotl64Sip_kernel_expr_correct',
+        'Proofs.Continuity.sipRoundV0_kernel_expr_correct',
+        'Proofs.Continuity.sipRoundV1_kernel_expr_correct',
+        'Proofs.Continuity.sipRoundV1_kernel_expr_to_x86_bytes_end_to_end',
+    },
+}
+
 # Concrete discharged instance theorems & elaboration checks for the SipRound vertical slice.
 # Front and LCNF remain L0 (explicit frontend TCB); ingest is L1 (syntactic translation validation);
 # heap stays L2 pending linked runtime verification; opt..print form the L3 LNIR0->.lnir.ll chain.
@@ -713,6 +799,16 @@ def validate(data):
             raise ValueError('certified path cannot include unproved Lean source/LCNF frontend')
 
 
+def check_required(named: dict[str, list[str]]):
+    """The map names exactly the theorems of `REQUIRED`."""
+    want = {key: {'LeanNative.' + n for n in names} for key, names in REQUIRED.items()}
+    have = {key: set(names) for key, names in named.items()}
+    for key in sorted(want.keys() | have.keys()):
+        gone, new = want.get(key, set()) - have.get(key, set()), have.get(key, set()) - want.get(key, set())
+        if gone or new or (key in want) != (key in have):
+            raise ValueError(f'contracts of {key}: map.json lacks {sorted(gone)}, and REQUIRED lacks {sorted(new)}')
+
+
 def report(artifact_receipt: dict | None = None):
     files = inventory()
     program()
@@ -721,6 +817,7 @@ def report(artifact_receipt: dict | None = None):
         verify_artifact_receipt(artifact_receipt, expected_tree=TREE)
 
     nodes = {}
+    check_required(PROOF_MAP.load()['report_contracts'])
     for key, parents, module, name, src, dst, needs, check, trust, risk, close in EDGES:
         if key in nodes or any(p not in nodes for p in parents) or trust not in TRUST:
             raise ValueError(f'invalid edge {key}')

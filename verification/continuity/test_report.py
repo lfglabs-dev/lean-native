@@ -485,9 +485,33 @@ class ProofMapTests(unittest.TestCase):
         self.data['trust'] = [r for r in self.data['trust'] if 'ext-dead' not in r.get('laws', [])]
         self.expect('trust table: no row for law ext-dead')
 
+    def rows(self):
+        """What Lean would answer for the main package. The whole statement of a theorem is its name here."""
+        rows = {}
+        for n, t in self.data['theorems'].items():
+            if t['package'] == 'main':
+                t['statement'] = proof_map.digest(n)
+                rows[n] = {'kind': 'theorem', 'axioms': ['propext'], 'premises': list(t['premises']), 'gives': t['gives'], 'whole': n}
+        return rows | {n: {'kind': 'shape', 'is': s['is']} for n, s in self.data['result_shapes'].items() if s['package'] == 'main'}
+
+    def test_new_argument_that_is_no_premise_is_found(self):
+        rows = self.rows()
+        name = next(n for n in rows if n.endswith('.extOwnSig_empty'))
+        rows[name]['whole'] = '(impossible : Empty) → ' + rows[name]['whole']
+        self.assertEqual([e for e in proof_map.compare(self.data, 'main', rows) if not e.startswith(f'{name}: the statement is not')], [])
+        self.assertEqual(len(proof_map.compare(self.data, 'main', rows)), 1)
+
+    def test_contract_cannot_leave_or_enter_the_map_alone(self):
+        named = self.data['report_contracts']
+        report.check_required(named)
+        for change in (lambda c: c['opt'].pop(), lambda c: c['opt'].append('LeanNative.x'), lambda c: c.pop('cone'), lambda c: c.update(new=[])):
+            other = copy.deepcopy(named)
+            change(other)
+            with self.assertRaisesRegex(ValueError, 'contracts of'):
+                report.check_required(other)
+
     def test_forgotten_or_invented_premise_is_found(self):
-        rows = {n: {'kind': 'theorem', 'axioms': ['propext'], 'premises': list(t['premises']), 'gives': t['gives']} for n, t in self.data['theorems'].items() if t['package'] == 'main'}
-        rows |= {n: {'kind': 'shape', 'is': s['is']} for n, s in self.data['result_shapes'].items() if s['package'] == 'main'}
+        rows = self.rows()
         self.assertEqual(proof_map.compare(self.data, 'main', rows), [])
         name = next(n for n in rows if n.endswith('.optimizeModule_refinesUp'))
         gone = self.data['theorems'][name]['premises'].pop()
