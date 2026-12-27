@@ -12,4 +12,10 @@ public section
 -- Neither the type nor the direct callee list constrains the supplied callback.
 @[noinline] def callback (f : Nat → Nat) (xs : List Nat) := (xs.map f).foldl Nat.add 0
 
+-- A local inductive type is not a definition that addFresh can reconstruct.
+structure Item where
+  cost : Nat
+
+@[noinline] def subtotal (xs : List Item) := (xs.map (·.cost)).foldl Nat.add 0
+
 #trial_fold off

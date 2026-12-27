@@ -31,21 +31,33 @@ private def indirectSites (root : Name) : CoreM (Array Name) := do
 
 private def scan : CoreM Unit := do
   let env ← getEnv
-  let mut count := 0
+  let mut roots := #[]
   for (n, ci) in env.constants.map₂.toList do
     let .defnInfo _ := ci | continue
     let fast := n ++ `trialFold
     let some (.defnInfo _) := env.find? fast | continue
-    unless env.contains (fast ++ `equation) do continue
-    count := count + 1
-    for root in [n, fast] do
+    let some (.thmInfo thm) := env.find? (fast ++ `equation) | continue
+    let some (_, lhs, rhs) := thm.type.eq? | throwError "not an equation: {thm.name}"
+    let levels := thm.levelParams.map Level.param
+    unless lhs == mkConst n levels && rhs == mkConst fast levels do
+      throwError "unexpected equation: {thm.name}"
+    roots := roots.push n |>.push fast
+  if roots.isEmpty then throwError "no trial pairs"
+  let symbol := LeanNative.IR.LCNFIngest.mangleDeclName ""
+  let candidates := dataflowCandidates env ""
+  for n in roots do
+    unless (candidates.filter (·.1 == symbol n)).length == 1 do
+      throwError "missing or ambiguous stock candidate: {n}"
+  -- A miss can mean unavailable dependencies or a mismatch, not necessarily different code.
+  let stock ← followsStock (roots.toList.map symbol)
+  for root in roots do
       let calls := ((← reachedCalls root).toList.eraseDups.mergeSort Name.lt).toArray
       let unknown := calls.filter (!quiet ·)
       let sites ← indirectSites root
       IO.println (Json.mkObj [("localIndirectBodies", toJson sites),
+        ("stockMatched", toJson (stock.contains (symbol root))),
         ("root", toJson root), ("calls", toJson calls),
         ("outsideQuiet", toJson unknown), ("diagnosticOnly", toJson true)]).compress
-  if count == 0 then throwError "no trial pairs"
 
 def main (args : List String) : IO Unit := do
   let [path, dir] := args | throw (IO.userError "expected trial source and tool olean directory")
