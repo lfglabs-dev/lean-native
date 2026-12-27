@@ -80,7 +80,7 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     exact this.2
   | @rcInc env jps h h' src v n k Q hl hi _ ih =>
     rintro u ρ D envO jpsO hO ⟨H, hE, hU, hF, hJ, hNe, hNh, hNj⟩
-    simp only [unboxCode, settle_uses, incStep_uses] at hU ⊢
+    simp only [unboxCode, incStep_uses] at hU ⊢
     have hsrc : src ∉ D := fun hD => by have := hU src hD; simp [Code.usesVar] at this
     obtain ⟨w, hl', hv⟩ := envRel_lookup hE hsrc hl
     obtain ⟨hO', hi', H'⟩ := heapRcInc_rel H hv hi
@@ -91,10 +91,8 @@ theorem unbox_sim {n₀ : Nat} {progR progO : ProgEnv} (hDecls : progO.decls = p
     have plain := OmniEval.rcInc hl' hi' (ih u ρ D envO jpsO hO' ⟨H', hE, fun x hx => by
       have := hU x hx; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2,
       ufacts_heap hF (heapRcInc_keep hi) (fewer_inc hi).older, hJ, hNe, heapRcInc_norm hNh hi', hNj⟩)
-    have step := incStep_sound hX plain (heapRel_self H) hEs hU hJs
-    exact OmniEval.mono (settle_sound hX _ step (heapRel_self H) hEs
-      (fun y hy => by rw [incStep_uses]; exact hU y hy) hJs)
-      (fun _ _ hq => lift_comp hfix (lift_comp idBelow_idem hq))
+    exact OmniEval.mono (incStep_sound hX plain (heapRel_self H) hEs hU hJs)
+      (fun _ _ hq => lift_comp hfix hq)
   | @rcDec env jps h h' src v n k Q hl hi _ ih =>
     rintro u ρ D envO jpsO hO ⟨H, hE, hU, hF, hJ, hNe, hNh, hNj⟩
     simp only [unboxCode] at hU ⊢

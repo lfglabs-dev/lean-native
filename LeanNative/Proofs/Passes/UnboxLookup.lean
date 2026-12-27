@@ -354,39 +354,41 @@ theorem inc_alive {h h' : Heap} {v : Val} {n : Nat} (e : heapRcInc h v n = some 
     | imm _ => rfl
     | unit => rfl
 
-/-- `witnessed x k`: a run of `k` shows that the value of `x` is alive. -/
-theorem witnessed_alive {prog : ProgEnv} {x : VarId} {v : Val} : ∀ (k : Code) {env : VarEnv}
-    {js : JPEnv} {h : Heap} {Q : Val → Heap → Prop}, witnessed x k = true → env.lookup? x = some v →
+/-- `witnessed x w k`: a run of `k` shows that the value of `x` is alive. -/
+theorem witnessed_alive {prog : ProgEnv} {x : VarId} {v : Val} : ∀ (k : Code) {w : Nat}
+    {env : VarEnv} {js : JPEnv} {h : Heap} {Q : Val → Heap → Prop}, witnessed x w k = true → env.lookup? x = some v →
     OmniEval prog env js h k Q → valWellFormed h v = true
-  | .rcInc y n k, _, _, _, _, hw, hx, hE => by
+  | .rcInc y n k, 0, _, _, _, _, hw, _, _ | .rcDec y n k, 0, _, _, _, _, hw, _, _
+  | .letLit _ _ _ k, 0, _, _, _, _, hw, _, _ | .letOp _ _ _ _ k, 0, _, _, _, _, hw, _, _ => by simp [witnessed] at hw
+  | .rcInc y n k, w+1, _, _, _, _, hw, hx, hE => by
     cases hE with
     | rcInc hl hi hk =>
       simp only [witnessed, Bool.or_eq_true, beq_iff_eq] at hw
       rcases hw with rfl | hw
       · rw [hx] at hl; cases hl; exact inc_alive hi
       · exact (fewer_inc hi).alive (witnessed_alive k hw hx hk)
-  | .rcDec y n k, _, _, _, _, hw, hx, hE => by
+  | .rcDec y n k, w+1, _, _, _, _, hw, hx, hE => by
     cases hE with
     | rcDec hl hi hk =>
       simp only [witnessed, Bool.or_eq_true, beq_iff_eq] at hw
       rcases hw with rfl | hw
       · rw [hx] at hl; cases hl; exact dec_alive hi
       · exact (fewer_dec hi).alive (witnessed_alive k hw hx hk)
-  | .letLit dst _ _ k, _, _, _, _, hw, hx, hE => by
+  | .letLit dst _ _ k, w+1, _, _, _, _, hw, hx, hE => by
     cases hE with
     | letLit hk =>
       simp only [witnessed, Bool.and_eq_true, bne_iff_ne, ne_eq] at hw
       exact witnessed_alive k hw.2 (by rw [lookup_bind]; simp [Ne.symm hw.1, hx]) hk
-  | .letOp dst _ _ _ k, _, _, _, _, hw, hx, hE => by
+  | .letOp dst _ _ _ k, w+1, _, _, _, _, hw, hx, hE => by
     cases hE with
     | letOp _ _ hk =>
       simp only [witnessed, Bool.and_eq_true, bne_iff_ne, ne_eq] at hw
       exact witnessed_alive k hw.2 (by rw [lookup_bind]; simp [Ne.symm hw.1, hx]) hk
-  | .alloc _ _ objs _ _, _, _, h, _, hw, hx, hE => by
+  | .alloc _ _ objs _ _, _, _, _, h, _, hw, hx, hE => by
     cases hE with
     | alloc hm _ ha _ =>
       simp only [witnessed, List.contains_iff_mem] at hw
-      obtain ⟨i, hi⟩ := List.getElem?_of_mem hw
+      obtain ⟨i, hi⟩ := List.getElem?_of_mem (List.mem_of_mem_take hw)
       obtain ⟨w, hw', hv⟩ := mapM_getElem? hm hi
       rw [hx] at hw'; cases hw'
       unfold heapAlloc at ha
@@ -395,14 +397,14 @@ theorem witnessed_alive {prog : ProgEnv} {x : VarId} {v : Val} : ∀ (k : Code) 
       · rename_i hall
         simp only [Bool.not_eq_true', Bool.not_eq_false, List.all_eq_true] at hall
         exact hall _ (List.mem_of_getElem? hv)
-  | .ret _, _, _, _, _, hw, hx, hE => by
+  | .ret _, _, _, _, _, _, hw, hx, hE => by
     cases hE with
     | ret hl hv _ =>
       simp only [witnessed, beq_iff_eq] at hw
       subst hw; rw [hx] at hl; cases hl; exact hv
-  | .reuse .., _, _, _, _, hw, _, _ | .call .., _, _, _, _, hw, _, _ | .cases .., _, _, _, _, hw, _, _
-  | .jp .., _, _, _, _, hw, _, _ | .jmp .., _, _, _, _, hw, _, _ | .guard .., _, _, _, _, hw, _, _
-  | .unreachable, _, _, _, _, hw, _, _ => by simp [witnessed] at hw
+  | .reuse .., _, _, _, _, _, hw, _, _ | .call .., _, _, _, _, _, hw, _, _ | .cases .., _, _, _, _, _, hw, _, _
+  | .jp .., _, _, _, _, _, hw, _, _ | .jmp .., _, _, _, _, _, hw, _, _ | .guard .., _, _, _, _, _, hw, _, _
+  | .unreachable, _, _, _, _, _, hw, _, _ => by simp [witnessed] at hw
 
 theorem heapRcInc_keep {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n = some h') :
     ∀ a o, h.lookup? a = some o → ∃ o', h'.lookup? a = some o' ∧ o'.tag = o.tag ∧
