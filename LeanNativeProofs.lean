@@ -92,6 +92,7 @@ import LeanNative.Proofs.Continuity.ObjInterproc
 import LeanNative.Proofs.Continuity.RtEmit
 import LeanNative.Proofs.Continuity.RtNorm
 import LeanNative.Proofs.Continuity.RtModel
+import LeanNative.Proofs.Continuity.RtWitness
 import LeanNative.Proofs.Continuity.ParsedObjRuntime
 import LeanNative.Proofs.Lowering.LowerWideDiv
 import LeanNative.Proofs.Lowering.PerceusCertProofs
