@@ -22,30 +22,31 @@ open LeanNative.Proofs.Passes.ModRefines
 open LeanNative.Proofs.Passes.InlineFold (inlineDecl inlineModule)
 open LeanNative.Proofs.Passes.InlineDupReject (NamesNodup)
 open LeanNative.Proofs.Passes.Own (ModRefinesOn)
+open LeanNative.Proofs.Passes.Lax (Rel OpEval CopyOnly Closed copyOnly_prim omniEval_closed)
 
 section
-variable {Fr : Type} {progR progO : ProgEnv} {I : Fr → VarEnv → JPEnv → Heap → Code → Prop}
+variable {Fr : Type} {progR progO : ProgEnv} {ev : OpEval} {R : Rel} {I : Fr → VarEnv → JPEnv → Heap → Code → Prop}
   {Po : Fr → Val → Heap → Prop}
 
 /-- **The inlining simulation.** -/
-theorem inline_sim (hI : InvOK progR I Po) (hP : ProgInl progR progO) {env : VarEnv} {jps : JPEnv} {h : Heap}
+theorem inline_sim (hev : CopyOnly ev) (hR : Closed ev progO R) (hI : InvOK progR I Po ev) (hP : ProgInl progR progO) {env : VarEnv} {jps : JPEnv} {h : Heap}
     {c : Code} {Q : Val → Heap → Prop} (hev : OmniEval progR env jps h c Q) :
-    IMotive progR progO I Po env jps h c Q := by
+    IMotive progR R I Po env jps h c Q := by
   induction hev with
-  | ret hl hw hq => exact sim_ret hI hl hw hq
-  | letLit _ ih => exact sim_letLit hI ih
-  | letOp hm hp _ ih => exact sim_letOp hI hm hp ih
-  | alloc hm hs ha _ ih => exact sim_alloc hI hm hs ha ih
-  | reuse hl hm hs ha _ ih => exact sim_reuse hI hl hm hs ha ih
-  | rcInc hl ha _ ih => exact sim_rcInc hI hl ha ih
-  | rcDec hl ha _ ih => exact sim_rcDec hI hl ha ih
-  | callInternal hm hf hb _ _ ihb ihk => exact sim_callInt hI hP hm hf hb ihb ihk
-  | callExtern hm hf hx _ ihk => exact sim_callExt hI hP hm hf hx ihk
-  | cases hl hm _ ih => exact sim_cases hI hl hm ih
-  | jp _ ih => exact sim_jp hI ih
-  | jmp hm hf hb _ ih => exact sim_jmp hI hm hf hb ih
-  | guardTrue hg _ ih => exact sim_guard hI true hg (by simpa using ih)
-  | guardFalse hg _ ih => exact sim_guard hI false hg (by simpa using ih)
+  | ret hl hw hq => exact sim_ret hev hR hI hl hw hq
+  | letLit _ ih => exact sim_letLit hR hI ih
+  | letOp hm hp _ ih => exact sim_letOp hev hR hI hm hp ih
+  | alloc hm hs ha _ ih => exact sim_alloc hR hI hm hs ha ih
+  | reuse hl hm hs ha _ ih => exact sim_reuse hR hI hl hm hs ha ih
+  | rcInc hl ha _ ih => exact sim_rcInc hR hI hl ha ih
+  | rcDec hl ha _ ih => exact sim_rcDec hR hI hl ha ih
+  | callInternal hm hf hb _ _ ihb ihk => exact sim_callInt hR hI hP hm hf hb ihb ihk
+  | callExtern hm hf hx _ ihk => exact sim_callExt hR hI hP hm hf hx ihk
+  | cases hl hm _ ih => exact sim_cases hR hI hl hm ih
+  | jp _ ih => exact sim_jp hR hI ih
+  | jmp hm hf hb _ ih => exact sim_jmp hR hI hm hf hb ih
+  | guardTrue hg _ ih => exact sim_guard hR hI true hg (by simpa using ih)
+  | guardFalse hg _ ih => exact sim_guard hR hI false hg (by simpa using ih)
 
 end
 
@@ -83,7 +84,7 @@ theorem inline_modRefinesOn_of_inv {Fr : Type} {ext : ExtOracle} {m : Module} (h
   intro roots env h Q hA _ hev
   obtain ⟨⟨F, hF⟩, hdom⟩ := hEntry fn d roots env h hd hp hA
   have hdm : d.body.maxVar ≤ d.maxVar := Nat.le_max_right _ _
-  exact inline_sim hI (progInl_of_nodup ext hN) hev F 3
+  exact inline_sim copyOnly_prim (omniEval_closed _) hI (progInl_of_nodup ext hN) hev F 3
     (m.decls.filter (fun c => c.name != d.name && !c.recursive)) (d.maxVar + 1) (d.body.maxJp + 1) 0 0
     (d.body.maxJp + 1) 0 none env [] [] [] Q _ hF
     (canon_filter (progR := progOf ext m) (fun d hd => canon_of_nodup (l := m.decls) hN d hd) _) (fun x v h => by simpa using h)

@@ -94,24 +94,26 @@ theorem initOK_extOn {ext : ExtOracle} (A : String → Bool) {m : Module} (hSet 
   hSet.imp (fun law s fn h tag os pre post old off v Q hf hb ha hx =>
     law s fn h tag os pre post old off v Q hf hb ha hx.2) id
 
-theorem twoRounds_refines {ext : ExtOracle}
+/-- `twoRounds` without its first stage, `CopyForward`. -/
+theorem forwarded_refines {ext : ExtOracle}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (m : Module) (hSet : InitOK ext m) :
-    ModRefines ext UnboxSim.unboxAdm m (twoRounds m) := by
-  have one (n : Module) : ModRefines ext UnboxSim.unboxAdm n (copyUnbox n) :=
-    (CopyForwardProofs.copyForward_passSound ext _ n trivial).2.trans
-      (UnboxSim.unbox_passSound hX hN _ trivial).2
+    ModRefines ext UnboxSim.unboxAdm (CopyForward.runModule m) (twoRounds m) := by
   have fold : ModRefines ext UnboxSim.unboxAdm (CopyForward.runModule m)
       (initializers (CopyForward.runModule m)) := by
     rcases hSet with law | off
     · exact (FoldScalarInitProofs.foldScalarInit_passSound law _ _ trivial).2.trans
         (ScalarJoinArgsProofs.factor_passSound law _ _ trivial).2
     · rw [off]; exact ModRefines.refl _ _ _
-  have first : ModRefines ext UnboxSim.unboxAdm m (firstRound m) :=
-    (CopyForwardProofs.copyForward_passSound ext _ m trivial).2.trans
-      (fold.trans
-        (UnboxSim.unbox_passSound hX hN _ trivial).2)
-  exact first.trans (one (firstRound m))
+  exact fold.trans ((UnboxSim.unbox_passSound hX hN _ trivial).2.trans
+    ((CopyForwardProofs.copyForward_passSound ext _ (firstRound m) trivial).2.trans
+      (UnboxSim.unbox_passSound hX hN _ trivial).2))
+
+theorem twoRounds_refines {ext : ExtOracle}
+    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    (m : Module) (hSet : InitOK ext m) :
+    ModRefines ext UnboxSim.unboxAdm m (twoRounds m) :=
+  (CopyForwardProofs.copyForward_passSound ext _ m trivial).2.trans (forwarded_refines hX hN m hSet)
 
 def beforeCountdown (m : Module) := WordPeephole.runModule (PerceusReuse.runModule
   (twoRounds (InlineCases.runModule m)))

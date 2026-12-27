@@ -47,30 +47,24 @@ theorem reuseModule_not_reuseFree : ¬ ReuseFree reuseModule := by decide
 theorem reuseModule_fold_body : (foldDecl reuseMainDecl).body =
     .call 0 .obj "e" [] (.reuse 1 0 1 [] [] (.alloc 2 0 [] [] (.letLit 3 .obj (.imm 1) (.ret 3)))) := rfl
 
-/-- **Rejection**: without `ReuseFree`, `cases` folding does not refine its input under a
-    normalizing oracle. -/
-theorem fold_not_modRefines_reuse :
-    ¬ ModRefines extSelfBad foldAdm reuseModule (foldModule reuseModule) := by
-  intro hM
-  obtain ⟨d', hd', -, hRef⟩ := hM "main" reuseMainDecl rfl
-  have hd'eq : d' = foldDecl reuseMainDecl := by
-    have : (foldModule reuseModule).decls.find? (·.name == "main") = some (foldDecl reuseMainDecl) := rfl
-    rw [this] at hd'
-    exact (Option.some.inj hd').symm
-  subst hd'eq
-  have hE : OmniEval (progOf extSelfBad reuseModule) [] [] {} reuseMainDecl.body retZero := by
-    refine .callExtern (Qmid := fun v h => v = .ptr 0 ∧ h = cellAt {}) rfl rfl
-      (.inl ⟨rfl, liveBelow_empty, rfl, rfl⟩) ?_
-    rintro _ _ ⟨rfl, rfl⟩
-    refine .reuse (h' := { cells := [(0, { rc := 1, tag := 1, objs := [], scalars := [] })], nextAddr := 0 })
-      (v := .ptr 0) rfl rfl rfl
-      (by simp [heapReuse, cellAt, Heap.writeCell, Heap.lookup?, Heap.eraseCell, heapRcDecList]) ?_
-    refine .alloc (h' := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [] })], nextAddr := 1 })
-      (v := .ptr 0) rfl rfl (by simp [heapAlloc, Heap.writeCell]) ?_
-    refine .cases rfl rfl ?_
-    exact .letLit (.ret rfl rfl (by simp [retZero, denote, denoteAux, evalLit]))
-  have hOpt := hRef [] [] {} retZero ⟨fun _ h => by simp at h, fun _ h => by simp at h⟩ retZero_obsClosed hE
-  rw [reuseModule_fold_body] at hOpt
+/-- The reference run returns 0. -/
+theorem reuseMain_run : OmniEval (progOf extSelfBad reuseModule) [] [] {} reuseMainDecl.body retZero := by
+  refine .callExtern (Qmid := fun v h => v = .ptr 0 ∧ h = cellAt {}) rfl rfl
+    (.inl ⟨rfl, liveBelow_empty, rfl, rfl⟩) ?_
+  rintro _ _ ⟨rfl, rfl⟩
+  refine .reuse (h' := { cells := [(0, { rc := 1, tag := 1, objs := [], scalars := [] })], nextAddr := 0 })
+    (v := .ptr 0) rfl rfl rfl
+    (by simp [heapReuse, cellAt, Heap.writeCell, Heap.lookup?, Heap.eraseCell, heapRcDecList]) ?_
+  refine .alloc (h' := { cells := [(0, { rc := 1, tag := 0, objs := [], scalars := [] })], nextAddr := 1 })
+    (v := .ptr 0) rfl rfl (by simp [heapAlloc, Heap.writeCell]) ?_
+  refine .cases rfl rfl ?_
+  exact .letLit (.ret rfl rfl (by simp [retZero, denote, denoteAux, evalLit]))
+
+/-- The folded code returns 1, in every module without a function `e`. -/
+theorem reuseFold_not_zero {m : Module} (he : m.decls.find? (·.name == "e") = none) :
+    ¬ OmniEval (progOf extSelfBad m) [] [] {} (foldDecl reuseMainDecl).body retZero := by
+  rw [reuseModule_fold_body]
+  intro hOpt
   cases hOpt with
   | callExtern hargs _ hx hk =>
     cases hargs
@@ -94,7 +88,21 @@ theorem fold_not_modRefines_reuse :
               simp [retZero, denote, denoteAux, evalLit] at hq2
     · exact hn ⟨rfl, liveBelow_empty⟩
   | callInternal _ hf =>
-    rw [show (progOf extSelfBad (foldModule reuseModule)).decls.find? (·.name == "e") = none from rfl] at hf
+    rw [show (progOf extSelfBad m).decls.find? (·.name == "e") = none from he] at hf
     cases hf
+
+/-- **Rejection**: without `ReuseFree`, `cases` folding does not refine its input under a
+    normalizing oracle. -/
+theorem fold_not_modRefines_reuse :
+    ¬ ModRefines extSelfBad foldAdm reuseModule (foldModule reuseModule) := by
+  intro hM
+  obtain ⟨d', hd', -, hRef⟩ := hM "main" reuseMainDecl rfl
+  have hd'eq : d' = foldDecl reuseMainDecl := by
+    have : (foldModule reuseModule).decls.find? (·.name == "main") = some (foldDecl reuseMainDecl) := rfl
+    rw [this] at hd'
+    exact (Option.some.inj hd').symm
+  subst hd'eq
+  exact reuseFold_not_zero rfl
+    (hRef [] [] {} retZero ⟨fun _ h => by simp at h, fun _ h => by simp at h⟩ retZero_obsClosed reuseMain_run)
 
 end LeanNative.Proofs.Passes.InlOwn

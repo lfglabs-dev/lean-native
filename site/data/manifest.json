@@ -53,7 +53,7 @@
     {
       "kind": "observatory",
       "path": "observatory/evidence/verification_observatory.json",
-      "sha256": "dcd4898d7700744ca2ac1e20126ea401f8a1cd15b6523fc85df64c5b188c7576"
+      "sha256": "7d81abf338c7ab7869a7776f78de3df0b84e291d93098ac91e6d8b690820d6af"
     },
     {
       "kind": "registry",
@@ -148,17 +148,17 @@
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-PASS-INLINECASES.json",
-      "sha256": "ab0cd158254925088926bb34d250851928c9059d9059566644228931a6e4dda8"
+      "sha256": "d6db40dd608d28db8dacf8c2ca123d65691f41e144877bcef8cecebe1678965a"
     },
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-PASS-PERCEUSREUSE.json",
-      "sha256": "1a08cb6b86c66074a52746152ccb3c11fe733e792a14809a4ea2dd7d8b48ac98"
+      "sha256": "7a903644baef4d2ad9a2d5029337d8b21b42d3d0234c8243fb19a89e709c8d27"
     },
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-PASS-UNBOXTUPLE.json",
-      "sha256": "e9b5334010ecf95b98ddbda53dc775aa36d507c7ba9674159f39979354c7bc7f"
+      "sha256": "b38ccaa3b3beec22c3f9add306507d3af0dba48faf9ffdafb093ce9ccd9810dd"
     },
     {
       "kind": "registry",
@@ -299,9 +299,9 @@
     "benchmark_git_head": "15c3f5c5776bd371ad75efde5f1b5142aeaa504d",
     "benchmark_harness_sha256": "6a3e05c1df7f8ba442bcff0760678ee35ac5f6cb2d20f563d3402c22bc479c4b",
     "benchmark_workloads_file": "benchmarks/lab/workloads.json",
-    "continuity_tree_sha256": "ec39103d35df6ad5bf7801e70a6bd4e9790bc3d5acfdc8b9d027093995ef4da9",
-    "measured_revision": "074eb73cb3ce3f70d84e5b67463ece9ebc4dec27",
-    "observatory_git_revision": "074eb73cb3ce3f70d84e5b67463ece9ebc4dec27",
+    "continuity_tree_sha256": "9dda2cd880801daf1fb447f3f29443f81249f7b6439ec88bdc9d9759240825e2",
+    "measured_revision": "dd32b40b6fb631098a4c96acc9805c64c26674d1",
+    "observatory_git_revision": "dd32b40b6fb631098a4c96acc9805c64c26674d1",
     "observatory_schema_version": "lean-native.verification_coverage.v1"
   },
   "schema": "lean-native.site_bundle.v1",

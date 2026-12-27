@@ -69,7 +69,7 @@
   },
   "trusted_base_delta": {
     "kind": "bounded_assumption",
-    "description": "The main theorem assumes an address-insensitive, normalizing oracle and `LocalUnique`. The second one assumes `ExtDead` (external calls depend only on live cells; not proved for C) instead of `LocalUnique` and concludes only for `ObsUp` postconditions. No new TCB entry."
+    "description": "The main theorem assumes an address-insensitive oracle and `LocalUnique`. The second one assumes `ExtDead` (external calls depend only on live cells; not proved for C) instead of `LocalUnique` and concludes only for `ObsUp` postconditions. No new TCB entry."
   },
   "expected_impact_hypothesis": {
     "statement": "Fusing `dec`+`alloc` into `reuse` and cancelling borrow/RC pairs reduces allocator traffic in allocation-heavy cones.",

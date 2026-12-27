@@ -101,6 +101,7 @@ import LeanNative.Proofs.Passes.SinkBoxDropProofs
 import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.DeadReject
 import LeanNative.Proofs.Passes.PipelineUp
+import LeanNative.Proofs.Passes.PipelineInline
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Passes.ValNormPost
@@ -1630,6 +1631,30 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.PipelineUp.projModule_not_localUnique
   , ``LeanNative.Proofs.Passes.PipelineUp.projModule_refinesUp
   , ``LeanNative.Proofs.Passes.PipelineUp.projModule_run
+  , ``LeanNative.Proofs.Passes.Lax.omniEval_closed
+  , ``LeanNative.Proofs.Passes.Lax.eval_closed
+  , ``LeanNative.Proofs.Passes.Lax.omni_closed
+  , ``LeanNative.Proofs.Passes.Lax.eval_iff
+  , ``LeanNative.Proofs.Passes.Lax.copyOnly_lax
+  , ``LeanNative.Proofs.Passes.InlineForward.omni_of_lax
+  , ``LeanNative.Proofs.Passes.InlineForward.inline_lax
+  , ``LeanNative.Proofs.Passes.InlineForward.inlineForward_modRefines
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inline_not_up_dangling
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForwardOK_inl
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_inl_run
+  , ``LeanNative.Proofs.Passes.InlineUpReject.dup_not_ok
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_dup
+  , ``LeanNative.Proofs.Passes.InlineUpReject.type_not_ok
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_type
+  , ``LeanNative.Proofs.Passes.InlineUpReject.reuse_not_ok
+  , ``LeanNative.Proofs.Passes.InlineUpReject.inlineForward_not_up_reuse
+  , ``LeanNative.Proofs.Passes.PipelineRefines.forwarded_refines
+  , ``LeanNative.Proofs.Passes.PipelineInline.beforeCountdown_refinesUp_checked
+  , ``LeanNative.Proofs.Passes.PipelineInline.optimizeModule_refinesUp_checked
+  , ``LeanNative.Proofs.Passes.PipelineInline.startAdm_args
+  , ``LeanNative.Proofs.Passes.PipelineInline.inlModule_refinesUp
+  , ``LeanNative.Proofs.Passes.PipelineInline.inlModule_run
+  , ``LeanNative.Proofs.Passes.PipelineInline.typeModule_not_up
   , ``LeanNative.Proofs.Passes.ModRefines.retLitMutant_not_modRefines
   , ``LeanNative.Proofs.Passes.ValNorm.clamp_clamp
   , ``LeanNative.Proofs.Passes.ValNorm.valNorm_word_clamp

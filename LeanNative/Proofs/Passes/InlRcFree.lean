@@ -60,7 +60,9 @@ theorem invOK_rcFree {S P : String → Bool} {prog : ProgEnv}
     exact ⟨by simpa [rcFreeCode, callsIn] using hc, envWF_grow hg' hE, hC', ⟨jpsWF_grow hg' hJ, hK⟩,
       grows_trans hg hg'⟩
   case dec => intro F env jps h h' s m k v ⟨hc, _⟩; simp [rcFreeCode] at hc
-  case args => exact fun F env jps h d t fn as k vs ⟨_, hE, _⟩ hm => rcFree_args_wf hE hm
+  case args =>
+    exact fun F env jps h d t fn as k vs ⟨_, hE, _⟩ hm v hv => by
+      simp [evalPrimOp, rcFree_args_wf hE hm v hv]
   case int =>
     intro F env jps h d t fn as k vs dd ce ⟨⟨hc, hS⟩, hE, hC, ⟨hJ, hK⟩, hg⟩ hm hf hb
     simp only [callsIn, Bool.and_eq_true] at hS
