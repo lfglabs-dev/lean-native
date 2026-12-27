@@ -1,12 +1,13 @@
 #!/bin/bash
 # usage: run.sh LEAN_NATIVE_REPO(built) FTLC_BINARY EMPTY_SCRATCH_DIR [CPU]      repeats R25 to R35
-# The programs come from programs.sh. A step that fails, or gives no output where one is needed, stops the script.
-set -u -o pipefail; H=$(cd "$(dirname "$0")" && pwd); R=$1; F=$2; S=$3; CPU=${4:-3}
+# The programs come from programs.sh. A build, run or analysis that fails, or gives no output where one is needed, stops the script.
+# Printing is not checked: compare the output with output.txt.
+set -u -o pipefail; D=$(dirname "$0") && H=$(cd "$D" && pwd) || exit 1; R=$1; F=$2; S=$3; CPU=${4:-3}
 mkdir -p "$S/tmp" && S=$(cd "$S" && pwd) && R=$(cd "$R" && pwd) || exit 1; bash "$H/../../programs.sh" matrix "$S" || exit 1
 cp "$R/lean-toolchain" "$S" && cd "$S" || exit 1   # without lean-toolchain another Lean is taken
 stop(){ echo "STOPPED: $*" >&2; exit 1; }
-export LEAN_NATIVE_TELEMETRY=off LEAN_NATIVE_CACHE_DISABLE=1 TMPDIR=$S/tmp; ulimit -v 40000000; LN=$R/.lake/build/bin/lean-native
-rev=$(git -C "$R" rev-parse HEAD) && lv=$(lean --version) && cv=$("$(lean --print-prefix)"/bin/clang --version) || stop "lean, clang or the revision of $R"
+export LEAN_NATIVE_TELEMETRY=off LEAN_NATIVE_CACHE_DISABLE=1 TMPDIR=$S/tmp; ulimit -v 40000000 || stop "limit of memory"; LN=$R/.lake/build/bin/lean-native
+rev=$(git -C "$R" rev-parse HEAD) && lv=$(lean --version) && px=$(lean --print-prefix) && cv=$("$px/bin/clang" --version) || stop "lean, clang or the revision of $R"
 echo "lean-native $rev, $lv" && grep -m1 'model name' /proc/cpuinfo || stop "name of the processor"; echo "${cv%%$'\n'*}"
 for p in T B C D E; do rm -rf "$S/wd$p" || stop "old $S/wd$p"
   LEAN_NATIVE_KEEP_WORK_DIR=$S/wd$p $LN build-exe $p.lean -o $p.bin --backend=hybrid </dev/null >$p.json 2>$p.err || { cat $p.err; stop "build of $p"; }
