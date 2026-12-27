@@ -211,6 +211,7 @@ import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
 import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Passes.InlRcFree
+import LeanNative.Proofs.Ingest.ExpandDelProofs
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -1489,6 +1490,24 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findStack
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.fold_sim
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.foldScalarInit_passSound
+  -- `del`
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.drop_cleared
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.clearing_run
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.test_run
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.shared_run
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.count_run
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.tested_run
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.tested_del
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.tested_keep
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.tested_skip
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.countModel_spec
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.countWrong_not_spec
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.del_keeps
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.plain_drop_frees_field
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.one_too_many_stuck
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.shared_stuck
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.shared_drop_keeps
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.used_after_stuck
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.not_defined
   , ``LeanNative.Proofs.Passes.EnvCongr.congr
   , ``LeanNative.Proofs.Passes.JoinSinkProofs.sink_build

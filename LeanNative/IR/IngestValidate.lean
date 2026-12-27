@@ -19,6 +19,7 @@ The `LCNF (.impure) -> LNIR0` translation validator run by the compiler driver. 
   application with more than `LCNFIngest.maxApplyArity` arguments (`lean_apply_1` through
   `lean_apply_16`), so the validator and the lowering cannot drift apart on that limit
   (`Tests/IngestCliGateTests` check 9c).
+* `checkedExpansion` compares the result of `ExpandDel` with the source, before `normCode` reads it.
 * `ingestValidatedModule` runs `ingestLocalImpureModule` and removes every declaration that fails
   `validateDecl`, reporting it as an `ingest_validate_rejected` fallback.
   By default it first refuses a module with an `exportSymbolCollision?`; only `lake-llvm`, which
@@ -164,7 +165,7 @@ def normCode (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) :
       let (x, _) ← nLook c fv; let (t, nx, nj) ← normCode pkgPfx callees n R J c r; some (tN 4 :: tN x :: tN k :: t, nx, nj)
     | .dec fv k _ _ _ r => do
       let (x, _) ← nLook c fv; let (t, nx, nj) ← normCode pkgPfx callees n R J c r; some (tN 5 :: tN x :: tN k :: t, nx, nj)
-    | .del .. => none -- Shallow deletion has no LNIR0 encoding.
+    | .del .. => none -- No LNIR0 encoding; see `checkedExpansion`.
     | .let ld r => do
       let dstTy ← (classifyImpureType? ld.type).toOption
       let simpleAt (c0 : NCtx) (pre : List Tok) (ty : LNIRType) (hd : Nat → List Tok) :
@@ -372,10 +373,98 @@ theorem validatedByAny_eq (srcs : List (Decl .impure)) (d : LNIR0.Decl) (pkgPfx 
       srcs.any fun s => validateDecl s d pkgPfx fuel callees := by
   simp only [validatedByAny, List.any_map, Function.comp_def, validateDecl]
 
-/-- The local impure declarations and their callee table, collected as `ingestLocalImpureModule` does. -/
-def localImpureSources (pkgPfx : String := "") :
+/-! ## Deletions
+
+`ingestLocalImpureModule` lowers what `ExpandDel.expandDecl` returns. The check below compares that with the source and
+knows neither the analysis nor its result: everything is equal, except that `del t; k` may be the tested replacement,
+for any flag and any count. Each such replacement is safe (`Proofs/Ingest/ExpandDelProofs.lean`). -/
+
+/-- A name of `ExpandDel`: `_ln_del.i` or `_ln_del.i.k`. -/
+def isDelId (x : FVarId) : Bool :=
+  match x.name with
+  | .num (.num `_ln_del _) _ | .num `_ln_del _ => true
+  | _ => false
+
+/-- `t[i] := box(0); …; t[n-1] := box(0); dec t; jmp j`. -/
+def isClearing (t j : FVarId) (n : Nat) : Nat → Nat → Code .impure → Bool
+  | 0, _, _ => false
+  | fuel + 1, i, code => match code with
+    | .oset x f .erased k _ => x == t && f == i && isClearing t j n fuel (i + 1) k
+    | .dec x 1 true false none (.jmp j' as) _ => x == t && j' == j && i == n && as.isEmpty
+    | _ => false
+
+/-- `if x = b then hot else jmp j`: the variable `x` and `hot`. -/
+def test? (j : FVarId) (b : Nat) : Code .impure → Option (FVarId × Code .impure)
+  | .cases (.mk _ _ x alts) => match alts.toList with
+    | [.ctorAlt c hot _, .default (.jmp j' as)] => if c.cidx == b && j' == j && as.isEmpty then some (x, hot) else none
+    | _ => none
+  | _ => none
+
+/-- `s := isShared t; if s = 0 then hot else jmp j`: the code `hot`. -/
+def sharedTest? (t j : FVarId) : Code .impure → Option (Code .impure)
+  | .let s k => match s.value, test? j 0 k with
+    | .isShared x _, some (y, hot) => if isDelId s.fvarId && x == t && y == s.fvarId then some hot else none
+    | _, _ => none
+  | _ => none
+
+/-- `a := count t; b := n; e := decEq a b; if e = 1 then hot else jmp j`: the number `n` and the code `hot`. -/
+def countTest? (t j : FVarId) : Code .impure → Option (Nat × Code .impure)
+  | .let a (.let b (.let e k)) => match a.value, b.value, e.value, test? j 1 k with
+    | .fap f as _, .lit (.uint32 n), .fap g bs _, some (y, hot) => match as.toList, bs.toList with
+      | [.fvar x], [.fvar a', .fvar b'] =>
+        if [a, b, e].all (isDelId ·.fvarId) && f == ExpandDel.countName && g == ``UInt32.decEq && x == t && a' == a.fvarId &&
+          b' == b.fvarId && a' != b' && y == e.fvarId && decide (n.toNat < 256) then some (n.toNat, hot) else none
+      | _, _ => none
+    | _, _, _, _ => none
+  | _ => none
+
+/-- The three tests before the drop of `t`: the flag and the number of fields. If one fails, the code jumps to `j` and keeps
+the cell. -/
+def testedDrop? (t j : FVarId) (code : Code .impure) : Option (FVarId × Nat) := do
+  let (flag, k) ← test? j 0 code
+  let (n, hot) ← countTest? t j (← sharedTest? t j k)
+  if !isDelId flag && isClearing t j n 257 0 hot then some (flag, n) else none
+
+/-- `new` is `old` with some deletions replaced. -/
+def onlyDel : Nat → Code .impure → Code .impure → Bool
+  | 0, _, _ => false
+  | n + 1, old, new => match old, new with
+    | .del t k _, .jp (.mk j _ ps _ k') tests =>
+      !isDelId t && isDelId j && ps.isEmpty && (testedDrop? t j tests).isSome && onlyDel n k k'
+    | .del t k _, .del t' k' _ => t == t' && onlyDel n k k'
+    | .let d k, .let d' k' => d == d' && !isDelId d.fvarId && onlyDel n k k'
+    | .jp (.mk j b ps ty c) k, .jp (.mk j' b' ps' ty' c') k' =>
+      j == j' && !isDelId j && b == b' && ps == ps' && !ps.any (isDelId ·.fvarId) && ty == ty' && onlyDel n c c' && onlyDel n k k'
+    | .jmp j as, .jmp j' as' => j == j' && !isDelId j && as == as'
+    | .cases (.mk tn ty x as), .cases (.mk tn' ty' x' as') =>
+      tn == tn' && ty == ty' && x == x' && as.size == as'.size && (as.zip as').all fun
+        | (.ctorAlt c k _, .ctorAlt c' k' _) => c == c' && onlyDel n k k'
+        | (.default k, .default k') => onlyDel n k k'
+        | _ => false
+    | .return x, .return x' => x == x'
+    | .unreach ty, .unreach ty' => ty == ty'
+    | .oset x i y k _, .oset x' i' y' k' _ => x == x' && i == i' && y == y' && onlyDel n k k'
+    | .uset x i y k _, .uset x' i' y' k' _ => x == x' && i == i' && y == y' && onlyDel n k k'
+    | .sset x i o y ty k _, .sset x' i' o' y' ty' k' _ =>
+      x == x' && i == i' && o == o' && y == y' && ty == ty' && onlyDel n k k'
+    | .setTag x i k _, .setTag x' i' k' _ => x == x' && i == i' && onlyDel n k k'
+    | .inc x m c p k _, .inc x' m' c' p' k' _ => x == x' && m == m' && c == c' && p == p' && onlyDel n k k'
+    | .dec x m c p o k _, .dec x' m' c' p' o' k' _ => x == x' && m == m' && c == c' && p == p' && o == o' && onlyDel n k k'
+    | _, _ => false
+
+/-- The source that the validator compares with: `new` where the check accepts it, or else `d` with its deletions, which
+`normCode` refuses. -/
+def checkedExpansion (d new : Decl .impure) : Decl .impure :=
+  match d.value, new.value with
+  | .code c, .code c' =>
+    if !d.params.any (isDelId ·.fvarId) && onlyDel 16384 c c' then { d with value := .code c' } else d
+  | _, _ => d
+
+/-- The local impure declarations and their callee table, collected as `ingestLocalImpureModule` does. `expand` is
+another function only in negative tests. -/
+def localImpureSources (pkgPfx : String := "") (expand : Decl .impure → Decl .impure := (ExpandDel.expandDecl ·)) :
     CoreM (List (Decl .impure) × List (Lean.Name × CalleeInfo)) := do
-  let impureDecls := (impureExt.getState (← getEnv)).toList.map Prod.snd
+  let impureDecls := (impureExt.getState (← getEnv)).toList.map fun (_, d) => checkedExpansion d (expand d)
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do

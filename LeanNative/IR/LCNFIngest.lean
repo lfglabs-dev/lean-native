@@ -9,6 +9,7 @@ import Lean.Compiler.ClosedTermCache
 import Lean.Compiler.LCNF.SimpleGroundExpr
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
+import LeanNative.IR.ExpandDel
 import LeanNative.IR.ToolchainOrigin
 
 /-!
@@ -24,7 +25,7 @@ Deterministic, fuel-bounded (zero `partial`) 1-to-1 lowering from upstream
   (toolchain `@[extern]` callees through `lean_native_rt_*` shims, project FFI directly);
   a nullary non-extern callee is a C data global or once-cell, read through the
   `__lnir_const_<sym>` wrapper recorded in `Module.constReads`
-- `Code.{inc,dec}` → `LNIR0.Code.{rcInc,rcDec}`; `Code.del` requires stock C
+- `Code.{inc,dec}` → `LNIR0.Code.{rcInc,rcDec}`; `Code.del` only as `ExpandDel` writes it
 - `Code.cases` → `LNIR0.Code.cases`; `Code.{jp,jmp}` → `LNIR0.Code.{jp,jmp}`
 - `Code.{return,unreach}` → `LNIR0.Code.{ret,unreachable}`
 - `LetValue.pap` → `PrimOp.fnAddr` + `lean_native_rt_alloc_closure` + `lean_native_rt_closure_set`
@@ -394,9 +395,7 @@ def lowerImpureCode : Nat → IngestCtx → Lean.Compiler.LCNF.Code .impure → 
       let (k', ctx') ← lowerImpureCode fuel ctx k
       .ok (.rcDec vid n k', ctx')
     | .del .. =>
-      -- Reset has transferred ownership of the fields. Unlike `lean_del_object`,
-      -- `rcDec` can release those fields again. Keep the whole declaration in C.
-      -- Reject before inlining so callers cannot inherit an invalid decrement.
+      -- `rcDec` would release the fields again. `ExpandDel` has replaced the deletions it knows.
       .error "unsupported LCNF del: requires shallow constructor deletion"
     | .jp funDecl k =>
       match funDecl with
@@ -797,6 +796,7 @@ def clashesWithPool (sym : String) (params : List LNIRType) (retTy : LNIRType) :
 def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name) :
     Lean.CoreM (Option CalleeInfo) := do
   let env ← getEnv
+  if fn == ExpandDel.countName then return some ⟨"lean_ctor_num_objs", [true], [.obj], .scalar .i32, 1, true, false, none, false, false⟩
   if !lowerableExtern (Lean.getExternAttrData? env fn |>.bind (Lean.getExternEntryFor · `c)) then
     return none
   let some sig ← Lean.Compiler.LCNF.getImpureSignature? fn | return none
@@ -835,7 +835,7 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
 def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
     (pkgPfx : String := "") : Lean.CoreM (LNIR0.Module × List (String × String)) := do
   let env ← getEnv
-  let impureDecls := (Lean.Compiler.LCNF.impureExt.getState env).toList.map Prod.snd
+  let impureDecls := (Lean.Compiler.LCNF.impureExt.getState env).toList.map (ExpandDel.expandDecl ·.2)
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do
