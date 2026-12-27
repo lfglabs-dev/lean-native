@@ -498,6 +498,36 @@ def dataflowCandidates (env : Lean.Environment) (pkgPfx : String) : List (String
     | some (.defnInfo ci) => some (LCNFIngest.mangleDeclName pkgPfx n, ci.value)
     | _ => none
 
+/-- `code` with the parameters of every join point in the order of their first use. Lean orders them by a hash of numbers that
+    depend on what it did before, and nothing else depends on that order. -/
+private partial def sortJoins (code : Lean.Compiler.LCNF.Code .impure) :
+    StateM (Lean.FVarIdMap (Array Nat)) (Lean.Compiler.LCNF.Code .impure) := do
+  match code with
+  | .jp (.mk x n ps ty body) k =>
+    let body ← sortJoins body
+    let (_, used) := (Lean.Compiler.LCNF.Code.forFVarM (fun v => modify (·.push v)) body : StateM (Array Lean.FVarId) Unit).run #[]
+    let order := (Array.range ps.size).qsort fun i j =>
+      let (a, b) := (used.idxOf ps[i]!.fvarId, used.idxOf ps[j]!.fvarId)
+      a < b || a == b && i < j
+    modify (·.insert x order)
+    return .jp (.mk x n (order.map (ps[·]!)) ty body) (← sortJoins k)
+  | .jmp x args =>
+    let some (order : Array Nat) := (← get).get? x | return code
+    return .jmp x (if order.size == args.size then order.map (args[·]!) else args)
+  | .cases (.mk ty res x alts) =>
+    return .cases (.mk ty res x (← alts.mapM fun
+      | .ctorAlt info k h => return .ctorAlt info (← sortJoins k) h
+      | .default k => return .default (← sortJoins k)))
+  | .let d k => return .let d (← sortJoins k)
+  | .oset x i y k h => return .oset x i y (← sortJoins k) h
+  | .uset x i y k h => return .uset x i y (← sortJoins k) h
+  | .sset x i o y ty k h => return .sset x i o y ty (← sortJoins k) h
+  | .setTag x i k h => return .setTag x i (← sortJoins k) h
+  | .inc x n c p k h => return .inc x n c p (← sortJoins k) h
+  | .dec x n c p objs k h => return .dec x n c p objs (← sortJoins k) h
+  | .del x k h => return .del x (← sortJoins k) h
+  | .return _ | .unreach _ => return code
+
 /-- `code` without binder names, every called constant passed through `f`. -/
 private partial def mapCallees {m : Type → Type} [Monad m] (f : Lean.Name → m Lean.Name)
     (code : Lean.Compiler.LCNF.Code .impure) : m (Lean.Compiler.LCNF.Code .impure) := do
@@ -555,17 +585,17 @@ private def printedOf (root name : Lean.Name) (isLocal : Bool) : Lean.CoreM Prin
 /-- What `EmitC` prints `root` and every declaration compiled with it that `root` reaches from: their
     code, the attributes of each of them and of each toolchain function they call, and the names of the latter.
     Those declarations are numbered in the order of their first use, so two environments that compile
-    the same code give equal answers. -/
+    the same code give equal answers. Second, the names of those declarations. -/
 private partial def reachedCode (root : Lean.Name) :
-    Lean.CoreM (Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) :=
+    Lean.CoreM ((Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) × Array Lean.Name) :=
   go 0 #[root] #[] #[] #[]
 where
   go (i : Nat) (names : Array Lean.Name) (out : Array (Lean.Compiler.LCNF.Decl .impure))
       (printed : Array Printed) (calls : Array Lean.Name) :
-      Lean.CoreM (Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) := do
-    let some name := names[i]? | return (out, printed, calls)
+      Lean.CoreM ((Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) × Array Lean.Name) := do
+    let some name := names[i]? | return ((out, printed, calls), names)
     let some decl ← Lean.Compiler.LCNF.getLocalImpureDecl? name | throwError "no code for {name}"
-    let decl ← Lean.Compiler.LCNF.normalizeFVarIds decl
+    let decl ← Lean.Compiler.LCNF.normalizeFVarIds { decl with value := decl.value.mapCode fun c => (sortJoins c).run' {} }
     let env ← Lean.getEnv
     let number (g : Lean.Name) : StateM (Array Lean.Name × Array Lean.Name) Lean.Name := do
       if (Lean.Compiler.LCNF.impureExt.getState env).contains g then
@@ -581,7 +611,13 @@ where
 
 /-- Every function without code of its own here (of the toolchain or an import) that the code of `root` calls or
     makes a closure of, directly or through the declarations compiled with it. -/
-def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (← reachedCode root).2.2
+def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (← reachedCode root).1.2.2
+
+/-- `root` and every declaration compiled with it that its code reaches. -/
+def reachedHere (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (← reachedCode root).2
+
+/-- Whether `a` and `b` have the same code, in the sense of `reachedCode`. -/
+def sameCode (a b : Lean.Name) : Lean.CoreM Bool := return (← reachedCode a).1 == (← reachedCode b).1
 
 /-- The candidates for which stock's code follows the definition: compiled again in a fresh environment
     that imports the toolchain modules only, the definition gives the code stock C holds. A compiler pass,
@@ -609,7 +645,7 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
         reachedCode name
       let same ← try
           let (want, _) ← compiled.toIO { fileName := "", fileMap := "".toFileMap } { env := fresh }
-          pure (want == (← reachedCode name))
+          pure (want.1 == (← reachedCode name).1)
         catch _ => pure false
       if same then follows := symbol :: follows
   return cands.filter fun c => !recognized c || follows.contains c.1
@@ -633,8 +669,8 @@ def wireCheckedDataflowModule (m : LNIR0.Module) (candidates : List (String × L
   ({ m with decls := decls }, st)
 
 /-- Classify an already-ingested `LNIR0.Module` under `mode`, returning `(closedModule, receipt)`.
-`enableDataflow` is off by default, so the stock path is untouched. Counters are printed
-before backend classification and are not `proved` / `compiled`. -/
+`enableDataflow` is off by default, so the stock path is untouched. The receipt has the counters
+(`sayDataflow` prints them); they are not `proved` / `compiled`. It prints nothing. -/
 def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     (initFallbacks : List (String × String)) (mode : BackendMode)
     (arch : TargetArch := .x86_64) (ltoMode : String := "off")
@@ -643,8 +679,6 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
   let (rawMod, dfStats) :=
     if enableDataflow && mode != .lakeLlvm then wireCheckedDataflowModule rawMod dataflowCands
     else (rawMod, { rewritten := 0, fallback := 0 : DataflowWireStats })
-  if enableDataflow && mode != .lakeLlvm then
-    IO.eprintln s!"[lean-native] dataflow dataflow_rewritten={dfStats.rewritten} dataflow_fallback={dfStats.fallback}"
   match mode with
   | .lakeLlvm =>
     let allNames := rawMod.decls.map (·.name) ++ initFallbacks.map (·.1)
@@ -702,6 +736,11 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     let recp0 ← IO.ofExcept (planBackendDispatch .hybrid filePath (nativeSummaries ++ fbSummaries) ltoMode)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (closedMod, recp)
+
+/-- Prints the counters of a build with `--enable-dataflow`. -/
+def sayDataflow (r : BackendReceipt) : IO Unit := do
+  if r.enableDataflow && r.mode != .lakeLlvm then
+    IO.eprintln s!"[lean-native] dataflow dataflow_rewritten={r.dataflowRewritten} dataflow_fallback={r.dataflowFallback}"
 
 /-- Ingest the module in the current environment and run `IngestValidate.validateDecl` on every
     declaration. A rejected declaration leaves the module as an `ingest_validate_rejected` fallback,
@@ -777,14 +816,20 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
       throw <| IO.userError s!"[lean-native] prebuilt .olean for '{targetMod}' not found (and source '{effectiveSrcPath}' is absent)"
   onSource effectiveSrcPath
 
+/-- What the source route does with `classifyFromIngested`, the module, its fallbacks and stock's C text. -/
+abbrev Rework := (LNIR0.Module → List (String × String) → IO (LNIR0.Module × BackendReceipt)) →
+  LNIR0.Module → List (String × String) → String → Lean.CoreM (LNIR0.Module × BackendReceipt)
+
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
     falling back to `withElaboratedFile` when a candidate `.olean` is absent, stale, or fails before
     validation starts (`withIngestInput`). Both routes run `ingestValidatedForMode`; `strict` makes
-    every rejection throw (the CLI default). `inspect` sees what the source route ingested. -/
+    every rejection throw (the CLI default). `inspect` sees what the source route ingested. `rework` may then hand
+    another module to `classify`: the native code changes, the C text stays (`FlatLoops.withFlat`). -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
-    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
+    (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ())
+    (rework : Rework := fun classify m fallbacks _ => classify m fallbacks) :
     IO (LNIR0.Module × BackendReceipt × String) :=
   withIngestInput filePath fromOlean?
     (fun validationStarted label targetMod => do
@@ -794,6 +839,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
       let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch ltoMode
         enableDataflow cands
+      sayDataflow recp
       return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
       withElaboratedFile effectiveSrcPath `Main do
@@ -806,8 +852,9 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
         inspect rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
-        let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
-          enableDataflow cands
+        let (closedMod, recp) ← rework (classifyFromIngested effectiveSrcPath · · mode arch ltoMode enableDataflow cands)
+          rawMod initFallbacks cOut
+        sayDataflow recp
         let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
         return (closedMod, { recp with staticRuntime }, cOut)
 

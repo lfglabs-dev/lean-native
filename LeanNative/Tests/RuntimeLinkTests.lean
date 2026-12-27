@@ -7,14 +7,19 @@ stock Lean needs `supportInterpreter` for that. The link does not see the caller
 namespace LeanNative.Tests.RuntimeLink
 open LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
 
-/-- Runtime calls, big numbers, `Std` and a task. -/
+/-- Runtime calls, big numbers, `Std`, a task, and a function that gets flat loops, which is classified a second time. -/
 def plain := "
 import Std.Data.HashMap
+def fib (n : Nat) : Nat := Id.run do
+  let mut a := 0
+  let mut b := 1
+  for _ in [0:n] do (a, b) := (b, a + b)
+  return a
 def main (args : List String) : IO Unit := do
   let mut m : Std.HashMap Nat Nat := {}
   for i in [0:40] do m := m.insert (i % 3) (m.getD (i % 3) 0 + i * 2 ^ 70)
   let t ← IO.asTask (pure args.length)
-  IO.println s!\"{m.getD 1 0} {← IO.ofExcept t.get}\"
+  IO.println s!\"{m.getD 1 0} {← IO.ofExcept t.get} {fib 10}\"
 "
 
 /-- Elaborates a file whose `#eval` calls `IO.getRandomBytes`, found by its symbol name, in a program
@@ -47,7 +52,7 @@ run_cmd withHarness fun h => do
   -- An empty `LEAN_SYSROOT` counts as unset wherever the toolchain is looked for.
   let h := { h with env := h.env ++ (← callerEnv h) |>.push ("LEAN_SYSROOT", some "") }
   for (name, src, arg, expected, static) in
-      [ ("Plain", plain, "x", "291606130317200591945728 1\n", true)
+      [ ("Plain", plain, "x", "291606130317200591945728 1 55\n", true)
       , ("Interprets", interprets "Lean", root, "3\n", false)
       -- `Lean` is reached through `Lake`: the program names no module of `Lean` to initialize.
       , ("ThroughLake", interprets "Lake.Load.Lean.Elab", root, "3\n", false) ] do
