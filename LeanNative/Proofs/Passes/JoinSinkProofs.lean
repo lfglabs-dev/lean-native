@@ -67,6 +67,7 @@ structure Valid (s : Split) : Prop where
   params : ∀ x ∈ s.outer, x ∉ ids s.params
   results : ∀ x ∈ s.outer, x ∉ results s.steps
   reads : ∀ x ∈ s.outer, x ∈ reads s.steps
+  kept : s.kept = keep s.params s.steps s.rest
 
 theorem split_valid {ps : List Param} {b k : Code} (hs : split fresh ps b k = some s) :
     Valid s ∧ s.params = ps ∧ b = build s.steps s.rest ∧
@@ -86,15 +87,17 @@ theorem split_valid {ps : List Param} {b k : Code} (hs : split fresh ps b k = so
     have := results_binders (r := build ((take b).1.drop n) (take b).2) hx
     rwa [← hb n] at this
   exact ⟨⟨nd, cl, fun x hx hp => out x hx (by simp [hp]), fun x hx hp => out x hx (by simp [sub _ x hp]),
-    fun x hx => (List.mem_filter.mp hx).1⟩, rfl, hb _, out⟩
+    fun x hx => (List.mem_filter.mp hx).1, rfl⟩, rfl, hb _, out⟩
 
-theorem mem_kept (hx : x ∈ ids s.params ∨ x ∈ results s.steps) (hu : s.rest.usesVar x = true) :
+theorem mem_kept (v : Valid s) (hx : x ∈ ids s.params ∨ x ∈ results s.steps) (hu : s.rest.usesVar x = true) :
     x ∈ ids s.kept := by
+  rw [v.kept]
   simp only [ids, results, List.mem_map] at hx ⊢
   rcases hx with ⟨p, hp, rfl⟩ | ⟨p, hp, rfl⟩ <;>
     exact ⟨p, List.mem_filter.mpr ⟨by simp [hp], hu⟩, rfl⟩
 
-theorem kept_mem (hx : x ∈ ids s.kept) : x ∈ ids s.params ∨ x ∈ results s.steps := by
+theorem kept_mem (v : Valid s) (hx : x ∈ ids s.kept) : x ∈ ids s.params ∨ x ∈ results s.steps := by
+  rw [v.kept] at hx
   simp only [ids, results, List.mem_map] at hx ⊢
   obtain ⟨p, hp, rfl⟩ := hx
   rcases List.mem_append.mp (List.mem_filter.mp hp).1 with h | h
@@ -337,7 +340,7 @@ theorem uses_jump {j : JoinPointId} {args : List VarId} (v : Valid s)
   unfold jump at hu
   split at hu
   · rename_i hl
-    obtain ⟨y, hy, rfl⟩ := uses_site s.steps v.closed (fun y hy => kept_mem hy) hu
+    obtain ⟨y, hy, rfl⟩ := uses_site s.steps v.closed (fun y hy => kept_mem v hy) hu
     rcases hy with hy | hy
     · exact .inl (bindArgs_mem (by simpa [ids] using hl) hy)
     · rw [bindArgs_other (v.params y hy)]; exact .inr hy
@@ -393,7 +396,7 @@ theorem uses_sink : ∀ (c : Code) (S : Splits) (n : Nat), Good S → (sink fres
           exact drop_build] at h
       rcases h with ⟨hx, h⟩ | h
       · rcases hr h with h | h
-        · have away : x ∉ ids s.params ∧ x ∉ results s.steps := not_or.mp fun w => hx (mem_kept w h)
+        · have away : x ∉ ids s.params ∧ x ∉ results s.steps := not_or.mp fun w => hx (mem_kept v w h)
           refine .inl (.inl ⟨away.1, ?_⟩)
           rw [eb]; exact uses_build away.2 (.inr h)
         · rcases lift h with h | h
@@ -605,6 +608,10 @@ theorem find_sink (fn : String) : (sinkModule m).decls.find? (·.name == fn) =
     (m.decls.find? (·.name == fn)).map sinkDecl := by
   simp only [sinkModule, List.find?_map]; rfl
 
+/-- A run of the original code is a run of the result in `OmniEval`, from the same environment and
+heap and with the same postcondition. The premises relate the two stacks of joins (`Stack`), the
+chosen splits (`Good`) and the names that they capture (`Clear`, `Sees`). They hold at the entry
+of a declaration, where both stacks are empty; `sink_refines` uses the theorem only there. -/
 theorem sink_sim (he : OmniEval (progOf ext m) e js h c Q) :
     ∀ fresh S n ks, Stack fresh S js ks → Good S → Clear S (binders c) → Sees S e js →
       OmniEval (progOf ext (sinkModule m)) e ks h (sink fresh S n c).1 Q := by
@@ -696,11 +703,11 @@ theorem sink_sim (he : OmniEval (progOf ext m) e js h c Q) :
       have look : ∀ y ∈ ids s.params, ∃ u, a.lookup? y = some u ∧
           env.lookup? (bindArgs (ids s.params) args y) = some u := fun y hy => bindArgs_value v.nodup ha hp hy
       rw [hs] at run
-      refine hoist hf s.steps v.closed v.results (fun x hx => kept_mem hx) (fun x hx hu => ?_)
+      refine hoist hf s.steps v.closed v.results (fun x hx => kept_mem v hx) (fun x hx hu => ?_)
         (fun y hy => ?_) (fun y hy => (look y hy).imp fun _ => And.left)
         (fun x hx => bindParams_other hp hx) run
       · rcases uses_sink _ _ _ (by rw [← hs]; exact g') hu with hu | hu
-        · exact mem_kept hx hu
+        · exact mem_kept v hx hu
         · refine (c' x (by rw [hs]; exact hu) ?_).elim
           rcases hx with hx | hx
           · exact List.mem_append_left _ hx
@@ -757,12 +764,12 @@ theorem idle_decl {d : Decl} (h : freshNames d = 0) : sinkDecl d = d := by
 
 theorem idle_decls {d : Decl} (h : freshNames d = 0) : ∀ n, sinkDecls n d = d
   | 0 => rfl
-  | _+1 => if_pos h
+  | _+1 => ite_eq_left h
 
 theorem rounds_step (n : Nat) (d : Decl) : sinkDecls (n+1) d = sinkDecls n (sinkDecl d) := by
   by_cases h : freshNames d = 0
   · rw [idle_decl h, idle_decls h, idle_decls h]
-  · exact if_neg h
+  · exact ite_eq_right h
 
 theorem rounds_refine (Adm : DeclAdmitted) : ∀ n m, ModRefines ext Adm m (sinkRounds n m)
   | 0, m => by

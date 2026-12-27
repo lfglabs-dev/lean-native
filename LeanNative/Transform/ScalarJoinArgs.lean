@@ -6,7 +6,7 @@ When a join body starts by reading and dropping its parameters, that prefix move
 every jump, and the join receives its results instead of the object. The prefix may
 hold any reads and reference-count steps, so neither the constructor, its number of
 fields nor their types matter, and a jump that passes an unknown object stays correct.
-The heap is the same at every step. At a jump that passes a fresh object, the ordinary
+The moved steps meet the same heap as before, because a jump does not change it. At a jump that passes a fresh object, the ordinary
 tuple pass then forwards the reads and deletes the allocation. -/
 namespace LeanNative.Transform.ScalarJoinArgs
 open LeanNative.IR LeanNative.IR.LNIR0
@@ -58,12 +58,14 @@ structure Split where
   rest : Code
   /-- Names of the surrounding code that the steps read. -/
   outer : List VarId
+  /-- What the join still needs. A field, so that a jump does not search `rest` again. -/
+  kept : List Param
 
 def ids (ps : List Param) : List VarId := ps.map Param.id
 
-/-- What the join still needs: old parameters and results of the prefix. -/
-def Split.kept (s : Split) : List Param :=
-  (s.params ++ s.steps.flatMap Step.binds).filter fun p => s.rest.usesVar p.id
+/-- The old parameters and the results of the prefix that `rest` uses. -/
+def keep (params : List Param) (steps : List Step) (rest : Code) : List Param :=
+  (params ++ steps.flatMap Step.binds).filter fun p => rest.usesVar p.id
 
 /-- A longer prefix would copy more code to every jump than the object costs. -/
 def maxSteps : Nat := 32
@@ -82,11 +84,13 @@ def split (fresh : VarId → Bool) (ps : List Param) (b k : Code) : Option Split
     let scope := ids ps ++ (P.flatMap Step.binds).map Param.id
     let n := P.length - P.reverse.findIdx (Step.drops scope)
     let steps := P.take n
+    let rest := build (P.drop n) r
+    let bound := ids ps ++ CopyForward.binders b ++ CopyForward.binders k
     let s : Split := {
-      params := ps, steps, rest := build (P.drop n) r
+      params := ps, steps, rest, kept := keep ps steps rest
       outer := (steps.flatMap Step.reads).filter (fun x => !scope.contains x) }
     if n ≤ maxSteps ∧ (ids ps).Nodup ∧ closed s.outer (ids ps) s.steps ∧
-        s.outer.all (fun x => !(ids ps ++ CopyForward.binders b ++ CopyForward.binders k).contains x) ∧
+        s.outer.all (fun x => !bound.contains x) ∧
         s.kept.all (fun p => p.ty != .unit) ∧
         ps.any (fun p => fresh p.id && !p.borrow && !s.rest.usesVar p.id &&
           s.steps.any (fun | .dec x 1 => x == p.id | _ => false)) then some s else none
@@ -203,10 +207,41 @@ def Flow.reach (f : Flow) : Nat :=
   (List.range 8).foldl (fun s _ => f.links.foldl (fun s p => if s.testBit p.1 then add s p.2 else s) s)
     (f.fresh.foldl add 0)
 
+mutual
+/-- The number of steps and operands, and the number of joins and their parameters. -/
+def weigh (a : Nat × Nat) : Code → Nat × Nat
+  | .letLit _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => weigh (a.1 + 1, a.2) k
+  | .letOp _ _ _ args k | .call _ _ _ args k => weigh (a.1 + 1 + args.length, a.2) k
+  | .alloc _ _ os ss k | .reuse _ _ _ os ss k => weigh (a.1 + 1 + os.length + ss.length, a.2) k
+  | .cases _ as df => weighOpt (weighAlts (a.1 + 1, a.2) as) df
+  | .jp _ ps b k => weigh (weigh (a.1 + 1 + ps.length, a.2 + 1 + ps.length) b) k
+  | .jmp _ args => (a.1 + 1 + args.length, a.2)
+  | .guard _ f r => weigh (weigh (a.1 + 1, a.2) f) r
+  | .ret _ | .unreachable => (a.1 + 1, a.2)
+def weighAlts (a : Nat × Nat) : List (Alt Code) → Nat × Nat
+  | [] => a
+  | .litAlt _ b :: as => weighAlts (weigh (a.1 + 1, a.2) b) as
+  | .ctorAlt _ os ss b :: as => weighAlts (weigh (a.1 + 1 + os.length + ss.length, a.2) b) as
+def weighOpt (a : Nat × Nat) : Option Code → Nat × Nat
+  | none => a
+  | some b => weigh a b
+end
+
+/-- An upper bound for the work of one round. A join may look at the whole declaration once
+for each parameter, and a step on the bit mask of `Flow.reach` touches one word for 64 names. -/
+def work (d : Decl) : Nat :=
+  let (size, joins) := weigh (0, 0) d.body
+  if joins = 0 then 0 else size * (joins + d.maxVar / 64)
+
+/-- Above this much work the pass leaves the declaration alone. -/
+def maxWork : Nat := 2 ^ 24
+
 /-- The names that may hold a fresh object. Without a jump there is nothing to sink. -/
 def freshNames (d : Decl) : Nat :=
-  let f := flow [] {} d.body
-  if f.jumps then f.reach else 0
+  if maxWork < work d then 0
+  else
+    let f := flow [] {} d.body
+    if f.jumps then f.reach else 0
 
 def sinkDecl (d : Decl) : Decl :=
   { d with body := (sink (freshNames d).testBit (fun _ => none) (d.maxVar + 1) d.body).1 }
