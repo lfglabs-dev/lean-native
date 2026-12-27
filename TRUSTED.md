@@ -165,7 +165,9 @@ the runtime.
   `findAll` in `verification/machine-code/x86-64/entry/Entry/Gate.lean`, which `x86-entry offer` runs, before
   it imports modules of the toolchain and `Entry.Spec`. It refuses a program that imports anything else, and it reads the
   user's module without its initializers. For that call `offer` and `main` in `verification/machine-code/x86-64/entry/Main.lean`
-  are `unsafe`; `accept` and `check` there are not. Each import that
+  are `unsafe`. The fifth place is `codeRefusal?` in `Entry/Code.lean` beside it, which `x86-entry accept` runs after the gate: it
+  imports modules of the toolchain only, refuses a program that imports anything else, and reads the user's module with
+  `loadExts := false`. It is an `opaque` with an `unsafe` implementation (`implemented_by`). `check` has none. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
   that loads extensions, only through the first three. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
