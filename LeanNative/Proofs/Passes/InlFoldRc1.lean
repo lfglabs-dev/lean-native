@@ -21,35 +21,7 @@ open LeanNative.Proofs.Passes.InlineFold
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some)
 open LeanNative.Proofs.Passes.Lax (Rel OpEval CopyOnly Closed)
 
-mutual
-def reuseFreeAlt : Alt Code → Bool
-  | .ctorAlt _ _ _ b => reuseFreeCode b
-  | .litAlt _ b => reuseFreeCode b
-
-def reuseFreeAltList : List (Alt Code) → Bool
-  | [] => true
-  | a :: r => reuseFreeAlt a && reuseFreeAltList r
-
-def reuseFreeOpt : Option Code → Bool
-  | none => true
-  | some c => reuseFreeCode c
-
-/-- No `reuse` anywhere in the code (`rcDec` and `rcInc` are allowed). -/
-def reuseFreeCode : Code → Bool
-  | .letLit _ _ _ k => reuseFreeCode k
-  | .letOp _ _ _ _ k => reuseFreeCode k
-  | .alloc _ _ _ _ k => reuseFreeCode k
-  | .reuse .. => false
-  | .rcInc _ _ k => reuseFreeCode k
-  | .rcDec _ _ k => reuseFreeCode k
-  | .call _ _ _ _ k => reuseFreeCode k
-  | .cases _ alts d => reuseFreeAltList alts && reuseFreeOpt d
-  | .jp _ _ b k => reuseFreeCode b && reuseFreeCode k
-  | .jmp _ _ => true
-  | .guard _ f r => reuseFreeCode f && reuseFreeCode r
-  | .ret _ => true
-  | .unreachable => true
-end
+export LeanNative.Transform.InlineGuard (reuseFreeAlt reuseFreeAltList reuseFreeOpt reuseFreeCode)
 
 /-- **The reuse-free fragment** (checked). -/
 def ReuseFree (m : Module) : Prop := ∀ d ∈ m.decls, reuseFreeCode d.body = true

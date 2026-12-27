@@ -68,8 +68,17 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     `ObjExt`: a C function outside the module that is called with objects where its signature has them
     returns an object where the signature has one, and stores only objects in object fields. That the C
     code meets them is trusted here, not proved.
-    `PipelineUp.optimizeModule_refinesUp` assumes `ExtDeadOn` as well: an external call depends only on live
-    cells. It is false for functions that look at addresses; `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` names them.
+    The theorem about the whole pipeline (`PipelineUp.optimizeModule_refinesUp`) assumes four more laws, also
+    not proved for the C code. Two are about the C functions that the module calls, on entry or after the first
+    two stages: a call depends only on live cells (`ExtDeadOn`), and the result does not depend on the addresses
+    of the objects (`ExtRenameOn`). The third is about every C function: if each word among the arguments and in
+    the object fields of the heap is within the width of its type, so is each word that the call returns or
+    leaves in an object field (`ExtNorm`; it says nothing about scalar fields). `ExtDeadOn` is false for functions
+    that look at addresses, and `ExtRenameOn` for `lean_native_rt_unbox` and `_unbox_uint32` on a pointer;
+    `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` names these functions. The fourth is about the setters
+    `lean_native_rt_ctor_set_uint8`, `_uint16`, `_uint32` and `_uint64`: a store at an aligned offset of a
+    fresh object takes a word of exactly the type of the field, changes that one field only and returns unit
+    (`SetterSpec`).
   - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before
