@@ -57,7 +57,8 @@ FORBIDDEN_COMPOSITE_KEYS = ('end_to_end_percent', 'combined_percent', 'average_p
 SECRET_PATTERNS = ('/var/lib/orb-' + 'node', '/var/lib/sandboxed-' + 'node', '/home/', '/Users/', 'orb-mac-tether', 'dgx-' + 'spark', 'managed-' + 'mm', 'nip' + 'pur', 'ash' + 'ur', 'umb' + 'rel', 'lease_token', 'api_key', 'apikey', 'ghp_', 'github_pat_', 'AKIA', 'BEGIN RSA PRIVATE KEY', 'BEGIN OPENSSH PRIVATE KEY', 'password')
 UUID_RE = re.compile(r'\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b', re.I)
 HEX40_RE = re.compile(r'^[0-9a-f]{40}$')
-AUDIT_BLOCK_RE = re.compile(r'def pureKernelTheorems\s*:\s*List Name\s*:=\s*\[(.*?)\n  \]', re.S)
+AUDIT_PART_RE = re.compile(r'def (pureKernelTheorems\w+)\s*:\s*List Name\s*:=(.*?)\n  \]', re.S)
+AUDIT_SUM_RE = re.compile(r'def pureKernelTheorems\s*:\s*List Name\s*:=([^\n]*)')
 AUDIT_NAME_RE = re.compile(r"``([A-Za-z0-9_.']+)")
 HARNESS_BLOCK_RE = re.compile(r'-- BEGIN benchmarks/lab pinned SipRound harness.*?-- END benchmarks/lab pinned SipRound harness --', re.S)
 NS, LAB = 'LeanNative.Proofs.Continuity.', 'benchmarks/lab/results/'
@@ -200,10 +201,11 @@ def continuity(repo):
     return module
 
 def audit_set(repo):
-    block = AUDIT_BLOCK_RE.search((Path(repo) / 'LeanNative/Proofs/AxiomAudit.lean').read_text(encoding='utf-8'))
-    if not block:
-        raise ValueError('could not parse pureKernelTheorems in LeanNative/Proofs/AxiomAudit.lean')
-    return set(AUDIT_NAME_RE.findall(block.group(1)))
+    text = (Path(repo) / 'LeanNative/Proofs/AxiomAudit.lean').read_text(encoding='utf-8')
+    parts, whole = AUDIT_PART_RE.findall(text), AUDIT_SUM_RE.search(text)
+    if not parts or not whole or whole.group(1).strip().split(' ++ ') != [n for n, _ in parts]:
+        raise ValueError('pureKernelTheorems in LeanNative/Proofs/AxiomAudit.lean is not the sum of its parts')
+    return {n for _, body in parts for n in AUDIT_NAME_RE.findall(body)}
 
 def harness_text(repo):
     block = HARNESS_BLOCK_RE.search((Path(repo) / HARNESS).read_text(encoding='utf-8'))

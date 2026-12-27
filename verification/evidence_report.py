@@ -89,12 +89,19 @@ def parse_ctors(src):
 
 
 def parse_theorems(src):
-    lines = src.splitlines()
+    """The line of `pureKernelTheorems` and the lines of its list: one literal, or in newer revisions a sum of parts."""
+    lines, parts = src.splitlines(), {}
     for i, line in enumerate(lines):
-        if re.search(r"def\s+pureKernelTheorems\s*:\s*List\s+Name\s*:=", line):
-            for j in range(i + 1, len(lines)):
-                if lines[j].strip() == "]":
-                    return i + 1, [re.sub(r"--.*$", "", s) for s in lines[i + 1:j]]
+        m = re.search(r"def\s+(pureKernelTheorems\w*)\s*:\s*List\s+Name\s*:=(.*)", line)
+        if m and m.group(2).strip().startswith("pureKernelTheorems"):
+            if m.group(2).strip().split(" ++ ") != list(parts):
+                return None, None
+            return i + 1, [s for body in parts.values() for s in body]
+        end = next((j for j in range(i + 1, len(lines)) if lines[j].strip() == "]"), None) if m else None
+        if end is not None:
+            parts[m.group(1)] = [re.sub(r"--.*$", "", s) for s in lines[i + 1:end]]
+            if m.group(1) == "pureKernelTheorems":
+                return i + 1, parts[m.group(1)]
     return None, None
 
 

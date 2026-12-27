@@ -96,6 +96,8 @@ import LeanNative.Proofs.Passes.GuardVectorProofs
 import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
+import LeanNative.Proofs.Passes.SinkBoxDropProofs
+import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.RangeSpecWitness
 import LeanNative.Proofs.Passes.ValNormPost
@@ -236,8 +238,8 @@ namespace LeanNative.Proofs
 
 open Lean Elab Command
 
-/-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name :=
+/-- The first part of `pureKernelTheorems`. One list literal with all entries exceeds Lean's recursion depth. -/
+def pureKernelTheoremsPart1 : List Name :=
   [ ``LeanNative.AMDGPU.HsacoTV.parsed_source
   , ``LeanNative.Dataflow.ConstructiveBitwise.wXor_impl
   , ``LeanNative.Dataflow.ConstructiveBitwise.wAnd_impl
@@ -1407,8 +1409,12 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.DagLandProofs.landDagModule_sound
   , ``LeanNative.Proofs.Passes.DagLandProofs.landDagModule_refinesOn
   , ``LeanNative.Proofs.Passes.DagLandProofs.landDagModule_not_admitted
+  ]
+
+/-- The second part of `pureKernelTheorems`; new theorems go here. A further part must be appended below. -/
+def pureKernelTheoremsPart2 : List Name :=
   -- Certified finite DAG strategies composed with ownership optimization (#260)
-  , ``LeanNative.Proofs.Passes.DagStrategy.runDagStrategy_append
+  [ ``LeanNative.Proofs.Passes.DagStrategy.runDagStrategy_append
   , ``LeanNative.Proofs.Passes.DagStrategy.landDagModule_modRefines
   , ``LeanNative.Proofs.Passes.DagStrategy.runDagStrategy_modRefines
   , ``LeanNative.Proofs.Passes.DagStrategy.runDagStrategy_modRefinesOn
@@ -1511,6 +1517,12 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.reject_rebound
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.reject_type_mismatch
   , ``LeanNative.Proofs.Passes.CopyForwardProofs.forward_rebound_mutant_not_modRefines
+  , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.code_sim
+  , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.sinkBoxDrop_passSound
+  , ``LeanNative.Proofs.Passes.SinkBoxDropProofs.sink_over_isShared_not_modRefines
+  , ``LeanNative.Proofs.Passes.PerceusUniq.perceusReuse_modRefines_of_localUnique
+  , ``LeanNative.Proofs.Passes.Own.wordSlot_not_fused
+  , ``LeanNative.Proofs.Passes.Own.fw_not_fused
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.natCountdownSpec_passSound
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.model_spec
   , ``LeanNative.Proofs.Passes.NatCountdownSpecProofs.model_objExt
@@ -2781,6 +2793,9 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Replace.encode_decode
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
   ]
+
+/-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
+def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/

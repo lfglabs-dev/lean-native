@@ -1,6 +1,6 @@
 import LeanNative.Proofs.Passes.EnvCongr
 import LeanNative.Proofs.Passes.ModRefines
-import LeanNative.Transform.ScalarJoinArgs
+import LeanNative.Transform.JoinSink
 
 /-! Moving the first steps of a join body to its jumps keeps every run.
 The steps read the same values from the same heap, so the theorem needs no fact about

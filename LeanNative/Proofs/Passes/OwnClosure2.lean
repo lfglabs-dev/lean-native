@@ -7,8 +7,8 @@ The pass is run on the whole module, as before. The refinement claim is made for
 named in a set `S` that is **closed**: each name in `S` is checked (`okDecl`, `decOK`), and calls only
 names in `S` or external names (`ownClosed`). Declarations outside `S` may be arbitrary.
 
-**Why not `ModRefines` for the whole module.** `mixModule` (`ownDecl` next to the word-slot
-counterexample renamed `g`) has `ownClosed _ mixModule ["f"]`, so `f` (which the pass fuses) is
+**Why not `ModRefines` for the whole module.** `mixModule` (`ownDecl` next to the heap-alias
+counterexample #110 renamed `g`) has `ownClosed _ mixModule ["f"]`, so `f` (which the pass fuses) is
 covered (`perceus_modRefinesOn_mix`), but whole-module refinement is false because of `g`
 (`perceus_not_modRefines_mix`).
 
@@ -24,7 +24,8 @@ open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.ModRefines
-open LeanNative.Transform.PerceusReuse (runDecl runModule)
+open LeanNative.Transform.PerceusReuse (runDecl fuseModule)
+open LeanNative.Proofs.Passes.PerceusHeapAliasReject (heapAliasCode retNone retNone_obsClosed)
 
 /-- Names in `S`, or not declared in `m`. -/
 def inOrExt (m : Module) (S : List String) (g : String) : Bool :=
@@ -54,8 +55,8 @@ theorem ownClosed_ok {extSig : Sig} {m : Module} {S : List String} (hS : ownClos
 
 /-- **The per-declaration pass theorem.** -/
 theorem perceus_modRefinesOn_of_ownClosed {ext : ExtOracle} {extSig : Sig} (m : Module) (S : List String)
-    (hX : ExtRename 0 (progOf ext (runModule m))) (hExt : ExtOwn (sigOf extSig m) (progOf ext m))
-    (hS : ownClosed extSig m S = true) : ModRefinesOn (· ∈ S) ext callAdm m (runModule m) := by
+    (hX : ExtRename 0 (progOf ext (fuseModule m))) (hExt : ExtOwn (sigOf extSig m) (progOf ext m))
+    (hS : ownClosed extSig m S = true) : ModRefinesOn (· ∈ S) ext callAdm m (fuseModule m) := by
   intro fn d hd hfS
   refine ⟨runDecl d, find_run hd, rfl, ?_⟩
   rintro roots env h Q hA hQ hE
@@ -72,11 +73,11 @@ theorem perceus_modRefinesOn_of_ownClosed {ext : ExtOracle} {extSig : Sig} (m : 
     have hsig : ∀ fn n d, (progOf ext m).decls.find? (·.name == fn) = some d →
         sigOf extSig m fn n = (d.params, d.retTy != .obj) := fun fn n d hf => by
       unfold sigOf; rw [show m.decls = (progOf ext m).decls from rfl, hf]
-    have hS' := (perceus_osimP (progR := progOf ext m) (progO := progOf ext (runModule m)) rfl rfl hX hsig
+    have hS' := (perceus_osimP (progR := progOf ext m) (progO := progOf ext (fuseModule m)) rfl rfl hX hsig
       (P := inOrExt m S) (fun _ _ hf hp => ownClosed_ok hS hf hp) hExt hE (d.retTy != .obj) hdec hcl
       trivial).1
       (S := Sc) (h₀ := h) (ρ₀ := restrictTo (idBelow h.nextAddr) (Reach R h)) (ρr := idBelow h.nextAddr)
-      (jpsO := []) (ov := (d.params.filter (·.ty == .obj)).map (·.id))
+      (jpsO := []) (ov := [])
       hF (pres_refl (rcInv_sub hF.2.2.2.2.1 (fun a => by simp only [pc_append]; omega)))
       (fun _ _ e => (restrictTo_some e).2) (rangeSub_refl _) (fun _ _ e => (restrictTo_some e).1)
       (heapRel_zero (heapRel_init hW)) (envRel_mono (aext_refl _) (fun _ hx => absurd hx List.not_mem_nil)
@@ -90,20 +91,20 @@ theorem perceus_modRefinesOn_of_ownClosed {ext : ExtOracle} {extSig : Sig} (m : 
 
 /-! ## Witness and rejection -/
 
-/-- The word-slot counterexample, named `g`. -/
-def gDecl : Decl := { wordSlotDecl with name := "g" }
+/-- The heap-alias counterexample, named `g`. -/
+def gDecl : Decl := { PerceusHeapAliasReject.heapAliasDecl with name := "g" }
 
 /-- A fusing checked declaration next to an unsound one. -/
 def mixModule : Module := { moduleName := "mix", decls := [ownDecl, gDecl] }
 
 theorem mix_ownClosed (extSig : Sig) : ownClosed extSig mixModule ["f"] = true := rfl
 
-theorem mix_fuses : (runModule mixModule).decls.find? (·.name == "f") =
-    some { ownDecl with body := .reuse 1 0 0 [] [] (.ret 1) } := rfl
+theorem mix_fuses : (fuseModule mixModule).decls.find? (·.name == "f") =
+    some { ownDecl with body := (runDecl ownDecl).body } := rfl
 
-/-- **Non-vacuity**: `f`, which the pass fuses into `reuse`, is covered. -/
+/-- **Non-vacuity**: `f`, which the pass fuses into `reuse` (`ownModule_fuses`), is covered. -/
 theorem perceus_modRefinesOn_mix (extSig : Sig) :
-    ModRefinesOn (· ∈ ["f"]) extConst callAdm mixModule (runModule mixModule) :=
+    ModRefinesOn (· ∈ ["f"]) extConst callAdm mixModule (fuseModule mixModule) :=
   perceus_modRefinesOn_of_ownClosed mixModule ["f"] (extRename_const _)
     (extOwn_of_sig (extOwnSig_const extSig) _) (mix_ownClosed extSig)
 
@@ -116,26 +117,45 @@ theorem callAdm_empty : callAdm "g" [] [] [] {} := by
 
 /-- **Rejection**: whole-module refinement fails on `mixModule`, for every oracle. -/
 theorem perceus_not_modRefines_mix (ext : ExtOracle) :
-    ¬ ModRefines ext callAdm mixModule (runModule mixModule) := by
+    ¬ ModRefines ext callAdm mixModule (fuseModule mixModule) := by
   intro hM
   obtain ⟨d', hd', -, hRef⟩ := hM "g" gDecl rfl
   have hd'eq : d' = runDecl gDecl := by
-    have : (runModule mixModule).decls.find? (·.name == "g") = some (runDecl gDecl) := rfl
+    have : (fuseModule mixModule).decls.find? (·.name == "g") = some (runDecl gDecl) := rfl
     rw [this] at hd'
     exact (Option.some.inj hd').symm
   subst hd'eq
-  have hE : OmniEval (progOf ext mixModule) [] [] {} gDecl.body (fun _ _ => True) := by
-    refine .letLit (.rcDec (h' := {}) rfl (by simp [heapRcDec, evalLit, heapRcDecAux]) (.alloc rfl rfl rfl ?_))
-    exact .ret rfl (by simp [valWellFormed, Heap.isLive, Heap.lookup?, Heap.writeCell]) trivial
-  have hOpt := hRef [] [] {} (fun _ _ => True) callAdm_empty (fun _ _ _ _ _ _ => trivial) hE
-  have hb : (runDecl gDecl).body = .letLit 0 .obj (.word .i64 0) (.reuse 1 0 0 [] [] (.ret 1)) := rfl
-  rw [hb] at hOpt
+  have hE : OmniEval (progOf ext mixModule) [] [] {} heapAliasCode retNone := by
+    refine .letLit (.alloc rfl rfl rfl ?_)
+    refine .alloc rfl rfl rfl ?_
+    refine .rcDec rfl (by
+      simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, Heap.writeCell]
+      rfl) ?_
+    refine .alloc rfl rfl rfl ?_
+    exact .ret rfl rfl (by simp [retNone, denote, denoteAux, denoteListAux, Heap.lookup?,
+      Heap.writeCell])
+  have hOpt := hRef [] _ {} retNone callAdm_empty retNone_obsClosed hE
+  rw [show (runDecl gDecl).body = _ from PerceusHeapAliasReject.perceus_heapAlias_reuse] at hOpt
   cases hOpt with
-  | letLit hk =>
+  | letLit hOpt =>
+  cases hOpt with
+  | alloc hO0 hS0 hA0 hk0 =>
+    cases hO0; cases hS0
+    simp [heapAlloc, Heap.writeCell] at hA0
+    obtain ⟨rfl, rfl⟩ := hA0
+    cases hk0 with
+    | alloc hO hS hA hk =>
+    cases hO; cases hS
+    simp [heapAlloc, valWellFormed, Heap.isLive, Heap.lookup?, Heap.writeCell] at hA
+    obtain ⟨rfl, rfl⟩ := hA
     cases hk with
-    | reuse hsl _ _ hR _ =>
-      simp [VarEnv.lookup?, VarEnv.bind, evalLit] at hsl
-      subst hsl
-      simp [heapReuse] at hR
+    | reuse hsl hO2 hS2 hA2 hk2 =>
+      cases hsl; cases hO2; cases hS2
+      simp [heapReuse, Heap.lookup?, heapRcDecList, Heap.eraseCell, Heap.writeCell] at hA2
+      obtain ⟨rfl, rfl⟩ := hA2
+      cases hk2 with
+      | ret hl _ hQ =>
+        cases hl
+        simp [retNone, denote, denoteAux, denoteListAux, Heap.lookup?] at hQ
 
 end LeanNative.Proofs.Passes.Own

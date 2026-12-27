@@ -16,7 +16,7 @@ statically, which variables hold an owned reference (a *token*) and which ones o
   parent. Every read needs a usable variable. `rcDec x n`, an owned argument, an `alloc` field and
   `ret` consume tokens (free for kind `4`, impossible for kind `1`); `rcInc x n` adds `n`.
   Kind `1` values may be words, which Perceus must never treat as an object: a fused
-  `rcDec x 1` on a word makes the optimized `reuse` fail (`OwnReject.wordSlotModule`).
+  `rcDec x 1` on a word would make a `reuse` fail (`OwnReject.wordSlotModule`).
 * Calls follow the callee's signature (the parameters' `borrow` flags and types; `extSig` for
   external functions). A borrowed argument must still be usable after the owned arguments are
   consumed and must not have kind `1`; a scalar position needs a non-pointer class.
