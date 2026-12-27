@@ -173,9 +173,13 @@ theorem count_planned :
 /-- The same loop, but each round hands its number to another function. -/
 def feed : Decl := loop (one 4 <| nat 5 .add 0 4 <| .call 7 obj "g" [0] <| nat 6 .add 2 7 <| again [5, 1, 6])
 
-/-- The default planner leaves it alone: a round does too little besides the call. -/
+/-- `feed`, with the signature of `g`, without which no plan is asked for. -/
+def fed : Module := { alone feed with externSigs := [("g", [.obj], .obj)] }
+
+/-- The default planner leaves it alone, because a round does too little besides the call. The checker would take a plan. -/
 theorem feed_unplanned :
-    (runModule LeanNative.Analysis.RangePlan.plan (alone feed)).decls.map (·.body) == [feed.body] := by
+    ((runModule LeanNative.Analysis.RangePlan.plan fed).decls.map (·.body) == [feed.body]) = true ∧
+    ((runModule (some <| keep below ·) fed).decls.map (·.body) == [feed.body]) = false := by
   decide +kernel
 
 /-- `f i r acc := if i < r.1 then f (i + 1) r (acc + i * i % 7) else acc`: each round reads its bound again. The

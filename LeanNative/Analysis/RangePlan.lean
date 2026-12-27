@@ -149,7 +149,8 @@ def stores (f : String) : Bool :=
     f == "lean_native_rt_" ++ s || f == "lean_native_rt_byte_" ++ s || f == "lean_native_rt_float_" ++ s
 
 /-- Does a path come back to the start of the loop, does such a path allocate or call a closure, how many
-    costly calls does the longest one make, and does one store an element? -/
+    costly calls does the longest one make, and does one store an element? These may be two different paths; then the
+    limit for a round that stores holds for the calls of the other one too. -/
 structure Round where
   back  : Bool := false
   heavy : Bool := false
@@ -184,6 +185,8 @@ def roundOpt (fn : String) (js : List (JoinPointId × Round)) : Option Code → 
   | some c => round fn js c
 end
 
+/-- Each list of tests inside the loop that is tried has at most this many. Without a limit the time to plan grows with
+    the cube of their number. -/
 def maxOps : Nat := 6
 def maxSize : Nat := 256
 /-- Instructions a plan may add for each `Nat` operation it removes from the path where all tests hold. -/
@@ -241,19 +244,19 @@ def plans (before : Size) (d : Decl) : List Plan :=
       let lost := match first with | some p => own.filter (!(certified p).contains ·) | none => own
       let sums := s.tails.flatMap fun args => (d.params.zip args).filterMap fun (p, a) =>
         if lost.contains p.id && !(d.params.any (·.id == a)) && !(hints.lookup a).isSome then some (a, wide) else none
-      if sums.isEmpty then first else match start (sums.eraseDups ++ hints) with
+      if sums.isEmpty then first else match start (sums.eraseDups.take maxOps ++ hints) with
         | some p => if (certified p).length > ((first.map certified).getD []).length then some p else first
         | none => first
     let final (p : Plan) : Plan := match p.cfg.loop with | some L => { p with tests := loopTests L.cert } | none => p
     let all := if hints.isEmpty then [sums (start []) []] else [sums (start hints) hints, sums (start []) [], start []]
     let again (hints : List (VarId × Nat)) := ((start hints).map final).filter carried
-    let trimmed (p : Plan) := trim before d again (groups (p.cfg.hints.map (·.1))) p
+    let trimmed (p : Plan) := trim before d again (groups ((p.cfg.hints.map (·.1)).take maxOps)) p
     -- A counter that stays small needs no test on the bound it is compared with.
-    let counters := s.tails.flatMap fun args => (d.params.zip args).filterMap fun (p, a) =>
-      if s.cmps.contains p.id && !d.params.any (·.id == a) then some a else none
+    let counters := (s.tails.flatMap fun args => (d.params.zip args).filterMap fun (p, a) =>
+      if s.cmps.contains p.id && !d.params.any (·.id == a) then some a else none).eraseDups.take maxOps
     let narrow (p : Plan) : Option Plan :=
       if counters.isEmpty || p.cfg.hints.isEmpty then none else
-        (again (counters.eraseDups.map (·, small) ++ p.cfg.hints.filter (!counters.contains ·.1))).map trimmed
+        (again (counters.map (·, small) ++ p.cfg.hints.filter (!counters.contains ·.1))).map trimmed
     let score (p : Plan) : Int := let (add, gone) := effect before p d; perOp * (gone - p.cfg.hints.length : Int) - add
     let best (p : Plan) : Plan :=
       let q := trimmed p
