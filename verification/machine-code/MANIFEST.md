@@ -56,7 +56,7 @@ The forms are the 188 rows of `arm64/lower/test/forms-spark.tsv`; `FormsTested.l
 Lean build, not here. Each log in `arm64/lower/evidence/` is one run of `difftest/emitted.py` on one kind of core. It names the hash of that
 table and of the files that decide the cases, and has the same lines at its top as an x86 log. `arm64/lower/test/evidence.sh` writes it.
 
-Both logs ran on one DGX Spark at `1ad922c3`, on a Cortex-X925 and a Cortex-A725. A log for another revision, a missing log and a form without
+Both logs ran on one DGX Spark at `e47f3e37`, on a Cortex-X925 and a Cortex-A725. A log for another revision, a missing log and a form without
 a run are errors, as for x86. So a change of the forms, or of another file that the logs name, needs new runs on both cores in the same
 pull request; `arm64/lower/HARDWARE.md` has the commands.
 
