@@ -90,6 +90,17 @@ private def replayStatus (roots : Array Name) (add : DefinitionVal → CoreM Uni
     else if let some (some msg) := log.find? n then ("reconstruction-failed", some msg)
     else ("unconfirmed-after-reconstruction", none)
 
+/-- Standard C extern metadata, following EmitC's omission of erased/void slots.
+A false borrow flag is not an ownership proof. No claims about linked symbols. -/
+private def externSlots (n : Name) : CoreM Json := do
+  let env ← getEnv
+  let some (.standard _ symbol) := (getExternAttrData? env n).bind (getExternEntryFor · `c)
+    | return .null
+  let some sig ← Compiler.LCNF.getImpureSignature? n | return .null
+  let params := sig.params.filter fun p => !(p.type.isErased || p.type.isVoid)
+  return Json.mkObj [("symbol", toJson symbol), ("borrow", toJson (params.map (·.borrow))),
+    ("types", toJson (params.map fun p => toString p.type)), ("result", toJson (toString sig.type))]
+
 /-- Inspect the saved monomorphic LCNF in the fresh private toolchain view.
 This earlier phase is not the final compiled body. Nodes explain named edges,
 not execution order, callback targets, termination, effects or artifact identity. -/
@@ -123,7 +134,8 @@ private def monoGraph (roots : Array Name) : CoreM Json := do
         indirect := dynamic
         edges := refs.toArray.qsort Name.lt
         pending := edges.toList ++ pending
-    nodes := nodes.push (Json.mkObj [("name", toJson n), ("kind", toJson kind),
+    let slots ← if kind == "extern" then externSlots n else pure Json.null
+    nodes := nodes.push (Json.mkObj [("name", toJson n), ("kind", toJson kind), ("standardC", slots),
       ("named", toJson edges), ("indirect", toJson indirect), ("gateQuiet", toJson (quiet n))])
   return Json.arr nodes
 
