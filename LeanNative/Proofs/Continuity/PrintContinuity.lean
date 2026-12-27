@@ -4,8 +4,8 @@ import LeanNative.Proofs.Passes.PipelineHeld
 /-!
 # From source to emitted code in a module that prints (`LeanNative.Proofs.Continuity.PrintContinuity`)
 
-`mixedModule` has three functions. `l_print` calls `get_stdout`; `l_twice` computes on words and calls `l_add`. The emission
-theorem `pipeline_emit_llvm_sim_fn_from` is applied to `l_twice` (`mixed_emitted`). The older theorem
+`mixedModule` has three functions. `l_print` calls `get_stdout`; `l_twice` computes on words and calls `l_add`. The new
+emission theorem, `pipeline_emit_llvm_sim_fn_from`, is applied to `l_twice` (`mixed_emitted`). The older theorem
 `pipeline_emit_llvm_sim_fn` cannot be applied to this module (`mixed_old_premises`), although all its decided
 conditions hold: only the laws about addresses are in the way.
 

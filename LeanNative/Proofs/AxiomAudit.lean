@@ -195,6 +195,8 @@ import LeanNative.Proofs.Ingest.IngestRelLCNF
 import LeanNative.Proofs.Ingest.IngestRelParams
 import LeanNative.Proofs.Ingest.IngestUnfoldSim
 import LeanNative.Proofs.Continuity.ObjInterproc
+import LeanNative.Proofs.Continuity.PrintContinuity
+import LeanNative.Proofs.Passes.OwnHeldReject
 import LeanNative.Proofs.Continuity.ParsedObjRuntime
 import LeanNative.Proofs.Lowering.PerceusCertProofs
 import LeanNative.Proofs.Continuity.RuntimeShimLLVMProofs
@@ -1683,6 +1685,46 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.PipelineHeld.printModule_refinesUp
   , ``LeanNative.Proofs.Passes.PipelineHeld.printHeap_adm
   , ``LeanNative.Proofs.Passes.PipelineHeld.printModule_run
+  , ``LeanNative.Proofs.Passes.OptStep.optStep_from
+  , ``LeanNative.Proofs.Passes.OptStep.optStep_own
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_of
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_decl_of
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_decl_from
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_declJ_of
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_declJ_from
+  , ``LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeLowerFnObjOK_split
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_of
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_from
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_of
+  , ``LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from
+  , ``LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_of
+  , ``LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from
+  , ``LeanNative.Proofs.Continuity.pipeEmitFnOK_split
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl_of
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_decl_from
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from
+  , ``LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.isZero_rename
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.isZero_own
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.zero_ownClosed
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.zero_reuses
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.zero_adm
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.zero_ref
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.perceus_own_needs_more
+  , ``LeanNative.Proofs.Passes.OwnHeldReject.isZero_not_dead
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_oldOK
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_forward
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_calls
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_old_premises
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_laws
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.obsUp_word
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.lookup_one
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_adm
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_ref
+  , ``LeanNative.Proofs.Continuity.PrintContinuity.mixed_emitted
   , ``LeanNative.Proofs.Passes.PipelineInline.inlModule_refinesUp
   , ``LeanNative.Proofs.Passes.PipelineInline.inlModule_run
   , ``LeanNative.Proofs.Passes.PipelineInline.dupModule_kept
