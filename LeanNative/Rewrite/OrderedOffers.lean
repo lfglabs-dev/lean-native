@@ -25,8 +25,15 @@ private def applyRule (src : Expr) (rule : Name) : MetaM (Option Offer) :=
   unless ← isDefEq (← inferType proof) (← mkEq src result) do return none
   return some { result, proof, rules := [rule] }
 
+/-- Any normalized full fold can use the same loop, including a `filterMap` with
+an arbitrary optional producer. No need to guess a decomposition into `f`, `p`, `g`. -/
+theorem lowerFold {α δ : Type} (op : δ → α → δ) (seed : δ) (xs : Array α) :
+    xs.foldl op seed = Rules.Stages.fused id (fun _ => true) id op seed xs := by
+  rw [← Rules.Stages.ordered]; rfl
+
 /-- Each successful step removes a producer before the ordered fold. Offer every
-prefix so that stopping before an expensive-to-inline producer remains possible. -/
+prefix so that stopping before an expensive-to-inline producer remains possible.
+Fuel bounds producer steps; zero disables search, including loop lowering. -/
 def enumerate (src : Expr) (fuel : Nat := 8) : MetaM (Array Offer) := do
   if src.hasMVar || src.hasLooseBVars then return #[]
   let mut offers := #[]
@@ -46,8 +53,10 @@ def enumerate (src : Expr) (fuel : Nat := 8) : MetaM (Array Offer) := do
     offers := offers.push hit
     cur := hit.result
     chain := some hit
-  if fuel > 0 then
-    if let some hit ← applyRule src ``Rules.Stages.rule then offers := offers.push hit
+  if let some prev := chain then
+    if let some hit ← applyRule cur ``lowerFold then
+      offers := offers.push { hit with proof := ← mkEqTrans prev.proof hit.proof,
+                                       rules := prev.rules ++ hit.rules }
   return offers
 
 /-- A missing measurement is not a cheap implementation. The caller supplies estimates for
