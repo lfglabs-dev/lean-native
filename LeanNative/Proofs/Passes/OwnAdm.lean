@@ -7,7 +7,7 @@ import LeanNative.Proofs.Passes.PerceusAliasReject
 `ownAdm` strengthens `perceusAdm`: the entry heap is RC-faithful for the owned parameters plus
 some caller credit `R` (`RcInv h (R ++ ownedVals ps env)`), the roots and the borrowed parameters
 are reachable from `R`, scalar parameters hold no pointer, and object parameters hold a pointer or
-an immediate (Perceus fuses on the static type, see `OwnReject.wordSlotModule`).
+an immediate (see `OwnReject.wordSlotModule`).
 
 * #100 (`aliasModule`): its failing configuration, two owned parameters on one cell with
   `rc = 1`, is not admitted (`aliasCfg_not_ownAdm`).

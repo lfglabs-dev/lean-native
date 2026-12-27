@@ -28,6 +28,7 @@ open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.PerceusReuse
+open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
 open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.PerceusSim
 open LeanNative.Proofs.Passes.PerceusFrag
@@ -35,7 +36,7 @@ open LeanNative.Proofs.Passes.PerceusFrag
 /-- **The fused Perceus simulation** on `LocalUnique` code, for an address-insensitive oracle. -/
 theorem perceus_usim {n₀ : Nat} {progR progO : ProgEnv}
     (hDecls : progO.decls = progR.decls.map runDecl)
-    (hLU : ∀ d ∈ progR.decls, luCode (initObjs d) [] d.body = true)
+    (hLU : ∀ d ∈ progR.decls, luCode [] [] d.body = true)
     (hExtEq : progO.extCall = progR.extCall) (hX : ExtRename n₀ progO)
     {envR : VarEnv} {jpsR : JPEnv} {hR : Heap} {c : Code} {Q : Val → Heap → Prop}
     (hEv : OmniEval progR envR jpsR hR c Q) :
@@ -52,7 +53,7 @@ theorem perceus_usim {n₀ : Nat} {progR progO : ProgEnv}
       EnvRel (eraseA ρ a) (slot :: D) envR envO → (∀ x ∈ D, c.usesVar x = false) →
       UJpsRel (eraseA ρ a) jpsR jpsO → fusedOK U slot c = true → luCode ov [] c = true →
       OmniEval progO envO jpsO hO
-        (.reuse dst slot tag objs scs (perceusCode (setVarType ov dst .obj) k0)) (Lift n₀ ρ₀ Q)) := by
+        (.reuse dst slot tag objs scs (perceusCode (noteAlloc ov dst objs scs) k0)) (Lift n₀ ρ₀ Q)) := by
   induction hEv with
   | @ret env jps h x v Q hl hw hq =>
     refine ⟨?_, by intro _ _ _ _ _ e; cases e⟩

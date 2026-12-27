@@ -329,7 +329,7 @@ def withinBudget (c budget : Counts) : Bool :=
 
 /-- Upper bound on the optimized sites reachable from the stage entry points. -/
 def reachableBudget : Counts :=
-  { alloc := 26, inc := 26, dec := 59, inplace := 27, box := 15, closure := 2, apply := 3 }
+  { alloc := 25, inc := 26, dec := 58, inplace := 27, box := 15, closure := 2, apply := 3 }
 
 def flagBudget : Counts := { alloc := 0, dec := 2, inplace := 0, box := 0 }
 def cellBudget : Counts := { alloc := 0, dec := 2, inplace := 0, box := 0 }
@@ -399,12 +399,17 @@ def checkSites (mods : LNIR0.Module × LNIR0.Module) : IO Unit := do
     unless withinBudget observed.2 budget do
       fail s!"optimized {decl} exceeds its budget: {repr observed.2}"
   -- The boxed entry points decrement an argument and box a result: the pipeline must turn that
-  -- allocation into a reuse or remove it. The workload calls the unboxed versions, so these
-  -- sites are static only.
-  for kind in ["Flag", "Pair", "Cell"] do
+  -- allocation into a reuse or remove it, except for `Pair`. The workload calls the unboxed
+  -- versions, so these sites are static only.
+  for kind in ["Flag", "Cell"] do
     let observed ← declCounts mods s!"l_sum{kind}___boxed"
     unless observed.1.alloc > 0 && observed.1.dec > 0 && observed.2.alloc < observed.1.alloc do
       fail s!"l_sum{kind}___boxed kept its allocation: {repr observed}"
+  -- A `Pair` cell has two object fields, so a boxed word never fits into it. A `.reuse` here would
+  -- fail its test on every run.
+  let pair ← declCounts mods "l_sumPair___boxed"
+  unless pair.1.alloc == 1 && pair.2.alloc == 1 && pair.2.reuse == 0 && pair.2.dec == 1 do
+    fail s!"l_sumPair___boxed does not drop the pair and allocate: {repr pair}"
 
   -- Boxing mutants: same printed line, another ingested digest, budgets exceeded.
   let src ← IO.FS.readFile workload

@@ -587,7 +587,9 @@ def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (�
     that imports the toolchain modules only, the definition gives the code stock C holds. A compiler pass,
     a constant folder or a `@[csimp]` theorem of the user's that changed that code is seen here, also when
     it is no longer registered, and so is an attribute that changes how `EmitC` prints it. A definition the recognizer refuses is not compiled again: it is kept as
-    it is by `tryCheckedDataflow`, unless `also` holds for it. `add` puts it into the fresh environment. -/
+    it is by `tryCheckedDataflow`, unless `also` holds for it. `add` puts it into the fresh environment.
+    The recognizers know the functions and instances of `Init` by name. Lean lets a program that does not import all of
+    `Init` declare such a name itself, so no recognized candidate of such a program is kept. -/
 def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := fun _ _ => false)
     (add : Lean.DefinitionVal → Lean.CoreM Unit := (Lean.addDecl <| .defnDecl ·)) : Lean.CoreM (List (String × Lean.Expr)) := do
   let env ← Lean.getEnv
@@ -596,6 +598,7 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
   let cands := dataflowCandidates env pkgPfx
   if !cands.any recognized then return cands
   let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
+  if !toolchain.contains `Init then return cands.filter (!recognized ·)
   unsafe Lean.enableInitializersExecution
   let fresh ← Lean.importModules (toolchain.map ({ module := · })) {} (loadExts := true) (level := .private)
   let mut follows := []
@@ -780,9 +783,10 @@ def withIngestInput {α : Type} (filePath : String) (fromOlean? : Option Lean.Na
 /-- Inspect and classify a `.lean` source file or pre-elaborated `--from-olean <Mod>` module under `mode`,
     falling back to `withElaboratedFile` when a candidate `.olean` is absent, stale, or fails before
     validation starts (`withIngestInput`). Both routes run `ingestValidatedForMode`; `strict` makes
-    every rejection throw (the CLI default). `inspect` sees what the source route ingested. -/
+    every rejection throw (the CLI default). `inspect` sees what the source route ingested. `ltoMode` is asked for only
+    after that: finding the default can take longer than `inspect` needs it. -/
 def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : TargetArch := .x86_64)
-    (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
+    (ltoMode : IO String := pure "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (mutate : LNIR0.Module → LNIR0.Module := id) (enableDataflow : Bool := false)
     (inspect : LNIR0.Module → List (String × String) → String → Lean.CoreM Unit := fun _ _ _ => pure ()) :
     IO (LNIR0.Module × BackendReceipt × String) :=
@@ -792,7 +796,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         ingestFromOleanRaw label targetMod mode strict mutate validationStarted enableDataflow
       if mode == .lnir && directImportMods.any (· != `Init) then
         throw <| IO.userError "[lean-native] --backend=lnir standalone driver supports only Init imports"
-      let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch ltoMode
+      let (closedMod, recp) ← classifyFromIngested label rawMod initFallbacks mode arch (← ltoMode)
         enableDataflow cands
       return (closedMod, { recp with staticRuntime }, cOut))
     fun effectiveSrcPath =>
@@ -806,7 +810,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
         let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
         inspect rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
-        let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch ltoMode
+        let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch (← ltoMode)
           enableDataflow cands
         let staticRuntime ← onlyInitAndStd (← Lean.getEnv).header.moduleNames
         return (closedMod, { recp with staticRuntime }, cOut)
@@ -858,39 +862,81 @@ def runCheckedCmd (cmd : String) (args : Array String) (input? : Option String :
     throw <| IO.userError s!"[lean-native] command failed ({cmd} {args.toList}): {out.stderr}"
   return out.stdout
 
+/-- Runs `a` and `b` at the same time and waits for both, also when one fails. So no command still writes a file when this
+    returns. An error of `a` is thrown. One of `b` is only returned: the caller first does what came between `a` and `b`
+    when they ran one after the other, so that the same error is reported and the same files are written as then. -/
+def together {α β : Type} (a : IO α) (b : IO β) : IO (α × Except IO.Error β) := do
+  let first ← IO.asTask a .dedicated
+  let second ← b.toBaseIO
+  let first ← IO.wait first
+  return (← ofExcept first, second)
+
 /-- The flags of an object that holds machine code, which is checked, and bitcode, which the linker uses. -/
 def fatLtoFlags : Array String := #["-flto=thin", "-ffat-lto-objects"]
+
+/-- The folder this process began in. The source file can leave it while it is elaborated (`IO.Process.setCurrentDir`),
+    but a relative `TMPDIR` or toolchain path of the command line means this one. -/
+initialize startDir : System.FilePath ← try IO.currentDir catch _ => pure "."
 
 /-- Whether `clang` writes such objects and links them with an LLD that reads the bitcode. Found by doing it: `main` calls
     `lean_native_probe`, which another file defines. In machine code that call keeps the function in the program, whatever
     the linker drops; only a link of the bitcode can inline it and then drop the function. So this also sees what the
-    environment changes (`CCC_OVERRIDE_OPTIONS`), and GNU `ld` refuses the option. -/
+    environment changes (`CCC_OVERRIDE_OPTIONS`), and GNU `ld` refuses the option. All paths and both commands start from
+    `startDir`, so another thread may change the process's folder meanwhile. If it removes or renames `startDir` itself, the
+    answer can be `false`. -/
 def fatLtoLinks (clang : String) (extra : Array String := #[]) : IO Bool := do
-  try IO.FS.withTempDir fun dir => do
-    let callee := (dir / "callee.c").toString
-    let caller := (dir / "caller.c").toString
-    IO.FS.writeFile callee "int lean_native_probe(void) { return 0; }\n"
-    IO.FS.writeFile caller "int lean_native_probe(void);\nint main(void) { return lean_native_probe(); }\n"
-    let exe := (dir / "probe").toString
-    let out ← IO.Process.output { cmd := clang, args :=
-      fatLtoFlags ++ #["-O3", "-ffunction-sections", "-Wl,--fat-lto-objects", "-Wl,--gc-sections"] ++ extra ++
-        #[callee, caller, "-o", exe] }
-    if out.exitCode != 0 then return false
-    let syms := parseNmSymbols (← runCheckedCmd "nm" #[exe]) false
-    return syms.any (·.2 == "main") && !syms.any (·.2 == "lean_native_probe")
+  try
+    -- not `IO.FS.createTempDir`, which takes a relative `TMPDIR` from the folder the process is in now
+    let tmp := ((← IO.getEnv "TMPDIR").filter (!·.isEmpty)).getD "/tmp"
+    let dir := startDir / tmp / s!"lean-native-probe-{← IO.Process.getPID}-{← IO.monoNanosNow}"
+    IO.FS.createDir dir
+    try
+      IO.setAccessRights dir { user := { read := true, write := true, execution := true } }
+      let callee := (dir / "callee.c").toString
+      let caller := (dir / "caller.c").toString
+      IO.FS.writeFile callee "int lean_native_probe(void) { return 0; }\n"
+      IO.FS.writeFile caller "int lean_native_probe(void);\nint main(void) { return lean_native_probe(); }\n"
+      let exe := (dir / "probe").toString
+      let out ← IO.Process.output { cwd := startDir, cmd := clang, args :=
+        fatLtoFlags ++ #["-O3", "-ffunction-sections", "-Wl,--fat-lto-objects", "-Wl,--gc-sections"] ++ extra ++
+          #[callee, caller, "-o", exe] }
+      if out.exitCode != 0 then return false
+      let nm ← IO.Process.output { cwd := startDir, cmd := "nm", args := #[exe] }
+      if nm.exitCode != 0 then return false
+      let syms := parseNmSymbols nm.stdout false
+      return syms.any (·.2 == "main") && !syms.any (·.2 == "lean_native_probe")
+    finally IO.FS.removeDirAll dir
   catch _ => return false
 
-initialize bundledFatLto : IO.Ref (Option Bool) ← IO.mkRef none
+initialize bundledFatLto : IO.Ref (Option (Task (Except IO.Error Bool))) ← IO.mkRef none
+
+/-- The test of the toolchain's bundled `clang` for `canFatLto`, once in a process and in its own thread.
+    Two threads that call this at the same moment may both test; the answer is the same, and `build-exe` never does that. -/
+def startFatLto : IO (Task (Except IO.Error Bool)) := do
+  if let some started ← bundledFatLto.get then return started
+  let test ← IO.asTask (prio := .dedicated) do
+    let bundled := startDir / (← resolveLeanSysroot startDir) / "bin" / "clang"
+    if ← bundled.pathExists then fatLtoLinks bundled.toString else pure false
+  bundledFatLto.set (some test)
+  return test
+
+/-- Whether this process may run on one core only, on Linux. Work beside other work then only costs time.
+    A limit by quota (cgroup `cpu.max`) is not seen: with a quota of one core the early start gains nothing. -/
+def onOneCore : IO Bool := do
+  try return (← IO.FS.lines "/proc/self/status").any fun line =>
+    line.startsWith "Cpus_allowed_list:" && !line.any fun c => c == '-' || c == ','
+  catch _ => return false
+
+/-- Waits for the test if it was started. The end of `main` does that too, but `IO.Process.exit` does not, and then the
+    test would leave its temporary folder behind. -/
+def waitFatLto : IO Unit := do
+  if let some started ← bundledFatLto.get then let _ ← IO.wait started
 
 /-- Whether this build can optimize `stock.o` together with `lnir.o`: with the toolchain's bundled `clang`, which
     `resolveClangBin` takes when it is there, outside macOS, if `fatLtoLinks`. Other compilers are not tested. -/
 def canFatLto (arch : TargetArch) : IO Bool := do
   if arch.isDarwin then return false
-  if let some known ← bundledFatLto.get then return known
-  let bundled := (← resolveLeanSysroot) / "bin" / "clang"
-  let works ← if ← bundled.pathExists then fatLtoLinks bundled.toString else pure false
-  bundledFatLto.set (some works)
-  return works
+  ofExcept (← IO.wait (← startFatLto))
 
 /-- `build-exe --lto` when none is given: `thin` for a hybrid build from source where `canFatLto`. `off` for
     `--backend=lnir` (`validate_artifact.py` compares its bytes), `--from-olean` and a replaced kernel
@@ -901,7 +947,8 @@ def defaultLtoMode (mode : BackendMode) (arch : TargetArch) (fromOlean : Bool) :
 
 /-- What the stage-4 policy digest records as the LTO mode: it also says whether `stock.o` took part. -/
 def policyLtoMode (mode : BackendMode) (ltoMode : String) (arch : TargetArch) : IO String := do
-  return if ltoMode == "thin" && mode != .lnir && (← canFatLto arch) then "thin+stock" else ltoMode
+  if ltoMode != "thin" || mode == .lnir then return ltoMode
+  return if ← canFatLto arch then "thin+stock" else ltoMode
 
 /-- The symbols that `nm args` reports for the machine code of `obj`. From a fat LTO object a relocatable link
     without `--fat-lto-objects` first drops the bitcode: GNU `nm` with LLVM's linker plugin installed reads the bitcode
@@ -1042,7 +1089,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
     (preEmittedLLVM? : Option String := none)
-    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) :
+    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) (runtime? : Option RuntimeArtifact := none) :
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
@@ -1075,6 +1122,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     let llOutPath := s!"{outBin}.lnir.ll"
     let mut linkInputs : Array String := #[]
     let mut stockHasMain := false
+    -- compiles `linkInputs`
+    let mut compileStock : IO Unit := pure ()
     if receipt.mode == .lnir then
       -- Zero-EmitC `--backend=lnir`: neither `stock.c` nor `stock.o` is emitted or compiled. The
       -- stock entry `_lean_main` lowered natively (see `classifyFromIngested`), so `driver_main.c`
@@ -1088,7 +1137,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           else throw <| IO.userError "[lean-native] --backend=lnir requires _lean_main with arity 0 or 1"
         | none => throw <| IO.userError "[lean-native] --backend=lnir requires compiled native _lean_main"
       IO.FS.writeFile mainWrapperPath (lnirDriverMainC arityOne)
-      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
+      compileStock := discard <| runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := #[mainObj]
     else
       let effectiveStockC := stripOverriddenCDefs stockC overriddenNames ++
@@ -1127,34 +1176,36 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         "  }\n" ++
         "}\n"
       )
-      stockHasMain := (effectiveStockC.splitOn "\nint main(").length > 1 || effectiveStockC.startsWith "int main("
+      let hasMain := (effectiveStockC.splitOn "\nint main(").length > 1 || effectiveStockC.startsWith "int main("
+      stockHasMain := hasMain
       -- bitcode records the name of its source: from stdin it is the same in every build
       let (stockSrc, stdin?) ← if fatLto then pure (#["-x", "c", "-"], some (← IO.FS.readFile stockCPath))
         else pure (#[stockCPath], none)
-      let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ (if fatLto then fatLtoFlags else #[]) ++ cFlags ++
-        stockSrc ++ #["-o", stockObj]) stdin?
-      if !stockHasMain then
-        let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
+      compileStock := do
+        let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ (if fatLto then fatLtoFlags else #[]) ++ cFlags ++
+          stockSrc ++ #["-o", stockObj]) stdin?
+        if !hasMain then
+          let _ ← runCheckedCmd clangBin (#["-c", optFlag] ++ cFlags ++ #[mainWrapperPath, "-o", mainObj])
       linkInputs := if stockHasMain then #[stockObj] else #[mainObj, stockObj]
 
     let ltoFlags : Array String := if fatLto then fatLtoFlags else if ltoMode == "thin" then #["-flto=thin"] else #[]
 
-    if !nativeMod.decls.isEmpty then
-      let llText ← match preEmittedLLVM? with
+    if nativeMod.decls.isEmpty then compileStock
+    else
+      let emitText : IO String := match preEmittedLLVM? with
         | some txt => pure txt
-        | none =>
-          let some (txt, _) ← ArtifactCache.emitCachedModuleLLVMExtAttr? nativeMod arch ltoMode
+        | none => do
+          let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? nativeMod arch
             | throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
           pure txt
-      IO.FS.writeFile llOutPath llText
       let lnirObj := (workDir / "lnir.o").toString
-      let rtArt ← resolveRuntimeArtifact ltoMode
-      -- compiles `obj`; the result is what else the linker needs
-      let compileLnir (flags : Array String) (obj : String) : IO (Array String) := do
+      -- compiles the LLVM text in the file `ll` to `obj`; the result is what else the linker needs
+      let compileLnir (ll : String) (rtArt : RuntimeArtifact) (flags : Array String) (obj : String) :
+          IO (Array String) := do
         match rtArt with
         | .prebuiltBitcode bcPath =>
           let prebuiltOk ← try
-            compileWithRuntime clangBin optFlag flags workDir llOutPath bcPath.toString obj
+            compileWithRuntime clangBin optFlag flags workDir ll bcPath.toString obj
             pure true
           catch e =>
             let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
@@ -1162,31 +1213,48 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
             | some rtSrc =>
               let rtBc := (workDir / "lean_native_rt.bc").toString
               let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-              compileWithRuntime clangBin optFlag flags workDir llOutPath rtBc obj
+              compileWithRuntime clangBin optFlag flags workDir ll rtBc obj
               pure true
             | none => throw e
           if !prebuiltOk then
             throw <| IO.userError "[lean-native] bitcode runtime link failed"
         | .prebuiltObject objPath =>
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", llOutPath, "-o", obj] ++ flags)
+          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", ll, "-o", obj] ++ flags)
           return #[objPath.toString]
         | .cSource rtSrc =>
           -- Link the runtime as bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
           -- shims are inlined, and `lnir.o` defines them, so no separate `lean_native_rt.o` is linked.
           let rtBc := (workDir / "lean_native_rt.bc").toString
           let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-          compileWithRuntime clangBin optFlag flags workDir llOutPath rtBc obj
+          compileWithRuntime clangBin optFlag flags workDir ll rtBc obj
         return #[]
-      let rtExtraLinkObjs ← compileLnir ltoFlags lnirObj
+      -- clang reads the text here, not beside the program, where it is written only once `stock.o` is compiled. The program's
+      -- symbol table can hold the file's name, so that stays the same.
+      let llDir := workDir / "text"
+      let ll := llDir / ((System.FilePath.mk llOutPath).fileName.getD "lnir.ll")
+      let (_, native) ← together compileStock do
+        let llText ← emitText
+        let compiled ← (do
+          let rtArt ← runtime?.getDM (resolveRuntimeArtifact ltoMode)
+          IO.FS.createDirAll llDir
+          IO.FS.writeFile ll llText
+          return (rtArt, ← compileLnir ll.toString rtArt ltoFlags lnirObj) : IO _).toBaseIO
+        return (llText, compiled)
+      -- Written only here: when `stock.o` fails, the text of an earlier build stays beside its program.
+      let (llText, compiled) ← ofExcept native
+      IO.FS.writeFile llOutPath llText
+      let (rtArt, rtExtraLinkObjs) ← ofExcept compiled
       -- Symbols are read from machine code. An object that is only bitcode is checked through a second compile.
       let checkObj := if ltoMode == "thin" && !fatLto then (workDir / "lnir.check.o").toString else lnirObj
       if checkObj != lnirObj then
-        let _ ← compileLnir #[] checkObj
+        let _ ← compileLnir ll.toString rtArt #[] checkObj
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions and neither
       -- defines nor calls a runtime shim (hybrid only), and `lnir.o` defines every native decl as `T` with 0
       -- init/closed symbols leaked.
+      let (stockSyms, lnirSyms) ← together
+        (if receipt.mode == .lnir then pure [] else machineSymbols clangBin stockObj fatLto arch.isDarwin)
+        (machineSymbols clangBin checkObj fatLto arch.isDarwin)
       if receipt.mode != .lnir then
-        let stockSyms ← machineSymbols clangBin stockObj fatLto arch.isDarwin
         -- Only the program itself can bring such a name into `stock.o`. `shimSymbolCollision?` finds most of
         -- them earlier; this check sees every one that the linker would bind to a shim.
         if let some (_, sym) := stockSyms.find? (·.2.startsWith "lean_native_rt_") then
@@ -1195,7 +1263,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
         for d in nativeMod.decls do
           if stockSyms.any (fun (ty, s) => ty != "U" && ty != "u" && s == d.name) then
             throw <| IO.userError s!"[lean-native] stock.o still defines overridden symbol {d.name}"
-      let lnirSyms ← machineSymbols clangBin checkObj fatLto arch.isDarwin
+      let lnirSyms ← ofExcept lnirSyms
       for d in nativeMod.decls do
         if !lnirSyms.any (fun (ty, s) => ty == "T" && s == d.name) then
           throw <| IO.userError s!"[lean-native] nm verification failed: expected exact T symbol {d.name} in lnir.o"
@@ -1224,7 +1292,7 @@ def buildExecutable (filePath outBin : String) (mode : BackendMode)
     (ltoMode : String := "off") (fromOlean? : Option Lean.Name := none) (strict : Bool := false)
     (enableDataflow : Bool := false) :
     IO (LNIR0.Module × String × BackendReceipt) := do
-  let (nativeMod, receipt, stockC) ← classifyAndEmitSource filePath mode arch ltoMode fromOlean? strict
+  let (nativeMod, receipt, stockC) ← classifyAndEmitSource filePath mode arch (pure ltoMode) fromOlean? strict
     (enableDataflow := enableDataflow)
   buildExecutableFromClassified nativeMod receipt stockC outBin arch optFlag ltoMode
 
