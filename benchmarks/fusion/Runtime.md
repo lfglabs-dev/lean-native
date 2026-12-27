@@ -296,7 +296,11 @@ outside a region stay outside it.
 
 Only an `Array.foldl_filter` stage with a known output count receives
 `PushModel.summary` totals, under the explicit persistent-empty-then-exclusive
-scenario. For unknown selectivity retain the bounds and leave totals null.
+scenario. For unknown selectivity retain the bounds and leave totals null:
+the scenario label describes a hypothesis, not a measured or computed count.
+`resources.py --chains` does not accept stage sizes; the chain filter output
+is unknown except for empty input. Without `--chains`, a multi-stage path
+with a single-stage estimate fails with `missing chain bounds`.
 Map, filterMap, List and specialized loop storage have no model here. Replay
 is bounded to one million pushes per distinct count; larger exact counts fail
 rather than silently truncating. No assertion is made that any particular
@@ -324,11 +328,36 @@ all executable statuses and costs are unknown. No offer is selected. Keeping
 the original is a fallback, not a certificate that it meets the ceiling.
 
 `FusionAdmission` masks a raw price before `OrderedOffers.rank` unless both
-checks pass. The two lemmas cover the capacity predicate and price mask only;
+checks pass. The lemmas show that a known violation fails and that an
+eligible price requires both checks to pass;
 they do not establish that status inputs are trustworthy. Synthetic controls
 exercise blocked but cheap alternatives, exact-limit acceptance, unknown
 baseline and prices, and ties. No fabricated prices enter the reported rows,
 no theorem is registered for rewriting, and the adapter returns no code.
+
+### Whole-definition admission diagnostics
+
+With the driver path set as for `calls.py`, run from the repository root:
+
+```sh
+rows=$(mktemp) && python3 -B benchmarks/fusion/calls.py > "$rows" &&
+python3 -B benchmarks/fusion/pair_screen.py < "$rows" && rm "$rows"
+python3 -B benchmarks/fusion/test_pair_screen.py
+```
+
+Use a single trusted run, not concatenated reports. The adapter pairs by
+visibility and root and rechecks the shadow decision against both bodies.
+It carries site rankings through unchanged, without revalidating their source
+or using them to screen individual offers. There is only one compiled pair per
+whole proposal, even for the two sites of `report`. No per-site capacity bound
+is lifted to a whole-definition bound. No artifact authentication is implied.
+
+`fail` means at least one diagnostic blocker (including unconfirmed stock
+replay), **not** demonstrated miscompilation or effects. Even a clean pair
+is `unknown`, never `pass`. A signature change is reported separately; it
+neither certifies adaptation nor proves incompatibility. `noDiagnosticPrice`
+shows this status mapping always masks a price, even given a passing resource
+check and a hypothetical known price. No evidence is sent to installation.
 
 ## Open report, both bodies
 
