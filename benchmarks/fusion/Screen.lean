@@ -1,6 +1,6 @@
 import LeanNative.Rewrite.Stages
 
--- Shared input. Compare four source terms in one binary, not a compiler speedup claim.
+-- Compare four source terms in one binary, not a compiler speedup claim.
 open LeanNative.Rules.Stages
 
 private def price (x : UInt64) := x * 5 + 3
@@ -26,13 +26,24 @@ example (a : Array UInt64) (s : UInt64) : normalized a s = lowered a s := by
   unfold normalized lowered
   rw [← ordered]; rfl
 
-def main (args : List String) : IO Unit := do
-  let [mode, size, rounds, seed] := args | throw (IO.userError "mode size rounds seed")
-  let mut x := seed.toNat!.toUInt64
-  let mut a := Array.emptyWithCapacity size.toNat!
-  for _ in [:size.toNat!] do
+@[noinline] private def input (size : Nat) (seed : UInt64) : Array UInt64 := Id.run do
+  let mut x := seed
+  let mut a := Array.emptyWithCapacity size
+  for _ in [:size] do
     x := x * 6364136223846793005 + 1
     a := a.push (x >>> 16)
+  return a
+
+-- Consume one list node per call; no reference to the original batch survives.
+@[noinline] private def once (f : Array UInt64 → UInt64 → UInt64) (acc : UInt64) : List (Array UInt64) → UInt64
+  | [] => acc
+  | a :: rest => once f (f a acc) rest
+
+def main (args : List String) : IO Unit := do
+  let [mode, size, rounds, seed, usage] := args | throw (IO.userError "mode size rounds seed usage")
+  let n := size.toNat!
+  let x := seed.toNat!.toUInt64
+  let a := input n x
   let f ← match mode with
     | "original" => pure original
     | "normalized" => pure normalized
@@ -40,7 +51,11 @@ def main (args : List String) : IO Unit := do
     | "direct" => pure direct
     | _ => throw (IO.userError "unknown mode")
   let mut acc := f a x
+  let fresh := usage == "single-use"
+  let count := rounds.toNat!
+  let batch := if fresh then (List.range count).map fun i => input n (x + i.toUInt64) else []
   let t ← IO.monoNanosNow
-  for _ in [:rounds.toNat!] do acc := f a acc
+  if fresh then acc := once f acc batch
+  else for _ in [:count] do acc := f a acc
   let elapsed := (← IO.monoNanosNow) - t
   IO.println s!"{elapsed} {acc}"
