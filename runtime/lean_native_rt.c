@@ -207,30 +207,30 @@ LEAN_EXPORT LEAN_ALWAYS_INLINE void lean_native_rt_dec_ref(lean_obj_arg a0) { le
 LEAN_EXPORT uint8_t lean_native_rt_is_exclusive_obj(b_lean_obj_arg a0) { return (!lean_is_scalar(a0) && lean_is_exclusive(a0)) ? 1 : 0; }
 LEAN_EXPORT unsigned lean_native_rt_obj_tag(b_lean_obj_arg a0) { return lean_obj_tag(a0); }
 LEAN_EXPORT lean_obj_res lean_native_rt_alloc_ctor(unsigned a0, unsigned a1, unsigned a2) { return lean_alloc_ctor(a0, a1, a2); }
-LEAN_EXPORT lean_obj_res lean_native_rt_reuse_or_alloc_ctor(lean_obj_arg slot, unsigned tag, unsigned num_objs, unsigned scalar_sz) {
+static __attribute__((noinline)) lean_obj_res reuse_or_alloc_ctor_any(lean_obj_arg slot, unsigned tag, unsigned num_objs, unsigned scalar_sz) {
     if (!lean_is_scalar(slot) && lean_is_exclusive(slot) && lean_ptr_tag(slot) <= LeanMaxCtorTag &&
         lean_ctor_num_objs(slot) == num_objs && tag <= LeanMaxCtorTag) {
-        size_t needed = lean_usize_add_checked(
-            lean_usize_add_checked(sizeof(lean_ctor_object), lean_usize_mul_checked(sizeof(void *), num_objs)),
-            scalar_sz);
+        size_t fields = lean_usize_mul_checked(sizeof(void *), num_objs);
+        size_t needed = lean_usize_add_checked(lean_usize_add_checked(sizeof(lean_ctor_object), fields), scalar_sz), target_cap = needed;
 #ifdef LEAN_MIMALLOC
-        size_t target_cap = lean_align(needed, LEAN_OBJECT_SIZE_DELTA);
-#else
-        size_t target_cap = needed;
+        target_cap = lean_align(needed, LEAN_OBJECT_SIZE_DELTA);
 #endif
         if (lean_object_byte_size(slot) == target_cap) {
-            for (unsigned i = 0; i < num_objs; i++) {
-                lean_ctor_release(slot, i);
-            }
-            for (size_t off = needed; off < target_cap; off++) {
-                ((unsigned char *)slot)[off] = 0;
-            }
-            lean_ctor_set_tag(slot, (uint8_t)tag);
-            return slot;
+            for (unsigned i = 0; i < num_objs; i++) lean_ctor_release(slot, i);
+            for (size_t off = needed; off < target_cap; off++) ((unsigned char *)slot)[off] = 0;
+            lean_ctor_set_tag(slot, (uint8_t)tag); return slot;
         }
     }
-    lean_dec(slot);
-    return lean_alloc_ctor(tag, num_objs, scalar_sz);
+    lean_dec(slot); return lean_alloc_ctor(tag, num_objs, scalar_sz);
+}
+/* Inline: an exclusive constructor cell of the wanted size whose fields are all scalars needs only its new tag. */
+LEAN_EXPORT LEAN_ALWAYS_INLINE lean_obj_res lean_native_rt_reuse_or_alloc_ctor(lean_obj_arg slot, unsigned tag, unsigned num_objs, unsigned scalar_sz) {
+    size_t i = 0, size = sizeof(lean_ctor_object) + sizeof(void *) * num_objs + scalar_sz;
+    int fits = !lean_is_scalar(slot) && size % LEAN_OBJECT_SIZE_DELTA == 0 && tag <= LeanMaxCtorTag && slot->m_cs_sz == size &&
+               slot->m_rc == 1 && lean_ptr_tag(slot) <= LeanMaxCtorTag && lean_ptr_other(slot) == num_objs;
+    while (fits && i < num_objs && lean_is_scalar(lean_ctor_obj_cptr(slot)[i])) i++;
+    if (LEAN_UNLIKELY(!fits || i != num_objs)) return reuse_or_alloc_ctor_any(slot, tag, num_objs, scalar_sz);
+    lean_ctor_set_tag(slot, (uint8_t)tag); return slot;
 }
 LEAN_EXPORT unsigned lean_native_rt_ctor_num_objs(b_lean_obj_arg a0) { return lean_ctor_num_objs(a0); }
 LEAN_EXPORT b_lean_obj_res lean_native_rt_ctor_get(b_lean_obj_arg a0, unsigned a1) { return lean_ctor_get(a0, a1); }
