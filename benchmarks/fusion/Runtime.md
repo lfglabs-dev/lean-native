@@ -151,6 +151,32 @@ rather than evidence of a compiler bug. The saved JSON is trusted input;
 hashes check reproducibility, not provenance or timing validity. No claim
 about dynamic call counts, branch misses, all allocations or causal speedup.
 
+### Conditional source visits, not runtime costs
+
+Run `python3 -B benchmarks/fusion/work.py 65536` from the repository root,
+optionally adding `--retained 278` as a hypothetical **per-fold** output
+count for each filter. Run `python3 -B benchmarks/fusion/test_work.py` for
+controls. This offline probe re-elaborates `Regimes.lean` in `off rank_sites`
+mode. `conditionalVisits` follows the order of each rank's `alternatives`.
+No timings, target costs or implementation authorizations are supplied.
+
+For one full List/Array producer and fold, count one abstract unit for each
+element visited by each traversal. Evaluate `IR08.Work` separately at two
+cardinalities: `n` for the producer traversal and `m` for the fold. Use its
+map node only as the unit input traversal, not as a representation of filter
+semantics. The fused traversal visits `n`; its conditional hash updates still
+number `m`. `Work.lean` proves the difference `m` in this model and the
+conditional bounds, plus the filter count identity for List and Array.
+For map, `m = n`; for filter/filterMap without a supplied count the reported
+original interval is `[n, 2n]`. A supplied count is an assumption, not inferred
+from the source or a measured run. Unsupported paths, including multi-stage
+chains and specialized loop lowering, return null rather than zero.
+
+The counts assume a complete traversal. They do not model nested callback
+work, execution effects, allocation, sharing, bytes, vectorization or elapsed
+time. In particular #494's push call site is not a dynamic counter, and a
+smaller visit count cannot override the negative timing evidence in #492–493.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
