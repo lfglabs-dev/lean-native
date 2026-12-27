@@ -17,3 +17,4 @@ open Entry
 #print axioms Entry.planOf_emit
 #print axioms Entry.planOf_total
 #print axioms Entry.planOf_joined
+#print axioms Entry.planOf_fits

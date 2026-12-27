@@ -25,6 +25,6 @@ unsafe def main (args : List String) : IO UInt32 := do
           let some b := compile p | throw (.userError s!"{p.name} does not compile")
           IO.FS.writeBinFile f ⟨(b.bytes.map UInt8.ofBitVec).toArray⟩
         IO.println s!"accepted {p.name} {a.axioms}"
-      | none => IO.println s!"no plan: {a.spec.text}"
+      | none => IO.println (if a.spec.fits then s!"no plan: {a.spec.text}" else s!"refused: the plan is too large: {a.spec.text}")
     | .error why => IO.println s!"refused: {why}"
   return if answers.isEmpty then 1 else 0
