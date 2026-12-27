@@ -203,7 +203,7 @@ theorem setsRun_scalarsAt {oracle : Oracle} {R : AllocState} (hS : ShimSSet orac
     obtain ⟨σ2, ho2, hrd, hna, hR, hfr⟩ := hS σ B n k sz p off s sym w _ hsh hB (by omega) hk hal.1 (by omega)
     rw [ho] at ho2; cases ho2
     obtain ⟨hsc, hna', hfr'⟩ := setsRun_scalarsAt hS p rest _ σ1 σ' hr
-      (hB.step hR (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))) (by omega) hal.2
+      ⟨hR, hB.2.1, hB.2.2.step (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))⟩ (by omega) hal.2
       (by omega) (by omega)
     refine ⟨⟨?_, by rw [show p.toNat + 8 + off + s.byteSize = p.toNat + 8 + (off + s.byteSize) by omega]; exact hsc⟩,
       by rw [hna', hna], fun x n hd => ?_⟩
@@ -259,7 +259,7 @@ theorem ssetInstrs_sim {oracle : Oracle} {R : AllocState} (hS : ShimSSet oracle 
       (fun op' s'' bv' hm => by
         obtain ⟨sym', w', hsh', hev'⟩ := hv op' s'' bv' (List.mem_cons_of_mem _ hm)
         exact ⟨sym', w', hsh', fun s' hr hg => hev' s' hr hg⟩)
-      (hB.step hR (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))) (by omega) hal.2
+      ⟨hR, hB.2.1, hB.2.2.step (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))⟩ (by omega) hal.2
       (by omega) (by omega)
     refine ⟨σ', ?_, ⟨sym, w, σ1, hsh, horc, hr⟩⟩
     simp only [ssetInstrs, hsh, execInstrsBy, hstep]
@@ -321,7 +321,7 @@ theorem allocScalars_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS ora
   have hpa : (BitVec.ofNat 64 a).toNat = a := by rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
   have hB : CtorBlock R (addBlock (blocksOf φ h) a (8 + scBytes scs)) n (BitVec.ofNat 64 a).toNat 0 (8 + scBytes scs) σ1 := by
     obtain ⟨mid, hrc⟩ := hrc
-    rw [hpa]; exact ⟨hR, Or.inr ⟨rfl, rfl⟩, hpos, h8, hlt, 1, tag, mid, htag, by omega, hrc⟩
+    rw [hpa]; exact ⟨hR, ⟨Or.inr ⟨rfl, rfl⟩, hpos, h8, hlt⟩, 1, tag, mid, htag, by omega, hrc⟩
   obtain ⟨hsc, hna2, hfr⟩ :=
     setsRun_scalarsAt hS _ scs 0 σ1 σ2 (hrun _ rfl) hB (Nat.le_refl _) halg (by omega) (by omega)
   rw [hpa, Nat.add_zero] at hsc hfr

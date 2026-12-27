@@ -197,7 +197,7 @@ theorem csetInstrs_sim {oracle : Oracle} {R : AllocState} (hC : ShimCSet oracle 
       obtain ⟨σ', hx, hr⟩ := csetInstrs_sim hC hsz mod_ k d p hnf ops qs (i + 1) { st with mem := σ1 }
         (fun s' h1 h2 => hd s' h1 h2) hl
         (fun j op' q' h1 h2 s' h3 h4 => hv (j + 1) op' q' h1 h2 s' h3 h4)
-        (hB.step hR (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))) (by omega)
+        ⟨hR, hB.2.1, hB.2.2.step (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))⟩ (by omega)
       refine ⟨σ', ?_, ⟨σ1, horc, hr⟩⟩
       simp only [List.zipIdx_cons, List.map_cons, execInstrsBy, hstep]
       exact hx
@@ -247,7 +247,7 @@ theorem scEmit_sim {oracle : Oracle} {R : AllocState} (hS : ShimSSet oracle R) {
         (fun j op' s'' sym' w' bv' h1 h2 => by
           obtain ⟨a1, a2⟩ := hv (j + 1) op' s'' sym' w' bv' h1 h2
           exact ⟨a1, fun s' h3 h4 => a2 s' h3 h4⟩)
-        (hB.step hR (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))) (by omega) hal.2
+        ⟨hR, hB.2.1, hB.2.2.step (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))⟩ (by omega) hal.2
         (by omega) (by omega)
       refine ⟨σ', ?_, ⟨sym, w, σ1, hsh, horc, hr⟩⟩
       simp only [scEmit, execInstrsBy, hstep]
@@ -356,7 +356,7 @@ theorem ctorInit_instrs_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS 
       (8 + 8 * objs.length + scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs))) n
       (BitVec.ofNat 64 a).toNat objs.length
       (8 + 8 * objs.length + scBytes (List.zipWith (fun x bv => (x.2, bv)) scs bvs)) σ1 := by
-    rw [hpa]; exact ⟨hR, Or.inr ⟨rfl, rfl⟩, hpos, h8, hlt, 1, tag, mid, htag, hlen, hrc⟩
+    rw [hpa]; exact ⟨hR, ⟨Or.inr ⟨rfl, rfl⟩, hpos, h8, hlt⟩, 1, tag, mid, htag, hlen, hrc⟩
   have hty : ∀ (i : Nat) x y, scR[i]? = some x → scs[i]? = some y → x.2.1 = y.2 := fun i x y h1 h2 => by
     obtain ⟨x', s0⟩ := y
     obtain ⟨op', sym', w', hy, -, -⟩ := ho2 i x' s0 h2

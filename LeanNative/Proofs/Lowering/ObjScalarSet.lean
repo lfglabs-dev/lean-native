@@ -60,17 +60,20 @@ def rtOracleSS : Oracle := fun f args σ =>
   | some (_, k) => setSc k args σ
   | none => rtOracleS f args σ
 
-/-- A block a field write may go to: the allocator handed out `sz` bytes at `a`, and the header there is a
-constructor with `k` object fields. -/
-def CtorBlock (R : AllocState) (B : Blocks) (n a k sz : Nat) (σ : ByteMem) : Prop :=
-  R σ B n ∧ B a sz ∧ 0 < a ∧ a % 8 = 0 ∧ a + sz < 2 ^ 63 ∧
-    ∃ rc tag mid, tag < 244 ∧ k < 256 ∧ σ.readBytesAt a 8 = bytes8 (hdrWord rc k tag mid)
+/-- The header at `a` is a constructor with `k` object fields. -/
+def CtorHdr (a k : Nat) (σ : ByteMem) : Prop :=
+  ∃ rc tag mid, tag < 244 ∧ k < 256 ∧ σ.readBytesAt a 8 = bytes8 (hdrWord rc k tag mid)
 
-/-- A step that keeps the allocator state and the header keeps the block. -/
-theorem CtorBlock.step {R : AllocState} {B : Blocks} {n a k sz : Nat} {σ σ' : ByteMem} (H : CtorBlock R B n a k sz σ)
-    (hR : R σ' B n) (hr : σ'.readBytesAt a 8 = σ.readBytesAt a 8) : CtorBlock R B n a k sz σ' := by
-  obtain ⟨-, hB, hpos, h8, hlt, rc, tag, mid, ht, hk, hh⟩ := H
-  exact ⟨hR, hB, hpos, h8, hlt, rc, tag, mid, ht, hk, hr.trans hh⟩
+/-- A block a field write may go to: the allocator handed out `sz` bytes at `a`, and the header there is a
+constructor with `k` object fields. Only the first and the last part speak of the memory. -/
+def CtorBlock (R : AllocState) (B : Blocks) (n a k sz : Nat) (σ : ByteMem) : Prop :=
+  R σ B n ∧ (B a sz ∧ 0 < a ∧ a % 8 = 0 ∧ a + sz < 2 ^ 63) ∧ CtorHdr a k σ
+
+/-- A step that keeps the eight header bytes keeps the header. -/
+theorem CtorHdr.step {a k : Nat} {σ σ' : ByteMem} (H : CtorHdr a k σ)
+    (hr : σ'.readBytesAt a 8 = σ.readBytesAt a 8) : CtorHdr a k σ' := by
+  obtain ⟨rc, tag, mid, ht, hk, hh⟩ := H
+  exact ⟨rc, tag, mid, ht, hk, hr.trans hh⟩
 
 /-- **`ShimSSet oracle R`**: for an allocated constructor `p` and an aligned scalar field inside its block,
 `lean_native_rt_ctor_set_uintN p off v` writes `encodeLE s.byteSize v` at `p + 8 + off`, keeps `nextAlloc`

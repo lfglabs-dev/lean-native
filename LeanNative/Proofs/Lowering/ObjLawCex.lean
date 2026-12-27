@@ -178,21 +178,17 @@ theorem strictRt_not_freeAlloc : ¬ FreeAllocLaw strictRt := by
 
 theorem ctorAt_block {R : AllocState} {B : Blocks} {n k sz : Nat} {σ : ByteMem} {p : BitVec 64}
     (H : CtorBlock R B n p.toNat k sz σ) : ctorAt σ p = some k := by
-  obtain ⟨-, -, hpos, h8, -, rc, tag, mid, ht, hk, hh⟩ := H
+  obtain ⟨-, ⟨-, hpos, h8, -⟩, rc, tag, mid, ht, hk, hh⟩ := H
   have ht' : tag % 2 ^ 8 = tag := by omega
   have hk' : k % 2 ^ 8 = k := by omega
   simp only [ctorAt, ctorWord, hh, decode8_bytes8, hdrTag_hdrWord, ht']
   rw [if_pos ⟨hpos, h8, ht⟩, Option.map_some, hdrOther_hdrWord, hk']
 
-/-- A field write leaves the allocator state alone. -/
-theorem CtorBlock.model {B : Blocks} {n a k sz : Nat} {σ : ByteMem} (H : CtorBlock strictAlloc B n a k sz σ) :
-    CtorBlock modelAlloc B n a k sz σ := ⟨H.1.1, H.2⟩
-
 theorem strictRt_shimCSet : ShimCSet strictRt strictAlloc := by
   intro σ B n k sz p q i hb hi hsz
-  obtain ⟨σ', ho, hrd, hna, hR', rest⟩ := rtOracleC_all.2.2.2.1 σ B n k sz p q i hb.model hi hsz
+  obtain ⟨σ', ho, hrd, hna, hR', rest⟩ := rtOracleC_all.2.2.2.1 σ B n k sz p q i ⟨hb.1.1, hb.2⟩ hi hsz
   refine ⟨σ', ?_, hrd, hna, ⟨hR', by rw [hna]; exact hb.1.2.1, hb.1.2.2⟩, rest⟩
-  have hk : k < 256 := by obtain ⟨-, -, -, -, -, _, _, _, -, hk, -⟩ := hb; exact hk
+  have hk : k < 256 := by obtain ⟨-, -, _, _, _, -, hk, -⟩ := hb; exact hk
   have hit : @BitVec.toNat IntWidth.i32.bits (BitVec.ofNat 32 i) = i := by
     show (BitVec.ofNat 32 i).toNat = i
     rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt; omega
@@ -203,7 +199,7 @@ theorem strictRt_shimCSet : ShimCSet strictRt strictAlloc := by
 theorem strictRt_shimSSet : ShimSSet strictRt strictAlloc := by
   intro σ B n k sz p off s sym w v hsh hb hoff hk hal hsz
   obtain ⟨σ', ho, hrd, hna, hR', rest⟩ :=
-    rtOracleC_all.2.2.2.2.2.1 σ B n k sz p off s sym w v hsh hb.model hoff hk hal hsz
+    rtOracleC_all.2.2.2.2.2.1 σ B n k sz p off s sym w v hsh ⟨hb.1.1, hb.2⟩ hoff hk hal hsz
   refine ⟨σ', ?_, hrd, hna, ⟨hR', by rw [hna]; exact hb.1.2.1, hb.1.2.2⟩, rest⟩
   have hot : @BitVec.toNat IntWidth.i32.bits (BitVec.ofNat 32 off) = off := by
     show (BitVec.ofNat 32 off).toNat = off

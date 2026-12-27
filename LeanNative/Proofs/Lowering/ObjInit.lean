@@ -44,7 +44,7 @@ def rtOracleB : Oracle := fun f args σ =>
 
 theorem rtOracleB_shimCSet : ShimCSet rtOracleB modelAlloc := by
   intro σ B n k sz p q i hb hi _
-  obtain ⟨hR, -, -, -, -, -, -, -, -, hk, -⟩ := hb
+  obtain ⟨hR, -, -, -, -, -, hk, -⟩ := hb
   have hot : @BitVec.toNat IntWidth.i32.bits (BitVec.ofNat 32 i) = i := by
     show (BitVec.ofNat 32 i).toNat = i
     rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt; omega
@@ -189,7 +189,7 @@ theorem csetsRun_fields {oracle : Oracle} {R : AllocState} (hC : ShimCSet oracle
     obtain ⟨σ2, ho2, hrd, hna, hR, hfr⟩ := hC σ B n k sz p q i hB (by omega) hsz
     rw [ho] at ho2; cases ho2
     obtain ⟨hf, hna', hB', hfr'⟩ := csetsRun_fields hC p hsz rest (i + 1) σ1 σ' hr
-      (hB.step hR (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))) (by omega)
+      ⟨hR, hB.2.1, hB.2.2.step (hfr _ _ (by unfold rangesDisjoint; simp only [decide_eq_true_eq]; omega))⟩ (by omega)
     refine ⟨fun j q' hj => ?_, by rw [hna', hna], hB', fun x n hd => ?_⟩
     · cases j with
       | zero =>
@@ -245,7 +245,7 @@ theorem allocInit_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle
   have hB : CtorBlock R (addBlock (blocksOf φ h) a (8 + 8 * objs.length + scBytes scs)) n
       (BitVec.ofNat 64 a).toNat objs.length (8 + 8 * objs.length + scBytes scs) σ1 := by
     obtain ⟨mid, hrc⟩ := hrc
-    rw [hpa]; exact ⟨hR, Or.inr ⟨rfl, rfl⟩, hpos, h8, hlt, 1, tag, mid, htag, by omega, hrc⟩
+    rw [hpa]; exact ⟨hR, ⟨Or.inr ⟨rfl, rfl⟩, hpos, h8, hlt⟩, 1, tag, mid, htag, by omega, hrc⟩
   obtain ⟨hf, hna2, hB2, hfr2⟩ := csetsRun_fields hC _ (by omega) qs 0 σ1 σ2 (hrun1 _ rfl) hB (by omega)
   obtain ⟨hsc, hna3, hfr3⟩ := setsRun_scalarsAt hS _ scs (objs.length * 8) σ2 σ3 (hrun2 _ rfl) hB2 (by omega)
     halg (by omega) (by omega)
