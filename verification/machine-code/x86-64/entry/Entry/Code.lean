@@ -3,8 +3,8 @@ import Entry.Gate
 /-!
 # The compiled code of an accepted function
 
-The gate's theorem is about the value of `f`. A value does not show that the code prints (`dbgTrace`) or reports a panic. So the code is looked at here, with the two checks of the root package,
-`Gate.loudCall?` and `Gate.followsStock`.
+The gate's theorem is about the value of `f`. A value does not show that the code prints (`dbgTrace`) or reports a panic. So the code is
+looked at here, with the two checks of the root package, `Gate.loudCall?` and `Gate.followsStock`.
 
 Both read the last phase of the compiler, which an `.olean` file does not have. It has the phase before, `mono`, of `f` and of all functions
 compiled with it. `code` puts these into an environment with the toolchain's modules only, and lets the compiler do its last steps again.
