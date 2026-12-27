@@ -56,6 +56,12 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     in `LeanNative/Backend/RuntimeAbi.lean` (checked in CI by `scripts/check_runtime_abi_sync.py`).
     The Wave 1 shims' slot types were read from each `@[extern]` declaration's impure signature in
     the 4.37 toolchain, the same signature `LCNFIngest` lowers the call site from.
+  - Two proved loop passes state what they need from these primitives as hypotheses. `NatShimSpec`
+    (`NatCountdownSpec`): the scalar test, `unbox`, equality, subtraction and conversion to a word, on
+    `Nat`s below 2^63. `RangeShimSpec` (`RangeSpec`): the scalar test, `box`, `unbox`, `Nat` arithmetic
+    and comparison with arguments and result below 2^63, conversions between `Nat` and words, and sizes:
+    an array has at most 2^61 - 1 elements, a byte array or string at most 2^63 - 1 bytes (the 64-bit
+    address space admits no larger object). That the C code meets them is trusted here, not proved.
   - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before
@@ -168,8 +174,8 @@ the runtime.
 - **Trusted:** `Lean.enableInitializersExecution` is Lean 4's standard driver hook enabling builtin
   parser/elaborator initializers when hosting `Lean.Elab.runFrontend` inside a standalone CLI binary.
   Pure compilation passes (`LCNFIngest`, `InlineCases`, `CopyForward`, `UnboxScalarTuple`,
-  `PerceusReuse`, `WordPeephole`, `NatCountdownSpec`, `LLVMLower`, `VeIRValidator`, `FastCheck`,
-  `Lint`) do not use `unsafe` or `partial`.
+  `PerceusReuse`, `WordPeephole`, `NatCountdownSpec`, `RangeSpec`, `LLVMLower`, `VeIRValidator`,
+  `FastCheck`, `Lint`) do not use `unsafe` or `partial`.
 - **Not tested:** Elaborating untrusted third-party metaprograms that execute arbitrary `IO` inside
   `initialize` blocks during compilation.
 
