@@ -29,7 +29,7 @@ def operands : LLVMInstr → List Operand
   | .shufflevector _ _ _ _ a b _ | .insertvalue _ _ a _ b _ | .vbin _ _ _ _ a b => [a, b]
   | .getelementptr _ _ _ a is _ => a :: is.map (·.2)
   | .select _ c _ a b | .insertelement _ _ _ a b _ c => [c, a, b]
-  | .call _ _ _ args _ _ _ => args.map (·.2)
+  | .call _ _ _ args _ _ _ _ => args.map (·.2)
 
 def callee : LLVMInstr → List String | .call _ _ g .. => [g] | _ => []
 
@@ -119,12 +119,12 @@ def divsOk : List LLVMInstr → Bool
   | [] => true
 
 def plainCall : LLVMInstr → Bool
-  | .call _ _ _ _ cc r as => cc == .ccc && r.isNone && as.all Option.isNone
+  | .call _ _ _ _ cc r as must => cc == .ccc && r.isNone && as.all Option.isNone && !must
   | _ => true
 
-/-- A call of `f` as `f` is defined: one word or object in, one word out, C convention, no attribute. -/
+/-- A call of `f` as `f` is defined: one word or object in, one word out, C convention, no attribute, no `musttail`. -/
 def callOfOk (f : String) (p : Plan) : LLVMInstr → Bool
-  | i@(.call _ ty g args _ _ _) => g != f || (plainCall i && match p with
+  | i@(.call _ ty g args _ _ _ _) => g != f || (plainCall i && match p with
       | .sum .. => ty == w64 && args.map (·.1) == [w64]
       | .fold _ => ty == llvmTypeOfLNIR p.ret && args.map (·.1) == [ptrTy])
   | _ => true
@@ -172,13 +172,13 @@ def threadsOk (m : Module) (ll : LLVMModule) (f : String) (p : Plan) (W minN : N
     (libc ++ own).all fun n => !s.contains n || may.contains n) &&
   ll.globals.all (fun g => (g.init.toList.flatMap opSyms).all fun n => !(libc ++ own).contains n) &&
   -- `f`, `f__seq` and the worker are the code of the checked declarations
-  (match get (workerName f), lowerDeclToFn sigs (loopWorker (workerName f) (chunkK p)) (externSigs := opSigs f p) with
+  (match get (workerName f), lowerDeclToFnRaw sigs (loopWorker (workerName f) (chunkK p)) (externSigs := opSigs f p) with
     | some g, some (g0, _) => workerFnOk (!p.extra.isEmpty) g && pureWorker (onBlocks readOp g0) == some g
     | _, _ => false) &&
-  (match get (seqName f), lowerDeclToFn sigs (LeanNative.Replace.lower (seqName f) (seqK p)) (externSigs := opSigs f p) with
+  (match get (seqName f), lowerDeclToFnRaw sigs (LeanNative.Replace.lower (seqName f) (seqK p)) (externSigs := opSigs f p) with
     | some g, some (g0, _) => onBlocks readOp g0 == g && g.blocks.all (·.body.all (!isCall ·))
     | _, _ => false) &&
-  (match get f, lowerDeclToFn sigs (parDecl f p W minN)
+  (match get f, lowerDeclToFnRaw sigs (parDecl f p W minN)
       (externSigs := opSigs f p) with
     | some g, some (g0, _) =>
       let g0 := onBlocks readOp g0
