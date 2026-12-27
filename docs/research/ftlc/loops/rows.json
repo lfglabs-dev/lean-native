@@ -1,0 +1,188 @@
+{
+ "columns": [
+  "FTLC",
+  "LLVM",
+  "GCC",
+  "Cranelift",
+  "Go",
+  "lean-native"
+ ],
+ "pins": {
+  "FTLC": "2233c5577e30965c7735b2ea15bb3e5c34c0a0a5",
+  "LLVM": "44c7a1af8a68855e531c1a2bd57390e5f4fec796",
+  "GCC": "9fcecad4fc4d91e0fce8a0d560341e51f47c9e6c",
+  "Go": "9affd0ffedd88def8409d99a04ac54a53fec1dc1",
+  "Cranelift": "wasmtime 2984ebe33cde25d67ea118063785fd101690c13b",
+  "lean-native": "cabc1177"
+ },
+ "rows": [
+  {
+   "family": "vectorize",
+   "FTLC": "src/ir/vectorize.cpp:5034 (guards :124-197, :901-976)",
+   "LLVM": "llvm/lib/Transforms/Vectorize/LoopVectorize.cpp; PassBuilderPipelines.cpp:1255 (on)",
+   "GCC": "gcc/tree-vect-loop.cc, tree-vect-loop-manip.cc:4468,:4508; passes.def:324; on at -O2 opts.cc:692",
+   "Cranelift": "none found: search \"unroll|auto.?vectori|unswitch|reassoc|tail.recurs\" in cranelift/codegen/src",
+   "Go": "none found: search \"unroll|vectori[sz]e|unswitch|tail.?(call|recurs)\" in src/cmd/compile/internal; simdenlarge.go:38 is for explicit SIMD types",
+   "lean-native": {
+    "status": "exists but not wired in",
+    "own": "Dataflow/LowerSimd.lean (one 4-lane square, --enable-dataflow); Roadmap/Loop/VecProof.lean and Mach (not in the default target)",
+    "llvm_after_lowering": "can, but does not: calls, boxed state, Nat counters",
+    "checked_by_run": "0 loops vectorised in 24 programs; sumU32 in loops.lean is"
+   }
+  },
+  {
+   "family": "slp",
+   "FTLC": "src/ir/slp.cpp (:769 accumulators, :876-886 cost, :915 sums)",
+   "LLVM": "Vectorize/SLPVectorizer.cpp; PassBuilderPipelines.cpp:1356 (on)",
+   "GCC": "gcc/tree-vect-slp.cc; passes.def:335,:347; -O2 opts.cc:693",
+   "Cranelift": "none found: search \"unroll|auto.?vectori|unswitch|reassoc|tail.recurs\" in cranelift/codegen/src",
+   "Go": "none found: search \"unroll|vectori[sz]e|unswitch|tail.?(call|recurs)\" in src/cmd/compile/internal",
+   "lean-native": {
+    "status": "none",
+    "own": "none found: search \"slp\" in LeanNative",
+    "llvm_after_lowering": "LLVM does it for us after lowering when the loop has words and no calls",
+    "checked_by_run": "1 group in 24 programs (json_parse)"
+   }
+  },
+  {
+   "family": "unroll",
+   "FTLC": "src/ir/unroll.cpp:65-72,:267-430 (run time), :468,:1207 (constant)",
+   "LLVM": "Scalar/LoopUnrollPass.cpp; PassBuilderPipelines.cpp:451,:1276,:1377 (on)",
+   "GCC": "passes.def:227,:329 complete; rtl_unroll_loops :496 needs -funroll-loops",
+   "Cranelift": "none found: search \"unroll|auto.?vectori|unswitch|reassoc|tail.recurs\" in cranelift/codegen/src",
+   "Go": "none found: search \"unroll|vectori[sz]e|unswitch|tail.?(call|recurs)\" in src/cmd/compile/internal",
+   "lean-native": {
+    "status": "none",
+    "own": "none found: no unroll pass in Transform/Pipeline.lean:51-62; the Nat countdown latch even switches LLVM's unrolling off (LLVMLower.applyLatchMarks, Tests/CountdownNoUnrollTests.lean:5-18)",
+    "llvm_after_lowering": "yes, except that latch",
+    "checked_by_run": "24 partial unrolls in the LNIR part, more in stock.c"
+   }
+  },
+  {
+   "family": "unroll_jam",
+   "FTLC": "src/ir/unroll_jam.cpp:363 (factor 2)",
+   "LLVM": "Scalar/LoopUnrollAndJamPass.cpp; PassBuilderPipelines.cpp:1273,:1373; off by default PassesOptions.td:81",
+   "GCC": "gcc/gimple-loop-jam.cc; passes.def:302; -O3 opts.cc:707",
+   "Cranelift": "none found: search \"unroll|auto.?vectori|unswitch|reassoc|tail.recurs\" in cranelift/codegen/src",
+   "Go": "none found: search \"unroll|vectori[sz]e|unswitch|tail.?(call|recurs)\" in src/cmd/compile/internal",
+   "lean-native": {
+    "status": "none",
+    "own": "none found: Transform/Pipeline.lean:51-62",
+    "llvm_after_lowering": "no, pass is off",
+    "checked_by_run": "small C loop j_mv: FTLC vectorises the inner loop, clang unrolls by 4"
+   }
+  },
+  {
+   "family": "unswitch",
+   "FTLC": "src/ir/unswitch.cpp:13-17",
+   "LLVM": "Scalar/SimpleLoopUnswitch.cpp; PassBuilderPipelines.cpp:433 trivial, :608,:617,:1320 (non-trivial at O3)",
+   "GCC": "gcc/tree-ssa-loop-unswitch.cc; passes.def:298; -O3 opts.cc:713",
+   "Cranelift": "none found: search \"unroll|auto.?vectori|unswitch|reassoc|tail.recurs\" in cranelift/codegen/src",
+   "Go": "none found: search \"unroll|vectori[sz]e|unswitch|tail.?(call|recurs)\" in src/cmd/compile/internal",
+   "lean-native": {
+    "status": "none",
+    "own": "none found: search \"unswitch\" in LeanNative",
+    "llvm_after_lowering": "yes",
+    "checked_by_run": "w_flag: clang and gcc vectorise it, FTLC does not"
+   }
+  },
+  {
+   "family": "widen",
+   "FTLC": "src/ir/widen.cpp:461,:463,:631 (nsw at :269,:639)",
+   "LLVM": "Scalar/IndVarSimplify.cpp; PassBuilderPipelines.cpp:438,:613 (on)",
+   "GCC": "gcc/tree-ssa-loop-ivopts.cc; passes.def:339",
+   "Cranelift": "codegen/src/opts/extends.isle (single extensions, no induction variables)",
+   "Go": "ssa/prove.go; no induction-variable widening pass found in ssacompile/compile.go",
+   "lean-native": {
+    "status": "none",
+    "own": "only calling-convention extension: Backend/ExtAttrs.lean:88-101",
+    "llvm_after_lowering": "yes where a range is known; our words carry no nsw",
+    "checked_by_run": "not measured apart"
+   }
+  },
+  {
+   "family": "narrow",
+   "FTLC": "src/ir/narrow.cpp:299,:372; low half pipeline.cpp:479",
+   "LLVM": "InstCombine/InstCombineCasts.cpp:2305; Scalar/Float2Int.cpp via PassBuilderPipelines.cpp:1499",
+   "GCC": "gcc/match.pd:10863-11138",
+   "Cranelift": "none found: no fdemote/fpromote rule in codegen/src/opts",
+   "Go": "ssa/_gen/generic.rules:1388 (sqrt only)",
+   "lean-native": {
+    "status": "none",
+    "own": "none found in Transform/Pipeline.lean:51-62",
+    "llvm_after_lowering": "yes; Float32 code reaches it through stock.c (LCNFIngest.lean:131 refuses floats)",
+    "checked_by_run": "n_f32 vectorised by all three C compilers"
+   }
+  },
+  {
+   "family": "reassoc",
+   "FTLC": "src/ir/reassoc.cpp:13,:15,:31,:136 (integers only)",
+   "LLVM": "Scalar/Reassociate.cpp; PassBuilderPipelines.cpp:400,:571 (on)",
+   "GCC": "gcc/tree-ssa-reassoc.cc; passes.def:269,:359",
+   "Cranelift": "opts/cprop.isle:179-187,:246 (constants)",
+   "Go": "ssa/_gen/generic.rules:1252-1255 (constants)",
+   "lean-native": {
+    "status": "runs by default",
+    "own": "Transform/WordPeephole.lean:280 (constants)",
+    "llvm_after_lowering": "yes for machine words; Nat not, lean_nat_* calls hide it",
+    "checked_by_run": "not measured apart"
+   }
+  },
+  {
+   "family": "ifconvert",
+   "FTLC": "src/ir/ifconvert.cpp:15-21,:113,:299,:599,:723",
+   "LLVM": "Utils/SimplifyCFG.cpp; Vectorize/VPlanPredicator.cpp",
+   "GCC": "tree-ssa-phiopt.cc, tree-if-conv.cc, ifcvt.cc; passes.def:101,:321,:487",
+   "Cranelift": "opts/selects.isle simplifies selects; no branch-to-select pass found by the same search",
+   "Go": "ssacompile/branchelim.go:27; phiopt.go:34",
+   "lean-native": {
+    "status": "none",
+    "own": "none found: Transform/Pipeline.lean:51-62",
+    "llvm_after_lowering": "yes",
+    "checked_by_run": "c_ifc: no compiler vectorises it"
+   }
+  },
+  {
+   "family": "vector_buffers",
+   "FTLC": "src/ir/vector_buffers.cpp:20 (64 bytes), escape check :142-169",
+   "LLVM": "IPO/AttributorAttributes.cpp:6154 AAHeapToStack (runs only when attributor_enable asks, PassBuilderPipelines.cpp:899,:1094); otherwise SROA",
+   "GCC": "none found as heap-to-stack; tree-ssa-dce.cc:301,:829 deletes unused new/delete pairs",
+   "Cranelift": "none found: same search and no heap knowledge",
+   "Go": "escape analysis: ir/cfg.go:8-19 limits, base/debug.go:95 variable-size make",
+   "lean-native": {
+    "status": "none",
+    "own": "none found on main in Transform/Pipeline.lean:51-62 for arrays",
+    "llvm_after_lowering": "cannot: lean_alloc and reference counts hide it",
+    "checked_by_run": "not checked"
+   }
+  },
+  {
+   "family": "licm",
+   "FTLC": "src/ir/licm.cpp:98,:200,:205,:338",
+   "LLVM": "Scalar/LICM.cpp; PassBuilderPipelines.cpp:425,:431,:599,:605,:1318 (on)",
+   "GCC": "gcc/tree-ssa-loop-im.cc; passes.def:137,:279,:314,:340",
+   "Cranelift": "codegen/src/egraph/elaborate.rs:139,:256-258,:680-695",
+   "Go": "ssacompile/licm.go:42",
+   "lean-native": {
+    "status": "none",
+    "own": "none found: search \"licm|loop.invariant|hoist\" in LeanNative (only unrelated hits)",
+    "llvm_after_lowering": "partly: calls in the loop may write, so loads stay",
+    "checked_by_run": "391 hoists, 631 loads that could not move (LNIR part, 24 programs)"
+   }
+  },
+  {
+   "family": "tailrec",
+   "FTLC": "src/ir/tailrec.cpp:134; accumulator :197-225, addition only",
+   "LLVM": "Scalar/TailRecursionElimination.cpp:19,:96; PassBuilderPipelines.cpp:563",
+   "GCC": "gcc/tree-tailcall.cc:63-91 (add and mul); passes.def:105,:250",
+   "Cranelift": "none found for loops: same search",
+   "Go": "none found: search \"unroll|vectori[sz]e|unswitch|tail.?(call|recurs)\" in src/cmd/compile/internal; OTAILCALL is for wrappers",
+   "lean-native": {
+    "status": "none",
+    "own": "self tail calls stay calls in LNIR; search \"tail.*accum\": no hit",
+    "llvm_after_lowering": "yes for tail calls and word accumulators; not for boxed Nat",
+    "checked_by_run": "78 self recursions became loops (LNIR part)"
+   }
+  }
+ ]
+}

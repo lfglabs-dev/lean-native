@@ -203,6 +203,10 @@ inductive LLVMInstr where
       (argExtAttrs : List (Option ParamAttr) := []) → LLVMInstr
   | atomicrmw : RegName → AtomicRMWOp → Operand → LLVMType → Operand → AtomicOrdering → Nat →
       (as_ : AddrSpace := 0) → LLVMInstr
+  /-- `load atomic` and `store atomic` with the ordering `monotonic`: a race of two such accesses has no undefined behaviour. LLVM allows
+  them for integers of 8 bits or more, with an explicit alignment. -/
+  | loadMonotonic : RegName → IntWidth → Operand → Nat → (as_ : AddrSpace := 0) → LLVMInstr
+  | storeMonotonic : IntWidth → Operand → Operand → Nat → (as_ : AddrSpace := 0) → LLVMInstr
   | insertelement : RegName → Nat → LLVMType → Operand → Operand → IntWidth → Operand → LLVMInstr
   | extractelement : RegName → Nat → LLVMType → Operand → IntWidth → Operand → LLVMInstr
   | shufflevector : RegName → Nat → Nat → LLVMType → Operand → Operand → List Nat → LLVMInstr

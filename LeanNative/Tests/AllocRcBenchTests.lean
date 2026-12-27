@@ -101,14 +101,16 @@ def opSites : PrimOp → List Site
   | .fnAddr _ => [({}, "fnAddr")]
   | _ => []
 
-/-- Runtime calls that allocate, box, write a constructor field or go through a closure. -/
+/-- Runtime calls that allocate, box, write a constructor field or go through a closure. `lean_native_rt_box` is no
+    cost: only `RangeSpec` emits it, to give back a small `Nat` it holds as a word. That is one shift and never allocates,
+    and LLVM drops it where only the word is read. -/
 def callSites (fn : String) : List Site :=
   if !fn.startsWith "lean_native_rt_" then []
   else if hasInfix fn "alloc_closure" then [({ closure := 1 }, fn)]
   else if hasInfix fn "apply_" then [({ apply := 1 }, fn)]
   else if hasInfix fn "ctor_set" then [({ inplace := 1 }, fn)]
   else if hasInfix fn "unbox" then [({}, fn)]
-  else if hasInfix fn "box" then [({ box := 1 }, fn)]
+  else if hasInfix fn "box" then [(if fn == "lean_native_rt_box" then {} else { box := 1 }, fn)]
   else if hasInfix fn "alloc" || hasInfix fn "reuse" || hasInfix fn "closure_set" then [({}, fn)]
   else []
 
@@ -141,6 +143,10 @@ end
 
 def staticCounts (c : Code) : Counts :=
   (sites c).foldl (fun acc s => acc + s.1) {}
+
+-- Boxing a word may allocate, giving back a small `Nat` does not.
+#guard (callSites "lean_native_rt_box_uint64").map (·.1) == [{ box := 1 }]
+#guard (callSites "lean_native_rt_box").map (·.1) == [{}]
 
 -- Self-checks of the counter: a boxed `UInt64` allocation after a decrement, and its `.reuse`.
 #guard staticCounts (.rcDec 1 1 (.alloc 2 0 [] [(0, .i64)] (.ret 2))) ==
