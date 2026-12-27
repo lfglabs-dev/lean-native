@@ -22,6 +22,9 @@ open LeanNative.Semantics LeanNative.Transform LeanNative.Proofs.Passes.ModRefin
 open LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.ValNorm LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
+open LeanNative.Proofs.Passes.OptStep
+open LeanNative.Proofs.Passes.ObsUp (ObsUp)
+open LeanNative.Proofs.Passes.PipelineUp (startAdm)
 
 /-! ## 1. Callee-closure restriction with `.jp` / `.jmp` (`rcodeJ`, `rjpsB`, `omni_restrictJ`) -/
 
@@ -178,6 +181,50 @@ def pipeLowerDeclJOK (extSig : Sig) (m : Module) (S T : List String) : Bool :=
   pipeOwnOK extSig m S && closedBJ T (optimizeModule m).1 &&
     callModJOK (subOf (optimizeModule m).1 T) && (lowerModuleFrag (subOf (optimizeModule m).1 T)).isSome
 
+/-- The part of `pipeLowerDeclJOK` that is about lowering. -/
+def optLowerDeclJOK (m : Module) (T : List String) : Bool :=
+  closedBJ T (optimizeModule m).1 && callModJOK (subOf (optimizeModule m).1 T) &&
+    (lowerModuleFrag (subOf (optimizeModule m).1 T)).isSome
+
+/-- `pipeline_lower_sim_declJ`, from any optimizer result `hR`. -/
+theorem pipeline_lower_sim_declJ_of {ext : ExtOracle} {m : Module} {P : String → Prop} {Adm : DeclAdmitted}
+    {K : List Addr → (Val → Heap → Prop) → Prop} (hR : OptStep P ext Adm K m (optimizeModule m).1) (T : List String)
+    (hC : optLowerDeclJOK m T = true) :
+    ∃ ll, lowerModuleFrag (subOf (optimizeModule m).1 T) = some ll ∧
+    ∀ fn d roots env h Q vals args, m.decls.find? (·.name == fn) = some d → P fn → fn ∈ T →
+      Adm fn d.params roots env h → K roots Q →
+      bindParamList d.params vals [] = some env → ArgsLL d.params vals args → ArgsNorm vals →
+      OmniEval (progOf ext m) env [] h d.body Q →
+      ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
+        ll.fns.find? (·.name == fn) = some llfn ∧
+        ∀ k, 4097 * (topoJ (subOf (optimizeModule m).1 T)).length + 4096 ≤ k →
+          ∃ lv v ty, execFn ll llfn args (k + 1) = .returned (some lv) ∧ Q v h ∧ ValLL ty v lv ∧
+          llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  simp only [optLowerDeclJOK, Bool.and_eq_true] at hC
+  obtain ⟨⟨hcl, hM⟩, hL⟩ := hC
+  obtain ⟨ll, hl⟩ := Option.isSome_iff_exists.mp hL
+  refine ⟨ll, hl, ?_⟩
+  intro fn d roots env h Q vals args hd hP hT hAd hQ hb hAL hAN hO
+  obtain ⟨d', hd', hps, hR⟩ := hR fn d hd hP
+  have hO' := hR roots env h Q hAd hQ hO
+  have hname : d'.name = fn := by simpa using List.find?_some hd'
+  subst hname
+  have hTc : T.contains d'.name = true := by simpa using hT
+  have hr : rcodeJ (T.contains ·) d'.body = true := by
+    have := List.all_eq_true.mp hcl d'.name (by simpa using hT)
+    rw [hd'] at this; exact this
+  have hO2 := omni_restrictJ hcl hO' hr rfl
+  have hds : (subOf (optimizeModule m).1 T).decls.find? (·.name == d'.name) = some d' := by
+    rw [find_sub hTc]; exact hd'
+  have hlf : lfModule (subOf (optimizeModule m).1 T) = true := by
+    have hc := hM
+    simp only [callModJOK, Bool.and_eq_true] at hc
+    exact hc.1.1
+  obtain ⟨llfn, -, hll, -⟩ := fn_of_decl hl hlf (List.mem_of_find?_eq_some hds)
+  refine ⟨d', llfn, hd', hps, hll, fun k hk => ?_⟩
+  exact lower_sim_callJ_closed ext hM hl d' llfn vals args env h Q hds hll
+    (hps ▸ hAL) hAN (hps ▸ hb) hO2 k hk
+
 /-- **End-to-end per-declaration pipeline theorem with join points & default `cases` arms.** -/
 theorem pipeline_lower_sim_declJ {ext : ExtOracle} {extSig : Sig} {m : Module} (S T : List String)
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
@@ -198,28 +245,24 @@ theorem pipeline_lower_sim_declJ {ext : ExtOracle} {extSig : Sig} {m : Module} (
           llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
   simp only [pipeLowerDeclJOK, Bool.and_eq_true] at hC
   obtain ⟨⟨⟨hA, hcl⟩, hM⟩, hL⟩ := hC
-  obtain ⟨ll, hl⟩ := Option.isSome_iff_exists.mp hL
-  refine ⟨ll, hl, ?_⟩
-  intro fn d roots env h Q vals args hd hS hT hAd hQ hb hAL hAN hO
-  obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hCalls hN hSet hE hD hA fn d hd hS
-  have hO' := hR roots env h Q hAd hQ hO
-  have hname : d'.name = fn := by simpa using List.find?_some hd'
-  subst hname
-  have hTc : T.contains d'.name = true := by simpa using hT
-  have hr : rcodeJ (T.contains ·) d'.body = true := by
-    have := List.all_eq_true.mp hcl d'.name (by simpa using hT)
-    rw [hd'] at this; exact this
-  have hO2 := omni_restrictJ hcl hO' hr rfl
-  have hds : (subOf (optimizeModule m).1 T).decls.find? (·.name == d'.name) = some d' := by
-    rw [find_sub hTc]; exact hd'
-  have hlf : lfModule (subOf (optimizeModule m).1 T) = true := by
-    have hc := hM
-    simp only [callModJOK, Bool.and_eq_true] at hc
-    exact hc.1.1
-  obtain ⟨llfn, -, hll, -⟩ := fn_of_decl hl hlf (List.mem_of_find?_eq_some hds)
-  refine ⟨d', llfn, hd', hps, hll, fun k hk => ?_⟩
-  exact lower_sim_callJ_closed ext hM hl d' llfn vals args env h Q hds hll
-    (hps ▸ hAL) hAN (hps ▸ hb) hO2 k hk
+  exact pipeline_lower_sim_declJ_of (optStep_own hX hCalls hN hSet hE hD hA) T (by simp [optLowerDeclJOK, hcl, hM, hL])
+
+/-- `pipeline_lower_sim_declJ` with the laws of `RuntimeLawsFrom` and without the ownership check. -/
+theorem pipeline_lower_sim_declJ_from {A : String → Bool} {ext : ExtOracle} {N : Nat} {m : Module}
+    (L : RuntimeLawsFrom A ext N m) (T : List String)
+    (hC : optLowerDeclJOK m T = true) :
+    ∃ ll, lowerModuleFrag (subOf (optimizeModule m).1 T) = some ll ∧
+    ∀ fn d roots env h Q vals args, m.decls.find? (·.name == fn) = some d → fn ∈ T →
+      startsFrom N startAdm fn d.params roots env h → ObsUp roots Q →
+      bindParamList d.params vals [] = some env → ArgsLL d.params vals args → ArgsNorm vals →
+      OmniEval (progOf ext m) env [] h d.body Q →
+      ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
+        ll.fns.find? (·.name == fn) = some llfn ∧
+        ∀ k, 4097 * (topoJ (subOf (optimizeModule m).1 T)).length + 4096 ≤ k →
+          ∃ lv v ty, execFn ll llfn args (k + 1) = .returned (some lv) ∧ Q v h ∧ ValLL ty v lv ∧
+          llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy :=
+  have ⟨ll, hl, H⟩ := pipeline_lower_sim_declJ_of (optStep_from L) T hC
+  ⟨ll, hl, fun fn d roots env h Q vals args hd => H fn d roots env h Q vals args hd trivial⟩
 
 /-- Decidable check evaluated on the callee closure `closeOver fn (optimizeModule m).1`. -/
 def pipeLowerFnJOK (extSig : Sig) (m : Module) (S : List String) (fn : String) : Bool :=
@@ -250,6 +293,29 @@ theorem pipeline_lower_sim_fnJ {ext : ExtOracle} {extSig : Sig} {m : Module}
   obtain ⟨ll, hl, H⟩ := pipeline_lower_sim_declJ S _ hX hCalls hN hSet hE hD hC
   exact ⟨ll, hl, fun d roots env h Q vals args hd => H fn d roots env h Q vals args hd
     (by simpa using hS) (by simpa using hT)⟩
+
+/-- The part of `pipeLowerFnJOK` that is about lowering. -/
+def optLowerFnJOK (m : Module) (fn : String) : Bool :=
+  (closeOver fn (optimizeModule m).1).contains fn && optLowerDeclJOK m (closeOver fn (optimizeModule m).1)
+
+/-- `pipeline_lower_sim_fnJ` with the laws of `RuntimeLawsFrom` and without the ownership check. -/
+theorem pipeline_lower_sim_fnJ_from {A : String → Bool} {ext : ExtOracle} {N : Nat} {m : Module}
+    (L : RuntimeLawsFrom A ext N m) (fn : String)
+    (hC : optLowerFnJOK m fn = true) :
+    ∃ ll, lowerModuleFrag (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1)) = some ll ∧
+    ∀ d roots env h Q vals args, m.decls.find? (·.name == fn) = some d →
+      startsFrom N startAdm fn d.params roots env h → ObsUp roots Q →
+      bindParamList d.params vals [] = some env → ArgsLL d.params vals args → ArgsNorm vals →
+      OmniEval (progOf ext m) env [] h d.body Q →
+      ∃ d' llfn, (optimizeModule m).1.decls.find? (·.name == fn) = some d' ∧ d'.params = d.params ∧
+        ll.fns.find? (·.name == fn) = some llfn ∧
+        ∀ k, 4097 * (topoJ (subOf (optimizeModule m).1 (closeOver fn (optimizeModule m).1))).length + 4096 ≤ k →
+          ∃ lv v ty, execFn ll llfn args (k + 1) = .returned (some lv) ∧ Q v h ∧ ValLL ty v lv ∧
+          llvmTypeOfLNIR ty = llvmTypeOfLNIR d'.retTy := by
+  simp only [optLowerFnJOK, Bool.and_eq_true] at hC
+  obtain ⟨hT, hC⟩ := hC
+  obtain ⟨ll, hl, H⟩ := pipeline_lower_sim_declJ_from L _ hC
+  exact ⟨ll, hl, fun d roots env h Q vals args hd => H fn d roots env h Q vals args hd (by simpa using hT)⟩
 
 /-! ## 3. Two-sided non-vacuity witness: `InlineCases` introduces `.jp`/`.jmp` -/
 
