@@ -53,7 +53,7 @@
     {
       "kind": "observatory",
       "path": "observatory/evidence/verification_observatory.json",
-      "sha256": "0ea8b967a1e6d2179a56ead8488fe3e16474ac546f84a35eeda999de70c5c74c"
+      "sha256": "519c771f2c712260f7bb6fb49e04c4e4b7876f02968f458b2490c21738a31b2d"
     },
     {
       "kind": "registry",
@@ -143,22 +143,22 @@
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-LLVM-PP-FUSION.json",
-      "sha256": "4e460b1f4192fd51333b03fe6734e5dd7ab16087aac3e92cc7e233baa7318bd5"
+      "sha256": "3c3464102de7bc28e9f637a052699c90064fe8e64601779a1ff5c893109e4a10"
     },
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-PASS-INLINECASES.json",
-      "sha256": "fad6a5c033657eeeb05f6422fa41241fe020a14ec79fb72e7f6a81fd73b67985"
+      "sha256": "7c0b7a6f8bbe6d15b7c4b04ced9ba7139eb67058842d6eb291113d46fc1e09fb"
     },
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-PASS-PERCEUSREUSE.json",
-      "sha256": "6178a4bfa3df47a29c83ee65e2a36e2f2cdfed99a8e152be15a1c5af8acfd82d"
+      "sha256": "7a903644baef4d2ad9a2d5029337d8b21b42d3d0234c8243fb19a89e709c8d27"
     },
     {
       "kind": "registry",
       "path": "registry/optimizations/OPT-PASS-UNBOXTUPLE.json",
-      "sha256": "344aac9658e78d9e646c811b3b3e2663b55eec1f7ffbd1b90832d84257afc0d3"
+      "sha256": "b38ccaa3b3beec22c3f9add306507d3af0dba48faf9ffdafb093ce9ccd9810dd"
     },
     {
       "kind": "registry",
@@ -299,9 +299,9 @@
     "benchmark_git_head": "15c3f5c5776bd371ad75efde5f1b5142aeaa504d",
     "benchmark_harness_sha256": "6a3e05c1df7f8ba442bcff0760678ee35ac5f6cb2d20f563d3402c22bc479c4b",
     "benchmark_workloads_file": "benchmarks/lab/workloads.json",
-    "continuity_tree_sha256": "7278c380794136858eb64f6c4e5ca5c1a985499947c9c862f4f82a33e3f0cd2f",
-    "measured_revision": "4052dddda5b0d066a020043e68d3199c4e44aa57",
-    "observatory_git_revision": "4052dddda5b0d066a020043e68d3199c4e44aa57",
+    "continuity_tree_sha256": "f14a86860445785d20de48ec6a1f86ba25cc70018304a965e19befdc896f7eea",
+    "measured_revision": "768ccbe2a7860157709009bf80c6cb2d21383542",
+    "observatory_git_revision": "768ccbe2a7860157709009bf80c6cb2d21383542",
     "observatory_schema_version": "lean-native.verification_coverage.v1"
   },
   "schema": "lean-native.site_bundle.v1",
