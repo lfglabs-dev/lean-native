@@ -1,4 +1,5 @@
 import LeanNative.IR.LCNFIngest
+import LeanNative.IR.KnownCalls
 import LeanNative.Backend.RuntimeAbi
 import LeanNative.Backend.VeIRValidator
 import LeanNative.Lint.TrustedGate
@@ -16,7 +17,7 @@ Forbidden-token probes are assembled by string concatenation so this file itself
 
 namespace LeanNative.Tests.GuardMutation.FailClosedGuards
 
-open LeanNative.IR.LCNFIngest
+open LeanNative.IR LeanNative.IR.LCNFIngest
 open LeanNative.Backend.LLVMAst
 open LeanNative.Backend.RuntimeAbi
 open LeanNative.Backend.VeIRValidator
@@ -26,24 +27,33 @@ def rejects {α : Type} : Except String α → Bool
   | .error _ => true
   | .ok _ => false
 
-/-! ## `LCNFIngest`: `Float`/`Float32`, policy-excluded declarations, large `Nat` literals -/
+/-! ## `LCNFIngest`: `Float`/`Float32`, unknown callees, large `Nat` literals -/
 
 #guard rejects (classifyImpureType? (Lean.mkConst `Float))
 #guard rejects (classifyImpureType? (Lean.mkConst `Float32))
 #guard !rejects (classifyImpureType? (Lean.mkConst `UInt64))
 
-/-- `def k : Nat := n` as a real impure LCNF declaration (`policyOk` toggles the policy flag). -/
-def natLitDecl (n : Nat) (policyOk : Bool := true) : Lean.Compiler.LCNF.Decl .impure :=
+/-- `def k : Nat := n` as a real impure LCNF declaration (`safe` is the mark that the kernel leaves). -/
+def natLitDecl (n : Nat) (safe : Bool := true) : Lean.Compiler.LCNF.Decl .impure :=
   let fvK : Lean.FVarId := { name := `k0 }
   let natTy := Lean.mkConst `Nat
-  { toSignature := { name := `k, levelParams := [], type := natTy, params := #[], safe := policyOk }
+  { toSignature := { name := `k, levelParams := [], type := natTy, params := #[], safe := safe }
     value := .code (.let { fvarId := fvK, binderName := `k, type := natTy, value := .lit (.nat n) }
       (.return fvK))
     recursive := false
     inlineAttr? := none }
 
+/-- What `KnownCalls` refuses of `f a := callee a a` and `g a := f a`. -/
+def refusedOf (callee : String) : List String :=
+  let decl (name fn : String) (args : List VarId) : LNIR0.Decl :=
+    { name, params := [{ id := 0, name := "a", ty := .obj }], retTy := .obj, body := .call 1 .obj fn args (.ret 1) }
+  (KnownCalls.split { moduleName := "m", decls := [decl "f" callee [0, 0], decl "g" "f" [0]] }).2
+
 #guard !rejects (lowerImpureDecl (natLitDecl 7))
-#guard rejects (lowerImpureDecl (natLitDecl 7 (policyOk := false)))
+-- The mark decides nothing. What decides is whether every callee has a known signature.
+#guard !rejects (lowerImpureDecl (natLitDecl 7 (safe := false)))
+#guard refusedOf "lean_native_rt_nat_add" == []
+#guard refusedOf "lean_native_rt_ptr_addr" == ["f", "g"]
 #guard !rejects (lowerImpureDecl (natLitDecl (2 ^ 31 - 1)))
 #guard rejects (lowerImpureDecl (natLitDecl (2 ^ 31)))
 #guard rejects (lowerImpureDecl (natLitDecl (2 ^ 64)))

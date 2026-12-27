@@ -755,7 +755,7 @@ theorem decl_body {prog : LProg} {callees} (hP : ProgInFragment prog callees = t
     typedAux 16384 (bindCls dd.params.toList cs []) [] r body = true ∧
       callsAux prog.decls callees 16384 (bindCls dd.params.toList cs []) body = true := by
   obtain ⟨hF, -, hCC⟩ := ProgInFragment_iff.1 hP dd hd
-  obtain ⟨-, c, hv', -, hdt, -⟩ := DeclInFragment_iff.1 hF
+  obtain ⟨c, hv', -, hdt, -⟩ := DeclInFragment_iff.1 hF
   rw [hv] at hv'; cases hv'
   refine ⟨?_, ?_⟩
   · simpa [declTyped, hc, hr] using hdt

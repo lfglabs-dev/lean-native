@@ -869,18 +869,18 @@ def resetDisciplined : Nat → Code .impure → Bool
 
 /-! ## Declaration-level fragment -/
 
-/-- Checked fragment of a declaration: safe, `InFragment`, class-correct (`declTyped`), world parameters
+/-- Checked fragment of a declaration, whether it is marked `unsafe` or not: `InFragment`, class-correct (`declTyped`), world parameters
     literally `lcVoid`, no `reuse` (`noReuse`), and every `reset` window disciplined (`resetDisciplined`). -/
 def declInFragB (d : Decl .impure) : Bool :=
-  d.safe && match d.value with
-    | .code c => InFragment c && declTyped d c && worldParamsVoid d.params.toList &&
-        noReuse 16384 c && resetDisciplined 16384 c
-    | _ => false
+  match d.value with
+  | .code c => InFragment c && declTyped d c && worldParamsVoid d.params.toList &&
+      noReuse 16384 c && resetDisciplined 16384 c
+  | _ => false
 
 def DeclInFragment (d : Decl .impure) : Prop := declInFragB d = true
 
 theorem DeclInFragment_iff {d : Decl .impure} :
-    DeclInFragment d ↔ d.safe = true ∧ ∃ c, d.value = .code c ∧ InFragment c = true ∧
+    DeclInFragment d ↔ ∃ c, d.value = .code c ∧ InFragment c = true ∧
       declTyped d c = true ∧ worldParamsVoid d.params.toList = true ∧ noReuse 16384 c = true ∧
       resetDisciplined 16384 c = true := by
   unfold DeclInFragment declInFragB

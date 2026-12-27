@@ -132,9 +132,10 @@ theorem optimizeModule_fst (m : Module) :
 
 /-- No stage changes the signatures of the functions outside the module. -/
 theorem beforeCountdown_externSigs (m : Module) : (beforeCountdown m).externSigs = m.externSigs := by
-  have hJ (n : Module) : (JoinCases.runModule n).externSigs = n.externSigs := by unfold JoinCases.runModule; split <;> rfl
+  have hJ (n : Module) : (JoinCases.runModule n).externSigs = n.externSigs := by
+    unfold JoinCases.runModule JoinCases.runChecked; repeat (first | rfl | split)
   have hD (n : Module) : (DropToken.runModule n).externSigs = n.externSigs := by
-    simp only [DropToken.runModule]; split <;> rfl
+    unfold DropToken.runModule DropToken.runChecked; repeat (first | rfl | split)
   have hC (n : Module) : (CopyForward.runModule n).externSigs = n.externSigs := rfl
   have hU (n : Module) : (UnboxScalarTuple.runModule n).externSigs = n.externSigs := rfl
   have hF (n : Module) : (FoldScalarInit.runModule n).externSigs = n.externSigs := rfl

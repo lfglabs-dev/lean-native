@@ -696,7 +696,9 @@ theorem find_runDecl_none {fn : String} {l : List Decl} (h : l.find? (·.name ==
 /-- **`DropToken` refines**, for every module. -/
 theorem dropToken_modRefines {ext : ExtOracle} (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m))
     (hF : ∀ m, ExtFrame (progOf ext m)) (m : Module) : ModRefines ext perceusAdm m (runModule m) := by
-  unfold runModule; dsimp only
+  unfold runModule; split
+  · exact ModRefines.refl _ _ _
+  unfold runChecked; dsimp only
   split
   · rename_i hall
     have hck : ∀ fn d, m.decls.find? (·.name == fn) = some d → d.params.all (·.id < d.maxVar + 1) = true ∧

@@ -293,9 +293,8 @@ def reachable (m : LNIR0.Module) (roots : List String) : List Decl := Id.run do
     todo := next
   return m.decls.filter fun d => seen.contains d.name
 
-/-- The only declaration left to the stock backend: the generated `Tree.ctorIdx` implementation. -/
-def expectedFallbacks : List (String × String) :=
-  [("l_Tree_ctorIdx___impl", "unsafe declaration excluded by policy")]
+/-- Nothing is left to the stock backend, the generated `Tree.ctorIdx` implementation included. -/
+def expectedFallbacks : List (String × String) := []
 
 /-- Ingested module and the module the `optimize` driver benchmarks (DAG proposals, then the
     default pipeline). -/
@@ -314,7 +313,7 @@ def declCounts (mods : LNIR0.Module × LNIR0.Module) (name : String) : IO (Count
 /-- Pinned structural digest of the ingested module under Lean 4.36.0, before any `lean-native`
     pass. It moves when the frontend or the ingestion changes a site, for better or worse, and
     then needs a look and a new value. -/
-def referenceRawDigest : UInt64 := 10096595348922031113
+def referenceRawDigest : UInt64 := 12579532179822568723
 
 /-- `c` costs no more than `budget`: allocation, RC, boxing, closure and closure-call sites are
     bounded above. `reuse`, `shared` and `inplace` are not bounded, since more of them is not a

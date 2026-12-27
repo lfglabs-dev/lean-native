@@ -28,10 +28,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = "LeanNative/Tests/GuardMutation/FailClosedGuards.lean"
 INGEST = "LeanNative/IR/LCNFIngest.lean"
+CALLS = "LeanNative/IR/KnownCalls.lean"
 ABI = "LeanNative/Backend/RuntimeAbi.lean"
 VEIR = "LeanNative/Backend/VeIRValidator.lean"
 GATE = "LeanNative/Lint/TrustedGate.lean"
-TARGETS = (INGEST, ABI, VEIR, GATE)
+TARGETS = (INGEST, CALLS, ABI, VEIR, GATE)
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,7 @@ SORRY_CHECK = 'if hasStrictWord line "sorry" || hasWord line "admit" || hasSubst
 CATALOG: tuple[Mutant, ...] = (
     Mutant("ingest-float-accepted", INGEST, "n == `Float || n == `Float32 then", "false then"),
     Mutant("ingest-float32-accepted", INGEST, "n == `Float || n == `Float32 then", "n == `Float then"),
-    Mutant("ingest-policy-decl-accepted", INGEST, "if !decl.safe then", "if false then"),
+    Mutant("ingest-unknown-callee-accepted", CALLS, "if ObjTypes.typed m then m", "if true then m"),
     Mutant("ingest-large-nat-truncated", INGEST, "if n < 2 ^ 31 then", "if true then"),
     Mutant("ingest-nat-bound-off-by-one", INGEST, "if n < 2 ^ 31 then", "if n ≤ 2 ^ 31 then"),
     Mutant("abi-unregistered-accepted", ABI, "| none => false", "| none => true"),

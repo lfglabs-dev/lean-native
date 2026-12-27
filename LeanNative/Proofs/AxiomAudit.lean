@@ -1509,6 +1509,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.ExpandDelProofs.drop_cleared
   , ``LeanNative.Proofs.Ingest.ExpandDelProofs.clearFields_run
   , ``LeanNative.Proofs.Ingest.ExpandDelProofs.expanded_cell
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.expanded_run
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.expanded_skip
   , ``LeanNative.Proofs.Ingest.ExpandDelProofs.del_keeps
   , ``LeanNative.Proofs.Ingest.ExpandDelProofs.plain_drop_frees_field
   , ``LeanNative.Proofs.Ingest.ExpandDelProofs.one_too_many_stuck

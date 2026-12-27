@@ -358,18 +358,15 @@ def runDecl (d : Decl) : Decl :=
     if checkDecl d d' then d' else d
 
 /-- The check covers the unchanged declarations too, so that nothing has to be known about `Decl.maxVar`. -/
-def runModule (m : Module) : Module :=
+def runChecked (m : Module) : Module :=
   let m' := { m with decls := m.decls.map runDecl }
   if m.decls.all fun d => checkDecl d (runDecl d) then m' else m
 
 def idle (m : Module) : Bool := m.decls.all idleDecl
 
-theorem runModule_idle {m : Module} (h : idle m = true) : runModule m = m := by
-  have hd : ∀ d ∈ m.decls, runDecl d = d := fun d hm => ite_eq_left (List.all_eq_true.mp h d hm)
-  have : m.decls.map runDecl = m.decls := by
-    conv => rhs; rw [← List.map_id m.decls]
-    exact List.map_congr_left hd
-  unfold runModule
-  simp only [this, ite_self]
+/-- A module without a drop to move needs no check. -/
+def runModule (m : Module) : Module := if idle m then m else runChecked m
+
+theorem runModule_idle {m : Module} (h : idle m = true) : runModule m = m := ite_eq_left h
 
 end LeanNative.Transform.DropToken

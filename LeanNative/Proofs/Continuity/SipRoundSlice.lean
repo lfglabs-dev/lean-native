@@ -283,7 +283,8 @@ theorem callSiteExtAttrSafe_of_checkConeWide {raw : Module} {fb : List (String �
     callSiteExtAttrSafe .x86_64 llSel = true := by
   unfold checkConeWide at hCone
   dsimp only at hCone
-  let opt := optimizeModuleCore raw
+  obtain ⟨opt, same⟩ : ∃ m, optimizeModuleCore raw = m := ⟨_, rfl⟩
+  rw [same] at hCone
   let kept := (fastCone opt.externSigs (opt.decls.length + 1) opt.decls fb).1
   let coneMod : Module := { moduleName := "cone", decls := kept, externSigs := opt.externSigs }
   cases ha : assembleModule coneMod .x86_64 with
@@ -299,10 +300,9 @@ theorem callSiteExtAttrSafe_of_checkConeWide {raw : Module} {fb : List (String �
     have hConeEq := closeNativeCone_eq_fastCone .x86_64 opt.externSigs
       (opt.decls.length + 1) opt.decls fb (by rw [hConeChecked]; rfl)
     have hSelDecls : (selected filePath raw fb .x86_64).decls = coneMod.decls :=
-      selected_decls_of_cone _ hConeEq
-    have hSelExts : (selected filePath raw fb .x86_64).externSigs = coneMod.externSigs := by
-      unfold selected
-      rfl
+      selected_decls_of_cone _ (by rw [same]; exact hConeEq)
+    have hSelExts : (selected filePath raw fb .x86_64).externSigs = coneMod.externSigs :=
+      (selected_externSigs filePath raw fb .x86_64).trans (congrArg (·.externSigs) same)
     have hAssmSel : assembleModule (selected filePath raw fb .x86_64) .x86_64 = some ll :=
       (assembleModule_congr .x86_64 hSelDecls hSelExts).trans ha
     simp only [lowerModuleChecked, hAssmSel, Option.bind,

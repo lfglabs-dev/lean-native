@@ -1887,7 +1887,8 @@ theorem pipeEmitFnOK_of_fast {extSig : Sig} {raw : Module}
   have hFrag : (lowerModuleFrag (subOf (optimizeModuleCore raw)
       (closeOver fn (optimizeModuleCore raw)))).isSome = true :=
     lowerModuleFrag_isSome_of_check hFragWf
-  let opt := optimizeModuleCore raw
+  obtain ⟨opt, same⟩ : ∃ m, optimizeModuleCore raw = m := ⟨_, rfl⟩
+  rw [same] at hT hNodup hNatG hClosed hModJ hAssmV hFrag
   let T := closeOver fn opt
   let kept := (fastCone opt.externSigs (opt.decls.length + 1) opt.decls fb).1
   let coneMod : Module := { moduleName := "cone", decls := kept, externSigs := opt.externSigs }
@@ -1907,10 +1908,9 @@ theorem pipeEmitFnOK_of_fast {extSig : Sig} {raw : Module}
     have hConeEq := closeNativeCone_eq_fastCone arch opt.externSigs
       (opt.decls.length + 1) opt.decls fb (by rw [hConeChecked]; rfl)
     have hSelDecls : (selected filePath raw fb arch).decls = coneMod.decls :=
-      selected_decls_of_cone filePath hConeEq
+      selected_decls_of_cone filePath (by rw [same]; exact hConeEq)
     have hSelExts : (selected filePath raw fb arch).externSigs = coneMod.externSigs := by
-      simp only [coneMod, opt]
-      exact selected_externSigs filePath raw fb arch
+      exact (selected_externSigs filePath raw fb arch).trans (congrArg (·.externSigs) same)
     have hSelChecked : lowerModuleChecked (selected filePath raw fb arch) arch = some ll := by
       simp only [lowerModuleChecked]
       rw [assembleModule_congr arch hSelDecls hSelExts]
@@ -1929,7 +1929,7 @@ theorem pipeEmitFnOK_of_fast {extSig : Sig} {raw : Module}
           rfl
         · simp [verifyAnnotatedExtAttrs?, verifyModuleRoundtrip_of_checkWellFormed hWfAnn]
     unfold pipeEmitFnOK pipeEmitDeclOK pipeLowerDeclJOK reachableGuard
-    rw [← optimizeModuleCore_eq]
+    rw [← optimizeModuleCore_eq, same]
     simp only [Bool.and_eq_true]
     exact ⟨⟨hS, hT⟩, ⟨⟨⟨⟨hOwn, hClosed⟩, hModJ⟩, hFrag⟩, ⟨hNodup, hNatSel⟩⟩, hEmitSome⟩
 

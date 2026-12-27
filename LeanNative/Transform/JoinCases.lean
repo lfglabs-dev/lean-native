@@ -390,7 +390,12 @@ def runDecl (d : Decl) : Decl × List (JoinPointId × Hint) :=
   if !H.isEmpty && checkDecl H d d' then (d', H) else (d, [])
 
 /-- The check covers the unchanged declarations too, so that nothing has to be known about `Decl.maxVar`. -/
-def runModule (m : Module) : Module :=
+def runChecked (m : Module) : Module :=
   if m.decls.all fun d => let r := runDecl d; checkDecl r.2 d r.1 then { m with decls := m.decls.map (runDecl · |>.1) } else m
+
+def idle (m : Module) : Bool := m.decls.all fun d => ((plan d.body).run (d.maxVar + 1, d.body.maxJp + 1, [])).2.2.2.isEmpty
+
+/-- A module where nothing changes needs no check. -/
+def runModule (m : Module) : Module := if idle m then m else runChecked m
 
 end LeanNative.Transform.JoinCases

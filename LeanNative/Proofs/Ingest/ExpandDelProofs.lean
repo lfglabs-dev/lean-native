@@ -68,6 +68,32 @@ theorem expanded_cell {prog ρ jps t a Q} {h : Heap} {o : HeapObj} {k : Code .im
   refine .dec ht ?_ (drop_cleared (n := o.objs.length) hl rc (by simp)) (he ▸ run)
   all_goals simp
 
+/-- The join point `j` that holds the rest of the code. -/
+def rest (i : Nat) (ty : Expr) (k : Code .impure) (ρ : LEnv) (jps : List LJPEntry) : List LJPEntry :=
+  let j : FVarId := ⟨.num `_ln_del i⟩
+  .mk j [] ρ jps k :: jps.filter fun e => e.id != j
+
+theorem fvar_self (x : FVarId) : (x == x) = true := show (x.name == x.name) = true from beq_self_eq_true _
+
+theorem rest_jump {prog ρ jps h i ty Q} {k : Code .impure} (run : LCNFEval prog ρ (rest i ty k ρ jps) h k Q) :
+    LCNFEval prog ρ (rest i ty k ρ jps) h (.jmp ⟨.num `_ln_del i⟩ #[]) Q :=
+  .jmp (vs := []) (ps := []) (ρ' := ρ) rfl (by simp [rest, LJPEntry.id, fvar_self]) rfl run
+
+/-- **All of the replacement, flag `0`**: the runs of `del t; k` on an exclusive cell with `n` fields. The rest of the code sees one
+more join point, whose name no source has. -/
+theorem expanded_run {prog ρ jps t flag a ty i Q} {h : Heap} {o : HeapObj} {k : Code .impure}
+    (hf : LEnv.lookup? ρ flag = some (.word .i8 0)) (ht : LEnv.lookup? ρ t = some (.ptr a))
+    (hc : h.lookup? a = some o) (rc : o.rc = 1)
+    (run : LCNFEval prog ρ (rest i ty k ρ jps) (h.eraseCell a) k Q) :
+    LCNFEval prog ρ jps h (expanded i t flag o.objs.length ty k) Q :=
+  .jp (.cases hf (t := 0) rfl rfl (expanded_cell ht hc rc (rest_jump run)))
+
+/-- **Flag `1`**: there is no cell, and nothing is freed. -/
+theorem expanded_skip {prog ρ jps t flag n ty i Q} {h : Heap} {k : Code .impure}
+    (hf : LEnv.lookup? ρ flag = some (.word .i8 1)) (run : LCNFEval prog ρ (rest i ty k ρ jps) h k Q) :
+    LCNFEval prog ρ jps h (expanded i t flag n ty k) Q :=
+  .jp (.cases hf (t := 1) rfl rfl (rest_jump run))
+
 /-! ## Planted faults -/
 
 /-- An exclusive cell at 1 whose field is the exclusive cell at 0. -/

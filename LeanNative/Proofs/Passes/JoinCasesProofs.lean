@@ -459,8 +459,9 @@ theorem checked_map : ∀ {ds : List Decl}, (ds.all fun d => let r := runDecl d;
 /-- **`JoinCases` refines**: whatever has an outcome keeps it. -/
 theorem joinCases_modRefines (ext : ExtOracle) (Adm : DeclAdmitted) (m : Module) :
     ModRefines ext Adm m (runModule m) := by
-  unfold runModule
-  split
+  unfold runModule; split
+  · exact ModRefines.refl ext Adm m
+  unfold runChecked; split
   · rename_i h
     have hD := checked_map h
     intro fn d hd

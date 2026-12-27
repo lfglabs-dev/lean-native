@@ -155,7 +155,7 @@ theorem cex_bool_typed_false (Γ : TEnv) (J : List (Lean.FVarId × List TCls)) (
 theorem cex_untyped_not_inFragment {d : Decl .impure} (hv : d.value = .code Cex.cexCode) :
     ¬ DeclInFragment d := by
   intro h
-  obtain ⟨-, c, hc, -, hT, -⟩ := DeclInFragment_iff.mp h
+  obtain ⟨c, hc, -, hT, -⟩ := DeclInFragment_iff.mp h
   rw [hv] at hc
   cases hc
   revert hT
@@ -165,7 +165,7 @@ theorem cex_untyped_not_inFragment {d : Decl .impure} (hv : d.value = .code Cex.
 theorem cex_bool_not_inFragment {d : Decl .impure} (hv : d.value = .code Cex.cexBool) :
     ¬ DeclInFragment d := by
   intro h
-  obtain ⟨-, c, hc, -, hT, -⟩ := DeclInFragment_iff.mp h
+  obtain ⟨c, hc, -, hT, -⟩ := DeclInFragment_iff.mp h
   rw [hv] at hc
   cases hc
   revert hT
@@ -316,7 +316,7 @@ theorem reuseTagDecl_not_inFragment : ¬ DeclInFragment reuseTagDecl := by
 /-- Every declaration of the fragment is `reuse`-free. -/
 theorem declInFragment_noReuse {d : Decl .impure} (h : DeclInFragment d) :
     ∃ c, d.value = .code c ∧ noReuse 16384 c = true := by
-  obtain ⟨-, c, hv, -, -, -, hn, -⟩ := DeclInFragment_iff.1 h
+  obtain ⟨c, hv, -, -, -, hn, -⟩ := DeclInFragment_iff.1 h
   exact ⟨c, hv, hn⟩
 
 /-! ## Packed multi-scalar constructor (`Pair32`): non-vacuous `LCNFEval` + `progSimFrag` rejection

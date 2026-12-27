@@ -917,7 +917,7 @@ end Main
 theorem decl_cls {d : Lean.Compiler.LCNF.Decl .impure} (hF : DeclInFragment d) :
     ∃ cs r, paramCls? d.params.toList = some cs ∧
       tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r := by
-  obtain ⟨-, c, -, -, hdt, -⟩ := DeclInFragment_iff.1 hF
+  obtain ⟨c, -, -, hdt, -⟩ := DeclInFragment_iff.1 hF
   unfold declTyped at hdt
   split at hdt
   · exact ⟨_, _, by assumption, by assumption⟩
