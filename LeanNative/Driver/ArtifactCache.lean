@@ -1010,9 +1010,11 @@ def canonicalStage4KeyPreimage (tool toolVersion targetBlake3 policyBlake3 : Str
 def stage4ReceiptKey (toolVersion targetBlake3 policyBlake3 : String) (tool : String := "lean-native") : String :=
   blake3Str (canonicalStage4KeyPreimage tool toolVersion targetBlake3 policyBlake3)
 
+/-- `cpu`: the key of a level other than the default (`CpuLevel.Cpu.key`); without one the digest is that of older versions. -/
 def computePolicyBlake3 (mode : BackendMode) (arch : TargetArch) (ltoMode optFlag : String)
-    (enableDataflow : Bool := false) : String :=
-  blake3Str s!"\{\"arch\":\"{escJson arch.triple}\",\"backend\":\"{mode.asString}\",\"lto_mode\":\"{escJson ltoMode}\",\"opt_flag\":\"{escJson optFlag}\",\"enable_dataflow\":{enableDataflow}}"
+    (enableDataflow : Bool := false) (cpu : String := "") : String :=
+  let cpuField := if cpu.isEmpty then "" else s!",\"cpu\":\"{escJson cpu}\""
+  blake3Str s!"\{\"arch\":\"{escJson arch.triple}\",\"backend\":\"{mode.asString}\",\"lto_mode\":\"{escJson ltoMode}\",\"opt_flag\":\"{escJson optFlag}\",\"enable_dataflow\":{enableDataflow}{cpuField}}"
 
 structure Stage4Receipt where
   receiptKey      : String
@@ -1137,11 +1139,13 @@ def lookupVerifiedStage4Receipt? (targetBlake3 policyBlake3 : String)
 
 /-- Construct, optionally Ed25519-sign (when `TURBO_LEAN_PACK_SIGNING_KEY` is present), persist to
     `LEAN_NATIVE_CACHE_DIR/receipts/<key>.json` (and optional `receiptOutPath`), and sync to
-    `/v1/cas/receipts/<key>`. `kernel`: the fields of an installed kernel, which the summary holds and the signature binds. -/
+    `/v1/cas/receipts/<key>`. `kernel`: the fields of an installed kernel, `cpu?`: the level if not the default.
+    The summary holds both, so the signature binds them. -/
 def emitStage4Receipt (targetBlake3 policyBlake3 : String) (backendRec : BackendReceipt)
     (stats : DeclCacheStats) (receiptOutPath : String := "")
     (cacheDirOverride? : Option System.FilePath := none)
-    (useRemoteCas : Bool := cacheDirOverride?.isNone) (kernel : List (String × Json) := []) : IO Stage4Receipt := do
+    (useRemoteCas : Bool := cacheDirOverride?.isNone) (kernel : List (String × Json) := [])
+    (cpu? : Option Json := none) : IO Stage4Receipt := do
   let key := stage4ReceiptKey compilerCacheVersion targetBlake3 policyBlake3
   let tsStr := ((← IO.getEnv "LEAN_NATIVE_RECEIPT_TIMESTAMP").getD "0").trimAscii.toString
   let createdAt := tsStr.toNat?.getD 0
@@ -1149,6 +1153,7 @@ def emitStage4Receipt (targetBlake3 policyBlake3 : String) (backendRec : Backend
     s!"\{\"backend_receipt\":{backendRec.toJson}," ++
     s!"\"decl_cache_hits\":{stats.declHits},\"decl_cache_misses\":{stats.declMisses}," ++
     s!"\"tampered_cache_fallbacks\":{stats.tamperedFallbacks}" ++
+    (cpu?.elim "" fun c => s!",\"cpu\":{c.compress}") ++
     (if kernel.isEmpty then "}" else s!",\"kernel\":{(Json.mkObj kernel).compress}}")
   let base : Stage4Receipt := {
     receiptKey := key

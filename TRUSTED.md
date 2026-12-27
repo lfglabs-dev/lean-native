@@ -21,6 +21,8 @@ Each entry names its files with their exact line counts, which `lean-native lint
 The Lean 4 (`v4.37.1`) kernel, elaborator, LCNF compiler frontend, and runtime (`lean.h`,
 `libleanshared` with `libLake_shared`, or the static link of the toolchain's `leanc`),
 `clang` / LLVM (`llc`, `lld`, `objcopy`, `nm`), the operating system, and the host CPU hardware.
+A program built with `--cpu` runs correctly only on a CPU of that level: glibc 2.33 or newer refuses to
+start it on a lower x86-64 level, elsewhere it can end with an illegal instruction.
 On the static link `leanc` chooses what is linked: the toolchain's start-up objects, `libleancpp`,
 `libLean`, `libStd`, `libInit`, `libleanrt` (with mimalloc), `libLake`, `libLeanExport`, `libcadical`,
 `libc++`, `libc++abi`, `libunwind`, `libgmp`, `libuv`, `libssl`, `libcrypto`, the clang builtins, and
@@ -186,7 +188,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 880 lines\
-`LeanNative/Driver/BuildExe.lean`, 1236 lines
+`LeanNative/Driver/BuildExe.lean`, 1246 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
