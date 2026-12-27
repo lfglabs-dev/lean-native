@@ -1,5 +1,6 @@
 import LeanNative.Proofs.Passes.InlOwnSim
 import LeanNative.Proofs.Passes.InlineFragInv
+import LeanNative.Proofs.Passes.ExtOn
 
 /-!
 # The inlining half on the RC-free fragment (`LeanNative.Proofs.Passes.InlRcFree`)
@@ -8,7 +9,7 @@ First instance of `inline_modRefinesOn_of_inv`: the well-formedness invariant of
 (well-formed environment and join points, closed heap, RC-free code, growing heap) is closed under
 evaluation (`invOK_rcFree`). Hence **`inline_modRefines_rcFree`**: with distinct declaration
 names, `inlineModule` refines every `RcFree` module whose external calls stay in a set of functions
-that free nothing (`growCalls`, decided), so the inlining hypothesis `hI` of
+that free nothing (`extCallsIn`, decided), so the inlining hypothesis `hI` of
 `InlineFold.inline_modRefines_of_rcFree` is now proven (`inlineCases_modRefines_rcFree`).
 -/
 
@@ -24,14 +25,8 @@ open LeanNative.Proofs.Passes.InlineFold (inlineModule inline_modRefines_of_inli
   rcFree_inlineModule)
 open LeanNative.Proofs.Passes.ValNorm (ExtNorm)
 open LeanNative.Proofs.Passes.InlineDupReject (NamesNodup)
+open LeanNative.Proofs.Passes.ExtOn (declOr extCallsIn extCallsIn_mem)
 open LeanNative.Proofs.Passes.Own (ModRefinesOn callsIn JsCalls jsCalls_filter jsCalls_find callsIn_branch)
-
-/-- Declared in `m`, or one of the external functions `S`. -/
-def declOr (S : String → Bool) (m : Module) (fn : String) : Bool :=
-  (m.decls.find? (·.name == fn)).isSome || S fn
-
-/-- **Checked**: `m` calls no external function outside `S`. -/
-def growCalls (S : String → Bool) (m : Module) : Bool := m.decls.all fun d => callsIn (declOr S m) d.body
 
 /-- The RC-free invariant, framed by the heap at frame entry. -/
 def rfI (P : String → Bool) (h₀ : Heap) (env : VarEnv) (jps : JPEnv) (h : Heap) (c : Code) : Prop :=
@@ -111,26 +106,24 @@ theorem invOK_rcFree {S P : String → Bool} {prog : ProgEnv}
 def rfAdm : DeclAdmitted := fun _ ps _ env h =>
   EnvWF env h ∧ HeapClosed h ∧ ∀ x v, env.lookup? x = some v → x ∈ ps.map (·.id)
 
-theorem growCalls_mem {S : String → Bool} {m : Module} (hS : growCalls S m = true) {d : Decl} (hd : d ∈ m.decls) :
-    callsIn (declOr S m) d.body = true := List.all_eq_true.mp hS d hd
-
 /-- **The inlining half of InlineCases refines every RC-free module with distinct names** that calls no external
     function outside `S`. -/
 theorem inline_modRefines_rcFree {S : String → Bool} {ext : ExtOracle} {m : Module} (hN : NamesNodup m)
-    (hm : RcFree m) (hS : growCalls S m = true) (hX : ExtGrow S (progOf ext m)) : ModRefines ext rfAdm m (inlineModule m) := by
+    (hm : RcFree m) (hS : extCallsIn S m = true) (hX : ExtGrow S (progOf ext m)) :
+    ModRefines ext rfAdm m (inlineModule m) := by
   have h := inline_modRefinesOn_of_inv (ext := ext) hN (fun _ => True) rfAdm (rfI (declOr S m)) rfPo
-    (invOK_rcFree (fun d hd => ⟨hm d hd, growCalls_mem hS hd⟩)
+    (invOK_rcFree (fun d hd => ⟨hm d hd, extCallsIn_mem hS hd⟩)
       (fun fn hP hf => by
         have hf' : m.decls.find? (·.name == fn) = none := hf
         simpa [declOr, hf'] using hP) hX)
     (fun fn d roots env h hd _ ⟨hE, hC, hdom⟩ =>
-      ⟨⟨h, ⟨hm d (List.mem_of_find?_eq_some hd), growCalls_mem hS (List.mem_of_find?_eq_some hd)⟩, hE, hC,
+      ⟨⟨h, ⟨hm d (List.mem_of_find?_eq_some hd), extCallsIn_mem hS (List.mem_of_find?_eq_some hd)⟩, hE, hC,
         ⟨trivial, trivial⟩, grows_refl h⟩, hdom⟩)
   exact fun fn d hd => h fn d hd trivial
 
 /-- **InlineCases soundness on the RC-free fragment, with no inlining hypothesis left.** -/
 theorem inlineCases_modRefines_rcFree {S : String → Bool} {ext : ExtOracle} (hN0 : ∀ m, ExtNorm (progOf ext m)) {m : Module}
-    (hN : NamesNodup m) (hm : RcFree m) (hS : growCalls S m = true) (hX : ExtGrow S (progOf ext m)) :
+    (hN : NamesNodup m) (hm : RcFree m) (hS : extCallsIn S m = true) (hX : ExtGrow S (progOf ext m)) :
     ModRefines ext (fun fn ps roots env h => rfAdm fn ps roots env h ∧ foldAdm fn ps roots env h) m (runModule m) :=
   inline_modRefines_of_inlineModule hN0 (inline_modRefines_rcFree hN hm hS hX) (rcFree_inlineModule hm)
 

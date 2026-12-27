@@ -30,13 +30,14 @@ open LeanNative.Backend.LLVMLower LeanNative.Backend.ExtAttrs
 open LeanNative.Transform
 open LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.ValNorm
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Lowering.ObjRel
 open LeanNative.Proofs.Continuity
 
 private theorem lock_pipeline_lower_sim_fn_obj_calls_mem :
     ∀ {ext : ExtOracle} {extSig : Sig} {m : Module}
       (S : List String) (fn : String) (scNames : List String) (arch : TargetArch),
-      (∀ n₀ m, ExtRename n₀ (progOf ext m)) →
+      ∀ {A : String → Bool}, (∀ n₀, ExtRenameOn A ext n₀) → extCallsIn A m = true →
       (∀ m, ExtNorm (progOf ext m)) →
       LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext →
       ExtOwnSig extSig ext →

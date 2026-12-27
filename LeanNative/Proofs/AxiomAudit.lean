@@ -2815,6 +2815,14 @@ def pureKernelTheoremsRuntimeLaws : List Name :=
   , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_extGrow
   , ``LeanNative.Proofs.Passes.InlineFrag.takeLook_not_freeGrow
   , ``LeanNative.Proofs.Passes.InlOwn.inlineCases_modRefines_rcFreeModule
+  , ``LeanNative.Proofs.Passes.ExtOn.omni_extOn
+  , ``LeanNative.Proofs.Passes.ExtOn.modRefinesOn_of_extOn
+  , ``LeanNative.Proofs.Passes.ExtOn.modRefines_of_extOn
+  , ``LeanNative.Proofs.Passes.ExtOn.addrTag_extRenameOn
+  , ``LeanNative.Proofs.Passes.ExtOn.addrTag_not_extRename
+  , ``LeanNative.Proofs.Passes.ExtOn.callOne_tag
+  , ``LeanNative.Proofs.Passes.ExtOn.callOne_addr
+  , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_tag
   ]
 
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/

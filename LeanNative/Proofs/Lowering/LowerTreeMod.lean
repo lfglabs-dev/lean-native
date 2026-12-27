@@ -188,7 +188,7 @@ theorem lower_sim_call_param (ext : ExtOracle) {m ll} (hfrag : tcModule m = true
   lower_sim_gen ext (fun _ => true) (fun _ => true) 4096 (Nat.le_refl _) hfrag hl hnd (fun _ _ _ _ => rfl) HC
 
 /-- **Composition with the optimizer.** The hypothesis `hMR` is the body of Track A's
-    `ModRefinesOn P ext Adm m m'`, so `optimizeModule_modRefinesOn_own S hX hN hE hD hC` can be
+    `ModRefinesOn P ext Adm m m'`, so `optimizeModule_modRefinesOn_own S hX hCalls hN hSet hE hD hC` can be
     passed directly as `hMR` with `m' = (optimizeModule m).1`. The optimized module must lie in
     the lowering fragment; that is the checked condition `tModule m'`. Each `LNIR0` result of a
     reference declaration `fn ∈ P` is then matched by the lowered optimized function. -/

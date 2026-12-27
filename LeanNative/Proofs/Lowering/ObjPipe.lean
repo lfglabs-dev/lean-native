@@ -20,6 +20,7 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Backend.T
 open LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower LeanNative.Proofs.Lowering.LowerSim
 open LeanNative.Transform LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.Own
 open LeanNative.Proofs.Passes.InlOwn LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.ValNorm
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 
 /-- `fn_of_decl` for the default lowering `lowerModuleChecked`. -/
 theorem fn_of_declC {m ll d} (hl : lowerModuleChecked m = some ll) (hd : d ∈ m.decls) :
@@ -69,7 +70,8 @@ def pipeLowerFnObjOK (extSig : Sig) (m : Module) (S : List String) (fn : String)
 
 /-- **End to end for one call-free object declaration `fn`.** -/
 theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String) (fn : String)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeLowerFnObjOK extSig m S fn = true) {oracle : Oracle}
@@ -93,7 +95,8 @@ theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} 
     simp only [hl] at hL
     refine ⟨ll, rfl, ?_⟩
     intro d roots env h Q vals args φ hd hAd hQ hb hTy hV hO
-    obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
+    obtain ⟨d', hd', hps, hR⟩ :=
+      optimizeModule_modRefinesOn_own S hX hCalls hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
     have hO' := hR roots env h Q hAd hQ hO
     have hname : d'.name = fn := by simpa using List.find?_some hd'
     subst hname
@@ -118,7 +121,8 @@ theorem pipeline_lower_sim_fn_obj {ext : ExtOracle} {extSig : Sig} {m : Module} 
     memory of a caller), returns a value related to the source result, with the final heap
     related to the final memory. -/
 theorem pipeline_lower_sim_fn_obj_mem {ext : ExtOracle} {extSig : Sig} {m : Module} (S : List String) (fn : String)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeLowerFnObjOK extSig m S fn = true) {oracle : Oracle}
@@ -143,7 +147,8 @@ theorem pipeline_lower_sim_fn_obj_mem {ext : ExtOracle} {extSig : Sig} {m : Modu
     simp only [hl] at hL
     refine ⟨ll, rfl, ?_⟩
     intro d roots env h Q vals args φ hd hAd hQ hb hTy hV hO
-    obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
+    obtain ⟨d', hd', hps, hR⟩ :=
+      optimizeModule_modRefinesOn_own S hX hCalls hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
     have hO' := hR roots env h Q hAd hQ hO
     have hname : d'.name = fn := by simpa using List.find?_some hd'
     subst hname

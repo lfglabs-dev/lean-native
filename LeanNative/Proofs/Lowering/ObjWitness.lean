@@ -227,7 +227,8 @@ theorem swz_end_to_end :
         (∀ j, execBlockBy (RC rtOracleC ll k) llfn (j + 1) σ entry = .returned (some lv) mem') ∧
         swzQ v h' ∧ ValRel φ' v lv ∧ HeapMemS φ' h' mem' := by
   obtain ⟨ll, hl, H⟩ := pipeline_lower_sim_fn_obj_mem (ext := fun _ _ _ _ => False) [swzD.name, swzB.name] swzB.name
-    LeanNative.Proofs.Passes.UnboxSim.extRename_false LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
+    (LeanNative.Proofs.Passes.ExtOn.extRenameOn_all LeanNative.Proofs.Passes.UnboxSim.extRename_false)
+    (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _) LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
       LeanNative.Proofs.Passes.ScalarSetter.spec_none
     (fun _ _ _ _ _ hF _ => hF.elim) (fun _ _ _ _ _ _ hF _ => hF.elim) swz_pipeLowerFnObjOK rtOracleC_objShims
   obtain ⟨d', llfn, hd', -, hll, hk⟩ := H swzB [] swzEnv swzHeap swzQ [.ptr 0] [.ptr (BitVec.ofNat 64 4096)] swzφ rfl

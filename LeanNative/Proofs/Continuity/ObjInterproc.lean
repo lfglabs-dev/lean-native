@@ -891,6 +891,7 @@ open LeanNative.Proofs.Passes.InlOwn
 open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Lowering.ObjRel
 open LeanNative.Proofs.Lowering
 open LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.ValNorm
+open LeanNative.Proofs.Passes.ExtOn (ExtRenameOn extCallsIn)
 
 /-! ## 3. Interprocedural object simulation with scalar callees in the scalar sub-module -/
 
@@ -1212,7 +1213,8 @@ theorem and_true_split {a b : Bool} (h : (a && b) = true) : a = true ∧ b = tru
     under `RC oracle ll k`, from any memory related to the entry heap. -/
 theorem pipeline_lower_sim_fn_obj_calls_mem {ext : ExtOracle} {extSig : Sig} {m : Module}
     (S : List String) (fn : String) (scNames : List String) (arch : TargetArch := .x86_64)
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hCalls : extCallsIn A m = true)
+    (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext)
     (hE : ExtOwnSig extSig ext) (hD : ∀ m, ExternDet (progOf ext m))
     (hC : pipeLowerFnObjCallsOK extSig m S fn scNames arch = true) {oracle : Oracle}
@@ -1245,7 +1247,8 @@ theorem pipeline_lower_sim_fn_obj_calls_mem {ext : ExtOracle} {extSig : Sig} {m 
   | some ll =>
     refine ⟨ll, rfl, ?_⟩
     intro d roots env h Q vals args φ hd hAd hQ hb hTy hV hO
-    obtain ⟨d', hd', hps, hR⟩ := optimizeModule_modRefinesOn_own S hX hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
+    obtain ⟨d', hd', hps, hR⟩ :=
+      optimizeModule_modRefinesOn_own S hX hCalls hN (.inl hSet) hE hD hA fn d hd (by simpa using hSf)
     have hO' := hR roots env h Q hAd hQ hO
     have hname : d'.name = fn := by simpa using List.find?_some hd'
     subst hname
@@ -1751,7 +1754,8 @@ theorem sipRoundV1Boxed_pipeline_bytemem_correct :
       (ext := fun _ _ _ _ => False) (extSig := emptyExtSig) (m := m0Pipe')
       ["l_sipRoundV1___boxed", "l_sipRoundV1", "l_rotl64Sip"]
       "l_sipRoundV1___boxed" ["l_sipRoundV1"] .x86_64
-      LeanNative.Proofs.Passes.UnboxSim.extRename_false
+      (LeanNative.Proofs.Passes.ExtOn.extRenameOn_all LeanNative.Proofs.Passes.UnboxSim.extRename_false)
+    (LeanNative.Proofs.Passes.ExtOn.extCallsIn_all _)
       LeanNative.Proofs.Passes.WordPeepholePass.extNorm_false
       LeanNative.Proofs.Passes.ScalarSetter.spec_none
       (fun _ _ _ _ _ hF _ => hF.elim)
