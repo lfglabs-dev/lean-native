@@ -252,12 +252,16 @@ theorem perceus_dsim {progR progO : ProgEnv} (hDecls : progO.decls = progR.decls
         simp only [fuses, Bool.and_eq_true] at hfu
         obtain ⟨⟨hn, hsrc⟩, hbx⟩ := hfu
         obtain rfl : n = 1 := by simpa using hn
-        obtain ⟨a, rfl⟩ := hB src (List.contains_iff_mem.mp hsrc) v hl
-        obtain ⟨b, hab, rfl⟩ := hv
         simp only [hsrc, hbx]
-        have hb : ∀ a b, ρ a = some b → b < hO.nextAddr := fun a b e => (H.bound a b e).2
-        exact OmniEval.mono (fuse_eval hXD hl' hi' (drel_of_heapRel (drel_self H)) (hb a b hab)
-          (envRel_bound_self hb hE) (djpsRel_same hb hJ) hk) (fun _ _ hq => liftD_trans hb hq)
+        rcases hB src (List.contains_iff_mem.mp hsrc) v hl with ⟨a, rfl⟩ | ⟨m, rfl⟩
+        · obtain ⟨b, hab, rfl⟩ := hv
+          have hb : ∀ a b, ρ a = some b → b < hO.nextAddr := fun a b e => (H.bound a b e).2
+          exact OmniEval.mono (fuse_eval hXD hl' hi' (drel_of_heapRel (drel_self H)) (hb a b hab)
+            (envRel_bound_self hb hE) (djpsRel_same hb hJ) hk) (fun _ _ hq => liftD_trans hb hq)
+        · obtain rfl : w = .imm m := by cases w <;> simp_all [ValRel]
+          obtain rfl : hO = hO' := by simpa [heapRcDec, heapRcDecAux] using hi'
+          cases hk with
+          | alloc hm hs ha hk => exact .reuse hl' hm hs ha hk
       | _ => simp [fuses] at hfu
     · have hnf : noFuseSite ov src n (perceusCode ov k) = true := by simp [noFuseSite, hfu]
       rw [perceusCode_rcDec_noFuse hnf]

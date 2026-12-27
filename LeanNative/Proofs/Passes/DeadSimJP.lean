@@ -5,7 +5,7 @@ import LeanNative.Proofs.Passes.PerceusSimJP
 # Known boxes and join points for the reuse simulation (`LeanNative.Proofs.Passes.DeadSimJP`)
 
 `PerceusReuse` fuses only at a variable that it knows to hold a boxed number. `BoxInv ov env` is the
-part of that knowledge that the proof needs: such a variable holds a pointer. The lemmas follow the
+part of that knowledge that the proof needs: such a variable holds no machine word. The lemmas follow the
 updates of the list in `perceusCode`: `forget`, `noteOp`, `noteAlloc`, parameters, alternatives.
 
 `DJPRel P ρ e1 e2` relates join points with bodies related by `P`: `SameBody`, or `PercBody` for the
@@ -23,9 +23,12 @@ open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.PerceusSim
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind)
 
-/-- Every known box is a pointer. -/
+/-- A pointer, or a scalar that stands where a pointer could stand. -/
+def IsRef (v : Val) : Prop := (∃ a, v = .ptr a) ∨ ∃ n, v = .imm n
+
+/-- Every known box is a pointer or a scalar in the place of one. -/
 def BoxInv (ov : List VarId) (env : VarEnv) : Prop :=
-  ∀ x ∈ ov, ∀ v, env.lookup? x = some v → ∃ a, v = .ptr a
+  ∀ x ∈ ov, ∀ v, env.lookup? x = some v → IsRef v
 
 theorem boxInv_nil (env : VarEnv) : BoxInv [] env := fun _ hm => absurd hm List.not_mem_nil
 
@@ -40,7 +43,7 @@ theorem boxInv_forget {ov : List VarId} {env : VarEnv} (h : BoxInv ov env) (dst 
   exact h x h1 w hl
 
 theorem boxInv_note {ov : List VarId} {env : VarEnv} (h : BoxInv ov env) {x : VarId}
-    (hx : ∀ v, env.lookup? x = some v → ∃ a, v = .ptr a) : BoxInv (note ov x) env := fun y hy => by
+    (hx : ∀ v, env.lookup? x = some v → IsRef v) : BoxInv (note ov x) env := fun y hy => by
   rcases List.mem_cons.mp hy with rfl | hy
   · exact hx
   · exact h y (mem_forget (List.mem_of_mem_take hy)).1
@@ -53,32 +56,34 @@ theorem boxInv_noteAlloc {ov : List VarId} {env : VarEnv} (h : BoxInv ov env) (d
   · intro y hy v hl
     rw [lookup_bind] at hl
     by_cases e : y = dst
-    · simp only [e, ↓reduceIte, Option.some.injEq] at hl; exact ⟨a, hl.symm⟩
+    · simp only [e, ↓reduceIte, Option.some.injEq] at hl; exact .inl ⟨a, hl.symm⟩
     · simp only [e, ↓reduceIte] at hl
       rcases List.mem_cons.mp hy with hy | hy
       · exact absurd hy e
       · exact h y (mem_forget (List.mem_of_mem_take hy)).1 v hl
   · exact boxInv_forget h dst _
 
-/-- A successful scalar read shows that its argument is a pointer. -/
+/-- A successful scalar read or a read of the count shows that its argument is no machine word. -/
 theorem boxInv_noteOp {ov : List VarId} {env : VarEnv} (h : BoxInv ov env) {dst : VarId} {op : PrimOp}
     {args : List VarId} {vals : List Val} {hp : Heap} {v : Val} (hm : args.mapM env.lookup? = some vals)
     (he : evalPrimOp op vals hp = some v) : BoxInv (noteOp ov dst op args) (env.bind dst v) := by
-  unfold noteOp
-  split
-  · rename_i x
+  have key : ∀ x, args = [x] → (∀ u, evalPrimOp op [u] hp = some v → IsRef u) →
+      BoxInv (if x == dst then forget ov dst else note (forget ov dst) x) (env.bind dst v) := by
+    rintro x rfl hu
     split
     · exact boxInv_forget h dst v
     · rename_i hne
       refine boxInv_note (boxInv_forget h dst v) fun w hl => ?_
       rw [lookup_bind] at hl
       simp only [show x ≠ dst by simpa using hne, ↓reduceIte] at hl
-      obtain ⟨u, us, hu, hr, rfl⟩ := AiPccJoinProofs.mapM_cons_some hm
-      obtain rfl := Option.some.inj (hu.symm.trans hl)
+      obtain ⟨u, us, hu', hr, rfl⟩ := AiPccJoinProofs.mapM_cons_some hm
+      obtain rfl := Option.some.inj (hu'.symm.trans hl)
       obtain rfl : us = [] := by simpa using hr.symm
-      cases u with
-      | ptr a => exact ⟨a, rfl⟩
-      | _ => simp [evalPrimOp] at he
+      exact hu u he
+  unfold noteOp
+  split
+  · exact key _ rfl fun u hu => by cases u <;> simp [evalPrimOp, IsRef] at hu ⊢
+  · exact key _ rfl fun u hu => by cases u <;> simp [evalPrimOp, IsRef] at hu ⊢
   · exact boxInv_forget h dst v
 
 theorem boxInv_params : ∀ {ps : List Param} {vs : List Val} {env env' : VarEnv} {ov : List VarId},
@@ -115,7 +120,7 @@ theorem boxInv_alt {ov : List VarId} {env env' : VarEnv} (h : BoxInv ov env) (a 
 
 /-! ## Join points -/
 
-/-- The transformed body of a join point whose known boxes hold pointers when it is captured. -/
+/-- The transformed body of a join point whose known boxes hold no machine words when it is captured. -/
 def PercBody : JPEntry → Code → Prop
   | .mk _ ps cap _ bR, bO =>
     ∃ ov, bO = perceusCode (ps.foldl (fun acc p => forget acc p.id) ov) bR ∧ BoxInv ov cap

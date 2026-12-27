@@ -35,7 +35,7 @@ open LeanNative.Proofs.Passes.NatCountdownSpecProofs (NatShimSpec admitted)
 open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
 open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm)
 
-/-- The first nine stages, with no premise on the sites where Perceus reuses a cell. -/
+/-- The first eleven stages, with no premise on the sites where Perceus reuses a cell. -/
 theorem beforeCountdown_refinesUp {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext)
     (hCalls : extCallsIn A (InlineCases.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
@@ -46,10 +46,11 @@ theorem beforeCountdown_refinesUp {ext : ExtOracle} {AdmI : DeclAdmitted} {m : M
     (ModRefinesUp.mono_adm (fun _ _ _ _ _ hA => hA.2) (modRefinesUp_of_extOn hCalls
       ((ModRefines.up (twoRounds_refinesOn hX hN hSet _)).trans
         ((ModRefinesUp.mono_adm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
-          (perceusReuse_modRefinesUp (extRename_extOn (hX 0)) (extDead_extOn hXD) _)).trans
+          ((ModRefines.up (dropToken_refinesOn hX _)).trans
+            (perceusReuse_modRefinesUp (extRename_extOn (hX 0)) (extDead_extOn hXD) _))).trans
           (ModRefines.up (wordPeephole_refinesOn A hN _))))))
 
-/-- **All eleven stages refine the input**, whatever cells Perceus reuses. -/
+/-- **All fourteen stages refine the input**, whatever cells Perceus reuses. -/
 theorem optimizeModule_refinesUp {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext)
     (hCalls : extCallsIn A (InlineCases.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))

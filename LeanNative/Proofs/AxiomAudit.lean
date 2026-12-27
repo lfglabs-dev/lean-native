@@ -212,6 +212,8 @@ import LeanNative.Transform.Replace.Decode
 import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Ingest.ExpandDelProofs
+import LeanNative.Proofs.Passes.TokenFiring
+import LeanNative.Proofs.Passes.FrameCex
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -1490,7 +1492,22 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.findStack
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.fold_sim
   , ``LeanNative.Proofs.Passes.FoldScalarInitProofs.foldScalarInit_passSound
-  -- `del`
+  -- `del` and the passes that hand its cells on
+  , ``LeanNative.Proofs.Passes.PipelineRefines.dropToken_refinesOn
+  , ``LeanNative.Proofs.Passes.JoinCasesSim.joinCases_modRefines
+  , ``LeanNative.Proofs.Passes.DropTokenSim.dropToken_modRefines
+  , ``LeanNative.Proofs.Passes.CloseCasesProofs.closeCases_modRefines
+  , ``LeanNative.Proofs.Passes.CloseCasesProofs.close_defines
+  , ``LeanNative.Proofs.Passes.TokenFiring.clearing_rename
+  , ``LeanNative.Proofs.Passes.TokenFiring.clearing_norm
+  , ``LeanNative.Proofs.Passes.TokenFiring.clearing_dead
+  , ``LeanNative.Proofs.Passes.TokenFiring.token_firing
+  , ``LeanNative.Proofs.Passes.FrameCex.alone_rename
+  , ``LeanNative.Proofs.Passes.FrameCex.alone_dead
+  , ``LeanNative.Proofs.Passes.FrameCex.alone_norm
+  , ``LeanNative.Proofs.Passes.FrameCex.alone_objExt
+  , ``LeanNative.Proofs.Passes.FrameCex.alone_not_frame
+  , ``LeanNative.Proofs.Passes.FrameCex.wait_stuck
   , ``LeanNative.Proofs.Ingest.ExpandDelProofs.drop_cleared
   , ``LeanNative.Proofs.Ingest.ExpandDelProofs.clearing_run
   , ``LeanNative.Proofs.Ingest.ExpandDelProofs.test_run

@@ -28,9 +28,26 @@ theorem isBox_objs {objs : List VarId} {scs : List (VarId × ScalarTy)} (h : isB
   · rfl
   · cases h
 
+theorem isBlank_objs {slot : VarId} {objs : List VarId} {scs : List (VarId × ScalarTy)}
+    (h : isBlank slot objs scs = true) : slot ∉ objs := by
+  unfold isBlank at h; split at h
+  · cases h
+  · simp only [Bool.and_eq_true, bne_iff_ne, List.all_eq_true, beq_iff_eq] at h
+    rintro (_ | ⟨_, hm⟩)
+    · exact h.1.2 rfl
+    · exact h.1.2 (h.2 _ hm).symm
+
+/-- A fused allocation does not store the slot. -/
+theorem fuse_objs {slot : VarId} {objs : List VarId} {scs : List (VarId × ScalarTy)}
+    (h : (isBox objs scs || isBlank slot objs scs) = true) : slot ∉ objs := by
+  simp only [Bool.or_eq_true] at h
+  rcases h with h | h
+  · rw [isBox_objs h]; exact List.not_mem_nil
+  · exact isBlank_objs h
+
 /-- Does the site `rcDec slot n` before the transformed continuation `k'` fuse? -/
 def fuses (boxes : List VarId) (slot : VarId) (n : Nat) : Code → Bool
-  | .alloc _ _ objs scs _ => n == 1 && boxes.contains slot && isBox objs scs
+  | .alloc _ _ objs scs _ => n == 1 && boxes.contains slot && (isBox objs scs || isBlank slot objs scs)
   | _ => false
 
 mutual

@@ -50,7 +50,7 @@ theorem startAdm_admitted {fn : String} {ps : List Param} {roots : List Addr} {e
   obtain ⟨v, hv⟩ := hA.2.2.1 1 (by simp [NatCountdownSpec.params])
   simp [hv]
 
-/-- The first nine stages, for a module that passes the check. -/
+/-- The first eleven stages, for a module that passes the check. -/
 theorem beforeCountdown_refinesUp_checked {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hC : inlineForwardOK m = true)
     (hCalls : extCallsIn A (inlineForward m) = true) (hN : ∀ m, ExtNorm (progOf ext m))
@@ -61,10 +61,11 @@ theorem beforeCountdown_refinesUp_checked {ext : ExtOracle} {m : Module} {A : St
       ((ModRefines.up (forwarded_refines (fun n₀ => extRename_extOn (hX n₀)) (extNorm_extOn A hN)
         (InlineCases.runModule m) (initOK_extOn A (.inl hSet)))).trans
         ((ModRefinesUp.mono_adm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
-          (perceusReuse_modRefinesUp (extRename_extOn (hX 0)) (extDead_extOn hXD) _)).trans
+          ((ModRefines.up (dropToken_refinesOn hX _)).trans
+            (perceusReuse_modRefinesUp (extRename_extOn (hX 0)) (extDead_extOn hXD) _))).trans
           (ModRefines.up (wordPeephole_refinesOn A hN _))))))
 
-/-- **All eleven stages refine every module that passes the check.** -/
+/-- **All fourteen stages refine every module that passes the check.** -/
 theorem optimizeModule_refinesUp_checked {ext : ExtOracle} {m : Module} {A : String → Bool}
     (hX : ∀ n₀, ExtRenameOn A ext n₀) (hXD : ExtDeadOn A ext) (hC : inlineForwardOK m = true)
     (hCalls : extCallsIn A (inlineForward m) = true) (hN : ∀ m, ExtNorm (progOf ext m))

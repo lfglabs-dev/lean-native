@@ -34,10 +34,11 @@ def maxBoxes : Nat := 32
 def note (boxes : List VarId) (x : VarId) : List VarId := x :: (forget boxes x).take (maxBoxes - 1)
 
 /-- After `dst := op args`: a 64-bit read at offset 0 shows that the cell of its argument starts with
-a 64-bit word and has no object fields. -/
+a 64-bit word and has no object fields. A read of the count shows only that the argument is a cell. The exclusive cells
+that `ExpandDel` drops need that, and a reuse of a cell of another size allocates. -/
 def noteOp (boxes : List VarId) (dst : VarId) (op : PrimOp) (args : List VarId) : List VarId :=
   match op, args with
-  | .projScalar 0 .i64, [x] => if x == dst then forget boxes dst else note (forget boxes dst) x
+  | .projScalar 0 .i64, [x] | .isShared, [x] => if x == dst then forget boxes dst else note (forget boxes dst) x
   | _, _ => forget boxes dst
 
 /-- Does this allocation make a boxed 64-bit number? -/

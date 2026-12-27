@@ -17,7 +17,8 @@ Deterministic verified default pass #3:
    `slot` starts with a 64-bit word and has no object fields (`SinkBoxDrop.noteOp`, `noteAlloc`),
    fuses into `.reuse dst slot tag [] [(w, .i64)] k`. `runModule` first moves such drops to the
    allocation (`SinkBoxDrop`). The `reuse` still tests the count and the size at run time. An `.obj`
-   slot of unknown size is not fused, because the static type says nothing about the cell.
+   slot of unknown size is not fused, because the static type says nothing about the cell. The one
+   exception is a blank cell (`isBlank`), which `DropToken` asks for only where the sizes agree.
 -/
 
 namespace LeanNative.Transform.PerceusReuse
@@ -25,6 +26,12 @@ namespace LeanNative.Transform.PerceusReuse
 open LeanNative.IR
 open LeanNative.IR.LNIR0
 open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
+
+/-- Is this the cell without content that `DropToken` puts behind a drop of `slot`: object fields only, all the same? -/
+def isBlank (slot : VarId) (objs : List VarId) (scalars : List (VarId × ScalarTy)) : Bool :=
+  match objs with
+  | [] => false
+  | x :: xs => scalars.isEmpty && x != slot && xs.all (· == x)
 
 /-- Strip a matching `rcDec x n` at the end of a pure read-only `letLit`/`letOp` prefix where `x`
     is never overwritten (`dst != x`) and zero heap mutations/calls occur. -/
@@ -61,7 +68,8 @@ def perceusOpt (boxes : List VarId) : Option Code → Option Code
   | some d => some (perceusCode boxes d)
 
 /-- Total Perceus RC borrow & `rc == 1` reuse pass over `LNIR0.Code`. It fuses `rcDec slot 1 + alloc`
-    into `.reuse` only when `slot` is among `boxes` and the allocation makes a boxed 64-bit number. -/
+    into `.reuse` only when `slot` is among `boxes` and the allocation makes a boxed 64-bit number or a blank cell
+    (`isBlank`). -/
 def perceusCode (boxes : List VarId) : Code → Code
   | .letLit dst ty lit k =>
     .letLit dst ty lit (perceusCode (forget boxes dst) k)
@@ -95,7 +103,7 @@ def perceusCode (boxes : List VarId) : Code → Code
     else
       match k' with
       | .alloc dst tag objs scalars kRest =>
-        if n == 1 && boxes.contains slot && isBox objs scalars then
+        if n == 1 && boxes.contains slot && (isBox objs scalars || isBlank slot objs scalars) then
           .reuse dst slot tag objs scalars kRest
         else
           .rcDec slot n k'

@@ -167,7 +167,7 @@ theorem osim_rcDec {progO : ProgEnv} {sig : Sig} {rt : Bool} {env : VarEnv} {jps
       obtain ⟨⟨rfl, -⟩, hso⟩ := hfu0
       obtain ⟨k0, rfl, rfl⟩ := perceusCode_alloc_of_decHead (hdh rfl) hk'
       rw [perceusCode_fused hfu]
-      exact ihF _ _ _ _ _ rfl hF hP h0 hr hd H hE hIR hJR hJ hu hT hl hD (by rw [isBox_objs hso]; exact List.not_mem_nil) hS
+      exact ihF _ _ _ _ _ rfl hF hP h0 hr hd H hE hIR hJR hJ hu hT hl hD (fuse_objs hso) hS
     · have hnf : noFuseSite ov src n (perceusCode ov k) = true := by simp [noFuseSite, hfu]
       rw [perceusCode_rcDec_noFuse hnf]
       obtain ⟨hF', hPR, e1, e2, hle, -⟩ := take_step hF hT hl hD

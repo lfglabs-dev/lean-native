@@ -5,18 +5,20 @@ import LeanNative.Proofs.Passes.PipelineRefines
 /-!
 # The default pipeline on the ownership fragment (`InlComp`)
 
-`optimizeModule` runs `InlineCases` (= `foldModule ∘ inlineModule`), two copy/unbox rounds,
-`PerceusReuse` and `WordPeephole`, in that order. `PipelineRefines.optimizeModule_refines` needs
+`optimizeModule` runs `InlineCases` (= `foldModule ∘ inlineModule`), two copy/unbox rounds, `DropToken`,
+`PerceusReuse`, `WordPeephole`, the specializations and `CloseCases`, in that order. `PipelineRefines.optimizeModule_refines` needs
 an InlineCases admission and `LocalUnique` for the module Perceus receives. This file composes the
 per-declaration ownership theorems instead, and leaves that theorem unchanged.
 
 1. inlining: `inline_modRefinesOn_own` (`NamesNodup m`, `ownClosed extSig m S`);
 2. `cases` folding: `fold_modRefinesR` (`ReuseFree (inlineModule m)`);
 3. forwarding and unboxing: `twoRounds_refines` (whole module);
-4. Perceus: `sinkBoxDrop_passSound` (whole module), then `perceus_modRefinesOn_of_ownClosed`
+4. `dropToken_modRefines` (whole module);
+5. Perceus: `sinkBoxDrop_passSound` (whole module), then `perceus_modRefinesOn_of_ownClosed`
    (`ownClosed` of the module that is fused);
-5. word peephole: `wordPeephole_passSound` (whole module);
-6. arbitrary external oracles: check that no countdown specialization fires.
+6. word peephole: `wordPeephole_passSound` (whole module);
+7. arbitrary external oracles: check that no specialization fires;
+8. `closeCases_modRefines` (whole module).
 
 The per-stage fragment conditions are bundled into one Boolean check on the input module,
 `pipeOwnOK extSig m S`. It evaluates the passes, so `ownClosed` after inlining and unboxing is a
@@ -77,7 +79,7 @@ def pipeOwnAdm : DeclAdmitted := fun fn ps roots env h => callAdm fn ps roots en
     module that stage receives. -/
 def pipeOwnOK (extSig : Sig) (m : Module) (S : List String) : Bool :=
   decide (NamesNodup m) && ownClosed extSig m S && decide (ReuseFree (inlineModule m)) &&
-    ownClosed extSig (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))) S &&
+    ownClosed extSig (SinkBoxDrop.runModule (PipelineRefines.tokens m)) S &&
     !NatCountdownSpec.enabled (PipelineRefines.beforeCountdown m) &&
     RangeSpecRules.idle LeanNative.Analysis.RangePlan.plan (PipelineRefines.beforeCountdown m)
 
@@ -100,27 +102,33 @@ theorem optimizeModule_modRefinesOn_own {ext : ExtOracle} {extSig : Sig} {m : Mo
   simp only [Bool.not_eq_true'] at off
   rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
   simp only [Bool.false_eq_true, ↓reduceIte]
-  rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown, runModule_eq_fold]
+  rw [RangeSpecRules.runModule_idle idle, PipelineRefines.beforeCountdown, PipelineRefines.tokens, runModule_eq_fold]
   have h1 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (inline_modRefinesOn_own (ext := extOn A ext) S hNd (extOwn_of_sig hE m) (extSelf_of (hX 0 m) (hD m)) hS1)
   have h2 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm (inlineModule m) (foldModule (inlineModule m)) :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => ⟨hA.2.2.2.2.1, hA.2.2.2.2.2⟩)
       (ModRefines.toOn (fold_modRefinesR hN _ hRF))
-  rw [runModule_eq_fold] at hS2 hSet
+  rw [PipelineRefines.tokens, runModule_eq_fold] at hS2
+  rw [runModule_eq_fold] at hSet
   have h3 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm (foldModule (inlineModule m))
       (twoRounds (foldModule (inlineModule m))) :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => hA.2)
       (ModRefines.toOn (twoRounds_refines hX hN _ hSet))
+  have ht : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ :=
+    ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => PipelineRefines.unboxAdm_perceusAdm hA.2)
+      (ModRefines.toOn (DropTokenSim.dropToken_modRefines hX (twoRounds (foldModule (inlineModule m)))))
   have hs : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ := ModRefines.toOn
-    (SinkBoxDropProofs.sinkBoxDrop_passSound (extOn A ext) _ (twoRounds (foldModule (inlineModule m))) trivial).2
+    (SinkBoxDropProofs.sinkBoxDrop_passSound (extOn A ext) _
+      (DropToken.runModule (twoRounds (foldModule (inlineModule m)))) trivial).2
   have h4 := ModRefinesOn.mono_adm (A' := pipeOwnAdm) (fun _ _ _ _ _ hA => hA.1)
     (perceus_modRefinesOn_of_ownClosed (ext := extOn A ext) _ S (hX 0 _) (extOwn_of_sig hE _) hS2)
   have h5 : ModRefinesOn (· ∈ S) (extOn A ext) pipeOwnAdm _ _ :=
     ModRefinesOn.mono_adm (fun _ _ _ _ _ hA => unboxAdm_wpAdm hA.2)
       (ModRefines.toOn ((WordPeepholePass.wordPeephole_passSound hN
-        (PerceusReuse.runModule (twoRounds (foldModule (inlineModule m)))) trivial).2))
+        (PerceusReuse.runModule (DropToken.runModule (twoRounds (foldModule (inlineModule m))))) trivial).2))
   exact ModRefinesOn.trans (ModRefinesOn.trans h1 h2) (ModRefinesOn.trans h3
-    (ModRefinesOn.trans hs (ModRefinesOn.trans h4 h5)))
+    (ModRefinesOn.trans ht (ModRefinesOn.trans hs (ModRefinesOn.trans h4 (ModRefinesOn.trans h5
+      (ModRefines.toOn (CloseCasesProofs.closeCases_modRefines (extOn A ext) _ _)))))))
 
 /-! ## Non-vacuity -/
 
