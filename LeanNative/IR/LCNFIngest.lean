@@ -11,6 +11,7 @@ import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
 import LeanNative.IR.ToolchainOrigin
 import LeanNative.IR.ExpandDel
+import LeanNative.IR.KnownCalls
 
 /-!
 # Direct 1-to-1 `Lean.Compiler.LCNF → LNIR0` Ingest (`LeanNative.IR.LCNFIngest`)
@@ -873,7 +874,8 @@ def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
     else some (info.sym, info.params, info.retTy)
   let constReads := callees.filterMap fun (_, info) =>
     info.constRead?.map fun (cTy, cExpr) => (constReadSym info.sym, cTy, cExpr)
-  return ({ moduleName := moduleName, decls := accepted, externSigs := externSigs,
-            constReads := constReads }, fallbacks)
+  let (kept, refused) := KnownCalls.split { moduleName := moduleName, decls := accepted, externSigs := externSigs,
+                                             constReads := constReads }
+  return (kept, fallbacks ++ refused.map (·, "calls a function without a known signature, or its types disagree"))
 
 end LeanNative.IR.LCNFIngest

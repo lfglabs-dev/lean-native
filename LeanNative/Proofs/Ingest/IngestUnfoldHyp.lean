@@ -129,7 +129,7 @@ theorem rel2_lower_names {pkgPfx callees} : ∀ (l : List (Lean.Compiler.LCNF.De
     l'.map (·.name) = l.map (fun d => mangleDeclName pkgPfx d.name)
   | [], [], _ => rfl
   | a :: as, b :: bs, ⟨hab, hr⟩ => by
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, rfl⟩ := lowerImpureDecl_inv hab
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, rfl⟩ := lowerImpureDecl_inv hab
     simp only [List.map_cons, rel2_lower_names as bs hr]
   | [], _ :: _, h | _ :: _, [], h => h.elim
 
@@ -189,7 +189,7 @@ theorem ingestDecls_find (hm : ingestDecls pkgPfx callees ds = .ok mds)
     (hd : d ∈ ds) (hp : d.params.isEmpty = false) (hl : lowerImpureDecl d pkgPfx 16384 callees = .ok dN) :
     mds.find? (·.name == mangleDeclName pkgPfx d.name) = some dN := by
   have hname : dN.name = mangleDeclName pkgPfx d.name := by
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, rfl⟩ := lowerImpureDecl_inv hl; rfl
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, rfl⟩ := lowerImpureDecl_inv hl; rfl
   rw [← hname]
   exact find_of_nodup_name (ingestDecls_nodup hm hs) (ingestDecls_mem hm hd hp hl)
 

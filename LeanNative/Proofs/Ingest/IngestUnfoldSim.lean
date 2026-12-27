@@ -393,7 +393,7 @@ theorem ingest_sound_SL {lp : LProg} {progN : ProgEnv} {d : Lean.Compiler.LCNF.D
     {args : List Val} {ρ : LEnv} (hbind : bindL? d.params.toList args [] = some ρ)
     {h : Heap} {Q : Val → Heap → Prop} (hev : LCNFEval lp ρ [] h code Q) :
     ∃ envN, bindParamList dN.params args [] = some envN ∧ OmniEval progN envN [] h dN.body Q := by
-  obtain ⟨code', params, ctx1, wrapBody, retTy, body, ctxE, -, hv, hb, -, hc, rfl⟩ := lowerImpureDecl_inv hlow
+  obtain ⟨code', params, ctx1, wrapBody, retTy, body, ctxE, hv, hb, -, hc, rfl⟩ := lowerImpureDecl_inv hlow
   rw [hcode] at hv
   cases hv
   rw [bindParams_eq] at hb

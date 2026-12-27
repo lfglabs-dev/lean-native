@@ -171,7 +171,7 @@ theorem decl_entry_world {d : Lean.Compiler.LCNF.Decl .impure} {pkgPfx : String}
       ∃ envP, bindParamList dN.params (eraseWorld d.params.toList args) [] = some envP ∧
         ∀ (progN : ProgEnv) (h : Heap) (Q : Val → Heap → Prop),
           OmniEval progN envN [] h body Q → OmniEval progN envP [] h dN.body Q := by
-  obtain ⟨code', params, ctx1, wrapBody, retTy, body, ctxE, -, hv, hb, -, hc, rfl⟩ := lowerImpureDecl_inv hlow
+  obtain ⟨code', params, ctx1, wrapBody, retTy, body, ctxE, hv, hb, -, hc, rfl⟩ := lowerImpureDecl_inv hlow
   rw [hcode] at hv
   cases hv
   rw [bindParams_eq] at hb

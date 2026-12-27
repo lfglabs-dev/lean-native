@@ -957,7 +957,7 @@ theorem ingest_sound {lp : LProg} {progN : ProgEnv} {pkgPfx : String}
     fun p hp => notVoidTy_ne (hpv p hp)
   have hEnv := bindL_conf d.params.toList hc (argsConformB_valsConf _ hI.1 hc) hbind
     (show EnvConf [] [] from fun x c hc => by simp [TEnv.cls] at hc)
-  obtain ⟨code', params, ctx1, wrapBody, retTy, body, ctxE, -, hv, hb, -, hl, rfl⟩ := lowerImpureDecl_inv hlow
+  obtain ⟨code', params, ctx1, wrapBody, retTy, body, ctxE, hv, hb, -, hl, rfl⟩ := lowerImpureDecl_inv hlow
   rw [hcode] at hv
   cases hv
   have hb0 := hb

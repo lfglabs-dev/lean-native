@@ -409,26 +409,24 @@ theorem lowerImpureDecl_inv {d : Lean.Compiler.LCNF.Decl .impure} {pkgPfx : Stri
     {callees : List (Lean.Name × CalleeInfo)} {dN : LNIR0.Decl}
     (h : lowerImpureDecl d pkgPfx fuel callees = .ok dN) :
     ∃ code params ctx1 wrapBody retTy body ctxE,
-      d.safe = true ∧ d.value = .code code ∧
+      d.value = .code code ∧
       bindParams { pkgPfx := pkgPfx, callees := callees } d.params.toList = .ok (params, ctx1, wrapBody) ∧
       returnTypeOfExpr? (d.params.size + 4) d.type = .ok retTy ∧
       lowerImpureCode fuel ctx1 code = .ok (body, ctxE) ∧
       dN = { name := mangleDeclName pkgPfx d.name, params := params, retTy := retTy,
              body := wrapBody body, recursive := d.recursive } := by
   unfold lowerImpureDecl at h
-  cases hs : d.safe
-  · simp [hs, bind, Except.bind] at h
-  · cases hp : refusedCallee callees d
-    case true => simp [hs, hp, bind, Except.bind] at h
-    simp only [hs, hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
-    split at h
-    · simp at h
-    · rename_i code hv
-      obtain ⟨⟨params, ctx1, wrapBody⟩, hb, h⟩ := bind_ok.1 h
-      obtain ⟨retTy, hr, h⟩ := bind_ok.1 h
-      obtain ⟨⟨body, ctxE⟩, hc, h⟩ := bind_ok.1 h
-      simp only [Except.ok.injEq] at h
-      exact ⟨code, params, ctx1, wrapBody, retTy, body, ctxE, rfl, hv, hb, hr, hc, h.symm⟩
+  cases hp : refusedCallee callees d
+  case true => simp [hp, bind, Except.bind] at h
+  simp only [hp, Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · simp at h
+  · rename_i code hv
+    obtain ⟨⟨params, ctx1, wrapBody⟩, hb, h⟩ := bind_ok.1 h
+    obtain ⟨retTy, hr, h⟩ := bind_ok.1 h
+    obtain ⟨⟨body, ctxE⟩, hc, h⟩ := bind_ok.1 h
+    simp only [Except.ok.injEq] at h
+    exact ⟨code, params, ctx1, wrapBody, retTy, body, ctxE, hv, hb, hr, hc, h.symm⟩
 
 /-! ## Remaining `let` values: literals, constructors, `reuse`, `box` -/
 
