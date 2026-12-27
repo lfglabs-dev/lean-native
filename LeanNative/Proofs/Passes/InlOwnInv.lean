@@ -7,10 +7,11 @@ Inlining copies call arguments (`dst := copy a`), and `copy` needs a well-formed
 (`InlineDanglingReject`). The simulation therefore runs under a reference-side invariant
 `I F env jps h c` with frame postcondition `Po F`, closed under every `OmniEval` rule (`InvOK`)
 and giving well-formed arguments at every call. `InlOwnOwn` instantiates it with the
-ownership invariant.
+ownership invariant. The optimized program is evaluated by any relation `R` closed under the rules
+(`LaxEval`); if its primitives `ev` do not check `copy`, no invariant is needed.
 
 `IMotive` is what the simulation proves for one reference evaluation: every related optimized
-state evaluates `modeCode M (ic n decls nv nj vo jo c).1`.
+state evaluates `modeCode M (ic n decls nv nj vo jo c).1` in `R`.
 -/
 
 namespace LeanNative.Proofs.Passes.InlOwn
@@ -20,6 +21,7 @@ open LeanNative.IR.LNIR0
 open LeanNative.Semantics
 open LeanNative.Transform.InlineCases
 open LeanNative.Proofs.Passes.InlineShift (EnvSub shiftPs)
+open LeanNative.Proofs.Passes.Lax (Rel OpEval)
 
 /-- Scalar-field arguments, as `OmniEval.alloc` reads them. -/
 def scalarVals (env : VarEnv) (ss : List (VarId × ScalarTy)) : Option (List (ScalarTy × BitVec 64)) :=
@@ -30,9 +32,9 @@ def scalarVals (env : VarEnv) (ss : List (VarId × ScalarTy)) : Option (List (Sc
 
 variable {Fr : Type}
 
-/-- **The reference invariant is closed under evaluation**, and calls get well-formed arguments. -/
-def InvOK (prog : ProgEnv) (I : Fr → VarEnv → JPEnv → Heap → Code → Prop) (Po : Fr → Val → Heap → Prop) :
-    Prop :=
+/-- **The reference invariant is closed under evaluation**, and the primitives `ev` copy call arguments. -/
+def InvOK (prog : ProgEnv) (I : Fr → VarEnv → JPEnv → Heap → Code → Prop) (Po : Fr → Val → Heap → Prop)
+    (ev : OpEval := evalPrimOp) : Prop :=
   (∀ F env jps h x v, I F env jps h (.ret x) → env.lookup? x = some v → Po F v h) ∧
   (∀ F env jps h d t l k, I F env jps h (.letLit d t l k) → I F (env.bind d (evalLit l)) jps h k) ∧
   (∀ F env jps h d t op as k vs v, I F env jps h (.letOp d t op as k) → as.mapM env.lookup? = some vs →
@@ -48,7 +50,7 @@ def InvOK (prog : ProgEnv) (I : Fr → VarEnv → JPEnv → Heap → Code → Pr
   (∀ F env jps h h' s m k v, I F env jps h (.rcDec s m k) → env.lookup? s = some v →
     heapRcDec h v m = some h' → I F env jps h' k) ∧
   (∀ F env jps h d t fn as k vs, I F env jps h (.call d t fn as k) → as.mapM env.lookup? = some vs →
-    ∀ v ∈ vs, valWellFormed h v = true) ∧
+    ∀ v ∈ vs, ev .copy [v] h = some v) ∧
   (∀ F env jps h d t fn as k vs dd ce, I F env jps h (.call d t fn as k) → as.mapM env.lookup? = some vs →
     prog.decls.find? (·.name == fn) = some dd → bindParamList dd.params vs [] = some ce →
     ∃ F', I F' ce [] h dd.body ∧ ∀ v h', Po F' v h' → I F (env.bind d v) jps h' k) ∧
@@ -66,7 +68,7 @@ def InvOK (prog : ProgEnv) (I : Fr → VarEnv → JPEnv → Heap → Code → Pr
     (evalGuard g env h = some true → I F env jps h f) ∧ (evalGuard g env h = some false → I F env jps h r))
 
 /-- **The inlining simulation motive** for one reference evaluation of `c` from `(envR, jpsR, h)`. -/
-def IMotive (progR progO : ProgEnv) (I : Fr → VarEnv → JPEnv → Heap → Code → Prop)
+def IMotive (progR : ProgEnv) (R : Rel) (I : Fr → VarEnv → JPEnv → Heap → Code → Prop)
     (Po : Fr → Val → Heap → Prop) (envR : VarEnv) (jpsR : JPEnv) (h : Heap) (c : Code)
     (Q : Val → Heap → Prop) : Prop :=
   ∀ (F : Fr) (n : Nat) (decls : List Decl) (nv nj vo jo JB L : Nat) (M : Mode) (envO : VarEnv)
@@ -76,7 +78,7 @@ def IMotive (progR progO : ProgEnv) (I : Fr → VarEnv → JPEnv → Heap → Co
     (∀ e ∈ jpsO, e.id < nj ∨ (ic n decls nv nj vo jo c).2.2 ≤ e.id) →
     JsR progR vo jo JB M L envS jpsS jpsR jpsO → ModeAt M L envS jpsS envO jpsO →
     JFresh M (ic n decls nv nj vo jo c).2.2 →
-    Resume progO M L envS jpsS (fun v h => Q v h ∧ Po F v h) Qo →
-    modeCode M (ic n decls nv nj vo jo c).1 = some c' → OmniEval progO envO jpsO h c' Qo
+    Resume R M L envS jpsS (fun v h => Q v h ∧ Po F v h) Qo →
+    modeCode M (ic n decls nv nj vo jo c).1 = some c' → R envO jpsO h c' Qo
 
 end LeanNative.Proofs.Passes.InlOwn

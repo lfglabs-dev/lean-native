@@ -1,4 +1,5 @@
 import LeanNative.Proofs.Passes.InlineFoldFacts
+import LeanNative.Proofs.Passes.LaxEval
 
 /-!
 # `cases` folding: matching, static resolution and copies (`LeanNative.Proofs.Passes.InlineFoldCases`)
@@ -20,6 +21,7 @@ open LeanNative.Transform.InlineCases
 open LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.InlineFrag
 open LeanNative.Proofs.Passes.AiPccJoinProofs (lookup_bind mapM_cons_some)
+open LeanNative.Proofs.Passes.Lax (Rel OpEval CopyOnly Closed copyOnly_prim omniEval_closed)
 
 theorem evalLit_normalized_beq (a l : Lit) :
     (evalLit a.normalized == evalLit l) = (a.normalized == l.normalized) := by
@@ -118,21 +120,21 @@ theorem matchCases_fold {s : Val} {h : Heap} {env : VarEnv} {kenv : KnownEnv} (h
     · cases hM
 
 /-- Sequential `copy`s whose targets are not among their sources bind the source values. -/
-theorem bindCopies_eval {prog : ProgEnv} {J : JPEnv} {h : Heap} {body : Code} {Q : Val → Heap → Prop} :
+theorem bindCopies_eval {ev : OpEval} (hev : CopyOnly ev) {prog : ProgEnv} {R : Rel} (hR : Closed ev prog R) {J : JPEnv} {h : Heap} {body : Code} {Q : Val → Heap → Prop} :
     ∀ (cs : List (VarId × LNIRType × VarId)) (vs : List Val) (env : VarEnv),
       (cs.map (·.2.2)).mapM env.lookup? = some vs → (∀ v ∈ vs, valWellFormed h v = true) →
       (∀ c ∈ cs, ∀ c' ∈ cs, c.1 ≠ c'.2.2) →
-      OmniEval prog (((cs.map (·.1)).zip vs).foldl (fun e (q : VarId × Val) => e.bind q.1 q.2) env) J h body Q →
-      OmniEval prog env J h (bindCopies cs body) Q
+      R (((cs.map (·.1)).zip vs).foldl (fun e (q : VarId × Val) => e.bind q.1 q.2) env) J h body Q →
+      R env J h (bindCopies cs body) Q
   | [], vs, env, hm, _, _, hE => by
     simp only [List.map_nil, List.mapM_nil, Option.pure_def, Option.some.injEq] at hm
     subst hm; exact hE
   | c :: cs, vs, env, hm, hw, hd, hE => by
     rw [List.map_cons] at hm
     obtain ⟨v, vs', hv, hr, rfl⟩ := mapM_cons_some hm
-    refine .letOp (argVals := [v]) (v := v) (by simp [List.mapM_cons, hv]) ?_ ?_
-    · simp [evalPrimOp, hw v List.mem_cons_self]
-    · refine bindCopies_eval cs vs' _ ?_ (fun w hw' => hw w (List.mem_cons_of_mem _ hw'))
+    refine hR.letOp (vs := [v]) (v := v) (by simp [List.mapM_cons, hv]) ?_ ?_
+    · exact hev.1 (by simp [evalPrimOp, hw v List.mem_cons_self])
+    · refine bindCopies_eval hev hR cs vs' _ ?_ (fun w hw' => hw w (List.mem_cons_of_mem _ hw'))
         (fun a ha b hb => hd a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb)) (by simpa using hE)
       rw [mapM_congr (fun y hy => ?_)]
       · exact hr
@@ -243,7 +245,7 @@ theorem resolveCtor_sim {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} {
             refine ⟨_, kvalid_foldl_erase hK (fun y hy => bind_pairs_agree env ob o.objs _ _ y hy),
               ha.1, fun Q hQ => ?_⟩
             simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, List.contains_iff_mem] at hchk
-            refine bindCopies_eval _ (o.objs ++ o.scalars.map fun p => Val.word p.1 (p.1.clamp p.2)) env
+            refine bindCopies_eval copyOnly_prim (omniEval_closed _) _ (o.objs ++ o.scalars.map fun p => Val.word p.1 (p.1.clamp p.2)) env
               ?_ ?_ ?_ ?_
             · rw [List.map_append, o1, s1]; exact mapM_append hob hsc2
             · intro v hv

@@ -38,7 +38,7 @@ theorem invOK_own {prog : ProgEnv} {sig : Sig} {P : String → Bool}
     fun _ _ _ _ _ _ _ _ _ _ _ _ _ hI hm _ ha => oI_alloc hI hm ha,
     fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ⟨_, _, _, _, _, hS, _⟩ => by simp [okCode] at hS,
     fun _ _ _ _ _ _ _ _ _ hI hl hi => oI_rcInc hI hl hi, fun _ _ _ _ _ _ _ _ _ hI hl hD => oI_rcDec hI hl hD,
-    fun _ _ _ _ _ _ _ _ _ _ hI hm => oI_args hI hm,
+    fun _ _ _ _ _ _ _ _ _ _ hI hm v hv => by simp [evalPrimOp, oI_args hI hm v hv],
     fun _ _ _ _ _ _ _ _ _ _ _ _ hI hm hf hb => oI_callInt hsig hOK hI hm hf hb,
     fun _ _ _ _ _ _ _ _ _ _ _ hI hm hf hx => oI_callExt hExt hXS hI hm hf hx,
     fun _ _ _ _ _ _ _ _ _ _ hI hs hm => oI_cases hI hs hm, fun _ _ _ _ _ _ _ _ hI => oI_jp hI,
