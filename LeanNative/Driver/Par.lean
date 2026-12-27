@@ -316,8 +316,9 @@ def sequentialJson (json outBin : String) : Option String → IO String
 /-- The `build-exe` step for `--dataflow-workers`. `(true, _)`: the parallel build was published and reported.
     `(false, refused?)`: build sequentially. -/
 def tryBuild (args : List String) (srcPath : String) (mode : BackendMode) (arch : TargetArch)
-    (ltoMode optFlag outBin recPath : String) (enableDataflow fromOlean : Bool) (start : Nat)
-    (targetDigest : IO String) (stage4Out : String) (facts : Option OptFacts.Sink := none) : IO (Bool × Option Refused) := do
+    (ltoMode : IO String) (optFlag outBin recPath : String) (enableDataflow fromOlean : Bool) (start : Nat)
+    (targetDigest : IO String) (stage4Out : String) (facts : Option OptFacts.Sink := none) :
+    IO (Bool × Option Refused) := do
   let some W ← IO.ofExcept (workersOf args mode enableDataflow fromOlean (← glibcHost)) | return (false, none)
   match ← buildParallel srcPath mode arch ltoMode optFlag outBin W (← ingestMutantFromEnv)
       (facts := facts) with

@@ -18,6 +18,7 @@
     },
     "families": {
       "AMDGPU.HsacoTV": 14,
+      "Analysis.RangePlan": 1,
       "Backend.LLVMAst": 1,
       "Backend.SimdChoose": 2,
       "CUDA.barExchangeKernel_eval": 1,
@@ -150,9 +151,9 @@
       "LL.threads_ok_orc": 1,
       "Proofs.Continuity": 254,
       "Proofs.Equivalence": 6,
-      "Proofs.Ingest": 169,
-      "Proofs.Lowering": 58,
-      "Proofs.Passes": 786,
+      "Proofs.Ingest": 178,
+      "Proofs.Lowering": 61,
+      "Proofs.Passes": 790,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -909,12 +910,20 @@
       "SPIRV.zeroWordCount_refuted": 1,
       "Semantics.ExternDet": 1,
       "Semantics.ExternSerial": 1,
-      "Semantics.LCNFImpure": 2,
+      "Semantics.LCNFImpure": 6,
       "Semantics.OmniEval": 3,
       "Semantics.RefinesOn": 4,
       "Semantics.Wave1Specs": 96,
       "Semantics.Wave2Specs": 43,
       "Tests.RV32Anf": 13,
+      "Transform.CopyForward": 1,
+      "Transform.Decision": 9,
+      "Transform.FoldScalarInit": 2,
+      "Transform.InlineCases": 1,
+      "Transform.NatCountdownSpec": 2,
+      "Transform.PerceusReuse": 1,
+      "Transform.SinkBoxDrop": 1,
+      "Transform.UnboxScalarTuple": 5,
       "Transform.optimizeModuleCore_eq": 1,
       "U.split_val": 1,
       "adler_eq": 1,
@@ -944,8 +953,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2544,
-    "pure_kernel_theorem_unique": 2544,
+    "pure_kernel_theorem_entries": 2587,
+    "pure_kernel_theorem_unique": 2587,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -965,7 +974,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "474f29696d6a7f9e925641ede59d77c4ff78dcda9ace49549ee8d85ba26a418f",
+  "continuity_tree_sha256": "1212208a2b6d6725e0237ee11ff6257e672d054eb40110edcc631c1a3912a16d",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1933,7 +1942,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "e3b6dc1313cf3478b7db3f5b714f506180d10bbd739da2e31c1f0560290db233",
+  "evidence_tree_sha256": "77d12ad863c74f70f92b916b532009417725656f768962c7633e284c8787732f",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2142,7 +2151,7 @@
       }
     ]
   },
-  "git_revision": "3ba53c7eec911a6552432533f7616c9d483c93b0",
+  "git_revision": "49efa96d38e35ec0b7edfc3cae22bad568083b5d",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3137,11 +3146,11 @@
         "path": "runtime/lean_native_rt.c"
       },
       {
-        "lines": 880,
+        "lines": 883,
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1236,
+        "lines": 1247,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
