@@ -25,6 +25,16 @@ public section
 @[noinline] def fresh (f : Array UInt64 → UInt64 → UInt64) (n : Nat) (x acc : UInt64) :=
   f (input n x) acc
 
+-- Build both layouts even when using the original. Stable partition preserves
+-- the exact sequence fed to the rolling hash, not just its cardinality.
+@[noinline] def layouts (xs : Array UInt64) (limit : UInt64) := Id.run do
+  let mut grouped := Array.emptyWithCapacity xs.size
+  for x in xs do
+    if x &&& 255 < limit then grouped := grouped.push x
+  for x in xs do
+    if x &&& 255 >= limit then grouped := grouped.push x
+  return (xs, grouped)
+
 def main (args : List String) : IO Unit := do
   let mode :: size :: rounds :: usage :: extra := args | throw (IO.userError "mode size rounds usage [limit]")
   let n := size.toNat!
@@ -39,6 +49,11 @@ def main (args : List String) : IO Unit := do
     for i in [:count] do acc := fresh f n (187 + i.toUInt64) acc
   else if usage == "shared" then
     let a := input n 187
+    for _ in [:count] do acc := f a acc
+  else if usage == "mixed" || usage == "grouped" then
+    let [limit] := extra | throw (IO.userError "expected limit")
+    let (mixed, grouped) := layouts (input n 187) limit.toNat!.toUInt64
+    let a := if usage == "mixed" then mixed else grouped
     for _ in [:count] do acc := f a acc
   else throw (IO.userError "unknown usage")
   IO.println s!"{acc}"

@@ -67,11 +67,14 @@ def check_outputs(cases):
         limit = c['limit'] if c['mode'] == 'threshold' else 1
         h = 187
         hits = 0
+        outcomes = []
         for j in range(c['rounds']):
             seed = 187 + (j if c['usage'] == 'fresh' else 0)
             for _ in range(c['n']):
                 seed = (seed * 6364136223846793005 + 1) % (2**64)
                 x = seed >> 16
+                if j == 0 and c['usage'] in ('mixed', 'grouped'):
+                    outcomes.append((x & 255) < limit)
                 if c['mode'] == 'map':
                     h = (h + x + 1) % (2**64)
                 elif (x & 255) < limit:
@@ -79,11 +82,15 @@ def check_outputs(cases):
                     hits += 1
         if not all(int(s['output']) == h for row in c['blocks'] for s in row.values()):
             raise ValueError('independent reference mismatch')
+        if outcomes:
+            if c['usage'] == 'grouped':
+                outcomes.sort(reverse=True)
+            c['expectedTransitionsPerArray'] = sum(a != b for a, b in zip(outcomes, outcomes[1:]))
         if c['mode'] != 'map':
             c['filterHits'] = hits
 
 
-def run(work, selectivity, seed):
+def run(work, selectivity, patterns, seed):
     os.environ['ELAN_TOOLCHAIN'] = Path('lean-toolchain').read_text().strip()
     driver = os.environ.get('LEAN_PATH')
     if not driver or len(os.sched_getaffinity(0)) != 1:
@@ -95,7 +102,10 @@ def run(work, selectivity, seed):
     if builds['A']['sha256'] != builds['A2']['sha256']:
         raise ValueError('control binaries differ')
     rng = random.Random(seed)
-    if selectivity:
+    if patterns:
+        cases = [('threshold', usage, 65536, 64, limit) for usage in ('mixed', 'grouped')
+                 for limit in (1, 16, 64, 128)]
+    elif selectivity:
         cases = [('threshold', usage, 65536, 16, limit) for usage in ('fresh', 'shared')
                  for limit in (0, 1, 4, 16, 64, 128, 256)]
     else:
@@ -106,13 +116,17 @@ def run(work, selectivity, seed):
     check_outputs(results)
     return dict(lean=subprocess.check_output(['lean', '--version'], text=True).strip(),
                 arch=platform.machine(), affinity=sorted(os.sched_getaffinity(0)), setupNs=setup,
+                sourceHashes={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in
+                              [Path(__file__), Path(__file__).with_name('Regimes.lean')]},
                 builds=builds, shuffleSeed=seed, cases=results)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--selectivity', action='store_true')
+    sweep = parser.add_mutually_exclusive_group()
+    sweep.add_argument('--selectivity', action='store_true')
+    sweep.add_argument('--patterns', action='store_true')
     parser.add_argument('--shuffle-seed', type=int, default=187)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        print(json.dumps(run(Path(work), args.selectivity, args.shuffle_seed), separators=(',', ':')))
+        print(json.dumps(run(Path(work), args.selectivity, args.patterns, args.shuffle_seed), separators=(',', ':')))

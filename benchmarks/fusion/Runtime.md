@@ -105,6 +105,27 @@ host, not generalization to other
 inputs, architectures or compiler versions. No observed boundary is a rule
 for the optimizer.
 
+### Matched predicate outcomes
+
+Use `--patterns --shuffle-seed 187` and repeat with `--shuffle-seed 3391`.
+Both runs use the same data but different timing orders (in contrast to the
+two #491 runs, which used the same shuffle). For each runtime limit, both
+layouts are built once per process. `mixed` uses the original 65536 values;
+`grouped` uses a stable partition with matches first. This preserves even the
+order of the accepted values passed to the hash. Both reuse one array for 64
+rounds. `filterHits` covers all rounds; `expectedTransitionsPerArray` counts
+adjacent changes in the modeled predicate, excluding round boundaries. Neither
+is a hardware counter. Edge sizes check cross-build agreement only; the Python
+reference checks every measured output against the original accepted sequence.
+The script and Lean fixture hashes identify the two input files, not a build
+attestation.
+
+Compare paired runtime ratios within each layout. Construction, layout
+selection, memory locality, closure dispatch and process overhead remain in
+the timings. Changing input order need not change branch misses, or even
+produce a machine branch. No causal inference about branch prediction follows
+without inspecting the optimized code and collecting independent evidence.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
