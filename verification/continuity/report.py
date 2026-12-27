@@ -18,7 +18,8 @@ PROGRAM = '06158393b527f70bbbd00bc8e4f2a92d0294a541332b0c9795b89f76e4814891'
 INPUTS = ['LeanNative', 'LeanNative.lean', 'LeanNativeAMDGPU.lean', 'LeanNativeCUDA.lean', 'LeanNativeEmbedded.lean',
           'LeanNativeMetal.lean', 'LeanNativeProofs.lean', 'LeanNativeTPU.lean', 'LeanNativeTests.lean',
           'runtime', 'TRUSTED.md', 'lean-toolchain',
-          'lake-manifest.json', 'lakefile.lean', SIP]
+          'lake-manifest.json', 'lakefile.lean', SIP,
+          *(f'verification/continuity/{f}' for f in ('proof_map.py', 'map.json', 'ownership.py', 'ownership.json'))]
 
 HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
 X86_ROTL64_SIP_HEX = '4889f14889f848d3c0f6c13f480f44c7c3'

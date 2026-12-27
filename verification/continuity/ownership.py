@@ -11,7 +11,9 @@ the test shows single runs. Neither proves it.
 """
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -311,7 +313,12 @@ def observe(rows, root):
         shims = (root / "runtime/lean_native_rt.c").read_text()
         main.write_text(shims + source)
         exe = Path(tmp) / "main"
-        subprocess.run(["clang", "-O1", "-I", prefix / "include", "-o", exe, main, "-L", prefix / "lib/lean", "-lleanshared",
+        # The toolchain has a `clang` of its own that finds no `stddef.h`; it can stand first in PATH.
+        path = os.pathsep.join(p for p in os.get_exec_path() if Path(p).resolve() != (prefix / "bin").resolve())
+        clang = shutil.which("clang", path=path)
+        if clang is None:
+            raise SystemExit("no clang in PATH beside the one of the toolchain")
+        subprocess.run([clang, "-O1", "-I", prefix / "include", "-o", exe, main, "-L", prefix / "lib/lean", "-lleanshared",
                         "-lInit_shared", "-lpthread"], check=True)
         run = subprocess.run([exe], capture_output=True, text=True, env={"LD_LIBRARY_PATH": str(prefix / "lib/lean")}, timeout=60)
     lines = run.stdout.splitlines()

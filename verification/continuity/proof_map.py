@@ -36,6 +36,42 @@ GIVERS = {
     'run': 'only says which function, arguments and evaluation the statement is about',
 }
 CLOSED = ('step', 'run')
+# The forms that a closed premise may have, by law. The list is here and not in `map.json`: calling an open premise closed
+# then needs a change of this file too. A law of the runtime, a checker or a condition on the entry state has none of them.
+_NAME = r"[\w₀-₉']+"
+_PROGRAM = (rf'(?:P|lp|prog|\(LeanNative\.Proofs\.Passes\.ModRefines\.progOf ext {_NAME}\)|\(LeanNative\.Replace\.sourceProg P f k g\)|'
+            r"\(ThreadRules\.progOf A m'\)|\{ decls := m\.decls, extCall := E \})")
+_RUN = rf'LeanNative\.Semantics\.(?:LCNFImpure\.LCNFEval|OmniEval) {_PROGRAM} '
+_STEPS = ('LeanNative.Backend.LLVMAst.parseModule', 'LeanNative.IR.LCNFIngest.lowerImpureDecl', 'LeanNative.Replace.install',
+          'LeanNative.Dataflow.checkedCandidate', 'LeanNative.Backend.LLVMLower.lowerModuleChecked',
+          'LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr?', 'LeanNative.Backend.LLVMLower.verifyModuleRoundtrip',
+          'ThreadRules.installPar', 'ThreadRules.markPar', 'ThreadRules.markSum', 'ThreadRules.markFold', 'Entry.compile',
+          'ArmLower.compile', 'X86Lower.compile', 'Entry.emitPlan', 'Entry.mixPlan', 'Image.view')
+CLOSED_SHAPES = {
+    'run': [
+        _RUN + r'(?!.*→).*',                                              # the evaluation
+        r'∀ \((?:h\'|v) : [^→]* → (?:[^→]* → )?' + _RUN + r'(?!.*→).*',      # the evaluation of what follows a call
+        rf'LeanNative\.Semantics\.(?:LCNFImpure\.bindL\?|bindParamList) dL?\.params(?:\.toList)? {_NAME} \[\] = some (?:ρ|env)',
+        rf'List\.find\? \(fun (?:x => x\.name|c => c\.fst) == [\w.]+\) [^=]* = some (?:d|fn|\(sym, src\))',
+        r'dL?\.value = Compiler\.LCNF\.DeclValue\.code code',
+        rf"(?:{_NAME}|\(d, d'\)) ∈ [^∀∃→¬=]*", r'\(fun x => x ∈ S\) fn', r"P\.decls = m'?\.decls",
+        r'env\.lookup\? x = some (?:v|\(LeanNative\.Semantics\.Val\.ptr a\))',
+        r'(?:ext|LeanNative\.Proofs\.Passes\.Own\.extConst) (?:fn|r\.fst) args h Q', r'LeanNative\.Proofs\.Passes\.Own\.Reach R h c',
+        r'r\.snd\.snd = (?:true|false)', r's\.fst = f', r'Entry\.Word [αβ] [nm]', r'X86Lower\.Item',
+        r'\(LeanNative\.Proofs\.Continuity\.selected filePath raw fb arch\)\.findDecl\? name = none',
+        r'¬\(xs\.size < 2 \^ 59 ∧ z &&& 3#64 = 3#64\) → Q .*', r'∀ \(r : BitVec 64\), r ≠ 0#64 → Q .*'],  # what the caller wants of the result
+    'step': [
+        '(?:' + '|'.join(map(re.escape, _STEPS)) + r") (?!.* = .* = )[^→]* = (?:some|Except\.ok) .*",
+        r'l\.term\? = some \(o, e\)', r'Entry\.cpuWordBytes = some bytes',
+        r'(?:rep|r)\.view\.machine = Image\.Machine\.(?:aarch64|x86_64)', r'\(Entry\.receipt .*\)\.accepted = true'],
+    'fuel': [r'k₀ ≤ k', r'16384 ≤ k', r'4097 \* .*\.length(?: \+ 4096)? ≤ k'],
+    'concrete': [r'p &&& 1#64 = [01]#64'],
+    'arrays-mem': [r'ThreadRules\.Arrays'],
+    'mc-rule': [r'Entry\.Rule'],
+    # Only inside a definition of `result_shapes`, or behind the state that a result speaks about.
+    'gives': [r'st\.mem = μ', r'st\.globals = gl', r'F ≤ f', r'p ∈ ps', r'i < u\.size', r'm\.phys x = m\.phys \(b \+ a \+ i\)',
+              r'∀ \(p : Image\.Patch\), p ∈ ps → i < p\.start ∨ p\.stop ≤ i', r'(?:rep|r)\.view\.machine = Image\.Machine\.x86_64'],
+}
 AXIOMS = ('propext', 'Classical.choice', 'Quot.sound')
 ROLES = ('general', 'instance', 'refutation', 'support')
 
@@ -205,9 +241,10 @@ def check_edge(root: Path, data: dict, edge: dict, errors: list[str]) -> None:
         if ref['role'] == 'general':
             general.append(ref['name'])
     left = open_premises(data, edge)
-    if cls == 'proved' and (not general or left):
-        errors.append(f'{at}: called proved, but ' + (f'these premises are open: {left}' if general else 'no general theorem'))
-    if cls == 'conditionally proved' and (not general or not left):
+    if cls == 'proved' and (not general or left or edge.get('assumes')):
+        errors.append(f'{at}: called proved, but ' + ('no general theorem' if not general else
+                      f'these premises are open: {left}' if left else 'it names an assumption'))
+    if cls == 'conditionally proved' and (not general or not (left or edge.get('assumes'))):
         errors.append(f'{at}: called conditionally proved, but ' +
                       ('no premise is open' if general else 'no general theorem'))
     if cls == 'validated' and not edge.get('checkers'):
@@ -269,6 +306,10 @@ def check(root: Path, data: dict) -> list[str]:
         for p in t['premises']:
             if p.get('law') not in data['laws']:
                 errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} has no known law")
+            elif data['laws'][p['law']]['by'] in CLOSED and not any(re.fullmatch(s, p['type']) for s in CLOSED_SHAPES.get(p['law'], ())):
+                errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is called closed ({p['law']}), but has none of its forms")
+            elif p['law'] == 'gives' and not p['in']:
+                errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is not part of a result")
     for name, law in data['laws'].items():
         if law['by'] not in GIVERS:
             errors.append(f"law {name}: unknown giver {law['by']}")
@@ -339,7 +380,7 @@ def render(data: dict) -> str:
     out += [line for line in data['intro']] + ['']
     out += ['## Classes', '',
             '- **proved**: a theorem for all inputs; no premise is open.',
-            '- **conditionally proved**: a theorem, and premises that are open. Each is named below, with who gives it.',
+            '- **conditionally proved**: a theorem, and premises that are open or an assumption beside it. Each is named below.',
             '- **validated**: a checker looks at each program or build.',
             '- **tested**: only tests.',
             '- **trusted**: assumed.', '',
@@ -356,7 +397,9 @@ def render(data: dict) -> str:
         left = open_premises(data, e)
         count = {g: sum(laws[x]['by'] == g for x in left) for g in GIVERS}
         rows.append([f"[{e['id']}](#{e['id']})", f"{e['from']} → {e['to']}", f"**{e['class']}**",
-                     '; '.join(f'{n} {g}' for g, n in count.items() if n) or '-'])
+                     '; '.join([f'{n} {g}' for g, n in count.items() if n] +
+                               ['none; one assumption beside the theorems'] * bool(e['class'] == 'conditionally proved' and e.get('assumes')))
+                     or '-'])
     out += table(['Edge', 'From → to', 'Class', 'Open premises of its general theorems'], rows)
     for e in data['edges']:
         out += [f"### {e['id']}", '', f"{e['from']} → {e['to']}. **{e['class']}**. Routes: "

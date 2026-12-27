@@ -16,13 +16,17 @@ What the checks say:
   `AxiomAudit`; the class of an edge agrees with the premises of its theorems; this page is what the data gives.
 - `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the
   definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.
-- No check: whether the sentence for a premise is a good description of its Lean text, and whether a theorem speaks about the
-  function that production runs. Both were done by reading.
+- A premise that is called closed (given by `step` or `run`) must have one of the forms in `CLOSED_SHAPES` in `proof_map.py`.
+  So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.
+- No check: whether the sentence for a premise is a good description of its Lean text, which of the open laws it belongs to,
+  and whether a theorem speaks about the function that production runs. These were done by reading.
+- No check in the map: what a definition inside a premise or an equation means. When `validateDecl` accepts more, the text of the
+  theorems stays the same. Such a change is in the compiler sources, whose digest `report.py` compares (`TREE`).
 
 ## Classes
 
 - **proved**: a theorem for all inputs; no premise is open.
-- **conditionally proved**: a theorem, and premises that are open. Each is named below, with who gives it.
+- **conditionally proved**: a theorem, and premises that are open or an assumption beside it. Each is named below.
 - **validated**: a checker looks at each program or build.
 - **tested**: only tests.
 - **trusted**: assumed.
@@ -57,20 +61,20 @@ Who gives a premise:
 | [front](#front) | Lean source file → elaborated environment | **trusted** | - |
 | [olean](#olean) | compiled module (.olean) → environment and impure LCNF | **trusted** | - |
 | [lcnf](#lcnf) | declaration in the environment → impure LCNF body | **trusted** | - |
-| [fold](#fold) | impure LCNF → impure LCNF with constants of known value replaced | **proved** | - |
-| [ingest](#ingest) | impure LCNF → LNIR0 | **conditionally proved** | 8 runtime law; 13 nobody |
-| [dataflow](#dataflow) | LNIR0 → LNIR0 with rewritten loops | **proved** | - |
+| [fold](#fold) | impure LCNF → impure LCNF with constants of known value replaced | **conditionally proved** | 1 runtime law |
+| [ingest](#ingest) | impure LCNF → LNIR0 | **conditionally proved** | 9 runtime law; 14 nobody |
+| [dataflow](#dataflow) | LNIR0 → LNIR0 with rewritten loops | **conditionally proved** | none; one assumption beside the theorems |
 | [opt](#opt) | LNIR0 → optimized LNIR0 | **conditionally proved** | 10 runtime law; 5 nobody |
 | [offer](#offer) | a theorem `f = k.denote` in the program → accepted kernel term k | **validated** | - |
 | [handover](#handover) | module, stock C and proof in `build-exe` → the same in the process `kernel-install` | **trusted** | - |
-| [install](#install) | optimized LNIR0 → LNIR0 with the body of f replaced by `lower f k` | **conditionally proved** | 1 runtime law; 3 checked per program; 1 nobody |
+| [install](#install) | optimized LNIR0 → LNIR0 with the body of f replaced by `lower f k` | **conditionally proved** | 1 runtime law; 3 checked per program; 2 nobody |
 | [cone](#cone) | optimized LNIR0 → the declarations that become native | **conditionally proved** | 1 checked per program; 1 nobody |
 | [whole](#whole) | optimized LNIR0 → the same module without outside signatures | **tested** | - |
 | [par-plan](#par-plan) | LNIR0 function and its Lean source → plan of a loop (sum or fold) | **conditionally proved** | 1 runtime law |
 | [par-install](#par-install) | closed LNIR0 with the marked loop → LNIR0 with a parallel start and its workers | **conditionally proved** | 4 runtime law; 6 nobody |
 | [lower](#lower) | selected LNIR0 → LLVM syntax tree | **conditionally proved** | 5 runtime law; 8 nobody |
 | [heap](#heap) | heap of LNIR0 (objects) → bytes in memory and calls of the runtime | **conditionally proved** | 6 runtime law; 5 nobody |
-| [par-lower](#par-lower) | LNIR0 with the threaded loop → LLVM syntax tree with calls of pthreads | **conditionally proved** | 3 runtime law; 1 checked per program; 2 nobody |
+| [par-lower](#par-lower) | LNIR0 with the threaded loop → LLVM syntax tree with calls of pthreads | **conditionally proved** | 3 runtime law; 1 checked per program; 3 nobody |
 | [attrs](#attrs) | LLVM syntax tree → the same with extension attributes | **conditionally proved** | 1 nobody |
 | [print](#print) | LLVM syntax tree → LLVM text | **proved** | - |
 | [stock](#stock) | environment and list of native declarations → stock C without the native functions | **trusted** | - |
@@ -89,7 +93,7 @@ Who gives a premise:
 | [mc-load](#mc-load) | linked file → memory of the process | **trusted** | - |
 | [mc-word](#mc-word) | instructions `cpuid` and `xgetbv` → the word that says which features the processor has | **conditionally proved** | 1 runtime law; 1 nobody |
 | [mc-call](#mc-call) | a call of the entry in the linked file → the result of the Lean function in registers and memory | **conditionally proved** | 2 runtime law; 2 checked per program; 6 nobody |
-| [mc-wrapper](#mc-wrapper) | LNIR0 wrapper around the entry → the array that the Lean function gives | **conditionally proved** | 1 runtime law; 1 nobody |
+| [mc-wrapper](#mc-wrapper) | LNIR0 wrapper around the entry → the array that the Lean function gives | **conditionally proved** | 1 runtime law; 3 nobody |
 | [mc-cpu](#mc-cpu) | step of the CPU model → step of the processor | **trusted** | - |
 
 ### front
@@ -139,7 +143,7 @@ Tests: `LeanNative/Tests/ContinuitySliceTests.lean` (in CI) fixes the LCNF of on
 
 ### fold
 
-impure LCNF → impure LCNF with constants of known value replaced. **proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
+impure LCNF → impure LCNF with constants of known value replaced. **conditionally proved**. Routes: `hybrid`, `hybrid-off`, `olean`, `kernel`, `threads`, `dataflow`, `emit-llvm`, `lnir`.
 
 Done by:
 
@@ -147,7 +151,7 @@ Done by:
 
 Theorems:
 
-- general, `LeanNative/Proofs/Ingest/ConstFoldSound.lean`: `fold_sound`. No open premise.
+- general, `LeanNative/Proofs/Ingest/ConstFoldSound.lean`: `fold_sound`. Open premises: [constant-body](#law-constant-body).
 
 Not covered:
 
@@ -174,9 +178,9 @@ Theorems:
 - general, `LeanNative/Proofs/Ingest/IngestPart.lean`: `ingest_sound_closed`. The meaning is kept, for one function and what it reaches. Nothing is asked of the rest of the file. Open premises: [part-closed](#law-part-closed), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [inputs-conform](#law-inputs-conform).
 - general, `LeanNative/Proofs/Ingest/IngestPart.lean`: `ingest_sound_part`. The same when the function calls others that are outside the fragment: they become a premise. Open premises: [part-checked](#law-part-checked), [part-outside](#law-part-outside), [shim-agree](#law-shim-agree), [inputs-conform](#law-inputs-conform).
 - general, `LeanNative/Proofs/Continuity/IngestPartEmit.lean`: `lcnf_part_emit_llvm_sim_fn`. From LCNF to the emitted LLVM text, for one function and what it reaches; scalar functions. Open premises: [part-closed](#law-part-closed), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-emit-ok](#law-pipe-emit-ok), [inputs-conform](#law-inputs-conform), [adm](#law-adm), [obs-closed](#law-obs-closed), [args-ll](#law-args-ll), [args-norm](#law-args-norm).
-- general, `LeanNative/Proofs/Ingest/IngestSoundFinal.lean`: `ingest_sound_final`. The older form: its conditions are about the whole file. Open premises: [prog-in-fragment](#law-prog-in-fragment), [prog-sim-frag](#law-prog-sim-frag), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [mangle-inj](#law-mangle-inj), [inputs-conform](#law-inputs-conform).
-- general, `LeanNative/Proofs/Ingest/ConstFoldSound.lean`: `ingest_sound_folded`. The same with the constant folding in front. Open premises: [prog-in-fragment](#law-prog-in-fragment), [prog-sim-frag](#law-prog-sim-frag), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [mangle-inj](#law-mangle-inj), [inputs-conform](#law-inputs-conform).
-- general, `LeanNative/Proofs/Continuity/IngestEmitContinuity.lean`: `lcnf_pipeline_emit_llvm_sim_fn`. From LCNF to the emitted LLVM text; scalar functions. Open premises: [prog-in-fragment](#law-prog-in-fragment), [prog-sim-frag](#law-prog-sim-frag), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [mangle-inj](#law-mangle-inj), [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-emit-ok](#law-pipe-emit-ok), [inputs-conform](#law-inputs-conform), [adm](#law-adm), [obs-closed](#law-obs-closed), [args-ll](#law-args-ll), [args-norm](#law-args-norm).
+- general, `LeanNative/Proofs/Ingest/IngestSoundFinal.lean`: `ingest_sound_final`. The older form: its conditions are about the whole file. Open premises: [prog-in-fragment](#law-prog-in-fragment), [prog-sim-frag](#law-prog-sim-frag), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [driver-list](#law-driver-list), [mangle-inj](#law-mangle-inj), [inputs-conform](#law-inputs-conform).
+- general, `LeanNative/Proofs/Ingest/ConstFoldSound.lean`: `ingest_sound_folded`. The same with the constant folding in front. Open premises: [prog-in-fragment](#law-prog-in-fragment), [prog-sim-frag](#law-prog-sim-frag), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [driver-list](#law-driver-list), [mangle-inj](#law-mangle-inj), [inputs-conform](#law-inputs-conform), [constant-body](#law-constant-body).
+- general, `LeanNative/Proofs/Continuity/IngestEmitContinuity.lean`: `lcnf_pipeline_emit_llvm_sim_fn`. From LCNF to the emitted LLVM text; scalar functions. Open premises: [prog-in-fragment](#law-prog-in-fragment), [prog-sim-frag](#law-prog-sim-frag), [ext-results](#law-ext-results), [oracle-agree](#law-oracle-agree), [shim-agree](#law-shim-agree), [driver-list](#law-driver-list), [mangle-inj](#law-mangle-inj), [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-emit-ok](#law-pipe-emit-ok), [inputs-conform](#law-inputs-conform), [adm](#law-adm), [obs-closed](#law-obs-closed), [args-ll](#law-args-ll), [args-norm](#law-args-norm).
 - instance, `LeanNative/Proofs/Ingest/IngestPartWitness.lean`: `part_sound_callInc`. A file that the older theorem refuses, and a function in it to which the new one applies. No open premise.
 - refutation, `LeanNative/Proofs/Ingest/IngestPartWitness.lean`: `whole_rejected`, `open_part_rejected`, `tabled_callee_rejected`, `wrong_module_rejected`. No open premise.
 - support, `LeanNative/Proofs/Ingest/IngestPart.lean`: `loweredIn_ingest`. Open premises: [part-checked](#law-part-checked).
@@ -195,13 +199,15 @@ Tests: `LeanNative/Tests/IngestCliGateTests.lean` (in CI); `LeanNative/Tests/Ing
 
 ### dataflow
 
-LNIR0 → LNIR0 with rewritten loops. **proved**. Routes: `threads`, `dataflow`.
+LNIR0 → LNIR0 with rewritten loops. **conditionally proved**. Routes: `threads`, `dataflow`.
 
 Done by:
 
 - `stockCandidates` in `LeanNative/Driver/BuildExe.lean`, called from `classifyAndEmitSource`
 - `wireCheckedDataflowModule` in `LeanNative/Driver/BuildExe.lean`, called from `classifyFromIngested`
 - `tryCheckedDataflow` in `LeanNative/Driver/BuildExe.lean`, called from `wireCheckedDataflowModule`
+
+Assumed: The old body, made by Lean's compiler, computes the kernel term of the source. The theorems compare the new body with that term, not with the old body.
 
 Theorems:
 
@@ -210,7 +216,7 @@ Theorems:
 
 Not covered:
 
-- The new body is proved equal to the kernel term of the source, in the empty program and the empty heap. That the old body, made by Lean's compiler, equals the same term is the assumption of the edge `lcnf`.
+- The new body is proved equal to the kernel term of the source, in the empty program and the empty heap.
 - Which candidates are left out so that stock C and native code agree (`reachedCalls`, `exactEq`) is by reading.
 
 Tests: `LeanNative/Tests/DataflowLowerTests.lean` (not in CI); `LeanNative/Tests/DataflowRecurrenceTests.lean` (not in CI).
@@ -238,7 +244,7 @@ Theorems:
 - refutation, `LeanNative/Proofs/Passes/OwnTable.lean`: `giveBorrowed_not_rowLaw`. A function that returns a borrowed reference breaks the law of a row. So `array_get_borrowed` and its like have none. No open premise.
 - support, `LeanNative/Transform/Pipeline.lean`: `optimizeModuleCore_eq`. The driver's function is the proved one without its records. No open premise.
 - support, `LeanNative/Proofs/Passes/InlineForward.lean`: `guard_eq`. The first stage is `InlineCases` where the check succeeds, and does nothing elsewhere. No open premise.
-- support, `LeanNative/Proofs/Passes/InlineForward.lean`: `guardForward_modRefines`. So the first two stages together refine every module. Open premises: [ext-norm](#law-ext-norm), [obs-closed](#law-obs-closed).
+- support, `LeanNative/Proofs/Passes/InlineForward.lean`: `guardForward_modRefines`. So the first two stages together refine every module. Open premises: [ext-norm](#law-ext-norm), [adm](#law-adm), [obs-closed](#law-obs-closed).
 - support, `LeanNative/Proofs/Passes/PipelineRefines.lean`: `optimizeModule_refines`. Older form; its user must show that the first stage is right and that no reused cell is shared. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [inline-premise](#law-inline-premise), [local-unique](#law-local-unique), [nat-shim](#law-nat-shim), [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [adm-start](#law-adm-start), [obs-closed](#law-obs-closed).
 - instance, `LeanNative/Proofs/Passes/PipelineUp.lean`: `projModule_run`. The theorem used on one run; all premises hold together, for a model of the runtime. No open premise.
 - instance, `LeanNative/Proofs/Passes/PipelineInline.lean`: `typeModule_run`. The same for a module that the check of the first stage refuses. No open premise.
@@ -304,10 +310,11 @@ Checked by:
 
 Theorems:
 
-- general, `LeanNative/Proofs/Replace/InstallProof.lean`: `install_ok`. No open premise.
-- general, `LeanNative/Proofs/Replace/InstallProof.lean`: `install_source`. Open premises: [gate-accept](#law-gate-accept), [k-wf](#law-k-wf).
-- general, `LeanNative/Proofs/Replace/CallersProof.lean`: `every_call_words`, `installed_program`. Open premises: [k-wf](#law-k-wf), [gate-accept](#law-gate-accept), [calls-with-words](#law-calls-with-words), [outside-ok](#law-outside-ok), [args-words](#law-args-words).
-- support, `LeanNative/Proofs/Replace/LowerProof.lean`: `lower_ok`. Open premises: [k-wf](#law-k-wf).
+- general, `LeanNative/Proofs/Replace/InstallProof.lean`: `install_ok`. Open premises: [calls-with-words](#law-calls-with-words).
+- general, `LeanNative/Proofs/Replace/InstallProof.lean`: `install_source`. Open premises: [gate-accept](#law-gate-accept), [k-wf](#law-k-wf), [calls-with-words](#law-calls-with-words).
+- general, `LeanNative/Proofs/Replace/CallersProof.lean`: `every_call_words`. Open premises: [k-wf](#law-k-wf), [gate-accept](#law-gate-accept), [calls-with-words](#law-calls-with-words), [outside-ok](#law-outside-ok), [args-words](#law-args-words).
+- general, `LeanNative/Proofs/Replace/CallersProof.lean`: `installed_program`. Open premises: [k-wf](#law-k-wf), [gate-accept](#law-gate-accept), [kernel-there](#law-kernel-there), [calls-with-words](#law-calls-with-words), [outside-ok](#law-outside-ok), [args-words](#law-args-words).
+- support, `LeanNative/Proofs/Replace/LowerProof.lean`: `lower_ok`. Open premises: [k-wf](#law-k-wf), [kernel-there](#law-kernel-there), [calls-with-words](#law-calls-with-words).
 
 Not covered:
 
@@ -364,8 +371,8 @@ Theorems:
 - general, `LeanNative/Proofs/Par/Recognise.lean`: `markPar_sound`. No open premise.
 - general, `LeanNative/Proofs/Par/Sum.lean`: `markSum_sound`. No open premise.
 - general, `LeanNative/Proofs/Par/MarkFold.lean`: `markFold_sound`. Open premises: [array-size](#law-array-size).
-- support, `LeanNative/Proofs/Par/Sum.lean`: `sum_module_source`. Joins the plan with the LLVM module; its premises count at `par-lower`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
-- support, `LeanNative/Proofs/Par/MarkFold.lean`: `fold_module_source`. Joins the plan with the LLVM module; its premises count at `par-lower`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- support, `LeanNative/Proofs/Par/Sum.lean`: `sum_module_source`. Joins the plan with the LLVM module; its premises count at `par-lower`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [start-address](#law-start-address), [par-threads](#law-par-threads), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- support, `LeanNative/Proofs/Par/MarkFold.lean`: `fold_module_source`. Joins the plan with the LLVM module; its premises count at `par-lower`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [start-address](#law-start-address), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
 
 Not covered:
 
@@ -434,9 +441,11 @@ Theorems:
 - general, `LeanNative/Proofs/Lowering/ObjPipe.lean`: `pipeline_lower_sim_fn_obj_mem`. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-lower-ok](#law-pipe-lower-ok), [obj-shims](#law-obj-shims), [adm](#law-adm), [obs-closed](#law-obs-closed), [mem-rel](#law-mem-rel).
 - general, `LeanNative/Proofs/Continuity/ObjInterproc.lean`: `pipeline_lower_sim_fn_obj_calls_mem`. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-lower-ok](#law-pipe-lower-ok), [obj-shims](#law-obj-shims), [adm](#law-adm), [obs-closed](#law-obs-closed), [mem-rel](#law-mem-rel).
 - instance, `LeanNative/Proofs/Continuity/ObjInterproc.lean`: `sipRoundV1Boxed_pipeline_bytemem_correct`, `sipRoundV1Boxed_emitted_llvm_bytemem_correct`. Open premises: [obj-shims](#law-obj-shims), [mem-rel](#law-mem-rel).
-- instance, `LeanNative/Proofs/Continuity/TwoWordAdmission.lean`: `twoBoxedWordAdmission`, `boxedTwoI64Body_omni_distinct`. No open premise.
-- instance, `LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean`: `coreRuntimeShimsLL_parses`, `rt_llvm_box_unbox_uint32_roundtrip`, `rt_llvm_is_exclusive_obj_tagged_scalar_safe`, `rt_llvm_is_exclusive_obj_heap_rc`, `rt_llvm_ctor_set_get_uint64_roundtrip`, `rt_llvm_ctor_set_get_uint64_offset_roundtrip`. About a fixed text, not about the bitcode that a build makes. No open premise.
+- instance, `LeanNative/Proofs/Continuity/TwoWordAdmission.lean`: `twoBoxedWordAdmission`. No open premise.
+- instance, `LeanNative/Proofs/Continuity/TwoWordAdmission.lean`: `boxedTwoI64Body_omni_distinct`. Open premises: [callee-shape](#law-callee-shape).
+- instance, `LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean`: `coreRuntimeShimsLL_parses`, `rt_llvm_box_unbox_uint32_roundtrip`, `rt_llvm_is_exclusive_obj_tagged_scalar_safe`, `rt_llvm_ctor_set_get_uint64_roundtrip`. About a fixed text, not about the bitcode that a build makes. No open premise.
 - instance, `LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean`: `rt_llvm_box_unbox_uint64_roundtrip`. About a fixed text, not about the bitcode that a build makes. Open premises: [word-high](#law-word-high).
+- instance, `LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean`: `rt_llvm_is_exclusive_obj_heap_rc`, `rt_llvm_ctor_set_get_uint64_offset_roundtrip`. About a fixed text, not about the bitcode that a build makes. Open premises: [shim-cell](#law-shim-cell).
 - refutation, `LeanNative/Proofs/Continuity/RuntimeShimLLVMProofs.lean`: `unmaskedExclusiveMutantLL_parses`, `rt_llvm_is_exclusive_unmasked_mutant_refuted`. No open premise.
 - refutation, `LeanNative/Proofs/Continuity/TwoWordAdmission.lean`: `twoBoxedAliasedRc1_rejected`. No open premise.
 
@@ -463,11 +472,11 @@ Checked by:
 
 Theorems:
 
-- general, `LeanNative/Proofs/Par/Sum.lean`: `sum_module_source`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
-- general, `LeanNative/Proofs/Par/MarkFold.lean`: `fold_module_source`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
-- general, `LeanNative/Proofs/Par/LL/Check.lean`: `threads_ok_checked`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
-- general, `LeanNative/Proofs/Par/LL/Check.lean`: `threads_ok_fold`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
-- support, `LeanNative/Proofs/Par/LL/Main.lean`: `threads_ok`. Open premises: [threads-ok](#law-threads-ok), [par-names](#law-par-names), [par-runtime](#law-par-runtime), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- general, `LeanNative/Proofs/Par/Sum.lean`: `sum_module_source`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [start-address](#law-start-address), [par-threads](#law-par-threads), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- general, `LeanNative/Proofs/Par/MarkFold.lean`: `fold_module_source`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [start-address](#law-start-address), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- general, `LeanNative/Proofs/Par/LL/Check.lean`: `threads_ok_checked`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [start-address](#law-start-address), [par-threads](#law-par-threads), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- general, `LeanNative/Proofs/Par/LL/Check.lean`: `threads_ok_fold`. Open premises: [threads-ok](#law-threads-ok), [par-runtime](#law-par-runtime), [start-address](#law-start-address), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
+- support, `LeanNative/Proofs/Par/LL/Main.lean`: `threads_ok`. Open premises: [threads-ok](#law-threads-ok), [par-names](#law-par-names), [par-runtime](#law-par-runtime), [start-address](#law-start-address), [par-threads](#law-par-threads), [par-given](#law-par-given), [mem-rel](#law-mem-rel), [par-room](#law-par-room).
 
 Not covered:
 
@@ -720,8 +729,8 @@ Theorems:
 - support, `verification/machine-code/arm64/entry/Entry/Rule.lean`: `check_fits`. What `compile` gives is accepted, and accepted bytes are right. Open premises: [mc-entry-check](#law-mc-entry-check). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
 - support, `verification/machine-code/arm64/entry/Entry/Rule.lean`: `compile_check`. What `compile` gives is accepted, and accepted bytes are right. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
 - support, `verification/machine-code/x86-64/entry/Entry/Stub.lean`: `compile_check`. What `compile` gives is accepted, and accepted bytes are right. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
-- support, `verification/machine-code/arm64/entry/Entry/Rule.lean`: `check_unique`. The checker accepts one string of bytes only. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
-- support, `verification/machine-code/x86-64/entry/Entry/Stub.lean`: `check_unique`. The checker accepts one string of bytes only. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- support, `verification/machine-code/arm64/entry/Entry/Rule.lean`: `check_unique`. The checker accepts one string of bytes only. Open premises: [mc-entry-check](#law-mc-entry-check). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
+- support, `verification/machine-code/x86-64/entry/Entry/Stub.lean`: `check_unique`. The checker accepts one string of bytes only. Open premises: [mc-entry-check](#law-mc-entry-check). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - support, `verification/machine-code/x86-64/entry/Entry/Forms.lean`: `entry_forms`. All instructions are in the list that was compared with a processor. Open premises: [mc-entry-check](#law-mc-entry-check). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - instance, `verification/machine-code/arm64/entry/Entry/Example.lean`: `entry_accepted`, `entry_fits`. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package arm64` looks at its axioms.
 - instance, `verification/machine-code/x86-64/entry/Entry/Example.lean`: `entry_accepted`. No open premise. Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
@@ -834,10 +843,10 @@ Done by:
 
 Theorems:
 
-- general, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `arrayWrapper_ok`. For any function on arrays whose entry obeys `Contracts`. Open premises: [array-contracts](#law-array-contracts), [array-fits](#law-array-fits).
-- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `wrapper_on_machine`. Open premises: [mc-image-check](#law-mc-image-check), [array-contracts](#law-array-contracts), [mc-wrapper-call](#law-mc-wrapper-call), [ordinary-code](#law-ordinary-code), [array-fits](#law-array-fits). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
+- general, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `arrayWrapper_ok`. For any function on arrays whose entry obeys `Contracts`. Open premises: [kernel-there](#law-kernel-there), [array-contracts](#law-array-contracts), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits).
+- instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `wrapper_on_machine`. Open premises: [mc-image-check](#law-mc-image-check), [kernel-there](#law-kernel-there), [array-contracts](#law-array-contracts), [mc-wrapper-call](#law-mc-wrapper-call), [ordinary-code](#law-ordinary-code), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
 - instance, `verification/machine-code/x86-64/entry/Entry/Joined.lean`: `machine_entry`. Open premises: [mc-image-check](#law-mc-image-check), [mc-heap](#law-mc-heap), [array-fits](#law-array-fits), [mc-cpu-valid](#law-mc-cpu-valid). Not in AxiomAudit: `AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms.
-- support, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `contracts_met`. `Contracts` can be met. No open premise.
+- support, `LeanNative/Proofs/Replace/ArrayWrapperProof.lean`: `contracts_met`. `Contracts` can be met. Open premises: [names-free](#law-names-free).
 
 Not covered:
 
@@ -874,12 +883,13 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-range-shim"></a>range-shim | The runtime shims for box, unbox, `Nat` arithmetic, comparison, conversion and size compute that, with arguments and results below 2^63. | opt |
 | <a id="law-obj-ext"></a>obj-ext | An outside function returns an object, and stores objects, where its signature says object. | opt |
 | <a id="law-ext-own-sig"></a>ext-own-sig | An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. `ownership.json` has 100 rows for it, each an assumption (`row-law`). | ingest, opt, lower, heap, print |
-| <a id="law-row-law"></a>row-law | What one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns a new reference or no pointer, and changes no cell that the caller can still reach. | opt |
+| <a id="law-row-law"></a>row-law | What one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns a new reference or no pointer, and changes no cell that the caller can still reach. `RowLaw` speaks about all values and heaps of the model, also about ones that no run has, such as a word outside its width or a count that no longer moves. A true `ext` must say nothing there. | opt |
 | <a id="law-extern-det"></a>extern-det | An outside function has one result for the same arguments and heap. | ingest, opt, par-install, lower, heap, print |
 | <a id="law-extern-serial"></a>extern-serial | Outside functions called one after the other act one after the other. | par-install |
 | <a id="law-ordinary"></a>ordinary | No outside function has one of the names that the threaded loop reserves. | par-install |
 | <a id="law-shim-agree"></a>shim-agree | The runtime shims do what the LCNF semantics says for the primitive they stand for. | ingest |
 | <a id="law-oracle-agree"></a>oracle-agree | Outside functions behave the same in the LCNF semantics and in the LNIR0 semantics. | ingest |
+| <a id="law-constant-body"></a>constant-body | A constant that is replaced has, in the run of the source, the value of its LCNF body (`srcExt`). The program reads the value that stock C computes when the module starts; that both are equal is assumed. | fold, ingest |
 | <a id="law-ext-results"></a>ext-results | An outside function returns values, and leaves a heap, of the declared types. LCNFConform.lean says that this is not proved and not in TRUSTED.md. | ingest |
 | <a id="law-obj-shims"></a>obj-shims | The runtime shims, as calls on bytes, do to memory what the heap model does to objects; the memory has room for the allocations. | heap |
 | <a id="law-outside-ok"></a>outside-ok | A function outside the module, called with words of the types of its signature, returns a word of the type there. CallersProof.lean says: not checked. | install |
@@ -921,6 +931,10 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-part-closed"></a>part-closed | The function and all functions of the program that it reaches are in the fragment of the ingestion theorem, each is in the module as ingestion makes it, and their C names differ. `Measure.lean` evaluates this on request; no build does. | ingest |
 | <a id="law-part-checked"></a>part-checked | The chosen functions are in the fragment of the ingestion theorem, each is in the module as ingestion makes it, their C names differ, and they call only each other and what `out` allows. No tool evaluates it for a program. | ingest |
 | <a id="law-part-outside"></a>part-outside | What the chosen functions call outside themselves behaves the same in the source and in the module, and as its type says. This can be the runtime, or another function of the program. | ingest |
+| <a id="law-kernel-there"></a>kernel-there | The module has the lowered kernel, or the wrapper, under the name of the function. `install_ok` gives this for the module that `install` returns. That this is the module which is compiled is by reading the code. | install, mc-wrapper |
+| <a id="law-names-free"></a>names-free | No declaration of the program has the name of a runtime function that the wrapper calls, of the processor test or of the entry. | mc-wrapper |
+| <a id="law-driver-list"></a>driver-list | Names the list of declarations or the lowered module that the statement is about. That it is the list the driver keeps is by reading the code. | ingest |
+| <a id="law-callee-shape"></a>callee-shape | The callee takes exactly two 64-bit words, numbered 0 and 1. The theorem is about this one shape. | heap |
 | <a id="law-mangle-inj"></a>mangle-inj | No two names of the program or of what it calls have the same C name. The collision checks of the driver look at some of these pairs, not at this statement. | ingest |
 | <a id="law-inputs-conform"></a>inputs-conform | The function is entered with values and a heap of the declared types. | ingest |
 | <a id="law-names-nodup"></a>names-nodup | No two declarations of the module have the same name. | cone |
@@ -939,11 +953,13 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-args-ll"></a>args-ll | The caller passes each scalar argument as the LLVM value of that word. | ingest, lower, print |
 | <a id="law-args-norm"></a>args-norm | The caller passes words whose unused high bits are zero. | ingest, lower, print |
 | <a id="law-mem-rel"></a>mem-rel | The bytes of memory at entry represent the heap of the model. | par-plan, par-install, heap, par-lower |
+| <a id="law-shim-cell"></a>shim-cell | The pointer given to the runtime function is not null, and it is the aligned address of memory that is allocated and that the access stays inside. | heap |
 | <a id="law-args-words"></a>args-words | Code outside the module that enters a function passes words of the types of its parameters. TRUSTED.md, "The entry into the module": no check compares it. | install |
 | <a id="law-state-rel"></a>state-rel | The two runs start in heaps and environments that agree up to renaming, below the next free address. | par-install |
 | <a id="law-code-computes"></a>code-computes | The marked declaration computes the plan. `markSum_sound` gives it for the declaration that `markSum` returns; no theorem joins the two for the module after the optimizer. | par-install |
 | <a id="law-par-names"></a>par-names | The LLVM module has the made functions under their names. `threads_ok_checked` and `threads_ok_fold` get this from the check. | par-lower |
 | <a id="law-par-given"></a>par-given | The threaded function is entered with its arguments and memory as the plan needs them. | par-plan, par-install, par-lower |
+| <a id="law-start-address"></a>start-address | The table of addresses has the address at which the worker function starts. | par-plan, par-lower |
 | <a id="law-word-high"></a>word-high | The word is below 2^63. | heap |
 | <a id="law-array-fits"></a>array-fits | The array fits in memory. | mc-wrapper |
 | <a id="law-well-formed"></a>well-formed | The LLVM module has only names and constants that the printer can write. Production does not test this. It tests that the text parses back, which is what is needed. | print |
@@ -961,17 +977,16 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 
 | Name | Statement | Edges |
 |---|---|---|
-| <a id="law-step"></a>step | The production step itself gave this result. If it gives another, there is nothing to prove. | ingest, dataflow, install, par-plan, par-install, lower, heap, par-lower, attrs, print, mc-compile, mc-entry, mc-link, mc-load, mc-word, mc-call, mc-wrapper |
-| <a id="law-step-model"></a>step-model | Names the list of declarations or the lowered module that the statement is about. That it is the list the driver keeps is by reading the code. | ingest, mc-wrapper |
+| <a id="law-step"></a>step | The production step itself gave this result. If it gives another, there is nothing to prove. | ingest, dataflow, install, par-plan, par-install, lower, heap, par-lower, attrs, print, mc-compile, mc-entry, mc-link, mc-load, mc-word, mc-call |
 | <a id="law-mc-rule"></a>mc-rule | The plan comes as a `Rule`: together with a proof that its guard is enough and what its result is. Lean makes no rule without these proofs. `filterPlan` is the one for both processors; the package `arm64/plans` makes plans from terms and proves the same for them. | mc-entry, mc-link, mc-call |
 
 ### Given by: run
 
 | Name | Statement | Edges |
 |---|---|---|
-| <a id="law-run"></a>run | Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not. | fold, ingest, dataflow, opt, install, cone, par-plan, par-install, lower, heap, par-lower, print, mc-entry, mc-link, mc-call, mc-wrapper |
+| <a id="law-run"></a>run | Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not. | ingest, dataflow, opt, install, cone, par-install, lower, heap, print, mc-entry, mc-link, mc-call, mc-wrapper |
 | <a id="law-fuel"></a>fuel | The evaluator gets enough steps. A fixed bound; it says nothing about the machine. | front, ingest, lower, heap, print, object |
-| <a id="law-concrete"></a>concrete | Fixes the word, address or memory cell that the statement is about. | heap |
+| <a id="law-concrete"></a>concrete | Says which of the two cases the statement is about: a tagged word or a pointer. | heap |
 | <a id="law-arrays-mem"></a>arrays-mem | Fixes where the bytes of each array lie in memory. The theorem holds for every such choice. | par-install |
 | <a id="law-gives"></a>gives | Bound inside what the theorem gives: for all of these the result holds. | par-plan, par-lower, mc-call |
 

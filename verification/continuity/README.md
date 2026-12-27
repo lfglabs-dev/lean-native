@@ -40,7 +40,8 @@ python3 -I verification/continuity/proof_map.py --write            # after a cha
 ```
 
 When `--check-premises` says that the map forgets a premise, add it to the theorem in `map.json` with its law. Do not
-change the theorem to fit the map. `statement` is the SHA-256 of the whole statement as Lean prints it with all types, so
+change the theorem to fit the map. A premise can be called closed only when it has one of the forms in `CLOSED_SHAPES`
+(`proof_map.py`); add a form only for something that every run fulfils. `statement` is the SHA-256 of the whole statement as Lean prints it with all types, so
 that an argument which is no assumption, such as `(x : Empty)`, cannot come in unseen. After a change read the new
 statement, then copy the value from the message.
 

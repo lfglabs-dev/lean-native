@@ -13,8 +13,12 @@
   "  `AxiomAudit`; the class of an edge agrees with the premises of its theorems; this page is what the data gives.",
   "- `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the",
   "  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.",
-  "- No check: whether the sentence for a premise is a good description of its Lean text, and whether a theorem speaks about the",
-  "  function that production runs. Both were done by reading."
+  "- A premise that is called closed (given by `step` or `run`) must have one of the forms in `CLOSED_SHAPES` in `proof_map.py`.",
+  "  So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.",
+  "- No check: whether the sentence for a premise is a good description of its Lean text, which of the open laws it belongs to,",
+  "  and whether a theorem speaks about the function that production runs. These were done by reading.",
+  "- No check in the map: what a definition inside a premise or an equation means. When `validateDecl` accepts more, the text of the",
+  "  theorems stays the same. Such a change is in the compiler sources, whose digest `report.py` compares (`TREE`)."
  ],
  "routes": {
   "hybrid": {
@@ -272,7 +276,7 @@
    ],
    "from": "impure LCNF",
    "to": "impure LCNF with constants of known value replaced",
-   "class": "proved",
+   "class": "conditionally proved",
    "routes": [
     "hybrid",
     "hybrid-off",
@@ -471,7 +475,7 @@
    ],
    "from": "LNIR0",
    "to": "LNIR0 with rewritten loops",
-   "class": "proved",
+   "class": "conditionally proved",
    "routes": [
     "threads",
     "dataflow"
@@ -517,7 +521,7 @@
     }
    ],
    "not_covered": [
-    "The new body is proved equal to the kernel term of the source, in the empty program and the empty heap. That the old body, made by Lean's compiler, equals the same term is the assumption of the edge `lcnf`.",
+    "The new body is proved equal to the kernel term of the source, in the empty program and the empty heap.",
     "Which candidates are left out so that stock C and native code agree (`reachedCalls`, `exactEq`) is by reading."
    ],
    "tests": [
@@ -529,7 +533,8 @@
      "file": "LeanNative/Tests/DataflowRecurrenceTests.lean",
      "ci": false
     }
-   ]
+   ],
+   "assumes": "The old body, made by Lean's compiler, computes the kernel term of the source. The theorems compare the new body with that term, not with the old body."
   },
   {
    "id": "opt",
@@ -2601,7 +2606,7 @@
   },
   "row-law": {
    "by": "runtime law",
-   "states": "What one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns a new reference or no pointer, and changes no cell that the caller can still reach."
+   "states": "What one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns a new reference or no pointer, and changes no cell that the caller can still reach. `RowLaw` speaks about all values and heaps of the model, also about ones that no run has, such as a word outside its width or a count that no longer moves. A true `ext` must say nothing there."
   },
   "table-unique": {
    "by": "nobody",
@@ -2626,6 +2631,10 @@
   "oracle-agree": {
    "by": "runtime law",
    "states": "Outside functions behave the same in the LCNF semantics and in the LNIR0 semantics."
+  },
+  "constant-body": {
+   "by": "runtime law",
+   "states": "A constant that is replaced has, in the run of the source, the value of its LCNF body (`srcExt`). The program reads the value that stock C computes when the module starts; that both are equal is assumed."
   },
   "ext-results": {
    "by": "runtime law",
@@ -2725,6 +2734,22 @@
    "by": "nobody",
    "states": "What the chosen functions call outside themselves behaves the same in the source and in the module, and as its type says. This can be the runtime, or another function of the program."
   },
+  "kernel-there": {
+   "by": "nobody",
+   "states": "The module has the lowered kernel, or the wrapper, under the name of the function. `install_ok` gives this for the module that `install` returns. That this is the module which is compiled is by reading the code."
+  },
+  "names-free": {
+   "by": "nobody",
+   "states": "No declaration of the program has the name of a runtime function that the wrapper calls, of the processor test or of the entry."
+  },
+  "driver-list": {
+   "by": "nobody",
+   "states": "Names the list of declarations or the lowered module that the statement is about. That it is the list the driver keeps is by reading the code."
+  },
+  "callee-shape": {
+   "by": "nobody",
+   "states": "The callee takes exactly two 64-bit words, numbered 0 and 1. The theorem is about this one shape."
+  },
   "mangle-inj": {
    "by": "nobody",
    "states": "No two names of the program or of what it calls have the same C name. The collision checks of the driver look at some of these pairs, not at this statement."
@@ -2797,6 +2822,10 @@
    "by": "nobody",
    "states": "The bytes of memory at entry represent the heap of the model."
   },
+  "shim-cell": {
+   "by": "nobody",
+   "states": "The pointer given to the runtime function is not null, and it is the aligned address of memory that is allocated and that the access stays inside."
+  },
   "args-words": {
    "by": "nobody",
    "states": "Code outside the module that enters a function passes words of the types of its parameters. TRUSTED.md, \"The entry into the module\": no check compares it."
@@ -2816,6 +2845,10 @@
   "par-given": {
    "by": "nobody",
    "states": "The threaded function is entered with its arguments and memory as the plan needs them."
+  },
+  "start-address": {
+   "by": "nobody",
+   "states": "The table of addresses has the address at which the worker function starts."
   },
   "array-size": {
    "by": "runtime law",
@@ -2837,10 +2870,6 @@
    "by": "step",
    "states": "The production step itself gave this result. If it gives another, there is nothing to prove."
   },
-  "step-model": {
-   "by": "step",
-   "states": "Names the list of declarations or the lowered module that the statement is about. That it is the list the driver keeps is by reading the code."
-  },
   "run": {
    "by": "run",
    "states": "Says which function, arguments and evaluation the statement is about. The evaluation ends: nothing is said about a run that does not."
@@ -2851,7 +2880,7 @@
   },
   "concrete": {
    "by": "run",
-   "states": "Fixes the word, address or memory cell that the statement is about."
+   "states": "Says which of the two cases the statement is about: a tagged word or a pointer."
   },
   "arrays-mem": {
    "by": "run",
@@ -3138,7 +3167,7 @@
    "package": "main",
    "premises": [
     {
-     "law": "run",
+     "law": "constant-body",
      "name": "hev",
      "in": "",
      "type": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext } ρ jps h c Q"
@@ -3440,7 +3469,7 @@
      "type": "LeanNative.Proofs.Ingest.ShimAgree progN"
     },
     {
-     "law": "step-model",
+     "law": "driver-list",
      "name": "hm",
      "in": "",
      "type": "LeanNative.Proofs.Ingest.ingestDecls pkgPfx callees lp.decls = Except.ok progN.decls"
@@ -3526,7 +3555,7 @@
      "type": "LeanNative.Proofs.Ingest.ShimAgree progN"
     },
     {
-     "law": "step-model",
+     "law": "driver-list",
      "name": "hm",
      "in": "",
      "type": "LeanNative.Proofs.Ingest.ingestDecls pkgPfx callees (LeanNative.IR.ConstFold.foldDecls ok decls) = Except.ok progN.decls"
@@ -3568,7 +3597,7 @@
      "type": "LeanNative.Semantics.LCNFImpure.bindL? d.params.toList args [] = some ρ"
     },
     {
-     "law": "run",
+     "law": "constant-body",
      "name": "hev",
      "in": "",
      "type": "LeanNative.Semantics.LCNFImpure.LCNFEval { decls := decls, extCall := LeanNative.Proofs.Ingest.ConstFoldSound.srcExt ok decls ext } ρ [] h code Q"
@@ -3612,7 +3641,7 @@
      "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
     },
     {
-     "law": "step-model",
+     "law": "driver-list",
      "name": "hm",
      "in": "",
      "type": "LeanNative.Proofs.Ingest.ingestDecls pkgPfx callees lp.decls = Except.ok raw.decls"
@@ -4245,7 +4274,7 @@
      "type": "List.find? (fun x => x.name == fn) m.decls = some d"
     },
     {
-     "law": "run",
+     "law": "adm",
      "name": "a",
      "in": "LeanNative.Semantics.RefinesOn",
      "type": "LeanNative.Proofs.Passes.InlineForward.inlineAdm fn d.params roots env h"
@@ -4390,13 +4419,13 @@
      "type": "P.decls = m'.decls"
     },
     {
-     "law": "run",
+     "law": "calls-with-words",
      "name": "a",
      "in": "LeanNative.Replace.CallOK",
      "type": "xs.length = k.params.length"
     },
     {
-     "law": "run",
+     "law": "calls-with-words",
      "name": "a",
      "in": "LeanNative.Replace.CallOK",
      "type": "List.mapM env.lookup? vars = some (List.map LeanNative.Replace.word xs)"
@@ -4440,13 +4469,13 @@
      "type": "k.scalar = true"
     },
     {
-     "law": "run",
+     "law": "calls-with-words",
      "name": "len",
      "in": "",
      "type": "xs.length = k.params.length"
     },
     {
-     "law": "run",
+     "law": "calls-with-words",
      "name": "args",
      "in": "",
      "type": "List.mapM env.lookup? vars = some (List.map LeanNative.Replace.word xs)"
@@ -4552,7 +4581,7 @@
      "type": "P.decls = m.decls"
     },
     {
-     "law": "run",
+     "law": "kernel-there",
      "name": "there",
      "in": "",
      "type": "List.find? (fun x => x.name == f) m.decls = some (LeanNative.Replace.lower f k)"
@@ -4614,19 +4643,19 @@
      "type": "k.scalar = true"
     },
     {
-     "law": "run",
+     "law": "kernel-there",
      "name": "a",
      "in": "LeanNative.Replace.LowerSpec",
      "type": "List.find? (fun x => x.name == name) P.decls = some (LeanNative.Replace.lower name k)"
     },
     {
-     "law": "run",
+     "law": "calls-with-words",
      "name": "a",
      "in": "LeanNative.Replace.CallOK",
      "type": "xs.length = k.params.length"
     },
     {
-     "law": "run",
+     "law": "calls-with-words",
      "name": "a",
      "in": "LeanNative.Replace.CallOK",
      "type": "List.mapM env.lookup? vars = some (List.map LeanNative.Replace.word xs)"
@@ -4786,7 +4815,7 @@
      "type": "ThreadRules.LL.Runtime O"
     },
     {
-     "law": "run",
+     "law": "start-address",
      "name": "x",
      "in": "",
      "type": "List.lookup (ThreadRules.startName f) gl = some a"
@@ -4848,7 +4877,7 @@
      "type": "ThreadRules.LL.Runtime O"
     },
     {
-     "law": "run",
+     "law": "start-address",
      "name": "x",
      "in": "",
      "type": "List.lookup (ThreadRules.startName f) gl = some a"
@@ -5883,7 +5912,7 @@
      "type": "List.find? (fun x => x.name == callee) prog.decls = some d"
     },
     {
-     "law": "run",
+     "law": "callee-shape",
      "name": "hParams",
      "in": "",
      "type": "d.params = [{ id := 0, name := \"v0\", ty := LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i64 }, { id := 1, name := \"v1\", ty := LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i64 }] ∨ ∃ n0 n1 b0 b1, d.params = [{ id := 0, name := n0, ty := LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i64, borrow := b0 }, { id := 1, name := n1, ty := LeanNative.IR.LNIRType.scalar LeanNative.IR.ScalarTy.i64, borrow := b1 }]"
@@ -5976,25 +6005,25 @@
      "type": "p &&& 1#64 = 0#64"
     },
     {
-     "law": "concrete",
+     "law": "shim-cell",
      "name": "a",
      "in": "",
      "type": "p ≠ 0#64"
     },
     {
-     "law": "concrete",
+     "law": "shim-cell",
      "name": "a",
      "in": "",
      "type": "LeanNative.Backend.TargetIR.isAligned p 4 = true"
     },
     {
-     "law": "concrete",
+     "law": "shim-cell",
      "name": "a",
      "in": "",
      "type": "mem.accessInAlloc p.toNat 4 false = true"
     },
     {
-     "law": "concrete",
+     "law": "shim-cell",
      "name": "a",
      "in": "",
      "type": "LeanNative.Backend.LLVMAst.loadVal mem p (LeanNative.Backend.LLVMAst.LLVMType.int LeanNative.Backend.TargetIR.IntWidth.i32) = LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i32 m_rc"
@@ -6028,19 +6057,19 @@
      "type": "LeanNative.Backend.LLVMAst.parseModule LeanNative.Proofs.Continuity.coreRuntimeShimsLL = some m"
     },
     {
-     "law": "concrete",
+     "law": "shim-cell",
      "name": "a",
      "in": "",
      "type": "mem0.allocAligned sz 8 = some (base, mem1)"
     },
     {
-     "law": "concrete",
+     "law": "shim-cell",
      "name": "a",
      "in": "",
      "type": "off.toNat % 8 = 0"
     },
     {
-     "law": "concrete",
+     "law": "shim-cell",
      "name": "a",
      "in": "",
      "type": "8 + off.toNat + 8 ≤ sz"
@@ -6087,7 +6116,7 @@
      "type": "ThreadRules.LL.Runtime O"
     },
     {
-     "law": "run",
+     "law": "start-address",
      "name": "ha",
      "in": "",
      "type": "List.lookup (ThreadRules.startName f) gl = some a"
@@ -6149,7 +6178,7 @@
      "type": "ThreadRules.LL.Runtime O"
     },
     {
-     "law": "run",
+     "law": "start-address",
      "name": "ha",
      "in": "",
      "type": "List.lookup (ThreadRules.startName f) gl = some a"
@@ -6223,7 +6252,7 @@
      "type": "ThreadRules.LL.Runtime O"
     },
     {
-     "law": "run",
+     "law": "start-address",
      "name": "ha",
      "in": "",
      "type": "List.lookup (ThreadRules.startName f) gl = some a"
@@ -6531,7 +6560,7 @@
    "package": "main",
    "premises": [
     {
-     "law": "run",
+     "law": "kernel-there",
      "name": "here",
      "in": "",
      "type": "List.find? (fun x => x.name == w.name) P.decls = some (LeanNative.Replace.arrayWrapper w)"
@@ -6555,7 +6584,7 @@
      "type": "env.lookup? x = some (LeanNative.Semantics.Val.ptr a)"
     },
     {
-     "law": "run",
+     "law": "mc-heap",
      "name": "a",
      "in": "LeanNative.Replace.Computes",
      "type": "h.lookup? a = some (LeanNative.Replace.arrayCell rc xs)"
@@ -6581,7 +6610,7 @@
    "package": "main",
    "premises": [
     {
-     "law": "step-model",
+     "law": "names-free",
      "name": "free",
      "in": "",
      "type": "∀ (n : String), n ∈ [LeanNative.Replace.rtSize, LeanNative.Replace.rtToNat, LeanNative.Replace.rtEmpty, w.cpuWord, w.entry] → List.find? (fun x => x.name == n) ds = none"
@@ -6811,13 +6840,13 @@
    "package": "arm64",
    "premises": [
     {
-     "law": "run",
+     "law": "mc-entry-check",
      "name": "h1",
      "in": "",
      "type": "Entry.check p f g b1 = true"
     },
     {
-     "law": "run",
+     "law": "mc-entry-check",
      "name": "h2",
      "in": "",
      "type": "Entry.check p f g b2 = true"
@@ -7441,13 +7470,13 @@
    "package": "x86",
    "premises": [
     {
-     "law": "run",
+     "law": "mc-entry-check",
      "name": "h1",
      "in": "",
      "type": "Entry.check p f g b1 = true"
     },
     {
-     "law": "run",
+     "law": "mc-entry-check",
      "name": "h2",
      "in": "",
      "type": "Entry.check p f g b2 = true"
@@ -7892,7 +7921,7 @@
      "type": "Entry.Program file name code callers rep"
     },
     {
-     "law": "step",
+     "law": "kernel-there",
      "name": "here",
      "in": "",
      "type": "List.find? (fun x => x.name == w.name) P.decls = some (LeanNative.Replace.arrayWrapper w)"
@@ -7922,7 +7951,7 @@
      "type": "env.lookup? x = some (LeanNative.Semantics.Val.ptr a)"
     },
     {
-     "law": "run",
+     "law": "mc-heap",
      "name": "a",
      "in": "LeanNative.Replace.Computes",
      "type": "h.lookup? a = some (LeanNative.Replace.arrayCell rc xs)"
@@ -8429,7 +8458,8 @@
    "close": "For functions on machine words: decode the LCNF body to a kernel term, as `ParRecognise` and `KernelOffer` do for theirs, and let the kernel compare it with the source by `rfl`. Per program, no theorem about the LCNF compiler is needed.",
    "effort": "M for straight-line words, L in general",
    "edges": [
-    "lcnf"
+    "lcnf",
+    "dataflow"
    ]
   },
   {
@@ -8478,7 +8508,8 @@
     "reachable-guard",
     "wide-sigs",
     "well-formed",
-    "par-names"
+    "par-names",
+    "callee-shape"
    ]
   },
   {
@@ -8490,7 +8521,8 @@
    "close": "For the premise: nothing cheap. It says that stock C keeps the meaning of the dropped function, which is the edge `stock`.",
    "effort": "L",
    "laws": [
-    "part-outside"
+    "part-outside",
+    "driver-list"
    ],
    "edges": [
     "ingest",
@@ -8539,7 +8571,9 @@
     "mem-rel",
     "args-words",
     "state-rel",
-    "par-given"
+    "par-given",
+    "start-address",
+    "shim-cell"
    ]
   },
   {
@@ -8635,7 +8669,8 @@
    "close": "Evaluate nothing new: list in the receipt the constants that were folded, and compare them once with a program that prints them (a test).",
    "effort": "S",
    "laws": [
-    "oracle-agree"
+    "oracle-agree",
+    "constant-body"
    ]
   },
   {
@@ -8717,6 +8752,10 @@
    "edges": [
     "handover",
     "offer"
+   ],
+   "laws": [
+    "kernel-there",
+    "names-free"
    ]
   },
   {

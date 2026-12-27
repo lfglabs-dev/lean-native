@@ -466,6 +466,21 @@ class ProofMapTests(unittest.TestCase):
         self.edge('opt')['class'] = 'proved'
         self.expect('these premises are open')
 
+    def test_open_premise_cannot_be_called_closed(self):
+        closed = [k for k, law in self.data['laws'].items() if law['by'] in proof_map.CLOSED]
+        self.assertEqual(set(closed), set(proof_map.CLOSED_SHAPES))
+        kept = {(t['package'], p['type'], law) for t in self.data['theorems'].values() for p in t['premises']
+                if p['law'] not in closed for law in closed
+                if any(re.fullmatch(s, p['type']) for s in proof_map.CLOSED_SHAPES[law])}
+        self.assertEqual(kept, set())
+        for p in self.data['theorems']['LeanNative.Proofs.Ingest.ingest_sound_closed']['premises']:
+            p['law'] = 'run'
+        self.expect('is called closed (run), but has none of its forms')
+
+    def test_assumption_beside_the_theorems_is_not_called_proved(self):
+        self.edge('dataflow')['class'] = 'proved'
+        self.expect('it names an assumption')
+
     def test_page_must_follow_the_data(self):
         self.edge('lcnf')['assumes'] += ' Changed.'
         self.expect('is not what map.json gives')
