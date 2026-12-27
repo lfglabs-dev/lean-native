@@ -447,6 +447,29 @@ private def reads (k : Code) (drop : Code → Code := .rcDec 10 1) : Code :=
 #guard saves (fixture (.letOp 11 .obj (.projObj 0) [10] <| .rcInc 11 1 <| .letOp 15 .obj (.projObj 0) [10] <|
   .rcInc 15 1 <| .rcDec 10 1 <| .alloc 14 1 [11,15] [] (.ret 14)) (arms left right)) 1 1
 
+-- A jump from the body of join 8 to join 9, which stands outside it. `runs` takes both arms, each
+-- with the object 3 unshared and shared.
+private def inner (body arms : Code) : Module :=
+  fixture (reads answer) (.jp 8 [{ id := 30, ty := .obj }] body arms)
+private def remake (word : VarId := 32) : Code :=
+  .letOp 31 .obj (.projObj 0) [30] <| .rcInc 31 1 <| .letOp 32 (.scalar .i64) (.projScalar 8 .i64) [30] <|
+    .letOp 33 (.scalar .i32) (.projScalar 16 .i32) [30] <| .rcDec 30 1 <| .alloc 34 0 [31] [(word,.i64),(33,.i32)] (.jmp 9 [34])
+private def toInner (share : Code → Code := id) : Code :=
+  arms (.alloc 6 0 [3] slots (share (.jmp 8 [6]))) (.alloc 7 0 [3] [(5,.i64),(2,.i32)] (.jmp 8 [7]))
+-- The reference returns a value in all four runs, with one more allocation than the direct jump.
+#guard runs.all fun (sel, rc) => match observe (inner (remake) toInner) sel rc, observe (fixture (reads answer) (arms left right)) sel rc with
+  | some (v, live, c), some (v', live', c') => v == v' && live == live' && c == c' + 1
+  | _, _ => false
+-- The body makes a new object from the fields, or passes its own object on: no object is left.
+#guard saves (inner (remake) toInner) 2 2
+#guard saves (inner (.jmp 9 [30]) toInner) 1 1
+-- One arm jumps to the outer join directly.
+#guard saves (inner (remake) (arms left (.alloc 7 0 [3] [(5,.i64),(2,.i32)] (.jmp 8 [7])))) 1 2
+-- The object that reaches the inner join is itself shared: another object holds it.
+#guard saves (inner (remake) (toInner fun k => .rcInc 6 1 <| .alloc 22 0 [6] [] k)) 1 2
+-- Planted: the inner body passes on the word of the other arm.
+#guard faults (inner (remake) toInner) (ScalarJoinArgs.runModule (inner (remake 1) toInner)) 2 2 == ["values"]
+
 -- Fields written after the allocation, in either order.
 private def setters (reordered : Bool) (off : BitVec 64 := 16) : Code :=
   let high := fun (k : Code) => Code.letLit 18 (.scalar .i32) (.word .i32 off) <|
