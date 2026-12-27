@@ -41,6 +41,21 @@ def caller (args : List Nat) := decl "f" [word 0] (.call 1 u64 "g" args (.ret 1)
 #guard tells inlineCases [callee, caller [0]] [caller [0]]
   ["call 1 applied"] ["call 1 not-eligible external-callee"]
 
+-- `f` is never a candidate in `f`, wherever the call to it comes from; `g` is one until it is inlined
+def calls (name callee : String) := decl name [word 0] (.call 1 u64 callee [0] (.ret 1))
+#guard said inlineCases [calls "f" "g", calls "g" "f"] == ["call 1 applied", "call 4 not-eligible self-call"]
+#guard said inlineCases [calls "f" "g", calls "g" "h", calls "h" "g"]
+  == ["call 1 applied", "call 4 applied", "call 7 refused already-inlined-on-path"]
+
+def chosen (scrut lit : Nat) := [decl "f" [word 0] <| .letLit 1 u64 (.word .i64 7) <|
+  .cases scrut [.litAlt (.word .i64 (BitVec.ofNat 64 lit)) (.ret 1)] none]
+#guard tells inlineCases (chosen 1 7) (chosen 0 7) ["cases 1 applied"] ["cases 0 not-eligible scrutinee-unknown"]
+#guard tells inlineCases (chosen 1 7) (chosen 1 8) ["cases 1 applied"] ["cases 1 refused no-matching-arm"]
+def opened (binds : List (VarId × ScalarTy)) := [decl "f" [word 0] <| .alloc 1 0 [] [(0, .i64)] <|
+  .cases 1 [.ctorAlt 0 [] binds (.ret 0)] none]
+#guard tells inlineCases (opened [(2, .i64)]) (opened [(2, .i32)]) ["cases 1 applied"] ["cases 1 refused arm-shape"]
+#guard tells inlineCases (opened [(2, .i64)]) (opened [(0, .i64)]) ["cases 1 applied"] ["cases 1 refused arm-names-clash"]
+
 /-! ## copy-forward -/
 
 def copied (k : Code) (ty : LNIRType := u64) := [decl "f" [word 0] (.letOp 1 ty .copy [0] k)]
@@ -63,6 +78,34 @@ def setter := decl "lean_native_rt_ctor_set_uint64" [object 0, { id := 1, ty := 
 #guard tells foldScalarInit (record 0) (record 0 ++ [setter])
   ["record 2 applied"] ["record 2 refused setter-redefined"]
 
+/-- A record with fields of the given types, all zero, and what follows it. -/
+def zeroed (types : List ScalarTy) (k : Code) := [decl "f" [word 0] <|
+  types.foldr (fun t => .letLit (10 + t.bits) (.scalar t) (.word t 0)) <|
+  .alloc 2 0 [] (types.map fun t => (10 + t.bits, t)) k]
+def set (offset : Nat) (fn : String) (args : List VarId) (k : Code) (at' : VarId := 3) : Code :=
+  .letLit at' (.scalar .i32) (.word .i32 (BitVec.ofNat 64 offset)) (.call (at' + 1) .unit fn args k)
+def set64 := "lean_native_rt_ctor_set_uint64"
+def set32 := "lean_native_rt_ctor_set_uint32"
+def after (types : List ScalarTy) (k : Code) := said foldScalarInit (zeroed types k)
+-- without a setter there is nothing to refuse, whatever else is wrong; with one there is
+#guard said foldScalarInit [decl "f" [word 0] (.letLit 1 u64 (.word .i64 0) (.alloc 1 0 [] [(0, .i64)] (.ret 1)))]
+  == ["record 1 not-eligible no-setter-follows"]
+#guard said foldScalarInit [decl "f" [word 0] <| .letLit 1 u64 (.word .i64 0) <| .alloc 1 0 [] [(0, .i64)] <|
+    set 0 set64 [1, 3, 0] (.ret 0)] == ["record 1 refused target-rebound"]
+#guard after [.i64] (set 0 set64 [9, 3, 0] (.ret 0)) == ["record 2 not-eligible no-setter-follows"]
+#guard after [.i64] (set 0 set64 [9, 3, 0] (set 0 set64 [2, 5, 0] (.ret 0) 5))
+  == ["record 2 refused setter-for-another-object"]
+#guard after [.i64] (.letLit 7 u64 (.word .i64 1) (set 0 set64 [2, 3, 7] (.ret 0)))
+  == ["record 2 refused writes-stop-early"]
+-- a call that only looks like a setter
+#guard after [.i64] (set 0 "h" [2, 3, 0] (.ret 0)) == ["record 2 not-eligible no-setter-follows"]
+#guard after [.i64] (set 0 "h" [2, 3, 0] (set 0 set64 [2, 5, 0] (.ret 0) 5)) == ["record 2 refused writes-stop-early"]
+#guard after [.i64] (set 0 set32 [2, 3, 0] (.ret 0)) == ["record 2 refused setter-of-another-type"]
+#guard after [.i64] (set 0 set64 [2, 9, 0] (.ret 0)) == ["record 2 refused writes-stop-early"]
+-- the second field starts at 4, which is no place for eight bytes
+#guard after [.i32, .i64] (set 0 set32 [2, 3, 42] (set 4 set64 [2, 5, 0] (.rcDec 2 1 (.ret 0)) 5))
+  == ["record 2 refused field-not-aligned"]
+
 /-! ## scalar-join-args -/
 
 def joined (first : ScalarTy) (consumer : Code) := [decl "f" [word 0, { id := 1, ty := .scalar first }] <|
@@ -73,10 +116,21 @@ def reads : Code := .letOp 5 u64 (.projScalar 0 .i64) [2] <| .rcDec 2 1 <| .ret 
 #guard tells scalarJoinArgs (joined .i64 reads) (joined .i64 (.ret 2))
   ["join 0 applied"] ["join 0 refused object-used-otherwise"]
 
--- a pair is built, but no branch jumps with it: nothing "differs" here
+-- a pair is built, but nothing jumps with it: no join could take its fields
 #guard tells scalarJoinArgs (joined .i64 reads)
   [decl "f" [word 0] (.jp 0 [object 2] reads (.alloc 3 0 [] [(0, .i64), (0, .i64)] (.rcDec 3 1 (.ret 0))))]
-  ["join 0 applied"] ["join 0 refused entry-path-not-direct"]
+  ["join 0 applied"] ["join 0 not-eligible scalar-pair-not-passed"]
+
+/-- What is said of a join whose entry is `k`. -/
+def entered (k : Code) (param := object 2) (body := reads) := said scalarJoinArgs [decl "f" [word 0] (.jp 0 [param] body k)]
+def pair (d : VarId) (k : Code) : Code := .alloc d 0 [] [(0, .i64), (0, .i64)] k
+-- the pass looks for the pair before it looks at the parameter
+#guard entered (.jmp 0 [0]) (word 2) (.ret 2) == ["join 0 not-eligible no-scalar-pair-built"]
+#guard entered (pair 3 (.jmp 0 [3])) (word 2) (.ret 2) == ["join 0 not-eligible parameter-not-owned-object"]
+-- another object is passed on; the body, which would not do either, is not the reason
+#guard entered (pair 3 (.alloc 4 0 [] [] (.jmp 0 [4]))) (body := .ret 2) == ["join 0 not-eligible scalar-pair-not-passed"]
+-- the pass does not look behind a call, but there is a pair
+#guard entered (.call 3 u64 "h" [0] (pair 4 (.jmp 0 [4]))) == ["join 0 refused entry-path-not-direct"]
 
 /-! ## unbox-scalar-tuple -/
 
@@ -88,6 +142,48 @@ def tuple (k : Code) := [decl "f" [word 0] (.alloc 1 0 [] [(0, .i64)] k)]
   (tuple (.call 2 u64 "h" [1] (.ret 2)))
   ["tuple 1 applied"] ["tuple 1 not-eligible passed-to-call"]
 
+def unboxed (k : Code) := said unboxScalarTuple (tuple k)
+-- a step stops the walk to the release only if there is a release and the object stays here
+#guard unboxed (.call 2 u64 "h" [0] (.ret 1)) == ["tuple 1 not-eligible returned"]
+#guard unboxed (.rcInc 2 1 (.call 3 u64 "h" [1, 2] (.ret 3))) == ["tuple 1 not-eligible passed-to-call"]
+#guard unboxed (.cases 0 [.litAlt (.word .i64 0) (.ret 0)] (some (.alloc 2 0 [1] [] (.ret 2))))
+  == ["tuple 1 not-eligible stored-in-object", "tuple 2 not-eligible returned"]
+#guard unboxed (.call 2 u64 "h" [0] (.ret 2)) == ["tuple 1 not-eligible no-release"]
+#guard unboxed (.call 2 u64 "h" [0] (.letLit 1 u64 (.word .i64 0) (.rcDec 1 1 (.ret 2)))) == ["tuple 1 not-eligible no-release"]
+#guard unboxed (.call 2 u64 "h" [0] (.rcDec 1 1 (.ret 2))) == ["tuple 1 refused call-before-release"]
+#guard unboxed (.cases 0 [.litAlt (.word .i64 0) (.rcDec 1 1 (.ret 0))] (some .unreachable))
+  == ["tuple 1 refused branch-before-release"]
+
+-- a name bound again has not been forgotten; the tuple that held it has
+#guard unboxed (.cases 2 [.ctorAlt 0 [1] [] (.letOp 3 .obj (.projObj 0) [1] (.ret 3))] none)
+  == ["tuple 1 not-eligible no-release", "obj-field 3 not-eligible origin-unknown"]
+#guard unboxed (.cases 2 [.ctorAlt 0 [] [(0, .i64)] (.letOp 3 u64 (.projScalar 0 .i64) [1] (.ret 3))] none)
+  == ["tuple 1 not-eligible no-release", "scalar-field 3 refused forgotten-at-rebinding"]
+#guard unboxed (.letOp 2 (.scalar .i32) (.projScalar 0 .i32) [1] (.rcDec 1 1 (.ret 2)))
+  == ["tuple 1 refused read-before-release", "scalar-field 2 refused type-differs"]
+#guard unboxed (.letOp 2 u64 (.projScalar 8 .i64) [1] (.rcDec 1 1 (.ret 2)))
+  == ["tuple 1 refused read-before-release", "scalar-field 2 refused no-such-field"]
+
+def boxed (s : ScalarTy) (k : Code) := [decl "f" [{ id := 0, ty := .scalar s }] (.letOp 1 .obj (.box s) [0] k)]
+def unbox (s : ScalarTy) : Code := .letOp 2 (.scalar s) (.unbox s) [1] (.ret 2)
+#guard tells unboxScalarTuple (boxed .i16 (unbox .i16)) (boxed .i16 (unbox .i32))
+  ["box 1 applied", "unbox 2 applied"] ["box 1 refused still-used", "unbox 2 refused type-differs"]
+#guard tells unboxScalarTuple (boxed .i16 (unbox .i16)) (boxed .i64 (unbox .i64))
+  ["box 1 applied", "unbox 2 applied"] ["box 1 refused too-wide", "unbox 2 refused too-wide"]
+#guard tells unboxScalarTuple (boxed .i16 (unbox .i16)) (boxed .i16 (.call 3 u64 "h" [1] (unbox .i16)))
+  ["box 1 applied", "unbox 2 applied"] ["box 1 not-eligible passed-to-call", "unbox 2 refused forgotten-at-call"]
+#guard said unboxScalarTuple [decl "f" [object 1] (unbox .i64)] == ["unbox 2 not-eligible origin-unknown"]
+#guard said unboxScalarTuple (boxed .i16 (.letOp 2 (.scalar .i32) (.unbox .i16) [1] (.ret 2)))
+  == ["box 1 refused still-used", "unbox 2 not-eligible malformed"]
+
+def holding (k : Code) := [decl "f" [object 0] (.alloc 1 0 [0] [] k)]
+def field (idx : Nat) : Code := .letOp 2 .obj (.projObj idx) [1] (.rcInc 2 1 (.rcDec 1 1 (.ret 2)))
+#guard tells unboxScalarTuple (holding (field 0)) (holding (field 1))
+  ["tuple 1 refused retain-before-release", "obj-field 2 applied"]
+  ["tuple 1 refused read-before-release", "obj-field 2 refused no-such-field"]
+#guard tells unboxScalarTuple [decl "f" [object 0] (.rcDec 0 0 (.ret 0))] [decl "f" [object 0] (.rcDec 0 1 (.ret 0))]
+  ["release 0 applied"] []
+
 /-! ## perceus-reuse -/
 
 def borrowed (k : Code) := [decl "f" [object 0] (.rcInc 0 1 k)]
@@ -96,6 +192,20 @@ def borrowed (k : Code) := [decl "f" [object 0] (.rcInc 0 1 k)]
   (borrowed (.call 1 u64 "h" [0] (.rcDec 0 1 (.ret 1))))
   ["retain 0 applied", "release 0 not-eligible no-allocation-follows"]
   ["retain 0 refused call-before-release", "release 0 not-eligible no-allocation-follows"]
+
+def kept (k : Code) := said perceusReuse (borrowed k)
+-- a step stands before the release only if there is one
+#guard kept (.call 1 u64 "h" [0] (.ret 1)) == ["retain 0 not-eligible no-release"]
+#guard kept (.alloc 1 0 [0] [] (.ret 1)) == ["retain 0 not-eligible no-release"]
+#guard kept (.letLit 0 u64 (.word .i64 0) (.rcDec 0 1 (.ret 0)))
+  == ["retain 0 not-eligible no-release", "release 0 not-eligible no-allocation-follows"]
+#guard kept (.rcDec 2 1 (.ret 0)) == ["retain 0 not-eligible no-release", "release 2 not-eligible no-allocation-follows"]
+#guard kept (.rcDec 2 1 (.rcDec 0 1 (.ret 2))) == ["retain 0 refused other-release-first",
+  "release 2 not-eligible no-allocation-follows", "release 0 not-eligible no-allocation-follows"]
+#guard kept (.cases 0 [.litAlt (.imm 0) (.rcDec 0 1 (.ret 2))] (some (.ret 0)))
+  == ["retain 0 refused branch-before-release", "release 0 not-eligible no-allocation-follows"]
+-- the release has already become the `reuse` of the allocation behind it
+#guard kept (.rcDec 0 1 (.alloc 1 0 [] [] (.ret 1))) == ["retain 0 refused taken-by-reuse", "release 0 applied"]
 
 /-! ## word-peephole -/
 
@@ -116,6 +226,16 @@ def choose (args : List Nat) := seven (.letOp 3 u64 (.select .i64) args (.ret 3)
     .letOp 5 u64 (.sub .i64) [1, 1] <| .letOp 6 u64 (.bxor .i64) [0, 0] <| .letOp 7 u64 (.add .i64) [2, 1] <| .ret 7)
   == ["word 3 not-eligible operands-unknown", "word 4 refused no-identity", "word 5 applied", "word 6 applied", "word 7 refused no-identity"]
 
+-- on the left a constant counts only where the operands may be swapped
+def constant (op : ScalarTy → PrimOp) (args : List VarId) := said wordPeephole (seven (.letOp 3 u64 (op .i64) args (.ret 3)))
+#guard [PrimOp.sub, .udiv, .urem, .shl, .lshr].all fun op =>
+  constant op [2, 0] == ["word 3 not-eligible operands-unknown"] && constant op [0, 2] == ["word 3 refused no-identity"]
+#guard [PrimOp.add, .mul, .band, .bor, .bxor].all fun op =>
+  constant op [2, 0] == ["word 3 refused no-identity"] && constant op [0, 2] == ["word 3 refused no-identity"]
+#guard said wordPeephole [decl "f" [word 0] (.letLit 1 u64 (.word .i64 0) (.letOp 2 u64 (.shl .i64) [1, 0] (.ret 2)))]
+  == ["word 2 not-eligible operands-unknown"]
+#guard constant .add [2] == ["word 3 not-eligible no-rule"]
+
 /-! ## nat-countdown-spec -/
 
 def countdown (k : Code) := [{ decl "f" [object 0, word 1] (NatCountdownSpec.source k) with recursive := true }]
@@ -127,6 +247,13 @@ def step : Code := .call 7 u64 "f" [5, 6] (.ret 7)
 #guard tells natCountdownSpec (countdown step)
   (countdown step ++ [decl "lean_native_rt_nat_sub" [object 0, object 1] (.ret 0) .obj])
   ["declaration 0 applied"] ["declaration 0 refused runtime-function-redefined"]
+
+-- the patterns of the pass in their order: parameters and result, recursion, the test, the step
+def counts (params : List Param) (body : Code) (recursive := true) :=
+  said natCountdownSpec [{ decl "f" params body with recursive }]
+#guard counts [word 0] (.ret 0) == ["declaration 0 not-eligible signature"]
+#guard counts [word 0] (.ret 0) false == ["declaration 0 not-eligible signature"]
+#guard counts [object 0, word 1] (.ret 1) == ["declaration 0 not-eligible no-nat-test"]
 
 /-! ## The JSON -/
 

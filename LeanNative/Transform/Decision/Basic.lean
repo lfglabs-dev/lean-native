@@ -57,6 +57,28 @@ theorem firstFailed_eq_none {ρ : Type} (needs : List (Bool × ρ)) :
   | nil => simp [firstFailed]
   | cons n ns ih => obtain ⟨_ | _, r⟩ := n <;> simp [firstFailed, ih]
 
+mutual
+/-- `c` and everything after it, on all paths, as far as no name in `xs` is bound again. A pass that stops early asks
+here whether what it looks for follows at all. -/
+def steps (xs : List VarId) (c : Code) : List Code :=
+  c :: match c with
+    | .letLit d _ _ k | .letOp d _ _ _ k | .alloc d _ _ _ k | .reuse d _ _ _ _ k | .call d _ _ _ k =>
+      if xs.contains d then [] else steps xs k
+    | .rcInc _ _ k | .rcDec _ _ k => steps xs k
+    | .cases _ as df => altSteps xs as ++ optSteps xs df
+    | .jp _ ps b k => (if ps.any (xs.contains ·.id) then [] else steps xs b) ++ steps xs k
+    | .guard _ f r => steps xs f ++ steps xs r
+    | .jmp .. | .ret _ | .unreachable => []
+def altSteps (xs : List VarId) : List (Alt Code) → List Code
+  | [] => []
+  | .litAlt _ b :: as => steps xs b ++ altSteps xs as
+  | .ctorAlt _ os ss b :: as =>
+    (if (os ++ ss.map Prod.fst).any xs.contains then [] else steps xs b) ++ altSteps xs as
+def optSteps (xs : List VarId) : Option Code → List Code
+  | none => []
+  | some b => steps xs b
+end
+
 /-- A decision with its reason as a code of the pass's list. -/
 structure Record where
   decl : String

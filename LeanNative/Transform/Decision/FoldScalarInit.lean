@@ -97,6 +97,7 @@ inductive Reason where
   | wrongSetter
   | setterRedefined
   | wrongOffset (expected found : Nat)
+  | misaligned (byte size : Nat)
   | defaultNotZero
   | valueTypeUnknown
   | nameReused
@@ -109,28 +110,37 @@ instance : Explains Reason where
     | .targetRebound => "target-rebound" | .writesStop _ => "writes-stop-early"
     | .otherTarget => "setter-for-another-object" | .wrongSetter => "setter-of-another-type"
     | .setterRedefined => "setter-redefined" | .wrongOffset .. => "setter-out-of-order"
+    | .misaligned .. => "field-not-aligned"
     | .defaultNotZero => "default-not-zero" | .valueTypeUnknown => "value-type-unknown"
     | .nameReused => "name-reused" | .usedOtherwise => "object-used-otherwise"
   refusal | .noScalars | .objectFields _ | .noSetter => false | _ => true
   numbers
     | .objectFields n => [("fields", n)] | .writesStop n => [("byte", n)]
-    | .wrongOffset e f => [("expected", e), ("found", f)] | _ => []
+    | .wrongOffset e f => [("expected", e), ("found", f)] | .misaligned b s => [("byte", b), ("size", s)]
+    | _ => []
   codes := [("no-scalar-fields", false), ("object-fields", false), ("no-setter-follows", false),
     ("target-rebound", true), ("writes-stop-early", true), ("setter-for-another-object", true),
     ("setter-of-another-type", true), ("setter-redefined", true), ("setter-out-of-order", true),
+    ("field-not-aligned", true),
     ("default-not-zero", true), ("value-type-unknown", true), ("name-reused", true),
     ("object-used-otherwise", true)]
   code_mem r := by cases r <;> simp
 
-/-- The requirements of one step of `collect`. -/
+/-- The runtime functions that write a scalar field, those the pass does not fold included. -/
+def isSetter (fn : String) : Bool := fn.startsWith "lean_native_rt_ctor_set_u"
+
+/-- The requirements of one step of `collect`. A call that sets no field at the offset just bound is no setter
+out of place: the writes stop there. -/
 def stepNeeds (ds : List Decl) (ts : Facts) (d : VarId) (pos : Nat) (bound : List VarId)
     (z : VarId) (s : ScalarTy) (i : VarId) (off : BitVec 64) (r : VarId) (fn : String)
     (a b x : VarId) (k : Code) : List (Bool × Reason) :=
-  [ (a = d, .otherTarget), (shim s = some fn, .wrongSetter)
+  let ofSetter why := if isSetter fn && b == i then why else .writesStop pos
+  [ (a = d, ofSetter .otherTarget), (shim s = some fn, ofSetter .wrongSetter), (b = i, .writesStop pos)
   , ((ds.find? (·.name == fn)).isNone, .setterRedefined)
-  , (off.toNat = pos ∧ (ScalarTy.i32.clamp off).toNat = pos ∧ pos % s.byteSize = 0, .wrongOffset pos off.toNat)
+  , (off.toNat = pos ∧ (ScalarTy.i32.clamp off).toNat = pos, .wrongOffset pos off.toNat)
+  , (pos % s.byteSize = 0, .misaligned pos s.byteSize)
   , (known ts z s true, .defaultNotZero), (known ts x s false, .valueTypeUnknown)
-  , (b = i ∧ i ≠ d ∧ r ≠ d ∧ x ≠ i ∧ x ∉ bound ∧ i ∉ bound ∧ r ∉ bound ∧ i ≠ r ∧
+  , (i ≠ d ∧ r ≠ d ∧ x ≠ i ∧ x ∉ bound ∧ i ∉ bound ∧ r ∉ bound ∧ i ≠ r ∧
       ts.any (fun p => p.1 == i || p.1 == r) = false ∧ k.usesVar r = false ∧ k.usesVar i = false ∧
       CopyForward.bindsVar k r = false ∧ CopyForward.bindsVar k i = false ∧
       CopyForward.bindsVar k x = false, .nameReused) ]
@@ -147,7 +157,7 @@ def explain (ds : List Decl) (ts : Facts) (d : VarId) (pos : Nat) (bound : List 
       | .ok (vs, body) => .ok ((x,s)::vs,
           .letLit i (.scalar .i32) (.word .i32 off) (.letLit r .unit .unit body))
       | .error why => .error why
-  | _, _ => .error (if pos = 0 then .noSetter else .writesStop pos)
+  | _, _ => .error (.writesStop pos)
 
 theorem stepNeeds_iff (ds : List Decl) (ts : Facts) (d : VarId) (pos : Nat) (bound : List VarId)
     (z : VarId) (s : ScalarTy) (i : VarId) (off : BitVec 64) (r : VarId) (fn : String)
@@ -196,11 +206,18 @@ def judgeWindow (ds : List Decl) (ts : Facts) (d : VarId) (os : List VarId) (ss 
   | some why => .error why
   | none => explain ds ts d 0 [d] ss k
 
+/-- A condition stops the pass only at a record that some setter writes to. -/
+def orNoSetter (d : VarId) (k : Code) (why : Reason) : Reason :=
+  let written := (steps [d] k).any fun
+    | .call _ .unit fn (a :: _) _ => isSetter fn && a == d
+    | _ => false
+  if Explains.refusal why && !written then .noSetter else why
+
 def judge (ds : List Decl) : Judge Reason where
   alloc ts d tag os ss k :=
     let v := judgeWindow ds ts d os ss k
     (match v with | .ok (vs, body) => .alloc d tag [] vs body | .error _ => .alloc d tag os ss k,
-      [judged .record d v])
+      [judged .record d (v.mapError (orNoSetter d k))])
 
 theorem judge_rule (ds : List Decl) (d : Decl) : (judge ds).rule = initRule ds d := by
   simp only [Judge.rule, judge, initRule, Rule.mk.injEq, and_true]

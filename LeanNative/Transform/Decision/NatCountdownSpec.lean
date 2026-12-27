@@ -23,15 +23,14 @@ instance : Explains Reason where
     ("step-not-scalar", true), ("runtime-function-redefined", true)]
   code_mem r := by cases r <;> simp
 
-/-- `candidate` with the reason for a refusal. -/
+/-- `candidate` with the reason for a refusal: the first of its patterns that does not fit. -/
 def explain (d : Decl) : Except Reason Code :=
   match candidate d with
   | some j => .ok j
-  | none => .error (if !d.recursive then .notRecursive
-      else if (extract d.body).isNone then .noNatTest
-      else match d.params, d.retTy with
-        | [⟨0, _, .obj, false⟩, ⟨1, _, .scalar .i64, false⟩], .scalar .i64 => .stepNotScalar
-        | _, _ => .signature)
+  | none => .error (match d.params, d.retTy with
+      | [⟨0, _, .obj, false⟩, ⟨1, _, .scalar .i64, false⟩], .scalar .i64 =>
+        if !d.recursive then .notRecursive else if (extract d.body).isNone then .noNatTest else .stepNotScalar
+      | _, _ => .signature)
 
 theorem explain_eq (d : Decl) : (explain d).toOption = candidate d := by
   unfold explain; split <;> simp_all [Except.toOption]

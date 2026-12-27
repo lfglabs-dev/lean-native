@@ -25,16 +25,17 @@ def isWordOp : PrimOp → Bool
   | .copy | .box _ | .unbox _ | .projObj _ | .projScalar .. | .ctorTag | .isShared | .fnAddr _ => false
   | _ => true
 
-/-- Why `rewriteOp` left the operation alone. Like it, this only sees constants of the operation's own size. A `select`
-is left alone only if its condition is unknown; constants to choose from play no part. -/
+/-- Why `rewriteOp` left the operation alone. Like it, this only sees constants of the operation's own size, and a
+constant on the left only if the operands may be swapped. A constant always settles `not` and `neg`, and a known
+condition a `select`. -/
 def unchanged (wenv : WordEnv) (op : PrimOp) (args : List VarId) : Reason :=
-  match op with
-  | .add s | .sub s | .mul s | .udiv s | .urem s | .band s | .bor s | .bxor s | .shl s | .lshr s | .not s | .neg s =>
-    match args.findSome? (lookupConst? wenv · s) with
-    | some c => .noIdentity c.toNat
-    | none => .operandsUnknown
-  | .select _ => .operandsUnknown
-  | _ => .noRule
+  let given (s : ScalarTy) (xs : List VarId) : Reason :=
+    ((xs.findSome? (lookupConst? wenv · s)).map (.noIdentity ·.toNat)).getD .operandsUnknown
+  match op, args with
+  | .add s, [_, _] | .mul s, [_, _] | .band s, [_, _] | .bor s, [_, _] | .bxor s, [_, _] => given s args
+  | .sub s, [_, b] | .udiv s, [_, b] | .urem s, [_, b] | .shl s, [_, b] | .lshr s, [_, b] => given s [b]
+  | .not _, [_] | .neg _, [_] | .select _, [_, _, _] => .operandsUnknown
+  | _, _ => .noRule
 
 def judge (wenv : WordEnv) (dst : VarId) (op : PrimOp) (args : List VarId) : Log Reason :=
   if isWordOp op then

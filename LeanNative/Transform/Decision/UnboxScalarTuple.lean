@@ -10,6 +10,8 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Transform.UnboxScalarTuple
 
 inductive Cause where
   | call | release | reuse | join | rebound
+  /-- A box that was never known, because its content is too wide. -/
+  | wide (bits : Nat)
   deriving Repr, DecidableEq
 
 abbrev Lost := List (VarId × Cause)
@@ -61,13 +63,13 @@ instance : Explains Reason where
     | .branchBeforeRelease => "branch-before-release"
     | .retainBeforeRelease => "retain-before-release" | .noRelease => "no-release"
   refusal
-    | .malformed | .typeDiffers | .originUnknown | .returned | .passedToCall | .passedToJoin
+    | .malformed | .originUnknown | .returned | .passedToCall | .passedToJoin
     | .storedInObject | .retained | .noRelease => false
     | _ => true
   numbers
     | .tooWide b l => [("bits", b), ("limit", l)] | .noSuchField o => [("offset", o)]
     | .releaseCount n => [("count", n)] | _ => []
-  codes := [("malformed", false), ("type-differs", false), ("too-wide", true), ("origin-unknown", false),
+  codes := [("malformed", false), ("type-differs", true), ("too-wide", true), ("origin-unknown", false),
     ("forgotten-at-call", true), ("forgotten-at-release", true), ("forgotten-at-reuse", true),
     ("forgotten-at-join", true), ("forgotten-at-rebinding", true), ("no-such-field", true),
     ("still-used", true), ("returned", false), ("passed-to-call", false), ("passed-to-join", false),
@@ -78,54 +80,72 @@ instance : Explains Reason where
     ("retain-before-release", true), ("no-release", false)]
   code_mem r := by cases r <;> simp
 
-/-- The boxes and tuples known in `u` and no longer in `v`. -/
-def lose (c : Cause) (u v : UnboxEnv) (g : Lost) : Lost :=
+/-- The boxes and tuples known in `u` and no longer in `v`. The names in `bound` are new ones: nothing was lost of them. -/
+def lose (c : Cause) (bound : List VarId) (u v : UnboxEnv) (g : Lost) : Lost :=
   let names := fun (w : UnboxEnv) => w.boxedScalars.map (·.1) ++ w.localTuples.map (·.1)
-  ((names u).filter fun x => !(names v).contains x).map (·, c) ++ g
+  (((names u).filter fun x => !(names v).contains x).map (·, c) ++ g).filter fun p => !bound.contains p.1
 
-/-- A new binding of `x` says nothing about an older loss of the same name. -/
-def rebind (g : Lost) (u v : UnboxEnv) (x : VarId) : Lost :=
-  (lose .rebound u v g).filter (·.1 != x)
+def rebind (g : Lost) (u v : UnboxEnv) (x : VarId) : Lost := lose .rebound [x] u v g
 
-def missing (g : Lost) (x : VarId) (known : Bool) (offset : Nat) : Reason :=
-  if known then .noSuchField offset
-  else match g.lookup x with
+/-- Why nothing is known of `x`. -/
+def missing (g : Lost) (x : VarId) : Reason :=
+  match g.lookup x with
     | none => .originUnknown
     | some .call => .forgottenAtCall
     | some .release => .forgottenAtRelease
     | some .reuse => .forgottenAtReuse
     | some .join => .forgottenAtJoin
     | some .rebound => .forgottenAtRebinding
+    | some (.wide bits) => .tooWide bits 32
+
+/-- Why `unbox s'` of `x` to a variable of type `s` stays. -/
+def unboxStays (u : UnboxEnv) (g : Lost) (x : VarId) (s s' : ScalarTy) : Reason :=
+  if s != s' then .malformed else if u.boxedScalars.any (·.1 == x) then .typeDiffers else missing g x
+
+/-- Why a read of `x` at `offset` stays. `hit` tells for a scalar type whether a field of that type is there. -/
+def readStays (u : UnboxEnv) (g : Lost) (x : VarId) (offset : Nat) (hit : ScalarTy → Bool) : Reason :=
+  match u.localTuples.find? (·.1 == x) with
+  | some (_, _, _, scalars) => if scalars.any (hit ·.2) then .typeDiffers else .noSuchField offset
+  | none => missing g x
 
 def orElse {α : Type} (o : Option α) (why : Reason) : Except Reason α :=
   match o with | some a => .ok a | none => .error why
 
-def knownTuple (u : UnboxEnv) (x : VarId) : Bool := u.localTuples.any (·.1 == x)
+/-- The first place in `c` where the object `t` is handed on. -/
+def leaves (t : VarId) (c : Code) : Option Reason :=
+  (steps [t] c).findSome? fun
+    | .call _ _ _ args _ => if args.contains t then some .passedToCall else none
+    | .alloc _ _ os _ _ | .reuse _ _ _ os _ _ => if os.contains t then some .storedInObject else none
+    | .rcInc src _ _ => if src == t then some .retained else none
+    | .jmp _ args => if args.contains t then some .passedToJoin else none
+    | .ret src => if src == t then some .returned else none
+    | _ => none
+
+/-- Why the walk from the allocation of `t` stops at `c`: for `why` if `t` stays here and is released there or later. -/
+def stop (t : VarId) (c : Code) (why : Reason) : Reason :=
+  (leaves t c).getD <| if (steps [t] c).any fun | .rcDec x _ _ => x == t | _ => false then why else .noRelease
 
 /-- `eliminateDeadTupleDrop?` with the reason for a refusal. -/
 def explainDrop (t : VarId) (objs : List VarId) : Code → Except Reason Code
-  | .rcDec src n kRest =>
+  | c@(.rcDec src n kRest) =>
     if src == t && n == 1 && !kRest.usesVar t then
       .ok (objs.foldr (fun oi acc => .rcDec oi 1 acc) kRest)
     else if src != t && !objs.contains src then
       (explainDrop t objs kRest).map (.rcDec src n)
-    else .error (if src != t then .fieldReleasedFirst else if n != 1 then .releaseCount n else .usedAfterRelease)
-  | .letLit dst ty lit k =>
-    if dst == t || objs.contains dst then .error .nameRebound
+    else .error (if src != t then stop t c .fieldReleasedFirst else if n != 1 then .releaseCount n else .usedAfterRelease)
+  | c@(.letLit dst ty lit k) =>
+    if dst == t || objs.contains dst then .error (stop t c .nameRebound)
     else (explainDrop t objs k).map (.letLit dst ty lit)
-  | .letOp dst ty op args k =>
+  | c@(.letOp dst ty op args k) =>
     if dst == t || objs.contains dst || args.contains t || op == .isShared then
-      .error (if args.contains t then .readBeforeRelease
+      .error (stop t c <| if args.contains t then .readBeforeRelease
         else if op == .isShared then .sharedTest else .nameRebound)
     else (explainDrop t objs k).map (.letOp dst ty op args)
-  | .call _ _ _ args _ => .error (if args.contains t then .passedToCall else .callBeforeRelease)
-  | .alloc _ _ os _ _ | .reuse _ _ _ os _ _ =>
-    .error (if os.contains t then .storedInObject else .allocationBeforeRelease)
-  | .rcInc src _ _ => .error (if src == t then .retained else .retainBeforeRelease)
-  | .cases .. | .jp .. | .guard .. => .error .branchBeforeRelease
-  | .jmp _ args => .error (if args.contains t then .passedToJoin else .noRelease)
-  | .ret src => .error (if src == t then .returned else .noRelease)
-  | .unreachable => .error .noRelease
+  | c => .error <| stop t c <| match c with
+    | .call .. => .callBeforeRelease
+    | .alloc .. | .reuse .. => .allocationBeforeRelease
+    | .rcInc .. => .retainBeforeRelease
+    | _ => .branchBeforeRelease
 
 theorem map_toOption {ε α β : Type} (f : α → β) (e : Except ε α) :
     (e.map f).toOption = e.toOption.map f := by cases e <;> rfl
@@ -151,7 +171,7 @@ mutual
 def traceAlt (u : UnboxEnv) (g : Lost) : Alt Code → Alt Code × Log Reason
   | .ctorAlt tag ob sb body =>
     let u' := (ob ++ sb.map Prod.fst).foldl UnboxEnv.erase u
-    let r := trace u' (lose .rebound u u' g) body
+    let r := trace u' (lose .rebound (ob ++ sb.map Prod.fst) u u' g) body
     (.ctorAlt tag ob sb r.1, r.2)
   | .litAlt l body => let r := trace u g body; (.litAlt l r.1, r.2)
 
@@ -171,27 +191,26 @@ def trace (u : UnboxEnv) (g : Lost) : Code → Code × Log Reason
       let u' := u.bindBox dst s src
       let r := trace u' (rebind g u u' dst) k
       if !r.1.usesVar dst then (r.1, ⟨.box, dst, none⟩ :: r.2)
-      else (.letOp dst .obj (.box s) [src] r.1, ⟨.box, dst, some .stillUsed⟩ :: r.2)
+      else (.letOp dst .obj (.box s) [src] r.1, ⟨.box, dst, some ((leaves dst r.1).getD .stillUsed)⟩ :: r.2)
     else
-      let r := trace (u.erase dst) (rebind g u (u.erase dst) dst) k
-      (.letOp dst .obj (.box s) [src] r.1, ⟨.box, dst, some (.tooWide s.bits 32)⟩ :: r.2)
+      let r := trace (u.erase dst) ((dst, .wide s.bits) :: rebind g u (u.erase dst) dst) k
+      (.letOp dst .obj (.box s) [src] r.1, ⟨.box, dst, some ((leaves dst r.1).getD (.tooWide s.bits 32))⟩ :: r.2)
   | .letOp dst (.scalar s) (.unbox s') [src] k =>
     let r := trace (u.erase dst) (rebind g u (u.erase dst) dst) k
     if s == s' && s.bits ≤ 32 then
       match u.lookupBox? src s with
       | some raw => (.letOp dst (.scalar s) .copy [raw] r.1, ⟨.unbox, dst, none⟩ :: r.2)
       | none =>
-        (.letOp dst (.scalar s) (.unbox s') [src] r.1, ⟨.unbox, dst, some (missing g src false 0)⟩ :: r.2)
+        (.letOp dst (.scalar s) (.unbox s') [src] r.1, ⟨.unbox, dst, some (unboxStays u g src s s')⟩ :: r.2)
     else
-      (.letOp dst (.scalar s) (.unbox s') [src] r.1,
-        ⟨.unbox, dst, some (if s == s' then .tooWide s.bits 32 else .typeDiffers)⟩ :: r.2)
+      (.letOp dst (.scalar s) (.unbox s') [src] r.1, ⟨.unbox, dst, some (unboxStays u g src s s')⟩ :: r.2)
   | .letOp dst .obj (.projObj idx) [src] k =>
     let r := trace (u.erase dst) (rebind g u (u.erase dst) dst) k
     match u.lookupObjField? src idx with
     | some field => (.letOp dst .obj .copy [field] r.1, ⟨.objField, dst, none⟩ :: r.2)
     | none =>
       (.letOp dst .obj (.projObj idx) [src] r.1,
-        ⟨.objField, dst, some (missing g src (knownTuple u src) idx)⟩ :: r.2)
+        ⟨.objField, dst, some (readStays u g src idx fun _ => false)⟩ :: r.2)
   | .letOp dst (.scalar s) (.projScalar off s') [src] k =>
     let r := trace (u.erase dst) (rebind g u (u.erase dst) dst) k
     if s == s' then
@@ -199,9 +218,9 @@ def trace (u : UnboxEnv) (g : Lost) : Code → Code × Log Reason
       | some field => (.letOp dst (.scalar s) .copy [field] r.1, ⟨.scalarField, dst, none⟩ :: r.2)
       | none =>
         (.letOp dst (.scalar s) (.projScalar off s') [src] r.1,
-          ⟨.scalarField, dst, some (missing g src (knownTuple u src) off)⟩ :: r.2)
+          ⟨.scalarField, dst, some (readStays u g src off fun t => (u.lookupScalarField? src off t).isSome)⟩ :: r.2)
     else
-      (.letOp dst (.scalar s) (.projScalar off s') [src] r.1, ⟨.scalarField, dst, some .typeDiffers⟩ :: r.2)
+      (.letOp dst (.scalar s) (.projScalar off s') [src] r.1, ⟨.scalarField, dst, some .malformed⟩ :: r.2)
   | .letOp dst ty op args k =>
     let r := trace (u.erase dst) (rebind g u (u.erase dst) dst) k
     (.letOp dst ty op args r.1, malformedSite dst op ++ r.2)
@@ -214,25 +233,25 @@ def trace (u : UnboxEnv) (g : Lost) : Code → Code × Log Reason
   | .reuse dst slot tag objs scalars k =>
     let uCleared := { (u.erase slot) with localTuples := [] }
     let u' := uCleared.bindTuple dst tag objs scalars
-    let r := trace u' ((lose .reuse u u' g).filter (·.1 != dst)) k
+    let r := trace u' (lose .reuse [dst] u u' g) k
     (.reuse dst slot tag objs scalars r.1, r.2)
   | .rcInc src n k => let r := trace u g k; (.rcInc src n r.1, r.2)
   | .rcDec src n k =>
     if n == 0 then let r := trace u g k; (r.1, ⟨.release, src, none⟩ :: r.2)
     else
       let u' := { (u.erase src) with localTuples := [] }
-      let r := trace u' (lose .release u u' g) k
+      let r := trace u' (lose .release [] u u' g) k
       (.rcDec src n r.1, r.2)
   | .call dst ty fn args k =>
     let u' := { (args.foldl UnboxEnv.erase (u.erase dst)) with localTuples := [] }
-    let r := trace u' ((lose .call u u' g).filter (·.1 != dst)) k
+    let r := trace u' (lose .call [dst] u u' g) k
     (.call dst ty fn args r.1, r.2)
   | .cases scrut alts default? =>
     let a := traceAltList u g alts; let b := traceOpt u g default?
     (.cases scrut a.1 b.1, a.2 ++ b.2)
   | .jp id params body k =>
     let uBody := { (params.foldl (fun acc p => acc.erase p.id) u) with localTuples := [] }
-    let a := trace uBody ((lose .join u uBody g).filter fun p => !(params.any (·.id == p.1))) body
+    let a := trace uBody (lose .join (params.map (·.id)) u uBody g) body
     let r := trace u g k
     (.jp id params a.1 r.1, a.2 ++ r.2)
   | .jmp id args => (.jmp id args, [])

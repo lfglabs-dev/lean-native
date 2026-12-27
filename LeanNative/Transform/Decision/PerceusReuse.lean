@@ -10,7 +10,7 @@ inductive Reason where
   | noRelease
   | otherReleaseFirst
   | releaseSmaller (retained released : Nat)
-  | nameRebound
+  | takenByReuse
   | sharedTest
   | callBeforeRelease
   | allocationBeforeRelease
@@ -25,7 +25,7 @@ inductive Reason where
 instance : Explains Reason where
   code
     | .noRelease => "no-release" | .otherReleaseFirst => "other-release-first"
-    | .releaseSmaller .. => "release-smaller" | .nameRebound => "name-rebound"
+    | .releaseSmaller .. => "release-smaller" | .takenByReuse => "taken-by-reuse"
     | .sharedTest => "shared-test" | .callBeforeRelease => "call-before-release"
     | .allocationBeforeRelease => "allocation-before-release"
     | .retainBeforeRelease => "retain-before-release" | .branchBeforeRelease => "branch-before-release"
@@ -36,30 +36,35 @@ instance : Explains Reason where
     | .releaseSmaller a b => [("retained", a), ("released", b)] | .releaseCount n => [("count", n)]
     | _ => []
   codes := [("no-release", false), ("other-release-first", true), ("release-smaller", true),
-    ("name-rebound", true), ("shared-test", true), ("call-before-release", true),
+    ("taken-by-reuse", true), ("shared-test", true), ("call-before-release", true),
     ("allocation-before-release", true), ("retain-before-release", true),
     ("branch-before-release", true), ("no-allocation-follows", false), ("release-count", true),
     ("slot-not-object", true), ("slot-is-field", true)]
   code_mem r := by cases r <;> simp
 
+/-- Why the walk from a retain of `x` stops at `c`: for `why` if `x` is released there or later, or its cell is reused. -/
+def stop (x : VarId) (c : Code) (why : Reason) : Reason :=
+  if (steps [x] c).any fun | .rcDec y _ _ | .reuse _ y _ _ _ _ => y == x | _ => false then why else .noRelease
+
 /-- `cancelReadOnlyBorrow?` with the reason for a refusal. -/
 def explainBorrow (x : VarId) (n : Nat) : Code → Except Reason Code
-  | .rcDec src m kRest =>
+  | c@(.rcDec src m kRest) =>
     if src == x then
       if m == n then .ok kRest
       else if n < m then .ok (.rcDec x (m - n) kRest)
       else .error (.releaseSmaller n m)
-    else .error .otherReleaseFirst
+    else .error (stop x c .otherReleaseFirst)
   | .letLit dst ty lit k =>
-    if dst == x then .error .nameRebound else (explainBorrow x n k).map (.letLit dst ty lit)
-  | .letOp dst ty op args k =>
-    if dst == x || op == .isShared then .error (if dst == x then .nameRebound else .sharedTest)
+    if dst == x then .error .noRelease else (explainBorrow x n k).map (.letLit dst ty lit)
+  | c@(.letOp dst ty op args k) =>
+    if dst == x || op == .isShared then .error (stop x c .sharedTest)
     else (explainBorrow x n k).map (.letOp dst ty op args)
-  | .call .. => .error .callBeforeRelease
-  | .alloc .. | .reuse .. => .error .allocationBeforeRelease
-  | .rcInc .. => .error .retainBeforeRelease
-  | .cases .. | .jp .. | .guard .. => .error .branchBeforeRelease
-  | .jmp .. | .ret _ | .unreachable => .error .noRelease
+  | c => .error <| stop x c <| match c with
+    | .call .. => .callBeforeRelease
+    | .reuse _ slot _ _ _ _ => if slot == x then .takenByReuse else .allocationBeforeRelease
+    | .alloc .. => .allocationBeforeRelease
+    | .rcInc .. => .retainBeforeRelease
+    | _ => .branchBeforeRelease
 
 theorem explainBorrow_eq (x : VarId) (n : Nat) :
     ∀ c, (explainBorrow x n c).toOption = cancelReadOnlyBorrow? x n c

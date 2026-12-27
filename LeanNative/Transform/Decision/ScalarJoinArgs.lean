@@ -10,6 +10,7 @@ open LeanNative.Transform.Decision.FoldScalarInit (Judge judgeDecl judgeDecl_fst
 inductive Reason where
   | paramCount (count : Nat)
   | noPairBuilt
+  | pairNotPassed
   | notOwnedObject
   | duplicateBinders
   | paramInScope
@@ -25,15 +26,17 @@ inductive Reason where
 instance : Explains Reason where
   code
     | .paramCount _ => "parameter-count" | .noPairBuilt => "no-scalar-pair-built"
+    | .pairNotPassed => "scalar-pair-not-passed"
     | .notOwnedObject => "parameter-not-owned-object" | .duplicateBinders => "duplicate-binders"
     | .paramInScope => "parameter-already-in-scope" | .paramReadByEntry => "parameter-read-by-entry"
     | .fieldOrder .. => "field-size-order" | .bodyNotLinear => "body-not-linear"
     | .usedOtherwise => "object-used-otherwise" | .bodyReadsArmLocal => "body-reads-arm-local"
     | .pathNotDirect => "entry-path-not-direct"
-  refusal | .paramCount _ | .noPairBuilt | .notOwnedObject => false | _ => true
+  refusal | .paramCount _ | .noPairBuilt | .pairNotPassed | .notOwnedObject => false | _ => true
   numbers
     | .paramCount n => [("parameters", n)] | .fieldOrder a b => [("first", a), ("second", b)] | _ => []
   codes := [("parameter-count", false), ("no-scalar-pair-built", false),
+    ("scalar-pair-not-passed", false),
     ("parameter-not-owned-object", false), ("duplicate-binders", true),
     ("parameter-already-in-scope", true), ("parameter-read-by-entry", true), ("field-size-order", true),
     ("body-not-linear", true), ("object-used-otherwise", true), ("body-reads-arm-local", true),
@@ -59,7 +62,7 @@ def explain (ds : List Decl) (base : Nat) (ts : Facts) (j : JoinPointId) (ps : L
       match edges ds l j ts k with
       | some k' => .ok (.jp j (l.params n) (.alloc p.id l.tag [] (l.slots n (n+1)) b) k')
       | none => .error .pathNotDirect
-  | [_], none => .error .noPairBuilt
+  | [_], none => .error .pathNotDirect
   | ps, _ => .error (.paramCount ps.length)
 
 theorem needs_iff (n : VarId) (ts : Facts) (p : Param) (l : Layout) (b k : Code) :
@@ -90,14 +93,22 @@ theorem explain_eq (ds : List Decl) (base : Nat) (ts : Facts) (j : JoinPointId) 
         cases edges ds l j ts k <;> rfl
   · simp [explain, factor, Except.toOption]
 
+/-- A condition stops the pass only at a join that some path of the entry gives a pair it built. -/
+def orNoPair (j : JoinPointId) (k : Code) (why : Reason) : Reason :=
+  let passed := (steps [] k).filterMap fun
+    | .alloc x _ [] [_, _] k => some ((steps [x] k).any fun | .jmp i args => i == j && args.contains x | _ => false)
+    | _ => none
+  if !Explains.refusal why || passed.contains true then why
+  else if passed.isEmpty then .noPairBuilt else .pairNotPassed
+
 def judge (ds : List Decl) (d : Decl) : Judge Reason :=
   if (d.params.map Param.id ++ CopyForward.binders d.body).Nodup then
     { join := fun ts j ps b k =>
         let v := explain ds (d.maxVar + 1) ts j ps b k
-        (v.toOption.getD (.jp j ps b k), [judged .join j v]) }
+        (v.toOption.getD (.jp j ps b k), [judged .join j (v.mapError (orNoPair j k))]) }
   else
     { join := fun ts j ps b k =>
-        let why := match explain ds (d.maxVar + 1) ts j ps b k with
+        let why := match explain ds (d.maxVar + 1) ts j ps b k |>.mapError (orNoPair j k) with
           | .error why => if Explains.refusal why then .duplicateBinders else why
           | .ok _ => .duplicateBinders
         (.jp j ps b k, [⟨.join, j, some why⟩]) }
