@@ -9,7 +9,7 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | 1. Extracted examples | 14 |
 | 2. Distinct rules | 67 |
 | 3. Generalized theorem families | 14 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 2732 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 2750 |
 | 5. Integrated certified transformations | 14 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
