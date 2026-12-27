@@ -1,4 +1,4 @@
-import Entry.Gate
+import Entry.Code
 import LeanNative.Driver.KernelRoute
 
 /-!
@@ -7,7 +7,8 @@ import LeanNative.Driver.KernelRoute
 For each proof that the search has written, `accept` runs the gate of the root package (`Replace.Gate.acceptEquation`) on the module of
 the program, `Entry.Spec` and the proof. The gate gives the constant on the right side of the theorem; `accept` compares it with the
 specification of the plan. The gate compares `Entry.Spec` with the digest of the file that this program was compiled
-with. The process that runs `accept` enables no initializer and runs nothing of the program.
+with. Then `codeRefusal?` looks at the compiled code (`Code.lean`), in an environment with the toolchain's modules; only their
+initializers are enabled. The process that runs `accept` runs nothing of the program.
 -/
 
 namespace Entry.Gate
@@ -57,6 +58,11 @@ def accept (fs : Files) (f : Found) (symbol : String) (declared : List String) :
       let module : LeanNative.IR.LNIR0.Module :=
         { moduleName := "", decls := declared.map fun name => { name, params := [], retTy := .obj, body := .unreachable } }
       if let some why := Gate.nameRefusal a fn symbol module then return .error why
+      -- the gate has compared the toolchain's files; `Main` is read once more, so it is copied and compared again
+      let main := own / "code.olean"
+      IO.FS.writeBinFile main (← IO.FS.readBinFile fs.main)
+      unless (← Gate.digests #[main])[0]? == some fs.mainSha256 do return .error "code: Main has changed"
+      if let some why ← codeRefusal? fs.sysroot main fn symbol then return .error why
       return .ok { plan := k.plan, statement := s!"{fn} = {k.spec}", table := rows.map fun (m, _, d) => (m, d) }
   finally IO.FS.removeDirAll own
 
