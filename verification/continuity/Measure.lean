@@ -5,7 +5,7 @@ import LeanNativeProofs
 
   lake env lean --run verification/continuity/Measure.lean FILE.lean
 
-For each function of the program this evaluates the conditions of the theorems on the edges `ingest`, `opt`, `lower` and `heap`
+For each function of the program this evaluates the conditions of the theorems on the edges `ingest`, `opt`, `lower`, `print` and `heap`
 of `map.json`, on the module that the hybrid route of `build-exe` makes from the source. It prints JSON. It proves nothing and
 changes no build. The laws of the runtime and the conditions at entry stay open; the map lists them.
 
@@ -23,21 +23,27 @@ open LeanNative.Proofs.Passes.InlineFold (inlineModule)
 abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
 
-/-- Known counterexamples to the law `ext-dead`: these functions look at addresses, or return the address of an object
-that the runtime holds (`get_stdout`, `get_stderr`).
+/-- Known counterexamples to the laws `ext-dead` and `ext-dead-from`: these functions look at addresses.
 The names are from `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`. That the list is complete is not proved. -/
 def looksAtAddresses : List String :=
-  ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq",
-   "lean_native_rt_get_stdout", "lean_native_rt_get_stderr"]
+  ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq"]
 
-def allowed (fn : String) : Bool := !looksAtAddresses.contains fn
+/-- These return the address of an object that the runtime holds. That is a counterexample to `ext-dead`, not to
+`ext-dead-from`, whose renamings keep that address. -/
+def returnsHeldObject : List String := ["lean_native_rt_get_stdout", "lean_native_rt_get_stderr"]
 
-/-- The condition of `optimizeModule_refinesUp` about the module: at entry or after the first two stages it calls only
-functions that are `allowed`. -/
-def optOK (m : Module) : Bool :=
-  extCallsIn allowed m || extCallsIn allowed (CopyForward.runModule (InlineGuard.runModule m))
+/-- The functions for which `ext-rename-from` and `ext-dead-from` are assumed. `lean_native_rt_apply_*` is among them. -/
+def allowedFrom (fn : String) : Bool := !looksAtAddresses.contains fn
 
-example {m : Module} (h : optOK m = true) : LeanNative.Proofs.Passes.PipelineUp.callsLawful allowed m := by
+/-- The functions for which `ext-rename` and `ext-dead` are assumed. -/
+def allowed (fn : String) : Bool := allowedFrom fn && !returnsHeldObject.contains fn
+
+/-- The condition of `optimizeModule_refinesUp` and of the theorems with `_from` about the module: at entry or after the
+first two stages it calls only functions of the set `A`. -/
+def optOK (A : String → Bool) (m : Module) : Bool :=
+  extCallsIn A m || extCallsIn A (CopyForward.runModule (InlineGuard.runModule m))
+
+example {A : String → Bool} {m : Module} (h : optOK A m = true) : LeanNative.Proofs.Passes.PipelineUp.callsLawful A m := by
   rwa [optOK, Bool.or_eq_true] at h
 
 /-- The conditions of `lower_sim_callJ_closed` and `superset_execFn_eq` for the functions `T` that a function reaches.
@@ -53,6 +59,20 @@ example {file : String} {raw : Module} {fb : List (String × String)} {arch : Ta
   simp only [wordsOK, Bool.and_eq_true, optimizeModuleCore_eq] at h
   obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
   exact ⟨by simp only [reachableGuard, optimizeModuleCore_eq, h1, h2, Bool.and_self], h3, h4, Option.isSome_iff_exists.1 h5⟩
+
+/-- The condition of `pipeline_emit_llvm_sim_fn_from` about the function `fn`; `emits` says that the module is emitted.
+There is no ownership check in it. -/
+def emissionOK (emits : Bool) (opt sel : Module) (fn : String) : Bool :=
+  emits && (closeOver fn opt).contains fn && wordsOK opt sel (closeOver fn opt)
+
+/-- With `optOK` these are all premises of that theorem that a program decides. -/
+example {file : String} {raw : Module} {fb : List (String × String)} {arch : TargetArch} {fn : String}
+    (h : emissionOK (Backend.ExtAttrs.emitModuleLLVMExtAttr? (selected file raw fb arch) arch).isSome
+      (optimizeModuleCore raw) (selected file raw fb arch) fn = true) : optEmitFnOK file raw fb fn arch = true := by
+  simp only [emissionOK, wordsOK, Bool.and_eq_true, optimizeModuleCore_eq] at h
+  obtain ⟨⟨hE, hT⟩, ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  simp only [optEmitFnOK, optEmitDeclOK, optLowerDeclJOK, reachableGuard, optimizeModuleCore_eq, hT, h1, h2, h3, h4, h5, hE,
+    Bool.and_self]
 
 /-- The source declarations that `todo` reaches. If the steps end too early, a callee is missing and
 `closedPartOK` fails. -/
@@ -73,6 +93,8 @@ structure Row where
   missing : List String
   /-- Why the ingestion theorem does not apply: conditions that this body alone fails. Empty when only a callee fails. -/
   body : List String
+  /-- Whether the optimized code of `main` reaches this function. -/
+  reachedFromMain : Bool
   deriving ToJson
 
 def Row.has (r : Row) (name : String) : Bool := !r.missing.contains name
@@ -81,6 +103,8 @@ def Row.has (r : Row) (name : String) : Bool := !r.missing.contains name
 structure Answer where
   file : String
   opt : List String
+  /-- The same condition with the weaker laws, which `get_stdout` can meet. -/
+  optFrom : List String
   /-- Whether the first stage may inline (`InlineGuard.inlineForwardOK`). No condition: if not, the stage does nothing. -/
   inlines : Bool
   /-- The conditions of the ownership check that are about the whole module and fail. -/
@@ -122,6 +146,8 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
   let arch := TargetArch.x86_64
   let opt := optimizeModuleCore raw
   let sel := selected file raw fallbacks arch
+  let emits := (Backend.ExtAttrs.emitModuleLLVMExtAttr? sel arch).isSome
+  let fromMain := closeOver (mangleDeclName pkgPfx `main) opt
   let sig := tableSig table
   let functions := ds.filterMap fun d => match d.value with
     | .extern _ => none
@@ -136,8 +162,10 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
         name := sym
         size := c.size
         body := ownFailures callees ds d
+        reachedFromMain := fromMain.contains sym
         missing := failing [
           ("native", (sel.findDecl? sym).isSome), ("ingest", closedPartOK pkgPfx callees ds names raw.decls), ("words", words),
+          ("emission", emissionOK emits opt sel sym),
           ("objects", !words && (pipeLowerFnObjOK sig raw S sym ||
             pipeLowerFnObjCallsOK sig raw S sym (T.filter (· != sym)) arch)),
           ("ownership", pipeOwnOK sig raw S), ("ownership, empty table", pipeOwnOK (tableSig []) raw S),
@@ -145,7 +173,8 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
   return {
     file, functions
     own := ownFailuresOfModule raw
-    opt := failing [("callsLawful", optOK raw)]
+    opt := failing [("callsLawful", optOK allowed raw)]
+    optFrom := failing [("callsLawful", optOK allowedFrom raw)]
     inlines := InlineGuard.inlineForwardOK raw }
 
 def share (rows : List Row) (p : Row → Bool) : Json :=
@@ -156,8 +185,9 @@ def share (rows : List Row) (p : Row → Bool) : Json :=
 def Answer.json (a : Answer) : Json :=
   let share := share a.functions
   let native := fun r : Row => r.has "native"
+  let emission := fun r : Row => a.optFrom.isEmpty && native r && r.has "emission"
   Json.mkObj [("schema", "continuity.measure.v1"), ("file", a.file),
-    ("fails_for_module", Json.mkObj [("opt", toJson a.opt), ("ownership", toJson a.own)]), ("inlines", a.inlines),
+    ("fails_for_module", Json.mkObj [("opt", toJson a.opt), ("opt_from", toJson a.optFrom), ("ownership", toJson a.own)]), ("inlines", a.inlines),
     ("total", share fun _ => true), ("native", share native),
     ("ingest", share fun r => native r && r.has "ingest"), ("words", share fun r => native r && r.has "words"),
     ("objects", share fun r => native r && r.has "objects"),
@@ -166,6 +196,8 @@ def Answer.json (a : Answer) : Json :=
     ("ownership_at_entry", share fun r => native r && r.has "ownership at entry"),
     ("ownership_at_entry_empty_table", share fun r => native r && r.has "ownership at entry, empty table"),
     ("covered", share fun r => a.opt.isEmpty && native r && r.has "ingest" && r.has "words"),
+    ("emission_from", share emission), ("emission_from_and_ingest", share fun r => emission r && r.has "ingest"),
+    ("emission_from_reached_from_main", share fun r => emission r && r.reachedFromMain),
     ("functions", toJson a.functions)]
 
 def main (args : List String) : IO UInt32 := do

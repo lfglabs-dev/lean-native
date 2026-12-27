@@ -64,7 +64,7 @@ CLOSED_SHAPES = {
         '(?:' + '|'.join(map(re.escape, _STEPS)) + r") (?!.* = .* = )[^→]* = (?:some|Except\.ok) .*",
         r'l\.term\? = some \(o, e\)', r'Entry\.cpuWordBytes = some bytes',
         r'(?:rep|r)\.view\.machine = Image\.Machine\.(?:aarch64|x86_64)', r'\(Entry\.receipt .*\)\.accepted = true'],
-    'fuel': [r'k₀ ≤ k', r'16384 ≤ k', r'4097 \* .*\.length(?: \+ 4096)? ≤ k'],
+    'fuel': [r'k₀ ≤ k', r'8193 ≤ k', r'16384 ≤ k', r'4097 \* .*\.length(?: \+ 4096)? ≤ k'],
     'concrete': [r'p &&& 1#64 = [01]#64'],
     'arrays-mem': [r'ThreadRules\.Arrays'],
     'mc-rule': [r'Entry\.Rule'],
@@ -138,6 +138,8 @@ PACKAGES = {
         'roots': ('Plans', 'Rules', 'Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
         'build': 'lake build'},
 }
+# Structures that hold the premises of a theorem together. Where a theorem asks for one, each field is read as a premise of its own.
+BUNDLES = ('LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom',)
 # The edges that may be called proved, each with its general theorems. The roles stand in `map.json`, and only the premises of a
 # general theorem count: with another role an open premise would no longer stop the word.
 PROVED = {'print': ['LeanNative.Proofs.verifyModuleRoundtrip_parse_pp']}
@@ -566,6 +568,7 @@ open Lean Meta
 
 def roots : List Name := [ROOTS]
 def shapes : List Name := [SHAPES]
+def bundles : List Name := [BUNDLES]
 
 /-- Declared in a module whose first name component is one of `roots`. The namespace does not decide this:
 the thread proofs are in the namespace `ThreadRules`. -/
@@ -593,6 +596,21 @@ def whole (e : Expr) : MetaM String :=
     let s ← text e
     if s.contains '⋯' then throwError "a statement is cut in print" else return s
 
+def assumption (site : String) (name : Name) (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
+  out.modify (·.push (Json.mkObj [("name", toString name.eraseMacroScopes), ("type", ← text type), ("in", site)]))
+
+/-- The fields of a structure in `bundles`, each as an assumption. -/
+def fields (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
+  let n := type.getAppFn.constName!
+  let ctor := getStructureCtor (← getEnv) n
+  let t ← instantiateForall (ctor.type.instantiateLevelParams ctor.levelParams type.getAppFn.constLevels!)
+    (type.getAppArgs.extract 0 ctor.numParams)
+  forallTelescope t fun xs _ => do
+    for x in xs do
+      let ty ← inferType x
+      unless ← isProp ty do throwError "{n} has a field that is no assumption"
+      assumption (toString n) (← x.fvarId!.getUserName) ty out
+
 /-- Every assumption on the way to what the statement gives: in front of it, inside it, and inside each
 definition of the project that it uses for what it gives. A name in `shapes` is not entered. -/
 partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
@@ -603,9 +621,8 @@ partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Ar
       let x := xs[0]!
       let type ← inferType x
       if (← isProp type) || (← carriesLaw type) then
-        let d ← x.fvarId!.getDecl
-        out.modify (·.push (Json.mkObj [("name", toString d.userName.eraseMacroScopes),
-          ("type", ← text type), ("in", site)]))
+        if bundles.any type.consumeMData.isAppOf then fields type.consumeMData out
+        else assumption site (← x.fvarId!.getUserName) type out
       walk site seen body out
   | .letE n t v b _ => withLetDecl n t v fun x => walk site seen (b.instantiate1 x) out
   | .proj .. | .mvar .. | .fvar .. => return
@@ -662,6 +679,7 @@ def read_premises(root: Path, package: dict, theorems: list[str], shapes: list[s
     names = lambda xs: ', '.join('`' + x for x in xs)
     source = (LEAN.replace('IMPORTS', '\n'.join('import ' + m for m in package['imports']))
               .replace('[ROOTS]', f"[{names(package['roots'])}]").replace('[SHAPES]', f'[{names(shapes)}]')
+              .replace('[BUNDLES]', f'[{names(BUNDLES)}]')
               .replace('[THEOREMS]', f'[{strings(theorems)}]').replace('[SHAPE_ROWS]', f'[{strings(shapes)}]'))
     with tempfile.TemporaryDirectory() as tmp:
         file = Path(tmp) / 'Premises.lean'

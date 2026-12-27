@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = 'b957ec04de0f05d3914c0a39caaf908e2cc9774292fa63c60c67590b6fd7ede5'
+TREE = '4894e2905522793ca610c770e0e7f0d8ffe3f37d4e286b06bf385964a10d637e'
 MACHINE_TREE = 'df8bd5d2c36cd82a67df931b1ba753d6f3250834609c455caef314d329cda067'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -133,11 +133,13 @@ CONTRACTS = PROOF_MAP.report_contracts(PROOF_MAP.load())
 # the map alone.
 REQUIRED = {
     'ingest': {
+        'Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from',
         'Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn',
         'Proofs.Ingest.ingest_sound_final',
         'Proofs.Ingest.ingest_validated_unique',
     },
     'opt': {
+        'Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
         'Transform.optimizeModuleCore_eq',
     },
@@ -148,6 +150,9 @@ REQUIRED = {
         'Proofs.Continuity.retained_lookup',
     },
     'lower': {
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_from',
         'Proofs.Continuity.superset_execFn_eq',
         'Proofs.Lowering.LowerSim.lower_sim_callJ_closed',
         'Proofs.Lowering.LowerSim.pipeline_lower_sim',
@@ -155,6 +160,8 @@ REQUIRED = {
         'Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ',
     },
     'heap': {
+        'Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from',
+        'Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from',
         'Proofs.Continuity.boxedTwoI64Body_omni_distinct',
         'Proofs.Continuity.coreRuntimeShimsLL_parses',
         'Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem',
@@ -179,6 +186,7 @@ REQUIRED = {
         'Proofs.Continuity.execution_eq',
     },
     'print': {
+        'Proofs.Continuity.pipeline_emit_llvm_sim_fn_from',
         'Backend.LLVMAst.ppModule_roundtrip',
         'Proofs.Continuity.pipeline_emit_llvm_sim_fn',
         'Proofs.verifyModuleRoundtrip_parse_pp',
