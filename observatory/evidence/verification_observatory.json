@@ -952,7 +952,7 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 9,
         "trusted_sections": 3,
         "trusted_subsections": 4
       },
@@ -965,7 +965,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "0f1367d646a6d47b8d88e5bd967113644a3e7de112b39ba25d1b02376cc689ab",
+  "continuity_tree_sha256": "d432e57c7150a0f852366f49689fb58db24a32a1749d1e8ca4337651dda84892",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1933,7 +1933,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "af4323b84157c3347af3a368811cc2ab16871a636aa3d5d20a7872b01afd8a21",
+  "evidence_tree_sha256": "0ee13394e364ae50ed87542126f1123300ddd4ef537f13a6f722a6f8ae0d8dfd",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2142,7 +2142,7 @@
       }
     ]
   },
-  "git_revision": "3c32c4c7050f0dbf82693d54ccc6d84d82bbf59e",
+  "git_revision": "69887afb4ba66ead69f408813575bf096aa4ee17",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
@@ -3119,7 +3119,7 @@
       "current": {
         "bv_decide_theorems": 0,
         "open_gaps": 4,
-        "trusted_file_entries": 4,
+        "trusted_file_entries": 9,
         "trusted_sections": 3,
         "trusted_subsections": 4
       },
@@ -3141,12 +3141,32 @@
         "path": "LeanNative/IR/LCNFIngest.lean"
       },
       {
-        "lines": 1231,
+        "lines": 1273,
         "path": "LeanNative/Driver/BuildExe.lean"
       },
       {
         "lines": 1019,
         "path": "LeanNative/Driver/ReplaceGate.lean"
+      },
+      {
+        "lines": 263,
+        "path": "LeanNative/Driver/KernelOffer.lean"
+      },
+      {
+        "lines": 217,
+        "path": "LeanNative/Driver/KernelRoute.lean"
+      },
+      {
+        "lines": 310,
+        "path": "LeanNative/Driver/FlatLoops.lean"
+      },
+      {
+        "lines": 141,
+        "path": "LeanNative/Driver/PinnedModule.lean"
+      },
+      {
+        "lines": 324,
+        "path": "LeanNative/Transform/FlatShapes.lean"
       }
     ],
     "trusted_sections": [
@@ -3158,7 +3178,7 @@
       "`lean.h` ABI forwarding shim and Stage C1 scalar pool",
       "Initializer execution for frontend elaboration",
       "Constant reads, project FFI calls, toolchain modules and their second compile",
-      "Replacement gate"
+      "Replacement of functions: gate, authorization and installation"
     ]
   }
 }
