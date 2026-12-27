@@ -16,19 +16,25 @@ open Lean (CoreM Json ToJson toJson)
 open LeanNative LeanNative.IR LeanNative.IR.LNIR0 LeanNative.IR.LCNFIngest
 open LeanNative.Transform LeanNative.Proofs.Ingest LeanNative.Proofs.Continuity
 open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Lowering.ObjRel LeanNative.Proofs.Passes.InlOwn
-open LeanNative.Proofs.Passes.ExtOn LeanNative.Proofs.Passes.InlineForward
+open LeanNative.Proofs.Passes.ExtOn
 
 abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
 
-/-- Known counterexamples to the law `ext-dead`: these functions look at addresses. -/
+/-- Known counterexamples to the law `ext-dead`: these functions look at addresses.
+The names are from `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`. That the list is complete is not proved. -/
 def looksAtAddresses : List String :=
-  ["lean_native_rt_unbox", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq"]
+  ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq"]
 
 def allowed (fn : String) : Bool := !looksAtAddresses.contains fn
 
-/-- The conditions of `optimizeModule_refinesUp_checked` about the module. -/
-def optOK (m : Module) : Bool := inlineForwardOK m && extCallsIn allowed (inlineForward m)
+/-- The condition of `optimizeModule_refinesUp` about the module: at entry or after the first two stages it calls only
+functions that are `allowed`. -/
+def optOK (m : Module) : Bool :=
+  extCallsIn allowed m || extCallsIn allowed (CopyForward.runModule (InlineGuard.runModule m))
+
+example {m : Module} (h : optOK m = true) : LeanNative.Proofs.Passes.PipelineUp.callsLawful allowed m := by
+  rwa [optOK, Bool.or_eq_true] at h
 
 /-- The conditions of `lower_sim_callJ_closed` and `superset_execFn_eq` for the functions `T` that a function reaches.
 `opt` is the optimized module, `sel` the part of it that becomes native. -/
@@ -71,6 +77,8 @@ def Row.has (r : Row) (name : String) : Bool := !r.missing.contains name
 structure Answer where
   file : String
   opt : List String
+  /-- Whether the first stage may inline (`InlineGuard.inlineForwardOK`). No condition: if not, the stage does nothing. -/
+  inlines : Bool
   functions : List Row
 
 def failing (conditions : List (String × Bool)) : List String := (conditions.filter (!·.2)).map (·.1)
@@ -111,7 +119,8 @@ def ofFile (file pkgPfx : String) : CoreM Answer := do
             pipeLowerFnObjCallsOK noTable raw S sym (T.filter (· != sym)) arch))] }
   return {
     file, functions
-    opt := failing [("inlineForwardOK", inlineForwardOK raw), ("addresses", extCallsIn allowed (inlineForward raw))] }
+    opt := failing [("callsLawful", optOK raw)]
+    inlines := InlineGuard.inlineForwardOK raw }
 
 def share (rows : List Row) (p : Row → Bool) : Json :=
   let rows := rows.filter p
@@ -122,7 +131,7 @@ def Answer.json (a : Answer) : Json :=
   let share := share a.functions
   let native := fun r : Row => r.has "native"
   Json.mkObj [("schema", "continuity.measure.v1"), ("file", a.file),
-    ("fails_for_module", Json.mkObj [("opt", toJson a.opt)]),
+    ("fails_for_module", Json.mkObj [("opt", toJson a.opt)]), ("inlines", a.inlines),
     ("total", share fun _ => true), ("native", share native),
     ("ingest", share fun r => native r && r.has "ingest"), ("words", share fun r => native r && r.has "words"),
     ("objects", share fun r => native r && r.has "objects"),

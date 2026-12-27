@@ -60,7 +60,7 @@
   "machine-code": {
    "title": "machine code from Lean, by hand",
    "how": "no command of `lean-native` goes this way. The packages in `verification/machine-code/` have own commands: `x86-entry offer`, `accept`, `check` and `image object`, `check`. A person must link the program",
-   "ci": "no; CI does not build these packages"
+   "ci": "no build. CI checks the manifests of the CPU models (`manifest.py`), not the theorems"
   }
  },
  "edges": [
@@ -561,16 +561,24 @@
      "note": "twelve stages"
     }
    ],
+   "checkers": [
+    {
+     "file": "LeanNative/Transform/InlineGuard.lean",
+     "symbol": "runModule",
+     "when": "for each module, in the compiler: no name twice, no reuse of a cell after inlining, no copy left after the second stage; if not, the module stays as it was",
+     "proved": "yes, `guardForward_modRefines`"
+    }
+   ],
    "theorems": [
     {
-     "name": "LeanNative.Proofs.Passes.PipelineInline.optimizeModule_refinesUp_checked",
+     "name": "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp",
      "role": "general",
-     "note": "The only one that covers modules in which `nat-countdown-spec` or `range-spec` rewrites a loop."
+     "note": "For every module, also where `nat-countdown-spec` or `range-spec` rewrites a loop. No premise about inlining."
     },
     {
      "name": "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own",
      "role": "general",
-     "note": "For modules in which these two passes change nothing."
+     "note": "For modules that pass the ownership check and in which these two passes change nothing."
     },
     {
      "name": "LeanNative.Transform.optimizeModuleCore_eq",
@@ -578,18 +586,39 @@
      "note": "The driver's function is the proved one without its records."
     },
     {
-     "name": "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines",
+     "name": "LeanNative.Proofs.Passes.InlineForward.guard_eq",
      "role": "support",
-     "note": "Older form; its user must show that the first stage is right."
+     "note": "The first stage is `InlineCases` where the check succeeds, and does nothing elsewhere."
     },
     {
-     "name": "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp",
+     "name": "LeanNative.Proofs.Passes.InlineForward.guardForward_modRefines",
      "role": "support",
-     "note": "Older form; its user must show that the first stage is right."
+     "note": "So the first two stages together refine every module."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines",
+     "role": "support",
+     "note": "Older form; its user must show that the first stage is right and that no reused cell is shared."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.PipelineUp.projModule_run",
+     "role": "instance",
+     "note": "The theorem used on one run; all premises hold together, for a model of the runtime."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.PipelineInline.typeModule_run",
+     "role": "instance",
+     "note": "The same for a module that the check of the first stage refuses."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.PipelineInline.typeModule_unguarded",
+     "role": "refutation",
+     "note": "Without the check the pipeline is wrong for this module."
     }
    ],
    "not_covered": [
-    "No build evaluates `inlineForwardOK` or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates the first; it holds for the 24 programs."
+    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates the first for a list of names; it holds for the 24 programs.",
+    "When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told."
    ],
    "tests": [
     {
@@ -1998,7 +2027,7 @@
     }
    ],
    "not_covered": [
-    "Only for x86-64. The arm64 package has no such command."
+    "Only for x86-64. For arm64 the search is in `verification/machine-code/rules` (`Entry.Gate.acceptAll`): it finds a term for a `filter`, `map`, sum or fold and lets the Lean kernel check the equation. Only a test calls it."
    ],
    "tests": [
     {
@@ -2158,7 +2187,8 @@
     }
    ],
    "not_covered": [
-    "One plan, `filterPlan`, for one function: `multiplesOf3`."
+    "x86-64: one plan, `filterPlan`, for one function, `multiplesOf3`. arm64: also the plans that `arm64/plans` makes from terms, up to a size limit.",
+    "No command writes an entry for arm64."
    ],
    "tests": [
     {
@@ -2372,6 +2402,16 @@
      "role": "general"
     },
     {
+     "name": "arm64-plans:Entry.emit_correct",
+     "role": "general",
+     "note": "For each plan made from terms: every filter with a body and every map, and every sum and fold that has a term."
+    },
+    {
+     "name": "arm64-plans:Entry.mixed_correct",
+     "role": "general",
+     "note": "For each plan made from terms: every filter with a body and every map, and every sum and fold that has a term."
+    },
+    {
      "name": "x86:Entry.call_total",
      "role": "general",
      "note": "With threads and the end of the run. RESULT.md: no state is shown that satisfies all premises."
@@ -2500,19 +2540,19 @@
  "laws": {
   "ext-rename": {
    "by": "runtime law",
-   "states": "An outside function (runtime or stock code) does the same when the addresses of the heap are renamed."
+   "states": "An outside function does the same when the addresses of the heap are renamed. Assumed only for the functions of the set `A` in `calls-in`. False for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer."
   },
   "ext-dead": {
    "by": "runtime law",
-   "states": "An outside function does not depend on cells that nobody can reach. TRUSTED.md says that this is false for functions that look at addresses."
+   "states": "An outside function does not depend on cells that nobody can reach. Assumed only for the functions of the set `A` in `calls-in`. False for functions that look at addresses."
   },
   "ext-norm": {
    "by": "runtime law",
-   "states": "An outside function that gets normalized values gives normalized values: the unused high bits of a word are zero."
+   "states": "If each word among the arguments and in the object fields of the heap is within the width of its type, so is each word that the outside function returns or leaves in an object field. It says nothing about scalar fields."
   },
   "setter": {
    "by": "runtime law",
-   "states": "The runtime setters of scalar fields write the field that the model writes, and nothing else."
+   "states": "The four runtime setters `lean_native_rt_ctor_set_uint8`, `16`, `32` and `64`: a store at an aligned offset of a fresh object takes a word of exactly the type of the field, changes that one field only and returns unit."
   },
   "init-ok": {
    "by": "runtime law",
@@ -2666,11 +2706,7 @@
   },
   "calls-in": {
    "by": "nobody",
-   "states": "The program calls outside only functions of a set `A`, for which the laws are assumed. This is a real condition: with all functions in `A` the law `ext-dead` is false."
-  },
-  "inline-forward-ok": {
-   "by": "nobody",
-   "states": "Names are distinct, inlining leaves no reuse of a cell, and copy forwarding leaves no copy."
+   "states": "The program calls outside only functions of a set `A`, for which the laws are assumed. `optimizeModule_refinesUp` accepts this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the law `ext-dead` is false. It looks at names of calls, not at what a closure holds."
   },
   "pipe-own-ok": {
    "by": "nobody",
@@ -2698,7 +2734,7 @@
   },
   "inline-premise": {
    "by": "nobody",
-   "states": "The first stage (inline-cases) refines the module. `optimizeModule_refinesUp_checked` removes this premise for modules that pass a check."
+   "states": "The first stage (`InlineGuard.runModule`) refines the module. Only the older `optimizeModule_refines` asks for it; `optimizeModule_refinesUp` does not, because the stage checks its own result."
   },
   "local-unique": {
    "by": "nobody",
@@ -2798,7 +2834,7 @@
   },
   "mc-rule": {
    "by": "step",
-   "states": "The plan comes as a `Rule`: together with a proof that its guard is enough and what its result is. Lean makes no rule without these proofs. One plan is in the tree, `filterPlan`."
+   "states": "The plan comes as a `Rule`: together with a proof that its guard is enough and what its result is. Lean makes no rule without these proofs. `filterPlan` is the one for both processors; the package `arm64/plans` makes plans from terms and proves the same for them."
   },
   "mc-bounds": {
    "by": "nobody",
@@ -2816,6 +2852,14 @@
   "mc-arm-fits": {
    "by": "nobody",
    "states": "The bytes are an entry for the task. `check_fits` gives this from the checker, but no command runs the checker on arm64. For one example the Lean kernel has run it (`entry_accepted`)."
+  },
+  "mc-term": {
+   "by": "nobody",
+   "states": "The function of the program equals the filter, map, sum or fold that the terms say. `Entry.Gate.acceptAll` lets the Lean kernel check this; no command calls it."
+  },
+  "mc-entry-check-arm": {
+   "by": "nobody",
+   "states": "The checker accepts the bytes, with the two instructions before the entry that go from the array objects to their elements. No command runs it on arm64."
   },
   "mc-image-check": {
    "by": "checked per program",
@@ -2923,6 +2967,24 @@
     "LeanNative"
    ],
    "build": "verification/machine-code/x86-64/fetch.sh, then lake build"
+  },
+  "arm64-plans": {
+   "dir": "verification/machine-code/arm64/plans",
+   "imports": [
+    "Plans.EmitUser",
+    "Plans.GatherUser"
+   ],
+   "roots": [
+    "Plans",
+    "Rules",
+    "Entry",
+    "Installed",
+    "ArmLower",
+    "Image",
+    "LeanNative",
+    "Feas"
+   ],
+   "build": "lake build"
   }
  },
  "theorems": {
@@ -3214,7 +3276,7 @@
      "law": "init-ok",
      "name": "hSet",
      "in": "",
-     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineCases.runModule raw)"
+     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule raw)"
     },
     {
      "law": "ext-own-sig",
@@ -3529,7 +3591,7 @@
      "law": "init-ok",
      "name": "hSet",
      "in": "",
-     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineCases.runModule raw)"
+     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule raw)"
     },
     {
      "law": "ext-own-sig",
@@ -3794,8 +3856,8 @@
    ],
    "gives": "LeanNative.Driver.BuildExe.dataflowSig? d = some b ∧ LeanNative.Driver.BuildExe.tryCheckedDataflow d src = { name := d.name, params := d.params, retTy := d.retTy, body := body, recursive := d.recursive } ∧ ∃ norm z, LeanNative.Dataflow.Extract.zetaNorm 64 src = some norm ∧ ∀ (n : UInt64), have sum := List.foldl LeanNative.Dataflow.squareStep z (List.range n.toNat); LeanNative.Dataflow.Extract.evalRecognizedExpr norm (LeanNative.Dataflow.Extract.exprEnv n) = some (LeanNative.Dataflow.Extract.Value.scalar sum) ∧ ∃ env, LeanNative.Semantics.bindParamList d.params [LeanNative.Dataflow.word n] [] = some env ∧ LeanNative.Semantics.OmniEval { } env [] { } (LeanNative.Driver.BuildExe.tryCheckedDataflow d src).body (LeanNative.Dataflow.returns sum)"
   },
-  "LeanNative.Proofs.Passes.PipelineInline.optimizeModule_refinesUp_checked": {
-   "file": "LeanNative/Proofs/Passes/PipelineInline.lean",
+  "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp": {
+   "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
    "package": "main",
    "premises": [
     {
@@ -3811,16 +3873,10 @@
      "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOn A ext"
     },
     {
-     "law": "inline-forward-ok",
-     "name": "hC",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.InlineForward.inlineForwardOK m = true"
-    },
-    {
      "law": "calls-in",
      "name": "hCalls",
      "in": "",
-     "type": "LeanNative.Proofs.Passes.ExtOn.extCallsIn A (LeanNative.Proofs.Passes.InlineForward.inlineForward m) = true"
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A m"
     },
     {
      "law": "ext-norm",
@@ -3862,7 +3918,7 @@
      "law": "adm-start",
      "name": "a",
      "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
-     "type": "LeanNative.Proofs.Passes.PipelineInline.startAdm fn d.params roots env h"
+     "type": "LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h"
     },
     {
      "law": "obs-closed",
@@ -3877,7 +3933,7 @@
      "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
     }
    ],
-   "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineInline.startAdm m (LeanNative.Transform.optimizeModule m).fst"
+   "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineUp.startAdm m (LeanNative.Transform.optimizeModule m).fst"
   },
   "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own": {
    "file": "LeanNative/Proofs/Passes/InlComp.lean",
@@ -3905,7 +3961,7 @@
      "law": "init-ok",
      "name": "hSet",
      "in": "",
-     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineCases.runModule m)"
+     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule m)"
     },
     {
      "law": "ext-own-sig",
@@ -3964,6 +4020,49 @@
    "premises": [],
    "gives": "LeanNative.Transform.optimizeModuleCore m = (LeanNative.Transform.optimizeModule m).fst"
   },
+  "LeanNative.Proofs.Passes.InlineForward.guard_eq": {
+   "file": "LeanNative/Proofs/Passes/InlineForward.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "LeanNative.Transform.InlineGuard.runModule m = if LeanNative.Transform.InlineGuard.inlineForwardOK m = true then LeanNative.Transform.InlineCases.runModule m else m"
+  },
+  "LeanNative.Proofs.Passes.InlineForward.guardForward_modRefines": {
+   "file": "LeanNative/Proofs/Passes/InlineForward.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "ext-norm",
+     "name": "hN",
+     "in": "",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.ModRefines.ModRefines",
+     "type": "List.find? (fun x => x.name == fn) m.decls = some d"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "type": "LeanNative.Proofs.Passes.InlineForward.inlineAdm fn d.params roots env h"
+    },
+    {
+     "law": "obs-closed",
+     "name": "a",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "type": "LeanNative.Semantics.ObsClosed roots Q"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Semantics.RefinesOn",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
+    }
+   ],
+   "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext LeanNative.Proofs.Passes.InlineForward.inlineAdm m (LeanNative.Transform.CopyForward.runModule (LeanNative.Transform.InlineGuard.runModule m))"
+  },
   "LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines": {
    "file": "LeanNative/Proofs/Passes/PipelineRefines.lean",
    "package": "main",
@@ -3978,7 +4077,7 @@
      "law": "calls-in",
      "name": "hCalls",
      "in": "",
-     "type": "LeanNative.Proofs.Passes.ExtOn.extCallsIn A (LeanNative.Transform.InlineCases.runModule m) = true"
+     "type": "LeanNative.Proofs.Passes.ExtOn.extCallsIn A (LeanNative.Transform.InlineGuard.runModule m) = true"
     },
     {
      "law": "ext-norm",
@@ -3996,13 +4095,13 @@
      "law": "inline-premise",
      "name": "hInline",
      "in": "",
-     "type": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext AdmI m (LeanNative.Transform.InlineCases.runModule m)"
+     "type": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext AdmI m (LeanNative.Transform.InlineGuard.runModule m)"
     },
     {
      "law": "local-unique",
      "name": "hLU",
      "in": "",
-     "type": "LeanNative.Proofs.Passes.PerceusUniq.LocalUnique (LeanNative.Transform.SinkBoxDrop.runModule (LeanNative.Proofs.Passes.PipelineRefines.twoRounds (LeanNative.Transform.InlineCases.runModule m)))"
+     "type": "LeanNative.Proofs.Passes.PerceusUniq.LocalUnique (LeanNative.Transform.SinkBoxDrop.runModule (LeanNative.Proofs.Passes.PipelineRefines.twoRounds (LeanNative.Transform.InlineGuard.runModule m)))"
     },
     {
      "law": "nat-shim",
@@ -4049,90 +4148,23 @@
    ],
    "gives": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext (fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) m (LeanNative.Transform.optimizeModule m).fst"
   },
-  "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUp": {
+  "LeanNative.Proofs.Passes.PipelineUp.projModule_run": {
    "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
    "package": "main",
-   "premises": [
-    {
-     "law": "ext-rename",
-     "name": "hX",
-     "in": "",
-     "type": "∀ (n₀ : Nat), LeanNative.Proofs.Passes.ExtOn.ExtRenameOn A ext n₀"
-    },
-    {
-     "law": "ext-dead",
-     "name": "hXD",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOn A ext"
-    },
-    {
-     "law": "calls-in",
-     "name": "hCalls",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.ExtOn.extCallsIn A (LeanNative.Transform.InlineCases.runModule m) = true"
-    },
-    {
-     "law": "ext-norm",
-     "name": "hN",
-     "in": "",
-     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)"
-    },
-    {
-     "law": "setter",
-     "name": "hSet",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext"
-    },
-    {
-     "law": "inline-premise",
-     "name": "hInline",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.ModRefines.ModRefines ext AdmI m (LeanNative.Transform.InlineCases.runModule m)"
-    },
-    {
-     "law": "nat-shim",
-     "name": "spec",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext"
-    },
-    {
-     "law": "range-shim",
-     "name": "range",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext"
-    },
-    {
-     "law": "obj-ext",
-     "name": "objects",
-     "in": "",
-     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt m.externSigs ext"
-    },
-    {
-     "law": "run",
-     "name": "a",
-     "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
-     "type": "List.find? (fun x => x.name == fn) m.decls = some d"
-    },
-    {
-     "law": "adm-start",
-     "name": "a",
-     "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
-     "type": "(fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) fn d.params roots env h"
-    },
-    {
-     "law": "obs-closed",
-     "name": "a",
-     "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
-     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q"
-    },
-    {
-     "law": "run",
-     "name": "a",
-     "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
-     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q"
-    }
-   ],
-   "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext (fun f ps r e h => LeanNative.Proofs.Passes.PipelineRefines.pipelineAdm AdmI f ps r e h ∧ LeanNative.Proofs.Passes.NatCountdownSpecProofs.admitted f ps r e h ∧ LeanNative.Proofs.Passes.RangeSpecRules.entryAdm f ps r e h) m (LeanNative.Transform.optimizeModule m).fst"
+   "premises": [],
+   "gives": "∃ d', List.find? (fun x => x.name == \"f\") (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.PipelineUp.projModule).fst.decls = some d' ∧ LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf LeanNative.Proofs.Passes.PipelineRefines.model' (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.PipelineUp.projModule).fst) LeanNative.Proofs.Passes.PipelineUp.projEnv [] LeanNative.Proofs.Passes.PipelineUp.projHeap d'.body LeanNative.Proofs.Passes.PipelineUp.projPost"
+  },
+  "LeanNative.Proofs.Passes.PipelineInline.typeModule_run": {
+   "file": "LeanNative/Proofs/Passes/PipelineInline.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "∃ d', List.find? (fun x => x.name == \"f\") (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.InlineUpReject.typeModule).fst.decls = some d' ∧ LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf LeanNative.Proofs.Passes.PipelineRefines.model' (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.InlineUpReject.typeModule).fst) [(0, LeanNative.Semantics.Val.ptr 0)] [] LeanNative.Proofs.Passes.PerceusReuseReject.heap0 d'.body LeanNative.Proofs.Passes.PerceusReuseReject.retZero"
+  },
+  "LeanNative.Proofs.Passes.PipelineInline.typeModule_unguarded": {
+   "file": "LeanNative/Proofs/Passes/PipelineInline.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "¬LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext LeanNative.Proofs.Passes.PipelineUp.startAdm LeanNative.Proofs.Passes.InlineUpReject.typeModule (LeanNative.Proofs.Passes.PipelineInline.unguarded LeanNative.Proofs.Passes.InlineUpReject.typeModule)"
   },
   "LeanNative.Replace.install_ok": {
    "file": "LeanNative/Proofs/Replace/InstallProof.lean",
@@ -4946,7 +4978,7 @@
      "law": "init-ok",
      "name": "hSet",
      "in": "",
-     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineCases.runModule m)"
+     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule m)"
     },
     {
      "law": "ext-own-sig",
@@ -6084,7 +6116,7 @@
      "law": "init-ok",
      "name": "hSet",
      "in": "",
-     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineCases.runModule raw)"
+     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule raw)"
     },
     {
      "law": "ext-own-sig",
@@ -7664,6 +7696,154 @@
    ],
    "gives": "Entry.machineCall cfg W file code rep [LeanNative.Semantics.Val.ptr src, LeanNative.Replace.sizeWord (8 * xs.size), LeanNative.Semantics.Val.ptr out, n', LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.usize z] h Q",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package x86` looks at its axioms."
+  },
+  "arm64-plans:Entry.emit_correct": {
+   "file": "verification/machine-code/arm64/plans/Plans/EmitUser.lean",
+   "package": "arm64-plans",
+   "premises": [
+    {
+     "law": "mc-term",
+     "name": "e",
+     "in": "",
+     "type": "∀ (xs : Array UInt32), prog xs = Entry.emit c g xs"
+    },
+    {
+     "law": "step",
+     "name": "hp",
+     "in": "",
+     "type": "Entry.emitPlan name c g cs = some p"
+    },
+    {
+     "law": "mc-entry-check-arm",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.checkMoved Entry.objectMoves (Entry.check p f k) (Installed.bits code) = true"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file fn code callers = Except.ok rep"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "rep.view.machine = Image.Machine.aarch64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b m"
+    },
+    {
+     "law": "run",
+     "name": "hsite",
+     "in": "",
+     "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hpc",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "hm",
+     "in": "",
+     "type": "Installed.Agree m (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "Entry.ObjectCall cpu xs s"
+    }
+   ],
+   "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.ObjectAnswer xs (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms."
+  },
+  "arm64-plans:Entry.mixed_correct": {
+   "file": "verification/machine-code/arm64/plans/Plans/GatherUser.lean",
+   "package": "arm64-plans",
+   "premises": [
+    {
+     "law": "run",
+     "name": "inst",
+     "in": "",
+     "type": "Entry.Word α n"
+    },
+    {
+     "law": "run",
+     "name": "inst",
+     "in": "",
+     "type": "Entry.Word β m"
+    },
+    {
+     "law": "mc-term",
+     "name": "e",
+     "in": "",
+     "type": "∀ (xs : Array α), prog xs = Entry.mixed op g i xs"
+    },
+    {
+     "law": "step",
+     "name": "hp",
+     "in": "",
+     "type": "Entry.mixPlan name n op g i cs = some p"
+    },
+    {
+     "law": "mc-entry-check-arm",
+     "name": "hc",
+     "in": "",
+     "type": "Entry.checkMoved Entry.wordMoves (Entry.check p f k) (Installed.bits code) = true"
+    },
+    {
+     "law": "mc-image-check",
+     "name": "hk",
+     "in": "",
+     "type": "Image.check file fn code callers = Except.ok rep"
+    },
+    {
+     "law": "step",
+     "name": "hv",
+     "in": "",
+     "type": "rep.view.machine = Image.Machine.aarch64"
+    },
+    {
+     "law": "mc-loaded",
+     "name": "hl",
+     "in": "",
+     "type": "Image.Loaded P file rep.view b l"
+    },
+    {
+     "law": "run",
+     "name": "hsite",
+     "in": "",
+     "type": "site ∈ rep.sites"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hpc",
+     "in": "",
+     "type": "s.pc Unit Unit = BitVec.ofNat 64 (b + site)"
+    },
+    {
+     "law": "mc-agree",
+     "name": "ha",
+     "in": "",
+     "type": "Installed.Agree l (s.mem Unit Unit)"
+    },
+    {
+     "law": "mc-caller",
+     "name": "hs",
+     "in": "",
+     "type": "Entry.WordCall cpu xs s"
+    }
+   ],
+   "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
+   "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms."
   }
  },
  "result_shapes": {
@@ -7826,6 +8006,16 @@
    "says": "The call of the entry in the CPU model, for a heap of LNIR0.",
    "package": "x86",
    "is": "fun cfg W file code rep args h Q => ∀ (n : Nat) (m : Image.Memory) (site : Nat) (fp : X86.User.Footprint) (v : X86Lower.View) (back : X86.User.U64) (a : Kernels.Vec.Registers) (mem : X86.Contents), Entry.AtCall file code rep n m site fp v back a mem → W.Args args a → Entry.Holds W h fp v (Installed.slot (Installed.isCall m (n + site)) a) mem → Kernels.Vec.Reaches cfg fp v (Entry.Back W Q fp v (Installed.isCall m (n + site)) (n + site) back args a mem) a mem"
+  },
+  "arm64-plans:Entry.ObjectAnswer": {
+   "says": "State after the call on array objects: the second object is the result, or status 0 for 2^57 elements or more.",
+   "package": "arm64-plans",
+   "is": "∀ {xs ys : Array UInt32} {s : Feas.St} {ret : BitVec 64} {u : Feas.St}, u.status Unit Unit = AsmCore.ExecStatus.Running → u.pc Unit Unit = ret → ((u.regs Unit Unit).regs 1#5 = if xs.size < 2 ^ 57 then 1 else 0) → ((u.regs Unit Unit).regs 0#5 = if xs.size < 2 ^ 57 then (s.regs Unit Unit).regs 2#5 + 8#64 else 0) → (xs.size < 2 ^ 57 → Entry.ArrayAt (u.mem Unit Unit).read8 ((s.regs Unit Unit).regs 2#5) xs.size ys) → (∀ (a : BitVec 64), (u.mem Unit Unit).perm a = (s.mem Unit Unit).perm a ∧ (¬(xs.size < 2 ^ 57 ∧ Entry.ObjectSpace xs s a) → (u.mem Unit Unit).cells Unit a = (s.mem Unit Unit).cells Unit a)) → u.sp Unit Unit = s.sp Unit Unit → (∀ (r : BitVec 5), 18 ≤ r.toNat → r.toNat ≤ 29 → (u.regs Unit Unit).regs r = (s.regs Unit Unit).regs r) → (∀ (r : BitVec 5), 8 ≤ r.toNat → r.toNat ≤ 15 → BitVec.setWidth 64 ((u.vregs Unit Unit).regs r) = BitVec.setWidth 64 ((s.vregs Unit Unit).regs r)) → Entry.ObjectAnswer xs ys s ret u"
+  },
+  "arm64-plans:Entry.WordAnswer": {
+   "says": "State after the call: the result in the low bits of a register, memory unchanged.",
+   "package": "arm64-plans",
+   "is": "∀ {β : Type} {m : Nat} [inst : Entry.Word β m] {r : β} {s : Feas.St} {ret : BitVec 64} {u : Feas.St}, u.status Unit Unit = AsmCore.ExecStatus.Running → u.pc Unit Unit = ret → (u.regs Unit Unit).regs 1#5 = 1 → BitVec.setWidth m ((u.regs Unit Unit).regs 0#5) = Entry.Word.bits r → (∀ (a : BitVec 64), (u.mem Unit Unit).perm a = (s.mem Unit Unit).perm a ∧ (u.mem Unit Unit).cells Unit a = (s.mem Unit Unit).cells Unit a) → u.sp Unit Unit = s.sp Unit Unit → (∀ (r : BitVec 5), 18 ≤ r.toNat → r.toNat ≤ 29 → (u.regs Unit Unit).regs r = (s.regs Unit Unit).regs r) → (∀ (r : BitVec 5), 8 ≤ r.toNat → r.toNat ≤ 15 → BitVec.setWidth 64 ((u.vregs Unit Unit).regs r) = BitVec.setWidth 64 ((s.vregs Unit Unit).regs r)) → Entry.WordAnswer r s ret u"
   }
  },
  "report_contracts": {
@@ -7975,7 +8165,6 @@
     "prog-sim-frag",
     "mangle-inj",
     "names-nodup",
-    "inline-forward-ok",
     "pipe-own-ok",
     "pipe-lower-ok",
     "pipe-emit-ok",
@@ -8017,10 +8206,10 @@
   {
    "id": "stage-one",
    "statement": "The first optimizer stage keeps the meaning, and no reused cell is shared after the unbox stages.",
-   "where": "Two older theorems (`optimizeModule_refines`, `optimizeModule_refinesUp`).",
-   "if_false": "Nothing: `optimizeModule_refinesUp_checked` does not need it when its check passes.",
-   "today": "The newer theorem.",
-   "close": "Nothing to do; use the newer theorem.",
+   "where": "One older theorem, `optimizeModule_refines`.",
+   "if_false": "Nothing: `optimizeModule_refinesUp` needs neither, for any module.",
+   "today": "The first stage checks its own result in each build and keeps the module when the check fails. This is proved to be enough.",
+   "close": "Nothing to do; use `optimizeModule_refinesUp`.",
    "effort": "S",
    "laws": [
     "inline-premise",
@@ -8061,11 +8250,11 @@
   },
   {
    "id": "runtime-heap-blind",
-   "statement": "Outside functions do not depend on addresses (`ExtRename`) or on unreachable cells (`ExtDeadOn`), always give the same result, and act one after the other.",
+   "statement": "Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`). In other theorems: they always give the same result, and act one after the other.",
    "where": "`opt`, `par-install`.",
-   "if_false": "For functions that look at addresses, `ExtDeadOn` is false; then the optimizer theorem says nothing about the program. A wrong result needs code that uses the address.",
-   "today": "TRUSTED.md says it is false for some functions. The names (`unbox` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in a spec card, not in the code.",
-   "close": "Put the names in a list in the code and test that the program does not reach one. Then the law is needed for the other functions only.",
+   "if_false": "For functions that look at addresses, `ExtDeadOn` is false; then the optimizer theorem says nothing about a program that still calls one after the first two stages. A wrong result needs code that uses the address.",
+   "today": "TRUSTED.md names the laws and says that they are false for some functions. The names (`unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card, and `Measure.lean` has the first four as a list. The compiler has no such list. The model never uses an address twice; C does.",
+   "close": "Put the list in the compiler and write in the receipt whether the module calls one of them. Then the law is needed for the other functions only.",
    "effort": "S for the list, L for a proof",
    "laws": [
     "calls-in",
@@ -8081,7 +8270,7 @@
    "where": "`ingest`, `opt`, `install`.",
    "if_false": "Wrong result, without a message or crash.",
    "today": "The signatures come from the `@[extern]` declarations. LCNFConform.lean and CallersProof.lean say that this is not proved.",
-   "close": "For the shims of integers and booleans: read the range from the parsed bitcode, as `RuntimeShimLLVMProofs` does for eight of them.",
+   "close": "For the shims of integers and booleans: read the range from the parsed bitcode, as `RuntimeShimLLVMProofs` does for some of them.",
    "effort": "M",
    "laws": [
     "ext-norm",
@@ -8104,7 +8293,7 @@
   },
   {
    "id": "runtime-setters",
-   "statement": "The setters of scalar fields write exactly the field.",
+   "statement": "The setters of scalar fields write exactly the field, and return unit.",
    "where": "`opt`: two stages move initializers.",
    "if_false": "Wrong result, without a message.",
    "today": "The 64-bit setter is proved over a fixed LLVM text (`rt_llvm_ctor_set_get_uint64_roundtrip`).",
@@ -8147,7 +8336,7 @@
    "where": "`heap`.",
    "if_false": "Crash, or a wrong result.",
    "today": "`parsed_obj_shims`: proved for a fixed LLVM text with a simple allocator, 8-byte fields, one thread.",
-   "close": "Compare the fixed text with the bitcode that the build makes, function by function, for the six shims of the model.",
+   "close": "Compare the fixed text with the bitcode that the build makes, function by function, for the seven shims in its list.",
    "effort": "S for the comparison, L for the allocator",
    "laws": [
     "obj-shims"
@@ -8189,7 +8378,7 @@
    "where": "`par-install`.",
    "if_false": "Wrong result, without a message.",
    "today": "`markSum_sound` before the optimizer, `threadsOk` after it. No theorem joins them for the whole module.",
-   "close": "Join `markSum_sound` with `optimizeModule_refinesUp_checked`.",
+   "close": "Join `markSum_sound` with `optimizeModule_refinesUp`. That theorem has no premise about inlining now, so what is left is that the marked function calls nothing outside, and the premises about the runtime.",
    "effort": "M",
    "laws": [
     "code-computes"
@@ -8214,7 +8403,7 @@
    "statement": "`kernel-install` gets the module of the same program whose theorem it checks.",
    "where": "Route `kernel`.",
    "if_false": "Wrong result, without a message: a proof about one program allows a change in another.",
-   "today": "The receipt says `program_authenticated: false`. TRUSTED.md describes it under \"Outside this file\". The files `Driver/KernelRoute.lean` and `Driver/KernelOffer.lean` have no entry of their own there and no line count: the rule asks for an entry only when a file has certain words, such as `unsafe`. So a change of these files changes no gate.",
+   "today": "The receipt says `program_authenticated: false`. TRUSTED.md describes it under \"Outside this file\". The files `Driver/KernelRoute.lean` and `Driver/KernelOffer.lean` have no entry of their own there: the rule asks for an entry only when a file has certain words, such as `unsafe`. TRUSTED_SIZE.md counts their lines, and `report.py` pins the whole tree, so a change of them is seen; no gate asks for a review of it.",
    "close": "In `kernel-install`, make the LNIR0 of the replaced function again from the hashed `.olean` and compare it with the one handed over. For the entry in TRUSTED.md: the owner must decide, it is text for reviewers.",
    "effort": "M",
    "edges": [
@@ -8371,14 +8560,16 @@
   },
   {
    "id": "mc-arm-check",
-   "statement": "The entry for arm64 has passed its checker in the program at hand.",
+   "statement": "The entry for arm64 has passed its checker in the program at hand, and the function there is the one of the plan.",
    "where": "`mc-entry`, `mc-call` on arm64.",
    "if_false": "Wrong result, without a message or crash, if other bytes were linked.",
    "today": "For the example, a theorem. For another program, nothing: there is no command.",
    "close": "A command like `x86-entry check` for arm64. Checker and theorem exist.",
    "effort": "S",
    "laws": [
-    "mc-arm-fits"
+    "mc-arm-fits",
+    "mc-entry-check-arm",
+    "mc-term"
    ]
   },
   {
@@ -8386,8 +8577,8 @@
    "statement": "The processor does what the CPU models say, and tells the truth about its features.",
    "where": "`mc-cpu`, `mc-word`.",
    "if_false": "Wrong result, without a message or crash.",
-   "today": "Each form of instruction was compared with a processor (`coverage/`, `difftest/`), by hand. RESULT.md: no x86-64 processor without AVX-512 was tested.",
-   "close": "Run the comparisons in CI on both kinds of processor.",
+   "today": "Each form of instruction was compared with a processor (`coverage/`, `difftest/`), by hand. For x86-64: 276 forms, on processors of one maker and one generation (Zen 5), all with AVX-512, all under a hypervisor. For arm64: 188 forms on two cores of one machine. CI checks that the logs fit the present files, not that they are honest.",
+   "close": "Run the same comparison on an Intel processor and on an older AMD one.",
    "effort": "M",
    "laws": [
     "mc-cpu-valid"
@@ -8422,7 +8613,10 @@
   "",
   "`ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone the last line is 0: that theorem",
   "asks its conditions of all functions of a file at once, and in all 24 programs some function has a world parameter (`main`,",
-  "`IO`), which is outside its fragment. The condition of `opt` holds for all 24. The 12 functions of the last line are",
+  "`IO`), which is outside its fragment. The condition of `opt` is that the module calls none of the four functions that are known to look at addresses, at entry or after the first two stages (`callsLawful` in `optimizeModule_refinesUp`). It holds for all 24.",
+  "",
+  "The numbers are the same as before the inliner moved behind its check (`InlineGuard`, `CommonSubexpr`), function by function: 12 functions of size 51 then",
+  "and now. The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the last line are",
   "only two different ones: `isDigit`, and the helper `next` that 11 programs repeat. `lower` is now the narrow place: its theorem without objects",
   "covers no function with an array or a string.",
   "Of the native size, 2431 is in functions whose own body is in the fragment of `ingest`; the largest causes for the rest are",

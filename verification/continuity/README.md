@@ -34,7 +34,7 @@ gives it, and one row for each assumption. `report.py` takes `CONTRACTS` from it
 ```sh
 python3 -I verification/continuity/proof_map.py --check            # no compiler; also in test_report.py
 python3 -I verification/continuity/proof_map.py --check-premises   # needs `lake build LeanNativeProofs`; also reads the axioms
-python3 -I verification/continuity/proof_map.py --check-premises --package x86   # also `arm64`, `image`: build that package first
+python3 -I verification/continuity/proof_map.py --check-premises --package x86   # also `arm64`, `arm64-plans`, `image`: build that package first
 python3 -I verification/continuity/proof_map.py --write            # after a change of map.json
 ```
 
