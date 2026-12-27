@@ -94,20 +94,29 @@ theorem initOK_extOn {ext : ExtOracle} (A : String → Bool) {m : Module} (hSet 
   hSet.imp (fun law s fn h tag os pre post old off v Q hf hb ha hx =>
     law s fn h tag os pre post old off v Q hf hb ha hx.2) id
 
-/-- `twoRounds` without its first stage, `CopyForward`. -/
-theorem forwarded_refines {ext : ExtOracle}
-    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+/-- `twoRounds` without its first stage, `CopyForward`. The renaming law is used only for
+    renamings that keep the addresses below `N`. -/
+theorem forwarded_refinesFrom {ext : ExtOracle} {N : Nat}
+    (hX : ∀ n₀, N ≤ n₀ → ∀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (m : Module) (hSet : InitOK ext m) :
-    ModRefines ext UnboxSim.unboxAdm (CopyForward.runModule m) (twoRounds m) := by
-  have fold : ModRefines ext UnboxSim.unboxAdm (CopyForward.runModule m)
+    ModRefines ext (startsFrom N UnboxSim.unboxAdm) (CopyForward.runModule m) (twoRounds m) := by
+  have fold : ModRefines ext (startsFrom N UnboxSim.unboxAdm) (CopyForward.runModule m)
       (initializers (CopyForward.runModule m)) := by
     rcases hSet with law | off
     · exact (FoldScalarInitProofs.foldScalarInit_passSound law _ _ trivial).2.trans
         (ScalarJoinArgsProofs.factor_passSound law _ _ trivial).2
     · rw [off]; exact ModRefines.refl _ _ _
-  exact fold.trans ((UnboxSim.unbox_passSound hX hN _ trivial).2.trans
+  exact fold.trans ((UnboxSim.unbox_passSoundFrom hX hN _ trivial).2.trans
     ((CopyForwardProofs.copyForward_passSound ext _ (firstRound m) trivial).2.trans
-      (UnboxSim.unbox_passSound hX hN _ trivial).2))
+      (UnboxSim.unbox_passSoundFrom hX hN _ trivial).2))
+
+/-- `twoRounds` without its first stage, `CopyForward`. -/
+theorem forwarded_refines {ext : ExtOracle}
+    (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
+    (m : Module) (hSet : InitOK ext m) :
+    ModRefines ext UnboxSim.unboxAdm (CopyForward.runModule m) (twoRounds m) :=
+  ModRefines.mono_adm (fun _ _ _ _ _ hA => ⟨hA, Nat.zero_le _⟩)
+    (forwarded_refinesFrom (N := 0) (fun n₀ _ => hX n₀) hN m hSet)
 
 theorem twoRounds_refines {ext : ExtOracle}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
