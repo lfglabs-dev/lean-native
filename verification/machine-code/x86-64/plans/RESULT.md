@@ -25,6 +25,6 @@ shape of the loops (`Shape`: registers for constants, blocks in a round, shift b
 |---|---|
 | `test/run.sh 1 400` and `2 400`: machine code against the plain Lean function | 14454 and 14540 cases, 0 failures; 4 of 4 planted faults reported |
 | `lake build Wrong`: plans that differ from the right one in one place | 401 plans of 10 programs, all refused; 4 lying functions refused |
-| `../../rules/test/gate.py` with `gate`: from the compiled function to the plan | 59 modules, 0 failures |
+| `../../rules/test/gate.py` with `gate`: from the compiled function to the plan | 108 modules, 0 failures |
 | `tamper NAME`: each byte of an entry with all 255 other values | 5 plans, 499 to 1099 bytes, 1071765 changes, 0 accepted |
 | `test/time/time.py`: against stock Lean and C, and `--steps` for the instructions for each element | needs `lean-native` and clang; no numbers here, they depend on the machine |

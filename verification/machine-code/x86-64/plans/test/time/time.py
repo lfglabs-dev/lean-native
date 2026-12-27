@@ -81,7 +81,7 @@ def build(native, name, tmp):
     open(tmp + '/shape.h', 'w').write(header)
     run(['lake', 'env', 'lean', '-R', tmp, '-o', tmp + '/T.olean', tmp + '/T.lean'], cwd=PLANS)
     sysroot = run(['lake', 'env', 'lean', '--print-prefix'], cwd=PLANS).strip()
-    said = run([PLANS + '/.lake/build/bin/gate', sysroot, tmp + '/T.olean', 'f', tmp + '/ours.bin'])
+    said = run([PLANS + '/.lake/build/bin/gate', '--bytes', tmp + '/ours.bin', sysroot, tmp + '/T.olean', 'f'])
     if not said.startswith('accepted '):
         return said.strip()
     for out, backend in ('stock', 'lake-llvm'), ('ordinary', 'hybrid'):
