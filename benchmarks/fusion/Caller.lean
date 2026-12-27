@@ -48,7 +48,7 @@ private def scan (output : Option String) : CoreM Unit := do
     emitChecked m path
 
 private def scanPair (path : String) : CoreM Unit := do
-  let (m, failures) ← ingestLocalImpureModule
+  let (m, failures) ← ingestValidatedForMode "benchmarks/fusion/PairCases.lean" .lnir (strict := true)
   unless failures.isEmpty && m.constReads.isEmpty do
     throwError "unexpected pair fallback or constant: {repr failures}, {repr m.constReads}"
   let some (.thmInfo thm) := (← getEnv).find? `total.trialFold.equation
@@ -76,6 +76,15 @@ private def scanPair (path : String) : CoreM Unit := do
   checkCaller m "l_ownedBefore" [false] original
   checkCaller m "l_ownedDuring" [false] <|
     .call 1 .obj "l_total_trialFold" [0] (.rcDec 0 1 (.ret 1))
+  -- Corrupt only the release in a fresh ingest; never lower the mutant.
+  let dropRelease := fun (raw : LeanNative.IR.LNIR0.Module) =>
+    { raw with decls := raw.decls.map fun d =>
+        if d.name == "l_ownedDuring" then { d with body := trial } else d }
+  let (_, _, rejected) ← LeanNative.IR.IngestValidate.ingestValidatedModule
+    "benchmarks/fusion/PairCases.lean" (mutate := dropRelease)
+  unless rejected == ["l_ownedDuring"] do
+    throwError "expected exact rejection of missing release, got {repr rejected}"
+  IO.println "ingest validation rejected missing release in l_ownedDuring"
   checkCaller m "l_duringTrial" [true] trial
   checkCaller m "l_keptBefore" [true] (.rcInc 0 1 original)
   checkCaller m "l_keptDuring" [true] trial

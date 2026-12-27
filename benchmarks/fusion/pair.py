@@ -1,10 +1,26 @@
 """Manual linked regression on the trusted PairCases fixture; see Runtime.md."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
 from order_trial import tools
+
+
+def check_exports(text):
+    """Pin the complete straight-line EmitC wrapper shapes on Lean 4.37.1."""
+    for name, target, release in [('fusion_before', 'l_total', False),
+                                  ('fusion_during', 'l_total_trialFold', True)]:
+        head = rf'^LEAN_EXPORT lean_object\* {name}\(lean_object\* (\w+)\)\{{'
+        if len(re.findall(head, text, re.M)) != 1:
+            raise ValueError(f'missing or duplicate stock export definition: {name}')
+        body = (r'\s*_start:\s*\{\s*lean_object\* (\w+);\s*'
+                + rf'\2 = {target}\(\1\);\s*'
+                + (r'lean_dec\(\1\);\s*' if release else '')
+                + r'return \2;\s*\}\s*\}$')
+        if not re.search(head + body, text, re.M):
+            raise ValueError(f'unexpected stock target or ownership handling: {name}')
 
 
 def main():
@@ -23,6 +39,7 @@ def main():
             binary = Path(work) / 'stock'
             subprocess.run(['lean', '-c', source, 'benchmarks/fusion/PairCases.lean'],
                            check=True, timeout=120)
+            check_exports(source.read_text())
             for flags in (['-O0'], ['-O3', '-flto=thin']):
                 subprocess.run(['leanc', *flags, '-DSTOCK_PAIR', 'benchmarks/fusion/LinkedPair.c',
                                 source, '-o', binary], check=True, timeout=120)
