@@ -194,6 +194,18 @@ theorem kept_rep {n : Nat} {w : IntWidth} (hn : Full W n) (c : Vector (BitVec 1)
   · refine (ite_eq_left ((mask_zero hn _).2 h)).trans ?_
     rw [ite_eq_right h]; rfl
 
+theorem count_rep {n : Nat} (hn : Full W n) (c : Vector (BitVec 1) n) :
+    ((List.range (W / (W / n))).countP fun i => laneAt (W / n) (rep (w := .i1) c : BitVec W) i != 0) = lanesSet c := by
+  have h2 : List.range n = (List.finRange n).map (·.val) := List.ext_getElem (by simp) (by simp)
+  rw [lanesSet, lanes_count hn, h2, List.countP_map]
+  refine congrArg (List.countP · _) (funext fun i => ?_)
+  have hc : laneAt (W / n) (rep (w := .i1) c : BitVec W) i = (c[i]).signExtend (W / n) := rep_lane hn (w := .i1) c i.isLt
+  have hz := mask_zero hn c[i]
+  simp only [Function.comp, hc]
+  cases h : c[i] == 1#1
+  · exact bne_eq_false_iff_eq.2 (hz.2 (by simp only [h]; exact Bool.false_ne_true))
+  · exact bne_iff_ne.2 fun e => hz.1 e h
+
 /-! ## The effect of the code -/
 
 /-- Code that sets any `tmp`, and `vtmp k` or later ones, and does not load. -/

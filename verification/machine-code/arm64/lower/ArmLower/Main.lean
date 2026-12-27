@@ -47,7 +47,7 @@ def abiArgs (k : K) : Nat := argCount k.params + match k.out with | .into _ => 2
 
 def check (k : K) (f : Found) (bytes : List (BitVec 8)) : Bool :=
   sup 128 k && decide (abiArgs k ≤ 8) && !f.zero.any (fun r => !r.1 && isArg r.2) && f.at .res == 0 &&
-    match assign f.at (comp 128 f.zero k) f.heads [(false, .res)], words bytes with
+    match assign f.at (comp 128 f.zero k (fills k)) f.heads [(false, .res)], words bytes with
     | some (c, L), some ws =>
       fit c && entryOk f.at L && ws.map decode == (emit c ++ [Instr.ret (x 30)]).map some
     | _, _ => false
@@ -158,7 +158,7 @@ theorem check_correct {k : K} {f : Found} {bytes : List (BitVec 8)} (h : check k
     simp only [Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨hfit, hent⟩, hd⟩ := h
     have hbuf : Span (Buffer k xs s) (rg s (argCount k.params)) (k.outSize xs).toNat := fun i hi => ⟨i, hi, rfl⟩
-    obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fun r hr p e => by
+    obtain ⟨t', hr, hres'⟩ := comp_runs hk f.zero (fills_sound · hb) (fun r hr p e => by
       rw [List.any_eq_false] at hz
       exact hz r hr (by rw [e]; rfl)) hb hs.args hbuf
     let t : MSt 128 Nat := ⟨rg s, fun n => vg s (16 + n), s.mem.read8⟩
