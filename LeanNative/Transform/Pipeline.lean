@@ -84,6 +84,7 @@ def optimizeModuleExp (m : Module) : BaseIO Module := do
     return optimizeModuleKnown {
       shared := !ws.contains "noshared", cases := !ws.contains "nocases", joins := !ws.contains "nojoins"
       objSet := !ws.contains "noobjset", tested := !ws.contains "notested", virtual := !ws.contains "novirtual"
+      litJoins := !ws.contains "nolitjoins"
       maxBody := num "body" 128, maxGrowth := num "growth" 1024, rounds := num "rounds" 3 } m
 
 theorem runPipeline_fst (passes : List LNIRPass) (m : Module) (acc : List PassStepReceipt) :

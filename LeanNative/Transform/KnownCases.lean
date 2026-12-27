@@ -7,7 +7,8 @@ import LeanNative.Transform.FoldScalarInit
 It walks each path with the objects allocated on it. Such an object stays virtual until something
 needs its address; then it is allocated at that place, or never. On the way `isShared`, `cases`,
 projections, field writes and reference counts of the object are decided from what is known. A join
-is copied to a jump when it has one jump, or when an argument is known and the copy is small. -/
+is copied to a jump when it has one jump, or when the copy is small and a known argument decides
+something in it. -/
 namespace LeanNative.Transform.KnownCases
 open LeanNative.IR LeanNative.IR.LNIR0
 
@@ -25,6 +26,8 @@ structure Config where
   tested : Bool := true
   /-- Leave objects at their allocation instead of moving or deleting them. -/
   virtual : Bool := true
+  /-- A known literal alone is a reason to copy a join. LLVM threads those jumps too. -/
+  litJoins : Bool := true
   /-- Largest body that is copied to more than one jump. -/
   maxBody : Nat := 128
   /-- Steps that all copies in one declaration may add. -/
@@ -105,19 +108,9 @@ partial def left (w : Nat) (c : Code) : Nat :=
   | .guard _ a b => left (left (w-1) a) b
   | .jmp .. | .ret _ | .unreachable => w-1
 
-/-- The code looks into `x` itself. Only run on small code. -/
-partial def looks (x : VarId) : Code → Bool
-  | .letOp _ _ op args k =>
-    (match op with | .projObj _ | .projScalar .. | .isShared | .copy => args.contains x | _ => false) || looks x k
-  | .rcDec y _ k => y == x || looks x k
-  | .letLit _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k => looks x k
-  | .call _ _ f args k => (f.startsWith "lean_native_rt_ctor_set" && args.head? == some x) || looks x k
-  | .cases y as df => y == x || as.any (fun | .litAlt _ b | .ctorAlt _ _ _ b => looks x b) ||
-      (match df with | some b => looks x b | none => false)
-  | .jp _ _ b k => looks x b || looks x k
-  | .jmp _ args => args.contains x
-  | .guard _ a b => looks x a || looks x b
-  | .ret _ | .unreachable => false
+/-- What is known about the argument of a jump. -/
+inductive Known where | virtual | object | lit
+  deriving BEq
 
 abbrev Wrap := Code → Code
 
@@ -345,8 +338,11 @@ partial def go (e : Env) (f : Facts) : Code → M Code
     | some (.mk j' ps b e0 extra) =>
       let s ← get
       let count := s.counts.getD j 0
-      let known := fun (p, a) => (f.virt.contains a || f.uniq.contains a || f.lits.contains a || f.tags.contains a) &&
-        looks p b
+      let known := fun (p, a) =>
+        let kn := if f.virt.contains a then some Known.virtual
+          else if f.uniq.contains a || f.tags.contains a then some .object
+          else if cfg.litJoins && f.lits.contains a then some .lit else none
+        match kn with | some kn => decides 4 kn p [] e0 b | none => false
       let size := cfg.maxBody - left cfg.maxBody b
       let single := count == 1 && !s.used.contains j'
       let copy := cfg.joins && args.length == ps.length && (jumps {} b).getD j 0 == 0 &&
@@ -388,6 +384,33 @@ partial def pick (tag : Nat) : List (Alt Code) → Option Code → Option Code
   | [], df => df
   | .litAlt .. :: _, _ => none
   | .ctorAlt t os ss b :: as, df => if t == tag then (if os.isEmpty && ss.isEmpty then some b else none) else pick tag as df
+
+/-- The fact about `x` decides something in this code: a test, a field, or that an object is never
+allocated. Handing `x` on is not enough, because a copy without a decision only turns a select into a
+branch. Follows at most `n` jumps in a row. -/
+partial def decides (n : Nat) (kn : Known) (x : VarId) (js : List (JoinPointId × List Param × Code)) (e : Env) :
+    Code → Bool
+  | .letOp _ _ op args k =>
+    (match op with | .projObj _ | .projScalar .. | .isShared => kn != .lit && args.contains x | _ => false) ||
+      decides n kn x js e k
+  | .rcDec y _ k => (kn == .virtual && y == x) || decides n kn x js e k
+  | .letLit _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k => decides n kn x js e k
+  | .call _ _ f args k =>
+    (kn == .virtual && f.startsWith "lean_native_rt_ctor_set" && args.head? == some x) || decides n kn x js e k
+  | .cases y as df => y == x || as.any (fun | .litAlt _ b | .ctorAlt _ _ _ b => decides n kn x js e b) ||
+      (match df with | some b => decides n kn x js e b | none => false)
+  | .jp j ps b k => decides n kn x js e b || decides n kn x ((j, ps, b) :: js) e k
+  | .jmp j args =>
+    if n = 0 then false else
+    let into (js : List (JoinPointId × List Param × Code)) (e : Env) (ps : List Param) (b : Code) : Bool :=
+      (ps.zip args).any fun (p, a) => a == x && decides (n-1) kn p.id js e b
+    match js.lookup j with
+    | some (ps, b) => into js e ps b
+    | none => match e.joins.lookup j with
+      | some (.mk _ ps b e' _) => into [] e' ps b
+      | none => false
+  | .guard _ a b => decides n kn x js e a || decides n kn x js e b
+  | .ret _ | .unreachable => false
 
 /-- The code of a join, or of a join it jumps to, names the object `x` of the output. -/
 partial def mentions (x : VarId) (e : Env) (c : Code) : Bool :=

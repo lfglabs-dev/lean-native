@@ -923,6 +923,10 @@ def machineSymbols (clang obj : String) (fatLto : Bool) (isDarwin : Bool) : IO (
     bundled `clang` or static libraries. -/
 def linkWithLeanRuntime (sysroot : System.FilePath) (clangBin : String) (arch : TargetArch) (static : Bool)
     (args : Array String) : IO Unit := do
+  -- EXPERIMENTAL, for measurements only: another order of the functions.
+  let args := match ← IO.getEnv "KNOWN_CASES_ORDER" with
+    | some k => args.push s!"-Wl,--shuffle-sections=.text*={k}"
+    | none => args
   let libDir := sysroot / "lib" / "lean"
   let bundled := clangBin == (sysroot / "bin" / "clang").toString
   let leanc? ← if static && !arch.isDarwin && bundled then staticLeanc? sysroot else pure none
