@@ -71,6 +71,11 @@ private def scanPair (path : String) : CoreM Unit := do
   let trial : LeanNative.IR.LNIR0.Code := .call 1 .obj "l_total_trialFold" [0] (.ret 1)
   for sym in ["l_beforeTrial", "l_afterTrial"] do
     checkCaller m sym [false] original
+  -- Lean pins owned inputs for exported definitions. The same source call now
+  -- needs a decrement after the borrowing trial, not a new caller convention.
+  checkCaller m "l_ownedBefore" [false] original
+  checkCaller m "l_ownedDuring" [false] <|
+    .call 1 .obj "l_total_trialFold" [0] (.rcDec 0 1 (.ret 1))
   checkCaller m "l_duringTrial" [true] trial
   checkCaller m "l_keptBefore" [true] (.rcInc 0 1 original)
   checkCaller m "l_keptDuring" [true] trial

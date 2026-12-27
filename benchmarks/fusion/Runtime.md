@@ -108,7 +108,7 @@ equation and before any trial registration, `Generate.lean` checks Lean's
 for every fixture: `labelSum` in the diagnostic suite depends on `Classical.choice`.
 `batch.py` checks that `ProofBudget.lean` produces the expected rejection
 for a transitive choice dependency. Imported metadata remains trusted. A later section activates
-only its equality via `[local csimp]` for two test callers. The fixture checks the named
+only its equality via `[local csimp]` for three test callers. The fixture checks the named
 equation, distinct root call lists, ownership conventions and no ingestion
 fallback. Helper names pin a compiler regression test, not a selection rule.
 The original also uses the imported stock List reverse helper.
@@ -124,12 +124,25 @@ otherwise `i`; each term contributes one more than its input value.
 ### Recompiling callers instead of swapping symbols
 
 The same `total xs` expression is compiled before, inside and after the local
-rule. Both in-section callers target the trial; only `duringTrial` changes
+rule. All three in-section callers target the trial; only `duringTrial` changes
 its inferred parameter from owned to borrowed. For callers with a fixed `@&` input, the
 control increments the input before calling `total`; the rewritten version
 needs no increment. The three generated boxed callers each decrement after
-the borrowed call. Initial LNIR checks pin all eight caller bodies. The C
-harness exercises all eight entry points after optimization and linking.
+the borrowed call.
+
+The `@[export]` controls exercise the opposite constraint: Lean 4.37.1's
+`LCNF/InferBorrow.lean` keeps their inputs owned. `ownedBefore` passes the
+input to the consuming original, whereas `ownedDuring` calls the borrowing
+trial and decrements the input afterwards. Initial LNIR checks pin all ten
+caller bodies. `pair.py` exercises these entries with the same C assertions
+in separate stock EmitC and LNIR binaries, each at `-O0` and `-O3 -flto=thin`.
+The self-contained fixture calls need no module data initialization; the stock
+link relies on discarding unused initializer sections.
+
+The two links do **not** expose identical symbols. The harness must use the
+requested `fusion_before` and `fusion_during` names for stock C but the local
+`l_ownedBefore` and `l_ownedDuring` symbols for raw LNIR ingestion. This tests
+ownership adaptation, not export-name preservation or drop-in ABI compatibility.
 
 This is scoped compiler rewriting during elaboration, not rewriting previously
 compiled code. Changing an inferred caller signature can move the obligation
