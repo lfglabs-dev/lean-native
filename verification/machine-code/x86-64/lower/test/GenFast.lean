@@ -3,7 +3,7 @@ import X86Lower.Fast
 
 /-! Prints `X86Lower/FastInstances.lean`: `lake env lean --run test/GenFast.lean`. -/
 
-open X86Lower X86Lower.Programs LeanNative.Loop
+open X86Lower X86Lower.Programs LeanNative.Loop LeanNative.Loop.Mach
 
 def hex (b : X86.Byte) : String :=
   "0x" ++ (if b.toNat < 16 then "0" else "") ++ String.ofList (Nat.toDigits 16 b.toNat)
@@ -18,16 +18,16 @@ def feat (fs : List X86.Feature) : String :=
   "[" ++ ", ".intercalate (fs.map fun f => ((known.find? (·.1 == f)).map (·.2)).getD "?") ++ "]"
 
 def one (n : String) (k : K) : IO Unit := do
-  let some (l, m) := choices.find? fun c => (compile (widen c.1 c.2 k)).isSome | throw (.userError s!"{n} is refused")
+  let some (l, m) := choices.find? fun c => (compile (widen c.1 c.2 k) (fills k)).isSome | throw (.userError s!"{n} is refused")
   let some (bs, fs) := compileFast k | throw (.userError s!"{n} is refused")
   let w := s!"(widen {l} {m} {n}K)"
   IO.println s!"def {n}Fast : List Byte :=\n  [\n{",\n".intercalate (rows bs)}]\n"
-  IO.println s!"theorem {n}Fast_code : compile {w} = some {n}Fast := by decide +kernel\n"
-  IO.println s!"theorem {n}Fast_features : features {w} = {feat fs} := by decide +kernel\n"
+  IO.println s!"theorem {n}Fast_code : compile {w} (fills {n}K) = some {n}Fast := by decide +kernel\n"
+  IO.println s!"theorem {n}Fast_features : features {w} (fills {n}K) = {feat fs} := by decide +kernel\n"
   IO.println s!"theorem {n}Fast_correct (hb : {n}K.inBounds xs = true)
     (hs : Before {n}K {feat fs} xs {n}Fast cfg fp v base ret a m) :
     Vec.Reaches cfg fp v (After {n}K xs v ret a m) a m :=
-  widen_correct {n}Fast_code hb ({n}Fast_features ▸ hs)\n"
+  widen_correct {n}Fast_code id hb ({n}Fast_features ▸ hs)\n"
 
 def main : IO Unit := do
   IO.println "import X86Lower.Programs

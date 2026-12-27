@@ -48,6 +48,10 @@ inductive Rhs (R : Type) where
   | load (w : IntWidth) (b : R) (o : Off R)
   /-- Lane `i` of the vector `a`, for lanes of `k` bits. -/
   | lane (k i : Nat) (a : R)
+  /-- The number of lanes of `k` bits of the vector `a` that are not 0. -/
+  | count (k : Nat) (a : R)
+  /-- The number of lanes of `k` bits where the comparison holds. -/
+  | countOp (k : Nat) (op : CmpOp) (a b : R)
   deriving Repr, DecidableEq
 
 /-- What a vector register is set to. Lanes have `k` bits. -/
@@ -67,6 +71,8 @@ inductive VRhs (R : Type) where
   | ext (n : Nat) (a b : R)
   /-- The lanes of `a` where the lane of `c` is not 0, in order, then zeros. -/
   | compress (k : Nat) (c a : R)
+  /-- The same with the comparison `x op y` of the lanes in place of `c`. -/
+  | compressOp (k : Nat) (op : CmpOp) (x y a : R)
   /-- The lanes of the low half of `a` and `b` in turn; of the high half if `hi`. -/
   | zip (k : Nat) (hi : Bool) (a b : R)
   /-- The `W / 8` bytes at `b + o`. -/
@@ -217,6 +223,10 @@ def Rhs.eval (s : MSt W R) : Rhs R → BitVec 64
   | .pop a => BitVec.ofNat 64 (ones (a.eval s))
   | .load w b o => BitVec.ofNat 64 (rdN s.m (s.x b + o.eval s) w.byteSize)
   | .lane k i a => (laneAt k (s.v a) i).setWidth 64
+  | .count k a => BitVec.ofNat 64 ((List.range (W / k)).countP fun i => laneAt k (s.v a) i != 0)
+  | .countOp k op a b =>
+    let c : BitVec W := vec k fun i => mask k (op.eval (laneAt k (s.v a) i) (laneAt k (s.v b) i))
+    BitVec.ofNat 64 ((List.range (W / k)).countP fun i => laneAt k c i != 0)
 
 def VRhs.eval (s : MSt W R) : VRhs R → BitVec W
   | .mov a => s.v a
@@ -230,6 +240,9 @@ def VRhs.eval (s : MSt W R) : VRhs R → BitVec W
     (s.v a &&& c) ||| (s.v b &&& ~~~c)
   | .ext n a b => ((s.v b ++ s.v a) >>> (8 * n)).setWidth W
   | .compress k c a => vec k fun i => (kept k (s.v c) (s.v a)).getD i 0
+  | .compressOp k op x y a =>
+    let c : BitVec W := vec k fun i => mask k (op.eval (laneAt k (s.v x) i) (laneAt k (s.v y) i))
+    vec k fun i => (kept k c (s.v a)).getD i 0
   | .zip k hi a b => vec k fun i => laneAt k (if i % 2 = 0 then s.v a else s.v b) (i / 2 + if hi then W / k / 2 else 0)
   | .load b o => BitVec.ofNat W (rdN s.m (s.x b + o.eval s) (W / 8))
 
