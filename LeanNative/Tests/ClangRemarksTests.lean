@@ -43,7 +43,20 @@ def vectorized := loop "Passed" "Vectorized"
 #guard told [vectorized, analysis "VectorMixedPrecision", analysis "VectorMixedPrecision", analysis "UnsafeDep", missed "MissedDetails"] ==
   some ["applied", "UnsafeDep"]
 #guard told [vectorized, vectorized] == some ["applied", "applied"]
-#guard told [analysis "TooManyMemoryRuntimeChecks", vectorized] == some ["applied"]
+-- LLVM leaves a loop with too many runtime checks without another remark; the next loop is another one
+#guard told [loop "AnalysisAliasing" "TooManyMemoryRuntimeChecks", vectorized] == some ["TooManyMemoryRuntimeChecks", "applied"]
+#guard told [vectorized, loop "AnalysisAliasing" "TooManyMemoryRuntimeChecks", analysis "UnsafeDep", missed "MissedDetails"] ==
+  some ["applied", "TooManyMemoryRuntimeChecks", "UnsafeDep"]
+-- without a plan there are no checks, and the loop always has its closing remark
+#guard noPlan.all fun n => told [analysis n, missed "VectorizationNotBeneficial", missed "InterleavingNotBeneficial", vectorized] ==
+  some [n, "applied"]
+#guard noPlan.all fun n => told [analysis n, vectorized] == some ["cannot-tell"] &&
+  told [analysis n, missed "MissedDetails"] == some ["cannot-tell"]
+-- after these a loop can end without a closing remark, so the next remarks may be of another loop, whatever they are
+#guard openPlanning.all fun n => [[vectorized], [analysis "UnsafeDep", missed "MissedDetails"], [analysis "CantReorderMemOps", missed "MissedDetails"],
+    [missed "VectorizationNotBeneficial", missed "InterleavingNotBeneficial"], [loop "AnalysisAliasing" "TooManyMemoryRuntimeChecks"],
+    [analysis "VectorizationNotBeneficial", loop "Passed" "Interleaved"], [analysis "AllDisabled"], []].all fun rest =>
+  told (analysis n :: rest ++ if rest.isEmpty then [] else [vectorized]) == some ("cannot-tell" :: if rest.isEmpty then [] else ["applied"])
 #guard told [missed "MissedDetails"] == some ["MissedDetails"]
 /-! What no loop writes is not guessed at. -/
 -- an obstacle, then success: a loop before that ended without a closing remark, or a rule that is not known here
@@ -65,7 +78,7 @@ def vectorized := loop "Passed" "Vectorized"
 #guard told [vectorized, loop "Failure" "VectorMixedPrecision", vectorized] == some ["cannot-tell", "applied"]
 #guard told [vectorized, loop "Failure" "FailedRequestedVectorization"] == some ["applied", "cannot-tell"]
 -- the lists do not overlap, so the order of the tests in `verdict` does not matter
-#guard (closesAlone ++ interleaving ++ afterwards ++ planning ++ obstacles ++ ["MissedDetails", "VectorizationNotBeneficial"]).Nodup
+#guard (closesAlone ++ interleaving ++ afterwards ++ noPlan ++ openPlanning ++ obstacles ++ ["MissedDetails", "VectorizationNotBeneficial"]).Nodup
 
 /-! ## Names -/
 
@@ -89,6 +102,9 @@ def vectorized := loop "Passed" "Vectorized"
 def says (text : String) : String := match parse text with | .ok _ => "accepted" | .error e => e
 def good : String := vectorized
 def missingName : String := "--- !Missed\nPass:            loop-vectorize\nFunction:        l_f\n...\n"
+
+/-- `good` with other text after its key `Args`. -/
+def args (text : String) : String := good.replace "Args:\n  - String:          'Name: x'\n" s!"Args:{text}\n"
 
 #guard says good == "accepted" && says "" == "accepted"
 #guard says (good ++ missingName) == "line 11 of clang's file: the remark that ends here has no Name"
@@ -117,6 +133,11 @@ def missingName : String := "--- !Missed\nPass:            loop-vectorize\nFunct
 #guard says (good.replace "'Name: x'" "'it''s\n...\n--- !Missed'" ++ good) == "line 6 of clang's file: a quoted name without its end"
 #guard says (good.replace "'Name: x'\n...\n" "'bad\n...\n--- !Invalid\nPass: wrong\nName: 'x\n...\n") ==
   "line 6 of clang's file: a quoted name without its end"
+#guard ["'unclosed\n...\n", "\"unclosed\n...\n"].all fun open_ => says (args s!"\n  - String:          {open_}--- !BogusKind\nPass:            wrong\nName:            'x'") ==
+  "line 6 of clang's file: a quoted name without its end"
+#guard says (args "\n  - String:          'unclosed\n--- !BogusKind\nPass:            wrong\nName:            'x'") ==
+  "line 7 of clang's file: a remark begins inside another"
+#guard ["more'", "  more'"].all fun l => says (args s!"\n  - String:          'unclosed\n{l}") == s!"line 7 of clang's file: unknown field: {l}"
 #guard says (good.replace "...\n" "" ++ good) == "line 7 of clang's file: a remark begins inside another"
 #guard says (good.replace "...\n" "... \n") == "line 7 of clang's file: unknown field: ... "
 #guard says (good.dropEnd 1).toString == "line 7 of clang's file: the last line has no end"
@@ -126,8 +147,6 @@ def missingName : String := "--- !Missed\nPass:            loop-vectorize\nFunct
 #guard says (good.replace "Function:        l_f\n" "" |>.replace "Name: " "Function: l_f\nName: ") ==
   "line 4 of clang's file: Name is not in its place"
 #guard says (good.replace "Vectorized" "Vectorized ") == "line 3 of clang's file: a name in another form: Vectorized "
-/-- `good` with other text after its key `Args`. -/
-def args (text : String) : String := good.replace "Args:\n  - String:          'Name: x'\n" s!"Args:{text}\n"
 /-- As clang writes a call that it inlines, whose names have line breaks, in a file with a long name. -/
 def location (more : String) : String :=
   "DebugLoc:        { File: 'a-long/name, Line: 7, of-a-file.c', \n" ++ more ++ "                   Line: 4, Column: 80 }"
@@ -232,6 +251,12 @@ run_cmd do
       (runMain ["build-exe", path "input", "-o", path "sub/p", flag, path "sub/remarks", "--backend=hybrid", "--no-kernel", "--lto=off"])
     unless code == 1 && (said.splitOn s!"the LLVM text of -o and {flag} name the same file").length == 2 do throwError "{code} {said}"
     unless (← (dir / "sub").readDir).size == before do throwError "something was written"
+    -- the outputs of `emit-llvm`, over a link and over two, to a file that is not there
+    ln ["-s", path "sub/facts", "ir"]; ln ["-s", "ir", "ir2"]
+    for name in ["ir", "ir2"] do
+      let (said, code) ← IO.FS.withIsolatedStreams (runMain ["emit-llvm", path "input", "-o", path s!"sub/{name}", OptFacts.flag, path "sub/facts"])
+      unless code == 1 && (said.splitOn s!"-o and {OptFacts.flag} name the same file").length == 2 do throwError "{name}: {code} {said}"
+      if ← (dir / "sub/facts").pathExists then throwError "{name}: something was written"
     -- two files with several names each are different, and so is one that is not there
     IO.FS.writeFile (dir / "sub/other") "earlier"; ln ["other", "other2"]
     for (a, b) in [("there", "other"), ("hard", "later"), ("n1", "other")] do
@@ -259,6 +284,19 @@ void l_two(unsigned *restrict a, unsigned *restrict b, int n) {
   for (int i = 0; i < n; i++) b[i] += 7;
 }
 void l_chain(unsigned *a, int n) { for (int i = 1; i < n; i++) a[i] = a[i - 1] * 3 + a[i]; }
+#define EACH(X) X(0, 1) X(1, 2) X(2, 3) X(3, 4) X(4, 5) X(5, 6) X(6, 7) X(7, 8) X(8, 9) X(9, 10) X(10, 11) X(11, 12) X(12, 13) \\
+  X(13, 14) X(14, 15) X(15, 16) X(16, 17) X(17, 18) X(18, 19) X(19, 0)
+#define POINTER(i, j) unsigned *p##i,
+#define ADD(i, j) p##i[k] += p##j[k];
+void l_checks(EACH(POINTER) unsigned *restrict b, int n) {
+  for (int k = 0; k < n; k++) { EACH(ADD) }
+  for (int k = 0; k < n; k++) b[k] = b[k] * 5u + 1u;
+}
+void l_silent(unsigned *restrict a, unsigned *restrict b, int n) {
+#pragma clang loop vectorize_width(4, scalable)
+  for (int i = 0; i < 1000; i++) a[(unsigned char)i] += 7;
+  for (int i = 0; i < n; i++) b[i] = b[i] * 5u + 1u;
+}
 int main(void) { return 0; }
 "
 
@@ -276,12 +314,16 @@ run_cmd do
     let run (args : Array String) : IO Unit := discard <| BuildExe.runCheckedCmd clang args
     let rs ← collect run #["-c", "-O3", c, "-o", (dir / "loops.o").toString] false
     if ← (dir / "loops.o").pathExists then throwError "the second run wrote the object of the build"
-    let some s := (stages (["l_sum", "l_call", "l_two", "l_chain"] ++ odd.map (·.2)) rs).head? | throwError "no stage"
+    let some s := (stages (["l_sum", "l_call", "l_two", "l_chain", "l_checks", "l_silent"] ++ odd.map (·.2)) rs).head? | throwError "no stage"
     let say (f : String) := (s.2.filter (·.record.decl == f)).map fun r => (r.record.why?.map (·.1)).getD "applied"
     unless say "l_sum" == ["applied"] do throwError "l_sum: {say "l_sum"}"
     unless say "l_call" == ["CantVectorizeLibcall"] do throwError "l_call: {say "l_call"}"
     unless say "l_two" == ["AllDisabled", "applied"] do throwError "l_two: {say "l_two"}"
     unless say "l_chain" == ["UnsafeDep"] do throwError "l_chain: {say "l_chain"}"
+    -- more than 128 checks for two pointers at a time: clang leaves the first loop without a closing remark
+    unless say "l_checks" == ["TooManyMemoryRuntimeChecks", "applied"] do throwError "l_checks: {say "l_checks"}"
+    -- the checks of the first loop surely fail, and clang says only that it does not take the width
+    unless say "l_silent" == ["cannot-tell"] do throwError "l_silent: {say "l_silent"}"
     for (_, name) in odd do unless say name == ["applied"] do throwError "{name}: {say name}"
     let failed ← ((collect run #["-c", "-O3", c ++ ".missing"] false).toBaseIO : IO _)
     if let .ok _ := failed then throwError "a failed command was dropped"

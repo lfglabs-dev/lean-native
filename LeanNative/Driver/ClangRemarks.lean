@@ -203,12 +203,17 @@ def parse (text : String) : Except String (List Remark) := do
 A location is no help: the program is compiled without debug information. So the kinds and names decide, as in `processLoop`
 of `LoopVectorize.cpp` in the LLVM of the toolchain (23.1.3, `0d261d1c`). It handles one loop after the other. Most ways out
 of it write a closing remark, and the remarks before that are its reasons. **What does not fit is not guessed at**: such a
-group is counted as `cannot-tell`. LLVM drops a few loops without any closing remark (one whose runtime checks surely fail,
-an outer loop). A loop that leaves no remark at all is not counted anywhere. -/
+group is counted as `cannot-tell`.
 
-/-- Closing remarks that stand alone. -/
-def closesAlone : List String := ["MissedExplicitlyDisabled", "MissedTransformsDisabled", "MissedForceOnly", "AllDisabled",
-  "UncountableEarlyExitLoopsDisabled", "UncountableEarlyExitSideEffectLoopsDisabled", "UncountableEarlyExitUnsupported"]
+`processLoop` leaves a loop without a closing remark if the runtime checks are known to fail (and an outer loop, which only a
+hidden option lets in). If there are too many checks, `TooManyMemoryRuntimeChecks` stands right before that and closes. Else
+nothing does: such a loop is not counted anywhere, or, if the planning said something about it, that stands before the remarks
+of the next loop. The names do not show that, so a group with an `openPlanning` is `cannot-tell`. -/
+
+/-- Closing remarks that stand alone. After `TooManyMemoryRuntimeChecks` LLVM leaves the loop as it is and says nothing more. -/
+def closesAlone : List String := ["TooManyMemoryRuntimeChecks", "MissedExplicitlyDisabled", "MissedTransformsDisabled",
+  "MissedForceOnly", "AllDisabled", "UncountableEarlyExitLoopsDisabled", "UncountableEarlyExitSideEffectLoopsDisabled",
+  "UncountableEarlyExitUnsupported"]
 
 /-- Why a loop is not interleaved: closes a loop as `Missed`, after `VectorizationNotBeneficial`; as `Analysis` it comes
 before `Vectorized`. -/
@@ -219,11 +224,15 @@ def interleaving : List String := ["InterleavingNotBeneficial", "InterleavingNot
 /-- What can follow the `Passed` of the same loop. -/
 def afterwards : List String := ["VectorMixedPrecision", "VectorizationDead", "VectorizationCodeSize"]
 
-/-- What the planning says, whether or not the loop gets vectors then. -/
-def planning : List String := ["VectorizationMultiUseReductionPredicate", "VectorizationFactor", "ScalableVectorizationDisabled",
-  "ScalableVFUnfeasible", "InvalidCost", "InvalidUserVF", "UnsupportedEpilogueTailFoldingPolicy", "TooManyMemoryRuntimeChecks",
-  "CantVersionLoopWithOptForSize", "CantVersionLoopWithDivergentTarget", "SingleIterationLoop", "TripCountWrapped", "LowTripCount",
-  "UnknownLoopCountComplexCFG", "NoTailLoopWithOptForSize", "TooManySCEVRunTimeChecks"]
+/-- Why the planning ends without a plan. No runtime checks are made then, so `VectorizationNotBeneficial` always follows. -/
+def noPlan : List String := ["VectorizationMultiUseReductionPredicate", "CantVersionLoopWithOptForSize",
+  "CantVersionLoopWithDivergentTarget", "SingleIterationLoop", "TripCountWrapped", "LowTripCount", "UnknownLoopCountComplexCFG",
+  "NoTailLoopWithOptForSize", "TooManySCEVRunTimeChecks"]
+
+/-- What else the planning says. Then the loop may get vectors, or not, or be left without another remark. No rule of
+`verdict` allows these names, so they always give `cannot-tell`. -/
+def openPlanning : List String := ["VectorizationFactor", "ScalableVectorizationDisabled", "ScalableVFUnfeasible", "InvalidCost",
+  "InvalidUserVF", "UnsupportedEpilogueTailFoldingPolicy"]
 
 /-- Why a loop cannot have vectors. `MissedDetails` follows. -/
 def obstacles : List String := ["CFGNotUnderstood", "UnsupportedPhi", "NoInductionVariable", "NoIntegerInductionVariable",
@@ -293,17 +302,17 @@ def verdict (group : List Remark) : Verdict :=
     let only (allowed : List String) (rs : List Remark) := rs.all fun r => r.status != "Passed" && allowed.contains r.name
     -- vectors do not pay, said with the same status as the remark that has to follow
     let noGain (status : String) := match before.reverse with
-      | r :: rest => r.name == "VectorizationNotBeneficial" && r.status == status && only planning rest
+      | r :: rest => r.name == "VectorizationNotBeneficial" && r.status == status && only noPlan rest
       | [] => false
     if last.pass != "loop-vectorize" then
       if last.status == "Passed" then .vectorized else if last.status == "Missed" then .refused [last.name] else .cannotTell
     else if last.status == "Passed" then
-      if last.name == "Vectorized" && only (planning ++ interleaving) before && !after.any (·.name == "VectorizationDead") then
+      if last.name == "Vectorized" && only interleaving before && !after.any (·.name == "VectorizationDead") then
         .vectorized
       else if last.name == "Interleaved" && noGain "Analysis" then .refused names
       else .cannotTell
     else if if closesAlone.contains last.name then before.isEmpty
-      else if last.name == "MissedDetails" then only (obstacles ++ planning) before
+      else if last.name == "MissedDetails" then only obstacles before
       else noGain "Missed" then .refused (names ++ [last.name])
     else .cannotTell
 
