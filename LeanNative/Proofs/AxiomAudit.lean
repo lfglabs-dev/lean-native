@@ -97,6 +97,7 @@ import LeanNative.Proofs.Passes.ModRefines
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
+import LeanNative.Proofs.Ingest.ExpandDelProofs
 import LeanNative.Proofs.Passes.OwnReject2
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
 import LeanNative.Proofs.Passes.ValNormPost
@@ -1507,6 +1508,13 @@ def pureKernelTheorems : List Name :=
   , ``LeanNative.Proofs.Passes.ThreadCaseProofs.wrong_exit_not_modRefines
   , ``LeanNative.Proofs.Passes.ThreadCaseProofs.looping_refused
   , ``LeanNative.Proofs.Passes.ThreadCaseProofs.outline_loop_not_modRefines
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.drop_cleared
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.clearFields_run
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.expanded_cell
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.del_keeps
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.plain_drop_frees_field
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.one_too_many_stuck
+  , ``LeanNative.Proofs.Ingest.ExpandDelProofs.shared_stuck
   , ``LeanNative.Proofs.Passes.UnboxSim.witnessed_alive
   , ``LeanNative.Proofs.Passes.UnboxSim.heldObjField_fact
   , ``LeanNative.Proofs.Passes.UnboxSim.heldScalarField_fact

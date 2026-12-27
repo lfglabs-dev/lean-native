@@ -10,6 +10,7 @@ import Lean.Compiler.LCNF.SimpleGroundExpr
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
 import LeanNative.IR.ToolchainOrigin
+import LeanNative.IR.ExpandDel
 
 /-!
 # Direct 1-to-1 `Lean.Compiler.LCNF → LNIR0` Ingest (`LeanNative.IR.LCNFIngest`)
@@ -835,7 +836,7 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
 def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
     (pkgPfx : String := "") : Lean.CoreM (LNIR0.Module × List (String × String)) := do
   let env ← getEnv
-  let impureDecls := (Lean.Compiler.LCNF.impureExt.getState env).toList.map Prod.snd
+  let impureDecls := (Lean.Compiler.LCNF.impureExt.getState env).toList.map (ExpandDel.expandDecl ·.2)
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do
