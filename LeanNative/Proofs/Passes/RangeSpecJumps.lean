@@ -26,7 +26,7 @@ local macro "tmp" : tactic => `(tactic| (simp only [VarId, ne_eq] at *; omega))
 /-- The word of `x` is there, though perhaps not that of an immediate `Nat`. -/
 def Shadow (M : Nat) (o : VarEnv) (x : VarId) : Prop := x < M ∧ ∃ w, o.lookup? (M + x) = some (.word .i64 w)
 
-theorem Shadow.of_nat (hx : Holds M e o (.nat x)) : Shadow M o x := by
+theorem Shadow.of_nat (hx : Holds M e o h (.nat x)) : Shadow M o x := by
   obtain ⟨h1, n, -, -, h2⟩ := hx; exact ⟨h1, _, h2⟩
 
 theorem runs_op {T : VarEnv → Prop} {d : VarId} {ty : LNIRType} {op : PrimOp} {xs : List VarId} {vs : List Val} {ts : List Instr}
@@ -38,7 +38,7 @@ theorem ule_ok {T : VarEnv → Prop} {ts : List Instr} {b : Bool} {u w : BitVec 
     (hx : o.lookup? x = some (.word .i64 u)) (hy : o.lookup? y = some (.word .i64 w))
     (hk : ∀ o', (∀ z, z < 2 * M → o'.lookup? z = o.lookup? z) →
       o'.lookup? (2 * M) = some (bit .i8 (b && decide (u.toNat ≤ w.toNat))) →
-      (∀ Γ, Inv M Γ e o → Inv M Γ e o') → Runs t h T ts o') :
+      (∀ Γ, Inv M Γ e o h → Inv M Γ e o' h) → Runs t h T ts o') :
     Runs t h T (.op (2 * M + 1) (.scalar .i1) (.ule .i64) [x, y] :: .op (2 * M + 2) (.scalar .i8) (.zext .i1 .i8) [2 * M + 1] ::
       .op (2 * M) (.scalar .i8) (.band .i8) [2 * M, 2 * M + 2] :: ts) o := by
   have hv : evalPrimOp (.ule .i64) [.word .i64 u, .word .i64 w] h = some (bit .i1 (decide (u.toNat ≤ w.toNat))) := by
@@ -48,37 +48,39 @@ theorem ule_ok {T : VarEnv → Prop} {ts : List Instr} {b : Bool} {u w : BitVec 
   · rw [lookup_bind, ite_eq_right (by tmp), lookup_bind, ite_eq_right (by tmp), lookup_bind, ite_eq_right (by tmp)]
   · exact ((i.temp (by tmp)).temp (by tmp)).temp (by tmp)
 
-def testVar : Test → List VarId
-  | .small x _ => [x]
-  | _ => []
+/-- What a test may be run on: the variable, or the field it reads, holds an object. -/
+def Ready (e : VarEnv) (h : Heap) : Test → Prop
+  | .small x _ => ∃ v, e.lookup? x = some v ∧ isObjVal v = true
+  | .field x i _ => ∃ u v, e.lookup? x = some u ∧ evalPrimOp (.projObj i) [u] h = some v ∧ isObjVal v = true
+  | _ => True
 
 /-- The tests are pure, and where they all hold their facts do. -/
 theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o : VarEnv} {b : Bool} {seen : Facts},
-    Inv M Γ e o → o.lookup? (2 * M) = some (bit .i8 b) → (∀ x, .nat x ∈ seen → Shadow M o x) →
-    (b = true → ∀ x, .nat x ∈ seen → Holds M e o (.nat x)) → testsOk M Γ ts seen = true →
-    (∀ t ∈ ts, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v ∧ isObjVal v = true) →
-    (∀ o' c, o'.lookup? (2 * M) = some (bit .i8 c) → Inv M Γ e o' → (c = true → b = true ∧
-      (∀ x, .nat x ∈ seen → o'.lookup? (M + x) = o.lookup? (M + x)) ∧ All M e o' (testFacts ts)) → T o') →
+    Inv M Γ e o h → o.lookup? (2 * M) = some (bit .i8 b) → (∀ x, .nat x ∈ seen → Shadow M o x) →
+    (b = true → ∀ x, .nat x ∈ seen → Holds M e o h (.nat x)) → testsOk M Γ ts seen = true →
+    (∀ t ∈ ts, Ready e h t) →
+    (∀ o' c, o'.lookup? (2 * M) = some (bit .i8 c) → Inv M Γ e o' h → (c = true → b = true ∧
+      (∀ x, .nat x ∈ seen → o'.lookup? (M + x) = o.lookup? (M + x)) ∧ All M e o' h (testFacts ts)) → T o') →
     Runs t h T (ts.flatMap (testSteps M)) o
   | [], o, b, seen, i, hb, hs, hn, _, _, hT => hT o b hb i fun hc => ⟨hc, fun _ _ => rfl, all_nil⟩
   | t' :: ts, o, b, seen, i, hb, hs, hn, hok, hv, hT => by
     have hv' := fun t ht => hv t (List.mem_cons_of_mem _ ht)
     -- a variable whose word is known before this test
-    have known : ∀ x, (isNat Γ x || isNat seen x) = true → Shadow M o x ∧ (b = true → Holds M e o (.nat x)) := by
+    have known : ∀ x, (isNat Γ x || isNat seen x) = true → Shadow M o x ∧ (b = true → Holds M e o h (.nat x)) := by
       intro x hx
       rcases Bool.or_eq_true _ _ ▸ hx with hx | hx
       · have := isNat_sound i.facts hx
         exact ⟨.of_nat this, fun _ => this⟩
       · have := of_decide_eq_true hx
         exact ⟨hs x this, fun hb => hn hb x this⟩
-    have value : ∀ {x w}, Holds M e o (.nat x) → o.lookup? (M + x) = some (.word .i64 w) → at? e x = some w.toNat := by
+    have value : ∀ {x w}, Holds M e o h (.nat x) → o.lookup? (M + x) = some (.word .i64 w) → at? e x = some w.toNat := by
       rintro x w ⟨-, n, h2, h3, h4⟩ h5
       rw [h5, word64, Option.some.injEq, Val.word.injEq] at h4
       simp [at?, h3, RangeFactsProofs.num, h4.2, toNat_small h2]
     -- a test that adds no word
-    have plain : ∀ {o1 : VarEnv} {b1 : Bool} {F : Facts}, (∀ z, z < 2 * M → o1.lookup? z = o.lookup? z) → Inv M Γ e o1 →
+    have plain : ∀ {o1 : VarEnv} {b1 : Bool} {F : Facts}, (∀ z, z < 2 * M → o1.lookup? z = o.lookup? z) → Inv M Γ e o1 h →
         o1.lookup? (2 * M) = some (bit .i8 b1) → testsOk M Γ ts seen = true → (b1 = true → b = true) →
-        (b1 = true → ∀ o', All M e o' F) → testFacts (t' :: ts) = F ++ testFacts ts →
+        (b1 = true → ∀ o', All M e o' h F) → testFacts (t' :: ts) = F ++ testFacts ts →
         Runs t h T (ts.flatMap (testSteps M)) o1 := by
       intro o1 b1 F he i1 hb1 hok hbb hF hfs
       have hz : ∀ x, .nat x ∈ seen → o1.lookup? (M + x) = o.lookup? (M + x) := fun x hx =>
@@ -94,12 +96,12 @@ theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o :
     | small x hi =>
       simp only [testsOk, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', isNat, decide_eq_false_iff_not] at hok
       obtain ⟨⟨⟨⟨hxM, hhi⟩, hxΓ⟩, hxs⟩, hok⟩ := hok
-      obtain ⟨u, hu, hob⟩ := hv _ (List.mem_cons_self ..) x (List.mem_cons_self ..)
+      obtain ⟨u, hu, hob⟩ := hv _ (List.mem_cons_self ..)
       obtain ⟨w, hw1, hun⟩ := S.spec.unbox u h
       simp only [List.flatMap_cons, testSteps, List.cons_append, List.nil_append]
       have hsc : ∀ q : Val → Heap → Prop, q (bit .i8 (small u)) h → t.extCall "lean_native_rt_is_scalar" [u] h q :=
         fun q hq => S.spec.test u hob h q (by cases hsm : small u <;> simpa [bit, hsm] using hq)
-      have i1 : Inv M Γ e (o.bind (M + x) (.word .i64 w)) := i.high (Nat.le_add_right _ _) fun y hy eq => by
+      have i1 : Inv M Γ e (o.bind (M + x) (.word .i64 w)) h := i.high (Nat.le_add_right _ _) fun y hy eq => by
         have : x = y := by tmp
         exact hxΓ (this ▸ hy)
       refine ⟨_, _, one (i.look hxM hu), S.free _ (by decide), hun, ?_⟩
@@ -174,12 +176,36 @@ theorem tests_ok (S : Shims t) {T : VarEnv → Prop} : ∀ {ts : List Test} {o :
       refine plain (F := [.le x y 0]) he (hi1 Γ i) hb1 hok (fun h => (Bool.and_eq_true _ _ ▸ h).1) (fun hc o' => ?_) rfl
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
       exact all_cons.mpr ⟨⟨_, _, value (hxn hc.1) hxw, value (hyn hc.1) hyu, hc.2⟩, all_nil⟩
+    | field x j hi =>
+      simp only [testsOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+      obtain ⟨⟨hxM, hhi⟩, hok⟩ := hok
+      obtain ⟨p, u, hp, hu, hob⟩ := hv _ (List.mem_cons_self ..)
+      obtain ⟨w, hw1, hun⟩ := S.spec.unbox u h
+      simp only [List.flatMap_cons, testSteps, List.cons_append, List.nil_append]
+      have hsc : ∀ q : Val → Heap → Prop, q (bit .i8 (small u)) h → t.extCall "lean_native_rt_is_scalar" [u] h q :=
+        fun q hq => S.spec.test u hob h q (by cases hsm : small u <;> simpa [bit, hsm] using hq)
+      refine runs_op (one (i.look hxM hp)) hu ?_
+      refine ⟨_, _, one hit, S.free _ (by decide), hun, ?_⟩
+      refine ⟨_, _, one (skip (by tmp) hit), S.free _ (by decide), hsc, ?_⟩
+      refine runs_op (two (skip (by tmp) (skip (by tmp) (skip (by tmp) hb))) hit rfl) (eval_and _ _) ?_
+      have E : evalLit (.word .i64 (BitVec.ofNat 64 hi)) = word64 hi := by simp only [evalLit, i64_clamp, word64]
+      simp only [Runs, E]
+      refine ule_ok (e := e) (skip (by tmp) hit) (skip (by tmp) (skip (by tmp) (skip (by tmp) hit))) hit fun o1 he hb1 hi1 => ?_
+      have i2 := hi1 Γ ((((i.temp (by tmp)).temp (by tmp)).temp (by tmp)).temp (by tmp) |>.temp (by tmp))
+      refine plain (F := [.fld x j hi]) (fun z hz => (he z hz).trans ?_) i2 hb1 hok
+        (fun h => (Bool.and_eq_true _ _ ▸ (Bool.and_eq_true _ _ ▸ h).1).1) (fun hc o' => ?_) rfl
+      · iterate 5 rw [lookup_bind, ite_eq_right (by tmp)]
+      · simp only [Bool.and_eq_true, decide_eq_true_eq, toNat_small hhi] at hc
+        obtain ⟨⟨-, hsm⟩, hle⟩ := hc
+        cases u <;> simp only [small, decide_eq_true_eq, Bool.false_eq_true] at hsm
+        rw [hw1 _ rfl hsm, toNat_small hsm] at hle
+        exact all_cons.mpr ⟨⟨p, _, hp, hu, hsm, hle⟩, all_nil⟩
 
 /-- An instance of `guarded_ok`: `fast` may use the tested facts and the words that the tests computed. -/
-theorem branch_ok (S : Shims t) {fast slow : Code} {ts : List Test} (i : Inv M Γ e o) (hok : testsOk M Γ ts [] = true)
-    (hv : ∀ t ∈ ts, ∀ x ∈ testVar t, ∃ v, e.lookup? x = some v ∧ isObjVal v = true)
-    (hf : ∀ o', Inv M (testFacts ts ++ Γ) e o' → OmniEval t o' ks h fast Q)
-    (hw : ∀ o', Inv M Γ e o' → OmniEval t o' ks h slow Q) : OmniEval t o ks h (branch M ts fast slow) Q :=
+theorem branch_ok (S : Shims t) {fast slow : Code} {ts : List Test} (i : Inv M Γ e o h) (hok : testsOk M Γ ts [] = true)
+    (hv : ∀ t ∈ ts, Ready e h t)
+    (hf : ∀ o', Inv M (testFacts ts ++ Γ) e o' h → OmniEval t o' ks h fast Q)
+    (hw : ∀ o', Inv M Γ e o' h → OmniEval t o' ks h slow Q) : OmniEval t o ks h (branch M ts fast slow) Q :=
   guarded_ok (g := 2 * M) <| tests_ok S (b := true) (seen := []) (i.temp (Nat.le_refl _)) hit (by simp) (by simp) hok hv
     fun o' c hc i' hall => ⟨c, by rw [hc]; cases c <;> rfl, fun h => hf o' (i'.add (hall h).2.2), fun _ => hw o' i'⟩
 
@@ -192,9 +218,9 @@ theorem bind_append : ∀ {ps qs : List Param} {vs ws : List Val} {E E' : VarEnv
   | _ :: _, _, [], _, _, _, h => by cases h
   | _ :: ps, _, _ :: _, _, _, _, h => bind_append (ps := ps) h
 
-theorem params_ok : ∀ {ps : List Param} {vs : List Val} {Γ : Facts} {e o e' : VarEnv}, Inv M Γ e o →
+theorem params_ok : ∀ {ps : List Param} {vs : List Val} {Γ : Facts} {e o e' : VarEnv}, Inv M Γ e o h →
     (ps.map (·.id)).all (· < M) = true → bindParamList ps vs e = some e' →
-    ∃ o', bindParamList ps vs o = some o' ∧ Inv M ((ps.map (·.id)).foldl kill Γ) e' o'
+    ∃ o', bindParamList ps vs o = some o' ∧ Inv M ((ps.map (·.id)).foldl kill Γ) e' o' h
   | [], [], _, _, o, _, i, _, h => by cases h; exact ⟨o, rfl, i⟩
   | [], _ :: _, _, _, _, _, _, _, h => by cases h
   | _ :: _, [], _, _, _, _, _, _, h => by cases h
@@ -252,13 +278,13 @@ theorem mem_natsOf : ∀ {C : Facts}, x ∈ natsOf C ↔ .nat x ∈ C
   | [] => by simp [natsOf]
   | f :: C => by cases f <;> simp [natsOf, mem_natsOf (C := C)]
 
-/-- A jump the checker accepts establishes the certificate. -/
+/-- A jump the checker accepts establishes the certificate. The heap may have changed since the join point was bound. -/
 theorem jump_ok {who : Option JoinPointId} {id : JoinPointId} {ps : List Param} {args : List VarId} {c : Code}
-    {vs : List Val} {ce co e' : VarEnv} {Γc : Facts} (i : Inv M Γ e o) (ic : Inv M Γc ce co) (hC : certOk M ps C = true)
+    {vs : List Val} {ce co e' : VarEnv} {Γc : Facts} {h₀ : Heap} (i : Inv M Γ e o h) (ic : Inv M Γc ce co h₀) (hC : certOk M ps C = true)
     (hj : jump M Γ who id ps C args = .ok c) (ha : args.mapM e.lookup? = some vs) (hbind : bindParamList ps vs ce = some e') :
     ∃ args' ws o', c = .jmp id args' ∧ args'.mapM o.lookup? = some ws ∧
       bindParamList (ps ++ wordParams M C) ws co = some o' ∧
-      Inv M (C ++ (ps.map (·.id)).foldl kill Γc) e' o' := by
+      Inv M (C ++ (ps.map (·.id)).foldl kill (calm Γc)) e' o' h := by
   unfold jump at hj
   split at hj <;> try contradiction
   rename_i hl
@@ -270,7 +296,7 @@ theorem jump_ok {who : Option JoinPointId} {id : JoinPointId} {ps : List Param} 
   obtain ⟨⟨⟨hdup, hM⟩, -⟩, huse⟩ := hC
   have hM' : ∀ x ∈ ps.map (·.id), x < M := fun x hx => of_decide_eq_true (hM x hx)
   have hfact := missing_sound i.facts hmiss
-  obtain ⟨o1, hb1, i1⟩ := params_ok ic (List.all_eq_true.mpr hM) hbind
+  obtain ⟨o1, hb1, i1⟩ := params_ok (ic.calm (h' := h)) (List.all_eq_true.mpr hM) hbind
   have new : ∀ {x}, x ∈ ps.map (·.id) →
       e'.lookup? x = e.lookup? (pick ps args x) ∧ pick ps args x ∈ args := fun {x} hx => params_new (x := x) ha hbind hdup hx
   have at' : ∀ {x}, x ∈ ps.map (·.id) → at? e' x = at? e (pick ps args x) := fun hx => by simp only [at?, (new hx).1]
@@ -305,6 +331,9 @@ theorem jump_ok {who : Option JoinPointId} {id : JoinPointId} {ps : List Param} 
       have hx : x ∈ ps.map (·.id) ∧ y ∈ ps.map (·.id) := by simpa using hu
       simpa only [Fact.rename, Holds, at' hx.1, at' hx.2] using H
     | cmp => simp at hu
+    | fld x j hi =>
+      have hx : x ∈ ps.map (·.id) := by simpa using hu
+      simpa only [Fact.rename, Holds, (new hx).1] using H
   · have H := i1.facts f hf
     cases f with
     | nat y =>

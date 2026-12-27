@@ -209,6 +209,7 @@ import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
 import LeanNative.Transform.Replace.Decode
+import LeanNative.Proofs.Replace.ArrayWrapperProof
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -1542,6 +1543,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.RangeFactsProofs.learn_sound
   , ``LeanNative.Proofs.Passes.RangeFactsProofs.refine_sound
   , ``LeanNative.Proofs.Passes.RangeFactsProofs.missing_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.fieldOf_sound
+  , ``LeanNative.Proofs.Passes.RangeFactsProofs.calm_sound
   , ``LeanNative.Proofs.Passes.RangeSpecRules.litRule_ok
   , ``LeanNative.Proofs.Passes.RangeSpecRules.opRule_ok
   , ``LeanNative.Proofs.Passes.RangeSpecRules.callRule_ok
@@ -1567,6 +1570,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.count_modRefines
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.unchecked_not_modRefines
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.count_planned
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.feed_unplanned
+  , ``LeanNative.Proofs.Passes.RangeSpecWitness.fetched_planned
   , ``LeanNative.Proofs.Passes.PipelineRefines.model'_range
   , ``LeanNative.Proofs.Passes.PipelineRefines.model'_objExt
   , ``LeanNative.Proofs.Passes.PipelineRefines.beforeCountdown_externSigs
@@ -2814,6 +2819,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Replace.sample_refused
   , ``LeanNative.Replace.decode_encode
   , ``LeanNative.Replace.encode_decode
+  , ``LeanNative.Replace.arrayWrapper_ok
+  , ``LeanNative.Replace.contracts_met
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
   ]
 
