@@ -9,14 +9,17 @@ import LeanNative.Transform.RangeSpec
 `ExtRenameOn`, `ExtDeadOn`, `ExtNorm`, `ObjExt`, `SetterSpec`, `NatShimSpec` and `RangeShimSpec` are premises of
 `PipelineUp.optimizeModule_refinesUp` about functions written in C. **This is testing, not proof**: a law can still
 be false for an input that is not among the cases, and a law allows a function to have several results while a run
-shows one. The table that this module prints says for each function and law how many cases ran.
+shows one. The table that this module prints says for each function and law how many cases ran; `notes` says what no
+column checks.
 
-The cases follow from the signature of a function. Its parameters come from the Lean declaration that is compiled
-to it (what is erased, borrowed or consumed) and must agree with `RuntimeAbi` or `lean.h` as `ObjTypes.outside` reads
-them. What a result must be is computed here from the tables that the laws quantify over (`Arith.eval`, `Cmp.eval`,
-`ofNat`, `toNat`, `sizes`, `FoldScalarInit.shim`). `driver` (`RuntimeLawDriver`) runs each case in three states of
-the memory. `ExtRenameOn` asks for the same outcome, up to addresses, in the first two, `ExtDeadOn` in the first and
-the last. The driver links `runtime/lean_native_rt.c`, compiled with the flags of `build-exe`. -/
+The functions are those of `RuntimeAbi` and `ObjTypes.headerFns`, so a new entry there is tested or the build fails;
+`excluded` lists the others, each with the reason. The cases follow from the signature of a function. Its parameters
+come from the Lean declaration that is compiled to it (what is erased, borrowed or consumed) and must agree with
+`RuntimeAbi` or `lean.h` as `ObjTypes.outside` reads them. What a result must be is computed here from the tables that
+the laws quantify over (`Arith.eval`, `Cmp.eval`, `ofNat`, `toNat`, `sizes`, `FoldScalarInit.shim`). `driver`
+(`RuntimeLawDriver`) runs each case in three states of the memory. `ExtRenameOn` asks for the same outcome, up to
+addresses, in the first two, `ExtDeadOn` in the first and the last. The driver links `runtime/lean_native_rt.c`,
+compiled with the flags of `build-exe`, and calls each function through its C prototype. -/
 namespace LeanNative.Tests.RuntimeLaws
 open Lean Meta
 open LeanNative.IR (ScalarTy)
@@ -24,24 +27,28 @@ open LeanNative.Analysis.RangeFacts (Cmp Cmp.eval)
 open LeanNative.Transform.RangeSpec (Arith cmpSym)
 open LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
 
-/-- The runtime functions that the 37 programs of the benchmark call after inlining, without the prefix
-    `lean_native_rt_`, and the others that the laws name. -/
-def names : List String := "
-  alloc_closure apply_1 apply_2 apply_4 array_fget array_fget_borrowed array_fset array_get array_get_borrowed
-  array_get_size array_pop array_propagate_mark array_push array_set array_size array_swap array_to_list
-  array_uget_borrowed array_uset byte_array_fget byte_array_get byte_array_push byte_array_size closure_set ctor_set
-  ctor_set_uint32 ctor_set_uint64 ctor_set_uint8 float_array_size get_stdout int32_sub int32_to_int64 int64_add
-  int64_dec_lt io_mono_nanos_now mk_array mk_empty_array_with_capacity mk_empty_byte_array mk_empty_float_array nat_add
-  nat_dec_eq nat_dec_le nat_dec_lt nat_div nat_log2 nat_mod nat_mul nat_shiftr nat_sub sarray_size st_ref_swap
-  string_append string_dec_eq string_hash string_length string_mk string_push string_to_utf8 string_utf8_byte_size
-  uint32_complement uint32_of_nat uint32_to_nat uint64_of_nat uint64_to_nat uint8_to_nat uint8_to_uint32 usize_of_nat
-  box unbox is_scalar uint8_of_nat usize_to_nat uint16_to_nat ctor_set_uint16".split Char.isWhitespace
-    |>.filter (!·.isEmpty) |>.map (·.toString) |>.toList
+/-- What the tables of the compiler know and this test does not call, with the reason. -/
+def excluded : List (String × String) :=
+  let all (why fs : String) := (fs.splitOn " ").map (·, why)
+  all "reads or changes the world outside the process" "io_getenv io_rename" ++
+  all "an instruction of the IR, not a call; the fields of its result are unset until the next instructions"
+    "alloc_ctor reuse_or_alloc_ctor" ++
+  all "has a precondition that the generator of cases does not understand"
+    ("nat_div_exact int_div_exact string_from_utf8_unchecked string_utf8_get_fast string_utf8_next_fast " ++
+     "string_get_byte_fast string_uget_byte_fast string_memcmp string_memcmp_compare string_memcmp_lt")
+
+/-- Every runtime function that the compiler can emit a call of, without the prefix `lean_native_rt_`. -/
+def tables : List String :=
+  (LeanNative.Backend.RuntimeAbi.allRuntimeShimAbis.map (·.symbol) ++
+    LeanNative.Analysis.ObjTypes.headerFns.flatMap (·.2)).eraseDups.map fun s => (s.drop 15).toString
+
+def names : List String := tables.filter fun f => !excluded.any (·.1 == f)
 
 /-- An argument. The character is what the object is to others: `X` exclusive, `S` also held by the harness,
     `P` persistent, `L` an array with the linearity mark. -/
 inductive V where
   | nat (mode : Char) (n : Nat)
+  | int (mode : Char) (n : Int)
   | word (n : Nat)
   | ctor (mode : Char) (tag : Nat) (objs : List V) (bytes : List Nat)
   | arr (mode : Char) (spare : Nat) (objs : List V)
@@ -64,6 +71,7 @@ mutual
 /-- As the driver reads it. -/
 def V.text : V → String
   | .nat m n => s!"{if n < 2 ^ 63 then "i" else "z"}{m} {n}"
+  | .int m n => s!"j{m} {n}"
   | .word n => s!"w {n}"
   | .ctor m t os bs => s!"c{m} {t} {os.length} {V.texts os}{hex bs}"
   | .arr m c os => (s!"a{m} {os.length + c} {os.length} {V.texts os}").trimAsciiEnd.toString
@@ -85,13 +93,23 @@ end
 
 inductive Kind where
   | nat | size | word (bytes : Nat) | char | any | array | bytes | floats | string | chars | ref
+  | int | bool | float (bytes : Nat) | list
+  /-- An array of bytes or of floats, as objects. -/
+  | byteItems | floatItems
+  /-- A `Nat` below `2 ^ n`. -/
+  | bits (n : Nat)
   /-- A `Nat` or word below the size of the container that is argument `of`. -/
   | below (of : Nat) (word : Bool)
   deriving BEq, Repr, Inhabited
 
+def Kind.isObject : Kind → Bool
+  | .word _ | .char | .bool | .float _ | .below _ true => false
+  | _ => true
+
 def V.count : V → Option Nat
   | .arr _ _ l => l.length
   | .bytes _ _ l | .floats _ _ l => l.length
+  | .str _ _ s => s.utf8ByteSize
   | _ => none
 
 def edges : List Nat :=
@@ -108,6 +126,8 @@ def objects : List V :=
 def withModes {α : Type} (l : List α) (f : Char → Nat → α → V) (more : List Char := []) : List V :=
   l.flatMap fun a => [f 'X' 0 a, f 'S' 0 a, f 'X' 3 a, f 'P' 1 a] ++ more.map (f · 2 a)
 
+def imm (n : Nat) : V := .nat 'X' n
+
 def random (bits : Nat) : IO Nat := IO.rand 0 (2 ^ bits - 1)
 
 /-- The values for a parameter, after the arguments `before`. -/
@@ -117,6 +137,15 @@ def Kind.pool (before : Array V) : Kind → IO (List V)
       return ([0, 1, n - 1, n, 2 ^ 63 - 1, 2 ^ 64].eraseDups).map (.nat 'X')
     let l := edges ++ [← random 20, ← random 62, ← random 64, ← random 150]
     l.mapM fun n => return .nat (if n ≥ 2 ^ 63 && (← IO.rand 0 1) == 0 then 'S' else 'X') n
+  | .int => do
+    let l := (edges.map Int.ofNat ++ [1, 2, 3, 2 ^ 31, 2 ^ 31 + 1, 2 ^ 63, 2 ^ 63 + 1, 2 ^ 64, 2 ^ 127].map fun n : Nat => -(n : Int)) ++
+      [(← random 31 : Int), -(← random 31 : Int), (← random 150 : Int), -(← random 150 : Int)]
+    l.mapM fun n => return .int (if (← IO.rand 0 1) == 0 then 'S' else 'X') n
+  | .bits n => return (edges.filter (· < 2 ^ n)).map (.nat 'X')
+  | .bool => return [.word 0, .word 1]
+  | .float b =>
+    let l : List Float := [0, -0.0, 1, -1.5, 0.1, 3e9, -3e9, 1e19, -1e19, 1e39, 1 / 0, -1 / 0, 0 / 0, 1e-310]
+    return l.map fun x => .word (if b == 8 then x.toBits.toNat else x.toFloat32.toBits.toNat)
   | .size => return [0, 1, 2, 3, 100, 1000, 2 ^ 62, 2 ^ 63 - 1, 2 ^ 64].map (.nat 'X')
   | .word b => do
     let l := (edges ++ [2 ^ 7, 2 ^ 8 - 1, 2 ^ 15, 2 ^ 16 - 1, 2 ^ 31 - 1]).map (· % 2 ^ (8 * b))
@@ -127,11 +156,15 @@ def Kind.pool (before : Array V) : Kind → IO (List V)
     let os := objects.toArray
     let l ← [0, 1, 2, 3, 5].mapM fun n => (List.range n).mapM fun _ => return os[← IO.rand 0 (os.size - 1)]!
     return withModes l .arr ['L']
+  | .byteItems => return withModes [[], [imm 0], [imm 255, imm 1, imm 7]] .arr ['L']
+  | .floatItems => return withModes [[], [.ctor 'X' 0 [] (le 8 0)], [.ctor 'S' 0 [] (le 8 (2 ^ 62)), .ctor 'P' 0 [] (le 8 7)]] .arr ['L']
   | .bytes => return withModes [[], [0], [255, 1], [1, 2, 3, 4, 5, 6, 7, 8, 9]] .bytes
   | .floats => return withModes [[], [0], [2 ^ 62, 2 ^ 64 - 1]] .floats
   | .string => return withModes ["", "a", "b", "ab", "é\x00z", "日本語 and 𝔸, longer than a word"] .str
   | .chars => return [[], ['a'], ['\x00', 'é'], ['日', '𝔸', 'x', Char.ofNat 0x10ffff]].flatMap fun l =>
       ['X', 'S', 'P'].map fun m => l.foldr (fun c t => .ctor m 1 [.nat 'X' c.toNat, t] []) (.nat 'X' 0)
+  | .list => return [[], [imm 1], objects.take 5].flatMap fun l =>
+      ['X', 'S', 'P'].map fun m => l.foldr (fun c t => .ctor m 1 [c, t] []) (.nat 'X' 0)
   | .ref => return objects.take 9 |>.flatMap fun v => [.ref 'X' v, .ref 'S' v]
   | .below i w => do
     let n := (before[i]!.count).get!
@@ -143,20 +176,29 @@ def sample {α : Type} [Inhabited α] (l : Array α) (n : Nat) : IO (Array α) :
   for i in [0 : min n l.size] do l := l.swapIfInBounds i (← IO.rand i (l.size - 1))
   return l.take n
 
-/-- No function gets more cases than this. -/
+/-- No signature gets more cases than this; one without an object gets a quarter of them. -/
 def limit := 400
 
 /-- All combinations of the values, and those where two arguments are one object. -/
-def combine (kinds : List Kind) : IO (Array (List V)) := do
+def combine (f : String) (kinds : List Kind) : IO (Array (List V)) := do
   let mut rows : Array (Array V) := #[#[]]
-  for k in kinds do rows ← rows.flatMapM fun r => return (← k.pool r).toArray.map r.push
+  -- An exponent or a shift of 2 ^ 62 bits says nothing of the function but that memory is finite.
+  let huge := f == "nat_pow" || f == "nat_shiftl" || f == "nat_powmod"
+  for k in kinds do
+    let few := huge && rows[0]!.size == 1
+    rows ← rows.flatMapM fun r => do
+      let vs ← if few then pure ([0, 1, 2, 3, 64, 100].map imm) else k.pool r
+      return vs.toArray.map r.push
+    -- Many arguments: a sample at each step.
+    rows ← sample rows (10 * limit)
   let mut same := #[]
-  if let [a, b] := kinds then if a == b && !(a matches .word _ | .char) then same := (← a.pool #[]).toArray.map fun v => [v, .same 0]
-  return same ++ (← sample (rows.map (·.toList)) (limit - same.size))
+  if let [a, b] := kinds then if a == b && a.isObject && !huge then same := (← a.pool #[]).toArray.map fun v => [v, .same 0]
+  return same ++ (← sample (rows.map (·.toList)) (if kinds.any (·.isObject) then limit - same.size else limit / 4))
 
 /-! ## The signatures -/
 
-/-- `b` and `o` are a borrowed and a consumed object, a digit is a word of so many bytes, `F` a code address. -/
+/-- `b` and `o` are a borrowed and a consumed object, a digit is a word of so many bytes, `d` a `double`, `f` a
+    `float`, `F` a code address, `v` nothing. -/
 structure Fn where
   /-- The C symbol. -/
   symbol : String
@@ -164,8 +206,6 @@ structure Fn where
   law : String
   params : String
   ret : Char
-  /-- How the caller reads the result: as `ret`, but for a planted fault. -/
-  read : Char := ret
   cases : Array (List V)
   deriving Inhabited
 
@@ -175,6 +215,7 @@ private def irType (e : Expr) (borrow : Bool) : Option Char :=
   match e.constName? with
   | some ``UInt8 => '1' | some ``UInt16 => '2' | some ``UInt32 => '4'
   | some ``UInt64 | some ``USize => '8'
+  | some ``Float => 'd' | some ``Float32 => 'f'
   | some n => if [`obj, `tobj, `tagged].contains n then some (if borrow then 'b' else 'o') else none
   | none => none
 
@@ -184,10 +225,22 @@ private def kindOf (sized : Bool) (t : Expr) : MetaM Kind := do
   | .fvar _ => return .any
   | .const n _ => match n with
     | ``Nat => return if sized then .size else .nat
-    | ``UInt8 => word 1 | ``UInt32 | ``Int32 => word 4 | ``UInt64 | ``Int64 | ``USize => word 8 | ``UInt16 => word 2
-    | ``Char => return .char | ``Inhabited => return .any | ``Array => return .array | ``ByteArray => return .bytes
+    | ``String.Pos.Raw => return .nat | ``Int => return .int | ``Bool => return .bool
+    | ``Float => return .float 8 | ``Float32 => return .float 4
+    | ``BitVec => return .bits (t.appArg!.nat?.getD 64)
+    | ``UInt8 | ``Int8 => word 1 | ``UInt16 | ``Int16 => word 2 | ``UInt32 | ``Int32 => word 4
+    | ``UInt64 | ``Int64 | ``USize | ``ISize => word 8
+    | ``Char => return .char | ``Inhabited => return .any | ``ByteArray => return .bytes
     | ``FloatArray => return .floats | ``String => return .string | ``ST.Ref => return .ref
-    | ``List => if t.appArg!.isConstOf ``Char then return .chars else throwError "no values of type {t}"
+    | ``Array => match t.appArg! with
+      | .const ``UInt8 _ => return .byteItems
+      | .const ``Float _ => return .floatItems
+      | .fvar _ => return .array
+      | _ => throwError "no values of type {t}"
+    | ``List => match t.appArg! with
+      | .const ``Char _ => return .chars
+      | .fvar _ => return .list
+      | _ => throwError "no values of type {t}"
     | _ => throwError "no values of type {t}"
   | _ => throwError "no values of type {t}"
 
@@ -228,8 +281,6 @@ def externs : MetaM (Std.HashMap String (Array Name)) := do
 private def abiType : LeanNative.Backend.LLVMAst.LLVMType → Char
   | .int .i8 => '1' | .int .i16 => '2' | .int .i32 => '4' | .int .i64 => '8' | .void => 'v' | .ptr _ => 'o' | _ => '?'
 
-def imm (n : Nat) : V := .nat 'X' n
-
 /-- A field of a constructor, or a word stored in it. -/
 def scalars : List (ScalarTy × Nat) := [(.i8, 1), (.i16, 2), (.i32, 4), (.i64, 8)]
 
@@ -253,22 +304,45 @@ def setterCases (s : ScalarTy) : IO (Array (List V)) := do
 def byHand (f : String) : IO (Option (String × Array (List V))) := do
   let some' (a : String) (b : Array (List V)) := return some (a, b)
   let closures (k : Nat) : Array (List V) := Id.run do
+    let arities := if k ≤ 5 then [1, 2, 3, 4, 5] else [k, k + 1, k + 2].filter (· ≤ 16)
     let mut l := #[]
     for m in ['X', 'S', 'P'] do
       -- too few arguments, all of them, and more than the function takes
-      for arity in [1, 2, 3, 4, 5] do for fixed in List.range arity do for shift in [0, 5, 9] do
+      for arity in arities do for fixed in List.range arity do for shift in [0, 5, 9] do
         if arity - fixed ≥ k then
-          l := l.push (.clo m arity arity (objects.take fixed) :: ((objects ++ objects).drop shift).take k)
+          l := l.push (.clo m arity arity (objects.take fixed) :: ((objects ++ objects ++ objects).drop shift).take k)
       if k > 1 then
         for v in objects.take 9 do
-          l := l.push (.clo m 6 1 [] :: .clo 'X' k k [imm 1] :: (List.replicate (k - 1) v))
+          l := l.push (.clo m 17 1 [] :: .clo 'X' k k [imm 1] :: (List.replicate (k - 1) v))
+      if k == 2 then for v in objects do l := l.push [.clo m 2 2 [], v, v]
     return l
+  let ctors : List V := objects.filter (· matches .ctor ..)
+  let heap : List V := objects.filter fun | .nat _ n => n ≥ 2 ^ 63 | _ => true
+  if f.startsWith "apply_" then
+    let k := (f.drop 6).toNat!
+    return ← some' ("".pushn 'o' (k + 1)) (closures k)
   match f with
-  | "is_scalar" | "unbox" => some' "b" (objects.toArray.map ([·]) ++ (← Kind.nat.pool #[]).toArray.map ([·]))
+  | "box_uint32" => some' "4" ((← (Kind.word 4).pool #[]).toArray.map ([·]))
+  | "box_uint64" | "box_usize" => some' "8" ((← (Kind.word 8).pool #[]).toArray.map ([·]))
+  | "unbox_uint64" | "unbox_usize" => some' "b" <| (← (Kind.word 8).pool #[]).toArray.flatMap fun
+    | .word n => #[[.ctor 'X' 0 [] (le 8 n)], [.ctor 'S' 0 [] (le 8 n)]]
+    | _ => #[]
+  | "inc" | "is_exclusive_obj" | "obj_tag" => some' "b" (objects.toArray.map ([·]))
+  | "dec" => some' "o" (objects.toArray.map ([·]))
+  | "inc_ref" => some' "b" (heap.toArray.map ([·]))
+  | "dec_ref" => some' "o" (heap.toArray.map ([·]))
+  | "ctor_num_objs" => some' "b" (ctors.toArray.map ([·]))
+  | "ctor_set_tag" => some' "b1" (ctors.toArray.flatMap fun c => #[[c, .word 0], [c, .word 9], [c, .word 243]])
+  | "ctor_get" => some' "b4" <| Id.run do
+    let mut l := #[]
+    for m in ['X', 'S', 'P'] do for v in objects do for i in [0, 1] do l := l.push [.ctor m 1 [v, .str 'X' 0 "a"] [7, 0, 0, 0, 0, 0, 0, 0], .word i]
+    return l
+  | "ptr_eq" => some' "bb" (objects.toArray.flatMap fun v => #[[v, v], [v, .same 0], [v, .nat 'X' 1]])
+  | "ctor_set_usize" => some' "b48" <| (← setterCases .i64).map fun
+    | [c, .word off, v] => [c, .word (off / 8), v]
+    | l => l
+  | "is_scalar" | "unbox" | "unbox_uint32" => some' "b" (objects.toArray.map ([·]) ++ (← Kind.nat.pool #[]).toArray.map ([·]))
   | "box" => some' "8" ((← (Kind.word 8).pool #[]).toArray.map ([·]))
-  | "apply_1" => some' "oo" (closures 1)
-  | "apply_2" => some' "ooo" (closures 2)
-  | "apply_4" => some' "ooooo" (closures 4)
   | "alloc_closure" => some' "F44" <| Id.run do
     let mut l := #[]
     for a in [1, 2, 3, 4, 5] do for k in List.range a do l := l.push [.code a, .word a, .word k]
@@ -287,6 +361,7 @@ def byHand (f : String) : IO (Option (String × Array (List V))) := do
     for (s, w) in scalars do
       if LeanNative.Transform.FoldScalarInit.shim s == some ("lean_native_rt_" ++ f) then
         return some (s!"b4{w}", ← setterCases s)
+      if f == s!"ctor_get_uint{8 * w}" then return some ("b4", (← setterCases s).map (·.take 2))
     return none
 
 /-- Signature and cases of a function. All tables that know it must agree. -/
@@ -305,11 +380,16 @@ def function (decls : Std.HashMap String (Array Name)) (f : String) : MetaM Fn :
         let proofs ← forallTelescope (← getConstInfo n).type fun xs _ => xs.filterM fun x => do isProp (← inferType x)
         return (proofs.size, n)
       let fewest := (found.map (·.1)).foldl min 9
-      let sigs ← (found.filter (·.1 == fewest)).mapM (readDecl ·.2)
-      let some (params, ret, _) := sigs[0]? | throwError "{symbol}: no Lean declaration is compiled to it"
+      let mut sigs := #[]
+      let mut why := m!"no Lean declaration is compiled to it"
+      for (n, d) in found do
+        if n == fewest then
+          -- A declaration on a type that `kindOf` does not know: another one may give the cases.
+          try sigs := sigs.push (← readDecl d) catch e => why := e.toMessageData
+      let some (params, ret, _) := sigs[0]? | throwError "{symbol}: {why}"
       unless sigs.all fun s => s.1 == params && s.2.1 == ret do throwError "{symbol}: two signatures"
       let mut cases := #[]
-      for kinds in (sigs.map (·.2.2)).toList.eraseDups do cases := cases ++ (← combine kinds)
+      for kinds in (sigs.map (·.2.2)).toList.eraseDups do cases := cases ++ (← combine f kinds)
       pure (params, ret, cases)
   let plain := params.map fun c => if c == 'b' || c == 'F' then 'o' else c
   let objs := params.toList.map fun c => c == 'b' || c == 'o'
@@ -322,14 +402,18 @@ def function (decls : Std.HashMap String (Array Name)) (f : String) : MetaM Fn :
 
 inductive Law where
   | rename | dead | norm | objExt | setter | natShim | rangeShim
+  /-- No law: the runtime said why it ended the process. -/
+  | stops
   deriving BEq, Repr, Inhabited
 
 def laws : List (Law × String) := [(.rename, "Rename"), (.dead, "Dead"), (.norm, "Norm"), (.objExt, "ObjExt"),
-  (.setter, "Setter"), (.natShim, "NatShim"), (.rangeShim, "RangeShim")]
+  (.setter, "Setter"), (.natShim, "NatShim"), (.rangeShim, "RangeShim"), (.stops, "stops")]
 
-/-- What a law says of the result: a word of the output, or a size below a bound. -/
+/-- What a law says of a call: the result, and with `word` and `any` that the heap is as before. -/
 inductive Want where
   | word (w : String)
+  /-- Some word: `RangeShimSpec` lets `unbox` return any for a pointer. -/
+  | any
   | size (hi : Nat)
 
 private def small : V → Option Nat
@@ -342,7 +426,7 @@ private def bool (b : Bool) : Want := .word (if b then "w1" else "w0")
 def rangeShim (f : String) (args : List V) : Option Want := do
   let a ← args[0]?
   if f == "lean_native_rt_is_scalar" then return bool (small a).isSome
-  if f == "lean_native_rt_unbox" then return .word s!"w{← small a}"
+  if f == "lean_native_rt_unbox" then return (small a).elim .any fun n => .word s!"w{n}"
   if f == "lean_native_rt_box" then
     if let .word n := a then if n < 2 ^ 63 then return .word s!"i{n}"
   if let some (_, hi) := LeanNative.Transform.RangeSpec.sizes.find? (·.1 == f) then return .size hi
@@ -364,20 +448,31 @@ def rangeShim (f : String) (args : List V) : Option Want := do
 /-- `NatShimSpec` says of five functions what `RangeShimSpec` says of them. -/
 def natShim (f : String) (args : List V) : Option Want :=
   if ["is_scalar", "unbox", "nat_dec_eq", "nat_sub", "uint64_of_nat"].any (f == "lean_native_rt_" ++ ·) then
-    rangeShim f args else none
+    match rangeShim f args with
+    | some .any => none
+    | w => w
+  else none
 
-/-- `SetterSpec`: unit, and the object with that field replaced. -/
+/-- The laws `Q → the call has a result with Q`: a call that ends the process breaks them. The other fields of
+    `RangeShimSpec`, and `SetterSpec`, say something only of a call that has a result. -/
+def demands (law : Law) (f : String) : Bool :=
+  law == .natShim || law == .rangeShim && ["is_scalar", "unbox", "box"].any (f == "lean_native_rt_" ++ ·)
+
+/-- `SetterSpec`: nothing, the object with exactly that field replaced, all others as they were, no new object. -/
 def setter (f : String) (args : List V) : Option (List String) := do
   let (s, _) ← scalars.find? fun s => LeanNative.Transform.FoldScalarInit.shim s.1 == some f
   let [.ctor _ tag objs old, .word off, .word w] := args | none
   let at' := off - 8 * objs.length
   let new := old.take at' ++ le s.byteSize w ++ old.drop (at' + s.byteSize)
+  -- `setterCases` has at most one field that is a heap object, a constructor without fields.
   let show' : V → String
     | .nat _ n => s!"i{n} "
-    | .ctor _ t _ _ => s!"(c{t} 1 0 - ) "
-    | _ => "?"
+    | _ => "#1 "
+  let kids := String.join <| objs.map fun
+    | .ctor _ t _ _ => s!" #1 (c{t} 1 0 - )"
+    | _ => ""
   let d := if new.isEmpty then "-" else hex new
-  return words s!"v (c{tag} 1 {objs.length} {String.join (objs.map show')}{d} )"
+  return words s!"v | #0 (c{tag} 1 {objs.length} {String.join (objs.map show')}{d} ){kids} | 0 0 intact"
 where words (s : String) := (s.splitOn " ").filter (· != "")
 
 /-- The functions that each law on values names. -/
@@ -388,21 +483,38 @@ def speaks : Law → String → Bool
   | _, _ => false
 
 /-- One call in one state of the memory. -/
-structure Outcome where
-  address : String
-  register : Nat
-  /-- The result, then the objects that are still referred to. `none`: the call ended the process. -/
-  rest : Option (List String)
-  deriving Inhabited
+inductive Outcome where
+  /-- The addresses of the objects of the input; the result, what became of each object of the input, how many new
+      objects are in use and how many of them nothing refers to, and whether all other memory is intact. -/
+  | done (addresses : List String) (result : String) (same : Bool) (all : List String)
+  /-- The call ended the process, with this code and message. -/
+  | stop (code : String)
+  deriving Inhabited, BEq
+
+/-- With one of these the runtime ends a process that asks for too much memory. -/
+def tooLarge : List String :=
+  ["1 INTERNAL PANIC: out of memory", "1 INTERNAL PANIC: integer overflow in runtime computation"]
 
 def Outcome.read (line : String) : IO Outcome := do
-  match (line.splitOn " ").filter (· != "") with
-  | ["STOP", code] =>
-    -- The runtime ends the process with 1. Anything else is a crash or a time-out.
-    unless code == "1" do throw <| IO.userError s!"a call ended with {code}"
-    return ⟨"0", 0, none⟩
-  | a :: r :: rest => return ⟨a, r.toNat!, some rest⟩
-  | _ => throw <| IO.userError s!"the driver printed {line}"
+  let words := (line.splitOn " ").map (·.trimAscii.toString) |>.filter (· != "")
+  match words with
+  | "STOP" :: code :: said =>
+    -- A crash or a time-out is a failure of any test, the planted faults included.
+    unless code == "1" do throw <| IO.userError s!"ended with {code} {" ".intercalate said}"
+    return .stop (" ".intercalate (code :: said))
+  | _ =>
+    let [a, r, h, e] := words.splitOn "|" | throw <| IO.userError s!"the driver printed {line}"
+    let same :: counts := e | throw <| IO.userError s!"the driver printed {line}"
+    return .done a (r.headD "!") (same == "same" && counts.head? == some "0" && counts.getLast? == some "intact")
+      (r ++ ["|"] ++ h ++ ["|"] ++ counts)
+
+def Outcome.all? : Outcome → Option (List String)
+  | .done _ _ _ l => some l
+  | .stop _ => none
+
+def Outcome.addresses : Outcome → List String
+  | .done l .. => l
+  | .stop _ => []
 
 inductive Verdict where
   | silent | holds | fails
@@ -412,84 +524,152 @@ inductive Verdict where
 def judge (f : Fn) (args : List V) (runs : List Outcome) (law : Law) : Verdict := Id.run do
   let of (b : Bool) : Verdict := if b then .holds else .fails
   let [a, b, c] := runs | return .fails
-  let done := runs.filterMap (·.rest)
+  let done := runs.filterMap (·.all?)
+  -- One of the two has a result: then the other must have it too, and the same.
+  let alike (a b : Outcome) : Verdict := match a.all?, b.all? with
+    | none, none => .silent
+    | x, y => of (x == y)
   let wanted : Option Want → Verdict
     | none => .silent
-    | some w => of <| done.all fun r => match w, r[0]? with
-      | .word w, some r => r == w
-      | .size hi, some r => r.startsWith "i" && (r.drop 1).toNat?.any (· ≤ hi)
-      | _, none => false
-  if done.isEmpty then return .silent
+    | some w =>
+      if demands law f.law && done.length != runs.length then .fails
+      else if done.isEmpty then .silent
+      else of <| runs.all fun
+        | .stop _ => true
+        | .done _ r same _ => match w with
+          | .word w => r == w && same
+          | .any => r.startsWith "w" && same
+          | .size hi => r.startsWith "i" && (r.drop 1).toNat?.any (· ≤ hi)
   return match law with
-  | .rename => of (a.rest == b.rest)
-  | .dead => of (a.rest == c.rest)
-  | .norm => of <| runs.all fun r => r.rest.isNone || r.register < 2 ^ (8 * (f.ret.toNat - '0'.toNat))
-  | .objExt => of <| done.all (!·.contains "!")
+  | .rename => alike a b
+  | .dead => alike a c
+  | .norm => .silent
+  | .objExt => if done.isEmpty then .silent else of <| done.all (!·.contains "!")
   | .setter => match setter f.law args with
     | none => .silent
-    | some w => of (done.all (· == w))
+    | some w => if done.isEmpty then .silent else of (done.all (· == w))
   | .natShim => wanted (natShim f.law args)
   | .rangeShim => wanted (rangeShim f.law args)
+  | .stops => if done.length == runs.length then .silent else of <| runs.all fun
+    | .stop said => tooLarge.contains said
+    | _ => true
 
 /-- Why no run can test a law for a function; the keys are explained below the table. -/
 def untestable (f : Fn) : Law → Option String
   | .rename | .dead =>
-    if f.law == "lean_native_rt_io_mono_nanos_now" then some "time"
-    else if f.law == "lean_native_rt_get_stdout" then some "global" else none
-  | .norm => if f.ret == 'v' || f.ret == 'o' then some "no word"
-    else if f.ret == '1' || f.ret == '2' then none else some "full"
+    if ["io_mono_nanos_now", "io_mono_ms_now"].any (f.law == "lean_native_rt_" ++ ·) then some "time"
+    else if ["get_stdout", "get_stderr"].any (f.law == "lean_native_rt_" ++ ·) then some "global" else none
+  | .norm => some (if f.ret == 'v' || f.ret == 'o' then "no word" else "type")
   | .objExt => if f.ret == 'o' || f.takesHeap then none else some "no object"
   | _ => none
 
-def notes := "A number: cases that ran, all as the law says. `.`: the law does not speak of the function.
-Norm: the word that a compiled caller gets. On x86-64 Linux C functions do leave upper bits of the register set, and
-the caller drops them, so only a caller that reads a wider type than the function returns can break it.
-ObjExt: tested is a bit more than the law says, that each object is a number or the address of a cell.
+def notes := "A number: cases of which the law says something, all as it says. `.`: it says nothing of the function.
+Rename, Dead: the same result and the same heap in two runs. An object of the input has a name, so it counts which of
+two equal ones comes back; each one is compared after the call, also if it was dropped or freed.
+Norm: no run can break it. The compiler checks that the C type of the result has the width of the table (`type`).
+What the law says of words in the heap is not checked.
+ObjExt: tested is more than the law says: each object is a number or a cell in use, and no write went elsewhere.
+Setter: exactly that word at that place, all other bytes and objects as before, no new object. The result is `void`.
+NatShim, RangeShim: the result, and the heap as before (not for the sizes, where the law leaves it open). A call without
+a result breaks NatShim, and RangeShim for `is_scalar`, `unbox` and `box`. For the other functions RangeShim says
+something only of a call with a result, so there a stop does not count.
+stops: no law. Cases in which the runtime ended the process, each time with its message for a size that is too large.
+Another end of the process fails the test. One that is not in all runs breaks Rename or Dead.
 Not testable by a run:
   time       the result is the time, so it differs between runs. The laws allow several results.
   global     the result is a handle that the runtime holds, not a cell of the heap of the model.
   no word    `ExtNorm` limits words; the result is an object or nothing.
-  full       the C type of the result has as many bits as the caller reads, so no result breaks the law.
   no object  neither a parameter nor the result is an object.
-stops: cases where the runtime ended the process in all three runs (a size too large); there the laws say nothing."
+Not checked at all:
+  - inputs that are not among the cases, and other results that a law allows for the same input;
+  - a dependence on addresses that the three addresses of each object do not show;
+  - the allocator: the test has its own, which never hands out a cell twice. mimalloc is not tested;
+  - the contents of a new object that nothing refers to. It is counted;
+  - the slots that `alloc_closure` leaves unset: the test fills them, as the compiled code does next;
+  - functions outside the tables of the compiler: stock code of `Init` and `Std`, and other externs of a program;
+  - closures with more than 16 parameters, threads, and exponents or left shifts above 100."
 
 /-! ## The test -/
 
-/-- The C text that holds the table of the functions and calls them. To `clang` a call with a narrow result is what
-    it is in the emitted LLVM text: `call zeroext i8`. -/
+private def cType : Char → String
+  | '1' => "uint8_t" | '2' => "uint16_t" | '4' => "uint32_t" | '8' => "uint64_t" | 'd' => "double" | 'f' => "float"
+  | 'v' => "void" | 'F' => "void *" | _ => "lean_object *"
+
+/-- The planted faults, the function that each stands for, and the laws that must fail for it, no others. -/
+def faults : List (String × String × List Law) := [
+  ("nat_sub", "nat_sub", [.natShim, .rangeShim]),
+  ("nat_sub_exit", "nat_sub", [.natShim, .stops]),
+  ("nat_dec_lt", "nat_dec_lt", [.rangeShim]),
+  ("box_exit", "box", [.rangeShim, .stops]),
+  ("box_memory", "box", [.rangeShim]),
+  ("unbox_tag", "unbox", [.rename, .dead, .objExt, .rangeShim]),
+  ("unbox_rc", "unbox", [.rename, .dead, .rangeShim]),
+  ("is_scalar_tag", "is_scalar", [.rename, .dead, .objExt, .natShim, .rangeShim]),
+  ("is_scalar_rc", "is_scalar", [.natShim, .rangeShim]),
+  ("ctor_set_uint16", "ctor_set_uint16", [.setter]),
+  ("ctor_set_uint16_wide", "ctor_set_uint16", [.setter]),
+  ("ctor_set_uint8", "ctor_set_uint8", [.setter]),
+  ("ctor_set_uint32", "ctor_set_uint32", [.setter]),
+  ("ctor_set_uint64", "ctor_set_uint64", [.objExt, .setter]),
+  ("string_hash", "string_hash", [.rename, .dead]),
+  ("apply_2", "apply_2", [.rename]),
+  ("array_pop", "array_pop", [.rename, .dead]),
+  ("mk_array", "mk_array", [.dead, .objExt]),
+  ("string_length", "string_length", [.dead]),
+  ("nat_log2", "nat_log2", [.objExt])]
+
+/-- `unbox` and `unbox_uint32` of a pointer return half its address, or the lower half of that. `ExtRenameOn A` and
+    `ExtDeadOn A` are false for an `A` that holds one of them. `RangeShimSpec` lets `unbox` return any word there. -/
+def known : List (String × Law) := ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32"].flatMap fun f =>
+  [(f, .rename), (f, .dead)]
+
+/-- Has the runtime a function of its own for this one, or does the emitter call that of `lean.h`? -/
+private def cName (symbol : String) : String :=
+  if (LeanNative.Backend.RuntimeAbi.lookupRuntimeShim? symbol).isSome then symbol else s!"lean_{symbol.drop 15}"
+
+/-- The prototypes: those that `lean_native_rt.c` writes for its functions, and for each planted fault the type of the
+    function that it stands for. `lean.h` has the others. -/
+def prototypes (runtime : String) : String :=
+  "#include <lean/lean.h>\n#include <stdlib.h>\n#include <string.h>\n" ++
+  String.join ((runtime.splitOn "\n").filter (fun l => l.startsWith "LEAN_EXPORT " && l.trimAscii.toString.endsWith ");") |>.map (· ++ "\n")) ++
+  String.join (faults.map fun (bad, f, _) => s!"__typeof__({cName ("lean_native_rt_" ++ f)}) bad_{bad};\n")
+
+/-- The C text that holds the table of the functions and calls them, each through its own prototype. The compiler
+    checks that the prototype is the type that `RuntimeAbi`, or the Lean declaration, gives. -/
 def dispatch (fs : Array Fn) : String :=
-  let cty (c : Char) := match c with
-    | '1' => "uint8_t" | '2' => "uint16_t" | '4' => "uint32_t" | '8' => "uint64_t" | _ => "void *"
   let one (i : Nat) (f : Fn) :=
-    let ps := f.params.toList.map cty
-    let args := ps.zipIdx.map fun (t, j) => s!"({t})a[{j}]"
-    let r := if f.ret == 'v' then "void" else cty f.read
-    let result := if f.read == 'o' then "(size_t)" else ""
-    let call := s!"(({r} (*)({", ".intercalate (if ps.isEmpty then ["void"] else ps)})){f.symbol})({", ".intercalate args})"
-    if f.ret == 'v' then s!"  case {i}: {call}; return 0;\n" else s!"  case {i}: return {result}{call};\n"
+    let args := f.params.toList.zipIdx.map fun (c, j) => match c with
+      | 'd' => s!"to_d(a[{j}])" | 'f' => s!"to_f(a[{j}])" | c => s!"({cType c})a[{j}]"
+    let c := if f.symbol == f.law then cName f.symbol else f.symbol
+    let call := s!"{c}({", ".intercalate args})"
+    s!"  case {i}: " ++ match f.ret with
+      | 'v' => s!"{call}; return 0;\n"
+      | 'd' => s!"return of_d({call});\n" | 'f' => s!"return of_f({call});\n"
+      | _ => s!"return (uint64_t){call};\n"
+  let typed (f : Fn) :=
+    let ps := f.params.toList.map cType
+    let c := if f.symbol == f.law then cName f.symbol else f.symbol
+    s!"_Static_assert(__builtin_types_compatible_p(__typeof__({c}), {cType f.ret}({if ps.isEmpty then "void" else ", ".intercalate ps})), \"{c} has another type\");\n"
   let ret (f : Fn) := if f.law == "lean_native_rt_alloc_closure" then 'c' else f.ret
-  "#include <lean/lean.h>\n#include <stdlib.h>\n" ++ String.join (fs.toList.map fun f => s!"extern void {f.symbol}(void);\n") ++
+  "#include \"prototypes.h\"
+static double to_d(uint64_t w) { double d; memcpy(&d, &w, 8); return d; }
+static float to_f(uint64_t w) { float d; memcpy(&d, &w, 4); return d; }
+static uint64_t of_d(double d) { uint64_t w; memcpy(&w, &d, 8); return w; }
+static uint64_t of_f(float d) { uint32_t w; memcpy(&w, &d, 4); return w; }\n" ++
+  String.join (fs.toList.map typed) ++
   "static const struct { const char *params; char ret; } FNS[] = {\n" ++
   String.join (fs.toList.map fun f => s!"  \{\"{f.params}\", '{ret f}'},\n") ++ "};\n" ++
   "static uint64_t call(unsigned f, uint64_t *a) {\n  switch (f) {\n" ++
   String.join (fs.toList.zipIdx.map fun (f, i) => one i f) ++ "  }\n  exit(95);\n}\n"
 
-/-- The functions that `runtime/lean_native_rt.c` does not define: the emitter calls that of `lean.h`. -/
-def headerCalls (fs : Array Fn) : String :=
-  let cty (c : Char) := match c with
-    | '1' => "uint8_t" | '2' => "uint16_t" | '4' => "uint32_t" | '8' => "uint64_t" | _ => "lean_object *"
-  "#include <lean/lean.h>\n" ++ String.join (fs.toList.map fun f =>
-    let ps := f.params.toList.map cty |>.zipIdx
-    s!"{cty f.ret} {f.symbol}({", ".intercalate (ps.map fun (t, i) => s!"{t} a{i}")}) \{ return lean_{f.symbol.drop 15}({", ".intercalate (ps.map fun (_, i) => s!"a{i}")}); }\n")
-
-/-- The planted faults, and the laws that must fail for each. -/
-def faults : List (String × List Law) := [("nat_sub", [.natShim, .rangeShim]), ("nat_dec_lt", [.rangeShim]),
-  ("ctor_set_uint16", [.setter]), ("ctor_set_uint8", [.setter]), ("string_hash", [.rename, .dead]),
-  ("mk_array", [.dead, .objExt]), ("nat_log2", [.objExt]), ("string_dec_eq", [.norm])]
-
-/-- `unbox` of a pointer returns half its address. `ExtRenameOn A` is false for an `A` that holds it, and
-    `RangeShimSpec` lets it return any word there. -/
-def known : List (String × Law) := [("lean_native_rt_unbox", .rename), ("lean_native_rt_unbox", .dead)]
+/-- The functions that the closures of the cases run: `f1` to `f16`, and the table with `id1` as the last. -/
+def packers : String :=
+  let one (n : Nat) :=
+    let xs := (List.range n).map (s!"a{·}")
+    s!"static lean_object *f{n}({", ".intercalate (xs.map ("lean_object *" ++ ·))}) \{ return pack({n}, (lean_object *[]) \{{", ".intercalate xs}}); }\n"
+  let ns := (List.range 16).map (· + 1)
+  String.join (ns.map one) ++
+  s!"static void *CODE[] = \{0, {String.join (ns.map (s!"(void *)f{·}, "))}(void *)id1};"
 
 def pad (n : Nat) (s : String) : String := s.pushn ' ' (n - s.length)
 
@@ -500,15 +680,25 @@ def execute (h : Harness) (fs : Array Fn) : IO (Array (List Outcome)) := do
   let builtin := sysroot / "include" / "clang"
   let flags := #["-O3", "-DNDEBUG", "-I", (sysroot / "include").toString] ++
     if clang == (sysroot / "bin" / "clang").toString && (← builtin.pathExists) then #["-isystem", builtin.toString] else #[]
-  let inHeader := fs.filter fun f => f.symbol == f.law && (LeanNative.Backend.RuntimeAbi.lookupRuntimeShim? f.symbol).isNone
-  IO.FS.writeFile (h.path "driver.c") (dispatch fs ++ driver)
-  IO.FS.writeFile (h.path "planted.c") planted
-  IO.FS.writeFile (h.path "header.c") (headerCalls inHeader)
-  let sources := [("driver", h.path "driver.c"), ("planted", h.path "planted.c"), ("header", h.path "header.c"),
-    ("runtime", (← resolveRuntimeCPath).toString)]
+  let runtime ← resolveRuntimeCPath
+  IO.FS.writeFile (h.path "prototypes.h") (prototypes (← IO.FS.readFile runtime))
+  IO.FS.writeFile (h.path "driver.c") (dispatch fs ++ driver.replace "PACKERS" packers)
+  IO.FS.writeFile (h.path "planted.c") ("#include \"prototypes.h\"\n" ++ planted)
+  -- A wrong type is found by the compiler, in the definition of a function and in the tables.
+  let string_dec_eq := fs.filter (·.symbol == "lean_native_rt_string_dec_eq")
+  let wrong := mistyped.map (fun (f, c) => (s!"conflicting types for 'bad_{f}'",
+      s!"#include \"prototypes.h\"\n__typeof__(lean_native_rt_{f}) bad_{f};\n{c}\n")) ++
+    [("lean_native_rt_string_dec_eq has another type", dispatch (string_dec_eq.map ({ · with ret := '4' })))]
+  for (says, c) in wrong do
+    IO.FS.writeFile (h.path "wrong.c") c
+    let r ← IO.Process.output { cmd := clang, args := #["-fsyntax-only"] ++ flags ++ #[h.path "wrong.c"] }
+    unless r.exitCode != 0 && (r.stderr.splitOn says).length > 1 do h.fail s!"a function with another type compiles: {says}"
+  let sources := [("driver", h.path "driver.c"), ("planted", h.path "planted.c"), ("runtime", runtime.toString)]
   for (o, c) in sources do discard <| runCheckedCmd clang (#["-c"] ++ flags ++ #[c, "-o", h.path s!"{o}.o"])
   linkWithLeanRuntime sysroot clang LeanNative.IR.TargetArch.hostDefault true
-    ((sources.map fun s => h.path s!"{s.1}.o").toArray ++ #["-o", h.path "laws"])
+    ((sources.map fun s => h.path s!"{s.1}.o").toArray ++
+      #["mi_malloc", "mi_free", "mi_free_size", "lean_alloc_small_object_core"].map ("-Wl,--wrap=" ++ ·) ++
+      #["-o", h.path "laws"])
   let lines := fs.toList.zipIdx.flatMap fun (f, i) =>
     f.cases.toList.map fun c => s!"{i} {" ".intercalate (c.map V.text)}\n"
   IO.FS.writeFile (h.path "cases") (String.join lines)
@@ -516,23 +706,40 @@ def execute (h : Harness) (fs : Array Fn) : IO (Array (List Outcome)) := do
     discard <| runCheckedCmd (h.path "laws") #[h.path "cases", variant, h.path variant]
     let l ← IO.FS.lines (h.path variant)
     unless l.size == lines.length do throw <| IO.userError s!"{lines.length} cases, {l.size} outcomes"
-    l.mapM Outcome.read
+    let read := (l.zip lines.toArray).mapM fun (o, c) => do
+      try Outcome.read o catch e =>
+        let i := (c.takeWhile (· != ' ')).toNat?.getD 0
+        h.fail s!"{fs[i]!.symbol}, state {variant}, case {c.trimAscii}: {e}"
+        return .stop ""
+    read
   let [a, b, c] := runs | throw <| IO.userError "not three runs"
   return (a.zip (b.zip c)).map fun (a, b, c) => [a, b, c]
 
+/-- Functions that a law names, or that the compiler can call, and that are neither tested nor excluded. -/
+def untested (compiler : List String) : List String :=
+  (compiler ++ (LeanNative.Transform.RangeSpec.shims ++ LeanNative.Transform.FoldScalarInit.shims).map (·.drop 15 |>.toString)).filter
+    fun f => !names.contains f && !excluded.any (·.1 == f)
+
 run_cmd Elab.Command.liftTermElabM do
+  if System.Platform.isOSX then
+    logWarning "the laws about C functions are not tested on macOS: the test replaces the allocator with an option of GNU linkers"
+    return
   IO.setRandSeed 20261227
-  for f in LeanNative.Transform.RangeSpec.shims ++ LeanNative.Transform.FoldScalarInit.shims do
-    unless names.any ("lean_native_rt_" ++ · == f) do throwError "{f}: a law names it, and it is not tested"
+  unless (untested tables).isEmpty do throwError "not tested: {untested tables}"
+  unless untested ("planted_call" :: tables) == ["planted_call"] do throwError "a function that is not tested goes unnoticed"
+  for (f, _) in excluded do unless tables.contains f do throwError "{f} is excluded and in no table"
   let decls ← externs
-  let real ← names.toArray.mapM fun f => function decls f
-  let bad := faults.toArray.map fun (f, _) =>
-    let r := (real.find? (·.symbol == "lean_native_rt_" ++ f)).get!
-    { r with symbol := "bad_" ++ f, read := if f == "string_dec_eq" then '8' else r.ret }
+  let mut real := #[]
+  let mut unknown := #[]
+  for f in names do
+    try real := real.push (← function decls f) catch e => unknown := unknown.push e.toMessageData
+  unless unknown.isEmpty do throwError "no cases for {unknown.size} functions: {MessageData.joinSep unknown.toList "\n"}"
+  let bad := faults.toArray.map fun (bad, f, _) =>
+    { (real.find? (·.symbol == "lean_native_rt_" ++ f)).get! with symbol := "bad_" ++ bad }
   let fs := real ++ bad
   withHarness fun h => do
     let outcomes ← execute h fs
-    let mut table := pad 30 "" ++ String.join (laws.map (pad 11 ·.2)) ++ "stops\n"
+    let mut table := pad 30 "" ++ String.join (laws.map (pad 11 ·.2)) ++ "\n"
     let mut failures : List String := []
     let mut at' := 0
     let mut total := 0
@@ -542,10 +749,10 @@ run_cmd Elab.Command.liftTermElabM do
       let isReal := f.symbol == f.law
       if isReal then total := total + f.cases.size
       -- Without other addresses the comparison would say nothing.
-      if mine.any fun (_, r) => r.any (·.address != "0") && r[0]!.address == r[1]!.address && r.all (·.rest.isSome) then
-        h.fail s!"{f.symbol}: the same address in two runs"
-      let stops := (mine.filter fun (_, r) => r.all (·.rest.isNone)).size
-      if stops == mine.size then h.fail s!"{f.symbol}: every call ended the process"
+      for (_, r) in mine do
+        if let [a, b, c] := r.map (·.addresses) then
+          if (a.zip b ++ a.zip c).any fun (x, y) => x == y then h.fail s!"{f.symbol}: an object has the same address in two runs"
+      if mine.all fun (_, r) => r.all (·.all?.isNone) then h.fail s!"{f.symbol}: every call ended the process"
       let mut row := ""
       let mut failing : List Law := []
       for (law, title) in laws do
@@ -558,16 +765,20 @@ run_cmd Elab.Command.liftTermElabM do
         if let some (c, r, _) := wrong.toList.mergeSort (fun a b => (text a.1).length ≤ (text b.1).length) |>.head? then
           failing := failing ++ [law]
           row := row ++ pad 11 "FAILS"
-          let runs := r.map fun o => s!"\n    register {o.register}, {o.rest.elim "stops" (" ".intercalate ·)}"
+          let runs := r.map fun
+            | .stop said => s!"\n    stops: {said}"
+            | .done _ _ same l => s!"\n    {" ".intercalate l}{if same then "" else " (changed)"}"
           failures := failures ++ [s!"{f.symbol}, {title}: {wrong.size} of {ran} cases, the shortest: {text c}{String.join runs}\n"]
         else row := row ++ pad 11 (if ran == 0 then "." else toString ran)
       if isReal then
-        table := table ++ pad 30 (f.symbol.drop 15).toString ++ row ++ (if stops == 0 then "" else toString stops) ++ "\n"
+        table := table ++ pad 30 (f.symbol.drop 15).toString ++ row ++ "\n"
         let expected := (known.filter (·.1 == f.symbol)).map (·.2)
         unless failing == expected do h.fail s!"{f.symbol}: laws that fail: {repr failing}, known: {repr expected}"
       else
-        let expected := (faults.find? fun x => "bad_" ++ x.1 == f.symbol).get!.2
+        let expected := (faults.find? fun x => "bad_" ++ x.1 == f.symbol).get!.2.2
         unless failing == expected do h.fail s!"{f.symbol}: laws that fail: {repr failing}, planted: {repr expected}"
-    IO.println s!"The laws about C functions, tested (no proof): {names.length} functions, {total} cases, seed 20261227\n\n{table}\n{notes}\n\nFailures, those of the planted faults (`bad_`) included:\n{String.join failures}"
+    IO.println s!"The laws about C functions, tested (no proof): {names.length} functions, {total} cases, seed 20261227\n\n{table}\n{notes}\n
+Not called: {excluded.length} functions\n{String.join (excluded.map fun (f, why) => s!"  {pad 28 f}{why}\n")}
+Failures, those of the planted faults (`bad_`) included:\n{String.join failures}"
 
 end LeanNative.Tests.RuntimeLaws
