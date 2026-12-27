@@ -29,7 +29,8 @@ def positionalInput? (args : List String) : Option String :=
     | "-o" :: _ :: rest | "--backend" :: _ :: rest | "--backend-receipt" :: _ :: rest
     | "--arch" :: _ :: rest | "--lto" :: _ :: rest | "--opt" :: _ :: rest | "--program" :: _ :: rest
     | "--module" :: _ :: rest | "--out-dir" :: _ :: rest | "--runs" :: _ :: rest
-    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest | "--cpu" :: _ :: rest =>
+    | "--from-olean" :: _ :: rest | "--receipt-out" :: _ :: rest | "--cpu" :: _ :: rest
+    | "--opt-facts" :: _ :: rest =>
       go rest
     | "--enable-dataflow" :: rest => go rest
     | tok :: rest =>
@@ -353,7 +354,8 @@ def needsFatLto (rest : List String) (mode : BackendMode) : Bool :=
     then `begin` says that the kernel stays. Before that no output is touched. -/
 def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (recp : BackendReceipt) (stockC : String)
     (text? : Option String) (kernel : Option KernelRoute.Outcome)
-    (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none) : IO Unit := do
+    (parRefused : Option String := none) (stage : Option (System.FilePath × IO Unit) := none)
+    (facts : Option OptFacts.Sink := none) : IO Unit := do
   let fromOlean? := parseFromOleanArg? rest
   let srcPath := (positionalInput? rest).getD ""
   let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
@@ -387,6 +389,7 @@ def finishBuild (rest : List String) (start : Nat) (nativeMod : LNIR0.Module) (r
     | none => json
   if !recPath.isEmpty then
     ArtifactCache.writeFileAtomic recPath (json ++ "\n")
+  OptFacts.publish facts
   IO.println json
   Telemetry.emit recp ((← IO.monoMsNow) - start)
 
@@ -398,10 +401,11 @@ def runKernelInstall (dir stage : System.FilePath) (rest : List String) : IO UIn
   let rest := if (findFlagVal rest "--lto" "").isEmpty then rest ++ ["--lto=off"] else rest
   try
     let ltoMode := findFlagVal rest "--lto" "off"
-    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode).run with
+    let facts ← OptFacts.Sink.ofArgs rest
+    match ← (KernelRoute.install dir ((positionalInput? rest).getD "") TargetArch.hostDefault ltoMode facts).run with
     | .ok i =>
       finishBuild rest start i.module i.receipt i.stockC (some i.text) (some (.ok i.fields))
-        (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) ""))
+        (stage := (stage, IO.FS.writeFile (dir / KernelRoute.doneFile) "")) (facts := facts)
       return 0
     | .error why => IO.FS.writeFile (dir / KernelRoute.refusalFile) why
   catch e =>
@@ -415,12 +419,12 @@ def printUsage : IO Unit := do
   IO.println s!"lean-native v{LeanNative.version} — Formally Verified Lean 4 Compiler (LNIR0 / OmniEval / LLVMAst)"
   IO.println "Usage: lean-native <command> [options]"
   IO.println "Commands:"
-  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--dataflow-workers=W] [--no-kernel] [--cpu=x86-64|x86-64-v2|x86-64-v3|x86-64-v4|native]"
+  IO.println "  build-exe [<file.lean>] [--from-olean <M>] -o <bin> [--backend=lnir|lake-llvm|hybrid] [--backend-receipt <json>] [--receipt-out <json>] [--lto=off|thin (default: thin for a hybrid build from a source file without a replaced kernel, where the toolchain can)] [--enable-dataflow] [--dataflow-workers=W] [--no-kernel] [--cpu=x86-64|x86-64-v2|x86-64-v3|x86-64-v4|native] [--opt-facts <json>]"
   IO.println "    --dataflow-workers=W (1 to 16, 1 builds sequentially): one loop on W threads; needs --backend=hybrid --enable-dataflow. --lto=thin is accepted, but a build with threads compiles lnir.o as machine code and does no ThinLTO link."
   IO.println "    --cpu (default: x86-64; on ARM64 only native, or no --cpu; needs --backend=hybrid; with --dataflow-workers only x86-64): machine code for this processor level and newer ones; native is the processor of this machine. Float results stay the same. The program does not choose at run time: on an older processor glibc 2.37 or newer refuses to start it (CPU ISA level is lower than required). glibc 2.33 to 2.36 does too, but may overlook missing BMI1 and BMI2. There, with older versions, on ARM64, on macOS, and for what native has beyond the greatest x86-64 level it includes, the program can end with an illegal instruction instead."
   IO.println "  optimize <file.lean> [--out-dir <dir>] [--runs <N>] [--json]"
   IO.println "  backend-plan [<file.lean>] [--from-olean <M>] [--backend=<mode>] [--lto=off|thin] [--module <M>] [--program <R>]"
-  IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>]"
+  IO.println "  emit-llvm [<file.lean>] [--from-olean <M>] [-o <out.ll>] [--arch <target>] [--opt-facts <json>]"
   IO.println "  ingest-check [<file.lean>] [--from-olean <M>] [--module <M>]   (exit 1 if IngestValidate.validateDecl rejects a declaration)"
   IO.println "  census [<file.lean>] [--from-olean <M>] --module <Mod.Name> [--roundtrip]"
   IO.println "  lint [--fix] [--json]"
@@ -490,24 +494,28 @@ def runMain (args : List String) : IO UInt32 := do
       let arch := (TargetArch.parse? archStr).getD TargetArch.hostDefault
       let outPath := findFlagVal rest "-o" ""
       let fromOlean? := parseFromOleanArg? rest
+      let facts ← OptFacts.Sink.ofArgs rest
       let llText ← match positionalInput? rest, fromOlean? with
         | some srcPath, _ =>
           let (mod, _, _) ← classifyAndEmitSource srcPath .hybrid arch (pure "off") fromOlean? (strict := true)
-            (mutate := ← ingestMutantFromEnv)
+            (mutate := ← ingestMutantFromEnv) (facts := facts)
           let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, some oleanMod =>
           let (mod, _, _) ← classifyAndEmitSource "" .hybrid arch (pure "off") (some oleanMod) (strict := true)
-            (mutate := ← ingestMutantFromEnv)
+            (mutate := ← ingestMutantFromEnv) (facts := facts)
           let some txt := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? mod arch
             | throw <| IO.userError "[lean-native] emit-llvm failed: no declarations lowered"
           pure txt
         | none, none =>
+          if facts.isSome then
+            throw <| IO.userError "[lean-native] --opt-facts needs a program: give a <file.lean> or --from-olean <Mod>"
           let some txt := emitDeclLLVM? sampleScalarDecl arch
             | throw <| IO.userError "[lean-native] sample emitDeclLLVM? failed"
           pure txt
       if outPath.isEmpty then IO.println llText else IO.FS.writeFile outPath llText
+      OptFacts.publish facts
       return 0
     | "build-exe" :: rest =>
       let fromOlean? := parseFromOleanArg? rest
@@ -516,6 +524,7 @@ def runMain (args : List String) : IO UInt32 := do
         IO.eprintln "[lean-native] build-exe requires a <file.lean> input or --from-olean <Mod>"
         return 1
       let mode ← IO.ofExcept (parseBackendModeArgs rest .lnir)
+      let facts ← OptFacts.Sink.ofArgs rest
       if needsFatLto rest mode && !TargetArch.hostDefault.isDarwin then
         -- runs beside the elaboration of the source file
         unless ← onOneCore do let _ ← startFatLto
@@ -529,7 +538,7 @@ def runMain (args : List String) : IO UInt32 := do
       let enableDataflow := rest.contains "--enable-dataflow"
       let start ← IO.monoMsNow
       let (built, parRefused) ← Par.tryBuild rest srcPath mode arch ltoMode optFlag outBin recPath enableDataflow
-        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out
+        fromOlean?.isSome start (computeTargetDigest srcPath fromOlean?) stage4Out facts
       if built then return 0
       let mutate ← ingestMutantFromEnv
       -- on success the replacement has written everything, and this process is done
@@ -540,7 +549,7 @@ def runMain (args : List String) : IO UInt32 := do
         | some (_, sequential) => sequential
         | none =>
           classifyAndEmitSource srcPath mode arch ltoMode fromOlean? (strict := true) (mutate := mutate)
-            (enableDataflow := enableDataflow) (inspect := fun module fallbacks stockC => do
+            (enableDataflow := enableDataflow) (facts := facts) (inspect := fun module fallbacks stockC => do
               if tryKernel then
                 let state ← get
                 let staticRuntime ← IR.onlyInitAndStd (← Lean.getEnv).header.moduleNames
@@ -548,7 +557,7 @@ def runMain (args : List String) : IO UInt32 := do
                 | .ok code => waitFatLto; IO.Process.exit code.toUInt8
                 | .error reason => set state; why.set (some reason))
       finishBuild rest start nativeMod recp stockC none ((← why.get).map .error)
-        (parRefused.map (·.1))
+        (parRefused.map (·.1)) (facts := facts)
       return 0
     | "optimize" :: rest =>
       let some srcPath := positionalInput? rest

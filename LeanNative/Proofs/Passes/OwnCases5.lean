@@ -26,18 +26,18 @@ theorem cancel_head {x : VarId} {n : Nat} : ∀ {c r : Code}, cancelReadOnlyBorr
     (∃ s m k, c = .rcDec s m k) ∨ (∃ d t l k, r = .letLit d t l k) ∨ (∃ d t o a k, r = .letOp d t o a k)
   | .rcDec _ _ _, _, _ => .inl ⟨_, _, _, rfl⟩
   | .letLit d t l k, r, h => by
-    simp only [cancelReadOnlyBorrow?] at h
+    simp only [cancel_eqs] at h
     split at h
     · cases h
     · obtain ⟨k', -, rfl⟩ := Option.map_eq_some_iff.1 h; exact .inr (.inl ⟨_, _, _, _, rfl⟩)
   | .letOp d t o a k, r, h => by
-    simp only [cancelReadOnlyBorrow?] at h
+    simp only [cancel_eqs] at h
     split at h
     · cases h
     · obtain ⟨k', -, rfl⟩ := Option.map_eq_some_iff.1 h; exact .inr (.inr ⟨_, _, _, _, _, rfl⟩)
   | .alloc _ _ _ _ _, _, h | .reuse _ _ _ _ _ _, _, h | .rcInc _ _ _, _, h | .call _ _ _ _ _, _, h
   | .cases _ _ _, _, h | .jp _ _ _ _, _, h | .jmp _ _, _, h | .guard _ _ _, _, h | .ret _, _, h
-  | .unreachable, _, h => by simp [cancelReadOnlyBorrow?] at h
+  | .unreachable, _, h => by simp [cancel_eqs] at h
 
 theorem perceusCode_not_rc {ov : List VarId} {k : Code} (h1 : ∀ s m k', k ≠ .rcInc s m k')
     (h2 : ∀ s m k', k ≠ .rcDec s m k') :

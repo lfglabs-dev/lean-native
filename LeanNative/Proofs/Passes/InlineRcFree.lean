@@ -186,14 +186,14 @@ theorem rcFree_resolveCtor {tag : Nat} {objs : List VarId} {scs : List (VarId ×
     ∀ {alts : List (Alt Code)} {d : Option Code} {f : Code},
     rcFreeAltList alts = true → rcFreeOpt d = true → resolveCtorCases tag objs scs alts d = some f →
       rcFreeCode f = true
-  | [], d, f, _, hd, hr => by cases d <;> simp_all [resolveCtorCases, rcFreeOpt]
+  | [], d, f, _, hd, hr => by cases d <;> simp_all [resolveCtor_eqs, rcFreeOpt]
   | .litAlt _ _ :: rest, d, f, ha, hd, hr => by
     simp only [rcFreeAltList, rcFreeAlt, Bool.and_eq_true] at ha
-    simp only [resolveCtorCases] at hr
+    simp only [resolveCtor_eqs] at hr
     exact rcFree_resolveCtor ha.2 hd hr
   | .ctorAlt t ob sb b :: rest, d, f, ha, hd, hr => by
     simp only [rcFreeAltList, rcFreeAlt, Bool.and_eq_true] at ha
-    simp only [resolveCtorCases] at hr
+    simp only [resolveCtor_eqs] at hr
     split at hr
     · split at hr
       · cases hr; exact ha.1

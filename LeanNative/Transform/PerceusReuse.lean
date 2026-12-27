@@ -1,6 +1,7 @@
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
 import LeanNative.Transform.SinkBoxDrop
+import LeanNative.Transform.Stop
 
 /-!
 # Pass 3: Perceus RC Borrow Cancellation & `rc == 1` Reuse (`LeanNative.Transform.PerceusReuse`)
@@ -28,20 +29,46 @@ open LeanNative.Transform.SinkBoxDrop (forget noteOp noteAlloc isBox)
 
 /-- Strip a matching `rcDec x n` at the end of a pure read-only `letLit`/`letOp` prefix where `x`
     is never overwritten (`dst != x`) and zero heap mutations/calls occur. -/
-def cancelReadOnlyBorrow? (x : VarId) (n : Nat) : Code → Option Code
-  | .rcDec src m kRest =>
+def cancelBorrow (x : VarId) (n : Nat) : Code → Except Stop Code
+  | here@(.rcDec src m kRest) =>
     if src == x then
-      if m == n then some kRest
-      else if n < m then some (.rcDec x (m - n) kRest)
-      else none
-    else none
-  | .letLit dst ty lit k =>
-    if dst == x then none
-    else (cancelReadOnlyBorrow? x n k).map (.letLit dst ty lit)
-  | .letOp dst ty op args k =>
-    if dst == x || op == .isShared then none
-    else (cancelReadOnlyBorrow? x n k).map (.letOp dst ty op args)
-  | _ => none
+      if m == n then .ok kRest
+      else if n < m then .ok (.rcDec x (m - n) kRest)
+      else .error here
+    else .error here
+  | here@(.letLit dst ty lit k) =>
+    if dst == x then .error here
+    else (cancelBorrow x n k).map (.letLit dst ty lit)
+  | here@(.letOp dst ty op args k) =>
+    if dst == x || op == .isShared then .error here
+    else (cancelBorrow x n k).map (.letOp dst ty op args)
+  | here => .error here
+
+def cancelReadOnlyBorrow? (x : VarId) (n : Nat) (k : Code) : Option Code :=
+  (cancelBorrow x n k).toOption
+
+theorem cancel_eqs :
+    (∀ x n src m k, cancelReadOnlyBorrow? x n (.rcDec src m k) =
+      if src == x then
+        if m == n then some k else if n < m then some (.rcDec x (m - n) k) else none
+      else none) ∧
+    (∀ x n dst ty lit k, cancelReadOnlyBorrow? x n (.letLit dst ty lit k) =
+      if dst == x then none else (cancelReadOnlyBorrow? x n k).map (.letLit dst ty lit)) ∧
+    (∀ x n dst ty op args k, cancelReadOnlyBorrow? x n (.letOp dst ty op args k) =
+      if dst == x || op == .isShared then none
+      else (cancelReadOnlyBorrow? x n k).map (.letOp dst ty op args)) ∧
+    (∀ x n d t os ss k, cancelReadOnlyBorrow? x n (.alloc d t os ss k) = none) ∧
+    (∀ x n d s t os ss k, cancelReadOnlyBorrow? x n (.reuse d s t os ss k) = none) ∧
+    (∀ x n y m k, cancelReadOnlyBorrow? x n (.rcInc y m k) = none) ∧
+    (∀ x n d t f as k, cancelReadOnlyBorrow? x n (.call d t f as k) = none) ∧
+    (∀ x n y as d, cancelReadOnlyBorrow? x n (.cases y as d) = none) ∧
+    (∀ x n j ps b k, cancelReadOnlyBorrow? x n (.jp j ps b k) = none) ∧
+    (∀ x n j as, cancelReadOnlyBorrow? x n (.jmp j as) = none) ∧
+    (∀ x n c f r, cancelReadOnlyBorrow? x n (.guard c f r) = none) ∧
+    (∀ x n y, cancelReadOnlyBorrow? x n (.ret y) = none) ∧
+    (∀ x n, cancelReadOnlyBorrow? x n .unreachable = none) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;>
+    simp [cancelReadOnlyBorrow?, cancelBorrow]
 
 mutual
 

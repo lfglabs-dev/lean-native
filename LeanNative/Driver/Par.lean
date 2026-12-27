@@ -243,8 +243,8 @@ def sequentialCandidates (env : Lean.Environment) (kept : List (String × Lean.E
 /-- Without LTO, also when `--lto=thin` is given: the checks read the machine code that is linked. `ltoMode` is for the
     sequential build after a refusal, which is the same as without `--dataflow-workers`. -/
 def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (ltoMode : IO String)
-    (optFlag outBin : String) (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (pick : Pick := pickRecognised) :
-    IO (Except Refused Built) := do
+    (optFlag outBin : String) (W : Nat) (mutate : LNIR0.Module → LNIR0.Module) (pick : Pick := pickRecognised)
+    (facts : Option OptFacts.Sink := none) : IO (Except Refused Built) := do
   let (closed, recp, stockC, picked, startup, sequential) ← withElaboratedFile srcPath `Main do
     let cOut ← Lean.Compiler.LCNF.emitC `Main
     let (rawMod, fallbacks) ← ingestValidatedForMode srcPath mode true mutate
@@ -258,11 +258,12 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
     -- the marked function is not offered to the sequential rewrite, which would replace the loop
     let cands := all.filter fun c => some c.1 != name?
     let staticRuntime ← IR.onlyInitAndStd env.header.moduleNames
-    let (closed, recp) ← classifyFromIngested srcPath markedMod fallbacks mode arch "off" true cands (unmarked picked.toOption)
+    let (closed, recp) ← classifyFromIngested srcPath markedMod fallbacks mode arch "off" true cands
+      (unmarked picked.toOption) facts
     let recp := { recp with staticRuntime }
     let sequential : Sequential := do
       let (closed, recp) ← classifyFromIngested srcPath rawMod fallbacks mode arch (← ltoMode) true
-        (← sequentialCandidates env all)
+        (← sequentialCandidates env all) (facts := facts)
       return (closed, { recp with staticRuntime }, cOut)
     return (closed, recp, cOut, picked, hasStartup env, sequential)
   let refuse (reason : String) : Except Refused Built := .error (reason, sequential)
@@ -316,14 +317,17 @@ def sequentialJson (json outBin : String) : Option String → IO String
     `(false, refused?)`: build sequentially. -/
 def tryBuild (args : List String) (srcPath : String) (mode : BackendMode) (arch : TargetArch)
     (ltoMode : IO String) (optFlag outBin recPath : String) (enableDataflow fromOlean : Bool) (start : Nat)
-    (targetDigest : IO String) (stage4Out : String) : IO (Bool × Option Refused) := do
+    (targetDigest : IO String) (stage4Out : String) (facts : Option OptFacts.Sink := none) :
+    IO (Bool × Option Refused) := do
   let some W ← IO.ofExcept (workersOf args mode enableDataflow fromOlean (← glibcHost)) | return (false, none)
-  match ← buildParallel srcPath mode arch ltoMode optFlag outBin W (← ingestMutantFromEnv) with
+  match ← buildParallel srcPath mode arch ltoMode optFlag outBin W (← ingestMutantFromEnv)
+      (facts := facts) with
   | .ok (recp, stats, json) =>
     let policy := ArtifactCache.computePolicyBlake3 mode arch "off" optFlag enableDataflow
     let policyDigest := ArtifactCache.blake3Str (policy ++ cacheTag W)
     let _ ← ArtifactCache.emitStage4Receipt (← targetDigest) policyDigest recp stats stage4Out
     if !recPath.isEmpty then ArtifactCache.writeFileAtomic recPath (json ++ "\n")
+    OptFacts.publish facts
     IO.println json
     Telemetry.emit recp ((← IO.monoMsNow) - start)
     return (true, none)

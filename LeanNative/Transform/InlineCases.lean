@@ -1,5 +1,6 @@
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
+import LeanNative.Transform.Stop
 
 /-!
 # Pass 1: Call-Cone Inlining & `cases`-of-`ctor`/`lit` Folding (`LeanNative.Transform.InlineCases`)
@@ -76,29 +77,72 @@ def resolveLitCases (l : Lit) : List (Alt Code) → Option Code → Option Code
       else resolveLitCases l rest def?
     | _ => resolveLitCases l rest def?
 
+/-- Why a `cases` on a known constructor stays. -/
+inductive Kept where
+  /-- No arm matches and there is no default. -/
+  | arm
+  /-- The arm binds other fields than the constructor has. -/
+  | fields
+  /-- The names of the arm clash with each other or with the fields. -/
+  | names
+
 /-- Deterministically resolve `cases` when scrutinee is a known `alloc` constructor `(tag, objs, scalars)`. -/
-def resolveCtorCases (tag : Nat) (objs : List VarId) (scalars : List (VarId × ScalarTy)) :
-    List (Alt Code) → Option Code → Option Code
-  | [], def? => def?
+def ctorArm (tag : Nat) (objs : List VarId) (scalars : List (VarId × ScalarTy)) :
+    List (Alt Code) → Option Code → Except Kept Code
+  | [], some d => .ok d
+  | [], none => .error .arm
   | .litAlt _ _ :: rest, def? =>
-    resolveCtorCases tag objs scalars rest def?
+    ctorArm tag objs scalars rest def?
   | .ctorAlt aTag ob sb body :: rest, def? =>
     if aTag == tag then
       if ob.isEmpty && sb.isEmpty then
-        some body
+        .ok body
       else if ob.length == objs.length && sb.map Prod.snd == scalars.map Prod.snd then
         let dsts := ob ++ sb.map Prod.fst
         let srcs := objs ++ scalars.map Prod.fst
         if noDupVars dsts && !(dsts.any fun d => srcs.contains d) then
           let objCopies := (ob.zip objs).map fun (dst, src) => (dst, LNIRType.obj, src)
           let scCopies := (sb.zip scalars).map fun ((dst, sTy), (src, _)) => (dst, LNIRType.scalar sTy, src)
-          some (bindCopies (objCopies ++ scCopies) body)
+          .ok (bindCopies (objCopies ++ scCopies) body)
         else
-          none
+          .error .names
       else
-        none
+        .error .fields
     else
-      resolveCtorCases tag objs scalars rest def?
+      ctorArm tag objs scalars rest def?
+
+def resolveCtorCases (tag : Nat) (objs : List VarId) (scalars : List (VarId × ScalarTy))
+    (alts : List (Alt Code)) (def? : Option Code) : Option Code :=
+  (ctorArm tag objs scalars alts def?).toOption
+
+theorem resolveCtor_eqs :
+    (∀ tag objs scalars def?, resolveCtorCases tag objs scalars [] def? = def?) ∧
+    (∀ tag objs scalars l b rest def?, resolveCtorCases tag objs scalars (.litAlt l b :: rest) def? =
+      resolveCtorCases tag objs scalars rest def?) ∧
+    (∀ tag objs scalars aTag ob sb body rest def?,
+      resolveCtorCases tag objs scalars (.ctorAlt aTag ob sb body :: rest) def? =
+        if aTag == tag then
+          if ob.isEmpty && sb.isEmpty then
+            some body
+          else if ob.length == objs.length && sb.map Prod.snd == scalars.map Prod.snd then
+            let dsts := ob ++ sb.map Prod.fst
+            let srcs := objs ++ scalars.map Prod.fst
+            if noDupVars dsts && !(dsts.any fun d => srcs.contains d) then
+              let objCopies := (ob.zip objs).map fun (dst, src) => (dst, LNIRType.obj, src)
+              let scCopies := (sb.zip scalars).map fun ((dst, sTy), (src, _)) =>
+                (dst, LNIRType.scalar sTy, src)
+              some (bindCopies (objCopies ++ scCopies) body)
+            else
+              none
+          else
+            none
+        else
+          resolveCtorCases tag objs scalars rest def?) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro _ _ _ def?; cases def? <;> rfl
+  · intros; rfl
+  · intros
+    simp only [resolveCtorCases, ctorArm, toOption_ite, toOption_ok, toOption_error]
 
 mutual
 

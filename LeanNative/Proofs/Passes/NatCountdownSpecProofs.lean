@@ -81,7 +81,7 @@ private theorem tailSim {body : Code} {d : Decl} {a b : String}
   generalize ([] : JPEnv) = js at he
   induction he generalizing o j with
   | letLit he rec =>
-    unfold jump? at ok
+    rw [jump_eq] at ok
     split at ok <;> try contradiction
     rename_i shape; cases shape
     split at ok <;> try contradiction
@@ -94,7 +94,7 @@ private theorem tailSim {body : Code} {d : Decl} {a b : String}
     · rw [lookup_bind]
       split <;> first | exact hw | subst_vars; exact absurd good.1 (by decide)
   | letOp ha hv _ rec =>
-    unfold jump? at ok
+    rw [jump_eq] at ok
     split at ok <;> try contradiction
     rename_i shape; cases shape
     split at ok <;> try contradiction
@@ -107,7 +107,7 @@ private theorem tailSim {body : Code} {d : Decl} {a b : String}
     · rw [lookup_bind]
       split <;> first | exact hw | subst_vars; exact absurd good.1.1 (by decide)
   | callInternal ha hf hb hc hk =>
-    unfold jump? at ok
+    rw [jump_eq] at ok
     split at ok <;> try contradiction
     rename_i shape; cases shape
     split at ok <;> try contradiction
@@ -126,14 +126,14 @@ private theorem tailSim {body : Code} {d : Decl} {a b : String}
     cases hk w h' q with
     | ret hx _ hr => simp [lookup_bind] at hx; subst_vars; exact post _ _ hr
   | callExtern _ hf =>
-    unfold jump? at ok
+    rw [jump_eq] at ok
     split at ok <;> try contradiction
     rename_i shape; cases shape
     split at ok <;> try contradiction
     rename_i good
     simp only [Bool.and_eq_true, beq_iff_eq] at good
     rw [good.1.1, hd] at hf; contradiction
-  | _ => simp [jump?] at ok
+  | _ => simp [jump?, step] at ok
 
 private theorem predWord (n : Nat) (h : Heap) :
     evalPrimOp (.sub .i64) [word (n+1), evalLit (.word .i64 1)] h = some (word n) := by
@@ -252,7 +252,7 @@ private theorem entry {d : Decl} (spec : NatShimSpec ext) (cl : clear m)
     (he : OmniEval (progOf ext m) e [] h d.body Q)
     (same : OmniEval (progOf ext (mapped m)) e [] h d.body Q) :
     OmniEval (progOf ext (mapped m)) e [] h (runDecl d).body Q := by
-  simp only [runDecl,candidate]
+  simp only [runDecl,candidate_eq]
   split <;> try exact same
   rename_i j ok
   split at ok <;> try contradiction

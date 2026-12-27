@@ -148,7 +148,7 @@ private theorem removed {ev : OpEval} (hev : CopyOnly ev) {d s : VarId} {ts : Ty
     (ha : args.mapM e.lookup? = some vs) (hv : ev op vs h = some v) :
     let τ := fun x => if x = d then σ s else σ x
     Agree τ (e.bind d v) o ∧ Safe τ (binders k) := by
-  unfold candidate at hc
+  rw [candidate_eq] at hc
   split at hc <;> try contradiction
   split at hc <;> try contradiction
   rename_i src ok

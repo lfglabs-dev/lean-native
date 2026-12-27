@@ -223,9 +223,27 @@ def fixed (s : Scan) (want : List VarId) (d : Decl) : List (VarId × VarId × Na
   s.projs.filter fun (y, x, i) => want.contains y && hs.contains (x, i) &&
     s.tails.all fun args => (d.params.zip args).all fun (p, a) => p.id != x || a == x
 
+/-- Why a declaration gets no plan, in the order in which the planner tests. -/
+inductive Kept where
+  /-- It reads a tag or unboxes already. -/
+  | done
+  /-- It has no arithmetic or comparison on `Nat`s and no conversion of one to a word. -/
+  | noOps
+  /-- It has more than `maxSize` instructions. -/
+  | size
+  /-- A round of the loop makes too many costly calls for the operations on `Nat` that there are. -/
+  | calls
+  /-- It does not call itself in tail position. -/
+  | noLoop
+  /-- A round of the loop allocates or calls a closure. -/
+  | round
+  /-- No plan was found that hands a small `Nat` to the next round and removes enough operations for its size, for
+  its tests inside the loop and for the costly calls of a round. -/
+  | noGain
+
 /-- Plans for `d`: first those that test the `fixed` fields before the loop, if the heap does not change in it. In each
     group the plan that removes most comes first. -/
-def plans (before : Size) (d : Decl) : List Plan :=
+def plans (before : Size) (d : Decl) : Except Kept (List Plan) :=
   let s := scan d.name {} d.body
   let M := d.maxVar + 1
   let want := flow s d.params s.nats
@@ -234,7 +252,9 @@ def plans (before : Size) (d : Decl) : List Plan :=
   let own := d.params.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
   let cfg : Cfg := { M, certs, strict := true }
   let held := (fixed s want d).take maxOps
-  if s.tails.isEmpty || (round d.name [] d.body).heavy then [] else
+  if s.tails.isEmpty then .error .noLoop
+  else if (round d.name [] d.body).heavy then .error .round
+  else
   let group (held : List (VarId × VarId × Nat)) : List Plan :=
     let flds := (held.map fun (_, x, i) => Fact.fld x i small).eraseDups
     let hints := ((opaq.filter fun y => !held.any (·.1 == y)).take maxOps).map (·, small)
@@ -269,18 +289,49 @@ def plans (before : Size) (d : Decl) : List Plan :=
       let q := trimmed p
       match narrow p with | some r => if score q < score r then r else q | none => q
     ((all.filterMap (·.map final)).filter carried).map best
-  if held.isEmpty then group [] else group held ++ group []
+  .ok (if held.isEmpty then group [] else group held ++ group [])
 
 /-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one, no round allocates or
     calls a closure, the copy adds few instructions for each operation it removes, and it removes more than the
     tests inside the loop and the calls of a round weigh. -/
-def plan (d : Decl) : Option Plan :=
+def choose (d : Decl) : Except Kept Plan :=
   let s := measure none {} d.body
-  if s.done || s.ops == 0 || s.size > maxSize then none else
+  if s.done then .error .done
+  else if s.ops == 0 then .error .noOps
+  else if s.size > maxSize then .error .size
+  else
   let r := round d.name [] d.body
-  if s.ops < perCall r * r.calls then none else
-  (plans s d).find? fun p =>
-    let (add, gone) := effect s p d
-    0 < gone && add ≤ maxGrowth * gone && 2 * p.cfg.hints.length ≤ gone && perCall r * r.calls ≤ gone
+  if s.ops < perCall r * r.calls then .error .calls else
+  match plans s d with
+  | .error why => .error why
+  | .ok ps =>
+    match ps.find? fun p =>
+      let (add, gone) := effect s p d
+      0 < gone && add ≤ maxGrowth * gone && 2 * p.cfg.hints.length ≤ gone && perCall r * r.calls ≤ gone with
+    | some p => .ok p
+    | none => .error .noGain
+
+def plan (d : Decl) : Option Plan := (choose d).toOption
+
+theorem plan_eq (d : Decl) : plan d =
+    let s := measure none {} d.body
+    if s.done || s.ops == 0 || s.size > maxSize then none else
+    let r := round d.name [] d.body
+    if s.ops < perCall r * r.calls then none else
+    ((plans s d).toOption.getD []).find? fun p =>
+      let (add, gone) := effect s p d
+      0 < gone && add ≤ maxGrowth * gone && 2 * p.cfg.hints.length ≤ gone && perCall r * r.calls ≤ gone := by
+  unfold plan choose
+  dsimp only
+  cases (measure none {} d.body).done <;> cases (measure none {} d.body).ops == 0 <;>
+    by_cases h : (measure none {} d.body).size > maxSize <;> try simp [h, Except.toOption]
+  by_cases h : (measure none {} d.body).ops < perCall (round d.name [] d.body) * (round d.name [] d.body).calls
+  · simp [h]
+  simp only [h, ↓reduceIte]
+  cases plans (measure none {} d.body) d with
+  | error => simp
+  | ok ps =>
+    simp only [Option.getD_some]
+    cases List.find? _ ps <;> rfl
 
 end LeanNative.Analysis.RangePlan
