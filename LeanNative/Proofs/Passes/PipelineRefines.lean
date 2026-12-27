@@ -250,14 +250,14 @@ theorem model'_objExt (sigs) : ObjExt sigs model' := by
     | exact he.elim
     | (cases hs; exact ⟨he, fun hb => (by first | rfl | exact absurd hb (by decide)), hh⟩)
 
-private theorem small_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : small w = small v := by
+theorem small_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : small w = small v := by
   cases v <;> simp only [ValRel] at hr
   · subst hr; rfl
   · subst hr; rfl
   · obtain ⟨b, _, rfl⟩ := hr; rfl
   · subst hr; rfl
 
-private theorem tag_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : tag w = tag v := by
+theorem tag_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : tag w = tag v := by
   cases v <;> simp only [ValRel] at hr
   · subst hr; rfl
   · subst hr; rfl

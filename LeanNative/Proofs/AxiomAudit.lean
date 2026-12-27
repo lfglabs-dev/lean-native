@@ -94,6 +94,7 @@ import LeanNative.Proofs.Passes.DagLandProofs
 import LeanNative.Proofs.Passes.DagStrategy
 import LeanNative.Proofs.Passes.GuardVectorProofs
 import LeanNative.Proofs.Passes.ModRefines
+import LeanNative.Proofs.Passes.UnpackWitness
 import LeanNative.Proofs.Passes.ClosureUnboxProofs
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
@@ -1569,6 +1570,21 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.sum_limit
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.product_limit
   , ``LeanNative.Proofs.Passes.RangeSpecWitness.word_limit
+  , ``LeanNative.Proofs.Passes.UnpackSim.sim
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.build_refines
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_refines
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_externSigs
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refines
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_store
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_local
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_rename
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_norm
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_spec
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_range
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_setter
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_objExt
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.loop_firing
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.bad_plans_refused
   , ``LeanNative.Proofs.Passes.PipelineRefines.twoRounds_refines
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_fst
   , ``LeanNative.Proofs.Passes.PipelineRefines.optimizeModule_refines
