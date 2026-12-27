@@ -15,12 +15,12 @@ namespace LeanNative.IR
 initialize toolchainLibCache : IO.Ref (Option System.FilePath) ← IO.mkRef none
 
 /-- Locate the active Lean toolchain sysroot reliably across hosted and managed-VM environments. -/
-def resolveLeanSysroot : IO System.FilePath := do
+def resolveLeanSysroot (cwd : Option System.FilePath := none) : IO System.FilePath := do
   if let some envRoot ← IO.getEnv "LEAN_SYSROOT" then
     if !envRoot.isEmpty then
       return System.FilePath.mk envRoot
   try
-    let out ← IO.Process.output { cmd := "lean", args := #["--print-prefix"] }
+    let out ← IO.Process.output { cmd := "lean", args := #["--print-prefix"], cwd }
     if out.exitCode == 0 && !out.stdout.trimAscii.isEmpty then
       return System.FilePath.mk out.stdout.trimAscii.toString
   catch _ => pure ()

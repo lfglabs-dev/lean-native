@@ -1,0 +1,64 @@
+R1 two calls, one line / two lines
+ ol_one_line
+  not inlined: [('ol_one_line.c:3', 'cold call site (callee 289 > 32 IR instructions)'), ('ol_one_line.c:3', 'cold call site (callee 289 > 32 IR instructions)')]
+  inlined: []
+ ol_two_lines
+  not inlined: [('ol_two_lines.c:3', 'callee too large (289 > 60 IR instructions)'), ('ol_two_lines.c:4', 'cold call site (callee 289 > 32 IR instructions)')]
+  inlined: []
+R2 the -Os refusal
+ -O2
+  not inlined: []
+  inlined: ['os.c:3', 'os.c:4', 'os.c:5']
+ -Os
+  not inlined: []
+  inlined: ['os.c:3', 'os.c:4', 'os.c:5']
+R3 linked file with and without --facts
+  identical
+R4 FTLC_VERIFY_MEMO=1
+  -O1 exit 0: 
+  -O2 exit 0: 
+  -O3 exit 0: 
+  -Os exit 4: ftlc: internal compiler error: main: unroll_loops(f, fold_copies) changed what its gate skipped
+R5 checked build
+  memo -O2 exit 0
+  memo -Os exit 0
+  rng -O2 exit 0
+  rng -Os exit 0
+  r2 -O2 exit 0
+  r2 -Os exit 0
+R6 redundant tests, calls of trap left (1 = test kept)
+lo_signed      insts=  62 blocks=  8 Call @trap=0 Trap=0
+lo_unsigned    insts=  29 blocks=  6 Call @trap=1 Trap=0
+lo_step3_signed insts=  29 blocks=  6 Call @trap=1 Trap=0
+lo_step3_uns   insts=  29 blocks=  6 Call @trap=1 Trap=0
+rel_cast       insts=  29 blocks=  6 Call @trap=1 Trap=0
+rel_cast_s2    insts=  29 blocks=  6 Call @trap=1 Trap=0
+down_signed    insts=  30 blocks=  6 Call @trap=1 Trap=0
+const_s        insts=  49 blocks=  7 Call @trap=0 Trap=0
+const_u        insts=  49 blocks=  7 Call @trap=0 Trap=0
+const_ne       insts=  23 blocks=  5 Call @trap=1 Trap=0
+const_nest     insts=  53 blocks=  5 Call @trap=0 Trap=0
+half_shift     insts=  24 blocks=  5 Call @trap=1 Trap=0
+refine_only    insts=  14 blocks=  3 Call @trap=0 Trap=0
+refine_add     insts=  22 blocks=  5 Call @trap=1 Trap=0
+  gcc -O2 keeps: rel_cast_s2: lo_step3_uns: down_signed: 
+  gcc -O2 -fwrapv keeps: lo_step3_signed: rel_cast_s2: lo_step3_uns: down_signed: 
+  clang-18 -O2 keeps: lo_step3_uns: 
+  clang-18 -O2 -fwrapv keeps: lo_step3_signed: rel_cast_s2: lo_step3_uns: 
+R7 scalar replacement
+ok256          insts=  43 blocks=  7 Alloca=0 Load=0 Store=0
+big264         insts=  39 blocks=  7 Alloca=0 Load=0 Store=0
+cold_escape    insts=  54 blocks=  8 Alloca=1 Load=3 Store=5
+split          insts=  46 blocks=  7 Alloca=0 Load=0 Store=0
+R8 block limit: global accumulator, loop of N tests
+  60 tests, 123 blocks; accumulator store is in the ['exit block']
+  64 tests, 131 blocks; accumulator store is in the ['loop']
+R9 endless loop
+  x=0: exit 124 (124 = still running)
+  x=64: 6
+R10 2^32 trips
+  12884901888 40 12 (expected 12884901888 40 12)
+R11 shared body, lowered target
+  mac verify exit 0
+  cpy ymm lines: 36
+  cpy1 ymm lines: 36
