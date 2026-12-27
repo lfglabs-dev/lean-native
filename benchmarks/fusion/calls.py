@@ -5,7 +5,9 @@ Indirect applications inside imports are not inspected. stockMatched is the
 production fresh-compilation comparison; false includes unavailable replay.
 moduleReplayMatched uses flat-record reconstruction and exported-level direct
 imports. It does not imply a stock match, quiet behavior, or linked equivalence.
-visibility distinguishes default imports from a separate import-all control.
+Only module fixtures are supported. visibility distinguishes default imports
+from a separate import-all control. directPrivate uses the same direct imports
+as moduleReplay but changes the Lean import level to private.
 Only reconstruction callback failures have an error; subsequent misses include
 compiler failures as well as comparison failures.
 """
@@ -30,7 +32,7 @@ def scan(src, work, expected):
             raise ValueError(row)
         base = root.removesuffix('.trialFold')
         ctor = {'labelSum': 'Label.mk', 'nestedSum': 'Nested.mk'}.get(base)
-        for mode in ('recordReplay', 'moduleReplay'):
+        for mode in ('recordReplay', 'directPrivate', 'moduleReplay'):
             status, error = row[mode + 'Status'], row[mode + 'Error']
             if ctor:
                 expected_result = ('reconstruction-failed', f'unsupported field: {ctor}')
@@ -40,6 +42,8 @@ def scan(src, work, expected):
                 expected_result = ('unconfirmed-after-reconstruction', None)
             if (status, error) != expected_result:
                 raise ValueError(f'unexpected replay reason: {row}')
+        if row['directPrivateMatched'] != row['recordReplayMatched']:
+            raise ValueError(f'revisit direct vs flattened private imports: {row}')
         rows[root] = row
     if set(rows) != {n + suffix for n in expected for suffix in ['', '.trialFold']}:
         raise ValueError(rows)
