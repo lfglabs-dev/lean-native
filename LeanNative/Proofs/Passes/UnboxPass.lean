@@ -43,8 +43,8 @@ theorem unbox_passSound {ext : ExtOracle} (hX : ∀ n₀ m, ExtRename n₀ (prog
   refine ⟨runDecl d, find_runDecl hd, rfl, ?_⟩
   rintro roots env h Q ⟨hW, henv, hroots, hNe, hNh⟩ hQ hE
   have hS := unbox_sim (progR := progOf ext m) (progO := progOf ext (runModule m)) rfl rfl
-    (hX h.nextAddr _) (hN _) hE {} (idBelow h.nextAddr) [] env [] h
-    ⟨heapRel_init hW, envRel_init henv, fun _ hx => absurd hx List.not_mem_nil, ufacts_empty _ _,
+    (hX h.nextAddr _) (hN _) hE { fuel := dropFuel d.body } (idBelow h.nextAddr) [] env [] h
+    ⟨heapRel_init hW, envRel_init henv, fun _ hx => absurd hx List.not_mem_nil, ufacts_empty _ _ _,
       trivial, hNe, hNh, by simp [JpsNorm]⟩
   exact OmniEval.mono hS (fun _ _ hL => lift_obsClosed hQ hroots hL)
 
