@@ -42,6 +42,7 @@ import LeanNative.Tests.ToolchainExportHybridTests
 import LeanNative.Tests.ToolchainExportStockTests
 import LeanNative.Tests.ForeignPrimitiveTests
 import LeanNative.Tests.StockCodegenTests
+import LeanNative.Tests.WhileLoopTests
 import LeanNative.Tests.StockCodegenWorkerTests
 import LeanNative.Tests.CpuLevelTests
 import LeanNative.Tests.ManyConstructorsTests
