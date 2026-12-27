@@ -1583,9 +1583,14 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_logged
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.swap_seen
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.runModule_externSigs
-  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refines
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.optimizeAll_refinesUp_checked
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.loop_build
+  , ``LeanNative.Proofs.Passes.UnpackExt.extLocal_extOn
+  , ``LeanNative.Proofs.Passes.UnpackExt.count_laws
+  , ``LeanNative.Proofs.Passes.UnpackExt.ptrEq_laws
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_store
-  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_local
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_dead
+  , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_frame
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_rename
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_norm
   , ``LeanNative.Proofs.Passes.UnpackLoopsPass.model2_spec

@@ -27,6 +27,29 @@ def typed (pats : List Pat) (retTy : Option LeanNative.IR.LNIRType) : Bool × Bo
 #guard typed [.any .obj] none == (true, true)
 #guard typed [.any (.scalar .i64)] none == (true, false)
 #guard typed [.cell 0 [] [.i64]] (some .obj) == (true, false)
+
+/-! The search splits a loop only if a round then makes fewer cells, counted after the later stages. With stages that
+remove every cell of the old code themselves there is nothing to save, and the plan is empty though the same workers fit. -/
+section
+open LeanNative.IR.LNIR0 LeanNative.Analysis.UnpackPlan
+open LeanNative.Transform (optimizeModuleCore)
+
+def noCells : Code → Code
+  | .alloc _ _ _ _ k => noCells k
+  | .letLit x t l k => .letLit x t l (noCells k)
+  | .letOp x t op as k => .letOp x t op as (noCells k)
+  | .rcDec x n k => .rcDec x n (noCells k)
+  | .cases x as (some d) => .cases x as (some (noCells d))
+  | c => c
+
+/-- Whether the search finds workers that fit, and whether the plan has some. -/
+def split (later : LeanNative.IR.LNIR0.Module → LeanNative.IR.LNIR0.Module) : Bool × Bool :=
+  let P := search loopModule 200 [] ["go"]
+  (!P.workers.isEmpty && (build P loopModule).isSome, !(plan later loopModule).workers.isEmpty)
+
+#guard split optimizeModuleCore == (true, true)
+#guard split (fun m => { m with decls := m.decls.map fun d => { d with body := noCells d.body } }) == (true, false)
+end
 end
 
 /-- `dir/Main.lean` as stock Lean compiles and links it: `h.path out`. -/
@@ -47,6 +70,15 @@ def two (n : Nat) : Nat × UInt64 := Id.run do
     s := next s
     a := a + i * (s >>> 60).toNat
   return (a, s)
+
+def after (n a : Nat) : Nat × UInt64 := Id.run do
+  let r := [a:n]
+  let mut b := a
+  let mut s : UInt64 := a.toUInt64
+  for i in r do
+    s := next s
+    b := b + i * (s >>> 59).toNat
+  return (b + r.stop, s)
 
 def three (lo hi : Nat) : String := Id.run do
   let mut a : UInt64 := 0
@@ -217,7 +249,7 @@ def folded2 (n : Nat) (xs : Array Nat) : Nat := Id.run do
   return a
 
 def main : IO Unit := do
-  for n in [0:7] do IO.println s!\"{folded n #[n, 1, 2]} {folded2 n #[n, 1, 2]} {two n} {collatz (n + 1)} {nested n} {rows n} {ten n} {shared n}\"
+  for n in [0:7] do IO.println s!\"{folded n #[n, 1, 2]} {folded2 n #[n, 1, 2]} {two n} {after n 1} {collatz (n + 1)} {nested n} {rows n} {ten n} {shared n}\"
   IO.println s!\"{three 0 100}|{three 7 8}|{three 9 9}|{three 9 2}|{collatz 27}\"
   IO.println s!\"{early \"hello world\".toUTF8 119} {early \"hello\".toUTF8 119} {inlined 30} {recursive 9} {unproved 40}\"
   IO.println s!\"{← effects 3} {repr ((checked 7).run.run 3)} {repr ((checked 20).run.run 3)}\"
@@ -229,17 +261,22 @@ def main : IO Unit := do
   discard <| effects 9
 "
 
-/-- A definition with a loop of two variables, whose step uses `by'`. -/
+/-- A definition with a loop whose step uses `by'`. The pair `c` costs a cell in every round, so the loop is
+worth a worker. -/
 def loop (f : String) (by' := "") : String := s!"def {f} (n : Nat) : Nat := Id.run do
   let mut a := 0
   let mut b := 1
-  for _ in [0:n] do (a, b) := (b, {by'} (a + b))
-  return a
+  let mut c := (0, 0)
+  for i in [0:n] do
+    (a, b) := (b, {by'} (a + b))
+    c := (i, a)
+  return a + c.1 - c.1
 "
 
 def mainOf (what : String) := s!"def main : IO Unit := IO.println s!\"\{{what}}\"\n"
 
-/-- `(what could go wrong, program, sign, function with a worker)`; the last is empty where the stage leaves the loop alone. -/
+/-- `(what could go wrong, program, sign, function with a worker)`; the last is empty where the stage leaves the loop alone.
+A module with `dbgTrace` fails `ObjTypes.typed` before and after, so the stage does not change it. -/
 def lessons : List (String × String × String × String) :=
   let lean := "import Lean\nopen Lean Compiler\n"
   [ ("a name of the future", lean ++ "def g (_ : Nat) : Nat := 777\n" ++
@@ -253,7 +290,7 @@ def lessons : List (String × String × String × String) :=
   , ("a local theorem for the compiler",
       "def beta (n : Nat) : Nat := dbgTrace \"beta\" fun _ => n + 1\n@[noinline] def aa_1 (n : Nat) : Nat := n + 1\n" ++
       "theorem here : @aa_1 = @beta := rfl\nsection\nattribute [local csimp] here\n" ++ loop "first" "aa_1" ++
-      "end\n" ++ loop "second" "aa_1" ++ mainOf "(first 5, second 5)", "beta", "_00second_")
+      "end\n" ++ loop "second" "aa_1" ++ mainOf "(first 5, second 5)", "beta", "")
   , ("an implementation that comes late", "def alpha (n : Nat) : Nat := n + 100\n@[noinline] def tA (n : Nat) : Nat := n + 1\n" ++
       loop "first" "tA" ++ "attribute [implemented_by alpha] tA\n" ++ loop "second" "tA" ++ mainOf "(first 5, second 5)", "(12, ", "_00second_")
   , ("startup", "def startup : IO Unit := do\n  let mut a := 0\n  let mut b := 1\n  for i in [0:3] do\n    IO.println s!\"start {i} {a}\"\n" ++
@@ -272,16 +309,19 @@ def lessons : List (String × String × String × String) :=
       "  dbgTrace \"mine\" fun _ => forIn r b f\n@[implemented_by noisy] def quietly (r : Std.Legacy.Range) (b : Nat × Nat)\n" ++
       "  (f : Nat → Nat × Nat → Id (ForInStep (Nat × Nat))) : Id (Nat × Nat) := forIn r b f\n" ++ loop "k" ++
       "def f (n : Nat) : Nat := (Id.run (quietly [0:n] (0, 1) fun _ s => .yield (s.2, s.1 + s.2))).1\n" ++ mainOf "(f 10, k 10)",
-      "mine\n(55, 55)", "_00k_")
+      "mine\n(55, 55)", "")
   , ("an argument with an effect", "@[never_extract, noinline] def start (n : Nat) : Nat := dbgTrace \"start\" fun _ => n\n" ++
-      "def f (n : Nat) : Nat := Id.run do\n  let mut s := (start n, start (n + 1))\n  for i in [0:n] do s := (s.2 + s.2, s.1 + i)\n  return s.1\n" ++
-      mainOf "f 3", "start\nstart\n", "_00f_")
+      "def f (n : Nat) : Nat := Id.run do\n  let mut s := (start n, start (n + 1))\n  let mut c := (0, 0)\n" ++
+      "  for i in [0:n] do\n    s := (s.2 + s.2, s.1 + i)\n    c := (i, s.1)\n  return s.1 + c.1 - c.1\n" ++
+      mainOf "f 3", "start\nstart\n", "")
   , ("the name of a function of the toolchain", "namespace Mine\n" ++
       "def Nat.add (a b : Nat) : Nat := a * b + 1\ndef Std.Legacy.Range.forIn (_ : Nat) : Nat := 5\n" ++
       loop "f" "Nat.add 2" ++ "end Mine\n" ++ mainOf "(Mine.f 4, Mine.Std.Legacy.Range.forIn 1)", "(25, 5)", "_00Mine_f_") ]
 
-/-- Builds `text` with both compilers and compares. The LLVM text has a worker for each of `workers`. -/
-def compare (h : Harness) (label out text sign : String) (workers : List String) : IO Unit := do
+/-- Builds `text` with both compilers and compares. The LLVM text has a worker for each of `workers` and for none of `whole`,
+and the functions `callers` call a worker. -/
+def compare (h : Harness) (label out text sign : String) (workers : List String) (whole callers : List String := []) :
+    IO Unit := do
   let dir := h.path s!"{out}-src"
   IO.FS.createDirAll dir
   let src := s!"{dir}/Main.lean" -- both compilers take the name of the module from here
@@ -299,9 +339,16 @@ def compare (h : Harness) (label out text sign : String) (workers : List String)
   let made := (ll.splitOn "\n").filter fun l => l.startsWith "define" && (l.splitOn "._unpacked").length > 1
   for w in workers do
     unless made.any fun l => (l.splitOn w).length > 1 do h.fail s!"{label}: no worker for {w}: {made}"
+  for w in whole do
+    if made.any fun l => (l.splitOn w).length > 1 then h.fail s!"{label}: a worker for {w}: {made}"
+  for f in callers do
+    let body := ((ll.splitOn s!"@{f}(").filterMap fun p =>
+      let head := (p.splitOn "\n").headD ""
+      if head.endsWith "\u007b" then (p.splitOn "\n}").head? else none).headD ""
+    unless (body.splitOn "._unpacked").length > 1 do h.fail s!"{label}: {f} calls no worker: {body}"
 
 run_cmd withHarness fun h => do
-  compare h "program" "program" program "stopped at" ["_00two_", "_00rows_"]
+  compare h "program" "program" program "stopped at" ["_00two_", "_00after_"] ["_00rows_", "_00shared_"] ["l_after"]
   for (label, text, sign, worker) in lessons, i in [0:100] do
     compare h label s!"L{i}" text sign (if worker.isEmpty then [] else [worker])
 

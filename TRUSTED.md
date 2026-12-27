@@ -71,11 +71,12 @@ steps inherit it, as does a link with a `clang` from outside the toolchain or on
     cells. It is false for functions that look at addresses; `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md` names them.
   - The stage `UnpackLoops` has two hypotheses more. `ObjSetterSpec`: on a live object with one reference
     and an index in range, `lean_native_rt_ctor_set` stores its last argument in that field, without
-    counting a reference, and changes nothing else. `ExtLocal`: if objects that the arguments do not reach
-    are missing and addresses differ, a C function outside the module can still only return and do what it
-    could before, up to addresses, and it leaves alone every object that the arguments do not reach. This is
-    asked of every C function that a native declaration calls, those of the project's own `@[extern]`
-    declarations included. That the C code meets them is trusted here, not proved.
+    counting a reference, and changes nothing else. That the call works is promised only for an object, in an
+    object with a tag below 244 and at most 255 fields. `ExtFrameOn A`: if objects that the arguments do not
+    reach are missing, a function in `A` can still only return and do what it could before, and it leaves
+    alone every object that the arguments do not reach. `A` is the same as for `ExtRenameOn` and `ExtDeadOn`,
+    so the functions that look at addresses must stay out. That the C code meets the laws is trusted here,
+    not proved.
   - The 11 `libleanshared` prototypes match the declarations `EmitC` emits for the same functions
     (world tokens erased).
   - `lean_native_rt_is_exclusive_obj` checks `!lean_is_scalar(a0) && lean_is_exclusive(a0)` before
