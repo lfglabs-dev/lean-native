@@ -1,0 +1,560 @@
+import LeanNative.Semantics.HeapAndPrim
+
+/-!
+# Loops whose state travels in registers (`LeanNative.Transform.UnpackLoops`)
+
+A loop over several variables reaches `LNIR0` as a function of one tuple. Each round takes the tuple apart
+and builds the next one. `emit` runs the code of a function symbolically: an object that it can see being
+built stays virtual, and only its fields are kept. A call that hands virtual objects to a function `f` becomes
+a call of a *worker* of `f`, a new function whose parameters are the fields. A virtual object is built for real
+only where it leaves this fragment.
+
+The plan (which functions get workers, of what shape, and what is inlined) is untrusted. The theorem
+`UnpackLoopsPass.runModule_refines` holds for every plan.
+-/
+
+namespace LeanNative.Transform.UnpackLoops
+
+open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics
+
+/-- A symbolic value: a variable of the new code, a literal, or a virtual object. -/
+inductive SV where
+  | var (y : VarId)
+  | lit (l : Lit)
+  | cell (c : Nat)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+/-- What is known of an object: its content, or the variable that holds it since it was built. -/
+inductive SCell where
+  | virt (rc tag : Nat) (objs : List SV) (scs : List (ScalarTy × SV))
+  | real (y : VarId)
+  deriving Repr, Inhabited, DecidableEq
+
+abbrev Cells := List (Nat × SCell)
+abbrev SEnv := List (VarId × SV)
+
+def Cells.get (s : Cells) (c : Nat) : Option SCell := (s.find? (·.1 == c)).map (·.2)
+def Cells.del (s : Cells) (c : Nat) : Cells := s.filter (·.1 != c)
+def Cells.set (s : Cells) (c : Nat) (o : SCell) : Cells := (c, o) :: s.del c
+
+def SEnv.get (e : SEnv) (x : VarId) : Option SV := (e.find? (·.1 == x)).map (·.2)
+def SEnv.set (e : SEnv) (x : VarId) (v : SV) : SEnv := (x, v) :: e.filter (·.1 != x)
+
+/-- A join point of the old code. `out` is the join point of the new code that stands for it, if there is one,
+    and the virtual objects that its body was made for. -/
+inductive SJP where
+  | mk (id : JoinPointId) (params : List Param) (env : SEnv) (jps : List SJP) (body : Code)
+      (out : Option (JoinPointId × Cells))
+  deriving Inhabited
+
+def SJP.id : SJP → JoinPointId
+  | .mk i _ _ _ _ _ => i
+
+/-- The join points that stay, for the search: no parameter is taken apart. -/
+def shared : List SJP → List (JoinPointId × List Bool)
+  | [] => []
+  | .mk i ps _ _ _ (some _) :: r => (i, ps.map fun _ => false) :: shared r
+  | _ :: r => shared r
+
+/-- Where an inlined body returns to. -/
+structure Frame where
+  dst : VarId
+  env : SEnv
+  jps : List SJP
+  k   : Code
+
+/-- The shape of an argument: any value, or an unshared object of which only the fields are passed. -/
+inductive Pat where
+  | any (ty : LNIRType)
+  | cell (tag : Nat) (objs : List Pat) (scs : List ScalarTy)
+  deriving Repr, Inhabited, BEq
+
+/-- The code that a worker runs on the result of its function: `k` with the result in `dst` and the variables
+    `caps`, which the worker gets as further parameters. -/
+structure Tail where
+  dst  : VarId
+  k    : Code
+  caps : List (VarId × Pat)
+  deriving Repr, Inhabited
+
+structure Worker where
+  name : String
+  fn   : String
+  pats : List Pat
+  tail : Option Tail := none
+  /-- The type of the result if it is not that of `fn`. -/
+  retTy : Option LNIRType := none
+  deriving Repr, Inhabited
+
+structure Plan where
+  workers : List Worker := []
+  /-- Functions whose calls are inlined. -/
+  inline  : List String := []
+  /-- Functions for which the search still looks for a shape. -/
+  wanted  : List String := []
+  /-- Functions that get new code. -/
+  decls   : List String := []
+  /-- Bound on the names one body may use. -/
+  limit   : Nat := 4000
+  /-- Whether the object bound to this variable by an `alloc` before this code stays virtual. -/
+  keep    : Bool → List (JoinPointId × List Bool) → Code → VarId → Bool := fun _ _ _ _ => false
+  /-- Whether a join point with this body stays one. Otherwise every jump gets a copy. -/
+  share   : Bool → List (JoinPointId × List Bool) → List Param → Code → Bool := fun _ _ _ _ => false
+  /-- Whether the code after a call should move into the worker: what the call binds, the code, and what it sees. -/
+  fuse    : VarId → Code → List VarId → Option (List VarId) := fun _ _ _ => none
+
+/-- Why there is no new code; only the search reads it. -/
+inductive Miss where
+  | stop
+  | shape (fn : String) (pats : List Pat) (tail : Option Tail)
+  deriving Repr, Inhabited
+
+abbrev Out := Except Miss
+
+/-! ## Straight-line steps -/
+
+inductive Step where
+  | lit (y : VarId) (l : Lit)
+  | alloc (y : VarId) (tag : Nat) (objs : List VarId) (scs : List (VarId × ScalarTy))
+  | set (u y i x : VarId)
+  | inc (y : VarId) (n : Nat)
+  | dec (y : VarId) (n : Nat)
+  deriving Repr, Inhabited
+
+def setter : String := "lean_native_rt_ctor_set"
+
+def tyOf : Lit → LNIRType
+  | .word s _ => .scalar s
+  | .imm _ => .obj
+  | .unit => .unit
+
+def wrap : List Step → Code → Code
+  | [], k => k
+  | .lit y l :: r, k => .letLit y (tyOf l) l (wrap r k)
+  | .alloc y t os ss :: r, k => .alloc y t os ss (wrap r k)
+  | .set u y i x :: r, k => .call u .unit setter [y, i, x] (wrap r k)
+  | .inc y n :: r, k => .rcInc y n (wrap r k)
+  | .dec y n :: r, k => .rcDec y n (wrap r k)
+
+/-- Store `xs` in the fields `i, i+1, …` of `y`. -/
+def fill (y : VarId) : Nat → Nat → List VarId → List Step × Nat
+  | n, _, [] => ([], n)
+  | n, i, x :: xs =>
+    let (r, n') := fill y (n + 2) (i + 1) xs
+    (.lit n (.word .i32 (BitVec.ofNat 64 i)) :: .set (n + 1) y n x :: r, n')
+
+mutual
+/-- A variable that holds `v`. Virtual objects are built: with empty fields first, since a field may hold an
+    object that is no longer live, which can be stored but not be an operand of `alloc`. -/
+def hold : Nat → Nat → Cells → SV → Option (VarId × List Step × Nat × Cells)
+  | 0, _, _, _ => none
+  | _ + 1, n, s, .var y => some (y, [], n, s)
+  | _ + 1, n, s, .lit l => some (n, [.lit n l], n + 1, s)
+  | f + 1, n, s, .cell c =>
+    match s.get c with
+    | some (.real y) => some (y, [], n, s)
+    | some (.virt rc tag objs scs) => do
+      let (xs, a, n, s) ← holdAll f n s objs
+      let (ys, b, n, s) ← holdAll f n s (scs.map (·.2))
+      if rc == 1 && xs.length < 256 && (s.get c).isSome then
+        let (st, n') := fill (n + 1) (n + 2) 0 xs
+        some (n + 1, a ++ b ++ (.lit n (.imm 0) :: .alloc (n + 1) tag (xs.map fun _ => n) (ys.zip (scs.map (·.1))) :: st),
+          n', s.set c (.real (n + 1)))
+      else none
+    | none => none
+
+def holdAll : Nat → Nat → Cells → List SV → Option (List VarId × List Step × Nat × Cells)
+  | 0, _, _, _ => none
+  | _ + 1, n, s, [] => some ([], [], n, s)
+  | f + 1, n, s, v :: vs => do
+    let (y, a, n, s) ← hold f n s v
+    let (ys, b, n, s) ← holdAll f n s vs
+    some (y :: ys, a ++ b, n, s)
+end
+
+/-- `rcInc`. -/
+def incr (s : Cells) (v : SV) (m : Nat) : Option (List Step × Cells) :=
+  if m == 0 then none else
+  match v with
+  | .var y => some ([.inc y m], s)
+  | .lit _ => some ([], s)
+  | .cell c =>
+    match s.get c with
+    | some (.real y) => some ([.inc y m], s)
+    | some (.virt rc tag os ss) => some ([], s.set c (.virt (rc + m) tag os ss))
+    | none => none
+
+mutual
+/-- `rcDec`: a virtual object that dies drops its fields in order. -/
+def decr : Nat → Cells → SV → Nat → Option (List Step × Cells)
+  | 0, _, _, _ => none
+  | f + 1, s, v, m =>
+    if m == 0 then none else
+    match v with
+    | .var y => some ([.dec y m], s)
+    | .lit _ => some ([], s)
+    | .cell c =>
+      match s.get c with
+      | some (.real y) => some ([.dec y m], s)
+      | some (.virt rc tag os ss) =>
+        if m < rc then some ([], s.set c (.virt (rc - m) tag os ss))
+        else if m == rc then decrAll f (s.del c) os
+        else none
+      | none => none
+
+def decrAll : Nat → Cells → List SV → Option (List Step × Cells)
+  | 0, _, _ => none
+  | _ + 1, s, [] => some ([], s)
+  | f + 1, s, v :: vs => do
+    let (a, s) ← decr f s v 1
+    let (b, s) ← decrAll f s vs
+    some (a ++ b, s)
+end
+
+/-! ## Operations on virtual objects -/
+
+/-- An object that was built is the variable that holds it. -/
+def norm (s : Cells) : SV → SV
+  | .cell c => match s.get c with
+    | some (.real y) => .var y
+    | _ => .cell c
+  | v => v
+
+def scalarAt : Nat → ScalarTy → List (ScalarTy × SV) → Option SV
+  | _, _, [] => none
+  | 0, s, (t, v) :: _ => if t == s && s.bits == 64 then some v else none
+  | off, s, (t, _) :: rest => if off < t.byteSize then none else scalarAt (off - t.byteSize) s rest
+
+def litOf : Val → Option Lit
+  | .word s b => if s.clamp b == b then some (.word s b) else none
+  | .imm n => some (.imm n)
+  | _ => none
+
+def litsOf : List SV → Option (List Lit)
+  | [] => some []
+  | .lit l :: r => (litsOf r).map (l :: ·)
+  | _ => none
+
+/-- The result of an operation that needs no code. -/
+def fold (s : Cells) (op : PrimOp) (vs : List SV) : Option SV :=
+  match op, vs with
+  | .copy, [v] => some v
+  | op, [.cell c] =>
+    match s.get c with
+    | some (.virt rc tag os ss) =>
+      match op with
+      | .projObj i => os[i]?
+      | .projScalar off t => if off < os.length * 8 then none else scalarAt (off - os.length * 8) t ss
+      | .ctorTag => some (.lit (.word .i32 (BitVec.ofNat 64 tag)))
+      | .isShared => some (.lit (.word .i8 (if rc != 1 then 1#64 else 0#64)))
+      | _ => none
+    | _ => none
+  | op, v :: vs =>
+    match litsOf (v :: vs) with
+    | some ls => ((evalPrimOp op (ls.map evalLit) {}).bind litOf).map .lit
+    | none => none
+  | _, _ => none
+
+/-- `lean_native_rt_ctor_set` on a virtual object. -/
+def store (s : Cells) (vs : List SV) : Option Cells :=
+  match vs with
+  | [.cell c, .lit (.word .i32 i), v] =>
+    match s.get c with
+    | some (.virt rc tag os ss) =>
+      let i := (ScalarTy.i32.clamp i).toNat
+      if rc == 1 && i < os.length then some (s.set c (.virt 1 tag (os.set i v) ss)) else none
+    | _ => none
+  | _ => none
+
+/-- The branch for an object with this tag. Alternatives that bind fields are refused. -/
+def pick (tag : Nat) : List (Alt Code) → Option Code → Option Code
+  | [], d => d
+  | .litAlt _ _ :: r, d => pick tag r d
+  | .ctorAlt t os ss b :: r, d => if t == tag then (if os.isEmpty && ss.isEmpty then some b else none) else pick tag r d
+
+/-! ## Workers -/
+
+mutual
+/-- The fields of `v` in the order of the parameters, if it has shape `p`; its objects leave `s`. -/
+def split : Pat → Cells → SV → Option (List SV × Cells)
+  | .any _, s, v => some ([v], s)
+  | .cell tag ps ts, s, .cell c =>
+    match s.get c with
+    | some (.virt rc t os ss) =>
+      if rc == 1 && t == tag && ss.map (·.1) == ts then do
+        let (a, s) ← splitAll ps (s.del c) os
+        some (a ++ ss.map (·.2), s)
+      else none
+    | _ => none
+  | .cell .., _, _ => none
+
+def splitAll : List Pat → Cells → List SV → Option (List SV × Cells)
+  | [], s, [] => some ([], s)
+  | p :: ps, s, v :: vs => do
+    let (a, s) ← split p s v
+    let (b, s) ← splitAll ps s vs
+    some (a ++ b, s)
+  | _, _, _ => none
+end
+
+mutual
+/-- The other direction: a value of shape `p` whose fields are the parameters `n, n+1, …`. -/
+def join : Pat → Nat → Cells → SV × List Param × Nat × Cells
+  | .any ty, n, s => (.var n, [{ id := n, ty }], n + 1, s)
+  | .cell tag ps ts, n, s =>
+    let (os, a, n, s) := joinAll ps n s
+    let ss := ts.mapIdx fun i t => (t, SV.var (n + i))
+    let b := ts.mapIdx fun i t => { id := n + i, ty := .scalar t }
+    let n := n + ts.length
+    (.cell n, a ++ b, n + 1, s.set n (.virt 1 tag os ss))
+
+def joinAll : List Pat → Nat → Cells → List SV × List Param × Nat × Cells
+  | [], n, s => ([], [], n, s)
+  | p :: ps, n, s =>
+    let (v, a, n, s) := join p n s
+    let (vs, b, n, s) := joinAll ps n s
+    (v :: vs, a ++ b, n, s)
+end
+
+def bindAll : List Param → List SV → SEnv → Option SEnv
+  | [], [], e => some e
+  | p :: ps, v :: vs, e => bindAll ps vs (e.set p.id v)
+  | _, _, _ => none
+
+mutual
+/-- The shape of an argument, for the search. -/
+def shapeOf : Nat → Cells → SV → Pat
+  | 0, _, _ => .any .obj
+  | f + 1, s, .cell c =>
+    match s.get c with
+    | some (.virt 1 tag os ss) => .cell tag (shapesOf f s os) (ss.map (·.1))
+    | _ => .any .obj
+  | _, _, .lit l => .any (tyOf l)
+  | _, _, .var _ => .any .obj
+
+def shapesOf : Nat → Cells → List SV → List Pat
+  | f + 1, s, v :: vs => shapeOf f s v :: shapesOf (f + 1) s vs
+  | _, _, _ => []
+end
+
+def Pat.isCell : Pat → Bool
+  | .cell .. => true
+  | _ => false
+
+mutual
+/-- Whether shape `p` keeps every object of shape `q` in pieces, for the search. -/
+def Pat.covers : Pat → Pat → Bool
+  | .any _, q => !q.isCell
+  | .cell t ps ts, .cell t' qs ts' => t == t' && ts == ts' && coversAll ps qs
+  | .cell .., .any _ => false
+def coversAll : List Pat → List Pat → Bool
+  | [], [] => true
+  | p :: ps, q :: qs => p.covers q && coversAll ps qs
+  | _, _ => false
+end
+
+/-- `x := call; ret x` returns to where the caller returns to. -/
+def push (x : VarId) (env : SEnv) (jps : List SJP) (k : Code) (K : List Frame) : List Frame :=
+  match k with
+  | .ret y => if x == y then K else ⟨x, env, jps, k⟩ :: K
+  | _ => ⟨x, env, jps, k⟩ :: K
+
+/-- A call of `fn` as a call of `w`: the arguments, and where the worker returns to. -/
+def enter (w : Worker) (fn : String) (s : Cells) (vs : List SV) (K : List Frame) : Option (List SV × Cells × List Frame) :=
+  if w.fn != fn then none else
+  match w.tail, K with
+  | none, K => (splitAll w.pats s vs).map fun (vs, s) => (vs, s, K)
+  | some t, fr :: K => do
+    if !(fr.dst == t.dst && fr.k.exactEq t.k) then none else
+    let ws ← (t.caps.map (·.1)).mapM fr.env.get
+    let (vs, s) ← splitAll (w.pats ++ t.caps.map (·.2)) s (vs ++ ws)
+    return (vs, s, K)
+  | some _, [] => none
+
+/-! ## The new code of a body -/
+
+def lift {α : Type} (o : Option α) : Out α := match o with | some a => .ok a | none => .error .stop
+
+mutual
+/-- The new code for `c`. `n` is the next free name, `s` the virtual objects, `env` and `jps` what the old code
+    sees, `K` the inlined calls that `c` returns to. -/
+def emit (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → List SJP → List Frame → Code → Out (Code × Nat)
+  | 0, _, _, _, _, _, _ => .error .stop
+  | f + 1, n, s, env, jps, K, c =>
+    if P.limit < n then .error .stop else
+    match c with
+    | .letLit x _ l k => emit P decls f n s (env.set x (.lit l)) jps K k
+    | .letOp x ty op args k => do
+      let vs ← lift (args.mapM env.get)
+      match fold s op (vs.map (norm s)) with
+      | some v => emit P decls f n s (env.set x v) jps K k
+      | none =>
+        let (ys, a, n, s) ← lift (holdAll 100 n s vs)
+        let (k', n') ← emit P decls f (n + 1) s (env.set x (.var n)) jps K k
+        return (wrap a (.letOp n ty op ys k'), n')
+    | .alloc x tag os ss k => do
+      let vs ← lift (os.mapM env.get)
+      let ws ← lift ((ss.map (·.1)).mapM env.get)
+      if P.keep (!K.isEmpty) (shared jps) k x then
+        emit P decls f (n + 1) (s.set n (.virt 1 tag vs ((ss.map (·.2)).zip ws))) (env.set x (.cell n)) jps K k
+      else
+        let (ys, a, n, s) ← lift (holdAll 100 n s vs)
+        let (zs, b, n, s) ← lift (holdAll 100 n s ws)
+        let (k', n') ← emit P decls f (n + 1) s (env.set x (.var n)) jps K k
+        return (wrap (a ++ b) (.alloc n tag ys (zs.zip (ss.map (·.2))) k'), n')
+    | .rcInc x m k => do
+      let v ← lift (env.get x)
+      let (a, s) ← lift (incr s v m)
+      let (k', n') ← emit P decls f (n + 1) s env jps K k
+      return (wrap a k', n')
+    | .rcDec x m k => do
+      let v ← lift (env.get x)
+      let (a, s) ← lift (decr 100 s v m)
+      let (k', n') ← emit P decls f (n + 1) s env jps K k
+      return (wrap a k', n')
+    | .call x ty fn args k => do
+      let vs ← lift (args.mapM env.get)
+      match (if fn == setter && decls.all (·.name != setter) then store s (vs.map (norm s)) else none) with
+      | some s => emit P decls f n s (env.set x (.lit .unit)) jps K k
+      | none =>
+      match (if P.inline.contains fn then decls.find? (·.name == fn) else none) with
+      | some d => do
+        let e ← lift (bindAll d.params vs [])
+        emit P decls f (n + 1) s e [] (push x env jps k K) d.body
+      | none =>
+      let K' := push x env jps k K
+      let ps := shapesOf 6 s vs
+      let tail := match K' with
+        | [] => none
+        | fr :: _ => (P.fuse fr.dst fr.k (fr.env.map (·.1))).map fun xs =>
+          { dst := fr.dst, k := fr.k, caps := xs.map fun x => (x, (shapeOf 6 s <$> fr.env.get x).getD (.any .obj)) : Tail }
+      if P.wanted.contains fn && (ps.any Pat.isCell || tail.isSome) && !(P.workers.any fun w =>
+          w.fn == fn && coversAll w.pats ps && w.tail.isSome == tail.isSome) then .error (.shape fn ps tail) else
+      match P.workers.findSome? fun w => (enter w fn s vs K').map (w, ·) with
+      | some (w, vs, s, K') => do
+        let (ys, a, n, s) ← lift (holdAll 100 n s vs)
+        let (k', n') ← back P decls f (n + 1) s (.var n) K'
+        return (wrap a (.call n (w.retTy.getD ty) w.name ys k'), n')
+      | none => do
+        let (ys, a, n, s) ← lift (holdAll 100 n s vs)
+        let (k', n') ← emit P decls f (n + 1) s (env.set x (.var n)) jps K k
+        return (wrap a (.call n ty fn ys k'), n')
+    | .cases x alts d? => do
+      let v ← lift (env.get x)
+      match norm s v with
+      | .lit l =>
+        match matchCases (evalLit l) {} [] alts d? with
+        | some (_, b) => emit P decls f (n + 1) s env jps K b
+        | none => .error .stop
+      | .cell c =>
+        match s.get c with
+        | some (.virt _ tag _ _) =>
+          let b ← lift (pick tag alts d?)
+          emit P decls f (n + 1) s env jps K b
+        | _ => .error .stop
+      | .var y => do
+        let (alts, n) ← emitAlts P decls f (n + 1) s env jps K alts
+        match d? with
+        | none => return (.cases y alts none, n)
+        | some d => do
+          let (d', n') ← emit P decls f (n + 1) s env jps K d
+          return (.cases y alts (some d'), n')
+    | .jp id ps body k => do
+      let jps' := jps.filter (·.id != id)
+      if P.share (!K.isEmpty) (shared jps) ps body then
+        let vs := ps.mapIdx fun i _ => SV.var (n + 1 + i)
+        let e ← lift (bindAll ps vs env)
+        let j := SJP.mk id ps env jps body none
+        let (body', n1) ← emit P decls f (n + 1 + ps.length) s e (j :: jps') K body
+        if n + 1 ≤ n1 then do
+          let (k', n2) ← emit P decls f n1 s env (.mk id ps env jps body (some (n, s)) :: jps') K k
+          return (.jp n (ps.mapIdx fun i p => { id := n + 1 + i, ty := p.ty }) body' k', n2)
+        else .error .stop
+      else emit P decls f (n + 1) s env (.mk id ps env jps body none :: jps') K k
+    | .jmp id args => do
+      let vs ← lift (args.mapM env.get)
+      match jps.find? (·.id == id) with
+      | some (.mk i ps e js body out) =>
+        let copy : Out (Code × Nat) := do
+          let e' ← lift (bindAll ps vs e)
+          emit P decls f (n + 1) s e' (.mk i ps e js body none :: js.filter (·.id != id)) K body
+        match out with
+        | none => copy
+        | some (j, s0) =>
+          match holdAll 100 n s vs with
+          | some (ys, a, n, s') => if s' = s0 ∧ ys.length = ps.length then return (wrap a (.jmp j ys), n) else copy
+          | none => copy
+      | none => .error .stop
+    | .ret x => do
+      let v ← lift (env.get x)
+      back P decls f n s v K
+    | .unreachable => return (.unreachable, n)
+    | .reuse .. | .guard .. => .error .stop
+
+/-- The new code that returns `v` to `K`. -/
+def back (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SV → List Frame → Out (Code × Nat)
+  | 0, _, _, _, _ => .error .stop
+  | f + 1, n, s, v, ⟨y, e, js, k⟩ :: K => emit P decls f n s (e.set y v) js K k
+  | _ + 1, n, s, v, [] => do
+    let (y, a, n, _) ← lift (hold 100 n s v)
+    return (wrap a (.ret y), n)
+
+/-- The alternatives of a `cases` that stays. Every one takes its names after those of the one before. -/
+def emitAlts (P : Plan) (decls : List Decl) : Nat → Nat → Cells → SEnv → List SJP → List Frame → List (Alt Code) →
+    Out (List (Alt Code) × Nat)
+  | 0, _, _, _, _, _, _ => .error .stop
+  | _ + 1, n, _, _, _, _, [] => .ok ([], n)
+  | f + 1, n, s, env, jps, K, a :: r => do
+    let (a', n1) ← match a with
+      | .litAlt l b => do
+        let (b, n) ← emit P decls f n s env jps K b
+        pure (Alt.litAlt l b, n)
+      | .ctorAlt t os ss b => do
+        if os.isEmpty && ss.isEmpty then
+          let (b, n) ← emit P decls f n s env jps K b
+          pure (Alt.ctorAlt t [] [] b, n)
+        else .error .stop
+    if n ≤ n1 then do
+      let (r', n2) ← emitAlts P decls f n1 s env jps K r
+      return (a' :: r', n2)
+    else .error .stop
+end
+
+/-! ## Modules -/
+
+def fuel : Nat := 100000
+
+/-- `d` with new code, or as it is. -/
+def newDecl (P : Plan) (m : Module) (d : Decl) : Decl :=
+  if P.decls.contains d.name then
+    match emit P m.decls fuel (d.maxVar + 1) [] (d.params.map fun p => (p.id, .var p.id)) [] [] d.body with
+    | .ok (body, _) => { d with body }
+    | .error _ => d
+  else d
+
+def workerDecl (P : Plan) (m : Module) (w : Worker) : Out Decl := do
+  let d ← lift (m.findDecl? w.fn)
+  let caps := match w.tail with | some t => t.caps | none => []
+  let (vs, params, n, s) := joinAll (w.pats ++ caps.map (·.2)) 0 []
+  let e ← lift (bindAll d.params (vs.take w.pats.length) [])
+  let K := match w.tail with
+    | some t => [⟨t.dst, (caps.map (·.1)).zip (vs.drop w.pats.length), [], t.k⟩]
+    | none => []
+  let (body, _) ← emit P m.decls fuel n s e [] K d.body
+  return { name := w.name, params, retTy := w.retTy.getD d.retTy, body, recursive := true }
+
+/-- A worker's name is new: no function has it, and no call mentions it. -/
+def free (m : Module) (name : String) : Bool :=
+  m.decls.all fun d => d.name != name && !d.body.callees.contains name
+
+def build (P : Plan) (m : Module) : Option Module := do
+  if !(P.workers.all fun w => free m w.name) then none else
+  if !(P.workers.map (·.name)).Nodup then none else
+  let ws ← (P.workers.mapM (workerDecl P m)).toOption
+  return { m with decls := m.decls.map (newDecl P m) ++ ws }
+
+/-- The pass. `plan` is untrusted. -/
+def runModule (plan : Module → Plan) (m : Module) : Module :=
+  (build (plan m) m).getD m
+
+end LeanNative.Transform.UnpackLoops

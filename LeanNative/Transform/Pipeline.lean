@@ -6,6 +6,7 @@ import LeanNative.Transform.PerceusReuse
 import LeanNative.Transform.WordPeephole
 import LeanNative.Transform.NatCountdownSpec
 import LeanNative.Analysis.RangePlan
+import LeanNative.Analysis.UnpackPlan
 
 /-!
 # Deterministic `LNIR0` Pass Pipeline (`LeanNative.Transform.Pipeline`)
@@ -48,7 +49,8 @@ def runPipeline (passes : List LNIRPass) (m : Module) : Module × List PassStepR
 
 /-- Eleven stages, each producing one receipt per declaration. -/
 def defaultPasses : List LNIRPass :=
-  [ { name := "inline-cases", runModule := InlineCases.runModule }
+  [ { name := "unpack-loops", runModule := UnpackLoops.runModule Analysis.UnpackPlan.plan }
+  , { name := "inline-cases", runModule := InlineCases.runModule }
   , { name := "copy-forward", runModule := CopyForward.runModule }
   , { name := "fold-scalar-init", runModule := FoldScalarInit.runModule }
   , { name := "scalar-join-args", runModule := ScalarJoinArgs.factorModule }
