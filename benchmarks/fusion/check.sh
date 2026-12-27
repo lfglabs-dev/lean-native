@@ -20,5 +20,19 @@ counts = Counter(r['visibility'] for r in rows)
 expected = {'default': 20, 'import all Init.Data.List.Impl': 20}
 if counts != expected or not all(r['diagnosticOnly'] is True for r in rows):
     raise SystemExit(f'unexpected fold diagnostic coverage: {counts}')
+for mode in expected:
+    decisions = [r['shadowDecision'] for r in rows if r['visibility'] == mode and 'shadowDecision' in r]
+    if len(decisions) != 10 or any(d['installed'] is not False or d['selected'] != d['original']
+                                   or d['baselineCost'] is not None or d['alternativeCost'] is not None
+                                   for d in decisions):
+        raise SystemExit('unexpected shadow decision')
+    changed = {d['original'] for d in decisions if d['impureSignatureDifferences'] == ['borrow']}
+    if changed != {'changed', 'flaggedSum', 'labelSum', 'nestedSum', 'plain', 'subtotal'}:
+        raise SystemExit(f'revisit borrow differences: {changed}')
+    by_name = {d['original']: d['observedBlockers'] for d in decisions}
+    if by_name['plain'] != [{'root': 'plain', 'reason': 'outside-quiet'}]:
+        raise SystemExit('expected original-only quiet blocker')
+    if {b['root'] for b in by_name['callback'] if b['reason'] == 'local-indirect'} != {'callback', 'callback.trialFold'}:
+        raise SystemExit('expected both callback blockers')
 print(f'fold diagnostic rows: {counts}')
 PY

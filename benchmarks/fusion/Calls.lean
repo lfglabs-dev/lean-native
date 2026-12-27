@@ -142,6 +142,7 @@ private def monoGraph (roots : Array Name) : CoreM Json := do
 private def scan : CoreM Unit := do
   let env ← getEnv
   let mut roots := #[]
+  let mut equations : NameMap Name := {}
   for (n, ci) in env.constants.map₂.toList do
     let .defnInfo _ := ci | continue
     let fast := n ++ `trialFold
@@ -151,6 +152,7 @@ private def scan : CoreM Unit := do
     let levels := thm.levelParams.map Level.param
     unless lhs == mkConst n levels && rhs == mkConst fast levels do
       throwError "unexpected equation: {thm.name}"
+    equations := (equations.insert n thm.name).insert fast thm.name
     roots := roots.push n |>.push fast
   if roots.isEmpty then throwError "no trial pairs"
   let symbol := LeanNative.IR.LCNFIngest.mangleDeclName ""
@@ -177,6 +179,13 @@ private def scan : CoreM Unit := do
     setEnv fresh
     withRecords env d
   for root in roots do
+      let some equation := equations.find? root | throwError "unpaired root: {root}"
+      let deps := (← Lean.collectAxioms equation).qsort Name.lt
+      unless deps.all allowedAxioms.contains do throwError "unexpected dependencies: {deps}"
+      let some sig ← Compiler.LCNF.getImpureSignature? root
+        | throwError "missing impure root signature: {root}"
+      let signature := Json.mkObj [("types", toJson (sig.params.map fun p => toString p.type)),
+        ("borrow", toJson (sig.params.map (·.borrow))), ("result", toJson (toString sig.type))]
       let calls := ((← reachedCalls root).toList.eraseDups.mergeSort Name.lt).toArray
       let unknown := calls.filter (!quiet ·)
       let sites ← indirectSites root
@@ -184,6 +193,7 @@ private def scan : CoreM Unit := do
         setEnv directPrivate
         monoGraph unknown
       IO.println (Json.mkObj [("localIndirectBodies", toJson sites), ("toolchainMono", graph),
+        ("equation", toJson equation), ("axioms", toJson deps), ("impureSignature", signature),
         ("directPrivateMatched", toJson ((control root).1 == "matched")),
         ("directPrivateStatus", toJson (control root).1), ("directPrivateError", toJson (control root).2),
         ("moduleReplayMatched", toJson ((matched root).1 == "matched")),

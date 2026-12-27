@@ -16,6 +16,20 @@ when the entry or signature is unavailable. A missing signature is not a pass.
 Neither an empty `indirect` result nor an external signature rules out a
 callback inside native code. These are not observations of the linked program.
 
+## Shadow decision records
+
+Each original `calls.py` row contains `shadowDecision`; join the alternative by
+`visibility` and its `root` in the same run. Both rows identify the checked
+equation and its collected axioms, checked here against `Gate.allowedAxioms`.
+`impureSignature` records all impure slots before C argument filtering. A
+borrow difference rules out assuming an unchanged caller convention; it is
+not a rejection of recompilation. Equal printed types and flags do not prove
+ABI compatibility. `observedBlockers` identifies the side of each failed
+screen. The test-only module replay never substitutes for production replay.
+Even an empty blocker list leaves executable equivalence, linked identity and
+profitability unestablished. Costs are null and the original always wins;
+this diagnostic neither invokes the source ranker nor authorizes installation.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.
