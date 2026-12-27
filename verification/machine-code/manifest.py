@@ -44,7 +44,7 @@ CPUS = {
                    summaries={'lower/HARDWARE.md': 'Runs without a log here: AMD EPYC 9575F, 276 forms, seed 1; before KMOVW was '
                               'added, 275 forms on AMD Ryzen 9 9950X3D, seeds 1 and 2, and on an AMD EPYC with signature 0xb40f40, seed 1; '
                               '512 cases for each form, 0 differences'}),
-    'arm64': dict(package='lower', model='vendor', upstream=('upstream', 'arm64-semantics'), patches=[],
+    'arm64': dict(package='lower', users=['entry'], model='vendor', upstream=('upstream', 'arm64-semantics'), patches=[],
                   licence=('Apache-2.0', ['vendor/LICENSE']),
                   theorem='ArmLower.emit_forms', not_tested=[('lower/HARDWARE.md', '## Not covered'), ('README.md', '## Not done')],
                   forms='lower/ArmLower/Forms.lean',

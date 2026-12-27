@@ -25,6 +25,11 @@ X925 = 'MIDR 0x410fd851, part 0xd85 Cortex-X925, implementer 0x41'
 A725 = 'MIDR 0x410fd871, part 0xd87 Cortex-A725, implementer 0x41'
 
 
+def pin(path):
+    """The upstream commit that `fetch.sh` names."""
+    return re.search('^pin=(.*)$', (ROOT / path / 'fetch.sh').read_text(), re.M)[1]
+
+
 class ManifestTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -182,14 +187,32 @@ class ManifestTests(unittest.TestCase):
                 self.fails(f'{name}: imported by our theorems but not in the manifest')
                 (self.root / X86 / ours).write_bytes(kept)
 
+    def test_arm_import_that_is_not_in_the_manifest(self):
+        # `vendor/` has only the files that are imported, so these come from the upstream tree: one below a root of the model, one beside.
+        for name in ('AsmCore/Pure/Align.lean', 'ProofLib.lean'):
+            show = ['git', '-C', self.root / ARM / 'upstream', 'show', f'{pin(ARM)}:arm64-semantics/{name}']
+            file = self.root / ARM / 'vendor' / name
+            file.parent.mkdir(exist_ok=True)
+            file.write_bytes(subprocess.run(show, check=True, capture_output=True).stdout)
+        self.append(ARM + 'entry/lakefile.toml', '\n[[lean_lib]]\nname = "ProofLib"\nsrcDir = "../vendor"\n')
+        for ours in ('lower/ArmLower/Main.lean', 'installed/Installed/Call.lean', 'entry/Entry/Call.lean'):
+            for module in ('AsmCore.Pure.Align', 'ProofLib'):
+                with self.subTest(ours=ours, module=module):
+                    kept = (self.root / ARM / ours).read_bytes()
+                    self.replace(ARM + ours, 'import ', f'import {module}\nimport ')
+                    self.fails(f'vendor/{module.replace(".", "/")}.lean: imported by our theorems but not in the manifest')
+                    (self.root / ARM / ours).write_bytes(kept)
+
     def test_import_that_no_file_has(self):
         self.replace(X86 + 'lower/X86Lower/Main.lean', 'import ', 'import Unknown.Model\nimport ')
         self.fails('import Unknown.Model in lower/X86Lower/Main.lean: 0 files have this name', only=True)
 
     def test_import_from_elsewhere(self):
         """The package of another repository that the root package uses is no way around the check."""
-        self.replace(X86 + 'entry/Entry/Call.lean', 'import ', 'import LeanSys.Par\nimport ')
-        self.fails('import LeanSys.Par in entry/Entry/Call.lean: 0 files have this name', only=True)
+        for path, cpu in (X86, 'x86-64'), (ARM, 'arm64'):
+            self.replace(path + 'entry/Entry/Call.lean', 'import ', 'import LeanSys.Par\nimport ')
+        self.fails(*(f'{cpu}: import LeanSys.Par in entry/Entry/Call.lean: 0 files have this name' for cpu in ('x86-64', 'arm64')),
+                   only=True)
 
     def test_manifest_leaves_out_an_import(self):
         def leave_out(m):
@@ -208,8 +231,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_other_commit_is_pinned(self):
         for path in X86, ARM:
-            old = re.search('^pin=(.*)$', (self.root / path / 'fetch.sh').read_text(), re.M)[1]
-            self.replace(path + 'fetch.sh', old, 'a' * 40)
+            self.replace(path + 'fetch.sh', pin(path), 'a' * 40)
         self.fails('x86-64: other upstream commit: port/ is at', 'arm64: other upstream commit: ' + 'a' * 40,
                    only=True)
 
