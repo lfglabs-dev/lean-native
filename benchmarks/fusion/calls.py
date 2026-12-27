@@ -29,12 +29,35 @@ def scan(src, work, expected):
     return rows
 
 
+def visibility_probe(src, work, baseline, targets):
+    """Change only visibility in a separate diagnostic input, never in the benchmark."""
+    if not src.startswith('module\n'):
+        raise ValueError('expected module header')
+    variant = src.replace('module\n', 'module\nimport all Init.Data.List.Impl\n', 1)
+    expected = [n for n in baseline if not n.endswith('.trialFold')]
+    rows = scan(variant, work, expected)
+    for key, row in rows.items():
+        prev = baseline[key]
+        if key.split('.')[0] not in targets:
+            if row != prev:
+                raise ValueError(f'unexpected control change: {row}')
+            continue
+        removed = set(prev['calls']) - set(row['calls'])
+        added = set(row['calls']) - set(prev['calls'])
+        if len(removed) != 1 or added != {next(iter(removed)) + '._redArg'}:
+            raise ValueError(f'revisit call delta: {row}')
+        if not row['recordReplayMatched'] or row['stockMatched'] != key.startswith('prefixSum'):
+            raise ValueError(f'revisit visibility replay: {row}')
+    return rows
+
+
 def check(work):
     os.environ['ELAN_TOOLCHAIN'] = Path('lean-toolchain').read_text().strip()
     search = os.environ.get('LEAN_PATH', '')
     tools(work)
     os.environ['LEAN_PATH'] = search  # load the driver, not the trial-only oleans
-    cases = scan(Path('benchmarks/fusion/CallCases.lean').read_text(), work,
+    fixture = Path('benchmarks/fusion/CallCases.lean').read_text()
+    cases = scan(fixture, work,
                  ['plain', 'traced', 'callback', 'subtotal', 'nestedSum', 'prefixSum',
                   'flaggedSum', 'labelSum', 'changed'])
     if 'Nat.sub' not in cases['changed']['calls'] or 'Nat.sub' in cases['changed.trialFold']['calls']:
@@ -66,9 +89,11 @@ def check(work):
         raise ValueError('revisit open report replay result')
     if not all(row['outsideQuiet'] for row in report.values()):
         raise ValueError('revisit open report quiet-list result')
-    for rows in [cases, report]:
-        for name in sorted(rows):
-            print(json.dumps(rows[name]))
+    for rows, source, targets in [(cases, fixture, {'prefixSum'}), (report, src, {'report'})]:
+        variant = visibility_probe(source, work, rows, targets)
+        for mode, result in [('default', rows), ('import all Init.Data.List.Impl', variant)]:
+            for name in sorted(result):
+                print(json.dumps({'visibility': mode, **result[name]}))
 
 
 if __name__ == '__main__':
