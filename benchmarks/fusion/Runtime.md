@@ -280,6 +280,30 @@ sizes and observed addresses, not from final capacity. Do not apply this
 identity to arbitrary producers: nonexclusive spare-capacity pushes in the
 separate controls can change address without growing at all.
 
+### Conditional storage beside traversal work
+
+Run `python3 -B benchmarks/fusion/resources.py 65536` from the repository
+root, optionally with `--retained 278` or `--chains`. Run
+`python3 -B benchmarks/fusion/test_resources.py` for regression checks.
+The adapter adds `conditionalStorage` to each diagnostic rank without changing
+any costs, selections or proof paths. It builds one **source-order** stage
+table per site. `originalStages` and `candidateStages` refer to zero-based
+positions, not rule names: repeated maps are distinct stages. Each candidate
+entry aligns with one alternative. An empty index list means no producer
+stage remains inside the region; null means unsupported, not zero work.
+No tables are summed across alternatives or sites. Shared dependencies
+outside a region stay outside it.
+
+Only an `Array.foldl_filter` stage with a known output count receives
+`PushModel.summary` totals, under the explicit persistent-empty-then-exclusive
+scenario. For unknown selectivity retain the bounds and leave totals null.
+Map, filterMap, List and specialized loop storage have no model here. Replay
+is bounded to one million pushes per distinct count; larger exact counts fail
+rather than silently truncating. No assertion is made that any particular
+backend will materialize these stages, use this stock policy, or leave other
+storage untouched. A removed stage is not a prediction of total allocation
+savings; in particular `[]` does not mean an allocation-free program.
+
 ## Open report, both bodies
 
 The four external leaves outside `Gate.quiet` have the following metadata.

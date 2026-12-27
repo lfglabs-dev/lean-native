@@ -22,6 +22,18 @@ def describe(root, requests):
 
 
 def run(root, elements, retained, chains=False):
+    saved = {k: os.environ.get(k) for k in ('ELAN_TOOLCHAIN', 'LEAN_PATH')}
+    try:
+        return collect(root, elements, retained, chains)
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def collect(root, elements, retained, chains):
     os.environ['ELAN_TOOLCHAIN'] = Path('lean-toolchain').read_text().strip()
     tools(root)
     mod = 'LeanNative/Roadmap/IR08CostSemantics'
@@ -57,7 +69,7 @@ def run(root, elements, retained, chains=False):
     return dict(elements=elements, assumedFilterOutput=retained, rankings=rows, installed=False)
 
 
-if __name__ == '__main__':
+def main(transform=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('elements', type=int)
     mode = parser.add_mutually_exclusive_group()
@@ -67,4 +79,9 @@ if __name__ == '__main__':
     if args.elements < 0 or (args.retained is not None and not 0 <= args.retained <= args.elements):
         parser.error('expected 0 <= retained <= elements')
     with tempfile.TemporaryDirectory() as work:
-        print(json.dumps(run(Path(work), args.elements, args.retained, args.chains)))
+        report = run(Path(work), args.elements, args.retained, args.chains)
+        print(json.dumps(transform(report) if transform else report))
+
+
+if __name__ == '__main__':
+    main()
