@@ -146,6 +146,17 @@ def main : IO Unit := do
   for n in [useAdd 1, useNeg 1, useOfNat 1, useSum 1] do IO.println s!\"{n}\"\n"
   ["useAdd", "useNeg", "useOfNat", "useSum"] ["16", "5", "41", "16"]
 
+/-- An imported name of the user's for a C function of `lean.h`. Stock runs the C function, not the Lean body beside it. The
+constant `Trick.Int32.add (-5) (-3)` is not folded, because `scalarFap` knows Lean's full names only: it is read from stock. -/
+private def externNames : IO Unit := do
+  check "an imported name for a C function"
+    "import Dep
+@[noinline] def constant (x : Int32) : Int32 := x - Trick.Int32.add (-5) (-3)
+def main : IO Unit := IO.println s!\"{constant 0}\"\n" ["constant"] ["8"]
+    (some "@[extern c \"lean_int32_add\"] def Trick.Int32.add (a b : Int32) : Int32 := a * b\n")
+  unless ConstFold.runtimeFn? `Trick.Int32.add == none && ConstFold.scalarFap `Trick.Int32.add [.word .i32 1, .word .i32 1] == none do
+    throw <| IO.userError "constants: Trick.Int32.add is computed"
+
 /-- `ConstFold.foldable` asked directly. A user can declare a second `takes._closed_0`, but stock's C for that
     does not compile, so the answer for a closed term with an attribute has no program to show it. -/
 private def predicate : IO Unit := IO.FS.withTempDir fun dir => do
@@ -179,6 +190,7 @@ run_cmd lateAttributes
 run_cmd initOrder
 run_cmd importedModule
 run_cmd similarNames
+run_cmd externNames
 run_cmd predicate
 
 end LeanNative.Tests.ConstFold
