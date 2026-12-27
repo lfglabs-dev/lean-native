@@ -8,9 +8,9 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | :--- | ---: |
 | 1. Extracted examples | 14 |
 | 2. Distinct rules | 67 |
-| 3. Generalized theorem families | 13 |
-| 4. Verified mathematical statements (`AxiomAudit`) | 2524 |
-| 5. Integrated certified transformations | 12 |
+| 3. Generalized theorem families | 14 |
+| 4. Verified mathematical statements (`AxiomAudit`) | 2620 |
+| 5. Integrated certified transformations | 14 |
 | 6. Empirically profitable transformations (`benchmarkGate` passed) | 2 |
 
 ## 2. Consolidation & Via-Negativa Debt Ledger
@@ -21,9 +21,9 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | `WordPeephole.rewriteOp` monolithic dispatch arms | 13 |
 | `CongruenceDag.DagStep` hardcoded algebraic constructors | 18 |
 | `Driver/Optimize.lean` raw string-emitted helper theorems | 12 |
-| `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 7 |
+| `PipelineRefines.lean` manual `ModRefines.mono_adm` calls | 9 |
 | Trusted entries (`TRUSTED.md`, hard cap `<= 6`) | 4 |
-| Trusted files / total trusted LOC | 4 files / 3711 LOC |
+| Trusted files / total trusted LOC | 4 files / 3744 LOC |
 
 ## 3. Partitioned Corpus & 4-Stage Survival Funnel
 
@@ -43,94 +43,117 @@ Schema: `lean-native.optimization_observatory.v1` · Anti-specialization firewal
 | `WL-NUM-HOTPOLY.optimize-pipeline` | `WL-NUM-HOTPOLY` | yes | yes | unmeasured | no |
 | `WL-UI-SDF.csimp-stock` | `WL-UI-SDF` | yes | yes | unmeasured | yes |
 
-## 4. Considered, Applied and Refused Sites
+## 4. Sites with and without a Rewrite
 
-`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `5c70c8186a20`, ordinary suite `5c70c8186a20`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
+`emit-llvm --opt-facts` over 44 programs: 24 ordinary programs (8 held out, only in the sums), 13 of native-benchmarks (with its harness), 7 real modules. Compiler `30c747418e5f`, ordinary suite `30c747418e5f`, native-benchmarks `4ef5a692cbf1`. Later compiler changes show only after a new `--collect-decisions`.
 
-**These are counts of code sites, not speed.** Refused: the shape was there and a condition stopped the rewrite. Not eligible: the shape was not there. A pass that runs twice has two stages and counts a site in both.
+**These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.
 
 Time column: mean share of CPU samples in declarations that hold at least one such site, runtime calls included, over 37 profiled programs. It says where the code is hot, is no gain estimate, and does not add up. No profile exists for 7 programs (the real modules, which have no `main`).
 
-| Stage | Pass | Considered | Applied | Refused | Not eligible | Programs with a rewrite | Time in rewritten declarations |
-| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | `inline-cases` | 21107 | 2200 | 1276 | 17631 | 44 of 44 | 23.4 % |
-| 1 | `copy-forward` | 5769 | 5769 | 0 | 0 | 44 of 44 | 23.4 % |
-| 2 | `fold-scalar-init` | 2784 | 0 | 5 | 2779 | 0 of 44 | 0.0 % |
-| 3 | `scalar-join-args` | 2287 | 0 | 0 | 2287 | 0 of 44 | 0.0 % |
-| 4 | `unbox-scalar-tuple` | 9464 | 0 | 1345 | 8119 | 0 of 44 | 0.0 % |
-| 5 | `copy-forward` | 0 | 0 | 0 | 0 | 0 of 44 | 0.0 % |
-| 6 | `unbox-scalar-tuple` | 9464 | 0 | 1345 | 8119 | 0 of 44 | 0.0 % |
-| 7 | `perceus-reuse` | 14270 | 331 | 5107 | 8832 | 43 of 44 | 17.2 % |
-| 8 | `word-peephole` | 3650 | 117 | 1561 | 1972 | 4 of 44 | 0.6 % |
-| 9 | `nat-countdown-spec` | 2230 | 0 | 0 | 2230 | 0 of 44 | 0.0 % |
+| Stage | Pass | Considered | Applied | Not applied | Programs with a rewrite | Time in rewritten declarations |
+| ---: | :--- | ---: | ---: | ---: | ---: | ---: |
+| 0 | `inline-cases` | 21095 | 2200 | 18895 | 44 of 44 | 33.6 % |
+| 1 | `copy-forward` | 5769 | 5769 | 0 | 44 of 44 | 33.6 % |
+| 2 | `fold-scalar-init` | 2784 | 0 | 2784 | 0 of 44 | 0.0 % |
+| 3 | `scalar-join-args` | 5071 | 32 | 5039 | 7 of 44 | 2.7 % |
+| 4 | `unbox-scalar-tuple` | 15332 | 80 | 15252 | 9 of 44 | 2.7 % |
+| 5 | `copy-forward` | 42 | 42 | 0 | 7 of 44 | 2.7 % |
+| 6 | `unbox-scalar-tuple` | 15252 | 42 | 15210 | 7 of 44 | 0.0 % |
+| 7 | `perceus-reuse` | 14253 | 83 | 14170 | 28 of 44 | 4.3 % |
+| 8 | `word-peephole` | 3655 | 117 | 3538 | 4 of 44 | 0.3 % |
+| 9 | `nat-countdown-spec` | 2230 | 0 | 2230 | 0 of 44 | 0.0 % |
+| 10 | `range-spec` | 2230 | 41 | 2189 | 23 of 44 | 19.5 % |
+| 11 | `signed-div-branch` | 0 | 0 | 0 | 0 of 44 | 0.0 % |
 
 Programs: all (ordinary open / ordinary held out / native-benchmarks / real modules).
 
-| Stage | Pass | Reason | Outcome | Sites | Share of the stage's sites | Programs | Time in such declarations |
-| ---: | :--- | :--- | :--- | ---: | ---: | :--- | ---: |
-| 0 | `inline-cases` | `external-callee` | not eligible | 14283 | 67.7 % | 43 (16 / 8 / 13 / 6) | 64.0 % |
-| 0 | `inline-cases` | `scrutinee-unknown` | not eligible | 3086 | 14.6 % | 44 (16 / 8 / 13 / 7) | 63.0 % |
-| 0 | `inline-cases` | `recursive-callee` | refused | 1218 | 5.8 % | 43 (16 / 8 / 13 / 6) | 15.2 % |
-| 0 | `inline-cases` | `self-call` | not eligible | 262 | 1.2 % | 43 (16 / 8 / 13 / 6) | 59.8 % |
-| 0 | `inline-cases` | `depth-limit` | refused | 58 | 0.3 % | 3 (0 / 0 / 0 / 3) | no profile |
-| 2 | `fold-scalar-init` | `no-scalar-fields` | not eligible | 2056 | 73.9 % | 43 (16 / 8 / 13 / 6) | 26.6 % |
-| 2 | `fold-scalar-init` | `object-fields` | not eligible | 381 | 13.7 % | 7 (3 / 1 / 0 / 3) | 4.7 % |
-| 2 | `fold-scalar-init` | `no-setter-follows` | not eligible | 342 | 12.3 % | 35 (10 / 7 / 13 / 5) | 12.9 % |
-| 2 | `fold-scalar-init` | `object-used-otherwise` | refused | 5 | 0.2 % | 3 (1 / 0 / 1 / 1) | 0.8 % |
-| 3 | `scalar-join-args` | `no-scalar-pair-built` | not eligible | 1590 | 69.5 % | 43 (15 / 8 / 13 / 7) | 27.0 % |
-| 3 | `scalar-join-args` | `parameter-count` | not eligible | 697 | 30.5 % | 29 (13 / 7 / 3 / 6) | 26.1 % |
-| 4 | `unbox-scalar-tuple` | `origin-unknown` | not eligible | 6095 | 64.4 % | 44 (16 / 8 / 13 / 7) | 51.8 % |
-| 4 | `unbox-scalar-tuple` | `passed-to-call` | not eligible | 680 | 7.2 % | 42 (16 / 8 / 13 / 5) | 13.9 % |
-| 4 | `unbox-scalar-tuple` | `stored-in-object` | not eligible | 612 | 6.5 % | 23 (8 / 6 / 4 / 5) | 4.7 % |
-| 4 | `unbox-scalar-tuple` | `still-used` | refused | 563 | 5.9 % | 26 (4 / 4 / 12 / 6) | 7.3 % |
-| 4 | `unbox-scalar-tuple` | `passed-to-join` | not eligible | 426 | 4.5 % | 30 (13 / 7 / 4 / 6) | 17.9 % |
-| 4 | `unbox-scalar-tuple` | `call-before-release` | refused | 381 | 4.0 % | 26 (9 / 4 / 8 / 5) | 1.1 % |
-| 4 | `unbox-scalar-tuple` | `retain-before-release` | refused | 298 | 3.1 % | 28 (6 / 5 / 13 / 4) | 5.3 % |
-| 4 | `unbox-scalar-tuple` | `returned` | not eligible | 296 | 3.1 % | 43 (16 / 7 / 13 / 7) | 13.7 % |
-| 4 | `unbox-scalar-tuple` | `branch-before-release` | refused | 49 | 0.5 % | 18 (9 / 5 / 0 / 4) | 5.1 % |
-| 4 | `unbox-scalar-tuple` | `allocation-before-release` | refused | 32 | 0.3 % | 9 (4 / 4 / 0 / 1) | 1.0 % |
-| 4 | `unbox-scalar-tuple` | `forgotten-at-call` | refused | 22 | 0.2 % | 3 (0 / 0 / 0 / 3) | no profile |
-| 4 | `unbox-scalar-tuple` | `retained` | not eligible | 10 | 0.1 % | 1 (0 / 0 / 0 / 1) | no profile |
-| 6 | `unbox-scalar-tuple` | same rows as stage 4 | | | | | |
-| 7 | `perceus-reuse` | `no-allocation-follows` | not eligible | 8157 | 57.2 % | 44 (16 / 8 / 13 / 7) | 64.2 % |
-| 7 | `perceus-reuse` | `other-release-first` | refused | 1866 | 13.1 % | 43 (16 / 8 / 13 / 6) | 23.2 % |
-| 7 | `perceus-reuse` | `retain-before-release` | refused | 1668 | 11.7 % | 32 (14 / 7 / 5 / 6) | 23.4 % |
-| 7 | `perceus-reuse` | `call-before-release` | refused | 811 | 5.7 % | 43 (16 / 8 / 13 / 6) | 13.8 % |
-| 7 | `perceus-reuse` | `no-release` | not eligible | 675 | 4.7 % | 10 (3 / 0 / 3 / 4) | 2.0 % |
-| 7 | `perceus-reuse` | `allocation-before-release` | refused | 635 | 4.4 % | 36 (12 / 7 / 13 / 4) | 8.5 % |
-| 7 | `perceus-reuse` | `branch-before-release` | refused | 127 | 0.9 % | 12 (4 / 4 / 0 / 4) | 3.3 % |
-| 8 | `word-peephole` | `no-identity` | refused | 1561 | 42.8 % | 31 (8 / 6 / 13 / 4) | 21.6 % |
-| 8 | `word-peephole` | `operands-unknown` | not eligible | 1242 | 34.0 % | 28 (7 / 4 / 13 / 4) | 24.4 % |
-| 8 | `word-peephole` | `no-rule` | not eligible | 730 | 20.0 % | 23 (4 / 3 / 13 / 3) | 23.2 % |
-| 9 | `nat-countdown-spec` | `not-recursive` | not eligible | 2005 | 89.9 % | 44 (16 / 8 / 13 / 7) | 6.6 % |
-| 9 | `nat-countdown-spec` | `no-nat-test` | not eligible | 225 | 10.1 % | 43 (16 / 8 / 13 / 6) | 60.3 % |
+| Stage | Pass | Reason | Sites | Share of the stage's sites | Programs | Time in such declarations |
+| ---: | :--- | :--- | ---: | ---: | :--- | ---: |
+| 0 | `inline-cases` | `no-such-candidate` | 15012 | 71.2 % | 43 (16 / 8 / 13 / 6) | 67.1 % |
+| 0 | `inline-cases` | `scrutinee-unknown` | 3086 | 14.6 % | 44 (16 / 8 / 13 / 7) | 65.8 % |
+| 0 | `inline-cases` | `depth-limit` | 797 | 3.8 % | 33 (16 / 8 / 3 / 6) | 0.0 % |
+| 2 | `fold-scalar-init` | `no-write-next` | 2383 | 85.6 % | 44 (16 / 8 / 13 / 7) | 44.1 % |
+| 2 | `fold-scalar-init` | `stopped-at-call` | 165 | 5.9 % | 9 (4 / 2 / 0 / 3) | 1.1 % |
+| 2 | `fold-scalar-init` | `stopped-at-alloc` | 89 | 3.2 % | 4 (0 / 0 / 0 / 4) | no profile |
+| 2 | `fold-scalar-init` | `stopped-at-jump` | 65 | 2.3 % | 5 (3 / 0 / 0 / 2) | 1.7 % |
+| 2 | `fold-scalar-init` | `no-scalar-field` | 53 | 1.9 % | 21 (13 / 6 / 0 / 2) | 8.4 % |
+| 2 | `fold-scalar-init` | `stopped-at-return` | 15 | 0.5 % | 5 (1 / 0 / 1 / 3) | 2.2 % |
+| 2 | `fold-scalar-init` | `stopped-at-join` | 12 | 0.4 % | 3 (1 / 0 / 0 / 2) | 2.7 % |
+| 2 | `fold-scalar-init` | `stopped-at-rc-dec` | 2 | 0.1 % | 2 (0 / 0 / 0 / 2) | no profile |
+| 3 | `scalar-join-args` | `no-write-next` | 2383 | 47.0 % | 44 (16 / 8 / 13 / 7) | 44.1 % |
+| 3 | `scalar-join-args` | `no-new-object` | 1595 | 31.5 % | 43 (15 / 8 / 13 / 7) | 28.1 % |
+| 3 | `scalar-join-args` | `stopped-at-call` | 314 | 6.2 % | 28 (13 / 7 / 2 / 6) | 13.1 % |
+| 3 | `scalar-join-args` | `stopped-at-jump` | 225 | 4.4 % | 18 (9 / 5 / 0 / 4) | 5.0 % |
+| 3 | `scalar-join-args` | `stopped-at-return` | 184 | 3.6 % | 24 (9 / 6 / 3 / 6) | 6.0 % |
+| 3 | `scalar-join-args` | `stopped-at-alloc` | 179 | 3.5 % | 10 (4 / 1 / 0 / 5) | 3.3 % |
+| 3 | `scalar-join-args` | `stopped-at-join` | 89 | 1.8 % | 10 (4 / 2 / 0 / 4) | 5.2 % |
+| 3 | `scalar-join-args` | `no-scalar-field` | 53 | 1.0 % | 21 (13 / 6 / 0 / 2) | 8.4 % |
+| 3 | `scalar-join-args` | `stopped-at-cases` | 15 | 0.3 % | 3 (0 / 0 / 0 / 3) | no profile |
+| 3 | `scalar-join-args` | `stopped-at-rc-dec` | 2 | 0.0 % | 2 (0 / 0 / 0 / 2) | no profile |
+| 4 | `unbox-scalar-tuple` | `value-unknown` | 6110 | 39.9 % | 44 (16 / 8 / 13 / 7) | 51.8 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-rc-dec` | 3357 | 21.9 % | 43 (16 / 8 / 13 / 6) | 31.6 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-call` | 1982 | 12.9 % | 43 (16 / 8 / 13 / 6) | 39.1 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-alloc` | 1514 | 9.9 % | 38 (12 / 8 / 13 / 5) | 23.5 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-jump` | 923 | 6.0 % | 30 (13 / 7 / 4 / 6) | 15.6 % |
+| 4 | `unbox-scalar-tuple` | `still-used` | 563 | 3.7 % | 26 (4 / 4 / 12 / 6) | 9.4 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-return` | 449 | 2.9 % | 43 (16 / 7 / 13 / 7) | 30.0 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-join` | 232 | 1.5 % | 24 (12 / 6 / 0 / 6) | 16.1 % |
+| 4 | `unbox-scalar-tuple` | `count-not-one` | 99 | 0.6 % | 9 (2 / 1 / 2 / 4) | 1.6 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-rc-inc` | 12 | 0.1 % | 2 (0 / 0 / 0 / 2) | no profile |
+| 4 | `unbox-scalar-tuple` | `stopped-at-operation` | 6 | 0.0 % | 1 (1 / 0 / 0 / 0) | 0.0 % |
+| 4 | `unbox-scalar-tuple` | `stopped-at-cases` | 5 | 0.0 % | 2 (0 / 1 / 0 / 1) | 0.2 % |
+| 6 | `unbox-scalar-tuple` | `value-unknown` | 6107 | 40.0 % | 44 (16 / 8 / 13 / 7) | 51.8 % |
+| 6 | `unbox-scalar-tuple` | `stopped-at-rc-dec` | 3321 | 21.8 % | 43 (16 / 8 / 13 / 6) | 31.6 % |
+| 6 | `unbox-scalar-tuple` | `stopped-at-call` | 1982 | 13.0 % | 43 (16 / 8 / 13 / 6) | 39.1 % |
+| 6 | `unbox-scalar-tuple` | `stopped-at-alloc` | 1514 | 9.9 % | 38 (12 / 8 / 13 / 5) | 23.5 % |
+| 6 | `unbox-scalar-tuple` | `stopped-at-jump` | 926 | 6.1 % | 30 (13 / 7 / 4 / 6) | 15.6 % |
+| 6 | `unbox-scalar-tuple` | `still-used` | 563 | 3.7 % | 26 (4 / 4 / 12 / 6) | 9.4 % |
+| 6 | `unbox-scalar-tuple` | `stopped-at-return` | 449 | 2.9 % | 43 (16 / 7 / 13 / 7) | 30.0 % |
+| 6 | `unbox-scalar-tuple` | `stopped-at-join` | 232 | 1.5 % | 24 (12 / 6 / 0 / 6) | 16.1 % |
+| 6 | `unbox-scalar-tuple` | `count-not-one` | 99 | 0.6 % | 9 (2 / 1 / 2 / 4) | 1.6 % |
+| 6 | `unbox-scalar-tuple` | `stopped-at-rc-inc` | 12 | 0.1 % | 2 (0 / 0 / 0 / 2) | no profile |
+| 6 | `unbox-scalar-tuple` | `stopped-at-cases` | 5 | 0.0 % | 2 (0 / 1 / 0 / 1) | 0.2 % |
+| 7 | `perceus-reuse` | `not-known-as-boxed-number` | 8096 | 56.8 % | 44 (16 / 8 / 13 / 7) | 66.2 % |
+| 7 | `perceus-reuse` | `stopped-at-rc-dec` | 1953 | 13.7 % | 44 (16 / 8 / 13 / 7) | 34.3 % |
+| 7 | `perceus-reuse` | `stopped-at-rc-inc` | 1665 | 11.7 % | 32 (14 / 7 / 5 / 6) | 29.3 % |
+| 7 | `perceus-reuse` | `stopped-at-call` | 966 | 6.8 % | 43 (16 / 8 / 13 / 6) | 26.1 % |
+| 7 | `perceus-reuse` | `stopped-at-alloc` | 625 | 4.4 % | 36 (12 / 7 / 13 / 4) | 21.0 % |
+| 7 | `perceus-reuse` | `stopped-at-jump` | 549 | 3.9 % | 12 (3 / 2 / 2 / 5) | 1.6 % |
+| 7 | `perceus-reuse` | `stopped-at-return` | 170 | 1.2 % | 20 (4 / 2 / 10 / 4) | 2.8 % |
+| 7 | `perceus-reuse` | `stopped-at-join` | 141 | 1.0 % | 16 (7 / 3 / 0 / 6) | 7.1 % |
+| 7 | `perceus-reuse` | `stopped-at-cases` | 5 | 0.0 % | 2 (0 / 1 / 0 / 1) | 0.2 % |
+| 8 | `word-peephole` | `unchanged` | 3538 | 96.8 % | 34 (11 / 6 / 13 / 4) | 40.5 % |
+| 9 | `nat-countdown-spec` | `other-shape` | 2230 | 100.0 % | 44 (16 / 8 / 13 / 7) | 69.8 % |
+| 10 | `range-spec` | `no-nat-operation` | 1597 | 71.6 % | 44 (16 / 8 / 13 / 7) | 6.8 % |
+| 10 | `range-spec` | `no-self-tail-call` | 459 | 20.6 % | 37 (11 / 7 / 13 / 6) | 6.5 % |
+| 10 | `range-spec` | `round-allocates-or-applies` | 80 | 3.6 % | 41 (16 / 7 / 13 / 5) | 29.3 % |
+| 10 | `range-spec` | `too-large` | 31 | 1.4 % | 9 (1 / 1 / 1 / 6) | 1.5 % |
+| 10 | `range-spec` | `no-plan-pays` | 14 | 0.6 % | 10 (3 / 2 / 1 / 4) | 6.1 % |
+| 10 | `range-spec` | `only-counts-down` | 8 | 0.4 % | 7 (1 / 2 / 2 / 2) | 0.1 % |
 
-Reasons on the closed lists that no site had: `inline-cases`: `already-inlined-on-path`, `argument-count`, `arm-names-clash`, `arm-shape`, `no-matching-arm`, `return-type`; `copy-forward`: `malformed-copy`, `source-rebound-later`, `source-type-unknown`, `target-rebound-later`, `type-differs`; `fold-scalar-init`: `default-not-zero`, `name-reused`, `setter-for-another-object`, `setter-of-another-type`, `setter-out-of-order`, `setter-redefined`, `target-rebound`, `value-type-unknown`, `writes-stop-early`; `scalar-join-args`: `arms-differ`, `body-not-linear`, `body-reads-arm-local`, `duplicate-binders`, `field-size-order`, `object-used-otherwise`, `parameter-already-in-scope`, `parameter-not-owned-object`, `parameter-read-by-entry`; `unbox-scalar-tuple`: `field-released-first`, `forgotten-at-join`, `forgotten-at-rebinding`, `forgotten-at-release`, `forgotten-at-reuse`, `malformed`, `name-rebound`, `no-release`, `no-such-field`, `read-before-release`, `release-count`, `shared-test`, `too-wide`, `type-differs`, `used-after-release`; `perceus-reuse`: `name-rebound`, `release-count`, `release-smaller`, `shared-test`, `slot-is-field`, `slot-not-object`; `nat-countdown-spec`: `runtime-function-redefined`, `signature`, `step-not-scalar`.
+Reasons on the closed lists that no site had: `inline-cases`: `arm-fields`, `arm-names`, `no-matching-arm`; `copy-forward`: `name-bound-again`, `not-one-source`, `source-bound-again`, `source-type`; `fold-scalar-init`: `too-many-fields`; `scalar-join-args`: `declaration-too-large`, `names-clash`, `parameter-not-owned`, `search-limit`, `still-used`, `too-many-fields`, `unit-parameter`; `unbox-scalar-tuple`: `other-type`, `search-limit`, `too-wide`; `perceus-reuse`: `count-not-one`; `nat-countdown-spec`: `object-types-not-certain`, `runtime-function-redefined`; `range-spec`: `object-types-not-certain`, `runtime-function-redefined`, `tag-already-read`; `signed-div-branch`: `divisor-is-a-nonzero-literal`.
 
 ### Functions left to stock Lean
 
-No rewrite of any pass is in their machine code. They hold 35.5 % of the CPU samples (mean over the 37 profiled programs) and more than half in 12 of them. Each function has one reason, so these shares add up. They bound where time is spent, not what a rewrite would gain.
+No rewrite of any pass is in their machine code. They hold 32.5 % of the CPU samples (mean over the 37 profiled programs) and more than half in 11 of them. Each function has one reason, so these shares add up. They bound where time is spent, not what a rewrite would gain.
 
 `never reached`: refused before the first pass. `fell back`: the passes ran, then the result was dropped.
 
 | When | Reason | Functions | Programs | Time in them |
 | :--- | :--- | ---: | ---: | ---: |
-| never reached | `unsafe declaration excluded by policy` | 122 | 36 | 21.8 % |
-| never reached | `unsupported LCNF del` | 44 | 25 | 7.1 % |
-| fell back | `calls_fallback_or_entry` | 49 | 28 | 4.0 % |
+| never reached | `unsafe declaration excluded by policy` | 122 | 36 | 19.5 % |
+| never reached | `unsupported LCNF del` | 44 | 25 | 7.8 % |
 | never reached | `Float/Float32 C-ABI delegated to stock backend` | 12 | 2 | 2.7 % |
+| fell back | `calls_fallback_or_entry` | 47 | 27 | 2.5 % |
 | never reached | `nullary_or_closed_const` | 58 | 22 | 0.0 % |
 
 What the functions that fell back call and nothing provides. One can lack several, so these shares do not add up:
 
 | Callee | Functions | Programs | Time in them |
 | :--- | ---: | ---: | ---: |
-| `lean_native_rt_int32_to_int64` | 1 | 1 | 2.7 % |
-| `lean_native_rt_int64_add` | 1 | 1 | 2.7 % |
-| `lean_native_rt_int64_dec_lt` | 1 | 1 | 2.7 % |
-| `lean_native_rt_array_propagate_mark` | 10 | 2 | 1.2 % |
+| `lean_native_rt_array_propagate_mark` | 10 | 2 | 2.5 % |
 | `lean_native_rt_float_array_size` | 2 | 1 | 0.0 % |
-| `lean_native_rt_int32_sub` | 1 | 1 | 0.0 % |
 | `lean_native_rt_mk_empty_float_array` | 7 | 1 | 0.0 % |
 | `lean_native_rt_byte_array_data` | 2 | 1 | no profile |
 
@@ -138,50 +161,46 @@ By the library function they are copies of (0.1 % of the time or more; programs:
 
 | Copy of | When | Reason | Functions | Programs | Time in them |
 | :--- | :--- | :--- | ---: | :--- | ---: |
-| `repeatM_erased` | never reached | `unsafe declaration excluded by policy` | 56 | 11 (6 / 4 / 0 / 1) | 14.7 % |
-| `Std_Legacy_Range_forIn_x27_loop` | never reached | `unsupported LCNF del` | 18 | 18 (1 / 4 / 13 / 0) | 5.7 % |
-| `Array_foldlMUnsafe_fold` | never reached | `unsafe declaration excluded by policy` | 23 | 19 (3 / 3 / 13 / 0) | 4.0 % |
-| `own code` | fell back | `calls_fallback_or_entry` | 35 | 28 (16 / 8 / 1 / 3) | 2.8 % |
+| `repeatM_erased` | never reached | `unsafe declaration excluded by policy` | 56 | 11 (6 / 4 / 0 / 1) | 13.9 % |
+| `Std_Legacy_Range_forIn_x27_loop` | never reached | `unsupported LCNF del` | 18 | 18 (1 / 4 / 13 / 0) | 6.0 % |
+| `Array_mapMUnsafe_map` | never reached | `unsafe declaration excluded by policy` | 7 | 6 (0 / 2 / 3 / 1) | 3.0 % |
 | `Std_Legacy_Range_forIn_x27_loop` | never reached | `Float/Float32 C-ABI delegated to stock backend` | 11 | 1 (1 / 0 / 0 / 0) | 2.7 % |
-| `Array_forIn_x27Unsafe_loop` | never reached | `unsafe declaration excluded by policy` | 9 | 6 (3 / 1 / 0 / 2) | 1.9 % |
-| `List_forIn_x27_loop` | never reached | `unsupported LCNF del` | 1 | 1 (0 / 1 / 0 / 0) | 0.8 % |
-| `ByteArray_forInUnsafe_loop` | never reached | `unsafe declaration excluded by policy` | 2 | 2 (1 / 1 / 0 / 0) | 0.7 % |
-| `Std_DHashMap_Internal_Raw_u2080_insert` | fell back | `calls_fallback_or_entry` | 4 | 2 (1 / 1 / 0 / 0) | 0.6 % |
-| `Std_Legacy_Range_forIn_x27_loop` | fell back | `calls_fallback_or_entry` | 4 | 2 (1 / 1 / 0 / 0) | 0.6 % |
-| `Array_mapMUnsafe_map` | never reached | `unsafe declaration excluded by policy` | 7 | 6 (0 / 2 / 3 / 1) | 0.4 % |
-| `own code` | never reached | `unsupported LCNF del` | 23 | 18 (1 / 0 / 13 / 4) | 0.3 % |
+| `Array_forIn_x27Unsafe_loop` | never reached | `unsafe declaration excluded by policy` | 9 | 6 (3 / 1 / 0 / 2) | 2.6 % |
+| `Std_Legacy_Range_forIn_x27_loop` | fell back | `calls_fallback_or_entry` | 4 | 2 (1 / 1 / 0 / 0) | 1.5 % |
+| `List_forIn_x27_loop` | never reached | `unsupported LCNF del` | 1 | 1 (0 / 1 / 0 / 0) | 1.0 % |
+| `List_forIn_x27_loop` | fell back | `calls_fallback_or_entry` | 1 | 1 (1 / 0 / 0 / 0) | 0.7 % |
+| `own code` | never reached | `unsupported LCNF del` | 23 | 18 (1 / 0 / 13 / 4) | 0.5 % |
+| `Std_DHashMap_Internal_Raw_u2080_insert` | fell back | `calls_fallback_or_entry` | 4 | 2 (1 / 1 / 0 / 0) | 0.2 % |
 | `List_filterTR_loop` | never reached | `unsupported LCNF del` | 1 | 1 (1 / 0 / 0 / 0) | 0.2 % |
+| `Array_foldlMUnsafe_fold` | never reached | `unsafe declaration excluded by policy` | 23 | 19 (3 / 3 / 13 / 0) | 0.1 % |
+| `other` | never reached | `unsupported LCNF del` | 1 | 1 (0 / 1 / 0 / 0) | 0.1 % |
 
 Each such function with 1 % or more of its program's samples (open programs only):
 
 | Program | Function | When | Reason | Time |
 | :--- | :--- | :--- | :--- | ---: |
-| `max_subarray` | `l_bestFrom` | fell back | `calls_fallback_or_entry` | 99.3 % |
-| `knapsack` | `l___private_Init_While_0__repeatM_erased___at___00knapsack_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 97.4 % |
-| `poly_eval` | `l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00horner_spec__0` | never reached | `unsafe declaration excluded by policy` | 96.9 % |
-| `merge_sort` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00mergeRuns_spec__0___redArg` | never reached | `unsupported LCNF del` | 86.8 % |
-| `bit_count` | `l___private_Init_While_0__repeatM_erased___at___00popcount_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 79.5 % |
-| `kmeans` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00kmeans_spec__1___redArg` | never reached | `Float/Float32 C-ABI delegated to stock backend` | 79.4 % |
-| `utf8_decode` | `l___private_Init_While_0__repeatM_erased___at___00decode_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 56.9 % |
-| `graph_bfs` | `l___private_Init_While_0__repeatM_erased___at___00bfs_spec__1___redArg` | never reached | `unsafe declaration excluded by policy` | 51.8 % |
-| `utf8_decode` | `l___private_Init_While_0__repeatM_erased___at___00decode_spec__0___redArg___lam__1` | never reached | `unsafe declaration excluded by policy` | 41.0 % |
-| `graph_bfs` | `l___private_Init_Data_Array_Basic_0__Array_forIn_x27Unsafe_loop___at___00bfs_spec__0` | never reached | `unsafe declaration excluded by policy` | 31.9 % |
-| `string_builder` | `l_ByteArray_forInUnsafe_loop___at___00checksum_spec__0` | never reached | `unsafe declaration excluded by policy` | 24.9 % |
-| `compaction` | `l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00compact_spec__0` | never reached | `unsafe declaration excluded by policy` | 23.6 % |
-| `prefix_sums` | `l___private_Init_Data_Array_Basic_0__Array_forIn_x27Unsafe_loop___at___00prefixSums_spec__0` | never reached | `unsafe declaration excluded by policy` | 21.5 % |
-| `pipeline` | `l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00pipeline_spec__3` | never reached | `unsafe declaration excluded by policy` | 20.9 % |
-| `kmeans` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00kmeans_spec__2___redArg` | never reached | `Float/Float32 C-ABI delegated to stock backend` | 19.4 % |
-| `json_parse` | `l___private_Init_While_0__repeatM_erased___at___00parseStr_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 17.7 % |
-| `exceptions` | `l_price` | never reached | `unsupported LCNF del` | 10.8 % |
-| `expr_trees` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00main_spec__1___redArg` | never reached | `unsupported LCNF del` | 9.3 % |
-| `pipeline` | `l___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00pipeline_spec__2` | never reached | `unsafe declaration excluded by policy` | 9.3 % |
-| `pipeline` | `l___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00pipeline_spec__0` | never reached | `unsafe declaration excluded by policy` | 6.9 % |
-| `json_parse` | `l___private_Init_While_0__repeatM_erased___at___00parseNum_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 6.8 % |
-| `order_report` | `l_List_filterTR_loop___at___00report_spec__1` | never reached | `unsupported LCNF del` | 6.7 % |
-| `json_parse` | `l___private_Init_While_0__repeatM_erased___at___00skipWs_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 6.4 % |
-| `bit_count` | `l___private_Init_While_0__repeatM_erased___at___00trailingZeros_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 4.3 % |
-| `wordcount` | `l_Std_DHashMap_Internal_Raw_u2080_insert___at___00count_spec__1___redArg` | fell back | `calls_fallback_or_entry` | 3.7 % |
-| `compaction` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00main_spec__1___redArg` | never reached | `unsupported LCNF del` | 3.2 % |
-| `json_parse` | `l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00total_spec__1` | never reached | `unsafe declaration excluded by policy` | 3.1 % |
-| `graph_bfs` | `_lean_main` | fell back | `calls_fallback_or_entry` | 1.7 % |
-| `chacha20` | `l_ByteArray_foldlMUnsafe_fold___at___00digBytes_spec__0` | never reached | `unsafe declaration excluded by policy` | 1.3 % |
+| `knapsack` | `l___private_Init_While_0__repeatM_erased___at___00knapsack_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 99.9 % |
+| `kmeans` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00kmeans_spec__2___redArg` | never reached | `Float/Float32 C-ABI delegated to stock backend` | 99.3 % |
+| `lower_bound` | `l___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00lowerBounds_spec__0` | never reached | `unsafe declaration excluded by policy` | 95.5 % |
+| `merge_sort` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00mergeRuns_spec__0___redArg` | never reached | `unsupported LCNF del` | 82.7 % |
+| `bit_count` | `l___private_Init_While_0__repeatM_erased___at___00popcount_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 67.7 % |
+| `utf8_decode` | `l___private_Init_While_0__repeatM_erased___at___00decode_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 56.1 % |
+| `graph_bfs` | `l___private_Init_Data_Array_Basic_0__Array_forIn_x27Unsafe_loop___at___00bfs_spec__0` | never reached | `unsafe declaration excluded by policy` | 54.9 % |
+| `utf8_decode` | `l___private_Init_While_0__repeatM_erased___at___00decode_spec__0___redArg___lam__1` | never reached | `unsafe declaration excluded by policy` | 43.0 % |
+| `wordcount` | `l_List_forIn_x27_loop___at___00count_spec__2___redArg` | fell back | `calls_fallback_or_entry` | 27.5 % |
+| `prefix_sums` | `l___private_Init_Data_Array_Basic_0__Array_forIn_x27Unsafe_loop___at___00prefixSums_spec__0` | never reached | `unsafe declaration excluded by policy` | 25.2 % |
+| `graph_bfs` | `l___private_Init_While_0__repeatM_erased___at___00bfs_spec__1___redArg` | never reached | `unsafe declaration excluded by policy` | 22.3 % |
+| `json_parse` | `l___private_Init_While_0__repeatM_erased___at___00parseStr_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 20.7 % |
+| `exceptions` | `l_price` | never reached | `unsupported LCNF del` | 20.3 % |
+| `json_parse` | `l___private_Init_While_0__repeatM_erased___at___00parseNum_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 10.0 % |
+| `pipeline` | `l___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00pipeline_spec__2` | never reached | `unsafe declaration excluded by policy` | 9.9 % |
+| `wordcount` | `l_Std_DHashMap_Internal_Raw_u2080_insert___at___00count_spec__1___redArg` | fell back | `calls_fallback_or_entry` | 8.1 % |
+| `expr_trees` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00main_spec__1___redArg` | never reached | `unsupported LCNF del` | 8.0 % |
+| `json_parse` | `l___private_Init_While_0__repeatM_erased___at___00skipWs_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 7.1 % |
+| `compaction` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00main_spec__1___redArg` | never reached | `unsupported LCNF del` | 6.2 % |
+| `chacha20` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00main_spec__1___redArg` | never reached | `unsupported LCNF del` | 6.0 % |
+| `order_report` | `l_List_filterTR_loop___at___00report_spec__1` | never reached | `unsupported LCNF del` | 5.8 % |
+| `pipeline` | `l___private_Init_Data_Array_Basic_0__Array_mapMUnsafe_map___at___00pipeline_spec__0` | never reached | `unsafe declaration excluded by policy` | 5.1 % |
+| `bit_count` | `l___private_Init_While_0__repeatM_erased___at___00trailingZeros_spec__0___redArg` | never reached | `unsafe declaration excluded by policy` | 5.0 % |
+| `json_parse` | `l___private_Init_Data_Array_Basic_0__Array_foldlMUnsafe_fold___at___00total_spec__1` | never reached | `unsafe declaration excluded by policy` | 2.3 % |
+| `matmul` | `l___private_Init_Data_Range_Basic_0__Std_Legacy_Range_forIn_x27_loop___at___00main_spec__1___redArg` | never reached | `unsupported LCNF del` | 1.3 % |

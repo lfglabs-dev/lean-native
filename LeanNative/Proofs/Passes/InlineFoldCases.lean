@@ -199,18 +199,18 @@ theorem resolveCtor_sim {prog : ProgEnv} {J : JPEnv} {h : Heap} {env : VarEnv} {
     | some c =>
       simp only [matchCases, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hM
       obtain ⟨rfl, rfl⟩ := hM
-      simp only [foldCasesAltList, foldCasesOpt, resolveCtorCases, Option.some.injEq] at hR
+      simp only [foldCasesAltList, foldCasesOpt, resolveCtor_eqs, Option.some.injEq] at hR
       subst hR
       exact ⟨kenv, hK, hd, fun _ hE => hE⟩
   | .litAlt l body :: rest, d, env', b, f, hM, ha, hd, hR => by
     simp only [rcFreeAltList, rcFreeAlt, Bool.and_eq_true] at ha
     simp only [matchCases, evalLit_ne_ptr, Bool.false_eq_true, ↓reduceIte] at hM
-    simp only [foldCasesAltList, foldCasesAlt, resolveCtorCases] at hR
+    simp only [foldCasesAltList, foldCasesAlt, resolveCtor_eqs] at hR
     exact resolveCtor_sim hK hl ht hob hsc1 hsc2 hwf hM ha.2 hd hR
   | .ctorAlt aTag ob sb body :: rest, d, env', b, f, hM, ha, hd, hR => by
     simp only [rcFreeAltList, rcFreeAlt, Bool.and_eq_true] at ha
     simp only [matchCases, hl, ht] at hM
-    simp only [foldCasesAltList, foldCasesAlt, resolveCtorCases] at hR
+    simp only [foldCasesAltList, foldCasesAlt, resolveCtor_eqs] at hR
     by_cases hT : aTag = tag
     · subst hT
       simp only [beq_self_eq_true, ↓reduceIte] at hM hR

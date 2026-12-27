@@ -26,18 +26,18 @@ theorem cancel_head {x : VarId} {n : Nat} : ∀ {c r : Code}, cancelReadOnlyBorr
     (∃ s m k, c = .rcDec s m k) ∨ (∃ d t l k, r = .letLit d t l k) ∨ (∃ d t o a k, r = .letOp d t o a k)
   | .rcDec _ _ _, _, _ => .inl ⟨_, _, _, rfl⟩
   | .letLit d t l k, r, h => by
-    simp only [cancelReadOnlyBorrow?] at h
+    simp only [cancel_eqs] at h
     split at h
     · cases h
     · obtain ⟨k', -, rfl⟩ := Option.map_eq_some_iff.1 h; exact .inr (.inl ⟨_, _, _, _, rfl⟩)
   | .letOp d t o a k, r, h => by
-    simp only [cancelReadOnlyBorrow?] at h
+    simp only [cancel_eqs] at h
     split at h
     · cases h
     · obtain ⟨k', -, rfl⟩ := Option.map_eq_some_iff.1 h; exact .inr (.inr ⟨_, _, _, _, _, rfl⟩)
   | .alloc _ _ _ _ _, _, h | .reuse _ _ _ _ _ _, _, h | .rcInc _ _ _, _, h | .call _ _ _ _ _, _, h
   | .cases _ _ _, _, h | .jp _ _ _ _, _, h | .jmp _ _, _, h | .guard _ _ _, _, h | .ret _, _, h
-  | .unreachable, _, h => by simp [cancelReadOnlyBorrow?] at h
+  | .unreachable, _, h => by simp [cancel_eqs] at h
 
 theorem perceusCode_not_rc {ov : List VarId} {k : Code} (h1 : ∀ s m k', k ≠ .rcInc s m k')
     (h2 : ∀ s m k', k ≠ .rcDec s m k') :
@@ -51,7 +51,7 @@ theorem perceusCode_not_rc {ov : List VarId} {k : Code} (h1 : ∀ s m k', k ≠ 
 theorem perceusCode_alloc_of_decHead {ov : List VarId} {k : Code} (hk : decHead k = true)
     {dst : VarId} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)} {r : Code}
     (h : perceusCode ov k = .alloc dst tag objs scs r) :
-    ∃ k0, k = .alloc dst tag objs scs k0 ∧ r = perceusCode (setVarType ov dst .obj) k0 := by
+    ∃ k0, k = .alloc dst tag objs scs k0 ∧ r = perceusCode (LeanNative.Transform.SinkBoxDrop.noteAlloc ov dst objs scs) k0 := by
   cases k with
   | alloc d t o s k0 =>
     simp only [perceusCode, Code.alloc.injEq] at h
@@ -163,12 +163,11 @@ theorem osim_rcDec {progO : ProgEnv} {sig : Sig} {rt : Bool} {env : VarEnv} {jps
         revert hfu; cases perceusCode ov k <;> simp [fuses]
       have hfu0 := hfu
       rw [hk'] at hfu0
-      simp only [fuses, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true']
-        at hfu0
+      simp only [fuses, Bool.and_eq_true, beq_iff_eq] at hfu0
       obtain ⟨⟨rfl, -⟩, hso⟩ := hfu0
       obtain ⟨k0, rfl, rfl⟩ := perceusCode_alloc_of_decHead (hdh rfl) hk'
       rw [perceusCode_fused hfu]
-      exact ihF _ _ _ _ _ rfl hF hP h0 hr hd H hE hIR hJR hJ hu hT hl hD (by simpa using hso) hS
+      exact ihF _ _ _ _ _ rfl hF hP h0 hr hd H hE hIR hJR hJ hu hT hl hD (by rw [isBox_objs hso]; exact List.not_mem_nil) hS
     · have hnf : noFuseSite ov src n (perceusCode ov k) = true := by simp [noFuseSite, hfu]
       rw [perceusCode_rcDec_noFuse hnf]
       obtain ⟨hF', hPR, e1, e2, hle, -⟩ := take_step hF hT hl hD

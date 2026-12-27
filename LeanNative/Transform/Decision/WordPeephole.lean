@@ -1,45 +1,29 @@
 import LeanNative.Transform.Decision.Basic
 import LeanNative.Transform.WordPeephole
 
-/-! Decision records of `WordPeephole`: every word operation is a site. The outcome is read off
-`rewriteOp` itself; only the reason for an unchanged operation is worked out here. -/
+/-! Decision records of `WordPeephole`: every word operation is a site. The outcome is the result of
+`rewriteOp`: the pass has no other answer, so there is no finer reason. -/
 
 namespace LeanNative.Transform.Decision.WordPeephole
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Transform.WordPeephole
 
 inductive Reason where
-  | noRule
-  | operandsUnknown
-  | noIdentity (constant : Nat)
-  deriving Repr, DecidableEq
+  /-- `rewriteOp` returned the operation as it was. -/
+  | unchanged
 
 instance : Explains Reason where
-  code | .noRule => "no-rule" | .operandsUnknown => "operands-unknown" | .noIdentity _ => "no-identity"
-  refusal | .noIdentity _ => true | _ => false
-  numbers | .noIdentity c => [("constant", c)] | _ => []
-  codes := [("no-rule", false), ("operands-unknown", false), ("no-identity", true)]
-  code_mem r := by cases r <;> simp
+  code | .unchanged => "unchanged"
+  codes := ["unchanged"]
+  code_mem r := by cases r; simp
 
 /-- Operations on words. Copies and operations on objects are no sites. -/
 def isWordOp : PrimOp → Bool
   | .copy | .box _ | .unbox _ | .projObj _ | .projScalar .. | .ctorTag | .isShared | .fnAddr _ => false
   | _ => true
 
-/-- Why `rewriteOp` left the operation alone. Like it, this only sees constants of the operation's own size, and a
-constant on the left only if the operands may be swapped. A constant always settles `not` and `neg`, and a known
-condition a `select`. -/
-def unchanged (wenv : WordEnv) (op : PrimOp) (args : List VarId) : Reason :=
-  let given (s : ScalarTy) (xs : List VarId) : Reason :=
-    ((xs.findSome? (lookupConst? wenv · s)).map (.noIdentity ·.toNat)).getD .operandsUnknown
-  match op, args with
-  | .add s, [_, _] | .mul s, [_, _] | .band s, [_, _] | .bor s, [_, _] | .bxor s, [_, _] => given s args
-  | .sub s, [_, b] | .udiv s, [_, b] | .urem s, [_, b] | .shl s, [_, b] | .lshr s, [_, b] => given s [b]
-  | .not _, [_] | .neg _, [_] | .select _, [_, _, _] => .operandsUnknown
-  | _, _ => .noRule
-
 def judge (wenv : WordEnv) (dst : VarId) (op : PrimOp) (args : List VarId) : Log Reason :=
   if isWordOp op then
-    [⟨.word, dst, if rewriteOp wenv op args = .op op args then some (unchanged wenv op args) else none⟩]
+    [⟨.word, dst, if rewriteOp wenv op args = .op op args then some .unchanged else none⟩]
   else []
 
 mutual

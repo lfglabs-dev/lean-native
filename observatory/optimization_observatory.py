@@ -20,8 +20,8 @@ OUT_JSON = OBS_DIR / "evidence" / "optimization_observatory.json"
 OUT_MD = OBS_DIR / "OPTIMIZATION_REPORT.md"
 SCHEMA = "lean-native.optimization_observatory.v1"
 DECISIONS_JSON = OBS_DIR / "evidence" / "optimization_decisions.json"
-DECISIONS_SCHEMA = "lean-native.optimization_decisions.v1"
-FACTS_SCHEMA = "lean-native-opt-facts/1"
+DECISIONS_SCHEMA = "lean-native.optimization_decisions.v2"
+FACTS_SCHEMA = "lean-native-opt-facts/3"
 
 SEALED_HOLDOUT_IDS = (
     "calculator", "edit_distance", "hashmap_churn", "priority_queue",
@@ -115,7 +115,7 @@ def collect_consolidation_ledger(root: Path = REPO_ROOT) -> dict:
     ai = (root / "LeanNative/Analysis/AiPcc.lean").read_text()
     pipe_ref = (root / "LeanNative/Proofs/Passes/PipelineRefines.lean").read_text()
     unbox = (root / "LeanNative/Transform/UnboxScalarTuple.lean").read_text()
-    join_args = (root / "LeanNative/Transform/ScalarJoinArgs.lean").read_text()
+    join_args = "".join((root / f"LeanNative/Transform/{n}.lean").read_text() for n in ("ScalarJoinArgs", "JoinSink"))
     countdown = (root / "LeanNative/Transform/NatCountdownSpec.lean").read_text()
 
     rewrite_op_block = wp.split("def rewriteOp", 1)[1].split("def opFacts", 1)[0]
@@ -240,18 +240,22 @@ def decision_catalog(root: Path = REPO_ROOT) -> list[dict]:
     """The stages of `defaultPasses` with the closed reason list of each pass, read from the Lean sources."""
     strip = lambda p: re.sub(r"/-.*?-/|--[^\n]*", "", (root / p).read_text(), flags=re.S)
     default = strip("LeanNative/Transform/Pipeline.lean").split("def defaultPasses", 1)[1].split("\ndef ", 1)[0]
-    recorded = dict(re.findall(r'name := "([^"]+)"[^}]*\}\s*reasons := Explains\.codes (\w+)\.Reason',
-                               strip("LeanNative/Transform/Decision/Pipeline.lean")))
+    # A walk that stopped has one reason. The evidence splits it by the instruction, whose names stand in `place`.
+    stops = re.findall(r'instruction := "([^"]+)"', strip("LeanNative/Transform/Decision/Basic.lean"))
+    recorded = {name: re.findall(r"Explains\.codes (?:Transform\.)?(\w+)\.", reasons) for name, reasons in re.findall(
+        r'name := "([^"]+)"[^}]*\}\s*reasons := (.*?)\n  trace', strip("LeanNative/Transform/Decision/Pipeline.lean"), re.S)}
     stages = []
     for name in re.findall(r'name := "([^"]+)"', default):
-        if name not in recorded:
+        if not recorded.get(name):
             raise ValueError(f"default pass {name} has no decision records")
-        listed = re.search(r"\n  codes := \[(.*?)\]\n", strip(f"LeanNative/Transform/Decision/{recorded[name]}.lean"), re.S)
-        codes = {c: ("refused" if r == "true" else "not_eligible")
-                 for c, r in re.findall(r'\("([^"]+)", (true|false)\)', listed.group(1) if listed else "")}
-        if not codes:
-            raise ValueError(f"no reason list found for {name}")
-        stages.append({"pass": name, "reasons": codes})
+        reasons, walks = [], False
+        for source in recorded[name]:
+            listed = re.search(r"\n *codes :=\s*\[(.*?)(, stopped)?\]\n", strip(f"LeanNative/Transform/Decision/{source}.lean"), re.S)
+            if not listed:
+                raise ValueError(f"no reason list found for {name}")
+            reasons += re.findall(r'"([^"]+)"', listed.group(1))
+            walks = walks or bool(listed.group(2))
+        stages.append({"pass": name, "reasons": list(dict.fromkeys(reasons)), "stops": [f"stopped-at-{x}" for x in stops] if walks else []})
     return stages
 
 
@@ -283,15 +287,14 @@ def check_decisions(ev: dict, catalog: list[dict]) -> None:
             if abs(share - row["stock_time"]["permille"]) > len(cells) * row["programs"] or share > 1000 * row["profiled"] + len(cells):
                 raise ValueError(f"{row['id']}: the time in stock functions does not add up")
             for i, (s, c) in enumerate(zip(row["stages"], catalog)):
-                where, total = f"{row['id']}, stage {i} ({s['pass']})", {"refused": 0, "not_eligible": 0}
-                for reason, cell in s["reasons"].items():
-                    if reason not in c["reasons"]:
+                where = f"{row['id']}, stage {i} ({s['pass']})"
+                for reason in s["reasons"]:
+                    if reason not in c["reasons"] + c["stops"]:
                         raise ValueError(f"{where}: unknown reason {reason}")
-                    total[c["reasons"][reason]] += cell["sites"]
-                if any(s[k] != total[k] for k in total):
-                    raise ValueError(f"{where}: reasons do not add up to the refused and not eligible sites")
-                if s["considered"] != s["applied"] + s["refused"] + s["not_eligible"]:
-                    raise ValueError(f"{where}: applied + refused + not eligible is not considered")
+                if s["not_applied"] != sum(cell["sites"] for cell in s["reasons"].values()):
+                    raise ValueError(f"{where}: reasons do not add up to the sites without a rewrite")
+                if s["considered"] != s["applied"] + s["not_applied"]:
+                    raise ValueError(f"{where}: applied + not applied is not considered")
 
 
 STOCK_KINDS = ("never_reached_a_pass", "fell_back_after_the_passes")
@@ -362,10 +365,11 @@ def decision_row(name: str, facts: dict, profile: dict | None) -> dict:
     for s in facts["stages"]:
         by_reason: dict[str, list[dict]] = {}
         for x in s["decisions"]:
-            by_reason.setdefault(x.get("reason", ""), []).append(x)
+            reason = x.get("reason", "")
+            by_reason.setdefault(f"stopped-at-{x['at']['instruction']}" if reason == "stopped" else reason, []).append(x)
         applied = cell(by_reason.pop("", []))
-        stages.append({"pass": s["pass"], "considered": s["considered"], "applied": s["applied"], "refused": s["refused"],
-                       "not_eligible": s["not_eligible"], "applied_in": applied,
+        stages.append({"pass": s["pass"], "considered": s["considered"], "applied": s["applied"],
+                       "not_applied": s["not_applied"], "applied_in": applied,
                        "reasons": {r: cell(v) for r, v in sorted(by_reason.items())}})
     return {"id": name, "programs": 1, "profiled": int(bool(samples)), "stages": stages, **stock_functions(facts, profile)}
 
@@ -430,14 +434,14 @@ def summarize_decisions(ev: dict, catalog: list[dict]) -> dict:
     stages = []
     for i, c in enumerate(catalog):
         s, rows = total["stages"][i], []
-        for reason, outcome in c["reasons"].items():
+        for reason in c["reasons"] + [r for r in c["stops"] if r in s["reasons"]]:
             cell = s["reasons"].get(reason, {"sites": 0, "programs": 0})
-            rows.append({"reason": reason, "outcome": outcome, "sites": cell["sites"], "programs": cell["programs"],
+            rows.append({"reason": reason, "sites": cell["sites"], "programs": cell["programs"],
                          "share_of_sites_permille": round(1000 * cell["sites"] / s["considered"]) if s["considered"] else 0,
                          "programs_by_group": {g: sums[g]["stages"][i]["reasons"].get(reason, {"programs": 0})["programs"]
                                                for g in CORPUS_GROUPS},
                          "mean_time_permille": mean(cell)})
-        stages.append({"stage": i, "pass": c["pass"], **{k: s[k] for k in ("considered", "applied", "refused", "not_eligible")},
+        stages.append({"stage": i, "pass": c["pass"], **{k: s[k] for k in ("considered", "applied", "not_applied")},
                        "programs_applied": s["applied_in"]["programs"], "mean_time_permille_applied": mean(s["applied_in"]),
                        "reasons": sorted(rows, key=lambda r: (-r["sites"], r["reason"]))})
     return {"collected_from": ev["collected_from"], "programs": {g: sums[g]["programs"] for g in CORPUS_GROUPS},
@@ -460,36 +464,36 @@ def render_decisions(d: dict) -> list[str]:
     pr, n, src = d["programs"], sum(d["programs"].values()), d["collected_from"]
     time = lambda v: "no profile" if v is None else f"{v / 10:.1f} %"
     lines = [
-        "", "## 4. Considered, Applied and Refused Sites", "",
+        "", "## 4. Sites with and without a Rewrite", "",
         f"`emit-llvm --opt-facts` over {n} programs: {pr['ordinary'] + pr['ordinary_held_out']} ordinary programs "
         f"({pr['ordinary_held_out']} held out, only in the sums), {pr['native_benchmarks']} of native-benchmarks (with its harness), "
         f"{pr['real_world']} real modules. Compiler `{src['lean_native'][:12]}`, ordinary suite `{src['ordinary'][:12]}`, "
         f"native-benchmarks `{src['native_benchmarks'][:12]}`. Later compiler changes show only after a new `--collect-decisions`.", "",
-        "**These are counts of code sites, not speed.** Refused: the shape was there and a condition stopped the rewrite. "
-        "Not eligible: the shape was not there. A pass that runs twice has two stages and counts a site in both.", "",
+        "**These are counts of code sites, not speed.** A reason is the answer of the pass's own decision, not an "
+        "interpretation; `stopped-at-…` names the instruction where its walk ended. A pass that runs twice has two stages and counts a site in both.", "",
         f"Time column: mean share of CPU samples in declarations that hold at least one such site, runtime calls included, over "
         f"{sum(d['profiled'].values())} profiled programs. It says where the code is hot, is no gain estimate, and does not add up. "
         f"No profile exists for {n - sum(d['profiled'].values())} programs"
         + (" (the real modules, which have no `main`)." if d["profiled"]["real_world"] == 0 and sum(d["profiled"].values()) == n - pr["real_world"] else "."), "",
-        "| Stage | Pass | Considered | Applied | Refused | Not eligible | Programs with a rewrite | Time in rewritten declarations |",
-        "| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Stage | Pass | Considered | Applied | Not applied | Programs with a rewrite | Time in rewritten declarations |",
+        "| ---: | :--- | ---: | ---: | ---: | ---: | ---: |",
     ]
     for s in d["stages"]:
-        lines.append(f"| {s['stage']} | `{s['pass']}` | {s['considered']} | {s['applied']} | {s['refused']} | {s['not_eligible']} | "
+        lines.append(f"| {s['stage']} | `{s['pass']}` | {s['considered']} | {s['applied']} | {s['not_applied']} | "
                      f"{s['programs_applied']} of {n} | {time(s['mean_time_permille_applied'])} |")
     lines += ["", "Programs: all (ordinary open / ordinary held out / native-benchmarks / real modules).", "",
-              "| Stage | Pass | Reason | Outcome | Sites | Share of the stage's sites | Programs | Time in such declarations |",
-              "| ---: | :--- | :--- | :--- | ---: | ---: | :--- | ---: |"]
+              "| Stage | Pass | Reason | Sites | Share of the stage's sites | Programs | Time in such declarations |",
+              "| ---: | :--- | :--- | ---: | ---: | :--- | ---: |"]
     shown: dict[str, dict] = {}
     for s in d["stages"]:
         seen = [r for r in s["reasons"] if r["sites"]]
         if seen and s["pass"] in shown and shown[s["pass"]]["reasons"] == s["reasons"]:
-            lines.append(f"| {s['stage']} | `{s['pass']}` | same rows as stage {shown[s['pass']]['stage']} | | | | | |")
+            lines.append(f"| {s['stage']} | `{s['pass']}` | same rows as stage {shown[s['pass']]['stage']} | | | | |")
             continue
         shown[s["pass"]] = s
         for r in seen:
             split = " / ".join(str(r["programs_by_group"][g]) for g in CORPUS_GROUPS)
-            lines.append(f"| {s['stage']} | `{s['pass']}` | `{r['reason']}` | {r['outcome'].replace('_', ' ')} | {r['sites']} | "
+            lines.append(f"| {s['stage']} | `{s['pass']}` | `{r['reason']}` | {r['sites']} | "
                          f"{r['share_of_sites_permille'] / 10:.1f} % | {r['programs']} ({split}) | {time(r['mean_time_permille'])} |")
     unseen: dict[str, set] = {}
     for s in d["stages"]:
@@ -676,11 +680,16 @@ def decision_self_test() -> None:
         reasons["free-text"] = reasons.pop(next(iter(reasons)))
 
     def misfile(ev: dict, row: dict) -> None:
-        s = next(s for s in row["stages"] if s["not_eligible"])
-        s["not_eligible"] -= 1
-        s["refused"] += 1
+        s = next(s for s in row["stages"] if s["not_applied"])
+        s["not_applied"] -= 1
+        s["applied"] += 1
+
+    def misplace(ev: dict, row: dict) -> None:
+        reasons = next(s["reasons"] for s, c in zip(row["stages"], catalog) if s["reasons"] and not c["stops"])
+        reasons["stopped-at-return"] = reasons.pop(next(iter(reasons)))
 
     caught("unknown reason free-text", rename)
+    caught("unknown reason stopped-at-return", misplace)
     caught("stages differ from defaultPasses", lambda ev, row: row["stages"].pop() and None)
     caught("stages differ from defaultPasses", lambda ev, row: row["stages"].insert(0, row["stages"].pop()))
     caught("is not considered", lambda ev, row: row["stages"][0].update(considered=row["stages"][0]["considered"] + 1))

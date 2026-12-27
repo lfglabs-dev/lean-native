@@ -1,11 +1,14 @@
-import LeanNative.IR.LNIR0
+import LeanNative.Transform.Stop
 
 /-!
 # Decision Records (`LeanNative.Transform.Decision.Basic`)
 
-A pass receipt says that a declaration changed. A decision record says what a pass did at each site it
-looked at, and if it did nothing, why. Every pass has its own closed inductive type of reasons
-(`Explains`), and its recording version is proved to give the program of the ordinary one.
+A pass receipt says that a declaration changed. A decision record says for each site whether the pass
+rewrote it, and if not, why. No reason is worked out here: a pass decides with one function that returns
+either the new code or its reason, and the record holds that reason. A pass that walks over code returns
+the place where it stopped, and the record names the instruction there.
+
+Every recording version is proved to give the program of the ordinary pass.
 -/
 
 namespace LeanNative.Transform.Decision
@@ -14,81 +17,81 @@ open LeanNative.IR LeanNative.IR.LNIR0
 /-- The places in the code a pass looks at. -/
 inductive SiteKind where
   | call | cases | copy | record | join | box | unbox | objField | scalarField | tuple
-  | retain | release | word | declaration
+  | rcInc | rcDec | word | declaration
   deriving Repr, DecidableEq, Inhabited
 
 def SiteKind.code : SiteKind → String
   | .call => "call" | .cases => "cases" | .copy => "copy" | .record => "record" | .join => "join"
   | .box => "box" | .unbox => "unbox" | .objField => "obj-field" | .scalarField => "scalar-field"
-  | .tuple => "tuple" | .retain => "retain" | .release => "release" | .word => "word"
+  | .tuple => "tuple" | .rcInc => "rc-inc" | .rcDec => "rc-dec" | .word => "word"
   | .declaration => "declaration"
 
-/-- One site: the variable or join point it binds, and why nothing was done there. `none` is an applied rewrite. -/
+/-- The instruction where a walk stopped: its name in the IR, the variable it binds, changes or tests (for a
+join and a jump the join point), and for a call the callee. -/
+structure Place where
+  instruction : String
+  target? : Option Nat := none
+  callee? : Option String := none
+  deriving Repr, DecidableEq
+
+/-- The first instruction of the code that a walk left. -/
+def place : Stop → Place
+  | .letLit d .. => { instruction := "literal", target? := d }
+  | .letOp d .. => { instruction := "operation", target? := d }
+  | .alloc d .. => { instruction := "alloc", target? := d }
+  | .reuse d .. => { instruction := "reuse", target? := d }
+  | .rcInc x .. => { instruction := "rc-inc", target? := x }
+  | .rcDec x .. => { instruction := "rc-dec", target? := x }
+  | .call d _ fn .. => { instruction := "call", target? := d, callee? := fn }
+  | .cases x .. => { instruction := "cases", target? := x }
+  | .jp j .. => { instruction := "join", target? := j }
+  | .jmp j .. => { instruction := "jump", target? := j }
+  | .guard .. => { instruction := "guard" }
+  | .ret x => { instruction := "return", target? := x }
+  | .unreachable => { instruction := "unreachable" }
+
+/-- The one reason of a walk that ended at an instruction it cannot pass. Which one it was is not a reason of its own:
+the record holds the `Place`. -/
+abbrev stopped : String := "stopped"
+
+/-- One site: the variable or join point it is about, and why nothing was done there. `none` is an applied
+rewrite. -/
 structure Decision (ρ : Type) where
   kind : SiteKind
   site : Nat
   why? : Option ρ
-  deriving Repr, DecidableEq
 
 abbrev Log (ρ : Type) := List (Decision ρ)
 
-/-- A closed type of reasons. `refusal` tells a site the pass could have used from one that
-    never had the shape it looks for; `codes` lists every reason there is. -/
+/-- A closed type of reasons. `codes` lists every reason there is. -/
 class Explains (ρ : Type) where
   code : ρ → String
-  refusal : ρ → Bool
-  numbers : ρ → List (String × Nat) := fun _ => []
-  codes : List (String × Bool)
-  code_mem : ∀ r, (code r, refusal r) ∈ codes
+  /-- The code from the instruction where the pass stopped, if the reason is such a place. -/
+  at? : ρ → Option Stop := fun _ => none
+  codes : List String
+  code_mem : ∀ r, code r ∈ codes
 
 /-- The decision at a site from the pass's own answer there. -/
 def judged {ρ α : Type} (kind : SiteKind) (site : Nat) : Except ρ α → Decision ρ
   | .ok _ => ⟨kind, site, none⟩
   | .error r => ⟨kind, site, some r⟩
 
-/-- The first requirement that fails, with its reason. -/
-def firstFailed {ρ : Type} : List (Bool × ρ) → Option ρ
-  | [] => none
-  | (ok, r) :: rest => if ok then firstFailed rest else some r
-
-theorem firstFailed_eq_none {ρ : Type} (needs : List (Bool × ρ)) :
-    firstFailed needs = none ↔ ∀ n ∈ needs, n.1 = true := by
-  induction needs with
-  | nil => simp [firstFailed]
-  | cons n ns ih => obtain ⟨_ | _, r⟩ := n <;> simp [firstFailed, ih]
-
-mutual
-/-- `c` and everything after it, on all paths, as far as no name in `xs` is bound again. A pass that stops early asks
-here whether what it looks for follows at all. -/
-def steps (xs : List VarId) (c : Code) : List Code :=
-  c :: match c with
-    | .letLit d _ _ k | .letOp d _ _ _ k | .alloc d _ _ _ k | .reuse d _ _ _ _ k | .call d _ _ _ k =>
-      if xs.contains d then [] else steps xs k
-    | .rcInc _ _ k | .rcDec _ _ k => steps xs k
-    | .cases _ as df => altSteps xs as ++ optSteps xs df
-    | .jp _ ps b k => (if ps.any (xs.contains ·.id) then [] else steps xs b) ++ steps xs k
-    | .guard _ f r => steps xs f ++ steps xs r
-    | .jmp .. | .ret _ | .unreachable => []
-def altSteps (xs : List VarId) : List (Alt Code) → List Code
+/-- A pass came back to its first `kind` that is still in the code: `why?` replaces the earlier answer there. -/
+def answerAgain {ρ : Type} (kind : SiteKind) (why? : Option ρ) : Log ρ → Log ρ
   | [] => []
-  | .litAlt _ b :: as => steps xs b ++ altSteps xs as
-  | .ctorAlt _ os ss b :: as =>
-    (if (os ++ ss.map Prod.fst).any xs.contains then [] else steps xs b) ++ altSteps xs as
-def optSteps (xs : List VarId) : Option Code → List Code
-  | none => []
-  | some b => steps xs b
-end
+  | d :: log =>
+    if d.kind = kind ∧ d.why?.isSome then { d with why? } :: log else d :: answerAgain kind why? log
 
 /-- A decision with its reason as a code of the pass's list. -/
 structure Record where
   decl : String
   kind : SiteKind
   site : Nat
-  why? : Option (String × Bool × List (String × Nat))
+  why? : Option (String × Option Place)
   deriving Repr, DecidableEq
 
 def record {ρ : Type} [Explains ρ] (decl : String) (d : Decision ρ) : Record :=
-  ⟨decl, d.kind, d.site, d.why?.map fun r => (Explains.code r, Explains.refusal r, Explains.numbers r)⟩
+  ⟨decl, d.kind, d.site, d.why?.map fun r => (Explains.code r, (Explains.at? r).map place)⟩
 
 /-- Record a pass that works declaration by declaration. -/
 def overDecls {ρ : Type} [Explains ρ] (f : Decl → Decl × Log ρ) (m : Module) : Module × List Record :=

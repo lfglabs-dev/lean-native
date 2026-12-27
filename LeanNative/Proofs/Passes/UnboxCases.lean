@@ -26,11 +26,11 @@ def LetOpCase (u : UnboxEnv) (dst : VarId) (ty : LNIRType) (op : PrimOp) (args :
       else .letOp dst .obj (.box s) [src] (unboxCode (u.bindBox dst s src) k))) ∨
   (∃ s src raw, ty = .scalar s ∧ op = .unbox s ∧ args = [src] ∧ s.bits ≤ 32 ∧
     u.lookupBox? src s = some raw ∧ r = .letOp dst (.scalar s) .copy [raw] (unboxCode (u.erase dst) k)) ∨
-  (∃ idx src fv, ty = .obj ∧ op = .projObj idx ∧ args = [src] ∧ u.lookupObjField? src idx = some fv ∧
-    r = .letOp dst .obj .copy [fv] (unboxCode (u.erase dst) k)) ∨
+  (∃ idx src fv, ty = .obj ∧ op = .projObj idx ∧ args = [src] ∧ u.objField? src idx dst k = some fv ∧
+    r = .letOp dst .obj .copy [fv] (unboxCode (u.erase dst).copied k)) ∨
   (∃ s off src fv, ty = .scalar s ∧ op = .projScalar off s ∧ args = [src] ∧
-    u.lookupScalarField? src off s = some fv ∧
-    r = .letOp dst (.scalar s) .copy [fv] (unboxCode (u.erase dst) k)) ∨
+    u.scalarField? src off s = some fv ∧
+    r = .letOp dst (.scalar s) .copy [fv] (unboxCode (u.erase dst).copied k)) ∨
   r = .letOp dst ty op args (unboxCode (u.erase dst) k)
 
 theorem unboxCode_letOp (u : UnboxEnv) (dst : VarId) (ty : LNIRType) (op : PrimOp) (args : List VarId)
@@ -46,24 +46,31 @@ theorem unboxCode_letOp (u : UnboxEnv) (dst : VarId) (ty : LNIRType) (op : PrimO
     · exact .inr (.inr (.inr (.inr hr.symm)))
   · -- unbox
     split at hr
-    · rename_i hc
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-      have e : _ = _ := sty_eq_of_beq hc.1
-      subst e
-      split at hr
-      · exact .inr (.inl ⟨_, _, _, rfl, rfl, rfl, hc.2, by assumption, hr.symm⟩)
-      · exact .inr (.inr (.inr (.inr hr.symm)))
+    · rename_i h
+      unfold UnboxEnv.raw at h
+      split at h
+      · rename_i hc
+        have e : _ = _ := sty_eq_of_beq hc
+        subst e
+        split at h
+        · split at h <;> cases h
+          exact .inr (.inl ⟨_, _, _, rfl, rfl, rfl, by assumption, by assumption, hr.symm⟩)
+        · cases h
+      · cases h
     · exact .inr (.inr (.inr (.inr hr.symm)))
   · split at hr
     · exact .inr (.inr (.inl ⟨_, _, _, rfl, rfl, rfl, by assumption, hr.symm⟩))
     · exact .inr (.inr (.inr (.inr hr.symm)))
   · split at hr
-    · rename_i hc
-      have e : _ = _ := sty_eq_of_beq hc
-      subst e
-      split at hr
-      · exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl, rfl, rfl, by assumption, hr.symm⟩)))
-      · exact .inr (.inr (.inr (.inr hr.symm)))
+    · rename_i h
+      unfold UnboxEnv.field at h
+      split at h
+      · rename_i hc
+        have e : _ = _ := sty_eq_of_beq hc
+        subst e
+        split at h <;> cases h
+        exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl, rfl, rfl, by assumption, hr.symm⟩)))
+      · cases h
     · exact .inr (.inr (.inr (.inr hr.symm)))
   · exact .inr (.inr (.inr (.inr hr.symm)))
 

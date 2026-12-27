@@ -1,17 +1,22 @@
+import LeanNative.Proofs.Par.ParCheck
 import LeanNative.Proofs.Passes.ScalarJoinArgsProofs
 import LeanNative.Proofs.Passes.UnboxPass
 import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.WordPeepholePass
 import LeanNative.Proofs.Passes.PerceusUniqPass
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
+import LeanNative.Proofs.Passes.RangeSpecProofs
+import LeanNative.Proofs.Passes.RangeSpecWitness
+import LeanNative.Proofs.Passes.SignedDivBranchProofs
 
 /-!
-# End-to-end refinement of the ten-stage default pipeline
+# End-to-end refinement of the twelve-stage default pipeline
 
 `optimizeModule` runs `InlineCases`, two copy/unbox rounds with fresh initialization folding
 and scalar join factoring in the first, `PerceusReuse`, `WordPeephole`
-and guarded countdown specialization. The last stage requires the runtime contract and
-a bound accumulator when enabled. The no-match corollary needs neither.
+guarded countdown specialization, range specialization and the branches around signed divisions. The
+countdown and range stages require the runtime contracts, bound parameters, and objects in the parameters
+declared `.obj`, when they rewrite. The no-match corollary needs none of these.
 `ModRefines.optimizeModuleCore_refines_of_passes` needs all passes to be `PassSound` for one
 common `WF`. That is false for `PerceusReuse` with `WF := True` (`perceus_not_passSound_anyOracle`).
 So this file chains the stages directly, and every side condition is stated on the module that
@@ -21,11 +26,13 @@ stage actually receives:
   1. the oracle is address-insensitive (`ExtRename`) and normalizing (`ExtNorm`),
   2. `InlineCases.runModule m` refines `m` under some admission `AdmI` (the single admitted stage,
      to be discharged by the InlineCases simulation), and
-  3. the module Perceus receives, `twoRounds (InlineCases.runModule m)`, is
+  3. the module that is fused, `SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))`, is
      `LocalUnique` (decidable, and implied by `FusionFree`), and
-  4. the external oracle satisfies `ScalarSetter.SetterSpec` and `NatShimSpec`,
+  4. the external oracle satisfies `ScalarSetter.SetterSpec`, `NatShimSpec` and `RangeShimSpec`, and
+  5. the functions outside `m` keep to their C signatures (`ObjExt`): given objects they return an object
+     where the signature says so, and they leave only objects in the object fields of the heap,
 
-  then `(optimizeModule m).1` refines `m` under `pipelineAdm AdmI` and `admitted`.
+  then `(optimizeModule m).1` refines `m` under `pipelineAdm AdmI`, `admitted` and `entryAdm`.
 * **`optimizeModule_refines_of_inlineId`**: the no-countdown theorem when InlineCases is
   the identity on `m`, requiring only the unboxing admission.
 * **`optimizeModule_refines_witness`**: non-vacuity on `pipeModule`, where the whole pipeline really fuses
@@ -44,6 +51,9 @@ open LeanNative.Proofs.Passes.HeapRename
 open LeanNative.Proofs.Passes.PerceusFrag
 open LeanNative.Proofs.Passes.PerceusUniq
 open LeanNative.Proofs.Passes.NatCountdownSpecProofs (NatShimSpec admitted natCountdownSpec_passSound)
+open LeanNative.Proofs.Passes.ObjTypes (ObjExt)
+open LeanNative.Proofs.Passes.RangeSpecRules (RangeShimSpec entryAdm runModule_passSound idle runModule_idle)
+open LeanNative.Analysis (RangePlan.plan)
 
 /-- `ModRefines` is antitone in the admission: a smaller admission set gives a weaker claim. -/
 theorem ModRefines.mono_adm {ext : ExtOracle} {A A' : DeclAdmitted} {m m' : Module}
@@ -100,57 +110,69 @@ def beforeCountdown (m : Module) := WordPeephole.runModule (PerceusReuse.runModu
 
 /-- Identify the actual input of each stage, ignoring receipts. -/
 theorem optimizeModule_fst (m : Module) :
-    (optimizeModule m).1 = NatCountdownSpec.runModule (beforeCountdown m) := by
+    (optimizeModule m).1 =
+      SignedDivBranch.runModule (RangeSpec.runModule RangePlan.plan (NatCountdownSpec.runModule (beforeCountdown m))) := by
   rw [← optimizeModuleCore_eq]; rfl
+
+/-- No stage changes the signatures of the functions outside the module. -/
+theorem beforeCountdown_externSigs (m : Module) : (beforeCountdown m).externSigs = m.externSigs := rfl
 
 private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (twoRounds (InlineCases.runModule m))) :
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m)))) :
     ModRefines ext (pipelineAdm AdmI) m (beforeCountdown m) := by
   have h1 := ModRefines.mono_adm (A' := pipelineAdm AdmI) (fun _ _ _ _ _ hA => hA.1) hInline
   have h2 := ModRefines.mono_adm (A' := pipelineAdm AdmI) (fun _ _ _ _ _ hA => hA.2)
     (twoRounds_refines hX hN (InlineCases.runModule m) (.inl hSet))
   have h3 := ModRefines.mono_adm (A' := pipelineAdm AdmI)
-    (fun _ _ _ _ _ hA => unboxAdm_perceusAdm hA.2) (perceus_modRefines_of_localUnique hX _ hLU)
+    (fun _ _ _ _ _ hA => unboxAdm_perceusAdm hA.2) (perceusReuse_modRefines_of_localUnique hX _ hLU)
   have h4 := ModRefines.mono_adm (A' := pipelineAdm AdmI)
     (fun _ _ _ _ _ hA => unboxAdm_wpAdm hA.2)
     ((WordPeepholePass.wordPeephole_passSound hN
       (PerceusReuse.runModule (twoRounds (InlineCases.runModule m))) trivial).2)
   exact (h1.trans h2).trans (h3.trans h4)
 
-/-- All ten stages refine the input under the shim laws and both entry admissions. -/
+/-- All twelve stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
 theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (twoRounds (InlineCases.runModule m))) (spec : NatShimSpec ext) :
-    ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h)
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m)))) (spec : NatShimSpec ext)
+    (range : RangeShimSpec ext) (objects : ObjExt m.externSigs ext) :
+    ModRefines ext (fun f ps r e h => pipelineAdm AdmI f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
       m (optimizeModule m).1 := by
   rw [optimizeModule_fst]
-  exact (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) (before_refines hX hN hSet hInline hLU)).trans
-    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2) (natCountdownSpec_passSound spec _ trivial).2)
+  have count := natCountdownSpec_passSound spec (beforeCountdown m) objects
+  exact (((ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) (before_refines hX hN hSet hInline hLU)).trans
+    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2.1) count.2)).trans
+    (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2.2) (runModule_passSound range _ _ count.1).2)).trans
+    (ModRefines.mono_adm (fun _ _ _ _ _ _ => trivial) (SignedDivBranchProofs.signedDivBranch_passSound ext (fun _ _ _ _ _ => True) _ trivial).2)
 
 theorem optimizeModule_refines_noCountdown {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
     (hInline : ModRefines ext AdmI m (InlineCases.runModule m))
-    (hLU : LocalUnique (twoRounds (InlineCases.runModule m)))
-    (off : NatCountdownSpec.enabled (beforeCountdown m) = false) :
+    (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds (InlineCases.runModule m))))
+    (off : NatCountdownSpec.enabled (beforeCountdown m) = false)
+    (keep : idle RangePlan.plan (beforeCountdown m) = true) :
     ModRefines ext (pipelineAdm AdmI) m (optimizeModule m).1 := by
   rw [optimizeModule_fst, NatCountdownSpec.runModule, off]
-  exact before_refines hX hN hSet hInline hLU
+  simp only [Bool.false_eq_true, ↓reduceIte, runModule_idle keep]
+  exact (before_refines hX hN hSet hInline hLU).trans
+    (SignedDivBranchProofs.signedDivBranch_passSound ext _ _ trivial).2
 
 /-- When InlineCases leaves `m` unchanged, no InlineCases admission is needed. -/
 theorem optimizeModule_refines_of_inlineId {ext : ExtOracle} {m : Module}
     (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m)) (hN : ∀ m, ExtNorm (progOf ext m))
     (hSet : ScalarSetter.SetterSpec ext)
-    (hId : InlineCases.runModule m = m) (hLU : LocalUnique (twoRounds m))
-    (off : NatCountdownSpec.enabled (beforeCountdown m) = false) :
+    (hId : InlineCases.runModule m = m) (hLU : LocalUnique (SinkBoxDrop.runModule (twoRounds m)))
+    (off : NatCountdownSpec.enabled (beforeCountdown m) = false)
+    (keep : idle RangePlan.plan (beforeCountdown m) = true) :
     ModRefines ext UnboxSim.unboxAdm m (optimizeModule m).1 := by
   have hR := optimizeModule_refines_noCountdown (AdmI := fun _ _ _ _ _ => True) hX hN hSet
-    (by rw [hId]; exact ModRefines.refl _ _ _) (by rw [hId]; exact hLU) off
+    (by rw [hId]; exact ModRefines.refl _ _ _) (by rw [hId]; exact hLU) off keep
   exact ModRefines.mono_adm (fun _ _ _ _ _ hA => ⟨trivial, hA⟩) hR
 
 /-- Witness module `f () := let x1 := 7; x0 := ctor0 [] [x1]; x3 := x0.scalar[8]; dec x0;
@@ -164,7 +186,7 @@ def pipeModule : Module :=
 
 theorem pipeModule_inlineId : InlineCases.runModule pipeModule = pipeModule := rfl
 
-theorem pipeModule_unbox_localUnique : LocalUnique (twoRounds pipeModule) := by
+theorem pipeModule_unbox_localUnique : LocalUnique (SinkBoxDrop.runModule (twoRounds pipeModule)) := by
   decide
 
 /-- The pipeline output on `pipeModule` really contains the fused `reuse`. -/
@@ -177,22 +199,69 @@ theorem optimizeModule_pipe_fuses : (optimizeModule pipeModule).1.decls.map (·.
 theorem optimizeModule_refines_witness :
     ModRefines (fun _ _ _ _ => False) UnboxSim.unboxAdm pipeModule (optimizeModule pipeModule).1 :=
   optimizeModule_refines_of_inlineId PerceusSim.perceus_extRename_false (fun _ _ _ _ _ hF _ _ => hF)
-    ScalarSetter.spec_none pipeModule_inlineId pipeModule_unbox_localUnique rfl
+    ScalarSetter.spec_none pipeModule_inlineId pipeModule_unbox_localUnique rfl rfl
 
 open LeanNative.Transform.NatCountdownSpec LeanNative.Proofs.Passes.NatCountdownSpecProofs
+open LeanNative.Transform.RangeSpec (ofNat sizes)
+
+/-- What unboxing yields; any word would do for a value that is not immediate. -/
+def tag : Val → Nat
+  | .imm n => n
+  | _ => 0
 
 /-- Omit the mutant countermodel's address-sensitive pointer clause for heap renaming. -/
 def model' : ExtOracle
   | "lean_native_rt_is_scalar", [v], h, q => q (.word .i8 (if small v then 1 else 0)) h
-  | "lean_native_rt_unbox", [.imm n], h, q => q (word n) h
+  | "lean_native_rt_unbox", [v], h, q => q (word (tag v)) h
+  | "lean_native_rt_box", [.word .i64 w], h, q => q (.imm w.toNat) h
   | "lean_native_rt_nat_dec_eq", [.imm n,.imm b], h, q => q (.word .i8 (if n = b then 1 else 0)) h
   | "lean_native_rt_nat_sub", [.imm n,.imm b], h, q => q (.imm (n-b)) h
+  | "lean_native_rt_nat_add", [.imm n,.imm b], h, q => q (.imm (n+b)) h
+  | "lean_native_rt_nat_dec_lt", [.imm n,.imm b], h, q => q (.word .i8 (if n < b then 1 else 0)) h
   | "lean_native_rt_uint64_of_nat", [.imm n], h, q => q (word n) h
   | _, _, _, _ => False
 
 theorem model'_spec : NatShimSpec model' := by constructor <;> intros <;> rfl
 
+theorem model'_range : RangeShimSpec model' where
+  test _ _ _ _ hq := hq
+  unbox v _ := ⟨_, fun _ hv _ => by rw [hv]; rfl, fun _ hq => hq⟩
+  box n hn h Q hq := by
+    show Q (.imm (BitVec.ofNat 64 n).toNat) h
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; exact hq
+  arith op n m _ _ _ h Q hc := by cases op <;> first | exact hc | exact False.elim hc
+  cmp op n m _ _ h Q hc := by
+    cases op
+    · simpa [LeanNative.Analysis.RangeFacts.Cmp.eval] using (show Q (.word .i8 (if n < m then 1 else 0)) h from hc)
+    · exact False.elim hc
+    · simpa [LeanNative.Analysis.RangeFacts.Cmp.eval] using (show Q (.word .i8 (if n = m then 1 else 0)) h from hc)
+  ofNat f s hf n _ h Q hc := by
+    simp only [ofNat, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
+    rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      first | (rw [AiPccJoinProofs.i64_clamp]; exact hc) | exact False.elim hc
+  toNat f s hf v h Q hc := by
+    simp only [RangeSpec.toNat, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
+    rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact False.elim hc
+  size f hi hf v h Q hc := by
+    simp only [sizes, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hf
+    rcases hf with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> exact False.elim hc
+
+/-- The model keeps to the C signatures, so `ObjExt` can be met together with the shim laws. -/
+theorem model'_objExt (sigs) : ObjExt sigs model' := by
+  intro f s hs vs h Q _ hh he
+  unfold model' at he
+  split at he <;> first
+    | exact he.elim
+    | (cases hs; exact ⟨he, fun hb => (by first | rfl | exact absurd hb (by decide)), hh⟩)
+
 private theorem small_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : small w = small v := by
+  cases v <;> simp only [ValRel] at hr
+  · subst hr; rfl
+  · subst hr; rfl
+  · obtain ⟨b, _, rfl⟩ := hr; rfl
+  · subst hr; rfl
+
+private theorem tag_rel {ρ : AMap} {v w : Val} (hr : ValRel ρ v w) : tag w = tag v := by
   cases v <;> simp only [ValRel] at hr
   · subst hr; rfl
   · subst hr; rfl
@@ -214,16 +283,23 @@ theorem model'_rename (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf model' 
       exact keep _ hc (fun _ => rfl)
   · match args', hV with
     | [w], hV =>
+      simp only [ValsRel, and_true] at hV
+      show Lift n₀ ρ Q (word (tag w)) hO
+      rw [tag_rel hV]
+      exact keep _ hc (fun _ => rfl)
+  · match args', hV with
+    | [w], hV =>
       simp only [ValsRel, ValRel, and_true] at hV; subst hV
       exact keep _ hc (fun _ => rfl)
   · match args', hV with
     | [w1, w2], hV =>
       simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
       exact keep _ hc (fun _ => rfl)
-  · match args', hV with
-    | [w1, w2], hV =>
-      simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
-      exact keep _ hc (fun _ => rfl)
+  iterate 3
+    · match args', hV with
+      | [w1, w2], hV =>
+        simp only [ValsRel, ValRel, and_true] at hV; obtain ⟨rfl, rfl⟩ := hV
+        exact keep _ hc (fun _ => rfl)
   · match args', hV with
     | [w], hV =>
       simp only [ValsRel, ValRel, and_true] at hV; subst hV
@@ -241,26 +317,49 @@ theorem model'_norm (m : Module) : ExtNorm (progOf model' m) := by
   split at hc
   · exact ⟨hc, i8bit _, hh⟩
   · exact ⟨hc, AiPccJoinProofs.i64_clamp _, hh⟩
+  · exact ⟨hc, trivial, hh⟩
   · exact ⟨hc, i8bit _, hh⟩
   · exact ⟨hc, trivial, hh⟩
+  · exact ⟨hc, trivial, hh⟩
+  · exact ⟨hc, i8bit _, hh⟩
   · exact ⟨hc, AiPccJoinProofs.i64_clamp _, hh⟩
   · exact absurd hc id
 
 theorem model'_setter : ScalarSetter.SetterSpec model' := by
-  intro s fn h tag pre post old off v Q hf _ _ hc
+  intro s fn h tag os pre post old off v Q hf _ _ hc
   cases s <;> cases hf <;> exact False.elim hc
 
 /-- The pipeline premises hold together on an input that reaches the guarded loop. -/
 theorem joint_firing :
     ModRefines model'
-      (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ admitted f ps r e h)
+      (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
       ref (optimizeModule ref).1 ∧
     (optimizeModule ref).1 = singleton (guarded (source exampleTail) inner) := by
-  refine ⟨optimizeModule_refines model'_rename model'_norm model'_setter ?_ ?_ model'_spec, ?_⟩
+  refine ⟨optimizeModule_refines model'_rename model'_norm model'_setter ?_ ?_ model'_spec model'_range
+    (model'_objExt _), ?_⟩
   · have : InlineCases.runModule ref = ref := rfl
     rw [this]; exact ModRefines.refl _ _ _
   · decide
   · rw [← optimizeModuleCore_eq]; rfl
+
+/-- `f i n acc := if i < n then f (i + 1) n (acc + 1) else acc`. -/
+def counting : Module := RangeSpecWitness.alone RangeSpecWitness.count
+
+/-- The same premises hold together on a loop that the range stage rewrites and the countdown stage does not. -/
+theorem range_firing :
+    ModRefines model'
+      (fun f ps r e h => pipelineAdm (fun _ _ _ _ _ => True) f ps r e h ∧ admitted f ps r e h ∧ entryAdm f ps r e h)
+      counting (optimizeModule counting).1 ∧
+    NatCountdownSpec.enabled (beforeCountdown counting) = false ∧
+    ((optimizeModule counting).1.decls.map (·.body) ==
+      (NatCountdownSpec.runModule (beforeCountdown counting)).decls.map (·.body)) = false := by
+  refine ⟨optimizeModule_refines model'_rename model'_norm model'_setter ?_ ?_ model'_spec model'_range
+    (model'_objExt _), ?_, ?_⟩
+  · have : InlineCases.runModule counting = counting := by rfl
+    rw [this]; exact ModRefines.refl _ _ _
+  · decide
+  · decide +kernel
+  · rw [optimizeModule_fst]; decide +kernel
 
 /-- A real setter, projection and drop, with no countdown or inlining. -/
 def initModule : Module :=
@@ -279,7 +378,7 @@ theorem init_firing :
       [.letLit 1 (.scalar .i32) (.word .i32 0) <|
        .letLit 3 (.scalar .i32) (.word .i32 0) <| .letLit 4 .unit .unit (.ret 0)] := by
   refine ⟨optimizeModule_refines_of_inlineId ScalarSetter.model_extRename ScalarSetter.model_extNorm
-    ScalarSetter.model_spec rfl ?_ rfl, ?_⟩
+    ScalarSetter.model_spec rfl ?_ rfl rfl, ?_⟩
   · decide
   · rw [← optimizeModuleCore_eq]; rfl
 
@@ -302,16 +401,24 @@ def joinModule : Module :=
           .letLit 11 (.scalar .i32) (.word .i32 0) <|
           .call 12 .unit "lean_native_rt_ctor_set_uint64" [8,11,1] (.jmp 1 [8])] none }] }
 
+theorem oneBody {bs : List Code} {c : Code}
+    (h : (match bs with | [b] => b.exactEq c | _ => false) = true) : bs = [c] := by
+  split at h
+  · rw [Code.exactEq_sound _ _ h]
+  · contradiction
+
 theorem join_firing :
     ModRefines ScalarSetter.model UnboxSim.unboxAdm joinModule (optimizeModule joinModule).1 ∧
     (optimizeModule joinModule).1.decls.map (·.body) =
-      [.jp 1 [{ id := 19, ty := .scalar .i64 }, { id := 20, ty := .scalar .i32 }] (.ret 20) <|
-        .cases 0 [.litAlt (.word .i8 0) (.jmp 1 [1,2]),
+      [.jp 1 [{ id := 4, ty := .scalar .i32 }] (.ret 4) <|
+        .cases 0 [.litAlt (.word .i8 0) (.jmp 1 [2]),
           .litAlt (.word .i8 1) <| .letLit 6 (.scalar .i64) (.word .i64 0) <|
-            .letLit 7 (.scalar .i32) (.word .i32 0) (.jmp 1 [1,2])] none] := by
+            .letLit 7 (.scalar .i32) (.word .i32 0) <| .letLit 9 (.scalar .i32) (.word .i32 8) <|
+            .letLit 10 .unit .unit <| .letLit 11 (.scalar .i32) (.word .i32 0) <|
+            .letLit 12 .unit .unit (.jmp 1 [2])] none] := by
   refine ⟨optimizeModule_refines_of_inlineId ScalarSetter.model_extRename ScalarSetter.model_extNorm
-    ScalarSetter.model_spec rfl ?_ rfl, ?_⟩
-  · decide
-  · rw [← optimizeModuleCore_eq]; rfl
+    ScalarSetter.model_spec rfl ?_ (by decide +kernel) (by decide +kernel), ?_⟩
+  · decide +kernel
+  · rw [← optimizeModuleCore_eq]; exact oneBody (by decide +kernel)
 
 end LeanNative.Proofs.Passes.PipelineRefines

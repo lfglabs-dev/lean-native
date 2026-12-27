@@ -155,7 +155,6 @@ structure Installed where
   module : LNIR0.Module
   receipt : BackendReceipt
   stockC : String
-  stats : ArtifactCache.DeclCacheStats
   text : String
   fields : List (String × Json)
 
@@ -184,10 +183,10 @@ def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (l
     if let some why := Gate.closedRefusal f a.k closed then throw why
     let calls := KernelOffer.callers f closed p.stockC
     if calls.isEmpty then throw "install: no call is left"
-    let some (text, stats) ← ArtifactCache.emitCachedModuleLLVMExtAttr? closed arch ltoMode | throw "llvm: not lowered"
+    let some text := LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? closed arch | throw "llvm: not lowered"
     if let some why := Gate.textRefusal f closed arch text then throw why
     return {
-      module := closed, receipt := { receipt with staticRuntime := p.staticRuntime }, stockC := p.stockC, stats, text
+      module := closed, receipt := { receipt with staticRuntime := p.staticRuntime }, stockC := p.stockC, text
       fields := handover.append [("path", "kernel"), ("decl", f), ("source", toString fn), ("theorem", table.thm),
         ("statement", toString a.statement), ("k", (repr a.k).pretty 1000000), ("calls", toJson calls),
         ("table", Json.mkObj [("Main", table.main), (toString proofModule, table.proof)]),

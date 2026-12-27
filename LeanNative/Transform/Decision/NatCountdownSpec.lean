@@ -7,53 +7,40 @@ namespace LeanNative.Transform.Decision.NatCountdownSpec
 open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Transform.NatCountdownSpec
 
 inductive Reason where
-  | notRecursive
-  | signature
-  | noNatTest
-  | stepNotScalar
+  /-- The pass's own reason for this declaration. -/
+  | kept (why : Kept)
+  /-- A function of the module has the name of a runtime function that the loop calls. -/
   | runtimeRedefined
-  deriving Repr, DecidableEq
+  /-- Somewhere in the module a variable declared as an object is not known to hold one (`ObjTypes.typed`). -/
+  | untyped
 
 instance : Explains Reason where
   code
-    | .notRecursive => "not-recursive" | .signature => "signature" | .noNatTest => "no-nat-test"
-    | .stepNotScalar => "step-not-scalar" | .runtimeRedefined => "runtime-function-redefined"
-  refusal | .stepNotScalar | .runtimeRedefined => true | _ => false
-  codes := [("not-recursive", false), ("signature", false), ("no-nat-test", false),
-    ("step-not-scalar", true), ("runtime-function-redefined", true)]
-  code_mem r := by cases r <;> simp
+    | .kept .shape => "other-shape" | .kept (.step _) => stopped
+    | .runtimeRedefined => "runtime-function-redefined" | .untyped => "object-types-not-certain"
+  at? | .kept (.step at_) => some at_ | _ => none
+  codes := ["other-shape", "runtime-function-redefined", "object-types-not-certain", stopped]
+  code_mem r := by rcases r with (_ | _) | _ | _ <;> simp
 
-/-- `candidate` with the reason for a refusal: the first of its patterns that does not fit. -/
-def explain (d : Decl) : Except Reason Code :=
-  match candidate d with
-  | some j => .ok j
-  | none => .error (match d.params, d.retTy with
-      | [⟨0, _, .obj, false⟩, ⟨1, _, .scalar .i64, false⟩], .scalar .i64 =>
-        if !d.recursive then .notRecursive else if (extract d.body).isNone then .noNatTest else .stepNotScalar
-      | _, _ => .signature)
-
-theorem explain_eq (d : Decl) : (explain d).toOption = candidate d := by
-  unfold explain; split <;> simp_all [Except.toOption]
-
-def judge (isClear : Bool) (d : Decl) : Decision Reason :=
-  match explain d with
-  | .ok _ => ⟨.declaration, 0, if isClear then none else some .runtimeRedefined⟩
-  | .error why => ⟨.declaration, 0, some why⟩
+def judge (isClear isTyped : Bool) (d : Decl) : Decision Reason :=
+  match countdown d with
+  | .ok _ => ⟨.declaration, 0, if !isClear then some .runtimeRedefined else if !isTyped then some .untyped else none⟩
+  | .error why => ⟨.declaration, 0, some (.kept why)⟩
 
 def trace (m : Module) : Module × List Record :=
   let isClear := decide (clear m)
-  (runModule m, m.decls.map fun d => record d.name (judge isClear d))
+  let isTyped := Analysis.ObjTypes.typed m
+  (runModule m, m.decls.map fun d => record d.name (judge isClear isTyped d))
 
 /-- An applied record is exactly a declaration the module's own test lets through. -/
 theorem judge_applied (m : Module) {d : Decl} (hd : d ∈ m.decls) :
-    (judge (decide (clear m)) d).why? = none ↔ (enabled m = true ∧ (candidate d).isSome = true) := by
-  have h := explain_eq d
+    (judge (decide (clear m)) (Analysis.ObjTypes.typed m) d).why? = none ↔ (enabled m = true ∧ (candidate d).isSome = true) := by
   unfold judge enabled
-  cases hx : explain d with
-  | error why => simp_all [Except.toOption]
+  cases hx : countdown d with
+  | error why => simp [candidate, hx]
   | ok j =>
-    have hc : (candidate d).isSome = true := by rw [← h, hx]; rfl
-    by_cases hm : clear m <;> simp [hm, hc]
-    exact ⟨d, hd, hc⟩
+    have hc : (candidate d).isSome = true := by simp [candidate, hx]
+    have hany : m.decls.any (fun d => (candidate d).isSome) = true := List.any_eq_true.mpr ⟨d, hd, hc⟩
+    by_cases hm : clear m <;> cases ht : Analysis.ObjTypes.typed m <;> simp [hm, hc, hany]
 
 end LeanNative.Transform.Decision.NatCountdownSpec

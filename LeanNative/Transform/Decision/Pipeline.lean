@@ -4,7 +4,9 @@ import LeanNative.Transform.Decision.FoldScalarInit
 import LeanNative.Transform.Decision.InlineCases
 import LeanNative.Transform.Decision.NatCountdownSpec
 import LeanNative.Transform.Decision.PerceusReuse
+import LeanNative.Transform.Decision.RangeSpec
 import LeanNative.Transform.Decision.ScalarJoinArgs
+import LeanNative.Transform.Decision.SignedDivBranch
 import LeanNative.Transform.Decision.UnboxScalarTuple
 import LeanNative.Transform.Decision.WordPeephole
 
@@ -19,11 +21,11 @@ namespace LeanNative.Transform.Decision
 open LeanNative.IR LeanNative.IR.LNIR0
 
 /-- Every reason in the records is on the list. -/
-def Listed (reasons : List (String × Bool)) (rs : List Record) : Prop :=
-  ∀ r ∈ rs, ∀ w, r.why? = some w → (w.1, w.2.1) ∈ reasons
+def Listed (reasons : List String) (rs : List Record) : Prop :=
+  ∀ r ∈ rs, ∀ w, r.why? = some w → w.1 ∈ reasons
 
 theorem listed_record {ρ : Type} [Explains ρ] (decl : String) (d : Decision ρ) :
-    ∀ w, (record decl d).why? = some w → (w.1, w.2.1) ∈ Explains.codes ρ := by
+    ∀ w, (record decl d).why? = some w → w.1 ∈ Explains.codes ρ := by
   intro w h
   simp only [record, Option.map_eq_some_iff] at h
   obtain ⟨r, _, rfl⟩ := h
@@ -39,7 +41,7 @@ theorem listed_overDecls {ρ : Type} [Explains ρ] (f : Decl → Decl × Log ρ)
 /-- A pass, its recording version, and the proof that recording changes nothing. -/
 structure RecordedPass where
   pass : LNIRPass
-  reasons : List (String × Bool)
+  reasons : List String
   trace : Module → Module × List Record
   same : ∀ m, (trace m).1 = pass.runModule m
   listed : ∀ m, Listed reasons (trace m).2
@@ -53,24 +55,28 @@ def inlineCases : RecordedPass where
 
 def copyForward : RecordedPass where
   pass := { name := "copy-forward", runModule := CopyForward.runModule }
-  reasons := Explains.codes CopyForward.Reason
+  reasons := Explains.codes Transform.CopyForward.Kept
   trace := overDecls CopyForward.traceDecl
   same := overDecls_fst CopyForward.traceDecl_fst
   listed _ := listed_overDecls _ _
 
 def foldScalarInit : RecordedPass where
   pass := { name := "fold-scalar-init", runModule := FoldScalarInit.runModule }
-  reasons := Explains.codes FoldScalarInit.Reason
-  trace m := overDecls (FoldScalarInit.traceDecl m.decls) m
-  same m := overDecls_fst (FoldScalarInit.traceDecl_fst m.decls) m
+  reasons := Explains.codes Transform.FoldScalarInit.Kept
+  trace m := overDecls (FoldScalarInit.traceDecl (Transform.FoldScalarInit.runtimeSetters m.decls)) m
+  same m := overDecls_fst (FoldScalarInit.traceDecl_fst (Transform.FoldScalarInit.runtimeSetters m.decls)) m
   listed _ := listed_overDecls _ _
 
 def scalarJoinArgs : RecordedPass where
   pass := { name := "scalar-join-args", runModule := ScalarJoinArgs.factorModule }
-  reasons := Explains.codes ScalarJoinArgs.Reason
-  trace m := overDecls (ScalarJoinArgs.traceDecl m.decls) m
-  same m := overDecls_fst (ScalarJoinArgs.traceDecl_fst m.decls) m
-  listed _ := listed_overDecls _ _
+  reasons := (Explains.codes Transform.ScalarJoinArgs.Kept ++ Explains.codes Transform.FoldScalarInit.Kept).eraseDups
+  trace := ScalarJoinArgs.traceModule
+  same := ScalarJoinArgs.traceModule_fst
+  listed m r hr w hw := by
+    simp only [List.mem_eraseDups, List.mem_append]
+    rcases List.mem_append.mp hr with h | h
+    · exact .inl (listed_overDecls _ _ r h w hw)
+    · exact .inr (listed_overDecls _ _ r h w hw)
 
 def unboxScalarTuple : RecordedPass where
   pass := { name := "unbox-scalar-tuple", runModule := UnboxScalarTuple.runModule }
@@ -83,7 +89,7 @@ def perceusReuse : RecordedPass where
   pass := { name := "perceus-reuse", runModule := PerceusReuse.runModule }
   reasons := Explains.codes PerceusReuse.Reason
   trace := overDecls PerceusReuse.traceDecl
-  same := overDecls_fst PerceusReuse.traceDecl_fst
+  same := PerceusReuse.traceModule_fst
   listed _ := listed_overDecls _ _
 
 def wordPeephole : RecordedPass where
@@ -104,10 +110,24 @@ def natCountdownSpec : RecordedPass where
     obtain ⟨d, _, rfl⟩ := hr
     exact listed_record _ _
 
+def rangeSpec : RecordedPass where
+  pass := { name := "range-spec", runModule := Transform.RangeSpec.runModule Analysis.RangePlan.plan }
+  reasons := Explains.codes RangeSpec.Reason
+  trace m := overDecls (RangeSpec.traceDecl (RangeSpec.refused m)) m
+  same := RangeSpec.trace_fst
+  listed _ := listed_overDecls _ _
+
+def signedDivBranch : RecordedPass where
+  pass := { name := "signed-div-branch", runModule := Transform.SignedDivBranch.runModule }
+  reasons := Explains.codes SignedDivBranch.Reason
+  trace := overDecls SignedDivBranch.traceDecl
+  same := overDecls_fst SignedDivBranch.traceDecl_fst
+  listed _ := listed_overDecls _ _
+
 /-- The passes of `defaultPasses`, in their order. -/
 def recordedPasses : List RecordedPass :=
   [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple, copyForward
-  , unboxScalarTuple, perceusReuse, wordPeephole, natCountdownSpec ]
+  , unboxScalarTuple, perceusReuse, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem recordedPasses_eq : recordedPasses.map (·.pass) = defaultPasses := rfl
@@ -115,7 +135,7 @@ theorem recordedPasses_eq : recordedPasses.map (·.pass) = defaultPasses := rfl
 /-- The records of one stage of the pipeline. -/
 structure Stage where
   pass : String
-  reasons : List (String × Bool)
+  reasons : List String
   sites : List Record
 
 def runRecorded : List RecordedPass → Module → Module × List Stage

@@ -121,13 +121,34 @@ private theorem argsEq (a : Agree σ e o) (xs : List VarId) :
     (xs.map σ).mapM o.lookup? = xs.mapM e.lookup? := by
   induction xs <;> simp_all only [List.map_cons, List.map_nil, List.mapM_cons, List.mapM_nil, Agree]
 
+mutual
+theorem bindsVar_iff (x : VarId) : ∀ c : Code, bindsVar x c = true ↔ x ∈ binders c
+  | .letLit d _ _ k | .letOp d _ _ _ k | .alloc d _ _ _ k | .reuse d _ _ _ _ k
+  | .call d _ _ _ k => by
+    simp [bindsVar, binders, bindsVar_iff x k, @eq_comm _ x d]
+  | .rcInc _ _ k | .rcDec _ _ k => by simp [bindsVar, binders, bindsVar_iff x k]
+  | .cases _ as df => by simp [bindsVar, binders, altBindsVar_iff x as, optBindsVar_iff x df]
+  | .jp _ ps b k => by
+    simp [bindsVar, binders, bindsVar_iff x b, bindsVar_iff x k, or_assoc]
+  | .guard _ f r => by simp [bindsVar, binders, bindsVar_iff x f, bindsVar_iff x r]
+  | .ret _ | .unreachable | .jmp .. => by simp [bindsVar, binders]
+theorem altBindsVar_iff (x : VarId) : ∀ as : List (Alt Code), altBindsVar x as = true ↔ x ∈ altBinders as
+  | [] => by simp [altBindsVar, altBinders]
+  | .litAlt _ b :: as => by simp [altBindsVar, altBinders, bindsVar_iff x b, altBindsVar_iff x as]
+  | .ctorAlt _ os ss b :: as => by
+    simp [altBindsVar, altBinders, bindsVar_iff x b, altBindsVar_iff x as, or_assoc]
+theorem optBindsVar_iff (x : VarId) : ∀ df : Option Code, optBindsVar x df = true ↔ x ∈ optBinders df
+  | none => by simp [optBindsVar, optBinders]
+  | some b => by simp [optBindsVar, optBinders, bindsVar_iff x b]
+end
+
 private theorem removed {d s : VarId} {ts : Types} {t : LNIRType} {k : Code} {op : PrimOp}
     {args : List VarId} {vs : List Val} {v : Val} {h : Heap}
     (a : Agree σ e o) (hs : Safe σ (binders k)) (hc : candidate ts d t k op args = some s)
     (ha : args.mapM e.lookup? = some vs) (hv : evalPrimOp op vs h = some v) :
     let τ := fun x => if x = d then σ s else σ x
     Agree τ (e.bind d v) o ∧ Safe τ (binders k) := by
-  unfold candidate at hc
+  rw [candidate_eq] at hc
   split at hc <;> try contradiction
   split at hc <;> try contradiction
   rename_i src ok
@@ -139,7 +160,7 @@ private theorem removed {d s : VarId} {ts : Types} {t : LNIRType} {k : Code} {op
   cases hv
   have hwv : w = v := (List.cons.inj (show w :: [].reverse = [v] by assumption)).1
   subst w
-  simp [bindsVar] at ok
+  simp only [Bool.eq_false_iff, ne_eq, bindsVar_iff] at ok
   constructor
   · intro x
     by_cases hx : x = d <;> simp [hx, lookup_bind, a _, hw]
@@ -224,7 +245,7 @@ theorem reject_type_mismatch : forward [(0, .scalar .i64)] id
 def reboundDecl : Decl :=
   { name := "f", params := [{ id := 0, ty := .scalar .i64 }], retTy := .scalar .i64,
     body := .letOp 1 (.scalar .i64) .copy [0] (.letLit 0 (.scalar .i64) (.word .i64 2#64) (.ret 1)) }
-/-- What a pass without the `bindsVar k s` guard would emit. -/
+/-- What a pass without the `bindsVar s k` guard would emit. -/
 def reboundMutant : Decl :=
   { reboundDecl with body := .letLit 0 (.scalar .i64) (.word .i64 2#64) (.ret 0) }
 def refM : Module := { moduleName := "M", decls := [reboundDecl] }

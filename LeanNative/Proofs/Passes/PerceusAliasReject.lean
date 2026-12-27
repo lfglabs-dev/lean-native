@@ -13,9 +13,9 @@ alias points to the new, reused cell. The address-insensitive oracle `liveExt` (
 
 Smallest counterexample (`aliasModule`, one declaration `f (x0 x1 : obj)`):
 
-    dec x0; alloc x2 := ctor0 [] []; x3 := live(x1); ret x3
+    x9 := x0.scalar[0]; dec x0; alloc x2 := ctor0 [] [x9]; x3 := live(x1); ret x3
 
-From `x0 ↦ ptr 0`, `x1 ↦ ptr 0` and the heap `{0 ↦ ctor0, rc 1}`, the reference returns `imm 0`
+From `x0 ↦ ptr 0`, `x1 ↦ ptr 0` and the heap `{0 ↦ ctor0 [0], rc 1}`, the reference returns `imm 0`
 and the optimized code returns `imm 1`. The module satisfies `SlotUnread` (`aliasModule_slotUnread`)
 but `PerceusReuse.runModule` does not refine it (`perceus_not_modRefines_slotUnread`), so
 `PerceusReuse.runModule` is not `PassSound` on `SlotUnread` modules
@@ -36,7 +36,8 @@ open LeanNative.Proofs.Passes.PerceusReuseReject
 
 /-- Body of the counterexample: `slot = x0` is never read after the fused `rcDec`, `x1` aliases it. -/
 def aliasCode : Code :=
-  .rcDec 0 1 (.alloc 2 0 [] [] (.call 3 .obj "live" [1] (.ret 3)))
+  .letOp 9 (.scalar .i64) (.projScalar 0 .i64) [0]
+    (.rcDec 0 1 (.alloc 2 0 [] [(9, .i64)] (.call 3 .obj "live" [1] (.ret 3))))
 
 /-- The counterexample declaration `f (x0 x1 : obj)`. -/
 def aliasDecl : Decl :=
@@ -54,7 +55,8 @@ theorem aliasModule_not_fusionFree : ¬ FusionFree aliasModule := by decide
 
 /-- The pass fuses `dec x0; alloc x2` into `reuse x2 x0`. -/
 theorem perceus_alias_reuse :
-    (runDecl aliasDecl).body = .reuse 2 0 0 [] [] (.call 3 .obj "live" [1] (.ret 3)) := by
+    (runDecl aliasDecl).body = .letOp 9 (.scalar .i64) (.projScalar 0 .i64) [0]
+      (.reuse 2 0 0 [] [(9, .i64)] (.call 3 .obj "live" [1] (.ret 3))) := by
   rfl
 
 /-- The aliasing input environment. -/
@@ -85,6 +87,7 @@ theorem perceus_not_modRefines_slotUnread :
     exact (Option.some.inj hd').symm
   subst hd'eq
   have hE : OmniEval (progOf liveExt aliasModule) aliasEnv [] heap0 aliasCode retZero := by
+    refine .letOp rfl rfl ?_
     refine .rcDec (h' := { cells := [], nextAddr := 1 }) rfl
       (by simp [heapRcDec, heapRcDecAux, heapRcDecList, Heap.lookup?, Heap.eraseCell, heap0]) ?_
     refine .alloc rfl rfl rfl ?_
@@ -94,6 +97,9 @@ theorem perceus_not_modRefines_slotUnread :
     exact .ret rfl rfl (by simp [retZero, denote, denoteAux])
   have hOpt := hRef [] _ heap0 retZero strongAdm_alias retZero_obsClosed hE
   rw [perceus_alias_reuse] at hOpt
+  cases hOpt with
+  | letOp hm he hOpt =>
+  cases hm; cases he
   cases hOpt with
   | reuse hsl hO hS hA hk =>
     cases hsl; cases hO; cases hS

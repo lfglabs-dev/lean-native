@@ -1,13 +1,13 @@
 import Lean.Data.Json
 import LeanNative.Transform.Decision.Pipeline
 import LeanNative.Driver.BackendMode
-import LeanNative.Driver.ArtifactCache
 
 /-!
 # `build-exe --opt-facts FILE` (`LeanNative.Driver.OptFacts`)
 
-Writes the decision records of the default passes as JSON, and which declarations fell back to stock. The file comes last:
-a build that fails before that leaves it as it was. It replaces only a file of such records.
+Writes the decision records of the default passes as JSON, and which declarations fell back to stock. The file is new:
+a name that exists is refused, also when it holds earlier records. It is created last, so a build that fails before
+that leaves none.
 -/
 
 namespace LeanNative.Driver.OptFacts
@@ -33,29 +33,27 @@ def outputOf (args : List String) : Except String String :=
   | [file] => .ok file
   | _ => .error s!"[lean-native] {flag} given more than once"
 
-/-- How a site ended. The three cases exclude each other, so they add up to the sites considered. -/
-def outcome (r : Record) : String :=
-  match r.why? with
-  | none => "applied"
-  | some (_, true, _) => "refused"
-  | some (_, false, _) => "not-eligible"
+/-- How a site ended. -/
+def outcome (r : Record) : String := if r.why?.isNone then "applied" else "not-applied"
+
+/-- The instruction where the pass stopped. A join and a jump name a join point, the others a variable. -/
+def placeJson (p : Place) : Json :=
+  let key := if p.instruction == "join" || p.instruction == "jump" then "join" else "var"
+  .mkObj <| ("instruction", .str p.instruction) ::
+    ((p.target?.map fun n => (key, toJson n)).toList ++ (p.callee?.map fun f => ("callee", .str f)).toList)
 
 def recordJson (r : Record) : Json :=
   .mkObj <| [("decl", .str r.decl), ("kind", .str r.kind.code), ("site", toJson r.site), ("outcome", .str (outcome r))] ++
     match r.why? with
     | none => []
-    | some (code, _, numbers) => ("reason", .str code) ::
-        if numbers.isEmpty then [] else [("numbers", .mkObj (numbers.map fun (k, n) => (k, toJson n)))]
+    | some (code, at?) => ("reason", .str code) :: (at?.map fun p => ("at", placeJson p)).toList
 
 /-- One stage. `reasons` lists all there are, also those without a site. -/
 def stageJson (i : Nat) (s : Stage) : Json :=
-  let count (o : String) := s.sites.countP (outcome · == o)
   .mkObj [("stage", toJson i), ("pass", .str s.pass), ("considered", toJson s.sites.length),
-    ("applied", toJson (count "applied")), ("refused", toJson (count "refused")),
-    ("not_eligible", toJson (count "not-eligible")),
-    ("reasons", .arr <| s.reasons.toArray.map fun (code, refusal) =>
-      .mkObj [("reason", .str code), ("outcome", .str (if refusal then "refused" else "not-eligible")),
-        ("sites", toJson (s.sites.countP fun r => r.why?.any (·.1 == code)))]),
+    ("applied", toJson (s.sites.countP (·.why?.isNone))), ("not_applied", toJson (s.sites.countP (·.why?.isSome))),
+    ("reasons", .arr <| s.reasons.toArray.map fun code =>
+      .mkObj [("reason", .str code), ("sites", toJson (s.sites.countP fun r => r.why?.any (·.1 == code)))]),
     ("decisions", .arr (s.sites.toArray.map recordJson))]
 
 def fallbackJson (name reason : String) : Json := .mkObj [("decl", .str name), ("reason", .str reason)]
@@ -83,38 +81,34 @@ def render (source : String) (final : IR.LNIR0.Module) (stages : List Stage) (un
     ("never_reached_a_pass", .arr (unreached.map fun (n, why) => fallbackJson n why).toArray),
     ("fell_back_after_the_passes", .arr later.toArray)]
 
-/-- How every file of records begins, and no other file. -/
-def head := "{\"schema\":\"lean-native-opt-facts/1\","
-
-/-- The text of the file: `json` with the schema in front. -/
-def text (json : Json) : String := head ++ (json.compress.drop 1).toString ++ "\n"
+/-- The text of the file. -/
+def text (json : Json) : String := (json.setObjVal! "schema" "lean-native-opt-facts/3").compress ++ "\n"
 
 /-- The file of the records. They are held in `text` until the build is over: a build that fails leaves no new file. -/
 structure Sink where
   file : String
   text : IO.Ref String
 
-/-- Refuses a file that exists and is not one of ours. So whatever way it is named, it is no source, no program and no entry
-of the cache. -/
-def writable (file : System.FilePath) : IO Unit := do
-  unless ← file.pathExists do return
-  let ours ← try
-      if (← file.metadata).type != .file then pure false
-      else pure ((← IO.FS.withFile file .read (·.read head.utf8ByteSize.toUSize)) == head.toUTF8)
-    catch _ => pure false
-  unless ours do throw <| IO.userError s!"[lean-native] {flag}: {file} exists and holds no decision records; it stays as it is"
+/-- Refuses a name that is taken: by a file, a directory or a link, also one that leads nowhere. This is the early check,
+before the build starts; `publish` alone decides. -/
+def refuseTaken (file : System.FilePath) : IO Unit := do
+  let taken ← try let _ ← file.symlinkMetadata; pure true
+    catch
+      | .noFileOrDirectory .. => pure false
+      | e => throw e
+  if taken then throw <| IO.userError s!"[lean-native] {flag}: {file} exists; it stays as it is"
 
 def Sink.ofArgs (args : List String) : IO (Option Sink) := do
   let file ← IO.ofExcept (outputOf args)
   if file.isEmpty then return none
-  writable file
+  refuseTaken file
   return some { file, text := ← IO.mkRef "" }
 
-/-- Writes the file, after all other outputs, and only if none of them has its name. An error is an error of the build. -/
+/-- Creates the file, after all other outputs. The system refuses a name that is taken by now (`writeNew` is `O_EXCL`), so
+no output of this build and no file of another program is replaced. An error is an error of the build. -/
 def publish (sink? : Option Sink) : IO Unit := do
   let some sink := sink? | return
-  writable sink.file
-  try ArtifactCache.writeFileAtomic sink.file (← sink.text.get)
-  catch e => throw <| IO.userError s!"[lean-native] {flag}: cannot write {sink.file}: {e}"
+  try IO.FS.withFile sink.file .writeNew (·.putStr (← sink.text.get))
+  catch e => throw <| IO.userError s!"[lean-native] {flag}: cannot create {sink.file}: {e}"
 
 end LeanNative.Driver.OptFacts
