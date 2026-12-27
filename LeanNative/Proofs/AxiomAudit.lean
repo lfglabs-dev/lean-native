@@ -3023,6 +3023,7 @@ def pureKernelTheoremsRuntimeCalls : List Name :=
   , ``LeanNative.Proofs.Lowering.RtSim.keepsN_keeps
   , ``LeanNative.Proofs.Continuity.RtModel.model_laws
   , ``LeanNative.Proofs.Continuity.RtModel.model_laws_free
+  , ``LeanNative.Proofs.Continuity.RtModel.model_laws_small
   , ``LeanNative.Proofs.Continuity.RtModel.no_laws_without_stop
   , ``LeanNative.Proofs.Continuity.RtModel.no_laws_with_frozen_count
   , ``LeanNative.Proofs.Continuity.RtWitness.ext_laws

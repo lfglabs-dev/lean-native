@@ -18,7 +18,6 @@ open LeanNative.IR LeanNative.IR.LNIR0 LeanNative.Semantics LeanNative.Transform
 open LeanNative.Backend.TargetIR LeanNative.Backend.LLVMAst LeanNative.Backend.LLVMLower LeanNative.Backend.ExtAttrs
 open LeanNative.Proofs.Lowering.RtSim LeanNative.Proofs.Continuity.RtModel
 open LeanNative.Proofs.Lowering.ObjRel (VRel TysO)
-open LeanNative.Proofs.Lowering.LowerSim (execBlockBy_mono runCallWith_mono_oracle)
 open LeanNative.Proofs.Passes LeanNative.Proofs.Passes.ModRefines LeanNative.Proofs.Passes.ExtOn
 open LeanNative.Proofs.Passes.ObsUp LeanNative.Proofs.Passes.OptStep LeanNative.Proofs.Passes.ValNorm
 open LeanNative.Proofs.Passes.HeapRename LeanNative.Proofs.Passes.DeadRel
@@ -199,7 +198,8 @@ theorem fits : ExtFits 2 (rtTable table) meaning where
       obtain ⟨rfl, hn, H', e⟩ := alloc_nh hc S.inv (by simp) (Nat.lt_succ_self n) (Nat.le_succ n)
         fun c hc => Nat.ne_of_lt (S.inv.blocks _ (S.inv.cells c hc).1)
       have e0 : nv (put r h1.nextAddr n) (.ptr h1.nextAddr) = .ptr n := congrArg Val.ptr (put_self r _ n)
-      refine ⟨_, _, ?_, ⟨H', Nat.le_refl _, by rw [hn, S.next]; exact Nat.le_succ _, fun a ha => put_lt r (S.next ▸ ha)⟩,
+      refine ⟨_, _, ?_, ⟨H', Nat.le_refl _, by rw [hn, S.next]; exact Nat.le_succ _, fun a ha => put_lt r (S.next ▸ ha),
+          by rw [hn, S.next]; exact Nat.le_of_eq (Nat.succ_add_eq_add_succ _ _)⟩,
         trivial, by rintro _ ⟨⟩; rw [hn]; exact Nat.lt_succ_self _⟩
       rw [e, e0]
       refine (append_intro (H.read ha) (H.read hb) ta tb hd').trans ?_
@@ -220,17 +220,14 @@ theorem ext_meaning : ∀ f s, rtTable table f = some s → ∀ vs h Q, ext f vs
 /-- The oracle of the witness. -/
 def oracle : LeanNative.Proofs.Lowering.ObjRel.Oracle := model (rtTable table) meaning
 
-/-- The calls of the model that find no memory. -/
-abbrev NoMemory : StopsAt := Full (rtTable table) meaning
-
 /-- The heaps whose counts say the same as those of `lean.h`. The streams at 0 and 1 are persistent objects: C never
 changes their count and never calls them exclusive, so LNIR0 must keep their count at 2 or more. A count of `2 ^ 31` does
-not fit into the `int` of C. -/
-def Counts : SafeHeap := fun h => ∀ c ∈ h.cells, c.2.rc < 2 ^ 31 ∧ (c.1 < 2 → 2 ≤ c.2.rc)
+not fit into the `int` of C. The run has made fewer than `2 ^ 60` objects. -/
+def Counts : SafeHeap := fun h => h.nextAddr ≤ 2 ^ 60 ∧ ∀ c ∈ h.cells, c.2.rc < 2 ^ 31 ∧ (c.1 < 2 → 2 ≤ c.2.rc)
 
-/-- **The laws of the calls hold** for `oracle` and `ext`. A call stops only if there is no memory left. -/
-theorem say_laws : RtLaws oracle NoMemory Counts (Holds 2) (rtTable table) ext :=
-  laws_congr (model_laws fits Counts) ext_meaning
+/-- **The laws of the calls hold** for `oracle` and `ext`, for all heaps, and no call may stop. -/
+theorem say_laws : RtLaws oracle (fun _ _ _ => False) Counts (Holds 2) (rtTable table) ext :=
+  laws_congr (model_laws_small fits fun _ h => h.1) ext_meaning
 
 /-! ## The function and its runs in LNIR0 -/
 
@@ -418,25 +415,26 @@ theorem say_at (xs ys : List (BitVec 8)) : At 2 id 4 at8 (heap xs ys) (mem xs ys
   inv := ⟨by unfold KeysNodup; show [0, 1, 2, 3].Nodup; decide,
     fun c hc => ⟨(heap_cells hc).1, fun v hv => by rw [(heap_cells hc).2] at hv; cases hv⟩, fun _ _ _ _ e => e, fun _ h => h⟩
   room := by decide
+  size := Nat.le_refl 4
   fixed := ⟨show 2 ≤ 4 by decide, fun _ _ => rfl⟩
 
 theorem say_mem (xs ys : List (BitVec 8)) : Holds 2 at8 (heap xs ys) (mem xs ys) := ⟨_, _, say_at xs ys⟩
 
 /-- **All laws hold together, and no call may stop.** One relation `Pre` and one oracle meet every law with
-`Stops := False`, and `Pre` holds for the heap with the streams `stdout` and `stderr` and two strings of any length. A
-law speaks here about each call that starts in `Pre`: a heap that leaves one block free (`Free`). This holds for every
-`Safe`, also for `Safe := True`, where the laws ask the most. -/
+`Stops := False`, whatever `Safe` is, and `Pre` holds for the heap with the streams `stdout` and `stderr` and two strings of any length. A
+law speaks here about each call that starts in `Pre`: a heap that leaves one block free (`Free`). `say_laws` has no such
+restriction, but its `Safe` bounds the number of objects. -/
 theorem laws_together : (∀ Safe, RtLawsOn oracle (fun _ _ _ => False) Safe (Free 2) (Holds 2) (rtTable table) ext) ∧
     ∀ xs ys, Free 2 at8 (heap xs ys) (mem xs ys) :=
   ⟨fun Safe => laws_congr (model_laws_free fits Safe) ext_meaning, fun xs ys => ⟨_, _, say_at xs ys, by decide⟩⟩
 
 /-- **The theorem, applied to `say`.** The compiler emits text for the module, the text parses, and its function `say`
-    returns what the LNIR0 function returns before optimization: for all strings `xs` and `ys` and every `c`. The
-    run may also stop at a call for which the oracle has no answer; `say_returns` excludes that for given strings. -/
+    returns what the LNIR0 function returns before optimization: for all strings `xs` and `ys` and every `c`. No
+    call may stop. -/
 theorem say_emitted : ∃ llText llEmit fnEmit,
     emitModuleLLVMExtAttr? (selected "say" sayModule [] .x86_64) .x86_64 = some llText ∧
     parseModule llText = some llEmit ∧ llEmit.fns.find? (·.name == "say") = some fnEmit ∧
-    ∀ xs ys c, RunsTo llEmit oracle NoMemory fnEmit (llArgs c) (mem xs ys) []
+    ∀ xs ys c, RunsTo llEmit oracle (fun _ _ _ => False) fnEmit (llArgs c) (mem xs ys) []
       (Good (Holds 2) .obj at8 (heap xs ys)
         fun v h => denote h v = some (result xs ys c)) := by
   obtain ⟨-, llText, llEmit, hEmit, hParse, -, H⟩ :=
@@ -477,34 +475,24 @@ def emittedRun (k : Nat) (xs ys : List (BitVec 8)) (c : BitVec 8) : Option Calle
   let σ ← bindArgs { mem := mem xs ys, globals := [] } fn.params (llArgs c)
   return execBlockBy (Calls ll oracle k) fn k σ entry
 
+/-- **The emitted function returns**, for all strings and every `c`, from some call depth on, and the result stands for the
+    tree that the LNIR0 function returns. -/
+theorem say_returns (xs ys : List (BitVec 8)) (c : BitVec 8) :
+    ∃ k lv m v h φ, (∀ n, k ≤ n → emittedRun n xs ys c = some (.returned (some lv) m)) ∧
+      denote h v = some (result xs ys c) ∧ Holds 2 φ h m ∧ VRel φ .obj v lv := by
+  obtain ⟨llText, ll, fn, h1, h2, h3, H⟩ := say_emitted
+  obtain ⟨entry, rest, σ, h4, h5, hr⟩ := H xs ys c
+  obtain ⟨out, k, hk, hG⟩ := hr.result
+  rcases hG with ⟨lv, m, v, h', φ', rfl, hq, ha, hv, -⟩ | ⟨-, _, _, _, _, _, _, hs⟩
+  · exact ⟨k, lv, m, v, h', φ', fun n hn => by simp [emittedRun, h1, h2, h3, h4, h5, hk n n hn hn], hq, ha.rel, hv⟩
+  · exact hs.elim
+
 /-- The run returned a value. -/
 def returns : Option CalleeRes → Bool
   | some (.returned (some _) _) => true
   | _ => false
 
-/-- **The run does not stop.** If the kernel sees `say` return for some depth, then the emitted function returns for
-    all larger depths, and the result stands for the tree that the LNIR0 function returns. -/
-theorem say_returns {k xs ys c} (hk : returns (emittedRun k xs ys c) = true) :
-    ∃ lv m v h φ, ∀ n, k ≤ n → emittedRun n xs ys c = some (.returned (some lv) m) ∧
-      denote h v = some (result xs ys c) ∧ Holds 2 φ h m ∧ VRel φ .obj v lv := by
-  obtain ⟨llText, ll, fn, h1, h2, h3, H⟩ := say_emitted
-  obtain ⟨entry, rest, σ, h4, h5, hr⟩ := H xs ys c
-  obtain ⟨out, K, hK, hG⟩ := hr.result
-  have run (n) : emittedRun n xs ys c = some (execBlockBy (Calls ll oracle n) fn n σ entry) := by
-    simp [emittedRun, h1, h2, h3, h4, h5]
-  rw [run] at hk
-  have hne : execBlockBy (Calls ll oracle k) fn k σ entry ≠ .outOfFuel := by
-    intro h; rw [h] at hk; cases hk
-  have big (n) (hn : k ≤ n) : execBlockBy (Calls ll oracle n) fn n σ entry = out := by
-    have e (n) (hn : k ≤ n) := execBlockBy_mono (runCallWith_mono_oracle ll oracle k n hn) fn k n σ entry hn hne
-    rw [← hK (K + k) (K + k) (Nat.le_add_right _ _) (Nat.le_add_right _ _)]
-    exact (e n hn).trans (e (K + k) (Nat.le_add_left _ _)).symm
-  rw [big k (Nat.le_refl k)] at hk
-  rcases hG with ⟨lv, m, v, h', φ', rfl, hq, ha, hv, -⟩ | ⟨rfl, -⟩
-  · exact ⟨lv, m, v, h', φ', fun n hn => ⟨by rw [run, big n hn], hq, ha.rel, hv⟩⟩
-  · cases hk
-
-/-- Both branches of the emitted text return, for the strings `h` and `i`. -/
+/-- The kernel runs both branches of the emitted text, for the strings `h` and `i`: a depth of 9 is enough. -/
 theorem say_runs : returns (emittedRun 9 [104] [105] 0) = true ∧ returns (emittedRun 9 [104] [105] 1) = true := by
   decide +kernel
 
@@ -588,7 +576,7 @@ theorem rejects_count (prog : ProgEnv) : ¬ Keeps Counts prog [(0, .ptr 0)] (hea
   have h1 : heapRcDec (heap [] []) (.ptr 0) 1 =
       some ((heap [] []).writeCell 0 { rc := 1, tag := 0, objs := [], scalars := [(.i64, 1)] }) := by
     simp [heapRcDec, heapRcDecAux, Heap.lookup?, Heap.writeCell, heap]
-  exact absurd ((hI.safe (hI.rcDec h rfl h1).2 _ (List.mem_cons_self ..)).2 (by decide)) (by decide)
+  exact absurd (((hI.safe (hI.rcDec h rfl h1).2).2 _ (List.mem_cons_self ..)).2 (by decide)) (by decide)
 
 /-- A start heap without the two streams is not allowed. -/
 theorem rejects_start (roots env) : ¬ startsFrom 2 startAdm "say" sayDecl.params roots env {} := fun h =>

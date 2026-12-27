@@ -12,8 +12,9 @@ shows that the laws contradict neither each other nor the evaluator. It does not
 It meets the laws for every `Safe`.
 
 The model has `cap` blocks. It has no answer only to a call that needs one more (`Full`), and this is the only stop.
-A heap that leaves one block free needs no stop at all (`model_laws_free`). For all heaps at once this is impossible,
-whatever the oracle is (`no_laws_without_stop`): there are only `2 ^ 64` pointers.
+No stop at all is needed for a call that starts with one free block (`model_laws_free`), and for all calls if `Safe`
+bounds the number of addresses (`model_laws_small`). With `Safe := True` some stop is needed, whatever the oracle is
+(`no_laws_without_stop`): there are only `2 ^ 64` pointers.
 -/
 
 namespace LeanNative.Proofs.Continuity.RtModel
@@ -326,6 +327,7 @@ structure At (K : Nat) (r : Ren) (n : Nat) (φ : AddrMap) (h : Heap) (m : ByteMe
   mem : m = enc (nh r n h)
   inv : Inv r n h
   room : n ≤ cap
+  size : n ≤ h.nextAddr
   fixed : Fixed K r h
 
 /-- Memory `m` holds the heap `h`. -/
@@ -334,14 +336,21 @@ def Holds (K : Nat) : MemRel := fun φ h m => ∃ r n, At K r n φ h m
 /-- Memory `m` holds the heap `h`, and one more block is free. -/
 def Free (K : Nat) : MemRel := fun φ h m => ∃ r n, At K r n φ h m ∧ n < cap
 
-/-- What `Stops` has to allow for the calls that start in `Pre`: a stop if all blocks are in use. -/
-def Allows (K : Nat) (sig : Table) (F : Meaning) (Stops : StopsAt) (Pre : MemRel) : Prop := ∀ φ h m, Pre φ h m →
-  ∃ r n, At K r n φ h m ∧ (n = cap → ∀ f lvs, Full sig F f lvs m → Stops f lvs m)
+/-- What `Stops` has to allow for the calls that start in `Pre`: a stop if all blocks are in use and the heap `h'` after
+the call would be in `Safe`. -/
+def Allows (K : Nat) (sig : Table) (F : Meaning) (Stops : StopsAt) (Safe : SafeHeap) (Pre : MemRel) : Prop :=
+  ∀ φ h m, Pre φ h m → ∃ r n, At K r n φ h m ∧
+    ∀ h' : Heap, Safe h' → n < h'.nextAddr → n = cap → ∀ f lvs, Full sig F f lvs m → Stops f lvs m
 
-theorem allows_full (K sig F) : Allows K sig F (Full sig F) (Holds K) := fun _ _ _ ⟨r, n, H⟩ => ⟨r, n, H, fun _ _ _ h => h⟩
+theorem allows_full (K sig F Safe) : Allows K sig F (Full sig F) Safe (Holds K) :=
+  fun _ _ _ ⟨r, n, H⟩ => ⟨r, n, H, fun _ _ _ _ _ _ h => h⟩
 
-theorem allows_free (K sig F) : Allows K sig F (fun _ _ _ => False) (Free K) := fun _ _ _ ⟨r, n, H, hn⟩ =>
-  ⟨r, n, H, fun e => absurd e (Nat.ne_of_lt hn)⟩
+theorem allows_free (K sig F Safe) : Allows K sig F (fun _ _ _ => False) Safe (Free K) := fun _ _ _ ⟨r, n, H, hn⟩ =>
+  ⟨r, n, H, fun _ _ _ e => absurd e (Nat.ne_of_lt hn)⟩
+
+theorem allows_small {K sig F Safe} (hS : ∀ h : Heap, Safe h → h.nextAddr ≤ cap) :
+    Allows K sig F (fun _ _ _ => False) Safe (Holds K) := fun _ _ _ ⟨r, n, H⟩ =>
+  ⟨r, n, H, fun h' hs hn e => absurd (Nat.lt_of_lt_of_le (e ▸ hn) (hS h' hs)) (Nat.lt_irrefl _)⟩
 
 theorem at8_inj {a b : Nat} (ha : a < 2 ^ 60) (hb : b < 2 ^ 60) (e : BitVec.ofNat 64 (at8 a) = BitVec.ofNat 64 (at8 b)) :
     a = b := by
@@ -370,20 +379,26 @@ structure Next (r : Ren) (n : Nat) (h : Heap) (r' : Ren) (n' : Nat) (h' : Heap) 
   one : n' ≤ n + 1
   next : h.nextAddr ≤ h'.nextAddr
   keep : ∀ a : Nat, a < h.nextAddr → r' a = r a
+  size : n' + h.nextAddr ≤ n + h'.nextAddr
 
-theorem Next.refl {r n h} (H : Inv r n h) : Next r n h r n h := ⟨H, Nat.le_succ n, Nat.le_refl _, fun _ _ => rfl⟩
+theorem Next.refl {r n h} (H : Inv r n h) : Next r n h r n h :=
+  ⟨H, Nat.le_succ n, Nat.le_refl _, fun _ _ => rfl, Nat.le_refl _⟩
 
 theorem Same.to {r n h h'} (s : Same r n h h') : Next r n h r n h' :=
-  ⟨s.inv, Nat.le_succ n, Nat.le_of_eq s.next.symm, fun _ _ => rfl⟩
+  ⟨s.inv, Nat.le_succ n, Nat.le_of_eq s.next.symm, fun _ _ => rfl, by rw [s.next]; exact Nat.le_refl _⟩
+
+theorem Next.fits {K r n h r' n' h' φ m} (N : Next r n h r' n' h') (H : At K r n φ h m) : n' ≤ h'.nextAddr := by
+  have key : ∀ x y z : Nat, x ≤ y → n' + y ≤ x + z → n' ≤ z := by intros; omega
+  exact key _ _ _ H.size N.size
 
 theorem Next.after {K r n h r' n' h' φ m} (N : Next r n h r' n' h') (H : At K r n φ h m) (hc : n' ≤ cap) :
     After (Holds K) φ h (blk r') h' (enc (nh r' n' h')) :=
-  ⟨⟨r', n', rfl, rfl, N.inv, hc, Nat.le_trans H.fixed.1 N.next,
+  ⟨⟨r', n', rfl, rfl, N.inv, hc, N.fits H, Nat.le_trans H.fixed.1 N.next,
     fun a ha => (N.keep a (Nat.lt_of_lt_of_le ha H.fixed.1)).trans (H.fixed.2 a ha)⟩, N.next, fun a ha => by rw [H.map]; exact congrArg at8 (N.keep a ha)⟩
 
 /-- A call that takes at most one new block has an answer, or it is a stop that `Stops` allows. -/
 theorem answers {K sig F Stops f lvs r n φ h m d H'} (H : At K r n φ h m)
-    (hS : n = cap → ∀ f lvs, Full sig F f lvs m → Stops f lvs m) (h : step sig F f lvs (nh r n h) = some (d, H'))
+    (hS : H'.nextAddr = cap + 1 → n = cap → ∀ f lvs, Full sig F f lvs m → Stops f lvs m) (h : step sig F f lvs (nh r n h) = some (d, H'))
     (h1 : H'.nextAddr ≤ n + 1) {P : ExtResult → Prop} (hP : H'.nextAddr ≤ cap → P ⟨d, enc H'⟩) :
     Answers (model sig F) Stops f lvs m P := by
   obtain rfl := H.mem
@@ -391,7 +406,7 @@ theorem answers {K sig F Stops f lvs r n φ h m d H'} (H : At K r n φ h m)
   · exact answer h hn (hP hn)
   · have key : ∀ x : Nat, ¬ x ≤ cap → x ≤ n + 1 → n ≤ cap → n = cap ∧ x = cap + 1 := by intros; omega
     obtain ⟨e1, e2⟩ := key _ hn h1 H.room
-    exact Or.inr ⟨by rw [model_enc, h]; simp [hn], hS e1 _ _ ⟨d, H', by rw [dec_enc, h], e2⟩⟩
+    exact Or.inr ⟨by rw [model_enc, h]; simp [hn], hS e2 e1 _ _ ⟨d, H', by rw [dec_enc, h], e2⟩⟩
 
 /-- The names of `shim`. -/
 def shimNames : List String :=
@@ -417,21 +432,30 @@ theorem tys_unit {tys : List LNIRType} {ltys} (h : tys.map llvmTypeOfLNIR = ltys
   rintro t ht rfl
   exact hi (h ▸ List.mem_map.2 ⟨_, ht, rfl⟩)
 
+/-- The stop that `Allows` gives for a step to `h'`. -/
+theorem stop_of {K r n h r' n' h' φ m sig F} {Safe : SafeHeap} {Stops : StopsAt} (H : At K r n φ h m) (N : Next r n h r' n' h')
+    (hS : ∀ h' : Heap, Safe h' → n < h'.nextAddr → n = cap → ∀ f lvs, Full sig F f lvs m → Stops f lvs m)
+    (hn : n' = n ∨ Safe h') (e' : n' = cap + 1) (e : n = cap) : ∀ f lvs, Full sig F f lvs m → Stops f lvs m := by
+  rcases hn with hn | hn
+  · omega
+  · have key : ∀ x : Nat, n' ≤ x → n < x := by intros; omega
+    exact hS h' hn (key _ (N.fits H)) e
+
 /-- What one function of the model has to show. -/
-theorem obeys {K sig F Stops Pre f ltys rty sem} (G : Allows K sig F Stops Pre) (R : List Val → Heap → Result)
+theorem obeys {K sig F Stops Safe Pre f ltys rty sem} (G : Allows K sig F Stops Safe Pre) (R : List Val → Heap → Result)
     (hR : ∀ lvs H, step sig F f lvs H = R (lvs.map dl) H) (hi : LLVMType.int .i8 ∉ ltys)
     (hs : ∀ r n h vals Q, Inv r n h → Fixed K r h → (∀ v ∈ vals, ∃ t, Fits t v) → sem vals h Q →
-      ∃ v h' r' n', Q v h' ∧ Next r n h r' n' h' ∧ (∀ a, v = .ptr a → a < h'.nextAddr) ∧
+      ∃ v h' r' n', Q v h' ∧ Next r n h r' n' h' ∧ (n' = n ∨ Safe h') ∧ (∀ a, v = .ptr a → a < h'.nextAddr) ∧
         ((voidShim f rty = true ∧ v = .unit ∧ ∃ d, R (vals.map (nv r)) (nh r n h) = some (d, nh r' n' h')) ∨
           (Fits rty v ∧ R (vals.map (nv r)) (nh r n h) = some (some (el (nv r' v)), nh r' n' h')))) :
     ObeysOn (model sig F) Stops Pre (Holds K) f ltys rty sem := by
   intro φ h m tys vals lvs Q ht hP hv hb hq
   obtain ⟨r, n, H, hS⟩ := G φ h m hP
   obtain ⟨-, e, hf⟩ := args_dl (fun a ha => Nat.lt_of_lt_of_le (H.inv.blocks a ha) H.room) (H.map ▸ hv) (tys_unit ht hi) hb
-  obtain ⟨v, h', r', n', hq, N, hp, hr⟩ := hs r n h vals Q H.inv H.fixed (fun v hv => (hf v hv).imp fun _ h => h.2) hq
+  obtain ⟨v, h', r', n', hq, N, hn, hp, hr⟩ := hs r n h vals Q H.inv H.fixed (fun v hv => (hf v hv).imp fun _ h => h.2) hq
   rcases hr with ⟨hvd, hu, d, hr⟩ | ⟨hft, hr⟩
-  · exact answers H hS ((hR _ _).trans (e ▸ hr)) N.one fun hc => ⟨v, h', blk r', hq, N.after H hc, hp, Or.inl ⟨hvd, hu⟩⟩
-  · exact answers H hS ((hR _ _).trans (e ▸ hr)) N.one fun hc =>
+  · exact answers H (stop_of H N hS hn) ((hR _ _).trans (e ▸ hr)) N.one fun hc => ⟨v, h', blk r', hq, N.after H hc, hp, Or.inl ⟨hvd, hu⟩⟩
+  · exact answers H (stop_of H N hS hn) ((hR _ _).trans (e ▸ hr)) N.one fun hc =>
       ⟨v, h', blk r', hq, N.after H hc, hp, Or.inr ⟨_, rfl, fits_vrel hft⟩⟩
 
 theorem step_shim {sig F f} (h : sig f = none) (lvs H) : step sig F f lvs H = shim f (lvs.map dl) H := by
@@ -472,37 +496,38 @@ theorem fits_i8 (c : Prop) [Decidable c] : Fits (.scalar .i8) (.word .i8 (if c t
   split <;> decide
 
 section Laws
-variable {K : Nat} {sig : Table} {F : Meaning} {Stops : StopsAt} {Pre : MemRel} (E : ExtFits K sig F) (G : Allows K sig F Stops Pre)
+variable {K : Nat} {sig : Table} {F : Meaning} {Stops : StopsAt} {Safe : SafeHeap} {Pre : MemRel} (E : ExtFits K sig F) (G : Allows K sig F Stops Safe Pre)
 include E G
 
 theorem law_ext (f ltys rty) (hs : sig f = some (ltys, rty)) :
-    ObeysOn (model sig F) Stops Pre (Holds K) f ltys rty fun vs h Q => ∃ r, F f vs h = some r ∧ Q r.1 r.2 := by
+    ObeysOn (model sig F) Stops Pre (Holds K) f ltys rty fun vs h Q =>
+      (∃ r, F f vs h = some r ∧ Q r.1 r.2) ∧ ∀ v h', Q v h' → Safe h' := by
   refine obeys G (fun vs H => (F f vs H).map fun r => (some (el r.1), r.2)) (fun lvs H => by simp only [step, hs])
     (E.args f ltys rty hs) ?_
-  rintro r n h vals Q H hx hf ⟨⟨v, h'⟩, he, hq⟩
+  rintro r n h vals Q H hx hf ⟨⟨⟨v, h'⟩, he, hq⟩, hsafe⟩
   obtain ⟨r', n', e, N, hft, hp⟩ := E.res f ltys rty r n h vals v h' hs H hx hf he
-  exact ⟨v, h', r', n', hq, N, hp, Or.inr ⟨hft, by simp [e]⟩⟩
+  exact ⟨v, h', r', n', hq, N, .inr (hsafe _ _ hq), hp, Or.inr ⟨hft, by simp [e]⟩⟩
 
 theorem law_inc : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_inc" [.ptr 0] .unit fun vs h Q =>
     ∃ v h', vs = [v] ∧ heapRcInc h v 1 = some h' ∧ Q .unit h' := by
   refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
   rintro r n h _ Q H - - ⟨v, h', rfl, he, hq⟩
   obtain ⟨e, S⟩ := inc_nh he H
-  exact ⟨.unit, h', r, n, hq, S.to, by simp, Or.inl ⟨by decide, rfl, none, by simp [shim, e]⟩⟩
+  exact ⟨.unit, h', r, n, hq, S.to, .inl rfl, by simp, Or.inl ⟨by decide, rfl, none, by simp [shim, e]⟩⟩
 
 theorem law_dec : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_dec" [.ptr 0] .unit fun vs h Q =>
     ∃ v h', vs = [v] ∧ heapRcDec h v 1 = some h' ∧ Q .unit h' := by
   refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
   rintro r n h _ Q H - - ⟨v, h', rfl, he, hq⟩
   obtain ⟨e, S⟩ := dec_nh he H
-  exact ⟨.unit, h', r, n, hq, S.to, by simp, Or.inl ⟨by decide, rfl, none, by simp [shim, dec1_eq, e]⟩⟩
+  exact ⟨.unit, h', r, n, hq, S.to, .inl rfl, by simp, Or.inl ⟨by decide, rfl, none, by simp [shim, dec1_eq, e]⟩⟩
 
 theorem law_get : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_ctor_get" [.ptr 0, .int .i32] .obj
     fun vs h Q => ∃ o i v, vs = [o, .word .i32 i] ∧ evalPrimOp (.projObj i.toNat) [o] h = some v ∧ Q v h := by
   refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
   rintro r n h _ Q H - - ⟨o, i, v, rfl, he, hq⟩
   obtain ⟨e, hf, hp⟩ := get_nh he H
-  exact ⟨v, h, r, n, hq, .refl H, hp, Or.inr ⟨hf, by
+  exact ⟨v, h, r, n, hq, .refl H, .inl rfl, hp, Or.inr ⟨hf, by
     show (evalPrimOp (.projObj i.toNat) [nv r o] (nh r n h)).map (some <| el ·, nh r n h) = _
     simp only [e, Option.map_some]⟩⟩
 
@@ -513,7 +538,7 @@ theorem law_getScalar (s sym w) (hg : ctorGetScalarShim? s = some (sym, w)) :
     refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
     rintro r n h _ Q H - - ⟨o, i, v, rfl, he, hq⟩
     obtain ⟨e, hf, hp⟩ := getS_nh he H
-    exact ⟨v, h, r, n, hq, .refl H, fun a ha => absurd ha (hp a), Or.inr ⟨hf,
+    exact ⟨v, h, r, n, hq, .refl H, .inl rfl, fun a ha => absurd ha (hp a), Or.inr ⟨hf,
       congrArg (Option.map fun x => (some (el x), nh r n h)) e⟩⟩)
 
 theorem law_tag : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_obj_tag" [.ptr 0] (.scalar .i32)
@@ -524,11 +549,11 @@ theorem law_tag : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_obj_
   | [.ptr a], he =>
     simp only [evalPrimOp, Option.map_eq_some_iff] at he
     obtain ⟨o, hl, rfl⟩ := he
-    exact ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨⟨rfl, clamp_clamp _ _⟩, by
+    exact ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨⟨rfl, clamp_clamp _ _⟩, by
       simp [shim, nv, evalPrimOp, ns, H.read hl, no]⟩⟩
   | [.imm k], he =>
     cases he
-    exact ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨⟨rfl, clamp_clamp _ _⟩, by simp [shim, nv, ns, evalPrimOp]⟩⟩
+    exact ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨⟨rfl, clamp_clamp _ _⟩, by simp [shim, nv, ns, evalPrimOp]⟩⟩
 
 theorem law_exclusive : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_is_exclusive_obj" [.ptr 0]
     (.scalar .i8) fun vs h Q =>
@@ -539,12 +564,12 @@ theorem law_exclusive : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_r
   | ptr a =>
     simp only [evalPrimOp, Option.map_eq_some_iff, Val.word.injEq, true_and] at he
     obtain ⟨o, hl, rfl⟩ := he
-    refine ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨⟨rfl, ?_⟩, by
+    refine ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨⟨rfl, ?_⟩, by
       simp [shim, nv, evalPrimOp, ns, H.read hl, no]⟩⟩
     split <;> decide
   | imm k =>
     cases he
-    exact ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨⟨rfl, by decide⟩, by simp [shim, nv, ns, evalPrimOp]⟩⟩
+    exact ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨⟨rfl, by decide⟩, by simp [shim, nv, ns, evalPrimOp]⟩⟩
   | _ => simp [evalPrimOp] at he
 
 theorem law_isScalar : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_is_scalar" [.ptr 0] (.scalar .i8)
@@ -552,20 +577,20 @@ theorem law_isScalar : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt
       (∃ a, vs = [.ptr a] ∧ h.isLive a = true ∧ Q (.word .i8 0#64) h) := by
   refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
   rintro r n h _ Q H - - (⟨k, rfl, hq⟩ | ⟨a, rfl, -, hq⟩)
-  · exact ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨⟨rfl, by decide⟩, rfl⟩⟩
-  · exact ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨⟨rfl, by decide⟩, rfl⟩⟩
+  · exact ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨⟨rfl, by decide⟩, rfl⟩⟩
+  · exact ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨⟨rfl, by decide⟩, rfl⟩⟩
 
 theorem law_box : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_box" [.int .i64] .obj fun vs h Q =>
     ∃ b, vs = [.word .i64 b] ∧ b.toNat < 2 ^ 63 ∧ Q (.imm b.toNat) h := by
   refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
   rintro r n h _ Q H - - ⟨b, rfl, hb, hq⟩
-  exact ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨hb, rfl⟩⟩
+  exact ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨hb, rfl⟩⟩
 
 theorem law_unbox : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_unbox" [.ptr 0] (.scalar .i64)
     fun vs h Q => ∃ n, vs = [.imm n] ∧ Q (.word .i64 (BitVec.ofNat 64 n)) h := by
   refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
   rintro r n h _ Q H - - ⟨k, rfl, hq⟩
-  exact ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨⟨rfl, BitVec.and_allOnes⟩, rfl⟩⟩
+  exact ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨⟨rfl, BitVec.and_allOnes⟩, rfl⟩⟩
 
 theorem law_box32 : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_box_uint32" [.int .i32] .obj
     fun vs h Q => ∃ v, evalPrimOp (.box .i32) vs h = some v ∧ Q v h := by
@@ -582,7 +607,7 @@ theorem law_box32 : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_bo
       have := Nat.and_two_pow_sub_one_eq_mod b.toNat 32
       simp only [Nat.reducePow, Nat.reduceSub] at this
       simp [ScalarTy.clamp, ScalarTy.mask64]; omega
-    exact ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨by simp only [Fits, Field]; omega, by
+    exact ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨by simp only [Fits, Field]; omega, by
       simp [shim, nv, ns, evalPrimOp, ScalarTy.bits]⟩⟩
 
 theorem law_unbox32 : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_unbox_uint32" [.ptr 0] (.scalar .i32)
@@ -592,7 +617,7 @@ theorem law_unbox32 : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_
   match vs, he with
   | [.imm k], he =>
     cases he
-    exact ⟨_, h, r, n, hq, .refl H, by simp, Or.inr ⟨⟨rfl, clamp_clamp _ _⟩, by
+    exact ⟨_, h, r, n, hq, .refl H, .inl rfl, by simp, Or.inr ⟨⟨rfl, clamp_clamp _ _⟩, by
       simp [shim, nv, ns, evalPrimOp, ScalarTy.bits]⟩⟩
 
 end Laws
@@ -691,8 +716,9 @@ theorem scSets (hB : B.nextAddr ≤ cap) (hp : p < B.nextAddr) {os : List Val} {
     | some x => exact answer (key _ _ hc) hB ih
 
 /-- From the first call of an allocation to its end. The new cell of `h'` is at address `a`, in block `p`. -/
-theorem ctor_of {r r' : Ren} {n : Nat} {φ m} {h h' : Heap} {a : Addr} {v os lvs scs f ls} (hv : v = .ptr a) (H : At K r n φ h m)
-    (hS : n = cap → ∀ f lvs, Full sig F f lvs m → Stops f lvs m) (hl : os.length < 256)
+theorem ctor_of {r r' : Ren} {n : Nat} {φ m} {h h' : Heap} {Safe : SafeHeap} {a : Addr} {v os lvs scs f ls} (hv : v = .ptr a) (H : At K r n φ h m)
+    (hS : ∀ h' : Heap, Safe h' → n < h'.nextAddr → n = cap → ∀ f lvs, Full sig F f lvs m → Stops f lvs m) (hsafe : Safe h')
+    (hl : os.length < 256)
     (hs : ∀ x ∈ scs, (ctorSetScalarShim? x.1).isSome) (he : lvs = os.map el) (ho : ∀ v ∈ os, dl (el v) = v)
     (h1 : step sig F f ls (nh r n h) =
       some (some (el (.ptr p)), B.writeCell p ⟨1, tag, List.replicate os.length (.imm 0), []⟩))
@@ -703,18 +729,19 @@ theorem ctor_of {r r' : Ren} {n : Nat} {φ m} {h h' : Heap} {a : Addr} {v os lvs
         ∃ φ', After (Holds K) φ h φ' h' m' ∧ (∀ b, v = .ptr b → b < h'.nextAddr) ∧
           LeanNative.Proofs.Lowering.ObjRel.ValRel φ' v (.ptr p) := by
   subst he hv
-  refine answers H hS h1 N.one fun hc => ⟨_, rfl, callsThen_append (sets E (B := B) (tag := tag) hc hp os [] (by simp; omega) ho
+  refine answers (H' := B.writeCell p ⟨1, tag, List.replicate os.length (.imm 0), []⟩) H (stop_of H N hS (.inr hsafe)) h1 N.one
+    fun hc => ⟨_, rfl, callsThen_append (sets E (B := B) (tag := tag) hc hp os [] (by simp; omega) ho
     (scSets E (B := B) (tag := tag) hc hp scs [] _ hs ?_))⟩
   refine ⟨blk r', ?_, by rintro _ ⟨⟩; exact ha, _, rfl, by rw [← hr]; rfl⟩
   simpa [hh] using N.after H hc
 
-theorem law_ctor {Pre : MemRel} (G : Allows K sig F Stops Pre) (h : Heap) (m : ByteMem) (φ : AddrMap)
+theorem law_ctor {Safe : SafeHeap} {Pre : MemRel} (G : Allows K sig F Stops Safe Pre) (h : Heap) (m : ByteMem) (φ : AddrMap)
     (slot? : Option (Val × LLVMVal)) (objs lvs scs v h')
     (hr : Pre φ h m) (ht : tag < 245) (hl : objs.length < 256) (hz : scBytes scs < 1024)
     (hs : ∀ x ∈ scs, (ctorSetScalarShim? x.1).isSome) (ho : TysO φ (objs.map fun _ => .obj) objs lvs)
     (hb : ValsBelow h.nextAddr objs)
     (hsl : ∀ s ∈ slot?, LeanNative.Proofs.Lowering.ObjRel.ValRel φ s.1 s.2 ∧ ValsBelow h.nextAddr [s.1])
-    (he : ctorSem h (slot?.map (·.1)) tag objs scs = some (v, h')) :
+    (he : ctorSem h (slot?.map (·.1)) tag objs scs = some (v, h')) (hsafe : Safe h') :
     Answers (model sig F) Stops (ctorFirst (slot?.map (·.2)) tag objs.length (scBytes scs)).1
         (ctorFirst (slot?.map (·.2)) tag objs.length (scBytes scs)).2 m fun er =>
       ∃ p, er.dst = some (.ptr p) ∧ CallsThen (model sig F) Stops (ctorWrites p lvs scs) er.mem fun m' =>
@@ -746,8 +773,9 @@ theorem law_ctor {Pre : MemRel} (G : Allows K sig F Stops Pre) (h : Heap) (m : B
       heapAlloc h1 tag objs scs = some (v, h') → _ := fun {f ls h1} p n' hst H1 hn1 hp hle hge free ha => by
     obtain ⟨hv, hx, HI, hh⟩ := alloc_nh ha H1 hf' hp hle free
     have hx1 : h'.nextAddr = h.nextAddr + 1 := by rw [hx, hn1]
-    exact ctor_of E (f := f) (ls := ls) (p := p) (tag := tag) (B := { nh r n h1 with nextAddr := n' }) hv A hS hl' hs hlv hd
-      (by simpa using hst) hp ⟨HI, hge, hx1 ▸ Nat.le_succ _, fun a ha => put_lt r (hn1 ▸ ha)⟩ (by rw [hx]; exact Nat.lt_succ_self _) (put_self r _ p) hh
+    exact ctor_of E (f := f) (ls := ls) (p := p) (tag := tag) (B := { nh r n h1 with nextAddr := n' }) hv A hS hsafe hl' hs hlv hd
+      (by simpa using hst) hp ⟨HI, hge, hx1 ▸ Nat.le_succ _, fun a ha => put_lt r (hn1 ▸ ha),
+        by rw [hx1]; exact Nat.le_trans (Nat.add_le_add_right hge _) (Nat.le_of_eq (Nat.succ_add_eq_add_succ _ _))⟩ (by rw [hx]; exact Nat.lt_succ_self _) (put_self r _ p) hh
   have fr : ∀ {f ls h1}, step sig F f ls (nh r n h) = fresh (nh r n h1) tag objs.length → Inv r n h1 →
       h1.nextAddr = h.nextAddr → heapAlloc h1 tag objs scs = some (v, h') → _ := fun {f ls h1} hst H1 hn1 ha =>
     new n (n + 1) hst H1 hn1 (Nat.lt_succ_self n) (Nat.le_succ n) (Nat.le_refl _)
@@ -823,9 +851,9 @@ theorem law_ctor {Pre : MemRel} (G : Allows K sig F Stops Pre) (h : Heap) (m : B
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj he)
             have Sa : Sep r h1 a := fun c hc e => absurd e (free c hc)
             have ha : a < h1.nextAddr := hn1 ▸ (H.look hlk).1
-            exact ctor_of E (p := r a) (tag := tag) (B := nh r n h1) rfl A hS hl' hs hlv hd (by simpa using hst1) hra
+            exact ctor_of E (p := r a) (tag := tag) (B := nh r n h1) rfl A hS hsafe hl' hs hlv hd (by simpa using hst1) hra
               ⟨H1.write ha Sa fun w hw => ⟨hf' w hw, fun c hc => hn1 ▸ hb w hw c hc⟩, Nat.le_succ n, Nat.le_of_eq hn1.symm,
-                fun _ _ => rfl⟩ ha rfl (nh_write Sa _)
+                fun _ _ => rfl, Nat.le_of_eq (congrArg (n + ·) hn1.symm)⟩ ha rfl (nh_write Sa _)
           · -- LNIR0 takes a new address, C the old block: the scalar types differ, but not their size.
             exact new (r a) n hst1 H1 hn1 hra (Nat.le_refl n) (Nat.le_succ n) free he
         · refine fr (hst _ (hval _ (by simp [hR]))) H1 hn1 ?_
@@ -860,10 +888,10 @@ theorem ObeysOn.weaken {oracle Stops Pre Rel f ltys rty} {sem sem' : List Val �
   fun φ h m tys vals lvs Q a b c d q => H φ h m tys vals lvs Q a b c d (hs _ _ _ q)
 
 theorem laws_on {K : Nat} {sig : Table} {F : Meaning} {Stops : StopsAt} {Pre : MemRel} (E : ExtFits K sig F)
-    (G : Allows K sig F Stops Pre) (Safe : SafeHeap) : RtLawsOn (model sig F) Stops Safe Pre (Holds K) sig (semOf F) where
+    {Safe : SafeHeap} (G : Allows K sig F Stops Safe Pre) : RtLawsOn (model sig F) Stops Safe Pre (Holds K) sig (semOf F) where
   wf φ h m hP := by obtain ⟨r, n, H, -⟩ := G φ h m hP; exact ⟨H.inv.ptrs, H.inv.keys⟩
   inj φ h m hP := by obtain ⟨r, n, H, -⟩ := G φ h m hP; exact live_inj H
-  ext f l r hf := ObeysOn.weaken (law_ext E G f l r hf) fun _ _ _ q => q.1
+  ext := law_ext E G
   inc := ObeysOn.weaken (law_inc E G) fun _ _ _ ⟨v, h', a, b, _, q⟩ => ⟨v, h', a, b, q⟩
   dec := ObeysOn.weaken (law_dec E G) fun _ _ _ ⟨v, h', a, b, _, q⟩ => ⟨v, h', a, b, q⟩
   get := law_get E G
@@ -875,20 +903,25 @@ theorem laws_on {K : Nat} {sig : Table} {F : Meaning} {Stops : StopsAt} {Pre : M
   unbox := law_unbox E G
   box32 := law_box32 E G
   unbox32 := law_unbox32 E G
-  ctor φ h m slot? tag objs lvs scs v h' hr ht hl hz hs _ ho hb hsl he _ :=
-    law_ctor E G h m φ slot? objs lvs scs v h' hr ht hl hz hs ho hb hsl he
+  ctor φ h m slot? tag objs lvs scs v h' hr ht hl hz hs _ ho hb hsl he hS :=
+    law_ctor E G h m φ slot? objs lvs scs v h' hr ht hl hz hs ho hb hsl he hS
 
 /-- **The laws hold together**: the model meets each of them, for every table and meaning with `ExtFits`. A call stops
 only if there is no memory left. -/
 theorem model_laws {K : Nat} {sig : Table} {F : Meaning} (E : ExtFits K sig F) (Safe : SafeHeap) :
-    RtLaws (model sig F) (Full sig F) Safe (Holds K) sig (semOf F) := laws_on E (allows_full K sig F) Safe
+    RtLaws (model sig F) (Full sig F) Safe (Holds K) sig (semOf F) := laws_on E (allows_full K sig F Safe)
 
 /-- **No stop is needed**: a call that starts with one free block has an answer. -/
 theorem model_laws_free {K : Nat} {sig : Table} {F : Meaning} (E : ExtFits K sig F) (Safe : SafeHeap) :
     RtLawsOn (model sig F) (fun _ _ _ => False) Safe (Free K) (Holds K) sig (semOf F) :=
-  laws_on E (allows_free K sig F) Safe
+  laws_on E (allows_free K sig F Safe)
 
-/-! ## Why some stop is needed for all heaps -/
+/-- **No stop is needed for all heaps in `Holds`**, if a heap in `Safe` has used at most `cap` addresses. -/
+theorem model_laws_small {K : Nat} {sig : Table} {F : Meaning} (E : ExtFits K sig F) {Safe : SafeHeap}
+    (hS : ∀ h, Safe h → h.nextAddr ≤ cap) : RtLaws (model sig F) (fun _ _ _ => False) Safe (Holds K) sig (semOf F) :=
+  laws_on E (allows_small hS)
+
+/-! ## Why some stop is needed if every heap is `Safe` -/
 
 /-- A list without repetition has no more elements than there are values for `f`, if `f` tells them apart. -/
 theorem length_le_of_inj {f : Addr → Nat} : ∀ (N : Nat) (l : List Addr), l.Nodup → (∀ a ∈ l, f a < N) →
