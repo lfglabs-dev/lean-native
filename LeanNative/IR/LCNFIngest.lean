@@ -864,14 +864,14 @@ def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
       match lowerImpureDecl d pkgPfx (callees := callees) with
       | .ok lnDecl => accepted := accepted ++ [lnDecl]
       | .error reason => fallbacks := fallbacks ++ [(sym, reason)]
-  -- Nullary callees are data in `EmitC` output (their `constReadSym` wrapper). An exported function has no mangled name there.
+  -- Nullary callees are data in `EmitC` output (their `constReadSym` wrapper). An exported function has only its export name there.
   let externSigs := callees.filterMap fun (n, info) =>
-    if info.stockOnly || info.arity != 0 && localNames.contains n && (Lean.getExportNameFor? env n).isSome then none
+    if info.stockOnly then none
     else if info.isExtern then
       if info.directExtern then some (info.sym, info.params, info.retTy) else none
     else if info.arity == 0 then
       if info.constRead?.isSome then some (constReadSym info.sym, [], info.retTy) else none
-    else some (info.sym, info.params, info.retTy)
+    else if localNames.contains n && (Lean.getExportNameFor? env n).any (· != .mkSimple info.sym) then none else some (info.sym, info.params, info.retTy)
   let constReads := callees.filterMap fun (_, info) =>
     info.constRead?.map fun (cTy, cExpr) => (constReadSym info.sym, cTy, cExpr)
   return ({ moduleName := moduleName, decls := accepted, externSigs := externSigs,

@@ -85,6 +85,16 @@ private def exportCalled : String := exportFloat ++
   "@[noinline] def f (n : UInt64) : UInt64 := g n * 2\n" ++
   "def main : IO Unit := IO.println s!\"{f 4}\"\n"
 
+/-- As `exportCalled`, but the export name is the mangled name, which the C code then defines: `f` can stay native. -/
+private def exportOwnName : String := exportCalled.replace "my_g" "l_g"
+
+/-- `f` allocates a closure of the exported function (`app` is not specialized). -/
+private def exportPartial : String :=
+  "@[export my_g, noinline] def g (a b : Nat) : Nat := (Float.ofNat a * 2.5).toUInt64.toNat + b\n" ++
+  "@[noinline, nospecialize] def app (h : Nat → Nat) (n : Nat) : Nat := h n\n" ++
+  "@[noinline] def f (n : Nat) : Nat := app (g n) 5\n" ++
+  "def main : IO Unit := IO.println s!\"{f 4}\"\n"
+
 private def exportClosure : String := exportFloat ++
   "@[noinline] def f (ns : List UInt64) : List UInt64 := ns.map g\n" ++
   "def main : IO Unit := IO.println s!\"{f [4]}\"\n"
@@ -178,6 +188,12 @@ def check (toolchain? : Option String := none) : IO Unit := do
     -- Exported declarations that stay in the C code: callers use the export name or stay there too.
     runs "ExportCalled" exportCalled "hybrid" "20\n"
     runs "ExportClosure" exportClosure "hybrid" "[10]\n"
+    runs "ExportPartial" exportPartial "hybrid" "15\n"
+    runs "ExportOwnName" exportOwnName "hybrid" "20\n"
+    for (name, text, native) in [("ExportOwnName", exportOwnName, true), ("ExportCalled", exportCalled, false)] do
+      let o ← cli #["emit-llvm", ← source name text]
+      unless o.exitCode == 0 && ((o.stdout.splitOn "@l_f(").length > 1) == native do
+        throw <| IO.userError s!"{name}: expected native f = {native}: {describe o}"
     runs "ExportUnsafe" exportUnsafe "hybrid" "10\n"
     runs "ExportConstant" exportConstant "hybrid" "50\n"
 
