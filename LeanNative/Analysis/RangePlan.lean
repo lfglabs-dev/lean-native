@@ -21,21 +21,11 @@ structure Scan where
   tails  : List (List VarId) := []
   jumps  : List (JoinPointId × List VarId) := []
   joins  : List (JoinPointId × List Param) := []
-  lits   : List VarId := []
-  /-- An operation that is no step of a countdown: neither `x - literal` nor a comparison with a literal. -/
-  real   : Bool := false
   deriving Inhabited
-
-def Scan.countdown (s : Scan) (f : String) (args : List VarId) : Bool :=
-  match arith? f, args with
-  | some .sub, [_, b] => s.lits.contains b
-  | some _, _ => false
-  | none, _ => args.any s.lits.contains
 
 def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List VarId) : Scan :=
   if (arith? f).isSome || (cmp? f).isSome then
     { s with
-      real := s.real || !s.countdown f args
       nats := args.foldl (fun l x => if l.contains x then l else x :: l) s.nats
       subs := match arith? f, args with | some .sub, [a, b] => (b, a) :: s.subs | _, _ => s.subs
       cmps := if (cmp? f).isSome then args ++ s.cmps else s.cmps
@@ -47,7 +37,6 @@ def Scan.call (s : Scan) (d : VarId) (ty : LNIRType) (f : String) (args : List V
 
 mutual
 def scan (fn : String) (s : Scan) : Code → Scan
-  | .letLit d _ (.imm _) k => scan fn { s with lits := d :: s.lits } k
   | .letLit _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k => scan fn s k
   | .letOp d ty _ _ k =>
     scan fn { s with opaq := if ty == .obj then d :: s.opaq else s.opaq } k
@@ -231,7 +220,7 @@ def plans (before : Size) (d : Decl) : List Plan :=
   let certs := s.joins.map fun (i, ps) => (i, guess s want ps)
   let own := d.params.filterMap fun p => if p.ty == .obj && want.contains p.id then some p.id else none
   let cfg : Cfg := { M, certs, strict := true }
-  if s.tails.isEmpty || !s.real || (round d.name [] d.body).heavy then [] else
+  if s.tails.isEmpty || (round d.name [] d.body).heavy then [] else
     let start (hints : List (VarId × Nat)) : Option Plan :=
       let cert := guess s want d.params
       let loop : Loop := { fn := d.name, id := d.body.maxJp + 1, params := d.params, cert }
@@ -263,9 +252,9 @@ def plans (before : Size) (d : Decl) : List Plan :=
       match narrow p with | some r => if score q < score r then r else q | none => q
     ((all.filterMap (·.map final)).filter carried).map best
 
-/-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one and does more with it
-    than count down, no round allocates or calls a closure, the copy adds few instructions for each
-    operation it removes, and it removes more than the tests inside the loop and the calls of a round weigh. -/
+/-- Only a loop repays the test, and only if a round hands a small `Nat` to the next one, no round allocates or
+    calls a closure, the copy adds few instructions for each operation it removes, and it removes more than the
+    tests inside the loop and the calls of a round weigh. -/
 def plan (d : Decl) : Option Plan :=
   let s := measure none {} d.body
   if s.done || s.ops == 0 || s.size > maxSize then none else

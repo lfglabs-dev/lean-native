@@ -182,6 +182,23 @@ theorem feed_unplanned :
     ((runModule (some <| keep below ·) fed).decls.map (·.body) == [feed.body]) = false := by
   decide +kernel
 
+/-- `f x w := if x = 0 then w else f (x - 1) (w >>> 1)`: the `Nat` only counts the rounds of a loop on words.
+    `more` may add to a round. -/
+def countdown (more : Code → Code := id) : Decl :=
+  let step := one 4 <| more <| nat 5 .sub 0 4 <| .letLit 6 i64 (.word .i64 1) <| .letOp 7 i64 (.lshr .i64) [1, 6] <|
+    .call 9 i64 "f" [5, 7] (.ret 9)
+  { name := "f", params := [{ id := 0, ty := .obj }, { id := 1, ty := i64 }], retTy := i64, recursive := true, body :=
+      .letLit 2 obj (.imm 0) <| .call 3 (.scalar .i8) (cmpSym .eq) [0, 2] <|
+      .cases 3 [.litAlt (.word .i8 1) (.ret 1), .litAlt (.word .i8 0) step] none }
+
+/-- To count down is reason enough for a plan. It is not if a round also calls another function or allocates, which
+    takes far longer than the two operations on the counter. -/
+theorem countdown_planned :
+    (LeanNative.Analysis.RangePlan.plan countdown).isSome = true ∧
+    (LeanNative.Analysis.RangePlan.plan (countdown (.call 8 i64 "g" [1] ·))).isSome = false ∧
+    (LeanNative.Analysis.RangePlan.plan (countdown (.alloc 8 1 [0] [] ·))).isSome = false := by
+  decide +kernel
+
 /-- `f i r acc := if i < r.1 then f (i + 1) r (acc + i * i % 7) else acc`: each round reads its bound again. The
     `n` literals stand for the rest of a longer body. -/
 def fetched (n : Nat) : Decl :=
