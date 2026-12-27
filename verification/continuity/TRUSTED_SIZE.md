@@ -1,7 +1,7 @@
 # Size of the trusted code
 
 Written by `trusted_size.py --write`; CI compares it with the files. The number of entries has its own limit
-(13, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
+(6, in `report.py`); this page has the size behind them, so an entry cannot hide what it holds.
 
 **The product trusts 558 files with 87,615 lines of this repository:** its entries and the files that `TRUSTED.md` names
 without an entry. What is outside this repository comes on top; see the end.

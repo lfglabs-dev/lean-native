@@ -368,8 +368,8 @@ class ContinuityTests(unittest.TestCase):
         self.assertEqual(report.TRUST_RATCHET, {
             'max_bv_decide_theorems': 0,
             'max_trusted_sections': 3,
-            'max_trusted_subsections': 6,
-            'max_trusted_file_entries': 13,
+            'max_trusted_subsections': 5,
+            'max_trusted_file_entries': 6,
             'max_open_gaps': 4,
         })
         counts = report.trust_ratchet_counts()
