@@ -248,4 +248,32 @@ theorem scalar_nh (s : ScalarTy) : ∀ (l : List (ScalarTy × BitVec 64)) (off :
         simp only [e, ↓reduceIte]
         exact scalar_nh s l _ _ h
 
+/-- `heapRcDec h v 1`, with the usual cases first: a shared cell, and a cell without objects. The recursion of
+    `heapRcDec` is well-founded, so the kernel cannot evaluate it; it can evaluate these cases. -/
+def dec1 (h : Heap) (v : Val) : Option Heap :=
+  match v with
+  | .ptr a => match h.lookup? a with
+    | none => none
+    | some o => if 1 < o.rc then some (h.writeCell a { o with rc := o.rc - 1 })
+      else if o.rc = 1 ∧ o.objs.isEmpty then some (h.eraseCell a) else heapRcDec h v 1
+  | _ => some h
+
+theorem dec1_eq (h : Heap) (v : Val) : dec1 h v = heapRcDec h v 1 := by
+  cases v with
+  | ptr a =>
+    cases hl : h.lookup? a with
+    | none => simp [dec1, heapRcDec, heapRcDecAux, hl]
+    | some o =>
+      by_cases h1 : 1 < o.rc
+      · have : ¬ o.rc = 0 := by omega
+        simp [dec1, heapRcDec, heapRcDecAux, hl, h1, this]
+      · by_cases h2 : o.rc = 1 ∧ o.objs.isEmpty
+        · obtain ⟨n, hn⟩ : ∃ n, h.cells.length = n + 1 := by
+            cases hc : h.cells with
+            | nil => simp [Heap.lookup?, hc] at hl
+            | cons c r => exact ⟨r.length, rfl⟩
+          simp [dec1, heapRcDec, heapRcDecAux, hl, h2.1, List.isEmpty_iff.1 h2.2, hn, heapRcDecList]
+        · simp only [dec1, hl, h1, h2, ↓reduceIte]
+  | _ => simp [dec1, heapRcDec, heapRcDecAux]
+
 end LeanNative.Proofs.Continuity.RtModel
