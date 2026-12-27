@@ -2,6 +2,7 @@ import LeanNative.IR.LNIR0
 import LeanNative.Transform.InlineCases
 import LeanNative.Transform.ScalarJoinArgs
 import LeanNative.Transform.UnboxScalarTuple
+import LeanNative.Transform.KnownCases
 import LeanNative.Transform.PerceusReuse
 import LeanNative.Transform.WordPeephole
 import LeanNative.Transform.NatCountdownSpec
@@ -66,6 +67,24 @@ def optimizeModule (m : Module) : Module × List PassStepReceipt :=
     modules. Equal to `(optimizeModule m).1` by `optimizeModuleCore_eq`. -/
 def optimizeModuleCore (m : Module) : Module :=
   defaultPasses.foldl (fun cur p => p.runModule cur) m
+
+/-- EXPERIMENTAL: `optimizeModuleCore` with the unproved `KnownCases` after the first copy forwarding. -/
+def optimizeModuleKnown (cfg : KnownCases.Config) (m : Module) : Module :=
+  (defaultPasses.drop 2).foldl (fun cur p => p.runModule cur)
+    (KnownCases.runModule cfg ((defaultPasses.take 2).foldl (fun cur p => p.runModule cur) m))
+
+/-- EXPERIMENTAL: read the parts to run from `KNOWN_CASES`, for the measurements only. -/
+def optimizeModuleExp (m : Module) : BaseIO Module := do
+  match ← IO.getEnv "KNOWN_CASES" with
+  | some "off" => return optimizeModuleCore m
+  | v =>
+    let ws := ((v.getD "").splitOn ",")
+    let num (k : String) (d : Nat) : Nat :=
+      (ws.findSome? fun w => if w.startsWith (k ++ "=") then (w.drop (k.length + 1)).toNat? else none).getD d
+    return optimizeModuleKnown {
+      shared := !ws.contains "noshared", cases := !ws.contains "nocases", joins := !ws.contains "nojoins"
+      objSet := !ws.contains "noobjset", tested := !ws.contains "notested", virtual := !ws.contains "novirtual"
+      maxBody := num "body" 128, maxGrowth := num "growth" 1024, rounds := num "rounds" 3 } m
 
 theorem runPipeline_fst (passes : List LNIRPass) (m : Module) (acc : List PassStepReceipt) :
     (passes.foldl (init := (m, acc)) fun (cur, acc) p =>

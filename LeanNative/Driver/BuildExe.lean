@@ -654,7 +654,7 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := 0, dataflowFallback := 0 }
     return ({ moduleName := filePath, decls := [] }, recp)
   | .lnir =>
-    let optMod := optimizeModuleCore rawMod
+    let optMod ← optimizeModuleExp rawMod
     let pureMod : LNIR0.Module := { optMod with externSigs := [], constReads := [] }
     let allSigs := pureMod.decls.map fun d => (d.name, d.params.map (·.ty), d.retTy)
     let localNames := pureMod.decls.map (·.name)
@@ -688,7 +688,7 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
     let recp := { recp0 with enableDataflow := enableDataflow, dataflowRewritten := dfStats.rewritten, dataflowFallback := dfStats.fallback }
     return (pureMod, recp)
   | .hybrid =>
-    let optMod := unmark (optimizeModuleCore rawMod)
+    let optMod := unmark (← optimizeModuleExp rawMod)
     let (closedDecls, allFallbacks) :=
       closeNativeCone arch optMod.externSigs (fun m => (lowerModuleChecked m arch).isSome)
         (optMod.decls.length + 1) optMod.decls initFallbacks
