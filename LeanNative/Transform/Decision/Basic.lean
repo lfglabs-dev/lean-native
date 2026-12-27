@@ -20,13 +20,15 @@ open LeanNative.IR LeanNative.IR.LNIR0
 inductive SiteKind where
   | call | cases | copy | record | join | box | unbox | objField | scalarField | tuple
   | rcInc | rcDec | word | declaration
+  /-- What a site of clang's vectorizers is (`--clang-remarks`): a loop, and a group of scalar operations. -/
+  | loop | group
   deriving Repr, DecidableEq, Inhabited
 
 def SiteKind.code : SiteKind → String
   | .call => "call" | .cases => "cases" | .copy => "copy" | .record => "record" | .join => "join"
   | .box => "box" | .unbox => "unbox" | .objField => "obj-field" | .scalarField => "scalar-field"
   | .tuple => "tuple" | .rcInc => "rc-inc" | .rcDec => "rc-dec" | .word => "word"
-  | .declaration => "declaration"
+  | .declaration => "declaration" | .loop => "loop" | .group => "group"
 
 /-- The instruction where a walk stopped: its name in the IR, the variable it binds, changes or tests (for a
 join and a jump the join point), and for a call the callee. -/
