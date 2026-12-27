@@ -116,27 +116,29 @@ theorem boxInv_alt {ov : List VarId} {env env' : VarEnv} (h : BoxInv ov env) (a 
 /-! ## Join points -/
 
 /-- The transformed body of a join point whose known boxes hold pointers when it is captured. -/
-def PercBody (cap : VarEnv) (ps : List Param) (bR bO : Code) : Prop :=
-  ∃ ov, bO = perceusCode (ps.foldl (fun acc p => forget acc p.id) ov) bR ∧ BoxInv ov cap
+def PercBody : JPEntry → Code → Prop
+  | .mk _ ps cap _ bR, bO =>
+    ∃ ov, bO = perceusCode (ps.foldl (fun acc p => forget acc p.id) ov) bR ∧ BoxInv ov cap
 
 /-- The same body. -/
-def SameBody (_ : VarEnv) (_ : List Param) (bR bO : Code) : Prop := bO = bR
+def SameBody : JPEntry → Code → Prop
+  | .mk _ _ _ _ bR, bO => bO = bR
 
 mutual
 /-- A join point and its copy: related captured state, and bodies related by `P`. -/
-def DJPRel (P : VarEnv → List Param → Code → Code → Prop) (ρ : AMap) : JPEntry → JPEntry → Prop
+def DJPRel (P : JPEntry → Code → Prop) (ρ : AMap) : JPEntry → JPEntry → Prop
   | .mk i ps capR cjR bR, .mk i' ps' capO cjO bO =>
     i = i' ∧ ps = ps' ∧ DJpsRel P ρ cjR cjO ∧ EnvRel ρ [] capR capO ∧
-      P capR ps bR bO
+      P (.mk i ps capR cjR bR) bO
 
 /-- Pointwise `DJPRel`. -/
-def DJpsRel (P : VarEnv → List Param → Code → Code → Prop) (ρ : AMap) : List JPEntry → List JPEntry → Prop
+def DJpsRel (P : JPEntry → Code → Prop) (ρ : AMap) : List JPEntry → List JPEntry → Prop
   | [], [] => True
   | a :: r, b :: s => DJPRel P ρ a b ∧ DJpsRel P ρ r s
   | _, _ => False
 end
 
-variable {P : VarEnv → List Param → Code → Code → Prop}
+variable {P : JPEntry → Code → Prop}
 
 mutual
 theorem djpRel_mono {ρ ρ' : AMap} (he : AExt ρ ρ') : ∀ {a b : JPEntry}, DJPRel P ρ a b → DJPRel P ρ' a b
