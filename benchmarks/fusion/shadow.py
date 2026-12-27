@@ -23,6 +23,9 @@ def scan(env, root, source):
         lean(local, '--root=' + str(source.parent), '-o', Path(work) / source.with_suffix('.olean').name, source)
         output = lean(local, '--run', 'benchmarks/fusion/Shadow.lean', source.stem)
         rows = [json.loads(line) for line in output.splitlines()]
+        tags = {'declaration', 'wholeDefinition', 'skippedDefinition'}
+        if any(len(tags.intersection(row)) != 1 for row in rows):
+            raise ValueError(f'unknown or ambiguous row in {source}')
         sites = [s for s in rows if 'declaration' in s]
         whole = [s for s in rows if 'wholeDefinition' in s]
         if any(s['installed'] for s in whole):
@@ -44,6 +47,7 @@ if __name__ == '__main__':
         for name in ['Stages', 'OrderedOffers']:
             mod = Path('LeanNative/Rewrite') / name
             lean(env, '-o', root / mod.with_suffix('.olean'), mod.with_suffix('.lean'))
+        lean(env, '--root=benchmarks/fusion', '-o', root / 'Proposal.olean', 'benchmarks/fusion/Proposal.lean')
         if sys.argv[1:] == ['--self-test']:
             probe = scan(env, root, Path(__file__).with_name('ShadowCases.lean').resolve())
             counts = sorted((s['status'], s['localEquationsReplayed']) for s in probe['sites'])
