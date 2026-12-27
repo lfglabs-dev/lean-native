@@ -349,19 +349,23 @@ run_cmd do
     IO.FS.writeFile c <| loops ++ String.join (odd.zipIdx.map fun ((written, _), i) => s!"void odd{i}(unsigned *a, int n) " ++
       s!"__asm__(\"{written}\");\nvoid odd{i}(unsigned *a, int n) \{ for (int i = 0; i < n; i++) a[i] += {i + 3}; }\n")
     let run (args : Array String) : IO Unit := discard <| BuildExe.runCheckedCmd clang args
-    let rs ← collect run #["-c", "-O3", c, "-o", (dir / "loops.o").toString] false
-    if ← (dir / "loops.o").pathExists then throwError "the second run wrote the object of the build"
-    let some s := (stages (["l_sum", "l_call", "l_two", "l_chain", "l_checks", "l_silent"] ++ odd.map (·.2)) rs).head? | throwError "no stage"
-    let say (f : String) := (s.2.filter (·.record.decl == f)).map fun r => (r.record.why?.map (·.1)).getD "applied"
-    unless say "l_sum" == ["applied"] do throwError "l_sum: {say "l_sum"}"
-    unless say "l_call" == ["CantVectorizeLibcall"] do throwError "l_call: {say "l_call"}"
-    unless say "l_two" == ["AllDisabled", "applied"] do throwError "l_two: {say "l_two"}"
-    unless say "l_chain" == ["UnsafeDep"] do throwError "l_chain: {say "l_chain"}"
-    -- more than 128 checks for two pointers at a time: clang leaves the first loop without a closing remark
-    unless say "l_checks" == ["TooManyMemoryRuntimeChecks", "applied"] do throwError "l_checks: {say "l_checks"}"
-    -- the checks of the first loop surely fail, and clang says only that it does not take the width
-    unless say "l_silent" == ["cannot-tell"] do throwError "l_silent: {say "l_silent"}"
-    for (_, name) in odd do unless say name == ["applied"] do throwError "{name}: {say name}"
+    -- for both processors, whichever this one is. For ARM64 clang's LoopIdiomVectorize, which runs before the vectorizer,
+    -- looks at the pragmas too and writes the same remark under the same name: a loop with vectors switched off counts twice
+    -- there. No C that this compiler writes has such a pragma; the runtime has one, in a function that is never inlined
+    for (cpu, off) in [("x86_64", ["AllDisabled"]), ("aarch64", ["AllDisabled", "AllDisabled"])] do
+      let rs ← collect run #["-c", "-O3", s!"--target={cpu}-linux-gnu", c, "-o", (dir / "loops.o").toString] false
+      if ← (dir / "loops.o").pathExists then throwError "the second run wrote the object of the build"
+      let some s := (stages (["l_sum", "l_call", "l_two", "l_chain", "l_checks", "l_silent"] ++ odd.map (·.2)) rs).head? | throwError "no stage"
+      let say (f : String) := (s.2.filter (·.record.decl == f)).map fun r => (r.record.why?.map (·.1)).getD "applied"
+      unless say "l_sum" == ["applied"] do throwError "{cpu}: l_sum: {say "l_sum"}"
+      unless say "l_call" == ["CantVectorizeLibcall"] do throwError "{cpu}: l_call: {say "l_call"}"
+      unless say "l_two" == off ++ ["applied"] do throwError "{cpu}: l_two: {say "l_two"}"
+      unless say "l_chain" == ["UnsafeDep"] do throwError "{cpu}: l_chain: {say "l_chain"}"
+      -- more than 128 checks for two pointers at a time: clang leaves the first loop without a closing remark
+      unless say "l_checks" == ["TooManyMemoryRuntimeChecks", "applied"] do throwError "{cpu}: l_checks: {say "l_checks"}"
+      -- the checks of the first loop surely fail, and clang says only that it does not take the width
+      unless say "l_silent" == ["cannot-tell"] do throwError "{cpu}: l_silent: {say "l_silent"}"
+      for (_, name) in odd do unless say name == ["applied"] do throwError "{cpu}: {name}: {say name}"
     -- with locations, in files whose names get longer: LLVM breaks the line at both places
     let named := String.join <| (List.range 60).map fun n =>
       s!"#line 1234 \"/{"".pushn 'a' n}\"\nvoid at{n}(unsigned *a, int n) \{ for (int i = 0; i < n; i++) a[i] += 3; }\n"
