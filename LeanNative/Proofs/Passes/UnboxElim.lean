@@ -21,6 +21,136 @@ open LeanNative.Semantics
 open LeanNative.Transform.UnboxScalarTuple
 open LeanNative.Proofs.Passes.HeapRename
 
+/-! ## The search without a limit
+The proofs below are about this function. `dropTuple_elim`: what the search of the pass
+finds in a limited number of steps, this one finds too. -/
+
+/-- Check if `k` consumes `t` solely via a single `.rcDec t 1 kRest` after pure `letLit`/`letOp` steps
+    that no longer reference `t`, replacing `.rcDec t 1 kRest` with `objs` drops + `kRest`. -/
+def eliminateDeadTupleDrop? (t : VarId) (objs : List VarId) : Code → Option Code
+  | .rcDec src n kRest =>
+    if src == t && n == 1 && !kRest.usesVar t then
+      some (objs.foldr (fun oi acc => .rcDec oi 1 acc) kRest)
+    else if src != t && !objs.contains src then
+      (eliminateDeadTupleDrop? t objs kRest).map (.rcDec src n)
+    else
+      none
+  | .letLit dst ty lit k =>
+    if dst == t || objs.contains dst then none
+    else (eliminateDeadTupleDrop? t objs k).map (.letLit dst ty lit)
+  | .letOp dst ty op args k =>
+    if dst == t || objs.contains dst || args.contains t || op == .isShared then none
+    else (eliminateDeadTupleDrop? t objs k).map (.letOp dst ty op args)
+  | .rcInc src n k =>
+    if src == t then none else (eliminateDeadTupleDrop? t objs k).map (.rcInc src n)
+  | _ => none
+
+theorem contains_of_take {x : VarId} {w : Nat} {l : List VarId} (h : (l.take w).contains x = true) :
+    l.contains x = true :=
+  List.contains_iff_mem.mpr (List.mem_of_mem_take (List.contains_iff_mem.mp h))
+
+theorem any_of_take {x : VarId} {w : Nat} {l : List (VarId × ScalarTy)}
+    (h : (l.take w).any (·.1 == x) = true) : l.any (·.1 == x) = true := by
+  obtain ⟨p, hp, e⟩ := List.any_eq_true.mp h
+  exact List.any_eq_true.mpr ⟨p, List.mem_of_mem_take hp, e⟩
+
+theorem seekCond_uses {x : VarId} : ∀ (c : GuardCond) (w : Nat), (seekCond x w c).1 = true →
+    c.readVars.contains x = true
+  | .conj a b, w, h => by
+    have := seekCond_uses (x := x) a (w - 1)
+    have := seekCond_uses (x := x) b (seekCond x (w - 1) a).2
+    simp only [seekCond] at h; simp only [GuardCond.readVars, List.contains_eq_mem, List.mem_append] at *; grind
+  | .constBool _, _, h | .varTrue _, _, h | .nonZero .., _, h | .hasTag .., _, h | .isUniqueObj _, _, h
+  | .wordEq .., _, h | .wordUlt .., _, h | .ptrDisjoint .., _, h => by
+    simp only [seekCond] at h; simp only [GuardCond.readVars]; grind
+
+theorem seekCond_unused {x : VarId} : ∀ (c : GuardCond) (w : Nat), (seekCond x w c).1 = false →
+    (seekCond x w c).2 ≠ 0 → w ≠ 0 ∧ c.readVars.contains x = false
+  | .conj a b, w, h, l => by
+    have := seekCond_unused (x := x) a (w - 1)
+    have := seekCond_unused (x := x) b (seekCond x (w - 1) a).2
+    simp only [seekCond] at h l; simp only [GuardCond.readVars, List.contains_eq_mem, List.mem_append] at *; grind
+  | .constBool _, _, h, l | .varTrue _, _, h, l | .nonZero .., _, h, l | .hasTag .., _, h, l
+  | .isUniqueObj _, _, h, l | .wordEq .., _, h, l | .wordUlt .., _, h, l | .ptrDisjoint .., _, h, l => by
+    simp only [seekCond] at h l; simp only [GuardCond.readVars]; grind
+
+theorem take_all {α : Type} {w : Nat} {l : List α} (h : w - (l.take w).length ≠ 0) : l.take w = l :=
+  List.take_of_length_le (by simp only [List.length_take] at h; omega)
+
+mutual
+/-- A search that ends with steps left has seen every use. -/
+theorem seek_unused {x : VarId} : ∀ (c : Code) (w : Nat), (seek x w c).1 = false → (seek x w c).2 ≠ 0 →
+    w ≠ 0 ∧ c.usesVar x = false
+  | .letLit d _ _ k, w, h, l => by
+    have := @seek_unused x k (w - 1)
+    simp only [seek] at h l; simp only [Code.usesVar]; grind
+  | .letOp d _ _ args k, w, h, l | .call d _ _ args k, w, h, l => by
+    have := @seek_unused x k (w - 1 - (args.take w).length)
+    have := @take_all _ w args
+    simp only [seek] at h l; simp only [Code.usesVar]; grind
+  | .alloc d _ os ss k, w, h, l | .reuse d _ _ os ss k, w, h, l => by
+    have := @seek_unused x k (w - 1 - (os.take w).length - (ss.take w).length)
+    have := @take_all _ w os
+    have := @take_all _ w ss
+    simp only [seek] at h l; simp only [Code.usesVar]; grind
+  | .rcInc _ _ k, w, h, l | .rcDec _ _ k, w, h, l => by
+    have := @seek_unused x k (w - 1)
+    simp only [seek] at h l; simp only [Code.usesVar]; grind
+  | .cases _ as df, w, h, l => by
+    have h1 := @seekAlts_unused x as (w - 1)
+    have h2 := @seekOpt_unused x df (seekAlts x (w - 1) as).2
+    simp only [seek] at h l
+    cases df <;> simp only [Code.usesVar] at h2 ⊢ <;> grind
+  | .jp _ ps b k, w, h, l => by
+    have := @seek_unused x b (w - 1 - ps.length)
+    have := @seek_unused x k
+    simp only [seek] at h l; simp only [Code.usesVar]; grind
+  | .jmp _ args, w, h, l => by
+    have := @take_all _ w args
+    simp only [seek] at h l; simp only [Code.usesVar]; grind
+  | .guard c f r, w, h, l => by
+    have := @seekCond_unused x c (w - 1)
+    have := @seek_unused x f
+    have := @seek_unused x r
+    simp only [seek] at h l; simp only [Code.usesVar]; grind
+  | .ret _, w, h, l => by simp only [seek] at h l; simp only [Code.usesVar]; grind
+  | .unreachable, w, h, l => by simp only [seek] at l; simp only [Code.usesVar]; grind
+theorem seekAlts_unused {x : VarId} : ∀ (as : List (Alt Code)) (w : Nat), (seekAlts x w as).1 = false →
+    (seekAlts x w as).2 ≠ 0 → w ≠ 0 ∧ Code.usesVarAltList x as = false
+  | [], _, _, l => by simp only [seekAlts] at l; exact ⟨l, by simp only [Code.usesVarAltList]⟩
+  | .litAlt _ b :: as, w, h, l => by
+    have := @seek_unused x b (w - 1)
+    have := @seekAlts_unused x as
+    simp only [seekAlts] at h l; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+  | .ctorAlt _ os ss b :: as, w, h, l => by
+    have := @seek_unused x b (w - 1 - os.length - ss.length)
+    have := @seekAlts_unused x as
+    simp only [seekAlts] at h l; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+theorem seekOpt_unused {x : VarId} : ∀ (df : Option Code) (w : Nat), (seekOpt x w df).1 = false →
+    (seekOpt x w df).2 ≠ 0 → w ≠ 0 ∧ (match df with | some d => d.usesVar x | none => false) = false
+  | none, _, _, l => ⟨by simpa only [seekOpt] using l, rfl⟩
+  | some b, w, h, l => seek_unused b w h l
+end
+
+/-- What the search of the pass finds, the search without a limit finds too. -/
+theorem dropTuple_elim {t : VarId} {objs : List VarId} : ∀ (k : Code) (w : Nat) {kE : Code},
+    (dropTuple? t objs w k).1 = some kE → eliminateDeadTupleDrop? t objs k = some kE
+  | .rcDec src n k, w, kE, h => by
+    have ih := fun kE => @dropTuple_elim t objs k (w - 1 - objs.length) kE
+    have := @seek_unused t k (w - 1 - objs.length)
+    simp only [dropTuple?] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
+  | .letLit dst _ _ k, w, kE, h => by
+    have ih := fun kE => @dropTuple_elim t objs k (w - 1 - objs.length) kE
+    simp only [dropTuple?] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
+  | .letOp dst _ _ args k, w, kE, h => by
+    have ih := fun kE => @dropTuple_elim t objs k (w - 1 - objs.length - (args.take w).length) kE
+    simp only [dropTuple?] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
+  | .rcInc src _ k, w, kE, h => by
+    have ih := fun kE => @dropTuple_elim t objs k (w - 1) kE
+    simp only [dropTuple?] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
+  | .ret _, _, _, h | .unreachable, _, _, h | .jmp .., _, _, h | .alloc .., _, _, h | .reuse .., _, _, h
+  | .call .., _, _, h | .cases .., _, _, h | .jp .., _, _, h | .guard .., _, _, h => by simp [dropTuple?] at h
+
 /-! ## Values related by the identity -/
 
 theorem valRel_id_eq {N : Nat} {v w : Val} (h : ValRel (idBelow N) v w) : w = v := by

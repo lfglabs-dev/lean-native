@@ -38,11 +38,31 @@ def TupleFact (env : VarEnv) (h : Heap) : VarId × Nat × List VarId × List (Va
       o.tag = tag ∧ objs.mapM env.lookup? = some o.objs ∧ (∀ v ∈ o.objs, valWellFormed h v = true) ∧
       scs.mapM (scRead env) = some o.scalars
 
-def UFacts (u : UnboxEnv) (env : VarEnv) (h : Heap) : Prop :=
-  (∀ f ∈ u.boxedScalars, BoxFact env f) ∧ (∀ f ∈ u.localTuples, TupleFact env h f)
+/-- What a drop leaves of `TupleFact`: if the cell is still alive, it has the recorded fields. -/
+def HeldFact (env : VarEnv) (h : Heap) : VarId × Nat × List VarId × List (VarId × ScalarTy) → Prop
+  | (t, _, objs, scs) => ∃ a ovs svs, env.lookup? t = some (.ptr a) ∧ a < h.nextAddr ∧
+      objs.mapM env.lookup? = some ovs ∧ scs.mapM (scRead env) = some svs ∧
+      ∀ o, h.lookup? a = some o → o.objs = ovs ∧ o.scalars = svs
 
-theorem ufacts_empty (env : VarEnv) (h : Heap) : UFacts {} env h :=
-  ⟨fun _ hf => by simp at hf, fun _ hf => by simp at hf⟩
+def UFacts (u : UnboxEnv) (env : VarEnv) (h : Heap) : Prop :=
+  (∀ f ∈ u.boxedScalars, BoxFact env f) ∧ (∀ f ∈ u.localTuples, TupleFact env h f) ∧
+    ∀ f ∈ u.heldTuples, HeldFact env h f
+
+/-- Every cell of `h'` that `h` could hold was in `h` with the same fields. -/
+def Older (h h' : Heap) : Prop :=
+  h.nextAddr ≤ h'.nextAddr ∧ ∀ a o', a < h.nextAddr → h'.lookup? a = some o' →
+    ∃ o, h.lookup? a = some o ∧ o'.objs = o.objs ∧ o'.scalars = o.scalars
+
+theorem older_refl (h : Heap) : Older h h := ⟨Nat.le_refl _, fun _ o _ ho => ⟨o, ho, rfl, rfl⟩⟩
+
+theorem older_trans {h1 h2 h3 : Heap} (a : Older h1 h2) (b : Older h2 h3) : Older h1 h3 := by
+  refine ⟨Nat.le_trans a.1 b.1, fun x o hx ho => ?_⟩
+  obtain ⟨o2, h2', e1, e2⟩ := b.2 x o (Nat.lt_of_lt_of_le hx a.1) ho
+  obtain ⟨o1, h1', e3, e4⟩ := a.2 x o2 hx h2'
+  exact ⟨o1, h1', e1.trans e3, e2.trans e4⟩
+
+theorem ufacts_empty (env : VarEnv) (h : Heap) (n : Nat) : UFacts { fuel := n } env h :=
+  ⟨fun _ hf => by simp at hf, fun _ hf => by simp at hf, fun _ hf => by simp at hf⟩
 
 /-! ## Congruence -/
 
@@ -81,6 +101,36 @@ theorem tupleFact_congr {env env' : VarEnv} {h : Heap}
   intro p hp
   obtain ⟨x, s⟩ := p
   simp only [scRead, h3 _ hp]
+
+theorem heldFact_congr {env env' : VarEnv} {h : Heap}
+    {f : VarId × Nat × List VarId × List (VarId × ScalarTy)} (hf : HeldFact env h f)
+    (h1 : env'.lookup? f.1 = env.lookup? f.1) (h2 : ∀ x ∈ f.2.2.1, env'.lookup? x = env.lookup? x)
+    (h3 : ∀ p ∈ f.2.2.2, env'.lookup? p.1 = env.lookup? p.1) : HeldFact env' h f := by
+  obtain ⟨t, tag, objs, scs⟩ := f
+  obtain ⟨a, ovs, svs, ht, ha, hobjs, hscs, hc⟩ := hf
+  refine ⟨a, ovs, svs, h1 ▸ ht, ha, (mapM_congr' h2).trans hobjs, ?_, hc⟩
+  rw [← hscs]
+  apply mapM_congr'
+  intro p hp
+  obtain ⟨x, s⟩ := p
+  simp only [scRead, h3 _ hp]
+
+theorem heldFact_heap {env : VarEnv} {h h' : Heap} (hk : Older h h')
+    {f : VarId × Nat × List VarId × List (VarId × ScalarTy)} (hf : HeldFact env h f) :
+    HeldFact env h' f := by
+  obtain ⟨t, tag, objs, scs⟩ := f
+  obtain ⟨a, ovs, svs, ht, ha, hobjs, hscs, hc⟩ := hf
+  refine ⟨a, ovs, svs, ht, Nat.lt_of_lt_of_le ha hk.1, hobjs, hscs, fun o' ho' => ?_⟩
+  obtain ⟨o, ho, e1, e2⟩ := hk.2 a o' ha ho'
+  exact ⟨e1.trans (hc o ho).1, e2.trans (hc o ho).2⟩
+
+theorem heldFact_of_tuple {env : VarEnv} {h : Heap} (hlive : ∀ a, h.isLive a = true → a < h.nextAddr)
+    {f : VarId × Nat × List VarId × List (VarId × ScalarTy)} (hf : TupleFact env h f) :
+    HeldFact env h f := by
+  obtain ⟨t, tag, objs, scs⟩ := f
+  obtain ⟨a, o, ht, ho, -, hobjs, -, hscs⟩ := hf
+  refine ⟨a, _, _, ht, hlive a (by simp [Heap.isLive, ho]), hobjs, hscs, fun o' ho' => ?_⟩
+  rw [ho] at ho'; cases ho'; exact ⟨rfl, rfl⟩
 
 /-- Heap changes that keep every live cell's tag, fields and scalars preserve tuple facts. -/
 theorem tupleFact_heap {env : VarEnv} {h h' : Heap}
@@ -125,6 +175,11 @@ theorem mem_erase_tuple {u : UnboxEnv} {x : VarId}
     rw [List.any_eq_false] at this
     exact this p hp (by simp [e])
 
+theorem mem_erase_held {u : UnboxEnv} {x : VarId}
+    {f : VarId × Nat × List VarId × List (VarId × ScalarTy)} (hf : f ∈ (u.erase x).heldTuples) :
+    f ∈ u.heldTuples ∧ f.1 ≠ x ∧ x ∉ f.2.2.1 ∧ ∀ p ∈ f.2.2.2, p.1 ≠ x :=
+  mem_erase_tuple (u := { u with localTuples := u.heldTuples }) hf
+
 theorem mem_foldl_erase_box :
     ∀ (xs : List VarId) {u : UnboxEnv} {f : VarId × ScalarTy × VarId},
       f ∈ (xs.foldl UnboxEnv.erase u).boxedScalars → f ∈ u.boxedScalars ∧ f.1 ∉ xs ∧ f.2.2 ∉ xs
@@ -147,15 +202,32 @@ theorem mem_foldl_erase_tuple :
     · exact h5
     · exact h2 y hy
 
+theorem mem_foldl_erase_held :
+    ∀ (xs : List VarId) {u : UnboxEnv} {f : VarId × Nat × List VarId × List (VarId × ScalarTy)},
+      f ∈ (xs.foldl UnboxEnv.erase u).heldTuples → f ∈ u.heldTuples ∧
+        ∀ x ∈ xs, f.1 ≠ x ∧ x ∉ f.2.2.1 ∧ ∀ p ∈ f.2.2.2, p.1 ≠ x
+  | [], _, _, hf => ⟨hf, by simp⟩
+  | x :: xs, u, f, hf => by
+    obtain ⟨h1, h2⟩ := mem_foldl_erase_held xs hf
+    obtain ⟨h4, h5⟩ := mem_erase_held h1
+    refine ⟨h4, fun y hy => ?_⟩
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact h5
+    · exact h2 y hy
+
 /-- Facts survive erasing `xs` and rebinding variables of `xs`. -/
 theorem ufacts_erase_list {u : UnboxEnv} {env env' : VarEnv} {h : Heap} (xs : List VarId)
     (hF : UFacts u env h) (hagree : ∀ y, y ∉ xs → env'.lookup? y = env.lookup? y) :
     UFacts (xs.foldl UnboxEnv.erase u) env' h := by
-  refine ⟨fun f hf => ?_, fun f hf => ?_⟩
+  refine ⟨fun f hf => ?_, fun f hf => ?_, fun f hf => ?_⟩
   · obtain ⟨h1, h2, h3⟩ := mem_foldl_erase_box xs hf
     exact boxFact_congr (hF.1 f h1) (hagree _ h2) (hagree _ h3)
   · obtain ⟨h1, h2⟩ := mem_foldl_erase_tuple xs hf
-    refine tupleFact_congr (hF.2 f h1) (hagree _ fun hm => (h2 _ hm).1 rfl)
+    refine tupleFact_congr (hF.2.1 f h1) (hagree _ fun hm => (h2 _ hm).1 rfl)
+      (fun x hx => hagree _ fun hm => (h2 _ hm).2.1 hx)
+      (fun p hp => hagree _ fun hm => (h2 _ hm).2.2 p hp rfl)
+  · obtain ⟨h1, h2⟩ := mem_foldl_erase_held xs hf
+    refine heldFact_congr (hF.2.2 f h1) (hagree _ fun hm => (h2 _ hm).1 rfl)
       (fun x hx => hagree _ fun hm => (h2 _ hm).2.1 hx)
       (fun p hp => hagree _ fun hm => (h2 _ hm).2.2 p hp rfl)
 
@@ -168,15 +240,30 @@ theorem ufacts_bind {u : UnboxEnv} {env : VarEnv} {h : Heap} (x : VarId) (v : Va
     (hF : UFacts u env h) : UFacts (u.erase x) (env.bind x v) h :=
   ufacts_erase x hF (fun y hy => by rw [lookup_bind]; simp [hy])
 
+theorem ufacts_copied {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h) :
+    UFacts u.copied env h := by
+  unfold UnboxEnv.copied
+  split
+  · exact ⟨hF.1, fun _ hf => by simp at hf, fun _ hf => by simp at hf⟩
+  · exact hF
+
 /-- Box facts do not depend on the heap. -/
 theorem ufacts_clear {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h) (h' : Heap) :
-    UFacts { u with localTuples := [] } env h' :=
-  ⟨hF.1, fun _ hf => by simp at hf⟩
+    UFacts u.clearTuples env h' :=
+  ⟨hF.1, fun _ hf => by simp [UnboxEnv.clearTuples] at hf, fun _ hf => by simp [UnboxEnv.clearTuples] at hf⟩
+
+/-- A drop turns every tuple fact into its held form. -/
+theorem ufacts_drop {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFacts u env h)
+    (hlive : ∀ a, h.isLive a = true → a < h.nextAddr) (hk : Older h h') : UFacts u.drop env h' := by
+  refine ⟨hF.1, fun _ hf => by simp [UnboxEnv.drop] at hf, fun f hf => heldFact_heap hk ?_⟩
+  rcases List.mem_append.mp (List.mem_of_mem_take (List.mem_filter.mp hf).1) with hf | hf
+  · exact heldFact_of_tuple hlive (hF.2.1 f (List.mem_of_mem_take hf))
+  · exact hF.2.2 f hf
 
 theorem ufacts_heap {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFacts u env h)
     (hk : ∀ a o, h.lookup? a = some o → ∃ o', h'.lookup? a = some o' ∧ o'.tag = o.tag ∧
-      o'.objs = o.objs ∧ o'.scalars = o.scalars) : UFacts u env h' :=
-  ⟨hF.1, fun f hf => tupleFact_heap hk (hF.2 f hf)⟩
+      o'.objs = o.objs ∧ o'.scalars = o.scalars) (hold : Older h h') : UFacts u env h' :=
+  ⟨hF.1, fun f hf => tupleFact_heap hk (hF.2.1 f hf), fun f hf => heldFact_heap hold (hF.2.2 f hf)⟩
 
 /-! ## New facts -/
 
@@ -213,6 +300,17 @@ theorem heapAlloc_keep {h h' : Heap} {tag : Nat} {objs : List Val} {scs : List (
     rw [lookup_writeCell_ne _ _ (Nat.ne_of_gt hlt)]
     exact ho
 
+theorem heapAlloc_older {h h' : Heap} {tag : Nat} {objs : List Val} {scs : List (ScalarTy × BitVec 64)}
+    {v : Val} (hA : heapAlloc h tag objs scs = some (v, h')) : Older h h' := by
+  unfold heapAlloc at hA
+  split at hA
+  · cases hA
+  · simp only [Option.some.injEq, Prod.mk.injEq] at hA
+    obtain ⟨-, rfl⟩ := hA
+    refine ⟨Nat.le_succ _, fun a o' ha ho' => ⟨o', ?_, rfl, rfl⟩⟩
+    have ho' : (h.writeCell h.nextAddr _).lookup? a = some o' := ho'
+    rwa [lookup_writeCell_ne _ _ (Nat.ne_of_gt ha)] at ho'
+
 theorem valWellFormed_writeCell {h : Heap} {a : Addr} {o : HeapObj} (ho : 1 ≤ o.rc) :
     ∀ {w : Val}, valWellFormed h w = true → valWellFormed (h.writeCell a o) w = true
   | .ptr b, hw => by
@@ -246,20 +344,21 @@ theorem ufacts_bindTuple {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFact
     {scPairs : List (ScalarTy × BitVec 64)} (a : Addr) {o : HeapObj}
     (hkeep : ∀ a o, h.lookup? a = some o → ∃ o', h'.lookup? a = some o' ∧ o'.tag = o.tag ∧
       o'.objs = o.objs ∧ o'.scalars = o.scalars)
+    (hold : Older h h')
     (hobjs : objs.mapM env.lookup? = some objVals) (hscs : scs.mapM (scRead env) = some scPairs)
     (hcell : h'.lookup? a = some o) (htag : o.tag = tag) (hov : o.objs = objVals)
     (hos : o.scalars = scPairs) (hwf : ∀ w ∈ objVals, valWellFormed h' w = true) :
     UFacts (u.bindTuple dst tag objs scs) (env.bind dst (.ptr a)) h' := by
-  have h1 := ufacts_heap (ufacts_bind dst (.ptr a) hF) hkeep
+  have h1 := ufacts_heap (ufacts_bind dst (.ptr a) hF) hkeep hold
   unfold UnboxEnv.bindTuple
-  by_cases e : (objs.contains dst || scs.any (·.1 == dst)) = true
+  by_cases e : (u.copies == 0 || objs.contains dst || scs.any (·.1 == dst)) = true
   · simp only [e, ↓reduceIte]; exact h1
   · simp only [e, Bool.false_eq_true, ↓reduceIte]
     simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at e
-    refine ⟨h1.1, fun f hf => ?_⟩
+    refine ⟨h1.1, fun f hf => ?_, h1.2.2⟩
     rcases List.mem_cons.mp hf with rfl | hf
     · refine ⟨a, o, by rw [lookup_bind]; simp, hcell, htag, ?_, hov ▸ hwf, ?_⟩
-      · rw [mapM_bind_notin' e.1, hobjs, hov]
+      · rw [mapM_bind_notin' e.1.2, hobjs, hov]
       · rw [hos, ← hscs]
         apply mapM_congr'
         intro p hp
@@ -267,6 +366,6 @@ theorem ufacts_bindTuple {u : UnboxEnv} {env : VarEnv} {h h' : Heap} (hF : UFact
         have hx : x ≠ dst := fun hx => by
           have := e.2; rw [List.any_eq_false] at this; exact this _ hp (by simp [hx])
         simp only [scRead, lookup_bind, hx, ↓reduceIte]
-    · exact h1.2 f hf
+    · exact h1.2.1 f hf
 
 end LeanNative.Proofs.Passes.UnboxSim

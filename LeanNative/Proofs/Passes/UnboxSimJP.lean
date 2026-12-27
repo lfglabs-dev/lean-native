@@ -28,7 +28,7 @@ def UJPRel (ρ : AMap) : JPEntry → JPEntry → Prop
     i = i' ∧ ps = ps' ∧ UJpsRel ρ cjR cjO ∧
     ∃ D uB, EnvRel ρ D cR cO ∧
       (∀ x ∈ D, (!(ps.map (·.id)).contains x) = true → bO.usesVar x = false) ∧
-      bO = unboxCode uB bR ∧ uB.localTuples = [] ∧
+      bO = unboxCode uB bR ∧ uB.localTuples = [] ∧ uB.heldTuples = [] ∧
       ∀ f ∈ uB.boxedScalars, BoxFact cR f ∧ (ps.map (·.id)).contains f.1 = false ∧
         (ps.map (·.id)).contains f.2.2 = false
 
