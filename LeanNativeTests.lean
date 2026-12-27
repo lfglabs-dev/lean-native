@@ -40,6 +40,7 @@ import LeanNative.Tests.ParCheckTests
 import LeanNative.Tests.ExportSymbolCollisionTests
 import LeanNative.Tests.ToolchainExportHybridTests
 import LeanNative.Tests.ToolchainExportStockTests
+import LeanNative.Tests.ForeignPrimitiveTests
 import LeanNative.Tests.StockCodegenTests
 import LeanNative.Tests.UnpackLoopsTests
 import LeanNative.Tests.StockCodegenWorkerTests

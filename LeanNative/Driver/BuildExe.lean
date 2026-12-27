@@ -587,7 +587,9 @@ def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (�
     that imports the toolchain modules only, the definition gives the code stock C holds. A compiler pass,
     a constant folder or a `@[csimp]` theorem of the user's that changed that code is seen here, also when
     it is no longer registered, and so is an attribute that changes how `EmitC` prints it. A definition the recognizer refuses is not compiled again: it is kept as
-    it is by `tryCheckedDataflow`, unless `also` holds for it. `add` puts it into the fresh environment. -/
+    it is by `tryCheckedDataflow`, unless `also` holds for it. `add` puts it into the fresh environment.
+    The recognizers know the functions and instances of `Init` by name. Lean lets a program that does not import all of
+    `Init` declare such a name itself, so no recognized candidate of such a program is kept. -/
 def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := fun _ _ => false)
     (add : Lean.DefinitionVal → Lean.CoreM Unit := (Lean.addDecl <| .defnDecl ·)) : Lean.CoreM (List (String × Lean.Expr)) := do
   let env ← Lean.getEnv
@@ -596,6 +598,7 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
   let cands := dataflowCandidates env pkgPfx
   if !cands.any recognized then return cands
   let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
+  if !toolchain.contains `Init then return cands.filter (!recognized ·)
   unsafe Lean.enableInitializersExecution
   let fresh ← Lean.importModules (toolchain.map ({ module := · })) {} (loadExts := true) (level := .private)
   let mut follows := []
