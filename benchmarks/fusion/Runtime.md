@@ -59,6 +59,25 @@ function spells borrowed: `abs`, `dec_lt`, `div`, `gcd`, `land`, `log2`, `lor`,
 `dec_eq`, `dec_le`, `to_int`) agree. This checks source text, not preprocessed
 C, actual caller RC operations or linked behavior. No annotation is changed.
 
+## Caller-side ingestion regression
+
+With the driver oleans on `LEAN_PATH`, run `lean --run benchmarks/fusion/Caller.lean`
+manually from the repository root. This elaborates the trusted `CallerCases.lean`
+fixture and runs `ingestLocalImpureModule`. It checks the complete initial LNIR0
+bodies and parameter borrow bits of seven functions and five boxed entry points.
+The checks intentionally pin the toolchain's inferred borrowing and RC order.
+
+- The product and square call the multiplication shim without surrendering the
+  borrowed inputs, even when both arguments are the same variable. Allocation
+  similarly borrows the capacity.
+- Array push and conversion pass owned inputs directly. The explicitly borrowed
+  variants increment each consumed argument before the call.
+- The boxed wrappers accept owned arguments and decrement them after calling
+  the borrowing functions.
+
+This is evidence about compiler output on small functions, not a check of the
+fold callers, later transformations, actual linked code, or shim behavior.
+
 ## Stock runtime smoke test
 
 From the repository root, with the pinned `leanc` on Linux:
