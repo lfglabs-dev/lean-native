@@ -106,13 +106,13 @@ theorem parsed_obj_shims {m : LLVMModule} (hm : parseModule coreRuntimeShimsLL =
   cases hm
   obtain ⟨a, b, c, d, e, f, g, i⟩ := rtOracleC_objShims
   refine ⟨a, b, ?_, ?_, e, f, g, ?_⟩
-  · intro φ h σ addr o lv idx v H hv hl hi hi31
+  · intro φ h σ n addr o lv idx v H hR hv hl hi hi31
     obtain ⟨p, hp, rfl⟩ := hv
-    exact c φ h σ addr o (.ptr p) idx v H ⟨p, hp, rfl⟩ hl hi hi31
-  · intro φ h σ addr o lv off s r sym w H hv hl hoff hr h31 hs
+    exact c φ h σ n addr o (.ptr p) idx v H hR ⟨p, hp, rfl⟩ hl hi hi31
+  · intro φ h σ n addr o lv off s r sym w H hR hv hl hoff hal hr h31 hs
     have eq : moduleObjOracle coreRuntimeShimsMod sym = rtOracleC sym := by
       cases s <;> simp [ctorGetScalarShim?] at hs <;> obtain ⟨rfl, rfl⟩ := hs <;> rfl
-    rw [eq]; exact d φ h σ addr o lv off s r sym w H hv hl hoff hr h31 hs
+    rw [eq]; exact d φ h σ n addr o lv off s r sym w H hR hv hl hoff hal hr h31 hs
   · intro σ B n k sz p off s sym w v hs
     have eq : moduleObjOracle coreRuntimeShimsMod sym = rtOracleC sym := by
       cases s <;> simp [ctorSetScalarShim?] at hs <;> obtain ⟨rfl, rfl⟩ := hs <;> rfl

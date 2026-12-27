@@ -36,15 +36,15 @@ theorem unbox8_bridge (n : Nat) :
 
 /-- **`unbox .i8` as an object `letOp`**: `call i64 @lean_native_rt_unbox(ptr x)`, then `trunc` to `i8`.
     It uses only the `unbox` clause of `ShimBox64`. -/
-theorem unbox8_step {oracle : Oracle} (hS : ShimBox64 oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_)
+theorem unbox8_step {oracle : Oracle} {R : AllocState} (hS : ShimBox64 oracle) {mod_ : LLVMModule} (hM : NoShimFns mod_)
     (k : Nat) {st : LowerState} {d : VarId} {ty : LNIRType} {a : VarId} {ins : List LLVMInstr}
     {st1 : LowerState} (hl : lowerPrimOp st d ty (.unbox .i8) [a] = some (ins, st1)) :
-    OpStepO oracle mod_ k st st1 d (.unbox .i8) [a] ins := by
+    OpStepO oracle R mod_ k st st1 d (.unbox .i8) [a] ins := by
   obtain ⟨oa, hla, rfl, rfl, rfl⟩ := lowerPrimOp_unbox8 hl
   obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := needExtern_bindVar ({ st with nextTmp := st.nextTmp + 1 + 1 } : LowerState)
     "lean_native_rt_unbox" d (.scalar .i8) (.reg (varReg d st.nextTmp))
   refine ⟨by rw [h3]; simp [LowerState.bindVar]; omega, by rw [h4], by rw [h5], by rw [h6], by rw [h7], ?_⟩
-  intro φ h env σ vals v hE hH hargs hev
+  intro φ h env σ n vals v hE hH hR hargs hev
   obtain ⟨va, hea, hva, hoa⟩ := hE.obj hla
   simp [hea] at hargs
   subst hargs

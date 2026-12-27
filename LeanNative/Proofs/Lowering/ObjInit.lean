@@ -67,11 +67,11 @@ theorem rtOracleB_shimSSet : ShimSSet rtOracleB modelAlloc := by
     cases s <;> simp [ctorSetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> decide
   rw [rtOracleB_eq e]; exact rtOracleA_shimSSet σ B n k sz p off s sym w v hsh
 
-theorem rtOracleB_shimSGet : ShimSGet rtOracleB := by
-  intro φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
+theorem rtOracleB_shimSGet : ShimSGet rtOracleB modelAlloc := by
+  intro φ h σ n a o lv off s r sym w H hR hv hl hoff hal hr hoff31 hsh
   have e : sym ≠ "lean_native_rt_ctor_set" := by
     cases s <;> simp [ctorGetScalarShim?] at hsh <;> obtain ⟨rfl, rfl⟩ := hsh <;> decide
-  rw [rtOracleB_eq e]; exact rtOracleA_shimSGet φ h σ a o lv off s r sym w H hv hl hoff hr hoff31 hsh
+  rw [rtOracleB_eq e]; exact rtOracleA_shimSGet φ h σ n a o lv off s r sym w H hR hv hl hoff hal hr hoff31 hsh
 
 /-- **General allocation re-establishes `HeapMemS` under `φ[h.nextAddr ↦ a]`.** Assumes the fresh region
 `[a, a + 8 + 8·|objs| + scBytes scs)` is bounded, below `nextAlloc` and disjoint from live regions,
@@ -165,6 +165,30 @@ theorem heapMemS_alloc {φ : AddrMap} {h h' : Heap} {σ : ByteMem} {a tag : Nat}
     · obtain ⟨hb1, hb2⟩ := hP b o hb
       exact ⟨Nat.lt_succ_of_lt hb1, fun c hc => Nat.lt_succ_of_lt (hb2 c hc)⟩
 
+/-- The blocks after an allocation are the old blocks and the new one. -/
+theorem blocksOf_alloc {φ : AddrMap} {h h' : Heap} {a tag : Nat} {objs : List Val}
+    {scs : List (ScalarTy × BitVec 64)} {v : Val} (hP : PtrsBelow h)
+    (hal : heapAlloc h tag objs scs = some (v, h')) :
+    blocksOf (extendφ φ h.nextAddr a) h' = addBlock (blocksOf φ h) a (8 + 8 * objs.length + scBytes scs) := by
+  simp only [heapAlloc] at hal
+  split at hal
+  · cases hal
+  cases hal
+  have hφn : extendφ φ h.nextAddr a h.nextAddr = a := by simp [extendφ]
+  have hφo : ∀ b, b ≠ h.nextAddr → extendφ φ h.nextAddr a b = φ b := fun b hb => by simp [extendφ, hb]
+  have hL := lookup_alloc h { rc := 1, tag := tag, objs := objs, scalars := scs } (Nat.le_refl 1)
+  funext x t
+  apply propext
+  constructor
+  · rintro ⟨b, o, hb, rfl, rfl⟩
+    rcases (hL b o).1 hb with ⟨rfl, rfl⟩ | ⟨hne, hb⟩
+    · exact Or.inr ⟨hφn, by simp [objSizeS, objSize]⟩
+    · exact Or.inl ⟨b, o, hb, hφo b hne, rfl⟩
+  · rintro (⟨b, o, hb, rfl, rfl⟩ | ⟨rfl, rfl⟩)
+    · have hne := Nat.ne_of_lt (hP b o hb).1
+      exact ⟨b, o, (hL b o).2 (Or.inr ⟨hne, hb⟩), (hφo b hne).symm, rfl⟩
+    · exact ⟨h.nextAddr, _, (hL _ _).2 (Or.inl ⟨rfl, rfl⟩), hφn.symm, by simp [objSizeS, objSize]⟩
+
 /-- The oracle runs of `emitCtorInitSeq`'s object-field loop: `ctor_set(p, i, q_i)` for consecutive `i`. -/
 def CSetsRun (oracle : Oracle) (p : BitVec 64) : Nat → List (BitVec 64) → ByteMem → ByteMem → Prop
   | _, [], σ, σ' => σ' = σ
@@ -206,8 +230,8 @@ theorem csetsRun_fields {oracle : Oracle} {R : AllocState} (hC : ShimCSet oracle
 /-- **Constructor initialisation with object and scalar fields (oracle level).** Run `alloc_ctor(t,
 |objs|, scBytes scs)`, then the `ctor_set` run over the field words `qs` (with `ValBits φ objs[j] qs[j]`),
 then the scalar-set run at byte offset `|objs|*8`. Under `ShimAllocS`, `ShimCSet` and `ShimSSet`, this
-implements `heapAlloc h tag objs scs` under an extension `φ'` of `φ`, and re-establishes `HeapMemS` and
-`PtrsBelow`. -/
+implements `heapAlloc h tag objs scs` under an extension `φ'` of `φ`, and re-establishes `HeapMemS`, the
+allocator state and `PtrsBelow`. -/
 theorem allocInit_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle R) (hC : ShimCSet oracle R)
     (hS : ShimSSet oracle R)
     {φ : AddrMap} {h h' : Heap} {σ σ1 σ2 σ3 : ByteMem} {tag : Nat} {objs : List Val} {qs : List (BitVec 64)}
@@ -222,7 +246,7 @@ theorem allocInit_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle
     (hrun1 : ∀ p, lv = .ptr p → CSetsRun oracle p 0 qs σ1 σ2)
     (hrun2 : ∀ p, lv = .ptr p → SetsRun oracle p (objs.length * 8) scs σ2 σ3)
     (hal : heapAlloc h tag objs scs = some (v, h')) :
-    ∃ φ', HeapMemS φ' h' σ3 ∧ PtrsBelow h' ∧ ValRel φ' v lv ∧ (∀ b, b < h.nextAddr → φ' b = φ b) := by
+    ∃ φ', HeapMemS φ' h' σ3 ∧ R σ3 (blocksOf φ' h') n ∧ PtrsBelow h' ∧ ValRel φ' v lv ∧ (∀ b, b < h.nextAddr → φ' b = φ b) := by
   have hkt : (BitVec.ofNat 32 objs.length).toNat = objs.length := by
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
   have hst : (BitVec.ofNat 32 (scBytes scs)).toNat = scBytes scs := by
@@ -247,7 +271,7 @@ theorem allocInit_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle
     obtain ⟨mid, hrc⟩ := hrc
     rw [hpa]; exact ⟨hR, ⟨Or.inr ⟨rfl, rfl⟩, hpos, h8, hlt⟩, 1, tag, mid, htag, by omega, hrc⟩
   obtain ⟨hf, hna2, hB2, hfr2⟩ := csetsRun_fields hC _ (by omega) qs 0 σ1 σ2 (hrun1 _ rfl) hB (by omega)
-  obtain ⟨hsc, hna3, hfr3⟩ := setsRun_scalarsAt hS _ scs (objs.length * 8) σ2 σ3 (hrun2 _ rfl) hB2 (by omega)
+  obtain ⟨hsc, hna3, hR3, hfr3⟩ := setsRun_scalarsAt hS _ scs (objs.length * 8) σ2 σ3 (hrun2 _ rfl) hB2 (by omega)
     halg (by omega) (by omega)
   rw [hpa] at hf hfr2 hsc hfr3
   rw [hqs.1] at hfr2
@@ -268,7 +292,7 @@ theorem allocInit_sim {oracle : Oracle} {R : AllocState} (hA : ShimAllocS oracle
       have := hf i q hq
       rwa [Nat.zero_add] at this)
     (by rw [show a + 8 + 8 * objs.length = a + 8 + objs.length * 8 by omega]; exact hsc) hal
-  refine ⟨extendφ φ h.nextAddr a, H'', hP', ⟨_, ?_, rfl⟩, hag⟩
+  refine ⟨extendφ φ h.nextAddr a, H'', by rw [blocksOf_alloc hP hal]; exact hR3, hP', ⟨_, ?_, rfl⟩, hag⟩
   show BitVec.ofNat 64 a = BitVec.ofNat 64 (if h.nextAddr = h.nextAddr then a else φ h.nextAddr)
   simp
 
