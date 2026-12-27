@@ -90,6 +90,43 @@ private def replayStatus (roots : Array Name) (add : DefinitionVal → CoreM Uni
     else if let some (some msg) := log.find? n then ("reconstruction-failed", some msg)
     else ("unconfirmed-after-reconstruction", none)
 
+/-- Inspect the saved monomorphic LCNF in the fresh private toolchain view.
+This earlier phase is not the final compiled body. Nodes explain named edges,
+not execution order, callback targets, termination, effects or artifact identity. -/
+private def monoGraph (roots : Array Name) : CoreM Json := do
+  let env ← getEnv
+  let mut seen : NameSet := {}
+  let mut pending := roots.toList
+  let mut nodes := #[]
+  while !pending.isEmpty do
+    let n :: rest := pending | break
+    pending := rest
+    if seen.contains n then continue
+    if nodes.size >= 256 then throwError "mono diagnostic exceeded node bound"
+    seen := seen.insert n
+    let mut kind := "missing"
+    let mut edges := #[]
+    let mut indirect := false
+    if let some (.ctorInfo _) := env.find? n then
+      kind := "constructor"
+    else if let some decl ← Compiler.LCNF.getMonoDecl? n then
+      match decl.value with
+      | .extern .. => kind := "extern"
+      | .code body =>
+        kind := "body"
+        let (_, (refs, dynamic)) := (body.forM (m := StateM (NameSet × Bool)) fun c => do
+          let .let d _ := c | return
+          match d.value with
+          | .const g .. => modify fun s => (s.1.insert g, s.2)
+          | .fvar _ args => unless args.isEmpty do modify fun s => (s.1, true)
+          | _ => pure ()).run ({}, false)
+        indirect := dynamic
+        edges := refs.toArray.qsort Name.lt
+        pending := edges.toList ++ pending
+    nodes := nodes.push (Json.mkObj [("name", toJson n), ("kind", toJson kind),
+      ("named", toJson edges), ("indirect", toJson indirect), ("gateQuiet", toJson (quiet n))])
+  return Json.arr nodes
+
 private def scan : CoreM Unit := do
   let env ← getEnv
   let mut roots := #[]
@@ -113,6 +150,11 @@ private def scan : CoreM Unit := do
   let stock ← followsStock (roots.toList.map symbol)
   let records ← replayStatus roots (withRecords env)
   let directPrivate ← cleanModule env .private
+  -- Positive control for an unresolved callback inside an imported body.
+  let probe ← withoutModifyingEnv do
+    setEnv directPrivate
+    monoGraph #[`List.foldl, `MissingDiagnosticNode]
+  IO.println (Json.mkObj [("monoControl", probe), ("diagnosticOnly", toJson true)]).compress
   let control ← replayStatus roots fun d => do
     setEnv directPrivate
     withRecords env d
@@ -126,7 +168,10 @@ private def scan : CoreM Unit := do
       let calls := ((← reachedCalls root).toList.eraseDups.mergeSort Name.lt).toArray
       let unknown := calls.filter (!quiet ·)
       let sites ← indirectSites root
-      IO.println (Json.mkObj [("localIndirectBodies", toJson sites),
+      let graph ← withoutModifyingEnv do
+        setEnv directPrivate
+        monoGraph unknown
+      IO.println (Json.mkObj [("localIndirectBodies", toJson sites), ("toolchainMono", graph),
         ("directPrivateMatched", toJson ((control root).1 == "matched")),
         ("directPrivateStatus", toJson (control root).1), ("directPrivateError", toJson (control root).2),
         ("moduleReplayMatched", toJson ((matched root).1 == "matched")),
