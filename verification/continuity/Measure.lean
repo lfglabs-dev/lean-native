@@ -16,7 +16,9 @@ open Lean (CoreM Json ToJson toJson)
 open LeanNative LeanNative.IR LeanNative.IR.LNIR0 LeanNative.IR.LCNFIngest
 open LeanNative.Transform LeanNative.Proofs.Ingest LeanNative.Proofs.Continuity
 open LeanNative.Proofs.Lowering.LowerSim LeanNative.Proofs.Lowering.ObjRel LeanNative.Proofs.Passes.InlOwn
-open LeanNative.Proofs.Passes.ExtOn
+open LeanNative.Proofs.Passes.ExtOn LeanNative.Proofs.Passes.Own LeanNative.Proofs.Passes.InlineDupReject
+open LeanNative.Proofs.Passes.InlFoldRc LeanNative.Proofs.Passes
+open LeanNative.Proofs.Passes.InlineFold (inlineModule)
 
 abbrev Source := Lean.Compiler.LCNF.Decl .impure
 abbrev Callees := List (Lean.Name × CalleeInfo)
@@ -79,6 +81,8 @@ structure Answer where
   opt : List String
   /-- Whether the first stage may inline (`InlineGuard.inlineForwardOK`). No condition: if not, the stage does nothing. -/
   inlines : Bool
+  /-- The conditions of the ownership check that are about the whole module and fail. -/
+  own : List String
   functions : List Row
 
 def failing (conditions : List (String × Bool)) : List String := (conditions.filter (!·.2)).map (·.1)
@@ -93,13 +97,30 @@ def ownFailures (callees : Callees) (ds : List Source) (d : Source) : List Strin
     ("declInFragB", Semantics.LCNFImpure.declInFragB d), ("CalleesCovered", CalleesCovered ds callees d),
     ("declCallsOK", declCallsOK ds callees d)]
 
-def ofFile (file pkgPfx : String) : CoreM Answer := do
+/-- `ownership.json`. Each row is an assumption about the runtime; nothing here proves one. -/
+def readTable (text : String) : Except String (List OwnRow) := do
+  let rows ← (← (← Json.parse text).getObjVal? "rows").getArr?
+  rows.toList.mapM fun r => do
+    let ps ← (← r.getObjVal? "params").getArr?
+    let ps ← ps.toList.mapM fun p => do
+      return ({ id := 0, ty := if ← p.getObjValAs? Bool "object" then .obj else .scalar .i64,
+                borrow := ← p.getObjValAs? Bool "borrowed" } : Param)
+    return (← r.getObjValAs? String "symbol", ps, !(← r.getObjValAs? Bool "result_object"))
+
+/-- The conditions of `pipeOwnOK` that are about the whole module. -/
+def ownFailuresOfModule (m : Module) : List String :=
+  let mid := Proofs.Passes.PipelineRefines.beforeCountdown m
+  failing [("NamesNodup", decide (NamesNodup m)), ("ReuseFree", decide (ReuseFree (inlineModule m))),
+    ("nat-countdown-spec idle", !NatCountdownSpec.enabled mid),
+    ("range-spec idle", RangeSpecRules.idle LeanNative.Analysis.RangePlan.plan mid)]
+
+def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
   let (raw, fallbacks) ← Driver.BuildExe.ingestValidatedForMode file .hybrid
   let (ds, callees) ← IngestValidate.localImpureSources pkgPfx
   let arch := TargetArch.x86_64
   let opt := optimizeModuleCore raw
   let sel := selected file raw fallbacks arch
-  let noTable : Proofs.Passes.Own.Sig := fun _ _ => ([], false)
+  let sig := tableSig table
   let functions := ds.filterMap fun d => match d.value with
     | .extern _ => none
     | .code c =>
@@ -115,10 +136,13 @@ def ofFile (file pkgPfx : String) : CoreM Answer := do
         body := ownFailures callees ds d
         missing := failing [
           ("native", (sel.findDecl? sym).isSome), ("ingest", closedPartOK pkgPfx callees ds names raw.decls), ("words", words),
-          ("objects", !words && (pipeLowerFnObjOK noTable raw S sym ||
-            pipeLowerFnObjCallsOK noTable raw S sym (T.filter (· != sym)) arch))] }
+          ("objects", !words && (pipeLowerFnObjOK sig raw S sym ||
+            pipeLowerFnObjCallsOK sig raw S sym (T.filter (· != sym)) arch)),
+          ("ownership", pipeOwnOK sig raw S), ("ownership, empty table", pipeOwnOK (tableSig []) raw S),
+          ("ownership at entry", ownClosed sig raw S), ("ownership at entry, empty table", ownClosed (tableSig []) raw S)] }
   return {
     file, functions
+    own := ownFailuresOfModule raw
     opt := failing [("callsLawful", optOK raw)]
     inlines := InlineGuard.inlineForwardOK raw }
 
@@ -131,15 +155,20 @@ def Answer.json (a : Answer) : Json :=
   let share := share a.functions
   let native := fun r : Row => r.has "native"
   Json.mkObj [("schema", "continuity.measure.v1"), ("file", a.file),
-    ("fails_for_module", Json.mkObj [("opt", toJson a.opt)]), ("inlines", a.inlines),
+    ("fails_for_module", Json.mkObj [("opt", toJson a.opt), ("ownership", toJson a.own)]), ("inlines", a.inlines),
     ("total", share fun _ => true), ("native", share native),
     ("ingest", share fun r => native r && r.has "ingest"), ("words", share fun r => native r && r.has "words"),
     ("objects", share fun r => native r && r.has "objects"),
+    ("ownership", share fun r => native r && r.has "ownership"),
+    ("ownership_empty_table", share fun r => native r && r.has "ownership, empty table"),
+    ("ownership_at_entry", share fun r => native r && r.has "ownership at entry"),
+    ("ownership_at_entry_empty_table", share fun r => native r && r.has "ownership at entry, empty table"),
     ("covered", share fun r => a.opt.isEmpty && native r && r.has "ingest" && r.has "words"),
     ("functions", toJson a.functions)]
 
 def main (args : List String) : IO UInt32 := do
   let [file] := args | IO.eprintln "Measure.lean FILE.lean"; return 2
-  let a ← Driver.BuildExe.withElaboratedFile file `Main (ofFile file "")
+  let table ← IO.ofExcept (readTable (← IO.FS.readFile "verification/continuity/ownership.json"))
+  let a ← Driver.BuildExe.withElaboratedFile file `Main (ofFile table file "")
   IO.println a.json.pretty
   return 0

@@ -231,6 +231,11 @@ Theorems:
 
 - general, `LeanNative/Proofs/Passes/PipelineUp.lean`: `optimizeModule_refinesUp`. For every module, also where `nat-countdown-spec` or `range-spec` rewrites a loop. No premise about inlining. Open premises: [ext-rename](#law-ext-rename), [ext-dead](#law-ext-dead), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [setter](#law-setter), [nat-shim](#law-nat-shim), [range-shim](#law-range-shim), [obj-ext](#law-obj-ext), [adm-start](#law-adm-start), [obs-closed](#law-obs-closed).
 - general, `LeanNative/Proofs/Passes/InlComp.lean`: `optimizeModule_modRefinesOn_own`. For modules that pass the ownership check and in which these two passes change nothing. Open premises: [ext-rename](#law-ext-rename), [calls-in](#law-calls-in), [ext-norm](#law-ext-norm), [init-ok](#law-init-ok), [ext-own-sig](#law-ext-own-sig), [extern-det](#law-extern-det), [pipe-own-ok](#law-pipe-own-ok), [adm](#law-adm), [obs-closed](#law-obs-closed).
+- support, `LeanNative/Proofs/Passes/OwnTable.lean`: `extOwnSig_tableSig`. The premise `ExtOwnSig` follows from the law of each row of a table. A function without a row is claimed nothing about. Open premises: [row-law](#law-row-law), [adm](#law-adm).
+- support, `LeanNative/Proofs/Passes/OwnTable.lean`: `rowLaw_of_tableSig`. The other direction: the premise says nothing less than the rows. Open premises: [table-unique](#law-table-unique), [ext-own-sig](#law-ext-own-sig), [adm](#law-adm).
+- instance, `LeanNative/Proofs/Passes/OwnTable.lean`: `extOwnSig_empty`. The empty table claims nothing. Open premises: [adm](#law-adm).
+- instance, `LeanNative/Proofs/Passes/OwnTable.lean`: `rowLaw_const`. A model of the runtime that obeys every row. It says nothing about the real one. Open premises: [adm](#law-adm).
+- refutation, `LeanNative/Proofs/Passes/OwnTable.lean`: `giveBorrowed_not_rowLaw`. A function that returns a borrowed reference breaks the law of a row. So `array_get_borrowed` and its like have none. No open premise.
 - support, `LeanNative/Transform/Pipeline.lean`: `optimizeModuleCore_eq`. The driver's function is the proved one without its records. No open premise.
 - support, `LeanNative/Proofs/Passes/InlineForward.lean`: `guard_eq`. The first stage is `InlineCases` where the check succeeds, and does nothing elsewhere. No open premise.
 - support, `LeanNative/Proofs/Passes/InlineForward.lean`: `guardForward_modRefines`. So the first two stages together refine every module. Open premises: [ext-norm](#law-ext-norm), [obs-closed](#law-obs-closed).
@@ -241,7 +246,7 @@ Theorems:
 
 Not covered:
 
-- No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates the first for a list of names; it holds for the 24 programs.
+- No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both: the first, for a list of names, holds for the 24 programs; the second, with the table in `ownership.json`, for 83 of their 671 native functions.
 - When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told.
 
 Tests: `LeanNative/Tests/CountdownNoUnrollTests.lean` (in CI); `LeanNative/Tests/WordPeepholeExtTests.lean` (in CI); `LeanNative/Tests/WaveNext3PerceusSpecLock.lean` (in CI).
@@ -868,7 +873,8 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 | <a id="law-nat-shim"></a>nat-shim | The runtime shims for the scalar test, unbox, equality, subtraction and conversion to a word compute that on `Nat`s below 2^63. | opt |
 | <a id="law-range-shim"></a>range-shim | The runtime shims for box, unbox, `Nat` arithmetic, comparison, conversion and size compute that, with arguments and results below 2^63. | opt |
 | <a id="law-obj-ext"></a>obj-ext | An outside function returns an object, and stores objects, where its signature says object. | opt |
-| <a id="law-ext-own-sig"></a>ext-own-sig | An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. No such table for the runtime is in the tree. | ingest, opt, lower, heap, print |
+| <a id="law-ext-own-sig"></a>ext-own-sig | An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. `ownership.json` has 100 rows for it, each an assumption (`row-law`). | ingest, opt, lower, heap, print |
+| <a id="law-row-law"></a>row-law | What one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns a new reference or no pointer, and changes no cell that the caller can still reach. | opt |
 | <a id="law-extern-det"></a>extern-det | An outside function has one result for the same arguments and heap. | ingest, opt, par-install, lower, heap, print |
 | <a id="law-extern-serial"></a>extern-serial | Outside functions called one after the other act one after the other. | par-install |
 | <a id="law-ordinary"></a>ordinary | No outside function has one of the names that the threaded loop reserves. | par-install |
@@ -909,6 +915,7 @@ Every hypothesis of every theorem above belongs to one of these. The exact Lean 
 
 | Name | Statement | Edges |
 |---|---|---|
+| <a id="law-table-unique"></a>table-unique | The table has no two rows for one name and number of arguments. `ownership.py --check` tests it for `ownership.json`; no build does. | opt |
 | <a id="law-prog-in-fragment"></a>prog-in-fragment | All declarations use only the LCNF forms that the ingestion theorem covers. | ingest |
 | <a id="law-prog-sim-frag"></a>prog-sim-frag | All declarations are in the part of LCNF for which the simulation is proved. | ingest |
 | <a id="law-part-closed"></a>part-closed | The function and all functions of the program that it reaches are in the fragment of the ingestion theorem, each is in the module as ingestion makes it, and their C names differ. `Measure.lean` evaluates this on request; no build does. | ingest |
@@ -1025,7 +1032,7 @@ If false: what can go wrong for a user. Effort: S is a change in one place with 
 | **observation**: What the caller looks at depends neither on addresses nor on dead cells. | `opt`, `par-install`. | A program that prints or compares addresses (`ptrAddrUnsafe`, `ptrEq`) can give another result. | Nothing for each program. | The list of the row `runtime-heap-blind`. | S |
 | **runtime-heap-blind**: Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`). In other theorems: they always give the same result, and act one after the other. | `opt`, `par-install`. | For functions that look at addresses, `ExtDeadOn` is false; then the optimizer theorem says nothing about a program that still calls one after the first two stages. A wrong result needs code that uses the address. | TRUSTED.md names the laws and says that they are false for some functions. The names (`unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card, and `Measure.lean` has the first four as a list. The compiler has no such list. The model never uses an address twice; C does. | Put the list in the compiler and write in the receipt whether the module calls one of them. Then the law is needed for the other functions only. | S for the list, L for a proof |
 | **runtime-types**: An outside function returns, and stores, values of the types in its signature, with the unused high bits zero. | `ingest`, `opt`, `install`. | Wrong result, without a message or crash. | The signatures come from the `@[extern]` declarations. LCNFConform.lean and CallersProof.lean say that this is not proved. | For the shims of integers and booleans: read the range from the parsed bitcode, as `RuntimeShimLLVMProofs` does for some of them. | M |
-| **runtime-ownership**: An outside function takes and leaves references as a table says, which gives for each argument: borrowed or owned. | `opt` (reuse of cells), `lower`, `heap`. | Crash, use after free, or a leak. | The theorems leave the table open, and the tree has none for the runtime: only empty ones and small ones in examples. So for a function that calls the runtime with objects, the ownership theorems have not been applied to anything. `check_runtime_abi_sync.py` compares names and types, not ownership. | Write the table: take it from the `@&` marks of the `@[extern]` declarations, by a program, and evaluate `pipeOwnOK` with it. | M for the table, L for the C code |
+| **runtime-ownership**: An outside function takes and leaves references as a table says, which gives for each argument: borrowed or owned. | `opt` (reuse of cells), `lower`, `heap`. | Crash, use after free, or a leak. | `ownership.json` has a table with 100 rows; the page is [runtime-ownership.md](runtime-ownership.md). **Each row is an assumption.** `ownership.py --check-source` makes it again from the `@&` marks of the toolchain, the C text of the shims and `lean.h`. `--test` looks at reference counts in runs, for 122 of 141 object arguments. 65 functions have no row, among them `ctor_set`, `apply_*`, `IO` and `ST`, and the `_borrowed` functions. `TRUSTED.md` does not name the table. | Prove rows, from the parsed bitcode of a shim, as for `box` and `unbox`. For functions with a borrowed result the law needs another form. | L for the C code |
 | **runtime-setters**: The setters of scalar fields write exactly the field, and return unit. | `opt`: two stages move initializers. | Wrong result, without a message. | The 64-bit setter is proved over a fixed LLVM text (`rt_llvm_ctor_set_get_uint64_roundtrip`). | Do the same for 8, 16 and 32 bits. | S |
 | **runtime-nat**: The shims on small `Nat`s and on sizes compute the numbers, below 2^63. | `opt`: `nat-countdown-spec` and `range-spec`. | Wrong result, without a message in counted loops. | Tests. The code in `lean.h` is short. | Parse the bitcode of these shims and prove the statement in `execFn`, as for `box` and `unbox`. | M |
 | **constant-value**: Outside code means the same in the two semantics; in particular the constant that stock C computes at the start is the value of its LCNF body. | `fold`, `ingest`. | Wrong result, without a message. | TRUSTED.md, "Constant reads". | Evaluate nothing new: list in the receipt the constants that were folded, and compare them once with a program that prints them (a test). | S |
@@ -1070,7 +1077,9 @@ Sum over the 24 programs in `benchmarks/ordinary/programs`, 2026-12-27:
 | native | 671 | 5366 |
 | native, and `ingest` applies | 144 | 1269 |
 | native, and `opt` and `lower` apply (words only) | 12 | 51 |
-| native, and `heap` applies, with an empty table of ownership | 0 | 0 |
+| native, and the ownership check of `opt` accepts it, with an empty table | 26 | 114 |
+| the same, with the table in `ownership.json` (100 assumed rows) | 83 | 466 |
+| native, and `heap` applies, with the same table | 0 | 0 |
 | **all of `ingest`, `opt`, `lower` apply** | **12** | **51** |
 
 `ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone the last line is 0: that theorem
@@ -1088,7 +1097,11 @@ A function can have more than one cause.
 What is still missing:
 
 - The count of instructions in LNIR0 or in the LLVM tree. The command counts LCNF steps.
-- A table of ownership for the runtime functions. Without it the conditions of `heap` fail for every function with objects.
+- Calls of the runtime in the theorems of `heap`. They admit a call only to a native function that uses words alone. So the table
+  of ownership does not help there: a function that calls the runtime is refused whatever the table says.
+- Rows of the ownership table. Of the 713 functions in the modules, the check accepts 478 bodies one by one, and 233 call a function without a row.
+  The most frequent: functions of Lean's library that stay in stock C, constants of `main`, `ctor_set`, `apply_2`, and the `_borrowed` array functions.
+  The other 2 bodies are refused although each call has a row. A function counts as accepted only with all functions that it calls.
 - `build-exe` does not report the measure: the conditions are defined in `Proofs/`, which the compiler may not import.
 - The validated edges are not in the measure. The validator of `ingest` accepts every native function, which says that the
   module is the one that the rules give, not that the rules keep the meaning.

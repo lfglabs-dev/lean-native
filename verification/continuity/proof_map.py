@@ -11,6 +11,7 @@ looks at the axioms of each theorem: `AxiomAudit` cannot see the packages outsid
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -227,6 +228,23 @@ def check_edge(root: Path, data: dict, edge: dict, errors: list[str]) -> None:
             errors.append(f"{at}: test {test['file']} does not say whether CI runs it")
 
 
+def ownership_module():
+    spec = importlib.util.spec_from_file_location('lean_native_ownership', Path(__file__).resolve().with_name('ownership.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def ownership_errors(root: Path) -> list[str]:
+    """The table that the law `ext-own-sig` names (`ownership.py --check`)."""
+    module = ownership_module()
+    rows = json.loads((root / 'verification/continuity/ownership.json').read_text(encoding='utf-8'))
+    errors = module.check(rows, root)
+    if not errors and (root / module.PAGE).read_text(encoding='utf-8') != module.page(rows):
+        errors.append(f'{module.PAGE} is not what ownership.json gives; run ownership.py --write')
+    return [f'ownership: {e}' for e in errors]
+
+
 def check(root: Path, data: dict) -> list[str]:
     errors: list[str] = []
     listed = audited(root)
@@ -292,6 +310,7 @@ def check(root: Path, data: dict) -> list[str]:
         with_rows = {e for row in data['trust'] for e in row.get('edges', [])}
         errors += [f"trust table: no row for the {e['class']} edge {e['id']}" for e in data['edges']
                    if e['class'] in ('trusted', 'tested') and e['id'] not in with_rows]
+    errors += ownership_errors(root)
     if not errors:
         page = root / PAGE
         if not page.is_file() or page.read_text(encoding='utf-8') != render(data):

@@ -581,6 +581,31 @@
      "note": "For modules that pass the ownership check and in which these two passes change nothing."
     },
     {
+     "name": "LeanNative.Proofs.Passes.Own.extOwnSig_tableSig",
+     "role": "support",
+     "note": "The premise `ExtOwnSig` follows from the law of each row of a table. A function without a row is claimed nothing about."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.Own.rowLaw_of_tableSig",
+     "role": "support",
+     "note": "The other direction: the premise says nothing less than the rows."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.Own.extOwnSig_empty",
+     "role": "instance",
+     "note": "The empty table claims nothing."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.Own.rowLaw_const",
+     "role": "instance",
+     "note": "A model of the runtime that obeys every row. It says nothing about the real one."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.Own.giveBorrowed_not_rowLaw",
+     "role": "refutation",
+     "note": "A function that returns a borrowed reference breaks the law of a row. So `array_get_borrowed` and its like have none."
+    },
+    {
      "name": "LeanNative.Transform.optimizeModuleCore_eq",
      "role": "support",
      "note": "The driver's function is the proved one without its records."
@@ -617,7 +642,7 @@
     }
    ],
    "not_covered": [
-    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates the first for a list of names; it holds for the 24 programs.",
+    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both: the first, for a list of names, holds for the 24 programs; the second, with the table in `ownership.json`, for 83 of their 671 native functions.",
     "When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told."
    ],
    "tests": [
@@ -2572,7 +2597,15 @@
   },
   "ext-own-sig": {
    "by": "runtime law",
-   "states": "An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. No such table for the runtime is in the tree."
+   "states": "An outside function takes and leaves references as a table `extSig` says. The theorem leaves the table open. `ownership.json` has 100 rows for it, each an assumption (`row-law`)."
+  },
+  "row-law": {
+   "by": "runtime law",
+   "states": "What one row of the table says about its function: it takes the owned arguments, leaves the borrowed ones, returns a new reference or no pointer, and changes no cell that the caller can still reach."
+  },
+  "table-unique": {
+   "by": "nobody",
+   "states": "The table has no two rows for one name and number of arguments. `ownership.py --check` tests it for `ownership.json`; no build does."
   },
   "extern-det": {
    "by": "runtime law",
@@ -4013,6 +4046,130 @@
     }
    ],
    "gives": "LeanNative.Proofs.Passes.Own.ModRefinesOn (fun x => x ∈ S) ext LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm m (LeanNative.Transform.optimizeModule m).fst"
+  },
+  "LeanNative.Proofs.Passes.Own.extOwnSig_tableSig": {
+   "file": "LeanNative/Proofs/Passes/OwnTable.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "row-law",
+     "name": "hrows",
+     "in": "",
+     "type": "∀ (r : LeanNative.Proofs.Passes.Own.OwnRow), r ∈ t → LeanNative.Proofs.Passes.Own.RowLaw ext r"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.ExtOwnSig",
+     "type": "ext fn args h Q"
+    },
+    {
+     "law": "adm",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.ExtOwnSig",
+     "type": "LeanNative.Proofs.Passes.Own.CallPre (LeanNative.Proofs.Passes.Own.tableSig t fn args.length).fst args h R"
+    }
+   ],
+   "gives": "LeanNative.Proofs.Passes.Own.ExtOwnSig (LeanNative.Proofs.Passes.Own.tableSig t) ext"
+  },
+  "LeanNative.Proofs.Passes.Own.rowLaw_of_tableSig": {
+   "file": "LeanNative/Proofs/Passes/OwnTable.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "table-unique",
+     "name": "hU",
+     "in": "",
+     "type": "∀ (r : LeanNative.Proofs.Passes.Own.OwnRow), r ∈ t → ∀ (s : LeanNative.Proofs.Passes.Own.OwnRow), s ∈ t → r.fst = s.fst → r.snd.fst.length = s.snd.fst.length → r = s"
+    },
+    {
+     "law": "ext-own-sig",
+     "name": "hE",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.Own.ExtOwnSig (LeanNative.Proofs.Passes.Own.tableSig t) ext"
+    },
+    {
+     "law": "run",
+     "name": "hr",
+     "in": "",
+     "type": "r ∈ t"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.RowLaw",
+     "type": "ext r.fst args h Q"
+    },
+    {
+     "law": "adm",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.RowLaw",
+     "type": "LeanNative.Proofs.Passes.Own.CallPre r.snd.fst args h R"
+    }
+   ],
+   "gives": "LeanNative.Proofs.Passes.Own.RowLaw ext r"
+  },
+  "LeanNative.Proofs.Passes.Own.extOwnSig_empty": {
+   "file": "LeanNative/Proofs/Passes/OwnTable.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.ExtOwnSig",
+     "type": "ext fn args h Q"
+    },
+    {
+     "law": "adm",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.ExtOwnSig",
+     "type": "LeanNative.Proofs.Passes.Own.CallPre (LeanNative.Proofs.Passes.Own.tableSig [] fn args.length).fst args h R"
+    }
+   ],
+   "gives": "LeanNative.Proofs.Passes.Own.ExtOwnSig (LeanNative.Proofs.Passes.Own.tableSig []) ext"
+  },
+  "LeanNative.Proofs.Passes.Own.rowLaw_const": {
+   "file": "LeanNative/Proofs/Passes/OwnTable.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.RowLaw",
+     "type": "LeanNative.Proofs.Passes.Own.extConst r.fst args h Q"
+    },
+    {
+     "law": "adm",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.RowLaw",
+     "type": "LeanNative.Proofs.Passes.Own.CallPre r.snd.fst args h R"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.Pres",
+     "type": "LeanNative.Proofs.Passes.Own.Reach R h c"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.OPost",
+     "type": "r.snd.snd = true"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "LeanNative.Proofs.Passes.Own.OPost",
+     "type": "r.snd.snd = false"
+    }
+   ],
+   "gives": "LeanNative.Proofs.Passes.Own.RowLaw LeanNative.Proofs.Passes.Own.extConst r"
+  },
+  "LeanNative.Proofs.Passes.Own.giveBorrowed_not_rowLaw": {
+   "file": "LeanNative/Proofs/Passes/OwnTable.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "¬LeanNative.Proofs.Passes.Own.RowLaw LeanNative.Proofs.Passes.Own.extGiveBorrowed (fn, [{ id := 0, ty := LeanNative.IR.LNIRType.obj, borrow := true }], false)"
   },
   "LeanNative.Transform.optimizeModuleCore_eq": {
    "file": "LeanNative/Transform/Pipeline.lean",
@@ -8284,11 +8441,13 @@
    "statement": "An outside function takes and leaves references as a table says, which gives for each argument: borrowed or owned.",
    "where": "`opt` (reuse of cells), `lower`, `heap`.",
    "if_false": "Crash, use after free, or a leak.",
-   "today": "The theorems leave the table open, and the tree has none for the runtime: only empty ones and small ones in examples. So for a function that calls the runtime with objects, the ownership theorems have not been applied to anything. `check_runtime_abi_sync.py` compares names and types, not ownership.",
-   "close": "Write the table: take it from the `@&` marks of the `@[extern]` declarations, by a program, and evaluate `pipeOwnOK` with it.",
-   "effort": "M for the table, L for the C code",
+   "today": "`ownership.json` has a table with 100 rows; the page is [runtime-ownership.md](runtime-ownership.md). **Each row is an assumption.** `ownership.py --check-source` makes it again from the `@&` marks of the toolchain, the C text of the shims and `lean.h`. `--test` looks at reference counts in runs, for 122 of 141 object arguments. 65 functions have no row, among them `ctor_set`, `apply_*`, `IO` and `ST`, and the `_borrowed` functions. `TRUSTED.md` does not name the table.",
+   "close": "Prove rows, from the parsed bitcode of a shim, as for `box` and `unbox`. For functions with a borrowed result the law needs another form.",
+   "effort": "L for the C code",
    "laws": [
-    "ext-own-sig"
+    "ext-own-sig",
+    "row-law",
+    "table-unique"
    ]
   },
   {
@@ -8608,7 +8767,9 @@
   "| native | 671 | 5366 |",
   "| native, and `ingest` applies | 144 | 1269 |",
   "| native, and `opt` and `lower` apply (words only) | 12 | 51 |",
-  "| native, and `heap` applies, with an empty table of ownership | 0 | 0 |",
+  "| native, and the ownership check of `opt` accepts it, with an empty table | 26 | 114 |",
+  "| the same, with the table in `ownership.json` (100 assumed rows) | 83 | 466 |",
+  "| native, and `heap` applies, with the same table | 0 | 0 |",
   "| **all of `ingest`, `opt`, `lower` apply** | **12** | **51** |",
   "",
   "`ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone the last line is 0: that theorem",
@@ -8626,7 +8787,11 @@
   "What is still missing:",
   "",
   "- The count of instructions in LNIR0 or in the LLVM tree. The command counts LCNF steps.",
-  "- A table of ownership for the runtime functions. Without it the conditions of `heap` fail for every function with objects.",
+  "- Calls of the runtime in the theorems of `heap`. They admit a call only to a native function that uses words alone. So the table",
+  "  of ownership does not help there: a function that calls the runtime is refused whatever the table says.",
+  "- Rows of the ownership table. Of the 713 functions in the modules, the check accepts 478 bodies one by one, and 233 call a function without a row.",
+  "  The most frequent: functions of Lean's library that stay in stock C, constants of `main`, `ctor_set`, `apply_2`, and the `_borrowed` array functions.",
+  "  The other 2 bodies are refused although each call has a row. A function counts as accepted only with all functions that it calls.",
   "- `build-exe` does not report the measure: the conditions are defined in `Proofs/`, which the compiler may not import.",
   "- The validated edges are not in the measure. The validator of `ingest` accepts every native function, which says that the",
   "  module is the one that the rules give, not that the rules keep the meaning.",

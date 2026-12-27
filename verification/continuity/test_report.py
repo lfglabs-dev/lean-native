@@ -2,6 +2,7 @@ import copy
 import hashlib
 import importlib.util
 from pathlib import Path
+import json
 import re
 import subprocess
 import sys
@@ -495,6 +496,29 @@ class ProofMapTests(unittest.TestCase):
         self.assertTrue(any('does not have the premise' in e for e in proof_map.compare(self.data, 'main', rows)))
         rows[name]['axioms'].append('sorryAx')
         self.assertIn(f'{name}: depends on the axiom sorryAx', proof_map.compare(self.data, 'main', rows))
+
+    def test_ownership_table_must_fit_the_runtime(self):
+        ownership = proof_map.ownership_module()
+        table = json.loads(ownership.TABLE.read_text(encoding='utf-8'))
+        self.assertEqual(ownership.check(table, report.ROOT), [])
+        row = next(r for r in table['rows'] if r['symbol'] == 'lean_native_rt_array_push')
+        row['calls'] = 'lean_array_pop'
+        self.assertTrue(any('the C text no longer only calls' in e for e in ownership.check(table, report.ROOT)))
+        row['params'][1]['object'] = False
+        self.assertTrue(any('objects differ from RuntimeAbi.lean' in e for e in ownership.check(table, report.ROOT)))
+        table['rows'].remove(row)
+        self.assertTrue(any('not each function once' in e for e in ownership.check(table, report.ROOT)))
+
+    def test_ownership_mark_against_the_header_gives_no_row(self):
+        ownership = proof_map.ownership_module()
+        mark = lambda borrow: {'lean': 'Array', 'object': True, 'borrow': borrow, 'void': False, 'erased': False}
+        decl = lambda *marks: {'name': 'f', 'params': [mark(b) for b in marks], 'result_object': True}
+        header = ownership.header_marks('static inline lean_obj_res lean_f(b_lean_obj_arg a) {')
+        judge = lambda *decls: ownership.judge('lean_native_rt_f', list(decls), 'lean_f', header)[1]
+        self.assertIsNone(judge(decl(True)))
+        self.assertEqual(judge(decl(False)), 'header-disagrees')
+        self.assertEqual(judge(decl(True), decl(False)), 'declarations-disagree')
+        self.assertEqual(judge(), 'no-declaration')
 
     def test_qualified_name_must_have_its_package(self):
         name = next(n for n, t in self.data['theorems'].items() if t['package'] == 'x86')

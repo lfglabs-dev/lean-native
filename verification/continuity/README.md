@@ -48,6 +48,17 @@ change the theorem to fit the map.
 lake env lean --run verification/continuity/Measure.lean FILE.lean   # needs `lake build LeanNativeProofs`; prints JSON
 ```
 
+[`ownership.json`](ownership.json) says for 100 runtime functions which arguments they take and which they borrow. The page is
+[`docs/runtime-ownership.md`](../../docs/runtime-ownership.md). **Each row is an assumption**, read from the `@&` marks of the
+toolchain; no theorem proves one.
+
+```sh
+python3 -I verification/continuity/ownership.py --check          # no compiler; also in proof_map.py --check
+python3 -I verification/continuity/ownership.py --check-source   # makes the table again from its sources; needs `lake build lean-native`
+python3 -I verification/continuity/ownership.py --test           # runs the functions and looks at reference counts; needs clang
+python3 -I verification/continuity/ownership.py --write          # after a change of the toolchain or of the shims
+```
+
 ## Certified frontier (`continuity.v3`)
 
 `report.py` pins the reviewed Git tree across `INPUTS` (`TREE`) and verifies that every
