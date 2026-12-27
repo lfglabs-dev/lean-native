@@ -1,13 +1,33 @@
 # Proposals from the review of FTLC's IR optimiser
 
 FTLC 2233c557 (paths below `src/ir`), lean-native cabc1177 (paths below `LeanNative`). **[run Rn]** = checked by a run, output
-in `runs/output.txt`; everything else is read in the source. The other compilers' places are in `MATRIX.md` under the row
+in `runs/output.txt`; the programs and `E.lean` are in commit [`92b649bf`](https://github.com/lfglabs-dev/lean-native/tree/92b649bfce0eec449fcd3402adce3a513334071a/docs/research/ftlc), not in this tree (`../programs.sh`
+fetches them). Everything else is read in the source. The other compilers' places are in `MATRIX.md` under the row
 named in each record. **[F2]** = measured in the second review (`../loops`, `../measurements`), not repeated by me.
-Timings: AMD EPYC, best of 11, one core, my own small programs. They show what is possible at one place, not what a real program gains, and they do not follow the project's benchmark protocol.
+Timings of P1 to P8: AMD EPYC, best of 11, one core, my own small programs. They show what is possible at one place, not what a real program gains, and they do not follow the project's benchmark protocol.
 
 Terms. *Effort* is in changed lines, estimated from the size of existing passes (`NatCountdownSpec` 84 lines with 413
 lines of proof, `UnboxScalarTuple` 175, `InlineCases` 375). *Compile time* is my expectation, not measured, unless marked.
 Each hypothesis is for the project's protocol (at least 11 pairs, gain at least twice the A/A noise).
+
+**Compile time, hypothesis for each pass proposed here (P1 to P8, P11, P12, P14):** at most 1 % more time of `build-exe` on
+F2's five programs, unless the record says otherwise. All our LNIR passes together take 0.05 to 0.11 % of it today [F2].
+*Refuted* by F2's stage timing.
+
+## State on 2026-12-27, 01:30 UTC
+
+Pull requests as GitHub showed them; none of the open ones is part of the matrix, which reads cabc1177.
+
+| | State | Where |
+|---|---|---|
+| FTLC as a source, rule for reuse | merged | [#421](https://github.com/lfglabs-dev/lean-native/pull/421) |
+| P2 (a), objects that only cross a join | open, under review | [#426](https://github.com/lfglabs-dev/lean-native/pull/426); related: [#410](https://github.com/lfglabs-dev/lean-native/pull/410) |
+| P2 (c), loop variables | open | [#420](https://github.com/lfglabs-dev/lean-native/pull/420) |
+| P9 decision records | open | [#429](https://github.com/lfglabs-dev/lean-native/pull/429) |
+| P11 ranges | in work on `feat/ranges`; that branch was not on the public repository | no link yet |
+| P12 scalar fields after a release | open, for releases; after a call the fields are still forgotten | [#430](https://github.com/lfglabs-dev/lean-native/pull/430) |
+| P17 two clang runs at once | open | [#431](https://github.com/lfglabs-dev/lean-native/pull/431) |
+| P1, P2 (b), P3 to P8, P10, P13 to P16, P18 | no pull request known to me | |
 
 ## Order
 
@@ -41,8 +61,8 @@ results in P2, `main` and the loops specialised in it are left out, since they m
   counter does not escape as an object.
 - **Lean legality.** C uses "signed overflow is undefined". We use a guard at entry: if `n` is a small tag, the word loop;
   otherwise the old loop. No turn needs a test, since the counter only moves between 0 and `n`.
-- **Proof.** Proved in `runs/E.lean`, no `sorry`: `loopW_eq` (any state, any body with `g s w = f s w.toNat`) and
-  `guarded` (with the entry test) **[run R34]**. To do: the same for counting up (`i` to `n - i`), and the link from LNIR
+- **Proof.** Proved in `E.lean`, no `sorry`: `loopW_eq` (any state, any body with `g s w = f s w.toNat`), `guarded` with the
+  entry test `n < 2^64`, and `guarded63` with the test of this proposal, `n < 2^63` **[run R34]**. To do: the same for counting up (`i` to `n - i`), and the link from LNIR
   terms to `f` and `g`. *Assumed:* the `Nat` shims do what `NatShimSpec` says, as today.
 - **Refuse.** Bound changed in the loop; counter stored in an object or passed on as `Nat`; step 0 or a step that can jump
   over the end; body that calls code with the `Nat` itself. **Planted faults:** guard `n <= 2^64`; body given `w` in
@@ -85,7 +105,7 @@ results in P2, `main` and the loops specialised in it are left out, since they m
 - **Source.** FTLC has four separate pieces: `constants.cpp:1091` empty loops, `:1121` constant loops, `:1215` counting
   loops, `bitloop.cpp:152` bit loops. Matrix L4 to L8. LLVM and GCC also keep them apart.
 - **General form.** Steps are data `M` that act on states; `mul p q` acts as "first `q`, then `p`". Then `n` steps are one
-  power, computed in about log2 n rounds. **One theorem, `fast_eq`, for every instance** (`runs/E.lean`, proved).
+  power, computed in about log2 n rounds. **One theorem, `fast_eq`, for every instance** (`E.lean`, proved).
 
   | Instance | Covers | State |
   |---|---|---|
@@ -184,8 +204,8 @@ results in P2, `main` and the loops specialised in it are left out, since they m
 - **Proof.** One theorem over the 8 subsets, by `decide`. It replaces a table of pairs.
 - **Refuse.** Signed fact used for an unsigned test; a variable bound again. **Planted fault:** "not less" read as "greater".
 - **Effort.** 80 to 120 lines, proof 60 to 100.
-- **Hypothesis.** At least 1 % of tests removed in the 16 programs after `-O3`. *Refuted* if the count is lower; run time is
-  not expected to change. Use it as the fact format of F4's work, not as a pass of its own.
+- **Hypothesis.** At least 1 % of tests removed in the 16 programs after `-O3`. *Refuted* if the count is lower.
+  **Expected change of run time: none; compile time at most 1 %.** Use it as the fact format of F4's work, not as a pass of its own.
 - **Compile time.** Linear with a table of facts per path.
 
 ---
@@ -194,24 +214,27 @@ results in P2, `main` and the loops specialised in it are left out, since they m
 
 ## P9. One function gives result and record (F3)
 - **Source.** `facts.h`, `pipeline.cpp:901` (records switch memo off: do not copy that). Matrix Q2.
-- **Trigger, correct if.** Every decision site; the first component is the ordinary pass, and
-  considered = applied + refused + not eligible.
+- **Trigger.** Every place where a pass decides, when the user asks for records.
+- **Correct if** the first component is the ordinary pass, and considered = applied + refused + not eligible.
 - **Lean legality.** No C rule involved.
 - **Proof.** `(passRec d).1 = pass d`, then as `optimizeModuleCore_eq` (`Transform/Pipeline.lean:79`). *Assumed:* JSON writer.
 - **Refuse.** Records that do not add up. **Planted fault:** two sites in one declaration with different reasons; both must appear.
 - **Effort.** 60 to 120 lines per pass, 20 to 60 of proof. Low risk.
-- **Hypothesis.** Same output byte for byte, at most 3 % more compile time with records on and 0 % off. *Refuted* by one
-  differing byte.
+- **Hypothesis.** Same output byte for byte. **Expected change of run time: none; compile time at most 3 % more with records on,
+  0 % off.** *Refuted* by one differing byte or by the stage timing.
 
 ## P10. The gate as a theorem (F3)
 - **Source.** `pipeline.cpp:274-415`, checked in one build only (out/1, topic 2).
-- **Trigger, correct if.** `eligible d = false -> pass d = d`. The converse (eligible means it fires) is not needed for
+- **Trigger.** Each declaration, before each pass.
+- **Correct if** `eligible d = false -> pass d = d`. The converse (eligible means it fires) is not needed for
   safety; report it as a number.
 - **Lean legality.** No C rule involved. **Proof.** Structural induction per pass; no assumption.
-- **Refuse, planted fault.** Leave out `rcDec x 0`, which `UnboxScalarTuple.lean:150` deletes: the proof must fail.
+- **Refuse.** Skip nothing where the gate has no theorem. **Planted fault:** leave out `rcDec x 0`, which `UnboxScalarTuple.lean:150` deletes: the proof must fail.
 - **Effort.** 15 to 40 lines per pass, 40 to 120 of proof. Low risk.
 - **Corrected by F2's measurement.** I had proposed this to save compile time. All our LNIR passes together take 0.5 to 4.8 ms;
   skipping those that change nothing saves at most 0.1 % of a build. **Do not build it for speed.**
+- **Performance hypothesis. Expected change of run time: none; compile time at most 0.2 % more or less** (the gate is one more walk,
+  the passes themselves take 0.05 to 0.11 %). *Refuted* by F2's stage timing.
 - **What is left (hypothesis).** The theorem gives "not eligible" in P9 a meaning. *Refuted if* P9's sums add up without it.
 
 ## P11. Ranges, first `i < n` (F4)
@@ -223,7 +246,9 @@ results in P2, `main` and the loops specialised in it are left out, since they m
 - **Refuse.** Bound changed; array replaced by one of unknown size; second back edge; step 2 without a no-wrap condition.
   **Planted fault:** `<=` for `<`.
 - **Effort.** 200 to 350 lines, proof 200 to 400. Medium risk.
-- **Hypothesis.** At least half of the checks left after `-O3` in user loops. *Refuted* by F4's own count.
+- **Hypothesis.** At least half of the checks left after `-O3` in user loops vanish. *Refuted* by F4's own count. Run time: at least
+  50 % less on the `ByteArray` sum of P14 where the range is decided (C bound there: 63 % less), under 2 % on the 16 ordinary
+  programs. *Refuted* by the same bench on compiler output.
 - **Compile time.** Facts are computed afresh at each use: one more walk per pass. FTLC does the same.
 
 ## P12. Scalar fields stay known across calls (F5)
@@ -235,62 +260,79 @@ results in P2, `main` and the loops specialised in it are left out, since they m
 - **Proof.** Split the invariant into a scalar part (kept) and an object part (emptied as now). No assumption.
 - **Refuse.** Object fields after a release; variable bound again. **Planted fault:** keep object fields too.
 - **Effort.** 30 to 60 lines, proof 100 to 250. Medium risk, since the present invariant speaks of the heap.
-- **Hypothesis.** At least 5 % of the scalar field reads in the 16 programs vanish. *Refuted if* under 1 %. It saves loads, not
+- **Hypothesis.** At least 5 % of the scalar field reads in the 16 programs vanish. *Refuted if* under 1 %. Run time: at most 2 % less
+  in each of them, so probably not visible; *refuted* by one program that gains more. It saves loads, not
   allocations; for those see P2 (a). For objects that escape on a rare path only, build them there; count first (out/1).
 - **Compile time.** The environment grows; linear in practice, limit its length and record a refusal.
 
 ## P13. Compare two levels, with a planted difference (F3, test owners)
 - **Source.** `driver/run.cpp:176`; it finds a planted difference **[run R24, out/2]**. Matrix Q1.
-- **Trigger, correct if.** Any program without input from outside; same output, exit code and panic text with passes on, off, stock.
+- **Trigger.** Any test program without input from outside.
+- **Correct if** a difference is reported exactly when one exists: same output, exit code and panic text with passes on, off, stock.
 - **Lean legality, proof.** None needed: a test, not a proof. It covers what the proofs do not: shims, printer, LLVM.
 - **Refuse.** Programs that print addresses, times or `dbgTrace` of sharing. **Planted fault:** one changed constant in the output of one pass.
 - **Effort.** 100 to 150 lines of driver. No proof.
 - **Hypothesis.** Finds every one of 10 planted faults on the ordinary suite. *Refuted* by one that is missed.
-- **Compile time.** None for users; test time about doubles.
+- **Performance hypothesis. Expected change of run time: none; compile time of users: none (0 %),** since only the test driver
+  changes. The tests take at most 2.5 times as long. *Refuted* by the time of the test job.
 
 ---
 
 # Records from the second review (F2)
 
 Short form; numbers are F2's, places were looked up again at the pins. Every hypothesis is untested on compiler output.
-The three on our build use no C rule and need no semantic proof: the linked code should stay the same.
+The last three, on our build, use no C rule and need no semantic proof: the linked code should stay the same.
 
 ## P14. Loop split at the array length
 - **Source.** GCC `tree-ssa-loop-split.cc:566`, `-O3`. Matrix L12. gcc vectorises the checked sum, clang and FTLC do not [F2].
-- **Trigger, correct if.** Counted loop to `n` with test `i < size`, size fixed. Run to `m = min n size`, then the old loop from `m`.
+- **Trigger.** Counted loop to `n` with step 1 and the test `i < size` in the body, `size` fixed in the loop.
+- **Correct if** the first loop runs to `m = min n size` and the old loop goes on from `m` with the same state.
 - **Lean legality, proof.** No C rule. A fold over `[0,n)` is the fold over `[0,m)`, then over `[m,n)`; panics stay in the second.
-- **Refuse.** Length that changes in the loop. **Planted fault:** `m + 1`.
+- **Refuse.** Length that changes in the loop; array replaced in the loop; step other than 1; early exit before the test.
+  **Planted faults:** `m + 1`; the second loop left out, which loses the panic.
 - **Effort.** 200 to 400 lines, low risk (F2). Unlike P11 it needs no proof that `n <= size`.
 - **Hypothesis.** At least 60 % less time on the `ByteArray` sum (C bound: 0.403 to 0.148 ns per element). *Refuted* by that bench on
   compiler output. *Try first, also a hypothesis:* LLVM's own pass `irce`, which its default pipeline does not run, may do it.
-- **Compile time.** Two loops for one; not measured.
+- **Compile time.** Two loops for one, so the text of such a function can double; not measured.
 
 ## P15. Refusal report from LLVM's remarks
 - **Source.** FTLC `vectorize.cpp:464-469` names the reason. Matrix Q2. P9 covers our passes, this covers LLVM's.
-- **Trigger.** A flag: collect clang's missed-optimisation remarks per Lean definition. No semantics, no proof.
-- **Planted fault.** A loop with a call must be named with that reason.
-- **Effort.** About 100 lines. **Compile time.** None when off.
+- **Trigger.** A flag: collect clang's missed-optimisation remarks per Lean definition.
+- **Correct if** the program is the same byte for byte with and without the flag, and each remark names the definition it is about.
+- **Lean legality, proof.** No semantics, no proof. *Assumed:* clang's remarks say what clang did.
+- **Refuse.** A remark without a known definition is listed as "unknown", not dropped. **Planted fault:** a loop with a call must be
+  named with that reason; a loop that is vectorised must not appear.
+- **Effort.** About 100 lines, low risk.
+- **Performance hypothesis. Expected change of run time: none; compile time 0 % with the flag off, at most 5 % more with it on.**
 - **Hypothesis.** Calls explain at least 80 % of refused loops (134 of 146 functions, 92 %, in F2's 24 programs). *Refuted* on another suite.
 
 ## P16. Stored runtime bitcode
 - **Source.** `Driver/BuildExe.lean:1095-1100` compiles the runtime in each build; a ready `.bc` is already accepted (`:1077`), not shipped.
-- **Correct if** clang, flags, headers and source are the same: key by their hash. *Assumed:* clang, file system.
-- **Refuse.** Changed flag or source must miss; a damaged file must be built again.
+- **Trigger.** Every `build-exe` that needs the runtime as bitcode.
+- **Correct if** clang, flags, headers and source are the same: key by their hash. **Proof.** None. *Assumed:* clang, file system, hash.
+- **Refuse.** Another clang, flag, header or source: build it as today. **Planted faults:** a changed flag must miss; a damaged file
+  must be built again.
 - **Effort.** 40 to 80 lines, low risk. **Saves** 16 to 85 ms per build, measured on the clang calls alone.
-- **Hypothesis.** At least 4 % less build time on `poly_eval`. *Refuted* by F2's stage timing on the real change.
+- **Hypothesis. Expected change of run time: none** (same linked code). Compile time: at least 4 % less on `poly_eval`. *Refuted* by
+  F2's stage timing on the real change.
 
 ## P17. Two clang runs at once
 - **Source.** `Driver/BuildExe.lean:1058-1100`: `stock.o` and `lnir.o` do not depend on each other. Needs two cores.
-- **Correct if** outputs are separate and both exit codes are checked before `nm`. **Planted fault:** either run fails; the build must fail.
+- **Trigger.** Every hybrid `build-exe`; on one core the two runs only alternate.
+- **Correct if** outputs are separate and both exit codes are checked before `nm`. **Proof.** None. *Assumed:* as today, clang.
+- **Refuse.** Shared output or temporary files. **Planted faults:** either run fails, then the build must fail; both fail, then both
+  messages must appear.
 - **Effort.** 30 to 60 lines, low risk. More peak memory, not measured.
-- **Hypothesis.** With P16 at least 10 % less on the four small programs (clang calls alone: 12 to 18 %; `JsonTape` 3 %). *Refuted* as P16.
+- **Hypothesis. Expected change of run time: none.** Compile time: with P16 at least 10 % less on the four small programs (clang calls alone: 12 to 18 %; `JsonTape` 3 %). *Refuted* as P16.
 
 ## P18. One checked lowering
 - **Source.** `Driver/BuildExe.lean:465-471` lowers and checks; `Driver/ArtifactCache.lean:740-760`, `:886` does it again.
+- **Trigger.** Every build that stores or checks an artifact after the cone was lowered.
 - **Correct if** module and signatures are identical. **Proof.** `rfl`, if the checked value itself is passed on.
-- **Planted fault.** A changed declaration must not reuse the old value.
+- **Refuse.** A module read back from disk is always checked again. **Planted fault:** a changed declaration must not reuse the old value.
 - **Effort.** 80 to 150 lines, low risk.
-- **Hypothesis.** At least 4 % less on `calculator`, `json_parse`, `JsonTape` (upper bounds 4.9, 6.8, 5.6 %). *Refuted* by the time of the cone stage.
+- **Hypothesis. Expected change of run time: none.** Compile time: at least 4 % less on `json_parse` and `JsonTape` (upper bounds
+  6.8 and 5.6 %; F2 also measured the held-out `calculator`, which is not used here). *Refuted* by the time of the cone stage.
 
 ## What F2's measurements rule out
 - **Function cache: saves nothing.** With a filled cache the LLVM text stage takes 2 to 693 ms longer. A hit is parsed, checked and lowered
@@ -307,7 +349,7 @@ The three on our build use no C rule and need no semantic proof: the linked code
 | Is eligibility complete? | Provable per pass: P10. "Complete" should mean "false implies unchanged", not "true implies gain". |
 | Is invalidation correct? | Do not carry facts between passes; then there is nothing to prove. FTLC's stamps are set by hand and checked in one build only. |
 | Do passes compose? | Yes, by chaining the preservation theorems, as `optimizeModuleCore_eq` does. That does not say the order is good: measure it. |
-| Are runtime guards sound? | Pattern: `(if guard then fast else slow) = slow`. Proved once for loops (`guarded`, P1). The guard must be tested once, before the first effect. |
+| Are runtime guards sound? | Pattern: `(if guard then fast else slow) = slow`. Proved once for loops (`guarded63`, P1). The guard must be tested once, before the first effect. |
 | Register assignment | LLVM does it for us. For direct machine code see `../registers/RESULT.md`: count refusals for lack of registers first. |
 | Function cache, sharing of functions | Neither, see "What F2's measurements rule out". |
 
