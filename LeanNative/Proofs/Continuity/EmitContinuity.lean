@@ -1909,8 +1909,8 @@ theorem pipeEmitFnOK_of_fast {extSig : Sig} {raw : Module}
       simp [lowerModuleChecked, ha, hv]
     have hConeEq := closeNativeCone_eq_fastCone arch opt.externSigs
       (opt.decls.length + 1) opt.decls fb (by rw [hConeChecked]; rfl)
-    have hSelDecls : (selected filePath raw fb arch).decls = coneMod.decls :=
-      selected_decls_of_cone filePath hConeEq
+    have hSelDecls : (selected filePath raw fb arch).decls = coneMod.decls := by
+      rw [selected_decls_of_cone filePath hConeEq]
     have hSelExts : (selected filePath raw fb arch).externSigs = coneMod.externSigs := by
       simp only [coneMod, opt]
       exact selected_externSigs filePath raw fb arch

@@ -10,8 +10,8 @@ import LeanNative.Analysis.RangePlan
 /-!
 # Deterministic `LNIR0` Pass Pipeline (`LeanNative.Transform.Pipeline`)
 
-After inlining, forward copies before each unboxing round. The first round can
-expose another layer of tuple fields through copies of its own.
+The first stage keeps its inlining only if a check succeeds (`InlineGuard`). Then forward copies before each
+unboxing round. The first round can expose another layer of tuple fields through copies of its own.
 -/
 
 namespace LeanNative.Transform
