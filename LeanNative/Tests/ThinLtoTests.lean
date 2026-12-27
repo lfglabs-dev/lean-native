@@ -209,8 +209,8 @@ run_cmd do
       require s!"prebuilt object, symbols of {what}: {got}" ((got.splitOn part).length == 2)
 
 /-- Runs `build-exe` with a toolchain whose `clang` first does `onTest`, in `dir`, when it is started for `fatLtoLinks`.
-    The answer: exit code, output, how often that was, and what is left in the folder for temporary files. `oneCore`: the
-    build may use only the first core that is allowed here. -/
+    The answer: exit code, output, how often that was, and what is left in the folder for temporary files. The build starts
+    in `dir` with a relative `TMPDIR`. `oneCore`: it may use only the first core that is allowed here. -/
 private def cli (dir : System.FilePath) (source onTest : String) (flags : Array String) (oneCore : Bool := false) :
     IO (UInt32 × String × Nat × Nat) := do
   let real ← resolveLeanSysroot
@@ -224,14 +224,24 @@ private def cli (dir : System.FilePath) (source onTest : String) (flags : Array 
     s!"exec '{real / "bin" / "clang"}' \"$@\"\n")
   let _ ← runCheckedCmd "chmod" #["+x", clang]
   IO.FS.writeFile (dir / "main.lean") source
+  -- the compiler runs from the modules this test was built against, so it needs no `lean-native` and never uses an old one
+  IO.FS.writeFile (dir / "Cli.lean") "import LeanNative.Driver.Main\n"
+  IO.FS.createDirAll (dir / "other")
+  let here ← IO.currentDir
+  let path := (← Lean.searchPathRef.get).map fun p => (here / p).toString
   let out ← IO.Process.output {
     cmd := "sh"
+    cwd := dir
     args := #["-c", (if oneCore then "taskset -cp $(sed -n 's/^Cpus_allowed_list:[^0-9]*\\([0-9]*\\).*/\\1/p' /proc/self/status) $$ > /dev/null && " else "") ++
-      "exec .lake/build/bin/lean-native build-exe \"$@\"", "sh", (dir / "main.lean").toString, "-o", (dir / "exe").toString] ++ flags
-    env := #[("LEAN_SYSROOT", some root.toString), ("TMPDIR", some tmp.toString), ("LEAN_NATIVE_TELEMETRY", some "off"),
+      "exec \"$0\" --run Cli.lean build-exe \"$@\"", (real / "bin" / "lean").toString, (dir / "main.lean").toString, "-o", (dir / "exe").toString] ++ flags
+    env := #[("LEAN_SYSROOT", some root.toString), ("TMPDIR", some "tmp"), ("LEAN_NATIVE_TELEMETRY", some "off"),
+      ("LEAN_PATH", some (":".intercalate path)), ("LEAN_NATIVE_RUNTIME_DIR", some (here / "runtime").toString),
       ("LEAN_NATIVE_CACHE_DIR", some (dir / "cache").toString)] }
   let tests ← if ← (dir / "tests").pathExists then pure (← IO.FS.lines (dir / "tests")).size else pure 0
-  return (out.exitCode, out.stdout ++ out.stderr, tests, (← tmp.readDir).size)
+  let moved := dir / "other" / "tmp"   -- where a relative `TMPDIR` leads after a change to `other`
+  let mut left := (← tmp.readDir).size
+  if ← moved.pathExists then left := left + (← moved.readDir).size
+  return (out.exitCode, out.stdout ++ out.stderr, tests, left)
 
 /-- A command that ends when the file `name` exists, or fails after 20 seconds. -/
 private def waitsFor (name : System.FilePath) : String :=
@@ -240,14 +250,28 @@ private def waitsFor (name : System.FilePath) : String :=
 
 -- `build-exe` tests the toolchain while the file is elaborated, only if the answer is needed, and never ends before the test
 run_cmd do
-  unless linux && (← System.FilePath.pathExists ".lake/build/bin/lean-native") do return
+  unless linux do return
   IO.FS.withTempDir fun top => do
     let dir := top / "work"
     let hello := "def main : IO Unit := IO.println \"hello\"\n"
     -- each of the two ends only after it has seen the other start; a test that fails means `off`
     let meets := s!"#eval (do\n  IO.FS.writeFile {(dir / "elaborating").toString.quote} \"\"\n  {waitsFor (dir / "tests")} : IO Unit)\n"
     let sees := "i=0; until [ -e elaborating ]; do i=$((i+1)); [ $i -lt 1000 ] || exit 1; sleep 0.02; done"
-    unless ← onOneCore do
+    let one ← onOneCore
+    let glibc ← Par.glibcHost
+    -- the source file leaves the folder the build began in. The answer and the clean-up stay right, whenever the test runs
+    let leaves := s!"  IO.Process.setCurrentDir {(dir / "other").toString.quote}\n"
+    for (what, start, onTest, flags, oneCore, runs) in [
+        ("during the test", s!"#eval (do\n  {waitsFor (dir / "tests")} : IO Unit)\n", "i=0; until [ -e left ]; do i=$((i+1)); [ $i -lt 1000 ] || exit 1; sleep 0.02; done",
+          #["--backend=hybrid"], false, !one),
+        ("before the test", "", "", #["--backend=hybrid"], true, true),
+        ("before a refused parallel build", "", "", #["--backend=hybrid", "--enable-dataflow", "--dataflow-workers=4"], false, glibc)] do
+      if runs then
+        let source := s!"{start}#eval (do\n{leaves}  IO.FS.writeFile {(dir / "left").toString.quote} \"\" : IO Unit)\n"
+        let (code, out, tests, left) ← cli dir (source ++ hello) onTest flags oneCore
+        require s!"another folder {what}: {code} {tests} {left} {out}"
+          (code == 0 && tests == 1 && left == 0 && (out.splitOn "\"lto_mode\":\"thin\"").length == 2)
+    unless one do
       let (code, out, tests, left) ← cli dir (meets ++ hello) sees #["--backend=hybrid"]
       require s!"beside elaboration: {code} {tests} {left} {out}"
         (code == 0 && tests == 1 && left == 0 && (out.splitOn "\"lto_mode\":\"thin\"").length == 2)
@@ -265,14 +289,17 @@ run_cmd do
     let (code, out, tests, left) ← cli dir hello "exit 1" #["--backend=hybrid"]
     require s!"a toolchain that cannot: {code} {tests} {left} {out}"
       (code == 0 && tests == 1 && left == 0 && (out.splitOn "\"lto_mode\":\"off\"").length == 2)
-    -- where the answer is not needed; the second is refused, by its import or its `main`, and the third is parallel
+    -- how often, and the exit code. `--backend=lnir` refuses `hello`; with `--lto=thin` the test has begun by then
     let sum := "def sum (n : UInt64) : UInt64 := (List.range n.toNat).foldl (fun acc i =>\n  let x := UInt64.ofNat i\n  acc + x * x) 0\n" ++
       "def main (args : List String) : IO Unit := IO.println s!\"{sum args.length.toUInt64}\"\n"
-    for (source, flags, want) in [(hello, #["--backend=hybrid", "--lto=off"], 0), (hello, #["--backend=lnir"], 0),
-        (sum, #["--backend=hybrid", "--enable-dataflow", "--dataflow-workers=4"], 0),
-        (hello, #["--backend=hybrid", "--enable-dataflow", "--dataflow-workers=4"], 1),
-        (hello, #["--backend=hybrid", "--lto=thin"], 1)] do
-      let (_, out, tests, left) ← cli dir source "" flags
-      require s!"{flags}: {tests} {left} {out}" (tests == want && left == 0)
+    -- the last two need a host that `--dataflow-workers` accepts: one build is parallel, the other is refused and built without
+    let all := [(hello, #["--backend=hybrid", "--lto=off"], 0, 0), (hello, #["--backend=hybrid", "--lto=thin"], 1, 0),
+      (hello, #["--backend=hybrid", "--lto="], 0, 1), (hello, #["--backend=lnir"], 0, 1),
+      (hello, #["--backend=lnir", "--lto=thin"], if one then 0 else 1, 1)] ++ if !glibc then [] else
+      [(sum, #["--backend=hybrid", "--enable-dataflow", "--dataflow-workers=4"], 0, 0),
+        (hello, #["--backend=hybrid", "--enable-dataflow", "--dataflow-workers=4"], 1, 0)]
+    for (source, flags, want, exit) in all do
+      let (code, out, tests, left) ← cli dir source "" flags
+      require s!"{flags}: {code} {tests} {left} {out}" (code == exit && tests == want && left == 0)
 
 end LeanNative.Tests.ThinLto

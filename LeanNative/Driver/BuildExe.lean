@@ -871,37 +871,52 @@ def together {α β : Type} (a : IO α) (b : IO β) : IO (α × Except IO.Error 
 /-- The flags of an object that holds machine code, which is checked, and bitcode, which the linker uses. -/
 def fatLtoFlags : Array String := #["-flto=thin", "-ffat-lto-objects"]
 
+/-- The folder this process began in. The source file can leave it while it is elaborated (`IO.Process.setCurrentDir`),
+    but a relative `TMPDIR` or toolchain path of the command line means this one. -/
+initialize startDir : System.FilePath ← try IO.currentDir catch _ => pure "."
+
 /-- Whether `clang` writes such objects and links them with an LLD that reads the bitcode. Found by doing it: `main` calls
     `lean_native_probe`, which another file defines. In machine code that call keeps the function in the program, whatever
     the linker drops; only a link of the bitcode can inline it and then drop the function. So this also sees what the
-    environment changes (`CCC_OVERRIDE_OPTIONS`), and GNU `ld` refuses the option. -/
+    environment changes (`CCC_OVERRIDE_OPTIONS`), and GNU `ld` refuses the option. All paths and both commands start from
+    `startDir`, so another thread may change the process's folder meanwhile. -/
 def fatLtoLinks (clang : String) (extra : Array String := #[]) : IO Bool := do
-  try IO.FS.withTempDir fun dir => do
-    let callee := (dir / "callee.c").toString
-    let caller := (dir / "caller.c").toString
-    IO.FS.writeFile callee "int lean_native_probe(void) { return 0; }\n"
-    IO.FS.writeFile caller "int lean_native_probe(void);\nint main(void) { return lean_native_probe(); }\n"
-    let exe := (dir / "probe").toString
-    let out ← IO.Process.output { cmd := clang, args :=
-      fatLtoFlags ++ #["-O3", "-ffunction-sections", "-Wl,--fat-lto-objects", "-Wl,--gc-sections"] ++ extra ++
-        #[callee, caller, "-o", exe] }
-    if out.exitCode != 0 then return false
-    let syms := parseNmSymbols (← runCheckedCmd "nm" #[exe]) false
-    return syms.any (·.2 == "main") && !syms.any (·.2 == "lean_native_probe")
+  try
+    -- not `IO.FS.createTempDir`, which takes a relative `TMPDIR` from the folder the process is in now
+    let tmp := ((← IO.getEnv "TMPDIR").filter (!·.isEmpty)).getD "/tmp"
+    let dir := startDir / tmp / s!"lean-native-probe-{← IO.Process.getPID}-{← IO.monoNanosNow}"
+    IO.FS.createDir dir
+    try
+      let callee := (dir / "callee.c").toString
+      let caller := (dir / "caller.c").toString
+      IO.FS.writeFile callee "int lean_native_probe(void) { return 0; }\n"
+      IO.FS.writeFile caller "int lean_native_probe(void);\nint main(void) { return lean_native_probe(); }\n"
+      let exe := (dir / "probe").toString
+      let out ← IO.Process.output { cwd := startDir, cmd := clang, args :=
+        fatLtoFlags ++ #["-O3", "-ffunction-sections", "-Wl,--fat-lto-objects", "-Wl,--gc-sections"] ++ extra ++
+          #[callee, caller, "-o", exe] }
+      if out.exitCode != 0 then return false
+      let nm ← IO.Process.output { cwd := startDir, cmd := "nm", args := #[exe] }
+      if nm.exitCode != 0 then return false
+      let syms := parseNmSymbols nm.stdout false
+      return syms.any (·.2 == "main") && !syms.any (·.2 == "lean_native_probe")
+    finally IO.FS.removeDirAll dir
   catch _ => return false
 
 initialize bundledFatLto : IO.Ref (Option (Task (Except IO.Error Bool))) ← IO.mkRef none
 
-/-- The test of the toolchain's bundled `clang` for `canFatLto`, once in a process and in its own thread. -/
+/-- The test of the toolchain's bundled `clang` for `canFatLto`, once in a process and in its own thread.
+    Two threads that call this at the same moment may both test; the answer is the same, and `build-exe` never does that. -/
 def startFatLto : IO (Task (Except IO.Error Bool)) := do
   if let some started ← bundledFatLto.get then return started
   let test ← IO.asTask (prio := .dedicated) do
-    let bundled := (← resolveLeanSysroot) / "bin" / "clang"
+    let bundled := startDir / (← resolveLeanSysroot startDir) / "bin" / "clang"
     if ← bundled.pathExists then fatLtoLinks bundled.toString else pure false
   bundledFatLto.set (some test)
   return test
 
-/-- Whether this process may run on one core only, on Linux. Work beside other work then only costs time. -/
+/-- Whether this process may run on one core only, on Linux. Work beside other work then only costs time.
+    A limit by quota (cgroup `cpu.max`) is not seen: with a quota of one core the early start gains nothing. -/
 def onOneCore : IO Bool := do
   try return (← IO.FS.lines "/proc/self/status").any fun line =>
     line.startsWith "Cpus_allowed_list:" && !line.any fun c => c == '-' || c == ','

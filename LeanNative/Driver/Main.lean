@@ -331,19 +331,22 @@ def optimizeValidated (srcPath : String) (outDir : System.FilePath) (runs : Nat)
         throw <| IO.userError s!"[lean-native] optimize: fail-closed: ingest validation rejected {rejected}")
     (withPrivateBenchDir bench)
 
+/-- The value of `--lto` in a `build-exe` command line, also an empty one, which the build refuses. -/
+def givenLto? (rest : List String) : Option String :=
+  let value := findFlagVal rest "--lto" "off"
+  if value == findFlagVal rest "--lto" "" then some value else none
+
 /-- The `--lto` of a `build-exe` command line, or its default, which is looked for only if it is needed. -/
 def buildLtoMode (rest : List String) (mode : BackendMode) : IO String := do
-  let given := findFlagVal rest "--lto" ""
-  if !given.isEmpty then return given
-  return findFlagVal rest "--lto" (← defaultLtoMode mode TargetArch.hostDefault (parseFromOleanArg? rest).isSome)
+  if let some given := givenLto? rest then return given
+  defaultLtoMode mode TargetArch.hostDefault (parseFromOleanArg? rest).isSome
 
 /-- Whether a `build-exe` command line surely needs `canFatLto`. Not with `--dataflow-workers`: only a refused parallel
     build uses LTO, and then `canFatLto` does the test when it is asked. -/
 def needsFatLto (rest : List String) (mode : BackendMode) : Bool :=
-  !rest.any (·.startsWith Par.flagName) && match findFlagVal rest "--lto" "" with
-    | "thin" => mode != .lnir
-    | "" => mode == .hybrid && (parseFromOleanArg? rest).isNone
-    | _ => false
+  !rest.any (·.startsWith Par.flagName) && match givenLto? rest with
+    | some given => given == "thin"
+    | none => mode == .hybrid && (parseFromOleanArg? rest).isNone
 
 /-- Links a classified module and reports it: the stage-4 receipt, the backend receipt and telemetry. Only a build with a
     kernel has its LLVM text already, `text?`, and a `stage`: it links there and takes the digest of the executable, and
