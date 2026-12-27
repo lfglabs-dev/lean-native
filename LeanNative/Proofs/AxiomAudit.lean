@@ -218,6 +218,7 @@ import LeanNative.Transform.Replace.Decode
 import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
+import LeanNative.Proofs.Continuity.RtWitness
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -3011,8 +3012,36 @@ def pureKernelTheoremsRuntimeLaws : List Name :=
   , ``LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_tag
   ]
 
+/-- The part of `pureKernelTheorems` on emitted code that calls the runtime. -/
+def pureKernelTheoremsRuntimeCalls : List Name :=
+  [ ``LeanNative.Proofs.Lowering.RtSim.rt_sim
+  , ``LeanNative.Proofs.Continuity.RunsTo.execFn
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_of
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from
+  , ``LeanNative.Proofs.Continuity.RtModel.model_laws
+  , ``LeanNative.Proofs.Continuity.RtWitness.ext_laws
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_laws
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_ok
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_emitted
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_returns
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_runs
+  , ``LeanNative.Proofs.Continuity.RtWitness.accepts_append
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_argument
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_result
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_unknown
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_intrinsic
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_default
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_name
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_absent
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_twice
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_silent
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_swapped
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_start
+  ]
+
 /-- Theorems required to depend ONLY on `[propext, Classical.choice, Quot.sound]`. -/
-def pureKernelTheorems : List Name := pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws
+def pureKernelTheorems : List Name :=
+  pureKernelTheoremsPart1 ++ pureKernelTheoremsPart2 ++ pureKernelTheoremsRuntimeLaws ++ pureKernelTheoremsRuntimeCalls
 
 /-- Dynamic write theorems that reach no toolchain definition using `Classical.choice`: they must depend only
 on `[propext, Quot.sound]`. The audit also fails when a write theorem free of choice is missing here. -/
