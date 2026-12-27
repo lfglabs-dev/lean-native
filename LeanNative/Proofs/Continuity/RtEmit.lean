@@ -11,7 +11,7 @@ import LeanNative.Proofs.Passes.OptStep
 `T`, that every function of `T` is in the fragment `rtCode`, and that emission succeeds. Then
 `pipeline_emit_llvm_rt_from` says of the module that the parser reads back from the emitted text: a run of the
 LNIR0 function before optimization is a run of the emitted function, from every memory that `Rel` relates to
-the heap, with an oracle that obeys `RtLaws` for the calls of the runtime. `emitted_exec` is the same for `execFn`.
+the heap, with an oracle that obeys `RtLaws` for the calls of the runtime. `RunsTo.execFn` is the same for `execFn`.
 -/
 
 namespace LeanNative.Proofs.Continuity
