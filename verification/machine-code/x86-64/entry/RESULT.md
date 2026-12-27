@@ -35,7 +35,7 @@ The entry reads a **word that the program makes before the first call of the ent
 ## Assumed
 Those of `installed/RESULT.md` about the loader and the page table; `FeatureWordTrue`; and `Ready`: the arguments in the System V registers,
 the buffer writable and apart from the inputs, but only if the entry runs. The CPU model is trusted.
-`Entry/Witness.lean` meets the hypotheses for a linked program of 1208 bytes: #[3, 5, 6, 7, 9] gives 3, 6, 9 on a machine with AVX-512
+`Entry/Witness.lean` meets the hypotheses for a linked program of 1200 bytes: #[3, 5, 6, 7, 9] gives 3, 6, 9 on a machine with AVX-512
 and on one without it, and a size of 2^62 bytes with null pointers is refused. There is no witness for `call_total`.
 
 ## Tests (AMD Ryzen 9 9950X, AVX-512; no other processor)
@@ -47,8 +47,8 @@ and on one without it, and a size of 2^62 bytes with null pointers is refused. T
 | `test/run.sh`: entries against plain Lean `Array.filter` and `K.denote`, sizes 0, 1, 15, 16, 17, 1003, 1000003, random; 450 random guards | 2218 cases, 962 run, 1256 not run, 0 failures; 4 of 4 planted faults reported |
 | both versions, by the feature word; the harness sees by ZMM16-31 which one ran | 245 runs with AVX-512, the right version in each case where it can be seen |
 | the same, linked with libc, PIE and not, against a plain C loop | 624 cases each, 0 failures |
-| `test/Receipt.lean`: SHA-256 of the code, equal to `sha256sum`; each byte of the entry changed in the linked file, one bit | 518 changes for each of two programs, 0 accepted |
-| `test/Tamper.lean`: each byte of both entries with all 255 other values | 693 + 518 bytes, 308805 changes, 0 accepted |
+| `test/Receipt.lean`: SHA-256 of the code, equal to `sha256sum`; each byte of the entry changed in the linked file, one bit | 511 changes for each of two programs, 0 accepted |
+| `test/Tamper.lean`: each byte of both entries with all 255 other values | 693 + 511 bytes, 307020 changes, 0 accepted (AMD EPYC, for the bytes after part H of the lowerer) |
 
 A fast version is judged by its own text: `fills` can be false for a program that `vectors` has already changed, and then its buffer is still cleared.
 A CPU without AVX-512 was not at hand: that version ran on this machine, chosen by the word.

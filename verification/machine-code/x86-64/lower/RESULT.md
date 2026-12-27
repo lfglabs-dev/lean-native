@@ -110,6 +110,11 @@ The work was built and tested on `mc/arm64-compress` at 1fedb77b (#381) and then
   KMOVW is the one new form. ARM64 refuses the three.
 - **Run, passed**, on a Ryzen 9 9950X in a VM: `test/hardware.sh 1 512` on the 276 forms, 141312 cases, 0 differences, 276 of 276 wrong cases reported;
   `test/run.sh`: 3112 cases, 0 failures, 6 of 6 planted faults reported.
+## Part H: one comparison for a compression and its count, minimum and maximum
+- **Proved**, same three axioms (`compile_correct` and `compileFast_correct`, `_total` and `_forms` keep their statements): `near` moves a count next to the compression by
+  the same comparison, over the store between them, and `emit` makes the comparison once (`both`). `if x < y then y else x` and `if x < y then x else y` on unsigned
+  lanes are VPMAXU and VPMINU. No new form. Of the files bound to the hardware log only `Emit.lean` changes, so it needs a new run.
+- **Run, passed**, on an AMD EPYC (signature 0xb00f21) in a VM: `test/run.sh 1 300`: 3112 cases, 0 failures, 6 of 6 planted faults reported.
 ## Missing
 - No spills: more than 12 live words or 15 live vectors gives `none`, as can an unlucky colouring. `inBounds` stays a hypothesis; no check of it is compiled.
 - `none` for `alloc`, `Out.buf`, words above 64 bits, more than 6 argument registers, vector min and max, vector shifts by
