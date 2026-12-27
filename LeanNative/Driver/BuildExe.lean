@@ -56,29 +56,7 @@ open LeanNative.Dataflow
 
 export LeanNative.IR (resolveLeanSysroot present)
 
-/-- Resolved runtime shim artifact for `lean_native_rt` / `lean_native_par_rt`:
-    pre-compiled LLVM bitcode (`.bc` for ThinLTO), pre-compiled object (`.o` for `--lto=off`),
-    or fallback C source (`.c`). -/
-inductive RuntimeArtifact where
-  | prebuiltBitcode (path : System.FilePath)
-  | prebuiltObject  (path : System.FilePath)
-  | cSource         (path : System.FilePath)
-  deriving Repr, DecidableEq, Inhabited, BEq
-
-namespace RuntimeArtifact
-
-def path : RuntimeArtifact → System.FilePath
-  | .prebuiltBitcode p => p
-  | .prebuiltObject p  => p
-  | .cSource p         => p
-
-def isPrebuilt : RuntimeArtifact → Bool
-  | .prebuiltBitcode _ | .prebuiltObject _ => true
-  | .cSource _ => false
-
-end RuntimeArtifact
-
-/-- Ordered runtime artifact search directories (`WIRE_CONTRACT.md` §1.1):
+/-- Ordered runtime search directories (`WIRE_CONTRACT.md` §1.1):
     `LEAN_NATIVE_RUNTIME_DIR` override (if set), `/opt/leanci-nix/share/lean-native/runtime`,
     `/opt/leanci-nix/runtime`, `<binDir>/../share/lean-native/runtime`, CWD `runtime/`, and
     `<binDir>`-relative development `runtime/` directories. -/
@@ -111,20 +89,13 @@ private def nonEmptyRegularFile (p : System.FilePath) : IO Bool := do
   catch _ =>
     return false
 
-/-- Discover pre-compiled `<stem>.bc` (when `ltoMode == "thin"`) or `<stem>.o` (when `ltoMode == "off"`)
-    across `dirs`, falling back cleanly to `<stem>.c` when pre-compiled artifacts are absent. -/
-def findRuntimeArtifact (dirs : List System.FilePath) (ltoMode : String := "off")
-    (stem : String := "lean_native_rt") : IO RuntimeArtifact := do
-  let preExt := if ltoMode == "thin" then "bc" else "o"
+/-- The first `lean_native_rt.c` in `dirs`. A compiled runtime beside it is not used: nothing says which text it comes from. -/
+def findRuntimeC (dirs : List System.FilePath) : IO System.FilePath := do
   for dir in dirs do
-    let cand := dir / s!"{stem}.{preExt}"
+    let cand := dir / "lean_native_rt.c"
     if ← nonEmptyRegularFile cand then
-      return if ltoMode == "thin" then .prebuiltBitcode cand else .prebuiltObject cand
-  for dir in dirs do
-    let cCand := dir / s!"{stem}.c"
-    if ← nonEmptyRegularFile cCand then
-      return .cSource cCand
-  throw <| IO.userError s!"[lean-native] {stem}.c (or prebuilt .{preExt}) not found in runtime search paths"
+      return cand
+  throw <| IO.userError "[lean-native] runtime/lean_native_rt.c not found relative to CWD or binary path"
 
 def activeRuntimeSearchDirs : IO (List System.FilePath) := do
   let envDir? ← IO.getEnv "LEAN_NATIVE_RUNTIME_DIR"
@@ -134,21 +105,9 @@ def activeRuntimeSearchDirs : IO (List System.FilePath) := do
   catch _ => pure none
   return defaultRuntimeSearchDirs binDir? envDir?
 
-/-- Resolve `lean_native_rt.{bc,o,c}` for `ltoMode` (`"thin"` prefers `.bc`, `"off"` prefers `.o`, fallback `.c`). -/
-def resolveRuntimeArtifact (ltoMode : String := "off") : IO RuntimeArtifact := do
-  findRuntimeArtifact (← activeRuntimeSearchDirs) ltoMode "lean_native_rt"
-
-/-- Resolve parallel G10 runtime `lean_native_par_rt.{bc,o,c}` for `ltoMode`. -/
-def resolveParRuntimeArtifact (ltoMode : String := "off") : IO RuntimeArtifact := do
-  findRuntimeArtifact (← activeRuntimeSearchDirs) ltoMode "lean_native_par_rt"
-
 /-- Locate `runtime/lean_native_rt.c` relative to runtime search directories, CWD, or binary path. -/
 def resolveRuntimeCPath : IO System.FilePath := do
-  for dir in (← activeRuntimeSearchDirs) do
-    let cand := dir / "lean_native_rt.c"
-    if ← nonEmptyRegularFile cand then
-      return cand
-  throw <| IO.userError "[lean-native] runtime/lean_native_rt.c not found relative to CWD or binary path"
+  findRuntimeC (← activeRuntimeSearchDirs)
 
 def parseDottedModuleName (modStr : String) : Lean.Name :=
   (modStr.trimAscii.toString.splitOn ".").foldl
@@ -1089,7 +1048,7 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
     (stockC outBin : String) (arch : TargetArch := TargetArch.hostDefault)
     (optFlag : String := "-O3") (ltoMode : String := "off")
     (preEmittedLLVM? : Option String := none)
-    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) (runtime? : Option RuntimeArtifact := none) :
+    (seeLinkInputs : Array String → IO Unit := fun _ => pure ()) :
     IO (LNIR0.Module × String × BackendReceipt) := do
   if ltoMode != "off" && ltoMode != "thin" then
     throw <| IO.userError s!"[lean-native] invalid --lto value '{ltoMode}' (expected 'off' or 'thin')"
@@ -1199,55 +1158,33 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
             | throw <| IO.userError "[lean-native] verified LLVMLower failed on closed native cone"
           pure txt
       let lnirObj := (workDir / "lnir.o").toString
-      -- compiles the LLVM text in the file `ll` to `obj`; the result is what else the linker needs
-      let compileLnir (ll : String) (rtArt : RuntimeArtifact) (flags : Array String) (obj : String) :
-          IO (Array String) := do
-        match rtArt with
-        | .prebuiltBitcode bcPath =>
-          let prebuiltOk ← try
-            compileWithRuntime clangBin optFlag flags workDir ll bcPath.toString obj
-            pure true
-          catch e =>
-            let cFallback? ← try some <$> resolveRuntimeCPath catch _ => pure none
-            match cFallback? with
-            | some rtSrc =>
-              let rtBc := (workDir / "lean_native_rt.bc").toString
-              let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-              compileWithRuntime clangBin optFlag flags workDir ll rtBc obj
-              pure true
-            | none => throw e
-          if !prebuiltOk then
-            throw <| IO.userError "[lean-native] bitcode runtime link failed"
-        | .prebuiltObject objPath =>
-          let _ ← runCheckedCmd clangBin (#["-c", optFlag, "-x", "ir", ll, "-o", obj] ++ flags)
-          return #[objPath.toString]
-        | .cSource rtSrc =>
-          -- Link the runtime as bitcode into `lnir.o` when no prebuilt `.bc`/`.o` is present:
-          -- shims are inlined, and `lnir.o` defines them, so no separate `lean_native_rt.o` is linked.
-          let rtBc := (workDir / "lean_native_rt.bc").toString
-          let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
-          compileWithRuntime clangBin optFlag flags workDir ll rtBc obj
-        return #[]
-      -- clang reads the text here, not beside the program, where it is written only once `stock.o` is compiled. The program's
-      -- symbol table can hold the file's name, so that stays the same.
+      -- compiles the LLVM text in the file `ll` to `obj`. The runtime is linked as bitcode into `obj`: shims are inlined, and
+      -- `obj` defines the others, so no separate `lean_native_rt.o` is linked.
+      let compileLnir (ll : String) (rtSrc : System.FilePath) (flags : Array String) (obj : String) : IO Unit := do
+        let rtBc := (workDir / "lean_native_rt.bc").toString
+        let _ ← runCheckedCmd clangBin (runtimeBitcodeArgs optFlag ++ cFlags ++ #[rtSrc.toString, "-o", rtBc])
+        compileWithRuntime clangBin optFlag flags workDir ll rtBc obj
+      -- clang reads the text here, not beside the program, where it is written only once `stock.o` is compiled. Its
+      -- messages name the file, so that stays the same.
       let llDir := workDir / "text"
       let ll := llDir / ((System.FilePath.mk llOutPath).fileName.getD "lnir.ll")
       let (_, native) ← together compileStock do
         let llText ← emitText
         let compiled ← (do
-          let rtArt ← runtime?.getDM (resolveRuntimeArtifact ltoMode)
+          let rtSrc ← resolveRuntimeCPath
           IO.FS.createDirAll llDir
           IO.FS.writeFile ll llText
-          return (rtArt, ← compileLnir ll.toString rtArt ltoFlags lnirObj) : IO _).toBaseIO
+          compileLnir ll.toString rtSrc ltoFlags lnirObj
+          return rtSrc : IO _).toBaseIO
         return (llText, compiled)
       -- Written only here: when `stock.o` fails, the text of an earlier build stays beside its program.
       let (llText, compiled) ← ofExcept native
       IO.FS.writeFile llOutPath llText
-      let (rtArt, rtExtraLinkObjs) ← ofExcept compiled
+      let rtSrc ← ofExcept compiled
       -- Symbols are read from machine code. An object that is only bitcode is checked through a second compile.
       let checkObj := if ltoMode == "thin" && !fatLto then (workDir / "lnir.check.o").toString else lnirObj
       if checkObj != lnirObj then
-        let _ ← compileLnir ll.toString rtArt #[] checkObj
+        compileLnir ll.toString rtSrc #[] checkObj
       -- Verify exact token-level `nm` symbols: `stock.o` keeps 0 overridden definitions and neither
       -- defines nor calls a runtime shim (hybrid only), and `lnir.o` defines every native decl as `T` with 0
       -- init/closed symbols leaked.
@@ -1275,8 +1212,8 @@ def buildExecutableFromClassified (nativeMod : LNIR0.Module) (receipt : BackendR
           if ["U", "u", "w", "v"].contains ty && s.startsWith "l_" then
             throw <| IO.userError s!"[lean-native] --backend=lnir lnir.o references external stock-EmitC Lean symbol {s}"
       linkInputs :=
-        if receipt.mode == .lnir then #[mainObj, lnirObj] ++ rtExtraLinkObjs
-        else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj] ++ rtExtraLinkObjs ++ #[stockObj]
+        if receipt.mode == .lnir then #[mainObj, lnirObj]
+        else (if stockHasMain then #[] else #[mainObj]) ++ #[lnirObj, stockObj]
 
     seeLinkInputs linkInputs
     let fatFlags := if fatLto then #["-Wl,--fat-lto-objects"] else #[]
