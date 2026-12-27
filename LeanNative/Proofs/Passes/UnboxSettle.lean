@@ -27,50 +27,50 @@ mutual
 theorem seek_uses {x : VarId} : ∀ (c : Code) (w : Nat), (seek x w c).1 = true → c.usesVar x = true
   | .letLit d _ _ k, w, h => by
     have := @seek_uses x k (w - 1)
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .letOp d _ _ args k, w, h | .call d _ _ args k, w, h => by
     have := @seek_uses x k (w - 1 - (args.take w).length)
     have := @contains_of_take x w args
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .alloc d _ os ss k, w, h | .reuse d _ _ os ss k, w, h => by
     have := @seek_uses x k (w - 1 - (os.take w).length - (ss.take w).length)
     have := @contains_of_take x w os
     have := @any_of_take x w ss
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .rcInc _ _ k, w, h | .rcDec _ _ k, w, h => by
     have := @seek_uses x k (w - 1)
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .cases _ as df, w, h => by
     have h1 := @seekAlts_uses x as (w - 1)
     have h2 := @seekOpt_uses x df (seekAlts x (w - 1) as).2
-    simp only [seek] at h
+    simp only [seek_eqs] at h
     cases df <;> simp only [Code.usesVar] at h2 ⊢ <;> grind
   | .jp _ ps b k, w, h => by
     have := @seek_uses x b (w - 1 - ps.length)
     have := @seek_uses x k
-    simp only [seek] at h; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
   | .jmp _ args, w, h => contains_of_take h
   | .guard c f r, w, h => by
     have := @seekCond_uses x c (w - 1)
     have := @seek_uses x f
     have := @seek_uses x r
-    simp only [seek] at h; simp only [Code.usesVar]; grind
-  | .ret _, w, h => by simp only [seek] at h; simp only [Code.usesVar]; grind
-  | .unreachable, _, h => by simp [seek] at h
+    simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
+  | .ret _, w, h => by simp only [seek_eqs] at h; simp only [Code.usesVar]; grind
+  | .unreachable, _, h => by simp [seek_eqs] at h
 theorem seekAlts_uses {x : VarId} : ∀ (as : List (Alt Code)) (w : Nat), (seekAlts x w as).1 = true →
     Code.usesVarAltList x as = true
-  | [], _, h => by simp [seekAlts] at h
+  | [], _, h => by simp [seekAlts_eqs] at h
   | .litAlt _ b :: as, w, h => by
     have := @seek_uses x b (w - 1)
     have := @seekAlts_uses x as
-    simp only [seekAlts] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+    simp only [seekAlts_eqs] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
   | .ctorAlt _ os ss b :: as, w, h => by
     have := @seek_uses x b (w - 1 - os.length - ss.length)
     have := @seekAlts_uses x as
-    simp only [seekAlts] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+    simp only [seekAlts_eqs] at h; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
 theorem seekOpt_uses {x : VarId} : ∀ (df : Option Code) (w : Nat), (seekOpt x w df).1 = true →
     (match df with | some d => d.usesVar x | none => false) = true
-  | none, _, h => by simp [seekOpt] at h
+  | none, _, h => by simp [seekAlts_eqs] at h
   | some b, w, h => seek_uses b w h
 end
 
@@ -109,7 +109,7 @@ theorem Pair.ind {x : VarId} {P : ∀ c c', Pair x c c' → Prop}
 
 theorem dropPair_pair {x : VarId} : ∀ (c : Code) (w : Nat) {c' : Code}, (dropPair? x w c).1 = some c' → Pair x c c'
   | .rcDec z n k, w+1, c', e => by
-    simp only [dropPair?] at e
+    simp only [pair_eqs] at e
     split at e
     · rename_i h
       simp only [Bool.and_eq_true, beq_iff_eq] at h
@@ -120,14 +120,14 @@ theorem dropPair_pair {x : VarId} : ∀ (c : Code) (w : Nat) {c' : Code}, (dropP
       · cases e
     · cases e
   | .letLit d _ _ k, w+1, c', e => by
-    simp only [dropPair?] at e
+    simp only [pair_eqs] at e
     split at e
     · cases e
     · rename_i h
       obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
       simp only [Pair]; exact ⟨by simpa using h, k', dropPair_pair k w hk, rfl⟩
   | .letOp d _ _ _ k, w+1, c', e => by
-    simp only [dropPair?] at e
+    simp only [pair_eqs] at e
     split at e
     · cases e
     · rename_i h
@@ -135,12 +135,13 @@ theorem dropPair_pair {x : VarId} : ∀ (c : Code) (w : Nat) {c' : Code}, (dropP
       simp only [Bool.or_eq_true, beq_iff_eq, not_or, Bool.not_eq_true] at h
       simp only [Pair]; exact ⟨h.1, h.2, k', dropPair_pair k w hk, rfl⟩
   | .rcInc z n k, w+1, c', e => by
-    simp only [dropPair?] at e
+    simp only [pair_eqs] at e
     obtain ⟨k', hk, rfl⟩ := Option.map_eq_some_iff.mp e
     simp only [Pair]; exact ⟨k', dropPair_pair k w hk, rfl⟩
-  | .rcDec .., 0, _, e | .letLit .., 0, _, e | .letOp .., 0, _, e | .rcInc .., 0, _, e
-  | .ret _, _, _, e | .unreachable, _, _, e | .jmp _ _, _, _, e | .alloc .., _, _, e | .reuse .., _, _, e
-  | .call .., _, _, e | .cases .., _, _, e | .jp .., _, _, e | .guard .., _, _, e => by simp [dropPair?] at e
+  | .rcDec .., 0, _, e | .letLit .., 0, _, e | .letOp .., 0, _, e | .rcInc .., 0, _, e => by simp [pair_eqs] at e
+  | .ret _, w, _, e | .unreachable, w, _, e | .jmp _ _, w, _, e | .alloc .., w, _, e | .reuse .., w, _, e
+  | .call .., w, _, e | .cases .., w, _, e | .jp .., w, _, e | .guard .., w, _, e => by
+    cases w <;> simp [pair_eqs] at e
 
 theorem Pair.uses {x : VarId} {c c' : Code} (p : Pair x c c') :
     c'.usesVar x = true ∧ ∀ y, c'.usesVar y = (Code.rcInc x 1 c).usesVar y := by
@@ -163,7 +164,7 @@ theorem settle_uses : ∀ (w : Nat) (c : Code) (y : VarId), (settle w c).1.usesV
   | w+1, .rcInc x n k, y => by
     have inner : (Code.rcInc x n (settle w k).1).usesVar y = (Code.rcInc x n k).usesVar y := by
       simp only [Code.usesVar, settle_uses w k]
-    simp only [settle]
+    simp only [settle_eq]
     split
     · split
       · rename_i k' e
@@ -177,7 +178,7 @@ theorem settle_uses : ∀ (w : Nat) (c : Code) (y : VarId), (settle w c).1.usesV
 
 theorem incStep_uses (x : VarId) (n : Nat) (k : Code) (y : VarId) :
     (incStep x n k).1.usesVar y = (Code.rcInc x n k).usesVar y := by
-  simp only [incStep]
+  simp only [incStep_eq]
   split
   · split
     · rename_i k' e
@@ -405,7 +406,7 @@ theorem settle_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {N
         have := hU y hy; simp only [Code.usesVar, Bool.or_eq_false_iff] at this; exact this.2) hJ)
       have hU' : ∀ y ∈ D, (Code.rcInc x n (settle w k).1).usesVar y = false := fun y hy => by
         have := hU y hy; simpa only [Code.usesVar, settle_uses] using this
-      simp only [settle]
+      simp only [settle_eq]
       split
       · rename_i one
         simp only [beq_iff_eq] at one
@@ -434,7 +435,7 @@ theorem incStep_sound {n₀ : Nat} {prog : ProgEnv} (hX : ExtRename n₀ prog) {
     (hEnv : EnvRel (idBelow N) D env env) (hU : ∀ y ∈ D, (Code.rcInc x n k).usesVar y = false)
     (hJ : RJpsRel (idBelow N) js js) :
     OmniEval prog env js h (incStep x n k).1 (Lift n₀ (idBelow N) Q) := by
-  simp only [incStep]
+  simp only [incStep_eq]
   split
   · rename_i one
     simp only [beq_iff_eq] at one

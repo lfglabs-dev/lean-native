@@ -130,7 +130,7 @@ theorem sink_sim {prog : ProgEnv} {js : JPEnv} {x : VarId} {v : Val} {Q : Val �
     ∀ {c c' : Code} {e : VarEnv} {h h' : Heap}, sinkDrop? x c = some c' → e.lookup? x = some v →
       heapRcDec h v 1 = some h' → OmniEval prog e js h' c Q → OmniEval prog e js h c' Q
   | .letLit d t l k, c', e, h, h', hs, hl, hD, he => by
-    simp only [sinkDrop?] at hs
+    simp only [sinkDrop?_eqs] at hs
     split at hs
     · cases hs
     · rename_i hd
@@ -140,7 +140,7 @@ theorem sink_sim {prog : ProgEnv} {js : JPEnv} {x : VarId} {v : Val} {Q : Val �
         have hx : x ≠ d := fun e => hd (by simp [e])
         exact .letLit (sink_sim hk (by rw [lookup_bind]; simpa [hx] using hl) hD he)
   | .letOp d t op args k, c', e, h, h', hs, hl, hD, he => by
-    simp only [sinkDrop?] at hs
+    simp only [sinkDrop?_eqs] at hs
     split at hs
     · cases hs
     · rename_i hd
@@ -152,7 +152,7 @@ theorem sink_sim {prog : ProgEnv} {js : JPEnv} {x : VarId} {v : Val} {Q : Val �
         refine .letOp ha (evalPrimOp_cellSub (fun e => hd.2 (by subst e; rfl))
           (heapRcDec_cellSub hD) hv) (sink_sim hk (by rw [lookup_bind]; simpa [hx] using hl) hD he)
   | .alloc d tag objs scs k, c', e, h, h', hs, hl, hD, he => by
-    simp only [sinkDrop?] at hs
+    simp only [sinkDrop?_eqs] at hs
     split at hs
     · cases hs; exact .rcDec hl hD he
     · cases hs
@@ -161,7 +161,7 @@ theorem sink_sim {prog : ProgEnv} {js : JPEnv} {x : VarId} {v : Val} {Q : Val �
   | .cases _ _ _, _, _, _, _, hs, _, _, _ | .jp _ _ _ _, _, _, _, _, hs, _, _, _
   | .jmp _ _, _, _, _, _, hs, _, _, _ | .guard _ _ _, _, _, _, _, hs, _, _, _
   | .ret _, _, _, _, _, hs, _, _, _ | .unreachable, _, _, _, _, hs, _, _, _ => by
-    simp [sinkDrop?] at hs
+    simp [sinkDrop?_eqs] at hs
 
 /-! ## The whole program -/
 

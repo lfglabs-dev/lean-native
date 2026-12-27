@@ -469,14 +469,23 @@ class ProofMapTests(unittest.TestCase):
 
     def test_open_premise_cannot_be_called_closed(self):
         closed = [k for k, law in self.data['laws'].items() if law['by'] in proof_map.CLOSED]
-        self.assertEqual(set(closed), set(proof_map.CLOSED_SHAPES))
-        kept = {(t['package'], p['type'], law) for t in self.data['theorems'].values() for p in t['premises']
-                if p['law'] not in closed for law in closed
-                if any(re.fullmatch(s, p['type']) for s in proof_map.CLOSED_SHAPES[law])}
+        self.assertEqual(set(closed), set(proof_map.CLOSED_FORMS))
+        premises = [p for t in self.data['theorems'].values() for p in t['premises']]
+        for law, texts in proof_map.CLOSED_FORMS.items():
+            self.assertEqual(texts, {p['type'] for p in premises if p['law'] == law}, law)
+        kept = {(p['type'], law) for p in premises if p['law'] not in closed for law in closed
+                if (law != 'gives' or p['in']) and p['type'] in proof_map.CLOSED_FORMS[law]}
         self.assertEqual(kept, set())
         for p in self.data['theorems']['LeanNative.Proofs.Ingest.ingest_sound_closed']['premises']:
             p['law'] = 'run'
-        self.expect('is called closed (run), but has none of its forms')
+        self.expect('is called closed (run), but this text is not in CLOSED_FORMS')
+
+    def test_condition_cannot_stand_beside_a_closed_premise(self):
+        for law, text in (('run', 'd ∈ ds'), ('step', 'Entry.compile p = some b'), ('run', "P.decls = m'.decls")):
+            premise = next(p for t in self.data['theorems'].values() for p in t['premises'] if (p['law'], p['type']) == (law, text))
+            premise['type'] = text + ' ∧ Extra x = true'
+            self.expect(f'{premise["type"]} is called closed ({law}), but this text is not in CLOSED_FORMS')
+            premise['type'] = text
 
     def test_condition_cannot_be_hidden_as_a_result(self):
         name = next(n for n in self.data['theorems'] if n.startswith('ThreadRules.'))
@@ -506,6 +515,10 @@ class ProofMapTests(unittest.TestCase):
                 old, premise['law'] = premise['law'], law
                 self.expect(f'is called checked ({law}), but CHECKED_IN names no command for arm64')
                 premise['law'] = old
+        # the gate for `f = K.denote k` and the one for `f = s` are two checkers
+        premise = next(p for p in self.data['theorems']['x86:Entry.program_correct']['premises'] if p['law'] == 'mc-gate-accept')
+        premise['law'] = 'gate-accept'
+        self.expect('is called checked (gate-accept), but CHECKED_IN names no command for x86')
 
     def test_map_cannot_bring_its_own_package(self):
         self.data['packages'] = {'other': {'dir': '.', 'imports': ['LeanNativeProofs'], 'roots': []}}
@@ -516,6 +529,25 @@ class ProofMapTests(unittest.TestCase):
         self.data['theorems'][name] |= {'package': 'other', 'not_audited': 'x'}
         self.expect(f'{name}: the name says package main, not other')
         self.assertIn(name, proof_map.of_package(self.data, 'main')[0])
+
+    def test_theorem_cannot_be_renamed_into_another_package(self):
+        # `x86` imports modules of the main package: Lean would find the theorem there, but AxiomAudit would no longer be asked.
+        name = 'LeanNative.Replace.install_ok'
+        moved = f'x86:{name}'
+        self.data['theorems'][moved] = self.data['theorems'].pop(name) | {'package': 'x86', 'not_audited': 'x'}
+        for e in self.data['edges']:
+            for t in e.get('theorems', []):
+                t['name'] = moved if t['name'] == name else t['name']
+        self.expect(f'{moved}: LeanNative/Proofs/Replace/InstallProof.lean is no source of the package x86')
+
+    def test_theorem_cannot_stand_twice(self):
+        # `main:X` would be a second entry for `X`, with its own reason why AxiomAudit does not list it.
+        name = 'LeanNative.Replace.install_ok'
+        again = f'main:{name}'
+        self.data['theorems'][again] = self.data['theorems'][name] | {'not_audited': 'x'}
+        for e in self.data['edges']:
+            e['theorems'] = e.get('theorems', []) + [t | {'name': again} for t in e.get('theorems', []) if t['name'] == name]
+        self.expect(f'{again}: a name of the main package is written without a package')
 
     def test_result_shape_cannot_be_moved_to_another_package(self):
         name = 'ThreadRules.Fold.Ok'
@@ -544,7 +576,7 @@ class ProofMapTests(unittest.TestCase):
 
     def test_call_path_is_the_one_in_the_code(self):
         self.edge('opt')['steps'][0]['called_from'] = {'file': 'LeanNative/Driver/BuildExe.lean', 'symbol': 'closeNativeCone'}
-        self.expect('closeNativeCone does not mention optimizeModuleCore')
+        self.expect('closeNativeCone does not mention optimizeWith')
 
     def test_unknown_theorem_and_audit_gap_are_refused(self):
         name = next(n for n, t in self.data['theorems'].items() if t.get('not_audited'))
@@ -556,6 +588,8 @@ class ProofMapTests(unittest.TestCase):
     def test_open_law_needs_a_row_in_the_trust_table(self):
         self.data['trust'] = [r for r in self.data['trust'] if 'ext-dead' not in r.get('laws', [])]
         self.expect('trust table: no row for law ext-dead')
+        self.data['trust'] = []
+        self.expect('trust table: no row for law ext-dead')
 
     def rows(self):
         """What Lean would answer for the main package. The whole statement of a theorem is its name here."""
@@ -563,7 +597,8 @@ class ProofMapTests(unittest.TestCase):
         for n, t in self.data['theorems'].items():
             if t['package'] == 'main':
                 t['statement'] = proof_map.digest(n)
-                rows[n] = {'kind': 'theorem', 'axioms': ['propext'], 'premises': list(t['premises']), 'gives': t['gives'], 'whole': n}
+                rows[n] = {'kind': 'theorem', 'axioms': ['propext'], 'premises': list(t['premises']), 'gives': t['gives'], 'whole': n,
+                           'module': t['file'].removesuffix('.lean').replace('/', '.'), 'data': ['Nat'], 'outside': ['Eq']}
         return rows | {n: {'kind': 'shape', 'is': s['is']} for n, s in self.data['result_shapes'].items() if s['package'] == 'main'}
 
     def test_new_argument_that_is_no_premise_is_found(self):
@@ -572,6 +607,17 @@ class ProofMapTests(unittest.TestCase):
         rows[name]['whole'] = '(impossible : Empty) → ' + rows[name]['whole']
         self.assertEqual([e for e in proof_map.compare(self.data, 'main', rows) if not e.startswith(f'{name}: the statement is not')], [])
         self.assertEqual(len(proof_map.compare(self.data, 'main', rows)), 1)
+
+    def test_condition_cannot_be_hidden_in_the_type_of_an_argument(self):
+        rows = self.rows()
+        name = 'LeanNative.Replace.install_ok'
+        rows[name] |= {'data': ['Nat', '{ x // Extra x }'], 'outside': ['Eq', 'Other.Claim'], 'module': 'LeanNative.Other'}
+        found = proof_map.compare(self.data, 'main', rows)
+        for text in ('an argument has the type { x // Extra x }, which is not in DATA_TYPES', 'uses Other.Claim, into which the walk does not look',
+                     'Lean has it from the module LeanNative.Other'):
+            self.assertTrue(any(text in e for e in found), found)
+        self.assertEqual(len(found), 3)
+        self.assertFalse(proof_map.CARRIERS & proof_map.DATA_TYPES)
 
     def test_contract_cannot_leave_or_enter_the_map_alone(self):
         named = self.data['report_contracts']

@@ -51,7 +51,8 @@ structure Table where
 
 def tableFile := "table.json"
 def refusalFile := "refusal"
-/-- The mark: everything that can refuse the kernel is behind, and publishing begins. -/
+/-- The mark: everything that can refuse the kernel is behind, and publishing begins. The remarks run of `--clang-remarks`
+    comes after it, so its error is the error of the build and not a refusal. -/
 def doneFile := "installed"
 /-- Where 2 leaves the working directory if `LEAN_NATIVE_KEEP_WORK_DIR` asks for it. -/
 def keepVar := "LEAN_NATIVE_KEEP_WORK_DIR"
@@ -158,7 +159,8 @@ structure Installed where
   text : String
   fields : List (String × Json)
 
-def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (ltoMode : String) : Install Installed := do
+def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (ltoMode : String)
+    (facts : Option OptFacts.Sink := none) : Install Installed := do
   searchPathRef.set []
   let table : Table ← ExceptT.mk (return Json.parse (← IO.FS.readFile (dir / tableFile)) >>= fromJson?)
   let own ← IO.FS.createTempDir
@@ -178,7 +180,7 @@ def install (dir : System.FilePath) (srcPath : String) (arch : IR.TargetArch) (l
     -- the mark keeps the optimizer from copying the body into callers; `lower f k` goes in after it
     let marked := { p.module with decls := p.module.decls.map fun d => if d.name == f then { d with «recursive» := true } else d }
     let (closed, receipt) ← BuildExe.classifyFromIngested srcPath marked p.fallbacks .hybrid arch ltoMode
-      (unmark := fun m => (Replace.install m f a.k).getD m)
+      (unmark := fun m => (Replace.install m f a.k).getD m) (facts := facts)
     if let some why := Gate.closedRefusal f a.k closed then throw why
     let calls := KernelOffer.callers f closed p.stockC
     if calls.isEmpty then throw "install: no call is left"

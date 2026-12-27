@@ -73,19 +73,43 @@ def Step.drops (scope : List VarId) : Step → Bool
   | .dec x _ => scope.contains x
   | _ => false
 
+/-- Why a join keeps its parameters, in the order in which the pass tests. -/
+inductive Kept where
+  /-- The declaration is above `maxWork`; the pass leaves it alone. -/
+  | work
+  /-- No jump passes an object that was made in this declaration. -/
+  | fresh
+  /-- The join only borrows every such object, so its body does not free it. -/
+  | borrowed
+  /-- The first `maxSteps` steps free no such object, and the pass does not look further. -/
+  | long (at_ : Stop)
+  /-- The prefix ends here, and up to this point it frees no such object. -/
+  | prefix (at_ : Stop)
+  /-- Two names of the prefix or of the surrounding code clash. -/
+  | names
+  /-- The join would need a parameter of unit type. -/
+  | unit
+  /-- The object that the prefix drops is used after it. -/
+  | used
+
 /-- The steps to move and the code after them, if the steps drop a parameter that may be a fresh
 object. They end at the last drop of a parameter or result; later steps gain nothing. Only the
 first `maxSteps` steps are looked at, so most joins are refused without a walk over the code. -/
-def candidate (fresh : VarId → Bool) (ps : List Param) (b : Code) : Option (List Step × Code) :=
+def cut (fresh : VarId → Bool) (ps : List Param) (b : Code) : Except Kept (List Step × Code) :=
   if ps.any (fun p => fresh p.id) then
-    let (P, r) := take maxSteps b
-    let scope := ids ps ++ (P.flatMap Step.binds).map Param.id
-    let n := P.length - P.reverse.findIdx (Step.drops scope)
-    let steps := P.take n
-    if ps.any (fun p => fresh p.id && !p.borrow &&
-        steps.any (fun | .dec x 1 => x == p.id | _ => false)) then some (steps, build (P.drop n) r)
-    else none
-  else none
+    if ps.any (fun p => fresh p.id && !p.borrow) then
+      let (P, r) := take maxSteps b
+      let scope := ids ps ++ (P.flatMap Step.binds).map Param.id
+      let n := P.length - P.reverse.findIdx (Step.drops scope)
+      let steps := P.take n
+      if ps.any (fun p => fresh p.id && !p.borrow &&
+          steps.any (fun | .dec x 1 => x == p.id | _ => false)) then .ok (steps, build (P.drop n) r)
+      else .error (if P.length = maxSteps then .long r else .prefix r)
+    else .error .borrowed
+  else .error .fresh
+
+def candidate (fresh : VarId → Bool) (ps : List Param) (b : Code) : Option (List Step × Code) :=
+  (cut fresh ps b).toOption
 
 mutual
 /-- `CopyForward.binders k ++ acc`, in one step for each step of `k`: no list is copied twice. -/
@@ -109,7 +133,54 @@ end
 /-- Split a join body when that removes a parameter which may be a fresh object.
 Neither the body nor the code `k` with the jumps may bind an outer name again: then
 each jump sees the value that the join captured. -/
+def divide (fresh : VarId → Bool) (ps : List Param) (b k : Code) : Except Kept Split :=
+  match cut fresh ps b with
+  | .ok (steps, rest) =>
+    let scope := ids ps ++ (steps.flatMap Step.binds).map Param.id
+    let bound := ids ps ++ bindersTo (bindersTo [] k) b
+    let s : Split := {
+      params := ps, steps, rest, kept := keep ps steps rest
+      outer := (steps.flatMap Step.reads).filter (fun x => !scope.contains x) }
+    if (ids ps).Nodup ∧ closed s.outer (ids ps) s.steps ∧
+        s.outer.all (fun x => !bound.contains x) then
+      if s.kept.all (fun p => p.ty != .unit) then
+        if ps.any (fun p => fresh p.id && !p.borrow && !s.rest.usesVar p.id &&
+            s.steps.any (fun | .dec x 1 => x == p.id | _ => false)) then .ok s
+        else .error .used
+      else .error .unit
+    else .error .names
+  | .error why => .error why
+
 def split (fresh : VarId → Bool) (ps : List Param) (b k : Code) : Option Split :=
+  (divide fresh ps b k).toOption
+
+theorem candidate_eq (fresh : VarId → Bool) (ps : List Param) (b : Code) : candidate fresh ps b =
+  if ps.any (fun p => fresh p.id) then
+    let (P, r) := take maxSteps b
+    let scope := ids ps ++ (P.flatMap Step.binds).map Param.id
+    let n := P.length - P.reverse.findIdx (Step.drops scope)
+    let steps := P.take n
+    if ps.any (fun p => fresh p.id && !p.borrow &&
+        steps.any (fun | .dec x 1 => x == p.id | _ => false)) then some (steps, build (P.drop n) r)
+    else none
+  else none := by
+  have none_owned (f : Param → Bool) (h : ¬ps.any (fun p => fresh p.id && !p.borrow) = true) :
+      ps.any (fun p => fresh p.id && !p.borrow && f p) = false := by
+    simp only [List.any_eq_true, not_exists, not_and] at h
+    simp only [List.any_eq_false, Bool.and_eq_true]
+    exact fun p hp hf => h p hp (by simpa using hf.1)
+  simp only [candidate, cut, toOption_ite, toOption_ok, toOption_error]
+  split
+  · split
+    · rfl
+    · rename_i h; simp [none_owned _ h]
+  · rfl
+
+theorem ite_and' {α : Type} {p q : Prop} [Decidable p] [Decidable q] [Decidable (p ∧ q)] (a b : α) :
+    (if p ∧ q then a else b) = if p then if q then a else b else b := by
+  by_cases p <;> by_cases q <;> simp_all
+
+theorem split_eq (fresh : VarId → Bool) (ps : List Param) (b k : Code) : split fresh ps b k =
   match candidate fresh ps b with
   | some (steps, rest) =>
     let scope := ids ps ++ (steps.flatMap Step.binds).map Param.id
@@ -122,7 +193,12 @@ def split (fresh : VarId → Bool) (ps : List Param) (b k : Code) : Option Split
         s.kept.all (fun p => p.ty != .unit) ∧
         ps.any (fun p => fresh p.id && !p.borrow && !s.rest.usesVar p.id &&
           s.steps.any (fun | .dec x 1 => x == p.id | _ => false)) then some s else none
-  | none => none
+  | none => none := by
+  unfold split divide candidate
+  cases cut fresh ps b with
+  | error => rfl
+  | ok v =>
+    simp only [toOption_ok, toOption_ite, toOption_error, ite_and']
 
 /-- The prefix at one jump, with new names from `n` upwards. -/
 def site (j : JoinPointId) (kept : List VarId) (σ : Rename) (n : Nat) : List Step → Code
@@ -277,11 +353,20 @@ def work (d : Decl) : Nat :=
   if joins = 0 || maxWork < size * joins then size * joins else size * (joins + d.maxVar / 64)
 
 /-- The names that may hold a fresh object. Without a jump there is nothing to sink. -/
-def freshNames (d : Decl) : Nat :=
+def findFresh (d : Decl) : Except Kept Nat :=
+  if maxWork < work d then .error .work
+  else
+    let f := flow [] {} d.body
+    .ok (if f.jumps then f.reach else 0)
+
+def freshNames (d : Decl) : Nat := (findFresh d).toOption.getD 0
+
+theorem freshNames_eq (d : Decl) : freshNames d =
   if maxWork < work d then 0
   else
     let f := flow [] {} d.body
-    if f.jumps then f.reach else 0
+    if f.jumps then f.reach else 0 := by
+  unfold freshNames findFresh; split <;> rfl
 
 def sinkDecl (d : Decl) : Decl :=
   { d with body := (sink (freshNames d).testBit (fun _ => none) (d.maxVar + 1) d.body).1 }

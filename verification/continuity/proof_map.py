@@ -36,45 +36,292 @@ GIVERS = {
     'run': 'only says which function, arguments and evaluation the statement is about',
 }
 CLOSED = ('step', 'run')
-# The forms that a closed premise may have, by law. The list is here and not in `map.json`: calling an open premise closed
-# then needs a change of this file too. A law of the runtime, a checker or a condition on the entry state has none of them.
-_NAME = r"[\w₀-₉']+"
-_PROGRAM = (rf'(?:P|lp|prog|\(LeanNative\.Proofs\.Passes\.ModRefines\.progOf ext {_NAME}\)|\(LeanNative\.Replace\.sourceProg P f k g\)|'
-            r"\(ThreadRules\.progOf A m'\)|\{ decls := m\.decls, extCall := E \})")
-_RUN = rf'LeanNative\.Semantics\.(?:LCNFImpure\.LCNFEval|OmniEval) {_PROGRAM} '
-_STEPS = ('LeanNative.Backend.LLVMAst.parseModule', 'LeanNative.IR.LCNFIngest.lowerImpureDecl', 'LeanNative.Replace.install',
-          'LeanNative.Dataflow.checkedCandidate', 'LeanNative.Backend.LLVMLower.lowerModuleChecked',
-          'LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr?', 'LeanNative.Backend.LLVMLower.verifyModuleRoundtrip',
-          'ThreadRules.installPar', 'ThreadRules.markPar', 'ThreadRules.markSum', 'ThreadRules.markFold', 'Entry.compile',
-          'ArmLower.compile', 'X86Lower.compile', 'Entry.emitPlan', 'Entry.mixPlan', 'Image.view')
-CLOSED_SHAPES = {
-    'run': [
-        _RUN + r'(?!.*→).*',                                              # the evaluation
-        r'∀ \((?:h\'|v) : [^→]* → (?:[^→]* → )?' + _RUN + r'(?!.*→).*',      # the evaluation of what follows a call
-        rf'LeanNative\.Semantics\.(?:LCNFImpure\.bindL\?|bindParamList) dL?\.params(?:\.toList)? {_NAME} \[\] = some (?:ρ|env)',
-        rf'List\.find\? \(fun (?:x => x\.name|c => c\.fst) == [\w.]+\) [^=]* = some (?:d|fn|\(sym, src\))',
-        r'dL?\.value = Compiler\.LCNF\.DeclValue\.code code',
-        rf"(?:{_NAME}|\(d, d'\)) ∈ [^∀∃→¬=]*", r'\(fun x => x ∈ S\) fn', r"P\.decls = m'?\.decls",
-        r'env\.lookup\? x = some (?:v|\(LeanNative\.Semantics\.Val\.ptr a\))',
-        r'(?:ext|LeanNative\.Proofs\.Passes\.Own\.extConst) (?:fn|r\.fst) args h Q', r'LeanNative\.Proofs\.Passes\.Own\.Reach R h c',
-        r'r\.snd\.snd = (?:true|false)', r's\.fst = f', r'Entry\.Word [αβ] [nm]', r'X86Lower\.Item',
-        r'\(LeanNative\.Proofs\.Continuity\.selected filePath raw fb arch\)\.findDecl\? name = none',
-        r'¬\(xs\.size < 2 \^ 59 ∧ z &&& 3#64 = 3#64\) → Q .*', r'∀ \(r : BitVec 64\), r ≠ 0#64 → Q .*'],  # what the caller wants of the result
-    'step': [
-        '(?:' + '|'.join(map(re.escape, _STEPS)) + r") (?!.* = .* = )[^→]* = (?:some|Except\.ok) .*",
-        r'l\.term\? = some \(o, e\)', r'Entry\.cpuWordBytes = some bytes',
-        r'(?:rep|r)\.view\.machine = Image\.Machine\.(?:aarch64|x86_64)', r'\(Entry\.receipt .*\)\.accepted = true'],
-    'fuel': [r'k₀ ≤ k', r'8193 ≤ k', r'16384 ≤ k', r'4097 \* .*\.length(?: \+ 4096)? ≤ k'],
-    'concrete': [r'p &&& 1#64 = [01]#64'],
-    'arrays-mem': [r'ThreadRules\.Arrays'],
-    'mc-rule': [r'Entry\.Rule'],
-    # Only inside a definition of `result_shapes`, or behind the state that a result speaks about.
-    'gives': [r'st\.mem = μ', r'st\.globals = gl', r'F ≤ f', r'p ∈ ps', r'i < u\.size', r'm\.phys x = m\.phys \(b \+ a \+ i\)',
-              r'∀ \(p : Image\.Patch\), p ∈ ps → i < p\.start ∨ p\.stop ≤ i', r'(?:rep|r)\.view\.machine = Image\.Machine\.x86_64'],
+# The texts that a closed premise may have, by law, letter by letter. The list is here and not in `map.json`: calling an open
+# premise closed then needs a change of this file too. A pattern would not do, since `A ∧ B` fits a pattern that ends with
+# "anything". `gives`: only inside a definition of `result_shapes`, or behind the state that a result speaks about.
+CLOSED_FORMS = {
+    'run': {
+        '(LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? name = none',
+        "(d, d') ∈ m.decls.zip ds",
+        '(fun x => x ∈ S) fn',
+        'Entry.Word α n',
+        'Entry.Word β m',
+        'LeanNative.Proofs.Passes.Own.Reach R h c',
+        'LeanNative.Proofs.Passes.Own.extConst r.fst args h Q',
+        'LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q',
+        'LeanNative.Semantics.LCNFImpure.bindL? d.params.toList args [] = some ρ',
+        'LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ',
+        'LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q',
+        'LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext raw) env [] h d.body Q',
+        'LeanNative.Semantics.OmniEval (LeanNative.Replace.sourceProg P f k g) env [] heap d.body Q',
+        ('LeanNative.Semantics.OmniEval P (env.bind dst (LeanNative.Replace.word (LeanNative.Replace.apply k.params g '
+            'xs))) jps heap rest Q'),
+        'LeanNative.Semantics.OmniEval P (env.bind dst (LeanNative.Replace.word (k.value xs))) jps h rest Q',
+        ('LeanNative.Semantics.OmniEval prog (LeanNative.Proofs.Continuity.twoWordEnv 0 1 w0 w1) [] { nextAddr := 2 } '
+            'd.body fun v h => v = LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 res ∧ h = { nextAddr := 2 }'),
+        'LeanNative.Semantics.OmniEval { decls := m.decls, extCall := E } env [] h c Q',
+        'LeanNative.Semantics.OmniEval { decls := m.decls, extCall := E } envR jpsR hR c Q',
+        'LeanNative.Semantics.bindParamList d.params vals [] = some env',
+        'LeanNative.Semantics.bindParamList d.params vs [] = some env',
+        ('List.find? (fun c => c.fst == d.name) (LeanNative.Driver.BuildExe.dataflowCandidates env pkg) = some (sym, '
+            'src)'),
+        'List.find? (fun x => x.name == callee) prog.decls = some d',
+        'List.find? (fun x => x.name == d.name) ll.fns = some fn',
+        'List.find? (fun x => x.name == d.name) m.decls = some d',
+        'List.find? (fun x => x.name == f) m.decls = some d',
+        'List.find? (fun x => x.name == fn) m.decls = some d',
+        'List.find? (fun x => x.name == fn) raw.decls = some d',
+        'List.find? (fun x => x.name == sym) llSub.fns = some fn',
+        "P.decls = m'.decls",
+        'P.decls = m.decls',
+        'X86Lower.Item',
+        'c ∈ callers',
+        'd ∈ (LeanNative.Proofs.Continuity.selected filePath raw fb arch).decls',
+        'd ∈ LeanNative.Proofs.Ingest.part keep lp.decls',
+        'd ∈ decls',
+        'd ∈ ds',
+        'd ∈ lp.decls',
+        'd ∈ m.decls',
+        'd.value = Compiler.LCNF.DeclValue.code code',
+        'dL ∈ LeanNative.Proofs.Ingest.part keep lp.decls',
+        'dL ∈ lp.decls',
+        'dL.value = Compiler.LCNF.DeclValue.code code',
+        'env.lookup? x = some (LeanNative.Semantics.Val.ptr a)',
+        'env.lookup? x = some v',
+        'ext fn args h Q',
+        'ext r.fst args h Q',
+        'fn ∈ S',
+        'i ∈ is',
+        'name ∈ names',
+        'r ∈ t',
+        'r.snd.snd = false',
+        'r.snd.snd = true',
+        's ∈ m.externSigs',
+        's.fst = f',
+        'site ∈ r.sites',
+        'site ∈ rep.sites',
+        'sym ∈ T',
+        'u ∈ us',
+        ('¬(xs.size < 2 ^ 59 ∧ z &&& 3#64 = 3#64) → Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.usize 0#64) '
+            'h'),
+        ("∀ (h' : LeanNative.Semantics.Heap), ThreadRules.Calm h' → h'.cells.Perm h.cells → "
+            "LeanNative.Semantics.OmniEval (ThreadRules.progOf A m') (env.bind dst (e.value n ex)) jps h' rest Q"),
+        ('∀ (r : BitVec 64), r ≠ 0#64 → Q (LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.usize r) (h.writeCell '
+            'out (LeanNative.Replace.arrayCell 1 (Entry.multiplesOf3 xs)))'),
+        ("∀ (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), LeanNative.Replace.Gives w.owned h a rc xs "
+            "(Entry.multiplesOf3 xs) v h' → LeanNative.Semantics.OmniEval P (env.bind dst v) jps h' rest Q"),
+        ("∀ (v : LeanNative.Semantics.Val) (h' : LeanNative.Semantics.Heap), LeanNative.Replace.Gives w.owned h a rc xs "
+            "(f xs) v h' → LeanNative.Semantics.OmniEval P (env.bind dst v) jps h' rest Q"),
+    },
+    'step': {
+        'ArmLower.compile k = some (Installed.bits code)',
+        'ArmLower.compile k = some bytes',
+        'Entry.compile p = some b',
+        'Entry.cpuWordBytes = some bytes',
+        'Entry.emitPlan name c g cs = some p',
+        'Entry.mixPlan name n op g i cs = some p',
+        'LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? src arch = some text',
+        'LeanNative.Backend.LLVMAst.parseModule LeanNative.Proofs.Continuity.coreRuntimeShimsLL = some m',
+        ('LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) '
+            'arch = some llSel'),
+        'LeanNative.Backend.LLVMLower.verifyModuleRoundtrip cand = some llMod',
+        'LeanNative.Dataflow.checkedCandidate d src = some (b, body)',
+        ('LeanNative.IR.LCNFIngest.lowerImpureDecl (LeanNative.IR.ConstFold.foldDecl (LeanNative.IR.ConstFold.table ok '
+            'decls) d) pkgPfx 16384 callees = Except.ok dN'),
+        'LeanNative.IR.LCNFIngest.lowerImpureDecl d pkgPfx 16384 callees = Except.ok dN',
+        'LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d',
+        'LeanNative.IR.LCNFIngest.lowerImpureDecl src pkgPfx 16384 callees = Except.ok d',
+        "LeanNative.Replace.install m f k = some m'",
+        "ThreadRules.installPar m f (ThreadRules.Plan.sum e o) W minN = some m'",
+        "ThreadRules.installPar m f e W minN = some m'",
+        "ThreadRules.markFold d F = some (p, d')",
+        "ThreadRules.markPar d src = some (e, d')",
+        "ThreadRules.markSum d l = some (p, d')",
+        'X86Lower.compile k = some bytes',
+        'l.term? = some (o, e)',
+    },
+    'fuel': {
+        '8193 ≤ k',
+        '16384 ≤ k',
+        ('4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Proofs.Lowering.LowerSim.subOf '
+            '(LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn '
+            '(LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k'),
+        ('4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Transform.optimizeModule m).fst).length + 4096 ≤ '
+            'k'),
+        ('4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Continuity.scSubMod '
+            '(LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst '
+            '(LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) '
+            'scNames)).length ≤ k'),
+        ('4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf '
+            '(LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn '
+            '(LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k'),
+        ('4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf '
+            '(LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver '
+            '(LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule '
+            'raw).fst))).length + 4096 ≤ k'),
+        ('4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf '
+            '(LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn '
+            '(LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k'),
+        '4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ m).length + 4096 ≤ k',
+        'k₀ ≤ k',
+    },
+    'concrete': {
+        'p &&& 1#64 = 0#64',
+        'p &&& 1#64 = 1#64',
+    },
+    'arrays-mem': {
+        'ThreadRules.Arrays',
+    },
+    'mc-rule': {
+        'Entry.Rule',
+    },
+    'gives': {
+        'F ≤ f',
+        'i < u.size',
+        'm.phys x = m.phys (b + a + i)',
+        'p ∈ ps',
+        'r.view.machine = Image.Machine.x86_64',
+        'rep.view.machine = Image.Machine.x86_64',
+        'st.globals = gl',
+        'st.mem = μ',
+        '∀ (p : Image.Patch), p ∈ ps → i < p.start ∨ p.stop ≤ i',
+    },
+}
+# The types of all arguments that are no assumptions. An argument of another type is an error until its type is read and stands
+# here: it may hold an assumption, as `{ x // P x }`, `PLift P` or a structure with a proof do. A type that holds one belongs into
+# CARRIERS, and its arguments are premises. The walk itself finds a structure of the project with a proof among its own fields.
+CARRIERS = {'Entry.World', 'X86.Demo.Setting'}
+DATA_TYPES = {
+    'Arm64.CpuProgram',
+    'ArmLower.Cpu',
+    'ArmLower.Found',
+    'Array UInt32',
+    'Array UInt32 → Array UInt32',
+    'Array α',
+    'Array α → β',
+    'BitVec 32',
+    'BitVec 64',
+    'BitVec 64 → Prop',
+    'Bool',
+    'ByteArray',
+    'Compiler.LCNF.Code Compiler.LCNF.Purity.impure',
+    'Compiler.LCNF.Decl Compiler.LCNF.Purity.impure',
+    'Entry.Built',
+    'Entry.Mix',
+    'Entry.Plan',
+    'Entry.Task',
+    'Entry.Term 32 Entry.Kind.cond',
+    'Entry.Term 32 Entry.Kind.word',
+    'Entry.Term m Entry.Kind.word',
+    'Environment',
+    'Expr',
+    'Feas.St',
+    'Fin (h.lastCore + 1)',
+    'Image.Caller',
+    'Image.Memory',
+    'Image.Patch',
+    'Image.Report',
+    'Image.View',
+    'Kernels.Vec.Registers',
+    'LeanNative.Backend.LLVMAst.ExecState',
+    'LeanNative.Backend.LLVMAst.LLVMFn',
+    'LeanNative.Backend.LLVMAst.LLVMModule',
+    'LeanNative.Backend.LLVMAst.LLVMVal',
+    'LeanNative.Backend.TargetIR.ByteMem',
+    ('LeanNative.Backend.TargetIR.GlobalSym → List LeanNative.Backend.LLVMAst.LLVMVal → '
+     'LeanNative.Backend.TargetIR.ByteMem → Option LeanNative.Backend.LLVMAst.ExtResult'),
+    'LeanNative.IR.Addr',
+    'LeanNative.IR.Addr → Nat → Prop',
+    'LeanNative.IR.LNIR0.Code',
+    'LeanNative.IR.LNIR0.Decl',
+    'LeanNative.IR.LNIR0.Module',
+    'LeanNative.IR.TargetArch',
+    'LeanNative.IR.VarId',
+    'LeanNative.Loop.K',
+    'LeanNative.Proofs.Ingest.ConstFoldSound.Ext',
+    'LeanNative.Proofs.Lowering.ObjRel.AddrMap',
+    'LeanNative.Proofs.Lowering.ObjRel.AllocState',
+    'LeanNative.Proofs.Lowering.ObjRel.Oracle',
+    'LeanNative.Proofs.Passes.HeapRename.AMap',
+    'LeanNative.Proofs.Passes.ModRefines.DeclAdmitted',
+    'LeanNative.Proofs.Passes.ModRefines.ExtOracle',
+    'LeanNative.Proofs.Passes.Own.OwnRow',
+    'LeanNative.Proofs.Passes.Own.Sig',
+    'LeanNative.Replace.ArrayWrapper',
+    'LeanNative.Replace.Exp',
+    'LeanNative.Replace.Fn k.params',
+    'LeanNative.Replace.K',
+    'LeanNative.Semantics.Heap',
+    'LeanNative.Semantics.JPEnv',
+    'LeanNative.Semantics.LCNFImpure.LEnv',
+    'LeanNative.Semantics.LCNFImpure.LProg',
+    'LeanNative.Semantics.ProgEnv',
+    'LeanNative.Semantics.Val',
+    'LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop',
+    'LeanNative.Semantics.VarEnv',
+    'List (BitVec 64)',
+    'List (BitVec 8)',
+    'List (BitVec 8) → Bool',
+    'List (Compiler.LCNF.Decl Compiler.LCNF.Purity.impure)',
+    'List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)',
+    'List (Name × LeanNative.IR.LCNFIngest.CalleeInfo)',
+    'List (String × Expr)',
+    'List (String × List LeanNative.IR.LNIRType × LeanNative.IR.LNIRType)',
+    'List (String × String)',
+    'List ByteArray',
+    'List LeanNative.Backend.LLVMAst.LLVMVal',
+    'List LeanNative.IR.Addr',
+    'List LeanNative.IR.LNIR0.Decl',
+    'List LeanNative.IR.VarId',
+    'List LeanNative.Loop.Arg',
+    'List LeanNative.Proofs.Passes.Own.OwnRow',
+    'List LeanNative.Semantics.JPEntry',
+    'List LeanNative.Semantics.LCNFImpure.LJPEntry',
+    'List LeanNative.Semantics.Val',
+    'List Name',
+    'List String',
+    'List ThreadRules.LVal',
+    'List UInt64',
+    'List X86.Byte',
+    'Name → Bool',
+    'Nat',
+    'Option (List Nat)',
+    'Option LeanNative.Backend.TargetIR.RegName',
+    'String',
+    'String × List LeanNative.IR.LNIRType × LeanNative.IR.LNIRType',
+    'String → Bool',
+    'ThreadRules.Fold',
+    'ThreadRules.LL.Oracle',
+    'ThreadRules.Loop',
+    'ThreadRules.Oracle',
+    'ThreadRules.Plan',
+    'ThreadRules.Red',
+    'Type',
+    'UInt32',
+    'UInt64',
+    'X86.Contents',
+    'X86.Evidence',
+    'X86.User.Footprint',
+    'X86.User.U64',
+    'X86.User.UserConfig',
+    'X86.User.UserMachine X86.User.Linux.interface X86.User.Linux.State',
+    'X86.UserRegs',
+    'X86Lower.Found',
+    'X86Lower.View',
+    'optParam LeanNative.IR.TargetArch LeanNative.IR.TargetArch.x86_64',
+    'α',
+}
+# What a theorem gives may use these names, into which the walk does not look: no module of `roots` declares them, or, for the
+# four that say what a run reaches, they are inductive.
+OUTSIDE = {
+    'Arm64.StepReaches', 'ArmLower.Reaches', 'Eq', 'Kernels.Vec.Reaches',
+    'LE.le', 'LeanNative.Semantics.LCNFImpure.LCNFEval', 'LeanNative.Semantics.OmniEval', 'List.Nodup',
+    'Membership.mem', 'Ne', 'Not', 'X86.User.Total',
 }
 # What decides what `--check-premises` can see is fixed here, not in `map.json`: a condition could otherwise be hidden by a change
 # of the data alone. RESULT_SHAPES: the definitions that the walk through a theorem does not enter. PACKAGES: where Lean runs, what
-# it imports, and the modules whose definitions the walk does enter (`roots`). `package_of` gives the package of a name.
+# it imports, where the sources of its theorems stand (`files`), and the modules whose definitions the walk does enter (`roots`).
+# `package_of` gives the package of a name.
 RESULT_SHAPES = {
     'LeanNative.Proofs.Lowering.ObjRel.HeapMem',
     'LeanNative.Proofs.Lowering.ObjRel.HeapMemS',
@@ -114,26 +361,31 @@ RESULT_SHAPES = {
 PACKAGES = {
     'main': {
         'dir': '.',
+        'files': ('LeanNative/',),
         'imports': ('LeanNativeProofs',),
         'roots': ('LeanNative',),
         'build': 'lake build LeanNativeProofs'},
     'image': {
         'dir': 'verification/machine-code/image',
+        'files': ('verification/machine-code/image/Image/',),
         'imports': ('Image.Proof',),
         'roots': ('Image',),
         'build': 'lake build'},
     'arm64': {
         'dir': 'verification/machine-code/arm64/entry',
+        'files': tuple(f'verification/machine-code/arm64/{d}/' for d in ('entry/Entry', 'installed/Installed', 'lower/ArmLower')),
         'imports': ('Entry.Example', 'Entry.User', 'Entry.Receipt', 'Image.Proof', 'ArmLower.Instances', 'Installed.Call'),
         'roots': ('Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
         'build': 'lake build'},
     'x86': {
         'dir': 'verification/machine-code/x86-64/entry',
+        'files': tuple(f'verification/machine-code/x86-64/{d}/' for d in ('entry/Entry', 'lower/X86Lower')),
         'imports': ('Entry.Joined', 'Entry.User', 'Entry.Receipt', 'Entry.Example', 'Entry.Forms', 'Entry.CpuWordProof', 'Entry.Feature'),
-        'roots': ('Entry', 'Installed', 'X86Lower', 'Image', 'LeanNative'),
+        'roots': ('Entry', 'Installed', 'X86Lower', 'Kernels', 'Image', 'LeanNative'),
         'build': 'verification/machine-code/x86-64/fetch.sh, then lake build'},
     'arm64-plans': {
         'dir': 'verification/machine-code/arm64/plans',
+        'files': ('verification/machine-code/arm64/plans/Plans/',),
         'imports': ('Plans.EmitUser', 'Plans.GatherUser'),
         'roots': ('Plans', 'Rules', 'Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
         'build': 'lake build'},
@@ -147,7 +399,8 @@ PROVED = {'print': ['LeanNative.Proofs.verifyModuleRoundtrip_parse_pp']}
 # open: the checkers of the machine code run on x86-64 only (`image` holds the checker's own theorems).
 CHECKED_IN = {
     'validated': {'main'}, 'roundtrip-ok': {'main'}, 'k-wf': {'main'}, 'calls-with-words': {'main'}, 'threads-ok': {'main'},
-    'gate-accept': {'main', 'x86'}, 'mc-entry-check': {'x86'}, 'mc-image-check': {'image', 'x86'},
+    'gate-accept': {'main'}, 'mc-gate-accept': {'x86'}, 'mc-entry-check': {'x86'}, 'mc-image-check': {'image', 'x86'},
+    'mc-program-check': {'x86'},
 }
 AXIOMS = ('propext', 'Classical.choice', 'Quot.sound')
 ROLES = ('general', 'instance', 'refutation', 'support')
@@ -375,6 +628,8 @@ def check(root: Path, data: dict) -> list[str]:
     if 'packages' in data:
         errors.append('map.json has a table of packages; the only one is PACKAGES in proof_map.py')
     for name, entry in [*data['theorems'].items(), *data['result_shapes'].items()]:
+        if name.startswith('main:'):
+            errors.append(f'{name}: a name of the main package is written without a package, so that it stands here once')
         if entry['package'] != package_of(name):
             errors.append(f"{name}: the name says package {package_of(name)}, not {entry['package']}")
         if package_of(name) not in PACKAGES:
@@ -385,6 +640,8 @@ def check(root: Path, data: dict) -> list[str]:
         except MapError as e:
             errors.append(f'{name}: {e}')
             continue
+        if not t['file'].startswith(PACKAGES.get(package_of(name), {}).get('files', ())) or '..' in t['file']:
+            errors.append(f"{name}: {t['file']} is no source of the package {package_of(name)}")
         if [d[0] for d in found] not in (['theorem'], ['lemma']):
             errors.append(f"{name}: not exactly one theorem of this name in {t['file']}")
         if t['package'] == 'main' and (name in listed) == bool(t.get('not_audited')):
@@ -395,8 +652,8 @@ def check(root: Path, data: dict) -> list[str]:
         for p in t['premises']:
             if p.get('law') not in data['laws']:
                 errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} has no known law")
-            elif data['laws'][p['law']]['by'] in CLOSED and not any(re.fullmatch(s, p['type']) for s in CLOSED_SHAPES.get(p['law'], ())):
-                errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is called closed ({p['law']}), but has none of its forms")
+            elif data['laws'][p['law']]['by'] in CLOSED and p['type'] not in CLOSED_FORMS.get(p['law'], ()):
+                errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is called closed ({p['law']}), but this text is not in CLOSED_FORMS")
             elif data['laws'][p['law']]['by'].startswith('checked') and package_of(name) not in CHECKED_IN.get(p['law'], ()):
                 errors.append(f"{name}: premise {p['name']} is called checked ({p['law']}), but CHECKED_IN names no command for {package_of(name)}")
             elif p['law'] == 'gives' and not p['in']:
@@ -437,12 +694,11 @@ def check(root: Path, data: dict) -> list[str]:
                 errors.append(f"trust row {row.get('id')}: unknown edge {e}")
     covered = {law for row in data['trust'] for law in row.get('laws', [])}
     errors += [f'trust table: unknown law {law}' for law in covered if law not in data['laws']]
-    if data['trust']:
-        errors += [f'trust table: no row for law {n}' for n, law in data['laws'].items()
-                   if law['by'] in ('runtime law', 'nobody') and n not in covered]
-        with_rows = {e for row in data['trust'] for e in row.get('edges', [])}
-        errors += [f"trust table: no row for the {e['class']} edge {e['id']}" for e in data['edges']
-                   if e['class'] in ('trusted', 'tested') and e['id'] not in with_rows]
+    errors += [f'trust table: no row for law {n}' for n, law in data['laws'].items()
+               if law['by'] in ('runtime law', 'nobody') and n not in covered]
+    with_rows = {e for row in data['trust'] for e in row.get('edges', [])}
+    errors += [f"trust table: no row for the {e['class']} edge {e['id']}" for e in data['edges']
+               if e['class'] in ('trusted', 'tested') and e['id'] not in with_rows]
     errors += ownership_errors(root)
     if not errors:
         page = root / PAGE
@@ -569,6 +825,7 @@ open Lean Meta
 def roots : List Name := [ROOTS]
 def shapes : List Name := [SHAPES]
 def bundles : List Name := [BUNDLES]
+def carriers : List Name := [CARRIERS]
 
 /-- Declared in a module whose first name component is one of `roots`. The namespace does not decide this:
 the thread proofs are in the namespace `ThreadRules`. -/
@@ -577,9 +834,10 @@ def ofProject (n : Name) : MetaM Bool := do
   let some i := env.getModuleIdxFor? n | return false
   return roots.contains env.header.moduleNames[i.toNat]!.getRoot
 
-/-- A structure of the project that is not a proposition but has a law among its fields. -/
+/-- A structure of the project that is not a proposition but has a law among its fields, or a type of `carriers`. -/
 def carriesLaw (type : Expr) : MetaM Bool := do
   let .const n us := (← whnfR type).getAppFn | return false
+  if carriers.contains n then return true
   unless (← ofProject n) && isStructure (← getEnv) n do return false
   let ctor := getStructureCtor (← getEnv) n
   forallTelescopeReducing (ctor.type.instantiateLevelParams ctor.levelParams us) fun xs _ =>
@@ -612,8 +870,12 @@ def fields (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
       assumption (toString n) (← x.fvarId!.getUserName) ty out
 
 /-- Every assumption on the way to what the statement gives: in front of it, inside it, and inside each
-definition of the project that it uses for what it gives. A name in `shapes` is not entered. -/
-partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
+definition of the project that it uses for what it gives. A name in `shapes` is not entered. `out` gets the assumptions,
+`data` the types of all other arguments, `outside` what the walk does
+not enter: no module of `roots` declares it, or it is neither a definition nor a structure. -/
+partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Array Json))
+    (data outside : IO.Ref (Array String)) : MetaM Unit := do
+  let skipped (n : String) : MetaM Unit := outside.modify fun d => if d.contains n then d else d.push n
   let e := e.consumeMData
   match e with
   | .forallE .. =>
@@ -623,24 +885,28 @@ partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Ar
       if (← isProp type) || (← carriesLaw type) then
         if bundles.any type.consumeMData.isAppOf then fields type.consumeMData out
         else assumption site (← x.fvarId!.getUserName) type out
-      walk site seen body out
-  | .letE n t v b _ => withLetDecl n t v fun x => walk site seen (b.instantiate1 x) out
+      else
+        let t ← text type
+        data.modify fun d => if d.contains t then d else d.push t
+      walk site seen body out data outside
+  | .letE n t v b _ => withLetDecl n t v fun x => walk site seen (b.instantiate1 x) out data outside
   | .proj .. | .mvar .. | .fvar .. => return
   | _ =>
     let f := e.getAppFn
     let args := e.getAppArgs
-    if f.isLambda then return ← walk site seen e.headBeta out
+    if f.isLambda then return ← walk site seen e.headBeta out data outside
     match f.constName? with
-    | some ``And | some ``Or => for a in args do walk site seen a out
-    | some ``Iff => for a in args do walk site seen a out
-    | some ``Exists => lambdaBoundedTelescope args[1]! 1 fun _ b => walk site seen b out
+    | some ``And | some ``Or => for a in args do walk site seen a out data outside
+    | some ``Iff => for a in args do walk site seen a out data outside
+    | some ``Exists => lambdaBoundedTelescope args[1]! 1 fun _ b => walk site seen b out data outside
     | some n =>
-      unless ← ofProject n do return
+      unless ← ofProject n do
+        return ← skipped (toString n)
       if shapes.contains n then return
       if seen.contains n then return
       match (← getEnv).find? n with
       | some (.defnInfo _) =>
-        if let some e' ← unfoldDefinition? e then walk (toString n) (n :: seen) e' out
+        if let some e' ← unfoldDefinition? e then walk (toString n) (n :: seen) e' out data outside
       | some (.inductInfo i) =>
         if isStructure (← getEnv) n then
           let c := getStructureCtor (← getEnv) n
@@ -648,8 +914,9 @@ partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Ar
             (args.extract 0 i.numParams)
           forallTelescope t fun xs _ => do for x in xs do
             let ty ← inferType x
-            if ← isProp ty then walk (toString n) (n :: seen) ty out
-      | _ => return
+            if ← isProp ty then walk (toString n) (n :: seen) ty out data outside
+        else skipped (toString n)
+      | _ => skipped (toString n)
     | none => return
 
 def row (kind : String) (s : String) : MetaM Unit := do
@@ -662,10 +929,15 @@ def row (kind : String) (s : String) : MetaM Unit := do
     IO.println (Json.mkObj [("name", s), ("kind", "shape"), ("is", body)]).compress
   else
     let out ← IO.mkRef #[]
-    walk "" [] c.type out
+    let data ← IO.mkRef #[]
+    let outside ← IO.mkRef #[]
+    walk "" [] c.type out data outside
+    let some i := (← getEnv).getModuleIdxFor? s.toName | throwError "{s} stands in no module"
     IO.println (Json.mkObj [("name", s), ("kind", if c.isTheorem then "theorem" else "other"),
       ("axioms", toJson ((← collectAxioms s.toName).map toString)),
-      ("premises", .arr (← out.get)), ("gives", ← forallTelescope c.type fun _ b => text b),
+      ("module", toString (← getEnv).header.moduleNames[i.toNat]!),
+      ("premises", .arr (← out.get)), ("data", toJson (← data.get)),
+      ("outside", toJson (← outside.get)), ("gives", ← forallTelescope c.type fun _ b => text b),
       ("whole", s!"{c.levelParams} {← whole c.type}")]).compress
 
 run_meta do
@@ -680,6 +952,7 @@ def read_premises(root: Path, package: dict, theorems: list[str], shapes: list[s
     source = (LEAN.replace('IMPORTS', '\n'.join('import ' + m for m in package['imports']))
               .replace('[ROOTS]', f"[{names(package['roots'])}]").replace('[SHAPES]', f'[{names(shapes)}]')
               .replace('[BUNDLES]', f'[{names(BUNDLES)}]')
+              .replace('[CARRIERS]', f'[{names(sorted(CARRIERS))}]')
               .replace('[THEOREMS]', f'[{strings(theorems)}]').replace('[SHAPE_ROWS]', f'[{strings(shapes)}]'))
     with tempfile.TemporaryDirectory() as tmp:
         file = Path(tmp) / 'Premises.lean'
@@ -721,6 +994,11 @@ def compare(data: dict, package: str, rows: dict[str, dict]) -> list[str]:
             errors.append(f"{name}: Lean finds no theorem of this name ({row['kind'] if row else 'no answer'})")
             continue
         same(name, t['premises'], row['premises'])
+        if not t['file'].endswith('/' + row['module'].replace('.', '/') + '.lean') and t['file'] != row['module'].replace('.', '/') + '.lean':
+            errors.append(f"{name}: Lean has it from the module {row['module']}, not from {t['file']}")
+        errors.extend(f'{name}: an argument has the type {x}, which is not in DATA_TYPES; it may hold an assumption'
+                      for x in row['data'] if x not in DATA_TYPES)
+        errors.extend(f'{name}: what it gives uses {x}, into which the walk does not look and which is not in OUTSIDE' for x in row['outside'] if x not in OUTSIDE)
         errors.extend(f'{name}: depends on the axiom {a}' for a in row['axioms'] if a not in AXIOMS)
         if t['gives'] != row['gives']:
             errors.append(f'{name}: the theorem gives something else than the map says:\n  {row["gives"]}')

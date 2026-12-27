@@ -1,5 +1,6 @@
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
+import LeanNative.Transform.Stop
 
 /-!
 # Move the drop of a boxed 64-bit number to the next boxed 64-bit allocation
@@ -53,14 +54,34 @@ def noteAlloc (boxes : List VarId) (dst : VarId) (objs : List VarId)
 /-- `k` with `rcDec x 1` placed directly before its first boxed-number allocation, when only
     literals and heap-preserving primitives stand in between. In `sinkCode` this scan stays linear for
     all drops together: a drop that does not move stops the scan of every earlier drop, and an
-    allocation takes one drop. -/
-def sinkDrop? (x : VarId) : Code → Option Code
-  | .letLit d t l k => if d == x then none else (sinkDrop? x k).map (.letLit d t l)
-  | .letOp d t op args k =>
-    if d == x || op == .isShared then none else (sinkDrop? x k).map (.letOp d t op args)
-  | .alloc d tag objs scs k =>
-    if isBox objs scs then some (.rcDec x 1 (.alloc d tag objs scs k)) else none
-  | _ => none
+    allocation takes one drop. On failure it returns the instruction where it stopped. -/
+def sink (x : VarId) : Code → Except Stop Code
+  | here@(.letLit d t l k) => if d == x then .error here else (sink x k).map (.letLit d t l)
+  | here@(.letOp d t op args k) =>
+    if d == x || op == .isShared then .error here else (sink x k).map (.letOp d t op args)
+  | here@(.alloc _ _ objs scs _) => if isBox objs scs then .ok (.rcDec x 1 here) else .error here
+  | here => .error here
+
+def sinkDrop? (x : VarId) (k : Code) : Option Code := (sink x k).toOption
+
+theorem sinkDrop?_eqs :
+    (∀ x d t l k, sinkDrop? x (.letLit d t l k) =
+      if d == x then none else (sinkDrop? x k).map (.letLit d t l)) ∧
+    (∀ x d t op args k, sinkDrop? x (.letOp d t op args k) =
+      if d == x || op == .isShared then none else (sinkDrop? x k).map (.letOp d t op args)) ∧
+    (∀ x d tag objs scs k, sinkDrop? x (.alloc d tag objs scs k) =
+      if isBox objs scs then some (.rcDec x 1 (.alloc d tag objs scs k)) else none) ∧
+    (∀ x d s t os ss k, sinkDrop? x (.reuse d s t os ss k) = none) ∧
+    (∀ x y n k, sinkDrop? x (.rcInc y n k) = none) ∧
+    (∀ x y n k, sinkDrop? x (.rcDec y n k) = none) ∧
+    (∀ x d t f as k, sinkDrop? x (.call d t f as k) = none) ∧
+    (∀ x y as d, sinkDrop? x (.cases y as d) = none) ∧
+    (∀ x j ps b k, sinkDrop? x (.jp j ps b k) = none) ∧
+    (∀ x j as, sinkDrop? x (.jmp j as) = none) ∧
+    (∀ x c f r, sinkDrop? x (.guard c f r) = none) ∧
+    (∀ x y, sinkDrop? x (.ret y) = none) ∧
+    (∀ x, sinkDrop? x .unreachable = none) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;> simp [sinkDrop?, sink]
 
 mutual
 def sinkCode (boxes : List VarId) : Code → Code

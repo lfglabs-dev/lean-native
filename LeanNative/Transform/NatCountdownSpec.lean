@@ -1,4 +1,4 @@
-import LeanNative.IR.LNIR0
+import LeanNative.Transform.Stop
 import LeanNative.Analysis.ObjTypes
 
 namespace LeanNative.Transform.NatCountdownSpec
@@ -27,15 +27,30 @@ def scalarOp : PrimOp → Bool
   | .box .. | .unbox .. | .projObj .. | .projScalar .. | .ctorTag | .isShared | .fnAddr .. => false
   | _ => true
 
-def jump? (fn : String) : Code → Option Code
-  | .letLit x (.scalar s) (.word t w) k =>
-    if 6 < x && s == t then (jump? fn k).map (.letLit x (.scalar s) (.word t w)) else none
-  | .letOp x (.scalar s) op xs k =>
+def step (fn : String) : Code → Except Stop Code
+  | here@(.letLit x (.scalar s) (.word t w) k) =>
+    if 6 < x && s == t then (step fn k).map (.letLit x (.scalar s) (.word t w)) else .error here
+  | here@(.letOp x (.scalar s) op xs k) =>
     if 6 < x && scalarOp op && xs.all scalarVar then
-      (jump? fn k).map (.letOp x (.scalar s) op xs) else none
-  | .call x (.scalar .i64) f [5,y] (.ret z) =>
-    if f == fn && x == z && scalarVar y then some (.jmp 0 [6,y]) else none
-  | _ => none
+      (step fn k).map (.letOp x (.scalar s) op xs) else .error here
+  | here@(.call x (.scalar .i64) f [5,y] (.ret z)) =>
+    if f == fn && x == z && scalarVar y then .ok (.jmp 0 [6,y]) else .error here
+  | here => .error here
+
+def jump? (fn : String) (k : Code) : Option Code := (step fn k).toOption
+
+theorem jump_eq (fn : String) (k : Code) : jump? fn k = match k with
+    | .letLit x (.scalar s) (.word t w) k =>
+      if 6 < x && s == t then (jump? fn k).map (.letLit x (.scalar s) (.word t w)) else none
+    | .letOp x (.scalar s) op xs k =>
+      if 6 < x && scalarOp op && xs.all scalarVar then
+        (jump? fn k).map (.letOp x (.scalar s) op xs) else none
+    | .call x (.scalar .i64) f [5,y] (.ret z) =>
+      if f == fn && x == z && scalarVar y then some (.jmp 0 [6,y]) else none
+    | _ => none := by
+  unfold jump?
+  rw [step.eq_def]
+  split <;> simp
 
 def loop (k : Code) : Code :=
   .cases 0 [.litAlt (.word .i64 0) (.ret 1)] (some <|
@@ -55,11 +70,29 @@ def extract : Code → Option Code
       u == "lean_native_rt_uint64_of_nat" then some k else none
   | _ => none
 
-def candidate (d : Decl) : Option Code :=
+inductive Kept where
+  /-- The declaration is not a countdown over an owned `Nat`. -/
+  | shape
+  /-- A countdown, but its step holds something the loop cannot take. -/
+  | step (at_ : Stop)
+
+def countdown (d : Decl) : Except Kept Code :=
   match d.params, d.retTy, d.recursive, extract d.body with
   | [⟨0, _, .obj, false⟩, ⟨1, _, .scalar .i64, false⟩], .scalar .i64, true, some k =>
-    jump? d.name k
-  | _, _, _, _ => none
+    (step d.name k).mapError .step
+  | _, _, _, _ => .error .shape
+
+def candidate (d : Decl) : Option Code := (countdown d).toOption
+
+theorem candidate_eq (d : Decl) : candidate d =
+    match d.params, d.retTy, d.recursive, extract d.body with
+    | [⟨0, _, .obj, false⟩, ⟨1, _, .scalar .i64, false⟩], .scalar .i64, true, some k =>
+      jump? d.name k
+    | _, _, _, _ => none := by
+  unfold candidate countdown
+  split
+  · unfold jump?; cases step d.name _ <;> rfl
+  · rfl
 
 def clear (m : Module) : Prop :=
   ∀ s ∈ ["lean_native_rt_nat_dec_eq", "lean_native_rt_nat_sub", "lean_native_rt_uint64_of_nat",

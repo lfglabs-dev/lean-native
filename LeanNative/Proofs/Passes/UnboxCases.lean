@@ -46,24 +46,31 @@ theorem unboxCode_letOp (u : UnboxEnv) (dst : VarId) (ty : LNIRType) (op : PrimO
     · exact .inr (.inr (.inr (.inr hr.symm)))
   · -- unbox
     split at hr
-    · rename_i hc
-      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
-      have e : _ = _ := sty_eq_of_beq hc.1
-      subst e
-      split at hr
-      · exact .inr (.inl ⟨_, _, _, rfl, rfl, rfl, hc.2, by assumption, hr.symm⟩)
-      · exact .inr (.inr (.inr (.inr hr.symm)))
+    · rename_i h
+      unfold UnboxEnv.raw at h
+      split at h
+      · rename_i hc
+        have e : _ = _ := sty_eq_of_beq hc
+        subst e
+        split at h
+        · split at h <;> cases h
+          exact .inr (.inl ⟨_, _, _, rfl, rfl, rfl, by assumption, by assumption, hr.symm⟩)
+        · cases h
+      · cases h
     · exact .inr (.inr (.inr (.inr hr.symm)))
   · split at hr
     · exact .inr (.inr (.inl ⟨_, _, _, rfl, rfl, rfl, by assumption, hr.symm⟩))
     · exact .inr (.inr (.inr (.inr hr.symm)))
   · split at hr
-    · rename_i hc
-      have e : _ = _ := sty_eq_of_beq hc
-      subst e
-      split at hr
-      · exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl, rfl, rfl, by assumption, hr.symm⟩)))
-      · exact .inr (.inr (.inr (.inr hr.symm)))
+    · rename_i h
+      unfold UnboxEnv.field at h
+      split at h
+      · rename_i hc
+        have e : _ = _ := sty_eq_of_beq hc
+        subst e
+        split at h <;> cases h
+        exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl, rfl, rfl, by assumption, hr.symm⟩)))
+      · cases h
     · exact .inr (.inr (.inr (.inr hr.symm)))
   · exact .inr (.inr (.inr (.inr hr.symm)))
 

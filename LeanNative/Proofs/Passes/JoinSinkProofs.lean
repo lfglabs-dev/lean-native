@@ -90,7 +90,7 @@ end
 theorem split_valid {ps : List Param} {b k : Code} (hs : split fresh ps b k = some s) :
     Valid s ∧ s.params = ps ∧ b = build s.steps s.rest ∧
       ∀ x ∈ s.outer, x ∉ ids ps ++ binders b ++ binders k := by
-  unfold split at hs
+  rw [split_eq] at hs
   split at hs <;> try contradiction
   rename_i steps rest hc
   dsimp only at hs
@@ -99,7 +99,7 @@ theorem split_valid {ps : List Param} {b k : Code} (hs : split fresh ps b k = so
   obtain ⟨nd, cl, out, _, _⟩ := ok
   cases hs
   have hb : b = build steps rest := by
-    unfold candidate at hc
+    rw [candidate_eq] at hc
     split at hc <;> try contradiction
     dsimp only at hc
     split at hc <;> try contradiction
@@ -769,7 +769,7 @@ theorem sink_idle : ∀ (c : Code) (n : Nat), sink (fun _ => false) (fun _ => no
   | .rcInc _ _ k, n | .rcDec _ _ k, n | .call _ _ _ _ k, n => by simp only [sink, sink_idle k]
   | .cases _ as df, n => by simp only [sink, sinkAlts_idle as, sinkOpt_idle df]
   | .jp j ps b k, n => by
-    have h : split (fun _ => false) ps b k = none := by simp [split, candidate]
+    have h : split (fun _ => false) ps b k = none := by simp [split_eq, candidate_eq]
     simp only [sink, h, set_none, sink_idle b, sink_idle k]
   | .guard _ f r, n => by simp only [sink, sink_idle f, sink_idle r]
   | .jmp .., _ | .ret _, _ | .unreachable, _ => by simp only [sink]

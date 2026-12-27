@@ -215,6 +215,72 @@ if (r.returncode != 1 or "offer" in r.stderr or not r.stderr.strip() or not exe.
         or Path(f"{exe}.lnir.ll").read_text() != with_kernel[1] or not rec.exists() or path(json.loads(rec.read_text())) != "kernel"):
     bad(f"full: {r}")
 print(f"output not passed on: {r.stderr.strip()}", flush=True)
+# 2f. an error of the remarks run ends the build and does not select another program: clang fails on the first run that asks
+# for remarks, and would succeed on a second build. Then it writes a remark without a function, also in the default LTO mode
+SYSROOT = Path(run(["lean", "--print-prefix"]).stdout.strip())
+FAKE = WORK / "sysroot"; (FAKE / "bin").mkdir(parents=True)
+for p in SYSROOT.iterdir():
+    if p.name != "bin": (FAKE / p.name).symlink_to(p)
+for p in (SYSROOT / "bin").iterdir():
+    if p.name != "clang": (FAKE / "bin" / p.name).symlink_to(p)
+FAILED, BROKEN, NOFAT = WORK / "remarks.failed", WORK / "remarks.broken", WORK / "remarks.nofat"
+(FAKE / "bin/clang").write_text(f"""#!/bin/sh
+case "$*" in *-fsave-optimization-record*) [ -e '{FAILED}' ] || {{ touch '{FAILED}'; echo planted >&2; exit 3; }};; esac
+[ -e '{NOFAT}' ] && case "$*" in *fat-lto-objects*) exit 1;; esac
+[ -e '{BROKEN}' ] && for a; do case "$a" in -foptimization-record-file=*)
+  '{SYSROOT}/bin/clang' "$@" && printf -- '--- !Missed\\nPass: loop-vectorize\\nName: x\\n...\\n' > "${{a#*=}}"; exit;; esac; done
+exec '{SYSROOT}/bin/clang' "$@"
+""")
+(FAKE / "bin/clang").chmod(0o755)
+def remarks(*flags, lto=["--lto=off"], mode="hybrid"):
+    exe, rec, said = OUT / "divisor_sum", WORK / "remarks.receipt.json", WORK / "remarks.json"
+    for p in [exe, rec, said]: p.unlink(missing_ok=True)
+    r = run([CC, "build-exe", "divisor_sum.lean", f"--backend={mode}", *lto, f"--backend-receipt={rec}", "-o", exe, *flags, *EXTRA])
+    return r, exe.read_bytes() if exe.exists() else None, rec, said
+ENV["LEAN_SYSROOT"] = str(FAKE)
+r0, exe0, rec0, _ = remarks()
+if r0.returncode or path(json.loads(rec0.read_text())) != "kernel" or FAILED.exists(): bad(f"remarks: the build without the option: {r0}")
+r1, exe1, rec1, said1 = remarks(f"--clang-remarks={WORK / 'remarks.json'}")
+if r1.returncode != 1 or "planted" not in r1.stderr or not FAILED.exists() or said1.exists() or rec1.exists(): bad(f"remarks: the error is not that of the build: {r1}")
+if exe1 not in (None, exe0) or list(OUT.glob("*.stage-*")): bad("remarks: another program was built, or the stage is still there")
+r2, exe2, rec2, said2 = remarks(f"--clang-remarks={WORK / 'remarks.json'}")
+if r2.returncode or exe2 != exe0 or path(json.loads(rec2.read_text())) != "kernel" or not said2.exists(): bad(f"remarks: not the program of the build without the option: {r2}")
+BROKEN.touch()
+for lto in [["--lto=off"], []]:
+    r3, exe3, rec3, said3 = remarks(f"--clang-remarks={WORK / 'remarks.json'}", lto=lto)
+    if r3.returncode != 1 or "has no Function" not in r3.stderr or said3.exists() or rec3.exists() or exe3 not in (None, exe0): bad(f"remarks: a broken file, {lto}: {r3}")
+# where stock's code cannot be linked as bitcode, `--lto=thin` reports the loops of `--lto=off`: those of native functions come
+# from the link, and `lake-llvm` has none and does not ask the link
+BROKEN.unlink(); NOFAT.touch()
+for mode, native in [("hybrid", 1), ("lake-llvm", 0)]:
+    loops = []
+    for lto in ["thin", "off"]:
+        r4, _, _, said4 = remarks(f"--clang-remarks={WORK / 'remarks.json'}", "--no-kernel", lto=[f"--lto={lto}"], mode=mode)
+        if r4.returncode: bad(f"remarks: no fat LTO, {mode} {lto}: {r4}"); continue
+        loops.append([(d["decl"], d.get("reason")) for d in json.loads(said4.read_text())["stages"][0]["decisions"]])
+    if len(loops) != 2 or loops[0] != loops[1] or len(loops[0]) != 2 + native: bad(f"remarks: no fat LTO, {mode}: {loops}")
+del ENV["LEAN_SYSROOT"]
+# without a report no other process runs than before: `readlink` and `test`, which find outputs that are one file, fail here,
+# and only the build with a report runs them. The LLVM text goes over two links, and two outputs have two names each
+PLANTED = WORK / "planted"; PLANTED.mkdir()
+for tool in ["readlink", "test"]:
+    (PLANTED / tool).write_text(f"#!/bin/sh\necho {tool} >> '{PLANTED}/ran'\nexit 1\n"); (PLANTED / tool).chmod(0o755)
+(WORK / "plain.lean").write_text('def main : IO Unit := IO.println "plain"\n')
+def plain(name, *flags):
+    exe, rec = PLANTED / name, PLANTED / f"{name}.json"
+    for p in [exe, rec]: p.write_text("earlier"); Path(f"{p}.2").hardlink_to(p)
+    (PLANTED / f"{name}.chain").symlink_to(f"./{name}.text"); Path(f"{exe}.lnir.ll").symlink_to(f"{name}.chain")
+    old, ENV["PATH"] = ENV["PATH"], f"{PLANTED}{os.pathsep}{ENV['PATH']}"
+    r = run([CC, "build-exe", "plain.lean", "--backend=hybrid", "--no-kernel", "--lto=off", f"--backend-receipt={rec}", "-o", exe, *flags])
+    ENV["PATH"] = old
+    return r, exe
+r5, exe5 = plain("without")
+if r5.returncode or (PLANTED / "ran").exists() or out(exe5, [])[0] != "plain\n": bad(f"remarks: a plain build runs other programs: {r5}")
+for flag in ["--clang-remarks", "--opt-facts"]:
+    r6, _ = plain(flag[2:], f"{flag}={PLANTED / flag}.json")
+    if r6.returncode != 1 or not (PLANTED / "ran").exists(): bad(f"remarks: {flag} does not look at the outputs: {r6}")
+    (PLANTED / "ran").unlink(missing_ok=True)
+print(f"error of the remarks run: {r1.stderr.strip()[-200:]}", flush=True)
 
 # 3. renamed, refactored and independent programs
 def main_of(call, two=False):

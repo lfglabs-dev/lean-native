@@ -83,52 +83,52 @@ theorem seek_unused {x : VarId} : ∀ (c : Code) (w : Nat), (seek x w c).1 = fal
     w ≠ 0 ∧ c.usesVar x = false
   | .letLit d _ _ k, w, h, l => by
     have := @seek_unused x k (w - 1)
-    simp only [seek] at h l; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h l; simp only [Code.usesVar]; grind
   | .letOp d _ _ args k, w, h, l | .call d _ _ args k, w, h, l => by
     have := @seek_unused x k (w - 1 - (args.take w).length)
     have := @take_all _ w args
-    simp only [seek] at h l; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h l; simp only [Code.usesVar]; grind
   | .alloc d _ os ss k, w, h, l | .reuse d _ _ os ss k, w, h, l => by
     have := @seek_unused x k (w - 1 - (os.take w).length - (ss.take w).length)
     have := @take_all _ w os
     have := @take_all _ w ss
-    simp only [seek] at h l; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h l; simp only [Code.usesVar]; grind
   | .rcInc _ _ k, w, h, l | .rcDec _ _ k, w, h, l => by
     have := @seek_unused x k (w - 1)
-    simp only [seek] at h l; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h l; simp only [Code.usesVar]; grind
   | .cases _ as df, w, h, l => by
     have h1 := @seekAlts_unused x as (w - 1)
     have h2 := @seekOpt_unused x df (seekAlts x (w - 1) as).2
-    simp only [seek] at h l
+    simp only [seek_eqs] at h l
     cases df <;> simp only [Code.usesVar] at h2 ⊢ <;> grind
   | .jp _ ps b k, w, h, l => by
     have := @seek_unused x b (w - 1 - ps.length)
     have := @seek_unused x k
-    simp only [seek] at h l; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h l; simp only [Code.usesVar]; grind
   | .jmp _ args, w, h, l => by
     have := @take_all _ w args
-    simp only [seek] at h l; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h l; simp only [Code.usesVar]; grind
   | .guard c f r, w, h, l => by
     have := @seekCond_unused x c (w - 1)
     have := @seek_unused x f
     have := @seek_unused x r
-    simp only [seek] at h l; simp only [Code.usesVar]; grind
-  | .ret _, w, h, l => by simp only [seek] at h l; simp only [Code.usesVar]; grind
-  | .unreachable, w, h, l => by simp only [seek] at l; simp only [Code.usesVar]; grind
+    simp only [seek_eqs] at h l; simp only [Code.usesVar]; grind
+  | .ret _, w, h, l => by simp only [seek_eqs] at h l; simp only [Code.usesVar]; grind
+  | .unreachable, w, h, l => by simp only [seek_eqs] at l; simp only [Code.usesVar]; grind
 theorem seekAlts_unused {x : VarId} : ∀ (as : List (Alt Code)) (w : Nat), (seekAlts x w as).1 = false →
     (seekAlts x w as).2 ≠ 0 → w ≠ 0 ∧ Code.usesVarAltList x as = false
-  | [], _, _, l => by simp only [seekAlts] at l; exact ⟨l, by simp only [Code.usesVarAltList]⟩
+  | [], _, _, l => by simp only [seekAlts_eqs] at l; exact ⟨l, by simp only [Code.usesVarAltList]⟩
   | .litAlt _ b :: as, w, h, l => by
     have := @seek_unused x b (w - 1)
     have := @seekAlts_unused x as
-    simp only [seekAlts] at h l; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+    simp only [seekAlts_eqs] at h l; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
   | .ctorAlt _ os ss b :: as, w, h, l => by
     have := @seek_unused x b (w - 1 - os.length - ss.length)
     have := @seekAlts_unused x as
-    simp only [seekAlts] at h l; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
+    simp only [seekAlts_eqs] at h l; simp only [Code.usesVarAltList, Code.usesVarAlt]; grind
 theorem seekOpt_unused {x : VarId} : ∀ (df : Option Code) (w : Nat), (seekOpt x w df).1 = false →
     (seekOpt x w df).2 ≠ 0 → w ≠ 0 ∧ (match df with | some d => d.usesVar x | none => false) = false
-  | none, _, _, l => ⟨by simpa only [seekOpt] using l, rfl⟩
+  | none, _, _, l => ⟨by simpa only [seekAlts_eqs] using l, rfl⟩
   | some b, w, h, l => seek_unused b w h l
 end
 
@@ -138,18 +138,18 @@ theorem dropTuple_elim {t : VarId} {objs : List VarId} : ∀ (k : Code) (w : Nat
   | .rcDec src n k, w, kE, h => by
     have ih := fun kE => @dropTuple_elim t objs k (w - 1 - objs.length) kE
     have := @seek_unused t k (w - 1 - objs.length)
-    simp only [dropTuple?] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
+    simp only [dropTuple_eqs] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
   | .letLit dst _ _ k, w, kE, h => by
     have ih := fun kE => @dropTuple_elim t objs k (w - 1 - objs.length) kE
-    simp only [dropTuple?] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
+    simp only [dropTuple_eqs] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
   | .letOp dst _ _ args k, w, kE, h => by
     have ih := fun kE => @dropTuple_elim t objs k (w - 1 - objs.length - (args.take w).length) kE
-    simp only [dropTuple?] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
+    simp only [dropTuple_eqs] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
   | .rcInc src _ k, w, kE, h => by
     have ih := fun kE => @dropTuple_elim t objs k (w - 1) kE
-    simp only [dropTuple?] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
+    simp only [dropTuple_eqs] at h; simp only [eliminateDeadTupleDrop?]; grind [Option.map_eq_some_iff]
   | .ret _, _, _, h | .unreachable, _, _, h | .jmp .., _, _, h | .alloc .., _, _, h | .reuse .., _, _, h
-  | .call .., _, _, h | .cases .., _, _, h | .jp .., _, _, h | .guard .., _, _, h => by simp [dropTuple?] at h
+  | .call .., _, _, h | .cases .., _, _, h | .jp .., _, _, h | .guard .., _, _, h => by simp [dropTuple_eqs] at h
 
 /-! ## Values related by the identity -/
 

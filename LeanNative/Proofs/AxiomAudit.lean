@@ -218,6 +218,9 @@ import LeanNative.Proofs.Par.MarkFold
 import LeanNative.Proofs.Par.Sum
 import LeanNative.Proofs.Replace.InstallProof
 import LeanNative.Proofs.Replace.CallersProof
+import LeanNative.Transform.Decision.Pipeline
+import LeanNative.Transform.Eligible.Pipeline
+import LeanNative.Driver.ClangRemarks
 import LeanNative.Transform.Replace.Decode
 import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Passes.InlRcFree
@@ -1244,6 +1247,39 @@ def pureKernelTheoremsPart1 : List Name :=
   , ``LeanNative.Proofs.Wave1Mutation.unguardedCtorSet_not_contract
   , ``LeanNative.Proofs.Wave1Mutation.unguardedCtorSet_corrupts_root
   , ``LeanNative.Transform.optimizeModuleCore_eq
+  , ``LeanNative.Transform.CopyForward.candidate_eq
+  , ``LeanNative.Transform.FoldScalarInit.collect_eq
+  , ``LeanNative.Transform.FoldScalarInit.window_eq
+  , ``LeanNative.Transform.InlineCases.resolveCtor_eqs
+  , ``LeanNative.Transform.NatCountdownSpec.jump_eq
+  , ``LeanNative.Transform.NatCountdownSpec.candidate_eq
+  , ``LeanNative.Transform.PerceusReuse.cancel_eqs
+  , ``LeanNative.Transform.SinkBoxDrop.sinkDrop?_eqs
+  , ``LeanNative.Transform.UnboxScalarTuple.seek_eqs
+  , ``LeanNative.Transform.UnboxScalarTuple.seekAlts_eqs
+  , ``LeanNative.Transform.UnboxScalarTuple.dropTuple_eqs
+  , ``LeanNative.Transform.UnboxScalarTuple.pair_eqs
+  , ``LeanNative.Transform.UnboxScalarTuple.incStep_eq
+  , ``LeanNative.Analysis.RangePlan.plan_eq
+  , ``LeanNative.Transform.Decision.FoldScalarInit.fill_changes
+  , ``LeanNative.Transform.Decision.RangeSpec.choose_accepted
+  , ``LeanNative.Transform.Decision.PerceusReuse.sink_applied
+  , ``LeanNative.Transform.Decision.PerceusReuse.fusion_applied
+  , ``LeanNative.Transform.Decision.SignedDivBranch.judge_applied
+  , ``LeanNative.Transform.Decision.runRecorded_fst
+  , ``LeanNative.Transform.Decision.runRecorded_listed
+  , ``LeanNative.Transform.Decision.optimizeRecorded_fst
+  , ``LeanNative.Transform.Decision.optimizeWith_fst
+  , ``LeanNative.Driver.OptFacts.considered_eq
+  , ``LeanNative.Driver.ClangRemarks.flatten_splitBetween
+  , ``LeanNative.Transform.Eligible.gatedPasses_eq
+  , ``LeanNative.Transform.Eligible.optimizeSkipping_eq
+  , ``LeanNative.Transform.Eligible.InlineCases.runModule_eq
+  , ``LeanNative.Transform.Eligible.InlineCases.complete
+  , ``LeanNative.Transform.Eligible.InlineCases.needs_module
+  , ``LeanNative.Transform.Eligible.InlineCases.alone_complete
+  , ``LeanNative.Transform.Eligible.NatCountdownSpec.complete
+  , ``LeanNative.Transform.Eligible.RangeSpec.complete
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.externShimSym_byteArray_array_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteArrayData_not_validated
   , ``LeanNative.Proofs.Wave1SliceWorldLoweringProofs.byteUget_extCall_iff
