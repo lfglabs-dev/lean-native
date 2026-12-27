@@ -5,7 +5,7 @@ are proved from their bytes. Open: a whole compaction loop, floating point, mask
 part of a production build or of the compiler's trusted base.
 
 The model is `x86-model` of anthropics/rattle at `3237c1496bb7566637d2bacf51c67d8c984d4e56` (Apache-2.0, no Mathlib).
-`fetch.sh` clones exactly this commit and applies `port.patch`, the port from Lean 4.33.1 to 4.37.1: 10 files, +46/-12.
+`fetch.sh` fetches exactly this commit and applies `port.patch`, the port from Lean 4.33.1 to 4.37.1: 10 files, +46/-12.
 No definition of the model changes its meaning; two parameters named `given`, now a keyword, are escaped. The patch gives a
 reason for each hunk. The one to read is `X86/Proofs/Proved.lean`: upstream's own audit rejects every `implemented_by`, but
 since 4.37 Lean itself adds one to `T.ctorIdx` for most types with several constructors. The audit now accepts exactly the
