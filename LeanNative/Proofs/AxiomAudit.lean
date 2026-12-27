@@ -1240,6 +1240,8 @@ def pureKernelTheoremsPart1 : List Name :=
   , ``LeanNative.Transform.NatCountdownSpec.candidate_eq
   , ``LeanNative.Transform.PerceusReuse.cancel_eqs
   , ``LeanNative.Transform.SinkBoxDrop.sinkDrop?_eqs
+  , ``LeanNative.Transform.UnboxScalarTuple.seek_eqs
+  , ``LeanNative.Transform.UnboxScalarTuple.seekAlts_eqs
   , ``LeanNative.Transform.UnboxScalarTuple.dropTuple_eqs
   , ``LeanNative.Transform.UnboxScalarTuple.pair_eqs
   , ``LeanNative.Transform.UnboxScalarTuple.incStep_eq

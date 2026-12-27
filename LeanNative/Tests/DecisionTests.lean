@@ -236,6 +236,14 @@ def unboxPrograms : List Program := [
   leaves unboxScalarTuple [decl "f" [object 0] (.rcDec 0 1 (.ret 0))] [],
   rewrites unboxScalarTuple (counted (words 31)) ["rc-inc 0 applied"],
   leaves unboxScalarTuple (counted (words 32)) ["rc-inc 0 search-limit 0"],
+  -- the drop is there, but 32 steps do not show whether `0` is used behind it; the record names the end of the steps
+  leaves unboxScalarTuple [decl "f" [object 0] <| .rcInc 0 1 <| .rcDec 0 1 <| words 32 (.ret 0)] ["rc-inc 0 search-limit 0"],
+  leaves unboxScalarTuple [decl "f" [object 0] <| .rcInc 0 1 <| .rcDec 0 1 <| words 33 (.ret 0)] ["rc-inc 0 search-limit 82"],
+  rewrites unboxScalarTuple [decl "f" [object 0] <| .rcInc 0 1 <| .rcDec 0 1 <| words 31 (.ret 0)] ["rc-inc 0 applied"],
+  -- 903 steps and 101 allocations give each search 542 steps: one for the drop, 541 for the code behind it
+  leaves unboxScalarTuple [decl "f" [word 0] <| (List.range 100).foldr (fun i k => .alloc (1000 + i) 0 [] [] (.rcDec (1000 + i) 1 k))
+      (.alloc 1 0 [] [] <| .rcDec 1 1 <| words 700 (.ret 0))]
+    ((List.range 101).map fun i => s!"tuple {if i < 100 then 1000 + i else 1} search-limit {391 + 2 * i}"),
   -- the increment of 5 stops at the decrement of 0 and is asked again when that one is gone
   rewrites unboxScalarTuple [decl "f" [object 0, object 5] <| .rcInc 0 1 <| .rcInc 5 1 <| .rcDec 0 1 <| .rcDec 5 1 <|
     .call 7 u64 "h" [0, 5] (.ret 7)] ["rc-inc 0 applied", "rc-inc 5 applied"]]
@@ -317,6 +325,10 @@ def perceusPrograms : List Program := [
   -- the drop does not move over the borrow, but the borrow goes away and leaves it in front of the allocation
   rewrites perceusReuse [decl "f" [object 0, object 5] (known <| .rcDec 5 1 <| .rcInc 0 1 <| .rcDec 0 1 <| newBox (.ret 1))]
     ["rc-dec 5 applied", "rc-inc 0 applied", "rc-dec 0 applied"],
+  -- a drop that stays in front of one that the fusion takes
+  rewrites perceusReuse [decl "f" [object 0, object 5] (.letOp 6 u64 (.projScalar 0 .i64) [0] <| .rcDec 5 1 <| .rcDec 0 1 <|
+      .letOp 7 u64 (.add .i64) [6, 6] <| .alloc 9 0 [] [(7, .i64)] (.ret 9))]
+    ["rc-dec 5 not-known-as-boxed-number", "rc-dec 0 applied"],
   -- the drop moves, but the fusion no longer knows the box after 32 others
   rewrites perceusReuse [decl "f" ((List.range 33).map (object <| 100 + ·)) (.letOp 6 u64 (.projScalar 0 .i64) [132] <|
       .rcDec 132 1 <| (List.range 32).foldr (fun i k => .letOp (200 + i) u64 (.projScalar 0 .i64) [100 + i] k)
@@ -430,6 +442,152 @@ def untested (p : RecordedPass) : List String :=
 -- a reason without a program here does not belong on the list
 #guard recordedPasses.all fun p => untested p == []
 
+/-! ## Records against what the pass did
+
+Generated programs. A site is applied exactly if its instruction is gone from the finished code or is another one there, and
+the reason of a search is worked out again from a plain list of the steps. -/
+
+/-- A literal that no pass moves or removes. It shows in the finished code where an instruction stood. -/
+def mark (i : Nat) (k : Code) : Code := .letLit (1000 + i) .unit .unit k
+
+/-- The instructions a generated program is made of. 0 and 5 are parameters. -/
+def pieces : Array (Code → Code) := #[
+  .letOp 6 u64 (.projScalar 0 .i64) [0], .letOp 6 u64 (.projScalar 0 .i64) [5], .letOp 7 u64 (.add .i64) [6, 6],
+  .rcInc 0 1, .rcInc 0 1, .rcInc 5 1, .rcInc 9 1, .rcInc 0 2, .rcInc 0 0, .rcDec 0 1, .rcDec 0 1, .rcDec 5 1, .rcDec 9 1, .rcDec 0 2,
+  .rcDec 0 0, .alloc 9 0 [] [(7, .i64)], .alloc 5 0 [] [(6, .i64)], .alloc 9 0 [5] [], .alloc 0 0 [5] [],
+  .reuse 5 0 0 [] [(6, .i64)], .call 6 u64 "h" [5], .letOp 6 u64 .isShared [0], .letOp 9 .obj (.projObj 0) [9],
+  .letOp 8 .obj (.box .i16) [4], .letOp 4 (.scalar .i16) (.unbox .i16) [8]]
+
+/-- A program of up to `size` instructions on a path, with branches, and the next free number. With `marks` a literal stands
+before each instruction. -/
+def generate (marks : Bool) : (size next : Nat) → StateM StdGen (Code × Nat)
+  | 0, i => return (if marks then mark i (.ret 6) else .ret 6, i + 1)
+  | size + 1, i => do
+    let marked (k : Code) := if marks then mark i k else k
+    let n ← modifyGet (randNat · 0 (pieces.size + 2))
+    if h : n < pieces.size then
+      let (k, j) ← generate marks size (i + 1)
+      return (marked (pieces[n] k), j)
+    let (a, j) ← generate marks (size / 2) (i + 1)
+    let (b, j) ← generate marks (size / 2) j
+    return (marked (if n == pieces.size then .jp i [] a b else if n == pieces.size + 1 then .guard (.constBool true) a b
+      else .cases 6 [.litAlt (.word .i64 0) a] (some b)), j)
+
+/-- The last mark before each increment and decrement, and what stands there. -/
+def countsOf (at_ : Nat) : Code → List (Nat × SiteKind × Nat)
+  | .letLit d _ _ k => countsOf (if d ≥ 1000 then d else at_) k
+  | .rcInc x _ k => (at_, .rcInc, x) :: countsOf at_ k
+  | .rcDec x _ k => (at_, .rcDec, x) :: countsOf at_ k
+  | .letOp _ _ _ _ k | .alloc _ _ _ _ k | .reuse _ _ _ _ _ k | .call _ _ _ _ k => countsOf at_ k
+  | .jp _ _ a b | .guard _ a b | .cases _ [.litAlt _ a] (some b) => countsOf at_ a ++ countsOf at_ b
+  | _ => []
+
+/-- The same for the instructions that `unboxScalarTuple` removes or turns into copies. -/
+def valuesOf (at_ : Nat) : Code → List (Nat × SiteKind × Nat)
+  | .letLit d _ _ k => valuesOf (if d ≥ 1000 then d else at_) k
+  | .letOp d _ (.projScalar ..) _ k => (at_, .scalarField, d) :: valuesOf at_ k
+  | .letOp d _ (.projObj _) _ k => (at_, .objField, d) :: valuesOf at_ k
+  | .letOp d _ (.box _) _ k => (at_, .box, d) :: valuesOf at_ k
+  | .letOp d _ (.unbox _) _ k => (at_, .unbox, d) :: valuesOf at_ k
+  | .alloc d _ _ _ k => (at_, .tuple, d) :: valuesOf at_ k
+  | .rcInc x _ k => (at_, .rcInc, x) :: valuesOf at_ k
+  | .rcDec x n k => if n == 0 then (at_, .rcDec, x) :: valuesOf at_ k else valuesOf at_ k
+  | .letOp _ _ _ _ k | .reuse _ _ _ _ _ k | .call _ _ _ _ k => valuesOf at_ k
+  | .jp _ _ a b | .guard _ a b | .cases _ [.litAlt _ a] (some b) => valuesOf at_ a ++ valuesOf at_ b
+  | _ => []
+
+/-- Do the records of `p` for the body `k` say what the pass did? With marks each site is compared by its place. Without them
+the instructions that are left have to be the sites that are not applied, in order. -/
+def truthful (p : RecordedPass) (sitesOf : Nat → Code → List (Nat × SiteKind × Nat)) (marks : Bool) (k : Code) : Bool :=
+  let m := module [decl "f" [object 0, object 5, { id := 4, ty := .scalar .i16 }] k]
+  let before := sitesOf 0 k
+  let after := (p.pass.runModule m).decls.flatMap fun d => sitesOf 0 d.body
+  let log := (p.trace m).2
+  log.map (fun r => (r.kind, r.site)) == before.map (·.2) &&
+    if marks then (before.zip log).all fun (s, r) => r.why?.isSome == after.contains s
+    else (log.filter (·.why?.isSome)).map (fun r => (r.kind, r.site)) == after.map (·.2)
+
+/-- `n` programs of up to 14 instructions on a path. -/
+def sample (marks : Bool) (n : Nat) : List Code :=
+  ((List.range n).mapM fun i => Prod.fst <$> generate marks (2 + i % 13) 0).run' (mkStdGen 16)
+
+run_cmd
+  for (p, sitesOf) in [(perceusReuse, countsOf), (unboxScalarTuple, valuesOf)], marks in [true, false] do
+    let programs := sample marks 2000
+    for k in programs do
+      unless truthful p sitesOf marks k do throwError "{p.pass.name}: wrong records for {repr k}"
+    -- the sample has sites of both outcomes
+    let log := (p.trace (module (programs.map (decl "f" [] ·)))).2
+    unless [true, false].all fun kept => 500 < log.countP (·.why?.isSome == kept) do throwError "{p.pass.name}: too few sites"
+
+/-- The instructions in the order of the search, a branch before its cases: the variables each one names, its further steps,
+whether the search stops at it if no steps are left behind it (otherwise at the next one), and the code from there. -/
+def stepsOf : Code → List (List VarId × Nat × Bool × Code)
+  | here@(.letLit _ _ _ k) => ([], 0, false, here) :: stepsOf k
+  | here@(.letOp _ _ _ args k) | here@(.call _ _ _ args k) => (args, args.length, false, here) :: stepsOf k
+  | here@(.rcInc x _ k) | here@(.rcDec x _ k) => ([x], 0, false, here) :: stepsOf k
+  | here@(.guard (.constBool _) a b) => ([], 1, true, here) :: (stepsOf a ++ stepsOf b)
+  | here@(.ret x) => ([x], 0, true, here) :: []
+  | here => [([], 0, true, here)]
+
+/-- What a search for `x` in `steps` steps has to say: used, not used, or the place where the steps ended. -/
+def answer (x : VarId) : Nat → List (List VarId × Nat × Bool × Code) → Except Place Bool
+  | _, [] => .ok false
+  | 0, (_, _, _, here) :: _ => .error (place here)
+  | w + 1, (names, more, last, here) :: rest =>
+    if (names.take (w + 1)).contains x then .ok true
+    else if last && w ≤ more then .error (place here) else answer x (w - more) rest
+
+/-- Code in which each step uses `x` with chance 2 in `rare`, and the end with 1 in 3. No instruction binds a name again. -/
+def tailOf (rare : Nat) (x : VarId) : (size : Nat) → StateM StdGen Code
+  | 0 => return #[.ret x, .ret 5, .unreachable][← modifyGet (randNat · 0 2)]!
+  | size + 1 => do
+    let n ← modifyGet (randNat · 0 rare)
+    if n == 0 then return .guard (.constBool true) (← tailOf rare x (size / 2)) (← tailOf rare x (size / 2))
+    let k ← tailOf rare x size
+    return if n == 1 then .rcInc x 2 k else if n == 2 then .call 3 u64 "h" [5, x] k else if n % 3 == 0 then .letOp 7 u64 (.add .i64) [5, 5] k
+      else if n % 3 == 1 then .rcDec 5 1 k else .letLit (100 + size) u64 (.word .i64 0) k
+
+/-- An increment of 0, `between` words, its drop, and `k`. -/
+def pairedWith (between : Nat) (k : Code) : Code × Except Place Bool :=
+  let behind := words between (.rcDec 0 1 k)
+  (.rcInc 0 1 behind, if between < UnboxScalarTuple.reach then answer 0 UnboxScalarTuple.reach (stepsOf k)
+    else answer 9 UnboxScalarTuple.reach (stepsOf behind))
+
+/-- The first record of `unboxScalarTuple` for `k`, and whether the pass changed `k`. -/
+def firstRecord (k : Code) : Option (Option (String × Option Place)) × Bool :=
+  let ds := [decl "f" [object 0, object 5] k]
+  ((unboxScalarTuple.trace (module ds)).2.head?.map (·.why?), changes unboxScalarTuple ds)
+
+run_cmd do
+  let mut gen := mkStdGen 29
+  let mut seen : Array Nat := #[0, 0, 0, 0, 0, 0]
+  for i in [0:1500] do
+    -- the drop of an increment: the use has to be in the next 32 steps
+    let (k, gen') := (tailOf 60 0 (i % 60)).run gen
+    let (code, want) := pairedWith (if i % 5 == 0 then i % 40 else i % 3) k
+    let want := match want with
+      | .ok true => none | .ok false => some (stopped, some (place (.rcDec 0 1 k))) | .error p => some ("search-limit", some p)
+    let (got, _) := firstRecord code
+    unless got == some want do throwError "increment: {repr want} expected, {repr got} recorded for {repr code}"
+    let kind := match want with | none => 0 | some ("search-limit", _) => 1 | _ => 2
+    seen := seen.modify kind (· + 1)
+    gen := gen'
+  for i in [0:150] do
+    -- the drop of a tuple that is new: all steps of the search have to pass without a use
+    let (k, gen') := (tailOf 2000 1 (5 * i)).run gen
+    let others := i % 7 * 20
+    let code := (List.range others).foldr (fun j k => .alloc (2000 + j) 0 [] [] (.rcDec (2000 + j) 1 k)) (.alloc 1 0 [] [] (.rcDec 1 1 k))
+    let want := match answer 1 (UnboxScalarTuple.dropFuel code - 1) (stepsOf k) with
+      | .ok false => none | .ok true => some (stopped, some (place (.rcDec 1 1 k))) | .error p => some ("search-limit", some p)
+    let log := (unboxScalarTuple.trace (module [decl "f" [object 0, object 5] code])).2
+    let got := (log.find? fun r => r.kind == .tuple && r.site == 1).map (·.why?)
+    unless got == some want do throwError "tuple: {repr want} expected, {repr got} recorded for {repr code}"
+    let kind := match want with | none => 3 | some ("search-limit", _) => 4 | _ => 5
+    seen := seen.modify kind (· + 1)
+    gen := gen'
+  unless seen.all (10 < ·) do throwError "an outcome is missing: {seen}"
+
 /-! ## The JSON -/
 
 open LeanNative.Driver
@@ -521,5 +679,30 @@ run_cmd do
       unless code == 1 && (said.splitOn "exists; it stays as it is").length == 2 do throwError "{command}: {code} {said}"
     unless (← contents) == before && !(← (dir / "nowhere").pathExists) do throwError "a file changed"
   finally IO.FS.removeDirAll dir
+
+/-- A process that may write files of 1,024 bytes only creates all of its records, or fails and leaves nothing. 2,000 bytes fail
+at the close, whose error Lean drops, and 9,000 at a write. -/
+def writeLimit : IO Unit := IO.FS.withTempDir fun dir => do
+  IO.FS.writeFile (dir / "Publish.lean") "import LeanNative.Driver.OptFacts
+def main (args : List String) : IO Unit := do
+  let text := String.ofList (List.replicate args[1]!.toNat! 'x')
+  LeanNative.Driver.OptFacts.publish (some { file := args[0]!, text := ← IO.mkRef text })
+  IO.println \"created\"\n"
+  IO.FS.createDir (dir / "out")
+  let lean := ((← resolveLeanSysroot) / "bin" / "lean").toString
+  for (size, fits) in [(1000, true), (2000, false), (9000, false)] do
+    let out := dir / "out" / s!"{size}.json"
+    let r ← IO.Process.output {
+      cmd := "sh", env := #[("LEAN_PATH", some (← Lean.searchPathRef.get).toString)]
+      args := #["-c", "trap '' XFSZ; ulimit -f 2; exec \"$@\"", "sh", lean, "--run", (dir / "Publish.lean").toString, out.toString, s!"{size}"] }
+    let said := if fits then r.exitCode == 0 && r.stdout == "created\n"
+      else r.exitCode == 1 && r.stdout == "" && (r.stderr.splitOn s!"{OptFacts.flag}: cannot create {out}").length == 2
+    unless said do throw <| IO.userError s!"{size} bytes: exit code {r.exitCode}: {r.stdout}{r.stderr}"
+    if fits then
+      unless (← IO.FS.readFile out).length == size do throw <| IO.userError s!"{size} bytes: the file is not complete"
+  let left := (← (dir / "out").readDir).map (·.fileName)
+  unless left == #["1000.json"] do throw <| IO.userError s!"left behind: {left}"
+
+run_cmd writeLimit
 
 end LeanNative.Tests.Decision

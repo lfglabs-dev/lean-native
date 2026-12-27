@@ -724,14 +724,14 @@ private def leftNested (n : Nat) (last : VarId := 4) : GuardCond :=
 section
 variable (x d n : Nat) (t : LNIRType) (as os : List VarId) (ss : List (VarId × ScalarTy)) (ps : List Param)
   (c : GuardCond) (alts : List (Alt Code)) (df : Option Code) (f k : Code)
-example : UnboxScalarTuple.seek x 0 (.guard c f k) = (false, 0) := by simp [UnboxScalarTuple.seek]
-example : UnboxScalarTuple.seek x 0 (.jp d ps f k) = (false, 0) := by simp [UnboxScalarTuple.seek]
-example : UnboxScalarTuple.seek x 0 (.cases d alts df) = (false, 0) := by simp [UnboxScalarTuple.seek]
-example : UnboxScalarTuple.seek x 0 (.call d t "f" as k) = (false, 0) := by simp [UnboxScalarTuple.seek]
-example : UnboxScalarTuple.seek x 0 (.alloc d n os ss k) = (false, 0) := by simp [UnboxScalarTuple.seek]
-example : UnboxScalarTuple.seek x 0 (.reuse d n n os ss k) = (false, 0) := by simp [UnboxScalarTuple.seek]
-example : UnboxScalarTuple.seek x 0 (.rcInc d n k) = (false, 0) := by simp [UnboxScalarTuple.seek]
-example : UnboxScalarTuple.seek x 0 (.rcDec d n k) = (false, 0) := by simp [UnboxScalarTuple.seek]
+example : UnboxScalarTuple.seek x 0 (.guard c f k) = (false, 0) := by simp [UnboxScalarTuple.seek_eqs]
+example : UnboxScalarTuple.seek x 0 (.jp d ps f k) = (false, 0) := by simp [UnboxScalarTuple.seek_eqs]
+example : UnboxScalarTuple.seek x 0 (.cases d alts df) = (false, 0) := by simp [UnboxScalarTuple.seek_eqs]
+example : UnboxScalarTuple.seek x 0 (.call d t "f" as k) = (false, 0) := by simp [UnboxScalarTuple.seek_eqs]
+example : UnboxScalarTuple.seek x 0 (.alloc d n os ss k) = (false, 0) := by simp [UnboxScalarTuple.seek_eqs]
+example : UnboxScalarTuple.seek x 0 (.reuse d n n os ss k) = (false, 0) := by simp [UnboxScalarTuple.seek_eqs]
+example : UnboxScalarTuple.seek x 0 (.rcInc d n k) = (false, 0) := by simp [UnboxScalarTuple.seek_eqs]
+example : UnboxScalarTuple.seek x 0 (.rcDec d n k) = (false, 0) := by simp [UnboxScalarTuple.seek_eqs]
 end
 -- The list of all variables costs more than linear time: `work` counts its real cost.
 #guard [1600, 6400].all fun n => n * n / 2 < (ScalarJoinArgs.condCost (leftNested n)).2

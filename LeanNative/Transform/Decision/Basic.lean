@@ -4,11 +4,13 @@ import LeanNative.Transform.Stop
 # Decision Records (`LeanNative.Transform.Decision.Basic`)
 
 A pass receipt says that a declaration changed. A decision record says for each site whether the pass
-rewrote it, and if not, why. No reason is worked out here: a pass decides with one function that returns
-either the new code or its reason, and the record holds that reason. A pass that walks over code returns
-the place where it stopped, and the record names the instruction there.
+rewrote it, and if not, why. A pass that decides by a walk over code returns the new code or the place where
+it stopped, and the record names the instruction there: that reason is the pass's own.
 
-Every recording version is proved to give the program of the ordinary pass.
+A recording version repeats the recursion of its pass, and the simple tests in it: which callee fits a call
+(`InlineCases.callee?` and `inlineCodeRound`), whether a count is one or zero, whether a variable is in a list
+that the pass keeps, whether a scalar has 32 bits. It is proved to give the program of the ordinary pass, so
+such a test cannot differ where that changes the code. That a reason is right is tested, not proved.
 -/
 
 namespace LeanNative.Transform.Decision

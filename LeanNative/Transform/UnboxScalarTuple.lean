@@ -166,70 +166,193 @@ def seekCond (x : VarId) (w : Nat) : GuardCond → Bool × Nat
       let r := seekCond x (w - 1) g1
       if r.1 then r else seekCond x r.2 g2
 
+/-- What a search for a use found: `used`, the steps that are `left`, and the code it came to last. When no steps are left,
+that is where they ran out. -/
+structure Look where
+  used : Bool
+  left : Nat
+  last : Stop
+
+/-- Search on in the next part of the code, unless the use is found or no steps are left. -/
+def Look.on (r : Look) (next : Nat → Look) : Look := if r.used || r.left == 0 then r else next r.left
+
 mutual
 
-/-- Look for a use of `x` in the next `w` steps of all branches together, with the steps that
-        are left. `true` implies `Code.usesVar`. `false` with steps left means that there is no use:
-    the search saw everything up to the end or to a new binding of `x`. -/
-def seek (x : VarId) (w : Nat) : Code → Bool × Nat
-  | .letLit dst _ _ k => if w == 0 || dst == x then (false, w - 1) else seek x (w - 1) k
-  | .letOp dst _ _ args k | .call dst _ _ args k =>
-    if (args.take w).contains x then (true, w)
-    else if w == 0 || dst == x then (false, w - 1 - (args.take w).length)
-    else seek x (w - 1 - (args.take w).length) k
-  | .alloc dst _ objs scalars k =>
-    if (objs.take w).contains x || (scalars.take w).any (·.1 == x) then (true, w)
-    else if w == 0 || dst == x then (false, w - 1 - (objs.take w).length - (scalars.take w).length)
-    else seek x (w - 1 - (objs.take w).length - (scalars.take w).length) k
-  | .reuse dst slot _ objs scalars k =>
-    if w == 0 then (false, 0)
-    else if slot == x || (objs.take w).contains x || (scalars.take w).any (·.1 == x) then (true, w)
-    else if dst == x then (false, w - 1 - (objs.take w).length - (scalars.take w).length)
-    else seek x (w - 1 - (objs.take w).length - (scalars.take w).length) k
-  | .rcInc y _ k | .rcDec y _ k =>
-    if w == 0 then (false, 0) else if y == x then (true, w) else seek x (w - 1) k
-  | .cases scrut alts default? =>
-    if w == 0 then (false, 0) else if scrut == x then (true, w)
-    else
-      let r := seekAlts x (w - 1) alts
-      if r.1 then r else seekOpt x r.2 default?
-  | .jp _ params body k =>
-    if w == 0 || !atMost w params then (false, 0)
+/-- Look for a use of `x` in the next `w` steps of all branches together. `used` implies `Code.usesVar`. Not `used` with
+steps left means that there is no use: the search saw everything up to the end or to a new binding of `x`. -/
+def look (x : VarId) (w : Nat) : Code → Look
+  | here@(.letLit dst _ _ k) => if w == 0 || dst == x then ⟨false, w - 1, here⟩ else look x (w - 1) k
+  | here@(.letOp dst _ _ args k) | here@(.call dst _ _ args k) =>
+    if (args.take w).contains x then ⟨true, w, here⟩
+    else if w == 0 || dst == x then ⟨false, w - 1 - (args.take w).length, here⟩
+    else look x (w - 1 - (args.take w).length) k
+  | here@(.alloc dst _ objs scalars k) =>
+    if (objs.take w).contains x || (scalars.take w).any (·.1 == x) then ⟨true, w, here⟩
+    else if w == 0 || dst == x then ⟨false, w - 1 - (objs.take w).length - (scalars.take w).length, here⟩
+    else look x (w - 1 - (objs.take w).length - (scalars.take w).length) k
+  | here@(.reuse dst slot _ objs scalars k) =>
+    if w == 0 then ⟨false, 0, here⟩
+    else if slot == x || (objs.take w).contains x || (scalars.take w).any (·.1 == x) then ⟨true, w, here⟩
+    else if dst == x then ⟨false, w - 1 - (objs.take w).length - (scalars.take w).length, here⟩
+    else look x (w - 1 - (objs.take w).length - (scalars.take w).length) k
+  | here@(.rcInc y _ k) | here@(.rcDec y _ k) =>
+    if w == 0 then ⟨false, 0, here⟩ else if y == x then ⟨true, w, here⟩ else look x (w - 1) k
+  | here@(.cases scrut alts default?) =>
+    if w == 0 then ⟨false, 0, here⟩ else if scrut == x then ⟨true, w, here⟩
+    else (lookAlts here x (w - 1) alts).on fun w => lookOpt here x w default?
+  | here@(.jp _ params body k) =>
+    if w == 0 || !atMost w params then ⟨false, 0, here⟩
     else
       let w' := w - 1 - params.length
-      let r := if params.any (·.id == x) then (false, w') else seek x w' body
-      if r.1 then r else seek x r.2 k
-  | .jmp _ args => ((args.take w).contains x, w - 1 - (args.take w).length)
-  | .guard cond fast ref =>
-    if w == 0 then (false, 0)
+      (if params.any (·.id == x) then ⟨false, w', here⟩ else look x w' body).on fun w => look x w k
+  | here@(.jmp _ args) => ⟨(args.take w).contains x, w - 1 - (args.take w).length, here⟩
+  | here@(.guard cond fast ref) =>
+    if w == 0 then ⟨false, 0, here⟩
     else
       let r := seekCond x (w - 1) cond
-      if r.1 then r
-      else
-        let r := seek x r.2 fast
-        if r.1 then r else seek x r.2 ref
-  | .ret src => (w != 0 && src == x, w - 1)
-  | .unreachable => (false, w - 1)
+      ((Look.mk r.1 r.2 here).on fun w => look x w fast).on fun w => look x w ref
+  | here@(.ret src) => ⟨w != 0 && src == x, w - 1, here⟩
+  | .unreachable => ⟨false, w - 1, .unreachable⟩
 
-def seekAlts (x : VarId) (w : Nat) : List (Alt Code) → Bool × Nat
-  | [] => (false, w)
+/-- The alternatives of the `cases` that `here` starts with. -/
+def lookAlts (here : Stop) (x : VarId) (w : Nat) : List (Alt Code) → Look
+  | [] => ⟨false, w, here⟩
   | .litAlt _ body :: rest =>
-    if w == 0 then (false, 0)
-    else
-      let r := seek x (w - 1) body
-      if r.1 then r else seekAlts x r.2 rest
+    if w == 0 then ⟨false, 0, here⟩ else (look x (w - 1) body).on fun w => lookAlts here x w rest
   | .ctorAlt _ ob sb body :: rest =>
-    if w == 0 || !atMost w ob || !atMost w sb then (false, 0)
+    if w == 0 || !atMost w ob || !atMost w sb then ⟨false, 0, here⟩
     else
       let w' := w - 1 - ob.length - sb.length
-      let r := if ob.contains x || sb.any (·.1 == x) then (false, w') else seek x w' body
-      if r.1 then r else seekAlts x r.2 rest
+      (if ob.contains x || sb.any (·.1 == x) then ⟨false, w', here⟩ else look x w' body).on fun w =>
+        lookAlts here x w rest
 
-def seekOpt (x : VarId) (w : Nat) : Option Code → Bool × Nat
-  | none => (false, w)
-  | some d => seek x w d
+def lookOpt (here : Stop) (x : VarId) (w : Nat) : Option Code → Look
+  | none => ⟨false, w, here⟩
+  | some d => look x w d
 
 end
+
+/-- `look` without the place. The proofs are about these. -/
+def Look.out (r : Look) : Bool × Nat := (r.used, r.left)
+def seek (x : VarId) (w : Nat) (k : Code) : Bool × Nat := (look x w k).out
+def seekAlts (x : VarId) (w : Nat) (as : List (Alt Code)) : Bool × Nat := (lookAlts .unreachable x w as).out
+def seekOpt (x : VarId) (w : Nat) (d : Option Code) : Bool × Nat := (lookOpt .unreachable x w d).out
+
+theorem look_zero (x : VarId) (c : Code) : (look x 0 c).out = (false, 0) := by
+  cases c <;> simp [look, Look.out]
+
+theorem lookAlts_zero (h : Stop) (x : VarId) (as : List (Alt Code)) : (lookAlts h x 0 as).out = (false, 0) := by
+  rcases as with _ | ⟨_ | _, _⟩ <;> simp [lookAlts, Look.out]
+
+theorem lookOpt_out (h : Stop) (x : VarId) (w : Nat) (d : Option Code) : (lookOpt h x w d).out = seekOpt x w d := by
+  cases d <;> simp only [seekOpt, lookOpt, Look.out]
+
+theorem lookOpt_zero (h : Stop) (x : VarId) (d : Option Code) : (lookOpt h x 0 d).out = (false, 0) := by
+  cases d
+  · rfl
+  · exact look_zero ..
+
+theorem on_out (r : Look) (f : Nat → Look) (h : (f 0).out = (false, 0)) :
+    (r.on f).out = if r.out.1 then r.out else (f r.out.2).out := by
+  obtain ⟨u, l, p⟩ := r
+  cases u <;> cases l <;> simp_all [Look.on, Look.out]
+
+theorem lookAlts_out (h : Stop) (x : VarId) : ∀ (as : List (Alt Code)) (w : Nat), (lookAlts h x w as).out = seekAlts x w as
+  | [], _ => by simp only [seekAlts, lookAlts, Look.out]
+  | .litAlt _ b :: as, w | .ctorAlt _ _ _ b :: as, w => by
+    have ih := lookAlts_out h x as
+    simp only [seekAlts, lookAlts] at ih ⊢
+    split
+    · rfl
+    · rw [on_out _ _ (lookAlts_zero ..), on_out _ _ (lookAlts_zero ..)]; simp only [ih] <;> split <;> rfl
+
+theorem seek_eqs (x : VarId) (w : Nat) :
+    (∀ dst ty l k, seek x w (.letLit dst ty l k) = if w == 0 || dst == x then (false, w - 1) else seek x (w - 1) k) ∧
+    (∀ dst ty op args k, seek x w (.letOp dst ty op args k) =
+      if (args.take w).contains x then (true, w)
+      else if w == 0 || dst == x then (false, w - 1 - (args.take w).length)
+      else seek x (w - 1 - (args.take w).length) k) ∧
+    (∀ dst ty fn args k, seek x w (.call dst ty fn args k) =
+      if (args.take w).contains x then (true, w)
+      else if w == 0 || dst == x then (false, w - 1 - (args.take w).length)
+      else seek x (w - 1 - (args.take w).length) k) ∧
+    (∀ dst tag objs scalars k, seek x w (.alloc dst tag objs scalars k) =
+      if (objs.take w).contains x || (scalars.take w).any (·.1 == x) then (true, w)
+      else if w == 0 || dst == x then (false, w - 1 - (objs.take w).length - (scalars.take w).length)
+      else seek x (w - 1 - (objs.take w).length - (scalars.take w).length) k) ∧
+    (∀ dst slot tag objs scalars k, seek x w (.reuse dst slot tag objs scalars k) =
+      if w == 0 then (false, 0)
+      else if slot == x || (objs.take w).contains x || (scalars.take w).any (·.1 == x) then (true, w)
+      else if dst == x then (false, w - 1 - (objs.take w).length - (scalars.take w).length)
+      else seek x (w - 1 - (objs.take w).length - (scalars.take w).length) k) ∧
+    (∀ y n k, seek x w (.rcInc y n k) =
+      if w == 0 then (false, 0) else if y == x then (true, w) else seek x (w - 1) k) ∧
+    (∀ y n k, seek x w (.rcDec y n k) =
+      if w == 0 then (false, 0) else if y == x then (true, w) else seek x (w - 1) k) ∧
+    (∀ scrut alts default?, seek x w (.cases scrut alts default?) =
+      if w == 0 then (false, 0) else if scrut == x then (true, w)
+      else
+        let r := seekAlts x (w - 1) alts
+        if r.1 then r else seekOpt x r.2 default?) ∧
+    (∀ j params body k, seek x w (.jp j params body k) =
+      if w == 0 || !atMost w params then (false, 0)
+      else
+        let w' := w - 1 - params.length
+        let r := if params.any (·.id == x) then (false, w') else seek x w' body
+        if r.1 then r else seek x r.2 k) ∧
+    (∀ j args, seek x w (.jmp j args) = ((args.take w).contains x, w - 1 - (args.take w).length)) ∧
+    (∀ cond fast ref, seek x w (.guard cond fast ref) =
+      if w == 0 then (false, 0)
+      else
+        let r := seekCond x (w - 1) cond
+        if r.1 then r
+        else
+          let r := seek x r.2 fast
+          if r.1 then r else seek x r.2 ref) ∧
+    (∀ src, seek x w (.ret src) = (w != 0 && src == x, w - 1)) ∧
+    seek x w .unreachable = (false, w - 1) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;> simp only [seek, look]
+  case refine_8 =>
+    split
+    · rfl
+    · split
+      · rfl
+      · rw [on_out _ _ (lookOpt_zero ..)]; simp only [lookAlts_out, lookOpt_out]
+  case refine_9 =>
+    split
+    · rfl
+    · rw [on_out _ _ (look_zero ..)]; split <;> rfl
+  case refine_11 =>
+    split
+    · rfl
+    · rw [on_out _ _ (look_zero ..), on_out _ _ (look_zero ..)]
+      generalize seekCond _ _ _ = r
+      obtain ⟨_ | _, _⟩ := r <;> rfl
+  all_goals repeat' split
+  all_goals rfl
+
+theorem seekAlts_eqs (x : VarId) (w : Nat) :
+    seekAlts x w [] = (false, w) ∧
+    (∀ l body rest, seekAlts x w (.litAlt l body :: rest) =
+      if w == 0 then (false, 0)
+      else
+        let r := seek x (w - 1) body
+        if r.1 then r else seekAlts x r.2 rest) ∧
+    (∀ tag ob sb body rest, seekAlts x w (.ctorAlt tag ob sb body :: rest) =
+      if w == 0 || !atMost w ob || !atMost w sb then (false, 0)
+      else
+        let w' := w - 1 - ob.length - sb.length
+        let r := if ob.contains x || sb.any (·.1 == x) then (false, w') else seek x w' body
+        if r.1 then r else seekAlts x r.2 rest) ∧
+    seekOpt x w none = (false, w) ∧ (∀ d, seekOpt x w (some d) = seek x w d) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> intros <;> simp only [seekAlts, seekOpt, lookAlts, lookOpt, seek] <;> try rfl
+  all_goals
+    split
+    · rfl
+    · rw [on_out _ _ (lookAlts_zero ..)]
+      first
+        | rfl
+        | split <;> rfl
 
 /-- Find the one drop of `t`, a new tuple with the fields `objs`, and put drops of the fields in its
 place. Only pure steps, increments and other drops may come before it, none of them may touch `t` or
@@ -241,10 +364,10 @@ def dropTuple (t : VarId) (objs : List VarId) (w : Nat) : Code → Except Kept C
     if w' == 0 then (.error (.far here), 0)
     else if src == t then
       if n == 1 then
-        let r := seek t w' k
-        (if r.1 then .error (.drop here)
-          else if r.2 == 0 then .error (.far here)
-          else .ok (objs.foldr (fun oi acc => .rcDec oi 1 acc) k), r.2)
+        let r := look t w' k
+        (if r.used then .error (.drop here)
+          else if r.left == 0 then .error (.far r.last)
+          else .ok (objs.foldr (fun oi acc => .rcDec oi 1 acc) k), r.left)
       else (.error (.drop here), w')
     else if objs.contains src then (.error (.drop here), w')
     else let r := dropTuple t objs w' k; (r.1.map (.rcDec src n), r.2)
@@ -302,7 +425,7 @@ theorem dropTuple_eqs (t : VarId) (objs : List VarId) (w : Nat) :
     (∀ y, dropTuple? t objs w (.ret y) = (none, w - 1)) ∧
     dropTuple? t objs w .unreachable = (none, w - 1) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;>
-    simp only [dropTuple?, dropTuple] <;> repeat' split
+    simp only [dropTuple?, dropTuple, seek, Look.out] <;> repeat' split
   all_goals simp_all
 
 /-- Delete the drop that balances an increment of `x`, if it is one of the next `w` steps. Only
@@ -312,8 +435,8 @@ def pair (x : VarId) : Nat → Code → Except Kept Code × Nat
   | 0, here => (.error (.far here), 1)
   | _+1, here@(.rcDec y n k) =>
     if y == x && n == 1 then
-      let r := seek x reach k
-      (if r.1 then .ok k else .error (.drop here), 1 + (reach - r.2))
+      let r := look x reach k
+      (if r.used then .ok k else .error (if r.left == 0 then .far r.last else .drop here), 1 + (reach - r.left))
     else (.error (.drop here), 1)
   | w+1, here@(.letLit dst ty lit k) =>
     if dst == x then (.error (.drop here), 1)
@@ -352,7 +475,7 @@ theorem pair_eqs :
     (∀ x w y, dropPair? x (w+1) (.ret y) = (none, 1)) ∧
     (∀ x w, dropPair? x (w+1) .unreachable = (none, 1)) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;>
-    simp only [dropPair?, pair] <;> repeat' split
+    simp only [dropPair?, pair, seek, Look.out] <;> repeat' split
   all_goals simp_all
 
 /-- The code after an increment, without the drop that balances it. -/
