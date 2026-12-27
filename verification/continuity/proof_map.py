@@ -72,8 +72,9 @@ CLOSED_SHAPES = {
     'gives': [r'st\.mem = μ', r'st\.globals = gl', r'F ≤ f', r'p ∈ ps', r'i < u\.size', r'm\.phys x = m\.phys \(b \+ a \+ i\)',
               r'∀ \(p : Image\.Patch\), p ∈ ps → i < p\.start ∨ p\.stop ≤ i', r'(?:rep|r)\.view\.machine = Image\.Machine\.x86_64'],
 }
-# The definitions that the walk through a theorem does not enter, and the modules whose definitions it does enter. Both decide
-# what `--check-premises` can see, so they are fixed here: a condition could otherwise be hidden by a change of `map.json` alone.
+# What decides what `--check-premises` can see is fixed here, not in `map.json`: a condition could otherwise be hidden by a change
+# of the data alone. RESULT_SHAPES: the definitions that the walk through a theorem does not enter. PACKAGES: where Lean runs, what
+# it imports, and the modules whose definitions the walk does enter (`roots`). `package_of` gives the package of a name.
 RESULT_SHAPES = {
     'LeanNative.Proofs.Lowering.ObjRel.HeapMem',
     'LeanNative.Proofs.Lowering.ObjRel.HeapMemS',
@@ -110,13 +111,36 @@ RESULT_SHAPES = {
     'arm64-plans:Entry.ObjectAnswer',
     'arm64-plans:Entry.WordAnswer',
 }
-ROOTS = {
-    'main': ('LeanNative',),
-    'image': ('Image',),
-    'arm64': ('Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
-    'x86': ('Entry', 'Installed', 'X86Lower', 'Image', 'LeanNative'),
-    'arm64-plans': ('Plans', 'Rules', 'Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
+PACKAGES = {
+    'main': {
+        'dir': '.',
+        'imports': ('LeanNativeProofs',),
+        'roots': ('LeanNative',),
+        'build': 'lake build LeanNativeProofs'},
+    'image': {
+        'dir': 'verification/machine-code/image',
+        'imports': ('Image.Proof',),
+        'roots': ('Image',),
+        'build': 'lake build'},
+    'arm64': {
+        'dir': 'verification/machine-code/arm64/entry',
+        'imports': ('Entry.Example', 'Entry.User', 'Entry.Receipt', 'Image.Proof', 'ArmLower.Instances', 'Installed.Call'),
+        'roots': ('Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
+        'build': 'lake build'},
+    'x86': {
+        'dir': 'verification/machine-code/x86-64/entry',
+        'imports': ('Entry.Joined', 'Entry.User', 'Entry.Receipt', 'Entry.Example', 'Entry.Forms', 'Entry.CpuWordProof', 'Entry.Feature'),
+        'roots': ('Entry', 'Installed', 'X86Lower', 'Image', 'LeanNative'),
+        'build': 'verification/machine-code/x86-64/fetch.sh, then lake build'},
+    'arm64-plans': {
+        'dir': 'verification/machine-code/arm64/plans',
+        'imports': ('Plans.EmitUser', 'Plans.GatherUser'),
+        'roots': ('Plans', 'Rules', 'Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
+        'build': 'lake build'},
 }
+# The edges that may be called proved, each with its general theorems. The roles stand in `map.json`, and only the premises of a
+# general theorem count: with another role an open premise would no longer stop the word.
+PROVED = {'print': ['LeanNative.Proofs.verifyModuleRoundtrip_parse_pp']}
 AXIOMS = ('propext', 'Classical.choice', 'Quot.sound')
 ROLES = ('general', 'instance', 'refutation', 'support')
 
@@ -201,6 +225,10 @@ class Source:
 def lean_name(key: str) -> str:
     """Two packages may use the same full name. The map then writes `package:Full.name`."""
     return key.split(':', 1)[-1]
+
+
+def package_of(key: str) -> str:
+    return key.split(':', 1)[0] if ':' in key else 'main'
 
 
 def load(path: Path = MAP) -> dict:
@@ -289,6 +317,8 @@ def check_edge(root: Path, data: dict, edge: dict, errors: list[str]) -> None:
     if cls == 'proved' and (not general or left or edge.get('assumes')):
         errors.append(f'{at}: called proved, but ' + ('no general theorem' if not general else
                       f'these premises are open: {left}' if left else 'it names an assumption'))
+    if cls == 'proved' and general != PROVED.get(edge['id']):
+        errors.append(f'{at}: called proved, but its general theorems are not those in PROVED of proof_map.py')
     if cls == 'conditionally proved' and (not general or not (left or edge.get('assumes'))):
         errors.append(f'{at}: called conditionally proved, but ' +
                       ('no premise is open' if general else 'no general theorem'))
@@ -334,9 +364,13 @@ def check(root: Path, data: dict) -> list[str]:
     for name in sorted(RESULT_SHAPES ^ data['result_shapes'].keys()):
         errors.append(f'{name}: ' + ('a definition of a result in map.json, but not in RESULT_SHAPES of proof_map.py: the conditions inside '
                                      'it would not be read' if name in data['result_shapes'] else 'in RESULT_SHAPES, but not in map.json'))
-    for name in sorted(ROOTS.keys() | data['packages'].keys()):
-        if set(ROOTS.get(name, ())) != set(data['packages'].get(name, {}).get('roots', ())):
-            errors.append(f'package {name}: its roots in map.json are not those in ROOTS of proof_map.py')
+    if 'packages' in data:
+        errors.append('map.json has a table of packages; the only one is PACKAGES in proof_map.py')
+    for name, entry in [*data['theorems'].items(), *data['result_shapes'].items()]:
+        if entry['package'] != package_of(name):
+            errors.append(f"{name}: the name says package {package_of(name)}, not {entry['package']}")
+        if package_of(name) not in PACKAGES:
+            errors.append(f'{name}: unknown package {package_of(name)}')
     for name, t in data['theorems'].items():
         try:
             found = Source.of(root / t['file']).decls.get(lean_name(name), [])
@@ -345,10 +379,6 @@ def check(root: Path, data: dict) -> list[str]:
             continue
         if [d[0] for d in found] not in (['theorem'], ['lemma']):
             errors.append(f"{name}: not exactly one theorem of this name in {t['file']}")
-        if ':' in name and name.split(':')[0] != t['package']:
-            errors.append(f"{name}: the name says another package than {t['package']}")
-        if t['package'] not in data['packages']:
-            errors.append(f"{name}: unknown package {t['package']}")
         if t['package'] == 'main' and (name in listed) == bool(t.get('not_audited')):
             errors.append(f'{name}: ' + ('listed in AxiomAudit, but the map gives a reason why not' if name in listed
                                          else 'not listed in AxiomAudit, and the map gives no reason'))
@@ -658,7 +688,7 @@ def compare(data: dict, package: str, rows: dict[str, dict]) -> list[str]:
             errors.append(f'{name}: the premises stand in another order')
 
     for name, t in data['theorems'].items():
-        if t['package'] != package:
+        if package_of(name) != package:
             continue
         row = rows.get(lean_name(name))
         if row is None or row['kind'] != 'theorem':
@@ -670,20 +700,21 @@ def compare(data: dict, package: str, rows: dict[str, dict]) -> list[str]:
             errors.append(f'{name}: the theorem gives something else than the map says:\n  {row["gives"]}')
         if t['statement'] != digest(row['whole']):
             errors.append(f"{name}: the statement is not the one in the map; read it again, then set `statement` to {digest(row['whole'])}")
-    for name, s in data['result_shapes'].items():
-        if s['package'] != package:
+    for name in sorted(RESULT_SHAPES):
+        if package_of(name) != package:
             continue
+        s = data['result_shapes'].get(name)
         row = rows.get(lean_name(name))
         if row is None or row['kind'] != 'shape':
             errors.append(f'{name}: Lean finds no definition of this name')
-        elif s['is'] != row['is']:
+        elif s is None or s['is'] != row['is']:
             errors.append(f'{name}: the definition is not the one in the map:\n  {row["is"]}')
     return errors
 
 
 def of_package(data: dict, package: str) -> tuple[list[str], list[str]]:
-    return ([lean_name(n) for n, t in data['theorems'].items() if t['package'] == package],
-            [lean_name(n) for n, s in data['result_shapes'].items() if s['package'] == package])
+    return ([lean_name(n) for n in data['theorems'] if package_of(n) == package],
+            [lean_name(n) for n in sorted(RESULT_SHAPES) if package_of(n) == package])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -706,11 +737,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             errors, count = [], 0
             for package in args.package or ['main']:
-                if package not in data['packages']:
+                if package not in PACKAGES:
                     raise MapError(f'unknown package {package}')
                 theorems, shapes = of_package(data, package)
-                errors += compare(data, package, read_premises(ROOT, data['packages'][package], theorems, shapes))
-                count += sum(len(t['premises']) for t in data['theorems'].values() if t['package'] == package)
+                errors += compare(data, package, read_premises(ROOT, PACKAGES[package], theorems, shapes))
+                count += sum(len(t['premises']) for n, t in data['theorems'].items() if package_of(n) == package)
             done = f"{count} premises, packages {', '.join(args.package or ['main'])}"
     except MapError as e:
         errors, done = [str(e)], ''

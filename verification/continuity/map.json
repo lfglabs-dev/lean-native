@@ -16,10 +16,13 @@
   "  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.",
   "- A premise that is called closed (given by `step` or `run`) must have one of the forms in `CLOSED_SHAPES` in `proof_map.py`.",
   "  So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.",
-  "- Two lists in `proof_map.py` fix what the premise check does not look into: `RESULT_SHAPES`, the definitions that describe a",
-  "  result, and `ROOTS`, the modules that count as ours. So a condition cannot be hidden by a change of this data alone.",
+  "- Two tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a",
+  "  result and are not entered, and `PACKAGES`, where Lean runs, what it imports and which modules count as ours. The name of a",
+  "  theorem gives its package. So a condition cannot be hidden in one of these ways by a change of this data alone.",
   "- No check: whether the sentence for a premise is a good description of its Lean text, which of the open laws it belongs to,",
-  "  and whether a theorem speaks about the function that production runs. These were done by reading.",
+  "  whether a theorem speaks about the function that production runs, and which theorems of an edge are its general ones. Only the",
+  "  premises of the general ones are listed as open. These were done by reading. `report.py` pins this data, so a change is seen.",
+  "  An edge may be called proved only with the general theorems that `PROVED` in `proof_map.py` names.",
   "- No check in the map: what a definition inside a premise or an equation means. When `validateDecl` accepts more, the text of the",
   "  theorems stays the same. Such a change is in the sources, whose digests `report.py` compares: `TREE` for the main package and",
   "  `MACHINE_TREE` for the packages in `verification/machine-code`. The CPU models that `fetch.sh` loads are fixed by the manifests",
@@ -2972,86 +2975,6 @@
   "mc-total": {
    "by": "nobody",
    "states": "Only one thread runs, no signal comes, and the code after the return ends."
-  }
- },
- "packages": {
-  "main": {
-   "dir": ".",
-   "imports": [
-    "LeanNativeProofs"
-   ],
-   "roots": [
-    "LeanNative"
-   ],
-   "build": "lake build LeanNativeProofs"
-  },
-  "image": {
-   "dir": "verification/machine-code/image",
-   "imports": [
-    "Image.Proof"
-   ],
-   "roots": [
-    "Image"
-   ],
-   "build": "lake build"
-  },
-  "arm64": {
-   "dir": "verification/machine-code/arm64/entry",
-   "imports": [
-    "Entry.Example",
-    "Entry.User",
-    "Entry.Receipt",
-    "Image.Proof",
-    "ArmLower.Instances",
-    "Installed.Call"
-   ],
-   "roots": [
-    "Entry",
-    "Installed",
-    "ArmLower",
-    "Image",
-    "LeanNative",
-    "Feas"
-   ],
-   "build": "lake build"
-  },
-  "x86": {
-   "dir": "verification/machine-code/x86-64/entry",
-   "imports": [
-    "Entry.Joined",
-    "Entry.User",
-    "Entry.Receipt",
-    "Entry.Example",
-    "Entry.Forms",
-    "Entry.CpuWordProof",
-    "Entry.Feature"
-   ],
-   "roots": [
-    "Entry",
-    "Installed",
-    "X86Lower",
-    "Image",
-    "LeanNative"
-   ],
-   "build": "verification/machine-code/x86-64/fetch.sh, then lake build"
-  },
-  "arm64-plans": {
-   "dir": "verification/machine-code/arm64/plans",
-   "imports": [
-    "Plans.EmitUser",
-    "Plans.GatherUser"
-   ],
-   "roots": [
-    "Plans",
-    "Rules",
-    "Entry",
-    "Installed",
-    "ArmLower",
-    "Image",
-    "LeanNative",
-    "Feas"
-   ],
-   "build": "lake build"
   }
  },
  "theorems": {
