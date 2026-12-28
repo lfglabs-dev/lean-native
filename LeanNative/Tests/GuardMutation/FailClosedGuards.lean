@@ -271,17 +271,24 @@ run_cmd do
         cwd := some dir, env := #[("LEAN_PATH", some dir.toString)] }
       unless r.exitCode == 0 do throwError "{name}: {r.stdout}{r.stderr}"
     Lean.searchPathRef.set (dir :: search)
-    let check (lib text : String) (refused accepted : List Lean.Name) : IO Unit := do
+    let check (lib : Lean.Name) (text : String) (refused accepted : List Lean.Name) : IO Unit := do
       discard <| elaborated own "run_cmd unsafe Lean.enableInitializersExecution"
-      let env ← Lean.importModules #[{ module := `Init }, { module := lib.toName }] {} (loadExts := true) (level := .exported)
+      let env ← Lean.importModules #[{ module := `Init }, { module := lib }] {} (loadExts := true) (level := .exported)
       let env ← elaborated (env.setMainModule `Main) text
       discard <| (policyIs refused accepted).toIO { fileName := "program", fileMap := default } { env }
-    check "GuardLibrary" "public def usesVeiled (x : Nat) : Nat := veiled x + 1
+    check `GuardLibrary "public def usesVeiled (x : Nat) : Nat := veiled x + 1
 public def usesShort (x : Nat) : Nat := short x + 1
 public def usesPartial (n : Nat) : Nat := climb n + 1" [`usesVeiled, `usesShort] [`usesPartial]
-    check "GuardOver" "public def good (n : Nat) : Nat := n + 1" [] [`good]
+    check `GuardOver "public def good (n : Nat) : Nat := n + 1" [] [`good]
+    -- only the toolchain has `unsafe` definitions, and these programs use one
+    check `Init "@[implemented_by ptrAddrUnsafe] public opaque address {α : Type u} (a : @& α) : USize
+public def usesAddress (x : Nat) : Bool := address x == 0
+public def good (n : Nat) : Nat := n + 1" [`usesAddress] [`good]
+    check `Lean.PrettyPrinter "@[init Lean.PrettyPrinter.registerParserCompilers] public opaque started : Unit
+public def usesStarted (x : Nat) : Nat := let _ := started; x + 1
+public def good (n : Nat) : Nat := n + 1" [`usesStarted] [`good]
     IO.FS.removeFile (dir / "GuardLibrary.olean.private")
-    check "GuardOver" "public def good (n : Nat) : Nat := n + 1" [`good] []
+    check `GuardOver "public def good (n : Nat) : Nat := n + 1" [`good] []
   finally
     Lean.searchPathRef.set search
     IO.FS.removeDirAll dir

@@ -928,7 +928,7 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
 Lean marks a copy of a safe function safe also when an `unsafe` function asked for it and its own code went into it, and so is a
 safe definition into which `implemented_by` brings `unsafe` code. The code itself does not show it. So `policyDecls` follows the
 definitions, and refuses every one from which an `unsafe` definition of the program or of a library can be reached. It does not
-ask whether the compiler really moves the code: types and proofs in a definition count too. `unsafe` code of the toolchain is
+ask whether the compiler really moves the code: types and proofs in a definition's body count too. `unsafe` code of the toolchain is
 accepted if only the toolchain's own definitions use it: its `implemented_by` brings it into almost every program. A compiler pass
 or a metaprogram that changes the compiler's records can deceive this check. -/
 
@@ -962,7 +962,8 @@ structure UserCode where
   /-- For `f` the right sides of all constants with a type `f = g`: an attribute `csimp` can have been in force for a part of the
       file. The toolchain counts as one definition, with the name `.anonymous`, which no definition has. -/
   equations : NameMap (Array Name) := {}
-  /-- Whether there is an `unsafe` definition, or a use of one. -/
+  /-- Whether there is an `unsafe` definition, or an `implemented_by` or `init` that names one. Lean lets no body of a
+      safe definition name one. -/
   hasUnsafe : Bool := false
   /-- Whether a part of a library cannot be read. -/
   unread : Bool := false
@@ -998,7 +999,8 @@ def UserCode.read (env : Environment) : IO UserCode := do
     catch _ => user := { user with unread := true }
   let add (user : UserCode) (env : Environment) (info : ConstantInfo) : UserCode := Id.run do
     let mut user := user
-    if isUnsafeInfo env info || (Compiler.getImplementedBy? env info.name).any user.isUnsafe then
+    if isUnsafeInfo env info || (Compiler.getImplementedBy? env info.name).any user.isUnsafe ||
+        (getInitFnNameFor? env info.name).any user.isUnsafe then
       user := { user with hasUnsafe := true }
     let link (user : UserCode) (f g : Name) :=
       { user with equations := user.equations.insert f ((user.equations.getD f #[]).push g) }
@@ -1013,8 +1015,7 @@ def UserCode.read (env : Environment) : IO UserCode := do
       unless toolchain do user := data.constants.foldl (add · env) user
   return user
 
-/-- The definitions whose code the compiler can put into code that uses `fn`: what its definition names, and what takes its
-    place. -/
+/-- The definitions whose code the compiler can put into code that uses `fn`: what its body names, and what takes its place. -/
 def UserCode.brings (user : UserCode) (fn : Name) : IO (Array Name) := do
   let next ← IO.mkRef (user.equations.getD fn #[])
   for (env, info, _) in user.find fn do
@@ -1064,9 +1065,10 @@ def nameOwner? (env : Environment) : Name → Option Name
     the program or of a library is marked `unsafe`. A definition is accepted if it reaches no `unsafe` definition and its name is
     none that the compiler makes. A part that the compiler made has no definition: it is accepted if accepted code calls it and the
     definition in whose name it begins is not refused, or if it is the `_boxed` part of an accepted function and calls no other.
-    Without `unsafe` definitions, and without uses of the toolchain's, nothing changes. -/
+    When every library can be read, without `unsafe` definitions and without an `implemented_by` or `init` that names one, nothing
+    changes. -/
 def policyDecls : CoreM (List (Lean.Compiler.LCNF.Decl .impure)) := do
-  let env ← getEnv
+  let env := (← getEnv).setExporting false
   let decls := ConstFold.localImpureDecls env
   let user ← UserCode.read env
   if !user.hasUnsafe && !user.unread then return decls

@@ -278,7 +278,7 @@
       "file": "LeanNative/IR/LCNFIngest.lean",
       "symbol": "ingestLocalImpureModule"
      },
-     "note": "marks every definition from which an `unsafe` definition of the program or of a library can be reached, also when Lean marks it safe, and the compiled parts that no accepted code calls; ingestion then refuses them"
+     "note": "marks every definition from which an `unsafe` definition of the program or of a library can be reached, also when Lean marks it safe, and, when `unsafe` code is present or a library cannot be read, every compiled part except those that accepted code calls under a non-refused owner and the direct `_boxed` wrappers of accepted functions; ingestion then refuses them"
     },
     {
      "file": "LeanNative/Driver/BuildExe.lean",
