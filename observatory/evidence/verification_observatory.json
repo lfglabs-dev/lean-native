@@ -2104,11 +2104,6 @@
       {
         "curated": false,
         "kind": "discovered_package",
-        "path": "verification/__pycache__/"
-      },
-      {
-        "curated": false,
-        "kind": "discovered_package",
         "path": "verification/amdgpu-isa/"
       },
       {
@@ -2193,7 +2188,7 @@
       }
     ]
   },
-  "git_revision": "fea93a5cd58100aad49fa4750f06e502bcb24d1c",
+  "git_revision": "d51ebb56fd6baf6f6b03f8029e639b7a7a55c62e",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
