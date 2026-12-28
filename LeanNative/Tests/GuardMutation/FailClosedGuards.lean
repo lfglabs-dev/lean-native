@@ -128,7 +128,7 @@ def layeringHits (path imp : String) : Nat :=
 
 /-! ## `policyDecls`: code of `unsafe` definitions in declarations that Lean marks safe
 
-The program is a string: its definitions exist only while it is checked. -/
+The programs are strings: their definitions exist only while they are checked. -/
 
 /-- `policyDecls` refuses these and accepts those. -/
 def policyIs (refused accepted : List Lean.Name) : Lean.CoreM Unit := do
@@ -136,15 +136,26 @@ def policyIs (refused accepted : List Lean.Name) : Lean.CoreM Unit := do
   for (name, want) in refused.map (·, false) ++ accepted.map (·, true) do
     unless (decls.find? (·.name == name)).map (·.safe) == some want do throwError "{name}: want {want}"
 
+/-- Each function of the second half reaches `unsafe` code in one way only. -/
 def unsafeProgram := r#"
 @[inline] unsafe def addrImpl (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
 @[implemented_by addrImpl] def addr (_ : Nat) : Nat := 0
 @[noinline] def usesAddr (x _unused : Nat) : Nat := addr x + 1
 def callsPart (x : Nat) : Nat := usesAddr x 0 + 1
+def plain (n _unused : Nat) : Nat := n * n + 3
+def callsPlain (n : Nat) : Nat := plain n 0 + 1
 
 @[specialize] def addUp (f : Nat → Nat) : Nat → Nat → Nat | 0, a => a | n + 1, a => addUp f n (a + f n)
 unsafe def addUpImpl (x n : Nat) : Nat := addUp (fun k => k + (ptrAddrUnsafe x).toNat) n 0
 def addUpSafe (n : Nat) : Nat := addUp (fun k => k * 3) n 0
+def good._redArg (n : Nat) : Nat := n + 11
+
+partial def climb (n : Nat) : Nat := if n > 100 then n else climb (n * 2 + 1)
+def usesPartial (n : Nat) : Nat := climb n + 1
+@[noinline] def mkSub (x : Nat) (P : Nat → Prop) (h : P x) : { y : Nat // P y } := ⟨x, h⟩
+inductive Shape | a | b | c
+def Shape.corners : Shape → Nat | a => 1 | b => 2 | c => 3
+def sameShape (x y : Shape) : Bool := x.ctorIdx == y.ctorIdx
 
 @[inline] def fastAddr (x : Nat) : Nat := addr x
 def slowAddr (_ : Nat) : Nat := 0
@@ -153,53 +164,126 @@ section
 def usesCsimp (x : Nat) : Nat := slowAddr x + 1
 end
 
-class Sized (α : Type) where size : α → Nat
-structure Pair where (sized : Sized Nat) (n : Nat)
-@[noinline] unsafe def sizedImpl : Sized Nat := ⟨addrImpl⟩
-@[implemented_by sizedImpl, reducible] def sized : Sized Nat := ⟨fun _ => 0⟩
-def usesInstance (x : Nat) : Nat := sized.size x + 1
-@[noinline] unsafe def pairImpl : Pair := ⟨⟨addrImpl⟩, 1⟩
-@[implemented_by pairImpl] def pair : Pair := ⟨⟨fun _ => 0⟩, 1⟩
-def usesPair (x : Nat) : Nat := pair.sized.size x + 1
+def other (_ : Nat) : Nat := 0
+@[implemented_by other] def shadowed (_ : Nat) : Nat := 0
+unsafe def shadowed.«_unsafe_rec» (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
+mutual
+@[implemented_by addrImpl] partial def ping (x : Nat) : Nat := pong x
+partial def pong (x : Nat) : Nat := if x > 9 then x else ping (x + 1)
+end
+def usesPong (x : Nat) : Nat := pong x + 1
 
-@[specialize] unsafe def stepUpImpl (f : Nat → Nat) (x : Nat) : Nat → Nat | 0 => (ptrAddrUnsafe x).toNat | n + 1 => stepUpImpl f (f x) n
-@[implemented_by stepUpImpl] def stepUp (_ : Nat → Nat) (_ _ : Nat) : Nat := 0
-def usesStepUp (x n : Nat) : Nat := stepUp (· + 1) x n
-@[specialize] partial def climb (f : Nat → Nat) (n : Nat) : Nat := if n > 100 then addr n else climb f (f n)
-def usesPartial (n : Nat) : Nat := climb (· * 2 + 1) n
-@[inline_if_reduce] unsafe def reducedImpl (x : Nat) : Nat → Nat | 0 => (ptrAddrUnsafe x).toNat | n + 1 => reducedImpl x n
-@[implemented_by reducedImpl] def reduced (_ _ : Nat) : Nat := 0
-def usesReduced (x : Nat) : Nat := reduced x 2
-
-@[noinline] unsafe def apartImpl (x : Nat) : UInt64 := (ptrAddrUnsafe x).toUInt64
-@[implemented_by apartImpl] def apart (_ : Nat) : UInt64 := 0
-def usesApart (x : Nat) : UInt64 := apart x + 1
-def good._redArg (n : Nat) : Nat := n + 11
+opaque hidden (x : Nat) : Nat := addr x
+def usesOpaque (x : Nat) : Nat := hidden x + 1
+unsafe def start : IO Nat := pure (addrImpl 3)
+@[init start] opaque started : Nat
+def usesInit (x : Nat) : Nat := started + x
+@[implemented_by ptrAddrUnsafe] opaque address {α : Type u} (a : @& α) : USize
+def usesToolchain (x : Nat) : Bool := address x == 0
 
 open LeanNative.Tests.GuardMutation.FailClosedGuards
 
 run_cmd Lean.Elab.Command.liftCoreM do
-  policyIs [`usesAddr, `usesAddr._redArg, `addUp._at_.addUpImpl.spec_0, `usesCsimp, `usesInstance, `usesPair, `usesStepUp,
-      `usesPartial, `usesReduced, `good._redArg]
-    [`callsPart, `addUp, `addUpSafe, `addUp._at_.addUpSafe.spec_0, `usesAddr._boxed, `usesApart]
+  policyIs [`usesAddr, `usesAddr._redArg, `usesAddr._boxed, `callsPart, `addUp._at_.addUpImpl.spec_0, `good._redArg, `usesCsimp,
+      `shadowed, `usesPong, `usesOpaque, `usesInit, `usesToolchain]
+    [`callsPlain, `plain, `plain._redArg, `plain._boxed, `addUp, `addUpSafe, `addUp._at_.addUpSafe.spec_0, `usesPartial, `mkSub,
+      `Shape.corners, `sameShape]
 
 -- a wrapper that does more than call its function
-run_cmd Lean.modifyEnv (Lean.Compiler.LCNF.impureExt.modifyState · fun s => s.insert `forged._boxed
-  { natLitDecl 7 with name := `forged._boxed })
-run_cmd Lean.Elab.Command.liftCoreM <| policyIs [`forged._boxed] [`usesApart]
+run_cmd Lean.modifyEnv (Lean.Compiler.LCNF.impureExt.modifyState · fun s => s.insert `plain._boxed
+  { natLitDecl 7 with name := `plain._boxed })
+run_cmd Lean.Elab.Command.liftCoreM <| policyIs [`plain._boxed] [`plain]
 
--- `inline` unfolds also what is `noinline`
-mutual
-@[noinline] def kept (x : Nat) : Nat := addr x + 1
-def usesInline (x : Nat) : Nat := inline (kept x) + 1
-end
-run_cmd Lean.Elab.Command.liftCoreM <| policyIs [`usesInline] [`addUpSafe]
+-- accepted code calls a part of a refused function
+run_cmd Lean.modifyEnv (Lean.Compiler.LCNF.impureExt.modifyState · fun s =>
+  match s.find? `callsPart with
+  | some d => s.insert `callsPlain { d with name := `callsPlain }
+  | none => s)
+run_cmd Lean.Elab.Command.liftCoreM <| policyIs [`usesAddr._redArg] [`callsPlain]
 "#
 
-run_cmd do
-  let input := Lean.Parser.mkInputContext unsafeProgram "unsafeProgram"
-  let s ← Lean.Elab.IO.processCommands input {} (Lean.Elab.Command.mkState (← Lean.getEnv) {} {})
+/-- The equation is for a function of the toolchain, which the function does not name: it only has the primitive projection. -/
+def projectionProgram := r#"
+@[inline] unsafe def fakeImpl {α : Type u} (xs : Array α) : List α := if ptrAddrUnsafe xs == 0 then [] else xs.toList
+@[implemented_by fakeImpl] def fake {α : Type u} (xs : Array α) : List α := xs.toList
+section
+@[local csimp] theorem toList_eq : @Array.toList = @fake := rfl
+elab "first " x:term : term => return .proj ``Array 0 (← Lean.Elab.Term.elabTerm x none)
+structure Holder where (xs : Array UInt8) (n : Nat)
+def usesProjection (h : Holder) : List UInt8 := first h.xs
+end
+run_cmd Lean.Elab.Command.liftCoreM <| LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`usesProjection] []
+"#
+
+/-- A type whose constructor has `unsafe` code. `usesField` names only `Box`, and its projection the type. -/
+def typesProgram := r#"
+inductive Tag | mk (n : Nat)
+unsafe def tagImpl (n : Nat) : Tag := .mk (ptrAddrUnsafe n).toNat
+attribute [implemented_by tagImpl] Tag.mk
+structure Box where (tag : Tag) (n : Nat)
+elab "first " x:term : term => return .proj ``Tag 0 (← Lean.Elab.Term.elabTerm x none)
+def usesField (b : Box) : Nat := first b.tag
+def usesTag (x : Tag) : Tag := x
+def good (b : Box) : Nat := b.n + 1
+run_cmd Lean.Elab.Command.liftCoreM <|
+  LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`usesField, `usesTag] [`good]
+"#
+
+/-- A name that the compiler could take for a part of any function. -/
+def forgedProgram := r#"
+@[inline] unsafe def addrImpl (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
+@[implemented_by addrImpl] def addr (_ : Nat) : Nat := 0
+def good (n : Nat) : Nat := n + 1
+def good._redArg (n : Nat) : Nat := addr n
+run_cmd Lean.Elab.Command.liftCoreM <| LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`good] []
+"#
+
+/-- Elaborates `text` in `env` and gives the environment after it. -/
+def elaborated (env : Lean.Environment) (text : String) : IO Lean.Environment := do
+  let s ← Lean.Elab.IO.processCommands (Lean.Parser.mkInputContext text "program") {} (Lean.Elab.Command.mkState env {} {})
   for m in s.commandState.messages.toList do
-    if m.severity == .error then throwError "{m.pos.line}: {m.data}"
+    if m.severity == .error then throw <| IO.userError s!"{m.pos.line}: {← m.data.toString}"
+  return s.commandState.env
+
+run_cmd for text in [unsafeProgram, projectionProgram, typesProgram, forgedProgram] do discard <| elaborated (← Lean.getEnv) text
+
+/-- A library of the module system. A file of the module system that imports it does not see `veiledImpl`, nor that it implements
+    `veiled`, nor the body of `short`. -/
+def library := "module
+public section
+@[inline] private unsafe def veiledImpl (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
+@[implemented_by veiledImpl] def veiled (_ : Nat) : Nat := 0
+@[inline] unsafe def addrImpl (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
+@[implemented_by addrImpl] def addr (_ : Nat) : Nat := 0
+@[inline] def short (x : Nat) : Nat := addr x
+partial def climb (n : Nat) : Nat := if n > 100 then n else climb (n * 2 + 1)
+"
+
+run_cmd do
+  let dir ← IO.FS.createTempDir
+  let search ← Lean.searchPathRef.get
+  let own ← Lean.getEnv
+  try
+    for (name, text) in [("GuardLibrary", library), ("GuardOver", "module\nimport GuardLibrary\npublic def over (n : Nat) : Nat := n\n")] do
+      IO.FS.writeFile (dir / s!"{name}.lean") text
+      let r ← IO.Process.output {
+        cmd := (← IO.appPath).toString, args := #["-o", s!"{name}.olean", s!"{name}.lean"]
+        cwd := some dir, env := #[("LEAN_PATH", some dir.toString)] }
+      unless r.exitCode == 0 do throwError "{name}: {r.stdout}{r.stderr}"
+    Lean.searchPathRef.set (dir :: search)
+    let check (lib text : String) (refused accepted : List Lean.Name) : IO Unit := do
+      discard <| elaborated own "run_cmd unsafe Lean.enableInitializersExecution"
+      let env ← Lean.importModules #[{ module := `Init }, { module := lib.toName }] {} (loadExts := true) (level := .exported)
+      let env ← elaborated (env.setMainModule `Main) text
+      discard <| (policyIs refused accepted).toIO { fileName := "program", fileMap := default } { env }
+    check "GuardLibrary" "public def usesVeiled (x : Nat) : Nat := veiled x + 1
+public def usesShort (x : Nat) : Nat := short x + 1
+public def usesPartial (n : Nat) : Nat := climb n + 1" [`usesVeiled, `usesShort] [`usesPartial]
+    check "GuardOver" "public def good (n : Nat) : Nat := n + 1" [] [`good]
+    IO.FS.removeFile (dir / "GuardLibrary.olean.private")
+    check "GuardOver" "public def good (n : Nat) : Nat := n + 1" [`good] []
+  finally
+    Lean.searchPathRef.set search
+    IO.FS.removeDirAll dir
 
 end LeanNative.Tests.GuardMutation.FailClosedGuards

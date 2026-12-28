@@ -278,7 +278,7 @@
       "file": "LeanNative/IR/LCNFIngest.lean",
       "symbol": "ingestLocalImpureModule"
      },
-     "note": "marks the declarations that can hold code of an `unsafe` definition of the program or of a library, also when Lean marks them safe; ingestion then refuses them"
+     "note": "marks every definition from which an `unsafe` definition of the program or of a library can be reached, also when Lean marks it safe, and the compiled parts that no accepted code calls; ingestion then refuses them"
     },
     {
      "file": "LeanNative/Driver/BuildExe.lean",
@@ -515,7 +515,7 @@
     },
     {
      "file": "LeanNative/Tests/UnsafeCodeTests.lean",
-     "what": "which declarations are refused because they can hold code of an `unsafe` definition of the program, beside accepted ones; two such programs against stock Lean",
+     "what": "which declarations are refused because an `unsafe` definition can be reached from them, beside accepted ones; three such programs against stock Lean",
      "ci": true
     }
    ]
@@ -10256,7 +10256,7 @@
    "statement": "`csimp` lemmas are used as they are stated (they are proved). An `implemented_by`, `extern` or `export` function equals the definition whose place it takes: no proof exists.",
    "where": "Inside `lcnf`. Most functions of `Nat`, `Array`, `String`, `ByteArray` in the core library.",
    "if_false": "Wrong result, without a message or crash: `implemented_by` can point to `unsafe` code.",
-   "today": "No check compares the two functions. A declaration that can hold `unsafe` code of the program or of a library stays on stock C, also when an `implemented_by` brought the code in (`LCNFIngest.policyDecls`); that this finds every such declaration is trusted. Beyond that, the replacement gate refuses such attributes in the function that it replaces, and in what this one reaches, and `BuildExe.whileCopies` refuses a copy of the `while` loop that such an attribute of the file changes.",
+   "today": "No check compares the two functions. A definition from which an `unsafe` definition of the program or of a library can be reached, also through `implemented_by`, stays on stock C (`LCNFIngest.policyDecls`); that Lean's compiler brings in code only along the steps that this check follows is trusted. Beyond that, the replacement gate refuses such attributes in the function that it replaces, and in what this one reaches, and `BuildExe.whileCopies` refuses a copy of the `while` loop that such an attribute of the file changes.",
    "close": "Let `build-exe` list in the receipt the `implemented_by` and `extern` names that the program reaches. This proves nothing, but makes the assumption finite and visible for each program.",
    "effort": "S",
    "edges": [

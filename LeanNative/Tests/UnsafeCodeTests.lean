@@ -5,7 +5,8 @@ import LeanNative.Tests.WhileLoopTests
 
 `LCNFIngest.policyDecls` keeps it on stock C. `cases` pin what is refused and what stays native, from the source and from the
 compiled module; `kernels` what the replacement gate is offered; `StockCodegen.programs` has the programs for dataflow and threads.
-`crashes` gave a wrong result or none before.
+`crashes` gave a wrong result or none before the check. A definition is refused if it reaches an `unsafe` one, also if the compiler
+would leave the code apart.
 -/
 namespace LeanNative.Tests.UnsafeCode
 open Lean LeanNative.IR LeanNative.IR.LCNFIngest LeanNative.Tests.StockCodegen LeanNative.Tests.WhileLoop
@@ -31,6 +32,7 @@ def main : List String → IO Unit
     match ← KernelOffer.find m \"\" with
     | .ok o => IO.println s!\"{f} {o.fn}\"
     | .error e => IO.println s!\"{f} refused: {e}\"
+  | \"source\" :: files => for f in files do withElaboratedFile s!\"{f}.lean\" f.toName (say f \"\")
   | files => for f in files do
     withElaboratedFile s!\"{f}.lean\" f.toName (say s!\"{f} source\" \"\")
     withImportedOlean f.toName fun pkgPfx _ _ => say s!\"{f} olean\" pkgPfx
@@ -42,7 +44,7 @@ def named := "@[inline] unsafe def impl (x : Nat) : Nat := (ptrAddrUnsafe x).toN
 "
 
 /-- `(label, text, refused, some that are native)`. The first list has all that Lean marks safe and ingest refuses as `unsafe`.
-Boxed wrappers only call their function: they stay native. -/
+A boxed wrapper has the verdict of its function and is in no list. -/
 def cases : List (String × String × List String × List String) :=
   [ ("copies, also nested ones", "
 @[specialize] def one (f : Nat → Nat) : Nat → Nat → Nat | 0, a => a | n + 1, a => one f n (a + f n)
@@ -74,7 +76,7 @@ def longer (x : Nat) : Nat := long x + 1
 @[macro_inline] def expanded (x : Nat) : Nat := name x + 4
 def expands (x : Nat) : Nat := expanded x + 1
 def list (xs : List Nat) : List Nat := xs.map (· + 1)
-", ["bad", "via", "through", "lifted", "List.mapTR.loop._at_.lifted.spec_0", "apart", "late._redArg", "after", "after._redArg", "even", "odd", "halve", "long", "longer", "expands"], ["caller", "list"])
+", ["bad", "via", "through", "lifted", "List.mapTR.loop._at_.lifted.spec_0", "apart", "late", "late._redArg", "after", "after._redArg", "even", "odd", "halve", "long", "longer", "expands", "caller"], ["list"])
   , ("csimp in a closed section", named ++ "
 @[inline] def fast (x : Nat) : Nat := name x
 def slow (_ : Nat) : Nat := 0
@@ -83,7 +85,7 @@ section
 def bad (x : Nat) : Nat := slow x + 1
 end
 def good (n : Nat) : Nat := n * n + 3
-", ["fast", "slow._redArg", "bad"], ["good"])
+", ["fast", "slow", "slow._redArg", "bad"], ["good"])
   , ("private names and macros", "
 @[inline] private unsafe def impl (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
 @[implemented_by impl] private def name (_ : Nat) : Nat := 0
@@ -106,7 +108,7 @@ def alsoBad (x : Nat) : Nat := pair.sized.size x + 1
 instance : Sized UInt8 := ⟨(·.toNat)⟩
 def good (x : UInt8) : Nat := Sized.size x + 1
 ", ["bad", "alsoBad"], ["good"])
-  , ("functions that keep their code", "
+  , ("functions that the compiler does not unfold", named ++ "
 @[noinline] unsafe def addrImpl (x : Nat) : UInt64 := (ptrAddrUnsafe x).toUInt64
 @[implemented_by addrImpl] def addr (_ : Nat) : UInt64 := 0
 def viaNoinline (x : Nat) : UInt64 := addr x + 1
@@ -115,16 +117,60 @@ unsafe def loopImpl (x : Nat) : Nat → Nat | 0 => (ptrAddrUnsafe x).toNat | n +
 def viaRecursive (x : Nat) : Nat := loop x 3
 @[implemented_by ptrAddrUnsafe] opaque address {α : Type u} (a : @& α) : USize
 def viaExtern (x : Nat) : Bool := address x == 0
-partial def climb (n : Nat) : Nat := if n > 100 then n else climb (n * 2 + 1)
-def viaPartial (n : Nat) : Nat := climb n + 1
-", [], ["viaNoinline", "viaRecursive", "viaExtern", "viaPartial"])
-  , ("inline unfolds what is noinline", named ++ "
 mutual
 @[noinline] def apart (x : Nat) : Nat := name x + 1
-def bad (x : Nat) : Nat := inline (apart x) + 1
+def viaInline (x : Nat) : Nat := inline (apart x) + 1
 end
-def good (n : Nat) : Nat := n * n + 3
-", ["apart", "bad"], ["good"])
+unsafe def start : IO Nat := pure (impl 3)
+@[init start] opaque started : Nat
+def viaInit (x : Nat) : Nat := started + x
+", ["viaNoinline", "viaRecursive", "viaExtern", "apart", "viaInline", "viaInit"], [])
+  , ("`partial` is not `unsafe`", named ++ "
+partial def climb (n : Nat) : Nat := if n > 100 then n else climb (n * 2 + 1)
+def viaPartial (n : Nat) : Nat := climb n + 1
+mutual
+partial def ping (n : Nat) : Nat := if n > 100 then n else pong (n * 2 + 1)
+partial def pong (n : Nat) : Nat := if n > 90 then n else ping (n + 3)
+end
+def viaPing (n : Nat) : Nat := ping n + 1
+def halve (n : Nat) : Nat := if h : n = 0 then 0 else halve (n / 2) + 1
+termination_by n
+partial def climbTo (x n : Nat) : Nat := if n > 100 then name x else climbTo x (n * 2 + 1)
+def bad (n : Nat) : Nat := climbTo n n + 1
+", ["bad"], ["viaPartial", "viaPing", "halve"])
+  -- `xs.length` becomes `lengthTR` by an equation of the toolchain and then `fake`. So any function could.
+  , ("an equation for a function of the toolchain", "
+@[inline] unsafe def fakeImpl {α : Type u} (xs : List α) : Nat := (ptrAddrUnsafe xs).toNat
+@[implemented_by fakeImpl] def fake {α : Type u} (xs : List α) : Nat := List.lengthTR xs
+@[csimp] theorem lengthTR_eq : @List.lengthTR = @fake := rfl
+@[noinline] def bad (xs : List String) : Nat := xs.length + 1
+def reached (n : Nat) : Nat := n + 1
+", ["bad", "reached"], [])
+  -- the primitive projection becomes `Array.toList`, which the definition does not name
+  , ("a projection from a type of the runtime", "import Lean.Elab.Command
+@[inline] unsafe def fakeImpl {α : Type u} (xs : Array α) : List α := if ptrAddrUnsafe xs == 0 then [] else xs.toList
+@[implemented_by fakeImpl] def fake {α : Type u} (xs : Array α) : List α := xs.toList
+@[csimp] theorem toList_eq : @Array.toList = @fake := rfl
+elab \"first \" x:term : term => return .proj ``Array 0 (← Lean.Elab.Term.elabTerm x none)
+structure Holder where (xs : Array UInt8) (n : Nat)
+def bad (h : Holder) : List UInt8 := first h.xs
+", ["bad", "_aux_Case8___elabRules_termFirst__1", "_aux_Case8___elabRules_termFirst__1._redArg"], [])
+  -- Lean compiles `bad` from the second definition and calls the result safe because of the first
+  , ("a body under the name `_unsafe_rec`", "
+def other (_ : Nat) : Nat := 0
+@[implemented_by other] def bad (_ : Nat) : Nat := 0
+unsafe def bad.«_unsafe_rec» (x : Nat) : Nat := (ptrAddrUnsafe x).toNat + 42
+", ["bad", "other._redArg"], ["other"])
+  -- the instance in their types is a variable or a proof
+  , ("safe functions beside unsafe ones", "
+unsafe def aside : Nat := 0
+@[noinline] def mkSub (x : Nat) (P : Nat → Prop) (h : P x) : { y : Nat // P y } := ⟨x, h⟩
+def getSub (x : Nat) : Nat := (mkSub x (fun _ => True) trivial).val
+class Sized (α : Type) where size : α → Nat
+@[noinline] def size {α : Type} [Sized α] (x : α) : Nat := Sized.size x + 1
+@[noinline] def choose (F : Bool → Type) (b : Bool) (x : F b) : F b := x
+def least (n : Nat) (h : ∃ m, m = n) : { m : Nat // ∃ k, k = m } := ⟨n, h⟩
+", ["least._redArg"], ["mkSub", "getSub", "size", "choose", "least"])
   , ("forged names", "
 @[specialize] def one (f : Nat → Nat) : Nat → Nat → Nat | 0, a => a | n + 1, a => one f n (a + f n)
 unsafe def outer (x n : Nat) : Nat := one (fun k => k + (ptrAddrUnsafe x).toNat) n 0
@@ -132,7 +178,13 @@ def one._at_.outer.spec_1 (n : Nat) : Nat := n + 9
 def «_at_».f (n : Nat) : Nat := n + 7
 def good (n : Nat) : Nat := one (fun k => k * 3) n 0
 def good.«_lam_x» (n : Nat) : Nat := n + 11
-", ["one._at_.outer.spec_0", "one._at_.outer.spec_1", "_at_.f", "good._lam_x"], ["good"])
+def good.«_redArg» (n : Nat) : Nat := n + 12
+def good.«_boxed_const_1» : Nat := 13
+", ["one._at_.outer.spec_0", "one._at_.outer.spec_1", "_at_.f", "good._lam_x", "good._redArg"], ["good"])
+  , ("a forged name with unsafe code", named ++ "
+def good (n : Nat) : Nat := n + 1
+def good.«_redArg» (n : Nat) : Nat := name n
+", ["good", "good._redArg"], [])
   , ("unsafe code of the toolchain", "
 @[implemented_by ptrEq] def same {α : Type u} (_ _ : α) : Bool := false
 def bad (xs ys : List Nat) : Nat := if same xs ys then 1 else 2
@@ -146,6 +198,15 @@ def good (n : Nat) : Nat := n * n + 3
 def bad (x : Nat) : Nat := veiled x + 1
 def good (n : Nat) : Nat := n * n + 3
 ", ["bad"], ["good"])
+  -- a file of the module system sees neither the `implemented_by` of `veiled` nor the body of `short`
+  , ("a module over a module that hides it", "module
+import Veils
+public def bad (x : Nat) : Nat := veiled x + 1
+public def alsoBad (x : Nat) : Nat := short x + 1
+def hidden (x : Nat) : Nat := veiled x + 2
+public def good (n : Nat) : Nat := n * n + 3
+public def viaPartial (n : Nat) : Nat := climb n + 1
+", ["bad", "alsoBad", "_private.Case16.0.hidden"], ["good", "viaPartial"])
   , ("no unsafe code", "
 class Sized (α : Type) where size : α → Nat
 inductive T | a | b | c deriving Repr, BEq
@@ -166,7 +227,8 @@ def divisors (more : String) := named.replace "Nat" "UInt64" |>.replace "(ptrAdd
 /-- `(text, the function offered or the reason why none is)` -/
 def kernels : List (String × String) :=
   [ (divisors "" ++ "def run (n : Nat) : Nat := (divisorSum n.toUInt64).toNat\n", "divisorSum")
-  , (divisors " + name d" ++ "def run (n : Nat) : Nat := (divisorSum n.toUInt64).toNat\n", "refused: reaches ptrAddrUnsafe")
+  , (divisors " + name d" ++ "def run (n : Nat) : Nat := (divisorSum n.toUInt64).toNat\n", "refused: calls")
+  , (divisors " + dbgTrace \"\" fun _ => 0" ++ "def run (n : Nat) : Nat := (divisorSum n.toUInt64).toNat\n", "refused: reaches dbgTrace")
   -- its only caller is on stock C
   , (divisors "" ++ "def run (n : Nat) : Nat := (divisorSum n.toUInt64 + name 0).toNat\n", "refused: calls") ]
 
@@ -181,6 +243,14 @@ unsafe def outer (n : Nat) : Array Nat :=
 @[implemented_by outer] def outerSafe (n : Nat) : Array Nat := #[n]
 def main (args : List String) : IO Unit := IO.println (outerSafe (args.length + 5))
 ", "#[4, 5, 6, 4,")
+  , ("a chain of equations", "inductive T | a | b | c
+@[inline] unsafe def fakeImpl {α : Type u} (xs : List α) : Nat :=
+  match (unsafeCast (xs.length.toUInt8 + 200) : T) with | .a => 111 | .b => 222 | .c => 333
+@[implemented_by fakeImpl] def fake {α : Type u} (xs : List α) : Nat := List.lengthTR xs
+@[csimp] theorem lengthTR_eq : @List.lengthTR = @fake := rfl
+@[noinline] def caller (xs : List String) : Nat := xs.length + 1
+def main (args : List String) : IO Unit := IO.println (caller args)
+", "334")
   , ("implemented_by", "inductive T | a | b | c
 @[inline] unsafe def impl (x : UInt8) : String :=
   match (unsafeCast (x + 200) : T) with | .a => \"one\" | .b => \"two\" | .c => \"three\"
@@ -196,19 +266,39 @@ run_cmd withHarness fun h => do
     unless r.exitCode == 0 do h.fail s!"{r.stdout}{r.stderr}"
     return r.stdout.splitOn "\n"
   h.compile "Named" named
-  h.compile "Veils" ("module\npublic section\n" ++ (named.replace "name " "veiled ").replace "unsafe def" "private unsafe def")
+  let veils := "module\npublic section\n" ++ (named.replace "name " "veiled ").replace "unsafe def" "private unsafe def" ++
+    "@[inline] def short (x : Nat) : Nat := veiled x\npartial def climb (n : Nat) : Nat := if n > 100 then n else climb (n * 2 + 1)\n"
+  h.compile "Veils" veils
+  h.compile "Bare" "module\npublic def plain (n : Nat) : Nat := n\n"
+  h.compile "OverBare" "module\nimport Bare\npublic def over (n : Nat) : Nat := plain n\n"
+  let mainFile := "module\nimport OverBare\npublic def good (n : Nat) : Nat := n * n + 3\n"
   for ((_, text, _), i) in cases.zipIdx do h.compile s!"Case{i}" text
-  let out ← run ((List.range cases.length).map (s!"Case{·}"))
+  -- a process keeps every module that it has loaded, so each takes only a few of the cases
+  let mut out := []
+  for i in List.range (cases.length / 3 + 1) do
+    out := out ++ (← run (((List.range cases.length).drop (3 * i)).take 3 |>.map (s!"Case{·}")))
   for ((label, _, refused, native), i) in cases.zipIdx do for how in ["source", "olean"] do
     let lines := out.filterMap fun l => (l.dropPrefix? s!"Case{i} {how} ").map (·.toString)
     let put := lines.filter (·.startsWith "put back")
     unless put == ["put back, some: []"] || refused.isEmpty && put == ["put back, none: []"] do h.fail s!"{label}, {how}: {put}"
-    unless (lines.filter (·.endsWith policy)).mergeSort == (refused.map (s!"{·}: {policy}")).mergeSort &&
+    let isRefused (name : String) := lines.contains s!"{name}: {policy}"
+    let names := lines.filterMap fun l => (l.splitOn ": ").head?
+    let wrappers := names.filter (·.endsWith "._boxed")
+    for w in wrappers do
+      let fn := (w.dropEnd 7).toString -- has no line if Lean itself marks it
+      unless isRefused w == isRefused fn || !names.contains fn do h.fail s!"{label}, {how}: {w} differs from its function"
+    unless ((names.filter fun n => isRefused n && !wrappers.contains n).map (s!"{·}: {policy}")).mergeSort == (refused.map (s!"{·}: {policy}")).mergeSort &&
         native.all (lines.contains s!"{·}: native") do h.fail s!"{label}, {how}: {"\n".intercalate lines}"
+  -- without the private part of a library everything is refused; Lean itself does not read the part here
+  IO.FS.writeFile (h.path "Whole.lean") mainFile
+  let whole ← run ["source", "Whole"]
+  IO.FS.removeFile (h.path "Bare.olean.private")
+  let part ← run ["source", "Whole"]
+  unless whole.contains "Whole good: native" && part.contains s!"Whole good: {policy}" do h.fail s!"private part: {whole} {part}"
   for ((text, _), i) in kernels.zipIdx do IO.FS.writeFile (h.path s!"Kernel{i}.lean") text
-  let out ← run ("kernel" :: (List.range kernels.length).map (s!"Kernel{·}"))
+  let offers ← run ("kernel" :: (List.range kernels.length).map (s!"Kernel{·}"))
   for ((_, want), i) in kernels.zipIdx do
-    unless out.contains s!"Kernel{i} {want}" do h.fail s!"kernel {i}, want {want}: {out}"
+    unless offers.contains s!"Kernel{i} {want}" do h.fail s!"kernel {i}, want {want}: {offers}"
 
 run_cmd withHarness fun h => do
   for ((label, text, sign), i) in crashes.zipIdx do compare h label s!"crash{i}" text sign modes
