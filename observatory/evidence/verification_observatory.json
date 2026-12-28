@@ -20,7 +20,7 @@
       "AMDGPU.HsacoTV": 14,
       "Analysis.RangePlan": 1,
       "Backend.LLVMAst": 1,
-      "Backend.SimdChoose": 2,
+      "Backend.SimdChoose": 5,
       "CUDA.barExchangeKernel_eval": 1,
       "CUDA.drf_cta_serial_equivalence": 1,
       "CUDA.dropBarExchangeKernel_race": 1,
@@ -151,11 +151,12 @@
       "LL.threads_ok_checked": 1,
       "LL.threads_ok_fold": 1,
       "LL.threads_ok_orc": 1,
+      "Loop.Mach": 3,
       "Proofs.Continuity": 272,
       "Proofs.Equivalence": 6,
       "Proofs.Ingest": 198,
       "Proofs.Lowering": 94,
-      "Proofs.Passes": 919,
+      "Proofs.Passes": 994,
       "Proofs.SimdLowering": 11,
       "Proofs.Wave1Closure": 29,
       "Proofs.Wave1Mutation": 26,
@@ -921,8 +922,8 @@
       "Semantics.Wave2Specs": 43,
       "Tests.RV32Anf": 13,
       "Transform.CopyForward": 1,
-      "Transform.Decision": 9,
-      "Transform.Eligible": 8,
+      "Transform.Decision": 10,
+      "Transform.Eligible": 9,
       "Transform.FoldScalarInit": 2,
       "Transform.InlineCases": 1,
       "Transform.NatCountdownSpec": 2,
@@ -958,8 +959,8 @@
     },
     "not_a_correctness_measure": true,
     "note": "Theorem counts measure kernel hygiene (how much is registered in the pure-kernel axiom audit), NOT semantic correctness. Semantic coverage lives under coverage_dimensions with explicit denominators. Do not scale or combine these counts into any coverage estimate.",
-    "pure_kernel_theorem_entries": 2799,
-    "pure_kernel_theorem_unique": 2799,
+    "pure_kernel_theorem_entries": 2882,
+    "pure_kernel_theorem_unique": 2882,
     "role": "kernel_hygiene_inventory",
     "source": "LeanNative/Proofs/AxiomAudit.lean",
     "trust_ratchet": {
@@ -979,7 +980,7 @@
       }
     }
   },
-  "continuity_tree_sha256": "baeaa34c0e88a730795c0fed3163e11625b16d9b97c6a56b61c13d32ad58f871",
+  "continuity_tree_sha256": "dc0987b0403a0281b2155fcaffc51f57453bb70e2ad687c0582cdf79c68d4d8d",
   "coverage_dimensions": {
     "composed_workloads": {
       "composition_rule": "Stage percentages and theorem counts are independent and conditional. They must NEVER be added or averaged to estimate end-to-end verification. End-to-end claims come only from composed_workloads with explicit denominators, and only from the stage that actually discharges them.",
@@ -1979,7 +1980,7 @@
       }
     }
   },
-  "evidence_tree_sha256": "4bb45967cc7e0b8cd475ebd6c68a9a9a831c32caf305dac6edff67128ac600c6",
+  "evidence_tree_sha256": "6769317022abd04b3d54be7381e168abe66e2f2b1f35d9370abd36b81f35f9d0",
   "external_bridges": {
     "note": "Sync gates are auto-discovered from scripts/check_*_sync.py so Waves 2-5 merges appear without collector edits; discovered-but-uncurated gates are reported with their parsed pins. Pins are quoted from the gate scripts themselves.",
     "sync_gates": [
@@ -2188,7 +2189,7 @@
       }
     ]
   },
-  "git_revision": "49a45f97b58b686e027839a4d39a7ad9c55728b4",
+  "git_revision": "f3ed384623fc083da38dbf149bad68139d84084b",
   "hardware_targets": {
     "auto_bumped_cells": [],
     "discovered_target_dirs": {
