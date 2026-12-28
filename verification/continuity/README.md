@@ -26,6 +26,13 @@ native; the counts of functions that `main` reaches are parts of it:
 lake env lean --run verification/continuity/MeasureRuntimeCalls.lean benchmarks/ordinary/programs/*.lean
 ```
 
+What keeps native functions out of the ingestion theorem `ingest_sound_closed_world`: the constructs without a rule, ranked, and how
+many functions the theorem would cover at most with a rule for them (requires a build of `LeanNativeProofs`):
+
+```sh
+lake env lean --run verification/continuity/MeasureIngestBlockers.lean benchmarks/ordinary/programs/*.lean
+```
+
 Live mechanical ELF cross-boundary validation + authenticated `L4` report (requires built
 `.lake/build/bin/lean-native` on Linux x86-64):
 

@@ -228,7 +228,8 @@ theorem answer_total_correct {α β : Type} {n w : Nat} [Word α n] [Word β w] 
   rw [hms] at hc
   exact mixed_correct e hp hc hk hv hl cpuProg (hs' ▸ hsite) hpc hm hs
 
-/-- **The same for `join_...`**, a minimum, a maximum or a fold of bits. -/
+/-- **The same for `join_...`**, a minimum, a maximum or a fold of bits. The result is a `WordAnswer`: the value is in the low `w` bits
+of x0. -/
 theorem answer_joined_correct {α β : Type} {n w : Nat} [Word α n] [Word β w] {prog : Array α → β} {op : Join} {g : Term w .word}
     {i : Nat}
     (e : ∀ xs, prog xs = mixed (.join op) g i xs) (hn : Spec.read name = some (.joined n op g i)) (h : answer file callers name = .ok a)
