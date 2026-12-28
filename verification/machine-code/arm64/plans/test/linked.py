@@ -69,15 +69,15 @@ def program(dir, kind):
         if hashlib.sha256(file[start:start + i['size']]).hexdigest() != i['sha256']:
             sys.exit(f'NOT passed: {kind}: {i["name"]} is not at its address')
         todo += [(f'byte {k} of {i["name"]}', 'the bytes are not the proved bytes', start + k, 1 << k % 8, i['name']) for k in range(i['size'])]
-        todo.append((f'the call of {i["name"]}', '', place(file, i['calls'][0]), 1, i['name']))
+        todo.append((f'the call of {i["name"]}', 'a call does not reach the kernel', place(file, i['calls'][0]), 1, i['name']))
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         list(pool.map(lambda t: changed(*t), todo))
 
     refuse('no caller', 'no call of the kernel', 'check', out, names, main)
     refuse('a name without a plan', 'no plan', 'check', out, names + ',emit_u32_Tv0', caller)
     refuse('an empty name', 'no plan', 'check', out, names + ',', caller)
-    refuse('no program', '', 'check', caller, names, caller)
-    refuse('an empty file', '', 'check', '/dev/null', names, caller)
+    refuse('no program', 'not a linked program', 'check', caller, names, caller)
+    refuse('an empty file', 'a number is outside the file', 'check', '/dev/null', names, caller)
     return f'{kind}: right on both CPUs, accepted; {len(todo)} changed programs refused'
 
 

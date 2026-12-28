@@ -2296,11 +2296,17 @@
     {
      "file": "verification/machine-code/arm64/lower/ArmLower/Search.lean",
      "symbol": "compile",
-     "note": "arm64",
+     "entry": true,
+     "note": "arm64; no command calls it. The entry has its own compiler (`mc-entry`), which takes only the search for registers from here"
+    },
+    {
+     "file": "verification/machine-code/arm64/lower/ArmLower/Search.lean",
+     "symbol": "search",
      "called_from": {
       "file": "verification/machine-code/arm64/entry/Entry/Rule.lean",
       "symbol": "compile"
-     }
+     },
+     "note": "arm64, the search for registers; not trusted, the checker of the entry looks at the bytes"
     }
    ],
    "theorems": [
@@ -2697,7 +2703,7 @@
     {
      "name": "arm64-plans:Entry.Files.answer_emit_correct",
      "role": "general",
-     "note": "`emit_correct`, from an answer of `arm64-code check`."
+     "note": "`emit_correct`, from an answer of `arm64-code check`. The array is the result below 2^57 elements; from there on the call gives status 0 and no array."
     },
     {
      "name": "arm64-plans:Entry.Files.answer_total_correct",
@@ -3209,7 +3215,7 @@
   },
   "mc-arm-fits": {
    "by": "nobody",
-   "states": "The bytes are an entry for the task. `check_fits` gives this from the checker, but no build runs the checker on arm64, only `arm64-code check`, by hand. For one example the Lean kernel has run it (`entry_accepted`)."
+   "states": "The bytes are an entry for the task. `check_fits` gives this from the checker, but no build runs the checker on arm64, only `arm64-code object` and `arm64-code check`, by hand. For one example the Lean kernel has run it (`entry_accepted`)."
   },
   "mc-term": {
    "by": "nobody",
@@ -3217,7 +3223,7 @@
   },
   "mc-arm-entry-check": {
    "by": "nobody",
-   "states": "The checker accepts the bytes of the arm64 entry for the plan. No build runs it on arm64; `arm64-code check` does, by hand."
+   "states": "The checker accepts the bytes of the arm64 entry for the plan. No build runs it on arm64; `arm64-code object` and `arm64-code check` do, by hand."
   },
   "mc-arm-image-check": {
    "by": "nobody",
@@ -3225,7 +3231,7 @@
   },
   "mc-entry-check-arm": {
    "by": "nobody",
-   "states": "The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two: to the elements of the first array object and to the size field of the second. A plan that gives a word (`wordMoves`) has one. No build runs it on arm64; `arm64-code check` does, by hand."
+   "states": "The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two: to the elements of the first array object and to the size field of the second. A plan that gives a word (`wordMoves`) has one. No build runs it on arm64; `arm64-code object` and `arm64-code check` do, by hand."
   },
   "mc-image-check": {
    "by": "checked per program",

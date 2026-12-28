@@ -10,7 +10,7 @@ import Lean.Data.Json
 # The files for a linker, and the check of what it made
 
 A name says which code is meant: `filter_mod3` is the entry of `../entry`, without additions, for a flat array; any other name is read by
-`Spec.read` and means the plan of `planOf`, with the additions for Lean objects in front. `object` makes an object file with these codes.
+`Spec.read` and means the plan of `planOf`, if there is one, with the additions for Lean objects in front. `object` makes an object file with these codes.
 `checked` looks at the linked file. It does not look at the object file: it makes the bytes again from the name.
 
 `answer_emit_correct`, `answer_total_correct` and `answer_joined_correct` start from an answer: it stands for the premises of
@@ -199,7 +199,8 @@ theorem planFor_spec {s : Spec} {ms : Moves} {p : Plan} (hs : Spec.read name = s
 `hk` only gives the report of `Image.check` a name: by `answer_checked` there is one. -/
 
 /-- **From an answer for `emit_...` to a filter or a map of a program** that equals `emit c g`: `emit_correct`, where the answer stands for the
-premises about the plan, the bytes and the processor of the file. `site` is one of the calls in the answer. -/
+premises about the plan, the bytes and the processor of the file. `site` is one of the calls in the answer. The result is an `ObjectAnswer`: the
+array below 2^57 elements, status 0 and no array from there on. -/
 theorem answer_emit_correct {prog : Array UInt32 → Array UInt32} {c : Term 32 .cond} {g : Term 32 .word}
     (e : ∀ xs, prog xs = emit c g xs) (hn : Spec.read name = some (.emit c g)) (h : answer file callers name = .ok a)
     {rep : Image.Report} (hk : Image.check file name.toUTF8 a.code.bytes callers = .ok rep) {P b : Nat} {m : Image.Memory}
@@ -213,7 +214,7 @@ theorem answer_emit_correct {prog : Array UInt32 → Array UInt32} {c : Term 32 
   rw [hms] at hc
   exact emit_correct e hp hc hk hv hl cpuProg (hs' ▸ hsite) hpc hm hs
 
-/-- **The same for `total_...`**, a sum. -/
+/-- **The same for `total_...`**, a sum. The result is a `WordAnswer`: the value is in the low `w` bits of x0. -/
 theorem answer_total_correct {α β : Type} {n w : Nat} [Word α n] [Word β w] {prog : Array α → β} {g : Term w .word} {i : Nat}
     (e : ∀ xs, prog xs = mixed .add g i xs) (hn : Spec.read name = some (.total n g i)) (h : answer file callers name = .ok a)
     {rep : Image.Report} (hk : Image.check file name.toUTF8 a.code.bytes callers = .ok rep) {P b : Nat} {m : Image.Memory}

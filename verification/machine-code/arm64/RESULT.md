@@ -73,7 +73,8 @@ programs, 699720 changes, 0 accepted.
 
 ## Later: `arm64-code`, the codes of the plans in a linked program
 `plans/Main.lean` makes an object file with the code for each name, and checks the file that the linker made. A name says which plan is meant:
-`filter_mod3`, or a name that `Spec.read` (`rules/Rules/Name.lean`) reads as a filter, map, sum, minimum, maximum or fold of bits.
+`filter_mod3`, or a name that `Spec.read` (`rules/Rules/Name.lean`) reads as a filter, map, sum, minimum, maximum or fold of bits and for which
+`planOf` gives a plan. For any other name both commands refuse.
 
     cd verification/machine-code/arm64/plans; lake build Plans arm64-code
     .lake/build/bin/arm64-code object codes.o filter_mod3 total_u32_u32_0_v
@@ -83,7 +84,9 @@ programs, 699720 changes, 0 accepted.
 
 `check` makes the bytes again from the names; it does not read `codes.o`. It accepts if the checker of the entry accepts these bytes, the linked
 file has them under the name, and the calls from the given objects reach them. `Plans/Files.lean` proves this (`answer_checked`) and goes on to
-the function: `answer_emit_correct`, `answer_total_correct`, `answer_joined_correct`. What they still assume: the function equals the terms of
+the function: `answer_emit_correct`, `answer_total_correct`, `answer_joined_correct`. After a call of a filter or map the array of the function is
+in memory if the input has fewer than 2^57 elements; otherwise the status is 0 and there is no array. After a call of the others the value is in
+the low bits of x0. What the theorems still assume: the function equals the terms of
 the name, the loader, the memory of the CPU model, and a caller that keeps the convention. No build calls `arm64-code`: a person does.
 
 `test/linked.py` links three codes into one program, once with fixed addresses and once position-independent, and runs it under qemu with SVE
