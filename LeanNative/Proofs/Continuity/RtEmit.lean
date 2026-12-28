@@ -8,7 +8,9 @@ import LeanNative.Proofs.Passes.OptStep
 # The emitted code of functions that call the runtime (`RtEmit`)
 
 `rtEmitOK` decides, for a set `T` of functions and a table `sig` of declared functions, that selection keeps
-`T`, that every function of `T` is in the fragment `rtCode`, and that emission succeeds. Then
+`T`, that every function of `T` is in the fragment `rtCode`, and that emission succeeds. It also refuses the whole module
+if two functions of the optimized module have the same name (`Nodup` in `reachableGuard`), if the name of one starts with
+`lean_native_rt_`, or if one has the name of a declared function in `sig` (both in `rtModOK`). Then
 `pipeline_emit_llvm_rt_from` says of the module that the parser reads back from the emitted text: a run of the
 LNIR0 function before optimization is a run of the emitted function, from every memory that `Rel` relates to
 the heap, with an oracle that obeys `RtLaws` for the calls of the runtime. The run of the function after optimization has to stay
@@ -39,14 +41,16 @@ def rtSigs (m : Module) (T : List String) (sig : RtTable) : Sigs where
 /-- The types of the parameters of `d`, as `rtCode` wants them. -/
 def paramTys (d : Decl) : TyEnv := d.params.foldl (fun g p => (p.id, p.ty) :: g) []
 
-/-- Every function of `T` is in the fragment, and no name of `sig` is a function of `m`. -/
+/-- Every function of `T` is a function of `m` in the fragment. No function of `m`, in `T` or not, has a name that starts with
+`lean_native_rt_` or a name in `sig`: a call of that name would run it instead of the C code. -/
 def rtModOK (m : Module) (T : List String) (sig : RtTable) : Bool :=
   (m.decls.all fun d => !d.name.startsWith "lean_native_rt_" && (rtTable sig d.name).isNone) &&
     T.all fun f => match m.findDecl? f with
       | some d => rtCode (rtSigs m T sig) d.retTy (paramTys d) [] d.body
       | none => false
 
-/-- The decided premise of the emission theorem. -/
+/-- The decided premise of the emission theorem: `rtModOK`, then unique names in the optimized module and native selection of
+`T` (`reachableGuard`), and an emission that succeeds. -/
 def rtEmitOK (filePath : String) (raw : Module) (fb : List (String × String)) (T : List String) (sig : RtTable)
     (arch : TargetArch := .x86_64) : Bool :=
   rtModOK (optimizeModuleCore raw) T sig && reachableGuard filePath raw fb T arch &&
@@ -106,11 +110,53 @@ theorem modOK_of {o s : Module} {T : List String} {sig : RtTable} {arch : Target
 
 /-- The run of function `fn` of `ll` from memory `mem`, for all large fuels. Either all its calls have answers and it ends
 with a result in `G`, or it stops at its first call without an answer, and the C function does not return from that call.
-`Runs` names the calls that it makes, in order. -/
+The list `T` in `Runs` holds all its calls of declared functions, in order (`blockTrace`). -/
 def RunsTo (ll : LLVMModule) (oracle : Oracle) (Stops : StopsAt) (fn : LLVMFn) (args : List LLVMVal) (mem : ByteMem)
     (globals : List (GlobalSym × BitVec 64)) (G : CalleeRes → Prop) : Prop :=
   ∃ entry rest σ, fn.blocks = entry :: rest ∧
     bindArgs { mem := mem, globals := globals } fn.params args = some σ ∧ Ends ll oracle Stops fn σ entry G
+
+theorem stepTrace_annot (RT : CallTrace) (σ : ExecState) (i : LLVMInstr) :
+    stepTrace RT σ (annotateCallInstr i) = stepTrace RT σ i := by
+  cases i <;> simp only [annotateCallInstr]
+  all_goals first | rfl | (split <;> rfl)
+
+theorem instrsTrace_annot (R : RunCall) (RT : CallTrace) : ∀ (is : List LLVMInstr) (σ : ExecState),
+    instrsTrace R RT σ (is.map annotateCallInstr) = instrsTrace R RT σ is
+  | [], _ => rfl
+  | i :: is, σ => by
+    simp only [List.map_cons, instrsTrace, stepInstrBy_annot, stepTrace_annot]
+    congr 1
+    split
+    · rfl
+    · exact instrsTrace_annot R RT is _
+
+theorem blocks_trace_eq (arch : TargetArch) (R : RunCall) (RT : CallTrace) (f : LLVMFn) (k : Nat) (σ : ExecState) (b : LLVMBlock) :
+    blockTrace R RT (annotated arch f) k σ (annotBlockOf arch b) = blockTrace R RT f k σ b := by
+  unfold annotated annotBlockOf
+  split
+  · rfl
+  · exact blockTrace_congr annotateBlock (findBlock_annot f _ rfl) (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
+      (fun b σ => execInstrsBy_annot R σ b.body) (fun b σ => instrsTrace_annot R RT b.body σ) k σ b
+
+theorem calls_trace_eq (arch : TargetArch) (ll : LLVMModule) (o : Oracle) : ∀ N σ cc f lvs,
+    callTrace (annotateExtAttrs arch ll) o N σ cc f lvs = callTrace ll o N σ cc f lvs
+  | 0, _, _, _, _ => rfl
+  | N + 1, σ, cc, f, lvs => by
+    have h1 : Calls (annotateExtAttrs arch ll) o N = Calls ll o N := by
+      funext s d c r g a; exact calls_exec_eq arch ll N o s d c r g a
+    have h2 : callTrace (annotateExtAttrs arch ll) o N = callTrace ll o N := by
+      funext s c g a; exact calls_trace_eq arch ll o N s c g a
+    simp only [callTrace, lookup_annot, h1, h2]
+    split
+    · rfl
+    cases ll.fns.find? (fun g => g.name == f) with
+    | none => rfl
+    | some fn =>
+      simp only [Option.map_some, annotated_cc, annotated_blocks, binding_eq]
+      cases fn.blocks with
+      | nil => rfl
+      | cons entry rest => simp only [List.map_cons, blocks_trace_eq]
 
 theorem RunsTo.annotated {ll : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {fn : LLVMFn} {args : List LLVMVal} {mem : ByteMem}
     {globals : List (GlobalSym × BitVec 64)} {G : CalleeRes → Prop} (arch : TargetArch)
@@ -120,20 +166,20 @@ theorem RunsTo.annotated {ll : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {
   refine ⟨annotBlockOf arch entry, rest.map (annotBlockOf arch), σ, by rw [annotated_blocks, h1]; rfl,
     by rw [binding_eq]; exact h2,
     Runs.map id h3 (fun K => ⟨K, fun N k hN hk => ⟨N, k, hN, hk, fun o => ?_⟩⟩) rfl fun _ g => g⟩
-  rw [blocks_exec_eq]
-  dsimp only [id]
-  congr 1
-  funext s d c r g a
-  exact calls_exec_eq arch ll N o s d c r g a
+  have h1 : Calls (annotateExtAttrs arch ll) o N = Calls ll o N := by
+    funext s d c r g a; exact calls_exec_eq arch ll N o s d c r g a
+  have h2 : callTrace (annotateExtAttrs arch ll) o N = callTrace ll o N := by
+    funext s c g a; exact calls_trace_eq arch ll o N s c g a
+  simp only [runBlock, h1, h2, blocks_exec_eq, blocks_trace_eq, id]
 
-/-- `RunsTo` from the start memory of the module, for `execFn`. -/
+/-- `RunsTo` from the start memory of the module, for `execFn` and its calls. -/
 theorem RunsTo.execFn {ll : LLVMModule} {oracle : Oracle} {Stops : StopsAt} {fn : LLVMFn} {args : List LLVMVal}
     {G : CalleeRes → Prop} (hg : ll.globals = []) (H : RunsTo ll oracle Stops fn args {} [] G) :
-    Runs oracle Stops (fun o k _ => execFn ll fn args k o) (.ub "unmodeled external call")
+    Runs oracle Stops (fun o k _ => (fnTrace ll fn args k o, execFn ll fn args k o)) (.ub "unmodeled external call")
       fun r => ∃ out, G out ∧ r = calleeResToOutcome out := by
   obtain ⟨entry, rest, σ, h1, h2, h3⟩ := H
   refine Runs.map calleeResToOutcome h3 (fun K => ⟨K, fun N _ hN _ => ⟨N, N, hN, hN, fun o => ?_⟩⟩) rfl fun out g => ⟨out, g, rfl⟩
-  simp only [LeanNative.Backend.LLVMAst.execFn, initGlobals, hg, initGlobalsAux, List.reverse_nil, h1, h2, execBlock]
+  simp only [LeanNative.Backend.LLVMAst.execFn, fnTrace, runBlock, initGlobals, hg, initGlobalsAux, List.reverse_nil, h1, h2, execBlock]
 
 theorem annot_globals {arch : TargetArch} {ll : LLVMModule} (h : ll.globals = []) :
     (annotateExtAttrs arch ll).globals = [] := by

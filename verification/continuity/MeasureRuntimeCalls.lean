@@ -89,8 +89,12 @@ def looksAtAddresses : List String :=
   ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq"]
 
 /-- How often a declared function raises the count of one object, for `ExtRaises`: read in `lean.h` and in `object.cpp` of Lean
-4.37.1 for every argument, not proved. `nat_mod` returns a large first argument again for the divisor 0, and the reads of an
-array return an element or, out of bounds, the default value, with a new reference. Not here:
+4.37.1 for every argument, not proved. `nat_mod` returns a large first argument again for the divisor 0, and `array_fget`
+returns an element with a new reference (out of bounds is undefined in C). Some of them can end the process instead: a shift
+by a count that is too large, or no memory left. `string_append`, `string_push` and `string_to_utf8` can free a string, which runs
+no other code. Not here:
+- `array_get` and `array_get_borrowed`: out of bounds, `lean_array_get_panic` returns the default value after calling
+  `io_eprintln` on the current `stderr` stream (`lean_apply_2`), which `IO.setStderr` can set to any closure.
 - `array_push`, `array_set`, `array_pop` and the like: a copy of a shared array takes a reference for each place where an
   object stands in it, so there is no bound for all arrays. `mk_array` takes as many as the array is long.
 - `apply_*` and the functions that stock Lean compiles (`l_*`): not read.
@@ -102,7 +106,7 @@ def readBounds : Bounds :=
     "array_fget_borrowed", "array_uget_borrowed", "mk_empty_array_with_capacity", "sarray_size", "byte_array_size",
     "byte_array_fget", "string_append", "string_push", "string_length", "string_utf8_byte_size", "string_hash",
     "string_dec_eq", "string_to_utf8"].map (s!"lean_native_rt_{·}", 0)) ++
-  (["nat_mod", "array_get", "array_fget", "array_get_borrowed"].map (s!"lean_native_rt_{·}", 1))
+  (["nat_mod", "array_fget"].map (s!"lean_native_rt_{·}", 1))
 
 structure Row where
   file : String
@@ -127,7 +131,8 @@ structure Row where
   boundAlone : Option Nat
   /-- The same with `readBounds`: then `ExtRaises` is assumed for them. -/
   boundRead : Option Nat
-  /-- `boundRead` if every declared function that it reaches had the bound 0. Without it, a loop raises a count. -/
+  /-- The same if every declared function that it reaches had the bound 0. `none` means that the bound search fails even then. The
+  check is conservative: it also fails for a loop that takes a reference and gives it back in each round. -/
   boundIfFree : Option Nat
   /-- `readsOK` for the function and what it reaches: then `ExtTags` is assumed for the declared functions. -/
   reads : Bool
@@ -203,7 +208,8 @@ def summary (rows : List Row) (way : String) : Json :=
     ("rtEmitOK and readsOK", count fun r => r.ok && r.reads),
     ("rtEmitOK, countsOK and readsOK", count fun r => r.ok && r.boundAlone.isSome && r.reads),
     ("rtEmitOK, countsOK with readBounds and readsOK", count fun r => r.ok && r.boundRead.isSome && r.reads),
-    ("a loop or a recursion raises a count", count (·.boundIfFree.isNone)),
+    ("bound search fails when declared calls cost zero", count (·.boundIfFree.isNone)),
+    ("rtEmitOK, and bound search fails when declared calls cost zero", count fun r => r.ok && r.boundIfFree.isNone),
     ("declared functions without a bound", ranked (rows.flatMap fun r => r.declared.filter fun f => (List.lookup f readBounds).isNone)),
     ("reasons in the body", ranked (rows.flatMap (·.body))),
     ("functions reached and not emitted", ranked (rows.flatMap (·.notEmitted))),

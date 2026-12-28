@@ -31,17 +31,18 @@ open LeanNative.Proofs.Passes.PipelineUp LeanNative.Proofs.Passes.PipelineHeld
 def strTag : Nat := 249
 
 /-- The result of `lean_string_append`: the first string is consumed, the second one is borrowed. A string is a cell
-    without object fields that holds its bytes. -/
+    without object fields that holds its bytes. There is no rule for one exclusive string as both arguments: C would read
+    the second one after it changed or freed the first, and asserts `s1 != s2` there. -/
 def append (h : Heap) : List Val → Option (Val × Heap)
   | [.ptr a, .ptr b] =>
     (h.lookup? a).bind fun x => (h.lookup? b).bind fun y =>
-      if x.tag = strTag ∧ y.tag = strTag then
+      if x.tag = strTag ∧ y.tag = strTag ∧ (a = b → x.rc ≠ 1) then
         (dec1 h (.ptr a)).bind fun h1 => heapAlloc h1 strTag [] (x.scalars ++ y.scalars)
       else none
   | _ => none
 
 theorem append_inv {h vs r} (he : append h vs = some r) : ∃ a b x y h1, vs = [.ptr a, .ptr b] ∧
-    h.lookup? a = some x ∧ h.lookup? b = some y ∧ x.tag = strTag ∧ y.tag = strTag ∧
+    h.lookup? a = some x ∧ h.lookup? b = some y ∧ x.tag = strTag ∧ y.tag = strTag ∧ (a = b → x.rc ≠ 1) ∧
     heapRcDec h (.ptr a) 1 = some h1 ∧ heapAlloc h1 strTag [] (x.scalars ++ y.scalars) = some r := by
   unfold append at he
   split at he
@@ -50,14 +51,14 @@ theorem append_inv {h vs r} (he : append h vs = some r) : ∃ a b x y h1, vs = [
     split at he
     · rename_i ht
       obtain ⟨h1, hd, ha⟩ := Option.bind_eq_some_iff.1 he
-      exact ⟨_, _, x, y, h1, rfl, hx, hy, ht.1, ht.2, hd, ha⟩
+      exact ⟨_, _, x, y, h1, rfl, hx, hy, ht.1, ht.2.1, ht.2.2, hd, ha⟩
     · cases he
   · cases he
 
 theorem append_intro {h a b x y h1} (hx : h.lookup? a = some x) (hy : h.lookup? b = some y) (tx : x.tag = strTag)
-    (ty : y.tag = strTag) (hd : heapRcDec h (.ptr a) 1 = some h1) :
+    (ty : y.tag = strTag) (hs : a = b → x.rc ≠ 1) (hd : heapRcDec h (.ptr a) 1 = some h1) :
     append h [.ptr a, .ptr b] = heapAlloc h1 strTag [] (x.scalars ++ y.scalars) := by
-  simp [append, dec1_eq, hx, hy, tx, ty, hd]
+  unfold append; simp only [dec1_eq, hx, hy, tx, ty, hd, Option.bind_some, true_and]; rw [ite_eq_left hs]
 
 /-- `model'`, and `append` for `string_append`. -/
 def strExt : ExtOracle := fun fn args h Q =>
@@ -77,21 +78,25 @@ theorem strExt_laws : ExtRenameFrom (fun _ => true) strExt 2 ∧ ExtDeadOnFrom (
     by_cases hf : fn = "lean_native_rt_string_append"
     · subst hf
       obtain ⟨⟨v, h'⟩, he, hq⟩ := hc
-      obtain ⟨a, b, x, y, h1, rfl, hx, hy, tx, ty, hd, ha⟩ := append_inv he
+      obtain ⟨a, b, x, y, h1, rfl, hx, hy, tx, ty, hs, hd, ha⟩ := append_inv he
       obtain ⟨u, w, rfl⟩ : ∃ u w, args' = [u, w] := by
         match args', hv with
         | [u, w], _ => exact ⟨u, w, rfl⟩
       obtain ⟨⟨a', ka, rfl⟩, ⟨b', kb, rfl⟩, -⟩ := hv
-      obtain ⟨x', hx', -, tx', sx, -⟩ := H.look _ _ _ ka hx
+      obtain ⟨x', hx', rx, tx', sx, -⟩ := H.look _ _ _ ka hx
       obtain ⟨y', hy', -, ty', sy, -⟩ := H.look _ _ _ kb hy
+      have hs' : a' = b' → x'.rc ≠ 1 := fun e => rx ▸ hs (by
+        first
+          | exact H.inj _ _ _ ka (e ▸ kb)
+          | exact H.inj _ _ _ (by simp [Heap.isLive, hx]) (by simp [Heap.isLive, hy]) ka (e ▸ kb))
       first
         | obtain ⟨h1', hd', H1⟩ := heapRcDec_rel H (v := .ptr a) (w := .ptr a') ⟨a', ka, rfl⟩ hd
           obtain ⟨ρ', w, h'', ha', hρ, hr, H'⟩ := heapAlloc_rel' H1 (objs := []) (objs' := []) trivial ha
-          exact ⟨(w, h''), by rw [append_intro hx' hy' (tx'.trans tx) (ty'.trans ty) hd', sx, sy, ha'],
+          exact ⟨(w, h''), by rw [append_intro hx' hy' (tx'.trans tx) (ty'.trans ty) hs' hd', sx, sy, ha'],
             ρ', hρ, v, h', hq, hr, H'⟩
         | obtain ⟨h1', hd', H1⟩ := heapRcDec_drel H (v := .ptr a) (w := .ptr a') ⟨a', ka, rfl⟩ hd
           obtain ⟨ρ', w, h'', ha', hρ, hr, H'⟩ := heapAlloc_drel H1 (objs := []) (objs' := []) trivial ha
-          exact ⟨(w, h''), by rw [append_intro hx' hy' (tx'.trans tx) (ty'.trans ty) hd', sx, sy, ha'],
+          exact ⟨(w, h''), by rw [append_intro hx' hy' (tx'.trans tx) (ty'.trans ty) hs' hd', sx, sy, ha'],
             ρ', hρ, v, h', hq, hr, H'⟩
     · rw [strExt_ne hf] at hc ⊢
       first
@@ -104,7 +109,7 @@ theorem strExt_norm (m : Module) : ExtNorm (progOf strExt m) := by
   by_cases hf : fn = "lean_native_rt_string_append"
   · subst hf
     obtain ⟨⟨v, h'⟩, he, hq⟩ := hc
-    obtain ⟨a, b, x, y, h1, rfl, hx, hy, tx, ty, hd, ha⟩ := append_inv he
+    obtain ⟨a, b, x, y, h1, rfl, hx, hy, tx, ty, hs, hd, ha⟩ := append_inv he
     exact ⟨_, he, hq, heapAlloc_norm (heapRcDec_norm hh hd) (by simp) ha⟩
   · rw [strExt_ne hf] at hc ⊢; exact model'_norm m fn args h Q hc hv hh
 
@@ -139,7 +144,7 @@ theorem strExt_objects (sigs) : ObjTypes.ObjExt sigs strExt := by
   by_cases hn : f = "lean_native_rt_string_append"
   · subst hn
     obtain ⟨⟨v, h'⟩, he, hq⟩ := hc
-    obtain ⟨a, b, x, y, h1, rfl, hx, hy, tx, ty, hd, ha⟩ := append_inv he
+    obtain ⟨a, b, x, y, h1, rfl, hx, hy, tx, ty, hs, hd, ha⟩ := append_inv he
     refine ⟨_, he, hq, fun _ => ?_, (hh.rcDec hd).alloc (by simp) ha⟩
     rw [(alloc_eq ha).2.1]; rfl
   · rw [strExt_ne hn] at hc ⊢; exact model'_objExt sigs f s hs vs h Q hf hh hc
@@ -194,7 +199,7 @@ theorem fits : ExtFits 2 (rtTable table) meaning where
         refine ⟨r, n, ?_, S.to, trivial, fun a ha => by cases ha; exact hl⟩
         rw [e0] at hi' ⊢
         exact congrArg (Option.map (Val.ptr 0, ·)) hi'
-    · obtain ⟨a, b, x, y, h1, rfl, ha, hb, ta, tb, hd, hc⟩ := append_inv (show append h vs = _ from he)
+    · obtain ⟨a, b, x, y, h1, rfl, ha, hb, ta, tb, hs, hd, hc⟩ := append_inv (show append h vs = _ from he)
       obtain ⟨hd', S⟩ := dec_nh hd H
       obtain ⟨rfl, hn, H', e⟩ := alloc_nh hc S.inv (by simp) (Nat.lt_succ_self n) (Nat.le_succ n)
         fun c hc => Nat.ne_of_lt (S.inv.blocks _ (S.inv.cells c hc).1)
@@ -203,7 +208,7 @@ theorem fits : ExtFits 2 (rtTable table) meaning where
           by rw [hn, S.next]; exact Nat.le_of_eq (Nat.succ_add_eq_add_succ _ _)⟩,
         trivial, by rintro _ ⟨⟩; rw [hn]; exact Nat.lt_succ_self _⟩
       rw [e, e0]
-      refine (append_intro (H.read ha) (H.read hb) ta tb hd').trans ?_
+      refine (append_intro (H.read ha) (H.read hb) ta tb (fun e => hs (H.at ha _ (mem_of_lookup hb) e.symm).symm) hd').trans ?_
       simp [heapAlloc, no, nh, Heap.writeCell]
 
 /-- Only the meaning of the functions in the table matters. -/
@@ -364,7 +369,7 @@ theorem ext_tags : ExtTags called ext := by
   · obtain ⟨⟨v, h'⟩, he, hq⟩ : ∃ r, append h vals = some r ∧ Q r.1 r.2 := hx
     refine ⟨fun v1 h1 => v1 = v ∧ h1 = h', ⟨_, he, rfl, rfl⟩, ?_⟩
     rintro _ _ ⟨rfl, rfl⟩
-    obtain ⟨a, b, x, y, h1, rfl, -, -, -, -, hd, ha⟩ := append_inv he
+    obtain ⟨a, b, x, y, h1, rfl, -, -, -, -, -, hd, ha⟩ := append_inv he
     exact ⟨hq, (((TagsKept.refl hL).dec hd).alloc ha).1⟩
 
 theorem heap_cells {xs ys p} (h : p ∈ (heap xs ys).cells) : p.1 < 4 ∧ p.2.objs = [] := by
@@ -520,9 +525,9 @@ theorem say_returns (xs ys : List (BitVec 8)) (c : BitVec 8) :
       denote h v = some (result xs ys c) ∧ Holds 2 φ h m ∧ VRel φ .obj v lv := by
   obtain ⟨llText, ll, fn, h1, h2, h3, H⟩ := say_emitted
   obtain ⟨entry, rest, σ, h4, h5, hr⟩ := H xs ys c
-  obtain ⟨out, hG, k, hk⟩ := hr.result
-  rcases hG with ⟨lv, m, v, h', φ', rfl, hq, ha, hv, -⟩ | ⟨-, _, _, _, _, _, _, hs⟩
-  · exact ⟨k, lv, m, v, h', φ', fun n hn => by simp [emittedRun, h1, h2, h3, h4, h5, hk n n hn hn], hq, ha.rel, hv⟩
+  obtain ⟨T, out, hG, k, hk⟩ := hr.result
+  rcases hG with ⟨-, lv, m, v, h', φ', rfl, hq, ha, hv, -⟩ | ⟨-, _, _, _, _, _, hs⟩
+  · exact ⟨k, lv, m, v, h', φ', fun n hn => by simp [emittedRun, h1, h2, h3, h4, h5, show execBlockBy (Calls ll oracle n) fn n σ entry = _ from congrArg Prod.snd (hk n n hn hn)], hq, ha.rel, hv⟩
   · exact hs.elim
 
 /-- The run returned a value. -/
@@ -534,7 +539,27 @@ def returns : Option CalleeRes → Bool
 theorem say_runs : returns (emittedRun 9 [104] [105] 0) = true ∧ returns (emittedRun 9 [104] [105] 1) = true := by
   decide +kernel
 
+/-- The names of the functions for which the emitted code of `say` asks the oracle, in order. -/
+def emittedCalls (k : Nat) (xs ys : List (BitVec 8)) (c : BitVec 8) : Option (List String) := do
+  let ll ← parseModule (← emitModuleLLVMExtAttr? (selected "say" sayModule [] .x86_64) .x86_64)
+  let fn ← ll.fns.find? (·.name == "say")
+  let entry ← fn.blocks.head?
+  let σ ← bindArgs { mem := mem xs ys, globals := [] } fn.params (llArgs c)
+  return (runBlock ll fn σ entry oracle k k).1.map (·.1)
+
+/-- The kernel computes the trace of both branches, for the strings `h` and `i`. `ctor_set` is there once for each field. -/
+theorem say_calls :
+    emittedCalls 9 [104] [105] 0 = some (["get_stdout", "inc", "dec", "alloc_ctor", "ctor_set", "ctor_set",
+      "ctor_set"].map ("lean_native_rt_" ++ ·)) ∧
+    emittedCalls 9 [104] [105] 1 = some (["get_stdout", "string_append", "dec", "alloc_ctor", "ctor_set",
+      "ctor_set"].map ("lean_native_rt_" ++ ·)) := by decide +kernel
+
 /-! ## Rejections: each premise, broken -/
+
+/-- One exclusive string as both arguments of `string_append` has no rule; a string with two references has one. -/
+theorem rejects_alias : append (heap [] []) [.ptr 2, .ptr 2] = none ∧
+    (append ((heap [] []).writeCell 2 { rc := 2, tag := strTag, objs := [], scalars := [] }) [.ptr 2, .ptr 2]).isSome = true := by
+  decide +kernel
 
 /-- A module with one function `f` of an object and a `u64`. -/
 def oneFn (body : Code) (name : String := "f") : Module :=

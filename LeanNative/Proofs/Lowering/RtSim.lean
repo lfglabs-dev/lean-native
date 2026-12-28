@@ -46,6 +46,64 @@ theorem drain_head {F : Code → Prop} {rt cf} (HF : CfgOK F rt) : ∀ budget {s
         rw [hbb] at hX
         exact ⟨X ++ ex2, by rw [hex2, hX, List.append_assoc]⟩
 
+/-! ### The marks do not change the calls -/
+
+/-- Two functions make the same calls if `g` maps the blocks of one to those of the other, and keeps the phi nodes, the label, the
+branches and what the instructions do. -/
+theorem blockTrace_congr {R R' : RunCall} {RT RT' : CallTrace} {fn fn' : LLVMFn} (g : LLVMBlock → LLVMBlock)
+    (hf : ∀ l, findBlock fn' l = (findBlock fn l).map g) (hp : ∀ b, (g b).phis = b.phis) (hl : ∀ b, (g b).label = b.label)
+    (hn : ∀ b σ, nextLabel σ (g b).term = nextLabel σ b.term)
+    (hi : ∀ b σ, execInstrsBy R' σ (g b).body = execInstrsBy R σ b.body)
+    (ht : ∀ b σ, instrsTrace R' RT' σ (g b).body = instrsTrace R RT σ b.body) :
+    ∀ k σ b, blockTrace R' RT' fn' k σ (g b) = blockTrace R RT fn k σ b
+  | 0, _, _ => rfl
+  | k + 1, σ, b => by
+    simp only [blockTrace, hp, hl, hi, ht]
+    congr 1
+    cases execInstrsBy R (commitPhis σ (evalPhis σ σ.prevBlock b.phis)) b.body with
+    | inl _ => rfl
+    | inr σ2 =>
+      dsimp only
+      rw [hn]
+      cases nextLabel σ2 b.term with
+      | none => rfl
+      | some l =>
+        simp only [Option.bind_some, hf]
+        cases findBlock fn l with
+        | none => rfl
+        | some next => exact blockTrace_congr g hf hp hl hn hi ht k _ next
+
+theorem instrsTrace_markLast (R RT) (f : LLVMFn) (t : Terminator) : ∀ (is : List LLVMInstr) (σ : ExecState),
+    instrsTrace R RT σ (markLast f t is) = instrsTrace R RT σ is
+  | [], _ => rfl
+  | [i], σ => by cases i <;> rfl
+  | i :: j :: is, σ => by
+    have hs : stepInstrBy R σ (setMust false i) = stepInstrBy R σ i := by cases i <;> rfl
+    have ht : stepTrace RT σ (setMust false i) = stepTrace RT σ i := by cases i <;> rfl
+    simp only [markLast, instrsTrace, hs, ht]
+    congr 1
+    split
+    · rfl
+    · exact instrsTrace_markLast R RT f t (j :: is) _
+
+theorem blockTrace_markFn (R RT) (fn : LLVMFn) (k σ b) :
+    blockTrace R RT (markFn fn) k σ (markBlock fn b) = blockTrace R RT fn k σ b :=
+  blockTrace_congr (markBlock fn) (findBlock_markFn fn) (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
+    (fun b σ => execInstrsBy_markLast R fn b.term b.body σ) (fun b σ => instrsTrace_markLast R RT fn b.term b.body σ) k σ b
+
+theorem blockTrace_mark (R RT) (preds : List BlockLabel) (fn : LLVMFn) (k σ b) :
+    blockTrace R RT { fn with blocks := fn.blocks.map (markOne preds) } k σ (markOne preds b) = blockTrace R RT fn k σ b := by
+  have hb : ∀ b, (markOne preds b).body = b.body := fun b => by
+    unfold markOne; repeat' split
+    all_goals rfl
+  refine blockTrace_congr (fn := fn) (fn' := { fn with blocks := fn.blocks.map (markOne preds) }) (markOne preds) (fun l => find?_mark preds fn.blocks l) (fun b => ?_) (markOne_label preds) (fun b σ => ?_)
+    (fun b σ => by rw [hb]) (fun b σ => by rw [hb]) k σ b
+  · unfold markOne; repeat' split
+    all_goals rfl
+  · rcases markOne_term_cases preds b with e | ⟨l, e1, e2⟩
+    · rw [e]
+    · rw [e1, e2]; rfl
+
 /-- Running a lowered function from its entry block. -/
 theorem decl_run {d fuel L E fn e φ h vals lvs env Q mem} (globals : List (GlobalSym × BitVec 64))
     (hc : rtCode S d.retTy (d.params.foldl (fun g p => (p.id, p.ty) :: g) []) [] d.body = true)
@@ -120,9 +178,10 @@ theorem decl_run {d fuel L E fn e φ h vals lvs env Q mem} (globals : List (Glob
             refine ⟨markBlock _ (markOne (latchPreds st2.allJps) b), (restB.map (markOne (latchPreds st2.allJps))).map (markBlock _), σ,
               markFn_blocks (by simp [applyLatchMarks_eq_map, List.map_cons]), by simpa [markFn, h1] using h2, ?_⟩
             · refine Runs.map id b5 (fun K => ⟨K, fun N k hN hk => ⟨N, k, hN, hk, fun o => ?_⟩⟩) rfl fun _ g => g
-              refine (execBlockBy_markFn ..).trans ?_
-              rw [applyLatchMarks_eq_map]
-              exact execBlockBy_mark (Calls mod_ o N) (latchPreds st2.allJps) fnO k σ b
+              refine Prod.ext ((blockTrace_markFn ..).trans ?_) ((execBlockBy_markFn ..).trans ?_)
+              all_goals rw [applyLatchMarks_eq_map]
+              · exact blockTrace_mark _ _ (latchPreds st2.allJps) fnO k σ b
+              · exact execBlockBy_mark (Calls mod_ o N) (latchPreds st2.allJps) fnO k σ b
 
 /-! ## Calls of functions of the module -/
 
@@ -147,20 +206,20 @@ theorem local_call {φ h σ Q f ps ty fn entry rest σc lvs}
   refine ⟨fun d n hn _ => ?_, fun hx => by rw [hv] at hx; cases hx⟩
   obtain ⟨hi1, hi2⟩ := intrinsic_none hll lvs
   subst hp
-  have h1 : Runs oracle Stops (fun o N _ => execBlockBy (Calls mod_ o (N - 1)) fn N σc entry) stopped (Good Rel ty φ h Q) :=
+  have h1 : Runs oracle Stops (fun o N _ => runBlock mod_ fn σc entry o (N - 1) N) stopped (Good Rel ty φ h Q) :=
     Runs.map id hE (fun K => ⟨K + 1, fun N _ hN _ => ⟨N - 1, N, by omega, by omega, fun _ => rfl⟩⟩) rfl fun _ g => g
   refine Runs.bind h1 (fun o N _ hN _ e => ?_) ?_
   · obtain ⟨N, rfl⟩ : ∃ n, N = n + 1 := ⟨N - 1, by omega⟩
-    simp only [Nat.add_sub_cancel] at e
+    simp only [Nat.add_sub_cancel, runBlock] at e ⊢
     unfold Calls at e
-    simp [execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hfn, hcc, hb, ha, e]
+    simp [runInstrs, instrsTrace, stepTrace, callTrace, execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hfn, hcc, hb, ha, e]
   · rintro _ ⟨lv, m, v, h', φ', rfl, q, a, hvr, hpb⟩
-    refine ⟨fun _ _ _ => .inr (bindReg { σ with mem := m } (varReg d n) lv), fun o N _ hN _ e => ?_,
+    refine ⟨fun _ _ _ => ([], .inr (bindReg { σ with mem := m } (varReg d n) lv)), fun o N _ hN _ e => ?_,
       .done _ (fun _ _ _ _ => rfl) ⟨_, rfl, φ', v, h', q, ⟨⟨a.rel, a.next, a.keep⟩, ?_⟩, ?_, opOld_var _ (Nat.lt_succ_self _), hpb⟩⟩
     · obtain ⟨N, rfl⟩ : ∃ n, N = n + 1 := ⟨N - 1, by omega⟩
-      simp only [Nat.add_sub_cancel] at e
+      simp only [Nat.add_sub_cancel, runBlock] at e ⊢
       unfold Calls at e
-      simp [execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hfn, hcc, hb, ha, e]
+      simp [runInstrs, instrsTrace, stepTrace, callTrace, execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hfn, hcc, hb, ha, e]
     · exact agree_bind (σ := σ) (below_later hn (Nat.le_refl _) fun _ hr => varReg_freshJ hr d) m
     · rw [eval_bindReg_self]; exact hvr
 

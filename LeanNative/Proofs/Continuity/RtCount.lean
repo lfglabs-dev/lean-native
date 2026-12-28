@@ -4,13 +4,14 @@ import LeanNative.Proofs.Lowering.RtReads
 /-!
 # The emission theorem with decided checks in place of `Keeps` and `ReadsCtors` (`RtCount`)
 
-`countsOK m grow W` decides that `W` bounds how often each of its functions raises the count of one object. `grow` has such
-a bound for declared functions; that they respect it is the assumption `ExtRaises`. A declared function that is not in `grow`
+`countsOK m grow W` decides that `W` bounds the references that each of its functions takes (`incs`). `grow` has a bound on how
+much a declared function raises any one count; that they respect it is the assumption `ExtRaises`. A declared function that is not in `grow`
 is refused. `readsOK m grow W` decides that the same functions read fields only of variables that stand for a constructor
 object, and reuse no others. That the functions in `grow` keep constructor objects is the assumption `ExtTags`.
 `pipeline_emit_llvm_rt_counts` is `pipeline_emit_llvm_rt_from` for `Safe := CountsAgree Pers`, the condition for `lean.h`.
 Its premises are about the start only: there is room for the counts, and the arguments do not reach a persistent
-object. A loop or a recursion that raises a count in its rounds is refused, and `loop_leaves` says why. A read of a parameter
+object. The check conservatively rejects positive-cost cycles, and `loop_leaves` exhibits a loop for which no initial headroom
+suffices. A read of a parameter
 without a `cases` before is refused too, and `param_read` says why. For such a function the premise `ReadsCtors` of
 `pipeline_emit_llvm_rt_from` is left, and `keeps_of_countsOK` still gives `Keeps`.
 -/
@@ -76,7 +77,7 @@ theorem keeps_of_countsOK {m : Module} {grow W : Bounds} (hc : countsOK m grow W
   refine keeps_of_incs (P := P) (h0 := h) (grow := (grow.lookup ·)) (fun h' H c hc => ?_) hW (fun f hf => ?_) hX h1 (hr.mono h2)
     (EnvOutside.params (fun _ hx => by cases hx) hv hb)
   · by_cases hp : P c.1
-    · exact hs c (H.held c hc hp)
+    · exact hs c ((H.held c hp).1 hc)
     · exact ⟨(H.free c hc hp).1, fun h => absurd (hP _ h) hp⟩
   · have hf : m.findDecl? f = none := hf
     simp only [callIncs, hf, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]

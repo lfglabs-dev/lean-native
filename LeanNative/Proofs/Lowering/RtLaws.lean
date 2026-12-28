@@ -29,6 +29,14 @@ condition no relation could hold for a heap with a nonempty array. The law of th
 to reuse. LNIR0 also reuses the cell of an exclusive array with as many elements as the new object has fields. C frees the
 array and takes new memory, so the address of the cell would change its pointer. The theorem wants a run that reads fields
 of constructor objects only, and reuses no others (`ReadsCtors`).
+
+C runs other code when it frees some objects: the finalizer of an external object, and the task manager for a task or a promise.
+This can happen inside `lean_dec`, for the object or for what only it holds, inside `reuse_or_alloc_ctor`, which releases the
+fields of the slot, and inside a declared function that consumes an argument. LNIR0 only removes the cells. No law names
+this case. The laws ask that for every heap and memory in `Rel` the memory after the call is in `Rel` with the LNIR0 heap after the
+step. So for the C runtime it is `Rel` that has to exclude the case: it may relate no heap in which such a step frees an object
+whose finalizer does something that `Rel` can see. This is part of the assumption `RtLaws`; nothing here proves it. The setters
+free nothing: `lean_ctor_set` overwrites the field without a look at the old value, and the scalar setters write bytes.
 -/
 
 namespace LeanNative.Proofs.Lowering.RtSim
@@ -140,6 +148,7 @@ structure RtLawsOn (oracle : Oracle) (Stops : StopsAt) (Safe : SafeHeap) (Pre Re
       ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h
   tag : ObeysOn oracle Stops Pre Rel "lean_native_rt_obj_tag" [.ptr 0] (.scalar .i32) fun vs h Q =>
     ∃ v, evalPrimOp .ctorTag vs h = some v ∧ Q v h
+  /-- LNIR0 and C call an object exclusive only at count 1: a cell with count 0 counts as shared in both. -/
   exclusive : ObeysOn oracle Stops Pre Rel "lean_native_rt_is_exclusive_obj" [.ptr 0] (.scalar .i8) fun vs h Q =>
     ∃ v b, vs = [v] ∧ evalPrimOp .isShared [v] h = some (.word .i8 b) ∧ Q (.word .i8 (b ^^^ 1#64)) h
   isScalar : ObeysOn oracle Stops Pre Rel "lean_native_rt_is_scalar" [.ptr 0] (.scalar .i8) fun vs h Q =>
@@ -185,15 +194,16 @@ def ask (o : Oracle) (c : CallAt) : Option ExtResult := o c.1 c.2.1 c.2.2
 /-- `o` answers the calls in `T` as `oracle` does. Nothing is said about other calls. -/
 def Agree (oracle o : Oracle) (T : List CallAt) : Prop := ∀ c ∈ T, ask o c = ask oracle c
 
-/-- A run gets its oracle, the call depth that is left, and the number of blocks that it may enter. -/
-abbrev Run (α : Type) := Oracle → Nat → Nat → α
+/-- A run gets its oracle, the call depth that is left, and the number of blocks that it may enter. It returns the calls for which
+it asked the oracle, in order, and its result. -/
+abbrev Run (α : Type) := Oracle → Nat → Nat → List CallAt × α
 
-/-- For all large fuels the run makes the calls `T`, in this order, and ends with `out`. An oracle is asked for nothing
-else: whoever agrees on `T` gets `out`. Each call in `T` is made, after those before it: an oracle that agrees on the
-calls before `c` and has no answer to `c` stops the run. -/
+/-- For all large fuels the run asks the oracle for exactly the calls `T`, in this order, and ends with `out`. This holds for
+every oracle that answers the calls in `T` as `oracle` does. If an oracle agrees on the calls before `c` and has no answer to
+`c`, then `c` is the last call that the run asks for, and the run stops. -/
 def Makes {α : Type} (oracle : Oracle) (run : Run α) (stop : α) (T : List CallAt) (out : α) : Prop :=
-  ∃ K, ∀ o N k, K ≤ N → K ≤ k → (Agree oracle o T → run o N k = out) ∧
-    ∀ T1 c T2, T = T1 ++ c :: T2 → Agree oracle o T1 → ask o c = none → run o N k = stop
+  ∃ K, ∀ o N k, K ≤ N → K ≤ k → (Agree oracle o T → run o N k = (T, out)) ∧
+    ∀ T1 c T2, T = T1 ++ c :: T2 → Agree oracle o T1 → ask o c = none → run o N k = (T1 ++ [c], stop)
 
 def Answered (oracle : Oracle) (T : List CallAt) : Prop := ∀ c ∈ T, (ask oracle c).isSome = true
 
@@ -214,19 +224,21 @@ theorem Agree.refl (o : Oracle) (T : List CallAt) : Agree o o T := fun _ _ => rf
 
 /-- The same, for the one oracle of the theorems. -/
 theorem Runs.result {run : Run α} {stop G} (h : Runs oracle Stops run stop G) :
-    ∃ out, (G out ∨ (out = stop ∧ ∃ T, StopsIn oracle Stops T)) ∧ ∃ K, ∀ N k, K ≤ N → K ≤ k → run oracle N k = out := by
-  obtain ⟨T, ⟨out, ⟨K, h⟩, -, hG⟩ | ⟨⟨K, h⟩, hs⟩⟩ := h
-  · exact ⟨out, Or.inl hG, K, fun N k hN hk => (h _ N k hN hk).1 (.refl _ _)⟩
-  · exact ⟨stop, Or.inr ⟨rfl, T, hs⟩, K, fun N k hN hk => (h _ N k hN hk).1 (.refl _ _)⟩
+    ∃ T out, ((Answered oracle T ∧ G out) ∨ (out = stop ∧ StopsIn oracle Stops T)) ∧
+      ∃ K, ∀ N k, K ≤ N → K ≤ k → run oracle N k = (T, out) := by
+  obtain ⟨T, ⟨out, ⟨K, h⟩, ha, hG⟩ | ⟨⟨K, h⟩, hs⟩⟩ := h
+  · exact ⟨T, out, Or.inl ⟨ha, hG⟩, K, fun N k hN hk => (h _ N k hN hk).1 (.refl _ _)⟩
+  · exact ⟨T, stop, Or.inr ⟨rfl, hs⟩, K, fun N k hN hk => (h _ N k hN hk).1 (.refl _ _)⟩
 
-theorem Runs.done {run : Run α} {stop G} (out : α) (h : ∀ o N k, 1 ≤ k → run o N k = out) (hG : G out) :
+theorem Runs.done {run : Run α} {stop G} (out : α) (h : ∀ o N k, 1 ≤ k → run o N k = ([], out)) (hG : G out) :
     Runs oracle Stops run stop G :=
   ⟨[], Or.inl ⟨out, ⟨1, fun o N k _ hk => ⟨fun _ => h o N k hk, fun T1 _ _ e => by cases T1 <;> cases e⟩⟩,
     (fun _ h => by cases h), hG⟩⟩
 
-/-- A run that copies another one, up to `f` and the fuel. -/
+/-- A run that copies another one, up to `f` and the fuel, and makes the same calls. -/
 theorem Runs.map {run : Run α} {run' : Run β} {stop stop' G G'} (f : α → β) (h : Runs oracle Stops run stop G)
-    (he : ∀ K, ∃ K', ∀ N k, K' ≤ N → K' ≤ k → ∃ N' k', K ≤ N' ∧ K ≤ k' ∧ ∀ o, run' o N k = f (run o N' k'))
+    (he : ∀ K, ∃ K', ∀ N k, K' ≤ N → K' ≤ k → ∃ N' k', K ≤ N' ∧ K ≤ k' ∧
+      ∀ o, run' o N k = ((run o N' k').1, f (run o N' k').2))
     (hs : f stop = stop') (hG : ∀ out, G out → G' (f out)) : Runs oracle Stops run' stop' G' := by
   have key : ∀ {T out}, Makes oracle run stop T out → Makes oracle run' stop' T (f out) := by
     rintro T out ⟨K, h⟩
@@ -252,8 +264,9 @@ theorem Runs.split {run : Run α} {stop G} (h : Runs oracle Stops run stop G) :
 
 /-- One run and then another. The calls are those of the first run, then those of the second. -/
 theorem Runs.bind {run1 : Run α} {run : Run β} {stop1 stop G1 G} (h : Runs oracle Stops run1 stop1 G1)
-    (hs : ∀ o N k, 1 ≤ N → 1 ≤ k → run1 o N k = stop1 → run o N k = stop)
-    (hk : ∀ out, G1 out → ∃ run2, (∀ o N k, 1 ≤ N → 1 ≤ k → run1 o N k = out → run o N k = run2 o N k) ∧
+    (hs : ∀ o N k, 1 ≤ N → 1 ≤ k → (run1 o N k).2 = stop1 → run o N k = ((run1 o N k).1, stop))
+    (hk : ∀ out, G1 out → ∃ run2, (∀ o N k, 1 ≤ N → 1 ≤ k → (run1 o N k).2 = out →
+        run o N k = ((run1 o N k).1 ++ (run2 o N k).1, (run2 o N k).2)) ∧
       Runs oracle Stops run2 stop G) : Runs oracle Stops run stop G := by
   obtain ⟨T, ⟨out1, ⟨K1, h1⟩, ha, hg⟩ | ⟨⟨K1, h1⟩, ht⟩⟩ := h
   · obtain ⟨run2, he, h2⟩ := hk out1 hg
@@ -262,47 +275,61 @@ theorem Runs.bind {run1 : Run α} {run : Run β} {stop1 stop G1 G} (h : Runs ora
       refine ⟨K1 + K2 + 1, fun o N k hN hk => ?_⟩
       obtain ⟨a1, a2⟩ := h1 o N k (by omega) (by omega)
       obtain ⟨b1, b2⟩ := h2 o N k (by omega) (by omega)
+      have next (hA : Agree oracle o T) : run o N k = (T ++ (run2 o N k).1, (run2 o N k).2) := by
+        have e := a1 hA
+        rw [he o N k (by omega) (by omega) (by rw [e]), e]
       refine ⟨fun hA => ?_, fun S1 c S2 e hA hc => ?_⟩
-      · rw [he o N k (by omega) (by omega) (a1 fun c hc => hA c (List.mem_append_left _ hc))]
-        exact b1 fun c hc => hA c (List.mem_append_right _ hc)
+      · rw [next fun c hc => hA c (List.mem_append_left _ hc), b1 fun c hc => hA c (List.mem_append_right _ hc)]
       · rcases List.append_eq_append_iff.1 e with ⟨S, rfl, e'⟩ | ⟨S, rfl, e'⟩
-        · rw [he o N k (by omega) (by omega) (a1 fun c hc => hA c (List.mem_append_left _ hc))]
-          exact b2 S c S2 e' (fun c hc => hA c (List.mem_append_right _ hc)) hc
+        · rw [next fun c hc => hA c (List.mem_append_left _ hc),
+            b2 S c S2 e' (fun c hc => hA c (List.mem_append_right _ hc)) hc, List.append_assoc]
         · cases S with
           | nil =>
-            simp only [List.append_nil] at a1
-            rw [he o N k (by omega) (by omega) (a1 hA)]
-            exact b2 [] c S2 e'.symm (fun _ h => by cases h) hc
+            simp only [List.append_nil] at next
+            rw [next hA, b2 [] c S2 e'.symm (fun _ h => by cases h) hc]; rfl
           | cons d S =>
             obtain ⟨rfl, rfl⟩ := List.cons.inj e'
-            exact hs o N k (by omega) (by omega) (a2 S1 _ S rfl hA hc)
+            have e := a2 S1 _ S rfl hA hc
+            rw [hs o N k (by omega) (by omega) (by rw [e]), e]
     obtain ⟨T', ⟨out, h2, ha', hg⟩ | ⟨h2, T0, c, rfl, ha', hc⟩⟩ := h2
     · exact ⟨T ++ T', Or.inl ⟨out, key h2, fun c hc => (List.mem_append.1 hc).elim (ha c) (ha' c), hg⟩⟩
     · exact ⟨T ++ (T0 ++ [c]), Or.inr ⟨key h2, T ++ T0, c, (List.append_assoc ..).symm,
         fun c hc => (List.mem_append.1 hc).elim (ha c) (ha' c), hc⟩⟩
   · refine ⟨T, Or.inr ⟨⟨K1 + 1, fun o N k hN hk => ?_⟩, ht⟩⟩
     obtain ⟨a1, a2⟩ := h1 o N k (by omega) (by omega)
-    exact ⟨fun hA => hs o N k (by omega) (by omega) (a1 hA), fun S1 c S2 e hA hc => hs o N k (by omega) (by omega) (a2 S1 c S2 e hA hc)⟩
+    exact ⟨fun hA => by rw [hs o N k (by omega) (by omega) (by rw [a1 hA]), a1 hA],
+      fun S1 c S2 e hA hc => by rw [hs o N k (by omega) (by omega) (by rw [a2 S1 c S2 e hA hc]), a2 S1 c S2 e hA hc]⟩
 
 /-- A run that makes one call. -/
 theorem Runs.call {run : Run α} {stop G} {f lvs m} {P : ExtResult → Prop} (hA : Answers oracle Stops f lvs m P)
-    (hn : ∀ o N k, 1 ≤ N → o f lvs m = none → run o N k = stop)
-    (hs : ∀ er, P er → ∃ out, G out ∧ ∀ o N k, 1 ≤ N → o f lvs m = some er → run o N k = out) :
+    (hn : ∀ o N k, 1 ≤ N → o f lvs m = none → run o N k = ([(f, lvs, m)], stop))
+    (hs : ∀ er, P er → ∃ out, G out ∧ ∀ o N k, 1 ≤ N → o f lvs m = some er → run o N k = ([(f, lvs, m)], out)) :
     Runs oracle Stops run stop G := by
-  have one : ∀ {T1 c T2}, [((f, lvs, m) : CallAt)] = T1 ++ c :: T2 → c = (f, lvs, m) := by
+  have one : ∀ {T1 c T2}, [((f, lvs, m) : CallAt)] = T1 ++ c :: T2 → T1 = [] ∧ c = (f, lvs, m) := by
     intro T1 c T2 e
-    have : c ∈ [((f, lvs, m) : CallAt)] := e ▸ by simp
-    simpa using this
+    cases T1 with
+    | nil => cases e; exact ⟨rfl, rfl⟩
+    | cons => simp at e
   rcases hA with ⟨er, ho, hp⟩ | ⟨ho, ht⟩
   · obtain ⟨out, hg, h⟩ := hs er hp
     refine ⟨[(f, lvs, m)], Or.inl ⟨out, ⟨1, fun o N k hN _ => ⟨fun ha => ?_, fun T1 c T2 e _ hc => ?_⟩⟩, ?_, hg⟩⟩
     · exact h o N k hN ((ha (f, lvs, m) (by simp)).trans ho)
-    · cases one e; exact hn o N k hN hc
+    · obtain ⟨rfl, rfl⟩ := one e; exact hn o N k hN hc
     · intro c hc; simp only [List.mem_singleton] at hc; subst hc; simp [ask, ho]
   · refine ⟨[(f, lvs, m)], Or.inr ⟨⟨1, fun o N k hN _ => ⟨fun ha => ?_, fun T1 c T2 e _ hc => ?_⟩⟩, [], _, rfl, ?_, ho, ht⟩⟩
     · exact hn o N k hN ((ha (f, lvs, m) (by simp)).trans ho)
-    · cases one e; exact hn o N k hN hc
+    · obtain ⟨rfl, rfl⟩ := one e; exact hn o N k hN hc
     · intro c hc; cases hc
+
+/-- `Makes` fixes the calls and the result: a run has only one trace. Two equal calls count twice, and a run that returns `stop`
+without a call has the trace `[]`. -/
+theorem Makes.unique {run : Run α} {stop : α} {T T' : List CallAt} {out out' : α} (h : Makes oracle run stop T out)
+    (h' : Makes oracle run stop T' out') : T = T' ∧ out = out' := by
+  obtain ⟨K, h⟩ := h
+  obtain ⟨K', h'⟩ := h'
+  have e := (h oracle (K + K') (K + K') (by omega) (by omega)).1 (.refl _ _)
+  rw [(h' oracle (K + K') (K + K') (by omega) (by omega)).1 (.refl _ _)] at e
+  cases e; exact ⟨rfl, rfl⟩
 
 end Runs
 
@@ -310,18 +337,252 @@ end Runs
 abbrev Calls (mod_ : LLVMModule) (oracle : Oracle) (N : Nat) : RunCall :=
   fun s d c r g a => runCallWith mod_ N s d c r g a oracle
 
+/-! The functions `instrsTrace`, `blockTrace`, `callTrace` and `fnTrace` list the calls for which the evaluator asks the oracle.
+They take every state from the evaluator itself (`stepInstrBy`, `execInstrsBy`), so they do not define a second semantics.
+`callTrace_complete` and `fnTrace_complete` say that no call is missing on which the result depends. -/
+
+/-- The calls of the oracle during one call. -/
+abbrev CallTrace := ExecState → CallingConv → GlobalSym → List LLVMVal → List CallAt
+
+def stepTrace (RT : CallTrace) (σ : ExecState) : LLVMInstr → List CallAt
+  | .call _ _ f args cc _ _ _ => RT σ cc f (args.map fun p => evalTypedOperand σ p.1 p.2)
+  | _ => []
+
+def instrsTrace (R : RunCall) (RT : CallTrace) (σ : ExecState) : List LLVMInstr → List CallAt
+  | [] => []
+  | i :: rest => stepTrace RT σ i ++ match stepInstrBy R σ i with
+    | .inl _ => []
+    | .inr σ' => instrsTrace R RT σ' rest
+
+/-- The label to which a terminator branches in state `σ`. -/
+def nextLabel (σ : ExecState) : Terminator → Option BlockLabel
+  | .br l | .brNoUnroll l => some l
+  | .condBr c t e => match evalOperand σ c with
+    | .bits .i1 b => some (if b == 1#1 then t else e)
+    | _ => none
+  | .switch w op dflt cases => match evalOperand σ op with
+    | .bits ws v => if h : ws = w then
+        some (((cases.find? fun p => p.1 == (h ▸ v : BitVec w.bits)).map (·.2)).getD dflt) else none
+    | _ => none
+  | .ret _ | .unreachable => none
+
+def blockTrace (R : RunCall) (RT : CallTrace) (fn : LLVMFn) : Nat → ExecState → LLVMBlock → List CallAt
+  | 0, _, _ => []
+  | k + 1, σ, b =>
+    let σ1 := commitPhis σ (evalPhis σ σ.prevBlock b.phis)
+    instrsTrace R RT σ1 b.body ++ match execInstrsBy R σ1 b.body with
+      | .inl _ => []
+      | .inr σ2 => match (nextLabel σ2 b.term).bind (findBlock fn) with
+        | none => []
+        | some next => blockTrace R RT fn k { σ2 with prevBlock := some b.label } next
+
+/-- The calls of the oracle during `runCallWith`: a call of a function that the module does not define is one, and a call of a
+defined function makes those of its blocks. -/
+def callTrace (mod_ : LLVMModule) (oracle : Oracle) : Nat → CallTrace
+  | 0, _, _, _, _ => []
+  | k + 1, σ, cc, f, lvs =>
+    if f == "llvm.trap" || (intrinsicResult f lvs).isSome then [] else
+      match mod_.fns.find? (fun g => g.name == f) with
+      | none => [(f, lvs, σ.mem)]
+      | some fn => if fn.cc != cc then [] else match fn.blocks with
+        | [] => []
+        | entry :: _ => match bindArgs { mem := σ.mem, globals := σ.globals } fn.params lvs with
+          | none => []
+          | some σ' => blockTrace (Calls mod_ oracle k) (callTrace mod_ oracle k) fn (k + 1) σ' entry
+
+/-- The calls of the oracle during `execFn`. -/
+def fnTrace (mod_ : LLVMModule) (fn : LLVMFn) (args : List LLVMVal) (fuel : Nat) (oracle : Oracle) : List CallAt :=
+  match initGlobals mod_ with
+  | none => []
+  | some (mem, globals) => match fn.blocks with
+    | [] => []
+    | entry :: _ => match bindArgs { mem := mem, globals := globals } fn.params args with
+      | none => []
+      | some σ => blockTrace (Calls mod_ oracle fuel) (callTrace mod_ oracle fuel) fn fuel σ entry
+
+section Complete
+variable {o o' : Oracle}
+
+theorem Agree.left {T T' : List CallAt} (h : Agree o o' (T ++ T')) : Agree o o' T := fun c hc => h c (List.mem_append_left _ hc)
+theorem Agree.right {T T' : List CallAt} (h : Agree o o' (T ++ T')) : Agree o o' T' := fun c hc => h c (List.mem_append_right _ hc)
+
+/-- `R'` and `RT'` do what `R` and `RT` do for each call whose trace has the same answers from `o` and `o'`. -/
+def SameCalls (o o' : Oracle) (R R' : RunCall) (RT RT' : CallTrace) : Prop :=
+  ∀ σ d cc ty f lvs, Agree o o' (RT σ cc f lvs) → R' σ d cc ty f lvs = R σ d cc ty f lvs ∧ RT' σ cc f lvs = RT σ cc f lvs
+
+variable {R R' : RunCall} {RT RT' : CallTrace}
+
+theorem SameCalls.step (H : SameCalls o o' R R' RT RT') (σ : ExecState) (i : LLVMInstr) (h : Agree o o' (stepTrace RT σ i)) :
+    stepInstrBy R' σ i = stepInstrBy R σ i ∧ stepTrace RT' σ i = stepTrace RT σ i := by
+  cases i
+  case call d ty f args cc _ _ _ => exact H σ d cc ty f _ h
+  all_goals exact ⟨rfl, rfl⟩
+
+theorem SameCalls.instrs (H : SameCalls o o' R R' RT RT') : ∀ (is : List LLVMInstr) (σ : ExecState),
+    Agree o o' (instrsTrace R RT σ is) →
+      execInstrsBy R' σ is = execInstrsBy R σ is ∧ instrsTrace R' RT' σ is = instrsTrace R RT σ is
+  | [], _, _ => ⟨rfl, rfl⟩
+  | i :: is, σ, h => by
+    obtain ⟨h1, h2⟩ := H.step σ i h.left
+    replace h := h.right
+    simp only [execInstrsBy, instrsTrace, h1, h2]
+    cases hs : stepInstrBy R σ i with
+    | inl _ => exact ⟨rfl, rfl⟩
+    | inr σ1 =>
+      rw [hs] at h
+      obtain ⟨e1, e2⟩ := H.instrs is σ1 h
+      exact ⟨e1, congrArg _ e2⟩
+
+theorem SameCalls.block (H : SameCalls o o' R R' RT RT') (fn : LLVMFn) : ∀ (k : Nat) (σ : ExecState) (b : LLVMBlock),
+    Agree o o' (blockTrace R RT fn k σ b) →
+      execBlockBy R' fn k σ b = execBlockBy R fn k σ b ∧ blockTrace R' RT' fn k σ b = blockTrace R RT fn k σ b
+  | 0, _, _, _ => ⟨rfl, rfl⟩
+  | k + 1, σ, b, h => by
+    obtain ⟨h1, h2⟩ := H.instrs b.body _ h.left
+    replace h := h.right
+    simp only [execBlockBy, blockTrace, h1, h2]
+    cases hs : execInstrsBy R (commitPhis σ (evalPhis σ σ.prevBlock b.phis)) b.body with
+    | inl out => exact ⟨by cases out <;> rfl, rfl⟩
+    | inr σ2 =>
+      rw [hs] at h
+      dsimp only at h ⊢
+      have next (l : BlockLabel) (hl : nextLabel σ2 b.term = some l) (msg : String) :
+          (match findBlock fn l with
+            | none => CalleeRes.ub msg
+            | some n => execBlockBy R' fn k { σ2 with prevBlock := some b.label } n) =
+          (match findBlock fn l with
+            | none => CalleeRes.ub msg
+            | some n => execBlockBy R fn k { σ2 with prevBlock := some b.label } n) := by
+        rw [hl] at h
+        cases hf : findBlock fn l with
+        | none => rfl
+        | some n =>
+          simp only [Option.bind_some, hf] at h
+          exact (H.block fn k _ n h).1
+      constructor
+      · cases ht : b.term with
+        | ret r => cases r <;> rfl
+        | unreachable => rfl
+        | br l | brNoUnroll l => exact next l (by rw [ht]; rfl) _
+        | condBr c l r =>
+          dsimp only; split
+          · rfl
+          · rename_i hc; exact next _ (by rw [ht]; simp only [nextLabel, hc]) _
+          · rfl
+        | switch w op l cs =>
+          dsimp only; split
+          · rfl
+          · rename_i hc
+            split
+            · rename_i hw; exact next _ (by rw [ht]; simp only [nextLabel, hc, hw, ↓reduceDIte]) _
+            · rfl
+          · rfl
+      · congr 1
+        cases hf : (nextLabel σ2 b.term).bind (findBlock fn) with
+        | none => rfl
+        | some n =>
+          rw [hf] at h
+          exact (H.block fn k _ n h).2
+
+/-- **The trace is complete.** If `o'` answers the calls of the trace as `o` does, then a call has the same result and the same trace
+with `o'`. So the result depends on the oracle only through the calls in the trace. -/
+theorem callTrace_complete (mod_ : LLVMModule) : ∀ N,
+    SameCalls o o' (Calls mod_ o N) (Calls mod_ o' N) (callTrace mod_ o N) (callTrace mod_ o' N)
+  | 0 => fun _ _ _ _ _ _ _ => ⟨rfl, rfl⟩
+  | N + 1 => fun σ d cc ty f lvs h => by
+    have H := callTrace_complete mod_ N
+    by_cases ht : (f == "llvm.trap") = true
+    · simp [callTrace, Calls, runCallWith, ht]
+    cases hi : intrinsicResult f lvs with
+    | some v => simp [callTrace, Calls, runCallWith, ht, hi]
+    | none =>
+      simp only [callTrace, ht, hi, Option.isSome_none, Bool.or_self, Bool.false_eq_true, ↓reduceIte] at h ⊢
+      simp only [Calls, runCallWith, ht, hi, Bool.false_eq_true, ↓reduceIte]
+      cases hf : mod_.fns.find? (fun g => g.name == f) with
+      | none =>
+        rw [hf] at h
+        have := h (f, lvs, σ.mem) (by simp)
+        simp only [ask] at this
+        simp only [this, and_self]
+      | some fn =>
+        simp only [hf] at h ⊢
+        split
+        · exact ⟨rfl, rfl⟩
+        rename_i hcc
+        rw [ite_eq_right hcc] at h
+        cases hb : fn.blocks with
+        | nil => exact ⟨rfl, rfl⟩
+        | cons entry rest =>
+          simp only [hb] at h ⊢
+          cases ha : bindArgs { mem := σ.mem, globals := σ.globals } fn.params lvs with
+          | none => exact ⟨rfl, rfl⟩
+          | some σ' =>
+            simp only [ha] at h ⊢
+            obtain ⟨e1, e2⟩ := H.block fn (N + 1) σ' entry h
+            exact ⟨by unfold Calls at e1; rw [e1], e2⟩
+
+/-- The same for `execFn`. -/
+theorem fnTrace_complete {mod_ : LLVMModule} {fn : LLVMFn} {args : List LLVMVal} {fuel : Nat}
+    (h : Agree o o' (fnTrace mod_ fn args fuel o)) :
+    execFn mod_ fn args fuel o' = execFn mod_ fn args fuel o ∧ fnTrace mod_ fn args fuel o' = fnTrace mod_ fn args fuel o := by
+  unfold fnTrace at h ⊢
+  unfold execFn
+  cases hg : initGlobals mod_ with
+  | none => exact ⟨rfl, rfl⟩
+  | some g =>
+    simp only [hg] at h ⊢
+    cases hb : fn.blocks with
+    | nil => exact ⟨rfl, rfl⟩
+    | cons entry rest =>
+      simp only [hb] at h ⊢
+      cases ha : bindArgs { mem := g.1, globals := g.2 } fn.params args with
+      | none => exact ⟨rfl, rfl⟩
+      | some σ =>
+        simp only [ha] at h ⊢
+        obtain ⟨e1, e2⟩ := (callTrace_complete mod_ fuel).block fn fuel σ entry h
+        exact ⟨congrArg calleeResToOutcome e1, e2⟩
+
+end Complete
+
+/-- The instructions `ins`, run from `σ`, and the calls that they make. -/
+def runInstrs (mod_ : LLVMModule) (σ : ExecState) (ins : List LLVMInstr) : Run (ExecOutcome ⊕ ExecState) := fun o N _ =>
+  (instrsTrace (Calls mod_ o N) (callTrace mod_ o N) σ ins, execInstrsBy (Calls mod_ o N) σ ins)
+
+/-- The function `fn`, run from block `b` and state `σ`, and the calls that it makes. -/
+def runBlock (mod_ : LLVMModule) (fn : LLVMFn) (σ : ExecState) (b : LLVMBlock) : Run CalleeRes := fun o N k =>
+  (blockTrace (Calls mod_ o N) (callTrace mod_ o N) fn k σ b, execBlockBy (Calls mod_ o N) fn k σ b)
+
 /-- The result of a run that stopped at a call without an answer. -/
 abbrev stopped : CalleeRes := .ub "unmodeled external call"
 
 /-- The instructions run to one state with `P`, or stop. -/
 def Step (mod_ : LLVMModule) (oracle : Oracle) (Stops : StopsAt) (σ : ExecState) (ins : List LLVMInstr)
     (P : ExecState → Prop) : Prop :=
-  Runs oracle Stops (fun o N _ => execInstrsBy (Calls mod_ o N) σ ins) (.inl (.ub "unmodeled external call")) fun r => ∃ σ', r = .inr σ' ∧ P σ'
+  Runs oracle Stops (runInstrs mod_ σ ins) (.inl (.ub "unmodeled external call")) fun r => ∃ σ', r = .inr σ' ∧ P σ'
 
 variable {mod_ : LLVMModule} {oracle : Oracle} {Stops : StopsAt}
 
+/-- Instructions that run to the same state whatever a call does make no call. -/
+theorem instrsTrace_pure {σ' : ExecState} : ∀ {ins : List LLVMInstr} {σ : ExecState}, (∀ R : RunCall, execInstrsBy R σ ins = .inr σ') →
+    ∀ R RT, instrsTrace R RT σ ins = []
+  | [], _, _, _, _ => rfl
+  | i :: ins, σ, h, R, RT => by
+    have hc : (∃ d ty f args cc ra aa mt, i = .call d ty f args cc ra aa mt) ∨
+        ((∀ R R', stepInstrBy R σ i = stepInstrBy R' σ i) ∧ stepTrace RT σ i = []) := by
+      cases i
+      case call => exact Or.inl ⟨_, _, _, _, _, _, _, _, rfl⟩
+      all_goals exact Or.inr ⟨fun _ _ => rfl, rfl⟩
+    rcases hc with ⟨d, ty, f, args, cc, ra, aa, mt, rfl⟩ | ⟨hR, ht⟩
+    · have := h fun _ _ _ _ _ _ => .inl .outOfFuel
+      simp [execInstrsBy, stepInstrBy] at this
+    · rw [instrsTrace, ht, List.nil_append]
+      cases hs : stepInstrBy R σ i with
+      | inl _ => rfl
+      | inr σ1 => exact instrsTrace_pure (fun R' => by have := h R'; rwa [execInstrsBy, hR R' R, hs] at this) R RT
+
 theorem Step.pure {σ ins P} (σ' : ExecState) (h : ∀ R : RunCall, execInstrsBy R σ ins = .inr σ') (hP : P σ') :
-    Step mod_ oracle Stops σ ins P := Runs.done _ (fun _ _ _ _ => h _) ⟨σ', rfl, hP⟩
+    Step mod_ oracle Stops σ ins P :=
+  Runs.done _ (fun _ _ _ _ => by rw [runInstrs, h, instrsTrace_pure h]) ⟨σ', rfl, hP⟩
 
 theorem Step.mono {σ ins} {P P' : ExecState → Prop} (h : Step mod_ oracle Stops σ ins P) (hP : ∀ σ', P σ' → P' σ') :
     Step mod_ oracle Stops σ ins P' := Runs.mono h fun _ ⟨σ', e, hp⟩ => ⟨σ', e, hP _ hp⟩
@@ -337,12 +598,24 @@ theorem execInstrsBy_append (R : RunCall) : ∀ (a b : List LLVMInstr) (σ : Exe
     | inl _ => rfl
     | inr σ1 => exact execInstrsBy_append R a b σ1
 
+theorem instrsTrace_append (R : RunCall) (RT : CallTrace) : ∀ (a b : List LLVMInstr) (σ : ExecState),
+    instrsTrace R RT σ (a ++ b) = instrsTrace R RT σ a ++ match execInstrsBy R σ a with
+      | .inl _ => []
+      | .inr σ' => instrsTrace R RT σ' b
+  | [], _, _ => rfl
+  | i :: a, b, σ => by
+    simp only [List.cons_append, execInstrsBy, instrsTrace, List.append_assoc]
+    cases stepInstrBy R σ i with
+    | inl _ => rfl
+    | inr σ1 => simp only [instrsTrace_append R RT a b σ1]
+
 theorem Step.append {σ a b P} (h : Step mod_ oracle Stops σ a fun σ1 => Step mod_ oracle Stops σ1 b P) :
     Step mod_ oracle Stops σ (a ++ b) P := by
   refine Runs.bind h (fun o N k _ _ e => ?_) ?_
-  · simp only [execInstrsBy_append, e]
+  · simp only [runInstrs] at e ⊢; simp only [execInstrsBy_append, instrsTrace_append, e, List.append_nil]
   · rintro _ ⟨σ1, rfl, h⟩
-    exact ⟨_, fun o N k _ _ e => by simp only [execInstrsBy_append, e], h⟩
+    exact ⟨_, fun o N k _ _ e => by
+      simp only [runInstrs] at e ⊢; simp only [execInstrsBy_append, instrsTrace_append, e], h⟩
 
 theorem Step.cons {σ i b P} (h : Step mod_ oracle Stops σ [i] fun σ1 => Step mod_ oracle Stops σ1 b P) :
     Step mod_ oracle Stops σ (i :: b) P := Step.append (a := [i]) h
@@ -359,11 +632,11 @@ theorem call_step {σ : ExecState} {d : RegName} {ty : LLVMType}
   subst hev
   refine Runs.call hA (fun o N _ hN ho => ?_) fun er hp => ?_
   · obtain ⟨N, rfl⟩ : ∃ n, N = n + 1 := ⟨N - 1, by omega⟩
-    simp [execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hnf, ho]
+    simp [runInstrs, instrsTrace, stepTrace, callTrace, execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hnf, ho]
   · obtain ⟨lv, hlv⟩ := hd er hp
     refine ⟨_, ⟨_, rfl, er, lv, hp, hlv, rfl⟩, fun o N _ hN ho => ?_⟩
     obtain ⟨N, rfl⟩ : ∃ n, N = n + 1 := ⟨N - 1, by omega⟩
-    simp [execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hnf, ho, hlv]
+    simp [runInstrs, instrsTrace, stepTrace, callTrace, execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hnf, ho, hlv]
 
 /-- A call without a destination of a function that the module only declares. -/
 theorem call_stepV {σ : ExecState} {ty : LLVMType}
@@ -377,7 +650,7 @@ theorem call_stepV {σ : ExecState} {ty : LLVMType}
   refine Runs.call hA (fun o N _ hN ho => ?_) fun er hp => ⟨_, ⟨_, rfl, er, hp, rfl⟩, fun o N _ hN ho => ?_⟩
   all_goals
     obtain ⟨N, rfl⟩ : ∃ n, N = n + 1 := ⟨N - 1, by omega⟩
-    simp [execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hnf, ho]
+    simp [runInstrs, instrsTrace, stepTrace, callTrace, execInstrsBy, stepInstrBy, runCallWith, hi1, hi2, hnf, ho]
 
 /-! ## The environment relation -/
 

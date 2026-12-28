@@ -40,7 +40,7 @@ theorem append_raises : ExtRaises (grow.lookup ·) (· < 2) ext := by
   obtain ⟨⟨v, h'⟩, he, hq⟩ : ∃ r, append h vals = some r ∧ Q r.1 r.2 := hx
   refine ⟨fun v1 h1 => v1 = v ∧ h1 = h', ⟨_, he, rfl, rfl⟩, ?_⟩
   rintro _ _ ⟨rfl, rfl⟩
-  obtain ⟨a, b, x, y, h1, rfl, -, -, -, -, hd, ha⟩ := append_inv he
+  obtain ⟨a, b, x, y, h1, rfl, -, -, -, -, -, hd, ha⟩ := append_inv he
   have R := (raises_dec hc (hv _ (by simp)) hd).alloc hn (by simp) ha
   exact ⟨hq, R.2, R.1⟩
 
@@ -92,7 +92,7 @@ theorem pair_emitted : ∃ llText llEmit fnEmit,
   refine ⟨llText, llEmit, fnEmit, hEmit, hParse, hf, fun xs ys c => hr ▸ ?_⟩
   refine run (· < 2) [] (env c) (heap xs ys) _ (args c) (llArgs c) at8 (mem xs ys) [] (say_adm xs ys c) (obsUp_tree _) rfl
     ⟨⟨_, rfl, rfl⟩, ⟨_, rfl, rfl⟩, ⟨⟨rfl, ?_⟩, word_norm c⟩, trivial⟩ ?_ (say_mem xs ys) (pair_ref xs ys c)
-    (fun _ h => h) append_raises append_tags ?_ ?_ ⟨by decide, fun a ha => Nat.lt_of_lt_of_le ha (show 2 ≤ 4 by decide), fun _ hc _ => hc, ?_⟩
+    (fun _ h => h) append_raises append_tags ?_ ?_ ⟨by decide, fun a ha => Nat.lt_of_lt_of_le ha (show 2 ≤ 4 by decide), fun _ _ => Iff.rfl, ?_⟩
   · show LLVMVal.bits .i8 c = .bits .i8 (BitVec.ofNat 8 (c.setWidth 64).toNat)
     rw [BitVec.ofNat_toNat, BitVec.setWidth_setWidth_of_le _ (by decide), BitVec.setWidth_eq]
   · intro v hv a ha

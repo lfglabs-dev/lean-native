@@ -17,7 +17,7 @@ open LeanNative.Backend.RuntimeAbi LeanNative.Proofs.Lowering.ObjRel LeanNative.
 
 def Ends (mod_ : LLVMModule) (oracle : Oracle) (Stops : StopsAt) (fn : LLVMFn) (σ : ExecState) (b : LLVMBlock)
     (G : CalleeRes → Prop) : Prop :=
-  Runs oracle Stops (fun o N k => execBlockBy (Calls mod_ o N) fn k σ b) stopped G
+  Runs oracle Stops (runBlock mod_ fn σ b) stopped G
 
 /-- Calls never hand back a `returned` outcome as an error, and so no instruction does. -/
 theorem calls_not_returned (mod_ : LLVMModule) (oracle : Oracle) (N : Nat) (s d c r g a rv) :
@@ -51,14 +51,19 @@ theorem Ends.step {fn σ} {b : LLVMBlock} {ins rest P G} (hph : b.phis = []) (h 
     Ends mod_ oracle Stops fn σ { b with body := ins ++ rest } G := by
   refine Runs.bind h (fun o N k _ hk e => ?_) ?_
   · obtain ⟨k, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
-    simp only [execBlockBy, hph, evalPhis, commitPhis, List.map_nil, List.foldl_nil]
-    rw [RtSim.execInstrsBy_append, e]
+    simp only [runInstrs] at e
+    simp only [runBlock, runInstrs, execBlockBy, blockTrace, hph, evalPhis, commitPhis, List.map_nil, List.foldl_nil]
+    rw [RtSim.execInstrsBy_append, instrsTrace_append, e]
+    simp
   · rintro _ ⟨σ', rfl, hp⟩
     refine ⟨_, fun o N k _ hk e => ?_, hk σ' hp⟩
     obtain ⟨k, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
-    simp only [execBlockBy, hph, evalPhis, commitPhis, List.map_nil, List.foldl_nil]
-    rw [RtSim.execInstrsBy_append, e]
+    simp only [runInstrs] at e
+    simp only [runBlock, runInstrs, execBlockBy, blockTrace, hph, evalPhis, commitPhis, List.map_nil, List.foldl_nil]
+    rw [RtSim.execInstrsBy_append, instrsTrace_append, e]
     dsimp only
+    rw [List.append_assoc]
+    congr 1
     cases he : execInstrsBy (Calls mod_ o N) σ' rest with
     | inr _ => rfl
     | inl o' => cases o' with
@@ -70,37 +75,39 @@ theorem Ends.ret {fn σ lbl ty op} {G : CalleeRes → Prop} (h : G (.returned (s
     Ends mod_ oracle Stops fn σ { label := lbl, phis := [], body := [], term := .ret (some (ty, op)) } G := by
   refine Runs.done _ (fun o N k hk => ?_) h
   obtain ⟨k, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
-  simp [execBlockBy, evalPhis, commitPhis, execInstrsBy]
+  simp [runBlock, execBlockBy, blockTrace, nextLabel, evalPhis, commitPhis, execInstrsBy, instrsTrace]
 
 /-- One more block, without calls. -/
 theorem Ends.next {fn σ b σ' b' d} {G : CalleeRes → Prop} (hd : d ≤ 1)
     (e : ∀ R k, execBlockBy R fn (k + 1) σ b = execBlockBy R fn (k + d) σ' b')
+    (t : ∀ R RT k, blockTrace R RT fn (k + 1) σ b = blockTrace R RT fn (k + d) σ' b')
     (h : Ends mod_ oracle Stops fn σ' b' G) : Ends mod_ oracle Stops fn σ b G := by
   refine Runs.map id h (fun K => ⟨K + 1, fun N k hN hk => ⟨N, k - 1 + d, by omega, by omega, fun o => ?_⟩⟩) rfl fun _ g => g
   obtain ⟨k, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
-  exact e _ k
+  exact Prod.ext (t _ _ k) (e _ k)
 
 theorem Ends.br {fn σ lbl t nb} {G : CalleeRes → Prop} (hf : findBlock fn t = some nb)
     (h : Ends mod_ oracle Stops fn { σ with prevBlock := some lbl } nb G) :
     Ends mod_ oracle Stops fn σ { label := lbl, phis := [], body := [], term := .br t } G :=
-  Ends.next (d := 0) (by omega) (fun R k => by simp [execBlockBy, evalPhis, commitPhis, execInstrsBy, hf]) h
+  Ends.next (d := 0) (by omega) (fun R k => by simp [execBlockBy, evalPhis, commitPhis, execInstrsBy, hf])
+    (fun R RT k => by simp [blockTrace, nextLabel, evalPhis, commitPhis, execInstrsBy, instrsTrace, hf]) h
 
 theorem Ends.condBr {fn σ lbl c tL eL nb} {b : Bool} {G : CalleeRes → Prop}
     (hc : evalOperand σ c = .bits .i1 (if b then 1#1 else 0#1)) (hf : findBlock fn (if b then tL else eL) = some nb)
     (h : Ends mod_ oracle Stops fn { σ with prevBlock := some lbl } nb G) :
     Ends mod_ oracle Stops fn σ { label := lbl, phis := [], body := [], term := .condBr c tL eL } G := by
-  refine Ends.next (d := 0) (by omega) (fun R k => ?_) h
-  cases b <;> simp at hf hc <;> simp [execBlockBy, evalPhis, commitPhis, execInstrsBy, hc, hf]
+  refine Ends.next (d := 0) (by omega) (fun R k => ?_) (fun R RT k => ?_) h
+  all_goals cases b <;> simp at hf hc <;>
+    simp [execBlockBy, blockTrace, nextLabel, evalPhis, commitPhis, execInstrsBy, instrsTrace, hc, hf]
 
 /-- The phi nodes of a block, then the block without them. -/
 theorem Ends.phis {fn σ} {b : LLVMBlock} {phis} {G : CalleeRes → Prop} (hb : b.phis = [])
     (h : Ends mod_ oracle Stops fn (commitPhis σ (evalPhis σ σ.prevBlock phis)) b G) :
     Ends mod_ oracle Stops fn σ { b with phis := phis } G := by
-  refine Ends.next (d := 1) (Nat.le_refl _) (fun R k => ?_) h
   have e : commitPhis (commitPhis σ (evalPhis σ σ.prevBlock phis))
       (evalPhis (commitPhis σ (evalPhis σ σ.prevBlock phis)) (commitPhis σ (evalPhis σ σ.prevBlock phis)).prevBlock b.phis) =
       commitPhis σ (evalPhis σ σ.prevBlock phis) := by rw [hb]; rfl
-  simp only [execBlockBy, e]
+  exact Ends.next (d := 1) (Nat.le_refl _) (fun R k => by simp only [execBlockBy, e]) (fun R RT k => by simp only [blockTrace, e]) h
 
 /-! ## The block that lowering opened -/
 

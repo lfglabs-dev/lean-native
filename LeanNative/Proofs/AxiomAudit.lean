@@ -3039,6 +3039,9 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_of
   , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from
   , ``LeanNative.Proofs.Lowering.RtSim.ptrEq_answer
+  , ``LeanNative.Proofs.Lowering.RtSim.callTrace_complete
+  , ``LeanNative.Proofs.Lowering.RtSim.fnTrace_complete
+  , ``LeanNative.Proofs.Lowering.RtSim.Makes.unique
   , ``LeanNative.Proofs.Lowering.RtSim.keeps_true
   , ``LeanNative.Proofs.Lowering.RtSim.keepsN_keeps
   , ``LeanNative.Proofs.Continuity.RtModel.model_laws
@@ -3054,6 +3057,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.RtWitness.say_emitted
   , ``LeanNative.Proofs.Continuity.RtWitness.say_returns
   , ``LeanNative.Proofs.Continuity.RtWitness.say_runs
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_calls
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_alias
   , ``LeanNative.Proofs.Continuity.RtWitness.accepts_append
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_argument
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_result
