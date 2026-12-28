@@ -1239,8 +1239,8 @@ lake env lean --run verification/continuity/MeasureIngestBlockers.lean benchmark
 | count of a persistent object | 31 | 816 | 172 | 1875 | 277 | 3462 |
 | call of a closure | 28 | 167 | 170 | 371 | 340 | 2881 |
 | scalar fields of more than one byte | 10 | 383 | 90 | 749 | 253 | 3073 |
-| del | 0 | 0 | 129 | 1056 | 251 | 2862 |
-| code that ingest refuses because of `unsafe` | 0 | 0 | 112 | 964 | 273 | 3099 |
+| del | 0 | 0 | 129 | 1056 | 252 | 2865 |
+| code that ingest refuses because of `unsafe` | 0 | 0 | 111 | 961 | 273 | 3099 |
 | in the fragment, but not lowered | 0 | 0 | 10 | 88 | 221 | 2597 |
 | another reason (all in `kmeans`) | | | 24 | 88 | | |
 

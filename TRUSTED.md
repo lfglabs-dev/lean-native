@@ -214,7 +214,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 1153 lines\
-`LeanNative/Driver/BuildExe.lean`, 1404 lines
+`LeanNative/Driver/BuildExe.lean`, 1416 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -292,8 +292,12 @@ the runtime.
     inline mark. It also leaves out the order of the parameters of a join point, which the compiler takes from
     a hash table: both sides list them by first use, at the join point and at each jump. For a `while` loop the
     definition may use others of the file; they are compiled there first, with their marks for inlining and
-    specialization and no other attribute, and definitions that have no code of their own, such as `match` functions, are unfolded. It includes the attributes `EmitC` reads for each of these functions and for each
-    toolchain function they call, except the export name of the candidate itself.
+    specialization, and definitions that have no code of their own, such as `match` functions, are unfolded. The
+    only other mark set there is Lean's `markSparseCasesOn`, for the function that Lean makes for a match with a case
+    for all other constructors: the compiler reads the cases from its type and ignores its value. It is set if
+    `Lean.Meta.mkSparseCasesOn`, run there, makes the same type and value. The comparison
+    includes the attributes `EmitC` reads for each of these functions and for each toolchain function they call,
+    except the export name of the candidate itself.
   - With ThinLTO an object holds machine code and bitcode, both from one run of `clang`. The symbol checks read
     the machine code and LLD links the bitcode: both name the same symbols.
 - **Not tested:** Executing project FFI calls (`lean-sys`, `lean-ui`): `build-exe` does not link
