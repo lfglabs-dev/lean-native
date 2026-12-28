@@ -962,8 +962,7 @@ structure UserCode where
   /-- For `f` the right sides of all constants with a type `f = g`: an attribute `csimp` can have been in force for a part of the
       file. The toolchain counts as one definition, with the name `.anonymous`, which no definition has. -/
   equations : NameMap (Array Name) := {}
-  /-- Whether there is an `unsafe` definition, or an `implemented_by` or `init` that names one. Lean lets no body of a
-      safe definition name one. -/
+  /-- Whether there is an `unsafe` definition. -/
   hasUnsafe : Bool := false
   /-- Whether a part of a library cannot be read. -/
   unread : Bool := false
@@ -999,9 +998,7 @@ def UserCode.read (env : Environment) : IO UserCode := do
     catch _ => user := { user with unread := true }
   let add (user : UserCode) (env : Environment) (info : ConstantInfo) : UserCode := Id.run do
     let mut user := user
-    if isUnsafeInfo env info || (Compiler.getImplementedBy? env info.name).any user.isUnsafe ||
-        (getInitFnNameFor? env info.name).any user.isUnsafe then
-      user := { user with hasUnsafe := true }
+    if isUnsafeInfo env info then user := { user with hasUnsafe := true }
     let link (user : UserCode) (f g : Name) :=
       { user with equations := user.equations.insert f ((user.equations.getD f #[]).push g) }
     -- the compiler can take the code under such a name for a part that it made of any definition
@@ -1062,18 +1059,18 @@ def nameOwner? (env : Environment) : Name → Option Name
   | .anonymous => none
 
 /-- The local declarations as ingest and its validator read them, where every one that can hold code of an `unsafe` definition of
-    the program or of a library is marked `unsafe`. A definition is accepted if it reaches no `unsafe` definition and its name is
-    none that the compiler makes. A part that the compiler made has no definition: it is accepted if accepted code calls it and the
-    definition in whose name it begins is not refused, or if it is the `_boxed` part of an accepted function and calls no other.
-    When every library can be read, without `unsafe` definitions and without an `implemented_by` or `init` that names one, nothing
-    changes. -/
+    the program or of a library is marked `unsafe`. Nothing changes if there is no such definition and none of the toolchain's can
+    be reached, and every library can be read. Otherwise a definition is accepted if it reaches no `unsafe` definition and its name
+    is none that the compiler makes. A part that the compiler made has no definition: it is accepted if accepted code calls it and
+    the definition in whose name it begins is not refused, or if it is the `_boxed` part of an accepted function and calls no
+    other. -/
 def policyDecls : CoreM (List (Lean.Compiler.LCNF.Decl .impure)) := do
   let env := (← getEnv).setExporting false
   let decls := ConstFold.localImpureDecls env
   let user ← UserCode.read env
-  if !user.hasUnsafe && !user.unread then return decls
   let (defined, made) := decls.partition (env.contains ·.name)
   let bad ← user.reachUnsafe (defined.map (·.name)).toArray
+  if !user.hasUnsafe && bad.isEmpty then return decls
   let refused (fn : Name) := isMadeName fn || bad.contains fn
   let calls (d : Lean.Compiler.LCNF.Decl .impure) :=
     match d.value with | .code code => collectCalleeNames 16384 code | _ => []

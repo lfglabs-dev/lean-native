@@ -287,6 +287,9 @@ public def good (n : Nat) : Nat := n + 1" [`usesAddress] [`good]
     check `Lean.PrettyPrinter "@[init Lean.PrettyPrinter.registerParserCompilers] public opaque started : Unit
 public def usesStarted (x : Nat) : Nat := let _ := started; x + 1
 public def good (n : Nat) : Nat := n + 1" [`usesStarted] [`good]
+    check `Init "public def unsafeIO.«_unsafe_rec» {α : Type} (_ : IO α) : Except IO.Error α := .error (.userError \"\")
+public def usesRec (x : Nat) : Nat := match unsafeIO.«_unsafe_rec» (pure (x + 10)) with | .ok n => n | .error _ => 0
+public def good (n : Nat) : Nat := n + 1" [`usesRec] [`good]
     IO.FS.removeFile (dir / "GuardLibrary.olean.private")
     check `GuardOver "public def good (n : Nat) : Nat := n + 1" [`good] []
   finally

@@ -213,7 +213,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1144 lines\
+`LeanNative/IR/LCNFIngest.lean`, 1141 lines\
 `LeanNative/Driver/BuildExe.lean`, 1404 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
@@ -236,16 +236,17 @@ the runtime.
   into which `implemented_by` or `csimp` brings it. `LCNFIngest.policyDecls`, which ingest and its validator share,
   refuses each definition from which an `unsafe` definition of the program or of a library can be reached along these
   steps: the constants that a non-theorem definition's body names, `implemented_by`, `init`, a body under the name
-  `_unsafe_rec`, the constructors of a type, and every constant whose type is an equation `f = g`, whether `csimp` is in
-  force or not. It does not ask whether the compiler really moves the code. Types and proofs inside a definition's body
-  count too, so it also refuses definitions that hold no such code. If an equation for a function of the toolchain leads to `unsafe` code, it
-  refuses every definition, and also if it cannot read a library. A definition under a name that the compiler gives to
-  its own parts is refused. A part that the compiler made is accepted only if accepted code calls it and the definition
-  whose name it bears is not refused, or if it is the `_boxed` part of an accepted function and calls no other
-  function. When every library can be read, without `unsafe` definitions and without an `implemented_by` or `init` that
-  names one, nothing is refused.
-  `unsafe` code that only the toolchain's own definitions use is accepted; if a definition of the program or of a
-  library names an `unsafe` definition of the toolchain, it is refused.
+  `_unsafe_rec` and the definition that such a name stands for, the constructors of a type, and every constant whose
+  type is an equation `f = g`, whether `csimp` is in force or not. It does not ask whether the compiler really moves
+  the code. Types and proofs inside a definition's body count too, so it also refuses definitions that hold no such
+  code. If an equation for a function of the toolchain leads to `unsafe` code, it refuses every definition, and also
+  if it cannot read a library. When every library can be read, and no definition of the program or of a library is
+  `unsafe` or reaches an `unsafe` definition along those steps, nothing is refused. If anything is refused, then so is
+  each definition under a name that the compiler gives to its own parts, and a part that the compiler made is accepted
+  only if accepted code calls it and the definition whose name it bears is not refused, or if it is the `_boxed` part
+  of an accepted function and calls no other function. `unsafe` code that only the toolchain's own definitions use is
+  accepted; if a definition of the program or of a library reaches an `unsafe` definition of the toolchain along those
+  steps, it is refused.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
