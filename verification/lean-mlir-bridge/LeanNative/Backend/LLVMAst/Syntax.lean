@@ -198,7 +198,7 @@ inductive LLVMInstr where
   | getelementptr : RegName → Bool → LLVMType → Operand → List (IntWidth × Operand) →
       (as_ : AddrSpace := 0) → LLVMInstr
   | select : RegName → Operand → LLVMType → Operand → Operand → LLVMInstr
-  /-- `must` prints `musttail`: LLVM then reuses the frame of the caller at every optimization level, or refuses the module. The
+  /-- `must` prints `musttail`: LLVM guarantees that a recursive cycle of such calls does not cause unbounded stack growth. The
   value of the call is the same; `Eval` has no stack and ignores the mark. -/
   | call : Option RegName → LLVMType → GlobalSym → List (LLVMType × Operand) →
       (cc : CallingConv := .ccc) → (retExtAttr : Option ParamAttr := none) →
