@@ -227,6 +227,7 @@ import LeanNative.Proofs.Lowering.LowerNoAlloca
 import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
 import LeanNative.Proofs.Continuity.RtWitness
+import LeanNative.Proofs.Continuity.RtCountWitness
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -3066,6 +3067,18 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_swapped
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_count
   , ``LeanNative.Proofs.Continuity.RtWitness.rejects_start
+  , ``LeanNative.Proofs.Lowering.RtSim.keeps_of_incs
+  , ``LeanNative.Proofs.Lowering.RtSim.inc_leaves
+  , ``LeanNative.Proofs.Lowering.RtSim.loop_refused
+  , ``LeanNative.Proofs.Lowering.RtSim.loop_runs
+  , ``LeanNative.Proofs.Lowering.RtSim.loop_leaves
+  , ``LeanNative.Proofs.Continuity.keeps_of_countsOK
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts
+  , ``LeanNative.Proofs.Continuity.RtWitness.append_raises
+  , ``LeanNative.Proofs.Continuity.RtWitness.pair_ok
+  , ``LeanNative.Proofs.Continuity.RtWitness.pair_emitted
+  , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_say
+  , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_small
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law

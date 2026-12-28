@@ -17,7 +17,9 @@ python3 -B verification/continuity/trusted_size.py --base origin/main
 ```
 
 How many native functions meet the decided premise of `pipeline_emit_llvm_rt_from`, the theorem about emitted code that calls
-the runtime, and what blocks the others (requires a build of `LeanNativeProofs`). The set is the one that `Measure.lean` calls
+the runtime, how many of them pass `countsOK`, the check of `pipeline_emit_llvm_rt_counts` that no count gets too large, and
+what blocks the others (requires a build of `LeanNativeProofs`). `readBounds` in the script has the bounds for declared functions;
+they were read in the C code and are not proved. The set is the one that `Measure.lean` calls
 native; the counts of functions that `main` reaches are parts of it:
 
 ```sh

@@ -44,6 +44,7 @@ import LeanNative.Proofs.Lowering.RtJoin
 import LeanNative.Proofs.Lowering.RtInstr
 import LeanNative.Proofs.Lowering.RtScope
 import LeanNative.Proofs.Lowering.RtSim
+import LeanNative.Proofs.Lowering.RtCounts
 import LeanNative.Proofs.Lowering.PipeLowerJP
 import LeanNative.Proofs.Continuity.SelectionAndLookup
 import LeanNative.Proofs.Continuity.AttrContinuity
@@ -97,6 +98,8 @@ import LeanNative.Proofs.Continuity.RtEmit
 import LeanNative.Proofs.Continuity.RtNorm
 import LeanNative.Proofs.Continuity.RtModel
 import LeanNative.Proofs.Continuity.RtWitness
+import LeanNative.Proofs.Continuity.RtCount
+import LeanNative.Proofs.Continuity.RtCountWitness
 import LeanNative.Proofs.Continuity.ParsedObjRuntime
 import LeanNative.Proofs.Lowering.LowerWideDiv
 import LeanNative.Proofs.Lowering.PerceusCertProofs

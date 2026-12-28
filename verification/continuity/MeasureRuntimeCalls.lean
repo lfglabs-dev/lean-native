@@ -88,6 +88,22 @@ from `SPEC_CARDS/WAVE2B_PASSES_EQUIV_OPTIMIZE.md`; that the list is complete is 
 def looksAtAddresses : List String :=
   ["lean_native_rt_unbox", "lean_native_rt_unbox_uint32", "lean_native_rt_ptr_eq", "lean_native_rt_st_ref_ptr_eq"]
 
+/-- How often a declared function raises the count of one object, for `ExtRaises`: read in `lean.h` and in `object.cpp` of Lean
+4.37.1 for every argument, not proved. `nat_mod` returns a large first argument again for the divisor 0, and the reads of an
+array return an element or, out of bounds, the default value, with a new reference. Not here:
+- `array_push`, `array_set`, `array_pop` and the like: a copy of a shared array takes a reference for each place where an
+  object stands in it, so there is no bound for all arrays. `mk_array` takes as many as the array is long.
+- `apply_*` and the functions that stock Lean compiles (`l_*`): not read.
+- `get_stdout`, `get_stderr` and the constants (`__lnir_const_*`): they return a persistent object, so no bound is right. -/
+def readBounds : Bounds :=
+  (["nat_add", "nat_sub", "nat_mul", "nat_div", "nat_shiftr", "nat_log2", "nat_dec_eq", "nat_dec_lt", "nat_dec_le",
+    "uint32_to_nat", "uint64_to_nat", "uint64_of_nat", "usize_of_nat", "box", "unbox", "is_scalar",
+    "ctor_set", "ctor_set_uint8", "ctor_set_uint32", "ctor_set_uint64", "array_size", "array_get_size",
+    "array_fget_borrowed", "array_uget_borrowed", "mk_empty_array_with_capacity", "sarray_size", "byte_array_size",
+    "byte_array_fget", "string_append", "string_push", "string_length", "string_utf8_byte_size", "string_hash",
+    "string_dec_eq", "string_to_utf8"].map (s!"lean_native_rt_{·}", 0)) ++
+  (["nat_mod", "array_get", "array_fget", "array_get_borrowed"].map (s!"lean_native_rt_{·}", 1))
+
 structure Row where
   file : String
   name : String
@@ -107,7 +123,18 @@ structure Row where
   declared : List String
   /-- `callsLawful` for the whole module and all functions but `looksAtAddresses`. -/
   addresses : Bool
+  /-- The bound of `countsOK` for the function, if it passes without a declared function. -/
+  boundAlone : Option Nat
+  /-- The same with `readBounds`: then `ExtRaises` is assumed for them. -/
+  boundRead : Option Nat
+  /-- `boundRead` if every declared function that it reaches had the bound 0. Without it, a loop raises a count. -/
+  boundIfFree : Option Nat
   deriving ToJson
+
+/-- The bound of `f` that `countsOK` accepts, if there is one. -/
+def boundOf (m : Module) (grow : Bounds) (T : List String) (f : String) : Option Nat :=
+  let W := findBounds m grow T
+  if countsOK m grow W then W.lookup f else none
 
 def ofFile (file : String) : CoreM (List Row) := do
   let (raw, fallbacks) ← Driver.BuildExe.ingestValidatedForMode file .hybrid
@@ -146,7 +173,10 @@ def ofFile (file : String) : CoreM (List Row) := do
       callees := T.filter fun g => g != f && !(why sig T g).isEmpty
       defaults := T.any fun g => (why sig T g).contains "cases on an object: default"
       notEmitted := T.filter fun g => (sel.findDecl? g).isNone
-      declared := (sig.map (·.1)).eraseDups }
+      declared := (sig.map (·.1)).eraseDups
+      boundAlone := boundOf opt [] T f
+      boundRead := boundOf opt readBounds T f
+      boundIfFree := boundOf opt ((sig.map (·.1)).eraseDups.map (·, 0)) T f }
 
 /-- The entries of `xs`, most frequent first. -/
 def ranked (xs : List String) : Json :=
@@ -163,6 +193,11 @@ def summary (rows : List Row) (way : String) : Json :=
     ("refused only for what it reaches", count fun r => !r.ok && r.body.isEmpty),
     ("has or reaches an object cases with a default", count (·.defaults)),
     ("reaches a function that is not emitted", count fun r => !r.notEmitted.isEmpty),
+    ("countsOK", count (·.boundAlone.isSome)), ("countsOK with readBounds", count (·.boundRead.isSome)),
+    ("rtEmitOK and countsOK", count fun r => r.ok && r.boundAlone.isSome),
+    ("rtEmitOK and countsOK with readBounds", count fun r => r.ok && r.boundRead.isSome),
+    ("a loop or a recursion raises a count", count (·.boundIfFree.isNone)),
+    ("declared functions without a bound", ranked (rows.flatMap fun r => r.declared.filter fun f => (List.lookup f readBounds).isNone)),
     ("reasons in the body", ranked (rows.flatMap (·.body))),
     ("functions reached and not emitted", ranked (rows.flatMap (·.notEmitted))),
     ("declared functions of accepted functions", ranked ((rows.filter (·.ok)).flatMap (·.declared)))]
