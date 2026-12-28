@@ -1161,7 +1161,9 @@ theorem paramFold_presJ : ∀ (ps : List Param) (b : LowerState × List LLVMPara
 theorem jCode_decl_labels {cl tp localSigs ext fuel d fn exts}
     (hjc : jCode cl tp [] d.body = true)
     (hl : lowerDeclToFn localSigs d fuel ext = some (fn, exts)) : LabelsNodup fn := by
-  simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at hl
+  obtain ⟨g, hg, rfl⟩ := lowerDeclToFn_inv hl; replace hl := hg
+  rw [labelsNodup_markFn]
+  simp only [lowerDeclToFnRaw, List.forIn_pure_yield_eq_foldl] at hl
   split at hl
   · simp at hl
   · have hfold : List.foldl (fun (b : LowerState × List LLVMParam) (a : Param) =>

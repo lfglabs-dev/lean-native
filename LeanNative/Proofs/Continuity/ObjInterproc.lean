@@ -540,7 +540,8 @@ theorem obj_decl_simN {localSigs ext fuel d fn exts vals args env prog h Q} {ora
       VRel φ' ty v lv ∧ HeapMemS φ' h' mem' ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d.retTy := by
   simp only [noUsizeUnitDecl, Bool.and_eq_true] at hnu
   obtain ⟨⟨hpp, hretN⟩, hcn⟩ := hnu
-  simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at hl
+  obtain ⟨g, hg, rfl⟩ := lowerDeclToFn_inv hl; replace hl := hg
+  simp only [lowerDeclToFnRaw, List.forIn_pure_yield_eq_foldl] at hl
   split at hl
   · simp at hl
   · have hE0 : EnvLLO φ ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body } : LowerState) []
@@ -576,9 +577,9 @@ theorem obj_decl_simN {localSigs ext fuel d fn exts vals args env prog h Q} {ora
           applyLatchMarks_nil, Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨rfl, rfl⟩ := hl
         rw [h4] at hbl
-        refine ⟨{ label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
-          σ, evalTypedOperand σ' (llvmTypeOfLNIR d.retTy) op, σ'.mem, v, ty, h', φ', by simp [hbl], by simpa [h1] using h2, ?_, hQ, ?_, H', ht⟩
-        · intro j; simp [execBlockBy, evalPhis, commitPhis, hx]
+        refine ⟨markBlock _ { label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
+          σ, evalTypedOperand σ' (llvmTypeOfLNIR d.retTy) op, σ'.mem, v, ty, h', φ', markFn_blocks (bs := []) hbl, by simpa [markFn, h1] using h2, ?_, hQ, ?_, H', ht⟩
+        · intro j; refine (execBlockBy_markFn ..).trans ?_; simp [execBlockBy, evalPhis, commitPhis, hx]
         · exact hv
 
 
@@ -1415,7 +1416,7 @@ theorem step_congr_of_RC {oracle : Oracle} {k : Nat} {m1 m2 : LLVMModule}
     (σ : ExecState) (i : LLVMInstr) :
     stepInstrBy (RC oracle m1 k) σ i = stepInstrBy (RC oracle m2 k) σ i := by
   cases i with
-  | call dst retTy callee args cc _ _ =>
+  | call dst retTy callee args cc _ _ _ =>
     show RC oracle m1 k σ dst cc retTy callee _ = RC oracle m2 k σ dst cc retTy callee _
     exact hrc _ _ _ _ _ _
   | _ => rfl

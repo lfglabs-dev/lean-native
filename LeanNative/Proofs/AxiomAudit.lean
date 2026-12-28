@@ -223,6 +223,7 @@ import LeanNative.Transform.Eligible.Pipeline
 import LeanNative.Driver.ClangRemarks
 import LeanNative.Transform.Replace.Decode
 import LeanNative.Proofs.Lowering.ObjLawCex
+import LeanNative.Proofs.Lowering.LowerNoAlloca
 import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
 
@@ -2298,6 +2299,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Tests.RV32Anf.chiMutant_rejected
   , ``LeanNative.Proofs.Lowering.LowerSim.altsJ_sim
   , ``LeanNative.Proofs.Lowering.LowerSim.jCode_sim
+  , ``LeanNative.Proofs.Lowering.LowerSim.execBlockBy_markFn
+  , ``LeanNative.Proofs.Lowering.LowerSim.lowerDeclToFn_musttail
+  , ``LeanNative.Proofs.Lowering.LowerSim.selfTail_attrs
+  , ``LeanNative.Proofs.Lowering.LowerSim.lowerDeclToFn_no_alloca
   , ``LeanNative.Proofs.Lowering.LowerSim.jCode_decl_sim
   , ``LeanNative.Proofs.Lowering.LowerSim.jCode_execFn
   , ``LeanNative.Proofs.Lowering.LowerSim.lower_sim_callJ_closed

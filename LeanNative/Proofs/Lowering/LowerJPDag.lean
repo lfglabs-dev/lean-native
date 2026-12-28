@@ -1431,7 +1431,8 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
       (∀ k, jFuel [] d.body ≤ k → execBlockBy R fn (k + 1) σ entry = .returned (some lv) mem') ∧
       Q v h ∧ ValLL ty v lv ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d.retTy ∧
       tp ty = true ∧ ValNorm v := by
-  simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at hl
+  obtain ⟨g, hg, rfl⟩ := lowerDeclToFn_inv hl; replace hl := hg
+  simp only [lowerDeclToFnRaw, List.forIn_pure_yield_eq_foldl] at hl
   split at hl
   · simp at hl
   · have hE0 : EnvLL ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body } : LowerState) []
@@ -1564,11 +1565,12 @@ theorem jCode_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h 
               dsimp only at hfindHd
               rw [hfind1] at hfindHd
               cases hfindHd
-              refine ⟨markOne (latchPreds st2.allJps) entryBlk,
-                  restFn.map (markOne (latchPreds st2.allJps)),
-                  σ, lv, mem', v, ty, ?_, by simpa [h1] using h2, ?_, b5, b6, b7, b8, b9⟩
-              · simp [applyLatchMarks_eq_map, List.map_cons, entryBlk, List.nil_append]
+              refine ⟨markBlock _ (markOne (latchPreds st2.allJps) entryBlk),
+                  (restFn.map (markOne (latchPreds st2.allJps))).map (markBlock _),
+                  σ, lv, mem', v, ty,
+                  markFn_blocks (by simp [applyLatchMarks_eq_map, List.map_cons, entryBlk, List.nil_append]), by simpa [markFn, h1] using h2, ?_, b5, b6, b7, b8, b9⟩
               · intro k hk
+                refine (execBlockBy_markFn ..).trans ?_
                 rw [applyLatchMarks_eq_map]
                 have hmark :=
                   execBlockBy_mark R (latchPreds st2.allJps) fnOut (k + 1) σ entryBlk

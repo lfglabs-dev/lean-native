@@ -323,7 +323,8 @@ theorem sl_decl_sim {localSigs ext fuel d fn exts vals args env prog h Q} (R : R
     ∃ entry σ lv mem' v ty, fn.blocks = [entry] ∧ bindArgs { mem := mem, globals := globals } fn.params args = some σ ∧
       execBlockBy R fn (k + 1) σ entry = .returned (some lv) mem' ∧ Q v h ∧ ValLL ty v lv ∧
       llvmTypeOfLNIR ty = llvmTypeOfLNIR d.retTy := by
-  simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at hl
+  obtain ⟨g, hg, rfl⟩ := lowerDeclToFn_inv hl; replace hl := hg
+  simp only [lowerDeclToFnRaw, List.forIn_pure_yield_eq_foldl] at hl
   split at hl
   · simp at hl
   · have hE0 : EnvLL ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body } : LowerState) [] { mem := mem, globals := globals } := by
@@ -351,8 +352,9 @@ theorem sl_decl_sim {localSigs ext fuel d fn exts vals args env prog h Q} (R : R
           applyLatchMarks_nil, Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨rfl, rfl⟩ := hl
         rw [h4] at hbl
-        refine ⟨{ label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
-          σ, _, σ'.mem, v, ty, by simp [hbl], by simpa [h1] using h2, ?_, hQ, hv, ht⟩
+        refine ⟨markBlock _ { label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
+          σ, _, σ'.mem, v, ty, markFn_blocks (bs := []) hbl, by simpa [markFn, h1] using h2, ?_, hQ, hv, ht⟩
+        refine (execBlockBy_markFn ..).trans ?_
         simp [execBlockBy, evalPhis, commitPhis, hx]
 
 /-- `sl_decl_sim` through `execFn`, with every amount of fuel above zero. -/

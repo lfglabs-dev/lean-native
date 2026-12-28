@@ -355,11 +355,11 @@ def ppInstr : LLVMInstr → String
     "%" ++ dst ++ " = " ++ ppGEP inbounds_ ty baseOp idxs as_
   | .select dst condOp ty tOp eOp =>
     "%" ++ dst ++ " = select i1 " ++ ppVal condOp ++ ", " ++ ppTypedOperand ty tOp ++ ", " ++ ppTypedOperand ty eOp
-  | .call dst? retTy callee args cc retExtAttr argExtAttrs =>
+  | .call dst? retTy callee args cc retExtAttr argExtAttrs must =>
     let lhs := match dst? with | none => "" | some dst => "%" ++ dst ++ " = "
     let argStr := ppCallArgs args argExtAttrs
     let ccStr := if cc == .ccc then "" else ppCC cc ++ " "
-    lhs ++ "call " ++ ccStr ++ ppRetExtAttr retExtAttr ++ ppType retTy ++ " @" ++ callee ++
+    lhs ++ (if must then "musttail call " else "call ") ++ ccStr ++ ppRetExtAttr retExtAttr ++ ppType retTy ++ " @" ++ callee ++
       "(" ++ argStr ++ ")"
   | .atomicrmw dst op ptrOp ty valOp ord align as_ =>
     "%" ++ dst ++ " = atomicrmw " ++ ppRMW op ++ " " ++ ppPtr as_ ++ " " ++ ppVal ptrOp ++ ", " ++ ppTypedOperand ty valOp ++

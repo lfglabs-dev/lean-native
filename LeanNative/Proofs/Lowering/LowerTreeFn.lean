@@ -57,6 +57,9 @@ end
 /-- The checked condition: block labels are pairwise distinct. -/
 def LabelsNodup (fn : LLVMFn) : Prop := (fn.blocks.map (·.label)).Nodup
 
+theorem labelsNodup_markFn {fn : LLVMFn} : LabelsNodup (markFn fn) ↔ LabelsNodup fn := by
+  simp only [LabelsNodup, markFn, List.map_map]; rfl
+
 theorem find_of_nodup : ∀ (l : List LLVMBlock), (l.map (·.label)).Nodup → ∀ b ∈ l,
     l.find? (fun x => x.label == b.label) = some b
   | [], _, b, hb => by simp at hb
@@ -97,7 +100,8 @@ theorem tree_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h Q
       bindArgs { mem := mem, globals := globals } fn.params args = some σ ∧
       (∀ k, fuel ≤ k → execBlockBy R fn (k + 1) σ entry = .returned (some lv) mem') ∧ Q v h ∧
       ValLL ty v lv ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d.retTy ∧ tp ty = true ∧ ValNorm v := by
-  simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at hl
+  obtain ⟨g, hg, rfl⟩ := lowerDeclToFn_inv hl; replace hl := hg
+  simp only [lowerDeclToFnRaw, List.forIn_pure_yield_eq_foldl] at hl
   split at hl
   · simp at hl
   · have hE0 : EnvLL ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body } : LowerState) [] { mem := mem, globals := globals } := by
@@ -124,7 +128,7 @@ theorem tree_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h Q
         simp only [drain_nil _ _ _ _ hj0, attach_nil _ hj0, hj0, latchPreds_nil,
           applyLatchMarks_nil, Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨rfl, rfl⟩ := hl
-        have hF : FnHas _ st1.blocks := fnHas_of_nodup hnd
+        have hF : FnHas _ st1.blocks := fnHas_of_nodup (labelsNodup_markFn.1 hnd)
         obtain ⟨blk, lv, mem', v, ty, b1, b2, -, b4, b5, b6, b7, b8, b9⟩ :=
           tree_sim _ R prog [] _ cl tp localSigs ext HC (f + 1) "entry" [] _ d.body st1 env h Q σ σ htc hst1 rfl h3 hO hF
             (paramFold_sigs d.params _).1 (paramFold_sigs d.params _).2
@@ -137,7 +141,8 @@ theorem tree_decl_sim {cl tp localSigs ext fuel d fn exts vals args env prog h Q
         simp only at hhd
         rw [hhd] at hblk
         cases hblk
-        exact ⟨_, rest, σ, lv, mem', v, ty, hsh, by simpa [h1] using h2, b4, b5, b6, b7, b8, b9⟩
+        exact ⟨markBlock _ _, rest.map (markBlock _), σ, lv, mem', v, ty, markFn_blocks hsh, by simpa [markFn, h1] using h2,
+          fun k hk => (execBlockBy_markFn ..).trans (b4 k hk), b5, b6, b7, b8, b9⟩
 
 /-- `tree_decl_sim` through `execFn`. -/
 theorem tree_execFn {cl tp localSigs ext fuel d fn exts vals args env prog h Q} (ll : LLVMModule)

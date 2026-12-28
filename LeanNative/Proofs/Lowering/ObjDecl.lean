@@ -63,7 +63,8 @@ theorem obj_decl_sim {localSigs ext fuel d fn exts vals args env prog h Q} {orac
       bindArgs { mem := mem, globals := globals } fn.params args = some σ ∧
       (∀ j, execBlockBy (RC oracle mod_ k) fn (j + 1) σ entry = .returned (some lv) mem') ∧ Q v h' ∧
       VRel φ' ty v lv ∧ HeapMemS φ' h' mem' ∧ llvmTypeOfLNIR ty = llvmTypeOfLNIR d.retTy := by
-  simp only [lowerDeclToFn, List.forIn_pure_yield_eq_foldl] at hl
+  obtain ⟨g, hg, rfl⟩ := lowerDeclToFn_inv hl; replace hl := hg
+  simp only [lowerDeclToFnRaw, List.forIn_pure_yield_eq_foldl] at hl
   split at hl
   · simp at hl
   · have hE0 : EnvLLO φ ({ localSigs := localSigs, externSigs := ext, armCountdown := guardedCountdown d.body } : LowerState) []
@@ -95,9 +96,9 @@ theorem obj_decl_sim {localSigs ext fuel d fn exts vals args env prog h Q} {orac
           applyLatchMarks_nil, Option.some.injEq, Prod.mk.injEq] at hl
         obtain ⟨rfl, rfl⟩ := hl
         rw [h4] at hbl
-        refine ⟨{ label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
-          σ, evalTypedOperand σ' (llvmTypeOfLNIR d.retTy) op, σ'.mem, v, ty, h', φ', by simp [hbl], by simpa [h1] using h2, ?_, hQ, ?_, H', ht⟩
-        · intro j; simp [execBlockBy, evalPhis, commitPhis, hx]
+        refine ⟨markBlock _ { label := "entry", phis := [], body := more, term := .ret (some (llvmTypeOfLNIR d.retTy, op)) },
+          σ, evalTypedOperand σ' (llvmTypeOfLNIR d.retTy) op, σ'.mem, v, ty, h', φ', markFn_blocks (bs := []) hbl, by simpa [markFn, h1] using h2, ?_, hQ, ?_, H', ht⟩
+        · intro j; refine (execBlockBy_markFn ..).trans ?_; simp [execBlockBy, evalPhis, commitPhis, hx]
         · exact hv
 
 /-- `obj_decl_sim` through `execFn` with the runtime-shim oracle. -/

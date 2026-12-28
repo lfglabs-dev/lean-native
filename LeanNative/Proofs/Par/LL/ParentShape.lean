@@ -430,7 +430,7 @@ theorem readOp_call {r : RegName} {g : GlobalSym} {a : List (LLVMType × Operand
   split <;> first | rfl | simp only [h1, h2, h3, ite_false]
 
 theorem parent_code {f : String} {p : Plan} {W minN : Nat} {sigs exts : Sigs} {g : LLVMFn} {xs : List String} (hc : codeOk p W = true) (hf : p.finish.fresh < 249)
-    (h : lowerDeclToFn sigs (parDecl f p W minN) (externSigs := exts) = some (g, xs)) :
+    (h : lowerDeclToFnRaw sigs (parDecl f p W minN) (externSigs := exts) = some (g, xs)) :
     ∃ b E0 Ls E, tR p + 2 ≤ b ∧ LastOk p (.reg (varReg 4 (tR p + 1))) E0 ∧ Ls.length = W ∧ Links p W (nR p) (wC W) E Ls 0 (b + 3 * W) (wC p.seed) ∧
       ({ onBlocks readOp g with blocks := (onBlocks readOp g).blocks.map fun b => { b with body := b.body.map (redirect f) } } : LLVMFn) =
       { retTy := retT p, name := f, params := [argR p], blocks := parentBlocks f p W minN b E0 E (Ls.map Link.low) } := by

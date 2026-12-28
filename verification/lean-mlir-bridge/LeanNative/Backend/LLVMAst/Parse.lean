@@ -135,7 +135,7 @@ def WellFormedInstr : LLVMInstr → Prop
   | .select dst condOp ty tOp eOp =>
     ValidIdent dst ∧ WellFormedRawOp (.int .i1) condOp ∧
       WellFormedOp ty tOp ∧ WellFormedOp ty eOp
-  | .call dst? _ callee args _ retExtAttr argExtAttrs =>
+  | .call dst? _ callee args _ retExtAttr argExtAttrs _ =>
     (∀ d, dst? = some d → ValidIdent d) ∧ ValidIdent callee ∧
       (∀ p ∈ args, WellFormedOp p.1 p.2) ∧
       KnownCallExtAttrs args retExtAttr argExtAttrs
@@ -563,7 +563,7 @@ def parseCallArgsFast (cs : List Char) : Option ((List (LLVMType × Operand) × 
 @[csimp] theorem parseCallArgsFull_eq_fast : @parseCallArgsFull = @parseCallArgsFast := by
   funext cs; exact (parseCallArgsBy_eq (' ' :: cs) cs).symm
 
-def parseCallRest (dst? : Option RegName) (cs : List Char) : Option (LLVMInstr × List Char) := do
+def parseCallRest (dst? : Option RegName) (cs : List Char) (must : Bool := false) : Option (LLVMInstr × List Char) := do
   let (cc, r1) := parseCallCC cs
   let (retExtAttr, r1b) := parseExtAttrPrefix r1
   let (retTy, r2) ← parseTypeFull r1b
@@ -572,7 +572,7 @@ def parseCallRest (dst? : Option RegName) (cs : List Char) : Option (LLVMInstr �
   let r5 ← parseLit ['('] r4
   let (q, r6) ← parseCallArgsFull r5
   let pa := if q.1.isEmpty then [] else if q.2.all (fun a => a.isNone) then [] else q.2
-  some (.call dst? retTy callee q.1 cc retExtAttr pa, r6)
+  some (.call dst? retTy callee q.1 cc retExtAttr pa must, r6)
 
 def parseMaskItems : Nat → List Char → Option (List Nat × List Char)
   | 0, _ => none
@@ -861,6 +861,7 @@ def parseDstInstrRhs (dst : RegName) (cs : List Char) : Option (LLVMInstr × Lis
     let ((ty2, eOp), r5) ← parseTypedOp r4
     if ty == ty2 then some (.select dst condOp ty tOp eOp, r5) else none
   | 'c' :: 'a' :: 'l' :: 'l' :: ' ' :: rest => parseCallRest (some dst) rest
+  | 'm' :: 'u' :: 's' :: 't' :: 't' :: 'a' :: 'i' :: 'l' :: ' ' :: 'c' :: 'a' :: 'l' :: 'l' :: ' ' :: rest => parseCallRest (some dst) rest true
   | 'a' :: 't' :: 'o' :: 'm' :: 'i' :: 'c' :: 'r' :: 'm' :: 'w' :: ' ' :: rest => do
     let (rmw, r1) ← parseRMW rest
     let r2 ← parseLit [' '] r1
@@ -929,6 +930,7 @@ def parseInstr (cs : List Char) : Option (LLVMInstr × List Char) :=
   match cs with
   | 's' :: 't' :: 'o' :: 'r' :: 'e' :: rest => (parseStoreMonotonic rest).or (parsePlainStore rest)
   | 'c' :: 'a' :: 'l' :: 'l' :: ' ' :: rest => parseCallRest none rest
+  | 'm' :: 'u' :: 's' :: 't' :: 't' :: 'a' :: 'i' :: 'l' :: ' ' :: 'c' :: 'a' :: 'l' :: 'l' :: ' ' :: rest => parseCallRest none rest true
   | '%' :: rest => do
     let (dst, r1) ← parseIdent rest
     let r2 ← parseLit [' ', '=', ' '] r1

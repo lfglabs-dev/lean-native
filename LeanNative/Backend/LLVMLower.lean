@@ -1122,8 +1122,35 @@ def attachJPPhis (st : LowerState) : Option (List LLVMBlock) :=
           { dst := jpPhiReg info.uid p.id, ty := llvmTypeOfLNIR p.ty, incomings := inc : PhiNode }
         some { blk with phis := phis }
 
-/-- Lower a single `LNIR0.Decl` to an `LLVMAst.LLVMFn` + required `RuntimeShimAbi` externs. -/
-def lowerDeclToFn (localSigs : List (String × List LNIRType × LNIRType))
+def setMust (must : Bool) : LLVMInstr → LLVMInstr
+  | .call dst? ty callee args cc ra aa _ => .call dst? ty callee args cc ra aa must
+  | i => i
+
+/-- Does this last instruction of a block call `fn` itself with the prototype of `fn`, and does the block return its result? LLVM
+demands for `musttail`: the same convention, the same parameter and return types, the same ABI attributes, and `ret` next. No side has an
+attribute here; `ExtAttrs.annotateExtAttrs` later gives both sides the same ones (`LowerTail.selfTail_attrs`). -/
+def isSelfTail (fn : LLVMFn) (term : Terminator) : LLVMInstr → Bool
+  | .call (some d) ty callee args .ccc ra aa _ =>
+    callee == fn.name && fn.cc == .ccc && ty == fn.retTy && args.map (·.1) == fn.params.map (·.ty) &&
+      ra.isNone && fn.retExtAttr.isNone && aa.isEmpty && fn.params.all (·.attrs.isEmpty) && term == .ret (some (ty, .reg d))
+  | _ => false
+
+/-- `musttail` for a self call in tail position and for no other call. -/
+def markLast (fn : LLVMFn) (term : Terminator) : List LLVMInstr → List LLVMInstr
+  | [] => []
+  | [i] => [setMust (isSelfTail fn term i) i]
+  | i :: is => setMust false i :: markLast fn term is
+
+def markBlock (fn : LLVMFn) (b : LLVMBlock) : LLVMBlock :=
+  { b with body := markLast fn b.term b.body }
+
+/-- **A self call in tail position is a `musttail` call.** Stock C jumps back to the start of the function (`EmitC.emitTailCall`);
+without the mark the constant stack would hang on an optional pass of LLVM. -/
+def markFn (fn : LLVMFn) : LLVMFn :=
+  { fn with blocks := fn.blocks.map (markBlock fn) }
+
+/-- `lowerDeclToFn` before its self tail calls are marked. -/
+def lowerDeclToFnRaw (localSigs : List (String × List LNIRType × LNIRType))
     (d : LNIR0.Decl) (fuel : Nat := 4096)
     (externSigs : List (String × List LNIRType × LNIRType) := []) : Option (LLVMFn × List String) := do
   if !hasNoDupNat (d.params.map (·.id)) then none
@@ -1150,6 +1177,12 @@ def lowerDeclToFn (localSigs : List (String × List LNIRType × LNIRType))
       blocks := applyLatchMarks (latchPreds st2.allJps) blocks
     }
     some (fn, st2.externs)
+
+/-- Lower a single `LNIR0.Decl` to an `LLVMAst.LLVMFn` + required `RuntimeShimAbi` externs. -/
+def lowerDeclToFn (localSigs : List (String × List LNIRType × LNIRType))
+    (d : LNIR0.Decl) (fuel : Nat := 4096)
+    (externSigs : List (String × List LNIRType × LNIRType) := []) : Option (LLVMFn × List String) :=
+  (lowerDeclToFnRaw localSigs d fuel externSigs).map fun r => (markFn r.1, r.2)
 
 /-- Fail-closed roundtrip self-verification through `LLVMAst.PP.ppModule` + `LLVMAst.parseModule`. -/
 def verifyModuleRoundtrip (llMod : LLVMModule) : Option LLVMModule :=

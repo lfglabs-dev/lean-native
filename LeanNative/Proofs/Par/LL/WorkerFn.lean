@@ -181,7 +181,7 @@ theorem chunkK_wf {p : Plan} (h : p.ok = true) : (chunkK p).wf = true := by
 /-- The worker returns the value of its chunk. In memory are its arguments `as` and the arrays they point to. -/
 theorem worker_gives {ll : LLVMModule} {f : String} {p : Plan} {sigs exts : Sigs} {g0 g : LLVMFn} {xs : List String} (hp : p.ok = true)
     (hf : ll.fns.find? (·.name == workerName f) = some g)
-    (h : lowerDeclToFn sigs (loopWorker (workerName f) (chunkK p)) (externSigs := exts) = some (g0, xs)) (ho : pureWorker (onBlocks readOp g0) = some g)
+    (h : lowerDeclToFnRaw sigs (loopWorker (workerName f) (chunkK p)) (externSigs := exts) = some (g0, xs)) (ho : pureWorker (onBlocks readOp g0) = some g)
     (hs : .bytes ∈ p.extra → SigsOk sigs exts)
     (O : Oracle) (gl : List (GlobalSym × BitVec 64)) {μ : ByteMem} {k : AllocBlock} (hm : Heap μ) (hk : k ∈ μ.allocs)
     (h8 : k.base % 8 = 0) (hz : 8 + 8 * (chunkK p).params.length ≤ k.size) {as : List (BitVec 64)}
