@@ -2508,6 +2508,13 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_keeps_field
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_as_rcDec_stuck
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.del_ingest_rejected
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_frees
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_shared
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_wrong_number_stuck
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_closure_stuck
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_inFragment
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_checked_rejected
+  , ``LeanNative.Proofs.Ingest.LCNFEvalWit.known_token_rejected
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.cex_untyped_not_inFragment
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.cex_bool_not_inFragment
   , ``LeanNative.Proofs.Ingest.LCNFEvalWit.resetDisciplined_eq

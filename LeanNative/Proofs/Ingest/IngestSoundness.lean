@@ -653,6 +653,26 @@ theorem sim_main (hP : ProgInFragment lp callees = true) (hX : ExtResultsConform
     obtain ⟨vid, ty, k', hlk, hk, rfl⟩ := lower_dec_inv hl
     exact .rcDec (hA.lookup hy hlk) hdec (ih Γ J r nT mC fS n ctx k' ctx' env jpsN kk hT.2 hC hF hE
       (hH.rcDec hdec) hk hw hTy hcal hA hJ)
+  | @decKnown ρ jps h h' y m a o k Q hy _ _ hdec _ ih =>
+    intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF hE hH hl hw hTy hcal hA hJ
+    cases nT with
+    | zero => simp [typedAux] at hT
+    | succ nT =>
+    cases mC with
+    | zero => simp [callsAux] at hC
+    | succ mC =>
+    cases fS with
+    | zero => simp [simFragW] at hF
+    | succ fS =>
+    cases n with
+    | zero => exact absurd hl (lower_zero _ _ _)
+    | succ n =>
+    simp only [typedAux, Bool.and_eq_true] at hT
+    simp only [callsAux] at hC
+    simp only [simFragW] at hF
+    obtain ⟨vid, ty, k', hlk, hk, rfl⟩ := lower_dec_inv hl
+    exact .rcDec (hA.lookup hy hlk) hdec (ih Γ J r nT mC fS n ctx k' ctx' env jpsN kk hT.2 hC hF hE
+      (hH.rcDec hdec) hk hw hTy hcal hA hJ)
   | delPtr =>
     intro Γ J r nT mC fS n ctx c ctx' env jpsN kk hT hC hF
     cases fS <;> simp [simFragW] at hF

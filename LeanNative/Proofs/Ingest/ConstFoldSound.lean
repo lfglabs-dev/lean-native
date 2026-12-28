@@ -243,6 +243,13 @@ theorem evalBody_sound {decls : List (Decl .impure)} {ext : Ext} {cv : Lean.Name
     · rename_i he; rw [he] at hx; cases hx
       simp [toVal, heapRcDec, heapRcDecAux] at hr; subst hr; exact ih _ rfl v hv
     · cases hv
+  | decKnown hx =>
+    rintro ρc rfl v hv
+    rw [toEnv_find] at hx
+    simp only [evalBody] at hv
+    split at hv
+    · rename_i he; rw [he] at hx; cases hx
+    · cases hv
   | _ => rintro ρc rfl v hv; simp_all [evalBody]
 
 theorem signedOfNat_nil (f : Lean.Name) : signedOfNat f [] = none := rfl
@@ -461,6 +468,7 @@ theorem fold_sound {decls : List (Decl .impure)} {ext : Ext}
       · exact h5
   | inc h1 h2 h3 _ ih => exact .inc h1 h2 h3 ih
   | dec h1 h2 h3 _ ih => exact .dec h1 h2 h3 ih
+  | decKnown h1 h2 h3 h4 _ ih => exact .decKnown h1 h2 h3 h4 ih
   | delPtr h1 h2 _ ih => exact .delPtr h1 h2 ih
   | delScalar h1 _ ih => exact .delScalar h1 ih
   | oset h1 h2 h3 _ ih => exact .oset h1 h2 h3 ih

@@ -118,7 +118,7 @@ theorem inFrag_inc {n : Nat} {toks} {y m ch p k}
 
 theorem inFrag_dec {n : Nat} {toks} {y m ch p objs k}
     (h : inFragAux (n + 1) toks (.dec y m ch p objs k) = true) :
-    p = false ∧ m = 1 ∧ objs = none ∧ inFragAux n toks k = true := by
+    p = false ∧ m = 1 ∧ (objs = none ∨ ch = false ∧ tokFree toks y = true) ∧ inFragAux n toks k = true := by
   simp [inFragAux] at h
   exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
 
