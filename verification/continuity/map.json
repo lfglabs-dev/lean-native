@@ -10563,15 +10563,15 @@
    "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Ingest.ProgInFragment { decls := LeanNative.Proofs.Ingest.IngestPartWorldWitness.src.decls } LeanNative.Proofs.Ingest.IngestSoundWitness.callees = false",
-   "statement": "28e31d96e9bf0bd7f9ad3484ed2ef978a12c7ab9f41424e6f845894f0f314123"
+   "gives": "LeanNative.Proofs.Ingest.ProgInFragment { decls := LeanNative.Proofs.Ingest.IngestPartWorldWitness.safeDecls } LeanNative.Proofs.Ingest.IngestSoundWitness.callees = false",
+   "statement": "8143942d734043d0166ea0db3f2efafc4cb66161a8b3caa89e6019bfba83a4a7"
   },
   "LeanNative.Proofs.Ingest.IngestPartWorldWitness.untabled_part_rejected": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
    "package": "main",
    "premises": [],
-   "gives": "LeanNative.Proofs.Ingest.closedPartOKW \"\" LeanNative.Proofs.Ingest.IngestSoundWitness.callees LeanNative.Proofs.Ingest.IngestPartWorldWitness.src.decls LeanNative.Proofs.Ingest.IngestPartWorldWitness.keepAll made = false",
-   "statement": "84f311525ba6cf380ac8493bfdc80b4c13541a0f76bb40f8892f3c4c1fb803e5"
+   "gives": "LeanNative.Proofs.Ingest.closedPartOKW \"\" LeanNative.Proofs.Ingest.IngestSoundWitness.callees LeanNative.Proofs.Ingest.IngestPartWorldWitness.safeDecls LeanNative.Proofs.Ingest.IngestPartWorldWitness.keepAll made = false",
+   "statement": "c5dcc6911b13e95f2b257475ef9e281fb32039e290dedc7b37818fdc13bf7b59"
   },
   "LeanNative.Proofs.Ingest.IngestPartWorldWitness.wrong_class_rejected": {
    "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
