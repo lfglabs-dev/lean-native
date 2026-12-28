@@ -247,7 +247,7 @@ def buildParallel (srcPath : String) (mode : BackendMode) (arch : TargetArch) (l
     (facts : Option OptFacts.Sink := none) : IO (Except Refused Built) := do
   let (closed, recp, stockC, picked, startup, sequential) ← withElaboratedFile srcPath `Main do
     let cOut ← Lean.Compiler.LCNF.emitC `Main
-    let (rawMod, fallbacks) ← ingestValidatedForMode srcPath mode true mutate
+    let (rawMod, fallbacks) ← ingestValidatedForMode srcPath mode true mutate "" (← acceptedCopies)
     let env ← Lean.getEnv
     let (picked, all) ← pick rawMod
     let name? := picked.toOption.map (·.1)

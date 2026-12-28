@@ -466,10 +466,12 @@ def dataflowCandidates (env : Lean.Environment) (pkgPfx : String) : List (String
     | some (.defnInfo ci) => some (LCNFIngest.mangleDeclName pkgPfx n, ci.value)
     | _ => none
 
-/-- `code` without binder names, every called constant passed through `f`. -/
-private partial def mapCallees {m : Type → Type} [Monad m] (f : Lean.Name → m Lean.Name)
-    (code : Lean.Compiler.LCNF.Code .impure) : m (Lean.Compiler.LCNF.Code .impure) := do
-  let go := mapCallees f
+/-- `code` without binder names, every called constant passed through `f`. The compiler orders the parameters of a join point by
+    a hash table of internal names, which differ between two compiles: here they stand in the order of their first use. `orders`
+    has that order for the join points around `code`. -/
+partial def mapCallees {m : Type → Type} [Monad m] (f : Lean.Name → m Lean.Name)
+    (code : Lean.Compiler.LCNF.Code .impure) (orders : List (Lean.FVarId × Array Nat) := []) : m (Lean.Compiler.LCNF.Code .impure) := do
+  let go := (mapCallees f · orders)
   match code with
   | .let d k =>
     let value ← match d.value with
@@ -478,7 +480,10 @@ private partial def mapCallees {m : Type → Type} [Monad m] (f : Lean.Name → 
       | v => pure v
     return .let { d with binderName := .anonymous, value } (← go k)
   | .jp (.mk x _ ps ty body) k =>
-    return .jp (.mk x .anonymous (ps.map ({ · with binderName := .anonymous })) ty (← go body)) (← go k)
+    let body ← go body
+    let used := ((Lean.Compiler.LCNF.forFVarM (m := StateM (Array Lean.FVarId)) (fun x => modify (·.push x)) body).run #[]).2
+    let order := (Array.range ps.size).toList.mergeSort (fun i j => used.idxOf ps[i]!.fvarId ≤ used.idxOf ps[j]!.fvarId) |>.toArray
+    return .jp (.mk x .anonymous (order.map ({ ps[·]! with binderName := .anonymous })) ty body) (← mapCallees f k ((x, order) :: orders))
   | .cases (.mk ty res x alts) =>
     return .cases (.mk ty res x (← alts.mapM fun
       | .ctorAlt info k _ => return .ctorAlt info (← go k)
@@ -490,7 +495,9 @@ private partial def mapCallees {m : Type → Type} [Monad m] (f : Lean.Name → 
   | .inc x n c p k _ => return .inc x n c p (← go k)
   | .dec x n c p objs k _ => return .dec x n c p objs (← go k)
   | .del x k _ => return .del x (← go k)
-  | .jmp x args => return .jmp x args
+  | .jmp x args => match orders.lookup x with
+    | some order => return .jmp x (if order.size == args.size then order.map (args[·]!) else args)
+    | none => return .jmp x args
   | .return x => return .return x
   | .unreach ty => return .unreach ty
 
@@ -523,17 +530,16 @@ private def printedOf (root name : Lean.Name) (isLocal : Bool) : Lean.CoreM Prin
 /-- What `EmitC` prints `root` and every declaration compiled with it that `root` reaches from: their
     code, the attributes of each of them and of each toolchain function they call, and the names of the latter.
     Those declarations are numbered in the order of their first use, so two environments that compile
-    the same code give equal answers. -/
+    the same code give equal answers. Last, their names in that order, which can differ. -/
 private partial def reachedCode (root : Lean.Name) :
-    Lean.CoreM (Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) :=
+    Lean.CoreM ((Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) × Array Lean.Name) :=
   go 0 #[root] #[] #[] #[]
 where
   go (i : Nat) (names : Array Lean.Name) (out : Array (Lean.Compiler.LCNF.Decl .impure))
       (printed : Array Printed) (calls : Array Lean.Name) :
-      Lean.CoreM (Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) := do
-    let some name := names[i]? | return (out, printed, calls)
+      Lean.CoreM ((Array (Lean.Compiler.LCNF.Decl .impure) × Array Printed × Array Lean.Name) × Array Lean.Name) := do
+    let some name := names[i]? | return ((out, printed, calls), names)
     let some decl ← Lean.Compiler.LCNF.getLocalImpureDecl? name | throwError "no code for {name}"
-    let decl ← Lean.Compiler.LCNF.normalizeFVarIds decl
     let env ← Lean.getEnv
     let number (g : Lean.Name) : StateM (Array Lean.Name × Array Lean.Name) Lean.Name := do
       if (Lean.Compiler.LCNF.impureExt.getState env).contains g then
@@ -543,19 +549,26 @@ where
       return g
     let (value, names, called) := (decl.value.mapCodeM (mapCallees number)).run (names, #[])
     let printed := printed.push (← printedOf root name true) ++ (← called.mapM (printedOf root · false))
-    go (i + 1) names (out.push { decl with
+    let decl ← Lean.Compiler.LCNF.normalizeFVarIds { decl with
       name := .anonymous, levelParams := [], inlineAttr? := none, value
-      params := decl.params.map ({ · with binderName := .anonymous }) }) printed (calls ++ called)
+      params := decl.params.map ({ · with binderName := .anonymous }) }
+    go (i + 1) names (out.push decl) printed (calls ++ called)
 
 /-- Every function without code of its own here (of the toolchain or an import) that the code of `root` calls or
     makes a closure of, directly or through the declarations compiled with it. -/
-def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (← reachedCode root).2.2
+def reachedCalls (root : Lean.Name) : Lean.CoreM (Array Lean.Name) := return (← reachedCode root).1.2.2
+
+/-- A fresh environment with the given modules of the toolchain. -/
+private def toolchainOnly (modules : Array Lean.Name) : IO Lean.Environment := do
+  unsafe Lean.enableInitializersExecution
+  Lean.importModules (modules.map ({ module := · })) {} (loadExts := true) (level := .private)
 
 /-- The candidates for which stock's code follows the definition: compiled again in a fresh environment
     that imports the toolchain modules only, the definition gives the code stock C holds. A compiler pass,
     a constant folder or a `@[csimp]` theorem of the user's that changed that code is seen here, also when
     it is no longer registered, and so is an attribute that changes how `EmitC` prints it. A definition the recognizer refuses is not compiled again: it is kept as
     it is by `tryCheckedDataflow`, unless `also` holds for it. `add` puts it into the fresh environment.
+    With a misplaced entry in the compiler's table (`ConstFold.misplaced?`) no recognized candidate is kept.
     The recognizers know the functions and instances of `Init` by name. Lean lets a program that does not import all of
     `Init` declare such a name itself, so no recognized candidate of such a program is kept. -/
 def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := fun _ _ => false)
@@ -566,9 +579,8 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
   let cands := dataflowCandidates env pkgPfx
   if !cands.any recognized then return cands
   let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
-  if !toolchain.contains `Init then return cands.filter (!recognized ·)
-  unsafe Lean.enableInitializersExecution
-  let fresh ← Lean.importModules (toolchain.map ({ module := · })) {} (loadExts := true) (level := .private)
+  if !toolchain.contains `Init || (IR.ConstFold.misplaced? env).isSome then return cands.filter (!recognized ·)
+  let fresh ← toolchainOnly toolchain
   let mut follows := []
   for (name, _) in (Lean.Compiler.LCNF.impureExt.getState env).toList do
     let some (.defnInfo ci) := env.find? name | continue
@@ -577,13 +589,121 @@ def stockCandidates (pkgPfx : String) (also : String → Lean.Expr → Bool := f
       let compiled : Lean.CoreM _ := do
         add ci
         Lean.Compiler.LCNF.main #[name] {}
-        reachedCode name
+        return (← reachedCode name).1
       let same ← try
           let (want, _) ← compiled.toIO { fileName := "", fileMap := "".toFileMap } { env := fresh }
-          pure (want == (← reachedCode name))
+          pure (want == (← reachedCode name).1)
         catch _ => pure false
       if same then follows := symbol :: follows
   return cands.filter fun c => !recognized c || follows.contains c.1
+
+/-- `name` and the definitions of this file that it uses, each one after those that it uses; or a name that is no safe
+    definition, theorem or type. -/
+private partial def localDefinitions (env : Lean.Environment) (name : Lean.Name) :
+    ExceptT Lean.Name (StateM (Lean.NameSet × Array Lean.ConstantInfo)) Unit := do
+  if (← get).1.contains name || (env.getModuleIdxFor? name).isSome then return
+  modify fun s => (s.1.insert name, s.2)
+  let some ci := env.find? name | throw name
+  match ci with
+  | .defnInfo { safety := .safe, .. } | .thmInfo _ =>
+    -- `casesOn` comes with its type
+    if let .str t "casesOn" := name then if env.find? t matches some (.inductInfo _) then return ← localDefinitions env t
+    for n in ci.getUsedConstantsAsSet do localDefinitions env n
+  | .ctorInfo c => return ← localDefinitions env c.induct
+  | .inductInfo { isUnsafe := false, all, .. } =>
+    modify fun s => (all.foldl (·.insert ·) s.1, s.2)
+    for t in all do
+      let some (.inductInfo t) := env.find? t | throw name
+      for n in t.type.getUsedConstants ++ (t.ctors.filterMap env.find?).toArray.flatMap (·.type.getUsedConstants) do localDefinitions env n
+  | _ => throw name
+  modify fun s => (s.1, s.2.push ci)
+
+/-- Whether `name` is a copy of the toolchain's `while` loop, or a part of one: a name that the compiler makes from the loop's, and
+    not from that of another definition. -/
+def isWhileCopy (env : Lean.Environment) (name : Lean.Name) : Bool :=
+  !env.contains name && (name == LCNFIngest.whileName ++ `_at_ || match name with
+    | .str p _ | .num p _ => isWhileCopy env p
+    | .anonymous => false)
+
+/-- The copies of the `while` loop, and their parts, that the code of `name` reaches without another definition of the file. -/
+private partial def reachedCopies (env : Lean.Environment) (name : Lean.Name) : StateM Lean.NameSet Unit := do
+  let some { value := .code code, .. } := (Lean.Compiler.LCNF.impureExt.getState env).find? name | return
+  for n in LCNFIngest.collectCalleeNames 16384 code do
+    if !(← get).contains n && !env.contains n then
+      modify (·.insert n)
+      reachedCopies env n
+
+/-- Every copy of the toolchain's `while` loop in the file, with its parts, and why it stays refused as `unsafe`; `none` when it
+    is code of a safe definition. Then the toolchain, in a fresh environment with its own modules, that definition and
+    those of the file that it uses, with their marks for inlining and specialization, gives the code that stock C holds, as
+    for `stockCandidates`, and where the code reaches a copy or a part of one, the fresh compile made one there, too. So nothing
+    that the file does to the compiler is in it, such as a `@[csimp]` theorem or `implemented_by`, and no code of an `unsafe`
+    function. What a fresh compile cannot take is refused: a use of a `partial`, recursive or `@[extern]` function of the file,
+    for example. `match` functions have no code of their own and are unfolded. Nothing is assumed about whether the loop ends. -/
+def whileCopies : Lean.CoreM (List (Lean.Name × Option String)) := do
+  let env ← Lean.getEnv
+  let table := (Lean.Compiler.LCNF.impureExt.getState env).toList
+  let impure := table.map (·.1)
+  -- both names of an entry: ingest reads the second one
+  let copies := (table.flatMap fun (n, d) => if n == d.name then [n] else [n, d.name]).eraseDups.filter fun n => (LCNFIngest.whileName ++ `_at_).isPrefixOf n && !(n matches .str _ "_boxed")
+  if copies.isEmpty then return []
+  let all (reason : String) := copies.map (·, some reason)
+  if let some (key, _) := IR.ConstFold.misplaced? env then return all s!"copy: code stored under the name {key}"
+  if LCNFIngest.isHydrated env then return all "copy: from a compiled module"
+  if let some r ← LCNFIngest.whileRefusal? then return all r
+  let toolchain ← env.header.moduleNames.filterM (IR.isToolchainModule ·)
+  if !toolchain.contains `Init then return all "copy: without `Init`"
+  let mut fresh ← toolchainOnly toolchain
+  let mut found : Lean.NameMap (Option String) := {}
+  for name in impure do
+    unless (env.find? name matches some (.defnInfo { safety := .safe, .. })) do continue
+    let reached := ((reachedCopies env name).run {}).2.toList.filter fun n => copies.contains n && isWhileCopy env n
+    if reached.all fun n => (found.find? n).any (·.isNone) then continue
+    let mut reason := none
+    match (localDefinitions env name).run ({}, #[]) with
+    | (.error n, _) => reason := some s!"copy: {name} uses {n}, which is no safe definition"
+    | (.ok _, _, needed) =>
+      let compiled : Lean.CoreM _ := do
+        for ci in needed do
+          if (← Lean.getEnv).contains ci.name then continue
+          match ci with
+          | .defnInfo d =>
+            let value ← Lean.Core.transform d.value (pre := fun e => do
+              let .const n us := e.getAppFn | return .continue
+              let some (.defnInfo m) := needed.find? (·.name == n) | return .continue
+              if impure.contains n then return .continue
+              return .visit ((m.value.instantiateLevelParams m.levelParams us).beta e.getAppArgs))
+            Lean.addDecl (.defnDecl { d with value })
+            if let some mark := Lean.Compiler.getInlineAttribute? env d.name then
+              Lean.setEnv (← Lean.ofExcept <| Lean.Compiler.setInlineAttribute (← Lean.getEnv) d.name mark)
+            if let some args := Lean.Compiler.specializeAttr.getParam? env d.name then
+              Lean.setEnv (← Lean.ofExcept <| Lean.Compiler.specializeAttr.setParam (← Lean.getEnv) d.name args)
+            if impure.contains d.name then Lean.Compiler.LCNF.main #[d.name] {}
+          | .thmInfo t => Lean.addDecl (.thmDecl t)
+          | .inductInfo t =>
+            let types ← t.all.mapM fun n => do
+              let t ← Lean.ofExcept <| (env.find? n).elim (.error "no type") .ok
+              return { name := n, type := t.type, ctors := (t.inductiveVal!.ctors.filterMap env.find?).map fun c => { name := c.name, type := c.type } : Lean.InductiveType }
+            Lean.addDecl (.inductDecl t.levelParams t.numParams types false)
+            for n in t.all do (Lean.mkCasesOn n).run'
+            Lean.compileDecls t.all.toArray
+          | _ => throwError "not a definition"
+        return (← reachedCode name, ← Lean.getEnv)
+      try
+        let (((want, made), env'), _) ← compiled.toIO { fileName := "", fileMap := "".toFileMap } { env := fresh }
+        fresh := env'
+        let (code, names) ← reachedCode name
+        if want != code then reason := some s!"copy: {name} compiles to other code"
+        else if (names.zip made).any fun (n, m) => isWhileCopy env n && !isWhileCopy env' m then
+          reason := some s!"copy: {name} reaches other code under a name of the loop"
+      catch _ => reason := some s!"copy: {name} does not compile alone"
+    for n in reached do
+      if reason.isNone || !found.contains n then found := found.insert n reason
+  return copies.map fun n => (n, (found.find? n).getD (some "copy: of no safe definition"))
+
+/-- The names that `whileCopies` accepts. -/
+def acceptedCopies : Lean.CoreM (List Lean.Name) :=
+  return (← whileCopies).filterMap fun (n, reason) => if reason.isNone then some n else none
 
 /-- Apply the checked square/add lowering to every candidate. A miss keeps the ingested body. -/
 def wireCheckedDataflowModule (m : LNIR0.Module) (candidates : List (String × Lean.Expr)) :
@@ -686,11 +806,12 @@ def classifyFromIngested (filePath : String) (rawMod : LNIR0.Module)
 /-- Ingest the module in the current environment and run `IngestValidate.validateDecl` on every
     declaration. A rejected declaration leaves the module as an `ingest_validate_rejected` fallback,
     so it is never proved or compiled; under `--backend=lnir` (or `strict`) it throws. `mutate`
-    corrupts the ingest output before validation (negative tests only). -/
+    corrupts the ingest output before validation (negative tests only). `loops` are the copies of the `while` loop to let
+    through: `acceptedCopies` on the source route, none on the route from a compiled module. -/
 def ingestValidatedForMode (filePath : String) (mode : BackendMode) (strict : Bool := false)
-    (mutate : LNIR0.Module → LNIR0.Module := id) (pkgPfx : String := "") :
+    (mutate : LNIR0.Module → LNIR0.Module := id) (pkgPfx : String := "") (loops : List Lean.Name := []) :
     CoreM (LNIR0.Module × List (String × String)) := do
-  let (rawMod, fallbacks, rejected) ← IngestValidate.ingestValidatedModule filePath pkgPfx mutate (mode != .lakeLlvm)
+  let (rawMod, fallbacks, rejected) ← IngestValidate.ingestValidatedModule filePath pkgPfx mutate (mode != .lakeLlvm) loops
   if (strict || mode == .lnir) && !rejected.isEmpty then
     throwError s!"[lean-native] fail-closed: ingest validation rejected {rejected}"
   return (rawMod, fallbacks)
@@ -785,7 +906,7 @@ def classifyAndEmitSource (filePath : String) (mode : BackendMode) (arch : Targe
             Lean.throwError "[lean-native] --backend=lnir standalone driver supports only Init imports"
         -- Zero-EmitC `--backend=lnir`: no `EmitC` stock C is generated at all (`stockC = ""`).
         let cOut ← if mode == .lnir then pure "" else Lean.Compiler.LCNF.emitC `Main
-        let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate
+        let (rawMod, initFallbacks) ← ingestValidatedForMode effectiveSrcPath mode strict mutate "" (← acceptedCopies)
         inspect rawMod initFallbacks cOut
         let cands ← if enableDataflow then stockCandidates "" else pure []
         let (closedMod, recp) ← classifyFromIngested effectiveSrcPath rawMod initFallbacks mode arch (← ltoMode)
@@ -807,7 +928,7 @@ def ingestValidateInput (filePath : String) (fromOlean? : Option Lean.Name := no
       validationStarted.set true
       IngestValidate.ingestValidatedModule label pkgPfx mutate)
     fun effectiveSrcPath => summarize <$> withElaboratedFile effectiveSrcPath modName
-      (IngestValidate.ingestValidatedModule effectiveSrcPath "" mutate)
+      (do IngestValidate.ingestValidatedModule effectiveSrcPath "" mutate (loops := ← acceptedCopies))
 
 /-- Built-in rejected mutant: declaration `sym` with its last binder renamed to its first binder's name. -/
 def dupBinderMutant (sym : String) (m : LNIR0.Module) : LNIR0.Module :=

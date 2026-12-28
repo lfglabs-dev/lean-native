@@ -34,10 +34,9 @@ only, so a dependency's declarations are never validated as local, whatever thei
 (`Tests/IngestCliGateTests` check 10).
 
 Enforcement scope: every ingesting arm of the `lean-native` executable (`Driver.Main.runMain`) runs
-`ingestValidatedModule`. The library functions `LCNFIngest.ingestLocalImpureModule`,
-`Census.censusCore` / `runCensus` / `planSourceFile` / `planRowProgram`,
-`Optimize.runOptimizePipeline` and `BuildExe.classifyFromIngested` remain unvalidated; no CLI arm
-calls them.
+`ingestValidatedModule`, and so does the library function `Optimize.runOptimizePipeline`. The library functions
+`LCNFIngest.ingestLocalImpureModule`, `Census.censusCore` / `runCensus` / `planSourceFile` /
+`planRowProgram` and `BuildExe.classifyFromIngested` remain unvalidated; no CLI arm calls them.
 -/
 
 namespace LeanNative.IR.IngestValidate
@@ -338,7 +337,7 @@ def normCode (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) :
 /-- Expected `(params, retTy, body tokens)` of the ingested declaration. -/
 def normDecl (src : Decl .impure) (pkgPfx : String) (fuel : Nat) (callees : List (Lean.Name × CalleeInfo)) :
     Option (List LNIR0.Param × LNIRType × List Tok) := do
-  if !src.safe || refusedCallee callees src then none
+  if refusedUnsafe callees src || refusedCallee callees src then none
   let .code code := src.value | none
   let (ps, pre, c) ← nParams (([] : List (FVarId × Nat × LNIRType)), 0) src.params.toList
   let retTy ← (returnTypeOfExpr? (src.params.size + 4) src.type).toOption
@@ -373,7 +372,7 @@ theorem validatedByAny_eq (srcs : List (Decl .impure)) (d : LNIR0.Decl) (pkgPfx 
   simp only [validatedByAny, List.any_map, Function.comp_def, validateDecl]
 
 /-- The local impure declarations and their callee table, collected as `ingestLocalImpureModule` does. -/
-def localImpureSources (pkgPfx : String := "") :
+def localImpureSources (pkgPfx : String := "") (loops : List Lean.Name := []) :
     CoreM (List (Decl .impure) × List (Lean.Name × CalleeInfo)) := do
   let impureDecls := ConstFold.localImpureDecls (← getEnv)
   let localNames := impureDecls.map (·.name)
@@ -385,7 +384,7 @@ def localImpureSources (pkgPfx : String := "") :
           calleeNames := calleeNames ++ [n]
   let mut callees : List (Lean.Name × CalleeInfo) := []
   for n in calleeNames do
-    if let some info ← calleeInfo? pkgPfx localNames n then
+    if let some info ← calleeInfo? pkgPfx localNames n loops then
       callees := callees ++ [(n, info)]
   return (impureDecls, callees)
 
@@ -500,15 +499,45 @@ def foreignPrimCallers (env : Environment) (decls : List (Decl .impure)) : IO (L
         break
   return callers
 
+mutual
+
+def buildsObjectAlt : LNIR0.Alt LNIR0.Code → Bool
+  | .ctorAlt _ _ _ body | .litAlt _ body => buildsObject body
+
+def buildsObjectAltList : List (LNIR0.Alt LNIR0.Code) → Bool
+  | [] => false
+  | a :: rest => buildsObjectAlt a || buildsObjectAltList rest
+
+/-- Whether the code contains a direct allocation, reuse or box. A function that it calls can still build an object. -/
+def buildsObject : LNIR0.Code → Bool
+  | .alloc .. | .reuse .. | .letOp _ _ (.box _) _ _ => true
+  | .letLit _ _ _ k | .letOp _ _ _ _ k | .rcInc _ _ k | .rcDec _ _ k | .call _ _ _ _ k => buildsObject k
+  | .cases _ alts default? => buildsObjectAltList alts || (match default? with | some d => buildsObject d | none => false)
+  | .jp _ _ body k => buildsObject body || buildsObject k
+  | .guard _ fast refFallback => buildsObject fast || buildsObject refFallback
+  | .jmp .. | .ret _ | .unreachable => false
+
+end
+
+/-- The parts of `while` copies whose loop is in `refused`. The loop is stock C then, and so is every call of its parts in
+    a round. Native parts lie in another object file, where the C compiler cannot inline them without LTO. -/
+def partsOfStockLoops (callees : List (Name × CalleeInfo)) (refused : Name → Bool) : List Name :=
+  let parts := (callees.filter (·.2.whileCopy)).map (·.1)
+  let stock := parts.filter fun n => refused n && (n == copyOfPart n || n == copyOfPart n ++ `_redArg)
+  parts.filter fun n => stock.any (copyOfPart · == copyOfPart n)
+
 /-- `ingestLocalImpureModule`, then `validateDecl` on every ingested declaration. A declaration that
     no local LCNF source validates leaves the module and becomes an `ingest_validate_rejected`
-    fallback; so do the callers `inlineExternCallers` names, as `calls_inline_extern`, and those `foreignPrimCallers`
-    names, as `uses_foreign_primitive`. `mutate` corrupts the ingest output before validation (negative tests only).
-    Returns `(module, fallbacks, rejected symbols)`. -/
+    fallback; so do the callers `inlineExternCallers` names, as `calls_inline_extern`, those `foreignPrimCallers`
+    names, as `uses_foreign_primitive`, and last those of `partsOfStockLoops` that contain no direct allocation, reuse
+    or box, so that native code saves none, as `part_of_stock_loop`. `mutate` corrupts the ingest output before validation (negative tests only).
+    `loops` are the unsafe declarations to let through. Returns `(module, fallbacks, rejected symbols)`. -/
 def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx : String := "")
-    (mutate : LNIR0.Module → LNIR0.Module := id) (refuseCollisions : Bool := true) :
-    CoreM (LNIR0.Module × List (String × String) × List String) := do
+    (mutate : LNIR0.Module → LNIR0.Module := id) (refuseCollisions : Bool := true)
+    (loops : List Name := []) : CoreM (LNIR0.Module × List (String × String) × List String) := do
   let env ← getEnv
+  if let some (key, name) := ConstFold.misplaced? env then
+    throwError "[lean-native] fail-closed: the compiler's code of '{name}' is stored under the name '{key}'"
   let impureDecls := (impureExt.getState env).toList.map (·.2)
   let names := impureDecls.map (·.name)
   if let some (sym, decl) ← toolchainSymbolCollision? env names then
@@ -521,7 +550,7 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
     if let some (sym, decl) := shimSymbolCollision? env impureDecls then
       throwError "[lean-native] fail-closed: export symbol collision on '{sym}': '{decl}' names it \
         and names with the prefix lean_native_rt_ belong to the lean-native runtime; rename the symbol"
-  let (raw, fbs) ← ingestLocalImpureModule moduleName pkgPfx
+  let (raw, fbs) ← ingestLocalImpureModule moduleName pkgPfx loops
   let toStock (raw : LNIR0.Module) (fbs : List (String × String)) (callers : List Name) (reason : String) :=
     let stock := callers.map (mangleDeclName pkgPfx)
     ({ raw with decls := raw.decls.filter (!stock.contains ·.name) },
@@ -529,10 +558,15 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
   let (raw, fbs) := toStock raw fbs (inlineExternCallers env impureDecls) "calls_inline_extern"
   let (raw, fbs) := toStock raw fbs (← foreignPrimCallers env impureDecls) "uses_foreign_primitive"
   let m := mutate raw
-  let (srcs, callees) ← localImpureSources pkgPfx
+  let (srcs, callees) ← localImpureSources pkgPfx loops
   let named := srcs.map fun s => (mangleDeclName pkgPfx s.name, s)
   let (kept, rejected) := m.decls.partition fun d => validatedByAny named d pkgPfx 16384 callees
   let rej := rejected.map (·.name)
-  return ({ m with decls := kept }, fbs ++ rej.map (·, "ingest_validate_rejected"), rej)
+  let fbs := fbs ++ rej.map (·, "ingest_validate_rejected")
+  let parts := partsOfStockLoops callees fun n => fbs.any (·.1 == mangleDeclName pkgPfx n)
+  let light := (kept.filter (!buildsObject ·.body)).map (·.name)
+  let parts := parts.filter (light.contains <| mangleDeclName pkgPfx ·)
+  let (m, fbs) := toStock { m with decls := kept } fbs parts "part_of_stock_loop"
+  return (m, fbs, rej)
 
 end LeanNative.IR.IngestValidate

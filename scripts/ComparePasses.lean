@@ -72,7 +72,7 @@ def compare (r : Request) : IO (Bool × Json) := do
   IO.FS.createDirAll r.work
   let (raw, fallbacks, stockC) ← withElaboratedFile r.program `Main do
     let stockC ← Lean.Compiler.LCNF.emitC `Main
-    let (raw, fallbacks) ← ingestValidatedForMode r.program .hybrid
+    let (raw, fallbacks) ← ingestValidatedForMode r.program .hybrid (loops := ← acceptedCopies)
     return (raw, fallbacks, stockC)
   -- `passes` replaces what the pipeline made of `raw`; the rest of the build is that of `build-exe`.
   let make (name : String) (mode : BackendMode) (passes : Module → Module) : IO (String × Module) := do

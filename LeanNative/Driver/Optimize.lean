@@ -1034,16 +1034,21 @@ def realOptimizeBench (srcFile : String) (outDir : System.FilePath) (rawMod : Mo
   try IO.FS.removeDirAll tmpBinDir catch _ => pure ()
   pure res
 
+/-- What `runOptimizePipeline` optimizes: the module that `build-exe` ingests from `srcFile`, after validation, with the fallbacks and
+    the stock C. A declaration that fails validation is a fallback. -/
+def optimizeInput (srcFile : String) : IO (Module × List (String × String) × String) :=
+  withElaboratedFile srcFile `Main do
+    let cOut ← Lean.Compiler.LCNF.emitC `Main
+    let (m, fbs, _) ← LeanNative.IR.IngestValidate.ingestValidatedModule srcFile (loops := ← LeanNative.Driver.BuildExe.acceptedCopies)
+    return (m, fbs, cOut)
+
 /-- Run the full offline `lean-native optimize` pipeline on `srcFile` (see `runOptimizeWith` for the
-    Wave 3 gate order): stale cleanup -> `runs ≥ 11` -> elaborate + ingest -> FastCheck -> benchmark ->
+    Wave 3 gate order): stale cleanup -> `runs ≥ 11` -> elaborate + ingest + validate -> FastCheck -> benchmark ->
     `benchmarkGate` -> certificate emission. -/
 def runOptimizePipeline (srcFile : String) (outDir : System.FilePath) (runs : Nat := 11) :
     IO OptimizeRunReceipt :=
   runOptimizeWith srcFile outDir runs
-    (withElaboratedFile srcFile `Main do
-      let cOut ← Lean.Compiler.LCNF.emitC `Main
-      let (rm, fbs) ← LeanNative.IR.LCNFIngest.ingestLocalImpureModule srcFile ""
-      return (rm, fbs, cOut))
+    (optimizeInput srcFile)
     (realOptimizeBench srcFile outDir)
 
 end LeanNative.Driver.Optimize

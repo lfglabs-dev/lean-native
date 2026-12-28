@@ -7,8 +7,8 @@ import LeanNative.Backend.ExtAttrs
 the simulation theorems carry over. `lowerDeclToFn_musttail` says which calls carry it: a call of the function itself, last in its
 block, whose result the block returns, and no other call.
 
-Our semantics has no stack. That a `musttail` call reuses the frame of its caller is the documented guarantee of LLVM, not a theorem
-of this file.
+Our semantics has no stack. That a recursive cycle of `musttail` calls does not cause unbounded stack growth is the documented
+guarantee of LLVM, not a theorem of this file.
 -/
 
 namespace LeanNative.Proofs.Lowering.LowerSim

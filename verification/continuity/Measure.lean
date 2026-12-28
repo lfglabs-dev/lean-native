@@ -182,8 +182,9 @@ def ownFailuresOfModule (m : Module) : List String :=
     ("range-spec idle", RangeSpecRules.idle LeanNative.Analysis.RangePlan.plan mid)]
 
 def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
-  let (raw, fallbacks) ← Driver.BuildExe.ingestValidatedForMode file .hybrid
-  let (ds, callees) ← IngestValidate.localImpureSources pkgPfx
+  let loops ← Driver.BuildExe.acceptedCopies
+  let (raw, fallbacks) ← Driver.BuildExe.ingestValidatedForMode file .hybrid (loops := loops)
+  let (ds, callees) ← IngestValidate.localImpureSources pkgPfx loops
   let arch := TargetArch.x86_64
   let opt := optimizeModuleCore raw
   let sel := selected file raw fallbacks arch
