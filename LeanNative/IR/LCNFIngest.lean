@@ -7,6 +7,10 @@ import Lean.Compiler.ExportAttr
 import Lean.Compiler.ModPkgExt
 import Lean.Compiler.ClosedTermCache
 import Lean.Compiler.LCNF.SimpleGroundExpr
+import Lean.Compiler.LCNF.Specialize
+import Lean.Compiler.LCNF.ToExpr
+import Lean.Compiler.CSimpAttr
+import Lean.Elab.Term
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
 import LeanNative.IR.SignedPrim
@@ -70,6 +74,8 @@ structure CalleeInfo where
   packed   : Bool := false
   /-- Only stock C may call it or take its address: the declaration that does is not lowered. -/
   stockOnly : Bool := false
+  /-- `BuildExe.whileCopies` accepts the declaration, so `refusedUnsafe` lets it through. -/
+  whileCopy : Bool := false
   deriving Inhabited, Repr
 
 /-- Bidirectional symbol table mapping LCNF `FVarId`s to `LNIR0` `VarId`s and `JoinPointId`s. -/
@@ -697,11 +703,16 @@ def refusedCallee (callees : List (Lean.Name × CalleeInfo))
     | .code code => usesRefusedCallee callees 16384 code
     | _ => false
 
+/-- The policy for `unsafe`, shared by ingest and validator: refused, but for the copies of the toolchain's `while` loop
+    that `BuildExe.whileCopies` accepts. Their code is read and checked like that of any other declaration. -/
+def refusedUnsafe (callees : List (Lean.Name × CalleeInfo)) (decl : Lean.Compiler.LCNF.Decl .impure) : Bool :=
+  !decl.safe && !callees.any fun (n, info) => n == decl.name && info.whileCopy
+
 /-- Pure 1-to-1 lowering of one `Lean.Compiler.LCNF.Decl .impure` into `LNIR0.Decl`. -/
 def lowerImpureDecl (decl : Lean.Compiler.LCNF.Decl .impure)
     (pkgPfx : String := "") (fuel : Nat := 16384)
     (callees : List (Lean.Name × CalleeInfo) := []) : Except String LNIR0.Decl := do
-  if !decl.safe then
+  if refusedUnsafe callees decl then
     .error "unsafe declaration excluded by policy"
   if refusedCallee callees decl then
     .error "boxed wrapper with packed arguments, or a callee only stock C may call"
@@ -794,10 +805,86 @@ def clashesWithPool (sym : String) (params : List LNIRType) (retTy : LNIRType) :
   poolSyms.any fun (s, n) =>
     s == sym && !(params == List.replicate n (.scalar .i64) && retTy == .scalar .i64)
 
+/-! ### The toolchain's `while` loop
+
+`repeatM.erased` of `Init/While.lean` runs every `while` and `repeat`. It is a `partial def`, so the compiler marks it and
+the copies that `@[specialize]` makes of it for each loop as unsafe. -/
+
+/-- `repeatM.erased` of the module `Init.While`. -/
+def whileName : Lean.Name := Lean.mkPrivateNameCore `Init.While `repeatM.erased
+
+/-- The code of `fn` that the compiler keeps and copies when it specializes, with the type. Two such terms are equal
+    when they differ only in the names of variables. -/
+def baseCode? (env : Lean.Environment) (fn : Lean.Name) : Option Lean.Expr := do
+  let d ← Lean.Compiler.LCNF.getDeclCore? env Lean.Compiler.LCNF.baseExt fn
+  let .code c := d.value | none
+  return .app (Lean.Compiler.LCNF.FunDecl.toExpr (.mk ⟨d.name⟩ d.name d.params d.type c)) d.type
+
+open Lean in
+/-- The term that builds `e`, without the names of variables. `none` for what compiled code does not hold. -/
+def quoteCode? : Lean.Expr → Option Lean.Expr
+  | .bvar i => some (mkApp (mkConst ``Expr.bvar) (toExpr i))
+  | .const n us => if us.any (·.hasMVar) then none else
+      some (mkApp2 (mkConst ``Expr.const) (toExpr n) (us.foldr (fun u r => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Level) (level u) r)
+        (mkApp (mkConst ``List.nil [0]) (mkConst ``Level))))
+  | .sort u => some (mkApp (mkConst ``Expr.sort) (level u))
+  | .app f a => return mkApp2 (mkConst ``Expr.app) (← quoteCode? f) (← quoteCode? a)
+  | .lam _ t b _ => return mkApp4 (mkConst ``Expr.lam) (toExpr Name.anonymous) (← quoteCode? t) (← quoteCode? b) (mkConst ``BinderInfo.default)
+  | .forallE _ t b _ => return mkApp4 (mkConst ``Expr.forallE) (toExpr Name.anonymous) (← quoteCode? t) (← quoteCode? b) (mkConst ``BinderInfo.default)
+  | .letE _ t v b d => return mkApp5 (mkConst ``Expr.letE) (toExpr Name.anonymous) (← quoteCode? t) (← quoteCode? v) (← quoteCode? b) (toExpr d)
+  | .proj n i b => return mkApp3 (mkConst ``Expr.proj) (toExpr n) (toExpr i) (← quoteCode? b)
+  | .lit (.natVal n) => some (mkApp (mkConst ``Expr.lit) (mkApp (mkConst ``Literal.natVal) (mkRawNatLit n)))
+  | _ => none
+where
+  level : Level → Lean.Expr
+    | .succ u => mkApp (mkConst ``Level.succ) (level u)
+    | .max u v => mkApp2 (mkConst ``Level.max) (level u) (level v)
+    | .imax u v => mkApp2 (mkConst ``Level.imax) (level u) (level v)
+    | .param n => mkApp (mkConst ``Level.param) (toExpr n)
+    | _ => mkConst ``Level.zero
+
+open Lean in
+/-- `baseCode?` of `whileName` in the toolchain that builds this compiler. A test compares it with the source text. -/
+local elab "expected_while_code" : term => do
+  let some e := (baseCode? (← getEnv) whileName).bind quoteCode? | throwError "the toolchain has no code for {whileName}"
+  return e
+
+def expectedWhileCode : Lean.Expr := expected_while_code
+
+/-- Why a call of `fn` can run other code than its own. -/
+def redirection? (env : Lean.Environment) (fn : Lean.Name) : Option String :=
+  if (Lean.Compiler.getImplementedBy? env fn).isSome then some "implemented_by"
+  else if Lean.isExtern env fn then some "extern"
+  else if (Lean.Compiler.CSimp.ext.getState env).map.contains fn then some "csimp"
+  else none
+
+/-- Why `whileName` is not the toolchain's loop as this compiler knows it. -/
+def whileRefusal? : Lean.CoreM (Option String) := do
+  let env ← getEnv
+  let some idx := env.getModuleIdxFor? whileName | return some "loop: not imported"
+  let modName := env.header.moduleNames[idx.toNat]!
+  if modName != `Init.While then return some "loop: another module"
+  if !(← isToolchainModule modName) then return some "loop: not in the toolchain"
+  if baseCode? env whileName != some expectedWhileCode then return some "loop: other code"
+  return (redirection? env whileName).map ("loop: " ++ ·)
+
+/-- A name that lambda lifting or argument reduction gives to a part: `_redArg`, or `_lam_` and a number. -/
+def isPartName (s : String) : Bool :=
+  s == "_redArg" || (s.startsWith "_lam_" && let n := (s.drop 5).toString; n.toNat?.any (toString · == n))
+
+/-- The copy that `fn` is a part of, by the name alone. -/
+def copyOfPart : Lean.Name → Lean.Name
+  | fn@(.str p s) => if isPartName s then copyOfPart p else fn
+  | fn => fn
+
+/-- Whether the local code was read from a compiled module, and not made from the source just now. Such code can hold a copy
+    of an older loop than the one that `whileRefusal?` looks at. -/
+def isHydrated (env : Lean.Environment) : Bool := (env.getModuleIdx? env.mainModule).isSome
+
 /-- C-ABI view of callee `fn` (`none` when it has no impure signature or uses `Float`). It is `stockOnly`
     when its symbol `clashesWithPool`: without a record, a call would use the mangled name of `fn`, which can be
-    another function. -/
-def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name) :
+    another function. `loops` are the copies of the `while` loop that `BuildExe.whileCopies` accepts. -/
+def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name) (loops : List Lean.Name := []) :
     Lean.CoreM (Option CalleeInfo) := do
   let env ← getEnv
   if !lowerableExtern (Lean.getExternAttrData? env fn |>.bind (Lean.getExternEntryFor · `c)) then
@@ -821,6 +908,7 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
         | some (.str .anonymous s) => s
         | _ => Lean.getSymbolStem env fn
   let arity := sig.params.size
+  let whileCopy := localNames.contains fn && loops.contains fn
   if clashesWithPool sym params retTy then
     return some { sym, keep, params, retTy, arity, isExtern, stockOnly := true }
   let fromToolchain ← match env.getModuleIdxFor? fn with
@@ -831,12 +919,13 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
   if arity == 0 && !isExtern then
     let some constRead := constReadOf? env fn sym retTy | return none
     return some { sym, keep, params, retTy, arity, isExtern, constRead? := some constRead }
-  return some { sym, keep, params, retTy, arity, isExtern, packed }
+  return some { sym, keep, params, retTy, arity, isExtern, packed, whileCopy }
 
 /-- Extract and lower all local impure LCNF declarations in the current `CoreM` environment,
-    recording both accepted `LNIR0.Decl`s and explicit per-declaration fallback reasons. -/
+    recording both accepted `LNIR0.Decl`s and explicit per-declaration fallback reasons. Unsafe declarations
+    are refused unless they are in `loops`. -/
 def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
-    (pkgPfx : String := "") : Lean.CoreM (LNIR0.Module × List (String × String)) := do
+    (pkgPfx : String := "") (loops : List Lean.Name := []) : Lean.CoreM (LNIR0.Module × List (String × String)) := do
   let env ← getEnv
   let impureDecls := ConstFold.localImpureDecls env
   let localNames := impureDecls.map (·.name)
@@ -848,7 +937,7 @@ def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
           calleeNames := calleeNames ++ [n]
   let mut callees : List (Lean.Name × CalleeInfo) := []
   for n in calleeNames do
-    if let some info ← calleeInfo? pkgPfx localNames n then
+    if let some info ← calleeInfo? pkgPfx localNames n loops then
       callees := callees ++ [(n, info)]
   let mut accepted : List LNIR0.Decl := []
   let mut fallbacks : List (String × String) := []

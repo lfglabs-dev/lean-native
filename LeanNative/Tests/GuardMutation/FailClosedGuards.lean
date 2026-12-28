@@ -1,3 +1,4 @@
+import Lean.Elab.Command
 import LeanNative.IR.LCNFIngest
 import LeanNative.Backend.RuntimeAbi
 import LeanNative.Backend.VeIRValidator
@@ -44,6 +45,15 @@ def natLitDecl (n : Nat) (policyOk : Bool := true) : Lean.Compiler.LCNF.Decl .im
 
 #guard !rejects (lowerImpureDecl (natLitDecl 7))
 #guard rejects (lowerImpureDecl (natLitDecl 7 (policyOk := false)))
+-- only an entry of its own that says so lets an unsafe declaration through
+#guard rejects (lowerImpureDecl (natLitDecl 7 (policyOk := false)) (callees := [(`k, default)]))
+#guard rejects (lowerImpureDecl (natLitDecl 7 (policyOk := false)) (callees := [(`j, { (default : CalleeInfo) with whileCopy := true })]))
+#guard !rejects (lowerImpureDecl (natLitDecl 7 (policyOk := false)) (callees := [(`k, { (default : CalleeInfo) with whileCopy := true })]))
+-- and only a list of accepted loops gives such an entry
+run_cmd Lean.Elab.Command.liftCoreM do
+  for (loops, want) in [([], false), ([`j], false), ([`Lean.Name.isPrefixOf], true)] do
+    let info? ← calleeInfo? "" [`Lean.Name.isPrefixOf] `Lean.Name.isPrefixOf loops
+    unless info?.map (·.whileCopy) == some want do throwError "whileCopy with {loops}: not {want}"
 #guard !rejects (lowerImpureDecl (natLitDecl (2 ^ 31 - 1)))
 #guard rejects (lowerImpureDecl (natLitDecl (2 ^ 31)))
 #guard rejects (lowerImpureDecl (natLitDecl (2 ^ 64)))
