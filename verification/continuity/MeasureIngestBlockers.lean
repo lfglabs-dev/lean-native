@@ -41,11 +41,11 @@ def Construct.all : List Construct :=
 
 /-- No body with one of these is in the fragment. `ofFile` checks that on every body where the others can be judged. -/
 def Construct.outside : List Construct :=
-  [.persistent, .closureCall, .closureMade, .wideScalar, .stringLit, .bigNat, .del, .decForm]
+  [.persistent, .closureMade, .wideScalar, .stringLit, .bigNat, .del, .reset, .decForm]
 
 def Construct.text : Construct → String
   | .persistent => "count of a persistent object"
-  | .closureCall => "call of a closure"
+  | .closureCall => "call of a closure outside the rule for it"
   | .closureMade => "closure made"
   | .wideScalar => "scalar fields of more than one byte"
   | .stringLit => "string literal"

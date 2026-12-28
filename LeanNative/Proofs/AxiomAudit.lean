@@ -182,6 +182,7 @@ import LeanNative.Proofs.Ingest.IngestPart
 import LeanNative.Proofs.Passes.OwnTable
 import LeanNative.Proofs.Ingest.IngestPartWitness
 import LeanNative.Proofs.Ingest.IngestPartWorldWitness
+import LeanNative.Proofs.Ingest.IngestApplyWitness
 import LeanNative.Proofs.Continuity.IngestPartEmit
 import LeanNative.Proofs.Ingest.IngestSoundWitness
 import LeanNative.Proofs.Ingest.IngestSimTyped
@@ -2688,6 +2689,20 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.unmarked_safe_ok
   , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.spin_inFragment
   , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.spin_no_run
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.call_ok
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.call_sound
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.firstOf_conform
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.firstOf_agree
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.sixteen_ok
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.seventeen_rejected
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.word_arg_rejected
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.word_closure_rejected
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.world_arg_rejected
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.word_result_rejected
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.call_part
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.apply_symbol_rejected
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.word_oracle_not_conform
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.silent_oracle_not_agree
   , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world
   , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn
   , ``LeanNative.Proofs.Passes.Own.extOwnSig_tableSig
