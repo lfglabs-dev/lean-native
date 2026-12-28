@@ -15,8 +15,9 @@ of a call's result is the callee's declared return class and the callee's parame
 * call-class correct (`declCallsOK`): at every `let x : T := fap f args`
   - a scalar intrinsic (`matchScalarPrimOp?`) is checked by `declTyped` (`letClsOK` gives its result class);
   - a local declaration `f` (`findLocalIn`, the callee `LCNFEval.fapLocal` runs) is called with argument classes
-    equal to its parameter classes (a world-token parameter takes exactly the world-token arguments), and
-    `T` has `f`'s return class;
+    equal to its parameter classes, and `T` has `f`'s return class. If `f` is not in the callee table, a
+    world-token parameter takes exactly the world-token arguments (`argsFit`). If it is, ingest drops the argument by
+    the table's `keep`, whatever its class, so a world-token parameter takes any argument (`argsFitKeep`);
   - a tabled non-local `f` (`tabled`) is called, on the kept arguments, with the classes of the table's
     declared parameter types, and `T` has the class of its declared return type;
   - anything else is rejected.
@@ -42,16 +43,35 @@ def argsFit : List (Option TCls) → List TCls → Bool
   | some a :: as, c :: cs => (c == .void) == (a == .void) && (c == .void || a == c) && argsFit as cs
   | _, _ => false
 
+/-- `argsFit` for a callee in the table: an argument at a world parameter may have any class, because ingest drops it
+    by the callee's `keep`. Lean passes `◾` or a boxed object there. -/
+def argsFitKeep : List (Option TCls) → List TCls → Bool
+  | [], [] => true
+  | some a :: as, c :: cs => (c == .void || a == c) && argsFitKeep as cs
+  | _, _ => false
+
+theorem argsFitKeep_of_fit : ∀ (as : List (Option TCls)) (cs : List TCls), argsFit as cs = true →
+    argsFitKeep as cs = true
+  | [], [], _ => rfl
+  | some a :: as, c :: cs, h => by
+    simp only [argsFit, Bool.and_eq_true] at h
+    simp only [argsFitKeep, Bool.and_eq_true]
+    exact ⟨h.1.2, argsFitKeep_of_fit as cs h.2⟩
+  | none :: _, _ :: _, h => by simp [argsFit] at h
+  | [], _ :: _, h => by simp [argsFit] at h
+  | _ :: _, [], h => by simp [argsFit] at h
+
 /-- The arguments `ingest` passes (`CalleeInfo.keep`), on any list. -/
 def keepL {α : Type} : List Bool → List α → List α
   | true :: ks, v :: vs => v :: keepL ks vs
   | false :: ks, _ :: vs => keepL ks vs
   | _, _ => []
 
-/-- Call of the local declaration `dd` binding a variable of class `dc`. -/
-def localCallOK (dd : Decl .impure) (Γ : TEnv) (args : Array (Arg .impure)) (dc : TCls) : Bool :=
+/-- Call of the local declaration `dd` binding a variable of class `dc`; `inTable`: the callee table has it. -/
+def localCallOK (dd : Decl .impure) (inTable : Bool) (Γ : TEnv) (args : Array (Arg .impure)) (dc : TCls) : Bool :=
   match paramCls? dd.params.toList, tclsOf? (retTypeExpr (dd.params.size + 4) dd.type) with
-  | some cs, some r => argsFit (args.toList.map (argCls Γ)) cs && dc == r
+  | some cs, some r =>
+    (if inTable then argsFitKeep (args.toList.map (argCls Γ)) cs else argsFit (args.toList.map (argCls Γ)) cs) && dc == r
   | _, _ => false
 
 /-- Call of the tabled non-local callee `info` binding a variable of class `dc`: the kept arguments have the
@@ -66,7 +86,7 @@ def callOK (decls : List (Decl .impure)) (callees : List (Lean.Name × CalleeInf
     (dc : TCls) (fn : Lean.Name) (args : Array (Arg .impure)) : Bool :=
   if (matchScalarPrimOp? fn).isSome then true
   else match findLocalIn decls fn with
-    | some dd => localCallOK dd Γ args dc
+    | some dd => localCallOK dd (tabled callees fn).isSome Γ args dc
     | none =>
       match tabled callees fn with
       | some info => extCallOK info Γ args dc

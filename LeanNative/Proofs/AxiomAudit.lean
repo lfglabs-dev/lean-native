@@ -173,6 +173,7 @@ import LeanNative.Proofs.Ingest.IngestUnfoldHeapP
 import LeanNative.Proofs.Ingest.IngestUnfoldCexConf
 import LeanNative.Proofs.Ingest.IngestUnfoldInputs
 import LeanNative.Proofs.Ingest.IngestUnfoldCexShim
+import LeanNative.Proofs.Ingest.IngestUnfoldCexScalar
 import LeanNative.Proofs.Ingest.IngestUnfoldCexWorld
 import LeanNative.Proofs.Ingest.IngestSoundness
 import LeanNative.Proofs.Ingest.IngestSimCallLocalSim
@@ -180,6 +181,7 @@ import LeanNative.Proofs.Ingest.IngestSoundFinal
 import LeanNative.Proofs.Ingest.IngestPart
 import LeanNative.Proofs.Passes.OwnTable
 import LeanNative.Proofs.Ingest.IngestPartWitness
+import LeanNative.Proofs.Ingest.IngestPartWorldWitness
 import LeanNative.Proofs.Continuity.IngestPartEmit
 import LeanNative.Proofs.Ingest.IngestSoundWitness
 import LeanNative.Proofs.Ingest.IngestSimTyped
@@ -2584,6 +2586,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.HeapConf.eraseCell
   , ``LeanNative.Proofs.Ingest.lcnfScalarFap_class
   , ``LeanNative.Proofs.Ingest.EnvConf.bind
+  , ``LeanNative.Proofs.Ingest.argsFitKeep_conf
   , ``LeanNative.Proofs.Ingest.argsFit_conf
   , ``LeanNative.Proofs.Ingest.bindL_conf
   , ``LeanNative.Proofs.Ingest.selectAlt_mem
@@ -2618,6 +2621,8 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.simHP_resetDecShared
   , ``LeanNative.Proofs.Ingest.shim_none_of_12
   , ``LeanNative.Proofs.Ingest.progSimFrag_decl
+  , ``LeanNative.Proofs.Ingest.progSimFragW_of_progSimFrag
+  , ``LeanNative.Proofs.Ingest.progSimFragW_decl
   , ``LeanNative.Proofs.Ingest.CtxTyped.of_vars
   , ``LeanNative.Proofs.Ingest.CtxTyped.alloc
   , ``LeanNative.Proofs.Ingest.CtxTyped.cls
@@ -2630,8 +2635,10 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.JPT_jp
   , ``LeanNative.Proofs.Ingest.SimM.post
   , ``LeanNative.Proofs.Ingest.simFrag_let
+  , ``LeanNative.Proofs.Ingest.simFragW_let
   , ``LeanNative.Proofs.Ingest.sim_main
   , ``LeanNative.Proofs.Ingest.decl_cls
+  , ``LeanNative.Proofs.Ingest.ingest_sound_world
   , ``LeanNative.Proofs.Ingest.ingest_sound
   , ``LeanNative.Proofs.Ingest.sim_fapExt
   , ``LeanNative.Proofs.Ingest.sim_fapLocal
@@ -2645,12 +2652,16 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.shimName_local_covered
   , ``LeanNative.Proofs.Ingest.fapExtSim_holds
   , ``LeanNative.Proofs.Ingest.fapLocalSim_holds
+  , ``LeanNative.Proofs.Ingest.ingest_sound_final_world
   , ``LeanNative.Proofs.Ingest.ingest_sound_final
   , ``LeanNative.Proofs.Ingest.lcnf_to_part
   , ``LeanNative.Proofs.Ingest.omni_of_part
   , ``LeanNative.Proofs.Ingest.shimAgree_part
   , ``LeanNative.Proofs.Ingest.loweredIn_ingest
+  , ``LeanNative.Proofs.Ingest.partOKW_of_partOK
+  , ``LeanNative.Proofs.Ingest.ingest_sound_part_world
   , ``LeanNative.Proofs.Ingest.ingest_sound_part
+  , ``LeanNative.Proofs.Ingest.ingest_sound_closed_world
   , ``LeanNative.Proofs.Ingest.ingest_sound_closed
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.whole_rejected
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.part_ok
@@ -2658,6 +2669,15 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.open_part_rejected
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.tabled_callee_rejected
   , ``LeanNative.Proofs.Ingest.IngestPartWitness.wrong_module_rejected
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.world_part_ok
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.old_check_rejects
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_entry
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.untabled_call_rejected
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.untabled_part_rejected
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.wrong_class_rejected
+  , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.polymorphic_world_rejected
+  , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world
   , ``LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn
   , ``LeanNative.Proofs.Passes.Own.extOwnSig_tableSig
   , ``LeanNative.Proofs.Passes.Own.rowLaw_of_tableSig
@@ -2699,6 +2719,12 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.CexWorld.c_progFrag_rejected
   , ``LeanNative.Proofs.Ingest.CexWorld.argsFit_eq_argsFitW
   , ``LeanNative.Proofs.Ingest.CexWorld.callWorldMatch_of_localCall
+  , ``LeanNative.Proofs.Ingest.CexScalar.p_stuck
+  , ``LeanNative.Proofs.Ingest.CexScalar.refutesProj
+  , ``LeanNative.Proofs.Ingest.CexScalar.c_target
+  , ``LeanNative.Proofs.Ingest.CexScalar.refutesCtor
+  , ``LeanNative.Proofs.Ingest.CexScalar.refutesWide
+  , ``LeanNative.Proofs.Ingest.callWorldMatch_of_mapM
   , ``LeanNative.Proofs.xorSwapFirstCode_correct
   , ``LeanNative.Proofs.safeSDiv1_eq_evalPrimOp
   , ``LeanNative.Proofs.safeSRem1_eq_evalPrimOp

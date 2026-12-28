@@ -67,6 +67,63 @@ def simFrag (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Le
     | .jmp _ _ | .return _ | .unreach _ => true
     | .del .. | .fun .. => false
 
+/-- `simFrag` with world tokens: a `let` or a join-point parameter may have the type `lcVoid`. -/
+def simFragW (decls : List (Lean.Compiler.LCNF.Decl .impure)) (callees : List (Lean.Name × CalleeInfo)) :
+    Nat → Lean.Compiler.LCNF.Code .impure → Bool
+  | 0, _ => false
+  | fuel + 1, code =>
+    match code with
+    | .let d k =>
+      (match d.value with
+       | .reset .. | .reuse .. => false
+       | .ctor c _ _ => isBoolCtor c || decide (c.ssize ≤ 1)
+       | .sproj .. => scalarOfType? d.type == some .i8
+       | .fap fn _ _ =>
+         (matchScalarPrimOp? fn).isSome ||
+           (calleeCoveredB decls callees fn &&
+             ((tabled callees fn).isSome ||
+               ((matchRuntimeShimFap? fn 1).isNone && (matchRuntimeShimFap? fn 2).isNone)))
+       | _ => true) &&
+        simFragW decls callees fuel k
+    | .jp (.mk _ _ _ _ b) k => simFragW decls callees fuel b && simFragW decls callees fuel k
+    | .cases (.mk _ _ _ alts) =>
+      decide (defCount alts.toList ≤ 1) && alts.toList.all fun alt => simFragW decls callees fuel alt.getCode
+    | .oset _ i _ k | .uset _ i _ k => decide (i < 2 ^ 32) && simFragW decls callees fuel k
+    | .sset _ i off _ ty k => ssetOK i off ty && simFragW decls callees fuel k
+    | .setTag _ c k => decide (c < 244) && simFragW decls callees fuel k
+    | .inc _ _ _ _ k
+    | .dec _ _ _ _ _ k => simFragW decls callees fuel k
+    | .jmp _ _ | .return _ | .unreach _ => true
+    | .del .. | .fun .. => false
+
+theorem simFragW_of_simFrag {decls callees} : ∀ (f : Nat) (c : Lean.Compiler.LCNF.Code .impure),
+    simFrag decls callees f c = true → simFragW decls callees f c = true
+  | 0, _, h => by simp [simFrag] at h
+  | f + 1, c, h => by
+    have ih := simFragW_of_simFrag (decls := decls) (callees := callees) f
+    cases c with
+    | «let» d k =>
+      simp only [simFrag, Bool.and_eq_true] at h
+      simp only [simFragW, Bool.and_eq_true]
+      exact ⟨h.1.2, ih k h.2⟩
+    | jp d k =>
+      cases d
+      simp only [simFrag, Bool.and_eq_true] at h
+      simp only [simFragW, Bool.and_eq_true]
+      exact ⟨ih _ h.1.2, ih k h.2⟩
+    | cases cs =>
+      cases cs
+      simp only [simFrag, Bool.and_eq_true, List.all_eq_true] at h
+      simp only [simFragW, Bool.and_eq_true, List.all_eq_true]
+      exact ⟨h.1, fun a ha => ih _ (h.2 a ha)⟩
+    | oset | uset | sset | setTag =>
+      simp only [simFrag, Bool.and_eq_true] at h
+      simp only [simFragW, Bool.and_eq_true]
+      exact ⟨h.1, ih _ h.2⟩
+    | inc | dec => simp only [simFrag] at h; simp only [simFragW]; exact ih _ h
+    | jmp | «return» | unreach => simp [simFragW]
+    | del | «fun» => simp [simFrag] at h
+
 theorem shim_none_of_12 {fn : Lean.Name} (h1 : matchRuntimeShimFap? fn 1 = none)
     (h2 : matchRuntimeShimFap? fn 2 = none) : ∀ m, matchRuntimeShimFap? fn m = none := by
   intro m
@@ -95,6 +152,31 @@ theorem progSimFrag_decl {prog : LProg} {callees} (h : progSimFrag prog callees 
   obtain ⟨h1, h2⟩ := h d hd
   rw [hv] at h2
   exact ⟨h1, h2⟩
+
+/-- `progSimFrag` with world tokens. The parameters need no clause: `ProgInFragment` gives each a class. -/
+def progSimFragW (prog : LProg) (callees : List (Lean.Name × CalleeInfo)) : Bool :=
+  prog.decls.all fun d =>
+    match d.value with
+    | .code c => simFragW prog.decls callees 16384 c
+    | .extern _ => true
+
+theorem progSimFragW_of_progSimFrag {prog : LProg} {callees} (h : progSimFrag prog callees = true) :
+    progSimFragW prog callees = true := by
+  simp only [progSimFrag, List.all_eq_true, Bool.and_eq_true] at h
+  simp only [progSimFragW, List.all_eq_true]
+  intro d hd
+  have h2 := (h d hd).2
+  split at h2
+  · exact simFragW_of_simFrag _ _ h2
+  · rfl
+
+theorem progSimFragW_decl {prog : LProg} {callees} (h : progSimFragW prog callees = true)
+    {d : Lean.Compiler.LCNF.Decl .impure} (hd : d ∈ prog.decls) {c : Lean.Compiler.LCNF.Code .impure}
+    (hv : d.value = .code c) : simFragW prog.decls callees 16384 c = true := by
+  simp only [progSimFragW, List.all_eq_true] at h
+  have h2 := h d hd
+  rw [hv] at h2
+  exact h2
 
 /-! ## Class link between `Γ` and ingest's variable table -/
 
@@ -191,14 +273,13 @@ def ERelT (R : IngestCtx → List (FVarId × List TCls) → List LJPEntry → JP
   | .mk fid ps capEnv capJps body, .mk jid' lps capEnvN capJpsN bodyN =>
     jid' = jid ∧ ∃ (ctxD ctxBody : IngestCtx) (wrapB : LNIR0.Code → LNIR0.Code) (lnB : LNIR0.Code)
       (ctx2 : IngestCtx) (n' : Nat) (Γc : TEnv) (Jc : List (FVarId × List TCls)) (nT mC fS : Nat),
-      CtxWF ctxD ∧ NoUnit ctxD ∧ jid = ctxD.nextJp ∧
-      (∀ p ∈ ps, classifyImpureType? p.type ≠ .ok .unit) ∧
+      CtxWF ctxD ∧ jid = ctxD.nextJp ∧
       bindParams (ctxD.allocJp fid).2 ps = .ok (lps, ctxBody, wrapB) ∧
       lowerImpureCode n' ctxBody body = .ok (lnB, ctx2) ∧ bodyN = wrapB lnB ∧
       VarAgree ctxD capEnv capEnvN ∧ paramCls? ps = some cs ∧ EnvConf capEnv Γc ∧ CtxTyped ctxD Γc ∧
       CalOK pkgPfx callees ctxD ∧
       typedAux nT (bindCls ps cs Γc) ((fid, cs) :: Jc) r body = true ∧
-      callsAux decls callees mC (bindCls ps cs Γc) body = true ∧ simFrag decls callees fS body = true ∧
+      callsAux decls callees mC (bindCls ps cs Γc) body = true ∧ simFragW decls callees fS body = true ∧
       R ctxD Jc capJps capJpsN
 
 /-- Typed join-point tables related up to capture depth `k`: every join point the typing table `J` knows is
@@ -214,9 +295,9 @@ theorem ERelT_mono {R R' : IngestCtx → List (FVarId × List TCls) → List LJP
     (h : ERelT decls callees pkgPfx r R e eN jid cs) : ERelT decls callees pkgPfx r R' e eN jid cs := by
   cases e; cases eN
   obtain ⟨h1, ctxD, ctxBody, wrapB, lnB, ctx2, n', Γc, Jc, nT, mC, fS, a1, a2, a3, a4, a5, a6, a7, a8, a9,
-    a10, a11, a12, a13, a14, a15, a16⟩ := h
+    a10, a11, a12, a13, a14⟩ := h
   exact ⟨h1, ctxD, ctxBody, wrapB, lnB, ctx2, n', Γc, Jc, nT, mC, fS, a1, a2, a3, a4, a5, a6, a7, a8, a9,
-    a10, a11, a12, a13, a14, a15, hm _ _ _ _ a16⟩
+    a10, a11, a12, a13, hm _ _ _ _ a14⟩
 
 theorem JPT_mono : ∀ (k : Nat) (ctx : IngestCtx) (J) (jps : List LJPEntry) (jpsN : JPEnv),
     JPT decls callees pkgPfx r k ctx J jps jpsN → JPT decls callees pkgPfx r (k + 1) ctx J jps jpsN

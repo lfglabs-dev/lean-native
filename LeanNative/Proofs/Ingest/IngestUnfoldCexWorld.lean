@@ -14,7 +14,7 @@ conclusion fails):
    `InputsConform` asks for one argument per LCNF parameter (`.unit` for `t`), ingest drops `t` from the
    `LNIR0` signature (`dN.params = []`), so `bindParamList dN.params [.unit] []` is `none`. `ingest_sound`'s
    conclusion passes the LCNF argument list unchanged, so no world-token declaration parameter can be admitted
-   without changing the statement (a world variant would bind `eraseWorld d.params args`).
+   without changing the statement. `ingest_sound_final_world` has the changed one: it binds `eraseWorld d.params args`.
 
 2. **A non-world argument at a world parameter** (`CexWorld.refutesCall`).
    ```
@@ -28,6 +28,8 @@ conclusion fails):
    **Round 7:** `argsFit` now also demands "argument is a world token iff its parameter is one" (`argsFitW`'s
    clause), so `ProgInFragment` itself rejects this program (`CexWorld.c_progFrag_rejected`), and
    `CallWorldMatch` follows from the checked call-site clause (`CexWorld.callWorldMatch_of_localCall`).
+   This is for a callee that is not in the table. For one in the table, ingest drops the argument by the callee's `keep`,
+   and `argsFitKeep` takes any argument there.
 -/
 
 namespace LeanNative.Proofs.Ingest.CexWorld
@@ -206,82 +208,12 @@ theorem refutesCall (h : Heap) :
     subst hb
     exact g_omni_stuck _ h _ (.imm 7) rfl hE
 
-/-! ## 3. The checked call-site clause that does give `CallWorldMatch`
+/-! ## 3. The checked call-site clause that does give `CallWorldMatch` (lemmas in `IngestSimWorld`)
 
 `argsFitW` is C1's original `argsFit` plus "an argument is a world token iff its parameter is a world parameter"
 (the clause `CexWorld.refutesCall` shows the original lacked). Under the typed context link `CtxTyped` it yields
-C2's `CallWorldMatch`. Round 7: `argsFit` (hence `declCallsOK`) now *is* `argsFitW` (`argsFit_eq_argsFitW`). -/
-
-def argsFitW : List (Option TCls) → List TCls → Bool
-  | [], [] => true
-  | some a :: as, c :: cs => (c == .void) == (a == .void) && (c == .void || a == c) && argsFitW as cs
-  | _, _ => false
-
-theorem argsFitW_fit : ∀ (as : List (Option TCls)) (cs : List TCls), argsFitW as cs = true → argsFit as cs = true
-  | [], [], _ => rfl
-  | some a :: as, c :: cs, h => by
-    simp only [argsFitW, Bool.and_eq_true] at h
-    simp only [argsFit, Bool.and_eq_true]
-    exact ⟨h.1, argsFitW_fit as cs h.2⟩
-  | none :: _, _ :: _, h => by simp [argsFitW] at h
-  | [], _ :: _, h => by simp [argsFitW] at h
-  | _ :: _, [], h => by simp [argsFitW] at h
-
-theorem isWorldParam_of_cls {p : Lean.Compiler.LCNF.Param .impure} {c : TCls} (h : tclsOf? p.type = some c) :
-    isWorldParam p = (c == .void) := by
-  obtain ⟨t, ht, hc⟩ := classify_of_tclsOf h
-  subst hc
-  unfold isWorldParam
-  rw [ht]
-  cases t <;> rfl
-
-theorem world_iff (t : LNIRType) (c : TCls) (h : ((c == .void) == (lnirCls t == .void)) = true) :
-    (t == .unit) = (c == .void) := by
-  cases t <;> cases c <;> first | rfl | (simp [lnirCls] at h) | (revert h; decide)
-
-theorem world_erased {ctx : IngestCtx} (c : TCls) (h : ((c == .void) == (TCls.obj == .void)) = true) :
-    argWorld ctx .erased = (c == .void) := by
-  cases c <;> simp_all [argWorld]
-
-theorem callWorldMatch_of_fitW {ctx : IngestCtx} {Γ : TEnv} (hT : CtxTyped ctx Γ) :
-    ∀ (args : List (Lean.Compiler.LCNF.Arg .impure)) (ps : List (Lean.Compiler.LCNF.Param .impure))
-      (cs : List TCls), paramCls? ps = some cs → argsFitW (args.map (argCls Γ)) cs = true →
-      CallWorldMatch ctx args ps
-  | [], [], _, _, _ => rfl
-  | a :: as, p :: ps, cs, hp, hf => by
-    simp only [paramCls?, List.mapM_cons, bind, Option.bind_eq_some_iff, pure,
-      Option.some.injEq] at hp
-    obtain ⟨c, hc, cs', hcs', rfl⟩ := hp
-    simp only [List.map_cons] at hf
-    have ih := callWorldMatch_of_fitW hT as ps cs' hcs'
-    unfold CallWorldMatch at ih ⊢
-    simp only [List.map_cons, List.cons.injEq]
-    cases a with
-    | fvar fv =>
-      rcases hcl : Γ.cls fv with _ | a'
-      · simp [argCls, hcl, argsFitW] at hf
-      · simp only [argCls, hcl, argsFitW, Bool.and_eq_true] at hf
-        obtain ⟨vid, t, hl, ht⟩ := hT fv a' hcl
-        refine ⟨?_, ih hf.2⟩
-        rw [isWorldParam_of_cls hc]
-        simp only [argWorld, hl]
-        subst ht
-        exact world_iff t c hf.1.1
-    | erased =>
-      simp only [argCls, argsFitW, Bool.and_eq_true] at hf
-      refine ⟨?_, ih hf.2⟩
-      rw [isWorldParam_of_cls hc]
-      exact world_erased c hf.1.1
-    | type e _ => simp [argCls, argsFitW] at hf
-  | [], _ :: _, cs, hp, hf => by
-    simp only [paramCls?, List.mapM_cons, bind, Option.bind_eq_some_iff, pure,
-      Option.some.injEq] at hp
-    obtain ⟨c, -, cs', -, rfl⟩ := hp
-    simp [argsFitW] at hf
-  | _ :: _, [], cs, hp, hf => by
-    simp only [paramCls?, List.mapM_nil, Option.pure_def, Option.some.injEq] at hp
-    subst hp
-    simp [argsFitW] at hf
+C2's `CallWorldMatch`. Round 7: `argsFit` (hence `declCallsOK` at an untabled call) now *is* `argsFitW`
+(`argsFit_eq_argsFitW`). -/
 
 /-- `argsFitW` rejects the call of `CexWorld.refutesCall`, and (round 7) so does `argsFit`. -/
 theorem argsFitW_rejects :
@@ -289,22 +221,14 @@ theorem argsFitW_rejects :
     argsFit ([Lean.Compiler.LCNF.Arg.fvar fy, .fvar fy].map (argCls [(fy, .obj)])) [.void, .obj] = false := by
   constructor <;> rfl
 
-/-- Round 7: the fragment's `argsFit` coincides with `argsFitW`. -/
-theorem argsFit_eq_argsFitW : ∀ (as : List (Option TCls)) (cs : List TCls), argsFit as cs = argsFitW as cs
-  | [], [] => rfl
-  | some a :: as, c :: cs => by simp only [argsFit, argsFitW, argsFit_eq_argsFitW as cs]
-  | none :: _, _ :: _ => rfl
-  | [], _ :: _ => rfl
-  | some _ :: _, [] => rfl
-  | none :: _, [] => rfl
-
 /-- Round 7: C2's `CallWorldMatch` at every untabled local call accepted by `declCallsOK` (via `callOK_local`),
     under the typed context link. -/
 theorem callWorldMatch_of_localCall {decls callees Γ dc fn args dd} {ctx : IngestCtx} (hT : CtxTyped ctx Γ)
     (h : callOK decls callees Γ dc fn args = true) (hp : matchScalarPrimOp? fn = none)
-    (hf : findLocalIn decls fn = some dd) : CallWorldMatch ctx args.toList dd.params.toList := by
-  obtain ⟨cs, _, hc, _, hfit, _⟩ := callOK_local h hp hf
-  exact callWorldMatch_of_fitW hT _ _ cs hc (by rw [← argsFit_eq_argsFitW]; exact hfit)
+    (hf : findLocalIn decls fn = some dd) (hn : tabled callees fn = none) :
+    CallWorldMatch ctx args.toList dd.params.toList := by
+  obtain ⟨cs, _, hc, _, _, hfit, _⟩ := callOK_local h hp hf
+  exact callWorldMatch_of_fitW hT _ _ cs hc (by rw [← argsFit_eq_argsFitW]; exact hfit hn)
 
 /-- `progSimFrag` rejects `CexDefault`'s program (two `default`s), checked by `decide`. -/
 theorem default_progSimFrag_rejected : progSimFrag CexDefault.lpD [] = false := by decide
