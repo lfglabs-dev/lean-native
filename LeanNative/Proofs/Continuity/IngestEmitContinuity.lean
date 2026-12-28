@@ -280,7 +280,7 @@ private theorem inc64_progInFrag :
     simp only [inc64Lp, List.mem_singleton] at hd
     exact hd
   subst hdv
-  refine ⟨LCNFEvalWit.inc64_inFragment, ?_, ?_⟩
+  refine ⟨LCNFEvalWit.inc64_inFragment, ?_, ?_, rfl⟩
   · unfold CalleesCovered
     rw [LCNFEvalWit.inc64_value]
     unfold LCNFEvalWit.inc64BodyWith

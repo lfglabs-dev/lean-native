@@ -11,7 +11,9 @@ of a call's result is the callee's declared return class and the callee's parame
 
 * in `DeclInFragment` (`declInFragB`);
 * `CalleesCovered` (C4's `IngestUnfoldHyp`, reused, not redefined): every call target is a scalar intrinsic, an
-  untabled local declaration with parameters, or a tabled non-local name; and
+  untabled local declaration with parameters, or a tabled non-local name;
+* no code marked `unsafe`, except a copy of the toolchain's `while` loop that the callee table marks as accepted
+  (`refusedUnsafe`, the rule of ingest itself); and
 * call-class correct (`declCallsOK`): at every `let x : T := fap f args`
   - a scalar intrinsic (`matchScalarPrimOp?`) is checked by `declTyped` (`letClsOK` gives its result class);
   - a local declaration `f` (`findLocalIn`, the callee `LCNFEval.fapLocal` runs) is called with argument classes
@@ -134,15 +136,16 @@ def declCallsOK (decls : List (Decl .impure)) (callees : List (Lean.Name × Call
     (C4's `CalleesCovered`) and every call site is class-correct. A checked `Bool`. -/
 def ProgInFragment (prog : LProg) (callees : List (Lean.Name × CalleeInfo)) : Bool :=
   prog.decls.all fun d =>
-    declInFragB d && CalleesCovered prog.decls callees d && declCallsOK prog.decls callees d
+    declInFragB d && CalleesCovered prog.decls callees d && declCallsOK prog.decls callees d && !refusedUnsafe callees d
 
 theorem ProgInFragment_iff {prog : LProg} {callees : List (Lean.Name × CalleeInfo)} :
     ProgInFragment prog callees = true ↔ ∀ d ∈ prog.decls,
-      DeclInFragment d ∧ CalleesCovered prog.decls callees d = true ∧ declCallsOK prog.decls callees d = true := by
+      DeclInFragment d ∧ CalleesCovered prog.decls callees d = true ∧ declCallsOK prog.decls callees d = true ∧
+        refusedUnsafe callees d = false := by
   unfold ProgInFragment
   rw [List.all_eq_true]
   refine forall_congr' fun d => forall_congr' fun _ => ?_
-  simp only [Bool.and_eq_true, DeclInFragment, and_assoc]
+  simp only [Bool.and_eq_true, DeclInFragment, Bool.not_eq_true', and_assoc]
 
 theorem ProgInFragment.decl {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     (h : ProgInFragment prog callees = true) {d : Decl .impure} (hd : d ∈ prog.decls) :
