@@ -490,7 +490,7 @@
     {
      "name": "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world",
      "role": "general",
-     "note": "From LCNF to the emitted LLVM text, for one function and what it reaches; scalar functions, which can have a world parameter."
+     "note": "From LCNF to the emitted LLVM text, for scalar functions, which can have a world parameter. The conditions of ingestion are asked only of the selected part, those of optimization and emission of the whole module."
     },
     {
      "name": "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer",
@@ -525,7 +525,7 @@
    ],
    "not_covered": [
     "A function that is outside the fragment, or that reaches one outside it. In the 24 programs of `benchmarks/ordinary/programs` that is 540 of 688 native functions: see the measure. Only 109 fail by their own body: a construct outside `declInFragB` or `simFragW`, or a copy of the `while` loop; the others reach such a function, for example `IO.print`, which calls a closure. No build says which functions these are.",
-    "From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn_world` asks its conditions only of what the function reaches, but uses the old laws; `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks its conditions of the whole file. No theorem has both.",
+    "From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn_world` asks the conditions of ingestion only of the selected part, but uses the old laws of the runtime. `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks the conditions of ingestion of the whole file. No theorem has both. In both, optimization and emission have premises about the whole module.",
     "A native copy of the toolchain's `while` loop (`BuildExe.whileCopies`). Lean marks it `unsafe`, and `ProgInFragment` and `declInFragB` ask for `d.safe = true`, so no theorem about ingestion speaks about the copy itself, and `ingest_sound_closed_world` does not speak about a function that reaches it (`ingest_sound_part_world` can, taking the copy's run as a premise). The validator checks it like any other declaration. For a loop that does not end no theorem says anything.",
     "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.",
     "A constructor with two or more bytes of scalar fields, and a read of a scalar field wider than one byte. This is not a missing proof: the source model gives the cell one slot for each byte, the target model wider slots, and the theorem compares the heaps by equality, so it is false there (`refutesProj`, `refutesCtor` and `refutesWide` in `LeanNative/Proofs/Ingest/IngestUnfoldCexScalar.lean`). No wrong output is known.",

@@ -4,8 +4,9 @@ import LeanNative.Proofs.Ingest.IngestSimCallLocal
 /-!
 # World tokens in the main simulation (`LeanNative.Proofs.Ingest.IngestSimWorld`)
 
-Ingest drops a world parameter by the parameter's type, and a world argument by the argument's type (`stripWorldArgs`).
-The lemmas here say when the two agree, for calls and for jumps:
+Ingest drops a world parameter by the parameter's type. At a jump, and at a call of a callee that is not in the table, it
+drops a world argument by the argument's type (`stripWorldArgs`). The lemmas here say when the two agree. At a call of a
+tabled callee it drops arguments by the callee's `keep` (`keepVals_eq_eraseWorld`).
 
 * `CexWorld.callWorldMatch_of_fitW`: the class check `argsFitW` gives `CallWorldMatch`.
 * `callWorldMatch_of_mapM`: so does the check of a jump, which asks for equal classes.

@@ -5,7 +5,8 @@ import LeanNative.Proofs.Continuity.EmitContinuity
 # From a part of the source to the parsed LLVM text (`LeanNative.Proofs.Continuity.IngestPartEmit`)
 
 `ingest_sound_closed` followed by `pipeline_emit_llvm_sim_fn`. `lcnf_pipeline_emit_llvm_sim_fn` says the same for a
-module whose every declaration is in the ingestion fragment; here only `keep` has to be. The form `_world` also takes
+module whose every declaration is in the ingestion fragment; here only `keep` has to be. The premises about optimization
+and emission still speak of the whole module. The form `_world` also takes
 functions with a world parameter.
 -/
 
