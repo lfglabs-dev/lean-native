@@ -533,9 +533,9 @@
      "note": "An accepted copy that calls itself without end is in the fragment, but has no evaluation: the theorem says nothing about it."
     },
     {
-     "name": "LeanNative.Proofs.Ingest.IngestApplyWitness.call_sound",
+     "name": "LeanNative.Proofs.Ingest.IngestApplyWitness.call_runs",
      "role": "instance",
-     "note": "A function that calls a closure with two arguments. What the closure does is fixed by the witness, and both laws are proved for it: it returns the first argument. It is not the code of a real closure."
+     "note": "One run of a function that calls a closure with two arguments. What the closure does is fixed by the witness, and both laws are proved for it: it returns the first argument. It is not the code of a real closure."
     },
     {
      "name": "LeanNative.Proofs.Ingest.IngestApplyWitness.seventeen_rejected",
@@ -10766,31 +10766,12 @@
    "gives": "¬LeanNative.Semantics.LCNFImpure.LCNFEval LeanNative.Proofs.Ingest.IngestPartWorldWitness.spinProg ρ jps h LeanNative.Proofs.Ingest.IngestPartWorldWitness.spinBody Q",
    "statement": "f3f26566205e3f83ccdf71ce1b0e3f1ba5af7acbf59970a1377f66e2ca052576"
   },
-  "LeanNative.Proofs.Ingest.IngestApplyWitness.call_sound": {
+  "LeanNative.Proofs.Ingest.IngestApplyWitness.call_runs": {
    "file": "LeanNative/Proofs/Ingest/IngestApplyWitness.lean",
    "package": "main",
-   "premises": [
-    {
-     "law": "inputs-conform",
-     "name": "hI",
-     "in": "",
-     "type": "LeanNative.Proofs.Ingest.InputsConform LeanNative.Proofs.Ingest.IngestApplyWitness.callIt [f, a] h"
-    },
-    {
-     "law": "run",
-     "name": "hf",
-     "in": "",
-     "type": "LeanNative.Proofs.Ingest.IngestApplyWitness.isClosureAt f h"
-    },
-    {
-     "law": "run",
-     "name": "hw",
-     "in": "",
-     "type": "LeanNative.Semantics.valWellFormed h a = true"
-    }
-   ],
-   "gives": "∃ dN envN, List.find? (fun x => x.name == \"l_callIt\") LeanNative.Proofs.Ingest.IngestApplyWitness.tgt.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params [f, a] [] = some envN ∧ LeanNative.Semantics.OmniEval LeanNative.Proofs.Ingest.IngestApplyWitness.tgt envN [] h dN.body fun v h' => v = a ∧ h' = h",
-   "statement": "67efb8198cc38d1a4543aca2c0fa8211c8a2416ca3920665bb17baf6bc12b954"
+   "premises": [],
+   "gives": "∃ dN envN, List.find? (fun x => x.name == \"l_callIt\") LeanNative.Proofs.Ingest.IngestApplyWitness.tgt.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params [LeanNative.Semantics.Val.ptr 0, LeanNative.Semantics.Val.imm 5] [] = some envN ∧ LeanNative.Semantics.OmniEval LeanNative.Proofs.Ingest.IngestApplyWitness.tgt envN [] LeanNative.Proofs.Ingest.IngestApplyWitness.oneClosure dN.body fun v h' => v = LeanNative.Semantics.Val.imm 5 ∧ h' = LeanNative.Proofs.Ingest.IngestApplyWitness.oneClosure",
+   "statement": "33c5d33000ff32e4b31ee387f4f8b94267a36b61553420a953bac923ca0d53fd"
   },
   "LeanNative.Proofs.Ingest.IngestApplyWitness.seventeen_rejected": {
    "file": "LeanNative/Proofs/Ingest/IngestApplyWitness.lean",

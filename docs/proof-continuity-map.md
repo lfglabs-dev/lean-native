@@ -211,7 +211,7 @@ Theorems:
 - refutation, `LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean`: `old_check_rejects`, `untabled_call_rejected`, `untabled_part_rejected`, `wrong_class_rejected`, `polymorphic_world_rejected`. No open premise.
 - refutation, `LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean`: `unmarked_copy_rejected`. The called function is marked `unsafe`. If the callee table does not name it as an accepted copy of the `while` loop, the check refuses. No open premise.
 - refutation, `LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean`: `spin_no_run`. An accepted copy that calls itself without end is in the fragment, but has no evaluation: the theorem says nothing about it. No open premise.
-- instance, `LeanNative/Proofs/Ingest/IngestApplyWitness.lean`: `call_sound`. A function that calls a closure with two arguments. What the closure does is fixed by the witness, and both laws are proved for it: it returns the first argument. It is not the code of a real closure. Open premises: [inputs-conform](#law-inputs-conform).
+- instance, `LeanNative/Proofs/Ingest/IngestApplyWitness.lean`: `call_runs`. One run of a function that calls a closure with two arguments. What the closure does is fixed by the witness, and both laws are proved for it: it returns the first argument. It is not the code of a real closure. No open premise.
 - refutation, `LeanNative/Proofs/Ingest/IngestApplyWitness.lean`: `seventeen_rejected`, `word_arg_rejected`, `word_closure_rejected`, `world_arg_rejected`, `word_result_rejected`, `apply_symbol_rejected`, `word_oracle_not_conform`, `silent_oracle_not_agree`. No open premise.
 
 Not covered:

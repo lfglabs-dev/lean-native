@@ -7,7 +7,8 @@ import LeanNative.Proofs.Ingest.IngestPartWitness
 the witness returns its first argument, in both oracles. Both require that `f` points to a closure; unlike the C runtime, they
 leave the counts alone.
 
-* `call_ok`, `call_sound`: `closedPartOK` takes the module, and the lowered `callIt` returns `a` if `f` points to a closure.
+* `call_ok`, `call_sound`: `closedPartOK` takes the module, and the lowered `callIt` returns `a` if `f` points to a closure;
+  `call_runs` is one such call, without an open premise.
 
 Refused, each with one change to `callIt` or to its module:
 
@@ -143,6 +144,16 @@ theorem call_sound (f a : Val) (h : Heap) (hI : InputsConform callIt [f, a] h)
     (d := callIt) (by simp [src, part, callIt, callWith]) rfl hI rfl (run_call f a h hf hw)
   exact ⟨dN, envN, by rw [← mangle_callIt]; exact h1, h2, h3⟩
 
+/-- A heap with one closure, at address 0. -/
+def oneClosure : Heap := { cells := [(0, { rc := 1, tag := 245, objs := [], scalars := [] })], nextAddr := 1 }
+
+/-- `call_sound` for one call, without an open premise: the closure at 0 called with the number 5 gives 5. -/
+theorem call_runs :
+    ∃ dN envN, tgt.decls.find? (·.name == "l_callIt") = some dN ∧
+      bindParamList dN.params [.ptr 0, .imm 5] [] = some envN ∧
+      OmniEval tgt envN [] oneClosure dN.body (fun v h' => v = .imm 5 ∧ h' = oneClosure) :=
+  call_sound (.ptr 0) (.imm 5) oneClosure ⟨rfl, rfl⟩ ⟨0, _, rfl, rfl, rfl⟩ rfl
+
 /-! ## Refused -/
 
 def taken (d : Decl .impure) : Bool := ProgInFragment { decls := [d] } []
@@ -173,7 +184,6 @@ theorem word_oracle_not_conform :
   exact absurd h.2.1 (by simp [ValConf, valClsB])
 
 theorem silent_oracle_not_agree : ¬ ApplyAgree applyToFirst (fun _ _ _ _ => False) := fun hc =>
-  hc (.ptr 0) [.imm 0, .imm 0] { cells := [(0, { rc := 1, tag := 245, objs := [], scalars := [] })], nextAddr := 1 }
-    (fun _ _ => True) (by decide) (by decide) ⟨⟨0, _, rfl, rfl, rfl⟩, _, _, rfl, trivial⟩
+  hc (.ptr 0) [.imm 0, .imm 0] oneClosure (fun _ _ => True) (by decide) (by decide) ⟨⟨0, _, rfl, rfl, rfl⟩, _, _, rfl, trivial⟩
 
 end LeanNative.Proofs.Ingest.IngestApplyWitness

@@ -2691,6 +2691,7 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Ingest.IngestPartWorldWitness.spin_no_run
   , ``LeanNative.Proofs.Ingest.IngestApplyWitness.call_ok
   , ``LeanNative.Proofs.Ingest.IngestApplyWitness.call_sound
+  , ``LeanNative.Proofs.Ingest.IngestApplyWitness.call_runs
   , ``LeanNative.Proofs.Ingest.IngestApplyWitness.applyToFirst_conform
   , ``LeanNative.Proofs.Ingest.IngestApplyWitness.applyToFirst_agree
   , ``LeanNative.Proofs.Ingest.IngestApplyWitness.sixteen_ok
