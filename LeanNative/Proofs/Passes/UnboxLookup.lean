@@ -60,6 +60,15 @@ theorem find_tuple {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h
   obtain ⟨t', tag, objs, scs⟩ := f
   simp only [beq_iff_eq] at hp
   exact ⟨hp, hF.2.1 _ hmem⟩
+theorem find_weakTuple {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h) {t : VarId}
+    {f : VarId × Nat × List (VarId × ScalarTy)}
+    (hf : u.weakTuples.find? (fun (id, _, _) => id == t) = some f) :
+    f.1 = t ∧ WeakTupleFact env h f := by
+  have hmem := List.mem_of_find?_eq_some hf
+  have hp := List.find?_some hf
+  obtain ⟨t', numObjs, scs⟩ := f
+  simp only [beq_iff_eq] at hp
+  exact ⟨hp, hF.2.2.2 _ hmem⟩
 
 theorem lookupObjField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h)
     {t fv : VarId} {idx : Nat} (hl : u.lookupObjField? t idx = some fv) :
@@ -85,7 +94,7 @@ theorem heldObjField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts 
   | none => simp [hf] at hl
   | some f =>
     have hp := List.find?_some hf
-    have hh := hF.2.2 _ (List.mem_of_find?_eq_some hf)
+    have hh := hF.2.2.1 _ (List.mem_of_find?_eq_some hf)
     obtain ⟨t', tag, objs, scs⟩ := f
     simp only [beq_iff_eq] at hp
     subst hp
@@ -179,10 +188,9 @@ theorem lookupScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UF
   | none => simp [hf] at hl
   | some f =>
     obtain ⟨t', tag, objs, scs⟩ := f
-    simp only [hf] at hl
+    simp only [hf, Option.bind_eq_bind, Option.bind_some] at hl
     obtain ⟨rfl, a, o, ht, ho, -, hobjs, -, hscs⟩ := find_tuple hF hf
     have hlen : objs.length = o.objs.length := mapM_length' hobjs
-    simp only [Option.bind_eq_bind, Option.bind_some] at hl
     rw [hlen] at hl
     by_cases e : off < o.objs.length * 8
     · simp [e] at hl
@@ -201,7 +209,7 @@ theorem heldScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFac
   | none => simp [hf] at hl
   | some f =>
     have hp := List.find?_some hf
-    have hh := hF.2.2 _ (List.mem_of_find?_eq_some hf)
+    have hh := hF.2.2.1 _ (List.mem_of_find?_eq_some hf)
     obtain ⟨t', tag, objs, scs⟩ := f
     simp only [beq_iff_eq] at hp
     subst hp
@@ -220,6 +228,34 @@ theorem heldScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFac
       · simp only [e, ↓reduceIte] at hl he
         obtain ⟨bv, hv, hb⟩ := lookupScalarVar_mirror hl hscs
         rw [(hc o ho).2, hb] at he
+        exact ⟨bv, hv, by simpa using he.symm⟩
+
+theorem weakScalarField_fact {u : UnboxEnv} {env : VarEnv} {h : Heap} (hF : UFacts u env h)
+    {t fv : VarId} {off : Nat} {s : ScalarTy}
+    (hl : u.weakScalarField? t off s = some fv)
+    {vs : Val} (ht' : env.lookup? t = some vs) {v : Val}
+    (he : evalPrimOp (.projScalar off s) [vs] h = some v) :
+    ∃ bv, env.lookup? fv = some (.word s bv) ∧ v = .word s (s.clamp bv) := by
+  unfold UnboxEnv.weakScalarField? at hl
+  cases hw : u.weakTuples.find? (fun (id, _, _) => id == t) with
+  | none => simp [hw] at hl
+  | some fw =>
+    obtain ⟨t', numObjs, scs⟩ := fw
+    simp only [hw, Option.bind_eq_bind, Option.bind_some] at hl
+    obtain ⟨rfl, a, -, ht, hcell⟩ := find_weakTuple hF hw
+    rw [ht] at ht'; cases ht'
+    simp only [evalPrimOp] at he
+    cases ho : h.lookup? a with
+    | none => simp [ho] at he
+    | some o =>
+      obtain ⟨hlen, hscs⟩ := hcell o ho
+      rw [← hlen] at hl
+      simp only [ho, Option.bind_eq_bind, Option.bind_some] at he
+      by_cases e : off < o.objs.length * 8
+      · simp [e] at hl
+      · simp only [e, ↓reduceIte] at hl he
+        obtain ⟨bv, hv, hb⟩ := lookupScalarVar_mirror hl hscs
+        rw [hb] at he
         exact ⟨bv, hv, by simpa using he.symm⟩
 
 /-! ## Heap cells -/
@@ -435,13 +471,48 @@ theorem heapRcInc_keep {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n =
           exact ⟨_, lookup_writeCell_self _ _ _ (by dsimp only; omega), rfl, rfl, rfl⟩
         · exact ⟨o, by rw [lookup_writeCell_ne _ _ e]; exact ho, rfl, rfl, rfl⟩
 
+theorem heapRcInc_sub {h h' : Heap} {v : Val} {n : Nat} (hI : heapRcInc h v n = some h') :
+    h.nextAddr ≤ h'.nextAddr ∧
+      ∀ a o', a < h.nextAddr → h'.lookup? a = some o' →
+        ∃ o, h.lookup? a = some o ∧ o'.objs.length = o.objs.length ∧ o'.scalars = o.scalars := by
+  unfold heapRcInc at hI
+  by_cases hn : (n == 0) = true
+  · simp only [hn, ↓reduceIte] at hI
+    split at hI
+    · cases hI; exact ⟨Nat.le_refl _, fun _ o' _ ho' => ⟨o', ho', rfl, rfl⟩⟩
+    · cases hI
+  · simp only [hn, Bool.false_eq_true, ↓reduceIte] at hI
+    split at hI
+    · cases hI; exact ⟨Nat.le_refl _, fun _ o' _ ho' => ⟨o', ho', rfl, rfl⟩⟩
+    · cases hI; exact ⟨Nat.le_refl _, fun _ o' _ ho' => ⟨o', ho', rfl, rfl⟩⟩
+    · cases hI; exact ⟨Nat.le_refl _, fun _ o' _ ho' => ⟨o', ho', rfl, rfl⟩⟩
+    · rename_i b
+      cases hb : h.lookup? b with
+      | none => simp [hb] at hI
+      | some ob =>
+        simp only [hb, Option.some.injEq] at hI
+        subst hI
+        refine ⟨Nat.le_refl _, fun a o' _ ho' => ?_⟩
+        by_cases e : b = a
+        · subst e
+          have hpos : n ≠ 0 := fun e => hn (by simp [e])
+          rw [lookup_writeCell_self _ _ _ (by dsimp only; omega)] at ho'
+          cases ho'
+          exact ⟨ob, hb, rfl, rfl⟩
+        · rw [lookup_writeCell_ne _ _ e] at ho'
+          exact ⟨o', ho', rfl, rfl⟩
+
 theorem heapReuse_cell {h h' : Heap} {slot : Val} {tag : Nat} {objs : List Val}
-    {scs : List (ScalarTy × BitVec 64)} {v : Val} (hR : heapReuse h slot tag objs scs = some (v, h')) :
-    ∃ a, v = .ptr a ∧ h'.lookup? a = some { rc := 1, tag := tag, objs := objs, scalars := scs } ∧
+    {scs : List (ScalarTy × BitVec 64)} {v : Val}
+    (hlive : ∀ b, h.isLive b = true → b < h.nextAddr)
+    (hR : heapReuse h slot tag objs scs = some (v, h')) :
+    ∃ a, a < h'.nextAddr ∧ v = .ptr a ∧
+      h'.lookup? a = some { rc := 1, tag := tag, objs := objs, scalars := scs } ∧
       ∀ w ∈ objs, valWellFormed h' w = true := by
   unfold heapReuse at hR
   split at hR
-  · obtain ⟨e1, e2, e3⟩ := heapAlloc_cell hR; exact ⟨_, e1, e2, e3⟩
+  · obtain ⟨e1, e2, e3⟩ := heapAlloc_cell hR
+    exact ⟨_, heapAlloc_nextAddr_lt hR, e1, e2, e3⟩
   · rename_i a
     cases ho : h.lookup? a with
     | none => simp [ho] at hR
@@ -458,15 +529,21 @@ theorem heapReuse_cell {h h' : Heap} {slot : Val} {tag : Nat} {objs : List Val}
             split at hR
             · simp only [Option.some.injEq, Prod.mk.injEq] at hR
               obtain ⟨rfl, rfl⟩ := hR
-              refine ⟨a, rfl, lookup_writeCell_self _ _ _ (Nat.le_refl 1), fun w hw' => ?_⟩
+              have hna : hD'.nextAddr = h.nextAddr :=
+                (heapRcDecList_sub (@heapRcDecAux_sub h.cells.length) o.objs hD).1
+              have halive : a < h.nextAddr := hlive a (by simp [Heap.isLive, ho])
+              refine ⟨a, hna.symm ▸ halive, rfl,
+                lookup_writeCell_self _ _ _ (Nat.le_refl 1), fun w hw' => ?_⟩
               simp only [Bool.not_eq_true', List.all_eq_false, not_exists, not_and] at hw
               exact valWellFormed_writeCell (Nat.le_refl 1) (by simpa using hw w hw')
-            · obtain ⟨e1, e2, e3⟩ := heapAlloc_cell hR; exact ⟨_, e1, e2, e3⟩
+            · obtain ⟨e1, e2, e3⟩ := heapAlloc_cell hR
+              exact ⟨_, heapAlloc_nextAddr_lt hR, e1, e2, e3⟩
       · cases hD : heapRcDec h (.ptr a) 1 with
         | none => simp [hD] at hR
         | some hD' =>
           simp only [hD, Option.bind_some] at hR
-          obtain ⟨e1, e2, e3⟩ := heapAlloc_cell hR; exact ⟨_, e1, e2, e3⟩
+          obtain ⟨e1, e2, e3⟩ := heapAlloc_cell hR
+          exact ⟨_, heapAlloc_nextAddr_lt hR, e1, e2, e3⟩
   · cases hR
 
 end LeanNative.Proofs.Passes.UnboxSim

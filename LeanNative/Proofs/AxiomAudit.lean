@@ -226,6 +226,9 @@ import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Lowering.LowerNoAlloca
 import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
+import LeanNative.Proofs.Passes.SelectConvertProofs
+import LeanNative.Proofs.Passes.Wave4UnboxSelectRules
+import LeanNative.Transform.Eligible.UnboxScalarTuple
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -3032,6 +3035,31 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Replace.arrayWrapper_ok
   , ``LeanNative.Replace.contracts_met
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
+  , ``LeanNative.Proofs.Lowering.LowerSim.primSelect_step
+  , ``LeanNative.Proofs.Passes.UnboxSim.ufacts_rcDec
+  , ``LeanNative.Proofs.Passes.UnboxSim.find_weakTuple
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.tryGuardSelect_sound
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.tryCasesSelect_sound
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.convertCode_sim
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.selectConvert_passSound
+  , ``LeanNative.Proofs.Passes.SelectConvertProofs.selectConvert_passSound_witness
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_weakTupleFact_survives_rcDec
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_unbox_elides_boxed64_across_rcDec
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_selectConvert_guard_diamond_refines
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_selectConvert_cases_jp_loop_refines
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_selectConvert_cyclic_jp_loop_refines
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_veir_mask_ref_add_sub_exact
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_veir_select_speculate_add_sub_exact
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_veir_select_speculate_add_sub_refines
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.wave4_veir_select_blocks_unselected_poison
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_projObj_across_rcDec_dangling_refuted
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_weakTuple_across_reuse_refuted
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_cases_untyped_scrut_select_refuted
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_veir_select_speculate_udiv_ub_refuted
+  , ``LeanNative.Proofs.Passes.Wave4UnboxSelectRules.false_goal_veir_select_poison_cond_propagates
+  , ``LeanNative.Transform.Decision.SelectConvert.traceDecl_fst
+  , ``LeanNative.Transform.Eligible.SelectConvert.complete
+  , ``LeanNative.Transform.Eligible.UnboxScalarTuple.complete
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law

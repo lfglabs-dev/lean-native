@@ -190,7 +190,8 @@ theorem sim_alloc {n₀ : Nat} {progO : ProgEnv} (hX : ExtRename n₀ progO) {en
   have hb : ∀ a b, ρ a = some b → b < hO.nextAddr := fun a b h => (H.bound a b h).2
   obtain ⟨rfl, hcellR, hwfR⟩ := heapAlloc_cell ha
   have hF' : UFacts (u.bindTuple dst tag objs scalars) (envR.bind dst (.ptr hR.nextAddr)) hR' :=
-    ufacts_bindTuple hF hR.nextAddr (heapAlloc_keep ha hliveR) (heapAlloc_older ha) hm hs hcellR rfl rfl rfl hwfR
+    ufacts_bindTuple hF hR.nextAddr (heapAlloc_nextAddr_lt ha) (heapAlloc_keep ha hliveR) (heapAlloc_older ha)
+      hm hs hcellR rfl rfl rfl hwfR
   -- the optimized side allocates a copy of the cell (a ghost when the tuple is eliminated)
   have hobjsND : (∀ y ∈ objs, y ∉ D) → ∃ ws, objs.mapM envO.lookup? = some ws ∧ ValsRel ρ objVals ws :=
     fun h => mapM_rel hE h hm

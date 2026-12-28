@@ -90,6 +90,7 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
     (hJoin : PassSound ext Adm WF ScalarJoinArgs.factorModule)
     (hUnbox : PassSound ext Adm WF UnboxScalarTuple.runModule)
     (hPerceus : PassSound ext Adm WF PerceusReuse.runModule)
+    (hSelect : PassSound ext Adm WF SelectConvert.runModule)
     (hPeep : PassSound ext Adm WF WordPeephole.runModule)
     (hNat : PassSound ext Adm WF NatCountdownSpec.runModule)
     (hRange : PassSound ext Adm WF (RangeSpec.runModule Analysis.RangePlan.plan))
@@ -100,7 +101,7 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
   refine (ModRefines.foldl defaultPasses ?_ m hm).2
   intro p hp
   simp only [defaultPasses, List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact hInline
   · exact hCopy
   · exact hInit
@@ -109,6 +110,7 @@ theorem optimizeModuleCore_refines_of_passes {ext : ExtOracle} {Adm : DeclAdmitt
   · exact hCopy
   · exact hUnbox
   · exact hPerceus
+  · exact hSelect
   · exact hPeep
   · exact hNat
   · exact hRange

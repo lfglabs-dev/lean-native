@@ -28,7 +28,7 @@ def UJPRel (ρ : AMap) : JPEntry → JPEntry → Prop
     i = i' ∧ ps = ps' ∧ UJpsRel ρ cjR cjO ∧
     ∃ D uB, EnvRel ρ D cR cO ∧
       (∀ x ∈ D, (!(ps.map (·.id)).contains x) = true → bO.usesVar x = false) ∧
-      bO = unboxCode uB bR ∧ uB.localTuples = [] ∧ uB.heldTuples = [] ∧
+      bO = unboxCode uB bR ∧ uB.localTuples = [] ∧ uB.heldTuples = [] ∧ uB.weakTuples = [] ∧
       ∀ f ∈ uB.boxedScalars, BoxFact cR f ∧ (ps.map (·.id)).contains f.1 = false ∧
         (ps.map (·.id)).contains f.2.2 = false
 
@@ -43,8 +43,8 @@ mutual
 theorem ujpRel_mono {ρ ρ' : AMap} (he : AExt ρ ρ') : ∀ {a b : JPEntry}, UJPRel ρ a b → UJPRel ρ' a b
   | .mk _ _ _ _ _, .mk _ _ _ _ _, h => by
     simp only [UJPRel] at h ⊢
-    obtain ⟨h1, h2, h3, D, uB, hE, hU, hb, hl, hf⟩ := h
-    exact ⟨h1, h2, ujpsRel_mono he h3, D, uB, envRel_mono he (fun _ hm => hm) hE, hU, hb, hl, hf⟩
+    obtain ⟨h1, h2, h3, D, uB, hE, hU, hb, hl, hh, hw, hf⟩ := h
+    exact ⟨h1, h2, ujpsRel_mono he h3, D, uB, envRel_mono he (fun _ hm => hm) hE, hU, hb, hl, hh, hw, hf⟩
 
 theorem ujpsRel_mono {ρ ρ' : AMap} (he : AExt ρ ρ') :
     ∀ {l1 l2 : List JPEntry}, UJpsRel ρ l1 l2 → UJpsRel ρ' l1 l2

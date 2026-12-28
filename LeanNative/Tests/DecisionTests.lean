@@ -437,10 +437,34 @@ def signedDivPrograms : List Program := [
   rewrites signedDivBranch (divided 7 (.sdiv .i32) [0, 2] <| .letOp 2 i32 (.add .i32) [0, 1] <|
     .letOp 4 i32 (.srem .i32) [3, 2] (.ret 4)) ["word 3 divisor-is-a-nonzero-literal", "word 4 applied"]]
 
+/-! ## select-convert -/
+
+def selectGuardGood := [decl "f" [word 7, word 9] <|
+  .letLit 2 u64 (.word .i64 1) <| .letLit 3 u64 (.word .i64 2) <|
+  .guard (.wordUlt .i64 7 9) (.ret 2) (.ret 3)]
+def selectGuardKept := [decl "f" [word 7, word 9] (.guard (.wordUlt .i64 7 9) (.ret 7) .unreachable)]
+def selectMultiGuard := [decl "f" [word 5, word 8, word 9] <|
+  .letLit 2 u64 (.word .i64 1) <| .letLit 3 u64 (.word .i64 2) <|
+  .guard (.wordUlt .i64 5 8) .unreachable (.guard (.wordUlt .i64 8 9) (.ret 2) (.ret 3))]
+def selectConstGuard := [decl "f" [word 4] (.guard (.constBool true) (.ret 4) .unreachable)]
+def selectCasesGood := [decl "f" [] <|
+  .letLit 10 u64 (.word .i64 5) <| .letLit 11 u64 (.word .i64 1) <| .letLit 12 u64 (.word .i64 2) <|
+  .cases 10 [.litAlt (.word .i64 0) (.ret 11)] (some (.ret 12))]
+def selectCasesKept := [decl "f" [word 6] (.cases 6 [.litAlt (.word .i64 0) (.ret 6)] (some (.ret 6)))]
+
+def selectConvertPrograms : List Program := [
+  rewrites selectConvert selectGuardGood ["word 7 applied"],
+  leaves selectConvert selectGuardKept ["word 7 unchanged"],
+  rewrites selectConvert selectMultiGuard ["word 8 applied", "word 5 unchanged"],
+  leaves selectConvert selectConstGuard ["word 0 unchanged"],
+  rewrites selectConvert selectCasesGood ["cases 10 applied"],
+  leaves selectConvert selectCasesKept ["cases 6 unchanged"],
+  leaves selectConvert [decl "f" [word 0] (.ret 0)] []]
+
 /-! ## All programs, all reasons -/
 
 def programs : List Program := inlinePrograms ++ copyPrograms ++ foldPrograms ++ joinPrograms ++ unboxPrograms ++
-  perceusPrograms ++ peepholePrograms ++ countdownPrograms ++ rangePrograms ++ signedDivPrograms
+  perceusPrograms ++ selectConvertPrograms ++ peepholePrograms ++ countdownPrograms ++ rangePrograms ++ signedDivPrograms
 
 run_cmd
   for p in programs do

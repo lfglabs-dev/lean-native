@@ -2,6 +2,7 @@ import LeanNative.Proofs.Par.ParCheck
 import LeanNative.Proofs.Passes.ScalarJoinArgsProofs
 import LeanNative.Proofs.Passes.UnboxPass
 import LeanNative.Proofs.Passes.CopyForwardProofs
+import LeanNative.Proofs.Passes.SelectConvertProofs
 import LeanNative.Proofs.Passes.WordPeepholePass
 import LeanNative.Proofs.Passes.PerceusUniqPass
 import LeanNative.Proofs.Passes.NatCountdownSpecProofs
@@ -11,10 +12,10 @@ import LeanNative.Proofs.Passes.ExtOn
 import LeanNative.Proofs.Passes.SignedDivBranchProofs
 
 /-!
-# End-to-end refinement of the twelve-stage default pipeline
+# End-to-end refinement of the thirteen-stage default pipeline
 
 `optimizeModule` runs `InlineCases`, two copy/unbox rounds with fresh initialization folding
-and scalar join factoring in the first, `PerceusReuse`, `WordPeephole`
+and scalar join factoring in the first, `PerceusReuse`, `SelectConvert`, `WordPeephole`,
 guarded countdown specialization, range specialization and the branches around signed divisions. The
 countdown and range stages require the runtime contracts, bound parameters, and objects in the parameters
 declared `.obj`, when they rewrite. The no-match corollary needs none of these.
@@ -124,8 +125,9 @@ theorem twoRounds_refines {ext : ExtOracle}
     ModRefines ext UnboxSim.unboxAdm m (twoRounds m) :=
   (CopyForwardProofs.copyForward_passSound ext _ m trivial).2.trans (forwarded_refines hX hN m hSet)
 
-def beforeCountdown (m : Module) := WordPeephole.runModule (PerceusReuse.runModule
-  (twoRounds (InlineGuard.runModule m)))
+def beforeCountdown (m : Module) :=
+  WordPeephole.runModule (SelectConvert.runModule (PerceusReuse.runModule
+    (twoRounds (InlineGuard.runModule m))))
 
 /-- Identify the actual input of each stage, ignoring receipts. -/
 theorem optimizeModule_fst (m : Module) :
@@ -134,7 +136,14 @@ theorem optimizeModule_fst (m : Module) :
   rw [← optimizeModuleCore_eq]; rfl
 
 /-- No stage changes the signatures of the functions outside the module. -/
-theorem beforeCountdown_externSigs (m : Module) : (beforeCountdown m).externSigs = m.externSigs := rfl
+theorem beforeCountdown_externSigs (m : Module) : (beforeCountdown m).externSigs = m.externSigs := by
+  have hwp (n : Module) : (WordPeephole.runModule n).externSigs = n.externSigs := rfl
+  have hsel (n : Module) : (SelectConvert.runModule n).externSigs = n.externSigs := rfl
+  have hperc (n : Module) : (PerceusReuse.runModule n).externSigs = n.externSigs := rfl
+  have htwo (n : Module) : (twoRounds n).externSigs = n.externSigs := rfl
+  have hinl (n : Module) : (InlineGuard.runModule n).externSigs = n.externSigs := rfl
+  unfold beforeCountdown
+  rw [hwp, hsel, hperc, htwo, hinl]
 
 /-- The two rounds, for an oracle restricted to the functions named by `A`. -/
 theorem twoRounds_refinesOn {ext : ExtOracle} {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
@@ -142,11 +151,12 @@ theorem twoRounds_refinesOn {ext : ExtOracle} {A : String → Bool} (hX : ∀ n�
     ModRefines (extOn A ext) UnboxSim.unboxAdm m (twoRounds m) :=
   twoRounds_refines (fun n₀ => extRename_extOn (hX n₀)) (extNorm_extOn A hN) m (initOK_extOn A (.inl hSet))
 
-theorem wordPeephole_refinesOn {ext : ExtOracle} (A : String → Bool)
+theorem selectPeephole_refinesOn {ext : ExtOracle} (A : String → Bool)
     (hN : ∀ m, ExtNorm (progOf ext m)) (m : Module) :
-    ModRefines (extOn A ext) UnboxSim.unboxAdm m (WordPeephole.runModule m) :=
+    ModRefines (extOn A ext) UnboxSim.unboxAdm m (WordPeephole.runModule (SelectConvert.runModule m)) :=
   ModRefines.mono_adm (fun _ _ _ _ _ => unboxAdm_wpAdm)
-    (WordPeepholePass.wordPeephole_passSound (extNorm_extOn A hN) m trivial).2
+    ((SelectConvertProofs.selectConvert_passSound (extNorm_extOn A hN) m trivial).2.trans
+      (WordPeepholePass.wordPeephole_passSound (extNorm_extOn A hN) _ trivial).2)
 
 private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
@@ -160,21 +170,23 @@ private theorem before_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Modu
       ((twoRounds_refinesOn hX hN hSet _).trans
         ((ModRefines.mono_adm (fun _ _ _ _ _ => unboxAdm_perceusAdm)
           (perceusReuse_modRefines_of_localUnique (fun n₀ => extRename_extOn (hX n₀)) _ hLU)).trans
-          (wordPeephole_refinesOn A hN _)))))
+          (selectPeephole_refinesOn A hN _)))))
 
-/-- The last three stages refine what the first nine return. -/
+/-- The last three stages refine what the first ten return. -/
 theorem afterCountdown_refines {ext : ExtOracle} (spec : NatShimSpec ext) (range : RangeShimSpec ext)
     {m : Module} (objects : ObjExt m.externSigs ext) :
     ModRefines ext (fun f ps r e h => admitted f ps r e h ∧ entryAdm f ps r e h)
       (beforeCountdown m) (optimizeModule m).1 := by
   rw [optimizeModule_fst]
-  have count := natCountdownSpec_passSound spec (beforeCountdown m) objects
+  have objects' : ObjExt (beforeCountdown m).externSigs ext := by
+    rw [beforeCountdown_externSigs]; exact objects
+  have count := natCountdownSpec_passSound spec (beforeCountdown m) objects'
   exact ((ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.1) count.2).trans
     (ModRefines.mono_adm (fun _ _ _ _ _ ha => ha.2) (runModule_passSound range _ _ count.1).2)).trans
     (ModRefines.mono_adm (fun _ _ _ _ _ _ => trivial)
       (SignedDivBranchProofs.signedDivBranch_passSound ext (fun _ _ _ _ _ => True) _ trivial).2)
 
-/-- All twelve stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
+/-- All thirteen stages refine the input under the shim laws, `ObjExt` and the entry admissions. -/
 theorem optimizeModule_refines {ext : ExtOracle} {AdmI : DeclAdmitted} {m : Module}
     {A : String → Bool} (hX : ∀ n₀, ExtRenameOn A ext n₀)
     (hCalls : extCallsIn A (InlineGuard.runModule m) = true) (hN : ∀ m, ExtNorm (progOf ext m))

@@ -6,6 +6,7 @@ import LeanNative.Transform.Decision.NatCountdownSpec
 import LeanNative.Transform.Decision.PerceusReuse
 import LeanNative.Transform.Decision.RangeSpec
 import LeanNative.Transform.Decision.ScalarJoinArgs
+import LeanNative.Transform.Decision.SelectConvert
 import LeanNative.Transform.Decision.SignedDivBranch
 import LeanNative.Transform.Decision.UnboxScalarTuple
 import LeanNative.Transform.Decision.WordPeephole
@@ -92,6 +93,13 @@ def perceusReuse : RecordedPass where
   same := PerceusReuse.traceModule_fst
   listed _ := listed_overDecls _ _
 
+def selectConvert : RecordedPass where
+  pass := { name := "select-convert", runModule := SelectConvert.runModule }
+  reasons := Explains.codes SelectConvert.Reason
+  trace := overDecls SelectConvert.traceDecl
+  same := overDecls_fst SelectConvert.traceDecl_fst
+  listed _ := listed_overDecls _ _
+
 def wordPeephole : RecordedPass where
   pass := { name := "word-peephole", runModule := WordPeephole.runModule }
   reasons := Explains.codes WordPeephole.Reason
@@ -127,7 +135,7 @@ def signedDivBranch : RecordedPass where
 /-- The passes of `defaultPasses`, in their order. -/
 def recordedPasses : List RecordedPass :=
   [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple, copyForward
-  , unboxScalarTuple, perceusReuse, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
+  , unboxScalarTuple, perceusReuse, selectConvert, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem recordedPasses_eq : recordedPasses.map (·.pass) = defaultPasses := rfl

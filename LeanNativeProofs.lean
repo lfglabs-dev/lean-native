@@ -20,6 +20,8 @@ import LeanNative.Proofs.Passes.CopyForwardProofs
 import LeanNative.Proofs.Passes.SignedDivBranchProofs
 import LeanNative.Proofs.Passes.SinkBoxDropProofs
 import LeanNative.Proofs.Passes.OwnReject2
+import LeanNative.Proofs.Passes.SelectConvertProofs
+import LeanNative.Proofs.Passes.Wave4UnboxSelectRules
 import LeanNative.Proofs.Passes.CongruenceDagProofs
 import LeanNative.Proofs.Passes.DagEmbedProofs
 import LeanNative.Proofs.Passes.DagLandProofs
