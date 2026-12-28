@@ -77,7 +77,8 @@ structure Raises (P : Addr → Prop) (w : Nat) (h h' : Heap) : Prop where
     (c.2.rc ≤ w + 1 ∨ ∃ o, (c.1, o) ∈ h.cells ∧ c.2.rc ≤ o.rc + w)
 
 /-- The law of the declared functions that `keeps_of_incs` assumes: `grow` bounds how often `f` raises one count, if `f` is
-called with arguments that do not reach `P`. The results that raise more are not needed to describe what `f` does. -/
+called with arguments that do not reach `P`. `ext` may also admit results that raise more: the law only asks that it admits a stronger postcondition
+without them. -/
 def ExtRaises (grow : String → Option Nat) (P : Addr → Prop)
     (ext : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
   ∀ f w vals h Q, grow f = some w → (∀ a, P a → a < h.nextAddr) → (∀ v ∈ vals, Outside P v) →

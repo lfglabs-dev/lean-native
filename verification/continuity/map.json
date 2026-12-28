@@ -1443,7 +1443,7 @@
    "not_covered": [
     "The theorems that define the bytes (`HeapMem`) are about constructor objects with 8-byte fields. Arrays, strings, closures, big `Nat`s and tasks have no theorem about their bytes. The two theorems for calls of the runtime take the relation to the bytes as a parameter, and none is defined for the C runtime.",
     "The modelled runtime (`ParsedObjRuntime`) is a fixed text. It is not compared with the runtime bitcode of a build.",
-    "For functions that call the runtime: one that is given a persistent object, that calls a function which returns one (`get_stdout`, a constant), or that `countsOK` refuses, for example for a cycle with a positive cost. `pipeline_emit_llvm_rt_counts` does not apply to these, and `pipeline_emit_llvm_rt_from` then has the condition `Keeps` on the run.",
+    "For functions that call the runtime: one that is given a persistent object, that calls a function which can return one (`get_stdout`, a constant), or that `countsOK` refuses, for example for a cycle with a positive cost. `pipeline_emit_llvm_rt_counts` does not apply to these, and `pipeline_emit_llvm_rt_from` then has the condition `Keeps` on the run.",
     "Objects that are shared between threads."
    ],
    "tests": [
@@ -3225,7 +3225,7 @@
   },
   "rt-exclusive": {
    "by": "runtime law",
-   "states": "`lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. A cell with count 0 counts as shared in both. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1. So `Rel` must admit neither. This law does not ask for `Safe`."
+   "states": "`lean_native_rt_is_exclusive_obj` returns 1 exactly for a live object with count 1 in the heap. For a cell with count 0 LNIR0 has no answer, so the law says nothing about it. False for an object that is shared between threads and has the count 1, where C returns 0, and for a persistent object to which the heap gives the count 1. So `Rel` must admit neither. This law does not ask for `Safe`."
   },
   "rt-box": {
    "by": "runtime law",
@@ -3253,11 +3253,11 @@
   },
   "rt-raises": {
    "by": "runtime law",
-   "states": "`ExtRaises`: a declared function with the bound `w` in `grow`, called with arguments outside `P` in a heap where nothing outside `P` points into `P`, has results such that: the cells in `P` are the same before and after (none is deleted, changed or added); each other cell has a count of at most `w + 1`, or at most `w` more than before; and neither the result nor another cell points into `P`. It says nothing about the other cells that are gone. Assumed. False for each `w` for a function that returns a persistent object (`get_stdout`, `get_stderr`, the constants), and without a bound for all arguments for a function that copies a shared array, or fills one with an object."
+   "states": "`ExtRaises`: a declared function with the bound `w` in `grow`, called with arguments outside `P` in a heap where nothing outside `P` points into `P`: for each postcondition that `ext` admits, it also admits a stronger one under which the next free address does not go down; the cells in `P` are the same before and after (none is deleted, changed or added); each other cell has a count of at most `w + 1`, or at most `w` more than before; and neither the result nor another cell points into `P`. It says nothing about the other cells that are gone. Assumed. `ext` may admit other results as well. False for each `w` for a function that can return a persistent object: `get_stdout` and `get_stderr`, because the default streams are persistent, and the constants. No bound holds for all arguments of a function that copies a shared array, or fills one with an object."
   },
   "rt-tags": {
    "by": "runtime law",
-   "states": "`ExtTags`: after a call of a declared function, a live object at an address that was given out before is a constructor object or has the tag that it had before. A new object has a new address in LNIR0, so memory that C uses again does not break this. Assumed."
+   "states": "`ExtTags`: for a call of a declared function in a heap whose live objects are all below the next free address, and for each postcondition that `ext` admits, `ext` also admits a stronger one under which the next free address does not go down, each live object is below it, and each live object at an address that was given out before is a constructor object or has the tag that it had before. `ext` may admit other results as well. A new object has a new address in LNIR0, so memory that C uses again does not break this. Assumed."
   }
  },
  "theorems": {

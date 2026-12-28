@@ -228,7 +228,7 @@ def oracle : LeanNative.Proofs.Lowering.ObjRel.Oracle := model (rtTable table) m
 
 /-- The heaps whose counts say the same as those of `lean.h`. The streams at 0 and 1 are persistent objects: C never
 changes their count and never calls them exclusive, so LNIR0 must keep their count at 2 or more. A count of `2 ^ 31` does
-not fit into the `int` of C. The run has made fewer than `2 ^ 60` objects. -/
+not fit into the `int` of C. The next free address is at most `2 ^ 60`. -/
 def Counts : SafeHeap := fun h => h.nextAddr ≤ 2 ^ 60 ∧ ∀ c ∈ h.cells, c.2.rc < 2 ^ 31 ∧ (c.1 < 2 → 2 ≤ c.2.rc)
 
 /-- **The laws of the calls hold** for `oracle` and `ext`, for all heaps, and no call may stop. -/

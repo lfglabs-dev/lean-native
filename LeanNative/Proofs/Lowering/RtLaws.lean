@@ -148,7 +148,8 @@ structure RtLawsOn (oracle : Oracle) (Stops : StopsAt) (Safe : SafeHeap) (Pre Re
       ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h
   tag : ObeysOn oracle Stops Pre Rel "lean_native_rt_obj_tag" [.ptr 0] (.scalar .i32) fun vs h Q =>
     ∃ v, evalPrimOp .ctorTag vs h = some v ∧ Q v h
-  /-- LNIR0 and C call an object exclusive only at count 1: a cell with count 0 counts as shared in both. -/
+  /-- LNIR0 and C call an object exclusive only at count 1. For a cell with count 0 LNIR0 has no answer (`Heap.lookup?`), so
+  the law says nothing about it. -/
   exclusive : ObeysOn oracle Stops Pre Rel "lean_native_rt_is_exclusive_obj" [.ptr 0] (.scalar .i8) fun vs h Q =>
     ∃ v b, vs = [v] ∧ evalPrimOp .isShared [v] h = some (.word .i8 b) ∧ Q (.word .i8 (b ^^^ 1#64)) h
   isScalar : ObeysOn oracle Stops Pre Rel "lean_native_rt_is_scalar" [.ptr 0] (.scalar .i8) fun vs h Q =>

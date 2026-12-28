@@ -65,7 +65,7 @@ structure TagsKept (h h' : Heap) : Prop where
     (a < h.nextAddr → o'.tag < 244 ∨ ∃ o, h.lookup? a = some o ∧ o.tag = o'.tag)
 
 /-- The law of the declared functions in `ok` that `reads_of_known` assumes: a constructor object stays one while it is live.
-The results for which this fails are not needed to describe what `f` does. -/
+`ext` may also admit results for which this fails: the law only asks that it admits a stronger postcondition without them. -/
 def ExtTags (ok : String → Bool) (ext : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
   ∀ f vals h Q, ok f = true → LiveBelow h → ext f vals h Q →
     ∃ Q', ext f vals h Q' ∧ ∀ v h', Q' v h' → Q v h' ∧ TagsKept h h'

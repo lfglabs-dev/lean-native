@@ -117,7 +117,7 @@ theorem pair_emitted : ∃ llText llEmit fnEmit,
 
 /-! ## Rejections -/
 
-/-- `say` calls `get_stdout`, which returns a persistent object and has no bound in `grow`. No bounds pass the check. -/
+/-- `say` calls `get_stdout`, which can return a persistent object and has no bound in `grow`. No bounds pass the check. -/
 theorem counts_refuse_say (w : Nat) : countsOK (optimizeModuleCore sayModule) grow [("say", w)] = false := by
   have h : ((optimizeModuleCore sayModule).findDecl? "say").any (Code.exactEq ·.body sayDecl.body) = true := by
     decide +kernel
