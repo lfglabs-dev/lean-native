@@ -209,9 +209,9 @@ def llF : Option (Module × LLVMModule) := do
 def tryF (g : LLVMModule → LLVMModule) : Option Bool := llF.map fun (m, ll) => threadsOk m (g ll) "f" foldF 4 65536
 /-- Swaps the numbers of the first two chunks where they are stored. -/
 def swap01 : LLVMInstr → LLVMInstr
-  | .call r t "lean_native_rt_ctor_set_uint64" [o, (t1, .constInt .i32 at_), (t2, .constInt .i64 k)] c a b =>
+  | .call r t "lean_native_rt_ctor_set_uint64" [o, (t1, .constInt .i32 at_), (t2, .constInt .i64 k)] c a b m =>
     let k := if at_.toNat == 16 && k.toNat ≤ 1 then 1 - k else k
-    .call r t "lean_native_rt_ctor_set_uint64" [o, (t1, .constInt .i32 at_), (t2, .constInt .i64 k)] c a b
+    .call r t "lean_native_rt_ctor_set_uint64" [o, (t1, .constInt .i32 at_), (t2, .constInt .i64 k)] c a b m
   | i => i
 def count (g : LLVMInstr → Bool) : Nat := match llF with
   | some (_, ll) => ((ll.fns.filter (·.name == "f__par_worker")).flatMap (·.blocks.flatMap (·.body))).countP g

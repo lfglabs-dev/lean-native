@@ -5,8 +5,8 @@ import LeanNative.Tests.StockCodegenPrograms
 # A self call in tail position takes constant stack
 
 `LLVMLower.markFn` writes `musttail` before a self call whose result the block returns (`LowerTail.lowerDeclToFn_musttail`). Here:
-which calls get the word, that it is printed and read back, and programs that recurse ten million times with a stack of 8 MB, also
-at `-O0`, where LLVM removes no tail call on its own.
+which calls get the word, that it is printed and read back, and a program whose recursions go ten million deep with a stack of 8 MB,
+also at `-O0`, where LLVM removes no tail call on its own: four that carry the word, and one over `Nat` that is a loop before lowering.
 -/
 namespace LeanNative.Tests.TailCall
 open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
