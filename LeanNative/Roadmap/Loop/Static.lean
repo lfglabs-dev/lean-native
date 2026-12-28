@@ -19,16 +19,16 @@ theorem lowerConv_static (s : Bool) (w w' : IntWidth) {a : Operand} {n : Nat} (h
     · exact ⟨Nat.le_succ _, .reg _ (Nat.lt_succ_self _)⟩
     · split <;> exact ⟨Nat.le_succ _, .reg _ (Nat.lt_succ_self _)⟩
 
-theorem lowerE_static {w : IntWidth} (e : Exp w) {vm : VMap} {n : Nat} (hb : VBound n vm) :
-    n ≤ (lowerExp vm e n).n ∧ Op (lowerExp vm e n).n (lowerExp vm e n).op := by
+theorem lowerExpRaw_static {w : IntWidth} (e : Exp w) {vm : VMap} {n : Nat} (hb : VBound n vm) :
+    n ≤ (lowerExpRaw vm e n).n ∧ Op (lowerExpRaw vm e n).n (lowerExpRaw vm e n).op := by
   induction e generalizing n with
   | lit v => exact ⟨Nat.le_refl _, .const _ _⟩
   | var i => exact ⟨Nat.le_refl _, (hb _).op⟩
   | @bin w op a b iha ihb =>
     have ha := iha hb
     have hb' := ihb (hb.mono ha.1)
-    have hc := lowerBin_static op w (lowerExp vm a n).op (lowerExp vm b (lowerExp vm a n).n).op
-      (lowerExp vm b (lowerExp vm a n).n).n
+    have hc := lowerBin_static op w (lowerExpRaw vm a n).op (lowerExpRaw vm b (lowerExpRaw vm a n).n).op
+      (lowerExpRaw vm b (lowerExpRaw vm a n).n).n
     exact ⟨Nat.le_trans ha.1 (Nat.le_trans hb'.1 hc.1), hc.2⟩
   | cmp op a b iha ihb =>
     have ha := iha hb
@@ -47,6 +47,10 @@ theorem lowerE_static {w : IntWidth} (e : Exp w) {vm : VMap} {n : Nat} (hb : VBo
   | popcount a iha =>
     have ha := iha hb
     exact ⟨Nat.le_trans ha.1 (Nat.le_add_right _ 12), .reg _ (Nat.lt_succ_self _)⟩
+
+theorem lowerE_static {w : IntWidth} (e : Exp w) {vm : VMap} {n : Nat} (hb : VBound n vm) :
+    n ≤ (lowerExp vm e n).n ∧ Op (lowerExp vm e n).n (lowerExp vm e n).op :=
+  lowerExpRaw_static (LeanNative.Analysis.ModularDiv.optLoopExp e) hb
 
 theorem lowerSel_static (op : CmpOp) (w' w : IntWidth) (nl : Nat) (a b t e : Operand) (k : Nat) :
     ∀ {i : Nat} {r : Operand} {n : Nat}, OpT n (.vec nl w) r →

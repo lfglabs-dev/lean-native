@@ -1,4 +1,5 @@
 import LeanNative.Roadmap.Loop.Lang
+import LeanNative.Analysis.ModularDiv
 
 /-!
 # One lowering from `K` to `LLVMFn`
@@ -86,32 +87,35 @@ def lowerPop (a : Operand) (n : Nat) : ECode :=
     .mul (rn (n + 10)) .none .i64 (reg (n + 9)) (c 0x0101010101010101),
     .lshr (rn (n + 11)) false .i64 (reg (n + 10)) (c 56)], reg (n + 11), n + 12⟩
 
-def lowerExp (vm : VMap) : {w : IntWidth} → Exp w → Nat → ECode
+def lowerExpRaw (vm : VMap) : {w : IntWidth} → Exp w → Nat → ECode
   | w, .lit v, n => ⟨[], .constInt w v, n⟩
   | w, .var i, n => ⟨[], vm (.int w, i), n⟩
   | w, .bin op a b, n =>
-    let ca := lowerExp vm a n
-    let cb := lowerExp vm b ca.n
+    let ca := lowerExpRaw vm a n
+    let cb := lowerExpRaw vm b ca.n
     let c := lowerBin op w ca.op cb.op cb.n
     ⟨ca.is ++ (cb.is ++ c.is), c.op, c.n⟩
   | _, .cmp (w := w) op a b, n =>
-    let ca := lowerExp vm a n
-    let cb := lowerExp vm b ca.n
+    let ca := lowerExpRaw vm a n
+    let cb := lowerExpRaw vm b ca.n
     ⟨ca.is ++ (cb.is ++ [.icmp (rn cb.n) (cmpPred op) (.int w) ca.op cb.op]), reg cb.n, cb.n + 1⟩
   | w, .sel c a b, n =>
-    let cc := lowerExp vm c n
-    let ca := lowerExp vm a cc.n
-    let cb := lowerExp vm b ca.n
+    let cc := lowerExpRaw vm c n
+    let ca := lowerExpRaw vm a cc.n
+    let cb := lowerExpRaw vm b ca.n
     ⟨cc.is ++ (ca.is ++ (cb.is ++ [.select (rn cb.n) cc.op (.int w) ca.op cb.op])), reg cb.n,
       cb.n + 1⟩
   | _, .conv (w := w) signed w' a, n =>
-    let ca := lowerExp vm a n
+    let ca := lowerExpRaw vm a n
     let c := lowerConv signed w w' ca.op ca.n
     ⟨ca.is ++ c.is, c.op, c.n⟩
   | _, .popcount a, n =>
-    let ca := lowerExp vm a n
+    let ca := lowerExpRaw vm a n
     let c := lowerPop ca.op ca.n
     ⟨ca.is ++ c.is, c.op, c.n⟩
+
+def lowerExp (vm : VMap) {w : IntWidth} (e : Exp w) (n : Nat) : ECode :=
+  lowerExpRaw vm (LeanNative.Analysis.ModularDiv.optLoopExp e) n
 
 /-! ## Vectors -/
 

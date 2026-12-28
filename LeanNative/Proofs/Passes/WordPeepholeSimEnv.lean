@@ -184,11 +184,23 @@ theorem factHolds_frame {xs : List VarId} {env env' : VarEnv} {y : VarId} {f : W
   have hyn : y ∉ xs := fun hm => (hy y hm).1 rfl
   cases f with
   | constWord s bv => simp only [FactHolds] at h ⊢; rw [hfr y hyn, h]
+  | tnum s t =>
+    obtain ⟨va, hx, hm⟩ := h
+    exact ⟨va, by rw [hfr y hyn, hx], hm⟩
   | xorPair s a b =>
     have ha : a ∉ xs := fun hm => by have := (hy a hm).2; simp [factSafeForDst] at this
     have hb : b ∉ xs := fun hm => by have := (hy b hm).2; simp [factSafeForDst] at this
     obtain ⟨va, vb, h1, h2, h3⟩ := h
     exact ⟨va, vb, by rw [hfr a ha, h1], by rw [hfr b hb, h2], by rw [hfr y hyn, h3]⟩
+  | orPair s a b t | andPair s a b t =>
+    have ha : a ∉ xs := fun hm => by have := (hy a hm).2; simp [factSafeForDst] at this
+    have hb : b ∉ xs := fun hm => by have := (hy b hm).2; simp [factSafeForDst] at this
+    obtain ⟨va, vb, h1, h2, h3, hm⟩ := h
+    exact ⟨va, vb, by rw [hfr a ha, h1], by rw [hfr b hb, h2], by rw [hfr y hyn, h3], hm⟩
+  | uremOddConst s a d =>
+    have ha : a ∉ xs := fun hm => by have := (hy a hm).2; simp [factSafeForDst] at this
+    obtain ⟨va, h1, h3, hodd⟩ := h
+    exact ⟨va, by rw [hfr a ha, h1], by rw [hfr y hyn, h3], hodd⟩
   | bitNot s a | arithNeg s a | addConst s a _ | andMask s a _ =>
     have ha : a ∉ xs := fun hm => by have := (hy a hm).2; simp [factSafeForDst] at this
     obtain ⟨va, h1, h3⟩ := h
@@ -218,6 +230,15 @@ theorem copy_inv {w v : Val} {h : Heap} (hE : evalPrimOp .copy [w] h = some v) :
   · cases hE; rfl
   · cases hE
 
+private theorem getD_oddDiv_ne_litThenOp {wenv : WordEnv} {s : ScalarTy} {isNe : Bool}
+    {a b : VarId} {op : PrimOp} {args : List VarId} {l : Lit} {o : PrimOp} {x : VarId} :
+    (rewriteOddDivZeroCmp wenv s isNe a b).getD (.op op args) ≠ .litThenOp l o x := by
+  rcases hr : rewriteOddDivZeroCmp wenv s isNe a b with _ | r
+  · intro h; cases h
+  · unfold rewriteOddDivZeroCmp at hr
+    repeat' split at hr
+    all_goals first | (cases hr; done) | (cases hr; intro h; cases h)
+
 /-- Strength reduction only ever reads an original argument and a word literal. -/
 theorem rewriteOp_litThenOp {wenv : WordEnv} {op : PrimOp} {args : List VarId} {l : Lit}
     {o : PrimOp} {a : VarId} (h : rewriteOp wenv op args = .litThenOp l o a) :
@@ -225,6 +246,7 @@ theorem rewriteOp_litThenOp {wenv : WordEnv} {op : PrimOp} {args : List VarId} {
   unfold rewriteOp at h
   repeat' (first | split at h | (simp only [RewrittenStep.litThenOp.injEq] at h))
   all_goals first
+    | exact absurd h getD_oddDiv_ne_litThenOp
     | (cases h; done)
     | (obtain ⟨rfl, rfl, rfl⟩ := h; simp)
 
@@ -241,6 +263,8 @@ theorem peepholeCode_mono : ∀ (w : WordEnv) (nv : Nat) (c : Code), nv ≤ (pee
     · exact Nat.le_trans (Nat.le_succ nv) (peepholeCode_mono _ _ k)
     · exact Nat.le_trans (Nat.le_succ nv) (peepholeCode_mono _ _ k)
     · exact Nat.le_trans (Nat.le_succ_of_le (Nat.le_max_left _ _)) (peepholeCode_mono _ _ k)
+    · exact Nat.le_trans (Nat.le_trans (Nat.le_max_left nv _) (Nat.le_add_right _ 3))
+        (peepholeCode_mono _ _ k)
     · exact peepholeCode_mono _ _ k
   | w, nv, .alloc dst tag objs scs k => by simp only [peepholeCode]; exact peepholeCode_mono _ _ k
   | w, nv, .reuse dst slot tag objs scs k => by simp only [peepholeCode]; exact peepholeCode_mono _ _ k

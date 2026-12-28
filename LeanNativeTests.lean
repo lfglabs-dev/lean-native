@@ -60,3 +60,5 @@ import LeanNative.Tests.RuntimeLawTests
 import LeanNative.Tests.RoadmapAxiomTests
 import LeanNative.Tests.SignedPrimTests
 import LeanNative.Tests.ConstFoldTests
+import LeanNative.Tests.Tnum64ConsolidationTests
+import LeanNative.Tests.Wave1ModularMbaTests

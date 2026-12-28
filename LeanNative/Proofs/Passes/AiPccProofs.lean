@@ -1,4 +1,5 @@
 import LeanNative.Analysis.AiPcc
+import LeanNative.Proofs.Passes.Tnum64Proofs
 
 /-!
 # Soundness Proofs for the Reduced-Product `AiPcc` Checker (`LeanNative.Proofs.Passes.AiPccProofs`)
@@ -69,62 +70,73 @@ theorem Tnum.mem_ofNat (v : Nat) : (Tnum.ofNat v).mem v := by
   intro i hi _
   simp only [Tnum.ofNat, Nat.testBit_mod_two_pow, decide_eq_true hi, Bool.true_and]
 
+private theorem getElem_ofNat64 (n i : Nat) (hi : i < 64) :
+    (BitVec.ofNat 64 n)[i] = n.testBit i := by
+  rw [← BitVec.getLsbD_eq_getElem hi, BitVec.getLsbD_ofNat, decide_eq_true hi, Bool.true_and]
+
 theorem tnumAnd_sound {a b : Tnum} {v w : Nat} (ha : a.mem v) (hb : b.mem w) :
     (tnumAnd a b).mem (wand v w) := by
-  unfold Tnum.mem
-  intro i hi hm
-  simp only [tnumAnd, wand, Nat.testBit_mod_two_pow, decide_eq_true hi, Bool.true_and,
-    Nat.testBit_and, Nat.testBit_or] at hm ⊢
-  have ha' : a.mask.testBit i = false → v.testBit i = a.value.testBit i := ha i hi
-  have hb' : b.mask.testBit i = false → w.testBit i = b.value.testBit i := hb i hi
-  cases hx : (a.mask.testBit i || b.mask.testBit i) <;>
-    cases hy : (a.value.testBit i || a.mask.testBit i) <;>
-    cases hz : (b.value.testBit i || b.mask.testBit i) <;> simp_all
+  apply Tnum64Proofs.toTnum_mem_of_ofNat
+  have heq : BitVec.ofNat 64 (wand v w) = BitVec.ofNat 64 v &&& BitVec.ofNat 64 w := by
+    ext i hi
+    have hw : i < wordBits := hi
+    simp only [wand, BitVec.getElem_and, getElem_ofNat64 _ i hi,
+      Nat.testBit_mod_two_pow, decide_eq_true hw, Bool.true_and, Nat.testBit_and]
+  rw [heq]
+  exact Tnum64Proofs.and_mem (Tnum64Proofs.ofTnum_mem_iff.mpr ha) (Tnum64Proofs.ofTnum_mem_iff.mpr hb)
 
 theorem tnumOr_sound {a b : Tnum} {v w : Nat} (ha : a.mem v) (hb : b.mem w) :
     (tnumOr a b).mem (wor v w) := by
-  unfold Tnum.mem
-  intro i hi hm
-  simp only [tnumOr, wor, Nat.testBit_mod_two_pow, decide_eq_true hi, Bool.true_and,
-    Nat.testBit_or] at hm ⊢
-  have ha' : a.mask.testBit i = false → v.testBit i = a.value.testBit i := ha i hi
-  have hb' : b.mask.testBit i = false → w.testBit i = b.value.testBit i := hb i hi
-  cases hx : (a.mask.testBit i || b.mask.testBit i) <;>
-    cases hy : (a.value.testBit i || a.mask.testBit i) <;>
-    cases hz : (b.value.testBit i || b.mask.testBit i) <;> simp_all
+  apply Tnum64Proofs.toTnum_mem_of_ofNat
+  have heq : BitVec.ofNat 64 (wor v w) = BitVec.ofNat 64 v ||| BitVec.ofNat 64 w := by
+    ext i hi
+    have hw : i < wordBits := hi
+    simp only [wor, BitVec.getElem_or, getElem_ofNat64 _ i hi,
+      Nat.testBit_mod_two_pow, decide_eq_true hw, Bool.true_and, Nat.testBit_or]
+  rw [heq]
+  exact Tnum64Proofs.or_mem (Tnum64Proofs.ofTnum_mem_iff.mpr ha) (Tnum64Proofs.ofTnum_mem_iff.mpr hb)
 
 theorem tnumXor_sound {a b : Tnum} {v w : Nat} (ha : a.mem v) (hb : b.mem w) :
     (tnumXor a b).mem (wxor v w) := by
-  unfold Tnum.mem
-  intro i hi hm
-  simp only [tnumXor, wxor, Nat.testBit_mod_two_pow, decide_eq_true hi, Bool.true_and,
-    Nat.testBit_or, Nat.testBit_xor] at hm ⊢
-  have ha' : a.mask.testBit i = false → v.testBit i = a.value.testBit i := ha i hi
-  have hb' : b.mask.testBit i = false → w.testBit i = b.value.testBit i := hb i hi
-  cases hx : (a.mask.testBit i || b.mask.testBit i) <;>
-    cases hy : (a.value.testBit i || a.mask.testBit i) <;>
-    cases hz : (b.value.testBit i || b.mask.testBit i) <;> simp_all
+  apply Tnum64Proofs.toTnum_mem_of_ofNat
+  have heq : BitVec.ofNat 64 (wxor v w) = BitVec.ofNat 64 v ^^^ BitVec.ofNat 64 w := by
+    ext i hi
+    have hw : i < wordBits := hi
+    simp only [wxor, BitVec.getElem_xor, getElem_ofNat64 _ i hi,
+      Nat.testBit_mod_two_pow, decide_eq_true hw, Bool.true_and, Nat.testBit_xor]
+  rw [heq]
+  exact Tnum64Proofs.xor_mem (Tnum64Proofs.ofTnum_mem_iff.mpr ha) (Tnum64Proofs.ofTnum_mem_iff.mpr hb)
 
 theorem tnumShl_sound {a : Tnum} {v : Nat} (k : Nat) (ha : a.mem v) :
     (tnumShl a k).mem (v <<< k) := by
-  unfold Tnum.mem
-  intro i hi hm
-  simp only [tnumShl, Nat.testBit_shiftLeft] at hm ⊢
-  by_cases hk : i ≥ k
-  · simp only [decide_eq_true hk, Bool.true_and] at hm ⊢
-    have hik : i - k < wordBits := by omega
-    rw [ha (i - k) hik hm]
-  · simp [decide_eq_false hk]
+  apply Tnum64Proofs.toTnum_mem_of_ofNat
+  have heq : BitVec.ofNat 64 (v <<< k) = ((BitVec.ofNat 64 v) <<< k) &&& ~~~0#64 := by
+    ext i hi
+    simp only [BitVec.getElem_and, BitVec.getElem_not,
+      BitVec.getElem_shiftLeft, getElem_ofNat64 _ i hi, Nat.testBit_shiftLeft]
+    by_cases hk : i < k
+    · have hnk : ¬ (i ≥ k) := by omega
+      simp [hk, hnk]
+    · have hgk : i ≥ k := by omega
+      have hlt : i - k < 64 := by omega
+      simp [hk, hgk, getElem_ofNat64 _ (i - k) hlt]
+  rw [heq]
+  exact Tnum64Proofs.shlConst_mem _ k (Tnum64Proofs.ofTnum_mem_iff.mpr ha)
 
-theorem tnumShr_sound {a : Tnum} {v : Nat} (k : Nat) (ha : a.mem v) (hv : v < 2 ^ wordBits)
-    (hval : a.value < 2 ^ wordBits) : (tnumShr a k).mem (v >>> k) := by
-  unfold Tnum.mem
-  intro i hi hm
-  simp only [tnumShr, Nat.testBit_shiftRight] at hm ⊢
-  by_cases hik : k + i < wordBits
-  · exact ha (k + i) hik hm
-  · have hpow : 2 ^ wordBits ≤ 2 ^ (k + i) := Nat.pow_le_pow_right (by omega) (by omega)
-    rw [Nat.testBit_lt_two_pow (by omega), Nat.testBit_lt_two_pow (by omega)]
+theorem tnumShr_sound {a : Tnum} {v : Nat} (k : Nat) (ha : a.mem v) (hv : v < 2 ^ wordBits) :
+    (tnumShr a k).mem (v >>> k) := by
+  apply Tnum64Proofs.toTnum_mem_of_ofNat
+  have heq : BitVec.ofNat 64 (v >>> k) = (BitVec.ofNat 64 v) >>> k := by
+    ext i hi
+    simp only [BitVec.getElem_ushiftRight, getElem_ofNat64 _ i hi, Nat.testBit_shiftRight]
+    by_cases hik : k + i < 64
+    · rw [BitVec.getLsbD_eq_getElem hik, getElem_ofNat64 _ (k + i) hik]
+    · have hge : 64 ≤ k + i := by omega
+      have hlt : v < 2 ^ (k + i) :=
+        Nat.lt_of_lt_of_le hv (Nat.pow_le_pow_right (by decide) hge)
+      rw [BitVec.getLsbD_of_ge _ _ hge, Nat.testBit_lt_two_pow hlt]
+  rw [heq]
+  exact Tnum64Proofs.lshrConst_mem k (Tnum64Proofs.ofTnum_mem_iff.mpr ha)
 
 /-! ## `Tnum`: carry-aware prefix addition -/
 
@@ -564,12 +576,20 @@ theorem tnumMax_mem_le {t : Tnum} {v : Nat} (h : t.mem v) (hv : v < 2 ^ wordBits
 /-- The precise `tnumAnd` against a constant keeps the result below that constant. -/
 theorem tnumMax_tnumAnd_ofNat_le {a : Tnum} {k : Nat} (hk : k < 2 ^ wordBits) :
     tnumMax (tnumAnd a (Tnum.ofNat k)) ≤ k := by
-  have hk' : Tnum.ofNat k = ⟨k, 0⟩ := by simp [Tnum.ofNat, Nat.mod_eq_of_lt hk]
-  unfold tnumMax
-  simp only [tnumAnd, hk', Nat.or_zero]
-  apply or_le_of_and_eq
-  · rw [Nat.and_assoc, Nat.and_self]
-  · rw [Nat.and_assoc, Nat.and_self]
+  have hk64 : (BitVec.ofNat 64 (k % 2 ^ wordBits)).toNat = k := by
+    have hlt64 : k < 2 ^ 64 := hk
+    rw [show wordBits = 64 from rfl, BitVec.toNat_ofNat, Nat.mod_mod, Nat.mod_eq_of_lt hlt64]
+  have hof : Tnum64.ofTnum (Tnum.ofNat k) = Tnum64.ofConst (BitVec.ofNat 64 (k % 2 ^ wordBits)) := by
+    unfold Tnum64.ofTnum Tnum.ofNat Tnum64.ofConst
+    dsimp only
+    have h0 : BitVec.ofNat 64 0 = 0#64 := rfl
+    rw [h0]
+    congr 1
+    ext i hi; simp only [BitVec.getElem_and, BitVec.getElem_not, BitVec.getElem_zero]; simp
+  have hle : ((Tnum64.ofTnum a).and (Tnum64.ofTnum (Tnum.ofNat k))).maxVal ≤ k := by
+    rw [hof]
+    exact Nat.le_trans (Tnum64Proofs.maxVal_and_ofConst_le _ _) (by rw [hk64]; exact Nat.le_refl _)
+  simpa only [tnumMax, tnumAnd, Tnum64.toTnum, Tnum64.maxVal, BitVec.toNat_or] using hle
 
 theorem WInt.mem_ofTnum {t : Tnum} {v : Nat} (h : t.mem v) (hv : v < 2 ^ wordBits) :
     (WInt.ofTnum t).mem v := by

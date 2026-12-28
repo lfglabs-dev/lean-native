@@ -164,6 +164,25 @@ def lowMaskBits? (dag : Dag) (k : Nat) : Option Nat :=
 def embeddedCtx (s : ProdState) : List CtxFact :=
   (List.range s.base).map .nonPoison
 
+/-- Explicit outer constant mask (or constant word literal) at node `k`, if any. -/
+def explicitConstMask? (dag : Dag) (k : Nat) : Option (BitVec 64) :=
+  match nodeAt dag k with
+  | some ⟨.const v, _, _⟩ => some v
+  | some ⟨.band, _, m⟩ =>
+    match opAt dag m with
+    | some (.const v) => some v
+    | _ => none
+  | _ => none
+
+/-- `true` when both `lhs` and `rhs` carry explicit outer constant masks or constant literals whose
+    mask constants are themselves bitwise disjoint (`(m1 &&& m2) == 0#64`), ensuring Stage-1/2
+    `WordCertLemmas` `cert_disjoint_*` rules replay `+ → | → ^` on both fresh and hash-consed reuse paths
+    even when inner shifts clear bits inside overlapping outer masks. -/
+def explicitMasksDisjoint (dag : Dag) (lhs rhs : Nat) : Bool :=
+  match explicitConstMask? dag lhs, explicitConstMask? dag rhs with
+  | some m1, some m2 => (m1 &&& m2) == 0#64
+  | _, _ => false
+
 /-- Algebraic simplification of node `c = op a b` (operands already canonical): the rewritten
 node and the steps deriving `c ≡ it` (empty when no rule fires). Context facts exist only for
 embedded nodes (`< base`).
@@ -187,9 +206,33 @@ applies `add_zero` to it so the fold reaches `x` in one pass (`(x + 3) + (-3) �
 def simplify (s : ProdState) (c : Nat) (n : DagNode) : ProdState × Option (Nat × List DagStep) :=
   match n.op with
   | .add =>
+    let dag : Dag := ⟨.i64, s.nodes⟩
     if (s.nodes[n.rhs]?).map (·.op) == some (.const 0) then (s, some (n.lhs, [.add_zero c]))
-    else match s.nodes[n.lhs]? with
-      | some ⟨.add, x, c1⟩ =>
+    else
+      let disjFallback (s : ProdState) : ProdState × Option (Nat × List DagStep) :=
+        if (dagTnum dag n.lhs).andDisjoint (dagTnum dag n.rhs) &&
+            explicitMasksDisjoint dag n.lhs n.rhs then
+          let (s, b) := s.findOrAdd ⟨.bor, n.lhs, n.rhs⟩
+          let (s, bx) := s.findOrAdd ⟨.bxor, n.lhs, n.rhs⟩
+          if b > n.lhs && b > n.rhs && bx > n.lhs && bx > n.rhs then
+            (s, some (bx, [.mba .disjointAddOr c b, .mba .disjointOrXor b bx]))
+          else (s, none)
+        else (s, none)
+      match s.nodes[n.lhs]?, s.nodes[n.rhs]? with
+      | some ⟨.bor, x1, y1⟩, some ⟨.band, x2, y2⟩ =>
+        if x1 == x2 && y1 == y2 then
+          let (s, b) := s.findOrAdd ⟨.add, x1, y1⟩
+          (s, some (b, [.mba .orAddAnd c b]))
+        else disjFallback s
+      | some ⟨.bxor, x1, y1⟩, some ⟨.shl, bandN, amt⟩ =>
+        match s.nodes[bandN]? with
+        | some ⟨.band, x2, y2⟩ =>
+          if x1 == x2 && y1 == y2 && isConstOneShiftAmt dag amt then
+            let (s, b) := s.findOrAdd ⟨.add, x1, y1⟩
+            (s, some (b, [.mba .xorAddShlAnd c b]))
+          else disjFallback s
+        | _ => disjFallback s
+      | some ⟨.add, x, c1⟩, _ =>
         match s.nodes[c1]?, s.nodes[n.rhs]? with
         | some ⟨.const v1, _, _⟩, some ⟨.const v2, _, _⟩ =>
           let (s, k) := s.findOrAdd ⟨.const (v1 + v2), 0, 0⟩
@@ -197,8 +240,8 @@ def simplify (s : ProdState) (c : Nat) (n : DagNode) : ProdState × Option (Nat 
           if (s.nodes[k]?).map (·.op) == some (.const 0) then
             (s, some (x, [.add_assoc_const c b, .add_zero b]))
           else (s, some (b, [.add_assoc_const c b]))
-        | _, _ => (s, none)
-      | _ => (s, none)
+        | _, _ => disjFallback s
+      | _, _ => disjFallback s
   | .sub =>
     if n.lhs == n.rhs && n.lhs < s.base then
       let (s, z) := s.findOrAdd ⟨.const 0, 0, 0⟩
@@ -206,8 +249,13 @@ def simplify (s : ProdState) (c : Nat) (n : DagNode) : ProdState × Option (Nat 
     else if (s.nodes[n.rhs]?).map (·.op) == some (.const 0) then (s, some (n.lhs, [.sub_zero c]))
     else (s, none)
   | .bor =>
+    let dag : Dag := ⟨.i64, s.nodes⟩
     if n.lhs == n.rhs then (s, some (n.lhs, [.or_idem c]))
     else if (s.nodes[n.rhs]?).map (·.op) == some (.const 0) then (s, some (n.lhs, [.or_zero c]))
+    else if (dagTnum dag n.lhs).andDisjoint (dagTnum dag n.rhs) &&
+        explicitMasksDisjoint dag n.lhs n.rhs then
+      let (s, bx) := s.findOrAdd ⟨.bxor, n.lhs, n.rhs⟩
+      if bx > n.lhs && bx > n.rhs then (s, some (bx, [.mba .disjointOrXor c bx])) else (s, none)
     else (s, none)
   | .mul =>
     if (s.nodes[n.rhs]?).map (·.op) == some (.const 1) then (s, some (n.lhs, [.mul_one c]))
