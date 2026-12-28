@@ -148,6 +148,7 @@ Done by:
 
 - `ingestValidatedModule` in `LeanNative/IR/IngestValidate.lean`, called from `ingestValidatedForMode`
 - `ingestLocalImpureModule` in `LeanNative/IR/LCNFIngest.lean`, called from `ingestValidatedModule`: reads what Lean's compiler stored in `impureExt`
+- `whileCopies` in `LeanNative/Driver/BuildExe.lean`, called from `acceptedCopies`: decides which copies of the toolchain's `while` loop are read although Lean marks them `unsafe`: a second compile of the definition that reaches the copy must give the same code
 
 Assumed: The impure LCNF body that Lean's compiler stores for a declaration computes what the kernel term of the declaration says. This contains all `csimp`, `implemented_by` and `extern` attributes in reach, `unsafe` and `partial` code, and every LCNF pass.
 
@@ -204,12 +205,13 @@ Theorems:
 
 Not covered:
 
-- A function that is outside the fragment, or that reaches one outside it. In the 24 programs of `benchmarks/ordinary/programs` that is 527 of 671 native functions: see the measure. The largest causes are a construct outside `declInFragB`, a call that `declCallsOK` refuses, and a world parameter (`IO`). No build says which functions these are.
+- A function that is outside the fragment, or that reaches one outside it. In the 24 programs of `benchmarks/ordinary/programs` that is 544 of 688 native functions: see the measure. The largest causes are a construct outside `declInFragB`, a call that `declCallsOK` refuses, and a world parameter (`IO`). No build says which functions these are.
 - From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn` asks its conditions only of what the function reaches, but uses the old laws; `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks its conditions of the whole file. No theorem has both.
 - A function that reaches one that the driver gave to stock C. `ingest_sound_closed` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part` allows them there, with the premise that the C code of the callee does what its LCNF body says.
+- A native copy of the toolchain's `while` loop (`BuildExe.whileCopies`). Lean marks it `unsafe`, and `ProgInFragment` and `declInFragB` ask for `d.safe = true`, so no theorem about ingestion speaks about it or about a function that reaches it. The validator checks it like any other declaration. For a loop that does not end no theorem says anything.
 - The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.
 
-Tests: `LeanNative/Tests/IngestCliGateTests.lean` (in CI); `LeanNative/Tests/IngestEmitSpecLock.lean` (in CI) two programs, all premises about the program shown; `LeanNative/Tests/ForeignPrimitiveTests.lean` (in CI); `LeanNative/Tests/ExportSymbolCollisionTests.lean` (in CI).
+Tests: `LeanNative/Tests/IngestCliGateTests.lean` (in CI); `LeanNative/Tests/IngestEmitSpecLock.lean` (in CI) two programs, all premises about the program shown; `LeanNative/Tests/ForeignPrimitiveTests.lean` (in CI); `LeanNative/Tests/ExportSymbolCollisionTests.lean` (in CI); `LeanNative/Tests/WhileLoopTests.lean` (in CI) which copies of the `while` loop are accepted, and why others are refused; programs against stock Lean, also with loops that do not end.
 
 ### dataflow
 
@@ -271,7 +273,7 @@ Theorems:
 
 Not covered:
 
-- No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it fails for the 7 programs that read a constant built by `lean_obj_once` and for `kmeans`, which calls runtime functions outside the table, and holds for the other 16 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed. The ownership check, with the table in `ownership.json`, accepts 83 of their 671 native functions.
+- No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it fails for the 8 programs that read a constant built by `lean_obj_once` and for `kmeans`, which calls runtime functions outside the table, and holds for the other 15 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed. The ownership check, with the table in `ownership.json`, accepts 89 of their 688 native functions.
 - There is no form of the ownership theorem `optimizeModule_modRefinesOn_own` with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.
 - When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told.
 
@@ -1080,9 +1082,9 @@ If false: what can go wrong for a user. Effort: S is a change in one place with 
 |---|---|---|---|---|---|
 | **frontend**: The elaborator, with all macros and imported extensions, gives the declarations that the reader means. | Every route from a `.lean` file. | Wrong result, without a message. The kernel still checks the types, so a theorem about the declaration stays true of what was elaborated. | Lean itself. One program is compared with its kernel terms. | None that is cheap. State the property as a theorem about the declaration in the same file: then only the statement must be read. | L |
 | **lcnf-means-source**: The impure LCNF of a declaration computes what its kernel term says. | Every native function on every route. The replacement gate and the dataflow rewriting go around it for the body that they replace. | Wrong result, without a message. | Trust in Lean's compiler, as in every Lean program. One program has its LCNF fixed in a test. | For functions on machine words: decode the LCNF body to a kernel term, as `ParRecognise` and `KernelOffer` do for theirs, and let the kernel compare it with the source by `rfl`. Per program, no theorem about the LCNF compiler is needed. | M for straight-line words, L in general |
-| **code-attributes**: `csimp` lemmas are used as they are stated (they are proved). An `implemented_by`, `extern` or `export` function equals the definition whose place it takes: no proof exists. | Inside `lcnf`. Most functions of `Nat`, `Array`, `String`, `ByteArray` in the core library. | Wrong result, without a message or crash: `implemented_by` can point to `unsafe` code. | Nothing in this project looks at it, except that the replacement gate refuses such attributes in the function that it replaces, and in what this one reaches. | Let `build-exe` list in the receipt the `implemented_by` and `extern` names that the program reaches. This proves nothing, but makes the assumption finite and visible for each program. | S |
+| **code-attributes**: `csimp` lemmas are used as they are stated (they are proved). An `implemented_by`, `extern` or `export` function equals the definition whose place it takes: no proof exists. | Inside `lcnf`. Most functions of `Nat`, `Array`, `String`, `ByteArray` in the core library. | Wrong result, without a message or crash: `implemented_by` can point to `unsafe` code. | Nothing in this project looks at it, except that the replacement gate refuses such attributes in the function that it replaces, and in what this one reaches, and that `BuildExe.whileCopies` refuses a copy of the `while` loop that such an attribute of the file changes. | Let `build-exe` list in the receipt the `implemented_by` and `extern` names that the program reaches. This proves nothing, but makes the assumption finite and visible for each program. | S |
 | **olean-source**: The `.olean` file belongs to the source, and running the last LCNF passes again gives the compiler's result. | Route `olean`. | Wrong result, without a message, for an old or foreign file. | Time and header of the file. | Compare the LCNF from the `.olean` with the LCNF from the source in CI for the sample programs. | S |
-| **program-conditions**: The program is in the part of the language for which the theorems hold. All these conditions are computable (`Bool`). `Measure.lean` computes most of them; `build-exe` does not. | `ingest`, `opt`, `cone`, `lower`, `heap`, `attrs`. | Nothing goes wrong by itself. The theorem does not apply, and the user is not told. | Evaluated in the kernel for `SipRound` and `inc64`. For other programs `Measure.lean` evaluates them, by compiled code and on request. Result for 24 programs: see the measure below. | Two steps. Admit a world parameter in the theorem of `ingest`: 1126 of the 5366 native steps are in functions that have one; each of them also fails another condition. Whether that failure comes from the world parameter too was not looked at. Report the measure in `build-exe`; for this the definitions must move out of `Proofs/`. | M for the theorem, M for `build-exe` |
+| **program-conditions**: The program is in the part of the language for which the theorems hold. All these conditions are computable (`Bool`). `Measure.lean` computes most of them; `build-exe` does not. | `ingest`, `opt`, `cone`, `lower`, `heap`, `attrs`. | Nothing goes wrong by itself. The theorem does not apply, and the user is not told. | Evaluated in the kernel for `SipRound` and `inc64`. For other programs `Measure.lean` evaluates them, by compiled code and on request. Result for 24 programs: see the measure below. | Two steps. Admit a world parameter in the theorem of `ingest`: 1126 of the 6174 native steps are in functions that have one; each of them also fails another condition. Whether that failure comes from the world parameter too was not looked at. Report the measure in `build-exe`; for this the definitions must move out of `Proofs/`. | M for the theorem, M for `build-exe` |
 | **skipped-declarations**: A theorem about the list of all declarations also holds when the driver drops some of them and gives them to stock C. | `ingest`, `cone`. | Wrong result, without a message is possible only if a dropped function is treated as something else than an outside call. | `ingest`: proved for a function that reaches no dropped one (`ingest_sound_closed`). For one that does, `ingest_sound_part` has the statement as a premise. For the cone: `retained_lookup`, `reachable_refused`. | For the premise: nothing cheap. It says that stock C keeps the meaning of the dropped function, which is the edge `stock`. | L |
 | **ingest-tables**: The rows of the shared tables are right: type to machine type, primitive to operation, padding, names, signatures of callees and shims. | `ingest`. The validator reads the same tables, so it cannot find an error there. | Wrong result, without a message or crash (wrong layout). | `ingest_sound_closed` covers the rows that its fragment reaches, against `LCNFEval` and `ShimAgree`. The others: tests. | Derive the signature rows from the `@[extern]` declarations of the toolchain in a test, as `check_runtime_abi_sync.py` does for the C side. | S |
 | **stage-one**: The first optimizer stage keeps the meaning, and no reused cell is shared after the unbox stages. | One older theorem, `optimizeModule_refines`. | Nothing: `optimizeModule_refinesUp` needs neither, for any module. | The first stage checks its own result in each build and keeps the module when the check fails. This is proved to be enough. | Nothing to do; use `optimizeModule_refinesUp`. | S |
@@ -1129,45 +1131,45 @@ The command makes the module as `build-exe --backend=hybrid` does, and evaluates
 JSON. Code is counted in LCNF steps (`Code.size` of the source body), so that a function keeps its weight through all edges.
 It covers the conditions on the program. Laws of the runtime and conditions at entry stay open for every function.
 
-Sum over the 24 programs in `benchmarks/ordinary/programs`, 2026-12-27:
+Sum over the 24 programs in `benchmarks/ordinary/programs`, 2026-12-28, with the `while` loops that `whileCopies` accepts:
 
 | | functions | size |
 |---|---|---|
 | in the program | 801 | 9930 |
-| native | 671 | 5366 |
+| native | 688 | 6174 |
 | native, and `ingest` applies | 144 | 1269 |
 | native, and `lower` applies (words only) | 12 | 51 |
 | native, and the condition of `opt` on the module (`callsLawful`) holds, with the old laws | 0 | 0 |
-| the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 416 | 3531 |
+| the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 405 | 3770 |
 | the same, if `apply_*` and those compiled functions are left out | 0 | 0 |
 | native, and the ownership check of `opt` accepts it, with an empty table | 26 | 114 |
-| the same, with the table in `ownership.json` (100 assumed rows) | 83 | 466 |
+| the same, with the table in `ownership.json` (100 assumed rows) | 89 | 512 |
 | native, and `heap` applies, with the same table | 0 | 0 |
 | the conditions of `ingest` and `lower` hold, that of `opt` left out | 12 | 51 |
 | **all of `ingest`, `opt`, `lower` apply, with the old laws** | **0** | **0** |
-| **the program meets the conditions of `pipeline_emit_llvm_sim_fn_from`, from LNIR0 to the text, with the new laws** | **8** | **35** |
-| of these, the conditions of `ingest_sound_closed` hold too | 8 | 35 |
+| **the program meets the conditions of `pipeline_emit_llvm_sim_fn_from`, from LNIR0 to the text, with the new laws** | **7** | **31** |
+| of these, the conditions of `ingest_sound_closed` hold too | 7 | 31 |
 | **of these, in the syntactic direct-call closure of `main` in the optimized module** | **0** | **0** |
 
 `ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone that line would be 0 too: that theorem
 asks its conditions of all functions of a file at once, and in all 24 programs some function has a world parameter (`main`,
 `IO`), which is outside its fragment. The condition of `opt` is that the module calls, at entry or after the first two stages, only functions whose laws on addresses are assumed (`callsLawful`). **With the old laws it fails for all 24:** each prints, and so calls `get_stdout`, which returns the address of an object that the Lean runtime holds. The theorem speaks of a whole module, so one such call takes away every function. No wrong output from this is known.
 
-With the laws of `optimizeModule_refinesUpFrom`, `Measure.lean` rejects the 7 programs whose `__lnir_const_*` wrappers call `lean_obj_once`: an object allocated after entry and kept in a C global breaks the laws for every `N`. It also rejects `kmeans`, because two functions on arrays of `Float` are not in the table `RuntimeAbi`; no counterexample is known for them. For the other 16 programs `callsLawful` holds only because `lean_native_rt_apply_*` and the linked Lean library and fallback functions `l_*` are in the list of functions whose laws are assumed. Their C code is not looked at; one that itself returns an object built by `lean_obj_once` breaks the laws too.
+With the laws of `optimizeModule_refinesUpFrom`, `Measure.lean` rejects the 8 programs whose `__lnir_const_*` wrappers call `lean_obj_once`: an object allocated after entry and kept in a C global breaks the laws for every `N`. It also rejects `kmeans`, because two functions on arrays of `Float` are not in the table `RuntimeAbi`; no counterexample is known for them. For the other 15 programs `callsLawful` holds only because `lean_native_rt_apply_*` and the linked Lean library and fallback functions `l_*` are in the list of functions whose laws are assumed. Their C code is not looked at; one that itself returns an object built by `lean_obj_once` breaks the laws too.
 
-**The new emission theorem** is `pipeline_emit_llvm_sim_fn_from`. 8 functions, one in each of 8 programs, meet the conditions that a program decides. `Measure.lean` evaluates exactly these (it proves in an `example` that they are the premises):
+**The new emission theorem** is `pipeline_emit_llvm_sim_fn_from`. 7 functions, one in each of 7 programs, meet the conditions that a program decides. `Measure.lean` evaluates exactly these (it proves in an `example` that they are the premises):
 
 - `callsLawful`: at entry or after the first two stages the module calls outside only functions of a fixed set. In it are: the functions of the table `RuntimeAbi` except `unbox`, `unbox_uint32`, `ptr_eq`, `st_ref_ptr_eq`, `string_dec_eq` and `sarray_dec_eq`; the constants whose object exists before the start; and compiled Lean functions outside the module, by their names `l_*`. Every other name is refused.
 - `optEmitFnOK`: the module is emitted; the optimized functions that the function reaches are closed under calls, native, with distinct names, and in the fragment of words (`callModJOK`, `lowerModuleFrag`).
 
-For these 8 functions `optEmitFnOK` and `callsLawful` hold, while the runtime laws and the entry conditions remain open assumptions. That a program passes these checks of names does not show that the theorem applies to the real runtime. No theorem of its own joins the 8 to their LCNF source; only the conditions on both sides hold (see `ingest`, not covered).
-None of the 8 occurs in the syntactic direct-call closure of `main` in the optimized module. This measurement does not determine reachability through closures, external calls or stock-C code.
+For these 7 functions `optEmitFnOK` and `callsLawful` hold, while the runtime laws and the entry conditions remain open assumptions. That a program passes these checks of names does not show that the theorem applies to the real runtime. No theorem of its own joins the 7 to their LCNF source; only the conditions on both sides hold (see `ingest`, not covered).
+None of the 7 occurs in the syntactic direct-call closure of `main` in the optimized module. This measurement does not determine reachability through closures, external calls or stock-C code.
 
 The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the line for `lower` are
 only two different ones: `isDigit`, and the helper `next` that 11 programs repeat. `lower` is now the narrow place: its theorem without objects
 covers no function with an array or a string.
 Of the native size, 2431 is in functions whose own body is in the fragment of `ingest`; the largest causes for the rest are
-`declInFragB` (a construct outside the fragment, 1759), `declCallsOK` (a call that it refuses, 1300) and world parameters (1126).
+`declInFragB` (a construct outside the fragment, or a copy of the `while` loop, 2567), `declCallsOK` (a call that it refuses, 1300) and world parameters (1126).
 A function can have more than one cause.
 
 What blocks the 24 programs, counted over the functions in the direct-call closure of `main`: 473 in the source, 98 in the optimized modules. The conditions overlap, and no single repair frees a program.
@@ -1188,14 +1190,14 @@ What blocks the 24 programs, counted over the functions in the direct-call closu
 | 4 | `reuse` / constructor with more than one scalar byte / read of a wider scalar field | 4 / 10 / 9 |
 | 1 | `ingest`: callee without an entry / box / unbox of a Float | 11 / 5 / 4 |
 
-This table comes from a script that is not in this directory, and no check compares it. It splits the conditions of the theorems by reading: for example, that a function uses the heap is judged by its syntax.
+This table comes from a script that is not in this directory, and no check compares it. It splits the conditions of the theorems by reading: for example, that a function uses the heap is judged by its syntax. It was made on 2026-12-27, before copies of the `while` loop became native, and was not made again. The numbers of functions in the optimized modules are therefore too low. `Measure.lean` shows one change in the first column: with `graph_bfs`, 8 programs now read a constant that `lean_obj_once` builds after the start.
 
 What is still missing:
 
 - The count of instructions in LNIR0 or in the LLVM tree. The command counts LCNF steps.
 - Calls of the runtime in the theorems of `heap`. They admit a call only to a native function that uses words alone. So the table
   of ownership does not help there: a function that calls the runtime is refused whatever the table says.
-- Rows of the ownership table. Of the 713 functions in the modules, the check accepts 478 bodies one by one, and 233 call a function without a row.
+- Rows of the ownership table. On 2026-12-27, before copies of the `while` loop became native, of the 713 functions in the modules the check accepts 478 bodies one by one, and 233 call a function without a row.
   The most frequent: functions of Lean's library that stay in stock C, constants of `main`, `ctor_set`, `apply_2`, and the `_borrowed` array functions.
   The other 2 bodies are refused although each call has a row. A function counts as accepted only with all functions that it calls.
 - `build-exe` does not report the measure: the conditions are defined in `Proofs/`, which the compiler may not import.

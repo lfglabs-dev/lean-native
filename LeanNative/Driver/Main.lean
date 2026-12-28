@@ -217,16 +217,16 @@ def withValidatedIngest {α β : Type} (srcPath : String) (fromOlean? : Option L
     (prep : String → Lean.CoreM β)
     (act : String → String → β → LNIR0.Module → List (String × String) → Lean.CoreM α) (refuse := true) :
     IO (Except (List String) α) := do
-  let run (validationStarted : IO.Ref Bool) (label pkgPfx : String) : Lean.CoreM (Except (List String) α) := do
+  let run (validationStarted : IO.Ref Bool) (label pkgPfx : String) (loops : List Lean.Name) : Lean.CoreM (Except (List String) α) := do
     let pre ← prep pkgPfx
     validationStarted.set true
-    let (m, fbs, rejected) ← IngestValidate.ingestValidatedModule (ingestName?.getD label) pkgPfx mutate refuse
+    let (m, fbs, rejected) ← IngestValidate.ingestValidatedModule (ingestName?.getD label) pkgPfx mutate refuse loops
     unless rejected.isEmpty do return .error rejected
     return .ok (← act label pkgPfx pre m fbs)
   withIngestInput srcPath (some (fromOlean?.getD .anonymous))
     (fun validationStarted label targetMod =>
-      withImportedOlean targetMod fun pkgPfx _ _ => run validationStarted label pkgPfx)
-    fun effSrc => do withElaboratedFile effSrc modName (run (← IO.mkRef false) effSrc "")
+      withImportedOlean targetMod fun pkgPfx _ _ => run validationStarted label pkgPfx [])
+    fun effSrc => do withElaboratedFile effSrc modName (do run (← IO.mkRef false) effSrc "" (← acceptedCopies))
 
 /-- Report an ingest rejection of command `cmd` on stderr and map the result to the CLI exit path. -/
 def reportRejected {α : Type} (cmd : String) : Except (List String) α → IO (Option α)

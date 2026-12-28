@@ -40,7 +40,7 @@ structure Result where
 
 /-- Census of the module elaborated or `.olean`-imported in the current `CoreM` environment. -/
 def censusCore (moduleName : String) (roundtrip : Bool) (pkgPfx : String := "") : CoreM Result := do
-  let (rawMod, initFbs) ← ingestLocalImpureModule moduleName pkgPfx
+  let (rawMod, initFbs) ← ingestLocalImpureModule moduleName pkgPfx (← acceptedCopies)
   let optMod := optimizeModuleCore rawMod
   let moduleOk (m : LNIR0.Module) : Bool :=
     if roundtrip then (LeanNative.Backend.LLVMLower.lowerModuleChecked m .x86_64).isSome
@@ -126,7 +126,7 @@ def planSourceFile (srcPath modStr : String) (mode : BackendMode) (ltoMode : Str
   withElaboratedFile srcPath modName do
     let _ ← Lean.Compiler.LCNF.emitC modName
     let unsafeSyms ← unsafePolicySyms ""
-    let (rawMod, initFbs) ← ingestLocalImpureModule modName.toString ""
+    let (rawMod, initFbs) ← ingestLocalImpureModule modName.toString "" (← acceptedCopies)
     let (_, recp) ← classifyFromIngested srcPath rawMod initFbs mode TargetArch.hostDefault ltoMode
     return { (recp.withPolicy unsafeSyms) with moduleName := modName.toString }
 
