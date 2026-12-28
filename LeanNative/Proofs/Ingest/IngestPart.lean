@@ -12,7 +12,7 @@ Here the conditions concern only the declarations `keep` and the calls that leav
 
 * `ingest_sound_part`: the other functions of the program may be called. What is needed of them is a premise about
   their runs (`OracleAgree`, `ExtResultsConform` for `srcOut` and `tgtRuns`).
-* `ingest_sound_closed`: no call goes to another function of the program (`closedOut`). The premises are those of
+* `ingest_sound_closed`: no direct call goes to a function of the program outside `keep` (`closedOut`). The premises are those of
   `ingest_sound_final` about the runtime, and nothing is asked of the other declarations.
 
 Both ask that no parameter and no variable is a world token. `ingest_sound_part_world` and `ingest_sound_closed_world` do
@@ -445,7 +445,7 @@ theorem noApplyDecl_find {made : List LNIR0.Decl} (h : noApplyDecl made = true) 
   have h1 := List.all_eq_true.1 (List.all_eq_true.1 h d hd) n (List.mem_range.2 (Nat.lt_succ_of_le hn))
   simpa using h1
 
-/-- **Checked**: `keep` passes the checks and has no direct call of another function of the program. The module does not
+/-- **Checked**: `keep` passes the checks and has no direct call to a function of the program outside `keep`. The module does not
 declare the runtime functions that call a closure; this is asked also if `keep` calls none. -/
 def closedPartOK (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) (ds : List (Decl .impure))
     (keep : List Lean.Name) (made : List LNIR0.Decl) : Bool :=
