@@ -10,6 +10,8 @@ import Lean.Compiler.LCNF.SimpleGroundExpr
 import Lean.Compiler.LCNF.Specialize
 import Lean.Compiler.LCNF.ToExpr
 import Lean.Compiler.CSimpAttr
+import Lean.Compiler.ImplementedByAttr
+import Lean.Util.ForEachExpr
 import Lean.Elab.Term
 import LeanNative.IR.Types
 import LeanNative.IR.LNIR0
@@ -921,13 +923,204 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
     return some { sym, keep, params, retTy, arity, isExtern, constRead? := some constRead }
   return some { sym, keep, params, retTy, arity, isExtern, packed, whileCopy }
 
+/-! ## Code of the user's `unsafe` definitions
+
+A copy of a safe function is marked safe also when an `unsafe` function asked for it and its own code went into it, and so is a
+safe definition into which `implemented_by` brings `unsafe` code. The code itself does not show it, so `policyDecls` follows the
+definitions. `unsafe` code of the toolchain is accepted: its own `implemented_by` brings it into almost every program. -/
+
+/-- Whether the compiler can find an instance in a value of type `type`: it unfolds a function with such a result even if it is
+    `noinline`. `true` when that is not known. -/
+def holdsInstance (env : Environment) : Nat → Expr → MetaM Bool
+  | 0, _ => return true
+  | fuel + 1, type => do
+    if type.isForall || type.isSort then return false
+    let .const c us := type.getAppFn | return true
+    if isClass env c then return true
+    if ← Meta.isProp type then return false
+    let some (.inductInfo i) := env.find? c | return true
+    let [ctor] := i.ctors | return false
+    let some (.ctorInfo k) := env.find? ctor | return true
+    if i.isRec || i.numIndices != 0 || type.getAppNumArgs != i.numParams then return true
+    let fields ← Meta.instantiateForall (k.type.instantiateLevelParams k.levelParams us) type.getAppArgs
+    Meta.forallTelescope fields fun xs _ => do
+      if xs.size != k.numFields then return true
+      xs.anyM fun x => do holdsInstance env fuel (← Meta.inferType x)
+
+/-- Whether the code of `fn` stays in `fn`, so that others only call it: C code, or a recursive or `noinline` function that is
+    never specialized. This is read from the code that the compiler kept, so an attribute set later changes nothing. `noinline`
+    counts only with `honoured`. The length of the code does not count: an option sets the limit (`compiler.small`). -/
+def staysApart (env : Environment) (honoured : Bool) (fn : Name) : CoreM Bool := do
+  if Compiler.hasMacroInlineAttribute env fn || (getSpecEntryCore? env fn).isSome then return false
+  let some base := getDeclCore? env baseExt fn | return false
+  let .code _ := base.value | return true
+  let closed (d : Decl .pure) :=
+    (d.recursive && !d.inlineIfReduceAttr) || (honoured && d.noinlineAttr)
+  unless closed base do return false
+  if let some mono := getDeclCore? env monoExt fn then
+    unless closed mono do
+      -- what argument reduction leaves of `fn` is a call of the part with the code
+      let part := fn ++ `_redArg
+      let .code (.let d (.return x)) := mono.value | return false
+      let .const callee _ _ := d.value | return false
+      unless callee == part && x == d.fvarId && (getDeclCore? env monoExt part).any closed do return false
+  if base.recursive then return true
+  let mut type := base.type
+  for _ in base.params do type := if type.isForall then type.bindingBody! else .bvar 0
+  return !(← (holdsInstance env 8 type).run')
+
+/-- The last variable's type and the body of a function. -/
+def lastBinder (type : Expr) : Expr → Expr × Expr
+  | .lam _ d b _ => lastBinder d b
+  | e => (type, e)
+
+/-- Whether `info` is `T.ctorIdx._impl`, which Lean itself defines for an inductive type `T`: it is marked `unsafe` and only
+    reads the tag of its last argument. Decided by its whole content. -/
+def isCtorIdxImpl (env : Environment) (info : ConstantInfo) : Bool := Id.run do
+  let .str (.str t "ctorIdx") "_impl" := info.name | return false
+  let some (.inductInfo i) := env.find? t | return false
+  if i.isUnsafe || i.numCtors ≤ 1 || isRuntimeBuiltinType t then return false
+  let some (type, body) := info.value?.map (lastBinder (.bvar 0)) | return false
+  return type.isAppOf t && body.isAppOfArity ``getObjTagNat 2 && body.appArg! == .bvar 0
+
+/-- The constants in the code that the compiler starts from for `fn`, also those behind a projection. -/
+def definitionUses (env : Environment) (fn : Name) : CoreM (Array Name) := do
+  let uses ← IO.mkRef #[]
+  for name in [fn, Compiler.mkUnsafeRecName fn] do
+    let some info := env.find? name | continue
+    if info matches .thmInfo _ then continue
+    let some value := info.value? (allowOpaque := true) | continue
+    uses.modify (· ++ value.getUsedConstants)
+    value.forEach fun
+      | .proj t .. => uses.modify (· ++ (getStructureCtors t).push (mkCasesOnName t))
+      | _ => pure ()
+  return (← uses.get).map fun n => (Compiler.isUnsafeRecName? n).getD n
+where
+  getStructureCtors (t : Name) : Array Name :=
+    match env.find? t with | some (.inductInfo i) => i.ctors.toArray | _ => #[]
+
+/-- The part of the environment that is not the toolchain's. -/
+structure UserCode where
+  fromToolchain : Array Bool
+  /-- For `f` the right sides of all theorems `f = g`: an attribute `csimp` can have been in force for a part of the file. -/
+  equations : NameMap (Array Name) := {}
+  /-- Whether there can be an `unsafe` definition other than those of `isCtorIdxImpl`, or a use of one. -/
+  hasUnsafe : Bool := false
+
+def UserCode.read (env : Environment) : IO UserCode := do
+  let mut user : UserCode := { fromToolchain := ← env.header.moduleNames.mapM (isToolchainModule ·) }
+  let add (user : UserCode) (info : ConstantInfo) : UserCode :=
+    let isUnsafe (info : ConstantInfo) := info.isUnsafe && !isCtorIdxImpl env info
+    let implementation? := Compiler.getImplementedBy? env info.name >>= env.find?
+    let user := if isUnsafe info || implementation?.any isUnsafe then { user with hasUnsafe := true } else user
+    match info.type.eq? with
+    | some (_, .const f _, .const g _) =>
+      { user with equations := user.equations.insert f ((user.equations.getD f #[]).push g) }
+    | _ => user
+  for (_, info) in env.constants.map₂.toList do user := add user info
+  for name in env.header.moduleNames, data in env.header.moduleData, toolchain in user.fromToolchain do
+    if toolchain then continue
+    user := data.constants.foldl add user
+    if data.isModule then
+      let fileName ← findOLean name
+      -- an import can hide definitions; the last of the module's files has them, and is read only with the others
+      let files := #[.exported, .server, .private].map fun l : OLeanLevel => l.adjustFileName fileName
+      if ← files.allM (·.pathExists) then
+        for (data, _) in ← readModuleDataParts files do user := data.constants.foldl add user
+      else user := { user with hasUnsafe := true }
+  return user
+
+/-- The constants for which the compiler can put `unsafe` code into the code of a definition that uses them, among those that
+    `roots` lead to. A definition that is not visible here counts as `unsafe`. -/
+def bringUnsafeCode (env : Environment) (user : UserCode) (roots : List Name) : CoreM (Std.HashSet Name) := do
+  let walk (honoured : Bool) : CoreM (Std.HashMap Name (Array Name) × Array Name) := do
+    let mut uses : Std.HashMap Name (Array Name) := {}
+    let mut found := #[]
+    let mut todo ← roots.toArray.flatMapM (definitionUses env)
+    while !todo.isEmpty do
+      let fn := todo.back!
+      todo := todo.pop
+      if uses.contains fn then continue
+      let some info := env.find? fn | continue
+      let toolchain := (env.getModuleIdxFor? fn).any fun i => user.fromToolchain[i.toNat]!
+      let mut next := user.equations.getD fn #[]
+      unless toolchain do next := next ++ (Compiler.getImplementedBy? env fn).toArray
+      -- of the toolchain's functions only these are unfolded before `csimp` is applied
+      let unfolds := !toolchain || Compiler.hasMacroInlineAttribute env fn || Meta.isMatcherCore env fn
+      if (unfolds || info.isUnsafe) && !(← staysApart env honoured fn) then
+        if unfolds then next := next ++ (← definitionUses env fn)
+        let hidden := info matches .axiomInfo _ && (getDeclCore? env baseExt fn).isSome
+        if (info.isUnsafe && !isCtorIdxImpl env info) || hidden then found := found.push fn
+      uses := uses.insert fn next
+      todo := todo ++ next
+    return (uses, found)
+  let (uses, found) ← walk true
+  -- `inline f` also unfolds a function that is `noinline`
+  let (uses, found) ← if uses.contains ``inline then walk false else pure (uses, found)
+  let mut usedBy : Std.HashMap Name (Array Name) := {}
+  for (fn, next) in uses do
+    for n in next do usedBy := usedBy.insert n ((usedBy.getD n #[]).push fn)
+  let mut all : Std.HashSet Name := {}
+  let mut todo := found
+  while !todo.isEmpty do
+    let fn := todo.back!
+    todo := todo.pop
+    if all.contains fn then continue
+    all := all.insert fn
+    todo := todo ++ usedBy.getD fn #[]
+  return all
+
+/-- The nearest definition in whose name the name `fn` begins. -/
+def nameOwner? (env : Environment) : Name → Option Name
+  | .str p _ | .num p _ => if env.contains p then some p else nameOwner? env p
+  | .anonymous => none
+
+/-- Whether the compiler gives such names to the parts that it makes of a definition. -/
+def isMadeName (fn : Name) : Bool :=
+  fn.components.any fun
+    | .str _ s => s ∈ ["_redArg", "_at_", "_boxed"] || ["_lam_", "_elam_", "_closed_"].any (s.startsWith ·)
+    | _ => false
+
+/-- The local declarations as ingest and its validator read them, where every one that can hold code of the user's `unsafe`
+    definitions is marked `unsafe`. A definition is judged by what it uses. A part that the compiler made has no definition: it
+    counts as safe only if safe code calls it, or if it is a boxed wrapper that calls nothing else than its function. Its name
+    can speak against it and never for it. Without `unsafe` definitions nothing changes. -/
+def policyDecls : CoreM (List (Lean.Compiler.LCNF.Decl .impure)) := do
+  let env ← getEnv
+  let decls := ConstFold.localImpureDecls env
+  let user ← UserCode.read env
+  if !user.hasUnsafe then return decls
+  let (defined, made) := decls.partition (env.contains ·.name)
+  let bring ← bringUnsafeCode env user (defined.map (·.name))
+  let mut refused : NameSet := {}
+  for d in defined do
+    -- code that the compiler makes can replace that of a definition with such a name
+    if isMadeName d.name || (env.find? d.name).any (·.isUnsafe) || (← definitionUses env d.name).any bring.contains then
+      refused := refused.insert d.name
+  let calls (d : Lean.Compiler.LCNF.Decl .impure) :=
+    match d.value with | .code code => collectCalleeNames 16384 code | _ => []
+  let table : Std.HashMap Name _ := .ofList (made.map fun d => (d.name, d))
+  let mut reached : NameSet := {}
+  let mut todo := (defined.filter (!refused.contains ·.name)).flatMap calls
+  while !todo.isEmpty do
+    let fn := todo.head!
+    todo := todo.tail
+    let some d := table[fn]? | continue
+    if reached.contains fn || (nameOwner? env fn).any refused.contains then continue
+    reached := reached.insert fn
+    todo := calls d ++ todo
+  return decls.map fun d =>
+    let wrapper := d.name matches .str _ "_boxed" && calls d == [d.name.getPrefix]
+    let ok := if env.contains d.name then !refused.contains d.name else reached.contains d.name || wrapper
+    { d with safe := d.safe && ok }
+
 /-- Extract and lower all local impure LCNF declarations in the current `CoreM` environment,
-    recording both accepted `LNIR0.Decl`s and explicit per-declaration fallback reasons. Unsafe declarations
-    are refused unless they are in `loops`. -/
+    recording both accepted `LNIR0.Decl`s and explicit per-declaration fallback reasons. Unsafe declarations, as
+    `policyDecls` marks them, are refused unless they are in `loops`. -/
 def ingestLocalImpureModule (moduleName : String := "LeanNative.Ingested")
     (pkgPfx : String := "") (loops : List Lean.Name := []) : Lean.CoreM (LNIR0.Module × List (String × String)) := do
   let env ← getEnv
-  let impureDecls := ConstFold.localImpureDecls env
+  let impureDecls ← policyDecls
   let localNames := impureDecls.map (·.name)
   let mut calleeNames : List Lean.Name := []
   for d in impureDecls do
