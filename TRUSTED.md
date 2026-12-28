@@ -213,7 +213,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1165 lines\
+`LeanNative/IR/LCNFIngest.lean`, 1142 lines\
 `LeanNative/Driver/BuildExe.lean`, 1404 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
@@ -234,9 +234,17 @@ the runtime.
   The code of the copy is then read and checked like any other. The proofs speak about runs that end; for a loop that does not end they say nothing.
   A declaration that Lean marks safe can hold code of an `unsafe` definition: a specialized copy, or a definition
   into which `implemented_by` or `csimp` brings it. `LCNFIngest.policyDecls`, which ingest and its validator share,
-  refuses each one that can hold such code of the program or of a library. It follows the definitions that a
-  definition uses, and accepts a part that the compiler made only if accepted code calls it, or if it only calls the
-  function that it wraps. `unsafe` code that the toolchain's own `implemented_by` brings in is accepted.
+  refuses each definition from which an `unsafe` definition of the program or of a library can be reached: through the
+  constants that a definition names, `implemented_by`, `init`, a body under the name `_unsafe_rec`, the constructors
+  of a type, and every constant whose type is an equation `f = g`, whether `csimp` is in force or not. It does not ask
+  whether the compiler really moves the code. Types and proofs inside a definition count too, so it also refuses
+  definitions that hold no such code. If an equation for a function of the toolchain leads to `unsafe` code, it
+  refuses every definition, and also if it cannot read a library. A definition under a name that the compiler gives to
+  its own parts is refused. A part that the compiler made is accepted only if accepted code calls it and the definition
+  whose name it bears is not refused, or if it is the `_boxed` part of an accepted function and calls no other
+  function. Without `unsafe` definitions, and without an `implemented_by` that names one, nothing is refused.
+  `unsafe` code that only the toolchain's own definitions use is accepted; if a definition of the program or of a
+  library names an `unsafe` definition of the toolchain, it is refused.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
@@ -244,10 +252,12 @@ the runtime.
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
   (`stockCandidates`), and for `while` loops (`whileCopies`).
 - **Trusted:**
-  - `policyDecls` finds every way in which Lean's compiler moves code from one definition into another: unfolding,
-    specialization, instances, `implemented_by`, `csimp`, `inline`. It reads the code that the compiler kept for a
-    function to see that the function is only called. A compiler pass, or a metaprogram that changes the
-    compiler's own records, can deceive it.
+  - Lean's compiler puts code into a definition only along the steps that `policyDecls` follows. This was read off the
+    sources of the pinned toolchain, and nothing proves it. What can deceive the check: a compiler pass of the program or
+    of a library, a metaprogram that changes the compiler's own records (its code for a declaration, its `csimp` table),
+    a library file that does not come from Lean, and another version of Lean with a new step or with new names for
+    compiled parts (`isMadeName` lists them). The check is about code that is compiled into native functions. A native
+    function can still call stock C that holds `unsafe` code, through an `extern` name for example.
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
     closed term, and the global `sym` (set by the module initializer) otherwise.
