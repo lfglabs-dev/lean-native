@@ -226,6 +226,8 @@ import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Lowering.LowerNoAlloca
 import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
+import LeanNative.Proofs.Continuity.RtWitness
+import LeanNative.Proofs.Continuity.RtCountWitness
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -3032,6 +3034,60 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Replace.arrayWrapper_ok
   , ``LeanNative.Replace.contracts_met
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
+  , ``LeanNative.Proofs.Lowering.RtSim.rt_sim
+  , ``LeanNative.Proofs.Continuity.RunsTo.execFn
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_of
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_from
+  , ``LeanNative.Proofs.Lowering.RtSim.ptrEq_answer
+  , ``LeanNative.Proofs.Lowering.RtSim.keeps_true
+  , ``LeanNative.Proofs.Lowering.RtSim.keepsN_keeps
+  , ``LeanNative.Proofs.Continuity.RtModel.model_laws
+  , ``LeanNative.Proofs.Continuity.RtModel.model_laws_free
+  , ``LeanNative.Proofs.Continuity.RtModel.model_laws_small
+  , ``LeanNative.Proofs.Continuity.RtModel.no_laws_without_stop
+  , ``LeanNative.Proofs.Continuity.RtModel.no_laws_with_frozen_count
+  , ``LeanNative.Proofs.Continuity.RtWitness.ext_laws
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_laws
+  , ``LeanNative.Proofs.Continuity.RtWitness.laws_together
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_keeps
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_ok
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_emitted
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_returns
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_runs
+  , ``LeanNative.Proofs.Continuity.RtWitness.accepts_append
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_argument
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_result
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_unknown
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_intrinsic
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_default
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_name
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_absent
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_twice
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_silent
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_swapped
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_count
+  , ``LeanNative.Proofs.Continuity.RtWitness.rejects_start
+  , ``LeanNative.Proofs.Lowering.RtSim.keeps_of_incs
+  , ``LeanNative.Proofs.Lowering.RtSim.inc_leaves
+  , ``LeanNative.Proofs.Lowering.RtSim.loop_refused
+  , ``LeanNative.Proofs.Lowering.RtSim.loop_runs
+  , ``LeanNative.Proofs.Lowering.RtSim.loop_leaves
+  , ``LeanNative.Proofs.Lowering.RtSim.Keeps.reads
+  , ``LeanNative.Proofs.Lowering.RtSim.reads_of_known
+  , ``LeanNative.Proofs.Lowering.RtSim.param_read
+  , ``LeanNative.Proofs.Lowering.RtSim.array_reuse
+  , ``LeanNative.Proofs.Lowering.RtSim.case_read
+  , ``LeanNative.Proofs.Continuity.keeps_of_countsOK
+  , ``LeanNative.Proofs.Continuity.reads_of_readsOK
+  , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts
+  , ``LeanNative.Proofs.Continuity.RtWitness.ext_tags
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_reads
+  , ``LeanNative.Proofs.Continuity.RtWitness.append_raises
+  , ``LeanNative.Proofs.Continuity.RtWitness.append_tags
+  , ``LeanNative.Proofs.Continuity.RtWitness.pair_ok
+  , ``LeanNative.Proofs.Continuity.RtWitness.pair_emitted
+  , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_say
+  , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_small
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law

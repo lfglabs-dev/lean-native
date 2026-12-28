@@ -92,8 +92,10 @@ theorem execBlockBy_mono {R R' : RunCall} (hR : CallExt R R') (fn : LLVMFn) :
       | ret r => cases r <;> rfl
       | unreachable => rfl
 
-/-- `runCallWith` with more fuel extends `runCallWith` with less. -/
-theorem runCallWith_mono (m : LLVMModule) : ∀ n n', n ≤ n' → CallExt (runCallWith m n) (runCallWith m n')
+/-- `runCallWith` with more fuel extends `runCallWith` with less, for every oracle. -/
+theorem runCallWith_mono_oracle (m : LLVMModule) (oracle : GlobalSym → List LLVMVal → ByteMem → Option ExtResult) :
+    ∀ n n', n ≤ n' → CallExt (fun s d c r g a => runCallWith m n s d c r g a oracle)
+      (fun s d c r g a => runCallWith m n' s d c r g a oracle)
   | 0, n', _ => by
     intro st d cc t c a h
     dsimp only at h ⊢
@@ -129,11 +131,15 @@ theorem runCallWith_mono (m : LLVMModule) : ∀ n n', n ≤ n' → CallExt (runC
               split
               · rfl
               · rename_i cst hba; simp only [hba] at h ⊢
-                have hne : execBlockBy (runCallWith m n) fn (n + 1) cst entry ≠ .outOfFuel := by
+                have hne : execBlockBy (fun s d c r g a => runCallWith m n s d c r g a oracle) fn (n + 1) cst entry ≠ .outOfFuel := by
                   intro he; rw [he] at h; exact h rfl
-                rw [execBlockBy_mono (runCallWith_mono m n n' (by omega)) fn (n + 1) (n' + 1) cst entry
+                rw [execBlockBy_mono (runCallWith_mono_oracle m oracle n n' (by omega)) fn (n + 1) (n' + 1) cst entry
                   (by omega) hne]
         · rfl
+
+/-- `runCallWith` with more fuel extends `runCallWith` with less. -/
+theorem runCallWith_mono (m : LLVMModule) (n n' : Nat) (h : n ≤ n') : CallExt (runCallWith m n) (runCallWith m n') :=
+  runCallWith_mono_oracle m extOracle n n' h
 
 /-- **Fuel monotonicity of `execFn`.** -/
 theorem execFn_mono (m : LLVMModule) (fn : LLVMFn) (args : List LLVMVal) {n n' : Nat} (hn : n ≤ n')
