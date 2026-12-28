@@ -213,7 +213,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 972 lines\
+`LeanNative/IR/LCNFIngest.lean`, 1165 lines\
 `LeanNative/Driver/BuildExe.lean`, 1404 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
@@ -232,6 +232,11 @@ the runtime.
   of the program itself. The compiler's table must hold each piece of code under that code's own name:
   otherwise ingestion stops the build, because the check finds code by the key and ingestion takes the name.
   The code of the copy is then read and checked like any other. The proofs speak about runs that end; for a loop that does not end they say nothing.
+  A declaration that Lean marks safe can hold code of an `unsafe` definition: a specialized copy, or a definition
+  into which `implemented_by` or `csimp` brings it. `LCNFIngest.policyDecls`, which ingest and its validator share,
+  refuses each one that can hold such code of the program or of a library. It follows the definitions that a
+  definition uses, and accepts a part that the compiler made only if accepted code calls it, or if it only calls the
+  function that it wraps. `unsafe` code that the toolchain's own `implemented_by` brings in is accepted.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
@@ -239,6 +244,10 @@ the runtime.
   definition again with the toolchain's own passes: for dataflow and the replacement gate below
   (`stockCandidates`), and for `while` loops (`whileCopies`).
 - **Trusted:**
+  - `policyDecls` finds every way in which Lean's compiler moves code from one definition into another: unfolding,
+    specialization, instances, `implemented_by`, `csimp`, `inline`. It reads the code that the compiler kept for a
+    function to see that the function is only called. A compiler pass, or a metaprogram that changes the
+    compiler's own records, can deceive it.
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
     closed term, and the global `sym` (set by the module initializer) otherwise.

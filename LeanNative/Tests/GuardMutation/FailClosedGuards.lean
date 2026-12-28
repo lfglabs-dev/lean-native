@@ -1,4 +1,5 @@
 import Lean.Elab.Command
+import Lean.Elab.Frontend
 import LeanNative.IR.LCNFIngest
 import LeanNative.Backend.RuntimeAbi
 import LeanNative.Backend.VeIRValidator
@@ -124,5 +125,81 @@ def layeringHits (path imp : String) : Nat :=
 #guard layeringHits "LeanNative/Lint/Foo.lean" "LeanNative.Tests.Wave1BTests" == 1
 #guard layeringHits "LeanNative/Driver/Foo.lean" "LeanNative.CUDA.Kernel" == 1
 #guard layeringHits "LeanNative/Tests/Foo.lean" "LeanNative.Proofs.WP" == 0
+
+/-! ## `policyDecls`: code of `unsafe` definitions in declarations that Lean marks safe
+
+The program is a string: its definitions exist only while it is checked. -/
+
+/-- `policyDecls` refuses these and accepts those. -/
+def policyIs (refused accepted : List Lean.Name) : Lean.CoreM Unit := do
+  let decls ← policyDecls
+  for (name, want) in refused.map (·, false) ++ accepted.map (·, true) do
+    unless (decls.find? (·.name == name)).map (·.safe) == some want do throwError "{name}: want {want}"
+
+def unsafeProgram := r#"
+@[inline] unsafe def addrImpl (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
+@[implemented_by addrImpl] def addr (_ : Nat) : Nat := 0
+@[noinline] def usesAddr (x _unused : Nat) : Nat := addr x + 1
+def callsPart (x : Nat) : Nat := usesAddr x 0 + 1
+
+@[specialize] def addUp (f : Nat → Nat) : Nat → Nat → Nat | 0, a => a | n + 1, a => addUp f n (a + f n)
+unsafe def addUpImpl (x n : Nat) : Nat := addUp (fun k => k + (ptrAddrUnsafe x).toNat) n 0
+def addUpSafe (n : Nat) : Nat := addUp (fun k => k * 3) n 0
+
+@[inline] def fastAddr (x : Nat) : Nat := addr x
+def slowAddr (_ : Nat) : Nat := 0
+section
+@[local csimp] theorem slowAddr_eq : @slowAddr = @fastAddr := rfl
+def usesCsimp (x : Nat) : Nat := slowAddr x + 1
+end
+
+class Sized (α : Type) where size : α → Nat
+structure Pair where (sized : Sized Nat) (n : Nat)
+@[noinline] unsafe def sizedImpl : Sized Nat := ⟨addrImpl⟩
+@[implemented_by sizedImpl, reducible] def sized : Sized Nat := ⟨fun _ => 0⟩
+def usesInstance (x : Nat) : Nat := sized.size x + 1
+@[noinline] unsafe def pairImpl : Pair := ⟨⟨addrImpl⟩, 1⟩
+@[implemented_by pairImpl] def pair : Pair := ⟨⟨fun _ => 0⟩, 1⟩
+def usesPair (x : Nat) : Nat := pair.sized.size x + 1
+
+@[specialize] unsafe def stepUpImpl (f : Nat → Nat) (x : Nat) : Nat → Nat | 0 => (ptrAddrUnsafe x).toNat | n + 1 => stepUpImpl f (f x) n
+@[implemented_by stepUpImpl] def stepUp (_ : Nat → Nat) (_ _ : Nat) : Nat := 0
+def usesStepUp (x n : Nat) : Nat := stepUp (· + 1) x n
+@[specialize] partial def climb (f : Nat → Nat) (n : Nat) : Nat := if n > 100 then addr n else climb f (f n)
+def usesPartial (n : Nat) : Nat := climb (· * 2 + 1) n
+@[inline_if_reduce] unsafe def reducedImpl (x : Nat) : Nat → Nat | 0 => (ptrAddrUnsafe x).toNat | n + 1 => reducedImpl x n
+@[implemented_by reducedImpl] def reduced (_ _ : Nat) : Nat := 0
+def usesReduced (x : Nat) : Nat := reduced x 2
+
+@[noinline] unsafe def apartImpl (x : Nat) : UInt64 := (ptrAddrUnsafe x).toUInt64
+@[implemented_by apartImpl] def apart (_ : Nat) : UInt64 := 0
+def usesApart (x : Nat) : UInt64 := apart x + 1
+def good._redArg (n : Nat) : Nat := n + 11
+
+open LeanNative.Tests.GuardMutation.FailClosedGuards
+
+run_cmd Lean.Elab.Command.liftCoreM do
+  policyIs [`usesAddr, `usesAddr._redArg, `addUp._at_.addUpImpl.spec_0, `usesCsimp, `usesInstance, `usesPair, `usesStepUp,
+      `usesPartial, `usesReduced, `good._redArg]
+    [`callsPart, `addUp, `addUpSafe, `addUp._at_.addUpSafe.spec_0, `usesAddr._boxed, `usesApart]
+
+-- a wrapper that does more than call its function
+run_cmd Lean.modifyEnv (Lean.Compiler.LCNF.impureExt.modifyState · fun s => s.insert `forged._boxed
+  { natLitDecl 7 with name := `forged._boxed })
+run_cmd Lean.Elab.Command.liftCoreM <| policyIs [`forged._boxed] [`usesApart]
+
+-- `inline` unfolds also what is `noinline`
+mutual
+@[noinline] def kept (x : Nat) : Nat := addr x + 1
+def usesInline (x : Nat) : Nat := inline (kept x) + 1
+end
+run_cmd Lean.Elab.Command.liftCoreM <| policyIs [`usesInline] [`addUpSafe]
+"#
+
+run_cmd do
+  let input := Lean.Parser.mkInputContext unsafeProgram "unsafeProgram"
+  let s ← Lean.Elab.IO.processCommands input {} (Lean.Elab.Command.mkState (← Lean.getEnv) {} {})
+  for m in s.commandState.messages.toList do
+    if m.severity == .error then throwError "{m.pos.line}: {m.data}"
 
 end LeanNative.Tests.GuardMutation.FailClosedGuards

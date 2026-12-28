@@ -68,6 +68,12 @@ def foldTrace := "
 def main : IO Unit := IO.println (total \"abc\".toUTF8)
 "
 
+/-- The step has the code of an `unsafe` function, which adds 1 where the definition adds 0. -/
+def unsafeStep := "
+@[inline] unsafe def oneImpl (_ : UInt64) : UInt64 := 1
+@[implemented_by oneImpl] def zero (_ : UInt64) : UInt64 := 0
+" ++ fn.replace "x * x" "x * x + zero x"
+
 def refused (reason : String) := s!"\"dataflow_parallel_refused\":\"{reason}\""
 
 /-- `(name, source, rewritten, stdout and stderr of the executable run with 5,
@@ -89,6 +95,8 @@ def programs : List (String × String × Nat × String × String) :=
   -- Stock's code is that of the definition, but the check without workers does not know `unused`.
   , ("StartupUses", "import Lean\ninitialize started : IO.Ref Nat ← IO.mkRef 0\ndef unused : UInt64 := 17\n" ++
       fn.replace "(List.range" "let _y := unused\n  (List.range" ++ main', 0, "30\n", refused "startup")
+  , ("Unsafe", unsafeStep ++ main', 0, "35\n", refused "recognition")
+  , ("UnsafeBeside", unsafeStep.replace "sumSquares" "sumOther" ++ fn ++ main', 1, "30\n", "\"dataflow_parallel\":[{")
   -- Definitional equality does not see the trace, so the fold is refused by what its code calls.
   , ("FoldTrace", foldTrace, 0, "step\nstep\nstep\n311\n", refused "recognition") ]
 
