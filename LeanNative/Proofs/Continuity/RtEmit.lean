@@ -12,7 +12,8 @@ import LeanNative.Proofs.Passes.OptStep
 `pipeline_emit_llvm_rt_from` says of the module that the parser reads back from the emitted text: a run of the
 LNIR0 function before optimization is a run of the emitted function, from every memory that `Rel` relates to
 the heap, with an oracle that obeys `RtLaws` for the calls of the runtime. The run of the function after optimization has to stay
-in `Safe`, where LNIR0 counts references as C does; `keeps_true` gives this for `Safe := fun _ => True`. `RunsTo.execFn` is the same for `execFn`.
+in `Safe`, where LNIR0 counts references as C does; `keeps_true` gives this for `Safe := fun _ => True`. It also has to read
+fields of constructor objects only, and reuse no other object (`ReadsCtors`). `RunsTo.execFn` is the same for `execFn`.
 -/
 
 namespace LeanNative.Proofs.Continuity
@@ -146,13 +147,13 @@ theorem emitted_rt {o : Module} {T : List String} {sig : RtTable} {arch : Target
     ∃ fnEmit, (annotateExtAttrs arch ll).fns.find? (·.name == fn) = some fnEmit ∧
       ∀ env h Q vals args φ mem globals, bindParamList d.params vals [] = some env →
         TysO φ (d.params.map (·.ty)) vals args → ValsBelow h.nextAddr vals → Rel φ h mem →
-        OmniEval (progOf ext o) env [] h d.body Q → Keeps Safe (progOf ext o) env h d.body →
+        OmniEval (progOf ext o) env [] h d.body Q → Keeps Safe (progOf ext o) env h d.body → ReadsCtors (progOf ext o) env h d.body →
         RunsTo (annotateExtAttrs arch ll) oracle Stops fnEmit args mem globals (Good Rel d.retTy φ h Q) := by
   have hloc : (rtSigs o T sig).loc fn = some (d.params.map (·.ty), d.retTy) := by
     simp only [rtSigs, h2, Option.map_some, List.contains_iff_mem.2 hT, ↓reduceIte]
   obtain ⟨_, fnS, _, _, _, _, -, -, -, h4, -, -⟩ := hM.loc fn _ _ hloc
-  exact ⟨annotated arch fnS, by rw [lookup_annot, h4]; rfl, fun env h Q vals args φ mem globals hb hty hbel hrel hO hS =>
-    RunsTo.annotated arch (rt_sim hM C hloc h2 h4 hty hbel hrel hb hO hS)⟩
+  exact ⟨annotated arch fnS, by rw [lookup_annot, h4]; rfl, fun env h Q vals args φ mem globals hb hty hbel hrel hO hS hC =>
+    RunsTo.annotated arch (rt_sim hM C hloc h2 h4 hty hbel hrel hb hO hS hC)⟩
 
 /-- `pipeline_emit_llvm_rt_from`, from any optimizer result `hR`. -/
 theorem pipeline_emit_llvm_rt_of {ext : ExtOracle} {raw : Module} {P : String → Prop} {Adm : DeclAdmitted}
@@ -172,6 +173,7 @@ theorem pipeline_emit_llvm_rt_of {ext : ExtOracle} {raw : Module} {P : String �
             bindParamList d.params vals [] = some env → TysO φ (d.params.map (·.ty)) vals args →
             ValsBelow h.nextAddr vals → Rel φ h mem → OmniEval (progOf ext raw) env [] h d.body Q →
             Keeps Safe (progOf ext (optimizeModule raw).1) env h d'.body →
+            ReadsCtors (progOf ext (optimizeModule raw).1) env h d'.body →
             RunsTo llEmit oracle Stops fnEmit args mem globals (Good Rel d'.retTy φ h Q) := by
   simp only [rtEmitOK, optimizeModuleCore_eq, Bool.and_eq_true] at hOK
   obtain ⟨⟨hMod, hReach⟩, hEmitSome⟩ := hOK
@@ -185,12 +187,12 @@ theorem pipeline_emit_llvm_rt_of {ext : ExtOracle} {raw : Module} {P : String �
   obtain ⟨d2, h3, hps, hrun⟩ := hR fn d hd hP
   obtain rfl : d2 = d' := Option.some.inj (h3.symm.trans h2)
   obtain ⟨fnE, h4, H⟩ := emitted_rt (arch := arch) hM C hT h2
-  refine ⟨d2, fnE, h1, h2, hps, h4, fun roots env h Q vals args φ mem globals hA hK hb hty hbel hrel hO hS => ?_⟩
-  exact H env h Q vals args φ mem globals (hps ▸ hb) (hps ▸ hty) hbel hrel (hrun roots env h Q hA hK hO) hS
+  refine ⟨d2, fnE, h1, h2, hps, h4, fun roots env h Q vals args φ mem globals hA hK hb hty hbel hrel hO hS hC => ?_⟩
+  exact H env h Q vals args φ mem globals (hps ▸ hb) (hps ▸ hty) hbel hrel (hrun roots env h Q hA hK hO) hS hC
 
 /-- **The emitted code of functions that call the runtime.** `L` holds the laws of `ext`, the LNIR0 meaning of the
     runtime functions, and `C` says that the oracle, which stands for the C code, does the same. The run of the optimized
-    function has to stay in `Safe`: `C` says nothing about a step that leaves it. -/
+    function has to stay in `Safe` and to read fields of constructor objects only: `C` says nothing about another step. -/
 theorem pipeline_emit_llvm_rt_from {A : String → Bool} {ext : ExtOracle} {N : Nat} {raw : Module}
     (L : RuntimeLawsFrom A ext N raw)
     (filePath : String) (fb : List (String × String)) (T : List String) (sig : RtTable) (arch : TargetArch)
@@ -208,6 +210,7 @@ theorem pipeline_emit_llvm_rt_from {A : String → Bool} {ext : ExtOracle} {N : 
             bindParamList d.params vals [] = some env → TysO φ (d.params.map (·.ty)) vals args →
             ValsBelow h.nextAddr vals → Rel φ h mem → OmniEval (progOf ext raw) env [] h d.body Q →
             Keeps Safe (progOf ext (optimizeModule raw).1) env h d'.body →
+            ReadsCtors (progOf ext (optimizeModule raw).1) env h d'.body →
             RunsTo llEmit oracle Stops fnEmit args mem globals (Good Rel d'.retTy φ h Q) := by
   obtain ⟨h1, t, l, h2, h3, h4, H⟩ := pipeline_emit_llvm_rt_of (optStep_from L) filePath fb T sig arch hOK C
   exact ⟨h1, t, l, h2, h3, h4, fun fn d hd hT => H fn d hd trivial hT⟩

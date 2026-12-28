@@ -48,8 +48,8 @@ partial def reasons (S : Sigs) (ret : LNIRType) (Γ : TyEnv) (Δ : JPTys) : Code
   | .letLit d ty _ k => reasons S ret ((d, ty) :: Γ) Δ k
   | .letOp d ty op args k => (if opOK op args || objOpOK op args then [] else [s!"operation {repr op}"]) ++
       reasons S ret ((d, ty) :: Γ) Δ k
-  | .alloc d _ os ss k | .reuse d _ _ os ss k =>
-      (if ss.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024 && scAligned (os.length * 8) (ss.map (·.2)) then []
+  | .alloc d tag os ss k | .reuse d _ tag os ss k =>
+      (if tag < 244 then [] else ["tag of no constructor"]) ++ (if ss.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024 && scAligned (os.length * 8) (ss.map (·.2)) then []
         else ["scalar fields: padding or size"]) ++ reasons S ret ((d, .obj) :: Γ) Δ k
   | .rcInc _ _ k | .rcDec _ _ k => reasons S ret Γ Δ k
   | .call d ty f args k => (if callOK S f (args.map (tyOf Γ)) ty then [] else [s!"call {f}"]) ++
@@ -129,6 +129,8 @@ structure Row where
   boundRead : Option Nat
   /-- `boundRead` if every declared function that it reaches had the bound 0. Without it, a loop raises a count. -/
   boundIfFree : Option Nat
+  /-- `readsOK` for the function and what it reaches: then `ExtTags` is assumed for the declared functions. -/
+  reads : Bool
   deriving ToJson
 
 /-- The bound of `f` that `countsOK` accepts, if there is one. -/
@@ -176,7 +178,8 @@ def ofFile (file : String) : CoreM (List Row) := do
       declared := (sig.map (·.1)).eraseDups
       boundAlone := boundOf opt [] T f
       boundRead := boundOf opt readBounds T f
-      boundIfFree := boundOf opt ((sig.map (·.1)).eraseDups.map (·, 0)) T f }
+      boundIfFree := boundOf opt ((sig.map (·.1)).eraseDups.map (·, 0)) T f
+      reads := readsOK opt ((sig.map (·.1)).eraseDups.map (·, 0)) (T.map (·, 0)) }
 
 /-- The entries of `xs`, most frequent first. -/
 def ranked (xs : List String) : Json :=
@@ -196,6 +199,9 @@ def summary (rows : List Row) (way : String) : Json :=
     ("countsOK", count (·.boundAlone.isSome)), ("countsOK with readBounds", count (·.boundRead.isSome)),
     ("rtEmitOK and countsOK", count fun r => r.ok && r.boundAlone.isSome),
     ("rtEmitOK and countsOK with readBounds", count fun r => r.ok && r.boundRead.isSome),
+    ("rtEmitOK and readsOK", count fun r => r.ok && r.reads),
+    ("rtEmitOK, countsOK and readsOK", count fun r => r.ok && r.boundAlone.isSome && r.reads),
+    ("rtEmitOK, countsOK with readBounds and readsOK", count fun r => r.ok && r.boundRead.isSome && r.reads),
     ("a loop or a recursion raises a count", count (·.boundIfFree.isNone)),
     ("declared functions without a bound", ranked (rows.flatMap fun r => r.declared.filter fun f => (List.lookup f readBounds).isNone)),
     ("reasons in the body", ranked (rows.flatMap (·.body))),

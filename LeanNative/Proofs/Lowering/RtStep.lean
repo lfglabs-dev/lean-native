@@ -366,7 +366,7 @@ theorem obj_op_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns m
     {st : LowerState} {d ty op args ins st1 φ h env σ vals v} (hok : objOpOK op args = true)
     (hl : lowerPrimOp st d ty op args = some (ins, st1))
     (hE : EnvR φ h.nextAddr st.nextTmp st.nextJpUid st.lookupVar? env σ) (hR : Rel φ h σ.mem)
-    (hargs : args.mapM env.lookup? = some vals) (hev : evalPrimOp op vals h = some v) :
+    (hargs : args.mapM env.lookup? = some vals) (hev : evalPrimOp op vals h = some v) (hrd : ReadsCtor op vals h) :
     ∃ o, LineB st st1 d ty o ∧ Step mod_ oracle Stops σ ins
       (BindsTo Rel φ h st.nextTmp st.nextJpUid σ st1.nextTmp ty o (Exactly v h)) := by
   have hvar : ∀ {nj : Nat} r, RegBelowJ st.nextTmp nj r → varReg d st.nextTmp ≠ r := fun _ hr => varReg_freshJ hr d
@@ -380,7 +380,7 @@ theorem obj_op_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns m
     exact obeys_step (tys := [.obj, .scalar .i32]) (vals := [va, .word .i32 (BitVec.ofNat 64 i)])
       (lvs := [_, _]) L.get (by simp)
       (shim_name (by simp) hM) hR rfl ⟨h2, hi1, trivial⟩ (by simp [hE.typed ha]; rfl) (below2 h4 (by simp))
-      ⟨va, _, v, rfl, by rw [hi2]; exact hev, rfl, rfl⟩ rfl hvar (opOld_var _ (call_lt st _ (by omega)))
+      ⟨va, _, v, rfl, hrd va (by simp), by rw [hi2]; exact hev, rfl, rfl⟩ rfl hvar (opOld_var _ (call_lt st _ (by omega)))
   case projScalar i s =>
     obtain ⟨oa, sym, w, ha, rfl, hi, hsh, rfl, rfl⟩ := lowerPrimOp_projScalar hl
     refine ⟨_, lineB_call st 1 sym d (.scalar s) (.reg (varReg d st.nextTmp)), ?_⟩
@@ -391,7 +391,7 @@ theorem obj_op_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns m
     exact obeys_step (tys := [.obj, .scalar .i32]) (vals := [va, .word .i32 (BitVec.ofNat 64 i)])
       (lvs := [_, _]) (L.getScalar s sym w hsh) (getScalar_llvm hsh)
       (shim_name hp hM) hR rfl ⟨h2, hi1, trivial⟩ (by simp [hE.typed ha]; rfl) (below2 h4 (by simp))
-      ⟨va, _, v, rfl, by rw [hi2]; exact hev, rfl, rfl⟩ rfl hvar (opOld_var _ (call_lt st _ (by omega)))
+      ⟨va, _, v, rfl, hrd va (by simp), by rw [hi2]; exact hev, rfl, rfl⟩ rfl hvar (opOld_var _ (call_lt st _ (by omega)))
   case ctorTag =>
     obtain ⟨oa, ha, rfl, rfl, rfl⟩ := lowerPrimOp_ctorTag hl
     refine ⟨_, lineB_call st 1 "lean_native_rt_obj_tag" d (.scalar .i32) (.reg (varReg d st.nextTmp)), ?_⟩
@@ -651,15 +651,15 @@ theorem ctor_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns mod
     {d : VarId} {tag : Nat} {objs : List VarId} {scs : List (VarId × ScalarTy)} {ins : List LLVMInstr} {st1 : LowerState}
     {φ h env σ objVals scVals sv? v h1}
     (hl : emitCtorInitSeq { st with nextTmp := st.nextTmp + 1 } (slot?.map (·.2)) (varReg d st.nextTmp) tag objs scs = some (ins, st1))
-    (hsz : scs.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024) (hal : scAligned (objs.length * 8) (scs.map (·.2)) = true)
+    (htag : tag < 244) (hsz : scs.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024) (hal : scAligned (objs.length * 8) (scs.map (·.2)) = true)
     (hE : EnvR φ h.nextAddr st.nextTmp st.nextJpUid st.lookupVar? env σ) (hR : Rel φ h σ.mem)
-    (hslot : ∀ s ∈ slot?, st.lookupVar? s.1 = some (.obj, s.2)) (hsv : slot?.map (fun s => env.lookup? s.1) = sv?.map some)
+    (hslot : ∀ s ∈ slot?, st.lookupVar? s.1 = some (.obj, s.2)) (hsc : ∀ s ∈ sv?, CtorObj h s) (hsv : slot?.map (fun s => env.lookup? s.1) = sv?.map some)
     (hobjs : objs.mapM env.lookup? = some objVals) (hscs : scs.mapM (scPair env) = some scVals)
     (hev : ctorSem h sv? tag objVals scVals = some (v, h1)) (hS : Safe h1) :
     Step mod_ oracle Stops σ ins
       (BindsTo Rel φ h st.nextTmp st.nextJpUid σ (st1.bindVar d .obj (.reg (varReg d st.nextTmp))).nextTmp .obj
         (.reg (varReg d st.nextTmp)) (Exactly v h1)) := by
-  obtain ⟨hN, htag, hlen, objOps, scR, ⟨ho1, ho2⟩, ⟨hs1, hs2⟩, rfl⟩ := ctorSeq_shape hl
+  obtain ⟨hN, -, hlen, objOps, scR, ⟨ho1, ho2⟩, ⟨hs1, hs2⟩, rfl⟩ := ctorSeq_shape hl
   have hlk : ∀ x, ({ st with nextTmp := st.nextTmp + 1 } : LowerState).lookupVar? x = st.lookupVar? x := fun _ => rfl
   simp only [hlk] at ho2 hs2
   obtain ⟨t1, t2, t3, t4⟩ := mapM_vals hE objs objOps objVals ho1 ho2 hobjs
@@ -667,7 +667,7 @@ theorem ctor_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns mod
   have hw := fun p m => scWrites_ins hE d p m scs scR scVals (objs.length * 8) hs1 hs2 hscs
   have hlt : st.nextTmp < st1.nextTmp := hN.nt
   obtain ⟨slv?, hslv, hsl1, hsl2, hfst⟩ : ∃ slv? : Option (Val × LLVMVal), slv?.map (·.1) = sv? ∧
-      (∀ s ∈ slv?, ValRel φ s.1 s.2 ∧ ValsBelow h.nextAddr [s.1]) ∧ slv?.map (·.2) = slot?.map (fun s => evalOperand σ s.2) ∧
+      (∀ s ∈ slv?, ValRel φ s.1 s.2 ∧ ValsBelow h.nextAddr [s.1] ∧ CtorObj h s.1) ∧ slv?.map (·.2) = slot?.map (fun s => evalOperand σ s.2) ∧
       ∃ args, ctorCall (slot?.map (·.2)) (varReg d st.nextTmp) tag objs.length (scBytes scVals) =
         .call (some (varReg d st.nextTmp)) (.ptr 0) (ctorFirst (slv?.map (·.2)) tag objVals.length (scBytes scVals)).1 args ∧
         args.map (fun p => evalTypedOperand σ p.1 p.2) = (ctorFirst (slv?.map (·.2)) tag objVals.length (scBytes scVals)).2 := by
@@ -687,7 +687,7 @@ theorem ctor_step (L : RtLaws oracle Stops Safe Rel sig ext) (hM : NoShimFns mod
         obtain ⟨v', a1, a2, a3, a4⟩ := hE s.1 _ _ hsx
         rw [hsv] at a1; cases a1
         refine ⟨some (sv, evalOperand σ s.2), rfl, ?_, rfl, _, rfl, ?_⟩
-        · intro s hs; simp at hs; subst hs; exact ⟨a2, below1 a4⟩
+        · intro s hs; simp at hs; subst hs; exact ⟨a2, below1 a4, hsc _ rfl⟩
         · simp only [ctorFirst, Option.map, List.map, hE.typed hsx, t3]; rfl
   obtain ⟨args, hcall, hargs⟩ := hfst
   subst hslv

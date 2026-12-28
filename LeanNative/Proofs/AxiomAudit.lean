@@ -3072,9 +3072,18 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Proofs.Lowering.RtSim.loop_refused
   , ``LeanNative.Proofs.Lowering.RtSim.loop_runs
   , ``LeanNative.Proofs.Lowering.RtSim.loop_leaves
+  , ``LeanNative.Proofs.Lowering.RtSim.Keeps.reads
+  , ``LeanNative.Proofs.Lowering.RtSim.reads_of_known
+  , ``LeanNative.Proofs.Lowering.RtSim.param_read
+  , ``LeanNative.Proofs.Lowering.RtSim.array_reuse
+  , ``LeanNative.Proofs.Lowering.RtSim.case_read
   , ``LeanNative.Proofs.Continuity.keeps_of_countsOK
+  , ``LeanNative.Proofs.Continuity.reads_of_readsOK
   , ``LeanNative.Proofs.Continuity.pipeline_emit_llvm_rt_counts
+  , ``LeanNative.Proofs.Continuity.RtWitness.ext_tags
+  , ``LeanNative.Proofs.Continuity.RtWitness.say_reads
   , ``LeanNative.Proofs.Continuity.RtWitness.append_raises
+  , ``LeanNative.Proofs.Continuity.RtWitness.append_tags
   , ``LeanNative.Proofs.Continuity.RtWitness.pair_ok
   , ``LeanNative.Proofs.Continuity.RtWitness.pair_emitted
   , ``LeanNative.Proofs.Continuity.RtWitness.counts_refuse_say

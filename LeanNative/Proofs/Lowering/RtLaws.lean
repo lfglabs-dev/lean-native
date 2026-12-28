@@ -22,6 +22,13 @@ does not: `lean.h` never changes the count of a persistent object, and it stops 
 persistent object shared for ever, and LNIR0 calls it exclusive after enough `rcDec`. The laws speak only about steps
 whose heap after the step is `Safe`, and the theorem wants a run that stays in `Safe` (`Keeps`). For `lean.h`, `Safe h`
 is: every count is below `2 ^ 31`, and a cell that stands for a persistent object has a count of at least 2.
+
+The laws of the field reads ask for a constructor object (`CtorObj`). LNIR0 has one kind of cell, and `projObj 0` of a cell
+that stands for an array is the first element. In C, `lean_ctor_get(o, 0)` of an array is its size field. So without this
+condition no relation could hold for a heap with a nonempty array. The law of the allocation asks the same of the object
+to reuse. LNIR0 also reuses the cell of an exclusive array with as many elements as the new object has fields. C frees the
+array and takes new memory, so the address of the cell would change its pointer. The theorem wants a run that reads fields
+of constructor objects only, and reuses no others (`ReadsCtors`).
 -/
 
 namespace LeanNative.Proofs.Lowering.RtSim
@@ -101,6 +108,16 @@ def ctorFirst (slot? : Option LLVMVal) (tag n sz : Nat) : GlobalSym × List LLVM
 def LiveInj (φ : AddrMap) (h : Heap) : Prop := ∀ a b, h.isLive a = true → h.isLive b = true →
   BitVec.ofNat 64 (φ a) = BitVec.ofNat 64 (φ b) → a = b
 
+/-- If `v` points to a live cell, then the cell is a constructor object: `LeanMaxCtorTag` of `lean.h` is 243. The tags above
+are those of promises, closures, arrays, strings and so on. -/
+def CtorObj (h : Heap) (v : Val) : Prop := ∀ a o, v = .ptr a → h.lookup? a = some o → o.tag < 244
+
+/-- A field read has a constructor object as its argument. -/
+def ReadsCtor (op : PrimOp) (vals : List Val) (h : Heap) : Prop :=
+  match op with
+  | .projObj _ | .projScalar _ _ => ∀ v ∈ vals, CtorObj h v
+  | _ => True
+
 /-- The laws of the C runtime for the calls that start in `Pre`. `sig` lists the declared functions, `ext` is their
 LNIR0 semantics. -/
 structure RtLawsOn (oracle : Oracle) (Stops : StopsAt) (Safe : SafeHeap) (Pre Rel : MemRel)
@@ -117,10 +134,10 @@ structure RtLawsOn (oracle : Oracle) (Stops : StopsAt) (Safe : SafeHeap) (Pre Re
   dec : ObeysOn oracle Stops Pre Rel "lean_native_rt_dec" [.ptr 0] .unit fun vs h Q =>
     ∃ v h', vs = [v] ∧ heapRcDec h v 1 = some h' ∧ Safe h' ∧ Q .unit h'
   get : ObeysOn oracle Stops Pre Rel "lean_native_rt_ctor_get" [.ptr 0, .int .i32] .obj fun vs h Q =>
-    ∃ o i v, vs = [o, .word .i32 i] ∧ evalPrimOp (.projObj i.toNat) [o] h = some v ∧ Q v h
+    ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ evalPrimOp (.projObj i.toNat) [o] h = some v ∧ Q v h
   getScalar : ∀ s sym w, ctorGetScalarShim? s = some (sym, w) →
     ObeysOn oracle Stops Pre Rel sym [.ptr 0, .int .i32] (.scalar s) fun vs h Q =>
-      ∃ o i v, vs = [o, .word .i32 i] ∧ evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h
+      ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h
   tag : ObeysOn oracle Stops Pre Rel "lean_native_rt_obj_tag" [.ptr 0] (.scalar .i32) fun vs h Q =>
     ∃ v, evalPrimOp .ctorTag vs h = some v ∧ Q v h
   exclusive : ObeysOn oracle Stops Pre Rel "lean_native_rt_is_exclusive_obj" [.ptr 0] (.scalar .i8) fun vs h Q =>
@@ -135,12 +152,13 @@ structure RtLawsOn (oracle : Oracle) (Stops : StopsAt) (Safe : SafeHeap) (Pre Re
     ∃ v, evalPrimOp (.box .i32) vs h = some v ∧ Q v h
   unbox32 : ObeysOn oracle Stops Pre Rel "lean_native_rt_unbox_uint32" [.ptr 0] (.scalar .i32) fun vs h Q =>
     ∃ v, evalPrimOp (.unbox .i32) vs h = some v ∧ Q v h
-  /-- The calls of one allocation, together, do what the LNIR0 allocation does. -/
-  ctor : ∀ φ h m (slot? : Option (Val × LLVMVal)) tag objs lvs scs v h', Pre φ h m → tag < 245 →
+  /-- The calls of one allocation, together, do what the LNIR0 allocation does. Lowering also accepts the tag 244, but for
+  C an object with this tag is a promise, so `rtCode` refuses it. -/
+  ctor : ∀ φ h m (slot? : Option (Val × LLVMVal)) tag objs lvs scs v h', Pre φ h m → tag < 244 →
     objs.length < 256 → scBytes scs < 1024 → (∀ x ∈ scs, (ctorSetScalarShim? x.1).isSome) →
     scAligned (objs.length * 8) (scs.map (·.1)) = true →
     TysO φ (objs.map fun _ => .obj) objs lvs → ValsBelow h.nextAddr objs →
-    (∀ s ∈ slot?, ValRel φ s.1 s.2 ∧ ValsBelow h.nextAddr [s.1]) →
+    (∀ s ∈ slot?, ValRel φ s.1 s.2 ∧ ValsBelow h.nextAddr [s.1] ∧ CtorObj h s.1) →
     ctorSem h (slot?.map (·.1)) tag objs scs = some (v, h') → Safe h' →
     Answers oracle Stops (ctorFirst (slot?.map (·.2)) tag objs.length (scBytes scs)).1
         (ctorFirst (slot?.map (·.2)) tag objs.length (scBytes scs)).2 m fun er =>

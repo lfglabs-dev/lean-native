@@ -2,7 +2,7 @@ import LeanNative.Proofs.Continuity.RtCount
 import LeanNative.Proofs.Continuity.RtWitness
 
 /-!
-# The check of the counts on a function that calls the runtime (`RtCountWitness`)
+# The checks of the counts and of the reads on a function that calls the runtime (`RtCountWitness`)
 
 `pairDecl` appends two strings, takes a second reference to the result and returns a pair of it. `pair_emitted` is
 `pipeline_emit_llvm_rt_counts` for this function, with every premise proved, so the premises do not contradict each other.
@@ -44,10 +44,18 @@ theorem append_raises : ExtRaises (grow.lookup ·) (· < 2) ext := by
   have R := (raises_dec hc (hv _ (by simp)) hd).alloc hn (by simp) ha
   exact ⟨hq, R.2, R.1⟩
 
+/-- `string_append` keeps constructor objects. -/
+theorem append_tags : ExtTags (fun f => (grow.lookup f).isSome) ext := by
+  refine ext_tags.mono fun f hf => ?_
+  obtain ⟨w, hw⟩ := Option.isSome_iff_exists.1 hf
+  have : f = "lean_native_rt_string_append" ∧ w = 0 := by simpa [grow] using lookup_mem hw
+  rw [this.1]; decide
+
 /-- The decided conditions of the theorem. `findBounds` finds the bound. -/
 theorem pair_ok : rtEmitOK "say" pairModule [] ["say"] table .x86_64 = true ∧
     findBounds (optimizeModuleCore pairModule) grow ["say"] = [("say", 1)] ∧
-    countsOK (optimizeModuleCore pairModule) grow [("say", 1)] = true := by decide +kernel
+    countsOK (optimizeModuleCore pairModule) grow [("say", 1)] = true ∧
+    readsOK (optimizeModuleCore pairModule) grow [("say", 1)] = true := by decide +kernel
 
 /-- What the function returns. -/
 def pairResult (xs ys : List (BitVec 8)) : ValTree := .node 0 [str (xs ++ ys), str (xs ++ ys)] []
@@ -73,7 +81,7 @@ theorem pair_emitted : ∃ llText llEmit fnEmit,
     ∀ xs ys c, RunsTo llEmit oracle (Full (rtTable table) meaning) fnEmit (llArgs c) (mem xs ys) []
       (Good (Holds 2) .obj at8 (heap xs ys) fun v h => denote h v = some (pairResult xs ys)) := by
   obtain ⟨-, llText, llEmit, hEmit, hParse, -, H⟩ :=
-    pipeline_emit_llvm_rt_counts (ext_laws pairModule) "say" [] ["say"] table .x86_64 pair_ok.1 pair_ok.2.2
+    pipeline_emit_llvm_rt_counts (ext_laws pairModule) "say" [] ["say"] table .x86_64 pair_ok.1 pair_ok.2.2.1 pair_ok.2.2.2
       (Pers := (· < 2)) (laws_congr (model_laws fits _) ext_meaning)
   obtain ⟨d', fnEmit, -, h2, -, hf, run⟩ := H "say" pairDecl 1 rfl (by simp) rfl
   have hr : d'.retTy = .obj := by
@@ -84,7 +92,7 @@ theorem pair_emitted : ∃ llText llEmit fnEmit,
   refine ⟨llText, llEmit, fnEmit, hEmit, hParse, hf, fun xs ys c => hr ▸ ?_⟩
   refine run (· < 2) [] (env c) (heap xs ys) _ (args c) (llArgs c) at8 (mem xs ys) [] (say_adm xs ys c) (obsUp_tree _) rfl
     ⟨⟨_, rfl, rfl⟩, ⟨_, rfl, rfl⟩, ⟨⟨rfl, ?_⟩, word_norm c⟩, trivial⟩ ?_ (say_mem xs ys) (pair_ref xs ys c)
-    (fun _ h => h) append_raises ?_ ?_ ⟨by decide, fun a ha => Nat.lt_of_lt_of_le ha (show 2 ≤ 4 by decide), fun _ hc _ => hc, ?_⟩
+    (fun _ h => h) append_raises append_tags ?_ ?_ ⟨by decide, fun a ha => Nat.lt_of_lt_of_le ha (show 2 ≤ 4 by decide), fun _ hc _ => hc, ?_⟩
   · show LLVMVal.bits .i8 c = .bits .i8 (BitVec.ofNat 8 (c.setWidth 64).toNat)
     rw [BitVec.ofNat_toNat, BitVec.setWidth_setWidth_of_le _ (by decide), BitVec.setWidth_eq]
   · intro v hv a ha

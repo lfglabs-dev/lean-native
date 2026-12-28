@@ -523,9 +523,9 @@ theorem law_dec : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_dec"
   exact ⟨.unit, h', r, n, hq, S.to, .inl rfl, by simp, Or.inl ⟨by decide, rfl, none, by simp [shim, dec1_eq, e]⟩⟩
 
 theorem law_get : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_ctor_get" [.ptr 0, .int .i32] .obj
-    fun vs h Q => ∃ o i v, vs = [o, .word .i32 i] ∧ evalPrimOp (.projObj i.toNat) [o] h = some v ∧ Q v h := by
+    fun vs h Q => ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ evalPrimOp (.projObj i.toNat) [o] h = some v ∧ Q v h := by
   refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
-  rintro r n h _ Q H - - ⟨o, i, v, rfl, he, hq⟩
+  rintro r n h _ Q H - - ⟨o, i, v, rfl, -, he, hq⟩
   obtain ⟨e, hf, hp⟩ := get_nh he H
   exact ⟨v, h, r, n, hq, .refl H, .inl rfl, hp, Or.inr ⟨hf, by
     show (evalPrimOp (.projObj i.toNat) [nv r o] (nh r n h)).map (some <| el ·, nh r n h) = _
@@ -533,10 +533,10 @@ theorem law_get : ObeysOn (model sig F) Stops Pre (Holds K) "lean_native_rt_ctor
 
 theorem law_getScalar (s sym w) (hg : ctorGetScalarShim? s = some (sym, w)) :
     ObeysOn (model sig F) Stops Pre (Holds K) sym [.ptr 0, .int .i32] (.scalar s) fun vs h Q =>
-      ∃ o i v, vs = [o, .word .i32 i] ∧ evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h := by
+      ∃ o i v, vs = [o, .word .i32 i] ∧ CtorObj h o ∧ evalPrimOp (.projScalar i.toNat s) [o] h = some v ∧ Q v h := by
   cases s <;> cases hg <;> (
     refine obeys G _ (step_shim (E.shims _ (by decide))) (by decide) ?_
-    rintro r n h _ Q H - - ⟨o, i, v, rfl, he, hq⟩
+    rintro r n h _ Q H - - ⟨o, i, v, rfl, -, he, hq⟩
     obtain ⟨e, hf, hp⟩ := getS_nh he H
     exact ⟨v, h, r, n, hq, .refl H, .inl rfl, fun a ha => absurd ha (hp a), Or.inr ⟨hf,
       congrArg (Option.map fun x => (some (el x), nh r n h)) e⟩⟩)
@@ -737,10 +737,10 @@ theorem ctor_of {r r' : Ren} {n : Nat} {φ m} {h h' : Heap} {Safe : SafeHeap} {a
 
 theorem law_ctor {Safe : SafeHeap} {Pre : MemRel} (G : Allows K sig F Stops Safe Pre) (h : Heap) (m : ByteMem) (φ : AddrMap)
     (slot? : Option (Val × LLVMVal)) (objs lvs scs v h')
-    (hr : Pre φ h m) (ht : tag < 245) (hl : objs.length < 256) (hz : scBytes scs < 1024)
+    (hr : Pre φ h m) (ht : tag < 244) (hl : objs.length < 256) (hz : scBytes scs < 1024)
     (hs : ∀ x ∈ scs, (ctorSetScalarShim? x.1).isSome) (ho : TysO φ (objs.map fun _ => .obj) objs lvs)
     (hb : ValsBelow h.nextAddr objs)
-    (hsl : ∀ s ∈ slot?, LeanNative.Proofs.Lowering.ObjRel.ValRel φ s.1 s.2 ∧ ValsBelow h.nextAddr [s.1])
+    (hsl : ∀ s ∈ slot?, LeanNative.Proofs.Lowering.ObjRel.ValRel φ s.1 s.2 ∧ ValsBelow h.nextAddr [s.1] ∧ CtorObj h s.1)
     (he : ctorSem h (slot?.map (·.1)) tag objs scs = some (v, h')) (hsafe : Safe h') :
     Answers (model sig F) Stops (ctorFirst (slot?.map (·.2)) tag objs.length (scBytes scs)).1
         (ctorFirst (slot?.map (·.2)) tag objs.length (scBytes scs)).2 m fun er =>
@@ -789,7 +789,7 @@ theorem law_ctor {Safe : SafeHeap} {Pre : MemRel} (G : Allows K sig F Stops Safe
     rw [t1, t2]
   | some x =>
     obtain ⟨s, ls⟩ := x
-    obtain ⟨hsv, hsb⟩ := hsl _ rfl
+    obtain ⟨hsv, hsb, -⟩ := hsl _ rfl
     dsimp only at hsv hsb
     obtain ⟨hsf, rfl⟩ := vrel_fits (r := r) (ty := .obj) hsv (by simp)
     have hsd := dl_el (r := r) (ty := .obj) hsf fun a ha => hn a (hsb s (by simp) a ha)

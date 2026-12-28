@@ -1,5 +1,6 @@
 import LeanNative.Proofs.Continuity.RtEmit
 import LeanNative.Proofs.Continuity.RtModel
+import LeanNative.Proofs.Lowering.RtReads
 import LeanNative.Proofs.Par.ParCheck
 import LeanNative.Proofs.Passes.PipelineHeld
 
@@ -9,7 +10,7 @@ import LeanNative.Proofs.Passes.PipelineHeld
 `say s t c` calls `get_stdout` and, on one branch, `string_append`; it also counts references and allocates.
 `say_emitted` is `pipeline_emit_llvm_rt_from` for exactly this function, with every premise proved. The laws of
 `ext` hold (`ext_laws`), and so do the laws of the oracle (`say_laws`), so the premises do not contradict each other.
-The counts of the run agree with those of C (`Counts`, `say_keeps`).
+The counts of the run agree with those of C (`Counts`, `say_keeps`), and it reads no field (`say_reads`).
 -/
 
 namespace LeanNative.Proofs.Continuity.RtWitness
@@ -348,12 +349,46 @@ theorem say_keeps {o : Module} (ho : o.decls.map (·.name) = ["say"]) (xs ys : L
     obtain ⟨-, rfl, rfl⟩ := ha
     exact .ret (by simp [Counts]) fun _ _ => trivial
 
-/-- The decided conditions of the theorem. -/
-theorem say_ok : rtEmitOK "say" sayModule [] ["say"] table .x86_64 = true := by decide +kernel
+/-- The declared functions that the witnesses call. -/
+def called (f : String) : Bool := f == "lean_native_rt_get_stdout" || f == "lean_native_rt_string_append"
+
+/-- The assumption on the declared functions holds for `ext`: a constructor object stays one. -/
+theorem ext_tags : ExtTags called ext := by
+  intro f vals h Q hf hL hx
+  simp only [called, Bool.or_eq_true, beq_iff_eq] at hf
+  rcases hf with rfl | rfl
+  · obtain ⟨rfl, h', hi, hq⟩ : vals = [] ∧ ∃ h', heapRcInc h (.ptr 0) 1 = some h' ∧ Q (.ptr 0) h' := hx
+    refine ⟨fun v1 h1 => v1 = .ptr 0 ∧ h1 = h', ⟨rfl, _, hi, rfl, rfl⟩, ?_⟩
+    rintro _ _ ⟨rfl, rfl⟩
+    exact ⟨hq, (TagsKept.refl hL).inc hi⟩
+  · obtain ⟨⟨v, h'⟩, he, hq⟩ : ∃ r, append h vals = some r ∧ Q r.1 r.2 := hx
+    refine ⟨fun v1 h1 => v1 = v ∧ h1 = h', ⟨_, he, rfl, rfl⟩, ?_⟩
+    rintro _ _ ⟨rfl, rfl⟩
+    obtain ⟨a, b, x, y, h1, rfl, -, -, -, -, hd, ha⟩ := append_inv he
+    exact ⟨hq, (((TagsKept.refl hL).dec hd).alloc ha).1⟩
 
 theorem heap_cells {xs ys p} (h : p ∈ (heap xs ys).cells) : p.1 < 4 ∧ p.2.objs = [] := by
   simp only [heap, List.mem_cons, List.not_mem_nil, or_false] at h
   rcases h with rfl | rfl | rfl | rfl <;> exact ⟨by simp, rfl⟩
+
+/-- Every live address of the start heap is below the next free one. -/
+theorem heap_below (xs ys : List (BitVec 8)) : LiveBelow (heap xs ys) :=
+  fun _ _ e => (heap_cells (lookup_mem e)).1
+
+/-- **The run of `say` reads no field**, in every module `o` whose only function is `say`. -/
+theorem say_reads {o : Module} (ho : o.decls.map (·.name) = ["say"]) (xs ys : List (BitVec 8)) (c : BitVec 8) :
+    ReadsCtors (progOf ext o) (env c) (heap xs ys) sayDecl.body := by
+  refine reads_of_known (ok := called) (fun f d hd hf => ?_) (ext_tags.mono fun f hf => (Bool.and_eq_true_iff.1 hf).1)
+    (by decide +kernel) (heap_below xs ys)
+  have h1 : d.name ∈ o.decls.map (·.name) := List.mem_map.2 ⟨d, List.mem_of_find?_eq_some hd, rfl⟩
+  have h2 := List.find?_some hd
+  replace h2 := beq_iff_eq.1 h2
+  rw [ho, List.mem_singleton] at h1
+  rw [← h2, h1] at hf
+  exact absurd hf (by decide)
+
+/-- The decided conditions of the theorem. -/
+theorem say_ok : rtEmitOK "say" sayModule [] ["say"] table .x86_64 = true := by decide +kernel
 
 theorem env_cases {c x v} (h : (env c).lookup? x = some v) :
     (x = 2 ∧ v = .word .i8 (c.setWidth 64)) ∨ (x = 1 ∧ v = .ptr 3) ∨ (x = 0 ∧ v = .ptr 2) := by
@@ -445,9 +480,18 @@ theorem say_emitted : ∃ llText llEmit fnEmit,
     have : ((optimizeModuleCore sayModule).findDecl? "say").map (·.retTy) = some .obj := by decide +kernel
     rw [h2] at this
     exact Option.some.inj this
+  have hb : d'.body = sayDecl.body := by
+    rw [← optimizeModuleCore_eq] at h2
+    have : ((optimizeModuleCore sayModule).findDecl? "say").any (Code.exactEq ·.body sayDecl.body) = true := by
+      decide +kernel
+    rw [h2] at this
+    exact Code.exactEq_sound _ _ this
+  have ho : (optimizeModule sayModule).1.decls.map (·.name) = ["say"] := by
+    rw [← optimizeModuleCore_eq]; decide +kernel
   refine ⟨llText, llEmit, fnEmit, hEmit, hParse, hf, fun xs ys c => hr ▸ ?_⟩
   refine run [] (env c) (heap xs ys) _ (args c) (llArgs c) at8 (mem xs ys) [] (say_adm xs ys c) (obsUp_tree _) rfl
-    ⟨?_, ?_, ⟨?_, ?_⟩, trivial⟩ ?_ (say_mem xs ys) (say_ref xs ys c) ?_
+    ⟨?_, ?_, ⟨?_, ?_⟩, trivial⟩ ?_ (say_mem xs ys) (say_ref xs ys c)
+    (hb ▸ say_keeps ho xs ys c) (hb ▸ say_reads ho xs ys c)
   · exact ⟨_, rfl, rfl⟩
   · exact ⟨_, rfl, rfl⟩
   · refine ⟨rfl, ?_⟩
@@ -460,12 +504,6 @@ theorem say_emitted : ∃ llText llEmit fnEmit,
     rcases hv with h | h | h <;> cases h
     · show 2 < 4; decide
     · show 3 < 4; decide
-  · have hb : ((optimizeModuleCore sayModule).findDecl? "say").any (Code.exactEq ·.body sayDecl.body) = true := by
-      decide +kernel
-    rw [← optimizeModuleCore_eq] at h2 ⊢
-    rw [h2] at hb
-    rw [Code.exactEq_sound _ _ hb]
-    exact say_keeps (by decide +kernel) xs ys c
 
 /-- The run of the emitted text with call depth and block count `k`. -/
 def emittedRun (k : Nat) (xs ys : List (BitVec 8)) (c : BitVec 8) : Option CalleeRes := do

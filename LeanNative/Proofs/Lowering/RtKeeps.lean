@@ -6,6 +6,9 @@ import LeanNative.Proofs.Lowering.RtScope
 `Keeps Safe prog env h c`: every heap that a run of `c` from `h` goes through is in `Safe`. It is stated with an
 invariant, as for any program: a set of configurations that holds the start, that every step keeps, and whose heaps are
 `Safe`. `keepsN_keeps` gives the invariant of a run with a bounded depth, and `keeps_true` the one for `Safe := True`.
+
+`ReadsCtors prog env h c`: every field that the run reads is a field of a constructor object, and so is every
+object that it reuses. `Keeps.reads` joins the two.
 -/
 
 namespace LeanNative.Proofs.Lowering.RtSim
@@ -53,7 +56,59 @@ structure Inv (Safe : SafeHeap) (prog : ProgEnv) (I : Configs) : Prop where
 def Keeps (Safe : SafeHeap) (prog : ProgEnv) (env : VarEnv) (h : Heap) (c : Code) : Prop :=
   ∃ I : Configs, Inv Safe prog I ∧ I env [] h c fun _ _ => True
 
-/-- If the laws hold for all heaps, then nothing is asked of the run. -/
+/-- In the configurations of `I`, every field read and every `reuse` has a constructor object as its argument. -/
+structure ReadsIn (I : Configs) : Prop where
+  letOp : ∀ {env jps h d ty op args k S vals}, I env jps h (.letOp d ty op args k) S →
+    args.mapM env.lookup? = some vals → ReadsCtor op vals h
+  reuse : ∀ {env jps h d x tag objs scs k S sv}, I env jps h (.reuse d x tag objs scs k) S →
+    env.lookup? x = some sv → CtorObj h sv
+
+/-- **The run reads fields of constructor objects only, and reuses no other object.** -/
+def ReadsCtors (prog : ProgEnv) (env : VarEnv) (h : Heap) (c : Code) : Prop :=
+  ∃ I : Configs, Inv (fun _ => True) prog I ∧ ReadsIn I ∧ I env [] h c fun _ _ => True
+
+/-- Two properties of a run have one invariant. -/
+theorem Keeps.reads {Safe : SafeHeap} {prog : ProgEnv} {env : VarEnv} {h : Heap} {c : Code} (hK : Keeps Safe prog env h c)
+    (hR : ReadsCtors prog env h c) : ∃ I : Configs, Inv Safe prog I ∧ ReadsIn I ∧ I env [] h c fun _ _ => True := by
+  obtain ⟨I, hI, i⟩ := hK
+  obtain ⟨J, hJ, hr, j⟩ := hR
+  refine ⟨fun env jps h c S => ∃ S1 S2, I env jps h c S1 ∧ J env jps h c S2 ∧ ∀ v h', S1 v h' → S2 v h' → S v h', ?_, ?_,
+    _, _, i, j, fun _ _ _ _ => trivial⟩
+  · constructor
+    case safe => rintro _ _ _ _ _ ⟨_, _, i, j, s⟩; exact hI.safe i
+    case ret => rintro _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a; exact s _ _ (hI.ret i a) (hJ.ret j a)
+    case letLit => rintro _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩; exact ⟨_, _, hI.letLit i, hJ.letLit j, s⟩
+    case letOp => rintro _ _ _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a b; exact ⟨_, _, hI.letOp i a b, hJ.letOp j a b, s⟩
+    case alloc =>
+      rintro _ _ _ _ _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a b c
+      exact ⟨_, _, hI.alloc i a b c, hJ.alloc j a b c, s⟩
+    case reuse =>
+      rintro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a b c d
+      exact ⟨_, _, hI.reuse i a b c d, hJ.reuse j a b c d, s⟩
+    case rcInc =>
+      rintro _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a b
+      exact ⟨(hI.rcInc i a b).1, _, _, (hI.rcInc i a b).2, (hJ.rcInc j a b).2, s⟩
+    case rcDec =>
+      rintro _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a b
+      exact ⟨(hI.rcDec i a b).1, _, _, (hI.rcDec i a b).2, (hJ.rcDec j a b).2, s⟩
+    case callInternal =>
+      rintro _ _ _ _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a b c
+      exact ⟨_, _, hI.callInternal i a b c, hJ.callInternal j a b c, fun _ _ p q => ⟨_, _, p, q, s⟩⟩
+    case callExtern =>
+      rintro _ _ _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a b c
+      obtain ⟨Q1, h1, h2⟩ := hI.callExtern i a b c
+      obtain ⟨Q2, h3, h4⟩ := hJ.callExtern j a b h1
+      exact ⟨Q2, h3, fun v h' q => ⟨(h2 v h' (h4 v h' q).1).1, _, _, (h2 v h' (h4 v h' q).1).2, (h4 v h' q).2, s⟩⟩
+    case cases => rintro _ _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a b; exact ⟨_, _, hI.cases i a b, hJ.cases j a b, s⟩
+    case jp => rintro _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩; exact ⟨_, _, hI.jp i, hJ.jp j, s⟩
+    case jmp =>
+      rintro _ _ _ _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a b c
+      exact ⟨_, _, hI.jmp i a b c, hJ.jmp j a b c, s⟩
+  · constructor
+    case letOp => rintro _ _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a; exact hr.letOp j a
+    case reuse => rintro _ _ _ _ _ _ _ _ _ _ _ ⟨_, _, i, j, s⟩ a; exact hr.reuse j a
+
+/-- If the laws hold for all heaps, then nothing is asked of the counts. -/
 theorem keeps_true (prog : ProgEnv) (env : VarEnv) (h : Heap) (c : Code) : Keeps (fun _ => True) prog env h c := by
   refine ⟨fun _ _ _ _ S => ∀ v h', S v h', ?_, fun _ _ => trivial⟩
   constructor

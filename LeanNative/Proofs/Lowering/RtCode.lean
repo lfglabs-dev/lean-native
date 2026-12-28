@@ -57,11 +57,11 @@ def rtCode (S : Sigs) (ret : LNIRType) : TyEnv → JPTys → Code → Bool
   | _, _, .unreachable => true
   | Γ, Δ, .letLit d ty _ k => rtCode S ret ((d, ty) :: Γ) Δ k
   | Γ, Δ, .letOp d ty op args k => (opOK op args || objOpOK op args) && rtCode S ret ((d, ty) :: Γ) Δ k
-  | Γ, Δ, .alloc d _ objs scs k =>
-      decide (scs.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024) &&
+  | Γ, Δ, .alloc d tag objs scs k =>
+      decide (tag < 244) && decide (scs.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024) &&
         scAligned (objs.length * 8) (scs.map (·.2)) && rtCode S ret ((d, .obj) :: Γ) Δ k
-  | Γ, Δ, .reuse d _ _ objs scs k =>
-      decide (scs.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024) &&
+  | Γ, Δ, .reuse d _ tag objs scs k =>
+      decide (tag < 244) && decide (scs.foldl (fun acc x => acc + x.2.byteSize) 0 < 1024) &&
         scAligned (objs.length * 8) (scs.map (·.2)) && rtCode S ret ((d, .obj) :: Γ) Δ k
   | Γ, Δ, .rcInc _ _ k => rtCode S ret Γ Δ k
   | Γ, Δ, .rcDec _ _ k => rtCode S ret Γ Δ k
