@@ -328,7 +328,6 @@ def main(w, out):
     checks = {c.name: check_cell(c, w.root) for c in cells}
     result["check"] = {"growth_per_doubling": GROWTH, "min_call_s": MIN_CALL_S, "min_process_s": MIN_PROCESS_S,
                        "cells": checks}
-    result["main_now_not_measured"] = MAIN_NOW
     result["geomeans_against_expert_c_note"] = OTHER_ALGORITHMS
     result["left_out_by_choice"] = {"programs_or_cells": perf.SKIP, "variants": perf.SKIP_VARIANTS}
     aa = []
@@ -356,7 +355,7 @@ def main(w, out):
 
     L = ["# lean-native cumulative performance report", ""]
     where = "one shared VM" if "Hypervisor vendor" in host() else "one machine"
-    L += [f"**Author timings, {where}, commit {perf.COMMITS['main'][:8]}, not today's main** ({MAIN_NOW} was not measured). "
+    L += [f"**Author timings, {where}, commit {perf.COMMITS['main'][:8]} (main on 28 December 2026).** "
           "They are not independent results.", ""]
     if perf.SKIP or perf.SKIP_VARIANTS:
         L += [f"**Shortened run.** Left out by choice: programs or cells {', '.join(perf.SKIP) or 'none'}; variants "
