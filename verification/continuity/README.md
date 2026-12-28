@@ -29,7 +29,8 @@ lake env lean --run verification/continuity/MeasureRuntimeCalls.lean benchmarks/
 What keeps native functions out of the ingestion theorem `ingest_sound_closed_world`: the constructs without a rule, ranked, and an
 optimistic upper bound for the functions that a rule for them would add (requires a build of `LeanNativeProofs`). The bound assumes that
 lowering and validation also succeed for the newly admitted code, that all other conditions of the theorem hold for it, and that the
-extended theorem can be proved; the script does not check this:
+extended theorem can be proved; the script does not check this. One run over all 24 programs can use 16 GB of memory. Runs over single
+programs need less; their rows can be added up, except that the best choice of rules must be computed again from all rows:
 
 ```sh
 lake env lean --run verification/continuity/MeasureIngestBlockers.lean benchmarks/ordinary/programs/*.lean

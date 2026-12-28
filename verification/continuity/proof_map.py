@@ -277,6 +277,7 @@ DATA_TYPES = {
     'LeanNative.Semantics.ProgEnv',
     'LeanNative.Semantics.Val',
     'LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop',
+    'LeanNative.Semantics.Val → List LeanNative.Semantics.Val → LeanNative.Semantics.Heap → (LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) → Prop',
     'LeanNative.Semantics.VarEnv',
     'List (BitVec 64)',
     'List (BitVec 8)',

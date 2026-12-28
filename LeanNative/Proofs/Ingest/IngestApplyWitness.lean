@@ -4,13 +4,14 @@ import LeanNative.Proofs.Ingest.IngestPartWitness
 # Witness for the call of a closure (`LeanNative.Proofs.Ingest.IngestApplyWitness`)
 
 `callIt (f a : object) : object := f a ◾`. Ingest lowers the call to `lean_native_rt_apply_2(f, a, box(0))`. The closure of
-the witness returns its first argument, in both oracles.
+the witness returns its first argument, in both oracles. Both require that `f` points to a closure; unlike the C runtime, they
+leave the counts alone.
 
-* `call_ok`, `call_sound`: `closedPartOK` takes the module, and the lowered `callIt` returns `a`.
+* `call_ok`, `call_sound`: `closedPartOK` takes the module, and the lowered `callIt` returns `a` if `f` points to a closure.
 
 Refused, each with one change to `callIt` or to its module:
 
-* `sixteen_ok`, `seventeen_rejected`: the runtime has `lean_apply_1` to `lean_apply_16`; ingest refuses more arguments.
+* `sixteen_ok`, `seventeen_rejected`: ingest takes 1 to 16 arguments. For more, the runtime has the function `lean_apply_m`.
 * `word_arg_rejected`, `word_closure_rejected`, `world_arg_rejected`: only objects are applied, and only to objects.
 * `word_result_rejected`: a closure returns an object, never an unboxed number.
 * `apply_symbol_rejected`: a module that itself declares `lean_native_rt_apply_2`. The call would run that declaration.
@@ -36,11 +37,14 @@ def callWith (tyF tyA tyR : Lean.Expr) (args : Array (Arg .impure)) : Decl .impu
 
 def callIt : Decl .impure := callWith tObj tObj tObj #[.fvar fvA, .erased]
 
-/-- The closure returns the first of its two arguments. -/
-def firstOf (_ : Val) (vs : List Val) (h : Heap) (Q : Val → Heap → Prop) : Prop :=
-  ∃ a b, vs = [a, b] ∧ Q a h
+/-- `f` points to a live object with the tag of a closure. -/
+def isClosureAt (f : Val) (h : Heap) : Prop := ∃ p o, f = .ptr p ∧ h.lookup? p = some o ∧ o.tag = 245
 
-def src : LProg := { decls := [callIt], applyCall := firstOf }
+/-- Only a closure can be called, and it returns the first of its two arguments. -/
+def applyToFirst (f : Val) (vs : List Val) (h : Heap) (Q : Val → Heap → Prop) : Prop :=
+  isClosureAt f h ∧ ∃ a b, vs = [a, b] ∧ Q a h
+
+def src : LProg := { decls := [callIt], applyCall := applyToFirst }
 
 def low : LNIR0.Decl :=
   match lowerImpureDecl callIt "" 16384 [] with
@@ -49,7 +53,7 @@ def low : LNIR0.Decl :=
 
 /-- The `lean_native_rt_ctor_set*` functions as in `IngestSoundWitness`, and `lean_native_rt_apply_2`. -/
 def extA (sym : String) (args : List Val) (h : Heap) (Q : Val → Heap → Prop) : Prop :=
-  extN sym args h Q ∨ (sym = "lean_native_rt_apply_2" ∧ ∃ f a b, args = [f, a, b] ∧ Q a h)
+  extN sym args h Q ∨ (sym = "lean_native_rt_apply_2" ∧ ∃ f a b, args = [f, a, b] ∧ isClosureAt f h ∧ Q a h)
 
 def tgt : ProgEnv := { decls := [low], extCall := extA }
 
@@ -91,15 +95,15 @@ theorem call_ok : closedPartOK "" [] src.decls [`callIt] tgt.decls = true := by
   simp only [closedPartOK, hA, Bool.and_true]
   exact call_part []
 
-theorem firstOf_conform : ApplyResultsConform src.applyCall := by
-  rintro f vs h Q - - - hvs hh ⟨a, b, rfl, hQ⟩
-  refine ⟨a, b, rfl, hQ, ?_, hh⟩
+theorem applyToFirst_conform : ApplyResultsConform src.applyCall := by
+  rintro f vs h Q - - - hvs hh ⟨hf, a, b, rfl, hQ⟩
+  refine ⟨hf, a, b, rfl, hQ, ?_, hh⟩
   have ha := hvs a (by simp)
   cases a <;> first | rfl | cases ha
 
-theorem firstOf_agree : ApplyAgree src.applyCall tgt.extCall := by
-  rintro f vs h Q - - ⟨a, b, rfl, hQ⟩
-  exact .inr ⟨show s!"lean_native_rt_apply_{2}" = _ by decide, f, a, b, rfl, hQ⟩
+theorem applyToFirst_agree : ApplyAgree src.applyCall tgt.extCall := by
+  rintro f vs h Q - - ⟨hf, a, b, rfl, hQ⟩
+  exact .inr ⟨show s!"lean_native_rt_apply_{2}" = _ by decide, f, a, b, rfl, hf, hQ⟩
 
 theorem tgt_shim : ShimAgree tgt where
   ext := by
@@ -122,20 +126,21 @@ theorem tgt_shim : ShimAgree tgt where
   setTag := by intro h h' a c Qm h1 h2 h3; exact .inl (wit_shim.setTag h h' a c Qm h1 h2 h3)
 
 /-- The source: `callIt f a` ends in `a`, with the heap unchanged. A returned pointer must be live. -/
-theorem run_call (f a : Val) (h : Heap) (hw : valWellFormed h a = true) :
+theorem run_call (f a : Val) (h : Heap) (hf : isClosureAt f h) (hw : valWellFormed h a = true) :
     LCNFEval src [(fvA, a), (fvF, f)] [] h
       (.let { fvarId := fvR, binderName := `r, type := tObj, value := .fvar fvF #[.fvar fvA, .erased] } (.return fvR))
       (fun v h' => v = a ∧ h' = h) :=
-  .fvarApp (vf := f) (vs := [a, .imm 0]) (Qmid := fun v h' => v = a ∧ h' = h) rfl rfl rfl rfl ⟨a, .imm 0, rfl, rfl, rfl⟩
+  .fvarApp (vf := f) (vs := [a, .imm 0]) (Qmid := fun v h' => v = a ∧ h' = h) rfl rfl rfl rfl
+    ⟨hf, a, .imm 0, rfl, rfl, rfl⟩
     fun v _ ⟨hv, hh⟩ => .ret (v := v) rfl (by rw [hv, hh]; exact hw) ⟨hv, hh⟩
 
 theorem call_sound (f a : Val) (h : Heap) (hI : InputsConform callIt [f, a] h)
-    (hw : valWellFormed h a = true) :
+    (hf : isClosureAt f h) (hw : valWellFormed h a = true) :
     ∃ dN envN, tgt.decls.find? (·.name == "l_callIt") = some dN ∧ bindParamList dN.params [f, a] [] = some envN ∧
       OmniEval tgt envN [] h dN.body (fun v h' => v = a ∧ h' = h) := by
   obtain ⟨dN, envN, h1, h2, h3, -⟩ := ingest_sound_closed (lp := src) (p := tgt) call_ok
-    (fun _ _ _ _ _ _ _ _ hx => hx.elim) firstOf_conform (fun _ _ _ _ _ _ hx => hx.elim) firstOf_agree tgt_shim
-    (d := callIt) (by simp [src, part, callIt, callWith]) rfl hI rfl (run_call f a h hw)
+    (fun _ _ _ _ _ _ _ _ hx => hx.elim) applyToFirst_conform (fun _ _ _ _ _ _ hx => hx.elim) applyToFirst_agree tgt_shim
+    (d := callIt) (by simp [src, part, callIt, callWith]) rfl hI rfl (run_call f a h hf hw)
   exact ⟨dN, envN, by rw [← mangle_callIt]; exact h1, h2, h3⟩
 
 /-! ## Refused -/
@@ -167,7 +172,8 @@ theorem word_oracle_not_conform :
     (by intro p hp; cases hp) trivial
   exact absurd h.2.1 (by simp [ValConf, valClsB])
 
-theorem silent_oracle_not_agree : ¬ ApplyAgree firstOf (fun _ _ _ _ => False) := fun hc =>
-  hc (.imm 0) [.imm 0, .imm 0] {} (fun _ _ => True) (by decide) (by decide) ⟨_, _, rfl, trivial⟩
+theorem silent_oracle_not_agree : ¬ ApplyAgree applyToFirst (fun _ _ _ _ => False) := fun hc =>
+  hc (.ptr 0) [.imm 0, .imm 0] { cells := [(0, { rc := 1, tag := 245, objs := [], scalars := [] })], nextAddr := 1 }
+    (fun _ _ => True) (by decide) (by decide) ⟨⟨0, _, rfl, rfl, rfl⟩, _, _, rfl, trivial⟩
 
 end LeanNative.Proofs.Ingest.IngestApplyWitness
