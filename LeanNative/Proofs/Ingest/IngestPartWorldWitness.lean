@@ -105,6 +105,10 @@ theorem src_mangle : MangleInjective "" [`inc64, `callInc, `entry, `outer] table
   simp only [table, List.all_cons, List.map_cons, List.map_nil, mangle_inc64, mangle_callInc, mangle_entry, mangle_outer]
   decide
 
+theorem src_apply : noApplyDecl tgt.decls = true :=
+  noApply_of (ns := ["l_inc64", "l_callInc", "l_entry", "l_outer"])
+    (by simp only [tgt, List.map_cons, List.map_nil, n1, n2, n3, n4]) (by decide)
+
 theorem world_part_ok : closedPartOKW "" table src.decls keepAll tgt.decls = true := by
   have hF : ProgInFragment { decls := src.decls } table = true := by decide
   have hS : progSimFragW { decls := src.decls } table = true := by decide
@@ -128,7 +132,7 @@ theorem world_part_ok : closedPartOKW "" table src.decls keepAll tgt.decls = tru
     · exact h4
   have hE : (tabled (table.filter (callable (closedOut table src.decls tgt.decls) src.decls ·.1)) `entry).isSome =
       true := rfl
-  simp only [closedPartOKW, partOKW, src_part, hF, hS, hC _ hE, src_lowered, Bool.and_true, Bool.true_and]
+  simp only [closedPartOKW, partOKW, src_part, hF, hS, hC _ hE, src_lowered, src_apply, Bool.and_true, Bool.true_and]
   exact src_mangle
 
 theorem old_check_rejects (made : List LNIR0.Decl) : closedPartOK "" table src.decls keepAll made = false := by
@@ -199,7 +203,7 @@ theorem part_sound_entry (x : BitVec 64) :
       bindParamList dN.params [.word .i64 x] [] = some envN ∧
       OmniEval tgt envN [] {} dN.body (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) := by
   obtain ⟨dN, envN, h1, h2, h3, -⟩ := ingest_sound_closed_world (lp := src) (p := tgt) world_part_ok src_extConf
-    src_oracle tgt_shim (d := entryCopy) (by rw [src_part]; simp [src]) rfl (inputs_entry x) rfl (run_entry x)
+    applyResultsConform_none src_oracle applyAgree_none tgt_shim (d := entryCopy) (by rw [src_part]; simp [src]) rfl (inputs_entry x) rfl (run_entry x)
   exact ⟨dN, envN, by rw [← mangle_entry]; exact h1, h2, h3⟩
 
 /-- `entry a ◾` runs as the source says. -/
@@ -208,7 +212,7 @@ theorem part_sound_outer (x : BitVec 64) :
       bindParamList dN.params [.word .i64 x] [] = some envN ∧
       OmniEval tgt envN [] {} dN.body (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) := by
   obtain ⟨dN, envN, h1, h2, h3, -⟩ := ingest_sound_closed_world (lp := src) (p := tgt) world_part_ok src_extConf
-    src_oracle tgt_shim (d := outerDecl) (by rw [src_part]; simp [src]) rfl (args := [.word .i64 x])
+    applyResultsConform_none src_oracle applyAgree_none tgt_shim (d := outerDecl) (by rw [src_part]; simp [src]) rfl (args := [.word .i64 x])
     ⟨args_u64 _ rfl x, heapConformB_empty⟩ rfl (run_outer x)
   exact ⟨dN, envN, by rw [← mangle_outer]; exact h1, h2, h3⟩
 

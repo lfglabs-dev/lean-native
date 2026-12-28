@@ -270,6 +270,9 @@ theorem sim_sl {lp : LProg} {progN : ProgEnv} {ρ : LEnv} {jps : List LJPEntry} 
       refine .letOp (argVals := [.ptr a]) ?_ ?_ (ih n _ _ _ _ jpsN hs.2 hk (allocVar_wf hw _ _) (hA.bind hw _ _ _))
       · simp [hA.lookup hy hlk]
       · by_cases hr : o.rc = 1 <;> simp [evalPrimOp, ha, hr]
+  | @fvarApp ρ jps h d f args vf vs k Q Qmid hv hne hf hvs _ _ _ =>
+    intro n ctx c ctx' env jpsN hs
+    simp [SL, slValue, hv, hne] at hs
   | @fvarCopy ρ jps h d f v k Q hv hf hwf _ ih =>
     intro n ctx c ctx' env jpsN hs hl hw hA
     cases n with
