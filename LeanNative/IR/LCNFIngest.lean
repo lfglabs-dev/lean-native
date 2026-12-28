@@ -928,8 +928,9 @@ def calleeInfo? (pkgPfx : String) (localNames : List Lean.Name) (fn : Lean.Name)
 Lean marks a copy of a safe function safe also when an `unsafe` function asked for it and its own code went into it, and so is a
 safe definition into which `implemented_by` brings `unsafe` code. The code itself does not show it. So `policyDecls` follows the
 definitions, and refuses every one from which an `unsafe` definition of the program or of a library can be reached. It does not
-ask whether the compiler really moves the code: types and proofs in a definition's body count too. `unsafe` code of the toolchain is
-accepted if only the toolchain's own definitions use it: its `implemented_by` brings it into almost every program. A compiler pass
+ask whether the compiler really moves the code: types and proofs in a definition's body count too. It does not look into the
+toolchain's definitions: their `implemented_by` brings `unsafe` code into almost every program. So a definition that reaches such
+code only through them is accepted, and one that itself names an `unsafe` definition of the toolchain is refused. A compiler pass
 or a metaprogram that changes the compiler's records can deceive this check. -/
 
 /-- The last variable's type and the body of a function. -/
@@ -1070,8 +1071,8 @@ def nameOwner? (env : Environment) : Name → Option Name
   | .anonymous => none
 
 /-- The local declarations as ingest and its validator read them, where every one that can hold code of an `unsafe` definition of
-    the program or of a library is marked `unsafe`. Nothing changes if there is no such definition and none of the toolchain's can
-    be reached, every library can be read, and `isForgedRec` holds of no constant. Otherwise a definition is accepted if
+    the program or of a library is marked `unsafe`. Nothing changes if there is no such definition and no other leads by one step
+    to one of the toolchain's, every library can be read, and `isForgedRec` holds of no constant. Otherwise a definition is accepted if
     `reachUnsafe` does not give it and its name is none that the compiler makes. A part that the compiler made has no definition: it
     is accepted if accepted code calls it and the definition in whose name it begins is not refused, or if it is the `_boxed` part
     of an accepted function and calls no other. -/

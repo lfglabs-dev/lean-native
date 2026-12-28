@@ -213,7 +213,7 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1152 lines\
+`LeanNative/IR/LCNFIngest.lean`, 1153 lines\
 `LeanNative/Driver/BuildExe.lean`, 1404 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
@@ -243,12 +243,15 @@ the runtime.
   of the toolchain, or a definition under a name that the compiler gives to its own parts, leads to `unsafe` code; it
   cannot read a library; or the program or a library has a constant `f._unsafe_rec` that is not a `partial`-marked
   definition beside `f` in the same module, the form that Lean gives it. When none of the three holds, and no
-  definition of the program or of a library is `unsafe` or reaches an `unsafe` definition along those steps, nothing
-  is refused. If anything is refused, then so is each definition under a name that the compiler gives to its own
+  definition of the program or of a library is `unsafe` or itself leads by one of those steps to an `unsafe` definition
+  of the toolchain, nothing is refused. If anything is refused, then so is each definition under a name that the compiler gives to its own
   parts, and a part that the compiler made is accepted only if accepted code calls it and the definition whose name it
-  bears is not refused, or if it is the `_boxed` part of an accepted function and calls no other function. `unsafe`
-  code that only the toolchain's own definitions use is accepted; if a definition of the program or of a library
-  reaches an `unsafe` definition of the toolchain along those steps, it is refused.
+  bears is not refused, or if it is the `_boxed` part of an accepted function and calls no other function. The
+  check does not follow the steps into a definition of the toolchain. `unsafe` code of the toolchain that a definition
+  reaches only through other definitions of the toolchain is therefore accepted, as far as Lean's own marks allow: a
+  copy that the compiler made of a safe definition of the toolchain can hold such code and be compiled natively. A
+  definition of the program or of a library that itself leads by one of those steps to an `unsafe` definition of the
+  toolchain is refused.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
