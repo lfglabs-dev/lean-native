@@ -447,7 +447,8 @@ theorem wit_sound_inc64 (x : BitVec 64) :
     ∃ envN, bindParamList (lowered sampleImpureAddOneLCNF).params [.word .i64 x] [] = some envN ∧
       OmniEval progN envN [] {} (lowered sampleImpureAddOneLCNF).body
         (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) :=
-  let ⟨envN, hb, hO, _⟩ := ingest_sound_final wit_inFrag wit_simFrag wit_extConf wit_oracle wit_shim wit_ingest
+  let ⟨envN, hb, hO, _⟩ := ingest_sound_final wit_inFrag wit_simFrag wit_extConf applyResultsConform_none wit_oracle applyAgree_none
+    wit_shim wit_ingest
     wit_mangle (d := sampleImpureAddOneLCNF) (by simp [lp]) wit_lower_inc64 LCNFEvalWit.inc64_value
     (wit_inputs_inc64 x) (LCNFEvalWit.inc64_bind x) (ev_inc64 x)
   ⟨envN, hb, hO⟩
@@ -457,7 +458,8 @@ theorem wit_sound_callInc (x : BitVec 64) :
     ∃ envN, bindParamList (lowered callLocalDecl).params [.word .i64 x] [] = some envN ∧
       OmniEval progN envN [] {} (lowered callLocalDecl).body
         (fun v h' => v = .word .i64 (x + 1#64) ∧ h' = {}) :=
-  let ⟨envN, hb, hO, _⟩ := ingest_sound_final wit_inFrag wit_simFrag wit_extConf wit_oracle wit_shim wit_ingest
+  let ⟨envN, hb, hO, _⟩ := ingest_sound_final wit_inFrag wit_simFrag wit_extConf applyResultsConform_none wit_oracle applyAgree_none
+    wit_shim wit_ingest
     wit_mangle (d := callLocalDecl) (by simp [lp]) wit_lower_callInc rfl (wit_inputs_callInc x) rfl (ev_callInc x)
   ⟨envN, hb, hO⟩
 
@@ -466,7 +468,8 @@ theorem wit_sound_callExt (x : BitVec 64) :
     ∃ envN, bindParamList (lowered callExtDecl).params [.word .i64 x] [] = some envN ∧
       OmniEval progN envN [] {} (lowered callExtDecl).body
         (fun v h' => v = .word .i64 (x + 2#64) ∧ h' = {}) :=
-  let ⟨envN, hb, hO, _⟩ := ingest_sound_final wit_inFrag wit_simFrag wit_extConf wit_oracle wit_shim wit_ingest
+  let ⟨envN, hb, hO, _⟩ := ingest_sound_final wit_inFrag wit_simFrag wit_extConf applyResultsConform_none wit_oracle applyAgree_none
+    wit_shim wit_ingest
     wit_mangle (d := callExtDecl) (by simp [lp]) wit_lower_callExt rfl (wit_inputs_callExt x) rfl (ev_callExt x)
   ⟨envN, hb, hO⟩
 

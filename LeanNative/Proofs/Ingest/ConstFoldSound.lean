@@ -34,7 +34,8 @@ def ofNatExt (ext : Ext) : Ext := fun f vs h Q =>
   | some v => Q v h
   | none => ext f vs h Q
 
-/-- Oracle that runs a nullary constant's own body, for at most `n` constants in a row. -/
+/-- Oracle that runs a nullary constant's own body, for at most `n` constants in a row. The body calls no closure:
+    `evalBody` refuses one that does, so such a constant is not replaced. -/
 def constExt (decls : List (Decl .impure)) (ext : Ext) : Nat → Ext
   | 0 => ofNatExt ext
   | n + 1 => fun f vs h Q =>
@@ -170,8 +171,8 @@ theorem scalarFap_sound {f : Lean.Name} {vs : List CVal} {v : CVal} (h : scalarF
     · cases hv
   | _ => cases h
 
-theorem findLocal_none {decls : List (Decl .impure)} {ext : Ext} {f : Lean.Name} (h : isLocalFun decls f = false) :
-    findLocal { decls, extCall := ext } f = none := by
+theorem findLocal_none {decls : List (Decl .impure)} {ext ap} {f : Lean.Name} (h : isLocalFun decls f = false) :
+    findLocal { decls, extCall := ext, applyCall := ap } f = none := by
   simp only [findLocal, List.find?_eq_none]
   intro d hd
   simp only [isLocalFun, List.any_eq_false] at h
@@ -377,9 +378,9 @@ theorem foldDecl_value {t : Table} {d : Decl .impure} {c : Code .impure} (h : d.
     (foldDecl t d).value = .code (foldCode t c) := by
   unfold foldDecl; rw [h]
 
-theorem findLocal_fold (decls : List (Decl .impure)) (e1 e2 : Ext) (t : Table) (f : Lean.Name) :
-    findLocal { decls := decls.map (foldDecl t), extCall := e2 } f =
-      (findLocal { decls, extCall := e1 } f).map (foldDecl t) := by
+theorem findLocal_fold (decls : List (Decl .impure)) (e1 e2 : Ext) (ap) (t : Table) (f : Lean.Name) :
+    findLocal { decls := decls.map (foldDecl t), extCall := e2, applyCall := ap } f =
+      (findLocal { decls, extCall := e1, applyCall := ap } f).map (foldDecl t) := by
   simp only [findLocal, List.find?_map, Function.comp_def, foldDecl_name, foldDecl_params]
 
 /-- A `fap` is either a replaced constant or stays. -/
@@ -404,10 +405,10 @@ theorem foldLet_of {t : Table} {d : LetDecl .impure} {v : LetValue .impure} (h :
     (hv : foldValue t v = v) : (foldLet t d).value = v := by unfold foldLet; rw [h]; exact hv
 
 /-- **Every run of the original code is a run of the rewritten code**, with the same outcomes. -/
-theorem fold_sound {decls : List (Decl .impure)} {ext : Ext}
+theorem fold_sound {decls : List (Decl .impure)} {ext : Ext} {ap : Val → List Val → Heap → (Val → Heap → Prop) → Prop}
     {ρ : LEnv} {jps : List LJPEntry} {h : Heap} {c : Code .impure} {Q : Val → Heap → Prop}
-    (hev : LCNFEval { decls, extCall := srcExt ok decls ext } ρ jps h c Q) :
-    LCNFEval { decls := foldDecls ok decls, extCall := ext } ρ (foldJps (table ok decls) jps) h
+    (hev : LCNFEval { decls, extCall := srcExt ok decls ext, applyCall := ap } ρ jps h c Q) :
+    LCNFEval { decls := foldDecls ok decls, extCall := ext, applyCall := ap } ρ (foldJps (table ok decls) jps) h
       (foldCode (table ok decls) c) Q := by
   induction hev with
   | ret h1 h2 h3 => exact .ret h1 h2 h3
@@ -438,6 +439,7 @@ theorem fold_sound {decls : List (Decl .impure)} {ext : Ext}
     exact .unboxWide (d := foldLet _ _) (foldLet_of h1 rfl) h2 h3 h4 h5 h6 ih
   | isShared h1 h2 h3 _ ih => exact .isShared (d := foldLet _ _) (foldLet_of h1 rfl) h2 h3 ih
   | fvarCopy h1 h2 h3 _ ih => exact .fvarCopy (d := foldLet _ _) (foldLet_of h1 rfl) h2 h3 ih
+  | fvarApp h1 h2 h3 h4 h5 _ ih => exact .fvarApp (d := foldLet _ _) (foldLet_of h1 rfl) h2 h3 h4 h5 ih
   | @fapPrim _ _ _ _ fn args _ _ _ _ h1 h2 h3 _ ih =>
     rcases foldValue_fap (table ok decls) fn args with ⟨l, rfl, hl, -⟩ | ⟨-, hf⟩
     · cases h2; exact absurd ((replaced_sound hl).1.symm.trans h3) (by simp)
@@ -446,7 +448,7 @@ theorem fold_sound {decls : List (Decl .impure)} {ext : Ext}
     rcases foldValue_fap (table ok decls) fn args with ⟨l, rfl, hl, -⟩ | ⟨-, hf⟩
     · rw [findLocal_none (replaced_sound hl).2.1] at h4; cases h4
     · refine .fapLocal (d := foldLet _ _) (foldLet_to h1 hf) h2 h3
-        ((findLocal_fold decls (srcExt ok decls ext) ext _ _).trans (by rw [h4]; rfl)) (foldDecl_value h5)
+        ((findLocal_fold decls (srcExt ok decls ext) ext _ _ _).trans (by rw [h4]; rfl)) (foldDecl_value h5)
         (by rw [foldDecl_params]; exact h6) ih1 ih2
   | @fapExt _ _ _ _ fn args _ _ _ _ h1 h2 h3 h4 h5 _ ih =>
     rcases foldValue_fap (table ok decls) fn args with ⟨l, rfl, hl, hf⟩ | ⟨hn, hf⟩
@@ -454,7 +456,7 @@ theorem fold_sound {decls : List (Decl .impure)} {ext : Ext}
       obtain ⟨-, -, v, hv, hx⟩ := replaced_sound hl
       exact .lit (d := foldLet _ _) (foldLet_to h1 hf) hv (ih _ _ (hx _ _ _ h5))
     · refine .fapExt (d := foldLet _ _) (foldLet_to h1 hf) h2 h3
-        ((findLocal_fold decls (srcExt ok decls ext) ext _ _).trans (by rw [h4]; rfl)) ?_ ih
+        ((findLocal_fold decls (srcExt ok decls ext) ext _ _ _).trans (by rw [h4]; rfl)) ?_ ih
       change srcExt ok decls ext _ _ _ _ at h5
       unfold srcExt at h5
       split at h5
@@ -485,11 +487,13 @@ theorem fold_sound {decls : List (Decl .impure)} {ext : Ext}
 
 /-- `ingest_sound_final` for the declarations as ingest reads them. All checks and the oracle hypotheses are
     about the rewritten program; the run is one of the original. -/
-theorem ingest_sound_folded {decls : List (Decl .impure)} {ext : Ext} {progN : ProgEnv} {pkgPfx : String}
+theorem ingest_sound_folded {decls : List (Decl .impure)} {ext : Ext}
+    {ap : Val → List Val → Heap → (Val → Heap → Prop) → Prop} {progN : ProgEnv} {pkgPfx : String}
     {callees : List (Lean.Name × CalleeInfo)}
-    (hP : ProgInFragment { decls := foldDecls ok decls, extCall := ext } callees = true)
-    (hPF : progSimFrag { decls := foldDecls ok decls, extCall := ext } callees = true)
-    (hX : ExtResultsConform callees ext) (hO : OracleAgree callees ext progN.extCall) (hShim : ShimAgree progN)
+    (hP : ProgInFragment { decls := foldDecls ok decls, extCall := ext, applyCall := ap } callees = true)
+    (hPF : progSimFrag { decls := foldDecls ok decls, extCall := ext, applyCall := ap } callees = true)
+    (hX : ExtResultsConform callees ext) (hXA : ApplyResultsConform ap)
+    (hO : OracleAgree callees ext progN.extCall) (hOA : ApplyAgree ap progN.extCall) (hShim : ShimAgree progN)
     (hm : ingestDecls pkgPfx callees (foldDecls ok decls) = .ok progN.decls)
     (hs : MangleInjective pkgPfx (decls.map (·.name)) callees = true)
     {d : Decl .impure} (hd : d ∈ decls) {dN : LNIR0.Decl}
@@ -497,14 +501,14 @@ theorem ingest_sound_folded {decls : List (Decl .impure)} {ext : Ext} {progN : P
     {code : Code .impure} (hcode : d.value = .code code)
     {args : List Val} {h : Heap} (hI : InputsConform d args h)
     {ρ : LEnv} (hbind : bindL? d.params.toList args [] = some ρ)
-    {Q : Val → Heap → Prop} (hev : LCNFEval { decls, extCall := srcExt ok decls ext } ρ [] h code Q) :
+    {Q : Val → Heap → Prop} (hev : LCNFEval { decls, extCall := srcExt ok decls ext, applyCall := ap } ρ [] h code Q) :
     ∃ envN, bindParamList dN.params args [] = some envN ∧
       OmniEval progN envN [] h dN.body Q ∧
       ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧
         OmniEval progN envN [] h dN.body (fun v h' => Q v h' ∧ ValConf r v ∧ HeapConf h') := by
   have hn : (foldDecls ok decls).map (·.name) = decls.map (·.name) := by
     simp only [foldDecls, List.map_map, Function.comp_def, foldDecl_name]
-  have := ingest_sound_final (lp := { decls := foldDecls ok decls, extCall := ext }) hP hPF hX hO hShim hm
+  have := ingest_sound_final (lp := { decls := foldDecls ok decls, extCall := ext, applyCall := ap }) hP hPF hX hXA hO hOA hShim hm
     (by rw [hn]; exact hs) (d := foldDecl (table ok decls) d) (List.mem_map_of_mem hd) hlow (foldDecl_value hcode)
     (args := args) (h := h) (by simpa only [InputsConform, foldDecl_params] using hI)
     (by rw [foldDecl_params]; exact hbind) (fold_sound hev)

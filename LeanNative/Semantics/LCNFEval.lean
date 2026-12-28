@@ -74,10 +74,14 @@ inductive LJPEntry where
 def LJPEntry.id : LJPEntry → Lean.FVarId
   | .mk i _ _ _ _ => i
 
-/-- A program: the local impure declarations and an oracle for every non-local callee (by Lean name). -/
+/-- A program: the local impure declarations, an oracle for every non-local callee (by Lean name), and one
+    for the call of a closure (`lean_apply_<n>`). `applyCall f vs h Q`: applying the closure `f` to the `n ≥ 1`
+    arguments `vs` in the heap `h` can only end in `Q`. The oracle stands for everything that such a call
+    runs, also when the code behind the closure is a declaration of this program. -/
 structure LProg where
-  decls   : List (Decl .impure) := []
-  extCall : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop := fun _ _ _ _ => False
+  decls     : List (Decl .impure) := []
+  extCall   : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop := fun _ _ _ _ => False
+  applyCall : Val → List Val → Heap → (Val → Heap → Prop) → Prop := fun _ _ _ _ => False
 
 /-! ## Types, arguments, parameters -/
 
@@ -430,6 +434,14 @@ inductive LCNFEval (prog : LProg) :
       prog.extCall fn vs h Qmid →
       (∀ v hMid, Qmid v hMid → LCNFEval prog (ρ.bind d.fvarId v) jps hMid k Q) →
       LCNFEval prog ρ jps h (.let d k) Q
+  | fvarApp {ρ jps h d f args vf vs k Q Qmid} :
+      d.value = .fvar f args →
+      args.isEmpty = false →
+      ρ.lookup? f = some vf →
+      argVals ρ args = some vs →
+      prog.applyCall vf vs h Qmid →
+      (∀ v hMid, Qmid v hMid → LCNFEval prog (ρ.bind d.fvarId v) jps hMid k Q) →
+      LCNFEval prog ρ jps h (.let d k) Q
   | inc {ρ jps h h' y n chk v k Q} :
       ρ.lookup? y = some v →
       (chk = true ∨ isPtrVal v = true) →
@@ -532,6 +544,8 @@ theorem LCNFEval.mono {prog : LProg} {ρ : LEnv} {jps : List LJPEntry} {h : Heap
     exact .fapLocal h1 h2 h3 h4 h5 h6 hB (fun v hm hq => ihK v hm hq hImp)
   | fapExt h1 h2 h3 h4 h5 _ ihK =>
     exact .fapExt h1 h2 h3 h4 h5 (fun v hm hq => ihK v hm hq hImp)
+  | fvarApp h1 h2 h3 h4 h5 _ ihK =>
+    exact .fvarApp h1 h2 h3 h4 h5 (fun v hm hq => ihK v hm hq hImp)
   | inc h1 h2 h3 _ ih => exact .inc h1 h2 h3 (ih hImp)
   | dec h1 h2 h3 _ ih => exact .dec h1 h2 h3 (ih hImp)
   | decKnown h1 h2 h3 h4 _ ih => exact .decKnown h1 h2 h3 h4 (ih hImp)
@@ -576,7 +590,7 @@ def letValueOK (toks : List Lean.FVarId) (ty : Lean.Expr) : LetValue .impure →
   | .box bty y _ => tokFree toks y && (scalarOfType? bty).isSome
   | .unbox y _ => tokFree toks y && (scalarOfType? ty).isSome
   | .fap _ args _ => argsTokFree toks args
-  | .fvar f args => args.isEmpty && tokFree toks f
+  | .fvar f args => tokFree toks f && argsTokFree toks args
   | .pap .. | .const .. | .proj .. => false
 
 def isResetValue : LetValue .impure → Bool
@@ -590,7 +604,7 @@ def isResetValue : LetValue .impure → Bool
     - `dec` with `n ≠ 1` (`EmitC` asserts `n = 1`), and `dec` with `objs? = some _` that is checked
       (`EmitC` ignores `check` there) or releases a `reset` token;
     - persistent `inc`/`dec` (a no-op in `EmitC`; the shared heap has no persistent objects);
-    - `pap`, and `fvar f args` with `args ≠ []` (closures, phase 2). Running out of fuel rejects. -/
+    - `pap` (making a closure). Running out of fuel rejects. -/
 def inFragAux : Nat → List Lean.FVarId → Code .impure → Bool
   | 0, _, _ => false
   | fuel + 1, toks, c =>
@@ -719,7 +733,9 @@ def letClsOK (Γ : TEnv) (dc : TCls) : LetValue .impure → Bool
       match LCNFIngest.matchRuntimeShimFap? fn (rtArity Γ args) with
       | some (_, rty) => dc == lnirCls rty
       | none => true
-  | .fvar f args => args.isEmpty && Γ.cls f == some dc
+  | .fvar f args =>
+    if args.isEmpty then Γ.cls f == some dc
+    else dc == .obj && Γ.cls f == some .obj && argsObj Γ args && decide (args.size ≤ LCNFIngest.maxApplyArity)
   | .pap .. | .const .. | .proj .. => false
 
 /-- Classes of a parameter list (`none` on `Float`). -/

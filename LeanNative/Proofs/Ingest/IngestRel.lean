@@ -247,4 +247,16 @@ def OracleAgree (callees : List (Lean.Name × CalleeInfo))
       (if info.arity == 0 && !info.isExtern then extN (constReadSym info.sym) [] h Q
        else extN (calleeCallSym info) (keepVals info.keep args) h Q)
 
+/-- `ApplyAgree applyL extN`: calling the shim `lean_native_rt_apply_<n>` with a closure and `n` arguments does on
+    the `LNIR0` side what `applyL` says on the LCNF side, for `1 ≤ n ≤ 16`. Assumed, not proved. It covers all
+    that such a call runs: `lean_apply_<n>` of the runtime, the counts of the captured values, and the code behind the closure,
+    **also when that code is a function of the same program**. -/
+def ApplyAgree (applyL : Val → List Val → Heap → (Val → Heap → Prop) → Prop)
+    (extN : String → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
+  ∀ f vs h Q, 1 ≤ vs.length → vs.length ≤ LCNFIngest.maxApplyArity → applyL f vs h Q →
+    extN s!"lean_native_rt_apply_{vs.length}" (f :: vs) h Q
+
+/-- Without a meaning for closure calls there is nothing to agree on. -/
+theorem applyAgree_none {extN} : ApplyAgree (fun _ _ _ _ => False) extN := fun _ _ _ _ _ _ h => h.elim
+
 end LeanNative.Proofs.Ingest

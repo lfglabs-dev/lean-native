@@ -647,6 +647,40 @@ def ExtResultsConform (callees : List (Lean.Name × CalleeInfo))
   ∀ fn info, tabled callees fn = some info → ∀ args h Q, ExtArgsConf info args → HeapConf h → extL fn args h Q →
     extL fn args h (fun v h' => Q v h' ∧ ValConf (lnirCls info.retTy) v ∧ HeapConf h')
 
+/-- The same for the call of a closure, whose code always returns an object: applied to objects in a heap whose
+    object fields are objects, `applyL` returns an object and leaves such a heap. Assumed, not proved, also for
+    closures of functions of this program. -/
+def ApplyResultsConform (applyL : Val → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
+  ∀ f vs h Q, 1 ≤ vs.length → vs.length ≤ LCNFIngest.maxApplyArity → isObjVal f = true →
+    (∀ v ∈ vs, isObjVal v = true) → HeapConf h → applyL f vs h Q →
+    applyL f vs h (fun v h' => Q v h' ∧ ValConf .obj v ∧ HeapConf h')
+
+theorem applyResultsConform_none : ApplyResultsConform (fun _ _ _ _ => False) :=
+  fun _ _ _ _ _ _ _ _ _ h => h.elim
+
+theorem mapM_some_length {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {l' : List β}, l.mapM f = some l' → l'.length = l.length
+  | [], l', h => by simp only [List.mapM_nil] at h; cases h; rfl
+  | a :: as, l', h => by
+    simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.some.injEq] at h
+    obtain ⟨b, -, bs, hbs, rfl⟩ := h
+    simp [mapM_some_length hbs]
+
+/-- The arguments of a closure call that the class check accepts: 1 to 16 objects, applied to an object. -/
+theorem applyArgs_conf {ρ : LEnv} {Γ : TEnv} {dc : TCls} {f : FVarId} {args : Array (Arg .impure)} {vf vs}
+    (hE : EnvConf ρ Γ) (hL : letClsOK Γ dc (.fvar f args) = true) (hne : args.isEmpty = false)
+    (hf : ρ.lookup? f = some vf) (hvs : argVals ρ args = some vs) :
+    dc = .obj ∧ 1 ≤ vs.length ∧ vs.length ≤ LCNFIngest.maxApplyArity ∧ isObjVal vf = true ∧
+      ∀ v ∈ vs, isObjVal v = true := by
+  simp only [letClsOK, hne, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hL
+  obtain ⟨⟨⟨hd, hfc⟩, ha⟩, hsz⟩ := hL
+  obtain ⟨w, hw, hcw⟩ := hE _ _ hfc
+  rw [hf] at hw; cases hw
+  have hl : vs.length = args.size := by have := mapM_some_length hvs; simpa using this
+  have hpos : 0 < args.size := by
+    rw [Array.isEmpty] at hne; exact Nat.pos_of_ne_zero (by simpa using hne)
+  exact ⟨hd, by omega, by omega, (isObj_iff _).2 hcw, argsObj_conf hE ha hvs⟩
+
 /-! ## Join points -/
 
 /-- `S` is a set of (typing, runtime) join-point stacks closed under entering a join point: the entry for
@@ -837,6 +871,7 @@ theorem find_jp_filter {fid fid' : FVarId} (hne : (fid == fid') = false) :
 
 theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment prog callees = true) (hX : ExtResultsConform callees prog.extCall)
+    (hXA : ApplyResultsConform prog.applyCall)
     {ρ : LEnv} {jps : List LJPEntry} {h : Heap} {c : Code .impure} {Q : Val → Heap → Prop}
     (hEval : LCNFEval prog ρ jps h c Q) :
     ∀ (Γ : TEnv) (J : List (FVarId × List TCls)) (r : TCls) (n m : Nat),
@@ -990,9 +1025,8 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     intro Γ J r n m hT hC hEnv hJ hH
     obtain ⟨n', m', dc, hdc, hL, hLC, hT', hC'⟩ := let_inv hT hC
     rw [h1] at hL
-    simp only [letClsOK, Bool.and_eq_true, beq_iff_eq] at hL
-    obtain ⟨-, hf⟩ := hL
-    obtain ⟨w, hw, hcw⟩ := hEnv _ _ hf
+    simp only [letClsOK, List.isEmpty_toArray, List.isEmpty_nil, ↓reduceIte, beq_iff_eq] at hL
+    obtain ⟨w, hw, hcw⟩ := hEnv _ _ hL
     rw [h2] at hw; cases hw
     exact .fvarCopy h1 h2 h3 (ih _ J r n' m' hT' hC' (hEnv.bind _ hcw) hJ hH)
   | fapPrim h1 h2 h3 hk ih =>
@@ -1024,6 +1058,13 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     have hf : findLocalIn prog.decls fn = none := h4
     obtain ⟨info, ht, rfl, hA⟩ := callOK_ext hLC (noPrim_of_none h3) hf
     exact .fapExt h1 h2 h3 h4 (hX fn info ht _ _ _ (hA hEnv h2) hH h5)
+      (fun v hMid hq => ihK v hMid hq.1 _ J r n' m' hT' hC' (hEnv.bind _ hq.2.1) hJ hq.2.2)
+  | fvarApp h1 h2 h3 h4 h5 hK ihK =>
+    intro Γ J r n m hT hC hEnv hJ hH
+    obtain ⟨n', m', dc, hdc, hL, hLC, hT', hC'⟩ := let_inv hT hC
+    rw [h1] at hL
+    obtain ⟨rfl, hl1, hl2, hfo, hvo⟩ := applyArgs_conf hEnv hL h2 h3 h4
+    exact .fvarApp h1 h2 h3 h4 (hXA _ _ _ _ hl1 hl2 hfo hvo hH h5)
       (fun v hMid hq => ihK v hMid hq.1 _ J r n' m' hT' hC' (hEnv.bind _ hq.2.1) hJ hq.2.2)
   | inc h1 h2 h3 hk ih =>
     intro Γ J r n m hT hC hEnv hJ hH
@@ -1233,6 +1274,7 @@ theorem heapConformB_conf {h : Heap} (hc : heapConformB h = true) : HeapConf h :
     simulation consumes. -/
 theorem decl_conform {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     (hP : ProgInFragment prog callees = true) (hX : ExtResultsConform callees prog.extCall)
+    (hXA : ApplyResultsConform prog.applyCall)
     {dd : Decl .impure} (hd : dd ∈ prog.decls) {body : Code .impure} (hv : dd.value = .code body)
     {cs : List TCls} {r : TCls} (hc : paramCls? dd.params.toList = some cs)
     (hr : tclsOf? (retTypeExpr (dd.params.size + 4) dd.type) = some r)
@@ -1243,6 +1285,6 @@ theorem decl_conform {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
   obtain ⟨hTb, hCb⟩ := decl_body hP hd hv hc hr
   have hEnv' := bindL_conf dd.params.toList hc (argsConformB_valsConf _ hI.1 hc) hb
     (show EnvConf [] [] from fun x c hc => by simp [TEnv.cls] at hc)
-  exact conform_main hP hX hE _ [] r 16384 16384 hTb hCb hEnv' (jpsGood_nil _ _ _) (heapConformB_conf hI.2)
+  exact conform_main hP hX hXA hE _ [] r 16384 16384 hTb hCb hEnv' (jpsGood_nil _ _ _) (heapConformB_conf hI.2)
 
 end LeanNative.Proofs.Ingest
