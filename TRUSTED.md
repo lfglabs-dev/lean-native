@@ -189,7 +189,7 @@ the runtime.
 - **Does:** `LeanNative/Driver/BuildExe.lean` (listed below with its line count) calls
   `unsafe Lean.enableInitializersExecution` at three places, each directly before the step that needs
   it: `withElaboratedFile` before `Lean.Elab.runFrontend` on a user's `.lean` file, and
-  `withImportedOlean` and `stockCandidates` before `Lean.importModules`. Each import that
+  `withImportedOlean` and `toolchainOnly` before `Lean.importModules`. Each import that
   Lean starts clears the flag when it ends. All commands of the CLI reach the frontend, and an import
   that loads extensions, only through these three. `KernelRoute.writeTable` and the replacement gate's
   `accept` import with `loadExts := false`, which runs no initializer.
@@ -203,8 +203,8 @@ the runtime.
 
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
-`LeanNative/IR/LCNFIngest.lean`, 1035 lines\
-`LeanNative/Driver/BuildExe.lean`, 1248 lines
+`LeanNative/IR/LCNFIngest.lean`, 972 lines\
+`LeanNative/Driver/BuildExe.lean`, 1355 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -213,16 +213,19 @@ the runtime.
   `.olean` lies under `<sysroot>/lib/lean`, decided by `LeanNative/IR/ToolchainOrigin.lean`; its name
   plays no part. The same test exempts toolchain modules from the library symbol collision check.
   An `unsafe` declaration is not lowered, with one exception: the copies that the compiler makes of the
-  toolchain's `while` loop, `repeatM.erased` of `Init/While.lean`, for a safe function. `whileCopyRefusal?` asks
-  for that module in the toolchain, for the code this compiler was built with, for no `implemented_by`, `extern`
-  or `csimp` on it, and for the compiler's own record of the copy. It refuses every copy that comes from a compiled
-  module, also of the program itself, since such a copy may be of an older loop. The code of the copy is then
-  read and checked like any other. The proofs speak about runs that end; for a loop that does not end they say nothing.
+  toolchain's `while` loop, `repeatM.erased` of `Init/While.lean`, where they are code of a safe definition.
+  `BuildExe.whileCopies` compiles that definition again in the fresh environment described below, after the
+  definitions, theorems and types of the file that it uses, and accepts the copies that it reaches only if stock's
+  code is the same. It also asks for the module `Init.While` in the toolchain, for the code this compiler was built
+  with, and for no `implemented_by`, `extern` or `csimp` on the loop. It refuses every copy that comes from a
+  compiled module, also of the program itself. The code of the copy is then read and checked like any other. The
+  proofs speak about runs that end; for a loop that does not end they say nothing.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
-  `BuildExe.stockCandidates` does so before it imports the toolchain's modules alone, to compile a
-  candidate again with the toolchain's own passes: for dataflow, and for the replacement gate below.
+  `BuildExe.toolchainOnly` does so before it imports the toolchain's modules alone, to compile a
+  definition again with the toolchain's own passes: for dataflow and the replacement gate below
+  (`stockCandidates`), and for `while` loops (`whileCopies`).
 - **Trusted:**
   - `<expr>` is the expression `EmitC.emitLeanFunReference` emits for the constant: the
     `const lean_object*` of a simple ground value, `lean_<ty>_once(&sym, &sym_once, _init_sym)` for a
@@ -239,10 +242,6 @@ the runtime.
     source declares or imports is read as described above.
   - A project FFI function's C signature is its impure signature with erased and world parameters
     dropped, as in the call `EmitC` emits.
-  - We trust the provenance and consistency of Lean's specialization records, base declarations and generated
-    helpers, including imported artifacts, and the correspondence of the ingested impure LCNF to the stock
-    implementation. The specialization records decide eligibility; validation checks the translation, not that
-    provenance.
   - `resolveLeanSysroot` (`LEAN_SYSROOT` unless empty, else `lean --print-prefix`, else this version's
     directory under `ELAN_HOME`, `~/.elan` or two fixed directories of our machines), `Lean.findOLean`
     and `realPath` find the toolchain directory and the `.olean` that was imported, and nobody else
@@ -252,7 +251,10 @@ the runtime.
     default options, gives the code stock Lean gives for that definition when no module of the user's
     interferes. Its comparison with the code stock C is printed from leaves out what `EmitC` does not
     print: names of variables, names of the helpers (numbered by first use), level parameters and the
-    inline mark. It includes the attributes `EmitC` reads for each of these functions and for each
+    inline mark. It also leaves out the order of the parameters of a join point, which the compiler takes from
+    a hash table: both sides list them by first use, at the join point and at each jump. For a `while` loop the
+    definition may use others of the file; they are compiled there first, with their marks for inlining and
+    specialization and no other attribute, and `match` functions that have no code of their own are unfolded. It includes the attributes `EmitC` reads for each of these functions and for each
     toolchain function they call, except the export name of the candidate itself.
   - With ThinLTO an object holds machine code and bitcode, both from one run of `clang`. The symbol checks read
     the machine code and LLD links the bitcode: both name the same symbols.

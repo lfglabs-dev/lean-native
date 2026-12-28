@@ -3,10 +3,11 @@ import LeanNative.Tests.StockCodegenPrograms
 /-!
 # The toolchain's `while` loop on the native backend
 
-`LCNFIngest.whileCopyRefusal?` lets the compiler's copies of the toolchain's `while` loop through, though Lean marks them as
-unsafe. `cases`, `toolchains` and `stale` pin what it takes, and for each refusal the reason. Two reasons have no test, because we
-know no input for them: a loop of that name in another module, and a copy that is recorded twice. The rest compares loops with stock
-Lean: with effects, scans, theorems for the compiler, code that a loop shares with an `unsafe` function, and loops that do not end.
+`BuildExe.whileCopies` lets the compiler's copies of the toolchain's `while` loop through, though Lean marks them as unsafe, when a
+fresh compile of a safe definition gives the same code. `cases`, `toolchains` and `forged` pin what it takes, and for each refusal
+the reason. Two reasons have no test, because we know no input for them: a loop of that name in another module, and a program without
+all of `Init`. The rest compares loops with stock Lean: with effects, scans, theorems for the compiler, code that a loop shares with
+an `unsafe` function, and loops that do not end.
 For those the proofs say nothing, because the semantics describes only runs that end. `copied` keeps the range stage from copying a
 loop where that does not pay, and `split` keeps the parts of a refused loop on stock C where they contain no direct allocation,
 reuse or box.
@@ -15,10 +16,10 @@ namespace LeanNative.Tests.WhileLoop
 open Lean LeanNative.Driver.BuildExe LeanNative.Tests.StockCodegen
 
 /-- Prints for each declaration that Lean marks as unsafe whether ingest takes it, or both reasons why not: the one of
-`whileCopyRefusal?` and the one that ingest gives. Lean's syntax does not allow the exact names of the loop and its copies: `rename`
+`whileCopies` and the one that ingest gives. Lean's syntax does not allow the exact names of the loop and its copies: `rename`
 declares `old` again as `new`, `forge` writes only the compiled code of `old` as `new`. -/
-def probe (decls : String) : String := "import Lean\nimport LeanNative.IR.LCNFIngest\n" ++
-  "open Lean LeanNative.IR LeanNative.IR.LCNFIngest\n" ++ "
+def probe (decls : String) : String := "import LeanNative.Driver.BuildExe\n" ++
+  "open Lean LeanNative.IR LeanNative.IR.LCNFIngest LeanNative.Driver.BuildExe\n" ++ "
 def rename (old new : Name) (specialize := false) : CoreM Unit := do
   let .defnInfo v ← getConstInfo old | throwError \"no definition\"
   let value := v.value.replace fun e => if e.isConstOf old then some (.const new e.constLevels!) else none
@@ -32,24 +33,29 @@ def forge (old new : Name) : CoreM Unit := do
 elab \"erased!\" : term => return .const whileName [← Meta.mkFreshLevelMVar, ← Meta.mkFreshLevelMVar]
 " ++ decls ++ "
 run_cmd Elab.Command.liftCoreM do
-  let (_, refused) ← ingestLocalImpureModule
+  let copies ← whileCopies
+  let (_, refused) ← ingestLocalImpureModule (loops := ← acceptedCopies)
   IO.println s!\"loop {(← whileRefusal?).getD \"accepted\"}\"
   for (_, d) in (Compiler.LCNF.impureExt.getState (← getEnv)).toList do
     if !d.safe then
-      IO.println s!\"{d.name}: {(← whileCopyRefusal? d.name).getD \"accepted\"}; {(refused.lookup (mangleDeclName \"\" d.name)).getD \"native\"}\"
+      IO.println s!\"{d.name}: {((copies.lookup d.name).getD \"no copy\").getD \"accepted\"}; {(refused.lookup (mangleDeclName \"\" d.name)).getD \"native\"}\"
 "
 
-/-- What the import of `Stale.olean`, and then its source, give for the copies in it. -/
-def hydrate (src : String) := s!"import LeanNative.Driver.BuildExe
+/-- What the build makes of `Stale.olean`, and then of its source: the reasons, and whether the loop is native. -/
+def hydrate := "import LeanNative.Driver.BuildExe
 open Lean LeanNative.IR LeanNative.IR.LCNFIngest LeanNative.Driver.BuildExe
 def say (how : String) : CoreM Unit := do
-  let (_, refused) ← ingestLocalImpureModule
-  for (_, d) in (Compiler.LCNF.impureExt.getState (← getEnv)).toList do
-    if !d.safe then
-      IO.println s!\"\{how} \{d.name}: \{(← whileCopyRefusal? d.name).getD \"accepted\"}; \{(refused.lookup (mangleDeclName \"\" d.name)).getD \"native\"}\"
+  for (n, reason) in ← whileCopies do IO.println s!\"{how} {n}: {reason.getD \"accepted\"}\"
+def build (how : String) (fromOlean? : Option Name) : IO Unit := do
+  let isSource ← IO.mkRef false
+  let (m, _, _) ← classifyAndEmitSource \"Stale.lean\" .hybrid (fromOlean? := fromOlean?) (inspect := fun _ _ _ => isSource.set true)
+  let loops := m.decls.filter fun d => (d.name.splitOn \"repeatM_erased\").length > 1
+  IO.println s!\"{how} build: source {← isSource.get}, native loop {!loops.isEmpty}\"
 def main : IO Unit := do
   withImportedOlean `Stale fun _ _ _ => say \"import\"
-  withElaboratedFile \"{src}\" `Again (say \"source\")
+  build \"import\" (some `Stale)
+  withElaboratedFile \"Stale.lean\" `Again (say \"source\")
+  build \"source\" none
 "
 
 def policy := "unsafe declaration excluded by policy"
@@ -128,53 +134,83 @@ def through (head : String) := s!"@[specialize] def inner [Monad m] (n : Nat) (a
     i := i + 1
 "
 
-/-- Redirects calls of a part of the copy for `f`, after it was made. -/
-def redirect (how : String) := halves "def f" ++ "run_cmd modifyEnv fun env => " ++ how ++ "\n"
-def part := "(whileName ++ `_at_.f.spec_0._redArg)"
+/-- A loop with a call of `step`, which something can turn into another function. -/
+def stepped (before after : String) := "@[noinline] def step (x : Nat) : Nat := x / 2\n" ++ before ++ halves "def f" "step x" ++ after
+def unsafeStep := "unsafe def evil (x : Nat) : Nat := x / 3 + unsafeCast 0\n"
 
-/-- `(what is tried, declarations, unsafe declarations that ingest takes, unsafe declarations that it refuses with the reason)`. The
-lists hold every unsafe declaration. The first line of a pair of cases is the control: it differs only in the condition. -/
+/-- Changes something about a part of the copy for `f`, after it was made. -/
+def redirect (how : String) := total "def f" ++ "run_cmd modifyEnv fun env => " ++ how ++ "\n"
+
+/-- `(what is tried, declarations, unsafe declarations that ingest takes, unsafe declarations that it refuses with the reason)`. With
+the copies that nobody calls (`unused`) the lists hold every unsafe declaration. The first line of a pair of cases is the control: it
+differs only in the condition. -/
 def cases : List (String × String × List String × List (String × String)) :=
-  let no := "copy: another name"
-  let isUnsafe := "copy: for an unsafe function"
-  let whole (f : String) (n := 0) := [s!"{at'}{f}.spec_{n}", copyOf f n]
+  let no := "no copy"
+  let nobody := "copy: of no safe definition"
+  let other (f : String) := s!"copy: {f} compiles to other code"
+  let whole (f : String) (n := 0) := [copyOf f n]
   let lams (f : String) := [copyOf f ++ "._lam_0", copyOf f ++ "._lam_1"]
   let all (reason : String) (names : List String) := names.map (·, reason)
   let nestedNames := whole "f" 1 ++ whole "f" 2
-  let throughNames := [s!"{at'}inner._at_.outer.spec_1.spec_1", s!"{at'}inner._at_.outer.spec_1.spec_1._redArg"] ++ whole "outer" 2
+  let throughNames := s!"{at'}inner._at_.outer.spec_1.spec_1._redArg" :: whole "outer" 2
   [ ("the text of the loop", sameText, [], [("again", no), ("again._redArg", no), ("again._redArg._lam_0", no)])
   , ("a loop of a safe function", halves "def f", whole "f", [])
   , ("a loop of a private function", halves "private def f" ++ "def g := f\n", whole "_private.Probe.0.f", [])
-  , ("an unsafe function", halves "unsafe def f", [], ("f", no) :: all isUnsafe (whole "f"))
-  , ("a function without a proof that it ends", halves "partial def f" "if x > 9 then f (x / 2) else x / 2", [], ("f", no) :: all isUnsafe (whole "f"))
+  , ("an unsafe function", halves "unsafe def f", [], ("f", no) :: all nobody (whole "f"))
+  , ("a function without a proof that it ends", halves "partial def f" "if x > 9 then f (x / 2) else x / 2", [], ("f", no) :: all nobody (whole "f"))
   , ("a loop in a loop", nested "def f", nestedNames, [])
-  , ("a loop in a loop, unsafe", nested "unsafe def f", [], ("f", no) :: all isUnsafe nestedNames)
+  , ("a loop in a loop, unsafe", nested "unsafe def f", [], ("f", no) :: all nobody nestedNames)
+  , ("a loop in a loop, partial", (nested "partial def f").replace "IO.println j" "f j 0", [], ("f", no) :: all nobody (whole "f" ++ whole "f" 1))
   , ("a loop through a copy", through "def outer", throughNames, [])
-  , ("a loop through a copy, unsafe", through "unsafe def outer", [], ("outer", no) :: all isUnsafe throughNames)
-  -- real hits in the compiler's cache of lifted functions, and of copies
+  , ("a loop through a copy, unsafe", through "unsafe def outer", [], ("outer", no) :: all nobody throughNames)
+  -- what the function uses goes into the fresh environment too, if it can
+  , ("a type of the file", "structure P where\n  a : Nat\n  b : Nat\n" ++ "def f (n : Nat) : Nat := Id.run do
+  let mut x : P := ⟨n, 0⟩
+  while x.a > 5 do x := { x with a := x.a / 2, b := x.b + 1 }
+  return x.b\n", whole "f", [])
+  , ("a function marked `inline`", "@[inline] def step (x : Nat) : Nat := (x + 1) / 3 * (x + 2) / (x + 5)\n" ++ halves "def f" "step x", whole "f", [])
+  , ("a recursive function", "def step : Nat → Nat\n  | 0 => 0\n  | n + 1 => step n\n" ++ halves "def f" "step x", [],
+      all "copy: f does not compile alone" (whole "f"))
+  , ("a function without code to look at", "opaque step (x : Nat) : Nat\n" ++ halves "def f" "step x", [],
+      all "copy: f uses step, which is no safe definition" (whole "f"))
+  -- the compiler puts other code in the place of a function that the loop calls
+  , ("a function in the loop", stepped "" "", whole "f", [])
+  , ("an unsafe implementation of it", unsafeStep ++ stepped "attribute [implemented_by evil] step\n" "", [], ("evil", no) :: all (other "f") (whole "f"))
+  , ("an unsafe theorem for it", unsafeStep ++ stepped "unsafe axiom u : @step = @evil\nattribute [csimp] u\n" "", [],
+      ("evil", no) :: all (other "f") (whole "f"))
+  , ("a local unsafe theorem for it", unsafeStep ++ stepped "unsafe axiom u : @step = @evil\nsection\nattribute [local csimp] u\n" "end\n", [],
+      ("evil", no) :: all (other "f") (whole "f"))
+  , ("an unsafe theorem that comes late", unsafeStep ++ stepped "" "unsafe axiom u : @step = @evil\nattribute [csimp] u\n", whole "f", [("evil", no)])
+  , ("other code under the name of the copy", unsafeStep ++ stepped "" "run_cmd Elab.Command.liftCoreM <| forge `evil (whileName ++ `_at_.f.spec_0._redArg)\n",
+      [], ("evil", no) :: all (other "f") (whole "f"))
+  -- real hits in the compiler's cache of lifted functions, and of copies: the code decides, not for whom it was made first
   , ("parts", total "def f", whole "f" ++ lams "f", [])
   , ("a part that an unsafe function uses later", total "def f" ++ direct, whole "f" ++ lams "f", [("direct", no)])
   , ("a part that an unsafe function had first", direct ++ total "def f", whole "f" ++ [copyOf "f" ++ "._lam_1"], [("direct", no), ("direct._lam_0", no)])
   , ("a loop that an unsafe function uses later", total "def f" ++ total "unsafe def g" "sum + 1", whole "f" ++ lams "f", [("g", no)])
-  , ("a loop that an unsafe function had first", total "unsafe def g" "sum + 1" ++ total "def f", [], ("g", no) :: all isUnsafe (whole "g" ++ lams "g"))
+  , ("a loop that an unsafe function had first", halves "unsafe def g" ++ halves "def f", whole "g", [("g", no)])
+  -- the constant tuple in front of the loop is stored with the name of the function that had it first, and that is compared
+  , ("a loop and a constant that an unsafe function had first", total "unsafe def g" "sum + 1" ++ total "def f", [],
+      ("g", no) :: all (other "f") (whole "g" ++ lams "g"))
   , ("a function of the same name", own ++ "run_cmd Elab.Command.liftCoreM <| rename `mine (whileName ++ `_at_.mine)\n" ++
-      "def g (n : Nat) : Nat := front (· + 3) n\n", [], [(s!"{at'}mine", "part: declared by the user"), ("mine", no)])
+      "def g (n : Nat) : Nat := front (· + 3) n\n", [], [(s!"{at'}mine", nobody), ("mine", no)])
   , ("a function under the name of a part", own ++ halves "def f" ++
       "run_cmd Elab.Command.liftCoreM <| rename `mine (whileName ++ `_at_.f.spec_0._lam_7)\n" ++
-      "def g (n : Nat) : Nat := front (· + 3) n\n", whole "f", [(s!"{at'}f.spec_0._lam_7", "part: declared by the user"), ("mine", no)])
-  , ("code under a name that the compiler does not make", own ++ halves "def f" ++
+      "def g (n : Nat) : Nat := front (· + 3) n\n", whole "f", [(s!"{at'}f.spec_0._lam_7", nobody), ("mine", no)])
+  , ("code that nobody calls", own ++ halves "def f" ++
       "run_cmd Elab.Command.liftCoreM <| forge `mine (whileName ++ `_at_.f.spec_0._lam_x)\n", whole "f",
-      [(s!"{at'}f.spec_0._lam_x", "copy: not recorded"), ("mine", no)])
+      [(s!"{at'}f.spec_0._lam_x", nobody), ("mine", no)])
   , ("a copy of a function of the same name", own ++ "run_cmd Elab.Command.liftCoreM <| rename `mine (whileName ++ `_at_.mine) true\n" ++
       "def g (n : Nat) : Nat := front (· + 3) n\n", [],
-      [(s!"{at'}mine", "part: declared by the user"), (s!"{at'}mine._at_.g.spec_0", "copy: of another function"), ("mine", no)])
-  , ("an implementation for a part", redirect s!"(Compiler.implementedByAttr.setParam env {part} `other).toOption.getD env",
-      [s!"{at'}f.spec_0"], [(copyOf "f", "part: implemented_by")])
-  , ("a C function for a part", redirect s!"(externAttr.setParam env {part} \{ entries := [.standard `all \"mine\"] }).toOption.getD env",
-      [s!"{at'}f.spec_0"], [(copyOf "f", "part: extern")])
-  , ("a theorem for a part", redirect s!"Compiler.CSimp.ext.addEntry env \{ fromDeclName := {part}, toDeclName := `other, thmName := `t }",
-      [s!"{at'}f.spec_0"], [(copyOf "f", "part: csimp")])
-  , ("a function with `_unsafe_rec` of its own", "partial def f (n : Nat) : Nat := if n == 0 then 0 else f (n / 2)\n", [], [("f", no)])
+      [(s!"{at'}mine", nobody), (s!"{at'}mine._at_.g.spec_0", other "g"), ("mine", no)])
+  -- after the code was made, only a C name changes what stock prints
+  ] ++ [("the copy", "(whileName ++ `_at_.f.spec_0._redArg)"), ("a part", "(whileName ++ `_at_.f.spec_0._redArg._lam_0)")].flatMap (fun (what, part) =>
+  [ (s!"a late implementation for {what}", redirect s!"(Compiler.implementedByAttr.setParam env {part} `other).toOption.getD env", whole "f" ++ lams "f", [])
+  , (s!"a late theorem for {what}", redirect s!"Compiler.CSimp.ext.addEntry env \{ fromDeclName := {part}, toDeclName := `other, thmName := `t }",
+      whole "f" ++ lams "f", [])
+  , (s!"a C function for {what}", redirect s!"(externAttr.setParam env {part} \{ entries := [.standard `all \"mine\"] }).toOption.getD env",
+      [], all (other "f") (whole "f" ++ lams "f")) ]) ++
+  [ ("a function with `_unsafe_rec` of its own", "partial def f (n : Nat) : Nat := if n == 0 then 0 else f (n / 2)\n", [], [("f", no)])
   , ("another unsafe loop of the toolchain", "def f (xs : Array Nat) : Nat := Id.run do\n  let mut s := 0\n  for x in xs do s := s + x\n  return s\n",
       [], [("_private.Init.Data.Array.Basic.0.Array.forIn'Unsafe.loop._at_.f.spec_0", no)])
   -- a theorem `@loop = @other`: local, it is gone when we look, and has touched no `while`, because `Loop.forIn` is compiled already
@@ -189,6 +225,11 @@ where
 theorem t : @(erased!) = @other := rfl
 "
 
+/-- The compiler calls the copy with fewer arguments, `_redArg`. The one that it was made from has no caller and is refused. -/
+def unused (names : List String) (reason : String) : List (String × String) :=
+  names.filterMap fun f => if f.startsWith at' && f.endsWith "._redArg" then
+    some ((f.dropEnd "._redArg".length).toString, reason) else none
+
 /-- `(what is tried, change of the source of Init/While.lean, in the toolchain's directory, what the probe must say of the loop)`.
 The module is always one that we compiled ourselves. An attribute comes after the definition, so the code stays the same. -/
 def toolchains : List (String × (String → String) × Bool × String) :=
@@ -201,6 +242,14 @@ def toolchains : List (String × (String → String) × Bool × String) :=
   , ("another implementation", after (other ++ "attribute [implemented_by repeatM.other] repeatM.erased\n"), true, "loop: implemented_by")
   , ("a C function", after "attribute [extern \"mine\"] repeatM.erased\n", true, "loop: extern")
   , ("another name", (·.replace "repeatM.erased" "repeatM.gone"), true, "loop: not imported") ]
+
+/-- `(what it is, change of the source of Init/While.lean)`, for the module that a program is compiled against and which is then put back. -/
+def forged : List (String × (String → String)) :=
+  [ ("an older loop", (·.replace "| .inr b => pure b" "| .inr b => (fun _ => pure b) (recur a)"))
+  , ("a loop with unsafe code", fun text => (text.replace "@[specialize] partial def repeatM.erased" "@[inline] unsafe def repeatM.evil (_ : β) (a : α) : β := unsafeCast a
+@[implemented_by repeatM.evil] def repeatM.mild (b : β) (_ : α) : β := b
+@[specialize] partial def repeatM.erased").replace "  repeatM.body f (repeatM.erased f ·) a\n"
+      "  do match ← f a with\n  | .inl a => repeatM.erased f a\n  | .inr b => pure (repeatM.mild b a)\n") ]
 
 /-- Loops in functions other than `main`, which always stays on stock C: `(what it is, program, function with the loop)`. -/
 def effects := "def told (n : Nat) (sum : IO.Ref Nat) : IO Nat := do
@@ -427,15 +476,22 @@ def copied (h : Harness) (out f : String) : IO Bool := do
     (d.splitOn "@lean_native_rt_is_scalar(").length > 1
 
 run_cmd withHarness fun h => do
-  for (label, decls, takes, refuses) in cases do
-    IO.FS.writeFile (h.path "Probe.lean") (probe decls)
-    let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #["-R", h.path "", h.path "Probe.lean"] }
+  let check := fun ((label, decls, takes, refuses), i) => do
+    let dir := h.path s!"probe{i}"
+    IO.FS.createDirAll dir
+    IO.FS.writeFile s!"{dir}/Probe.lean" (probe decls)
+    let r ← IO.Process.output { cmd := h.lean, env := h.env, args := #["-R", dir, s!"{dir}/Probe.lean"] }
     let lines := (r.stdout.splitOn "\n").filter fun l => (l.splitOn "; ").length == 2
-    -- ingest does not look at a copy that nobody calls: the compiler calls the one with fewer arguments
-    let taken := lines.filter fun l => (l.splitOn ": accepted; ").length == 2 && ((l.splitOn "_redArg").length == 1 || !l.endsWith policy)
+    -- ingest can refuse the code of a copy for another reason, as in any function
+    let taken := lines.filter fun l => (l.splitOn ": accepted; ").length == 2 && !l.endsWith policy
+    let whole := if refuses.any (·.2 == "loop: csimp") then "loop: csimp" else "copy: of no safe definition"
+    let refuses := refuses ++ unused (takes ++ refuses.map (·.1)) whole
     unless r.exitCode == 0 && lines.length == takes.length + refuses.length && taken.length == takes.length &&
         (takes.all fun f => taken.any (·.startsWith s!"{f}: ")) &&
         refuses.all fun (f, reason) => lines.contains s!"{f}: {reason}; {policy}" do h.fail s!"{label}: {r.stdout}{r.stderr}"
+  let all := cases.zipIdx
+  -- one after the other: each of these processes can take 6 GB
+  for c in all do check c
 
 run_cmd withHarness fun h => do
   let root ← resolveLeanSysroot
@@ -446,7 +502,8 @@ run_cmd withHarness fun h => do
     unless r.exitCode == 0 do throw <| IO.userError s!"{cmd} {args}: {r.stdout}{r.stderr}"
     return r.stdout
   let roots := (← (root / "lib/lean").readDir).filter fun e => e.fileName.startsWith "Init"
-  discard <| run "cp" (#["-rs"] ++ roots.map (·.path.toString) ++ #[lib])
+  -- no links: whether a module is the toolchain's depends on where its file is
+  discard <| run "cp" (#["-r"] ++ roots.map (·.path.toString) ++ #[lib])
   for f in ["olean", "olean.server", "olean.private", "ir", "ir.sig", "ilean"] do
     if ← (System.FilePath.mk s!"{lib}/Init/While.{f}").pathExists then IO.FS.removeFile s!"{lib}/Init/While.{f}"
   IO.FS.createDirAll (h.path "Init")
@@ -467,20 +524,19 @@ run_cmd withHarness fun h => do
     unless (out.splitOn "\n").contains s!"loop {says}" && copies.isEmpty == ["loop: not imported", "loop: implemented_by"].contains says &&
       (says == "accepted" || (out.splitOn "; native").length == 1) &&
       (says != "accepted" || copies.contains s!"{copyOf "f"}: accepted; native") &&
-      copies.all fun l => (l.splitOn s!": {says}; ").length == 2 && (says == "accepted" || l.endsWith policy) do h.fail s!"{label}: {out}"
-  -- a module compiled with an older loop, which today's toolchain no longer has
-  install "older" (·.replace "| .inr b => pure b" "| .inr b => (fun _ => pure b) (recur a)")
-  let stale := h.path "Stale.lean"
-  IO.FS.writeFile stale (halves "def f")
-  discard <| run h.lean #["-R", h.path "", "-o", s!"{lib}/Stale.olean", stale] (env true)
-  install "the same text" id
-  IO.FS.writeFile (h.path "Hydrate.lean") (hydrate stale)
-  let out ← run h.lean #["--run", h.path "Hydrate.lean"] (env true)
-  let hydrated := s!"copy: from a compiled module; {policy}"
-  let want := [s!"import {at'}f.spec_0: {hydrated}", s!"import {copyOf "f"}: {hydrated}", s!"source {at'}f.spec_0: accepted; {policy}",
-    s!"source {copyOf "f"}: accepted; native"]
-  unless ((out.splitOn "\n").filter (· != "")).mergeSort == want.mergeSort do
-    h.fail s!"stale: {out}"
+      copies.all fun l => says == "accepted" || l.endsWith s!": {says}; {policy}" do h.fail s!"{label}: {out}"
+  -- a module compiled with a loop that today's toolchain does not have: an older one, or one that somebody forged with unsafe code
+  for (label, change) in forged do
+    install label change
+    IO.FS.writeFile (h.path "Stale.lean") (halves "def f")
+    discard <| run h.lean #["-R", h.path "", "-o", s!"{lib}/Stale.olean", h.path "Stale.lean"] (env true)
+    install "the same text" id
+    IO.FS.writeFile (h.path "Hydrate.lean") hydrate
+    let out ← run h.lean #["--run", h.path "Hydrate.lean"] (env true)
+    let hydrated := "copy: from a compiled module"
+    let want := [s!"import {at'}f.spec_0: {hydrated}", s!"import {copyOf "f"}: {hydrated}", "import build: source false, native loop false",
+      s!"source {at'}f.spec_0: copy: of no safe definition", s!"source {copyOf "f"}: accepted", "source build: source true, native loop true"]
+    unless ((out.splitOn "\n").filter (· != "")).mergeSort == want.mergeSort do h.fail s!"{label}: {out}"
 
 run_cmd withHarness fun h => do
   compare h "effects" "effects" effects "stopped at 10"
@@ -492,7 +548,11 @@ run_cmd withHarness fun h => do
   compare h "a long loop" "long" long "end 0" modes
   native h "a long loop" "long" "f"
   compare h "theorems" "theorems" theorems "7 10 10 "
-  for f in ["f", "g", "h"] do native h "theorems" "theorems" f
+  for f in ["g", "h"] do native h "theorems" "theorems" f
+  -- its loop calls what a local theorem put there, and a fresh compile does not
+  let ll ← IO.FS.readFile (h.path "theorems.lnir.ll")
+  if (ll.splitOn "\n").any (fun l => l.startsWith "define" && (l.splitOn "repeatM_erased___at___00f_spec").length > 1) then
+    h.fail "theorems: the loop of f is native"
   for safeFirst in [true, false] do compare h s!"shared, {safeFirst}" s!"shared{safeFirst}" (shared safeFirst) ") (" modes
   compare h "split" "split" split "7 "
   let ll ← IO.FS.readFile (h.path "split.lnir.ll")

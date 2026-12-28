@@ -373,7 +373,7 @@ theorem validatedByAny_eq (srcs : List (Decl .impure)) (d : LNIR0.Decl) (pkgPfx 
   simp only [validatedByAny, List.any_map, Function.comp_def, validateDecl]
 
 /-- The local impure declarations and their callee table, collected as `ingestLocalImpureModule` does. -/
-def localImpureSources (pkgPfx : String := "") :
+def localImpureSources (pkgPfx : String := "") (loops : List Lean.Name := []) :
     CoreM (List (Decl .impure) × List (Lean.Name × CalleeInfo)) := do
   let impureDecls := ConstFold.localImpureDecls (← getEnv)
   let localNames := impureDecls.map (·.name)
@@ -385,7 +385,7 @@ def localImpureSources (pkgPfx : String := "") :
           calleeNames := calleeNames ++ [n]
   let mut callees : List (Lean.Name × CalleeInfo) := []
   for n in calleeNames do
-    if let some info ← calleeInfo? pkgPfx localNames n then
+    if let some info ← calleeInfo? pkgPfx localNames n loops then
       callees := callees ++ [(n, info)]
   return (impureDecls, callees)
 
@@ -532,10 +532,10 @@ def partsOfStockLoops (callees : List (Name × CalleeInfo)) (refused : Name → 
     fallback; so do the callers `inlineExternCallers` names, as `calls_inline_extern`, those `foreignPrimCallers`
     names, as `uses_foreign_primitive`, and last those of `partsOfStockLoops` that contain no direct allocation, reuse
     or box, so that native code saves none, as `part_of_stock_loop`. `mutate` corrupts the ingest output before validation (negative tests only).
-    Returns `(module, fallbacks, rejected symbols)`. -/
+    `loops` are the unsafe declarations to let through. Returns `(module, fallbacks, rejected symbols)`. -/
 def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx : String := "")
-    (mutate : LNIR0.Module → LNIR0.Module := id) (refuseCollisions : Bool := true) :
-    CoreM (LNIR0.Module × List (String × String) × List String) := do
+    (mutate : LNIR0.Module → LNIR0.Module := id) (refuseCollisions : Bool := true)
+    (loops : List Name := []) : CoreM (LNIR0.Module × List (String × String) × List String) := do
   let env ← getEnv
   let impureDecls := (impureExt.getState env).toList.map (·.2)
   let names := impureDecls.map (·.name)
@@ -549,7 +549,7 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
     if let some (sym, decl) := shimSymbolCollision? env impureDecls then
       throwError "[lean-native] fail-closed: export symbol collision on '{sym}': '{decl}' names it \
         and names with the prefix lean_native_rt_ belong to the lean-native runtime; rename the symbol"
-  let (raw, fbs) ← ingestLocalImpureModule moduleName pkgPfx
+  let (raw, fbs) ← ingestLocalImpureModule moduleName pkgPfx loops
   let toStock (raw : LNIR0.Module) (fbs : List (String × String)) (callers : List Name) (reason : String) :=
     let stock := callers.map (mangleDeclName pkgPfx)
     ({ raw with decls := raw.decls.filter (!stock.contains ·.name) },
@@ -557,7 +557,7 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
   let (raw, fbs) := toStock raw fbs (inlineExternCallers env impureDecls) "calls_inline_extern"
   let (raw, fbs) := toStock raw fbs (← foreignPrimCallers env impureDecls) "uses_foreign_primitive"
   let m := mutate raw
-  let (srcs, callees) ← localImpureSources pkgPfx
+  let (srcs, callees) ← localImpureSources pkgPfx loops
   let named := srcs.map fun s => (mangleDeclName pkgPfx s.name, s)
   let (kept, rejected) := m.decls.partition fun d => validatedByAny named d pkgPfx 16384 callees
   let rej := rejected.map (·.name)

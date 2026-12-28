@@ -49,7 +49,10 @@ SORRY_CHECK = 'if hasStrictWord line "sorry" || hasWord line "admit" || hasSubst
 CATALOG: tuple[Mutant, ...] = (
     Mutant("ingest-float-accepted", INGEST, "n == `Float || n == `Float32 then", "false then"),
     Mutant("ingest-float32-accepted", INGEST, "n == `Float || n == `Float32 then", "n == `Float then"),
-    Mutant("ingest-policy-decl-accepted", INGEST, "if !decl.safe then", "if false then"),
+    Mutant("ingest-policy-decl-accepted", INGEST, "if refusedUnsafe callees decl then", "if false then"),
+    Mutant("ingest-while-copy-always", INGEST, "n == decl.name && info.whileCopy", "n == decl.name"),
+    Mutant("ingest-while-copy-any-name", INGEST, "n == decl.name && info.whileCopy", "info.whileCopy"),
+    Mutant("ingest-while-copy-unlisted", INGEST, "localNames.contains fn && loops.contains fn", "localNames.contains fn"),
     Mutant("ingest-large-nat-truncated", INGEST, "if n < 2 ^ 31 then", "if true then"),
     Mutant("ingest-nat-bound-off-by-one", INGEST, "if n < 2 ^ 31 then", "if n ≤ 2 ^ 31 then"),
     Mutant("abi-unregistered-accepted", ABI, "| none => false", "| none => true"),

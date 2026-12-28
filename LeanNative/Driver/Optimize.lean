@@ -1042,7 +1042,7 @@ def runOptimizePipeline (srcFile : String) (outDir : System.FilePath) (runs : Na
   runOptimizeWith srcFile outDir runs
     (withElaboratedFile srcFile `Main do
       let cOut ← Lean.Compiler.LCNF.emitC `Main
-      let (rm, fbs) ← LeanNative.IR.LCNFIngest.ingestLocalImpureModule srcFile ""
+      let (rm, fbs) ← LeanNative.IR.LCNFIngest.ingestLocalImpureModule srcFile "" (← LeanNative.Driver.BuildExe.acceptedCopies)
       return (rm, fbs, cOut))
     (realOptimizeBench srcFile outDir)
 

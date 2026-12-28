@@ -115,8 +115,8 @@ Census pre-filter (first rejection per declaration, upper bound):
 
 `Float`/`Float32`, `unsafe`, and `@[extern]` stay on the stock backend. One exception to `unsafe`: the copies
 that `@[specialize]` makes of the toolchain's `while` loop (`Init/While.lean`, `repeatM.erased`, a `partial def`)
-are compiled natively when they were made for a safe function. `LCNFIngest.whileCopyRefusal?` checks where the
-loop comes from and what its code is, and refuses copies from compiled modules.
+are compiled natively where they are code of a safe definition. `BuildExe.whileCopies` compiles that definition
+again with the toolchain's modules alone and compares the code. It refuses copies from compiled modules.
 
 ### Wave 1b — Reduced-Product Abstract-Interpretation PCC (`AiPcc`) (merged)
 
