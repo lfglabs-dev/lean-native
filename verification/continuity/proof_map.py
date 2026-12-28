@@ -141,6 +141,7 @@ CLOSED_FORMS = {
         'l.term? = some (o, e)',
     },
     'fuel': {
+        '8193 ≤ k',
         '16384 ≤ k',
         ('4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Proofs.Lowering.LowerSim.subOf '
             '(LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn '
@@ -186,6 +187,8 @@ CLOSED_FORMS = {
         '∀ (p : Image.Patch), p ∈ ps → i < p.start ∨ p.stop ≤ i',
     },
 }
+# Bounds on the steps of the evaluator that do not follow the size of a module. They are enough for one given run only.
+FUEL_OF_ONE_RUN = {'8193 ≤ k', '16384 ≤ k', 'k₀ ≤ k'}
 # The types of all arguments that are no assumptions. An argument of another type is an error until its type is read and stands
 # here: it may hold an assumption, as `{ x // P x }`, `PLift P` or a structure with a proof do. A type that holds one belongs into
 # CARRIERS, and its arguments are premises. The walk itself finds a structure of the project with a proof among its own fields.
@@ -389,6 +392,8 @@ PACKAGES = {
         'roots': ('Plans', 'Rules', 'Entry', 'Installed', 'ArmLower', 'Image', 'LeanNative', 'Feas'),
         'build': 'lake build'},
 }
+# Structures that hold the premises of a theorem together. Where a theorem asks for one, each field is read as a premise of its own.
+BUNDLES = ('LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom',)
 # The edges that may be called proved, each with its general theorems. The roles stand in `map.json`, and only the premises of a
 # general theorem count: with another role an open premise would no longer stop the word.
 PROVED = {'print': ['LeanNative.Proofs.verifyModuleRoundtrip_parse_pp']}
@@ -631,6 +636,7 @@ def check(root: Path, data: dict) -> list[str]:
             errors.append(f"{name}: the name says package {package_of(name)}, not {entry['package']}")
         if package_of(name) not in PACKAGES:
             errors.append(f'{name}: unknown package {package_of(name)}')
+    general = {ref['name'] for e in data['edges'] for ref in e.get('theorems', []) if ref['role'] == 'general'}
     for name, t in data['theorems'].items():
         try:
             found = Source.of(root / t['file']).decls.get(lean_name(name), [])
@@ -655,6 +661,10 @@ def check(root: Path, data: dict) -> list[str]:
                 errors.append(f"{name}: premise {p['name']} is called checked ({p['law']}), but CHECKED_IN names no command for {package_of(name)}")
             elif p['law'] == 'gives' and not p['in']:
                 errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is not part of a result")
+            elif p['in'] in BUNDLES and data['laws'][p['law']]['by'] in CLOSED:
+                errors.append(f"{name}: premise {p['name']} : {p['type'][:60]} is a field of {p['in']}, which the theorem assumes; it cannot be closed")
+            if p.get('law') == 'fuel' and p['type'] in FUEL_OF_ONE_RUN and (name in general or not re.search(r'\bexec(Fn|BlockBy)\b', t['gives'])):
+                errors.append(f"{name}: the bound {p['type']} is one for a single run: not for a general theorem, nor for one that gives no run")
     for name, law in data['laws'].items():
         if law['by'] not in GIVERS:
             errors.append(f"law {name}: unknown giver {law['by']}")
@@ -821,6 +831,7 @@ open Lean Meta
 
 def roots : List Name := [ROOTS]
 def shapes : List Name := [SHAPES]
+def bundles : List Name := [BUNDLES]
 def carriers : List Name := [CARRIERS]
 
 /-- Declared in a module whose first name component is one of `roots`. The namespace does not decide this:
@@ -850,6 +861,21 @@ def whole (e : Expr) : MetaM String :=
     let s ← text e
     if s.contains '⋯' then throwError "a statement is cut in print" else return s
 
+def assumption (site : String) (name : Name) (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
+  out.modify (·.push (Json.mkObj [("name", toString name.eraseMacroScopes), ("type", ← text type), ("in", site)]))
+
+/-- The fields of a structure in `bundles`, each as an assumption. -/
+def fields (type : Expr) (out : IO.Ref (Array Json)) : MetaM Unit := do
+  let n := type.getAppFn.constName!
+  let ctor := getStructureCtor (← getEnv) n
+  let t ← instantiateForall (ctor.type.instantiateLevelParams ctor.levelParams type.getAppFn.constLevels!)
+    (type.getAppArgs.extract 0 ctor.numParams)
+  forallTelescope t fun xs _ => do
+    for x in xs do
+      let ty ← inferType x
+      unless ← isProp ty do throwError "{n} has a field that is no assumption"
+      assumption (toString n) (← x.fvarId!.getUserName) ty out
+
 /-- Every assumption on the way to what the statement gives: in front of it, inside it, and inside each
 definition of the project that it uses for what it gives. A name in `shapes` is not entered. `out` gets the assumptions,
 `data` the types of all other arguments, `outside` what the walk does
@@ -864,9 +890,8 @@ partial def walk (site : String) (seen : List Name) (e : Expr) (out : IO.Ref (Ar
       let x := xs[0]!
       let type ← inferType x
       if (← isProp type) || (← carriesLaw type) then
-        let d ← x.fvarId!.getDecl
-        out.modify (·.push (Json.mkObj [("name", toString d.userName.eraseMacroScopes),
-          ("type", ← text type), ("in", site)]))
+        if bundles.any type.consumeMData.isAppOf then fields type.consumeMData out
+        else assumption site (← x.fvarId!.getUserName) type out
       else
         let t ← text type
         data.modify fun d => if d.contains t then d else d.push t
@@ -933,6 +958,7 @@ def read_premises(root: Path, package: dict, theorems: list[str], shapes: list[s
     names = lambda xs: ', '.join('`' + x for x in xs)
     source = (LEAN.replace('IMPORTS', '\n'.join('import ' + m for m in package['imports']))
               .replace('[ROOTS]', f"[{names(package['roots'])}]").replace('[SHAPES]', f'[{names(shapes)}]')
+              .replace('[BUNDLES]', f'[{names(BUNDLES)}]')
               .replace('[CARRIERS]', f'[{names(sorted(CARRIERS))}]')
               .replace('[THEOREMS]', f'[{strings(theorems)}]').replace('[SHAPE_ROWS]', f'[{strings(shapes)}]'))
     with tempfile.TemporaryDirectory() as tmp:

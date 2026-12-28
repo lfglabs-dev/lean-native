@@ -31,6 +31,10 @@ open LeanNative.Transform
     (both are preserved by every default pass, so the index survives composition). -/
 abbrev DeclAdmitted := String → List Param → List Addr → VarEnv → Heap → Prop
 
+/-- `Adm`, for a run that starts with all addresses below `N` allocated. -/
+def startsFrom (N : Nat) (Adm : DeclAdmitted) : DeclAdmitted := fun fn ps roots env h =>
+  Adm fn ps roots env h ∧ N ≤ h.nextAddr
+
 /-- External-call oracle shared by the reference and the optimized program. -/
 abbrev ExtOracle := String → List Val → Heap → (Val → Heap → Prop) → Prop
 

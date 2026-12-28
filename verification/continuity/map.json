@@ -14,6 +14,7 @@
   "  agrees with the premises of its theorems; this page is what the data gives.",
   "- `--check-premises` (needs Lean and a build): Lean reads the hypotheses of each compiled theorem, also those inside the",
   "  definitions of its conclusion, and compares name, place and text with the data, in both directions. It also reads the axioms of each theorem.",
+  "  Where a theorem asks for a structure of `BUNDLES` (`RuntimeLawsFrom`), each field of it is read as a premise of its own.",
   "- A premise that is called closed (given by `step` or `run`) must have, letter by letter, one of the texts in `CLOSED_FORMS` in `proof_map.py`.",
   "  So a law of the runtime or a condition on the program cannot be called closed by a change of this data alone.",
   "- Tables in `proof_map.py` fix what the premise check looks into: `RESULT_SHAPES`, the definitions that describe a",
@@ -409,6 +410,11 @@
      "note": "From LCNF to the emitted LLVM text; scalar functions."
     },
     {
+     "name": "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from",
+     "role": "general",
+     "note": "The same with the weaker laws. Its conditions are about the whole file too, so it applies to none of the 24 programs of the measure."
+    },
+    {
      "name": "LeanNative.Proofs.Ingest.IngestPartWitness.part_sound_callInc",
      "role": "instance",
      "note": "A file that the older theorem refuses, and a function in it to which the new one applies."
@@ -456,6 +462,7 @@
    ],
    "not_covered": [
     "A function that is outside the fragment, or that reaches one outside it. In the 24 programs of `benchmarks/ordinary/programs` that is 527 of 671 native functions: see the measure. The largest causes are a construct outside `declInFragB`, a call that `declCallsOK` refuses, and a world parameter (`IO`). No build says which functions these are.",
+    "From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn` asks its conditions only of what the function reaches, but uses the old laws; `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks its conditions of the whole file. No theorem has both.",
     "A function that reaches one that the driver gave to stock C. `ingest_sound_closed` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part` allows them there, with the premise that the C code of the callee does what its LCNF body says.",
     "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both."
    ],
@@ -601,6 +608,11 @@
      "note": "For every module, also where `nat-countdown-spec` or `range-spec` rewrites a loop. No premise about inlining."
     },
     {
+     "name": "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom",
+     "role": "general",
+     "note": "The same with the weaker laws `ext-rename-from` and `ext-dead-from`, which a function that returns an object of the runtime can meet. So it can speak about a module that calls `get_stdout`. That the C code meets the laws is assumed."
+    },
+    {
      "name": "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own",
      "role": "general",
      "note": "For modules that pass the ownership check and in which these two passes change nothing."
@@ -631,11 +643,6 @@
      "note": "A function that returns its borrowed argument without a reference breaks the row that marks the argument as borrowed. So `array_get_borrowed` and its like have no row. The theorem speaks of this one row only."
     },
     {
-     "name": "LeanNative.Transform.Decision.optimizeWith_fst",
-     "role": "support",
-     "note": "The program is the same whether the driver records decisions or not."
-    },
-    {
      "name": "LeanNative.Transform.optimizeModuleCore_eq",
      "role": "support",
      "note": "`optimizeModuleCore` is the proved function without its statistics."
@@ -661,6 +668,11 @@
      "note": "The theorem used on one run; all premises hold together, for a model of the runtime."
     },
     {
+     "name": "LeanNative.Proofs.Passes.PipelineHeld.printModule_run",
+     "role": "instance",
+     "note": "`optimizeModule_refinesUpFrom` used on one run of a module that calls `get_stdout`, for a model of the runtime."
+    },
+    {
      "name": "LeanNative.Proofs.Passes.PipelineInline.typeModule_run",
      "role": "instance",
      "note": "The same for a module that the check of the first stage refuses."
@@ -669,10 +681,21 @@
      "name": "LeanNative.Proofs.Passes.PipelineInline.typeModule_unguarded",
      "role": "refutation",
      "note": "Without the check the pipeline is wrong for this module."
+    },
+    {
+     "name": "LeanNative.Proofs.Passes.PipelineHeld.printModule_old_premises",
+     "role": "refutation",
+     "note": "For this module no set `A` meets the premises of `optimizeModule_refinesUp`: the old laws are false for a function that returns an object of the runtime."
+    },
+    {
+     "name": "LeanNative.Transform.Decision.optimizeWith_fst",
+     "role": "support",
+     "note": "The program is the same whether the driver records decisions or not."
     }
    ],
    "not_covered": [
-    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both: the first, for a list of names, fails for all 24 programs, because each calls `get_stdout`; the second, with the table in `ownership.json`, for 83 of their 671 native functions.",
+    "No build evaluates `callsLawful` (which outside functions the module calls) or the ownership check in `pipeOwnOK`. `Measure.lean` evaluates both, for lists of names. With the old laws `callsLawful` fails for all 24 programs, because each calls `get_stdout`. With the laws of `optimizeModule_refinesUpFrom` it fails for the 7 programs that read a constant built by `lean_obj_once` and for `kmeans`, which calls runtime functions outside the table, and holds for the other 16 only because `lean_native_rt_apply_*` and compiled functions outside the module (`l_*`) are in the list of functions whose laws are assumed. The ownership check, with the table in `ownership.json`, accepts 83 of their 671 native functions.",
+    "There is no form of the ownership theorem `optimizeModule_modRefinesOn_own` with the weaker laws. `OwnHeldReject.perceus_own_needs_more` shows that `ExtRenameFrom` and the ownership check are not enough for the stage `PerceusReuse`.",
     "When the check of the first stage refuses a module, nothing is inlined in the whole module, and the user is not told."
    ],
    "tests": [
@@ -1186,6 +1209,11 @@
      "role": "general"
     },
     {
+     "name": "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from",
+     "role": "general",
+     "note": "The same with the weaker laws of `optimizeModule_refinesUpFrom`, and without an ownership check. The lowered function itself still calls no runtime function."
+    },
+    {
      "name": "LeanNative.Proofs.Continuity.superset_execFn_eq",
      "role": "general"
     },
@@ -1195,13 +1223,24 @@
      "note": "Smaller fragments."
     },
     {
+     "name": "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from",
+     "role": "support",
+     "note": "Smaller fragments, with the weaker laws."
+    },
+    {
      "name": "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn",
      "role": "support",
      "note": "Smaller fragments."
+    },
+    {
+     "name": "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from",
+     "role": "support",
+     "note": "Smaller fragments, with the weaker laws."
     }
    ],
    "not_covered": [
     "Scalar functions with calls and join points only. No recursion, no closures. Objects: see `heap`.",
+    "A function that calls a runtime function, so also each function that itself prints. The theorems with `_from` admit such a function elsewhere in the module, not in what the lowered function reaches.",
     "No build says which functions are in the fragment. `Measure.lean` does: few are.",
     "The meaning of the LLVM tree is `LLVMAst.execFn`, a model of this project, not a semantics of LLVM made by others."
    ],
@@ -1260,8 +1299,18 @@
      "role": "general"
     },
     {
+     "name": "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from",
+     "role": "general",
+     "note": "The same with the weaker laws of `optimizeModule_refinesUpFrom`, and without an ownership check."
+    },
+    {
      "name": "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem",
      "role": "general"
+    },
+    {
+     "name": "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from",
+     "role": "general",
+     "note": "The same with the weaker laws of `optimizeModule_refinesUpFrom`, and without an ownership check."
     },
     {
      "name": "LeanNative.Proofs.Continuity.sipRoundV1Boxed_pipeline_bytemem_correct",
@@ -1546,6 +1595,21 @@
      "name": "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn",
      "role": "support",
      "note": "From LNIR0 to the text; its premises count at `opt` and `lower`."
+    },
+    {
+     "name": "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from",
+     "role": "support",
+     "note": "The same with the weaker laws, so also for a function in a module that prints. Not for a function that itself prints: lowering has no theorem for calls of runtime functions."
+    },
+    {
+     "name": "LeanNative.Proofs.Continuity.PrintContinuity.mixed_emitted",
+     "role": "instance",
+     "note": "`pipeline_emit_llvm_sim_fn_from` applied to `l_twice`, in a module where another function calls `get_stdout`; the runtime is a model. It says nothing about the code of that other function."
+    },
+    {
+     "name": "LeanNative.Proofs.Continuity.PrintContinuity.mixed_old_premises",
+     "role": "refutation",
+     "note": "For this module no set `A` meets the premises of `pipeline_emit_llvm_sim_fn`."
     }
    ],
    "not_covered": [
@@ -2596,11 +2660,19 @@
  "laws": {
   "ext-rename": {
    "by": "runtime law",
-   "states": "An outside function does the same when the addresses of the heap are renamed. Assumed only for the functions of the set `A` in `calls-in`. False for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer. Read literally, for every `n₀`, also false for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`: they return the address of an object that the Lean runtime holds."
+   "states": "An outside function does the same when the addresses of the heap are renamed, for every start address `n₀`. Assumed only for the functions of the set `A` in `calls-in`. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**: they return the address of an object that the Lean runtime holds, and some `n₀` lets the renaming move it. Also false for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer. For `lean_native_rt_apply_*` it is only assumed."
   },
   "ext-dead": {
    "by": "runtime law",
-   "states": "An outside function does not depend on cells that nobody can reach. Assumed only for the functions of the set `A` in `calls-in`. False for functions that look at addresses. Read literally also false for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`: they return the address of an object that the Lean runtime holds."
+   "states": "An outside function does not depend on cells that nobody can reach, under any renaming of the live ones. Assumed only for the functions of the set `A` in `calls-in`. **False for `lean_native_rt_get_stdout` and `lean_native_rt_get_stderr`**, for the same reason as `ext-rename`, and for functions that look at addresses. For `lean_native_rt_apply_*` it is only assumed."
+  },
+  "ext-rename-from": {
+   "by": "runtime law",
+   "states": "`ExtRenameFrom A ext N`: the law `ext-rename`, but only for renamings that keep every address below `N`. `N` is above the address of each object that the runtime holds before the start. In a model, functions that return such an object meet it (`withHeld_laws`); that the C code of `get_stdout` and `get_stderr` meets it is assumed. False for every `N` for `lean_native_rt_unbox` and `lean_native_rt_unbox_uint32` on a pointer, and for `lean_native_rt_ptr_addr`. False for every `N` also for a function that builds an object after the start and keeps it in the runtime, as `lean_obj_once` does for some constants. **For `lean_native_rt_apply_*` and for compiled functions outside the module it is only assumed**: they run other code, for example the function in a closure, so the law must hold for that code too, and nothing checks it. A closure of `ptrAddrUnsafe` breaks it."
+  },
+  "ext-dead-from": {
+   "by": "runtime law",
+   "states": "`ExtDeadOnFrom A ext N`: the law `ext-dead`, but only for renamings that keep every address below `N`. What `ext-rename-from` says about `get_stdout`, `get_stderr` and `apply_*` holds here too. False for every `N` for functions that compare addresses, when one pointer dangles (`lean_native_rt_ptr_eq` and `lean_native_rt_st_ref_ptr_eq`), for `lean_native_rt_ptr_addr`, which returns the address, and for `lean_native_rt_get_set_stdout`, `_get_set_stderr` and `_get_set_stdin`, which keep their argument in the runtime and return the object kept before. `lean_native_rt_string_dec_eq` and `lean_native_rt_sarray_dec_eq` compare pointers before inspecting their contents. They are conservatively excluded: establishing the law requires an oracle that accounts for the definedness of calls with freed arguments. The pointer-equality counterexample alone does not establish that these two functions violate the law."
   },
   "ext-norm": {
    "by": "runtime law",
@@ -2713,15 +2785,6 @@
     "proved": "no, the Lean kernel checks the theorem again"
    }
   },
-  "mc-gate-accept": {
-   "by": "checked per program",
-   "states": "The function equals the specification of the plan, here `multiplesOf3`. The gate lets the Lean kernel check a proof of `f = s` again, and `accept` asks that `s` is the specification of the plan. `x86-entry accept` runs it.",
-   "checker": {
-    "file": "verification/machine-code/x86-64/entry/Entry/Accept.lean",
-    "symbol": "accept",
-    "proved": "no, the Lean kernel checks the theorem again"
-   }
-  },
   "k-wf": {
    "by": "checked per program",
    "states": "The kernel term is well formed and all its parameters are 64-bit words.",
@@ -2799,7 +2862,7 @@
   },
   "calls-in": {
    "by": "nobody",
-   "states": "The program calls outside only functions of a set `A`, for which the laws are assumed. `optimizeModule_refinesUp` accepts this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the law `ext-dead` is false. It looks at names of calls, not at what a closure holds."
+   "states": "The program calls outside only functions of a set `A`, for which the laws on addresses are assumed. `optimizeModule_refinesUp` and the theorems with `_from` accept this for the module at entry or after the first two stages, the other theorems at entry only. This is a real condition: with all functions in `A` the laws are false. With `ext-rename` and `ext-dead`, `A` must leave out `get_stdout`, so a module that calls an excluded stream getter both at entry and after the first two stages does not pass. With the two `_from` laws `A` can contain it. It looks at names of calls, not at what a closure holds."
   },
   "pipe-own-ok": {
    "by": "nobody",
@@ -2812,6 +2875,14 @@
   "pipe-emit-ok": {
    "by": "nobody",
    "states": "All conditions of the emission theorem at once: ownership check, closed part, lowering fragment, wide signatures."
+  },
+  "opt-lower-ok": {
+   "by": "nobody",
+   "states": "The part of `pipe-lower-ok` that is about lowering: the part of the optimized module that the function reaches is in the fragment of the lowering theorem. No ownership check."
+  },
+  "opt-emit-ok": {
+   "by": "nobody",
+   "states": "`optEmitFnOK`: all decided conditions of `pipeline_emit_llvm_sim_fn_from` about the function. The optimized functions that it reaches are closed under calls, are all in the selected module under distinct names, and are in the lowering fragment (words only); and the module is emitted. No ownership check. `Measure.lean` evaluates it on request; no build does."
   },
   "lower-frag": {
    "by": "nobody",
@@ -2841,9 +2912,17 @@
    "by": "nobody",
    "states": "The function is entered with its parameters bound, owned cells live, and small `Nat`s where the loop passes read them."
   },
+  "adm-start-from": {
+   "by": "nobody",
+   "states": "The entry state of `adm-start`, and in addition the entry allocation frontier is at least `N` (`N ≤ h.nextAddr`). So the objects that the runtime holds are older than the run."
+  },
   "obs-closed": {
    "by": "nobody",
    "states": "What the caller observes does not depend on addresses or on garbage."
+  },
+  "obs-up": {
+   "by": "nobody",
+   "states": "`ObsUp roots Q`: what the caller looks at in the result is kept when more becomes defined. If it accepts one result, it accepts each other one that shows at least the same values for the result and for the objects in `roots`. So it cannot ask for an address, for a cell that is not reachable, or that something is undefined."
   },
   "args-ll": {
    "by": "nobody",
@@ -2962,10 +3041,6 @@
    "by": "nobody",
    "states": "The checker accepts the linked file, as in `mc-image-check`, and the file is for arm64. No command runs it on arm64."
   },
-  "mc-arm-program-check": {
-   "by": "nobody",
-   "states": "The checker of the linked file accepts, the file is for arm64, and a checker of the entry accepts. In `arm64:Entry.receipt_checked` the second one is any function that is handed over, and may accept everything; only `arm64:Entry.receipt_fits` takes `Entry.check` for it. No command runs them on arm64."
-  },
   "mc-entry-check-arm": {
    "by": "nobody",
    "states": "The checker accepts the bytes: first one addition for each move of the plan, then the entry. A plan that writes an array (`objectMoves`) has two: to the elements of the first array object and to the size field of the second. A plan that gives a word (`wordMoves`) has one. No command runs it on arm64."
@@ -2977,15 +3052,6 @@
     "file": "verification/machine-code/image/Image/Check.lean",
     "symbol": "check",
     "proved": "yes, `image:Image.check_sound` and `image:Image.callers_sound`"
-   }
-  },
-  "mc-program-check": {
-   "by": "checked per program",
-   "states": "Both checkers accept, the one of the entry (`mc-entry-check`) and the one of the linked file (`mc-image-check`), and the file is for x86-64. `x86-entry check` runs them for `filterPlan`.",
-   "checker": {
-    "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
-    "symbol": "planChecked",
-    "proved": "yes, `x86:Entry.receipt_checked`"
    }
   },
   "mc-loaded": {
@@ -3020,13 +3086,35 @@
    "by": "runtime law",
    "states": "The machine is one that Linux has set up, as the CPU model describes it: `cpuid` and `xgetbv` answer rightly, on each core."
   },
-  "mc-word-true": {
-   "by": "nobody",
-   "states": "The feature word that the caller passes is true of the processor. For the word that the bytes of `cpu_feature_word` return, `x86:Entry.cpuWord_true` gives this; it needs `mc-cpu-valid` and `mc-caller` itself. `x86:Entry.feature_word_true` is only about the rule `wordOf` that makes the word. That the caller passes the word that was returned is not proved."
-  },
   "mc-total": {
    "by": "nobody",
    "states": "Only one thread runs, no signal comes, and the code after the return ends. The start state is one of the model for ordinary user code (`Valid`, `Plain`). The numbers in the logic of the CPU model fit: the text that it speaks of is short (`X86.Demo.Setting.small`)."
+  },
+  "mc-gate-accept": {
+   "by": "checked per program",
+   "states": "The function equals the specification of the plan, here `multiplesOf3`. The gate lets the Lean kernel check a proof of `f = s` again, and `accept` asks that `s` is the specification of the plan. `x86-entry accept` runs it.",
+   "checker": {
+    "file": "verification/machine-code/x86-64/entry/Entry/Accept.lean",
+    "symbol": "accept",
+    "proved": "no, the Lean kernel checks the theorem again"
+   }
+  },
+  "mc-arm-program-check": {
+   "by": "nobody",
+   "states": "The checker of the linked file accepts, the file is for arm64, and a checker of the entry accepts. In `arm64:Entry.receipt_checked` the second one is any function that is handed over, and may accept everything; only `arm64:Entry.receipt_fits` takes `Entry.check` for it. No command runs them on arm64."
+  },
+  "mc-program-check": {
+   "by": "checked per program",
+   "states": "Both checkers accept, the one of the entry (`mc-entry-check`) and the one of the linked file (`mc-image-check`), and the file is for x86-64. `x86-entry check` runs them for `filterPlan`.",
+   "checker": {
+    "file": "verification/machine-code/x86-64/entry/Entry/Files.lean",
+    "symbol": "planChecked",
+    "proved": "yes, `x86:Entry.receipt_checked`"
+   }
+  },
+  "mc-word-true": {
+   "by": "nobody",
+   "states": "The feature word that the caller passes is true of the processor. For the word that the bytes of `cpu_feature_word` return, `x86:Entry.cpuWord_true` gives this; it needs `mc-cpu-valid` and `mc-caller` itself. `x86:Entry.feature_word_true` is only about the rule `wordOf` that makes the word. That the caller passes the word that was returned is not proved."
   }
  },
  "theorems": {
@@ -3999,7 +4087,7 @@
      "type": "LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h"
     },
     {
-     "law": "obs-closed",
+     "law": "obs-up",
      "name": "a",
      "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
      "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q"
@@ -4222,13 +4310,6 @@
    "premises": [],
    "gives": "¬LeanNative.Proofs.Passes.Own.RowLaw LeanNative.Proofs.Passes.Own.extGiveBorrowed (fn, [{ id := 0, ty := LeanNative.IR.LNIRType.obj, borrow := true }], false)",
    "statement": "c641cb3304f269f7c4db8834cf991102af4b129aca8942df11738e63db997c3b"
-  },
-  "LeanNative.Transform.Decision.optimizeWith_fst": {
-   "file": "LeanNative/Transform/Decision/Pipeline.lean",
-   "package": "main",
-   "premises": [],
-   "gives": "(LeanNative.Transform.Decision.optimizeWith record m).fst = LeanNative.Transform.optimizeModuleCore m",
-   "statement": "b1390c47ad08d5e51a09498c20c4607bfe89619bcb2c9d89ffff5b12499b497f"
   },
   "LeanNative.Transform.optimizeModuleCore_eq": {
    "file": "LeanNative/Transform/Pipeline.lean",
@@ -8190,6 +8271,1006 @@
    "gives": "∃ call, ArmLower.Reaches cpu cpuProg (Entry.WordAnswer (prog xs) s (if call = true then s.pc Unit Unit + 4#64 else (s.regs Unit Unit).regs 30#5)) s",
    "not_audited": "`AxiomAudit` covers the main package only; `--check-premises --package arm64-plans` looks at its axioms.",
    "statement": "fa086402606c10e3d2e304956a3747617e3336729687216e5a953b813c0ce90f"
+  },
+  "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom": {
+   "file": "LeanNative/Proofs/Passes/PipelineUp.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "hX",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "hXD",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "hCalls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A m",
+     "in": "",
+     "law": "calls-in"
+    },
+    {
+     "name": "hN",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "",
+     "law": "ext-norm"
+    },
+    {
+     "name": "hSet",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "",
+     "law": "setter"
+    },
+    {
+     "name": "spec",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt m.externSigs ext",
+     "in": "",
+     "law": "obj-ext"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) m.decls = some d",
+     "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q",
+     "in": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp",
+     "law": "run"
+    }
+   ],
+   "gives": "LeanNative.Proofs.Passes.ObsUp.ModRefinesUp ext (LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm) m (LeanNative.Transform.optimizeModule m).fst",
+   "statement": "ed5740c1e3cded742da24e8b8bc5dff2795a3b5f429532449a321961a70f921a"
+  },
+  "LeanNative.Proofs.Passes.PipelineHeld.printModule_run": {
+   "file": "LeanNative/Proofs/Passes/PipelineHeld.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "∃ d', List.find? (fun x => x.name == \"f\") (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.PipelineHeld.printModule).fst.decls = some d' ∧ LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf LeanNative.Proofs.Passes.PipelineHeld.printExt (LeanNative.Transform.optimizeModule LeanNative.Proofs.Passes.PipelineHeld.printModule).fst) [(0, LeanNative.Semantics.Val.ptr 2)] [] LeanNative.Proofs.Passes.PipelineHeld.printHeap d'.body LeanNative.Proofs.Passes.PipelineHeld.printPost",
+   "statement": "4e4258d9e87730a7041e02f92490a5f9678eb8e95c3b0e4984c489b43f3ce501"
+  },
+  "LeanNative.Proofs.Passes.PipelineHeld.printModule_old_premises": {
+   "file": "LeanNative/Proofs/Passes/PipelineHeld.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "¬(LeanNative.Proofs.Passes.PipelineUp.callsLawful A LeanNative.Proofs.Passes.PipelineHeld.printModule ∧ ((∀ (n₀ : Nat), LeanNative.Proofs.Passes.ExtOn.ExtRenameOn A LeanNative.Proofs.Passes.PipelineHeld.printExt n₀) ∨ LeanNative.Proofs.Passes.DeadRel.ExtDeadOn A LeanNative.Proofs.Passes.PipelineHeld.printExt))",
+   "statement": "fb0b49512b075c43795a07c4dc41656213f4ceab10b05f7fbe81cdd3707941a5"
+  },
+  "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from": {
+   "file": "LeanNative/Proofs/Lowering/PipeLower.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "rename",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "dead",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "calls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A m",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "calls-in"
+    },
+    {
+     "name": "norm",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-norm"
+    },
+    {
+     "name": "setter",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "setter"
+    },
+    {
+     "name": "nat",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt m.externSigs ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "obj-ext"
+    },
+    {
+     "name": "hC",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.optLowerOK m = true",
+     "in": "",
+     "law": "opt-lower-ok"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) m.decls = some d",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.bindParamList d.params vals [] = some env",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args",
+     "in": "",
+     "law": "args-ll"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals",
+     "in": "",
+     "law": "args-norm"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Transform.optimizeModule m).fst).length + 4096 ≤ k",
+     "in": "",
+     "law": "fuel"
+    }
+   ],
+   "gives": "∃ ll, LeanNative.Proofs.Lowering.LowerSim.lowerModuleFrag (LeanNative.Transform.optimizeModule m).fst = some ll ∧ ∀ (fn : String) (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Transform.optimizeModule m).fst).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll llfn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "8784ae4a5d1ca24c1d54903402d7f0e146138aef134d7ad8ab5eafb77ec66fce"
+  },
+  "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from": {
+   "file": "LeanNative/Proofs/Lowering/PipeLowerDecl.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "rename",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "dead",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "calls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A m",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "calls-in"
+    },
+    {
+     "name": "norm",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-norm"
+    },
+    {
+     "name": "setter",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "setter"
+    },
+    {
+     "name": "nat",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt m.externSigs ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "obj-ext"
+    },
+    {
+     "name": "hC",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.optLowerFnOK m fn = true",
+     "in": "",
+     "law": "opt-lower-ok"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) m.decls = some d",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.bindParamList d.params vals [] = some env",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args",
+     "in": "",
+     "law": "args-ll"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals",
+     "in": "",
+     "law": "args-norm"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k",
+     "in": "",
+     "law": "fuel"
+    }
+   ],
+   "gives": "∃ ll, LeanNative.Proofs.Lowering.LowerSim.lowerModuleFrag (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topo (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll llfn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "0d2de80b2633ecc1d2f78f826cfe15fd1a8f8cf103bfb013c497bca3819e3c90"
+  },
+  "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from": {
+   "file": "LeanNative/Proofs/Lowering/PipeLowerJP.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "rename",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "dead",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "calls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A m",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "calls-in"
+    },
+    {
+     "name": "norm",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-norm"
+    },
+    {
+     "name": "setter",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "setter"
+    },
+    {
+     "name": "nat",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt m.externSigs ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "obj-ext"
+    },
+    {
+     "name": "hC",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.optLowerFnJOK m fn = true",
+     "in": "",
+     "law": "opt-lower-ok"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) m.decls = some d",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.bindParamList d.params vals [] = some env",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args",
+     "in": "",
+     "law": "args-ll"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals",
+     "in": "",
+     "law": "args-norm"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k",
+     "in": "",
+     "law": "fuel"
+    }
+   ],
+   "gives": "∃ ll, LeanNative.Proofs.Lowering.LowerSim.lowerModuleFrag (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn ll llfn args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "3c62d6040d13ef2f60e324ebf327d75d9a534c5d8988607f996447a7fb751e93"
+  },
+  "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from": {
+   "file": "LeanNative/Proofs/Lowering/ObjPipe.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "rename",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "dead",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "calls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A m",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "calls-in"
+    },
+    {
+     "name": "norm",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-norm"
+    },
+    {
+     "name": "setter",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "setter"
+    },
+    {
+     "name": "nat",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt m.externSigs ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "obj-ext"
+    },
+    {
+     "name": "hC",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.optLowerFnObjOK m fn = true",
+     "in": "",
+     "law": "opt-lower-ok"
+    },
+    {
+     "name": "hS",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.ObjShims oracle R",
+     "in": "",
+     "law": "obj-shims"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) m.decls = some d",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.bindParamList d.params vals [] = some env",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args",
+     "in": "",
+     "law": "mem-rel"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.ValsBelow vals h.nextAddr",
+     "in": "",
+     "law": "mem-rel"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h mem",
+     "in": "",
+     "law": "mem-rel"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.HInv h",
+     "in": "",
+     "law": "mem-rel"
+    },
+    {
+     "name": "a",
+     "type": "R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body)",
+     "in": "",
+     "law": "obj-shims"
+    }
+   ],
+   "gives": "∃ ll, LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args → LeanNative.Proofs.Lowering.ObjRel.ValsBelow vals h.nextAddr → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h mem → LeanNative.Proofs.Lowering.ObjRel.HInv h → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body) → ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } llfn.params args = some σ ∧ (∀ (j : Nat), LeanNative.Backend.LLVMAst.execBlockBy (LeanNative.Proofs.Lowering.ObjRel.RC oracle ll k) llfn (j + 1) σ entry = LeanNative.Backend.LLVMAst.CalleeRes.returned (some lv) mem') ∧ Q v h' ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' ty v lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem' ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "f0d6758bf4f793723fe98b155d6a632f0f58e3240949e4df8b50cf9ce59cd98e"
+  },
+  "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from": {
+   "file": "LeanNative/Proofs/Continuity/ObjInterproc.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "rename",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "dead",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "calls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A m",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "calls-in"
+    },
+    {
+     "name": "norm",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-norm"
+    },
+    {
+     "name": "setter",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "setter"
+    },
+    {
+     "name": "nat",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt m.externSigs ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "obj-ext"
+    },
+    {
+     "name": "hC",
+     "type": "LeanNative.Proofs.Continuity.optLowerFnObjCallsOK m fn scNames arch = true",
+     "in": "",
+     "law": "opt-lower-ok"
+    },
+    {
+     "name": "hS",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.ObjShims oracle R",
+     "in": "",
+     "law": "obj-shims"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) m.decls = some d",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.bindParamList d.params vals [] = some env",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args",
+     "in": "",
+     "law": "mem-rel"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.ValsBelow vals h.nextAddr",
+     "in": "",
+     "law": "mem-rel"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Continuity.scSubMod (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) scNames)).length ≤ k",
+     "in": "",
+     "law": "fuel"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h mem",
+     "in": "",
+     "law": "mem-rel"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.ObjRel.HInv h",
+     "in": "",
+     "law": "mem-rel"
+    },
+    {
+     "name": "a",
+     "type": "R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body)",
+     "in": "",
+     "law": "obj-shims"
+    }
+   ],
+   "gives": "∃ ll, LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) arch = some ll ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal) (φ : LeanNative.Proofs.Lowering.ObjRel.AddrMap), List.find? (fun x => x.name == fn) m.decls = some d → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.ObjRel.TysO φ (List.map (fun x => x.ty) d.params) vals args → LeanNative.Proofs.Lowering.ObjRel.ValsBelow vals h.nextAddr → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext m) env [] h d.body Q → ∃ d' llfn, List.find? (fun x => x.name == fn) (LeanNative.Transform.optimizeModule m).fst.decls = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) ll.fns = some llfn ∧ ∀ (k : Nat) (mem : LeanNative.Backend.TargetIR.ByteMem) (globals : List (LeanNative.Backend.TargetIR.GlobalSym × BitVec 64)), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Continuity.scSubMod (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule m).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule m).fst)) scNames)).length ≤ k → LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ h mem → LeanNative.Proofs.Lowering.ObjRel.HInv h → R mem (LeanNative.Proofs.Lowering.ObjRel.blocksOf φ h) (LeanNative.Proofs.Lowering.ObjRel.allocBudget d'.body) → ∃ entry σ lv mem' v ty h' φ', llfn.blocks = [entry] ∧ LeanNative.Backend.LLVMAst.bindArgs { globals := globals, mem := mem } llfn.params args = some σ ∧ ⋯ ∧ Q v h' ∧ LeanNative.Proofs.Lowering.ObjRel.VRel φ' ty v lv ∧ LeanNative.Proofs.Lowering.ObjRel.HeapMemS φ' h' mem' ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "ca9161b12b40cd0103f036152a5547640ce7ad70c4d65f7580654343689ae9fb"
+  },
+  "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from": {
+   "file": "LeanNative/Proofs/Continuity/EmitContinuity.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "rename",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "dead",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "calls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A raw",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "calls-in"
+    },
+    {
+     "name": "norm",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-norm"
+    },
+    {
+     "name": "setter",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "setter"
+    },
+    {
+     "name": "nat",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt raw.externSigs ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "obj-ext"
+    },
+    {
+     "name": "hOK",
+     "type": "LeanNative.Proofs.Continuity.optEmitFnOK filePath raw fb fn arch = true",
+     "in": "",
+     "law": "opt-emit-ok"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) raw.decls = some d",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.bindParamList d.params vals [] = some env",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args",
+     "in": "",
+     "law": "args-ll"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals",
+     "in": "",
+     "law": "args-norm"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext raw) env [] h d.body Q",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k",
+     "in": "",
+     "law": "fuel"
+    }
+   ],
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (d : LeanNative.IR.LNIR0.Decl) (roots : List LeanNative.IR.Addr) (env : LeanNative.Semantics.VarEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), List.find? (fun x => x.name == fn) raw.decls = some d → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.OmniEval (LeanNative.Proofs.Passes.ModRefines.progOf ext raw) env [] h d.body Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "87082dc0d9a95300f51943afed1101cfda942f64997ffd571c194f8df925c898"
+  },
+  "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from": {
+   "file": "LeanNative/Proofs/Continuity/IngestEmitContinuity.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "hP",
+     "type": "LeanNative.Proofs.Ingest.ProgInFragment lp callees = true",
+     "in": "",
+     "law": "prog-in-fragment"
+    },
+    {
+     "name": "hPF",
+     "type": "LeanNative.Proofs.Ingest.progSimFrag lp callees = true",
+     "in": "",
+     "law": "prog-sim-frag"
+    },
+    {
+     "name": "hX",
+     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees lp.extCall",
+     "in": "",
+     "law": "ext-results"
+    },
+    {
+     "name": "hO",
+     "type": "LeanNative.Proofs.Ingest.OracleAgree callees lp.extCall (LeanNative.Proofs.Passes.ModRefines.progOf ext raw).extCall",
+     "in": "",
+     "law": "oracle-agree"
+    },
+    {
+     "name": "hShim",
+     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)",
+     "in": "",
+     "law": "shim-agree"
+    },
+    {
+     "name": "hm",
+     "type": "LeanNative.Proofs.Ingest.ingestDecls pkgPfx callees lp.decls = Except.ok raw.decls",
+     "in": "",
+     "law": "driver-list"
+    },
+    {
+     "name": "hs",
+     "type": "LeanNative.Proofs.Ingest.MangleInjective pkgPfx (List.map (fun x => x.name) lp.decls) callees = true",
+     "in": "",
+     "law": "mangle-inj"
+    },
+    {
+     "name": "rename",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtRenameFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-rename-from"
+    },
+    {
+     "name": "dead",
+     "type": "LeanNative.Proofs.Passes.DeadRel.ExtDeadOnFrom A ext N",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-dead-from"
+    },
+    {
+     "name": "calls",
+     "type": "LeanNative.Proofs.Passes.PipelineUp.callsLawful A raw",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "calls-in"
+    },
+    {
+     "name": "norm",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "ext-norm"
+    },
+    {
+     "name": "setter",
+     "type": "LeanNative.Proofs.Passes.ScalarSetter.SetterSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "setter"
+    },
+    {
+     "name": "nat",
+     "type": "LeanNative.Proofs.Passes.NatCountdownSpecProofs.NatShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "nat-shim"
+    },
+    {
+     "name": "range",
+     "type": "LeanNative.Proofs.Passes.RangeSpecRules.RangeShimSpec ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "range-shim"
+    },
+    {
+     "name": "objects",
+     "type": "LeanNative.Proofs.Passes.ObjTypes.ObjExt raw.externSigs ext",
+     "in": "LeanNative.Proofs.Passes.OptStep.RuntimeLawsFrom",
+     "law": "obj-ext"
+    },
+    {
+     "name": "hOK",
+     "type": "LeanNative.Proofs.Continuity.optEmitFnOK filePath raw fb fn arch = true",
+     "in": "",
+     "law": "opt-emit-ok"
+    },
+    {
+     "name": "a",
+     "type": "dL ∈ lp.decls",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d",
+     "in": "",
+     "law": "step"
+    },
+    {
+     "name": "a",
+     "type": "List.find? (fun x => x.name == fn) raw.decls = some d",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "dL.value = Compiler.LCNF.DeclValue.code code",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Ingest.InputsConform dL vals h",
+     "in": "",
+     "law": "inputs-conform"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h",
+     "in": "",
+     "law": "adm-start-from"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q",
+     "in": "",
+     "law": "obs-up"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args",
+     "in": "",
+     "law": "args-ll"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals",
+     "in": "",
+     "law": "args-norm"
+    },
+    {
+     "name": "a",
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q",
+     "in": "",
+     "law": "run"
+    },
+    {
+     "name": "a",
+     "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k",
+     "in": "",
+     "law": "fuel"
+    }
+   ],
+   "gives": "arch ≠ LeanNative.IR.TargetArch.hostUnknown ∧ ∃ llText llSel llEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMLower.lowerModuleChecked (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llSel ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ llEmit = LeanNative.Backend.ExtAttrs.annotateExtAttrs arch llSel ∧ ∀ (dL : Compiler.LCNF.Decl Compiler.LCNF.Purity.impure) (d : LeanNative.IR.LNIR0.Decl) (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL ∈ lp.decls → LeanNative.IR.LCNFIngest.lowerImpureDecl dL pkgPfx 16384 callees = Except.ok d → List.find? (fun x => x.name == fn) raw.decls = some d → dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params vals [] = some env → LeanNative.Proofs.Passes.ModRefines.startsFrom N LeanNative.Proofs.Passes.PipelineUp.startAdm fn d.params roots env h) → LeanNative.Proofs.Passes.ObsUp.ObsUp roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params vals args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm vals → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? fn = some d' ∧ (LeanNative.Transform.optimizeModule raw).fst.findDecl? fn = some d' ∧ d'.params = d.params ∧ List.find? (fun x => x.name == fn) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver fn (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "cca01ea93ce2b1565f60c07b5f75ce187241726c5cd07daa2431bf6ba8cf8da5"
+  },
+  "LeanNative.Proofs.Continuity.PrintContinuity.mixed_emitted": {
+   "file": "LeanNative/Proofs/Continuity/PrintContinuity.lean",
+   "package": "main",
+   "premises": [
+    {
+     "name": "a",
+     "type": "8193 ≤ k",
+     "in": "",
+     "law": "fuel"
+    }
+   ],
+   "gives": "∃ llText llEmit fnEmit, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected \"mixed\" LeanNative.Proofs.Continuity.PrintContinuity.mixedModule []) LeanNative.IR.TargetArch.x86_64 = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == \"l_twice\") llEmit.fns = some fnEmit ∧ ∀ (x : BitVec 64) (k : Nat), 8193 ≤ k → LeanNative.Backend.LLVMAst.execFn llEmit fnEmit [LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 x] (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some (LeanNative.Backend.LLVMAst.LLVMVal.bits LeanNative.Backend.TargetIR.IntWidth.i64 (x + x)))",
+   "statement": "b2177729ac648cb47306728aaf184c441eeb39c38bc1e8bb56a5492995e28133"
+  },
+  "LeanNative.Proofs.Continuity.PrintContinuity.mixed_old_premises": {
+   "file": "LeanNative/Proofs/Continuity/PrintContinuity.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "¬((∀ (n₀ : Nat), LeanNative.Proofs.Passes.ExtOn.ExtRenameOn A LeanNative.Proofs.Passes.PipelineHeld.printExt n₀) ∧ LeanNative.Proofs.Passes.ExtOn.extCallsIn A LeanNative.Proofs.Continuity.PrintContinuity.mixedModule = true)",
+   "statement": "37e08f8b3411a23fd0f70d2089a3384a15b567adb594a9fad5960f6e2730e820"
+  },
+  "LeanNative.Transform.Decision.optimizeWith_fst": {
+   "file": "LeanNative/Transform/Decision/Pipeline.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "(LeanNative.Transform.Decision.optimizeWith record m).fst = LeanNative.Transform.optimizeModuleCore m",
+   "statement": "b1390c47ad08d5e51a09498c20c4607bfe89619bcb2c9d89ffff5b12499b497f"
   }
  },
  "result_shapes": {
@@ -8368,11 +9449,13 @@
   "ingest": [
    "LeanNative.Proofs.Ingest.ingest_validated_unique",
    "LeanNative.Proofs.Ingest.ingest_sound_final",
-   "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn"
+   "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn",
+   "LeanNative.Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from"
   ],
   "opt": [
    "LeanNative.Transform.optimizeModuleCore_eq",
-   "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own"
+   "LeanNative.Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own",
+   "LeanNative.Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom"
   ],
   "cone": [
    "LeanNative.Proofs.Continuity.retained_lookup",
@@ -8385,7 +9468,10 @@
    "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn",
    "LeanNative.Proofs.Lowering.LowerSim.lower_sim_callJ_closed",
    "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ",
-   "LeanNative.Proofs.Continuity.superset_execFn_eq"
+   "LeanNative.Proofs.Continuity.superset_execFn_eq",
+   "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_from",
+   "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from",
+   "LeanNative.Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from"
   ],
   "heap": [
    "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem",
@@ -8403,7 +9489,9 @@
    "LeanNative.Proofs.Continuity.rt_llvm_is_exclusive_unmasked_mutant_refuted",
    "LeanNative.Proofs.Continuity.twoBoxedWordAdmission",
    "LeanNative.Proofs.Continuity.boxedTwoI64Body_omni_distinct",
-   "LeanNative.Proofs.Continuity.twoBoxedAliasedRc1_rejected"
+   "LeanNative.Proofs.Continuity.twoBoxedAliasedRc1_rejected",
+   "LeanNative.Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from",
+   "LeanNative.Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from"
   ],
   "attrs": [
    "LeanNative.Proofs.Continuity.execution_eq",
@@ -8414,7 +9502,8 @@
   "print": [
    "LeanNative.Proofs.verifyModuleRoundtrip_parse_pp",
    "LeanNative.Backend.LLVMAst.ppModule_roundtrip",
-   "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn"
+   "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn",
+   "LeanNative.Proofs.Continuity.pipeline_emit_llvm_sim_fn_from"
   ],
   "object": [
    "LeanNative.Proofs.Continuity.x86Rotl64SipBytes_decoded_correct",
@@ -8515,6 +9604,8 @@
     "pipe-own-ok",
     "pipe-lower-ok",
     "pipe-emit-ok",
+    "opt-lower-ok",
+    "opt-emit-ok",
     "lower-frag",
     "reachable-guard",
     "wide-sigs",
@@ -8577,6 +9668,7 @@
     "inputs-conform",
     "adm",
     "adm-start",
+    "adm-start-from",
     "args-ll",
     "args-norm",
     "mem-rel",
@@ -8589,30 +9681,44 @@
   },
   {
    "id": "observation",
-   "statement": "What the caller looks at depends neither on addresses nor on dead cells.",
-   "where": "`opt`, `par-install`.",
+   "statement": "What the caller looks at depends neither on addresses nor on dead cells. For `ObsUp` also: it does not ask that something is undefined.",
+   "where": "`opt`, `lower`, `heap`, `print`, `ingest`, `par-install`.",
    "if_false": "A program that prints or compares addresses (`ptrAddrUnsafe`, `ptrEq`) can give another result.",
    "today": "Nothing for each program.",
-   "close": "The list of the row `runtime-heap-blind`.",
+   "close": "The lists of the rows `runtime-heap-blind` and `runtime-keeps-held`.",
    "effort": "S",
    "laws": [
-    "obs-closed"
+    "obs-closed",
+    "obs-up"
    ]
   },
   {
    "id": "runtime-heap-blind",
-   "statement": "Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`). In other theorems: they always give the same result, and act one after the other.",
+   "statement": "Outside functions that the program calls do not depend on addresses (`ExtRenameOn`) or on unreachable cells (`ExtDeadOn`), under every renaming. In other theorems: they always give the same result, and act one after the other.",
    "where": "`opt`, `par-install`.",
-   "if_false": "For functions that look at addresses, `ExtDeadOn` is false; then the optimizer theorem says nothing about a program that calls one both on entry and after the first two stages. This holds for `get_stdout`, so for every program that prints with `IO.println` and keeps that call. A wrong result needs code that uses the address; none is known.",
-   "today": "TRUSTED.md names the laws and says that they are false for some functions, among them `get_stdout` and `get_stderr`. The names (also `unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card, and `Measure.lean` has the first six as a list. The compiler has no such list. `RuntimeLawTests.lean` tests the laws on 493 compiled functions; it does not compare the results of the two stream functions. The model never uses an address twice; C does.",
-   "close": "Let the laws speak only of renamings that keep the objects from before the start, so that they can hold for `get_stdout`; the later stages use the law for every `n₀`, so their proofs have to change. Put the list in the compiler and write in the receipt whether the module calls one of them.",
+   "if_false": "For `get_stdout` and `get_stderr` the two laws are false, and for functions that look at addresses. Then the older theorems (`optimizeModule_refinesUp`, `optimizeModule_modRefinesOn_own` and those built on them) say nothing about a program that calls one, so nothing about any program that prints with `IO.println` and keeps that call. A wrong result needs code that uses the address; none is known.",
+   "today": "TRUSTED.md names the laws and says that they are false for some functions, among them `get_stdout` and `get_stderr`. The names (also `unbox` and `unbox_uint32` of a pointer, `ptr_eq`, `st_ref_ptr_eq`; `apply_*` for some closures) are in the spec card. `Measure.lean` has the first six as lists, also excludes `string_dec_eq` and `sarray_dec_eq` as a precaution, and admits otherwise only functions of the table `RuntimeAbi`. The compiler has no such list. `RuntimeLawTests.lean` tests the laws on 493 compiled functions; it does not compare the results of the two stream functions. The model never uses an address twice; C does.",
+   "close": "Use the theorems with `_from` (row `runtime-keeps-held`); the ownership theorem has no such form. Put the list in the compiler and write in the receipt whether the module calls one of the functions.",
    "effort": "S for the list, L for a proof",
    "laws": [
-    "calls-in",
     "ext-rename",
     "ext-dead",
     "extern-det",
     "extern-serial"
+   ]
+  },
+  {
+   "id": "runtime-keeps-held",
+   "statement": "The same two laws, only for renamings that keep all addresses below a number `N` (`ExtRenameFrom`, `ExtDeadOnFrom`). `N` is above each object that the runtime holds before the start. The module calls only functions of a set `A` for which this is assumed.",
+   "where": "`opt`, `lower`, `heap`, `print`, `ingest`: the theorems with `_from` (`optimizeModule_refinesUpFrom` in `opt`).",
+   "if_false": "These theorems say nothing about the module. No wrong output from this is known.",
+   "today": "**Assumed for the C code of every function in `A`.** Proved only for models: `withHeld_laws` for functions that return an object of the runtime. For `get_stdout` and `get_stderr` the laws can hold; that their C code meets them is assumed. For `lean_native_rt_apply_*` they are only assumed: the closure can run any function, and each of the 24 programs of the measure calls `apply_*`. For `unbox` and `unbox_uint32` on a pointer, and for `ptr_eq` and `st_ref_ptr_eq` with a dangling pointer, one of the two is false for every `N`. So it is for `lean_native_rt_ptr_addr`, for `lean_native_rt_get_set_stdout`, `_get_set_stderr` and `_get_set_stdin`, which keep an object in the runtime, and for a constant that `lean_obj_once` builds after the start. `Measure.lean` admits only functions of the table `RuntimeAbi` without these four and without `string_dec_eq` and `sarray_dec_eq` (excluded as a precaution, see the law `ext-dead-from`), constants that exist before the start, and compiled functions. In hybrid mode `allowedFrom` also admits calls to linked Lean library and stock-C fallback functions (`l_*`), whose C code is likewise assumed rather than checked to satisfy the laws. The compiler has no such list, and that the table holds no further counterexample is not proved.",
+   "close": "For `apply_*`, establish that every reachable closure satisfies the required address laws, including its transitive callees and captured state. Checking the names of direct calls or membership of closure targets in the module is insufficient: a closure of `ptrAddrUnsafe` returns an address. The same for the compiled functions `l_*`. Build constants of `lean_obj_once` before the start, or give the laws a state. Then report `callsLawful` in `build-exe`.",
+   "effort": "L",
+   "laws": [
+    "ext-rename-from",
+    "ext-dead-from",
+    "calls-in"
    ]
   },
   {
@@ -8970,27 +10076,61 @@
   "| native | 671 | 5366 |",
   "| native, and `ingest` applies | 144 | 1269 |",
   "| native, and `lower` applies (words only) | 12 | 51 |",
-  "| native, and the condition of `opt` on the module (`callsLawful`) holds | 0 | 0 |",
+  "| native, and the condition of `opt` on the module (`callsLawful`) holds, with the old laws | 0 | 0 |",
+  "| the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 416 | 3531 |",
+  "| the same, if `apply_*` and those compiled functions are left out | 0 | 0 |",
   "| native, and the ownership check of `opt` accepts it, with an empty table | 26 | 114 |",
   "| the same, with the table in `ownership.json` (100 assumed rows) | 83 | 466 |",
   "| native, and `heap` applies, with the same table | 0 | 0 |",
   "| the conditions of `ingest` and `lower` hold, that of `opt` left out | 12 | 51 |",
-  "| **all of `ingest`, `opt`, `lower` apply** | **0** | **0** |",
+  "| **all of `ingest`, `opt`, `lower` apply, with the old laws** | **0** | **0** |",
+  "| **the program meets the conditions of `pipeline_emit_llvm_sim_fn_from`, from LNIR0 to the text, with the new laws** | **8** | **35** |",
+  "| of these, the conditions of `ingest_sound_closed` hold too | 8 | 35 |",
+  "| **of these, in the syntactic direct-call closure of `main` in the optimized module** | **0** | **0** |",
   "",
-  "`ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone the line before the last would be 0 too: that theorem",
+  "`ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone that line would be 0 too: that theorem",
   "asks its conditions of all functions of a file at once, and in all 24 programs some function has a world parameter (`main`,",
-  "`IO`), which is outside its fragment. The condition of `opt` is that the module calls none of the six functions for which the laws on addresses are known to be false, at entry or after the first two stages (`callsLawful` in `optimizeModule_refinesUp`). **It fails for all 24:** each prints, and so calls `get_stdout`, which returns the address of an object that the Lean runtime holds. The theorem speaks of a whole module, so one such call takes away every function. No wrong output from this is known.",
+  "`IO`), which is outside its fragment. The condition of `opt` is that the module calls, at entry or after the first two stages, only functions whose laws on addresses are assumed (`callsLawful`). **With the old laws it fails for all 24:** each prints, and so calls `get_stdout`, which returns the address of an object that the Lean runtime holds. The theorem speaks of a whole module, so one such call takes away every function. No wrong output from this is known.",
   "",
-  "The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the line before the last are",
+  "With the laws of `optimizeModule_refinesUpFrom`, `Measure.lean` rejects the 7 programs whose `__lnir_const_*` wrappers call `lean_obj_once`: an object allocated after entry and kept in a C global breaks the laws for every `N`. It also rejects `kmeans`, because two functions on arrays of `Float` are not in the table `RuntimeAbi`; no counterexample is known for them. For the other 16 programs `callsLawful` holds only because `lean_native_rt_apply_*` and the linked Lean library and fallback functions `l_*` are in the list of functions whose laws are assumed. Their C code is not looked at; one that itself returns an object built by `lean_obj_once` breaks the laws too.",
+  "",
+  "**The new emission theorem** is `pipeline_emit_llvm_sim_fn_from`. 8 functions, one in each of 8 programs, meet the conditions that a program decides. `Measure.lean` evaluates exactly these (it proves in an `example` that they are the premises):",
+  "",
+  "- `callsLawful`: at entry or after the first two stages the module calls outside only functions of a fixed set. In it are: the functions of the table `RuntimeAbi` except `unbox`, `unbox_uint32`, `ptr_eq`, `st_ref_ptr_eq`, `string_dec_eq` and `sarray_dec_eq`; the constants whose object exists before the start; and compiled Lean functions outside the module, by their names `l_*`. Every other name is refused.",
+  "- `optEmitFnOK`: the module is emitted; the optimized functions that the function reaches are closed under calls, native, with distinct names, and in the fragment of words (`callModJOK`, `lowerModuleFrag`).",
+  "",
+  "For these 8 functions `optEmitFnOK` and `callsLawful` hold, while the runtime laws and the entry conditions remain open assumptions. That a program passes these checks of names does not show that the theorem applies to the real runtime. No theorem of its own joins the 8 to their LCNF source; only the conditions on both sides hold (see `ingest`, not covered).",
+  "None of the 8 occurs in the syntactic direct-call closure of `main` in the optimized module. This measurement does not determine reachability through closures, external calls or stock-C code.",
+  "",
+  "The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the line for `lower` are",
   "only two different ones: `isDigit`, and the helper `next` that 11 programs repeat. `lower` is now the narrow place: its theorem without objects",
   "covers no function with an array or a string.",
   "Of the native size, 2431 is in functions whose own body is in the fragment of `ingest`; the largest causes for the rest are",
   "`declInFragB` (a construct outside the fragment, 1759), `declCallsOK` (a call that it refuses, 1300) and world parameters (1126).",
   "A function can have more than one cause.",
   "",
+  "What blocks the 24 programs, counted over the functions in the direct-call closure of `main`: 473 in the source, 98 in the optimized modules. The conditions overlap, and no single repair frees a program.",
+  "",
+  "| programs | what blocks | functions |",
+  "|---|---|---|",
+  "| 24 | `main` is not native in `hybrid`: `closeNativeCone` leaves it to stock C | |",
+  "| 24 | `lower`: a call of a runtime function (with `apply_*`: 24 functions; with `get_stdout` or `get_stderr`: 24) | 98 of 98 |",
+  "| 24 | `lower`: object literal / `rcInc` / branch in a function that uses the heap | 94 / 80 / 80 |",
+  "| 24 | `lower`: call of a function of Lean's library or one that is not native / constant of the module | 57 / 47 |",
+  "| 24 | `opt`: the laws for `apply_*` are only assumed; without them `callsLawful` holds for no program | |",
+  "| 7 | `opt`: a constant that `lean_obj_once` builds after the start | |",
+  "| 3 | `opt`: a runtime function that is not in the table `RuntimeAbi` | |",
+  "| 24 | `ingest`: outside the fragment (string literal 111, world parameter 106, `inc` of a persistent object 80, `dec` with known fields 79, closure call 24) | 327 of 473 |",
+  "| 23 | `lower`: call of a function of the module that uses the heap / join point in a function that uses the heap | 96 / 52 |",
+  "| 21 | `lower`: another operation outside the fragment | 44 |",
+  "| 11 | `ingest`: `del` | 18 |",
+  "| 4 | `reuse` / constructor with more than one scalar byte / read of a wider scalar field | 4 / 10 / 9 |",
+  "| 1 | `ingest`: callee without an entry / box / unbox of a Float | 11 / 5 / 4 |",
+  "",
+  "This table comes from a script that is not in this directory, and no check compares it. It splits the conditions of the theorems by reading: for example, that a function uses the heap is judged by its syntax.",
+  "",
   "What is still missing:",
   "",
-  "- Laws on addresses that hold for `get_stdout` and `get_stderr`. Without them the last line stays 0 for every program that prints.",
   "- The count of instructions in LNIR0 or in the LLVM tree. The command counts LCNF steps.",
   "- Calls of the runtime in the theorems of `heap`. They admit a call only to a native function that uses words alone. So the table",
   "  of ownership does not help there: a function that calls the runtime is refused whatever the table says.",

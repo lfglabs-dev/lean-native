@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = '1ca2eef31ec9994db8b7632988cb4db2408507f7fb4274598921dd29d4b123d3'
+TREE = 'c2a0ad61d6c8c26db73e259d3a26715039f561be674c0efb4c5693818b6717bd'
 MACHINE_TREE = '64f2ac30f46c00e650bcb5e3bfb866c0d78c8fbed16e55dba63acef7f7771389'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -133,11 +133,13 @@ CONTRACTS = PROOF_MAP.report_contracts(PROOF_MAP.load())
 # the map alone.
 REQUIRED = {
     'ingest': {
+        'Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn_from',
         'Proofs.Continuity.lcnf_pipeline_emit_llvm_sim_fn',
         'Proofs.Ingest.ingest_sound_final',
         'Proofs.Ingest.ingest_validated_unique',
     },
     'opt': {
+        'Proofs.Passes.PipelineUp.optimizeModule_refinesUpFrom',
         'Proofs.Passes.InlOwn.optimizeModule_modRefinesOn_own',
         'Transform.optimizeModuleCore_eq',
     },
@@ -148,6 +150,9 @@ REQUIRED = {
         'Proofs.Continuity.retained_lookup',
     },
     'lower': {
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ_from',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_fn_from',
+        'Proofs.Lowering.LowerSim.pipeline_lower_sim_from',
         'Proofs.Continuity.superset_execFn_eq',
         'Proofs.Lowering.LowerSim.lower_sim_callJ_closed',
         'Proofs.Lowering.LowerSim.pipeline_lower_sim',
@@ -155,6 +160,8 @@ REQUIRED = {
         'Proofs.Lowering.LowerSim.pipeline_lower_sim_fnJ',
     },
     'heap': {
+        'Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem_from',
+        'Proofs.Lowering.ObjRel.pipeline_lower_sim_fn_obj_mem_from',
         'Proofs.Continuity.boxedTwoI64Body_omni_distinct',
         'Proofs.Continuity.coreRuntimeShimsLL_parses',
         'Proofs.Continuity.pipeline_lower_sim_fn_obj_calls_mem',
@@ -179,6 +186,7 @@ REQUIRED = {
         'Proofs.Continuity.execution_eq',
     },
     'print': {
+        'Proofs.Continuity.pipeline_emit_llvm_sim_fn_from',
         'Backend.LLVMAst.ppModule_roundtrip',
         'Proofs.Continuity.pipeline_emit_llvm_sim_fn',
         'Proofs.verifyModuleRoundtrip_parse_pp',
@@ -554,7 +562,7 @@ NOT_TRUSTED_FILES = (
 # SHA-256 of TRUSTED.md with the line counts of its entries left out (those must equal the files). No program can tell
 # whether a sentence adds trust, so every change of the text fails until reviewers have read it for that
 # question and the new value is written here by hand. No script updates it.
-TRUSTED_TEXT = '80d9a28db4914b971a307bd3ca97da4c8679eaf7974671ef999ff8fa0923b67e'
+TRUSTED_TEXT = '631444f1c837d6345b741b66ddcdd3a16bce24da9c844f6221cdc3b9d01c0e76'
 # SHA-256 of lakefile.lean, which decides the library of each module. Lake runs it as a program, so reading it for
 # the names of the test modules would not be enough. Reviewers check that no library but `LeanNativeTests` has a
 # module below LeanNative/Tests, then the new value is written here by hand. No script updates it.

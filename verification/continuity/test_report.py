@@ -487,6 +487,25 @@ class ProofMapTests(unittest.TestCase):
             self.expect(f'{premise["type"]} is called closed ({law}), but this text is not in CLOSED_FORMS')
             premise['type'] = text
 
+    def test_assumed_field_cannot_be_called_closed(self):
+        inside = proof_map.BUNDLES[0]
+        premise = next(p for t in self.data['theorems'].values() for p in t['premises'] if p['in'] == inside)
+        for law in ('gives', 'run'):
+            premise['law'], premise['type'] = law, sorted(proof_map.CLOSED_FORMS[law])[0]
+            self.expect(f'is a field of {inside}, which the theorem assumes; it cannot be closed')
+
+    def test_steps_of_one_run_do_not_close_a_general_theorem(self):
+        name = 'LeanNative.Proofs.Lowering.LowerSim.lower_sim_callJ_closed'
+        premise = next(p for p in self.data['theorems'][name]['premises'] if p['law'] == 'fuel')
+        for bound in sorted(proof_map.FUEL_OF_ONE_RUN):
+            premise['type'] = bound
+            self.expect(f'{name}: the bound {bound} is one for a single run')
+
+    def test_steps_of_one_run_need_a_run(self):
+        name = 'LeanNative.Proofs.Continuity.PrintContinuity.mixed_emitted'
+        self.data['theorems'][name]['gives'] = 'True'
+        self.expect(f'{name}: the bound 8193 ≤ k is one for a single run')
+
     def test_condition_cannot_be_hidden_as_a_result(self):
         name = next(n for n in self.data['theorems'] if n.startswith('ThreadRules.'))
         inside = 'ThreadRules.ParCallOK'

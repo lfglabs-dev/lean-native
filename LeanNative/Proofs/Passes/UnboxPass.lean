@@ -33,20 +33,29 @@ def unboxAdm : DeclAdmitted := fun _ _ roots env h =>
   HeapWF h ∧ (∀ x a, env.lookup? x = some (.ptr a) → a < h.nextAddr) ∧
     (∀ r ∈ roots, r < h.nextAddr) ∧ EnvNorm env ∧ HeapNorm h
 
-/-- **UnboxScalarTuple pass soundness** for an address-insensitive, normalizing oracle. -/
-theorem unbox_passSound {ext : ExtOracle} (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m))
+/-- **UnboxScalarTuple pass soundness** for a normalizing oracle that commutes with the renamings which keep the
+    addresses below `N`. The renaming of the proof keeps all addresses below the `nextAddr` of the entry heap. -/
+theorem unbox_passSoundFrom {ext : ExtOracle} {N : Nat} (hX : ∀ n₀, N ≤ n₀ → ∀ m, ExtRename n₀ (progOf ext m))
     (hN : ∀ m, ExtNorm (progOf ext m)) :
-    PassSound ext unboxAdm (fun _ => True) LeanNative.Transform.UnboxScalarTuple.runModule := by
+    PassSound ext (startsFrom N unboxAdm) (fun _ => True) LeanNative.Transform.UnboxScalarTuple.runModule := by
   intro m _
   refine ⟨trivial, ?_⟩
   intro fn d hd
   refine ⟨runDecl d, find_runDecl hd, rfl, ?_⟩
-  rintro roots env h Q ⟨hW, henv, hroots, hNe, hNh⟩ hQ hE
+  rintro roots env h Q ⟨⟨hW, henv, hroots, hNe, hNh⟩, hle⟩ hQ hE
   have hS := unbox_sim (progR := progOf ext m) (progO := progOf ext (runModule m)) rfl rfl
-    (hX h.nextAddr _) (hN _) hE { fuel := dropFuel d.body } (idBelow h.nextAddr) [] env [] h
+    (hX h.nextAddr hle _) (hN _) hE { fuel := dropFuel d.body } (idBelow h.nextAddr) [] env [] h
     ⟨heapRel_init hW, envRel_init henv, fun _ hx => absurd hx List.not_mem_nil, ufacts_empty _ _ _,
       trivial, hNe, hNh, by simp [JpsNorm]⟩
   exact OmniEval.mono hS (fun _ _ hL => lift_obsClosed hQ hroots hL)
+
+/-- **UnboxScalarTuple pass soundness** for an address-insensitive, normalizing oracle. -/
+theorem unbox_passSound {ext : ExtOracle} (hX : ∀ n₀ m, ExtRename n₀ (progOf ext m))
+    (hN : ∀ m, ExtNorm (progOf ext m)) :
+    PassSound ext unboxAdm (fun _ => True) LeanNative.Transform.UnboxScalarTuple.runModule := fun m hm =>
+  ⟨trivial, fun fn d hd =>
+    have ⟨d', hd', hp, hr⟩ := (unbox_passSoundFrom (N := 0) (fun n₀ _ => hX n₀) hN m hm).2 fn d hd
+    ⟨d', hd', hp, fun roots env h Q hA => hr roots env h Q ⟨hA, Nat.zero_le _⟩⟩⟩
 
 /-- The oracle without external results is address-insensitive. -/
 theorem extRename_false (n₀ : Nat) (m : Module) : ExtRename n₀ (progOf (fun _ _ _ _ => False) m) :=
