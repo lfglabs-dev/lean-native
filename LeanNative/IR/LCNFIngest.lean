@@ -964,8 +964,8 @@ structure UserCode where
   equations : NameMap (Array Name) := {}
   /-- Whether there is an `unsafe` definition. -/
   hasUnsafe : Bool := false
-  /-- Whether a part of a library cannot be read. -/
-  unread : Bool := false
+  /-- Whether every definition is refused: a part of a library cannot be read, or a name `_unsafe_rec` is not Lean's. -/
+  refuseAll : Bool := false
 
 /-- What the views have under a name, and whether it is the toolchain's. -/
 def UserCode.find (user : UserCode) (fn : Name) : List (Environment × ConstantInfo × Bool) :=
@@ -981,6 +981,15 @@ def UserCode.isToolchain (user : UserCode) (fn : Name) : Bool :=
 def isUnsafeInfo (env : Environment) (info : ConstantInfo) : Bool :=
   info.isUnsafe && !isCtorIdxImpl env info
 
+/-- Whether `info` has a name `f._unsafe_rec`, but is not what Lean makes for a recursive `f`: a definition with the mark `partial`
+    beside `f`, in the same module. The compiler takes any constant with such a name for the code of `f`. -/
+def isForgedRec (env : Environment) (info : ConstantInfo) : Bool :=
+  match Compiler.isUnsafeRecName? info.name, info with
+  | none, _ => false
+  | some f, .defnInfo d =>
+    !(d.safety == .partial && env.contains f && env.getModuleIdxFor? f == env.getModuleIdxFor? info.name)
+  | some _, _ => true
+
 /-- A definition that is not found counts as `unsafe`. -/
 def UserCode.isUnsafe (user : UserCode) (fn : Name) : Bool :=
   let found := user.find fn
@@ -995,10 +1004,11 @@ def UserCode.read (env : Environment) : IO UserCode := do
     try -- fails if a part of a library is missing
       let full ← importModules env.header.imports {}
       user := { views := [(full, some (← toolchain full)), (env, none)] }
-    catch _ => user := { user with unread := true }
+    catch _ => user := { user with refuseAll := true }
   let add (user : UserCode) (env : Environment) (info : ConstantInfo) : UserCode := Id.run do
     let mut user := user
     if isUnsafeInfo env info then user := { user with hasUnsafe := true }
+    if isForgedRec env info then user := { user with refuseAll := true }
     let link (user : UserCode) (f g : Name) :=
       { user with equations := user.equations.insert f ((user.equations.getD f #[]).push g) }
     -- the compiler can take the code under such a name for a part that it made of any definition
@@ -1018,7 +1028,7 @@ def UserCode.brings (user : UserCode) (fn : Name) : IO (Array Name) := do
   for (env, info, _) in user.find fn do
     next.modify (· ++ (Compiler.getImplementedBy? env fn).toArray ++ (getInitFnNameFor? env fn).toArray)
     if isCtorIdxImpl env info || info matches .thmInfo _ then continue
-    -- a recursive definition is compiled from the first of these
+    -- a recursive definition is compiled from the first of these, which `isForgedRec` has checked
     next.modify (· ++ #[Compiler.mkUnsafeRecName fn].filter env.contains ++ (Compiler.isUnsafeRecName? fn).toArray)
     if let .inductInfo i := info then next.modify (· ++ i.ctors.toArray)
     if let some value := info.value? (allowOpaque := true) then next.modify (· ++ value.getUsedConstants)
@@ -1029,7 +1039,7 @@ def UserCode.brings (user : UserCode) (fn : Name) : IO (Array Name) := do
 def UserCode.reachUnsafe (user : UserCode) (roots : Array Name) : IO (Std.HashSet Name) := do
   let mut usedBy : Std.HashMap Name (Array Name) := {}
   let mut seen : Std.HashSet Name := {}
-  let mut found := if user.unread then #[.anonymous] else #[]
+  let mut found := if user.refuseAll then #[.anonymous] else #[]
   let mut todo := roots
   while !todo.isEmpty do
     let fn := todo.back!
@@ -1060,10 +1070,10 @@ def nameOwner? (env : Environment) : Name → Option Name
 
 /-- The local declarations as ingest and its validator read them, where every one that can hold code of an `unsafe` definition of
     the program or of a library is marked `unsafe`. Nothing changes if there is no such definition and none of the toolchain's can
-    be reached, and every library can be read. Otherwise a definition is accepted if it reaches no `unsafe` definition and its name
-    is none that the compiler makes. A part that the compiler made has no definition: it is accepted if accepted code calls it and
-    the definition in whose name it begins is not refused, or if it is the `_boxed` part of an accepted function and calls no
-    other. -/
+    be reached, every library can be read, and Lean made every definition under a name `_unsafe_rec`. Otherwise a definition is
+    accepted if `reachUnsafe` does not give it and its name is none that the compiler makes. A part that the compiler made has no
+    definition: it is accepted if accepted code calls it and the definition in whose name it begins is not refused, or if it is the
+    `_boxed` part of an accepted function and calls no other. -/
 def policyDecls : CoreM (List (Lean.Compiler.LCNF.Decl .impure)) := do
   let env := (← getEnv).setExporting false
   let decls := ConstFold.localImpureDecls env

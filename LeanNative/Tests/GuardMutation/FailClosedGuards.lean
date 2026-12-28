@@ -164,9 +164,8 @@ section
 def usesCsimp (x : Nat) : Nat := slowAddr x + 1
 end
 
-def other (_ : Nat) : Nat := 0
-@[implemented_by other] def shadowed (_ : Nat) : Nat := 0
-unsafe def shadowed.«_unsafe_rec» (x : Nat) : Nat := (ptrAddrUnsafe x).toNat
+partial def wander (x : Nat) : Nat := if x > 9 then x else wander (addr x + 1)
+def usesWander (x : Nat) : Nat := wander x + 1
 mutual
 @[implemented_by addrImpl] partial def ping (x : Nat) : Nat := pong x
 partial def pong (x : Nat) : Nat := if x > 9 then x else ping (x + 1)
@@ -185,7 +184,7 @@ open LeanNative.Tests.GuardMutation.FailClosedGuards
 
 run_cmd Lean.Elab.Command.liftCoreM do
   policyIs [`usesAddr, `usesAddr._redArg, `usesAddr._boxed, `callsPart, `addUp._at_.addUpImpl.spec_0, `good._redArg, `usesCsimp,
-      `shadowed, `usesPong, `usesOpaque, `usesInit, `usesToolchain]
+      `usesWander, `usesPong, `usesOpaque, `usesInit, `usesToolchain]
     [`callsPlain, `plain, `plain._redArg, `plain._boxed, `addUp, `addUpSafe, `addUp._at_.addUpSafe.spec_0, `usesPartial, `mkSub,
       `Shape.corners, `sameShape]
 
@@ -238,6 +237,18 @@ def good._redArg (n : Nat) : Nat := addr n
 run_cmd Lean.Elab.Command.liftCoreM <| LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`good] []
 "#
 
+/-- Constants under a name `_unsafe_rec` that Lean did not make. No `unsafe` definition can be reached. -/
+def forgedRecs := ["def twin (n : Nat) : Nat := n
+def twin.«_unsafe_rec» (n : Nat) : Nat := n + 2", "def ghost.«_unsafe_rec» (n : Nat) : Nat := n + 2",
+  "axiom Nat.succ.«_unsafe_rec» : Nat → Nat"] ++ ["ghost", "Prod.swap"].map fun f =>
+  s!"run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl <| .mutualDefnDecl [
+  \{ name := `{f}.«_unsafe_rec», levelParams := [], type := .const ``Nat [], value := .lit (.natVal 7), hints := .opaque, safety := .partial }]"
+
+def forgedRecProgram (forged : String) := forged ++ "
+def good (n : Nat) : Nat := n + 1
+run_cmd Lean.Elab.Command.liftCoreM <| LeanNative.Tests.GuardMutation.FailClosedGuards.policyIs [`good] []
+"
+
 /-- Elaborates `text` in `env` and gives the environment after it. -/
 def elaborated (env : Lean.Environment) (text : String) : IO Lean.Environment := do
   let s ← Lean.Elab.IO.processCommands (Lean.Parser.mkInputContext text "program") {} (Lean.Elab.Command.mkState env {} {})
@@ -245,7 +256,7 @@ def elaborated (env : Lean.Environment) (text : String) : IO Lean.Environment :=
     if m.severity == .error then throw <| IO.userError s!"{m.pos.line}: {← m.data.toString}"
   return s.commandState.env
 
-run_cmd for text in [unsafeProgram, projectionProgram, typesProgram, forgedProgram] do discard <| elaborated (← Lean.getEnv) text
+run_cmd for text in [unsafeProgram, projectionProgram, typesProgram, forgedProgram] ++ forgedRecs.map forgedRecProgram do discard <| elaborated (← Lean.getEnv) text
 
 /-- A library of the module system. A file of the module system that imports it does not see `veiledImpl`, nor that it implements
     `veiled`, nor the body of `short`. -/
@@ -289,7 +300,8 @@ public def usesStarted (x : Nat) : Nat := let _ := started; x + 1
 public def good (n : Nat) : Nat := n + 1" [`usesStarted] [`good]
     check `Init "public def unsafeIO.«_unsafe_rec» {α : Type} (_ : IO α) : Except IO.Error α := .error (.userError \"\")
 public def usesRec (x : Nat) : Nat := match unsafeIO.«_unsafe_rec» (pure (x + 10)) with | .ok n => n | .error _ => 0
-public def good (n : Nat) : Nat := n + 1" [`usesRec] [`good]
+public def good (n : Nat) : Nat := n + 1" [`usesRec, `good] []
+    check `Init "public def ghost.«_unsafe_rec» (x : Nat) : Nat := x + 1" [`ghost] []
     IO.FS.removeFile (dir / "GuardLibrary.olean.private")
     check `GuardOver "public def good (n : Nat) : Nat := n + 1" [`good] []
   finally
