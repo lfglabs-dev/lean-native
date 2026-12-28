@@ -112,7 +112,7 @@ example {file : String} {raw : Module} {fb : List (String × String)} {arch : Ta
     Bool.and_self]
 
 /-- The source declarations that `todo` reaches. If the steps end too early, a callee is missing and
-`closedPartOK` fails. -/
+`closedPartOKW` fails. -/
 def reached (ds : List Source) : Nat → List Lean.Name → (seen : List Lean.Name := []) → List Lean.Name
   | 0, _, seen | _, [], seen => seen
   | steps + 1, n :: rest, seen =>
@@ -126,7 +126,7 @@ structure Row where
   name : String
   /-- Size of the source body in LCNF: the unit in which functions are weighed. -/
   size : Nat
-  /-- Conditions that fail. `ingest`: `closedPartOK` of `ingest_sound_closed`, for the functions that this one reaches. -/
+  /-- Conditions that fail. `ingest`: `closedPartOKW` of `ingest_sound_closed_world`, for the functions that this one reaches. -/
   missing : List String
   /-- Why the ingestion theorem does not apply: conditions that this body alone fails. Empty when only a callee fails. -/
   body : List String
@@ -154,14 +154,13 @@ structure Answer where
 
 def failing (conditions : List (String × Bool)) : List String := (conditions.filter (!·.2)).map (·.1)
 
-/-- The conditions of `ProgInFragment` and `progSimFrag` about one declaration of `ds`. -/
+/-- The conditions of `ProgInFragment` and `progSimFragW` about one declaration of `ds`. -/
 def ownFailures (callees : Callees) (ds : List Source) (d : Source) : List String :=
   let sim := match d.value with
-    | .code c => simFrag ds callees 16384 c
+    | .code c => simFragW ds callees 16384 c
     | .extern _ => true
   failing [
-    ("world parameter", d.params.toList.all fun p => notVoidTy p.type), ("simFrag", sim),
-    ("declInFragB", Semantics.LCNFImpure.declInFragB d), ("CalleesCovered", CalleesCovered ds callees d),
+    ("simFragW", sim), ("declInFragB", Semantics.LCNFImpure.declInFragB d), ("CalleesCovered", CalleesCovered ds callees d),
     ("declCallsOK", declCallsOK ds callees d)]
 
 /-- `ownership.json`. Each row is an assumption about the runtime; nothing here proves one. -/
@@ -206,7 +205,7 @@ def ofFile (table : List OwnRow) (file pkgPfx : String) : CoreM Answer := do
         body := ownFailures callees ds d
         reachedFromMain := fromMain.contains sym
         missing := failing [
-          ("native", (sel.findDecl? sym).isSome), ("ingest", closedPartOK pkgPfx callees ds names raw.decls), ("words", words),
+          ("native", (sel.findDecl? sym).isSome), ("ingest", closedPartOKW pkgPfx callees ds names raw.decls), ("words", words),
           ("emission", emissionOK emits opt sel sym),
           ("objects", !words && (pipeLowerFnObjOK sig raw S sym ||
             pipeLowerFnObjCallsOK sig raw S sym (T.filter (· != sym)) arch)),

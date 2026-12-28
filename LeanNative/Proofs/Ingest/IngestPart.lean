@@ -15,6 +15,9 @@ Here the conditions concern only the declarations `keep` and the calls that leav
 * `ingest_sound_closed`: no call goes to another function of the program (`closedOut`). The premises are those of
   `ingest_sound_final` about the runtime, and nothing is asked of the other declarations.
 
+Both ask that no parameter and no variable is a world token. `ingest_sound_part_world` and `ingest_sound_closed_world` do
+not, and the lowered function gets the arguments that are no world tokens (`eraseWorld`). The others follow from them.
+
 `loweredIn` compares the module with the sources through `IngestValidate.validateDecl`, the validator `build-exe` runs.
 -/
 
@@ -59,6 +62,13 @@ theorem findLocalIn_part (keep : List Lean.Name) (ds : List (Decl .impure)) (f :
     intro d _ hd
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hd
     exact hk (hd.2.1 ▸ hd.1.1)
+
+/-- The callees that a function of the part `S` may have: `S` itself, and what `out` allows. -/
+def callable (out : Lean.Name → Bool) (S : List (Decl .impure)) (f : Lean.Name) : Bool :=
+  out f || (findLocalIn S f).isSome
+
+theorem callable_out {out S f} (h : callable out S f = true) (hS : findLocalIn S f = none) : out f = true := by
+  simpa [callable, hS] using h
 
 theorem tabled_filter {callees : List (Lean.Name × CalleeInfo)} {out : Lean.Name → Bool} {f : Lean.Name} {info}
     (h : tabled (callees.filter (out ·.1)) f = some info) : out f = true := by
@@ -170,10 +180,12 @@ def partProg (keep : List Lean.Name) (out : Lean.Name → Bool) (lp : LProg) : L
 
 theorem lcnf_to_part {lp : LProg} {keep : List Lean.Name} {out : Lean.Name → Bool}
     {callees : List (Lean.Name × CalleeInfo)}
-    (hS : ∀ d ∈ part keep lp.decls, declCallsOK (part keep lp.decls) (callees.filter (out ·.1)) d = true)
+    (hS : ∀ d ∈ part keep lp.decls,
+      declCallsOK (part keep lp.decls) (callees.filter (callable out (part keep lp.decls) ·.1)) d = true)
     {ρ : LEnv} {jps : List LJPEntry} {h : Heap} {c : Code .impure} {Q : Val → Heap → Prop}
-    (hev : LCNFEval lp ρ jps h c Q) (hc : CodeCalls (part keep lp.decls) (callees.filter (out ·.1)) c)
-    (hj : JoinsCalls (part keep lp.decls) (callees.filter (out ·.1)) jps) :
+    (hev : LCNFEval lp ρ jps h c Q)
+    (hc : CodeCalls (part keep lp.decls) (callees.filter (callable out (part keep lp.decls) ·.1)) c)
+    (hj : JoinsCalls (part keep lp.decls) (callees.filter (callable out (part keep lp.decls) ·.1)) jps) :
     LCNFEval (partProg keep out lp) ρ jps h c Q := by
   induction hev with
   | ret hx hwf hQ => exact .ret hx hwf hQ
@@ -206,7 +218,7 @@ theorem lcnf_to_part {lp : LProg} {keep : List Lean.Name} {out : Lean.Name → B
         (ihB (declCallsOK_code h5 (hS dd (findLocalIn_mem hf').1)) trivial) fun v hm q => ihK v hm q hk hj
     · rw [ite_eq_right hin] at hf
       obtain ⟨info, ht⟩ := letCallsOK_call hl h1 h3 hf
-      exact .fapExt h1 h2 h3 hf ⟨tabled_filter ht, .inl ⟨dd, body, ρ', h4, h5, h6, hB⟩⟩
+      exact .fapExt h1 h2 h3 hf ⟨callable_out (tabled_filter ht) hf, .inl ⟨dd, body, ρ', h4, h5, h6, hB⟩⟩
         fun v hm q => ihK v hm q hk hj
   | @fapExt ρ jps h d fn args vs k Q Qmid h1 h2 h3 h4 h5 _ ihK =>
     obtain ⟨hk, Γ, dc, hl⟩ := hc.letInv
@@ -215,7 +227,7 @@ theorem lcnf_to_part {lp : LProg} {keep : List Lean.Name} {out : Lean.Name → B
       · exact h4
       · rfl
     obtain ⟨info, ht⟩ := letCallsOK_call hl h1 h3 hf
-    exact .fapExt h1 h2 h3 hf ⟨tabled_filter ht, .inr ⟨h4, h5⟩⟩ fun v hm q => ihK v hm q hk hj
+    exact .fapExt h1 h2 h3 hf ⟨callable_out (tabled_filter ht) hf, .inr ⟨h4, h5⟩⟩ fun v hm q => ihK v hm q hk hj
   | inc h1 h2 h3 _ ih => exact .inc h1 h2 h3 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
   | dec h1 h2 h3 _ ih => exact .dec h1 h2 h3 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
   | delPtr h1 h2 _ ih => exact .delPtr h1 h2 (ih (hc.step fun _ _ => by simp only [callsAux]) hj)
@@ -292,8 +304,30 @@ def partOK (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) (ds : Li
     (keep : List Lean.Name) (out : Lean.Name → Bool) (made : List LNIR0.Decl) : Bool :=
   let S := part keep ds
   ProgInFragment { decls := S } callees && progSimFrag { decls := S } callees &&
-    MangleInjective pkgPfx (S.map (·.name)) callees && S.all (declCallsOK S (callees.filter (out ·.1))) &&
+    MangleInjective pkgPfx (S.map (·.name)) callees && S.all (declCallsOK S (callees.filter (callable out S ·.1))) &&
     loweredIn pkgPfx callees S made
+
+/-- **Checked**: the conditions of `ingest_sound_final_world` for the part `keep`, which calls itself and `out` only. -/
+def partOKW (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) (ds : List (Decl .impure))
+    (keep : List Lean.Name) (out : Lean.Name → Bool) (made : List LNIR0.Decl) : Bool :=
+  let S := part keep ds
+  ProgInFragment { decls := S } callees && progSimFragW { decls := S } callees &&
+    MangleInjective pkgPfx (S.map (·.name)) callees && S.all (declCallsOK S (callees.filter (callable out S ·.1))) &&
+    loweredIn pkgPfx callees S made
+
+theorem partOKW_of_partOK {pkgPfx callees ds keep out made} (h : partOK pkgPfx callees ds keep out made = true) :
+    partOKW pkgPfx callees ds keep out made = true := by
+  simp only [partOK, Bool.and_eq_true] at h
+  simp only [partOKW, Bool.and_eq_true]
+  exact ⟨⟨⟨⟨h.1.1.1.1, progSimFragW_of_progSimFrag h.1.1.1.2⟩, h.1.1.2⟩, h.1.2⟩, h.2⟩
+
+/-- Without a world parameter the lowered function gets all arguments. -/
+theorem partOK_args {pkgPfx callees ds keep out made} (h : partOK pkgPfx callees ds keep out made = true)
+    {d : Decl .impure} (hd : d ∈ part keep ds) {code} (hcode : d.value = .code code) {args : List Val} {ρ : LEnv}
+    (hbind : bindL? d.params.toList args [] = some ρ) : eraseWorld d.params.toList args = args := by
+  simp only [partOK, Bool.and_eq_true] at h
+  exact eraseWorld_noWorld _ _ (fun p hp => notVoidTy_ne ((progSimFrag_decl h.1.1.1.2 hd hcode).1 p hp))
+    (bindL_length _ _ _ _ hbind)
 
 theorem loweredIn_find {pkgPfx callees S made} (h : loweredIn pkgPfx callees S made = true) {d : Decl .impure}
     (hd : d ∈ S) : ∃ dN, lowerImpureDecl d pkgPfx 16384 callees = .ok dN ∧
@@ -341,6 +375,32 @@ theorem loweredIn_ingest {pkgPfx callees S made} (h : loweredIn pkgPfx callees S
 
 /-! ## The theorems -/
 
+/-- **Ingestion of a part, with world tokens.** As `ingest_sound_part`; the lowered function gets the arguments that are
+no world tokens. -/
+theorem ingest_sound_part_world {lp : LProg} {p : ProgEnv} {pkgPfx : String} {callees : List (Lean.Name × CalleeInfo)}
+    {keep : List Lean.Name} {out : Lean.Name → Bool}
+    (hC : partOKW pkgPfx callees lp.decls keep out p.decls = true)
+    (hX : ExtResultsConform callees (srcOut out lp)) (hO : OracleAgree callees (srcOut out lp) (tgtRuns p))
+    (hShim : ShimAgree p) {d : Decl .impure} (hd : d ∈ part keep lp.decls)
+    {code : Code .impure} (hcode : d.value = .code code)
+    {args : List Val} {h : Heap} (hI : InputsConform d args h)
+    {ρ : LEnv} (hbind : bindL? d.params.toList args [] = some ρ)
+    {Q : Val → Heap → Prop} (hev : LCNFEval lp ρ [] h code Q) :
+    ∃ dN envN, p.decls.find? (·.name == mangleDeclName pkgPfx d.name) = some dN ∧
+      bindParamList dN.params (eraseWorld d.params.toList args) [] = some envN ∧ OmniEval p envN [] h dN.body Q ∧
+      ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧
+        OmniEval p envN [] h dN.body (fun v h' => Q v h' ∧ ValConf r v ∧ HeapConf h') := by
+  simp only [partOKW, Bool.and_eq_true] at hC
+  obtain ⟨⟨⟨⟨hP, hF⟩, hM⟩, hCalls⟩, hL⟩ := hC
+  have hCalls := List.all_eq_true.1 hCalls
+  obtain ⟨ds, hds, hfind⟩ := loweredIn_ingest hL
+  obtain ⟨dN, hlow, hdN⟩ := loweredIn_find hL hd
+  have hrun := lcnf_to_part (out := out) hCalls hev (declCallsOK_code hcode (hCalls d hd)) trivial
+  obtain ⟨envN, h1, h2, r, h3, h4⟩ := ingest_sound_final_world (lp := partProg keep out lp)
+    (progN := { decls := ds, extCall := tgtRuns p }) hP hF hX hO (shimAgree_part hfind hShim) hds hM hd hlow hcode
+    hI hbind hrun
+  exact ⟨dN, envN, hdN, h1, omni_of_part hfind h2, r, h3, omni_of_part hfind h4⟩
+
 /-- **Ingestion of a part.** `keep` passes the checks. Then the module runs each of its functions as the source does,
 if the callees outside `keep` do. The other declarations need not be in the fragment, nor in the module. -/
 theorem ingest_sound_part {lp : LProg} {p : ProgEnv} {pkgPfx : String} {callees : List (Lean.Name × CalleeInfo)}
@@ -356,16 +416,8 @@ theorem ingest_sound_part {lp : LProg} {p : ProgEnv} {pkgPfx : String} {callees 
       bindParamList dN.params args [] = some envN ∧ OmniEval p envN [] h dN.body Q ∧
       ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧
         OmniEval p envN [] h dN.body (fun v h' => Q v h' ∧ ValConf r v ∧ HeapConf h') := by
-  simp only [partOK, Bool.and_eq_true] at hC
-  obtain ⟨⟨⟨⟨hP, hF⟩, hM⟩, hCalls⟩, hL⟩ := hC
-  have hCalls := List.all_eq_true.1 hCalls
-  obtain ⟨ds, hds, hfind⟩ := loweredIn_ingest hL
-  obtain ⟨dN, hlow, hdN⟩ := loweredIn_find hL hd
-  have hrun := lcnf_to_part (out := out) hCalls hev (declCallsOK_code hcode (hCalls d hd)) trivial
-  obtain ⟨envN, h1, h2, r, h3, h4⟩ := ingest_sound_final (lp := partProg keep out lp)
-    (progN := { decls := ds, extCall := tgtRuns p }) hP hF hX hO (shimAgree_part hfind hShim) hds hM hd hlow hcode
-    hI hbind hrun
-  exact ⟨dN, envN, hdN, h1, omni_of_part hfind h2, r, h3, omni_of_part hfind h4⟩
+  have h := ingest_sound_part_world (partOKW_of_partOK hC) hX hO hShim hd hcode hI hbind hev
+  rwa [partOK_args hC hd hcode hbind] at h
 
 /-- The symbol that ingest calls for a tabled callee. -/
 def tabledSym (info : CalleeInfo) : String :=
@@ -381,6 +433,15 @@ def closedPartOK (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) (d
     (keep : List Lean.Name) (made : List LNIR0.Decl) : Bool :=
   partOK pkgPfx callees ds keep (closedOut callees ds made) made
 
+/-- **Checked**: `closedPartOK` with world tokens. -/
+def closedPartOKW (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) (ds : List (Decl .impure))
+    (keep : List Lean.Name) (made : List LNIR0.Decl) : Bool :=
+  partOKW pkgPfx callees ds keep (closedOut callees ds made) made
+
+theorem closedPartOKW_of_closedPartOK {pkgPfx callees ds keep made}
+    (h : closedPartOK pkgPfx callees ds keep made = true) : closedPartOKW pkgPfx callees ds keep made = true :=
+  partOKW_of_partOK h
+
 theorem srcOut_closed {callees made} {lp : LProg} {f args h Q}
     (hx : srcOut (closedOut callees lp.decls made) lp f args h Q) : findLocal lp f = none ∧ lp.extCall f args h Q := by
   have hf : findLocal lp f = none := by
@@ -390,6 +451,35 @@ theorem srcOut_closed {callees made} {lp : LProg} {f args h Q}
   rcases hx.2 with ⟨dd, _, _, h1, _⟩ | h1
   · rw [hf] at h1; cases h1
   · exact h1
+
+/-- **Ingestion of a closed part, with world tokens.** As `ingest_sound_closed`; the lowered function gets the arguments
+that are no world tokens. -/
+theorem ingest_sound_closed_world {lp : LProg} {p : ProgEnv} {pkgPfx : String} {callees : List (Lean.Name × CalleeInfo)}
+    {keep : List Lean.Name} (hC : closedPartOKW pkgPfx callees lp.decls keep p.decls = true)
+    (hX : ExtResultsConform callees lp.extCall) (hO : OracleAgree callees lp.extCall p.extCall)
+    (hShim : ShimAgree p) {d : Decl .impure} (hd : d ∈ part keep lp.decls)
+    {code : Code .impure} (hcode : d.value = .code code)
+    {args : List Val} {h : Heap} (hI : InputsConform d args h)
+    {ρ : LEnv} (hbind : bindL? d.params.toList args [] = some ρ)
+    {Q : Val → Heap → Prop} (hev : LCNFEval lp ρ [] h code Q) :
+    ∃ dN envN, p.decls.find? (·.name == mangleDeclName pkgPfx d.name) = some dN ∧
+      bindParamList dN.params (eraseWorld d.params.toList args) [] = some envN ∧ OmniEval p envN [] h dN.body Q ∧
+      ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧
+        OmniEval p envN [] h dN.body (fun v h' => Q v h' ∧ ValConf r v ∧ HeapConf h') := by
+  refine ingest_sound_part_world hC ?_ ?_ hShim hd hcode hI hbind hev
+  · intro f info ht args h Q hA hh hx
+    exact ⟨hx.1, .inr ⟨(srcOut_closed hx).1, hX f info ht args h Q hA hh (srcOut_closed hx).2⟩⟩
+  · intro f info ht args h Q hx
+    have hn : p.decls.find? (·.name == tabledSym info) = none := by
+      have := hx.1
+      simp only [closedOut, Bool.and_eq_true, show tabled callees f = some info from ht, Option.all_some,
+        Option.isNone_iff_eq_none] at this
+      exact this.2
+    have hr := hO f info ht args h Q (srcOut_closed hx).2
+    unfold tabledSym at hn
+    split
+    · rename_i h0; rw [ite_eq_left h0] at hn hr; exact .inr ⟨hn, hr⟩
+    · rename_i h0; rw [ite_eq_right h0] at hn hr; exact .inr ⟨hn, hr⟩
 
 /-- **Ingestion of a closed part.** The premises are the checks for `keep` and the laws of `ingest_sound_final` about the
 runtime. Nothing is asked of the other declarations of the program. -/
@@ -405,19 +495,7 @@ theorem ingest_sound_closed {lp : LProg} {p : ProgEnv} {pkgPfx : String} {callee
       bindParamList dN.params args [] = some envN ∧ OmniEval p envN [] h dN.body Q ∧
       ∃ r, tclsOf? (retTypeExpr (d.params.size + 4) d.type) = some r ∧
         OmniEval p envN [] h dN.body (fun v h' => Q v h' ∧ ValConf r v ∧ HeapConf h') := by
-  refine ingest_sound_part hC ?_ ?_ hShim hd hcode hI hbind hev
-  · intro f info ht args h Q hA hh hx
-    exact ⟨hx.1, .inr ⟨(srcOut_closed hx).1, hX f info ht args h Q hA hh (srcOut_closed hx).2⟩⟩
-  · intro f info ht args h Q hx
-    have hn : p.decls.find? (·.name == tabledSym info) = none := by
-      have := hx.1
-      simp only [closedOut, Bool.and_eq_true, show tabled callees f = some info from ht, Option.all_some,
-        Option.isNone_iff_eq_none] at this
-      exact this.2
-    have hr := hO f info ht args h Q (srcOut_closed hx).2
-    unfold tabledSym at hn
-    split
-    · rename_i h0; rw [ite_eq_left h0] at hn hr; exact .inr ⟨hn, hr⟩
-    · rename_i h0; rw [ite_eq_right h0] at hn hr; exact .inr ⟨hn, hr⟩
+  have h := ingest_sound_closed_world (closedPartOKW_of_closedPartOK hC) hX hO hShim hd hcode hI hbind hev
+  rwa [partOK_args hC hd hcode hbind] at h
 
 end LeanNative.Proofs.Ingest

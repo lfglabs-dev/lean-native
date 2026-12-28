@@ -451,28 +451,32 @@ theorem argsCls_conf {ρ : LEnv} {Γ : TEnv} (hE : EnvConf ρ Γ) :
     obtain ⟨w, hw, ws, hws, rfl⟩ := hv
     exact ⟨ArgConf.of_val (argVal_conf hE hw hca), argsCls_conf hE as hcs hws⟩
 
-theorem argsFit_conf {ρ : LEnv} {Γ : TEnv} (hE : EnvConf ρ Γ) :
-    ∀ (as : List (Arg .impure)) {cs vs}, argsFit (as.map (argCls Γ)) cs = true →
+theorem argsFitKeep_conf {ρ : LEnv} {Γ : TEnv} (hE : EnvConf ρ Γ) :
+    ∀ (as : List (Arg .impure)) {cs vs}, argsFitKeep (as.map (argCls Γ)) cs = true →
       as.mapM (argVal ρ) = some vs → ValsConf cs vs
   | [], cs, vs, hc, hv => by
     cases cs with
     | nil => simp at hv; subst hv; trivial
-    | cons c cs => simp [argsFit] at hc
+    | cons c cs => simp [argsFitKeep] at hc
   | a :: as, cs, vs, hc, hv => by
     cases cs with
-    | nil => simp [argsFit] at hc
+    | nil => simp [argsFitKeep] at hc
     | cons c cs =>
       simp only [List.mapM_cons, bind, Option.bind_eq_some_iff, pure, Option.pure_def, Option.some.injEq] at hv
       obtain ⟨w, hw, ws, hws, rfl⟩ := hv
       simp only [List.map_cons] at hc
       cases hac : argCls Γ a with
-      | none => simp [argsFit, hac] at hc
+      | none => simp [argsFitKeep, hac] at hc
       | some ca =>
-        simp only [argsFit, hac, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hc
-        refine ⟨?_, argsFit_conf hE as hc.2 hws⟩
-        rcases hc.1.2 with rfl | rfl
+        simp only [argsFitKeep, hac, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hc
+        refine ⟨?_, argsFitKeep_conf hE as hc.2 hws⟩
+        rcases hc.1 with rfl | rfl
         · trivial
         · exact ArgConf.of_val (argVal_conf hE hw hac)
+
+theorem argsFit_conf {ρ : LEnv} {Γ : TEnv} (hE : EnvConf ρ Γ) (as : List (Arg .impure)) {cs vs}
+    (hc : argsFit (as.map (argCls Γ)) cs = true) (hv : as.mapM (argVal ρ) = some vs) : ValsConf cs vs :=
+  argsFitKeep_conf hE as (argsFitKeep_of_fit _ _ hc) hv
 
 theorem mapM_argVal_length {ρ : LEnv} : ∀ {as : List (Arg .impure)} {vs}, as.mapM (argVal ρ) = some vs →
     vs.length = as.length
@@ -779,12 +783,17 @@ theorem callOK_local {decls callees Γ dc fn args dd} (h : callOK decls callees 
     (hp : matchScalarPrimOp? fn = none) (hf : findLocalIn decls fn = some dd) :
     ∃ cs r, paramCls? dd.params.toList = some cs ∧
       tclsOf? (retTypeExpr (dd.params.size + 4) dd.type) = some r ∧
-      argsFit (args.toList.map (argCls Γ)) cs = true ∧ dc = r := by
+      argsFitKeep (args.toList.map (argCls Γ)) cs = true ∧
+      (tabled callees fn = none → argsFit (args.toList.map (argCls Γ)) cs = true) ∧ dc = r := by
   simp only [callOK, hp, hf, Option.isSome_none, Bool.false_eq_true, ite_false, localCallOK] at h
   split at h
   · rename_i cs r hc hr
     simp only [Bool.and_eq_true, beq_iff_eq] at h
-    exact ⟨cs, r, hc, hr, h.1, h.2⟩
+    refine ⟨cs, r, hc, hr, ?_, fun hn => ?_, h.2⟩
+    · split at h
+      · exact h.1
+      · exact argsFitKeep_of_fit _ _ h.1
+    · simpa [hn] using h.1
   · simp at h
 
 theorem callOK_ext {decls callees Γ dc fn args} (h : callOK decls callees Γ dc fn args = true)
@@ -1000,10 +1009,10 @@ theorem conform_main {prog : LProg} {callees : List (Lean.Name × CalleeInfo)}
     rw [h1] at hLC
     simp only [letCallsOK] at hLC
     have hf : findLocalIn prog.decls fn = some dd := h4
-    obtain ⟨cs, rt, hcs, hrt, hfit, hdr⟩ := callOK_local hLC (noPrim_of_none h3) hf
+    obtain ⟨cs, rt, hcs, hrt, hfit, -, hdr⟩ := callOK_local hLC (noPrim_of_none h3) hf
     have hdd : dd ∈ prog.decls := List.mem_of_find?_eq_some h4
     obtain ⟨hTb, hCb⟩ := decl_body hP hdd h5 hcs hrt
-    have hvs : ValsConf cs _ := argsFit_conf hEnv _ hfit h2
+    have hvs : ValsConf cs _ := argsFitKeep_conf hEnv _ hfit h2
     have hEnv' := bindL_conf dd.params.toList hcs hvs h6 (show EnvConf [] [] from fun x c hc => by simp [TEnv.cls] at hc)
     exact .fapLocal h1 h2 h3 h4 h5 h6 (ihB _ [] rt 16384 16384 hTb hCb hEnv' (jpsGood_nil _ _ _) hH)
       (fun v hMid hq => ihK v hMid hq.1 _ J r n' m' hT' hC' (hEnv.bind _ (by rw [hdr]; exact hq.2.1)) hJ hq.2.2)

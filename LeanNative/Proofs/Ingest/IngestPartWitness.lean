@@ -63,12 +63,24 @@ theorem part_mangle : MangleInjective "" [`inc64, `callInc] callees = true := by
   simp only [List.map_cons, List.map_nil, mangle_inc64, mangle_callInc]
   decide
 
+/-- A call that both checks of the arguments accept, whether the table has the callee or not. -/
+theorem callOK_both {S C Γ dc fn args dd} (hp : (matchScalarPrimOp? fn).isSome = false)
+    (hf : findLocalIn S fn = some dd) (h : localCallOK dd (tabled C fn).isSome Γ args dc = true) :
+    (callOK S C Γ dc fn args && true) = true := by
+  simp only [callOK, hp, hf, h, Bool.and_true, Bool.false_eq_true, if_false]
+
+theorem callInc_callsOK {S C} (hf : findLocalIn S `inc64 = some sampleImpureAddOneLCNF) :
+    declCallsOK S C callLocalDecl = true := by
+  refine callOK_both (Γ := [(fvA, .word .i64)]) (dc := .word .i64) (args := #[.fvar fvA]) rfl hf ?_
+  cases (tabled C `inc64).isSome <;> rfl
+
 /-- The callee table names no function of the program, so only the declarations decide the calls. -/
 theorem part_ok : closedPartOK "" callees whole.decls keep made.decls = true := by
   have hF : ProgInFragment { decls := [sampleImpureAddOneLCNF, callLocalDecl] } callees = true := by decide
   have hS : progSimFrag { decls := [sampleImpureAddOneLCNF, callLocalDecl] } callees = true := by decide
   have hC : ∀ C, [sampleImpureAddOneLCNF, callLocalDecl].all (declCallsOK [sampleImpureAddOneLCNF, callLocalDecl] C) =
-      true := fun _ => rfl
+      true := fun C => by
+    rw [List.all_cons, List.all_cons, callInc_callsOK rfl]; rfl
   simp only [closedPartOK, partOK, part_decls, hF, hS, hC, part_lowered, Bool.and_true, Bool.true_and]
   exact part_mangle
 
@@ -128,11 +140,11 @@ theorem tabled_callee_rejected (produced : List LNIR0.Decl) :
     simp [hl, hm, hC]
     split <;> rfl
   have ht : tabled (tabledCallees.filter
-      (closedOut tabledCallees whole.decls produced ·.1)) `inc64 = none := by
+      (callable (closedOut tabledCallees whole.decls produced) (part [`callInc] whole.decls) ·.1)) `inc64 = none := by
     cases ht : tabled _ `inc64 with
     | none => rfl
     | some info =>
-      have := tabled_filter ht
+      have := callable_out (tabled_filter ht) rfl
       simp only [closedOut, show findLocalIn whole.decls `inc64 = some sampleImpureAddOneLCNF from rfl,
         Option.isNone_some, Bool.false_and] at this
       cases this

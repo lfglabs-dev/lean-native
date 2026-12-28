@@ -400,17 +400,17 @@
     {
      "name": "LeanNative.Proofs.Ingest.ingest_sound_closed",
      "role": "general",
-     "note": "The meaning is kept, for one function and what it reaches. Nothing is asked of the rest of the file."
+     "note": "The older form, a special case: no function has a world parameter."
     },
     {
      "name": "LeanNative.Proofs.Ingest.ingest_sound_part",
      "role": "general",
-     "note": "The same when the function calls others that are outside the fragment: they become a premise."
+     "note": "The older form of `ingest_sound_part_world`, a special case."
     },
     {
      "name": "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn",
      "role": "general",
-     "note": "From LCNF to the emitted LLVM text, for one function and what it reaches; scalar functions."
+     "note": "The older form of `lcnf_part_emit_llvm_sim_fn_world`, a special case."
     },
     {
      "name": "LeanNative.Proofs.Ingest.ingest_sound_final",
@@ -476,14 +476,60 @@
     {
      "name": "LeanNative.Proofs.Ingest.validateDecl_unique",
      "role": "support"
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.ingest_sound_closed_world",
+     "role": "general",
+     "note": "The strongest form. The meaning is kept, for one function and what it reaches, also when functions have a world parameter (`IO`): ingestion drops it, and the theorem drops its argument. Nothing is asked of the rest of the file."
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.ingest_sound_part_world",
+     "role": "general",
+     "note": "The same when the function calls others that are outside the fragment: they become a premise."
+    },
+    {
+     "name": "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world",
+     "role": "general",
+     "note": "From LCNF to the emitted LLVM text, for scalar functions, which can have a world parameter. The conditions of ingestion are asked only of the selected part, those of optimization and emission of the whole module."
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer",
+     "role": "instance",
+     "note": "A function with a world parameter, called with `◾` for it: the older check refuses this file, the new one accepts it."
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_entry",
+     "role": "instance",
+     "note": "The called function of the same file, whose world parameter ingestion drops."
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.IngestPartWorldWitness.old_check_rejects",
+     "role": "refutation"
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.IngestPartWorldWitness.untabled_call_rejected",
+     "role": "refutation"
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.IngestPartWorldWitness.untabled_part_rejected",
+     "role": "refutation"
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.IngestPartWorldWitness.wrong_class_rejected",
+     "role": "refutation"
+    },
+    {
+     "name": "LeanNative.Proofs.Ingest.IngestPartWorldWitness.polymorphic_world_rejected",
+     "role": "refutation"
     }
    ],
    "not_covered": [
-    "A function that is outside the fragment, or that reaches one outside it. In the 24 programs of `benchmarks/ordinary/programs` that is 544 of 688 native functions: see the measure. The largest causes are a construct outside `declInFragB`, a call that `declCallsOK` refuses, and a world parameter (`IO`). No build says which functions these are.",
-    "From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn` asks its conditions only of what the function reaches, but uses the old laws; `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks its conditions of the whole file. No theorem has both.",
-    "A function that reaches one that the driver gave to stock C. `ingest_sound_closed` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part` allows them there, with the premise that the C code of the callee does what its LCNF body says.",
-    "A native copy of the toolchain's `while` loop (`BuildExe.whileCopies`). Lean marks it `unsafe`, and `ProgInFragment` and `declInFragB` ask for `d.safe = true`, so no theorem about ingestion speaks about the copy itself, and `ingest_sound_closed` does not speak about a function that reaches it (`ingest_sound_part` can, taking the copy's run as a premise). The validator checks it like any other declaration. For a loop that does not end no theorem says anything.",
-    "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both."
+    "A function that is outside the fragment, or that reaches one outside it. In the 24 programs of `benchmarks/ordinary/programs` that is 540 of 688 native functions: see the measure. Only 109 fail by their own body: a construct outside `declInFragB` or `simFragW`, or a copy of the `while` loop; the others reach such a function, for example `IO.print`, which calls a closure. No build says which functions these are.",
+    "From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn_world` asks the conditions of ingestion only of the selected part, but uses the old laws of the runtime. `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks the conditions of ingestion of the whole file. No theorem has both. In both, optimization and emission have premises about the whole module.",
+    "A native copy of the toolchain's `while` loop (`BuildExe.whileCopies`). Lean marks it `unsafe`, and `ProgInFragment` and `declInFragB` ask for `d.safe = true`, so no theorem about ingestion speaks about the copy itself, and `ingest_sound_closed_world` does not speak about a function that reaches it (`ingest_sound_part_world` can, taking the copy's run as a premise). The validator checks it like any other declaration. For a loop that does not end no theorem says anything.",
+    "The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.",
+    "A constructor with two or more bytes of scalar fields, and a read of a scalar field wider than one byte. This is not a missing proof: the source model gives the cell one slot for each byte, the target model wider slots, and the theorem compares the heaps by equality, so it is false there (`refutesProj`, `refutesCtor` and `refutesWide` in `LeanNative/Proofs/Ingest/IngestUnfoldCexScalar.lean`). No wrong output is known.",
+    "A function that reaches one that the driver gave to stock C. `ingest_sound_closed_world` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part_world` allows them there, with the premise that the C code of the callee does what its LCNF body says."
    ],
    "tests": [
     {
@@ -9920,6 +9966,313 @@
    "premises": [],
    "gives": "Option.map (fun x => x.fst) (LeanNative.Semantics.heapReuse LeanNative.Proofs.Lowering.RtSim.oneArray (LeanNative.Semantics.Val.ptr 0) 0 [LeanNative.Semantics.Val.imm 7] []) = some (LeanNative.Semantics.Val.ptr 0) ∧ LeanNative.Proofs.Lowering.RtSim.readsKnown (fun x => false) [] (LeanNative.IR.LNIR0.Code.reuse 1 0 0 [] [] (LeanNative.IR.LNIR0.Code.ret 1)) = false",
    "statement": "81f2a5d4a54e3c7d9f30457d1d21f65444fd7f3f1ec5fcf1b3cb83d8103d4902"
+  },
+  "LeanNative.Proofs.Ingest.ingest_sound_closed_world": {
+   "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "part-closed",
+     "name": "hC",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.closedPartOKW pkgPfx callees lp.decls keep p.decls = true"
+    },
+    {
+     "law": "ext-results",
+     "name": "hX",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees lp.extCall"
+    },
+    {
+     "law": "oracle-agree",
+     "name": "hO",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.OracleAgree callees lp.extCall p.extCall"
+    },
+    {
+     "law": "shim-agree",
+     "name": "hShim",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+    },
+    {
+     "law": "run",
+     "name": "hd",
+     "in": "",
+     "type": "d ∈ LeanNative.Proofs.Ingest.part keep lp.decls"
+    },
+    {
+     "law": "run",
+     "name": "hcode",
+     "in": "",
+     "type": "d.value = Compiler.LCNF.DeclValue.code code"
+    },
+    {
+     "law": "inputs-conform",
+     "name": "hI",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.InputsConform d args h"
+    },
+    {
+     "law": "run",
+     "name": "hbind",
+     "in": "",
+     "type": "LeanNative.Semantics.LCNFImpure.bindL? d.params.toList args [] = some ρ"
+    },
+    {
+     "law": "run",
+     "name": "hev",
+     "in": "",
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+    }
+   ],
+   "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params (LeanNative.Proofs.Ingest.eraseWorld d.params.toList args) [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
+   "statement": "3c9bf0c30a435c6bdb8df9aa9fa09ce3d8a5c740bdc8cafad57bb59e07d85b7e"
+  },
+  "LeanNative.Proofs.Ingest.ingest_sound_part_world": {
+   "file": "LeanNative/Proofs/Ingest/IngestPart.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "part-checked",
+     "name": "hC",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.partOKW pkgPfx callees lp.decls keep out p.decls = true"
+    },
+    {
+     "law": "part-outside",
+     "name": "hX",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees (LeanNative.Proofs.Ingest.srcOut out lp)"
+    },
+    {
+     "law": "part-outside",
+     "name": "hO",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.OracleAgree callees (LeanNative.Proofs.Ingest.srcOut out lp) (LeanNative.Proofs.Ingest.tgtRuns p)"
+    },
+    {
+     "law": "shim-agree",
+     "name": "hShim",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.ShimAgree p"
+    },
+    {
+     "law": "run",
+     "name": "hd",
+     "in": "",
+     "type": "d ∈ LeanNative.Proofs.Ingest.part keep lp.decls"
+    },
+    {
+     "law": "run",
+     "name": "hcode",
+     "in": "",
+     "type": "d.value = Compiler.LCNF.DeclValue.code code"
+    },
+    {
+     "law": "inputs-conform",
+     "name": "hI",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.InputsConform d args h"
+    },
+    {
+     "law": "run",
+     "name": "hbind",
+     "in": "",
+     "type": "LeanNative.Semantics.LCNFImpure.bindL? d.params.toList args [] = some ρ"
+    },
+    {
+     "law": "run",
+     "name": "hev",
+     "in": "",
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+    }
+   ],
+   "gives": "∃ dN envN, List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx d.name) p.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params (LeanNative.Proofs.Ingest.eraseWorld d.params.toList args) [] = some envN ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body Q ∧ ∃ r, LeanNative.Semantics.LCNFImpure.tclsOf? (LeanNative.Semantics.LCNFImpure.retTypeExpr (d.params.size + 4) d.type) = some r ∧ LeanNative.Semantics.OmniEval p envN [] h dN.body fun v h' => Q v h' ∧ LeanNative.Proofs.Ingest.ValConf r v ∧ LeanNative.Proofs.Ingest.HeapConf h'",
+   "statement": "4947221ffdca16ea97a51d5c29749a1aa6bfa177931e88c7fb30eba8214d9510"
+  },
+  "LeanNative.Proofs.Continuity.lcnf_part_emit_llvm_sim_fn_world": {
+   "file": "LeanNative/Proofs/Continuity/IngestPartEmit.lean",
+   "package": "main",
+   "premises": [
+    {
+     "law": "part-closed",
+     "name": "hC",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.closedPartOKW pkgPfx callees lp.decls keep raw.decls = true"
+    },
+    {
+     "law": "run",
+     "name": "hd",
+     "in": "",
+     "type": "dL ∈ LeanNative.Proofs.Ingest.part keep lp.decls"
+    },
+    {
+     "law": "ext-results",
+     "name": "hXc",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.ExtResultsConform callees lp.extCall"
+    },
+    {
+     "law": "oracle-agree",
+     "name": "hO",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.OracleAgree callees lp.extCall (LeanNative.Proofs.Passes.ModRefines.progOf ext raw).extCall"
+    },
+    {
+     "law": "shim-agree",
+     "name": "hShim",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.ShimAgree (LeanNative.Proofs.Passes.ModRefines.progOf ext raw)"
+    },
+    {
+     "law": "ext-rename",
+     "name": "hRen",
+     "in": "",
+     "type": "∀ (n₀ : Nat), LeanNative.Proofs.Passes.ExtOn.ExtRenameOn A ext n₀"
+    },
+    {
+     "law": "calls-in",
+     "name": "hCalls",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.ExtOn.extCallsIn A raw = true"
+    },
+    {
+     "law": "ext-norm",
+     "name": "hNorm",
+     "in": "",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Proofs.Passes.ValNorm.ExtNorm (LeanNative.Proofs.Passes.ModRefines.progOf ext m)"
+    },
+    {
+     "law": "init-ok",
+     "name": "hSet",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.PipelineRefines.InitOK ext (LeanNative.Transform.InlineGuard.runModule raw)"
+    },
+    {
+     "law": "ext-own-sig",
+     "name": "hOwn",
+     "in": "",
+     "type": "LeanNative.Proofs.Passes.Own.ExtOwnSig extSig ext"
+    },
+    {
+     "law": "extern-det",
+     "name": "hDet",
+     "in": "",
+     "type": "∀ (m : LeanNative.IR.LNIR0.Module), LeanNative.Semantics.ExternDet (LeanNative.Proofs.Passes.ModRefines.progOf ext m)"
+    },
+    {
+     "law": "pipe-emit-ok",
+     "name": "hOK",
+     "in": "",
+     "type": "LeanNative.Proofs.Continuity.pipeEmitFnOK extSig filePath raw fb S (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) arch = true"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "",
+     "type": "dL.value = Compiler.LCNF.DeclValue.code code"
+    },
+    {
+     "law": "inputs-conform",
+     "name": "a",
+     "in": "",
+     "type": "LeanNative.Proofs.Ingest.InputsConform dL vals h"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "",
+     "type": "LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ"
+    },
+    {
+     "law": "adm",
+     "name": "a",
+     "in": "",
+     "type": "∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h"
+    },
+    {
+     "law": "obs-closed",
+     "name": "a",
+     "in": "",
+     "type": "LeanNative.Semantics.ObsClosed roots Q"
+    },
+    {
+     "law": "args-ll",
+     "name": "a",
+     "in": "",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) args"
+    },
+    {
+     "law": "args-norm",
+     "name": "a",
+     "in": "",
+     "type": "LeanNative.Proofs.Lowering.LowerSim.ArgsNorm (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals)"
+    },
+    {
+     "law": "run",
+     "name": "a",
+     "in": "",
+     "type": "LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q"
+    },
+    {
+     "law": "fuel",
+     "name": "a",
+     "in": "",
+     "type": "4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k"
+    }
+   ],
+   "gives": "∃ llText llEmit d, LeanNative.Backend.ExtAttrs.emitModuleLLVMExtAttr? (LeanNative.Proofs.Continuity.selected filePath raw fb arch) arch = some llText ∧ LeanNative.Backend.LLVMAst.parseModule llText = some llEmit ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) raw.decls = some d ∧ ∀ (code : Compiler.LCNF.Code Compiler.LCNF.Purity.impure) (roots : List LeanNative.IR.VarId) (ρ : LeanNative.Semantics.LCNFImpure.LEnv) (h : LeanNative.Semantics.Heap) (Q : LeanNative.Semantics.Val → LeanNative.Semantics.Heap → Prop) (vals : List LeanNative.Semantics.Val) (args : List LeanNative.Backend.LLVMAst.LLVMVal), dL.value = Compiler.LCNF.DeclValue.code code → LeanNative.Proofs.Ingest.InputsConform dL vals h → LeanNative.Semantics.LCNFImpure.bindL? dL.params.toList vals [] = some ρ → (∀ (env : LeanNative.Semantics.VarEnv), LeanNative.Semantics.bindParamList d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) [] = some env → LeanNative.Proofs.Passes.InlOwn.pipeOwnAdm (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) d.params roots env h) → LeanNative.Semantics.ObsClosed roots Q → LeanNative.Proofs.Lowering.LowerSim.ArgsLL d.params (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) args → LeanNative.Proofs.Lowering.LowerSim.ArgsNorm (LeanNative.Proofs.Ingest.eraseWorld dL.params.toList vals) → LeanNative.Semantics.LCNFImpure.LCNFEval lp ρ [] h code Q → ∃ d' fnEmit, (LeanNative.Proofs.Continuity.selected filePath raw fb arch).findDecl? (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) = some d' ∧ List.find? (fun x => x.name == LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) llEmit.fns = some fnEmit ∧ ∀ (k : Nat), 4097 * (LeanNative.Proofs.Lowering.LowerSim.topoJ (LeanNative.Proofs.Lowering.LowerSim.subOf (LeanNative.Transform.optimizeModule raw).fst (LeanNative.Proofs.Lowering.LowerSim.closeOver (LeanNative.IR.LCNFIngest.mangleDeclName pkgPfx dL.name) (LeanNative.Transform.optimizeModule raw).fst))).length + 4096 ≤ k → ∃ lv v ty, LeanNative.Backend.LLVMAst.execFn llEmit fnEmit args (k + 1) = LeanNative.Backend.LLVMAst.ExecOutcome.returned (some lv) ∧ Q v h ∧ LeanNative.Proofs.Lowering.LowerSim.ValLL ty v lv ∧ LeanNative.Backend.LLVMLower.llvmTypeOfLNIR ty = LeanNative.Backend.LLVMLower.llvmTypeOfLNIR d'.retTy",
+   "statement": "c9b6a865bf3573f25102dc7fd853283e4256f8cf47353732ca4e853cc673404f"
+  },
+  "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_outer": {
+   "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "∃ dN envN, List.find? (fun x => x.name == \"l_outer\") LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params [LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 x] [] = some envN ∧ LeanNative.Semantics.OmniEval LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt envN [] { } dN.body fun v h' => v = LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 (x + 1#64) ∧ h' = { }",
+   "statement": "2d35713872476e8a3110a3169d7b3e3d3a3ea23af03d2483b06b8b594538e3d1"
+  },
+  "LeanNative.Proofs.Ingest.IngestPartWorldWitness.part_sound_entry": {
+   "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "∃ dN envN, List.find? (fun x => x.name == \"l_entry\") LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt.decls = some dN ∧ LeanNative.Semantics.bindParamList dN.params [LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 x] [] = some envN ∧ LeanNative.Semantics.OmniEval LeanNative.Proofs.Ingest.IngestPartWorldWitness.tgt envN [] { } dN.body fun v h' => v = LeanNative.Semantics.Val.word LeanNative.IR.ScalarTy.i64 (x + 1#64) ∧ h' = { }",
+   "statement": "b80fc8dec196dd4b496a453dc7d98d928a0efff975c781403ff0a28a43d01517"
+  },
+  "LeanNative.Proofs.Ingest.IngestPartWorldWitness.old_check_rejects": {
+   "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "LeanNative.Proofs.Ingest.closedPartOK \"\" LeanNative.Proofs.Ingest.IngestPartWorldWitness.table LeanNative.Proofs.Ingest.IngestPartWorldWitness.src.decls LeanNative.Proofs.Ingest.IngestPartWorldWitness.keepAll made = false",
+   "statement": "03e5eb1a055e9307853088fcc88fc8a886109e176115fb64d87e5eeba5e3365a"
+  },
+  "LeanNative.Proofs.Ingest.IngestPartWorldWitness.untabled_call_rejected": {
+   "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "LeanNative.Proofs.Ingest.ProgInFragment { decls := LeanNative.Proofs.Ingest.IngestPartWorldWitness.src.decls } LeanNative.Proofs.Ingest.IngestSoundWitness.callees = false",
+   "statement": "28e31d96e9bf0bd7f9ad3484ed2ef978a12c7ab9f41424e6f845894f0f314123"
+  },
+  "LeanNative.Proofs.Ingest.IngestPartWorldWitness.untabled_part_rejected": {
+   "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "LeanNative.Proofs.Ingest.closedPartOKW \"\" LeanNative.Proofs.Ingest.IngestSoundWitness.callees LeanNative.Proofs.Ingest.IngestPartWorldWitness.src.decls LeanNative.Proofs.Ingest.IngestPartWorldWitness.keepAll made = false",
+   "statement": "84f311525ba6cf380ac8493bfdc80b4c13541a0f76bb40f8892f3c4c1fb803e5"
+  },
+  "LeanNative.Proofs.Ingest.IngestPartWorldWitness.wrong_class_rejected": {
+   "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "LeanNative.Proofs.Ingest.closedPartOKW \"\" LeanNative.Proofs.Ingest.IngestPartWorldWitness.table LeanNative.Proofs.Ingest.IngestPartWorldWitness.wrongDecls LeanNative.Proofs.Ingest.IngestPartWorldWitness.keepAll made = false",
+   "statement": "d86d0ed7373e9fee4c74fb388ad2507e4598bb72bbb84fa6836d752684446b06"
+  },
+  "LeanNative.Proofs.Ingest.IngestPartWorldWitness.polymorphic_world_rejected": {
+   "file": "LeanNative/Proofs/Ingest/IngestPartWorldWitness.lean",
+   "package": "main",
+   "premises": [],
+   "gives": "LeanNative.Proofs.Ingest.closedPartOKW \"\" LeanNative.Proofs.Ingest.IngestPartWorldWitness.table [LeanNative.Proofs.sampleImpureAddOneLCNF, LeanNative.Proofs.Ingest.IngestSoundWitness.callLocalDecl, LeanNative.Proofs.Ingest.IngestPartWorldWitness.polyDecl] LeanNative.Proofs.Ingest.IngestPartWorldWitness.keepAll made = false",
+   "statement": "207178af9e185a3c5c07c77fd59858debd17c3e11e8bd5e57a89c2d597ec24c1"
   }
  },
  "result_shapes": {
@@ -10281,7 +10634,7 @@
    "where": "`ingest`, `opt`, `cone`, `lower`, `heap`, `attrs`.",
    "if_false": "Nothing goes wrong by itself. The theorem does not apply, and the user is not told.",
    "today": "Evaluated in the kernel for `SipRound` and `inc64`. For other programs `Measure.lean` evaluates them, by compiled code and on request. `MeasureRuntimeCalls.lean` does it for `rtEmitOK`, `countsOK` and `readsOK`. Result for 24 programs: see the measure below.",
-   "close": "Two steps. Admit a world parameter in the theorem of `ingest`: 1126 of the 6174 native steps are in functions that have one; each of them also fails another condition. Whether that failure comes from the world parameter too was not looked at. Report the measure in `build-exe`; for this the definitions must move out of `Proofs/`.",
+   "close": "Two steps. Widen the fragment of `ingest`: the constructs that block the most are `dec` with known fields, `inc` of a persistent object, and closure calls, and the source semantics has no rule for any of them. Report the measure in `build-exe`; for this the definitions must move out of `Proofs/`.",
    "effort": "M for the theorem, M for `build-exe`",
    "laws": [
     "part-closed",
@@ -10311,7 +10664,7 @@
    "statement": "A theorem about the list of all declarations also holds when the driver drops some of them and gives them to stock C.",
    "where": "`ingest`, `cone`.",
    "if_false": "Wrong result, without a message is possible only if a dropped function is treated as something else than an outside call.",
-   "today": "`ingest`: proved for a function that reaches no dropped one (`ingest_sound_closed`). For one that does, `ingest_sound_part` has the statement as a premise. For the cone: `retained_lookup`, `reachable_refused`.",
+   "today": "`ingest`: proved for a function that reaches no dropped one (`ingest_sound_closed_world`). For one that does, `ingest_sound_part_world` has the statement as a premise. For the cone: `retained_lookup`, `reachable_refused`.",
    "close": "For the premise: nothing cheap. It says that stock C keeps the meaning of the dropped function, which is the edge `stock`.",
    "effort": "L",
    "laws": [
@@ -10328,7 +10681,7 @@
    "statement": "The rows of the shared tables are right: type to machine type, primitive to operation, padding, names, signatures of callees and shims.",
    "where": "`ingest`. The validator reads the same tables, so it cannot find an error there.",
    "if_false": "Wrong result, without a message or crash (wrong layout).",
-   "today": "`ingest_sound_closed` covers the rows that its fragment reaches, against `LCNFEval` and `ShimAgree`. The others: tests.",
+   "today": "`ingest_sound_closed_world` covers the rows that its fragment reaches, against `LCNFEval` and `ShimAgree`. The others: tests.",
    "close": "Derive the signature rows from the `@[extern]` declarations of the toolchain in a test, as `check_runtime_abi_sync.py` does for the C side.",
    "effort": "S",
    "edges": [
@@ -10826,7 +11179,7 @@
   "|---|---|---|",
   "| in the program | 801 | 9930 |",
   "| native | 688 | 6174 |",
-  "| native, and `ingest` applies | 144 | 1269 |",
+  "| native, and `ingest` applies | 148 | 1294 |",
   "| native, and `lower` applies (words only) | 12 | 51 |",
   "| native, and the condition of `opt` on the module (`callsLawful`) holds, with the old laws | 0 | 0 |",
   "| the same, with the laws of `optimizeModule_refinesUpFrom`, assumed also for `apply_*` and for compiled functions outside the module | 405 | 3770 |",
@@ -10837,10 +11190,10 @@
   "| the conditions of `ingest` and `lower` hold, that of `opt` left out | 12 | 51 |",
   "| **all of `ingest`, `opt`, `lower` apply, with the old laws** | **0** | **0** |",
   "| **the program meets the conditions of `pipeline_emit_llvm_sim_fn_from`, from LNIR0 to the text, with the new laws** | **7** | **31** |",
-  "| of these, the conditions of `ingest_sound_closed` hold too | 7 | 31 |",
+  "| of these, the conditions of `ingest_sound_closed_world` hold too | 7 | 31 |",
   "| **of these, in the syntactic direct-call closure of `main` in the optimized module** | **0** | **0** |",
   "",
-  "`ingest` stands for the theorem `ingest_sound_closed`. With the older `ingest_sound_final` alone that line would be 0 too: that theorem",
+  "`ingest` stands for the theorem `ingest_sound_closed_world`. With the older `ingest_sound_final` alone, each line that needs `ingest` would be 0: that theorem",
   "asks its conditions of all functions of a file at once, and in all 24 programs some function has a world parameter (`main`,",
   "`IO`), which is outside its fragment. The condition of `opt` is that the module calls, at entry or after the first two stages, only functions whose laws on addresses are assumed (`callsLawful`). **With the old laws it fails for all 24:** each prints, and so calls `get_stdout`, which returns the address of an object that the Lean runtime holds. The theorem speaks of a whole module, so one such call takes away every function. No wrong output from this is known.",
   "",
@@ -10857,9 +11210,9 @@
   "The check `inlineForwardOK` holds for all 24 programs (field `inlines`), so the first stage does inline there. The 12 functions of the line for `lower` are",
   "only two different ones: `isDigit`, and the helper `next` that 11 programs repeat. `lower` is now the narrow place: its theorem without objects",
   "covers no function with an array or a string.",
-  "Of the native size, 2431 is in functions whose own body is in the fragment of `ingest`; the largest causes for the rest are",
-  "`declInFragB` (a construct outside the fragment, or a copy of the `while` loop, 2567), `declCallsOK` (a call that it refuses, 1300) and world parameters (1126).",
-  "A function can have more than one cause.",
+  "Of the native functions, 579 (size 3309) have a body that is in the fragment of `ingest`. The other 109 fail `declInFragB` (103, size 2567: a construct outside",
+  "the fragment, or a copy of the `while` loop) or `simFragW` (10, size 383); 4 fail both. The theorem also needs all that a function reaches, and many of the 579 reach code outside the fragment, for example `IO.print`,",
+  "which calls a closure. Before the theorem admitted world parameters, the two numbers were 370 (2431) and, with all that is reached, 144 (1269).",
   "",
   "What blocks the 24 programs, counted over the functions in the direct-call closure of `main`: 473 in the source, 98 in the optimized modules. The conditions overlap, and no single repair frees a program.",
   "",
@@ -10879,7 +11232,7 @@
   "| 4 | `reuse` / constructor with more than one scalar byte / read of a wider scalar field | 4 / 10 / 9 |",
   "| 1 | `ingest`: callee without an entry / box / unbox of a Float | 11 / 5 / 4 |",
   "",
-  "This table comes from a script that is not in this directory, and no check compares it. It splits the conditions of the theorems by reading: for example, that a function uses the heap is judged by its syntax. It was made on 2026-12-27, before copies of the `while` loop became native, and was not made again. The numbers of functions in the optimized modules are therefore too low. `Measure.lean` shows one change in the first column: with `graph_bfs`, 8 programs now read a constant that `lean_obj_once` builds after the start.",
+  "This table comes from a script that is not in this directory, and no check compares it. It splits the conditions of the theorems by reading: for example, that a function uses the heap is judged by its syntax. It was made on 2026-12-27, before copies of the `while` loop became native and before the theorem of `ingest` admitted world parameters, and was not made again. A world parameter no longer blocks `ingest`. The numbers of functions in the optimized modules are therefore too low. `Measure.lean` shows one change in the first column: with `graph_bfs`, 8 programs now read a constant that `lean_obj_once` builds after the start.",
   "",
   "What is still missing:",
   "",
@@ -10930,7 +11283,7 @@
   {
    "where": "README.md, \"What is proven\"",
    "says": "The ingestion and the default passes preserve \"evaluation outputs on terminating runs\".",
-   "gives": "`ingest_sound_closed` and the `optimizeModule` theorems have premises: laws of the runtime, conditions on the program, conditions at entry. The sentence names none, except \"supported\"."
+   "gives": "`ingest_sound_closed_world` and the `optimizeModule` theorems have premises: laws of the runtime, conditions on the program, conditions at entry. The sentence names none, except \"supported\"."
   },
   {
    "where": "README.md, \"What is proven\"",
