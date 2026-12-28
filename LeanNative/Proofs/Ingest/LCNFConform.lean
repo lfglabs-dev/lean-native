@@ -647,9 +647,9 @@ def ExtResultsConform (callees : List (Lean.Name × CalleeInfo))
   ∀ fn info, tabled callees fn = some info → ∀ args h Q, ExtArgsConf info args → HeapConf h → extL fn args h Q →
     extL fn args h (fun v h' => Q v h' ∧ ValConf (lnirCls info.retTy) v ∧ HeapConf h')
 
-/-- The same for the call of a closure, whose code always returns an object: applied to objects in a heap whose
-    object fields are objects, `applyL` returns an object and leaves such a heap. Assumed, not proved, also for
-    closures of functions of this program. -/
+/-- The same for the call of a closure, whose code returns an object if it returns: when `applyL` allows a call with
+    objects, in a heap whose object fields are objects, the result is an object and the heap it leaves is such a heap.
+    Assumed, not proved, also for closures of functions of this program. It does not say that the call returns. -/
 def ApplyResultsConform (applyL : Val → List Val → Heap → (Val → Heap → Prop) → Prop) : Prop :=
   ∀ f vs h Q, 1 ≤ vs.length → vs.length ≤ LCNFIngest.maxApplyArity → isObjVal f = true →
     (∀ v ∈ vs, isObjVal v = true) → HeapConf h → applyL f vs h Q →

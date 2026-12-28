@@ -76,8 +76,9 @@ def LJPEntry.id : LJPEntry → Lean.FVarId
 
 /-- A program: the local impure declarations, an oracle for every non-local callee (by Lean name), and one
     for the call of a closure (`lean_apply_<n>`). `applyCall f vs h Q`: applying the closure `f` to the `n ≥ 1`
-    arguments `vs` in the heap `h` can only end in `Q`. The oracle stands for everything that such a call
-    runs, also when the code behind the closure is a declaration of this program. -/
+    arguments `vs` in the heap `h` returns, and can only end in `Q`. The oracle stands for everything that such
+    a call runs, also when the code behind the closure is a declaration of this program. For a call that does
+    not return it has to reject every `Q`; nothing here checks that. -/
 structure LProg where
   decls     : List (Decl .impure) := []
   extCall   : Lean.Name → List Val → Heap → (Val → Heap → Prop) → Prop := fun _ _ _ _ => False

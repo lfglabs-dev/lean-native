@@ -445,8 +445,8 @@ theorem noApplyDecl_find {made : List LNIR0.Decl} (h : noApplyDecl made = true) 
   have h1 := List.all_eq_true.1 (List.all_eq_true.1 h d hd) n (List.mem_range.2 (Nat.lt_succ_of_le hn))
   simpa using h1
 
-/-- **Checked**: `keep` passes the checks and calls no other function of the program. The module does not declare the
-runtime functions that call a closure. -/
+/-- **Checked**: `keep` passes the checks and has no direct call of another function of the program. The module does not
+declare the runtime functions that call a closure; this is asked also if `keep` calls none. -/
 def closedPartOK (pkgPfx : String) (callees : List (Lean.Name × CalleeInfo)) (ds : List (Decl .impure))
     (keep : List Lean.Name) (made : List LNIR0.Decl) : Bool :=
   partOK pkgPfx callees ds keep (closedOut callees ds made) made && noApplyDecl made
