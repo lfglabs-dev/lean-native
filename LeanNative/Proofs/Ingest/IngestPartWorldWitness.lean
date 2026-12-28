@@ -214,11 +214,14 @@ theorem part_sound_outer (x : BitVec 64) :
 
 /-! ## Refused -/
 
-theorem untabled_call_rejected : ProgInFragment { decls := src.decls } callees = false := by decide
+/-- `src` with an `entry` that is not `unsafe`, so that only the call without a table entry is wrong. -/
+def safeDecls : List (Decl .impure) := [sampleImpureAddOneLCNF, callLocalDecl, entryDecl, outerDecl]
+
+theorem untabled_call_rejected : ProgInFragment { decls := safeDecls } callees = false := by decide
 
 theorem untabled_part_rejected (made : List LNIR0.Decl) :
-    closedPartOKW "" callees src.decls keepAll made = false := by
-  have h : ProgInFragment { decls := part keepAll src.decls } callees = false := by decide
+    closedPartOKW "" callees safeDecls keepAll made = false := by
+  have h : ProgInFragment { decls := part keepAll safeDecls } callees = false := by decide
   simp only [closedPartOKW, partOKW, h, Bool.false_and]
 
 /-- `src` with `outer a := entry ◾ ◾`. -/
@@ -252,8 +255,7 @@ theorem unmarked_copy_rejected (made : List LNIR0.Decl) :
 
 /-- Only the mark is wrong: the same table takes the same program if `entry` is not `unsafe`. -/
 theorem unmarked_safe_ok :
-    ProgInFragment { decls := [sampleImpureAddOneLCNF, callLocalDecl, entryDecl, outerDecl] } unmarked = true := by
-  decide
+    ProgInFragment { decls := safeDecls } unmarked = true := by decide
 
 /-! ## A loop without end -/
 
