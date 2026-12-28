@@ -226,6 +226,8 @@ import LeanNative.Proofs.Lowering.ObjLawCex
 import LeanNative.Proofs.Lowering.LowerNoAlloca
 import LeanNative.Proofs.Passes.InlRcFree
 import LeanNative.Proofs.Replace.ArrayWrapperProof
+import LeanNative.Proofs.Dataflow.UnifiedAlgebraSoundness
+import LeanNative.Proofs.Passes.KWayLoopReassocProofs
 
 /-!
 # In-Kernel Transitive Axiom Audit (`LeanNative.Proofs.AxiomAudit`)
@@ -3032,6 +3034,54 @@ def pureKernelTheoremsPart2 : List Name :=
   , ``LeanNative.Replace.arrayWrapper_ok
   , ``LeanNative.Replace.contracts_met
   , ``LeanNative.IR.IngestValidate.validatedByAny_eq
+  , ``LeanNative.Dataflow.addCommLaw
+  , ``LeanNative.Dataflow.mulCommLaw
+  , ``LeanNative.Dataflow.xorCommLaw
+  , ``LeanNative.Dataflow.bandCommLaw
+  , ``LeanNative.Dataflow.borCommLaw
+  , ``LeanNative.Dataflow.CommUserMonoid.commLaw
+  , ``LeanNative.Dataflow.stridedLane_eq_laneFold
+  , ``LeanNative.Dataflow.kWayLanes_sound
+  , ``LeanNative.Dataflow.kWaySquareBodyParam2_omni
+  , ``LeanNative.Dataflow.kWaySquareBodyParam4_omni
+  , ``LeanNative.Dataflow.kWaySquareBodyParam4Sound
+  , ``LeanNative.Dataflow.kWaySquareBodySound
+  , ``LeanNative.Dataflow.affineCollapsedBody_omni
+  , ``LeanNative.Dataflow.affineCollapsedBodySound
+  , ``LeanNative.Dataflow.lowerChecked_kWay_preserves
+  , ``LeanNative.Dataflow.checkedKWay_sound
+  , ``LeanNative.Dataflow.checkedKWay_raw_sound
+  , ``LeanNative.Dataflow.checkedKWay_accepts
+  , ``LeanNative.Dataflow.monoidPowSeq_add
+  , ``LeanNative.Dataflow.monoidBinPow_eq_powSeq
+  , ``LeanNative.Dataflow.evalAffine_id
+  , ``LeanNative.Dataflow.evalAffine_comp
+  , ``LeanNative.Dataflow.affineLoop_eq_binPow
+  , ``LeanNative.Dataflow.loop_add
+  , ``LeanNative.Dataflow.loop_stripMine
+  , ``LeanNative.Dataflow.loopBinOp_add_commLaw
+  , ``LeanNative.Dataflow.loopBinOp_xor_commLaw
+  , ``LeanNative.Dataflow.loopBinOp_or_commLaw
+  , ``LeanNative.Dataflow.loopBinOp_and_commLaw
+  , ``LeanNative.Dataflow.loopAcc_strided_get
+  , ``LeanNative.Dataflow.loop_kWayBitVec_sound
+  , ``LeanNative.Dataflow.stmt_stripMine_equiv
+  , ``LeanNative.Dataflow.k_stripMine_denote_eq
+  , ``LeanNative.Dataflow.k_stripMine_check
+  , ``LeanNative.Dataflow.lowerStripMined_exec
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.squareBodyParam_refine
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.squareBodyClosed_refine
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.affineLoopClosed_refine
+  , ``LeanNative.Proofs.Passes.KWayLoopReassocProofs.kwayLoopReassoc_passSound
+  , ``LeanNative.Dataflow.lfsrRec_checked_sound
+  , ``LeanNative.Dataflow.tropMinPathRec_checked_sound
+  , ``LeanNative.Dataflow.tropMaxCritRec_checked_sound
+  , ``LeanNative.Dataflow.false_goal_wrapping_u8_minPlus_not_distrib
+  , ``LeanNative.Dataflow.false_goal_maxPlus_zero_identity_refuted
+  , ``LeanNative.Dataflow.false_goal_nonComm_kWayLanes_refuted
+  , ``LeanNative.Dataflow.false_goal_unchecked_kWayRaw_refuted
+  , ``LeanNative.Transform.Decision.KWayLoopReassoc.traceDecl_fst
+  , ``LeanNative.Transform.Eligible.KWayLoopReassoc.complete
   ]
 
 /-- The part of `pureKernelTheorems` on laws assumed of the runtime and of external functions: something meets each law

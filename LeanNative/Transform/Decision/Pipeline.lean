@@ -2,6 +2,7 @@ import LeanNative.Transform.Pipeline
 import LeanNative.Transform.Decision.CopyForward
 import LeanNative.Transform.Decision.FoldScalarInit
 import LeanNative.Transform.Decision.InlineCases
+import LeanNative.Transform.Decision.KWayLoopReassoc
 import LeanNative.Transform.Decision.NatCountdownSpec
 import LeanNative.Transform.Decision.PerceusReuse
 import LeanNative.Transform.Decision.RangeSpec
@@ -92,6 +93,13 @@ def perceusReuse : RecordedPass where
   same := PerceusReuse.traceModule_fst
   listed _ := listed_overDecls _ _
 
+def kWayLoopReassoc : RecordedPass where
+  pass := { name := "kway-loop-reassoc", runModule := KWayLoopReassoc.runModule }
+  reasons := Explains.codes KWayLoopReassoc.Reason
+  trace := overDecls KWayLoopReassoc.traceDecl
+  same := overDecls_fst KWayLoopReassoc.traceDecl_fst
+  listed _ := listed_overDecls _ _
+
 def wordPeephole : RecordedPass where
   pass := { name := "word-peephole", runModule := WordPeephole.runModule }
   reasons := Explains.codes WordPeephole.Reason
@@ -127,7 +135,7 @@ def signedDivBranch : RecordedPass where
 /-- The passes of `defaultPasses`, in their order. -/
 def recordedPasses : List RecordedPass :=
   [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple, copyForward
-  , unboxScalarTuple, perceusReuse, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
+  , unboxScalarTuple, perceusReuse, kWayLoopReassoc, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem recordedPasses_eq : recordedPasses.map (·.pass) = defaultPasses := rfl

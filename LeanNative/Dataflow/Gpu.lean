@@ -465,7 +465,7 @@ to the standalone scheduler or the separate GPU choice. -/
 def gpuHostSupported : Schedule → Bool
   | .gpuGrid _ | .simd _ => false
   | .parTasks a b => gpuHostSupported a && gpuHostSupported b
-  | .seq | .parChunked _ | .treeReduce _ => true
+  | .seq | .kWay _ | .parChunked _ | .treeReduce _ => true
 
 /-- Preserve CPU work, including siblings of vector proposals. -/
 def gpuHostSchedule : Schedule → Schedule

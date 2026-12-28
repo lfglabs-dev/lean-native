@@ -102,7 +102,7 @@ def program():
     return data
 
 
-TREE = 'baeaa34c0e88a730795c0fed3163e11625b16d9b97c6a56b61c13d32ad58f871'
+TREE = '22ccb83a2eeada1aaef271f3f421c48df79f41e3a4bc9d2945ad70f2d3073f32'
 MACHINE_TREE = '64f2ac30f46c00e650bcb5e3bfb866c0d78c8fbed16e55dba63acef7f7771389'
 DRIVER = 'Driver/BuildExe'
 PIPE = 'Transform/Pipeline'
@@ -907,6 +907,7 @@ def report(artifact_receipt: dict | None = None):
         ('copy-forward', 'CopyForward.runModule'),
         ('unbox-scalar-tuple', 'UnboxScalarTuple.runModule'),
         ('perceus-reuse', 'PerceusReuse.runModule'),
+        ('kway-loop-reassoc', 'KWayLoopReassoc.runModule'),
         ('word-peephole', 'WordPeephole.runModule'),
         ('nat-countdown-spec', 'NatCountdownSpec.runModule'),
         ('range-spec', 'RangeSpec.runModule'),

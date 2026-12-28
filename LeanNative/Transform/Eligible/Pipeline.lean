@@ -2,6 +2,7 @@ import LeanNative.Transform.Pipeline
 import LeanNative.Transform.Eligible.CopyForward
 import LeanNative.Transform.Eligible.FoldRules
 import LeanNative.Transform.Eligible.InlineCases
+import LeanNative.Transform.Eligible.KWayLoopReassoc
 import LeanNative.Transform.Eligible.NatCountdownSpec
 import LeanNative.Transform.Eligible.PerceusReuse
 import LeanNative.Transform.Eligible.RangeSpec
@@ -69,6 +70,10 @@ def perceusReuse : GatedPass := gated { name := "perceus-reuse", runModule := Tr
   (fun _ => PerceusReuse.eligible) (fun _ d => Transform.PerceusReuse.runDecl (Transform.SinkBoxDrop.runDecl d))
   PerceusReuse.runModule_eq (fun _ => PerceusReuse.complete)
 
+def kWayLoopReassoc : GatedPass := gated { name := "kway-loop-reassoc", runModule := Transform.KWayLoopReassoc.runModule }
+  (fun _ => KWayLoopReassoc.eligible) (fun _ => Transform.KWayLoopReassoc.runDecl)
+  (fun _ => rfl) (fun _ => KWayLoopReassoc.complete)
+
 def wordPeephole : GatedPass := gated { name := "word-peephole", runModule := Transform.WordPeephole.runModule }
   (fun _ => WordPeephole.eligible) (fun _ => Transform.WordPeephole.runDecl)
   (fun _ => rfl) (fun _ => WordPeephole.complete)
@@ -96,7 +101,7 @@ def signedDivBranch : GatedPass := gated { name := "signed-div-branch", runModul
 /-- The passes of `defaultPasses`, in their order. -/
 def gatedPasses : List GatedPass :=
   [ inlineCases, copyForward, foldScalarInit, scalarJoinArgs, unboxScalarTuple, copyForward
-  , unboxScalarTuple, perceusReuse, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
+  , unboxScalarTuple, perceusReuse, kWayLoopReassoc, wordPeephole, natCountdownSpec, rangeSpec, signedDivBranch ]
 
 /-- A pass that is added, removed or moved in `defaultPasses` breaks this. -/
 theorem gatedPasses_eq : gatedPasses.map (·.pass) = defaultPasses := rfl

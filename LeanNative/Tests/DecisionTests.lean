@@ -437,10 +437,17 @@ def signedDivPrograms : List Program := [
   rewrites signedDivBranch (divided 7 (.sdiv .i32) [0, 2] <| .letOp 2 i32 (.add .i32) [0, 1] <|
     .letOp 4 i32 (.srem .i32) [3, 2] (.ret 4)) ["word 3 divisor-is-a-nonzero-literal", "word 4 applied"]]
 
+/-! ## kway-loop-reassoc -/
+
+def kWayPrograms : List Program := [
+  rewrites kWayLoopReassoc [decl "f" [] (LeanNative.Dataflow.squareBody 0 8 0)] ["join 0 applied"],
+  leaves kWayLoopReassoc [decl "f" [] (LeanNative.Dataflow.squareBody 0 2 0)] ["join 0 other-shape"],
+  leaves kWayLoopReassoc [decl "f" [word 0] (.ret 0)] []]
+
 /-! ## All programs, all reasons -/
 
 def programs : List Program := inlinePrograms ++ copyPrograms ++ foldPrograms ++ joinPrograms ++ unboxPrograms ++
-  perceusPrograms ++ peepholePrograms ++ countdownPrograms ++ rangePrograms ++ signedDivPrograms
+  perceusPrograms ++ kWayPrograms ++ peepholePrograms ++ countdownPrograms ++ rangePrograms ++ signedDivPrograms
 
 run_cmd
   for p in programs do
