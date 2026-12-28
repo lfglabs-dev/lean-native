@@ -34,10 +34,9 @@ only, so a dependency's declarations are never validated as local, whatever thei
 (`Tests/IngestCliGateTests` check 10).
 
 Enforcement scope: every ingesting arm of the `lean-native` executable (`Driver.Main.runMain`) runs
-`ingestValidatedModule`. The library functions `LCNFIngest.ingestLocalImpureModule`,
-`Census.censusCore` / `runCensus` / `planSourceFile` / `planRowProgram`,
-`Optimize.runOptimizePipeline` and `BuildExe.classifyFromIngested` remain unvalidated; no CLI arm
-calls them.
+`ingestValidatedModule`, and so does the library function `Optimize.runOptimizePipeline`. The library functions
+`LCNFIngest.ingestLocalImpureModule`, `Census.censusCore` / `runCensus` / `planSourceFile` /
+`planRowProgram` and `BuildExe.classifyFromIngested` remain unvalidated; no CLI arm calls them.
 -/
 
 namespace LeanNative.IR.IngestValidate
@@ -537,6 +536,8 @@ def ingestValidatedModule (moduleName : String := "LeanNative.Ingested") (pkgPfx
     (mutate : LNIR0.Module → LNIR0.Module := id) (refuseCollisions : Bool := true)
     (loops : List Name := []) : CoreM (LNIR0.Module × List (String × String) × List String) := do
   let env ← getEnv
+  if let some (key, name) := ConstFold.misplaced? env then
+    throwError "[lean-native] fail-closed: the compiler's code of '{name}' is stored under the name '{key}'"
   let impureDecls := (impureExt.getState env).toList.map (·.2)
   let names := impureDecls.map (·.name)
   if let some (sym, decl) ← toolchainSymbolCollision? env names then

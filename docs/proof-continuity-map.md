@@ -148,7 +148,7 @@ Done by:
 
 - `ingestValidatedModule` in `LeanNative/IR/IngestValidate.lean`, called from `ingestValidatedForMode`
 - `ingestLocalImpureModule` in `LeanNative/IR/LCNFIngest.lean`, called from `ingestValidatedModule`: reads what Lean's compiler stored in `impureExt`
-- `whileCopies` in `LeanNative/Driver/BuildExe.lean`, called from `acceptedCopies`: decides which copies of the toolchain's `while` loop are read although Lean marks them `unsafe`: a second compile of the definition that reaches the copy must give the same code
+- `whileCopies` in `LeanNative/Driver/BuildExe.lean`, called from `acceptedCopies`: decides which copies of the toolchain's `while` loop are read although Lean marks them `unsafe`: a second compile of the definition that reaches the copy must give the same code, and must have made a copy or a part of that loop where the first one has it
 
 Assumed: The impure LCNF body that Lean's compiler stores for a declaration computes what the kernel term of the declaration says. This contains all `csimp`, `implemented_by` and `extern` attributes in reach, `unsafe` and `partial` code, and every LCNF pass.
 
@@ -208,10 +208,10 @@ Not covered:
 - A function that is outside the fragment, or that reaches one outside it. In the 24 programs of `benchmarks/ordinary/programs` that is 544 of 688 native functions: see the measure. The largest causes are a construct outside `declInFragB`, a call that `declCallsOK` refuses, and a world parameter (`IO`). No build says which functions these are.
 - From LCNF to the text in a module that prints, with one theorem. `lcnf_part_emit_llvm_sim_fn` asks its conditions only of what the function reaches, but uses the old laws; `lcnf_pipeline_emit_llvm_sim_fn_from` uses the weaker laws, but asks its conditions of the whole file. No theorem has both.
 - A function that reaches one that the driver gave to stock C. `ingest_sound_closed` allows such functions elsewhere in the file, but not in what the function reaches. `ingest_sound_part` allows them there, with the premise that the C code of the callee does what its LCNF body says.
-- A native copy of the toolchain's `while` loop (`BuildExe.whileCopies`). Lean marks it `unsafe`, and `ProgInFragment` and `declInFragB` ask for `d.safe = true`, so no theorem about ingestion speaks about it or about a function that reaches it. The validator checks it like any other declaration. For a loop that does not end no theorem says anything.
+- A native copy of the toolchain's `while` loop (`BuildExe.whileCopies`). Lean marks it `unsafe`, and `ProgInFragment` and `declInFragB` ask for `d.safe = true`, so no theorem about ingestion speaks about the copy itself, and `ingest_sound_closed` does not speak about a function that reaches it (`ingest_sound_part` can, taking the copy's run as a premise). The validator checks it like any other declaration. For a loop that does not end no theorem says anything.
 - The validator shares its tables with the ingestion: types, scalar primitives, names, padding, setters, signatures of callees and shims. A wrong row passes both.
 
-Tests: `LeanNative/Tests/IngestCliGateTests.lean` (in CI); `LeanNative/Tests/IngestEmitSpecLock.lean` (in CI) two programs, all premises about the program shown; `LeanNative/Tests/ForeignPrimitiveTests.lean` (in CI); `LeanNative/Tests/ExportSymbolCollisionTests.lean` (in CI); `LeanNative/Tests/WhileLoopTests.lean` (in CI) which copies of the `while` loop are accepted, and why others are refused; programs against stock Lean, also with loops that do not end.
+Tests: `LeanNative/Tests/IngestCliGateTests.lean` (in CI); `LeanNative/Tests/IngestEmitSpecLock.lean` (in CI) two programs, all premises about the program shown; `LeanNative/Tests/ForeignPrimitiveTests.lean` (in CI); `LeanNative/Tests/ExportSymbolCollisionTests.lean` (in CI); `LeanNative/Tests/WhileLoopTests.lean` (in CI) which copies of the `while` loop are accepted, and why others are refused; continued in `WhileLoopRestTests.lean` and, for changed toolchains, in `WhileLoopToolchainTests.lean`; `LeanNative/Tests/WhileLoopRunTests.lean` (in CI) programs with `while` loops against stock Lean; loops that do not end are in `WhileLoopEndlessTests.lean`.
 
 ### dataflow
 

@@ -214,7 +214,7 @@ the runtime.
 ### Constant reads, project FFI calls, toolchain modules and their second compile
 
 `LeanNative/IR/LCNFIngest.lean`, 972 lines\
-`LeanNative/Driver/BuildExe.lean`, 1390 lines
+`LeanNative/Driver/BuildExe.lean`, 1404 lines
 
 - **Does:** A call to a nullary non-extern constant becomes a call to `__lnir_const_<sym>`, and
   `BuildExe.constReadWrappers` appends `LEAN_EXPORT <cType> __lnir_const_<sym>(void) { return <expr>; }`
@@ -226,10 +226,12 @@ the runtime.
   toolchain's `while` loop, `repeatM.erased` of `Init/While.lean`, where they are code of a safe definition.
   `BuildExe.whileCopies` compiles that definition again in the fresh environment described below, after the
   definitions, theorems and types of the file that it uses, and accepts the copies that it reaches only if stock's
-  code is the same. It also asks for the module `Init.While` in the toolchain, for the code this compiler was built
-  with, and for no `implemented_by`, `extern` or `csimp` on the loop. It refuses every copy that comes from a
-  compiled module, also of the program itself. The code of the copy is then read and checked like any other. The
-  proofs speak about runs that end; for a loop that does not end they say nothing.
+  code is the same and each of them stands where the fresh compile made a copy or a part of that loop. It also
+  asks for the module `Init.While` in the toolchain, for the code this compiler was built with, and for no
+  `implemented_by`, `extern` or `csimp` on the loop. It refuses every copy that comes from a compiled module, also
+  of the program itself. The compiler's table must hold each piece of code under that code's own name:
+  otherwise ingestion stops the build, because the check finds code by the key and ingestion takes the name.
+  The code of the copy is then read and checked like any other. The proofs speak about runs that end; for a loop that does not end they say nothing.
   `BuildExe.withImportedOlean` also invokes `unsafe Lean.enableInitializersExecution` before
   `Lean.importModules` when hydrating impure LCNF from pre-elaborated `.olean` artifacts
   (`--from-olean` / `LEAN_NATIVE_USE_PREBUILT_OLEAN=1`), and
@@ -264,7 +266,7 @@ the runtime.
     inline mark. It also leaves out the order of the parameters of a join point, which the compiler takes from
     a hash table: both sides list them by first use, at the join point and at each jump. For a `while` loop the
     definition may use others of the file; they are compiled there first, with their marks for inlining and
-    specialization and no other attribute, and `match` functions that have no code of their own are unfolded. It includes the attributes `EmitC` reads for each of these functions and for each
+    specialization and no other attribute, and definitions that have no code of their own, such as `match` functions, are unfolded. It includes the attributes `EmitC` reads for each of these functions and for each
     toolchain function they call, except the export name of the candidate itself.
   - With ThinLTO an object holds machine code and bitcode, both from one run of `clang`. The symbol checks read
     the machine code and LLD links the bitcode: both name the same symbols.

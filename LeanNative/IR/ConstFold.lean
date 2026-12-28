@@ -207,8 +207,13 @@ def foldDecl (t : Table) (d : Decl .impure) : Decl .impure :=
 def foldDecls (ok : Lean.Name → Bool) (decls : List (Decl .impure)) : List (Decl .impure) :=
   decls.map (foldDecl (table ok decls))
 
-/-- The local declarations as ingest and its validator read them. -/
+/-- A declaration that the compiler's table holds under a name that is not its own: where it stands, and its name. The compiler makes
+    none, but code of the file can put one there. Then what one function finds by name is not what another finds in the list. -/
+def misplaced? (env : Lean.Environment) : Option (Lean.Name × Lean.Name) :=
+  ((impureExt.getState env).toList.find? fun (k, d) => k != d.name).map fun (k, d) => (k, d.name)
+
+/-- The local declarations as ingest and its validator read them, without a misplaced one. -/
 def localImpureDecls (env : Lean.Environment) : List (Decl .impure) :=
-  foldDecls (foldable env) ((impureExt.getState env).toList.map Prod.snd)
+  foldDecls (foldable env) ((impureExt.getState env).toList.filterMap fun (k, d) => if k == d.name then some d else none)
 
 end LeanNative.IR.ConstFold

@@ -77,8 +77,8 @@ live `SipRound.lean` ingest:
 Scope: the validator is enforced on every ingesting arm of the `lean-native` executable
 (`LeanNative.Driver.Main.runMain`: `build-exe`, `emit-llvm`, `backend-plan`, `census`, `ingest-check`,
 `optimize`, `self-test`). The public library functions `LCNFIngest.ingestLocalImpureModule`,
-`Census.censusCore` / `runCensus` / `planSourceFile` / `planRowProgram`,
-`Optimize.runOptimizePipeline` and `BuildExe.classifyFromIngested` keep their unvalidated
+`Census.censusCore` / `runCensus` / `planSourceFile` / `planRowProgram`
+and `BuildExe.classifyFromIngested` keep their unvalidated
 signatures and behaviour (check 4 uses that bypass); no CLI arm calls them.
 
 Memory: checks 5 to 11 each run in a child elaboration of this file (`runsHere`), one at a time, so
